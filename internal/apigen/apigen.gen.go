@@ -7542,6 +7542,7 @@ const (
 	WsServerComposerDraftCauseRestored  WsServerComposerDraftCause = "restored"
 	WsServerComposerDraftCauseSaved     WsServerComposerDraftCause = "saved"
 	WsServerComposerDraftCauseSent      WsServerComposerDraftCause = "sent"
+	WsServerComposerDraftCauseWithheld  WsServerComposerDraftCause = "withheld"
 )
 
 // Valid indicates whether the value is a known member of the WsServerComposerDraftCause enum.
@@ -7556,6 +7557,8 @@ func (e WsServerComposerDraftCause) Valid() bool {
 	case WsServerComposerDraftCauseSaved:
 		return true
 	case WsServerComposerDraftCauseSent:
+		return true
+	case WsServerComposerDraftCauseWithheld:
 		return true
 	default:
 		return false
@@ -9245,6 +9248,13 @@ type ArtifactElementEdit struct {
 	Text *string `json:"text,omitempty"`
 }
 
+// ArtifactElementEdited defines model for ArtifactElementEdited.
+type ArtifactElementEdited struct {
+	// Delta 文件变长（负数为变短）的字节数；排在被改元素之后的元素，偏移都加上它
+	Delta   int `json:"delta"`
+	Version int `json:"version"`
+}
+
 // ArtifactExportFormat `html` 单文件页面；`zip` 全部文件；`md` 文档（有图片时为 zip）；`pdf` 幻灯片、Word 与 PowerPoint；`project` 设计画布导出为可运行的前端工程（zip）；`mockup-png`、`mockup-pdf` 设计画布的样机图；`original` Office artifact 的原件
 type ArtifactExportFormat string
 
@@ -10028,6 +10038,13 @@ type AttachmentLimits struct {
 // AttachmentList defines model for AttachmentList.
 type AttachmentList struct {
 	Attachments []Attachment `json:"attachments"`
+}
+
+// AttachmentRefsError 点名附件的错误（`attachment_withheld`、登记不可发送时的 `attachment_not_found`）；`attachmentIds` 只含请求里给出的 id
+type AttachmentRefsError struct {
+	AttachmentIds []string `json:"attachmentIds"`
+	Code          string   `json:"code"`
+	Message       string   `json:"message"`
 }
 
 // AttentionUpcoming defines model for AttentionUpcoming.
@@ -11869,6 +11886,9 @@ type ComposerDraft struct {
 	State     string `json:"state"`
 	Text      string `json:"text"`
 	UpdatedAt int64  `json:"updatedAt"`
+
+	// Withheld 一个输入框的不可发送记录。与草稿的 `rev` 无关
+	Withheld WithheldAttachments `json:"withheld"`
 }
 
 // ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
@@ -11888,7 +11908,7 @@ type ComposerDraftInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
-	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串），服务端不解析
+	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出旧版页面写入的不可发送标记
 	State string `json:"state"`
 
 	// Text 输入框正文（≤ 256 KiB）
@@ -22504,6 +22524,33 @@ type WebhookChannelConfig struct {
 	URL    string  `json:"url"`
 }
 
+// WithheldAttachment defines model for WithheldAttachment.
+type WithheldAttachment struct {
+	// Marks 还没撤销的标记（至少一个）
+	Marks []string `json:"marks"`
+	Ref   string   `json:"ref"`
+}
+
+// WithheldAttachments 一个输入框的不可发送记录。与草稿的 `rev` 无关
+type WithheldAttachments struct {
+	Items []WithheldAttachment `json:"items"`
+
+	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
+	Rev int64 `json:"rev"`
+}
+
+// WithheldAttachmentsInput defines model for WithheldAttachmentsInput.
+type WithheldAttachmentsInput struct {
+	// Device 浏览器本地生成的设备 id
+	Device string `json:"device"`
+
+	// Marks 标记（`[A-Za-z0-9:_-]{1,128}`），每次打码用一个新的；对每个 ref 都生效
+	Marks []string `json:"marks"`
+
+	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）
+	Refs []string `json:"refs"`
+}
+
 // WorkItem defines model for WorkItem.
 type WorkItem struct {
 	// BotID `bot_<ULID>`；迁移出来的主 Bot 为 `bot_primary`
@@ -23337,7 +23384,7 @@ type WsServerComposerChangedType string
 
 // WsServerComposerDraft `threadId` 为 `home` 时表示首页，发给所有私有连接，客户端重取 `GET composer/home-draft`。其余表示
 // 线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
-// `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
+// `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本、`withheld` 不可发送的附件记录变了。客户端据此重取
 // `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
 type WsServerComposerDraft struct {
 	Cause WsServerComposerDraftCause `json:"cause"`
@@ -23380,6 +23427,9 @@ type WsServerEntriesType string
 
 // WsServerError defines model for WsServerError.
 type WsServerError struct {
+	// AttachmentIds `attachment_withheld` 时：消息里不可发送的附件 / 文件库文件 id
+	AttachmentIds []string `json:"attachmentIds,omitempty"`
+
 	// Code 错误码。`sub_failed`：订阅临时失败（查库出错等），服务端没有登记或已在补发途中撤销这次订阅，客户端按退避重新 `sub`；
 	// 线程不存在等确定的错误仍用各自的码（如 `not_found`），不重试
 	Code string `json:"code"`
@@ -25710,6 +25760,12 @@ type PostComposerFeedbackJSONRequestBody = ComposerFeedbackInput
 // PutHomeComposerDraftJSONRequestBody defines body for PutHomeComposerDraft for application/json ContentType.
 type PutHomeComposerDraftJSONRequestBody = ComposerDraftInput
 
+// WithholdHomeComposerAttachmentsJSONRequestBody defines body for WithholdHomeComposerAttachments for application/json ContentType.
+type WithholdHomeComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
+
+// ReleaseHomeComposerAttachmentsJSONRequestBody defines body for ReleaseHomeComposerAttachments for application/json ContentType.
+type ReleaseHomeComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
+
 // CreateComposerPhraseJSONRequestBody defines body for CreateComposerPhrase for application/json ContentType.
 type CreateComposerPhraseJSONRequestBody = ComposerPhraseInput
 
@@ -26060,6 +26116,12 @@ type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
+
+// WithholdComposerAttachmentsJSONRequestBody defines body for WithholdComposerAttachments for application/json ContentType.
+type WithholdComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
+
+// ReleaseComposerAttachmentsJSONRequestBody defines body for ReleaseComposerAttachments for application/json ContentType.
+type ReleaseComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
 
 // PutThreadDraftJSONRequestBody defines body for PutThreadDraft for application/json ContentType.
 type PutThreadDraftJSONRequestBody = ThreadDraftInput
@@ -30017,6 +30079,12 @@ type ServerInterface interface {
 	// DeleteHomeComposerConflict 删除一份首页草稿冲突副本
 	// (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
 	DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string)
+	// WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
+	// (POST /api/v1/composer/home-draft/withheld)
+	WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
+	// ReleaseHomeComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+	// (POST /api/v1/composer/home-draft/withheld/release)
+	ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request)
 	// ListComposerPhrases 常用语（按排序）
 	// (GET /api/v1/composer/phrases)
 	ListComposerPhrases(w http.ResponseWriter, r *http.Request)
@@ -31127,6 +31195,12 @@ type ServerInterface interface {
 	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
 	// (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
 	DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string)
+	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
+	// (POST /api/v1/threads/{id}/composer-draft/withheld)
+	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ReleaseComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+	// (POST /api/v1/threads/{id}/composer-draft/withheld/release)
+	ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// ListThreadDrafts 本线程写作块的用户改稿（按 `updatedAt` 升序）
 	// (GET /api/v1/threads/{id}/drafts)
 	ListThreadDrafts(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32519,6 +32593,18 @@ func (_ Unimplemented) PutHomeComposerDraft(w http.ResponseWriter, r *http.Reque
 // DeleteHomeComposerConflict 删除一份首页草稿冲突副本
 // (DELETE /api/v1/composer/home-draft/conflicts/{conflictId})
 func (_ Unimplemented) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// WithholdHomeComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
+// (POST /api/v1/composer/home-draft/withheld)
+func (_ Unimplemented) WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReleaseHomeComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+// (POST /api/v1/composer/home-draft/withheld/release)
+func (_ Unimplemented) ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -34739,6 +34825,18 @@ func (_ Unimplemented) PutComposerDraft(w http.ResponseWriter, r *http.Request, 
 // DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
 // (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
 func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
+// (POST /api/v1/threads/{id}/composer-draft/withheld)
+func (_ Unimplemented) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReleaseComposerAttachments 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+// (POST /api/v1/threads/{id}/composer-draft/withheld/release)
+func (_ Unimplemented) ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -40519,6 +40617,34 @@ func (siw *ServerInterfaceWrapper) DeleteHomeComposerConflict(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteHomeComposerConflict(w, r, conflictID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithholdHomeComposerAttachments operation middleware
+func (siw *ServerInterfaceWrapper) WithholdHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithholdHomeComposerAttachments(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseHomeComposerAttachments operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseHomeComposerAttachments(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseHomeComposerAttachments(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -52090,6 +52216,58 @@ func (siw *ServerInterfaceWrapper) DeleteComposerConflict(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// WithholdComposerAttachments operation middleware
+func (siw *ServerInterfaceWrapper) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithholdComposerAttachments(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseComposerAttachments operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseComposerAttachments(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListThreadDrafts operation middleware
 func (siw *ServerInterfaceWrapper) ListThreadDrafts(w http.ResponseWriter, r *http.Request) {
 
@@ -54324,6 +54502,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/composer/home-draft", wrapper.PutHomeComposerDraft)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/home-draft/withheld", wrapper.WithholdHomeComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/composer/home-draft/withheld/release", wrapper.ReleaseHomeComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/composer/home-draft/conflicts/{conflictId}", wrapper.DeleteHomeComposerConflict)
 	})
 	r.Group(func(r chi.Router) {
@@ -55315,6 +55499,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/threads/{id}/composer-draft", wrapper.PutComposerDraft)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/withheld", wrapper.WithholdComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/withheld/release", wrapper.ReleaseComposerAttachments)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)

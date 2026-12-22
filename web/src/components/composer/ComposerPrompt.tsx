@@ -3,6 +3,7 @@
  * 粘贴的密钥怎么保护、大段粘贴怎么发送都在这里问。面板内按 Esc 等于标题栏右侧的按钮（`onDismiss`）。
  */
 import type { ReactNode, Ref } from "react";
+import { isImeKeyEvent } from "../../lib/ime";
 import { Icon, type IconName } from "../ui/icons";
 import { Button } from "../ui/primitives";
 
@@ -44,6 +45,7 @@ export function ComposerPrompt({
 			className="flex max-h-[58dvh] flex-col overflow-hidden border-[var(--glass-line)] border-b"
 			onKeyDown={(e) => {
 				if (e.key !== "Escape" || !onDismiss) return;
+				if (isImeKeyEvent(e.nativeEvent)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				onDismiss();

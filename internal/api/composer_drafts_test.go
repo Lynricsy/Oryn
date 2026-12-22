@@ -62,7 +62,7 @@ func TestComposerDraftAPI(t *testing.T) {
 
 	code, body := e.do("GET", base, nil)
 	require.Equal(t, 200, code, string(body))
-	assert.JSONEq(t, `{"rev":0,"text":"","state":"","updatedAt":0,"conflicts":[]}`, string(body))
+	assert.JSONEq(t, `{"rev":0,"text":"","state":"","updatedAt":0,"conflicts":[],"withheld":{"rev":0,"items":[]}}`, string(body))
 
 	state := `{"tokens":[],"attachments":[{"key":"att-x-1","name":"a.pdf"}]}`
 	code, body = e.do("PUT", base, map[string]any{"baseRev": 0, "text": "明天", "state": state, "device": "devA"})

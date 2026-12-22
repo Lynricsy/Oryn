@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isImeKeyEvent } from "../../lib/ime";
 import { focusablesIn } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { CopyButton } from "../ui/CopyButton";
@@ -119,7 +120,7 @@ export function ClipboardPopover(props: {
 				setOpen(false);
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
+			if (e.key !== "Escape" || isImeKeyEvent(e)) return;
 			setOpen(false);
 			triggerRef.current?.focus();
 		};

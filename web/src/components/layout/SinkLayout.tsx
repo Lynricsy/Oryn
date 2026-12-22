@@ -34,6 +34,7 @@ import {
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isImeKeyEvent } from "../../lib/ime";
 import { SIDEBAR_MARK } from "../../lib/intent";
 import { useReducedMotion } from "../../lib/motion";
 import {
@@ -238,7 +239,7 @@ export function SinkLayout({
 	useEffect(() => {
 		if (!sink || !open) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if (e.key !== "Escape" || e.defaultPrevented || isImeKeyEvent(e)) return;
 			e.preventDefault();
 			uiStore.getState().setSidebar(false);
 		};

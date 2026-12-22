@@ -169,7 +169,7 @@ function LegacySettings({ to }: { to: string }): ReactNode {
 	return <Navigate to={`/settings/${to}${search}${hash}`} replace />;
 }
 
-/** 路由表（SPA）；外层由 main.tsx 提供 BrowserRouter 与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
+/** 路由表（SPA）；外层由 main.tsx 提供 BrowserRouter、离开确认（LeaveGuard）与 QueryClient。渲染异常由顶层错误边界接住，不整页白屏。 */
 export function App(): ReactNode {
 	if (quickHost)
 		return (

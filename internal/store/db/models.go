@@ -2433,6 +2433,17 @@ type WebSession struct {
 	ViaPassword int64   `json:"viaPassword"`
 }
 
+type WithheldAttachment struct {
+	Scope     string  `json:"scope"`
+	ThreadID  *string `json:"threadId"`
+	Ref       string  `json:"ref"`
+	Mark      string  `json:"mark"`
+	Released  int64   `json:"released"`
+	Rev       int64   `json:"rev"`
+	CreatedAt int64   `json:"createdAt"`
+	UpdatedAt int64   `json:"updatedAt"`
+}
+
 type WorkItem struct {
 	ID                string  `json:"id"`
 	Number            int64   `json:"number"`

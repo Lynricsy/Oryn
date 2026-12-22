@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -32,6 +33,7 @@ import {
 import { useIntentKey, useIntentNavigation } from "../../lib/intent";
 import { applyRail } from "../../lib/rail";
 import { realtime } from "../../realtime/socket";
+import { notificationsStore } from "../../state/notifications";
 import { shareIntakeStore } from "../../state/share-intake";
 import { connectionStore, indexStore } from "../../state/stores";
 import { dismissToast, toastsStore } from "../../state/toasts";
@@ -140,6 +142,85 @@ afterEach(() => {
 });
 
 describe("侧栏收起（expanded）", () => {
+	it("点网页推送（service worker 的 oryn.navigate）：有没保存的内容先确认，取消内容还在，确认才打开", async () => {
+		const worker = Object.assign(new EventTarget(), {
+			register: vi.fn(async () => ({})),
+			getRegistration: vi.fn(async () => undefined),
+		});
+		Object.defineProperty(navigator, "serviceWorker", {
+			value: worker,
+			configurable: true,
+		});
+		try {
+			setup(<input aria-label="草稿" />);
+			const draft = () => screen.queryByLabelText("草稿");
+			await waitFor(() => expect(worker.register).toHaveBeenCalled());
+			const push = () =>
+				act(() => {
+					worker.dispatchEvent(
+						new MessageEvent("message", {
+							data: { type: "oryn.navigate", url: "/items/42" },
+						}),
+					);
+				});
+			fireEvent.input(draft() as HTMLElement, {
+				target: { value: "写到一半" },
+			});
+			push();
+			await answerConfirm(false);
+			expect(draft()).toHaveValue("写到一半");
+			push();
+			expect(draft()).toHaveValue("写到一半");
+			await answerConfirm(true);
+			await waitFor(() => expect(draft()).toBeNull());
+		} finally {
+			// 先卸载：注销监听还要用到它
+			cleanup();
+			Reflect.deleteProperty(navigator, "serviceWorker");
+			for (const x of toastsStore.getState().toasts) dismissToast(x.id);
+		}
+	});
+
+	it("浏览器里点系统通知：有没保存的内容先确认，取消留在原页，没有则直接打开", async () => {
+		const shown: { onclick?: () => void }[] = [];
+		class FakeNotification {
+			static permission = "granted";
+			onclick?: () => void;
+			constructor() {
+				shown.push(this);
+			}
+			close() {}
+		}
+		vi.stubGlobal("Notification", FakeNotification);
+		vi.spyOn(host, "isForeground").mockReturnValue(false);
+		setup(<input aria-label="草稿" />);
+		const draft = () => screen.queryByLabelText("草稿");
+		const type = (value: string) =>
+			fireEvent.input(draft() as HTMLElement, { target: { value } });
+		act(() =>
+			notificationsStore.getState().onNotification({
+				id: "ntf_sys",
+				kind: "done",
+				title: "完成",
+				body: "",
+				url: "/items/42",
+				createdAt: Date.now(),
+				deliveries: [],
+			}),
+		);
+		type("写到一半");
+		act(() => shown[0]?.onclick?.());
+		await answerConfirm(false);
+		expect(draft()).toHaveValue("写到一半");
+		type("");
+		act(() => shown[0]?.onclick?.());
+		expect(confirmStore.getState().pending).toBeNull();
+		await waitFor(() => expect(draft()).toBeNull());
+		notificationsStore.setState({ items: [], unread: 0 });
+		for (const x of toastsStore.getState().toasts) dismissToast(x.id);
+		vi.unstubAllGlobals();
+	});
+
 	it("点收起按钮：侧栏列变 inert，页头出现展开开关；点开关再展开", async () => {
 		setup();
 		expect(column()).not.toHaveAttribute("inert");
@@ -465,6 +546,25 @@ describe("桌面壳里（M6）", () => {
 			await answerConfirm(true);
 			await waitFor(() => expect(where()).toBe("/items/2"));
 			expect(toast()).toBeNull();
+		});
+
+		it("会换页的全局快捷键：有内容先确认，没有内容直接走", async () => {
+			await open("<input />");
+			type("写到一半");
+			const newThread = () =>
+				fireEvent.keyDown(window, {
+					key: "O",
+					code: "KeyO",
+					ctrlKey: true,
+					shiftKey: true,
+				});
+			newThread();
+			await answerConfirm(false);
+			expect(where()).toBe("/t/T-1");
+			type("");
+			newThread();
+			expect(confirmStore.getState().pending).toBeNull();
+			expect(where()).toBe("/");
 		});
 
 		it("只开着模态对话框也先确认", async () => {

@@ -1,0 +1,126 @@
+/** 整页表单有没保存的内容时：链接、navigate() 与后退先确认；没有改动、已确认过的不问。用浏览器历史，才有真的后退事件。 */
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { useState } from "react";
+import {
+	BrowserRouter,
+	Link,
+	type NavigateFunction,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router";
+import { beforeEach, describe, expect, it } from "vitest";
+import i18n from "../../i18n";
+import { confirmStore } from "../../lib/confirm";
+import { leaveThen, useUnsaved } from "../../lib/leave-page";
+import { answerConfirm } from "../../test/confirm";
+import { LeaveGuard } from "./LeaveGuard";
+
+let go: NavigateFunction;
+function Shell() {
+	go = useNavigate();
+	return (
+		<>
+			<Link to="/other">别处</Link>
+			<Link to="/form?tab=2">本页的另一段</Link>
+			<span data-testid="where">{useLocation().pathname}</span>
+		</>
+	);
+}
+function Form() {
+	const [text, setText] = useState("");
+	useUnsaved(text !== "");
+	return (
+		<input
+			aria-label="内容"
+			value={text}
+			onChange={(e) => setText(e.target.value)}
+		/>
+	);
+}
+const where = () => screen.getByTestId("where").textContent;
+const asked = () => confirmStore.getState().pending !== null;
+const type = (value: string) =>
+	fireEvent.change(screen.getByLabelText("内容"), { target: { value } });
+/** 历史回退是异步的 */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
+beforeEach(() => {
+	window.history.pushState(null, "", "/before");
+	render(
+		<BrowserRouter>
+			<LeaveGuard>
+				<Shell />
+				<Routes>
+					<Route path="/form" element={<Form />} />
+					<Route path="*" element={null} />
+				</Routes>
+			</LeaveGuard>
+		</BrowserRouter>,
+	);
+	act(() => void go("/form"));
+});
+
+describe("LeaveGuard", () => {
+	it("没有改动：链接、navigate 与后退都直接走", async () => {
+		fireEvent.click(screen.getByText("别处"));
+		expect(where()).toBe("/other");
+		act(() => window.history.back());
+		await waitFor(() => expect(where()).toBe("/form"));
+		act(() => window.history.back());
+		await waitFor(() => expect(where()).toBe("/before"));
+		expect(asked()).toBe(false);
+	});
+
+	it("改过：点链接先确认，取消留在原页、内容还在，确认才走", async () => {
+		type("写到一半");
+		fireEvent.click(screen.getByText("别处"));
+		expect((await answerConfirm(false)).title).toBe(
+			i18n.t("uiOpen.leaveTitle"),
+		);
+		expect(where()).toBe("/form");
+		expect(screen.getByLabelText("内容")).toHaveValue("写到一半");
+		fireEvent.click(screen.getByText("别处"));
+		await answerConfirm(true);
+		await waitFor(() => expect(where()).toBe("/other"));
+	});
+
+	it("改过：后退先确认，取消留下，确认后退回上一页", async () => {
+		type("写到一半");
+		await settle();
+		act(() => window.history.back());
+		await answerConfirm(false);
+		await settle();
+		expect(where()).toBe("/form");
+		expect(screen.getByLabelText("内容")).toHaveValue("写到一半");
+		act(() => window.history.back());
+		await answerConfirm(true);
+		await waitFor(() => expect(where()).toBe("/before"));
+	});
+
+	it("改回原样：后退不问，仍只退一页", async () => {
+		type("写到一半");
+		await settle();
+		type("");
+		act(() => window.history.back());
+		await waitFor(() => expect(where()).toBe("/before"));
+		expect(asked()).toBe(false);
+	});
+
+	it("已经确认过的跳转不问第二遍；只改查询参数不算离开", async () => {
+		type("写到一半");
+		fireEvent.click(screen.getByText("本页的另一段"));
+		expect(asked()).toBe(false);
+		act(() => leaveThen(i18n.t, () => void go("/other")));
+		await answerConfirm(true);
+		await waitFor(() => expect(where()).toBe("/other"));
+		expect(asked()).toBe(false);
+	});
+});

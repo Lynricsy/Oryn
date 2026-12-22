@@ -45,6 +45,8 @@ import {
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { isImeKeyEvent } from "../../lib/ime";
+import { useUnsaved } from "../../lib/leave-page";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
 type Identity = Schemas["AssistantIdentity"];
@@ -148,7 +150,7 @@ function AvatarKind({
 
 /**
  * 单行文字（名字、头衔）：失焦或回车时与服务端值不同才保存（回车即失焦，只走一条保存路径）。
- * `counted` 时标签旁显示字数与上限。
+ * `counted` 时标签旁显示字数与上限。还没提交、或提交失败的改动算没保存（离开页面先确认）。
  */
 function LineField({
 	label,
@@ -167,10 +169,14 @@ function LineField({
 	counted?: boolean;
 	className: string;
 	disabled: boolean;
-	onCommit: (text: string) => void;
+	onCommit: (text: string) => Promise<boolean>;
 }): ReactNode {
 	const [draft, setDraft] = useState(value ?? "");
+	/** 已交去保存的内容 */
+	const [committed, setCommitted] = useState<string | null>(null);
 	useEffect(() => setDraft(value ?? ""), [value]);
+	const dirty = draft.trim() !== (value ?? "") && draft !== committed;
+	useUnsaved(dirty);
 	return (
 		<FormField
 			label={label}
@@ -184,12 +190,17 @@ function LineField({
 					placeholder={placeholder}
 					disabled={disabled}
 					value={draft}
+					data-draft-kept={dirty ? undefined : ""}
 					onChange={(e) => setDraft(e.target.value)}
 					onBlur={() => {
-						if (draft.trim() !== (value ?? "")) onCommit(draft);
+						if (draft.trim() === (value ?? "")) return;
+						setCommitted(draft);
+						void onCommit(draft).then((ok) => {
+							if (!ok) setCommitted(null);
+						});
 					}}
 					onKeyDown={(e) => {
-						if (e.key !== "Enter") return;
+						if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent)) return;
 						e.preventDefault();
 						e.currentTarget.blur();
 					}}
@@ -229,6 +240,7 @@ function MultilineField({
 	const count = runeCount(text);
 	const over = count > PERSONA_LIMIT;
 	const dirty = draft !== null && draft.trim() !== saved;
+	useUnsaved(dirty);
 	return (
 		<FormField label={label}>
 			{(p) => (
@@ -242,6 +254,7 @@ function MultilineField({
 						placeholder={placeholder}
 						disabled={disabled}
 						value={text}
+						data-draft-kept={dirty ? undefined : ""}
 						onChange={(e) => setDraft(e.target.value)}
 					/>
 					<p
@@ -349,7 +362,7 @@ export function AgentIdentityCard(): ReactNode {
 						maxLength={40}
 						className="max-w-72"
 						disabled={q.isPending}
-						onCommit={(name) => void save.write({ name })}
+						onCommit={(name) => save.write({ name })}
 					/>
 					<AvatarEditor
 						value={cur}
@@ -415,7 +428,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						maxLength={40}
 						className="max-w-72"
 						disabled={own.isPending}
-						onCommit={(name) => void save.write({ name })}
+						onCommit={(name) => save.write({ name })}
 					/>
 					<LineField
 						label={t("identity.title")}
@@ -425,7 +438,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						counted
 						className="max-w-md"
 						disabled={own.isPending}
-						onCommit={(title) => void save.write({ title })}
+						onCommit={(title) => save.write({ title })}
 					/>
 					<AvatarEditor
 						value={cur}

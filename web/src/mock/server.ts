@@ -1357,7 +1357,18 @@ export class MockServer {
 		Map<string, Schemas["ThreadDraft"]>
 	>();
 	/** 输入框草稿（跨设备同步）：threadId → 主草稿与冲突副本。不模拟发送认领（单设备开发用）。 */
-	private readonly composerDrafts = new Map<string, Schemas["ComposerDraft"]>();
+	private readonly composerDrafts = new Map<
+		string,
+		Omit<Schemas["ComposerDraft"], "withheld">
+	>();
+	/** 不可发送的附件（T28），规则同 internal/threads/withheld.go；`released` 是撤销过的标记，不再复活。 */
+	private withheldMarks: {
+		scope: string;
+		ref: string;
+		mark: string;
+		released: boolean;
+	}[] = [];
+	private withheldRev = 0;
 	private readonly sockets = new Set<MockSocket>();
 	private readonly subs = new Map<MockSocket, Set<string>>();
 	private readonly waiters = new Map<string, (value: Json) => void>();
@@ -3535,7 +3546,7 @@ export class MockServer {
 				);
 		}
 		const composerMatch =
-			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+))?$/.exec(
+			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+)|\/(withheld(?:\/release)?))?$/.exec(
 				p,
 			);
 		if (composerMatch) {
@@ -3562,12 +3573,22 @@ export class MockServer {
 				});
 				return new Response(null, { status: 204 });
 			}
-			if (m === "GET") return json(cur);
+			if (composerMatch[3])
+				return this.setWithheld(
+					tid,
+					(await body()) as Schemas["WithheldAttachmentsInput"],
+					composerMatch[3] !== "withheld",
+				);
+			const full = (d: typeof cur): Schemas["ComposerDraft"] => ({
+				...d,
+				withheld: this.withheldRecord(tid),
+			});
+			if (m === "GET") return json(full(cur));
 			if (m === "PUT") {
 				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成该设备的冲突副本
 				const b = (await body()) as Schemas["ComposerDraftInput"];
 				if (b.text === cur.text && b.state === cur.state)
-					return json({ saved: true, draft: cur });
+					return json({ saved: true, draft: full(cur) });
 				if (b.baseRev === cur.rev) {
 					const next = {
 						...cur,
@@ -3581,7 +3602,7 @@ export class MockServer {
 						),
 					};
 					this.composerDrafts.set(tid, next);
-					return json({ saved: true, draft: next });
+					return json({ saved: true, draft: full(next) });
 				}
 				const next = {
 					...cur,
@@ -3598,7 +3619,7 @@ export class MockServer {
 					],
 				};
 				this.composerDrafts.set(tid, next);
-				return json({ saved: false, draft: next });
+				return json({ saved: false, draft: full(next) });
 			}
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
@@ -4521,6 +4542,78 @@ export class MockServer {
 		return json(accepted, 202);
 	}
 
+	/** 一个输入框看得到的不可发送记录：自己登记的，加上本线程附件在别处登记的。 */
+	private withheldRecord(scope: string): Schemas["WithheldAttachments"] {
+		const items = new Map<string, Set<string>>();
+		for (const m of this.withheldMarks) {
+			const mine =
+				m.scope === scope ||
+				this.attachments.get(m.ref)?.meta.threadId === scope;
+			if (m.released || !mine) continue;
+			items.set(m.ref, (items.get(m.ref) ?? new Set()).add(m.mark));
+		}
+		return {
+			rev: this.withheldRev,
+			items: [...items].map(([ref, marks]) => ({ ref, marks: [...marks] })),
+		};
+	}
+
+	private setWithheld(
+		scope: string,
+		b: Schemas["WithheldAttachmentsInput"],
+		release: boolean,
+	): Response {
+		const missing = b.refs.filter((ref) => {
+			if (!ref.startsWith("att_")) return false;
+			const a = this.attachments.get(ref);
+			return !a || (a.meta.threadId && a.meta.threadId !== scope);
+		});
+		if (missing.length > 0)
+			return json(
+				{
+					code: "attachment_not_found",
+					message: "attachment not found",
+					attachmentIds: missing,
+				},
+				404,
+			);
+		this.withheldRev += 1;
+		for (const ref of b.refs)
+			for (const mark of b.marks) {
+				const same = this.withheldMarks.filter(
+					(m) => m.ref === ref && m.mark === mark,
+				);
+				if (release) for (const m of same) m.released = true;
+				if (same.length === 0)
+					this.withheldMarks.push({ scope, ref, mark, released: release });
+			}
+		const event = {
+			type: "composer.draft" as const,
+			threadId: scope,
+			rev: this.composerDrafts.get(scope)?.rev ?? 0,
+			device: b.device,
+			cause: "withheld" as const,
+		};
+		for (const s of this.sockets) s.deliver(event);
+		return json(this.withheldRecord(scope));
+	}
+
+	/** 这批附件里不可发送的，点名给出错误；没有时返回 null。 */
+	private withheldError(ids: unknown): Schemas["AttachmentRefsError"] | null {
+		const hit = Array.isArray(ids)
+			? ids.filter((id) =>
+					this.withheldMarks.some((m) => m.ref === id && !m.released),
+				)
+			: [];
+		return hit.length === 0
+			? null
+			: {
+					code: "attachment_withheld",
+					message: `not sent: the original of a redacted image is withheld (${hit.join(", ")})`,
+					attachmentIds: hit,
+				};
+	}
+
 	private clearHomeDraft(claim: unknown) {
 		const draft = this.composerDrafts.get("home");
 		if (
@@ -4541,6 +4634,8 @@ export class MockServer {
 		const ids = Array.isArray(b.attachments) ? (b.attachments as string[]) : [];
 		if (ids.some((a) => this.attachments.get(a)?.meta.threadId))
 			return json({ code: "attachment_not_found", message: "attachment" }, 404);
+		const withheld = this.withheldError(ids);
+		if (withheld) return json(withheld, 409);
 		// 挂到已有 orb 时沿用那台 orb 的 Profile，不解析项目默认（与 internal/threads 一致），不做冲突预检；
 		// mock 照旧另起一台 orb 演示，给它一张不带 Profile 的桌面
 		const executor = b.executor as Json | undefined;
@@ -5625,6 +5720,16 @@ export class MockServer {
 			case "cmd": {
 				const t = this.threads.get(threadId);
 				const frame = msg.frame as Json;
+				const withheld = this.withheldError(frame?.orynAttachments);
+				if (withheld) {
+					socket.deliver({
+						type: "error",
+						...withheld,
+						threadId,
+						id: String(msg.id),
+					});
+					return;
+				}
 				// 停着的 box 上的线程（M23）：消息不受理，同 orynd 的 boxStoppedLocked
 				if (
 					frame?.type === "prompt" &&

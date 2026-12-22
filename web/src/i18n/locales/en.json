@@ -1378,6 +1378,9 @@
 		"vibe": "Vibe"
 	},
 	"queue": {
+		"lost": "The queued message you were editing was already sent, removed or changed elsewhere. Your edit was not saved to it.",
+		"lostToComposer": "Put in the message box",
+		"lostDiscard": "Discard",
 		"clear": "Clear",
 		"edit": "Edit",
 		"promote": "Send now",
@@ -2182,6 +2185,7 @@
 		"reset": "Restore default shortcut for {{name}}",
 		"resetAll": "Restore all defaults",
 		"conflict": "This shortcut is already used by “{{name}}”.",
+		"displaced": "Default shortcut {{keys}} is already used by “{{name}}”",
 		"disabled": "Disabled",
 		"unbound": "Not set",
 		"composer": "Composer shortcuts (read-only)",
@@ -2359,6 +2363,7 @@
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
+		"attachment_withheld": "An image you redacted is still marked as not to be sent, so nothing was sent. Remove it, or restore the original on its attachment card, then send again",
 		"orb_unavailable": "The orb is unavailable",
 		"disconnected": "Not connected to the server",
 		"timeout": "Request timed out",
@@ -6156,6 +6161,12 @@
 			}
 		},
 		"edit": {
+			"unsavedConflict": "A newer version arrived first, so this was not saved. Select the element again to apply it.",
+			"failedClosed": "Your change to the page element wasn't saved: {{reason}}. Enter select mode to retry.",
+			"pick": "Click an element on the page to edit it",
+			"fill": "Apply to selected element",
+			"retry": "Retry",
+			"discard": "Discard",
 			"title": "Edit element",
 			"close": "Close editor",
 			"oldVersion": "Only the latest version can be edited",
@@ -6179,7 +6190,7 @@
 			"saving": "Saving…",
 			"saved": "Saved as v{{n}}",
 			"failed": "Not saved: {{reason}}",
-			"conflict": "A newer version arrived before saving, so nothing was saved. Select the element again in the new version to edit it."
+			"conflict": "A newer version arrived first, so your change to the page element wasn't saved. Enter select mode and select the element again to apply it."
 		},
 		"design": {
 			"live": "Live",
@@ -6210,6 +6221,8 @@
 			}
 		},
 		"comments": {
+			"failedOther": "The comment wasn't sent: {{reason}}",
+			"copyBody": "Copy comment",
 			"title": "Comments",
 			"tabHistory": "History",
 			"tabComments": "Comments",
@@ -6595,6 +6608,7 @@
 			"source": "Source",
 			"preview": "Preview",
 			"previewTruncated": "Large file ({{size}}); showing the first {{shown}} read-only.",
+			"lineNotLoaded": "Line {{line}} is not in the loaded part of this file",
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "Discard changes",
 			"draftStale": "This file changed on disk after you started editing. Saving will ask whether to overwrite.",
@@ -6927,11 +6941,13 @@
 		"fileOnly": "file only",
 		"remove": "Remove {{name}}",
 		"waitUpload": "Attachments are still uploading — send once they finish",
+		"withheldUnsaved": "Couldn't save that the original image must not be sent, so nothing was sent or changed. Check the connection and try again",
+		"restoreFailed": "Couldn't restore the original image, it still won't be sent: {{error}}",
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
 		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"onOtherDevice": "This image is only on another device (it wasn't uploaded), so it won't be sent from here",
-		"withheld": "Redaction unfinished. The original won't be sent",
-		"withheldOnly": "Nothing to send: the original's redaction is unfinished. Finish annotating, restore the original, or remove it.",
+		"withheld": "Redacted original. It won't be sent",
+		"withheldOnly": "Nothing to send: the original of a redacted image isn't sent. Restore it or remove it.",
 		"restoreOriginal": "Restore",
 		"sendOriginal": "Send the original {{name}} after all",
 		"inMessage": "Message attachments",
@@ -8203,6 +8219,9 @@
 		}
 	},
 	"schedule": {
+		"discardTitle": "Discard changes to this schedule?",
+		"discardBody": "Your changes are not saved and will be lost.",
+		"discard": "Discard changes",
 		"title": "Schedule",
 		"editTitle": "Edit schedule",
 		"newProjectTitle": "New schedule",
@@ -11554,6 +11573,9 @@
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
+	},
+	"leaveGuard": {
+		"leave": "Leave"
 	},
 	"hostOpen": {
 		"stayed": "Nothing was opened. This page stays as it was."

@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../lib/attachments";
+import { composerDeviceId } from "../lib/composer-device";
 import { encodeSyncState } from "../lib/composer-sync-state";
 import {
 	type ComposerToken,
@@ -21,7 +22,6 @@ import {
 import {
 	type ComposerConflict,
 	claimComposerSend,
-	composerDeviceId,
 	endComposerSend,
 	ensureComposerSync,
 	insertComposerConflict,
@@ -61,6 +61,7 @@ function fakeServer() {
 		state: s.row.state,
 		updatedAt: 1,
 		conflicts: s.conflicts,
+		withheld: { rev: 0, items: [] },
 	});
 	const fetchMock = vi.fn(async (req: Request) => {
 		const url = new URL(req.url);
@@ -190,6 +191,19 @@ describe("composer-sync", () => {
 		await settle();
 		expect(server.s.deleted).toEqual([copy?.id]);
 		expect(server.s.row).toMatchObject({ rev: 2, text: "明天开会" });
+	});
+
+	it("有未保存的改动时主草稿被别的设备发出、清空：输入框照旧，基于新版本重存", async () => {
+		server.s.row.rev = 1;
+		server.s.row.text = "明天";
+		ensureComposerSync(T);
+		await settle();
+		patchComposerDraft(T, { text: "明天开会" });
+		remoteSave("");
+		await settle();
+		expect(getComposerDraft(T).text).toBe("明天开会");
+		expect(server.s.puts.map((p) => p.baseRev)).toEqual([1, 2]);
+		expect(server.s.row).toMatchObject({ rev: 3, text: "明天开会" });
 	});
 
 	it("插入冲突副本：撞号的占位重新编号、正文跟着改写，副本里的附件按 key 并入附件条", async () => {

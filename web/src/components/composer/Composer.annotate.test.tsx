@@ -20,11 +20,13 @@ import type { Attachment } from "../../lib/attachments";
 import { formatBytes } from "../../lib/format";
 import type * as ImagesLib from "../../lib/images";
 import {
-	enqueueComposerRestore,
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
+import { resetComposerSync } from "../../state/composer-sync";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { applyWithheld } from "../../state/withheld";
+import { FakeWithheld } from "../../test/withheld";
 import { Composer } from "./Composer";
 import type * as AnnotateLib from "./image-annotate";
 
@@ -72,6 +74,7 @@ vi.mock("../../realtime/socket", () => ({
 }));
 
 const A = "T-0193a1b2-0000-7000-8000-0000000000f8";
+let withheld = new FakeWithheld();
 
 function meta(id: string, name: string): Attachment {
 	return {
@@ -193,10 +196,15 @@ describe("附件的标注副本（T28）", () => {
 		load.mockImplementation(() => Promise.resolve(whiteImage()));
 		resetThreadStores();
 		resetComposerDrafts();
+		resetComposerSync();
+		localStorage.clear();
+		withheld = new FakeWithheld();
+		withheld.stub();
 		getThreadStore(A).setState({ agentStatus: "ready" });
 	});
 	afterEach(() => {
 		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
 	});
 
 	it("取消：不留下新附件，原图照旧在草稿里、不删除", async () => {
@@ -424,7 +432,9 @@ describe("附件的标注副本（T28）", () => {
 				name: i18n.t("attachments.sendOriginal", { name: "shot.png" }),
 			}),
 		);
-		expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull();
+		await waitFor(() =>
+			expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull(),
+		);
 		expectWithOriginal(await send());
 	});
 
@@ -441,19 +451,11 @@ describe("附件的标注副本（T28）", () => {
 		mount();
 		await attach(new File(["x"], "shot.png", { type: "image/png" }));
 		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
-		const synced = getComposerDraft(A).attachments;
-		await act(async () =>
-			enqueueComposerRestore(A, {
-				kind: "sync",
-				items: synced.map((a) =>
-					a.name === "shot.png" ? { ...a, withheld: ["dev-b-1"] } : a,
-				),
-			}),
-		);
+		withheld.set([ORIGINAL.id], ["dev-b-1"]);
+		await act(async () => applyWithheld(A, withheld.record()));
 		expect(strip().getByText(i18n.t("attachments.withheld"))).not.toBeNull();
-		await act(async () =>
-			enqueueComposerRestore(A, { kind: "sync", items: synced }),
-		);
+		withheld.set([ORIGINAL.id], ["dev-b-1"], true);
+		await act(async () => applyWithheld(A, withheld.record()));
 		expectWithOriginal(await send());
 	});
 

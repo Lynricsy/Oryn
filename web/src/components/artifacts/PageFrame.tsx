@@ -65,6 +65,8 @@ export interface PageFrameProps {
 	onLink?(post: FramePost | null): void;
 	/** 页面的 `select` 消息。 */
 	onSelect?(msg: PageSelectMessage): void;
+	/** 跟随最新版本的页面每次加载就绪：`path` 是当前文档，`version` 是它显示的版本。 */
+	onPageReady?(page: { path?: string; version?: number }): void;
 	/** 查看器的 `anchor-pick` 消息（评论模式下的点选）。 */
 	onAnchorPick?(msg: AnchorPickMessage): void;
 }
@@ -79,6 +81,7 @@ export function PageFrame({
 	onPresent,
 	onLink,
 	onSelect,
+	onPageReady,
 	onAnchorPick,
 }: PageFrameProps): ReactNode {
 	// 帧被判定失效时递增，重新申请
@@ -96,6 +99,7 @@ export function PageFrame({
 			onPresent={onPresent}
 			onLink={onLink}
 			onSelect={onSelect}
+			onPageReady={onPageReady}
 			onAnchorPick={onAnchorPick}
 			onReady={() => {
 				retried.current = false;
@@ -125,6 +129,7 @@ function FrameSession({
 	onPresent,
 	onLink,
 	onSelect,
+	onPageReady,
 	onAnchorPick,
 	onReady,
 	onStale,
@@ -138,6 +143,7 @@ function FrameSession({
 	onPresent?(on: boolean): void;
 	onLink?(post: FramePost | null): void;
 	onSelect?(msg: PageSelectMessage): void;
+	onPageReady?(page: { path?: string; version?: number }): void;
 	onAnchorPick?(msg: AnchorPickMessage): void;
 	onReady(): void;
 	onStale(): void;
@@ -184,6 +190,7 @@ function FrameSession({
 					onPresent={onPresent}
 					onLink={onLink}
 					onSelect={onSelect}
+					onPageReady={onPageReady}
 					onAnchorPick={onAnchorPick}
 					onReady={onReady}
 					onStale={onStale}
@@ -232,6 +239,7 @@ function LiveFrame({
 	onPresent,
 	onLink,
 	onSelect,
+	onPageReady,
 	onAnchorPick,
 	onReady,
 	onStale,
@@ -245,6 +253,7 @@ function LiveFrame({
 	onPresent?(on: boolean): void;
 	onLink?(post: FramePost | null): void;
 	onSelect?(msg: PageSelectMessage): void;
+	onPageReady?(page: { path?: string; version?: number }): void;
 	onAnchorPick?(msg: AnchorPickMessage): void;
 	onReady(): void;
 	onStale(): void;
@@ -261,6 +270,7 @@ function LiveFrame({
 		onPresent,
 		onLink,
 		onSelect,
+		onPageReady,
 		onAnchorPick,
 		onReady,
 		onStale,
@@ -270,6 +280,7 @@ function LiveFrame({
 		onPresent,
 		onLink,
 		onSelect,
+		onPageReady,
 		onAnchorPick,
 		onReady,
 		onStale,
@@ -283,7 +294,7 @@ function LiveFrame({
 	useEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const link = new FrameLink(el);
+		const link = new FrameLink(el, "*", { restoreSource: false });
 		let ready = false;
 		let readyTimer: number | undefined;
 		let scrollTimer: number | undefined;
@@ -299,10 +310,11 @@ function LiveFrame({
 			link.on("present", (m) => cb.current.onPresent?.(m.on)),
 			link.on("select", (m) => cb.current.onSelect?.(m)),
 			link.on("anchor-pick", (m) => cb.current.onAnchorPick?.(m)),
-			link.on("ready", () => {
+			link.on("ready", (m) => {
 				ready = true;
 				clearTimeout(readyTimer);
 				cb.current.onReady();
+				cb.current.onPageReady?.({ path: m.path, version: m.version });
 			}),
 			link.on("scroll", (m) => {
 				if (!waitingScroll) return;

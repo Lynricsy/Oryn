@@ -27,6 +27,7 @@ import {
 	formatDuration,
 } from "../../lib/format";
 import { rasterMime } from "../../lib/image-src";
+import { isImeKeyEvent } from "../../lib/ime";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import type { ReportKind } from "../../lib/slash";
 import { indexSpotlight, type SpotlightRecord } from "../../lib/spotlight";
@@ -1960,6 +1961,7 @@ export function PlanProposalDialog({
 						onChange={(e) => setFeedback(e.target.value)}
 						onKeyDown={(e) => {
 							// ⌘/Ctrl + Enter 发送；单独 Enter 照常换行
+							if (isImeKeyEvent(e.nativeEvent)) return;
 							if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 								e.preventDefault();
 								e.currentTarget.form?.requestSubmit();

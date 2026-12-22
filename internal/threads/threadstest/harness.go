@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,6 +84,8 @@ type Orbs struct {
 	features map[string]bool
 	// starts 记录每个线程收到的 agent.start 参数（按到达顺序）。
 	starts map[string][]apigen.LinkCtlAgentStartParams
+	// commands 记录每个线程的 agent 经 stdin 收到的命令行（按到达顺序）。
+	commands map[string][]string
 	// deletes 记录 Delete 调用的 orb（按调用顺序）。
 	deletes []string
 	// pauses 记录 Pause 调用（"<orb> <mode>"，按调用顺序）。
@@ -159,6 +162,7 @@ func NewOrbs(st *store.Store, fakeompBin, home string, env ...string) (*Orbs, er
 		booting:  map[string]bool{},
 		features: map[string]bool{},
 		starts:   map[string][]apigen.LinkCtlAgentStartParams{},
+		commands: map[string][]string{},
 	}
 	o.provID = ids.New("prov")
 	if err := st.Q.CreateProvider(context.Background(), db.CreateProviderParams{ID: o.provID, Name: "test", TokenHash: ids.Hash("opv_test"), CreatedAt: time.Now().UnixMilli()}); err != nil {
@@ -870,6 +874,13 @@ func (o *Orbs) Starts(threadID string) []apigen.LinkCtlAgentStartParams {
 	return append([]apigen.LinkCtlAgentStartParams(nil), o.starts[threadID]...)
 }
 
+// Commands 返回线程的 agent 收到过的命令行（JSON）。
+func (o *Orbs) Commands(threadID string) []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]string(nil), o.commands[threadID]...)
+}
+
 // Kick 关闭 orb 的 link。
 func (o *Orbs) Kick(orbID, _ string) {
 	o.mu.Lock()
@@ -1299,7 +1310,8 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 		return
 	}
 	for i, f := range p.InitFrames {
-		frame := map[string]any(f)
+		// 复制后再改：p 已登记进 Orbs.starts，用例会经 Starts 并发读同一批帧
+		frame := maps.Clone(map[string]any(f))
 		if frame["type"] == "open_session" {
 			frame["sessionDir"] = dir
 		}
@@ -1355,6 +1367,9 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 			if _, err := a.stdin.Write(line); err != nil {
 				return
 			}
+			d.o.mu.Lock()
+			d.o.commands[p.ThreadID] = append(d.o.commands[p.ThreadID], string(line))
+			d.o.mu.Unlock()
 			cmds++
 			if writeLine(agentlink.EncodeAck(cmds)) != nil {
 				return

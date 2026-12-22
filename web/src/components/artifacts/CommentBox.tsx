@@ -17,6 +17,9 @@ import {
 	useCreateArtifactComment,
 } from "../../api/artifact-queries";
 import { runeCount } from "../../lib/artifacts/editable";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
+import { isImeKeyEvent } from "../../lib/ime";
+import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import { anchorLabel } from "./anchors";
@@ -33,9 +36,13 @@ const EST_HEIGHT = 176;
 export const COMMENT_FIELD =
 	"w-full resize-none rounded-md border border-border bg-inset px-2.5 py-1.5 text-sm text-fg placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20";
 
-/** `Mod+Enter`（⌘ 或 Ctrl）。 */
+/** `Mod+Enter`（⌘ 或 Ctrl）；输入法组字中的不算。 */
 export function isSubmitKey(e: KeyboardEvent): boolean {
-	return e.key === "Enter" && (e.metaKey || e.ctrlKey);
+	return (
+		e.key === "Enter" &&
+		(e.metaKey || e.ctrlKey) &&
+		!isImeKeyEvent(e.nativeEvent)
+	);
 }
 
 /** 正文能否提交：非空且不超过上限。 */
@@ -102,11 +109,37 @@ export function CommentBox({
 	const place = commentBoxPlacement(at, bounds);
 	const label = anchorLabel(anchor, t);
 
+	const anchorRef = useRef(anchor);
+	anchorRef.current = anchor;
+	// 提交在途时改点了别的元素：已提交的字属于原来那条评论，不带到新的框里
+	const [shownAnchor, setShownAnchor] = useState(anchor);
+	if (shownAnchor !== anchor) {
+		setShownAnchor(anchor);
+		if (create.isPending && body.trim() === create.variables.body) setBody("");
+	}
+
 	const submit = () => {
 		if (!ok) return;
+		const text = body.trim();
 		create.mutate(
-			{ id: artifactId, anchor, body: body.trim() },
-			{ onSuccess: onDone },
+			{ id: artifactId, anchor, body: text },
+			{
+				onSuccess: onDone,
+				onError: (e) => {
+					// 框已经属于别的元素：在提示里给回原来的字
+					if (anchorRef.current !== anchor)
+						showToast({
+							tone: "err",
+							text: t("artifacts.comments.failedOther", {
+								reason: describeError(e, t),
+							}),
+							action: {
+								label: t("artifacts.comments.copyBody"),
+								run: () => void copyWithToast(text),
+							},
+						});
+				},
+			},
 		);
 	};
 
@@ -132,6 +165,7 @@ export function CommentBox({
 				placeholder={t("artifacts.comments.placeholder")}
 				onChange={(e) => setBody(e.target.value)}
 				onKeyDown={(e) => {
+					if (isImeKeyEvent(e.nativeEvent)) return;
 					if (e.key === "Escape") {
 						e.preventDefault();
 						e.stopPropagation();
@@ -143,7 +177,7 @@ export function CommentBox({
 				}}
 				className={COMMENT_FIELD}
 			/>
-			{create.isError && (
+			{create.isError && create.variables.anchor === anchor && (
 				<p role="alert" className="break-words text-err text-xs">
 					{describeError(create.error, t)}
 				</p>

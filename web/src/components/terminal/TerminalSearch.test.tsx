@@ -101,6 +101,9 @@ describe("终端回滚搜索", () => {
 			"无结果",
 		);
 
+		// 输入法组字中的 Esc 是取消候选：搜索条不收起
+		fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+		expect(screen.getByTestId("terminal-search")).toBeInTheDocument();
 		fireEvent.keyDown(input, { key: "Escape" });
 		expect(screen.queryByTestId("terminal-search")).toBeNull();
 		expect(term.clearSearch).toHaveBeenCalled();

@@ -1,7 +1,7 @@
 /**
  * 新建 / 编辑 Space：名称、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
  * 服务端 409 `coordinator_unavailable` 显示其 `message`，`space_name_taken` 标在名称框上。新建成功后跳到 Space 页。
- * 编辑时改动过就拦下后退（`useBackGuard`），确认放弃才关；保存始终写回打开时的那个 Space。
+ * 编辑时改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭与点遮罩，确认放弃才关（「取消」直接放弃）；保存始终写回打开时的那个 Space。
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -106,7 +106,7 @@ export function SpaceDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			onClose={() => void leave()}
 			title={space ? t("space.edit") : t("space.new")}
 			footer={
 				<>

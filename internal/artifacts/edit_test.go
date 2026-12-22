@@ -84,10 +84,11 @@ func TestEditElement(t *testing.T) {
 	h1 := strings.Index(src, "<h1")
 
 	// 改 color：只有那个起始标签的 style 变了，原有的 margin 还在；落成一个用户版本
-	got, err := e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#ff0000"}})
+	got, delta, err := e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#ff0000"}})
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Version)
 	v2 := readFile(t, e.s, a.ID, 2, "index.html")
+	assert.Equal(t, strings.Index(v2, `<p id="x">`)-strings.Index(readFile(t, e.s, a.ID, 1, "index.html"), `<p id="x">`), delta, "后面的元素正好后移 delta 字节")
 	assert.Equal(t, strings.Replace(src, `<h1 style="margin: 8px">`, `<h1 style="margin: 8px; color: #ff0000">`, 1), v2)
 	vs, err := e.s.Versions(ctx, a.ID)
 	require.NoError(t, err)
@@ -96,19 +97,20 @@ func TestEditElement(t *testing.T) {
 	// 改文字（同时改样式）：文字里的 <script> 被转义
 	p := strings.Index(v2, `<p id="x">`)
 	text := `新的 <script>alert(1)</script> & 文字`
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 2, Path: "index.html", Offset: p, Tag: "p", Text: &text, Style: map[string]string{"text-align": "center"}})
+	_, delta, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 2, Path: "index.html", Offset: p, Tag: "p", Text: &text, Style: map[string]string{"text-align": "center"}})
 	require.NoError(t, err)
 	v3 := readFile(t, e.s, a.ID, 3, "index.html")
+	assert.Equal(t, len(v3)-len(v2), delta, "长度差按 UTF-8 字节算")
 	assert.Contains(t, v3, `<p style="text-align: center" id="x">新的 &lt;script&gt;alert(1)&lt;/script&gt; &amp; 文字</p>`)
 	assert.NotContains(t, v3, "<script>")
 
 	// 含子元素的标签改文字被拒，不落版本
 	div := strings.Index(v3, "<div")
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: div, Tag: "div", Text: new("x")})
+	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: div, Tag: "div", Text: new("x")})
 	assert.Equal(t, CodeInvalid, code(err))
 
 	// 偏移处的标签与 Tag 不符回 conflict，带 state
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: div, Tag: "section", Style: map[string]string{"color": "#000000"}})
+	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: div, Tag: "section", Style: map[string]string{"color": "#000000"}})
 	require.Equal(t, CodeConflict, code(err))
 	oe, _ := AsOpError(err)
 	require.NotNil(t, oe.State)
@@ -116,7 +118,7 @@ func TestEditElement(t *testing.T) {
 	assert.Equal(t, []string{"index.html"}, oe.State.Changed)
 
 	// 文件在 baseVersion 之后被改过：走 Write 的并发规则回 conflict
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#00ff00"}})
+	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#00ff00"}})
 	assert.Equal(t, CodeConflict, code(err))
 
 	// 非法值、未知属性、没有改动、非 HTML 文件、script 的文字
@@ -129,7 +131,7 @@ func TestEditElement(t *testing.T) {
 		{BaseVersion: 3, Path: "index.html", Offset: h1, Tag: "H1", Style: map[string]string{"color": "#000000"}},
 	}
 	for i, b := range bad {
-		_, err = e.s.EditElement(ctx, a.ID, b)
+		_, _, err = e.s.EditElement(ctx, a.ID, b)
 		assert.Equal(t, CodeInvalid, code(err), "第 %d 条", i)
 	}
 	cur, err := e.s.Get(ctx, a.ID)
@@ -139,7 +141,7 @@ func TestEditElement(t *testing.T) {
 	// 回收站里不能编辑
 	_, err = e.s.Delete(ctx, a.ID)
 	require.NoError(t, err)
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#000000"}})
+	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 3, Path: "index.html", Offset: h1, Tag: "h1", Style: map[string]string{"color": "#000000"}})
 	assert.Equal(t, CodeDeleted, code(err))
 }
 
@@ -155,7 +157,7 @@ func TestEditElementWithSourceMark(t *testing.T) {
 	require.NotNil(t, m, marked)
 	off, err := strconv.Atoi(m[1])
 	require.NoError(t, err)
-	_, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: off, Tag: "li", Text: new("第二项"), Style: map[string]string{"font-weight": "700"}})
+	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: off, Tag: "li", Text: new("第二项"), Style: map[string]string{"font-weight": "700"}})
 	require.NoError(t, err)
 	assert.Equal(t, strings.Replace(src, `<li class="b">第二</li>`, `<li style="font-weight: 700" class="b">第二项</li>`, 1), readFile(t, e.s, a.ID, 2, "index.html"))
 }

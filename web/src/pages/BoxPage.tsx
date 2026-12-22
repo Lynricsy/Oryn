@@ -466,19 +466,19 @@ function BoxHeaderActions({
 	);
 }
 
+/** 按 Box 重建：同一页实例换了 Box（后退 / 前进）时，前一台的对话框、错误与迟到的删除结果都不带过来。 */
 export function BoxPage(): ReactNode {
-	const { t } = useTranslation();
 	const { boxId = "" } = useParams();
+	return <BoxView key={boxId} boxId={boxId} />;
+}
+
+function BoxView({ boxId }: { boxId: string }): ReactNode {
+	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
 	const chromeLeft = usePageChromeLeft();
 	const box = useBox(boxId);
-	// 对话框记下为哪台 Box 打开：同一页实例换了 boxId（后退 / 前进）就关掉，表单草稿不能落到另一台（渲染期派生）
-	const [dialog, setDialog] = useState<(BoxDialog & { boxId: string }) | null>(
-		null,
-	);
-	if (dialog && dialog.boxId !== boxId) setDialog(null);
-	const openDialog = (d: BoxDialog) => setDialog({ ...d, boxId });
+	const [dialog, setDialog] = useState<BoxDialog | null>(null);
 	const [error, setError] = useState<unknown>(null);
 	if (
 		box.isError &&
@@ -519,7 +519,7 @@ export function BoxPage(): ReactNode {
 				{box.data && (
 					<BoxHeaderActions
 						box={box.data}
-						onDialog={openDialog}
+						onDialog={setDialog}
 						onError={setError}
 					/>
 				)}
@@ -544,7 +544,7 @@ export function BoxPage(): ReactNode {
 					<BoxBody
 						box={box.data}
 						error={error}
-						onDialog={openDialog}
+						onDialog={setDialog}
 						onError={setError}
 					/>
 				)}

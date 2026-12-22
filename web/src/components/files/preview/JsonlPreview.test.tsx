@@ -200,7 +200,7 @@ describe("FileViewer 里的 JSONL", () => {
 			/>,
 		);
 		expect(await selected()).toBe('{"id":280}');
-		expect(screen.queryByText(/256/)).toBeNull();
+		expect(screen.queryByText(/只读显示前/)).toBeNull();
 	});
 
 	it("外部跳转撤销后，之前在预览里的跳行不会复活", async () => {

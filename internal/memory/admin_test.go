@@ -705,6 +705,64 @@ func TestCandidateRejectLeavesHindsightUntouched(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, memErr(t, e.svc.RejectCandidate(ctx, "mcd_01J00000000000000000000003")).Status)
 }
 
+// 早先建出的模型没有每周全量刷新，还会读同项目的另一篇摘要：内容只增不减，每次刷新都把它重复计入输入。
+// 启动后补上缺的字段，其余字段、别人建的模型和已有的计划不动；补完再跑一次不再写。
+func TestMemoryAdminAlignModelTriggers(t *testing.T) {
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	old := func() map[string]any {
+		return map[string]any{
+			"mode": "delta", "refresh_after_consolidation": true, "tags_match": "all_strict",
+			"full_refresh_cron": nil, "exclude_mental_models": false,
+		}
+	}
+	f.addModel("project-decisions-prj_a", "project:prj_a")
+	f.addModel("project-conventions-prj_a", "project:prj_a")
+	f.addModel(memory.UserPrefsModelID, memory.GlobalTag)
+	f.addModel("hand-made", "project:prj_a")
+	f.with(func(f *admFake) {
+		for _, m := range f.models {
+			m.Trigger = old()
+		}
+		f.models["project-conventions-prj_a"].Trigger["full_refresh_cron"] = "0 5 * * *"
+	})
+
+	// 总开关关闭时不动，也不算完成
+	base := f.srv.URL
+	_, err := e.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: false, HindsightURL: &base})
+	require.NoError(t, err)
+	done, err := e.svc.AlignModelTriggers(ctx)
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Empty(t, f.patches)
+
+	_, err = e.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: true, HindsightURL: &base})
+	require.NoError(t, err)
+	done, err = e.svc.AlignModelTriggers(ctx)
+	require.NoError(t, err)
+	assert.True(t, done)
+	want := func(cron string) map[string]any {
+		return map[string]any{
+			"mode": "delta", "refresh_after_consolidation": true, "tags_match": "all_strict",
+			"full_refresh_cron": cron, "exclude_mental_models": true,
+		}
+	}
+	var patched int
+	f.with(func(f *admFake) {
+		assert.Equal(t, want("0 3 * * 0"), f.models["project-decisions-prj_a"].Trigger)
+		assert.Equal(t, want("0 3 * * 0"), f.models[memory.UserPrefsModelID].Trigger)
+		assert.Equal(t, want("0 5 * * *"), f.models["project-conventions-prj_a"].Trigger, "已有的计划保留")
+		assert.Equal(t, old(), f.models["hand-made"].Trigger, "不是 Oryn 建的模型不碰")
+		assert.Empty(t, f.refresh, "对齐本身不提交刷新")
+		patched = len(f.patches)
+	})
+	done, err = e.svc.AlignModelTriggers(ctx)
+	require.NoError(t, err)
+	assert.True(t, done)
+	f.with(func(f *admFake) { assert.Len(t, f.patches, patched, "已对齐后不再写") })
+}
+
 // R20：全局记忆的新建、改写（同一 document_id + replace）与删除；R21：每次变动后刷新 user-preferences。
 func TestMemoryAdminGlobalMemory(t *testing.T) {
 	ctx := context.Background()

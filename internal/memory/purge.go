@@ -299,10 +299,11 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 }
 
 // RunTombstones 是后台循环：每分钟重试到期的删除、检查遗忘后待刷新的 mental model，并在记忆启用时保证
-// user-preferences 存在。ctx 取消时返回。
+// user-preferences 存在；已有 mental model 的刷新策略每个进程对齐一次。ctx 取消时返回。
 func (s *Service) RunTombstones(ctx context.Context) {
 	t := time.NewTicker(tombstoneInterval)
 	defer t.Stop()
+	aligned := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -318,6 +319,12 @@ func (s *Service) RunTombstones(ctx context.Context) {
 		if err := s.EnsureUserPrefs(ctx); err != nil && ctx.Err() == nil {
 			// Hindsight 停机时每分钟都会失败，只记调试日志；状态页会显示不可达
 			slog.Debug("创建 user-preferences 失败", "err", err)
+		}
+		if !aligned {
+			var err error
+			if aligned, err = s.AlignModelTriggers(ctx); err != nil && ctx.Err() == nil {
+				slog.Debug("对齐 mental model 刷新策略失败", "err", err)
+			}
 		}
 	}
 }

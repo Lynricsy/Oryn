@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
 import { GLYPH } from "../lib/composer-glyphs";
+import { encodeSyncState } from "../lib/composer-sync-state";
 import { resetComposerDrafts } from "../state/composer-drafts";
 import {
 	onComposerDraftEvent,
@@ -299,6 +300,7 @@ describe("首页草稿", () => {
 			state: "",
 			updatedAt: 1,
 			conflicts: [],
+			withheld: { rev: 0, items: [] },
 		};
 		renderHome();
 		await waitFor(() => expect(prompt()).toHaveValue("手机起草"));
@@ -324,6 +326,43 @@ describe("首页草稿", () => {
 			homeDraft: { rev: 5, edited: false },
 		});
 		expect(prompt()).toHaveValue("");
+	});
+});
+
+describe("首页的不可发送附件（T28）", () => {
+	const image = {
+		key: "k1",
+		name: "shot.png",
+		size: 3,
+		attachment: {
+			id: "att_SHOT",
+			name: "shot.png",
+			mime: "image/png",
+			size: 3,
+			sha256: "0",
+			createdAt: 1,
+		},
+	};
+	it("草稿里有打过码的原图：建线程时不带它，其他附件照常", async () => {
+		const notes = {
+			...image,
+			key: "k2",
+			name: "n.txt",
+			attachment: { ...image.attachment, id: "att_NOTES", mime: "text/plain" },
+		};
+		remoteDraft = {
+			rev: 3,
+			text: "看看",
+			state: encodeSyncState([], [image, notes]),
+			updatedAt: 1,
+			conflicts: [],
+			withheld: { rev: 1, items: [{ ref: "att_SHOT", marks: ["m1"] }] },
+		};
+		renderHome();
+		await screen.findByText(i18n.t("attachments.withheld"));
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toMatchObject({ attachments: ["att_NOTES"] });
 	});
 });
 
@@ -726,6 +765,7 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			state: "",
 			updatedAt: 1,
 			conflicts: [],
+			withheld: { rev: 0, items: [] },
 		};
 		renderHome();
 		await waitFor(() => expect(prompt()).toHaveValue("旧稿"));

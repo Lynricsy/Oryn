@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // mcpAccessHome 是有一台 mail 服务器的全局 mcp.json。
@@ -192,4 +195,90 @@ func TestMCPChangedThreads(t *testing.T) {
 	got, err = ge.c.mcpChangedThreads(ge.ctx, open, tool)
 	require.NoError(t, err)
 	assert.True(t, got[mainA.ID] && got[primary.ID] && !got[mainB.ID], "工具单独只给 Beta：其余 Bot 丢了这个工具")
+}
+
+// 按 Bot 名单取助手对话：没有 bot_id 的旧对话只跟着 include_primary 走，与名单里有几个 Bot、主 Bot 排在第几个无关；
+// 名单外的 Bot、已归档的对话与普通线程都不选。
+func TestListAssistantThreadIDsByBots(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t, ctx, t.TempDir())
+	t.Cleanup(func() { _ = st.Close() })
+	const p, a, b, c = bots.PrimaryID, "bot_a", "bot_b", "bot_c"
+	for _, id := range []string{a, b, c} {
+		require.NoError(t, st.Q.InsertBot(ctx, db.InsertBotParams{ID: id, ShortID: id, Persona: "p", CreatedAt: 1, UpdatedAt: 1, CreatedBy: bots.CreatedByOwner}))
+	}
+	for _, r := range []struct {
+		id, kind      string
+		bot, archived any
+	}{
+		{"T-legacy", "assistant", nil, nil},
+		{"T-primary", "assistant", p, nil},
+		{"T-a", "assistant", a, nil},
+		{"T-b", "assistant", b, nil},
+		{"T-c", "assistant", c, nil},
+		{"T-legacy-archived", "assistant", nil, 1},
+		{"T-a-archived", "assistant", a, 1},
+		{"T-work", "work", nil, nil},
+	} {
+		_, err := st.DB.ExecContext(ctx, `INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind, bot_id, archived_at)
+			VALUES (?, 'auto', 'idle', 0, 'd', 1, 1, ?, ?, ?)`, r.id, r.kind, r.bot, r.archived)
+		require.NoError(t, err, r.id)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		bots    []string
+		primary bool
+		want    []string
+	}{
+		{"只有主 Bot", []string{p}, true, []string{"T-legacy", "T-primary"}},
+		{"只有一个专职 Bot", []string{a}, false, []string{"T-a"}},
+		{"主 Bot 在最前", []string{p, a, b}, true, []string{"T-legacy", "T-primary", "T-a", "T-b"}},
+		{"主 Bot 在中间", []string{a, p, b}, true, []string{"T-legacy", "T-primary", "T-a", "T-b"}},
+		{"主 Bot 在最后", []string{a, p}, true, []string{"T-legacy", "T-primary", "T-a"}},
+		{"多个专职 Bot", []string{a, b}, false, []string{"T-a", "T-b"}},
+		{"空名单", nil, false, nil},
+		{"空名单加主 Bot", nil, true, []string{"T-legacy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var ids []*string
+			for _, id := range tc.bots {
+				ids = append(ids, &id)
+			}
+			got, err := st.Q.ListAssistantThreadIDsByBots(ctx, db.ListAssistantThreadIDsByBotsParams{Bots: ids, IncludePrimary: tc.primary})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, got)
+		})
+	}
+}
+
+// 保存规则后，范围变了的 Bot 正在运行的对话真的收到重连命令：从所有 Bot 收窄到 Alpha 时，Beta、主 Bot 与没有 bot_id 的
+// 旧对话各收到一次，Alpha 不受打扰。
+func TestPutMCPServerAccessReconnects(t *testing.T) {
+	ge := newGateEnv(t)
+	ge.c.SetAgentConfig(mcpAccessHome, nil)
+	a, mainA := ge.specialBot("Alpha", bots.CreatedByOwner)
+	_, mainB := ge.specialBot("Beta", bots.CreatedByOwner)
+	primary, legacy := ge.assistant(), ge.assistant()
+	_, err := ge.st.DB.ExecContext(ge.ctx, `UPDATE threads SET bot_id = NULL WHERE id = ?`, legacy.ID)
+	require.NoError(t, err)
+	for _, id := range []string{mainA.ID, mainB.ID, primary.ID, legacy.ID} {
+		require.Eventually(t, func() bool { return ge.row(id).State == threads.StateIdle }, 20*time.Second, 20*time.Millisecond)
+	}
+	reconnects := func(id string) (names []string) {
+		for _, line := range ge.orbs.Commands(id) {
+			var f struct{ Type, Name, Action string }
+			require.NoError(t, json.Unmarshal([]byte(line), &f))
+			if f.Type == "mcp_action" && f.Action == "reconnect" {
+				names = append(names, f.Name)
+			}
+		}
+		return names
+	}
+
+	require.NoError(t, ge.c.PutMCPServerAccess(ge.ctx, "mail", apigen.McpServerAccessInput{Bots: []apigen.BotID{a.ID}, Tools: []apigen.McpToolAccess{}}))
+	for name, id := range map[string]string{"Beta": mainB.ID, "主 Bot": primary.ID, "没有 bot_id 的旧对话": legacy.ID} {
+		assert.Eventually(t, func() bool { return slices.Equal(reconnects(id), []string{"mail"}) }, 5*time.Second, 10*time.Millisecond, name)
+	}
+	assert.Empty(t, reconnects(mainA.ID), "Alpha 的范围没变")
 }

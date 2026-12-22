@@ -122,6 +122,8 @@ export interface PageSelection {
 	loc?: string | null;
 	/** 元素的文本没有读完就停了（`text` 不足上限也可能缺后半段）；读完了、旧运行时都不带。 */
 	textCut?: boolean;
+	/** `src` 属于哪个版本的文件：页面这次响应的版本（运行时配置的 `version`）；配置里没有时不带。 */
+	version?: number;
 }
 
 /** 父页面 → 页面。 */
@@ -137,8 +139,11 @@ export type ParentMessage = Envelope &
 		| { kind: "select-leave" }
 		/** 用帧视口坐标选取，回 `select`（带 `at`）。 */
 		| { kind: "select-pick"; x: number; y: number }
-		/** 选中这个偏移的元素并回 `select`（找不到回 `selection: null`）；`null` 只清掉选中，不回消息。 */
-		| { kind: "select-source"; src: number | null }
+		/**
+		 * 选中这个偏移的元素并回 `select`（找不到回 `selection: null`）；`null` 只清掉选中，不回消息。
+		 * `restore`：重载后恢复之前的选中，值是 `src` 所属的版本。页面不是这个版本、或这次加载以来用户已经点选过，就整条忽略。
+		 */
+		| { kind: "select-source"; src: number | null; restore?: number }
 		| { kind: "select-pins"; pins: SelectPin[] }
 		/** 查看器：画评论图钉（类型化锚点）。 */
 		| { kind: "anchor-pins"; pins: AnchorPin[] }
@@ -165,12 +170,14 @@ export type PageMessage = Envelope &
 	/** `params` 是页面声明的调节参数（规整后，「参数名 → 定义」）；父页面用 `parseParamsDecl` 再校验一遍。 */
 
 	/** `design` 只在设计画布的 dev 帧里有（引擎入口随运行时配置给出）。 */
-	/** `path` 是当前文档在版本里的路径（运行时配置的 `path`）：帧内跳到别的页面后，父页面据此知道声明属于哪个文件。 */
+	/** `path` 是当前文档在版本里的路径（运行时配置的 `path`）：帧内跳到别的页面后，父页面据此知道声明属于哪个文件。
+	 * `version` 是这次响应的版本：父页面据此把记着的源码偏移换算过来。 */
 	(
 		| {
 				kind: "ready";
 				params: Record<string, unknown>;
 				path?: string;
+				version?: number;
 				design?: DesignFrameInfo;
 		  }
 		| { kind: "scroll"; x: number; y: number }
@@ -259,6 +266,11 @@ function isCoord(x: unknown): x is number {
 
 function isOffset(x: unknown): x is number {
 	return typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+}
+
+/** 版本号（从 1 起）。 */
+export function isVersion(x: unknown): x is number {
+	return isOffset(x) && x > 0;
 }
 
 // 偏移或 `null`；都不是时为 `undefined`
@@ -369,7 +381,11 @@ function parseSelectRequest(head: Envelope, m: Checked): ParentMessage | null {
 			return { ...head, kind: m.kind };
 		case "select-source": {
 			const src = offsetOrNull(m.src);
-			return src === undefined ? null : { ...head, kind: m.kind, src };
+			if (src === undefined) return null;
+			if (m.restore === undefined) return { ...head, kind: m.kind, src };
+			return isVersion(m.restore)
+				? { ...head, kind: m.kind, src, restore: m.restore }
+				: null;
 		}
 		case "select-locate":
 			return isOffset(m.src) ? { ...head, kind: m.kind, src: m.src } : null;
@@ -440,7 +456,7 @@ export function parseDesignInfo(x: unknown): DesignFrameInfo | null {
 function parseSelection(x: unknown): PageSelection | null {
 	if (!isFields(x)) return null;
 	const src = offsetOrNull(x.src);
-	const { path, tag, text, textOnly, style, loc, textCut } = x;
+	const { path, tag, text, textOnly, style, loc, textCut, version } = x;
 	if (
 		src === undefined ||
 		typeof path !== "string" ||
@@ -451,7 +467,8 @@ function parseSelection(x: unknown): PageSelection | null {
 		typeof textOnly !== "boolean" ||
 		!isFields(style) ||
 		(loc !== undefined && loc !== null && !isLoc(loc)) ||
-		(textCut !== undefined && typeof textCut !== "boolean")
+		(textCut !== undefined && typeof textCut !== "boolean") ||
+		(version !== undefined && !isVersion(version))
 	) {
 		return null;
 	}
@@ -464,6 +481,7 @@ function parseSelection(x: unknown): PageSelection | null {
 	const out: PageSelection = { path, src, tag, text, textOnly, style: values };
 	if (loc !== undefined) out.loc = loc;
 	if (textCut) out.textCut = true;
+	if (version !== undefined) out.version = version;
 	return out;
 }
 
@@ -553,6 +571,10 @@ export function parsePageMessage(data: unknown): PageMessage | null {
 				params: m.params,
 			};
 			if (m.path !== undefined) ready.path = m.path;
+			if (m.version !== undefined) {
+				if (!isVersion(m.version)) return null;
+				ready.version = m.version;
+			}
 			if (m.design === undefined) return ready;
 			const design = parseDesignInfo(m.design);
 			return design ? { ...ready, design } : null;

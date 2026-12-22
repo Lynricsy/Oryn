@@ -1,0 +1,314 @@
+/**
+ * 不可发送的附件（T28）：给图片打码后，原图不再交给 agent，直到主人明确恢复。服务端规则见 `internal/threads/withheld.go`。
+ *
+ * 记录按输入框（线程或首页）存在服务端，与草稿分开；这里是它的本机副本，加上还没存上的登记：
+ * - 登记（`withholdAttachments`）当即在本机生效，随后存到服务端，失败会重试；没存上之前 `settleWithheld` 一直拒绝，
+ *   输入区据此既不发送、也不让打码副本进草稿。没存上的登记另记在 localStorage，刷新、关页面后接着存。
+ * - 恢复（`releaseAttachments`）只撤销主人当时看得到的标记，服务端应答后才在本机生效：同时别的设备又打了码的仍不可发送。
+ * ref 是附件条目的 key（上传完成前就能登记）或线程附件 / 文件库文件的 id，两者都记。
+ */
+import { createStore, useStore } from "zustand";
+import { ApiError, api, type Schemas, unwrap } from "../api/client";
+import i18n from "../i18n";
+import { composerDeviceId } from "../lib/composer-device";
+import { HOME_COMPOSER } from "./composer-drafts";
+
+/** ref → 还有效的标记。 */
+export type WithheldRecord = ReadonlyMap<string, readonly string[]>;
+type ServerRecord = Schemas["WithheldAttachments"];
+
+/** 附件条目里与记录有关的部分。 */
+export interface WithheldTarget {
+	key: string;
+	attachment?: { id: string };
+	libraryFile?: { id: string };
+}
+
+interface Pending {
+	id: string;
+	scope: string;
+	refs: readonly string[];
+	marks: readonly string[];
+}
+
+const EMPTY: WithheldRecord = new Map();
+const PENDING_KEY = "oryn.withheld:";
+const RETRY_MS = 5_000;
+/** 一次请求的时限：过了就当没存上（发送停下来提示，可以重试）。 */
+const REQUEST_TIMEOUT_MS = 15_000;
+
+const server = new Map<string, ServerRecord>();
+let pending: Pending[] | null = null;
+const flushing = new Map<string, Promise<void>>();
+const retries = new Map<string, ReturnType<typeof setTimeout>>();
+const records = createStore<Record<string, WithheldRecord>>(() => ({}));
+
+/** 还没存上的登记；第一次用时接上以前页面留下的（重放是安全的：撤销过的标记在服务端不会复活）。 */
+function pendingList(): Pending[] {
+	if (pending) return pending;
+	pending = [];
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const k = localStorage.key(i);
+			if (!k?.startsWith(PENDING_KEY)) continue;
+			const p = JSON.parse(localStorage.getItem(k) ?? "null") as Pending | null;
+			if (p?.id && p.scope && p.refs?.length && p.marks?.length)
+				pending.push(p);
+		}
+	} catch {
+		// 存储不可用：只在本页内重试
+	}
+	return pending;
+}
+
+function persist(p: Pending, keep: boolean) {
+	try {
+		if (keep) localStorage.setItem(PENDING_KEY + p.id, JSON.stringify(p));
+		else localStorage.removeItem(PENDING_KEY + p.id);
+	} catch {
+		// 同上
+	}
+}
+
+function publish(scope: string) {
+	const all = new Map<string, Set<string>>();
+	const add = (ref: string, marks: readonly string[]) => {
+		const s = all.get(ref) ?? new Set();
+		for (const m of marks) s.add(m);
+		all.set(ref, s);
+	};
+	for (const i of server.get(scope)?.items ?? []) add(i.ref, i.marks);
+	for (const p of pendingList())
+		if (p.scope === scope) for (const ref of p.refs) add(ref, p.marks);
+	const cur = records.getState()[scope] ?? EMPTY;
+	const same =
+		cur.size === all.size &&
+		[...all].every(([ref, marks]) => {
+			const m = cur.get(ref);
+			return m?.length === marks.size && m.every((x) => marks.has(x));
+		});
+	// 没有变化时保持同一个对象：附件列表据此判断要不要重算
+	if (same) return;
+	records.setState({
+		[scope]: new Map([...all].map(([ref, marks]) => [ref, [...marks]])),
+	});
+}
+
+/** 服务端的记录到了（随草稿取回、推送后重取、登记与恢复的应答）；比手上旧的丢弃。 */
+export function applyWithheld(scope: string, rec: ServerRecord): void {
+	const cur = server.get(scope);
+	if (cur && rec.rev < cur.rev) return;
+	server.set(scope, rec);
+	publish(scope);
+}
+
+export function withheldRefs(item: WithheldTarget): string[] {
+	return [item.key, item.attachment?.id, item.libraryFile?.id].filter(
+		(r): r is string => !!r,
+	);
+}
+
+export function withheldMarks(
+	record: WithheldRecord,
+	item: WithheldTarget,
+): string[] {
+	return [
+		...new Set(withheldRefs(item).flatMap((ref) => record.get(ref) ?? [])),
+	];
+}
+
+export function getWithheld(scope: string): WithheldRecord {
+	pendingList();
+	return records.getState()[scope] ?? EMPTY;
+}
+
+/** 一个输入框的记录；不给 `scope`（不带草稿的输入框）时恒为空。 */
+export function useWithheld(scope: string | undefined): WithheldRecord {
+	return useStore(records, (s) => (scope && s[scope]) || EMPTY);
+}
+
+let seq = 0;
+const PREFIX = Math.random().toString(36).slice(2, 12);
+/** 一次打码用的标记：各设备、各次互不相同；撤销过的不能再用。 */
+export const newWithholdMark = () => `w-${PREFIX}-${++seq}`;
+
+function post(
+	scope: string,
+	refs: readonly string[],
+	marks: readonly string[],
+	release: boolean,
+): Promise<ServerRecord> {
+	const options = {
+		body: { refs: [...refs], marks: [...marks], device: composerDeviceId() },
+		// 画完紧接着关页面也要送到
+		keepalive: true,
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+	};
+	if (scope === HOME_COMPOSER)
+		return unwrap(
+			release
+				? api.POST("/api/v1/composer/home-draft/withheld/release", options)
+				: api.POST("/api/v1/composer/home-draft/withheld", options),
+		);
+	const thread = { ...options, params: { path: { id: scope } } };
+	return unwrap(
+		release
+			? api.POST("/api/v1/threads/{id}/composer-draft/withheld/release", thread)
+			: api.POST("/api/v1/threads/{id}/composer-draft/withheld", thread),
+	);
+}
+
+/** 服务端说不存在的附件 id（已删除，发不出去）；不是这种错误时返回空。 */
+function missingRefs(e: unknown): string[] {
+	if (!(e instanceof ApiError) || e.code !== "attachment_not_found") return [];
+	const ids = (e.body as { attachmentIds?: unknown } | null)?.attachmentIds;
+	return Array.isArray(ids)
+		? ids.filter((x): x is string => typeof x === "string")
+		: [];
+}
+
+/** 逐条存上登记；已不存在的附件从中去掉（key 照记）。 */
+async function flush(scope: string): Promise<void> {
+	for (;;) {
+		const p = pendingList().find((x) => x.scope === scope);
+		if (!p) {
+			// 与「没有了」的判断同一拍放开：紧接着的新登记会另起一轮，不会挂在已结束的这一轮上
+			flushing.delete(scope);
+			return;
+		}
+		let refs = p.refs;
+		let saved: ServerRecord | null = null;
+		while (!saved && refs.length > 0) {
+			try {
+				saved = await post(scope, refs, p.marks, false);
+			} catch (e) {
+				const gone = missingRefs(e);
+				const left = refs.filter((r) => !gone.includes(r));
+				if (left.length === refs.length) throw e;
+				refs = left;
+			}
+		}
+		pending = pendingList().filter((x) => x !== p);
+		persist(p, false);
+		if (saved) applyWithheld(scope, saved);
+		publish(scope);
+	}
+}
+
+function startFlush(scope: string): Promise<void> {
+	const running = flushing.get(scope);
+	if (running) return running;
+	clearTimeout(retries.get(scope));
+	retries.delete(scope);
+	const run = flush(scope).catch((e: unknown) => {
+		flushing.delete(scope);
+		retries.set(
+			scope,
+			setTimeout(() => void startFlush(scope).catch(() => undefined), RETRY_MS),
+		);
+		throw e;
+	});
+	flushing.set(scope, run);
+	return run;
+}
+
+/** 登记为不可发送：本机当即生效，后台存到服务端。 */
+export function withholdAttachments(
+	scope: string,
+	refs: readonly string[],
+	marks: readonly string[],
+): void {
+	const have = getWithheld(scope);
+	const todo = refs.filter((r) => marks.some((m) => !have.get(r)?.includes(m)));
+	if (todo.length === 0 || marks.length === 0) return;
+	const p = { id: newWithholdMark(), scope, refs: todo, marks: [...marks] };
+	pendingList().push(p);
+	persist(p, true);
+	publish(scope);
+	void startFlush(scope).catch(() => undefined);
+}
+
+const mirrored = new Set<string>();
+
+/**
+ * 标记只记在条目 key 上时（打码时原图还没传完），补到它的附件 id 上：服务端按 id 把关。每个标记只补一次——
+ * id 上撤销过的标记不会复活，应答里也就一直没有它。
+ */
+export function mirrorWithheld(scope: string, item: WithheldTarget): void {
+	const marks = withheldMarks(getWithheld(scope), item);
+	for (const ref of withheldRefs(item)) {
+		if (ref === item.key) continue;
+		const todo = marks.filter((m) => {
+			const id = `${scope} ${ref} ${m}`;
+			if (mirrored.has(id)) return false;
+			mirrored.add(id);
+			return true;
+		});
+		if (todo.length > 0) withholdAttachments(scope, [ref], todo);
+	}
+}
+
+/** 全部登记存上才完成；存不上时以可读的错误拒绝（登记留着，稍后与下次调用时重试）。没有时返回 undefined。 */
+function settlePending(scope: string): Promise<void> | undefined {
+	if (!pendingList().some((p) => p.scope === scope)) return undefined;
+	// 正在跑的那一轮可能就要失败：失败了当即再试一次，不让主人等到下次重试
+	const running = flushing.get(scope);
+	const run = running
+		? running.catch(() => startFlush(scope))
+		: startFlush(scope);
+	return run.catch(() => {
+		throw new Error(i18n.t("attachments.withheldUnsaved"));
+	});
+}
+
+/** 在途的恢复。 */
+const releasing = new Map<string, Promise<unknown>>();
+
+/**
+ * 有没存上的登记或在途的恢复时返回一个 Promise：都存好才完成，存不上时拒绝，调用方不发送、不清草稿。
+ * 都存好了返回 undefined，调用方保持同步。
+ */
+export function settleWithheld(scope: string): Promise<void> | undefined {
+	const release = releasing.get(scope);
+	if (!release) return settlePending(scope);
+	return release.then(() => settlePending(scope));
+}
+
+/** 接着存以前没存上的登记（开始同步这个输入框、重新连上时调用）。 */
+export function resumeWithheld(scope: string): void {
+	publish(scope);
+	void settlePending(scope)?.catch(() => undefined);
+}
+
+/** 撤销这些标记；服务端应答后才生效，失败时抛出、附件仍不可发送。 */
+export async function releaseAttachments(
+	scope: string,
+	refs: readonly string[],
+	marks: readonly string[],
+): Promise<void> {
+	if (refs.length === 0 || marks.length === 0) return;
+	const prev = releasing.get(scope);
+	const run = (async () => {
+		await prev?.catch(() => undefined);
+		await settlePending(scope);
+		applyWithheld(scope, await post(scope, refs, marks, true));
+	})();
+	releasing.set(scope, run);
+	try {
+		await run;
+	} finally {
+		if (releasing.get(scope) === run) releasing.delete(scope);
+	}
+}
+
+/** 仅测试用。 */
+export function resetWithheld(): void {
+	for (const t of retries.values()) clearTimeout(t);
+	retries.clear();
+	flushing.clear();
+	releasing.clear();
+	server.clear();
+	mirrored.clear();
+	pending = null;
+	records.setState({}, true);
+}
