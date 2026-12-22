@@ -4981,6 +4981,7 @@
 					"headChanged": "head changed"
 				},
 				"note": {
+					"rateLimited": "GitHub API quota used up; continues automatically at {{time}}. Below is the progress before that.",
 					"timeout": "Stopped waiting at the time limit; some checks are still running.",
 					"background": "A new message arrived, so the wait moved to a background job. Below is the progress at that moment; the background job has the final result.",
 					"aborted": "Waiting was aborted; checks may still be running.",

@@ -132,6 +132,9 @@ func (s *Server) etagged(h http.HandlerFunc) http.HandlerFunc {
 			tag := `W/"` + hex.EncodeToString(sum[:8]) + `"`
 			w.Header().Set("ETag", tag)
 			if r.Header.Get("If-None-Match") == tag {
+				s.mu.Lock()
+				s.NotModified++
+				s.mu.Unlock()
 				w.Header().Del("Content-Type")
 				w.WriteHeader(http.StatusNotModified)
 				return
