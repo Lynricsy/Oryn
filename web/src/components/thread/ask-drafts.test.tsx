@@ -186,6 +186,11 @@ describe("表单提问", () => {
 	it.each([
 		["密码框", `<label>进门用 <input type="password" name="x"></label>`],
 		["题干要密钥", `<label>API Key： <input name="x"></label>`],
+		["题干在前一段", `<p>请输入部署密码：</p><input name="x">`],
+		[
+			"题干在占位文字",
+			`<label>填这里 <input name="x" placeholder="API Key"></label>`,
+		],
 		["字段名是令牌", `<label>填这里 <input name="access_token"></label>`],
 	])("%s：不留草稿、离开先确认、不取回；其余字段照常保留", (_, secret) => {
 		const name = secret.includes("access_token") ? "access_token" : "x";
@@ -235,6 +240,47 @@ it("分步提问在别处作答：各题写过的文字按题取回，不替它�
 	expect(realtime.uiResponse).not.toHaveBeenCalled();
 	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
 	expect(stored()).not.toContain(LONG);
+});
+
+describe("要密钥的题带选项，在「其他回答」里填了密钥", () => {
+	const KEY = {
+		id: "k",
+		question: "请输入 API Key",
+		options: [{ label: "跳过" }],
+	};
+	it.each<[string, () => ExtensionUiRequest]>([
+		["单题", () => ({ ...request("ask"), questions: [KEY] }) as never],
+		[
+			"分步",
+			() => ({ ...request("ask"), questions: [KEY, STEPS[0]] }) as never,
+		],
+		[
+			"表单",
+			() =>
+				formReq(`<fieldset><legend>请输入 API Key</legend>
+				<label><input type="radio" name="k" value="skip"> 跳过</label>
+				<label><input type="radio" name="k" value="later"> 以后再说</label></fieldset>`),
+		],
+	])("%s：离开先确认，不留草稿，失效后不显示", (_, make) => {
+		setPending(T, [make()]);
+		const view = show(T);
+		type("占位密钥");
+		expect(needsLeaveConfirm()).toBe(true);
+		expect(stored()).not.toContain("占位密钥");
+		view.unmount();
+		show(T);
+		expect(box()).toHaveValue("");
+		type("占位密钥");
+		setPending(T, []);
+		expect(screen.queryByText(/占位密钥/)).toBeNull();
+	});
+
+	it("只选了选项也不留，离开先确认", () => {
+		setPending(T, [{ ...request("ask"), questions: [KEY] } as never]);
+		show(T);
+		fireEvent.click(screen.getByRole("radio"));
+		expect(needsLeaveConfirm()).toBe(true);
+	});
 });
 
 it("刷新页面：读回这个标签页存下的草稿，形状不对的丢弃", async () => {
