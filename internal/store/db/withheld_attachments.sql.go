@@ -10,10 +10,46 @@ import (
 	"strings"
 )
 
+const addLineage = `-- name: AddLineage :execrows
+INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT DO NOTHING
+`
+
+type AddLineageParams struct {
+	Scope    string  `json:"scope"`
+	ThreadID *string `json:"threadId"`
+	Child    string  `json:"child"`
+	Parent   string  `json:"parent"`
+	Kind     string  `json:"kind"`
+	Name     string  `json:"name"`
+	Now      int64   `json:"now"`
+}
+
+func (q *Queries) AddLineage(ctx context.Context, arg AddLineageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, addLineage,
+		arg.Scope,
+		arg.ThreadID,
+		arg.Child,
+		arg.Parent,
+		arg.Kind,
+		arg.Name,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const addWithheldMark = `-- name: AddWithheldMark :execrows
 INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?6)
-ON CONFLICT (scope, ref, mark) DO NOTHING
+SELECT CAST(?1 AS TEXT), ?2, CAST(?3 AS TEXT), CAST(?4 AS TEXT), CAST(?5 AS INTEGER),
+    CAST(?6 AS INTEGER), CAST(?7 AS INTEGER), CAST(?7 AS INTEGER)
+WHERE NOT EXISTS (
+    SELECT 1 FROM withheld_attachments AS w
+    WHERE w.ref = CAST(?3 AS TEXT) AND w.mark = CAST(?4 AS TEXT)
+      AND (w.scope = CAST(?1 AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*'))
 `
 
 type AddWithheldMarkParams struct {
@@ -21,17 +57,20 @@ type AddWithheldMarkParams struct {
 	ThreadID *string `json:"threadId"`
 	Ref      string  `json:"ref"`
 	Mark     string  `json:"mark"`
+	Released int64   `json:"released"`
 	Rev      int64   `json:"rev"`
 	Now      int64   `json:"now"`
 }
 
-// Records a mark; a mark that was already recorded (active or released) is left untouched.
+// Records a mark on one version, active or as a tombstone (released, when a restored version passes its state on). A mark already
+// known for this version is left untouched, so a released one never comes back; file ids are the same version in every composer.
 func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, addWithheldMark,
 		arg.Scope,
 		arg.ThreadID,
 		arg.Ref,
 		arg.Mark,
+		arg.Released,
 		arg.Rev,
 		arg.Now,
 	)
@@ -41,32 +80,22 @@ func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams
 	return result.RowsAffected()
 }
 
-const addWithheldTombstone = `-- name: AddWithheldTombstone :exec
-INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?6)
-ON CONFLICT (scope, ref, mark) DO NOTHING
+const deleteStaleHomeLineage = `-- name: DeleteStaleHomeLineage :execrows
+DELETE FROM attachment_lineage AS l
+WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < ?1
+  AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = l.parent)
+  AND NOT EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = l.parent)
+  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
+    AND (d.child = l.child OR d.parent IN (l.child, l.parent)))
 `
 
-type AddWithheldTombstoneParams struct {
-	Scope    string  `json:"scope"`
-	ThreadID *string `json:"threadId"`
-	Ref      string  `json:"ref"`
-	Mark     string  `json:"mark"`
-	Rev      int64   `json:"rev"`
-	Now      int64   `json:"now"`
-}
-
-// Leaves a tombstone for a released mark that has not arrived yet.
-func (q *Queries) AddWithheldTombstone(ctx context.Context, arg AddWithheldTombstoneParams) error {
-	_, err := q.db.ExecContext(ctx, addWithheldTombstone,
-		arg.Scope,
-		arg.ThreadID,
-		arg.Ref,
-		arg.Mark,
-		arg.Rev,
-		arg.Now,
-	)
-	return err
+// Home composer entries whose file no longer exists and that no derived image refers to (threads take theirs along).
+func (q *Queries) DeleteStaleHomeLineage(ctx context.Context, before int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteStaleHomeLineage, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteStaleHomeWithheldMarks = `-- name: DeleteStaleHomeWithheldMarks :execrows
@@ -94,6 +123,130 @@ func (q *Queries) GetWithheldRev(ctx context.Context) (int64, error) {
 	var rev int64
 	err := row.Scan(&rev)
 	return rev, err
+}
+
+const listLineageOfRef = `-- name: ListLineageOfRef :many
+SELECT scope, thread_id, child, parent, kind, name, created_at FROM attachment_lineage AS l WHERE l.child = ?1 OR l.parent = ?1
+`
+
+// Every recorded relation of a ref (keys: filter by scope).
+func (q *Queries) ListLineageOfRef(ctx context.Context, ref string) ([]AttachmentLineage, error) {
+	rows, err := q.db.QueryContext(ctx, listLineageOfRef, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AttachmentLineage{}
+	for rows.Next() {
+		var i AttachmentLineage
+		if err := rows.Scan(
+			&i.Scope,
+			&i.ThreadID,
+			&i.Child,
+			&i.Parent,
+			&i.Kind,
+			&i.Name,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMarksOfRef = `-- name: ListMarksOfRef :many
+SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE ref = ?1
+`
+
+type ListMarksOfRefRow struct {
+	Scope     string `json:"scope"`
+	Ref       string `json:"ref"`
+	Mark      string `json:"mark"`
+	Released  int64  `json:"released"`
+	Withdrawn int64  `json:"withdrawn"`
+	Rev       int64  `json:"rev"`
+}
+
+// Every mark ever recorded on a ref (keys: filter by scope), including released ones.
+func (q *Queries) ListMarksOfRef(ctx context.Context, ref string) ([]ListMarksOfRefRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMarksOfRef, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMarksOfRefRow{}
+	for rows.Next() {
+		var i ListMarksOfRefRow
+		if err := rows.Scan(
+			&i.Scope,
+			&i.Ref,
+			&i.Mark,
+			&i.Released,
+			&i.Withdrawn,
+			&i.Rev,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMarksOfScope = `-- name: ListMarksOfScope :many
+SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE scope = ?1 ORDER BY ref, mark
+`
+
+type ListMarksOfScopeRow struct {
+	Scope     string `json:"scope"`
+	Ref       string `json:"ref"`
+	Mark      string `json:"mark"`
+	Released  int64  `json:"released"`
+	Withdrawn int64  `json:"withdrawn"`
+	Rev       int64  `json:"rev"`
+}
+
+// Every mark recorded by one composer.
+func (q *Queries) ListMarksOfScope(ctx context.Context, scope string) ([]ListMarksOfScopeRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMarksOfScope, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMarksOfScopeRow{}
+	for rows.Next() {
+		var i ListMarksOfScopeRow
+		if err := rows.Scan(
+			&i.Scope,
+			&i.Ref,
+			&i.Mark,
+			&i.Released,
+			&i.Withdrawn,
+			&i.Rev,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listWithheldAmong = `-- name: ListWithheldAmong :many
@@ -228,4 +381,45 @@ func (q *Queries) ReleaseWithheldMark(ctx context.Context, arg ReleaseWithheldMa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const withdrawWithheldMark = `-- name: WithdrawWithheldMark :many
+UPDATE withheld_attachments SET released = 1, withdrawn = 1, rev = ?1, updated_at = ?2
+WHERE mark = ?3 AND withdrawn = 0
+RETURNING scope, ref
+`
+
+type WithdrawWithheldMarkParams struct {
+	Rev  int64  `json:"rev"`
+	Now  int64  `json:"now"`
+	Mark string `json:"mark"`
+}
+
+type WithdrawWithheldMarkRow struct {
+	Scope string `json:"scope"`
+	Ref   string `json:"ref"`
+}
+
+// A redaction that was not completed: its mark is void on every version it reached.
+func (q *Queries) WithdrawWithheldMark(ctx context.Context, arg WithdrawWithheldMarkParams) ([]WithdrawWithheldMarkRow, error) {
+	rows, err := q.db.QueryContext(ctx, withdrawWithheldMark, arg.Rev, arg.Now, arg.Mark)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WithdrawWithheldMarkRow{}
+	for rows.Next() {
+		var i WithdrawWithheldMarkRow
+		if err := rows.Scan(&i.Scope, &i.Ref); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

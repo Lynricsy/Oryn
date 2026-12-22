@@ -322,3 +322,61 @@ func TestE2EWithheldSurvivesOldDrafts(t *testing.T) {
 	s.release(th.ID, []string{"att-old-1", shot.ID}, []string{"m1"})
 	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-3", "attachments": []string{shot.ID}}, nil, 202)
 }
+
+// 图片版本的来源关系经接口登记之后：给一台设备上的版本打码，另一台设备的副本——包括之后才上传的——在各入口都被拒；
+// 文件库里的同源文件也从协调宿主上撤掉。
+func TestE2EWithheldLineage(t *testing.T) {
+	s, _ := newM9Stack(t)
+	uploadItem := func(path, name, threadID, key string) string {
+		q := url.Values{"name": {name}, "threadId": {threadID}, "itemKey": {key}}
+		resp := s.orbReq("POST", path+"?"+q.Encode(), bytes.NewReader([]byte("\x89PNG\r\n\x1a\n"+key)), map[string]string{"Content-Type": "application/octet-stream"})
+		b := readAll(t, resp)
+		require.Equal(t, http.StatusCreated, resp.StatusCode, "%s", b)
+		var f struct{ ID string }
+		require.NoError(t, json.Unmarshal(b, &f))
+		return f.ID
+	}
+	derive := func(threadID, child string, redacted bool, parents ...string) {
+		s.rest("POST", "/api/v1/threads/"+threadID+"/composer-draft/derivations", map[string]any{
+			"child": child, "parents": parents, "redacted": redacted, "name": "shot-annotated.png", "seenRev": 0, "device": "devA",
+		}, nil, 200)
+	}
+	const att, lib = "/api/v1/attachments", "/api/v1/assistant/files"
+	assert.Equal(t, "invalid_request", s.restErr("POST", att+"?name=x&itemKey=att_X", map[string]any{}, 400))
+
+	th := s.newThread(map[string]any{"prompt": "start"})
+	send := func(threadID, field, key string, ids ...string) string {
+		return s.restErr("POST", "/api/v1/threads/"+threadID+"/messages", map[string]any{"message": "x", "key": "key-" + key, field: ids}, 409)
+	}
+	orig := uploadItem(att, "shot.png", th.ID, "o")
+	derive(th.ID, "b", false, "o", orig)
+	arrow := uploadItem(att, "shot-annotated.png", th.ID, "b")
+	derive(th.ID, "copy", true, "o", orig)
+	redacted := uploadItem(att, "shot-annotated.png", th.ID, "copy")
+	derive(th.ID, "late", false, "b", arrow)
+	late := uploadItem(att, "shot-annotated-annotated.png", th.ID, "late")
+	for i, id := range []string{orig, arrow, late} {
+		assert.Equal(t, "attachment_withheld", send(th.ID, "attachments", "lineage-"+string(rune('a'+i)), id, redacted))
+	}
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "fine", "key": "key-lineage-ok", "attachments": []string{redacted}}, nil, 202)
+
+	var asst apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", nil, &asst, 201)
+	conv := asst.Thread.ID
+	s.prompt(conv, "hello")
+	file := uploadItem(lib, "shot.png", conv, "lo")
+	derive(conv, "lb", false, "lo", file)
+	copied := uploadItem(lib, "shot-annotated.png", conv, "lb")
+	onHost := func() bool {
+		found := false
+		_ = filepath.WalkDir(s.cfg.Coordinator.Dir, func(p string, _ os.DirEntry, _ error) error {
+			found = found || strings.Contains(p, filepath.Join("library", "threads", conv, copied))
+			return nil
+		})
+		return found
+	}
+	require.Eventually(t, onHost, 30*time.Second, 50*time.Millisecond, "上传后同步进宿主")
+	derive(conv, "lcopy", true, "lo", file)
+	assert.Equal(t, "attachment_withheld", send(conv, "files", "lineage-lib", copied))
+	require.Eventually(t, func() bool { return !onHost() }, 30*time.Second, 50*time.Millisecond, "同源的文件从宿主撤掉")
+}

@@ -203,6 +203,12 @@ func SniffMime(head []byte, name string) string {
 
 // Upload 流式写入附件并插入行；超过 MaxBytes() → too_large。threadID 非空时直接绑定（线程须存在）。
 func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader) (db.Attachment, error) {
+	return s.UploadItem(ctx, name, threadID, "", r)
+}
+
+// UploadItem 同 Upload；itemKey 非空时在插入行的同一事务里登记它是输入框（线程，threadID 为空时是首页）里哪个附件条目的内容：
+// 条目已经不可发送时，这个附件从一开始就不可发送（见 threads.RecordUpload）。
+func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string, r io.Reader) (db.Attachment, error) {
 	if strings.TrimSpace(name) == "" {
 		return db.Attachment{}, errf(CodeInvalid, "name is required")
 	}
@@ -255,7 +261,12 @@ func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader
 		return db.Attachment{}, err
 	}
 	keep = true
-	if err := s.st.Q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil {
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil || itemKey == "" {
+			return err
+		}
+		return threads.RecordUpload(ctx, q, threadID, itemKey, row.ID, row.Name, row.CreatedAt)
+	}); err != nil {
 		_ = os.Remove(s.path(row.ID))
 		return db.Attachment{}, err
 	}
@@ -568,6 +579,9 @@ func (s *Service) GC(ctx context.Context) {
 	}
 	if _, err := s.st.Q.DeleteStaleHomeWithheldMarks(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收首页的不可发送记录失败", "err", err)
+	}
+	if _, err := s.st.Q.DeleteStaleHomeLineage(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
+		slog.Warn("attachments: 回收首页的图片来源记录失败", "err", err)
 	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {

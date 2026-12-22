@@ -140,7 +140,27 @@ func (s *Server) setWithheld(w http.ResponseWriter, r *http.Request, id string, 
 	if !decodeThreadBody(w, r, &in) {
 		return
 	}
-	out, err := svc.SetWithheld(r.Context(), id, threads.WithheldInput{Refs: in.Refs, Marks: in.Marks, Device: in.Device, Release: release})
+	out, err := svc.SetWithheld(r.Context(), id, threads.WithheldInput{Refs: in.Refs, Marks: in.Marks, Device: in.Device, Release: release, Withdraw: release && in.Withdraw != nil && *in.Withdraw})
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// RecordComposerDerivation 对应 `POST /api/v1/threads/{id}/composer-draft/derivations`。
+func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.ComposerDerivationInput
+	if !decodeThreadBody(w, r, &in) {
+		return
+	}
+	out, err := svc.RecordDerivation(r.Context(), id, threads.DerivationInput{
+		Child: in.Child, Parents: in.Parents, Redacted: in.Redacted, Name: in.Name, SeenRev: in.SeenRev, Device: in.Device,
+	})
 	if err != nil {
 		writeThreadErr(w, err)
 		return

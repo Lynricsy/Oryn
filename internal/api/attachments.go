@@ -13,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/share"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // AttachmentsDeps 是消息附件领域的依赖（M3 计划 5.2）。
@@ -84,6 +85,18 @@ func attachmentAPI(a db.Attachment) apigen.Attachment {
 	return apigen.Attachment{ID: a.ID, ThreadID: a.ThreadID, Name: a.Name, Mime: a.Mime, Size: a.Size, Sha256: a.Sha256, CreatedAt: a.CreatedAt}
 }
 
+// uploadItemKey 取上传参数里的草稿附件条目 key（没有时为空）；格式不对时写出 400。
+func uploadItemKey(w http.ResponseWriter, key *string) (string, bool) {
+	if key == nil {
+		return "", true
+	}
+	if !threads.ValidItemKey(*key) {
+		WriteError(w, http.StatusBadRequest, attachments.CodeInvalid, "itemKey must be a draft item key")
+		return "", false
+	}
+	return *key, true
+}
+
 // UploadAttachment 对应 `POST attachments?name=&threadId=`：请求体为原始字节（上限 attachments.max_mb）。
 func (s *Server) UploadAttachment(w http.ResponseWriter, r *http.Request, params apigen.UploadAttachmentParams) {
 	svc, ok := s.attachmentsSvc(w)
@@ -98,7 +111,11 @@ func (s *Server) UploadAttachment(w http.ResponseWriter, r *http.Request, params
 	if params.ThreadID != nil {
 		threadID = *params.ThreadID
 	}
-	a, err := svc.Upload(r.Context(), params.Name, threadID, http.MaxBytesReader(w, r.Body, svc.MaxBytes()))
+	itemKey, ok := uploadItemKey(w, params.ItemKey)
+	if !ok {
+		return
+	}
+	a, err := svc.UploadItem(r.Context(), params.Name, threadID, itemKey, http.MaxBytesReader(w, r.Body, svc.MaxBytes()))
 	if err != nil {
 		writeAttachErr(w, err)
 		return

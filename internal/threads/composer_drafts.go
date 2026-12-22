@@ -250,12 +250,15 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 	if err := validComposerContent(in.Text, in.State); err != nil {
 		return false, ComposerDraft{}, err
 	}
-	cause, library := "", false
+	cause := ""
+	w := withheldWriter{scope: threadID, now: s.now()}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		cur, err := getComposerRow(ctx, q, threadID)
 		if err != nil {
 			return err
 		}
+		// 只改了文字：附件的来源与标记上次保存时已经登记过
+		known := in.State == cur.State
 		same := in.Text == cur.Text && in.State == cur.State
 		continues := cur.ClearedRev != 0 && cur.Rev == cur.ClearedRev && in.BaseRev == cur.SentRev && in.Device == cur.SentDevice
 		switch {
@@ -277,12 +280,10 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 				return err
 			}
 		}
-		w := withheldWriter{q: q, scope: threadID, now: s.now()}
-		if err := w.absorbDraftMarks(ctx, in.State); err != nil {
-			return err
-		}
-		if library = w.library; w.changed && cause == "" {
-			cause = ComposerDraftWithheld
+		if w.q = q; !known {
+			if err := w.absorbDraft(ctx, in.State); err != nil {
+				return err
+			}
 		}
 		out, err = composerDraftFrom(ctx, q, cur)
 		return err
@@ -293,9 +294,7 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 	if cause != "" {
 		s.composerSink(threadID, out.Rev, in.Device, cause)
 	}
-	if library {
-		s.syncWithheldLibrary(threadID)
-	}
+	s.notifyWithheld(ctx, &w, in.Device)
 	return saved, out, nil
 }
 

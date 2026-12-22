@@ -264,6 +264,16 @@ type Attachment struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type AttachmentLineage struct {
+	Scope     string  `json:"scope"`
+	ThreadID  *string `json:"threadId"`
+	Child     string  `json:"child"`
+	Parent    string  `json:"parent"`
+	Kind      string  `json:"kind"`
+	Name      string  `json:"name"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type Blob struct {
 	Sha256    string `json:"sha256"`
 	Size      int64  `json:"size"`
@@ -2424,6 +2434,7 @@ type WithheldAttachment struct {
 	Rev       int64   `json:"rev"`
 	CreatedAt int64   `json:"createdAt"`
 	UpdatedAt int64   `json:"updatedAt"`
+	Withdrawn int64   `json:"withdrawn"`
 }
 
 type WorkItem struct {
