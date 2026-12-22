@@ -6488,6 +6488,7 @@
 			"source": "Source",
 			"preview": "Preview",
 			"previewTruncated": "Large file ({{size}}); showing the first {{shown}} read-only.",
+			"lineNotLoaded": "Line {{line}} is not in the loaded part of this file",
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "Discard changes",
 			"draftStale": "This file changed on disk after you started editing. Saving will ask whether to overwrite.",

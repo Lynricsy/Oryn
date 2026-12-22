@@ -6488,6 +6488,7 @@
 			"source": "源码",
 			"preview": "预览",
 			"previewTruncated": "文件较大（{{size}}），只读显示前 {{shown}}。",
+			"lineNotLoaded": "第 {{line}} 行不在已载入的部分",
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "放弃改动",
 			"draftStale": "开始编辑之后，磁盘上的文件又被修改过；保存时会询问是否覆盖。",
