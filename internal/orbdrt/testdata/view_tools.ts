@@ -119,6 +119,35 @@ function ctxWith(kind: "main" | "sub", answer: (call: InputCall) => string | und
 }
 const neverAsked = () => fail("不该调用 ctx.ui.input");
 
+type Json = Record<string, unknown>;
+/** 按 Core 对 Google 系模型的做法展开契约：$ref 全部内联、const 改成 enum、对象带 propertyOrdering。 */
+function googleSchema(node: unknown, defs: Json): unknown {
+	if (Array.isArray(node)) return node.map((child) => googleSchema(child, defs));
+	if (typeof node !== "object" || node === null) return node;
+	const { $ref, $defs: _defs, const: constant, ...rest } = node as Json;
+	const target = typeof $ref === "string" ? (googleSchema(defs[$ref.replace("#/$defs/", "")], defs) as Json) : {};
+	const out: Json = { ...target };
+	for (const [key, child] of Object.entries(rest)) out[key] = googleSchema(child, defs);
+	if (constant !== undefined) Object.assign(out, { type: "string", enum: [constant] });
+	if (out.type === "object" && out.properties) out.propertyOrdering = Object.keys(out.properties);
+	return out;
+}
+
+type SchemaNode = { properties: Record<string, SchemaNode>; items: SchemaNode; anyOf: SchemaNode[]; enum?: string[] };
+/** 顶层与三种容器内第一层的块定义（各是一个 anyOf）；契约由本仓库生成，结构不对时下面取字段会直接抛错。 */
+function blockVariants(schema: SchemaNode): { top: SchemaNode[]; inner: SchemaNode[][] } {
+	const top = schema.properties.blocks.items.anyOf;
+	const [, card, columns, tabs] = top;
+	return {
+		top,
+		inner: [
+			card.properties.blocks.items.anyOf,
+			columns.properties.columns.items.properties.blocks.items.anyOf,
+			tabs.properties.tabs.items.properties.blocks.items.anyOf,
+		],
+	};
+}
+
 // ---- 没有 ORYN_VIEW_TOOLS / 文件读不到：不注册、不追加 ----
 {
 	const p = load();
@@ -490,6 +519,52 @@ if (load().tools.has("list_refs")) fail("没有 ORYN_ARTIFACT_SOCK 时不应注�
 	server.close();
 	delete process.env.ORYN_ARTIFACT_SOCK;
 	delete process.env.ORYN_THREAD_ID;
+}
+
+// ---- Google 系模型的请求：render_ui 展开后的定义被瘦身，其它工具与其它模型的请求不动 ----
+{
+	process.env.ORYN_VIEW_TOOLS = resolve(viewPath);
+	const p = load();
+	const full = (contract.tools.find((t) => t.name === "render_ui") ?? fail("契约里没有 render_ui")).parameters as Json;
+	const expanded = googleSchema(full, full.$defs as Json) as SchemaNode;
+	const before = JSON.stringify(expanded);
+	const send = (payload: unknown) => p.emit("before_provider_request", { type: "before_provider_request", payload }, ctxWith("main", neverAsked).ctx);
+
+	const other = { name: "other", parametersJsonSchema: expanded };
+	const gemini = { name: "render_ui", parametersJsonSchema: expanded };
+	await send({ model: "m", contents: [], config: { tools: [{ functionDeclarations: [other, gemini] }] } });
+	const small = JSON.stringify(gemini.parametersJsonSchema);
+	// 每种块的完整写法只该出现 4 份（顶层一份、三种容器内各一份），现值约 68 KB；未瘦身时是 40 份、约 630 KB
+	const size = Buffer.byteLength(small);
+	if (size > 72 * 1024) fail(`Google 路径的 render_ui 定义有 ${size} 字节，超过 73728`);
+	if (JSON.stringify(expanded) !== before || other.parametersJsonSchema !== expanded) fail("不应改动传入的定义或其它工具");
+	const { top, inner } = blockVariants(gemini.parametersJsonSchema);
+	const leaf = JSON.stringify(blockVariants(expanded).top[0]);
+	if (top.length !== 4 || JSON.stringify(top[0]) !== leaf) fail("顶层应保留全部块与三种容器");
+	for (const variants of inner) {
+		if (variants.length !== 2 || JSON.stringify(variants[0]) !== leaf) fail("容器内第一层应保留全部块的完整写法");
+		const nested = variants[1].properties;
+		if (JSON.stringify(nested.type.enum) !== '["card","columns","tabs"]') fail("容器内应仍可再放三种容器");
+		for (const key of ["blocks", "columns", "tabs"]) if (!nested[key]) fail(`嵌套容器缺 ${key}`);
+	}
+
+	const compat = { name: "render_ui", parameters: expanded };
+	const interactions = { type: "function", name: "render_ui", parameters: expanded };
+	const devin = { name: "render_ui", jsonSchemaString: before };
+	await send({ tools: [{ type: "function", function: compat }] });
+	await send({ tools: [interactions] });
+	await send({ tools: [devin] });
+	if (JSON.stringify(compat.parameters) !== small) fail("OpenAI 兼容形态没有瘦身");
+	if (JSON.stringify(interactions.parameters) !== small) fail("Interactions 形态没有瘦身");
+	if (devin.jsonSchemaString !== small) fail("Devin 形态没有瘦身");
+
+	const plain = { tools: [{ name: "render_ui", input_schema: full }, { type: "function", name: "render_ui", parameters: full }] };
+	const plainBefore = JSON.stringify(plain);
+	const results = [...(await send(plain)), ...(await send({ messages: [] })), ...(await send(undefined))];
+	if (JSON.stringify(plain) !== plainBefore || results.some((r) => r !== undefined)) fail("其它模型的请求应原样不动");
+	// 执行前的校验用注册时的定义，须仍是完整契约
+	if (JSON.stringify(p.tools.get("render_ui")?.parameters) !== JSON.stringify(full)) fail("注册的 render_ui 参数应与契约一致");
+	delete process.env.ORYN_VIEW_TOOLS;
 }
 
 rmSync(dir, { recursive: true, force: true });

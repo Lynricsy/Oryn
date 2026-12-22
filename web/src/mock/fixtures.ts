@@ -7081,9 +7081,9 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 				"更早的 [截图对比](oryn://thread/T-0193a1b2-0000-7000-8000-0000000000ff) 已经删掉了。",
 			].join("\n"),
 		},
-		{ user: "把我传的截图和说明再发我一遍。" },
+		{ user: "折叠线程的截图给我看看，再把我传的说明发一遍。" },
 		{
-			// 协调者发文件库里的文件（写法取自 list_files 的 link）：图片内嵌、普通文件给卡片，删掉的写明原因
+			// 协调者发文件库里的文件（写法取自 list_files 的 link；截图取自工作线程，标出来源）：图片内嵌、普通文件给卡片，删掉的写明原因
 			assistant: [
 				"都在这儿：",
 				"",
@@ -7099,6 +7099,7 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					sha256: CHART_SHA,
 					size: 1257,
 					mime: "image/png",
+					sourceThreadId: M9_IDS.spaceNeedsYou,
 				},
 				{
 					target: "~/library/shared/afl_mock_pdf/发布说明.pdf",

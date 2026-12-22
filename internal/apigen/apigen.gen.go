@@ -12261,6 +12261,9 @@ type EntryEmbed struct {
 	// Size 字节数（≤ 100 MiB）
 	Size int64 `json:"size"`
 
+	// SourceThreadID Space 协调者回复里的文件取自哪个工作线程（`share_thread_file`）；主人上传的与其它对话的快照省略
+	SourceThreadID *ThreadID `json:"sourceThreadId,omitempty"`
+
 	// Target CommonMark 链接目的地的值（同 mdast `image.url`）：去掉 `<…>`、处理反斜杠转义与字符引用；不做百分号解码，不去 `?query` / `#fragment`
 	Target string `json:"target"`
 }

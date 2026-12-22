@@ -147,6 +147,10 @@ func contentThreads(v any) []string {
 				out = append(out, g.Key)
 			}
 		}
+	case fileItem:
+		if t.SourceThreadID != "" {
+			out = append(out, t.SourceThreadID)
+		}
 	case fileList:
 		for _, f := range t.Files {
 			if f.SourceThreadID != "" {

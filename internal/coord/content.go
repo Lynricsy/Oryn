@@ -37,6 +37,10 @@ type textMessage struct {
 	Total  int    `json:"total"`
 	// Check 是全文的校验值（readCheck），写进续读标记。
 	Check string `json:"check"`
+	// Media 是正文里内嵌的媒体，只给 Space 协调者；MediaOmitted 是因行数上限没列出的个数。
+	Media        []mediaItem `json:"media,omitempty"`
+	MediaOmitted int         `json:"mediaOmitted,omitempty"`
+	entry        transcript.Entry
 }
 
 // end 是本段之后第一个字符的位置。
@@ -159,7 +163,9 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 	if offset < 0 || offset >= n {
 		return readPage{}, errf(CodeInvalid, "offset %d is outside seq %d, which has %d characters", offset, seq, n)
 	}
-	return readPage{Messages: []textMessage{segment(seq, role, text, offset)}}, nil
+	m := segment(seq, role, text, offset)
+	m.entry = e
+	return readPage{Messages: []textMessage{m}}, nil
 }
 
 // readMessages 返回活动分支上 text 认可的 n 条消息（时间正序）：默认最近的 n 条；给了 before 时是
@@ -175,7 +181,9 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 		if !ok {
 			return textMessage{}, false
 		}
-		return segment(e.Seq, role, body, 0), true
+		m := segment(e.Seq, role, body, 0)
+		m.entry = e
+		return m, true
 	}
 	left, right := branch, branch
 	var pivot textMessage

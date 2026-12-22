@@ -26,6 +26,7 @@ import {
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
+import { SourceNote } from "./SourceNote";
 
 const KIND_ICON: Record<MediaKind, IconName> = {
 	image: "image",
@@ -178,6 +179,11 @@ export function EmbedMedia({
 			{kind !== "image" && failed !== src && (
 				<span className="md-embed-caption" title={raw}>
 					{alt || name}
+				</span>
+			)}
+			{snap?.sourceThreadId && (
+				<span className="md-embed-caption">
+					<SourceNote threadId={snap.sourceThreadId} />
 				</span>
 			)}
 		</span>
