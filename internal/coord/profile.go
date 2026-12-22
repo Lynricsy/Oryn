@@ -429,6 +429,8 @@ type ToolSet struct {
 	Primary bool
 	// Views 为真时（生成式 UI 开启的全局助手）追加视图工具 render_ui / render_html（M33）。
 	Views bool
+	// Health 为真时（主人已同意使用健康数据的全局助手）追加健康工具 get_health_data / health_card（M57）。
+	Health bool
 	// NoComputer 为真时（对话所属 Bot 的电脑绑定为 none，M44）不下发任何 computer_* 工具。
 	NoComputer bool
 	// Computer 是助手的电脑里的工具（已改名为 computer_<name>），追加在末尾。
@@ -663,6 +665,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	if o.Views {
 		defs = append(defs, viewToolDefs()...)
+	}
+	if o.Health {
+		defs = append(defs, healthToolDefs()...)
 	}
 	return append(defs, o.Computer...)
 }

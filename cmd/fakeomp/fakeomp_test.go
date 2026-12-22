@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -317,6 +318,33 @@ func TestAskWaitsForUIResponse(t *testing.T) {
 		}
 	}
 	assert.Contains(t, text.String(), "You picked beta")
+}
+
+// 应答与事件的先后同 omp：session_settled 之后写出的 get_state 应答不能还说回合在跑（控制面据此判断有没有来历不明的回合）。
+func TestGetStateNotStaleAfterSettled(t *testing.T) {
+	dir := t.TempDir()
+	h := start(t, []string{"--session-dir", dir, "--delay", "0s"}, nil)
+	handshake(t, h, dir)
+	for round := range 200 {
+		h.call(map[string]any{"id": fmt.Sprintf("p%d", round), "type": "prompt", "message": "hi"})
+		h.until("agent_end")
+		last := fmt.Sprintf("g%d-9", round)
+		for i := range 10 {
+			h.send(map[string]any{"id": fmt.Sprintf("g%d-%d", round, i), "type": "get_state"})
+		}
+		for settled, done := false, false; !settled || !done; {
+			f := h.next()
+			switch {
+			case f["type"] == "session_settled":
+				settled = true
+			case f["type"] == "response":
+				done = f["id"] == last
+				if settled {
+					require.Equal(t, false, f["data"].(map[string]any)["isStreaming"], "第 %d 轮：静止之后又报回合在跑", round)
+				}
+			}
+		}
+	}
 }
 
 func TestAbortDuringAsk(t *testing.T) {

@@ -175,7 +175,7 @@ Android 与 iOS 的签名 secret 放在受保护的 environment `mobile-release`
 | `ANDROID_GOOGLE_SERVICES_JSON` | Firebase 控制台下载的 `google-services.json` 全文（须含 `com.lynricsy.oryn` 客户端） |
 | `IOS_CERTIFICATE` | 「Apple Distribution」证书从钥匙串导出的 `.p12`，base64 单行：`base64 -i dist.p12` |
 | `IOS_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设的口令 |
-| `IOS_MOBILE_PROVISION` | `com.lynricsy.oryn` 的「App Store Connect」描述文件（`.mobileprovision`）的 base64；App ID 要开 App Groups（M52 起） |
+| `IOS_MOBILE_PROVISION` | `com.lynricsy.oryn` 的「App Store Connect」描述文件（`.mobileprovision`）的 base64；App ID 要开 App Groups（M52 起）与 HealthKit（含 Background Delivery，M57 起），改动能力后要重新生成并替换描述文件 |
 | `IOS_NSE_MOBILE_PROVISION` | `com.lynricsy.oryn.NotificationService`（推送通知服务扩展）的「App Store Connect」描述文件的 base64；缺它 `ios-release` 在凭据检查处失败 |
 | `IOS_SHARE_MOBILE_PROVISION` | `com.lynricsy.oryn.share`（分享扩展，M52）的「App Store Connect」描述文件的 base64，App ID 要开 App Groups 与 Keychain Sharing；缺它 `ios-release` 在凭据检查处失败 |
 
@@ -284,6 +284,14 @@ CI 不覆盖运动途中的逐帧对齐：按住拖动只在卡片停住后取�
 - **上传**：扩展在前台用 `URLSession.upload(for:fromFile:)` 从文件流式上传并显示进度，不用后台会话（它的完成回调要唤醒主 App，tao 的应用代理不转发）。缩略图用 ImageIO 降采样，不整图解码。
 - **签名与 CI**：`ci/ios-share.sh` 在 `tauri ios init` 之后把扩展的两个版本号设成与主包相同；有 `IOS_SHARE_MOBILE_PROVISION` 时先核对描述文件的 application-identifier、App Group 与钥匙串组，再写手动签名的 `ios/ShareExtension/Signing.xcconfig` 并并进 `ExportOptions.plist`。`ios-build` 断言 `PlugIns/ShareExtension.appex` 的包名、显示名、扩展点、`IntentsSupported`、激活规则、两份文案与隐私清单，以及主包 `NSUserActivityTypes` 含 `com.lynricsy.oryn.view`；`ios-release` 另断言扩展的版本号与主包一致、主包与扩展都签进了 App Group、扩展的 `keychain-access-groups` 含主包的默认组。`ios-sim (push-unit)` 跑 `IntakeSharedTests`（组容器、清单、事件、偏好、快照、预选、消息、出路、请求）与 `IntakeAppleTests`（扩展读壳写下的令牌、建议行头像 ≥ 360 px）。
 - **开发期自测**：x86Sim 上用 `web/src-tauri/ci/x86sim-share-check.sh` 与桩服务 `ci/ios-share-stub.mjs`（见 [development.md](development.md) 的 x86Sim 一节）；`Shared/IntakeShared.swift` 只依赖 Foundation，Linux 上的 swift 也能编译并跑 `IntakeSharedTests`。
+
+### 健康数据（M57）
+
+只读接入 HealthKit：`HealthReader.swift` 负责授权、按天汇总与后台投递，`Shared/HealthSummary.swift` 是可单测的纯逻辑（`ios-sim (push-unit)`），上传在 `src/health.rs`。契约见 [protocol.md「M57」](protocol.md#m57健康数据)。
+
+- **权限**：`ci/ios-entitlements.sh` 给主 App 写入 `com.apple.developer.healthkit` 与 `com.apple.developer.healthkit.background-delivery`，`ios-release` 核对 IPA 的签名里有这两项。描述文件没有对应能力时签名构建失败。
+- **限制**：后台投递的频率由系统决定，步数等最多每小时一次；锁屏时可能读不到数据，解锁后或回到前台再同步。App 无从区分「拒绝读取」与「没有数据」。iOS 27 起用户可以只授权最近一段时间的数据。
+- **真机验收**：模拟器不支持后台投递。要在真机上确认系统授权页、与手表并用时步数不重复、睡眠时长与「健康」一致、锁屏与后台同步、撤回同意后停止读取。
 
 ### APNs 推送与 Notification Service Extension
 

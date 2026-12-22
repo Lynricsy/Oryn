@@ -574,6 +574,12 @@ export const SETTINGS_ROWS = [
 		keywords: "同意 数据 第三方 撤回 consent data sharing",
 	},
 	{
+		id: "health-data",
+		page: "privacy",
+		labelKey: "healthData.title",
+		keywords: "健康 睡眠 步数 心率 苹果 health healthkit sleep steps iphone",
+	},
+	{
 		id: "push-privacy",
 		page: "privacy",
 		labelKey: "privacy.pushTitle",

@@ -14,6 +14,8 @@ mod floating;
 mod handoff;
 #[cfg(target_os = "macos")]
 mod handoff_mac;
+#[cfg(any(mobile, test))]
+mod health;
 mod host;
 mod i18n;
 mod intake;
@@ -293,6 +295,14 @@ pub fn run() {
             mobile::host_sync_assistant_avatar,
             #[cfg(mobile)]
             mobile::host_clear_notifications,
+            #[cfg(mobile)]
+            mobile::host_health_state,
+            #[cfg(mobile)]
+            mobile::host_health_enable,
+            #[cfg(mobile)]
+            mobile::host_health_disable,
+            #[cfg(mobile)]
+            mobile::host_health_sync,
             #[cfg(mobile)]
             mobile::host_tab_bar_set,
             #[cfg(mobile)]

@@ -9,6 +9,8 @@
 # - com.apple.security.application-groups = [group.com.lynricsy.oryn]（M52）：与分享扩展共用组容器（组内偏好与待处理分享，
 #   见 plugins/oryn-mobile/ios/Sources/Shared/IntakeShared.swift）。钥匙串的默认组仍是 keychain-access-groups 的第一项
 #   （App Group 排在 keychain-access-groups 与 application-identifier 之后），设备令牌所在的组不变，扩展按它读令牌。
+# - com.apple.developer.healthkit 与 com.apple.developer.healthkit.background-delivery = true（M57）：只读健康数据与后台投递。
+#   描述文件（IOS_MOBILE_PROVISION）的 App ID 必须开 HealthKit 与其中的 Background Delivery，否则签名构建失败。
 # 只处理文件名以 `_iOS.entitlements` 结尾的那一个：NSE 的 entitlements 由 XcodeGen 模板（web/src-tauri/ios/project.yml）直接生成。
 # 仅在 Apple Developer Portal / 描述文件里勾选能力而不写入 target entitlements，codesign 不会把权限签入 IPA。
 # 用法（在 web/ 下）：[ORYN_APS_ENVIRONMENT=production] bash src-tauri/ci/ios-entitlements.sh [gen/apple 目录]
@@ -60,6 +62,8 @@ want = {
         "$(AppIdentifierPrefix)com.lynricsy.oryn.push",
     ],
     "com.apple.security.application-groups": ["group.com.lynricsy.oryn"],
+    "com.apple.developer.healthkit": True,
+    "com.apple.developer.healthkit.background-delivery": True,
 }
 
 rel = rel_paths[0]
@@ -96,5 +100,5 @@ for key, value in want.items():
         print(f"::error::{target} 回读校验失败：{key} = {verify.get(key)!r}，应为 {value!r}", file=sys.stderr)
         sys.exit(1)
 
-print(f"已写入 communication=true、aps-environment={aps}、keychain-access-groups（2 项）、application-groups -> {rel}（共 {len(verify)} 项权限）")
+print(f"已写入 communication=true、aps-environment={aps}、keychain-access-groups（2 项）、application-groups、healthkit（含后台投递） -> {rel}（共 {len(verify)} 项权限）")
 PY

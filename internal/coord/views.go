@@ -133,6 +133,18 @@ func viewResult(text, outcome string, spec any, answer json.RawMessage) threads.
 	}
 }
 
+// deliverCard 把主线上的一张视图或卡片记成一条发给主人的消息（正文即标题；同一次调用只记一条），返回消息 id 与投递说明。
+// M55：同样经投递关口，档位与配额同 tell_owner。
+func (s *Service) deliverCard(ctx context.Context, c toolCtx, title string) (string, map[string]any, error) {
+	class, trig := s.classifySpeech(ctx, c)
+	sp := speech{class: class}
+	id, pr, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: title, Source: mainMsgTool, ToolCallID: &c.ToolCallID}, sp)
+	if err != nil {
+		return "", nil, err
+	}
+	return id, deliveryDetails(sp, pr, trig), nil
+}
+
 // toolView 执行 render_ui / render_html（只给全局助手）。
 func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResult {
 	if c.Kind != threads.KindAssistant {
@@ -196,14 +208,10 @@ func (s *Service) toolView(ctx context.Context, c toolCtx) threads.HostToolResul
 		case utf8.RuneCountInString(title) > viewTitleMax:
 			return failResult(errf(CodeInvalid, "title must be at most %d characters", viewTitleMax))
 		}
-		// M55：主线上的视图也是一条消息，同样经投递关口（档位与配额同 tell_owner）
-		class, trig := s.classifySpeech(ctx, c)
-		sp := speech{class: class}
-		id, pr, err := s.recordMainMessage(ctx, c.ThreadID, db.InsertMainMessageParams{Text: title, Source: mainMsgTool, ToolCallID: &c.ToolCallID}, sp)
-		if err != nil {
+		var err error
+		if messageID, delivery, err = s.deliverCard(ctx, c, title); err != nil {
 			return failResult(err)
 		}
-		messageID, delivery = id, deliveryDetails(sp, pr, trig)
 	}
 	// 真正挂起等作答时忽略 endTurn：作答要回到这次调用、同一回合继续
 	if !await || !interactive || !viewCallAnswerable(c.ToolCallID) {

@@ -832,6 +832,7 @@ describe("移动壳里（M7）", () => {
 			header: null,
 			rail: null,
 			appIcon: null,
+			health: null,
 		};
 		h.mobile = mobile;
 		vi.spyOn(host, "ready").mockResolvedValue(null);

@@ -46,8 +46,9 @@ pub const MAIN: &str = "main";
 /// 19 = quick 窗口（`host_quick`，只给 quick 窗口的能力）、settings 带 quickShortcut / quickResetMinutes、
 /// `host_set_status` 带 panel、quick 与 tray 事件），
 /// 20 = iOS 原生页头的名字胶囊（`title.pill`）与工具胶囊（`tools`，`header` 事件 `op: "tool"`）：Bot 主线页头改用原生 Liquid Glass，
-/// 21 = iOS 原生页头的工具钮可画圆形头像（`avatar`）与右下角标（`badge`）：Bot 旁支对话页头的「回主线」头像钮。
-pub const BRIDGE: u32 = 21;
+/// 21 = iOS 原生页头的工具钮可画圆形头像（`avatar`）与右下角标（`badge`）：Bot 旁支对话页头的「回主线」头像钮，
+/// 22 = 健康数据 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`（移动端注册，只有 iOS 可用）。
+pub const BRIDGE: u32 = 22;
 
 /// `host_open_external` 的令牌桶：突发 3，每 2 秒补 1。
 const OPEN_BURST: f64 = 3.0;

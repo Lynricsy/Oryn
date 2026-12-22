@@ -3,14 +3,17 @@ package transcript
 // ToolTellOwner 是主线（M41）对主人说话的宿主工具名（coord 注册它；各读取方据此识别已发送的消息）。
 const ToolTellOwner = "tell_owner"
 
-// 视图工具名（M33）：主线上的视图自己就是一次投递（落 main_messages，正文为视图标题）。
+// 视图工具名（M33）与健康卡片（M57）：主线上的视图与卡片自己就是一次投递（落 main_messages，正文为标题）。
 const (
 	ToolRenderUI   = "render_ui"
 	ToolRenderHTML = "render_html"
+	ToolHealthCard = "health_card"
 )
 
-// IsViewTool 报告 name 是否为视图工具。
-func IsViewTool(name string) bool { return name == ToolRenderUI || name == ToolRenderHTML }
+// IsViewTool 报告 name 是否为视图工具（含健康卡片）。
+func IsViewTool(name string) bool {
+	return name == ToolRenderUI || name == ToolRenderHTML || name == ToolHealthCard
+}
 
 // IsSpeechTool 报告 name 的调用在主线上是否是一次对主人的投递（tell_owner 或视图）。
 func IsSpeechTool(name string) bool { return name == ToolTellOwner || IsViewTool(name) }
