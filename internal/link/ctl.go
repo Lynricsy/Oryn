@@ -32,6 +32,8 @@ type CtlMessage struct {
 type CtlError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// RetryAt 非 0 时是可以重试的时刻（毫秒时间戳）。
+	RetryAt int64 `json:"retryAt,omitempty"`
 }
 
 func (e *CtlError) Error() string { return e.Code + ": " + e.Message }

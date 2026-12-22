@@ -109,7 +109,7 @@ func (r *Runtime) ctlForwardFor(ctx context.Context, method apigen.LinkCtlMethod
 	if err := c.ctl.Call(cctx, string(method), params, &res); err != nil {
 		var ce *link.CtlError
 		if errors.As(err, &ce) {
-			return nil, &orbsock.Error{Code: ce.Code, Message: ce.Message}
+			return nil, &orbsock.Error{Code: ce.Code, Message: ce.Message, RetryAt: ce.RetryAt}
 		}
 		return nil, orbsock.Errorf(orbsock.CodeOffline, "%s: %v", method, err)
 	}

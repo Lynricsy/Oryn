@@ -437,7 +437,8 @@ interface ArtifactCallResult {
 	image?: { data: string; mimeType: string };
 }
 
-type SockReply = { ok: true; result: ArtifactCallResult } | { ok: false; code: string; message: string };
+// retryAt 是可以重试的时刻（毫秒时间戳），额度用尽之类的错误才有。
+type SockReply = { ok: true; result: ArtifactCallResult } | { ok: false; code: string; message: string; retryAt?: number };
 
 // ---- 设计回合（M29 T5）：回合以 omp 的 run 为单位，跨 willContinue 保持 ----
 // input（rpc、非自动消息）记下待用标题；agent_start 时没有回合就开一个（turnId 自生成，发 design.turn）；
@@ -523,7 +524,7 @@ function artifactSockCall(
 			if (!line) {
 				continue;
 			}
-			let msg: { type?: string; result?: ArtifactCallResult; code?: string; message?: string; data?: string };
+			let msg: { type?: string; result?: ArtifactCallResult; code?: string; message?: string; retryAt?: number; data?: string };
 			try {
 				msg = JSON.parse(line);
 			} catch {
@@ -540,7 +541,7 @@ function artifactSockCall(
 			} else if (msg.type === "error") {
 				const code = msg.code ?? "internal";
 				const message = msg.message ?? "";
-				finish(() => settle({ ok: false, code, message }));
+				finish(() => settle({ ok: false, code, message, retryAt: msg.retryAt }));
 			}
 		}
 	});
@@ -1540,7 +1541,14 @@ type CIStatusDetails = {
 	activeRuns?: { id: number; name: string; status: string; attempt: number; url: string }[];
 };
 type CIWaitPhase = "waiting" | "done" | "timeout" | "aborted" | "closed";
-type CIWaitDetails = CIStatusDetails & { phase: CIWaitPhase; startedAt: number; elapsedMs: number; headChanged?: boolean };
+// rateLimitedUntil 只在等额度恢复时有：GitHub 额度恢复的时刻（毫秒时间戳），此时的 CI 现状是额度用尽前的。
+type CIWaitDetails = CIStatusDetails & {
+	phase: CIWaitPhase;
+	startedAt: number;
+	elapsedMs: number;
+	headChanged?: boolean;
+	rateLimitedUntil?: number;
+};
 type CIWaitParams = { number?: number; repo?: string; timeout_minutes?: number };
 
 // CI_POLL_SECONDS 是每次长轮询的等待（控制面上限 50 秒，ctl github.call 上限 2 分钟）；CI_NO_CHECKS_MS 之后仍没有任何检查时
@@ -1551,11 +1559,14 @@ const CI_NO_CHECKS_MS = 3 * 60_000;
 // CI_SETTLE_MS 是看到「全部结束」后、以 final 复查前的间隔：重跑刚开始时 GitHub 的检查列表可能短暂显示旧结果或缺项，
 // 隔一段再查仍结束才判 done。
 const CI_SETTLE_MS = 15_000;
+// CI_QUOTA_MIN_MS 是等额度恢复时每次至少睡多久：本机时钟比控制面快时不至于连续重试。
+const CI_QUOTA_MIN_MS = 5_000;
 
 class CIToolError extends Error {
 	constructor(
 		readonly code: string,
 		message: string,
+		readonly retryAt?: number,
 	) {
 		super(message);
 	}
@@ -1607,7 +1618,8 @@ function ciProgress(d: CIStatusDetails, elapsedMs: number): string {
 }
 
 // waitForCI 实现 github_ci_wait。结束条件：没有排队或运行中的检查（done）、超时（timeout）、signal 中止（aborted）、
-// PR 关闭或合并、头提交变化（closed）。控制面回错时以 isError 结束。
+// PR 关闭或合并、头提交变化（closed）。控制面回错时以 isError 结束；错误带 retryAt（GitHub 额度用尽）时在这里等到
+// 那个时刻再继续，期间可被 signal 中止，也不超过总时限。
 async function waitForCI(
 	sock: string,
 	threadId: string,
@@ -1624,6 +1636,8 @@ async function waitForCI(
 	if (p.repo) {
 		target.repo = p.repo;
 	}
+	// quota 是最近一次因额度用尽而失败的错误；之后的调用成功即清掉
+	let quota: CIToolError | undefined;
 	const status = async (extra: Record<string, unknown>): Promise<{ text: string; d: CIStatusDetails }> => {
 		const reply = await artifactSockCall(
 			sock,
@@ -1631,8 +1645,9 @@ async function waitForCI(
 			signal,
 		);
 		if (!reply.ok) {
-			throw new CIToolError(reply.code, reply.message);
+			throw new CIToolError(reply.code, reply.message, reply.retryAt);
 		}
+		quota = undefined;
 		return { text: reply.result.text, d: reply.result.details as unknown as CIStatusDetails };
 	};
 	const details = (d: CIStatusDetails, phase: CIWaitPhase, headChanged?: boolean): CIWaitDetails => ({
@@ -1663,51 +1678,80 @@ async function waitForCI(
 		}
 		return undefined;
 	};
+	const step = async (): Promise<AgentToolResult | undefined> => {
+		const left = deadline - Date.now();
+		if (left <= 0 && quota && !last) {
+			throw new CIToolError(quota.code, quota.message);
+		}
+		if (last && left <= 0) {
+			const f = last.counts.failure > 0 && !quota ? await status({ final: true, head: firstHead }) : undefined;
+			const d = f?.d ?? last;
+			const state = quota ? `${quota.message}, so the state below may be outdated.` : "CI is still running.";
+			return finish(
+				d,
+				"timeout",
+				`Stopped waiting after ${ciElapsed(Date.now() - startedAt)}; ${state}\n\n${f?.text ?? ciProgress(d, Date.now() - startedAt)}\n\n` +
+					"Call github_ci_wait again to keep waiting, or end the turn: failures that finish later are delivered to you as GitHub event messages.",
+			);
+		}
+		const r = await status(last ? { since: last.version, waitSeconds: Math.max(1, Math.min(CI_POLL_SECONDS, Math.ceil(left / 1000))) } : {});
+		if (!last) {
+			// 之后的调用都对准第一次解析出的 PR，关联变化也不换目标
+			target.number = r.d.number;
+			target.repo = r.d.repo;
+			firstHead = r.d.headSha;
+		}
+		last = r.d;
+		const stop = closed(r.d);
+		if (stop) {
+			return stop;
+		}
+		const noChecks = r.d.counts.total === 0;
+		if (ciSettled(r.d) && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
+			// 隔一段再以 final 复查，仍结束才判 done（不超过剩余时间）
+			await ciSleep(Math.max(0, Math.min(CI_SETTLE_MS, deadline - Date.now())), signal);
+			// final 带上钉住的头提交：控制面只在头提交仍是它时把失败记为线程已看到
+			const f = await status({ final: true, head: firstHead });
+			last = f.d;
+			const stopped = closed(f.d);
+			if (stopped) {
+				return stopped;
+			}
+			// 复查的现状须与首查一致（同一 version）才判 done：期间有检查重跑、复查时运行才出现，或列表变了
+			//（如旧失败消失、只剩别的检查）都继续等，下一轮再隔一段确认
+			if (!ciSettled(f.d) || f.d.version !== r.d.version) {
+				onUpdate?.({ content: [{ type: "text", text: ciProgress(f.d, Date.now() - startedAt) }], details: details(f.d, "waiting") });
+				return undefined;
+			}
+			return finish(f.d, "done", ciDoneText(f.d, f.text));
+		}
+		onUpdate?.({ content: [{ type: "text", text: ciProgress(r.d, Date.now() - startedAt) }], details: details(r.d, "waiting") });
+		return undefined;
+	};
+	// awaitQuota 推一条进度后等到额度恢复（或总时限用完）。
+	const awaitQuota = async (err: CIToolError, retryAt: number): Promise<void> => {
+		quota = err;
+		const head = last ? `${last.repo}#${last.number}: ` : "";
+		onUpdate?.({
+			content: [{ type: "text", text: `${head}${err.message}; waiting until then (${ciElapsed(Date.now() - startedAt)})` }],
+			...(last ? { details: { ...details(last, "waiting"), rateLimitedUntil: retryAt } } : {}),
+		});
+		const now = Date.now();
+		await ciSleep(Math.max(0, Math.min(Math.max(retryAt - now, CI_QUOTA_MIN_MS), deadline - now)), signal);
+	};
 	try {
 		for (;;) {
-			const left = deadline - Date.now();
-			if (last && left <= 0) {
-				const f = last.counts.failure > 0 ? await status({ final: true, head: firstHead }) : undefined;
-				const d = f?.d ?? last;
-				return finish(
-					d,
-					"timeout",
-					`Stopped waiting after ${ciElapsed(Date.now() - startedAt)}; CI is still running.\n\n${f?.text ?? ciProgress(d, Date.now() - startedAt)}\n\n` +
-						"Call github_ci_wait again to keep waiting, or end the turn: failures that finish later are delivered to you as GitHub event messages.",
-				);
-			}
-			const r = await status(last ? { since: last.version, waitSeconds: Math.max(1, Math.min(CI_POLL_SECONDS, Math.ceil(left / 1000))) } : {});
-			if (!last) {
-				// 之后的调用都对准第一次解析出的 PR，关联变化也不换目标
-				target.number = r.d.number;
-				target.repo = r.d.repo;
-				firstHead = r.d.headSha;
-			}
-			last = r.d;
-			const stop = closed(r.d);
-			if (stop) {
-				return stop;
-			}
-			const noChecks = r.d.counts.total === 0;
-			if (ciSettled(r.d) && (!noChecks || Date.now() - startedAt >= CI_NO_CHECKS_MS)) {
-				// 隔一段再以 final 复查，仍结束才判 done（不超过剩余时间）
-				await ciSleep(Math.max(0, Math.min(CI_SETTLE_MS, deadline - Date.now())), signal);
-				// final 带上钉住的头提交：控制面只在头提交仍是它时把失败记为线程已看到
-				const f = await status({ final: true, head: firstHead });
-				last = f.d;
-				const stopped = closed(f.d);
-				if (stopped) {
-					return stopped;
+			try {
+				const res = await step();
+				if (res) {
+					return res;
 				}
-				// 复查的现状须与首查一致（同一 version）才判 done：期间有检查重跑、复查时运行才出现，或列表变了
-				//（如旧失败消失、只剩别的检查）都继续等，下一轮再隔一段确认
-				if (!ciSettled(f.d) || f.d.version !== r.d.version) {
-					onUpdate?.({ content: [{ type: "text", text: ciProgress(f.d, Date.now() - startedAt) }], details: details(f.d, "waiting") });
-					continue;
+			} catch (err) {
+				if (signal?.aborted || !(err instanceof CIToolError) || err.retryAt === undefined) {
+					throw err;
 				}
-				return finish(f.d, "done", ciDoneText(f.d, f.text));
+				await awaitQuota(err, err.retryAt);
 			}
-			onUpdate?.({ content: [{ type: "text", text: ciProgress(r.d, Date.now() - startedAt) }], details: details(r.d, "waiting") });
 		}
 	} catch (err) {
 		if (signal?.aborted) {
