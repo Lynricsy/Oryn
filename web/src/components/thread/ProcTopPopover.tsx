@@ -1,5 +1,5 @@
 /**
- * 进程占用排行（T50）：点 CPU / 内存读数打开，按对应指标降序。只显示内核进程名，接口不提供命令行参数。
+ * 进程占用排行（T50）：点 CPU / 内存读数打开，按对应指标降序。只显示可执行文件名，接口不提供命令行参数。
  * 只在弹层打开且页面可见时采样；停止沿用服务与终端的既有动作，不能结束任意进程。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -246,7 +246,7 @@ export function ProcTopPopover({
 									<span className="min-w-0 flex-1">
 										<span className="flex min-w-0 items-baseline gap-1.5">
 											<span className="min-w-0 truncate font-medium font-mono text-fg">
-												{p.name}
+												{p.name || t("procTop.unnamed")}
 											</span>
 											<span className="shrink-0 text-2xs text-faint">
 												PID {p.pid}

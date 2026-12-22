@@ -201,6 +201,23 @@ describe("线程页快捷键（RoleTrack.useRoleActions、ThreadFileCommands）"
 	});
 });
 
+it("快速打开：⇧1 产生的字符是「!」也认；不占 Firefox / Edge 的 Ctrl+Shift+E，也不抢 Ctrl+1", () => {
+	const run = vi.fn();
+	const sections = vi.fn();
+	renderHook(() => useRegisterActions({ quickOpen: run, sections }));
+	const ctrl = { ctrlKey: true } as const;
+	expect(
+		press({ mod: true, key: "!", code: "Digit1", shift: true }, ctrl),
+	).toBe(true);
+	expect(run).toHaveBeenCalledTimes(1);
+	expect(press({ mod: true, key: "E", code: "KeyE", shift: true }, ctrl)).toBe(
+		false,
+	);
+	expect(press({ mod: true, key: "1", code: "Digit1" }, ctrl)).toBe(true);
+	expect(run).toHaveBeenCalledTimes(1);
+	expect(sections).toHaveBeenCalledTimes(1);
+});
+
 describe("动作注册和本机改键", () => {
 	const next = actionById("roleNext");
 	const palette = actionById("palette");

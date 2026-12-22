@@ -248,11 +248,18 @@ DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen RETURNING
 UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL WHERE thread_id = @thread_id AND gen = @gen;
 
 -- A final report could not be delivered: back off before the next attempt (M40).
--- name: DeferThreadReport :exec
+-- name: DeferThreadReport :execrows
 UPDATE thread_reports SET attempts = attempts + 1, next_at = @next_at, sent_at = NULL
 WHERE thread_id = @thread_id AND gen = @gen;
 
 -- Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
+-- name: AddReportDrops :exec
+INSERT INTO report_drops (report_to, dropped) VALUES (@report_to, @n)
+ON CONFLICT (report_to) DO UPDATE SET dropped = dropped + excluded.dropped;
+
+-- name: TakeReportDrops :one
+DELETE FROM report_drops WHERE report_to = @report_to RETURNING dropped;
+
 -- name: ListDueThreadReports :many
 SELECT * FROM thread_reports
 WHERE (next_at IS NOT NULL AND next_at <= @now) OR (sent_at IS NOT NULL AND sent_at < @booted_at)

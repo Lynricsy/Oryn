@@ -17002,7 +17002,7 @@ type OrbProcess struct {
 	// CPUPct 单核占满为 100，多核可超过 100
 	CPUPct float32 `json:"cpuPct"`
 
-	// Name 内核 comm，不含命令行参数
+	// Name 可执行文件的文件名，不含命令行参数；读不到时为空串
 	Name  string          `json:"name"`
 	Owner OrbProcessOwner `json:"owner"`
 	Pid   int             `json:"pid"`

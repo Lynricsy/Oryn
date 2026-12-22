@@ -7,7 +7,7 @@
 -- bot_id (M44): the bot an assistant conversation belongs to; NULL for other kinds. An assistant conversation created
 -- without one belongs to the primary bot (so threads_main still allows one main conversation per bot).
 -- bot_only (0142): a bot's thread kept off the owner's thread sidebar (shown on the bot's page only).
--- muted (0152): the thread sends no notifications.
+-- muted (0154): the thread sends no notifications.
 -- name: CreateThread :exec
 INSERT INTO threads (id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
                      forked_from_entry_id, session_dir, model, thinking_level, color, created_at, updated_at, short_code,

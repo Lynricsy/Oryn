@@ -496,6 +496,12 @@ UPDATE thread_pulls SET ci_rounds = @ci_rounds WHERE thread_id = @thread_id AND 
 UPDATE thread_pulls SET ci_rounds = 0 WHERE repo_id = @repo_id AND number = @number AND ci_rounds <> 0;
 
 -- PR summaries of one thread (not unlinked). Same column set as ListThreadPullSummaries.
+-- name: ListThreadPullRefs :many
+SELECT gp.repo_full_name, gp.number, gp.head_ref, gp.base_ref
+FROM thread_pulls tp
+JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
+WHERE tp.thread_id = @thread_id AND tp.unlinked = 0;
+
 -- name: ListThreadPulls :many
 SELECT tp.thread_id, tp.repo_id, tp.number, tp.listening, gp.repo_full_name, gp.title, gp.state, gp.draft, gp.html_url, gp.checks
 FROM thread_pulls tp

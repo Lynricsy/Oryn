@@ -72,11 +72,8 @@ import { boxThreadLabel } from "../boxes/box-model";
 import { DesktopProfileRow } from "../desktop/profile-status";
 import { ProjectTodoList } from "../project-todos/ProjectTodoList";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
-import {
-	SubagentContext,
-	SubagentNow,
-	SubagentTime,
-} from "../transcript/SubagentReadout";
+import { SubagentModelContext } from "../transcript/SubagentModelContext";
+import { SubagentNow, SubagentTime } from "../transcript/SubagentReadout";
 import { AgentStatusRing } from "../ui/AgentStatusAvatar";
 import { ListRow, Meter, type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -1285,15 +1282,17 @@ function SubagentBranch({
 						)
 					}
 					trailing={
-						(row.timing || (live && row.progress?.contextWindow)) && (
+						(row.timing || (live && row.progress?.contextTokens)) && (
 							<span className="flex flex-col items-end gap-1 text-faint text-xs">
 								<SubagentTime running={live} timing={row.timing} />
-								{live && (
-									<SubagentContext
-										tokens={row.progress?.contextTokens}
-										contextWindow={row.progress?.contextWindow}
-									/>
-								)}
+								{live &&
+									row.progress?.contextTokens &&
+									row.progress.resolvedModel && (
+										<SubagentModelContext
+											tokens={row.progress.contextTokens}
+											model={row.progress.resolvedModel}
+										/>
+									)}
 							</span>
 						)
 					}

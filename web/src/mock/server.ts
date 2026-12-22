@@ -249,12 +249,16 @@ function mockCatalogModel(
 
 /** `GET /api/v1/models/catalog`：多厂商，方便核对 ModelLogo；ids 取自主人实际在用的模型。含非对话模型，核对选择器只列 chat。 */
 const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
-	mockCatalogModel("anthropic", "claude-sonnet-5", "Claude Sonnet 5", "chat", [
-		"low",
-		"medium",
-		"high",
-		"xhigh",
-	]),
+	{
+		...mockCatalogModel(
+			"anthropic",
+			"claude-sonnet-5",
+			"Claude Sonnet 5",
+			"chat",
+			["low", "medium", "high", "xhigh"],
+		),
+		contextWindow: 200_000,
+	},
 	mockCatalogModel("anthropic", "claude-opus-5-5", "Claude Opus 5.5", "chat", [
 		"low",
 		"medium",
@@ -291,11 +295,16 @@ const MOCK_CATALOG_MODELS: Schemas["CatalogModel"][] = [
 		"max",
 		"persistent",
 	]),
-	mockCatalogModel("google", "gemini-4-carbon", "Gemini 4 Carbon", "chat", [
-		"low",
-		"medium",
-		"high",
-	]),
+	{
+		...mockCatalogModel(
+			"google",
+			"gemini-4-carbon",
+			"Gemini 4 Carbon",
+			"chat",
+			["low", "medium", "high"],
+		),
+		contextWindow: 1_000_000,
+	},
 	mockCatalogModel("deepseek", "deepseek-flash", "DeepSeek Flash", "chat", [
 		"low",
 		"high",

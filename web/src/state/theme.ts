@@ -21,6 +21,7 @@ import {
 	clearWallpaperImage,
 	readWallpaperImage,
 	storeWallpaperImage,
+	WALLPAPER_IMAGE_KEY,
 	type WallpaperTone,
 } from "../lib/wallpaper";
 
@@ -218,13 +219,13 @@ export function applyDisplay(p: DisplayPrefs): void {
 	else style.setProperty("--conv-max-w", CONV_MAX_W[p.convWidth]);
 }
 
-function load(): StoredTheme {
+/** 本机存的主题；localStorage 不可用（隐私模式）时为 null。 */
+function load(): StoredTheme | null {
 	let stored: StoredTheme;
 	try {
 		stored = parseTheme(globalThis.localStorage?.getItem(THEME_KEY) ?? null);
 	} catch {
-		// 隐私模式下 localStorage 不可用
-		return { ...DEFAULT };
+		return null;
 	}
 	// 图片被清掉（或从未存成）时不停在 custom
 	if (stored.wallpaper === "custom" && !readWallpaperImage())
@@ -232,7 +233,8 @@ function load(): StoredTheme {
 	return stored;
 }
 
-function save(s: StoredTheme): void {
+/** 存下来了返回 true。 */
+function save(s: StoredTheme): boolean {
 	const stored: StoredTheme = {
 		mode: s.mode,
 		accent: s.accent,
@@ -245,8 +247,10 @@ function save(s: StoredTheme): void {
 	};
 	try {
 		globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify(stored));
+		return true;
 	} catch {
-		// 隐私模式下静默
+		// 隐私模式、配额满：只在本页生效
+		return false;
 	}
 }
 
@@ -258,9 +262,11 @@ const NEXT_MODE: Record<ThemeMode, ThemeMode> = {
 
 export const themeStore: StoreApi<ThemeState> = createStore<ThemeState>(
 	(set, get) => {
+		let saved = true;
+		// 基于最新的存储值合并：别的标签页刚改过、本页还没收到 storage 事件时不把它写回去。上次没存成的以本页为准
 		const commit = (patch: Partial<StoredTheme>) => {
-			set(patch);
-			save(get());
+			set({ ...(saved ? load() : null), ...patch });
+			saved = save(get());
 		};
 		const nextGen = () => {
 			const wallpaperGen = get().wallpaperGen + 1;
@@ -268,7 +274,7 @@ export const themeStore: StoreApi<ThemeState> = createStore<ThemeState>(
 			return wallpaperGen;
 		};
 		return {
-			...load(),
+			...(load() ?? DEFAULT),
 			wallpaperGen: 0,
 			setMode: (mode) => commit({ mode }),
 			setAccent: (accent) => commit({ accent }),
@@ -309,7 +315,7 @@ export function textScaleFactor(): number {
 
 let installed = false;
 
-/** 渲染前调用一次：应用当前主题，订阅 store 与系统明暗、减少动效 / 透明的变化。 */
+/** 渲染前调用一次：应用当前主题，订阅 store、别的标签页的改动与系统明暗、减少动效 / 透明的变化。 */
 export function installTheme(): void {
 	if (installed) return;
 	installed = true;
@@ -332,6 +338,13 @@ export function installTheme(): void {
 			s.convWidth !== prev.convWidth
 		)
 			applyDisplay(s);
+	});
+	// 只在别的标签页写入时触发；key 为 null 是整个清空。自定义壁纸的图片另存一项，换图后主题值可能没变
+	window.addEventListener("storage", (e) => {
+		if (e.key === THEME_KEY || e.key === null) {
+			const stored = load();
+			if (stored) themeStore.setState({ tone: undefined, ...stored });
+		} else if (e.key === WALLPAPER_IMAGE_KEY) apply(themeStore.getState());
 	});
 	onSystemReduceChange(() => applyDisplay(themeStore.getState()));
 	darkQuery()?.addEventListener("change", () => {

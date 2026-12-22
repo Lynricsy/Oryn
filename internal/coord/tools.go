@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/stats"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -96,6 +97,15 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		v, err = s.toolListThreads(ctx, tc)
 	case ToolReadThread:
 		return s.toolReadThread(ctx, tc)
+	case ToolReadThreadActivity, ToolGetThreadStatus:
+		// M56：只给 Space 协调者
+		if !tc.inSpace() {
+			return failResult(errf("unknown_tool", "no tool named %q", c.Name))
+		}
+		if c.Name == ToolReadThreadActivity {
+			return s.toolReadThreadActivity(ctx, tc)
+		}
+		v, err = s.toolGetThreadStatus(ctx, tc)
 	case ToolCreateThread:
 		v, err = s.toolCreateThread(ctx, tc)
 	case ToolSendMessage:
@@ -236,7 +246,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
 	switch c.Name {
-	case ToolListThreads, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
+	case ToolListThreads, ToolGetThreadStatus, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels:
 		// list_files 的文件名可能来自 orb 内的 agent（oryn library put）；list_models 含模型提供商与名称
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
@@ -365,6 +375,8 @@ type listThreadsArgs struct {
 	Archived bool   `json:"archived"`
 	Query    string `json:"query"`
 	Limit    int    `json:"limit"`
+	// Detail 只给 Space 协调者（M56）。
+	Detail bool `json:"detail"`
 }
 
 type threadItem struct {
@@ -378,6 +390,35 @@ type threadItem struct {
 	Schedule   *apigen.ThreadScheduleSummary `json:"schedule,omitempty"`
 	ScheduleID string                        `json:"scheduleId,omitempty"`
 	UpdatedAt  int64                         `json:"updatedAt"`
+	Detail     *threadDetail                 `json:"detail,omitempty"`
+}
+
+func newThreadItem(t apigen.Thread, red *redact.Redactor, projects, schedules map[string]string) threadItem {
+	it := threadItem{ID: t.ID, Title: readTitle(red, t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
+		ScheduleID: schedules[t.ID], UpdatedAt: t.UpdatedAt}
+	if t.ProjectID != nil {
+		it.Project = red.Text(projects[*t.ProjectID])
+	}
+	if t.SpaceID != nil {
+		it.SpaceID = *t.SpaceID
+	}
+	if t.ParentThreadID != nil {
+		it.ParentID = *t.ParentThreadID
+	}
+	return it
+}
+
+// scheduleIDs 返回 线程 id → 它的定时 id。
+func (s *Service) scheduleIDs(ctx context.Context) (map[string]string, error) {
+	sums, err := s.st.Reader().ListScheduleSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]string, len(sums))
+	for _, r := range sums {
+		ids[r.ThreadID] = r.ID
+	}
+	return ids, nil
 }
 
 func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
@@ -414,19 +455,19 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sums, err := s.st.Reader().ListScheduleSummaries(ctx)
+	schedIDs, err := s.scheduleIDs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	schedIDs := make(map[string]string, len(sums))
-	for _, r := range sums {
-		schedIDs[r.ThreadID] = r.ID
-	}
+	detail := a.Detail && c.inSpace()
 	limit := a.Limit
 	if limit <= 0 {
 		limit = 30
 	}
 	limit = min(limit, 100)
+	if detail {
+		limit = min(limit, maxDetailThreads)
+	}
 	items := make([]threadItem, 0, min(len(list), limit))
 	for _, t := range list {
 		if len(items) >= limit {
@@ -436,16 +477,15 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		it := threadItem{ID: t.ID, Title: readTitle(red, t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
-			ScheduleID: schedIDs[t.ID], UpdatedAt: t.UpdatedAt}
-		if t.ProjectID != nil {
-			it.Project = red.Text(names[*t.ProjectID])
-		}
-		if t.SpaceID != nil {
-			it.SpaceID = *t.SpaceID
-		}
-		if t.ParentThreadID != nil {
-			it.ParentID = *t.ParentThreadID
+		it := newThreadItem(t, red, names, schedIDs)
+		if detail {
+			row, err := s.st.Q.GetThread(ctx, t.ID)
+			if err != nil {
+				return nil, err
+			}
+			if it.Detail, err = s.threadDetail(ctx, t, row, red, maxListReplyRunes); err != nil {
+				return nil, err
+			}
 		}
 		items = append(items, it)
 	}
@@ -465,6 +505,15 @@ type readThreadArgs struct {
 }
 
 func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToolResult {
+	return s.readTool(ctx, c, ToolReadThread, defaultReadTail, visibleMessage, s.messageText)
+}
+
+// visibleMessage 说明 read_thread 的 seq 该指向什么。
+const visibleMessage = "a user or assistant message"
+
+// readTool 是分段读取线程内容的宿主工具（read_thread、read_thread_activity）的共同部分：参数、目标校验、脱敏、分页与
+// 包裹。text 给出取正文的函数；what 说明 seq 该指向什么。
+func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int, what string, text func(context.Context, db.Thread, *redact.Redactor) (visibleText, error)) threads.HostToolResult {
 	var a readThreadArgs
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
@@ -486,24 +535,28 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	}
 	n := a.Tail
 	if n <= 0 {
-		n = defaultReadTail
+		n = tail
 	}
 	n = min(n, maxReadTail)
 	red, err := s.readRedactor(ctx, c.reader(), t.ID)
 	if err != nil {
 		return failResult(err)
 	}
+	visible, err := text(ctx, t, red)
+	if err != nil {
+		return failResult(err)
+	}
 	var page readPage
 	if a.Seq != nil {
-		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, red)
+		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, what, visible)
 	} else {
-		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
+		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, visible)
 	}
 	if err != nil {
 		return failResult(err)
 	}
 	title := readTitle(red, t.Title)
-	return threads.HostToolResult{Text: readText(t, title, page, toolRef(ToolReadThread)), Details: map[string]any{
+	return threads.HostToolResult{Text: readText(t, title, page, toolRef(tool)), Details: map[string]any{
 		"thread":   map[string]any{"id": t.ID, "title": title, "state": t.State, "kind": t.Kind},
 		"messages": page.Messages,
 	}}
@@ -752,6 +805,9 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
+	if hasPrev && prev.NextAt != nil {
+		s.reportLost(ctx, prev) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
+	}
 	if hasPrev && prev.ReportTo != c.ThreadID {
 		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
 	}
