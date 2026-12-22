@@ -127,17 +127,6 @@ func (q *Queries) PurgeSearchFTS(ctx context.Context) error {
 	return err
 }
 
-const searchBody = `-- name: SearchBody :one
-SELECT CAST(f.body AS TEXT) AS body FROM search_docs d JOIN search_fts f ON f.rowid = d.id WHERE d.id = ?1
-`
-
-func (q *Queries) SearchBody(ctx context.Context, id int64) (string, error) {
-	row := q.db.QueryRowContext(ctx, searchBody, id)
-	var body string
-	err := row.Scan(&body)
-	return body, err
-}
-
 const searchMessages = `-- name: SearchMessages :many
 SELECT d.id, d.thread_id, d.seq, d.entry_id, d.ts, d.role, CAST(f.body AS TEXT) AS body,
        t.title, t.kind, t.archived_at,
@@ -366,6 +355,44 @@ func (q *Queries) SearchScopeBeyondScan(ctx context.Context, arg SearchScopeBeyo
 	return column_1, err
 }
 
+const searchScopeBody = `-- name: SearchScopeBody :one
+SELECT CAST(f.body AS TEXT) AS body
+FROM search_docs d JOIN search_fts f ON f.rowid = d.id JOIN threads t ON t.id = d.thread_id
+WHERE d.id = ?1 AND d.thread_id = ?2 AND d.seq = ?3 AND d.entry_id = ?4 AND d.ts = ?5
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?6 = '' OR t.id = ?6)
+  AND (t.space_id = ?7 OR t.project_id = ?8)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
+`
+
+type SearchScopeBodyParams struct {
+	ID        int64       `json:"id"`
+	HitThread string      `json:"hitThread"`
+	HitSeq    int64       `json:"hitSeq"`
+	EntryID   string      `json:"entryId"`
+	Ts        int64       `json:"ts"`
+	Thread    interface{} `json:"thread"`
+	Space     *string     `json:"space"`
+	Project   *string     `json:"project"`
+}
+
+// Body of one match. Row ids are reused after a delete, so the row must still be the very message that was matched, and its
+// thread still in the scope; no row otherwise.
+func (q *Queries) SearchScopeBody(ctx context.Context, arg SearchScopeBodyParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, searchScopeBody,
+		arg.ID,
+		arg.HitThread,
+		arg.HitSeq,
+		arg.EntryID,
+		arg.Ts,
+		arg.Thread,
+		arg.Space,
+		arg.Project,
+	)
+	var body string
+	err := row.Scan(&body)
+	return body, err
+}
+
 const searchScopeCopies = `-- name: SearchScopeCopies :many
 SELECT d.id, d.thread_id, d.seq
 FROM search_docs d JOIN threads t ON t.id = d.thread_id
@@ -534,6 +561,7 @@ const searchScopeSecretThreads = `-- name: SearchScopeSecretThreads :many
 SELECT t.id FROM threads t
 WHERE t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (?1 = '' OR t.id = ?1)
   AND (t.space_id = ?2 OR t.project_id = ?3)
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
   AND EXISTS (SELECT 1 FROM thread_chat_secret_refs r WHERE r.thread_id = t.id)
 ORDER BY t.id
 `

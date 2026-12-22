@@ -133,3 +133,47 @@ func TestScopeExcludesOtherKinds(t *testing.T) {
 		})
 	}
 }
+
+// 索引行 id 会被复用：取候选之后原消息被删、同一个 id 落到范围外的消息上时，不能把它的正文算在原线程名下；线程在这期间离开范围
+// 也不再取它的正文。
+func TestScopeBodyBoundToCandidate(t *testing.T) {
+	for name, change := range map[string]func(*testing.T, *fixture){
+		"行 id 被范围外的消息复用": func(t *testing.T, f *fixture) {
+			id := func(thread string) (n int64) {
+				require.NoError(t, f.st.DB.QueryRowContext(f.ctx, `SELECT id FROM search_docs WHERE thread_id = ?`, thread).Scan(&n))
+				return n
+			}
+			was := id("in1")
+			_, err := f.st.DB.ExecContext(f.ctx, `DELETE FROM entries WHERE thread_id = 'in1'`)
+			require.NoError(t, err)
+			f.msg("out", "s.jsonl", "o", "user", 2, "needle OUTSIDE")
+			require.Equal(t, was, id("out"), "前提：行 id 被复用")
+		},
+		"行 id 被同线程的另一条消息复用": func(t *testing.T, f *fixture) {
+			_, err := f.st.DB.ExecContext(f.ctx, `DELETE FROM entries WHERE thread_id = 'in1'`)
+			require.NoError(t, err)
+			f.msg("in1", "s.jsonl", "b", "user", 2, "needle OUTSIDE")
+		},
+		"线程离开范围": func(t *testing.T, f *fixture) {
+			_, err := f.st.DB.ExecContext(f.ctx, `UPDATE threads SET space_id = 's2' WHERE id = 'in1'`)
+			require.NoError(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := scoped(t)
+			f.msg("in1", "s.jsonl", "a", "user", 1, "needle inside")
+			p := f.params("needle")
+			// 活动分支按候选当时的样子：这里只看取正文这一步
+			p.Readable = func(context.Context, string) (map[int64]struct{}, error) {
+				return map[int64]struct{}{1: {}, 2: {}, 3: {}}, nil
+			}
+			p.Mask = func(context.Context) (func(string) string, error) {
+				change(t, f)
+				return func(s string) string { return s }, nil
+			}
+			res, err := f.svc.SearchScope(f.ctx, p)
+			require.NoError(t, err)
+			assert.Empty(t, res.Hits)
+		})
+	}
+}

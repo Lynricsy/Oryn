@@ -239,7 +239,10 @@ func (s *Service) scopeSnippet(ctx context.Context, sc Scope, r scopeRow, terms 
 			}
 		}
 	}
-	body, err := rq.SearchBody(ctx, r.ID)
+	body, err := rq.SearchScopeBody(ctx, db.SearchScopeBodyParams{
+		ID: r.ID, HitThread: r.ThreadID, HitSeq: r.Seq, EntryID: r.EntryID, Ts: r.Ts,
+		Thread: sc.ThreadID, Space: &sc.SpaceID, Project: sc.ProjectID,
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

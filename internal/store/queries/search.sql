@@ -167,8 +167,15 @@ WHERE d.thread_id = @hit_thread AND d.seq = @hit_seq
   AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
   AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner');
 
--- name: SearchBody :one
-SELECT CAST(f.body AS TEXT) AS body FROM search_docs d JOIN search_fts f ON f.rowid = d.id WHERE d.id = @id;
+-- Body of one match. Row ids are reused after a delete, so the row must still be the very message that was matched, and its
+-- thread still in the scope; no row otherwise.
+-- name: SearchScopeBody :one
+SELECT CAST(f.body AS TEXT) AS body
+FROM search_docs d JOIN search_fts f ON f.rowid = d.id JOIN threads t ON t.id = d.thread_id
+WHERE d.id = @id AND d.thread_id = @hit_thread AND d.seq = @hit_seq AND d.entry_id = @entry_id AND d.ts = @ts
+  AND t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
+  AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner');
 
 -- Threads of the scope that reference chat secrets: their values are masked whether or not such a thread has a match, so a
 -- secret that cannot be read fails the search without telling anything about the matches.
@@ -176,5 +183,6 @@ SELECT CAST(f.body AS TEXT) AS body FROM search_docs d JOIN search_fts f ON f.ro
 SELECT t.id FROM threads t
 WHERE t.kind = 'work' AND t.hidden = 0 AND t.cwd IS NULL AND (@thread = '' OR t.id = @thread)
   AND (t.space_id = @space OR t.project_id = sqlc.narg(project))
+  AND NOT EXISTS (SELECT 1 FROM orbs o WHERE o.id = t.orb_id AND o.kind = 'runner')
   AND EXISTS (SELECT 1 FROM thread_chat_secret_refs r WHERE r.thread_id = t.id)
 ORDER BY t.id;

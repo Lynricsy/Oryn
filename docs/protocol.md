@@ -6932,7 +6932,7 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 `search_history{query, threadId?, after?, before?, limit?, cursor?}`（M56）在 Space 协调者的可访问范围内搜 user / assistant 正文，从新到旧；实现在 `internal/coord/searchhistory.go` 与 `internal/search/scope.go`。全局助手的同名工具是另一套（见「对话内容搜索」），参数、范围与行为都不变。
 
-- **范围**：与 `resolveTarget` 相同，写进每一条查询（候选、短词扫描、fork 去重、续接位置），范围外的线程不影响结果、游标与预算；隐藏线程、runner 线程与协调对话不搜。输出前按 Space 与线程此刻的归属再核对一次。`threadId` 越界 → `forbidden`。
+- **范围**：与 `resolveTarget` 相同，写进每一条查询（候选、短词扫描、fork 去重、续接位置、取正文、取密钥），范围外的线程不影响结果、游标与预算；取正文时还核对它仍是匹配到的那条消息（索引的行 id 删除后会复用）；隐藏线程、runner 线程与协调对话不搜。输出前按 Space 与线程此刻的归属再核对一次。`threadId` 越界 → `forbidden`。
 - **搜什么**：复用 `0027_search.sql` 的全文索引，没有新迁移。只有主会话的消息正文，没有工具调用、工具输出与思考。回退后舍弃的分支仍在索引里，按线程的活动分支筛掉，所以每条命中都能用 `read_thread` 的 `aroundSeq` 打开。fork 带过来的同一条消息只返回范围内最早、且打得开的那份。
 - **顺序**：范围过滤 → 取原文 → 对整条脱敏 → 核对 → 截片段（160 字）→ 不可信包裹。核对指每个词都仍出现在脱敏后的正文里、且不在占位符内：只命中被遮内容的消息不返回，结果与没有这条消息时逐字相同。标题也脱敏，但不参与匹配。
 - **结果**：文本形态、转义与包裹同 `read_thread`，每条命中一块；`limit` 缺省 10、上限 20，不给总数：
