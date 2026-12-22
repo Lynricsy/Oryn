@@ -22,6 +22,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
+import type { Schemas } from "../api/client";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -376,6 +377,7 @@ const AgentViews = memo(function AgentViews({
 export function ThreadScreen({
 	threadId,
 	variant,
+	space,
 	header,
 	edgeRight = true,
 	subheader,
@@ -390,6 +392,8 @@ export function ThreadScreen({
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
 	variant: "thread" | "coordinator";
+	/** Space 协调对话所属的 Space（输入区的 `#` 引用与 `/new` 用它的项目） */
+	space?: Schemas["Space"];
 	header?: (layout: ScreenHeaderLayout) => ReactNode;
 	/** 纸面是不是屏幕最右侧的表面（Space 页右侧还有一列时为 false） */
 	edgeRight?: boolean;
@@ -1107,6 +1111,7 @@ export function ThreadScreen({
 										threadId={threadId}
 										disabled={composerDisabled}
 										coordinator={coordinator}
+										space={space}
 										dropHandledByParent
 										mainline={mainline}
 									/>

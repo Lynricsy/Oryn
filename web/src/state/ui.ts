@@ -113,6 +113,8 @@ export interface HomeSeed {
 	executor?: Schemas["ThreadExecutorBox"];
 	/** 从项目待办派发：建线程时带上，服务端把待办挂到新线程；只在同时给了 `projectId` 时有意义 */
 	todoId?: string;
+	/** Space 协调对话里的 `/new`：新线程加入这个 Space；首屏随之切到工作线程 */
+	space?: { id: string; name: string };
 	/** 已上传、尚未绑定的附件（系统分享进来的文件） */
 	attachments?: Attachment[];
 }
