@@ -136,15 +136,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	var script []string
 	if opts.script != "" {
-		b, err := os.ReadFile(opts.script)
-		if err != nil {
+		var err error
+		if script, err = readScript(opts.script); err != nil {
 			fmt.Fprintln(stderr, "fakeomp: read script:", err)
 			return 2
-		}
-		for _, l := range strings.Split(string(b), "\n") {
-			if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
-				script = append(script, l)
-			}
 		}
 	}
 	dumpInvocation(opts, getenv, stderr)
@@ -699,6 +694,25 @@ func (s *server) handle(line []byte) {
 			// 与 omp 的 RpcNavigateTreeResult 一致：不带新叶子，调用方经 get_tree 查询
 			s.ok(id, env.Type, map[string]any{"cancelled": false})
 		}
+
+	case "get_mention_candidates":
+		// 最小子集：工作目录第一层里名字含查询词的文件（快速打开与 `@` 提及用），不管类别与目录浏览
+		var c struct {
+			Token string `json:"token"`
+		}
+		_ = json.Unmarshal(line, &c)
+		files, err := os.ReadDir(s.opts.cwd)
+		if err != nil {
+			s.fail(id, env.Type, err.Error())
+			return
+		}
+		items := []map[string]any{}
+		for _, f := range files {
+			if n := f.Name(); !f.IsDir() && strings.Contains(n, strings.Trim(c.Token, `@"`)) {
+				items = append(items, map[string]any{"value": "@" + n + " ", "label": n, "group": "files"})
+			}
+		}
+		s.ok(id, env.Type, map[string]any{"items": items})
 
 	case "get_tree":
 		// 应答形状同 omp：{tree: SessionTreeNode[], leafId: string|null}；叶子取内存值（switch_leaf / navigate_tree 只移动它）

@@ -50,7 +50,17 @@ func (s *server) runTurn(base context.Context, p promptReq) {
 		return
 	}
 	if s.script != nil {
-		t.runScript(p)
+		t.runScript(p, s.script)
+		return
+	}
+	if path, ok := strings.CutPrefix(p.message, scriptPrompt); ok {
+		lines, err := readScript(strings.TrimSpace(path))
+		if err != nil {
+			t.failTurn("fakeomp: read script: " + err.Error())
+			return
+		}
+		t.runScript(p, lines)
+		t.finish("completed")
 		return
 	}
 	// 提示词里有 `hosttool …` / `probe …` 行（M9）：按行执行宿主工具调用与沙箱探测（`as <线程 id>` 开头的只给那个线程，M46）。
