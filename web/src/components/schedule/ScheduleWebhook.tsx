@@ -104,6 +104,8 @@ export function ScheduleWebhookSection({
 	return (
 		<section
 			data-testid="schedule-webhook"
+			// 没存的密钥、只显示这一次的完整地址：换页就没了
+			data-unsaved={secret || url ? "" : undefined}
 			className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5"
 		>
 			<h3 className="flex items-center gap-1.5 font-medium text-muted text-xs">

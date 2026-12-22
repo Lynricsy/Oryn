@@ -323,12 +323,19 @@ export function QuickAnswerOverlay({
 		const down = () => {
 			pressed.current = idRef.current;
 		};
+		// 浮层之外的点击（确认框的「取消」）：连击的后几下可能落到刚露出来的卡上，不能接着上次点过的卡算
+		const click = (e: MouseEvent) => {
+			if (e.detail === 1 && !hostRef.current?.contains(e.target as Node))
+				clicking.current = null;
+		};
 		document.addEventListener("keyup", up, true);
 		document.addEventListener("pointerdown", down, true);
+		document.addEventListener("click", click, true);
 		window.addEventListener("blur", reset);
 		return () => {
 			document.removeEventListener("keyup", up, true);
 			document.removeEventListener("pointerdown", down, true);
+			document.removeEventListener("click", click, true);
 			window.removeEventListener("blur", reset);
 		};
 	}, []);
@@ -340,9 +347,11 @@ export function QuickAnswerOverlay({
 		const down = pressed.current;
 		pressed.current = null;
 		if (e.detail === 1) clicking.current = id;
-		// 连点「跳过」是在一张张翻，不拦
+		// 连点「跳过」是在一张张翻，不拦；第一下点在浮层之外的不算
 		const skipping =
-			e.target instanceof Element && e.target.closest("[data-quick-skip]");
+			clicking.current !== null &&
+			e.target instanceof Element &&
+			e.target.closest("[data-quick-skip]");
 		if (
 			(down !== null && down !== id) ||
 			(e.detail > 1 && clicking.current !== id && !skipping)
@@ -375,7 +384,8 @@ export function QuickAnswerOverlay({
 		if (e.key === "Escape") {
 			e.preventDefault();
 			e.stopPropagation();
-			onClose();
+			// 按住不放的自动重复：取消确认框的那次 Esc 不能接着关掉浮层
+			if (!e.repeat) onClose();
 			return;
 		}
 		// 浮层里没有可编辑的地方：输入法的按键（组字中的回车、确认上屏补发的 229）一律不当作操作，也不让按钮把它当点击
@@ -426,6 +436,8 @@ export function QuickAnswerOverlay({
 				aria-label={t("common.close")}
 				tabIndex={-1}
 				className="absolute inset-0 cursor-default bg-scrim"
+				// 按下不拿走焦点：这一下被当作连点拦下、浮层没关时，Esc 与数字键仍有效
+				onMouseDown={(e) => e.preventDefault()}
 				onClick={onClose}
 			/>
 			<div

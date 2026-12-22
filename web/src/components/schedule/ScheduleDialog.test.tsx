@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import { scheduleKeys } from "../../api/schedule-queries";
 import { confirmStore, settleConfirm } from "../../lib/confirm";
+import { installEditTracking, needsLeaveConfirm } from "../../lib/leave-page";
 import {
 	threads as fixtureThreads,
 	M9_IDS,
@@ -124,6 +125,57 @@ const ready = () => waitFor(() => field("提示词"));
 const writes = () =>
 	calls.filter((c) => c.method !== "GET" && !c.path.endsWith("/preview"));
 const previews = () => calls.filter((c) => c.path.endsWith("/preview"));
+
+describe("ScheduleDialog：换页前要不要确认", () => {
+	let off: () => void;
+	beforeEach(() => {
+		off = installEditTracking();
+	});
+	afterEach(() => off());
+
+	it("新建没填、编辑没改都不问；改了要问（含不是输入框的开关），改回原样不问；保存失败仍问", async () => {
+		mount({ mode: "new_thread" }, M9_IDS.projectSchedule);
+		expect(needsLeaveConfirm()).toBe(false);
+		await ready();
+		expect(needsLeaveConfirm()).toBe(false);
+		const prompt = field("提示词") as HTMLTextAreaElement;
+		const before = prompt.value;
+		fireEvent.change(prompt, { target: { value: "改过" } });
+		expect(needsLeaveConfirm()).toBe(true);
+		override = (req) =>
+			req.method === "PUT"
+				? Response.json({ code: "internal", message: "x" }, { status: 500 })
+				: undefined;
+		fireEvent.click(save());
+		expect(needsLeaveConfirm()).toBe(true);
+		await waitFor(() => expect(save()).toBeEnabled());
+		expect(needsLeaveConfirm()).toBe(true);
+		fireEvent.change(prompt, { target: { value: before } });
+		expect(needsLeaveConfirm()).toBe(false);
+		fireEvent.click(within(dialog()).getByRole("switch", { name: "启用" }));
+		expect(needsLeaveConfirm()).toBe(true);
+	});
+
+	it("没存的签名密钥、只显示一次的 Webhook 地址：表单没改也要问", async () => {
+		mount({ mode: "new_thread" }, M9_IDS.webhookSchedule);
+		await ready();
+		const section = await within(dialog()).findByTestId("schedule-webhook");
+		expect(needsLeaveConfirm()).toBe(false);
+		fireEvent.click(
+			within(section).getByRole("button", { name: /签名密钥|更换|修改/ }),
+		);
+		const secret = section.querySelector("input[type=password]") as Element;
+		fireEvent.change(secret, { target: { value: "占位" } });
+		expect(needsLeaveConfirm()).toBe(true);
+		fireEvent.change(secret, { target: { value: "" } });
+		expect(needsLeaveConfirm()).toBe(false);
+		fireEvent.click(within(section).getByRole("button", { name: "换新地址" }));
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		settleConfirm(true);
+		await within(section).findByTestId("schedule-webhook-url");
+		expect(needsLeaveConfirm()).toBe(true);
+	});
+});
 
 describe("ScheduleDialog：线程内定时", () => {
 	it("新建：PUT threads/{id}/schedule，请求体只有时间字段与提示词（不带 mode / new_thread 字段）", async () => {

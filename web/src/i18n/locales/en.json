@@ -1411,6 +1411,7 @@
 			"hint": "Number keys to choose, Enter to continue"
 		},
 		"formTitle": "Please fill in",
+		"lostAnswer": "“{{title}}” was answered elsewhere, withdrawn or expired. Your answer was not submitted.",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
 		"writeAnswer": "Write your answer…",

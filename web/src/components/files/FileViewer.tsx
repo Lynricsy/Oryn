@@ -561,6 +561,7 @@ export function FileViewer({
 				rootEl.current = el;
 				ctxRef(el);
 			}}
+			data-unsaved={dirty ? "" : undefined}
 			className={fitContent ? "flex flex-col" : "flex h-full min-h-0 flex-col"}
 		>
 			<div className="flex h-10 shrink-0 items-center gap-1.5 border-border border-b px-2">
@@ -755,14 +756,17 @@ export function FileViewer({
 										loaded.render !== "markdown" && loaded.render !== "mermaid",
 									)
 								) : (
-									<CodeEditor
-										value={previewText}
-										path={path}
-										jumpTo={jumpMissing ? undefined : jump}
-										readOnly={loaded.readOnly}
-										onChange={onChange}
-										onSave={() => void save(false)}
-									/>
+									// 有没有没保存的改动看上面的 `data-unsaved`：编辑器的 DOM 里没有换行、也只有可见的几行，没法与写请求比对
+									<div data-draft-kept="" className="contents">
+										<CodeEditor
+											value={previewText}
+											path={path}
+											jumpTo={jumpMissing ? undefined : jump}
+											readOnly={loaded.readOnly}
+											onChange={onChange}
+											onSave={() => void save(false)}
+										/>
+									</div>
 								)}
 							</div>
 						</Suspense>
