@@ -26,6 +26,7 @@ import {
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
+import { FileRef } from "./FileRef";
 
 const KIND_ICON: Record<MediaKind, IconName> = {
 	image: "image",
@@ -135,6 +136,11 @@ export function EmbedMedia({
 				hint={raw}
 				unavailable={false}
 			/>
+		);
+	// 扩展名像媒体、内容不是（控制面按文件头核对）：当普通文件给下载
+	if (snap && !mediaKindOfMime(snap.mime))
+		return (
+			<FileRef env={env} path={target} text={alt} solo={solo} live={live} />
 		);
 	if (!src && env.libraryOnly) return <MediaBlocked kind={kind} label={alt} />;
 	if (!src || (failed === src && kind === "image"))

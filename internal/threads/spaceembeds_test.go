@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -26,7 +27,7 @@ func TestSpaceEmbedsOnlyFromVisibleLibraryFiles(t *testing.T) {
 	lib := &fakeLibrary{sources: map[string]LibrarySource{}}
 	f.s.SetLibrary(lib)
 	own := "~/library/threads/" + th.id + "/afl_1/图 #1.png"
-	body := []byte("合成图片")
+	body := []byte("\x89PNG\r\n\x1a\n合成图片")
 	file := filepath.Join(t.TempDir(), "bytes")
 	require.NoError(t, os.WriteFile(file, body, 0o600))
 	src := LibrarySource{Path: file, SHA256: fmt.Sprintf("%x", sha256.Sum256(body)), Size: int64(len(body))}
@@ -96,6 +97,45 @@ func TestSpaceEmbedsOnlyFromVisibleLibraryFiles(t *testing.T) {
 	// 文件被删除或收回共享之后，历史消息里也不再显示
 	delete(lib.sources, own)
 	check(nil)
+}
+
+// 协调者用普通链接发文件库里的任意文件；类型按文件头核对，改了扩展名的 HTML 只给下载；别的对话的文件用链接写也不行。
+func TestSpaceEmbedsAnyLibraryFile(t *testing.T) {
+	f := newFixture(t, Config{})
+	sink := &embedSink{}
+	f.s.SetSink(sink)
+	orb := f.orb("ready")
+	th := f.coordThread(orb, KindSpace, StateIdle)
+	lib := &fakeLibrary{sources: map[string]LibrarySource{}}
+	f.s.SetLibrary(lib)
+	dir, text := t.TempDir(), ""
+	want := []apigen.EntryEmbed{}
+	for i, c := range []struct{ name, body, mime string }{
+		{"报告 #1.pdf", "%PDF-1.7", "application/octet-stream"},
+		{"page.html", "<!doctype html><script>1</script>", "application/octet-stream"},
+		{"fake.png", "<!doctype html><script>2</script>", "application/octet-stream"},
+		{"fake.mp4", "<!doctype html><script>3</script>", "application/octet-stream"},
+		{"clip.webm", "\x1a\x45\xdf\xa3clip", "video/webm"},
+	} {
+		file := filepath.Join(dir, fmt.Sprint(i))
+		require.NoError(t, os.WriteFile(file, []byte(c.body), 0o600))
+		target := fmt.Sprintf("~/library/shared/afl_%d/%s", i, c.name)
+		src := LibrarySource{Path: file, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(c.body))), Size: int64(len(c.body))}
+		lib.sources[target] = src
+		text += embedref.Link(c.name, target) + "\n\n"
+		want = append(want, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: c.mime})
+	}
+	text += "[别人的](~/library/threads/T-other/afl_9/x.pdf) [网页](https://example.com/a.pdf)"
+	f.appendEmbeds(th, orb, 0, nil, embedMsg("a1", "", "assistant", text))
+	assert.Equal(t, want, sink.take()["a1"].Embeds)
+	page, err := f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, want, page.Entries[0].Embeds)
+	// 文件删除之后不再给出
+	delete(lib.sources, want[0].Target)
+	page, err = f.s.Entries(f.ctx, th.id, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, want[1:], page.Entries[0].Embeds)
 }
 
 // 没有接文件库时 Space 的回复不带任何快照；其它线程照旧采信上报。

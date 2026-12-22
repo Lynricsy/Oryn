@@ -7,6 +7,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -64,7 +65,7 @@ func (s *Service) speechEmbeds(ctx context.Context, threadID string, payload []b
 	return es
 }
 
-// spaceEmbeds 给 Space 协调者的一条助手消息做快照：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
+// spaceEmbeds 给 Space 协调者的一条助手消息做快照（图片语法与普通链接，不限媒体）：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
 // 文件库。协调宿主是全部协调对话共用的沙箱、同一个账号，别的对话的文件都在里面，所以 orbd 上报的快照一概不采信。
 func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []byte) []apigen.EntryEmbed {
 	if s.lib == nil {
@@ -72,9 +73,8 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 	}
 	var es []apigen.EntryEmbed
 	tried := 0
-	for _, target := range embedref.MessageTargets(payload) {
-		mime, _, ok := embedref.MediaOfName(target)
-		if !ok || len(target) > embedref.MaxTargetBytes {
+	for _, target := range embedref.MessageLinkTargets(payload) {
+		if !strings.HasPrefix(target, "~/library/") || len(target) > embedref.MaxTargetBytes {
 			continue
 		}
 		if tried++; tried > embedref.MaxPerLine {
@@ -82,19 +82,39 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 		}
 		src, ok, err := s.lib.ReplySource(ctx, threadID, target)
 		if err != nil {
-			slog.Warn("threads: 核对 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 核对 Space 回复里的文件失败", "thread", threadID, "err", err)
 			continue
 		}
 		if !ok || src.Size > embedref.MaxBytes {
 			continue
 		}
 		if err := s.storeLibraryBlob(ctx, src); err != nil {
-			slog.Warn("threads: 保存 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 保存 Space 回复里的文件失败", "thread", threadID, "err", err)
 			continue
 		}
-		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
+		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: libraryMime(target, src)})
 	}
 	return es
+}
+
+// libraryMime 是库文件快照登记的类型：扩展名是媒体、且文件头也对得上时是那种媒体，否则是只能下载的
+// application/octet-stream（改了扩展名的 HTML 不会当成媒体内联）。
+func libraryMime(target string, src LibrarySource) string {
+	const download = "application/octet-stream"
+	mime, _, ok := embedref.MediaOfName(target)
+	if !ok {
+		return download
+	}
+	f, err := os.Open(src.Path)
+	if err != nil {
+		return download
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, embedref.SniffBytes))
+	if err != nil || !embedref.MatchesContent(mime, head) {
+		return download
+	}
+	return mime
 }
 
 // visibleEmbeds 是给出条目快照前的最后一道检查：Space 协调者的快照须仍指向本对话可见的库文件，且字节就是那个文件。
