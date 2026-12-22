@@ -35,38 +35,3 @@ func TestMessageLinkTargets(t *testing.T) {
 		t.Errorf("用户消息 = %q", got)
 	}
 }
-
-func TestMatchesContent(t *testing.T) {
-	const png, html = "\x89PNG\r\n\x1a\n", "<!doctype html><script>alert(1)</script>"
-	ftyp := func(brand string) string { return "\x00\x00\x00\x18ftyp" + brand + "\x00\x00\x00\x00" }
-	for _, tc := range []struct {
-		mime, head string
-		want       bool
-	}{
-		{"image/png", png, true},
-		{"image/png", "\xff\xd8\xff\xe0", true}, // 扩展名写错的真图片
-		{"image/avif", ftyp("avif"), true},
-		{"image/png", html, false},
-		{"image/png", ftyp("isom"), false},
-		{"image/svg+xml", "<?xml version=\"1.0\"?>\n<svg xmlns=\"x\"/>", true},
-		{"image/svg+xml", html, false},
-		{"video/mp4", ftyp("isom"), true},
-		{"video/quicktime", ftyp("qt  "), true},
-		{"video/quicktime", "\x00\x00\x00\x08wide\x00\x00\x00\x00", true},
-		{"video/webm", "\x1a\x45\xdf\xa3\x01", true},
-		{"video/mp4", html, false},
-		{"video/mp4", ftyp("avif"), false},
-		{"video/mp4", "", false},
-		{"audio/mpeg", "\xff\xfb\x90\x00", true},
-		{"audio/mpeg", "ID3\x03", true},
-		{"audio/wav", "RIFF\x00\x00\x00\x00WAVEfmt ", true},
-		{"audio/flac", "fLaC", true},
-		{"audio/ogg", "OggS", true},
-		{"audio/mpeg", html, false},
-		{"text/html", html, false},
-	} {
-		if got := MatchesContent(tc.mime, []byte(tc.head)); got != tc.want {
-			t.Errorf("MatchesContent(%s, %q) = %v", tc.mime, tc.head, got)
-		}
-	}
-}

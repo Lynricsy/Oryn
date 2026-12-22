@@ -7,7 +7,6 @@ package threads
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -92,29 +91,13 @@ func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []by
 			slog.Warn("threads: 保存 Space 回复里的文件失败", "thread", threadID, "err", err)
 			continue
 		}
-		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: libraryMime(target, src)})
+		mime, _, ok := embedref.MediaOfName(target)
+		if !ok {
+			mime = "application/octet-stream" // 普通文件：下载卡片
+		}
+		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
 	}
 	return es
-}
-
-// libraryMime 是库文件快照登记的类型：扩展名是媒体、且文件头也对得上时是那种媒体，否则是只能下载的
-// application/octet-stream（改了扩展名的 HTML 不会当成媒体内联）。
-func libraryMime(target string, src LibrarySource) string {
-	const download = "application/octet-stream"
-	mime, _, ok := embedref.MediaOfName(target)
-	if !ok {
-		return download
-	}
-	f, err := os.Open(src.Path)
-	if err != nil {
-		return download
-	}
-	defer f.Close()
-	head, err := io.ReadAll(io.LimitReader(f, embedref.SniffBytes))
-	if err != nil || !embedref.MatchesContent(mime, head) {
-		return download
-	}
-	return mime
 }
 
 // visibleEmbeds 是给出条目快照前的最后一道检查：Space 协调者的快照须仍指向本对话可见的库文件，且字节就是那个文件。

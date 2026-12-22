@@ -99,7 +99,7 @@ func TestSpaceEmbedsOnlyFromVisibleLibraryFiles(t *testing.T) {
 	check(nil)
 }
 
-// 协调者用普通链接发文件库里的任意文件；类型按文件头核对，改了扩展名的 HTML 只给下载；别的对话的文件用链接写也不行。
+// 协调者用普通链接发文件库里的任意文件；类型按扩展名定，与主线发言一致；别的对话的文件用链接写也不行。
 func TestSpaceEmbedsAnyLibraryFile(t *testing.T) {
 	f := newFixture(t, Config{})
 	sink := &embedSink{}
@@ -113,8 +113,6 @@ func TestSpaceEmbedsAnyLibraryFile(t *testing.T) {
 	for i, c := range []struct{ name, body, mime string }{
 		{"报告 #1.pdf", "%PDF-1.7", "application/octet-stream"},
 		{"page.html", "<!doctype html><script>1</script>", "application/octet-stream"},
-		{"fake.png", "<!doctype html><script>2</script>", "application/octet-stream"},
-		{"fake.mp4", "<!doctype html><script>3</script>", "application/octet-stream"},
 		{"clip.webm", "\x1a\x45\xdf\xa3clip", "video/webm"},
 	} {
 		file := filepath.Join(dir, fmt.Sprint(i))
