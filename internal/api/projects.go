@@ -587,7 +587,7 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 		}
 		for _, sp := range spaces {
 			if sp.ProjectID != nil && *sp.ProjectID == id {
-				if err := q.DropSpaceProjectSecretRefs(ctx, sp.ID); err != nil {
+				if err := q.DropSpaceProjectSecretRefs(ctx, db.DropSpaceProjectSecretRefsParams{SpaceID: sp.ID}); err != nil {
 					return err
 				}
 			}
