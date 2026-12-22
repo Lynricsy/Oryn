@@ -131,7 +131,28 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 	}
 	// 需要唤醒（冻结/停止等不可用态）时无条件推进用户交互时间，保证唤醒请求刷新 last_user_interaction_at。
 	s.TouchUser(ctx, orbID)
-	if err := s.Wake(ctx, orbID); err != nil {
+	return s.wakeUntilUsable(ctx, orbID, feature, wait, nil)
+}
+
+// EnsureUsableForAgent 是 agent 代读（Space 协调者看线程的产出）时的 EnsureUsable(wake=true)：记 agent 活动而不是用户
+// 交互——足以让读取期间不被空闲冻结，又不会当成主人在用。确要由这次调用唤醒时先调 admit，它返回错误就不唤醒并原样
+// 返回该错误；orb 已可用、已在唤醒中或已有人登记唤醒时不调。
+func (s *Service) EnsureUsableForAgent(ctx context.Context, orbID, feature string, wait time.Duration, admit func() error) error {
+	// 先记活动再判定可用性，理由同 EnsureUsable
+	s.TouchAgent(ctx, orbID)
+	orb, ok, err := s.usable(ctx, orbID, feature)
+	if err != nil || ok {
+		return err
+	}
+	if orb.State == StateFailed {
+		return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
+	}
+	return s.wakeUntilUsable(ctx, orbID, feature, wait, admit)
+}
+
+// wakeUntilUsable 唤醒 orb（admit 见 wake）并复查可用性至多 wait。
+func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wait time.Duration, admit func() error) error {
+	if err := s.wake(ctx, orbID, admit); err != nil {
 		if errors.Is(err, ErrInvalidState) {
 			return ErrOrbGone
 		}
@@ -153,7 +174,7 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 			return fmt.Errorf("%w: orb %s did not become ready within %s", ErrOrbNotReady, orbID, wait)
 		case <-tick.C:
 		}
-		orb, ok, err = s.usable(ctx, orbID, feature)
+		orb, ok, err := s.usable(ctx, orbID, feature)
 		if err != nil || ok {
 			return err
 		}

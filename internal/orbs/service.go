@@ -1141,7 +1141,11 @@ func (s *Service) enqueueSpawn(ctx context.Context, orbID, state string) (bool, 
 
 // Wake 唤醒 orb：frozen / stopped / failed → waking 并（同一事务）入队 spawn；正在冻结 / 停机时在其完成后再唤醒；
 // 已在运行或正在启动时无操作。
-func (s *Service) Wake(ctx context.Context, orbID string) error {
+func (s *Service) Wake(ctx context.Context, orbID string) error { return s.wake(ctx, orbID, nil) }
+
+// wake 同 Wake；admit 非空时，只在这次调用确实引起唤醒的那一刻调用一次（在状态变化的事务里，或登记「暂停完成后唤醒」
+// 时），返回错误则不唤醒。并发的唤醒里只有真正改了状态的那个会调它。
+func (s *Service) wake(ctx context.Context, orbID string, admit func() error) error {
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
 		return err
@@ -1165,12 +1169,17 @@ func (s *Service) Wake(ctx context.Context, orbID string) error {
 	}
 	switch orb.State {
 	case StateFrozen, StateStopped, StateFailed:
-		_, moved, err := s.transitionThen(ctx, orbID, orb.State, StateWaking, nil, s.spawnIn)
+		_, moved, err := s.transitionThen(ctx, orbID, orb.State, StateWaking, nil, func(t *txn) error {
+			if err := s.spawnIn(t); err != nil || admit == nil {
+				return err
+			}
+			return admit()
+		})
 		if err != nil {
 			return err
 		}
 		if !moved {
-			return s.Wake(ctx, orbID)
+			return s.wake(ctx, orbID, admit)
 		}
 		return nil
 	case StateFreezing, StateStopping:
@@ -1178,6 +1187,13 @@ func (s *Service) Wake(ctx context.Context, orbID string) error {
 			s.hookWakeDeferred()
 		}
 		s.mu.Lock()
+		if admit != nil && !s.wakeAfter[orbID] {
+			if err := admit(); err != nil {
+				s.mu.Unlock()
+				return err
+			}
+			admit = nil // 已计过，下面重试时不再计
+		}
 		s.wakeAfter[orbID] = true
 		s.mu.Unlock()
 		// 暂停任务的完成回调先改状态、再消费标记：登记之后重读状态，若已离开 freezing / stopping，
@@ -1192,7 +1208,7 @@ func (s *Service) Wake(ctx context.Context, orbID string) error {
 		s.mu.Lock()
 		delete(s.wakeAfter, orbID)
 		s.mu.Unlock()
-		return s.Wake(ctx, orbID)
+		return s.wake(ctx, orbID, admit)
 	case StateDeleting, StateDeleted:
 		return fmt.Errorf("%w: orb %s 已删除", ErrInvalidState, orbID)
 	}
