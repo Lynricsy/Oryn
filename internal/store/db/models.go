@@ -2011,6 +2011,16 @@ type Space struct {
 	ArchivedAt *int64  `json:"archivedAt"`
 }
 
+type SpaceNote struct {
+	SpaceID        string `json:"spaceId"`
+	OwnerNotes     string `json:"ownerNotes"`
+	OwnerRevision  int64  `json:"ownerRevision"`
+	OwnerUpdatedAt *int64 `json:"ownerUpdatedAt"`
+	Notes          string `json:"notes"`
+	NotesRevision  int64  `json:"notesRevision"`
+	NotesUpdatedAt *int64 `json:"notesUpdatedAt"`
+}
+
 type SpaceScopeNotice struct {
 	ThreadID  string `json:"threadId"`
 	ConvID    string `json:"convId"`

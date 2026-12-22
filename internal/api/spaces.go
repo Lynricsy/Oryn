@@ -84,6 +84,52 @@ func (s *Server) DeleteSpace(w http.ResponseWriter, r *http.Request, id apigen.S
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// GetSpaceNotes 对应 `GET spaces/{id}/notes`。
+func (s *Server) GetSpaceNotes(w http.ResponseWriter, r *http.Request, id apigen.SpaceIDPath) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	n, err := svc.SpaceNotes(r.Context(), id)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, n)
+}
+
+// PutSpaceOwnerNotes 对应 `PUT spaces/{id}/notes/owner`：修订号不符 → 409 conflict。
+func (s *Server) PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request, id apigen.SpaceIDPath) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.SpaceOwnerNotesInput
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	n, err := svc.PutSpaceOwnerNotes(r.Context(), id, req.Text, req.BaseRevision)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, n)
+}
+
+// ClearSpaceAgentNotes 对应 `DELETE spaces/{id}/notes/coordinator?baseRevision=`：修订号不符 → 409 conflict。
+func (s *Server) ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request, id apigen.SpaceIDPath, params apigen.ClearSpaceAgentNotesParams) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	n, err := svc.ClearSpaceAgentNotes(r.Context(), id, params.BaseRevision)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, n)
+}
+
 // GetSpaceProgress 对应 `GET spaces/{id}/progress?days=&tz=`。
 func (s *Server) GetSpaceProgress(w http.ResponseWriter, r *http.Request, id apigen.SpaceIDPath, params apigen.GetSpaceProgressParams) {
 	svc, ok := s.coordSvc(w)

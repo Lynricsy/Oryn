@@ -5819,6 +5819,68 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SpaceProgress' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/spaces/{id}/notes:
+    parameters:
+      - { $ref: '#/components/parameters/SpaceIdPath' }
+    get:
+      tags: [spaces]
+      operationId: getSpaceNotes
+      summary: Space 的两份笔记（主人的与协调者的）及各自的修订号
+      responses:
+        '200':
+          description: 两份笔记
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SpaceNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/spaces/{id}/notes/owner:
+    parameters:
+      - { $ref: '#/components/parameters/SpaceIdPath' }
+    put:
+      tags: [spaces]
+      operationId: putSpaceOwnerNotes
+      summary: 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+      description: '`baseRevision` 与当前的 `ownerRevision` 不符 → 409 `conflict`，不写入；超过 4000 字 → 400 `invalid_request`'
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SpaceOwnerNotesInput' }
+      responses:
+        '200':
+          description: 写入后的两份笔记
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SpaceNotes' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/spaces/{id}/notes/coordinator:
+    parameters:
+      - { $ref: '#/components/parameters/SpaceIdPath' }
+    delete:
+      tags: [spaces]
+      operationId: clearSpaceAgentNotes
+      summary: 清空协调者的笔记（协调者在静止时重启，不触发回合）
+      description: '`baseRevision` 与当前的 `notesRevision` 不符（协调者刚改写过）→ 409 `conflict`，不清空'
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      parameters:
+        - name: baseRevision
+          in: query
+          required: true
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: 清空后的两份笔记
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SpaceNotes' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/assistant/conversations:
     post:
       tags: [spaces]
@@ -22625,6 +22687,29 @@ components:
         spaces:
           type: array
           items: { $ref: '#/components/schemas/Space' }
+    SpaceNotes:
+      type: object
+      description: |
+        Space 的两份笔记，信任级别不同：`ownerNotes` 由主人写，与 `goal` 同级，进入协调者的指令；`notes` 由协调者用
+        `update_space_notes` 整体改写，可能抄录了不可信内容，只当数据用，界面按纯文本显示。修订号从 0 开始，每次写入加一。
+      required: [ownerNotes, ownerRevision, notes, notesRevision]
+      properties:
+        ownerNotes: { type: string, maxLength: 4000 }
+        ownerRevision: { type: integer, format: int64 }
+        ownerUpdatedAt: { $ref: '#/components/schemas/TimestampMs' }
+        notes: { type: string, maxLength: 4000 }
+        notesRevision: { type: integer, format: int64 }
+        notesUpdatedAt: { $ref: '#/components/schemas/TimestampMs' }
+    SpaceOwnerNotesInput:
+      type: object
+      required: [text, baseRevision]
+      properties:
+        text: { type: string, maxLength: 4000 }
+        baseRevision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 这次改写所依据的 `ownerRevision`
     OwnerQuestionOption:
       type: object
       required: [label]
@@ -23095,7 +23180,7 @@ components:
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
             create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo, ask_owner, withdraw_question,
-            answer_question, dismiss_question]
+            answer_question, dismiss_question, update_space_notes]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -23105,7 +23190,7 @@ components:
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
             ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo, ActionAskOwner,
-            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion]
+            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -25347,6 +25432,7 @@ components:
         - $ref: '#/components/schemas/WsServerSandboxesChanged'
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
+        - $ref: '#/components/schemas/WsServerSpaceNotesChanged'
         - $ref: '#/components/schemas/WsServerOwnerQuestionsChanged'
         - $ref: '#/components/schemas/WsServerProjectLinksChanged'
         - $ref: '#/components/schemas/WsServerWorkItemsChanged'
@@ -25397,6 +25483,7 @@ components:
           sandboxes.changed: '#/components/schemas/WsServerSandboxesChanged'
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
+          space_notes.changed: '#/components/schemas/WsServerSpaceNotesChanged'
           owner_questions.changed: '#/components/schemas/WsServerOwnerQuestionsChanged'
           project_links.changed: '#/components/schemas/WsServerProjectLinksChanged'
           work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
@@ -25797,6 +25884,13 @@ components:
       properties:
         type: { type: string, enum: [project_todos.changed], x-enum-varnames: [WsServerProjectTodosChangedTypeProjectTodosChanged] }
         projectId: { $ref: '#/components/schemas/ProjectId' }
+    WsServerSpaceNotesChanged:
+      type: object
+      description: Space 的任一份笔记变了（主人改写或清空、协调者改写）；发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次
+      required: [type, spaceId]
+      properties:
+        type: { type: string, enum: [space_notes.changed], x-enum-varnames: [WsServerSpaceNotesChangedTypeSpaceNotesChanged] }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
     WsServerOwnerQuestionsChanged:
       type: object
       description: 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次
