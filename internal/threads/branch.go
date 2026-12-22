@@ -73,6 +73,20 @@ func (b MessageBranch) SplitAt(ctx context.Context, seq int64, visible func(tran
 	return before, after, err
 }
 
+// At 取出分支上 seq 对应的消息条目；不在分支上或不是消息时 ok 为假。
+func (b MessageBranch) At(ctx context.Context, seq int64) (e transcript.Entry, ok bool, err error) {
+	i := slices.IndexFunc(b.links, func(link transcript.Entry) bool { return link.Seq == seq })
+	if i < 0 {
+		return transcript.Entry{}, false, nil
+	}
+	b.links = b.links[i : i+1]
+	err = b.Forward(ctx, func(got transcript.Entry) bool {
+		e, ok = got, true
+		return false
+	})
+	return e, ok, err
+}
+
 // Forward 按分支顺序读消息，yield 返回假时停止。
 func (b MessageBranch) Forward(ctx context.Context, yield func(transcript.Entry) bool) error {
 	return b.walk(ctx, false, 0, 16, yield)

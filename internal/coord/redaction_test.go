@@ -61,6 +61,10 @@ func (f fakeReadSecrets) AllStrict(context.Context) (map[string]string, error) {
 	return map[string]string{"API_TOKEN": fakeVaultSecret}, nil
 }
 
+type vaultValues map[string]string
+
+func (v vaultValues) AllStrict(context.Context) (map[string]string, error) { return v, nil }
+
 // spaceWork 在协调对话 chat 的 Space 里建一条工作线程。
 func (e *env) spaceWork(chat apigen.Thread) apigen.Thread {
 	e.t.Helper()
@@ -93,7 +97,8 @@ type toolCase struct {
 // 工具没有登记成功的调用、或从未走到错误，TestSpaceToolsNeverLeak 就失败。
 var spaceTools = map[string][]toolCase{
 	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
-	ToolReadThread:  {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolReadThread: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":2}`, masked: true},
+		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolListSchedules: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true},
 		{args: `{"scope":1}`, code: CodeInvalid}},
 	ToolGetStats: {
@@ -399,7 +404,7 @@ func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 	chat := e.spaceChat(e.space("s", ""))
 	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
-	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxMessageRunes-10)+fakeChatSecret, "stop", "", 1)
+	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxSegmentRunes-10)+fakeChatSecret, "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
 	require.False(t, r.IsError, r.Text)
 	assert.NotContains(t, r.Text, fakeChatSecret[:6])
@@ -438,7 +443,8 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, true)
 			chat := e.spaceChat(e.space("s", ""))
-			target := e.spaceWork(chat)
+			target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "title " + value})
+			require.NoError(t, err)
 			box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 			require.NoError(t, err)
 			cs, vault := e.useChatSecrets(), secrets.NewVault(e.st, box)
@@ -447,21 +453,42 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			_, err = vault.Put(e.ctx, "TWO", secrets.ModeEnv, value, nil)
 			require.NoError(t, err)
 			e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
-			read := func() string {
-				return e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text +
-					e.readURI(e.row(chat.ID), "thread://"+target.ID).Content
+			tool := func(name, args string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.call(chat, name, strings.ReplaceAll(args, "<T>", target.ID), true)
+					return r.Text, r.IsError
+				}
 			}
-			require.Contains(t, read(), "body [REDACTED:")
+			uri := func(query string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.readURI(e.row(chat.ID), "thread://"+target.ID+query)
+					return r.Content, r.IsError
+				}
+			}
+			check := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Details.(map[string]any)["messages"].([]textMessage)[0].Check
+			reads := map[string]func() (string, bool){
+				"read_thread":    tool(ToolReadThread, `{"threadId":"<T>"}`),
+				"read_thread 续读": tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2,"check":"`+check+`"}`),
+				"thread://":      uri(""),
+				"thread:// 续读":   uri("?seq=1&offset=2&check=" + check),
+				"list_threads":   tool(ToolListThreads, `{}`),
+			}
+			for where, read := range reads {
+				text, isErr := read()
+				require.False(t, isErr, "%s: %s", where, text)
+				require.Contains(t, text, "[REDACTED:", where)
+			}
 
 			_, err = e.st.DB.ExecContext(e.ctx, corrupt)
 			require.NoError(t, err)
-			text := read()
-			assert.NotContains(t, text, value)
-			assert.NotContains(t, text, "body ")
-			assert.Equal(t, 2, strings.Count(text, CodeCoordinatorUnavailable+":"), text)
-			assert.Equal(t, 2, strings.Count(text, "tell the owner to re-enter or delete the unreadable secret"), text)
-			for _, name := range []string{"TWO", `"one"`, "/one"} {
-				assert.NotContains(t, text, name, "错误里不带密钥名")
+			for where, read := range reads {
+				text, isErr := read()
+				assert.True(t, isErr, where)
+				assert.True(t, strings.HasPrefix(text, CodeCoordinatorUnavailable+":"), "%s: %s", where, text)
+				assert.Contains(t, text, "tell the owner to re-enter or delete the unreadable secret", where)
+				for _, no := range []string{value, "body ", target.Title, "TWO", `"one"`, "/one"} {
+					assert.NotContains(t, text, no, "%s：错误里不带内容、标题与密钥名", where)
+				}
 			}
 
 			// 回报照常送达状态，内容换成原因
