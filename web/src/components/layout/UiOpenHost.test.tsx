@@ -261,12 +261,25 @@ describe("UiOpenHost", () => {
 		expect(where()).toBe("/projects/prj_1");
 	});
 
+	it("连着来两个请求：两条提示都在，打开前一个后，后一个仍可打开", async () => {
+		mount("/settings/agent");
+		await open("oryn://item/42", "u1");
+		await open("oryn://project/prj_1", "u2");
+		const [first] = screen.getAllByRole("button", { name: T("uiOpen.open") });
+		expect(
+			screen.getAllByRole("button", { name: T("uiOpen.open") }),
+		).toHaveLength(2);
+		fireEvent.click(first as HTMLElement);
+		expect(where()).toBe("/items/42");
+		fireEvent.click(button("open") as HTMLElement);
+		expect(where()).toBe("/projects/prj_1");
+	});
+
 	it("无法识别、无权访问、解析失败时只提示，不跳转", async () => {
 		mount();
-		for (const ref of ["https://example.org", "oryn://secret/key"]) {
-			await open(ref, ref);
-			expect(screen.getByText(T("uiOpen.unsupported"))).toBeTruthy();
-		}
+		const refs = ["https://example.org", "oryn://secret/key"];
+		for (const ref of refs) await open(ref, ref);
+		expect(screen.getAllByText(T("uiOpen.unsupported"))).toHaveLength(2);
 		expect(resolves).toEqual([]);
 		await open("oryn://item/7", "u1");
 		expect(screen.getByText(T("uiOpen.unavailable"))).toBeTruthy();

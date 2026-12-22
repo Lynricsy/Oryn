@@ -13,12 +13,7 @@ import { resolveThreadRef, type ThreadRef } from "../../api/refs-queries";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { type OrynKind, parseOrynRef } from "../../lib/embed-target";
 import { useIntentNavigation } from "../../lib/intent";
-import {
-	canLeaveUnasked,
-	confirmLeave,
-	installEditTracking,
-	needsLeaveConfirm,
-} from "../../lib/leave-page";
+import { canLeaveUnasked, installEditTracking } from "../../lib/leave-page";
 import { parseTitleCard } from "../../lib/title";
 import { showToast } from "../../state/toasts";
 import { uiOpenStore } from "../../state/ui-open";
@@ -30,8 +25,8 @@ const OPENABLE: ReadonlySet<OrynKind> = new Set([
 	"item",
 	"project",
 ]);
-/** 新请求的提示替换旧的。 */
-const TOAST_ID = "ui-open";
+/** 每个对象一条提示：连着请求两个对象时都留着，点开前一个也不会把后一个的提示顶掉；重复请求同一个只留一条。 */
+const toastId = (ref: string) => `ui-open:${ref}`;
 
 export function UiOpenHost({
 	canReturn = true,
@@ -46,7 +41,7 @@ export function UiOpenHost({
 	// 解析引用要等网络：到跳转那一刻再取当时的页面与导航函数
 	const live = useRef({ t, navigate, pathname, here: "" });
 	live.current = { t, navigate, pathname, here: pathname + search + hash };
-	/** 最近领取的请求；还在解析的旧请求作废 */
+	/** 最近领取的请求；只有它能自动跳转，还在解析的旧请求解析完只给提示 */
 	const latest = useRef("");
 	const mounted = useRef(false);
 
@@ -65,7 +60,7 @@ export function UiOpenHost({
 		latest.current = event.id;
 		const fail = (key: "unsupported" | "unavailable" | "failed") =>
 			showToast({
-				id: TOAST_ID,
+				id: toastId(event.ref),
 				tone: "err",
 				text: live.current.t(`uiOpen.${key}`),
 			});
@@ -83,7 +78,7 @@ export function UiOpenHost({
 			} catch {
 				// 网络或服务端错误：下面按打不开提示
 			}
-			if (!mounted.current || latest.current !== event.id) return;
+			if (!mounted.current) return;
 			if (r?.status !== "ok" || !r.href) {
 				fail(r ? "unavailable" : "failed");
 				return;
@@ -96,37 +91,35 @@ export function UiOpenHost({
 				// 同一地址也导航：页面据此重新定位（如 artifact 在页内切走过版本）
 				navigate(to);
 				showToast({
-					id: TOAST_ID,
+					id: toastId(event.ref),
 					text: t("uiOpen.opened", { title }),
 					...(canReturn &&
 						here !== to && {
 							action: {
 								label: t("uiOpen.back"),
 								run: () => live.current.navigate(here),
+								leaves: true,
 							},
 						}),
 				});
 			};
-			if (canLeaveUnasked(live.current.pathname)) {
+			if (
+				latest.current === event.id &&
+				canLeaveUnasked(live.current.pathname)
+			) {
 				jump();
 				return;
 			}
-			const askThenJump = async () => {
-				// 小窗自己不换页，没有会丢的内容
-				if (
-					canReturn &&
-					needsLeaveConfirm() &&
-					!(await confirmLeave(live.current.t))
-				)
-					return;
-				if (mounted.current) jump();
-			};
 			showToast({
-				id: TOAST_ID,
+				id: toastId(event.ref),
 				text: live.current.t("uiOpen.request", { title }),
 				action: {
 					label: live.current.t("uiOpen.open"),
-					run: () => void askThenJump(),
+					run: () => {
+						if (mounted.current) jump();
+					},
+					// 小窗自己不换页，没有会丢的内容
+					leaves: canReturn,
 				},
 			});
 		};

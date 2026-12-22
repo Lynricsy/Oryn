@@ -10,7 +10,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas, Thread } from "../../api/client";
 import type { ExtensionUiRequestOf } from "../../omp/types";
@@ -98,6 +98,7 @@ function mount() {
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={["/inbox"]}>
 				<input aria-label="草稿" defaultValue="写到一半" />
+				<Link to="/stats">换页</Link>
 				<Routes>
 					<Route path="*" element={<Where />} />
 				</Routes>
@@ -572,6 +573,14 @@ describe("快答浮层", () => {
 			shiftKey: true,
 		});
 		expect(document.activeElement).toBe(go);
+	});
+
+	it("开着浮层时换了页（提示里的「打开」）：浮层关掉，不盖在新页面上", () => {
+		mount();
+		act(() => openQuickAnswer());
+		fireEvent.click(screen.getByText("换页"));
+		expect(screen.getByTestId("where")).toHaveTextContent("/stats");
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("Esc 关闭并把焦点还给唤出前的元素，草稿不动", () => {

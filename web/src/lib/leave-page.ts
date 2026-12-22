@@ -96,6 +96,17 @@ export function confirmLeave(t: TFunction): Promise<boolean> {
 	});
 }
 
+/** 主人点的、会换页的操作：没有会丢的内容就立即执行，否则先问，取消就什么也不做。 */
+export function leaveThen(t: TFunction, go: () => void): void {
+	if (!needsLeaveConfirm()) {
+		go();
+		return;
+	}
+	void confirmLeave(t).then((ok) => {
+		if (ok) go();
+	});
+}
+
 /** 不经主人点击就换页是否安全。 */
 export function canLeaveUnasked(pathname: string): boolean {
 	const focus = document.activeElement;

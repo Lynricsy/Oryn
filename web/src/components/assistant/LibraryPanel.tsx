@@ -372,6 +372,7 @@ export function LibraryPanel({ threadId }: { threadId: string }): ReactNode {
 						action: {
 							label: t("artifacts.menu.open"),
 							run: () => navigate(`/artifacts/${a.id}`),
+							leaves: true,
 						},
 					}),
 				(e: unknown) =>
