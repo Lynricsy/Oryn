@@ -91,7 +91,7 @@ import {
 	useConnection,
 	useIndex,
 } from "../../state/stores";
-import { showToast } from "../../state/toasts";
+import { dismissToast, showToast } from "../../state/toasts";
 import { uiStore, useSidebarShown, useUi } from "../../state/ui";
 import { ConsentDialog } from "../artifacts/ConsentDialog";
 import { QuickAnswerHost } from "../attention/QuickAnswerOverlay";
@@ -121,6 +121,8 @@ import { ChromeBar, FullscreenLights } from "./WindowControls";
 const DRAWER_MS = 260;
 /** 托盘状态的去抖间隔：流式期间索引频繁变化（activity），不逐次打扰壳。 */
 const HOST_STATUS_DEBOUNCE_MS = 300;
+/** 「没有打开新页面」的提示：新的替换旧的。 */
+const HOST_OPEN_TOAST = "host-open";
 
 /**
  * 壳请求打开站内路径（快速提问小窗里的链接、托盘、系统通知、深链接）时用的导航函数。
@@ -134,9 +136,14 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 	/** 正在问的那一次；后来的请求取代它 */
 	const asking = useRef<symbol | null>(null);
 	return useCallback(function run(path: string) {
+		const go = () => {
+			// 上一次没去成的提示到这里就过时了
+			dismissToast(HOST_OPEN_TOAST);
+			live.current.open(path);
+		};
 		const stay = () =>
 			showToast({
-				id: "host-open",
+				id: HOST_OPEN_TOAST,
 				text: live.current.t("hostOpen.stayed"),
 				action: {
 					label: live.current.t("uiOpen.open"),
@@ -144,7 +151,7 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 				},
 			});
 		if (host.mobile || !needsLeaveConfirm()) {
-			live.current.open(path);
+			go();
 			return;
 		}
 		// 主人正在答另一个确认：同时只能有一个，再问会把它按取消结算
@@ -157,7 +164,7 @@ function useHostOpen(open: (path: string) => void): (path: string) => void {
 		void confirmLeave(live.current.t).then((ok) => {
 			if (asking.current !== turn) return;
 			asking.current = null;
-			if (ok) live.current.open(path);
+			if (ok) go();
 			else stay();
 		});
 	}, []);

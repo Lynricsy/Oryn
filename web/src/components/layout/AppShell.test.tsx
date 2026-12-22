@@ -455,6 +455,18 @@ describe("桌面壳里（M6）", () => {
 			expect(toast()).toBeNull();
 		});
 
+		it("取消后又从壳里打开并确认：上一条「没有打开」的提示随之消失", async () => {
+			await open("<input />");
+			type("写到一半");
+			onNav("/items/1");
+			await answerConfirm(false);
+			await waitFor(() => expect(toast()).toBeVisible());
+			onNav("/items/2");
+			await answerConfirm(true);
+			await waitFor(() => expect(where()).toBe("/items/2"));
+			expect(toast()).toBeNull();
+		});
+
 		it("只开着模态对话框也先确认", async () => {
 			await open('<div role="dialog" aria-modal="true"></div>');
 			onNav("/items/42");
