@@ -83,6 +83,9 @@ var activityPartRe = regexp.MustCompile(`(?s)\n\[seq (\d+) · [^\n]*? · 本段 
 // 拼回的全文都没有明文，也没有明文的片段。条目形态与 Core 实际落库的一致：bashExecution 里的 @s: 值与各处的 env 值都是明文。
 func TestActivityRedactsAcrossPages(t *testing.T) {
 	const partial = 8 // 凭据的任意 8 字片段都不能出现
+	// 共用一个环境，每个子测试一条线程：建环境要跑全部迁移，比用例本身慢得多
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
 	for _, secret := range []string{fakeChatSecret, fakeVaultSecret, fakeFormat} {
 		for _, shift := range []int{1, 7, len(secret) - 1} {
 			// 前缀在各形态里的长度不同，多试几处让边界落在凭据的不同位置
@@ -94,8 +97,6 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 				"python 代码": {"role": "pythonExecution", "code": text, "output": secret, "exitCode": 0},
 			} {
 				t.Run(fmt.Sprintf("%s/%s/%d", name, secret[:3], shift), func(t *testing.T) {
-					e := newEnv(t, true)
-					chat := e.spaceChat(e.space("s", ""))
 					target := e.spaceWork(chat)
 					e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 					e.message(target.ID, "", msg)
@@ -167,6 +168,8 @@ func TestActivityRedactsNumberedOutput(t *testing.T) {
 
 // 续读之间密钥变化，或输出变长、被改写（等长也算），都要拒绝；规则与 read_thread 共用。
 func TestActivityContinuationDetectsChange(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
 	output := "开头 " + fakeVaultSecret + strings.Repeat("输出一行\n", 2000)
 	for name, tc := range map[string]struct {
 		after string
@@ -177,8 +180,6 @@ func TestActivityContinuationDetectsChange(t *testing.T) {
 		"等长替换": {after: "改" + strings.TrimPrefix(output, "开")},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, true)
-			chat := e.spaceChat(e.space("s", ""))
 			target := e.spaceWork(chat)
 			e.c.SetReadSecrets(fakeReadSecrets{}, vaultValues{})
 			msg := func(text string) map[string]any {

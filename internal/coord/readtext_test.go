@@ -78,6 +78,8 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 		return "开头 " + v + " " + filler + " " + v + strings.Repeat("子丑寅卯", 900)
 	}
 	plain := withSecret("明文")
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
 	for name, tc := range map[string]struct {
 		before, after         string
 		keysBefore, keysAfter vaultValues
@@ -94,8 +96,6 @@ func TestReadThreadContinuationDetectsChange(t *testing.T) {
 		"等长新密钥": {before: withSecret(short), after: withSecret(same), keysBefore: vaultValues{"K": short}, keysAfter: vaultValues{"Z": same}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, true)
-			chat := e.spaceChat(e.space("s", ""))
 			target := e.spaceWork(chat)
 			id := e.entry(target.ID, "", "assistant", tc.before, "stop", "", 1)
 			tool := func(args string) (string, bool) {
