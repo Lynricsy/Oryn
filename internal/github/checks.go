@@ -89,7 +89,7 @@ func (s *Service) onStatus(ctx context.Context, _ string, body []byte) (string, 
 }
 
 func (s *Service) rollupHead(ctx context.Context, repoID int64, sha string) (string, error) {
-	s.wakeCIWaiters(repoID, sha)
+	s.notifyCICommit(repoID, sha)
 	pulls, err := s.st.Q.ListOpenGithubPullsByHead(ctx, db.ListOpenGithubPullsByHeadParams{RepoID: repoID, HeadSha: sha})
 	if err != nil {
 		return "", err
@@ -355,7 +355,7 @@ func capChecks(checks []failedCheck) (listed []failedCheck, more int) {
 // ID 是检查运行的标识（check_run:<id> / status:<id>），重跑是新的一次运行、换 ID。complete 为假表示列表被截断
 // （见 commitChecks）：没列出的检查里可能还有失败。
 func (s *Service) failedChecks(ctx context.Context, slot, repo, sha string) (out []failedCheck, complete bool, err error) {
-	checks, complete, err := s.commitChecks(ctx, slot, repo, sha)
+	checks, complete, err := s.commitChecks(ctx, slot, repo, sha, nil)
 	if err != nil {
 		return nil, false, err
 	}

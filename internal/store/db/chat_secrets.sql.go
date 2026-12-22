@@ -374,6 +374,48 @@ func (q *Queries) ListChatSecretsOfLength(ctx context.Context, arg ListChatSecre
 	return items, nil
 }
 
+const listNamedChatSecretValues = `-- name: ListNamedChatSecretValues :many
+SELECT id, scope, project_id, value_enc FROM chat_secrets
+WHERE scope <> 'thread'
+ORDER BY id, scope, project_id
+`
+
+type ListNamedChatSecretValuesRow struct {
+	ID        string  `json:"id"`
+	Scope     string  `json:"scope"`
+	ProjectID *string `json:"projectId"`
+	ValueEnc  []byte  `json:"valueEnc"`
+}
+
+// Every named secret (global and all projects) with its ciphertext: masking text shown to a Space coordinator.
+func (q *Queries) ListNamedChatSecretValues(ctx context.Context) ([]ListNamedChatSecretValuesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listNamedChatSecretValues)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNamedChatSecretValuesRow{}
+	for rows.Next() {
+		var i ListNamedChatSecretValuesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ProjectID,
+			&i.ValueEnc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNamedChatSecrets = `-- name: ListNamedChatSecrets :many
 SELECT id, scope, project_id, thread_id, label, length, created_at, updated_at FROM chat_secrets
 WHERE scope = 'global' OR (scope = 'project' AND project_id = ?1)
