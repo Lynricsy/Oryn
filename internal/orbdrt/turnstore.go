@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 const (
@@ -67,7 +69,7 @@ func (r *Runtime) captureTree(ctx context.Context, top string) (tree, reason str
 				return "", snapshotError(ctx)
 			}
 		}
-	case err != nil || !st.Mode().IsRegular() || copyRegular(src, idx) != nil:
+	case err != nil || !st.Mode().IsRegular() || gitindex.Copy(src, idx) != nil:
 		return "", "git_error"
 	}
 	// 禁用重命名合并，-z 每个路径正好一个 NUL。先限额，避免把巨量未跟踪文件写成对象。
