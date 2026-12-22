@@ -1,10 +1,12 @@
 /**
- * 设置 → 全局助手 → MCP 服务器行的「使用范围」：谁能用这台服务器。
+ * 设置 → MCP 服务器 → 全局服务器行的「使用范围」：谁能用这台服务器。
  * - 普通线程（工作 orb、不可信 orb、runner）：改的是全局 `mcp.json` 条目的 `botsOnly`；Oryn 托管的服务器（`workersLocked`）
- *   固定只给 Bots，开关禁用。普通线程关掉且 Bots 用不了（stdio 等）时提示谁都用不到。
+ *   固定只给 Bots，开关禁用。普通线程关掉且 Bots 用不了（stdio 等，或总开关关着）时提示谁都用不到。
  * - Bots（只在服务器对 Bots 可用时显示）：所有 Bot，或指定未归档的 Bot（可以一个都不勾 = 没有 Bot）。
  * - 按工具细分（同上，默认收起）：展开时 orynd 现连服务器列出工具，每个工具「跟随服务器」或「指定 Bot」；列不出来
  *   （SSE 或上游失败）时可以手动添加工具名。已保存但这次没列出的工具规则也列出来，可以删除。
+ * - 行尾的 Bots 侧总开关关着（`botsOff`）时，所有 Bot 与后台研究都用不到这台服务器：Bot 名单与按工具细分整块禁用并说明，
+ *   已保存的规则不动，打开总开关后才生效；普通线程开关不受影响。
  * 保存整体 PUT：`workers` 只在改了时带，`bots` 指定时给名单、所有 Bot 时给 null，`tools` 给全部工具规则；成功即关闭。
  */
 import { type ReactNode, useState } from "react";
@@ -183,9 +185,12 @@ function ToolRow({
 
 export function McpAccessDialog({
 	server,
+	botsOff,
 	onClose,
 }: {
 	server: AssistantMcpServer;
+	/** Bots 侧总开关关着：所有 Bot 与后台研究都用不到这台服务器 */
+	botsOff: boolean;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -299,164 +304,180 @@ export function McpAccessDialog({
 									? t("assistantSettings.mcpAccess.workersLocked")
 									: t("assistantSettings.mcpAccess.workersHint")}
 							</p>
-							{!curWorkers && !server.usable && (
+							{!curWorkers && (!server.usable || botsOff) && (
 								<Callout tone="warn">
 									{t("assistantSettings.mcpAccess.nobody")}
 								</Callout>
 							)}
 						</section>
-						{server.usable && (
-							<section className="flex flex-col gap-1.5">
-								<Heading>{t("assistantSettings.mcpAccess.bots")}</Heading>
-								<Choice
-									name="mcp-access-bots"
-									value={curMode}
-									options={[
-										{
-											value: "all",
-											label: t("assistantSettings.mcpAccess.botsAllOption"),
-										},
-										{
-											value: "some",
-											label: t("assistantSettings.mcpAccess.botsSomeOption"),
-										},
-									]}
-									onChange={setMode}
-								/>
-								{curMode === "some" &&
-									(botList.isPending ? (
-										<Spinner size={14} />
-									) : botList.isError ? (
-										<ErrorText error={botList.error} />
-									) : (
-										<>
-											<BotChecks
-												bots={bots}
-												value={curPicked}
-												onChange={setPicked}
-											/>
-											{curPicked.length === 0 && (
-												<p className="text-faint text-xs">
-													{t("assistantSettings.mcpAccess.botsPickedNone")}
-												</p>
-											)}
-										</>
-									))}
-							</section>
+						{server.usable && botsOff && (
+							<p
+								data-testid="mcp-access-bots-off"
+								className="text-muted text-xs"
+							>
+								{t("assistantSettings.mcpAccess.botsOff")}
+							</p>
 						)}
-						{server.usable && (
-							<section className="flex flex-col gap-1.5">
-								<button
-									type="button"
-									aria-expanded={toolsOpen}
-									onClick={() => setToolsOpen(!toolsOpen)}
-									className="flex items-center gap-1 self-start rounded-md text-left hover:text-fg"
-								>
-									<Icon
-										name={toolsOpen ? "chevronDown" : "chevronRight"}
-										size={13}
-										aria-hidden
+						{/* 总开关关着时整块禁用（fieldset 的 disabled 连带禁用其中所有控件） */}
+						<fieldset
+							disabled={botsOff}
+							className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0 disabled:opacity-50"
+						>
+							{server.usable && (
+								<section className="flex flex-col gap-1.5">
+									<Heading>{t("assistantSettings.mcpAccess.bots")}</Heading>
+									<Choice
+										name="mcp-access-bots"
+										value={curMode}
+										options={[
+											{
+												value: "all",
+												label: t("assistantSettings.mcpAccess.botsAllOption"),
+											},
+											{
+												value: "some",
+												label: t("assistantSettings.mcpAccess.botsSomeOption"),
+											},
+										]}
+										onChange={setMode}
 									/>
-									<Heading>
-										{t("assistantSettings.mcpAccess.tools")}
-										{curRules.length > 0 && ` (${curRules.length})`}
-									</Heading>
-								</button>
-								{toolsOpen && (
-									<>
-										<p className="text-faint text-xs">
-											{t("assistantSettings.mcpAccess.toolsHint")}
-										</p>
-										{tools.isPending ? (
+									{curMode === "some" &&
+										(botList.isPending ? (
 											<Spinner size={14} />
+										) : botList.isError ? (
+											<ErrorText error={botList.error} />
 										) : (
 											<>
-												{manualMode && (
-													<p className="text-muted text-xs">
-														{sse
-															? t("assistantSettings.mcpAccess.toolsSse")
-															: t("assistantSettings.mcpAccess.toolsFailed", {
-																	error: describeError(tools.error, t),
-																})}
-													</p>
-												)}
-												{!manualMode &&
-													listed.length === 0 &&
-													unlisted.length === 0 && (
-														<p className="text-faint text-sm">
-															{t("assistantSettings.mcpAccess.toolsEmpty")}
-														</p>
-													)}
-												<ul className="flex flex-col gap-1.5">
-													{listed.map((tool) => (
-														<ToolRow
-															key={tool.name}
-															name={tool.name}
-															description={tool.description}
-															missing={false}
-															rule={curRules.find((r) => r.tool === tool.name)}
-															bots={bots}
-															onChange={(ids) => setRule(tool.name, ids)}
-														/>
-													))}
-													{unlisted.map((r) => (
-														<ToolRow
-															key={r.tool}
-															name={r.tool}
-															missing
-															rule={r}
-															bots={bots}
-															onChange={(ids) => setRule(r.tool, ids)}
-														/>
-													))}
-												</ul>
-												{manualMode && (
-													<div className="flex items-center gap-2">
-														<TextInput
-															aria-label={t(
-																"assistantSettings.mcpAccess.toolAddLabel",
-															)}
-															placeholder={t(
-																"assistantSettings.mcpAccess.toolAddLabel",
-															)}
-															value={manual}
-															onChange={(e) => setManual(e.target.value)}
-															onKeyDown={(e) => {
-																if (e.key === "Enter") {
-																	e.preventDefault();
-																	addManual();
-																}
-															}}
-														/>
-														<Button
-															icon="plus"
-															disabled={!manualName || manualTooLong}
-															onClick={addManual}
-														>
-															{t("assistantSettings.mcpAccess.toolAdd")}
-														</Button>
-													</div>
-												)}
-												{manualTooLong && (
-													<p role="alert" className="text-err text-xs">
-														{t("assistantSettings.mcpAccess.toolTooLong", {
-															max: MCP_TOOL_NAME_MAX,
-														})}
+												<BotChecks
+													bots={bots}
+													value={curPicked}
+													onChange={setPicked}
+												/>
+												{curPicked.length === 0 && (
+													<p className="text-faint text-xs">
+														{t("assistantSettings.mcpAccess.botsPickedNone")}
 													</p>
 												)}
 											</>
-										)}
-									</>
-								)}
-								{tooMany && (
-									<p role="alert" className="text-err text-xs">
-										{t("assistantSettings.mcpAccess.tooMany", {
-											max: MAX_TOOL_RULES,
-										})}
-									</p>
-								)}
-							</section>
-						)}
+										))}
+								</section>
+							)}
+							{server.usable && (
+								<section className="flex flex-col gap-1.5">
+									<button
+										type="button"
+										aria-expanded={toolsOpen}
+										onClick={() => setToolsOpen(!toolsOpen)}
+										className="flex items-center gap-1 self-start rounded-md text-left hover:text-fg"
+									>
+										<Icon
+											name={toolsOpen ? "chevronDown" : "chevronRight"}
+											size={13}
+											aria-hidden
+										/>
+										<Heading>
+											{t("assistantSettings.mcpAccess.tools")}
+											{curRules.length > 0 && ` (${curRules.length})`}
+										</Heading>
+									</button>
+									{toolsOpen && (
+										<>
+											<p className="text-faint text-xs">
+												{t("assistantSettings.mcpAccess.toolsHint")}
+											</p>
+											{tools.isPending ? (
+												<Spinner size={14} />
+											) : (
+												<>
+													{manualMode && (
+														<p className="text-muted text-xs">
+															{sse
+																? t("assistantSettings.mcpAccess.toolsSse")
+																: t("assistantSettings.mcpAccess.toolsFailed", {
+																		error: describeError(tools.error, t),
+																	})}
+														</p>
+													)}
+													{!manualMode &&
+														listed.length === 0 &&
+														unlisted.length === 0 && (
+															<p className="text-faint text-sm">
+																{t("assistantSettings.mcpAccess.toolsEmpty")}
+															</p>
+														)}
+													<ul className="flex flex-col gap-1.5">
+														{listed.map((tool) => (
+															<ToolRow
+																key={tool.name}
+																name={tool.name}
+																description={tool.description}
+																missing={false}
+																rule={curRules.find(
+																	(r) => r.tool === tool.name,
+																)}
+																bots={bots}
+																onChange={(ids) => setRule(tool.name, ids)}
+															/>
+														))}
+														{unlisted.map((r) => (
+															<ToolRow
+																key={r.tool}
+																name={r.tool}
+																missing
+																rule={r}
+																bots={bots}
+																onChange={(ids) => setRule(r.tool, ids)}
+															/>
+														))}
+													</ul>
+													{manualMode && (
+														<div className="flex items-center gap-2">
+															<TextInput
+																aria-label={t(
+																	"assistantSettings.mcpAccess.toolAddLabel",
+																)}
+																placeholder={t(
+																	"assistantSettings.mcpAccess.toolAddLabel",
+																)}
+																value={manual}
+																onChange={(e) => setManual(e.target.value)}
+																onKeyDown={(e) => {
+																	if (e.key === "Enter") {
+																		e.preventDefault();
+																		addManual();
+																	}
+																}}
+															/>
+															<Button
+																icon="plus"
+																disabled={!manualName || manualTooLong}
+																onClick={addManual}
+															>
+																{t("assistantSettings.mcpAccess.toolAdd")}
+															</Button>
+														</div>
+													)}
+													{manualTooLong && (
+														<p role="alert" className="text-err text-xs">
+															{t("assistantSettings.mcpAccess.toolTooLong", {
+																max: MCP_TOOL_NAME_MAX,
+															})}
+														</p>
+													)}
+												</>
+											)}
+										</>
+									)}
+									{tooMany && (
+										<p role="alert" className="text-err text-xs">
+											{t("assistantSettings.mcpAccess.tooMany", {
+												max: MAX_TOOL_RULES,
+											})}
+										</p>
+									)}
+								</section>
+							)}
+						</fieldset>
 					</>
 				)}
 				{managed ? (
