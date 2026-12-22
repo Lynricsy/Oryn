@@ -35,6 +35,8 @@ const (
 
 	outsideAuthor = "(a conversation outside this Space)"
 	deletedAuthor = "(a deleted thread)"
+	// cutExcerpt 代替可能被截断的锚点摘录。
+	cutExcerpt = "摘录可能被截断，已省略"
 )
 
 // spaceArtifact 执行 Space 协调者的一次 artifact 读取。
@@ -269,9 +271,9 @@ func (s *Service) readSpaceArtifactComments(ctx context.Context, c toolCtx) (thr
 	}
 	for i := range ts {
 		an := &ts[i].Anchor
-		an.Text = dropCutWord(an.Text)
+		an.Text = omitCutExcerpt(an.Text)
 		if an.Page != nil {
-			an.Page = &artifacts.AnchorPage{Number: an.Page.Number, Name: dropCutWord(an.Page.Name)}
+			an.Page = &artifacts.AnchorPage{Number: an.Page.Number, Name: omitCutExcerpt(an.Page.Name)}
 		}
 		for _, cm := range ts[i].Comments {
 			writers = append(writers, cm.AuthorThreadID)
@@ -302,13 +304,13 @@ func (s *Service) readSpaceArtifactComments(ctx context.Context, c toolCtx) (thr
 	return artifactPage(c.Name, head, text, "", p.Offset, p.Check, args...)
 }
 
-// dropCutWord 去掉锚点文本末尾可能被切断的词。客户端提交评论时已把长文本截到上限，凭据跨在那里就只剩前半段，脱敏认不出来。
-// 上限减一也算：截断处恰是空格时，空格已被去掉。
-func dropCutWord(s string) string {
+// omitCutExcerpt 省略锚点里可能被截断的摘录，位置另有字段。客户端提交评论时已把长文本截到上限，凭据跨在那里就只剩前半段，
+// 脱敏认不出来。两边都按码点计数。上限减一也算到了上限：截断处恰是空格时，入库前空格已被去掉。
+func omitCutExcerpt(s string) string {
 	if utf8.RuneCountInString(s) < artifacts.MaxAnchorTextRunes-1 {
 		return s
 	}
-	return strings.TrimRightFunc(s, func(r rune) bool { return r > ' ' && r <= '~' }) + "…"
+	return cutExcerpt
 }
 
 // artifactWriters 是内容可能出自的线程：创建者与写过版本的。它们自己引用的密钥要遮住，即使已经不在 Space 的范围内。

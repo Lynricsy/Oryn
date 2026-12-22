@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -234,6 +236,59 @@ func TestSpaceArtifactRedactsBeforePaging(t *testing.T) {
 		}
 		errText(t, r, CodeCoordinatorUnavailable)
 		assert.NotContains(t, r.Text, "正文")
+	}
+}
+
+// namedSecret 是只有一个命名密钥的取值来源。
+type namedSecret struct {
+	fakeReadSecrets
+	value string
+}
+
+func (n namedSecret) NamedStrict(context.Context) ([]secrets.ChatValue, error) {
+	return []secrets.ChatValue{{ID: "phrase", Value: n.value}}, nil
+}
+
+// 锚点摘录到了客户端的截断上限就整个省略：多个词的、含非 ASCII 字符的密钥，无论恰好完整还是被切断，都不留前缀；
+// 位置仍在，没到上限的摘录照常给出。
+func TestSpaceArtifactCutExcerptOmitted(t *testing.T) {
+	e := newEnv(t, true)
+	arts := e.withArtifacts()
+	prj := e.project("Alpha")
+	chat := e.spaceChat(e.space("s", prj))
+	work := e.spaceWork(chat)
+	for _, secret := range []string{"synthetic first second", "合成 口令 甲乙丙丁"} {
+		e.c.SetReadSecrets(namedSecret{value: secret}, fakeReadSecrets{})
+		n := len([]rune(secret))
+		for _, kept := range []int{n, n - 1, n - 3} { // 摘录里留下密钥的前几个字符
+			text := strings.Repeat("x", artifacts.MaxAnchorTextRunes-kept-1) + " " + string([]rune(secret)[:kept])
+			a := e.artifact(arts, prj, work, "t", "index.html", "<p>x</p>")
+			_, err := arts.Comment(e.ctx, a.ID, artifacts.Anchor{Version: 1, Path: "index.html", Offset: new(0), Tag: new("p"), Text: text,
+				Page: &artifacts.AnchorPage{Number: 1, Name: text}}, "看这里")
+			require.NoError(t, err)
+			_, body := artifactPart(t, e.call(chat, ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true))
+			assert.NotContains(t, body, string([]rune(secret)[:5]), "留了 %d 字", kept)
+			assert.Contains(t, body, `"offset":0`)
+			assert.Contains(t, body, `"tag":"p"`)
+			assert.Contains(t, body, "看这里")
+			assert.Equal(t, 2, strings.Count(body, cutExcerpt), "摘录与页名都省略")
+		}
+	}
+	// 边界：刚好等于上限、少一个字符（末尾空格入库前被去掉的那种）都省略；再少就照常脱敏后给出。按码点计数，不按字节
+	secret := "合成 口令 甲乙丙丁"
+	for size, omitted := range map[int]bool{artifacts.MaxAnchorTextRunes: true, artifacts.MaxAnchorTextRunes - 1: true, artifacts.MaxAnchorTextRunes - 2: false} {
+		text := secret + " " + strings.Repeat("片", size-len([]rune(secret))-1)
+		a := e.artifact(arts, prj, work, "t", "index.html", "<p>x</p>")
+		th, err := arts.Comment(e.ctx, a.ID, artifacts.Anchor{Version: 1, Path: "index.html", Offset: new(0), Tag: new("p"), Text: text}, "看这里")
+		require.NoError(t, err)
+		head, body := artifactPart(t, e.call(chat, ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true))
+		assert.EqualValues(t, 1, head["version"])
+		assert.Contains(t, body, th.ID)
+		assert.NotContains(t, body, "口令", "%d 字", size)
+		assert.Equal(t, omitted, strings.Contains(body, cutExcerpt), "%d 字", size)
+		assert.Equal(t, !omitted, strings.Contains(body, "[REDACTED:phrase] 片片"), "%d 字", size)
+		// 全局助手读到的仍是原样
+		assert.Contains(t, e.call(e.assistant(), ToolReadArtifactComments, `{"id":"`+a.ID+`"}`, true).Text, text)
 	}
 }
 
