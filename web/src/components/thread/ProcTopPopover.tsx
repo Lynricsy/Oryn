@@ -129,7 +129,12 @@ export function ProcTopPopover({
 	const { t } = useTranslation();
 	const { data, error } = useProcTop(orbId, sort);
 	const service = useServiceAction(orbId);
-	const [target, setTarget] = useState<StopTarget | null>(null);
+	/** 选中待确认的停止目标，连同选它时的 orb：不是当前 orb 上选的不确认、不发请求。 */
+	const [picked, setPicked] = useState<{
+		orbId: string;
+		stop: StopTarget;
+	} | null>(null);
+	const target = picked?.orbId === orbId ? picked.stop : null;
 	const [busy, setBusy] = useState(false);
 	const [stopError, setStopError] = useState<unknown>(null);
 
@@ -144,7 +149,7 @@ export function ProcTopPopover({
 					type: "terminal_close",
 					terminalId: x.terminalId,
 				});
-			setTarget(null);
+			setPicked(null);
 		} catch (e) {
 			setStopError(e);
 		} finally {
@@ -211,7 +216,7 @@ export function ProcTopPopover({
 						danger
 						busy={busy}
 						onCancel={() => {
-							setTarget(null);
+							setPicked(null);
 							setStopError(null);
 						}}
 						onConfirm={() => void stop(target)}
@@ -262,7 +267,7 @@ export function ProcTopPopover({
 												disabled={busy}
 												onClick={() => {
 													setStopError(null);
-													setTarget(stoppable);
+													setPicked({ orbId, stop: stoppable });
 												}}
 											/>
 										)}

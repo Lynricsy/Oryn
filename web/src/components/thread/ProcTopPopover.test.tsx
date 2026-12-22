@@ -7,6 +7,7 @@ import { host } from "../../lib/host";
 import { realtime } from "../../realtime/socket";
 import { uiStore } from "../../state/ui";
 import { OrbMetricTiles } from "./info-parts";
+import { ProcTopPopover } from "./ProcTopPopover";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000f1";
 const ORB = "orb-1";
@@ -40,7 +41,7 @@ let requests: Request[];
 let hold: boolean;
 let foreground: boolean;
 let notify: () => void;
-let rerender: (ready: boolean) => void;
+let rerender: (next?: { orbId: string; threadId: string }) => void;
 const proc = { orbId: ORB, threadId: TID };
 const polls = () => requests.filter((r) => r.url.includes("/proc/top"));
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -68,13 +69,13 @@ beforeEach(() => {
 			: Response.json({});
 	});
 	const client = new QueryClient();
-	const ui = (ready: boolean) => (
+	const ui = (next?: { orbId: string; threadId: string }) => (
 		<QueryClientProvider client={client}>
-			<OrbMetricTiles samples={[]} proc={ready ? proc : undefined} />
+			<OrbMetricTiles samples={[]} proc={next} />
 		</QueryClientProvider>
 	);
-	const view = render(ui(true));
-	rerender = (ready) => view.rerender(ui(ready));
+	const view = render(ui(proc));
+	rerender = (next) => view.rerender(ui(next));
 });
 afterEach(() => {
 	vi.useRealTimers();
@@ -113,9 +114,9 @@ describe("进程排行", () => {
 	it("orb 停机时关掉弹层并停止采样，恢复后不会自己弹出来", async () => {
 		fireEvent.click(tile("cpu"));
 		await wait(0);
-		rerender(false);
+		rerender();
 		expect(screen.queryByTestId("proc-top")).toBeNull();
-		rerender(true);
+		rerender(proc);
 		await wait(10_000);
 		expect(screen.queryByTestId("proc-top")).toBeNull();
 		expect(polls()).toHaveLength(1);
@@ -176,6 +177,60 @@ describe("进程排行", () => {
 		expect(cmd.mock.calls).toEqual([
 			[TID, { type: "terminal_close", terminalId: "term-2" }],
 		]);
+	});
+
+	it.each([
+		["切到另一个线程", { orbId: "orb-2", threadId: "T-other" }],
+		["同一线程换了 orb", { orbId: "orb-2", threadId: TID }],
+		["切到共用同一 orb 的线程", { orbId: ORB, threadId: "T-other" }],
+	])(
+		"选了停止目标还没确认，%s：弹层关掉，重新打开也不带着旧的确认",
+		async (_, next) => {
+			fireEvent.click(tile("cpu"));
+			await wait(0);
+			fireEvent.click(
+				screen.getByRole("button", {
+					name: T("services.stop", { name: "web" }),
+				}),
+			);
+			rerender(next);
+			expect(screen.queryByTestId("proc-top")).toBeNull();
+			fireEvent.click(tile("cpu"));
+			await wait(0);
+			expect(
+				screen.queryByRole("button", { name: T("procTop.stop") }),
+			).toBeNull();
+			expect(requests.some((r) => r.method === "POST")).toBe(false);
+		},
+	);
+
+	it("弹层本身换了 orb：待确认的停止作废，不把旧目标发给新 orb", async () => {
+		const client = new QueryClient();
+		const ui = (orbId: string) => (
+			<QueryClientProvider client={client}>
+				<ProcTopPopover
+					orbId={orbId}
+					threadId={TID}
+					sort="cpu"
+					align="start"
+					onClose={() => {}}
+				/>
+			</QueryClientProvider>
+		);
+		const view = render(ui(ORB));
+		await wait(0);
+		fireEvent.click(
+			screen.getByRole("button", { name: T("services.stop", { name: "web" }) }),
+		);
+		view.rerender(ui("orb-2"));
+		await wait(0);
+		const confirm = screen.queryByRole("button", { name: T("procTop.stop") });
+		if (confirm) fireEvent.click(confirm);
+		await wait(0);
+		expect(
+			requests.filter((r) => r.method === "POST").map((r) => r.url),
+		).toEqual([]);
+		expect(confirm).toBeNull();
 	});
 
 	it("对不上具体任务的后台进程带去任务列表", async () => {
