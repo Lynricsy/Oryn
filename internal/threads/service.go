@@ -103,6 +103,8 @@ type Attachments interface {
 	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。实现自行限定时限（随附件总字节伸缩），
 	// 超时视为投递失败，避免线程永远不静止。
 	Deliver(ctx context.Context, orbID, threadID string, ids []string) ([]DeliveredAttachment, error)
+	// Revoke 尽力删除 orb 内的投递副本（不唤醒），附件本身不动。
+	Revoke(ctx context.Context, orbID, threadID string, ids []string)
 	// DeleteThread 删除线程的全部附件（线程行删除之前调用）。
 	DeleteThread(ctx context.Context, threadID string) error
 }
@@ -564,6 +566,10 @@ type thread struct {
 	// oryn_select_model{role:"default"} + set_thinking_level），持久化在 threads.startup_frames 中，
 	// 在下次 onReadyLocked 优先于普通队列下发并在确认后清除（不进入 queue、不阻塞静止停机、不唤醒离线主线）。
 	pendingModelSync []json.RawMessage
+	// sentRefs 是写进 agent 流、模型可能还没读到的带附件的消息：又有打码时据此撤回，见 withheld_delivery.go。
+	sentRefs []sentMessage
+	// recallMu 让撤回逐次进行；先于 mu 取得。
+	recallMu sync.Mutex
 	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
 	// 不进 queue、不挡静止闸门，搬迁结束时经 releaseHeldLocked / returnHeldLocked 放出。
 	swapHeld []*heldCmd

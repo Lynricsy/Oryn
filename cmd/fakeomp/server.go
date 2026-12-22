@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,8 @@ type promptReq struct {
 	message string
 	images  []json.RawMessage
 	resume  bool
+	// lane 是排在哪一队（"steering" / "followUp"）：get_queue 列得出来，queue_remove 撤得掉。
+	lane string
 }
 
 type server struct {
@@ -203,6 +206,7 @@ type server struct {
 	hostCalls map[string]hostInflight
 
 	prompts chan promptReq
+	queue   []promptReq // prompts 里还没开始的消息，由 mu 保护
 	terms   *terminals
 	// tools 是在途的 oryn_tool_call（M19，见 toolexec.go）。
 	tools toolExec
@@ -213,6 +217,21 @@ type server struct {
 	keyResp map[string][]byte
 	keyByID map[string]string
 	keyWait map[string][]string
+}
+
+func (s *server) dropQueuedLocked(id string) bool {
+	i := slices.IndexFunc(s.queue, func(p promptReq) bool { return p.id == id })
+	if i < 0 {
+		return false
+	}
+	s.queue = slices.Delete(s.queue, i, i+1)
+	return true
+}
+
+func (s *server) takeQueued(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropQueuedLocked(id)
 }
 
 func (s *server) serve(ctx context.Context, stdin io.Reader, stderr io.Writer) int {
@@ -236,6 +255,9 @@ func (s *server) serve(ctx context.Context, stdin io.Reader, stderr io.Writer) i
 	go func() {
 		defer close(workerDone)
 		for p := range s.prompts {
+			if !p.resume && !s.takeQueued(p.id) {
+				continue // 已被 queue_remove 撤回
+			}
 			s.runTurn(turnCtx, p)
 		}
 	}()
@@ -659,6 +681,11 @@ func (s *server) handle(line []byte) {
 			return
 		}
 		s.pending++
+		req := promptReq{id: id, message: c.Message, images: c.Images, lane: "followUp"}
+		if env.Type == "steer" || c.StreamingBehavior == "steer" {
+			req.lane = "steering"
+		}
+		s.queue = append(s.queue, req)
 		s.mu.Unlock()
 		// 先应答再入队，保证 response 先于该回合的任何事件帧。
 		if env.Type == "prompt" {
@@ -666,7 +693,37 @@ func (s *server) handle(line []byte) {
 		} else {
 			s.ok(id, env.Type, nil)
 		}
-		s.prompts <- promptReq{id: id, message: c.Message, images: c.Images}
+		s.prompts <- req
+
+	case "get_queue":
+		lanes := map[string][]any{"steering": {}, "followUp": {}}
+		s.mu.Lock()
+		for _, p := range s.queue {
+			e := map[string]any{"id": p.id, "text": strings.TrimSpace(p.message), "editable": true, "timestamp": time.Now().UnixMilli()}
+			if len(p.images) > 0 {
+				e["images"] = p.images
+			}
+			lanes[p.lane] = append(lanes[p.lane], e)
+		}
+		s.mu.Unlock()
+		s.ok(id, env.Type, lanes)
+
+	case "queue_remove":
+		var c struct {
+			QueueID string `json:"queueId"`
+		}
+		_ = json.Unmarshal(line, &c)
+		s.mu.Lock()
+		removed := s.streaming && s.dropQueuedLocked(c.QueueID)
+		if removed {
+			s.pending--
+		}
+		s.mu.Unlock()
+		if !removed {
+			s.fail(id, env.Type, "Unknown queued message id: "+c.QueueID)
+			return
+		}
+		s.ok(id, env.Type, map[string]bool{"removed": true})
 
 	case "switch_leaf", "navigate_tree":
 		// 只移动内存里的叶子（之后的条目接在它后面），不写会话文件、不生成分支摘要

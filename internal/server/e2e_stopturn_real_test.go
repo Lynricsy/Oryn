@@ -36,6 +36,7 @@ type holdLLM struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	seen  map[string]int // 名字 → 带着它的请求数
+	last  []byte         // 最近一次主会话请求的正文
 }
 
 var holdRe = regexp.MustCompile(`HOLD-([a-z0-9]+)`)
@@ -86,6 +87,7 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
 	if name != "" && len(body.Tools) > 0 { // 没有工具的是起标题等旁路请求
 		l.mu.Lock()
+		l.last = raw
 		l.seen[name]++
 		l.mu.Unlock()
 		select {
@@ -112,14 +114,14 @@ func newStopRig(t *testing.T) *stopRig {
 	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	// 下发的 models.yml 指向固定的出站端口，这个栈的 orbd 用随机端口：启动时把地址换回假模型端
+	// 下发的 models.yml 指向固定的出站端口，这个栈的 orbd 用随机端口：启动时把地址换回假模型端；图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nf=\"$HOME/.omp/agent/models.yml\"\n[ -f \"$f\" ] && sed -i 's#http://127.0.0.1:7811/llm/fake#"+srv.URL+
-		"#' \"$f\"\nexec '"+omp+"' \"$@\"\n"), 0o755))
+		"#' \"$f\"\nexport OMP_NO_WEBP=1\nexec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
-		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, contextWindow: 1000000, maxTokens: 1000}\n", 200)
+		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	var created struct {
 		Thread threadView `json:"thread"`

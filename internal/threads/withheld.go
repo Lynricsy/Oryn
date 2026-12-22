@@ -236,6 +236,7 @@ func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device 
 		}
 	}
 	for scope := range scopes {
+		s.recallWithheld(scope)
 		row, err := getComposerRow(ctx, s.st.Q, scope)
 		if err != nil {
 			slog.Warn("threads: 读取输入框草稿版本失败", "thread", scope, "err", err)
@@ -330,25 +331,9 @@ func (w *withheldWriter) add(ctx context.Context, scope, ref, mark string, st ma
 // confirm 是主人看过之后明确要发送一个版本：只对这一份内容（它的条目 key 与附件 id）、只对确认时列出的标记生效。确认框打开之后
 // 有过别的打码（哪怕后来又放弃了）就整个不生效，由主人重新看；所以迟到、重放的确认既不会放行后来的打码，被拒绝过的也不会再生效。
 func (w *withheldWriter) confirm(ctx context.Context, refs, marks []string, seenRev int64) error {
-	f, err := w.loadFamily(ctx, w.nodes(refs))
+	refs, same, f, err := w.oneVersion(ctx, refs)
 	if err != nil {
 		return err
-	}
-	var same []lineageNode
-	var file *lineageNode
-	for _, n := range w.nodes(refs) {
-		if n.scope == "" {
-			if file == nil {
-				file = &n
-			} else if !slices.Contains(f.sameAs(*file), n) {
-				return errf(CodeInvalidComposerDraft, "refs must be one image")
-			}
-		}
-		for _, v := range f.sameAs(n) {
-			if !slices.Contains(same, v) {
-				same = append(same, v)
-			}
-		}
 	}
 	active := map[string]bool{}
 	changed := false
@@ -374,6 +359,43 @@ func (w *withheldWriter) confirm(ctx context.Context, refs, marks []string, seen
 		return e
 	}
 	return w.release(ctx, refs, slices.Collect(maps.Keys(active)))
+}
+
+// oneVersion 要求 refs 全部是同一份内容：以附件 id 为准（还没上传、只内联的只有条目 key），其余必须是登记过的别名，夹带别的版本
+// 就拒绝。服务端完全没见过的条目 key 是刚放回输入框、草稿还没保存的那种，在这里登记成这份附件的条目，与保存草稿时一样。
+func (w *withheldWriter) oneVersion(ctx context.Context, refs []string) ([]string, []lineageNode, *lineageFamily, error) {
+	base := refs[0]
+	if i := slices.IndexFunc(refs, func(r string) bool { return isAttachmentRef(r) || isLibraryRef(r) }); i >= 0 {
+		base = refs[i]
+	}
+	f, err := w.loadFamily(ctx, w.nodes(refs))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	same := f.sameAs(nodeOf(w.scope, base))
+	linked := false
+	for _, ref := range refs {
+		n := nodeOf(w.scope, ref)
+		if slices.Contains(same, n) {
+			continue
+		}
+		if !isItemKey(ref) || isItemKey(base) || slices.ContainsFunc(f.edges, func(e db.AttachmentLineage) bool {
+			return nodeOf(e.Scope, e.Child) == n || nodeOf(e.Scope, e.Parent) == n
+		}) {
+			return nil, nil, nil, errf(CodeInvalidComposerDraft, "refs must be one image")
+		}
+		if _, err := w.link(ctx, ref, base, lineageSame, "", false); err != nil {
+			return nil, nil, nil, err
+		}
+		linked = true
+	}
+	if linked {
+		if f, err = w.loadFamily(ctx, w.nodes(refs)); err != nil {
+			return nil, nil, nil, err
+		}
+		same = f.sameAs(nodeOf(w.scope, base))
+	}
+	return []string{base}, same, f, nil
 }
 
 // abandon 作废没有画完的打码。画完的打码（副本进过草稿或已上传）不能作废。
