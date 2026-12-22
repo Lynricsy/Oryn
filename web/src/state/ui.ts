@@ -254,6 +254,8 @@ export interface UiState {
 	openRunReview(threadId: string, sel: RunReviewSel): void;
 	/** 进行中的回合有了新改动：只在打开的正是这一轮（`key` 相同）时换上新数据，不动面板。 */
 	refreshRunReview(threadId: string, sel: RunReviewSel): void;
+	/** 在工具改动记录与完整对比之间切换打开着的回看。 */
+	setRunReviewCompare(threadId: string, compare: boolean): void;
 	closeRunReview(threadId: string): void;
 	/** Files 标签待打开的文件（按线程，不持久化）：`n` 每次请求自增，同一路径再请求也会重新打开。 */
 	fileSel: Record<string, { path: string; n: number; line?: number }>;
@@ -295,6 +297,10 @@ export interface RunReviewSel {
 	/** 线程工作目录（相对路径据此补全后打开文件）。 */
 	cwd?: string;
 	run: RunChanges;
+	/** 快照接口用的回合 id：这一轮首条用户消息的 entryId；找不到时省略（没有对应的快照）。 */
+	turn?: string;
+	/** 看完整对比（回合首尾快照）而不是工具改动记录。 */
+	compare?: boolean;
 	/** 显示在弹层（`RunReviewDialog`）里：这个对话没有可用的右栏 Changes 标签（协调对话、无 Git 的 runner）。 */
 	dialog?: boolean;
 }
@@ -476,7 +482,18 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		set((s) => {
 			const cur = s.runReview[threadId];
 			if (cur?.key !== sel.key || cur.run.sig === sel.run.sig) return s;
-			return { runReview: { ...s.runReview, [threadId]: sel } };
+			// 回合 id 与正在看的视图是打开时定下的，不随改动记录更新
+			const { turn, compare } = cur;
+			return {
+				runReview: { ...s.runReview, [threadId]: { ...sel, turn, compare } },
+			};
+		}),
+	setRunReviewCompare: (threadId, compare) =>
+		set((s) => {
+			const cur = s.runReview[threadId];
+			return cur
+				? { runReview: { ...s.runReview, [threadId]: { ...cur, compare } } }
+				: s;
 		}),
 	closeRunReview: (threadId) =>
 		set((s) => {

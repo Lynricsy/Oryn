@@ -105,6 +105,7 @@ import { renderKnownCustomMessage } from "./CustomMessages";
 import {
 	BubbleModeContext,
 	type TranscriptContextValue,
+	TurnMenuContext,
 	useTranscriptContext,
 } from "./context";
 import { EnterArmedContext } from "./entrance";
@@ -488,6 +489,7 @@ function MessageMenu({
 	entryId,
 	copyText,
 	rewindable,
+	extra,
 	className = "",
 	chrome = "",
 	touchVisible = true,
@@ -497,6 +499,8 @@ function MessageMenu({
 	copyText: () => string;
 	/** 见 `messageMenuItems` */
 	rewindable?: boolean;
+	/** 接在消息操作后面的项 */
+	extra?: readonly MenuItem[];
 	/** 追加到外包元素上的定位类（例如回合中间消息右上角的浮动槽位）。 */
 	className?: string;
 	/** 追加到按钮上的外观类（底色、描边、阴影）：随按钮一起显隐，按钮透明时不留空框 */
@@ -512,14 +516,17 @@ function MessageMenu({
 	const ctx = useTranscriptContext();
 	const wrapRef = useRef<HTMLDivElement>(null);
 	const [side, setSide] = useState<"top" | "bottom">("top");
-	const items = messageMenuItems({
-		entryId,
-		copyText,
-		copyLabel: t("common.copy"),
-		rewindable,
-		ctx,
-		t,
-	});
+	const items = [
+		...messageMenuItems({
+			entryId,
+			copyText,
+			copyLabel: t("common.copy"),
+			rewindable,
+			ctx,
+			t,
+		}),
+		...(extra ?? []),
+	];
 	const itemCount = items.length;
 	return (
 		<div ref={wrapRef} className={`group/mm ${className}`}>
@@ -1671,6 +1678,15 @@ function TurnMeta({
 }) {
 	const { t } = useTranslation();
 	const ctx = useTranscriptContext();
+	const turnMenu = useContext(TurnMenuContext);
+	const extra =
+		turnMenu && entryId && !ctx.readOnly
+			? turnMenu({
+					entryId,
+					messages: turn.messages,
+					toolResults: ctx.toolResults,
+				})
+			: undefined;
 	const [regenerating, setRegenerating] = useState(false);
 	const canRegenerate =
 		latest !== undefined && (latest.failed || latest.userEntryId !== undefined);
@@ -1757,7 +1773,11 @@ function TurnMeta({
 						</span>
 					</button>
 				)}
-				<MessageMenu entryId={entryId} copyText={() => turnText(turn)} />
+				<MessageMenu
+					entryId={entryId}
+					copyText={() => turnText(turn)}
+					extra={extra}
+				/>
 			</div>
 		</div>
 	);

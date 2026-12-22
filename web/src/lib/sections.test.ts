@@ -12,10 +12,11 @@ import {
 	type ThreadKindOf,
 } from "./sections";
 
-const KINDS: Record<string, "work" | "space" | "assistant"> = {
+const KINDS: Record<string, "work" | "space" | "assistant" | "bot"> = {
 	"T-work": "work",
 	"T-asst": "assistant",
 	"T-chat": "space",
+	"T-bot": "bot",
 };
 const kindOf: ThreadKindOf = (id) => KINDS[id];
 
@@ -76,6 +77,8 @@ describe("settles", () => {
 		expect(settles("/t/T-asst", kindOf)).toBe(false);
 		expect(settles("/t/T-chat", kindOf)).toBe(false);
 		expect(settles("/t/T-asst?x=1", kindOf)).toBe(false);
+		// Bot 线程的 /t/<id> 会落到派出它的 Bot 下：记下它会让「线程」底栏按钮跳进助手分区
+		expect(settles("/t/T-bot", kindOf)).toBe(false);
 	});
 
 	it("工作线程、未知线程与其它路径都算落定", () => {

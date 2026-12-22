@@ -10,7 +10,7 @@ import type { NavigateFunction } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { Thread } from "../../api/client";
-import { botPath, threadBotId } from "../../lib/bots";
+import { botPath, threadBotId, threadHomePath } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
@@ -226,7 +226,8 @@ export function threadRowGroups(
 							return;
 						run(async () => {
 							await deleteThread(id);
-							if (location.pathname === `/t/${id}`) o.navigate("/");
+							if (location.pathname === o.to)
+								o.navigate(threadHomePath(thread));
 						})();
 					},
 				},

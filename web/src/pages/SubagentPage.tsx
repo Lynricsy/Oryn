@@ -58,6 +58,7 @@ import {
 	Spinner,
 } from "../components/ui/primitives";
 import { attachmentSendTimeoutMs } from "../lib/attachments";
+import { useWorkThreadPath } from "../lib/bots";
 import { composerKeyAction } from "../lib/composer";
 import { useImeComposition } from "../lib/ime";
 import type { SessionFiles } from "../lib/local-url";
@@ -142,6 +143,7 @@ function SubagentScreen({
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const known = useIndex((s) => Boolean(s.threads[threadId]));
+	const threadPath = useWorkThreadPath(threadId);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
 	const awaitingReplay = useThread(threadId, (s) => s.awaitingReplay);
 	const session = useSubagentSession(threadId, id, file);
@@ -220,7 +222,7 @@ function SubagentScreen({
 			toolResults: model.toolResults,
 			interruptedTools: model.interruptedTools,
 			sessionFiles,
-			openSubagent: (sid) => navigate(subagentPath(threadId, sid)),
+			openSubagent: (sid) => navigate(subagentPath(threadPath, sid)),
 			forkFrom: noop,
 			rewindTo: noop,
 			labelEntry: noop,
@@ -235,6 +237,7 @@ function SubagentScreen({
 			sessionFiles,
 			navigate,
 			identities,
+			threadPath,
 		],
 	);
 
@@ -445,6 +448,7 @@ function SubagentHeader({
 	const navigate = useNavigate();
 	const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
 	const threadTitle = useIndex((s) => s.threads[threadId]?.title) ?? "";
+	const threadPath = useWorkThreadPath(threadId);
 	const title = description ?? agent ?? t("subagent.title");
 	const items: MenuItem[] = [
 		{
@@ -489,7 +493,7 @@ function SubagentHeader({
 						/>
 					),
 					label: row.description ? `${name} · ${row.description}` : name,
-					onSelect: () => navigate(subagentPath(threadId, row.id, row.file)),
+					onSelect: () => navigate(subagentPath(threadPath, row.id, row.file)),
 				};
 			}),
 		});
@@ -526,7 +530,7 @@ function SubagentHeader({
 			>
 				{/* 回到所属线程：窄页头只留返回箭头 */}
 				<Link
-					to={`/t/${threadId}`}
+					to={threadPath}
 					data-testid="subagent-thread"
 					title={threadTitle}
 					className="inline-flex h-8 min-w-0 shrink items-center gap-1 rounded-md px-1.5 text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
@@ -539,7 +543,7 @@ function SubagentHeader({
 				{parent && (
 					<>
 						<Link
-							to={subagentPath(threadId, parent.row.id, parent.row.file)}
+							to={subagentPath(threadPath, parent.row.id, parent.row.file)}
 							title={t("subagent.parent")}
 							className="hidden min-w-0 max-w-40 shrink truncate text-muted hover:text-fg @xl/header:inline"
 						>

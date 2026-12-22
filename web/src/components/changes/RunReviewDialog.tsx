@@ -1,7 +1,7 @@
 /**
  * 本轮改动回看的弹层宿主（T02）：回看是转录功能，不依赖右栏。没有可用的右栏 Changes 标签的对话——协调对话
  * （助手分支对话、主线「查看过程」、Space 聊天）没有右栏，未声明 Git 特性的 runner orb 没有 Changes 标签——
- * 里，芯片把回看开在这个弹层里（`RunReviewSel.dialog`）。由 `ThreadScreen` 挂载，只在打开的回看是弹层时显示。
+ * 里，芯片与回合菜单把回看开在这个弹层里（`RunReviewSel.dialog`）。由 `ThreadScreen` 挂载，只在打开的回看是弹层时显示。
  */
 import { lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,7 +10,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Dialog, Spinner } from "../ui/primitives";
 
-const RunReview = lazy(() => import("./RunReview"));
+const TurnReview = lazy(() => import("./TurnReview"));
 
 /**
  * 回看开在哪里：`panel` 为这个对话有没有右栏（协调对话没有）；有右栏时还要 orb 有 Changes 标签，否则用弹层。
@@ -55,7 +55,7 @@ export function RunReviewDialog({
 						</div>
 					}
 				>
-					<RunReview
+					<TurnReview
 						key={`${threadId}:${review.key}`}
 						threadId={threadId}
 						review={review}

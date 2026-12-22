@@ -641,7 +641,7 @@ describe("AssistantPane：它派出的（M48）", () => {
 			}),
 			worker("W-ask", { title: "等你", state: "awaiting_input" }),
 			worker("W-arch", { title: "已归档", archivedAt: 5 }),
-			worker("W-r", { title: "研究员的", originBotId: "bot_r" }),
+			worker("W-r", { title: "研究员的", originBotId: "bot_r", botOnly: true }),
 		])
 			indexStore.getState().upsertThread(t);
 	};
@@ -732,6 +732,9 @@ describe("AssistantPane：它派出的（M48）", () => {
 		mount("/assistant/A-old");
 		act(() => revealBotWorkers("bot_r"));
 		await waitFor(() => expect(where()).toBe("/assistant/b/bot_r"));
-		await waitFor(() => expect(workerLinks()).toEqual(["/t/W-r"]));
+		// Bot 线程不进线程侧栏：点开留在助手分区（派出它的 Bot 下），不跳到线程分区
+		await waitFor(() =>
+			expect(workerLinks()).toEqual(["/assistant/b/bot_r/t/W-r"]),
+		);
 	});
 });

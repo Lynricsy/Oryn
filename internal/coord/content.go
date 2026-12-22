@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
@@ -38,14 +39,14 @@ func (s *Service) activeBranch(ctx context.Context, t db.Thread) ([]transcript.E
 
 // recentMessages 返回活动分支上最近 n 条 user / assistant 文本消息（时间正序），见 readMessages。
 func (s *Service) recentMessages(ctx context.Context, t db.Thread, n int) ([]textMessage, error) {
-	return s.readMessages(ctx, t, n, nil, nil)
+	return s.readMessages(ctx, t, n, nil, nil, nil)
 }
 
 // readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条截到 4000 字符，合计不超过
 // 40000 字符（超出时丢弃离锚点远的一端：默认与 before 丢更早的，around 丢更晚的）。主线的 assistant 消息只取
-// 发给主人的正文（M41，transcript.Speech），草稿不返回。
-func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64) ([]textMessage, error) {
+// 发给主人的正文（M41，transcript.Speech），草稿不返回。red 非 nil 时每条先脱敏再截断。
+func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, red *redact.Redactor) ([]textMessage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return nil, err
@@ -66,7 +67,7 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 		if strings.TrimSpace(text) == "" {
 			return textMessage{}, false
 		}
-		return textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(text, maxMessageRunes)}, true
+		return textMessage{Seq: e.Seq, Role: m.Role, Text: truncRunes(red.Text(text), maxMessageRunes)}, true
 	}
 	left, right := branch, branch
 	var pivot textMessage

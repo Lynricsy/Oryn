@@ -60,6 +60,7 @@ import { ClockClockwise } from "@phosphor-icons/react/dist/csr/ClockClockwise";
 import { ClockCountdown } from "@phosphor-icons/react/dist/csr/ClockCountdown";
 import { ClockCounterClockwise } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { Code } from "@phosphor-icons/react/dist/csr/Code";
+import { Columns } from "@phosphor-icons/react/dist/csr/Columns";
 import { Compass } from "@phosphor-icons/react/dist/csr/Compass";
 import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
@@ -222,6 +223,8 @@ const ICONS = {
 	stop: Stop,
 	settings: GearSix,
 	panel: SidebarSimple,
+	/** diff 并排显示 */
+	columns: Columns,
 	/** 手机线程页右上角的视图菜单（文件 / 终端 / 信息…） */
 	views: SquaresFour,
 	/** 左侧栏开关（不镜像，栏在左） */

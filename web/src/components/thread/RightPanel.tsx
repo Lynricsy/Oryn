@@ -71,7 +71,7 @@ import { InfoPanel } from "./InfoPanel";
 import { useOrbOf } from "./ThreadHeader";
 
 const ChangesPanel = lazy(() => import("../changes/ChangesPanel"));
-const RunReview = lazy(() => import("../changes/RunReview"));
+const TurnReview = lazy(() => import("../changes/TurnReview"));
 const FilesPanel = lazy(() => import("../files/FilesPanel"));
 const TerminalPanel = lazy(() => import("../terminal/TerminalPanel"));
 const PortalPanel = lazy(() => import("../portal/PortalPanel"));
@@ -790,7 +790,7 @@ export const RightPanel = memo(function RightPanel({
 						>
 							{shown === "changes" &&
 								(runReview ? (
-									<RunReview
+									<TurnReview
 										key={`${threadId}:${runReview.key}`}
 										threadId={threadId}
 										review={runReview}

@@ -202,6 +202,15 @@ export function App(): ReactNode {
 							element={<Navigate to={botPath(PRIMARY_BOT_ID)} replace />}
 						/>
 						<Route path="assistant/b/:botId" element={<AssistantPage />} />
+						{/* Bot 线程（botOnly）的线程页：属于助手分区，侧栏停在派出它的 Bot 的「它派出的」 */}
+						<Route
+							path="assistant/b/:botId/t/:threadId"
+							element={<ThreadPage />}
+						/>
+						<Route
+							path="assistant/b/:botId/t/:threadId/agent/:subagentId"
+							element={<SubagentPage />}
+						/>
 						<Route
 							path="assistant/b/:botId/computer"
 							element={<AssistantComputerPage />}

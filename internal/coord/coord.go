@@ -192,6 +192,9 @@ type Service struct {
 	bootedAt int64
 	// redact 是意图摘要的脱敏函数（SetRedact 设置；nil 时只截断）。
 	redact func(ctx context.Context, text string) (string, int)
+	// readChat / readVault 是 Space 协调者读线程内容时按值脱敏的取值来源（SetReadSecrets 设置，redaction.go）。
+	readChat  ThreadSecretSource
+	readVault VaultSource
 	// attn 是 M48 现场聚合的变化通知（attention.go）。
 	attn attentionState
 	// titles 是主线回合标题的模型入口与在跑的生成者（turntitle.go）。
