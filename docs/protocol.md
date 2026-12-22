@@ -6767,7 +6767,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 |PUT|`/api/v1/assistant/mcp-servers/{name}/access`|`McpServerAccessInput{workers?, bots?: BotId[]\|null, tools}`：整体替换这个服务器的 Bot 规则（先校验，Bot 不存在或已归档、工具重复 → 400）；`workers` 变了才改写全局 `mcp.json` 原件并热下发，托管服务器（原件里没有）→ 409 `managed`|
 
 - `AssistantMcpServer` 新增 `workers`、`workersLocked?`、`bots`（null = 所有 Bot）、`toolRules?`；`BotReachMcpServer` 新增 `access: all | some | none`、`onlyTools?`、`withoutTools?`（关掉或不可用的服务器为 `none`）。两个接口对 Bot 的 `oryn` 工具 deny。
-- Web：「设置 → 全局助手 → 联网与 MCP」服务器行的「使用范围」对话框（普通线程开关、Bots、按工具细分）与行上的摘要；Bot 详情「能碰到什么」卡的 MCP 行写出这个 Bot 的范围。
+- Web：「设置 → MCP 服务器」全局服务器行的「使用范围」对话框（普通线程开关、Bots、按工具细分）与行上的摘要；Bot 详情「能碰到什么」卡的 MCP 行写出这个 Bot 的范围。
 - 残余：协调宿主上各 agent 同一 uid、`/proc` 可读（见上文 M19 的「残余」），被控制的 Bot 能读到别的 Bot 进程的 `ORYN_MCP_TOKEN` 冒充它，这套规则挡不住这种情况。
 
 ## Bot 线程
