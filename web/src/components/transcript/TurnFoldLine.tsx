@@ -16,6 +16,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { asyncFrameOf } from "../../lib/async-jobs";
+import { callJobs } from "../../state/jobs";
 import { useThread } from "../../state/stores";
 import type { LiveTool } from "../../state/thread-reducer";
 import {
@@ -147,9 +148,10 @@ function FoldWithJobs({
 		return props.inputs.map((input, i) => {
 			const id = props.fold.calls[i]?.id;
 			if (!id || !ids.has(id)) return input;
-			const key = jobs.byToolCall.get(id);
-			const job = key ? jobs.byKey.get(key) : undefined;
-			return job ? { ...input, jobStatus: job.status } : input;
+			const { status, failed } = callJobs(jobs, id, input.result?.details);
+			return status
+				? { ...input, jobStatus: status, jobFailed: failed }
+				: input;
 		});
 	}, [background, props.inputs, props.fold.calls, jobs]);
 	return <FoldRow {...props} inputs={inputs} />;
