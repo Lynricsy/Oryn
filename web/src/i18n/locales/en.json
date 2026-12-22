@@ -2355,7 +2355,7 @@
 		"agent-subagents": "Subagents",
 		"agent-instructions": "Skills & instructions",
 		"agent-extensions": "Extensions & tools",
-		"mcp": "MCP authorization",
+		"mcp": "MCP servers",
 		"agent-memory": "Memory",
 		"agent-config": "Config files",
 		"automations": "Automations",
@@ -2392,7 +2392,7 @@
 			"agent-subagents": "subagents task model override 子 agent",
 			"agent-instructions": "skills prompts context AGENTS.md RULES.md SYSTEM.md commands rules instructions 技能",
 			"agent-extensions": "extensions tools hooks plugins crash auto-resume recovery 扩展",
-			"mcp": "MCP OAuth authorize authorization token client Client ID Client Secret mcp.json 授权",
+			"mcp": "MCP servers access bots threads research tools OAuth authorize authorization token client Client ID Client Secret mcp.json 授权 使用范围",
 			"agent-memory": "memory hindsight embeddings rerank export 记忆",
 			"agent-config": "config files config.yml models.yml mcp.json advanced 配置",
 			"automations": "schedules cron timers automation 定时",
@@ -9927,9 +9927,12 @@
 		"turnTitlesHint": "After each turn, the smol model writes a title and a one-line outcome for the timeline in the side panel (at most 200 per bot per day). When off, nothing new is generated; existing titles stay and other turns show text taken from the conversation.",
 		"webHint": "The assistant reaches the public internet through Oryn's proxy for web_search and reading web pages; private addresses are refused by default. Both fail when this is off. Changes apply once the assistant's conversations are idle.",
 		"mcpTitle": "MCP servers",
-		"mcpHint": "From the global mcp.json (Agent › Extensions & tools). Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Authorize OAuth servers in Settings › MCP authorization. Only HTTP and SSE servers are supported.",
+		"mcpHint": "Servers come from the global mcp.json in Settings › Config files. Turning off a server disables it for all bots and background research without affecting regular threads. Use Access to choose whether regular threads can use the server and which bots can use each tool. Oryn injects the auth headers and OAuth tokens; they never enter the assistant's sandbox. Bots support only HTTP and SSE servers.",
+		"mcpEntry": "MCP servers",
+		"mcpEntryMeta": "The bot switch, access (threads, bots, tools), OAuth authorization and research tools all live in Settings › MCP servers.",
+		"mcpEntryLink": "Open",
 		"mcpEmpty": "The global mcp.json has no MCP servers.",
-		"mcpToggle": "Assistant uses {{name}}",
+		"mcpToggle": "Bots and background research use {{name}}",
 		"mcpAccess": {
 			"button": "Access",
 			"workersOn": "Threads ✓",
@@ -9945,6 +9948,8 @@
 			"workersHint": "Threads on worker orbs, untrusted orbs and runners get this server.",
 			"workersLocked": "Managed by Oryn: always bots only.",
 			"nobody": "Nobody can use this server right now.",
+			"botsOff": "This server is switched off for bots: no bot and no background research can reach it. The bot list and tool rules below are kept and apply once you switch it back on.",
+			"botsOffSummary": "Off for bots",
 			"bots": "Bots",
 			"botsAllOption": "All bots",
 			"botsSomeOption": "Chosen bots",
@@ -9982,9 +9987,12 @@
 		"computerOrbType": "Type",
 		"computerDefault": "Default"
 	},
+	"mcpServers": {
+		"globalTitle": "Global mcp.json"
+	},
 	"mcpOAuth": {
 		"title": "OAuth servers",
-		"hint": "HTTP / SSE servers marked as OAuth in the global or project mcp.json are authorized once by the Oryn control plane, and the global assistant and every thread can use them. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
+		"hint": "The Oryn control plane handles authorization for HTTP and SSE servers marked as OAuth in the global or project mcp.json. Only threads and bots with access to a server share its authorization. Tokens stay in the control plane and are injected by the egress proxy; they never enter an orb.",
 		"empty": "No server in the global or project mcp.json is marked as OAuth yet.",
 		"emptyHint": "Add \"oauth\": {} to an HTTP / SSE server entry to mark it (clientId and scope are optional); it shows up here once saved:",
 		"status": {
