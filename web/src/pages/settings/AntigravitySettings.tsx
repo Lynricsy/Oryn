@@ -51,6 +51,7 @@ import {
 	formatRelative,
 	formatTokens,
 } from "../../lib/format";
+import { useUnsaved } from "../../lib/leave-page";
 
 /** 附加条款第 6 条原文（2026-11-30 版）。 */
 const TERMS_SECTION_6 =
@@ -708,6 +709,7 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 		if (sameRules(draft, base)) setDraft(saved);
 	}
 	const dirty = !sameRules(draft, saved);
+	useUnsaved(dirty);
 	const update = (i: number, patch: Partial<AntigravityCloakRule>) =>
 		setDraft((d) => d.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 	const valid = draft.every((r) => r.pattern.trim() !== "");
@@ -716,7 +718,11 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 		{ value: "all" as const, label: t("antigravity.rules.scope.all") },
 	];
 	return (
-		<div className="flex flex-col gap-3" data-testid="antigravity-rules">
+		<div
+			className="flex flex-col gap-3"
+			data-testid="antigravity-rules"
+			data-draft-kept=""
+		>
 			{draft.length === 0 && (
 				<p className="text-[13px] text-muted">{t("antigravity.rules.none")}</p>
 			)}

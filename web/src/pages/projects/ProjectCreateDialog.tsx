@@ -32,6 +32,7 @@ export function ProjectCreateDialog({
 		<Dialog open onClose={close} title={t("projects.new")}>
 			<ProjectEditor
 				section="create"
+				inDialog
 				initial={EMPTY_PROJECT}
 				onSaved={(p) => {
 					if (live.current) onCreated(p);

@@ -43,6 +43,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { formatCost } from "../../lib/format";
+import { useUnsaved } from "../../lib/leave-page";
 import { ProactiveDialog } from "./ProactiveDialog";
 
 /** 四条管线的开关，按显示顺序。 */
@@ -112,6 +113,7 @@ function ResearchBody({
 	// null = 没在编辑，显示当前值
 	const [cap, setCap] = useState<string | null>(null);
 	const [prefs, setPrefs] = useState<string | null>(null);
+	useUnsaved(prefs !== null && prefs !== saved.preferences);
 	const [picking, setPicking] = useState(false);
 	const busy = put.isPending;
 	const capText = cap ?? String(current.dailyUsd);
@@ -312,6 +314,7 @@ function ResearchBody({
 							mono={false}
 							rows={4}
 							aria-invalid={prefsOver || undefined}
+							data-draft-kept=""
 							value={prefsText}
 							onChange={(e) => setPrefs(e.target.value)}
 						/>

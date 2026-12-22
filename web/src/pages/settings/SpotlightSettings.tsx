@@ -32,6 +32,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useUnsaved } from "../../lib/leave-page";
 import {
 	parseSpotlight,
 	readSpotlight,
@@ -263,6 +264,7 @@ function OptionsForm({
 	const values = draft?.values ?? options;
 	const base = draft?.base ?? options;
 	const changed = optionKeys.some((key) => values[key] !== base[key]);
+	useUnsaved(changed);
 	const conflict =
 		(result === "failed" && isModifiedError(config.mutateError)) ||
 		result === "conflict" ||
@@ -307,6 +309,7 @@ function OptionsForm({
 			<GroupPanel>
 				<form
 					className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2"
+					data-draft-kept=""
 					onSubmit={save}
 					noValidate
 				>

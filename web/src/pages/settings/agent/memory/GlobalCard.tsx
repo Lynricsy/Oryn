@@ -27,6 +27,7 @@ import {
 	GroupPanel,
 } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
+import { useUnsaved } from "../../../../lib/leave-page";
 import { MemoryError } from "./errors";
 import { ItemMeta, ItemRow, Pager } from "./rows";
 import { secToMs } from "./shared";
@@ -97,8 +98,9 @@ export function ContentEditor({
 	const { t } = useTranslation();
 	const [text, setText] = useState(initial);
 	const content = text.trim();
+	useUnsaved(content !== initial.trim());
 	return (
-		<div className="flex flex-col gap-2">
+		<div data-draft-kept="" className="flex flex-col gap-2">
 			<TextArea
 				mono={false}
 				aria-label={label}
