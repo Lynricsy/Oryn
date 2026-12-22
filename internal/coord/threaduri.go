@@ -80,7 +80,7 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	if err != nil {
 		return "", err
 	}
-	if err := checkReadArgs(seq, around, before, int(offset)); err != nil {
+	if err := checkReadArgs(seq, around, before, int(offset), q.Get("check")); err != nil {
 		return "", err
 	}
 	red, err := s.readRedactor(ctx, caller, t.ID)
@@ -89,19 +89,19 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	}
 	var page readPage
 	if seq != nil {
-		page, err = s.readSegment(ctx, t, *seq, int(offset), red)
+		page, err = s.readSegment(ctx, t, *seq, int(offset), q.Get("check"), red)
 	} else {
 		page, err = s.readMessages(ctx, t, n, around, before, red)
 	}
 	if err != nil {
 		return "", err
 	}
-	return uriSendHint(caller, t.ID) + "\n" + readText(t, readTitle(red, t.Title), page, uriRef(t.ID), around != nil), nil
+	return uriSendHint(caller, t.ID) + "\n" + readText(t, readTitle(red, t.Title), page, uriRef(t.ID)), nil
 }
 
 // uriSendHint 是读取结果前的一行说明：怎样联系这条线程、怎样往前翻（不含不可信文本）。
 func uriSendHint(caller db.Thread, id string) string {
-	page := "Older messages: thread://" + id + "?beforeSeq=<seq>; more at once: ?tail=<n> (max " + strconv.Itoa(maxReadTail) + "); the rest of a long message: ?seq=<seq>&offset=<n>."
+	page := "Older messages: thread://" + id + "?beforeSeq=<seq>; more at once: ?tail=<n> (max " + strconv.Itoa(maxReadTail) + "); the rest of a long message: ?seq=<seq>&offset=<n>&check=<check>, as its continuation line says."
 	if caller.Kind == threads.KindWork {
 		return "Thread " + id + ". To message it: `oryn thread send " + id + " \"<message>\"`. " + page
 	}

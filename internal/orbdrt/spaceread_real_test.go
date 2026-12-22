@@ -243,7 +243,7 @@ func contentText(raw json.RawMessage) string {
 
 var (
 	headRe    = regexp.MustCompile(`^\[seq (\d+) · (user|assistant) · (\d+) 字 · 本段 (\d+)–(\d+)\]$`)
-	moreRe    = regexp.MustCompile(`^…\[续读：read_thread seq=(\d+) offset=(\d+)，还剩 (\d+) 字\]$`)
+	moreRe    = regexp.MustCompile(`^…\[续读：read_thread seq=(\d+) offset=(\d+) check=([0-9a-f]{12})，还剩 (\d+) 字\]$`)
 	omittedRe = regexp.MustCompile(`^\[已省略 seq (\d+)–(\d+)：(\d+) 条，合计超过 40000 字；补读：read_thread beforeSeq=(\d+)\]$`)
 )
 
@@ -302,7 +302,7 @@ func (r *reader) take(result string) {
 			flush()
 			n, _ := strconv.Atoi(m[1])
 			off, _ := strconv.Atoi(m[2])
-			r.read(map[string]any{"seq": n, "offset": off})
+			r.read(map[string]any{"seq": n, "offset": off, "check": m[3]})
 		} else if m := omittedRe.FindStringSubmatch(line); m != nil {
 			r.omitted++
 			n, _ := strconv.Atoi(m[4])

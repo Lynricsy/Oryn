@@ -35,6 +35,8 @@ type textMessage struct {
 	Text   string `json:"text"`
 	Offset int    `json:"offset"`
 	Total  int    `json:"total"`
+	// Check 是全文的校验值（readCheck），写进续读标记。
+	Check string `json:"check"`
 }
 
 // end 是本段之后第一个字符的位置。
@@ -43,14 +45,50 @@ func (m textMessage) end() int { return m.Offset + utf8.RuneCountInString(m.Text
 // segment 取全文 text 从 offset 起的一段，至多 maxSegmentRunes 字符。offset 不得超过全文长度。
 func segment(seq int64, role, text string, offset int) textMessage {
 	r := []rune(text)
-	return textMessage{Seq: seq, Role: role, Text: string(r[offset:min(len(r), offset+maxSegmentRunes)]), Offset: offset, Total: len(r)}
+	return textMessage{Seq: seq, Role: role, Text: string(r[offset:min(len(r), offset+maxSegmentRunes)]), Offset: offset, Total: len(r), Check: readCheck(text)}
 }
 
-// readPage 是一次读取的结果（时间正序）。Omitted 是选中了却因合计超限没有给出的消息的 seq（时间正序）：around 时它们在
-// Messages 之后，其余在之前。
+// readPage 是一次读取的结果（时间正序）。Older 与 Newer 是选中了却因合计超限没有给出的消息的 seq：分别在 Messages 之前与
+// 之后；它们非空时 Messages 也非空。
 type readPage struct {
-	Messages []textMessage
-	Omitted  []int64
+	Messages     []textMessage
+	Older, Newer []int64
+}
+
+// fitPage 从 msgs（时间正序）里取合计不超过 maxReadRunes 的连续一段：先放 anchor，再向更早、更晚两边轮流各取一条，一边
+// 放不下时只取另一边。锚点总在结果里，所以按省略标记补读总能前进。
+func fitPage(msgs []textMessage, anchor int) readPage {
+	if len(msgs) == 0 {
+		return readPage{Messages: msgs}
+	}
+	lo, hi := anchor, anchor+1
+	total := utf8.RuneCountInString(msgs[anchor].Text)
+	fits := func(i int) bool {
+		if i < 0 || i >= len(msgs) {
+			return false
+		}
+		n := utf8.RuneCountInString(msgs[i].Text)
+		if total+n > maxReadRunes {
+			return false
+		}
+		total += n
+		return true
+	}
+	for older, newer := true, true; older || newer; {
+		if older = older && fits(lo-1); older {
+			lo--
+		}
+		if newer = newer && fits(hi); newer {
+			hi++
+		}
+	}
+	seqs := func(ms []textMessage) (out []int64) {
+		for _, m := range ms {
+			out = append(out, m.Seq)
+		}
+		return out
+	}
+	return readPage{Messages: msgs[lo:hi], Older: seqs(msgs[:lo]), Newer: seqs(msgs[hi:])}
 }
 
 // activeBranch 读出活动分支上的全部主会话条目（文件拼接顺序），见 threads.Service.ActiveBranch。
@@ -86,9 +124,9 @@ func (s *Service) messageText(ctx context.Context, t db.Thread, red *redact.Reda
 	}, nil
 }
 
-// readSegment 读一条消息从 offset 起的一段（read_thread 的 seq + offset）。seq 不是活动分支上的可见消息时 not_found，
-// offset 到达或超过全文末尾时 invalid_request。
-func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, red *redact.Redactor) (readPage, error) {
+// readSegment 读一条消息从 offset 起的一段（read_thread 的 seq + offset + check）。seq 不是活动分支上的可见消息时 not_found，
+// 全文与上次读时不同（check 对不上）时 content_changed，offset 到达或超过全文末尾时 invalid_request。
+func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offset int, check string, red *redact.Redactor) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
 		return readPage{}, err
@@ -108,7 +146,13 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 	if !ok {
 		return readPage{}, errf(CodeNotFound, "seq %d is not a user or assistant message on this thread's current branch", seq)
 	}
-	if n := utf8.RuneCountInString(text); offset < 0 || offset >= n {
+	n := utf8.RuneCountInString(text)
+	if offset > 0 {
+		if err := verifyReadCheck(check, readCheck(text)); err != nil {
+			return readPage{}, err
+		}
+	}
+	if offset < 0 || offset >= n {
 		return readPage{}, errf(CodeInvalid, "offset %d is outside seq %d, which has %d characters", offset, seq, n)
 	}
 	return readPage{Messages: []textMessage{segment(seq, role, text, offset)}}, nil
@@ -116,7 +160,7 @@ func (s *Service) readSegment(ctx context.Context, t db.Thread, seq int64, offse
 
 // readMessages 返回活动分支上的 n 条 user / assistant 文本消息（时间正序）：默认最近的 n 条；给了 before 时是
 // seq 小于它的最近 n 条；给了 around 时是以它为中心的 n 条（之前约一半）。单条给出前 maxSegmentRunes 字符，合计不超过
-// maxReadRunes（放不下时略去离锚点远的一端，记进 Omitted：默认与 before 略去更早的，around 略去更晚的）。
+// maxReadRunes（fitPage：从最近的一条或 around 指的那条起向外取，放不下的记进 Older / Newer）。
 func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, before *int64, red *redact.Redactor) (readPage, error) {
 	branch, err := s.th.MessageBranch(ctx, t.ID)
 	if err != nil {
@@ -166,10 +210,12 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 			return readPage{}, err
 		}
 	}
+	slices.Reverse(msgs)
+	anchor := len(msgs) - 1
 	if around != nil {
-		slices.Reverse(msgs)
 		if pivot.Role != "" {
 			msgs = append(msgs, pivot)
+			anchor++
 		}
 		limit = n
 		if len(msgs) < limit {
@@ -178,23 +224,7 @@ func (s *Service) readMessages(ctx context.Context, t db.Thread, n int, around, 
 			}
 		}
 	}
-	// around 从旧到新，其余从新到旧累计预算。
-	total := 0
-	var omitted []int64
-	for i, m := range msgs {
-		if total += utf8.RuneCountInString(m.Text); total > maxReadRunes {
-			for _, o := range msgs[i:] {
-				omitted = append(omitted, o.Seq)
-			}
-			msgs = msgs[:i]
-			break
-		}
-	}
-	if around == nil {
-		slices.Reverse(msgs)
-		slices.Reverse(omitted)
-	}
-	return readPage{Messages: msgs, Omitted: omitted}, nil
+	return fitPage(msgs, max(anchor, 0)), nil
 }
 
 // lastAssistantText 返回活动分支上最后一条有文本的 assistant 消息，截到 maxRunes 个字符。

@@ -458,6 +458,7 @@ type readThreadArgs struct {
 	BeforeSeq *int64 `json:"beforeSeq"`
 	Seq       *int64 `json:"seq"`
 	Offset    int    `json:"offset"`
+	Check     string `json:"check"`
 }
 
 func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToolResult {
@@ -465,7 +466,7 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
 	}
-	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset); err != nil {
+	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset, a.Check); err != nil {
 		return failResult(err)
 	}
 	var (
@@ -491,7 +492,7 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	}
 	var page readPage
 	if a.Seq != nil {
-		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, red)
+		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, red)
 	} else {
 		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
 	}
@@ -499,7 +500,7 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 		return failResult(err)
 	}
 	title := readTitle(red, t.Title)
-	return threads.HostToolResult{Text: readText(t, title, page, toolRef, a.AroundSeq != nil), Details: map[string]any{
+	return threads.HostToolResult{Text: readText(t, title, page, toolRef(ToolReadThread)), Details: map[string]any{
 		"thread":   map[string]any{"id": t.ID, "title": title, "state": t.State, "kind": t.Kind},
 		"messages": page.Messages,
 	}}
