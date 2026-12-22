@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
@@ -246,7 +247,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.Equal(t, prompt, string(got))
 	assert.NotContains(t, rec.Args, "-e")
 	assert.Equal(t, cwd, rec.Cwd)
-	assert.Equal(t, map[string]string{
+	envtest.EqualAll(t, map[string]string{
 		"HOME": rt.home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(rt.home, "tmp"),
 		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1",
 		"ORYN_NERD_GLYPHS": "1", "ORYN_THREAD_ID": thread,
@@ -279,7 +280,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	egress := "http://" + rt.egressLn.Addr().String()
 	assert.Equal(t, egress, rec.Env["PI_PROXY"])
 	assert.Equal(t, egress, rec.Env["ORYN_MCP_BASE"])
-	assert.Equal(t, mcpTok, rec.Env["ORYN_MCP_TOKEN"])
+	envtest.Equal(t, rec.Env, "ORYN_MCP_TOKEN", mcpTok)
 	assert.Equal(t, "1", rec.Env["ORYN_ALLOW_RESTRICTED_MCP"])
 	for _, a := range rec.Args {
 		assert.NotContains(t, a, mcpTok, "凭据不进 argv")
