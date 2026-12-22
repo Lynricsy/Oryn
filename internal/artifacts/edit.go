@@ -112,17 +112,18 @@ func (p EditParams) check() error {
 // EditElement 改 head 里 Path 文件在 Offset 处的起始标签：Style 的各项写进这个起始标签的 style 属性（同名声明
 // 替换，其余声明保留，没有 style 属性就加一个）；Text 非空时把元素内容换成 HTML 转义后的文字（只对内容全是文本的
 // 元素）。偏移处不是名为 Tag 的起始标签时回 conflict。结果经 Write 以 BaseVersion 落成一个用户版本，所以文件在
-// BaseVersion 之后被改过同样回 conflict。
-func (s *Service) EditElement(ctx context.Context, id string, p EditParams) (Artifact, error) {
+// BaseVersion 之后被改过同样回 conflict。第二个返回值是文件变长（负数为变短）的字节数：改动只落在这个起始标签与它的文字里，
+// 所以排在它后面的元素的偏移都加上这个数，前面的与它自己的不变。
+func (s *Service) EditElement(ctx context.Context, id string, p EditParams) (Artifact, int, error) {
 	if err := p.check(); err != nil {
-		return Artifact{}, err
+		return Artifact{}, 0, err
 	}
 	a, err := s.Get(ctx, id)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, 0, err
 	}
 	if a.Deleted() {
-		return Artifact{}, deletedErr(id)
+		return Artifact{}, 0, deletedErr(id)
 	}
 	gone := func() error {
 		return &OpError{
@@ -133,24 +134,25 @@ func (s *Service) EditElement(ctx context.Context, id string, p EditParams) (Art
 	}
 	src, _, err := s.ReadFile(ctx, id, a.Version, p.Path)
 	if oe, ok := AsOpError(err); ok && oe.Code == CodeNotFound {
-		return Artifact{}, gone()
+		return Artifact{}, 0, gone()
 	}
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, 0, err
 	}
 	t, ok := htmlsrc.StartTagAt(src, p.Offset)
 	if !ok || t.Name != p.Tag {
-		return Artifact{}, gone()
+		return Artifact{}, 0, gone()
 	}
 	out, err := editElement(src, t, p.Style, p.Text)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, 0, err
 	}
-	return s.Write(ctx, WriteParams{
+	a, err = s.Write(ctx, WriteParams{
 		ID:          id,
 		BaseVersion: p.BaseVersion,
 		Files:       []FileChange{{Path: p.Path, Data: bytes.NewReader(out)}},
 	})
+	return a, len(out) - len(src), err
 }
 
 // editElement 返回改过起始标签 t 的 style 与（可选）内容文字之后的 src 副本；其余字节不变。

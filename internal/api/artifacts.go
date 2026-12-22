@@ -329,7 +329,7 @@ func (s *Server) PatchArtifactDesign(w http.ResponseWriter, r *http.Request, id 
 }
 
 // EditArtifactElement 对应 `POST artifacts/{id}/element`：直接编辑页面上的一个元素（文字与七个样式属性），
-// 落成一个用户版本，回 {version}。偏移处已不是该标签或文件在 baseVersion 之后被改过回 409 带 state。
+// 落成一个用户版本，回 {version, delta}。偏移处已不是该标签或文件在 baseVersion 之后被改过回 409 带 state。
 func (s *Server) EditArtifactElement(w http.ResponseWriter, r *http.Request, id apigen.ArtifactIDPath) {
 	svc, ok := s.artifactsSvc(w)
 	if !ok {
@@ -339,14 +339,14 @@ func (s *Server) EditArtifactElement(w http.ResponseWriter, r *http.Request, id 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	a, err := svc.EditElement(r.Context(), id, artifacts.EditParams{
+	a, delta, err := svc.EditElement(r.Context(), id, artifacts.EditParams{
 		BaseVersion: req.BaseVersion, Path: req.Path, Offset: req.Offset, Tag: req.Tag, Style: req.Style, Text: req.Text,
 	})
 	if err != nil {
 		writeArtifactErr(w, r, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, apigen.ArtifactVersionRef{Version: a.Version})
+	WriteJSON(w, http.StatusOK, apigen.ArtifactElementEdited{Version: a.Version, Delta: delta})
 }
 
 // SetArtifactParams 对应 `PUT artifacts/{id}/params`：把「调节」面板改的值写回页面的参数声明

@@ -9200,6 +9200,13 @@ type ArtifactElementEdit struct {
 	Text *string `json:"text,omitempty"`
 }
 
+// ArtifactElementEdited defines model for ArtifactElementEdited.
+type ArtifactElementEdited struct {
+	// Delta 文件变长（负数为变短）的字节数；排在被改元素之后的元素，偏移都加上它
+	Delta   int `json:"delta"`
+	Version int `json:"version"`
+}
+
 // ArtifactExportFormat `html` 单文件页面；`zip` 全部文件；`md` 文档（有图片时为 zip）；`pdf` 幻灯片、Word 与 PowerPoint；`project` 设计画布导出为可运行的前端工程（zip）；`mockup-png`、`mockup-pdf` 设计画布的样机图；`original` Office artifact 的原件
 type ArtifactExportFormat string
 

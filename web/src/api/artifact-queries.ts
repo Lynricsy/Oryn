@@ -629,7 +629,12 @@ export type ArtifactElementEdit = Schemas["ArtifactElementEdit"];
 
 /** 元素直接编辑的结果：落成的新版本，或元素所在文件在 `baseVersion` 之后被改过 / 偏移处已不是该标签（409，带服务端状态）。 */
 export type ElementEditResult =
-	| { kind: "saved"; version: number }
+	| {
+			kind: "saved";
+			version: number;
+			/** 文件变长（负数为变短）的字节数：排在被改元素之后的元素，偏移都加上它。 */
+			delta: number;
+	  }
 	| { kind: "conflict"; state: ArtifactState };
 
 /** 直接编辑页面上的一个元素（文字与七个样式属性），落成一个用户版本。其它错误抛 `ApiError`。 */
@@ -645,7 +650,7 @@ export async function editArtifactElement(
 	if (res.response.status === 409 && err?.state)
 		return { kind: "conflict", state: err.state };
 	const r = await unwrap(Promise.resolve(res));
-	return { kind: "saved", version: r.version };
+	return { kind: "saved", version: r.version, delta: r.delta };
 }
 
 /** 把「调节」面板改的值写回页面的参数声明，落成一个用户版本，回新版本号。失败（含 409 冲突）抛 `ApiError`。 */

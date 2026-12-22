@@ -13467,6 +13467,11 @@ export interface components {
         ArtifactVersionRef: {
             version: number;
         };
+        ArtifactElementEdited: {
+            version: number;
+            /** @description 文件变长（负数为变短）的字节数；排在被改元素之后的元素，偏移都加上它 */
+            delta: number;
+        };
         ArtifactCanvasState: {
             /** @description 底稿所在的版本 */
             version: number;
@@ -33845,7 +33850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ArtifactVersionRef"];
+                    "application/json": components["schemas"]["ArtifactElementEdited"];
                 };
             };
             /** @description 元素所在的文件在 `baseVersion` 之后被改过，或偏移处已不是该标签 */

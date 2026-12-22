@@ -187,6 +187,10 @@ func (h *Host) serve(w http.ResponseWriter, r *http.Request, token, root, p stri
 		h.serveViewer(w, r, f, a, root, version, head)
 		return
 	}
+	if version == 0 {
+		// 定下具体版本再读：注入页面的版本号必须与这次给出的内容一致
+		version = head
+	}
 	rc, file, err := h.s.Open(ctx, f.artifactID, version, path)
 	if err != nil {
 		h.fail(w, err)
@@ -210,7 +214,7 @@ func (h *Host) serve(w http.ResponseWriter, r *http.Request, token, root, p stri
 		// 顶层帧没有页面运行时：页面声明的调节参数由服务端算好的内联脚本设到根元素上
 		src = withParamsPrelude(src)
 	} else {
-		src = servedHTML(src, path, root, f.runtime, h.runtimeJS)
+		src = servedHTML(src, path, root, version, f.runtime, h.runtimeJS)
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(src)))
 	w.WriteHeader(http.StatusOK)

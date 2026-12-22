@@ -247,7 +247,7 @@ func TestArtifactDesignREST(t *testing.T) {
 	assert.Equal(t, 400, code)
 }
 
-// 元素直接编辑：改样式落成用户版本回 {version}；偏移处不是该标签回 409 带 state；非法值回 400。
+// 元素直接编辑：改样式落成用户版本回 {version, delta}；偏移处不是该标签回 409 带 state；非法值回 400。
 func TestArtifactElementREST(t *testing.T) {
 	e, svc := newArtifactsEnv(t)
 	ctx := t.Context()
@@ -258,7 +258,9 @@ func TestArtifactElementREST(t *testing.T) {
 
 	code, body := e.do("POST", url, map[string]any{"baseVersion": 1, "path": "index.html", "offset": 0, "tag": "h1", "style": map[string]string{"color": "#ff0000"}})
 	require.Equal(t, 200, code, string(body))
-	assert.Equal(t, 2, decodeAs[apigen.ArtifactVersionRef](t, body).Version)
+	edited := decodeAs[apigen.ArtifactElementEdited](t, body)
+	assert.Equal(t, 2, edited.Version)
+	assert.Equal(t, len("; color: #ff0000"), edited.Delta)
 	b, _, err := svc.ReadFile(ctx, a.ID, 2, "index.html")
 	require.NoError(t, err)
 	assert.Equal(t, `<h1 style="margin: 4px; color: #ff0000">标题</h1><p>正文</p>`, string(b))

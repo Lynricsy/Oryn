@@ -108,6 +108,8 @@ export interface SelectionConfig {
 	/** 本次响应的源码标记；为空串时（查看器页）一切元素的 `src` 都是 `null`。 */
 	mark: string;
 	path: string;
+	/** 这次响应的版本，随选中的元素回报。 */
+	version?: number;
 }
 
 export interface SelectionHandle {
@@ -143,6 +145,8 @@ export function installSelection(
 	// 源码偏移 → 元素；DOM 变化后作废，下次查找时重建
 	let index: Record<string, Element> | null = null;
 	let scheduled = false;
+	// 这次加载以来用户点选过：父页面之后才到的「恢复选中」不再生效
+	let picked = false;
 
 	const observer = new dom.MutationObserver(() => {
 		index = null;
@@ -290,6 +294,7 @@ export function installSelection(
 			loc: locOf(el),
 		};
 		if (cut) out.textCut = true;
+		if (config.version) out.version = config.version;
 		return out;
 	};
 
@@ -347,6 +352,7 @@ export function installSelection(
 
 	const pick = (target: EventTarget | Node | null, x: number, y: number) => {
 		if (!allowPick(now())) return;
+		picked = true;
 		const el = resolve(target);
 		select(el);
 		// 整页点击（`selection: null`）也带上当前文档路径：帧内跳到子页后父页面靠它给整页建锚点
@@ -468,6 +474,11 @@ export function installSelection(
 						pick(dom.elementFromPoint(msg.x, msg.y), msg.x, msg.y);
 					break;
 				case "select-source": {
+					if (
+						msg.restore !== undefined &&
+						(picked || msg.restore !== config.version)
+					)
+						break;
 					if (msg.src === null) {
 						select(null);
 						break;

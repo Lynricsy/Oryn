@@ -40,11 +40,6 @@ function memSource(entry: Partial<FileEntry>, content: string) {
 
 beforeEach(() => {
 	vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
-	// jsdom 的 Range 没有矩形接口，CodeMirror 跳行后的测量要用
-	Object.assign(Range.prototype, {
-		getClientRects: () => [],
-		getBoundingClientRect: () => new DOMRect(),
-	});
 });
 afterEach(() => vi.unstubAllGlobals());
 
