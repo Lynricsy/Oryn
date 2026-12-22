@@ -1,4 +1,4 @@
--- Space notes (0148): the owner's text and the coordinator's text, each with its own revision. No row = both empty.
+-- Space notes (0149): the owner's text and the coordinator's text, each with its own revision. No row = both empty.
 
 -- name: GetSpaceNotes :one
 SELECT * FROM space_notes WHERE space_id = @space_id;

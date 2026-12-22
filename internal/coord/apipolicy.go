@@ -196,6 +196,8 @@ func buildAPIPolicy() map[string]opPolicy {
 		"putSpaceOwnerNotes", "clearSpaceAgentNotes")
 	set("spaces", opWrite, none, "createSpace", "updateSpace")
 	set("spaces", opConfirm, none, "deleteSpace")
+	set("spaces", opRead, none, "listOwnerQuestions")
+	set("spaces", opDeny, deny(denyHuman), "answerOwnerQuestion", "dismissOwnerQuestion")
 
 	// assistant
 	set("assistant", opRead, none, "listAssistantMcpServers", "getAssistantMain", "getAssistantNotes", "getAssistantComputer",

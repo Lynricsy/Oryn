@@ -1446,6 +1446,27 @@ type OwnerMemoryTopicVersion struct {
 	PurgedAt    *int64  `json:"purgedAt"`
 }
 
+type OwnerQuestion struct {
+	ID          string  `json:"id"`
+	ThreadID    string  `json:"threadId"`
+	Question    string  `json:"question"`
+	Options     string  `json:"options"`
+	Multi       bool    `json:"multi"`
+	Recommended *int64  `json:"recommended"`
+	State       string  `json:"state"`
+	Selected    string  `json:"selected"`
+	Answer      string  `json:"answer"`
+	Reason      string  `json:"reason"`
+	CreatedAt   int64   `json:"createdAt"`
+	ExpiresAt   int64   `json:"expiresAt"`
+	SettledAt   *int64  `json:"settledAt"`
+	Message     *string `json:"message"`
+	SentAt      *int64  `json:"sentAt"`
+	NextAt      *int64  `json:"nextAt"`
+	Attempts    int64   `json:"attempts"`
+	DeliveredAt *int64  `json:"deliveredAt"`
+}
+
 type Passkey struct {
 	ID         []byte `json:"id"`
 	PublicKey  []byte `json:"publicKey"`

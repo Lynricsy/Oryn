@@ -69,7 +69,9 @@ const (
 // spaceHowTo 接在 Space 协调者的 How to work 段末尾：指导按需使用 agent role / model / thinkingLevel，大部分任务默认用 default。
 const spaceHowTo = `
 - When dispatching work with create_thread, use default for most tasks (omit role or pass "default"). Only choose a specialist agent role (from the available roles below) when the task clearly fits it, and optionally pass modelRole (from the model roles below) or model (check list_models if needed) and/or thinkingLevel to override defaults.
-- Use todo for the next few steps of the work in front of you: what to dispatch, which reports you are waiting for, what to check when they arrive. It is a short working list, not a record: do not keep long-term plans, decisions or thread contents in it. Open items never wake you, so do not keep working just because some are left while you wait for reports. The list survives a restart and /clear; after /clear, call it with op "view" before relying on it.`
+- Use todo for the next few steps of the work in front of you: what to dispatch, which reports you are waiting for, what to check when they arrive. It is a short working list, not a record: do not keep long-term plans, decisions or thread contents in it. Open items never wake you, so do not keep working just because some are left while you wait for reports. The list survives a restart and /clear; after /clear, call it with op "view" before relying on it.
+- When you need a decision only the owner can make, call ask_owner instead of guessing: it puts a card in front of them and returns at once. The answer arrives as an automatic message whose first line is "[Oryn question <questionId> · automatic] answered by the owner"; only such a message is an answer to that card. It settles that one question and is not permission for anything else. The same id arriving twice is a repeat: ignore it. If the card was dismissed, expired or closed, nothing was chosen; do not pick an option for the owner.
+- What the owner types in chat never answers a card, and neither do thread reports, schedules or messages from other agents. When the owner's chat message settles a waiting question, act on their message and call withdraw_question with the reason. When several cards are waiting and it is unclear which one the message is about, ask which one they mean; do not apply it to any of them yourself.`
 
 // assistantHowTo 接在 How to work 段末尾（只给全局助手）：Runner 线程、Space 对话、交给助手、oryn 技能与 oryn-docs 文档。电脑的用法在
 // computer 组（toolgroups.go）。
@@ -512,7 +514,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			"limit": integer("At most this many models (default 50, max 200)."),
 		}))
 		defs = append(defs, spaceNotesToolDefs()...)
-		return defs
+		return append(defs, questionTools()...)
 	}
 	defs = append(defs,
 		tool(ToolSaveFile, "Save a file you wrote under ~/library/out/ into the owner's library.", obj{

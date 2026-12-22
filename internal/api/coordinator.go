@@ -64,6 +64,12 @@ var coordErrStatus = map[string]int{
 	// M49 事项：版本不符或检查后又有新链接；关闭时还有未完成的工作
 	workitems.CodeChanged:  http.StatusConflict,
 	workitems.CodeOpenWork: http.StatusConflict,
+	// 提问卡已经结掉（已回答、已忽略、已撤回、已过期、对话已归档）
+	coord.CodeQuestionAnswered:  http.StatusConflict,
+	coord.CodeQuestionDismissed: http.StatusConflict,
+	coord.CodeQuestionWithdrawn: http.StatusConflict,
+	coord.CodeQuestionExpired:   http.StatusConflict,
+	coord.CodeQuestionClosed:    http.StatusConflict,
 	// 改已归档 Bot 的顾问开关
 	coord.CodeBotArchived: http.StatusConflict,
 }

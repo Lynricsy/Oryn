@@ -554,7 +554,7 @@ describe("线程分区（M9 / M9.6）", () => {
 		const n = inboxBadgeCount(
 			fixtureThreads.filter((t) => !t.archivedAt),
 			Date.now(),
-			cards,
+			cards + server.ownerQuestions.open.length,
 		);
 		await waitFor(() =>
 			expect(entry).toHaveAccessibleName(`收件箱，${n} 项待处理`),

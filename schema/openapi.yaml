@@ -5695,6 +5695,63 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Space' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-questions:
+    get:
+      tags: [spaces]
+      operationId: listOwnerQuestions
+      summary: 待答的提问卡
+      description: Space 协调者用 `ask_owner` 挂出、还在等主人回答的问题，全部 Space 的都列，先问的在前。
+      responses:
+        '200':
+          description: 待答的提问卡
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OwnerQuestionList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-questions/{id}/answer:
+    parameters:
+      - { $ref: '#/components/parameters/OwnerQuestionIdPath' }
+    post:
+      tags: [spaces]
+      operationId: answerOwnerQuestion
+      summary: 回答一张提问卡
+      description: |
+        只收主人本人的网页会话或设备，助手、访问令牌与恢复会话 → 403 `forbidden`。`selected` 与 `text` 至少给一个；下标越界、
+        单选选了多项、文字超过 4000 字符 → 400 `invalid_request`。卡片不存在或不属于 `threadId` → 404 `not_found`。
+        每张卡只结一次：已回答 → 409 `question_answered`，已忽略 → 409 `question_dismissed`，协调者已撤回 → 409
+        `question_withdrawn`，已过期 → 409 `question_expired`，对话已归档 → 409 `question_closed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerQuestionAnswer' }
+      responses:
+        '204': { description: 已记下，答案随后作为自动消息送回协调对话 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/owner-questions/{id}/dismiss:
+    parameters:
+      - { $ref: '#/components/parameters/OwnerQuestionIdPath' }
+    post:
+      tags: [spaces]
+      operationId: dismissOwnerQuestion
+      summary: 忽略一张提问卡（不用答了）
+      description: 权限与错误码同 `answerOwnerQuestion`。协调者会收到「主人忽略了，没有答案」。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OwnerQuestionDismiss' }
+      responses:
+        '204': { description: 已忽略 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/spaces/{id}:
     parameters:
       - { $ref: '#/components/parameters/SpaceIdPath' }
@@ -12953,6 +13010,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/OrbDesktopWindowAction' }
+    OwnerQuestionIdPath:
+      name: id
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/OwnerQuestionId' }
     SpaceIdPath:
       name: id
       in: path
@@ -13101,6 +13163,10 @@ components:
       type: string
       pattern: '^bpx_[0-9A-Z]{26}$'
       description: '`bpx_<ulid>`（M36 浏览器出口代理）'
+    OwnerQuestionId:
+      type: string
+      pattern: '^oqs_[0-9A-Z]{26}$'
+      description: '`oqs_<ulid>`'
     SpaceId:
       type: string
       pattern: '^spc_[0-9A-Z]{26}$'
@@ -22643,6 +22709,52 @@ components:
           format: int64
           minimum: 0
           description: 这次改写所依据的 `ownerRevision`
+    OwnerQuestionOption:
+      type: object
+      required: [label]
+      properties:
+        label: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 300 }
+    OwnerQuestion:
+      type: object
+      description: 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片
+      required: [id, threadId, spaceId, question, options, multi, createdAt, expiresAt]
+      properties:
+        id: { $ref: '#/components/schemas/OwnerQuestionId' }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        spaceId: { $ref: '#/components/schemas/SpaceId' }
+        question: { type: string, maxLength: 1000 }
+        options:
+          type: array
+          description: 空 = 填空
+          items: { $ref: '#/components/schemas/OwnerQuestionOption' }
+        multi: { type: boolean }
+        recommended: { type: integer, minimum: 0, description: 协调者推荐的选项下标，只作提示 }
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        expiresAt: { $ref: '#/components/schemas/TimestampMs' }
+    OwnerQuestionList:
+      type: object
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          items: { $ref: '#/components/schemas/OwnerQuestion' }
+    OwnerQuestionAnswer:
+      type: object
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        selected:
+          type: array
+          maxItems: 8
+          description: 选中项的下标
+          items: { type: integer, minimum: 0 }
+        text: { type: string, maxLength: 4000, description: 主人写的文字；有选项的题也可以只写文字 }
+    OwnerQuestionDismiss:
+      type: object
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
     SpaceProgress:
       type: object
       required: [days]
@@ -23066,7 +23178,8 @@ components:
             write_thread_file, put_thread_file, write_project_config, delete_project_config, share_thread, revoke_share,
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
-            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo, update_space_notes]
+            create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo, ask_owner, withdraw_question,
+            answer_question, dismiss_question, update_space_notes]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -23075,7 +23188,8 @@ components:
             ActionSharePortal, ActionUnsharePortal, ActionPublishArtifact, ActionUnpublishArtifact, ActionCreateBox, ActionStartBox,
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
-            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo, ActionUpdateSpaceNotes]
+            ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo, ActionAskOwner,
+            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -25315,6 +25429,7 @@ components:
         - $ref: '#/components/schemas/WsServerProjectRepoChanged'
         - $ref: '#/components/schemas/WsServerProjectTodosChanged'
         - $ref: '#/components/schemas/WsServerSpaceNotesChanged'
+        - $ref: '#/components/schemas/WsServerOwnerQuestionsChanged'
         - $ref: '#/components/schemas/WsServerProjectLinksChanged'
         - $ref: '#/components/schemas/WsServerWorkItemsChanged'
         - $ref: '#/components/schemas/WsServerMainTurnTitle'
@@ -25365,6 +25480,7 @@ components:
           project_repo.changed: '#/components/schemas/WsServerProjectRepoChanged'
           project_todos.changed: '#/components/schemas/WsServerProjectTodosChanged'
           space_notes.changed: '#/components/schemas/WsServerSpaceNotesChanged'
+          owner_questions.changed: '#/components/schemas/WsServerOwnerQuestionsChanged'
           project_links.changed: '#/components/schemas/WsServerProjectLinksChanged'
           work_items.changed: '#/components/schemas/WsServerWorkItemsChanged'
           main.turn_title: '#/components/schemas/WsServerMainTurnTitle'
@@ -25771,6 +25887,13 @@ components:
       properties:
         type: { type: string, enum: [space_notes.changed], x-enum-varnames: [WsServerSpaceNotesChangedTypeSpaceNotesChanged] }
         spaceId: { $ref: '#/components/schemas/SpaceId' }
+    WsServerOwnerQuestionsChanged:
+      type: object
+      description: 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次
+      required: [type, threadId]
+      properties:
+        type: { type: string, enum: [owner_questions.changed], x-enum-varnames: [WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
     WsServerProjectLinksChanged:
       type: object
       description: M53：项目的关联变了（新建、修改、删除）；关联两端的项目各发一条，发给全部私有连接。客户端让该项目的关联查询失效，WS 每次重新 open 后整体失效一次

@@ -361,6 +361,9 @@ func (s *Server) init(ctx context.Context) error {
 			if s.Sandboxes != nil {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}
+			if s.Coord != nil {
+				s.Coord.QuestionThreadRetired(threadID)
+			}
 		},
 		ProjectTodosChanged: func(id string) {
 			if s.Hub != nil {
@@ -634,6 +637,7 @@ func (s *Server) init(ctx context.Context) error {
 	// M49：事项（变化 → work_items.changed）
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
+	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {

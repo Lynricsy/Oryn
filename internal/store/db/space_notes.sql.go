@@ -23,7 +23,7 @@ const getSpaceNotes = `-- name: GetSpaceNotes :one
 SELECT space_id, owner_notes, owner_revision, owner_updated_at, notes, notes_revision, notes_updated_at FROM space_notes WHERE space_id = ?1
 `
 
-// Space notes (0148): the owner's text and the coordinator's text, each with its own revision. No row = both empty.
+// Space notes (0149): the owner's text and the coordinator's text, each with its own revision. No row = both empty.
 func (q *Queries) GetSpaceNotes(ctx context.Context, spaceID string) (SpaceNote, error) {
 	row := q.db.QueryRowContext(ctx, getSpaceNotes, spaceID)
 	var i SpaceNote

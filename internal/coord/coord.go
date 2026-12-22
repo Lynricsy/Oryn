@@ -197,6 +197,8 @@ type Service struct {
 	// readChat / readVault 是 Space 协调者读线程内容时按值脱敏的取值来源（SetReadSecrets 设置，redaction.go）。
 	readChat  ThreadSecretSource
 	readVault VaultSource
+	// questionsChanged 广播某个对话的提问卡变了（questions.go，SetQuestionsChanged 设置）；nil = 不通知。
+	questionsChanged func(threadID string)
 	// attn 是 M48 现场聚合的变化通知（attention.go）。
 	attn attentionState
 	// titles 是主线回合标题的模型入口与在跑的生成者（turntitle.go）。
@@ -338,6 +340,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimIntents(ctx)
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
+	s.questionTick(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
 	if s.afterStartup != nil {
@@ -355,6 +358,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
+			s.questionTick(ctx)
 		case <-trim.C:
 			s.trimActions(ctx)
 			s.trimIntents(ctx)
@@ -365,6 +369,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)
 			s.roomSweep(ctx)

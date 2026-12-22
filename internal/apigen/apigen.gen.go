@@ -836,8 +836,10 @@ const (
 	ActionAbortThread         AutomationActionAction = "abort_thread"
 	ActionAddItem             AutomationActionAction = "add_item"
 	ActionAddTodo             AutomationActionAction = "add_todo"
+	ActionAnswerQuestion      AutomationActionAction = "answer_question"
 	ActionArchiveBot          AutomationActionAction = "archive_bot"
 	ActionArchiveThread       AutomationActionAction = "archive_thread"
+	ActionAskOwner            AutomationActionAction = "ask_owner"
 	ActionCreateBot           AutomationActionAction = "create_bot"
 	ActionCreateBox           AutomationActionAction = "create_box"
 	ActionCreateProject       AutomationActionAction = "create_project"
@@ -851,6 +853,7 @@ const (
 	ActionDeleteSpace         AutomationActionAction = "delete_space"
 	ActionDeleteThread        AutomationActionAction = "delete_thread"
 	ActionDeleteTrigger       AutomationActionAction = "delete_trigger"
+	ActionDismissQuestion     AutomationActionAction = "dismiss_question"
 	ActionDoneTodo            AutomationActionAction = "done_todo"
 	ActionEditTodo            AutomationActionAction = "edit_todo"
 	ActionFollowTopic         AutomationActionAction = "follow_topic"
@@ -883,6 +886,7 @@ const (
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
+	ActionWithdrawQuestion    AutomationActionAction = "withdraw_question"
 	ActionWriteProjectConfig  AutomationActionAction = "write_project_config"
 	ActionWriteSkill          AutomationActionAction = "write_skill"
 	ActionWriteThreadFile     AutomationActionAction = "write_thread_file"
@@ -899,9 +903,13 @@ func (e AutomationActionAction) Valid() bool {
 		return true
 	case ActionAddTodo:
 		return true
+	case ActionAnswerQuestion:
+		return true
 	case ActionArchiveBot:
 		return true
 	case ActionArchiveThread:
+		return true
+	case ActionAskOwner:
 		return true
 	case ActionCreateBot:
 		return true
@@ -928,6 +936,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionDeleteThread:
 		return true
 	case ActionDeleteTrigger:
+		return true
+	case ActionDismissQuestion:
 		return true
 	case ActionDoneTodo:
 		return true
@@ -992,6 +1002,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionWakeOrb:
 		return true
 	case ActionWakeThread:
+		return true
+	case ActionWithdrawQuestion:
 		return true
 	case ActionWriteProjectConfig:
 		return true
@@ -7640,6 +7652,21 @@ const (
 func (e WsServerOrbType) Valid() bool {
 	switch e {
 	case WsServerOrbTypeOrb:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerOwnerQuestionsChangedType.
+const (
+	WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged WsServerOwnerQuestionsChangedType = "owner_questions.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerOwnerQuestionsChangedType enum.
+func (e WsServerOwnerQuestionsChangedType) Valid() bool {
+	switch e {
+	case WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged:
 		return true
 	default:
 		return false
@@ -17817,6 +17844,70 @@ type OwnerMemoryTopicVersionList struct {
 	PinnedVersionID *string                   `json:"pinnedVersionId,omitempty"`
 }
 
+// OwnerQuestion 一张待答的提问卡。`question` 与选项文字由协调者写，可能转述别处的内容：只按纯文本显示，不渲染链接与图片
+type OwnerQuestion struct {
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// ExpiresAt UTC 毫秒时间戳
+	ExpiresAt TimestampMs `json:"expiresAt"`
+
+	// ID `oqs_<ulid>`
+	ID    OwnerQuestionID `json:"id"`
+	Multi bool            `json:"multi"`
+
+	// Options 空 = 填空
+	Options  []OwnerQuestionOption `json:"options"`
+	Question string                `json:"question"`
+
+	// Recommended 协调者推荐的选项下标，只作提示
+	Recommended *int `json:"recommended,omitempty"`
+
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID SpaceID `json:"spaceId"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionAnswer defines model for OwnerQuestionAnswer.
+type OwnerQuestionAnswer struct {
+	// Selected 选中项的下标
+	Selected []int `json:"selected,omitempty"`
+
+	// Text 主人写的文字；有选项的题也可以只写文字
+	Text *string `json:"text,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionDismiss defines model for OwnerQuestionDismiss.
+type OwnerQuestionDismiss struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// OwnerQuestionID `oqs_<ulid>`
+type OwnerQuestionID = string
+
+// OwnerQuestionList defines model for OwnerQuestionList.
+type OwnerQuestionList struct {
+	Questions []OwnerQuestion `json:"questions"`
+}
+
+// OwnerQuestionOption defines model for OwnerQuestionOption.
+type OwnerQuestionOption struct {
+	Description *string `json:"description,omitempty"`
+	Label       string  `json:"label"`
+}
+
 // Passkey defines model for Passkey.
 type Passkey struct {
 	// BackedUp 已同步到云端（凭据 Flags）
@@ -23163,6 +23254,18 @@ type WsServerOrb struct {
 // WsServerOrbType defines model for WsServerOrb.Type.
 type WsServerOrbType string
 
+// WsServerOwnerQuestionsChanged 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次
+type WsServerOwnerQuestionsChanged struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                          `json:"threadId"`
+	Type     WsServerOwnerQuestionsChangedType `json:"type"`
+}
+
+// WsServerOwnerQuestionsChangedType defines model for WsServerOwnerQuestionsChanged.Type.
+type WsServerOwnerQuestionsChangedType string
+
 // WsServerPlanResolved 计划提案已被成功批准 / 处理（`plan_approval` 成功应答）：所有客户端清除该线程的 `planProposal`
 type WsServerPlanResolved struct {
 	// ThreadID `T-<uuidv7>`
@@ -23597,6 +23700,9 @@ type OwnerMemoryFactIDPath = string
 
 // OwnerMemoryTopicIDPath defines model for OwnerMemoryTopicIdPath.
 type OwnerMemoryTopicIDPath = string
+
+// OwnerQuestionIDPath `oqs_<ulid>`
+type OwnerQuestionIDPath = OwnerQuestionID
 
 // PortalPortPath defines model for PortalPortPath.
 type PortalPortPath = int
@@ -25484,6 +25590,12 @@ type PutOwnerMemorySettingsJSONRequestBody = OwnerMemorySettingsUpdate
 
 // PinOwnerMemoryTopicVersionJSONRequestBody defines body for PinOwnerMemoryTopicVersion for application/json ContentType.
 type PinOwnerMemoryTopicVersionJSONRequestBody = OwnerMemoryTopicPin
+
+// AnswerOwnerQuestionJSONRequestBody defines body for AnswerOwnerQuestion for application/json ContentType.
+type AnswerOwnerQuestionJSONRequestBody = OwnerQuestionAnswer
+
+// DismissOwnerQuestionJSONRequestBody defines body for DismissOwnerQuestion for application/json ContentType.
+type DismissOwnerQuestionJSONRequestBody = OwnerQuestionDismiss
 
 // PutOnePasswordAccountJSONRequestBody defines body for PutOnePasswordAccount for application/json ContentType.
 type PutOnePasswordAccountJSONRequestBody = OnePasswordAccountInput
@@ -28367,6 +28479,40 @@ func (t *WsServerMessage) MergeWsServerSpaceNotesChanged(v WsServerSpaceNotesCha
 	return err
 }
 
+// AsWsServerOwnerQuestionsChanged returns the union data inside the WsServerMessage as a WsServerOwnerQuestionsChanged
+func (t WsServerMessage) AsWsServerOwnerQuestionsChanged() (WsServerOwnerQuestionsChanged, error) {
+	var body WsServerOwnerQuestionsChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerOwnerQuestionsChanged overwrites any union data inside the WsServerMessage as the provided WsServerOwnerQuestionsChanged
+func (t *WsServerMessage) FromWsServerOwnerQuestionsChanged(v WsServerOwnerQuestionsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"owner_questions.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerOwnerQuestionsChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerOwnerQuestionsChanged
+func (t *WsServerMessage) MergeWsServerOwnerQuestionsChanged(v WsServerOwnerQuestionsChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"owner_questions.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerProjectLinksChanged returns the union data inside the WsServerMessage as a WsServerProjectLinksChanged
 func (t WsServerMessage) AsWsServerProjectLinksChanged() (WsServerProjectLinksChanged, error) {
 	var body WsServerProjectLinksChanged
@@ -28811,6 +28957,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerNotificationsResolved()
 	case "orb":
 		return t.AsWsServerOrb()
+	case "owner_questions.changed":
+		return t.AsWsServerOwnerQuestionsChanged()
 	case "plan.resolved":
 		return t.AsWsServerPlanResolved()
 	case "pong":
@@ -30077,6 +30225,15 @@ type ServerInterface interface {
 	// ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 	// (GET /api/v1/owner-memory/topics/{topicId}/versions)
 	ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath)
+	// ListOwnerQuestions 待答的提问卡
+	// (GET /api/v1/owner-questions)
+	ListOwnerQuestions(w http.ResponseWriter, r *http.Request)
+	// AnswerOwnerQuestion 回答一张提问卡
+	// (POST /api/v1/owner-questions/{id}/answer)
+	AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath)
+	// DismissOwnerQuestion 忽略一张提问卡（不用答了）
+	// (POST /api/v1/owner-questions/{id}/dismiss)
+	DismissOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath)
 	// DeleteOnePasswordAccount 断开 1Password（删除控制面保存的账号与 `op` 的本机登记；只接受主人的网页会话或设备）
 	// (DELETE /api/v1/passwords/onepassword)
 	DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request)
@@ -33038,6 +33195,24 @@ func (_ Unimplemented) RefreshOwnerMemoryTopic(w http.ResponseWriter, r *http.Re
 // ListOwnerMemoryTopicVersions 主题文本的本地版本（M49；新的在前；每主题留 8 版、60 天；任何遗忘之后正文全部清空）
 // (GET /api/v1/owner-memory/topics/{topicId}/versions)
 func (_ Unimplemented) ListOwnerMemoryTopicVersions(w http.ResponseWriter, r *http.Request, topicID OwnerMemoryTopicIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOwnerQuestions 待答的提问卡
+// (GET /api/v1/owner-questions)
+func (_ Unimplemented) ListOwnerQuestions(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AnswerOwnerQuestion 回答一张提问卡
+// (POST /api/v1/owner-questions/{id}/answer)
+func (_ Unimplemented) AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DismissOwnerQuestion 忽略一张提问卡（不用答了）
+// (POST /api/v1/owner-questions/{id}/dismiss)
+func (_ Unimplemented) DismissOwnerQuestion(w http.ResponseWriter, r *http.Request, id OwnerQuestionIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45465,6 +45640,72 @@ func (siw *ServerInterfaceWrapper) ListOwnerMemoryTopicVersions(w http.ResponseW
 	handler.ServeHTTP(w, r)
 }
 
+// ListOwnerQuestions operation middleware
+func (siw *ServerInterfaceWrapper) ListOwnerQuestions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOwnerQuestions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AnswerOwnerQuestion operation middleware
+func (siw *ServerInterfaceWrapper) AnswerOwnerQuestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OwnerQuestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AnswerOwnerQuestion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DismissOwnerQuestion operation middleware
+func (siw *ServerInterfaceWrapper) DismissOwnerQuestion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OwnerQuestionIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissOwnerQuestion(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteOnePasswordAccount operation middleware
 func (siw *ServerInterfaceWrapper) DeleteOnePasswordAccount(w http.ResponseWriter, r *http.Request) {
 
@@ -53885,6 +54126,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/spaces", wrapper.CreateSpace)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/owner-questions", wrapper.ListOwnerQuestions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/owner-questions/{id}/answer", wrapper.AnswerOwnerQuestion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/owner-questions/{id}/dismiss", wrapper.DismissOwnerQuestion)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/spaces/{id}", wrapper.DeleteSpace)

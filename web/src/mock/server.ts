@@ -116,6 +116,7 @@ import {
 	seedReviewSnapshot,
 } from "./orbfs";
 import { MockOwnerMemory } from "./owner-memory";
+import { MockOwnerQuestions } from "./owner-questions";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
 import { MockPayments } from "./payments";
@@ -1165,6 +1166,10 @@ export class MockServer {
 		threads: this.threads,
 		orbs: this.orbs,
 	});
+	/** Space 协调者的提问卡。 */
+	readonly ownerQuestions = new MockOwnerQuestions((threadId) =>
+		this.broadcast({ type: "owner_questions.changed", threadId }),
+	);
 	/** 项目待办。 */
 	readonly projectTodos = new MockProjectTodos({
 		changed: (projectId) =>
@@ -3101,6 +3106,8 @@ export class MockServer {
 			}
 			return json(this.gitIdentity ? { identity: this.gitIdentity } : {});
 		}
+		const questionsRes = await this.ownerQuestions.handle(p, m, body);
+		if (questionsRes) return questionsRes;
 		const todosRes = await this.projectTodos.handle(p, m, body);
 		if (todosRes) return todosRes;
 		const linksRes = await this.projectLinks.handle(p, m, body);
