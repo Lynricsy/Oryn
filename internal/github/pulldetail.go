@@ -134,7 +134,7 @@ func (s *Service) PullDetail(ctx context.Context, threadID, repo string, number 
 		if reviews, failedSHA, err = s.pullOverview(gctx, tgt, d.HeadSHA); err != nil || failedSHA == "" {
 			return err
 		}
-		checks, complete, err := s.commitChecks(gctx, tgt.slot, tgt.full, failedSHA)
+		checks, complete, err := s.commitChecks(gctx, tgt.slot, tgt.full, failedSHA, nil)
 		if err != nil {
 			return err
 		}
