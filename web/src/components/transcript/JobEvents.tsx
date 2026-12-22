@@ -21,6 +21,7 @@ import {
 	parseLaunchCompletion,
 } from "../../lib/async-jobs";
 import { formatDuration } from "../../lib/format";
+import { callJobs } from "../../state/jobs";
 import type { JsonRecord } from "../../state/message-builder";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import { Markdown } from "../markdown/Markdown";
@@ -45,15 +46,14 @@ export function BackgroundToolView({
 	view: ToolViewProps;
 }): ReactNode {
 	const jobs = useThreadJobs(threadId);
-	const key = jobs.byToolCall.get(toolCallId);
-	const job = key ? jobs.byKey.get(key) : undefined;
+	const { job, status } = callJobs(jobs, toolCallId, view.result?.details);
 	return (
 		<ToolView
 			{...view}
 			job={
 				job && {
 					id: job.id,
-					status: job.status,
+					status: status ?? job.status,
 					output: job.output,
 					onOpen: openable ? () => openJob(job.id, job.key) : undefined,
 				}

@@ -3,10 +3,15 @@
  * 按钮不抢焦点（软键盘保持弹出）；粘滞 Ctrl 作用于下一次按键条、输入行或键盘输入。
  * 输入行（M7 计划 4.4）：按键条上方的普通文本框，软键盘的联想、语音输入、粘贴都在这里完成，回车整行发出（追加 `\r`）。
  * Android WebView 读剪贴板受限，「粘贴」键改为打开并聚焦输入行，用系统的长按粘贴。
+ * 「搜项目」：触屏终端没有右键菜单，从这里打开项目内容搜索，有选区时预填。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { host } from "../../lib/host";
+import {
+	openContentSearch,
+	useContentSearch,
+} from "../../state/content-search";
 import { terminalHub } from "../../state/terminals";
 import { Icon } from "../ui/icons";
 import { TextInput } from "../ui/primitives";
@@ -66,6 +71,7 @@ export function TerminalKeyBar({
 	const [line, setLine] = useState(false);
 	const [value, setValue] = useState("");
 	const lineForm = useRef<HTMLFormElement>(null);
+	const canSearch = useContentSearch((s) => s.available === threadId);
 	// 草稿与粘滞 Ctrl 属于当前终端：活跃 PTY 一换（点标签或自动 reveal）就丢弃，不带给新终端
 	const owner = `${threadId}\0${terminalId}`;
 	const [ownerOf, setOwnerOf] = useState(owner);
@@ -197,6 +203,26 @@ export function TerminalKeyBar({
 					<Icon name="copy" size={13} className="text-faint" />
 					{t("terminal.paste")}
 				</button>
+				{canSearch && (
+					<button
+						type="button"
+						className={`${KEYCAP} gap-1 border-border bg-panel px-2.5 text-fg`}
+						onPointerDown={(e) => e.preventDefault()}
+						onClick={() => {
+							const term = terminalHub.session(threadId, terminalId)?.term;
+							openContentSearch(threadId, {
+								text: term?.getSelection?.(),
+								terminal: {
+									id: terminalId,
+									view: term?.captureView?.(true) ?? null,
+								},
+							});
+						}}
+					>
+						<Icon name="search" size={13} className="text-faint" />
+						{t("terminal.searchProject")}
+					</button>
+				)}
 			</div>
 		</div>
 	);

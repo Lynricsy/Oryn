@@ -143,6 +143,11 @@ export interface SubagentLive {
 	progress?: JsonRecord;
 	/** 本页收到它最后一帧的时刻（epoch ms）；快照重放出来、时刻未知的缺失（见 `replayedSubagents`）。 */
 	updatedAt?: number;
+	/**
+	 * 这次运行的起跑时刻，在本机时间线上（收到进度帧的时刻减去 Core 给的 `durationMs`），与本机时钟准不准无关；
+	 * 没收到过带时长的实时进度帧时缺失。
+	 */
+	startedAt?: number;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -823,6 +828,22 @@ function reconcileOptimisticQueue(
 	return optimistic.filter((o) => keepIds.has(o.id));
 }
 
+/** 帧在路上的快慢会让每帧算出的起跑时刻差几百毫秒；差得不多就沿用上一次的，读数才不会来回跳。 */
+const START_JITTER_MS = 2000;
+
+function subagentStart(
+	prev: number | undefined,
+	progress: JsonRecord,
+	now: number,
+): number | undefined {
+	const ms = num(progress.durationMs);
+	if (ms === undefined || ms < 0) return prev;
+	const at = now - ms;
+	return prev !== undefined && Math.abs(at - prev) < START_JITTER_MS
+		? prev
+		: at;
+}
+
 function upsertSubagent(
 	s: ThreadViewState,
 	payload: unknown,
@@ -836,12 +857,20 @@ function upsertSubagent(
 		(isRecord(payload.progress) ? str(payload.progress.id) : undefined);
 	const key = id ?? String(index);
 	const prev = s.subagents[key];
+	const now = Date.now();
+	const progress =
+		kind === "progress" && isRecord(payload.progress)
+			? payload.progress
+			: undefined;
 	const sub: SubagentLive = {
 		key,
 		index,
 		...prev,
 		// 每一帧都刷新：信息面板按它判断子 agent 结束（或复活后再结束）多久了
-		updatedAt: Date.now(),
+		updatedAt: now,
+		startedAt: progress
+			? subagentStart(prev?.startedAt, progress, now)
+			: prev?.startedAt,
 		id: id ?? prev?.id,
 		agent: str(payload.agent) ?? prev?.agent,
 		description: str(payload.description) ?? prev?.description,
@@ -853,10 +882,7 @@ function upsertSubagent(
 			kind === "lifecycle"
 				? (str(payload.status) ?? prev?.status)
 				: (prev?.status ?? "started"),
-		progress:
-			kind === "progress" && isRecord(payload.progress)
-				? payload.progress
-				: prev?.progress,
+		progress: progress ?? prev?.progress,
 	};
 	return { ...s, subagents: { ...s.subagents, [key]: sub } };
 }
@@ -1464,6 +1490,8 @@ export function viewAwaitOf(
 /**
  * 快照重放的子 agent 帧不是此刻发生的，`upsertSubagent` 记下的重放时刻不可信：状态没变的沿用重放前的时刻，
  * 新出现或状态变了的不记时刻（信息面板改用同 id 的 Core 快照时刻 `lastUpdate`，再没有就按看到的变化计）。
+ * 起跑时刻同理：重放帧的 `durationMs` 停在它发出的那一刻，不能从重放时刻倒推；仍是同一次运行（时长没变小）的
+ * 沿用重放前的，否则不记，由 `subagentTiming` 按 Core 快照推算。
  */
 function replayedSubagents(
 	before: Readonly<Record<string, SubagentLive>>,
@@ -1472,11 +1500,17 @@ function replayedSubagents(
 	const out: Record<string, SubagentLive> = {};
 	for (const [key, sub] of Object.entries(after)) {
 		const prev = before[key];
-		const { updatedAt: _replayed, ...rest } = sub;
-		out[key] =
-			prev?.updatedAt !== undefined && prev.status === sub.status
-				? { ...rest, updatedAt: prev.updatedAt }
-				: rest;
+		const { updatedAt: _replayed, startedAt: _guessed, ...rest } = sub;
+		const next: SubagentLive = rest;
+		out[key] = next;
+		if (prev?.updatedAt !== undefined && prev.status === sub.status)
+			next.updatedAt = prev.updatedAt;
+		if (
+			prev?.startedAt !== undefined &&
+			(num(sub.progress?.durationMs) ?? 0) >=
+				(num(prev.progress?.durationMs) ?? 0)
+		)
+			next.startedAt = prev.startedAt;
 	}
 	return out;
 }

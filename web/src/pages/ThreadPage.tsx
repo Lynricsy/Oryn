@@ -42,6 +42,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { useChromeSides } from "../components/layout/WindowControls";
+import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
@@ -440,7 +441,13 @@ export function ThreadScreen({
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
-	const showPanelColumn = useUi((s) => expanded && !coordinator && s.panelOpen);
+	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
+	const showPanelColumn = useUi(
+		(s) =>
+			expanded &&
+			!coordinator &&
+			(s.panelOpen || s.filePreview?.threadId === threadId),
+	);
 	const panelTab = useUi((s) => (showPanelColumn || dual ? s.panelTab : null));
 	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
@@ -1193,6 +1200,9 @@ export function ThreadScreen({
 					full={panelFull}
 					left={chromeLeft && panelFull}
 				/>
+			)}
+			{!coordinator && !hidden && (
+				<ThreadFileCommands key={`files:${threadId}`} threadId={threadId} />
 			)}
 			{!coordinator &&
 				!away &&

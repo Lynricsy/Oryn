@@ -133,6 +133,7 @@ import { handleSearchFetch } from "./search";
 import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
+import { MockSubagents } from "./subagents";
 import { MockWorkItems } from "./workitems";
 
 type Json = Record<string, unknown>;
@@ -140,6 +141,8 @@ type Json = Record<string, unknown>;
 /** 多步工具调用示例里的一步（`runToolSteps`）。 */
 interface MockToolStep {
 	thinking: string;
+	/** 预先定好的调用 id（返回后还要按它推帧时）；缺省自动生成。 */
+	toolCallId?: string;
 	name: string;
 	args: Json;
 	result: Json;
@@ -1203,6 +1206,10 @@ export class MockServer {
 		changed: (threadId) =>
 			this.broadcast({ type: "sandboxes.changed", threadId }),
 	});
+	/** 子 agent 演示（T41）：提示词含「子代理」。 */
+	readonly subagents = new MockSubagents((threadId, frame) =>
+		this.frame(threadId, frame),
+	);
 	/** GitHub 集成（M14）。 */
 	readonly github = new MockGitHub({
 		changed: () => this.broadcast({ type: "github.changed" }),
@@ -5195,6 +5202,16 @@ export class MockServer {
 			if (!term.aborted) this.termOut(threadId, term, PROMPT);
 			return;
 		}
+		if (line === "bun test") {
+			// 一段较长的日志，报错在中间：往上翻、点路径、拿报错去搜项目
+			const log = Array.from({ length: 60 }, (_, i) =>
+				i === 30
+					? 'error: greet("oryn") returned "hello, oryn"\r\n    at greet (src/util.ts:2:9)\r\n    at main (src/main.ts:4:14)'
+					: `✓ case ${i + 1}`,
+			);
+			this.termOut(threadId, term, `${log.join("\r\n")}\r\n${PROMPT}`);
+			return;
+		}
 		const echo = /^echo (.*)$/.exec(line);
 		const out = echo
 			? `${(echo[1] ?? "")
@@ -5899,6 +5916,10 @@ export class MockServer {
 					items: mockMentionCandidates(
 						String(frame.token ?? ""),
 						typeof frame.lock === "string" ? frame.lock : undefined,
+						this.threads
+							.get(threadId)
+							?.linkedRepos?.filter((r) => r.state === "ready")
+							.map((r) => r.mountName),
 					),
 				});
 			case "get_queue": {
@@ -5962,7 +5983,13 @@ export class MockServer {
 			}
 			case "get_jobs":
 				if (threadId !== TOOL_ZOO_THREAD)
-					return this.respond(socket, threadId, id, type, { jobs: [] });
+					return this.respond(
+						socket,
+						threadId,
+						id,
+						type,
+						this.subagents.jobs(threadId),
+					);
 				this.startZooJob();
 				return this.respond(
 					socket,
@@ -5980,7 +6007,9 @@ export class MockServer {
 				return this.respond(socket, threadId, id, type, { cancelled: live });
 			}
 			case "get_subagents":
-				return this.respond(socket, threadId, id, type, { subagents: [] });
+				return this.respond(socket, threadId, id, type, {
+					subagents: this.subagents.list(threadId),
+				});
 			case "get_goal": {
 				const g = this.states.get(threadId)?.goal;
 				return this.respond(
@@ -6695,6 +6724,11 @@ export class MockServer {
 			await this.runLongTurn(threadId, text);
 			return;
 		}
+		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
+		if (/子代理|subagents/i.test(text)) {
+			await this.runSubagents(threadId);
+			return;
+		}
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
 		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
 		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
@@ -7274,6 +7308,26 @@ export class MockServer {
 		);
 	}
 
+	private async runSubagents(threadId: string) {
+		const toolCallId = `toolu_${this.idSeq++}`;
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "四件事互不相干，分头做。",
+					toolCallId,
+					name: "task",
+					args: this.subagents.args(),
+					result: this.subagents.spawn(threadId, toolCallId),
+				},
+			],
+			false,
+		);
+		void this.subagents.run(threadId, toolCallId);
+		await sleep(12_000);
+		await this.runTextReply(threadId, "已经派出四个子 agent，做完再汇总。");
+	}
+
 	/** 逐步跑工具调用：每步一条带思考的助手消息 + 工具执行；`confirmLast` 时最后一步前等主人确认。 */
 	private async runToolSteps(
 		threadId: string,
@@ -7301,7 +7355,7 @@ export class MockServer {
 			}
 			const ts = Date.now();
 			const mid = `m${this.idSeq++}`;
-			const toolCallId = `toolu_${this.idSeq++}`;
+			const toolCallId = step.toolCallId ?? `toolu_${this.idSeq++}`;
 			const call = {
 				type: "toolCall",
 				id: toolCallId,

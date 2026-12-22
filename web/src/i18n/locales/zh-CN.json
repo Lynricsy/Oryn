@@ -2011,6 +2011,9 @@
 			"failed": "失败",
 			"aborted": "已中止"
 		},
+		"elapsed": "已运行",
+		"took": "用时",
+		"context": "上下文 {{n}}%（{{used}} / {{window}}）",
 		"modelRole": "所用 role",
 		"model": "所用模型：{{model}}",
 		"title": "子 agent",
@@ -2171,7 +2174,9 @@
 		"conflict": "「{{name}}」已使用此快捷键。",
 		"disabled": "已禁用",
 		"unbound": "未设置",
-		"composer": "输入框快捷键（只读）"
+		"composer": "输入框快捷键（只读）",
+		"quickOpen": "按文件名打开文件",
+		"searchContent": "在项目里搜索内容"
 	},
 	"palette": {
 		"title": "命令面板",
@@ -2210,6 +2215,53 @@
 			"providersOverview": "打开 Provider 总览",
 			"settings": "打开设置",
 			"theme": "切换外观"
+		}
+	},
+	"quickOpen": {
+		"title": "打开文件",
+		"placeholder": "输入文件名，可带 :行号",
+		"main": "主仓库",
+		"previewing": "临时预览 · 回车打开，Esc 取消",
+		"dirtyNoPreview": "右栏的文件有未保存的改动，不做临时预览；回车仍可打开。",
+		"notReady": "orb {{state}}，现在不能查找文件。",
+		"empty": "没有匹配的文件"
+	},
+	"contentSearch": {
+		"title": "在项目里搜索",
+		"query": "搜索文件内容",
+		"matchCase": "区分大小写",
+		"regex": "正则表达式",
+		"workspace": "当前工作区",
+		"commit": "某个提交",
+		"commitRef": "分支、标签或提交",
+		"repo": "仓库",
+		"path": "目录",
+		"pathPlaceholder": "目录，如 src/lib",
+		"results": "搜索结果",
+		"hint": "输入要找的文字。当前工作区包含未提交的改动。",
+		"searching": "正在搜索…",
+		"cancel": "取消",
+		"canceled": "已取消。按回车重新搜索。",
+		"empty": "没有匹配的内容",
+		"summary": "{{n}} 条，{{files}} 个文件",
+		"truncated": "已截断至 {{n}} 条，换更具体的词或限定目录可缩小范围",
+		"needCommit": "填写要搜索的分支、标签或提交。",
+		"notReady": "orb {{state}}，不能搜索当前工作区。搜索不会唤醒它。",
+		"regexWorkspace": "正则用 ripgrep 语法，不支持前后查找和反向引用。",
+		"regexCommit": "正则用 git grep 的扩展语法（POSIX ERE），与搜索当前工作区时不完全相同，例如数字要写成 [0-9]。",
+		"commitNote": "结果来自 {{ref}}。点开的是当前工作区里的文件，内容和行号可能与这个提交不同。",
+		"commitNoteOffline": "结果来自 {{ref}}。orb 未就绪，点开后在仓库页查看这个提交的版本。",
+		"workspaceVersion": "搜索结果来自 {{ref}}，这里显示的是当前工作区的版本，内容和行号可能不同。",
+		"backToTerminal": "返回终端",
+		"errors": {
+			"orbNotReady": "orb 未就绪，不能搜索当前工作区。",
+			"rgUnavailable": "这台 orb 没有安装 ripgrep，不能搜索当前工作区。",
+			"repoNotReady": "项目仓库的镜像还没就绪，稍后再试。",
+			"refNotFound": "找不到这个分支、标签或提交。",
+			"invalidPath": "目录无效：填写仓库里的相对路径，不能包含 “..”。",
+			"pathNotFound": "找不到这个目录。",
+			"timeout": "搜索超时。换更具体的词，或限定目录。",
+			"mountGone": "这个关联仓库已不在 orb 里。"
 		}
 	},
 	"panel": {
@@ -6359,7 +6411,8 @@
 			"command": "agent 命令",
 			"background": "后台",
 			"session": "会话"
-		}
+		},
+		"searchProject": "在项目里搜索"
 	},
 	"files": {
 		"roots": {
@@ -11282,6 +11335,9 @@
 		"opened": "助手已打开「{{title}}」",
 		"open": "打开",
 		"back": "返回",
+		"leaveTitle": "离开当前页面？",
+		"leaveBody": "这里有还没保存的内容，离开后会丢失。",
+		"leave": "离开并打开",
 		"unsupported": "助手请求打开的链接无法识别，没有跳转。",
 		"unavailable": "助手请求打开的对象不存在或无权查看，没有跳转。",
 		"failed": "没能打开助手请求的对象，请让它再试一次。"
