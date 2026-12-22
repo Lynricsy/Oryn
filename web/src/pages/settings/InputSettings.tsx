@@ -6,7 +6,7 @@
  *    每次改动都在最新的 config.yml 上执行 `useOmpConfig().mutate`）。
  * 3. 常用语与习惯（M47，`ComposerPhrasesSettings`）：两个开关、清空学习记录、常用语列表。
  * 4. 选区快捷动作（`SelectionActionsSettings`）。
- * 5. 快捷键：应用与线程动作可在本机改键；输入框按键只读，跟随当前发送键。
+ * 5. 快捷键：应用与线程动作可在本机改键，默认键被其他动作的自定义键占用时写明占用者；输入框按键只读，跟随当前发送键。
  */
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +30,7 @@ import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import {
 	ACTIONS,
 	type AppAction,
+	displacedDefaults,
 	effectiveCombos,
 	type Keymap,
 	recordCombo,
@@ -201,6 +202,7 @@ function ShortcutRow({
 	const [conflict, setConflict] = useState<AppAction>();
 	const name = t(action.title);
 	const combos = effectiveCombos(action, keymap);
+	const displaced = displacedDefaults(action, keymap);
 	const label = t(recording ? "actions.cancelRecord" : "actions.record", {
 		name,
 	});
@@ -263,7 +265,7 @@ function ShortcutRow({
 					<IconButton
 						icon="undo"
 						label={t("actions.reset", { name })}
-						disabled={keymap[action.id] === undefined}
+						disabled={keymap[action.id] === undefined && !displaced.length}
 						onClick={(e) => {
 							e.currentTarget.focus();
 							bind(undefined);
@@ -281,7 +283,16 @@ function ShortcutRow({
 				<p role="status" className="text-muted text-xs">
 					{t("actions.recordHint")}
 				</p>
-			) : null}
+			) : (
+				displaced.map(({ combo, owner }) => {
+					const keys = formatCombo(combo, mac);
+					return (
+						<p key={keys} className="text-muted text-xs">
+							{t("actions.displaced", { keys, name: t(owner.title) })}
+						</p>
+					);
+				})
+			)}
 		</GroupRow>
 	);
 }

@@ -2,6 +2,7 @@
  * 预览分流与不可信内容边界：SVG 以 `data:` URL 显示（不透明源），位图用 object URL；超过上限的文件不读取内容；
  * HTML 只进不执行脚本的惰性 iframe，并在文档最前注入禁止网络请求的 CSP。
  */
+import { EditorView } from "@codemirror/view";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,6 +40,11 @@ function memSource(entry: Partial<FileEntry>, content: string) {
 
 beforeEach(() => {
 	vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x" }));
+	// jsdom 的 Range 没有矩形接口，CodeMirror 跳行后的测量要用
+	Object.assign(Range.prototype, {
+		getClientRects: () => [],
+		getBoundingClientRect: () => new DOMRect(),
+	});
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -196,6 +202,96 @@ describe("FileViewer 跳行", () => {
 		);
 		expect(await screen.findByTestId("code-editor")).toBeTruthy();
 		expect(preview()).toHaveAttribute("aria-pressed", "false");
+	});
+
+	const HALF = "第一行\n第二行\n第三行的开";
+	const WHOLE = "第一行\n第二行\n";
+	const missing = (line: number) => `第 ${line} 行不在已载入的部分`;
+
+	/** 编辑器里选中的行号与文字；没有选区时为 null。 */
+	async function selectedLine(container: HTMLElement) {
+		await screen.findByTestId("code-editor");
+		const dom = await vi.waitFor(() => {
+			const el = container.querySelector<HTMLElement>(".cm-editor");
+			if (!el) throw new Error("编辑器还没挂载");
+			return el;
+		});
+		const state = EditorView.findFromDOM(dom)?.state;
+		if (!state) throw new Error("找不到编辑器视图");
+		const { main } = state.selection;
+		if (main.empty) return null;
+		return {
+			line: state.doc.lineAt(main.from).number,
+			text: state.sliceDoc(main.from, main.to),
+		};
+	}
+
+	describe.each([
+		{ why: "超过整份读取上限", size: MAX_PREVIEW_BLOB_BYTES + 1 },
+		{ why: "整份读取失败", size: 3 * 1024 * 1024 },
+	])("只有开头可显示（$why）", ({ size }) => {
+		function open(content: string, line: number) {
+			const { src, readBlob } = memSource(
+				{ name: "a.log", size, text: true },
+				content,
+			);
+			readBlob.mockRejectedValue(new Error("读取失败"));
+			const props = { source: src, path: "/r/a.log" };
+			const view = render(<FileViewer {...props} jumpTo={{ line, n: 1 }} />);
+			return {
+				...view,
+				jump: (next: number, n: number) =>
+					view.rerender(<FileViewer {...props} jumpTo={{ line: next, n }} />),
+			};
+		}
+
+		it.each([
+			{ at: "最后一个完整的行", text: HALF, line: 2, picked: "第二行" },
+			{ at: "末尾被截断的行", text: HALF, line: 3, picked: "第三行的开" },
+			{ at: "以换行结尾时的末行", text: WHOLE, line: 2, picked: "第二行" },
+		])("$at 已载入：选中该行，不提示", async ({ text, line, picked }) => {
+			const { container } = open(text, line);
+			expect(await selectedLine(container)).toEqual({ line, text: picked });
+			expect(screen.queryByText(missing(line))).toBeNull();
+		});
+
+		it.each([
+			{ at: "截断行的下一行", text: HALF, line: 4 },
+			{ at: "以换行结尾时的下一行", text: WHOLE, line: 3 },
+			{ at: "远在后面的行", text: HALF, line: 90_000 },
+		])("$at 未载入：不选中任何行并提示", async ({ text, line }) => {
+			const { container } = open(text, line);
+			expect(await selectedLine(container)).toBeNull();
+			const notice = screen.getByText(missing(line));
+			expect(notice.closest("[role=status]")).not.toBeNull();
+		});
+
+		it("提示之后改跳已载入的行：选中该行，提示消失", async () => {
+			const { container, jump } = open(HALF, 4);
+			await selectedLine(container);
+			expect(screen.getByText(missing(4))).toBeVisible();
+			jump(1, 2);
+			await vi.waitFor(async () =>
+				expect(await selectedLine(container)).toEqual({
+					line: 1,
+					text: "第一行",
+				}),
+			);
+			expect(screen.queryByText(missing(4))).toBeNull();
+		});
+	});
+
+	it("整份读得到时照旧读整份再跳，不提示", async () => {
+		const { src, readBlob } = memSource(
+			{ name: "a.log", size: 3 * 1024 * 1024, text: true },
+			HALF,
+		);
+		readBlob.mockResolvedValue(new Blob([`${HALF}头\n第四行\n`]));
+		const { container } = render(
+			<FileViewer source={src} path="/r/a.log" jumpTo={{ line: 4, n: 1 }} />,
+		);
+		expect(await selectedLine(container)).toEqual({ line: 4, text: "第四行" });
+		expect(screen.queryByText(missing(4))).toBeNull();
 	});
 });
 
