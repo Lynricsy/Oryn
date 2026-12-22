@@ -22,12 +22,15 @@ import {
 	chromium,
 	type Page,
 } from "playwright-core";
+import { redactionScenarios } from "./redaction-scenarios";
 
-interface Manifest {
+export interface Manifest {
 	url: string;
 	session: string;
 	orb: string;
 	space: string;
+	/** orb 的家目录：agent 的会话文件与投递下来的附件 */
+	home: string;
 	done: string;
 }
 
@@ -96,7 +99,7 @@ const PHONE: BrowserContextOptions = {
 };
 
 /** 一台「设备」：独立存储的浏览器上下文。页面上的 CSP 违规与未捕获异常都记进 `problems`。 */
-class Device {
+export class Device {
 	readonly problems: string[] = [];
 	private constructor(
 		readonly m: Manifest,
@@ -377,7 +380,7 @@ async function checkSent(d: Device, frame: string) {
 	}
 }
 
-interface Scenario {
+export interface Scenario {
 	name: string;
 	run(open: () => Promise<Device>, m: Manifest): Promise<void>;
 }
@@ -470,6 +473,7 @@ const scenarios: Scenario[] = [
 			await checkSent(d, await send(d, "library"));
 		},
 	},
+	...redactionScenarios({ dragOn }),
 ];
 
 let failed = 0;
