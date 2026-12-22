@@ -289,6 +289,7 @@ export interface RefsDeps {
 	projects: readonly Project[];
 	artifact(id: string): Schemas["Artifact"] | undefined;
 	box(name: string): { name: string; desired: string } | undefined;
+	item(n: number): { title: string; status: string } | undefined;
 }
 
 /** `refs/resolve` 的 mock：与请求按位置一一对应。 */
@@ -360,6 +361,20 @@ export function resolveMockRefs(
 							title: b.name,
 							state: b.desired,
 							href: `/boxes/${b.name}`,
+						}
+					: no;
+			}
+			case "item": {
+				const it = deps.item(Number(id));
+				return it
+					? {
+							ref,
+							kind,
+							status: "ok",
+							id,
+							title: it.title,
+							state: it.status,
+							href: `/items/${id}`,
 						}
 					: no;
 			}

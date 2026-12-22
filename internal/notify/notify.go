@@ -644,6 +644,13 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		s.dropUnreadIfNone(ctx, threadID)
 		return
 	}
+	// 静音线程（缺省是 Space 与 Bot 派出的）：完成与出错不留通知；待答请求仍落库，供收件箱与「等你的」就地作答，
+	// 但直接记为已读、不投递（见 record）
+	silent := muted(th)
+	if silent && key.kind != KindInput {
+		s.dropUnreadIfNone(ctx, threadID)
+		return
+	}
 	// 交给助手的定时 / 触发规则运行：完成由助手在主线里决定说不说（M19 步骤 3.3）；主人亲自发过消息的回合照常通知
 	if key.kind == KindDone && pt.auto {
 		if handed, err := s.st.Q.IsThreadHandedToAssistant(ctx, threadID); err == nil && handed {
@@ -691,6 +698,9 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		} else {
 			s.supersedeStalePlan(ctx, threadID, key.request, pt.frame)
 		}
+		if silent {
+			p.ReadAt = &p.CreatedAt
+		}
 	}
 	err = s.record(ctx, p)
 	if errors.Is(err, errDuplicate) {
@@ -700,9 +710,14 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	}
 	if err != nil {
 		slog.Warn("notify: 写入通知失败", "thread", threadID, "kind", key.kind, "err", err)
+	}
+	if err != nil || silent {
 		s.dropUnreadIfNone(ctx, threadID)
 	}
 }
+
+// muted 报告线程是否静音（threads.muted）。
+func muted(th apigen.Thread) bool { return th.Muted != nil && *th.Muted }
 
 // threadTitle 返回写入通知行的标题：主线始终用所属 Bot 的名字；无标题的助手子对话也回落到所属 Bot 的名字，避免推送空标题。
 func (s *Service) threadTitle(ctx context.Context, th apigen.Thread) string {
@@ -780,6 +795,7 @@ func sameJSON(a, b []byte) bool {
 var errDuplicate = errors.New("notify: duplicate notification")
 
 // record 落库一条通知、为每个匹配的渠道与推送订阅排一条待投递，然后广播并唤醒投递循环（emit 与 Post 共用）。
+// p.ReadAt 非空（静音线程的待答请求）时只落库与广播，不排投递；客户端对已读的通知不弹提示。
 func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) error {
 	now := p.CreatedAt
 	var dels []db.NotificationDelivery
@@ -790,6 +806,9 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 		}
 		if n == 0 {
 			return errDuplicate
+		}
+		if p.ReadAt != nil {
+			return nil
 		}
 		chs, err := q.ListNotificationChannels(ctx)
 		if err != nil {
@@ -828,7 +847,7 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 	avatars := s.newAvatarResolver()
 	n := db.Notification{
 		ID: p.ID, ThreadID: p.ThreadID, Kind: p.Kind, Title: p.Title, Body: p.Body, Link: p.Link, RequestID: p.RequestID, Request: p.Request,
-		BotID: p.BotID, CreatedAt: now,
+		BotID: p.BotID, CreatedAt: now, ReadAt: p.ReadAt,
 	}
 	s.out.Notification(notificationAPI(n, dels, names, avatars.resolve(ctx, n), avatars.path(ctx, p.ThreadID, p.Link)))
 	if len(dels) > 0 {
@@ -878,7 +897,7 @@ func (s *Service) Post(ctx context.Context, threadID, title, body string) error 
 
 // PostThread 立即为线程生成一条通知（不去抖）：标题取线程标题，正文为 body；kind 只能是 done / input / error。
 // done 的正文按 Markdown 转成纯文本摘要（主线消息原文经它推送）；input / error 原样保留。
-// 线程不存在或已归档则不发。M14 的 GitHub 事件（PR 合并、回流暂停、CI 仍失败）经它送达。
+// 线程不存在、已归档或静音则不发。M14 的 GitHub 事件（PR 合并、回流暂停、CI 仍失败）经它送达。
 func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
@@ -894,7 +913,7 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 		}
 		return err
 	}
-	if th.ArchivedAt != nil {
+	if th.ArchivedAt != nil || muted(th) {
 		return nil
 	}
 	p.ThreadID, p.Title = &threadID, s.threadTitle(ctx, th)

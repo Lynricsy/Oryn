@@ -23,6 +23,11 @@ export interface EmbedEnv {
 	readOnly: boolean;
 	/** 主线发言没有可供活读的文件系统。 */
 	snapshotOnly?: boolean;
+	/**
+	 * Space 协调者的回复：只有本对话附件与共享文件的快照（控制面按归属判断），不活读。没有快照的媒体一律显示同一句说明，
+	 * 不区分原因（不存在、不允许），也不写路径。
+	 */
+	libraryOnly?: boolean;
 	/** 该条目的快照（`Entry.embeds`） */
 	snapshots: readonly EntryEmbed[];
 	/** 该条目之前用户消息里的原子 */

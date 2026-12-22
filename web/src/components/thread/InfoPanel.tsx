@@ -1504,7 +1504,13 @@ function ProjectTodoSection({ threadId }: { threadId: string }) {
 		s.thread && !isCoordinatorThread(s.thread) ? s.thread.projectId : undefined,
 	);
 	if (!projectId) return null;
-	return <ProjectTodoGroup threadId={threadId} projectId={projectId} />;
+	return (
+		<ProjectTodoGroup
+			key={projectId}
+			threadId={threadId}
+			projectId={projectId}
+		/>
+	);
 }
 
 function ProjectTodoGroup({
@@ -1582,7 +1588,8 @@ function InfoDetails({
 	if (!ready) return null;
 	return (
 		<>
-			<TodoSection threadId={threadId} />
+			{/* 换线程时重建：没提交的待办、在途保存的回退清单都只属于原线程 */}
+			<TodoSection key={threadId} threadId={threadId} />
 			<ProjectTodoSection threadId={threadId} />
 			<SubagentSection threadId={threadId} />
 			<JobsSection threadId={threadId} />

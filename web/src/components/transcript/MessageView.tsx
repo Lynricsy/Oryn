@@ -1885,6 +1885,7 @@ export const AssistantText = memo(function AssistantText({
 		entries,
 		entryId: embedEntryId ?? entryId,
 		snapshotOnly: embedEntryId !== undefined,
+		libraryOnly: ctx.spaceReply === true,
 		text,
 		threadId: ctx.threadId,
 		threadCwd,

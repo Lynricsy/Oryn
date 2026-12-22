@@ -2176,6 +2176,7 @@ type Thread struct {
 	BotID              *string `json:"botId"`
 	OriginBotID        *string `json:"originBotId"`
 	BotOnly            int64   `json:"botOnly"`
+	Muted              int64   `json:"muted"`
 }
 
 type ThreadBrowserRelayBinding struct {

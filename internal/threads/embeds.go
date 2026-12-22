@@ -64,6 +64,63 @@ func (s *Service) speechEmbeds(ctx context.Context, threadID string, payload []b
 	return es
 }
 
+// spaceEmbeds 给 Space 协调者的一条助手消息做快照：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
+// 文件库。协调宿主是全部协调对话共用的沙箱、同一个账号，别的对话的文件都在里面，所以 orbd 上报的快照一概不采信。
+func (s *Service) spaceEmbeds(ctx context.Context, threadID string, payload []byte) []apigen.EntryEmbed {
+	if s.lib == nil {
+		return nil
+	}
+	var es []apigen.EntryEmbed
+	tried := 0
+	for _, target := range embedref.MessageTargets(payload) {
+		mime, _, ok := embedref.MediaOfName(target)
+		if !ok || len(target) > embedref.MaxTargetBytes {
+			continue
+		}
+		if tried++; tried > embedref.MaxPerLine {
+			break
+		}
+		src, ok, err := s.lib.ReplySource(ctx, threadID, target)
+		if err != nil {
+			slog.Warn("threads: 核对 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			continue
+		}
+		if !ok || src.Size > embedref.MaxBytes {
+			continue
+		}
+		if err := s.storeLibraryBlob(ctx, src); err != nil {
+			slog.Warn("threads: 保存 Space 回复里的媒体失败", "thread", threadID, "err", err)
+			continue
+		}
+		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
+	}
+	return es
+}
+
+// visibleEmbeds 是给出条目快照前的最后一道检查：Space 协调者的快照须仍指向本对话可见的库文件，且字节就是那个文件。
+// 这条规则之前入库的越界快照、文件被删除或收回共享之后的快照都不再给出。其它线程原样返回。
+func (s *Service) visibleEmbeds(ctx context.Context, threadID, kind string, by map[string][]apigen.EntryEmbed) (map[string][]apigen.EntryEmbed, error) {
+	if kind != KindSpace || len(by) == 0 {
+		return by, nil
+	}
+	if s.lib == nil {
+		return nil, nil
+	}
+	out := make(map[string][]apigen.EntryEmbed, len(by))
+	for id, es := range by {
+		for _, e := range es {
+			src, ok, err := s.lib.ReplySource(ctx, threadID, e.Target)
+			if err != nil {
+				return nil, err
+			}
+			if ok && src.SHA256 == e.Sha256 {
+				out[id] = append(out[id], e)
+			}
+		}
+	}
+	return out, nil
+}
+
 // storeLibraryBlob 文件库与转录都按不可变文件管理。优先硬链接，跨文件系统时走常规的流式校验和存储。
 // 与 storeBlob 一样只按文件头嗅探内联类型，不能信任扩展名。
 func (s *Service) storeLibraryBlob(ctx context.Context, src LibrarySource) error {
@@ -143,6 +200,7 @@ func validSha256(s string) bool {
 }
 
 // EmbedsOf 返回线程里这些条目 id 登记的快照（条目 id → embeds）；ids 为空时不查库。
+// 不检查来源：可能是 Space 协调对话的，结果要再过 visibleEmbeds（分享页只有工作线程，不用）。
 func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string) (map[string][]apigen.EntryEmbed, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -163,7 +221,7 @@ func EmbedsOf(ctx context.Context, q *db.Queries, threadID string, ids []string)
 }
 
 // withEmbeds 只给消息附上快照；先按线程查主键前缀，常见的无快照线程不必收集和绑定整页消息 ID。
-func withEmbeds(ctx context.Context, q *db.Queries, threadID string, es []Entry) error {
+func (s *Service) withEmbeds(ctx context.Context, q *db.Queries, threadID string, es []Entry) error {
 	var ids []string
 	for i := range es {
 		if es[i].Type != "message" {
@@ -180,6 +238,13 @@ func withEmbeds(ctx context.Context, q *db.Queries, threadID string, es []Entry)
 	}
 	by, err := EmbedsOf(ctx, q, threadID, ids)
 	if err != nil || len(by) == 0 {
+		return err
+	}
+	row, err := q.GetThread(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if by, err = s.visibleEmbeds(ctx, threadID, row.Kind, by); err != nil {
 		return err
 	}
 	for i := range es {

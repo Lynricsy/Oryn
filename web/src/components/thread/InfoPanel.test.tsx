@@ -417,6 +417,75 @@ describe("InfoPanel 待办连续修改（WH1-01）", () => {
 		expect(statuses(id)).toEqual(["pending", "pending"]);
 		expect(screen.getByText("写入失败")).toBeInTheDocument();
 	});
+
+	it("换线程：没提交的待办不带过去；原线程在途的保存失败只影响原线程", async () => {
+		const from = "T-todo-from";
+		const to = "T-todo-to";
+		const OTHER: Phase[] = [
+			{ name: "", tasks: [{ content: "Z", status: "pending" }] },
+		];
+		const sent: [string, Phase[]][] = [];
+		let fail!: (e: Error) => void;
+		vi.spyOn(realtime, "cmd").mockImplementation(async (id, frame) => {
+			if (frame.type !== "set_todos") return { subagents: [] } as never;
+			sent.push([id, frame.phases]);
+			if (id === from)
+				await new Promise<void>((_, reject) => {
+					fail = reject;
+				});
+			return { todoPhases: frame.phases } as never;
+		});
+		for (const [id, todoPhases] of [
+			[from, XY],
+			[to, OTHER],
+		] as const)
+			getThreadStore(id)
+				.getState()
+				.patchLocal({
+					agentStatus: "ready",
+					state: { todoPhases },
+				} as unknown as Partial<ThreadViewState>);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const panel = (id: string) => (
+			<QueryClientProvider client={client}>
+				<InfoPanel threadId={id} />
+			</QueryClientProvider>
+		);
+		const { rerender } = render(panel(from));
+		const add = (text: string) => {
+			fireEvent.click(screen.getByText("添加待办…"));
+			const field = screen.getByPlaceholderText("添加待办…");
+			fireEvent.change(field, { target: { value: text } });
+			return field.closest("form") as HTMLElement;
+		};
+		const first = add("原线程在途的");
+		await act(async () => {
+			fireEvent.submit(first);
+		});
+		rerender(panel(to));
+		expect(screen.queryByPlaceholderText("添加待办…")).toBeNull();
+		const second = add("新线程的");
+		await act(async () => {
+			fireEvent.submit(second);
+		});
+		await act(async () => fail(new Error("写入失败")));
+
+		expect(
+			sent.map(([id, p]) => [id, p[0]?.tasks.map((x) => x.content)]),
+		).toEqual([
+			[from, ["X", "Y", "原线程在途的"]],
+			[to, ["Z", "新线程的"]],
+		]);
+		const contents = (id: string) =>
+			getThreadStore(id)
+				.getState()
+				.state?.todoPhases?.[0]?.tasks.map((x) => x.content);
+		expect(contents(from)).toEqual(["X", "Y"]);
+		expect(contents(to)).toEqual(["Z", "新线程的"]);
+		expect(screen.queryByText("写入失败")).toBeNull();
+	});
 });
 
 describe("InfoPanel 项目待办", () => {
@@ -521,5 +590,71 @@ describe("InfoPanel 项目待办", () => {
 		await act(async () => {});
 		expect(screen.queryByRole("button", { name: "项目待办" })).toBeNull();
 		expect(screen.queryByTestId("project-todo-list")).toBeNull();
+	});
+
+	it("换到另一个项目的线程：没提交的项目待办不带过去，新建只写到当前项目", async () => {
+		vi.useRealTimers();
+		vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
+		const posts: { path: string; body: unknown }[] = [];
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const req = input as Request;
+			const path = new URL(req.url).pathname;
+			if (req.method === "POST") {
+				const body = await req.json();
+				posts.push({ path, body });
+				return Response.json({ ...TODO, ...body, id: "ptd_new" });
+			}
+			if (path.endsWith("/todos")) return Response.json({ todos: [TODO] });
+			if (path === "/api/v1/projects")
+				return Response.json({ projects: [{ id: "prj_a" }, { id: "prj_b" }] });
+			if (path === "/api/v1/threads") return Response.json({ threads: [] });
+			return Response.json({ code: "not_found" }, { status: 404 });
+		});
+		for (const [id, projectId] of [
+			["T-ptd-a", "prj_a"],
+			["T-ptd-b", "prj_b"],
+		] as const)
+			getThreadStore(id)
+				.getState()
+				.patchLocal({
+					agentStatus: "ready",
+					thread: { id, projectId },
+				} as unknown as Partial<ThreadViewState>);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const panel = (id: string) => (
+			<QueryClientProvider client={client}>
+				<MemoryRouter>
+					<InfoPanel threadId={id} />
+				</MemoryRouter>
+			</QueryClientProvider>
+		);
+		// 线程待办也有一行同名的「添加待办…」：只在项目待办清单里找
+		const label = i18n.t("projectTodos.add");
+		const list = async () =>
+			within(await screen.findByTestId("project-todo-list"));
+		// 先看过 B，切过去时它的待办已在缓存里
+		const { rerender } = render(panel("T-ptd-b"));
+		await screen.findByTestId("project-todo-row");
+		rerender(panel("T-ptd-a"));
+		fireEvent.click((await list()).getByRole("button", { name: label }));
+		fireEvent.change((await list()).getByRole("textbox", { name: label }), {
+			target: { value: "给项目 A 的" },
+		});
+		rerender(panel("T-ptd-b"));
+		expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+		fireEvent.click((await list()).getByRole("button", { name: label }));
+		const field = (await list()).getByRole("textbox", { name: label });
+		fireEvent.change(field, { target: { value: "给项目 B 的" } });
+		fireEvent.keyDown(field, { key: "Enter" });
+		await waitFor(() =>
+			expect(posts).toMatchObject([
+				{
+					path: "/api/v1/projects/prj_b/todos",
+					body: { text: "给项目 B 的" },
+				},
+			]),
+		);
 	});
 });

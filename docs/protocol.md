@@ -4130,7 +4130,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 ## 项目待办
 
-每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`；`0153_project_todo_space_edits.sql` 加 `revision`、`source_space`、`done_space`、`edited_by?` / `edited_thread_id?` / `edited_at?`、`space_edited_at?`，并建表 `project_todo_space_edits`。服务 `internal/todos`。
+每个项目一份待办清单，属于项目、不属于任何线程。迁移 `0088_project_todos.sql`：表 `project_todos(id ptd_…, project_id → projects ON DELETE CASCADE, text, position, done_at?, thread_id? → threads ON DELETE SET NULL, origin owner|assistant|agent, source_thread_id?, created_at, updated_at)`；`0129_project_todo_done_by.sql` 加 `done_thread_id?`（不设外键）与 `done_commit?`；`0155_project_todo_space_edits.sql` 加 `revision`、`source_space`、`done_space`、`edited_by?` / `edited_thread_id?` / `edited_at?`、`space_edited_at?`，并建表 `project_todo_space_edits`。服务 `internal/todos`。
 
 ### 模型
 
@@ -6526,6 +6526,8 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - orb 与 Runner：`oryn-orb.ts` 只追加给 main agent。
   - 全局助手：`coord/profile.go`。
   - 两处都跟随「生成式 UI」开关。
+- Space 协调者另有一份精简写法（`coord/profile.go` 的 `spaceRefs` 与 `spaceArtifacts`），不跟随开关：只列 `oryn://` 的 `thread`、`project`、`item`、`artifact`（Space 绑定了项目时），`pr://<owner>/<repo>/<编号>` 与网页链接。解析走主人页面的 `refs/resolve`，结果不回给协调者。
+- Space 协调对话里，解析为 `unavailable` 的句中引用在标签后写明「（不可用）」；其它对话只有删除线与悬停提示。
 
 ### 快照
 
@@ -6549,6 +6551,11 @@ omp 按 Core 的分类反应：401 / 403 认证失败不重试、走回退链；
   - 每行最多 16 项，同一个 target 只取第一项。
 - **入库**：在入库事务里写 `entry_embeds(thread_id, entry_id, target, sha256, size, mime, created_at)`，主键 `(thread_id, entry_id, target)`，`ON CONFLICT DO NOTHING`：以首次快照为准，重发与 reset 都不覆盖；旧 orbd 入库的条目在重发时可以补上快照。同一事务写 `blob_refs`，提交后走 `fetchBlobs`。线程删除时级联删除。
 - **接口**：`Entry.embeds` 随 REST 分页、实时推送与回补一起下发，每页批量查一次。
+- **Space 协调者的回复**：协调宿主是共用的沙箱，orbd 上报的 `embeds` 一概不采信。控制面自己从正文取出 `![…](目标)`，按文件归属判断（`library.ThreadFiles.ReplySource`），字节直接取自文件库：
+  - 只认本对话已随消息发出的文件与共享文件。
+  - 目标要写成附件块给出的 `~/library/threads/<对话>/<id>/<名字>`，或 `~/library/shared/<id>/<名字>`。路径只用来取出文件 id 与核对写法，从不打开；绝对路径、`file://`、`..`、编码过的写法都不认。
+  - 下发 `Entry.embeds` 前（分页、推送、回补）再判断一次，还要求 sha 与文件库里的一致。所以这条规则之前入库的越界快照不再下发；文件删除或收回共享之后，历史消息里也不再显示。
+  - 不能显示的媒体在正文里都是同一句说明，不写路径，也不说文件是否存在；Web 对 Space 不活读。
 - **blob 内联**：`GET /blobs/{sha}` 与分享页的 blob 接口：
   - 栅格图片照旧内联。
   - 在 `entry_embeds` 里登记为视频或音频的，按登记的 mime 内联（支持 Range）。
@@ -6866,6 +6873,25 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 - **API**：`Thread.botOnly`（只读，不是时省略），随 `index` / `index.patch` 推送；`Schedule.botOnly`（只读，不是时省略）表示这个定时运行开出的是 Bot 线程。
 - **Web**：线程侧栏（`groupThreads`）跳过 `botOnly` 的线程，「需要你」分组同样不列；助手分区的「它派出的」照常列出。收件箱与命令面板不变。
+
+## 线程静音
+
+Space 协调者与 Bot 用 `create_thread` 派出的线程，完成、出错、待回答都会回报给派出方；同样的事再通知主人一遍是重复打扰。这些线程缺省 **静音**：不发通知，由派出方决定告诉主人什么。
+
+- **存储**（`0154_thread_muted.sql`）：`threads.muted INTEGER NOT NULL DEFAULT 0`，1 = 静音。迁移不改已有线程。
+- **写入点**
+
+|入口|规则|
+|---|---|
+|宿主工具 `create_thread`（Space 协调者与助手对话）|缺省静音；`notify: true` 时照常通知|
+|orb 内 `thread.create`|继承调用方线程|
+|`Fork`|不继承（主人开的，没有派出方收回报）|
+|主人手建、定时 `new_thread`、GitHub 触发与发布哨兵|不静音。定时与触发的结果只有带 `handToAssistant` 时才交给 Bot，此时完成通知按原规则不发|
+|`PATCH threads/{id} {muted}`|随时开关，只对 `kind = work` 的线程有效，否则 `coordinator_restricted`|
+
+- **通知服务**：静音线程的 `done`、`error` 与 `PostThread`（含 PR 合并、GitHub 回流暂停等）不留通知行。`input` 仍写通知行，供收件箱与「等你的」就地作答，但写入时就带 `read_at`、不排投递；WS `notification` 照发，客户端对到达时已带 `readAt` 的通知不弹提示、不计未读。
+- **API**：`Thread.muted`（不是时省略），随 `index` / `index.patch` 推送。
+- **Web**：线程侧栏行菜单与线程页「更多操作」里的「关闭通知 / 开启通知」。侧栏的未读点、等待状态与收件箱不受静音影响。
 
 ## T22：对话导出
 

@@ -7,7 +7,7 @@ import type { Entry, Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { AssetUrlContext } from "../../lib/asset-urls";
 import { tokenPillClass } from "../../lib/token-style";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { type Fleet, FleetContext } from "../transcript/fleet";
@@ -130,6 +130,44 @@ describe("EmbedMedia", () => {
 		const video = container.querySelector("video");
 		expect(video?.getAttribute("src")).toBe(`/pub/${SHA}`);
 		expect(video?.getAttribute("preload")).toBe("metadata");
+	});
+
+	it("Space 协调者的回复：快照照常显示，没有快照的媒体都是同一句说明，不请求、不写路径", () => {
+		const e = env({
+			libraryOnly: true,
+			snapshots: [
+				{
+					target: "~/library/shared/afl_1/a.png",
+					sha256: SHA,
+					size: 1,
+					mime: "image/png",
+				},
+			],
+		});
+		const { container } = render(
+			wrap(
+				<Markdown
+					embeds={markdownEmbeds(e)}
+					text={
+						"![有](~/library/shared/afl_1/a.png)\n\n![](~/library/threads/T-other/afl_2/secret.png)\n\n![](/no/such.png)\n\n![录屏](out/clip.mp4)\n\n[文件](~/library/threads/T-other/afl_2/x.png)"
+					}
+				/>,
+			),
+		);
+		expect(
+			[...container.querySelectorAll("img, video, audio")].map((n) =>
+				n.getAttribute("src"),
+			),
+		).toEqual([`/api/v1/blobs/${SHA}`]);
+		const notes = [
+			...container.querySelectorAll('[data-embed-media="blocked"]'),
+		];
+		expect(notes).toHaveLength(4);
+		// 别的对话的文件与不存在的文件看不出区别
+		expect(notes[0]?.outerHTML).toBe(notes[1]?.outerHTML);
+		for (const n of notes)
+			expect(n.outerHTML).not.toMatch(/library\/|secret|such/);
+		expect(posts).toEqual([]);
 	});
 
 	it("没有快照时回落到活读线程 orb 上的文件（相对路径按会话工作目录）", () => {
@@ -393,6 +431,29 @@ describe("ObjectRef", () => {
 		expect(pill?.getAttribute("title")).toBe(t("embed.refUnavailable"));
 		expect(pill?.tagName).toBe("SPAN");
 		expect(container.querySelector("a")).toBeNull();
+	});
+
+	it("Space 对话里的不可用引用在标签后写明，不靠悬停；别的对话不变", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
+		const text = "旧的 [截图对比](oryn://thread/T-gone) 已经删了";
+		for (const kind of ["space", "assistant", "work"] as const) {
+			indexStore.setState({ threads: { [T]: { id: T, kind } as never } });
+			const { container, unmount } = render(
+				wrap(<Markdown embeds={markdownEmbeds(env())} text={text} />),
+			);
+			await waitFor(() =>
+				expect(container.querySelector(".line-through")?.textContent).toBe(
+					"截图对比",
+				),
+			);
+			expect(
+				container.textContent?.includes(t("embed.unavailableNote")),
+				kind,
+			).toBe(kind === "space");
+			unmount();
+		}
+		indexStore.setState({ threads: {} });
 	});
 
 	it("解析成功：链接文字优先，按 href 站内跳转", async () => {
