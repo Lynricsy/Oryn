@@ -5,8 +5,10 @@
  * - `data-draft-kept`：内容存在页面之外（输入框草稿），换页不丢；
  * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）。
  */
+import type { TFunction } from "i18next";
 import { matchPath } from "react-router";
 import { isTypingTarget } from "../components/artifacts/canvas/keys";
+import { confirmAction } from "./confirm";
 
 /** 可以自动离开的页面：对话与列表。带表单、编辑器或 iframe 的页面（设置、首页、artifact 等）不在内。 */
 const SAFE_PAGES = [
@@ -86,6 +88,15 @@ export function needsLeaveConfirm(): boolean {
 	return (
 		hasUnsavedInput() || document.querySelector('[aria-modal="true"]') !== null
 	);
+}
+
+/** {@link needsLeaveConfirm} 为真时换页打开别的页面之前问一句；取消为 false。 */
+export function confirmLeave(t: TFunction): Promise<boolean> {
+	return confirmAction({
+		title: t("uiOpen.leaveTitle"),
+		body: t("uiOpen.leaveBody"),
+		action: t("uiOpen.leave"),
+	});
 }
 
 /** 不经主人点击就换页是否安全。 */

@@ -11422,6 +11422,9 @@
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
 	},
+	"hostOpen": {
+		"stayed": "Nothing was opened. This page stays as it was."
+	},
 	"openInApp": {
 		"action": "Open in app"
 	},
