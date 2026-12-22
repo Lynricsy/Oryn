@@ -528,7 +528,7 @@ func (s *Service) ciFailures(ctx context.Context, tgt ciTarget, snap *ciSnapshot
 		f := ciFailure{ID: c.ID, Name: c.Name, Conclusion: c.Conclusion, URL: c.URL}
 		if c.job != 0 && logs < ciLogJobs {
 			logs++
-			tail, cut, err := s.ciJobLogTail(ctx, tgt.slot, tgt.full, c.job)
+			tail, cut, err := s.ciJobLogTail(ctx, tgt.slot, tgt.full, c.job, ciLogLines, ciLogBytes)
 			if err != nil {
 				f.logErr = err.Error()
 			}
@@ -538,9 +538,11 @@ func (s *Service) ciFailures(ctx context.Context, tgt ciTarget, snap *ciSnapshot
 	}
 }
 
-// ciJobLogTail 以槽位 slot 的令牌下载 Actions job 日志（302 到预签名地址，见 jobLogTail），取末尾至多 ciLogLines 行、
-// ciLogBytes 字节；cut 表示日志比返回的更长。
-func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int64) (tail string, cut bool, err error) {
+var errJobLogTooLarge = fmt.Errorf("job log is larger than %d MiB; open the job URL for its end", releaseLogMax>>20)
+
+// ciJobLogTail 以槽位 slot 的令牌下载 Actions job 日志（302 到预签名地址，见 jobLogTail），取末尾至多 maxLines 行、
+// maxBytes 字节；cut 表示日志比返回的更长。日志超过 releaseLogMax 时返回 errJobLogTooLarge。
+func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int64, maxLines, maxBytes int) (tail string, cut bool, err error) {
 	req, err := s.newRequest(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", full, jobID), nil)
 	if err != nil {
 		return "", false, err
@@ -552,18 +554,18 @@ func (s *Service) ciJobLogTail(ctx context.Context, slot, full string, jobID int
 	defer resp.Body.Close()
 	// 多取一行：取满说明前面还有。日志超过 releaseLogMax 时读到的只是开头，没有末尾可给
 	body := &countingReader{r: io.LimitReader(resp.Body, releaseLogMax+1)}
-	text, err := tailLines(body, ciLogLines+1)
+	text, err := tailLines(body, maxLines+1)
 	if err != nil {
 		return "", false, err
 	}
 	if body.n > releaseLogMax {
-		return "", false, fmt.Errorf("job log is larger than %d MiB; open the job URL for its end", releaseLogMax>>20)
+		return "", false, errJobLogTooLarge
 	}
 	lines := strings.Split(text, "\n")
-	if len(lines) > ciLogLines {
+	if len(lines) > maxLines {
 		lines, cut = lines[1:], true
 	}
-	for size := len(strings.Join(lines, "\n")); size > ciLogBytes && len(lines) > 1; {
+	for size := len(strings.Join(lines, "\n")); size > maxBytes && len(lines) > 1; {
 		size -= len(lines[0]) + 1
 		lines, cut = lines[1:], true
 	}
