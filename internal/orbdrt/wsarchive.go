@@ -553,13 +553,19 @@ func (r *Runtime) wsGitState(ctx context.Context, dir string, ins *apigen.Worksp
 	return nil
 }
 
-// copyRegular 把普通文件 src 复制为 dst（0600）。
+// copyRegular 把普通文件 src 复制为 dst（0600），沿用 src 的 mtime。复制 git 索引时必须如此：git 只对 mtime 不早于
+// 索引文件的条目（racy-git）复查内容，副本若带着复制时的 mtime，与原索引同一秒写入的等长改动会被当成没改而漏掉。
 func copyRegular(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
+	// 从已打开的文件取：git 以改名替换索引，按路径再查可能拿到另一份的 mtime。
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -568,7 +574,10 @@ func copyRegular(src, dst string) error {
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(dst, fi.ModTime(), fi.ModTime())
 }
 
 // ---- 清单与打包 ----
