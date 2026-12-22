@@ -179,7 +179,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
 	chat := e.spaceChat(sp)
-	target := e.work("w")
+	target := e.workIn(sp, "w")
 	details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"hello"}`, true))
 	r := e.report(target.ID)
 	sentText := `[Oryn message from Space "Alpha" (` + chat.ID + `) — sent by an agent, not typed by the owner]` + "\nhello"

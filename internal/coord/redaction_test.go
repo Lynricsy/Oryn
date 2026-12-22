@@ -170,7 +170,8 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, true)
 			chat := e.spaceChat(e.space("s", ""))
-			target := e.spaceWork(chat)
+			target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "title " + value})
+			require.NoError(t, err)
 			box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 			require.NoError(t, err)
 			cs, vault := e.useChatSecrets(), secrets.NewVault(e.st, box)
@@ -178,22 +179,46 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			e.refer(cs, target, secrets.ChatCreate{Name: "one", Scope: secrets.ChatScopeGlobal, Value: value})
 			_, err = vault.Put(e.ctx, "TWO", secrets.ModeEnv, value, nil)
 			require.NoError(t, err)
-			e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
-			read := func() string {
-				return e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text +
-					e.readURI(e.row(chat.ID), "thread://"+target.ID).Content
+			a := e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
+			e.message(target.ID, a, map[string]any{"role": "bashExecution", "command": "env", "output": "body " + value, "exitCode": 0})
+			tool := func(name, args string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.call(chat, name, strings.ReplaceAll(args, "<T>", target.ID), true)
+					return r.Text, r.IsError
+				}
 			}
-			require.Contains(t, read(), "body [REDACTED:")
+			uri := func(query string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.readURI(e.row(chat.ID), "thread://"+target.ID+query)
+					return r.Content, r.IsError
+				}
+			}
+			reads := map[string]func() (string, bool){
+				"read_thread":          tool(ToolReadThread, `{"threadId":"<T>"}`),
+				"read_thread 续读":       tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2}`),
+				"thread://":            uri(""),
+				"thread:// 续读":         uri("?seq=1&offset=2"),
+				"list_threads":         tool(ToolListThreads, `{}`),
+				"list_threads detail":  tool(ToolListThreads, `{"detail":true}`),
+				"get_thread_status":    tool(ToolGetThreadStatus, `{"threadId":"<T>"}`),
+				"read_thread_activity": tool(ToolReadThreadActivity, `{"threadId":"<T>"}`),
+			}
+			for where, read := range reads {
+				text, isErr := read()
+				require.False(t, isErr, "%s: %s", where, text)
+				require.Contains(t, text, "[REDACTED:", where)
+			}
 
 			_, err = e.st.DB.ExecContext(e.ctx, corrupt)
 			require.NoError(t, err)
-			text := read()
-			assert.NotContains(t, text, value)
-			assert.NotContains(t, text, "body ")
-			assert.Equal(t, 2, strings.Count(text, CodeCoordinatorUnavailable+":"), text)
-			assert.Equal(t, 2, strings.Count(text, "tell the owner to re-enter or delete the unreadable secret"), text)
-			for _, name := range []string{"TWO", `"one"`, "/one"} {
-				assert.NotContains(t, text, name, "错误里不带密钥名")
+			for where, read := range reads {
+				text, isErr := read()
+				assert.True(t, isErr, where)
+				assert.True(t, strings.HasPrefix(text, CodeCoordinatorUnavailable+":"), "%s: %s", where, text)
+				assert.Contains(t, text, "tell the owner to re-enter or delete the unreadable secret", where)
+				for _, no := range []string{value, "body ", target.Title, "TWO", `"one"`, "/one"} {
+					assert.NotContains(t, text, no, "%s：错误里不带内容、标题与密钥名", where)
+				}
 			}
 
 			// 回报照常送达状态，内容换成原因

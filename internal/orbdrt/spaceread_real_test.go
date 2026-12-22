@@ -108,7 +108,7 @@ type toolCall struct {
 }
 
 // run 起 omp 跑一个回合：next 收到模型端拿到的上一个工具结果（第一次为空串），返回下一次调用；nil = 结束。
-func (r *spaceRig) run(omp string, env map[string]string, next func(result string) *toolCall) {
+func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 	t := r.t
 	t.Helper()
 	var mu sync.Mutex
@@ -130,6 +130,9 @@ func (r *spaceRig) run(omp string, env map[string]string, next func(result strin
 		delta, finish := map[string]any{"role": "assistant", "content": "done"}, "stop"
 		// 标题生成等旁路请求没有宿主工具，不归脚本管
 		if slices.ContainsFunc(body.Tools, func(t struct{ Function struct{ Name string } }) bool { return t.Function.Name == coord.ToolReadThread }) {
+			for _, tool := range body.Tools {
+				assert.NotContains(t, []string{"read", "write"}, tool.Function.Name, "Space 协调者读不到溢出日志，读全不能依赖它")
+			}
 			mu.Lock()
 			result := ""
 			if last := body.Messages[len(body.Messages)-1]; last.Role == "tool" {
@@ -163,14 +166,12 @@ func (r *spaceRig) run(omp string, env map[string]string, next func(result strin
     api: openai-completions
     models: [{id: fake-model, name: Fake, reasoning: false, input: [text], contextWindow: 2000000, maxTokens: 1000}]
 `, llm.URL), 0o600))
-	// 主人的配置要求整形全部工具：协调档必须压过它
+	// 主人的配置要求整形全部工具：没有 read 的会话里不起作用
 	require.NoError(t, os.WriteFile(filepath.Join(agent, "config.yml"),
 		[]byte("spotlight: {experiment: {enabled: true, holdout: 0, scoreFree: 0, tools: [\"*\"]}}\n"), 0o600))
 	args, cwd, penv, err := orbdrt.SpaceAgentSpec(home, r.chat, "You are the Oryn coordinator in a test.\nReply briefly.")
 	require.NoError(t, err)
-	for k, v := range env {
-		penv[k] = v
-	}
+	withoutFileTools(t, args)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, omp, args...)
@@ -217,6 +218,16 @@ func (r *spaceRig) run(omp string, env map[string]string, next func(result strin
 	t.Fatalf("omp 在回合结束前退出：%v\n%s", sc.Err(), stderr.String())
 }
 
+// withoutFileTools 从 --tools 里去掉 read 与 write：Space 协调者没有它们，读线程只能靠宿主工具自己的续读。
+func withoutFileTools(t *testing.T, args []string) {
+	t.Helper()
+	i := slices.Index(args, "--tools")
+	require.True(t, i >= 0 && i+1 < len(args), args)
+	tools := slices.DeleteFunc(strings.Split(args[i+1], ","), func(s string) bool { return s == "read" || s == "write" })
+	require.NotEmpty(t, tools)
+	args[i+1] = strings.Join(tools, ",")
+}
+
 // scripted 在自己的协程里跑一步脚本：里面的 require 失败会结束那个协程，这时当作脚本结束，模型端照常应答。
 func scripted(next func(string) *toolCall, result string) *toolCall {
 	ch := make(chan *toolCall, 1)
@@ -245,7 +256,6 @@ var (
 	headRe    = regexp.MustCompile(`^\[seq (\d+) · (user|assistant) · (\d+) 字 · 本段 (\d+)–(\d+)\]$`)
 	moreRe    = regexp.MustCompile(`^…\[续读：read_thread seq=(\d+) offset=(\d+)，还剩 (\d+) 字\]$`)
 	omittedRe = regexp.MustCompile(`^\[已省略 seq (\d+)–(\d+)：(\d+) 条，合计超过 40000 字；补读：read_thread beforeSeq=(\d+)\]$`)
-	logRe     = regexp.MustCompile(`local://\d+\.log`)
 )
 
 // reader 是脚本里的模型：只凭收到的文本，按续读与省略标记把线程读全。
@@ -364,50 +374,15 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 				r.say("assistant", m)
 			}
 			model := newReader(t, r.target, 30)
-			r.run(omp, nil, func(result string) *toolCall {
+			r.run(omp, func(result string) *toolCall {
 				if result != "" {
-					assert.NotContains(t, result, "local://", "结果没有被 Core 再截一次")
+					assert.NotContains(t, result, "local://", "结果没有被 Core 再截一次、存进溢出日志")
 					model.take(result)
 				}
 				return model.pop()
 			})
 			model.want(msgs)
 			assert.Equal(t, name == "合计超过四万字", model.omitted > 0, "省略标记")
-		})
-	}
-}
-
-// 即使 Core 又截了一次（这里故意让 Spotlight 整形全部工具），溢出日志里也是未经二次截断的原文，按提示词教的写法
-// 读它能拼回全文。
-func TestRealOmpSpaceReadsSpillLog(t *testing.T) {
-	omp := realOmp(t)
-	for _, name := range []string{"长行与换行混排", "合计超过四万字"} {
-		t.Run(name, func(t *testing.T) {
-			r := newSpaceRig(t)
-			msgs := spaceReadCases()[name]
-			for _, m := range msgs {
-				r.say("assistant", m)
-			}
-			model := newReader(t, r.target, 30)
-			cuts, reading := 0, false
-			r.run(omp, map[string]string{"PI_SPOTLIGHT_TOOLS": "*"}, func(result string) *toolCall {
-				switch {
-				case result == "":
-				case reading:
-					model.take(result)
-					reading = false
-				default:
-					if path := logRe.FindString(result); path != "" {
-						cuts++
-						reading = true
-						return &toolCall{"read", map[string]any{"path": path + ":1-3000:raw", "i": "读溢出日志"}}
-					}
-					model.take(result)
-				}
-				return model.pop()
-			})
-			assert.Positive(t, cuts, "这个用例要求 Core 真的截过")
-			model.want(msgs)
 		})
 	}
 }

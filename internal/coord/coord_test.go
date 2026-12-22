@@ -167,6 +167,14 @@ func (e *env) work(prompt string) apigen.Thread {
 	return w
 }
 
+// workIn 建一条属于 sp 的工作线程（Space 协调者只能访问本 Space 与所属项目的线程）。
+func (e *env) workIn(sp apigen.Space, prompt string) apigen.Thread {
+	e.t.Helper()
+	w, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: prompt, SpaceID: sp.ID})
+	require.NoError(e.t, err)
+	return w
+}
+
 func (e *env) row(id string) db.Thread {
 	e.t.Helper()
 	r, err := e.st.Q.GetThread(e.ctx, id)
@@ -221,34 +229,34 @@ func details(t *testing.T, r threads.HostToolResult) map[string]any {
 	return m
 }
 
-// 主人的决定：协调者动任意工作线程不设闸门（Space 外的线程、定时触发的回合都放行）；唯一的结构规则是目标必须是工作线程。
+// 主人的决定：协调者动范围内的工作线程不设闸门（定时触发的回合也放行）；目标必须是工作线程。Space 协调者的范围见 TestSpaceScopeTargets。
 // 每次写操作无论成败都记审计。
-func TestToolsActOnAnyWorkThread(t *testing.T) {
+func TestToolsActOnWorkThreads(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
 	chat := e.spaceChat(sp)
 	asst := e.assistant()
-	outside := e.work("outside the space")
+	target := e.workIn(sp, "first")
 
-	r := e.call(chat, ToolSendMessage, `{"threadId":"`+outside.ID+`","message":"please rebase"}`, false)
-	assert.Equal(t, []any{outside.ID}, details(t, r)["threadIds"])
-	rep, err := e.st.Q.GetThreadReport(e.ctx, outside.ID)
+	r := e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"please rebase"}`, false)
+	assert.Equal(t, []any{target.ID}, details(t, r)["threadIds"])
+	rep, err := e.st.Q.GetThreadReport(e.ctx, target.ID)
 	require.NoError(t, err, "send_message 成功后登记回报")
 	assert.Equal(t, chat.ID, rep.ReportTo)
 
-	r = e.call(asst, ToolArchiveThread, `{"threadId":"`+outside.ID+`","outcome":"shipped"}`, false)
+	r = e.call(asst, ToolArchiveThread, `{"threadId":"`+target.ID+`","outcome":"shipped"}`, false)
 	details(t, r)
-	row := e.row(outside.ID)
+	row := e.row(target.ID)
 	assert.NotNil(t, row.ShippedAt)
 	assert.NotNil(t, row.ArchivedAt)
-	assert.Nil(t, row.SpaceID, "Space 不是边界：目标的 space_id 不变")
+	assert.Equal(t, sp.ID, deref(row.SpaceID), "目标的 space_id 不变")
 
-	outside2 := e.work("another outside")
-	details(t, e.call(chat, ToolArchiveThread, `{"threadId":"`+outside2.ID+`"}`, true))
-	row2 := e.row(outside2.ID)
-	assert.NotNil(t, row2.ArchivedAt, "Space 协调者归档 Space 外的线程")
+	target2 := e.workIn(sp, "second")
+	details(t, e.call(chat, ToolArchiveThread, `{"threadId":"`+target2.ID+`"}`, true))
+	row2 := e.row(target2.ID)
+	assert.NotNil(t, row2.ArchivedAt)
 	assert.Nil(t, row2.ShippedAt)
-	assert.Nil(t, row2.SpaceID)
+	assert.Equal(t, sp.ID, deref(row2.SpaceID))
 
 	// 协调对话之间不能互相操作
 	for _, tc := range []struct{ tool, args string }{
@@ -273,7 +281,7 @@ func TestToolsActOnAnyWorkThread(t *testing.T) {
 	assert.Equal(t, "send_message", send.Action)
 	assert.Equal(t, "space", send.ActorKind)
 	assert.Equal(t, chat.ID, deref(send.ActorThreadID))
-	assert.Equal(t, outside.ID, deref(send.TargetThreadID))
+	assert.Equal(t, target.ID, deref(send.TargetThreadID))
 	assert.Equal(t, "auto", send.Origin)
 	assert.True(t, send.Ok)
 	assert.Equal(t, "please rebase", send.Summary)
@@ -285,7 +293,7 @@ func TestToolsActOnAnyWorkThread(t *testing.T) {
 	assert.Equal(t, CodeInvalidTarget, deref(sendFail.Error))
 	assert.Equal(t, "archive_thread", archiveFail.Action)
 
-	list, err := e.c.Actions(e.ctx, outside.ID, 0)
+	list, err := e.c.Actions(e.ctx, target.ID, 0)
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 }
@@ -356,7 +364,7 @@ func TestCreateThreadDefaults(t *testing.T) {
 	assert.False(t, acts[0].Ok)
 }
 
-// list_threads：Space 协调者缺省只列本 Space 的工作线程，scope=all 列全部；结果带 scheduleId；协调对话不出现。
+// list_threads：Space 协调者缺省只列本 Space 的工作线程，scope=all 加上 Space 所属项目的（见 TestSpaceScope）；结果带 scheduleId；协调对话不出现。
 func TestListThreadsScope(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
@@ -377,12 +385,10 @@ func TestListThreadsScope(t *testing.T) {
 	got := idsOf(details(t, e.call(chat, ToolListThreads, `{}`, true)))
 	assert.Len(t, got, 1)
 	assert.Contains(t, got, in)
-	got = idsOf(details(t, e.call(chat, ToolListThreads, `{"scope":"all"}`, true)))
-	assert.Len(t, got, 2)
-	assert.Equal(t, sc.ID, got[out.ID]["scheduleId"])
 	asst := e.assistant()
 	got = idsOf(details(t, e.call(asst, ToolListThreads, `{"scope":"space"}`, true)))
 	assert.Len(t, got, 2, "助手恒为 all")
+	assert.Equal(t, sc.ID, got[out.ID]["scheduleId"])
 	assert.NotContains(t, got, chat.ID)
 }
 
@@ -572,7 +578,7 @@ func TestReportsOnce(t *testing.T) {
 	e.c.mu.Unlock()
 
 	// 汇报对象已归档 → 丢弃并消费登记
-	other := e.work("w")
+	other := e.workIn(sp, "w")
 	details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+other.ID+`","message":"hi"}`, true))
 	g2 := e.report(other.ID).Gen
 	require.NoError(t, e.th.Archive(e.ctx, chat.ID))
@@ -615,7 +621,7 @@ func TestSetScheduleTool(t *testing.T) {
 	list := details(t, e.call(chat, ToolListSchedules, `{}`, true))["schedules"].([]any)
 	require.Len(t, list, 1, "Space 范围只有 space_id 为本 Space 的定时与本 Space 线程上的定时")
 	assert.Equal(t, nightly["id"], list[0].(map[string]any)["id"])
-	assert.Len(t, details(t, e.call(chat, ToolListSchedules, `{"scope":"all"}`, true))["schedules"], 3)
+	assert.Len(t, details(t, e.call(asst, ToolListSchedules, `{"scope":"all"}`, true))["schedules"], 3)
 
 	details(t, e.call(chat, ToolSetSchedule, `{"action":"delete","scheduleId":"`+nightly["id"].(string)+`"}`, true))
 	acts := e.actions()

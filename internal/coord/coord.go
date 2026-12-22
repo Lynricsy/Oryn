@@ -2,9 +2,9 @@
 // 以及协调动作的审计记录。协调对话本身是 threads 表里的线程（kind = space | assistant），跑在内置 provider @host
 // 的协调 orb 上（控制面宿主上受沙箱约束的 orynd coordinator-host）。
 //
-// 主人的决定：协调者动任意工作线程不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；唯一的结构规则是
-// 宿主工具的目标必须是工作线程（协调对话之间不能互相操作，防止成环），限速只作失控保护。orb 内 agent 不在
-// 这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
+// 主人的决定：全局助手可以动任意工作线程；Space 协调者只能动本 Space 与 Space 所属项目的线程（spacescope.go）。
+// 范围之内不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；宿主工具的目标必须是工作线程（协调对话之间不能
+// 互相操作，防止成环），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
 // 只能改自己线程的定时。
 package coord
 
@@ -215,9 +215,6 @@ type Service struct {
 	seq    uint64
 	// armed 是目标线程 → 本进程内写下的登记；登记被消费或替换时更新。
 	armed map[string]armedReport
-	// superseded 是被后一条消息顶替的登记：代号 → 当时的回报对象。那次投递的回复写完时照样送达（reports.go 的
-	// earlierReplies），随后移除。只在内存里：判断依据（agent 的帧）也过不了重启。
-	superseded map[string]string
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcome 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck   map[string]bool
 	questions map[string]string
@@ -279,7 +276,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, superseded: map[string]string{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]armedReport{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份

@@ -2187,7 +2187,7 @@ paths:
       summary: 这个对话的输入框能 `@` 提及的线程（见 docs/protocol.md「线程提及」）
       description: |
         与控制面读取 / 联系 `thread://` 的范围一致，列出的线程选中后一定读得到：工作线程同 `thread.list`（亲属、同项目、同 Space；
-        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 的非 runner 工作线程；全局助手列全部工作线程，
+        全自动 orb 上的只与亲属互通；runner 线程不列）；Space 协调对话列本 Space 与 Space 所属项目的非 runner 工作线程；全局助手列全部工作线程，
         其它 Bot 列它派出的。都不含已归档的线程与协调对话。先按 `q` 过滤标题、按最近活动排序（新的在前，不看置顶），
         再取前 100 条，所以再旧的线程也能按标题搜到。不唤醒任何 orb。
       parameters:
@@ -26517,7 +26517,12 @@ components:
             M11b runner 形态的 orbd 另有：`not_supported`（runner 不处理的方法：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`；
             以及普通 orbd 收到 `worktree.*`）、`dir_not_served`（`agent.start` 的 `cwd` 或 `worktree.add` 的 `repo` 不在声明的目录内）、
             `worktree_dirty`（`worktree.remove` 时有未提交改动，`message` 为 git 的 stderr）。
+            `github.call` 另有 `github_rate_limited`（GitHub 额度用尽，带 `retryAt`）。
         message: { type: string }
+        retryAt:
+          type: integer
+          format: int64
+          description: 可以重试的时刻（毫秒时间戳）；不带表示未知。
     LinkCtlNotification:
       type: object
       required: [method, params]

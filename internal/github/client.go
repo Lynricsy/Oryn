@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/version"
 )
@@ -36,6 +38,7 @@ const (
 	kindOrgRestricted = "org_restricted" // 403：组织开启了 OAuth App 访问限制
 	kindSSORequired   = "sso_required"   // 403 且带 X-GitHub-SSO：令牌未做 SAML SSO 授权
 	kindNotFound      = "not_found"      // 404
+	kindRateLimited   = "rate_limited"   // 403 / 429：账号的额度用尽或触发次级限流
 	kindUpstream      = "upstream"       // 其余非 2xx
 )
 
@@ -45,6 +48,8 @@ type ghError struct {
 	Status int
 	Msg    string
 	SSOURL string // sso_required 时为 X-GitHub-SSO 头里的授权链接
+	// RetryAt 是 rate_limited 时可以再次请求的时刻。
+	RetryAt time.Time
 }
 
 func (e *ghError) Error() string {
@@ -53,8 +58,31 @@ func (e *ghError) Error() string {
 
 func (e *ghError) Unwrap() error { return &apiError{Status: e.Status, Message: e.Msg} }
 
-// classify 按状态码、message 与 X-GitHub-SSO 头给上游错误分类。
-func classify(status int, h http.Header, msg string) *ghError {
+// rateLimitWait 是限流响应没给出恢复时刻时的等待（GitHub 对次级限流的建议是至少一分钟）。
+const rateLimitWait = time.Minute
+
+// rateLimitReset 报告响应是否为限流以及恢复时刻：先看 Retry-After，再看额度为 0 时的 X-RateLimit-Reset。
+func rateLimitReset(now time.Time, status int, h http.Header, msg string) (time.Time, bool) {
+	after := h.Get("Retry-After")
+	switch {
+	case status == http.StatusTooManyRequests:
+	case status == http.StatusForbidden && (after != "" || strings.Contains(strings.ToLower(msg), "rate limit")):
+	default:
+		return time.Time{}, false
+	}
+	if n, err := strconv.Atoi(after); err == nil && n > 0 {
+		return now.Add(time.Duration(n) * time.Second), true
+	}
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if sec, err := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64); err == nil && sec > now.Unix() {
+			return time.Unix(sec, 0), true
+		}
+	}
+	return now.Add(rateLimitWait), true
+}
+
+// classify 按状态码、message 与响应头给上游错误分类；now 用来算限流的恢复时刻。
+func classify(now time.Time, status int, h http.Header, msg string) *ghError {
 	e := &ghError{Kind: kindUpstream, Status: status, Msg: msg}
 	switch {
 	case status == http.StatusUnauthorized:
@@ -71,6 +99,10 @@ func classify(status int, h http.Header, msg string) *ghError {
 		e.Kind = kindOrgRestricted
 	case status == http.StatusNotFound:
 		e.Kind = kindNotFound
+	default:
+		if at, ok := rateLimitReset(now, status, h, msg); ok {
+			e.Kind, e.RetryAt = kindRateLimited, at
+		}
 	}
 	return e
 }
@@ -84,14 +116,14 @@ func errKind(err error) string {
 	return ""
 }
 
-// retryable 报告错误是否值得稍后重试：网络错误、超时、上游 5xx 与 429。
+// retryable 报告错误是否值得稍后重试：网络错误、超时、上游 5xx 与限流（403 / 429）。
 func retryable(err error) bool {
 	if err == nil {
 		return false
 	}
 	var ae *apiError
 	if errors.As(err, &ae) {
-		return ae.Status >= 500 || ae.Status == http.StatusTooManyRequests
+		return ae.Status >= 500 || ae.Status == http.StatusTooManyRequests || errKind(err) == kindRateLimited
 	}
 	var ne net.Error
 	var ue *url.Error
@@ -207,6 +239,7 @@ func (s *Service) do(slot string, req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return resp, err
 	}
+	s.noteQuota(slot, resp.Header, ge)
 	if ge == nil {
 		return resp, nil
 	}
@@ -237,6 +270,7 @@ func (s *Service) do(slot string, req *http.Request) (*http.Response, error) {
 	if err2 != nil {
 		return resp2, err2
 	}
+	s.noteQuota(slot, resp2.Header, ge2)
 	if ge2 == nil {
 		return resp2, nil
 	}
@@ -266,7 +300,7 @@ func (s *Service) doOnce(req *http.Request) (*http.Response, *ghError, error) {
 	if m.Message == "" {
 		m.Message = http.StatusText(resp.StatusCode)
 	}
-	return resp, classify(resp.StatusCode, resp.Header, m.Message), nil
+	return resp, classify(s.now(), resp.StatusCode, resp.Header, m.Message), nil
 }
 
 // oauthTokenResponse 是 `<WebURL>/login/oauth/access_token` 的响应（业务失败时 GitHub 通常回 200 并带 error 字段）。
@@ -327,7 +361,7 @@ func (s *Service) oauthToken(ctx context.Context, form url.Values) (oauthTokenRe
 	if msg == "" {
 		msg = http.StatusText(resp.StatusCode)
 	}
-	return out, classify(resp.StatusCode, resp.Header, msg)
+	return out, classify(s.now(), resp.StatusCode, resp.Header, msg)
 }
 
 var nextLinkRe = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)

@@ -253,16 +253,22 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// resolveTarget 是 Space 协调者写工具的目标校验：线程必须存在且是工作线程。协调对话之间不能互相发消息、归档、读取——
+// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（spaceCovers）。协调对话之间不能互相发消息、归档、读取——
 // 这是防止协调者互相唤醒成环的结构规则，不是权限。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
 // orb 内容可能带注入的指令，不能经它转成用户机器上的操作（sec S6）→ runner_unsupported。全局助手走 resolveActTarget。
-func (s *Service) resolveTarget(ctx context.Context, threadID string) (db.Thread, error) {
+func (s *Service) resolveTarget(ctx context.Context, sp *db.Space, threadID string) (db.Thread, error) {
+	if sp == nil {
+		return db.Thread{}, errf(CodeForbidden, "space coordinator has no space")
+	}
 	t, err := s.getTarget(ctx, threadID)
 	if err != nil {
 		return db.Thread{}, err
 	}
 	if t.Kind != threads.KindWork {
 		return db.Thread{}, errf(CodeInvalidTarget, "%s is a coordinator conversation, not a work thread", threadID)
+	}
+	if !spaceCovers(sp, t.SpaceID, t.ProjectID) {
+		return db.Thread{}, errOutsideSpace(sp, threadID)
 	}
 	runner, err := s.isRunnerThread(ctx, t)
 	if err != nil {
@@ -279,7 +285,7 @@ func (s *Service) resolveTarget(ctx context.Context, threadID string) (db.Thread
 // 仍不能互相操作（防止成环）。
 func (s *Service) resolveActTarget(ctx context.Context, c toolCtx, threadID string, allowSpace bool) (db.Thread, error) {
 	if c.Kind != threads.KindAssistant {
-		return s.resolveTarget(ctx, threadID)
+		return s.resolveTarget(ctx, c.space, threadID)
 	}
 	t, err := s.getTarget(ctx, threadID)
 	if err != nil {
@@ -412,7 +418,14 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if a.Archived {
 		f.Archived = &a.Archived
 	}
-	if c.inSpace() && a.Scope != "all" {
+	listThreads := s.th.List
+	switch {
+	case !c.inSpace():
+	case a.Scope == "all":
+		listThreads = func(ctx context.Context, f threads.ListFilter) ([]apigen.Thread, error) {
+			return s.listSpaceThreads(ctx, c.space, f)
+		}
+	default:
 		f.Space = c.space.ID
 	}
 	if a.Project != "" {
@@ -422,7 +435,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		}
 		f.Project = p.ID
 	}
-	list, err := s.th.List(ctx, f)
+	list, err := listThreads(ctx, f)
 	if err != nil {
 		return nil, err
 	}
@@ -495,11 +508,15 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset); err != nil {
 		return failResult(err)
 	}
-	resolve := s.resolveTarget
+	var (
+		t   db.Thread
+		err error
+	)
 	if c.Kind == threads.KindAssistant {
-		resolve = s.resolveReadTarget
+		t, err = s.resolveReadTarget(ctx, a.ThreadID)
+	} else {
+		t, err = s.resolveTarget(ctx, c.space, a.ThreadID)
 	}
-	t, err := resolve(ctx, a.ThreadID)
 	if err != nil {
 		return failResult(err)
 	}
@@ -769,9 +786,6 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 				ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen,
 			}); rerr != nil {
 				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
-			} else if prev.NextAt != nil || prev.SentAt != nil {
-				// 上一份登记的终态回报还没送达：恢复成待重投，否则再也等不到它的终态
-				s.deferReport(ctx, prev, err)
 			}
 		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
 			slog.Warn("coord: 撤回回报登记失败", "thread", a.ThreadID, "err", derr)
@@ -779,8 +793,8 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
-	if hasPrev {
-		s.supersede(ctx, prev)
+	if hasPrev && prev.NextAt != nil {
+		s.reportDropped(ctx, prev.ReportTo, 1) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
 	}
 	if hasPrev && prev.ReportTo != c.ThreadID {
 		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
@@ -909,6 +923,11 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 	if !s.lim.allow(c.ThreadID+"|set_schedule", s.cfg.Now(), setScheduleRules) {
 		err = errf(CodeRateLimited, "set_schedule limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err
+	}
+	if c.inSpace() && a.ScheduleID != "" {
+		if err = s.checkSpaceSchedule(ctx, c, a.ScheduleID); err != nil {
+			return nil, err
+		}
 	}
 	threadTarget := s.scheduleThreadTarget(ctx, c, a.ThreadID)
 	switch a.Action {
@@ -1357,6 +1376,19 @@ func (s *Service) toolListSchedules(ctx context.Context, c toolCtx) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	if c.inSpace() && a.Scope == "all" {
+		in := make([]apigen.Schedule, 0, len(list))
+		for _, sc := range list {
+			ok, err := s.spaceCoversSchedule(ctx, c, sc)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				in = append(in, sc)
+			}
+		}
+		list = in
+	}
 	if list == nil {
 		list = []apigen.Schedule{}
 	}
@@ -1424,7 +1456,7 @@ const (
 	statsMaxLimit     = 30
 )
 
-// toolGetStats 返回与对应 REST 相同的 JSON。Space 协调者：space 强制为本 Space，kind=orbs 被拒（orb 不属于 Space）；
+// toolGetStats 返回与对应 REST 相同的 JSON。Space 协调者：space 强制为本 Space，thread 须属于本 Space，kind=orbs 被拒（orb 不属于 Space）；
 // 全局助手不受限。project / space 接受名称或 id（以及 none）。
 func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 	var a statsArgs
@@ -1439,6 +1471,11 @@ func (s *Service) toolGetStats(ctx context.Context, c toolCtx) (any, error) {
 			return nil, errf(CodeForbidden, "orb stats are not available to a Space coordinator")
 		}
 		a.Space = c.space.ID
+		if a.Thread != "" {
+			if err := s.checkSpaceStatsThread(ctx, c, a.Thread); err != nil {
+				return nil, err
+			}
+		}
 	}
 	limit := a.Limit
 	switch {

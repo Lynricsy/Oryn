@@ -271,7 +271,7 @@ func (s *stack) orbEvents(orbID string) []string {
 
 // M9 全链路：建 Space → 协调 orb（@host）ready、聊天线程 idle；协调档参数含 --no-tools、不含 -e、环境只有白名单；
 // 沙箱里读密钥文件、执行 shell、连控制面、连 unix socket 全部失败；hosttool create_thread → 新线程进 Space、
-// 父线程正确 → 静止后 Space 聊天收到回报；协调者对 Space 外线程 send_message 放行（无闸门），对协调对话
+// 父线程正确 → 静止后 Space 聊天收到回报；协调者对同项目、不在 Space 的线程 send_message 放行（无闸门），对协调对话
 // invalid_target；审计可经 REST 查询。
 func TestE2EM9Coordinator(t *testing.T) {
 	s, coordDir := newM9Stack(t)
@@ -315,7 +315,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Contains(t, probe.Args, "--system-prompt")
 	assert.Contains(t, probe.Args, "--config")
 	// D10：Space 协调者没有 M19 第一层——环境里没有 PI_PROXY 与 ORYN_MCP_BASE，内置工具只有 read / write
-	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "PI_SPOTLIGHT_TOOLS", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
+	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
 	for _, k := range probe.EnvKeys {
 		assert.Contains(t, allowed, k, "Space 协调 agent 的环境变量只有白名单")
 	}
@@ -411,9 +411,9 @@ func TestE2EM9Coordinator(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond, "回报被接受后消费登记")
 	s.idle(sp.ThreadID)
 
-	// 无闸门：对 Space 外的线程 send_message 照样成功，目标收到带来源头行的消息，space_id 不变
+	// 范围内无闸门：对同项目、不在 Space 的线程 send_message 照样成功（范围外的见 coord 的 TestSpaceScopeTargets），目标收到带来源头行的消息，space_id 不变
 	var outside apigen.ThreadEnvelope
-	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "outside", "executor": map[string]any{"kind": "new_orb"}}, &outside, 201)
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "outside", "projectId": prj.ID, "executor": map[string]any{"kind": "new_orb"}}, &outside, 201)
 	s.idle(outside.Thread.ID)
 	s.prompt(sp.ThreadID, `hosttool send_message {"threadId":"`+outside.Thread.ID+`","message":"please rebase"}`)
 	assert.True(t, strings.HasPrefix(lastAssistant(t, s, sp.ThreadID), "host:send_message:ok:"), lastAssistant(t, s, sp.ThreadID))

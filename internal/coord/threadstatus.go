@@ -138,7 +138,7 @@ func (s *Service) toolGetThreadStatus(ctx context.Context, c toolCtx) (any, erro
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return nil, err
 	}
-	row, err := s.resolveTarget(ctx, a.ThreadID)
+	row, err := s.resolveTarget(ctx, c.space, a.ThreadID)
 	if err != nil {
 		return nil, err
 	}

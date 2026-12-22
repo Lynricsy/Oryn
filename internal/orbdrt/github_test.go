@@ -72,6 +72,13 @@ func TestGithubCallForward(t *testing.T) {
 	assert.Equal(t, "not_implemented", se.Code)
 	assert.Equal(t, "github_autoclose 尚未实现", se.Message)
 	<-calls
+
+	// 额度恢复的时刻原样带到 sock（github_ci_wait 据此等待）
+	ctlErr.Store(&link.CtlError{Code: "github_rate_limited", Message: "quota used up", RetryAt: 1797910155000})
+	_, err = sockCall(t, rt, orbsock.MethodGithubCall, apigen.LinkCtlGithubCallParams{ThreadID: libThread, Tool: "github_ci_status", Params: map[string]any{}}, nil)
+	require.ErrorAs(t, err, &se)
+	assert.Equal(t, orbsock.Error{Code: "github_rate_limited", Message: "quota used up", RetryAt: 1797910155000}, *se)
+	<-calls
 }
 
 // fakeGates 是控制面对 github_gates 的假答复：项目当前的门禁与哈希，可在调用之间改（模拟项目门禁的 PATCH）。
