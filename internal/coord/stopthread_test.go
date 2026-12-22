@@ -37,6 +37,16 @@ func (e *env) idle(id string) {
 	require.Eventually(e.t, func() bool { return e.row(id).State == threads.StateIdle }, 20*time.Second, 20*time.Millisecond)
 }
 
+// begun 等正文含 text 的输入进转录：回合真的开始了。working 在 prompt 应答时就置上，那时 agent 还会忽略 abort。
+func (e *env) begun(id, text string) {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool {
+		var n int
+		require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM entries WHERE thread_id = ? AND type = 'message' AND instr(payload, ?) > 0`, id, text).Scan(&n))
+		return n > 0
+	}, 20*time.Second, 20*time.Millisecond)
+}
+
 // reportOf 等目标线程的下一条终态回报，返回包裹里的 JSON。
 func (e *env) reportOf(id string) reportBody {
 	e.t.Helper()
@@ -139,20 +149,22 @@ func TestSpaceAbortOwnerTurn(t *testing.T) {
 	assert.Empty(t, e.reportOf(id).StoppedBy)
 	e.idle(id)
 	never := "probe waitfile " + filepath.Join(t.TempDir(), "never")
+	const ownerMark, sentMark = "owner-turn-mark", "sent-turn-mark"
 	owner := func(frame map[string]string) {
 		b, _ := json.Marshal(frame)
 		require.NoError(t, e.th.Command(e.ctx, id, b, func(json.RawMessage) {}))
 	}
-	owner(map[string]string{"type": "prompt", "message": never})
+	owner(map[string]string{"type": "prompt", "message": ownerMark + "\n" + never})
 	r := e.call(chat, ToolAbortThread, abortArgs(id, "r"), true)
 	assert.True(t, strings.HasPrefix(r.Text, threads.CodeOwnerTurn+":"), r.Text)
 	assert.Equal(t, threads.StateWorking, e.row(id).State)
+	e.begun(id, ownerMark)
 	owner(map[string]string{"type": "abort"})
 	e.idle(id)
 
-	m, _ := json.Marshal(map[string]string{"threadId": id, "message": never})
+	m, _ := json.Marshal(map[string]string{"threadId": id, "message": sentMark + "\n" + never})
 	details(t, e.call(chat, ToolSendMessage, string(m), true))
-	require.Eventually(t, func() bool { return e.row(id).State == threads.StateWorking }, 20*time.Second, 20*time.Millisecond)
+	e.begun(id, sentMark)
 	owner(map[string]string{"type": "abort"})
 	b := e.reportOf(id)
 	assert.Equal(t, threads.TurnAborted, b.Outcome)
