@@ -218,7 +218,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models + 笔记两个；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models + abort_thread + 笔记两个；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -232,7 +232,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAbortThread, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
@@ -275,7 +275,7 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	assert.Empty(t, removed.FindAllString(a, -1), "提示词不提已删除的工具")
 	sp := SystemPrompt(&apigen.Space{Name: "S"}, "", "T-2", true)
 	assert.Contains(t, sp, "\n"+spaceLimits+"\n")
-	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+"\n\nRules:")
+	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+spaceAbortHowTo+"\n\nRules:")
 	assert.NotContains(t, sp, "oryn")
 	assert.NotContains(t, sp, "confirmation")
 }

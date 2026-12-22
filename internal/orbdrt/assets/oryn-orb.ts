@@ -3521,15 +3521,15 @@ function registerStopTurn(pi: ExtensionAPI) {
 	let running = false;
 	let turn = 0;
 	pi.on("agent_start", (_event, ctx) => {
-		if (ctx.agent.kind === "main") running = true;
+		if (ctx?.agent.kind === "main") running = true;
 	});
 	pi.on("message_start", (event, ctx) => {
-		if (ctx.agent.kind !== "main" || !running) return;
+		if (ctx?.agent.kind !== "main" || !running) return;
 		const m = event.message;
 		if (m.role === "user" || m.role === "custom") turn = m.timestamp;
 	});
 	pi.on("agent_end", (event, ctx) => {
-		if (ctx.agent.kind !== "main" || event.willContinue) return;
+		if (ctx?.agent.kind !== "main" || event.willContinue) return;
 		running = false;
 		turn = 0;
 	});
