@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, unwrap } from "../../api/client";
 import type { SshHost } from "../../api/ssh-queries";
+import { confirmPaste } from "../terminal/paste";
 import { createXterm } from "../terminal/xterm";
 import { Button, describeError, Spinner } from "../ui/primitives";
 
@@ -65,15 +66,22 @@ function TerminalSession({
 		let ws: WebSocket | null = null;
 		let disposed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const term = createXterm({
-			onInput: (data) => {
-				if (mock) term.write(data === "\r" ? "\r\n" : data);
-				else if (ws?.readyState === WebSocket.OPEN)
-					ws.send(encoder.encode(data));
-			},
-			onFocus: () => {},
-		});
+		const send = (data: string) => {
+			if (mock) term.write(data === "\r" ? "\r\n" : data);
+			else if (ws?.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+		};
+		const term = createXterm({ onInput: send, onFocus: () => {} });
 		term.mount?.(box);
+		// 粘贴与线程终端同一套确认（多行 / 控制字符进预览），预览里显示主机名
+		term.setPasteHandler?.(
+			(text) =>
+				void confirmPaste(text, {
+					name: host.name,
+					bracketed: () => term.bracketedPaste?.() ?? false,
+					paste: (data) => term.paste?.(data),
+					enter: () => send("\r"),
+				}),
+		);
 		const size = term.propose?.();
 		if (size) term.resize(size.cols, size.rows);
 		const ro = new ResizeObserver(() => {

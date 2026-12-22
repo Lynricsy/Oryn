@@ -24,7 +24,6 @@ import {
 	Spinner,
 	tabClass,
 } from "../ui/primitives";
-import { PasteConfirmHost } from "./PasteConfirm";
 import { TerminalKeyBar } from "./TerminalKeyBar";
 import { TerminalNotice } from "./TerminalNotice";
 import { TerminalView } from "./TerminalView";
@@ -279,7 +278,6 @@ export default function TerminalPanel({
 			{coarse && active?.status === "live" && activeId && (
 				<TerminalKeyBar threadId={threadId} terminalId={activeId} />
 			)}
-			<PasteConfirmHost />
 		</div>
 	);
 }

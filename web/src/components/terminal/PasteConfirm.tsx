@@ -53,7 +53,9 @@ function PasteConfirm({
 		<Dialog
 			open
 			onClose={() => settlePaste("cancel", "")}
-			title={t("terminal.pasteGuard.title", { name: target.name })}
+			title={t("terminal.pasteGuard.title", {
+				name: target.name || t("terminal.title"),
+			})}
 			wrapTitle
 			wide
 			footer={
