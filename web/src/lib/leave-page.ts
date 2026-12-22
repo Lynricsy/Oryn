@@ -2,11 +2,19 @@
  * 「现在换页会不会打断主人、丢掉没保存的内容」（T48 助手请求打开对象时用）。
  * 默认不安全：只有明确列出的页面、没有弹层、焦点不在输入处、没有改动过的内容时才可以自动换页，新增页面不登记就不会自动跳。
  * 判断只看 DOM 的通用特征（角色、可编辑元素、`data-*` 标记），不认具体组件：
- * - `data-draft-kept`：内容存在页面之外（输入框草稿），换页不丢；
- * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）。
+ * - `data-draft-kept`：内容存在页面之外（输入框草稿），或此刻与已保存的一致，换页不丢；
+ * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）；
+ * - `data-leave-free`：里面没有会丢的内容的模态层（命令面板、快答浮层），换页不用问。
+ * 搜索框里的字不算内容；写请求成功后，已经随请求存下的字也不再算没保存。
+ * 整页表单另用 `useUnsaved` 登记自己有没有改动，页内链接与后退据此拦下（`components/layout/LeaveGuard.tsx`）。
  */
 import type { TFunction } from "i18next";
+import type { Middleware } from "openapi-fetch";
+import { useLayoutEffect } from "react";
 import { matchPath } from "react-router";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+import { api } from "../api/client";
 import { isTypingTarget } from "../components/artifacts/canvas/keys";
 import { confirmAction } from "./confirm";
 import { hasOpenLayer } from "./modal";
@@ -32,18 +40,95 @@ const SAFE_PAGES = [
 	"/stats/:tab",
 ];
 
-/** 主人改动过的可编辑元素，以及获得过焦点的 iframe（看不到里面有没有内容，当作有）。 */
-const edited = new Set<Element>();
+/** 主人改动过的可编辑元素，以及获得过焦点的 iframe（看不到里面有没有内容，当作有）；值是最近一次改动的时刻。 */
+const edited = new Map<Element, number>();
+/** 各文本元素上次改动后的内容 */
+const lastText = new WeakMap<Element, string>();
+/** 正在处理 change 事件的勾选与下拉：这时发出的写请求就是它触发的自动保存 */
+const changing = new Set<Element>();
+
+/** 不会因换页丢内容的输入处。 */
+const KEPT =
+	'[data-draft-kept], input[type="search"], [role="searchbox"], [role="combobox"]';
+
+function stringsIn(value: unknown, out: Set<string>): void {
+	if (typeof value === "string") out.add(value.trim());
+	else if (typeof value === "number") out.add(String(value));
+	else if (value && typeof value === "object")
+		for (const v of Object.values(value)) stringsIn(v, out);
+}
+
+/** 元素里可与请求体比对的文字；勾选与下拉没有。 */
+function textOf(el: Element): string | null {
+	if (el instanceof HTMLSelectElement || el instanceof HTMLIFrameElement)
+		return null;
+	if (el instanceof HTMLInputElement)
+		return el.type === "checkbox" || el.type === "radio" ? null : el.value;
+	return el instanceof HTMLTextAreaElement ? el.value : el.textContent;
+}
+
+interface Write {
+	at: number;
+	body: unknown;
+	/** 触发它的勾选或下拉 */
+	from: Element[];
+}
+
+/** 写请求成功：发出之前改动的内容里，已经随它存下的不再算没保存。 */
+function forgetSaved({ at: sentAt, body, from }: Write): void {
+	const sent = new Set<string>();
+	stringsIn(body, sent);
+	for (const [el, at] of edited) {
+		if (at > sentAt) continue;
+		const text = textOf(el);
+		if (text === null ? from.includes(el) : sent.has(text.trim()))
+			edited.delete(el);
+	}
+}
+
+const writes = new Map<string, Write>();
+const trackSaves: Middleware = {
+	async onRequest({ id, request }) {
+		if (request.method === "GET") return;
+		if (!request.headers.get("Content-Type")?.includes("application/json"))
+			return;
+		const at = performance.now();
+		const from = [...changing];
+		const body: unknown = await request
+			.clone()
+			.json()
+			.catch(() => undefined);
+		writes.set(id, { at, body, from });
+	},
+	onResponse({ id, response }) {
+		const write = writes.get(id);
+		writes.delete(id);
+		if (write && response.ok) forgetSaved(write);
+	},
+	onError({ id }) {
+		writes.delete(id);
+	},
+};
 
 /** 记录改动，在捕获阶段监听，页面里 `stopPropagation` 不影响。返回卸载函数。 */
 export function installEditTracking(): () => void {
 	const note = (el: Element) => {
-		for (const old of edited) if (!old.isConnected) edited.delete(old);
-		edited.add(el);
+		for (const old of edited.keys()) if (!old.isConnected) edited.delete(old);
+		edited.set(el, performance.now());
 	};
 	const onEdit = (e: Event) => {
 		const el = e.target instanceof Element ? e.target : null;
-		if (el && isTypingTarget(el) && !el.closest("[data-draft-kept]")) note(el);
+		if (!el || !isTypingTarget(el)) return;
+		const text = textOf(el);
+		if (text !== null) {
+			// 文本框失焦时补发的 change 不是新的改动：保存之后才失焦的不能又算没保存
+			if (e.type === "change" && lastText.get(el) === text) return;
+			lastText.set(el, text);
+		} else {
+			changing.add(el);
+			setTimeout(() => changing.delete(el));
+		}
+		note(el);
 	};
 	// 焦点进入 iframe 时本窗口失焦，activeElement 是那个 iframe
 	const onBlur = () => {
@@ -53,7 +138,9 @@ export function installEditTracking(): () => void {
 	window.addEventListener("input", onEdit, true);
 	window.addEventListener("change", onEdit, true);
 	window.addEventListener("blur", onBlur);
+	api.use(trackSaves);
 	return () => {
+		api.eject(trackSaves);
 		window.removeEventListener("input", onEdit, true);
 		window.removeEventListener("change", onEdit, true);
 		window.removeEventListener("blur", onBlur);
@@ -63,7 +150,7 @@ export function installEditTracking(): () => void {
 
 /** 改动过的元素里还有内容：清空了的文本框（发送、提交之后）不算。 */
 function holdsContent(el: Element): boolean {
-	if (!el.isConnected) return false;
+	if (!el.isConnected || el.closest(KEPT)) return false;
 	if (el instanceof HTMLTextAreaElement) return el.value !== "";
 	if (el instanceof HTMLInputElement)
 		return el.type === "checkbox" || el.type === "radio" || el.value !== "";
@@ -72,10 +159,33 @@ function holdsContent(el: Element): boolean {
 	return el.textContent?.trim() !== "";
 }
 
+/** 登记了「有没保存的改动」的整页表单。 */
+const registered = createStore<ReadonlySet<symbol>>(() => new Set());
+
+/** 整页表单登记自己有没保存的改动；卸载时注销。 */
+export function useUnsaved(dirty: boolean): void {
+	useLayoutEffect(() => {
+		if (!dirty) return;
+		const id = Symbol();
+		registered.setState((s) => new Set(s).add(id), true);
+		return () =>
+			registered.setState((s) => new Set([...s].filter((x) => x !== id)), true);
+	}, [dirty]);
+}
+
+export function hasRegisteredUnsaved(): boolean {
+	return registered.getState().size > 0;
+}
+
+export function useHasRegisteredUnsaved(): boolean {
+	return useStore(registered, (s) => s.size > 0);
+}
+
 /** 页面上有离开就会丢的内容。 */
 export function hasUnsavedInput(): boolean {
 	return (
-		[...edited].some(holdsContent) ||
+		hasRegisteredUnsaved() ||
+		[...edited.keys()].some(holdsContent) ||
 		document.querySelector("[data-unsaved]") !== null
 	);
 }
@@ -83,17 +193,38 @@ export function hasUnsavedInput(): boolean {
 /** 离开前要先确认：有未保存的内容，或开着模态对话框（侧栏这时也点不到）。 */
 export function needsLeaveConfirm(): boolean {
 	return (
-		hasUnsavedInput() || document.querySelector('[aria-modal="true"]') !== null
+		hasUnsavedInput() ||
+		document.querySelector('[aria-modal="true"]:not([data-leave-free])') !==
+			null
 	);
 }
 
-/** {@link needsLeaveConfirm} 为真时换页打开别的页面之前问一句；取消为 false。 */
-export function confirmLeave(t: TFunction): Promise<boolean> {
+/** {@link needsLeaveConfirm} 为真时换页打开别的页面之前问一句；取消为 false。`action`：确认按钮的字。 */
+export function confirmLeave(
+	t: TFunction,
+	action = t("uiOpen.leave"),
+): Promise<boolean> {
 	return confirmAction({
 		title: t("uiOpen.leaveTitle"),
 		body: t("uiOpen.leaveBody"),
-		action: t("uiOpen.leave"),
+		action,
 	});
+}
+
+let confirmed = false;
+
+/** 主人已经同意离开：`go` 里的跳转不再被 `LeaveGuard` 问第二遍。 */
+export function leaveNow(go: () => void): void {
+	confirmed = true;
+	try {
+		go();
+	} finally {
+		confirmed = false;
+	}
+}
+
+export function leaveConfirmed(): boolean {
+	return confirmed;
 }
 
 /** 主人点的、会换页的操作：没有会丢的内容就立即执行，否则先问，取消就什么也不做。 */
@@ -103,7 +234,7 @@ export function leaveThen(t: TFunction, go: () => void): void {
 		return;
 	}
 	void confirmLeave(t).then((ok) => {
-		if (ok) go();
+		if (ok) leaveNow(go);
 	});
 }
 

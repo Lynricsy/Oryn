@@ -9,6 +9,7 @@ import { BrowserRouter } from "react-router";
 import { App } from "./App";
 import { api, unwrap } from "./api/client";
 import { fetchMe, qk } from "./api/queries";
+import { LeaveGuard } from "./components/layout/LeaveGuard";
 import { ensureInitialLocale } from "./i18n";
 import { installChunkLoadTracking } from "./lib/chunk-load";
 import { installVisibilityTracking } from "./lib/clock";
@@ -82,7 +83,9 @@ async function boot() {
 		<StrictMode>
 			<QueryClientProvider client={queryClient}>
 				<BrowserRouter>
-					<App />
+					<LeaveGuard>
+						<App />
+					</LeaveGuard>
 				</BrowserRouter>
 			</QueryClientProvider>
 		</StrictMode>,

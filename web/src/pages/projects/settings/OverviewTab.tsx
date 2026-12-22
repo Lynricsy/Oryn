@@ -4,7 +4,7 @@
  * 与危险操作（归档 / 取消归档、删除；托管项目的说明写明仓库只读 / 一并删除）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { api, type Project, unwrap } from "../../../api/client";
@@ -46,6 +46,13 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 	const navigate = useNavigate();
 	const archive = useAsync();
 	const del = useAsync();
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const deleteHint = project.hosted
 		? "projectSettings.deleteHintHosted"
 		: "projectSettings.deleteHint";
@@ -137,8 +144,8 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 									);
 								});
 								if (!ok) return;
-								// 先离开本页再刷新列表：否则列表刷新后这里会短暂显示「项目不存在」
-								navigate("/projects", { replace: true });
+								// 先离开本页再刷新列表：否则列表刷新后这里会短暂显示「项目不存在」。等结果期间已经走开的不带回来
+								if (mounted.current) navigate("/projects", { replace: true });
 								void qc.invalidateQueries({ queryKey: qk.projects });
 							}}
 						>
@@ -211,7 +218,7 @@ export function OverviewTab({ project }: { project: Project }): ReactNode {
 			) : (
 				<HostedRepoCard project={project} />
 			)}
-			<DangerCard project={project} />
+			<DangerCard key={project.id} project={project} />
 		</>
 	);
 }

@@ -4,6 +4,7 @@
  * M45：电脑卡的浏览器 Profile 走 `PUT | DELETE bots/{id}/computer/profile`（被别的屏独占时说明并可改为只读借用），
  * 共享电脑说明分屏不是隔离，不用电脑时不显示。走 mock 后端（`MockBots`）。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -24,6 +25,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
 import * as download from "../../lib/artifacts/download";
+import { hasUnsavedInput } from "../../lib/leave-page";
 import { BROWSER_PROFILE_IDS, M44_IDS, M46_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { toastsStore } from "../../state/toasts";
@@ -101,6 +103,21 @@ describe("设置 → Bots", () => {
 		expect(
 			within(r).getByRole("button", { name: "归档「研究员」" }),
 		).toBeInTheDocument();
+	});
+
+	it("身份卡：工作内容改了没存算没保存，存下或改回后不算", async () => {
+		mount(`/settings/bots/${M44_IDS.researcher}`);
+		const duties = await screen.findByLabelText("工作内容");
+		await waitFor(() => expect(duties).toBeEnabled());
+		const saved = (duties as HTMLTextAreaElement).value;
+		fireEvent.change(duties, { target: { value: "写到一半" } });
+		expect(hasUnsavedInput()).toBe(true);
+		fireEvent.change(duties, { target: { value: saved } });
+		expect(hasUnsavedInput()).toBe(false);
+		fireEvent.change(duties, { target: { value: "新的工作内容" } });
+		fireEvent.click(screen.getByRole("button", { name: /保存.*工作内容/ }));
+		await waitFor(() => expect(hasUnsavedInput()).toBe(false));
+		expect(duties).toHaveValue("新的工作内容");
 	});
 
 	it("新建：名字必填；建好后直接进它的主线（M49），新 Bot 带首轮", async () => {

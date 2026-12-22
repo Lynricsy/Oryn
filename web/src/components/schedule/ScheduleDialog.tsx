@@ -55,6 +55,7 @@ import {
 } from "../../api/schedule-queries";
 import { useSpaces } from "../../api/space-queries";
 import { useSshHosts } from "../../api/ssh-queries";
+import { useBackGuard } from "../../lib/back-guard";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
@@ -627,6 +628,12 @@ function ScheduleForm({
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
+	// 有没有改动：与打开（或重新载入）时的内容比
+	const [initial, setInitial] = useState(s);
+	const dirty = JSON.stringify(s) !== JSON.stringify(initial);
+	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
+	const [guarded, setGuarded] = useState(false);
+	if (dirty && !guarded) setGuarded(true);
 	const set = useCallback(
 		<K extends keyof FormState>(k: K, v: FormState[K]) =>
 			setS((prev) => ({ ...prev, [k]: v })),
@@ -754,9 +761,25 @@ function ScheduleForm({
 		}
 		onClose();
 	};
+	/** 后退、Esc、右上角关闭与点遮罩：改过就先确认（「取消」直接放弃）。 */
+	const leave = async () => {
+		if (saving) return;
+		if (
+			!dirty ||
+			(await confirmAction({
+				title: t("schedule.discardTitle"),
+				body: t("schedule.discardBody"),
+				action: t("schedule.discard"),
+			}))
+		)
+			onClose();
+	};
+	useBackGuard(guarded, () => void leave());
 	/** 丢弃草稿，以最新定义重建表单。 */
 	const reload = () => {
-		setS(initialState(existing, target));
+		const fresh = initialState(existing, target);
+		setS(fresh);
+		setInitial(fresh);
 		setBaseRev(latestRev);
 		setRejected(false);
 		create.reset();
@@ -784,7 +807,7 @@ function ScheduleForm({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			onClose={() => void leave()}
 			title={
 				existing
 					? t("schedule.editTitle")
