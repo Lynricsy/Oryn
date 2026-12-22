@@ -5,6 +5,8 @@ export type GitStatus = Schemas["GitStatus"];
 /** status 文件项与 diff 透传 contentVersion?: string；缺失时无法据此判断内容是否相同。 */
 export type GitFileChange = Schemas["GitFileChange"];
 export type GitFileDiff = Schemas["GitFileDiff"];
+export type GitSnapshotDiff = Schemas["GitSnapshotDiff"];
+export type GitSnapshotReason = Schemas["GitSnapshotReason"];
 export type GitCommit = Schemas["GitCommit"];
 export type GitScope = Schemas["GitScope"];
 
@@ -155,6 +157,7 @@ export function getGitDiff(
 	file: Pick<GitFileChange, "path" | "oldPath">,
 	bg = false,
 	signal?: AbortSignal,
+	context?: number,
 ): Promise<GitFileDiff> {
 	return unwrap(
 		api.GET("/api/v1/orbs/{id}/git/diff", {
@@ -165,6 +168,33 @@ export function getGitDiff(
 					path: file.path,
 					oldPath: file.oldPath,
 					bg: bg || undefined,
+					context,
+				},
+			},
+			signal: requestSignal(signal),
+		}),
+	);
+}
+
+/** 只读本轮首尾快照，不传当前视图的基线或范围。未指定文件时列出净改动。 */
+export function getSnapshotDiff(
+	turn: string,
+	target: GitRepo,
+	file?: Pick<GitFileChange, "path" | "oldPath">,
+	signal?: AbortSignal,
+	context?: number,
+): Promise<GitSnapshotDiff> {
+	return unwrap(
+		api.GET("/api/v1/orbs/{id}/git/snapshot-diff", {
+			params: {
+				path: { id: target.orbId },
+				query: {
+					thread: target.threadId,
+					...repoQuery(target),
+					turn,
+					path: file?.path,
+					oldPath: file?.oldPath,
+					context,
 				},
 			},
 			signal: requestSignal(signal),

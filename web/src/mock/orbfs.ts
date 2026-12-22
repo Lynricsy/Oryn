@@ -18,7 +18,14 @@ type Node =
 	| { type: "dir"; mtime: number; mode: number }
 	| { type: "file"; data: Uint8Array; mtime: number; mode: number };
 
-type GitFile = S["GitFileChange"] & { patch: string };
+type GitFile = S["GitFileChange"] & {
+	hunk?: {
+		removed: string[];
+		added: string[];
+		before: string[];
+		after: string[];
+	};
+};
 
 interface OrbFs {
 	nodes: Map<string, Node>;
@@ -29,6 +36,10 @@ interface OrbFs {
 	};
 	/** 关联仓库的 git 假数据（挂载名 → 数据），第一次访问时生成 */
 	linked: Map<string, OrbFs["git"]>;
+	snapshots: Map<
+		string,
+		{ main: GitFile[]; core: GitFile[] } | S["GitSnapshotReason"]
+	>;
 }
 
 const enc = new TextEncoder();
@@ -80,22 +91,45 @@ function seedFiles(): Record<string, string | Uint8Array> {
 	};
 }
 
-function patchOf(
+function change(
 	path: string,
+	status: GitFile["status"],
 	removed: string[],
 	added: string[],
-	oldPath?: string,
-): string {
+	before: string[] = [],
+	after: string[] = [],
+): GitFile {
+	return {
+		path,
+		status,
+		staged: "none",
+		binary: false,
+		additions: added.length,
+		deletions: removed.length,
+		hunk: { removed, added, before, after },
+	};
+}
+
+function patchOf({ path, oldPath, hunk }: GitFile, context: number): string {
+	if (!hunk) return "";
+	const { removed, added, before, after } = hunk;
+	const offset = Math.max(0, before.length - context);
+	const leading = before.slice(offset);
+	const trailing = after.slice(0, context);
+	const common = leading.length + trailing.length;
+	const range = (count: number) =>
+		`${offset + (count + common ? 1 : 0)},${count + common}`;
 	const a = oldPath ?? path;
 	return [
 		`diff --git a/${a} b/${path}`,
 		"index 3b18e51..a1c2d3e 100644",
 		`--- a/${a}`,
 		`+++ b/${path}`,
-		`@@ -1,${removed.length + 1} +1,${added.length + 1} @@`,
+		`@@ -${range(removed.length)} +${range(added.length)} @@`,
+		...leading.map((l) => ` ${l}`),
 		...removed.map((l) => `-${l}`),
 		...added.map((l) => `+${l}`),
-		" ",
+		...trailing.map((l) => ` ${l}`),
 		"",
 	].join("\n");
 }
@@ -109,13 +143,8 @@ function seedGit(): OrbFs["git"] {
 		added: string[],
 		extra: Partial<GitFile> = {},
 	): GitFile => ({
-		path,
-		status,
+		...change(path, status, removed, added),
 		staged,
-		binary: false,
-		additions: added.length,
-		deletions: removed.length,
-		patch: patchOf(path, removed, added, extra.oldPath),
 		...extra,
 	});
 	const files: GitFile[] = [
@@ -126,13 +155,17 @@ function seedGit(): OrbFs["git"] {
 			["- orb：每线程一台机器"],
 			["- orb：每线程一台隔离机器", "- 终端 / 文件 / 改动面板"],
 		),
-		f(
-			"src/main.ts",
-			"modified",
-			"partial",
-			["\tconsole.log(greet());"],
-			['\tconsole.log(greet("oryn"));'],
-		),
+		{
+			...change(
+				"src/main.ts",
+				"modified",
+				["\tconsole.log(greet());"],
+				['\tconsole.log(greet("oryn"));'],
+				[],
+				["}", "", "main();"],
+			),
+			staged: "partial",
+		},
 		f(
 			"src/util.ts",
 			"added",
@@ -153,7 +186,6 @@ function seedGit(): OrbFs["git"] {
 			status: "modified",
 			staged: "none",
 			binary: true,
-			patch: "",
 		},
 		f("notes/todo.md", "untracked", "none", [], ["- [ ] 冻结与唤醒验收"]),
 	];
@@ -186,20 +218,6 @@ function seedGit(): OrbFs["git"] {
 function linkedGit(fs: OrbFs, mount: string): OrbFs["git"] {
 	let git = fs.linked.get(mount);
 	if (git) return git;
-	const change = (
-		path: string,
-		status: GitFile["status"],
-		removed: string[],
-		added: string[],
-	): GitFile => ({
-		path,
-		status,
-		staged: "none",
-		binary: false,
-		additions: added.length,
-		deletions: removed.length,
-		patch: patchOf(path, removed, added),
-	});
 	git = {
 		files: [
 			change(
@@ -258,6 +276,63 @@ export function seedLinkedRepo(orbId: string, mount: string): void {
 	});
 }
 
+/** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
+export function seedReviewSnapshot(
+	orbId: string,
+	turn: string,
+	round: number | "timeout",
+): void {
+	const snapshots = orbFs(orbId).snapshots;
+	if (round === "timeout") {
+		snapshots.set(turn, round);
+		return;
+	}
+	const dir = "web/src/review";
+	const first = round === 1;
+	const main = [
+		change(
+			`${dir}/a.ts`,
+			"modified",
+			[
+				`export const version = ${first ? 0 : round};`,
+				...(first ? ["export default name;"] : []),
+			],
+			[
+				`export const version = ${round + 1};`,
+				...(first ? ["export default { name };"] : []),
+			],
+			['export const name = "a";'],
+			first ? [] : ["export default { name };"],
+		),
+	];
+	const core: GitFile[] = [];
+	if (first) {
+		main.push(
+			change(`${dir}/NOTES.md`, "added", [], ["# 说明", "", "回看示例。"]),
+			{
+				...change(
+					`${dir}/c.ts`,
+					"renamed",
+					[],
+					["export const b = a;"],
+					['import a from "./a";'],
+				),
+				oldPath: `${dir}/b.ts`,
+			},
+			change(`${dir}/build.txt`, "added", [], ["ready"]),
+		);
+		core.push(
+			change(
+				"src/session.ts",
+				"modified",
+				["export const seq = 0;"],
+				["export const seq = 1;"],
+			),
+		);
+	}
+	snapshots.set(turn, { main, core });
+}
+
 function orbFs(orbId: string): OrbFs {
 	let fs = orbs.get(orbId);
 	if (fs) return fs;
@@ -293,6 +368,7 @@ function orbFs(orbId: string): OrbFs {
 		workdir: orbId.endsWith("e8") ? `${HOME}/workspace` : REPO,
 		git: seedGit(),
 		linked: new Map(),
+		snapshots: new Map(),
 	};
 	orbs.set(orbId, fs);
 	return fs;
@@ -614,13 +690,11 @@ async function handleFs(
  * 与 orbd 一致：重命名的文件只给新路径（不带 `oldPath`）时做不了重命名检测，diff 是新路径的纯新增
  * （原 patch 里的新增行与上下文行），旧侧没有任何行。
  */
-function addedOnly(path: string, patch: string): string {
-	const lines = patch
-		.split("\n")
-		.filter(
-			(l) => (l.startsWith("+") && !l.startsWith("+++")) || l.startsWith(" "),
-		)
-		.map((l) => `+${l.slice(1)}`);
+function addedOnly({ path, hunk }: GitFile): string {
+	if (!hunk) return "";
+	const lines = [...hunk.before, ...hunk.added, ...hunk.after].map(
+		(l) => `+${l}`,
+	);
 	return [
 		`diff --git a/${path} b/${path}`,
 		"new file mode 100644",
@@ -642,7 +716,13 @@ function contentVersion(
 ): string | undefined {
 	if (file.status === "deleted") return undefined;
 	const node = commit ? undefined : fs.nodes.get(`${repo}/${file.path}`);
-	const data = node?.type === "file" ? node.data : enc.encode(file.patch);
+	const hunk = file.hunk;
+	const data =
+		node?.type === "file"
+			? node.data
+			: enc.encode(
+					hunk ? [...hunk.before, ...hunk.added, ...hunk.after].join("\n") : "",
+				);
 	let h = 0x811c9dc5;
 	for (const b of data) h = Math.imul(h ^ b, 0x01000193);
 	return `mock-${(h >>> 0).toString(16)}`;
@@ -663,6 +743,14 @@ async function handleGit(
 	const mount = body ? (body.mount ?? null) : url.searchParams.get("mount");
 	if (root !== null && mount !== null)
 		return fail(400, "invalid_request", "root and mount are exclusive");
+	const q = url.searchParams;
+	const rawContext = q.get("context") ?? "3";
+	const context = Number(rawContext);
+	if (
+		(op === "diff" || op === "snapshot-diff") &&
+		(!/^\d+$/.test(rawContext) || context > 200)
+	)
+		return fail(400, "invalid_request", "context");
 	let repoDir = REPO;
 	let git = fs.git;
 	let branch = "oryn/files-panel";
@@ -676,7 +764,9 @@ async function handleGit(
 	// 目录不存在时与「不是仓库」相同
 	if (mount !== null) {
 		repoDir = `${LINKED}/${mount}`;
-		if (fs.nodes.get(repoDir)?.type !== "dir")
+		if (fs.nodes.get(repoDir)?.type !== "dir") {
+			if (op === "snapshot-diff")
+				return json({ available: false, reason: "missing" });
 			return op === "status"
 				? json({
 						repo: false,
@@ -685,6 +775,7 @@ async function handleGit(
 						truncated: false,
 					} satisfies S["GitStatus"])
 				: fail(409, "not_a_repo");
+		}
 		git = linkedGit(fs, mount);
 		branch = "oryn/session-seq";
 		base = {
@@ -699,6 +790,66 @@ async function handleGit(
 		const p = normalize(r ?? scope.workdir);
 		return p !== null && (p === REPO || p.startsWith(`${REPO}/`));
 	};
+	const fileChange = (file: GitFile, frozen: boolean, light = false) => {
+		const { hunk: _hunk, ...item } = file;
+		if (!light || frozen)
+			item.contentVersion = contentVersion(fs, repoDir, file, frozen);
+		return item;
+	};
+	const fileDiff = (
+		path: string,
+		files: GitFile[],
+		frozen: boolean,
+	): S["GitFileDiff"] => {
+		const file = files.find((f) => f.path === path);
+		if (!file) return { path, kind: "text", patch: "", truncated: false };
+		const renamed =
+			file.oldPath !== undefined && q.get("oldPath") === file.oldPath;
+		return {
+			path,
+			oldPath: renamed ? file.oldPath : undefined,
+			contentVersion: contentVersion(fs, repoDir, file, frozen),
+			kind: file.binary ? "binary" : "text",
+			patch:
+				file.oldPath !== undefined && !renamed
+					? addedOnly(file)
+					: patchOf(file, context),
+			truncated: false,
+		};
+	};
+	if (op === "snapshot-diff" && m === "GET") {
+		const turn = q.get("turn");
+		const path = q.get("path");
+		const oldPath = q.get("oldPath");
+		if (!turn || !/^[a-zA-Z0-9_-]{1,128}$/.test(turn))
+			return fail(400, "invalid_request", "turn");
+		if (
+			(oldPath !== null && path === null) ||
+			[path, oldPath].some(
+				(p) =>
+					p !== null &&
+					(!p ||
+						p.startsWith("/") ||
+						p.includes("\0") ||
+						p.split("/").includes("..")),
+			)
+		)
+			return fail(400, "invalid_request", "path");
+		const saved = inRepo(root) ? fs.snapshots.get(turn) : undefined;
+		if (!saved || typeof saved === "string")
+			return json({
+				available: false,
+				reason: saved ?? "missing",
+			} satisfies S["GitSnapshotDiff"]);
+		const files =
+			mount === null ? saved.main : mount === "oryn-core" ? saved.core : [];
+		return json({
+			available: true,
+			...(path
+				? { diff: fileDiff(path, files, true) }
+				: { files: files.map((f) => fileChange(f, true)), truncated: false }),
+		} satisfies S["GitSnapshotDiff"]);
+	}
 	if (op === "status" && m === "GET") {
 		if (!inRepo(root))
 			return json({
@@ -727,17 +878,9 @@ async function handleGit(
 			head: git.commits[0]?.sha,
 			base,
 			scope,
-			files: [...byPath.values()].map((file) => {
-				const { patch: _patch, ...change } = file;
-				if (!light || scope === "commit")
-					change.contentVersion = contentVersion(
-						fs,
-						repoDir,
-						file,
-						scope === "commit",
-					);
-				return change;
-			}),
+			files: [...byPath.values()].map((f) =>
+				fileChange(f, scope === "commit", light),
+			),
 			truncated: false,
 		} satisfies S["GitStatus"]);
 	}
@@ -751,27 +894,7 @@ async function handleGit(
 						c.sha.startsWith(url.searchParams.get("commit") ?? "-"),
 					)?.files ?? [])
 				: [...git.files, ...git.commits.flatMap((c) => c.files)];
-		const f = pool.find((x) => x.path === path);
-		if (!f)
-			return json({
-				path,
-				kind: "text",
-				patch: "",
-				truncated: false,
-			} satisfies S["GitFileDiff"]);
-		const renamed =
-			f.oldPath !== undefined && url.searchParams.get("oldPath") === f.oldPath;
-		return json({
-			path: f.path,
-			oldPath: renamed ? f.oldPath : undefined,
-			contentVersion: contentVersion(fs, repoDir, f, scope === "commit"),
-			kind: f.binary ? "binary" : "text",
-			patch:
-				f.oldPath !== undefined && !renamed
-					? addedOnly(f.path, f.patch)
-					: f.patch,
-			truncated: false,
-		} satisfies S["GitFileDiff"]);
+		return json(fileDiff(path, pool, scope === "commit"));
 	}
 	if (op === "commits" && m === "GET") {
 		if (!inRepo(root)) return fail(409, "not_a_repo");
@@ -789,7 +912,7 @@ async function handleGit(
 	return fail(404, "not_found", `mock: ${m} git/${op}`);
 }
 
-const ROUTE = /^\/api\/v1\/orbs\/([^/]+)\/(fs|git)\/([a-z]+)$/;
+const ROUTE = /^\/api\/v1\/orbs\/([^/]+)\/(fs|git)\/([a-z-]+)$/;
 
 /**
  * 线程决定的范围：runner 的 orb（M11b）给 `cwd`（家目录与工作目录都是它；缺 `thread` 等错误直接给 Response）；

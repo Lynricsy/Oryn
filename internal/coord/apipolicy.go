@@ -162,7 +162,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("thread-files", opDeny, deny("SQLite previews are for the owner's file browser; ask the thread to inspect the database"),
 		"listOrbSQLiteTables", "getOrbSQLiteSchema", "getOrbSQLiteRows")
 	set("thread-files", opDeny, deny(denyNative("write_thread_file or put_thread_file")), "writeOrbFile")
-	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff")
+	set("thread-files", opDeny, deny(denyNative("get_thread_changes")), "getOrbGitStatus", "getOrbGitDiff", "getOrbGitSnapshotDiff")
 
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",

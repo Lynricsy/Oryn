@@ -134,6 +134,8 @@ func (r *Runtime) serveSocket(ctx context.Context) {
 
 func (r *Runtime) handleSock(ctx context.Context, method string, params json.RawMessage, out *orbsock.Responder) (any, error) {
 	switch method {
+	case orbsock.MethodSnapshotCapture, orbsock.MethodSnapshotConfirm:
+		return r.snapshotCall(ctx, method, params)
 	case orbsock.MethodSetupRerun:
 		var p orbsock.RerunParams
 		if err := decodeSock(params, &p); err != nil {

@@ -2571,6 +2571,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/git/snapshot-diff": {
+        parameters: {
+            query?: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+         * @description 不读当前工作区，不唤醒 orb。参数错误 → 400，orb 未就绪 → 409 `orb_not_ready`。
+         *     未拍、快照不完整或已清理等情况返回 200，`available=false` 并带 `reason`。
+         */
+        get: operations["getOrbGitSnapshotDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/git/commits": {
         parameters: {
             query?: {
@@ -18657,10 +18687,28 @@ export interface components {
              * @enum {string}
              */
             kind: "text" | "binary" | "large";
-            /** @description unified diff（`-U3`），≤1MiB */
+            /** @description unified diff（默认 `-U3`），≤1MiB */
             patch: string;
             /** @description patch 超过 1MiB，在最后一个换行处截断 */
             truncated: boolean;
+        };
+        /**
+         * @description `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+         *     `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+         * @enum {string}
+         */
+        GitSnapshotReason: "missing" | "incomplete" | "timeout" | "too_many_files" | "misaligned" | "git_error";
+        /**
+         * @description 不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+         *     和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+         */
+        GitSnapshotDiff: {
+            available: boolean;
+            reason?: components["schemas"]["GitSnapshotReason"];
+            files?: components["schemas"]["GitFileChange"][];
+            /** @description 文件列表是否截断 */
+            truncated?: boolean;
+            diff?: components["schemas"]["GitFileDiff"];
         };
         GitCommit: {
             sha: string;
@@ -21858,6 +21906,8 @@ export interface components {
         GitDiffPathQuery: string;
         /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
         GitDiffOldPathQuery: string;
+        /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+        GitDiffContextQuery: number;
         /** @description 分支、标签或提交 sha；缺省 = 仓库状态里的 `baseBranch` */
         RepoRefQuery: string;
         /** @description 仓库内相对路径；空 = 根 */
@@ -25627,6 +25677,8 @@ export interface operations {
                 path: components["parameters"]["GitDiffPathQuery"];
                 /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
                 oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
                 /** @description 后台请求（轮询用）：orb 不可用时直接 409 `orb_not_ready`，不唤醒、不计用户交互。接受 `1` / `true` */
                 bg?: components["parameters"]["OrbBackgroundQuery"];
             };
@@ -25645,6 +25697,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GitFileDiff"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOrbGitSnapshotDiff: {
+        parameters: {
+            query: {
+                /**
+                 * @description 发起请求的线程（M11b）：须是该 orb 上的线程（否则 400 `invalid_request`）；该线程有工作目录（`Thread.cwd`）时，
+                 *     控制面以请求头 `X-Oryn-Workdir` 把它转给 orbd，文件与改动的范围、`root` 的缺省值随之改为该目录。
+                 *     runner 的 orb 必须带（否则 400 `thread_required`）；普通 orb 可省略，行为与 M3 相同。
+                 */
+                thread?: components["parameters"]["OrbThreadQuery"];
+                /** @description 仓库所在目录（同 `FsPathQuery` 的路径规则）；缺省 = orb 当前工作目录 */
+                root?: components["parameters"]["GitRootQuery"];
+                /**
+                 * @description M53：关联仓库的挂载名，仓库为 `$HOME/workspace/linked/<mount>`；与 `root` 同时给出 → 400。目录不存在时结果同「不是仓库」。
+                 *     控制面代理在带 `mount` 时按 orb 的挂载取该关联项目的 `baseBranch` 补 `base`；orb 没有这个挂载 → 404。
+                 */
+                mount?: components["parameters"]["GitMountQuery"];
+                /** @description 本轮首条用户消息的 entryId */
+                turn: string;
+                /** @description 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff */
+                path?: string;
+                /** @description 重命名 / 复制前的路径（`GitFileChange.oldPath`） */
+                oldPath?: components["parameters"]["GitDiffOldPathQuery"];
+                /** @description unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行 */
+                context?: components["parameters"]["GitDiffContextQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 快照对比结果或不可用原因 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitSnapshotDiff"];
                 };
             };
             default: components["responses"]["Error"];

@@ -3029,6 +3029,7 @@ paths:
         - { $ref: '#/components/parameters/GitBaseQuery' }
         - { $ref: '#/components/parameters/GitDiffPathQuery' }
         - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
         - { $ref: '#/components/parameters/OrbBackgroundQuery' }
       responses:
         '200':
@@ -3036,6 +3037,38 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GitFileDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/git/snapshot-diff:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - { $ref: '#/components/parameters/OrbThreadQuery' }
+    get:
+      tags: [orbs]
+      operationId: getOrbGitSnapshotDiff
+      summary: 对比一轮首尾两份工作区快照，列出净改动或读取单个文件的 diff
+      description: |
+        不读当前工作区，不唤醒 orb。参数错误 → 400，orb 未就绪 → 409 `orb_not_ready`。
+        未拍、快照不完整或已清理等情况返回 200，`available=false` 并带 `reason`。
+      parameters:
+        - { $ref: '#/components/parameters/GitRootQuery' }
+        - { $ref: '#/components/parameters/GitMountQuery' }
+        - name: turn
+          in: query
+          required: true
+          description: 本轮首条用户消息的 entryId
+          schema: { type: string, pattern: '^[a-zA-Z0-9_-]{1,128}$' }
+        - name: path
+          in: query
+          description: 仓库内相对路径；省略时列出改动文件，提供时返回该文件的 diff
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - { $ref: '#/components/parameters/GitDiffOldPathQuery' }
+        - { $ref: '#/components/parameters/GitDiffContextQuery' }
+      responses:
+        '200':
+          description: 快照对比结果或不可用原因
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitSnapshotDiff' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/orbs/{id}/git/commits:
     parameters:
@@ -12643,6 +12676,11 @@ components:
       in: query
       description: 重命名 / 复制前的路径（`GitFileChange.oldPath`）
       schema: { type: string, maxLength: 4096 }
+    GitDiffContextQuery:
+      name: context
+      in: query
+      description: unified diff 每处改动前后各保留的上下文行数（`git diff -U<n>`）；0 表示只显示改动行
+      schema: { type: integer, minimum: 0, maximum: 200, default: 3 }
     RepoRefQuery:
       name: ref
       in: query
@@ -23952,10 +23990,35 @@ components:
           enum: [text, binary, large]
         patch:
           type: string
-          description: unified diff（`-U3`），≤1MiB
+          description: unified diff（默认 `-U3`），≤1MiB
         truncated:
           type: boolean
           description: patch 超过 1MiB，在最后一个换行处截断
+    GitSnapshotReason:
+      type: string
+      description: |
+        `missing` 未拍、已清理或不是仓库；`incomplete` 尚未收拍或未确认；`timeout` 拍摄超时；
+        `too_many_files` 改动超过 5000 个文件；`misaligned` 回合边界错位；`git_error` Git 操作失败。
+      enum: [missing, incomplete, timeout, too_many_files, misaligned, git_error]
+      x-enum-varnames: [GitSnapshotMissing, GitSnapshotIncomplete, GitSnapshotTimeout, GitSnapshotTooManyFiles, GitSnapshotMisaligned, GitSnapshotGitError]
+    GitSnapshotDiff:
+      type: object
+      required: [available]
+      description: |
+        不可用时只返回 `available=false` 与 `reason`。可用时，不带 `path` 返回 `files`（无改动为 `[]`）
+        和 `truncated`，带 `path` 返回 `diff`。文件的 `contentVersion` 标识收拍树中的内容。
+      properties:
+        available: { type: boolean }
+        reason: { $ref: '#/components/schemas/GitSnapshotReason' }
+        files:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/GitFileChange' }
+          x-go-type-skip-optional-pointer: false
+        truncated:
+          type: boolean
+          description: 文件列表是否截断
+        diff: { $ref: '#/components/schemas/GitFileDiff' }
     GitCommit:
       type: object
       required: [sha, shortSha, subject, authorName, authorEmail, ts]
