@@ -78,7 +78,7 @@ func assertNoSecrets(t *testing.T, text, where string) {
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
 // 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡，
-// <F> 目标线程存进文件库的共享文件（名称与正文带凭据）。
+// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<R> 协调者笔记当前的修订号。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -119,7 +119,10 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 	},
-	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolListProjects:   {{args: `{}`, masked: true}},
+	ToolReadSpaceNotes: {{args: `{}`, masked: true}},
+	ToolUpdateSpaceNotes: {{args: `{"text":"<E>","baseRevision":<R>}`}, {args: `{"text":"<E>"}`, code: CodeInvalid},
+		{args: `{"text":"<E>","baseRevision":999}`, code: CodeConflict}},
 	ToolListModels: {
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
@@ -165,7 +168,8 @@ func (l *leakySpace) readable() {
 	l.c.SetReadSecrets(fakeReadSecrets{threads: l.targets}, fakeReadSecrets{})
 }
 
-// target 建一条标题与正文带凭据的线程、两种名称与提示词带凭据的定时与一条用量记录，返回 toolCase 占位的替换器。
+// target 建一条标题与正文带凭据的线程、两种名称与提示词带凭据的定时与一条用量记录，把协调者的笔记写成带凭据的，返回
+// toolCase 占位的替换器。
 func (l *leakySpace) target() *strings.Replacer {
 	l.t.Helper()
 	text := untrustedMark + " " + fakeAll
@@ -186,7 +190,13 @@ func (l *leakySpace) target() *strings.Replacer {
 	file, err := l.lib.Put(l.ctx, library.PutParams{Name: untrustedMark + " " + fakeChatSecret + ".txt", Scope: library.ScopeShared, Source: library.SourceOrb,
 		SourceThreadID: w.ID, R: strings.NewReader("key " + text)})
 	require.NoError(l.t, err)
-	return strings.NewReplacer("<F>", file.ID, "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+	n, err := l.c.loadSpaceNotes(l.ctx, *l.chat.SpaceID)
+	require.NoError(l.t, err)
+	n, err = l.c.writeSpaceNotes(l.ctx, *l.chat.SpaceID, func(q *db.Queries) (int64, error) {
+		return q.SetSpaceAgentNotes(l.ctx, db.SetSpaceAgentNotesParams{SpaceID: *l.chat.SpaceID, Notes: untrustedMark + " " + fakeShared, BaseRevision: n.NotesRevision})
+	})
+	require.NoError(l.t, err)
+	return strings.NewReplacer("<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
 }
 
 func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
