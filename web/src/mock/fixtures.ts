@@ -2336,6 +2336,7 @@ export function mainState(): SessionState {
 		sessionId: "s1",
 		autoCompactionEnabled: true,
 		autoRetryEnabled: true,
+		loop: null,
 		...mockSpeedCaps("anthropic"),
 		extendedContextEnabled: false,
 		computerActive: false,
