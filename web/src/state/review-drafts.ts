@@ -325,7 +325,7 @@ export function relocateComments(
 	sides: ReviewSides | ReviewSidesAt,
 ): ReviewComment[] {
 	let changed = false;
-	const next = comments.map((c) => {
+	const next = comments.map((c): ReviewComment => {
 		if (c.path !== path || c.status === "done") return c;
 		const at =
 			typeof sides === "function" ? sides(c.context ?? DIFF_CONTEXT) : sides;
