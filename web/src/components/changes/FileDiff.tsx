@@ -626,11 +626,11 @@ export function FileDiff({
 			(c.side === "old" ? byOld : byNew).get(c.line) ?? null;
 	}, [model]);
 	const marks = useMemo(() => {
-		const s = new Set<number>();
+		const s = new Set<RowMark>();
 		for (const c of comments) {
 			if (c.status !== "open") continue;
 			const r = rowOfComment(c);
-			if (r !== null) s.add(r);
+			if (r !== null) s.add(`${c.side}:${r}`);
 		}
 		return s;
 	}, [comments, rowOfComment]);
@@ -843,7 +843,7 @@ export function PatchView({
 	error: unknown;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	/** 加标记的行下标（有待改评论的行） */
-	marks?: ReadonlySet<number>;
+	marks?: ReadonlySet<RowMark>;
 	/** 把某行滚到视野中间（`n` 变化即再滚一次） */
 	scrollTo?: { row: number; n: number } | null;
 	/** 并排显示（左旧右新，带行号，长行折行） */
@@ -913,6 +913,9 @@ export function PatchView({
 /** 缺省字号下的行高；实际行高按 `.tv-diff` 的字号量出来（随「文字大小」缩放），绝对定位后行高必须确定。 */
 export const DIFF_ROW_PX = 18;
 /** 「展开上下文」行比文字行高出的部分（px），留出好点按的高度。 */
+/** 有待改评论的行：补丁行号连同评论在哪一侧（并排时上下文行两侧都有）。 */
+type RowMark = `${ReviewSide}:${number}`;
+
 const EXPAND_EXTRA_PX = 10;
 const OVERSCAN = 40;
 
@@ -1011,7 +1014,7 @@ function VirtualPatch({
 	patch: string;
 	truncated: boolean;
 	scrollRef: RefObject<HTMLDivElement | null>;
-	marks?: ReadonlySet<number>;
+	marks?: ReadonlySet<RowMark>;
 	scrollTo?: { row: number; n: number } | null;
 	split: boolean;
 	model?: PatchModel;
@@ -1130,8 +1133,6 @@ function VirtualPatch({
 		const p = parsed.lines[row];
 		const kind = p?.kind;
 		const no = side === "old" ? p?.old : p?.new;
-		// 上下文行两侧都显示：评论标记只画在新文件一侧
-		const marked = marks?.has(row) && !(kind === "context" && side === "old");
 		return (
 			<div
 				data-row={row}
@@ -1141,7 +1142,8 @@ function VirtualPatch({
 						? ""
 						: `${no} ${kind === "add" ? "+" : kind === "del" ? "−" : " "}`
 				}
-				data-comment={marked ? "" : undefined}
+				// 上下文行两侧都显示：标记画在评论所在的那一侧
+				data-comment={marks?.has(`${side}:${row}`) ? "" : undefined}
 				data-ctx-touch=""
 				className={`tv-diff-cell${kind === "add" || kind === "del" ? ` tv-diff-row--${kind}` : kind === "note" ? " tv-diff-row--hunk" : ""}`}
 			>
@@ -1241,12 +1243,14 @@ function VirtualPatch({
 						);
 					const cls = classes[r.row] ?? "";
 					const text = lines[r.row] ?? "";
+					const marked =
+						marks?.has(`old:${r.row}`) || marks?.has(`new:${r.row}`);
 					return (
 						<div
 							key={v.key}
 							data-index={v.index}
 							data-row={r.row}
-							data-comment={marks?.has(r.row) ? "" : undefined}
+							data-comment={marked ? "" : undefined}
 							data-ctx-touch=""
 							className={`tv-diff-row${cls ? ` tv-diff-row${cls}` : ""}`}
 							style={{
@@ -1261,7 +1265,7 @@ function VirtualPatch({
 								height: rowPx,
 								lineHeight: `${rowPx}px`,
 								// 有待改评论的行：左侧一道强调色
-								boxShadow: marks?.has(r.row)
+								boxShadow: marked
 									? "inset 3px 0 0 var(--color-accent)"
 									: undefined,
 							}}

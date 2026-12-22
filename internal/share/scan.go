@@ -116,7 +116,7 @@ const (
 func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (apigen.ShareScan, error) {
 	res := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
 	needles := s.vaultNeedles(ctx)
-	addFindings(&res, scanText(titleFindingID, sc.title, needles))
+	addFindings(&res, scanText(titleFindingID, sc.title, needles, nil))
 	after := int64(0)
 	for {
 		// 按字节分页：扫描只需逐条看，没必要一次把 rangeBatch 条完整 payload 读进内存
@@ -126,7 +126,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 		}
 		for _, e := range es {
 			res.Scanned++
-			addFindings(&res, scanEntry(e, needles))
+			addFindings(&res, scanEntry(e, needles, nil))
 		}
 		release()
 		if !more || len(es) == 0 {
@@ -135,7 +135,7 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment) (ap
 		after = es[len(es)-1].Seq
 	}
 	for _, a := range atts {
-		addFindings(&res, scanText(attachmentFindingPrefix+a.ID, a.Name, needles))
+		addFindings(&res, scanText(attachmentFindingPrefix+a.ID, a.Name, needles, nil))
 	}
 	return res, nil
 }
@@ -149,10 +149,11 @@ func addFindings(res *apigen.ShareScan, fs []apigen.ShareFinding) {
 }
 
 // scanEntry 返回一条条目的全部命中（先 vault_secret，再按规则表顺序）。
-func scanEntry(e transcript.Entry, needles []vaultNeedle) []apigen.ShareFinding {
+// 给了 seen 时按值累计次数，供导出与成品文件对账。
+func scanEntry(e transcript.Entry, needles []vaultNeedle, seen map[matchKey]int) []apigen.ShareFinding {
 	var role, tool *string
 	located := false
-	return scanBytes([]byte(e.Payload), needles, func(f apigen.ShareFinding) apigen.ShareFinding {
+	return scanBytes([]byte(e.Payload), needles, seen, func(f apigen.ShareFinding) apigen.ShareFinding {
 		if !located {
 			located = true
 			if m, ok := transcript.ParseMessage(e); ok {
@@ -170,11 +171,11 @@ func scanEntry(e transcript.Entry, needles []vaultNeedle) []apigen.ShareFinding 
 }
 
 // scanText 扫描一段纯文本（标题、附件名），命中项的 entryId 为 id、seq 为 0。
-func scanText(id, text string, needles []vaultNeedle) []apigen.ShareFinding {
+func scanText(id, text string, needles []vaultNeedle, seen map[matchKey]int) []apigen.ShareFinding {
 	if text == "" {
 		return nil
 	}
-	return scanBytes([]byte(text), needles, func(f apigen.ShareFinding) apigen.ShareFinding {
+	return scanBytes([]byte(text), needles, seen, func(f apigen.ShareFinding) apigen.ShareFinding {
 		f.EntryID = id
 		return f
 	})
@@ -192,7 +193,7 @@ func (s *Service) ScanContent(ctx context.Context, files map[string][]byte) apig
 	sort.Strings(paths)
 	for _, p := range paths {
 		res.Scanned++
-		for _, f := range scanBytes(files[p], needles, func(f apigen.ShareFinding) apigen.ShareFinding {
+		for _, f := range scanBytes(files[p], needles, nil, func(f apigen.ShareFinding) apigen.ShareFinding {
 			f.EntryID = p
 			return f
 		}) {
@@ -206,27 +207,59 @@ func (s *Service) ScanContent(ctx context.Context, files map[string][]byte) apig
 	return res
 }
 
-// scanBytes 对 p 跑 vault_secret 与规则表，每条命中的规则经 locate 补上位置信息后返回。
-func scanBytes(p []byte, needles []vaultNeedle, locate func(apigen.ShareFinding) apigen.ShareFinding) []apigen.ShareFinding {
-	var out []apigen.ShareFinding
+// matchKey 标识一个命中的值，只在内存里用来对账：规则命中用原文，密钥库命中用密钥名。
+type matchKey struct {
+	rule  apigen.ShareFindingRule
+	value string
+}
+
+// countMatches 按值统计 p 里的命中次数（同 scanBytes 的口径），按规则首次命中的顺序交给 visit。
+func countMatches(p []byte, needles []vaultNeedle, visit func(k matchKey, preview string, n int)) {
 	for _, nd := range needles {
 		n := bytes.Count(p, nd.raw)
 		if nd.escaped != nil {
 			n += bytes.Count(p, nd.escaped)
 		}
 		if n > 0 {
-			name := nd.name
-			out = append(out, locate(apigen.ShareFinding{Rule: apigen.ShareFindingRuleVaultSecret, Preview: nd.preview, Count: n, SecretName: &name}))
+			visit(matchKey{rule: apigen.ShareFindingRuleVaultSecret, value: nd.name}, nd.preview, n)
 		}
 	}
 	for _, r := range scanRules {
-		ms := r.re.FindAllSubmatchIndex(p, -1)
-		if len(ms) > 0 {
-			m := ms[0]
-			out = append(out, locate(apigen.ShareFinding{Rule: r.name, Preview: redact(string(p[m[2*r.group]:m[2*r.group+1]])), Count: len(ms)}))
+		for _, m := range r.re.FindAllSubmatchIndex(p, -1) {
+			v := string(p[m[2*r.group]:m[2*r.group+1]])
+			visit(matchKey{rule: r.name, value: v}, redact(v), 1)
 		}
 	}
+}
+
+// scanBytes 对 p 跑 vault_secret 与规则表，每条命中的规则经 locate 补上位置信息后返回。
+// seen 不为 nil 时累加每个值的次数。
+func scanBytes(p []byte, needles []vaultNeedle, seen map[matchKey]int, locate func(apigen.ShareFinding) apigen.ShareFinding) []apigen.ShareFinding {
+	var out []apigen.ShareFinding
+	countMatches(p, needles, func(k matchKey, preview string, n int) {
+		if seen != nil {
+			seen[k] += n
+		}
+		out = mergeFinding(out, k, preview, n)
+	})
+	for i := range out {
+		out[i] = locate(out[i])
+	}
 	return out
+}
+
+// mergeFinding 把一处命中并进 out：同一规则（密钥库另按名称）合成一项，预览取第一处。命中按规则成批到来，只需看最后一项。
+func mergeFinding(out []apigen.ShareFinding, k matchKey, preview string, n int) []apigen.ShareFinding {
+	vault := k.rule == apigen.ShareFindingRuleVaultSecret
+	if last := len(out) - 1; !vault && last >= 0 && out[last].Rule == k.rule {
+		out[last].Count += n
+		return out
+	}
+	f := apigen.ShareFinding{Rule: k.rule, Preview: preview, Count: n}
+	if vault {
+		f.SecretName = &k.value
+	}
+	return append(out, f)
 }
 
 // RedactPlaceholder 是 RedactText 替换命中片段用的占位符。

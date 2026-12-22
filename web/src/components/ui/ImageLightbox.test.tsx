@@ -45,6 +45,23 @@ describe("ImageLightbox / ImageViewer", () => {
 		expect(screen.getByRole("button", { name: "60%" })).toBeTruthy();
 	});
 
+	it("减少动效时缩略图直接滚到位", () => {
+		const scroll = vi.fn();
+		Element.prototype.scrollIntoView = scroll;
+		document.documentElement.dataset.motion = "reduce";
+		render(
+			<ImageLightbox
+				images={[
+					{ src: IMG_A, alt: "甲" },
+					{ src: IMG_B, alt: "乙" },
+				]}
+				onClose={() => {}}
+			/>,
+		);
+		delete document.documentElement.dataset.motion;
+		expect(scroll.mock.lastCall?.[0]).toMatchObject({ behavior: "auto" });
+	});
+
 	it("单图模式下渲染图片、标题，支持键盘缩放、旋转、底纹切换与 Esc 关闭", () => {
 		let closed = false;
 		render(
