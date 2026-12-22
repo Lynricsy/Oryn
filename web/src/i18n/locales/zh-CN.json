@@ -11237,6 +11237,11 @@
 		"download": "下载",
 		"libraryOnly": "不能显示：只支持本对话附件和共享文件",
 		"libraryOnlyNamed": "{{name}}（不能显示：只支持本对话附件和共享文件）",
+		"externalImage": "外部图片",
+		"externalVideo": "外部视频",
+		"externalAudio": "外部音频",
+		"openExternal": "在新标签打开 {{url}}",
+		"renderDiagram": "渲染图表（可能加载外部图片）",
 		"refUnavailable": "对象不存在或无权查看"
 	},
 	"threadExport": {
