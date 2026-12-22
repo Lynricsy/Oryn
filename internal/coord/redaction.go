@@ -71,7 +71,7 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 
 // errSecretUnreadable 是有密钥解不开时的错误：重试没有用，说明要找主人处理什么。
 var errSecretUnreadable = errf(CodeCoordinatorUnavailable, "a secret stored in Oryn cannot be decrypted, so thread content cannot be checked for secrets and is withheld from Space coordinators. "+
-	"Retrying will not help: tell the owner to re-enter or delete the unreadable secret (the server log names it)")
+	"Retrying will not help: tell the owner to re-enter or delete the unreadable secret (a chat secret, a vault secret or an SSH host password; the server log names it)")
 
 // redactUnavailable 记下原因（错误只来自读库与解密，不含值），给调用方一个不带密钥名的错误。
 func redactUnavailable(threadID string, err error) error {

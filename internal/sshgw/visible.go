@@ -282,7 +282,7 @@ func (s *Service) Secrets(ctx context.Context) (map[string]string, error) {
 		}
 		plain, err := s.cfg.Box.Open(passwordAAD(h.ID), h.PasswordEnc)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("解密 SSH 主机 %s 的密码: %w", h.Name, err)
 		}
 		k := "ssh/host/" + h.Name + "/password"
 		if _, dup := out[k]; dup {
