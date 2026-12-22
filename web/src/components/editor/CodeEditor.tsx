@@ -17,6 +17,7 @@ import {
 	EditorState,
 	type Extension,
 	Prec,
+	type StateEffect,
 } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -236,6 +237,13 @@ const highlight = HighlightStyle.define([
 	{ tag: tags.emphasis, fontStyle: "italic" },
 ]);
 
+/** 重配会改变行高或重建视图的扩展，视野最上面那一行留在原处。 */
+function keepScroll(v: EditorView, effects: StateEffect<unknown>): void {
+	const at = v.scrollSnapshot();
+	v.dispatch({ effects });
+	v.dispatch({ effects: at });
+}
+
 export default function CodeEditor({
 	value,
 	path,
@@ -310,13 +318,13 @@ export default function CodeEditor({
 		};
 	}, []);
 
+	const appliedLanguage = useRef(i18n.language);
 	const appliedScale = useRef(scale);
 	useEffect(() => {
 		if (appliedScale.current === scale) return;
 		appliedScale.current = scale;
-		view.current?.dispatch({
-			effects: size.current.reconfigure(sizeTheme(scale)),
-		});
+		if (view.current)
+			keepScroll(view.current, size.current.reconfigure(sizeTheme(scale)));
 	}, [scale]);
 
 	const lastEmitted = useRef<string | null>(null);
@@ -348,12 +356,14 @@ export default function CodeEditor({
 		});
 	}, [jumpTo?.n]);
 
-	// 界面语言切换：重新配置内置文案（已打开的搜索面板随之更新）
+	// 界面语言切换：重新配置内置文案（已打开的搜索面板随之更新）。文案一变 CodeMirror 就重建整个视图，滚动位置和还没执行的
+	// 滚动目标都会丢：挂载时文案已是当前语言，不重配，否则首次打开的跳行停在第 1 行
 	// biome-ignore lint/correctness/useExhaustiveDependencies: t 随 language 变化
 	useEffect(() => {
-		view.current?.dispatch({
-			effects: phrases.current.reconfigure(phrasesFor(t)),
-		});
+		const v = view.current;
+		if (!v || appliedLanguage.current === i18n.language) return;
+		appliedLanguage.current = i18n.language;
+		keepScroll(v, phrases.current.reconfigure(phrasesFor(t)));
 	}, [i18n.language]);
 
 	useEffect(() => {
