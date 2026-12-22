@@ -116,7 +116,7 @@ sudo -u oryn orynd --config /etc/oryn/orynd.yaml coordinator check   # root 部�
 
 | 层 | 内容 |
 |---|---|
-| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `read,write`；全局助手的是 `read,write,web_search,generate_image`。环境变量从零构造 |
+| 启动开关 | omp 以 `--no-tools --tools <内置工具> --no-skills --no-extensions --no-rules --no-context-files --no-lsp` 启动。Space 协调者的内置工具只有 `read,write,todo`；全局助手的是 `read,write,web_search,generate_image`。环境变量从零构造 |
 | 文件 | 每次协调 Agent 启动前重写下发的 `models.yml`、`config.yml`（只有占位密钥）与 `mcp.json`；全局助手文件库同步到 `~/library/{shared,threads}/`（只读）；cwd 是空目录 |
 | 控制面 | 协调线程的 RPC 命令走白名单；`bash`、`eval`、终端、设置写入等命令到不了 omp |
 | Landlock | 只有本环境的 `<dir>/homes/<orb id>` 可写（不可执行）；可执行的只有 omp 本体与它的 ELF 解释器；少量系统目录只读可见；ABI ≥ 4 时 TCP 只能 connect `egress_port`、不能 bind 任何端口；ABI ≥ 6 时信号不出沙箱 |
