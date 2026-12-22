@@ -163,7 +163,12 @@ describe("useAttachments", () => {
 		);
 		expect(result.current.attachmentIds).toEqual(["att_a", "att_b"]);
 		expect(result.current.contents).toEqual([
-			{ type: "image", data: "AAAA", mimeType: "image/webp" },
+			{
+				type: "image",
+				data: "AAAA",
+				mimeType: "image/webp",
+				orynRef: "att_a",
+			},
 		]);
 		expect(result.current.items.map((i) => i.fileOnly ?? false)).toEqual([
 			false,

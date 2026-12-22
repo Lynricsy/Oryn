@@ -232,6 +232,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 			return apigen.Thread{}, asThreadErr(err)
 		}
 	}
+	if err := CheckWithheld(ctx, s.st.Q, "", imageRefs(p.Images)); err != nil {
+		return apigen.Thread{}, err
+	}
 	if p.BotOnly && (p.OriginBotID == "" || p.ProjectID != "" || p.SpaceID != "") {
 		return apigen.Thread{}, errf("invalid", "a bot-only thread needs an origin bot and no project or space")
 	}

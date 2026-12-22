@@ -20,7 +20,7 @@ import (
 // 同源见 lineage.go。
 //
 // 把关分两层，都查这份记录、与它属于哪个输入框无关：
-//   - 受理时：command（WS 与 REST 的全部消息命令、引导子 agent）、Create、CreateCoordinator、ClaimSpare；
+//   - 受理时（连同内联图片的来源）：command（WS 与 REST 的全部消息命令、引导子 agent）、Create、CreateCoordinator、ClaimSpare；
 //   - 真正交出时：绑定附件（attachments.Bind，建线程的事务与每次投递都经过它）、绑定文件库文件（libraryBlockTx）、
 //     文件库同步进协调宿主的清单、协调者工具取库文件。受理之后才登记的由这一层拦住。
 //
@@ -84,21 +84,6 @@ func CheckWithheld(ctx context.Context, q *db.Queries, threadID string, refs []s
 	}
 	return attachmentRefsError(CodeAttachmentWithheld,
 		"not sent: this version of a redacted image does not include every redaction and is withheld ("+strings.Join(hit, ", ")+"); remove it, or confirm it in the composer first", hit)
-}
-
-// withoutWithheldImages 用于附件没投递成、消息仍降级发出时：附件里有不可发送的（或查不出来）就去掉帧里的全部内联图片——
-// 图片的内联副本随帧走、不带附件 id，分不出哪张是它的。
-func (s *Service) withoutWithheldImages(ctx context.Context, frame []byte, ids []string) []byte {
-	if hit, err := s.st.Q.ListWithheldAmong(ctx, ids); err == nil && len(hit) == 0 {
-		return frame
-	}
-	var m map[string]json.RawMessage
-	if json.Unmarshal(frame, &m) != nil {
-		return frame // 帧在受理时已校验过
-	}
-	delete(m, "images")
-	out, _ := json.Marshal(m)
-	return out
 }
 
 // withheldScope 是记录所属的输入框：线程，或首页（threadID = HomeComposerID，外键列为 NULL）。
