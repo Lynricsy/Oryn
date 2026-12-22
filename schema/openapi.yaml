@@ -4803,6 +4803,62 @@ paths:
               schema: { $ref: '#/components/schemas/GenerativeUISettings' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/settings/health:
+    get:
+      tags: [settings]
+      operationId: getHealthSettings
+      summary: 健康数据的同意与同步状态
+      description: 尚未初始化所有者时为未同意。
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthSettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putHealthSettings
+      summary: 同意或撤回健康数据的使用
+      description: |
+        独立于 AI 数据共享同意，缺省关闭。`enabled = true` 记录同意时间（已同意时不变）；`false` 撤回同意，并在同一个事务里删除
+        服务器上的全部健康数据（已写进对话的内容不删）。尚未初始化所有者 → 409。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HealthSettingsUpdate' }
+      responses:
+        '200':
+          description: 写入后的状态
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthSettings' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/health-data/days:
+    put:
+      tags: [settings]
+      operationId: putHealthDays
+      summary: 上传健康数据的每日汇总（iOS App）
+      description: |
+        只接受设备令牌（其它主体 403 `forbidden`）；主人没有同意 → 403 `health_consent_required`。用 `items` 整体替换这台设备在
+        `[from, to]`（至多 100 天）内的数据：范围内没有出现的指标视为已从「健康」里删除。同一天同一指标只能出现一次。
+      security:
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HealthDaysUpload' }
+      responses:
+        '204': { description: 已写入 }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/settings/notification-summary:
     get:
       tags: [settings]
@@ -16234,6 +16290,80 @@ components:
           description: |
             issue #9：回合中途 agent 进程崩溃、orbd 自动重启后，是否接着把被打断的一轮跑完（每轮至多一次；缺省开启）。
             关闭时线程停在错误状态（`agent_crashed`），等主人决定
+    HealthSettings:
+      type: object
+      required: [consentedAt, lastSyncAt, metrics]
+      properties:
+        consentedAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: 同意的时间（Unix 毫秒）；null = 未同意或已撤回
+        lastSyncAt:
+          type: integer
+          format: int64
+          nullable: true
+          description: 最近一次上传的时间（Unix 毫秒）；null = 还没有同步过
+        metrics:
+          type: array
+          items: { $ref: '#/components/schemas/HealthMetric' }
+          description: 服务器上有数据的指标
+    HealthSettingsUpdate:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    HealthMetric:
+      type: string
+      enum: [steps, distance, activeEnergy, exerciseMinutes, heartRate, restingHeartRate, hrv, oxygenSaturation, respiratoryRate, weight, sleep, workouts]
+      description: |
+        每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+        `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+        `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+    HealthDayItem:
+      type: object
+      required: [date, metric, value]
+      properties:
+        date: { type: string, description: 手机时区的本地日期（YYYY-MM-DD） }
+        metric: { $ref: '#/components/schemas/HealthMetric' }
+        value: { type: number, format: double }
+        min: { type: number, format: double, nullable: true }
+        max: { type: number, format: double, nullable: true }
+        sleep: { $ref: '#/components/schemas/HealthSleep' }
+        workouts:
+          type: array
+          items: { $ref: '#/components/schemas/HealthWorkout' }
+          description: 只用于 `workouts`，至多 50 次
+    HealthSleep:
+      type: object
+      description: 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。
+      required: [start, end]
+      properties:
+        start: { type: integer, format: int64, description: 入睡时刻（Unix 毫秒） }
+        end: { type: integer, format: int64, description: 醒来时刻（Unix 毫秒） }
+        deep: { type: number, format: double, nullable: true }
+        rem: { type: number, format: double, nullable: true }
+        core: { type: number, format: double, nullable: true }
+        awake: { type: number, format: double, nullable: true }
+    HealthWorkout:
+      type: object
+      required: [type, start, minutes]
+      properties:
+        type: { type: string, description: '运动类型，小写字母开头的字母数字（如 running、traditionalStrengthTraining），至多 40 字符' }
+        start: { type: integer, format: int64, description: 开始时刻（Unix 毫秒） }
+        minutes: { type: number, format: double }
+        energyKcal: { type: number, format: double, nullable: true }
+        distanceKm: { type: number, format: double, nullable: true }
+    HealthDaysUpload:
+      type: object
+      required: [timezone, from, to, items]
+      properties:
+        timezone: { type: string, description: 手机的 IANA 时区 }
+        from: { type: string, description: 覆盖范围的第一天（YYYY-MM-DD） }
+        to: { type: string, description: 覆盖范围的最后一天（YYYY-MM-DD，含） }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/HealthDayItem' }
     GenerativeUISettings:
       type: object
       required: [enabled]

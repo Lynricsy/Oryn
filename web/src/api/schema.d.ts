@@ -4114,6 +4114,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 健康数据的同意与同步状态
+         * @description 尚未初始化所有者时为未同意。
+         */
+        get: operations["getHealthSettings"];
+        /**
+         * 同意或撤回健康数据的使用
+         * @description 独立于 AI 数据共享同意，缺省关闭。`enabled = true` 记录同意时间（已同意时不变）；`false` 撤回同意，并在同一个事务里删除
+         *     服务器上的全部健康数据（已写进对话的内容不删）。尚未初始化所有者 → 409。
+         */
+        put: operations["putHealthSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health-data/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 上传健康数据的每日汇总（iOS App）
+         * @description 只接受设备令牌（其它主体 403 `forbidden`）；主人没有同意 → 403 `health_consent_required`。用 `items` 整体替换这台设备在
+         *     `[from, to]`（至多 100 天）内的数据：范围内没有出现的指标视为已从「健康」里删除。同一天同一指标只能出现一次。
+         */
+        put: operations["putHealthDays"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/notification-summary": {
         parameters: {
             query?: never;
@@ -12960,6 +13006,89 @@ export interface components {
              *     关闭时线程停在错误状态（`agent_crashed`），等主人决定
              */
             enabled: boolean;
+        };
+        HealthSettings: {
+            /**
+             * Format: int64
+             * @description 同意的时间（Unix 毫秒）；null = 未同意或已撤回
+             */
+            consentedAt: number | null;
+            /**
+             * Format: int64
+             * @description 最近一次上传的时间（Unix 毫秒）；null = 还没有同步过
+             */
+            lastSyncAt: number | null;
+            /** @description 服务器上有数据的指标 */
+            metrics: components["schemas"]["HealthMetric"][];
+        };
+        HealthSettingsUpdate: {
+            enabled: boolean;
+        };
+        /**
+         * @description 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+         *     `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+         *     `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+         * @enum {string}
+         */
+        HealthMetric: "steps" | "distance" | "activeEnergy" | "exerciseMinutes" | "heartRate" | "restingHeartRate" | "hrv" | "oxygenSaturation" | "respiratoryRate" | "weight" | "sleep" | "workouts";
+        HealthDayItem: {
+            /** @description 手机时区的本地日期（YYYY-MM-DD） */
+            date: string;
+            metric: components["schemas"]["HealthMetric"];
+            /** Format: double */
+            value: number;
+            /** Format: double */
+            min?: number | null;
+            /** Format: double */
+            max?: number | null;
+            sleep?: components["schemas"]["HealthSleep"];
+            /** @description 只用于 `workouts`，至多 50 次 */
+            workouts?: components["schemas"]["HealthWorkout"][];
+        };
+        /** @description 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。 */
+        HealthSleep: {
+            /**
+             * Format: int64
+             * @description 入睡时刻（Unix 毫秒）
+             */
+            start: number;
+            /**
+             * Format: int64
+             * @description 醒来时刻（Unix 毫秒）
+             */
+            end: number;
+            /** Format: double */
+            deep?: number | null;
+            /** Format: double */
+            rem?: number | null;
+            /** Format: double */
+            core?: number | null;
+            /** Format: double */
+            awake?: number | null;
+        };
+        HealthWorkout: {
+            /** @description 运动类型，小写字母开头的字母数字（如 running、traditionalStrengthTraining），至多 40 字符 */
+            type: string;
+            /**
+             * Format: int64
+             * @description 开始时刻（Unix 毫秒）
+             */
+            start: number;
+            /** Format: double */
+            minutes: number;
+            /** Format: double */
+            energyKcal?: number | null;
+            /** Format: double */
+            distanceKm?: number | null;
+        };
+        HealthDaysUpload: {
+            /** @description 手机的 IANA 时区 */
+            timezone: string;
+            /** @description 覆盖范围的第一天（YYYY-MM-DD） */
+            from: string;
+            /** @description 覆盖范围的最后一天（YYYY-MM-DD，含） */
+            to: string;
+            items: components["schemas"]["HealthDayItem"][];
         };
         GenerativeUISettings: {
             /** @description M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引） */
@@ -28304,6 +28433,75 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GenerativeUISettings"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHealthSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putHealthSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HealthSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description 写入后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putHealthDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HealthDaysUpload"];
+            };
+        };
+        responses: {
+            /** @description 已写入 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
