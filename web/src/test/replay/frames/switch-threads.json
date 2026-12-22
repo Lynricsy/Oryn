@@ -1,0 +1,265 @@
+[
+	{
+		"at": 0,
+		"recv": {
+			"type": "index",
+			"rev": 1,
+			"threads": [
+				{
+					"id": "T-a",
+					"title": "写周报",
+					"titleSource": "auto",
+					"state": "idle",
+					"stateChangedAt": 1767225595000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224700000,
+					"updatedAt": 1767225595000,
+					"orbId": "orb-a"
+				},
+				{
+					"id": "T-b",
+					"title": "修登录页",
+					"titleSource": "auto",
+					"state": "working",
+					"stateChangedAt": 1767225599000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224700000,
+					"updatedAt": 1767225599000,
+					"orbId": "orb-b"
+				}
+			]
+		}
+	},
+	{
+		"at": 10,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "写周报",
+				"titleSource": "auto",
+				"state": "idle",
+				"stateChangedAt": 1767225595000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225595000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": false,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 1,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 1,
+			"entries": [
+				{
+					"seq": 1,
+					"file": "s.jsonl",
+					"entryId": "a1",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a1",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225001000,
+							"content": [
+								{
+									"type": "text",
+									"text": "起个头"
+								}
+							]
+						},
+						"parentId": null
+					}
+				}
+			]
+		}
+	},
+	{
+		"at": 300,
+		"pause": "在 A 写草稿"
+	},
+	{
+		"at": 1000,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-b",
+			"thread": {
+				"id": "T-b",
+				"title": "修登录页",
+				"titleSource": "auto",
+				"state": "working",
+				"stateChangedAt": 1767225599000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225599000,
+				"orbId": "orb-b"
+			},
+			"agent": {
+				"status": "ready",
+				"working": true,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 1,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 1010,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-b",
+			"lastSeq": 1,
+			"entries": [
+				{
+					"seq": 1,
+					"file": "s.jsonl",
+					"entryId": "b1",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "b1",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225001000,
+							"content": [
+								{
+									"type": "text",
+									"text": "登录按钮没反应"
+								}
+							]
+						},
+						"parentId": null
+					}
+				}
+			]
+		}
+	},
+	{
+		"at": 1100,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-b",
+			"frame": {
+				"type": "message_start",
+				"messageId": "mb",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 1120,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-b",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "正在复现。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1500,
+		"pause": "在 B 看进度"
+	},
+	{
+		"at": 2000,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "写周报",
+				"titleSource": "auto",
+				"state": "idle",
+				"stateChangedAt": 1767225595000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225595000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": false,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 2,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 2010,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 2,
+			"entries": [
+				{
+					"seq": 2,
+					"file": "s.jsonl",
+					"entryId": "a2",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a2",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225002000,
+							"content": [
+								{
+									"type": "text",
+									"text": "周报的开头写好了。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a1"
+					},
+					"parentId": "a1"
+				}
+			]
+		}
+	},
+	{
+		"at": 2400,
+		"pause": "回到 A"
+	}
+]

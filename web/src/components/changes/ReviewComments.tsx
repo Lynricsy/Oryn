@@ -20,6 +20,8 @@ export interface CommentEditor {
 	side: ReviewSide;
 	line: number;
 	quote: string;
+	/** 见 `ReviewComment.context` */
+	context?: number;
 	body: string;
 }
 
@@ -62,6 +64,7 @@ export function ReviewComments({
 				side: editor.side,
 				line: editor.line,
 				quote: editor.quote,
+				...(editor.context === undefined ? {} : { context: editor.context }),
 				body,
 			});
 		onEditor(null);

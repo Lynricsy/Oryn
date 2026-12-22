@@ -19,6 +19,7 @@ import type {
 } from "../transcript/TurnFoldLine";
 import { Icon } from "../ui/icons";
 import { useRunReviewHost } from "./RunReviewDialog";
+import { hasToolCall, withTurn } from "./turn-snapshot";
 
 function RunChangesChip({
 	fold,
@@ -64,7 +65,13 @@ function RunChangesChip({
 			aria-current={open || undefined}
 			title={t("runReview.open")}
 			className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-2xs tabular-nums transition-colors duration-150 ${open ? "border-accent/40 bg-accent/10 text-fg" : "border-border text-muted hover:bg-hover hover:text-fg"}`}
-			onClick={() => uiStore.getState().openRunReview(threadId, sel)}
+			onClick={() =>
+				withTurn(threadId, hasToolCall(fold.calls[0]?.id), (ref) =>
+					uiStore
+						.getState()
+						.openRunReview(threadId, { ...sel, turn: ref?.turn }),
+				)
+			}
 		>
 			<Icon name="diff" size={12} aria-hidden />
 			{label}

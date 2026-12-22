@@ -9,7 +9,8 @@
  *   行号来自 `toolPatchModel`，引用格式复用 `FileDiff` 的 `patchSelection` / `formatPatchQuote`，仓库名与仓库内路径按
  *   文件实际所在的仓库（`runQuoteTarget`：关联仓库用挂载名，选定目录写「目录 <root>」）。这里不做行评论。
  * - 部分操作被拒、其余已落地的编辑：照常显示已落地的 diff，另标「部分被拒」（悬停看被拒原因）。
- * - `headerExtra`：标题行右侧的插槽（U14 的「完整对比」开关）。回看不要求至少有一条工具改动（空回合显示空状态）。
+ * - `headerExtra`：标题行右侧的插槽（`TurnReview` 的「完整对比」开关）；`compare` 给出时说明、计数与主体换成完整对比，
+ *   `notice` 是主体上方的提示（完整对比不可用的原因）。回看不要求至少有一条工具改动（空回合显示空状态）。
  * - 宿主：右栏 Changes 标签，或没有右栏 Changes 的对话里的弹层（`RunReviewDialog`）；弹层自带关闭钮，不给 `onClose`，
  *   打不开文件时 `openFile` 传 null。
  */
@@ -38,11 +39,16 @@ import {
 	IconButton,
 	type MenuItem,
 } from "../ui/primitives";
+import {
+	DIFF_SPLIT_MIN_WIDTH,
+	DiffSplitToggle,
+	useDiffSplit,
+} from "./diff-view";
 import { formatPatchQuote, PatchView, patchSelection, rowOf } from "./FileDiff";
 import { readChangesRoot } from "./git";
 
 /** 宽度够时左右分栏，否则先列文件、点开再看改动。 */
-const SPLIT_MIN_WIDTH = 560;
+export const RUN_REVIEW_SPLIT_WIDTH = 560;
 
 /** 有专门说明的操作；其余（`update` 等）不标。 */
 const RUN_OPS = ["create", "delete", "move", "overwrite"] as const;
@@ -58,14 +64,20 @@ export default function RunReview({
 	review,
 	onClose,
 	headerExtra,
+	notice,
+	compare,
 	openFile,
 }: {
 	threadId: string;
 	review: RunReviewSel;
 	/** 关掉回看，回到相对基线的改动列表；不给时不显示返回钮（弹层自带关闭） */
 	onClose?(): void;
-	/** 标题行右侧的额外内容（U14「完整对比」开关） */
+	/** 标题行右侧的额外内容（「完整对比」开关） */
 	headerExtra?: ReactNode;
+	/** 主体上方的提示 */
+	notice?: ReactNode;
+	/** 完整对比：换掉工具改动记录的说明、计数与主体 */
+	compare?: { summary: ReactNode; note: ReactNode; body: ReactNode };
 	/** 「打开当前文件」（绝对路径）；缺省在右栏 Files 里打开，null = 没有能打开文件的地方，不显示该按钮 */
 	openFile?: ((path: string) => void) | null;
 }): ReactNode {
@@ -76,7 +88,11 @@ export default function RunReview({
 			? (path: string) => uiStore.getState().openFile(threadId, path)
 			: openFile;
 	const hostRef = useRef<HTMLDivElement>(null);
-	const split = useWidthAtLeast(hostRef, SPLIT_MIN_WIDTH, SPLIT_MIN_WIDTH);
+	const split = useWidthAtLeast(
+		hostRef,
+		RUN_REVIEW_SPLIT_WIDTH,
+		RUN_REVIEW_SPLIT_WIDTH,
+	);
 	const [picked, setPicked] = useState<string | null>(null);
 	// 分栏时默认第一个文件；窄屏只有一个文件时也直接显示，不必先点列表
 	const single = run.files.length === 1;
@@ -139,7 +155,7 @@ export default function RunReview({
 			className="flex h-full min-h-0 flex-col"
 			data-run-review={review.key}
 		>
-			<div className="flex h-9 shrink-0 items-center gap-1.5 border-border border-b px-2">
+			<div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-border border-b px-2 py-1">
 				{onClose && (
 					<IconButton
 						icon="back"
@@ -156,19 +172,24 @@ export default function RunReview({
 						: t("runReview.title")}
 				</span>
 				<span className="shrink-0 text-2xs text-muted tabular-nums">
-					{t("runReview.summary", {
-						files: run.files.length,
-						count: run.edits,
-					})}
+					{compare
+						? compare.summary
+						: t("runReview.summary", {
+								files: run.files.length,
+								count: run.edits,
+							})}
 				</span>
 				<span className="flex-1" />
 				{headerExtra}
 			</div>
 			<div className="flex shrink-0 items-center gap-1.5 border-border border-b px-3 py-1.5 text-2xs text-muted">
 				<Icon name="info" size={12} className="shrink-0" aria-hidden />
-				<span>{t("runReview.note")}</span>
+				<span>{compare ? compare.note : t("runReview.note")}</span>
 			</div>
-			{run.files.length === 0 ? (
+			{notice && <div className="shrink-0 px-3 py-2">{notice}</div>}
+			{compare ? (
+				compare.body
+			) : run.files.length === 0 ? (
 				<div className="flex min-h-0 flex-1 items-center justify-center p-6">
 					<EmptyState icon="checkCircle" title={t("runReview.empty")} />
 				</div>
@@ -206,8 +227,15 @@ function FileChanges({
 	const openFile = open
 		? () => open(runFileAbsPath(file.path, cwd))
 		: undefined;
+	const hostRef = useRef<HTMLDivElement>(null);
+	const wide = useWidthAtLeast(
+		hostRef,
+		DIFF_SPLIT_MIN_WIDTH,
+		DIFF_SPLIT_MIN_WIDTH,
+	);
+	const split = useDiffSplit() && wide;
 	return (
-		<div className="flex h-full min-h-0 flex-col">
+		<div ref={hostRef} className="flex h-full min-h-0 flex-col">
 			<div className="flex h-9 shrink-0 items-center gap-1.5 border-border border-b px-2">
 				{onBack && (
 					<IconButton
@@ -223,6 +251,7 @@ function FileChanges({
 				>
 					{file.path}
 				</span>
+				{wide && <DiffSplitToggle />}
 				{openFile && (
 					<Button
 						size="sm"
@@ -245,6 +274,7 @@ function FileChanges({
 						cwd={cwd}
 						change={c}
 						n={i + 1}
+						split={split}
 						onOpenFile={openFile}
 					/>
 				))}
@@ -260,6 +290,7 @@ function ChangeSection({
 	cwd,
 	change,
 	n,
+	split,
 	onOpenFile,
 }: {
 	threadId: string;
@@ -267,6 +298,8 @@ function ChangeSection({
 	cwd: string | undefined;
 	change: RunChange;
 	n: number;
+	/** 并排显示 diff */
+	split: boolean;
 	onOpenFile?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -300,6 +333,7 @@ function ChangeSection({
 					path={path}
 					cwd={cwd}
 					diff={change.diff}
+					split={split}
 				/>
 			) : (
 				<Callout
@@ -326,11 +360,13 @@ function ChangeDiff({
 	path,
 	cwd,
 	diff,
+	split,
 }: {
 	threadId: string;
 	path: string;
 	cwd: string | undefined;
 	diff: string;
+	split: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const linked = useIndex((s) => s.threads[threadId]?.linkedRepos);
@@ -405,7 +441,15 @@ function ChangeDiff({
 			ref={scrollHost}
 			className="max-h-[28rem] overflow-auto rounded-md border border-border p-1"
 		>
-			{mounted && <PatchView diff={patch} error={null} scrollRef={scrollRef} />}
+			{mounted && (
+				<PatchView
+					diff={patch}
+					error={null}
+					scrollRef={scrollRef}
+					split={split}
+					model={model}
+				/>
+			)}
 		</div>
 	);
 }

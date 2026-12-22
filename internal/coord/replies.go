@@ -93,8 +93,12 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	if !s.lim.allow(to.ID+"|report", now, reportRules) {
 		return ctlErr(CodeRateLimited, to.ID+" is receiving too many thread reports; try again later")
 	}
+	red, err := s.readRedactor(ctx, to, c.ID)
+	if err != nil {
+		return asCtlErr(err)
+	}
 	body := reportBody{Title: c.Title, Outcome: outcomeMessage, Reply: message, LinkedItems: s.linkedItems(ctx, c.ID)}
-	text := reportText(c.ID, "", c.State, body)
+	text := reportText(c.ID, "", c.State, body.redacted(red))
 	if _, err := s.autoDeliverFn(ctx, to.ID, threads.AutoMessage{Text: text, Steer: steer}, nil); err != nil {
 		return asCtlErr(err)
 	}

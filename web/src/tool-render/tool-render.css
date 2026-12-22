@@ -796,6 +796,79 @@
 	user-select: none;
 }
 
+/* 成对的删除 / 新增行里真正改动的词 */
+.tv-diff-word {
+	border-radius: 2px;
+	background: color-mix(in oklab, currentColor 24%, transparent);
+}
+
+/* 并排：左旧右新两等分，长行折行；行号与增删号在伪元素里，不进选区 */
+.tv-diff-pair {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.tv-diff-cell {
+	position: relative;
+	min-width: 0;
+	padding: 0 6px 0 calc(7ch + 6px);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.tv-diff-cell + .tv-diff-cell {
+	border-left: 1px solid var(--tv-border);
+}
+
+.tv-diff-cell::before {
+	position: absolute;
+	left: 0;
+	width: 7ch;
+	color: var(--tv-faint);
+	content: attr(data-no);
+	text-align: right;
+	white-space: pre;
+}
+
+.tv-diff-cell--void {
+	background: color-mix(in oklab, var(--tv-faint) 8%, transparent);
+}
+
+.tv-diff-cell[data-comment] {
+	box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+/* 从一侧开始拖选时，另一侧不进选区 */
+.tv-diff[data-select-side="old"] [data-side="new"],
+.tv-diff[data-select-side="new"] [data-side="old"] {
+	user-select: none;
+}
+
+.tv-diff-expand {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 10px;
+	background: color-mix(in oklab, var(--tv-faint) 8%, transparent);
+	color: var(--tv-faint);
+	user-select: none;
+}
+
+.tv-diff-expand button {
+	position: sticky;
+	left: 10px;
+	height: 100%;
+	color: var(--color-accent-ink);
+}
+
+.tv-diff-expand button:hover:not(:disabled) {
+	text-decoration: underline;
+}
+
+.tv-diff-expand button:disabled {
+	color: inherit;
+}
+
 /* ---- bash 的 Pseudo 视图（omp 原生 ShellVisualization 的行：运行中由 Oryn Core、结束时由 orb 扩展写进 details.orynPseudo） ---- */
 
 .tv-pseudo {

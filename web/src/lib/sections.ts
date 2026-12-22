@@ -29,9 +29,10 @@ export const SECTION_LABEL_KEYS = {
 /** sessionStorage 键：`Partial<Record<SectionId, string>>` 的 JSON。 */
 export const SECTION_PATHS_KEY = "oryn.sections.paths";
 
+/** 线程种类；`bot` = Bot 线程（`botOnly` 的工作线程），线程页会把它的 `/t/<id>` 重定向到派出它的 Bot 下。 */
 export type ThreadKindOf = (
 	threadId: string,
-) => "work" | "space" | "assistant" | undefined;
+) => "work" | "space" | "assistant" | "bot" | undefined;
 
 /** 去掉 search 与 hash，只留 pathname。 */
 export function pathOnly(path: string): string {
@@ -81,14 +82,14 @@ export function defaultSectionPath(section: SectionId): string {
 	}
 }
 
-/** `/t/<id>` 且该线程是协调对话（会被线程页重定向到别处）→ false；分享进来的中转页 `/intake`（一次性）→ false；其余 true。 */
+/** `/t/<id>` 且该线程是协调对话或 Bot 线程（会被线程页重定向到别处）→ false；分享进来的中转页 `/intake`（一次性）→ false；其余 true。 */
 export function settles(path: string, kindOf: ThreadKindOf): boolean {
 	const p = pathOnly(path);
 	if (p === "/intake") return false;
 	const m = /^\/t\/([^/]+)\/?$/.exec(p);
 	if (!m?.[1]) return true;
 	const kind = kindOf(m[1]);
-	return kind !== "assistant" && kind !== "space";
+	return kind !== "assistant" && kind !== "space" && kind !== "bot";
 }
 
 /** 记住的路径仍合法（以单个 "/" 开头、属于该分区、settles）就用它，否则用缺省路径。 */

@@ -6,6 +6,7 @@ import type { RoleFace } from "../../lib/turn-role";
 import type { ViewAnswer } from "../../lib/view/answer";
 import type { JsonRecord } from "../../state/message-builder";
 import type { LiveTool, SubagentLive } from "../../state/thread-reducer";
+import type { MenuItem } from "../ui/primitives";
 
 /** 回合头的身份来源（M9.6 §7.3）。 */
 export interface TurnIdentities {
@@ -52,6 +53,23 @@ export interface TranscriptContextValue {
 	/** 视图（M33）的作答与帧；不给时视图只读显示、没有作答记录。 */
 	view?: TranscriptViewHost;
 }
+
+/** 回合菜单拿到的这一轮（见 `TurnMenuContext`）。 */
+export interface TurnMenuTurn {
+	/** 回合最后一条助手消息的条目 id */
+	entryId: string;
+	/** 回合内的助手消息 */
+	messages: readonly JsonRecord[];
+	toolResults: ReadonlyMap<string, JsonRecord>;
+}
+
+/**
+ * 回合脚注「⋯」菜单里由宿主追加的项（本轮完整对比，见 `changes/turn-snapshot`）；null = 没有。
+ * 换函数即让各回合重算，须保持引用稳定。
+ */
+export const TurnMenuContext = createContext<
+	((turn: TurnMenuTurn) => MenuItem[]) | null
+>(null);
 
 /** 转录宿主给视图的能力（`ToolCard` 据此为每次调用构造 `ViewHost`）。 */
 export interface TranscriptViewHost {

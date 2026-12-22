@@ -18,16 +18,29 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
-import { handleOrbFetch, resetOrbFs, seedLinkedRepo } from "../../mock/orbfs";
+import {
+	handleOrbFetch,
+	resetOrbFs,
+	seedBashSnapshot,
+	seedLinkedRepo,
+} from "../../mock/orbfs";
 import {
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
-import { resetReviewDrafts, reviewKey } from "../../state/review-drafts";
+import {
+	diffHash,
+	getReviewDraft,
+	resetReviewDrafts,
+	reviewKey,
+	setFileSeen,
+} from "../../state/review-drafts";
 import { getThreadStore, indexStore } from "../../state/stores";
 import { pickOption } from "../../test/select";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import ChangesPanel, { POLL_MS } from "./ChangesPanel";
+import { setDiffSplit } from "./diff-view";
+import { FileDiff } from "./FileDiff";
 import { changesRootKey } from "./git";
 
 vi.mock("../../state/terminals", () => ({
@@ -87,6 +100,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	off();
+	act(() => setDiffSplit(false));
 	act(() => closeContextMenu());
 	document.getSelection()?.removeAllRanges();
 	vi.unstubAllGlobals();
@@ -487,5 +501,236 @@ describe("改动面板的审阅", () => {
 				t("review.handoff.repo", { repo: dirLabel }),
 			].sort(),
 		);
+	});
+});
+
+/** 60 行上下文、两删三增的文件（mock 的「回看命令」夹具），第 8～9 行为删除、10～12 行为新增。 */
+const LONG = "web/src/review/options.ts";
+const diffUrls = () => urls.filter((u) => u.pathname.endsWith("/git/diff"));
+const row = (n: number) =>
+	screen
+		.getByTestId("diff-rows")
+		.querySelector(`[data-row="${n}"]`) as HTMLElement;
+const expandButtons = () =>
+	screen.queryAllByRole("button", {
+		name: t("changes.diff.expand", { n: 20 }),
+	});
+async function expandOnce() {
+	fireEvent.click(expandButtons()[0] as HTMLElement);
+	await waitFor(() => expect(row(7)).toHaveTextContent("option40 "));
+}
+
+describe("并排显示", () => {
+	beforeEach(() => seedBashSnapshot(ORB, "unused"));
+
+	/** 右键某行「请改这里」插进输入框的文本。 */
+	function quoteOf(threadId: string, el: HTMLElement): string | undefined {
+		act(() => {
+			fireEvent.contextMenu(el, { clientX: 5, clientY: 5 });
+		});
+		fireEvent.click(menuItem(t("review.changeHere")));
+		return getComposerDraft(threadId).insert?.text;
+	}
+
+	it("开关记在本机；同一行的精确引用与评论位置和单栏一致，单词级高亮两种排版都有", async () => {
+		const T = "T-split";
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 8);
+		const targets = [7, 8, 9, 10, 12, 13];
+		const single = targets.map((n) => quoteOf(T, row(n)));
+		const words = () =>
+			Array.from(
+				screen.getByTestId("diff-rows").querySelectorAll(".tv-diff-word"),
+			).map((e) => e.textContent);
+		const marked = words();
+		expect(marked).toEqual(expect.arrayContaining(["3", "5", "500", "800"]));
+
+		fireEvent.click(
+			screen.getByRole("button", { name: t("changes.diff.split") }),
+		);
+		expect(localStorage.getItem("oryn.diff.split")).toBe("1");
+		const cells = Array.from(
+			screen.getByTestId("diff-rows").querySelectorAll('[data-side="old"]'),
+		).filter((e) => e.getAttribute("data-row") === "8");
+		expect(cells).toHaveLength(1);
+		// 删除行与它对应的新增行在同一显示行的左右两格
+		expect(
+			(cells[0] as HTMLElement).parentElement
+				?.querySelector('[data-side="new"]')
+				?.getAttribute("data-row"),
+		).toBe("10");
+		expect(row(8)).toHaveAttribute("data-no", "61 −");
+		expect(row(10)).toHaveAttribute("data-no", "61 +");
+		expect(targets.map((n) => quoteOf(T, row(n)))).toEqual(single);
+		expect(words().toSorted()).toEqual(marked.toSorted());
+
+		commentOn(row(9), "旧侧的超时");
+		expect(
+			within(commentList() as HTMLElement).getByText(
+				t("review.side.oldLine", { line: 62 }),
+			),
+		).toBeInTheDocument();
+		expect(row(9)).toHaveAttribute("data-comment");
+		expect(row(8)).not.toHaveAttribute("data-comment");
+	});
+
+	it("行高按实际字号量出：大字号下每行更高，展开后的滚动补偿也按它算", async () => {
+		// 大字号档：13.5px 字号的 1.5 倍行高
+		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+		render(<ChangesPanel threadId="T-scale" orbId={ORB} />);
+		await openRow(LONG, 8);
+		expect(row(8).style.height).toBe("20px");
+		expect(row(8).style.lineHeight).toBe("20px");
+		await expandOnce();
+		expect(
+			screen.getByTestId("diff-rows").closest(".overflow-auto")?.scrollTop,
+		).toBe(400);
+	});
+
+	it("区域太窄时强制单栏，也不显示开关；本机的选择不变", async () => {
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+			width: 390,
+			height: 600,
+			top: 0,
+			left: 0,
+			right: 390,
+			bottom: 600,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		});
+		setDiffSplit(true);
+		render(<ChangesPanel threadId="T-split-narrow" orbId={ORB} />);
+		await openRow(LONG, 8);
+		expect(
+			screen.queryByRole("button", { name: t("changes.diff.split") }),
+		).toBeNull();
+		expect(
+			screen.getByTestId("diff-rows").querySelector("[data-side]"),
+		).toBeNull();
+		expect(localStorage.getItem("oryn.diff.split")).toBe("1");
+	});
+});
+
+describe("展开上下文", () => {
+	beforeEach(() => seedBashSnapshot(ORB, "unused"));
+
+	it("每次多 20 行重新请求，已有评论与已看不受影响；展开出来的行上写的评论在重新打开、交给 agent 后仍能定位", async () => {
+		const T = "T-expand";
+		const { unmount } = render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 8);
+		expect(expandButtons()).toHaveLength(2);
+		fireEvent.click(
+			screen.getAllByRole("button", {
+				name: t("review.seenFile", { path: LONG }),
+			})[0] as HTMLElement,
+		);
+		await waitFor(() => expect(storedSeen(T)).toHaveProperty([LONG]));
+		commentOn(row(10), "重试次数读配置");
+		await expandOnce();
+		expect(diffUrls().at(-1)?.searchParams.get("context")).toBe("23");
+		expect(row(30)).toHaveAttribute("data-comment");
+		// 上方多出 20 行 × 18px：滚动位置跟着走，正在看的那几行留在原处
+		expect(
+			screen.getByTestId("diff-rows").closest(".overflow-auto")?.scrollTop,
+		).toBe(360);
+		expect(storedSeen(T)).toHaveProperty([LONG]);
+
+		commentOn(row(7), "展开出来的行");
+		const lines = () =>
+			within(commentList() as HTMLElement)
+				.getAllByRole("listitem")
+				.map((li) => [
+					li.dataset.status,
+					li.querySelector("button")?.textContent,
+				]);
+		const expected = [
+			["open", t("review.side.newLine", { line: 40 })],
+			["open", t("review.side.newLine", { line: 61 })],
+		];
+		expect(lines()).toEqual(expected);
+
+		// 重新打开：从 localStorage 读回，按需要的行数拉 diff，两条都还在原行
+		unmount();
+		resetReviewDrafts();
+		urls = [];
+		render(<ChangesPanel threadId={T} orbId={ORB} />);
+		await openRow(LONG, 30);
+		expect(diffUrls()[0]?.searchParams.get("context")).toBe("23");
+		expect(lines()).toEqual(expected);
+		expect(row(7)).toHaveAttribute("data-comment");
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: t("review.handoff.button", { n: 2 }),
+			}),
+		);
+		await waitFor(() =>
+			expect(getComposerDraft(T).insert?.text).toContain(
+				t("review.handoff.title", { n: 2 }),
+			),
+		);
+		expect(getComposerDraft(T).insert?.text).toContain("@@ +40 @@");
+	}, 20_000);
+
+	it("只能按 patch 哈希判断的「已看」：展开后的 patch 不同也不取消", async () => {
+		const key = reviewKey({ threadId: "T-hash", scope: { scope: "all" } });
+		const patch = "@@ -9,2 +9,2 @@\n l9\n-l10\n+x10\n";
+		setFileSeen(key, "a.ts", { h: diffHash(patch), temp: true });
+		render(
+			<FileDiff
+				target={{ orbId: ORB, threadId: "T-hash", scope: { scope: "all" } }}
+				file={{
+					path: "a.ts",
+					status: "modified",
+					staged: "none",
+					binary: false,
+				}}
+				refresh={{ n: 0, bg: false }}
+				review={{ key, repo: "r" }}
+				source={{
+					key: "s",
+					repo: "r",
+					load: async (_f, _s, context) => ({
+						path: "a.ts",
+						kind: "text",
+						truncated: false,
+						patch: context ? "@@ -8,3 +8,3 @@\n l8\n l9\n-l10\n+x10\n" : patch,
+					}),
+				}}
+			/>,
+		);
+		await waitFor(() => expect(expandButtons()).toHaveLength(1));
+		fireEvent.click(expandButtons()[0] as HTMLElement);
+		await screen.findByText("l8");
+		expect(getReviewDraft(key).fileSeen).toHaveProperty(["a.ts"]);
+	});
+
+	it("展开失败：保留原来的 diff，可以再试", async () => {
+		render(<ChangesPanel threadId="T-expand-fail" orbId={ORB} />);
+		await openRow(LONG, 8);
+		override = (url) =>
+			url.searchParams.get("context") === "23"
+				? new Response(JSON.stringify({ code: "git_failed", message: "x" }), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					})
+				: null;
+		fireEvent.click(expandButtons()[0] as HTMLElement);
+		await waitFor(() =>
+			expect(diffUrls().at(-1)?.searchParams.get("context")).toBe("23"),
+		);
+		await waitFor(() => expect(expandButtons()[0]).toBeEnabled());
+		expect(row(8)).toHaveTextContent("limit: 3");
+		override = null;
+		await expandOnce();
 	});
 });

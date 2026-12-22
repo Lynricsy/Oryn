@@ -1,0 +1,1267 @@
+[
+	{
+		"at": 0,
+		"recv": {
+			"type": "index",
+			"rev": 1,
+			"threads": [
+				{
+					"id": "T-a",
+					"title": "排查慢查询",
+					"titleSource": "auto",
+					"state": "working",
+					"stateChangedAt": 1767225599000,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224700000,
+					"updatedAt": 1767225599000,
+					"orbId": "orb-a"
+				}
+			]
+		}
+	},
+	{
+		"at": 10,
+		"recv": {
+			"type": "thread.snapshot",
+			"threadId": "T-a",
+			"thread": {
+				"id": "T-a",
+				"title": "排查慢查询",
+				"titleSource": "auto",
+				"state": "working",
+				"stateChangedAt": 1767225599000,
+				"pinned": false,
+				"labels": [],
+				"unread": false,
+				"createdAt": 1767224700000,
+				"updatedAt": 1767225599000,
+				"orbId": "orb-a"
+			},
+			"agent": {
+				"status": "ready",
+				"working": true,
+				"pendingUi": [],
+				"subagents": [],
+				"live": []
+			},
+			"lastSeq": 17,
+			"transcriptRev": 1,
+			"fullReplay": false
+		}
+	},
+	{
+		"at": 20,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 17,
+			"entries": [
+				{
+					"seq": 1,
+					"file": "s.jsonl",
+					"entryId": "a1",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a1",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225001000,
+							"content": [
+								{
+									"type": "text",
+									"text": "订单列表为什么这么慢？先找原因，不要直接改。"
+								}
+							]
+						},
+						"parentId": null
+					}
+				},
+				{
+					"seq": 2,
+					"file": "s.jsonl",
+					"entryId": "a2",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a2",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225002000,
+							"content": [
+								{
+									"type": "text",
+									"text": "先看订单列表的执行计划。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-0",
+									"name": "bash",
+									"arguments": {
+										"command": "explain 0"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a1"
+					},
+					"parentId": "a1"
+				},
+				{
+					"seq": 3,
+					"file": "s.jsonl",
+					"entryId": "a3",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a3",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225003000,
+							"content": [
+								{
+									"type": "text",
+									"text": "Seq Scan"
+								}
+							],
+							"toolCallId": "call-0",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a2"
+					},
+					"parentId": "a2"
+				},
+				{
+					"seq": 4,
+					"file": "s.jsonl",
+					"entryId": "a4",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a4",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225004000,
+							"content": [
+								{
+									"type": "text",
+									"text": "订单列表慢在全表扫描：过滤列没有索引，每次请求都要读完整张表。建议先补联合索引，再观察一天的慢日志，确认没有回退后再处理分页。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a3"
+					},
+					"parentId": "a3"
+				},
+				{
+					"seq": 5,
+					"file": "s.jsonl",
+					"entryId": "a5",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a5",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225005000,
+							"content": [
+								{
+									"type": "text",
+									"text": "支付回调为什么这么慢？先找原因，不要直接改。"
+								}
+							]
+						},
+						"parentId": "a4"
+					},
+					"parentId": "a4"
+				},
+				{
+					"seq": 6,
+					"file": "s.jsonl",
+					"entryId": "a6",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a6",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225006000,
+							"content": [
+								{
+									"type": "text",
+									"text": "先看支付回调的执行计划。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-1",
+									"name": "bash",
+									"arguments": {
+										"command": "explain 1"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a5"
+					},
+					"parentId": "a5"
+				},
+				{
+					"seq": 7,
+					"file": "s.jsonl",
+					"entryId": "a7",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a7",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225007000,
+							"content": [
+								{
+									"type": "text",
+									"text": "Seq Scan"
+								}
+							],
+							"toolCallId": "call-1",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a6"
+					},
+					"parentId": "a6"
+				},
+				{
+					"seq": 8,
+					"file": "s.jsonl",
+					"entryId": "a8",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a8",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225008000,
+							"content": [
+								{
+									"type": "text",
+									"text": "支付回调慢在全表扫描：过滤列没有索引，每次请求都要读完整张表。建议先补联合索引，再观察一天的慢日志，确认没有回退后再处理分页。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a7"
+					},
+					"parentId": "a7"
+				},
+				{
+					"seq": 9,
+					"file": "s.jsonl",
+					"entryId": "a9",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a9",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225009000,
+							"content": [
+								{
+									"type": "text",
+									"text": "库存同步为什么这么慢？先找原因，不要直接改。"
+								}
+							]
+						},
+						"parentId": "a8"
+					},
+					"parentId": "a8"
+				},
+				{
+					"seq": 10,
+					"file": "s.jsonl",
+					"entryId": "a10",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a10",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225010000,
+							"content": [
+								{
+									"type": "text",
+									"text": "先看库存同步的执行计划。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-2",
+									"name": "bash",
+									"arguments": {
+										"command": "explain 2"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a9"
+					},
+					"parentId": "a9"
+				},
+				{
+					"seq": 11,
+					"file": "s.jsonl",
+					"entryId": "a11",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a11",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225011000,
+							"content": [
+								{
+									"type": "text",
+									"text": "Seq Scan"
+								}
+							],
+							"toolCallId": "call-2",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a10"
+					},
+					"parentId": "a10"
+				},
+				{
+					"seq": 12,
+					"file": "s.jsonl",
+					"entryId": "a12",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a12",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225012000,
+							"content": [
+								{
+									"type": "text",
+									"text": "库存同步慢在全表扫描：过滤列没有索引，每次请求都要读完整张表。建议先补联合索引，再观察一天的慢日志，确认没有回退后再处理分页。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a11"
+					},
+					"parentId": "a11"
+				},
+				{
+					"seq": 13,
+					"file": "s.jsonl",
+					"entryId": "a13",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a13",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225013000,
+							"content": [
+								{
+									"type": "text",
+									"text": "账单导出为什么这么慢？先找原因，不要直接改。"
+								}
+							]
+						},
+						"parentId": "a12"
+					},
+					"parentId": "a12"
+				},
+				{
+					"seq": 14,
+					"file": "s.jsonl",
+					"entryId": "a14",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a14",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225014000,
+							"content": [
+								{
+									"type": "text",
+									"text": "先看账单导出的执行计划。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-3",
+									"name": "bash",
+									"arguments": {
+										"command": "explain 3"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a13"
+					},
+					"parentId": "a13"
+				},
+				{
+					"seq": 15,
+					"file": "s.jsonl",
+					"entryId": "a15",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a15",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225015000,
+							"content": [
+								{
+									"type": "text",
+									"text": "Seq Scan"
+								}
+							],
+							"toolCallId": "call-3",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a14"
+					},
+					"parentId": "a14"
+				},
+				{
+					"seq": 16,
+					"file": "s.jsonl",
+					"entryId": "a16",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a16",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225016000,
+							"content": [
+								{
+									"type": "text",
+									"text": "账单导出慢在全表扫描：过滤列没有索引，每次请求都要读完整张表。建议先补联合索引，再观察一天的慢日志，确认没有回退后再处理分页。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a15"
+					},
+					"parentId": "a15"
+				},
+				{
+					"seq": 17,
+					"file": "s.jsonl",
+					"entryId": "a17",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a17",
+						"message": {
+							"role": "user",
+							"timestamp": 1767225017000,
+							"content": [
+								{
+									"type": "text",
+									"text": "把四处的结论合成一份说明。"
+								}
+							]
+						},
+						"parentId": "a16"
+					},
+					"parentId": "a16"
+				}
+			]
+		}
+	},
+	{
+		"at": 500,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_start",
+				"messageId": "m18",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 520,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "先核对四处的数据量。"
+				}
+			}
+		}
+	},
+	{
+		"at": 800,
+		"pause": "流式开始"
+	},
+	{
+		"at": 1000,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1100,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1200,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1300,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1400,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 1800,
+		"pause": "正文在长"
+	},
+	{
+		"at": 2060,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_end",
+				"messageId": "m18",
+				"message": {
+					"role": "assistant",
+					"content": [
+						{
+							"type": "text",
+							"text": "先核对四处的数据量。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+						},
+						{
+							"type": "toolCall",
+							"id": "call-4",
+							"name": "bash",
+							"arguments": {
+								"command": "count rows"
+							}
+						}
+					],
+					"timestamp": 1767225600000,
+					"stopReason": "toolUse"
+				}
+			}
+		}
+	},
+	{
+		"at": 2070,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "oryn_entry_committed",
+				"messageId": "m18",
+				"entryId": "a18"
+			}
+		}
+	},
+	{
+		"at": 2080,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 18,
+			"entries": [
+				{
+					"seq": 18,
+					"file": "s.jsonl",
+					"entryId": "a18",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a18",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225018000,
+							"content": [
+								{
+									"type": "text",
+									"text": "先核对四处的数据量。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-4",
+									"name": "bash",
+									"arguments": {
+										"command": "count rows"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a17"
+					},
+					"parentId": "a17"
+				}
+			]
+		}
+	},
+	{
+		"at": 2100,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_start",
+				"toolCallId": "call-4",
+				"toolName": "bash",
+				"args": {
+					"command": "count rows"
+				}
+			}
+		}
+	},
+	{
+		"at": 2200,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_end",
+				"toolCallId": "call-4",
+				"toolName": "bash",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "42 rows"
+						}
+					]
+				},
+				"isError": false
+			}
+		}
+	},
+	{
+		"at": 2220,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 19,
+			"entries": [
+				{
+					"seq": 19,
+					"file": "s.jsonl",
+					"entryId": "a19",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a19",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225019000,
+							"content": [
+								{
+									"type": "text",
+									"text": "42 rows"
+								}
+							],
+							"toolCallId": "call-4",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a18"
+					},
+					"parentId": "a18"
+				}
+			]
+		}
+	},
+	{
+		"at": 2400,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_start",
+				"messageId": "m20",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 2420,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "再核对索引大小。"
+				}
+			}
+		}
+	},
+	{
+		"at": 2460,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_end",
+				"messageId": "m20",
+				"message": {
+					"role": "assistant",
+					"content": [
+						{
+							"type": "text",
+							"text": "再核对索引大小。"
+						},
+						{
+							"type": "toolCall",
+							"id": "call-5",
+							"name": "bash",
+							"arguments": {
+								"command": "count rows"
+							}
+						}
+					],
+					"timestamp": 1767225600000,
+					"stopReason": "toolUse"
+				}
+			}
+		}
+	},
+	{
+		"at": 2470,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "oryn_entry_committed",
+				"messageId": "m20",
+				"entryId": "a20"
+			}
+		}
+	},
+	{
+		"at": 2480,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 20,
+			"entries": [
+				{
+					"seq": 20,
+					"file": "s.jsonl",
+					"entryId": "a20",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a20",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225020000,
+							"content": [
+								{
+									"type": "text",
+									"text": "再核对索引大小。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-5",
+									"name": "bash",
+									"arguments": {
+										"command": "count rows"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a19"
+					},
+					"parentId": "a19"
+				}
+			]
+		}
+	},
+	{
+		"at": 2500,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_start",
+				"toolCallId": "call-5",
+				"toolName": "bash",
+				"args": {
+					"command": "count rows"
+				}
+			}
+		}
+	},
+	{
+		"at": 2600,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_end",
+				"toolCallId": "call-5",
+				"toolName": "bash",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "42 rows"
+						}
+					]
+				},
+				"isError": false
+			}
+		}
+	},
+	{
+		"at": 2620,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 21,
+			"entries": [
+				{
+					"seq": 21,
+					"file": "s.jsonl",
+					"entryId": "a21",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a21",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225021000,
+							"content": [
+								{
+									"type": "text",
+									"text": "42 rows"
+								}
+							],
+							"toolCallId": "call-5",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a20"
+					},
+					"parentId": "a20"
+				}
+			]
+		}
+	},
+	{
+		"at": 2800,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_start",
+				"messageId": "m22",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 2820,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "最后核对写入量。"
+				}
+			}
+		}
+	},
+	{
+		"at": 2860,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_end",
+				"messageId": "m22",
+				"message": {
+					"role": "assistant",
+					"content": [
+						{
+							"type": "text",
+							"text": "最后核对写入量。"
+						},
+						{
+							"type": "toolCall",
+							"id": "call-6",
+							"name": "bash",
+							"arguments": {
+								"command": "count rows"
+							}
+						}
+					],
+					"timestamp": 1767225600000,
+					"stopReason": "toolUse"
+				}
+			}
+		}
+	},
+	{
+		"at": 2870,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "oryn_entry_committed",
+				"messageId": "m22",
+				"entryId": "a22"
+			}
+		}
+	},
+	{
+		"at": 2880,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 22,
+			"entries": [
+				{
+					"seq": 22,
+					"file": "s.jsonl",
+					"entryId": "a22",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a22",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225022000,
+							"content": [
+								{
+									"type": "text",
+									"text": "最后核对写入量。"
+								},
+								{
+									"type": "toolCall",
+									"id": "call-6",
+									"name": "bash",
+									"arguments": {
+										"command": "count rows"
+									}
+								}
+							],
+							"stopReason": "toolUse"
+						},
+						"parentId": "a21"
+					},
+					"parentId": "a21"
+				}
+			]
+		}
+	},
+	{
+		"at": 2900,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_start",
+				"toolCallId": "call-6",
+				"toolName": "bash",
+				"args": {
+					"command": "count rows"
+				}
+			}
+		}
+	},
+	{
+		"at": 3000,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "tool_execution_end",
+				"toolCallId": "call-6",
+				"toolName": "bash",
+				"result": {
+					"content": [
+						{
+							"type": "text",
+							"text": "42 rows"
+						}
+					]
+				},
+				"isError": false
+			}
+		}
+	},
+	{
+		"at": 3020,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 23,
+			"entries": [
+				{
+					"seq": 23,
+					"file": "s.jsonl",
+					"entryId": "a23",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a23",
+						"message": {
+							"role": "toolResult",
+							"timestamp": 1767225023000,
+							"content": [
+								{
+									"type": "text",
+									"text": "42 rows"
+								}
+							],
+							"toolCallId": "call-6",
+							"toolName": "bash",
+							"isError": false
+						},
+						"parentId": "a22"
+					},
+					"parentId": "a22"
+				}
+			]
+		}
+	},
+	{
+		"at": 3200,
+		"pause": "过程在收起"
+	},
+	{
+		"at": 3400,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_start",
+				"messageId": "m24",
+				"message": {
+					"role": "assistant",
+					"content": [],
+					"timestamp": 1767225600000
+				}
+			}
+		}
+	},
+	{
+		"at": 3420,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_update",
+				"assistantMessageEvent": {
+					"type": "text_delta",
+					"contentIndex": 0,
+					"delta": "结论：四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+				}
+			}
+		}
+	},
+	{
+		"at": 3460,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "message_end",
+				"messageId": "m24",
+				"message": {
+					"role": "assistant",
+					"content": [
+						{
+							"type": "text",
+							"text": "结论：四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+						}
+					],
+					"timestamp": 1767225600000,
+					"stopReason": "stop"
+				}
+			}
+		}
+	},
+	{
+		"at": 3470,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "oryn_entry_committed",
+				"messageId": "m24",
+				"entryId": "a24"
+			}
+		}
+	},
+	{
+		"at": 3480,
+		"recv": {
+			"type": "entries",
+			"threadId": "T-a",
+			"lastSeq": 24,
+			"entries": [
+				{
+					"seq": 24,
+					"file": "s.jsonl",
+					"entryId": "a24",
+					"type": "message",
+					"payload": {
+						"type": "message",
+						"id": "a24",
+						"message": {
+							"role": "assistant",
+							"timestamp": 1767225024000,
+							"content": [
+								{
+									"type": "text",
+									"text": "结论：四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。四处查询都缺少合适的索引，数据量上来之后就退化成全表扫描。"
+								}
+							],
+							"stopReason": "stop"
+						},
+						"parentId": "a23"
+					},
+					"parentId": "a23"
+				}
+			]
+		}
+	},
+	{
+		"at": 3600,
+		"recv": {
+			"type": "frame",
+			"threadId": "T-a",
+			"frame": {
+				"type": "agent_end",
+				"isTerminal": true
+			}
+		}
+	},
+	{
+		"at": 3610,
+		"recv": {
+			"type": "index.patch",
+			"rev": 2,
+			"remove": [],
+			"upsert": [
+				{
+					"id": "T-a",
+					"title": "排查慢查询",
+					"titleSource": "auto",
+					"state": "idle",
+					"stateChangedAt": 1767225603610,
+					"pinned": false,
+					"labels": [],
+					"unread": false,
+					"createdAt": 1767224700000,
+					"updatedAt": 1767225603610,
+					"orbId": "orb-a"
+				}
+			]
+		}
+	},
+	{
+		"at": 4000,
+		"pause": "回合结束"
+	}
+]

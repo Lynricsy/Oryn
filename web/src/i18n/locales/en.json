@@ -6335,7 +6335,38 @@
 				"empty": "Empty sheet",
 				"sheets": "Sheets"
 			},
+			"sqlite": {
+				"tables": "Tables",
+				"fields": "Columns",
+				"primaryKey": "Primary key",
+				"noTables": "This database has no tables",
+				"noRows": "No rows",
+				"range": "Rows {{from}}–{{to}}",
+				"columnsCapped": "Showing the first {{n}} of {{total}} columns",
+				"busy": "The database is being written to and can't be read consistently right now. Try again in a moment.",
+				"noOrb": "SQLite databases can only be browsed in a running orb. Wake the orb, or download the file and open it locally."
+			},
 			"notebook": {
+				"select": "Select cell {{n}}",
+				"selectHint": "Click to select one or more cells; right-click or long-press to hand them to the agent",
+				"selected_one": "{{count}} cell selected",
+				"selected_other": "{{count}} cells selected",
+				"clear": "Clear selection",
+				"explain": "Ask the agent to explain",
+				"quote": {
+					"explain": "Explain these notebook cells: ",
+					"cell": "Cell {{n}} ({{type}})",
+					"type": {
+						"code": "code",
+						"markdown": "Markdown",
+						"raw": "raw"
+					},
+					"output": "Output:",
+					"omitted": "… ({{n}} characters omitted) …",
+					"image": "[Image output: {{mime}}]",
+					"skipped": "[Output not included: {{mime}}]",
+					"unknownType": "unknown type"
+				},
 				"invalid": "Couldn't parse the notebook: {{reason}}",
 				"empty": "No cells",
 				"output": "Output of cell {{n}}"
@@ -6474,7 +6505,12 @@
 			"binary": "Binary file; no diff shown.",
 			"large": "Untracked file larger than 4 MiB; no diff shown.",
 			"truncated": "Diff larger than 1 MiB; truncated.",
-			"empty": "No text changes (possibly a mode or type change)."
+			"empty": "No text changes (possibly a mode or type change).",
+			"split": "Side by side",
+			"expand": "Show {{n}} more lines",
+			"hidden": "{{n}} lines hidden",
+			"expandMax": "Maximum reached ({{n}} lines around each change)",
+			"expandFailed": "Could not show more lines: {{error}}"
 		},
 		"status": {
 			"added": "Added",
@@ -11078,6 +11114,28 @@
 			"delete": "This file was deleted",
 			"move": "File moved, no diff recorded",
 			"other": "No diff recorded"
+		},
+		"compare": {
+			"toggle": "Full comparison (includes bash changes)",
+			"note": "Net workspace change between the start and end of this turn. Includes bash changes and any other writes made at the same time, without telling authors apart; changes that were undone do not appear",
+			"summary_one": "{{count}} file",
+			"summary_other": "{{count}} files",
+			"pick": "Pick a file to see its net change in this turn",
+			"repoEmpty": "No net change",
+			"truncated": "Too many files; only the first 5000 are shown.",
+			"unavailable": "Full comparison unavailable: {{reason}}",
+			"refresh": "Refresh",
+			"reason": {
+				"missing": "this turn has no snapshot (never taken, already cleaned up, or not a git repository)",
+				"incomplete": "the snapshot at the end of this turn is not finished yet; refresh later",
+				"timeout": "taking the workspace snapshot timed out",
+				"too_many_files": "too many files changed, so no snapshot was kept",
+				"misaligned": "the start or end of this turn was missed, so the two snapshots do not line up",
+				"git_error": "git failed while handling the snapshot",
+				"no_turn": "the user message that started this turn was not found, so there is no matching snapshot",
+				"not_ready": "the orb is not running and is not woken from here; refresh once it is up",
+				"outdated": "this orb was created by an older version without turn snapshots"
+			}
 		}
 	},
 	"review": {

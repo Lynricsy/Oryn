@@ -6,6 +6,7 @@ import {
 	agentConfigListing,
 	agentConfigSource,
 	type FileSource,
+	guessType,
 	orbFileSource,
 	projectAgentConfigSource,
 	projectRepoSource,
@@ -18,6 +19,16 @@ const f = (path: string, size = 1, updatedAt = 1) => ({
 	mode: 420,
 	sha256: "0".repeat(64),
 	updatedAt,
+});
+
+describe("guessType", () => {
+	it("数据库文件既不是文本，也不再归为一般二进制", () => {
+		for (const name of ["a.db", "a.sqlite", "a.sqlite3"])
+			expect(guessType(name)).toEqual({
+				mime: "application/vnd.sqlite3",
+				text: false,
+			});
+	});
 });
 
 describe("agentConfigListing：由扁平列表合成目录树", () => {
@@ -363,6 +374,32 @@ describe("orbFileSource（对 mock orb 文件系统）", () => {
 			{ label: "files.roots.workspace", path: "/home/user/workspace/repo" },
 			{ label: "files.roots.home", path: "/home/user" },
 		]);
+	});
+
+	it("SQLite 查询带线程与包含该文件的最外层根，根只取一次；停机预览没有查询能力", async () => {
+		const queries: Record<string, string>[] = [];
+		let roots = 0;
+		vi.stubGlobal("fetch", async (req: Request) => {
+			const url = new URL(req.url);
+			if (url.pathname.endsWith("/fs/roots")) {
+				roots++;
+				return (await handleOrbFetch(req)) as Response;
+			}
+			queries.push(Object.fromEntries(url.searchParams));
+			return Response.json({ tables: [], columns: [], rows: [] });
+		});
+		const { sqlite } = orbFileSource(orb, "T-1");
+		const signal = new AbortController().signal;
+		const path = "/home/user/workspace/repo/a.db";
+		await sqlite?.tables(path, signal);
+		await sqlite?.rows(path, { table: "t", limit: 10, offset: 20 }, signal);
+		const file = { thread: "T-1", root: "/home/user", path };
+		expect(queries).toEqual([
+			file,
+			{ ...file, table: "t", limit: "10", offset: "20" },
+		]);
+		expect(roots).toBe(1);
+		expect(orbFileSource(orb, "T-1", { offline: true }).sqlite).toBeUndefined();
 	});
 
 	it("readText 超过上限时截断并带 etag；小文件不截断", async () => {
