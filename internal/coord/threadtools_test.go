@@ -31,6 +31,9 @@ func (f *fakeMachines) Delete(context.Context, string) error                 { r
 func (f *fakeMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (f *fakeMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
+	return nil
+}
 func (f *fakeMachines) Do(context.Context, string, *http.Request) (*http.Response, error) {
 	return nil, http.ErrNotSupported
 }
@@ -217,7 +220,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models、三个看线程产出的工具与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -231,7 +234,8 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAskOwner, ToolWithdrawQuestion), slices.Collect(maps.Keys(space)))
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
+		ToolAskOwner, ToolWithdrawQuestion), slices.Collect(maps.Keys(space)))
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,

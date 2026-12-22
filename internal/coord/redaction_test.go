@@ -83,6 +83,8 @@ type toolCase struct {
 	code string
 	// masked 要求结果里出现 [REDACTED:：证明这次调用真的碰到了凭据，不是空跑。
 	masked bool
+	// secretsFirst 表示密钥读不出来时还没执行就拒绝：错误是取不到密钥的原因，不是 code。
+	secretsFirst bool
 	// models 替换模型目录。
 	models ModelCatalog
 }
@@ -122,6 +124,16 @@ var spaceTools = map[string][]toolCase{
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
 	},
+	// 看线程的产出：先取密钥再碰 orb
+	ToolListThreadFiles: {{args: `{"threadId":"<T>"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"missing"}`, code: CodeNotFound, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"/<E>"}`, code: CodeForbidden, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolReadThreadFile: {{args: `{"threadId":"<T>","path":"a.txt"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"missing"}`, code: CodeNotFound, masked: true, secretsFirst: true}},
+	ToolGetThreadChanges: {{args: `{"threadId":"<T>"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"a.txt"}`, masked: true, secretsFirst: true},
+		{args: `{"threadId":"<T>","path":"<E>"}`, code: CodeNotFound, masked: true, secretsFirst: true}},
 	ToolAskOwner: {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
 	// 撤不掉时列出还在等的问题
 	ToolWithdrawQuestion: {{args: `{"questionId":"<Q>","reason":"<E>"}`}, {args: `{"questionId":"<Q>x","reason":"r"}`, code: CodeNotFound, masked: true}},
@@ -150,6 +162,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))
+	l.c.SetMachines(&spaceOrb{rt: handlerRT{leakyOrb{}}})
 	l.readable()
 	return l
 }
@@ -222,8 +235,12 @@ func TestSpaceToolsNeverLeak(t *testing.T) {
 					failed = failed || r.IsError
 					if broken {
 						assert.NotContains(t, r.Text, untrustedMark, where)
-						if tc.code != "" {
-							assert.True(t, strings.HasPrefix(r.Text, tc.code+":"), "%s 应当保留错误码：%s", where, r.Text)
+						code := tc.code
+						if tc.secretsFirst {
+							code = CodeCoordinatorUnavailable
+						}
+						if code != "" {
+							assert.True(t, strings.HasPrefix(r.Text, code+":"), "%s 应当保留错误码：%s", where, r.Text)
 						}
 						continue
 					}
