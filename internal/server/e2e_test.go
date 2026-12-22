@@ -84,6 +84,10 @@ func serve(t *testing.T, h http.Handler, addr string) *httptest.Server {
 		time.Sleep(100 * time.Millisecond)
 	}
 	require.NoError(t, err)
+	return serveOn(ln, h)
+}
+
+func serveOn(ln net.Listener, h http.Handler) *httptest.Server {
 	hs := httptest.NewUnstartedServer(h)
 	hs.Listener = ln
 	hs.Start()
@@ -115,13 +119,17 @@ func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stac
 	cfg.DataDir = t.TempDir()
 	cfg.PublicURL = "http://localhost"
 	cfg.Idle = idle
+	// 先占住端口再组装：opts 能按 cfg.Listen 定 public_url（浏览器探针），组装期间端口也不会被别的监听抢走
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	cfg.Listen = []string{ln.Addr().String()}
 	for _, o := range opts {
 		o(&cfg)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv, err := New(ctx, cfg)
 	require.NoError(t, err)
-	hs := serve(t, srv.Handler, "")
+	hs := serveOn(ln, srv.Handler)
 	s := &stack{t: t, cfg: cfg, srv: srv, http: hs, cancel: cancel}
 	t.Cleanup(func() { cancel(); s.http.Close(); s.srv.Close() })
 

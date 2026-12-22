@@ -49,6 +49,7 @@
     "accept:m33": "bun scripts/m33-accept.ts",
     "accept:m34": "bun scripts/m34-variants-accept.ts",
     "probe:artifact-browser": "bun scripts/artifact-browser-probe.ts",
+    "probe:web-csp": "bun scripts/web-csp-probe.ts",
     "walk:m121": "bun scripts/m121-walk.ts",
     "tauri": "tauri"
   },

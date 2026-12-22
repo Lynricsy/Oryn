@@ -30,7 +30,7 @@ var m9Idle = config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config
 
 // newM9Stack 起一套带真实协调宿主的栈：协调宿主是 orynd coordinator-host 子进程（沙箱内），omp 换成 fakeomp。
 // 沙箱条件不满足时跳过，除非设了 ORYN_REQUIRE_SANDBOX=1（CI）。返回栈与协调宿主目录。
-func newM9Stack(t *testing.T) (*stack, string) {
+func newM9Stack(t *testing.T, opts ...func(*config.Orynd)) (*stack, string) {
 	t.Helper()
 	// 以 root 运行时协调宿主降权：目录及每级父目录都要对降权用户可达（t.TempDir 的父目录是 0700）
 	dir, err := os.MkdirTemp("", "oryn-e2e-coord-*")
@@ -43,12 +43,12 @@ func newM9Stack(t *testing.T) (*stack, string) {
 		t.Cleanup(func() { _ = exec.Command("userdel", coordhost.AutoUserName(dir)).Run() })
 	}
 	no := false
-	s := newStack(t, m9Idle, func(c *config.Orynd) {
+	s := newStack(t, m9Idle, append(opts, func(c *config.Orynd) {
 		c.Coordinator.OmpPath = filepath.Join(binDir, "fakeomp")
 		c.Coordinator.Dir = dir
 		c.Coordinator.VerifyOmp = &no
 		c.Coordinator.EgressPort = useCoordhost(t, []string{filepath.Join(binDir, "orynd"), "coordinator-host"})
-	})
+	})...)
 	if err := s.srv.Host.Check(context.Background()); err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {
 			t.Fatalf("协调宿主不可用（ORYN_REQUIRE_SANDBOX=1）：%v", err)
