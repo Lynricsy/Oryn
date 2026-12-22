@@ -2116,6 +2116,7 @@
 		"abortRun": "Stop current run",
 		"fork": "Fork current thread",
 		"share": "Share current thread",
+		"export": "Export current conversation",
 		"archive": "Archive current thread",
 		"record": "Record shortcut for {{name}}",
 		"cancelRecord": "Cancel recording for {{name}}",
@@ -6708,6 +6709,28 @@
 			"7d": "7 days"
 		}
 	},
+	"procTop": {
+		"title": {
+			"cpu": "Top processes by CPU",
+			"rss": "Top processes by memory"
+		},
+		"owner": {
+			"service": "Service",
+			"agent": "Agent",
+			"background": "Background task",
+			"terminal": "Terminal",
+			"other": "System or other"
+		},
+		"service": "Service {{name}}",
+		"otherThread": "Another thread",
+		"stop": "Stop",
+		"stopTask": "Stop background task",
+		"viewTasks": "View background tasks",
+		"confirmService": "Stop the service “{{name}}”? All of its processes will end.",
+		"confirmTask": "Stop this background task? All of its processes will end.",
+		"empty": "No processes to show.",
+		"hint": "100% CPU is one full core. Refreshes every 2 seconds while open."
+	},
 	"services": {
 		"title": "Services",
 		"status": {
@@ -11093,6 +11116,42 @@
 		"open": "Open",
 		"download": "Download",
 		"refUnavailable": "Doesn't exist or you can't view it"
+	},
+	"threadExport": {
+		"action": "Export…",
+		"title": "Export conversation",
+		"format": "Format",
+		"formats": {
+			"md": "Markdown",
+			"json": "JSON",
+			"html": "HTML"
+		},
+		"formatHint": {
+			"md": "Text with collapsed tool summaries",
+			"json": "Raw entries with thinking and full tool details",
+			"html": "A single page that opens offline"
+		},
+		"range": "Range",
+		"all": "Entire conversation",
+		"allHint": "From the first message to the latest",
+		"from": "Start at a prompt",
+		"fromHint": "Through the latest message",
+		"fromLabel": "Starting prompt",
+		"imageOnly": "(no text)",
+		"loadedOnly": "Only loaded prompts are listed. Scroll up in the conversation to load earlier ones.",
+		"scope": "Includes messages on the current branch. Subagent transcripts and abandoned branches are excluded.",
+		"jsonWarning": "JSON keeps every raw field and is not cleaned the way public shares are.",
+		"submit": "Export",
+		"submitAnyway": "Export anyway",
+		"submitLatest": "Export latest content",
+		"preparing": "Preparing file…",
+		"findingsHint": "These will be written to the exported file. Review them before continuing, or deal with them in the conversation first.",
+		"ack": "I've reviewed these, export anyway",
+		"changed": "Content changed",
+		"changedHint": "The conversation was updated after your confirmation, so nothing was downloaded. Review the latest results below.",
+		"clean": "No possible secrets in the latest content.",
+		"until": "Scanned through entry #{{seq}}",
+		"done": "Exported {{name}}"
 	},
 	"shareSheet": {
 		"action": "Share…",
