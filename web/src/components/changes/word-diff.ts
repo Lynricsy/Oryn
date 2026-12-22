@@ -89,8 +89,12 @@ export function wordDiff(
 	}
 	const n = endA - head;
 	const m = endB - head;
-	if (n > 0 && m > 0) {
-		// len[i][j] = a[head+i..] 与 b[head+j..] 的 LCS 长度；行宽 m + 1，token 数不超过 2000，16 位够用
+	const cells = n * m;
+	if (cells > WORD_DIFF_MAX_CELLS) return null;
+	if (cells > batch.left) return undefined;
+	batch.left -= cells;
+	if (cells > 0) {
+		// len[i][j] = a[head+i..] 与 b[head+j..] 的 LCS 长度；行宽 m + 1；token 数不超过 2000，16 位够用
 		const w = m + 1;
 		const len = new Uint16Array((n + 1) * w);
 		for (let i = n - 1; i >= 0; i--)
