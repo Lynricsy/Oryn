@@ -1,0 +1,56 @@
+/**
+ * 真实浏览器回归用例（e2e/regress）：焦点、输入法、滚动、沙箱帧重载这些 jsdom 测不出来的行为。
+ * dev:mock 的 vite + Chromium，桌面与 390×844 触屏各跑一遍；CI 在 `artifact-probe` 作业里跑。
+ *
+ *   bun run test:browser                          # 全部
+ *   bun run test:browser editor-jump --repeat-each=5
+ *   REGRESS_WEB=<别的 worktree>/web bun run test:browser   # 拿现在的用例跑另一份代码
+ */
+import { existsSync } from "node:fs";
+import { defineConfig, devices } from "@playwright/test";
+
+const PORT = 5296;
+const chromium = process.env.CHROMIUM ?? "/usr/bin/chromium";
+
+export default defineConfig({
+	testDir: "e2e/regress",
+	testMatch: "*.e2e.ts",
+	fullyParallel: true,
+	forbidOnly: true,
+	// 不重试：偶发失败要当场暴露
+	retries: 0,
+	workers: 2,
+	timeout: 60_000,
+	expect: { timeout: 10_000 },
+	outputDir: "test-results/regress",
+	reporter: "list",
+	use: {
+		...devices["Desktop Chrome"],
+		baseURL: `http://127.0.0.1:${PORT}`,
+		locale: "zh-CN",
+		timezoneId: "Asia/Shanghai",
+		trace: "retain-on-failure",
+		// 没有系统 Chromium 时用 Playwright 自带的
+		launchOptions: existsSync(chromium) ? { executablePath: chromium } : {},
+	},
+	projects: [
+		{ name: "desktop", use: { viewport: { width: 1366, height: 768 } } },
+		{
+			name: "touch",
+			use: {
+				viewport: { width: 390, height: 844 },
+				isMobile: true,
+				hasTouch: true,
+				// Chromium 模拟 2 倍屏时，进程外的沙箱帧收不到指针事件
+				deviceScaleFactor: 1,
+			},
+		},
+	],
+	webServer: {
+		command: `bunx vite --port ${PORT} --strictPort --host 127.0.0.1`,
+		cwd: process.env.REGRESS_WEB ?? ".",
+		env: { VITE_MOCK: "1" },
+		url: `http://127.0.0.1:${PORT}/`,
+		timeout: 60_000,
+	},
+});

@@ -104,6 +104,16 @@ cd web && ORYN_IOS_SHOTS=/tmp/readme-ios-shots bun run shots:readme --only mobil
 
 没设 `ORYN_IOS_SHOTS` 时 `shots:readme` 跳过这两组，保留现有配图。
 
+## 浏览器回归用例
+
+焦点、输入法组字、滚动定位、沙箱帧重载这类 jsdom 测不出来的行为，写在 `web/e2e/regress/`，用 Chromium 对着 dev:mock 跑，桌面与 390×844 触屏各一遍。CI 在 `artifact-probe` 作业里跑，不自动重试。
+
+```bash
+cd web
+bun run test:browser                              # 全部；自动起 VITE_MOCK=1 的 vite（端口 5296）
+bun run test:browser editor-jump --repeat-each=5  # 只跑一个文件，连跑 5 遍
+```
+
 ## UI 排版审计
 
 `web/e2e/ui-audit/` 覆盖全部可达界面及其浮层（下拉、弹窗、抽屉、菜单），清单见 [`docs/ui-audit/inventory.md`](ui-audit/inventory.md)。每个界面都在 6 个视口下跑：1920×1080、1366×768、390×844 触屏，各分明暗两套主题。

@@ -25,7 +25,7 @@ process.env.UI_AUDIT_RUN ??= `${process.env.UI_AUDIT_PHASE ?? "after"}-${Date.no
 const RUN = process.env.UI_AUDIT_RUN;
 
 export default defineConfig({
-	testDir: "e2e",
+	testDir: "e2e/ui-audit",
 	testMatch: "**/*.e2e.ts",
 	fullyParallel: true,
 	globalSetup: "./e2e/ui-audit/global-setup.ts",

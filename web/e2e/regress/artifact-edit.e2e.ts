@@ -1,12 +1,7 @@
 /**
  * 元素直接编辑：保存在途时换到别的元素继续打字（真实 Chromium 的帧重载、焦点与输入法，jsdom 测不出来）。
- *
- *   npx playwright test e2e/artifact-edit.e2e.ts --project=d1366-light --project=m390-light
  */
 import { expect, type Page, test } from "@playwright/test";
-
-// Chromium 模拟 2 倍屏时，进程外的沙箱帧收不到指针事件
-test.use({ deviceScaleFactor: 1 });
 
 const HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body>
@@ -140,7 +135,8 @@ test("输入法组字中保存返回：组字不断，拼音不落盘", async ({
 		await page.waitForTimeout(400);
 	}
 	await expect(field(page)).toHaveValue("第二条ni hao");
-	expect(await source(page)).toBe(HTML.replace("第一条", "短"));
+	await expect.poll(() => source(page)).toBe(HTML.replace("第一条", "短"));
+	await expect(field(page)).toHaveValue("第二条ni hao");
 	await cdp.send("Input.insertText", { text: "你好" });
 	await expect(field(page)).toHaveValue("第二条你好");
 	await expect

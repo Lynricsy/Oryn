@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,4 +161,46 @@ func TestEditElementWithSourceMark(t *testing.T) {
 	_, _, err = e.s.EditElement(ctx, a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: off, Tag: "li", Text: new("第二项"), Style: map[string]string{"font-weight": "700"}})
 	require.NoError(t, err)
 	assert.Equal(t, strings.Replace(src, `<li class="b">第二</li>`, `<li style="font-weight: 700" class="b">第二项</li>`, 1), readFile(t, e.s, a.ID, 2, "index.html"))
+}
+
+// 编辑已提交、返回值还没读回时来了另一次写入：它必须排在写锁后面。返回的若是它的版本，页面会把 delta 当成到那一版的
+// 全部变化来换算偏移，下一次保存就可能写到别的元素上，冲突检查也拦不住。
+func TestEditElementReturnsOwnVersion(t *testing.T) {
+	const src = `<h1>甲</h1><p>乙</p>`
+	for name, other := range map[string]func(e *env, id string) error{
+		"写入": func(e *env, id string) error {
+			_, err := e.s.Write(t.Context(), WriteParams{ID: id, BaseVersion: 2, Files: []FileChange{{Path: "index.html", Data: strings.NewReader("<p>别人</p>" + src)}}})
+			return err
+		},
+		"恢复旧版本": func(e *env, id string) error {
+			_, err := e.s.RestoreVersion(t.Context(), id, 1, 2, Author{})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			a, err := e.s.Create(t.Context(), CreateParams{Title: "页", Files: []FileChange{{Path: "index.html", Data: strings.NewReader(src)}}})
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			e.s.afterCommit = func() {
+				e.s.afterCommit = nil
+				go func() { done <- other(e, a.ID) }()
+				// 等到它在写锁上排队，或者（没有锁挡着时）已经写完
+				require.Eventually(t, func() bool {
+					e.s.locks.mu.Lock()
+					defer e.s.locks.mu.Unlock()
+					l := e.s.locks.m[a.ID]
+					return len(done) > 0 || (l != nil && l.n > 1)
+				}, 10*time.Second, time.Millisecond)
+			}
+			got, delta, err := e.s.EditElement(t.Context(), a.ID, EditParams{BaseVersion: 1, Path: "index.html", Offset: 0, Tag: "h1", Text: new("甲改长")})
+			require.NoError(t, err)
+			require.NoError(t, <-done)
+			assert.Equal(t, 2, got.Version, "返回的是自己提交的版本")
+			assert.Equal(t, len(readFile(t, e.s, a.ID, 2, "index.html"))-len(src), delta)
+			cur, err := e.s.Get(t.Context(), a.ID)
+			require.NoError(t, err)
+			assert.Equal(t, 3, cur.Version, "另一次写入随后完成")
+		})
+	}
 }

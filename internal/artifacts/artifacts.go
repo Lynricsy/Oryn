@@ -289,6 +289,7 @@ type Service struct {
 	pins  map[string]int
 	// 只给测试用的交错钩子；生产为 nil。
 	afterStage   func()
+	afterCommit  func() // Write 的事务已提交、返回值还没读回
 	gcBeforeLock func(sha string)
 	// pub 是发布配置（ConfigurePublishing）；nil = 发布未配置。
 	pub *PublishConfig

@@ -1,7 +1,5 @@
 /**
  * 打开文件并跳到某一行：目标行要真的滚到视野里（jsdom 没有布局，测不出来）。
- *
- *   npx playwright test e2e/editor-jump.e2e.ts --project=d1366-light --project=m390-light
  */
 import { expect, type Page, test } from "@playwright/test";
 
