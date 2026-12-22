@@ -505,6 +505,29 @@ func TestSpaceFilesCheckRequired(t *testing.T) {
 	assert.Equal(t, CodeContentChanged, errCodeOf(t, e.call(chat, ToolReadThreadFile, toolArgs(t, args), true)))
 }
 
+// offset 从 1 数：明写 offset=1、不带 check 就是从头读，与不给 offset 完全一样；带了 check 仍要核对。
+func TestSpaceFilesOffsetOneIsFirstRead(t *testing.T) {
+	e, chat, w := spaceFilesEnv(t, &spaceOrb{rt: handlerRT{leakyOrb{}}})
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{ToolListThreadFiles, map[string]any{}},
+		{ToolReadThreadFile, map[string]any{"path": "a.txt"}},
+		{ToolGetThreadChanges, map[string]any{}},
+		{ToolGetThreadChanges, map[string]any{"path": "a.txt"}},
+	} {
+		c.args["threadId"] = w.ID
+		first := look(t, e, chat, c.tool, c.args)
+		c.args["offset"] = 1
+		assert.Equal(t, first, look(t, e, chat, c.tool, c.args), "%s %v", c.tool, c.args)
+		c.args["check"] = checkOf(t, first)
+		assert.Equal(t, first, look(t, e, chat, c.tool, c.args), "%s %v", c.tool, c.args)
+		c.args["check"] = "000000000000"
+		assert.Equal(t, CodeContentChanged, errCodeOf(t, e.call(chat, c.tool, toolArgs(t, c.args), true)), "%s %v", c.tool, c.args)
+	}
+}
+
 var continueRe = regexp.MustCompile(`\n…\[续读：(\S+) ([^，]+)，[^\n]*\]\n$`)
 
 // follow 从头读，再照抄每段末尾的续读标记接着读，返回去掉头行与标记、还原转义后拼起来的全文，与每个标记的参数名。
