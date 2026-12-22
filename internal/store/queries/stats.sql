@@ -617,3 +617,8 @@ DELETE FROM budget_alerts WHERE created_at < @before;
 -- name: SumUsageCostForThreads :one
 SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) FROM usage_records
 WHERE thread_id IN (sqlc.slice('thread_ids')) AND ts >= @from_ts;
+
+-- name: ThreadUsageTotals :one
+-- One thread's all-time cost (subagents included) and failed tool calls, from the quarter-hour rollups.
+SELECT CAST((SELECT TOTAL(u.cost_usd) FROM usage_q u WHERE u.thread_id = @thread_id) AS REAL) AS cost_usd,
+    CAST((SELECT TOTAL(c.errors) FROM tool_q c WHERE c.thread_id = @thread_id) AS INTEGER) AS tool_errors;

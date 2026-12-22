@@ -132,7 +132,7 @@ Space 有两份笔记，分两个字段存，不能合并：
 |---|---|
 | R | 本文与 `internal/redact`，接入现有读出口 |
 | A | `read_thread` 分段续读，不再静默截断 |
-| B | 线程活动、状态与更完整的回报（第一档） |
+| B | `read_thread_activity`、`get_thread_status`、`list_threads` 的 `detail`；回报写明续读位置与丢弃数（第一档） |
 | D1 | Space 笔记（第三档） |
 | D2 | 所属项目的待办（第三档） |
 

@@ -1734,6 +1734,11 @@ type RepoPush struct {
 	ExpandNote *string `json:"expandNote"`
 }
 
+type ReportDrop struct {
+	ReportTo string `json:"reportTo"`
+	Dropped  int64  `json:"dropped"`
+}
+
 type ResearchMined struct {
 	ThreadID      string `json:"threadId"`
 	LastMessageAt *int64 `json:"lastMessageAt"`

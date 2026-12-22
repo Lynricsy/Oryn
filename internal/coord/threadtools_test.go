@@ -232,7 +232,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolReadThreadActivity, ToolGetThreadStatus, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
 		ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo), slices.Collect(maps.Keys(space)))
 	noProject := names(ToolDefs(ToolSet{InSpace: true, NoProject: true}))
 	for _, name := range []string{ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo} {
