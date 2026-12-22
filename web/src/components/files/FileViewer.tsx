@@ -561,7 +561,8 @@ export function FileViewer({
 				rootEl.current = el;
 				ctxRef(el);
 			}}
-			data-unsaved={dirty ? "" : undefined}
+			// 保存在途时改回原文会删掉草稿，但写请求还没有结果：也算没保存
+			data-unsaved={dirty || saving ? "" : undefined}
 			className={fitContent ? "flex flex-col" : "flex h-full min-h-0 flex-col"}
 		>
 			<div className="flex h-10 shrink-0 items-center gap-1.5 border-border border-b px-2">

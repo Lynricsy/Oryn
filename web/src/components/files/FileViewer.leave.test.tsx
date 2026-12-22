@@ -53,6 +53,27 @@ function type(text: string) {
 const save = () =>
 	fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
+it("保存在途时把内容改回原文：写完之前仍要问，写完不问", async () => {
+	render(<FileViewer source={source} path="undo.yml" />);
+	await waitFor(
+		() => expect(document.querySelector(".cm-content")).not.toBeNull(),
+		{ timeout: 5000 },
+	);
+	const added = "c: 3\n";
+	type(added);
+	save();
+	const el = document.querySelector<HTMLElement>(".cm-content") as HTMLElement;
+	act(() =>
+		EditorView.findFromDOM(el)?.dispatch({
+			changes: { from: 0, to: added.length, insert: "" },
+		}),
+	);
+	fireEvent.input(el);
+	expect(needsLeaveConfirm()).toBe(true);
+	await act(async () => settle.ok());
+	await waitFor(() => expect(needsLeaveConfirm()).toBe(false));
+}, 15_000);
+
 it("只在确实有未保存内容时问", async () => {
 	render(<FileViewer source={source} path="config.yml" />);
 	await waitFor(
