@@ -236,6 +236,7 @@
 		"scheduledRuns": "定时运行",
 		"allRuns": "全部运行",
 		"projectSettings": "「{{name}}」的设置",
+		"spaceThreads": "「{{name}}」的线程",
 		"projectThreads_one": "{{count}} 个线程",
 		"projectThreads_other": "{{count}} 个线程",
 		"profileAppearance": "个人资料与外观",
@@ -11211,6 +11212,15 @@
 		},
 		"lostTitle": "这次分享没有送到",
 		"lostBody": "Oryn 没接住这次分享（刚装好或后台被系统回收）。请回到原来的 App 再分享一次。"
+	},
+	"uiOpen": {
+		"request": "助手想打开「{{title}}」",
+		"opened": "助手已打开「{{title}}」",
+		"open": "打开",
+		"back": "返回",
+		"unsupported": "助手请求打开的链接无法识别，没有跳转。",
+		"unavailable": "助手请求打开的对象不存在或无权查看，没有跳转。",
+		"failed": "没能打开助手请求的对象，请让它再试一次。"
 	},
 	"openInApp": {
 		"action": "在 App 中打开"

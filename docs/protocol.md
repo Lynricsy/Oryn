@@ -491,7 +491,9 @@ Sec-Fetch-Site 不存在：
 
 私有 WS 客户端上报 `{"type":"presence","active":true,"surface":"web"}`（`WsClientPresence`）。`surface` 为 `web`、`desktop` 或 `mobile`，按宿主区分，不按屏幕宽度。首连与重连先报当前状态再发 `focus`；前后台切换、窗口获焦或失焦时更新。前台输入至多每 15 秒续报一次，60 秒无输入报 `false`。只发活跃标志和宿主类别，不发键值、坐标等输入内容。`presence` 本身不清线程未读、不唤醒 orb。`oryn thread attach` 首连和重连都只发 `sub`，不算在看，也不清未读。
 
-私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。
+私有 WS 的 `ui_open`（`WsServerUiOpen`）是全局助手主线请求打开站内对象的单次事件，例如 `{"type":"ui_open","ref":"oryn://item/42","id":"uio_…"}`。`open_in_app{ref}` 只接受主人可访问的 `thread`、`artifact`（可带 `?v=N`）、`item` 和 `project` 引用。服务端先按主线解析引用、展开别名，再从仍为 `active` 且最近一次活跃上报未满 2 分钟的私有连接中选最新的一条，不要求 `focus`，也不选只报过焦点的旧客户端。只向该连接发送一次，不广播、不补发。`id` 标识这次请求，供客户端去重；成功只表示已排队，不表示客户端已跳转。没有可投递的连接时返回 `no_active_device`，助手改在回复里给链接。`open_in_app` 只出现在全局助手主 Bot 主线的工具表里（`ToolSet.Primary`），受限的一段不带。
+
+Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再解析一次引用，取得地址与标题（`artifact` 的 `?v=N` 接到页面地址上）。空闲时直接跳转，提示带「返回」；焦点在可编辑元素且正在组字或最近 5 秒内有输入时不跳转，提示带「打开」。同一 `id` 只处理一次，解析期间来了新请求就丢弃旧的。引用无法识别、不可用或解析失败时只提示。桌面快速提问小窗收到时交给主窗口打开。
 
 ### 通知与投递
 
@@ -2953,6 +2955,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - Core 命令：`{ type: "oryn_unregister_secret", secretId }` → `{ removed }`，同样不带 `id`、不登记未决、应答丢弃（旧 Core 的 `Unknown command` 同样丢弃）；客户端发来 → `managed_by_oryn`。
 - `DELETE /api/v1/chat-secrets/{id}` 在一个事务里找出引用曾解析到被删行的线程（同 id 被更高优先级的行遮蔽的线程不算），删除该行；删除后同 id 在该线程解析不到别的行的，删掉引用，解析得到的（如删了项目密钥、还有同 id 的全局密钥）保留引用。
 - 随后对这些线程中已加载的（`threads.Service.RevokeChatSecret`）：有 agent 流的立即写 `oryn_unregister_secret`，回落到别的行的再补注册本线程引用（Core 拿到新值）；流暂时不在的记在内存里，下次就绪先注销、再补注册。注销帧已排进流、但流结束时确定没写出的，同样记回内存（不按过期命令丢弃），下次就绪（新流已就绪则立即）先注销、再补注册。没加载的线程没有 agent；引用已更新，下次就绪不会再注册它。
+- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（以及已经解析不到任何密钥的引用），即使还有同名的全局密钥。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级与本来就解析到全局密钥的引用保留；换回原项目也要重新引用。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
 
 
 ### 安全性
@@ -6848,7 +6851,7 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 
 Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
 
-- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡）。
+- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡；`withdraw_question` 找不到卡时也附）。附上的问题先脱敏再截到 120 字，放在不可信包裹里；看不出问题转述自哪条线程，所以遮住协调者现在读得到的全部线程（含已归档的）的线程级密钥，已移出范围的线程除外。
 - `withdraw_question{questionId, reason}` 撤回一张待答的卡，记为 `withdrawn`，不算回答。
 - 存储：`owner_questions`。状态从 `pending` 到 `answered` / `dismissed` / `withdrawn` / `expired` / `closed` 只走一次，由一条带 `state = 'pending'` 条件的更新完成，答案与要送回的消息同时写下。
 - 有效期 7 天：答案本身不触发操作，隔几天再答仍有用；更久则提问的前提多半已变。到期记 `expired`；对话归档记 `closed`，恢复对话后才送达。两种都不代选。
