@@ -81,6 +81,26 @@ func TestTurnStoreWorkingTree(t *testing.T) {
 	require.Equal(t, "from-shell\ntracked.log\nuntracked", git("diff", "--name-only", got.from, got.to))
 }
 
+// 索引写好之后同一秒内、大小不变的改写：git 只凭索引文件自身的时间才知道要重读内容，拍摄用的索引副本不能把它弄丢。
+func TestTurnStoreSameSecondEdit(t *testing.T) {
+	r, top := newTurnRepo(t)
+	at := time.Now().Add(-time.Hour).Truncate(time.Second)
+	file, index := filepath.Join(top, "a.txt"), filepath.Join(top, ".git", "index")
+	stamp := func(path string) { require.NoError(t, os.Chtimes(path, at, at)) }
+	gitIn(t, r.home, top, "config", "core.trustctime", "false") // ctime 改不了，只让 mtime 参与比较
+	writeFile(t, file, "orig\n")
+	stamp(file)
+	gitIn(t, r.home, top, "add", "a.txt")
+	stamp(index)
+	writeFile(t, file, "four\n")
+	stamp(file)
+	for range 2 {
+		tree, reason := r.captureTree(t.Context(), top)
+		require.Empty(t, reason)
+		require.Equal(t, "four", gitIn(t, r.home, top, "show", tree+":a.txt"))
+	}
+}
+
 func TestTurnStoreLimits(t *testing.T) {
 	r, top := newTurnRepo(t)
 	ctx := t.Context()

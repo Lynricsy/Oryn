@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/links/mountname"
@@ -553,7 +554,8 @@ func (r *Runtime) wsGitState(ctx context.Context, dir string, ins *apigen.Worksp
 	return nil
 }
 
-// copyRegular 把普通文件 src 复制为 dst（0600）。
+// copyRegular 把普通文件 src 复制为 dst（0600），保留修改时间：git 用索引文件自身的时间判断哪些条目可能在写索引的同一秒内又被
+// 改过、需要重读内容；副本若是新时间，大小没变的这类改动会被当成没改。
 func copyRegular(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -568,7 +570,14 @@ func copyRegular(src, dst string) error {
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(dst, time.Time{}, fi.ModTime())
 }
 
 // ---- 清单与打包 ----
