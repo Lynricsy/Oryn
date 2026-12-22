@@ -180,12 +180,17 @@ body {
 	overflow: hidden;
 }
 /*
- * 输入条外框 22px、附件键与外框相差 6px（含描边），多行时也不变大：macOS 沿用超椭圆，Windows 是圆弧
- * （壳按同一个 22px 裁模糊层，quick.rs 的 BAR_RADIUS）。Linux 两端是半圆，多行时随 --float-r 变大。
+ * 输入条外框多行时也不变大，附件键与外框相差 6px（含描边）。壳按同一个圆弧裁背后的模糊层（quick.rs 的 BAR_RADIUS），
+ * 两边要一起改。Windows 22px；macOS 是圆角矩形，15.4px 圆弧恰好包住 22px 超椭圆（系统毛玻璃只能裁圆弧，
+ * 外框用超椭圆会在四角多出一条没有模糊的边）。Linux 两端是半圆，多行时随 --float-r 变大。
  */
-:root[data-float]
-	.float-surface:is([data-quick-bar="macos"], [data-quick-bar="windows"]) {
+:root[data-float] .float-surface[data-quick-bar="windows"] {
 	border-radius: min(22px, var(--float-r));
+}
+:root[data-float] .float-surface[data-quick-bar="macos"] {
+	--sq-s: 1;
+	corner-shape: round;
+	border-radius: min(15.4px, var(--float-r));
 }
 /*
  * Windows 的模糊层由壳按圆弧裁（floating.rs 的 win 模块），外框也得是圆弧才对得齐。
