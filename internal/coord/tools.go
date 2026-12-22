@@ -436,7 +436,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		it := threadItem{ID: t.ID, Title: red.Text(t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
+		it := threadItem{ID: t.ID, Title: readTitle(red, t.Title), State: string(t.State), Unread: t.Unread, Schedule: t.Schedule,
 			ScheduleID: schedIDs[t.ID], UpdatedAt: t.UpdatedAt}
 		if t.ProjectID != nil {
 			it.Project = red.Text(names[*t.ProjectID])
@@ -459,6 +459,9 @@ type readThreadArgs struct {
 	Tail      int    `json:"tail"`
 	AroundSeq *int64 `json:"aroundSeq"`
 	BeforeSeq *int64 `json:"beforeSeq"`
+	Seq       *int64 `json:"seq"`
+	Offset    int    `json:"offset"`
+	Check     string `json:"check"`
 }
 
 func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToolResult {
@@ -466,8 +469,8 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
 	}
-	if a.AroundSeq != nil && a.BeforeSeq != nil {
-		return failResult(errf(CodeInvalid, "give aroundSeq or beforeSeq, not both"))
+	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset, a.Check); err != nil {
+		return failResult(err)
 	}
 	var (
 		t   db.Thread
@@ -490,15 +493,20 @@ func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToo
 	if err != nil {
 		return failResult(err)
 	}
-	msgs, err := s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
+	var page readPage
+	if a.Seq != nil {
+		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, red)
+	} else {
+		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, red)
+	}
 	if err != nil {
 		return failResult(err)
 	}
-	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
-		"messages": msgs,
-	}
-	return threads.HostToolResult{Text: wrapUntrusted(t.ID, v), Details: v}
+	title := readTitle(red, t.Title)
+	return threads.HostToolResult{Text: readText(t, title, page, toolRef(ToolReadThread)), Details: map[string]any{
+		"thread":   map[string]any{"id": t.ID, "title": title, "state": t.State, "kind": t.Kind},
+		"messages": page.Messages,
+	}}
 }
 
 // resolveReadTarget 是全局助手 read_thread 的目标校验（R15 / M19）：除工作线程（含 Runner 线程）外，还可以读取主人的
