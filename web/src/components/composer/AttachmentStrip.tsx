@@ -9,23 +9,66 @@ import { Badge, Meter } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Spinner } from "../ui/primitives";
+import { Button, Spinner } from "../ui/primitives";
 import {
 	type AttachmentItem,
 	annotateSource,
 	attachmentThumbSrc,
 } from "./attachments-core";
 
+/** 附件卡片文件名下面的一行：错误、不可发送的说明、处理 / 上传进度，或大小。 */
+function AttachmentStatus({ it }: { it: AttachmentItem }) {
+	const { t } = useTranslation();
+	const percent = Math.round(it.progress * 100);
+	if (it.status === "error")
+		return <span className="block truncate text-err">{it.error}</span>;
+	if (it.withheld)
+		return (
+			<span className="block text-warn-ink">{t("attachments.withheld")}</span>
+		);
+	if (it.status === "preparing")
+		return (
+			<span className="flex items-center gap-1.5 text-2xs text-faint">
+				<span
+					aria-hidden
+					className="attachment-indeterminate inline-block h-1.5 w-14 shrink-0"
+				/>
+				{t("attachments.preparing")}
+			</span>
+		);
+	if (it.status === "uploading")
+		return (
+			<span className="flex items-center gap-1.5 text-2xs text-faint tabular-nums">
+				<Meter
+					value={percent}
+					tone="accent"
+					label={t("attachments.uploading", { percent })}
+					className="w-16"
+				/>
+				{t("attachments.uploading", { percent })}
+			</span>
+		);
+	return (
+		<span className="flex min-w-0 items-center gap-1.5 text-2xs text-faint tabular-nums">
+			{formatBytes(it.size)}
+			{it.fileOnly && <Badge>{t("attachments.fileOnly")}</Badge>}
+		</span>
+	);
+}
+
 export function AttachmentStrip({
 	items,
 	onRemove,
 	onAnnotate,
+	onSendOriginal,
 	extra,
 }: {
 	items: AttachmentItem[];
 	onRemove: (key: string) => void;
 	/** 图片附件的「标注」（T28）：标注副本替换这个附件；不给则不显示入口 */
 	onAnnotate?: (key: string) => void;
+	/** 打码未完成而被扣下的原图：明确恢复为可发送 */
+	onSendOriginal?: (key: string) => void;
 	/** 排在附件后面的卡片（`<li>`，如输入框里折叠的粘贴与密钥，见 `TokenCards`） */
 	extra?: ReactNode;
 }) {
@@ -55,7 +98,6 @@ export function AttachmentStrip({
 				className="flex flex-wrap gap-2 px-3 pt-3"
 			>
 				{items.map((it) => {
-					const percent = Math.round(it.progress * 100);
 					const busy = it.status === "preparing" || it.status === "uploading";
 					const thumb = attachmentThumbSrc(it);
 					const gIdx = galleryIndexByKey.get(it.key);
@@ -67,9 +109,11 @@ export function AttachmentStrip({
 							className={`attachment-chip-in relative flex max-w-60 items-center gap-2 rounded-lg border bg-panel py-1 pr-2.5 pl-1 text-xs shadow-xs ${
 								it.status === "error"
 									? "border-err/50"
-									: busy
-										? "border-accent/40"
-										: "border-border"
+									: it.withheld
+										? "border-warn/50"
+										: busy
+											? "border-accent/40"
+											: "border-border"
 							}`}
 							title={it.error ?? it.name}
 						>
@@ -106,36 +150,7 @@ export function AttachmentStrip({
 										<span className="block truncate font-medium text-fg">
 											{it.name}
 										</span>
-										{it.status === "error" ? (
-											<span className="block truncate text-err">
-												{it.error}
-											</span>
-										) : it.status === "preparing" ? (
-											<span className="flex items-center gap-1.5 text-2xs text-faint">
-												<span
-													aria-hidden
-													className="attachment-indeterminate inline-block h-1.5 w-14 shrink-0"
-												/>
-												{t("attachments.preparing")}
-											</span>
-										) : it.status === "uploading" ? (
-											<span className="flex items-center gap-1.5 text-2xs text-faint tabular-nums">
-												<Meter
-													value={percent}
-													tone="accent"
-													label={t("attachments.uploading", { percent })}
-													className="w-16"
-												/>
-												{t("attachments.uploading", { percent })}
-											</span>
-										) : (
-											<span className="flex min-w-0 items-center gap-1.5 text-2xs text-faint tabular-nums">
-												{formatBytes(it.size)}
-												{it.fileOnly && (
-													<Badge>{t("attachments.fileOnly")}</Badge>
-												)}
-											</span>
-										)}
+										<AttachmentStatus it={it} />
 									</span>
 								</button>
 							) : (
@@ -155,38 +170,20 @@ export function AttachmentStrip({
 										<span className="block truncate font-medium text-fg">
 											{it.name}
 										</span>
-										{it.status === "error" ? (
-											<span className="block truncate text-err">
-												{it.error}
-											</span>
-										) : it.status === "preparing" ? (
-											<span className="flex items-center gap-1.5 text-2xs text-faint">
-												<span
-													aria-hidden
-													className="attachment-indeterminate inline-block h-1.5 w-14 shrink-0"
-												/>
-												{t("attachments.preparing")}
-											</span>
-										) : it.status === "uploading" ? (
-											<span className="flex items-center gap-1.5 text-2xs text-faint tabular-nums">
-												<Meter
-													value={percent}
-													tone="accent"
-													label={t("attachments.uploading", { percent })}
-													className="w-16"
-												/>
-												{t("attachments.uploading", { percent })}
-											</span>
-										) : (
-											<span className="flex min-w-0 items-center gap-1.5 text-2xs text-faint tabular-nums">
-												{formatBytes(it.size)}
-												{it.fileOnly && (
-													<Badge>{t("attachments.fileOnly")}</Badge>
-												)}
-											</span>
-										)}
+										<AttachmentStatus it={it} />
 									</span>
 								</>
+							)}
+							{it.withheld && onSendOriginal && (
+								<Button
+									size="sm"
+									className="shrink-0"
+									aria-label={t("attachments.sendOriginal", { name: it.name })}
+									title={t("attachments.sendOriginal", { name: it.name })}
+									onClick={() => onSendOriginal(it.key)}
+								>
+									{t("attachments.restoreOriginal")}
+								</Button>
 							)}
 							{annotatable && (
 								<button

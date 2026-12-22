@@ -1224,6 +1224,11 @@ const FRIENDLY_CODES = [
 	"swap_no_rollback",
 	// 访问令牌（M38）
 	"token_limit",
+	// PR 详情（T24）
+	"github_forbidden",
+	"check_outdated",
+	"log_unavailable",
+	"log_too_large",
 	// 工作区回收与恢复（M39）
 	"workspace_saved",
 	"workspace_restoring",
