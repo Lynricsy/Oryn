@@ -256,7 +256,7 @@ func TestSecretHandoffEveryTool(t *testing.T) {
 		conv apigen.Thread
 		set  ToolSet
 	}{
-		"space":     {e.spaceChat(e.space("Alpha", "")), ToolSet{InSpace: true}},
+		"space":     {e.spaceChat(e.space("Alpha", "")), ToolSet{InSpace: true, SpaceProject: true}},
 		"assistant": {e.assistant(), all},
 	} {
 		e.refer(cs, c.conv, secrets.ChatCreate{Value: handoffValue, Scope: secrets.ChatScopeGlobal, Name: "deploy-key"})
