@@ -83,6 +83,7 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.gateTurnEnded(ev)
 	s.attentionStateChanged(ev)
 	s.computerTurnEnded(ev)
+	s.todoDone.stateChanged(ev)
 	switch {
 	case ev.State == threads.StateError:
 	case ev.Prev == threads.StateWorking && (ev.State == threads.StateIdle || ev.State == threads.StateAwaitingInput):

@@ -186,6 +186,7 @@ describe("项目主页：项目待办", () => {
 		id,
 		text,
 		origin: "owner" as const,
+		revision: 0,
 		createdAt: 1,
 		updatedAt: 1,
 	});

@@ -111,7 +111,21 @@ func (s *Server) ClearDoneProjectTodos(w http.ResponseWriter, r *http.Request, i
 	WriteJSON(w, http.StatusOK, apigen.ProjectTodoList{Todos: list})
 }
 
-// UpdateProjectTodo 对应 `PATCH projects/{id}/todos/{todoId}`。
+// ListProjectTodoSpaceEdits 对应 `GET projects/{id}/todos/{todoId}/space-edits`。
+func (s *Server) ListProjectTodoSpaceEdits(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, todoID apigen.ProjectTodoIDPath) {
+	svc, ok := s.todosSvc(w)
+	if !ok {
+		return
+	}
+	edits, err := svc.SpaceEdits(r.Context(), id, todoID)
+	if err != nil {
+		writeTodoErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.ProjectTodoSpaceEditList{Edits: edits})
+}
+
+// UpdateProjectTodo 对应 `PATCH projects/{id}/todos/{todoId}`；全局助手经 oryn 工具调用时最后修改者记 assistant。
 func (s *Server) UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath, todoID apigen.ProjectTodoIDPath) {
 	svc, ok := s.todosSvc(w)
 	if !ok {
@@ -121,7 +135,11 @@ func (s *Server) UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id ap
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	todo, err := svc.Patch(r.Context(), id, todoID, body)
+	by := apigen.ProjectTodoEditorOwner
+	if p, ok := auth.FromContext(r.Context()); ok && p.Kind == auth.KindAssistant {
+		by = apigen.ProjectTodoEditorAssistant
+	}
+	todo, err := svc.Patch(r.Context(), id, todoID, body, by)
 	if err != nil {
 		writeTodoErr(w, r, err)
 		return

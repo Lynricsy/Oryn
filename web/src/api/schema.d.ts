@@ -1273,6 +1273,29 @@ export interface paths {
         patch: operations["updateProjectTodo"];
         trace?: never;
     };
+    "/api/v1/projects/{id}/todos/{todoId}/space-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                todoId: components["parameters"]["ProjectTodoIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Space 协调者对一条待办的全部改动（旧的在前），含修改前后的文字
+         * @description 文字与依据写入前已脱敏。项目或待办不存在 → 404 `not_found`。
+         */
+        get: operations["listProjectTodoSpaceEdits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/links": {
         parameters: {
             query?: never;
@@ -18221,12 +18244,55 @@ export interface components {
             secrets: components["schemas"]["ChatSecret"][];
         };
         /**
-         * @description 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+         * @description 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
          * @enum {string}
          */
         ProjectTodoOrigin: "owner" | "assistant" | "agent";
+        /**
+         * @description 谁动过一条待办：`owner` 主人、`assistant` 全局助手、`agent` orb 内线程的 agent、`space` Space 协调者
+         * @enum {string}
+         */
+        ProjectTodoEditor: "owner" | "assistant" | "agent" | "space";
+        ProjectTodoLastEdit: {
+            by: components["schemas"]["ProjectTodoEditor"];
+            at: components["schemas"]["TimestampMs"];
+            /** @description `by` 是 `agent` / `space` 时动它的线程（线程删除后仍保留 id） */
+            threadId?: components["schemas"]["ThreadId"];
+        };
+        /** @description Space 协调者对一条待办的一次改动 */
+        ProjectTodoSpaceEdit: {
+            threadId: components["schemas"]["ThreadId"];
+            at: components["schemas"]["TimestampMs"];
+            /**
+             * @description `text` 改文字、`done` 标为完成、`reopen` 改回未完成
+             * @enum {string}
+             */
+            action: "text" | "done" | "reopen";
+            /** @description 只有 `text` 有 */
+            beforeText?: string;
+            /** @description 只有 `text` 有 */
+            afterText?: string;
+            /** @description 协调者写的依据 */
+            basis?: string;
+        };
+        ProjectTodoSpaceEditList: {
+            edits: components["schemas"]["ProjectTodoSpaceEdit"][];
+        };
         /** @description 一条项目待办（属于项目，不属于任何线程） */
         ProjectTodo: {
+            /**
+             * Format: int64
+             * @description 每次改文字、完成、重新打开、换承接线程时加一（排序不算）
+             */
+            revision: number;
+            /** @description 为 `true` 表示 `sourceThreadId` 是 Space 协调对话；否则省略 */
+            sourceSpace?: boolean;
+            /** @description 为 `true` 表示 `doneThreadId` 是 Space 协调对话；否则省略 */
+            doneSpace?: boolean;
+            /** @description Space 协调者最近一次改文字的时间；没改过时省略。之后别人再改也保留 */
+            spaceEditedAt?: components["schemas"]["TimestampMs"];
+            /** @description 最后改文字、完成或重新打开它的一方；从没动过，或只是交付自动完成时省略 */
+            lastEdit?: components["schemas"]["ProjectTodoLastEdit"];
             id: components["schemas"]["ProjectTodoId"];
             text: string;
             origin: components["schemas"]["ProjectTodoOrigin"];
@@ -18236,7 +18302,7 @@ export interface components {
             threadId?: components["schemas"]["ThreadId"];
             /** @description `origin = agent` 时登记它的线程（线程删除后仍保留 id） */
             sourceThreadId?: components["schemas"]["ThreadId"];
-            /** @description 由 orb 内 agent 勾选（`oryn todo done`）时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略 */
+            /** @description 由 orb 内 agent（`oryn todo done`）或 Space 协调者（`doneSpace`）勾选时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略 */
             doneThreadId?: components["schemas"]["ThreadId"];
             /** @description agent 勾选时附上的提交哈希（小写十六进制）；没附或不是 agent 勾选的省略 */
             doneCommit?: string;
@@ -24184,6 +24250,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectTodo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectTodoSpaceEdits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+                todoId: components["parameters"]["ProjectTodoIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 改动记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTodoSpaceEditList"];
                 };
             };
             default: components["responses"]["Error"];

@@ -147,6 +147,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		default:
 			v, err = s.toolShareFile(ctx, tc)
 		}
+	case ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo:
+		// 项目待办（只给绑定了项目的 Space 的协调者，spaceTodoTool 自己核对）
+		return s.spaceTodoTool(ctx, tc)
 	case ToolReadSpaceNotes, ToolUpdateSpaceNotes:
 		// Space 笔记（只给 Space 协调者，spaceNotesTool 自己核对）
 		return s.spaceNotesTool(ctx, tc)

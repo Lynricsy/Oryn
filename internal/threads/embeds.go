@@ -68,17 +68,16 @@ func (s *Service) speechEmbeds(ctx context.Context, threadID string, payload []b
 // 回复里的媒体也不该来自那里。
 func libraryMediaOnly(kind, research string) bool { return kind == KindSpace || research != "" }
 
-// replyEmbeds 给这类对话（libraryMediaOnly）的一条助手消息做快照：只认文件库里本对话可见的文件（ReplySource），字节直接取自控制面的
-// 文件库。协调宿主是全部协调对话共用的沙箱、同一个账号，别的对话的文件都在里面，所以 orbd 上报的快照一概不采信。
+// replyEmbeds 给这类对话（libraryMediaOnly）的一条助手消息做快照（图片语法与普通链接，不限媒体）：只认
+// 文件库里本对话可见的文件（ReplySource），字节直接取自控制面的文件库。协调宿主是全部协调对话共用的沙箱、同一个账号，别的对话的文件都在里面，所以 orbd 上报的快照一概不采信。
 func (s *Service) replyEmbeds(ctx context.Context, threadID string, payload []byte) []apigen.EntryEmbed {
 	if s.lib == nil {
 		return nil
 	}
 	var es []apigen.EntryEmbed
 	tried := 0
-	for _, target := range embedref.MessageTargets(payload) {
-		mime, _, ok := embedref.MediaOfName(target)
-		if !ok || len(target) > embedref.MaxTargetBytes {
+	for _, target := range embedref.MessageLinkTargets(payload) {
+		if !strings.HasPrefix(target, "~/library/") || len(target) > embedref.MaxTargetBytes {
 			continue
 		}
 		if tried++; tried > embedref.MaxPerLine {
@@ -86,15 +85,19 @@ func (s *Service) replyEmbeds(ctx context.Context, threadID string, payload []by
 		}
 		src, ok, err := s.lib.ReplySource(ctx, threadID, target)
 		if err != nil {
-			slog.Warn("threads: 核对 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 核对回复里的文件失败", "thread", threadID, "err", err)
 			continue
 		}
 		if !ok || src.Size > embedref.MaxBytes {
 			continue
 		}
 		if err := s.storeLibraryBlob(ctx, src); err != nil {
-			slog.Warn("threads: 保存 回复里的媒体失败", "thread", threadID, "err", err)
+			slog.Warn("threads: 保存回复里的文件失败", "thread", threadID, "err", err)
 			continue
+		}
+		mime, _, ok := embedref.MediaOfName(target)
+		if !ok {
+			mime = "application/octet-stream" // 普通文件：下载卡片
 		}
 		es = append(es, apigen.EntryEmbed{Target: target, Sha256: src.SHA256, Size: src.Size, Mime: mime})
 	}
