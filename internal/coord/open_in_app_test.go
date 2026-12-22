@@ -57,6 +57,25 @@ func TestOpenInApp(t *testing.T) {
 	assert.Empty(t, sent, "无权或无效的请求不得投递")
 }
 
+// 只有全局助手主 Bot 的主线在工具表里看得到 open_in_app；受限的一段、它的其它对话与专职 Bot 都没有。
+func TestOpenInAppOnlyInPrimaryMain(t *testing.T) {
+	e := newEnv(t, true)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	_, other := e.specialBot("Ops", bots.CreatedByOwner)
+	tools := func(id string) []string {
+		prof, err := e.c.AgentProfile(e.ctx, id)
+		require.NoError(t, err)
+		return toolNames(prof.Tools)
+	}
+	assert.Contains(t, tools(main.ID), ToolOpenInApp)
+	assert.Contains(t, tools(other.ID), ToolTellOwner, "专职 Bot 的主线仍有主线工具")
+	assert.NotContains(t, tools(other.ID), ToolOpenInApp)
+	assert.NotContains(t, tools(e.assistant().ID), ToolOpenInApp)
+	restricted := restrictProfile(threads.AgentProfile{Tools: ToolDefs(ToolSet{Main: true, Primary: true})}, false)
+	assert.NotContains(t, toolNames(restricted.Tools), ToolOpenInApp, "处理外部内容的一段不能替主人换页")
+}
+
 func TestOpenInAppNoActiveDevice(t *testing.T) {
 	e := newEnv(t, true, func(cfg *Config) { cfg.OpenInApp = func(string, string) bool { return false } })
 	main, err := e.c.EnsureMain(e.ctx, "")

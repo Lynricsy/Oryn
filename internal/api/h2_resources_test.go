@@ -197,3 +197,45 @@ func TestAgentConfigAPI(t *testing.T) {
 	require.Equal(t, 204, e.do("DELETE", "/api/v1/agent-config/files/config.yml", c, nil).status)
 	assert.Equal(t, 404, e.do("DELETE", "/api/v1/agent-config/files/config.yml", c, nil).status)
 }
+
+// 删除项目时，绑定它的 Space 的协调者不再引用它的密钥：之后绑定别的项目，那里的同名密钥也要主人重新引用。
+func TestDeleteProjectDropsSpaceSecretRefs(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+	ctx := context.Background()
+	gone, next := "prj_gone", "prj_next"
+	for _, id := range []string{gone, next} {
+		require.NoError(t, e.st.Q.CreateProject(ctx, db.CreateProjectParams{ID: id, Name: id, CreatedAt: 1, UpdatedAt: 1}))
+	}
+	refs := func(secret string) []string {
+		t.Helper()
+		rows, err := e.st.Q.ListChatSecretRefThreads(ctx, secret)
+		require.NoError(t, err)
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.ThreadID)
+		}
+		return out
+	}
+	for _, x := range []struct{ scope, project, id string }{
+		{"project", gone, "deploy-key"}, {"project", next, "deploy-key"}, {"global", "", "global-key"},
+	} {
+		p := db.InsertChatSecretParams{ID: x.id, Scope: x.scope, ValueEnc: []byte("x"), Length: 1, CreatedAt: 1, UpdatedAt: 1}
+		if x.project != "" {
+			p.ProjectID = &x.project
+		}
+		require.NoError(t, e.st.Q.InsertChatSecret(ctx, p))
+	}
+	for space, project := range map[string]string{"gone": gone, "next": next} {
+		chat := "T-" + space
+		require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: chat, Kind: "space", TitleSource: "auto", State: "idle", SessionDir: "x", CreatedAt: 1, UpdatedAt: 1}))
+		require.NoError(t, e.st.Q.CreateSpace(ctx, db.CreateSpaceParams{ID: "spc_" + space, Name: space, ProjectID: &project, ThreadID: chat, CreatedAt: 1, UpdatedAt: 1}))
+		for _, secret := range []string{"deploy-key", "global-key"} {
+			require.NoError(t, e.st.Q.InsertThreadChatSecretRef(ctx, db.InsertThreadChatSecretRefParams{ThreadID: chat, SecretID: secret, CreatedAt: 1}))
+		}
+	}
+
+	require.Equal(t, 204, e.do("DELETE", "/api/v1/projects/"+gone, c, nil).status)
+	assert.Equal(t, []string{"T-next"}, refs("deploy-key"), "别的 Space 的引用不动")
+	assert.Equal(t, []string{"T-gone", "T-next"}, refs("global-key"))
+}

@@ -365,6 +365,11 @@ func (s *Server) init(ctx context.Context) error {
 				s.Coord.QuestionThreadRetired(threadID)
 			}
 		},
+		SpaceMoved: func(ctx context.Context) {
+			if s.Schedules != nil {
+				s.Schedules.ScopeChanged(ctx)
+			}
+		},
 		ProjectTodosChanged: func(id string) {
 			if s.Hub != nil {
 				s.Hub.ProjectTodosChanged(id)
@@ -616,7 +621,7 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL: cfg.PublicURL, Box: box,
 	}, s.Store, s.Threads, s.Orbs, s.Notify)
 	s.Coord = coord.New(coord.Config{Now: scheduleNow, AfterFunc: scheduleAfterFunc, Model: cfg.Coordinator.Model, PublicURL: cfg.PublicURL,
-		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp,
+		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp, SpaceNotesChanged: s.Hub.SpaceNotesChanged,
 		MCPToken: mcpToken, ResearchMCPToken: researchToken, KeepWarm: coord.KeepWarmEvery},
 		s.Store, s.Threads, s.Orbs, s.Host, s.Schedules)
 	s.Coord.SetLibrary(s.Library, s.LibrarySync)
@@ -624,6 +629,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetAgentConfig(botsHome, s.Vault)
 	// M56：Space 协调者读线程内容前按值脱敏，密钥库部分与分享前扫描同一来源
 	s.Coord.SetReadSecrets(s.ChatSecrets, secretSrc)
+	s.Coord.SetGateSealer(box)
 	s.Coord.SetAlipay(pay.Alipay)
 	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
 		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.MCPFile) {

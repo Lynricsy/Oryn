@@ -1056,6 +1056,8 @@ export class MockServer {
 		},
 		schedulesChanged: (scheduleId) =>
 			this.broadcast({ type: "schedules.changed", scheduleId }),
+		spaceNotesChanged: (spaceId) =>
+			this.broadcast({ type: "space_notes.changed", spaceId }),
 		botState: (id) => this.bots.state(id),
 	});
 	/** 输入框常用语与习惯（M47）：主人发的消息经 `learn` 增量学习。 */

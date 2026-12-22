@@ -4896,6 +4896,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spaces/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        /** Space 的两份笔记（主人的与协调者的）及各自的修订号 */
+        get: operations["getSpaceNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{id}/notes/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+         * @description `baseRevision` 与当前的 `ownerRevision` 不符 → 409 `conflict`，不写入；超过 4000 字 → 400 `invalid_request`
+         */
+        put: operations["putSpaceOwnerNotes"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spaces/{id}/notes/coordinator": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 清空协调者的笔记（协调者在静止时重启，不触发回合）
+         * @description `baseRevision` 与当前的 `notesRevision` 不符（协调者刚改写过）→ 409 `conflict`，不清空
+         */
+        delete: operations["clearSpaceAgentNotes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/assistant/conversations": {
         parameters: {
             query?: never;
@@ -17681,6 +17744,28 @@ export interface components {
         SpaceList: {
             spaces: components["schemas"]["Space"][];
         };
+        /**
+         * @description Space 的两份笔记，信任级别不同：`ownerNotes` 由主人写，与 `goal` 同级，进入协调者的指令；`notes` 由协调者用
+         *     `update_space_notes` 整体改写，可能抄录了不可信内容，只当数据用，界面按纯文本显示。修订号从 0 开始，每次写入加一。
+         */
+        SpaceNotes: {
+            ownerNotes: string;
+            /** Format: int64 */
+            ownerRevision: number;
+            ownerUpdatedAt?: components["schemas"]["TimestampMs"];
+            notes: string;
+            /** Format: int64 */
+            notesRevision: number;
+            notesUpdatedAt?: components["schemas"]["TimestampMs"];
+        };
+        SpaceOwnerNotesInput: {
+            text: string;
+            /**
+             * Format: int64
+             * @description 这次改写所依据的 `ownerRevision`
+             */
+            baseRevision: number;
+        };
         OwnerQuestionOption: {
             label: string;
             description?: string;
@@ -17748,10 +17833,10 @@ export interface components {
          */
         ScheduleOverlap: "skip" | "allow";
         /**
-         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
+         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程已离开该 Space 的可访问范围（不自动恢复；主人恢复后归主人）
          * @enum {string}
          */
-        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived";
+        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived" | "out_of_scope";
         /** @enum {string} */
         ScheduleCreatedBy: "user" | "agent";
         /**
@@ -18014,7 +18099,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -19656,7 +19741,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -20088,6 +20173,15 @@ export interface components {
              */
             type: "project_todos.changed";
             projectId: components["schemas"]["ProjectId"];
+        };
+        /** @description Space 的任一份笔记变了（主人改写或清空、协调者改写）；发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次 */
+        WsServerSpaceNotesChanged: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "space_notes.changed";
+            spaceId: components["schemas"]["SpaceId"];
         };
         /** @description 某个 Space 协调对话的提问卡变了（新提问、已回答、已忽略、已撤回、过期、归档）；发给全部私有连接。客户端让待答清单失效，WS 每次重新 open 后失效一次 */
         WsServerOwnerQuestionsChanged: {
@@ -29442,6 +29536,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpaceProgress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSpaceNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putSpaceOwnerNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpaceOwnerNotesInput"];
+            };
+        };
+        responses: {
+            /** @description 写入后的两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSpaceAgentNotes: {
+        parameters: {
+            query: {
+                baseRevision: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["SpaceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 清空后的两份笔记 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceNotes"];
                 };
             };
             default: components["responses"]["Error"];

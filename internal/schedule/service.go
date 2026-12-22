@@ -118,6 +118,9 @@ type Input struct {
 	// ShowInThreadList 仅 new_thread：Bot 建的无项目、无 Space 定时开出的线程照普通线程进线程侧栏（缺省是 Bot 线程，
 	// 见 botOnlyRuns）。nil = 新建时为假、更新时沿用现值。
 	ShowInThreadList *bool
+	// CoordinatorSpaceID 仅 thread 模式且由 agent 定义：定义它的 Space 协调者所属的 Space。目标线程离开该 Space 的范围时
+	// 定时自动暂停（ScopeChanged）。别的 agent 或主人改写后清空。
+	CoordinatorSpaceID string
 }
 
 // botOnlyRuns 是定时开出的线程是否为 Bot 线程（threads.bot_only）：Bot 用 set_schedule 建的 new_thread 定时（created_by
@@ -199,7 +202,9 @@ const (
 	pausedUser     = "user"
 	pausedFailures = "failures"
 	pausedArchived = "archived"
-	pausedDone     = "done"
+	// pausedOutOfScope：Space 协调者设的线程内定时，目标线程已离开该 Space 的范围（PauseSchedulesOutOfScope）
+	pausedOutOfScope = "out_of_scope"
+	pausedDone       = "done"
 )
 
 // Error 是定时的业务错误；API 层按 Code 映射 HTTP 状态。
@@ -475,6 +480,9 @@ func (s *Service) createLocked(ctx context.Context, in Input, createdBy string) 
 	setGate(&p.GateHost, &p.GateCommand, &p.GateTimeout, norm.Gate)
 	if norm.Mode == ModeThread {
 		p.ThreadID = new(norm.ThreadID)
+		if createdBy == createdByAgent {
+			p.CoordinatorSpaceID = optStr(norm.CoordinatorSpaceID)
+		}
 	} else {
 		p.ProjectID, p.SpaceID = optStr(norm.ProjectID), optStr(norm.SpaceID)
 		p.Role, p.Model, p.ThinkingLevel = optStr(norm.Role), modelStr(norm.Model), optStr(norm.ThinkingLevel)
@@ -616,6 +624,9 @@ func (s *Service) updateLocked(ctx context.Context, id string, in Input, created
 			if *norm.SelfInitiated {
 				p.SelfInitiated = 1
 			}
+		}
+		if cur.Mode == ModeThread {
+			p.CoordinatorSpaceID = optStr(norm.CoordinatorSpaceID)
 		}
 	}
 	if norm.Kind == KindOnce {
@@ -1073,7 +1084,11 @@ func (s *Service) SetEnabled(ctx context.Context, id string, enabled bool) (apig
 				return err
 			}
 		}
-		return q.SetScheduleEnabled(ctx, p)
+		if err := q.SetScheduleEnabled(ctx, p); err != nil || !enabled {
+			return err
+		}
+		// 目标已不在协调者的范围内：协调者走不到这里，是主人决定继续跑，从此算主人的，不再自动暂停
+		return q.ReleaseOutOfScopeSchedule(ctx, id)
 	})
 	if err != nil {
 		return apigen.Schedule{}, err

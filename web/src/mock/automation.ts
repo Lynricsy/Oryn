@@ -15,6 +15,7 @@ import {
 	M9_IDS,
 	scheduleRuns,
 	schedules,
+	spaceNotes,
 	spaceProgress,
 	spaces,
 	systemJobs,
@@ -36,6 +37,8 @@ export interface AutomationDeps {
 	removeThread(id: string): void;
 	/** 某个定时的定义或运行记录变了：推送 `schedules.changed` */
 	schedulesChanged(scheduleId: string): void;
+	/** 某个 Space 的笔记变了：推送 `space_notes.changed` */
+	spaceNotesChanged(spaceId: string): void;
 	/** 多 Bot（M44）：某个 Bot 的状态（`ok` / `archived`；不存在 → undefined）。缺省只有主 Bot。 */
 	botState?(id: string): "ok" | "archived" | undefined;
 }
@@ -202,6 +205,24 @@ function nextRuns(b: ScheduleInput, n = 5): number[] | string {
 export class MockAutomation {
 	private readonly deps: AutomationDeps;
 	readonly spaces: Space[] = spaces.map((s) => ({ ...s }));
+	/** Space 的两份笔记；没有 = 都是空的、修订号 0 */
+	readonly spaceNotes = new Map<string, Schemas["SpaceNotes"]>(
+		Object.entries(spaceNotes),
+	);
+
+	/** 同 orynd：修订号不符 → 409，否则写入、修订号加一并推送。 */
+	private writeSpaceNotes(
+		id: string,
+		cur: Schemas["SpaceNotes"],
+		stale: boolean,
+		patch: Partial<Schemas["SpaceNotes"]>,
+	): Response {
+		if (stale) return error(409, "conflict", "the notes changed");
+		const next = { ...cur, ...patch };
+		this.spaceNotes.set(id, next);
+		this.deps.spaceNotesChanged(id);
+		return json(next);
+	}
 	readonly schedules: Schedule[] = schedules.map((s) => ({ ...s }));
 	readonly runs = new Map<string, ScheduleRun[]>(
 		Object.entries(scheduleRuns).map(([k, v]) => [k, v.map((r) => ({ ...r }))]),
@@ -638,6 +659,44 @@ export class MockAutomation {
 				this.spaces.push(s);
 				return json(s, 201);
 			}
+		}
+		const notesMatch =
+			/^spaces\/([^/]+)\/notes(?:\/(owner|coordinator))?$/.exec(p);
+		if (notesMatch) {
+			const id = notesMatch[1] ?? "";
+			if (!this.spaces.some((s) => s.id === id))
+				return error(404, "space_not_found", "space");
+			const cur = this.spaceNotes.get(id) ?? {
+				ownerNotes: "",
+				ownerRevision: 0,
+				notes: "",
+				notesRevision: 0,
+			};
+			if (!notesMatch[2] && m === "GET") return json(cur);
+			if (notesMatch[2] === "owner" && m === "PUT") {
+				const b = (await body()) as Schemas["SpaceOwnerNotesInput"];
+				return this.writeSpaceNotes(
+					id,
+					cur,
+					b.baseRevision !== cur.ownerRevision,
+					{
+						ownerNotes: b.text.trim(),
+						ownerRevision: cur.ownerRevision + 1,
+						ownerUpdatedAt: Date.now(),
+					},
+				);
+			}
+			if (notesMatch[2] === "coordinator" && m === "DELETE")
+				return this.writeSpaceNotes(
+					id,
+					cur,
+					Number(url.searchParams.get("baseRevision")) !== cur.notesRevision,
+					{
+						notes: "",
+						notesRevision: cur.notesRevision + 1,
+						notesUpdatedAt: Date.now(),
+					},
+				);
 		}
 		const spaceMatch = /^spaces\/([^/]+)(\/progress)?$/.exec(p);
 		if (spaceMatch) {

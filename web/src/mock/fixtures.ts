@@ -1484,6 +1484,20 @@ export const spaces: Schemas["Space"][] = [
 	},
 ];
 
+/** Space 的两份笔记（主人的与协调者的）；协调者那份夹带标记，用来看它按纯文本显示。 */
+export const spaceNotes: Record<string, Schemas["SpaceNotes"]> = {
+	[M9_IDS.space]: {
+		ownerNotes:
+			"周五前合入 main。截图自查不通过不要归档。\n移动端先看 390 宽度。",
+		ownerRevision: 2,
+		ownerUpdatedAt: NOW - 26 * HOUR,
+		notes:
+			"计划：先收 Space 页，再收定时，最后全局助手。\n决定：进度图用自然日，时区取浏览器（主人 11-12 确认）。\n未决：长标题 <b>截断</b> 还是折行，等主人回复。",
+		notesRevision: 5,
+		notesUpdatedAt: NOW - 3 * HOUR,
+	},
+};
+
 /** 近 30 天进度（最早的一天在前）：确定性的起伏，最后几天有交付。 */
 export function spaceProgress(days = 30): Schemas["SpaceProgressDay"][] {
 	const out: Schemas["SpaceProgressDay"][] = [];

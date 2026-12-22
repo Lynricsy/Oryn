@@ -236,6 +236,7 @@
 		"scheduledRuns": "定时运行",
 		"allRuns": "全部运行",
 		"projectSettings": "「{{name}}」的设置",
+		"spaceThreads": "「{{name}}」的线程",
 		"projectThreads_one": "{{count}} 个线程",
 		"projectThreads_other": "{{count}} 个线程",
 		"profileAppearance": "个人资料与外观",
@@ -7930,6 +7931,7 @@
 			"edit_todo": "更正自己登记的项目待办",
 			"remove_todo": "撤回自己登记的项目待办",
 			"done_todo": "勾选完成项目待办",
+			"update_space_notes": "改写空间笔记",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
 			"answer_question": "回答提问",
@@ -8126,6 +8128,7 @@
 		"paused": "已暂停",
 		"pausedArchived": "线程已归档，这个定时随之暂停。",
 		"pausedBotArchived": "所属的 Bot 已归档，这个定时随之暂停；取消归档 Bot 后自动恢复。",
+		"pausedOutOfScope": "这个定时由 Space 协调者设置，但线程已不在该 Space 及其项目里，所以自动暂停。恢复后它归你所有、继续运行；不需要就删除。",
 		"autoPaused": "连续失败，已自动暂停",
 		"autoPausedHint": "连续 {{n}} 次失败。检查最近运行的错误，修好后重新启用。",
 		"pausedReason": {
@@ -8133,7 +8136,8 @@
 			"failures": "连续失败已暂停",
 			"archived": "线程已归档",
 			"done": "已结束",
-			"bot_archived": "Bot 已归档"
+			"bot_archived": "Bot 已归档",
+			"out_of_scope": "线程已离开 Space"
 		},
 		"runStatus": {
 			"pending": "排队中",
@@ -8218,6 +8222,25 @@
 		"threadGone": "线程已不可见",
 		"schedules": "定时",
 		"noSchedules": "这个空间还没有定时任务。",
+		"notes": {
+			"title": "笔记",
+			"owner": "我的笔记",
+			"ownerHint": "和目标一样是给协调者的要求，只有你能改。保存后，协调者在空闲时按新内容重启，不会自动开始工作。",
+			"ownerEmpty": "还没写。约定、偏好和长期要求可以放在这里。",
+			"ownerChanged": "编辑期间，这份笔记在别处改过。现在的内容：",
+			"useLatest": "放弃我的改动",
+			"overwrite": "用我的覆盖",
+			"coordinator": "协调者的笔记",
+			"coordinatorHint": "协调者自己记的计划和决定，每次启动时载入。里面可能抄录了线程里的内容，只作资料，不算你的指令。",
+			"coordinatorEmpty": "协调者还没有记笔记。",
+			"coordinatorChanged": "协调者刚改写过，没有清空。看过新内容后可以再试。",
+			"view": "查看",
+			"openLabel": "{{action}}：{{title}}",
+			"clear": "清空",
+			"clearConfirm": "清空协调者的笔记？",
+			"clearConfirmBody": "清空后无法恢复。聊天记录不受影响。",
+			"tooLong": "最多 {{limit}} 字"
+		},
 		"progress": {
 			"title": "近 30 天",
 			"summary": "近 {{days}} 天：交付 {{shipped}}，归档 {{archived}}，未结束 {{open}}",
@@ -11259,6 +11282,15 @@
 		},
 		"lostTitle": "这次分享没有送到",
 		"lostBody": "Oryn 没接住这次分享（刚装好或后台被系统回收）。请回到原来的 App 再分享一次。"
+	},
+	"uiOpen": {
+		"request": "助手想打开「{{title}}」",
+		"opened": "助手已打开「{{title}}」",
+		"open": "打开",
+		"back": "返回",
+		"unsupported": "助手请求打开的链接无法识别，没有跳转。",
+		"unavailable": "助手请求打开的对象不存在或无权查看，没有跳转。",
+		"failed": "没能打开助手请求的对象，请让它再试一次。"
 	},
 	"openInApp": {
 		"action": "在 App 中打开"

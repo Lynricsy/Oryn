@@ -90,6 +90,19 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	if !s.lim.allow(c.ID+"|reply|"+to.ID, now, threadReplyRules) {
 		return ctlErr(CodeRateLimited, "reply limit reached for this conversation (10 per 10 minutes)")
 	}
+	covered, err := s.reportCovered(ctx, to, c)
+	if err != nil {
+		return asCtlErr(err)
+	}
+	if !covered {
+		s.repMu.Lock()
+		_, err := s.tellOutOfScope(ctx, to.ID, c.ID, "", false, nil)
+		s.repMu.Unlock()
+		if err != nil {
+			return asCtlErr(err)
+		}
+		return errReplyOutOfScope
+	}
 	if !s.lim.allow(to.ID+"|report", now, reportRules) {
 		return ctlErr(CodeRateLimited, to.ID+" is receiving too many thread reports; try again later")
 	}
@@ -101,6 +114,9 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	text := reportText(c.ID, "", c.State, body.redacted(red))
 	if _, err := s.autoDeliverFn(ctx, to.ID, threads.AutoMessage{Text: text, Steer: steer}, nil); err != nil {
 		return asCtlErr(err)
+	}
+	if to.Kind == threads.KindSpace {
+		s.forgetScopeNotice(ctx, c.ID, to.ID)
 	}
 	if s.sentReport != nil {
 		s.sentReport(to.ID, text)

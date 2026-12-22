@@ -71,6 +71,18 @@ func (q *Queries) CountOutboundSinceAll(ctx context.Context, since int64) (int64
 	return count, err
 }
 
+const deleteExpiredGateSealedRequests = `-- name: DeleteExpiredGateSealedRequests :execrows
+DELETE FROM gate_sealed_requests WHERE expires_at <= ?1
+`
+
+func (q *Queries) DeleteExpiredGateSealedRequests(ctx context.Context, now int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteExpiredGateSealedRequests, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const gateReviewStats = `-- name: GateReviewStats :many
 SELECT path, outcome, stage, COUNT(*) AS n, CAST(COALESCE(SUM(latency_ms), 0) AS INTEGER) AS latency_ms
 FROM gate_reviews WHERE created_at >= ?1
@@ -234,6 +246,22 @@ func (q *Queries) GetGateReviewByConfirmation(ctx context.Context, confirmationI
 	return i, err
 }
 
+const getGateSealedRequest = `-- name: GetGateSealedRequest :one
+SELECT review_id, thread_id, sealed, expires_at FROM gate_sealed_requests WHERE review_id = ?1
+`
+
+func (q *Queries) GetGateSealedRequest(ctx context.Context, reviewID string) (GateSealedRequest, error) {
+	row := q.db.QueryRowContext(ctx, getGateSealedRequest, reviewID)
+	var i GateSealedRequest
+	err := row.Scan(
+		&i.ReviewID,
+		&i.ThreadID,
+		&i.Sealed,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const getGateSettings = `-- name: GetGateSettings :one
 
 
@@ -369,6 +397,32 @@ func (q *Queries) InsertGateReview(ctx context.Context, arg InsertGateReviewPara
 		arg.OwnerTurn,
 		arg.CreatedAt,
 		arg.DecidedAt,
+	)
+	return err
+}
+
+const insertGateSealedRequest = `-- name: InsertGateSealedRequest :exec
+
+INSERT INTO gate_sealed_requests (review_id, thread_id, sealed, expires_at)
+VALUES (?1, ?2, ?3, ?4)
+`
+
+type InsertGateSealedRequestParams struct {
+	ReviewID  string `json:"reviewId"`
+	ThreadID  string `json:"threadId"`
+	Sealed    []byte `json:"sealed"`
+	ExpiresAt int64  `json:"expiresAt"`
+}
+
+// ---------- sealed requests ----------
+// The encrypted original of a request that waits on a card and carries secrets. A trigger deletes it as soon as the
+// review leaves queued / carded.
+func (q *Queries) InsertGateSealedRequest(ctx context.Context, arg InsertGateSealedRequestParams) error {
+	_, err := q.db.ExecContext(ctx, insertGateSealedRequest,
+		arg.ReviewID,
+		arg.ThreadID,
+		arg.Sealed,
+		arg.ExpiresAt,
 	)
 	return err
 }

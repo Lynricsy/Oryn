@@ -51,6 +51,8 @@ type Config struct {
 	Watching func(threadID string) bool
 	// OpenInApp 向主人最近活跃的连接投递站内引用，返回是否已入队。
 	OpenInApp func(ref, id string) bool
+	// SpaceNotesChanged 在 Space 的任一份笔记写入后调用（推送 space_notes.changed）；可为 nil。
+	SpaceNotesChanged func(spaceID string)
 	// Model 是协调对话的默认模型（coordinator.model，"provider/id"；空 = omp 配置的默认模型）。
 	Model string
 	// PublicURL 用于线程链接（<public_url>/t/<id>）。
@@ -80,6 +82,10 @@ type Scheduler interface {
 	// BotArchived / BotUnarchived 暂停与恢复 Bot 的定时与它主线上的提醒（M44 D2；mainThreadID 空 = 没有主线）。
 	BotArchived(ctx context.Context, botID, mainThreadID string) error
 	BotUnarchived(ctx context.Context, botID, mainThreadID string) error
+	// ScopeChanged 在线程或 Space 的归属变化后暂停 Space 协调者设在范围外线程上的定时。
+	ScopeChanged(ctx context.Context)
+	// CoordinatorSpaceOf 返回定义线程内定时的协调者所属的 Space（"" = 不是协调者设的）。
+	CoordinatorSpaceOf(ctx context.Context, id string) (string, error)
 }
 
 // 错误码（REST 与宿主工具共用；工具结果的文本以错误码开头）。
@@ -330,6 +336,7 @@ func (s *Service) Run(ctx context.Context) {
 		go s.keepWarmLoop(ctx)
 	}
 	s.expireConfirmations(ctx)
+	s.dropExpiredSealed(ctx)
 	s.restoreConfirmations(ctx)
 	s.restoreGateQueue(ctx)
 	s.interruptIntents(ctx)
@@ -363,6 +370,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.trimReplyGrants(ctx)
 		case <-sweep.C:
 			s.expireConfirmations(ctx)
+			s.dropExpiredSealed(ctx)
 		case <-inbox.C:
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
