@@ -191,15 +191,15 @@ func (s *Service) dropHeld(ctx context.Context, frame []byte, ids, refs, held []
 	for _, ref := range held {
 		if name := names[ref]; !seen[name] {
 			seen[name] = true
-			lines = append(lines, "- "+name+pick("：没有打码，而这张图的某个版本打过码", ": not redacted, and another version of this image was"))
+			lines = append(lines, "- "+name+pick("：没有包含这张图的全部打码，可能露出要遮住的内容", ": doesn't include every redaction of this image, so it may show what was meant to be hidden"))
 		}
 	}
 	if unsure > 0 {
 		lines = append(lines, fmt.Sprintf(pick("- 另有 %d 张图片：无法确认是不是同一张图", "- %d more image(s): could not tell whether they show the same picture"), unsure))
 	}
 	return out, pick("有图片没有随这条消息发送：\n", "Some images were not sent with this message:\n") + strings.Join(lines, "\n") +
-		pick("\n其余内容照常发送。要补发，请重新添加图片（需要遮住的先打码），再发一条消息。",
-			"\nEverything else was sent. To send them, add the images again (redact them first if needed) and send another message.")
+		pick("\n其余内容照常发送。要补发，请重新添加图片、遮住该遮的地方，再发一条消息。",
+			"\nEverything else was sent. To send them, add the images again, redact what should be hidden, and send another message.")
 }
 
 // heldName 是主人认得出的文件名；附件已删除、只有条目 key 时从来源记录里找。

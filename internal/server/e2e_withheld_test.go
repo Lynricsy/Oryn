@@ -37,7 +37,9 @@ func (s *stack) setWithheld(scope, path string, ids, marks []string) (out apigen
 	if scope == "home" {
 		base = "/api/v1/composer/home-draft"
 	}
-	s.rest("POST", base+path, map[string]any{"refs": ids, "marks": marks, "device": "devA"}, &out, 200)
+	var d apigen.ComposerDraft
+	s.rest("GET", base, nil, &d, 200)
+	s.rest("POST", base+path, map[string]any{"refs": ids, "marks": marks, "device": "devA", "seenRev": d.Withheld.Rev}, &out, 200)
 	return out
 }
 
@@ -154,7 +156,7 @@ func TestE2EWithheldThreadEntrances(t *testing.T) {
 	// 别的线程既不能登记也不能恢复它
 	for _, path := range []string{"/withheld", "/withheld/release"} {
 		var e apigen.AttachmentRefsError
-		s.rest("POST", "/api/v1/threads/"+other.ID+"/composer-draft"+path, map[string]any{"refs": []string{shot.ID}, "marks": []string{"m2"}, "device": "d"}, &e, 404)
+		s.rest("POST", "/api/v1/threads/"+other.ID+"/composer-draft"+path, map[string]any{"refs": []string{shot.ID}, "marks": []string{"m2"}, "device": "d", "seenRev": 0}, &e, 404)
 		assert.Equal(t, "attachment_not_found", e.Code)
 	}
 	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-2", "attachments": []string{shot.ID}}, 409))
@@ -359,6 +361,31 @@ func TestE2EWithheldLineage(t *testing.T) {
 		assert.Equal(t, "attachment_withheld", send(th.ID, "attachments", "lineage-"+string(rune('a'+i)), id, redacted))
 	}
 	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "fine", "key": "key-lineage-ok", "attachments": []string{redacted}}, nil, 202)
+
+	// 又从原图另打了一次码：发得出去的那份也缺一处了。确认必须带上看到的记录版本，之后又打码就不生效
+	derive(th.ID, "copy2", true, "o", orig)
+	second := uploadItem(att, "shot-annotated.png", th.ID, "copy2")
+	for i, id := range []string{redacted, second} {
+		assert.Equal(t, "attachment_withheld", send(th.ID, "attachments", "lineage-2"+string(rune('a'+i)), id))
+	}
+	base := "/api/v1/threads/" + th.ID + "/composer-draft"
+	var d apigen.ComposerDraft
+	s.rest("GET", base, nil, &d, 200)
+	confirm := map[string]any{"refs": []string{"copy", redacted}, "marks": []string{"copy:copy2"}, "device": "devA"}
+	assert.Equal(t, "invalid_composer_draft", s.restErr("POST", base+"/withheld/release", confirm, 400))
+	confirm["seenRev"] = d.Withheld.Rev
+	derive(th.ID, "copy3", true, "o", orig)
+	uploadItem(att, "shot-annotated.png", th.ID, "copy3")
+	var changed apigen.WithheldChangedError
+	for range 2 {
+		s.rest("POST", base+"/withheld/release", confirm, &changed, 409)
+		assert.Equal(t, "withheld_changed", changed.Code)
+		assert.Len(t, changed.Withheld.Redactions, 3)
+	}
+	confirm["seenRev"], confirm["marks"] = changed.Withheld.Rev, []string{"copy:copy2", "copy:copy3"}
+	s.rest("POST", base+"/withheld/release", confirm, nil, 200)
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "fine", "key": "key-lineage-ok2", "attachments": []string{redacted}}, nil, 202)
+	assert.Equal(t, "attachment_withheld", send(th.ID, "attachments", "lineage-3", second))
 
 	var asst apigen.ThreadEnvelope
 	s.rest("POST", "/api/v1/assistant/conversations", nil, &asst, 201)

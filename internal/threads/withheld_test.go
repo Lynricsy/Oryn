@@ -28,7 +28,11 @@ func (f *fixture) attachment(id string, threadID *string) {
 }
 
 func (f *fixture) setWithheld(scope string, release bool, refs, marks []string) (apigen.WithheldAttachments, error) {
-	return f.s.SetWithheld(f.ctx, scope, WithheldInput{Refs: refs, Marks: marks, Device: "devA", Release: release})
+	rev, err := f.st.Q.GetWithheldRev(f.ctx)
+	if err != nil {
+		return apigen.WithheldAttachments{}, err
+	}
+	return f.s.SetWithheld(f.ctx, scope, WithheldInput{Refs: refs, Marks: marks, SeenRev: rev, Device: "devA", Release: release})
 }
 
 func (f *fixture) withheldAmong(ids ...string) []string {
@@ -42,51 +46,7 @@ func shotState(extra string) string {
 	return fmt.Sprintf(`{"attachments":[{"attachment":{"id":%q},"key":"k1","name":"shot.png","size":1%s}],"tokens":[]}`, attShot, extra)
 }
 
-// 恢复只撤销列出的标记：别的设备的新标记不论先到后到都留着；撤销过的标记迟到、重放都不复活。
-func TestWithheldReleaseKeepsNewerMarks(t *testing.T) {
-	for _, order := range []string{"恢复先到", "打码先到"} {
-		t.Run(order, func(t *testing.T) {
-			f := newFixture(t, Config{})
-			th := f.thread(f.orb("ready"), StateIdle)
-			f.attachment(attShot, &th.id)
-			refs := []string{"k1", attShot}
-			_, err := f.setWithheld(th.id, false, refs, []string{"a1"})
-			require.NoError(t, err)
-			steps := []func() (apigen.WithheldAttachments, error){
-				func() (apigen.WithheldAttachments, error) { return f.setWithheld(th.id, true, refs, []string{"a1"}) },
-				func() (apigen.WithheldAttachments, error) {
-					return f.setWithheld(th.id, false, refs, []string{"b1"})
-				},
-			}
-			if order == "打码先到" {
-				steps[0], steps[1] = steps[1], steps[0]
-			}
-			var out apigen.WithheldAttachments
-			for _, step := range steps {
-				prev := out.Rev
-				out, err = step()
-				require.NoError(t, err)
-				assert.Greater(t, out.Rev, prev)
-			}
-			require.Len(t, out.Items, 2)
-			assert.Equal(t, []string{"b1"}, out.Items[0].Marks)
-			assert.Equal(t, []string{attShot}, f.withheldAmong(attShot))
-
-			_, err = f.setWithheld(th.id, true, refs, []string{"b1"})
-			require.NoError(t, err)
-			// 断网重试的登记、恢复先于登记到达的登记
-			_, err = f.setWithheld(th.id, false, refs, []string{"a1", "b1"})
-			require.NoError(t, err)
-			_, err = f.setWithheld(th.id, true, refs, []string{"c1"})
-			require.NoError(t, err)
-			out, err = f.setWithheld(th.id, false, refs, []string{"c1"})
-			require.NoError(t, err)
-			assert.Empty(t, out.Items)
-			assert.Empty(t, f.withheldAmong(attShot))
-		})
-	}
-}
-
+// 确认与另一台设备的打码同时到：不论谁先到，新的打码都留着。
 func TestWithheldConcurrentReleaseAndRedact(t *testing.T) {
 	f := newFixture(t, Config{})
 	th := f.thread(f.orb("ready"), StateIdle)
@@ -96,7 +56,11 @@ func TestWithheldConcurrentReleaseAndRedact(t *testing.T) {
 	require.NoError(t, err)
 	for i := range 20 {
 		var wg sync.WaitGroup
-		wg.Go(func() { _, err := f.setWithheld(th.id, true, []string{attShot}, mark(i)); assert.NoError(t, err) })
+		wg.Go(func() {
+			if _, err := f.setWithheld(th.id, true, []string{attShot}, mark(i)); err != nil {
+				requireCode(t, err, CodeWithheldChanged)
+			}
+		})
 		wg.Go(func() { _, err := f.setWithheld(th.id, false, []string{attShot}, mark(i+1)); assert.NoError(t, err) })
 		wg.Wait()
 		require.Equal(t, []string{attShot}, f.withheldAmong(attShot), "第 %d 轮", i)
@@ -302,12 +266,31 @@ func TestDeliveryDropsOnlyWithheld(t *testing.T) {
 		require.Len(t, got.Images, 1)
 		assert.Equal(t, "CAT", got.Images[0]["data"])
 		assert.True(t, strings.HasPrefix(got.Message, "[未发送的图片：shot.png] 对比 [Image #1] 与 [未发送的图片]，见 [Attachment #2: notes.txt]、[Image #9]"), got.Message)
-		assert.Contains(t, got.Message, "- shot.png：没有打码")
+		assert.Contains(t, got.Message, "- shot.png：没有包含这张图的全部打码")
 		assert.Contains(t, got.Message, "另有 1 张图片：无法确认")
 		assert.Contains(t, got.Message, "重新添加图片")
 		assert.NotContains(t, got.Message, attShot)
 		assert.True(t, strings.HasSuffix(got.Message, "</oryn-attachments>"), "附件块在最后，网页据此显示")
 		assert.Contains(t, got.Message, "/att/"+attNotes)
+	})
+	t.Run("打过码的副本又缺了一次", func(t *testing.T) {
+		got, calls := run(t, check, func(f *fixture, th *thread) {
+			// shot.png 是遮过一处的副本，本来能发送；投递途中另一台设备从原图另遮了一处
+			derive := func(child string) {
+				_, err := f.s.RecordDerivation(f.ctx, th.id, DerivationInput{Child: child, Parents: []string{"k-o"}, Redacted: true, Name: "o-annotated.png", Device: "d"})
+				require.NoError(t, err)
+			}
+			derive("k-copy")
+			require.NoError(t, f.st.Tx(f.ctx, func(q *db.Queries) error {
+				return RecordUpload(f.ctx, q, th.id, "k-copy", attShot, "shot.png", 1)
+			}))
+			assert.Empty(t, f.withheldAmong(attShot))
+			derive("k-other")
+		})
+		assert.Equal(t, []string{attCat, attNotes}, calls[len(calls)-1])
+		require.Len(t, got.Images, 1)
+		assert.Equal(t, "CAT", got.Images[0]["data"])
+		assert.Contains(t, got.Message, "- shot.png：没有包含这张图的全部打码")
 	})
 	t.Run("附件刚投递完就打码", func(t *testing.T) {
 		got, calls := run(t, func(*fixture, *thread, []string) error { return nil }, mark)

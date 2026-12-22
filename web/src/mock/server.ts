@@ -3577,6 +3577,21 @@ export class MockServer {
 			if (composerMatch[3]) {
 				const b = (await body()) as Schemas["WithheldAttachmentsInput"];
 				const release = composerMatch[3] !== "withheld";
+				if (release && !b.withdraw) {
+					let ok = true;
+					const res = this.changeWithheld(tid, b.device, b.refs, () => {
+						ok = this.withheld.confirm(b.refs, b.marks, b.seenRev ?? 0);
+					});
+					if (ok) return res;
+					return json(
+						{
+							code: "withheld_changed",
+							message: "redacted again",
+							withheld: this.withheldRecord(tid),
+						},
+						409,
+					);
+				}
 				return this.changeWithheld(tid, b.device, b.refs, () =>
 					this.withheld.set(b.refs, b.marks, release, b.withdraw, tid),
 				);

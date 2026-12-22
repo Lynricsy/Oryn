@@ -537,6 +537,9 @@ func (s *Server) init(ctx context.Context) error {
 	// 未结束的搬迁（归档服务已在上面 Recover：中断的导出已置 failed）
 	s.Threads.SetHandOver(s.Desktop)
 	s.Threads.SetWorkspaceArchives(s.WorkspaceArchives)
+	if err := s.Threads.SettleLegacyRedactions(ctx); err != nil {
+		return err
+	}
 	s.Threads.StartSwaps()
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)

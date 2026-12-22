@@ -49,9 +49,11 @@ import type {
 } from "../../state/composer-drafts";
 import {
 	fileOrigin,
-	isUnsure,
 	recordDerivation,
 	useWithheld,
+	type WithheldKind,
+	withheldDetail,
+	withheldKind,
 	withheldMarks,
 } from "../../state/withheld";
 import { Icon } from "../ui/icons";
@@ -89,12 +91,10 @@ export interface AttachmentItem {
 	 */
 	borrowed?: boolean;
 	/**
-	 * 打过码的图没有打码的版本（T28）：不随消息发送，直到主人明确恢复。由 `state/withheld.ts` 的记录算出，不存在条目上、
+	 * 同一张图打过的码它没有全部包含（T28）：不随消息发送，直到主人明确确认。由 `state/withheld.ts` 的记录算出，不存在条目上、
 	 * 不随草稿同步。
 	 */
-	withheld?: true;
-	/** `withheld` 只因为无法确认它和打过码的图是不是同一张。 */
-	unsure?: true;
+	withheld?: WithheldKind;
 }
 
 /** 条目会随消息发出：已就绪，且没有被记为不可发送。 */
@@ -163,6 +163,12 @@ export function attachmentThumbSrc(it: AttachmentItem): string | undefined {
  * 标注副本（T28）用的原图：本机选的原始文件优先（不经网络、尺寸最全），其次已上传的栅格图、库文件，最后是内联副本。
  * 出错、还在压缩的条目与非栅格文件不可标注。`uploaded`：原图已经（或正在）传到 Oryn。
  */
+/** 附件或文件库文件的图片地址。 */
+export const fileContentUrl = (id: string): string =>
+	id.startsWith("afl_")
+		? assistantFileContentUrl(id, true)
+		: attachmentContentUrl(id, true);
+
 export function annotateSource(
 	it: AttachmentItem,
 ): { file?: File; src?: string; uploaded: boolean } | undefined {
@@ -829,7 +835,7 @@ export function useAttachments({
 					...op.items
 						.filter((i) => !prev.some((p) => p.key === i.key))
 						// 发送那一刻算出的标记不带回来，以现在的记录为准
-						.map(({ withheld: _, unsure: _u, ...i }) => i),
+						.map(({ withheld: _, ...i }) => i),
 					...prev,
 				]);
 				return;
@@ -881,18 +887,16 @@ export function useAttachments({
 
 	// 记录里有标记的条目标为不可发送；都没有时是同一个数组
 	const record = useWithheld(withheldScope);
+	const scope = withheldScope;
 	const shown = useMemo(() => {
 		let any = false;
 		const out = items.map((i): AttachmentItem => {
-			const marks = withheldMarks(record, i);
-			if (marks.length === 0) return i;
+			if (!scope || withheldMarks(record, i).length === 0) return i;
 			any = true;
-			return isUnsure(marks)
-				? { ...i, withheld: true, unsure: true }
-				: { ...i, withheld: true };
+			return { ...i, withheld: withheldKind(withheldDetail(scope, i)) };
 		});
 		return any ? out : items;
-	}, [items, record]);
+	}, [items, record, scope]);
 	const sendable = shown.filter(isSendable);
 	const contents: ImageContent[] = sendable.flatMap((i) =>
 		i.image

@@ -3880,8 +3880,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
-         * @description 只恢复列出的版本，同源的其他版本仍不可发送。撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         * 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
+         * @description 确认只对 `refs` 这一份、只对 `marks` 生效，同源的其他版本仍不可发送。确认框打开之后（`seenRev`）又有过别的打码 → 409 `withheld_changed`（`WithheldChangedError`，带最新记录），整个请求不生效；重放已经生效的确认没有变化。撤销过的标记不会因为迟到或重放的登记而复活。
          *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
          *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
@@ -9302,8 +9302,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
-         * @description 只恢复列出的版本，同源的其他版本仍不可发送。撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         * 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
+         * @description 确认只对 `refs` 这一份、只对 `marks` 生效，同源的其他版本仍不可发送。确认框打开之后（`seenRev`）又有过别的打码 → 409 `withheld_changed`（`WithheldChangedError`，带最新记录），整个请求不生效；重放已经生效的确认没有变化。撤销过的标记不会因为迟到或重放的登记而复活。
          *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
          *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
@@ -9327,10 +9327,10 @@ export interface paths {
         put?: never;
         /**
          * 登记一个标注副本由哪个附件条目而来
-         * @description 副本进草稿、上传之前调用。打码副本使来源所在的全部同源未打码版本（原图、上级、同级与它们的后代）不可发送；没打码的副本与它的
-         *     来源同进退：来源现在或以后不可发送，它也不可发送。登记过的来源不能改，重放同一请求没有变化。
+         * @description 副本进草稿、上传之前调用。打码副本使同一张图里不包含这次打码的全部版本（原图、上级、别的打码副本与它们的后代）不可发送；
+         *     没打码的副本包含的打码与来源相同。登记过的来源不能改，重放同一请求没有变化。
          *     `parents` 里的 `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`），整个请求不生效；
-         *     格式不对、副本已有别的来源 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         *     格式不对、副本已有别的来源、`marks` 不是画着时的标记 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
         post: operations["recordComposerDerivation"];
         delete?: never;
@@ -16889,8 +16889,13 @@ export interface components {
             marks: string[];
             /** @description 浏览器本地生成的设备 id */
             device: string;
-            /** @description 只用于恢复：这次打码没有完成（撤销、放弃），标记从它传到过的全部同源版本上一并作废。缺省只恢复 `refs` 列出的版本 */
+            /** @description 只用于恢复：放弃没有画完的打码，点名的标记从全部同源版本上一并作废，别的打码不动。缺省是确认发送 `refs` 这一份 */
             withdraw?: boolean;
+            /**
+             * Format: int64
+             * @description 确认发送时必填：主人确认时界面上那份记录的 `rev`
+             */
+            seenRev?: number;
         };
         ComposerDerivationInput: {
             /** @description 副本的附件条目 key */
@@ -16899,6 +16904,8 @@ export interface components {
             parents: string[];
             /** @description 副本里画了打码 */
             redacted: boolean;
+            /** @description 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替 */
+            marks?: string[];
             /** @description 副本的文件名 */
             name: string;
             /**
@@ -16911,11 +16918,36 @@ export interface components {
         };
         WithheldAttachment: {
             ref: string;
-            /** @description 还没撤销的标记（至少一个） */
+            /** @description 这个版本不包含的、还没撤销的打码（至少一个） */
             marks: string[];
+            /** @description 它自己打过码，只是缺了别的打码 */
+            redacted: boolean;
+        };
+        /** @description 一次打码 */
+        WithheldRedaction: {
+            mark: string;
+            /** @description 画完了、有一份打码副本；否则还没画完，可以放弃 */
+            done: boolean;
+            /**
+             * Format: int64
+             * @description 开始画（没画完）或画完的时间，毫秒
+             */
+            at: number;
+            /** @description 打码副本的文件名；没画完时为空 */
+            name: string;
+            /** @description 打码副本的附件或文件库文件 id；已删除、不属于这个输入框时省略 */
+            ref?: string;
+        };
+        /** @description 确认没有生效（`withheld_changed`）：确认框打开之后这张图又有过打码 */
+        WithheldChangedError: {
+            code: string;
+            message: string;
+            withheld: components["schemas"]["WithheldAttachments"];
         };
         /** @description 一个输入框的不可发送记录。与草稿的 `rev` 无关 */
         WithheldAttachments: {
+            /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
+            redactions: components["schemas"]["WithheldRedaction"][];
             /**
              * Format: int64
              * @description 记录的版本，只增不减；客户端丢弃比手上旧的

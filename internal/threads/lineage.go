@@ -13,22 +13,29 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 图片版本的来源关系（T28，attachment_lineage）：打码只发生在一个版本上，同一张图的原图和别的标注副本里都还有没遮住的内容。
-// 每个标注副本在进草稿、上传之前登记它由哪个条目而来；上传时把条目 key 与附件 id 记成同一份内容。标记沿这些关系传递，并逐个
-// 版本落成 withheld_attachments 里的行，所以发送入口只按 id 查一次，不必再走关系图：
+// 图片版本的来源关系（T28，attachment_lineage）与打码标记。同一张图的原图、别的标注副本里都可能露出某次打码遮住的内容，打过一次码的
+// 副本也可能露出另一次打码遮住的内容。每个标注副本在进草稿、上传之前登记它由哪个条目而来；上传时把条目 key 与附件 id 记成同一份内容。
 //
-//	same      两边是同一份内容：状态照抄（一边已恢复，另一边也是）
-//	plain     没打码的标注副本与它的来源：互相传
-//	redacted  打码副本 → 它的来源：只往上传。来源不可发送时，打码副本照常可以发送
+// 每次打码是一个独立标记：
 //
-// 每次写入（登记标记、登记来源、上传、保存草稿）都在同一个写事务里把标记传到底，写事务彼此串行，所以打码、恢复、登记新副本
-// 不论谁先到，结果都一样。来源只增不改，登记来源只会让更多版本不可发送。
+//	画着的时候   客户端起的标记，记在正在标注的版本上
+//	画完登记副本 换成 copy:<副本的条目 key>（服务端在同一事务里作废前一个标记），从此绑定在这份副本上
 //
-// 恢复只对一个版本生效：它的标记留成墓碑，但仍会传给之后才出现的同源版本。例外是主人恢复之后又在它上面标注出来的副本：登记时
-// 带着当时看到的记录版本（seenRev），来源上那时已经撤销的标记不再传给它，否则恢复过的图一标注就又发不出去。
+// 一个版本包含哪些打码只看它自己的派生链：链上有哪几份打码副本，就包含哪几次打码；只画箭头、裁剪的副本与来源包含的相同。
+// 同一张图还有没撤销、而这个版本又不包含的标记，它就不可发送；每缺一个就在 withheld_attachments 里落一行，所以发送入口只按 id
+// 查一次，不必再走关系图。原图不包含任何打码；两台设备各遮一处的两份副本互相缺对方那一次，都不可发送。
+//
+// 每次写入（登记标记、登记来源、上传、保存草稿）都在同一个写事务里给整个家族补齐这些行，写事务彼此串行，所以打码、确认、登记
+// 新副本不论谁先到，结果都一样。来源只增不改，登记来源不能替别的版本声称包含了哪次打码。
+//
+// 主人确认（恢复）只对一个版本、对确认时看到的那组标记生效，留下墓碑；之后的打码照样让它重新不可发送。主人确认之后又在它上面标注
+// 出来的副本沿用确认：登记时带着当时看到的记录版本（seenRev），那时已经确认的标记不再传给它。
+//
+// 没画完的打码（页面关掉、崩溃、断网）也是没撤销的标记，由主人明确放弃（withdraw），只作废点名的那一次。
 //
 // 升级前的副本和旧版页面做的副本没有来源记录。标注副本的名字都是「原名-annotated.png」，所以打码时，同一输入框里名字对得上、
 // 又没有来源记录的图片无法排除同源：以 unsure: 标记先不发送，由主人确认；名字对不上的一定不是，不受影响。
+// 升级前画着的标记没有记下由哪份副本完成：家族里只有一个这样的标记、一份打码副本时就是它完成的，否则分不清，先不发送、由主人确认。
 
 const (
 	lineageSame     = "same"
@@ -36,8 +43,10 @@ const (
 	lineageRedacted = "redacted"
 	lineageRoot     = "root"
 
-	// copyMark 是打码副本登记来源时加在来源上的标记，后接副本的条目 key。
+	// copyMark 是一次完成的打码的标记，后接打码副本的条目 key。
 	copyMark = "copy:"
+	// lateSuffix 接在 copyMark 标记后面：主人放弃了这次打码，它的副本却还是上传了，重新算一次打码。
+	lateSuffix = ":late"
 	// unsureMark 后接引起它的那个标记：无法确认这张图与打过码的图是不是同源。
 	unsureMark = "unsure:"
 
@@ -60,8 +69,8 @@ func nodeOf(scope, ref string) lineageNode {
 
 // markState 是一个版本上的一个标记。withdrawn 的（打码没有完成）不再传递。
 type markState struct {
-	released, withdrawn bool
-	rev                 int64
+	released, withdrawn, legacy bool
+	rev, at                     int64
 }
 
 // lineageFamily 是与某些版本连通的全部版本、关系与标记。
@@ -70,6 +79,8 @@ type lineageFamily struct {
 	marks map[lineageNode]map[string]markState
 	// scope 是版本所在的输入框，新的标记记在它名下。
 	scope map[lineageNode]string
+	// covered 缓存 redactions 的结果。
+	covered map[lineageNode]map[string]bool
 }
 
 func (w *withheldWriter) nodes(refs []string) []lineageNode {
@@ -81,7 +92,7 @@ func (w *withheldWriter) nodes(refs []string) []lineageNode {
 }
 
 func (w *withheldWriter) loadFamily(ctx context.Context, from []lineageNode) (*lineageFamily, error) {
-	f := &lineageFamily{marks: map[lineageNode]map[string]markState{}, scope: map[lineageNode]string{}}
+	f := &lineageFamily{marks: map[lineageNode]map[string]markState{}, scope: map[lineageNode]string{}, covered: map[lineageNode]map[string]bool{}}
 	todo := slices.Clone(from)
 	for _, n := range todo {
 		f.scope[n] = w.scope
@@ -104,7 +115,7 @@ func (w *withheldWriter) loadFamily(ctx context.Context, from []lineageNode) (*l
 			if nodeOf(r.Scope, r.Ref) != n {
 				continue
 			}
-			st := markState{r.Released == 1, r.Withdrawn == 1, r.Rev}
+			st := markState{released: r.Released == 1, withdrawn: r.Withdrawn == 1, legacy: r.Legacy == 1, rev: r.Rev, at: r.CreatedAt}
 			if cur, ok := marks[r.Mark]; !ok || cur.released && !st.released {
 				marks[r.Mark] = st
 			}
@@ -138,7 +149,7 @@ func (w *withheldWriter) loadFamily(ctx context.Context, from []lineageNode) (*l
 	return f, nil
 }
 
-// spread 把标记传到底，返回新得到标记的版本。
+// spread 给家族里的每个版本补上它不包含的标记，返回新得到标记的版本。
 func (f *lineageFamily) spread() map[lineageNode]map[string]markState {
 	added := map[lineageNode]map[string]markState{}
 	give := func(to lineageNode, mark string, st markState) bool {
@@ -152,51 +163,188 @@ func (f *lineageFamily) spread() map[lineageNode]map[string]markState {
 		added[to][mark] = st
 		return true
 	}
-	// 同一份内容先照抄，有效的优先于恢复过的
-	same := func() {
-		for _, released := range []bool{false, true} {
-			for again := true; again; {
-				again = false
-				for _, e := range f.edges {
-					if e.Kind != lineageSame {
-						continue
-					}
-					a, b := nodeOf(e.Scope, e.Child), nodeOf(e.Scope, e.Parent)
-					for _, p := range [][2]lineageNode{{a, b}, {b, a}} {
-						for m, st := range f.marks[p[0]] {
-							if !st.withdrawn && st.released == released && give(p[1], m, st) {
-								again = true
-							}
+	// 同一份内容先照抄，有效的优先于确认过的
+	for _, released := range []bool{false, true} {
+		for again := true; again; {
+			again = false
+			for _, e := range f.edges {
+				if e.Kind != lineageSame {
+					continue
+				}
+				a, b := nodeOf(e.Scope, e.Child), nodeOf(e.Scope, e.Parent)
+				for _, p := range [][2]lineageNode{{a, b}, {b, a}} {
+					for m, st := range f.marks[p[0]] {
+						if !st.withdrawn && st.released == released && give(p[1], m, st) {
+							again = true
 						}
 					}
 				}
 			}
 		}
 	}
-	for again := true; again; {
-		same()
-		again = false
-		for _, e := range f.edges {
-			if e.Kind != lineagePlain && e.Kind != lineageRedacted {
-				continue
-			}
-			child, parent := nodeOf(e.Scope, e.Child), nodeOf(e.Scope, e.Parent)
-			for m, st := range f.marks[child] {
-				if !st.withdrawn && give(parent, m, markState{}) {
-					again = true
-				}
-			}
-			if e.Kind == lineageRedacted {
-				continue
-			}
-			for m, st := range f.marks[parent] {
-				if !st.withdrawn && give(child, m, markState{}) {
-					again = true
-				}
+	for m := range f.live() {
+		for n := range f.marks {
+			if !f.redactions(n)[markBase(m)] {
+				give(n, m, markState{})
 			}
 		}
 	}
 	return added
+}
+
+// live 是家族里没有作废的全部标记。
+func (f *lineageFamily) live() map[string]bool {
+	out := map[string]bool{}
+	for _, marks := range f.marks {
+		for m, st := range marks {
+			if was, seen := out[m]; !seen || was {
+				out[m] = !st.withdrawn
+			}
+		}
+	}
+	maps.DeleteFunc(out, func(_ string, live bool) bool { return !live })
+	return out
+}
+
+// markBase 去掉 lateSuffix：两者是同一份副本完成的打码。
+func markBase(m string) string {
+	if strings.HasPrefix(m, copyMark) {
+		return strings.TrimSuffix(m, lateSuffix)
+	}
+	return m
+}
+
+// redactions 是 n 的派生链上包含的打码标记。
+func (f *lineageFamily) redactions(n lineageNode) map[string]bool {
+	if r, ok := f.covered[n]; ok {
+		return r
+	}
+	f.covered[n] = nil // 关系成环（旧版页面写入的坏数据）时什么也不包含
+	from, own := f.madeFrom(n)
+	out := map[string]bool{}
+	for i, p := range from {
+		r := f.redactions(p)
+		if i == 0 {
+			maps.Copy(out, r)
+			continue
+		}
+		// 说法不一致时只算都包含的
+		maps.DeleteFunc(out, func(m string, _ bool) bool { return !r[m] })
+	}
+	if own {
+		out[copyMark+n.ref] = true
+		if m := f.legacyMark(); m != "" && f.legacyCopies()[n] {
+			out[m] = true
+		}
+	}
+	f.covered[n] = out
+	return out
+}
+
+// madeFrom 返回决定 n 的内容的版本；own 为真表示 n 自己是一份打码副本。附件的内容由上传它的条目决定，条目的内容由它登记的来源
+// 决定；没有登记来源、内容也不是自己上传的条目（回退、旧消息放回来的附件）与它引用的附件相同。
+func (f *lineageFamily) madeFrom(n lineageNode) (from []lineageNode, own bool) {
+	if n.scope == "" {
+		var keys []lineageNode
+		underived := false
+		for _, e := range f.edges {
+			if e.Kind != lineageSame || nodeOf(e.Scope, e.Parent) != n || e.Child == e.Parent {
+				continue
+			}
+			key := nodeOf(e.Scope, e.Child)
+			if e.Uploaded != nil && *e.Uploaded == 1 {
+				return []lineageNode{key}, false
+			}
+			keys = append(keys, key)
+			underived = underived || !f.derived(key)
+		}
+		if underived {
+			return nil, false
+		}
+		return keys, false
+	}
+	var ids []lineageNode
+	derived, uploaded := false, false
+	for _, e := range f.edges {
+		if nodeOf(e.Scope, e.Child) != n {
+			continue
+		}
+		parent := nodeOf(e.Scope, e.Parent)
+		switch e.Kind {
+		case lineageSame:
+			if parent != n {
+				ids = append(ids, parent)
+				uploaded = uploaded || e.Uploaded != nil && *e.Uploaded == 1
+			}
+			continue
+		case lineageRedacted:
+			own = true
+		}
+		derived = true
+		if e.Kind != lineageRoot && f.known(parent) {
+			from = append(from, parent)
+		}
+	}
+	if derived || uploaded {
+		return from, own
+	}
+	return ids, false
+}
+
+// known 报告服务端知道这个版本的内容从哪来；附件条目刚放回草稿、还没保存时只有它的附件 id 有记录。
+func (f *lineageFamily) known(n lineageNode) bool {
+	return n.scope == "" || slices.ContainsFunc(f.edges, func(e db.AttachmentLineage) bool { return nodeOf(e.Scope, e.Child) == n })
+}
+
+// legacyCopies 是升级前登记的打码副本。
+func (f *lineageFamily) legacyCopies() map[lineageNode]bool {
+	out := map[lineageNode]bool{}
+	for _, e := range f.edges {
+		if e.Kind == lineageRedacted && e.Uploaded == nil {
+			out[nodeOf(e.Scope, e.Child)] = true
+		}
+	}
+	return out
+}
+
+// legacyMark 是升级前唯一一份打码副本画着时用的标记；不止一份、不止一个时分不清谁是谁的，返回空。
+func (f *lineageFamily) legacyMark() string {
+	found := ""
+	for m := range f.live() {
+		if strings.HasPrefix(m, copyMark) || strings.HasPrefix(m, unsureMark) ||
+			!slices.ContainsFunc(slices.Collect(maps.Values(f.marks)), func(marks map[string]markState) bool { return marks[m].legacy }) {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = m
+	}
+	if len(f.legacyCopies()) != 1 {
+		return ""
+	}
+	return found
+}
+
+// copyOf 是标记 m 对应的打码副本的登记；m 不是完成的打码时为空。done 为假表示副本登记了来源、但从没进过草稿也没上传。
+func (f *lineageFamily) copyOf(m string) (copied *db.AttachmentLineage, done bool) {
+	key, ok := strings.CutPrefix(markBase(m), copyMark)
+	if !ok {
+		return nil, false
+	}
+	for i, e := range f.edges {
+		if e.Child != key {
+			continue
+		}
+		switch e.Kind {
+		case lineageRedacted:
+			copied = &f.edges[i]
+			done = done || e.Uploaded == nil
+		case lineageSame:
+			done = true
+		}
+	}
+	return copied, copied != nil && done
 }
 
 // sameAs 是与 n 同一份内容的全部版本（含它自己）。
@@ -246,10 +394,14 @@ func (w *withheldWriter) spread(ctx context.Context, refs []string) error {
 	return nil
 }
 
-// link 登记一条关系；已经有了返回 false。
-func (w *withheldWriter) link(ctx context.Context, child, parent, kind, name string) (bool, error) {
+// link 登记一条关系；已经有了返回 false。uploaded 表示 child 的内容刚上传成 parent。
+func (w *withheldWriter) link(ctx context.Context, child, parent, kind, name string, uploaded bool) (bool, error) {
+	var up int64
+	if uploaded {
+		up = 1
+	}
 	n, err := w.q.AddLineage(ctx, db.AddLineageParams{Scope: w.scope, ThreadID: withheldScope(w.scope), Child: child, Parent: parent,
-		Kind: kind, Name: truncateBytes(name, maxLineageName), Now: w.now})
+		Kind: kind, Name: truncateBytes(name, maxLineageName), Now: w.now, Uploaded: &up})
 	return n > 0, err
 }
 
@@ -267,8 +419,24 @@ func RecordUpload(ctx context.Context, q *db.Queries, threadID, key, id, name st
 		threadID = HomeComposerID
 	}
 	w := withheldWriter{q: q, scope: threadID, now: now}
-	if _, err := w.link(ctx, key, id, lineageSame, name); err != nil {
+	if _, err := w.link(ctx, key, id, lineageSame, name, true); err != nil {
 		return err
+	}
+	// 主人在别处放弃了这次打码，这份打码副本还是传完了：打码其实完成了，来源照样不可发送
+	f, err := w.loadFamily(ctx, w.nodes([]string{key}))
+	if err != nil {
+		return err
+	}
+	if m := copyMark + key; !f.live()[m] {
+		var parents []string
+		for _, e := range f.edges {
+			if e.Kind == lineageRedacted && e.Scope == w.scope && e.Child == key {
+				parents = append(parents, e.Parent)
+			}
+		}
+		if len(parents) > 0 {
+			return w.withhold(ctx, parents, []string{m + lateSuffix})
+		}
 	}
 	return w.spread(ctx, []string{key})
 }
@@ -288,7 +456,9 @@ type DerivationInput struct {
 	Parents []string
 	// Redacted 为真表示副本里画了打码。
 	Redacted bool
-	Name     string
+	// Marks 是这份打码副本画着时登记的标记：完成后作废，由绑定在副本上的标记接替。
+	Marks []string
+	Name  string
 	// SeenRev 是标注时客户端手上不可发送记录的版本。
 	SeenRev int64
 	Device  string
@@ -303,14 +473,21 @@ func (in DerivationInput) check() error {
 	case len(in.Parents) > maxWithheldRefs || slices.Contains(in.Parents, in.Child) ||
 		slices.ContainsFunc(in.Parents, func(r string) bool { return !withheldRefRE.MatchString(r) }):
 		return errf(CodeInvalidComposerDraft, "parents must be at most 64 other attachment ids or draft item keys")
+	case len(in.Marks) > maxWithheldMarks || len(in.Marks) > 0 && !in.Redacted || slices.ContainsFunc(in.Marks, func(m string) bool { return !drawingMark(m) }):
+		return errf(CodeInvalidComposerDraft, "marks must be the marks of the redaction this copy completes")
 	case len(in.Name) > maxLineageName:
 		return errf(CodeInvalidComposerDraft, "name is too long")
 	}
 	return nil
 }
 
-// RecordDerivation 登记标注副本的来源，返回之后的不可发送记录。打码副本使来源所在的全部未打码版本不可发送；没打码的副本与它的
-// 来源同进退。返回成功时已落盘，调用方之后才让副本进草稿、开始上传。重放同一请求没有变化。
+// drawingMark 报告 m 是客户端在画打码时起的标记。
+func drawingMark(m string) bool {
+	return withheldMarkRE.MatchString(m) && !strings.HasPrefix(m, copyMark) && !strings.HasPrefix(m, unsureMark)
+}
+
+// RecordDerivation 登记标注副本的来源，返回之后的不可发送记录。打码副本使同一张图里不包含这次打码的全部版本不可发送；没打码的副本
+// 包含的打码与来源相同。返回成功时已落盘，调用方之后才让副本进草稿、开始上传。重放同一请求没有变化。
 func (s *Service) RecordDerivation(ctx context.Context, threadID string, in DerivationInput) (apigen.WithheldAttachments, error) {
 	if err := in.check(); err != nil {
 		return apigen.WithheldAttachments{}, err
@@ -339,26 +516,56 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 			if slices.ContainsFunc(parents, func(p string) bool { return !has(p) }) {
 				return errf(CodeInvalidComposerDraft, "the source of this item is already recorded")
 			}
-			return nil
+			// 登记之后没能放进草稿、又接着画的：副本还没有内容，新画的也算在它里面
+			if _, done := known.copyOf(copyMark + in.Child); kind != lineageRedacted || done {
+				return nil
+			}
+			return w.complete(ctx, parents, in.Child, in.Marks)
 		}
-		if kind == lineagePlain {
+		if kind != lineageRoot {
 			if err := w.inheritReleased(ctx, in.Child, parents, in.SeenRev); err != nil {
 				return err
 			}
 		}
 		for _, p := range parents {
-			if _, err := w.link(ctx, in.Child, p, kind, in.Name); err != nil {
+			if _, err := w.link(ctx, in.Child, p, kind, in.Name, false); err != nil {
 				return err
 			}
 		}
 		if kind != lineageRedacted {
 			return w.spread(ctx, []string{in.Child})
 		}
-		return w.withhold(ctx, parents, []string{copyMark + in.Child})
+		return w.complete(ctx, parents, in.Child, in.Marks)
 	})
 }
 
-// inheritReleased 让新副本沿用来源上主人已经恢复、并且标注时已经看到恢复的标记。
+// complete 把画着时的标记换成绑定在副本 child 上的标记：同一个家族里除了它（和以后由它而来的）都不可发送。
+func (w *withheldWriter) complete(ctx context.Context, parents []string, child string, marks []string) error {
+	done := copyMark + child
+	for _, m := range marks {
+		// 「无法确认」与主人对它的确认说的是同不同源，不因为打码完成而重来
+		rows, err := w.q.ListRefsOfMark(ctx, unsureMark+m)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.Withdrawn == 1 {
+				continue
+			}
+			if err := w.add(ctx, r.Scope, r.Ref, unsureMark+done, markState{released: r.Released == 1, rev: r.Rev}); err != nil {
+				return err
+			}
+		}
+	}
+	if len(marks) > 0 {
+		if err := w.withdraw(ctx, parents, marks); err != nil {
+			return err
+		}
+	}
+	return w.withhold(ctx, parents, []string{done})
+}
+
+// inheritReleased 让新副本沿用来源上主人已经确认、并且标注时已经看到确认的标记。
 func (w *withheldWriter) inheritReleased(ctx context.Context, child string, parents []string, seenRev int64) error {
 	f, err := w.loadFamily(ctx, w.nodes(parents))
 	if err != nil {
@@ -544,11 +751,21 @@ func (w *withheldWriter) absorbDraft(ctx context.Context, state string) error {
 			} else if a != refUsable {
 				continue
 			}
-			ok, err := w.link(ctx, it.Key, id, lineageSame, it.Name)
+			if ok, err := w.mayLink(ctx, it.Key, id); err != nil {
+				return err
+			} else if !ok {
+				continue
+			}
+			ok, err := w.link(ctx, it.Key, id, lineageSame, it.Name, false)
 			if err != nil {
 				return err
 			}
 			isNew = isNew || ok
+		}
+		if len(it.ids()) == 0 && isItemKey(it.Key) {
+			if err := w.linkUnsent(ctx, it); err != nil {
+				return err
+			}
 		}
 		if isNew {
 			changed, linked = append(changed, it.Key), append(linked, it)
@@ -569,7 +786,7 @@ func (w *withheldWriter) absorbDraft(ctx context.Context, state string) error {
 			if !isItemKey(key) || key == it.Key {
 				continue
 			}
-			if _, err := w.link(ctx, it.Key, key, lineageRedacted, it.Name); err != nil {
+			if _, err := w.link(ctx, it.Key, key, lineageRedacted, it.Name, false); err != nil {
 				return err
 			}
 			if err := w.add(ctx, w.scope, key, copyMark+it.Key, markState{}); err != nil {
@@ -582,6 +799,65 @@ func (w *withheldWriter) absorbDraft(ctx context.Context, state string) error {
 		return err
 	}
 	return w.flagLateCopies(ctx, linked)
+}
+
+// mayLink 报告草稿里的条目 key 能不能记成与附件 id 同一份内容：key 上传成的是别的附件，或 key 是别的附件的标注副本时不能。
+func (w *withheldWriter) mayLink(ctx context.Context, key, id string) (bool, error) {
+	edges, err := w.q.ListLineageOfRef(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	derived := false
+	for _, e := range edges {
+		if e.Scope != w.scope || e.Child != key {
+			continue
+		}
+		if e.Kind != lineageSame {
+			derived = derived || e.Uploaded != nil
+		} else if e.Parent == id {
+			return true, nil
+		} else if e.Uploaded != nil && *e.Uploaded == 1 {
+			return false, nil
+		}
+	}
+	if !derived {
+		return true, nil
+	}
+	if edges, err = w.q.ListLineageOfRef(ctx, id); err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(edges, func(e db.AttachmentLineage) bool {
+		return e.Kind == lineageSame && e.Uploaded != nil && *e.Uploaded == 1
+	}), nil
+}
+
+// linkUnsent 记下一份只随消息内联、不上传的打码副本已经进了草稿：它没有附件，但这次打码已经完成。
+func (w *withheldWriter) linkUnsent(ctx context.Context, it draftItem) error {
+	edges, err := w.q.ListLineageOfRef(ctx, it.Key)
+	if err != nil || !slices.ContainsFunc(edges, func(e db.AttachmentLineage) bool {
+		return e.Scope == w.scope && e.Child == it.Key && e.Kind == lineageRedacted
+	}) {
+		return err
+	}
+	_, err = w.link(ctx, it.Key, it.Key, lineageSame, it.Name, false)
+	return err
+}
+
+// SettleLegacyRedactions 在启动时按现在的规则补齐升级前的标记（迁移 0159）：那时打过码的副本一律可以发送。
+func (s *Service) SettleLegacyRedactions(ctx context.Context) error {
+	return s.st.Tx(ctx, func(q *db.Queries) error {
+		rows, err := q.ListLegacyMarks(ctx)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			w := withheldWriter{q: q, scope: r.Scope, now: s.now()}
+			if err := w.spread(ctx, []string{r.Ref}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // flagLateCopies 处理打码之后才同步来的、没有来源记录的标注副本（旧版页面做的）：与这个输入框里打过码的图名字对得上的记为 unsure。

@@ -418,7 +418,8 @@ describe("附件的标注副本（T28）", () => {
 		unmount();
 		mount();
 		expect(
-			strip().getByText(i18n.t("attachments.withheld")).closest("li")?.title,
+			strip().getByText(i18n.t("attachments.withheldUnfinished")).closest("li")
+				?.title,
 		).toBe("shot.png");
 		expectWithoutOriginal(await send());
 	});
@@ -432,9 +433,11 @@ describe("附件的标注副本（T28）", () => {
 				name: i18n.t("attachments.sendOriginal", { name: "shot.png" }),
 			}),
 		);
-		click(i18n.t("attachments.restoreConfirm"));
+		click(i18n.t("attachments.review.confirm"));
 		await waitFor(() =>
-			expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull(),
+			expect(
+				strip().queryByText(i18n.t("attachments.withheldUnfinished")),
+			).toBeNull(),
 		);
 		expectWithOriginal(await send());
 	});
@@ -454,7 +457,9 @@ describe("附件的标注副本（T28）", () => {
 		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
 		withheld.set([ORIGINAL.id], ["dev-b-1"]);
 		await act(async () => applyWithheld(A, withheld.record()));
-		expect(strip().getByText(i18n.t("attachments.withheld"))).not.toBeNull();
+		expect(
+			strip().getByText(i18n.t("attachments.withheldUnfinished")),
+		).not.toBeNull();
 		withheld.set([ORIGINAL.id], ["dev-b-1"], true);
 		await act(async () => applyWithheld(A, withheld.record()));
 		expectWithOriginal(await send());
