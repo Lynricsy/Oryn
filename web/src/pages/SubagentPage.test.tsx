@@ -297,7 +297,14 @@ describe("SubagentPage", () => {
 					type: "steer_subagent",
 					subagentId: "0-Scout",
 					message: "",
-					images: [{ type: "image", data: "AAAA", mimeType: "image/webp" }],
+					images: [
+						{
+							type: "image",
+							data: "AAAA",
+							mimeType: "image/webp",
+							orynRef: "att_img",
+						},
+					],
 					orynAttachments: ["att_img", "att_log"],
 				},
 				expect.any(Number),

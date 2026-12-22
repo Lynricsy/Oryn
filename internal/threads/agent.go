@@ -1515,6 +1515,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
 		p.beforeSend(t, frame)
 	}
+	frame = withoutImageRefs(frame)
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
 	if fail == "" && !t.agent.send(frame) {
@@ -1904,7 +1905,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, err
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
-	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files)); err != nil {
+	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
 		return nil, err
 	}
 	var drafts []draftMark
@@ -2296,7 +2297,8 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 }
 
 // startDeliveryLocked 在消息顺序队列里占位（front 时占最前）、登记一次在途投递并在后台执行。fallback 为真（新建线程的
-// 首条提示词、放出的暂持消息，没有可以同步报错的发起方）时投递失败仍发送命令，message 末尾注明失败原因。调用方持有 t.mu。
+// 首条提示词、放出的暂持消息，没有可以同步报错的发起方）时投递失败仍发送命令，message 末尾注明失败原因；受理后才打码的
+// 只去掉不可发送的附件（见 deliverRemaining）。调用方持有 t.mu。
 // 不在这里清 settled：在途投递由 deliveries 阻止静止，命令入队 / 下发时各自维护 settled。
 func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback, front bool, wait time.Duration) error {
 	sl, err := s.reserveMsgLocked(t, front)
@@ -2309,7 +2311,21 @@ func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *
 }
 
 func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame []byte, ids []string, p *pendingCmd, fallback bool, wait time.Duration) {
-	text, err := s.deliverAttachments(ctx, t, ids, wait)
+	var final []byte
+	var note, reason string
+	var err error
+	if fallback {
+		final, note, reason, err = s.deliverRemaining(ctx, t, frame, ids, wait)
+	} else {
+		var text string
+		if text, err = s.deliverAttachments(ctx, t, ids, wait); err == nil {
+			final, err = appendMessage(frame, text)
+		}
+		if err != nil && ctx.Err() == nil {
+			reason = "attachment delivery failed: " + err.Error()
+			slog.Warn("threads: 附件投递失败", "thread", t.id, "err", err)
+		}
+	}
 	if err != nil && ctx.Err() != nil {
 		// 服务关闭取消了投递（不是投递失败）：不发降级提示词、不确认首批命令——持久化的首批命令留待重启后续作；
 		// 槽位保持占用，其后的消息不会越过它。
@@ -2321,24 +2337,6 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		}
 		return
 	}
-	var reason string
-	if err != nil {
-		reason = "attachment delivery failed: " + err.Error()
-		slog.Warn("threads: 附件投递失败", "thread", t.id, "err", err)
-		if fallback {
-			text = "\n\n[Oryn: " + reason + "]"
-			// 受理之后主人才打码：图片的内联副本也不能随降级的消息发出
-			frame = s.withoutWithheldImages(ctx, frame, ids)
-		}
-	}
-	final := frame
-	if err == nil || fallback {
-		if f, aerr := appendMessage(frame, text); aerr == nil {
-			final = f
-		} else if err == nil {
-			err, reason = aerr, "attachment delivery failed: "+aerr.Error()
-		}
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.deliveries--
@@ -2349,11 +2347,13 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.failCmd(t, p, "thread deleted")
 		return
 	}
-	if reason != "" {
-		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": reason, "source": "oryn"})
-		s.out().Frame(t.id, notice)
+	for _, n := range [][2]string{{"warning", note}, {"error", reason}} {
+		if n[1] != "" {
+			notice, _ := json.Marshal(map[string]string{"type": "notice", "level": n[0], "message": n[1], "source": "oryn"})
+			s.out().Frame(t.id, notice)
+		}
 	}
-	if err != nil && !fallback {
+	if err != nil {
 		s.failCmdWith(t, p, reason, err)
 		s.readyMsgLocked(t, sl, nil, nil)
 	} else {

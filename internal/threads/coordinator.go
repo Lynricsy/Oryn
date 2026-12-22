@@ -237,6 +237,9 @@ func (s *Service) CreateCoordinator(ctx context.Context, p CoordinatorParams) (a
 		}
 		prompt := map[string]any{"type": "prompt", "message": p.Prompt}
 		if len(p.Images) > 0 {
+			if err := CheckWithheld(ctx, q, "", imageRefs(p.Images)); err != nil {
+				return err
+			}
 			prompt["images"] = p.Images
 		}
 		frame, _ := json.Marshal(prompt)

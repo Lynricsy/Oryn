@@ -1289,7 +1289,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		const sent = framesOf("prompt");
 		expect(sent).toHaveLength(1);
 		expect(sent[0]?.message).toBe("看这张图 [Image #1]");
-		expect(sent[0]?.images).toEqual([img]);
+		expect(sent[0]?.images).toMatchObject([img]);
 	});
 
 	it("撤回的文本带附件块时，输入区放回正文与附件占位（去掉附件块），附件按 id 复用线程附件", async () => {
