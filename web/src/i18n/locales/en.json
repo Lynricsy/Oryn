@@ -10560,6 +10560,7 @@
 			"chartFailed": "The chart couldn't load. Reload the page to retry.",
 			"svg": "Illustration",
 			"svgInvalid": "This SVG can't be shown safely",
+			"unknown": "Unsupported component: {{type}}",
 			"tableEmpty": "No data",
 			"progress": "Progress",
 			"yes": "Yes",

@@ -10560,6 +10560,7 @@
 			"chartFailed": "图表没能加载，刷新页面后重试",
 			"svg": "插图",
 			"svgInvalid": "这段 SVG 无法安全显示",
+			"unknown": "不支持的组件：{{type}}",
 			"tableEmpty": "没有数据",
 			"progress": "进度",
 			"yes": "是",
