@@ -262,11 +262,14 @@ describe("CommentBox", () => {
 		const view = render(box({ text: "甲" }));
 		const field = screen.getByRole("textbox");
 		fireEvent.change(field, { target: { value: "给甲的评论" } });
-		const answer = Promise.withResolvers<void>();
+		let answer = () => {};
+		const answered = new Promise<void>((resolve) => {
+			answer = resolve;
+		});
 		const send = globalThis.fetch;
 		vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
 			const res = await send(...args);
-			await answer.promise;
+			await answered;
 			return res;
 		});
 		fireEvent.keyDown(field, { key: "Enter", metaKey: true });
@@ -276,7 +279,7 @@ describe("CommentBox", () => {
 		view.rerender(box({ text: "乙" }));
 		expect(field).toHaveValue("");
 		fireEvent.change(field, { target: { value: "给乙的评论" } });
-		answer.resolve();
+		answer();
 		// 收起哪个框由发起时的回调决定：甲的回调收到，乙的没有
 		await waitFor(() => expect(done).toEqual(["甲"]));
 		expect(field).toHaveValue("给乙的评论");
