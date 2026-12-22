@@ -110,6 +110,11 @@ export function readChangesMount(threadId: string): string | undefined {
 	}
 }
 
+/** 单文件 diff 改动前后各保留的行数：缺省、每次展开增加、服务端允许的上限。 */
+export const DIFF_CONTEXT = 3;
+export const DIFF_CONTEXT_STEP = 20;
+export const DIFF_CONTEXT_MAX = 200;
+
 /** 单次 git 请求的上限；超时以 `TimeoutError` 结束（服务端 45s 后回 504）。 */
 export const GIT_REQUEST_TIMEOUT_MS = 30_000;
 

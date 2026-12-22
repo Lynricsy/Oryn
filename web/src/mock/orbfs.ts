@@ -276,6 +276,31 @@ export function seedLinkedRepo(orbId: string, mount: string): void {
 	});
 }
 
+/** 「回看命令」：这一轮只用 bash 改了一个较长的文件（两处改动，前后有可展开的上下文），没有工具改动记录。 */
+export function seedBashSnapshot(orbId: string, turn: string): void {
+	const fs = orbFs(orbId);
+	const line = (n: number) => `export const option${n} = ${n * 10};`;
+	const before = Array.from({ length: 60 }, (_, i) => line(i + 1));
+	const file = change(
+		"web/src/review/options.ts",
+		"modified",
+		[
+			'export const retry = { limit: 3, delay: 500, label: "重试" };',
+			"export const timeout = 30_000;",
+		],
+		[
+			'export const retry = { limit: 5, delay: 800, label: "自动重试" };',
+			"export const timeout = 45_000;",
+			"export const jitter = true;",
+		],
+		before,
+		Array.from({ length: 60 }, (_, i) => line(i + 61)),
+	);
+	fs.snapshots.set(turn, { main: [file], core: [] });
+	// 工作区里也留着这处改动：改动面板能看到同一个文件
+	if (!fs.git.files.some((f) => f.path === file.path)) fs.git.files.push(file);
+}
+
 /** 只保留该轮收拍时的净改动，后续「回看」请求不读工作区。 */
 export function seedReviewSnapshot(
 	orbId: string,
