@@ -456,7 +456,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	scheduleDesc := "Create, update, pause, resume or delete a schedule."
 	if inSpace {
-		scheduleDesc += " A schedule you set on a thread is paused when that thread leaves this Space's scope; you can then only pause or delete it."
+		scheduleDesc += " A schedule you set on a thread is paused when that thread leaves this Space's scope, and never resumes on its own. The owner can resume or delete it at any time. While the thread is outside, you can only pause or delete it; once it is back, you can resume it."
 	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{
