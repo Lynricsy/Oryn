@@ -3,7 +3,13 @@
  * 环境（默认环境与脚本、最近一次 setup、快照与预热）、Agent（项目级配置、项目记忆）、GitHub、定时任务。
  * fetch 桩与路由见 projects-test-kit。
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../../api/client";
 import i18n from "../../../i18n";
@@ -219,6 +225,31 @@ describe("项目设置：概览", () => {
 		expect(writesOnly()).toEqual([
 			["DELETE", `/api/v1/projects/${ORYN.id}`, undefined],
 		]);
+	});
+
+	it("删除在途时已经走到别的页面：结果回来后不被带去列表页", async () => {
+		let release = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		const send = globalThis.fetch;
+		vi.stubGlobal("fetch", async (req: Request, init?: RequestInit) => {
+			if (req.method === "DELETE") await gate;
+			return send(req, init);
+		});
+		mount(OVERVIEW);
+		fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+		await answerConfirm(true);
+		fireEvent.click(
+			document.querySelector(`a[href="${ENV}"]`) as HTMLAnchorElement,
+		);
+		await waitFor(() => expect(where()).toHaveTextContent(ENV));
+		await act(async () => {
+			release();
+			await new Promise((r) => setTimeout(r, 30));
+		});
+		expect(writesOnly()).toHaveLength(1);
+		expect(where()).toHaveTextContent(ENV);
 	});
 
 	it("删除时取消确认：不发请求", async () => {
