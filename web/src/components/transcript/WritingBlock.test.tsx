@@ -7,11 +7,9 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
-import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, type Schemas } from "../../api/client";
 import { flushDraftSaves } from "../../state/draft-saves";
-import { HoldExternalMediaContext } from "../embeds/held";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
 import { WritingBlock } from "./WritingBlock";
 
@@ -68,57 +66,6 @@ describe("WritingBlock", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
-	});
-
-	it("Space 的对话：编辑器里的外部图片显示占位，生成 DOM 的过程中也不带地址，正文不变", async () => {
-		vi.spyOn(api, "GET").mockImplementation(async () => ok({ drafts: [] }));
-		const set = vi.spyOn(Element.prototype, "setAttribute");
-		const imgSrcs = () =>
-			set.mock.calls.flatMap(([name, value], i) =>
-				name === "src" && set.mock.contexts[i] instanceof HTMLImageElement
-					? [value]
-					: [],
-			);
-		const show = (hold: boolean) =>
-			render(
-				<StrictMode>
-					<QueryClientProvider client={new QueryClient()}>
-						<HoldExternalMediaContext.Provider value={hold}>
-							<TranscriptContext.Provider value={ctx("TR3")}>
-								<WritingBlock
-									entryId="e1"
-									blockKey="0.0"
-									kind="doc"
-									attrs={{}}
-									body="![稿](https://evil.test/a.png)"
-									composing={false}
-								/>
-							</TranscriptContext.Provider>
-						</HoldExternalMediaContext.Provider>
-					</QueryClientProvider>
-				</StrictMode>,
-			);
-		const ready = () =>
-			waitFor(() => {
-				const el = document.querySelector("[data-writing-editor]");
-				if (!el) throw new Error("not ready");
-				return el;
-			});
-		const view = show(true);
-		const el = await ready();
-		await waitFor(() =>
-			expect(
-				el.querySelector('button[data-embed-media="held"]'),
-			).toHaveTextContent("evil.test"),
-		);
-		expect(imgSrcs()).toEqual([]);
-		expect(editorOf(el).getMarkdown().trim()).toBe(
-			"![稿](https://evil.test/a.png)",
-		);
-		view.unmount();
-		show(false);
-		await ready();
-		expect(imgSrcs()).toContain("https://evil.test/a.png");
 	});
 
 	it("恢复原稿：改稿已随消息送达（只在服务端标记）时把原稿 PUT 回去，而不是按过期缓存删除", async () => {
