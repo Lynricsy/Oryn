@@ -288,34 +288,35 @@ func fileSHA256Ctx(ctx context.Context, path string) (string, error) {
 func (r *Runtime) serveLibraryPush(st *link.Stream) {
 	defer st.Close()
 	_ = st.SetDeadline(time.Now().Add(libraryPushTimeout))
-	reply := func(code, msg string) {
-		rep := apigen.LinkLibraryReply{Ok: code == ""}
-		if code != "" {
-			rep.Code, rep.Message = &code, &msg
-			r.log.Warn("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
-		}
-		b, _ := json.Marshal(rep)
-		_, _ = st.Write(append(b, '\n'))
+	code, msg := r.receiveLibraryPush(st)
+	rep := apigen.LinkLibraryReply{Ok: code == ""}
+	if code != "" {
+		rep.Code, rep.Message = &code, &msg
+		r.log.Warn("library push rejected", "path", st.Header.Path, "code", code, "err", msg)
 	}
+	b, _ := json.Marshal(rep)
+	_, _ = st.Write(append(b, '\n'))
+}
+
+// receiveLibraryPush 读完并落盘，返回应答的错误码与说明（成功时都为空）。返回时暂存文件已经清掉：控制面收到应答就可能再发
+// library.sync，那时还留着的暂存文件会让它删不掉空目录。
+func (r *Runtime) receiveLibraryPush(st *link.Stream) (code, msg string) {
 	h := st.Header
 	rel, ok := libraryRel(h.Path)
 	r.lib.mu.Lock()
 	f, want := r.lib.wanted[rel]
 	r.lib.mu.Unlock()
 	if !ok || !want || f.Size != h.Size || f.Sha256 != h.SHA256 {
-		reply("invalid_path", "path is not in the current library manifest")
-		return
+		return "invalid_path", "path is not in the current library manifest"
 	}
 	root := r.libraryRoot()
 	dst := filepath.Join(root, filepath.FromSlash(rel))
 	if err := r.libraryMkdir(root, filepath.Dir(dst)); err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(dst), libraryTmpPrefix+"*")
 	if err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
 	keep := false
 	defer func() {
@@ -327,27 +328,22 @@ func (r *Runtime) serveLibraryPush(st *link.Stream) {
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(st, f.Size))
 	if err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
 	if n != f.Size || hex.EncodeToString(sum.Sum(nil)) != f.Sha256 {
-		reply("mismatch", "size or sha256 does not match the manifest")
-		return
+		return "mismatch", "size or sha256 does not match the manifest"
 	}
 	if err := tmp.Chmod(0o444); err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
 	if err := tmp.Close(); err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
 	r.lib.mu.Lock()
 	cur, still := r.lib.wanted[rel]
 	if !still || cur != f {
 		r.lib.mu.Unlock()
-		reply("invalid_path", "the library manifest changed during the transfer")
-		return
+		return "invalid_path", "the library manifest changed during the transfer"
 	}
 	err = os.Rename(tmp.Name(), dst)
 	if err == nil {
@@ -358,10 +354,9 @@ func (r *Runtime) serveLibraryPush(st *link.Stream) {
 	}
 	r.lib.mu.Unlock()
 	if err != nil {
-		reply("failed", err.Error())
-		return
+		return "failed", err.Error()
 	}
-	reply("", "")
+	return "", ""
 }
 
 // libraryMkdir 建出 dir（root 之下），并确认解析符号链接后它仍在 root 之下。
