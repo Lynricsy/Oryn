@@ -586,8 +586,10 @@ function treeNodes(
 	for (const it of all.slice(0, TREE_MAX_NODES)) {
 		if (!isObj(it)) continue;
 		const title = str(it.title, 200);
-		const depth = num(it.depth) ?? (partial ? undefined : 0);
-		if (!title || depth === undefined) continue;
+		const given = num(it.depth) ?? (partial ? undefined : 0);
+		if (!title || given === undefined) continue;
+		// 流式中的参数还没经过 schema 校验，负数按根层算
+		const depth = Math.max(0, given);
 		const node: TreeNode = { title, children: [] };
 		const icon = oneOf(it.icon, VIEW_ICONS);
 		if (icon) node.icon = icon;

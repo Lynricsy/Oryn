@@ -222,6 +222,16 @@ describe("normalizeUiSpec", () => {
 		);
 	});
 
+	it("tree：负的 depth 按根层算（流式中的参数还没经过 schema 校验）", () => {
+		const nodes = [
+			{ title: "a", depth: -1 },
+			{ title: "b", depth: "-3" },
+			{ title: "c", depth: 1 },
+		];
+		expect(shape(treeOf({ nodes }).nodes)).toBe("a b(c)");
+		expect(shape(treeOf({ nodes }, true).nodes)).toBe("a b(c)");
+	});
+
 	it("tree：刚好到上限不提示，超出的节点计数、超出的层并到最深一层，都留下记录", () => {
 		const chain = (n: number) =>
 			Array.from({ length: n }, (_, i) => ({ title: `n${i}`, depth: i }));

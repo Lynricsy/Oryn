@@ -15,7 +15,8 @@
 						"maxLength": 200
 					},
 					"icon": {
-						"$ref": "#/$defs/icon"
+						"$ref": "#/$defs/icon",
+						"description": "Shown before the title; needs one."
 					},
 					"description": {
 						"type": "string",

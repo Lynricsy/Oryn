@@ -64,7 +64,7 @@ function TreeRow({
 				</span>
 			)}
 			{/* 窄处放不下时尾部文字换到标题下一行，不把标题挤成窄条 */}
-			<span className="flex min-w-0 flex-1 flex-wrap gap-x-2">
+			<span className="flex min-w-16 flex-1 flex-wrap items-start gap-x-2">
 				<span className="min-w-0 flex-[1_1_6rem] text-fg text-sm leading-5 [overflow-wrap:anywhere]">
 					{node.title}
 				</span>
@@ -139,8 +139,14 @@ export function TreeView({ block }: { block: TreeBlock }): ReactNode {
 	const { t } = useTranslation();
 	return (
 		<div className="view-tray min-w-0 py-1.5">
-			{/* 展开层数只在挂载时读取，流式中 collapsedDepth 晚于 nodes 到达：变了就重新挂载 */}
-			<ul key={block.collapsedDepth} className="m-0 list-none px-1.5 py-0">
+			{/*
+			 * 标题与尾部文字有最小宽度，窄栏里层级深到放不下时在树里横向滚动，不撑破外面的版面。
+			 * 展开层数只在挂载时读取，流式中 collapsedDepth 晚于 nodes 到达：变了就重新挂载。
+			 */}
+			<ul
+				key={block.collapsedDepth}
+				className="m-0 list-none overflow-x-auto px-1.5 py-0"
+			>
 				<TreeRows
 					nodes={block.nodes}
 					level={0}
@@ -179,7 +185,7 @@ function StateMark({ state }: { state: ChecklistState }): ReactNode {
 			</span>
 		);
 	return (
-		<span className="size-4 rounded-full inset-ring-[1.5px] inset-ring-border-strong" />
+		<span className="size-4 rounded-full inset-ring-[1.5px] inset-ring-faint" />
 	);
 }
 
