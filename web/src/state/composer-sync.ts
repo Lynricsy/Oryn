@@ -5,7 +5,8 @@
  * - 本机内容变了 → 500 ms 防抖后 `PUT {baseRev}`；切走页面时立刻发出（`keepalive`）。
  * - 服务端推 `composer.draft` → 重取。本机没有未保存的改动（内容仍等于 `baseKey`）才把远端内容放进输入框；
  *   内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，服务端把它存成冲突副本。
- * - 保存被拒（`saved: false`）且输入框仍是被拒的那份 → 输入框换成服务端的主草稿，被拒的内容留在冲突副本里，
+ * - 保存被拒时主草稿已空（别的设备发出或清空了它）→ 输入框照旧，基于新版本重存。
+ * - 主草稿有内容、保存被拒（`saved: false`）且输入框仍是被拒的那份 → 输入框换成服务端的主草稿，被拒的内容留在冲突副本里，
  *   由主人在输入框上方选择插到光标处、替换当前或丢弃。从不自动合并：两边都在末尾追加时合并的顺序没有意义。
  *   哪些附件不可发送（T28）不在草稿里，另有一份记录（`state/withheld.ts`），随草稿一起取回。
  * - 发送：`beginComposerSend` 等在途保存落地、取消待发保存，给出 `orynDraft`（发出的是哪一版、发出前有没有未保存的改动）；
@@ -181,7 +182,7 @@ function save(threadId: string, keepalive = false): Promise<void> {
 		clearTimeout(r.timer);
 		r.timer = null;
 	}
-	const run = async () => {
+	const run = async (): Promise<void> => {
 		if (r.disabled || r.rev === null) return;
 		const { text, state } = localContent(threadId);
 		const key = contentKey(text, state);
@@ -201,6 +202,16 @@ function save(threadId: string, keepalive = false): Promise<void> {
 							params: { path: { id: threadId } },
 						}),
 			);
+			if (
+				!res.saved &&
+				remoteKey(res.draft) === EMPTY_CONTENT_KEY &&
+				localKey(threadId) === key
+			) {
+				// 别的设备已把主草稿发出或清空：没有要保护的内容，输入框照旧，基于新版本重存（服务端随之删掉刚存的冲突副本）
+				r.rev = res.draft.rev;
+				r.baseKey = EMPTY_CONTENT_KEY;
+				return run();
+			}
 			setRemote(threadId, r, res.draft);
 			if (res.saved) {
 				r.rev = res.draft.rev;

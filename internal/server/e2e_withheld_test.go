@@ -274,6 +274,30 @@ func TestE2EWithheldSurvivesOldDrafts(t *testing.T) {
 	s.rest("DELETE", base+"/conflicts/"+d.Conflicts[0].ID, nil, nil, 204)
 	s.rest("DELETE", "/api/v1/attachments/"+copied.ID, nil, nil, 204)
 
+	// B 离线期间错过了这一切、也没有冲突副本：联网后直接发旧版本上改过的草稿。重连重发（同一个 key）同样被拒，不会受理
+	s.idle(th.ID)
+	notes := s.upload("notes.txt", th.ID, []byte("notes"))
+	offline := map[string]any{"type": "prompt", "message": "离线写的", "orynAttachments": []string{shot.ID, notes.ID},
+		"orynDraft": map[string]any{"rev": 1, "device": "devB", "edited": true}}
+	for _, id := range []string{"off-1", "off-2"} {
+		b.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": id, "key": "key-offline", "frame": offline})
+		ok, code, atts := b.wsOutcome(id)
+		assert.False(t, ok)
+		assert.Equal(t, "attachment_withheld", code)
+		assert.Equal(t, []string{shot.ID}, atts, "只点名打过码的那张")
+	}
+	assert.NotContains(t, strings.Join(s.userTexts(th.ID), "\n"), "离线写的")
+	offline["orynAttachments"] = []string{notes.ID}
+	b.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": "off-3", "key": "key-offline-3", "frame": offline})
+	ok, code, _ = b.wsOutcome("off-3")
+	require.True(t, ok, code)
+	a.answerAsk(th.ID)
+	s.idle(th.ID)
+	texts := s.userTexts(th.ID)
+	assert.Contains(t, texts[len(texts)-1], notes.ID)
+	assert.NotContains(t, strings.Join(texts, "\n"), shot.ID)
+	s.rest("GET", base, nil, &d, 200)
+
 	// B 一直没刷新：保存旧草稿，然后直接发原图
 	saved := put(d.Rev, "devB", "旧草稿", state)
 	require.True(t, saved.Saved)

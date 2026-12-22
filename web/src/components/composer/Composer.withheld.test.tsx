@@ -249,6 +249,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 					server.rev += 1;
 					server.text = b.text;
 					server.state = b.state;
+					server.conflicts = server.conflicts.filter(
+						(c) => c.text !== b.text || c.state !== b.state,
+					);
 				} else {
 					server.conflicts = [{ ...b, id: `tcc_${server.puts}`, createdAt: 1 }];
 				}
@@ -514,6 +517,42 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		await screen.findByText(i18n.t("attachments.withheld"));
 		expect(await sentIds()).toEqual([NOTES.id]);
 	});
+
+	it.each([
+		["联网后直接发送", false],
+		["草稿先自动保存再发送", true],
+	])(
+		"离线时别的设备打码并发出、草稿已清空，没有冲突副本（%s）：原图被拒，文字与其他附件都留着",
+		async (_, saveFirst) => {
+			await mount();
+			fireEvent.change(box(), { target: { value: "离线写的" } });
+			// A 打码、发出、清空主草稿；B 离线，什么推送都没收到
+			withheld.set(REFS, OTHER);
+			remote([]);
+			if (saveFirst) await act(() => new Promise((r) => setTimeout(r, 700)));
+			cmd.mockImplementation((_tid, f: { orynAttachments?: string[] }) =>
+				f.orynAttachments?.includes(ORIGINAL.id)
+					? Promise.reject(
+							new OmpCommandError("prompt", "attachment_withheld", "withheld"),
+						)
+					: Promise.resolve({}),
+			);
+			if (!saveFirst) {
+				expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+				await screen.findByText(i18n.t("errors.attachment_withheld"));
+			}
+			// 之后的自动保存与对账：不重发、不换空输入框、不留冲突副本
+			await act(() => new Promise((r) => setTimeout(r, 1200)));
+			expect(cmd).toHaveBeenCalledTimes(saveFirst ? 0 : 1);
+			expect(box().value).toBe("离线写的");
+			expect(server).toMatchObject({ text: "离线写的", conflicts: [] });
+			await strip().findByText(i18n.t("attachments.withheld"));
+			expect(strip().getByText("notes.txt")).toBeInTheDocument();
+			click(i18n.t("attachments.remove", { name: "shot.png" }));
+			expect(await sentIds()).toEqual([NOTES.id]);
+			await waitFor(() => expect(box().value).toBe(""));
+		},
+	);
 
 	it.each(["steer", "follow_up"])(
 		"插话 / 排队（%s）：不带原图；被服务端拒绝时草稿与附件都放回",
