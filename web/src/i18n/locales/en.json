@@ -11213,6 +11213,15 @@
 		"lostTitle": "This share didn't arrive",
 		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
 	},
+	"uiOpen": {
+		"request": "The assistant wants to open “{{title}}”",
+		"opened": "The assistant opened “{{title}}”",
+		"open": "Open",
+		"back": "Go back",
+		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
+		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
+		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
+	},
 	"openInApp": {
 		"action": "Open in app"
 	},

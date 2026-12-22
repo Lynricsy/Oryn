@@ -1,6 +1,6 @@
 /**
  * 整页的 artifact 查看器（`/artifacts/:artifactId`，计划 M14 2.3、2.6）：进入时记一次「打开过」；
- * 带 `?history=1` 时直接打开版本历史（卡片菜单的「版本历史」）。
+ * 带 `?history=1` 时直接打开版本历史（卡片菜单的「版本历史」）；带 `?v=N` 时先看那个历史版本。
  * 返回：站内有上一页就后退，否则（直接打开的链接）回首页。
  */
 import { type ReactNode, useEffect } from "react";
@@ -33,12 +33,16 @@ function ArtifactScreen({ artifactId }: { artifactId: string }): ReactNode {
 	}, [artifactId, markOpened]);
 	// 首个历史条目的 key 是 "default"：没有站内上一页
 	const canGoBack = location.key !== "default";
+	const version = Number(sp.get("v")) || undefined;
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">
 			<ArtifactViewer
+				// 换一个指定版本就重建，重新钉到那个版本
+				key={version ?? "latest"}
 				artifactId={artifactId}
 				variant="page"
 				initialHistory={sp.get("history") === "1"}
+				initialVersion={version}
 				onBack={() => (canGoBack ? navigate(-1) : navigate("/"))}
 			/>
 		</Sheet>
