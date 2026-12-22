@@ -6708,6 +6708,28 @@
 			"7d": "7 天"
 		}
 	},
+	"procTop": {
+		"title": {
+			"cpu": "CPU 占用排行",
+			"rss": "内存占用排行"
+		},
+		"owner": {
+			"service": "服务",
+			"agent": "Agent",
+			"background": "后台任务",
+			"terminal": "终端",
+			"other": "系统或其他"
+		},
+		"service": "服务 {{name}}",
+		"otherThread": "其他线程",
+		"stop": "停止",
+		"stopTask": "停止后台任务",
+		"viewTasks": "查看后台任务",
+		"confirmService": "停止服务「{{name}}」？它的全部进程都会结束。",
+		"confirmTask": "停止这个后台任务？它的全部进程都会结束。",
+		"empty": "没有可显示的进程。",
+		"hint": "CPU 以单核占满为 100%。打开时每 2 秒刷新。"
+	},
 	"services": {
 		"title": "服务",
 		"status": {
