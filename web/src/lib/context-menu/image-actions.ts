@@ -6,14 +6,9 @@ import i18n from "../../i18n";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { readImageBlob } from "../image-blob";
 import { openShareSheet } from "../share-sheet";
 import type { MenuGroup } from "./types";
-
-async function fetchBlob(src: string): Promise<Blob> {
-	const res = await fetch(src, { credentials: "same-origin" });
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	return res.blob();
-}
 
 async function toPng(blob: Blob): Promise<Blob> {
 	if (blob.type === "image/png") return blob;
@@ -59,7 +54,7 @@ export function canCopyImage(): boolean {
  */
 export async function copyImageToClipboard(src: string): Promise<void> {
 	await navigator.clipboard.write([
-		new ClipboardItem({ "image/png": fetchBlob(src).then(toPng) }),
+		new ClipboardItem({ "image/png": readImageBlob(src).then(toPng) }),
 	]);
 }
 
@@ -88,24 +83,16 @@ function sameOriginSrc(src: string): boolean {
 }
 
 /**
- * 触发浏览器下载图片；未提供文件名时按时间戳与推断扩展名生成。跨源图片先取成同源的 Blob URL 再下载；
- * 对方不允许跨源读取（没有 CORS）时在新标签页打开原图，不让应用页被导航走。
+ * 触发浏览器下载图片；未提供文件名时按时间戳与推断扩展名生成。跨源图片读不到字节（页面 CSP 的 `connect-src 'self'`），
+ * 在新标签页打开原图，不让应用页被导航走。
  */
 export function downloadImage(src: string, filename?: string): void {
-	const name = (type: string) =>
-		filename?.trim() || `image-${Date.now()}.${extOf(src, type)}`;
-	if (sameOriginSrc(src)) {
-		save(src, name(/^data:([^;,]+)/.exec(src)?.[1] ?? ""));
+	if (!sameOriginSrc(src)) {
+		window.open(src, "_blank", "noopener");
 		return;
 	}
-	fetchBlob(src).then(
-		(blob) => {
-			const url = URL.createObjectURL(blob);
-			save(url, name(blob.type));
-			setTimeout(() => URL.revokeObjectURL(url), 0);
-		},
-		() => window.open(src, "_blank", "noopener"),
-	);
+	const type = /^data:([^;,]+)/.exec(src)?.[1] ?? "";
+	save(src, filename?.trim() || `image-${Date.now()}.${extOf(src, type)}`);
 }
 
 export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
@@ -128,7 +115,7 @@ export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
 		icon: "systemShare",
 		label: i18n.t("shareSheet.action"),
 		onSelect: () =>
-			void fetchBlob(src).then(
+			void readImageBlob(src).then(
 				(blob) =>
 					openShareSheet({
 						files: [
@@ -147,7 +134,7 @@ export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
 			icon: "attach",
 			label: i18n.t("contextMenu.insert"),
 			onSelect: () =>
-				void fetchBlob(src).then(
+				void readImageBlob(src).then(
 					(blob) => {
 						const file = new File(
 							[blob],

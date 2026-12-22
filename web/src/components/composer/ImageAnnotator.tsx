@@ -57,8 +57,8 @@ export function ImageAnnotator({
 	redactedExit,
 	onRedactedChange,
 }: {
-	/** 原图地址（本机 blob、data URL 或同源附件地址） */
-	src: string;
+	/** 原图：本机选的文件，或它的地址（登记过的本机 blob、data URL、同源附件地址） */
+	src: string | Blob;
 	name: string;
 	origin: AnnotateOrigin;
 	onCancel: () => void;

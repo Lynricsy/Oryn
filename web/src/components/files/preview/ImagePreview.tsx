@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { createImageUrl, revokeImageUrl } from "../../../lib/image-blob";
 import type { BlobViewer } from "../../../lib/preview-kind";
 import { imageMime } from "../../../lib/preview-kind";
 import { ImageViewer } from "../../ui/ImageViewer";
@@ -85,15 +86,15 @@ async function decode(
 		case "heic": {
 			const { heicTo } = await import("heic-to/csp");
 			const png = await heicTo({ blob, type: "image/png" });
-			return { url: URL.createObjectURL(png), revoke: true, pages: 1 };
+			return { url: createImageUrl(png), revoke: true, pages: 1 };
 		}
 		case "tiff": {
 			const { png, pages } = await decodeTiff(blob, page);
-			return { url: URL.createObjectURL(png), revoke: true, pages };
+			return { url: createImageUrl(png), revoke: true, pages };
 		}
 		case "psd":
 			return {
-				url: URL.createObjectURL(await decodePsd(blob)),
+				url: createImageUrl(await decodePsd(blob)),
 				revoke: true,
 				pages: 1,
 			};
@@ -105,7 +106,7 @@ async function decode(
 			const typed = new Blob([blob], { type });
 			if (type === "image/svg+xml")
 				return { url: await readDataUrl(typed), revoke: false, pages: 1 };
-			return { url: URL.createObjectURL(typed), revoke: true, pages: 1 };
+			return { url: createImageUrl(typed), revoke: true, pages: 1 };
 		}
 	}
 }
@@ -144,13 +145,13 @@ export default function ImagePreview({
 			(d) => {
 				made = d;
 				if (alive) setDecoded(d);
-				else if (d.revoke) URL.revokeObjectURL(d.url);
+				else if (d.revoke) revokeImageUrl(d.url);
 			},
 			(e) => alive && setError(e),
 		);
 		return () => {
 			alive = false;
-			if (made?.revoke) URL.revokeObjectURL(made.url);
+			if (made?.revoke) revokeImageUrl(made.url);
 		};
 	}, [blob, name, decoder, page]);
 

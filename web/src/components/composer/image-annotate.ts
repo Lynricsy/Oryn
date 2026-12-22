@@ -5,6 +5,8 @@
  * 打码是不透明的实色块（不用模糊：模糊可被还原，也可能透出轮廓）。导出时在新画布上重画、`toBlob("image/png")`，
  * 浏览器只写像素，不带原图的 EXIF / XMP 等元数据（方向在解码时已经转正）。
  */
+import i18n from "../../i18n";
+import { readImageBlob } from "../../lib/image-blob";
 
 export interface Point {
 	x: number;
@@ -210,13 +212,22 @@ export interface LoadedImage {
 }
 
 /**
- * 取图并解码。先 `fetch` 成 Blob（同源附件带 Cookie；外站图片取不到时报错，不让画布被跨域污染），
- * 再解码：有 `createImageBitmap` 用它（按 EXIF 方向转正），否则退到 `<img>`。
+ * 取图并解码。`src` 是本机选的文件时直接用它；地址先读成 Blob（见 `readImageBlob`；外站图片读不到时报错，不让画布被
+ * 跨域污染）。失败时抛出的错误带可直接显示的原因。
  */
-export async function loadAnnotatorImage(src: string): Promise<LoadedImage> {
-	const res = await fetch(src, { credentials: "same-origin" });
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	const blob = await res.blob();
+export async function loadAnnotatorImage(
+	src: string | Blob,
+): Promise<LoadedImage> {
+	const blob = typeof src === "string" ? await readImageBlob(src) : src;
+	try {
+		return await decodeImage(blob);
+	} catch {
+		throw new Error(i18n.t("imageRead.decode"));
+	}
+}
+
+/** 有 `createImageBitmap` 用它（按 EXIF 方向转正），否则退到 `<img>`。 */
+async function decodeImage(blob: Blob): Promise<LoadedImage> {
 	if (typeof createImageBitmap === "function") {
 		const bmp = await createImageBitmap(blob, {
 			imageOrientation: "from-image",

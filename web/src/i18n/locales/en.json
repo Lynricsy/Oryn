@@ -11666,6 +11666,13 @@
 			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
 		}
 	},
+	"imageRead": {
+		"gone": "the image is no longer available, please reopen it",
+		"external": "this image is hosted on another site, so the browser cannot read its content; download it and attach the file instead",
+		"network": "couldn't reach the server",
+		"http": "the server returned {{status}}",
+		"decode": "the browser can't decode this image"
+	},
 	"composerExpand": {
 		"title": "Expanded editor",
 		"open": "Expand editor",
