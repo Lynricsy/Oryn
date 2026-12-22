@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,6 +56,38 @@ const (
 )
 
 var errTooLarge = errors.New("response body exceeds 2 MiB")
+
+// Reason 是一次会话失败的类别，只由本地判定，不含上游给的任何文字。
+type Reason string
+
+const (
+	// ReasonConnect 没连上或连接中断（含被拒绝的重定向）；ReasonTimeout 超过时限。
+	ReasonConnect Reason = "connect"
+	ReasonTimeout Reason = "timeout"
+	// ReasonHTTP 应答的状态码表示失败（见 Error.Status）；ReasonRPC 服务器回了 JSON-RPC 错误；ReasonResponse 应答读不懂。
+	ReasonHTTP     Reason = "http"
+	ReasonRPC      Reason = "rpc"
+	ReasonResponse Reason = "response"
+)
+
+// Error 是 ListTools / CallTool 与服务器往来时的失败。Error() 的说明可能引用上游的文字；不能外露上游文字时只用 Reason 与 Status。
+type Error struct {
+	Reason Reason
+	// Status 是 HTTP 状态码，只在 ReasonHTTP 时非零。
+	Status int
+	err    error
+}
+
+func (e *Error) Error() string { return e.err.Error() }
+func (e *Error) Unwrap() error { return e.err }
+
+// ioReason 区分超时与其它读写失败；其它失败归为 other。
+func ioReason(err error, other Reason) Reason {
+	if ne, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || ok && ne.Timeout() {
+		return ReasonTimeout
+	}
+	return other
+}
 
 // ListTools 依次发送 initialize、notifications/initialized 与 tools/list（按 nextCursor 翻页，至多 pagesMax 页），
 // 服务器给了会话 id 时最后 DELETE 结束会话（忽略结果）。headers 是要带上的请求头（通常是鉴权头）；hc 为 nil 时用
@@ -217,24 +250,24 @@ func (p *prober) call(ctx context.Context, method string, params any) (json.RawM
 	}
 	resp, err := p.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", method, err)
+		return nil, &Error{Reason: ioReason(err, ReasonConnect), err: fmt.Errorf("%s: %w", method, err)}
 	}
 	defer resp.Body.Close()
 	if method == "initialize" {
 		p.session = resp.Header.Get("Mcp-Session-Id")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)
+		return nil, &Error{Reason: ReasonHTTP, Status: resp.StatusCode, err: fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)}
 	}
 	rr, err := readResponse(resp, strconv.Itoa(id))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", method, err)
+		return nil, &Error{Reason: ioReason(err, ReasonResponse), err: fmt.Errorf("%s: %w", method, err)}
 	}
 	if rr.Error != nil {
-		return nil, fmt.Errorf("%s: JSON-RPC error %d: %s", method, rr.Error.Code, clip(rr.Error.Message))
+		return nil, &Error{Reason: ReasonRPC, err: fmt.Errorf("%s: JSON-RPC error %d: %s", method, rr.Error.Code, clip(rr.Error.Message))}
 	}
 	if len(rr.Result) == 0 || string(rr.Result) == "null" {
-		return nil, fmt.Errorf("%s: response has no result", method)
+		return nil, &Error{Reason: ReasonResponse, err: fmt.Errorf("%s: response has no result", method)}
 	}
 	return rr.Result, nil
 }
@@ -251,11 +284,11 @@ func (p *prober) notify(ctx context.Context, method string) error {
 	}
 	resp, err := p.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %w", method, err)
+		return &Error{Reason: ioReason(err, ReasonConnect), err: fmt.Errorf("%s: %w", method, err)}
 	}
 	drain(resp)
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)
+		return &Error{Reason: ReasonHTTP, Status: resp.StatusCode, err: fmt.Errorf("%s: HTTP %d", method, resp.StatusCode)}
 	}
 	return nil
 }
@@ -357,7 +390,7 @@ func (c *capped) Read(b []byte) (int, error) {
 }
 
 // scrub 去掉错误里的请求地址（*url.Error 的外层带完整 URL），并把请求头的值（以及 `<scheme> <凭据>` 里的凭据部分）
-// 换成 [redacted]：服务器可能在错误信息里回显它们。
+// 换成 [redacted]：服务器可能在错误信息里回显它们。失败的类别（*Error）保留，原来的错误链不保留。
 func (p *prober) scrub(err error) error {
 	msg := err.Error()
 	if ue, ok := errors.AsType[*url.Error](err); ok {
@@ -371,6 +404,9 @@ func (p *prober) scrub(err error) error {
 		if _, cred, ok := strings.Cut(v, " "); ok && len(strings.TrimSpace(cred)) >= redactMin {
 			msg = strings.ReplaceAll(msg, strings.TrimSpace(cred), "[redacted]")
 		}
+	}
+	if pe, ok := errors.AsType[*Error](err); ok {
+		return &Error{Reason: pe.Reason, Status: pe.Status, err: errors.New(msg)}
 	}
 	return errors.New(msg)
 }
