@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -147,13 +146,6 @@ func (r runnerAgent) NoteWithheld(ctx context.Context, orbID, threadID string, w
 func mcpGateExec(o *orbs.Service) coord.GateExec {
 	return func(ctx context.Context, rv db.GateReview) (string, error) {
 		text, err := o.ReplayMCP(ctx, json.RawMessage(rv.Request))
-		switch {
-		case err == nil:
-			return text, nil
-		case errors.Is(err, orbs.ErrMCPServerGone):
-			return text, &coord.Error{Code: coord.CodeNotAvailable, Message: err.Error()}
-		default:
-			return text, &coord.Error{Code: coord.CodeUpstreamFailed, Message: err.Error()}
-		}
+		return text, coord.MCPGateError(err)
 	}
 }
