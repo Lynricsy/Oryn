@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -59,7 +60,8 @@ func assertNoSecrets(t *testing.T, text, where string) {
 	}
 }
 
-// spaceTools 登记 Space 协调者的每个工具。read 为真的会返回线程内容，以 args（<T> 换成目标线程 id）调用时必须经过脱敏。
+// spaceTools 登记 Space 协调者的每个工具。read 为真的会返回线程或附件内容，以 args（<T> 换成目标线程 id、<F> 换成附件 id）
+// 调用时必须经过脱敏。
 // 新增工具必须在这里登记：返回线程内容的写上能触发读取的参数。
 var spaceTools = map[string]struct {
 	read bool
@@ -69,6 +71,8 @@ var spaceTools = map[string]struct {
 	ToolReadThread:    {read: true, args: `{"threadId":"<T>"}`},
 	ToolListSchedules: {read: true, args: `{}`},
 	ToolGetStats:      {read: true, args: `{"kind":"usage","groupBy":"thread"}`},
+	ToolListFiles:     {read: true, args: `{}`},
+	ToolReadFile:      {read: true, args: `{"id":"<F>"}`},
 	ToolCreateThread:  {},
 	ToolSendMessage:   {},
 	ToolArchiveThread: {},
@@ -86,6 +90,10 @@ func TestSpaceReadToolsRedact(t *testing.T) {
 	target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "t " + fakeAll})
 	require.NoError(t, err)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
+	lib, _, _ := e.withLibrary()
+	file, err := lib.Put(e.ctx, library.PutParams{Name: fakeFormat + ".txt", ThreadID: chat.ID, Source: library.SourceUpload,
+		R: strings.NewReader("key " + fakeVaultSecret + " " + fakeFormat)})
+	require.NoError(t, err)
 	u := e.entry(target.ID, "", "user", "use "+fakeAll, "", "", 1)
 	e.entry(target.ID, u, "assistant", "done "+fakeAll, "stop", "", 2)
 	args, _ := json.Marshal(map[string]any{"action": "set", "threadId": target.ID, "kind": "every", "every": "1h", "prompt": "go " + fakeVaultSecret + " " + fakeFormat})
@@ -99,7 +107,7 @@ func TestSpaceReadToolsRedact(t *testing.T) {
 		if !assert.True(t, ok, "%s 没有登记在 spaceTools：返回线程内容的工具必须先脱敏，并在这里登记", name) || !tc.read {
 			continue
 		}
-		r := e.call(chat, name, strings.ReplaceAll(tc.args, "<T>", target.ID), true)
+		r := e.call(chat, name, strings.NewReplacer("<T>", target.ID, "<F>", file.ID).Replace(tc.args), true)
 		require.False(t, r.IsError, "%s: %s", name, r.Text)
 		d, err := json.Marshal(r.Details)
 		require.NoError(t, err)

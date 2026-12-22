@@ -109,6 +109,33 @@ func TestSpacePromptWithLibraryFiles(t *testing.T) {
 	assert.Equal(t, []string{th.orbID}, lib.syncs)
 }
 
+// Space 协调对话禁用按路径读写宿主文件的 `/todo import|export` 与能重新打开顾问的 `/advisor`；待办的其余子命令、
+// 只有正文里提到这些词的消息，以及全局助手的对话都不受影响。
+func TestSpaceDeniedSlash(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	space, asst := f.coordThread(orb, KindSpace, StateIdle), f.coordThread(orb, KindAssistant, StateIdle)
+	sa, aa := fakeAgent(16), fakeAgent(16)
+	attach(space, sa, apigen.AgentStatusReady)
+	attach(asst, aa, apigen.AgentStatusReady)
+	send := func(th *thread, msg string) error {
+		frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": msg})
+		return f.s.Command(f.ctx, th.id, frame, noReply)
+	}
+	for _, msg := range []string{"/todo import ~/x.md", "/todo EXPORT", "/todo\texport /tmp/x", "/todo:import x", "/advisor", "/advisor on"} {
+		var te *Error
+		require.ErrorAs(t, send(space, msg), &te, msg)
+		assert.Equal(t, CodeCoordinatorRestricted, te.Code, msg)
+	}
+	assert.Empty(t, sent(sa))
+	for _, msg := range []string{"/todo", "/todo done 1", "/todo append import data", "说说 /todo import"} {
+		require.NoError(t, send(space, msg), msg)
+		assert.Equal(t, msg, frameMessage(t, recvFrame(t, sa))["message"])
+	}
+	require.NoError(t, send(asst, "/todo export"))
+	assert.Equal(t, "/todo export", frameMessage(t, recvFrame(t, aa))["message"])
+}
+
 // orynAttachments 在助手对话与 Space 聊天上仍然拒绝；工作线程不接受 orynFiles；
 // 非消息命令、重复 id 都是非法帧。
 func TestLibraryFilesRestrictions(t *testing.T) {
