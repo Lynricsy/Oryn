@@ -211,7 +211,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	assert.True(t, e.awaitingAck(target.ID), "终态回报已投出，等应答")
 
 	// 非 tagged 登记 + prompt 错误：按转录结算（error）
-	w2 := e.work("w2")
+	w2 := e.workIn(sp, "w2")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w2.ID, ReportTo: chat.ID, RequestedAt: at, Gen: "rep_pre"}))
 	u = e.entry(w2.ID, "", "user", "[Oryn message from assistant \"\" (x) — sent by an agent, not typed by the owner]\nrun", "", "", at+10)
 	e.entry(w2.ID, u, "assistant", "", "error", "model does-not-exist", at+11)
@@ -221,7 +221,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	assert.True(t, strings.HasPrefix(texts[1], "[Oryn thread report · automatic] "+w2.ID+" is now error (rep_pre).\n"), texts[1])
 	assert.Contains(t, texts[1], `"error":"model does-not-exist"`)
 	// 重启前排队的首条提示词带着登记代号：TurnEnded 照样结算
-	w3 := e.work("w3")
+	w3 := e.workIn(sp, "w3")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w3.ID, ReportTo: chat.ID, RequestedAt: at, Gen: "rep_q"}))
 	c2.TurnEnded(threads.TurnEvent{ThreadID: w3.ID, Tag: "rep_q", Status: threads.TurnAborted})
 	c2.processReports(e.ctx)

@@ -272,7 +272,7 @@ func (s *stack) orbEvents(orbID string) []string {
 // M9 全链路：建 Space → 协调 orb（@host）ready、聊天线程 idle；协调档参数含 --no-tools、不含 -e、环境只有白名单；
 // 沙箱里读密钥文件、执行 shell、连控制面、连 unix socket 全部失败；hosttool create_thread → 新线程进 Space、
 // 父线程正确 → 静止后 Space 聊天收到回报；协调者对同项目、不在 Space 的线程 send_message 放行（无闸门），对协调对话
-// invalid_target；审计可经 REST 查询。
+// forbidden；审计可经 REST 查询。
 func TestE2EM9Coordinator(t *testing.T) {
 	s, coordDir := newM9Stack(t)
 
@@ -430,7 +430,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	var asst apigen.ThreadEnvelope
 	s.rest("POST", "/api/v1/assistant/conversations", nil, &asst, 201)
 	s.prompt(sp.ThreadID, `hosttool send_message {"threadId":"`+asst.Thread.ID+`","message":"loop"}`)
-	assert.True(t, strings.HasPrefix(lastAssistant(t, s, sp.ThreadID), "host:send_message:error:invalid_target"), lastAssistant(t, s, sp.ThreadID))
+	assert.True(t, strings.HasPrefix(lastAssistant(t, s, sp.ThreadID), "host:send_message:error:forbidden"), lastAssistant(t, s, sp.ThreadID))
 
 	// 协调线程不可 fork / 分享
 	s.rest("POST", "/api/v1/threads/"+sp.ThreadID+"/fork", map[string]any{"env": "share"}, nil, 400)
@@ -454,7 +454,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Equal(t, apigen.AutomationActionOrigin("owner"), sm.Origin)
 	f := byAction["send_message/fail"]
 	require.NotNil(t, f.Error)
-	assert.Equal(t, "invalid_target", *f.Error)
+	assert.Equal(t, "forbidden", *f.Error)
 
 	// 进度图与删除
 	var prog apigen.SpaceProgress

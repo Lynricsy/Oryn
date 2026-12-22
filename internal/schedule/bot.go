@@ -184,6 +184,12 @@ func (s *Service) changedMany(ctx context.Context, scheduleIDs []string) {
 	if len(scheduleIDs) == 0 {
 		return
 	}
+	s.armLocked(ctx)
+	s.publishMany(ctx, scheduleIDs)
+}
+
+// publishMany 刷新涉及的线程摘要（每条线程一次）并逐个推送失效通知。
+func (s *Service) publishMany(ctx context.Context, scheduleIDs []string) {
 	seen := map[string]bool{}
 	for _, id := range scheduleIDs {
 		row, err := s.st.Q.GetSchedule(ctx, id)
@@ -193,7 +199,6 @@ func (s *Service) changedMany(ctx context.Context, scheduleIDs []string) {
 		seen[*row.ThreadID] = true
 		s.th.Publish(ctx, *row.ThreadID)
 	}
-	s.armLocked(ctx)
 	for _, id := range scheduleIDs {
 		s.notifyChanged(id)
 	}
