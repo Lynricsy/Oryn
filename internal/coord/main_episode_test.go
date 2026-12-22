@@ -259,10 +259,10 @@ func TestMainBriefSpeech(t *testing.T) {
 
 	th, err := e.st.Q.GetThread(e.ctx, main.ID)
 	require.NoError(t, err)
-	msgs, err := e.c.readMessages(e.ctx, th, maxReadTail, nil, nil, nil)
+	page, err := e.c.readMessages(e.ctx, th, maxReadTail, nil, nil, nil)
 	require.NoError(t, err)
 	var got []string
-	for _, m := range msgs {
+	for _, m := range page.Messages {
 		if m.Role == "assistant" {
 			got = append(got, m.Text)
 		}

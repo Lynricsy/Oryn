@@ -19,6 +19,7 @@ import {
 	type SectionId,
 } from "../../lib/sections";
 import { AssistantPane } from "./AssistantPane";
+import { HoverCardHost } from "./hover-card/HoverCardHost";
 import { MorePane } from "./MorePane";
 import { ProjectsPane } from "./ProjectsPane";
 import { ThreadsPane } from "./ThreadsPane";
@@ -55,7 +56,7 @@ export function SectionPanes(): ReactNode {
 	const section = useSection();
 	const selected = useContext(SectionPreview) ?? section;
 	return (
-		<div
+		<HoverCardHost
 			data-testid="section-panes"
 			className="relative min-h-0 flex-1 overflow-hidden"
 		>
@@ -83,6 +84,6 @@ export function SectionPanes(): ReactNode {
 					);
 				})}
 			</div>
-		</div>
+		</HoverCardHost>
 	);
 }

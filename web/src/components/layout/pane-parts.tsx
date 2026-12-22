@@ -26,6 +26,7 @@ import { breakpointFor } from "../../lib/viewport";
 import { indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
+import { hoverCard } from "./hover-card/target";
 
 /** 侧栏里的导航行（Space、助手对话）：与线程行同高同底色。 */
 export const NAV_ROW = ({ isActive }: { isActive: boolean }) =>
@@ -276,6 +277,7 @@ export function Group({
 	action,
 	count,
 	fold,
+	projectId,
 }: {
 	title: string;
 	icon: ReactNode;
@@ -287,6 +289,8 @@ export function Group({
 	action?: ReactNode;
 	count?: number;
 	fold?: boolean;
+	/** 项目分组：标题行悬停时出该项目的卡片 */
+	projectId?: string;
 }): ReactNode {
 	const [inner, setInner] = useState(defaultOpen);
 	const open = openProp ?? inner;
@@ -302,6 +306,7 @@ export function Group({
 			>
 				<button
 					type="button"
+					{...(projectId ? hoverCard("project", projectId) : {})}
 					className={`flex min-w-0 flex-1 items-center gap-2 pr-1 pl-2.5 text-left font-semibold text-muted text-xs hover:text-fg ${fold ? "h-8" : "h-[30px]"}`}
 					onClick={toggle}
 					aria-expanded={open}

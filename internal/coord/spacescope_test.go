@@ -96,6 +96,9 @@ func TestSpaceScopeTargets(t *testing.T) {
 			call("read_thread", ToolReadThread, `{"threadId":"`+id+`"}`)
 			u := e.readURI(e.row(chat.ID), "thread://"+id)
 			check("thread://", u.Content, u.IsError)
+			call("read_thread 续读", ToolReadThread, `{"threadId":"`+id+`","seq":1,"offset":0}`)
+			u = e.readURI(e.row(chat.ID), "thread://"+id+"?seq=1")
+			check("thread:// 续读", u.Content, u.IsError)
 			call("set_schedule set", ToolSetSchedule, `{"action":"set","threadId":"`+id+`","kind":"every","every":"1h","prompt":"x"}`)
 			call("set_schedule pause", ToolSetSchedule, `{"action":"pause","threadId":"`+id+`"}`)
 			_, err := e.st.Q.GetScheduleByThread(e.ctx, id)
@@ -110,7 +113,9 @@ func TestSpaceScopeTargets(t *testing.T) {
 
 	// 全局助手不受影响
 	e := newSpaceScopeEnv(t)
-	details(t, e.call(e.assistant(), ToolReadThread, `{"threadId":"`+e.other.ID+`"}`, true))
+	r := e.call(e.assistant(), ToolReadThread, `{"threadId":"`+e.other.ID+`"}`, true)
+	assert.False(t, r.IsError, r.Text)
+	assert.Contains(t, r.Text, "secret-body-"+e.other.ID)
 }
 
 // list_threads 的 scope=all、thread:// 列表与 @ 候选都只含范围内的线程，候选逐条读得到。
@@ -218,7 +223,8 @@ func TestSpaceScopeCreatedElsewhere(t *testing.T) {
 	e := newSpaceScopeEnv(t)
 	id := details(t, e.call(e.bound, ToolCreateThread, `{"prompt":"x","project":"beta"}`, true))["threadId"].(string)
 	assert.Equal(t, e.boundSpace.ID, deref(e.row(id).SpaceID))
-	details(t, e.call(e.bound, ToolReadThread, `{"threadId":"`+id+`"}`, true))
+	r := e.call(e.bound, ToolReadThread, `{"threadId":"`+id+`"}`, true)
+	require.False(t, r.IsError, r.Text)
 	_, err := e.th.Patch(e.ctx, id, apigen.ThreadPatch{SpaceID: new("")})
 	require.NoError(t, err)
 	require.Nil(t, e.row(id).SpaceID)
