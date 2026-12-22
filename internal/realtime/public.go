@@ -570,6 +570,11 @@ func (h *Hub) ProjectTodosChanged(projectID string) {
 	h.toAll(apigen.WsServerProjectTodosChanged{Type: apigen.WsServerProjectTodosChangedTypeProjectTodosChanged, ProjectID: projectID})
 }
 
+// SpaceNotesChanged 实现 coord.Config.SpaceNotesChanged：某个 Space 的笔记变了，广播给全部私有连接。
+func (h *Hub) SpaceNotesChanged(spaceID string) {
+	h.toAll(apigen.WsServerSpaceNotesChanged{Type: apigen.WsServerSpaceNotesChangedTypeSpaceNotesChanged, SpaceID: spaceID})
+}
+
 // OwnerQuestionsChanged 供 coord.SetQuestionsChanged：某个 Space 协调对话的提问卡变了，广播给全部私有连接。
 func (h *Hub) OwnerQuestionsChanged(threadID string) {
 	h.toAll(apigen.WsServerOwnerQuestionsChanged{Type: apigen.WsServerOwnerQuestionsChangedTypeOwnerQuestionsChanged, ThreadID: threadID})
