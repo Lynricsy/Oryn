@@ -6866,3 +6866,24 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 - 越界错误只回显调用方给出的 id，不含目标的标题、项目、Space 或内容。
 - `create_thread` 与 `new_thread` 定时仍可以在别的项目里建线程：新线程写入本 Space 的 `space_id`，所以之后仍可访问。主人把线程移出本 Space 后（且不属于 Space 的项目），协调者就不能再访问它；移出之前登记的回报仍会送达一次。
+
+## Space 笔记
+
+每个 Space 有两份笔记（`space_notes` 表，每份 ≤4000 字），信任级别不同：
+
+|字段|谁写|在协调者那里|
+|---|---|---|
+|`ownerNotes`|主人（网页）|与 `goal` 同级，进入系统提示词的指令部分（`## Owner's notes for this Space`）|
+|`notes`|协调者（`update_space_notes` 整体改写），主人可以清空|不可信数据：恒在系统提示词末尾的 `<space-notes-data revision="N">` 里，`<`、`>`、`&` 转义|
+
+|方法与路径|operationId|对 Bot|请求|响应|
+|---|---|---|---|---|
+|`GET /api/v1/spaces/{id}/notes`|`getSpaceNotes`|read|—|`SpaceNotes{ownerNotes, ownerRevision, ownerUpdatedAt?, notes, notesRevision, notesUpdatedAt?}`|
+|`PUT /api/v1/spaces/{id}/notes/owner`|`putSpaceOwnerNotes`|deny|`{text, baseRevision}`|`SpaceNotes`|
+|`DELETE /api/v1/spaces/{id}/notes/coordinator?baseRevision=`|`clearSpaceAgentNotes`|deny|—|`SpaceNotes`|
+
+- **修订号**：每份各一个，从 0 开始，每次写入（含清空）加一。`baseRevision` 与当前值不符 → 409 `conflict`，不写入。主人清空之后，协调者手里基于旧版的改写会被拒绝，清掉的内容不会写回来。
+- **协调者的工具**（只在 Space 协调者的工具表里）：`read_space_notes{}` 返回两份的最新内容与修订号；`update_space_notes{text, baseRevision}` 改写自己的那份，每次调用无论成败记一条 `update_space_notes` 操作记录，限 10 次 / 10 分钟、200 次 / 24 小时。没有写 `ownerNotes` 的工具。
+- **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
+- **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
+- 界面把 `notes` 按纯文本显示，不渲染 Markdown。

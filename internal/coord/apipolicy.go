@@ -190,7 +190,10 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 
 	// spaces
-	set("spaces", opRead, none, "listSpaces", "getSpace", "getSpaceProgress")
+	set("spaces", opRead, none, "listSpaces", "getSpace", "getSpaceProgress", "getSpaceNotes")
+	// 主人的笔记以指令身份进协调者的系统提示词；清空协调者的笔记会抹掉它的记录
+	set("spaces", opDeny, deny("only the owner edits their Space notes and clears the coordinator's, on the Space page"),
+		"putSpaceOwnerNotes", "clearSpaceAgentNotes")
 	set("spaces", opWrite, none, "createSpace", "updateSpace")
 	set("spaces", opConfirm, none, "deleteSpace")
 

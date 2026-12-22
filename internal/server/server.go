@@ -613,7 +613,7 @@ func (s *Server) init(ctx context.Context) error {
 		PublicURL: cfg.PublicURL, Box: box,
 	}, s.Store, s.Threads, s.Orbs, s.Notify)
 	s.Coord = coord.New(coord.Config{Now: scheduleNow, AfterFunc: scheduleAfterFunc, Model: cfg.Coordinator.Model, PublicURL: cfg.PublicURL,
-		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp,
+		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp, SpaceNotesChanged: s.Hub.SpaceNotesChanged,
 		MCPToken: mcpToken, ResearchMCPToken: researchToken, KeepWarm: coord.KeepWarmEvery},
 		s.Store, s.Threads, s.Orbs, s.Host, s.Schedules)
 	s.Coord.SetLibrary(s.Library, s.LibrarySync)

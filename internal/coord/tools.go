@@ -128,6 +128,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		default:
 			v, err = s.toolShareFile(ctx, tc)
 		}
+	case ToolReadSpaceNotes, ToolUpdateSpaceNotes:
+		// Space 笔记（只给 Space 协调者，spaceNotesTool 自己核对）
+		return s.spaceNotesTool(ctx, tc)
 	case ToolUpdateNotes:
 		// M19 3.2：主线专属（toolUpdateNotes 自己核对是主线）
 		v, err = s.toolUpdateNotes(ctx, tc)

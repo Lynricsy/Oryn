@@ -879,6 +879,7 @@ const (
 	ActionUpdateProfile       AutomationActionAction = "update_profile"
 	ActionUpdateProject       AutomationActionAction = "update_project"
 	ActionUpdateSpace         AutomationActionAction = "update_space"
+	ActionUpdateSpaceNotes    AutomationActionAction = "update_space_notes"
 	ActionUpdateThread        AutomationActionAction = "update_thread"
 	ActionWakeOrb             AutomationActionAction = "wake_orb"
 	ActionWakeThread          AutomationActionAction = "wake_thread"
@@ -983,6 +984,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionUpdateProject:
 		return true
 	case ActionUpdateSpace:
+		return true
+	case ActionUpdateSpaceNotes:
 		return true
 	case ActionUpdateThread:
 		return true
@@ -7787,6 +7790,21 @@ const (
 func (e WsServerSchedulesChangedType) Valid() bool {
 	switch e {
 	case WsServerSchedulesChangedTypeSchedulesChanged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerSpaceNotesChangedType.
+const (
+	WsServerSpaceNotesChangedTypeSpaceNotesChanged WsServerSpaceNotesChangedType = "space_notes.changed"
+)
+
+// Valid indicates whether the value is a known member of the WsServerSpaceNotesChangedType enum.
+func (e WsServerSpaceNotesChangedType) Valid() bool {
+	switch e {
+	case WsServerSpaceNotesChangedTypeSpaceNotesChanged:
 		return true
 	default:
 		return false
@@ -20886,6 +20904,28 @@ type SpaceList struct {
 	Spaces []Space `json:"spaces"`
 }
 
+// SpaceNotes Space 的两份笔记，信任级别不同：`ownerNotes` 由主人写，与 `goal` 同级，进入协调者的指令；`notes` 由协调者用
+// `update_space_notes` 整体改写，可能抄录了不可信内容，只当数据用，界面按纯文本显示。修订号从 0 开始，每次写入加一。
+type SpaceNotes struct {
+	Notes         string `json:"notes"`
+	NotesRevision int64  `json:"notesRevision"`
+
+	// NotesUpdatedAt UTC 毫秒时间戳
+	NotesUpdatedAt *TimestampMs `json:"notesUpdatedAt,omitempty"`
+	OwnerNotes     string       `json:"ownerNotes"`
+	OwnerRevision  int64        `json:"ownerRevision"`
+
+	// OwnerUpdatedAt UTC 毫秒时间戳
+	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
+}
+
+// SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
+type SpaceOwnerNotesInput struct {
+	// BaseRevision 这次改写所依据的 `ownerRevision`
+	BaseRevision int64  `json:"baseRevision"`
+	Text         string `json:"text"`
+}
+
 // SpacePatch 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
@@ -23231,6 +23271,16 @@ type WsServerSchedulesChanged struct {
 // WsServerSchedulesChangedType defines model for WsServerSchedulesChanged.Type.
 type WsServerSchedulesChangedType string
 
+// WsServerSpaceNotesChanged Space 的任一份笔记变了（主人改写或清空、协调者改写）；发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次
+type WsServerSpaceNotesChanged struct {
+	// SpaceID `spc_<ulid>`（M9）
+	SpaceID SpaceID                       `json:"spaceId"`
+	Type    WsServerSpaceNotesChangedType `json:"type"`
+}
+
+// WsServerSpaceNotesChangedType defines model for WsServerSpaceNotesChanged.Type.
+type WsServerSpaceNotesChangedType string
+
 // WsServerSSHChanged M18：SSH 主机、钥匙、指纹或测试结果变了；发给全部私有连接。客户端据此让 SSH 相关查询失效
 type WsServerSSHChanged struct {
 	Type WsServerSSHChangedType `json:"type"`
@@ -24718,6 +24768,11 @@ type ListSpacesParams struct {
 	Archived *bool `form:"archived,omitempty" json:"archived,omitempty"`
 }
 
+// ClearSpaceAgentNotesParams defines parameters for ClearSpaceAgentNotes.
+type ClearSpaceAgentNotesParams struct {
+	BaseRevision int64 `form:"baseRevision" json:"baseRevision"`
+}
+
 // GetSpaceProgressParams defines parameters for GetSpaceProgress.
 type GetSpaceProgressParams struct {
 	Days *int `form:"days,omitempty" json:"days,omitempty"`
@@ -25578,6 +25633,9 @@ type CreateSpaceJSONRequestBody = SpaceCreate
 
 // UpdateSpaceJSONRequestBody defines body for UpdateSpace for application/json ContentType.
 type UpdateSpaceJSONRequestBody = SpacePatch
+
+// PutSpaceOwnerNotesJSONRequestBody defines body for PutSpaceOwnerNotes for application/json ContentType.
+type PutSpaceOwnerNotesJSONRequestBody = SpaceOwnerNotesInput
 
 // CreateSSHHostJSONRequestBody defines body for CreateSSHHost for application/json ContentType.
 type CreateSSHHostJSONRequestBody = SSHHostCreate
@@ -28271,6 +28329,40 @@ func (t *WsServerMessage) MergeWsServerProjectTodosChanged(v WsServerProjectTodo
 	return err
 }
 
+// AsWsServerSpaceNotesChanged returns the union data inside the WsServerMessage as a WsServerSpaceNotesChanged
+func (t WsServerMessage) AsWsServerSpaceNotesChanged() (WsServerSpaceNotesChanged, error) {
+	var body WsServerSpaceNotesChanged
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerSpaceNotesChanged overwrites any union data inside the WsServerMessage as the provided WsServerSpaceNotesChanged
+func (t *WsServerMessage) FromWsServerSpaceNotesChanged(v WsServerSpaceNotesChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"space_notes.changed"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerSpaceNotesChanged performs a merge with any union data inside the WsServerMessage, using the provided WsServerSpaceNotesChanged
+func (t *WsServerMessage) MergeWsServerSpaceNotesChanged(v WsServerSpaceNotesChanged) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"space_notes.changed"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsServerProjectLinksChanged returns the union data inside the WsServerMessage as a WsServerProjectLinksChanged
 func (t WsServerMessage) AsWsServerProjectLinksChanged() (WsServerProjectLinksChanged, error) {
 	var body WsServerProjectLinksChanged
@@ -28735,6 +28827,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerSandboxesChanged()
 	case "schedules.changed":
 		return t.AsWsServerSchedulesChanged()
+	case "space_notes.changed":
+		return t.AsWsServerSpaceNotesChanged()
 	case "ssh.changed":
 		return t.AsWsServerSSHChanged()
 	case "term.lagged":
@@ -30456,6 +30550,15 @@ type ServerInterface interface {
 	// UpdateSpace 修改 Space（改名同步聊天线程标题；`archived` 同步归档聊天线程）
 	// (PATCH /api/v1/spaces/{id})
 	UpdateSpace(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
+	// GetSpaceNotes Space 的两份笔记（主人的与协调者的）及各自的修订号
+	// (GET /api/v1/spaces/{id}/notes)
+	GetSpaceNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
+	// ClearSpaceAgentNotes 清空协调者的笔记（协调者在静止时重启，不触发回合）
+	// (DELETE /api/v1/spaces/{id}/notes/coordinator)
+	ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params ClearSpaceAgentNotesParams)
+	// PutSpaceOwnerNotes 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+	// (PUT /api/v1/spaces/{id}/notes/owner)
+	PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath)
 	// GetSpaceProgress 近 N 天的 Shipped / Archived / Open 进度（按自然日，最早的一天在前）
 	// (GET /api/v1/spaces/{id}/progress)
 	GetSpaceProgress(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params GetSpaceProgressParams)
@@ -33885,6 +33988,24 @@ func (_ Unimplemented) GetSpace(w http.ResponseWriter, r *http.Request, id Space
 // UpdateSpace 修改 Space（改名同步聊天线程标题；`archived` 同步归档聊天线程）
 // (PATCH /api/v1/spaces/{id})
 func (_ Unimplemented) UpdateSpace(w http.ResponseWriter, r *http.Request, id SpaceIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetSpaceNotes Space 的两份笔记（主人的与协调者的）及各自的修订号
+// (GET /api/v1/spaces/{id}/notes)
+func (_ Unimplemented) GetSpaceNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClearSpaceAgentNotes 清空协调者的笔记（协调者在静止时重启，不触发回合）
+// (DELETE /api/v1/spaces/{id}/notes/coordinator)
+func (_ Unimplemented) ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath, params ClearSpaceAgentNotesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutSpaceOwnerNotes 整体改写主人的笔记（协调者在静止时以新设定重启，不触发回合）
+// (PUT /api/v1/spaces/{id}/notes/owner)
+func (_ Unimplemented) PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request, id SpaceIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -49432,6 +49553,100 @@ func (siw *ServerInterfaceWrapper) UpdateSpace(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetSpaceNotes operation middleware
+func (siw *ServerInterfaceWrapper) GetSpaceNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSpaceNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearSpaceAgentNotes operation middleware
+func (siw *ServerInterfaceWrapper) ClearSpaceAgentNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClearSpaceAgentNotesParams
+
+	// ------------- Required query parameter "baseRevision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "baseRevision", r.URL.Query(), &params.BaseRevision, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "baseRevision"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "baseRevision", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearSpaceAgentNotes(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutSpaceOwnerNotes operation middleware
+func (siw *ServerInterfaceWrapper) PutSpaceOwnerNotes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id SpaceIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutSpaceOwnerNotes(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSpaceProgress operation middleware
 func (siw *ServerInterfaceWrapper) GetSpaceProgress(w http.ResponseWriter, r *http.Request) {
 
@@ -53678,6 +53893,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/spaces/{id}/progress", wrapper.GetSpaceProgress)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/spaces/{id}/notes", wrapper.GetSpaceNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/spaces/{id}/notes/owner", wrapper.PutSpaceOwnerNotes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/spaces/{id}/notes/coordinator", wrapper.ClearSpaceAgentNotes)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/assistant/conversations", wrapper.CreateAssistantConversation)

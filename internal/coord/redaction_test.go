@@ -75,6 +75,9 @@ var spaceTools = map[string]struct {
 	ToolSetSchedule:   {},
 	ToolListProjects:  {},
 	ToolListModels:    {},
+	// 笔记不是线程内容：主人的那份由主人写，协调者的那份由它自己写（写入时带本对话密钥的已被 chatSecretGate 拒绝）
+	ToolReadSpaceNotes:   {},
+	ToolUpdateSpaceNotes: {},
 }
 
 func TestSpaceReadToolsRedact(t *testing.T) {

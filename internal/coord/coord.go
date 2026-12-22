@@ -51,6 +51,8 @@ type Config struct {
 	Watching func(threadID string) bool
 	// OpenInApp 向主人最近活跃的连接投递站内引用，返回是否已入队。
 	OpenInApp func(ref, id string) bool
+	// SpaceNotesChanged 在 Space 的任一份笔记写入后调用（推送 space_notes.changed）；可为 nil。
+	SpaceNotesChanged func(spaceID string)
 	// Model 是协调对话的默认模型（coordinator.model，"provider/id"；空 = omp 配置的默认模型）。
 	Model string
 	// PublicURL 用于线程链接（<public_url>/t/<id>）。
