@@ -37,6 +37,8 @@ type TurnEvent struct {
 	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 的最后一条回复是 [SILENT]（silentReply）。
 	// 线程已按沉默处理（不置未读、不发完成通知）；消费方据此不再交给助手。
 	Quiet bool
+	// Stop 是中止这个回合的一方（Status 为 TurnAborted 时）；零值 = 来源不明。
+	Stop Stopper
 }
 
 // orynTagKey 是首条提示词在持久化帧上携带投递标签的 Oryn 扩展字段（与 orynAttachments 同样的做法）：
@@ -230,7 +232,7 @@ func (s *Service) onAgentEndLocked(t *thread, line []byte) {
 	}
 	if terminal && len(t.steers) > 0 {
 		for _, tag := range t.steers {
-			s.endTurn(t.id, TurnEvent{Tag: tag, Status: y.status, Error: y.err, Text: y.text, HasText: true, Quiet: y.quiet})
+			s.endTurn(t.id, TurnEvent{Tag: tag, Status: y.status, Error: y.err, Text: y.text, HasText: true, Quiet: y.quiet, Stop: t.stopOfLocked(y.status)})
 		}
 		t.steers = nil
 	}
@@ -291,6 +293,7 @@ func (s *Service) onPromptResultLocked(t *thread, line []byte) {
 		return
 	}
 	ev := TurnEvent{Tag: ref.tag, Status: promptStatus(f.Status), Local: f.AgentInvoked != nil && !*f.AgentInvoked}
+	ev.Stop = t.stopOfLocked(ev.Status)
 	if f.Error != nil {
 		ev.Error = f.Error.Message
 	}

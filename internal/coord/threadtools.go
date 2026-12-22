@@ -205,7 +205,7 @@ func (s *Service) threadTool(ctx context.Context, c toolCtx) (any, error) {
 	}
 	switch c.Name {
 	case ToolAbortThread:
-		err = s.th.Abort(ctx, t.ID)
+		err = s.th.AbortByAssistant(ctx, t.ID)
 	case ToolSetThreadModel:
 		err = s.th.SetModel(ctx, t.ID, *model, a.ThinkingLevel)
 	}

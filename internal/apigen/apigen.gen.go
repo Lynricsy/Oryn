@@ -5141,6 +5141,30 @@ func (e ProjectSnapshotState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectTodoEditor.
+const (
+	ProjectTodoEditorAgent     ProjectTodoEditor = "agent"
+	ProjectTodoEditorAssistant ProjectTodoEditor = "assistant"
+	ProjectTodoEditorOwner     ProjectTodoEditor = "owner"
+	ProjectTodoEditorSpace     ProjectTodoEditor = "space"
+)
+
+// Valid indicates whether the value is a known member of the ProjectTodoEditor enum.
+func (e ProjectTodoEditor) Valid() bool {
+	switch e {
+	case ProjectTodoEditorAgent:
+		return true
+	case ProjectTodoEditorAssistant:
+		return true
+	case ProjectTodoEditorOwner:
+		return true
+	case ProjectTodoEditorSpace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectTodoOrigin.
 const (
 	ProjectTodoOriginAgent     ProjectTodoOrigin = "agent"
@@ -5156,6 +5180,27 @@ func (e ProjectTodoOrigin) Valid() bool {
 	case ProjectTodoOriginAssistant:
 		return true
 	case ProjectTodoOriginOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProjectTodoSpaceEditAction.
+const (
+	ProjectTodoSpaceEditDone   ProjectTodoSpaceEditAction = "done"
+	ProjectTodoSpaceEditReopen ProjectTodoSpaceEditAction = "reopen"
+	ProjectTodoSpaceEditText   ProjectTodoSpaceEditAction = "text"
+)
+
+// Valid indicates whether the value is a known member of the ProjectTodoSpaceEditAction enum.
+func (e ProjectTodoSpaceEditAction) Valid() bool {
+	switch e {
+	case ProjectTodoSpaceEditDone:
+		return true
+	case ProjectTodoSpaceEditReopen:
+		return true
+	case ProjectTodoSpaceEditText:
 		return true
 	default:
 		return false
@@ -18825,18 +18870,33 @@ type ProjectTodo struct {
 	// DoneCommit agent 勾选时附上的提交哈希（小写十六进制）；没附或不是 agent 勾选的省略
 	DoneCommit *string `json:"doneCommit,omitempty"`
 
-	// DoneThreadID 由 orb 内 agent 勾选（`oryn todo done`）时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
+	// DoneSpace 为 `true` 表示 `doneThreadId` 是 Space 协调对话；否则省略
+	DoneSpace *bool `json:"doneSpace,omitempty"`
+
+	// DoneThreadID 由 orb 内 agent（`oryn todo done`）或 Space 协调者（`doneSpace`）勾选时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
 	DoneThreadID *ThreadID `json:"doneThreadId,omitempty"`
 
 	// ID `ptd_<ulid>`
 	ID ProjectTodoID `json:"id"`
 
-	// Origin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+	// LastEdit 最后改文字、完成或重新打开它的一方；从没动过，或只是交付自动完成时省略
+	LastEdit *ProjectTodoLastEdit `json:"lastEdit,omitempty"`
+
+	// Origin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
 	Origin ProjectTodoOrigin `json:"origin"`
+
+	// Revision 每次改文字、完成、重新打开、换承接线程时加一（排序不算）
+	Revision int64 `json:"revision"`
+
+	// SourceSpace 为 `true` 表示 `sourceThreadId` 是 Space 协调对话；否则省略
+	SourceSpace *bool `json:"sourceSpace,omitempty"`
 
 	// SourceThreadID `origin = agent` 时登记它的线程（线程删除后仍保留 id）
 	SourceThreadID *ThreadID `json:"sourceThreadId,omitempty"`
-	Text           string    `json:"text"`
+
+	// SpaceEditedAt Space 协调者最近一次改文字的时间；没改过时省略。之后别人再改也保留
+	SpaceEditedAt *TimestampMs `json:"spaceEditedAt,omitempty"`
+	Text          string       `json:"text"`
 
 	// ThreadID 承接它的线程；没有（或线程已删除）时省略。该线程标记已交付时待办自动完成
 	ThreadID *ThreadID `json:"threadId,omitempty"`
@@ -18850,8 +18910,23 @@ type ProjectTodoCreate struct {
 	Text string `json:"text"`
 }
 
+// ProjectTodoEditor 谁动过一条待办：`owner` 主人、`assistant` 全局助手、`agent` orb 内线程的 agent、`space` Space 协调者
+type ProjectTodoEditor string
+
 // ProjectTodoID `ptd_<ulid>`
 type ProjectTodoID = string
+
+// ProjectTodoLastEdit defines model for ProjectTodoLastEdit.
+type ProjectTodoLastEdit struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// By 谁动过一条待办：`owner` 主人、`assistant` 全局助手、`agent` orb 内线程的 agent、`space` Space 协调者
+	By ProjectTodoEditor `json:"by"`
+
+	// ThreadID `by` 是 `agent` / `space` 时动它的线程（线程删除后仍保留 id）
+	ThreadID *ThreadID `json:"threadId,omitempty"`
+}
 
 // ProjectTodoList defines model for ProjectTodoList.
 type ProjectTodoList struct {
@@ -18865,7 +18940,7 @@ type ProjectTodoOrder struct {
 	Ids []ProjectTodoID `json:"ids"`
 }
 
-// ProjectTodoOrigin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+// ProjectTodoOrigin 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
 type ProjectTodoOrigin string
 
 // ProjectTodoPatch 至少给一个字段
@@ -18875,6 +18950,37 @@ type ProjectTodoPatch struct {
 
 	// ThreadID 承接它的线程（本项目的工作线程）；空串 = 解除关联
 	ThreadID *string `json:"threadId,omitempty"`
+}
+
+// ProjectTodoSpaceEdit Space 协调者对一条待办的一次改动
+type ProjectTodoSpaceEdit struct {
+	// Action `text` 改文字、`done` 标为完成、`reopen` 改回未完成
+	Action ProjectTodoSpaceEditAction `json:"action"`
+
+	// AfterText 只有 `text` 有
+	AfterText *string `json:"afterText,omitempty"`
+
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Basis 协调者写的依据
+	Basis *string `json:"basis,omitempty"`
+
+	// BeforeText 只有 `text` 有
+	BeforeText *string `json:"beforeText,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// ProjectTodoSpaceEditAction `text` 改文字、`done` 标为完成、`reopen` 改回未完成
+type ProjectTodoSpaceEditAction string
+
+// ProjectTodoSpaceEditList defines model for ProjectTodoSpaceEditList.
+type ProjectTodoSpaceEditList struct {
+	Edits []ProjectTodoSpaceEdit `json:"edits"`
 }
 
 // ProjectWebhook 托管仓库的推送后 Webhook（M24 阶段 ③）：每次推送成功后异步 POST 一次 JSON，不重试
@@ -30417,6 +30523,9 @@ type ServerInterface interface {
 	// UpdateProjectTodo 修改一条待办（文本、完成状态、承接线程）
 	// (PATCH /api/v1/projects/{id}/todos/{todoId})
 	UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath)
+	// ListProjectTodoSpaceEdits Space 协调者对一条待办的全部改动（旧的在前），含修改前后的文字
+	// (GET /api/v1/projects/{id}/todos/{todoId}/space-edits)
+	ListProjectTodoSpaceEdits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath)
 	// DeleteProjectWebhook 移除托管仓库的推送后 Webhook（M24 阶段 ③；幂等）
 	// (DELETE /api/v1/projects/{id}/webhook)
 	DeleteProjectWebhook(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -33549,6 +33658,12 @@ func (_ Unimplemented) DeleteProjectTodo(w http.ResponseWriter, r *http.Request,
 // UpdateProjectTodo 修改一条待办（文本、完成状态、承接线程）
 // (PATCH /api/v1/projects/{id}/todos/{todoId})
 func (_ Unimplemented) UpdateProjectTodo(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProjectTodoSpaceEdits Space 协调者对一条待办的全部改动（旧的在前），含修改前后的文字
+// (GET /api/v1/projects/{id}/todos/{todoId}/space-edits)
+func (_ Unimplemented) ListProjectTodoSpaceEdits(w http.ResponseWriter, r *http.Request, id ProjectIDPath, todoID ProjectTodoIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -47402,6 +47517,41 @@ func (siw *ServerInterfaceWrapper) UpdateProjectTodo(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// ListProjectTodoSpaceEdits operation middleware
+func (siw *ServerInterfaceWrapper) ListProjectTodoSpaceEdits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "todoId" -------------
+	var todoID ProjectTodoIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "todoId", chi.URLParam(r, "todoId"), &todoID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "todoId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProjectTodoSpaceEdits(w, r, id, todoID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteProjectWebhook operation middleware
 func (siw *ServerInterfaceWrapper) DeleteProjectWebhook(w http.ResponseWriter, r *http.Request) {
 
@@ -53577,6 +53727,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/projects/{id}/todos/{todoId}", wrapper.UpdateProjectTodo)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/todos/{todoId}/space-edits", wrapper.ListProjectTodoSpaceEdits)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/links", wrapper.ListProjectLinks)

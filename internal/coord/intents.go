@@ -56,6 +56,8 @@ var toolIntentClass = map[string]string{
 	ToolRemember:               intentRedo,
 	ToolUpdateNotes:            intentRedo,
 	ToolUpdateSpaceNotes:       intentRedo,
+	ToolUpdateTodo:             intentRedo,
+	ToolCompleteTodo:           intentRedo,
 	ToolUpdateProactivePrefs:   intentRedo,
 	ToolUpdateProfile:          intentRedo,
 	ToolSetEffort:              intentRedo,
@@ -96,6 +98,7 @@ var toolIntentClass = map[string]string{
 	// M49：事项写入（评论不是幂等的）
 	ToolItemAdd:    intentVerify,
 	ToolItemUpdate: intentVerify,
+	ToolAddTodo:    intentVerify,
 }
 
 // apiIntentClass 是 oryn 的 REST 写操作（直接执行、不走确认卡的）的分级：PUT / PATCH / DELETE 重做无害，其余（POST）先核实。

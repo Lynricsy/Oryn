@@ -38,6 +38,8 @@ type cmdOrigin int
 const (
 	originUser cmdOrigin = iota
 	originAuto
+	// originAssistant 是全局助手的中止（只用于 abort）：同 originAuto，回报里另写明是助手中止的。
+	originAssistant
 )
 
 // AutoMessage 是自动化（定时、线程回报、agent 间消息）投递的一条消息。

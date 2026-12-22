@@ -1574,6 +1574,22 @@ paths:
       responses:
         '204': { description: 已删除 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/todos/{todoId}/space-edits:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+      - { $ref: '#/components/parameters/ProjectTodoIdPath' }
+    get:
+      tags: [projects]
+      operationId: listProjectTodoSpaceEdits
+      summary: Space 协调者对一条待办的全部改动（旧的在前），含修改前后的文字
+      description: 文字与依据写入前已脱敏。项目或待办不存在 → 404 `not_found`。
+      responses:
+        '200':
+          description: 改动记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectTodoSpaceEditList' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/links:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -23362,14 +23378,69 @@ components:
           items: { $ref: '#/components/schemas/ChatSecret' }
     ProjectTodoOrigin:
       type: string
-      description: 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）
+      description: 谁添加的：`owner` 主人（网页 / 设备）、`assistant` 全局助手、`agent` orb 内线程的 agent（`oryn todo add`）或 Space 协调者（`sourceSpace`）
       enum: [owner, assistant, agent]
       x-enum-varnames: [ProjectTodoOriginOwner, ProjectTodoOriginAssistant, ProjectTodoOriginAgent]
+    ProjectTodoEditor:
+      type: string
+      description: 谁动过一条待办：`owner` 主人、`assistant` 全局助手、`agent` orb 内线程的 agent、`space` Space 协调者
+      enum: [owner, assistant, agent, space]
+      x-enum-varnames: [ProjectTodoEditorOwner, ProjectTodoEditorAssistant, ProjectTodoEditorAgent, ProjectTodoEditorSpace]
+    ProjectTodoLastEdit:
+      type: object
+      required: [by, at]
+      properties:
+        by: { $ref: '#/components/schemas/ProjectTodoEditor' }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: '`by` 是 `agent` / `space` 时动它的线程（线程删除后仍保留 id）'
+    ProjectTodoSpaceEdit:
+      type: object
+      description: Space 协调者对一条待办的一次改动
+      required: [threadId, at, action]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        at: { $ref: '#/components/schemas/TimestampMs' }
+        action:
+          type: string
+          description: '`text` 改文字、`done` 标为完成、`reopen` 改回未完成'
+          enum: [text, done, reopen]
+          x-enum-varnames: [ProjectTodoSpaceEditText, ProjectTodoSpaceEditDone, ProjectTodoSpaceEditReopen]
+        beforeText: { type: string, description: 只有 `text` 有 }
+        afterText: { type: string, description: 只有 `text` 有 }
+        basis: { type: string, description: 协调者写的依据 }
+    ProjectTodoSpaceEditList:
+      type: object
+      required: [edits]
+      properties:
+        edits:
+          type: array
+          items: { $ref: '#/components/schemas/ProjectTodoSpaceEdit' }
     ProjectTodo:
       type: object
       description: 一条项目待办（属于项目，不属于任何线程）
-      required: [id, text, origin, createdAt, updatedAt]
+      required: [id, text, origin, revision, createdAt, updatedAt]
       properties:
+        revision:
+          type: integer
+          format: int64
+          description: 每次改文字、完成、重新打开、换承接线程时加一（排序不算）
+        sourceSpace:
+          type: boolean
+          description: 为 `true` 表示 `sourceThreadId` 是 Space 协调对话；否则省略
+        doneSpace:
+          type: boolean
+          description: 为 `true` 表示 `doneThreadId` 是 Space 协调对话；否则省略
+        spaceEditedAt:
+          allOf:
+            - $ref: '#/components/schemas/TimestampMs'
+          description: Space 协调者最近一次改文字的时间；没改过时省略。之后别人再改也保留
+        lastEdit:
+          allOf:
+            - $ref: '#/components/schemas/ProjectTodoLastEdit'
+          description: 最后改文字、完成或重新打开它的一方；从没动过，或只是交付自动完成时省略
         id: { $ref: '#/components/schemas/ProjectTodoId' }
         text: { type: string }
         origin: { $ref: '#/components/schemas/ProjectTodoOrigin' }
@@ -23388,7 +23459,7 @@ components:
         doneThreadId:
           allOf:
             - $ref: '#/components/schemas/ThreadId'
-          description: 由 orb 内 agent 勾选（`oryn todo done`）时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
+          description: 由 orb 内 agent（`oryn todo done`）或 Space 协调者（`doneSpace`）勾选时勾选它的线程（线程删除后仍保留 id）；主人勾选、交付自动完成时省略
         doneCommit:
           type: string
           pattern: '^[0-9a-f]{7,64}$'
