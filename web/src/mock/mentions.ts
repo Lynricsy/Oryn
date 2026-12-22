@@ -25,6 +25,8 @@ const FILES: { path: string; dir?: boolean }[] = [
 	{ path: "package.json" },
 	{ path: "src/components", dir: true },
 	{ path: "src/app.ts" },
+	{ path: "src/main.ts" },
+	{ path: "src/util.ts" },
 	{ path: "src/main.tsx" },
 	{ path: "src/lib", dir: true },
 	{ path: "src/lib/mentions.ts" },
@@ -109,6 +111,12 @@ const NAMESPACE: Record<string, string> = {
 	s: "secrets",
 };
 
+const LINKED_FILES = [
+	"README.md",
+	"packages/coding-agent/src/modes/rpc/rpc-mode.ts",
+	"packages/coding-agent/src/session/seq.ts",
+];
+
 function fileCandidate(path: string, dir?: boolean): Candidate {
 	const slash = path.lastIndexOf("/");
 	return {
@@ -117,6 +125,19 @@ function fileCandidate(path: string, dir?: boolean): Candidate {
 		description: path,
 		group: "files",
 	};
+}
+
+/** 关联仓库里的文件（`seedLinkedRepo`）：同 Core，标签带挂载名，插入相对工作目录的路径。 */
+function linkedFiles(query: string, mounts: readonly string[]): Candidate[] {
+	const q = query.toLowerCase();
+	if (!q) return [];
+	return mounts.flatMap((mount) =>
+		LINKED_FILES.filter((f) => f.toLowerCase().includes(q)).map((f) => ({
+			value: `@../linked/${mount}/${f} `,
+			label: `${mount}/${f}`,
+			group: "files",
+		})),
+	);
 }
 
 function files(query: string): Candidate[] {
@@ -153,6 +174,7 @@ function matches(c: Candidate, q: string): boolean {
 export function mockMentionCandidates(
 	token: string,
 	lock?: string,
+	mounts: readonly string[] = [],
 ): Candidate[] {
 	if (!token.startsWith("@")) return [];
 	let body = token.slice(1);
@@ -165,8 +187,14 @@ export function mockMentionCandidates(
 		body = body.slice(colon + 1);
 	}
 	if (category === "secrets") return [];
-	if (category === "files" || (!category && body === "") || body.includes("/"))
-		return files(body.replace(/^"/, ""));
+	if (
+		category === "files" ||
+		(!category && body === "") ||
+		body.includes("/")
+	) {
+		const q = body.replace(/^"/, "");
+		return [...files(q), ...linkedFiles(q, mounts)];
+	}
 	if (category)
 		return OTHERS.filter((c) => c.group === category && matches(c, body));
 	// 不限类别：文件在前，其余类别各取前两条
