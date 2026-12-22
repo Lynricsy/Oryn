@@ -4,10 +4,13 @@
  * - 解析 `<oryn-attachments>` 附件块、前导引用、Oryn 自动消息头与 artifact 选区块，渲染为正文 + 文件芯片；
  *   编辑时只修改纯正文，保存时无损拼回附件块与引用前缀。
  * - 支持编辑、删除、拖动排序（跨队列）、提前发送、清空。
+ * - 编辑中的文字按线程和消息留着（`state/queue-edits.ts`），切走再回来接着写；那条消息已发出或已删除时说明情况，
+ *   文字可以放回输入框或复制。
  */
-import { type ReactNode, useContext, useState } from "react";
+import { type ReactNode, useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
+import i18n from "../../i18n";
 import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
 import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
@@ -21,20 +24,31 @@ import {
 import { splitAttBlocks, userPieces } from "../../lib/user-tokens";
 import type { OmpCommand, RpcQueuedMessage } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { insertIntoComposer } from "../../state/composer-drafts";
+import {
+	currentQueueEdit,
+	dropQueueEdit,
+	editedMessage,
+	putQueueEdit,
+	type QueueEdit,
+	useQueueEdits,
+} from "../../state/queue-edits";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import type {
 	HeldReason,
 	OptimisticQueuedMessage,
 	QueueLane,
 } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { useOrynSender } from "../transcript/oryn-sender";
 import { TokenEnvContext, useTokenEnv } from "../transcript/token-env";
 import { UserTokenPill } from "../transcript/UserText";
+import { CopyButton } from "../ui/CopyButton";
 import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, IconButton, TextArea } from "../ui/primitives";
+import { Button, describeError, IconButton, TextArea } from "../ui/primitives";
 import { TokenPill } from "../ui/TokenPill";
 
 type DisplayItem = RpcQueuedMessage & {
@@ -58,8 +72,89 @@ function attachmentThumbById(
 
 async function run(threadId: string, frame: OmpCommand) {
 	await realtime.cmd(threadId, frame);
+	await refreshQueue(threadId);
+}
+
+async function refreshQueue(threadId: string) {
 	const data = await realtime.cmd(threadId, { type: "get_queue" });
 	getThreadStore(threadId).getState().patchLocal({ queueItems: data });
+}
+
+async function saveEdit(
+	threadId: string,
+	queueId: string,
+	edit: QueueEdit,
+	text: string,
+) {
+	putQueueEdit(threadId, { ...edit, saving: true });
+	try {
+		await realtime.cmd(threadId, {
+			type: "queue_edit",
+			queueId,
+			text,
+		});
+	} catch (e) {
+		// 消息可能刚被发出：草稿留着，队列更新后由 LostEdit 说明
+		showToast({ text: describeError(e, i18n.t), tone: "err" });
+		const now = currentQueueEdit(threadId, edit);
+		if (now) putQueueEdit(threadId, { ...now, saving: false });
+		return;
+	}
+	// 刷新失败也已经存下：等下一次 `queue_update`
+	await refreshQueue(threadId).catch(() => undefined);
+	const now = currentQueueEdit(threadId, edit);
+	dropQueueEdit(threadId, edit);
+	// 保存往返期间又改了：接着编辑，以刚存下的为原文
+	if (now && now.text !== edit.text)
+		putQueueEdit(threadId, {
+			...now,
+			queueId,
+			base: text,
+			from: edit.text,
+			saving: false,
+		});
+}
+
+/** 编辑途中原消息已发出、已删除或被别处改过：说明情况，没存上的文字可以取回。 */
+function LostEdit({
+	threadId,
+	edit,
+}: {
+	threadId: string;
+	edit: QueueEdit;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div
+			role="status"
+			data-testid="queue-lost-edit"
+			className="mb-2 flex flex-col gap-1.5 rounded-lg border border-border bg-panel/70 px-2.5 py-2 text-xs"
+		>
+			<p className="text-muted">{t("queue.lost")}</p>
+			<p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg">
+				{edit.text}
+			</p>
+			<div className="flex flex-wrap items-center gap-1.5">
+				<Button
+					size="sm"
+					onClick={() => {
+						insertIntoComposer(threadId, edit.text);
+						dropQueueEdit(threadId, edit);
+					}}
+				>
+					{t("queue.lostToComposer")}
+				</Button>
+				<CopyButton text={edit.text} />
+				<Button
+					size="sm"
+					variant="ghost"
+					onClick={() => dropQueueEdit(threadId, edit)}
+				>
+					{t("queue.lostDiscard")}
+				</Button>
+			</div>
+		</div>
+	);
 }
 
 function mergeLane(
@@ -163,15 +258,20 @@ function Item({
 	item,
 	lane,
 	index,
+	edit,
 }: {
 	threadId: string;
 	item: DisplayItem;
+	/** 这条消息正在编辑的草稿 */
+	edit: QueueEdit | undefined;
 	lane: QueueLane;
 	index: number;
 }) {
 	const { t, i18n } = useTranslation();
 	const assets = useAssetUrls();
-	const [editing, setEditing] = useState<string | null>(null);
+	const editing = edit?.text ?? null;
+	// 只在主人点「编辑」时聚焦：切回线程时挂上的不抢输入框的焦点
+	const [started, setStarted] = useState(false);
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	const isSteer = lane === "steering";
 	const parsed = parseQueueMessage(item.text);
@@ -350,17 +450,15 @@ function Item({
 					className="flex min-w-0 flex-1 flex-col gap-1"
 					onSubmit={(e) => {
 						e.preventDefault();
-						void run(threadId, {
-							type: "queue_edit",
-							queueId: item.id,
-							text: parsed.rebuild(editing),
-						}).then(() => setEditing(null));
+						if (edit)
+							void saveEdit(threadId, item.id, edit, parsed.rebuild(editing));
 					}}
 				>
 					{/* 多行正文（段落、代码块）：单行 input 会把换行净化掉，必须用 textarea；Enter 换行，⌘/Ctrl+Enter 保存，Esc 取消 */}
 					<div className="flex min-w-0 items-start gap-1">
 						<TextArea
-							autoFocus
+							autoFocus={started}
+							data-draft-kept=""
 							mono={false}
 							rows={Math.min(editing.split("\n").length, 8)}
 							className="min-h-6 resize-y py-0.5 text-xs leading-5"
@@ -368,7 +466,7 @@ function Item({
 							onKeyDown={(e) => {
 								if (e.key === "Escape") {
 									e.preventDefault();
-									setEditing(null);
+									if (edit) dropQueueEdit(threadId, edit);
 								} else if (
 									e.key === "Enter" &&
 									(e.metaKey || e.ctrlKey) &&
@@ -378,7 +476,10 @@ function Item({
 									e.currentTarget.form?.requestSubmit();
 								}
 							}}
-							onChange={(e) => setEditing(e.target.value)}
+							onChange={(e) => {
+								if (edit)
+									putQueueEdit(threadId, { ...edit, text: e.target.value });
+							}}
 						/>
 						<Button size="sm" type="submit">
 							{t("common.save")}
@@ -553,7 +654,16 @@ function Item({
 						size={13}
 						box="xs"
 						label={t("queue.edit")}
-						onClick={() => setEditing(parsed.body)}
+						onClick={() => {
+							setStarted(true);
+							putQueueEdit(threadId, {
+								queueId: item.id,
+								base: item.text,
+								from: parsed.body,
+								text: parsed.body,
+								saving: false,
+							});
+						}}
 					/>
 					<IconButton
 						icon="close"
@@ -600,7 +710,31 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 		optimistic,
 	);
 	const total = steering.length + followUp.length;
-	if (total === 0) return null;
+	const edits = useQueueEdits(threadId);
+	// 队列内容还不知道（刚切回来还没收到快照、只有文字还没取到 id）时不下结论；收到快照而没有队列即是空的
+	const synced = useThread(threadId, (s) => s.snapshotReceived);
+	const known =
+		items !== null ||
+		(synced && !queue?.steering.length && !queue?.followUp.length);
+	const all = [...steering, ...followUp];
+	const editOf = new Map(edits.map((e) => [editedMessage(e, all), e]));
+	const gone = known
+		? edits.filter((e) => !e.saving && !editedMessage(e, all))
+		: [];
+	const lost = gone.filter((e) => e.text !== e.from && e.text.trim() !== "");
+	const untouched = gone.find((e) => !lost.includes(e));
+	useEffect(() => {
+		if (untouched) dropQueueEdit(threadId, untouched);
+	}, [threadId, untouched]);
+	const lostEdits = lost.map((e) => (
+		<LostEdit key={`${e.queueId}:${e.base}`} threadId={threadId} edit={e} />
+	));
+	if (total === 0)
+		return lost.length > 0 ? (
+			<div data-testid="queue-bar" className="px-3.5 pt-2.5">
+				{lostEdits}
+			</div>
+		) : null;
 	const hasAuthoritative =
 		(queue?.steering.length ?? 0) + (queue?.followUp.length ?? 0) > 0 ||
 		(items?.steering.length ?? 0) + (items?.followUp.length ?? 0) > 0;
@@ -611,6 +745,7 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 	return (
 		<TokenEnvContext.Provider value={tokenEnv}>
 			<div data-testid="queue-bar" className="px-3.5 py-2.5">
+				{lostEdits}
 				<div className="flex items-center gap-2 text-muted text-xs">
 					<button
 						type="button"
@@ -654,6 +789,7 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 												item={item}
 												lane={lane}
 												index={i}
+												edit={editOf.get(item)}
 											/>
 										))}
 									</ul>
