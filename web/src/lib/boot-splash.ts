@@ -11,6 +11,7 @@
  * 桌面 / 移动壳的连接页在连接中用 `holdSplash` 重新举起它；壳随后把主窗口导航到远程页面，远程页面首帧就是同一张启动画面，
  * 扫光相位按墙钟对齐（theme-init.js 写 `--boot-t`），换页时接得上。没有 `#boot-splash` 的页面（测试、沙箱页）全部空操作。
  */
+import { reducedMotion } from "./motion";
 
 /** 品牌标飞向落点的时长。 */
 const FLY_MS = 360;
@@ -90,10 +91,7 @@ function fly(root: HTMLElement, mark: HTMLElement, target: HTMLElement) {
 export function releaseSplash(target?: HTMLElement | null): void {
 	const p = parts();
 	if (p?.root.dataset.phase !== "shown") return;
-	const reduced = window.matchMedia?.(
-		"(prefers-reduced-motion: reduce)",
-	).matches;
-	if (target && !reduced && target.getBoundingClientRect().width > 0)
+	if (target && !reducedMotion() && target.getBoundingClientRect().width > 0)
 		fly(p.root, p.mark, target);
 	else fadeOut(p.root, p.mark);
 }

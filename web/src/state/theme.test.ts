@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { motionAllowed, reducedMotion } from "../lib/motion";
 import { WALLPAPER_IMAGE_KEY } from "../lib/wallpaper";
 import {
+	applyDisplay,
 	applyTheme,
 	parseTheme,
 	resolveMode,
@@ -8,7 +10,15 @@ import {
 	themeStore,
 } from "./theme";
 
-const DEFAULTS = { mode: "system", accent: "teal", wallpaper: "aurora" };
+const DEFAULTS = {
+	mode: "system",
+	accent: "teal",
+	wallpaper: "aurora",
+	motion: "system",
+	transparency: "system",
+	textScale: "m",
+	convWidth: "standard",
+};
 
 describe("parseTheme", () => {
 	it.each([
@@ -22,12 +32,34 @@ describe("parseTheme", () => {
 	it("未知字段逐项回落", () => {
 		expect(
 			parseTheme(JSON.stringify({ mode: "dark", accent: "neon" })),
-		).toEqual({ mode: "dark", accent: "teal", wallpaper: "aurora" });
+		).toEqual({ ...DEFAULTS, mode: "dark" });
 		expect(parseTheme(JSON.stringify({ mode: "dim", accent: "fox" }))).toEqual({
-			mode: "system",
+			...DEFAULTS,
 			accent: "fox",
-			wallpaper: "aurora",
 		});
+	});
+
+	it("显示偏好：旧数据缺字段取默认，非法值逐项回落，合法值保留", () => {
+		expect(
+			parseTheme(
+				JSON.stringify({ mode: "dark", accent: "fox", wallpaper: "waves" }),
+			),
+		).toEqual({
+			...DEFAULTS,
+			mode: "dark",
+			accent: "fox",
+			wallpaper: "waves",
+		});
+		expect(
+			parseTheme(
+				JSON.stringify({
+					motion: "reduce",
+					transparency: true,
+					textScale: "xl",
+					convWidth: "wide",
+				}),
+			),
+		).toEqual({ ...DEFAULTS, motion: "reduce", convWidth: "wide" });
 	});
 
 	it("非法 wallpaper 与 tone 回落；合法值保留", () => {
@@ -35,7 +67,7 @@ describe("parseTheme", () => {
 			parseTheme(
 				JSON.stringify({ mode: "dark", wallpaper: "neon", tone: [2, "x"] }),
 			),
-		).toEqual({ mode: "dark", accent: "teal", wallpaper: "aurora" });
+		).toEqual({ ...DEFAULTS, mode: "dark" });
 		expect(
 			parseTheme(JSON.stringify({ wallpaper: "custom", tone: [0.2, 0.9] })),
 		).toEqual({ ...DEFAULTS, wallpaper: "custom", tone: [0.2, 0.9] });
@@ -94,6 +126,59 @@ describe("applyTheme", () => {
 	});
 });
 
+describe("applyDisplay", () => {
+	const root = document.documentElement;
+	const prefs = {
+		motion: "system",
+		transparency: "system",
+		textScale: "m",
+		convWidth: "standard",
+	} as const;
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		delete root.dataset.motion;
+		delete root.dataset.transparency;
+		root.removeAttribute("style");
+	});
+	/** 系统只开了 `on` 里的减少项。 */
+	const system = (...on: string[]) =>
+		vi.stubGlobal("matchMedia", (q: string) => ({
+			matches: on.some((f) => q === `(prefers-reduced-${f}: reduce)`),
+		}));
+
+	it("跟随系统时按媒体查询各自解析；显式选择压过系统，JS 判定同步", () => {
+		system("motion");
+		applyDisplay(prefs);
+		expect(root.dataset).toMatchObject({
+			motion: "reduce",
+			transparency: "full",
+		});
+		expect(motionAllowed()).toBe(false);
+		applyDisplay({ ...prefs, motion: "full", transparency: "reduce" });
+		expect(root.dataset).toMatchObject({
+			motion: "full",
+			transparency: "reduce",
+		});
+		expect(motionAllowed()).toBe(true);
+		system();
+		applyDisplay({ ...prefs, motion: "reduce" });
+		expect(reducedMotion()).toBe(true);
+	});
+
+	it("文字大小与对话宽度写成根元素变量，回到默认档时删掉", () => {
+		const read = () => [
+			root.style.getPropertyValue("--text-scale"),
+			root.style.getPropertyValue("--conv-max-w"),
+		];
+		applyDisplay({ ...prefs, textScale: "l", convWidth: "full" });
+		expect(read()).toEqual(["1.125", "none"]);
+		applyDisplay({ ...prefs, textScale: "s", convWidth: "wide" });
+		expect(read()).toEqual(["0.9", "64rem"]);
+		applyDisplay(prefs);
+		expect(read()).toEqual(["", ""]);
+	});
+});
+
 describe("themeStore", () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -121,10 +206,23 @@ describe("themeStore", () => {
 		themeStore.getState().setMode("dark");
 		themeStore.getState().setAccent("fox");
 		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toEqual({
+			...DEFAULTS,
 			mode: "dark",
 			accent: "fox",
-			wallpaper: "aurora",
 		});
+	});
+
+	it("setDisplay 只改给出的项，与主题存在同一个 JSON", () => {
+		themeStore.getState().setAccent("fox");
+		themeStore.getState().setDisplay({ textScale: "l" });
+		themeStore.getState().setDisplay({ motion: "reduce" });
+		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toEqual({
+			...DEFAULTS,
+			accent: "fox",
+			textScale: "l",
+			motion: "reduce",
+		});
+		themeStore.getState().setDisplay({ textScale: "m", motion: "system" });
 	});
 
 	it("壁纸与 mode、accent 存在同一个 JSON；没有图片时不能选 custom", () => {

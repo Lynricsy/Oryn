@@ -34,6 +34,7 @@ import {
 } from "../../lib/context-menu/selection-groups";
 import type { ContextRequest, MenuGroup } from "../../lib/context-menu/types";
 import { AROUND_MAX } from "../../lib/side-ask";
+import { TEXT_SCALE, useTheme } from "../../state/theme";
 import { showToast } from "../../state/toasts";
 import { languageFromPath } from "../../tool-render/util";
 import type { MenuItem } from "../ui/primitives";
@@ -97,13 +98,11 @@ const FIELD = {
 	border: "1px solid var(--line)",
 	borderRadius: "var(--r-md)",
 	fontFamily: "var(--sans)",
-	fontSize: "12px",
 };
 
 const theme = EditorView.theme({
 	"&": {
 		height: "100%",
-		fontSize: "12.5px",
 		backgroundColor: "var(--inset)",
 		color: "var(--text)",
 	},
@@ -144,10 +143,7 @@ const theme = EditorView.theme({
 	".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--line)" },
 	".cm-panels.cm-panels-bottom": { borderTop: "1px solid var(--line)" },
 	".cm-panel.cm-search": { padding: "6px 28px 6px 8px" },
-	".cm-panel.cm-search label": {
-		fontSize: "12px",
-		color: "var(--text-muted)",
-	},
+	".cm-panel.cm-search label": { color: "var(--text-muted)" },
 	".cm-textfield": {
 		...FIELD,
 		backgroundColor: "var(--inset)",
@@ -185,6 +181,15 @@ const theme = EditorView.theme({
 		color: "var(--text)",
 	},
 });
+
+/** 字号乘文字大小设置的系数；单独成一个扩展，设置变化时重配它，CodeMirror 随之重新测量行高。 */
+const sizeTheme = (scale: number): Extension =>
+	EditorView.theme({
+		"&": { fontSize: `${12.5 * scale}px` },
+		".cm-panel.cm-search label, .cm-textfield, .cm-button": {
+			fontSize: `${12 * scale}px`,
+		},
+	});
 
 /** 语法配色走 `--syn-*` 令牌,随明暗主题切换;覆盖 basicSetup 自带的 fallback 配色。 */
 const highlight = HighlightStyle.define([
@@ -244,12 +249,14 @@ export default function CodeEditor({
 	const language = useRef(new Compartment());
 	const editable = useRef(new Compartment());
 	const phrases = useRef(new Compartment());
+	const size = useRef(new Compartment());
+	const scale = useTheme((s) => TEXT_SCALE[s.textScale]);
 	const { t, i18n } = useTranslation();
 	// 回调经 ref 读取，避免重建编辑器
 	const handlers = useRef({ onChange, onSave });
 	handlers.current = { onChange, onSave };
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 编辑器只在挂载时创建；value / readOnly / path 由下面的副作用同步
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 编辑器只在挂载时创建；value / readOnly / path / 字号由下面的副作用同步
 	useEffect(() => {
 		const parent = host.current;
 		if (!parent) return;
@@ -274,6 +281,7 @@ export default function CodeEditor({
 					basicSetup,
 					keymap.of([indentWithTab]),
 					theme,
+					size.current.of(sizeTheme(scale)),
 					syntaxHighlighting(highlight),
 					EditorView.lineWrapping,
 					language.current.of([]),
@@ -301,6 +309,15 @@ export default function CodeEditor({
 			view.current = null;
 		};
 	}, []);
+
+	const appliedScale = useRef(scale);
+	useEffect(() => {
+		if (appliedScale.current === scale) return;
+		appliedScale.current = scale;
+		view.current?.dispatch({
+			effects: size.current.reconfigure(sizeTheme(scale)),
+		});
+	}, [scale]);
 
 	const lastEmitted = useRef<string | null>(null);
 

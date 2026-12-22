@@ -8,6 +8,7 @@
  * 同一时刻页面上只有一个元素带这个名字。不支持 View Transitions 时直接切换。
  */
 import { useSyncExternalStore } from "react";
+import { reducedMotion } from "../../lib/motion";
 
 /** idle：没有过渡；dock：托盘变形；fade：减少动效时只做 120ms 淡入 */
 export type DockMorph = "idle" | "dock" | "fade";
@@ -60,9 +61,7 @@ export function morphToThread(tray: HTMLElement | null, go: () => void): void {
 		go();
 		return;
 	}
-	const reduce =
-		window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-	const mode: DockMorph = reduce || !tray ? "fade" : "dock";
+	const mode: DockMorph = reducedMotion() || !tray ? "fade" : "dock";
 	if (mode === "dock") tray?.classList.add("dock-morphing");
 	const root = doc.documentElement;
 	root.dataset.morph = mode;

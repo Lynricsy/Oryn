@@ -1107,7 +1107,8 @@
 	vertical-align: 0.1em;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.md-fold-chevron {
 		transition: none;
 	}

@@ -365,7 +365,7 @@ function SubagentScreen({
 					// 同线程页：外层透明只管定位，托盘本身是玻璃；底部取安全区与「软键盘 + 12px」的大者
 					className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(var(--safe-bottom),calc(var(--kb-inset)+0.75rem))] sm:px-5"
 				>
-					<div className="relative mx-auto w-full max-w-3xl">
+					<div className="relative mx-auto w-full max-w-[var(--conv-max-w)]">
 						<div
 							data-testid="dock-tray"
 							className={`glass glass-dock pointer-events-auto mx-auto rounded-xl ${bp === "compact" ? DC_DOCK_BOTTOM : ""}`}

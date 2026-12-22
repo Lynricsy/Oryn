@@ -44,7 +44,7 @@
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.recap-enter,
 	.recap-skel {
 		animation: none;

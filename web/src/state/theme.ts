@@ -1,6 +1,8 @@
 /**
- * 外观主题：明暗模式（跟随系统 / 浅色 / 深色）、主题色预设与壁纸。
+ * 外观主题：明暗模式（跟随系统 / 浅色 / 深色）、主题色预设与壁纸，以及显示偏好（动效、透明、文字大小、对话宽度）。
  * 只存本机浏览器（localStorage `oryn.theme`），写到 `<html data-theme data-accent data-wallpaper>`；令牌值在 styles/tokens.css。
+ * 显示偏好写成 `<html data-motion data-transparency>`（已解析的 reduce / full，见 lib/motion）与内联变量
+ * `--text-scale`、`--conv-max-w`（默认档不写，取 tokens.css 的值）。
  * 自定义壁纸的图片另存 `oryn.wallpaper.image`（模糊后的 data URL，见 lib/wallpaper），经 `<html>` 的内联变量
  * `--wallpaper-image` 交给 `.shell-wash`；亮度分位 `tone` 写成 `--wp-lo / --wp-hi`，index.css 据此加厚壁纸上的纱。
  * `public/theme-init.js` 在首帧前按同样规则写一次，避免闪色。
@@ -8,6 +10,12 @@
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { cssColor } from "../lib/css-color";
+import {
+	applyReduce,
+	onSystemReduceChange,
+	REDUCE_PREFS,
+	type ReducePref,
+} from "../lib/motion";
 import { THEME_EVENT } from "../lib/theme-event";
 import {
 	clearWallpaperImage,
@@ -33,6 +41,18 @@ export const ACCENTS = [
 export type AccentName = (typeof ACCENTS)[number];
 export const WALLPAPERS = ["aurora", "waves", "grain", "custom"] as const;
 export type WallpaperName = (typeof WALLPAPERS)[number];
+/** 文字大小三档的系数：作用于根字号，也乘到终端与代码编辑器的字号上 */
+export const TEXT_SCALE = { s: 0.9, m: 1, l: 1.125 } as const;
+export type TextScale = keyof typeof TEXT_SCALE;
+export const TEXT_SCALES = ["s", "m", "l"] as const satisfies TextScale[];
+/** 对话正文与输入坞的最大宽度 */
+const CONV_MAX_W = { standard: "48rem", wide: "64rem", full: "none" } as const;
+export type ConvWidth = keyof typeof CONV_MAX_W;
+export const CONV_WIDTHS = [
+	"standard",
+	"wide",
+	"full",
+] as const satisfies ConvWidth[];
 export const THEME_KEY = "oryn.theme";
 
 export interface StoredTheme {
@@ -41,7 +61,17 @@ export interface StoredTheme {
 	wallpaper: WallpaperName;
 	/** 自定义壁纸的亮度分位，仅 wallpaper=custom 时有意义 */
 	tone?: WallpaperTone;
+	motion: ReducePref;
+	transparency: ReducePref;
+	textScale: TextScale;
+	convWidth: ConvWidth;
 }
+
+/** 显示偏好：与配色无关，改动时不派发 THEME_EVENT */
+export type DisplayPrefs = Pick<
+	StoredTheme,
+	"motion" | "transparency" | "textScale" | "convWidth"
+>;
 
 export interface ThemeState extends StoredTheme {
 	/**
@@ -63,24 +93,25 @@ export interface ThemeState extends StoredTheme {
 	/** 删除图片并回到默认壁纸 */
 	removeCustomWallpaper(): void;
 	cycleMode(): void;
+	setDisplay(patch: Partial<DisplayPrefs>): void;
 }
 
 const DEFAULT = {
 	mode: "system",
 	accent: "teal",
 	wallpaper: "aurora",
-} as const;
+	motion: "system",
+	transparency: "system",
+	textScale: "m",
+	convWidth: "standard",
+} as const satisfies StoredTheme;
 
-function isMode(v: unknown): v is ThemeMode {
-	return (MODES as readonly unknown[]).includes(v);
-}
-
-function isAccent(v: unknown): v is AccentName {
-	return (ACCENTS as readonly unknown[]).includes(v);
-}
-
-function isWallpaper(v: unknown): v is WallpaperName {
-	return (WALLPAPERS as readonly unknown[]).includes(v);
+function oneOf<T extends string>(
+	allowed: readonly T[],
+	v: unknown,
+	fallback: T,
+): T {
+	return allowed.find((a) => a === v) ?? fallback;
 }
 
 function isTone(v: unknown): v is WallpaperTone {
@@ -91,7 +122,7 @@ function isTone(v: unknown): v is WallpaperTone {
 	);
 }
 
-/** 解析存储值；非法 JSON 或字段逐项回落默认（旧数据没有 wallpaper 时为 aurora）。 */
+/** 解析存储值；非法 JSON 或字段逐项回落默认（旧数据缺少的字段取默认值）。 */
 export function parseTheme(raw: string | null): StoredTheme {
 	if (!raw) return { ...DEFAULT };
 	try {
@@ -99,9 +130,13 @@ export function parseTheme(raw: string | null): StoredTheme {
 		if (!v || typeof v !== "object") return { ...DEFAULT };
 		const o = v as Record<string, unknown>;
 		const out: StoredTheme = {
-			mode: isMode(o.mode) ? o.mode : DEFAULT.mode,
-			accent: isAccent(o.accent) ? o.accent : DEFAULT.accent,
-			wallpaper: isWallpaper(o.wallpaper) ? o.wallpaper : DEFAULT.wallpaper,
+			mode: oneOf(MODES, o.mode, DEFAULT.mode),
+			accent: oneOf(ACCENTS, o.accent, DEFAULT.accent),
+			wallpaper: oneOf(WALLPAPERS, o.wallpaper, DEFAULT.wallpaper),
+			motion: oneOf(REDUCE_PREFS, o.motion, DEFAULT.motion),
+			transparency: oneOf(REDUCE_PREFS, o.transparency, DEFAULT.transparency),
+			textScale: oneOf(TEXT_SCALES, o.textScale, DEFAULT.textScale),
+			convWidth: oneOf(CONV_WIDTHS, o.convWidth, DEFAULT.convWidth),
 		};
 		if (isTone(o.tone)) out.tone = o.tone;
 		return out;
@@ -172,6 +207,17 @@ export function applyTheme(
 	window.dispatchEvent(new Event(THEME_EVENT));
 }
 
+/** 把显示偏好写到根元素：动效与透明解析成 reduce / full，文字大小与对话宽度写内联变量（默认档删掉）。 */
+export function applyDisplay(p: DisplayPrefs): void {
+	if (typeof document === "undefined") return;
+	applyReduce(p.motion, p.transparency);
+	const { style } = document.documentElement;
+	if (p.textScale === DEFAULT.textScale) style.removeProperty("--text-scale");
+	else style.setProperty("--text-scale", String(TEXT_SCALE[p.textScale]));
+	if (p.convWidth === DEFAULT.convWidth) style.removeProperty("--conv-max-w");
+	else style.setProperty("--conv-max-w", CONV_MAX_W[p.convWidth]);
+}
+
 function load(): StoredTheme {
 	let stored: StoredTheme;
 	try {
@@ -182,16 +228,23 @@ function load(): StoredTheme {
 	}
 	// 图片被清掉（或从未存成）时不停在 custom
 	if (stored.wallpaper === "custom" && !readWallpaperImage())
-		return { mode: stored.mode, accent: stored.accent, wallpaper: "aurora" };
+		return { ...stored, wallpaper: DEFAULT.wallpaper, tone: undefined };
 	return stored;
 }
 
-function save({ mode, accent, wallpaper, tone }: StoredTheme): void {
+function save(s: StoredTheme): void {
+	const stored: StoredTheme = {
+		mode: s.mode,
+		accent: s.accent,
+		wallpaper: s.wallpaper,
+		tone: s.tone,
+		motion: s.motion,
+		transparency: s.transparency,
+		textScale: s.textScale,
+		convWidth: s.convWidth,
+	};
 	try {
-		globalThis.localStorage?.setItem(
-			THEME_KEY,
-			JSON.stringify({ mode, accent, wallpaper, tone }),
-		);
+		globalThis.localStorage?.setItem(THEME_KEY, JSON.stringify(stored));
 	} catch {
 		// 隐私模式下静默
 	}
@@ -240,6 +293,7 @@ export const themeStore: StoreApi<ThemeState> = createStore<ThemeState>(
 			cycleMode() {
 				get().setMode(NEXT_MODE[get().mode]);
 			},
+			setDisplay: commit,
 		};
 	},
 );
@@ -248,14 +302,20 @@ export function useTheme<T>(selector: (s: ThemeState) => T): T {
 	return useStore(themeStore, selector);
 }
 
+/** 当前文字大小的系数，给不随根字号走的地方（xterm）用。 */
+export function textScaleFactor(): number {
+	return TEXT_SCALE[themeStore.getState().textScale];
+}
+
 let installed = false;
 
-/** 渲染前调用一次：应用当前主题，订阅 store 与系统明暗变化。 */
+/** 渲染前调用一次：应用当前主题，订阅 store 与系统明暗、减少动效 / 透明的变化。 */
 export function installTheme(): void {
 	if (installed) return;
 	installed = true;
 	const apply = (s: StoredTheme, deferMeta = false) =>
 		applyTheme(s.mode, s.accent, s.wallpaper, s.tone, deferMeta);
+	applyDisplay(themeStore.getState());
 	apply(themeStore.getState(), true);
 	themeStore.subscribe((s, prev) => {
 		if (
@@ -265,7 +325,15 @@ export function installTheme(): void {
 			s.tone !== prev.tone
 		)
 			apply(s);
+		if (
+			s.motion !== prev.motion ||
+			s.transparency !== prev.transparency ||
+			s.textScale !== prev.textScale ||
+			s.convWidth !== prev.convWidth
+		)
+			applyDisplay(s);
 	});
+	onSystemReduceChange(() => applyDisplay(themeStore.getState()));
 	darkQuery()?.addEventListener("change", () => {
 		const s = themeStore.getState();
 		if (s.mode === "system") apply(s);

@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defaultAllowedOrigins, defineConfig, type Plugin } from "vite";
 import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
+import { textScale } from "./vite.text-scale.ts";
 
 // 配置文件在 Node 里运行；项目不装 Node 类型，只声明这里用到的环境变量
 declare const process: { env: Record<string, string | undefined> };
@@ -237,6 +238,7 @@ export default defineConfig(({ mode }) => ({
 			? []
 			: [pdfjsAssets(), officeAssets(), katexAssets(), bootAssets()]),
 	],
+	css: { postcss: { plugins: [textScale()] } },
 	build:
 		mode === "launcher"
 			? {
