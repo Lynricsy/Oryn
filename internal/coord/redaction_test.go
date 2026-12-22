@@ -188,6 +188,21 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			assert.NotContains(t, text, value)
 			assert.NotContains(t, text, "body ")
 			assert.Equal(t, 2, strings.Count(text, CodeCoordinatorUnavailable+":"), text)
+			assert.Equal(t, 2, strings.Count(text, "tell the owner to re-enter or delete the unreadable secret"), text)
+			for _, name := range []string{"TWO", `"one"`, "/one"} {
+				assert.NotContains(t, text, name, "错误里不带密钥名")
+			}
+
+			// 回报照常送达状态，内容换成原因
+			details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
+			e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnCompleted, Text: "body " + value, HasText: true})
+			e.waitReport(target.ID)
+			got := e.sent()
+			require.Len(t, got, 1)
+			assert.NotContains(t, got[0], value)
+			assert.NotContains(t, got[0], "body ")
+			assert.Contains(t, got[0], `"outcome":"completed"`)
+			assert.Contains(t, got[0], "re-enter or delete the unreadable secret")
 		})
 	}
 }
