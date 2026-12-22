@@ -24,6 +24,7 @@ import {
 	useSaveComposerPhrase,
 } from "../../api/composer-queries";
 import { confirmAction } from "../../lib/confirm";
+import { isImeKeyEvent } from "../../lib/ime";
 import {
 	Button,
 	Dialog,
@@ -373,7 +374,7 @@ function PhrasesGroup(): ReactNode {
 										if (
 											e.key === "Enter" &&
 											!e.shiftKey &&
-											!e.nativeEvent.isComposing
+											!isImeKeyEvent(e.nativeEvent)
 										) {
 											e.preventDefault();
 											e.currentTarget.form?.requestSubmit();

@@ -3,6 +3,7 @@
  * - 文本且 ≤2MiB：CodeMirror 编辑器（懒加载）；更大：只读显示前 256KiB；
  *   Markdown、CSV/TSV、JSONL、HTML、Notebook、mermaid、SVG 另有「预览 / 源码」切换，缺省显示预览（有草稿时显示源码），
  *   预览跟随未保存的草稿；源码被截断时，预览以及跳到截断处之后某一行的源码改读整份文件（≤64MiB）；
+ *   文件更大或整份读不到时只有开头，要跳的行不在其中就不跳，并提示该行未载入；
  * - 整份读入的预览（≤64MiB）：图片（含 HEIC / TIFF / PSD 本地解码）、PDF、Word、电子表格、演示文稿、字体、压缩包目录、3D 模型；
  * - 音视频：下载地址直接作 `<video>` / `<audio>` 的 src，按 Range 流式播放；
  * - SQLite：核对文件头后在 orb 里分页查询，不下载数据库；来源不支持查询（没有运行中的 orb）时给出说明；
@@ -410,9 +411,18 @@ export function FileViewer({
 		(!showSource || (jump !== undefined && jump.line > cutLines)) &&
 		text.truncated &&
 		text.entry.size <= MAX_PREVIEW_BLOB_BYTES;
-	// 整份读不到时，源码退回已读到的开头；目标行不在里面，不跳
+	// 整份读不到时，源码退回已读到的开头
 	const fullError = needFull && fullText?.key === key && fullText.error;
 	const sourceCut = showSource && !!fullError;
+	/** 显示的只是文件开头：超过整份读取上限，或整份读不到 */
+	const headOnly = !!text?.truncated && (!needFull || sourceCut);
+	// 只有开头时能跳到的最后一行：末尾的半行算（行首已载入），正好以换行结尾时末尾的空串不算。
+	// 更后面的行不能交给编辑器：它会把行号夹到末行，选中错误的行
+	const jumpMissing =
+		headOnly &&
+		showSource &&
+		jump !== undefined &&
+		jump.line > (/[\r\n]$/.test(text.text) ? cutLines : cutLines + 1);
 
 	// 「已加载」只看结果是否到达：读取开始时不写状态，否则状态变化会让本 effect 重跑、清理掉仍在途的读取
 	const fullLoaded = fullText?.key === key;
@@ -551,6 +561,7 @@ export function FileViewer({
 				rootEl.current = el;
 				ctxRef(el);
 			}}
+			data-unsaved={dirty ? "" : undefined}
 			className={fitContent ? "flex flex-col" : "flex h-full min-h-0 flex-col"}
 		>
 			<div className="flex h-10 shrink-0 items-center gap-1.5 border-border border-b px-2">
@@ -689,13 +700,22 @@ export function FileViewer({
 								</Button>
 							</div>
 						) : null}
-						{loaded.truncated && (!needFull || sourceCut) && (
+						{headOnly && (
 							<p className="flex shrink-0 items-center gap-1.5 bg-warn/8 px-3 py-1.5 text-warn text-xs">
 								<Icon name="info" size={13} className="shrink-0" />
 								{t("files.viewer.previewTruncated", {
 									shown: formatBytes(PREVIEW_BYTES),
 									size: formatBytes(loaded.entry.size),
 								})}
+							</p>
+						)}
+						{jumpMissing && (
+							<p
+								role="status"
+								className="flex shrink-0 items-center gap-1.5 bg-warn/8 px-3 py-1.5 text-warn text-xs"
+							>
+								<Icon name="alert" size={13} className="shrink-0" />
+								{t("files.viewer.lineNotLoaded", { line: jump.line })}
 							</p>
 						)}
 						<Suspense
@@ -736,14 +756,17 @@ export function FileViewer({
 										loaded.render !== "markdown" && loaded.render !== "mermaid",
 									)
 								) : (
-									<CodeEditor
-										value={previewText}
-										path={path}
-										jumpTo={sourceCut ? undefined : jump}
-										readOnly={loaded.readOnly}
-										onChange={onChange}
-										onSave={() => void save(false)}
-									/>
+									// 有没有没保存的改动看上面的 `data-unsaved`：编辑器的 DOM 里没有换行、也只有可见的几行，没法与写请求比对
+									<div data-draft-kept="" className="contents">
+										<CodeEditor
+											value={previewText}
+											path={path}
+											jumpTo={jumpMissing ? undefined : jump}
+											readOnly={loaded.readOnly}
+											onChange={onChange}
+											onSave={() => void save(false)}
+										/>
+									</div>
 								)}
 							</div>
 						</Suspense>

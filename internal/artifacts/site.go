@@ -25,13 +25,15 @@ const runtimeAsset = "sandbox/runtime.js"
 
 // runtimeConfig 是注入页面的 `__orynStart(<配置>)` 的参数。Root 是帧根（以 / 结尾），运行时端点在
 // `<root>_oryn/v1`。Viewer 为真表示这是类型化 artifact 的查看器页：运行时不装元素选择，改装查看器桥
-// （`window.__orynViewer`，评论锚点的点选、图钉与定位）。
+// （`window.__orynViewer`，评论锚点的点选、图钉与定位）。Version 是这次响应实际取的版本：页面随选中的元素与 `ready`
+// 回报它，父页面据此知道源码偏移属于哪一版。
 type runtimeConfig struct {
 	V       int    `json:"v"`
 	Mark    string `json:"mark"`
 	Path    string `json:"path"`
 	Root    string `json:"root"`
 	Runtime bool   `json:"runtime"`
+	Version int    `json:"version,omitempty"`
 	Viewer  bool   `json:"viewer"`
 }
 
@@ -57,14 +59,14 @@ func inlineScript(js []byte) []byte {
 // servedHTML 返回帧里提供的 HTML：给每个起始标签加源码标记，再在 InsertionPoint 处插入设参数的 ParamsPrelude 与
 // 内联的页面运行时、`__orynStart(<配置>)`。root 是帧根。runtimeJS 为空（没跑过 make web）时只标记与设参数、不注入。
 // 运行时要等 DOMContentLoaded 才读参数声明；声明的值由 ParamsPrelude 在首次绘制前设上，页面不会先闪一下未设变量的样子。
-func servedHTML(src []byte, path, root string, runtime bool, runtimeJS []byte) []byte {
+func servedHTML(src []byte, path, root string, version int, runtime bool, runtimeJS []byte) []byte {
 	mark := newMark()
 	out := htmlsrc.MarkSources(src, mark)
 	if pre := ParamsPrelude(src); pre != nil {
 		at := htmlsrc.InsertionPoint(out)
 		out = slices.Concat(out[:at], pre, out[at:])
 	}
-	return injectRuntime(out, runtimeConfig{V: 1, Mark: mark, Path: path, Root: root, Runtime: runtime}, runtimeJS)
+	return injectRuntime(out, runtimeConfig{V: 1, Mark: mark, Path: path, Root: root, Runtime: runtime, Version: version}, runtimeJS)
 }
 
 // injectRuntime 在 InsertionPoint 处插入内联的页面运行时与 `__orynStart(<cfg>)`；runtimeJS 为空时原样返回。

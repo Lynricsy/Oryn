@@ -1411,6 +1411,7 @@
 			"hint": "数字键选择，回车继续"
 		},
 		"formTitle": "请填写",
+		"lostAnswer": "「{{title}}」已在别处作答、被撤回或已过期，你写的回答没有提交。",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
 		"writeAnswer": "写下回答…",
@@ -2185,6 +2186,7 @@
 		"reset": "恢复默认快捷键：{{name}}",
 		"resetAll": "全部恢复默认",
 		"conflict": "「{{name}}」已使用此快捷键。",
+		"displaced": "默认键 {{keys}} 已被「{{name}}」使用",
 		"disabled": "已禁用",
 		"unbound": "未设置",
 		"composer": "输入框快捷键（只读）",
@@ -6050,6 +6052,12 @@
 			}
 		},
 		"edit": {
+			"unsavedConflict": "保存前来了新版本，没有保存。重新选中这个元素后可以填进去。",
+			"failedClosed": "对页面元素的改动没有保存：{{reason}}。进入选择模式可以重试。",
+			"pick": "在页面上点选一个元素来编辑",
+			"fill": "填到当前元素",
+			"retry": "重试",
+			"discard": "放弃",
 			"title": "编辑元素",
 			"close": "关闭编辑",
 			"oldVersion": "只有最新版本能编辑",
@@ -6073,7 +6081,7 @@
 			"saving": "正在保存…",
 			"saved": "已保存为 v{{n}}",
 			"failed": "没有保存：{{reason}}",
-			"conflict": "保存前来了新版本，所以没有保存。在新版本上重新选中这个元素再改。"
+			"conflict": "保存前来了新版本，对页面元素的改动没有保存。进入选择模式、重新选中这个元素后可以填进去。"
 		},
 		"design": {
 			"live": "实时",
@@ -6104,6 +6112,8 @@
 			}
 		},
 		"comments": {
+			"failedOther": "评论没有发出：{{reason}}",
+			"copyBody": "复制评论内容",
 			"title": "评论",
 			"tabHistory": "历史",
 			"tabComments": "评论",
@@ -6489,6 +6499,7 @@
 			"source": "源码",
 			"preview": "预览",
 			"previewTruncated": "文件较大（{{size}}），只读显示前 {{shown}}。",
+			"lineNotLoaded": "第 {{line}} 行不在已载入的部分",
 			"binaryInfo": "{{mime}} · {{size}}",
 			"discard": "放弃改动",
 			"draftStale": "开始编辑之后，磁盘上的文件又被修改过；保存时会询问是否覆盖。",

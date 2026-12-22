@@ -530,6 +530,24 @@ describe("QueueBar：引导与排队消息展示", () => {
 			expect(box()).not.toHaveFocus();
 		});
 
+		it("输入法组字中的 Esc 不放弃编辑、组字中的 ⌘/Ctrl+Enter 不保存；组字外的 Esc 照常收起", () => {
+			const cmd = vi.spyOn(realtime, "cmd");
+			startEdit("T-qime", "跑测试并看覆盖率");
+			fireEvent.keyDown(box(), {
+				key: "Escape",
+				keyCode: 229,
+				isComposing: true,
+			});
+			// WebKit 在组字结束后补发的那次：isComposing 已是 false
+			fireEvent.keyDown(box(), { key: "Escape", keyCode: 229 });
+			fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true, keyCode: 229 });
+			expect(box()).toHaveValue("跑测试并看覆盖率");
+			expect(cmd).not.toHaveBeenCalled();
+
+			fireEvent.keyDown(box(), { key: "Escape", keyCode: 27 });
+			expect(screen.queryByRole("textbox")).toBeNull();
+		});
+
 		it("原消息已发出或删除：说明情况，文字能放回输入框；没改过的不提", () => {
 			startEdit("T-q3", "跑测试并看覆盖率");
 			queue("T-q3", []);

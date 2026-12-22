@@ -1,6 +1,6 @@
 /**
- * 元素直接编辑面板：三种不能编辑的说明；字段变化立即发预览；停手 800 ms 后保存，`baseVersion` 取帧版本与上次保存
- * 返回版本中较大的；保存成功后发 `select-source`；409 提示后还原预览并清除选中；文字框填完整原文；卸载时立即保存。
+ * 元素直接编辑面板：三种不能编辑的说明；字段变化立即发预览；停手 800 ms 后保存，`baseVersion` 取偏移换算到的版本；
+ * 409 提示后留着输入；文字框填完整原文；卸载时立即保存。保存在途时换元素见 `element-edit-race.test.tsx`。
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import type {
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { pickOption } from "../../test/select";
 import { EDIT_SAVE_DELAY_MS, EditPanel, fieldValue } from "./EditPanel";
+import { resetElementEditsForTest } from "./element-edits";
 
 const ID = "art_01JDNAWEB0000000000000000A";
 const HTML = `<!doctype html>\n<h1 style="margin: 0">标题</h1>\n<p class="x">很长的一段 &amp; 文字\n第二行</p>\n`;
@@ -49,6 +50,7 @@ const post = (b: ParentMessageBody) => {
 
 beforeEach(() => {
 	vi.useFakeTimers({ shouldAdvanceTime: true });
+	resetElementEditsForTest();
 	editBodies = [];
 	editStatus = [];
 	posts = [];
@@ -72,7 +74,7 @@ beforeEach(() => {
 						},
 						{ status: 409 },
 					);
-				return Response.json({ version: next++ });
+				return Response.json({ version: next++, delta: 0 });
 			}
 			if (url.pathname === `/api/v1/artifacts/${ID}/file`)
 				return new Response(enc.encode(HTML));
@@ -94,7 +96,6 @@ function panel(over: Partial<Parameters<typeof EditPanel>[0]> = {}) {
 		version: 1,
 		block: null,
 		post,
-		onConflict: vi.fn(),
 		onClose: vi.fn(),
 		...over,
 	};
@@ -139,7 +140,7 @@ describe("EditPanel", () => {
 		);
 	});
 
-	it("初始值来自计算样式；改颜色立即预览，停手后保存并重新选中", async () => {
+	it("初始值来自计算样式；改颜色立即预览，停手后保存", async () => {
 		panel();
 		const color = screen.getByTestId("edit-color") as HTMLInputElement;
 		expect(color.value).toBe("#000000");
@@ -167,10 +168,8 @@ describe("EditPanel", () => {
 			},
 		]);
 		expect(screen.getByTestId("edit-status").textContent).toBe("已保存为 v2");
-		expect(posts.at(-1)).toEqual({
-			kind: "select-source",
-			src: offsetOf("<h1"),
-		});
+		// 不碰页面里的选中：用户可能已经在选别的
+		expect(posts.map((p) => p.kind)).toEqual(["preview-style"]);
 	});
 
 	it("不合规的值不预览不保存；第二次保存的 baseVersion 取上次保存返回的版本", async () => {
@@ -200,16 +199,18 @@ describe("EditPanel", () => {
 		]);
 	});
 
-	it("409：提示、还原预览、清除选中，状态不显示已保存", async () => {
+	it("409：提示，输入与预览都留着，状态不显示已保存", async () => {
 		editStatus = [409];
-		const { props } = panel();
+		panel();
 		pickOption(screen.getByRole("combobox", { name: /字重/ }), "400");
 		await idle();
 		expect(editBodies).toHaveLength(1);
-		expect(props.onConflict).toHaveBeenCalledTimes(1);
-		expect(posts.at(-1)).toEqual({ kind: "preview-reset" });
-		expect(toastsStore.getState().toasts.map((t) => t.text)).toContain(
-			"保存前来了新版本，所以没有保存。在新版本上重新选中这个元素再改。",
+		expect(posts.map((p) => p.kind)).toEqual(["preview-style"]);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"font-weight: 400",
+		);
+		expect(screen.getByRole("alert").textContent).toContain(
+			"保存前来了新版本，没有保存。",
 		);
 		expect(screen.getByTestId("edit-status").textContent).toBe("");
 	});

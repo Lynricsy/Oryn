@@ -28,6 +28,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { isImeKeyEvent } from "../../../../lib/ime";
 import { MemoryError } from "./errors";
 
 /** 与服务端 `normalizeNames` 一致。 */
@@ -133,7 +134,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 							value={draft}
 							onChange={(e) => setDraft(e.target.value.replace(/[\r\n]/g, ""))}
 							onKeyDown={(e) => {
-								if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+								if (e.key === "Enter" && !isImeKeyEvent(e.nativeEvent)) {
 									e.preventDefault();
 									add();
 								}

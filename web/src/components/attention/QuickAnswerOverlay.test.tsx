@@ -9,15 +9,21 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas, Thread } from "../../api/client";
+import i18n from "../../i18n";
+import { installEditTracking, leaveThen } from "../../lib/leave-page";
 import type { ExtensionUiRequestOf } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { UiRequestCard } from "../thread/UiRequestCard";
+import { ConfirmHost } from "../ui/ConfirmHost";
+import { ToastLayer } from "../ui/ToastLayer";
 import {
 	closeQuickAnswer,
 	openQuickAnswer,
@@ -92,7 +98,7 @@ function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
-function mount() {
+function mount(extra?: ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
@@ -103,6 +109,7 @@ function mount() {
 					<Route path="*" element={<Where />} />
 				</Routes>
 				<QuickAnswerHost />
+				{extra}
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -581,6 +588,67 @@ describe("快答浮层", () => {
 		fireEvent.click(screen.getByText("换页"));
 		expect(screen.getByTestId("where")).toHaveTextContent("/stats");
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	describe("点提示里的「打开」、再取消离开确认", () => {
+		let off: () => void;
+		/** 浮层开着，背后有没保存的内容；点提示里的「打开」弹出确认框 */
+		const ask = () => {
+			off = installEditTracking();
+			mount(
+				<>
+					<ConfirmHost />
+					<ToastLayer id="toast-layer-test">
+						<button type="button" onClick={() => leaveThen(i18n.t, () => {})}>
+							打开
+						</button>
+					</ToastLayer>
+				</>,
+			);
+			fireEvent.input(screen.getByLabelText("草稿"));
+			act(() => openQuickAnswer());
+			// 点过浮层里的卡：之后的连击不能接着它算
+			tap(card() as Element);
+			const open = screen.getByRole("button", { name: "打开" });
+			act(() => open.focus());
+			fireEvent.click(open);
+			return within(
+				screen.getByRole("dialog", { name: i18n.t("uiOpen.leaveTitle") }),
+			).getByRole("button", { name: "取消" });
+		};
+		afterEach(() => off());
+
+		it("Esc 取消：焦点回到浮层；按住的那次 Esc 不接着关浮层，再按一次才关", async () => {
+			const cancel = ask();
+			fireEvent.keyDown(cancel, { key: "Escape", code: "Escape" });
+			await settle();
+			expect(dialog()).toHaveAttribute("data-quick-overlay");
+			expect(dialog()).toContainElement(document.activeElement as HTMLElement);
+			const focused = document.activeElement as Element;
+			fireEvent.keyDown(focused, {
+				key: "Escape",
+				code: "Escape",
+				repeat: true,
+			});
+			expect(dialog()).toBeInTheDocument();
+			press("Escape");
+			expect(screen.queryByRole("dialog")).toBeNull();
+		});
+
+		it("取消后数字键作答；取消按钮上按住的回车与连点的第二下都不算到卡上", async () => {
+			const cancel = ask();
+			fireEvent.click(cancel, { detail: 1 });
+			await settle();
+			const focused = document.activeElement as Element;
+			expect(dialog()).toContainElement(focused as HTMLElement);
+			fireEvent.keyDown(focused, { key: "Enter", code: "Enter", repeat: true });
+			tap(screen.getByRole("button", { name: "是" }), 2);
+			await settle();
+			expect(answers).toEqual([]);
+			expect(screen.getByTestId("where")).toHaveTextContent("/inbox");
+			press("1");
+			await waitFor(() => expect(answers).toEqual(["n-a"]));
+		});
 	});
 
 	it("Esc 关闭并把焦点还给唤出前的元素，草稿不动", () => {

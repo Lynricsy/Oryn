@@ -404,7 +404,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 	// Esc：先关选择器，否则收起
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape" || e.isComposing) return;
+			if (e.key !== "Escape" || isImeKeyEvent(e)) return;
 			e.preventDefault();
 			if (pickerOpen) setPickerOpen(false);
 			else quickHost?.hide();

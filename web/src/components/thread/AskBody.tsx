@@ -22,6 +22,7 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
+import { useAskDraft } from "../../state/ask-drafts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
@@ -190,33 +191,42 @@ export function QuestionBlock({
 	);
 }
 
-/** 单个问题：选项与提交同屏。 */
+/** 单个问题：选项与提交同屏。写到一半的回答存在页面之外（`state/ask-drafts.ts`），换页再回来接着填。 */
 export function AskBody({
+	threadId,
 	req,
 	answer,
 }: {
+	threadId: string;
 	req: AskRequest;
 	answer: (response: ExtensionUiResponse) => void;
 }) {
 	const { t } = useTranslation();
-	const questions = req.questions as AskQuestion[];
-	const [answers, setAnswers] = useState<Answers>(() => new Map());
-	const complete = questions.every((q) => isAnswered(answers.get(q.id)));
+	const q = (req.questions as AskQuestion[])[0];
+	const [draft, setDraft] = useAskDraft(threadId, {
+		reqId: req.id,
+		title: q?.question ?? "",
+	});
+	const value: QuestionAnswer = {
+		selected: [...draft.selected],
+		custom: draft.text,
+	};
 	return (
-		<div className="flex flex-col gap-4">
-			{questions.map((q) => (
+		<div data-draft-kept="" className="flex flex-col gap-4">
+			{q && (
 				<QuestionBlock
-					key={q.id}
 					q={q}
-					value={answers.get(q.id) ?? EMPTY}
-					onChange={(v) => setAnswers((prev) => new Map(prev).set(q.id, v))}
+					value={value}
+					onChange={(v) => setDraft({ selected: v.selected, text: v.custom })}
 				/>
-			))}
+			)}
 			<div className="flex justify-end">
 				<Button
 					variant="accent"
-					disabled={!complete}
-					onClick={() => answer(askResponse(req, answers))}
+					disabled={q !== undefined && !isAnswered(value)}
+					onClick={() =>
+						answer(askResponse(req, new Map(q ? [[q.id, value]] : [])))
+					}
 				>
 					{t("common.submit")}
 				</Button>

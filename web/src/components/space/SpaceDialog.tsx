@@ -52,11 +52,11 @@ export function SpaceDialog({
 	const error = create.error ?? update.error;
 	const nameTaken =
 		error instanceof ApiError && error.code === "space_name_taken";
-	const dirty =
-		space !== undefined &&
-		(name !== space.name ||
-			goal !== space.goal ||
-			projectId !== (space.projectId ?? ""));
+	const changed =
+		name !== (space?.name ?? "") ||
+		goal !== (space?.goal ?? "") ||
+		projectId !== (space?.projectId ?? "");
+	const dirty = space !== undefined && changed;
 	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
 	const [guarded, setGuarded] = useState(false);
 	if (dirty && !guarded) setGuarded(true);
@@ -106,6 +106,7 @@ export function SpaceDialog({
 	return (
 		<Dialog
 			open
+			unsaved={changed || busy}
 			onClose={() => void leave()}
 			title={space ? t("space.edit") : t("space.new")}
 			footer={

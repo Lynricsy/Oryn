@@ -26,6 +26,7 @@ import {
 } from "../../lib/desktop-ask";
 import { useFocusUnlessTyping } from "../../lib/focus";
 import { parseGateCard } from "../../lib/gate-card";
+import { useUnsaved } from "../../lib/leave-page";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
 	ExtensionUiRequest,
@@ -37,6 +38,7 @@ import {
 	McpAuthorizeError,
 } from "../../pages/settings/McpOAuthSettings";
 import { answerUi } from "../../state/actions";
+import { dropAskDraft, useAskDraft } from "../../state/ask-drafts";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
@@ -302,15 +304,57 @@ export function McpAuthorizationBody({
 	);
 }
 
-function InputBody({
+interface TextBodyProps<M extends "input" | "editor"> {
+	threadId: string;
+	req: ExtensionUiRequestOf<M>;
+	answer: Answer;
+}
+
+function InputBody(props: TextBodyProps<"input">) {
+	return props.req.secret ? (
+		<SecretInput {...props} />
+	) : (
+		<KeptInput {...props} />
+	);
+}
+
+/** 密码不留在卡片之外：换页会丢，离开前先确认。 */
+function SecretInput(props: TextBodyProps<"input">) {
+	const [value, setValue] = useState("");
+	useUnsaved(value !== "");
+	return <InputForm {...props} value={value} onChange={setValue} />;
+}
+
+function KeptInput(props: TextBodyProps<"input">) {
+	const { t } = useTranslation();
+	const { threadId, req } = props;
+	const [draft, setDraft] = useAskDraft(threadId, {
+		reqId: req.id,
+		title: requestHeading(req, t).head,
+	});
+	return (
+		<InputForm
+			{...props}
+			kept
+			value={draft.text}
+			onChange={(text) => setDraft({ text, selected: [] })}
+		/>
+	);
+}
+
+function InputForm({
 	req,
 	answer,
-}: {
-	req: ExtensionUiRequestOf<"input">;
-	answer: Answer;
+	value,
+	onChange,
+	kept = false,
+}: TextBodyProps<"input"> & {
+	value: string;
+	onChange: (value: string) => void;
+	/** 内容另有草稿，换页不丢 */
+	kept?: boolean;
 }) {
 	const { t } = useTranslation();
-	const [value, setValue] = useState("");
 	const field = useFocusUnlessTyping<HTMLInputElement>();
 	const submit = () => {
 		if (!value && !req.allowEmpty) return;
@@ -328,8 +372,9 @@ function InputBody({
 				ref={field}
 				type={req.secret ? "password" : "text"}
 				placeholder={req.placeholder}
+				data-draft-kept={kept ? "" : undefined}
 				value={value}
-				onChange={(e) => setValue(e.target.value)}
+				onChange={(e) => onChange(e.target.value)}
 			/>
 			<Button
 				type="submit"
@@ -342,23 +387,22 @@ function InputBody({
 	);
 }
 
-function EditorBody({
-	req,
-	answer,
-}: {
-	req: ExtensionUiRequestOf<"editor">;
-	answer: Answer;
-}) {
+function EditorBody({ threadId, req, answer }: TextBodyProps<"editor">) {
 	const { t } = useTranslation();
-	const [value, setValue] = useState(req.prefill ?? "");
+	const [{ text: value }, setDraft] = useAskDraft(threadId, {
+		reqId: req.id,
+		title: requestHeading(req, t).head,
+		from: req.prefill,
+	});
 	const field = useFocusUnlessTyping<HTMLTextAreaElement>();
 	return (
 		<div className="flex flex-col gap-2">
 			<TextArea
 				rows={8}
 				ref={field}
+				data-draft-kept=""
 				value={value}
-				onChange={(e) => setValue(e.target.value)}
+				onChange={(e) => setDraft({ text: e.target.value, selected: [] })}
 			/>
 			<div className="flex justify-end">
 				<Button
@@ -539,7 +583,11 @@ export function UiRequestCard({
 	queued: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const answer: Answer = (response) => answerUi(threadId, response);
+	const answer: Answer = (response) => {
+		// 自己提交或忽略了：草稿用完；没发出去（断线）时卡片还在，草稿留着。超时不是主人的意思，写的内容留给 `LostAnswers`
+		if (answerUi(threadId, response) && !("timedOut" in response))
+			dropAskDraft(threadId, response.id);
+	};
 	const timeout =
 		"timeout" in req && typeof req.timeout === "number"
 			? req.timeout
@@ -596,17 +644,17 @@ export function UiRequestCard({
 			break;
 		}
 		case "input":
-			body = <InputBody req={req} answer={answer} />;
+			body = <InputBody threadId={threadId} req={req} answer={answer} />;
 			break;
 		case "editor":
-			body = <EditorBody req={req} answer={answer} />;
+			body = <EditorBody threadId={threadId} req={req} answer={answer} />;
 			break;
 		case "ask":
 		case "askDialog":
 			body = stepped ? (
 				<AskStepper threadId={threadId} req={req} answer={answer} />
 			) : (
-				<AskBody req={req} answer={answer} />
+				<AskBody threadId={threadId} req={req} answer={answer} />
 			);
 			break;
 		case "form":

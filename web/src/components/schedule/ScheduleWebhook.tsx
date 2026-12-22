@@ -17,6 +17,7 @@ import {
 } from "../../api/schedule-queries";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -103,6 +104,8 @@ export function ScheduleWebhookSection({
 	return (
 		<section
 			data-testid="schedule-webhook"
+			// 没存的密钥、只显示这一次的完整地址：换页就没了
+			data-unsaved={secret || url ? "" : undefined}
 			className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5"
 		>
 			<h3 className="flex items-center gap-1.5 font-medium text-muted text-xs">
@@ -213,7 +216,8 @@ export function ScheduleWebhookSection({
 									onChange={(e) => setSecret(e.target.value)}
 									onKeyDown={(e) => {
 										// 在定时表单里：回车只保存密钥，不提交整张表单
-										if (e.key !== "Enter") return;
+										if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent))
+											return;
 										e.preventDefault();
 										void saveSecret();
 									}}
