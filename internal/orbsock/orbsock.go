@@ -245,12 +245,15 @@ type Message struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Code    string          `json:"code,omitempty"`
 	Message string          `json:"message,omitempty"`
+	RetryAt int64           `json:"retryAt,omitempty"`
 }
 
 // Error 是控制口错误，同时实现 error。
 type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// RetryAt 非 0 时是可以重试的时刻（毫秒时间戳）。
+	RetryAt int64 `json:"retryAt,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -690,7 +693,7 @@ func serveConn(ctx context.Context, c net.Conn, h Handler) {
 		if !errors.As(err, &e) {
 			e = &Error{Code: CodeInternal, Message: err.Error()}
 		}
-		out.write(Message{Type: TypeError, Code: e.Code, Message: e.Message})
+		out.write(Message{Type: TypeError, Code: e.Code, Message: e.Message, RetryAt: e.RetryAt})
 		return
 	}
 	b, err := json.Marshal(res)
@@ -763,7 +766,7 @@ func Call(ctx context.Context, path, method string, params any, onLog func(strea
 		case TypeResult:
 			return m.Result, nil
 		case TypeError:
-			return nil, &Error{Code: m.Code, Message: m.Message}
+			return nil, &Error{Code: m.Code, Message: m.Message, RetryAt: m.RetryAt}
 		default:
 			return nil, fmt.Errorf("orbsock: unexpected message type %q", m.Type)
 		}

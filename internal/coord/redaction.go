@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -83,10 +84,17 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 	return redact.New(vals), nil
 }
 
-// redactUnavailable 记下原因（错误只来自读库与解密，不含值），给调用方一个不带细节的错误。
+// errSecretUnreadable 是有密钥解不开时的错误：重试没有用，说明要找主人处理什么。
+var errSecretUnreadable = errf(CodeCoordinatorUnavailable, "a secret stored in Oryn cannot be decrypted, so thread content cannot be checked for secrets and is withheld from Space coordinators. "+
+	"Retrying will not help: tell the owner to re-enter or delete the unreadable secret (a chat secret, a vault secret or an SSH host password; the server log names it)")
+
+// redactUnavailable 记下原因（错误只来自读库与解密，不含值），给调用方一个不带密钥名的错误。
 func redactUnavailable(threadID string, err error) error {
 	slog.Warn("coord: 读取脱敏用的密钥失败，拒绝返回线程内容", "thread", threadID, "err", err)
-	return errf(CodeCoordinatorUnavailable, "thread content could not be checked for secrets, so it is withheld; if this persists, tell the owner a stored secret may be unreadable (the server log names it)")
+	if errors.Is(err, secrets.ErrUnreadable) {
+		return errSecretUnreadable
+	}
+	return errf(CodeCoordinatorUnavailable, "stored secrets could not be loaded, so thread content cannot be checked for secrets and is withheld; try again later")
 }
 
 // contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组。这些线程自己引用的对话

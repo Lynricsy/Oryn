@@ -148,6 +148,7 @@ func (s *Service) onPullRequest(ctx context.Context, action string, body []byte)
 		return "", err
 	}
 	repoID, pr := ev.Repository.ID, ev.PullRequest
+	s.notifyCIPull(repoID, pr.Number)
 	ok, err := s.admitted(ctx, repoID, pr.Number)
 	if err != nil {
 		return "", err
