@@ -16,6 +16,7 @@ import (
 func projectSecretJSON(e secrets.ProjectEntry) apigen.ProjectSecret {
 	out := apigen.ProjectSecret{
 		Name: e.Name, Mode: apigen.SecretMode(e.Mode), Secret: e.Secret, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
+		Unreadable: unreadable(e.Unreadable),
 	}
 	if !e.Secret {
 		out.Value = e.Value

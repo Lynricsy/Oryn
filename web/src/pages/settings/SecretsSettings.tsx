@@ -9,6 +9,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useSecrets } from "../../api/queries";
+import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -204,6 +205,7 @@ function SecretRow({
 			}
 			meta={
 				<>
+					<UnreadableNote show={s.unreadable} />
 					{s.hosts?.map((h) => (
 						<span key={h} className="font-mono text-xs">
 							{h}

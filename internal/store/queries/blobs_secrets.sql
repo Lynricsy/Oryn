@@ -76,9 +76,9 @@ SELECT * FROM secrets WHERE project_id IS NULL AND name = @name;
 -- name: GetSecret :one
 SELECT * FROM secrets WHERE id = @id AND project_id IS NULL;
 
--- Listing never returns ciphertext. Global rows only.
+-- Global rows only. The ciphertext is only for the unreadable check in Vault.List; it never leaves the vault.
 -- name: ListSecrets :many
-SELECT id, name, mode, hosts, created_at, updated_at FROM secrets WHERE project_id IS NULL ORDER BY name;
+SELECT id, name, mode, hosts, value_enc, created_at, updated_at FROM secrets WHERE project_id IS NULL ORDER BY name;
 
 -- name: DeleteSecretByName :execrows
 DELETE FROM secrets WHERE project_id IS NULL AND name = @name;

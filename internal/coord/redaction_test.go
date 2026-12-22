@@ -76,7 +76,7 @@ func assertNoSecrets(t *testing.T, text, where string) {
 }
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
-// 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀。
+// 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -123,6 +123,9 @@ var spaceTools = map[string][]toolCase{
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
 	},
+	ToolAskOwner: {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
+	// 撤不掉时列出还在等的问题
+	ToolWithdrawQuestion: {{args: `{"questionId":"<Q>","reason":"<E>"}`}, {args: `{"questionId":"<Q>x","reason":"r"}`, code: CodeNotFound, masked: true}},
 }
 
 // leakyModels 是名称或错误里带凭据的模型目录（与目标线程无关，所以不含它的对话密钥）。
@@ -210,7 +213,12 @@ func TestSpaceToolsNeverLeak(t *testing.T) {
 						where += "（密钥读不出来）"
 						l.c.SetReadSecrets(fakeReadSecrets{err: errors.New("db closed")}, fakeReadSecrets{})
 					}
-					r := l.call(l.chat, name, repl.Replace(tc.args), true)
+					args := repl.Replace(tc.args)
+					if strings.Contains(args, "<Q>") {
+						asked := details(t, l.call(l.chat, ToolAskOwner, repl.Replace(`{"question":"use <E>?"}`), true))
+						args = strings.ReplaceAll(args, "<Q>", asked["questionId"].(string))
+					}
+					r := l.call(l.chat, name, args, true)
 					assertToolClean(t, r, where)
 					failed = failed || r.IsError
 					if broken {
