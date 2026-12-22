@@ -115,8 +115,9 @@ func TestSpaceReadToolsRedact(t *testing.T) {
 // 凭据跨在单条上限上：先截断再脱敏会留下认不出来的前半段。
 func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 	e := newEnv(t, true)
-	chat := e.spaceChat(e.space("s", ""))
-	target := e.work("w")
+	sp := e.space("s", "")
+	chat := e.spaceChat(sp)
+	target := e.workIn(sp, "w")
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxMessageRunes-10)+fakeChatSecret, "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
@@ -128,8 +129,9 @@ func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 // 取不到密钥时拒绝读取，不退回未脱敏的内容。
 func TestSpaceReadFailsClosed(t *testing.T) {
 	e := newEnv(t, true)
-	chat := e.spaceChat(e.space("s", ""))
-	target := e.work("w")
+	sp := e.space("s", "")
+	chat := e.spaceChat(sp)
+	target := e.workIn(sp, "w")
 	e.c.SetReadSecrets(fakeReadSecrets{err: errors.New("db closed")}, fakeReadSecrets{})
 	e.entry(target.ID, "", "assistant", "plain body", "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
@@ -149,9 +151,10 @@ func TestSpaceReadFailsClosed(t *testing.T) {
 
 func TestSpaceReportsRedact(t *testing.T) {
 	e := newEnv(t, true)
-	chat := e.spaceChat(e.space("s", ""))
+	sp := e.space("s", "")
+	chat := e.spaceChat(sp)
 	asst := e.assistant()
-	target := e.work("w")
+	target := e.workIn(sp, "w")
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 	turn := func(ev threads.TurnEvent) string {
 		t.Helper()
