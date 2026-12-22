@@ -380,6 +380,9 @@ type thread struct {
 	main bool
 	// chatUnregister 是待写给 agent 的 oryn_unregister_secret（对话密钥已删除、当时 agent 流不在；内存里，按 t.mu）。
 	chatUnregister []string
+	// chatValues 是本进程给这个线程的 agent 注册过的对话密钥值（去重；内存里，按 t.mu）：主人覆盖或删除密钥之后，
+	// Core 在收到下一次注册 / 注销之前仍会还原旧值，HoldsChatSecret 据此也认得旧值。
+	chatValues []string
 	// research 是研究员对话的角色（threads.research，M26："web" / "private"，其余为空；创建后不变）。
 	research string
 	// cwd 是 runner 线程的工作目录（threads.cwd，创建后不变；空 = orb 线程，由 orbd 决定）。
