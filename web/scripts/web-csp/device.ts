@@ -91,6 +91,11 @@ export class Device {
 		context.on("weberror", (e) =>
 			d.problems.push(`未捕获异常：${e.error().message.slice(0, 200)}`),
 		);
+		// 别的场景留下的线程会弹通知横幅，手机上盖住顶栏的按钮：挡路时像用户那样关掉
+		const close = page.locator("#toast-layer-notify").getByRole("button", {
+			name: "关闭",
+		});
+		await page.addLocatorHandler(close.first(), (b) => b.click());
 		return d;
 	}
 

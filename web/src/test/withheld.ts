@@ -38,6 +38,16 @@ export class FakeWithheld extends WithheldModel {
 		if (m[2]) {
 			this.derived.push(b);
 			this.derive(b);
+		} else if (m[1] && !b.withdraw) {
+			if (!this.confirm(b.refs, b.marks, b.seenRev ?? 0))
+				return Response.json(
+					{
+						code: "withheld_changed",
+						message: "redacted again",
+						withheld: this.record(),
+					},
+					{ status: 409 },
+				);
 		} else this.set(b.refs, b.marks, !!m[1], b.withdraw);
 		return Response.json(this.record());
 	}

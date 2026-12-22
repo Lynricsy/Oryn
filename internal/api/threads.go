@@ -67,6 +67,7 @@ var threadErrStatus = map[string]int{
 	// 输入框草稿同步
 	threads.CodeDraftAlreadySent:         http.StatusConflict,
 	threads.CodeAttachmentWithheld:       http.StatusConflict,
+	threads.CodeWithheldChanged:          http.StatusConflict,
 	threads.CodeInvalidComposerDraft:     http.StatusBadRequest,
 	threads.CodeComposerConflictNotFound: http.StatusNotFound,
 	// M38：不可信线程要求 Agent GitHub 账号

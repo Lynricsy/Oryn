@@ -140,7 +140,15 @@ func (s *Server) setWithheld(w http.ResponseWriter, r *http.Request, id string, 
 	if !decodeThreadBody(w, r, &in) {
 		return
 	}
-	out, err := svc.SetWithheld(r.Context(), id, threads.WithheldInput{Refs: in.Refs, Marks: in.Marks, Device: in.Device, Release: release, Withdraw: release && in.Withdraw != nil && *in.Withdraw})
+	req := threads.WithheldInput{Refs: in.Refs, Marks: in.Marks, Device: in.Device, Release: release, Withdraw: release && in.Withdraw != nil && *in.Withdraw}
+	if release && !req.Withdraw {
+		if in.SeenRev == nil {
+			WriteError(w, http.StatusBadRequest, threads.CodeInvalidComposerDraft, "seenRev is required to confirm an image")
+			return
+		}
+		req.SeenRev = *in.SeenRev
+	}
+	out, err := svc.SetWithheld(r.Context(), id, req)
 	if err != nil {
 		writeThreadErr(w, err)
 		return
@@ -159,6 +167,7 @@ func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out, err := svc.RecordDerivation(r.Context(), id, threads.DerivationInput{
+		Marks: in.Marks,
 		Child: in.Child, Parents: in.Parents, Redacted: in.Redacted, Name: in.Name, SeenRev: in.SeenRev, Device: in.Device,
 	})
 	if err != nil {

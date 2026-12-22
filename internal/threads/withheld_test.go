@@ -27,7 +27,11 @@ func (f *fixture) attachment(id string, threadID *string) {
 }
 
 func (f *fixture) setWithheld(scope string, release bool, refs, marks []string) (apigen.WithheldAttachments, error) {
-	return f.s.SetWithheld(f.ctx, scope, WithheldInput{Refs: refs, Marks: marks, Device: "devA", Release: release})
+	rev, err := f.st.Q.GetWithheldRev(f.ctx)
+	if err != nil {
+		return apigen.WithheldAttachments{}, err
+	}
+	return f.s.SetWithheld(f.ctx, scope, WithheldInput{Refs: refs, Marks: marks, SeenRev: rev, Device: "devA", Release: release})
 }
 
 func (f *fixture) withheldAmong(ids ...string) []string {
@@ -41,51 +45,7 @@ func shotState(extra string) string {
 	return fmt.Sprintf(`{"attachments":[{"attachment":{"id":%q},"key":"k1","name":"shot.png","size":1%s}],"tokens":[]}`, attShot, extra)
 }
 
-// 恢复只撤销列出的标记：别的设备的新标记不论先到后到都留着；撤销过的标记迟到、重放都不复活。
-func TestWithheldReleaseKeepsNewerMarks(t *testing.T) {
-	for _, order := range []string{"恢复先到", "打码先到"} {
-		t.Run(order, func(t *testing.T) {
-			f := newFixture(t, Config{})
-			th := f.thread(f.orb("ready"), StateIdle)
-			f.attachment(attShot, &th.id)
-			refs := []string{"k1", attShot}
-			_, err := f.setWithheld(th.id, false, refs, []string{"a1"})
-			require.NoError(t, err)
-			steps := []func() (apigen.WithheldAttachments, error){
-				func() (apigen.WithheldAttachments, error) { return f.setWithheld(th.id, true, refs, []string{"a1"}) },
-				func() (apigen.WithheldAttachments, error) {
-					return f.setWithheld(th.id, false, refs, []string{"b1"})
-				},
-			}
-			if order == "打码先到" {
-				steps[0], steps[1] = steps[1], steps[0]
-			}
-			var out apigen.WithheldAttachments
-			for _, step := range steps {
-				prev := out.Rev
-				out, err = step()
-				require.NoError(t, err)
-				assert.Greater(t, out.Rev, prev)
-			}
-			require.Len(t, out.Items, 2)
-			assert.Equal(t, []string{"b1"}, out.Items[0].Marks)
-			assert.Equal(t, []string{attShot}, f.withheldAmong(attShot))
-
-			_, err = f.setWithheld(th.id, true, refs, []string{"b1"})
-			require.NoError(t, err)
-			// 断网重试的登记、恢复先于登记到达的登记
-			_, err = f.setWithheld(th.id, false, refs, []string{"a1", "b1"})
-			require.NoError(t, err)
-			_, err = f.setWithheld(th.id, true, refs, []string{"c1"})
-			require.NoError(t, err)
-			out, err = f.setWithheld(th.id, false, refs, []string{"c1"})
-			require.NoError(t, err)
-			assert.Empty(t, out.Items)
-			assert.Empty(t, f.withheldAmong(attShot))
-		})
-	}
-}
-
+// 确认与另一台设备的打码同时到：不论谁先到，新的打码都留着。
 func TestWithheldConcurrentReleaseAndRedact(t *testing.T) {
 	f := newFixture(t, Config{})
 	th := f.thread(f.orb("ready"), StateIdle)
@@ -95,7 +55,11 @@ func TestWithheldConcurrentReleaseAndRedact(t *testing.T) {
 	require.NoError(t, err)
 	for i := range 20 {
 		var wg sync.WaitGroup
-		wg.Go(func() { _, err := f.setWithheld(th.id, true, []string{attShot}, mark(i)); assert.NoError(t, err) })
+		wg.Go(func() {
+			if _, err := f.setWithheld(th.id, true, []string{attShot}, mark(i)); err != nil {
+				requireCode(t, err, CodeWithheldChanged)
+			}
+		})
 		wg.Go(func() { _, err := f.setWithheld(th.id, false, []string{attShot}, mark(i+1)); assert.NoError(t, err) })
 		wg.Wait()
 		require.Equal(t, []string{attShot}, f.withheldAmong(attShot), "第 %d 轮", i)

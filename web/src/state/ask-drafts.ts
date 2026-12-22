@@ -196,7 +196,11 @@ export function useAskDraft(
 ): AskDraftControl {
 	const saved = useAskDrafts(threadId).find((d) => d.reqId === reqId);
 	const [secrets, setSecrets] = useState(NO_ANSWERS);
-	useUnsaved(secrets.some((a) => a.text !== "" && a.text !== a.from));
+	useUnsaved(
+		secrets.some(
+			(a) => (a.text !== "" && a.text !== a.from) || a.selected.length > 0,
+		),
+	);
 	const update = useCallback(
 		(change: (draft: AskDraft) => Partial<AskDraft>) => {
 			const list = store.getState()[threadId] ?? NONE;

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 不可发送的附件（T28）：主人给图片打码后，原图和同一张图的其他未打码版本不能再交给 agent，直到主人明确恢复。记录
+// 不可发送的附件（T28）：主人给图片打码后，同一张图里不包含这次打码的版本不能再交给 agent，直到主人明确确认。记录
 // （withheld_attachments）按附件 id 存在服务端、与输入框草稿分开：保存草稿、发送、移除附件、处理冲突副本都不清除它。哪些版本
 // 同源见 lineage.go。
 //
@@ -23,13 +24,14 @@ import (
 //   - 真正交出时：绑定附件（attachments.Bind，建线程的事务与每次投递都经过它）、绑定文件库文件（libraryBlockTx）、
 //     文件库同步进协调宿主的清单、协调者工具取库文件。受理之后才登记的由这一层拦住。
 //
-// 并发规则：每次打码是一个新标记，恢复只撤销主人当时看得到的那些标记，还有别的标记就仍不可发送；撤销过的标记留有墓碑，
-// 迟到或重放的登记（旧草稿、断网重试）不会让它复活。所以一台恢复、另一台又打码时，不论谁先到都是不可发送。
-// 恢复只对列出的那个版本生效；打码没有完成（撤销、放弃）时则撤回那个标记，它从全部版本上一并作废。
-
+// 并发规则：每次打码是一个新标记，一个版本缺哪几次打码见 lineage.go。主人的确认只对那一份、对确认框里列出的那组标记生效，
+// 之后又有过打码就整个不生效；撤销过的标记留有墓碑，迟到或重放的登记（旧草稿、断网重试）不会让它复活。打码没有完成（撤销、放弃）
+// 时作废那个标记，它从全部版本上一并去掉，别的打码不动。
 const (
-	// CodeAttachmentWithheld 表示消息里有主人打过码、还没恢复的附件（409；Body 为 apigen.AttachmentRefsError）。
+	// CodeAttachmentWithheld 表示消息里有没包含全部打码、主人还没确认的附件（409；Body 为 apigen.AttachmentRefsError）。
 	CodeAttachmentWithheld = "attachment_withheld"
+	// CodeWithheldChanged 表示主人确认时看到的打码情况已经变了，确认没有生效（409；Body 为 apigen.WithheldChangedError）。
+	CodeWithheldChanged = "withheld_changed"
 
 	// ComposerDraftWithheld 是不可发送记录变化的推送原因。
 	ComposerDraftWithheld = "withheld"
@@ -81,7 +83,7 @@ func CheckWithheld(ctx context.Context, q *db.Queries, threadID string, refs []s
 		return nil
 	}
 	return attachmentRefsError(CodeAttachmentWithheld,
-		"not sent: an unredacted version of a redacted image is withheld ("+strings.Join(hit, ", ")+"); remove it, or restore it in the composer first", hit)
+		"not sent: this version of a redacted image does not include every redaction and is withheld ("+strings.Join(hit, ", ")+"); remove it, or confirm it in the composer first", hit)
 }
 
 // withoutWithheldImages 用于附件没投递成、消息仍降级发出时：附件里有不可发送的（或查不出来）就去掉帧里的全部内联图片——
@@ -109,7 +111,7 @@ func withheldScope(threadID string) *string {
 
 // getWithheld 读一个输入框现有的记录。
 func getWithheld(ctx context.Context, q *db.Queries, threadID string) (apigen.WithheldAttachments, error) {
-	out := apigen.WithheldAttachments{Items: []apigen.WithheldAttachment{}}
+	out := apigen.WithheldAttachments{Items: []apigen.WithheldAttachment{}, Redactions: []apigen.WithheldRedaction{}}
 	rows, err := q.ListWithheldMarks(ctx, threadID)
 	if err != nil {
 		return out, err
@@ -121,13 +123,64 @@ func getWithheld(ctx context.Context, q *db.Queries, threadID string) (apigen.Wi
 		}
 		out.Items = append(out.Items, apigen.WithheldAttachment{Ref: r.Ref, Marks: []string{r.Mark}})
 	}
-	out.Rev, err = q.GetWithheldRev(ctx)
-	return out, err
+	if out.Rev, err = q.GetWithheldRev(ctx); err != nil || len(out.Items) == 0 {
+		return out, err
+	}
+	w := withheldWriter{q: q, scope: threadID}
+	refs := make([]string, len(out.Items))
+	for i, it := range out.Items {
+		refs[i] = it.Ref
+	}
+	f, err := w.loadFamily(ctx, w.nodes(refs))
+	if err != nil {
+		return out, err
+	}
+	seen := map[string]bool{}
+	for i, n := range w.nodes(refs) {
+		out.Items[i].Redacted = len(f.redactions(n)) > 0
+		for _, m := range out.Items[i].Marks {
+			if seen[m] || strings.HasPrefix(m, unsureMark) {
+				continue
+			}
+			seen[m] = true
+			r, err := w.describe(ctx, f, m, f.marks[n][m].at)
+			if err != nil {
+				return out, err
+			}
+			out.Redactions = append(out.Redactions, r)
+		}
+	}
+	return out, nil
 }
 
-// WithheldInput 是一次登记（Release 为假）或恢复。Withdraw 只随 Release：这次打码没有完成，标记从全部同源版本上撤回。
+// describe 说明一次打码：画完没有、什么时候画的，画完的是哪份副本（还在的话给出附件，界面据此并排显示）。
+func (w *withheldWriter) describe(ctx context.Context, f *lineageFamily, mark string, at int64) (apigen.WithheldRedaction, error) {
+	r := apigen.WithheldRedaction{Mark: mark, At: at}
+	c, done := f.copyOf(mark)
+	r.Done = done
+	if c == nil {
+		return r, nil
+	}
+	r.At, r.Name = c.CreatedAt, c.Name
+	for _, e := range f.edges {
+		if e.Kind != lineageSame || e.Scope != c.Scope || e.Child != c.Child || e.Parent == e.Child {
+			continue
+		}
+		if a, err := w.access(ctx, e.Parent); err != nil {
+			return r, err
+		} else if a == refUsable {
+			r.Ref = &e.Parent
+			break
+		}
+	}
+	return r, nil
+}
+
+// WithheldInput 是一次登记（Release 为假）或确认。Withdraw 只随 Release：这次打码没有完成，标记从全部同源版本上作废。
 type WithheldInput struct {
-	Refs, Marks       []string
+	Refs, Marks []string
+	// SeenRev 是主人确认时界面上那份记录的版本。
+	SeenRev           int64
 	Device            string
 	Release, Withdraw bool
 }
@@ -140,8 +193,6 @@ func (in WithheldInput) check() error {
 		return errf(CodeInvalidComposerDraft, "refs must be 1-64 attachment ids or draft item keys")
 	case len(in.Marks) == 0 || len(in.Marks) > maxWithheldMarks || slices.ContainsFunc(in.Marks, func(m string) bool { return !withheldMarkRE.MatchString(m) }):
 		return errf(CodeInvalidComposerDraft, "marks must be 1-64 strings of [A-Za-z0-9:_-]")
-	case in.Withdraw && slices.ContainsFunc(in.Marks, func(m string) bool { return strings.HasPrefix(m, copyMark) || strings.HasPrefix(m, unsureMark) }):
-		return errf(CodeInvalidComposerDraft, "only the mark of an unfinished redaction can be withdrawn")
 	}
 	return nil
 }
@@ -157,9 +208,9 @@ func (s *Service) SetWithheld(ctx context.Context, threadID string, in WithheldI
 		}
 		switch {
 		case in.Withdraw:
-			return w.withdraw(ctx, in.Refs, in.Marks)
+			return w.abandon(ctx, in.Refs, in.Marks)
 		case in.Release:
-			return w.release(ctx, in.Refs, in.Marks)
+			return w.confirm(ctx, in.Refs, in.Marks, in.SeenRev)
 		}
 		return w.withhold(ctx, in.Refs, in.Marks)
 	})
@@ -291,7 +342,83 @@ func (w *withheldWriter) add(ctx context.Context, scope, ref, mark string, st ma
 	return nil
 }
 
-// release 恢复这些版本：撤销列出的标记，还没到的留下墓碑。同一份内容的 key 与附件 id 一起恢复，同源的其他版本不动。
+// confirm 是主人看过之后明确要发送一个版本：只对这一份内容（它的条目 key 与附件 id）、只对确认时列出的标记生效。确认框打开之后
+// 有过别的打码（哪怕后来又放弃了）就整个不生效，由主人重新看；所以迟到、重放的确认既不会放行后来的打码，被拒绝过的也不会再生效。
+func (w *withheldWriter) confirm(ctx context.Context, refs, marks []string, seenRev int64) error {
+	f, err := w.loadFamily(ctx, w.nodes(refs))
+	if err != nil {
+		return err
+	}
+	var same []lineageNode
+	var file *lineageNode
+	for _, n := range w.nodes(refs) {
+		if n.scope == "" {
+			if file == nil {
+				file = &n
+			} else if !slices.Contains(f.sameAs(*file), n) {
+				return errf(CodeInvalidComposerDraft, "refs must be one image")
+			}
+		}
+		for _, v := range f.sameAs(n) {
+			if !slices.Contains(same, v) {
+				same = append(same, v)
+			}
+		}
+	}
+	active := map[string]bool{}
+	changed := false
+	for _, v := range same {
+		for m, st := range f.marks[v] {
+			listed := slices.Contains(marks, m)
+			if !st.released {
+				active[m] = true
+			}
+			changed = changed || !listed && (!st.released || st.rev > seenRev)
+		}
+	}
+	if len(active) == 0 {
+		return nil // 已经确认过，或标记都已作废
+	}
+	if changed {
+		rec, err := getWithheld(ctx, w.q, w.scope)
+		if err != nil {
+			return err
+		}
+		e := errf(CodeWithheldChanged, "not confirmed: this image was redacted again; look at it once more")
+		e.Body = apigen.WithheldChangedError{Code: e.Code, Message: e.Message, Withheld: rec}
+		return e
+	}
+	return w.release(ctx, refs, slices.Collect(maps.Keys(active)))
+}
+
+// abandon 作废没有画完的打码。画完的打码（副本进过草稿或已上传）不能作废。
+func (w *withheldWriter) abandon(ctx context.Context, refs, marks []string) error {
+	f, err := w.loadFamily(ctx, w.nodes(refs))
+	if err != nil {
+		return err
+	}
+	for _, m := range marks {
+		if drawingMark(m) {
+			continue
+		}
+		c, done := f.copyOf(m)
+		if c == nil {
+			// 登记来源的请求可能没送到：服务端没见过的副本照样留下墓碑；见过的必须在这个家族里
+			key, ok := strings.CutPrefix(m, copyMark)
+			edges, err := w.q.ListLineageOfRef(ctx, key)
+			if err != nil {
+				return err
+			}
+			done = !ok || len(edges) > 0
+		}
+		if done {
+			return errf(CodeInvalidComposerDraft, "only the mark of an unfinished redaction can be withdrawn")
+		}
+	}
+	return w.withdraw(ctx, refs, marks)
+}
+
+// release 在这些版本上撤销列出的标记，还没到的留下墓碑。同一份内容的 key 与附件 id 一起，同源的其他版本不动。
 func (w *withheldWriter) release(ctx context.Context, refs, marks []string) error {
 	if err := w.nextRev(ctx); err != nil {
 		return err

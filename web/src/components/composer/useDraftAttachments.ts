@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { encodeSyncState } from "../../lib/composer-sync-state";
 import {
@@ -11,10 +11,10 @@ import {
 import { ensureComposerSync } from "../../state/composer-sync";
 import { showToast } from "../../state/toasts";
 import {
-	getWithheld,
-	releaseAttachments,
-	withheldMarks,
-	withheldRefs,
+	confirmAttachment,
+	type WithheldDetail,
+	withdrawMarks,
+	withheldDetail,
 } from "../../state/withheld";
 import { describeError } from "../ui/primitives";
 import {
@@ -22,6 +22,16 @@ import {
 	syncedAttachments,
 	useAttachments,
 } from "./attachments-core";
+
+/** 主人处理不可发送的图片。 */
+export interface WithheldReview {
+	/** 这份图片眼下的情况；确认框打开时取一次，确认只对取到的这份生效 */
+	detail: (key: string) => WithheldDetail | undefined;
+	/** 确认发送；返回 false 表示之后又有打码，没有生效，要重新看 */
+	confirm: (seen: WithheldDetail) => Promise<boolean>;
+	/** 放弃一次没画完的打码 */
+	abandon: (seen: WithheldDetail, mark: string) => Promise<void>;
+}
 
 /** draftId 是首页或线程的草稿键，上传只有在线程已存在时才带 threadId。 */
 export function useDraftAttachments(
@@ -47,25 +57,32 @@ export function useDraftAttachments(
 		},
 	});
 	const { items } = att;
-	/** 主人明确要求发送这个版本：撤销它眼下看得到的全部标记，同一张图的其他版本不动。没存上时附件仍不可发送。 */
-	const release = useCallback(
-		(key: string) => {
-			const item = items.find((i) => i.key === key);
-			if (!item) return;
-			void releaseAttachments(
-				draftId,
-				withheldRefs(item),
-				withheldMarks(getWithheld(draftId), item),
-			).catch((e: unknown) =>
-				showToast({
-					tone: "err",
-					text: t("attachments.restoreFailed", { error: describeError(e, t) }),
-				}),
-			);
-		},
-		[items, draftId, t],
-	);
-	return { ...att, release };
+	/** 附件条上处理不可发送的图片。没存上时说明原因，附件仍不可发送。 */
+	const review = useMemo((): WithheldReview => {
+		const failed = (e: unknown) => {
+			showToast({
+				tone: "err",
+				text: t("attachments.restoreFailed", { error: describeError(e, t) }),
+			});
+		};
+		return {
+			detail: (key) => {
+				const item = items.find((i) => i.key === key);
+				return item && withheldDetail(draftId, item);
+			},
+			confirm: async (seen) => {
+				try {
+					return await confirmAttachment(draftId, seen);
+				} catch (e) {
+					failed(e);
+					return true;
+				}
+			},
+			abandon: (seen, mark) =>
+				withdrawMarks(draftId, seen.refs, [mark]).catch(failed),
+		};
+	}, [items, draftId, t]);
+	return { ...att, review };
 }
 
 /** 排在 editorText 之后，保证回退带回的附件占位插进新正文。 */
