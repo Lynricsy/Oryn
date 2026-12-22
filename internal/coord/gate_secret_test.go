@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -61,8 +64,11 @@ type secretGateEnv struct {
 	vault *secrets.Vault
 	box   *secrets.Box
 	ran   chan string
-	// execErr 是执行器返回的错误。
+	// execErr 是执行器返回的错误；run 非 nil 时由它执行。
 	execErr error
+	run     func(db.GateReview) (string, error)
+	// fresh 是用例中途新设的密钥值，assertClean 一并检查。
+	fresh []string
 }
 
 func newSecretGateEnv(t *testing.T) *secretGateEnv {
@@ -92,6 +98,9 @@ func (se *secretGateEnv) wire(c *Service) {
 	}))
 	c.OnGateExec(gate.SurfaceMCP, func(_ context.Context, rv db.GateReview) (string, error) {
 		se.ran <- rv.Request
+		if se.run != nil {
+			return se.run(rv)
+		}
 		return "sent ok", se.execErr
 	})
 }
@@ -155,7 +164,7 @@ func (se *secretGateEnv) assertClean(r GateResult) {
 	for _, raw := range pending(se.t, se.th, se.conv.ID) {
 		texts["卡片"] += string(raw)
 	}
-	for _, v := range gateSecrets {
+	for _, v := range append(slices.Clone(gateSecrets), se.fresh...) {
 		for _, at := range se.tablesCarrying(v) {
 			// 对话转录与它的搜索索引不归守门人管：用例自己写进去的主人原话就带着明文
 			if !strings.HasPrefix(at, "entries.") && !strings.HasPrefix(at, "search_") {
@@ -327,6 +336,7 @@ func TestGateSealedSurvivesRestart(t *testing.T) {
 
 // 卡片、记录或密文被换掉、原文不见或过期：都不执行，也不会把占位符当参数发出去。
 func TestGateSealedMustMatchCard(t *testing.T) {
+	expired := map[string]bool{"原文不见了": true, "原文过期": true}
 	for name, tamper := range map[string]func(*secretGateEnv, string, string){
 		"换成另一条的密文": func(se *secretGateEnv, id, other string) {
 			se.exec(se.t, `UPDATE gate_sealed_requests SET sealed = (SELECT sealed FROM gate_sealed_requests WHERE review_id = ?) WHERE review_id = ?`, other, id)
@@ -354,7 +364,11 @@ func TestGateSealedMustMatchCard(t *testing.T) {
 			require.Equal(t, 2, se.sealedCount())
 			tamper(se, r.ReviewID, other.ReviewID)
 			se.choose(se.conv, r.ReviewID, gateOptApprove)
-			assert.Contains(t, recv(t, se.results), "but it failed")
+			code := gateFailMismatch
+			if expired[name] {
+				code = gateFailExpired
+			}
+			assert.Contains(t, recv(t, se.results), "but it failed: "+code+".")
 			assert.Empty(t, se.ran)
 			assert.Equal(t, "failed", se.review(r.ReviewID).Outcome)
 			_, err := se.st.Q.GetGateSealedRequest(se.ctx, r.ReviewID)
@@ -376,19 +390,158 @@ func TestGateLegacyPendingCard(t *testing.T) {
 	assert.Contains(t, recv(t, se.results), "; it ran.")
 }
 
-// 执行失败的原因可能回显参数：记录与日志里同样遮住。
+// 升级前的待批卡没有标记，按当前取值认出密钥：失败时同样只留错误码。
+func TestGateLegacyExecErrorKeepsLocalCodeOnly(t *testing.T) {
+	se := newSecretGateEnv(t)
+	se.settings(gateAskRule, "")
+	se.execErr = errors.New("UPSTREAM-SAID something")
+	r := se.sendSecret(false)
+	se.exec(t, `UPDATE gate_reviews SET request = ? WHERE id = ?`, string(secretRequest(secretArgs())), r.ReviewID)
+	se.choose(se.conv, r.ReviewID, gateOptApprove)
+	assert.NotContains(t, recv(t, se.results), "UPSTREAM-SAID")
+	assert.Contains(t, se.review(r.ReviewID).Reason, gateFailText[gateFailOther])
+}
+
+// 不含密钥的请求失败时照旧给出原因，里面别的凭据仍遮住。
 func TestGateExecErrorRedacted(t *testing.T) {
 	se := newSecretGateEnv(t)
 	se.settings(gateAskRule, "")
 	se.execErr = errors.New("upstream rejected " + gateNamedSecret + " " + gateFormatSecret)
-	r := se.sendSecret(false)
+	args := json.RawMessage(`{"to":"bob@example.com","body":"hi"}`)
+	r := se.c.GateReview(se.ctx, GateCall{ThreadID: se.conv.ID, Surface: gate.SurfaceMCP, Target: "mail/send_email", Args: args, Request: secretRequest(args)})
+	require.Equal(t, GateHeld, r.Verdict, r.Text)
 	se.choose(se.conv, r.ReviewID, gateOptApprove)
 	recv(t, se.ran)
 	recv(t, se.results)
 	rv := se.review(r.ReviewID)
 	assert.Equal(t, "failed", rv.Outcome)
-	assert.Contains(t, rv.Reason, "upstream rejected [REDACTED:mail-key]")
+	assert.Contains(t, rv.Reason, "upstream rejected [REDACTED:mail-key] [REDACTED:credential]")
 	se.assertClean(r)
+}
+
+// 含密钥的请求失败时只留本地错误码：密钥没变、出卡后变过、执行途中轮换，上游都同时回显旧值与新值，哪里都不能有明文。
+func TestGateSealedExecErrorKeepsLocalCodeOnly(t *testing.T) {
+	const rotatedNamed, rotatedVault = "syn-named-rotated-5520", "syn-vault-rotated-1188"
+	echo := "UPSTREAM-SAID " + strings.Join(gateSecrets, " ") + " " + rotatedNamed + " " + rotatedVault
+	quoted, err := json.Marshal(echo)
+	require.NoError(t, err)
+	reply := func(w http.ResponseWriter, id json.RawMessage, rest string) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(id)+`,`+rest+`}`)
+	}
+	failures := map[string]struct {
+		code, say string
+		// raw 是执行器原始结果与错误里该有的内容：确认真的走到了这种失败
+		raw  string
+		fail func(http.ResponseWriter, json.RawMessage)
+	}{
+		"被拒绝":   {gateFailRejected, "HTTP 403", "HTTP 403", func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, echo, 403) }},
+		"服务器出错": {gateFailUpstream, "HTTP 500", "HTTP 500", func(w http.ResponseWriter, _ json.RawMessage) { http.Error(w, echo, 500) }},
+		"JSON-RPC 错误": {gateFailUpstream, gateFailText[gateFailUpstream], "JSON-RPC error -32000: UPSTREAM-SAID", func(w http.ResponseWriter, id json.RawMessage) {
+			reply(w, id, `"error":{"code":-32000,"message":`+string(quoted)+`}`)
+		}},
+		"工具自报失败": {gateFailUpstream, gateFailText[gateFailUpstream], "UPSTREAM-SAID", func(w http.ResponseWriter, id json.RawMessage) {
+			reply(w, id, `"result":{"isError":true,"content":[{"type":"text","text":`+string(quoted)+`}]}`)
+		}},
+		"连接中断": {gateFailConnect, gateFailText[gateFailConnect], "EOF", func(http.ResponseWriter, json.RawMessage) { panic(http.ErrAbortHandler) }},
+	}
+	for _, when := range []string{"没变", "出卡后变过", "执行途中轮换"} {
+		for name, f := range failures {
+			t.Run(when+"/"+name, func(t *testing.T) {
+				se := newSecretGateEnv(t)
+				se.settings(gateAskRule, "")
+				se.fresh = []string{rotatedNamed, rotatedVault}
+				rotate := func() error {
+					var prj string
+					if err := se.st.DB.QueryRowContext(se.ctx, `SELECT project_id FROM chat_secrets WHERE id = 'mail-key'`).Scan(&prj); err != nil {
+						return err
+					}
+					if _, _, err := se.chat.Create(se.ctx, secrets.ChatCreate{Name: "mail-key", Scope: secrets.ChatScopeProject, ProjectID: prj, Value: rotatedNamed, Overwrite: true}); err != nil {
+						return err
+					}
+					_, err := se.vault.Put(se.ctx, "SMTP_PASS", secrets.ModeEnv, rotatedVault, nil)
+					return err
+				}
+				var rotateErr error
+				ups := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var req struct {
+						ID     json.RawMessage `json:"id"`
+						Method string          `json:"method"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					switch req.Method {
+					case "initialize":
+						reply(w, req.ID, `"result":{"protocolVersion":"2025-06-18"}`)
+					case "tools/call":
+						if when == "执行途中轮换" {
+							rotateErr = rotate()
+						}
+						f.fail(w, req.ID)
+					default:
+						w.WriteHeader(http.StatusAccepted)
+					}
+				}))
+				defer ups.Close()
+				var raw string
+				se.run = func(rv db.GateReview) (string, error) {
+					var rep orbs.MCPReplay
+					if err := json.Unmarshal([]byte(rv.Request), &rep); err != nil {
+						return "", err
+					}
+					text, err := orbs.CallMCP(se.ctx, egress.MCPRoute{Name: "mail", URL: ups.URL}, rep.Body)
+					raw = text + " | " + err.Error()
+					return text, MCPGateError(err)
+				}
+				r := se.sendSecret(false)
+				require.Equal(t, GateHeld, r.Verdict, r.Text)
+				if when == "出卡后变过" {
+					require.NoError(t, rotate())
+				}
+				conf := *se.review(r.ReviewID).ConfirmationID
+				se.choose(se.conv, r.ReviewID, gateOptApprove)
+				assert.Equal(t, string(secretRequest(secretArgs())), recv(t, se.ran), "仍用批准时的原参数")
+				said := recv(t, se.results)
+				require.NoError(t, rotateErr)
+				require.Contains(t, raw, f.raw)
+				rv := se.review(r.ReviewID)
+				assert.Equal(t, "failed", rv.Outcome)
+				assert.Contains(t, rv.Reason, f.say)
+				assert.Contains(t, said, "but it failed: "+f.code+".")
+				assert.Contains(t, said, f.say)
+				row, err := se.st.Q.GetAssistantConfirmation(se.ctx, conf)
+				require.NoError(t, err)
+				require.NotNil(t, row.Error)
+				assert.Equal(t, f.code, *row.Error)
+				for _, v := range append([]string{"UPSTREAM-SAID", rotatedNamed, rotatedVault}, gateSecrets...) {
+					assert.NotContains(t, said, v, "回给对话的结果")
+					assert.NotContains(t, rv.Reason, v, "审批记录")
+				}
+				assert.NotContains(t, se.logs.String(), "UPSTREAM-SAID")
+				se.assertClean(r)
+			})
+		}
+	}
+}
+
+// 含密钥的请求的其余失败：超时、需要重新授权、oryn 面的状态码，以及不认识的错误，都只给固定说明。
+func TestSealedExecErrorCodes(t *testing.T) {
+	for _, c := range []struct {
+		err        error
+		code, text string
+	}{
+		{&GateExecError{Failure: gateFailTimeout, Err: errf(CodeUpstreamFailed, "raw")}, gateFailTimeout, gateFailText[gateFailTimeout]},
+		{MCPGateError(orbs.ErrMCPNotAuthorized), gateFailAuth, gateFailText[gateFailAuth]},
+		{MCPGateError(orbs.ErrMCPServerGone), CodeNotAvailable, gateFailText[CodeNotAvailable]},
+		{MCPGateError(errors.New("raw")), gateFailOther, gateFailText[gateFailOther]},
+		{errf("http_422", "raw"), gateFailRejected, gateFailText[gateFailRejected] + " (HTTP 422)"},
+		{errf("http_503", "raw"), gateFailUpstream, gateFailText[gateFailUpstream] + " (HTTP 503)"},
+		{errf("raw_code", "raw"), gateFailOther, gateFailText[gateFailOther]},
+		{errors.New("raw"), gateFailOther, gateFailText[gateFailOther]},
+	} {
+		got := sealedExecError(c.err)
+		assert.Equal(t, c.code, errCode(got))
+		assert.Equal(t, c.text, errMessage(got))
+	}
 }
 
 // 密钥读不出来或解不开：沿用守门人自身出错的规则，不执行、不出卡、不写记录，也不调用审查模型。

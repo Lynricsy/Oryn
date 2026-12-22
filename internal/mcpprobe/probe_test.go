@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -371,5 +372,39 @@ func TestCallToolRPCError(t *testing.T) {
 		assert.Less(t, len(msg), 300)
 		log, _, _, _ := f.calls()
 		assert.Equal(t, "DELETE", log[len(log)-1], "出错时仍结束会话")
+	}
+}
+
+// 失败的类别只由本地判定，且脱敏后仍取得到；状态码只在 HTTP 失败时给出。
+func TestErrorReason(t *testing.T) {
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	for name, c := range map[string]struct {
+		h      http.Handler
+		reason Reason
+		status int
+	}{
+		"被拒绝": {status(403), ReasonHTTP, 403},
+		"出错":  {status(502), ReasonHTTP, 502},
+		"断开":  {http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }), ReasonConnect, 0},
+		"超时": {http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}), ReasonTimeout, 0},
+		"应答读不懂":       {http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") }), ReasonResponse, 0},
+		"JSON-RPC 错误": {&fakeServer{callErr: "nope"}, ReasonRPC, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(c.h)
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			_, err := CallTool(ctx, nil, srv.URL, authHdr, "send_item", nil)
+			var pe *Error
+			require.ErrorAs(t, err, &pe)
+			assert.Equal(t, c.reason, pe.Reason, err.Error())
+			assert.Equal(t, c.status, pe.Status)
+		})
 	}
 }
