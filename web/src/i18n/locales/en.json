@@ -8078,7 +8078,7 @@
 		"paused": "Paused",
 		"pausedArchived": "The thread is archived, so this schedule is paused.",
 		"pausedBotArchived": "Its bot is archived, so this schedule is paused; it resumes when the bot is unarchived.",
-		"pausedOutOfScope": "The Space coordinator set this schedule, but the thread is no longer in that Space or its project, so it is paused. Resume it to keep it running as your own schedule, or delete it.",
+		"pausedOutOfScope": "The Space coordinator set this schedule. Its thread left that Space and its project, so it was paused and will not resume on its own. You can resume or delete it at any time; once the thread is back, the coordinator can resume it too. If you resume it before then, it becomes your own schedule.",
 		"autoPaused": "Paused after repeated failures",
 		"autoPausedHint": "{{n}} failures in a row. Check the errors in recent runs, then turn it back on.",
 		"pausedReason": {

@@ -1069,8 +1069,10 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	}
 	state, outcome := confirmRejected, "denied"
 	var openErr error
+	secret := false
 	if approve {
 		state, outcome = confirmApproved, "approved"
+		secret = s.gateCarriesSecret(ctx, rv.ThreadID, rv.Request)
 		// 先取原文再改状态：记录一离开待批状态，加密原文就在同一事务里删除
 		rv.Request, openErr = s.gateOriginal(ctx, rv)
 	}
@@ -1110,6 +1112,10 @@ func (s *Service) gateAnswered(ctx context.Context, row db.AssistantConfirmation
 	}
 	why := ""
 	if err != nil {
+		if secret {
+			// 上游可能回显密钥：以下的记录、日志与回给 Bot 的结果都只见本地错误码
+			detail, err = "", sealedExecError(err)
+		}
 		code := errCode(err)
 		why = s.maskExecError(ctx, rv.ThreadID, err)
 		reason := joinSentences(rv.Reason, "Execution failed: "+why)

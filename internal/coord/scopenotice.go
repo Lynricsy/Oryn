@@ -78,8 +78,8 @@ func (s *Service) tellOutOfScope(ctx context.Context, conv, thread, gen string, 
 	}
 	text := reportText(thread, gen, outcomeOutOfScope, reportBody{Outcome: outcomeOutOfScope,
 		Error: thread + " is no longer within the scope you can access: it left this Space or the Space's project. " +
-			"Nothing it says is delivered to you while that lasts, and this is said only once. Schedules you set on it are paused; " +
-			"set_schedule can still pause or delete them by threadId."})
+			"Nothing it says is delivered to you while that lasts, and this is said only once. Schedules you set on it are paused and never resume on their own; " +
+			"set_schedule can still pause or delete them by threadId, and can resume them once the thread is back within scope."})
 	if _, err := s.autoDeliverFn(ctx, conv, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
 		s.forgetScopeNotice(ctx, thread, conv)
 		return false, err
