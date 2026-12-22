@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +34,16 @@ func (f *fakeTodos) Add(_ context.Context, projectID string, in todos.AddInput) 
 	f.projs = append(f.projs, projectID)
 	f.adds = append(f.adds, in)
 	return apigen.ProjectTodo{ID: "ptd_new", Text: in.Text, Origin: in.Origin}, nil
+}
+
+func (f *fakeTodos) Get(context.Context, string, string) (apigen.ProjectTodo, error) {
+	return apigen.ProjectTodo{}, errors.New("not used")
+}
+
+func (f *fakeTodos) SpaceEditors(context.Context, string) ([]string, error) { return nil, nil }
+
+func (f *fakeTodos) EditBySpace(context.Context, string, string, todos.SpaceEdit) (apigen.ProjectTodo, error) {
+	return apigen.ProjectTodo{}, errors.New("not used")
 }
 
 func (f *fakeTodos) EditOwn(_ context.Context, projectID, threadID, id, text string) (apigen.ProjectTodo, error) {

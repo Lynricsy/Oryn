@@ -111,6 +111,12 @@ func TestProjectTodosAPI(t *testing.T) {
 	r = e.do("PATCH", base+"/"+first.ID, c, map[string]any{})
 	assert.Equal(t, 400, r.status)
 
+	// 协调者的改动记录：没改过是空表，别的项目或不存在的待办 404
+	r = e.do("GET", base+"/"+first.ID+"/space-edits", c, nil)
+	assert.Equal(t, 200, r.status)
+	assert.JSONEq(t, `{"edits":[]}`, string(r.body))
+	assert.Equal(t, 404, e.do("GET", base+"/ptd_nope/space-edits", c, nil).status)
+
 	// ⑧ 每次成功的写都通知该项目
 	assert.Len(t, *changed, 9)
 	for _, id := range *changed {

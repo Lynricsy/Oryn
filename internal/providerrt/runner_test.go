@@ -216,6 +216,7 @@ func TestRunnerReportsBaseImageAndResult(t *testing.T) {
 		claimed bool
 	)
 	completed := make(chan apigen.ProviderCompleteRequest, 1)
+	polling := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch {
 		case req.URL.Path == "/provider/v1/hello":
@@ -226,11 +227,17 @@ func TestRunnerReportsBaseImageAndResult(t *testing.T) {
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(apigen.ProviderHelloResponse{ProviderID: "prov_x", LeaseSeconds: 45})
 		case req.URL.Path == "/provider/v1/jobs/claim":
+			// 先读完请求体：net/http 读完之后才监视连接，否则 runner 断开时 req.Context() 不会结束，srv.Close 一直等
+			_, _ = io.Copy(io.Discard, req.Body)
 			mu.Lock()
 			first := !claimed
 			claimed = true
 			mu.Unlock()
 			if !first {
+				select {
+				case polling <- struct{}{}:
+				default:
+				}
 				<-req.Context().Done() // 之后的长轮询一直挂到 runner 退出
 				return
 			}
@@ -257,6 +264,12 @@ func TestRunnerReportsBaseImageAndResult(t *testing.T) {
 	case c = <-completed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("no complete")
+	}
+	// 每次都走到「退出时长轮询还挂着」
+	select {
+	case <-polling:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no second claim")
 	}
 	cancel()
 	require.NoError(t, <-done)

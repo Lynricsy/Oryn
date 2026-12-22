@@ -136,8 +136,41 @@ func Resolve(target, home, cwd string) (string, bool) {
 // 依次返回其 `content[]` 中 `type:"text"` 块里全部图片语法的目标（去重，保持首次出现的顺序，不按媒体过滤）；
 // 其余行返回 nil。content 是字符串或解析失败时同样返回 nil。
 func MessageTargets(line []byte) []string {
-	// 绝大多数行没有图片语法：先做子串预筛，免得每行都反序列化（`!`、`[` 在 JSON 字符串里不转义）
-	if !bytes.Contains(line, []byte("![")) || !bytes.Contains(line, []byte(`"assistant"`)) {
+	return messageTargets(line, "![", Targets)
+}
+
+// MessageLinkTargets 同 MessageTargets，另外收集普通链接的目标。
+func MessageLinkTargets(line []byte) []string {
+	return messageTargets(line, "](", LinkTargets)
+}
+
+// Link 返回指向 target 的 Markdown：媒体（按扩展名）用图片语法内嵌显示，其余用普通链接。文字与目标里的特殊字符都转义，
+// 用 LinkTargets 与 Web 解析得到的目标逐字等于 target。
+func Link(text, target string) string {
+	bang := ""
+	if _, _, ok := MediaOfName(target); ok {
+		bang = "!"
+	}
+	return bang + "[" + escapePunct(text, "\\[]`*_<>&!~$") + "](<" + escapePunct(target, "\\<>&") + ">)"
+}
+
+func escapePunct(s, set string) string {
+	if !strings.ContainsAny(s, set) {
+		return s
+	}
+	var b strings.Builder
+	for i := range len(s) {
+		if strings.IndexByte(set, s[i]) >= 0 {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func messageTargets(line []byte, marker string, targets func(string) []string) []string {
+	// 绝大多数行没有这种语法：先做子串预筛，免得每行都反序列化（`!`、`[` 在 JSON 字符串里不转义）
+	if !bytes.Contains(line, []byte(marker)) || !bytes.Contains(line, []byte(`"assistant"`)) {
 		return nil
 	}
 	var m struct {
@@ -163,7 +196,7 @@ func MessageTargets(line []byte) []string {
 		if b.Type != "text" {
 			continue
 		}
-		for _, t := range Targets(b.Text) {
+		for _, t := range targets(b.Text) {
 			if !seen[t] {
 				seen[t] = true
 				out = append(out, t)

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/embedref"
 	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -62,6 +63,7 @@ type fileItem struct {
 	Scope          string `json:"scope"`
 	Source         string `json:"source"`
 	Path           string `json:"path,omitempty"`
+	Link           string `json:"link,omitempty"` // 只给 Space 协调者：写进回复就能把文件给主人看的 Markdown
 	SourceThreadID string `json:"sourceThreadId,omitempty"`
 	CreatedAt      int64  `json:"createdAt"`
 }
@@ -190,7 +192,35 @@ func (s *Service) toolListFiles(ctx context.Context, c toolCtx) (any, error) {
 			items[i].Path = ""
 		}
 	}
+	if c.Kind == threads.KindSpace {
+		if err := s.linkFiles(ctx, c, list, items); err != nil {
+			return nil, err
+		}
+	}
 	return fileList{Files: items}, nil
+}
+
+// linkFiles 给 Space 协调者的清单填 link。文件名带着要遮住的值时不给：写法里的转义会让出口的脱敏认不出它，
+// 遮过的路径又指不到文件。
+func (s *Service) linkFiles(ctx context.Context, c toolCtx, list []library.File, items []fileItem) error {
+	var sources []string
+	for _, f := range list {
+		for _, id := range []string{f.ThreadID, f.SourceThreadID} {
+			if id != "" && !slices.Contains(sources, id) {
+				sources = append(sources, id)
+			}
+		}
+	}
+	red, err := s.readRedactor(ctx, c.reader(), sources...)
+	if err != nil {
+		return err
+	}
+	for i, f := range list {
+		if p := library.SandboxPath(f); f.Bound && f.Size <= embedref.MaxBytes && red.Text(p) == p {
+			items[i].Link = embedref.Link(f.Name, p)
+		}
+	}
+	return nil
 }
 
 // ---- share_file ----

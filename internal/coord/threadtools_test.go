@@ -221,7 +221,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models、abort_thread、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -235,10 +235,11 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolAbortThread, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
 		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes, ToolSearchHistory), slices.Collect(maps.Keys(space)))
 	bound := names(ToolDefs(ToolSet{InSpace: true, SpaceProject: true}))
-	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多三个只读工具")
+	assert.ElementsMatch(t, append(slices.Collect(maps.Keys(space)), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments,
+		ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo), slices.Collect(maps.Keys(bound)), "绑定了项目的 Space 只多 artifact 的三个只读工具与待办工具")
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,
@@ -284,6 +285,7 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 	spaceOnly := []string{
 		ToolReadThreadActivity, ToolGetThreadStatus, // #243
 		ToolListModels, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes,
+		ToolAbortThread, // #280
 	}
 	unbound := append([]string{
 		ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
@@ -292,10 +294,11 @@ func TestSpaceAgentProfileTools(t *testing.T) {
 		ToolSearchHistory,
 	}, spaceOnly...)
 	assert.ElementsMatch(t, unbound, names(e.spaceChat(e.space("Alone", "")).ID))
-	assert.ElementsMatch(t, append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), // #275
+	todoTools := []string{ToolListTodos, ToolAddTodo, ToolUpdateTodo, ToolCompleteTodo}                                                         // #269
+	assert.ElementsMatch(t, append(append(slices.Clone(unbound), ToolListArtifacts, ToolReadArtifact, ToolReadArtifactComments), todoTools...), // #275
 		names(e.spaceChat(e.space("Bound", e.project("demo"))).ID))
 	asst := names(e.assistant().ID)
-	for _, n := range spaceOnly {
+	for _, n := range append(spaceOnly, todoTools...) {
 		assert.NotContains(t, asst, n)
 	}
 }
@@ -312,7 +315,7 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	assert.Empty(t, removed.FindAllString(a, -1), "提示词不提已删除的工具")
 	sp := SystemPrompt(&apigen.Space{Name: "S"}, "", "T-2", true)
 	assert.Contains(t, sp, "\n"+spaceLimits+"\n")
-	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+"\n\nRules:")
+	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+spaceAbortHowTo+"\n\nRules:")
 	assert.NotContains(t, sp, "skill://oryn")
 	assert.NotContains(t, sp, "oryn{op")
 	assert.NotContains(t, sp, "confirmation")

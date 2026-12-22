@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 // Remote 是 orb 侧的两个 sync 接口。
@@ -398,25 +399,16 @@ type trees struct{ index, work string }
 func (g *repo) localTrees(owned []string) (trees, error) {
 	var t trees
 	idx := g.path(indexName)
+	_ = os.Remove(idx) // 上次中途被杀时的残留
 	defer os.Remove(idx)
 	env := []string{"GIT_INDEX_FILE=" + idx}
-	if b, err := os.ReadFile(g.path("index")); err == nil {
-		if err := os.WriteFile(idx, b, 0o600); err != nil {
-			return t, err
-		}
-		// 副本沿用原索引的 mtime：git 只对 mtime 不早于索引文件的条目（racy-git）复查内容，副本若带着「现在」的
-		// mtime，与原索引同一秒写入的同大小改动会被当成 stat 未变而漏报（本地改动保护失效）。
-		fi, err := os.Stat(g.path("index"))
-		if err != nil {
-			return t, err
-		}
-		if err := os.Chtimes(idx, fi.ModTime(), fi.ModTime()); err != nil {
-			return t, err
-		}
-	} else if _, err := g.git(env, "read-tree", "HEAD"); err != nil {
+	err := gitindex.Copy(g.path("index"), idx)
+	if errors.Is(err, os.ErrNotExist) {
+		_, err = g.git(env, "read-tree", "HEAD")
+	}
+	if err != nil {
 		return t, err
 	}
-	var err error
 	if t.index, err = g.git(env, "write-tree"); err != nil {
 		return t, err
 	}

@@ -3607,10 +3607,60 @@ function registerTurnSnapshots(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => tail);
 }
 
+// Space 协调者中止自己派出的线程（M56 G1）。Core 的 abort 不带回合标识，控制面核对之后、abort 到达之前可能已经换了回合；
+// 所以由控制面经 oryn_tool_call 调这个隐藏工具（不进模型的工具表），在 agent 进程里再核对一次，一致才中止。
+// turn 是当前回合最近一条 user / custom 输入的时间戳，与控制面按同一规则取自 message_start（internal/threads/stopturn.go）。
+const STOP_TURN_TOOL = "oryn_stop_turn";
+const STOP_NOTICE_TYPE = "oryn-coordinator-stop";
+
+function registerStopTurn(pi: ExtensionAPI) {
+	const z = pi.zod;
+	let running = false;
+	let turn = 0;
+	pi.on("agent_start", (_event, ctx) => {
+		if (ctx?.agent.kind === "main") running = true;
+	});
+	pi.on("message_start", (event, ctx) => {
+		if (ctx?.agent.kind !== "main" || !running) return;
+		const m = event.message;
+		if (m.role === "user" || m.role === "custom") turn = m.timestamp;
+	});
+	pi.on("agent_end", (event, ctx) => {
+		if (ctx?.agent.kind !== "main" || event.willContinue) return;
+		running = false;
+		turn = 0;
+	});
+	pi.registerTool({
+		name: STOP_TURN_TOOL,
+		label: "中止本回合",
+		description: "Oryn 控制面专用：核对回合后中止。",
+		parameters: z.object({ turn: z.number(), space: z.string(), reason: z.string() }),
+		hidden: true,
+		defaultInactive: true,
+		approval: "read",
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const done = (outcome: "stopped" | "idle" | "changed") => ({ ...textResult(outcome), details: { outcome } });
+			if (ctx.isIdle()) return done("idle");
+			if (turn === 0 || turn !== params.turn) return done("changed");
+			// 核对、写记录与中止之间没有 await：不会换回合。记录不进模型的上下文，回合结束时落盘
+			pi.sendMessage({
+				customType: STOP_NOTICE_TYPE,
+				content: `Space「${params.space}」的协调者中止了本回合。\n原因：${params.reason}`,
+				display: true,
+				excludeFromContext: true,
+				details: { space: params.space, reason: params.reason },
+			});
+			ctx.abort();
+			return done("stopped");
+		},
+	});
+}
+
 export default function orynOrbExtension(pi: ExtensionAPI) {
 	// bash 卡片的 pseudo 视图：orb 与 Runner 都注册（Runner 上的 omp 版本不定，原生模块缺失时自动跳过）
 	registerRoleTools(pi);
 	registerTurnSnapshots(pi);
+	registerStopTurn(pi);
 	registerShellPseudo(pi);
 	const artifacts = registerArtifacts(pi);
 	// 可引用的控制面对象（M51）：orb 与 Runner 都注册

@@ -23,6 +23,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/todos"
 )
 
 // 合成凭据：一个按对话密钥登记，一个在密钥库里，一个只能按格式认出。
@@ -83,7 +84,8 @@ func assertNoSecrets(t *testing.T, text, where string) {
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
 // 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡，
-// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<A> 目标线程的 artifact（标题、文件名、正文与评论带凭据），<R> 协调者笔记当前的修订号。
+// <F> 目标线程存进文件库的共享文件（名称与正文带凭据），<A> 目标线程的 artifact（标题、文件名、正文与评论带凭据），<R> 协调者笔记当前的修订号，
+// <C> 文字干净的待办，<D> 由目标线程登记、文字带凭据的待办（修订号都是 0）。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -130,7 +132,18 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"action":"set","threadId":"<T>","kind":"every","every":"<V>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 		{args: `{"action":"set","mode":"new_thread","name":"x","kind":"every","every":"1h","timezone":"<E>","prompt":"p"}`, code: CodeInvalidSchedule, masked: true},
 	},
+	ToolAbortThread: {{args: `{"threadId":"<T>","reason":"<V> <E>"}`}, {args: `{"threadId":"<T>"}`, code: CodeInvalid},
+		{args: `{"threadId":"<E>","reason":"r"}`, code: CodeForbidden, masked: true}},
 	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolListTodos:    {{args: `{}`, masked: true}, {args: `{"state":"all"}`, masked: true}, {args: `{"state":"<E>"}`, code: CodeInvalid}},
+	ToolAddTodo:      {{args: `{"text":"<V> <E>"}`}, {args: `{"text":" "}`, code: CodeInvalid}},
+	ToolUpdateTodo: {{args: `{"todoId":"<C>","baseRevision":0,"text":"<V> <E>","basis":"<E>"}`},
+		{args: `{"todoId":"<D>","baseRevision":9,"text":"x","basis":"b"}`, code: CodeConflict, masked: true},
+		{args: `{"todoId":"ptd_00000000000000000000000000","baseRevision":0,"text":"x","basis":"b"}`, code: CodeNotFound},
+		{args: `{"todoId":"<E>","baseRevision":0,"text":"x","basis":"b"}`, code: CodeInvalid}},
+	ToolCompleteTodo: {{args: `{"todoId":"<D>","baseRevision":0,"basis":"<E>"}`},
+		{args: `{"todoId":"<D>","baseRevision":9,"basis":"b"}`, code: CodeConflict, masked: true},
+		{args: `{"todoId":"<D>","baseRevision":0}`, code: CodeInvalid}},
 	ToolSearchHistory: {{args: `{"query":"done"}`, masked: true}, {args: `{"query":"use","threadId":"<T>"}`, masked: true},
 		{args: `{"query":"<E>"}`}, {args: `{"query":"done","threadId":"<E>"}`, code: CodeForbidden, masked: true}, {args: `{"query":"done","cursor":"<E>"}`, code: CodeInvalid}},
 	ToolReadSpaceNotes: {{args: `{}`, masked: true}},
@@ -189,6 +202,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	l.chat = l.spaceChat(l.space("s", l.project))
 	l.c.SetMachines(&spaceOrb{rt: handlerRT{leakyOrb{}}})
 	l.lib, _, _ = l.withLibrary()
+	l.c.SetTodos(todos.New(todos.Config{Now: l.clk.Now}, l.st))
 	l.arts = l.withArtifacts()
 	l.readable()
 	return l
@@ -204,7 +218,7 @@ func (l *leakySpace) readable() {
 func (l *leakySpace) target() *strings.Replacer {
 	l.t.Helper()
 	text := untrustedMark + " " + fakeAll
-	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, Title: "t " + text})
+	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, ParentThreadID: l.chat.ID, Title: "t " + text})
 	require.NoError(l.t, err)
 	l.targets[w.ID] = true
 	// search_history 只取引用表里有记录的线程的密钥
@@ -233,7 +247,11 @@ func (l *leakySpace) target() *strings.Replacer {
 		return q.SetSpaceAgentNotes(l.ctx, db.SetSpaceAgentNotesParams{SpaceID: *l.chat.SpaceID, Notes: untrustedMark + " " + fakeShared, BaseRevision: n.NotesRevision})
 	})
 	require.NoError(l.t, err)
-	return strings.NewReplacer("<A>", art.ID, "<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+	clean, err := l.c.todos.Add(l.ctx, l.project, todos.AddInput{Text: "clean", Origin: apigen.ProjectTodoOriginOwner})
+	require.NoError(l.t, err)
+	dirty, err := l.c.todos.Add(l.ctx, l.project, todos.AddInput{Text: "todo " + text, Origin: apigen.ProjectTodoOriginAgent, SourceThreadID: w.ID})
+	require.NoError(l.t, err)
+	return strings.NewReplacer("<A>", art.ID, "<C>", clean.ID, "<D>", dirty.ID, "<F>", file.ID, "<R>", strconv.FormatInt(n.NotesRevision, 10), "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
 }
 
 func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
@@ -242,8 +260,9 @@ func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
 	require.NoError(t, err)
 	assertNoSecrets(t, r.Text, where+" 的文本")
 	assertNoSecrets(t, string(d), where+" 的 details")
-	if strings.Contains(r.Text, untrustedMark) {
-		assert.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content"), "%s 带着线程内容却没有不可信包裹：%s", where, r.Text)
+	if i := strings.Index(r.Text, untrustedMark); i >= 0 {
+		open, end := strings.Index(r.Text, "<untrusted-thread-content"), strings.Index(r.Text, "</untrusted-thread-content>")
+		assert.True(t, open >= 0 && open < i && strings.LastIndex(r.Text, untrustedMark) < end, "%s 带着线程内容却不在不可信包裹里：%s", where, r.Text)
 	}
 }
 

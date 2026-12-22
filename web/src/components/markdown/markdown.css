@@ -1190,42 +1190,6 @@
 	font-size: 0.9em;
 	vertical-align: baseline;
 }
-/* 不自动加载的外部媒体（Space 协调者的对话）：点了才在新标签打开 */
-.md-embed-held {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.45em;
-	max-width: 100%;
-	padding: 0.15em 0.55em;
-	border: 1px dashed var(--line-strong);
-	border-radius: var(--r-xs);
-	color: var(--text-muted);
-	font-size: 0.9em;
-	text-align: start;
-	vertical-align: baseline;
-}
-button.md-embed-held {
-	cursor: pointer;
-}
-button.md-embed-held:hover {
-	border-style: solid;
-	color: var(--text);
-}
-.md-embed-held-text {
-	display: flex;
-	flex-wrap: wrap;
-	column-gap: 0.5em;
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-.md-embed-held-host {
-	font-family: var(--font-mono);
-}
-@media (pointer: coarse) {
-	button.md-embed-held {
-		min-height: 44px;
-	}
-}
 .md-embed-failed {
 	display: flex;
 	flex-direction: column;

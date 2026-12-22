@@ -299,7 +299,8 @@ var publicTypes = map[string]bool{
 // Public 返回条目的公开视图。子 agent 文件 → ok=false（不公开）。
 // 类型不在白名单、`role ∈ {custom, hookMessage}` 且 `display:false` 的消息、`display:false` 的 custom_message
 // → Payload 换成 `{"type":"<type>"}`（保留链、清空内容）；用户消息末尾的写作块改稿块缩成只含 kind / title 的空壳
-// （见 redactDraftEdits）；agent 崩溃提示去掉 stderr（见 redactCrashNotice）；其余原样返回。
+// （见 redactDraftEdits）；agent 崩溃提示去掉 stderr（见 redactCrashNotice），协调者中止的记录去掉 Space 名与原因
+// （见 redactStopNotice）；其余原样返回。
 func Public(e Entry) (Entry, bool) {
 	if !IsMainFile(e.File) {
 		return Entry{}, false
@@ -316,7 +317,7 @@ func Public(e Entry) (Entry, bool) {
 		e.Payload, _ = redactDraftEdits(e.Payload)
 		e.Payload = WithoutSpotlight(e.Payload)
 	case "custom_message":
-		e.Payload = redactCrashNotice(e.Payload)
+		e.Payload = redactStopNotice(redactCrashNotice(e.Payload))
 	}
 	return e, true
 }
@@ -354,13 +355,36 @@ func redactCrashNotice(payload json.RawMessage) json.RawMessage {
 	return out
 }
 
+// StopNoticeCustomType 是 Space 协调者中止回合时写进会话的记录（orbdrt/assets/oryn-orb.ts 的 STOP_NOTICE_TYPE）。
+const StopNoticeCustomType = "oryn-coordinator-stop"
+
+// redactStopNotice 把协调者中止的记录换成公开形态：不带 Space 名与原因。不是这种记录或解析失败时原样返回。
+func redactStopNotice(payload json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(payload, &m) != nil {
+		return payload
+	}
+	var ct string
+	if json.Unmarshal(m["customType"], &ct) != nil || ct != StopNoticeCustomType {
+		return payload
+	}
+	m["content"] = json.RawMessage(`"[Oryn] A Space coordinator stopped this turn."`)
+	delete(m, "details")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return json.RawMessage(`{"type":"custom_message"}`)
+	}
+	return out
+}
+
 // PublicLiveMessage 返回实时帧里一条消息对象的公开形态（与已入库条目同一条 Public 规则）：
-// `display:false` 的注入消息与非对象 → ok=false（不发）；用户消息的改稿块缩成空壳；其余原样返回。
+// `display:false` 的注入消息与非对象 → ok=false（不发）；用户消息的改稿块缩成空壳；协调者中止的记录去掉 Space 名与原因；其余原样返回。
 func PublicLiveMessage(msg json.RawMessage) (_ json.RawMessage, ok bool) {
 	msg = bytes.TrimSpace(msg)
 	if len(msg) == 0 || msg[0] != '{' {
 		return nil, false
 	}
+	msg = redactStopNotice(msg)
 	payload := make([]byte, 0, len(msg)+12)
 	payload = append(payload, `{"message":`...)
 	payload = append(payload, msg...)

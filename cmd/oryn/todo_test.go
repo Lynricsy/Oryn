@@ -52,7 +52,7 @@ func TestTodoAdd(t *testing.T) {
 
 	out, err = runTodo(t, "add", "补测试", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"todo":{"id":"ptd_01JX","text":"补测试","origin":"agent","createdAt":1,"updatedAt":1}}`, out)
+	assert.JSONEq(t, `{"todo":{"id":"ptd_01JX","text":"补测试","origin":"agent","revision":0,"createdAt":1,"updatedAt":1}}`, out)
 
 	// 空文本：调用错误，不发请求
 	n := len(f.reqs)
@@ -71,8 +71,8 @@ func TestTodoAdd(t *testing.T) {
 
 func TestTodoLs(t *testing.T) {
 	result := map[string]any{"todos": []map[string]any{
-		{"id": "ptd_A", "text": "第一行\n第二行", "origin": "owner", "threadId": "T-work", "createdAt": 1, "updatedAt": 1},
-		{"id": "ptd_B", "text": "已完成的", "origin": "agent", "doneAt": 5, "createdAt": 1, "updatedAt": 5},
+		{"id": "ptd_A", "text": "第一行\n第二行", "origin": "owner", "revision": 1, "threadId": "T-work", "createdAt": 1, "updatedAt": 1},
+		{"id": "ptd_B", "text": "已完成的", "origin": "agent", "revision": 2, "doneAt": 5, "createdAt": 1, "updatedAt": 5},
 	}}
 	f := startFakeOrbd(t, func(_ context.Context, method string, _ json.RawMessage, _ *orbsock.Responder) (any, error) {
 		require.Equal(t, orbsock.MethodTodoList, method)
