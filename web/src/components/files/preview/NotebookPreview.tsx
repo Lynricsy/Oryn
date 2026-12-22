@@ -1,137 +1,37 @@
 /**
  * Jupyter Notebook（nbformat 4）只读渲染：Markdown 单元走站内 Markdown 渲染，代码单元按内核语言高亮，
  * 输出按 MIME 优先级取一种：位图 / SVG（`data:` URL 的 `<img>`）→ HTML（惰性 iframe）→ Markdown → LaTeX → JSON → 纯文本；
- * 错误输出去掉 ANSI 转义后显示 traceback。
+ * 错误输出去掉 ANSI 转义后显示 traceback。不启动内核，也不执行单元格。
+ * 在线程里打开时，左侧一栏可点选单元格；右键（触屏长按左侧一栏）或底部按钮「交给 agent 解释」把它们插入输入框，不发送。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import {
+	resolveAskThread,
+	useContextTarget,
+} from "../../../lib/context-menu/registry";
+import { insertIntoComposer } from "../../../state/composer-drafts";
 import { CodeBlock, Markdown } from "../../markdown/Markdown";
 import { ImageViewer } from "../../ui/ImageViewer";
+import { Icon } from "../../ui/icons";
+import { Button } from "../../ui/primitives";
 import { InertFrame } from "./InertFrame";
-
-type MultiLine = string | string[];
-
-interface NbOutput {
-	output_type: "stream" | "execute_result" | "display_data" | "error";
-	name?: string;
-	text?: MultiLine;
-	data?: Record<string, MultiLine | object>;
-	ename?: string;
-	evalue?: string;
-	traceback?: string[];
-	execution_count?: number | null;
-}
-
-interface NbCell {
-	cell_type: "markdown" | "code" | "raw";
-	source: MultiLine;
-	outputs?: NbOutput[];
-	execution_count?: number | null;
-}
-
-interface Notebook {
-	cells: NbCell[];
-	metadata?: {
-		kernelspec?: { language?: string; display_name?: string };
-		language_info?: { name?: string };
-	};
-}
-
-const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g");
+import {
+	ANSI,
+	errorText,
+	formatCellsQuote,
+	IMAGE_TYPES,
+	joined,
+	type MultiLine,
+	type NbCell,
+	type NbOutput,
+	notebookLang,
+	parseNotebook,
+} from "./notebook-model";
 
 /** 纯文本输出（stream / text/plain / traceback / raw 单元）的样式。 */
 const TEXT_BLOCK =
 	"whitespace-pre-wrap break-words rounded-md px-2.5 py-1.5 font-mono text-xs";
-
-function joined(v: MultiLine | undefined): string {
-	return Array.isArray(v) ? v.join("") : (v ?? "");
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-/** 字符串或字符串数组；其它形状（数字、对象、混入非字符串的数组）一律视为缺省。 */
-function multiLine(v: unknown): MultiLine | undefined {
-	if (typeof v === "string") return v;
-	if (Array.isArray(v) && v.every((s) => typeof s === "string")) return v;
-	return undefined;
-}
-
-function optString(v: unknown): string | undefined {
-	return typeof v === "string" ? v : undefined;
-}
-
-function optCount(v: unknown): number | null | undefined {
-	return typeof v === "number" || v === null ? v : undefined;
-}
-
-function parseOutput(v: unknown): NbOutput | undefined {
-	if (!isObject(v)) return undefined;
-	const type = v.output_type;
-	if (
-		type !== "stream" &&
-		type !== "execute_result" &&
-		type !== "display_data" &&
-		type !== "error"
-	)
-		return undefined;
-	const traceback = v.traceback;
-	return {
-		output_type: type,
-		name: optString(v.name),
-		text: multiLine(v.text),
-		data: isObject(v.data)
-			? (v.data as Record<string, MultiLine | object>)
-			: undefined,
-		ename: optString(v.ename),
-		evalue: optString(v.evalue),
-		traceback:
-			Array.isArray(traceback) && traceback.every((s) => typeof s === "string")
-				? traceback
-				: undefined,
-		execution_count: optCount(v.execution_count),
-	};
-}
-
-/**
- * 解析并规范化 nbformat 4：文件内容不可信，渲染只依赖这里产出的形状。单元不是对象或类型未知时整本判为无效；
- * 字段形状不对的按缺省处理，无法识别的输出丢弃。
- */
-function parseNotebook(text: string): Notebook {
-	const raw: unknown = JSON.parse(text);
-	if (!isObject(raw) || !Array.isArray(raw.cells))
-		throw new Error("not an nbformat 4 notebook");
-	const cells = raw.cells.map((c, i): NbCell => {
-		if (!isObject(c)) throw new Error(`cell ${i + 1} is not an object`);
-		const type = c.cell_type;
-		if (type !== "markdown" && type !== "code" && type !== "raw")
-			throw new Error(`cell ${i + 1} has an unknown cell_type`);
-		return {
-			cell_type: type,
-			source: multiLine(c.source) ?? "",
-			outputs: Array.isArray(c.outputs)
-				? c.outputs.flatMap((o) => parseOutput(o) ?? [])
-				: undefined,
-			execution_count: optCount(c.execution_count),
-		};
-	});
-	const meta = isObject(raw.metadata) ? raw.metadata : {};
-	const ks = isObject(meta.kernelspec) ? meta.kernelspec : {};
-	const li = isObject(meta.language_info) ? meta.language_info : {};
-	return {
-		cells,
-		metadata: {
-			kernelspec: {
-				language: optString(ks.language),
-				display_name: optString(ks.display_name),
-			},
-			language_info: { name: optString(li.name) },
-		},
-	};
-}
-
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 function RichOutput({
 	data,
@@ -209,10 +109,7 @@ function Output({ out, title }: { out: NbOutput; title: string }): ReactNode {
 		case "error":
 			return (
 				<pre className={`${TEXT_BLOCK} bg-err/8 text-err`}>
-					{(out.traceback?.join("\n") ?? `${out.ename}: ${out.evalue}`).replace(
-						ANSI,
-						"",
-					)}
+					{errorText(out)}
 				</pre>
 			);
 		default:
@@ -220,7 +117,47 @@ function Output({ out, title }: { out: NbOutput; title: string }): ReactNode {
 	}
 }
 
-export default function NotebookPreview({ text }: { text: string }): ReactNode {
+/** 一个单元格的正文（源码与输出）。 */
+function CellBody({
+	cell,
+	n,
+	lang,
+}: {
+	cell: NbCell;
+	n: number;
+	lang: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const src = joined(cell.source);
+	if (cell.cell_type === "markdown") return <Markdown text={src} />;
+	if (cell.cell_type === "raw")
+		return <pre className={`${TEXT_BLOCK} bg-inset`}>{src}</pre>;
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5">
+			<CodeBlock code={src} lang={lang} />
+			{cell.outputs?.map((out, j) => (
+				<div
+					// biome-ignore lint/suspicious/noArrayIndexKey: 输出没有稳定标识，只读列表顺序不变
+					key={j}
+					className="min-w-0 overflow-x-auto"
+				>
+					<Output out={out} title={t("files.preview.notebook.output", { n })} />
+				</div>
+			))}
+		</div>
+	);
+}
+
+const GUTTER =
+	"flex w-10 shrink-0 flex-col items-end gap-0.5 rounded-sm pt-1.5 pr-1 font-mono text-2xs text-faint";
+
+export default function NotebookPreview({
+	text,
+	path,
+}: {
+	text: string;
+	path: string;
+}): ReactNode {
 	const { t } = useTranslation();
 	const parsed = useMemo(() => {
 		try {
@@ -229,7 +166,69 @@ export default function NotebookPreview({ text }: { text: string }): ReactNode {
 			return { error: e };
 		}
 	}, [text]);
-	if (!parsed.nb)
+	// 选择按单元格下标记，内容一变下标就可能错位，所以和当时的内容绑在一起
+	const [picked, setPicked] = useState<{
+		text: string;
+		cells: ReadonlySet<number>;
+	}>({ text, cells: new Set() });
+	const selected = picked.text === text ? picked.cells : new Set<number>();
+	const rootEl = useRef<HTMLDivElement | null>(null);
+	// 归哪个线程由外层登记决定（与右键菜单同一来源）；没有线程的页面（设置、仓库浏览）不提供选择
+	const [threadId, setThreadId] = useState<string | null>(null);
+	useEffect(() => setThreadId(resolveAskThread(rootEl.current)), []);
+
+	const nb = parsed.nb;
+	const clear = () => setPicked({ text, cells: new Set() });
+	const toggle = (i: number) => {
+		const cells = new Set(selected);
+		if (!cells.delete(i)) cells.add(i);
+		setPicked({ text, cells });
+	};
+	const explain = (to: string, cells: Iterable<number>) => {
+		if (!nb) return;
+		insertIntoComposer(
+			to,
+			formatCellsQuote(
+				nb,
+				path,
+				[...cells].sort((a, b) => a - b),
+			),
+		);
+		clear();
+	};
+	// 右键点在选中的单元格上：作用于全部选中项；点在没选中的单元格上：只作用于它
+	const ctxRef = useContextTarget<HTMLDivElement>({
+		items: (req) => {
+			const to = req.askThreadId;
+			if (!to) return null;
+			const at = req.target.closest<HTMLElement>("[data-nb-cell]");
+			const index = at ? Number(at.dataset.nbCell) : null;
+			const cells =
+				index === null || selected.has(index) ? [...selected] : [index];
+			if (cells.length === 0) return null;
+			return [
+				{
+					key: "notebook",
+					items: [
+						{
+							key: "explainCells",
+							icon: "sparkle",
+							label: t("files.preview.notebook.explain"),
+							hint:
+								cells.length > 1
+									? t("files.preview.notebook.selected", {
+											count: cells.length,
+										})
+									: undefined,
+							onSelect: () => explain(to, cells),
+						},
+					],
+				},
+			];
+		},
+	});
+
+	if (!nb)
 		return (
 			<p className="p-3 text-err text-sm">
 				{t("files.preview.notebook.invalid", {
@@ -237,64 +236,93 @@ export default function NotebookPreview({ text }: { text: string }): ReactNode {
 				})}
 			</p>
 		);
-	const { nb } = parsed;
-	const lang =
-		nb.metadata?.kernelspec?.language ??
-		nb.metadata?.language_info?.name ??
-		"python";
+	const lang = notebookLang(nb);
 	return (
-		<div className="h-full overflow-y-auto px-4 py-3">
-			{nb.metadata?.kernelspec?.display_name && (
-				<p className="mb-3 text-faint text-xs">
-					{nb.metadata.kernelspec.display_name}
-				</p>
-			)}
-			{nb.cells.length === 0 && (
-				<p className="text-faint text-sm">
-					{t("files.preview.notebook.empty")}
-				</p>
-			)}
-			<div className="flex flex-col gap-3">
-				{nb.cells.map((cell, i) => {
-					const src = joined(cell.source);
-					const key = `${i}:${cell.cell_type}`;
-					if (cell.cell_type === "markdown")
-						return (
-							<div key={key} className="min-w-0">
-								<Markdown text={src} />
-							</div>
+		<div
+			ref={(el) => {
+				rootEl.current = el;
+				ctxRef(el);
+			}}
+			className="flex h-full min-h-0 flex-col"
+		>
+			<div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+				{nb.metadata?.kernelspec?.display_name && (
+					<p className="mb-3 text-faint text-xs">
+						{nb.metadata.kernelspec.display_name}
+					</p>
+				)}
+				{nb.cells.length === 0 && (
+					<p className="text-faint text-sm">
+						{t("files.preview.notebook.empty")}
+					</p>
+				)}
+				<div className="flex flex-col gap-2">
+					{nb.cells.map((cell, i) => {
+						const on = selected.has(i);
+						const key = `${i}:${cell.cell_type}`;
+						const gutter = (
+							<>
+								<span>#{i + 1}</span>
+								{cell.cell_type === "code" && (
+									<span>[{cell.execution_count ?? " "}]</span>
+								)}
+							</>
 						);
-					if (cell.cell_type === "raw")
 						return (
-							<pre key={key} className={`${TEXT_BLOCK} bg-inset`}>
-								{src}
-							</pre>
-						);
-					const count = cell.execution_count ?? " ";
-					return (
-						<div key={key} className="flex min-w-0 gap-2">
-							<span className="w-12 shrink-0 pt-2 text-right font-mono text-faint text-xs">
-								[{count}]
-							</span>
-							<div className="flex min-w-0 flex-1 flex-col gap-1.5">
-								<CodeBlock code={src} lang={lang} />
-								{cell.outputs?.map((out, j) => (
-									<div
-										// biome-ignore lint/suspicious/noArrayIndexKey: 输出没有稳定标识，只读列表顺序不变
-										key={j}
-										className="min-w-0 overflow-x-auto"
+							<div
+								key={key}
+								data-nb-cell={i}
+								className={`flex min-w-0 gap-2 rounded-md p-1 ${on ? "bg-accent/10" : ""}`}
+							>
+								{threadId ? (
+									<button
+										type="button"
+										aria-pressed={on}
+										aria-label={t("files.preview.notebook.select", {
+											n: i + 1,
+										})}
+										title={t("files.preview.notebook.selectHint")}
+										// 长按只登记在左侧这一栏：正文里的长按仍用来选文字
+										data-ctx-touch=""
+										className={`${GUTTER} cursor-pointer touch-manipulation select-none hover:bg-hover hover:text-fg`}
+										onClick={() => toggle(i)}
 									>
-										<Output
-											out={out}
-											title={t("files.preview.notebook.output", { n: i + 1 })}
-										/>
-									</div>
-								))}
+										<span
+											className={`grid h-4 w-4 place-items-center rounded-sm border ${on ? "border-accent bg-accent text-accent-fg" : "border-border-strong"}`}
+										>
+											{on && <Icon name="check" size={11} />}
+										</span>
+										{gutter}
+									</button>
+								) : (
+									<div className={GUTTER}>{gutter}</div>
+								)}
+								<div className="min-w-0 flex-1">
+									<CellBody cell={cell} n={i + 1} lang={lang} />
+								</div>
 							</div>
-						</div>
-					);
-				})}
+						);
+					})}
+				</div>
 			</div>
+			{threadId && selected.size > 0 && (
+				<div className="flex shrink-0 items-center gap-2 border-border border-t bg-raised px-3 py-1.5 text-xs">
+					<span className="min-w-0 flex-1 truncate" aria-live="polite">
+						{t("files.preview.notebook.selected", { count: selected.size })}
+					</span>
+					<Button size="sm" variant="ghost" onClick={clear}>
+						{t("files.preview.notebook.clear")}
+					</Button>
+					<Button
+						size="sm"
+						variant="primary"
+						icon="sparkle"
+						onClick={() => explain(threadId, selected)}
+					>
+						{t("files.preview.notebook.explain")}
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }

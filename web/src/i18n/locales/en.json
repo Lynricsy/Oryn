@@ -6333,7 +6333,38 @@
 				"empty": "Empty sheet",
 				"sheets": "Sheets"
 			},
+			"sqlite": {
+				"tables": "Tables",
+				"fields": "Columns",
+				"primaryKey": "Primary key",
+				"noTables": "This database has no tables",
+				"noRows": "No rows",
+				"range": "Rows {{from}}–{{to}}",
+				"columnsCapped": "Showing the first {{n}} of {{total}} columns",
+				"busy": "The database is being written to and can't be read consistently right now. Try again in a moment.",
+				"noOrb": "SQLite databases can only be browsed in a running orb. Wake the orb, or download the file and open it locally."
+			},
 			"notebook": {
+				"select": "Select cell {{n}}",
+				"selectHint": "Click to select one or more cells; right-click or long-press to hand them to the agent",
+				"selected_one": "{{count}} cell selected",
+				"selected_other": "{{count}} cells selected",
+				"clear": "Clear selection",
+				"explain": "Ask the agent to explain",
+				"quote": {
+					"explain": "Explain these notebook cells: ",
+					"cell": "Cell {{n}} ({{type}})",
+					"type": {
+						"code": "code",
+						"markdown": "Markdown",
+						"raw": "raw"
+					},
+					"output": "Output:",
+					"omitted": "… ({{n}} characters omitted) …",
+					"image": "[Image output: {{mime}}]",
+					"skipped": "[Output not included: {{mime}}]",
+					"unknownType": "unknown type"
+				},
 				"invalid": "Couldn't parse the notebook: {{reason}}",
 				"empty": "No cells",
 				"output": "Output of cell {{n}}"
