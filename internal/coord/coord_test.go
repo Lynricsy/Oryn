@@ -356,7 +356,7 @@ func TestCreateThreadDefaults(t *testing.T) {
 	assert.False(t, acts[0].Ok)
 }
 
-// list_threads：Space 协调者缺省只列本 Space 的工作线程，scope=all 列全部；结果带 scheduleId；协调对话不出现。
+// list_threads：Space 协调者缺省只列本 Space 的工作线程，scope=all 加上 Space 所属项目的（见 TestSpaceScope）；结果带 scheduleId；协调对话不出现。
 func TestListThreadsScope(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
@@ -377,12 +377,10 @@ func TestListThreadsScope(t *testing.T) {
 	got := idsOf(details(t, e.call(chat, ToolListThreads, `{}`, true)))
 	assert.Len(t, got, 1)
 	assert.Contains(t, got, in)
-	got = idsOf(details(t, e.call(chat, ToolListThreads, `{"scope":"all"}`, true)))
-	assert.Len(t, got, 2)
-	assert.Equal(t, sc.ID, got[out.ID]["scheduleId"])
 	asst := e.assistant()
 	got = idsOf(details(t, e.call(asst, ToolListThreads, `{"scope":"space"}`, true)))
 	assert.Len(t, got, 2, "助手恒为 all")
+	assert.Equal(t, sc.ID, got[out.ID]["scheduleId"])
 	assert.NotContains(t, got, chat.ID)
 }
 
@@ -613,7 +611,7 @@ func TestSetScheduleTool(t *testing.T) {
 	list := details(t, e.call(chat, ToolListSchedules, `{}`, true))["schedules"].([]any)
 	require.Len(t, list, 1, "Space 范围只有 space_id 为本 Space 的定时与本 Space 线程上的定时")
 	assert.Equal(t, nightly["id"], list[0].(map[string]any)["id"])
-	assert.Len(t, details(t, e.call(chat, ToolListSchedules, `{"scope":"all"}`, true))["schedules"], 3)
+	assert.Len(t, details(t, e.call(asst, ToolListSchedules, `{"scope":"all"}`, true))["schedules"], 3)
 
 	details(t, e.call(chat, ToolSetSchedule, `{"action":"delete","scheduleId":"`+nightly["id"].(string)+`"}`, true))
 	acts := e.actions()
