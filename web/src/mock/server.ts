@@ -110,6 +110,7 @@ import { handleNotifyFetch, openInputNote } from "./notify";
 import { MockOnePassword } from "./onepassword";
 import {
 	handleOrbFetch,
+	seedBashSnapshot,
 	seedLinkedRepo,
 	seedOrbFiles,
 	seedReviewSnapshot,
@@ -6685,7 +6686,12 @@ export class MockServer {
 			return;
 		}
 		// 提示词含「回看」：本轮改动回看（T02）的两轮场景——第一轮改 a.ts 两次、新建一个文件、一次改两个文件；
-		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用。
+		// bash 新文件只见于完整对比；之后每轮再改一次 a.ts。加「超时」演示快照不可用；
+		// 加「命令」演示只用 bash 改文件的一轮（没有改动芯片，从回合菜单打开完整对比）。
+		if (/回看命令/.test(text)) {
+			await this.runBashOnlyTurn(threadId);
+			return;
+		}
 		if (/回看|run review/i.test(text)) {
 			await this.runReviewTurn(threadId, /超时|timeout/i.test(text));
 			return;
@@ -7129,6 +7135,33 @@ export class MockServer {
 				? "修改了 a.ts，新建了 NOTES.md，把 b.ts 改名为 c.ts，同步了关联仓库，命令生成了 build.txt。"
 				: `又改了一次 a.ts（第 ${round} 轮）。`,
 		);
+	}
+
+	/** 只用 bash 改文件的一轮。 */
+	private async runBashOnlyTurn(threadId: string) {
+		const orbId = this.threads.get(threadId)?.orbId;
+		const turn = this.leafOf(threadId, this.entries.get(threadId) ?? []);
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "用 sed 批量改配置。",
+					name: "bash",
+					args: {
+						command:
+							"sed -i 's/limit: 3/limit: 5/; s/30_000/45_000/' web/src/review/options.ts",
+						i: "调整重试参数",
+					},
+					result: {
+						content: [{ type: "text", text: "" }],
+						details: { exitCode: 0 },
+					},
+				},
+			],
+			false,
+		);
+		if (orbId && turn) seedBashSnapshot(orbId, turn);
+		await this.runTextReply(threadId, "用命令调整了重试参数，没有用编辑工具。");
 	}
 
 	/** 长回合示例：五步工具调用（读、改两个文件、测试失败、改一个文件、检查），每步一条带思考的助手消息，最后是答复。 */
