@@ -79,6 +79,7 @@ import {
 } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
+import { useUnsaved } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
@@ -455,6 +456,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 	const count = [...text].length;
 	const over = count > NOTES_LIMIT;
 	const dirty = draft !== null && draft !== saved;
+	useUnsaved(dirty);
 	return (
 		<Group
 			title={t("mainline.notes.title")}
@@ -478,6 +480,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							rows={6}
 							aria-label={t("mainline.notes.title")}
 							aria-invalid={over || undefined}
+							data-draft-kept=""
 							value={text}
 							onChange={(e) => setDraft(e.target.value)}
 						/>

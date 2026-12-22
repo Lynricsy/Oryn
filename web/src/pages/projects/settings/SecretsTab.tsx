@@ -41,6 +41,7 @@ import {
 import { confirmAction } from "../../../lib/confirm";
 import { ENV_NAME_RE, parseDotenv } from "../../../lib/dotenv";
 import { formatRelative } from "../../../lib/format";
+import { useUnsaved } from "../../../lib/leave-page";
 import { ChatSecretsCard } from "../../settings/ChatSecretsGroup";
 
 type Kind = "env" | "git";
@@ -186,6 +187,7 @@ function AddCard({ projectId }: { projectId: string }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const [draft, setDraft] = useState(() => draftOf());
+	useUnsaved(draft.name !== "" || draft.host !== "" || draft.value !== "");
 	const save = useAsync();
 	const submit = async (e: FormEvent) => {
 		e.preventDefault();
@@ -200,7 +202,11 @@ function AddCard({ projectId }: { projectId: string }): ReactNode {
 	};
 	return (
 		<Card title={t("projectSecrets.addTitle")} icon="plus">
-			<form className="flex flex-col gap-3" onSubmit={submit}>
+			<form
+				data-draft-kept=""
+				className="flex flex-col gap-3"
+				onSubmit={submit}
+			>
 				<EntryFields draft={draft} onChange={setDraft} />
 				<div>
 					<Button

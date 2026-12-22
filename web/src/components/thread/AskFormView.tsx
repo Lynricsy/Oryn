@@ -22,9 +22,11 @@ import {
 	type AskFieldValue,
 	type AskFormBlock,
 	type AskFormDoc,
+	type AskFormField,
 	type AskFormValues,
 	type AskTextField,
 	type AskValidationError,
+	askFormTitle,
 	buildAskFormData,
 	createInitialFormValues,
 	isFieldAnswered,
@@ -47,6 +49,7 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
+import { type AskField, secrecyOf, useAskDraft } from "../../state/ask-drafts";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -907,6 +910,24 @@ function FormBlockView({
 	}
 }
 
+/** 一个表单字段在草稿里的样子。选项类字段问的不是密钥本身，至多不写进磁盘。 */
+function draftFieldOf(field: AskFormField, index: number): AskField {
+	const label = richNodesToPlainText(field.label).trim() || field.name;
+	const secrecy = secrecyOf(label, field.name);
+	return {
+		id: field.name,
+		index,
+		label,
+		from: field.kind === "text" ? field.value : "",
+		secrecy:
+			field.kind === "text" && field.type === "password"
+				? "secret"
+				: field.kind === "choice" && secrecy === "secret"
+					? "memory"
+					: secrecy,
+	};
+}
+
 /** 交互式 `ask` / `form` 主体：独立滚动正文 + 固定底栏。 */
 export function AskFormBody({
 	threadId,
@@ -936,24 +957,20 @@ export function AskFormBody({
 		return resolveAskFormDoc(req.sections, liveTools, liveToolOrder, entries);
 	}, [req, liveTools, liveToolOrder, entries]);
 
-	const [values, setValues] = useState<AskFormValues>(() =>
-		createInitialFormValues(doc),
-	);
-	const [touched, setTouched] = useState<Record<string, true>>({});
+	const { answers, write } = useAskDraft(threadId, {
+		reqId: req.id,
+		title: askFormTitle(doc) || t("ui.formTitle"),
+	});
 	const formRef = useRef<HTMLFormElement>(null);
 
-	// 当底层解析从 RPC 升级为匹配到的 HTML 或字段集变化时，保留已有输入并补齐新字段初始值
-	useEffect(() => {
-		const defaults = createInitialFormValues(doc);
-		setValues((prev) => {
-			const merged: AskFormValues = { ...defaults };
-			for (const f of doc.fields) {
-				const existing = prev[f.name];
-				if (existing) merged[f.name] = existing;
-			}
-			return merged;
-		});
-	}, [doc]);
+	// 填过的字段用草稿，其余用表单自带的初始值；底层解析从 RPC 升级为匹配到的 HTML、字段集变化时也一样
+	const values = useMemo<AskFormValues>(() => {
+		const merged = createInitialFormValues(doc);
+		for (const { id, text, selected, otherActive } of answers)
+			if (Object.hasOwn(merged, id))
+				merged[id] = { text, selected, otherActive };
+		return merged;
+	}, [doc, answers]);
 
 	const fieldIndexMap = useMemo(() => {
 		const map = new Map<string, number>();
@@ -977,15 +994,14 @@ export function AskFormBody({
 	const errors = useMemo<Record<string, AskValidationError>>(() => {
 		const all = validateAskForm(doc, values);
 		const shown: Record<string, AskValidationError> = {};
-		for (const [name, err] of Object.entries(all)) {
-			if (touched[name]) shown[name] = err;
-		}
+		for (const { id } of answers) if (all[id]) shown[id] = all[id];
 		return shown;
-	}, [doc, values, touched]);
+	}, [doc, values, answers]);
 
 	const handleFieldChange = (name: string, next: AskFieldValue) => {
-		setValues((prev) => ({ ...prev, [name]: next }));
-		setTouched((prev) => (prev[name] ? prev : { ...prev, [name]: true }));
+		const index = doc.fields.findIndex((f) => f.name === name);
+		const field = doc.fields[index];
+		if (field) write(draftFieldOf(field, index), next);
 	};
 
 	const submitForm = () => {
@@ -1003,6 +1019,8 @@ export function AskFormBody({
 			noValidate
 			data-testid="ask-form"
 			data-ask-source={doc.source}
+			// 内容在草稿里；不留草稿的密码、密钥字段另由 `useAskDraft` 登记，离开前会确认
+			data-draft-kept=""
 			className="flex min-h-0 flex-1 flex-col"
 			onKeyDown={(e) => {
 				if (isImeKeyEvent(e.nativeEvent)) return;

@@ -2,6 +2,7 @@
  * Tool renderer registry. Keys are current wire tool names.
  * `mcp__*` tools share the MCP renderer; unknown tools fall back to the generic JSON renderer.
  */
+import { HEALTH_CARD_TOOL } from "../lib/health-card";
 import { POST_RECAP_TOOL } from "../lib/recap";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../lib/view/spec";
 import { genericRenderer } from "./generic";
@@ -29,6 +30,7 @@ import {
 import { globRenderer } from "./tools/glob";
 import { goalRenderer } from "./tools/goal";
 import { grepRenderer } from "./tools/grep";
+import { healthCardRenderer } from "./tools/health-card";
 import { idaRenderer } from "./tools/ida";
 import { lspRenderer } from "./tools/lsp";
 import { mcpRenderer } from "./tools/mcp";
@@ -116,6 +118,7 @@ const RENDERERS: Record<string, ToolRenderer> = {
 	[VIEW_TOOL_HTML]: renderHtmlRenderer,
 	// 每日回顾（M54）：主线的发言，直出成回顾卡
 	[POST_RECAP_TOOL]: recapRenderer,
+	[HEALTH_CARD_TOOL]: healthCardRenderer,
 };
 
 // Oryn 宿主工具（M9）：只出现在协调对话里，与 omp 自带工具不重名

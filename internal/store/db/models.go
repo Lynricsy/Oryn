@@ -264,6 +264,16 @@ type Attachment struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type AttachmentLineage struct {
+	Scope     string  `json:"scope"`
+	ThreadID  *string `json:"threadId"`
+	Child     string  `json:"child"`
+	Parent    string  `json:"parent"`
+	Kind      string  `json:"kind"`
+	Name      string  `json:"name"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type Blob struct {
 	Sha256    string `json:"sha256"`
 	Size      int64  `json:"size"`
@@ -922,6 +932,23 @@ type GithubWatch struct {
 	DoneAt             *int64  `json:"doneAt"`
 }
 
+type HealthDay struct {
+	DeviceID  string   `json:"deviceId"`
+	Day       string   `json:"day"`
+	Metric    string   `json:"metric"`
+	Value     float64  `json:"value"`
+	MinValue  *float64 `json:"minValue"`
+	MaxValue  *float64 `json:"maxValue"`
+	Detail    *string  `json:"detail"`
+	UpdatedAt int64    `json:"updatedAt"`
+}
+
+type HealthSync struct {
+	DeviceID string `json:"deviceId"`
+	Timezone string `json:"timezone"`
+	SyncedAt int64  `json:"syncedAt"`
+}
+
 type HomeComposerConflict struct {
 	ThreadID  string `json:"threadId"`
 	ID        string `json:"id"`
@@ -1350,6 +1377,7 @@ type Owner struct {
 	NotifySummaryTimeoutMs     int64   `json:"notifySummaryTimeoutMs"`
 	NotifySummaryModel         *string `json:"notifySummaryModel"`
 	NotifySummaryThinkingLevel *string `json:"notifySummaryThinkingLevel"`
+	HealthConsentAt            *int64  `json:"healthConsentAt"`
 }
 
 type OwnerMemoryChange struct {
@@ -2424,6 +2452,7 @@ type WithheldAttachment struct {
 	Rev       int64   `json:"rev"`
 	CreatedAt int64   `json:"createdAt"`
 	UpdatedAt int64   `json:"updatedAt"`
+	Withdrawn int64   `json:"withdrawn"`
 }
 
 type WorkItem struct {

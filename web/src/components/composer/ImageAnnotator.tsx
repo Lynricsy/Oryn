@@ -63,9 +63,12 @@ export function ImageAnnotator({
 	origin: AnnotateOrigin;
 	onCancel: () => void;
 	/**
-	 * 完成：扁平化后的 PNG 副本。返回拒绝原因或抛出时对话框不关，保留编辑供重试。
+	 * 完成：扁平化后的 PNG 副本，以及里面有没有打码。返回拒绝原因或抛出时对话框不关，保留编辑供重试。
 	 */
-	onDone: (file: File) => string | undefined | Promise<string | undefined>;
+	onDone: (
+		file: File,
+		redacted: boolean,
+	) => string | undefined | Promise<string | undefined>;
 	/** 有打码时退出的两种去向；不给则照常走 `onCancel`，不询问 */
 	redactedExit?: { onRemove: () => void; onKeep: () => void };
 	/** 当前编辑里有没有打码（撤销掉的不算），随每次变化通知 */
@@ -196,6 +199,7 @@ export function ImageAnnotator({
 			const blob = await exportAnnotatedPng(image, history.ops);
 			const refused = await onDone(
 				new File([blob], annotatedName(name), { type: "image/png" }),
+				history.ops.some((o) => o.kind === "redact"),
 			);
 			if (refused !== undefined) {
 				setRefusal(refused);
@@ -263,6 +267,7 @@ export function ImageAnnotator({
 					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
 				>
 					{t(`imageAnnotator.origin.${origin}`)}
+					{redacted && ` ${t("imageAnnotator.redactedNote")}`}
 				</p>
 				<div
 					role="toolbar"

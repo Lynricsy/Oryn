@@ -33,6 +33,7 @@ import {
 	Group,
 	GroupPanel,
 } from "../../../../components/ui/workbench";
+import { useUnsaved } from "../../../../lib/leave-page";
 import type { PickerModel } from "../../../../lib/model-picker";
 import { MemoryError } from "./errors";
 
@@ -115,6 +116,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 			draft[p].model !== saved[p].model ||
 			draft[p].thinking !== saved[p].thinking,
 	);
+	useUnsaved(dirty);
 	const unavailable = models.options.filter((o) => !o.family).length;
 	const restart = models.items.filter((i) => i.needsRestart);
 	const defaultName = byKey.get(draft.default.model)?.name;
@@ -135,7 +137,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 	return (
 		<>
 			<GroupPanel>
-				<div className="grid gap-3 sm:grid-cols-2">
+				<div data-draft-kept="" className="grid gap-3 sm:grid-cols-2">
 					{MEMORY_PURPOSES.map((purpose) => {
 						const choice = models.items.find((i) => i.purpose === purpose);
 						const { model: value, thinking } = draft[purpose];

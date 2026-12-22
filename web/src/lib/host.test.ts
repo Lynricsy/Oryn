@@ -962,6 +962,19 @@ describe("移动壳（M7）", () => {
 			]);
 		});
 
+		it("健康数据只在 iOS 且 bridge ≥ 22 时可用", async () => {
+			const health = (platform: "ios" | "android", bridge: number) =>
+				createHost(mobileWindow({ platform, bridge }).win).mobile?.health;
+			expect(health("ios", 21)).toBeNull();
+			expect(health("android", 22)).toBeNull();
+			const cur = mobileWindow({ platform: "ios", bridge: 22 });
+			cur.invoke.mockClear();
+			await createHost(cur.win).mobile?.health?.enable();
+			expect(cur.invoke.mock.calls.map((c) => c[0])).toContain(
+				"host_health_enable",
+			);
+		});
+
 		it("clearNotifications 在 bridge 16 旧壳上静默跳过，bridge 17 下发 host_clear_notifications（不给线程 = 全部）", () => {
 			const old = mobileWindow({ platform: "ios", bridge: 16 });
 			createHost(old.win).mobile?.clearNotifications("T-1");

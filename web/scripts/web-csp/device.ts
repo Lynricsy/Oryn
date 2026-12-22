@@ -11,6 +11,8 @@ export interface Manifest {
 	session: string;
 	orb: string;
 	space: string;
+	/** orb 的家目录：agent 的会话文件与投递下来的附件 */
+	home: string;
 	done: string;
 }
 

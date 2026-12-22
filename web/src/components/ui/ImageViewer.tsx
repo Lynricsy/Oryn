@@ -15,9 +15,11 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
+import { fileIdOfSrc } from "../../lib/attachments";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
+import { setFileOrigin } from "../../state/withheld";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 
 export type { LightboxImage };
@@ -88,7 +90,9 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 					origin="chat"
 					// 取消回到查看器
 					onCancel={() => setAnnotating(null)}
-					onDone={(file) => {
+					onDone={(file, redacted) => {
+						const id = fileIdOfSrc(annotating.src);
+						setFileOrigin(file, { refs: id ? [id] : [], redacted });
 						enqueueComposerFiles(threadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 						showToast({ text: t("imageAnnotator.added") });

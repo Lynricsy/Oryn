@@ -71,6 +71,18 @@ pub enum PushTransport {
     UnifiedPush,
 }
 
+/// 健康数据（M57）在本机的状态（iOS 的 `healthState`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HealthState {
+    /// 这台设备有 HealthKit。
+    pub available: bool,
+    /// 为哪台服务器开启了同步；缺省 = 没有开启。
+    pub server: Option<String>,
+    /// 首次的完整同步已经成功。
+    pub backfilled: bool,
+}
+
 /// 原生侧保存的推送状态（`pushState` / `pushEnable` / `pushDisable` 的返回、`push` 事件的载荷）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -627,6 +639,8 @@ pub struct AppIconState {
 )]
 pub enum Event {
     Resume,
+    /// 健康数据有变化，或启动后的第一次检查（iOS）：同步后要调 `health_done`。
+    Health,
     Stop,
     Push {
         state: PushState,

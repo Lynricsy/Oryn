@@ -15,6 +15,7 @@ import { Card } from "../../../components/ui/data";
 import { Button, ErrorText } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
 import { formatBytes, formatRelative } from "../../../lib/format";
+import { leaveNow } from "../../../lib/leave-page";
 import { RepoSyncText, useRepoSyncAction } from "../home/RepoSyncStatus";
 import { formOf, ProjectEditor } from "../ProjectEditor";
 import { HostedRepoCard } from "./HostedRepoCard";
@@ -145,7 +146,8 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 								});
 								if (!ok) return;
 								// 先离开本页再刷新列表：否则列表刷新后这里会短暂显示「项目不存在」。等结果期间已经走开的不带回来
-								if (mounted.current) navigate("/projects", { replace: true });
+								if (mounted.current)
+									leaveNow(() => void navigate("/projects", { replace: true }));
 								void qc.invalidateQueries({ queryKey: qk.projects });
 							}}
 						>

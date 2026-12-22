@@ -9,11 +9,9 @@
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	type ReactNode,
-	useEffect,
 	useId,
 	useLayoutEffect,
 	useRef,
-	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useImeComposition } from "../../lib/ime";
@@ -22,7 +20,7 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import { useAskDraft } from "../../state/ask-drafts";
+import { type AskField, secrecyOf, useAskDraft } from "../../state/ask-drafts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
@@ -191,6 +189,18 @@ export function QuestionBlock({
 	);
 }
 
+/** 一道题在草稿里的样子。有选项可选的题问的不是密钥本身，至多不写进磁盘。 */
+function fieldOf(q: AskQuestion, index: number, label: string): AskField {
+	const secrecy = secrecyOf(q.question);
+	return {
+		id: q.id,
+		index,
+		label,
+		from: "",
+		secrecy: secrecy === "secret" && q.options.length > 0 ? "memory" : secrecy,
+	};
+}
+
 /** 单个问题：选项与提交同屏。写到一半的回答存在页面之外（`state/ask-drafts.ts`），换页再回来接着填。 */
 export function AskBody({
 	threadId,
@@ -203,21 +213,26 @@ export function AskBody({
 }) {
 	const { t } = useTranslation();
 	const q = (req.questions as AskQuestion[])[0];
-	const [draft, setDraft] = useAskDraft(threadId, {
+	const draft = useAskDraft(threadId, {
 		reqId: req.id,
 		title: q?.question ?? "",
 	});
-	const value: QuestionAnswer = {
-		selected: [...draft.selected],
-		custom: draft.text,
-	};
+	const saved = draft.answers.find((a) => a.id === q?.id);
+	const value: QuestionAnswer = saved
+		? { selected: saved.selected, custom: saved.text }
+		: EMPTY;
 	return (
 		<div data-draft-kept="" className="flex flex-col gap-4">
 			{q && (
 				<QuestionBlock
 					q={q}
 					value={value}
-					onChange={(v) => setDraft({ selected: v.selected, text: v.custom })}
+					onChange={(v) =>
+						draft.write(fieldOf(q, 0, ""), {
+							selected: v.selected,
+							text: v.custom,
+						})
+					}
 				/>
 			)}
 			<div className="flex justify-end">
@@ -235,21 +250,10 @@ export function AskBody({
 	);
 }
 
-interface StepDraft {
-	answers: Answers;
-	/** 当前步；等于问题数时是汇总页 */
-	step: number;
-	/** 从汇总页点进来修改：改完直接回汇总 */
-	editing: boolean;
-}
-
 /**
- * 填到一半的分步卡片，每个线程只留最近一张：切到别的线程再回来、进入回退模式（卡片换到回退条下面）都会重新挂载卡片，
- * 靠它接着填。只在内存里，请求 id 对不上就不用。
+ * 两个及以上问题：分步填写，自带进度、滚动区与底栏。各题的回答与走到第几步都在草稿里：切到别的线程再回来、
+ * 进入回退模式（卡片换到回退条下面）都会重新挂载卡片，靠它接着填。
  */
-const drafts = new Map<string, { reqId: string; draft: StepDraft }>();
-
-/** 两个及以上问题：分步填写，自带进度、滚动区与底栏。 */
 export function AskStepper({
 	threadId,
 	req,
@@ -263,16 +267,19 @@ export function AskStepper({
 	const ime = useImeComposition();
 	const questions = req.questions as AskQuestion[];
 	const total = questions.length;
-	const [draft, setDraft] = useState<StepDraft>(() => {
-		const saved = drafts.get(threadId);
-		return saved?.reqId === req.id
-			? saved.draft
-			: { answers: new Map(), step: 0, editing: false };
+	const draft = useAskDraft(threadId, {
+		reqId: req.id,
+		title: t("ui.askSteps.title", {
+			title: questions[0]?.question,
+			n: total,
+		}),
 	});
-	useEffect(() => {
-		drafts.set(threadId, { reqId: req.id, draft });
-	}, [threadId, req.id, draft]);
-	const { answers, step, editing } = draft;
+	const answers: Answers = new Map(
+		draft.answers.map((a) => [a.id, { selected: a.selected, custom: a.text }]),
+	);
+	const { editing } = draft;
+	/** 当前步；等于问题数时是汇总页 */
+	const step = Math.min(draft.step, total);
 	const question = questions[step];
 	const ready = question !== undefined && isAnswered(answers.get(question.id));
 
@@ -293,7 +300,7 @@ export function AskStepper({
 			: "[data-ask-title]";
 		// 上一步的输入框随换步卸载，React 不会补发它的 blur
 		ime.onBlur();
-		setDraft((d) => ({ ...d, step: to, editing: edit }));
+		draft.goTo(to, edit);
 	};
 	const next = () => go(editing ? total : step + 1);
 
@@ -322,6 +329,7 @@ export function AskStepper({
 			// 点卡片空白处也能让数字键生效
 			tabIndex={-1}
 			data-testid="ask-steps"
+			data-draft-kept=""
 			onKeyDown={onKeyDown}
 			onCompositionStart={ime.onCompositionStart}
 			onCompositionEnd={ime.onCompositionEnd}
@@ -359,10 +367,10 @@ export function AskStepper({
 						q={question}
 						value={answers.get(question.id) ?? EMPTY}
 						onChange={(v) =>
-							setDraft((d) => ({
-								...d,
-								answers: new Map(d.answers).set(question.id, v),
-							}))
+							draft.write(fieldOf(question, step, question.question), {
+								selected: v.selected,
+								text: v.custom,
+							})
 						}
 					/>
 				) : (

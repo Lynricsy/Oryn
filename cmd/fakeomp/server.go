@@ -628,7 +628,11 @@ func (s *server) handle(line []byte) {
 		}
 		s.ok(id, env.Type, map[string]any{"path": c.Path, "value": c.Value, "savedValue": c.Value, "advisorEnabled": c.Value, "advisorActive": false})
 	case "get_state":
-		s.ok(id, env.Type, s.state())
+		// 取值与写出在同一把锁里（锁序 mu → outMu）：omp 的应答不会晚于它之后的帧。否则回合结束前取的 isStreaming:true
+		// 可能落在 session_settled 之后，控制面会当成又有一个来历不明的回合在跑。
+		s.mu.Lock()
+		s.ok(id, env.Type, s.stateLocked())
+		s.mu.Unlock()
 
 	case "prompt", "follow_up", "steer":
 		// steer 没有回合中途的注入点：与 follow_up 一样排成下一回合（应答先于回合帧，结尾的 prompt_result 带 steer 的 id，
@@ -894,9 +898,7 @@ func (s *server) ensureSession() error {
 	return nil
 }
 
-func (s *server) state() map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *server) stateLocked() map[string]any {
 	st := map[string]any{
 		"thinkingLevel":         nilIfEmpty(s.thinking),
 		"isStreaming":           s.streaming,

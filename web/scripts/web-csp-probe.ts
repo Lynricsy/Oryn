@@ -19,6 +19,7 @@ import { chromium } from "playwright-core";
 import { annotateScenarios } from "./web-csp/annotate.ts";
 import { DESKTOP, Device, type Manifest, PHONE } from "./web-csp/device.ts";
 import { featureScenarios } from "./web-csp/features.ts";
+import { redactionScenarios } from "./web-csp/redaction.ts";
 
 const attach = process.env.WEB_CSP_PROBE_ATTACH;
 const only = process.argv[2];
@@ -63,7 +64,11 @@ async function waitManifest(): Promise<Manifest> {
 	throw new Error(`Go 探针服务没有就绪：\n${log.slice(-4000)}`);
 }
 
-const scenarios = [...annotateScenarios, ...featureScenarios];
+const scenarios = [
+	...annotateScenarios,
+	...redactionScenarios(),
+	...featureScenarios,
+];
 let failed = 0;
 try {
 	const m = await waitManifest();

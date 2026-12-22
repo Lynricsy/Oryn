@@ -5509,7 +5509,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 输入框草稿跨设备同步
 
-线程输入框的正文、占位表与已上传的附件跨设备同步（`internal/threads/composer_drafts.go`、`web/src/state/composer-sync.ts`）。每个线程一份主草稿（`thread_composer_drafts`），`rev` 只增不减，清空也是正文置空、`rev` + 1。`state` 是 Web 以 JSON 编码的占位表与附件（键按字典序，同样的内容在任何设备上字节相同；没有占位与附件时为空串），控制面校验大小与 JSON 格式，除了取旧版页面写入的不可发送标记（见下节）外不解析。
+线程输入框的正文、占位表与已上传的附件跨设备同步（`internal/threads/composer_drafts.go`、`web/src/state/composer-sync.ts`）。每个线程一份主草稿（`thread_composer_drafts`），`rev` 只增不减，清空也是正文置空、`rev` + 1。`state` 是 Web 以 JSON 编码的占位表与附件（键按字典序，同样的内容在任何设备上字节相同；没有占位与附件时为空串），控制面校验大小与 JSON 格式，除了取附件条目与附件 id 的对应、旧版页面写入的不可发送标记（见下节）外不解析。
 
 |接口|operationId|说明|
 |---|---|---|
@@ -5541,21 +5541,27 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 不可发送的附件（打码后的原图）
 
-主人在图片标注里打码后，原图不能再交给 agent，直到主人明确恢复（`internal/threads/withheld.go`、`web/src/state/withheld.ts`）。记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
+主人在图片标注里打码后，原图和同一张图的其他未打码版本都不能再交给 agent，直到主人明确恢复（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
 
 |接口|operationId|说明|
 |---|---|---|
 |`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items}`，应答时已落盘|
-|`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|恢复：撤销列出的标记|
+|`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|恢复 `refs` 列出的版本：撤销列出的标记。带 `withdraw: true` 时是撤回没有完成的打码，标记从全部同源版本上作废|
+|`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, redacted, name, seenRev, device}` → `{rev, items}`，应答时已落盘|
+|`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
 |`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
 
-- **记录**：每条是（输入框, `ref`, `mark`）。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，之后草稿里同 key 的附件 id 由控制面补记，Web 也会补。`mark` 每次打码一个新的。`ref` 还有任何一个没撤销的标记就不可发送。
+- **记录**：每条是（输入框, `ref`, `mark`）。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，上传完成时按 `itemKey`（旧版页面按草稿里的条目）对应到附件 id。`mark` 每次打码一个新的。`ref` 还有任何一个没撤销的标记就不可发送。
+- **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与它上传成的附件，`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。标记在写入的同一个事务里传到底、逐个版本落成记录：`same` 照抄状态，`plain` 双向传，`redacted` 只从副本传给来源。所以给任一版本打码，原图、上级、同级和它们的后代都不可发送；打码副本和在它上面继续标注的照常可以发送。登记来源、上传、保存草稿都会触发传递，先打码、后同步来的副本从一开始就不可发送。
+- **来源由控制面校验**：`parents` 须是这个输入框能用的附件；一个副本只能登记一次来源，之后不能改写；登记来源只会让更多版本不可发送。
+- **恢复只对一个版本生效**：同源的其他版本不动，之后才出现的副本也仍不可发送。例外是主人看到恢复之后又在它上面标注出来的副本：登记时带的 `seenRev` 不早于恢复时，来源上已经撤销的标记不再传给它，否则恢复过的图一标注就又发不出去。
+- **没有来源记录的旧副本**：迁移 0158 补上草稿与冲突副本里条目和附件的对应，以及旧版页面记过的打码副本。其余的在打码时按名字判断：标注副本都叫「原名-annotated.png」，同一输入框（含冲突副本）里主名相同、又无法排除同源的图片加 `unsure:<标记>`，先不发送，由主人确认；主名不同的不受影响。主人确认过的不再问。
 - **并发**：恢复只撤销主人当时看得到、随请求列出的标记。一台恢复、另一台同时又打码时，不论谁先到，新标记都留着，原图仍不可发送。撤销过的标记留有墓碑，迟到或重放的登记不会让它复活。`rev` 只增不减，客户端丢弃比手上旧的应答。
 - **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次：附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍发出文字，去掉附件与全部内联图片。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 4 个操作一律被拒。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 5 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
-- **Web**：画出打码当即登记，本机立刻生效。登记存上之前「完成」不会把打码副本放进草稿，也不发送、不清草稿，显示原因、可以重试；没存上的登记记在 localStorage，刷新后接着存。恢复在服务端应答后才生效。
-- **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图是新的附件，可以发送。
+- **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因，恢复前先显示大图。没存上的登记记在 localStorage，刷新后接着存。恢复在服务端应答后才生效。
+- **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。
 
 ### 回退链
 
@@ -7109,3 +7115,36 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
 - **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
 - 界面把 `notes` 按纯文本显示，不渲染 Markdown。
+
+## M57：健康数据
+
+计划与边界见 [plan-m57.md](plan-m57.md)。iPhone 把 HealthKit 的数据按天汇总后同步到主人的服务器，全局助手的对话（主线与旁支）可以读取，并用 `health_card` 发出健康卡片。
+
+### 存储（`0157_health.sql`）
+
+- `owner.health_consent_at`：健康数据的同意时间，NULL = 未同意。独立于 AI 数据共享同意。
+- `health_days`：主键 `(day, metric, device_id)`，列 `value`、`min_value`、`max_value`、`detail`（`sleep` / `workouts` 的明细 JSON）、`updated_at`。没有原始样本。
+- `health_syncs`：每台设备最近一次上传的时间与时区。
+- 重建 `search_source`：主线上的 `health_card` 与视图同口径，按标题搜到。
+
+### REST
+
+|方法|路径|说明|
+|---|---|---|
+|GET|`/api/v1/settings/health`|`HealthSettings{consentedAt, lastSyncAt, metrics}`|
+|PUT|`/api/v1/settings/health`|`{enabled}`；`false` 在同一个事务里撤回同意并删除全部健康数据。缺 `enabled` → 400；尚未初始化所有者 → 409。变化后助手对话在静止后重启|
+|PUT|`/api/v1/health-data/days`|`HealthDaysUpload{timezone, from, to, items}`，只接受设备令牌（403 `forbidden`）；没有同意 → 403 `health_consent_required`；有一条不合法就整次拒绝（400）。整体替换这台设备在范围内（至多 100 天）的数据|
+
+`oryn` 工具：读设置为 read，另两个 deny。
+
+### Bot 工具（按需组 `health`）
+
+- 只在主人已同意时出现在全局助手的工具组目录里；受限的一段、研究员与 Space 协调者没有。每次执行时再查一次同意，没有时返回 `health_consent_required`。
+- `get_health_data{from?, to?, metrics?}`：缺省最近 7 天，至多 100 天。返回 `{from, to, today, timezone, lastSync, series[]}`，时刻是手机时区的本地时间，没有数据的指标与日子不出现。几台设备有同一天的同一指标时取最近上传的一份，不相加。
+- `health_card{kind, title, date?, note?, sleep | activity | trend | workout, endTurn?}`：只能给与 `kind` 同名的一段。结果 `details.healthCard` 是校验后的参数；主线上另有 `messageId` 与 `delivery`，投递规则同视图。取值超出合理范围、睡眠各阶段之和超过总时长、趋势日期乱序或重复时拒绝（`invalid`）。
+
+### iOS 与壳（bridge 22）
+
+- 插件命令 `healthState` / `healthEnable` / `healthDisable` / `healthRead` / `healthSynced` / `healthDone`，事件 `{type: "health"}`；宿主命令 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`。
+- 开关按服务器记在本机：没有为当前服务器开启时不读也不传，解除配对时关闭。服务器回 `health_consent_required` 时本机随即关闭。
+- 首次读 90 天，之后每次读 7 天。任一查询出错（如锁屏时数据库不可读）就整次放弃，不把读取失败当成没有数据。

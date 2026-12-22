@@ -9,7 +9,7 @@ import {
 } from "./device.ts";
 
 /** 在标注画布上按比例坐标拖一下。 */
-async function dragOn(
+export async function dragOn(
 	page: Page,
 	from: readonly [number, number],
 	to: readonly [number, number],

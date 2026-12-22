@@ -47,7 +47,13 @@ import type {
 	ComposerRestoreOp,
 	RestoredAttachment,
 } from "../../state/composer-drafts";
-import { useWithheld, withheldMarks } from "../../state/withheld";
+import {
+	fileOrigin,
+	isUnsure,
+	recordDerivation,
+	useWithheld,
+	withheldMarks,
+} from "../../state/withheld";
 import { Icon } from "../ui/icons";
 import { describeError, Menu } from "../ui/primitives";
 
@@ -82,11 +88,16 @@ export interface AttachmentItem {
 	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
 	 */
 	borrowed?: boolean;
-	/** 打过码的原图（T28）：不随消息发送，直到主人明确恢复。由 `state/withheld.ts` 的记录算出，不存在条目上、不随草稿同步。 */
+	/**
+	 * 打过码的图没有打码的版本（T28）：不随消息发送，直到主人明确恢复。由 `state/withheld.ts` 的记录算出，不存在条目上、
+	 * 不随草稿同步。
+	 */
 	withheld?: true;
+	/** `withheld` 只因为无法确认它和打过码的图是不是同一张。 */
+	unsure?: true;
 }
 
-/** 条目会随消息发出：已就绪，且不是打过码的原图。 */
+/** 条目会随消息发出：已就绪，且没有被记为不可发送。 */
 export function isSendable(it: AttachmentItem): boolean {
 	return it.status === "done" && !it.withheld;
 }
@@ -319,6 +330,8 @@ export function useAttachments({
 			update(key, { status: "uploading", progress: 0, error: undefined });
 			const opts = {
 				threadId,
+				// 有草稿的输入框：服务端把条目与上传结果记成同一份内容，不可发送的条目传上去也不可发送
+				itemKey: withheldScope ? key : undefined,
 				signal: ctl.signal,
 				onProgress: (sent: number, total: number) =>
 					update(key, { progress: total > 0 ? sent / total : 0 }),
@@ -355,11 +368,11 @@ export function useAttachments({
 					if (aborts.current.get(key) === ctl) aborts.current.delete(key);
 				});
 		},
-		[threadId, t, update],
+		[threadId, withheldScope, t, update],
 	);
 
 	/**
-	 * 已推入列表的本机文件：图片先按剩余内联预算压缩内联副本（失败只作为文件附件），再按当前去向上传。
+	 * 已推入列表的本机文件：聊天里标注、引用来的先登记来源（存不上就不上传、不发送）。图片先按剩余内联预算压缩内联副本（失败只作为文件附件），再按当前去向上传。
 	 * 期间条目被移除（`ctl` 中止）或输入区卸载时不再上传。
 	 */
 	const prepareAndUpload = useCallback(
@@ -367,6 +380,17 @@ export function useAttachments({
 			if (ctl.signal.aborted) {
 				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
 				return;
+			}
+			const origin = fileOrigin(file);
+			if (origin && threadId) {
+				try {
+					await recordDerivation(threadId, { key, name: file.name }, origin);
+				} catch (e) {
+					if (ctl.signal.aborted) return;
+					aborts.current.delete(key);
+					update(key, { status: "error", error: describeError(e, t) });
+					return;
+				}
 			}
 			let hasInline = false;
 			if (isImage) {
@@ -399,7 +423,7 @@ export function useAttachments({
 			}
 			upload(key, file, hasInline);
 		},
-		[update, upload],
+		[threadId, t, update, upload],
 	);
 
 	// 去向改变（首屏换对象）：本机选的文件取消在途上传、删掉旧上传、按新去向重传；
@@ -505,7 +529,8 @@ export function useAttachments({
 	 * 用标注副本（T28）替换一个条目：副本占原位置、换成 `newKey`（调用方把输入框里的占位改指它），不插新占位。
 	 * 原条目同移除一样中止在途上传、删除已上传的原图（`keepUpload`：原图属于在途命令时只摘出）；原图不再随消息发送。
 	 * 副本超限时也要移除原图，只保留不含文件数据的错误条目，供裁剪后在原位置重试；取消时调用方移除占位。
-	 * 原图的不可发送登记由调用方先存好（见输入区的 `finishAnnotation`）。
+	 * 副本的来源由调用方先登记好（见输入区的 `finishAnnotation`）。
+	 * 原条目已不在（草稿换成了别的设备的版本）时，副本作为新条目加在末尾并插占位，返回 `appended`；别的条目不动。
 	 */
 	const replace = useCallback(
 		(
@@ -513,10 +538,10 @@ export function useAttachments({
 			newKey: string,
 			file: File,
 			{ keepUpload }: { keepUpload: boolean },
-		): string | undefined => {
-			const old = itemsRef.current.find((i) => i.key === oldKey);
+		): { refused?: string; appended?: true } => {
 			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
-			if (!old || disposed.current) return t("imageAnnotator.gone");
+			if (disposed.current) return { refused: t("imageAnnotator.gone") };
+			const old = itemsRef.current.find((i) => i.key === oldKey);
 			const maxBytes = libraryRef.current
 				? MAX_LIBRARY_FILE_BYTES
 				: attachmentMaxBytes();
@@ -524,7 +549,7 @@ export function useAttachments({
 			aborts.current.get(oldKey)?.abort();
 			aborts.current.delete(oldKey);
 			revokePreview(old);
-			if (!keepUpload) discard(old);
+			if (old && !keepUpload) discard(old);
 			if (maxBytes !== null && file.size > maxBytes) {
 				const error = t("attachments.tooLarge", { max: formatBytes(maxBytes) });
 				const failed: AttachmentItem = {
@@ -536,27 +561,26 @@ export function useAttachments({
 					error,
 				};
 				commit((prev) => prev.map((i) => (i === old ? failed : i)));
-				return error;
+				return { refused: error };
 			}
 			const ctl = new AbortController();
 			aborts.current.set(newKey, ctl);
+			const copy: AttachmentItem = {
+				key: newKey,
+				name: file.name,
+				size: file.size,
+				status: "preparing",
+				progress: 0,
+				previewUrl: makePreviewUrl(file),
+				source: file,
+			};
 			commit((prev) =>
-				prev.map((i) =>
-					i.key === oldKey
-						? {
-								key: newKey,
-								name: file.name,
-								size: file.size,
-								status: "preparing",
-								progress: 0,
-								previewUrl: makePreviewUrl(file),
-								source: file,
-							}
-						: i,
-				),
+				old ? prev.map((i) => (i === old ? copy : i)) : [...prev, copy],
 			);
+			if (!old)
+				onAddRef.current?.([{ key: newKey, name: file.name, image: true }]);
 			void prepareAndUpload(newKey, file, true, ctl);
-			return undefined;
+			return old ? {} : { appended: true };
 		},
 		[commit, t, prepareAndUpload],
 	);
@@ -805,7 +829,7 @@ export function useAttachments({
 					...op.items
 						.filter((i) => !prev.some((p) => p.key === i.key))
 						// 发送那一刻算出的标记不带回来，以现在的记录为准
-						.map(({ withheld: _, ...i }) => i),
+						.map(({ withheld: _, unsure: _u, ...i }) => i),
 					...prev,
 				]);
 				return;
@@ -860,9 +884,12 @@ export function useAttachments({
 	const shown = useMemo(() => {
 		let any = false;
 		const out = items.map((i): AttachmentItem => {
-			if (withheldMarks(record, i).length === 0) return i;
+			const marks = withheldMarks(record, i);
+			if (marks.length === 0) return i;
 			any = true;
-			return { ...i, withheld: true };
+			return isUnsure(marks)
+				? { ...i, withheld: true, unsure: true }
+				: { ...i, withheld: true };
 		});
 		return any ? out : items;
 	}, [items, record]);

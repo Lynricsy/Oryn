@@ -3881,7 +3881,7 @@ export interface paths {
         put?: never;
         /**
          * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
-         * @description 撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         * @description 只恢复列出的版本，同源的其他版本仍不可发送。撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
          *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
          *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
@@ -4151,6 +4151,52 @@ export interface paths {
          *     已有的视图照常显示。
          */
         put: operations["putGenerativeUISettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 健康数据的同意与同步状态
+         * @description 尚未初始化所有者时为未同意。
+         */
+        get: operations["getHealthSettings"];
+        /**
+         * 同意或撤回健康数据的使用
+         * @description 独立于 AI 数据共享同意，缺省关闭。`enabled = true` 记录同意时间（已同意时不变）；`false` 撤回同意，并在同一个事务里删除
+         *     服务器上的全部健康数据（已写进对话的内容不删）。尚未初始化所有者 → 409。
+         */
+        put: operations["putHealthSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health-data/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 上传健康数据的每日汇总（iOS App）
+         * @description 只接受设备令牌（其它主体 403 `forbidden`）；主人没有同意 → 403 `health_consent_required`。用 `items` 整体替换这台设备在
+         *     `[from, to]`（至多 100 天）内的数据：范围内没有出现的指标视为已从「健康」里删除。同一天同一指标只能出现一次。
+         */
+        put: operations["putHealthDays"];
         post?: never;
         delete?: never;
         options?: never;
@@ -9257,11 +9303,36 @@ export interface paths {
         put?: never;
         /**
          * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
-         * @description 撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         * @description 只恢复列出的版本，同源的其他版本仍不可发送。撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
          *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
          *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
          */
         post: operations["releaseComposerAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/derivations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 登记一个标注副本由哪个附件条目而来
+         * @description 副本进草稿、上传之前调用。打码副本使来源所在的全部同源未打码版本（原图、上级、同级与它们的后代）不可发送；没打码的副本与它的
+         *     来源同进退：来源现在或以后不可发送，它也不可发送。登记过的来源不能改，重放同一请求没有变化。
+         *     `parents` 里的 `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`），整个请求不生效；
+         *     格式不对、副本已有别的来源 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         */
+        post: operations["recordComposerDerivation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13053,6 +13124,89 @@ export interface components {
              */
             enabled: boolean;
         };
+        HealthSettings: {
+            /**
+             * Format: int64
+             * @description 同意的时间（Unix 毫秒）；null = 未同意或已撤回
+             */
+            consentedAt: number | null;
+            /**
+             * Format: int64
+             * @description 最近一次上传的时间（Unix 毫秒）；null = 还没有同步过
+             */
+            lastSyncAt: number | null;
+            /** @description 服务器上有数据的指标 */
+            metrics: components["schemas"]["HealthMetric"][];
+        };
+        HealthSettingsUpdate: {
+            enabled: boolean;
+        };
+        /**
+         * @description 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+         *     `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+         *     `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+         * @enum {string}
+         */
+        HealthMetric: "steps" | "distance" | "activeEnergy" | "exerciseMinutes" | "heartRate" | "restingHeartRate" | "hrv" | "oxygenSaturation" | "respiratoryRate" | "weight" | "sleep" | "workouts";
+        HealthDayItem: {
+            /** @description 手机时区的本地日期（YYYY-MM-DD） */
+            date: string;
+            metric: components["schemas"]["HealthMetric"];
+            /** Format: double */
+            value: number;
+            /** Format: double */
+            min?: number | null;
+            /** Format: double */
+            max?: number | null;
+            sleep?: components["schemas"]["HealthSleep"];
+            /** @description 只用于 `workouts`，至多 50 次 */
+            workouts?: components["schemas"]["HealthWorkout"][];
+        };
+        /** @description 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。 */
+        HealthSleep: {
+            /**
+             * Format: int64
+             * @description 入睡时刻（Unix 毫秒）
+             */
+            start: number;
+            /**
+             * Format: int64
+             * @description 醒来时刻（Unix 毫秒）
+             */
+            end: number;
+            /** Format: double */
+            deep?: number | null;
+            /** Format: double */
+            rem?: number | null;
+            /** Format: double */
+            core?: number | null;
+            /** Format: double */
+            awake?: number | null;
+        };
+        HealthWorkout: {
+            /** @description 运动类型，小写字母开头的字母数字（如 running、traditionalStrengthTraining），至多 40 字符 */
+            type: string;
+            /**
+             * Format: int64
+             * @description 开始时刻（Unix 毫秒）
+             */
+            start: number;
+            /** Format: double */
+            minutes: number;
+            /** Format: double */
+            energyKcal?: number | null;
+            /** Format: double */
+            distanceKm?: number | null;
+        };
+        HealthDaysUpload: {
+            /** @description 手机的 IANA 时区 */
+            timezone: string;
+            /** @description 覆盖范围的第一天（YYYY-MM-DD） */
+            from: string;
+            /** @description 覆盖范围的最后一天（YYYY-MM-DD，含） */
+            to: string;
+            items: components["schemas"]["HealthDayItem"][];
+        };
         GenerativeUISettings: {
             /** @description M33：agent 是否可以用 render_ui / render_html 在对话里给出视图（关闭后不注册工具、不注入指引） */
             enabled: boolean;
@@ -16707,7 +16861,7 @@ export interface components {
             baseRev: number;
             /** @description 输入框正文（≤ 256 KiB） */
             text: string;
-            /** @description Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出旧版页面写入的不可发送标记 */
+            /** @description Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出附件条目与附件 id 的对应、旧版页面写入的不可发送标记 */
             state: string;
             /** @description 浏览器本地生成的设备 id */
             device: string;
@@ -16727,10 +16881,29 @@ export interface components {
             createdAt: number;
         };
         WithheldAttachmentsInput: {
-            /** @description 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用） */
+            /** @description 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）。登记会传给全部同源的未打码版本 */
             refs: string[];
             /** @description 标记（`[A-Za-z0-9:_-]{1,128}`），每次打码用一个新的；对每个 ref 都生效 */
             marks: string[];
+            /** @description 浏览器本地生成的设备 id */
+            device: string;
+            /** @description 只用于恢复：这次打码没有完成（撤销、放弃），标记从它传到过的全部同源版本上一并作废。缺省只恢复 `refs` 列出的版本 */
+            withdraw?: boolean;
+        };
+        ComposerDerivationInput: {
+            /** @description 副本的附件条目 key */
+            child: string;
+            /** @description 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片 */
+            parents: string[];
+            /** @description 副本里画了打码 */
+            redacted: boolean;
+            /** @description 副本的文件名 */
+            name: string;
+            /**
+             * Format: int64
+             * @description 标注时手上不可发送记录的 `rev`：来源上那时已经恢复的标记不再传给副本
+             */
+            seenRev: number;
             /** @description 浏览器本地生成的设备 id */
             device: string;
         };
@@ -27244,6 +27417,8 @@ export interface operations {
                 name: string;
                 /** @description 直接绑定到该线程；缺省 = 暂不绑定（随 `POST threads` 的 `attachments` 或 `prompt.orynAttachments` 绑定） */
                 threadId?: components["schemas"]["ThreadId"];
+                /** @description 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送 */
+                itemKey?: string;
             };
             header?: never;
             path?: never;
@@ -28482,6 +28657,75 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["GenerativeUISettings"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getHealthSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putHealthSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HealthSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description 写入后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putHealthDays: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HealthDaysUpload"];
+            };
+        };
+        responses: {
+            /** @description 已写入 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -33018,6 +33262,8 @@ export interface operations {
                 name: string;
                 /** @description 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定 */
                 threadId?: components["schemas"]["ThreadId"];
+                /** @description 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送 */
+                itemKey?: string;
             };
             header?: never;
             path?: never;
@@ -36143,6 +36389,33 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WithheldAttachmentsInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    recordComposerDerivation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComposerDerivationInput"];
             };
         };
         responses: {

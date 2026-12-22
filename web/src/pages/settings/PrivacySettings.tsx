@@ -1,8 +1,9 @@
 /**
  * 设置 → 隐私与数据：
  * 1. AI 数据共享：当前会收到数据的第三方（按用途分组）、同意时间、撤回（撤回后同意框随即出现）。
- * 2. 推送通知：手机推送经 Oryn 推送网关中转的说明。
- * 3. 隐私政策链接。
+ * 2. 健康数据（M57，HealthGroup）：单独的同意、同步状态。
+ * 3. 推送通知：手机推送经 Oryn 推送网关中转的说明。
+ * 4. 隐私政策链接。
  * 加载中、失败（可重试）两种占位。
  */
 import { useQueryClient } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
+import { HealthGroup } from "./HealthGroup";
 
 function AiSharingGroup(): ReactNode {
 	const { t } = useTranslation();
@@ -96,6 +98,7 @@ export default function PrivacySettings(): ReactNode {
 	return (
 		<>
 			<AiSharingGroup />
+			<HealthGroup />
 			<Group id="push-privacy" title={t("privacy.pushTitle")}>
 				<p className="px-1.5 text-muted text-sm">{t("privacy.pushBody")}</p>
 			</Group>

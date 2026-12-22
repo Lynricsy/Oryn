@@ -48,6 +48,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useUnsaved } from "../../lib/leave-page";
 import { THINKING_LEVELS } from "../../lib/omp-config";
 import { useModelCaps } from "../../state/model-caps";
 import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
@@ -142,6 +143,10 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 	const promptOver = promptCount > SYSTEM_PROMPT_LIMIT;
 	const promptDirty =
 		promptDraft !== null && promptDraft.trim() !== savedPrompt;
+	// 与服务端的值比：保存在途、可能失败时仍算没保存
+	useUnsaved(
+		promptDraft !== null && promptDraft.trim() !== (saved.systemPrompt ?? ""),
+	);
 	return (
 		<>
 			<Group id="assistant-model" title={t("assistantSettings.modelTitle")}>
@@ -279,6 +284,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 							rows={5}
 							aria-label={t("assistantSettings.promptTitle")}
 							aria-invalid={promptOver || undefined}
+							data-draft-kept=""
 							placeholder={t("assistantSettings.promptPlaceholder")}
 							disabled={busy}
 							value={promptText}

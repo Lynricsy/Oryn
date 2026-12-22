@@ -30,6 +30,7 @@ import {
 } from "../../components/ui/primitives";
 import type { SetupRun } from "../../lib/env-banner";
 import { PROJECT_GLYPHS } from "../../lib/glyphs";
+import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { SnapshotsToggle, WarmOrbsStepper } from "./ProjectAccel";
 import { RepoPicker } from "./RepoPicker";
 
@@ -455,6 +456,7 @@ export function ProjectEditor({
 	initial,
 	id,
 	lastSetup,
+	inDialog = false,
 	onSaved,
 	onCancel,
 }: {
@@ -464,12 +466,16 @@ export function ProjectEditor({
 	id?: string;
 	/** 「环境」分组的「仓库内脚本：有 / 无」 */
 	lastSetup?: SetupRun;
+	/** 放在对话框里：离开由对话框自己拦 */
+	inDialog?: boolean;
 	onSaved: (project: Project) => void;
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const [f, setF] = useState<ProjectForm>(initial);
+	// 清空的字段是 undefined，序列化时略去，与没填过相同
+	useUnsaved(!inDialog && JSON.stringify(f) !== JSON.stringify(initial));
 	const save = useAsync();
 	const set: SetField = (k, v) => setF((prev) => ({ ...prev, [k]: v }));
 	// 新建页的仓库来源；切换时清掉已填的仓库地址
@@ -486,6 +492,7 @@ export function ProjectEditor({
 	return (
 		<form
 			className="grid gap-3 sm:grid-cols-2"
+			data-draft-kept={inDialog ? undefined : ""}
 			onSubmit={async (e) => {
 				e.preventDefault();
 				let saved: Project | undefined;
@@ -505,7 +512,8 @@ export function ProjectEditor({
 					}
 					await qc.invalidateQueries({ queryKey: qk.projects });
 				});
-				if (ok && saved) onSaved(saved);
+				const project = saved;
+				if (ok && project) leaveNow(() => onSaved(project));
 			}}
 		>
 			{section === "environment" ? (
@@ -528,7 +536,7 @@ export function ProjectEditor({
 				>
 					{section === "create" ? t("common.create") : t("common.save")}
 				</Button>
-				<Button onClick={onCancel}>{t("common.cancel")}</Button>
+				<Button onClick={() => leaveNow(onCancel)}>{t("common.cancel")}</Button>
 			</div>
 			<ErrorText error={save.error} />
 		</form>

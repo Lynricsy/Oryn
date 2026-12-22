@@ -4,7 +4,7 @@
  * M41 之后（回合时间 ≥ `MainlineSpeech.since`）：
  * - 每次送达的 `tell_owner` 是一条 Bot 文字气泡（正文取调用参数，流式中随参数增长）；兜底送达的那条助手消息
  *   同样是一条气泡。
- * - 视图（`render_ui` / `render_html`）与每日回顾（`post_recap`）各是一条卡片消息；出错或被打断的没有送达，不出行。
+ * - 视图（`render_ui` / `render_html`）、健康卡片（`health_card`）与每日回顾（`post_recap`）各是一条卡片消息；出错或被打断的没有送达，不出行。
  * - 派出的线程与 Bot 直接建成的定时汇成一张实况卡，排在其后的第一条消息之前（或回合末）。
  * - 主人亲发的消息、主人发起的自定义消息与出错提示原样出行；回合以出错结束时多一行「出错了」。
  * - 其余（草稿正文、思考、工具卡、自动来料、沉默回合）一律不出行，到「查看过程」里看。
@@ -14,6 +14,7 @@
  * 相隔 ≥ 10 分钟或跨天的消息之间插一条时间分隔。纯函数，只改显示，不动条目。
  */
 import { dayStart } from "../../lib/attention";
+import { HEALTH_CARD_TOOL } from "../../lib/health-card";
 import { POST_RECAP_TOOL } from "../../lib/recap";
 import { type SoloMedia, soloMediaOf } from "../../lib/solo-media";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
@@ -381,6 +382,7 @@ function bubbleSpeech(
 					if (
 						b.name === VIEW_TOOL_UI ||
 						b.name === VIEW_TOOL_HTML ||
+						b.name === HEALTH_CARD_TOOL ||
 						b.name === POST_RECAP_TOOL
 					) {
 						if (undelivered(id, tools)) return;

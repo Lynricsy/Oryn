@@ -52,6 +52,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { formatCount } from "../../lib/format";
+import { useUnsaved } from "../../lib/leave-page";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import { GateInstructions } from "./gate/GateInstructions";
 import { GateReviews } from "./gate/GateReviews";
@@ -257,10 +258,11 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 		(k) => !limitValid(value(k), GATE_LIMIT_MAX[k]),
 	);
 	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
+	useUnsaved(dirty || (busy && draft !== null));
 	return (
 		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
 			<GroupPanel>
-				<div className="grid gap-4 sm:grid-cols-2">
+				<div data-draft-kept="" className="grid gap-4 sm:grid-cols-2">
 					{LIMITS.map((k) => {
 						const bad = invalid.includes(k);
 						return (
@@ -383,6 +385,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const dirty =
 		idList.join("\n") !== current.identities.join("\n") ||
 		envText.trim() !== current.environment;
+	useUnsaved(dirty || (busy && (identities !== null || environment !== null)));
 	const idServerError =
 		fieldError?.field === "identities"
 			? t("gateSettings.fieldError", {
@@ -408,6 +411,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 								{...p}
 								rows={3}
 								data-gate-field="identities"
+								data-draft-kept=""
 								aria-invalid={
 									idTooMany || !!idTooLong || !!idServerError || undefined
 								}
@@ -438,6 +442,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 								mono={false}
 								rows={5}
 								data-gate-field="environment"
+								data-draft-kept=""
 								aria-invalid={
 									envOver || fieldError?.field === "environment" || undefined
 								}

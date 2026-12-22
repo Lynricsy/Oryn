@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-health-state"
+description = "Enables the host_health_state command without any pre-configured scope."
+commands.allow = ["host_health_state"]
+
+[[permission]]
+identifier = "deny-host-health-state"
+description = "Denies the host_health_state command without any pre-configured scope."
+commands.deny = ["host_health_state"]

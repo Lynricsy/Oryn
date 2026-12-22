@@ -13,6 +13,7 @@ import {
 	insertComposerConflict,
 	replaceWithComposerConflict,
 	useComposerConflicts,
+	withheldCount,
 } from "../../state/composer-sync";
 import { Icon } from "../ui/icons";
 
@@ -58,6 +59,7 @@ export function ComposerConflicts({
 						: t("composer.sync.conflictTitle");
 				const files = decodeSyncState(c.state).attachments;
 				const text = preview(c);
+				const held = withheldCount(threadId, c.state);
 				return (
 					<section
 						key={c.id}
@@ -86,6 +88,11 @@ export function ComposerConflicts({
 								</span>
 							)}
 						</p>
+						{held > 0 && (
+							<p className="text-2xs text-warn-ink leading-4">
+								{t("composer.sync.conflictWithheld", { count: held })}
+							</p>
+						)}
 						<div className="flex justify-end gap-0.5">
 							<button
 								type="button"

@@ -1,28 +1,152 @@
 /**
- * 单条提问（input / editor / 只有一个问题的 ask）写到一半的回答：按线程 + 请求 id 保存在内存里，切到别的线程再回来能接着写。
- * 请求 id 由 Core 生成、不重复，草稿只会回到它自己的那条提问上。提问已在别处作答、被撤回或过期时草稿留着，
- * 由 `LostAnswers` 说明并让主人取回文字。密码类输入不进这里。
+ * 提问写到一半的回答：单条（input / editor / 只有一个问题的 ask）、分步与表单共用，按线程 + 请求 id 保存，
+ * 切到别的线程再回来、刷新页面之后都能接着填。请求 id 由 Core 生成、不重复，草稿只会回到它自己的那条提问上。
+ *
+ * 提问在别处作答、被撤回或过期时草稿留着，由 `LostAnswers` 说明并让主人取回文字；自己提交、忽略或取回后清除。
+ * 刷新后仍在靠 sessionStorage（只属于这个标签页，关掉标签页就没了，不上传）。涉及密码、密钥的见 {@link AskSecrecy}。
  */
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { useUnsaved } from "../lib/leave-page";
+
+/**
+ * - `secret`：要的就是密码或密钥。只在卡片里，不留草稿，离开前先确认；
+ * - `memory`：题干提到密码或密钥，回答里可能带着。草稿只在内存里，不写 sessionStorage；
+ * - `keep`：其余的照常保存。
+ */
+export type AskSecrecy = "secret" | "memory" | "keep";
+
+const SECRET_WORD =
+	"(?:pass(?:word|wd|phrase|code)s?|secrets?|credentials?|(?:api|access|private|auth)[\\s_-]*keys?|(?:api|access|auth|bearer)[\\s_-]*tokens?|token(?![a-z])|密码|密钥|口令|令牌|私钥|凭据|验证码)";
+const MENTIONS_SECRET = new RegExp(SECRET_WORD, "i");
+const ASKS_FOR_SECRET = new RegExp(`${SECRET_WORD}$`, "i");
+
+/** 按题干 / 字段名判断：以密码、密钥一类的词收尾（不计括号里的说明与标点）的当作就是要它。 */
+export function secrecyOf(...labels: readonly string[]): AskSecrecy {
+	const asks = labels.some((label) =>
+		ASKS_FOR_SECRET.test(
+			label
+				.replace(/[(（[【][^)）\]】]*[)）\]】]/g, "")
+				.replace(/[\s\p{P}]+$/u, ""),
+		),
+	);
+	if (asks) return "secret";
+	return labels.some((label) => MENTIONS_SECRET.test(label))
+		? "memory"
+		: "keep";
+}
+
+/** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
+export interface AskField {
+	id: string;
+	/** 在提问里的次序 */
+	index: number;
+	/** 题干，取回多题的回答时标在各自的文字前面；只有一题时为空 */
+	label: string;
+	/** 提问自带的预填内容 */
+	from: string;
+	secrecy: AskSecrecy;
+}
+
+export interface AskAnswer {
+	/** 自己写的文字 */
+	text: string;
+	/** 选中的选项 */
+	selected: string[];
+	/** 表单单选组：当前选的是「其他」 */
+	otherActive?: boolean;
+}
+
+export type AskDraftAnswer = AskField & AskAnswer;
 
 export interface AskDraft {
 	reqId: string;
 	/** 提问的标题，提问没了之后用来说明是哪一条 */
 	title: string;
-	/** 提问自带的预填内容 */
-	from: string;
-	/** 自己写的文字 */
-	text: string;
-	/** 选中的选项 */
-	selected: readonly string[];
+	/** 动过的题，按次序 */
+	answers: readonly AskDraftAnswer[];
+	/** 分步提问的当前步 */
+	step: number;
+	/** 分步提问：从汇总页点进来修改 */
+	editing: boolean;
 }
 
+type Drafts = Readonly<Record<string, readonly AskDraft[]>>;
+
+const STORAGE_KEY = "oryn.askDrafts";
 const NONE: readonly AskDraft[] = [];
-const store = createStore<Readonly<Record<string, readonly AskDraft[]>>>(
-	() => ({}),
-);
+const NO_ANSWERS: readonly AskDraftAnswer[] = [];
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+	typeof v === "object" && v !== null && !Array.isArray(v);
+
+function isAnswer(v: unknown): v is AskDraftAnswer {
+	return (
+		isObject(v) &&
+		typeof v.id === "string" &&
+		typeof v.index === "number" &&
+		typeof v.label === "string" &&
+		typeof v.from === "string" &&
+		v.secrecy === "keep" &&
+		typeof v.text === "string" &&
+		Array.isArray(v.selected) &&
+		v.selected.every((s) => typeof s === "string")
+	);
+}
+
+function isDraft(v: unknown): v is AskDraft {
+	return (
+		isObject(v) &&
+		typeof v.reqId === "string" &&
+		typeof v.title === "string" &&
+		typeof v.step === "number" &&
+		typeof v.editing === "boolean" &&
+		Array.isArray(v.answers) &&
+		v.answers.every(isAnswer)
+	);
+}
+
+/** 读回上次的草稿；形状不对的（旧版本写的、被改过的）丢弃。 */
+function load(): Drafts {
+	try {
+		const raw: unknown = JSON.parse(
+			globalThis.sessionStorage?.getItem(STORAGE_KEY) ?? "{}",
+		);
+		if (!isObject(raw)) return {};
+		return Object.fromEntries(
+			Object.entries(raw).map(([threadId, list]) => [
+				threadId,
+				Array.isArray(list) ? list.filter(isDraft) : [],
+			]),
+		);
+	} catch {
+		return {};
+	}
+}
+
+function persist(drafts: Drafts): void {
+	const kept: Record<string, AskDraft[]> = {};
+	for (const [threadId, list] of Object.entries(drafts)) {
+		const safe = list
+			.map((d) => ({
+				...d,
+				answers: d.answers.filter((a) => a.secrecy === "keep"),
+			}))
+			.filter((d) => d.answers.length > 0 || d.step > 0);
+		if (safe.length > 0) kept[threadId] = safe;
+	}
+	try {
+		if (Object.keys(kept).length === 0)
+			globalThis.sessionStorage?.removeItem(STORAGE_KEY);
+		else globalThis.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify(kept));
+	} catch {
+		// 隐私模式 / 配额满时只留在内存里
+	}
+}
+
+const store = createStore<Drafts>(load);
+store.subscribe(persist);
 
 export function useAskDrafts(threadId: string): readonly AskDraft[] {
 	return useStore(store, (s) => s[threadId] ?? NONE);
@@ -34,24 +158,82 @@ export function dropAskDraft(threadId: string, reqId: string): void {
 		store.setState({ [threadId]: list.filter((d) => d.reqId !== reqId) });
 }
 
-export type AskAnswer = Pick<AskDraft, "text" | "selected">;
+/** 退出登录：不把写到一半的回答留给下一个用这个标签页的人。 */
+export function clearAskDrafts(): void {
+	store.setState({}, true);
+}
 
-/** 一条提问的草稿与更新函数；没写过时是预填内容、不选任何项。 */
+/** 自己写过、没有提交的文字；没改过的预填内容与只勾了选项的不算。 */
+export function writtenText(draft: AskDraft): string {
+	return draft.answers
+		.filter((a) => a.text.trim() !== "" && a.text !== a.from)
+		.map((a) => (a.label ? `${a.label}\n${a.text}` : a.text))
+		.join("\n\n");
+}
+
+function put(
+	answers: readonly AskDraftAnswer[],
+	next: AskDraftAnswer,
+): readonly AskDraftAnswer[] {
+	return [...answers.filter((a) => a.id !== next.id), next].sort(
+		(a, b) => a.index - b.index,
+	);
+}
+
+export interface AskDraftControl {
+	/** 动过的题；没动过的不在里面 */
+	answers: readonly AskDraftAnswer[];
+	step: number;
+	editing: boolean;
+	write: (field: AskField, answer: AskAnswer) => void;
+	goTo: (step: number, editing: boolean) => void;
+}
+
+/** 一条提问的草稿。`secret` 的题只在组件里，写了内容就登记为没保存（`useUnsaved`）。 */
 export function useAskDraft(
 	threadId: string,
-	{ reqId, title, from = "" }: { reqId: string; title: string; from?: string },
-): [AskAnswer, (answer: AskAnswer) => void] {
+	{ reqId, title }: { reqId: string; title: string },
+): AskDraftControl {
 	const saved = useAskDrafts(threadId).find((d) => d.reqId === reqId);
+	const [secrets, setSecrets] = useState(NO_ANSWERS);
+	useUnsaved(secrets.some((a) => a.text !== "" && a.text !== a.from));
 	const update = useCallback(
-		(answer: AskAnswer) => {
-			const rest = (store.getState()[threadId] ?? NONE).filter(
-				(d) => d.reqId !== reqId,
-			);
+		(change: (draft: AskDraft) => Partial<AskDraft>) => {
+			const list = store.getState()[threadId] ?? NONE;
+			const draft = list.find((d) => d.reqId === reqId) ?? {
+				reqId,
+				title,
+				answers: NO_ANSWERS,
+				step: 0,
+				editing: false,
+			};
 			store.setState({
-				[threadId]: [...rest, { reqId, title, from, ...answer }],
+				[threadId]: [
+					...list.filter((d) => d.reqId !== reqId),
+					{ ...draft, title, ...change(draft) },
+				],
 			});
 		},
-		[threadId, reqId, title, from],
+		[threadId, reqId, title],
 	);
-	return [saved ?? { text: from, selected: [] }, update];
+	const write = useCallback(
+		(field: AskField, answer: AskAnswer) => {
+			const next = { ...field, ...answer };
+			if (field.secrecy === "secret") setSecrets((prev) => put(prev, next));
+			else update((d) => ({ answers: put(d.answers, next) }));
+		},
+		[update],
+	);
+	const goTo = useCallback(
+		(step: number, editing: boolean) => update(() => ({ step, editing })),
+		[update],
+	);
+	const kept = saved?.answers ?? NO_ANSWERS;
+	return {
+		answers: secrets.length > 0 ? [...kept, ...secrets] : kept,
+		step: saved?.step ?? 0,
+		editing: saved?.editing ?? false,
+		write,
+		goTo,
+	};
 }

@@ -2612,6 +2612,54 @@ func (e GitSnapshotReason) Valid() bool {
 	}
 }
 
+// Defines values for HealthMetric.
+const (
+	ActiveEnergy     HealthMetric = "activeEnergy"
+	Distance         HealthMetric = "distance"
+	ExerciseMinutes  HealthMetric = "exerciseMinutes"
+	HeartRate        HealthMetric = "heartRate"
+	Hrv              HealthMetric = "hrv"
+	OxygenSaturation HealthMetric = "oxygenSaturation"
+	RespiratoryRate  HealthMetric = "respiratoryRate"
+	RestingHeartRate HealthMetric = "restingHeartRate"
+	Sleep            HealthMetric = "sleep"
+	Steps            HealthMetric = "steps"
+	Weight           HealthMetric = "weight"
+	Workouts         HealthMetric = "workouts"
+)
+
+// Valid indicates whether the value is a known member of the HealthMetric enum.
+func (e HealthMetric) Valid() bool {
+	switch e {
+	case ActiveEnergy:
+		return true
+	case Distance:
+		return true
+	case ExerciseMinutes:
+		return true
+	case HeartRate:
+		return true
+	case Hrv:
+		return true
+	case OxygenSaturation:
+		return true
+	case RespiratoryRate:
+		return true
+	case RestingHeartRate:
+		return true
+	case Sleep:
+		return true
+	case Steps:
+		return true
+	case Weight:
+		return true
+	case Workouts:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ImageContentType.
 const (
 	Image ImageContentType = "image"
@@ -11825,6 +11873,27 @@ type ComposerConflict struct {
 	Text   string `json:"text"`
 }
 
+// ComposerDerivationInput defines model for ComposerDerivationInput.
+type ComposerDerivationInput struct {
+	// Child 副本的附件条目 key
+	Child string `json:"child"`
+
+	// Device 浏览器本地生成的设备 id
+	Device string `json:"device"`
+
+	// Name 副本的文件名
+	Name string `json:"name"`
+
+	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片
+	Parents []string `json:"parents"`
+
+	// Redacted 副本里画了打码
+	Redacted bool `json:"redacted"`
+
+	// SeenRev 标注时手上不可发送记录的 `rev`：来源上那时已经恢复的标记不再传给副本
+	SeenRev int64 `json:"seenRev"`
+}
+
 // ComposerDraft defines model for ComposerDraft.
 type ComposerDraft struct {
 	// Conflicts 冲突副本，按时间升序
@@ -11860,7 +11929,7 @@ type ComposerDraftInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
-	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出旧版页面写入的不可发送标记
+	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出附件条目与附件 id 的对应、旧版页面写入的不可发送标记
 	State string `json:"state"`
 
 	// Text 输入框正文（≤ 256 KiB）
@@ -13245,10 +13314,92 @@ type GitStatus struct {
 	Truncated bool `json:"truncated"`
 }
 
+// HealthDayItem defines model for HealthDayItem.
+type HealthDayItem struct {
+	// Date 手机时区的本地日期（YYYY-MM-DD）
+	Date string   `json:"date"`
+	Max  *float64 `json:"max,omitempty"`
+
+	// Metric 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+	// `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+	// `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+	Metric HealthMetric `json:"metric"`
+	Min    *float64     `json:"min,omitempty"`
+
+	// Sleep 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。
+	Sleep *HealthSleep `json:"sleep,omitempty"`
+	Value float64      `json:"value"`
+
+	// Workouts 只用于 `workouts`，至多 50 次
+	Workouts []HealthWorkout `json:"workouts,omitempty"`
+}
+
+// HealthDaysUpload defines model for HealthDaysUpload.
+type HealthDaysUpload struct {
+	// From 覆盖范围的第一天（YYYY-MM-DD）
+	From  string          `json:"from"`
+	Items []HealthDayItem `json:"items"`
+
+	// Timezone 手机的 IANA 时区
+	Timezone string `json:"timezone"`
+
+	// To 覆盖范围的最后一天（YYYY-MM-DD，含）
+	To string `json:"to"`
+}
+
+// HealthMetric 每日汇总的指标与单位：`steps` 步、`distance` km、`activeEnergy` kcal、`exerciseMinutes` 分钟（以上为合计）；
+// `heartRate`、`restingHeartRate`、`respiratoryRate` 次/分，`hrv` ms（SDNN），`oxygenSaturation` 百分数 0–100（以上为平均）；
+// `weight` kg（当天最后一次）；`sleep` 入睡分钟数，归到醒来的那一天；`workouts` 运动分钟数合计。
+type HealthMetric string
+
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
 	Ok      bool   `json:"ok"`
 	Version string `json:"version"`
+}
+
+// HealthSettings defines model for HealthSettings.
+type HealthSettings struct {
+	// ConsentedAt 同意的时间（Unix 毫秒）；null = 未同意或已撤回
+	ConsentedAt *int64 `json:"consentedAt"`
+
+	// LastSyncAt 最近一次上传的时间（Unix 毫秒）；null = 还没有同步过
+	LastSyncAt *int64 `json:"lastSyncAt"`
+
+	// Metrics 服务器上有数据的指标
+	Metrics []HealthMetric `json:"metrics"`
+}
+
+// HealthSettingsUpdate defines model for HealthSettingsUpdate.
+type HealthSettingsUpdate struct {
+	Enabled bool `json:"enabled"`
+}
+
+// HealthSleep 只用于 `sleep`。各阶段为分钟数；来源没有给出阶段时缺省。
+type HealthSleep struct {
+	Awake *float64 `json:"awake,omitempty"`
+	Core  *float64 `json:"core,omitempty"`
+	Deep  *float64 `json:"deep,omitempty"`
+
+	// End 醒来时刻（Unix 毫秒）
+	End int64    `json:"end"`
+	Rem *float64 `json:"rem,omitempty"`
+
+	// Start 入睡时刻（Unix 毫秒）
+	Start int64 `json:"start"`
+}
+
+// HealthWorkout defines model for HealthWorkout.
+type HealthWorkout struct {
+	DistanceKm *float64 `json:"distanceKm,omitempty"`
+	EnergyKcal *float64 `json:"energyKcal,omitempty"`
+	Minutes    float64  `json:"minutes"`
+
+	// Start 开始时刻（Unix 毫秒）
+	Start int64 `json:"start"`
+
+	// Type 运动类型，小写字母开头的字母数字（如 running、traditionalStrengthTraining），至多 40 字符
+	Type string `json:"type"`
 }
 
 // ImageContent defines model for ImageContent.
@@ -22417,8 +22568,11 @@ type WithheldAttachmentsInput struct {
 	// Marks 标记（`[A-Za-z0-9:_-]{1,128}`），每次打码用一个新的；对每个 ref 都生效
 	Marks []string `json:"marks"`
 
-	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）
+	// Refs 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用）。登记会传给全部同源的未打码版本
 	Refs []string `json:"refs"`
+
+	// Withdraw 只用于恢复：这次打码没有完成（撤销、放弃），标记从它传到过的全部同源版本上一并作废。缺省只恢复 `refs` 列出的版本
+	Withdraw *bool `json:"withdraw,omitempty"`
 }
 
 // WorkItem defines model for WorkItem.
@@ -24149,6 +24303,9 @@ type UploadAssistantFileParams struct {
 
 	// ThreadID 所属对话，须是助手对话或 Space 的协调对话（M52）；缺省 = 未绑定，随 `createAssistantConversation` 的 `files` 或消息的 `orynFiles` 绑定
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
+
+	// ItemKey 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送
+	ItemKey *string `form:"itemKey,omitempty" json:"itemKey,omitempty"`
 }
 
 // GetAssistantFileContentParams defines parameters for GetAssistantFileContent.
@@ -24193,6 +24350,9 @@ type UploadAttachmentParams struct {
 
 	// ThreadID 直接绑定到该线程；缺省 = 暂不绑定（随 `POST threads` 的 `attachments` 或 `prompt.orynAttachments` 绑定）
 	ThreadID *ThreadID `form:"threadId,omitempty" json:"threadId,omitempty"`
+
+	// ItemKey 输入框草稿里这个附件条目的 key。登记它与上传结果是同一份内容：条目已经不可发送时，这个附件从一开始就不可发送
+	ItemKey *string `form:"itemKey,omitempty" json:"itemKey,omitempty"`
 }
 
 // GetAttachmentContentParams defines parameters for GetAttachmentContent.
@@ -25681,6 +25841,9 @@ type TriageGitHubIssueJSONRequestBody = GitHubTriageRequest
 // UpdateGitHubTriggerJSONRequestBody defines body for UpdateGitHubTrigger for application/json ContentType.
 type UpdateGitHubTriggerJSONRequestBody = GitHubTriggerPatch
 
+// PutHealthDaysJSONRequestBody defines body for PutHealthDays for application/json ContentType.
+type PutHealthDaysJSONRequestBody = HealthDaysUpload
+
 // FinishMcpOAuthManualJSONRequestBody defines body for FinishMcpOAuthManual for application/json ContentType.
 type FinishMcpOAuthManualJSONRequestBody = McpOAuthCallbackInput
 
@@ -25921,6 +26084,9 @@ type PutGenerativeUISettingsJSONRequestBody = GenerativeUISettings
 // PutGitIdentityJSONRequestBody defines body for PutGitIdentity for application/json ContentType.
 type PutGitIdentityJSONRequestBody = GitIdentity
 
+// PutHealthSettingsJSONRequestBody defines body for PutHealthSettings for application/json ContentType.
+type PutHealthSettingsJSONRequestBody = HealthSettingsUpdate
+
 // PutLanguageSettingsJSONRequestBody defines body for PutLanguageSettings for application/json ContentType.
 type PutLanguageSettingsJSONRequestBody = LanguageSettings
 
@@ -25980,6 +26146,9 @@ type BindThreadBrowserRelayJSONRequestBody = ThreadBrowserRelayBindRequest
 
 // PutComposerDraftJSONRequestBody defines body for PutComposerDraft for application/json ContentType.
 type PutComposerDraftJSONRequestBody = ComposerDraftInput
+
+// RecordComposerDerivationJSONRequestBody defines body for RecordComposerDerivation for application/json ContentType.
+type RecordComposerDerivationJSONRequestBody = ComposerDerivationInput
 
 // WithholdComposerAttachmentsJSONRequestBody defines body for WithholdComposerAttachments for application/json ContentType.
 type WithholdComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
@@ -30063,6 +30232,9 @@ type ServerInterface interface {
 	// UpdateGitHubTrigger 修改触发规则（只改出现的字段）
 	// (PATCH /api/v1/github/triggers/{id})
 	UpdateGitHubTrigger(w http.ResponseWriter, r *http.Request, id GitHubTriggerIDPath)
+	// PutHealthDays 上传健康数据的每日汇总（iOS App）
+	// (PUT /api/v1/health-data/days)
+	PutHealthDays(w http.ResponseWriter, r *http.Request)
 	// ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
 	// (GET /api/v1/intake/targets)
 	ListIntakeTargets(w http.ResponseWriter, r *http.Request)
@@ -30864,6 +31036,12 @@ type ServerInterface interface {
 	// PutGitIdentity 设置 git 提交身份的全局默认值（下次 setup / 唤醒时写入 orb）
 	// (PUT /api/v1/settings/git-identity)
 	PutGitIdentity(w http.ResponseWriter, r *http.Request)
+	// GetHealthSettings 健康数据的同意与同步状态
+	// (GET /api/v1/settings/health)
+	GetHealthSettings(w http.ResponseWriter, r *http.Request)
+	// PutHealthSettings 同意或撤回健康数据的使用
+	// (PUT /api/v1/settings/health)
+	PutHealthSettings(w http.ResponseWriter, r *http.Request)
 	// GetLanguageSettings 全局语言设置
 	// (GET /api/v1/settings/language)
 	GetLanguageSettings(w http.ResponseWriter, r *http.Request)
@@ -31050,6 +31228,9 @@ type ServerInterface interface {
 	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
 	// (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
 	DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string)
+	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
+	// (POST /api/v1/threads/{id}/composer-draft/derivations)
+	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/threads/{id}/composer-draft/withheld)
 	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32691,6 +32872,12 @@ func (_ Unimplemented) UpdateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PutHealthDays 上传健康数据的每日汇总（iOS App）
+// (PUT /api/v1/health-data/days)
+func (_ Unimplemented) PutHealthDays(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListIntakeTargets 分享进来的落点列表（M52：选择页、Android 直达目标与 iOS 分享扩展共用）
 // (GET /api/v1/intake/targets)
 func (_ Unimplemented) ListIntakeTargets(w http.ResponseWriter, r *http.Request) {
@@ -34293,6 +34480,18 @@ func (_ Unimplemented) PutGitIdentity(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetHealthSettings 健康数据的同意与同步状态
+// (GET /api/v1/settings/health)
+func (_ Unimplemented) GetHealthSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutHealthSettings 同意或撤回健康数据的使用
+// (PUT /api/v1/settings/health)
+func (_ Unimplemented) PutHealthSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetLanguageSettings 全局语言设置
 // (GET /api/v1/settings/language)
 func (_ Unimplemented) GetLanguageSettings(w http.ResponseWriter, r *http.Request) {
@@ -34662,6 +34861,12 @@ func (_ Unimplemented) PutComposerDraft(w http.ResponseWriter, r *http.Request, 
 // DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
 // (DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId})
 func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Request, id ThreadIDPath, conflictID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
+// (POST /api/v1/threads/{id}/composer-draft/derivations)
+func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -36979,6 +37184,19 @@ func (siw *ServerInterfaceWrapper) UploadAssistantFile(w http.ResponseWriter, r 
 		return
 	}
 
+	// ------------- Optional query parameter "itemKey" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "itemKey", r.URL.Query(), &params.ItemKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "itemKey"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemKey", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadAssistantFile(w, r, params)
 	}))
@@ -37726,6 +37944,19 @@ func (siw *ServerInterfaceWrapper) UploadAttachment(w http.ResponseWriter, r *ht
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "threadId"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "threadId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "itemKey" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "itemKey", r.URL.Query(), &params.ItemKey, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "itemKey"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "itemKey", Err: err})
 		}
 		return
 	}
@@ -41302,6 +41533,20 @@ func (siw *ServerInterfaceWrapper) UpdateGitHubTrigger(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateGitHubTrigger(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutHealthDays operation middleware
+func (siw *ServerInterfaceWrapper) PutHealthDays(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutHealthDays(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -49766,6 +50011,34 @@ func (siw *ServerInterfaceWrapper) PutGitIdentity(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetHealthSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetHealthSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHealthSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutHealthSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutHealthSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutHealthSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLanguageSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetLanguageSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -52002,6 +52275,32 @@ func (siw *ServerInterfaceWrapper) DeleteComposerConflict(w http.ResponseWriter,
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DeleteComposerConflict(w, r, id, conflictID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordComposerDerivation operation middleware
+func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordComposerDerivation(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -54360,6 +54659,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Put(options.BaseURL+"/api/v1/settings/generative-ui", wrapper.PutGenerativeUISettings)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/settings/health", wrapper.GetHealthSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/settings/health", wrapper.PutHealthSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/health-data/days", wrapper.PutHealthDays)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/notification-summary", wrapper.GetNotificationSummarySettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -55291,6 +55599,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/withheld/release", wrapper.ReleaseComposerAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)

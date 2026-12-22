@@ -929,6 +929,10 @@ jobs:
           if ent.get(key) is not True:
               print(f"::error::IPA 签名缺少 {key}=true（请确认 ios-entitlements.sh 已执行且 IOS_MOBILE_PROVISION 已启用 Communication Notifications）", file=sys.stderr)
               sys.exit(1)
+          for key in ("com.apple.developer.healthkit", "com.apple.developer.healthkit.background-delivery"):
+              if ent.get(key) is not True:
+                  print(f"::error::IPA 签名缺少 {key}=true（请确认 App ID com.lynricsy.oryn 已启用 HealthKit 与 Background Delivery，并重新导出 IOS_MOBILE_PROVISION）", file=sys.stderr)
+                  sys.exit(1)
           if ent.get("aps-environment") != "production":
               print(f"::error::主包的 aps-environment 是 {ent.get('aps-environment')!r}，应为 'production'（请确认 IOS_MOBILE_PROVISION 已启用 Push Notifications）", file=sys.stderr)
               sys.exit(1)

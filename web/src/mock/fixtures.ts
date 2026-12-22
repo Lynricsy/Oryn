@@ -5634,6 +5634,75 @@ function viewRendered(spec: Record<string, unknown>) {
 	return { view: { outcome: "rendered", spec } };
 }
 
+/** 健康卡片（M57）的四种。 */
+const HEALTH_CARDS = [
+	{
+		kind: "sleep",
+		title: "昨晚的睡眠",
+		date: "2026-12-21",
+		note: "比这周平均多睡了 38 分钟，深睡也更长。",
+		sleep: {
+			minutes: 443,
+			start: "23:41",
+			end: "07:18",
+			deep: 71,
+			rem: 104,
+			core: 268,
+			awake: 14,
+			goal: 480,
+		},
+	},
+	{
+		kind: "activity",
+		title: "昨天的活动",
+		date: "2026-12-21",
+		activity: {
+			items: [
+				{ metric: "steps", value: 9268, goal: 8000 },
+				{ metric: "activeEnergy", value: 412, goal: 500 },
+				{ metric: "exerciseMinutes", value: 34 },
+				{ metric: "distance", value: 6.73 },
+			],
+		},
+	},
+	{
+		kind: "trend",
+		title: "最近两周的静息心率",
+		note: "12 月 14 日和 15 日没有数据。",
+		trend: {
+			metric: "restingHeartRate",
+			baseline: 58,
+			points: [
+				["2026-12-09", 57],
+				["2026-12-10", 58],
+				["2026-12-11", 61],
+				["2026-12-12", 63],
+				["2026-12-13", 60],
+				["2026-12-16", 59],
+				["2026-12-17", 57],
+				["2026-12-18", 56],
+				["2026-12-19", 58],
+				["2026-12-20", 57],
+				["2026-12-21", 55],
+			].map(([date, value]) => ({ date, value })),
+		},
+	},
+	{
+		kind: "workout",
+		title: "傍晚的跑步",
+		date: "2026-12-20",
+		workout: {
+			type: "running",
+			start: "18:22",
+			minutes: 32.4,
+			distanceKm: 5.21,
+			energyKcal: 318,
+			avgHeartRate: 148,
+			maxHeartRate: 171,
+		},
+	},
+];
+
 /** 主线气泡下的视图（Bot 在主线 render_ui 后接 tell_owner）。 */
 const VIEW_MAIN_DIGEST = {
 	title: "今天的安排",
@@ -6304,6 +6373,13 @@ const ZOO_VIEW_CALLS: (ZooCall & { id: string })[] = [
 		text: VIEW_RENDERED,
 		details: viewRendered(VIEW_OVERVIEW),
 	},
+	...HEALTH_CARDS.map((args) => ({
+		id: `toolu_zoo_health_${args.kind}`,
+		name: "health_card",
+		args,
+		text: VIEW_RENDERED,
+		details: { healthCard: args },
+	})),
 	{
 		id: "toolu_zoo_view_svg",
 		name: "render_ui",

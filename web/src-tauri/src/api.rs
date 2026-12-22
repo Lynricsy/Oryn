@@ -520,6 +520,26 @@ pub async fn app_session(base: &str, token: &str) -> Result<String, ApiError> {
     Ok(resp.json::<AppSessionBody>().await.map_err(network)?.code)
 }
 
+/// `PUT /api/v1/health-data/days`（M57）：`body` 是 iOS 插件读出的每日汇总，原样上传。
+#[cfg(any(test, target_os = "ios"))]
+pub async fn put_health_days(
+    base: &str,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<(), ApiError> {
+    let resp = client()
+        .put(endpoint(base, "/api/v1/health-data/days"))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .map_err(network)?;
+    if !resp.status().is_success() {
+        return Err(status_error(resp).await);
+    }
+    Ok(())
+}
+
 /// `DELETE /api/v1/devices/<id>`（Bearer 设备令牌）。
 pub async fn revoke_self(base: &str, token: &str, device_id: &str) -> Result<(), ApiError> {
     let id: String = url::form_urlencoded::byte_serialize(device_id.as_bytes()).collect();
@@ -868,6 +888,34 @@ mod tests {
         fn matches(&self, req: &Request) -> bool {
             !req.headers.contains_key("authorization")
         }
+    }
+
+    #[tokio::test]
+    async fn health_days_report_missing_consent() {
+        let s = MockServer::start().await;
+        let body = json!({"timezone": "Asia/Shanghai", "from": "2026-12-21", "to": "2026-12-21", "items": []});
+        Mock::given(method("PUT"))
+            .and(path("/api/v1/health-data/days"))
+            .and(header("authorization", "Bearer ok"))
+            .and(body_json(&body))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&s)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/api/v1/health-data/days"))
+            .and(header("authorization", "Bearer revoked"))
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(
+                    json!({"code": "health_consent_required", "message": "没有同意"}),
+                ),
+            )
+            .mount(&s)
+            .await;
+        put_health_days(&s.uri(), "ok", &body).await.unwrap();
+        let err = put_health_days(&s.uri(), "revoked", &body)
+            .await
+            .unwrap_err();
+        assert!(crate::health::consent_missing(&err), "{err}");
     }
 
     #[tokio::test]

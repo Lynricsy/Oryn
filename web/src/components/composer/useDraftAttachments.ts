@@ -12,7 +12,6 @@ import { ensureComposerSync } from "../../state/composer-sync";
 import { showToast } from "../../state/toasts";
 import {
 	getWithheld,
-	mirrorWithheld,
 	releaseAttachments,
 	withheldMarks,
 	withheldRefs,
@@ -48,10 +47,7 @@ export function useDraftAttachments(
 		},
 	});
 	const { items } = att;
-	useEffect(() => {
-		for (const it of items) if (it.withheld) mirrorWithheld(draftId, it);
-	}, [items, draftId]);
-	/** 主人明确要求发送原图：撤销眼下看得到的全部标记。没存上时附件仍不可发送。 */
+	/** 主人明确要求发送这个版本：撤销它眼下看得到的全部标记，同一张图的其他版本不动。没存上时附件仍不可发送。 */
 	const release = useCallback(
 		(key: string) => {
 			const item = items.find((i) => i.key === key);

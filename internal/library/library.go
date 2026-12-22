@@ -27,6 +27,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 可见范围。
@@ -176,9 +177,14 @@ func validScope(scope string) bool { return scope == ScopeConversation || scope 
 
 // Upload 流式存入用户在助手对话里上传的文件：scope=conversation、未绑定，threadID 可为空（新对话发送前上传）。
 func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader) (File, error) {
+	return s.UploadItem(ctx, name, threadID, "", r)
+}
+
+// UploadItem 同 Upload；itemKey 非空时在插入行的同一事务里登记它是哪个输入框附件条目的内容（见 threads.RecordUpload）。
+func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string, r io.Reader) (File, error) {
 	return s.create(ctx, db.InsertAssistantFileParams{
 		Name: name, Scope: ScopeConversation, ThreadID: nullable(threadID), Source: SourceUpload,
-	}, r)
+	}, itemKey, r)
 }
 
 // Put 存入助手或 orb 产出的文件，直接视为已绑定（永不自动回收）。
@@ -197,12 +203,12 @@ func (s *Service) Put(ctx context.Context, p PutParams) (File, error) {
 	return s.create(ctx, db.InsertAssistantFileParams{
 		Name: p.Name, Scope: p.Scope, ThreadID: nullable(p.ThreadID), Source: p.Source,
 		SourceThreadID: nullable(p.SourceThreadID), Bound: 1,
-	}, p.R)
+	}, "", p.R)
 }
 
 // create 把 r 流式写入临时文件（sha256、MIME 嗅探同步完成），rename 到位后插行；row 的 id、名字、
 // 类型、大小、摘要与创建时间在这里填。
-func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, r io.Reader) (File, error) {
+func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, itemKey string, r io.Reader) (File, error) {
 	if strings.TrimSpace(row.Name) == "" {
 		return File{}, fmt.Errorf("%w: name is required", ErrInvalid)
 	}
@@ -251,7 +257,12 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 		return File{}, err
 	}
 	keep = true
-	if err := s.st.Q.InsertAssistantFile(ctx, row); err != nil {
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.InsertAssistantFile(ctx, row); err != nil || itemKey == "" {
+			return err
+		}
+		return threads.RecordUpload(ctx, q, deref(row.ThreadID), itemKey, row.ID, row.Name, row.CreatedAt)
+	}); err != nil {
 		s.removeFile(row.ID)
 		return File{}, err
 	}
