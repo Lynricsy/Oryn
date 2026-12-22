@@ -414,7 +414,7 @@ export default function (pi: ExtensionAPI) {
 	let def: any;
 	orynOrb(new Proxy(pi, {
 		get(target, key) {
-			if (key === "registerTool") return (d: any) => { def = d; };
+			if (key === "registerTool") return (d: any) => { if (d.name === "desktop_ask_user") def = d; };
 			if (key === "on") return () => {};
 			return Reflect.get(target, key);
 		},
