@@ -497,7 +497,7 @@ func (q *Queries) ListSealedSecrets(ctx context.Context) ([]ListSealedSecretsRow
 }
 
 const listSecrets = `-- name: ListSecrets :many
-SELECT id, name, mode, hosts, created_at, updated_at FROM secrets WHERE project_id IS NULL ORDER BY name
+SELECT id, name, mode, hosts, value_enc, created_at, updated_at FROM secrets WHERE project_id IS NULL ORDER BY name
 `
 
 type ListSecretsRow struct {
@@ -505,11 +505,12 @@ type ListSecretsRow struct {
 	Name      string `json:"name"`
 	Mode      string `json:"mode"`
 	Hosts     string `json:"hosts"`
+	ValueEnc  []byte `json:"valueEnc"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// Listing never returns ciphertext. Global rows only.
+// Global rows only. The ciphertext is only for the unreadable check in Vault.List; it never leaves the vault.
 func (q *Queries) ListSecrets(ctx context.Context) ([]ListSecretsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSecrets)
 	if err != nil {
@@ -524,6 +525,7 @@ func (q *Queries) ListSecrets(ctx context.Context) ([]ListSecretsRow, error) {
 			&i.Name,
 			&i.Mode,
 			&i.Hosts,
+			&i.ValueEnc,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {

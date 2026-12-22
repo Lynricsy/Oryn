@@ -231,7 +231,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels), slices.Collect(maps.Keys(space)))
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion), slices.Collect(maps.Keys(space)))
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,
 		ToolOryn, ToolComputerStatus, ToolComputerUpload, ToolComputerDownload, ToolComputerRecord, ToolWalletCard,

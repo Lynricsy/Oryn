@@ -117,9 +117,15 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListModels(ctx, tc)
+	case ToolAskOwner, ToolWithdrawQuestion:
+		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+		v, err = s.questionTool(ctx, tc)
+	case ToolReadFile:
+		// 读附件（只给 Space 协调者，toolReadFile 自己核对；全局助手用 omp 的 read）
+		return s.toolReadFile(ctx, tc)
 	case ToolSaveFile, ToolListFiles, ToolShareFile:
-		// 文件库只属于全局助手（Space 协调者没有这些工具）
-		if c.Kind != threads.KindAssistant {
+		// 存库与分享只属于全局助手；list_files 两者都有
+		if c.Kind != threads.KindAssistant && (c.Kind != threads.KindSpace || c.Name != ToolListFiles) {
 			err = errf("unknown_tool", "no tool named %q", c.Name)
 			break
 		}
@@ -213,8 +219,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return failResult(err)
 	}
 	switch c.Name {
-	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels:
-		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称：给 Space 协调者的先脱敏
+	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels, ToolListFiles:
+		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称、文件名：给 Space 协调者的先脱敏
 		red, err := s.readRedactor(ctx, tc.reader(), contentThreads(v)...)
 		if err != nil {
 			return failResult(err)

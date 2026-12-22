@@ -2471,9 +2471,10 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 
 ### 协调宿主：沙箱布局与 read / write
 
-- 协调档 omp 在 `--no-tools` 之后加 `--tools read,write`：内置工具恰为 `read` 与 `write`（钉住的 Core 实测 `get_active_tools` 为这两个加宿主工具）。Space 协调者另加 `todo`：清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
+- 协调档 omp 在 `--no-tools` 之后加 `--tools`：全局助手有 `read` 与 `write`（M19 起另有 `web_search`、`generate_image`）；Space 协调者只有 `todo`，没有任何读写宿主文件的工具（边界见 plan-m56.md）。它的 `overlay-space.yml` 另固定 `advisor.enabled: false`（顾问自带读文件的工具）与 `prompt.fileMentions: false`（不展开消息里的 `@路径`）。`todo` 的清单只存在会话里，agent 重启与 `clear_context` 之后仍在；覆盖层 `overlay-space.yml` 固定 `todo` 开启、关掉提醒与自动建清单（提醒会在它停下来等线程回报时催它继续，白跑回合），主人的 `config.yml` 改不了。协调对话不放行 `set_todos`，主人只能看、不能改。hello 的 `features` 恰为 `["coordinator", "omphome-apply", "library"]`；`library` 表示认识 `library.sync`、`library.fetch` 与同步用的 `library` 流，控制面只对声明了它的协调宿主同步（旧版协调宿主一律跳过）。协调宿主仍拒绝其余一切控制面发起的流。
 - 沙箱路径即 `library.SandboxPath`：共享文件 `~/library/shared/<fileId>/<name>`，对话文件 `~/library/threads/<threadId>/<fileId>/<name>`，同步进来的文件权限 0444。`~/library/out/`（0700）是系统提示规定的唯一可写目录（`write` 本身能写 HOME 里任何地方，受管文件靠启动前还原、库文件靠下次同步按摘要纠正）。
-- 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明不要使用 read / write。
+- 系统提示（只给全局助手）写明三点：可读目录（本对话目录与 `shared/`）、唯一可写目录 `~/library/out/`、用 `save_file` 存库；Space 协调者的系统提示写明附件用 `read_file`、线程用 `read_thread` 读。
+- Space 协调对话的 `prompt` 正文是 `/todo import`、`/todo export`（按路径读写宿主文件）或 `/advisor` 时拒绝：`coordinator_restricted`；`/todo` 的其余子命令照常。
 
 ### `library.sync`（orynd→协调宿主）与推送
 
@@ -2497,7 +2498,12 @@ func (s *Saver) SaveRule(ctx context.Context, p threads.ConfigSaveParams) thread
 |`share_file`|`{id, shared}`|只能操作本对话的或共享的文件（其余 → `not_found`）；别的对话的或不属于任何对话的共享文件不能改成私有（`forbidden`）。结果为改后的文件项（`path` 随 scope 变化）|
 |`create_thread`|新增 `files: string[]`|每个文件须属于本对话或已共享（否则 `not_found`），逐个复制成尚未绑定的附件（`library.CopyToAttachment(id, "")`），作为 `CreateParams.Attachments` 随新线程的首条提示词持久化为 `orynAttachments`，建线程时绑定到新线程|
 
-Space 协调者的工具表里没有 `save_file`、`list_files`、`share_file`，照样调用 → `unknown_tool`。M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
+Space 协调者的工具表里没有 `save_file`、`share_file`，照样调用 → `unknown_tool`。它读附件用两个只读工具，都在控制面执行、不碰协调宿主：
+
+- `list_files {scope?}`：同全局助手，但结果不带沙箱路径 `path`；文件名先脱敏。
+- `read_file {id, offset?}`（只给 Space 协调者）：`id` 必须是 `afl_…`，不接受路径 → `invalid`；只认本对话已随消息发出的文件与共享文件，其余 → `not_found`。文本（合法 UTF-8、不含 NUL、≤ 4 MiB）整份脱敏后按字符分页，每页至多 12000 个字符（约 36 KB，低于 Core 对工具结果落盘的 50 KB），首行是 `{id, name, mime, size, offset, chars, totalChars, nextOffset?}`，还有内容时结尾写明续读的 `offset`。PNG / JPEG / GIF / WebP（≤ 3 MiB）作为图片块返回，图片里的文字不脱敏。其它类型 → `unsupported_file`，过大 → `too_large`，两者都提示改用 `create_thread.files` 交给线程。
+
+M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享文件）；它从消息附件块的沙箱路径里取得 `afl_…` id。
 
 ### 启动前还原受管文件
 
@@ -2920,6 +2926,8 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`POST /api/v1/chat-secrets`|`createChatSecret`|`ChatSecretCreate{value(1..65536), scope?(缺省 thread), name?, projectId?, threadId?, label?(≤64), overwrite?}`|201 `ChatSecretCreated{secret: ChatSecret, reused}`|
 |`GET /api/v1/chat-secrets?projectId=`|`listChatSecrets`|—|`ChatSecretList{secrets}`：命名密钥（全局，加上该项目的），按 `updatedAt` 降序|
 |`DELETE /api/v1/chat-secrets/{id}?scope=&projectId=`|`deleteChatSecret`|`scope` 缺省 `global`；`project` 须带 `projectId`|204|
+
+`GET /api/v1/secrets`、`GET /api/v1/projects/{id}/secrets`、`GET /api/v1/chat-secrets` 逐条试解密，密文解不开（损坏、主密钥换过）的条目带 `unreadable: true`，`GET /api/v1/ssh/hosts` 里登录密码解不开的主机带 `passwordUnreadable: true`；能读时省略。只有这个标记，没有原因。Web 在对应条目上提示重新填写或删除。线程级对话密钥不在任何列表里，解不开时只能从服务器日志定位。
 
 - `ChatSecret{id, scope, projectId?, threadId?, label?, length, createdAt, updatedAt}`，从不含值。
 - 复用：先找同值的命名密钥（项目取 `projectId`，没给时取 `threadId` 所在线程的项目，Space 的协调线程取 Space 的项目；项目的先于全局），`scope = thread` 时再找绑定在 `threadId` 上的同值线程级密钥；找到就返回它（`reused: true`，不新建）。未绑定的线程级密钥不复用（它之后绑到哪个线程不确定）。命名密钥不复用线程级的（主人要的是一个有名字的）。`threadId` 指向不可信线程时只复用在该线程里粘贴的线程级密钥（不可信线程解析不到别的）。
@@ -6836,6 +6844,35 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - 响应示例：`{"processes":[{"pid":42,"name":"node","owner":{"kind":"service","serviceName":"web"},"cpuPct":125,"rssBytes":67108864}]}`。只取内核进程名 `comm`，不返回命令行、参数或终端标题，没有显示参数的开关。
 - `owner` 沿父进程链归因：受管服务 `service` 带 `serviceName`；Core 主进程 `agent`、后台子进程 `background`、终端 `terminal` 带 `threadId`。能在 Core 的活跃终端列表中匹配的终端及后台命令另带 `terminalId`，列表未及时返回时根据控制终端区分子进程。其他进程为 `{"kind":"other"}`。
 - Web 调用 `getOrbProcTop(orbId, { sort: "rss", limit: 10 }, signal)`。一次调用只请求一份排行；关闭面板时取消请求并停止发起新请求。
+
+## Space 协调者的提问卡（ask_owner）
+
+Space 协调者向主人提问的方式。没有用 Core 的 `ask`：它占住回合直到作答，期间线程回报送不进来，orynd 重启就丢。
+
+- `ask_owner{question, options?: [{label, description?}], multi?, recommended?}` 立即返回 `{status: "awaiting_owner", questionId, expiresAt}`。`options` 2–8 项，省略 = 填空；`recommended` 是选项下标，只作标记。每个对话同时待答至多 5 张，每 10 分钟至多提 10 次、每天 40 次，超出 → `rate_limited`（附上待答的卡）。
+- `withdraw_question{questionId, reason}` 撤回一张待答的卡，记为 `withdrawn`，不算回答。
+- 存储：`owner_questions`。状态从 `pending` 到 `answered` / `dismissed` / `withdrawn` / `expired` / `closed` 只走一次，由一条带 `state = 'pending'` 条件的更新完成，答案与要送回的消息同时写下。
+- 有效期 7 天：答案本身不触发操作，隔几天再答仍有用；更久则提问的前提多半已变。到期记 `expired`；对话归档记 `closed`，恢复对话后才送达。两种都不代选。
+
+**谁能结卡**。只有主人的网页会话与设备能回答或忽略，并且必须带卡片 id 与所属对话。主人在对话里打的字、线程回报、定时与别的 agent 的消息都不结卡，即使当时只有一张。助手、访问令牌与恢复会话 → 403。
+
+|路径|operationId|助手策略|说明|
+|---|---|---|---|
+|`GET /api/v1/owner-questions`|`listOwnerQuestions`|read|全部 Space 待答的卡，先问的在前|
+|`POST /api/v1/owner-questions/{id}/answer`|`answerOwnerQuestion`|deny（只有主人）|`{threadId, selected?, text?}` → 204。已结的卡 → 409 `question_answered` / `question_dismissed` / `question_withdrawn` / `question_expired` / `question_closed`|
+|`POST /api/v1/owner-questions/{id}/dismiss`|`dismissOwnerQuestion`|deny（只有主人）|`{threadId}` → 204，错误码同上|
+
+**送回对话的消息**（`withdrawn` 没有，工具结果已经说明）：
+
+```
+[Oryn question oqs_… · automatic] answered by the owner
+<一行说明：只回答这一个问题，不是对其它操作的批准>
+{"question":"…","selected":["…"],"text":"…"}
+```
+
+首行的结局另有 `dismissed by the owner`、`expired without an answer`、`closed without an answer`。投递失败按 10 秒起、至多 5 分钟的间隔重投，不设次数上限；orynd 重启后，投出而没等到应答的先查转录，已经在里面的不再投。极少数情况下仍可能重复，靠同一个 id 识别。问题与选项里的 `@s:` 写成 `\u0040s:`，不会绑定密钥。
+
+WS `owner_questions.changed{threadId}` 发给全部私有连接，客户端据此重取清单。问题与选项可能转述不可信内容，客户端只按纯文本显示。操作记录：`ask_owner`、`withdraw_question`，以及主人的 `answer_question`、`dismiss_question`（`origin = owner`，不含答案）。
 
 ## Space 协调者的模型角色（modelRole）
 

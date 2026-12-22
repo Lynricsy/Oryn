@@ -114,6 +114,7 @@ import { useFleetMentions } from "./fleet";
 import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
+import { QuestionLine } from "./QuestionLine";
 import { useSmoothText } from "./smooth-text";
 import {
 	isNarration,
@@ -564,6 +565,7 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	research: "search",
 	resume: "restart",
 	suggestion: "lightbulb",
+	question: "question",
 	item: "target",
 	recap: "newspaper",
 	recapPaused: "pause",
@@ -888,6 +890,12 @@ function UserMessage({
 		return (
 			<div ref={ctxRef} className="group/msg flex flex-col">
 				<ConfirmationLine msg={oryn} />
+			</div>
+		);
+	if (oryn?.header.kind === "question")
+		return (
+			<div ref={ctxRef} className="group/msg flex flex-col">
+				<QuestionLine msg={oryn} />
 			</div>
 		);
 	if (oryn)

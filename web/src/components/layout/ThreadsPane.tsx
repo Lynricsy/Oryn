@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { NavLink, useMatch } from "react-router";
 import { useAttention } from "../../api/attention-queries";
 import type { Schemas, Thread, ThreadState } from "../../api/client";
+import { useOwnerQuestions } from "../../api/owner-question-queries";
 import { qk, useArchivedThreads, useProjects } from "../../api/queries";
 import { useSchedules } from "../../api/schedule-queries";
 import { type Space, useSpaces } from "../../api/space-queries";
@@ -65,7 +66,7 @@ const LazySpaceDialog = lazy(() =>
 
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
-import { ProjectBadge } from "../ui/data";
+import { Badge, ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -789,6 +790,7 @@ function SpacesGroup({
 }) {
 	const { t } = useTranslation();
 	const spaces = useSpaces();
+	const questions = useOwnerQuestions();
 	const [creating, setCreating] = useState(false);
 	const list = spaces.data?.spaces ?? [];
 	const counts = useMemo(() => {
@@ -819,6 +821,7 @@ function SpacesGroup({
 						space={s}
 						chat={threads[s.threadId]}
 						count={counts.get(s.id) ?? 0}
+						asking={questions.filter((q) => q.spaceId === s.id).length}
 					/>
 				))}
 			</Group>
@@ -835,11 +838,15 @@ const SpaceRow = memo(function SpaceRow({
 	space,
 	chat,
 	count,
+	asking,
 }: {
 	space: Space;
 	chat: Thread | undefined;
 	count: number;
+	/** 协调者在等主人回答的提问卡数 */
+	asking: number;
 }) {
+	const { t } = useTranslation();
 	const { anchor, isActive } = usePaneLink(`/space/${space.id}`);
 	return (
 		<a
@@ -857,6 +864,11 @@ const SpaceRow = memo(function SpaceRow({
 				{space.name}
 			</span>
 			{chat?.unread && <UnreadDot />}
+			{asking > 0 && (
+				<Badge tone="accent">
+					{t("space.questions.badge", { count: asking })}
+				</Badge>
+			)}
 			<CountPill n={count} />
 		</a>
 	);
@@ -875,7 +887,8 @@ function InboxEntry({
 }): ReactNode {
 	const { t } = useTranslation();
 	const attention = useAttention();
-	const cards = botCards(attention.data?.waiting ?? []).length;
+	const cards =
+		botCards(attention.data?.waiting ?? []).length + useOwnerQuestions().length;
 	const count = useMemo(
 		() => inboxBadgeCount(threads, now, cards),
 		[threads, now, cards],

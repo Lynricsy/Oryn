@@ -58,16 +58,20 @@ const coordinatorSkills = "oryn,oryn-docs,learn-from-demonstration,bot-*"
 // skillGlob 是 agent.start skills 里一项的格式：技能名字符与 *（不能带逗号，否则会拆出额外的项）。
 var skillGlob = regexp.MustCompile(`^[a-z0-9*-]{1,64}$`)
 
-// 协调档 omp 开的内置工具（--tools）：都有 read / write（M13）；Space 协调者另有 todo（只写会话，不碰文件与网络），
-// 全局助手（web）另有 web_search 与 generate_image。
+// 协调档 omp 开的内置工具（--tools）。Space 协调者只有 todo（只写会话）：协调宿主是全部协调对话共用的沙箱、同一个账号，
+// 给它 read / write 就能碰到别的对话的转录与文件，附件与线程内容改由控制面的宿主工具按范围提供（docs/plan-m56.md）。
+// 全局助手（web）有 read / write（M13）、web_search 与 generate_image。
 const (
-	coordinatorSpaceTools = "read,write,todo"
+	coordinatorSpaceTools = "todo"
 	coordinatorWebTools   = "read,write,web_search,generate_image"
 )
 
-// coordinatorSpaceTodo 固定 Space 协调者的待办设置（主人的 config.yml 也会下发，不能让它改掉这几项）：提醒必须关，否则停下来
-// 等线程回报时，Core 会因为还有未完成项一再催它继续，白跑回合。
-const coordinatorSpaceTodo = "todo: { enabled: true, reminders: false, eager: \"default\", backend: \"native\" }\n"
+// coordinatorSpaceOverlay 固定 Space 协调者的几项设置（主人的 config.yml 也会下发，不能让它改掉）：
+//   - todo：提醒必须关，否则停下来等线程回报时，Core 会因为还有未完成项一再催它继续，白跑回合；
+//   - advisor：顾问自带读文件的工具，不受 --tools 限制；
+//   - prompt.fileMentions：消息里的 @路径 会把文件内容展开进上下文，线程回报的正文也是消息。
+const coordinatorSpaceOverlay = "todo: { enabled: true, reminders: false, eager: \"default\", backend: \"native\" }\n" +
+	"advisor: { enabled: false }\nprompt: { fileMentions: false }\n"
 
 // coordinatorMode 是协调档一种启动方式的工具、覆盖层与出站环境。
 type coordinatorMode struct {
@@ -82,7 +86,7 @@ type coordinatorMode struct {
 
 var (
 	// 省略 variant 时的两种：Space 协调者与全局助手。
-	coordinatorSpaceMode = coordinatorMode{tools: coordinatorSpaceTools, overlayName: "overlay-space.yml", overlayExtra: coordinatorSpaceTodo}
+	coordinatorSpaceMode = coordinatorMode{tools: coordinatorSpaceTools, overlayName: "overlay-space.yml", overlayExtra: coordinatorSpaceOverlay}
 	coordinatorWebMode   = coordinatorMode{tools: coordinatorWebTools, overlayName: "overlay-web.yml", web: true, proxy: true, mcp: true}
 	// coordinatorVariants 是 M26 的三种启动变体，都不加载技能：
 	// 公网研究员只能搜索与读公网网址（read.remoteOnly），没有 MCP 凭据；私有研究员没有任何内置工具、连不到公网，
@@ -178,8 +182,8 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 	if err := writeFileAtomic(promptFile, []byte(*p.SystemPrompt), 0o600); err != nil {
 		return nil, "", nil, "", ctlErr("failed", "write system prompt: %v", err)
 	}
-	// 内置工具（M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层给全局助手加 web_search 与 generate_image，
-	// read 也能读 URL；Space 协调者加 todo）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
+	// 内置工具（全局助手 M13 起 read / write：读文件库、写 ~/library/out/；M19 第一层加 web_search 与 generate_image，
+	// read 也能读 URL；Space 协调者只有 todo）：--no-tools 先关掉全部，--tools 再精确列出（私有研究员不带 --tools，一个内置工具都没有）。
 	// MCP 与宿主工具不受 --tools 限制。
 	// 技能：全局助手加载控制面按对话所属 Bot 下发的白名单（M44：oryn、oryn-docs、learn-from-demonstration 与这个 Bot 自己的
 	// 技能前缀），没收到时退回内置缺省 coordinatorSkills（旧控制面）；Space 协调者与 M26 的变体一个都不加载。
