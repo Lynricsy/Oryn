@@ -13,6 +13,8 @@ type rule struct {
 
 // 协调者的限额（每个对话）：失控保护，不是权限。
 var (
+	// spaceAbortRules 覆盖 Space 协调者的 abort_thread（键 `<对话>|abort_thread`），只计真正下发的。
+	spaceAbortRules   = []rule{{5, time.Hour}}
 	createThreadRules = []rule{{10, 10 * time.Minute}}
 	sendMessageRules  = []rule{{60, 10 * time.Minute}}
 	reportRules       = []rule{{120, time.Hour}}

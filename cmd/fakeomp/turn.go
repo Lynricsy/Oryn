@@ -120,7 +120,7 @@ func (t *turn) settle() bool {
 	if !t.settled {
 		t.settled = true
 		t.s.streaming = false
-		t.s.cancelTurn = nil
+		t.s.cancelTurn, t.s.turnKey = nil, 0
 		t.s.pending--
 	}
 	return t.s.pending == 0

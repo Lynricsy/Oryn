@@ -820,7 +820,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	t.lastYield = nil
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
-	t.autoActive, t.segMsgs = false, false
+	resetSegmentLocked(t)
 	resetTurnTagLocked(t, true)
 	t.sessionStartPending = false
 	cancelHostCallsLocked(t)
@@ -1305,9 +1305,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.advisorTurnStartLocked()
 	case "message_start":
 		onMessageStartLocked(t, line)
+		noteTurnKeyLocked(t, line)
 	case "session_settled":
 		t.settled = true
-		t.autoActive, t.segMsgs = false, false
+		resetSegmentLocked(t)
 		resetTurnTagLocked(t, true)
 		t.crashResumed = false
 		if t.refresh {
@@ -1338,6 +1339,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.cacheSlashCommandsLocked(ctx, t, line)
 	case "agent_end":
 		s.onAgentEndLocked(t, line)
+		clearTurnKeyLocked(t, line)
 		onRunEndLocked(t, line)
 		s.advisorTurnEndLocked(t, line)
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
@@ -1528,6 +1530,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 	}
 	noteDispatchLocked(t, h.Type, h.ID, frame, p)
+	noteOriginLocked(t, h.Type, p)
 	if messageCommands[h.Type] {
 		// 静止后的第一条消息决定 autoOnly，其后的逐条取与；任何新消息都让此前的 [SILENT] 失效
 		if t.segMsgs {
@@ -1804,6 +1807,15 @@ func (s *Service) SetModel(ctx context.Context, threadID string, m apigen.ModelR
 // Abort 以自动化来源中止线程正在进行的回合（abort 帧；M15 R25 的任务时限）。agent 没有就绪或线程不在工作中时什么也不做：
 // 不为一次中止唤醒 orb，也不把 abort 排进队列等到下一个回合才生效。
 func (s *Service) Abort(ctx context.Context, threadID string) error {
+	return s.abort(ctx, threadID, originAuto)
+}
+
+// AbortByAssistant 同 Abort，中止者记为全局助手。
+func (s *Service) AbortByAssistant(ctx context.Context, threadID string) error {
+	return s.abort(ctx, threadID, originAssistant)
+}
+
+func (s *Service) abort(ctx context.Context, threadID string, origin cmdOrigin) error {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return err
@@ -1814,7 +1826,7 @@ func (s *Service) Abort(ctx context.Context, threadID string) error {
 	if !working {
 		return nil
 	}
-	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, "")
+	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, origin, "")
 	return err
 }
 
@@ -2445,6 +2457,11 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 	if needWake {
 		s.wake(t.id, orbID)
 	}
+	return s.awaitCall(ctx, t, id, typ.Type, ch)
+}
+
+// awaitCall 等一条 internal 命令的应答（至多 CallTimeout）；失败应答与超时都是错误。
+func (s *Service) awaitCall(ctx context.Context, t *thread, id, typ string, ch <-chan json.RawMessage) (omprpc.Envelope, json.RawMessage, error) {
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.CallTimeout)
 	defer cancel()
 	select {
@@ -2456,12 +2473,12 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 		var r responseHead
 		_ = json.Unmarshal(resp, &r)
 		if !env.OK() {
-			return env, r.Data, errf("agent_error", fmt.Sprintf("%s: %s", typ.Type, env.ErrorText()))
+			return env, r.Data, errf("agent_error", fmt.Sprintf("%s: %s", typ, env.ErrorText()))
 		}
 		return env, r.Data, nil
 	case <-cctx.Done():
 		s.abandonCall(t, id)
-		return omprpc.Envelope{}, nil, errf("timeout", typ.Type+" timed out")
+		return omprpc.Envelope{}, nil, errf("timeout", typ+" timed out")
 	}
 }
 

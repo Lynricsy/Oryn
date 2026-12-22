@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"sync"
 
+	"fmt"
 	"github.com/Lynricsy/Oryn/internal/procgroup"
+	"time"
 )
 
 // 直接执行工具（M19，oryn-core src/modes/rpc/oryn-tool-exec.ts 同形）：
@@ -20,12 +22,13 @@ import (
 //
 // 三个命令即时处理、调用并发执行。工具是真实执行的最小子集：bash（`sh -c`，每读到一段输出发一帧累计的部分结果）、
 // read / write（文件）、screenshot（固定的 1×1 PNG 图片块）；其余 computer 工具名只有定义，调用回 isError。
+// oryn_stop_turn 照 oryn-orb.ts 核对回合后中止并写一条 custom_message（只认发过 user 输入帧的 hosttool / probe 回合）。
 // 未知工具、缺参数、callId 重复、被拒的工具（checkpoint 等）是命令失败。中止时工具“抛错”：isError 结果。
 
 var toolExecDefs = map[string]string{
 	"bash": "command", "read": "path", "write": "path", "edit": "path", "grep": "pattern", "glob": "pattern",
 	"find": "pattern", "ast_grep": "pattern", "ast_edit": "pattern", "eval": "code", "lsp": "action", "wait": "id",
-	"screenshot": "",
+	"screenshot": "", stopTurnTool: "reason",
 }
 
 var toolExecDenied = map[string]bool{
@@ -156,6 +159,8 @@ func (s *server) runTool(ctx context.Context, callID, name string, args map[stri
 			return textResult(err.Error(), true)
 		}
 		return textResult("Wrote "+str("path"), false)
+	case stopTurnTool:
+		return s.stopTurn(args)
 	case "screenshot":
 		return map[string]any{"content": []map[string]any{
 			{"type": "text", "text": "screenshot"},
@@ -164,6 +169,32 @@ func (s *server) runTool(ctx context.Context, callID, name string, args map[stri
 	default:
 		return textResult("fakeomp: "+name+" is not implemented", true)
 	}
+}
+
+const stopTurnTool = "oryn_stop_turn"
+
+func (s *server) stopTurn(args map[string]any) map[string]any {
+	turn, _ := args["turn"].(float64)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	outcome := "stopped"
+	switch {
+	case !s.streaming || s.cancelTurn == nil:
+		outcome = "idle"
+	case s.turnKey == 0 || s.turnKey != int64(turn):
+		outcome = "changed"
+	default:
+		notice := map[string]any{"customType": "oryn-coordinator-stop", "display": true, "excludeFromContext": true,
+			"content": fmt.Sprintf("Space「%v」的协调者中止了本回合。\n原因：%v", args["space"], args["reason"]),
+			"details": map[string]any{"space": args["space"], "reason": args["reason"]}}
+		if _, err := s.sess.appendEntry("custom_message", notice, time.Now()); err != nil {
+			return textResult(err.Error(), true)
+		}
+		s.cancelTurn()
+	}
+	r := textResult(outcome, false)
+	r["details"] = map[string]any{"outcome": outcome}
+	return r
 }
 
 // runBash 用 sh -c 执行命令（独立进程组，中止时杀整组），每读到一段输出发一帧累计的部分结果。

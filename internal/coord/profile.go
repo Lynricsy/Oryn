@@ -142,7 +142,7 @@ func SystemPrompt(space *apigen.Space, projectName, threadID string, webAccess b
 		scope = "You coordinate the Space \"" + space.Name + "\".\nGoal: " + goal + "\nDefault project for new threads: " + proj +
 			"\nThreads you create join this Space, also when you start them in another project. list_threads shows this Space's threads; scope \"all\" adds the other threads of the Space's project. Threads outside both are not accessible to you."
 		files = spaceFiles
-		untrusted, howTo, limits, targets = "", spaceHowTo, spaceLimits, spaceTargets
+		untrusted, howTo, limits, targets = "", spaceHowTo+spaceAbortHowTo, spaceLimits, spaceTargets
 	}
 	return strings.NewReplacer("<CAPS>", caps, "<SCOPE>", scope, "<FILES>", files, "<UNTRUSTED>", untrusted,
 		"<HOWTO>", howTo, "<LIMITS>", limits, "<TARGETS>", targets).Replace(systemPromptTemplate)
@@ -519,6 +519,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		}),
 	}
 	if inSpace {
+		defs = append(defs, spaceAbortDef())
 		defs = append(defs, tool(ToolListModels, "List available models (provider/id, name, thinking levels) for create_thread overrides.", obj{
 			"query": str("Optional case-insensitive substring filter on provider/id or model name."),
 			"limit": integer("At most this many models (default 50, max 200)."),

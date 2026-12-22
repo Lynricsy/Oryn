@@ -945,6 +945,11 @@
 			"continueHint": "Send a message asking the agent to pick up the interrupted work",
 			"continuePrompt": "Continue the work interrupted in the last turn. The step that was running when the agent process crashed may have partly completed: first check its actual state (background jobs, leftover processes, half-written files), then carry on."
 		},
+		"coordinatorStop": {
+			"title": "The coordinator of Space “{{space}}” stopped this turn",
+			"titleUnknown": "A Space coordinator stopped this turn",
+			"reason": "Reason: {{reason}}"
+		},
 		"automated": "Automated",
 		"branchSummary": "Branch summary",
 		"cancelled": "cancelled",

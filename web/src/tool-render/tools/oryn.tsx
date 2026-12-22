@@ -112,6 +112,7 @@ function Summary({ name, args }: ToolRenderProps): ReactNode {
 			return (
 				<>
 					{threadId && <ThreadRef id={threadId} />}
+					<Text value={a.reason} />
 					<Badges items={tags} />
 				</>
 			);
