@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 )
 
 const projThread2 = "T-01932f6e-8d1a-7c3b-9f2e-0123456789ac"
@@ -316,7 +317,7 @@ func TestProjectConfigSetupAndAgentStart(t *testing.T) {
 	cp.waitNotif(t, 0, "agent.status", statusIs(projThread2, "ready"))
 	rec = setupDump(t, dump, projThread2)
 	assert.Equal(t, "1", rec.Env["ORYN_CENTRAL_CONFIG"])
-	assert.NotContains(t, rec.Env, "ORYN_PROJECT_CONFIG_ROOT")
+	envtest.Absent(t, rec.Env, "ORYN_PROJECT_CONFIG_ROOT")
 	assert.Equal(t, []string{rt.linkedOverlayPath(), rt.browserRelayOverlayPath(projThread2)}, configArgs(rec.Args))
 }
 
@@ -404,8 +405,8 @@ func TestRunnerProjectConfigPerThread(t *testing.T) {
 	assert.Equal(t, b[0], recB.Env["ORYN_PROJECT_CONFIG_ROOT"])
 	assert.Equal(t, []string{f.rt.browserRelayOverlayPath(projThread2)}, configArgs(recB.Args), "没有 config.yml 时只保留线程 browser-relay 覆盖层")
 	rec3 := setupDump(t, dump, projThread3)
-	assert.NotContains(t, rec3.Env, "ORYN_CENTRAL_CONFIG")
-	assert.NotContains(t, rec3.Env, "ORYN_PROJECT_CONFIG_ROOT")
+	envtest.Absent(t, rec3.Env, "ORYN_CENTRAL_CONFIG")
+	envtest.Absent(t, rec3.Env, "ORYN_PROJECT_CONFIG_ROOT")
 	assert.Equal(t, []string{f.rt.browserRelayOverlayPath(projThread3)}, configArgs(rec3.Args))
 	assert.NoDirExists(t, filepath.Join(f.home, ".oryn", "project-config", ".omp"), "runner 不用 orb 的项目层目录")
 }
@@ -497,7 +498,7 @@ func TestProjectConfigNotOnCoordinator(t *testing.T) {
 	cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 	var rec agentDump
 	require.NoError(t, json.Unmarshal([]byte(readFile(t, dump)), &rec))
-	assert.NotContains(t, rec.Env, "ORYN_CENTRAL_CONFIG")
-	assert.NotContains(t, rec.Env, "ORYN_PROJECT_CONFIG_ROOT")
+	envtest.Absent(t, rec.Env, "ORYN_CENTRAL_CONFIG")
+	envtest.Absent(t, rec.Env, "ORYN_PROJECT_CONFIG_ROOT")
 	assert.NotContains(t, rec.Args, filepath.Join(base, "config.yml"))
 }

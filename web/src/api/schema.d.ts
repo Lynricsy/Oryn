@@ -9416,7 +9416,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /**
+         * 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+         * @description 以 Oryn 已连接的 GitHub 身份现查，只读。只接受线程未取消的关联：没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`。
+         *     GitHub 账号读不到该 PR（仓库无权限、组织限制、需要 SSO 授权）→ 403 `github_forbidden`；其余上游故障 → 502 `github_upstream`。
+         *     标题、评审意见、检查名与步骤名来自 GitHub，是外部不可信内容。
+         */
+        get: operations["getThreadPullDetail"];
         /**
          * 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
          * @description 按 `(线程, repo, number)` 定位线程未取消的关联：给了 `repo` 但没有这条关联 → 404 `not_found`。
@@ -9429,6 +9435,36 @@ export interface paths {
          * @description 定位规则同 `putThreadPull`（给了 `repo` 但没有这条关联 → 404 `not_found`；不给 `repo` 且同号有多条关联 → 409 `conflict`）。
          */
         delete: operations["deleteThreadPull"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log": {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+                /** @description Actions job id（`GitHubFailedCheck.jobId`） */
+                jobId: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+         * @description PR 的定位与权限同 `getThreadPullDetail`。job 不属于 PR 现在的头提交（PR 有了新提交）→ 409 `check_outdated`；
+         *     日志已过期、被清理或 GitHub 账号无权下载 → 404 `log_unavailable`；日志大于 64 MiB → 422 `log_too_large`。
+         *     日志是外部不可信内容。
+         */
+        get: operations["getThreadPullJobLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11632,6 +11668,84 @@ export interface components {
         };
         ThreadPullPatch: {
             listening: boolean;
+        };
+        GitHubPullDetail: {
+            /** @description `owner/repo` */
+            repo: string;
+            /** Format: int64 */
+            number: number;
+            title: string;
+            url: string;
+            /** @enum {string} */
+            state: "open" | "closed" | "merged";
+            /** @description 当前头提交 */
+            headSha: string;
+            /**
+             * @description 按提交分组的 CI 结果，每个提交只出现一次：第一项是头提交；头提交之前最近一个 CI 失败的提交（如果有）排在其后。
+             *     `sha` 不等于 `headSha` 的结果已经过时，只供参考。
+             */
+            commits: components["schemas"]["GitHubCommitChecks"][];
+            reviews: components["schemas"]["GitHubOpenReviews"];
+        };
+        GitHubCommitChecks: {
+            sha: string;
+            /**
+             * @description 该提交的 CI 总体状态；`none` = 还没有任何检查
+             * @enum {string}
+             */
+            state: "none" | "pending" | "success" | "failure";
+            /** @description 失败的检查总数；`failures` 至多列 20 项 */
+            failureCount: number;
+            failures: components["schemas"]["GitHubFailedCheck"][];
+        };
+        GitHubFailedCheck: {
+            /** @description `check_run:<id>` 或 `status:<id>` */
+            id: string;
+            /** @description 检查名（Actions 为 job 名） */
+            name: string;
+            /** @description Actions 工作流名；只有头提交的 Actions job 才查 */
+            workflow?: string;
+            conclusion: string;
+            url: string;
+            /**
+             * Format: int64
+             * @description Actions job id；有它才能读日志。过时提交上的检查不给
+             */
+            jobId?: number;
+            /** @description 失败的步骤名；不是 Actions job、过时提交上的检查或查不到时为空 */
+            steps: string[];
+        };
+        GitHubOpenReviews: {
+            /** @description 未解决的评审会话数 */
+            total: number;
+            /** @description PR 的评审会话超过读取上限（300 个），`total` 只计已读到的 */
+            incomplete: boolean;
+            /** @description 至多 50 个 */
+            threads: components["schemas"]["GitHubReviewThread"][];
+        };
+        GitHubReviewThread: {
+            id: string;
+            path: string;
+            /** @description 意见所在行；针对整个文件时省略。`outdated` 时是提出意见时的行号 */
+            line?: number;
+            /** @description 所评代码在之后的提交里已改动 */
+            outdated: boolean;
+            /** @description GitHub 登录名；账号已删除时为 `ghost` */
+            author: string;
+            /** @description 首条评论的 Markdown 原文，至多 4000 字符 */
+            body: string;
+            url: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            /** @description 首条评论之后的回复数 */
+            replies: number;
+        };
+        GitHubJobLog: {
+            /** @description 日志所属的提交（PR 现在的头提交） */
+            headSha: string;
+            /** @description 日志末尾，至多 60 行、16 KiB，单行至多 400 字符 */
+            tail: string;
+            /** @description 日志在 `tail` 之前还有内容 */
+            truncated: boolean;
         };
         /** @enum {string} */
         GitHubTriggerEvent: "issue_opened" | "issue_reopened" | "issue_labeled" | "mention" | "pull_request_opened" | "workflow_run_completed";
@@ -35998,6 +36112,33 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getThreadPullDetail: {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description PR 详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubPullDetail"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     putThreadPull: {
         parameters: {
             query?: {
@@ -36051,6 +36192,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Thread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadPullJobLog: {
+        parameters: {
+            query?: {
+                /** @description PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位 */
+                repo?: components["parameters"]["ThreadPullRepoQuery"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                number: components["parameters"]["GitHubNumberPath"];
+                /** @description Actions job id（`GitHubFailedCheck.jobId`） */
+                jobId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 日志末尾 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubJobLog"];
                 };
             };
             default: components["responses"]["Error"];

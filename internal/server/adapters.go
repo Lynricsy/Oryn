@@ -98,7 +98,17 @@ type shareSecrets struct {
 }
 
 func (s shareSecrets) All(ctx context.Context) (map[string]string, error) {
-	out, err := s.vault.All(ctx)
+	return s.withSSH(ctx, s.vault.All)
+}
+
+// AllStrict 同 All，但任一条解不开就返回错误（coord 给 Space 协调者脱敏用）。
+func (s shareSecrets) AllStrict(ctx context.Context) (map[string]string, error) {
+	return s.withSSH(ctx, s.vault.AllStrict)
+}
+
+// withSSH 在 all 的结果上并入 SSH 密码（SSH 一侧任一条解不开都返回错误）。
+func (s shareSecrets) withSSH(ctx context.Context, all func(context.Context) (map[string]string, error)) (map[string]string, error) {
+	out, err := all(ctx)
 	if err != nil {
 		return nil, err
 	}

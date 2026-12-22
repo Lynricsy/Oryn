@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -28,7 +30,7 @@ type fakeReadSecrets struct {
 	err    error
 }
 
-func (f fakeReadSecrets) ThreadSecrets(_ context.Context, id string, _ []string) ([]secrets.ChatValue, error) {
+func (f fakeReadSecrets) ThreadSecretsStrict(_ context.Context, id string) ([]secrets.ChatValue, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -38,8 +40,16 @@ func (f fakeReadSecrets) ThreadSecrets(_ context.Context, id string, _ []string)
 	return []secrets.ChatValue{{ID: "deploy", Value: fakeChatSecret}}, nil
 }
 
-func (f fakeReadSecrets) All(context.Context) (map[string]string, error) {
+func (f fakeReadSecrets) AllStrict(context.Context) (map[string]string, error) {
 	return map[string]string{"API_TOKEN": fakeVaultSecret}, nil
+}
+
+// spaceWork 在协调对话 chat 的 Space 里建一条工作线程。
+func (e *env) spaceWork(chat apigen.Thread) apigen.Thread {
+	e.t.Helper()
+	w, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID})
+	require.NoError(e.t, err)
+	return w
 }
 
 func assertNoSecrets(t *testing.T, text, where string) {
@@ -119,7 +129,7 @@ func TestSpaceReadToolsRedact(t *testing.T) {
 func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 	e := newEnv(t, true)
 	chat := e.spaceChat(e.space("s", ""))
-	target := e.work("w")
+	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxMessageRunes-10)+fakeChatSecret, "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
@@ -132,7 +142,7 @@ func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 func TestSpaceReadFailsClosed(t *testing.T) {
 	e := newEnv(t, true)
 	chat := e.spaceChat(e.space("s", ""))
-	target := e.work("w")
+	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{err: errors.New("db closed")}, fakeReadSecrets{})
 	e.entry(target.ID, "", "assistant", "plain body", "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
@@ -150,11 +160,46 @@ func TestSpaceReadFailsClosed(t *testing.T) {
 	assert.Nil(t, rep.SentAt)
 }
 
+// 真实密钥库里有一条密文损坏（或换过主密钥）时，那个值已经遮不住：同样拒绝读取，不能跳过它返回明文。
+func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
+	const value = "meadow.lantern.quartz.4471" // 合成值，按格式认不出来
+	for name, corrupt := range map[string]string{
+		"对话密钥": `UPDATE chat_secrets SET value_enc = x'00'`,
+		"密钥库":  `UPDATE secrets SET value_enc = x'00'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			chat := e.spaceChat(e.space("s", ""))
+			target := e.spaceWork(chat)
+			box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+			require.NoError(t, err)
+			cs, vault := e.useChatSecrets(), secrets.NewVault(e.st, box)
+			e.c.SetReadSecrets(cs, vault)
+			e.refer(cs, target, secrets.ChatCreate{Name: "one", Scope: secrets.ChatScopeGlobal, Value: value})
+			_, err = vault.Put(e.ctx, "TWO", secrets.ModeEnv, value, nil)
+			require.NoError(t, err)
+			e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
+			read := func() string {
+				return e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text +
+					e.readURI(e.row(chat.ID), "thread://"+target.ID).Content
+			}
+			require.Contains(t, read(), "body [REDACTED:")
+
+			_, err = e.st.DB.ExecContext(e.ctx, corrupt)
+			require.NoError(t, err)
+			text := read()
+			assert.NotContains(t, text, value)
+			assert.NotContains(t, text, "body ")
+			assert.Equal(t, 2, strings.Count(text, CodeCoordinatorUnavailable+":"), text)
+		})
+	}
+}
+
 func TestSpaceReportsRedact(t *testing.T) {
 	e := newEnv(t, true)
 	chat := e.spaceChat(e.space("s", ""))
 	asst := e.assistant()
-	target := e.work("w")
+	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
 	turn := func(ev threads.TurnEvent) string {
 		t.Helper()

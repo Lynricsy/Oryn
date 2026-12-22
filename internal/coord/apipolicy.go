@@ -394,7 +394,7 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// github
 	set("github", opRead, none, "getGitHubStatus", "listGitHubRepos", "listGitHubHooks", "listGitHubAudit", "listGitHubTasks",
-		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs")
+		"listGitHubPresets", "listGitHubTriggers", "listGitHubRefs", "getThreadPullDetail", "getThreadPullJobLog")
 	set("github", opWrite, none, "cleanupGitHubTask")
 	// 分诊与重放把外部 issue / 投递交给触发规则开线程处理；触发规则决定以后对哪些外部事件动手
 	set("github", opWrite, review, "triageGitHubIssue", "replayGitHubDelivery")
