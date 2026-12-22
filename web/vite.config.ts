@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defaultAllowedOrigins, defineConfig, type Plugin } from "vite";
+import { productionCsp } from "./vite.csp.ts";
 import { stripUnusedPhosphorWeights } from "./vite.phosphor.ts";
 import { textScale } from "./vite.text-scale.ts";
 
@@ -236,7 +237,13 @@ export default defineConfig(({ mode }) => ({
 		// 桌面壳连接页不含文件预览，不带 pdf.js 与 Office 预览资源
 		...(mode === "launcher"
 			? []
-			: [pdfjsAssets(), officeAssets(), katexAssets(), bootAssets()]),
+			: [
+					pdfjsAssets(),
+					officeAssets(),
+					katexAssets(),
+					bootAssets(),
+					productionCsp(),
+				]),
 	],
 	css: { postcss: { plugins: [textScale()] } },
 	build:
