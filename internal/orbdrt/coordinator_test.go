@@ -225,7 +225,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
 	cwd := filepath.Join(rt.home, ".oryn", "coordinator", "cwd")
-	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay.yml")
+	overlay := filepath.Join(rt.home, ".oryn", "coordinator", "overlay-space.yml")
 	promptFile := filepath.Join(rt.home, ".oryn", "coordinator", "prompts", thread+".md")
 	// 不带 web（Space 协调者，D10）：内置工具只有 read / write，没有 PI_PROXY 与 MCP 地址前缀，生图关闭
 	assert.Equal(t, []string{
@@ -248,12 +248,12 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	assert.Equal(t, cwd, rec.Cwd)
 	assert.Equal(t, map[string]string{
 		"HOME": rt.home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TMPDIR": filepath.Join(rt.home, "tmp"),
-		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1",
+		"PI_RPC_EMIT_TITLE": "1", "PI_NOTIFICATIONS": "off", "OTEL_SDK_DISABLED": "true", "PI_INTENT_TRACING": "1", "PI_SPOTLIGHT_TOOLS": "read",
 		"ORYN_NERD_GLYPHS": "1", "ORYN_THREAD_ID": thread,
 	}, rec.Env)
 	ov, err := os.ReadFile(overlay)
 	require.NoError(t, err)
-	assert.Equal(t, coordinatorOverlay(false, ""), string(ov))
+	assert.Equal(t, coordinatorOverlay(false, "")+spaceOverlay, string(ov))
 	assert.Contains(t, string(ov), `autoUpdate: "off"`)
 	assert.Contains(t, string(ov), "generate_image: { enabled: false }")
 	assert.NotContains(t, string(ov), "skills:", "Space 协调者不加载技能")
@@ -338,8 +338,8 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 	}{
 		{
 			name: "omitted (space)", p: params("", false, &tok),
-			args: argv([]string{"--tools", "read,write"}, []string{"--no-skills"}, "overlay.yml"), overlay: "overlay.yml",
-			overlayBody: coordinatorOverlay(false, ""), env: map[string]string{},
+			args: argv([]string{"--tools", "read,write"}, []string{"--no-skills"}, "overlay-space.yml"), overlay: "overlay-space.yml",
+			overlayBody: coordinatorOverlay(false, "") + spaceOverlay, env: map[string]string{},
 		},
 		{
 			name: "omitted (web)", p: params("", true, &tok),
