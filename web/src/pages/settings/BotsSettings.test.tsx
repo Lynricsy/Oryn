@@ -23,7 +23,8 @@ import {
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost } from "../../components/ui/ConfirmHost";
-import { BROWSER_PROFILE_IDS, M44_IDS } from "../../mock/fixtures";
+import * as download from "../../lib/artifacts/download";
+import { BROWSER_PROFILE_IDS, M44_IDS, M46_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { toastsStore } from "../../state/toasts";
 import { pickOption } from "../../test/select";
@@ -55,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 	toastsStore.setState({ toasts: [] });
 });
 
@@ -287,6 +289,46 @@ describe("设置 → Bots", () => {
 				},
 			]),
 		);
+	});
+
+	it("详情：勾了「含记忆」再换到另一个 Bot，导出的是新 Bot 且不带记忆", async () => {
+		const exports: string[] = [];
+		const handle = server.handleFetch.bind(server);
+		vi.spyOn(server, "handleFetch").mockImplementation(async (req) => {
+			const u = new URL(req.url);
+			if (u.pathname.endsWith("/export")) exports.push(u.pathname + u.search);
+			return handle(req);
+		});
+		const saved = vi
+			.spyOn(download, "downloadBlob")
+			.mockImplementation(() => {});
+		const memory = () => screen.findByRole("checkbox", { name: "含记忆" });
+		const run = () =>
+			fireEvent.click(screen.getByRole("button", { name: "导出" }));
+		const heading = (name: string) =>
+			waitFor(() =>
+				expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+					name,
+				),
+			);
+		// 两个都是专职 Bot（主 Bot 从不带记忆，会掩盖串值）；先看过写手，换回去时已在缓存里，导出卡不会因加载而卸载
+		mount(`/settings/bots/${M46_IDS.writer}`);
+		await memory();
+		act(() => void go(`/settings/bots/${M44_IDS.researcher}`));
+		await heading("研究员");
+		fireEvent.click(await memory());
+		run();
+		await waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+
+		act(() => void go(`/settings/bots/${M46_IDS.writer}`));
+		await heading("写手");
+		expect(await memory()).not.toBeChecked();
+		run();
+		await waitFor(() => expect(saved).toHaveBeenCalledTimes(2));
+		expect(exports).toEqual([
+			`/api/v1/bots/${M44_IDS.researcher}/export?memory=1`,
+			`/api/v1/bots/${M46_IDS.writer}/export`,
+		]);
 	});
 
 	it("详情：保存工作内容带回名字、头衔与 persona，再改名字不丢工作内容", async () => {
