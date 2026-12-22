@@ -291,6 +291,34 @@ func (s *Server) ListGitHubRefs(w http.ResponseWriter, r *http.Request, id apige
 	WriteJSON(w, http.StatusOK, apigen.GitHubRefList{Refs: refs})
 }
 
+// GetThreadPullDetail 对应 `GET /api/v1/threads/{id}/github/pulls/{number}`：关联 PR 的头提交、失败的检查与未解决的评审意见。
+func (s *Server) GetThreadPullDetail(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, params apigen.GetThreadPullDetailParams) {
+	svc, ok := s.githubSvc(w)
+	if !ok {
+		return
+	}
+	d, err := svc.PullDetail(r.Context(), id, deref(params.Repo), int64(number))
+	if err != nil {
+		writeGitHubErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, d)
+}
+
+// GetThreadPullJobLog 对应 `GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log`：头提交上一个 Actions job 的日志末尾。
+func (s *Server) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, jobID int64, params apigen.GetThreadPullJobLogParams) {
+	svc, ok := s.githubSvc(w)
+	if !ok {
+		return
+	}
+	l, err := svc.PullJobLog(r.Context(), id, deref(params.Repo), int64(number), jobID)
+	if err != nil {
+		writeGitHubErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, l)
+}
+
 // PutThreadPull 对应 `PUT /api/v1/threads/{id}/github/pulls/{number}`：暂停或恢复关联 PR 的事件回流（可选 `repo` 指明仓库）。
 func (s *Server) PutThreadPull(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, number apigen.GitHubNumberPath, params apigen.PutThreadPullParams) {
 	svc, ok := s.githubSvc(w)
