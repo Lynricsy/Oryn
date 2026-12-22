@@ -308,7 +308,7 @@ describe("交给 agent", () => {
 			quote: "z",
 			body: "无关",
 		});
-		expect(handOffReview(T, 1000)).toBe(2);
+		expect(handOffReview(T, 1000)).toEqual({ n: 2, recorded: true });
 		const text = getComposerDraft(T).insert?.text ?? "";
 		expect(text).toContain(i18n.t("review.handoff.title", { n: 2 }));
 		expect(text).toContain(
@@ -328,7 +328,7 @@ describe("交给 agent", () => {
 		expect(text).toContain(`${i18n.t("review.handoff.comment")}别删这一行`);
 		expect(text).not.toContain("无关");
 		expect(getReviewDraft(linked).comments[0]?.sentAt).toBe(1000);
-		expect(handOffReview(T, 2000)).toBe(0);
+		expect(handOffReview(T, 2000).n).toBe(0);
 	});
 
 	it("不同目录下的同名文件分在两组，标题写出目录", () => {

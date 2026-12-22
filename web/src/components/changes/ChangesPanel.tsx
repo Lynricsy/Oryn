@@ -12,6 +12,8 @@
  * 只在本次会话有效并在按钮上注明，按 patch 哈希校验：后台刷新只对元数据变了的、agent 活动与前台刷新对全部重拉 diff），
  * 顶部「已审 3/12」与「下一个未审」；diff 行可写评论，「交给 agent」先按各视图当前的 status（取重命名前路径）与 diff
  * 重新定位，再把线程各视图里待交付的评论汇总进输入框（不发送）。不调用 GitHub，也没有服务端接口。
+ * 评论框与「全部评论」挂在最外层，与文件列表、当前范围和 orb 状态无关：文件离开列表时正在写的内容留着，
+ * 已保存的评论仍能查看、复制、删除和交付。
  * 关联仓库（M53）：线程有就绪的关联仓库时第一行多一个仓库选择（主仓库 + 各挂载名），选择按线程记住；
  * 选中关联仓库时请求带 `mount=`，推送状态、「推送」按钮都换成该仓库的。
  */
@@ -33,21 +35,26 @@ import { joinPath } from "../../lib/file-source";
 import { host } from "../../lib/host";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
 import {
+	commentsByPath,
 	contextOfComments,
 	type FileFingerprint,
 	getReviewDraft,
 	handOffReview,
 	isPending,
-	parseReviewKey,
+	reviewGroups,
 	reviewKey,
-	reviewKeysOf,
 	reviewRepoLabel,
 	seenMarkOf,
 	setFileSeen,
 	syncSeenVersions,
-	usePendingReviewCount,
 	useReviewDraft,
 } from "../../state/review-drafts";
+import {
+	type CommentTarget,
+	getUnsavedComments,
+	resumeComment,
+	type UnsavedComment,
+} from "../../state/review-unsaved";
 import { useIndex, useThread } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -73,6 +80,7 @@ import {
 	Spinner,
 	TextInput,
 } from "../ui/primitives";
+import { CommentEditorDialog } from "./CommentEditorDialog";
 import { CommitPicker } from "./CommitPicker";
 import { FileDiff, syncReviewDiff } from "./FileDiff";
 import {
@@ -95,6 +103,7 @@ import {
 	STATUS_TONE,
 	setStaged,
 } from "./git";
+import { ReviewBar, ReviewOverview } from "./ReviewOverview";
 import { ShipButton } from "./ShipButton";
 
 /**
@@ -220,62 +229,59 @@ async function verifySeen(
 }
 
 /**
- * 交给 agent 之前：按各视图当前的 diff 重新定位待交付的评论。先取该视图的 status 拿到重命名前的路径
- * （服务端靠新旧两个路径一起做重命名检测，只给新路径时重命名会变成纯新增、旧侧评论全部过期）；
- * 拿不到 status / diff、或 status 截断且不含该文件时保持原位。
+ * 按各视图当前的 diff 重新定位待交付的评论（交给 agent 之前、打开「全部评论」时）。先取该视图的 status 拿到重命名前的
+ * 路径（服务端靠新旧两个路径一起做重命名检测，只给新路径时重命名会变成纯新增、旧侧评论全部过期）。
+ * 拿不到 status / diff、或 status 截断且不含该文件时保持原位，并返回这些评论的 id：它们的行号没能核对。
+ * 单个提交的内容不会变，不用核对。
  */
 async function relocatePending(
-	orbId: string,
+	orbId: string | undefined,
 	threadId: string,
 	signal?: AbortSignal,
-): Promise<void> {
-	const views = reviewKeysOf(threadId).flatMap((key) => {
-		const view = parseReviewKey(key);
-		if (!view) return [];
-		const pending = getReviewDraft(key).comments.filter(isPending);
-		const paths = new Map<string, typeof pending>();
-		for (const c of pending) {
-			const list = paths.get(c.path);
-			if (list) list.push(c);
-			else paths.set(c.path, [c]);
-		}
-		return paths.size > 0 ? [{ key, target: { ...view, orbId }, paths }] : [];
-	});
+): Promise<ReadonlySet<string>> {
+	const unlocated = new Set<string>();
 	await Promise.all(
-		views.map(async ({ key, target, paths }) => {
+		reviewGroups(threadId).map(async ({ key, view, comments: all }) => {
+			const pending = all.filter(isPending);
+			if (pending.length === 0) return;
+			const keep = (comments: readonly { id: string }[]) => {
+				if (view.scope.scope !== "commit")
+					for (const c of comments) unlocated.add(c.id);
+			};
+			if (!orbId) return keep(pending);
+			const target = { ...view, orbId };
 			let status: GitStatus;
 			try {
 				status = await getGitStatus(target, true, signal);
 			} catch {
-				return; // 保留原位置
+				return keep(pending);
 			}
 			const byPath = new Map(status.files.map((f) => [f.path, f]));
 			await Promise.all(
-				[...paths].map(async ([path, comments]) => {
+				commentsByPath(pending).map(async ([path, comments]) => {
 					const f = byPath.get(path);
-					if (!f && status.truncated) return;
+					if (!f && status.truncated) return keep(comments);
 					// 评论写在展开出来的上下文里时，按同样的行数拉 diff 才找得到原文
 					const context = contextOfComments(comments);
 					try {
-						syncReviewDiff(
-							key,
-							path,
-							await getGitDiff(
-								target,
-								{ path, oldPath: f?.oldPath },
-								true,
-								signal,
-								context === DIFF_CONTEXT ? undefined : context,
-							),
-							context,
+						const diff = await getGitDiff(
+							target,
+							{ path, oldPath: f?.oldPath },
+							true,
+							signal,
+							context === DIFF_CONTEXT ? undefined : context,
 						);
+						syncReviewDiff(key, path, diff, context);
+						// 展开后被截断的 diff 不够比对，定位时没有动它们
+						if (diff.truncated && context !== DIFF_CONTEXT) keep(comments);
 					} catch {
-						// 保留原位置
+						keep(comments);
 					}
 				}),
 			);
 		}),
 	);
+	return unlocated;
 }
 
 function dirOf(path: string): string {
@@ -392,6 +398,113 @@ export default function ChangesPanel({
 	orbId?: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	const [editing, setEditing] = useState<UnsavedComment | null>(null);
+	const [overview, setOverview] = useState(false);
+	const [handing, setHanding] = useState(false);
+	const lifetime = useRef<AbortController | null>(null);
+	useEffect(() => {
+		const ctl = new AbortController();
+		lifetime.current = ctl;
+		return () => ctl.abort();
+	}, []);
+
+	const comment = (target: CommentTarget) =>
+		setEditing(resumeComment(threadId, target));
+	const handOff = async () => {
+		setHanding(true);
+		try {
+			const unlocated = await relocatePending(
+				orbId,
+				threadId,
+				lifetime.current?.signal,
+			);
+			const { n, recorded } = handOffReview(threadId, Date.now(), unlocated);
+			setOverview(false);
+			if (!recorded)
+				showToast({ tone: "err", text: t("review.store.sentFailed", { n }) });
+			else
+				showToast({
+					text:
+						n > 0 ? t("review.handoff.done", { n }) : t("review.handoff.none"),
+				});
+		} finally {
+			setHanding(false);
+		}
+	};
+	return (
+		<>
+			<ChangesView
+				threadId={threadId}
+				orbId={orbId}
+				onComment={comment}
+				reviewBar={
+					<ReviewBar
+						threadId={threadId}
+						editingId={editing?.id}
+						handing={handing}
+						onOpen={() => setOverview(true)}
+						onResume={() => {
+							// 只有一条就直接接着写，多条时到「全部评论」里挑
+							const [only, ...more] = getUnsavedComments(threadId);
+							if (only && more.length === 0) setEditing(only);
+							else setOverview(true);
+						}}
+						onHandOff={() => void handOff()}
+					/>
+				}
+			/>
+			{overview && (
+				<ReviewOverview
+					threadId={threadId}
+					locate={(signal) => relocatePending(orbId, threadId, signal)}
+					handing={handing}
+					onComment={comment}
+					onResume={setEditing}
+					onHandOff={() => void handOff()}
+					onClose={() => setOverview(false)}
+				/>
+			)}
+			{editing && (
+				<CommentEditorDialog
+					key={editing.id}
+					threadId={threadId}
+					comment={editing}
+					onClose={() => setEditing(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+/** 面板没有改动列表可显示时（orb 已删除、orbd 太旧）：说明原因，已写的评论仍有入口。 */
+function NoChanges({
+	title,
+	reviewBar,
+}: {
+	title: string;
+	reviewBar: ReactNode;
+}): ReactNode {
+	return (
+		<div className="flex flex-col items-center">
+			<EmptyState icon="alert" title={title} />
+			<div>{reviewBar}</div>
+		</div>
+	);
+}
+
+function ChangesView({
+	threadId,
+	orbId,
+	onComment,
+	reviewBar,
+}: {
+	threadId: string;
+	orbId?: string;
+	/** 新建或编辑一条行评论 */
+	onComment(target: CommentTarget): void;
+	reviewBar: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
 	const orbState = useThread(threadId, (s) => s.orb?.state);
 	const cwd = useThread(threadId, (s) => s.thread?.cwd);
 	const threadState = useIndex((s) => s.threads[threadId]?.state);
@@ -443,8 +556,6 @@ export default function ChangesPanel({
 	// 私有评审草稿：按线程 + 仓库 + 范围 + 基线 / 提交隔离
 	const draftKey = reviewKey({ threadId, mount, root, scope, base });
 	const draft = useReviewDraft(draftKey);
-	const pending = usePendingReviewCount(threadId);
-	const [handing, setHanding] = useState(false);
 	// 各视图里已打开文件最近一次 diff 的内容标识（只记有版本的）：与 status 的版本一致时标已看直接用，不再请求
 	const prints = useRef(new Map<string, FileFingerprint>());
 	// 已看校验用：各视图上次的文件元数据；agent 活动后的那次刷新校验全部已看文件
@@ -662,9 +773,9 @@ export default function ChangesPanel({
 	});
 
 	if (!orbId)
-		return <EmptyState icon="alert" title={t("changes.orbDeleted")} />;
+		return <NoChanges title={t("changes.orbDeleted")} reviewBar={reviewBar} />;
 	if (isOrbdOutdated(error))
-		return <EmptyState icon="alert" title={t("changes.outdated")} />;
+		return <NoChanges title={t("changes.outdated")} reviewBar={reviewBar} />;
 
 	const files = status?.repo ? status.files : [];
 	const stageable = scope.scope !== "commit";
@@ -716,20 +827,6 @@ export default function ChangesPanel({
 		const mark = seenMarkOf(fp);
 		setFileSeen(key, f.path, mark);
 		if (mark.temp) showToast({ text: t("review.seenTemp") });
-	};
-
-	const handOff = async () => {
-		setHanding(true);
-		try {
-			await relocatePending(orbId, threadId, lifetime.current?.signal);
-			const n = handOffReview(threadId);
-			showToast({
-				text:
-					n > 0 ? t("review.handoff.done", { n }) : t("review.handoff.none"),
-			});
-		} finally {
-			setHanding(false);
-		}
 	};
 
 	const seenButton = (f: GitFileChange) => (
@@ -900,46 +997,32 @@ export default function ChangesPanel({
 					</div>
 				</div>
 			)}
-			{((status?.repo && files.length > 0) || pending > 0) && (
-				// 审阅进度：已审 n/m、下一个未审；右侧「交给 agent」汇总线程各视图里待交付的评论
-				<div className="-mx-1 flex flex-wrap items-center gap-1">
-					{status?.repo && files.length > 0 && (
-						<>
-							<span
-								data-testid="review-progress"
-								className="px-1 text-muted text-xs tabular-nums"
-							>
-								{t("review.progress", {
-									seen: seenCount,
-									total: files.length,
-								})}
-							</span>
-							<Button
-								size="sm"
-								variant="ghost"
-								icon="arrowDown"
-								disabled={seenCount === files.length}
-								onClick={() => setSelected(nextUnseen()?.path ?? null)}
-							>
-								{t("review.next")}
-							</Button>
-						</>
-					)}
-					{pending > 0 && (
+			{/* 审阅进度：已审 n/m、下一个未审；右侧是评论入口与「交给 agent」（跨线程各视图，与当前列表无关） */}
+			<div className="-mx-1 flex flex-wrap items-center gap-1 empty:hidden">
+				{status?.repo && files.length > 0 && (
+					<>
+						<span
+							data-testid="review-progress"
+							className="px-1 text-muted text-xs tabular-nums"
+						>
+							{t("review.progress", {
+								seen: seenCount,
+								total: files.length,
+							})}
+						</span>
 						<Button
 							size="sm"
-							variant="secondary"
-							icon="send"
-							className="ml-auto"
-							disabled={handing}
-							title={t("review.private")}
-							onClick={() => void handOff()}
+							variant="ghost"
+							icon="arrowDown"
+							disabled={seenCount === files.length}
+							onClick={() => setSelected(nextUnseen()?.path ?? null)}
 						>
-							{t("review.handoff.button", { n: pending })}
+							{t("review.next")}
 						</Button>
-					)}
-				</div>
-			)}
+					</>
+				)}
+				{reviewBar}
+			</div>
 			{status?.repo && repoWork && workNote && (
 				// 推送状态的细节：工作中时采样已过时，不显示
 				<p
@@ -1105,7 +1188,11 @@ export default function ChangesPanel({
 				file={selectedFile}
 				refresh={refresh}
 				onBack={split ? undefined : () => setSelected(null)}
-				review={{ key: draftKey, repo: reviewRepoLabel({ mount, root }) }}
+				review={{
+					key: draftKey,
+					repo: reviewRepoLabel({ mount, root }),
+					onComment,
+				}}
 				onDiff={(path, fp) => {
 					const k = `${draftKey}\0${path}`;
 					if (fp.v === undefined) prints.current.delete(k);

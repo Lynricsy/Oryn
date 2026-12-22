@@ -20,6 +20,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
+import { isImeKeyEvent } from "../../lib/ime";
 import {
 	focusablesIn,
 	isTopModal,
@@ -229,8 +230,10 @@ export function Dialog({
 		}
 		const onKey = (e: KeyboardEvent) => {
 			if (!isTopModal(host)) return;
-			if (e.key === "Escape") onCloseRef.current?.();
-			else trapTab(e, panel);
+			// 输入法组字中的 Esc 是取消组字，不是关对话框
+			if (e.key === "Escape") {
+				if (!isImeKeyEvent(e)) onCloseRef.current?.();
+			} else trapTab(e, panel);
 		};
 		window.addEventListener("keydown", onKey);
 		return () => {

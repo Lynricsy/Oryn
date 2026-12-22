@@ -399,6 +399,42 @@ function orbFs(orbId: string): OrbFs {
 	return fs;
 }
 
+/**
+ * 模拟 agent 动了工作区：`commit` 把文件提交成新的 HEAD（离开「未提交」，仍在「全部改动」里），
+ * `restore` 还原到与基线一致（两个范围都没有它了）。
+ */
+export function settleRepoFile(
+	orbId: string,
+	path: string,
+	how: "commit" | "restore",
+	mount?: string,
+): void {
+	const fs = orbFs(orbId);
+	const git = mount ? linkedGit(fs, mount) : fs.git;
+	const files = git.files.filter((f) => f.path === path);
+	git.files = git.files.filter((f) => f.path !== path);
+	if (how === "restore") {
+		for (const c of git.commits)
+			c.files = c.files.filter((f) => f.path !== path);
+		return;
+	}
+	const sha = mockSha(git.commits.length);
+	git.commits.unshift({
+		sha,
+		shortSha: sha.slice(0, 7),
+		subject: `chore: 提交 ${path}`,
+		authorName: "Oryn Agent",
+		authorEmail: "agent@oryn.dev",
+		ts: NOW,
+		files,
+	});
+}
+
+/** 第 `n` 个模拟提交的 sha（40 位十六进制）。 */
+function mockSha(n: number): string {
+	return `c0${n.toString(16).padStart(38, "0")}`;
+}
+
 /** 测试用：清空全部 orb 的内存状态。 */
 export function resetOrbFs(): void {
 	orbs.clear();
@@ -918,7 +954,9 @@ async function handleGit(
 				? (git.commits.find((c) =>
 						c.sha.startsWith(url.searchParams.get("commit") ?? "-"),
 					)?.files ?? [])
-				: [...git.files, ...git.commits.flatMap((c) => c.files)];
+				: scope === "uncommitted"
+					? git.files
+					: [...git.files, ...git.commits.flatMap((c) => c.files)];
 		return json(fileDiff(path, pool, scope === "commit"));
 	}
 	if (op === "commits" && m === "GET") {
