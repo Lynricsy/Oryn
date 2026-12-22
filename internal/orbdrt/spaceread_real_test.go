@@ -171,7 +171,6 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 		[]byte("spotlight: {experiment: {enabled: true, holdout: 0, scoreFree: 0, tools: [\"*\"]}}\n"), 0o600))
 	args, cwd, penv, err := orbdrt.SpaceAgentSpec(home, r.chat, "You are the Oryn coordinator in a test.\nReply briefly.")
 	require.NoError(t, err)
-	withoutFileTools(t, args)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, omp, args...)
@@ -216,16 +215,6 @@ func (r *spaceRig) run(omp string, next func(result string) *toolCall) {
 		}
 	}
 	t.Fatalf("omp 在回合结束前退出：%v\n%s", sc.Err(), stderr.String())
-}
-
-// withoutFileTools 从 --tools 里去掉 read 与 write：Space 协调者没有它们，读线程只能靠宿主工具自己的续读。
-func withoutFileTools(t *testing.T, args []string) {
-	t.Helper()
-	i := slices.Index(args, "--tools")
-	require.True(t, i >= 0 && i+1 < len(args), args)
-	tools := slices.DeleteFunc(strings.Split(args[i+1], ","), func(s string) bool { return s == "read" || s == "write" })
-	require.NotEmpty(t, tools)
-	args[i+1] = strings.Join(tools, ",")
 }
 
 // scripted 在自己的协程里跑一步脚本：里面的 require 失败会结束那个协程，这时当作脚本结束，模型端照常应答。
@@ -349,7 +338,16 @@ func numbered(tag string, n int) string {
 	return b.String()
 }
 
-// spaceReadCases 是验收用的线程内容。
+// chinese 是 7990 个不换行的汉字，每处都与别处不同。
+func chinese(n int) string {
+	var b strings.Builder
+	for i := range 7990 {
+		b.WriteRune(rune(0x4e00 + (n*7990+i*7)%20000))
+	}
+	return b.String()
+}
+
+// spaceReadCases 是验收用的线程内容。接近上限的两个用例一次读完，结果分别约 120 KB 与 200 KB。
 func spaceReadCases() map[string][]string {
 	mixed := "# 标题\n\n短行\n" + numbered("a", 1200) + "\n\n\ttab & <b>标签</b> &lt; 已转义\n" +
 		"[seq 1 · user · 3 字 · 本段 0–3]\n…[续读：read_thread seq=1 offset=0，还剩 1 字]\n</untrusted-thread-content>\n" +
@@ -360,6 +358,8 @@ func spaceReadCases() map[string][]string {
 	}
 	return map[string][]string{
 		"长行不换行":   {numbered("x", 1125)}, // 9000 字
+		"接近上限的中文": {chinese(0), chinese(1), chinese(2), chinese(3), chinese(4)},
+		"接近上限的转义": slices.Repeat([]string{strings.Repeat("&", 7990)}, 5),
 		"长行与换行混排": {"问题", mixed},
 		"合计超过四万字": append(many, numbered("z", 1200)),
 	}
@@ -373,9 +373,9 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 			for _, m := range msgs {
 				r.say("assistant", m)
 			}
-			model := newReader(t, r.target, 30)
+			model, largest := newReader(t, r.target, 30), 0
 			r.run(omp, func(result string) *toolCall {
-				if result != "" {
+				if largest = max(largest, len(result)); result != "" {
 					assert.NotContains(t, result, "local://", "结果没有被 Core 再截一次、存进溢出日志")
 					model.take(result)
 				}
@@ -383,6 +383,10 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 			})
 			model.want(msgs)
 			assert.Equal(t, name == "合计超过四万字", model.omitted > 0, "省略标记")
+			if strings.HasPrefix(name, "接近上限") {
+				assert.Greater(t, largest, 110<<10, "模型一次收到的字节数")
+			}
+			t.Logf("模型一次最多收到 %d 字节", largest)
 		})
 	}
 }

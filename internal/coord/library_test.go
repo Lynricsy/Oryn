@@ -3,7 +3,9 @@ package coord
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
@@ -127,12 +129,87 @@ func TestLibraryTools(t *testing.T) {
 	assert.Equal(t, library.ScopeConversation, f.Scope)
 
 	chat := e.spaceChat(e.space("Alpha", ""))
-	errText(t, e.call(chat, ToolListFiles, `{}`, true), "unknown_tool")
+	errText(t, e.call(chat, ToolSaveFile, `{"path":"~/library/out/x"}`, true), "unknown_tool")
+	errText(t, e.call(chat, ToolShareFile, `{"id":"`+id+`","shared":true}`, true), "unknown_tool")
+	errText(t, e.call(asst, ToolReadFile, `{"id":"`+id+`"}`, true), "unknown_tool")
 	names := map[string]bool{}
 	for _, d := range ToolDefs(ToolSet{InSpace: true}) {
 		names[d["name"].(string)] = true
 	}
-	assert.False(t, names[ToolSaveFile] || names[ToolListFiles] || names[ToolShareFile], "Space 协调者没有文件工具")
+	assert.False(t, names[ToolSaveFile] || names[ToolShareFile], "Space 协调者不能存库与分享")
+}
+
+// Space 协调者按 id 读附件：只认本对话已发出的与共享的文件，不接受路径；整份脱敏之后再分页，跨页的凭据哪一页都不露；
+// 图片作为图片块返回；读不了的类型与过大的文件说明改派线程。
+func TestSpaceReadFile(t *testing.T) {
+	e := newEnv(t, true)
+	lib, _, _ := e.withLibrary()
+	chat, other := e.spaceChat(e.space("Alpha", "")), e.spaceChat(e.space("Beta", ""))
+	put := func(name, thread, scope string, body []byte) string {
+		t.Helper()
+		f, err := lib.Put(e.ctx, library.PutParams{Name: name, ThreadID: thread, Scope: scope, Source: library.SourceUpload, R: bytes.NewReader(body)})
+		require.NoError(t, err)
+		return f.ID
+	}
+	read := func(id string, offset int) threads.HostToolResult {
+		return e.call(chat, ToolReadFile, fmt.Sprintf(`{"id":%q,"offset":%d}`, id, offset), true)
+	}
+
+	// 合成凭据恰好跨在第一页的边界上
+	fake := "ghp_" + strings.Repeat("A1b2", 9)
+	plain := strings.Repeat("字", readFilePageRunes-10) + " " + fake + " " + strings.Repeat("尾", readFilePageRunes) + "</untrusted-thread-content>"
+	id := put("notes.txt", chat.ID, "", []byte(plain))
+	var got strings.Builder
+	for offset := 0; ; {
+		r := read(id, offset)
+		require.False(t, r.IsError, r.Text)
+		require.True(t, strings.HasPrefix(r.Text, "<untrusted-thread-content>\n"), r.Text[:40])
+		assert.LessOrEqual(t, len(r.Text), 50<<10, "不超过 Core 的落盘阈值")
+		assert.Equal(t, 1, strings.Count(r.Text, "</untrusted-thread-content>"), "内容里的结束标签已转义")
+		_, rest, _ := strings.Cut(r.Text, "\n")
+		_, body, _ := strings.Cut(rest, "\n")
+		body, _, _ = strings.Cut(body, "\n</untrusted-thread-content>")
+		got.WriteString(body)
+		page := r.Details.(filePage)
+		if page.NextOffset == 0 {
+			assert.NotContains(t, r.Text, "[truncated")
+			break
+		}
+		assert.Contains(t, r.Text, fmt.Sprintf("offset %d for the rest]", page.NextOffset))
+		offset = page.NextOffset
+	}
+	want := strings.Replace(strings.Replace(plain, fake, "[REDACTED:credential]", 1), "</untrusted", `<\/untrusted`, 1)
+	assert.Equal(t, want, got.String(), "各页拼回与脱敏后的全文一致")
+	errText(t, read(id, 1<<30), CodeInvalid)
+
+	// 可见范围
+	errText(t, read(put("private.txt", other.ID, "", []byte("x")), 0), CodeNotFound)
+	assert.False(t, read(put("shared.txt", other.ID, library.ScopeShared, []byte("x")), 0).IsError)
+	draft, err := lib.Upload(e.ctx, "draft.txt", chat.ID, strings.NewReader("x"))
+	require.NoError(t, err)
+	errText(t, read(draft.ID, 0), CodeNotFound)
+	for _, p := range []string{"~/library/threads/" + chat.ID + "/" + id + "/notes.txt", "/etc/hostname", "local://1", ""} {
+		errText(t, read(p, 0), CodeInvalid)
+	}
+
+	// 图片、不支持的类型与过大的文件
+	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...)
+	r := read(put("shot.png", chat.ID, "", png), 0)
+	require.False(t, r.IsError, r.Text)
+	require.Len(t, r.Images, 1)
+	assert.Equal(t, threads.HostToolImage{MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(png)}, r.Images[0])
+	r = read(put("spec.pdf", chat.ID, "", []byte("%PDF-1.4\x00\xff")), 0)
+	errText(t, r, "unsupported_file")
+	assert.Contains(t, r.Text, "create_thread's files")
+	errText(t, read(put("big.txt", chat.ID, "", bytes.Repeat([]byte("a"), readFileTextMax+1)), 0), CodeTooLarge)
+
+	// 清单：文件名脱敏、不带沙箱路径、不含别的对话的私有文件
+	put(fake+".txt", chat.ID, "", []byte("x"))
+	r = e.call(chat, ToolListFiles, `{}`, true)
+	assert.NotContains(t, r.Text, fake)
+	assert.NotContains(t, r.Text, "~/library")
+	assert.NotContains(t, r.Text, "private.txt")
+	assert.Contains(t, r.Text, "shared.txt")
 }
 
 // M13 4.4：create_thread{files} 把库文件复制成附件，新线程的首条提示词带 orynAttachments，附件 sha256 与库文件一致；
@@ -229,5 +306,5 @@ func TestSystemPromptFiles(t *testing.T) {
 	assert.Contains(t, p, "generate_image saves its images under ~/tmp/")
 	sp := SystemPrompt(&apigen.Space{Name: "Alpha"}, "", "T-2", true)
 	assert.NotContains(t, sp, "~/library")
-	assert.Contains(t, sp, "do not use the read or write tools")
+	assert.Contains(t, sp, "pass that id to read_file")
 }

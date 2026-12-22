@@ -97,7 +97,7 @@ func redactUnavailable(threadID string, err error) error {
 	return errf(CodeCoordinatorUnavailable, "stored secrets could not be loaded, so thread content cannot be checked for secrets and is withheld; try again later")
 }
 
-// contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组。这些线程自己引用的对话
+// contentThreads 返回工具结果 v 里带有其内容的线程：线程内定时的目标、按线程分组的统计的各组、文件的来源线程。这些线程自己引用的对话
 // 密钥也要遮住。
 func contentThreads(v any) []string {
 	var out []string
@@ -112,6 +112,12 @@ func contentThreads(v any) []string {
 		if string(t.GroupBy) == stats.GroupThread {
 			for _, g := range t.Groups {
 				out = append(out, g.Key)
+			}
+		}
+	case fileList:
+		for _, f := range t.Files {
+			if f.SourceThreadID != "" {
+				out = append(out, f.SourceThreadID)
 			}
 		}
 	}

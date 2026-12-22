@@ -231,7 +231,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	// 不带 web（Space 协调者，D10）：内置工具只有 read / write / todo，没有 PI_PROXY 与 MCP 地址前缀，生图关闭
 	assert.Equal(t, []string{
 		"--mode", "rpc-ui", "--cwd", cwd, "--session-dir", filepath.Join(rt.home, ".oryn", "threads", thread),
-		"--no-tools", "--tools", "read,write,todo", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
+		"--no-tools", "--tools", "todo", "--no-skills", "--no-extensions", "--no-rules", "--no-context-files", "--no-lsp",
 		"--config", overlay, "--system-prompt", promptFile,
 	}, rec.Args)
 	// L4：argv 只带路径，不含提示词正文；omp 按文件读到的正文与下发的一致。
@@ -254,7 +254,7 @@ func TestCoordinatorAgentStart(t *testing.T) {
 	}, rec.Env)
 	ov, err := os.ReadFile(overlay)
 	require.NoError(t, err)
-	assert.Equal(t, coordinatorOverlay(false, "")+spaceOverlay, string(ov))
+	assert.Equal(t, coordinatorOverlay(false, "")+coordinatorSpaceOverlay, string(ov))
 	assert.Contains(t, string(ov), `autoUpdate: "off"`)
 	assert.Contains(t, string(ov), "generate_image: { enabled: false }")
 	assert.NotContains(t, string(ov), "skills:", "Space 协调者不加载技能")
@@ -339,8 +339,8 @@ func TestCoordinatorAgentSpecVariants(t *testing.T) {
 	}{
 		{
 			name: "omitted (space)", p: params("", false, &tok),
-			args: argv([]string{"--tools", "read,write,todo"}, []string{"--no-skills"}, "overlay-space.yml"), overlay: "overlay-space.yml",
-			overlayBody: coordinatorOverlay(false, "") + spaceOverlay, env: map[string]string{},
+			args: argv([]string{"--tools", "todo"}, []string{"--no-skills"}, "overlay-space.yml"), overlay: "overlay-space.yml",
+			overlayBody: coordinatorOverlay(false, "") + coordinatorSpaceOverlay, env: map[string]string{},
 		},
 		{
 			name: "omitted (web)", p: params("", true, &tok),

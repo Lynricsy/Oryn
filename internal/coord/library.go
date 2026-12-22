@@ -53,7 +53,7 @@ func libErr(err error) error {
 	return err
 }
 
-// fileItem 是文件工具结果里的一个文件；Path 是它在协调宿主沙箱里可读的路径。
+// fileItem 是文件工具结果里的一个文件；Path 是它在协调宿主沙箱里可读的路径（Space 协调者不读沙箱，不给）。
 type fileItem struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -61,9 +61,14 @@ type fileItem struct {
 	Size           int64  `json:"size"`
 	Scope          string `json:"scope"`
 	Source         string `json:"source"`
-	Path           string `json:"path"`
+	Path           string `json:"path,omitempty"`
 	SourceThreadID string `json:"sourceThreadId,omitempty"`
 	CreatedAt      int64  `json:"createdAt"`
+}
+
+// fileList 是 list_files 的结果。
+type fileList struct {
+	Files []fileItem `json:"files"`
 }
 
 func toFileItem(f library.File) fileItem {
@@ -181,8 +186,11 @@ func (s *Service) toolListFiles(ctx context.Context, c toolCtx) (any, error) {
 	items := make([]fileItem, len(list))
 	for i, f := range list {
 		items[i] = toFileItem(f)
+		if c.Kind == threads.KindSpace {
+			items[i].Path = ""
+		}
 	}
-	return map[string]any{"files": items}, nil
+	return fileList{Files: items}, nil
 }
 
 // ---- share_file ----
