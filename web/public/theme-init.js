@@ -1,4 +1,4 @@
-// 首帧前写入明暗、主题色与壁纸，避免闪色；规则与 src/state/theme.ts 一致。经典脚本，CSP script-src 'self' 放行。
+// 首帧前写入明暗、主题色、壁纸与显示偏好，避免闪色和重排；规则与 src/state/theme.ts 一致。经典脚本，CSP script-src 'self' 放行。
 (() => {
 	const root = document.documentElement;
 	// 启动画面（#boot-splash）的扫光相位按墙钟对齐：壳从连接页换到远程页面时接着扫，不从头再来（周期见 index.css）
@@ -8,6 +8,16 @@
 		dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
 	} catch {}
 	root.dataset.wallpaper = "aurora";
+	const reduce = (pref, feature) => {
+		if (pref === "reduce" || pref === "full") return pref;
+		try {
+			if (window.matchMedia(`(prefers-reduced-${feature}: reduce)`).matches)
+				return "reduce";
+		} catch {}
+		return "full";
+	};
+	root.dataset.motion = reduce("system", "motion");
+	root.dataset.transparency = reduce("system", "transparency");
 	try {
 		const raw = localStorage.getItem("oryn.theme");
 		const v = (raw ? JSON.parse(raw) : {}) || {};
@@ -15,6 +25,13 @@
 		const accents = ["cobalt", "violet", "berry", "fox", "graphite"];
 		root.dataset.theme = mode === "system" ? (dark ? "dark" : "light") : mode;
 		if (accents.includes(v.accent)) root.dataset.accent = v.accent;
+		root.dataset.motion = reduce(v.motion, "motion");
+		root.dataset.transparency = reduce(v.transparency, "transparency");
+		const scale = v.textScale === "s" ? 0.9 : v.textScale === "l" ? 1.125 : 1;
+		if (scale !== 1) root.style.setProperty("--text-scale", String(scale));
+		if (v.convWidth === "wide") root.style.setProperty("--conv-max-w", "64rem");
+		else if (v.convWidth === "full")
+			root.style.setProperty("--conv-max-w", "none");
 		if (["waves", "grain"].includes(v.wallpaper))
 			root.dataset.wallpaper = v.wallpaper;
 		// 自定义壁纸：模糊后的 data URL 同步读出写成内联变量；图片不在时留在 aurora

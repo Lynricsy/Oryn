@@ -11,6 +11,9 @@ describe("theme-init.js 首帧属性", () => {
 		delete root.dataset.theme;
 		delete root.dataset.accent;
 		delete root.dataset.wallpaper;
+		delete root.dataset.motion;
+		delete root.dataset.transparency;
+		root.removeAttribute("style");
 	});
 
 	it.each(["aurora", "waves", "grain"])(
@@ -28,6 +31,32 @@ describe("theme-init.js 首帧属性", () => {
 			});
 		},
 	);
+
+	it("显示偏好在首帧就位；存储损坏时按系统默认", () => {
+		localStorage.setItem(
+			"oryn.theme",
+			JSON.stringify({
+				motion: "reduce",
+				transparency: "reduce",
+				textScale: "l",
+				convWidth: "wide",
+			}),
+		);
+		runInit();
+		const root = document.documentElement;
+		expect(root.dataset).toMatchObject({
+			motion: "reduce",
+			transparency: "reduce",
+		});
+		expect(root.style.getPropertyValue("--text-scale")).toBe("1.125");
+		expect(root.style.getPropertyValue("--conv-max-w")).toBe("64rem");
+		localStorage.setItem("oryn.theme", "{oops");
+		runInit();
+		expect(root.dataset).toMatchObject({
+			motion: "full",
+			transparency: "full",
+		});
+	});
 
 	it("选了自定义壁纸但本机没有图片时留在极光，明暗不受影响", () => {
 		localStorage.setItem(

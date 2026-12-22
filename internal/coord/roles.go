@@ -1,10 +1,8 @@
 package coord
 
 import (
+	"cmp"
 	"context"
-	"errors"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -42,11 +40,12 @@ type agentSpecsProvider interface {
 
 // spaceRoleCatalog 是 Space 协调者可见的可用 agent role（subagent 配置）与排除集合快照。
 type spaceRoleCatalog struct {
-	specs           []agentcfg.AgentSpec
-	byName          map[string]agentcfg.AgentSpec
-	cycleRoles      map[string]bool
-	disabled        map[string]bool
-	knownModelRoles map[string]bool
+	specs    []agentcfg.AgentSpec
+	byName   map[string]agentcfg.AgentSpec
+	disabled map[string]bool
+	// modelRoles 是全部已知模型角色（agentcfg.ParseKnownRoles 的顺序：cycleOrder 在前）。它与 agent role 是两套名字，
+	// 可以重名（内置就都有 task）：create_thread 里 role 指前者，modelRole 指后者。
+	modelRoles []agentcfg.KnownRole
 }
 
 func (c spaceRoleCatalog) namesHint() string {
@@ -60,42 +59,55 @@ func (c spaceRoleCatalog) namesHint() string {
 	return strings.Join(names, ", ")
 }
 
-// loadSpaceRoles 汇集 Space 协调者可用的 agent role（内置 task subagents + 用户 agents/*.md），
-// 应用 config.yml 的 task.disabledAgents 与 task.agentModelOverrides，并排除 cycleOrder 里的 cycle role。
-func (s *Service) loadSpaceRoles(ctx context.Context) spaceRoleCatalog {
-	cat := spaceRoleCatalog{
-		byName:          make(map[string]agentcfg.AgentSpec),
-		cycleRoles:      make(map[string]bool),
-		disabled:        make(map[string]bool),
-		knownModelRoles: make(map[string]bool),
+// globalConfigBytes 读全局 config.yml；没有配置或读取失败返回 nil（按缺省配置继续）。
+func (s *Service) globalConfigBytes() []byte {
+	if s.home == nil {
+		return nil
 	}
+	b, _, err := s.home.Get(agentcfg.ConfigFile)
+	if err != nil {
+		return nil
+	}
+	return b
+}
 
-	var cfgBytes []byte
-	if s.home != nil {
-		if b, _, err := s.home.Get(agentcfg.ConfigFile); err == nil {
-			cfgBytes = b
-		} else if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, os.ErrNotExist) {
-			// 读取失败时按缺省配置继续
-			cfgBytes = nil
-		}
-	}
-	cycleList, err := agentcfg.ParseCycleRoles(cfgBytes)
+// parseModelRoles 返回 config 里的已知模型角色；YAML 不合法时按缺省配置。
+func parseModelRoles(config []byte) []agentcfg.KnownRole {
+	roles, err := agentcfg.ParseKnownRoles(config)
 	if err != nil {
-		cycleList, _ = agentcfg.ParseCycleRoles(nil)
+		roles, _ = agentcfg.ParseKnownRoles(nil)
 	}
-	for _, cr := range cycleList {
-		if cr.Role != "" && cr.Role != "default" {
-			cat.cycleRoles[cr.Role] = true
-		}
+	return roles
+}
+
+// checkModelRole 校验 Space 协调者给出的模型角色存在（create_thread 的 modelRole、set_schedule 的 role 共用）：
+// 名字须是 cycleOrder、modelRoles 的键或内置角色之一，否则报错并列出可选值。
+func checkModelRole(roles []agentcfg.KnownRole, role string) error {
+	if hasModelRole(roles, role) {
+		return nil
 	}
-	knownList, err := agentcfg.ParseKnownRoles(cfgBytes)
-	if err != nil {
-		knownList, _ = agentcfg.ParseKnownRoles(nil)
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = r.Role
 	}
-	for _, kr := range knownList {
-		if kr.Role != "" {
-			cat.knownModelRoles[kr.Role] = true
-		}
+	return errf(CodeInvalid, "unknown model role %q; choose one of: %s", cleanOneLine(role, maxRoleEcho), strings.Join(names, ", "))
+}
+
+func hasModelRole(roles []agentcfg.KnownRole, role string) bool {
+	return slices.ContainsFunc(roles, func(r agentcfg.KnownRole) bool { return r.Role == role })
+}
+
+// maxRoleEcho 是错误与审计里回显角色名的上限（字符）。
+const maxRoleEcho = 64
+
+// loadSpaceRoles 汇集 Space 协调者可用的 agent role（内置 task subagents + 用户 agents/*.md）与模型角色，
+// 对前者应用 config.yml 的 task.disabledAgents 与 task.agentModelOverrides。
+func (s *Service) loadSpaceRoles(ctx context.Context) spaceRoleCatalog {
+	cfgBytes := s.globalConfigBytes()
+	cat := spaceRoleCatalog{
+		byName:     make(map[string]agentcfg.AgentSpec),
+		disabled:   make(map[string]bool),
+		modelRoles: parseModelRoles(cfgBytes),
 	}
 	taskCfg := agentcfg.ParseTaskSettings(cfgBytes)
 	for _, name := range taskCfg.DisabledAgents {
@@ -131,7 +143,7 @@ func (s *Service) loadSpaceRoles(ctx context.Context) spaceRoleCatalog {
 
 	cat.specs = make([]agentcfg.AgentSpec, 0, len(merged))
 	for name, sp := range merged {
-		if name == "default" || cat.disabled[name] || cat.cycleRoles[name] {
+		if name == "default" || cat.disabled[name] {
 			continue
 		}
 		if ov := taskCfg.AgentModelOverrides[name]; len(ov) > 0 {
@@ -144,11 +156,14 @@ func (s *Service) loadSpaceRoles(ctx context.Context) spaceRoleCatalog {
 	return cat
 }
 
-// applySpaceCreateRole 把 Space 协调者 create_thread 的 role / model / thinkingLevel 映射到 threads.CreateParams：
+// applySpaceCreateRole 把 Space 协调者 create_thread 的 role / modelRole / model / thinkingLevel 映射到 threads.CreateParams：
 //   - thinkingLevel 非空时先校验合法档位；
-//   - 未指定 role（或 role=="default"）且未指定 model → 显式走 "default"；
-//   - 指定了具体 subagent role（不含 cycle role 与被禁用的）→ 以该 subagent 的提示词、工具白名单、模型与思考档位启动普通工作线程；
-//   - 显式传入的 model 与 thinkingLevel 优先级高于 subagent 自身的默认配置。
+//   - 未指定 role（或 role=="default"）→ 普通工作线程：模型按 modelRole 或 model，两者都没给时显式走 "default"；
+//   - 指定了具体 subagent role（被禁用的除外）→ 以该 subagent 的提示词、工具白名单、模型与思考档位启动普通工作线程；
+//   - modelRole 是模型角色（cycleOrder / modelRoles / 内置），与 model 互斥；两者都优先于 subagent 自带的模型；
+//   - 思考档位：显式 thinkingLevel > subagent > 模型角色自带（后者不写进参数，由 omp 应用）。
+//
+// 返回生效的 agent role（没有为空）。
 func (s *Service) applySpaceCreateRole(ctx context.Context, a createThreadArgs, p *threads.CreateParams) (string, error) {
 	thinking := strings.TrimSpace(a.ThinkingLevel)
 	if thinking != "" && !agentcfg.ValidThinkingLevel(thinking) {
@@ -156,25 +171,34 @@ func (s *Service) applySpaceCreateRole(ctx context.Context, a createThreadArgs, 
 	}
 	p.ThinkingLevel = thinking
 
-	role := strings.TrimSpace(a.Role)
-	if role == "" || role == "default" {
-		if p.Model == nil {
-			p.Role = "default"
-			return "default", nil
+	role, modelRole := strings.TrimSpace(a.Role), strings.TrimSpace(a.ModelRole)
+	if modelRole != "" {
+		if p.Model != nil {
+			return "", errf(CodeInvalid, "give model or modelRole, not both")
 		}
-		return "", nil
+		if err := checkModelRole(parseModelRoles(s.globalConfigBytes()), modelRole); err != nil {
+			return "", err
+		}
+	}
+	if role == "" || role == "default" {
+		if p.Model != nil {
+			return "", nil
+		}
+		p.Role = cmp.Or(modelRole, "default")
+		return "default", nil
 	}
 
 	cat := s.loadSpaceRoles(ctx)
-	if cat.cycleRoles[role] {
-		return "", errf(CodeInvalid, "role %q is a cycle role and cannot be used here; omit role (or pass \"default\") or choose an agent role: %s", role, cat.namesHint())
-	}
 	if cat.disabled[role] {
 		return "", errf(CodeInvalid, "agent role %q is disabled", role)
 	}
 	spec, ok := cat.byName[role]
 	if !ok {
-		return "", errf(CodeInvalid, "unknown agent role %q; omit role (or pass \"default\") or choose one of: %s", role, cat.namesHint())
+		hint := ""
+		if hasModelRole(cat.modelRoles, role) {
+			hint = " (it is a model role: pass it as modelRole)"
+		}
+		return "", errf(CodeInvalid, "unknown agent role %q%s; omit role (or pass \"default\") or choose one of: %s", cleanOneLine(role, maxRoleEcho), hint, cat.namesHint())
 	}
 
 	p.AgentRole = spec.Name
@@ -185,19 +209,17 @@ func (s *Service) applySpaceCreateRole(ctx context.Context, a createThreadArgs, 
 			p.AllowedTools = []string{}
 		}
 	}
-	modelRole, modelRef, effThinking := resolveRoleModelAndThinking(spec, p.Model, thinking, cat.knownModelRoles)
-	p.Role = modelRole
-	p.Model = modelRef
-	p.ThinkingLevel = effThinking
+	p.Role, p.Model, p.ThinkingLevel = resolveRoleModelAndThinking(spec, modelRole, p.Model, thinking, cat.modelRoles)
 	return spec.Name, nil
 }
 
 // resolveRoleModelAndThinking 结合显式覆盖与 subagent 配置确定工作线程的开场模型、模型角色与思考档位。
-// 优先级：显式 model > agentModelOverrides / frontmatter model > "default"；
+// 优先级：显式 model 或 modelRole（二者互斥）> agentModelOverrides / frontmatter model > "default"；
 // 思考档位：显式 thinkingLevel > frontmatter thinkingLevel > model 选择器的 `:level` 后缀。
-func resolveRoleModelAndThinking(spec agentcfg.AgentSpec, explicitModel *apigen.ModelRef, explicitThinking string, knownModelRoles map[string]bool) (modelRole string, modelRef *apigen.ModelRef, thinking string) {
-	if explicitModel != nil {
-		return "", explicitModel, firstValidThinking(explicitThinking, spec.ThinkingLevel)
+func resolveRoleModelAndThinking(spec agentcfg.AgentSpec, explicitRole string, explicitModel *apigen.ModelRef, explicitThinking string, known []agentcfg.KnownRole) (modelRole string, modelRef *apigen.ModelRef, thinking string) {
+	if explicitRole != "" || explicitModel != nil {
+		// subagent 模型选择器的 `:level` 后缀属于被换掉的那个模型，不沿用
+		return explicitRole, explicitModel, firstValidThinking(explicitThinking, spec.ThinkingLevel)
 	}
 	for _, raw := range spec.Model {
 		for part := range strings.SplitSeq(raw, ",") {
@@ -205,7 +227,7 @@ func resolveRoleModelAndThinking(spec agentcfg.AgentSpec, explicitModel *apigen.
 			if sel == "" {
 				continue
 			}
-			r, m, lvl, ok := parseRoleModelSelector(sel, knownModelRoles)
+			r, m, lvl, ok := parseRoleModelSelector(sel, known)
 			if !ok {
 				continue
 			}
@@ -217,7 +239,7 @@ func resolveRoleModelAndThinking(spec agentcfg.AgentSpec, explicitModel *apigen.
 
 // parseRoleModelSelector 解析 subagent 的单条 model 选择器（`@role`、`pi/role`、`*`、已知 role 名或 `provider/id`，
 // 均可带可选的 `:thinkingLevel` 后缀）。
-func parseRoleModelSelector(sel string, knownModelRoles map[string]bool) (role string, model *apigen.ModelRef, level string, ok bool) {
+func parseRoleModelSelector(sel string, known []agentcfg.KnownRole) (role string, model *apigen.ModelRef, level string, ok bool) {
 	base, lvl := splitThinkingSuffix(sel)
 	if base == "*" {
 		return "default", nil, lvl, true
@@ -237,7 +259,7 @@ func parseRoleModelSelector(sel string, knownModelRoles map[string]bool) (role s
 	if m, valid := parseModelRef(base); valid {
 		return "", m, lvl, true
 	}
-	if knownModelRoles[base] {
+	if hasModelRole(known, base) {
 		return base, nil, lvl, true
 	}
 	return "", nil, "", false
@@ -286,16 +308,16 @@ func buildRoleAppendPrompt(spec agentcfg.AgentSpec) string {
 	return b.String()
 }
 
-// formatSpaceRolesPrompt 构造注入到 Space 协调者系统提示词末尾的可用 agent role 说明段。
-func formatSpaceRolesPrompt(specs []agentcfg.AgentSpec) string {
+// formatSpaceRolesPrompt 构造注入到 Space 协调者系统提示词末尾的可用 agent role 与模型角色说明段。
+func formatSpaceRolesPrompt(cat spaceRoleCatalog) string {
 	var b strings.Builder
 	b.WriteString("Agent roles for create_thread:\n")
 	b.WriteString("- Most threads you dispatch should use `default` (omit `role` or pass `role: \"default\"`). Only specify a specialist agent role when the task clearly matches its specialty.\n")
-	b.WriteString("- Passing an agent role starts a standalone work thread with that subagent's prompt, tool set, and default model (not as a nested subagent). Cycle roles are not allowed.\n")
-	b.WriteString("- If you omit both `role` and `model`, the thread uses `default`. You can also pass `model` (as `provider/id`; call `list_models` to inspect available models) and/or `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, `auto`) to override the role or default settings.\n")
+	b.WriteString("- Passing an agent role starts a standalone work thread with that subagent's prompt, tool set, and default model (not as a nested subagent).\n")
+	b.WriteString("- If you omit `role`, `modelRole` and `model`, the thread uses `default`. You can also pass `modelRole` (a model role, listed below) or `model` (as `provider/id`; call `list_models` to inspect available models) and/or `thinkingLevel` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, `auto`) to override the role or default settings.\n")
 	b.WriteString("- Available roles:\n")
 	b.WriteString("  - `default`: Standard full-capability work thread (use this for most tasks).")
-	for _, sp := range specs {
+	for _, sp := range cat.specs {
 		b.WriteString("\n  - `")
 		b.WriteString(sp.Name)
 		b.WriteString("`")
@@ -304,7 +326,37 @@ func formatSpaceRolesPrompt(specs []agentcfg.AgentSpec) string {
 			b.WriteString(desc)
 		}
 	}
+	b.WriteString("\n\n")
+	writeModelRolesPrompt(&b, cat.modelRoles)
 	return b.String()
+}
+
+// writeModelRolesPrompt 列出模型角色：cycleOrder 里的与配了模型的逐个写显示名和模型，其余内置角色并成一行。
+func writeModelRolesPrompt(b *strings.Builder, roles []agentcfg.KnownRole) {
+	b.WriteString("Model roles (create_thread `modelRole`, set_schedule `role`):\n")
+	b.WriteString("- A model role is a name the owner configured for a model; it only decides which model a thread runs on. It is not an agent role: in create_thread, `role` sets the prompt and tools and `modelRole` sets the model, and the two can be combined (`modelRole` then replaces the agent role's own model). Some names exist in both lists and mean different things.\n")
+	b.WriteString("- When the owner names a model role, pass it as `modelRole`. `modelRole` and `model` exclude each other. An explicit `thinkingLevel` wins over the agent role's level, which wins over the model role's own level.\n")
+	b.WriteString("- In set_schedule, `role` is a model role; agent roles are not available there.\n")
+	b.WriteString("- Available model roles:")
+	var rest []string
+	for _, r := range roles {
+		if !r.InCycle && r.Selector == "" {
+			rest = append(rest, "`"+cleanOneLine(r.Role, maxRoleEcho)+"`")
+			continue
+		}
+		b.WriteString("\n  - `" + cleanOneLine(r.Role, maxRoleEcho) + "`")
+		if name := cleanOneLine(r.Name, 100); name != "" {
+			b.WriteString(" (" + name + ")")
+		}
+		if sel := cleanOneLine(r.Selector, 200); sel != "" {
+			b.WriteString(": " + sel)
+		} else {
+			b.WriteString(": no model configured")
+		}
+	}
+	if len(rest) > 0 {
+		b.WriteString("\n  - Built in, no model configured: " + strings.Join(rest, ", "))
+	}
 }
 
 func cleanOneLine(s string, maxRunes int) string {

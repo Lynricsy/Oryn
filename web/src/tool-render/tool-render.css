@@ -1625,7 +1625,7 @@
 	animation-delay: 240ms;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.tv-ws-live {
 		animation: none;
 		background: none;
@@ -3296,7 +3296,7 @@ button.tv-term-row:hover {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.tv-nb-pulse::after,
 	.tv-term-dot--run::after,
 	.tv-dbg-dot--run::after {
@@ -4791,7 +4791,7 @@ button.tv-term-row:hover {
 	corner-shape: round;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.tv-ask-wait-dot::after {
 		animation: none;
 	}
@@ -6027,7 +6027,7 @@ button.tv-term-row:hover {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.tv-tts-player[aria-busy] .tv-tts-play {
 		animation: none;
 	}
@@ -6157,10 +6157,12 @@ button.tv-term-row:hover {
 	color: var(--tv-muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.tv-json-caret svg,
 	.tv-mcp-bar > i,
-	.tv-tts-play {
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
+		.tv-tts-play {
 		transition: none;
 	}
 
@@ -6840,11 +6842,12 @@ button.tv-term-row:hover {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-motion="reduce"]) {
 	.tv-spin {
 		animation: none;
 	}
 
+	/* biome-ignore lint/style/noDescendingSpecificity: 减少动效 / 透明的覆盖只写在 :where 下，权重与原规则相同，不与带状态的选择器争同一属性 */
 	.tv-chev {
 		transition: none;
 	}
@@ -6870,10 +6873,10 @@ button.tv-term-row:hover {
 		transform: none;
 		animation: none;
 	}
+}
 
-	@keyframes tv-pulse {
-		50% {
-			opacity: 0.35;
-		}
+@keyframes tv-pulse {
+	50% {
+		opacity: 0.35;
 	}
 }

@@ -66,7 +66,9 @@ Flags:
 
 ```text
 不给 --project 时上传 dir（默认 ~/.omp/agent），整体替换控制面上的全局 omp-home。
-排除 sessions/ blobs/ cache/ logs/ natives/ terminal-sessions/ *.db *.db-* auth.json history*。
+默认排除 omp 运行时数据：根目录下的 sessions/ blobs/ cache/ logs/ natives/ terminal-sessions/
+ssh-keys/ memories/ skill-repositories/ 与 history* ssh.json（子目录里的同名文件照常上传），
+以及任意深度的 *.db *.db-* auth.json remote-pairing.json *.bak *.bak.* .git/ node_modules/。
 models.yml 中的字面 apiKey 会被控制面抽取进密钥库，磁盘上只留引用；其它文件原样保存，
 其中形似密钥的字符串只给出警告。
 

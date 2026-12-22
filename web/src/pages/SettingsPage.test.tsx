@@ -27,6 +27,7 @@ import {
 	type MobileInfo,
 } from "../lib/host";
 import { pairUri } from "../lib/pair-qr";
+import { SETTINGS_ROWS } from "../lib/settings-index";
 import { type ProcessedWallpaper, processWallpaper } from "../lib/wallpaper";
 import { installTheme, THEME_KEY, themeStore } from "../state/theme";
 import { uiStore } from "../state/ui";
@@ -448,6 +449,45 @@ describe("设置页外框与导航", () => {
 		await waitFor(() => expect(where()).toBe("/settings/privacy"));
 	});
 
+	it("搜索命中具体一行：点结果到所在分区，滚到那一行、移过焦点并短暂高亮", async () => {
+		const scrolled: string[] = [];
+		Element.prototype.scrollIntoView = function () {
+			scrolled.push(this.id);
+		};
+		try {
+			mountAt("/settings/about");
+			fireEvent.change(screen.getByRole("searchbox", { name: "搜索设置" }), {
+				target: { value: "字号" },
+			});
+			expect(entries()).toEqual(["appearance"]);
+			vi.useFakeTimers();
+			fireEvent.click(screen.getByRole("link", { name: "文字大小" }));
+			expect(where()).toBe("/settings/appearance");
+			const row = screen
+				.getByRole("radiogroup", { name: "文字大小" })
+				.closest("li") as HTMLElement;
+			expect(scrolled).toEqual(["text-scale"]);
+			expect(row).toHaveFocus();
+			expect(row).toHaveAttribute("data-settings-hit");
+			act(() => vi.advanceTimersByTime(2000));
+			expect(row).not.toHaveAttribute("data-settings-hit");
+		} finally {
+			vi.useRealTimers();
+			Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+		}
+	});
+
+	it("设置行索引：id 不重复，名称在中英文里都有", () => {
+		expect(new Set(SETTINGS_ROWS.map((r) => r.id)).size).toBe(
+			SETTINGS_ROWS.length,
+		);
+		for (const { labelKey } of SETTINGS_ROWS)
+			for (const lng of ["zh-CN", "en"])
+				expect(i18n.exists(labelKey, { lng, fallbackLng: [] }), labelKey).toBe(
+					true,
+				);
+	});
+
 	it("手机：/settings 是分组首页；点进分区后页头是「返回设置」，点它回到首页", () => {
 		window.innerWidth = 390;
 		mountAt("/settings");
@@ -494,11 +534,54 @@ describe("设置 → 外观", () => {
 			wallpaper: "aurora",
 			tone: undefined,
 		});
+		themeStore.getState().setDisplay({
+			motion: "system",
+			transparency: "system",
+			textScale: "m",
+			convWidth: "standard",
+		});
 		calls = [];
 		vi.stubGlobal("fetch", fetchMock);
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
+	});
+
+	const DISPLAY = {
+		motion: "system",
+		transparency: "system",
+		textScale: "m",
+		convWidth: "standard",
+	};
+
+	it("显示组四项：选中即写到根元素并持久化", () => {
+		setup("appearance");
+		const pick = (group: string, option: string) =>
+			fireEvent.click(
+				within(screen.getByRole("radiogroup", { name: group })).getByRole(
+					"radio",
+					{ name: option },
+				),
+			);
+		pick("文字大小", "大");
+		pick("对话宽度", "全宽");
+		pick("动效", "减少");
+		pick("透明效果", "减少");
+		const root = document.documentElement;
+		expect(root.style.getPropertyValue("--text-scale")).toBe("1.125");
+		expect(root.style.getPropertyValue("--conv-max-w")).toBe("none");
+		expect(root.dataset).toMatchObject({
+			motion: "reduce",
+			transparency: "reduce",
+		});
+		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toMatchObject(
+			{
+				textScale: "l",
+				convWidth: "full",
+				motion: "reduce",
+				transparency: "reduce",
+			},
+		);
 	});
 
 	it("切到深色 + 狐橙：写到根元素并存进 localStorage", async () => {
@@ -517,8 +600,11 @@ describe("设置 → 外观", () => {
 			theme: "dark",
 			accent: "fox",
 			wallpaper: "aurora",
+			motion: "full",
+			transparency: "full",
 		});
 		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toEqual({
+			...DISPLAY,
 			mode: "dark",
 			accent: "fox",
 			wallpaper: "aurora",
@@ -539,6 +625,7 @@ describe("设置 → 外观", () => {
 		fireEvent.click(within(group).getByRole("radio", { name: "Tahoe 波" }));
 		expect(document.documentElement.dataset.wallpaper).toBe("waves");
 		expect(JSON.parse(localStorage.getItem(THEME_KEY) ?? "null")).toEqual({
+			...DISPLAY,
 			mode: "system",
 			accent: "teal",
 			wallpaper: "waves",
@@ -559,11 +646,11 @@ describe("设置 → 外观", () => {
 		expect(document.documentElement.dataset.accent).toBe("cobalt");
 	});
 
-	it("外观分三组：主题、语言、布局，没有头像卡", () => {
+	it("外观分四组：主题、显示、语言、布局，没有头像卡", () => {
 		setup("appearance");
 		expect(
 			screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
-		).toEqual(["主题", "语言", "布局"]);
+		).toEqual(["主题", "显示", "语言", "布局"]);
 		expect(
 			screen.getByRole("radiogroup", { name: "全局语言" }),
 		).toBeInTheDocument();

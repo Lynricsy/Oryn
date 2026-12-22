@@ -1894,7 +1894,7 @@ export const Transcript = memo(function Transcript({
 								? () => rewind?.onPick(item.key)
 								: undefined
 						}
-						className={`group/row relative mx-auto max-w-3xl ${entering} ${userRow && !mainline ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
+						className={`group/row relative mx-auto max-w-[var(--conv-max-w)] ${entering} ${userRow && !mainline ? "pr-10" : ""} ${rewindSelectable ? "cursor-pointer" : ""} ${rewindDropped ? "opacity-45 transition-opacity duration-150" : ""} ${revealed && !revealed.toolCallId && item?.key === revealed.key ? REVEAL_RING.join(" ") : ""}`}
 						style={
 							enterDelay === undefined
 								? undefined

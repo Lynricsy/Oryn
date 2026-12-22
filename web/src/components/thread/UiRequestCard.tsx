@@ -27,7 +27,6 @@ import {
 import { parseGateCard } from "../../lib/gate-card";
 import { splitConfirmRule } from "../../lib/omfg-rule";
 import type {
-	AskQuestion,
 	ExtensionUiRequest,
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
@@ -42,17 +41,12 @@ import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { Button, Checkbox, Radio, TextArea, TextInput } from "../ui/primitives";
+import { Button, TextArea, TextInput } from "../ui/primitives";
+import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { RuleCard } from "./RuleCard";
-
-/** 选项行：细描边半透明底，选中时强调色描边 + 浅强调底。 */
-const OPTION =
-	"rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-150";
-const OPTION_IDLE = "border-border bg-panel/60 hover:bg-hover";
-const OPTION_ON = "border-accent bg-accent-soft";
 
 export type Answer = (response: ExtensionUiResponse) => void;
 
@@ -377,158 +371,6 @@ function EditorBody({
 	);
 }
 
-interface QuestionAnswer {
-	selected: string[];
-	custom: string;
-}
-
-function QuestionBlock({
-	q,
-	value,
-	onChange,
-}: {
-	q: AskQuestion;
-	value: QuestionAnswer;
-	onChange: (v: QuestionAnswer) => void;
-}) {
-	const { t } = useTranslation();
-	return (
-		<fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0">
-			{q.header && (
-				<div className="font-medium text-2xs text-faint">{q.header}</div>
-			)}
-			<legend className="mb-1.5 font-medium text-fg text-sm leading-snug">
-				{q.question}
-			</legend>
-			{q.options.map((opt, i) => {
-				const checked = value.selected.includes(opt.label);
-				const Control = q.multi ? Checkbox : Radio;
-				return (
-					// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox / Radio 组件（内含原生 input）
-					<label
-						key={opt.label}
-						className={`flex cursor-pointer items-start gap-2.5 ${OPTION} ${checked ? OPTION_ON : OPTION_IDLE}`}
-					>
-						<Control
-							name={q.id}
-							className="mt-0.5"
-							checked={checked}
-							onChange={() =>
-								onChange({
-									...value,
-									selected: q.multi
-										? checked
-											? value.selected.filter((l) => l !== opt.label)
-											: [...value.selected, opt.label]
-										: [opt.label],
-								})
-							}
-						/>
-						<span className="min-w-0 flex-1">
-							<span className="text-fg text-sm">{opt.label}</span>
-							{q.recommended === i && (
-								<span className="ml-2 inline-flex align-middle">
-									<Badge tone="accent">{t("ui.recommended")}</Badge>
-								</span>
-							)}
-							{opt.description && (
-								<span className="mt-0.5 block text-muted text-xs leading-relaxed">
-									{opt.description}
-								</span>
-							)}
-							{opt.preview && (
-								<pre className="mt-1.5 max-h-32 overflow-auto rounded-md bg-inset p-2 font-mono text-2xs">
-									{opt.preview}
-								</pre>
-							)}
-						</span>
-					</label>
-				);
-			})}
-			<TextInput
-				placeholder={t("ui.otherAnswer")}
-				value={value.custom}
-				className="rounded-lg bg-panel/75"
-				onChange={(e) => onChange({ ...value, custom: e.target.value })}
-			/>
-		</fieldset>
-	);
-}
-
-function AskBody({
-	req,
-	answer,
-}: {
-	req: ExtensionUiRequestOf<"ask"> | ExtensionUiRequestOf<"askDialog">;
-	answer: Answer;
-}) {
-	const { t } = useTranslation();
-	const questions = req.questions as AskQuestion[];
-	const [answers, setAnswers] = useState<Record<string, QuestionAnswer>>(() =>
-		Object.fromEntries(
-			questions.map((q) => [q.id, { selected: [], custom: "" }]),
-		),
-	);
-	const complete = questions.every((q) => {
-		const a = answers[q.id];
-		return a && (a.selected.length > 0 || a.custom.trim() !== "");
-	});
-	const submit = () => {
-		if (req.method === "ask") {
-			answer({
-				type: "extension_ui_response",
-				id: req.id,
-				answers: questions.map((q) => {
-					const a = answers[q.id] ?? { selected: [], custom: "" };
-					return a.custom.trim()
-						? {
-								id: q.id,
-								selectedOptions: a.selected,
-								customInput: a.custom.trim(),
-							}
-						: { id: q.id, selectedOptions: a.selected };
-				}),
-			});
-			return;
-		}
-		answer({
-			type: "extension_ui_response",
-			id: req.id,
-			askDialog: {
-				kind: "submit",
-				results: questions.map((q) => {
-					const a = answers[q.id] ?? { selected: [], custom: "" };
-					return {
-						id: q.id,
-						question: q.question,
-						options: q.options.map((o) => o.label),
-						multi: q.multi === true,
-						selectedOptions: a.selected,
-						...(a.custom.trim() ? { customInput: a.custom.trim() } : {}),
-					};
-				}),
-			},
-		});
-	};
-	return (
-		<div className="flex flex-col gap-4">
-			{questions.map((q) => (
-				<QuestionBlock
-					key={q.id}
-					q={q}
-					value={answers[q.id] ?? { selected: [], custom: "" }}
-					onChange={(v) => setAnswers((prev) => ({ ...prev, [q.id]: v }))}
-				/>
-			))}
-			<div className="flex justify-end">
-				<Button variant="accent" disabled={!complete} onClick={submit}>
-					{t("common.submit")}
-				</Button>
-			</div>
-		</div>
-	);
-}
-
 function titleOf(req: ExtensionUiRequest, t: (k: ParseKeys) => string): string {
 	if ("title" in req && typeof req.title === "string") {
 		const key = coreLabelKey(req.title);
@@ -671,6 +513,10 @@ export function UiRequestCard({
 			: null;
 	// 表单与守门人卡自己排正文与底栏
 	const ownLayout = req.method === "form" || gate !== null;
+	// 多问题的提问分步填写：自带进度、滚动区与底栏，标题栏照常给「忽略」
+	const stepped =
+		(req.method === "ask" || req.method === "askDialog") &&
+		req.questions.length > 1;
 	let body: ReactNode = null;
 	switch (req.method) {
 		case "select":
@@ -710,7 +556,11 @@ export function UiRequestCard({
 			break;
 		case "ask":
 		case "askDialog":
-			body = <AskBody req={req} answer={answer} />;
+			body = stepped ? (
+				<AskStepper threadId={threadId} req={req} answer={answer} />
+			) : (
+				<AskBody req={req} answer={answer} />
+			);
 			break;
 		case "form":
 			body = <AskFormBody threadId={threadId} req={req} answer={answer} />;
@@ -786,7 +636,7 @@ export function UiRequestCard({
 					</Button>
 				)}
 			</div>
-			{ownLayout ? (
+			{ownLayout || stepped ? (
 				body
 			) : (
 				<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">

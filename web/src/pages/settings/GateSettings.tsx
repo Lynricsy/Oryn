@@ -122,7 +122,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const { t } = useTranslation();
 	const { current, busy, save, fieldError } = editor;
 	return (
-		<Group title={t("gateSettings.mode.title")}>
+		<Group id="gate-mode" title={t("gateSettings.mode.title")}>
 			<fieldset
 				disabled={busy}
 				className="contents"
@@ -258,7 +258,7 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 	);
 	const dirty = LIMITS.some((k) => Number(value(k)) !== saved(k));
 	return (
-		<Group title={t("gateSettings.limits.title")}>
+		<Group id="gate-limits" title={t("gateSettings.limits.title")}>
 			<GroupPanel>
 				<div className="grid gap-4 sm:grid-cols-2">
 					{LIMITS.map((k) => {
@@ -393,7 +393,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 				})
 			: null;
 	return (
-		<Group title={t("gateSettings.about.title")}>
+		<Group id="gate-about" title={t("gateSettings.about.title")}>
 			<GroupPanel>
 				<FormField
 					label={t("gateSettings.about.identities")}
@@ -518,7 +518,7 @@ function ModelGroup({ data }: { data: GateData }): ReactNode {
 	const { t } = useTranslation();
 	const { chain, error } = data.models;
 	return (
-		<Group title={t("gateSettings.model.title")}>
+		<Group id="gate-model" title={t("gateSettings.model.title")}>
 			<GroupList>
 				{error || chain.length === 0 ? (
 					<GroupRow

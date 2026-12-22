@@ -32,7 +32,7 @@ export function ConnectionCard(): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemorySettings();
 	return (
-		<Group title={t("memoryPage.connection.title")}>
+		<Group id="memory-connection" title={t("memoryPage.connection.title")}>
 			{q.isPending ? (
 				<Spinner />
 			) : q.error ? (

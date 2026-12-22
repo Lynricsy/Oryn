@@ -18,6 +18,7 @@ import type {
 	TermLike,
 	TermSearchResults,
 } from "../../state/terminals";
+import { textScaleFactor } from "../../state/theme";
 import { confirmPaste } from "./paste";
 
 /** 与 index.css 的 `--mono` 同栈（xterm 不解析 CSS 变量，只能写字面量）。 */
@@ -69,6 +70,8 @@ class XtermTerm implements TermLike {
 	private readonly term: Terminal;
 	private readonly fit = new FitAddon();
 	private readonly finder = new SearchAddon();
+	/** 标准文字大小下的字号；实际字号乘文字大小设置的系数（见 rescale）。 */
+	private readonly baseFontSize: number;
 	private readonly onFocus: () => void;
 	private readonly onInput: (data: string) => void;
 	private focusBound = false;
@@ -80,11 +83,12 @@ class XtermTerm implements TermLike {
 		// 仅在真正创建终端时预取等宽字体，避免首屏 / 登录页白白下载 JetBrains Mono
 		void document.fonts?.load('13px "JetBrains Mono Variable"');
 		const compact = typeof window !== "undefined" && window.innerWidth < 600;
+		this.baseFontSize = compact ? 12 : 13;
 		this.term = new Terminal({
 			scrollback: 5000,
 			allowProposedApi: true,
 			macOptionIsMeta: true,
-			fontSize: compact ? 12 : 13,
+			fontSize: this.baseFontSize * textScaleFactor(),
 			fontFamily: FONT_FAMILY,
 			cols: 100,
 			rows: 30,
@@ -219,6 +223,9 @@ class XtermTerm implements TermLike {
 	}
 	retheme() {
 		this.term.options.theme = theme();
+	}
+	rescale() {
+		this.term.options.fontSize = this.baseFontSize * textScaleFactor();
 	}
 	getSelection() {
 		return this.term.getSelection();

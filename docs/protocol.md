@@ -6827,3 +6827,20 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - 响应示例：`{"processes":[{"pid":42,"name":"node","owner":{"kind":"service","serviceName":"web"},"cpuPct":125,"rssBytes":67108864}]}`。只取内核进程名 `comm`，不返回命令行、参数或终端标题，没有显示参数的开关。
 - `owner` 沿父进程链归因：受管服务 `service` 带 `serviceName`；Core 主进程 `agent`、后台子进程 `background`、终端 `terminal` 带 `threadId`。能在 Core 的活跃终端列表中匹配的终端及后台命令另带 `terminalId`，列表未及时返回时根据控制终端区分子进程。其他进程为 `{"kind":"other"}`。
 - Web 调用 `getOrbProcTop(orbId, { sort: "rss", limit: 10 }, signal)`。一次调用只请求一份排行；关闭面板时取消请求并停止发起新请求。
+
+## Space 协调者的模型角色（modelRole）
+
+Space 协调者的 `create_thread` 有两个名字空间不同的参数，可以组合：
+
+|参数|含义|决定什么|
+|---|---|---|
+|`role`|子 Agent 配置（内置子 Agent 与 `agents/*.md`，不含被禁用的）|提示词、工具白名单、缺省模型与思考档位|
+|`modelRole`|模型角色：全局 `config.yml` 的 `cycleOrder`、`modelRoles` 的键或内置角色（`agentcfg.ParseKnownRoles`）|只决定模型，以 `oryn_select_model{role, startup:true}` 开场|
+
+- 模型：`modelRole` 或 `model` > 子 Agent 自带的模型（含 `task.agentModelOverrides`）> `default`。`modelRole` 与 `model` 同给 → `invalid_request`。
+- 思考档位：`thinkingLevel` > 子 Agent 的 `thinkingLevel` > 模型角色自带的档位（由 Core 应用，不写进线程参数）。
+- 未知的 `modelRole` → `invalid_request`，消息列出全部可选值。把模型角色名写进 `role` 同样 → `invalid_request`，并提示改用 `modelRole`；与模型角色同名的子 Agent 可以照常用 `role` 指定。
+- `set_schedule{mode: "new_thread"}` 的 `role` 就是模型角色，Space 协调者调用时与 `modelRole` 用同一个校验（`coord.checkModelRole`）。全局助手的 `set_schedule` 不校验角色是否存在。
+- 项目级 `config.yml` 里另加的角色不在可选值内。
+- 结果带 `modelRole`；操作记录的摘要以 `modelRole: <角色> · ` 开头。限速沿用 `create_thread`。
+- 系统提示词的「Model roles」一段按上述顺序列出角色、显示名（`modelTags.<role>.name`）与 `modelRoles.<role>` 的原始值。

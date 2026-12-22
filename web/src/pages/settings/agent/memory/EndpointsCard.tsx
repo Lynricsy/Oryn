@@ -34,7 +34,7 @@ export function EndpointsCard(): ReactNode {
 	const q = useMemoryEndpoints();
 	const d = q.data;
 	return (
-		<Group title={t("memoryPage.endpoints.title")}>
+		<Group id="memory-endpoints" title={t("memoryPage.endpoints.title")}>
 			{q.isPending ? (
 				<Spinner />
 			) : q.error ? (
