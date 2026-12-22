@@ -8036,6 +8036,7 @@
 			"remove_todo": "撤回自己登记的项目待办",
 			"done_todo": "勾选完成项目待办",
 			"update_space_notes": "改写空间笔记",
+			"search_history": "搜索历史消息",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
 			"answer_question": "回答提问",
@@ -11310,6 +11311,11 @@
 		"libraryOnly": "不能显示：文件已删除或不再共享，或者不是本对话的文件",
 		"libraryOnlyNamed": "{{name}}（不能显示：文件已删除或不再共享，或者不是本对话的文件）",
 		"libraryOnlyNote": "（不能显示：文件已删除或不再共享，或者不是本对话的文件）",
+		"externalImage": "外部图片",
+		"externalVideo": "外部视频",
+		"externalAudio": "外部音频",
+		"openExternal": "在新标签打开 {{url}}",
+		"renderDiagram": "渲染图表（可能加载外部图片）",
 		"refUnavailable": "对象不存在或无权查看"
 	},
 	"threadExport": {
@@ -11416,6 +11422,9 @@
 		"unsupported": "助手请求打开的链接无法识别，没有跳转。",
 		"unavailable": "助手请求打开的对象不存在或无权查看，没有跳转。",
 		"failed": "没能打开助手请求的对象，请让它再试一次。"
+	},
+	"hostOpen": {
+		"stayed": "没有打开新页面，当前页面保持不变。"
 	},
 	"openInApp": {
 		"action": "在 App 中打开"

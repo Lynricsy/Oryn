@@ -8036,6 +8036,7 @@
 			"remove_todo": "Withdrew a project todo it added",
 			"done_todo": "Completed a project todo",
 			"update_space_notes": "Rewrote the Space notes",
+			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
 			"answer_question": "Answered a question",
@@ -11310,6 +11311,11 @@
 		"libraryOnly": "Can't be shown: the file was deleted, is no longer shared, or isn't from this conversation",
 		"libraryOnlyNamed": "{{name}} (can't be shown: the file was deleted, is no longer shared, or isn't from this conversation)",
 		"libraryOnlyNote": "(can't be shown: deleted, no longer shared, or not from this conversation)",
+		"externalImage": "External image",
+		"externalVideo": "External video",
+		"externalAudio": "External audio",
+		"openExternal": "Open {{url}} in a new tab",
+		"renderDiagram": "Render diagram (may load external images)",
 		"refUnavailable": "Doesn't exist or you can't view it"
 	},
 	"threadExport": {
@@ -11416,6 +11422,9 @@
 		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
 		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
+	},
+	"hostOpen": {
+		"stayed": "Nothing was opened. This page stays as it was."
 	},
 	"openInApp": {
 		"action": "Open in app"
