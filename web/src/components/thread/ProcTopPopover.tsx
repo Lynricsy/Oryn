@@ -1,5 +1,5 @@
 /**
- * 进程占用排行（T50）：点 CPU / 内存读数打开，按对应指标降序。只显示内核进程名，接口不提供命令行参数。
+ * 进程占用排行（T50）：点 CPU / 内存读数打开，按对应指标降序。只显示可执行文件名，接口不提供命令行参数。
  * 只在弹层打开且页面可见时采样；停止沿用服务与终端的既有动作，不能结束任意进程。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -129,7 +129,12 @@ export function ProcTopPopover({
 	const { t } = useTranslation();
 	const { data, error } = useProcTop(orbId, sort);
 	const service = useServiceAction(orbId);
-	const [target, setTarget] = useState<StopTarget | null>(null);
+	/** 选中待确认的停止目标，连同选它时的 orb：不是当前 orb 上选的不确认、不发请求。 */
+	const [picked, setPicked] = useState<{
+		orbId: string;
+		stop: StopTarget;
+	} | null>(null);
+	const target = picked?.orbId === orbId ? picked.stop : null;
 	const [busy, setBusy] = useState(false);
 	const [stopError, setStopError] = useState<unknown>(null);
 
@@ -144,7 +149,7 @@ export function ProcTopPopover({
 					type: "terminal_close",
 					terminalId: x.terminalId,
 				});
-			setTarget(null);
+			setPicked(null);
 		} catch (e) {
 			setStopError(e);
 		} finally {
@@ -211,7 +216,7 @@ export function ProcTopPopover({
 						danger
 						busy={busy}
 						onCancel={() => {
-							setTarget(null);
+							setPicked(null);
 							setStopError(null);
 						}}
 						onConfirm={() => void stop(target)}
@@ -241,7 +246,7 @@ export function ProcTopPopover({
 									<span className="min-w-0 flex-1">
 										<span className="flex min-w-0 items-baseline gap-1.5">
 											<span className="min-w-0 truncate font-medium font-mono text-fg">
-												{p.name}
+												{p.name || t("procTop.unnamed")}
 											</span>
 											<span className="shrink-0 text-2xs text-faint">
 												PID {p.pid}
@@ -262,7 +267,7 @@ export function ProcTopPopover({
 												disabled={busy}
 												onClick={() => {
 													setStopError(null);
-													setTarget(stoppable);
+													setPicked({ orbId, stop: stoppable });
 												}}
 											/>
 										)}

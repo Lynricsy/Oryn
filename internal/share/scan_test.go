@@ -53,7 +53,7 @@ func TestScanRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(string(c.rule), func(t *testing.T) {
-			got := scanEntry(textEntry(t, c.positive), nil)
+			got := scanEntry(textEntry(t, c.positive), nil, nil)
 			assert.Contains(t, rulesOf(got), c.rule, "正例应命中")
 			for _, f := range got {
 				if f.Rule == c.rule {
@@ -64,7 +64,7 @@ func TestScanRules(t *testing.T) {
 					assert.Equal(t, 1, f.Count)
 				}
 			}
-			assert.NotContains(t, rulesOf(scanEntry(textEntry(t, c.negative), nil)), c.rule, "反例不应命中")
+			assert.NotContains(t, rulesOf(scanEntry(textEntry(t, c.negative), nil, nil)), c.rule, "反例不应命中")
 		})
 	}
 }
@@ -79,13 +79,13 @@ func TestScanNoFalsePositives(t *testing.T) {
 		}},
 	})
 	require.NoError(t, err)
-	got := scanEntry(transcript.Entry{Seq: 1, File: "s.jsonl", EntryID: "x", Type: "message", Payload: b}, nil)
+	got := scanEntry(transcript.Entry{Seq: 1, File: "s.jsonl", EntryID: "x", Type: "message", Payload: b}, nil, nil)
 	assert.Empty(t, got)
 }
 
 // TestScanEscapedNewline：转录 JSON 里换行后的密钥（`\nsk-…`）仍命中；同一条目内多次命中合并计数。
 func TestScanEscapedNewline(t *testing.T) {
-	got := scanEntry(textEntry(t, "first line\nsk-abcdefghijklmnopqrstuvwxyz\nand sk-zyxwvutsrqponmlkjihgfedcba"), nil)
+	got := scanEntry(textEntry(t, "first line\nsk-abcdefghijklmnopqrstuvwxyz\nand sk-zyxwvutsrqponmlkjihgfedcba"), nil, nil)
 	require.Len(t, got, 1)
 	assert.Equal(t, apigen.ShareFindingRuleAPIKeySk, got[0].Rule)
 	assert.Equal(t, 2, got[0].Count)
@@ -95,7 +95,7 @@ func TestScanEscapedNewline(t *testing.T) {
 // TestScanVaultSecret：密钥库的值（原文与 JSON 转义形态）命中并带名称；短值不参与。
 func TestScanVaultSecret(t *testing.T) {
 	needles := []vaultNeedle{{name: "db/password", raw: []byte(`pa"ss\word-123`), escaped: jsonEscape(`pa"ss\word-123`), preview: redact(`pa"ss\word-123`)}}
-	got := scanEntry(textEntry(t, `the password is pa"ss\word-123 ok`), needles)
+	got := scanEntry(textEntry(t, `the password is pa"ss\word-123 ok`), needles, nil)
 	require.Len(t, got, 1)
 	assert.Equal(t, apigen.ShareFindingRuleVaultSecret, got[0].Rule)
 	require.NotNil(t, got[0].SecretName)

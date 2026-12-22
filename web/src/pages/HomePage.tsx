@@ -1302,6 +1302,7 @@ export function HomePage(): ReactNode {
 										ref={ref}
 										rows={4}
 										value={prompt}
+										data-draft-kept=""
 										aria-label={t("newThread.prompt")}
 										placeholder={t("newThread.placeholder")}
 										// 托盘是 36px 大圆角：文字离边 20px，才不显得贴着弧线

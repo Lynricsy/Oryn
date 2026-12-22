@@ -160,18 +160,15 @@ func standaloneLine(line string) bool {
 	return len(distinct) >= minLineDistinct
 }
 
-// matchLines 报告 rest 各行是否从 s[at:] 起依次出现，每行前面可以有缩进与行号；返回最后一行的结束位置。
+// matchLines 报告 rest 各行是否从 s[at:] 起依次出现，每行前面可以有缩进、标记与行号；返回最后一行的结束位置。
 func matchLines(s string, at int, rest []string) (int, bool) {
 	for _, line := range rest {
 		t := strings.TrimPrefix(strings.TrimLeft(s[at:], " \t"), "\r")
 		if !strings.HasPrefix(t, "\n") {
 			return 0, false
 		}
-		t = strings.TrimLeft(t[1:], " \t")
-		if numbered := trimLineNumber(t); line == "" || !strings.HasPrefix(t, line) {
-			t = numbered
-		}
-		if !strings.HasPrefix(t, line) {
+		t, ok := trimLinePrefix(t[1:], line)
+		if !ok {
 			return 0, false
 		}
 		at = len(s) - len(t) + len(line)
@@ -179,20 +176,39 @@ func matchLines(s string, at int, rest []string) (int, bool) {
 	return at, true
 }
 
-// trimLineNumber 去掉行首的行号与随后的分隔符（`12:`、`12|`、`12\t`、`12→` 等）；没有行号时原样返回。
-func trimLineNumber(s string) string {
-	t := strings.TrimLeft(s, "0123456789")
-	if len(t) == len(s) {
-		return s
+// trimLinePrefix 去掉行首由工具加上的前缀，直到剩下的文本以 line 开头：依次是缩进、一个标记（grep 的 `*`、diff 的 `+` 与
+// `-`）、行号、一个分隔符（`12:`、`12|`、`12\t`、`12→` 等），各部分都可以没有。每去掉一部分就比对一次，因为 line 自己也可能以
+// 这些字符开头。
+func trimLinePrefix(s, line string) (string, bool) {
+	match := func() bool {
+		s = strings.TrimLeft(s, " \t")
+		if line == "" {
+			return strings.HasPrefix(strings.TrimPrefix(s, "\r"), "\n")
+		}
+		return strings.HasPrefix(s, line)
 	}
-	t = strings.TrimLeft(t, " \t")
-	for _, sep := range []string{":", "|", "→", "│", "-", "."} {
-		if u, ok := strings.CutPrefix(t, sep); ok {
-			t = u
-			break
+	if match() {
+		return s, true
+	}
+	if s != "" && strings.IndexByte("*+-", s[0]) >= 0 {
+		if s = s[1:]; match() {
+			return s, true
 		}
 	}
-	return strings.TrimLeft(t, " \t")
+	t := strings.TrimLeft(s, "0123456789")
+	if len(t) == len(s) {
+		return s, false
+	}
+	if s = t; match() {
+		return s, true
+	}
+	for _, sep := range []string{":", "|", "→", "│", "-", "."} {
+		if u, ok := strings.CutPrefix(s, sep); ok {
+			s = u
+			return s, match()
+		}
+	}
+	return s, false
 }
 
 // jsonEscape 是 s 作为 JSON 字符串内容的形态（不转义 HTML 字符，同 JS 的 JSON.stringify）。

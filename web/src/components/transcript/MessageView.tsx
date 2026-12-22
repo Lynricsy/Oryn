@@ -99,6 +99,7 @@ import {
 } from "../ui/primitives";
 import { UserAvatar } from "../ui/UserAvatar";
 import { AgentAvatar } from "./AgentAvatar";
+import { AgentElapsed } from "./AgentElapsed";
 import { useToolCallActive, useToolsExpand } from "./active-tools";
 import { ConfirmationLine } from "./ConfirmationLine";
 import { renderKnownCustomMessage } from "./CustomMessages";
@@ -115,6 +116,7 @@ import { BackgroundToolView, JobEventMessage } from "./JobEvents";
 import { escapeAngles, MD_SIZE } from "./NoticeLine";
 import { useOrynSender } from "./oryn-sender";
 import { QuestionLine } from "./QuestionLine";
+import { SubagentModelContext } from "./SubagentModelContext";
 import { useSmoothText } from "./smooth-text";
 import {
 	isNarration,
@@ -1534,6 +1536,8 @@ export const ToolCard = memo(function ToolCard({
 						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
 						libraryFileUrl: (id: string) => assistantFileContentUrl(id),
 						AgentAvatar,
+						AgentElapsed,
+						AgentContext: SubagentModelContext,
 						view,
 					},
 		[

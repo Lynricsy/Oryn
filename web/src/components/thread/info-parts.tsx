@@ -15,6 +15,7 @@ import {
 	formatMemoryMB,
 	formatPercent,
 } from "../../lib/format";
+import { motionAllowed } from "../../lib/motion";
 import { uiStore, useUi } from "../../state/ui";
 import { type Tone, thresholdTone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -208,7 +209,10 @@ export function InfoRow({
 		// 行常在纸面底部：展开后把明细滚进可视区，免得点了看不出变化
 		if (opening)
 			requestAnimationFrame(() =>
-				ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }),
+				ref.current?.scrollIntoView?.({
+					block: "nearest",
+					behavior: motionAllowed() ? "smooth" : "auto",
+				}),
 			);
 	};
 	return (
@@ -453,7 +457,13 @@ function MetricTile({
 	return (
 		<div className="group/tile relative">
 			{tile}
-			<ProcTopTrigger {...proc} sort={sort} title={hint} />
+			{/* 换线程或换 orb 时重建：弹层关掉，选好还没确认的停止目标不带到另一个 orb */}
+			<ProcTopTrigger
+				key={`${proc.threadId}:${proc.orbId}`}
+				{...proc}
+				sort={sort}
+				title={hint}
+			/>
 		</div>
 	);
 }

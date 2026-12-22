@@ -142,6 +142,7 @@ import {
 	annotateSource,
 	attachmentRefs,
 	isSendable,
+	newWithholdMark,
 	syncedAttachments,
 } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
@@ -266,8 +267,8 @@ export const Composer = memo(function Composer({
 		refused?: boolean;
 		/** 当前编辑里有打码 */
 		redacted: boolean;
-		/** 打开标注层之前原图就已标为不可发送（上次带着打码被卸载） */
-		withheld: boolean;
+		/** 这次标注在原图上加的不可发送标记 */
+		mark: string;
 	} | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
@@ -291,12 +292,12 @@ export const Composer = memo(function Composer({
 		onFiles: (files) => void att.addFiles(files),
 	});
 	// 标注层里有打码时，原图立即在草稿里标为不可发送：切线程、关页面、别的设备接手都不会把它发出去；
-	// 撤销打码后还原。依赖 items：远端草稿落地冲掉标记时重新标上
+	// 撤销打码只去掉这次加的标记，别处加的不动。依赖 items：远端草稿落地冲掉标记时重新标上
 	const withhold = att.withhold;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: items 变化时要重新核对标记
 	useLayoutEffect(() => {
 		if (annotating)
-			withhold(annotating.key, annotating.redacted || annotating.withheld);
+			withhold(annotating.key, annotating.mark, annotating.redacted);
 	}, [annotating, withhold, att.items]);
 	// 右键菜单「引用到输入框」送来的图片：挂上后加入附件列表
 	const pendingFiles = useComposerPendingFiles(threadId);
@@ -706,7 +707,7 @@ export const Composer = memo(function Composer({
 			origin: source.uploaded ? "uploaded" : "local",
 			revoke: !!source.file,
 			redacted: false,
-			withheld: item.withheld === true,
+			mark: newWithholdMark(),
 		});
 	};
 
@@ -725,7 +726,10 @@ export const Composer = memo(function Composer({
 		if (!cur) return;
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
-		const res = att.replace(cur.key, file, inFlight);
+		const res = att.replace(cur.key, file, {
+			redacted: cur.redacted,
+			keepUpload: inFlight,
+		});
 		if ("error" in res) {
 			setAnnotating({ ...cur, refused: true });
 			return res.error;
@@ -1548,6 +1552,7 @@ export const Composer = memo(function Composer({
 				rows={1}
 				value={text}
 				disabled={disabled}
+				data-draft-kept=""
 				aria-label={t("composer.label")}
 				aria-describedby={ghost ? ghostHintId : undefined}
 				placeholder={
@@ -1653,7 +1658,7 @@ export const Composer = memo(function Composer({
 				items={att.items}
 				onRemove={removeAttachment}
 				onAnnotate={openAnnotator}
-				onSendOriginal={(key) => withhold(key, false)}
+				onSendOriginal={att.release}
 				extra={
 					cards.length > 0 ? (
 						<TokenCards
@@ -1715,7 +1720,7 @@ export const Composer = memo(function Composer({
 										closeAnnotator();
 									},
 									onKeep: () => {
-										withhold(annotating.key, false);
+										att.release(annotating.key);
 										closeAnnotator();
 									},
 								}

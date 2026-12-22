@@ -72,27 +72,40 @@ func (s *Service) readThreadURI(ctx context.Context, r threads.ThreadURIRequest)
 	if err != nil {
 		return "", err
 	}
-	if before != nil && around != nil {
-		return "", errf(CodeInvalid, "give aroundSeq or beforeSeq, not both")
+	seq, err := uriSeq(q, "seq")
+	if err != nil {
+		return "", err
+	}
+	offset, err := uriInt(q, "offset")
+	if err != nil {
+		return "", err
+	}
+	if err := checkReadArgs(seq, around, before, int(offset), q.Get("check")); err != nil {
+		return "", err
 	}
 	red, err := s.readRedactor(ctx, caller, t.ID)
 	if err != nil {
 		return "", err
 	}
-	msgs, err := s.readMessages(ctx, t, n, around, before, red)
+	visible, err := s.messageText(ctx, t, red)
 	if err != nil {
 		return "", err
 	}
-	v := map[string]any{
-		"thread":   map[string]any{"id": t.ID, "title": red.Text(t.Title), "state": t.State, "kind": t.Kind},
-		"messages": msgs,
+	var page readPage
+	if seq != nil {
+		page, err = s.readSegment(ctx, t, *seq, int(offset), q.Get("check"), visibleMessage, visible)
+	} else {
+		page, err = s.readMessages(ctx, t, n, around, before, visible)
 	}
-	return uriSendHint(caller, t.ID) + "\n" + wrapUntrusted(t.ID, v), nil
+	if err != nil {
+		return "", err
+	}
+	return uriSendHint(caller, t.ID) + "\n" + readText(t, readTitle(red, t.Title), page, uriRef(t.ID)), nil
 }
 
 // uriSendHint 是读取结果前的一行说明：怎样联系这条线程、怎样往前翻（不含不可信文本）。
 func uriSendHint(caller db.Thread, id string) string {
-	page := "Older messages: thread://" + id + "?beforeSeq=<seq>; more at once: ?tail=<n> (max " + strconv.Itoa(maxReadTail) + ")."
+	page := "Older messages: thread://" + id + "?beforeSeq=<seq>; more at once: ?tail=<n> (max " + strconv.Itoa(maxReadTail) + "); the rest of a long message: ?seq=<seq>&offset=<n>&check=<check>, as its continuation line says."
 	if caller.Kind == threads.KindWork {
 		return "Thread " + id + ". To message it: `oryn thread send " + id + " \"<message>\"`. " + page
 	}
@@ -308,7 +321,7 @@ func (s *Service) listThreadURI(ctx context.Context, caller db.Thread) (string, 
 		if err != nil {
 			return "", err
 		}
-		items[i].Title = red.Text(items[i].Title)
+		items[i].Title = readTitle(red, items[i].Title)
 	}
 	return "Threads this conversation can read (read one with its url).\n" + wrapUntrusted("", map[string]any{"threads": items}), nil
 }

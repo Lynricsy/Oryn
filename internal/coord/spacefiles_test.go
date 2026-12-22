@@ -199,7 +199,7 @@ func look(t *testing.T, e *env, chat apigen.Thread, name string, args map[string
 	r := e.call(chat, name, toolArgs(t, args), true)
 	require.False(t, r.IsError, r.Text)
 	assertToolClean(t, r, name)
-	assert.LessOrEqual(t, len(r.Text), 50<<10, "超过 Core 的溢出阈值就到不了模型")
+	assert.LessOrEqual(t, len(r.Text), 50<<10, "不依赖覆盖层抬高的溢出阈值")
 	open := fmt.Sprintf("<untrusted-thread-content thread=%q>\n", args["threadId"])
 	body, ok := strings.CutPrefix(r.Text, open)
 	require.True(t, ok, r.Text)

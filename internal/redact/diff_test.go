@@ -36,10 +36,21 @@ func TestDiffMasksMultilineSecrets(t *testing.T) {
 			"--- a/[REDACTED:t]\n+++ b/x\n@@ -1 +1 @@\n--- [REDACTED:t]\n+ok\n\\ No newline at end of file\n@@ -9 +9 @@\n-a\n+[REDACTED:credential]"},
 		"index 行的原文哈希": {"diff --git a/x b/x\nindex 780f465..e2a2c11 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 780f465..e2a2c11\n+b\n",
 			"diff --git a/x b/x\nindex … 100644\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-index 780f465..e2a2c11\n+b\n"},
+		"新增的文件本身是补丁：内层前缀由 matchLines 认": {"@@ -0,0 +1,6 @@\n" + prefixed("++", k...),
+			"@@ -0,0 +1,6 @@\n++[REDACTED:k]\n" + strings.Repeat("+[REDACTED:k]\n", 5)},
+		"新增的文件是 grep 输出": {"@@ -0,0 +1,6 @@\n+ 9|" + strings.Join(k, "\n+*10|") + "\n",
+			"@@ -0,0 +1,6 @@\n+ 9|[REDACTED:k]\n" + strings.Repeat("+[REDACTED:k]\n", 5)},
 		"私钥块只露出尾部": {"@@ -9,4 +9,3 @@\n AbCdEfGh\n IjKl==\n -----END RSA PRIVATE KEY-----\n-a\n",
 			"@@ -9,4 +9,3 @@\n [REDACTED:credential]\n [REDACTED:credential]\n [REDACTED:credential]\n-a\n"},
 	} {
-		assert.Equal(t, c.want, diffRedactor().Diff(c.in), name)
+		r := diffRedactor()
+		assert.Equal(t, c.want, r.Diff(c.in), name)
+		// Text 自己也认单一的 + / - 前缀：与 Diff 先后都做时，占位符不再被遮一次，遮住的也不会露出来
+		assert.Equal(t, c.want, r.Text(c.want), "%s：Diff 之后再 Text", name)
+		twice := r.Diff(r.Text(c.in))
+		for _, plain := range append([]string{"single-line-se", "AbCdEfGh"}, k[:5]...) {
+			assert.NotContains(t, twice, plain, "%s：Text 之后再 Diff", name)
+		}
 	}
 	assert.Equal(t, "@@ -1 +1 @@ ctx\n", (*Redactor)(nil).Diff("@@ -1 +1 @@ ctx\n"), "不需要脱敏的调用方原样返回")
 }

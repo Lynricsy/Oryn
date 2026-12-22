@@ -31,8 +31,8 @@ import (
 //   - 读取算 agent 活动而不是用户交互；真正引起唤醒的调用按 Space 限次。
 
 const (
-	// spaceResultMax 是一次返回的文本上限（字节）。Core 把超过 50 KiB 的工具结果从中间掏空、存进溢出日志，Space 协调者
-	// 读不了那份日志。
+	// spaceResultMax 是一次返回的文本上限（字节）。取在 Core 缺省的溢出阈值（50 KiB）之内：超过阈值的结果会被从中间掏空，
+	// 而 Space 协调者读不了溢出日志。它的覆盖层虽已把阈值抬到 256 KiB（为 read_thread），这里不依赖那项设置。
 	spaceResultMax = 48 << 10
 	// spaceTailMax 是上限里留给续读标记与包裹的部分。
 	spaceTailMax = 1 << 10

@@ -134,6 +134,8 @@ export function FileBrowser({
 	renderError,
 	openPath,
 	onOpened,
+	onDirtyChange,
+	tools,
 	git,
 }: {
 	sources: FileSource[];
@@ -150,6 +152,10 @@ export function FileBrowser({
 	openPath?: { path: string; n: number; line?: number };
 	/** 第 `n` 个 `openPath` 处理完毕（已打开，或不在任何根下而放弃）；被更新的请求取代时不回调 */
 	onOpened?(n: number): void;
+	/** 正显示的文件有没有未保存的改动；卸载时报 false。保持稳定（变化会重新报一次） */
+	onDirtyChange?(dirty: boolean): void;
+	/** 页头右侧的附加按钮，排在新建、上传等之前 */
+	tools?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -243,6 +249,12 @@ export function FileBrowser({
 	const source = root?.source;
 	const rootPath = root?.path;
 	const draftPaths = useDraftPaths(source?.id);
+	const dirty = selected !== null && draftPaths.includes(selected);
+	useEffect(() => {
+		if (!dirty) return;
+		onDirtyChange?.(true);
+		return () => onDirtyChange?.(false);
+	}, [dirty, onDirtyChange]);
 	// 手动刷新也重拉 Git 标记
 	const [gitTick, setGitTick] = useState(0);
 	const gitMarks = useGitMarks(
@@ -610,6 +622,7 @@ export function FileBrowser({
 					);
 				})}
 			</div>
+			{tools}
 			{source && rootPath !== undefined && (
 				<div className="flex shrink-0 items-center">
 					{source.caps.write && (

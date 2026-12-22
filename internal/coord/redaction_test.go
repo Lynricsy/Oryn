@@ -61,6 +61,10 @@ func (f fakeReadSecrets) AllStrict(context.Context) (map[string]string, error) {
 	return map[string]string{"API_TOKEN": fakeVaultSecret}, nil
 }
 
+type vaultValues map[string]string
+
+func (v vaultValues) AllStrict(context.Context) (map[string]string, error) { return v, nil }
+
 // spaceWork 在协调对话 chat 的 Space 里建一条工作线程。
 func (e *env) spaceWork(chat apigen.Thread) apigen.Thread {
 	e.t.Helper()
@@ -94,8 +98,12 @@ type toolCase struct {
 // spaceTools 登记对 Space 协调者每个工具的调用。所有调用的返回与错误一律检查，没有「不返回线程内容所以不查」的工具；新增
 // 工具没有登记成功的调用、或从未走到错误，TestSpaceToolsNeverLeak 就失败。
 var spaceTools = map[string][]toolCase{
-	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
-	ToolReadThread:  {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolListThreads: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true}, {args: `{"detail":true}`, masked: true}, {args: `{"project":"<E>"}`, code: CodeNotFound, masked: true}},
+	ToolReadThread: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":2}`, masked: true},
+		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolReadThreadActivity: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<T>","seq":3}`, masked: true},
+		{args: `{"threadId":"<T>","offset":5}`, code: CodeInvalid}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
+	ToolGetThreadStatus: {{args: `{"threadId":"<T>"}`, masked: true}, {args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolListSchedules: {{args: `{}`, masked: true}, {args: `{"scope":"all"}`, masked: true},
 		{args: `{"scope":1}`, code: CodeInvalid}},
 	ToolGetStats: {
@@ -191,7 +199,8 @@ func (l *leakySpace) target() *strings.Replacer {
 	l.targets[w.ID] = true
 	uniq := w.ID[len(w.ID)-12:]
 	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
-	l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
+	a := l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
+	l.message(w.ID, a, map[string]any{"role": "bashExecution", "command": "echo " + text, "output": text, "exitCode": 0})
 	own, err := l.sched.PutForThread(l.ctx, w.ID, schedule.Input{Mode: "thread", Name: untrustedMark + " " + fakeChatSecret, Kind: "every", Every: "1h", Prompt: "go " + text}, "user")
 	require.NoError(l.t, err)
 	fresh, err := l.sched.Put(l.ctx, "", schedule.Input{Mode: "new_thread", SpaceID: *l.chat.SpaceID, ProjectID: l.project, Name: untrustedMark + " " + fakeNamedSecret + " " + uniq,
@@ -412,7 +421,7 @@ func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 	chat := e.spaceChat(e.space("s", ""))
 	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
-	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxMessageRunes-10)+fakeChatSecret, "stop", "", 1)
+	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxSegmentRunes-10)+fakeChatSecret, "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
 	require.False(t, r.IsError, r.Text)
 	assert.NotContains(t, r.Text, fakeChatSecret[:6])
@@ -451,7 +460,8 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, true)
 			chat := e.spaceChat(e.space("s", ""))
-			target := e.spaceWork(chat)
+			target, err := e.th.Create(e.ctx, threads.CreateParams{Prompt: "w", SpaceID: *chat.SpaceID, Title: "title " + value})
+			require.NoError(t, err)
 			box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 			require.NoError(t, err)
 			cs, vault := e.useChatSecrets(), secrets.NewVault(e.st, box)
@@ -459,22 +469,47 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 			e.refer(cs, target, secrets.ChatCreate{Name: "one", Scope: secrets.ChatScopeGlobal, Value: value})
 			_, err = vault.Put(e.ctx, "TWO", secrets.ModeEnv, value, nil)
 			require.NoError(t, err)
-			e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
-			read := func() string {
-				return e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text +
-					e.readURI(e.row(chat.ID), "thread://"+target.ID).Content
+			a := e.entry(target.ID, "", "assistant", "body "+value, "stop", "", 1)
+			e.message(target.ID, a, map[string]any{"role": "bashExecution", "command": "env", "output": "body " + value, "exitCode": 0})
+			tool := func(name, args string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.call(chat, name, strings.ReplaceAll(args, "<T>", target.ID), true)
+					return r.Text, r.IsError
+				}
 			}
-			require.Contains(t, read(), "body [REDACTED:")
+			uri := func(query string) func() (string, bool) {
+				return func() (string, bool) {
+					r := e.readURI(e.row(chat.ID), "thread://"+target.ID+query)
+					return r.Content, r.IsError
+				}
+			}
+			check := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Details.(map[string]any)["messages"].([]textMessage)[0].Check
+			reads := map[string]func() (string, bool){
+				"read_thread":          tool(ToolReadThread, `{"threadId":"<T>"}`),
+				"read_thread 续读":       tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2,"check":"`+check+`"}`),
+				"thread://":            uri(""),
+				"thread:// 续读":         uri("?seq=1&offset=2&check=" + check),
+				"list_threads":         tool(ToolListThreads, `{}`),
+				"list_threads detail":  tool(ToolListThreads, `{"detail":true}`),
+				"get_thread_status":    tool(ToolGetThreadStatus, `{"threadId":"<T>"}`),
+				"read_thread_activity": tool(ToolReadThreadActivity, `{"threadId":"<T>"}`),
+			}
+			for where, read := range reads {
+				text, isErr := read()
+				require.False(t, isErr, "%s: %s", where, text)
+				require.Contains(t, text, "[REDACTED:", where)
+			}
 
 			_, err = e.st.DB.ExecContext(e.ctx, corrupt)
 			require.NoError(t, err)
-			text := read()
-			assert.NotContains(t, text, value)
-			assert.NotContains(t, text, "body ")
-			assert.Equal(t, 2, strings.Count(text, CodeCoordinatorUnavailable+":"), text)
-			assert.Equal(t, 2, strings.Count(text, "tell the owner to re-enter or delete the unreadable secret"), text)
-			for _, name := range []string{"TWO", `"one"`, "/one"} {
-				assert.NotContains(t, text, name, "错误里不带密钥名")
+			for where, read := range reads {
+				text, isErr := read()
+				assert.True(t, isErr, where)
+				assert.True(t, strings.HasPrefix(text, CodeCoordinatorUnavailable+":"), "%s: %s", where, text)
+				assert.Contains(t, text, "tell the owner to re-enter or delete the unreadable secret", where)
+				for _, no := range []string{value, "body ", target.Title, "TWO", `"one"`, "/one"} {
+					assert.NotContains(t, text, no, "%s：错误里不带内容、标题与密钥名", where)
+				}
 			}
 
 			// 回报照常送达状态，内容换成原因
@@ -559,13 +594,16 @@ func TestKnownLimitationRetiredSecretStaysVisible(t *testing.T) {
 			cs := e.useChatSecrets()
 			e.c.SetReadSecrets(cs, nil)
 			id := e.refer(cs, target, secrets.ChatCreate{Name: "retired", Scope: secrets.ChatScopeGlobal, Value: old})
-			e.entry(target.ID, "", "assistant", "history "+old, "stop", "", 1)
+			b := e.message(target.ID, "", map[string]any{"role": "bashExecution", "command": "true", "output": "env " + old, "exitCode": 0})
+			e.entry(target.ID, b, "assistant", "history "+old, "stop", "", 1)
 			outputs := func() map[string]string {
 				t.Helper()
 				out := map[string]string{
-					ToolReadThread:  e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
-					ToolListThreads: e.call(chat, ToolListThreads, `{}`, true).Text,
-					"thread://":     e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
+					ToolReadThread:         e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolReadThreadActivity: e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolGetThreadStatus:    e.call(chat, ToolGetThreadStatus, `{"threadId":"`+target.ID+`"}`, true).Text,
+					ToolListThreads:        e.call(chat, ToolListThreads, `{"detail":true}`, true).Text,
+					"thread://":            e.readURI(e.row(chat.ID), "thread://"+target.ID).Content,
 				}
 				details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
 				e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: e.report(target.ID).Gen, Status: threads.TurnCompleted, Text: "history " + old, HasText: true})

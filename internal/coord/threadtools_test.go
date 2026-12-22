@@ -78,7 +78,8 @@ func TestAssistantMessagesSpace(t *testing.T) {
 	assert.Equal(t, "send_message", acts[0].Action)
 	assert.Equal(t, sp.ThreadID, deref(acts[0].TargetThreadID))
 
-	details(t, e.call(asst, ToolReadThread, `{"threadId":"`+sp.ThreadID+`"}`, true))
+	r = e.call(asst, ToolReadThread, `{"threadId":"`+sp.ThreadID+`"}`, true)
+	require.False(t, r.IsError, r.Text)
 	assert.Equal(t, CodeInvalid, errCodeOf(t, e.call(asst, ToolSendMessage, `{"space":"Alpha","threadId":"`+sp.ThreadID+`","message":"x"}`, true)))
 	assert.Equal(t, CodeSpaceNotFound, errCodeOf(t, e.call(asst, ToolSendMessage, `{"space":"Nope","message":"x"}`, true)))
 }
@@ -220,7 +221,7 @@ func TestMutateRateLimit(t *testing.T) {
 	assert.False(t, l.allow("k", now, mutateRules), "24 小时内第 201 次")
 }
 
-// 顶层工具表：Space 协调者为基础 9 个 + list_models、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
+// 顶层工具表：Space 协调者为基础 9 个 + list_models、两个看线程活动的工具、三个看线程产出的工具、笔记两个、读附件两个与提问卡；全局助手恰为 37 个（其余能力都是 oryn 技能的操作），oryn 与房间发言、
 // 读房间以顶层工具出现；
 // 生成式 UI 开启时助手另有 render_ui / render_html（M33，Space 协调者不受 Views 影响）。
 func TestAssistantToolDefs(t *testing.T) {
@@ -234,7 +235,7 @@ func TestAssistantToolDefs(t *testing.T) {
 	space, asst := names(ToolDefs(ToolSet{InSpace: true})), names(ToolDefs(ToolSet{}))
 	base := []string{ToolListThreads, ToolReadThread, ToolCreateThread, ToolSendMessage, ToolArchiveThread, ToolSetSchedule,
 		ToolListSchedules, ToolListProjects, ToolGetStats}
-	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
+	assert.ElementsMatch(t, append(slices.Clone(base), ToolListModels, ToolReadThreadActivity, ToolGetThreadStatus, ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges,
 		ToolListFiles, ToolReadFile, ToolAskOwner, ToolWithdrawQuestion, ToolReadSpaceNotes, ToolUpdateSpaceNotes), slices.Collect(maps.Keys(space)))
 	want := append(slices.Clone(base), ToolSaveFile, ToolListFiles, ToolShareFile,
 		ToolCreateArtifact, ToolReadArtifact, ToolUpdateArtifact, ToolListArtifacts, ToolReadArtifactGuide, ToolScreenshotArtifact,

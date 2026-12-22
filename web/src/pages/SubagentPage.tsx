@@ -44,6 +44,11 @@ import {
 	type TranscriptContextValue,
 	type TurnIdentities,
 } from "../components/transcript/context";
+import { SubagentModelContext } from "../components/transcript/SubagentModelContext";
+import {
+	SubagentNow,
+	SubagentTime,
+} from "../components/transcript/SubagentReadout";
 import { Transcript } from "../components/transcript/Transcript";
 import type { AgentVisualState } from "../components/ui/AgentStatusAvatar";
 import { Badge, Sheet } from "../components/ui/data";
@@ -83,6 +88,8 @@ import {
 import {
 	type SubagentArchiveReason,
 	type SubagentNode,
+	type SubagentProgress,
+	type SubagentTiming,
 	subagentVisualState,
 } from "../state/subagent-tree";
 import { toolResultIdOf } from "../state/thread-reducer";
@@ -388,6 +395,11 @@ function SubagentScreen({
 										{readonlyNote}
 									</p>
 								)}
+								<SubagentStrip
+									state={session.state}
+									progress={session.progress}
+									timing={session.timing}
+								/>
 								<SubagentComposer
 									threadId={threadId}
 									controllable={session.controllable}
@@ -404,6 +416,47 @@ function SubagentScreen({
 				</div>
 			</Sheet>
 			<ThreadDialogs threadId={threadId} />
+		</div>
+	);
+}
+
+/** 输入坞顶上的一行：运行中是当前工具、已用时长与上下文占用，结束后是状态与最终用时；都没有时不占行。 */
+function SubagentStrip({
+	state,
+	progress,
+	timing,
+}: {
+	state: AgentVisualState;
+	progress?: SubagentProgress;
+	timing?: SubagentTiming;
+}): ReactNode {
+	const { t } = useTranslation();
+	const live = state === "running";
+	const activity = live ? progress?.activity : undefined;
+	const timed = live
+		? timing?.startedAt !== undefined
+		: Boolean(timing?.durationMs);
+	if (state === "pending" || state === "archived" || (!activity && !timed))
+		return null;
+	return (
+		<div
+			data-testid="subagent-strip"
+			className="flex min-w-0 items-center gap-3 px-5 py-2 text-muted text-xs"
+		>
+			<span className="min-w-0 flex-1 truncate">
+				{activity ? (
+					<SubagentNow activity={activity} />
+				) : (
+					agentStateLabel(t, state)
+				)}
+			</span>
+			<SubagentTime running={live} timing={timing} />
+			{live && progress?.contextTokens && progress.resolvedModel && (
+				<SubagentModelContext
+					tokens={progress.contextTokens}
+					model={progress.resolvedModel}
+				/>
+			)}
 		</div>
 	);
 }

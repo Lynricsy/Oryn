@@ -17679,7 +17679,7 @@ export interface components {
         };
         OrbProcess: {
             pid: number;
-            /** @description 内核 comm，不含命令行参数 */
+            /** @description 可执行文件的文件名，不含命令行参数；读不到时为空串 */
             name: string;
             owner: components["schemas"]["OrbProcessOwner"];
             /** @description 单核占满为 100，多核可超过 100 */
@@ -17833,7 +17833,7 @@ export interface components {
          */
         ScheduleOverlap: "skip" | "allow";
         /**
-         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程已离开该 Space 的可访问范围（不自动恢复；主人恢复后归主人）
+         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
          * @enum {string}
          */
         SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived" | "out_of_scope";

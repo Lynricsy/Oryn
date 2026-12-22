@@ -2,7 +2,7 @@
  * 全局助手的对话列表（M9.6）：助手页与「助手」分区侧栏共用。主线对话（M19）不在列表里，单独取。
  * 多 Bot（M44）：列表与主线都按 Bot 取（`threadBotId`，没有 `botId` 的旧助手对话归主 Bot）。
  */
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	useCallback,
 	useEffect,
@@ -11,7 +11,7 @@ import {
 	useRef,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
-import type { Schemas, Thread } from "../api/client";
+import { api, type Schemas, type Thread, unwrap } from "../api/client";
 import { patchThread } from "../state/actions";
 import { indexStore, useIndex } from "../state/stores";
 import { botPath, threadBotId } from "./bots";
@@ -22,6 +22,20 @@ export const archivedAssistantKey = [
 	"threads",
 	{ archived: true, kind: "assistant" },
 ] as const;
+
+/** 已归档的助手对话：`GET threads` 缺省只列工作线程，这里显式带 `kind=assistant`。`enabled` 为 false 时只读缓存。 */
+export function useArchivedConversations(enabled: boolean) {
+	return useQuery({
+		queryKey: archivedAssistantKey,
+		enabled,
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/threads", {
+					params: { query: { archived: true, kind: "assistant" } },
+				}),
+			),
+	});
+}
 
 /** 从同一份侧栏快照取主线、各 Bot 的主线未读点与当前 Bot 的普通对话。 */
 export function selectAssistantConversations(
