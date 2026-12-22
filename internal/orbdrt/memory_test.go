@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 )
 
@@ -44,7 +45,7 @@ func assertNoMemory(t *testing.T, rt *Runtime, rec agentDump) {
 	for k := range rec.Env {
 		assert.False(t, strings.HasPrefix(k, "HINDSIGHT_"), "unexpected %s", k)
 	}
-	assert.NotContains(t, rec.Env, "ORYN_HINDSIGHT_PROJECT")
+	envtest.Absent(t, rec.Env, "ORYN_HINDSIGHT_PROJECT")
 	assert.NotContains(t, rec.Args, rt.memoryOverlayPath())
 }
 
@@ -87,7 +88,7 @@ func TestMemoryAgentStartEnv(t *testing.T) {
 	assert.Equal(t, "per-project-tagged", rec.Env["HINDSIGHT_SCOPING"])
 	assert.Equal(t, proj, rec.Env["ORYN_HINDSIGHT_PROJECT"])
 	assert.Equal(t, "true", rec.Env["HINDSIGHT_AUTO_RETAIN"], "autoRetain 为真时不设置（env 原值保留）")
-	assert.NotContains(t, rec.Env, "HINDSIGHT_API_TOKEN")
+	envtest.Absent(t, rec.Env, "HINDSIGHT_API_TOKEN")
 	assert.Equal(t, "corp.example,localhost,internal.example,127.0.0.1", rec.Env["NO_PROXY"])
 	assert.Equal(t, rec.Env["NO_PROXY"], rec.Env["no_proxy"])
 	assert.Equal(t, rt.memoryOverlayPath(), filepath.Join(rt.home, ".oryn", "memory-overlay.yml"))
@@ -103,9 +104,9 @@ func TestMemoryAgentStartEnv(t *testing.T) {
 	cp.waitNotif(t, 0, "agent.status", statusIs(projThread2, "ready"))
 	rec = setupDump(t, dump, projThread2)
 	assert.Equal(t, "http://"+rt.EgressAddr()+"/memory/t/"+projThread2, rec.Env["HINDSIGHT_API_URL"])
-	assert.NotContains(t, rec.Env, "ORYN_HINDSIGHT_PROJECT")
+	envtest.Absent(t, rec.Env, "ORYN_HINDSIGHT_PROJECT")
 	assert.Equal(t, "false", rec.Env["HINDSIGHT_AUTO_RETAIN"])
-	assert.NotContains(t, rec.Env, "HINDSIGHT_API_TOKEN")
+	envtest.Absent(t, rec.Env, "HINDSIGHT_API_TOKEN")
 	assert.Equal(t, "127.0.0.1,localhost", rec.Env["NO_PROXY"])
 	assert.Equal(t, "127.0.0.1,localhost", rec.Env["no_proxy"])
 }

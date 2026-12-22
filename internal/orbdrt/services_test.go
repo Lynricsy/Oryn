@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
@@ -708,17 +709,17 @@ func TestServiceEnv(t *testing.T) {
 	assert.Equal(t, port, we["PORT"])
 	assert.Equal(t, testThread, we["ORYN_THREAD_ID"])
 	assert.Equal(t, wantURL, we["PUBLIC_URL"])
-	assert.NotContains(t, we, "ORYN_ORB_TOKEN")
+	envtest.Absent(t, we, "ORYN_ORB_TOKEN")
 	assert.Equal(t, "1", we["ORYN_ORB"])
 	require.NotNil(t, web.PublicURL)
 	assert.Equal(t, wantURL, *web.PublicURL)
 	assert.Equal(t, testThread, *web.ThreadID)
 
 	wk := readEnv("worker")
-	assert.NotContains(t, wk, "PUBLIC_URL", "无 portal 的服务没有 PUBLIC_URL")
+	envtest.Absent(t, wk, "PUBLIC_URL", "无 portal 的服务没有 PUBLIC_URL")
 	assert.Equal(t, wantURL+"/api", wk["API"], "${services.web.publicURL} 已替换")
 	assert.Equal(t, "hello", wk["PLAIN"])
-	assert.NotContains(t, wk, "ORYN_ORB_TOKEN")
+	envtest.Absent(t, wk, "ORYN_ORB_TOKEN")
 
 	broken := e.rt.svc.snapshot("broken")
 	assert.Equal(t, apigen.OrbServiceStatusFailed, broken.Status, "引用无 portal 的服务 → 无效")
@@ -1087,7 +1088,7 @@ func TestServiceLatePortalConfigure(t *testing.T) {
 		}
 		return m
 	}
-	assert.NotContains(t, readEnv("web"), "PUBLIC_URL")
+	envtest.Absent(t, readEnv("web"), "PUBLIC_URL")
 	assert.Equal(t, "/api", readEnv("worker")["API"])
 
 	require.NoError(t, e.cp.call(t, "portal.configure", apigen.LinkCtlPortalConfigureParams{
