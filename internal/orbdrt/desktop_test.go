@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 )
@@ -144,11 +145,11 @@ func procArgs(t *testing.T, pid int) []string {
 	return strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 }
 
-func procEnv(t *testing.T, pid int) []string {
+func procEnv(t *testing.T, pid int) map[string]string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
 	require.NoError(t, err)
-	return strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+	return envtest.Parse(strings.Split(string(b), "\x00"))
 }
 
 func openDesk(t *testing.T, cp *fakeCP) (*link.Stream, apigen.LinkDeskReply) {
@@ -258,7 +259,7 @@ func TestDesktopDisplaySupervision(t *testing.T) {
 		"-rfbport", "-1", "-SecurityTypes", "None", "-AlwaysShared", "-AcceptSetDesktopSize=1", "-SendPrimary=0",
 		"-SetPrimary=0", "-desktop", "Oryn", "-nolisten", "tcp",
 	}, args[1:])
-	assert.NotContains(t, procEnv(t, pid), "DISPLAY=:1", "Xvnc itself runs without DISPLAY")
+	assert.NotEqual(t, ":1", procEnv(t, pid)["DISPLAY"], "Xvnc itself runs without DISPLAY")
 
 	// 杀掉 Xvnc：显示失效，退避后恢复。
 	require.NoError(t, killProcess(pid))
@@ -288,14 +289,10 @@ func TestDesktopDbus(t *testing.T) {
 		pid := startAgent(t, e.cp, thread1, nil)
 		e.cp.waitNotif(t, 0, "agent.status", statusIs(thread1, "ready"))
 		env := procEnv(t, pid)
-		for _, kv := range []string{
-			"DBUS_SESSION_BUS_ADDRESS=unix:path=" + bus,
-			"XDG_RUNTIME_DIR=" + filepath.Dir(bus),
-			"GTK_A11Y=atspi",
-			"ACCESSIBILITY_ENABLED=1",
-		} {
-			assert.Contains(t, env, kv)
-		}
+		envtest.Equal(t, env, "DBUS_SESSION_BUS_ADDRESS", "unix:path="+bus)
+		envtest.Equal(t, env, "XDG_RUNTIME_DIR", filepath.Dir(bus))
+		envtest.Equal(t, env, "GTK_A11Y", "atspi")
+		envtest.Equal(t, env, "ACCESSIBILITY_ENABLED", "1")
 	})
 	t.Run("without dbus-daemon", func(t *testing.T) {
 		dir := t.TempDir()
@@ -355,7 +352,7 @@ func TestDesktopBrowserLifecycle(t *testing.T) {
 		"--password-store=basic", "--use-angle=gl", "--ignore-gpu-blocklist", "--disable-gpu-compositing",
 		"--hide-crash-restore-bubble", "--start-maximized", "about:blank",
 	}, procArgs(t, pid)[1:])
-	assert.Contains(t, procEnv(t, pid), "DISPLAY=:1")
+	envtest.Equal(t, procEnv(t, pid), "DISPLAY", ":1")
 
 	// 幂等：已在运行时直接返回。
 	require.NoError(t, e.rt.desk.startBrowser(context.Background()))
@@ -404,17 +401,17 @@ func TestDesktopBrowserTimezone(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, resp.StatusCode, string(b))
 	e.startBrowserHTTP(o)
 	pid := e.rt.desk.browserPid()
-	assert.Contains(t, procEnv(t, pid), "TZ=America/New_York")
+	envtest.Equal(t, procEnv(t, pid), "TZ", "America/New_York")
 
 	setTZ("Asia/Tokyo")
 	assert.Equal(t, pid, e.rt.desk.browserPid(), "改时区不重启浏览器")
-	assert.Contains(t, procEnv(t, pid), "TZ=America/New_York", "运行中的浏览器沿用启动时的时区")
+	envtest.Equal(t, procEnv(t, pid), "TZ", "America/New_York", "运行中的浏览器沿用启动时的时区")
 
 	var snap apigen.LinkCtlDesktopStateParams
 	o.json(http.MethodPost, "/desktop/browser/stop", nil, nil, http.StatusOK, &snap)
 	e.startBrowserHTTP(o)
 	require.NotEqual(t, pid, e.rt.desk.browserPid())
-	assert.Contains(t, procEnv(t, e.rt.desk.browserPid()), "TZ=Asia/Tokyo", "下次启动用新时区")
+	envtest.Equal(t, procEnv(t, e.rt.desk.browserPid()), "TZ", "Asia/Tokyo", "下次启动用新时区")
 }
 
 // ---- desk 流 ----
@@ -929,7 +926,7 @@ func TestDesktopAgentConfig(t *testing.T) {
 	args := procArgs(t, pid)
 	// 关联仓库覆盖层（M53）在前，桌面覆盖层紧随其后。
 	assert.Equal(t, []string{e.rt.linkedOverlayPath(), overlay, e.rt.browserRelayOverlayPath(thread1)}, configArgs(args))
-	assert.Contains(t, procEnv(t, pid), "DISPLAY=:1")
+	envtest.Equal(t, procEnv(t, pid), "DISPLAY", ":1")
 }
 
 // ---- 保留端口 ----

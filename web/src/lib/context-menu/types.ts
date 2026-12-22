@@ -29,6 +29,8 @@ export interface DomSelection {
 	/** scope 内、选区之前 / 之后的文字，空白压成单个空格，取紧邻选区的 max 个码点 */
 	before(scope: Element, max: number): string;
 	after(scope: Element, max: number): string;
+	/** `el` 里有没有被选中的文字；选区只是停在它的边界上（没选到字）不算 */
+	covers(el: Element): boolean;
 }
 
 export type SelectionSource =

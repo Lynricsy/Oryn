@@ -22,6 +22,8 @@ export interface SyncedAttachment {
 	local?: boolean;
 	/** 回退带回的旧消息附件（附件条目的批次标记）：属于已发出的消息，任何设备移除时都不能删除上传。 */
 	restoredTag?: string;
+	/** 打码没有完成的原图（T28）：任何设备都不随消息发送，直到主人明确恢复。 */
+	withheld?: boolean;
 	/** 仅本机内存：同一设备重新挂载输入区时直接复用，不编码进 state。 */
 	image?: PreparedImage;
 }

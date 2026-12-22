@@ -2336,6 +2336,7 @@ export function mainState(): SessionState {
 		sessionId: "s1",
 		autoCompactionEnabled: true,
 		autoRetryEnabled: true,
+		loop: null,
 		...mockSpeedCaps("anthropic"),
 		extendedContextEnabled: false,
 		computerActive: false,
@@ -6823,6 +6824,32 @@ export function buildM9Transcripts(): Record<string, Entry[]> {
 					args: { threadId: M9_IDS.spaceIdle, tail: 4 },
 					text: wrapUntrusted(M9_IDS.spaceIdle, read),
 					details: read,
+				},
+				{
+					// Space 协调者的待办只存在会话里，主人在转录里看（协调页没有右栏）
+					name: "todo",
+					args: {
+						op: "init",
+						items: [
+							"等侧栏折叠线程回报",
+							"等定时对话框线程回报",
+							"让截图矩阵线程开跑",
+						],
+					},
+					text: "Remaining items (3).",
+					details: {
+						op: "init",
+						phases: [
+							{
+								name: "Tasks",
+								tasks: [
+									{ content: "等侧栏折叠线程回报", status: "in_progress" },
+									{ content: "等定时对话框线程回报", status: "pending" },
+									{ content: "让截图矩阵线程开跑", status: "pending" },
+								],
+							},
+						],
+					},
 				},
 			],
 		},

@@ -21,6 +21,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/childproc"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/memory"
 )
 
@@ -299,14 +300,14 @@ func (e *m16Env) stepThreads(t *testing.T) {
 		assert.True(t, strings.HasSuffix(c.th.url, "/memory/t/"+c.th.id), c.th.url)
 		assert.Equal(t, "oryn", c.th.env["HINDSIGHT_BANK_ID"])
 		assert.Equal(t, "per-project-tagged", c.th.env["HINDSIGHT_SCOPING"])
-		assert.Empty(t, c.th.env["HINDSIGHT_API_TOKEN"], "agent 拿不到任何 Hindsight 凭据")
+		envtest.Equal(t, c.th.env, "HINDSIGHT_API_TOKEN", "", "agent 拿不到任何 Hindsight 凭据")
 		assert.Contains(t, c.th.env["NO_PROXY"], "127.0.0.1")
 		assert.True(t, slices.ContainsFunc(c.th.arg, func(a string) bool { return strings.HasSuffix(a, "memory-overlay.yml") }), "带 --config 记忆覆盖：%v", c.th.arg)
 		if c.project != "" {
 			assert.Equal(t, memory.ProjectLabel(c.project), c.th.env["ORYN_HINDSIGHT_PROJECT"])
 			assert.Empty(t, c.th.env["HINDSIGHT_AUTO_RETAIN"])
 		} else {
-			assert.NotContains(t, c.th.env, "ORYN_HINDSIGHT_PROJECT")
+			envtest.Absent(t, c.th.env, "ORYN_HINDSIGHT_PROJECT")
 			assert.Equal(t, "false", c.th.env["HINDSIGHT_AUTO_RETAIN"])
 		}
 	}
@@ -627,7 +628,7 @@ func (e *m16Env) readDump(t *testing.T, threadID string) m16Thread {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(b, &rec))
 	u := rec.Env["HINDSIGHT_API_URL"]
-	require.NotEmpty(t, u, "agent 环境里没有 HINDSIGHT_API_URL：%v", rec.Env)
+	require.NotEmpty(t, u, "agent 环境里没有 HINDSIGHT_API_URL")
 	return m16Thread{id: threadID, url: u, env: rec.Env, arg: rec.Args}
 }
 

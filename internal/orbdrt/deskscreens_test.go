@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/envtest"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
@@ -211,7 +212,7 @@ func TestScreensControlIndependent(t *testing.T) {
 	assert.Positive(t, b.browserPid())
 	assert.Zero(t, a.browserPid())
 	assert.Zero(t, e.rt.desk.browserPid())
-	assert.Contains(t, procEnv(t, b.browserPid()), "DISPLAY="+b.disp())
+	envtest.Equal(t, procEnv(t, b.browserPid()), "DISPLAY", b.disp())
 	assert.Contains(t, procArgs(t, b.browserPid()), "--user-data-dir="+e.home(".oryn", "desktop", "screens", "b", "profile"))
 
 	// 出口转发器的来源归属认得 B 屏的浏览器进程组。
@@ -388,8 +389,8 @@ func TestScreensComputerCallPerScreen(t *testing.T) {
 	require.NotNil(t, pm)
 	require.NotNil(t, pa)
 	assert.NotEqual(t, pm.pid, pa.pid, "每块屏一个执行器进程")
-	assert.Contains(t, procEnv(t, pa.pid), "DISPLAY="+a.disp())
-	assert.Contains(t, procEnv(t, pm.pid), "DISPLAY=:1")
+	envtest.Equal(t, procEnv(t, pa.pid), "DISPLAY", a.disp())
+	envtest.Equal(t, procEnv(t, pm.pid), "DISPLAY", ":1")
 	argsA := procArgs(t, pa.pid)
 	overlay := e.home(".oryn", "desktop", "screens", "a", "omp-desktop.yml")
 	assert.Equal(t, overlay, argsA[len(argsA)-1])
