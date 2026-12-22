@@ -33,6 +33,7 @@ import {
 } from "../../lib/attachments";
 import type { SyncedAttachment } from "../../lib/composer-sync-state";
 import { formatBytes } from "../../lib/format";
+import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
 import {
 	checkBudget,
@@ -181,14 +182,14 @@ export const newAttachmentKey = nextKey;
 /** 创建本机临时缩略图地址（兼容不含 createObjectURL 的测试环境）。 */
 function makePreviewUrl(file: File): string | undefined {
 	return typeof URL.createObjectURL === "function"
-		? URL.createObjectURL(file)
+		? createImageUrl(file)
 		: undefined;
 }
 
 /** 释放本机临时缩略图地址。 */
 function revokePreview(item: Pick<AttachmentItem, "previewUrl"> | undefined) {
 	if (item?.previewUrl && typeof URL.revokeObjectURL === "function")
-		URL.revokeObjectURL(item.previewUrl);
+		revokeImageUrl(item.previewUrl);
 }
 
 /**

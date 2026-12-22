@@ -38,6 +38,7 @@ import {
 	validateAskForm,
 } from "../../lib/ask-form";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
+import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
 import { isImeKeyEvent } from "../../lib/ime";
 import { keyed } from "../../lib/keys";
@@ -270,7 +271,7 @@ function AskFormImage({
 				const safeMime =
 					blob.type && rasterMime(blob.type) ? blob.type : undefined;
 				const typed = safeMime ? new Blob([blob], { type: safeMime }) : blob;
-				createdUrl = URL.createObjectURL(typed);
+				createdUrl = createImageUrl(typed);
 				setBlobUrl(createdUrl);
 				setLoading(false);
 			})
@@ -281,7 +282,7 @@ function AskFormImage({
 			});
 		return () => {
 			alive = false;
-			if (createdUrl) URL.revokeObjectURL(createdUrl);
+			if (createdUrl) revokeImageUrl(createdUrl);
 		};
 	}, [resolved, src, threadId]);
 

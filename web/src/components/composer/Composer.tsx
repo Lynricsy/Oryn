@@ -266,13 +266,12 @@ export const Composer = memo(function Composer({
 	const [expanded, setExpanded] = useState(false);
 	/** 切换放大前记下的选区：输入块换了挂载点，新输入框挂上后还原（同一份草稿与光标）。 */
 	const expandSel = useRef<{ start: number; end: number } | null>(null);
-	/** 正在标注的附件（T28）：`src` 是本机 blob 地址时关闭后释放。 */
+	/** 正在标注的附件（T28）：`src` 是本机选的原始文件，没有时是它的地址。 */
 	const [annotating, setAnnotating] = useState<{
 		key: string;
 		name: string;
-		src: string;
+		src: string | File;
 		origin: AnnotateOrigin;
-		revoke: boolean;
 		/** 副本没被采用，原图已从草稿移除 */
 		refused?: boolean;
 	} | null>(null);
@@ -698,14 +697,13 @@ export const Composer = memo(function Composer({
 		const item = att.items.find((i) => i.key === key);
 		const source = item && annotateSource(item);
 		if (!item || !source) return;
-		const src = source.file ? URL.createObjectURL(source.file) : source.src;
+		const src = source.file ?? source.src;
 		if (!src) return;
 		setAnnotating({
 			key,
 			name: item.name,
 			src,
 			origin: source.uploaded ? "uploaded" : "local",
-			revoke: !!source.file,
 		});
 		redactMark.current = null;
 	};
@@ -731,7 +729,6 @@ export const Composer = memo(function Composer({
 	};
 
 	const closeAnnotator = () => {
-		if (annotating?.revoke) URL.revokeObjectURL(annotating.src);
 		setAnnotating(null);
 	};
 
