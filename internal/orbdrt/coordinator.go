@@ -100,9 +100,9 @@ var (
 	}
 )
 
-// spaceOverlay 是 Space 协调者的覆盖层追加：待办设置，以及抬高的工具输出溢出阈值（KiB，Core 缺省 50）：read_thread 一次至多 40000 字，中文约 120 KB，
-// 全是要转义的字符时约 200 KB；超过阈值 Core 会把结果中间掏空。控制面已经给每个工具设了上限。全局助手不改：它的 MCP 与
-// 网页结果没有这样的上限。
+// spaceOverlay 是 Space 协调者的覆盖层追加：待办设置，以及抬高的工具输出溢出阈值（KiB，Core 缺省 50）。read_thread 一次
+// 至多 40000 字，中文约 120 KB，全是要转义的字符时约 200 KB；超过阈值 Core 会把结果中间掏空、存进溢出日志，而 Space
+// 协调者没有办法读那份日志。控制面已经给每个工具设了上限。
 const spaceOverlay = coordinatorSpaceTodo + "tools: { artifactSpillThreshold: 256 }\n"
 
 // researchPrivateMCP 让私有研究员的第一个回合尽量赶上 MCP 发现：每次运行都是冷启动的新 agent，提示词随即投递，而 Core
@@ -218,9 +218,6 @@ func (r *Runtime) coordinatorAgentSpec(p apigen.LinkCtlAgentStartParams, dir str
 		"OTEL_SDK_DISABLED": "true",
 		// Core 19 起 RPC 默认不要求工具调用带 intent；Web 的工具卡要显示它
 		"PI_INTENT_TRACING": "1",
-		// Core 的 Spotlight 只整形 read 的结果：宿主工具的结果控制面已经分段并写明怎样续读，再截一次会悄悄丢内容、让续读
-		// 位置对不上。环境变量压过主人的 config.yml（也会下发到协调宿主）。
-		"PI_SPOTLIGHT_TOOLS": "read",
 		// Core oryn-v19.0.1-4 起：Web 自带 Symbols Nerd Font，标题卡片用 Nerd 字形而不是 emoji（rpc 宿主缺省只给 emoji）
 		"ORYN_NERD_GLYPHS": "1",
 		"ORYN_THREAD_ID":   p.ThreadID,

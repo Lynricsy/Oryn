@@ -315,7 +315,7 @@ func TestE2EM9Coordinator(t *testing.T) {
 	assert.Contains(t, probe.Args, "--system-prompt")
 	assert.Contains(t, probe.Args, "--config")
 	// D10：Space 协调者没有 M19 第一层——环境里没有 PI_PROXY 与 ORYN_MCP_BASE，内置工具只有 read / write
-	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "PI_SPOTLIGHT_TOOLS", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
+	allowed := []string{"HOME", "PATH", "LANG", "TMPDIR", "PI_RPC_EMIT_TITLE", "PI_NOTIFICATIONS", "OTEL_SDK_DISABLED", "PI_INTENT_TRACING", "ORYN_NERD_GLYPHS", "ORYN_LANGUAGE", "ORYN_THREAD_ID"}
 	for _, k := range probe.EnvKeys {
 		assert.Contains(t, allowed, k, "Space 协调 agent 的环境变量只有白名单")
 	}
