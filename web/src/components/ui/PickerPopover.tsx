@@ -4,6 +4,7 @@
  * `leading` 只能放无文字的图标，一律 aria-hidden；`trailing` 放徽标组。
  */
 import { type ReactNode, useEffect, useRef } from "react";
+import { isImeKeyEvent } from "../../lib/ime";
 import { Floating } from "./Floating";
 import { Icon } from "./icons";
 
@@ -43,7 +44,7 @@ export function Popover({
 		};
 		// 捕获阶段拦下 Escape：只关这个弹层，不再传给外层（对话框在 window 上监听 Escape，否则会被一起关掉）
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
+			if (e.key !== "Escape" || isImeKeyEvent(e)) return;
 			e.stopPropagation();
 			onClose();
 			const opener = openerRef.current;

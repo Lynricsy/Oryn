@@ -510,19 +510,31 @@ func (c *conn) readLoop() {
 }
 
 func (c *conn) sendError(code, msg string, threadID *string, id string) {
+	c.send(errorFrame(code, msg, threadID, id, nil))
+}
+
+// errorFrame 是 WsServerError；attachments 非空时点名不可发送的附件。
+func errorFrame(code, msg string, threadID *string, id string, attachments []string) map[string]any {
 	e := map[string]any{"type": "error", "code": code, "message": msg}
+	if len(attachments) > 0 {
+		e["attachmentIds"] = attachments
+	}
 	if threadID != nil && *threadID != "" {
 		e["threadId"] = *threadID
 	}
 	if id != "" {
 		e["id"] = id
 	}
-	c.send(e)
+	return e
 }
 
 func (c *conn) fail(err error, threadID *string, id string) {
 	var te *threads.Error
 	if errors.As(err, &te) {
+		if b, ok := te.Body.(apigen.AttachmentRefsError); ok {
+			c.send(errorFrame(te.Code, te.Message, threadID, id, b.AttachmentIds))
+			return
+		}
 		c.sendError(te.Code, te.Message, threadID, id)
 		return
 	}

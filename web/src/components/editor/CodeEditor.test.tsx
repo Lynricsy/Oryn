@@ -94,6 +94,20 @@ describe("CodeEditor", () => {
 		expect(sel()).toBe("ccc");
 	});
 
+	it("首次打开就带跳行时不重建视图：重建会丢掉还没执行的滚动目标", () => {
+		const rebuild = vi.spyOn(EditorView.prototype, "setState");
+		const { container } = render(
+			<CodeEditor
+				value={"a\nbb\nccc"}
+				path="x.txt"
+				jumpTo={{ line: 2, n: 1 }}
+			/>,
+		);
+		expect(viewOf(container).state.selection.main.from).toBe(2);
+		expect(rebuild).not.toHaveBeenCalled();
+		rebuild.mockRestore();
+	});
+
 	it("readOnly 时不可编辑", () => {
 		const { container, rerender } = render(
 			<CodeEditor value="x" path="a.txt" readOnly />,
@@ -138,23 +152,10 @@ describe("CodeEditor", () => {
 		let off: () => void;
 		beforeEach(() => {
 			off = installContextMenu();
-			// jsdom 的 Range 没有矩形接口，CodeMirror 的 coordsAtPos 要用
-			const empty = () => ({
-				length: 0,
-				item: () => null,
-				[Symbol.iterator]: [][Symbol.iterator],
-			});
-			Object.assign(Range.prototype, {
-				getClientRects: empty,
-				getBoundingClientRect: () => new DOMRect(),
-			});
 		});
 		afterEach(() => {
 			off();
 			act(() => closeContextMenu());
-			const proto: Partial<Range> = Range.prototype;
-			delete proto.getClientRects;
-			delete proto.getBoundingClientRect;
 		});
 
 		function rightClick(el: Element): boolean {

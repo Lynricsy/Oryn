@@ -16,6 +16,7 @@ import {
 	type CanvasNote,
 	NAME_CHARS,
 } from "../../../lib/artifacts/canvas-doc";
+import { isImeKeyEvent } from "../../../lib/ime";
 import { Icon } from "../../ui/icons";
 import { IconButton } from "../../ui/primitives";
 
@@ -371,6 +372,7 @@ function RenameRow({
 				onBlur={(e) => finish(e.currentTarget.value)}
 				onKeyDown={(e) => {
 					e.stopPropagation();
+					if (isImeKeyEvent(e.nativeEvent)) return;
 					if (e.key === "Enter") finish(e.currentTarget.value);
 					else if (e.key === "Escape") finish(null);
 				}}

@@ -39,6 +39,7 @@ import {
 } from "../../lib/ask-form";
 import { type FileSource, orbFileSource } from "../../lib/file-source";
 import { rasterMime } from "../../lib/image-src";
+import { isImeKeyEvent } from "../../lib/ime";
 import { keyed } from "../../lib/keys";
 import { SVG_THEME_VARS } from "../../lib/svg-theme";
 import type {
@@ -1003,6 +1004,7 @@ export function AskFormBody({
 			data-ask-source={doc.source}
 			className="flex min-h-0 flex-1 flex-col"
 			onKeyDown={(e) => {
+				if (isImeKeyEvent(e.nativeEvent)) return;
 				if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
 					e.preventDefault();
 					submitForm();

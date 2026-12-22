@@ -19,6 +19,7 @@ import {
 	loadGlyphCatalog,
 	searchGlyphs,
 } from "../../lib/glyphs";
+import { isImeKeyEvent } from "../../lib/ime";
 import { isNerdGlyph } from "../../lib/title";
 import { useBreakpoint } from "../../lib/viewport";
 import { Popover } from "../ui/PickerPopover";
@@ -298,7 +299,7 @@ function GlyphPanel({
 						onChange={(e) => setQ(e.target.value)}
 						onKeyDown={(e) => {
 							// 输入法组合中的回车是选字，不归这里
-							if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+							if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent)) return;
 							// 弹层的 DOM 仍在外层表单里：回车一律拦下，否则无结果时会提交表单（新建 / 保存项目）
 							e.preventDefault();
 							// 只在有搜索词、且结果已跟上当前输入（延迟值）时选第一个

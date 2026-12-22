@@ -45,6 +45,7 @@ import {
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { isImeKeyEvent } from "../../lib/ime";
 import { useUnsaved } from "../../lib/leave-page";
 
 /** 身份的读写形状；Agent 身份只有名字与头像（缓存里没有的字段，PUT 体里也就不会带）。 */
@@ -199,7 +200,7 @@ function LineField({
 						});
 					}}
 					onKeyDown={(e) => {
-						if (e.key !== "Enter") return;
+						if (e.key !== "Enter" || isImeKeyEvent(e.nativeEvent)) return;
 						e.preventDefault();
 						e.currentTarget.blur();
 					}}

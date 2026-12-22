@@ -3848,6 +3848,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/composer/home-draft/withheld": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把附件记为不可发送（打码后的原图），直到主人明确恢复
+         * @description 幂等：同一标记重复登记没有变化，已撤销的标记不会复活（再次打码要用新标记）。独立于草稿，保存草稿、发送、移除附件都不清除它。
+         *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
+         *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         */
+        post: operations["withholdHomeComposerAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/composer/home-draft/withheld/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+         * @description 撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
+         *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         */
+        post: operations["releaseHomeComposerAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/composer/home-draft/conflicts/{conflictId}": {
         parameters: {
             query?: never;
@@ -9170,6 +9214,54 @@ export interface paths {
          */
         put: operations["putComposerDraft"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/withheld": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把附件记为不可发送（打码后的原图），直到主人明确恢复
+         * @description 幂等：同一标记重复登记没有变化，已撤销的标记不会复活（再次打码要用新标记）。独立于草稿，保存草稿、发送、移除附件都不清除它。
+         *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
+         *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         */
+        post: operations["withholdComposerAttachments"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/withheld/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 主人明确恢复：撤销这些标记（没有别的标记时原图可以再发送）
+         * @description 撤销过的标记不会因为迟到或重放的登记而复活；没列出的标记（例如另一台设备刚加的）仍然有效，以应答里剩下的为准。
+         *     `att_…` / `afl_…` 不存在或不属于这个输入框 → 404 `attachment_not_found`（`AttachmentRefsError`，不区分原因），整个请求不生效；
+         *     格式或数量不对 → 400 `invalid_composer_draft`。有变化时推送 `composer.draft`（`cause: withheld`）。
+         */
+        post: operations["releaseComposerAttachments"];
         delete?: never;
         options?: never;
         head?: never;
@@ -16615,7 +16707,7 @@ export interface components {
             baseRev: number;
             /** @description 输入框正文（≤ 256 KiB） */
             text: string;
-            /** @description Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串），服务端不解析 */
+            /** @description Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出旧版页面写入的不可发送标记 */
             state: string;
             /** @description 浏览器本地生成的设备 id */
             device: string;
@@ -16634,6 +16726,34 @@ export interface components {
             /** Format: int64 */
             createdAt: number;
         };
+        WithheldAttachmentsInput: {
+            /** @description 线程附件 id（`att_…`）、文件库文件 id（`afl_…`），或草稿里附件条目的 key（`[A-Za-z0-9_-]{1,64}`；还没有 id 时用） */
+            refs: string[];
+            /** @description 标记（`[A-Za-z0-9:_-]{1,128}`），每次打码用一个新的；对每个 ref 都生效 */
+            marks: string[];
+            /** @description 浏览器本地生成的设备 id */
+            device: string;
+        };
+        WithheldAttachment: {
+            ref: string;
+            /** @description 还没撤销的标记（至少一个） */
+            marks: string[];
+        };
+        /** @description 一个输入框的不可发送记录。与草稿的 `rev` 无关 */
+        WithheldAttachments: {
+            /**
+             * Format: int64
+             * @description 记录的版本，只增不减；客户端丢弃比手上旧的
+             */
+            rev: number;
+            items: components["schemas"]["WithheldAttachment"][];
+        };
+        /** @description 点名附件的错误（`attachment_withheld`、登记不可发送时的 `attachment_not_found`）；`attachmentIds` 只含请求里给出的 id */
+        AttachmentRefsError: {
+            code: string;
+            message: string;
+            attachmentIds: string[];
+        };
         ComposerDraft: {
             /**
              * Format: int64
@@ -16648,6 +16768,7 @@ export interface components {
             updatedAt: number;
             /** @description 冲突副本，按时间升序 */
             conflicts: components["schemas"]["ComposerConflict"][];
+            withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
             /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本 */
@@ -20022,6 +20143,8 @@ export interface components {
             threadId?: components["schemas"]["ThreadId"];
             /** @description 若由某条 `cmd` 引起，为其客户端 id */
             id?: string;
+            /** @description `attachment_withheld` 时：消息里不可发送的附件 / 文件库文件 id */
+            attachmentIds?: string[];
         };
         WsServerPong: {
             /**
@@ -20136,7 +20259,7 @@ export interface components {
         /**
          * @description `threadId` 为 `home` 时表示首页，发给所有私有连接，客户端重取 `GET composer/home-draft`。其余表示
          *     线程的输入框草稿或冲突副本变了；只发给该线程的私有订阅者。`cause`：`saved` 保存写入、`conflict` 存了冲突副本、
-         *     `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本。客户端据此重取
+         *     `sent` 随消息发出时清空、`restored` 消息没能受理时还原、`dismissed` 删除了冲突副本、`withheld` 不可发送的附件记录变了。客户端据此重取
          *     `GET threads/{id}/composer-draft`（自己保存写入的 `saved` 可以跳过）；WS 每次重新 open 后也要自行重取一次
          */
         WsServerComposerDraft: {
@@ -20152,7 +20275,7 @@ export interface components {
             /** @description 引起变化的设备；删除冲突副本时省略 */
             device?: string;
             /** @enum {string} */
-            cause: "saved" | "conflict" | "sent" | "restored" | "dismissed";
+            cause: "saved" | "conflict" | "sent" | "restored" | "dismissed" | "withheld";
         };
         /** @description M41：Bot 的身份变了（设置里保存，或 Bot 自己用 update_profile 改）；发给全部私有连接。客户端据此让助手身份查询失效，WS 每次重新 open 后也要自行失效一次 */
         WsServerAssistantIdentityChanged: {
@@ -27875,6 +27998,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposerDraftSaveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    withholdHomeComposerAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithheldAttachmentsInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseHomeComposerAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithheldAttachmentsInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
                 };
             };
             default: components["responses"]["Error"];
@@ -35926,6 +36099,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComposerDraftSaveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    withholdComposerAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithheldAttachmentsInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    releaseComposerAttachments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithheldAttachmentsInput"];
+            };
+        };
+        responses: {
+            /** @description 这个输入框现有的不可发送记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithheldAttachments"];
                 };
             };
             default: components["responses"]["Error"];

@@ -25,6 +25,7 @@ import { openContextMenu } from "../../lib/context-menu/store";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { type FileEntry, isDirEntry, isWithin } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { SHARE_MAX_BYTES } from "../../lib/share-sheet";
 import { STATUS_LETTER, STATUS_TONE } from "../changes/git";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
@@ -556,6 +557,7 @@ export function FileTree({
 					value={query}
 					onChange={(ev) => setQuery(ev.target.value)}
 					onKeyDown={(ev) => {
+						if (isImeKeyEvent(ev.nativeEvent)) return;
 						if (ev.key === "Escape" && query) {
 							ev.stopPropagation();
 							setQuery("");
