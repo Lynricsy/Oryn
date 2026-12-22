@@ -125,14 +125,14 @@ func TestReportContinue(t *testing.T) {
 		return unwrapReport(t, got[0])
 	}
 	b := report()
-	assert.Contains(t, b.Continue, "offset=4000", "条目还没入库：没有 seq，但说明怎么找")
+	assert.Contains(t, b.Continue, "read_thread threadId="+target.ID, "条目还没入库：没有 seq，说明从头读")
 	assert.NotContains(t, b.Continue, "seq=")
 
 	e.entry(target.ID, "", "assistant", reply, "stop", "", 1)
 	b = report()
 	rest := len([]rune(want)) - maxReportRunes
-	assert.Equal(t, fmt.Sprintf("read_thread threadId=%s seq=1 offset=4000，还剩 %d 字", target.ID, rest), b.Continue)
-	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`","seq":1,"offset":4000}`, true)
+	assert.Equal(t, fmt.Sprintf("read_thread threadId=%s seq=1 offset=4000 check=%s，还剩 %d 字", target.ID, readCheck(want), rest), b.Continue)
+	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`","seq":1,"offset":4000,"check":"`+readCheck(want)+`"}`, true)
 	require.False(t, r.IsError, r.Text)
 	m := testPartRe.FindStringSubmatch(r.Text)
 	require.NotNil(t, m)

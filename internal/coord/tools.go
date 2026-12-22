@@ -501,23 +501,24 @@ type readThreadArgs struct {
 	BeforeSeq *int64 `json:"beforeSeq"`
 	Seq       *int64 `json:"seq"`
 	Offset    int    `json:"offset"`
+	Check     string `json:"check"`
 }
 
 func (s *Service) toolReadThread(ctx context.Context, c toolCtx) threads.HostToolResult {
-	return s.readTool(ctx, c, ToolReadThread, defaultReadTail, visibleMessage, nil)
+	return s.readTool(ctx, c, ToolReadThread, defaultReadTail, visibleMessage, s.messageText)
 }
 
 // visibleMessage 说明 read_thread 的 seq 该指向什么。
 const visibleMessage = "a user or assistant message"
 
 // readTool 是分段读取线程内容的宿主工具（read_thread、read_thread_activity）的共同部分：参数、目标校验、脱敏、分页与
-// 包裹。text 给出取正文的函数，nil 时取 user / assistant 正文；what 说明 seq 该指向什么。
-func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int, what string, text func(context.Context, *redact.Redactor) (visibleText, error)) threads.HostToolResult {
+// 包裹。text 给出取正文的函数；what 说明 seq 该指向什么。
+func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int, what string, text func(context.Context, db.Thread, *redact.Redactor) (visibleText, error)) threads.HostToolResult {
 	var a readThreadArgs
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return failResult(err)
 	}
-	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset); err != nil {
+	if err := checkReadArgs(a.Seq, a.AroundSeq, a.BeforeSeq, a.Offset, a.Check); err != nil {
 		return failResult(err)
 	}
 	var (
@@ -541,18 +542,13 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 	if err != nil {
 		return failResult(err)
 	}
-	if text == nil {
-		text = func(ctx context.Context, red *redact.Redactor) (visibleText, error) {
-			return s.messageText(ctx, t, red)
-		}
-	}
-	visible, err := text(ctx, red)
+	visible, err := text(ctx, t, red)
 	if err != nil {
 		return failResult(err)
 	}
 	var page readPage
 	if a.Seq != nil {
-		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, what, visible)
+		page, err = s.readSegment(ctx, t, *a.Seq, a.Offset, a.Check, what, visible)
 	} else {
 		page, err = s.readMessages(ctx, t, n, a.AroundSeq, a.BeforeSeq, visible)
 	}
@@ -560,7 +556,7 @@ func (s *Service) readTool(ctx context.Context, c toolCtx, tool string, tail int
 		return failResult(err)
 	}
 	title := readTitle(red, t.Title)
-	return threads.HostToolResult{Text: readText(t, title, page, toolRef(tool), a.AroundSeq != nil), Details: map[string]any{
+	return threads.HostToolResult{Text: readText(t, title, page, toolRef(tool)), Details: map[string]any{
 		"thread":   map[string]any{"id": t.ID, "title": title, "state": t.State, "kind": t.Kind},
 		"messages": page.Messages,
 	}}

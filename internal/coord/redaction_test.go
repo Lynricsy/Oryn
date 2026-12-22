@@ -61,6 +61,10 @@ func (f fakeReadSecrets) AllStrict(context.Context) (map[string]string, error) {
 	return map[string]string{"API_TOKEN": fakeVaultSecret}, nil
 }
 
+type vaultValues map[string]string
+
+func (v vaultValues) AllStrict(context.Context) (map[string]string, error) { return v, nil }
+
 // spaceWork 在协调对话 chat 的 Space 里建一条工作线程。
 func (e *env) spaceWork(chat apigen.Thread) apigen.Thread {
 	e.t.Helper()
@@ -462,11 +466,12 @@ func TestSpaceReadFailsClosedOnUnreadableSecret(t *testing.T) {
 					return r.Content, r.IsError
 				}
 			}
+			check := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true).Details.(map[string]any)["messages"].([]textMessage)[0].Check
 			reads := map[string]func() (string, bool){
 				"read_thread":          tool(ToolReadThread, `{"threadId":"<T>"}`),
-				"read_thread 续读":       tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2}`),
+				"read_thread 续读":       tool(ToolReadThread, `{"threadId":"<T>","seq":1,"offset":2,"check":"`+check+`"}`),
 				"thread://":            uri(""),
-				"thread:// 续读":         uri("?seq=1&offset=2"),
+				"thread:// 续读":         uri("?seq=1&offset=2&check=" + check),
 				"list_threads":         tool(ToolListThreads, `{}`),
 				"list_threads detail":  tool(ToolListThreads, `{"detail":true}`),
 				"get_thread_status":    tool(ToolGetThreadStatus, `{"threadId":"<T>"}`),

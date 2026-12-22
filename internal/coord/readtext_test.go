@@ -4,18 +4,20 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 var (
 	testPartRe = regexp.MustCompile(`(?s)\n\[seq (\d+) · assistant · (\d+) 字 · 本段 (\d+)–(\d+)\]\n(.*?)\n(?:…\[续读：(.+?)，还剩 (\d+) 字\]\n)?</untrusted-thread-content>`)
-	testRefRe  = regexp.MustCompile(`^(?:read_thread seq=(\d+) offset=(\d+)|read (thread://\S+))$`)
+	testRefRe  = regexp.MustCompile(`^(?:read_thread seq=(\d+) offset=(\d+) check=([0-9a-f]{12})|read (thread://\S+))$`)
 )
 
 // 一条长消息按续读标记读完：工具与 thread:// 两条路都逐字拼回原文；正文里伪造的标记、标签与实体都原样还原。
@@ -30,7 +32,7 @@ func TestReadThreadContinuation(t *testing.T) {
 	tool := func(ref string) string {
 		args := `{"threadId":"` + target.ID + `"}`
 		if m := testRefRe.FindStringSubmatch(ref); m != nil {
-			args = fmt.Sprintf(`{"threadId":"%s","seq":%s,"offset":%s}`, target.ID, m[1], m[2])
+			args = fmt.Sprintf(`{"threadId":"%s","seq":%s,"offset":%s,"check":"%s"}`, target.ID, m[1], m[2], m[3])
 		}
 		r := e.call(chat, ToolReadThread, args, true)
 		require.False(t, r.IsError, r.Text)
@@ -39,7 +41,7 @@ func TestReadThreadContinuation(t *testing.T) {
 	uri := func(ref string) string {
 		u := "thread://" + target.ID
 		if m := testRefRe.FindStringSubmatch(ref); m != nil {
-			u = m[3]
+			u = m[4]
 		}
 		r := e.readURI(e.row(chat.ID), u)
 		require.False(t, r.IsError, r.Content)
@@ -67,7 +69,133 @@ func TestReadThreadContinuation(t *testing.T) {
 	}
 }
 
-// 合计超过上限时写明略去了哪些：默认与 beforeSeq 略去更早的，aroundSeq 略去更晚的。
+// 读完一段之后全文变了（密钥新增、轮换、删除，或正文被改写），续读必须拒绝，不能漏字或重复；没带校验值的续读同样拒绝。
+// 等长替换只看长度发现不了。从头重读则照常拼回。
+func TestReadThreadContinuationDetectsChange(t *testing.T) {
+	const short, long, same = "Kq7-synthetic", "Kq7-synthetic-rotated-value-55", "Wm2-synthetic"
+	filler := strings.Repeat("甲乙丙丁戊己庚辛壬癸", 790)
+	withSecret := func(v string) string {
+		return "开头 " + v + " " + filler + " " + v + strings.Repeat("子丑寅卯", 900)
+	}
+	plain := withSecret("明文")
+	for name, tc := range map[string]struct {
+		before, after         string
+		keysBefore, keysAfter vaultValues
+	}{
+		"新增密钥": {before: withSecret(long), after: withSecret(long), keysAfter: vaultValues{"K": long}},
+		"新增密钥跨在续读点": {before: strings.Repeat("字", maxSegmentRunes-9) + long + filler, after: strings.Repeat("字", maxSegmentRunes-9) + long + filler,
+			keysAfter: vaultValues{"K": long}},
+		"轮换密钥":  {before: withSecret(short), after: withSecret(short), keysBefore: vaultValues{"K": short}, keysAfter: vaultValues{"K": long}},
+		"删除密钥":  {before: withSecret(short), after: withSecret(short), keysBefore: vaultValues{"K": short}},
+		"插入正文":  {before: plain, after: "多" + plain},
+		"删除正文":  {before: plain, after: strings.TrimPrefix(plain, "开")},
+		"等长替换":  {before: plain, after: "改" + strings.TrimPrefix(plain, "开")},
+		"后文变长":  {before: plain, after: plain + "又写了一些"},
+		"等长新密钥": {before: withSecret(short), after: withSecret(same), keysBefore: vaultValues{"K": short}, keysAfter: vaultValues{"Z": same}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			chat := e.spaceChat(e.space("s", ""))
+			target := e.spaceWork(chat)
+			id := e.entry(target.ID, "", "assistant", tc.before, "stop", "", 1)
+			tool := func(args string) (string, bool) {
+				r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"`+args+`}`, true)
+				return r.Text, r.IsError
+			}
+			uri := func(query string) (string, bool) {
+				r := e.readURI(e.row(chat.ID), "thread://"+target.ID+query)
+				return r.Content, r.IsError
+			}
+			e.c.SetReadSecrets(fakeReadSecrets{}, tc.keysBefore)
+			first, isErr := tool("")
+			require.False(t, isErr, first)
+			ref := testRefRe.FindStringSubmatch(testPartRe.FindStringSubmatch(first)[6])
+			require.NotNil(t, ref)
+			resume := map[string]func() (string, bool){
+				"read_thread": func() (string, bool) {
+					return tool(fmt.Sprintf(`,"seq":%s,"offset":%s,"check":"%s"`, ref[1], ref[2], ref[3]))
+				},
+				"thread://": func() (string, bool) {
+					return uri(fmt.Sprintf("?seq=%s&offset=%s&check=%s", ref[1], ref[2], ref[3]))
+				},
+			}
+			for where, read := range resume {
+				text, isErr := read()
+				require.False(t, isErr, "%s：没有变化时照常续读：%.200s", where, text)
+			}
+
+			e.rewrite(target.ID, id, tc.after)
+			e.c.SetReadSecrets(fakeReadSecrets{}, tc.keysAfter)
+			fresh, isErr := tool("")
+			require.False(t, isErr, fresh)
+			now := testRefRe.FindStringSubmatch(testPartRe.FindStringSubmatch(fresh)[6])
+			require.NotNil(t, now)
+			for where, read := range resume {
+				text, isErr := read()
+				assert.True(t, isErr, where)
+				assert.True(t, strings.HasPrefix(text, CodeContentChanged+":"), "%s: %.200s", where, text)
+				assert.Contains(t, text, "offset 0", where)
+				assert.NotContains(t, text, now[3], "%s：不给出现在的校验值", where)
+			}
+			for where, read := range map[string]func() (string, bool){
+				"read_thread": func() (string, bool) { return tool(fmt.Sprintf(`,"seq":%s,"offset":%s`, ref[1], ref[2])) },
+				"thread://":   func() (string, bool) { return uri(fmt.Sprintf("?seq=%s&offset=%s", ref[1], ref[2])) },
+			} {
+				text, isErr := read()
+				assert.True(t, isErr && strings.HasPrefix(text, CodeInvalid+":"), "%s 没带校验值：%.200s", where, text)
+			}
+			rest, isErr := tool(fmt.Sprintf(`,"seq":%s,"offset":%s,"check":"%s"`, now[1], now[2], now[3]))
+			require.False(t, isErr, rest)
+			got := testPartRe.FindStringSubmatch(fresh)[5] + testPartRe.FindStringSubmatch(rest)[5]
+			want := tc.after
+			for k, v := range tc.keysAfter {
+				want = strings.ReplaceAll(want, v, "[REDACTED:"+k+"]")
+			}
+			assert.True(t, got == want, "从头重读应当拼回现在的全文")
+		})
+	}
+}
+
+// 全局助手的 read_thread：同样是按消息分块的文本、单段至多 8000 字、按校验值续读；内容不脱敏，能读的范围也不变。
+func TestAssistantReadThread(t *testing.T) {
+	e := newSpaceScopeEnv(t)
+	asst := e.assistant()
+	e.c.SetReadSecrets(fakeReadSecrets{}, vaultValues{"K": fakeVaultSecret})
+	body := "用 " + fakeVaultSecret + " 登录\n" + strings.Repeat("甲乙丙丁戊己庚辛壬癸", 900)
+	id := e.entry(e.other.ID, "", "assistant", body, "stop", "", 1)
+	read := func(args string) threads.HostToolResult {
+		return e.call(asst, ToolReadThread, `{"threadId":"`+e.other.ID+`"`+args+`}`, true)
+	}
+	first := read("")
+	require.False(t, first.IsError, first.Text)
+	m := testPartRe.FindStringSubmatch(first.Text)
+	require.NotNil(t, m, "%.300s", first.Text)
+	assert.Equal(t, []string{"0", strconv.Itoa(maxSegmentRunes)}, m[3:5])
+	ref := testRefRe.FindStringSubmatch(m[6])
+	require.NotNil(t, ref)
+	next := fmt.Sprintf(`,"seq":%s,"offset":%s,"check":"%s"`, ref[1], ref[2], ref[3])
+	rest := read(next)
+	require.False(t, rest.IsError, rest.Text)
+	assert.True(t, body == m[5]+testPartRe.FindStringSubmatch(rest.Text)[5], "拼回原文，不脱敏")
+	e.rewrite(e.other.ID, id, "改"+body)
+	assert.Equal(t, CodeContentChanged, errCodeOf(t, read(next)))
+
+	for where, id := range map[string]string{"别的项目": e.other.ID, "无项目": e.loose.ID, "runner": e.runner.ID, "Space 协调对话": e.bound.ID} {
+		r := e.call(asst, ToolReadThread, `{"threadId":"`+id+`"}`, true)
+		assert.False(t, r.IsError, "%s：%.200s", where, r.Text)
+	}
+}
+
+// 校验值只取决于脱敏后的内容：两个不同的密钥遮住后一样，校验值也一样，猜不出原文。
+func TestReadCheckOnRedactedText(t *testing.T) {
+	check := func(secret string) string {
+		return readCheck(redact.New([]redact.Value{{ID: "K", Secret: secret}}).Text("a " + secret + " b"))
+	}
+	assert.Equal(t, check("synthetic-one-1111"), check("synthetic-two-2222"))
+	assert.NotEqual(t, readCheck("ab", "c"), readCheck("a", "bc"))
+}
+
+// 合计超过上限时写明略去了哪些：默认与 beforeSeq 略去更早的；aroundSeq 先放锚点，再向两边取，两边都可能略去。
 func TestReadThreadOmitted(t *testing.T) {
 	e := newEnv(t, true)
 	asst := e.assistant()
@@ -85,6 +213,16 @@ func TestReadThreadOmitted(t *testing.T) {
 	assert.Contains(t, text, fmt.Sprintf("[seq %d ", seqs[0]))
 	text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[1]))
 	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread aroundSeq=%d]\n</untrusted", seqs[5], seqs[7], seqs[5]))
+
+	// 锚点之前的长消息已经够占满上限时，锚点也要读得到，补读才能前进
+	for _, i := range []int{6, 7} {
+		text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[i]))
+		assert.Contains(t, text, fmt.Sprintf("\n[seq %d ", seqs[i]))
+		assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：3 条，合计超过 40000 字；补读：read_thread beforeSeq=%d]\n[seq %d ", seqs[0], seqs[2], seqs[3], seqs[3]))
+	}
+	text = read(fmt.Sprintf(`"tail":30,"aroundSeq":%d`, seqs[3]))
+	assert.Contains(t, text, fmt.Sprintf("[已省略 seq %d–%d：1 条，合计超过 40000 字；补读：read_thread beforeSeq=%d]\n[seq %d ", seqs[0], seqs[0], seqs[1], seqs[1]))
+	assert.Contains(t, text, fmt.Sprintf("\n[已省略 seq %d–%d：2 条，合计超过 40000 字；补读：read_thread aroundSeq=%d]\n</untrusted", seqs[6], seqs[7], seqs[6]))
 }
 
 func TestReadThreadSeqErrors(t *testing.T) {
@@ -93,15 +231,17 @@ func TestReadThreadSeqErrors(t *testing.T) {
 	target := e.work("w")
 	seqs := e.addMsgs(target.ID, 2, func(int) string { return "12345" })
 	for args, code := range map[string]string{
-		`"offset":3`: CodeInvalid,
-		fmt.Sprintf(`"seq":%d,"beforeSeq":9`, seqs[0]): CodeInvalid,
-		fmt.Sprintf(`"seq":%d,"offset":5`, seqs[0]):    CodeInvalid,
-		fmt.Sprintf(`"seq":%d,"offset":-1`, seqs[0]):   CodeInvalid,
-		fmt.Sprintf(`"seq":%d`, seqs[1]+100):           CodeNotFound,
+		`"offset":3`:    CodeInvalid,
+		`"check":"abc"`: CodeInvalid,
+		fmt.Sprintf(`"seq":%d,"offset":3`, seqs[1]+100):                              CodeInvalid, // 没带校验值：不取正文就拒绝
+		fmt.Sprintf(`"seq":%d,"beforeSeq":9`, seqs[0]):                               CodeInvalid,
+		fmt.Sprintf(`"seq":%d,"offset":5,"check":"%s"`, seqs[0], readCheck("12345")): CodeInvalid,
+		fmt.Sprintf(`"seq":%d,"offset":-1`, seqs[0]):                                 CodeInvalid,
+		fmt.Sprintf(`"seq":%d`, seqs[1]+100):                                         CodeNotFound,
 	} {
 		assert.Equal(t, code, errCodeOf(t, e.call(asst, ToolReadThread, `{"threadId":"`+target.ID+`",`+args+`}`, true)), args)
 	}
-	r := e.call(asst, ToolReadThread, fmt.Sprintf(`{"threadId":"%s","seq":%d,"offset":4}`, target.ID, seqs[0]), true)
+	r := e.call(asst, ToolReadThread, fmt.Sprintf(`{"threadId":"%s","seq":%d,"offset":4,"check":"%s"}`, target.ID, seqs[0], readCheck("12345")), true)
 	assert.Contains(t, r.Text, fmt.Sprintf("[seq %d · user · 5 字 · 本段 4–5]\n5\n</untrusted", seqs[0]))
 }
 

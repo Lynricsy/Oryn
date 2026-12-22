@@ -1,7 +1,6 @@
 package coord
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -16,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
@@ -35,8 +35,6 @@ func (e *env) message(threadID, parent string, msg map[string]any) string {
 	require.NoError(e.t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: threadID}))
 	return id
 }
-
-func textBlocks(s string) []map[string]any { return []map[string]any{{"type": "text", "text": s}} }
 
 func toolCallMsg(name string, args any) map[string]any {
 	return map[string]any{"role": "assistant", "stopReason": "toolUse", "content": []map[string]any{
@@ -79,7 +77,7 @@ func TestReadThreadActivity(t *testing.T) {
 	}
 }
 
-var activityPartRe = regexp.MustCompile(`(?s)\n\[seq (\d+) · [^\n]*? · 本段 (\d+)–(\d+)\]\n(.*?)\n(?:…\[续读：read_thread_activity seq=(\d+) offset=(\d+)，还剩 \d+ 字\]\n)?</untrusted-thread-content>`)
+var activityPartRe = regexp.MustCompile(`(?s)\n\[seq (\d+) · [^\n]*? · 本段 (\d+)–(\d+)\]\n(.*?)\n(?:…\[续读：read_thread_activity seq=(\d+) offset=(\d+) check=([0-9a-f]{12})，还剩 \d+ 字\]\n)?</untrusted-thread-content>`)
 
 // 脱敏验收：凭据跨在分页边界上，出现在工具参数（含需要转义的上下文与嵌套）、工具结果与 bash 输出里；逐段读完，任何一段与
 // 拼回的全文都没有明文，也没有明文的片段。条目形态与 Core 实际落库的一致：bashExecution 里的 @s: 值与各处的 env 值都是明文。
@@ -115,7 +113,7 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 						if parts++; m[5] == "" {
 							break
 						}
-						args = fmt.Sprintf(`{"threadId":"%s","seq":%s,"offset":%s}`, target.ID, m[5], m[6])
+						args = fmt.Sprintf(`{"threadId":"%s","seq":%s,"offset":%s,"check":"%s"}`, target.ID, m[5], m[6], m[7])
 					}
 					assert.Greater(t, parts, 1)
 					for i := 0; i+partial <= len(secret); i++ {
@@ -127,10 +125,6 @@ func TestActivityRedactsAcrossPages(t *testing.T) {
 		}
 	}
 }
-
-type vaultValues map[string]string
-
-func (v vaultValues) AllStrict(context.Context) (map[string]string, error) { return v, nil }
 
 // 多行密钥出现在真实的工具输出形态里：每行带着 read、grep（`*` 标命中行）、cat -n 与 diff 加的前缀，或换成 CRLF。短行单独
 // 认不出来，只能整段遮住。
@@ -171,13 +165,86 @@ func TestActivityRedactsNumberedOutput(t *testing.T) {
 	}
 }
 
+// 续读之间密钥变化，或输出变长、被改写（等长也算），都要拒绝；规则与 read_thread 共用。
+func TestActivityContinuationDetectsChange(t *testing.T) {
+	output := "开头 " + fakeVaultSecret + strings.Repeat("输出一行\n", 2000)
+	for name, tc := range map[string]struct {
+		after string
+		keys  vaultValues
+	}{
+		"新增密钥": {after: output, keys: vaultValues{"K": fakeVaultSecret}},
+		"变长":   {after: output + "又一行"},
+		"等长替换": {after: "改" + strings.TrimPrefix(output, "开")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, true)
+			chat := e.spaceChat(e.space("s", ""))
+			target := e.spaceWork(chat)
+			e.c.SetReadSecrets(fakeReadSecrets{}, vaultValues{})
+			msg := func(text string) map[string]any {
+				return map[string]any{"role": "toolResult", "toolCallId": "tc_1", "toolName": "bash", "content": textBlocks(text)}
+			}
+			id := e.message(target.ID, "", msg(output))
+			read := func(args string) threads.HostToolResult {
+				return e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`"`+args+`}`, true)
+			}
+			m := activityPartRe.FindStringSubmatch(read("").Text)
+			require.NotEmpty(t, m)
+			next := fmt.Sprintf(`,"seq":%s,"offset":%s,"check":"%s"`, m[5], m[6], m[7])
+			require.False(t, read(next).IsError)
+
+			b, err := json.Marshal(map[string]any{"type": "message", "id": id, "message": msg(tc.after)})
+			require.NoError(t, err)
+			_, err = e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: target.ID, File: "s.jsonl", EntryID: id, Type: "message", Payload: b})
+			require.NoError(t, err)
+			e.c.SetReadSecrets(fakeReadSecrets{}, tc.keys)
+			assert.Equal(t, CodeContentChanged, errCodeOf(t, read(next)))
+			assert.Equal(t, CodeInvalid, errCodeOf(t, read(fmt.Sprintf(`,"seq":%s,"offset":%s`, m[5], m[6]))))
+		})
+	}
+}
+
+// 还没有结果的工具调用标明仍在进行；回合已经停下的标明已中断；有了结果就不再标。
+func TestActivityMarksOpenCalls(t *testing.T) {
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	setState := func(state string) {
+		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET state = ? WHERE id = ?`, state, target.ID)
+		require.NoError(t, err)
+	}
+	read := func() string {
+		r := e.call(chat, ToolReadThreadActivity, `{"threadId":"`+target.ID+`"}`, true)
+		require.False(t, r.IsError, r.Text)
+		return r.Text
+	}
+	call := func(id string) map[string]any {
+		return map[string]any{"type": "toolCall", "id": id, "name": "bash", "arguments": map[string]any{"command": id}}
+	}
+	result := func(parent, id string) string {
+		return e.message(target.ID, parent, map[string]any{"role": "toolResult", "toolCallId": id, "toolName": "bash", "content": textBlocks("ok " + id)})
+	}
+	old := e.message(target.ID, "", map[string]any{"role": "assistant", "content": []any{call("a")}})
+	old = result(old, "a")
+	id := e.message(target.ID, old, map[string]any{"role": "assistant", "content": []any{call("b"), call("c")}})
+	id = result(id, "b")
+	setState(threads.StateWorking)
+	assert.Contains(t, read(), "[seq 3 · toolCall · 仍在进行：1 个调用还没有结果 · ")
+	assert.Regexp(t, `\[seq 1 · toolCall · \d+ 字`, read(), "更早的调用已有结果，不标")
+	setState(threads.StateIdle)
+	assert.Contains(t, read(), "[seq 3 · toolCall · 已中断：1 个调用没有结果 · ")
+	result(id, "c")
+	setState(threads.StateWorking)
+	assert.NotContains(t, read(), "仍在进行")
+}
+
 // 库里的参数可能把 `<` `>` `&` 写成 \u003c 等，带这些字符的凭据仍要认出来。
 func TestActivityArgsEscapes(t *testing.T) {
 	const secret = `synthetic<&>"\value-77`
 	b, err := json.Marshal(map[string]any{"message": toolCallMsg("bash", map[string]any{"command": "echo '" + secret + "'"})})
 	require.NoError(t, err)
 	require.Contains(t, string(b), `\u003c\u0026`)
-	_, text, ok := activityText(redact.New([]redact.Value{{ID: "k", Secret: secret}}))(transcript.Entry{Type: "message", Payload: b})
+	_, text, ok := activityText(redact.New([]redact.Value{{ID: "k", Secret: secret}}), openCalls{})(transcript.Entry{Type: "message", Payload: b})
 	require.True(t, ok)
 	assert.Equal(t, `bash {"command":"echo '[REDACTED:k]'"}`, text)
 }

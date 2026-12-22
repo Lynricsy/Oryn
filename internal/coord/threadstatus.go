@@ -59,11 +59,12 @@ type linkedRepoItem struct {
 	WorkState *workStateItem `json:"workState,omitempty"`
 }
 
-// lastReplyItem 是最后一条 assistant 正文的开头；Chars 是全文长度，比 Text 长时用 read_thread 的 seq + offset 续读。
+// lastReplyItem 是最后一条 assistant 正文的开头；Chars 是全文长度，比 Text 长时用 read_thread 的 seq + offset + check 续读。
 type lastReplyItem struct {
 	Seq   int64  `json:"seq"`
 	Text  string `json:"text"`
 	Chars int    `json:"chars"`
+	Check string `json:"check"`
 }
 
 func toWorkState(w *apigen.ThreadWorkState) *workStateItem {
@@ -116,7 +117,7 @@ func (s *Service) lastReply(ctx context.Context, t db.Thread, red *redact.Redact
 			return true
 		}
 		text := red.Text(m.Text)
-		out = &lastReplyItem{Seq: e.Seq, Text: truncRunes(text, n), Chars: utf8.RuneCountInString(text)}
+		out = &lastReplyItem{Seq: e.Seq, Text: truncRunes(text, n), Chars: utf8.RuneCountInString(text), Check: readCheck(text)}
 		return false
 	})
 	return out, err

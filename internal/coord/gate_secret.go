@@ -9,8 +9,12 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/mcpprobe"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -93,7 +97,7 @@ func gateCardApprovable(card string) bool {
 }
 
 // errGateRequestGone 表示待批请求的原文已不在或过期：只能让 Bot 重新发起。
-var errGateRequestGone = errf(CodeNotAvailable, "the saved request is no longer available, so it was not run; the bot has to ask again")
+var errGateRequestGone = errf(gateFailExpired, "the saved request is no longer available, so it was not run; the bot has to ask again")
 
 // gateOriginal 返回记录 rv 重放用的原始请求。请求不含密钥、或是升级前留下的记录时就是 rv.Request；否则取加密原文并核对它
 // 与主人看到的卡片属于同一次请求。须在记录离开待批状态之前调用（之后原文已删除）。
@@ -114,7 +118,7 @@ func (s *Service) gateOriginal(ctx context.Context, rv db.GateReview) (string, e
 	plain, err := s.keeper.box.Open(gateSealName(rv.ID, rv.BotID, rv.ThreadID, rv.Surface, rv.Target, rv.Fingerprint, rv.Request, rv.Card), row.Sealed)
 	if err != nil {
 		slog.Warn("coord: 待批请求的原文与卡片对不上或解不开，不执行", "review", rv.ID, "err", err)
-		return "", errf(CodeInvalid, "the saved request does not match the card the owner approved, so it was not run")
+		return "", errf(gateFailMismatch, "the saved request does not match the card the owner approved, so it was not run")
 	}
 	return string(plain), nil
 }
@@ -126,11 +130,118 @@ func (s *Service) dropExpiredSealed(ctx context.Context) {
 	}
 }
 
-// maskExecError 遮掉执行错误里的密钥（上游可能回显参数）；取不到密钥时只留错误码。
+// maskExecError 遮掉不含密钥的请求的执行错误（仍可能带上别的凭据）；取不到密钥时只留错误码。
 func (s *Service) maskExecError(ctx context.Context, threadID string, err error) string {
 	red, rerr := s.gateRedactor(ctx, threadID)
 	if rerr != nil {
 		return errCode(err)
 	}
 	return red.Text(errMessage(err))
+}
+
+// 含密钥的请求重放失败时记下的错误码。上游可能在错误里回显参数，而密钥随时会被轮换（包括执行途中），按当前取值脱敏认不出
+// 旧值；所以这类请求的失败只留下面这些本地判定的类别与 HTTP 状态码，上游的原文不保存、不返回、不进日志。
+const (
+	gateFailConnect  = "connect_failed"
+	gateFailTimeout  = "timeout"
+	gateFailRejected = "upstream_rejected"
+	gateFailUpstream = "upstream_error"
+	gateFailAuth     = "not_authorized"
+	gateFailExpired  = "request_expired"
+	gateFailMismatch = "request_mismatch"
+	gateFailOther    = "execution_failed"
+)
+
+// gateFailText 是各错误码给主人与 Bot 看的说明；不在表里的错误一律按 gateFailOther。
+var gateFailText = map[string]string{
+	gateFailConnect:            "could not connect to the server, or the connection was lost before it answered",
+	gateFailTimeout:            "the server did not answer in time; the action may or may not have taken effect",
+	gateFailRejected:           "the server rejected the request",
+	gateFailUpstream:           "the server or the tool reported an error",
+	gateFailAuth:               "the server needs the owner to authorize it again",
+	gateFailExpired:            errGateRequestGone.Message,
+	gateFailMismatch:           "the saved request does not match the card the owner approved, so it was not run",
+	gateFailOther:              "it could not be completed",
+	CodeNotAvailable:           "the tool or operation is no longer available",
+	CodeInvalid:                "the request is not valid",
+	CodeForbidden:              "the operation is not allowed",
+	CodeNotFound:               "the target was not found",
+	CodeRateLimited:            "too many requests",
+	CodeCoordinatorUnavailable: "a service it needs is not available",
+}
+
+// GateExecError 是执行器给出的失败：Failure 与 Status 是本地判定的类别与 HTTP 状态码（没有时为 0），Err 是带上游说明的完整错误，
+// 只有不含密钥的请求才用它。
+type GateExecError struct {
+	Failure string
+	Status  int
+	Err     *Error
+}
+
+func (e *GateExecError) Error() string { return e.Err.Error() }
+func (e *GateExecError) Unwrap() error { return e.Err }
+
+// MCPGateError 把 orbs.ReplayMCP 的错误换成执行器的错误：服务器已不在配置里 → not_available，其余 → upstream_failed，并附上类别。
+func MCPGateError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, orbs.ErrMCPServerGone) {
+		return errf(CodeNotAvailable, "%s", err.Error())
+	}
+	out := &GateExecError{Failure: gateFailOther, Err: errf(CodeUpstreamFailed, "%s", err.Error())}
+	pe, ok := errors.AsType[*mcpprobe.Error](err)
+	switch {
+	case errors.Is(err, orbs.ErrMCPNotAuthorized):
+		out.Failure = gateFailAuth
+	case errors.Is(err, orbs.ErrMCPToolFailed):
+		out.Failure = gateFailUpstream
+	case !ok:
+	case pe.Reason == mcpprobe.ReasonConnect:
+		out.Failure = gateFailConnect
+	case pe.Reason == mcpprobe.ReasonTimeout:
+		out.Failure = gateFailTimeout
+	case pe.Reason == mcpprobe.ReasonHTTP && pe.Status/100 == 4:
+		out.Failure, out.Status = gateFailRejected, pe.Status
+	default:
+		out.Failure, out.Status = gateFailUpstream, pe.Status
+	}
+	return out
+}
+
+// sealedExecError 把含密钥的请求的执行失败换成只有本地错误码、固定说明与 HTTP 状态码的错误。
+func sealedExecError(err error) error {
+	code, status := errCode(err), 0
+	if ge, ok := errors.AsType[*GateExecError](err); ok {
+		code, status = ge.Failure, ge.Status
+	} else if n, ok := strings.CutPrefix(code, "http_"); ok {
+		// oryn 面：REST 没给错误码时是 http_<状态码>（apiError）
+		if status, _ = strconv.Atoi(n); status/100 == 4 {
+			code = gateFailRejected
+		} else {
+			code = gateFailUpstream
+		}
+	}
+	text, ok := gateFailText[code]
+	if !ok {
+		code, text = gateFailOther, gateFailText[gateFailOther]
+	}
+	if status != 0 {
+		text += " (HTTP " + strconv.Itoa(status) + ")"
+	}
+	return errf(code, "%s", text)
+}
+
+// gateCarriesSecret 报告待批请求是否含密钥。recorded 是记录里的请求：出卡时认出密钥的都是脱敏形式；原文形式的（不含密钥，或
+// 升级前留下的）再按当前取值看一遍，取不到密钥时当作含有。须在执行之前调用。
+func (s *Service) gateCarriesSecret(ctx context.Context, threadID, recorded string) bool {
+	if _, sealed := parseMaskedGateRequest(recorded); sealed {
+		return true
+	}
+	red, err := s.gateRedactor(ctx, threadID)
+	if err != nil {
+		return true
+	}
+	_, found := red.RawJSON(json.RawMessage(recorded))
+	return found
 }

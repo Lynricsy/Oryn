@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -472,7 +473,8 @@ func (s *Service) continueReply(ctx context.Context, t db.Thread, reply string, 
 				return true
 			}
 			if text := red.Text(m.Text); strings.HasPrefix(text, head) {
-				out = fmt.Sprintf("read_thread threadId=%s seq=%d offset=%d，还剩 %d 字", t.ID, e.Seq, maxReportRunes, utf8.RuneCountInString(text)-maxReportRunes)
+				out = fmt.Sprintf("%s，还剩 %d 字", toolRef(ToolReadThread)("threadId", t.ID, "seq", strconv.FormatInt(e.Seq, 10),
+					"offset", strconv.Itoa(maxReportRunes), "check", readCheck(text)), utf8.RuneCountInString(text)-maxReportRunes)
 				return false
 			}
 			looked++
@@ -483,7 +485,7 @@ func (s *Service) continueReply(ctx context.Context, t db.Thread, reply string, 
 		slog.Warn("coord: 查找回报正文的条目失败", "thread", t.ID, "err", err)
 	}
 	if out == "" {
-		out = fmt.Sprintf("回复超过 %d 字；先用 read_thread threadId=%s 找到它的 seq，再带 offset=%d 续读", maxReportRunes, t.ID, maxReportRunes)
+		out = fmt.Sprintf("回复超过 %d 字，这里只有开头；用 read_thread threadId=%s 从头读", maxReportRunes, t.ID)
 	}
 	return out
 }
