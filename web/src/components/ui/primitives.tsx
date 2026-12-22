@@ -1223,6 +1223,11 @@ const FRIENDLY_CODES = [
 	// Bot 导入导出（M47）
 	"import_in_progress",
 	"bot_memory_unavailable",
+	"question_answered",
+	"question_dismissed",
+	"question_withdrawn",
+	"question_expired",
+	"question_closed",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];

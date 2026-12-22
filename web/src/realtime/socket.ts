@@ -512,6 +512,21 @@ export class RealtimeClient {
 		for (const cb of [...this.projectRepoListeners]) cb(projectId);
 	}
 
+	/** 提问卡变更的监听者：收到 `owner_questions.changed` 与每次连接建立时调用。 */
+	private readonly ownerQuestionsListeners = new Set<() => void>();
+
+	/** 订阅「待答的提问卡可能变了」。返回取消订阅。 */
+	onOwnerQuestionsChanged(cb: () => void): () => void {
+		this.ownerQuestionsListeners.add(cb);
+		return () => {
+			this.ownerQuestionsListeners.delete(cb);
+		};
+	}
+
+	private emitOwnerQuestionsChanged() {
+		for (const cb of [...this.ownerQuestionsListeners]) cb();
+	}
+
 	/** 项目待办变更的监听者：收到 `project_todos.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
 	private readonly projectTodosListeners = new Set<
 		(projectId: string | null) => void
@@ -1109,6 +1124,7 @@ export class RealtimeClient {
 				this.emitSshChanged();
 				this.emitProjectRepoChanged(null);
 				this.emitProjectTodosChanged(null);
+				this.emitOwnerQuestionsChanged();
 				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
@@ -1640,6 +1656,9 @@ export class RealtimeClient {
 				return;
 			case "project_repo.changed":
 				this.emitProjectRepoChanged(msg.projectId);
+				return;
+			case "owner_questions.changed":
+				this.emitOwnerQuestionsChanged();
 				return;
 			case "project_todos.changed":
 				this.emitProjectTodosChanged(msg.projectId);

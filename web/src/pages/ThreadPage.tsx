@@ -42,6 +42,7 @@ import { FileDropOverlay, useFileDrop } from "../components/composer/FileDrop";
 import { ThinkingAura } from "../components/composer/ThinkingAura";
 import { DesktopLiveCard } from "../components/desktop/DesktopLiveCard";
 import { useChromeSides } from "../components/layout/WindowControls";
+import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
 import {
@@ -1120,6 +1121,9 @@ export function ThreadScreen({
 										/>
 									)}
 									{!coordinator && <RunnerOfflineNotice threadId={threadId} />}
+									{coordinator && space && (
+										<OwnerQuestions threadId={threadId} />
+									)}
 									{dockNotice}
 									<QueueBar threadId={threadId} />
 									<AboveEditorWidgets threadId={threadId} />

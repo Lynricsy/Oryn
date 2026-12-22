@@ -30,7 +30,7 @@ import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
 export const OPTION =
 	"rounded-lg border px-3 py-2 text-left text-sm transition-colors duration-150";
 export const OPTION_IDLE = "border-border bg-panel/60 hover:bg-hover";
-const OPTION_ON = "border-accent bg-accent-soft";
+export const OPTION_ON = "border-accent bg-accent-soft";
 
 type AskRequest =
 	| ExtensionUiRequestOf<"ask">

@@ -1,0 +1,154 @@
+/**
+ * 提问卡：回答只结带着 id 的那一张、推荐项不预选、晚到的提交说明原因、问题按纯文本显示、另一个打开的页面跟着更新，以及
+ * 侧栏外的收件箱入口能看到。数据走 mock 后端，WS 换成可手动触发的监听。
+ */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useRealtimeOwnerQuestionsSync } from "../../api/owner-question-queries";
+import i18n from "../../i18n";
+import { parseOrynMessage } from "../../lib/oryn-message";
+import { M9_IDS, ownerQuestions } from "../../mock/fixtures";
+import { MockServer } from "../../mock/server";
+import { InboxPage } from "../../pages/InboxPage";
+import { toastsStore } from "../../state/toasts";
+import { QuestionLine } from "../transcript/QuestionLine";
+import { OwnerQuestions } from "./OwnerQuestions";
+
+const [choice, free] = ownerQuestions.map((q) => q.id) as [string, string];
+let server: MockServer;
+let posts: { url: string; body: unknown }[];
+const listeners = new Set<() => void>();
+const client = {
+	onOwnerQuestionsChanged: (cb: () => void) => {
+		listeners.add(cb);
+		return () => listeners.delete(cb);
+	},
+};
+
+beforeEach(() => {
+	posts = [];
+	server = new MockServer();
+	vi.stubGlobal(
+		"fetch",
+		async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			if (req.method === "POST")
+				posts.push({ url: req.url, body: await req.clone().json() });
+			return (
+				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
+			);
+		},
+	);
+});
+
+afterEach(() => {
+	cleanup();
+	listeners.clear();
+	vi.unstubAllGlobals();
+});
+
+function Page() {
+	useRealtimeOwnerQuestionsSync(client);
+	return <OwnerQuestions threadId={M9_IDS.spaceChat} />;
+}
+
+/** 一个打开的页面：各有自己的查询缓存。 */
+function openPage(ui = <Page />) {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { container } = render(
+		<QueryClientProvider client={qc}>
+			<MemoryRouter>{ui}</MemoryRouter>
+		</QueryClientProvider>,
+	);
+	const card = (id: string) =>
+		container.querySelector<HTMLElement>(`[data-question-id="${id}"]`);
+	const shown = async (id: string) => {
+		await waitFor(() => expect(card(id)).not.toBeNull());
+		return within(card(id) as HTMLElement);
+	};
+	return { container, card, shown };
+}
+
+const submit = () => i18n.t("space.questions.submit");
+
+describe("OwnerQuestions", () => {
+	it("推荐项不预选；提交带卡片 id，只结这一张；另一个打开的页面同步撤掉", async () => {
+		const a = openPage();
+		const b = openPage();
+		const card = await a.shown(choice);
+		await b.shown(choice);
+		const radios = card.getAllByRole<HTMLInputElement>("radio");
+		expect(radios.map((r) => r.checked)).toEqual([false, false]);
+		expect(card.getByText(i18n.t("ui.recommended"))).toBeTruthy();
+		const btn = card.getByRole<HTMLButtonElement>("button", { name: submit() });
+		expect(btn.disabled).toBe(true);
+		fireEvent.click(radios[1] as HTMLElement);
+		fireEvent.click(btn);
+		await waitFor(() => expect(a.card(choice)).toBeNull());
+		expect(posts).toHaveLength(1);
+		expect(posts[0]?.url).toContain(`/owner-questions/${choice}/answer`);
+		expect(posts[0]?.body).toEqual({
+			threadId: M9_IDS.spaceChat,
+			selected: [1],
+			text: "",
+		});
+		expect(a.card(free)).not.toBeNull();
+		for (const cb of listeners) cb();
+		await waitFor(() => expect(b.card(choice)).toBeNull());
+		expect(b.card(free)).not.toBeNull();
+	});
+
+	it("别的页面已经答过：晚到的提交不成功，说明原因并撤掉卡片", async () => {
+		const a = openPage();
+		const b = openPage();
+		const mine = await a.shown(free);
+		const late = await b.shown(free);
+		fireEvent.click(
+			mine.getByRole("button", { name: i18n.t("space.questions.dismiss") }),
+		);
+		await waitFor(() => expect(a.card(free)).toBeNull());
+		fireEvent.change(late.getByRole("textbox"), { target: { value: "v2" } });
+		fireEvent.click(late.getByRole("button", { name: submit() }));
+		await waitFor(() => expect(b.card(free)).toBeNull());
+		expect(toastsStore.getState().toasts.map((t) => t.text)).toContain(
+			i18n.t("errors.question_dismissed"),
+		);
+	});
+
+	it("问题、选项与结果只按纯文本显示：不生成链接与图片", async () => {
+		const page = openPage();
+		const card = await page.shown(free);
+		expect(
+			card.getByText(/\[发布说明\]\(https:\/\/example\.com\/notes\)/),
+		).toBeTruthy();
+		expect(page.container.querySelector("a, img")).toBeNull();
+
+		const msg = parseOrynMessage(
+			`[Oryn question ${free} · automatic] answered by the owner\nnote\n${JSON.stringify({ question: "![x](https://e.com/a.png)", selected: ["[a](https://e.com)"], text: "<img src=x>" })}`,
+		);
+		if (!msg) throw new Error("没有认出提问结果");
+		const { container } = render(<QuestionLine msg={msg} />);
+		expect(container.querySelector("a, img")).toBeNull();
+		for (const s of [
+			"![x](https://e.com/a.png)",
+			"[a](https://e.com)",
+			"<img src=x>",
+		])
+			expect(screen.getByText(s)).toBeTruthy();
+	});
+
+	it("收件箱列出待答的提问并带到 Space 页", async () => {
+		openPage(<InboxPage />);
+		const link = await screen.findByRole("link", { name: /要用什么标题/ });
+		expect(link.getAttribute("href")).toBe(`/space/${M9_IDS.space}`);
+	});
+});
