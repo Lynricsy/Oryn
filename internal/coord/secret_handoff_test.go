@@ -145,7 +145,7 @@ func TestSecretHandoffRefused(t *testing.T) {
 	e := newEnv(t, false)
 	cs := e.useChatSecrets()
 	sp := e.space("Alpha", "")
-	target := e.work("target")
+	target := e.workIn(sp, "target")
 	text := "deploy with token=" + handoffValue + "; then report"
 	every := map[string]any{"action": "set", "mode": "new_thread", "name": "nightly", "kind": "every", "every": "1h", "prompt": text}
 
