@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/research"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -102,6 +104,74 @@ func TestResearcherProfile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, prof.Tools, 5)
 	assert.Equal(t, "mcp-research", prof.MCPToken, "只有研究凭据")
+}
+
+// 研究员不带顾问：全局 config.yml 与主 Bot 都开着也一样，四条管线都如此；其它协调对话的顾问设置不变。
+func TestResearcherAdvisorOff(t *testing.T) {
+	e, fr := researchEnv(t, true)
+	e.c.SetAgentConfig(fakeHome{"config.yml": []byte("advisor:\n  enabled: true\n")}, nil)
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	_, err = e.c.SetBotAdvisor(e.ctx, bots.PrimaryID, new(true))
+	require.NoError(t, err)
+	for _, p := range []struct{ role, pipeline string }{
+		{research.RoleWeb, research.PipelineWeb},
+		{research.RolePrivate, research.PipelineMine},
+		{research.RolePrivate, research.PipelineInternal},
+		{research.RolePrivate, research.PipelineMCP},
+	} {
+		id, err := e.c.EnsureResearcher(e.ctx, p.role)
+		require.NoError(t, err)
+		fr.set(p.role, p.pipeline)
+		prof, err := e.c.AgentProfile(e.ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, new(false), prof.Advisor, p.pipeline)
+	}
+
+	advisor := func(id string) *bool {
+		t.Helper()
+		prof, err := e.c.AgentProfile(e.ctx, id)
+		require.NoError(t, err)
+		return prof.Advisor
+	}
+	assert.Equal(t, new(true), advisor(main.ID), "主 Bot 按自己的设置")
+	_, err = e.c.SetBotAdvisor(e.ctx, bots.PrimaryID, nil)
+	require.NoError(t, err)
+	assert.Nil(t, advisor(main.ID), "主线跟随全局")
+	assert.Nil(t, advisor(e.assistant().ID), "手动对话跟随全局")
+	assert.Nil(t, advisor(e.space("s", "").ThreadID), "Space 协调者由协调宿主的覆盖层决定")
+}
+
+// 复用已有研究员对话的运行同样不带顾问：每条运行都启动新的 agent，每一次的初始化帧都关掉它；工作线程的启动帧不碰顾问。
+func TestResearcherAdvisorOffOnReuse(t *testing.T) {
+	e, _ := researchEnv(t, false)
+	id, err := e.c.EnsureResearcher(e.ctx, research.RoleWeb)
+	require.NoError(t, err)
+	advisorValues := func(p apigen.LinkCtlAgentStartParams) []any {
+		var out []any
+		for _, fr := range p.InitFrames {
+			if fr["type"] == "set_setting" && fr["path"] == "advisor.enabled" {
+				out = append(out, fr["value"])
+			}
+		}
+		return out
+	}
+	for run := 1; run <= 2; run++ {
+		require.NoError(t, e.c.DeliverResearch(e.ctx, research.RoleWeb, "rsr_"+strconv.Itoa(run), "hello"))
+		require.Eventually(t, func() bool { return len(e.orbs.Starts(id)) == run }, 10*time.Second, 20*time.Millisecond)
+		assert.Equal(t, []any{false}, advisorValues(e.orbs.Starts(id)[run-1]), "第 %d 次启动", run)
+		require.Eventually(t, func() bool {
+			e.c.StopResearcher(e.ctx, research.RoleWeb)
+			return e.c.ResearcherCold(e.ctx, research.RoleWeb)
+		}, 10*time.Second, 50*time.Millisecond)
+	}
+	again, err := e.c.EnsureResearcher(e.ctx, research.RoleWeb)
+	require.NoError(t, err)
+	assert.Equal(t, id, again, "两次运行是同一条对话")
+
+	w := e.work("hello")
+	require.Eventually(t, func() bool { return len(e.orbs.Starts(w.ID)) > 0 }, 10*time.Second, 20*time.Millisecond)
+	assert.Empty(t, advisorValues(e.orbs.Starts(w.ID)[0]))
 }
 
 func TestResearcherToolGate(t *testing.T) {

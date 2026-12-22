@@ -331,6 +331,57 @@ func TestEngineBudgetCap(t *testing.T) {
 	assert.Equal(t, 1, f.host.deliveries())
 }
 
+// 公网与私有两条研究员对话并存时，今日花费是两条合计：主模型、子代理（顾问也记成子代理）与联网搜索都算，前一天与
+// 其它对话的不算；上限判断与设置页用同一个数，达到后不再发起，提高上限后恢复。
+func TestBudgetCountsBothResearchers(t *testing.T) {
+	f := newFixture(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := f.st.DB.ExecContext(f.ctx, q, args...)
+		require.NoError(t, err)
+	}
+	for id, role := range map[string]any{"T-web": RoleWeb, "T-private": RolePrivate, "T-other": nil} {
+		exec(`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind, hidden, research)
+			VALUES (?, 'auto', 'idle', 0, 'd', 1, 1, 'assistant', 1, ?)`, id, role)
+	}
+	midnight := time.Date(2026, 11, 22, 0, 0, 0, 0, time.Local)
+	for i, u := range []struct {
+		thread, purpose string
+		at              time.Time
+		cost            float64
+		sub             bool
+	}{
+		{"T-web", "", midnight, 0.1, false},
+		{"T-web", "", f.clk.Now(), 0.2, true},
+		{"T-web", "web-search", f.clk.Now(), 0.4, false},
+		{"T-private", "", f.clk.Now(), 0.8, false},
+		{"T-private", "", midnight.Add(-time.Millisecond), 16, false},
+		{"T-other", "", f.clk.Now(), 32, false},
+	} {
+		exec(`INSERT INTO usage_records (thread_id, entry_seq, ts, purpose, cost_usd, is_subagent) VALUES (?, ?, ?, ?, ?, ?)`,
+			u.thread, i+1, u.at.UnixMilli(), u.purpose, u.cost, u.sub)
+	}
+	f.host.threads = []string{"T-web", "T-private"}
+	f.enable(func(in *apigen.ResearchSettings) { in.DailyUsd = 1.5 })
+	tp := f.topic("t", "q")
+	f.due(tp.ID)
+
+	env, err := f.s.Settings(f.ctx)
+	require.NoError(t, err)
+	assert.InDelta(t, 1.5, env.SpentTodayUsd, 0.001)
+	assert.True(t, env.Capped)
+	f.s.step(f.ctx)
+	assert.Zero(t, f.host.deliveries(), "达到上限不再发起")
+	assert.Equal(t, []string{"budget: Background research paused for today"}, f.note.posts)
+
+	f.enable(func(in *apigen.ResearchSettings) { in.DailyUsd = 1.6 })
+	env, err = f.s.Settings(f.ctx)
+	require.NoError(t, err)
+	assert.False(t, env.Capped)
+	f.s.step(f.ctx)
+	assert.Equal(t, 1, f.host.deliveries(), "没到上限照常发起")
+}
+
 func TestEngineOneRunPerRole(t *testing.T) {
 	f := newFixture(t)
 	f.enable()

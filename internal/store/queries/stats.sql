@@ -613,10 +613,12 @@ DELETE FROM orb_setup_runs WHERE rowid IN (
 -- name: DeleteBudgetAlertsBefore :execrows
 DELETE FROM budget_alerts WHERE created_at < @before;
 
--- Spend of the given threads since a timestamp (M26 background research daily cap).
+-- Spend of the given threads since a timestamp (M26 background research daily cap): every request in their usage, subagents,
+-- advisors and web searches included.
+-- The slice comes last: written before @from_ts, the expanded plain `?` would take its number (?2 = the second thread id).
 -- name: SumUsageCostForThreads :one
 SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) FROM usage_records
-WHERE thread_id IN (sqlc.slice('thread_ids')) AND ts >= @from_ts;
+WHERE ts >= @from_ts AND thread_id IN (sqlc.slice('thread_ids'));
 
 -- name: ThreadUsageTotals :one
 -- One thread's all-time cost (subagents included) and failed tool calls, from the quarter-hour rollups.
