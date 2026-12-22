@@ -5,17 +5,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
-import type { Device, Scenario } from "./web-csp-probe";
-
-type Point = readonly [number, number];
-
-interface Kit {
-	dragOn(page: Page, from: Point, to: Point): Promise<void>;
-}
-
-function assert(ok: unknown, why: string): asserts ok {
-	if (!ok) throw new Error(why);
-}
+import { dragOn } from "./annotate.ts";
+import { assert, type Device, type Scenario } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
@@ -309,7 +300,7 @@ async function copyState(d: Device, thread: string, id: string) {
 /** 每个线程最近一次看到的非空草稿：发送会清空草稿。 */
 const lastDraft = new Map<string, string>();
 
-export function redactionScenarios({ dragOn }: Kit): Scenario[] {
+export function redactionScenarios(): Scenario[] {
 	const tool = (d: Device, name: string) =>
 		d.page
 			.getByRole("toolbar", { name: "标注工具" })

@@ -214,6 +214,8 @@ const html = (await readFile(join(dist, "index.html"), "utf8")).replace(
 	`<head>${script}`,
 );
 const output = createWriteStream(artifact, { flags: "a" });
+// 提供的是 mock 构建：vite.csp.ts 据此只报告 CSP、不拦截，否则上面的内联观察器跑不了
+process.env.VITE_MOCK = "1";
 await preview({
 	build: { outDir: dist },
 	preview: { host: "::", port: Number(port), strictPort: true },
