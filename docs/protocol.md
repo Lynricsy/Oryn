@@ -6947,6 +6947,7 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 - **修订号**：每份各一个，从 0 开始，每次写入（含清空）加一。`baseRevision` 与当前值不符 → 409 `conflict`，不写入。主人清空之后，协调者手里基于旧版的改写会被拒绝，清掉的内容不会写回来。
 - **协调者的工具**（只在 Space 协调者的工具表里）：`read_space_notes{}` 返回两份的最新内容与修订号；`update_space_notes{text, baseRevision}` 改写自己的那份，每次调用无论成败记一条 `update_space_notes` 操作记录，限 10 次 / 10 分钟、200 次 / 24 小时。没有写 `ownerNotes` 的工具。
 - **脱敏**：`notes` 载入系统提示词与经 `read_space_notes` 返回之前都先脱敏（规则同线程内容）；取不到脱敏用的密钥时，系统提示词里只写原因、agent 照常启动，`read_space_notes` 报 `coordinator_unavailable`。`ownerNotes` 与 `goal` 一样原样给出。
+- **全局助手与 Bot**：都能经 `oryn` 的 `getSpaceNotes` 读到所有 Space 的两份笔记，不脱敏，带不可信包裹；只能读，不能写或清空。这是主人已明确接受的例外，不同于 M56“只影响 Space 协调者”的原约定。别的 Space 的协调者没有 `oryn`，`read_space_notes` 只读自己的 Space；访问令牌的白名单里没有这个接口，工作线程读不到。
 - **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
 - **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
 - 界面把 `notes` 按纯文本显示，不渲染 Markdown。
