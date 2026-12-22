@@ -220,6 +220,14 @@ const definitions = [
 		combos: [],
 	},
 	{
+		id: "export",
+		scope: "thread",
+		title: "actions.export",
+		icon: "download",
+		keywords: "export download markdown json html 导出 下载 对话",
+		combos: [],
+	},
+	{
 		id: "archive",
 		scope: "thread",
 		title: "actions.archive",

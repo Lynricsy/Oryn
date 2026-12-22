@@ -2116,6 +2116,7 @@
 		"abortRun": "中止当前运行",
 		"fork": "从当前线程分叉（Fork）",
 		"share": "分享当前线程",
+		"export": "导出当前对话",
 		"archive": "归档当前线程",
 		"record": "录制快捷键：{{name}}",
 		"cancelRecord": "取消录制：{{name}}",
@@ -11115,6 +11116,42 @@
 		"open": "打开",
 		"download": "下载",
 		"refUnavailable": "对象不存在或无权查看"
+	},
+	"threadExport": {
+		"action": "导出…",
+		"title": "导出对话",
+		"format": "格式",
+		"formats": {
+			"md": "Markdown",
+			"json": "JSON",
+			"html": "HTML"
+		},
+		"formatHint": {
+			"md": "正文与折叠的工具摘要",
+			"json": "原始条目，含思考与完整工具详情",
+			"html": "可离线打开的单个网页"
+		},
+		"range": "范围",
+		"all": "整段对话",
+		"allHint": "从第一条消息到最新",
+		"from": "从某条提问开始",
+		"fromHint": "到最新消息为止",
+		"fromLabel": "起始提问",
+		"imageOnly": "（无文字）",
+		"loadedOnly": "只列出当前已加载的提问；在对话里向上翻可加载更早的。",
+		"scope": "包含当前分支的消息；不含子 agent 对话与被回退的分支。",
+		"jsonWarning": "JSON 保留全部原始字段，没有按公开分享的规则清理。",
+		"submit": "导出",
+		"submitAnyway": "仍然导出",
+		"submitLatest": "导出最新内容",
+		"preparing": "正在生成文件…",
+		"findingsHint": "这些内容会写进导出的文件。检查过再继续；否则先在对话里处理。",
+		"ack": "我已检查，仍然导出",
+		"changed": "内容已变化",
+		"changedHint": "上次确认后对话有更新，没有下载文件。请重新检查下面的最新结果。",
+		"clean": "最新内容里没有发现疑似密钥。",
+		"until": "扫描截至条目 #{{seq}}",
+		"done": "已导出 {{name}}"
 	},
 	"shareSheet": {
 		"action": "分享…",
