@@ -202,6 +202,32 @@ export interface JsonBlock extends BlockBase {
 	/** 展开显示的层数，更深的先收起。 */
 	collapsedDepth: number;
 }
+export interface TreeNode {
+	title: string;
+	icon?: ViewIcon;
+	/** 尾部短文字；给了 `tone` 时显示成状态标签。 */
+	meta?: string;
+	tone?: Tone;
+	children: TreeNode[];
+}
+export interface TreeBlock extends BlockBase {
+	type: "tree";
+	nodes: TreeNode[];
+	/** 展开显示的层数，更深的先收起。 */
+	collapsedDepth: number;
+	/** 超过 `TREE_MAX_NODES` 没有显示的节点数。 */
+	omitted: number;
+	/** 有节点深于 `TREE_MAX_LEVELS` 层，已并到最深一层。 */
+	flattened: boolean;
+}
+export type ChecklistState = "done" | "doing" | "todo";
+export interface ChecklistBlock extends BlockBase {
+	type: "checklist";
+	items: { title: string; description?: string; state: ChecklistState }[];
+	/** 全部条目里已完成的条数与总条数（含没有显示的）。 */
+	done: number;
+	total: number;
+}
 /** 不认识的块类型（契约比客户端新，或模型写错）：显示类型名与原块里的文字。 */
 export interface UnknownBlock extends BlockBase {
 	type: "unknown";
@@ -270,6 +296,8 @@ export type LeafBlock =
 	| CodeBlock
 	| DiffBlock
 	| JsonBlock
+	| TreeBlock
+	| ChecklistBlock
 	| UnknownBlock
 	| FormBlock
 	| ActionsBlock
@@ -302,6 +330,10 @@ export const VIEW_TOOL_UI = "render_ui";
 export const VIEW_TOOL_HTML = "render_html";
 /** 容器最多嵌套的层数（C2）。 */
 export const MAX_CONTAINER_DEPTH = 3;
+/** `tree` 显示的节点数与层数上限、`checklist` 显示的条数上限（与 schema/view-tools.json 一致）。 */
+export const TREE_MAX_NODES = 200;
+export const TREE_MAX_LEVELS = 8;
+export const CHECKLIST_MAX_ITEMS = 50;
 
 const TONES: readonly Tone[] = [
 	"neutral",
@@ -537,6 +569,45 @@ function jsonValue(v: unknown): unknown {
 	} catch {
 		return v;
 	}
+}
+
+/**
+ * 把按显示顺序平铺的节点（各带 `depth`）搭成树：父节点是前面最近的、`depth` 更小的节点，跳级的 `depth` 不留空层。
+ * 流式中 `depth` 晚于 `title` 到达，没有时先不显示，免得在根层闪一下。
+ */
+function treeNodes(
+	raw: unknown,
+	partial: boolean,
+): Pick<TreeBlock, "nodes" | "omitted" | "flattened"> {
+	const all = arr(raw);
+	const nodes: TreeNode[] = [];
+	const ancestors: { depth: number; node: TreeNode }[] = [];
+	let flattened = false;
+	for (const it of all.slice(0, TREE_MAX_NODES)) {
+		if (!isObj(it)) continue;
+		const title = str(it.title, 200);
+		const depth = num(it.depth) ?? (partial ? undefined : 0);
+		if (!title || depth === undefined) continue;
+		const node: TreeNode = { title, children: [] };
+		const icon = oneOf(it.icon, VIEW_ICONS);
+		if (icon) node.icon = icon;
+		const meta = str(it.meta, 80);
+		if (meta) node.meta = meta;
+		const tone = oneOf(it.tone, TONES);
+		if (tone) node.tone = tone;
+		while ((ancestors.at(-1)?.depth ?? -1) >= depth) ancestors.pop();
+		if (ancestors.length >= TREE_MAX_LEVELS) {
+			flattened = true;
+			ancestors.length = TREE_MAX_LEVELS - 1;
+		}
+		(ancestors.at(-1)?.node.children ?? nodes).push(node);
+		ancestors.push({ depth, node });
+	}
+	return {
+		nodes,
+		omitted: Math.max(0, all.length - TREE_MAX_NODES),
+		flattened,
+	};
 }
 
 function normalizeLeaf(
@@ -842,6 +913,45 @@ function normalizeLeaf(
 				value: jsonValue(raw.value),
 				collapsedDepth: clamp(Math.round(num(raw.collapsedDepth) ?? 2), 0, 10),
 			};
+		case "tree": {
+			const tree = treeNodes(raw.nodes, partial);
+			if (!tree.nodes.length) return null;
+			return {
+				type: "tree",
+				path,
+				...tree,
+				collapsedDepth: clamp(
+					Math.round(num(raw.collapsedDepth) ?? 2),
+					0,
+					TREE_MAX_LEVELS - 1,
+				),
+			};
+		}
+		case "checklist": {
+			const items = arr(raw.items).flatMap((it) => {
+				if (!isObj(it)) return [];
+				const title = str(it.title, 200);
+				const state = oneOf(it.state, ["done", "doing", "todo"] as const);
+				// 流式中 state 晚于 title 到达：先不显示，免得已完成的条目闪一下未完成
+				if (!title || (partial && !state)) return [];
+				const item: ChecklistBlock["items"][number] = {
+					title,
+					state: state ?? "todo",
+				};
+				const description = str(it.description, 400);
+				if (description) item.description = description;
+				return [item];
+			});
+			return items.length
+				? {
+						type: "checklist",
+						path,
+						items: items.slice(0, CHECKLIST_MAX_ITEMS),
+						done: items.filter((it) => it.state === "done").length,
+						total: items.length,
+					}
+				: null;
+		}
 		case "form": {
 			const fields: FormField[] = [];
 			const names = new Set<string>();
