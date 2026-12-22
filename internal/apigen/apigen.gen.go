@@ -21503,6 +21503,9 @@ type Thread struct {
 	Main  *bool     `json:"main,omitempty"`
 	Model *ModelRef `json:"model,omitempty"`
 
+	// Muted 静音（`threads.muted`）：这条线程不发通知（推送、通知渠道、应用内提示）；待答请求仍可在收件箱里作答。Space 协调者与 Bot 用 `create_thread` 派出的线程缺省静音（带 `notify` 时不静音），其 orb 内 `thread.create` 的子线程继承、fork 不继承。用 `ThreadPatch.muted` 开关。不是时省略
+	Muted *bool `json:"muted,omitempty"`
+
 	// OrbID 所在 orb；orb 被删除后省略（只读浏览；有 `workspace` 时发消息即恢复工作区）
 	OrbID *OrbID `json:"orbId,omitempty"`
 
@@ -21793,7 +21796,10 @@ type ThreadPatch struct {
 	Archived *bool    `json:"archived,omitempty"`
 	Color    *string  `json:"color,omitempty"`
 	Labels   []string `json:"labels,omitempty"`
-	Pinned   *bool    `json:"pinned,omitempty"`
+
+	// Muted 静音 / 取消静音。只对 `kind = work` 的线程有效
+	Muted  *bool `json:"muted,omitempty"`
+	Pinned *bool `json:"pinned,omitempty"`
 
 	// Shipped `true` 标记为已交付（记 `shippedAt`，未归档则同时归档）；`false` 清除标记（M9）
 	Shipped *bool `json:"shipped,omitempty"`

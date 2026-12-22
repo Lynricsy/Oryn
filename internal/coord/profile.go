@@ -478,7 +478,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		"keepLast":      integer(`mode "new_thread": keep the newest N unarchived run threads (1-50, default 5; older finished run threads are archived and their orbs removed automatically). Cannot be lowered later.`),
 	}
 	createProps := obj{
-		"prompt":        str("The full task for the new thread."),
+		"prompt": str("The full task for the new thread."),
+		"notify": boolean("By default the owner gets no notifications from the threads you start, not even when one fails or needs their input: " +
+			"you get the report, so tell the owner what they need to know or answer. Pass true only when the owner wants to be notified by this thread directly."),
 		"project":       str("Project name (default: the Space's project)."),
 		"title":         str("Placeholder title shown until the thread names itself (it is then renamed automatically, like any other thread)."),
 		"model":         str("Model as provider/id."),

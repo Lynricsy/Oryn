@@ -314,8 +314,8 @@ func (q *Queries) GetPushSubscriptionByEndpoint(ctx context.Context, endpoint st
 }
 
 const insertNotification = `-- name: InsertNotification :execrows
-INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, bot_id, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, bot_id, created_at, read_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 ON CONFLICT DO NOTHING
 `
 
@@ -330,11 +330,13 @@ type InsertNotificationParams struct {
 	Request   *string `json:"request"`
 	BotID     *string `json:"botId"`
 	CreatedAt int64   `json:"createdAt"`
+	ReadAt    *int64  `json:"readAt"`
 }
 
 // Returns 0 rows affected when an open notification for the same (thread_id, request_id) exists.
 // link: in-app path of a notification without a thread (NULL when thread_id is set).
 // bot_id: the sending bot of a room notification (its avatar); NULL otherwise.
+// read_at: set for the pending request of a muted thread, which is stored already read; NULL otherwise.
 func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertNotification,
 		arg.ID,
@@ -347,6 +349,7 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		arg.Request,
 		arg.BotID,
 		arg.CreatedAt,
+		arg.ReadAt,
 	)
 	if err != nil {
 		return 0, err

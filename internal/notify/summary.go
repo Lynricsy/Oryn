@@ -94,13 +94,17 @@ func (s *Service) runSummary(ctx context.Context, threadID string, pt *pendingTi
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(set.NotifySummaryTimeoutMs)*time.Millisecond)
 	defer cancel()
+	title := ""
+	if th, err := s.th.Get(ctx, threadID); err == nil {
+		if muted(th) {
+			// 静音线程不发完成通知，不必花一次模型调用
+			return
+		}
+		title = s.threadTitle(ctx, th)
+	}
 	source := s.lastAssistantText(ctx, threadID)
 	if strings.TrimSpace(source) == "" {
 		return
-	}
-	title := ""
-	if th, err := s.th.Get(ctx, threadID); err == nil {
-		title = s.threadTitle(ctx, th)
 	}
 	text, err := summarize(ctx, s.cfg.Summary, summaryModelRef(set), deref(set.NotifySummaryThinkingLevel), title, source)
 	if err != nil {
