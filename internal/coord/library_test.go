@@ -229,5 +229,6 @@ func TestSystemPromptFiles(t *testing.T) {
 	assert.Contains(t, p, "generate_image saves its images under ~/tmp/")
 	sp := SystemPrompt(&apigen.Space{Name: "Alpha"}, "", "T-2", true)
 	assert.NotContains(t, sp, "~/library")
-	assert.Contains(t, sp, "do not use the read or write tools")
+	assert.Contains(t, sp, "local://<N>.log")
+	assert.Contains(t, sp, "Never use the write tool")
 }

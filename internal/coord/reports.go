@@ -483,9 +483,13 @@ func (s *Service) linkedItems(ctx context.Context, threadID string) []int64 {
 	return out
 }
 
-// redacted 返回文本字段都脱敏后的正文。
+// redacted 返回给 Space 协调者的正文：文本字段都脱敏，标题去掉 Nerd 字形图标。red 为 nil（其它回报对象）时原样返回：
+// 标题上的图标 Web 要用。
 func (b reportBody) redacted(red *redact.Redactor) reportBody {
-	b.Title, b.Reply, b.Error, b.Question = red.Text(b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
+	if red == nil {
+		return b
+	}
+	b.Title, b.Reply, b.Error, b.Question = readTitle(red, b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
 	return b
 }
 

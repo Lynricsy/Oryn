@@ -128,7 +128,7 @@ func TestSpaceReadRedactsBeforeTruncating(t *testing.T) {
 	chat := e.spaceChat(e.space("s", ""))
 	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
-	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxMessageRunes-10)+fakeChatSecret, "stop", "", 1)
+	e.entry(target.ID, "", "assistant", strings.Repeat("字", maxSegmentRunes-10)+fakeChatSecret, "stop", "", 1)
 	r := e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
 	require.False(t, r.IsError, r.Text)
 	assert.NotContains(t, r.Text, fakeChatSecret[:6])

@@ -75,7 +75,8 @@ func TestAssistantMessagesSpace(t *testing.T) {
 	assert.Equal(t, "send_message", acts[0].Action)
 	assert.Equal(t, sp.ThreadID, deref(acts[0].TargetThreadID))
 
-	details(t, e.call(asst, ToolReadThread, `{"threadId":"`+sp.ThreadID+`"}`, true))
+	r = e.call(asst, ToolReadThread, `{"threadId":"`+sp.ThreadID+`"}`, true)
+	require.False(t, r.IsError, r.Text)
 	assert.Equal(t, CodeInvalid, errCodeOf(t, e.call(asst, ToolSendMessage, `{"space":"Alpha","threadId":"`+sp.ThreadID+`","message":"x"}`, true)))
 	assert.Equal(t, CodeSpaceNotFound, errCodeOf(t, e.call(asst, ToolSendMessage, `{"space":"Nope","message":"x"}`, true)))
 }
