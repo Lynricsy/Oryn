@@ -32,6 +32,7 @@ import {
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime } from "../../lib/format";
+import { useUnsaved } from "../../lib/leave-page";
 
 const DEFAULT_ADDRESS = "my.1password.com";
 
@@ -147,6 +148,12 @@ function AccountForm({
 	const [secretKey, setSecretKey] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState<Error | null>(null);
+	useUnsaved(
+		address !== (account?.address ?? DEFAULT_ADDRESS) ||
+			email !== (account?.email ?? "") ||
+			secretKey !== "" ||
+			password !== "",
+	);
 	const body = {
 		address: address.trim(),
 		email: email.trim(),
@@ -159,6 +166,7 @@ function AccountForm({
 		<GroupPanel>
 			<form
 				id={formId}
+				data-draft-kept=""
 				className="flex flex-col gap-4"
 				onSubmit={(e) => {
 					e.preventDefault();

@@ -27,6 +27,7 @@ import {
 	GroupRow,
 } from "../../../components/ui/workbench";
 import { formatDateTime } from "../../../lib/format";
+import { useUnsaved } from "../../../lib/leave-page";
 import { FieldMessage, type GateEditor } from "./gate-ui";
 
 const DAY = 86_400_000;
@@ -51,6 +52,7 @@ export function GateInstructions({
 	const schedules = useSchedules({}, kind === "allow");
 	const [text, setText] = useState("");
 	const [expiry, setExpiry] = useState<Expiry>("never");
+	useUnsaved(text.trim() !== "");
 	const field = kind === "allow" ? "allowInstructions" : "blockInstructions";
 	const texts =
 		kind === "allow"
@@ -222,6 +224,7 @@ export function GateInstructions({
 						mono={false}
 						rows={2}
 						data-gate-add={kind}
+						data-draft-kept=""
 						aria-label={t(`gateSettings.${kind}.add`)}
 						aria-invalid={tooLong || (errorRow < 0 && !!errorText) || undefined}
 						placeholder={t(`gateSettings.${kind}.placeholder`)}

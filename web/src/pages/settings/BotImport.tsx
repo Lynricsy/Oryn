@@ -60,6 +60,7 @@ import {
 import { botPath, botSettingsPath } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { isImeKeyEvent } from "../../lib/ime";
+import { useUnsaved } from "../../lib/leave-page";
 import { describeSchedule } from "../../lib/schedule";
 
 type BotOnboardingTrigger = Schemas["BotOnboardingTrigger"];
@@ -341,6 +342,7 @@ function JsonSource({
 				aria-label={t("botImport.json.label")}
 				placeholder={t("botImport.json.placeholder")}
 				spellCheck={false}
+				data-draft-kept=""
 				value={text}
 				onChange={(e) => {
 					setText(e.target.value);
@@ -869,13 +871,19 @@ function PreviewStep({
 }): ReactNode {
 	const { t } = useTranslation();
 	const run = useImportBots();
-	const [choices, setChoices] = useState(() => initialChoices(preview));
+	const [initial] = useState(() => initialChoices(preview));
+	const [choices, setChoices] = useState(initial);
+	useUnsaved(JSON.stringify(choices) !== JSON.stringify(initial));
 	const count = preview.bots.filter((b) =>
 		willImport(b, choices[b.key]),
 	).length;
 	const src = preview.source;
 	return (
-		<div data-testid="bot-import-preview" className="flex flex-col gap-5">
+		<div
+			data-testid="bot-import-preview"
+			data-draft-kept=""
+			className="flex flex-col gap-5"
+		>
 			<Callout
 				tone="warn"
 				icon="alert"
@@ -1179,7 +1187,10 @@ export function BotImportPage(): ReactNode {
 		params.get("from") === "templates" ? "templates" : "json",
 	);
 	const [text, setText] = useState("");
+	/** 已经导入过的那份 */
+	const [imported, setImported] = useState("");
 	const [stage, setStage] = useState<Stage>({ step: "source" });
+	useUnsaved(text.trim() !== "" && text !== imported);
 	const preview = usePreviewBotImport();
 	const runPreview = (pkg: unknown, template = false) =>
 		preview.mutate(pkg, {
@@ -1272,9 +1283,10 @@ export function BotImportPage(): ReactNode {
 					pkg={stage.pkg}
 					preview={stage.preview}
 					onBack={() => setStage({ step: "source" })}
-					onDone={(report) =>
-						setStage({ step: "report", report, template: stage.template })
-					}
+					onDone={(report) => {
+						if (!stage.template) setImported(text);
+						setStage({ step: "report", report, template: stage.template });
+					}}
 				/>
 			)}
 			{stage.step === "report" && (

@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AskQuestion } from "../../omp/types";
 import { answerUi } from "../../state/actions";
+import { clearAskDrafts } from "../../state/ask-drafts";
 import { UiRequestCard } from "./UiRequestCard";
 
 vi.mock("../../state/actions", async (importOriginal) => ({
@@ -40,7 +41,11 @@ const BOTH: AskQuestion = {
 	multi: true,
 };
 
-beforeEach(() => vi.mocked(answerUi).mockClear());
+beforeEach(() => {
+	vi.mocked(answerUi).mockClear();
+	// 各用例的请求 id 相同，真实的不会重复
+	clearAskDrafts();
+});
 
 const pick = (label: string) =>
 	fireEvent.click(screen.getByLabelText(new RegExp(`^${label}`)));

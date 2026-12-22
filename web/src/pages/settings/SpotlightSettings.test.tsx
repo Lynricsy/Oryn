@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hasRegisteredUnsaved } from "../../lib/leave-page";
 import { readConfigDoc } from "../../lib/omp-config";
 import { agentFetch, home, resetHome } from "./agent/agent-config-mock";
 import SpotlightSettings from "./SpotlightSettings";
@@ -78,6 +79,19 @@ const click = (name: string) =>
 	fireEvent.click(screen.getByRole("button", { name }));
 
 describe("Spotlight 实验", () => {
+	it("选项改过没保存：离开先确认；改回原样、保存成功后不问", async () => {
+		setup({ "config.yml": "spotlight:\n  timeoutMs: 1000\n" });
+		await toggle();
+		expect(hasRegisteredUnsaved()).toBe(false);
+		input("超时（毫秒）", "2000");
+		expect(hasRegisteredUnsaved()).toBe(true);
+		input("超时（毫秒）", "1000");
+		expect(hasRegisteredUnsaved()).toBe(false);
+		input("超时（毫秒）", "2000");
+		click("保存");
+		await waitFor(() => expect(hasRegisteredUnsaved()).toBe(false));
+	});
+
 	it("启停仅写非默认值，保留文件注释和用户的压缩设置", async () => {
 		setup({
 			"config.yml": "# keep\ncompaction: {spotlightTargetTokens: 70000}\n",

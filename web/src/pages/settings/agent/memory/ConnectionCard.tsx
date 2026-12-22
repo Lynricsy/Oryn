@@ -24,6 +24,7 @@ import {
 	GroupRow,
 } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
+import { useUnsaved } from "../../../../lib/leave-page";
 import { EnvFileDialog } from "./EnvFileDialog";
 import { MemoryError } from "./errors";
 import { secToMs } from "./shared";
@@ -52,6 +53,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 	useEffect(() => setUrl(settings.hindsightUrl ?? ""), [settings.hindsightUrl]);
 	const trimmed = url.trim();
 	const dirty = trimmed !== (settings.hindsightUrl ?? "");
+	useUnsaved(dirty);
 	const save = () =>
 		put.mutate({
 			enabled: settings.enabled,
@@ -103,6 +105,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 			</GroupList>
 			<GroupPanel>
 				<form
+					data-draft-kept=""
 					onSubmit={(e) => {
 						e.preventDefault();
 						if (dirty) save();

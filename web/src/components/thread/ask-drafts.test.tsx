@@ -2,11 +2,18 @@
  * 单条提问写到一半的回答：换页卸载后再回来接着写，只回到自己那条提问；自己提交、忽略后用完；在别处作答或过期时能取回文字，
  * 不带到下一条提问上；密码不留、离开前确认。
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	renderHook,
+	screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needsLeaveConfirm } from "../../lib/leave-page";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { clearAskDrafts } from "../../state/ask-drafts";
 import {
 	getThreadStore,
 	resetThreadStores,
@@ -59,6 +66,7 @@ const type = (value: string) => fireEvent.change(box(), { target: { value } });
 beforeEach(() => {
 	T = `T-ask-${++n}`;
 	resetThreadStores();
+	clearAskDrafts();
 	vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -109,6 +117,144 @@ describe.each(["input", "editor", "ask"] as const)("%s 提问", (method) => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 	});
+});
+
+const STEPS = [
+	{ id: "a", question: "叫什么名字？", options: [{ label: "甲" }] },
+	{ id: "b", question: "发给谁？", options: [{ label: "乙" }] },
+];
+const stepsReq = () => ({ ...request("ask"), questions: STEPS }) as never;
+const formReq = (fields: string) =>
+	({
+		type: "extension_ui_request",
+		id: `r${++n}`,
+		method: "form",
+		html: `<form><h3>发布前确认</h3>${fields}</form>`,
+	}) as ExtensionUiRequest;
+const NOTE = `<label>说明 <textarea name="note"></textarea></label>`;
+const VERSION = `<fieldset><legend>选哪版</legend>
+	<label><input type="radio" name="v" value="A"> A</label>
+	<label><input type="radio" name="v" value="B"> B</label></fieldset>`;
+const field = (name: string) =>
+	document.querySelector(`[name="${name}"]`) as HTMLInputElement;
+const write = (name: string, value: string) =>
+	fireEvent.change(field(name), { target: { value } });
+const stored = () => sessionStorage.getItem("oryn.askDrafts") ?? "";
+
+describe("表单提问", () => {
+	it("换页卸载后回来接着填，不用先确认；提交的就是接着填的内容", () => {
+		setPending(T, [formReq(NOTE + VERSION)]);
+		const view = show(T);
+		write("note", LONG);
+		fireEvent.click(screen.getByRole("radio", { name: "B" }));
+		expect(needsLeaveConfirm()).toBe(false);
+		view.unmount();
+		show(T);
+		expect(field("note")).toHaveValue(LONG);
+		expect(screen.getByRole("radio", { name: "B" })).toBeChecked();
+		fireEvent.click(screen.getByRole("button", { name: "提交" }));
+		expect(realtime.uiResponse).toHaveBeenCalledWith(
+			T,
+			expect.objectContaining({ data: { note: LONG, v: "B" } }),
+		);
+		expect(stored()).not.toContain(LONG);
+	});
+
+	it("在别处作答：只取回写过的文字；同名字段的下一张表单是空的", () => {
+		const next = formReq(NOTE);
+		setPending(T, [formReq(NOTE + VERSION), next]);
+		show(T);
+		write("note", LONG);
+		fireEvent.click(screen.getByRole("radio", { name: "B" }));
+		setPending(T, [next]);
+		expect(field("note")).toHaveValue("");
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent("发布前确认");
+		expect(lost).toHaveTextContent(LONG);
+	});
+
+	it("只勾了选项：提问没了就清掉，不提示", () => {
+		setPending(T, [formReq(VERSION)]);
+		show(T);
+		fireEvent.click(screen.getByRole("radio", { name: "B" }));
+		expect(stored()).toContain(T);
+		setPending(T, []);
+		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
+		expect(stored()).not.toContain(T);
+	});
+
+	it.each([
+		["密码框", `<label>进门用 <input type="password" name="x"></label>`],
+		["题干要密钥", `<label>API Key： <input name="x"></label>`],
+		["字段名是令牌", `<label>填这里 <input name="access_token"></label>`],
+	])("%s：不留草稿、离开先确认、不取回；其余字段照常保留", (_, secret) => {
+		const name = secret.includes("access_token") ? "access_token" : "x";
+		setPending(T, [formReq(NOTE + secret)]);
+		const view = show(T);
+		write("note", LONG);
+		write(name, "占位值");
+		expect(needsLeaveConfirm()).toBe(true);
+		expect(stored()).toContain(LONG);
+		expect(stored()).not.toContain("占位值");
+		view.unmount();
+		show(T);
+		expect(field("note")).toHaveValue(LONG);
+		expect(field(name)).toHaveValue("");
+		write(name, "占位值");
+		setPending(T, []);
+		expect(screen.getByTestId("ask-lost-answer")).not.toHaveTextContent(
+			"占位值",
+		);
+	});
+
+	it("题干只是提到密钥：换页还在，但不写进 sessionStorage", () => {
+		setPending(T, [
+			formReq(`<label>密钥放在哪个文件里？ <input name="x"></label>`),
+		]);
+		const view = show(T);
+		write("x", LONG);
+		expect(needsLeaveConfirm()).toBe(false);
+		expect(stored()).not.toContain(LONG);
+		view.unmount();
+		show(T);
+		expect(field("x")).toHaveValue(LONG);
+	});
+});
+
+it("分步提问在别处作答：各题写过的文字按题取回，不替它作答", () => {
+	setPending(T, [stepsReq()]);
+	show(T);
+	type(LONG);
+	fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+	type("发给自己");
+	setPending(T, []);
+	const lost = screen.getByTestId("ask-lost-answer");
+	expect(lost).toHaveTextContent("叫什么名字？（共 2 题）");
+	expect(lost).toHaveTextContent(LONG);
+	expect(lost).toHaveTextContent("发给谁？ 发给自己");
+	expect(realtime.uiResponse).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
+	expect(stored()).not.toContain(LONG);
+});
+
+it("刷新页面：读回这个标签页存下的草稿，形状不对的丢弃", async () => {
+	setPending(T, [request("editor")]);
+	show(T);
+	type(LONG);
+	const saved = JSON.parse(stored());
+	sessionStorage.setItem(
+		"oryn.askDrafts",
+		JSON.stringify({ ...saved, bad: [{ reqId: 1 }], worse: "x" }),
+	);
+	vi.resetModules();
+	// 草稿在模块加载时读回：重新加载一份模块才等于刷新页面，静态导入测不到
+	const fresh = await import("../../state/ask-drafts");
+	const { result } = renderHook(() =>
+		["bad", "worse", T].map((id) => fresh.useAskDrafts(id)),
+	);
+	expect(result.current[0]).toEqual([]);
+	expect(result.current[1]).toEqual([]);
+	expect(result.current[2]?.map(fresh.writtenText)).toEqual([LONG]);
 });
 
 it("提问超时：写的内容留着可取回", () => {

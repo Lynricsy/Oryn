@@ -2,11 +2,11 @@
  * 「现在换页会不会打断主人、丢掉没保存的内容」（T48 助手请求打开对象时用）。
  * 默认不安全：只有明确列出的页面、没有弹层、焦点不在输入处、没有改动过的内容时才可以自动换页，新增页面不登记就不会自动跳。
  * 判断只看 DOM 的通用特征（角色、可编辑元素、`data-*` 标记），不认具体组件：
- * - `data-draft-kept`：内容存在页面之外（输入框草稿），或此刻与已保存的一致，换页不丢；
+ * - `data-draft-kept`：不必再按元素判断——内容存在页面之外（输入框草稿）、此刻与已保存的一致，或表单已用 `useUnsaved` 登记；
  * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）；
  * - `data-leave-free`：此刻里面没有会丢的内容的模态层（命令面板、快答浮层、没改过的编辑对话框），换页不用问。
  * 搜索框里的字不算内容；写请求成功后，已经随请求存下的字也不再算没保存。
- * 整页表单另用 `useUnsaved` 登记自己有没有改动，页内链接与后退据此拦下（`components/layout/LeaveGuard.tsx`）。
+ * 要手动保存的整页表单都用 `useUnsaved` 登记自己有没有改动，页内链接与后退据此拦下（`components/layout/LeaveGuard.tsx`）。
  */
 import type { TFunction } from "i18next";
 import type { Middleware } from "openapi-fetch";
