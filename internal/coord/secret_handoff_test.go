@@ -160,6 +160,16 @@ func TestSecretHandoffRefused(t *testing.T) {
 			{ToolSendMessage, map[string]any{"threadId": target.ID, "message": text}},
 			{ToolSetSchedule, every},
 		}
+		if who == "space" {
+			calls = append(calls, []struct {
+				name string
+				args any
+			}{
+				{ToolAskOwner, map[string]any{"question": text}},
+				{ToolAskOwner, map[string]any{"question": "x", "options": []map[string]any{{"label": text}, {"label": "b"}}}},
+				{ToolWithdrawQuestion, map[string]any{"questionId": "oqs_x", "reason": text}},
+			}...)
+		}
 		if who == "assistant" {
 			calls = append(calls, []struct {
 				name string
