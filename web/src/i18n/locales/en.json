@@ -11679,10 +11679,33 @@
 		"bodyLabel": "Comment",
 		"bodyPlaceholder": "What should the agent change?",
 		"private": "Private review draft: stays on this device and is never posted to GitHub",
+		"moved": "Position may have changed",
+		"overview": {
+			"title": "All line comments",
+			"empty": "No comments",
+			"moved": "{{n}} could not be matched to their original position (the line changed, was removed, or appears in several places). They are still sent to the agent with the quoted text and a note that the position may have changed."
+		},
+		"unsaved": {
+			"title": "Unfinished comments",
+			"resume": "Resume comment ({{n}})",
+			"continue": "Resume",
+			"discard": "Discard",
+			"discardTitle": "Discard this unsaved comment?",
+			"discardBody": "What you wrote will be lost."
+		},
+		"store": {
+			"saveFailed": "Not saved: this device's storage is full or not writable. Your text is still here; copy it, or free up space and save again.",
+			"draftFailed": "What you are writing can't be stored on this device right now (storage full or not writable) and will be lost if you close or reload the page. Copy it first.",
+			"changeFailed": "Not changed: this device's storage is full or not writable",
+			"sentFailed": "Added {{n}} comments to the composer, but couldn't record that on this device (storage full or not writable); they will show as unsent after a reload"
+		},
 		"handoff": {
 			"button": "Send to agent ({{n}})",
 			"done": "Added {{n}} comments to the composer",
-			"none": "No comments to send (ones that no longer match the diff are marked outdated)",
+			"doneMoved": "Added {{n}} comments to the composer; {{moved}} could not be matched to their original position, so the quoted text and “that position may have changed” are included",
+			"again": "Send again ({{n}})",
+			"none": "No comments to send",
+			"moved": "was at {{at}}; that position may have changed, so go by the quoted text below",
 			"title": "Please address these review comments ({{n}} total):",
 			"repo": "## Repo: {{repo}}",
 			"commit": "commit {{sha}}",

@@ -2208,18 +2208,21 @@ func (q *Queries) SumUsageCost(ctx context.Context, arg SumUsageCostParams) (flo
 
 const sumUsageCostForThreads = `-- name: SumUsageCostForThreads :one
 SELECT CAST(COALESCE(SUM(cost_usd), 0) AS REAL) FROM usage_records
-WHERE thread_id IN (/*SLICE:thread_ids*/?) AND ts >= ?2
+WHERE ts >= ?1 AND thread_id IN (/*SLICE:thread_ids*/?)
 `
 
 type SumUsageCostForThreadsParams struct {
-	ThreadIds []*string `json:"threadIds"`
 	FromTs    int64     `json:"fromTs"`
+	ThreadIds []*string `json:"threadIds"`
 }
 
-// Spend of the given threads since a timestamp (M26 background research daily cap).
+// Spend of the given threads since a timestamp (M26 background research daily cap): every request in their usage, subagents,
+// advisors and web searches included.
+// The slice comes last: written before @from_ts, the expanded plain `?` would take its number (?2 = the second thread id).
 func (q *Queries) SumUsageCostForThreads(ctx context.Context, arg SumUsageCostForThreadsParams) (float64, error) {
 	query := sumUsageCostForThreads
 	var queryParams []interface{}
+	queryParams = append(queryParams, arg.FromTs)
 	if len(arg.ThreadIds) > 0 {
 		for _, v := range arg.ThreadIds {
 			queryParams = append(queryParams, v)
@@ -2228,7 +2231,6 @@ func (q *Queries) SumUsageCostForThreads(ctx context.Context, arg SumUsageCostFo
 	} else {
 		query = strings.Replace(query, "/*SLICE:thread_ids*/?", "NULL", 1)
 	}
-	queryParams = append(queryParams, arg.FromTs)
 	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var column_1 float64
 	err := row.Scan(&column_1)
