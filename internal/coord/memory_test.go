@@ -346,5 +346,5 @@ func TestReadThreadSeq(t *testing.T) {
 	assert.False(t, r.IsError, r.Text)
 	// Space 协调者仍只能读工作线程
 	r = e.call(e.spaceChat(sp), ToolReadThread, `{"threadId":"`+other.ID+`"}`, true)
-	assert.True(t, strings.HasPrefix(r.Text, CodeInvalidTarget+":"), r.Text)
+	assert.True(t, strings.HasPrefix(r.Text, CodeForbidden+":"), r.Text)
 }

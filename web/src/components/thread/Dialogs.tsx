@@ -70,6 +70,7 @@ import { toolResultIdOf } from "../../state/thread-reducer";
 import { uiStore, useUi } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { AttachmentPublishButton } from "../share/AttachmentPublish";
+import { ExportDialog } from "../share/ExportDialog";
 import { ShareDialog } from "../share/ShareDialog";
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import {
@@ -2244,6 +2245,11 @@ export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 			return <AttachmentsDialog threadId={threadId} onClose={close} />;
 		case "share":
 			return <ShareDialog threadId={threadId} onClose={close} />;
+		case "export":
+			// 换线程时整个重建：扫描结果与确认指纹只对原线程有效
+			return (
+				<ExportDialog key={threadId} threadId={threadId} onClose={close} />
+			);
 		case "setupLog":
 			return (
 				<SetupLogDialog

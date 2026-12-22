@@ -42,6 +42,7 @@ export type DialogState =
 	| { kind: "debug" }
 	| { kind: "attachments" }
 	| { kind: "share" }
+	| { kind: "export" }
 	| { kind: "setupLog"; orbId: string; run: Schemas["OrbSetupRun"] };
 
 export type PanelTab =

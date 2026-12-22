@@ -589,6 +589,10 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 	if n == 0 {
 		return errNotFound("项目不存在")
 	}
+	// 项目的线程可能因此离开某个 Space 协调者的范围
+	if s.Schedules != nil && s.Schedules.Service != nil {
+		s.Schedules.Service.ScopeChanged(context.WithoutCancel(ctx))
+	}
 	if s.SSH != nil && s.SSH.Service != nil {
 		s.SSH.Service.ForgetHosts(sshHosts)
 	}
