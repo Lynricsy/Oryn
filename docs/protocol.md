@@ -4108,7 +4108,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 错误：`invalid_request` 400（文本为空或超过 2000 字符、PATCH 三个字段都没给、`threadId` 不是本项目的工作线程）；`not_found` 404（项目或待办不存在）；`project_archived` 409（已归档项目的写操作，读照常）；`todo_limit` 409（项目已有 500 条）。
 
-全局助手的 API 策略：`listProjectTodos`、`listProjectTodoSpaceEdits` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡。
+全局助手的 API 策略：`listProjectTodos` 只读；`createProjectTodo`、`updateProjectTodo`、`reorderProjectTodos` 直接执行；`deleteProjectTodo`、`clearDoneProjectTodos` 要确认卡；`listProjectTodoSpaceEdits` 不开放。
 
 ### Space 协调者的工具
 

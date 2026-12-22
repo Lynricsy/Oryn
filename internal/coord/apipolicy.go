@@ -167,7 +167,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// projects
 	set("projects", opRead, none, "listProjects", "getProject", "getProjectRepo", "listProjectRepoRefs", "listProjectRepoCommits",
 		"getProjectRepoCommit", "getProjectRepoCommitAvatars", "getProjectRepoCommitDiff", "getProjectRepoTree", "getProjectRepoBlob", "listProjectSnapshots",
-		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos", "listProjectTodoSpaceEdits",
+		"listProjectAgentConfigFiles", "getProjectAgentConfigFile", "listProjectSecrets", "listProjectTodos",
 		"listProjectLinks", "searchProjectFiles")
 	set("projects", opWrite, none, "createProject", "syncProjectRepo", "createProjectHostedRepo", "deleteProjectSnapshots",
 		"putProjectAgentConfigFile", "deleteProjectAgentConfigFile", "createProjectTodo", "updateProjectTodo", "reorderProjectTodos",
@@ -188,6 +188,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
 		"deleteProjectTodo", "clearDoneProjectTodos", "deleteProjectLink")
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
+	// Space 协调者对待办的改动记录只给主人看；助手对待办的权限不随 M56 变化
+	set("projects", opDeny, deny("the owner reviews the Space coordinator's changes in the web UI"), "listProjectTodoSpaceEdits")
 
 	// spaces
 	set("spaces", opRead, none, "listSpaces", "getSpace", "getSpaceProgress", "getSpaceNotes")
