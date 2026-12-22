@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/todos"
 )
@@ -237,6 +239,44 @@ func TestSpaceTodosFailClosed(t *testing.T) {
 		assert.True(t, strings.HasPrefix(r.Text, CodeCoordinatorUnavailable+":"), r.Text)
 	}
 	assert.Equal(t, int64(0), s.get(v.ID).Revision)
+}
+
+// 真实密钥库里有一条密文损坏：待办的读写都拒绝，错误里没有密钥的名字与值、待办内容，也看不出有没有待办。
+func TestSpaceTodosFailClosedOnUnreadableSecret(t *testing.T) {
+	const value = "meadow.lantern.quartz.4471" // 合成值，按格式认不出来
+	for name, corrupt := range map[string]string{
+		"对话密钥": `UPDATE chat_secrets SET value_enc = x'00'`,
+		"密钥库":  `UPDATE secrets SET value_enc = x'00'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTodoSpace(t)
+			box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+			require.NoError(t, err)
+			cs, vault := s.useChatSecrets(), secrets.NewVault(s.st, box)
+			s.c.SetReadSecrets(cs, vault)
+			_, _, err = cs.Create(s.ctx, secrets.ChatCreate{Name: "one-key", Scope: secrets.ChatScopeGlobal, Value: value})
+			require.NoError(t, err)
+			_, err = vault.Put(s.ctx, "TWO_KEY", secrets.ModeEnv, value, nil)
+			require.NoError(t, err)
+			s.exec(t, corrupt)
+
+			empty := s.do(ToolListTodos, map[string]any{}).Text
+			v := s.owner(s.project, "body "+value)
+			got := s.do(ToolListTodos, map[string]any{}).Text
+			assert.Equal(t, empty, got, "有没有待办，错误都一样")
+			for _, text := range []string{got,
+				s.do(ToolUpdateTodo, map[string]any{"todoId": v.ID, "baseRevision": 0, "text": "new"}).Text,
+				s.do(ToolCompleteTodo, map[string]any{"todoId": v.ID, "baseRevision": 0}).Text,
+			} {
+				assert.True(t, strings.HasPrefix(text, CodeCoordinatorUnavailable+":"), text)
+				assert.Contains(t, text, "re-enter or delete the unreadable secret")
+				for _, leak := range []string{value, "body", "one-key", "TWO_KEY"} {
+					assert.NotContains(t, text, leak)
+				}
+			}
+			assert.Equal(t, int64(0), s.get(v.ID).Revision)
+		})
+	}
 }
 
 // 分页：单条不截断，放不下的留给下一页，翻完不重不漏。
