@@ -45,10 +45,10 @@ func TestEnsureUsableForAgent(t *testing.T) {
 	wg.Wait()
 	assert.EqualValues(t, 1, asked.Load())
 
-	// 正在冻结：登记「冻结完成后唤醒」算一次，被拒绝就不登记
+	// 正在冻结：等它停稳再唤醒，算一次；被拒绝就不唤醒
 	asked.Store(0)
 	require.NoError(t, h.svc.Pause(ctx, orb.ID, PauseFreeze))
-	err = h.svc.EnsureUsableForAgent(ctx, orb.ID, FeatureFS, time.Second, func() error { asked.Add(1); return denied })
+	err = h.svc.EnsureUsableForAgent(ctx, orb.ID, FeatureFS, 10*time.Second, func() error { asked.Add(1); return denied })
 	assert.Equal(t, denied, err)
 	assert.EqualValues(t, 1, asked.Load())
 	h.waitState(orb.ID, StateFrozen, 10*time.Second)

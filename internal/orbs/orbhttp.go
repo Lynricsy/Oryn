@@ -152,10 +152,14 @@ func (s *Service) EnsureUsableForAgent(ctx context.Context, orbID, feature strin
 
 // wakeUntilUsable 唤醒 orb（admit 见 wake）并复查可用性至多 wait。
 func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wait time.Duration, admit func() error) error {
-	if err := s.wake(ctx, orbID, admit); err != nil {
+	wake := func() error {
+		err := s.wake(ctx, orbID, admit)
 		if errors.Is(err, ErrInvalidState) {
 			return ErrOrbGone
 		}
+		return err
+	}
+	if err := wake(); err != nil {
 		return err
 	}
 	if wait <= 0 {
@@ -180,6 +184,12 @@ func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wa
 		}
 		if orb.State == StateFailed {
 			return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
+		}
+		if admit != nil && (orb.State == StateFrozen || orb.State == StateStopped) {
+			// 来时正在暂停，现在停稳了：这才是由这次调用引起的唤醒
+			if err := wake(); err != nil {
+				return err
+			}
 		}
 		poll = min(poll*2, usablePollMax)
 		tick.Reset(poll)
