@@ -2185,6 +2185,7 @@
 		"reset": "恢复默认快捷键：{{name}}",
 		"resetAll": "全部恢复默认",
 		"conflict": "「{{name}}」已使用此快捷键。",
+		"displaced": "默认键 {{keys}} 已被「{{name}}」使用",
 		"disabled": "已禁用",
 		"unbound": "未设置",
 		"composer": "输入框快捷键（只读）",

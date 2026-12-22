@@ -2185,6 +2185,7 @@
 		"reset": "Restore default shortcut for {{name}}",
 		"resetAll": "Restore all defaults",
 		"conflict": "This shortcut is already used by “{{name}}”.",
+		"displaced": "Default shortcut {{keys}} is already used by “{{name}}”",
 		"disabled": "Disabled",
 		"unbound": "Not set",
 		"composer": "Composer shortcuts (read-only)",
