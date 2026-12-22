@@ -620,6 +620,18 @@ func (s *server) handle(line []byte) {
 		}
 		s.mu.Unlock()
 		s.ok(id, env.Type, map[string]string{"thinkingLevel": c.Level, "thinkingConfigured": c.Level})
+	case "set_setting":
+		// 控制面只在初始化帧里用它按进程覆盖 advisor.enabled；fakeomp 没有顾问，只按 Core 的形状应答，别的设置照样报错。
+		var c struct {
+			Path  string `json:"path"`
+			Value any    `json:"value"`
+		}
+		_ = json.Unmarshal(line, &c)
+		if c.Path != "advisor.enabled" {
+			s.fail(id, env.Type, "Unknown setting path: "+c.Path)
+			return
+		}
+		s.ok(id, env.Type, map[string]any{"path": c.Path, "value": c.Value, "savedValue": c.Value, "advisorEnabled": c.Value, "advisorActive": false})
 	case "get_state":
 		s.ok(id, env.Type, s.state())
 

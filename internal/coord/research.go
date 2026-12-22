@@ -114,7 +114,9 @@ func (s *Service) currentPipeline(role string) string {
 	return s.research.CurrentPipeline(role)
 }
 
-// researcherProfile 是研究员对话的 AgentProfile：不拼助手的系统提示词、记忆段与主线近况。
+// researcherProfile 是研究员对话的 AgentProfile：不拼助手的系统提示词、记忆段与主线近况，也不带顾问（不跟随全局
+// config.yml：旁听按请求计费，研究员没有主人在场，报告也另有主线把关）。每条运行都是新启动的 agent、现取 Profile，
+// 所以对早已建好的研究员对话同样生效。
 func (s *Service) researcherProfile(ctx context.Context, row db.Thread) (threads.AgentProfile, error) {
 	var prof threads.AgentProfile
 	switch *row.Research {
@@ -137,6 +139,7 @@ func (s *Service) researcherProfile(ctx context.Context, row db.Thread) (threads
 	default:
 		return threads.AgentProfile{}, errf(CodeInvalid, "unknown researcher role %q", *row.Research)
 	}
+	prof.Advisor = new(false)
 	if s.orbs != nil && row.OrbID != nil {
 		setup, err := s.orbs.CoordinatorSetup(ctx, *row.OrbID)
 		if err != nil {
