@@ -11014,6 +11014,7 @@
 		"movedFrom": "从 {{from}} 移动",
 		"openFile": "打开当前文件",
 		"openFileHint": "打开工作区里这个文件现在的内容（可能已被之后的改动修改）",
+		"partial": "部分被拒",
 		"op": {
 			"create": "新建",
 			"delete": "删除",

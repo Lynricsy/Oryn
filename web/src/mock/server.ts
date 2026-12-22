@@ -7045,6 +7045,51 @@ export class MockServer {
 								],
 							}),
 						},
+						{
+							// Core 的移动结果：path / move 都是目标，原路径在 sourcePath
+							thinking: "把 b.ts 改名为 c.ts。",
+							name: "edit",
+							args: { input: `[${b}]\nMV web/src/review/c.ts`, i: "改名 b.ts" },
+							result: ok({
+								path: "/home/user/workspace/repo/web/src/review/c.ts",
+								move: "/home/user/workspace/repo/web/src/review/c.ts",
+								sourcePath: "/home/user/workspace/repo/web/src/review/b.ts",
+								op: "update",
+								diff: "",
+							}),
+						},
+						{
+							// 部分成功：一处操作被拒，其余已落地（Core 返回 isError）
+							thinking: "a.ts 再改两处。",
+							name: "edit",
+							args: {
+								input: `[${a}]\nPUT 4.=4:\n+x\nPUT 9.=9:\n+y`,
+								i: "a.ts 再改两处",
+							},
+							result: ok({
+								path: a,
+								op: "update",
+								diff: "-4|export default name;\n+4|export default { name };",
+								firstChangedLine: 4,
+								rejected: "Operation 2 makes no change to web/src/review/a.ts.",
+							}),
+							isError: true,
+						},
+						{
+							thinking: "关联仓库 oryn-core 里同步一处。",
+							name: "edit",
+							args: {
+								input:
+									"[/home/user/workspace/linked/oryn-core/src/session.ts]\nPUT 2.=2:\n+seq",
+								i: "改关联仓库",
+							},
+							result: ok({
+								path: "/home/user/workspace/linked/oryn-core/src/session.ts",
+								op: "update",
+								diff: "-2|export const seq = 0;\n+2|export const seq = 1;",
+								firstChangedLine: 2,
+							}),
+						},
 					]
 				: [
 						{

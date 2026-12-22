@@ -75,14 +75,85 @@ describe("toolFacts", () => {
 		});
 	});
 
-	it("edit：移动文件时目标路径也算改动", () => {
+	it("edit：移动文件（Core 形状：path / move 都是目标，原路径在 sourcePath）记目标路径并带原路径", () => {
 		const f = toolFacts({
 			name: "apply_patch",
 			args: { input: "*** Update File: old.ts\n@@\n-a\n+b" },
-			result: ok({ path: "/w/old.ts", move: "new.ts", diff: "-a\n+b" }),
+			result: ok({
+				path: "/w/new.ts",
+				move: "/w/new.ts",
+				sourcePath: "/w/old.ts",
+				op: "update",
+				diff: "-1|a\n+1|b",
+			}),
 		});
-		expect(f.changed).toEqual(["old.ts", "new.ts"]);
+		expect(f.changed).toEqual(["old.ts", "/w/new.ts"]);
+		expect(f.changes).toEqual([
+			{
+				path: "/w/new.ts",
+				from: "old.ts",
+				op: "update",
+				diff: "-1|a\n+1|b",
+				firstChangedLine: null,
+			},
+		]);
 		expect(f.counts).toEqual({ added: 1, removed: 1 });
+	});
+
+	it("edit：部分操作被拒、其余已落地——调用算失败，已落地的文件仍算改动；操作全被拒的文件不算", () => {
+		// 单文件：Core 返回 isError，顶层 details 带 rejected 与已落地的 diff
+		const single = toolFacts({
+			name: "edit",
+			args: { path: "a.ts" },
+			result: {
+				...ok({
+					path: "/w/a.ts",
+					op: "update",
+					diff: "-2|v0\n+2|v1",
+					firstChangedLine: 2,
+					rejected: "Operation 2 makes no change",
+				}),
+				isError: true,
+			},
+		});
+		expect(single.status).toBe("error");
+		expect(single.changed).toEqual(["a.ts"]);
+		expect(single.changes?.[0]).toMatchObject({
+			path: "a.ts",
+			diff: "-2|v0\n+2|v1",
+			rejected: "Operation 2 makes no change",
+		});
+		expect(single.counts).toEqual({ added: 1, removed: 1 });
+
+		// 多文件：b 落地了一部分，c 的操作全被拒（Core 给 op update、空 diff）
+		const multi = toolFacts({
+			name: "edit",
+			args: { input: "[b.ts]\nPUT 1.=1:\n+x\n[c.ts]\nPUT 1.=1:\n+y" },
+			result: {
+				...ok({
+					rejected: "b.ts: …\n\nc.ts: …",
+					perFileResults: [
+						{ path: "/w/b.ts", op: "update", diff: "+1|x", rejected: "op 2" },
+						{ path: "/w/c.ts", op: "update", diff: "", rejected: "op 1" },
+					],
+				}),
+				isError: true,
+			},
+		});
+		expect(multi.status).toBe("error");
+		expect(multi.changed).toEqual(["b.ts"]);
+		expect(multi.changes?.map((c) => [c.path, c.rejected])).toEqual([
+			["b.ts", "op 2"],
+		]);
+
+		// 整次失败（没有 rejected）：没有改动
+		const failed = toolFacts({
+			name: "edit",
+			args: { path: "a.ts" },
+			result: { ...ok({ diff: "", errorKind: "no_match" }), isError: true },
+		});
+		expect(failed.changed).toEqual([]);
+		expect(failed.changes).toBeUndefined();
 	});
 
 	it("write：新建按正文行数记新增，覆盖按 diff 记增删，失败不算改动", () => {
@@ -199,16 +270,22 @@ describe("summarizeToolFacts", () => {
 			toolFacts({ name: "bash", running: true }),
 			toolFacts({ name: "task", result: ok({}), jobStatus: "running" }),
 			toolFacts({ name: "read", interrupted: true }),
+			// 移动只记目标路径（与本轮改动芯片同一口径）
+			toolFacts({
+				name: "edit",
+				args: { path: "c.ts" },
+				result: ok({ path: "d.ts", move: "d.ts", sourcePath: "c.ts" }),
+			}),
 		]);
 		expect(s).toEqual({
-			steps: 7,
+			steps: 8,
 			running: 1,
 			background: 1,
 			failed: 1,
 			interrupted: 1,
 			pending: 0,
-			files: ["a.ts", "b.ts"],
-			edits: 3,
+			files: ["a.ts", "b.ts", "d.ts"],
+			edits: 4,
 			added: 3,
 			removed: 1,
 		});

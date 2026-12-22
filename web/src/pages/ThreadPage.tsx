@@ -24,7 +24,11 @@ import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
-import { runChangesSlot } from "../components/changes/RunChangesChip";
+import {
+	runChangesDialogSlot,
+	runChangesSlot,
+} from "../components/changes/RunChangesChip";
+import { RunReviewDialog } from "../components/changes/RunReviewDialog";
 import { Composer } from "../components/composer/Composer";
 import { DockPill, useDockCollapse } from "../components/composer/DockPill";
 import {
@@ -907,8 +911,12 @@ export function ThreadScreen({
 									</div>
 								) : (
 									<ToolsExpandContext.Provider value={rewind.toolsExpand}>
-										{/* 整轮折叠行上的本轮改动芯片（T02），点开在右栏 Changes 标签里回看 */}
-										<TurnFoldSlotContext.Provider value={runChangesSlot}>
+										{/* 整轮折叠行上的本轮改动芯片（T02）：在右栏 Changes 标签里回看，协调对话没有右栏，开在弹层 */}
+										<TurnFoldSlotContext.Provider
+											value={
+												coordinator ? runChangesDialogSlot : runChangesSlot
+											}
+										>
 											<Transcript
 												// 每个线程一份虚拟列表：行键（e<seq>、live-<n>）只在线程内唯一，切到已缓存的线程时
 												// 不能沿用上一线程的测高缓存、入场记录与贴底状态；聊天与「查看过程」切换即重挂、回到底部
@@ -1165,6 +1173,7 @@ export function ThreadScreen({
 					/>
 				)}
 			<ThreadDialogs threadId={threadId} />
+			<RunReviewDialog threadId={threadId} panel={!coordinator} />
 			<SideAskHost threadId={threadId} />
 		</div>
 	);

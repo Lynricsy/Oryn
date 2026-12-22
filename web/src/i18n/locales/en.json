@@ -11014,6 +11014,7 @@
 		"movedFrom": "moved from {{from}}",
 		"openFile": "Open current file",
 		"openFileHint": "Open the file as it is in the workspace now (later edits may have changed it)",
+		"partial": "Partly rejected",
 		"op": {
 			"create": "New",
 			"delete": "Deleted",
