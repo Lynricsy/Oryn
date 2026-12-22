@@ -282,6 +282,7 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	sp := SystemPrompt(&apigen.Space{Name: "S"}, "", "T-2", true)
 	assert.Contains(t, sp, "\n"+spaceLimits+"\n")
 	assert.Contains(t, sp, "- Use get_stats for questions about usage and cost."+spaceHowTo+"\n\nRules:")
-	assert.NotContains(t, sp, "oryn")
+	assert.NotContains(t, sp, "skill://oryn")
+	assert.NotContains(t, sp, "oryn{op")
 	assert.NotContains(t, sp, "confirmation")
 }

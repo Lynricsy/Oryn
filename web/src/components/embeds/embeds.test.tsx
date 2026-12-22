@@ -7,7 +7,7 @@ import type { Entry, Orb } from "../../api/client";
 import i18n from "../../i18n";
 import { AssetUrlContext } from "../../lib/asset-urls";
 import { tokenPillClass } from "../../lib/token-style";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { type Fleet, FleetContext } from "../transcript/fleet";
@@ -431,6 +431,29 @@ describe("ObjectRef", () => {
 		expect(pill?.getAttribute("title")).toBe(t("embed.refUnavailable"));
 		expect(pill?.tagName).toBe("SPAN");
 		expect(container.querySelector("a")).toBeNull();
+	});
+
+	it("Space 对话里的不可用引用在标签后写明，不靠悬停；别的对话不变", async () => {
+		resolveReply = (refs) =>
+			refs.map((ref) => ({ ref, kind: "thread", status: "unavailable" }));
+		const text = "旧的 [截图对比](oryn://thread/T-gone) 已经删了";
+		for (const kind of ["space", "assistant", "work"] as const) {
+			indexStore.setState({ threads: { [T]: { id: T, kind } as never } });
+			const { container, unmount } = render(
+				wrap(<Markdown embeds={markdownEmbeds(env())} text={text} />),
+			);
+			await waitFor(() =>
+				expect(container.querySelector(".line-through")?.textContent).toBe(
+					"截图对比",
+				),
+			);
+			expect(
+				container.textContent?.includes(t("embed.unavailableNote")),
+				kind,
+			).toBe(kind === "space");
+			unmount();
+		}
+		indexStore.setState({ threads: {} });
 	});
 
 	it("解析成功：链接文字优先，按 href 站内跳转", async () => {
