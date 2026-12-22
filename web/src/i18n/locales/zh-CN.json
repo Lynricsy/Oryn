@@ -1356,6 +1356,7 @@
 		"formTitle": "请填写",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
+		"writeAnswer": "写下回答…",
 		"recommended": "推荐",
 		"required": "必填",
 		"multiChoice": "可多选",
@@ -2319,7 +2320,12 @@
 		"workspace_saved": "工作区已保存，发一条消息即可恢复",
 		"workspace_restoring": "工作区正在恢复，等它完成后再试",
 		"import_in_progress": "这个来源正在导入，等它完成后再试",
-		"bot_memory_unavailable": "记忆不可用（未启用或没有配置 Hindsight），不能带记忆导出；取消勾选「含记忆」再试"
+		"bot_memory_unavailable": "记忆不可用（未启用或没有配置 Hindsight），不能带记忆导出；取消勾选「含记忆」再试",
+		"question_answered": "这个问题已经回答过了",
+		"question_dismissed": "这个问题已经被忽略",
+		"question_withdrawn": "协调者已经撤回这个问题",
+		"question_expired": "这个问题已过期",
+		"question_closed": "对话已归档，这个问题已关闭"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",
@@ -7850,6 +7856,10 @@
 			"edit_todo": "更正自己登记的项目待办",
 			"remove_todo": "撤回自己登记的项目待办",
 			"done_todo": "勾选完成项目待办",
+			"ask_owner": "向你提问",
+			"withdraw_question": "撤回提问",
+			"answer_question": "回答提问",
+			"dismiss_question": "忽略提问",
 			"repo_add": "挂载关联仓库",
 			"add_item": "建事项",
 			"update_item": "改事项",
@@ -8084,6 +8094,18 @@
 		}
 	},
 	"space": {
+		"questions": {
+			"title": "协调者的提问",
+			"prev": "上一个提问",
+			"next": "下一个提问",
+			"collapse": "收起提问",
+			"expand": "展开提问",
+			"badge_one": "{{count}} 问",
+			"badge_other": "{{count}} 问",
+			"section": "Space 协调者的提问",
+			"dismiss": "不用答了",
+			"expires": "{{time}} 过期"
+		},
 		"joinSpace": "加入 Space",
 		"detachNew": "不加入这个 Space",
 		"new": "新建空间",
@@ -8178,6 +8200,12 @@
 		"suggestion": "从建议开始 · {{title}}",
 		"suggestionUntitled": "从建议开始",
 		"recap": "做了每日回顾（覆盖 {{since}} 起）",
+		"question": {
+			"answered": "你回答了协调者的提问",
+			"dismissed": "你忽略了协调者的提问",
+			"expired": "协调者的提问已过期，没有答案",
+			"closed": "对话归档时提问未回答，已关闭"
+		},
 		"recapPaused": "每日回顾已自动暂停：连续 5 次没看",
 		"researchSources": "来源",
 		"researchThread": "打开相关对话",

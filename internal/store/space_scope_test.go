@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0148：定时表重建保留运行记录、Webhook 与 0106 之后加的列；归属按最后一次定义它的操作记录回填；Down 把 out_of_scope 记为
+// 0149：定时表重建保留运行记录、Webhook 与 0106 之后加的列；归属按最后一次定义它的操作记录回填；Down 把 out_of_scope 记为
 // user，之后能再 Up。
 func TestSpaceScopeMigration(t *testing.T) {
 	ctx := context.Background()
@@ -27,7 +27,7 @@ func TestSpaceScopeMigration(t *testing.T) {
 	}
 	count := func(q string) int { return queryInt(ctx, t, s, q) }
 
-	downTo(ctx, t, p, 147)
+	downTo(ctx, t, p, 148)
 	exec(`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind) VALUES
 		('T-space', 'auto', 'idle', 0, 'd', 1, 1, 'space'), ('T-asst', 'auto', 'idle', 0, 'd', 1, 1, 'assistant'),
 		('T-a', 'auto', 'idle', 0, 'd', 1, 1, 'work'), ('T-b', 'auto', 'idle', 0, 'd', 1, 1, 'work'),
@@ -60,7 +60,7 @@ func TestSpaceScopeMigration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"sch_a"}, paused)
 
-	downTo(ctx, t, p, 147)
+	downTo(ctx, t, p, 148)
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedules WHERE id = 'sch_a' AND enabled = 0 AND paused_reason = 'user' AND bot_id = 'bot_x' AND self_initiated = 1`))
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedule_runs`))
 	assert.Equal(t, 1, count(`SELECT COUNT(*) FROM schedule_webhooks`))
