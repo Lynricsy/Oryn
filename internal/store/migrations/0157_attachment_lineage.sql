@@ -61,7 +61,7 @@ WHERE w.mark GLOB 'copy:?*' AND substr(w.mark, 6) <> w.ref;
 
 -- 文件库文件不随对话删除：对话删掉时，它的不可发送记录转到首页名下，不能因此变回可以发送。
 -- +goose StatementBegin
-CREATE TRIGGER withheld_library_files_keep BEFORE DELETE ON threads
+CREATE TRIGGER withheld_library_files_detach BEFORE DELETE ON threads
 BEGIN
     UPDATE OR IGNORE withheld_attachments SET scope = 'home', thread_id = NULL
     WHERE thread_id = OLD.id AND ref GLOB 'afl_*';
@@ -69,7 +69,7 @@ END;
 -- +goose StatementEnd
 
 -- +goose Down
-DROP TRIGGER withheld_library_files_keep;
+DROP TRIGGER withheld_library_files_detach;
 DROP INDEX withheld_attachments_ref;
 CREATE INDEX withheld_attachments_ref ON withheld_attachments (ref) WHERE released = 0;
 ALTER TABLE withheld_attachments DROP COLUMN withdrawn;
