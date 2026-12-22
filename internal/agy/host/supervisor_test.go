@@ -95,30 +95,45 @@ func TestSupervisorBackoff(t *testing.T) {
 	s := fastSupervisor(h, echoReady(&readies))
 	t.Cleanup(s.Close)
 
-	_, err := s.Get(context.Background())
-	require.Error(t, err, "进程一启动就退出，握手失败")
-	assert.Contains(t, err.Error(), "握手失败")
-	s.mu.Lock()
-	first := time.Until(s.retryAt)
-	s.mu.Unlock()
-	assert.InDelta(t, float64(50*time.Millisecond), float64(first), float64(40*time.Millisecond), "第一次失败退避 base")
+	// failOnce 让 Get 失败一次，返回排定的退避时长的上下界（失败时刻只知道落在这次调用之内）。
+	failOnce := func() (lo, hi time.Duration) {
+		start := time.Now()
+		_, err := s.Get(context.Background())
+		end := time.Now()
+		require.Error(t, err, "进程一启动就退出，握手失败")
+		assert.Contains(t, err.Error(), "握手失败")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.retryAt.Sub(end), s.retryAt.Sub(start)
+	}
+	lo, hi := failOnce()
+	assert.LessOrEqual(t, lo, s.base, "第一次失败退避 base")
+	assert.GreaterOrEqual(t, hi, s.base)
 
+	// 退避期调到远处再核对，免得慢机器上它自己先过了
+	setRetry := func(at time.Time) {
+		s.mu.Lock()
+		s.retryAt = at
+		s.mu.Unlock()
+	}
+	setRetry(time.Now().Add(time.Hour))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
-	_, err = s.Get(ctx)
+	_, err := s.Get(ctx)
 	cancel()
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "退避")
 	assert.Len(t, lines(t, filepath.Join(dir, "starts")), 1, "退避期间不再启动")
 
-	start := time.Now()
-	_, err = s.Get(context.Background())
-	require.Error(t, err)
-	assert.GreaterOrEqual(t, time.Since(start), 30*time.Millisecond, "Get 等到退避期满才重启")
+	retryAt := time.Now().Add(100 * time.Millisecond)
+	setRetry(retryAt)
+	lo, _ = failOnce()
+	assert.False(t, time.Now().Before(retryAt), "Get 等到退避期满才重启")
 	s.mu.Lock()
-	second, failures := time.Until(s.retryAt), s.failures
+	failures, second := s.failures, s.retryAt.Sub(retryAt)
 	s.mu.Unlock()
 	assert.Equal(t, 2, failures)
-	assert.Greater(t, second, 60*time.Millisecond, "第二次失败退避翻倍")
+	assert.LessOrEqual(t, lo, 2*s.base, "第二次失败退避翻倍")
+	assert.GreaterOrEqual(t, second, 2*s.base, "第二次失败晚于上一次退避到期，从那时起至少再等两倍")
 
 	setMode(t, dir, "")
 	p, err := s.Get(context.Background())
