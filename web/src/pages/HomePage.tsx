@@ -32,6 +32,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useBoxes } from "../api/box-queries";
@@ -185,20 +186,18 @@ import { createThread } from "../state/actions";
 import {
 	claimComposer,
 	getComposerDraft,
+	HOME_COMPOSER,
 	patchComposerDraft,
 	useComposerDraft,
 } from "../state/composer-drafts";
-import {
-	createFromHomeDraft,
-	HOME_COMPOSER,
-	homeDraftKey,
-} from "../state/composer-sync";
+import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
 import {
 	uiStore,
 	useSidebarShown,
 	useSidebarToggleShown,
 	useUi,
 } from "../state/ui";
+import { settleWithheld } from "../state/withheld";
 
 type Pill = "executor" | "profile" | "project" | "role";
 
@@ -765,11 +764,28 @@ export function HomePage(): ReactNode {
 	};
 
 	/** 发送当前输入：全局助手新建助手对话；其余新建线程，Profile 被占用时记下这次请求并弹冲突对话框。 */
-	const submit = () => {
+	const submit = async (): Promise<unknown> => {
 		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
 		if (tok.pending) {
 			tok.focusPrompt();
-			return Promise.resolve(false);
+			return;
+		}
+		// 不可发送的登记或恢复没存上之前不发送；存好后按那时的附件重新提交（见 `state/withheld.ts`）
+		const saving = settleWithheld(HOME_COMPOSER);
+		if (saving) {
+			let saved = false;
+			await exclusive(async () => {
+				try {
+					await saving;
+					saved = true;
+				} catch (e) {
+					setError(describeError(e, t));
+				}
+				return false;
+			});
+			if (!saved) return;
+			flushSync(() => undefined);
+			return submitRef.current();
 		}
 		return exclusive(async () => {
 			// 占位展开成发给 agent 的文本（附件按这一批编号）
@@ -870,6 +886,9 @@ export function HomePage(): ReactNode {
 			);
 		});
 	};
+
+	const submitRef = useRef(submit);
+	submitRef.current = submit;
 
 	/** 全局助手：新建助手对话，首条消息、库文件、图片、所选模型与思考档位都带上，然后跳过去。 */
 	const sendAssistant = async (
@@ -1174,6 +1193,7 @@ export function HomePage(): ReactNode {
 												att.remove(key);
 												tok.dropAttachmentTokens([key]);
 											}}
+											onSendOriginal={att.release}
 											extra={
 												cards.length > 0 ? (
 													<TokenCards

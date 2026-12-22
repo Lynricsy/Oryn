@@ -43,19 +43,21 @@ func (q *Queries) InsertMCPBotAccess(ctx context.Context, arg InsertMCPBotAccess
 const listAssistantThreadIDsByBots = `-- name: ListAssistantThreadIDsByBots :many
 SELECT id FROM threads
 WHERE kind = 'assistant' AND archived_at IS NULL
-  AND (bot_id IN (/*SLICE:bots*/?) OR (bot_id IS NULL AND CAST(?2 AS BOOLEAN)))
+  AND ((bot_id IS NULL AND CAST(?1 AS BOOLEAN)) OR bot_id IN (/*SLICE:bots*/?))
 `
 
 type ListAssistantThreadIDsByBotsParams struct {
-	Bots           []*string `json:"bots"`
 	IncludePrimary bool      `json:"includePrimary"`
+	Bots           []*string `json:"bots"`
 }
 
 // Unarchived assistant conversations of the given bots (include_primary also takes rows without a bot_id, which belong to the primary bot): the ones to reconnect
 // after a bot's MCP access changed.
+// The slice comes last: written before @include_primary, the expanded plain `?` would take its number (?2 = the second bot id).
 func (q *Queries) ListAssistantThreadIDsByBots(ctx context.Context, arg ListAssistantThreadIDsByBotsParams) ([]string, error) {
 	query := listAssistantThreadIDsByBots
 	var queryParams []interface{}
+	queryParams = append(queryParams, arg.IncludePrimary)
 	if len(arg.Bots) > 0 {
 		for _, v := range arg.Bots {
 			queryParams = append(queryParams, v)
@@ -64,7 +66,6 @@ func (q *Queries) ListAssistantThreadIDsByBots(ctx context.Context, arg ListAssi
 	} else {
 		query = strings.Replace(query, "/*SLICE:bots*/?", "NULL", 1)
 	}
-	queryParams = append(queryParams, arg.IncludePrimary)
 	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err

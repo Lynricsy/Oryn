@@ -111,6 +111,7 @@ import {
 import {
 	claimComposerSend,
 	endComposerSend,
+	refreshComposer,
 	settleComposerSave,
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
@@ -126,6 +127,15 @@ import {
 import { subagentFiles } from "../../state/subagent-entries";
 import type { HeldReason } from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
+import {
+	getWithheld,
+	newWithholdMark,
+	releaseAttachments,
+	settleWithheld,
+	withheldMarks,
+	withheldRefs,
+	withholdAttachments,
+} from "../../state/withheld";
 import { SelectionChip } from "../artifacts/SelectionChip";
 import { openPalette } from "../palette/palette-state";
 import { ModeStatus, ModeStrip } from "../thread/ModeBar";
@@ -142,7 +152,7 @@ import {
 	annotateSource,
 	attachmentRefs,
 	isSendable,
-	newWithholdMark,
+	newAttachmentKey,
 	syncedAttachments,
 } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
@@ -265,11 +275,9 @@ export const Composer = memo(function Composer({
 		revoke: boolean;
 		/** 副本没被采用，原图已从草稿移除 */
 		refused?: boolean;
-		/** 当前编辑里有打码 */
-		redacted: boolean;
-		/** 这次标注在原图上加的不可发送标记 */
-		mark: string;
 	} | null>(null);
+	/** 这次标注眼下的打码在原图上加的不可发送标记；没有打码（或撤销了）时为空。 */
+	const redactMark = useRef<string | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const assistant = kind === "assistant";
@@ -291,14 +299,6 @@ export const Composer = memo(function Composer({
 		enabled: canAttach && !disabled && !dropHandledByParent,
 		onFiles: (files) => void att.addFiles(files),
 	});
-	// 标注层里有打码时，原图立即在草稿里标为不可发送：切线程、关页面、别的设备接手都不会把它发出去；
-	// 撤销打码只去掉这次加的标记，别处加的不动。依赖 items：远端草稿落地冲掉标记时重新标上
-	const withhold = att.withhold;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: items 变化时要重新核对标记
-	useLayoutEffect(() => {
-		if (annotating)
-			withhold(annotating.key, annotating.mark, annotating.redacted);
-	}, [annotating, withhold, att.items]);
 	// 右键菜单「引用到输入框」送来的图片：挂上后加入附件列表
 	const pendingFiles = useComposerPendingFiles(threadId);
 	const addFiles = att.addFiles;
@@ -706,9 +706,28 @@ export const Composer = memo(function Composer({
 			src,
 			origin: source.uploaded ? "uploaded" : "local",
 			revoke: !!source.file,
-			redacted: false,
-			mark: newWithholdMark(),
 		});
+		redactMark.current = null;
+	};
+
+	/**
+	 * 标注层里有打码时，原图立即登记为不可发送：切线程、关页面、别的设备接手都不会把它发出去。撤销打码只撤这次加的标记，
+	 * 别处加的不动；撤销过的标记不能再用，重画时换一个。
+	 */
+	const onRedactedChange = (redacted: boolean) => {
+		const item = att.items.find((i) => i.key === annotating?.key);
+		const mark = redactMark.current;
+		if (!item || redacted === (mark !== null)) return;
+		if (mark === null) {
+			redactMark.current = newWithholdMark();
+			withholdAttachments(threadId, withheldRefs(item), [redactMark.current]);
+		} else {
+			redactMark.current = null;
+			// 撤不掉时原图仍不可发送，主人可以在附件条上恢复
+			void releaseAttachments(threadId, withheldRefs(item), [mark]).catch(
+				() => undefined,
+			);
+		}
 	};
 
 	const closeAnnotator = () => {
@@ -720,22 +739,29 @@ export const Composer = memo(function Composer({
 	 * 标注完成：副本替换原附件（原图摘出草稿、删除上传，不随消息发送），输入框里指向原图的占位改指副本；
 	 * 草稿里不再留任何引用原图的占位或附件 id。替换成功才关掉标注层；没替换（副本超限、原附件已不在）时返回原因，
 	 * 标注层保留编辑供重试，原图不再可发送。
+	 * 原图的不可发送登记在服务端存好之前副本不进草稿：没存上时抛出，标注层显示原因，可以再点「完成」。
+	 * 没有打码的副本仍带着原图的内容：原图别处来的标记跟到副本上。
 	 */
-	const finishAnnotation = (file: File): string | undefined => {
+	const finishAnnotation = async (file: File): Promise<string | undefined> => {
 		const cur = annotating;
 		if (!cur) return;
+		const key = newAttachmentKey();
+		const item = draftRef.current.items.find((i) => i.key === cur.key);
+		if (item?.withheld)
+			withholdAttachments(
+				threadId,
+				redactMark.current ? withheldRefs(item) : [key],
+				withheldMarks(getWithheld(threadId), item),
+			);
+		await settleWithheld(threadId);
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
-		const res = att.replace(cur.key, file, {
-			redacted: cur.redacted,
-			keepUpload: inFlight,
-		});
-		if ("error" in res) {
+		const refused = att.replace(cur.key, key, file, { keepUpload: inFlight });
+		if (refused !== undefined) {
 			setAnnotating({ ...cur, refused: true });
-			return res.error;
+			return refused;
 		}
 		closeAnnotator();
-		const { key } = res;
 		const { tokens: table } = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			tokens: table.map((x) =>
@@ -972,8 +998,26 @@ export const Composer = memo(function Composer({
 		}
 	};
 
-	const submit = async (mode: SendMode) => {
-		if (annotating) return;
+	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
+	const recording = useRef(false);
+	const submit = async (mode: SendMode): Promise<void> => {
+		if (annotating || recording.current) return;
+		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
+		const saving = settleWithheld(threadId);
+		if (saving) {
+			setError(null);
+			recording.current = true;
+			try {
+				await saving;
+			} catch (e) {
+				setError(e);
+				return;
+			} finally {
+				recording.current = false;
+			}
+			flushSync(() => undefined);
+			return submitRef.current(mode);
+		}
 		// 密钥还在等回答（粘贴的内容还没落进草稿）：不发送，焦点交给询问面板
 		if (tok.pending) {
 			tok.focusPrompt();
@@ -1279,6 +1323,9 @@ export const Composer = memo(function Composer({
 		} catch (e) {
 			// 另一台设备已发出这一版：输入区里还是它时清空（等待期间的新输入留着）
 			if (alreadySent(e)) resetIfUnchanged(sent, true);
+			// 别的设备打过码、本机还没收到：取回记录，附件条上标出是哪张
+			if (e instanceof OmpCommandError && e.code === "attachment_withheld")
+				refreshComposer(threadId);
 			setError(e);
 		} finally {
 			if (getComposerDraft(threadId).inFlight === marker)
@@ -1286,6 +1333,9 @@ export const Composer = memo(function Composer({
 			if (claimed) endComposerSend(threadId);
 		}
 	};
+
+	const submitRef = useRef(submit);
+	submitRef.current = submit;
 
 	const pick = (entry: MenuEntry) => {
 		setText(entry.insert);
@@ -1725,9 +1775,7 @@ export const Composer = memo(function Composer({
 									},
 								}
 					}
-					onRedactedChange={(redacted) =>
-						setAnnotating((cur) => cur && { ...cur, redacted })
-					}
+					onRedactedChange={onRedactedChange}
 				/>
 			)}
 			{/*

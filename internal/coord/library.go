@@ -89,6 +89,10 @@ func (s *Service) visibleFile(ctx context.Context, threadID, id string) (library
 	if err != nil {
 		return library.File{}, libErr(err)
 	}
+	// 主人打过码、还没恢复的原图（T28）：agent 的任何工具都取不到
+	if err := threads.CheckWithheld(ctx, s.st.Q, threadID, []string{f.ID}); err != nil {
+		return library.File{}, err
+	}
 	return f, nil
 }
 

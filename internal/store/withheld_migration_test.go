@@ -1,0 +1,52 @@
+package store
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// 0156：草稿与冲突副本里现存的不可发送标记迁进独立记录——条目自己的标记、打码副本指向的原图（原图只在另一份副本里），
+// 首页同样；没标记的附件、坏数据不进记录。
+func TestWithheldAttachmentsMigration(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t, t.TempDir())
+	p := githubProvider(t, s)
+	downTo(ctx, t, p, 154)
+	exec := func(q string, args ...any) {
+		_, err := s.DB.ExecContext(ctx, q, args...)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"T-1", "T-2"} {
+		exec(`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind)
+			VALUES (?, 'auto', 'idle', 0, 'd', 1, 1, 'work')`, id)
+	}
+	draft := `INSERT INTO thread_composer_drafts (thread_id, rev, text, state, updated_at) VALUES (?, 1, '', ?, 1)`
+	exec(draft, "T-1", `{"attachments":[{"key":"k1","attachment":{"id":"att_A"},"withheld":["m1","m2"]},{"key":"copy","attachment":{"id":"att_COPY"},"supersedes":["k2"]},{"key":"plain","attachment":{"id":"att_PLAIN"}},7,{"name":"no key"}],"tokens":[]}`)
+	exec(draft, "T-2", `{"tokens":[]}`)
+	conflict := `INSERT INTO thread_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at) VALUES (?, ?, ?, '', ?, 0, 1)`
+	exec(conflict, "T-1", "tcc_1", "d1", `{"attachments":[{"key":"k2","attachment":{"id":"att_B"}}]}`)
+	exec(`INSERT INTO home_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at) VALUES ('home', 'tcc_2', 'd', '', ?, 0, 1)`,
+		`{"attachments":[{"key":"k3","libraryFile":{"id":"afl_C"},"withheld":["m3"]}]}`)
+
+	_, err := p.Up(ctx)
+	require.NoError(t, err)
+	rows, err := s.DB.QueryContext(ctx, `SELECT scope || ' ' || COALESCE(thread_id, '-') || ' ' || ref || ' ' || mark FROM withheld_attachments WHERE released = 0 ORDER BY 1`)
+	require.NoError(t, err)
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var r string
+		require.NoError(t, rows.Scan(&r))
+		got = append(got, r)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{
+		"T-1 T-1 att_A m1", "T-1 T-1 att_A m2", "T-1 T-1 att_B copy:copy", "T-1 T-1 k1 m1", "T-1 T-1 k1 m2", "T-1 T-1 k2 copy:copy",
+		"home - afl_C m3", "home - k3 m3",
+	}, got)
+	exec(`DELETE FROM threads WHERE id = 'T-1'`)
+	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "随线程删除")
+}

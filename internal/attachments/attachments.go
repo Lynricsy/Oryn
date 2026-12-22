@@ -40,6 +40,8 @@ const (
 	maxName = 200
 	// unboundTTL：创建超过该时长仍未绑定线程的附件由 Run 清理。
 	unboundTTL = 24 * time.Hour
+	// staleWithheldTTL：首页输入框的不可发送记录在附件已不存在、且这么久没变化后清理（线程的随线程删除）。
+	staleWithheldTTL = 30 * 24 * time.Hour
 	// gcInterval 是清理周期。
 	gcInterval = time.Hour
 	// bestEffortTimeout 是删除 orb 内投递副本的超时（不唤醒 orb）。
@@ -405,11 +407,15 @@ func (s *Service) CheckUnbound(ctx context.Context, threadID string, list []stri
 			return errf(CodeAttachNotFound, "attachment %s not found", id)
 		}
 	}
-	return nil
+	return threads.CheckWithheld(ctx, s.st.Q, threadID, list)
 }
 
-// Bind 在 q（可为事务）上把 ids 绑定到线程；任一已属于别的线程或不存在 → attachment_not_found。
+// Bind 在 q（可为事务）上把 ids 绑定到线程；任一已属于别的线程或不存在 → attachment_not_found，不可发送（T28）→
+// attachment_withheld。附件交给 agent 都先经过这里：建线程的事务，以及每次投递（Deliver）。
 func Bind(ctx context.Context, q *db.Queries, threadID string, list []string) error {
+	if err := threads.CheckWithheld(ctx, q, threadID, list); err != nil {
+		return err
+	}
 	for _, id := range list {
 		n, err := q.BindAttachment(ctx, db.BindAttachmentParams{ThreadID: &threadID, ID: id})
 		if err != nil {
@@ -445,9 +451,11 @@ func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []st
 		if !ValidID(id) {
 			return nil, errf(CodeAttachNotFound, "attachment %s not found", id)
 		}
-		if err := Bind(ctx, s.st.Q, threadID, []string{id}); err != nil {
-			return nil, err
-		}
+	}
+	if err := Bind(ctx, s.st.Q, threadID, list); err != nil {
+		return nil, err
+	}
+	for _, id := range list {
 		a, err := s.Get(ctx, id)
 		if err != nil {
 			return nil, errf(CodeAttachNotFound, "attachment %s not found", id)
@@ -557,6 +565,9 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteUnboundChatSecretsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收未绑定的对话密钥失败", "err", err)
+	}
+	if _, err := s.st.Q.DeleteStaleHomeWithheldMarks(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
+		slog.Warn("attachments: 回收首页的不可发送记录失败", "err", err)
 	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {

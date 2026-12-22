@@ -5509,14 +5509,14 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 输入框草稿跨设备同步
 
-线程输入框的正文、占位表与已上传的附件跨设备同步（`internal/threads/composer_drafts.go`、`web/src/state/composer-sync.ts`）。每个线程一份主草稿（`thread_composer_drafts`），`rev` 只增不减，清空也是正文置空、`rev` + 1。`state` 是 Web 以 JSON 编码的占位表与附件（键按字典序，同样的内容在任何设备上字节相同；没有占位与附件时为空串），控制面只校验大小与 JSON 格式，不解析。
+线程输入框的正文、占位表与已上传的附件跨设备同步（`internal/threads/composer_drafts.go`、`web/src/state/composer-sync.ts`）。每个线程一份主草稿（`thread_composer_drafts`），`rev` 只增不减，清空也是正文置空、`rev` + 1。`state` 是 Web 以 JSON 编码的占位表与附件（键按字典序，同样的内容在任何设备上字节相同；没有占位与附件时为空串），控制面校验大小与 JSON 格式，除了取旧版页面写入的不可发送标记（见下节）外不解析。
 
 |接口|operationId|说明|
 |---|---|---|
 |`GET /api/v1/composer/home-draft`|`getHomeComposerDraft`|所有者在首页创建线程时共用一份草稿，独立于各线程|
 |`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
-|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿与冲突副本；没有保存过时 `rev` 为 0、内容为空|
+|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device}` → `{saved, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
 
@@ -5527,17 +5527,35 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **首页发送**：`POST threads` 和 `POST assistant/conversations` 可带 `homeDraft {rev, device, edited}`。创建事务内认领，成功才清空对应版本，未改动的同一版重复提交返回 409 `draft_already_sent`。创建失败、发送期间有新输入时保留草稿。不带此字段的入口不影响首页。
 - **助手**：经 `oryn` 调这 6 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
 - **首页推送**：`composer.draft` 的 `threadId` 为 `home` 时通知所有私有连接，客户端重取首页草稿。公开分享连接收不到。
-- **WS**：`composer.draft {threadId, rev, device?, cause}`（`WsServerComposerDraft`）只发给该线程的私有订阅者（公开分享连接收不到）。`cause`：`saved`、`conflict`、`sent`、`restored`、`dismissed`。客户端据此重取 `GET composer-draft`（自己保存写入的 `saved` 跳过），WS 每次重新 open 后重取全部在同步的线程。
+- **WS**：`composer.draft {threadId, rev, device?, cause}`（`WsServerComposerDraft`）只发给该线程的私有订阅者（公开分享连接收不到）。`cause`：`saved`、`conflict`、`sent`、`restored`、`dismissed`、`withheld`。客户端据此重取 `GET composer-draft`（自己保存写入的 `saved`、自己登记或恢复的 `withheld` 跳过），WS 每次重新 open 后重取全部在同步的线程。
 
 **Web**：
 
 - **基准**：每个线程记下本机内容基于的版本与内容键。本机内容变了 → 500 ms 防抖后 `PUT`；`pagehide` 与页面隐藏时立刻发出，带 `keepalive`（请求体不超过 60 000 字节时）。
 - **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
-- **冲突**：保存被拒且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
+- **冲突**：保存被拒时主草稿已空（别的设备发出或清空了它），输入框照旧、基于新版本重存，不留冲突副本。主草稿有内容且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
 - **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
 - **发送**：消息帧带上 `orynDraft`，有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
 - **首页**：切走再回来保留输入。项目、Box 等入口传来的空文本不清稿，带文字的预填接到已有正文后面。项目、模型、执行位置、Profile 等选择不随草稿同步。
 - **不同步**：错误行、光标、引用与选中的元素。
+
+### 不可发送的附件（打码后的原图）
+
+主人在图片标注里打码后，原图不能再交给 agent，直到主人明确恢复（`internal/threads/withheld.go`、`web/src/state/withheld.ts`）。记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
+
+|接口|operationId|说明|
+|---|---|---|
+|`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items}`，应答时已落盘|
+|`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|恢复：撤销列出的标记|
+|`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
+
+- **记录**：每条是（输入框, `ref`, `mark`）。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，之后草稿里同 key 的附件 id 由控制面补记，Web 也会补。`mark` 每次打码一个新的。`ref` 还有任何一个没撤销的标记就不可发送。
+- **并发**：恢复只撤销主人当时看得到、随请求列出的标记。一台恢复、另一台同时又打码时，不论谁先到，新标记都留着，原图仍不可发送。撤销过的标记留有墓碑，迟到或重放的登记不会让它复活。`rev` 只增不减，客户端丢弃比手上旧的应答。
+- **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次：附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍发出文字，去掉附件与全部内联图片。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 4 个操作一律被拒。
+- **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
+- **Web**：画出打码当即登记，本机立刻生效。登记存上之前「完成」不会把打码副本放进草稿，也不发送、不清草稿，显示原因、可以重试；没存上的登记记在 localStorage，刷新后接着存。恢复在服务端应答后才生效。
+- **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图是新的附件，可以发送。
 
 ### 回退链
 

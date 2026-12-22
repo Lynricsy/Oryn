@@ -16,7 +16,7 @@ import (
 
 // 输入框草稿的跨设备同步：首页和每个线程各一份主草稿（正文 + 前端 JSON 编码的占位表与附件 state），rev 只增不减。
 // 保存须带上基于的 rev：一致才写入；不一致但内容与主草稿相同时视同已保存；其余（过期的、迟到的保存）不覆盖
-// 主草稿，按设备存成冲突副本，由主人在输入框上方决定放在哪里。服务端不解析 state，也从不自动合并两份内容。
+// 主草稿，按设备存成冲突副本，由主人在输入框上方决定放在哪里。服务端从不自动合并两份内容；state 只用来取不可发送标记（withheld.go）。
 //
 // 消息随帧带上 `orynDraft {rev, device, edited}` 时，受理前在同一事务里认领这一版：未改动（edited = false）的
 // 同一版本已发出过 → 拒绝（并发发送去重）；主草稿仍是这一版 → 清空（rev + 1）并记下 sent_rev / sent_device /
@@ -70,6 +70,8 @@ type ComposerDraft struct {
 	Device    string
 	UpdatedAt int64
 	Conflicts []ComposerConflict
+	// Withheld 是这个输入框的不可发送附件记录（withheld.go），与草稿内容、Rev 无关。
+	Withheld apigen.WithheldAttachments
 }
 
 // ComposerConflict 是一份被拒的过期保存（每设备最新一份）。
@@ -150,6 +152,10 @@ func composerConflictFrom(c db.ThreadComposerConflict) ComposerConflict {
 
 func composerDraftFrom(ctx context.Context, q *db.Queries, r db.ThreadComposerDraft) (ComposerDraft, error) {
 	d := ComposerDraft{Rev: r.Rev, Text: r.Text, State: r.State, Device: r.Device, UpdatedAt: r.UpdatedAt}
+	var err error
+	if d.Withheld, err = getWithheld(ctx, q, r.ThreadID); err != nil {
+		return ComposerDraft{}, err
+	}
 	if r.ThreadID == HomeComposerID {
 		cs, err := q.ListHomeComposerConflicts(ctx, r.ThreadID)
 		if err != nil {
@@ -244,7 +250,7 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 	if err := validComposerContent(in.Text, in.State); err != nil {
 		return false, ComposerDraft{}, err
 	}
-	cause := ""
+	cause, library := "", false
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		cur, err := getComposerRow(ctx, q, threadID)
 		if err != nil {
@@ -271,6 +277,13 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 				return err
 			}
 		}
+		w := withheldWriter{q: q, scope: threadID, now: s.now()}
+		if err := w.absorbDraftMarks(ctx, in.State); err != nil {
+			return err
+		}
+		if library = w.library; w.changed && cause == "" {
+			cause = ComposerDraftWithheld
+		}
 		out, err = composerDraftFrom(ctx, q, cur)
 		return err
 	})
@@ -279,6 +292,9 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 	}
 	if cause != "" {
 		s.composerSink(threadID, out.Rev, in.Device, cause)
+	}
+	if library {
+		s.syncWithheldLibrary(threadID)
 	}
 	return saved, out, nil
 }
