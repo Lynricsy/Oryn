@@ -2,11 +2,13 @@ package orbdrt
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +228,63 @@ func TestGitStatusAndDiff(t *testing.T) {
 	assert.LessOrEqual(t, len(d.Patch), 1<<20)
 	assert.True(t, strings.HasSuffix(d.Patch, "\n"))
 	assert.True(t, strings.HasPrefix(d.Patch, "diff --git a/a.txt b/a.txt\n"))
+}
+
+// 未跟踪的符号链接：只给出链接本身。指向目录时不跟进去（`git diff --no-index` 会改读「目录/null」），目标目录里有没有 null、
+// 在不在，形态都一样；指向文件或悬空时与 `git diff --no-index` 逐字节相同。真实索引与对象库都不变。
+func TestGitDiffUntrackedLinks(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	o := newOrbHTTP(t, cp, rt)
+	f := newGitFixture(t, rt.home)
+	setWorkdir(rt, f.repo)
+	outside := filepath.Join(rt.home, "outside")
+	writeFile(t, filepath.Join(outside, "has-null", "null"), "outside content\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, "no-null"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.repo, "sub"), 0o755))
+	writeFile(t, filepath.Join(f.repo, "sub", "x.txt"), "x\n")
+	links := map[string]string{
+		"l-has": filepath.Join(outside, "has-null"), "l-no": filepath.Join(outside, "no-null"), "l-missing": filepath.Join(outside, "missing"),
+		"sub/l": "../../outside/has-null", "l-inside": "sub", "l-file": "a.txt", "空 格\"引号": "a.txt",
+	}
+	for name, target := range links {
+		require.NoError(t, os.Symlink(target, filepath.Join(f.repo, name)))
+	}
+	objects := func() string { return gitIn(t, rt.home, f.repo, "count-objects", "-v") }
+	index, err := os.ReadFile(filepath.Join(f.repo, ".git", "index"))
+	require.NoError(t, err)
+	before := objects()
+	shapes := map[string]string{}
+	for name, target := range links {
+		var d apigen.GitFileDiff
+		o.json(http.MethodGet, "/git/diff", url.Values{"path": {name}}, nil, http.StatusOK, &d)
+		assert.Equal(t, apigen.Text, d.Kind, name)
+		assert.False(t, d.Truncated, name)
+		assert.Contains(t, d.Patch, "\nnew file mode 120000\n", name)
+		assert.True(t, strings.HasSuffix(d.Patch, "\n@@ -0,0 +1 @@\n+"+target+"\n\\ No newline at end of file\n"), "%s: %s", name, d.Patch)
+		shapes[name] = regexp.MustCompile(`(?m)^index .*$`).ReplaceAllString(strings.NewReplacer(target, "<目标>", name, "<链接>").Replace(d.Patch), "index")
+	}
+	assert.Equal(t, shapes["l-has"], shapes["l-no"])
+	assert.Equal(t, shapes["l-has"], shapes["l-missing"])
+	assert.Equal(t, shapes["l-has"], shapes["sub/l"])
+	for _, name := range []string{"l-file", "l-missing", "空 格\"引号"} {
+		res, err := rt.git(context.Background(), f.repo, nil, maxPatchBytes, "diff", "--no-index", "--no-ext-diff", "-U3", "--", "/dev/null", name)
+		require.NoError(t, err)
+		var d apigen.GitFileDiff
+		o.json(http.MethodGet, "/git/diff", url.Values{"path": {name}}, nil, http.StatusOK, &d)
+		assert.Equal(t, string(res.out), d.Patch, name)
+	}
+	assert.Equal(t, before, objects(), "不写对象库")
+	after, err := os.ReadFile(filepath.Join(f.repo, ".git", "index"))
+	require.NoError(t, err)
+	assert.Equal(t, index, after, "不动真实索引")
+
+	// 能力头：成功与失败的应答都带
+	for path, code := range map[string]int{"l-has": http.StatusOK, "../x": http.StatusBadRequest} {
+		resp, _ := o.do(http.MethodGet, "/git/diff", url.Values{"path": {path}}, nil, nil)
+		assert.Equal(t, code, resp.StatusCode)
+		assert.Equal(t, "1", resp.Header.Get(DiffNoFollowHeader))
+	}
 }
 
 func TestGitContentVersion(t *testing.T) {

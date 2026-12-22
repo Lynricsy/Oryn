@@ -228,6 +228,34 @@ func TestRecoverReconcilesIntermediateStates(t *testing.T) {
 	assert.Equal(t, []string{"spawn:"}, b.pending(requestedQueued.ID))
 }
 
+// agent 代读碰上正在冻结的 orb：冻结失败、orb 回到 ready 就没有唤醒，不问 admit；冻结成功后才由它唤醒，问一次。
+func TestEnsureUsableForAgentDuringFreeze(t *testing.T) {
+	for _, frozen := range []bool{false, true} {
+		b := newBare(t, nil)
+		ctx := context.Background()
+		orb := b.orb(StateFreezing, time.Now().UnixMilli())
+		b.svc.hookWakeDeferred = func() {
+			b.svc.hookWakeDeferred = nil
+			pause := db.Job{ID: "job_x", OrbID: &orb.ID, Op: jobs.OpPause, Params: `{"mode":"freeze"}`}
+			b.svc.onJobFinished(ctx, pause, frozen)
+		}
+		asked := 0
+		// 没有 orbd 接入：等到超时为止
+		err := b.svc.EnsureUsableForAgent(ctx, orb.ID, FeatureFS, 500*time.Millisecond, func() error { asked++; return nil })
+		assert.ErrorIs(t, err, ErrOrbNotReady)
+		if frozen {
+			assert.Equal(t, 1, asked)
+			assert.Equal(t, StateWaking, b.state(orb.ID))
+			assert.Equal(t, []string{"spawn:"}, b.pending(orb.ID))
+		} else {
+			assert.Zero(t, asked)
+			assert.Equal(t, StateReady, b.state(orb.ID))
+			assert.Empty(t, b.pending(orb.ID))
+		}
+		assert.Empty(t, b.svc.wakeAfter)
+	}
+}
+
 // CP12：Wake 读到 freezing 之后、登记延迟唤醒之前，暂停任务完成并消费了（尚不存在的）标记——唤醒不能丢。
 func TestWakeDuringFreezeCompletionIsNotLost(t *testing.T) {
 	b := newBare(t, nil)
