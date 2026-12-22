@@ -5,6 +5,8 @@
  * 右键菜单：xterm 里有选区时给选区组（解释、引用到输入框、复制…），另有粘贴 / 全选 / 清屏；
  * 程序开了鼠标上报时右键交给程序。触屏长按留给 xterm 自己（不打 `data-ctx-touch`）。
  * 用户发起的粘贴一律经 `confirmPaste`；焦点在终端（含搜索条）时登记「终端搜索」动作。
+ * 选区菜单里的「在项目里搜索」与输出里的「路径:行」链接都带上当前位置，看完源码可以回到原来的日志行；
+ * 切走标签再回来也停在原处（见 `lib/term-view`）。
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import i18n from "../../i18n";
@@ -15,10 +17,16 @@ import { selectionGroups } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
 import { THEME_EVENT } from "../../lib/theme-event";
+import {
+	contentSearchStore,
+	openContentSearch,
+} from "../../state/content-search";
 import { terminalHub } from "../../state/terminals";
 import { themeStore } from "../../state/theme";
+import { uiStore } from "../../state/ui";
 import type { MenuItem } from "../ui/primitives";
 import { confirmPaste, pasteIntoTerminal, pasteTarget } from "./paste";
+import { createPathResolver } from "./path-links";
 import { TerminalSearch } from "./TerminalSearch";
 
 const FIT_DEBOUNCE_MS = 100;
@@ -70,9 +78,26 @@ export function TerminalView({
 			const target = pasteTarget(threadId, terminalId);
 			if (target) void confirmPaste(text, target);
 		});
+		term.setPathLinks?.({
+			resolve: createPathResolver(
+				threadId,
+				() =>
+					terminalHub.store(threadId).getState().terminals[terminalId]?.info
+						.cwd,
+			),
+			open: (path, line) => {
+				const view = term.captureView?.(true) ?? null;
+				if (view) terminalHub.keepView(threadId, terminalId, view);
+				uiStore.getState().openFile(threadId, path, line, {
+					terminal: { id: terminalId, view },
+				});
+			},
+		});
 		// 会话在视图卸载期间可能错过主题或文字大小的切换：挂载时先对齐一次
 		term.retheme?.();
 		term.rescale?.();
+		const kept = terminalHub.keptView(threadId, terminalId);
+		if (kept) term.restoreView?.(kept);
 		const refit = () => {
 			const size = term.propose?.();
 			if (size) terminalHub.fitted(threadId, terminalId, size);
@@ -122,6 +147,8 @@ export function TerminalView({
 			unscale();
 			el.removeEventListener("click", focus);
 			term.setPasteHandler?.(null);
+			term.setPathLinks?.(null);
+			terminalHub.leaveView(threadId, terminalId);
 			if (session.refit === refit) session.refit = null;
 		};
 	}, [threadId, terminalId, autoFocus]);
@@ -142,6 +169,24 @@ export function TerminalView({
 						before: "",
 						after: "",
 						source: { kind: "terminal" },
+						actions:
+							contentSearchStore.getState().available === threadId
+								? [
+										{
+											key: "searchProject",
+											icon: "search",
+											label: i18n.t("terminal.searchProject"),
+											onSelect: () =>
+												openContentSearch(threadId, {
+													text,
+													terminal: {
+														id: terminalId,
+														view: term.captureView?.(true) ?? null,
+													},
+												}),
+										},
+									]
+								: undefined,
 						anchor: anchorOf(null, req.x, req.y),
 						insert: () => `\`\`\`\n${text}\n\`\`\``,
 					})

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TermView } from "../lib/term-view";
 import type { OmpCommand, RpcTerminalInfo } from "../omp/types";
 import {
 	type Readiness,
@@ -177,6 +178,40 @@ describe("TerminalHub 同步", () => {
 		// 已有运行中的 shell：不新开
 		expect(h.omp.count("terminal_open")).toBe(0);
 		expect(h.state().activeId).toBe("t1");
+	});
+
+	it("离开终端时记下的位置在回来后的首次同步写完快照再找回，只找回一次", async () => {
+		const h = setup();
+		h.omp.terminals = [info("t1")];
+		h.omp.snapshots.set("t1", { data: "log", seq: 3 });
+		h.hub.setVisible(TID, true);
+		await vi.advanceTimersByTimeAsync(0);
+		const at = (index: number): TermView => ({
+			lines: ["E"],
+			index,
+			offset: 0,
+		});
+		const restored: [number, string][] = [];
+		let scrolled: TermView | null = null;
+		const term = Object.assign(h.terms[0] as FakeTerm, {
+			captureView: () => scrolled,
+			restoreView: (v: TermView) => restored.push([v.index, h.text("t1")]),
+		});
+		expect(term.buf).toBe("log");
+		// 从终端跳去看源码时指定的位置，优先于卸载时自动记下的
+		h.hub.keepView(TID, "t1", at(7));
+		scrolled = at(1);
+		h.hub.leaveView(TID, "t1");
+		h.hub.setVisible(TID, false);
+		h.omp.snapshots.set("t1", { data: "log+more", seq: 8 });
+		h.hub.setVisible(TID, true);
+		await vi.advanceTimersByTimeAsync(1100);
+		expect(restored).toEqual([[7, "log+more"]]);
+		// 之后停在末尾的重同步不再动它
+		scrolled = null;
+		h.hub.onSnapshot(TID);
+		await vi.advanceTimersByTimeAsync(1100);
+		expect(restored).toHaveLength(1);
 	});
 
 	it("自检出缺口时重新同步（间隔 ≥1s），以新快照为准", async () => {
