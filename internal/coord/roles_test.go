@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 type fakeModelCatalog struct {
@@ -35,7 +36,7 @@ func (f *fakeModelCatalog) BundledAgents(context.Context) ([]agentcfg.AgentSpec,
 //   - 显式指定 model + thinkingLevel → 使用显式模型与思考强度（不发 default role 覆盖显式模型）；
 //   - 指定 subagent role（内置或用户 agents/*.md）→ 作为普通工作线程启动，写入角色提示词、工具白名单、
 //     按 agentModelOverrides > frontmatter model > default 解析模型，且显式 model / thinkingLevel 优先覆盖；
-//   - 拒绝 cycle role、被禁用的 subagent、未知 role、非法 thinkingLevel。
+//   - 模型角色名不能当 agent role 用（提示改用 modelRole）；拒绝被禁用的 subagent、未知 role、非法 thinkingLevel。
 func TestSpaceCreateThreadAgentRoles(t *testing.T) {
 	e := newEnv(t, true)
 	home, err := agentcfg.NewHome(t.TempDir())
@@ -76,12 +77,12 @@ tools: []
 ---
 Reason only from the prompt.
 `)
-	// 如果用户碰巧定义了与 cycle role 同名的文件，Space 协调者仍必须排除 cycle role
+	// 与模型角色同名的子 Agent：role 与 modelRole 是两个参数，不冲突
 	writeHome("agents/mare.md", `---
 name: Mare
-description: Collides with cycle role
+description: Same name as a model role
 ---
-Should be excluded.
+Be Mare the agent.
 `)
 
 	e.c.SetAgentConfig(home, nil)
@@ -129,7 +130,7 @@ Should be excluded.
 	sp := e.space("Backend", "")
 	chat := e.spaceChat(sp)
 
-	// 1. Space 系统提示词包含默认用 default 原则、可用 subagent 角色列表，不含 cycle role 与被禁用的 sonic
+	// 1. Space 系统提示词包含默认用 default 原则、可用 subagent 角色列表（不含被禁用的 sonic）
 	prof, err := e.c.AgentProfile(e.ctx, chat.ID)
 	require.NoError(t, err)
 	assert.Contains(t, prof.SystemPrompt, "Most threads you dispatch should use `default`")
@@ -137,8 +138,7 @@ Should be excluded.
 	assert.Contains(t, prof.SystemPrompt, "`scout`: Fast codebase scout")
 	assert.Contains(t, prof.SystemPrompt, "`reviewer`: Code review specialist")
 	assert.Contains(t, prof.SystemPrompt, "`writer`: Technical documentation specialist")
-	assert.NotContains(t, prof.SystemPrompt, "`Cyrene`")
-	assert.NotContains(t, prof.SystemPrompt, "`Mare`")
+	assert.Contains(t, prof.SystemPrompt, "`Mare`: Same name as a model role")
 	assert.NotContains(t, prof.SystemPrompt, "`sonic`")
 
 	// 2. 既不指定 role 也不指定 model → 使用 default role
@@ -205,10 +205,15 @@ Should be excluded.
 	assert.Contains(t, string(row.StartupFrames), `"role":"default"`)
 	assert.JSONEq(t, `["read","grep"]`, deref(row.AllowedTools))
 
-	// 8. 拒绝 cycle role、禁用 role、未知 role、非法 thinkingLevel
+	// 8. 与模型角色同名的 subagent 按 agent role 解释
+	r = details(t, e.call(chat, ToolCreateThread, `{"prompt":"x","role":"Mare"}`, true))
+	row = e.row(r["threadId"].(string))
+	assert.Equal(t, "Mare", deref(row.AgentRole))
+	assert.Contains(t, deref(row.AppendSystemPrompt), "Be Mare the agent.")
+
+	// 9. 拒绝模型角色名、禁用 role、未知 role、非法 thinkingLevel
 	for name, args := range map[string]string{
-		"cycle role Cyrene": `{"prompt":"x","role":"Cyrene"}`,
-		"cycle role Mare":   `{"prompt":"x","role":"Mare"}`,
+		"model role Cyrene": `{"prompt":"x","role":"Cyrene"}`,
 		"disabled sonic":    `{"prompt":"x","role":"sonic"}`,
 		"unknown role":      `{"prompt":"x","role":"nonexistent"}`,
 		"bad thinkingLevel": `{"prompt":"x","thinkingLevel":"turbo"}`,
@@ -216,6 +221,91 @@ Should be excluded.
 		res := e.call(chat, ToolCreateThread, args, true)
 		assert.Equal(t, CodeInvalid, errCodeOf(t, res), "%s: %s", name, res.Text)
 	}
+	assert.Contains(t, e.call(chat, ToolCreateThread, `{"prompt":"x","role":"Cyrene"}`, true).Text, "pass it as modelRole")
+}
+
+// modelRoleEnv 是配了 cycleOrder / modelRoles / modelTags 与一个带模型、档位的子 Agent 的 Space。
+func modelRoleEnv(t *testing.T) (*env, apigen.Thread) {
+	t.Helper()
+	e := newEnv(t, true)
+	home, err := agentcfg.NewHome(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(home.Dir(), "config.yml"), []byte(`
+cycleOrder: [Mare, Cyrene]
+modelRoles:
+  Cyrene: anthropic/claude-opus-4:high
+  research: openai/gpt-5
+modelTags:
+  Cyrene: { name: Deep thinker }
+`), 0o600))
+	e.c.SetAgentConfig(home, nil)
+	e.c.SetModelCatalog(&fakeModelCatalog{bundled: []agentcfg.AgentSpec{
+		{Name: "task", Description: "Worker", Model: []string{"openai/gpt-5-mini:low"}, ThinkingLevel: "medium", Tools: []string{"read"}, SystemPrompt: "Do the task."},
+		{Name: "plain", Description: "No level", Model: []string{"openai/gpt-5-mini:low"}, SystemPrompt: "Plain."},
+	}})
+	return e, e.spaceChat(e.space("Backend", ""))
+}
+
+// create_thread 的 modelRole：只决定模型，可与 role 组合并盖过子 Agent 自带的模型；档位 显式 > 子 Agent > 角色自带。
+func TestSpaceCreateThreadModelRole(t *testing.T) {
+	e, chat := modelRoleEnv(t)
+	for _, c := range []struct {
+		name, args           string
+		agentRole, thinking  string
+		wantRole, wantPrompt string
+	}{
+		{"只给 modelRole", `{"prompt":"x","modelRole":"Cyrene"}`, "", "", "Cyrene", ""},
+		{"modelRoles 的键", `{"prompt":"x","modelRole":"research"}`, "", "", "research", ""},
+		{"未配置的内置角色", `{"prompt":"x","modelRole":"slow"}`, "", "", "slow", ""},
+		{"role default 加 modelRole", `{"prompt":"x","role":"default","modelRole":"Cyrene","thinkingLevel":"max"}`, "", "max", "Cyrene", ""},
+		{"组合：档位取子 Agent 的", `{"prompt":"x","role":"task","modelRole":"Cyrene"}`, "task", "medium", "Cyrene", "Do the task."},
+		{"组合：显式档位优先", `{"prompt":"x","role":"task","modelRole":"Cyrene","thinkingLevel":"xhigh"}`, "task", "xhigh", "Cyrene", "Do the task."},
+		{"组合：两边都没有档位时留给角色", `{"prompt":"x","role":"plain","modelRole":"Cyrene"}`, "plain", "", "Cyrene", "Plain."},
+		{"同名：子 Agent task 用模型角色 task", `{"prompt":"x","role":"task","modelRole":"task"}`, "task", "medium", "task", "Do the task."},
+	} {
+		r := details(t, e.call(chat, ToolCreateThread, c.args, true))
+		row := e.row(r["threadId"].(string))
+		assert.Nil(t, row.Model, c.name)
+		assert.Equal(t, c.agentRole, deref(row.AgentRole), c.name)
+		assert.Equal(t, c.thinking, deref(row.ThinkingLevel), c.name)
+		assert.Contains(t, string(row.StartupFrames), `"role":"`+c.wantRole+`"`, c.name)
+		assert.Contains(t, deref(row.AppendSystemPrompt), c.wantPrompt, c.name)
+		assert.Equal(t, c.wantRole, r["modelRole"], c.name)
+		assert.Equal(t, "modelRole: "+c.wantRole+" · x", e.actions()[0].Summary, c.name)
+	}
+
+	res := e.call(chat, ToolCreateThread, `{"prompt":"x","modelRole":"nope"}`, true)
+	assert.Equal(t, CodeInvalid, errCodeOf(t, res))
+	assert.Contains(t, res.Text, "Mare, Cyrene, research, default, smol")
+	res = e.call(chat, ToolCreateThread, `{"prompt":"x","modelRole":"Cyrene","model":"openai/gpt-5"}`, true)
+	assert.Equal(t, CodeInvalid, errCodeOf(t, res))
+	assert.Contains(t, res.Text, "not both")
+}
+
+// Space 的系统提示词按 cycleOrder 列出模型角色，带显示名与模型；没配模型的内置角色并成一行。
+func TestSpacePromptListsModelRoles(t *testing.T) {
+	e, chat := modelRoleEnv(t)
+	prof, err := e.c.AgentProfile(e.ctx, chat.ID)
+	require.NoError(t, err)
+	assert.Contains(t, prof.SystemPrompt, "- Available model roles:\n  - `Mare`: no model configured\n"+
+		"  - `Cyrene` (Deep thinker): anthropic/claude-opus-4:high\n  - `research`: openai/gpt-5\n"+
+		"  - Built in, no model configured: `default`, `smol`")
+}
+
+// Space 的 set_schedule{mode: new_thread} 的 role 与 create_thread 的 modelRole 同一个校验；全局助手不受影响。
+func TestSpaceScheduleModelRole(t *testing.T) {
+	e, chat := modelRoleEnv(t)
+	args := func(name, role string) string {
+		return `{"action":"set","mode":"new_thread","name":"` + name + `","kind":"cron","cron":"0 3 * * *","prompt":"p","role":"` + role + `"}`
+	}
+	m := details(t, e.call(chat, ToolSetSchedule, args("ok", "Cyrene"), true))
+	assert.Equal(t, "Cyrene", m["schedule"].(map[string]any)["role"])
+
+	res := e.call(chat, ToolSetSchedule, args("bad", "nope"), true)
+	assert.Equal(t, CodeInvalid, errCodeOf(t, res))
+	assert.Equal(t, e.call(chat, ToolCreateThread, `{"prompt":"x","modelRole":"nope"}`, true).Text, res.Text)
+
+	details(t, e.call(e.assistant(), ToolSetSchedule, args("asst", "project-only"), true))
 }
 
 func TestSpaceListModelsTool(t *testing.T) {
