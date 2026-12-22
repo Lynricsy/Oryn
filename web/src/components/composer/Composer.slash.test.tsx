@@ -659,6 +659,36 @@ describe("Composer 斜杠命令", () => {
 		await vi.waitFor(() => expect(paths).toContain(refs));
 	});
 
+	it("Space 协调对话的 @s: 列出 Space 所属项目的密钥", async () => {
+		const secret = {
+			id: "alpha-token",
+			scope: "project",
+			projectId: PROJECT,
+			length: 12,
+			createdAt: 1,
+			updatedAt: 1,
+		};
+		vi.stubGlobal("fetch", async (req: Request) => {
+			const url = new URL(req.url);
+			if (url.pathname !== "/api/v1/chat-secrets")
+				return Response.json(
+					{ code: "not_found", message: "x" },
+					{ status: 404 },
+				);
+			return Response.json({
+				secrets: url.searchParams.get("projectId") === PROJECT ? [secret] : [],
+			});
+		});
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+		});
+		mount({ coordinator: true, space: SPACE });
+		fireEvent.change(box(), {
+			target: { value: "@s:", selectionStart: 3, selectionEnd: 3 },
+		});
+		expect(await screen.findByText("alpha-token")).toBeInTheDocument();
+	});
+
 	it("协调对话里 ? / ! / $ 开头：输入时写明会按普通消息发送；工作线程不提示", () => {
 		const hint = () => screen.queryByTestId("composer-prefix-as-text");
 		const view = mount({ coordinator: true });

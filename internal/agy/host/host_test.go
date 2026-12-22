@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/envtest"
 )
 
 func readJSONFile(t *testing.T, path string) map[string]any {
@@ -104,18 +106,16 @@ func TestAutoUserName(t *testing.T) {
 func TestEnv(t *testing.T) {
 	t.Setenv("ORYN_SECRET_FOR_TEST", "x")
 	h := testHost(t, "", Options{})
-	env := h.env()
+	env := envtest.Parse(h.env())
 	proxy := "http://" + h.Proxy().Addr()
-	for _, kv := range []string{
-		"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HOME=" + filepath.Join(h.GeminiDir(), "home"),
-		"HTTPS_PROXY=" + proxy, "HTTP_PROXY=" + proxy, "NO_PROXY=127.0.0.1", "AGY_CLI_DISABLE_AUTO_UPDATE=1",
-		"SSH_TTY=oryn", "AGY_ACP_FORCE_FILE_STORAGE=1", "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent",
+	for k, want := range map[string]string{
+		"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": filepath.Join(h.GeminiDir(), "home"),
+		"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "NO_PROXY": "127.0.0.1", "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+		"SSH_TTY": "oryn", "AGY_ACP_FORCE_FILE_STORAGE": "1", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent",
 	} {
-		assert.Contains(t, env, kv)
+		envtest.Equal(t, env, k, want)
 	}
-	for _, kv := range env {
-		assert.NotContains(t, kv, "ORYN_SECRET_FOR_TEST")
-	}
+	envtest.NoneContain(t, env, "ORYN_SECRET_FOR_TEST")
 }
 
 // ExecArgs 往返解析；各种缺参、root uid、相对路径都被拒。

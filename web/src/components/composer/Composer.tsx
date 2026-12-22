@@ -141,6 +141,7 @@ import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	annotateSource,
 	attachmentRefs,
+	isSendable,
 	syncedAttachments,
 } from "./attachments-core";
 import { CommandMenu, type MenuEntry, useCommandMenu } from "./CommandMenu";
@@ -261,7 +262,12 @@ export const Composer = memo(function Composer({
 		src: string;
 		origin: AnnotateOrigin;
 		revoke: boolean;
+		/** 副本没被采用，原图已从草稿移除 */
 		refused?: boolean;
+		/** 当前编辑里有打码 */
+		redacted: boolean;
+		/** 打开标注层之前原图就已标为不可发送（上次带着打码被卸载） */
+		withheld: boolean;
 	} | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
@@ -284,6 +290,14 @@ export const Composer = memo(function Composer({
 		enabled: canAttach && !disabled && !dropHandledByParent,
 		onFiles: (files) => void att.addFiles(files),
 	});
+	// 标注层里有打码时，原图立即在草稿里标为不可发送：切线程、关页面、别的设备接手都不会把它发出去；
+	// 撤销打码后还原。依赖 items：远端草稿落地冲掉标记时重新标上
+	const withhold = att.withhold;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: items 变化时要重新核对标记
+	useLayoutEffect(() => {
+		if (annotating)
+			withhold(annotating.key, annotating.redacted || annotating.withheld);
+	}, [annotating, withhold, att.items]);
 	// 右键菜单「引用到输入框」送来的图片：挂上后加入附件列表
 	const pendingFiles = useComposerPendingFiles(threadId);
 	const addFiles = att.addFiles;
@@ -302,8 +316,9 @@ export const Composer = memo(function Composer({
 	const menuOpen = menu !== null && !menuDismissed;
 	const entries = menu?.entries ?? [];
 	const threadProjectId = useIndex((s) => s.threads[threadId]?.projectId);
+	const projectId = space?.projectId ?? threadProjectId;
 	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
-	const project = useThreadProject(space?.projectId ?? threadProjectId);
+	const project = useThreadProject(projectId);
 	const [caret, setCaret] = useState(0);
 	const tok = useComposerTokens({
 		get: () => {
@@ -315,7 +330,7 @@ export const Composer = memo(function Composer({
 		inputRef: ref,
 		onCaret: setCaret,
 		threadId,
-		projectId: threadProjectId,
+		projectId,
 		addFiles: canAttach ? (files) => void att.addFiles(files) : undefined,
 		removeAttachments: (keys) => {
 			for (const k of keys) discardAttachment(k);
@@ -345,7 +360,7 @@ export const Composer = memo(function Composer({
 	// `@` 提及调色板：选中候选插入提及占位；「新建密钥…」打开掩码输入对话框（输入 `/` 命令时不启用）
 	const mention = useMentionMenu({
 		threadId,
-		projectId: threadProjectId,
+		projectId,
 		text,
 		caret,
 		insertToken: tok.insertToken,
@@ -658,9 +673,7 @@ export const Composer = memo(function Composer({
 		if (now.text === sent.text && draftRef.current.items === sent.items)
 			reset(withRefs ? sent : undefined);
 		else {
-			const keys = sent.items
-				.filter((i) => i.status === "done")
-				.map((i) => i.key);
+			const keys = sent.items.filter(isSendable).map((i) => i.key);
 			att.detach(keys);
 			tok.dropAttachmentTokens(keys);
 		}
@@ -692,6 +705,8 @@ export const Composer = memo(function Composer({
 			src,
 			origin: source.uploaded ? "uploaded" : "local",
 			revoke: !!source.file,
+			redacted: false,
+			withheld: item.withheld === true,
 		});
 	};
 
@@ -1009,7 +1024,7 @@ export const Composer = memo(function Composer({
 						: undefined,
 			);
 			const optAttachments = sent.items
-				.filter((i) => i.status === "done" && (i.attachment || i.libraryFile))
+				.filter((i) => isSendable(i) && (i.attachment || i.libraryFile))
 				.map((i) => ({
 					id: i.attachment?.id ?? i.libraryFile?.id,
 					name: i.name,
@@ -1045,6 +1060,17 @@ export const Composer = memo(function Composer({
 		setKeptFor(null);
 		if (att.uploading && parsed.kind !== "bash" && parsed.kind !== "eval") {
 			setError(new Error(t("attachments.waitUpload")));
+			return;
+		}
+		// 只剩打码未完成的原图（占位展开为空）：不发一条空消息
+		if (
+			!att.hasFiles &&
+			!sent.quote &&
+			!sent.artifactSelection &&
+			sent.items.some((i) => i.withheld) &&
+			expand(sent.text).trim() === ""
+		) {
+			setError(new Error(t("attachments.withheldOnly")));
 			return;
 		}
 		const marker: InFlightDraft = { text: markerText, keys };
@@ -1627,6 +1653,7 @@ export const Composer = memo(function Composer({
 				items={att.items}
 				onRemove={removeAttachment}
 				onAnnotate={openAnnotator}
+				onSendOriginal={(key) => withhold(key, false)}
 				extra={
 					cards.length > 0 ? (
 						<TokenCards
@@ -1678,6 +1705,24 @@ export const Composer = memo(function Composer({
 						closeAnnotator();
 					}}
 					onDone={finishAnnotation}
+					// 副本被拒时原图已经移除，退出没有要决定的
+					redactedExit={
+						annotating.refused
+							? undefined
+							: {
+									onRemove: () => {
+										removeAttachment(annotating.key);
+										closeAnnotator();
+									},
+									onKeep: () => {
+										withhold(annotating.key, false);
+										closeAnnotator();
+									},
+								}
+					}
+					onRedactedChange={(redacted) =>
+						setAnnotating((cur) => cur && { ...cur, redacted })
+					}
 				/>
 			)}
 			{/*
