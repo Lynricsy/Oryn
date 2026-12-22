@@ -3793,11 +3793,20 @@ button.tv-term-row:hover {
 	margin-left: 0;
 }
 
+/* 时长此刻未知（组件渲染为空）时整项让位，不留孤零零的间隔点 */
+.tv-subagent-stats > span:empty {
+	display: none;
+}
+
 .tv-subagent-stats > span + span::before,
 .tv-subagent-foot > span + span::before {
 	content: "·";
 	margin: 0 5px;
 	color: var(--tv-ghost);
+}
+
+.tv-subagent-stats > span:empty + span::before {
+	content: none;
 }
 
 .tv-subagent-model {
@@ -3877,6 +3886,10 @@ button.tv-term-row:hover {
 
 .tv-subagent-tool {
 	flex: none;
+	max-width: 60%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	padding: 0 5px;
 	border-radius: var(--r-xs, 4px);
 	background: var(--tv-panel);

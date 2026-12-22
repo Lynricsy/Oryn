@@ -188,7 +188,8 @@ describe("task 卡片的进度", () => {
 			"aria-valuenow",
 			"62",
 		);
-		expect(row).toHaveTextContent("internal/realtime/hub.go");
+		// 没有意图：只显示工具名，不拿参数凑
+		expect(row?.querySelector(".tv-subagent-now")).toHaveTextContent(/^read$/);
 	});
 
 	it("结束：名册按派工顺序，失败的读数标红，输出预览按 Markdown 渲染", () => {

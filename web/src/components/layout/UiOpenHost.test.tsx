@@ -1,11 +1,17 @@
-/** 助手的「打开」请求（T48）：空闲时跳转并可返回；打字、组字时只提示；同一请求只处理一次；打不开时不跳转。 */
+/**
+ * 助手的「打开」请求（T48）：默认只提示，确认换页不丢东西才自动跳转并可返回；主人点「打开」时有未保存内容先确认；
+ * 同一请求只处理一次；打不开时不跳转。
+ */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import i18n from "../../i18n";
+import { confirmStore } from "../../lib/confirm";
 import { toastsStore } from "../../state/toasts";
 import { uiOpenStore } from "../../state/ui-open";
+import { answerConfirm } from "../../test/confirm";
 import { Toasts } from "../ui/Toasts";
 import { UiOpenHost } from "./UiOpenHost";
 
@@ -70,15 +76,18 @@ beforeEach(() => {
 			),
 		});
 	});
+});
+/** 在 `at` 页面上挂好宿主；`page` 是页面内容。 */
+function mount(at = "/t/T-1?tab=files", page?: ReactNode) {
 	render(
-		<MemoryRouter initialEntries={["/t/T-1?tab=files"]}>
+		<MemoryRouter initialEntries={[at]}>
 			<UiOpenHost />
-			<textarea aria-label="输入" />
+			{page}
 			<Where />
 			<Toasts />
 		</MemoryRouter>,
 	);
-});
+}
 afterEach(() => {
 	uiOpenStore.getState().reset();
 	toastsStore.setState({ toasts: [] });
@@ -87,7 +96,8 @@ afterEach(() => {
 });
 
 describe("UiOpenHost", () => {
-	it("空闲时直接跳转，提示里可返回原来的页面（含查询串）", async () => {
+	it("安全页面上直接跳转，提示里可返回原来的页面（含查询串）", async () => {
+		mount();
 		await open("oryn://item/42", "u1");
 		expect(where()).toBe("/items/42");
 		expect(
@@ -98,25 +108,129 @@ describe("UiOpenHost", () => {
 	});
 
 	it("artifact 引用带上指定的版本", async () => {
+		mount("/artifacts");
 		await open("oryn://artifact/art_1?v=2", "u1");
 		expect(where()).toBe("/artifacts/art_1?v=2");
 	});
 
-	it("正在打字时不跳转，点「打开」才去；停手 5 秒后直接跳转", async () => {
+	it.each([
+		"/",
+		"/projects/new",
+		"/projects/prj_2/settings/github",
+		"/settings/git",
+		"/settings/gate",
+		"/settings/bots/b1",
+		"/artifacts/art_9",
+		"/space/s1",
+		"/some-new-page",
+	])("%s 不在安全页面之列：只提示，点「打开」才去", async (at) => {
+		mount(at);
+		await open("oryn://item/42", "u1");
+		expect(where()).toBe(at);
+		fireEvent.click(button("open") as HTMLElement);
+		await wait();
+		expect(confirmStore.getState().pending).toBeNull();
+		expect(where()).toBe("/items/42");
+	});
+
+	it.each<[string, ReactNode]>([
+		["对话框", <div key="p" role="dialog" />],
+		["提醒框", <div key="p" role="alertdialog" />],
+		["菜单", <div key="p" role="menu" tabIndex={-1} />],
+		["浮层", <div key="p" popover="manual" />],
+		["还没传完的附件", <div key="p" data-unsaved="" />],
+	])("线程页上开着%s：只提示", async (_, page) => {
+		mount("/t/T-1", page);
+		await open("oryn://item/42", "u1");
+		expect(where()).toBe("/t/T-1");
+		expect(button("open")).toBeTruthy();
+	});
+
+	it("焦点停在输入框里再久也不跳转", async () => {
+		mount("/t/T-1", <textarea aria-label="输入" />);
 		const input = screen.getByRole("textbox");
 		input.focus();
-		fireEvent.keyDown(input, { key: "a" });
+		fireEvent.input(input, { target: { value: "写到一半" } });
+		await wait(60_000);
 		await open("oryn://item/42", "u1");
-		expect(where()).toBe("/t/T-1?tab=files");
-		fireEvent.click(button("open") as HTMLElement);
-		expect(where()).toBe("/items/42");
+		expect(where()).toBe("/t/T-1");
+	});
 
-		await wait(5_000);
-		await open("oryn://project/prj_1", "u2");
-		expect(where()).toBe("/projects/prj_1");
+	it("焦点在 iframe 里、或离开了用过的 iframe：都不跳转", async () => {
+		mount("/t/T-1", <iframe title="页面" />);
+		const frame = screen.getByTitle("页面");
+		// jsdom 里 iframe 要有 tabindex 才能聚焦
+		frame.tabIndex = 0;
+		frame.focus();
+		fireEvent(window, new Event("blur"));
+		await open("oryn://item/42", "u1");
+		expect(where()).toBe("/t/T-1");
+		frame.blur();
+		await open("oryn://item/42", "u2");
+		expect(where()).toBe("/t/T-1");
+	});
+
+	it.each<[string, ReactNode, (el: HTMLElement) => void]>([
+		[
+			"文本",
+			<input key="p" data-testid="field" />,
+			(el) => fireEvent.input(el, { target: { value: "写到一半" } }),
+		],
+		[
+			"单选",
+			<input key="p" data-testid="field" type="radio" />,
+			(el) => fireEvent.click(el),
+		],
+	])(
+		"填了%s又把焦点移开：不自动跳；点「打开」先确认，取消就留在原页",
+		async (_, page, fill) => {
+			mount("/t/T-1", page);
+			fill(screen.getByTestId("field"));
+			await open("oryn://item/42", "u1");
+			expect(where()).toBe("/t/T-1");
+			fireEvent.click(button("open") as HTMLElement);
+			vi.useRealTimers();
+			expect((await answerConfirm(false)).title).toBe(T("uiOpen.leaveTitle"));
+			expect(where()).toBe("/t/T-1");
+
+			vi.useFakeTimers();
+			await open("oryn://item/42", "u2");
+			fireEvent.click(button("open") as HTMLElement);
+			vi.useRealTimers();
+			await answerConfirm(true);
+			expect(where()).toBe("/items/42");
+		},
+	);
+
+	it("提交后清空的输入框、换页也保留的输入框草稿不妨碍跳转", async () => {
+		mount(
+			"/t/T-1",
+			<>
+				<input aria-label="待办" />
+				<textarea aria-label="消息" data-draft-kept="" />
+			</>,
+		);
+		const todo = screen.getByLabelText("待办");
+		fireEvent.input(todo, { target: { value: "一条" } });
+		fireEvent.input(todo, { target: { value: "" } });
+		fireEvent.input(screen.getByLabelText("消息"), {
+			target: { value: "草稿" },
+		});
+		await open("oryn://item/42", "u1");
+		expect(where()).toBe("/items/42");
+	});
+
+	it("开着模态对话框时点「打开」先确认：侧栏这时也点不到", async () => {
+		mount("/settings/agent", <div role="dialog" aria-modal="true" />);
+		await open("oryn://item/42", "u1");
+		fireEvent.click(button("open") as HTMLElement);
+		vi.useRealTimers();
+		await answerConfirm(false);
+		expect(where()).toBe("/settings/agent");
 	});
 
 	it("解析期间开始打字也不跳转", async () => {
+		mount("/t/T-1", <textarea aria-label="输入" />);
 		const release = hold("oryn://item/42");
 		await open("oryn://item/42", "u1");
 		const input = screen.getByRole("textbox");
@@ -124,24 +238,12 @@ describe("UiOpenHost", () => {
 		fireEvent.input(input, { target: { value: "你" } });
 		release();
 		await wait(10);
-		expect(where()).toBe("/t/T-1?tab=files");
+		expect(where()).toBe("/t/T-1");
 		expect(button("open")).toBeTruthy();
 	});
 
-	it("组字期间停再久也不跳转", async () => {
-		const input = screen.getByRole("textbox");
-		input.focus();
-		fireEvent.compositionStart(input);
-		await wait(30_000);
-		await open("oryn://item/42", "u1");
-		expect(where()).toBe("/t/T-1?tab=files");
-		fireEvent.compositionEnd(input);
-		await wait(6_000);
-		await open("oryn://item/42", "u2");
-		expect(where()).toBe("/items/42");
-	});
-
 	it("同一请求只处理一次", async () => {
+		mount();
 		await open("oryn://item/42", "u1");
 		fireEvent.click(button("back") as HTMLElement);
 		await open("oryn://item/42", "u1");
@@ -150,6 +252,7 @@ describe("UiOpenHost", () => {
 	});
 
 	it("解析期间来了新请求，迟到的旧请求不再跳转", async () => {
+		mount();
 		const release = hold("oryn://item/42");
 		await open("oryn://item/42", "u1");
 		await open("oryn://project/prj_1", "u2");
@@ -159,6 +262,7 @@ describe("UiOpenHost", () => {
 	});
 
 	it("无法识别、无权访问、解析失败时只提示，不跳转", async () => {
+		mount();
 		for (const ref of ["https://example.org", "oryn://secret/key"]) {
 			await open(ref, ref);
 			expect(screen.getByText(T("uiOpen.unsupported"))).toBeTruthy();

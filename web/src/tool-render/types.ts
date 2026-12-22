@@ -135,6 +135,8 @@ export interface ToolRenderHost {
 	 * 不给时渲染器只用各 agent 的默认字形，不读任何设置。
 	 */
 	AgentAvatar?: ComponentType<AgentAvatarProps>;
+	/** 渲染一个运行中子 agent 的已用时长（每秒走动）；不给时（分享页、导出）运行中的行不显示时长。 */
+	AgentElapsed?: ComponentType<AgentElapsedProps>;
 	/** 视图（M33）的作答与帧；不给时视图只读显示、没有作答记录。 */
 	view?: ViewHost;
 }
@@ -163,7 +165,16 @@ export interface AgentAvatarProps {
 	size?: number;
 }
 
+/** `ToolRenderHost.AgentElapsed` 的参数。 */
+export interface AgentElapsedProps {
+	/** 子 agent 的 id。 */
+	id: string;
+	/** 派出它的调用：id 可能被后来的调用复用。 */
+	toolCallId?: string;
+}
+
 export interface ToolRenderProps {
+	toolCallId?: string;
 	/** Wire tool name (may be an alias of the registry key, e.g. `grep` → search). */
 	name: string;
 	/** Parsed tool-call arguments with the internal `i` intent already stripped. */

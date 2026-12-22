@@ -1552,6 +1552,7 @@ export const Composer = memo(function Composer({
 				rows={1}
 				value={text}
 				disabled={disabled}
+				data-draft-kept=""
 				aria-label={t("composer.label")}
 				aria-describedby={ghost ? ghostHintId : undefined}
 				placeholder={

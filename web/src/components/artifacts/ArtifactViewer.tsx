@@ -134,6 +134,8 @@ export interface ArtifactViewerProps {
 	initialHistory?: boolean;
 	/** 进入时就看这个历史版本（`/artifacts/<id>?v=N`）；版本不存在时照常显示最新。 */
 	initialVersion?: number;
+	/** 这次打开的标识：换了就按 `initialVersion` 重新定位（没给版本时回到最新），同一地址被再次打开时用。 */
+	openedKey?: string;
 	/** 整页的返回（按钮与 `Esc`）；右面板只接 `Esc`（最大化时还原面板）。 */
 	onBack?(): void;
 	/** 更多菜单的「在整页打开」（右面板放大按钮不跳整页时）。 */
@@ -209,6 +211,7 @@ export function ArtifactViewer({
 	threadId,
 	initialHistory = false,
 	initialVersion,
+	openedKey = "",
 	onBack,
 	onOpenPage,
 	onSelection,
@@ -247,11 +250,11 @@ export function ArtifactViewer({
 		artifactId,
 		initialVersion !== undefined,
 	).data?.find((v) => v.version === initialVersion);
-	// 只钉一次：之后回到最新、版本列表刷新都不再改回来
-	const [initialDone, setInitialDone] = useState(false);
-	if (initial && !initialDone) {
-		setInitialDone(true);
-		setPinned(initial);
+	// 每次打开只定位一次：之后回到最新、版本列表刷新都不再改回来，再次打开同一地址才重新定位
+	const [positioned, setPositioned] = useState<string | null>(null);
+	if (positioned !== openedKey && (initial || initialVersion === undefined)) {
+		setPositioned(openedKey);
+		setPinned(initial ?? null);
 	}
 	// 类型化 artifact 的查看器在演示：帧容器铺满窗口
 	const [presenting, setPresenting] = useState(false);
