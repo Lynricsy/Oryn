@@ -8042,6 +8042,7 @@
 		"paused": "已暂停",
 		"pausedArchived": "线程已归档，这个定时随之暂停。",
 		"pausedBotArchived": "所属的 Bot 已归档，这个定时随之暂停；取消归档 Bot 后自动恢复。",
+		"pausedOutOfScope": "这个定时由 Space 协调者设置，但线程已不在该 Space 及其项目里，所以自动暂停。恢复后它归你所有、继续运行；不需要就删除。",
 		"autoPaused": "连续失败，已自动暂停",
 		"autoPausedHint": "连续 {{n}} 次失败。检查最近运行的错误，修好后重新启用。",
 		"pausedReason": {
@@ -8049,7 +8050,8 @@
 			"failures": "连续失败已暂停",
 			"archived": "线程已归档",
 			"done": "已结束",
-			"bot_archived": "Bot 已归档"
+			"bot_archived": "Bot 已归档",
+			"out_of_scope": "线程已离开 Space"
 		},
 		"runStatus": {
 			"pending": "排队中",

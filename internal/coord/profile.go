@@ -439,6 +439,10 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
 		scheduleProps["role"] = str(`mode "new_thread": model role the new threads start with (same names as create_thread's modelRole, not an agent role); excludes model.`)
 	}
+	scheduleDesc := "Create, update, pause, resume or delete a schedule."
+	if inSpace {
+		scheduleDesc += " A schedule you set on a thread is paused when that thread leaves this Space's scope; you can then only pause or delete it."
+	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{
 		"threadId": str("Thread id (T-…)."),
@@ -483,7 +487,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			"threadId": str("Thread id (T-…)."),
 			"outcome":  enum(`"shipped" if the work was delivered, else "archived" (default).`, "shipped", "archived"),
 		}, "threadId"),
-		tool(ToolSetSchedule, "Create, update, pause, resume or delete a schedule.", scheduleProps, "action"),
+		tool(ToolSetSchedule, scheduleDesc, scheduleProps, "action"),
 		tool(ToolListSchedules, "List schedules.", obj{"scope": scope}),
 		tool(ToolListProjects, "List projects.", listProjectsProps),
 		tool(ToolGetStats, statsDesc(inSpace), obj{

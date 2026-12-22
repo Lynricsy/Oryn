@@ -174,6 +174,9 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		}
 		return apigen.Space{}, err
 	}
+	if s.sched != nil && !eqStr(next.ProjectID, cur.ProjectID) {
+		s.sched.ScopeChanged(context.WithoutCancel(ctx))
+	}
 	if next.Name != cur.Name {
 		if err := s.th.SetCoordinatorTitle(ctx, cur.ThreadID, next.Name); err != nil {
 			return apigen.Space{}, err

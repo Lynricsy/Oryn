@@ -17646,10 +17646,10 @@ export interface components {
          */
         ScheduleOverlap: "skip" | "allow";
         /**
-         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）
+         * @description `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程已离开该 Space 的可访问范围（不自动恢复；主人恢复后归主人）
          * @enum {string}
          */
-        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived";
+        SchedulePausedReason: "user" | "failures" | "archived" | "done" | "bot_archived" | "out_of_scope";
         /** @enum {string} */
         ScheduleCreatedBy: "user" | "agent";
         /**

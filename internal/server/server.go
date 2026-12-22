@@ -362,6 +362,11 @@ func (s *Server) init(ctx context.Context) error {
 				s.Sandboxes.ThreadRetired(threadID, deleted)
 			}
 		},
+		SpaceMoved: func(ctx context.Context) {
+			if s.Schedules != nil {
+				s.Schedules.ScopeChanged(ctx)
+			}
+		},
 		ProjectTodosChanged: func(id string) {
 			if s.Hub != nil {
 				s.Hub.ProjectTodosChanged(id)
