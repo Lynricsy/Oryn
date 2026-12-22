@@ -102,9 +102,11 @@ func newEnv(t *testing.T, hold bool, opts ...func(*Config)) *env {
 	require.NoError(t, err)
 	o.SetFeature("coordinator", true)
 	o.Hold(hold)
-	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data")}, st, o)
+	var sched *schedule.Service
+	th := threads.New(threads.Config{DataDir: filepath.Join(dir, "data"),
+		SpaceMoved: func(ctx context.Context) { sched.ScopeChanged(ctx) }}, st, o) // 同 server.go 的装配
 	clk := &clock{t: time.Date(2026, 11, 14, 2, 0, 0, 0, time.UTC)}
-	sched := schedule.New(schedule.Config{Now: clk.Now}, st, th, nopSchedOrbs{}, nopNotifier{})
+	sched = schedule.New(schedule.Config{Now: clk.Now}, st, th, nopSchedOrbs{}, nopNotifier{})
 	cfg := Config{Now: clk.Now, PublicURL: "https://oryn.test/"}
 	cfg.Watching = func(id string) bool { return th.Presence.Watch(id, clk.Now(), time.Minute).Active }
 	for _, opt := range opts {
@@ -266,10 +268,12 @@ func TestToolsActOnWorkThreads(t *testing.T) {
 	} {
 		r := e.call(chat, tc.tool, tc.args, true)
 		assert.True(t, r.IsError, tc.tool)
-		assert.True(t, strings.HasPrefix(r.Text, CodeInvalidTarget+":"), r.Text)
+		assert.True(t, strings.HasPrefix(r.Text, CodeForbidden+":"), r.Text)
 	}
 	r = e.call(chat, ToolReadThread, `{"threadId":"T-missing"}`, true)
-	assert.True(t, strings.HasPrefix(r.Text, CodeNotFound+":"), r.Text)
+	assert.True(t, strings.HasPrefix(r.Text, CodeForbidden+":"), r.Text)
+	r = e.call(chat, ToolReadThread, `{"threadId":"`+chat.ID+`"}`, true)
+	assert.True(t, strings.HasPrefix(r.Text, CodeInvalidTarget+":"), "本对话自己："+r.Text)
 
 	acts := e.actions() // 新的在前
 	require.Len(t, acts, 5, "read_thread 不记审计")
@@ -290,7 +294,7 @@ func TestToolsActOnWorkThreads(t *testing.T) {
 	assert.Equal(t, "outcome: shipped", archive.Summary)
 	assert.Equal(t, "owner", sendFail.Origin)
 	assert.False(t, sendFail.Ok)
-	assert.Equal(t, CodeInvalidTarget, deref(sendFail.Error))
+	assert.Equal(t, CodeForbidden, deref(sendFail.Error))
 	assert.Equal(t, "archive_thread", archiveFail.Action)
 
 	list, err := e.c.Actions(e.ctx, target.ID, 0)

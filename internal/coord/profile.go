@@ -378,6 +378,8 @@ type ToolSet struct {
 	BotMemory bool
 	// Main 为真时（主线）追加主线专属工具。
 	Main bool
+	// Primary 为真时（对话属于全局助手的主 Bot）主线另有 open_in_app（T48）；专职 Bot 的主线没有。
+	Primary bool
 	// Views 为真时（生成式 UI 开启的全局助手）追加视图工具 render_ui / render_html（M33）。
 	Views bool
 	// NoComputer 为真时（对话所属 Bot 的电脑绑定为 none，M44）不下发任何 computer_* 工具。
@@ -450,6 +452,10 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 		createProps["thinkingLevel"] = enum("Optional thinking effort level. Overrides the role's default thinking level.", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto")
 		scheduleProps["role"] = str(`mode "new_thread": model role the new threads start with (same names as create_thread's modelRole, not an agent role); excludes model.`)
 	}
+	scheduleDesc := "Create, update, pause, resume or delete a schedule."
+	if inSpace {
+		scheduleDesc += " A schedule you set on a thread is paused when that thread leaves this Space's scope; you can then only pause or delete it."
+	}
 	sendDesc := "Send a message to a work thread. You get a report when it settles."
 	sendProps := obj{
 		"threadId": str("Thread id (T-…)."),
@@ -496,7 +502,7 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 			"threadId": str("Thread id (T-…)."),
 			"outcome":  enum(`"shipped" if the work was delivered, else "archived" (default).`, "shipped", "archived"),
 		}, "threadId"),
-		tool(ToolSetSchedule, "Create, update, pause, resume or delete a schedule.", scheduleProps, "action"),
+		tool(ToolSetSchedule, scheduleDesc, scheduleProps, "action"),
 		tool(ToolListSchedules, "List schedules.", obj{"scope": scope}),
 		tool(ToolListProjects, "List projects.", listProjectsProps),
 		tool(ToolGetStats, statsDesc(inSpace), obj{
@@ -568,6 +574,9 @@ func ToolDefs(o ToolSet) []apigen.OmpFrame {
 	}
 	if o.Main {
 		defs = append(defs, mainToolDefs()...)
+		if o.Primary {
+			defs = append(defs, openInAppDef())
+		}
 	}
 	if o.Views {
 		defs = append(defs, viewToolDefs()...)

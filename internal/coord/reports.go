@@ -326,9 +326,10 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 }
 
 // deliverReport 向回报对象投递一次回报。final 为真（终态回报）时先记下投出时间，omp 应答接受后才消费登记；投递失败
-// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。脱敏用的密钥暂时读不到时同样退避；解不开或重投次数用尽时送出
-// 不带正文的状态回报。回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时
-// 按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
+// 或应答报错时保留登记、退避后由 retryReports 重投（M40）。目标线程已离开回报对象（Space 协调者）的范围时改走
+// reportOutOfScope，不判断脱敏。脱敏用的密钥暂时读不到时同样退避；解不开或重投次数用尽时送出不带正文的状态回报。
+// 回报对象已归档 / 不存在、超过回报限速、目标线程已不存在时按代号消费登记后丢弃。readReply 为真时正文从库里取最后一条
+// 回复（没有看到回合的 agent_end）。body 里的文本由这里脱敏
 // （回报对象是 Space 协调者时）并截断，调用方传原文。
 func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state string, body reportBody, readReply, final bool) {
 	drop := func(why string) {
@@ -340,13 +341,26 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		drop("report target archived or gone")
 		return
 	}
-	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
-		drop("report rate limit")
-		return
-	}
 	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
 	if err != nil {
 		drop("thread gone")
+		return
+	}
+	// 先判断范围，再取正文与脱敏：线程可能在登记之后离开了 Space
+	covered, err := s.reportCovered(ctx, to, t)
+	if err != nil {
+		slog.Warn("coord: 判断回报是否在 Space 的范围内失败", "thread", t.ID, "reportTo", to.ID, "err", err)
+		if final {
+			s.deferReport(ctx, r, err)
+		}
+		return
+	}
+	if !covered {
+		s.reportOutOfScope(ctx, r, final)
+		return
+	}
+	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
+		drop("report rate limit")
 		return
 	}
 	red, err := s.readRedactor(ctx, to, t.ID)
@@ -386,6 +400,9 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 			s.deferReport(ctx, r, err)
 		}
 		return
+	}
+	if to.Kind == threads.KindSpace {
+		s.forgetScopeNotice(ctx, t.ID, to.ID)
 	}
 	if s.sentReport != nil {
 		s.sentReport(r.ReportTo, text)

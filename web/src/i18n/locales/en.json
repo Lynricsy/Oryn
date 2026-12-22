@@ -236,6 +236,7 @@
 		"scheduledRuns": "Scheduled runs",
 		"allRuns": "All runs",
 		"projectSettings": "Settings for “{{name}}”",
+		"spaceThreads": "Threads in “{{name}}”",
 		"projectThreads_one": "{{count}} thread",
 		"projectThreads_other": "{{count}} threads",
 		"profileAppearance": "Profile and appearance",
@@ -8076,6 +8077,7 @@
 		"paused": "Paused",
 		"pausedArchived": "The thread is archived, so this schedule is paused.",
 		"pausedBotArchived": "Its bot is archived, so this schedule is paused; it resumes when the bot is unarchived.",
+		"pausedOutOfScope": "The Space coordinator set this schedule, but the thread is no longer in that Space or its project, so it is paused. Resume it to keep it running as your own schedule, or delete it.",
 		"autoPaused": "Paused after repeated failures",
 		"autoPausedHint": "{{n}} failures in a row. Check the errors in recent runs, then turn it back on.",
 		"pausedReason": {
@@ -8083,7 +8085,8 @@
 			"failures": "Paused after failures",
 			"archived": "Thread archived",
 			"done": "Finished",
-			"bot_archived": "Bot archived"
+			"bot_archived": "Bot archived",
+			"out_of_scope": "Its thread left the Space"
 		},
 		"runStatus": {
 			"pending": "Queued",
@@ -11209,6 +11212,15 @@
 		},
 		"lostTitle": "This share didn't arrive",
 		"lostBody": "Oryn missed this share (it was just installed or the system stopped it in the background). Go back to the other app and share again."
+	},
+	"uiOpen": {
+		"request": "The assistant wants to open “{{title}}”",
+		"opened": "The assistant opened “{{title}}”",
+		"open": "Open",
+		"back": "Go back",
+		"unsupported": "The assistant asked to open a link Oryn doesn't recognize. Nothing was opened.",
+		"unavailable": "The assistant asked to open something that doesn't exist or that you can't view. Nothing was opened.",
+		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
 	},
 	"openInApp": {
 		"action": "Open in app"

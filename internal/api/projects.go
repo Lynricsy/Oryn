@@ -580,6 +580,18 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 		if sshHosts, err = q.ListSshHostIDsByProject(ctx, &id); err != nil {
 			return err
 		}
+		// 绑定它的 Space 随之变成无项目：协调者对项目密钥的引用一并删掉，免得日后绑定别的项目时落到同名密钥上
+		spaces, err := q.ListSpaces(ctx, true)
+		if err != nil {
+			return err
+		}
+		for _, sp := range spaces {
+			if sp.ProjectID != nil && *sp.ProjectID == id {
+				if err := q.DropSpaceProjectSecretRefs(ctx, sp.ID); err != nil {
+					return err
+				}
+			}
+		}
 		n, err = q.DeleteProject(ctx, id)
 		return err
 	})
@@ -588,6 +600,10 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 	}
 	if n == 0 {
 		return errNotFound("项目不存在")
+	}
+	// 项目的线程可能因此离开某个 Space 协调者的范围
+	if s.Schedules != nil && s.Schedules.Service != nil {
+		s.Schedules.Service.ScopeChanged(context.WithoutCancel(ctx))
 	}
 	if s.SSH != nil && s.SSH.Service != nil {
 		s.SSH.Service.ForgetHosts(sshHosts)
