@@ -73,9 +73,8 @@ export function HoverCardHost({
 		);
 	};
 
-	useEffect(() => () => window.clearTimeout(timer.current), []);
+	// 挂在 window 上且一直在：焦点多半在主区的输入框里，按键不经过侧栏；还在计时的也要取消
 	useEffect(() => {
-		if (!row) return;
 		const hide = () => {
 			window.clearTimeout(timer.current);
 			pending.current = null;
@@ -86,19 +85,20 @@ export function HoverCardHost({
 		};
 		window.addEventListener("keydown", onKey, true);
 		window.addEventListener("blur", hide);
-		// 行随列表更新被移走时尺寸归零：没有锚点了，卡片一并收起
-		const gone =
-			typeof ResizeObserver === "undefined"
-				? undefined
-				: new ResizeObserver(() => {
-						if (!row.isConnected) hide();
-					});
-		gone?.observe(row);
 		return () => {
+			window.clearTimeout(timer.current);
 			window.removeEventListener("keydown", onKey, true);
 			window.removeEventListener("blur", hide);
-			gone?.disconnect();
 		};
+	}, []);
+	useEffect(() => {
+		if (!row || typeof ResizeObserver === "undefined") return;
+		// 行随列表更新被移走时尺寸归零：没有锚点了，卡片一并收起
+		const gone = new ResizeObserver(() => {
+			if (!row.isConnected) setRow(null);
+		});
+		gone.observe(row);
+		return () => gone.disconnect();
 	}, [row]);
 
 	const onPointerOver = (e: PointerEvent) => {
@@ -142,7 +142,6 @@ export function HoverCardHost({
 			onPointerLeave={onPointerLeave}
 			onPointerDownCapture={onPointerDown}
 			onScrollCapture={onScroll}
-			onKeyDownCapture={stop}
 			onFocus={onFocus}
 			onBlur={closeSoon}
 		>

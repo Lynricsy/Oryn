@@ -147,6 +147,17 @@ it("自己空闲、子孙出错：卡片写明出错的条数", () => {
 	expect(card()).toHaveTextContent("出错 1");
 });
 
+it.each([
+	["在侧栏外按 Esc", () => fireEvent.keyDown(document.body, { key: "Escape" })],
+	["窗口失焦", () => fireEvent.blur(window)],
+])("计时中%s：不再弹出", (_, cancel) => {
+	over(screen.getByText("行 a"));
+	wait(OPEN_DELAY - 50);
+	cancel();
+	wait(1000);
+	expect(card()).toBeNull();
+});
+
 it("计时中滚动：停下后重新计时再出（聚焦屏外的行会带来滚动）", () => {
 	const row = screen.getByText("行 a");
 	over(row);
