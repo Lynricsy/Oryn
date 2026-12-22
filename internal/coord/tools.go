@@ -117,6 +117,9 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListModels(ctx, tc)
+	case ToolAskOwner, ToolWithdrawQuestion:
+		// 提问卡（只给 Space 协调者，questionTool 自己核对）
+		v, err = s.questionTool(ctx, tc)
 	case ToolSaveFile, ToolListFiles, ToolShareFile:
 		// 文件库只属于全局助手（Space 协调者没有这些工具）
 		if c.Kind != threads.KindAssistant {
