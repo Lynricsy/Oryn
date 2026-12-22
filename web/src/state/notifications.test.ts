@@ -92,6 +92,18 @@ describe("通知 store", () => {
 		expect(FakeNotification.created).toHaveLength(0);
 	});
 
+	it("到达时已读（静音线程的待答请求）：只进列表，前台不弹 toast、后台不弹系统通知", () => {
+		const a = note({ kind: "input", readAt: 1 });
+		s().onNotification(a);
+		visibility = "hidden";
+		const b = note({ kind: "input", readAt: 1 });
+		s().onNotification(b);
+		expect(s().items).toEqual([b, a]);
+		expect(s().unread).toBe(0);
+		expect(s().toasts).toEqual([]);
+		expect(FakeNotification.created).toHaveLength(0);
+	});
+
 	it("正停在该线程页时不弹 toast（仍计入未读）", () => {
 		history.replaceState(null, "", `/t/${TID}`);
 		s().onNotification(note());

@@ -54,6 +54,7 @@ export function anchorOf(
 		text: selection.text,
 		missing: false,
 		...(selection.loc ? { loc: selection.loc } : {}),
+		...(selection.textCut ? { textCut: true } : {}),
 	};
 }
 

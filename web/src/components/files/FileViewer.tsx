@@ -1,8 +1,8 @@
 /**
  * 文件预览 / 编辑：`stat` 后按 `previewKind`（扩展名优先，其次 MIME 与 `text` 嗅探）分流——
  * - 文本且 ≤2MiB：CodeMirror 编辑器（懒加载）；更大：只读显示前 256KiB；
- *   Markdown、CSV/TSV、HTML、Notebook、mermaid、SVG 另有「预览 / 源码」切换，缺省显示预览（有草稿时显示源码），
- *   预览跟随未保存的草稿；源码被截断时预览改读整份文件（≤64MiB）；
+ *   Markdown、CSV/TSV、JSONL、HTML、Notebook、mermaid、SVG 另有「预览 / 源码」切换，缺省显示预览（有草稿时显示源码），
+ *   预览跟随未保存的草稿；源码被截断时，预览以及跳到截断处之后某一行的源码改读整份文件（≤64MiB）；
  * - 整份读入的预览（≤64MiB）：图片（含 HEIC / TIFF / PSD 本地解码）、PDF、Word、电子表格、演示文稿、字体、压缩包目录、3D 模型；
  * - 音视频：下载地址直接作 `<video>` / `<audio>` 的 src，按 Range 流式播放；
  * - SQLite：核对文件头后在 orb 里分页查询，不下载数据库；来源不支持查询（没有运行中的 orb）时给出说明；
@@ -89,6 +89,7 @@ const FontPreview = lazy(() => import("./preview/FontPreview"));
 const ArchivePreview = lazy(() => import("./preview/ArchivePreview"));
 const ModelPreview = lazy(() => import("./preview/ModelPreview"));
 const CsvPreview = lazy(() => import("./preview/CsvPreview"));
+const JsonlPreview = lazy(() => import("./preview/JsonlPreview"));
 const NotebookPreview = lazy(() => import("./preview/NotebookPreview"));
 const SqlitePreview = lazy(() => import("./preview/SqlitePreview"));
 
@@ -120,10 +121,12 @@ function BlobView({
 	viewer,
 	blob,
 	name,
+	path,
 }: {
 	viewer: BlobViewer;
 	blob: Blob;
 	name: string;
+	path: string;
 }): ReactNode {
 	switch (viewer) {
 		case "image":
@@ -136,7 +139,7 @@ function BlobView({
 		case "docx":
 			return <DocxPreview blob={blob} name={name} />;
 		case "sheet":
-			return <SheetPreview blob={blob} name={name} />;
+			return <SheetPreview blob={blob} name={name} path={path} />;
 		case "slides":
 			return <SlidesPreview blob={blob} name={name} />;
 		case "font":
@@ -152,15 +155,20 @@ function BlobView({
 function TextView({
 	render,
 	text,
+	partial,
 	name,
 	path,
 	relativeTo,
+	onJumpToLine,
 }: {
 	render: TextRender;
 	text: string;
+	/** `text` 只是文件的开头（文件超过预览上限） */
+	partial: boolean;
 	name: string;
 	path: string;
 	relativeTo?: RelativeUrls;
+	onJumpToLine: (line: number) => void;
 }): ReactNode {
 	// SVG 以 Blob 交给图片查看器（`data:` URL 显示）；只随内容变化重建
 	const svg = useMemo(
@@ -181,7 +189,17 @@ function TextView({
 				</div>
 			);
 		case "table":
-			return <CsvPreview text={text} name={name} />;
+			return (
+				<CsvPreview text={text} name={name} path={path} partial={partial} />
+			);
+		case "jsonl":
+			return (
+				<JsonlPreview
+					text={text}
+					partial={partial}
+					onJumpToLine={onJumpToLine}
+				/>
+			);
 		case "html":
 			return <InertFrame html={text} title={name} />;
 		case "notebook":
@@ -273,6 +291,13 @@ export function FileViewer({
 		source: boolean;
 		jump: number | undefined;
 	} | null>(null);
+	/** 预览里要求跳到的行；`after` 记下当时的外部跳转序号，之后来了新的外部请求即作废。`n` 取负数，不与外部的相撞 */
+	const [ownJump, setOwnJump] = useState<{
+		key: string;
+		line: number;
+		n: number;
+		after: number | undefined;
+	} | null>(null);
 	/** 源码被截断时预览用的整份文本 */
 	const [fullText, setFullText] = useState<{
 		key: string;
@@ -359,6 +384,10 @@ export function FileViewer({
 		};
 	}, [source, path, readOnly, reloadKey]);
 
+	// 外部跳转请求变了：此前自己选的视图与预览里的跳行都作废。直接清掉，免得外部请求撤销后旧的又生效
+	if (ownJump && ownJump.after !== jumpTo?.n) setOwnJump(null);
+	if (viewChoice && viewChoice.jump !== jumpTo?.n) setViewChoice(null);
+
 	const text = loaded?.kind === "text" ? loaded : null;
 	const dirty = text !== null && !text.readOnly && draft !== undefined;
 	// 草稿开始之后磁盘上的文件又变了：保存会触发 412 再让用户选择
@@ -367,14 +396,23 @@ export function FileViewer({
 	// 用户在最近一次跳转之后自己切过视图时以用户的为准
 	const showSource =
 		!text?.render ||
-		(viewChoice?.key === key && viewChoice.jump === jumpTo?.n
+		(viewChoice?.key === key
 			? viewChoice.source
 			: jumpTo !== undefined || draft !== undefined || text.entry.size === 0);
+	const jump = ownJump?.key === key ? ownJump : jumpTo;
+	// 截断的源码里完整的行数（最后一行可能只有一半）
+	const cutLines = useMemo(
+		() => (text?.truncated ? text.text.split(/\r\n?|\n/).length - 1 : 0),
+		[text],
+	);
 	const needFull =
 		text !== null &&
-		!showSource &&
+		(!showSource || (jump !== undefined && jump.line > cutLines)) &&
 		text.truncated &&
 		text.entry.size <= MAX_PREVIEW_BLOB_BYTES;
+	// 整份读不到时，源码退回已读到的开头；目标行不在里面，不跳
+	const fullError = needFull && fullText?.key === key && fullText.error;
+	const sourceCut = showSource && !!fullError;
 
 	// 「已加载」只看结果是否到达：读取开始时不写状态，否则状态变化会让本 effect 重跑、清理掉仍在途的读取
 	const fullLoaded = fullText?.key === key;
@@ -451,14 +489,15 @@ export function FileViewer({
 			node
 		);
 
+	// 预览或源码要显示的文本；整份文件还没读到时为 null
 	let previewText: string | null = null;
 	let previewError: unknown = null;
-	if (text && !showSource) {
+	if (text) {
 		if (dirty) previewText = draft.text;
-		else if (!needFull) previewText = text.text;
+		else if (!needFull || sourceCut) previewText = text.text;
 		else if (fullText?.key === key) {
 			previewText = fullText.text ?? null;
-			previewError = fullText.error ?? null;
+			previewError = fullError || null;
 		}
 	}
 
@@ -642,7 +681,15 @@ export function FileViewer({
 								{t("files.viewer.draftStale")}
 							</p>
 						)}
-						{loaded.truncated && (showSource || !needFull) && (
+						{fullError ? (
+							<div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-1.5">
+								<ErrorText error={fullError} />
+								<Button size="sm" onClick={() => setFullText(null)}>
+									{t("files.retry")}
+								</Button>
+							</div>
+						) : null}
+						{loaded.truncated && (!needFull || sourceCut) && (
 							<p className="flex shrink-0 items-center gap-1.5 bg-warn/8 px-3 py-1.5 text-warn text-xs">
 								<Icon name="info" size={13} className="shrink-0" />
 								{t("files.viewer.previewTruncated", {
@@ -659,33 +706,40 @@ export function FileViewer({
 							}
 						>
 							<div className={fitContent ? "" : "min-h-0 flex-1"}>
-								{!showSource && loaded.render ? (
-									previewError ? (
-										<div className="p-3">
-											<ErrorText error={previewError} />
-										</div>
-									) : previewText === null ? (
-										loading
-									) : (
-										sized(
-											<PreviewBoundary key={key}>
-												<TextView
-													render={loaded.render}
-													text={previewText}
-													name={namePart}
-													path={path}
-													relativeTo={relativeTo}
-												/>
-											</PreviewBoundary>,
-											loaded.render !== "markdown" &&
-												loaded.render !== "mermaid",
-										)
+								{previewError ? null : previewText === null ? (
+									loading
+								) : !showSource && loaded.render ? (
+									sized(
+										<PreviewBoundary key={key}>
+											<TextView
+												render={loaded.render}
+												text={previewText}
+												partial={loaded.truncated && !needFull}
+												name={namePart}
+												path={path}
+												relativeTo={relativeTo}
+												onJumpToLine={(line) => {
+													setOwnJump((j) => ({
+														key,
+														line,
+														n: (j?.n ?? 0) - 1,
+														after: jumpTo?.n,
+													}));
+													setViewChoice({
+														key,
+														source: true,
+														jump: jumpTo?.n,
+													});
+												}}
+											/>
+										</PreviewBoundary>,
+										loaded.render !== "markdown" && loaded.render !== "mermaid",
 									)
 								) : (
 									<CodeEditor
-										value={dirty ? draft.text : loaded.text}
+										value={previewText}
 										path={path}
-										jumpTo={jumpTo}
+										jumpTo={sourceCut ? undefined : jump}
 										readOnly={loaded.readOnly}
 										onChange={onChange}
 										onSave={() => void save(false)}
@@ -702,6 +756,7 @@ export function FileViewer({
 									viewer={loaded.viewer}
 									blob={loaded.blob}
 									name={namePart}
+									path={path}
 								/>
 							</Suspense>
 						</PreviewBoundary>,

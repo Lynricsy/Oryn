@@ -132,7 +132,9 @@ var spaceTools = map[string][]toolCase{
 	},
 	ToolAbortThread: {{args: `{"threadId":"<T>","reason":"<V> <E>"}`}, {args: `{"threadId":"<T>"}`, code: CodeInvalid},
 		{args: `{"threadId":"<E>","reason":"r"}`, code: CodeForbidden, masked: true}},
-	ToolListProjects:   {{args: `{}`, masked: true}},
+	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolSearchHistory: {{args: `{"query":"done"}`, masked: true}, {args: `{"query":"use","threadId":"<T>"}`, masked: true},
+		{args: `{"query":"<E>"}`}, {args: `{"query":"done","threadId":"<E>"}`, code: CodeForbidden, masked: true}, {args: `{"query":"done","cursor":"<E>"}`, code: CodeInvalid}},
 	ToolReadSpaceNotes: {{args: `{}`, masked: true}},
 	ToolUpdateSpaceNotes: {{args: `{"text":"<E>","baseRevision":<R>}`}, {args: `{"text":"<E>"}`, code: CodeInvalid},
 		{args: `{"text":"<E>","baseRevision":999}`, code: CodeConflict}},
@@ -207,6 +209,8 @@ func (l *leakySpace) target() *strings.Replacer {
 	w, err := l.th.Create(l.ctx, threads.CreateParams{Prompt: "w", ProjectID: l.project, SpaceID: *l.chat.SpaceID, ParentThreadID: l.chat.ID, Title: "t " + text})
 	require.NoError(l.t, err)
 	l.targets[w.ID] = true
+	// search_history 只取引用表里有记录的线程的密钥
+	l.exec(l.t, `INSERT INTO thread_chat_secret_refs (thread_id, secret_id, created_at) VALUES (?, 'deploy', 1)`, w.ID)
 	uniq := w.ID[len(w.ID)-12:]
 	u := l.entry(w.ID, "", "user", "use "+text, "", "", 1)
 	a := l.entry(w.ID, u, "assistant", "done "+text, "stop", "", 2)
