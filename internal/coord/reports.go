@@ -344,19 +344,22 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		return
 	}
 	red, err := s.readRedactor(ctx, to, t.ID)
-	if err != nil {
-		if final {
-			s.deferReport(ctx, r, err)
-		}
+	switch {
+	case err != nil && final && !errors.Is(err, errSecretUnreadable):
+		s.deferReport(ctx, r, err)
 		return
-	}
-	if readReply {
-		if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
-			slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
+	case err != nil:
+		// 重试没有用（密钥解不开），或这次回报不会重投（等输入）：照样告诉对方状态，内容换成原因，不悄悄丢掉
+		body = reportBody{Outcome: body.Outcome, Error: errMessage(err)}
+	default:
+		if readReply {
+			if body.Reply, err = s.lastAssistantText(ctx, t, threads.MaxTurnTextRunes); err != nil {
+				slog.Warn("coord: 读取线程回复失败", "thread", t.ID, "err", err)
+			}
 		}
+		body.Title = t.Title
+		body = body.redacted(red)
 	}
-	body.Title = t.Title
-	body = body.redacted(red)
 	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	text := reportText(t.ID, r.Gen, state, body)
