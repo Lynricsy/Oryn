@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { encodeSyncState } from "../../lib/composer-sync-state";
 import {
 	type ComposerRestoreOp,
@@ -8,6 +9,15 @@ import {
 	useComposerPendingRestores,
 } from "../../state/composer-drafts";
 import { ensureComposerSync } from "../../state/composer-sync";
+import { showToast } from "../../state/toasts";
+import {
+	getWithheld,
+	mirrorWithheld,
+	releaseAttachments,
+	withheldMarks,
+	withheldRefs,
+} from "../../state/withheld";
+import { describeError } from "../ui/primitives";
 import {
 	type AddedAttachment,
 	syncedAttachments,
@@ -23,8 +33,10 @@ export function useDraftAttachments(
 		onAdd: (added: AddedAttachment[]) => void;
 	},
 ) {
-	return useAttachments({
+	const { t } = useTranslation();
+	const att = useAttachments({
 		...options,
+		withheldScope: draftId,
 		onItemsChange: (items) => {
 			const next = syncedAttachments(items);
 			const cur = getComposerDraft(draftId).attachments;
@@ -35,6 +47,29 @@ export function useDraftAttachments(
 			if (!same) patchComposerDraft(draftId, { attachments: next });
 		},
 	});
+	const { items } = att;
+	useEffect(() => {
+		for (const it of items) if (it.withheld) mirrorWithheld(draftId, it);
+	}, [items, draftId]);
+	/** 主人明确要求发送原图：撤销眼下看得到的全部标记。没存上时附件仍不可发送。 */
+	const release = useCallback(
+		(key: string) => {
+			const item = items.find((i) => i.key === key);
+			if (!item) return;
+			void releaseAttachments(
+				draftId,
+				withheldRefs(item),
+				withheldMarks(getWithheld(draftId), item),
+			).catch((e: unknown) =>
+				showToast({
+					tone: "err",
+					text: t("attachments.restoreFailed", { error: describeError(e, t) }),
+				}),
+			);
+		},
+		[items, draftId, t],
+	);
+	return { ...att, release };
 }
 
 /** 排在 editorText 之后，保证回退带回的附件占位插进新正文。 */

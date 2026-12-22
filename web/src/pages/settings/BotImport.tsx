@@ -59,6 +59,7 @@ import {
 } from "../../lib/bot-import";
 import { botPath, botSettingsPath } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
+import { isImeKeyEvent } from "../../lib/ime";
 import { describeSchedule } from "../../lib/schedule";
 
 type BotOnboardingTrigger = Schemas["BotOnboardingTrigger"];
@@ -245,6 +246,7 @@ function TemplateCards({
 					value={query}
 					onChange={(e) => setQuery(e.target.value)}
 					onKeyDown={(e) => {
+						if (isImeKeyEvent(e.nativeEvent)) return;
 						if (e.key === "Escape" && query) {
 							e.stopPropagation();
 							setQuery("");

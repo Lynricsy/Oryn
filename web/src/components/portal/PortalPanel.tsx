@@ -11,6 +11,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { formatDateTime } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { useOrbOf } from "../thread/ThreadHeader";
@@ -214,7 +215,7 @@ function PortalView({
 						onChange={(e) => setDraft(e.target.value)}
 						onBlur={() => setDraft(null)}
 						onKeyDown={(e) => {
-							if (e.key === "Escape") {
+							if (e.key === "Escape" && !isImeKeyEvent(e.nativeEvent)) {
 								setDraft(null);
 								e.currentTarget.blur();
 							}

@@ -17,6 +17,7 @@ import {
 	useCreateArtifactComment,
 } from "../../api/artifact-queries";
 import { runeCount } from "../../lib/artifacts/editable";
+import { isImeKeyEvent } from "../../lib/ime";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import { anchorLabel } from "./anchors";
@@ -33,9 +34,13 @@ const EST_HEIGHT = 176;
 export const COMMENT_FIELD =
 	"w-full resize-none rounded-md border border-border bg-inset px-2.5 py-1.5 text-sm text-fg placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20";
 
-/** `Mod+Enter`（⌘ 或 Ctrl）。 */
+/** `Mod+Enter`（⌘ 或 Ctrl）；输入法组字中的不算。 */
 export function isSubmitKey(e: KeyboardEvent): boolean {
-	return e.key === "Enter" && (e.metaKey || e.ctrlKey);
+	return (
+		e.key === "Enter" &&
+		(e.metaKey || e.ctrlKey) &&
+		!isImeKeyEvent(e.nativeEvent)
+	);
 }
 
 /** 正文能否提交：非空且不超过上限。 */
@@ -132,6 +137,7 @@ export function CommentBox({
 				placeholder={t("artifacts.comments.placeholder")}
 				onChange={(e) => setBody(e.target.value)}
 				onKeyDown={(e) => {
+					if (isImeKeyEvent(e.nativeEvent)) return;
 					if (e.key === "Escape") {
 						e.preventDefault();
 						e.stopPropagation();

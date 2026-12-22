@@ -32,6 +32,7 @@ import {
 	useModelCatalog,
 } from "../../api/model-catalog-queries";
 import { formatTokens } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import {
 	groupByProvider,
 	matchesQuery,
@@ -346,7 +347,7 @@ export function ModelPicker({
 	}, [currentKey]);
 
 	const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-		if (e.nativeEvent.isComposing) return;
+		if (isImeKeyEvent(e.nativeEvent)) return;
 		const at = current ? rows.indexOf(current) : -1;
 		if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 			e.preventDefault();

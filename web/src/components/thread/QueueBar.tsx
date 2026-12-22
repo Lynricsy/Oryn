@@ -15,6 +15,7 @@ import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
 import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
+import { isImeKeyEvent } from "../../lib/ime";
 import { describeOrynHeader } from "../../lib/oryn-message";
 import {
 	filterUnmatchedOptimistic,
@@ -441,14 +442,12 @@ function Item({
 							className="min-h-6 resize-y py-0.5 text-xs leading-5"
 							value={editing}
 							onKeyDown={(e) => {
+								// 输入法组字中的 Esc 是取消候选，不能当成放弃编辑
+								if (isImeKeyEvent(e.nativeEvent)) return;
 								if (e.key === "Escape") {
 									e.preventDefault();
 									if (edit) dropQueueEdit(threadId, edit);
-								} else if (
-									e.key === "Enter" &&
-									(e.metaKey || e.ctrlKey) &&
-									!e.nativeEvent.isComposing
-								) {
+								} else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 									e.preventDefault();
 									e.currentTarget.form?.requestSubmit();
 								}

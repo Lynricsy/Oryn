@@ -18,6 +18,7 @@ import { useStore } from "zustand";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
+import { isImeKeyEvent } from "../../lib/ime";
 import { AROUND_MAX, parseSideQuestion } from "../../lib/side-ask";
 import { useBreakpoint } from "../../lib/viewport";
 import { realtime } from "../../realtime/socket";
@@ -286,7 +287,7 @@ function FloatingCard({
 			className="glass pop-in fixed z-40 flex max-h-[min(60dvh,32rem)] w-[min(26rem,calc(100vw-2rem))] flex-col rounded-lg shadow-lg"
 			style={pos}
 			onKeyDown={(e) => {
-				if (e.key !== "Escape") return;
+				if (e.key !== "Escape" || isImeKeyEvent(e.nativeEvent)) return;
 				e.stopPropagation();
 				closeSideAsk();
 			}}

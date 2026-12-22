@@ -243,6 +243,11 @@ describe("图层面板", () => {
 			name: t("artifacts.canvas.layers.rename"),
 		});
 		fireEvent.change(input, { target: { value: "详情页" } });
+		// 输入法组字中的回车与 Esc 归输入法：既不提交也不取消
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+		expect(input).toBeInTheDocument();
+		expect(onRename).not.toHaveBeenCalled();
 		fireEvent.keyDown(input, { key: "Enter" });
 		expect(onRename).toHaveBeenCalledWith("b", "详情页");
 	});

@@ -51,6 +51,20 @@ describe("PickerPopover 键盘", () => {
 		expect(document.activeElement).toBe(pill);
 	});
 
+	it("输入法组字中的 Escape 不关弹层，也不关外层对话框", () => {
+		render(<InDialog />);
+		fireEvent.click(screen.getByRole("button", { name: "pill" }));
+		const filter = screen.getByRole("textbox", { name: "filter" });
+
+		fireEvent.keyDown(filter, {
+			key: "Escape",
+			keyCode: 229,
+			isComposing: true,
+		});
+		expect(filter).toBeInTheDocument();
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("弹层在对话框里时，Escape 只关弹层、不关对话框", () => {
 		render(<InDialog />);
 		fireEvent.click(screen.getByRole("button", { name: "pill" }));

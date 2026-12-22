@@ -21,6 +21,7 @@ import {
 	PAGE_MIN,
 	TEXT_SIZE,
 } from "../../../lib/artifacts/canvas-doc";
+import { isImeKeyEvent } from "../../../lib/ime";
 import type { IconName } from "../../ui/icons";
 import {
 	Field,
@@ -317,6 +318,7 @@ function NumberField({
 					else e.currentTarget.value = String(value);
 				}}
 				onKeyDown={(e) => {
+					if (isImeKeyEvent(e.nativeEvent)) return;
 					if (e.key === "Enter") e.currentTarget.blur();
 					else if (e.key === "Escape") {
 						e.currentTarget.value = String(value);
@@ -354,6 +356,7 @@ function FrameSection({
 						else e.currentTarget.value = page.name;
 					}}
 					onKeyDown={(e) => {
+						if (isImeKeyEvent(e.nativeEvent)) return;
 						if (e.key === "Enter") e.currentTarget.blur();
 						else if (e.key === "Escape") {
 							e.currentTarget.value = page.name;

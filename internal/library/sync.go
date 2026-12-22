@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -114,15 +115,20 @@ func (y *Syncer) Run(ctx context.Context) {
 	}
 }
 
-// manifest 返回助手可读的全部文件：共享文件，以及属于某个对话的文件（含已上传、尚未随消息发送的）。
+// manifest 返回助手可读的全部文件：共享文件，以及属于某个对话的文件（含已上传、尚未随消息发送的）；不可发送的（T28）除外，
+// 宿主上已有的副本随这次同步删掉。
 func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
 	all, err := y.lib.List(ctx, Filter{IncludeUnbound: true})
 	if err != nil {
 		return nil, err
 	}
+	withheld, err := y.lib.st.Q.ListWithheldLibraryFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := all[:0]
 	for _, f := range all {
-		if f.Scope == ScopeShared || f.ThreadID != "" {
+		if (f.Scope == ScopeShared || f.ThreadID != "") && !slices.Contains(withheld, f.ID) {
 			out = append(out, f)
 		}
 	}

@@ -36,6 +36,7 @@ import type { ShareScan } from "../../api/share-queries";
 import { copyToClipboard } from "../../lib/clipboard";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { formatRelative } from "../../lib/format";
+import { isImeKeyEvent } from "../../lib/ime";
 import { anchorOf, openShareSheet } from "../../lib/share-sheet";
 import { useBreakpoint } from "../../lib/viewport";
 import { showToast } from "../../state/toasts";
@@ -679,7 +680,7 @@ export function SharePopover({
 			onCloseRef.current();
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
+			if (e.key !== "Escape" || isImeKeyEvent(e)) return;
 			e.stopPropagation();
 			onCloseRef.current();
 			anchor.current?.querySelector<HTMLElement>("button")?.focus();

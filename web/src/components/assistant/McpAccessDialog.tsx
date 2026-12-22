@@ -23,6 +23,7 @@ import {
 	MCP_TOOL_NAME_MAX,
 	useAssistantMcpServerTools,
 } from "../../api/research-queries";
+import { isImeKeyEvent } from "../../lib/ime";
 import { Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
@@ -442,7 +443,10 @@ export function McpAccessDialog({
 																value={manual}
 																onChange={(e) => setManual(e.target.value)}
 																onKeyDown={(e) => {
-																	if (e.key === "Enter") {
+																	if (
+																		e.key === "Enter" &&
+																		!isImeKeyEvent(e.nativeEvent)
+																	) {
 																		e.preventDefault();
 																		addManual();
 																	}

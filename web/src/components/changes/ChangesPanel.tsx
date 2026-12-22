@@ -33,6 +33,7 @@ import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { joinPath } from "../../lib/file-source";
 import { host } from "../../lib/host";
+import { isImeKeyEvent } from "../../lib/ime";
 import { workAlertOf, workStateDetails } from "../../lib/work-state";
 import {
 	commentsByPath,
@@ -334,7 +335,7 @@ function BaseBranchForm({
 		<form
 			onSubmit={submit}
 			onKeyDown={(e) => {
-				if (e.key === "Escape") {
+				if (e.key === "Escape" && !isImeKeyEvent(e.nativeEvent)) {
 					e.stopPropagation();
 					onClose();
 				}
