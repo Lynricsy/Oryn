@@ -13,9 +13,9 @@ type rule struct {
 
 // 协调者的限额（每个对话）：失控保护，不是权限。
 var (
-	createThreadRules = []rule{{10, 10 * time.Minute}, {40, 24 * time.Hour}}
+	createThreadRules = []rule{{10, 10 * time.Minute}}
 	sendMessageRules  = []rule{{60, 10 * time.Minute}}
-	reportRules       = []rule{{60, time.Hour}}
+	reportRules       = []rule{{120, time.Hour}}
 	// threadReplyRules 覆盖工作线程给协调对话回话（键 `<线程>|reply|<对话>`，见 replies.go）。
 	threadReplyRules = []rule{{10, 10 * time.Minute}}
 	// setScheduleRules 覆盖协调者的 set_schedule（四种 action）与 orb 内的 schedule.put / delete / enable（契约 C6.2）。
