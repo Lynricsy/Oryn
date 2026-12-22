@@ -13284,6 +13284,8 @@ export interface components {
             tag: string | null;
             /** @description 元素文本片段（折叠空白后前 120 个字符） */
             text: string;
+            /** @description 客户端没有读完元素的文本就停了，`text` 不足 120 个字符也可能缺后半段；省略 = 读完了，或评论来自没有这个字段的旧客户端 */
+            textCut?: boolean;
             /** @description 元素在最新版本里已找不到 */
             missing: boolean;
             /** @description 设计画布的源码位置 `src/frames/x.tsx:行:列`（取自元素的 `data-oryn-loc`）；省略或 null = 没有 */

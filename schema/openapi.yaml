@@ -16744,6 +16744,9 @@ components:
           type: string
           maxLength: 120
           description: 元素文本片段（折叠空白后前 120 个字符）
+        textCut:
+          type: boolean
+          description: 客户端没有读完元素的文本就停了，`text` 不足 120 个字符也可能缺后半段；省略 = 读完了，或评论来自没有这个字段的旧客户端
         missing:
           type: boolean
           description: 元素在最新版本里已找不到
