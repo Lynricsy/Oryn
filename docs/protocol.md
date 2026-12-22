@@ -6838,6 +6838,7 @@ Bot 用 `create_thread` 派出的线程原先与主人手建的线程一样进�
 - **项目镜像**：`GET /api/v1/projects/{id}/search?commit=main&q=TODO&path=src` 只读已有仓库，不克隆、不拉取、不访问 orb。`commit` 必填，按分支、标签、提交 SHA 解析后搜索该提交的文本文件。镜像未就绪返回 `409 repo_not_ready`，引用不存在返回 `404 ref_not_found`。
 - **共同参数**：`q` 必填，1–4096 个 Unicode 码点，不含换行或 NUL。默认按字面量、不区分大小写；`case=true` 区分大小写，`regex=true` 启用正则（工作区用 ripgrep 语法，镜像用 `git grep -E`）。`path` 为根下的相对子目录，用 `/` 分隔，不允许 `..` 段。`limit` 为所有文件合计的命中行数，默认 200，最小 1，超过 1000 按 1000 处理。取消请求会终止搜索，15 秒超时返回 `503 search_timeout`。
 - **响应**：`{"files":[{"path":"src/main.go","matches":[{"line":7,"col":4,"text":"// TODO"}]}],"truncated":false}`。路径相对所选根目录，包含 `path` 前缀。每个命中行只返回一次，行号和首个匹配在原行中的 UTF-8 字节列均从 1 开始。`text` 为去掉换行符的前 400 个 Unicode 码点，列可能在预览之外；只有存在更多命中行时 `truncated` 才为 `true`。没有命中时 `files` 为 `[]`。
+- **Web**：搜索面板（`web/src/components/search/`）取 `limit=200`，改条件或点取消即中止请求，被取代的响应丢弃。orb 不是 `ready` 时不发工作区搜索。提交的结果在工作区就绪时按相同相对路径打开工作区文件并说明版本可能不同，否则转到仓库文件页的该提交。
 
 ## T49：SQLite 只读浏览
 

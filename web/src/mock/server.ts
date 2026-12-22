@@ -5195,6 +5195,16 @@ export class MockServer {
 			if (!term.aborted) this.termOut(threadId, term, PROMPT);
 			return;
 		}
+		if (line === "bun test") {
+			// 一段较长的日志，报错在中间：往上翻、点路径、拿报错去搜项目
+			const log = Array.from({ length: 60 }, (_, i) =>
+				i === 30
+					? 'error: greet("oryn") returned "hello, oryn"\r\n    at greet (src/util.ts:2:9)\r\n    at main (src/main.ts:4:14)'
+					: `✓ case ${i + 1}`,
+			);
+			this.termOut(threadId, term, `${log.join("\r\n")}\r\n${PROMPT}`);
+			return;
+		}
 		const echo = /^echo (.*)$/.exec(line);
 		const out = echo
 			? `${(echo[1] ?? "")
@@ -5899,6 +5909,10 @@ export class MockServer {
 					items: mockMentionCandidates(
 						String(frame.token ?? ""),
 						typeof frame.lock === "string" ? frame.lock : undefined,
+						this.threads
+							.get(threadId)
+							?.linkedRepos?.filter((r) => r.state === "ready")
+							.map((r) => r.mountName),
 					),
 				});
 			case "get_queue": {
