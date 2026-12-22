@@ -991,6 +991,9 @@
 		"regenerated": "正在重新生成，旧回复保留在分支里",
 		"regenerateNothing": "没有可重试的回合",
 		"regenerateEmpty": "没能取回原来的消息",
+		"regenerateAttachmentMissing": "原消息的附件「{{name}}」已取不到",
+		"regenerateRolledBack": "已取消重新生成：{{error}}。已回到原来的回复。",
+		"regenerateNotRolledBack": "已取消重新生成：{{error}}。没能切回原来的回复，请在会话树里切回。",
 		"turnFold": {
 			"worked": "已工作 {{duration}}",
 			"working": "工作中 {{duration}}",

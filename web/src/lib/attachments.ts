@@ -157,6 +157,8 @@ export async function deleteAttachment(id: string): Promise<void> {
 export interface MessageAttachment {
 	/** `att_…`；路径不符合约定时为 null（只显示名称）。 */
 	id: string | null;
+	/** 助手文件库的 `afl_…`（全局助手对话以 `orynFiles` 发送的文件，路径同 `library.SandboxPath`）；不是文件库文件时缺省。 */
+	fileId?: string;
 	name: string;
 	path: string;
 	mime: string;
@@ -167,6 +169,7 @@ const BLOCK_RE =
 	/(?:\n\n)?<oryn-attachments>\n([\s\S]*?)<\/oryn-attachments>\s*$/;
 const LINE_RE = /^- (.+) \(([^,()]+), (\d+) bytes\)$/;
 const ID_RE = /\/(att_[0-9A-Z]{26})\/[^/]+$/;
+const FILE_ID_RE = /\/(afl_[0-9A-Z]{26})\/[^/]+$/;
 
 /**
  * 把用户消息末尾的 `<oryn-attachments>…</oryn-attachments>` 块拆出来：返回去掉该块的正文与附件列表；
@@ -183,8 +186,10 @@ export function parseAttachmentBlock(text: string): {
 		const l = LINE_RE.exec(line);
 		if (!l) continue;
 		const path = l[1] ?? "";
+		const fileId = FILE_ID_RE.exec(path)?.[1];
 		attachments.push({
 			id: ID_RE.exec(path)?.[1] ?? null,
+			...(fileId ? { fileId } : {}),
 			name: path.slice(path.lastIndexOf("/") + 1),
 			path,
 			mime: l[2] ?? "",

@@ -991,6 +991,9 @@
 		"regenerated": "Regenerating — the previous reply is kept in a branch",
 		"regenerateNothing": "Nothing to retry",
 		"regenerateEmpty": "Couldn't recover the original message",
+		"regenerateAttachmentMissing": "attachment “{{name}}” of the original message is no longer available",
+		"regenerateRolledBack": "Regenerate cancelled: {{error}}. Back on the previous reply.",
+		"regenerateNotRolledBack": "Regenerate cancelled: {{error}}. Couldn't switch back to the previous reply; pick it in the session tree.",
 		"turnFold": {
 			"worked": "Worked {{duration}}",
 			"working": "Working {{duration}}",
