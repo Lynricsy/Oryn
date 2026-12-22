@@ -531,6 +531,9 @@ func gateReviewAPI(rv db.GateReview) apigen.AssistantGateReview {
 
 // gateReviewArgs 从重放用的 request 里取出参数：MCP 为 tools/call 体的 params.arguments，oryn 为 args。取不到时为空。
 func gateReviewArgs(rv db.GateReview) json.RawMessage {
+	if masked, ok := parseMaskedGateRequest(rv.Request); ok {
+		rv.Request = string(masked)
+	}
 	switch gate.Surface(rv.Surface) {
 	case gate.SurfaceMCP:
 		var req struct {

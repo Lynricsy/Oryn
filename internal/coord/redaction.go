@@ -47,14 +47,23 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 	if reader.Kind != threads.KindSpace {
 		return nil, nil
 	}
+	red, failed, err := s.secretRedactor(ctx, append([]string{reader.ID}, targets...)...)
+	if err != nil {
+		return nil, redactUnavailable(failed, err)
+	}
+	return red, nil
+}
+
+// secretRedactor 是取值本身，不看读取方：threadIDs 引用的对话密钥、全部命名对话密钥与密钥库的全部保密条目。出错时 failed 是
+// 取不到密钥的线程（与线程无关的来源记第一个），错误只来自读库与解密、不含值。
+func (s *Service) secretRedactor(ctx context.Context, threadIDs ...string) (red *redact.Redactor, failed string, err error) {
 	var vals []redact.Value
 	if s.readChat != nil {
-		ids := append([]string{reader.ID}, targets...)
-		slices.Sort(ids)
-		for _, id := range slices.Compact(ids) {
+		sorted := slices.Sorted(slices.Values(threadIDs))
+		for _, id := range slices.Compact(sorted) {
 			cs, err := s.readChat.ThreadSecretsStrict(ctx, id)
 			if err != nil {
-				return nil, redactUnavailable(id, err)
+				return nil, id, err
 			}
 			for _, c := range cs {
 				vals = append(vals, redact.Value{ID: c.ID, Secret: c.Value})
@@ -62,7 +71,7 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 		}
 		named, err := s.readChat.NamedStrict(ctx)
 		if err != nil {
-			return nil, redactUnavailable(reader.ID, err)
+			return nil, threadIDs[0], err
 		}
 		for _, c := range named {
 			vals = append(vals, redact.Value{ID: c.ID, Secret: c.Value})
@@ -71,7 +80,7 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 	if s.readVault != nil {
 		all, err := s.readVault.AllStrict(ctx)
 		if err != nil {
-			return nil, redactUnavailable(reader.ID, err)
+			return nil, threadIDs[0], err
 		}
 		names := make([]string, 0, len(all))
 		for n := range all {
@@ -82,7 +91,7 @@ func (s *Service) readRedactor(ctx context.Context, reader db.Thread, targets ..
 			vals = append(vals, redact.Value{ID: n, Secret: all[n]})
 		}
 	}
-	return redact.New(vals), nil
+	return redact.New(vals), "", nil
 }
 
 // errSecretUnreadable 是有密钥解不开时的错误：重试没有用，说明要找主人处理什么。

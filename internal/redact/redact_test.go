@@ -92,6 +92,27 @@ func TestRedactorEquivalentForms(t *testing.T) {
 	}
 }
 
+func TestRedactorRawJSON(t *testing.T) {
+	r := New([]Value{{ID: "deploy", Secret: fakeValue}, {ID: "pin", Secret: "49171234"}, {ID: "quoted", Secret: `pa"ss\word`}})
+	for name, c := range map[string][2]string{
+		"没有密钥时逐字节不变":  {`{ "b": "x < y",  "a": 1.0 }`, `{ "b": "x < y",  "a": 1.0 }`},
+		"保留键的顺序与空白":   {`{"b": "x ` + fakeValue + `", "a": 1}`, `{"b": "x [REDACTED:deploy]", "a": 1}`},
+		"数字就是密钥":      {`{"b":49171234,"a":"<"}`, `{"a":"<","b":"[REDACTED:pin]"}`},
+		"转义过的值":       {`{"a":"pa\"ss\\word"}`, `{"a":"[REDACTED:quoted]"}`},
+		"值里再嵌一层 JSON": {`{"a":"{\"b\":\"pa\\\"ss\\\\word\"}"}`, `{"a":"{\"b\":\"[REDACTED:quoted]\"}"}`},
+		"解码后才认得的格式":   {`{"a":"\u0067` + fakeGH[1:] + `"}`, `{"a":"[REDACTED:credential]"}`},
+		"不是 JSON":     {`{"a": ` + fakeValue, `{"a": [REDACTED:deploy]`},
+		"空":           {``, ``},
+	} {
+		got, changed := r.RawJSON(json.RawMessage(c[0]))
+		assert.Equal(t, c[1], string(got), name)
+		assert.Equal(t, c[0] != c[1], changed, name)
+	}
+	got, changed := (*Redactor)(nil).RawJSON(json.RawMessage(fakeGH))
+	assert.Equal(t, fakeGH, string(got))
+	assert.False(t, changed)
+}
+
 func TestRedactorJSONKeys(t *testing.T) {
 	v, err := New([]Value{{ID: "deploy", Secret: fakeValue}, {ID: "deploy", Secret: "other-" + fakeValue}}).JSON(map[string]any{
 		"k " + fakeValue: map[string]any{fakeValue: 1, "other-" + fakeValue: 2, "plain": 3},

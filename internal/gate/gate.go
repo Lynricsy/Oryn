@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
+	"github.com/Lynricsy/Oryn/internal/redact"
 )
 
 // Mode 是守门人的全局权限模式（P1、P4）。
@@ -168,6 +169,9 @@ type Request struct {
 	InsistedProposal string `json:"insistedProposal,omitempty"`
 	// CardLit：同一对话有守门人卡亮着（第 8 步跳过第一阶段）。
 	CardLit bool `json:"cardLit,omitempty"`
+
+	// Redactor 遮掉发给审查模型的内容里的密钥（设置、可信块、参数与目标）；判定流程本身用原参数。nil = 不脱敏。
+	Redactor *redact.Redactor `json:"-"`
 }
 
 // Outcome 是判定结果。
@@ -437,8 +441,9 @@ func (s *Service) review(ctx context.Context, st Settings, r Request, a *analysi
 	if len(models) == 0 {
 		return fail(reviewResult{}, ErrModelUnresolved)
 	}
-	in := buildInput(st, r, a, s.cfg.Now(), s.boundary())
 	skip1 := skipStage1(r, a)
+	mst, mr, ma := maskInput(st, r, a)
+	in := buildInput(mst, mr, ma, s.cfg.Now(), s.boundary())
 	var res reviewResult
 	var errs []error
 	for _, m := range models[:min(len(models), modelAttempts)] {
