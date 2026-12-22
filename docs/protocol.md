@@ -2599,6 +2599,8 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`GET /api/v1/github/presets`|`GitHubPresetList{presets[]{id, name, trigger: GitHubTriggerInput, gates?: GitHubGates}}`，`id` ∈ `robomp_triage`、`robomp_review`、`robomp_release`；提示词由 `internal/github/presets/*.md` 嵌入，加载时去掉开头的出处注释|
 |`GET`、`POST /api/v1/projects/{id}/github/triggers`；`PATCH`、`DELETE /api/v1/github/triggers/{id}`|触发规则。`event` ∈ `issue_opened`、`issue_reopened`、`issue_labeled`、`mention`、`pull_request_opened`、`workflow_run_completed`；M15 新增字段 `drivers`（`writers` \| `writers_and_author`（默认）\| `anyone`）、`maintainers[]`、`reviewerBots[]`、`models[]`、`thinking`、`implAuth`、`commentOnlyReviews`、`autocloseHours`（1–720）、`maxDurationSec`（0–604800，0 = 清除）、`completionReminders`、`releasePrefix`（只用于 `workflow_run_completed`）。项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`|
 |`GET /api/v1/projects/{id}/github/refs?q=`|`#` 候选：空 = 最近更新的打开项；纯数字 = 按编号；其它 = `search/issues`|
+|`GET /api/v1/threads/{id}/github/pulls/{number}?repo=`|`GitHubPullDetail{repo, number, title, url, state, headSha, commits[], reviews}`：以控制面已连接的 GitHub 身份现查，只读、不落库，不影响 CI 回流的已知集合。`commits[]{sha, state, failureCount, failures[]}` 按提交分组，每个提交只出现一次：第一项是头提交，其后至多一项是头提交之前最近一个 CI 失败的提交；`sha ≠ headSha` 的结果已经过时，不带 `jobId`。`failures[]{id, name, workflow?, conclusion, url, jobId?, steps[]}` 每个提交至多 20 项，头提交的前 10 个 Actions job 查失败步骤。`reviews{total, incomplete, threads[]}` 是未解决的行内评审会话：至多读 300 个会话、列 50 条，首条评论截到 4000 字符。只接受线程未取消的关联（没有 → 404 `not_found`；省略 `repo` 且同号有多条 → 409 `conflict`，不退回线程项目的仓库）；GitHub 账号读不到 → 403 `github_forbidden`|
+|`GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log?repo=`|`GitHubJobLog{headSha, tail, truncated}`：头提交上一个 Actions job 的日志末尾，至多 60 行、16 KiB，单行至多 400 字符。定位与权限同上；job 不属于 PR 现在的头提交 → 409 `check_outdated`；日志已过期、被清理或无权下载 → 404 `log_unavailable`；日志大于 64 MiB → 422 `log_too_large`。评审意见、检查名、步骤名与日志都是外部不可信内容|
 |`PUT`、`DELETE /api/v1/threads/{id}/github/pulls/{number}?repo=`|暂停 / 恢复回流（恢复时 CI 轮数清零）；取消关联（留墓碑，不再自动重连）；都返回 `Thread`。可选 `repo` 为 `ThreadPull.repo`（`owner/repo`，不区分大小写），按 `(线程, repo, number)` 定位未取消的关联，没有 → 404 `not_found`；省略时该编号只有一条关联则用它，有多条（不同仓库同号，如 fork 与上游）→ 409 `conflict`，没有则按线程项目的仓库定位|
 
 公开端点（tag `public`，免鉴权）：
@@ -2967,7 +2969,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |输入框所在的对话|能提及的线程（都不含自己、已归档的线程与协调对话）|
 |---|---|
 |工作线程|同 `thread.list`：父线程、子线程，以及同一项目、同一 Space 或所在 orb 挂载的关联项目（M53，单向）的工作线程（双方有一边在全自动 orb 上时只列亲属）；runner 线程不列|
-|Space 协调对话|本 Space 的工作线程（runner 线程不列）|
+|Space 协调对话|本 Space 的工作线程，以及 Space 所属项目的工作线程（Space 没有项目时只有前者；runner 线程不列）|
 |全局助手（主 Bot）的对话|全部工作线程|
 |其它 Bot 的对话|它派出的工作线程（`originBotId`）|
 
@@ -2977,6 +2979,8 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - `target=work`（新建工作线程）：首页新建的线程没有父线程、不在全自动 orb 上、不属于 Space，列同项目的工作线程，以及 `linkedProjectId` 里属于该项目、未归档的关联项目的工作线程（新 orb 将要挂载的，按 M53 的单向规则）；没有项目时为空。全自动 orb 上的线程与 runner 线程不列。box、runner 复用已有的机器，Web 不传 `linkedProjectId`，只列同项目的（保守子集）。
 
 首页 Tab 只在 Chat 与 Secrets 之间轮换，Files 等要 Core 的作用域仍显示「进入线程后可用」。不限作用域有输入时先附最多 3 条线程，再列匹配的密钥。
+
+**Space 协调对话**。协调者的 omp 跑在协调宿主的空目录里，没有仓库、MCP 与 SSH 主机，也没有派子 agent 的 `task`，所以 Files / Models / Git / MCP / SSH 作用域不可用（Tab 跳过，显式写出时写明不可用），输入框从不问 Core：不限作用域时列上表的可提及线程（按输入过滤），有输入时再附匹配的密钥。命令菜单在协调对话里只列客户端白名单命令，不列 Core 公布的命令。
 
 转录与排队条把 `thread://<id>` 认回线程占位，标签取线程索引里的现标题（不在索引里时写 id 前缀）。
 

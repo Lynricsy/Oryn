@@ -119,6 +119,7 @@ import { MockOwnerMemory } from "./owner-memory";
 import { MockPasskeys } from "./passkeys";
 import { MockPatrol } from "./patrol";
 import { MockPayments } from "./payments";
+import { previewSamples } from "./preview-files";
 import { MockProjectLinks } from "./project-links";
 import { MockProjectTodos } from "./project-todos";
 import { MockProviderLogins } from "./provider-logins";
@@ -589,10 +590,12 @@ const sqliteSamples: {
 		columns: [
 			{ name: "id", type: "INTEGER", notNull: true, primaryKey: 1 },
 			{ name: "name", type: "TEXT", notNull: true, primaryKey: 0 },
+			{ name: "note", type: "TEXT", notNull: false, primaryKey: 0 },
 		],
+		// 空串与 NULL 各一行：界面上要能分清
 		rows: [
-			["1", "Oryn"],
-			["2", "Oryn Core"],
+			["1", "Oryn", ""],
+			["2", "Oryn Core", null],
 		],
 	},
 ];
@@ -1543,9 +1546,7 @@ export class MockServer {
 		for (const t of fixtureThreads) {
 			this.threads.set(t.id, { ...t, portalUrlTemplate: MOCK_PORTAL_TEMPLATE });
 			if (t.id === MAIN_THREAD && t.orbId)
-				seedOrbFiles(t.orbId, {
-					"workspace/repo/demo.sqlite": "SQLite format 3\0",
-				});
+				seedOrbFiles(t.orbId, previewSamples);
 			// M53：克隆好的关联仓库在 orb 文件树里（文件面板的根、改动面板的 `mount=`）
 			if (t.orbId)
 				for (const r of t.linkedRepos ?? [])

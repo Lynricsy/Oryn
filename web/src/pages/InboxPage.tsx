@@ -46,6 +46,7 @@ import {
 	tabClass,
 } from "../components/ui/primitives";
 import { botCards } from "../lib/attention";
+import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { isDesktopAsk } from "../lib/desktop-ask";
 import { formatRelative } from "../lib/format";
@@ -642,7 +643,11 @@ function InboxRow({
 	const navigate = useNavigate();
 	const ctxRef = useContextTarget<HTMLAnchorElement>({
 		items: () =>
-			threadRowGroups(item.thread, { to: `/t/${item.thread.id}`, navigate, t }),
+			threadRowGroups(item.thread, {
+				to: workThreadPath(item.thread),
+				navigate,
+				t,
+			}),
 	});
 	const { thread, state } = item;
 	const tcard = parseTitleCard(thread.title);

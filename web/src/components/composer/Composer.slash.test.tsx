@@ -4,8 +4,10 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { Schemas } from "../../api/client";
+import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import { mainState } from "../../mock/fixtures";
@@ -43,14 +45,45 @@ function reply(handlers: Record<string, Reply> = {}) {
 	});
 }
 
-function mount({ coordinator = false }: { coordinator?: boolean } = {}) {
+const PROJECT = "prj_01JCZ8M3W4X5Y6Z7A8B9C0REF1";
+const SPACE: Schemas["Space"] = {
+	id: "spc_01JCZ8M3W4X5Y6Z7A8B9C0SPC1",
+	name: "登录改造",
+	goal: "",
+	projectId: PROJECT,
+	threadId: A,
+	createdAt: 1,
+	updatedAt: 1,
+};
+
+function Where() {
+	return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
+function mount({
+	coordinator = false,
+	space,
+}: {
+	coordinator?: boolean;
+	space?: Schemas["Space"];
+} = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	client.setQueryData(qk.projects, {
+		projects: [
+			{
+				id: PROJECT,
+				name: "widgets",
+				github: { bound: true, fullName: "acme/widgets" },
+			},
+		],
+	});
 	return render(
 		<QueryClientProvider client={client}>
-			<MemoryRouter>
-				<Composer threadId={A} coordinator={coordinator} />
+			<MemoryRouter initialEntries={["/space/x"]}>
+				<Where />
+				<Composer threadId={A} coordinator={coordinator} space={space} />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -579,6 +612,70 @@ describe("Composer 斜杠命令", () => {
 				usage: "/fast [on|ultra|off|status]",
 			}),
 		);
+	});
+
+	it("Space 协调对话里 /new：去首屏，并把 Space 与它的项目交给首屏", async () => {
+		onTestFinished(() => {
+			uiStore.setState({ homeSeed: null });
+		});
+		mount({ coordinator: true, space: SPACE });
+		await send("/new");
+		expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+		expect(uiStore.getState().homeSeed).toEqual({
+			text: "",
+			projectId: PROJECT,
+			space: { id: SPACE.id, name: SPACE.name },
+		});
+	});
+
+	it("Space 协调对话的 # 取 Space 所属项目的仓库；全局助手对话不弹", async () => {
+		const paths: string[] = [];
+		const refs = `/api/v1/projects/${PROJECT}/github/refs`;
+		vi.stubGlobal("fetch", async (req: Request) => {
+			const path = new URL(req.url).pathname;
+			paths.push(path);
+			return path === refs
+				? Response.json({ refs: [] })
+				: Response.json({ code: "not_found", message: "x" }, { status: 404 });
+		});
+		onTestFinished(() => {
+			vi.unstubAllGlobals();
+		});
+		const typeRef = () =>
+			fireEvent.change(box(), {
+				target: { value: "#1", selectionStart: 2, selectionEnd: 2 },
+			});
+		const assistant = mount({ coordinator: true });
+		typeRef();
+		// 等过候选请求的防抖
+		await act(() => new Promise((r) => setTimeout(r, 300)));
+		expect(paths).not.toContain(refs);
+		assistant.unmount();
+		resetComposerDrafts();
+
+		mount({ coordinator: true, space: SPACE });
+		typeRef();
+		expect(await screen.findByTestId("ref-menu")).toBeInTheDocument();
+		await vi.waitFor(() => expect(paths).toContain(refs));
+	});
+
+	it("协调对话里 ? / ! / $ 开头：输入时写明会按普通消息发送；工作线程不提示", () => {
+		const hint = () => screen.queryByTestId("composer-prefix-as-text");
+		const view = mount({ coordinator: true });
+		for (const text of ["?进展如何", "!ls", "$ 1+1"]) {
+			fireEvent.change(box(), { target: { value: text } });
+			expect(hint()).toHaveTextContent(
+				i18n.t("composer.prefixAsText", { prefix: text[0] }),
+			);
+		}
+		fireEvent.change(box(), { target: { value: "进展如何?" } });
+		expect(hint()).toBeNull();
+		view.unmount();
+		resetComposerDrafts();
+
+		mount();
+		fireEvent.change(box(), { target: { value: "?进展如何" } });
+		expect(hint()).toBeNull();
 	});
 
 	it("协调对话里 /fast ultra 放行，发出 set_ultrafast_mode 后刷新状态写回极速档", async () => {

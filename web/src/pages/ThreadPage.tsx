@@ -22,6 +22,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
+import type { Schemas } from "../api/client";
 import { useSpaces } from "../api/space-queries";
 import { BrowserRelayApprovalBanner } from "../components/BrowserRelayControl";
 import {
@@ -90,7 +91,7 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
-import { assistantThreadPath } from "../lib/bots";
+import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
@@ -268,8 +269,19 @@ export function ThreadPage(): ReactNode {
 		const th = s.threads[threadId];
 		return th?.kind === "assistant" ? assistantThreadPath(th) : undefined;
 	});
+	// 工作线程的规范地址：Bot 线程经 `/t/<id>`（通知、收件箱、命令面板）打开时落到派出它的 Bot 下，反之亦然
+	const workPath = useIndex((s) => {
+		const th = s.threads[threadId];
+		// `kind` 缺省即工作线程
+		return th && th.kind !== "assistant" && th.kind !== "space"
+			? workThreadPath(th)
+			: undefined;
+	});
+	const { pathname } = useLocation();
 	if (assistantPath) return <ChatRedirect pathname={assistantPath} />;
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
+	if (workPath && pathname.replace(/\/$/, "") !== workPath)
+		return <ChatRedirect pathname={workPath} />;
 	return (
 		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
 	);
@@ -378,6 +390,7 @@ const AgentViews = memo(function AgentViews({
 export function ThreadScreen({
 	threadId,
 	variant,
+	space,
 	header,
 	edgeRight = true,
 	subheader,
@@ -392,6 +405,8 @@ export function ThreadScreen({
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
 	variant: "thread" | "coordinator";
+	/** Space 协调对话所属的 Space（输入区的 `#` 引用与 `/new` 用它的项目） */
+	space?: Schemas["Space"];
 	header?: (layout: ScreenHeaderLayout) => ReactNode;
 	/** 纸面是不是屏幕最右侧的表面（Space 页右侧还有一列时为 false） */
 	edgeRight?: boolean;
@@ -481,9 +496,12 @@ export function ThreadScreen({
 		threadId,
 		(s) => s.snapshotReceived && !s.thread?.orbId && !s.thread?.workspace,
 	);
-	const assistant = useIndex((s) => s.threads[threadId]?.kind) === "assistant";
+	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const composerDisabled = disabled || (orbGone && !coordinator);
-	const canAttach = (!coordinator || assistant) && !composerDisabled;
+	// 协调对话里只有走助手文件库的（全局助手、Space）能收附件，与 Composer 的 canAttach 同一判断
+	const canAttach =
+		(!coordinator || kind === "assistant" || kind === "space") &&
+		!composerDisabled;
 
 	useEffect(() => {
 		if (!threadId || deferSubscribe) return;
@@ -1110,6 +1128,7 @@ export function ThreadScreen({
 										threadId={threadId}
 										disabled={composerDisabled}
 										coordinator={coordinator}
+										space={space}
 										dropHandledByParent
 										mainline={mainline}
 									/>

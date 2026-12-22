@@ -183,7 +183,7 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 		require.False(t, r.IsError, r.Content)
 	}
 
-	// Space 协调对话：本 Space 的非 runner 线程（含调用方所在线程），都读得到
+	// Space 协调对话：本 Space 的非 runner 线程（含调用方所在线程），都读得到；Space 没有项目时不列项目线程
 	chat := e.row(sp.ThreadID)
 	ids, err = e.c.MentionableThreads(e.ctx, chat.ID, "")
 	require.NoError(t, err)
@@ -193,10 +193,22 @@ func TestMentionableThreadsMatchContact(t *testing.T) {
 		require.False(t, r.IsError, r.Content)
 	}
 
+	// 属于项目 alpha 的 Space：再加上 alpha 的工作线程（含全自动 orb 上的，去掉 runner 与已归档的），别的项目不列，都读得到
+	spA := e.space("SA", alpha)
+	inSpaceA := e.threadOn(e.newOrb(), "", beta, spA.ID)
+	chatA := e.row(spA.ThreadID)
+	ids, err = e.c.MentionableThreads(e.ctx, chatA.ID, "")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{caller.ID, sibling.ID, autoSibling.ID, inSpaceA.ID}, ids)
+	for _, id := range ids {
+		r := e.readURI(chatA, "thread://"+id)
+		require.False(t, r.IsError, r.Content)
+	}
+
 	// 全局助手：全部未归档的工作线程
 	ids, err = e.c.MentionableThreads(e.ctx, e.assistant().ID, "")
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{caller.ID, sibling.ID, inSpace.ID, other.ID, autoSibling.ID, runner.ID}, ids)
+	assert.ElementsMatch(t, []string{caller.ID, sibling.ID, inSpace.ID, inSpaceA.ID, other.ID, autoSibling.ID, runner.ID}, ids)
 
 	_, err = e.c.MentionableThreads(e.ctx, "T-00000000-0000-7000-8000-000000000000", "")
 	assert.Equal(t, CodeNotFound, errCode(err))

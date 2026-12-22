@@ -2186,6 +2186,30 @@ func (e GitFileDiffKind) Valid() bool {
 	}
 }
 
+// Defines values for GitHubCommitChecksState.
+const (
+	GitHubCommitChecksStateFailure GitHubCommitChecksState = "failure"
+	GitHubCommitChecksStateNone    GitHubCommitChecksState = "none"
+	GitHubCommitChecksStatePending GitHubCommitChecksState = "pending"
+	GitHubCommitChecksStateSuccess GitHubCommitChecksState = "success"
+)
+
+// Valid indicates whether the value is a known member of the GitHubCommitChecksState enum.
+func (e GitHubCommitChecksState) Valid() bool {
+	switch e {
+	case GitHubCommitChecksStateFailure:
+		return true
+	case GitHubCommitChecksStateNone:
+		return true
+	case GitHubCommitChecksStatePending:
+		return true
+	case GitHubCommitChecksStateSuccess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GitHubHookLastDeliverySource.
 const (
 	GitHubHookLastDeliverySourcePoll    GitHubHookLastDeliverySource = "poll"
@@ -2282,6 +2306,27 @@ func (e GitHubPresetID) Valid() bool {
 	case GitHubPresetRobompReview:
 		return true
 	case GitHubPresetRobompTriage:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GitHubPullDetailState.
+const (
+	GitHubPullDetailStateClosed GitHubPullDetailState = "closed"
+	GitHubPullDetailStateMerged GitHubPullDetailState = "merged"
+	GitHubPullDetailStateOpen   GitHubPullDetailState = "open"
+)
+
+// Valid indicates whether the value is a known member of the GitHubPullDetailState enum.
+func (e GitHubPullDetailState) Valid() bool {
+	switch e {
+	case GitHubPullDetailStateClosed:
+		return true
+	case GitHubPullDetailStateMerged:
+		return true
+	case GitHubPullDetailStateOpen:
 		return true
 	default:
 		return false
@@ -12499,6 +12544,41 @@ type GitHubAuditList struct {
 	NextBefore *int64 `json:"nextBefore,omitempty"`
 }
 
+// GitHubCommitChecks defines model for GitHubCommitChecks.
+type GitHubCommitChecks struct {
+	// FailureCount 失败的检查总数；`failures` 至多列 20 项
+	FailureCount int                 `json:"failureCount"`
+	Failures     []GitHubFailedCheck `json:"failures"`
+	Sha          string              `json:"sha"`
+
+	// State 该提交的 CI 总体状态；`none` = 还没有任何检查
+	State GitHubCommitChecksState `json:"state"`
+}
+
+// GitHubCommitChecksState 该提交的 CI 总体状态；`none` = 还没有任何检查
+type GitHubCommitChecksState string
+
+// GitHubFailedCheck defines model for GitHubFailedCheck.
+type GitHubFailedCheck struct {
+	Conclusion string `json:"conclusion"`
+
+	// ID `check_run:<id>` 或 `status:<id>`
+	ID string `json:"id"`
+
+	// JobID Actions job id；有它才能读日志。过时提交上的检查不给
+	JobID *int64 `json:"jobId,omitempty"`
+
+	// Name 检查名（Actions 为 job 名）
+	Name string `json:"name"`
+
+	// Steps 失败的步骤名；不是 Actions job、过时提交上的检查或查不到时为空
+	Steps []string `json:"steps"`
+	URL   string   `json:"url"`
+
+	// Workflow Actions 工作流名；只有头提交的 Actions job 才查
+	Workflow *string `json:"workflow,omitempty"`
+}
+
 // GitHubGates 推送 / 开 PR 门禁（M15），由出站代理强制执行
 type GitHubGates struct {
 	CheckCmd *string `json:"checkCmd,omitempty"`
@@ -12573,6 +12653,18 @@ type GitHubIdentityStatus string
 // GitHubIdentitySlot `user` = 我的账号；`agent` = Agent 账号
 type GitHubIdentitySlot string
 
+// GitHubJobLog defines model for GitHubJobLog.
+type GitHubJobLog struct {
+	// HeadSha 日志所属的提交（PR 现在的头提交）
+	HeadSha string `json:"headSha"`
+
+	// Tail 日志末尾，至多 60 行、16 KiB，单行至多 400 字符
+	Tail string `json:"tail"`
+
+	// Truncated 日志在 `tail` 之前还有内容
+	Truncated bool `json:"truncated"`
+}
+
 // GitHubListen defines model for GitHubListen.
 type GitHubListen struct {
 	Ci       bool `json:"ci"`
@@ -12596,6 +12688,18 @@ type GitHubOAuthAppInput struct {
 	WebhookBase *string `json:"webhookBase,omitempty"`
 }
 
+// GitHubOpenReviews defines model for GitHubOpenReviews.
+type GitHubOpenReviews struct {
+	// Incomplete PR 的评审会话超过读取上限（300 个），`total` 只计已读到的
+	Incomplete bool `json:"incomplete"`
+
+	// Threads 至多 50 个
+	Threads []GitHubReviewThread `json:"threads"`
+
+	// Total 未解决的评审会话数
+	Total int `json:"total"`
+}
+
 // GitHubPreset defines model for GitHubPreset.
 type GitHubPreset struct {
 	// Gates 推送 / 开 PR 门禁（M15），由出站代理强制执行
@@ -12612,6 +12716,27 @@ type GitHubPresetID string
 type GitHubPresetList struct {
 	Presets []GitHubPreset `json:"presets"`
 }
+
+// GitHubPullDetail defines model for GitHubPullDetail.
+type GitHubPullDetail struct {
+	// Commits 按提交分组的 CI 结果，每个提交只出现一次：第一项是头提交；头提交之前最近一个 CI 失败的提交（如果有）排在其后。
+	// `sha` 不等于 `headSha` 的结果已经过时，只供参考。
+	Commits []GitHubCommitChecks `json:"commits"`
+
+	// HeadSha 当前头提交
+	HeadSha string `json:"headSha"`
+	Number  int64  `json:"number"`
+
+	// Repo `owner/repo`
+	Repo    string                `json:"repo"`
+	Reviews GitHubOpenReviews     `json:"reviews"`
+	State   GitHubPullDetailState `json:"state"`
+	Title   string                `json:"title"`
+	URL     string                `json:"url"`
+}
+
+// GitHubPullDetailState defines model for GitHubPullDetail.State.
+type GitHubPullDetailState string
 
 // GitHubRedirect defines model for GitHubRedirect.
 type GitHubRedirect struct {
@@ -12659,6 +12784,30 @@ type GitHubRepo struct {
 // GitHubRepoList defines model for GitHubRepoList.
 type GitHubRepoList struct {
 	Repos []GitHubRepo `json:"repos"`
+}
+
+// GitHubReviewThread defines model for GitHubReviewThread.
+type GitHubReviewThread struct {
+	// Author GitHub 登录名；账号已删除时为 `ghost`
+	Author string `json:"author"`
+
+	// Body 首条评论的 Markdown 原文，至多 4000 字符
+	Body string `json:"body"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+	ID        string      `json:"id"`
+
+	// Line 意见所在行；针对整个文件时省略。`outdated` 时是提出意见时的行号
+	Line *int `json:"line,omitempty"`
+
+	// Outdated 所评代码在之后的提交里已改动
+	Outdated bool   `json:"outdated"`
+	Path     string `json:"path"`
+
+	// Replies 首条评论之后的回复数
+	Replies int    `json:"replies"`
+	URL     string `json:"url"`
 }
 
 // GitHubSettings defines model for GitHubSettings.
@@ -24851,8 +25000,20 @@ type DeleteThreadPullParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// GetThreadPullDetailParams defines parameters for GetThreadPullDetail.
+type GetThreadPullDetailParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
+}
+
 // PutThreadPullParams defines parameters for PutThreadPull.
 type PutThreadPullParams struct {
+	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
+	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
+}
+
+// GetThreadPullJobLogParams defines parameters for GetThreadPullJobLog.
+type GetThreadPullJobLogParams struct {
 	// Repo PR 所在仓库的 `owner/repo`（即 `ThreadPull.repo`，不区分大小写）；省略时按编号定位
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
@@ -30442,9 +30603,15 @@ type ServerInterface interface {
 	// DeleteThreadPull 取消线程与 PR 的关联（之后不会自动重连）
 	// (DELETE /api/v1/threads/{id}/github/pulls/{number})
 	DeleteThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params DeleteThreadPullParams)
+	// GetThreadPullDetail 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+	// (GET /api/v1/threads/{id}/github/pulls/{number})
+	GetThreadPullDetail(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params GetThreadPullDetailParams)
 	// PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 	// (PUT /api/v1/threads/{id}/github/pulls/{number})
 	PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams)
+	// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+	// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
+	GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams)
 	// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
 	// (POST /api/v1/threads/{id}/linked-repos)
 	MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -34015,9 +34182,21 @@ func (_ Unimplemented) DeleteThreadPull(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetThreadPullDetail 关联 PR 的详情（头提交、失败的检查、未解决的评审意见）
+// (GET /api/v1/threads/{id}/github/pulls/{number})
+func (_ Unimplemented) GetThreadPullDetail(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params GetThreadPullDetailParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PutThreadPull 暂停 / 恢复关联 PR 的事件回流（恢复时 CI 轮数清零）
 // (PUT /api/v1/threads/{id}/github/pulls/{number})
 func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, params PutThreadPullParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
+// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
+func (_ Unimplemented) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51496,6 +51675,57 @@ func (siw *ServerInterfaceWrapper) DeleteThreadPull(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadPullDetail operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadPullDetail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number GitHubNumberPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetThreadPullDetailParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadPullDetail(w, r, id, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutThreadPull operation middleware
 func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.Request) {
 
@@ -51538,6 +51768,66 @@ func (siw *ServerInterfaceWrapper) PutThreadPull(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutThreadPull(w, r, id, number, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetThreadPullJobLog operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "number" -------------
+	var number GitHubNumberPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "number", chi.URLParam(r, "number"), &number, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "number", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "jobId" -------------
+	var jobID int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "jobId", chi.URLParam(r, "jobId"), &jobID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "jobId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetThreadPullJobLogParams
+
+	// ------------- Optional query parameter "repo" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "repo", r.URL.Query(), &params.Repo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "repo"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "repo", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadPullJobLog(w, r, id, number, jobID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -54215,7 +54505,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.DeleteThreadPull)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.GetThreadPullDetail)
+	})
+	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}", wrapper.PutThreadPull)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log", wrapper.GetThreadPullJobLog)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/public/github/webhook", wrapper.ReceiveGitHubWebhook)

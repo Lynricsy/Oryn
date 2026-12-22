@@ -3,6 +3,7 @@
  * - `text`：CodeMirror 编辑器；`render` 非空时另有渲染视图（Markdown、表格、HTML、Notebook、mermaid、SVG）；
  * - `blob`：整份读入后交给对应的预览组件（PDF、Office、图片解码、字体、压缩包、3D 模型）；
  * - `media`：音视频直接用下载地址流式播放（支持 Range 拖动），不整份读入；
+ * - `sqlite`：在 orb 里分页查询，不读入文件；扩展名只是线索，调用方还要用 `isSqliteFile` 核对文件头，不是时按 `binary` 处理；
  * - `binary`：只显示类型、大小与下载按钮。
  */
 
@@ -31,6 +32,7 @@ export type PreviewKind =
 	| { kind: "text"; render?: TextRender }
 	| { kind: "blob"; viewer: BlobViewer }
 	| { kind: "media"; media: "video" | "audio" }
+	| { kind: "sqlite" }
 	| { kind: "binary" };
 
 /** 浏览器 `<img>` 原生可解码的位图（SVG 走文本渲染视图）。 */
@@ -142,6 +144,12 @@ const MEDIA_EXT: Record<string, "video" | "audio"> = {
 	weba: "audio",
 };
 
+const SQLITE_EXT: Record<string, true> = {
+	db: true,
+	sqlite: true,
+	sqlite3: true,
+};
+
 /** 小写扩展名；`.tar.gz` 视为 `tgz`，无扩展名或隐藏文件（`.bashrc`）为空串。 */
 export function extOf(name: string): string {
 	const base = name.slice(name.lastIndexOf("/") + 1).toLowerCase();
@@ -179,6 +187,8 @@ export function previewKind(
 	if (mime === "application/pdf") return { kind: "blob", viewer: "pdf" };
 	if (mime?.startsWith("video/")) return { kind: "media", media: "video" };
 	if (mime?.startsWith("audio/")) return { kind: "media", media: "audio" };
+	if (own(SQLITE_EXT, ext) || mime === "application/vnd.sqlite3")
+		return { kind: "sqlite" };
 	return { kind: "binary" };
 }
 

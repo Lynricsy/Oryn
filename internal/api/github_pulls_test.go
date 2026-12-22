@@ -62,6 +62,15 @@ func TestThreadPullAPI(t *testing.T) {
 	_, err = st.Q.LinkThreadPull(ctx, db.LinkThreadPullParams{ThreadID: th, RepoID: 42, Number: 12, LinkedAt: 1})
 	require.NoError(t, err)
 
+	// 详情与日志：没有关联的 PR 是 404；关联了但没连 GitHub 账号是 409，不当成内部错误
+	for _, tail := range []string{"", "/jobs/31/log"} {
+		code, body := e.do("GET", "/api/v1/threads/"+th+"/github/pulls/13"+tail, nil)
+		assert.Equal(t, 404, code, string(body))
+		code, body = e.do("GET", "/api/v1/threads/"+th+"/github/pulls/12"+tail, nil)
+		assert.Equal(t, 409, code, string(body))
+		assert.Contains(t, string(body), "github_identity_required")
+	}
+
 	code, body := e.do("PUT", "/api/v1/threads/"+th+"/github/pulls/12", map[string]any{"listening": false})
 	require.Equal(t, http.StatusOK, code, string(body))
 	var got apigen.Thread

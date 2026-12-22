@@ -53,6 +53,20 @@ describe("previewKind", () => {
 		});
 	});
 
+	it.each(["a.db", "a.sqlite", "a.SQLITE3"])(
+		"%s 走 sqlite；内容是文本或 MIME 指明是别的格式时不走",
+		(name) => {
+			expect(previewKind(name, "application/octet-stream", false)).toEqual({
+				kind: "sqlite",
+			});
+			expect(previewKind(name, "text/plain", true)).toEqual({ kind: "text" });
+			expect(previewKind(name, "image/png", false)).toEqual({
+				kind: "blob",
+				viewer: "image",
+			});
+		},
+	);
+
 	it("原型上的属性名不会被当成扩展名表项", () => {
 		expect(previewKind("x.constructor", undefined, false)).toEqual({
 			kind: "binary",
