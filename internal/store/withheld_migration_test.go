@@ -70,7 +70,7 @@ func TestAttachmentLineageMigration(t *testing.T) {
 	}
 	exec(`INSERT INTO assistant_files (id, name, mime, size, sha256, scope, thread_id, source, created_at) VALUES ('afl_C', 'c', 'image/png', 1, 'x', 'shared', 'T-1', 'upload', 1)`)
 	exec(`INSERT INTO thread_composer_drafts (thread_id, rev, text, state, updated_at) VALUES ('T-1', 1, '', ?, 1)`,
-		`{"attachments":[{"key":"k1","name":"shot.png","attachment":{"id":"att_A"}},{"key":"k2","name":"x","attachment":{"id":"att_FOREIGN"}},{"key":"k3","attachment":{"id":"att_GONE"}},{"key":"k4","name":7},7]}`)
+		`{"attachments":[{"key":"k1","name":"shot.png","attachment":{"id":"att_A"}},{"key":"k2","name":"x","attachment":{"id":"att_FOREIGN"}},{"key":"k3","attachment":{"id":"att_GONE"}},{"key":"k4","name":7},{"key":"k6","attachment":{"id":"att_B"}},7]}`)
 	exec(`INSERT INTO thread_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at) VALUES ('T-1', 'tcc_1', 'd', '', ?, 0, 1)`,
 		`{"attachments":[{"key":"k1","name":"shot.png","attachment":{"id":"att_A"}},{"key":"k5","name":"b.png","attachment":{"id":"att_B"}}]}`)
 	exec(`INSERT INTO home_composer_drafts (thread_id, rev, text, state, updated_at) VALUES ('home', 1, '', '{"attachments":[{"key":"k1","name":"c.png","libraryFile":{"id":"afl_C"}}]}', 1)`)
@@ -91,8 +91,12 @@ func TestAttachmentLineageMigration(t *testing.T) {
 		got = append(got, r)
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, []string{"T-1 k1 same att_A shot.png", "T-1 k5 same att_B b.png", "T-1 k9 redacted k1 ", "home k1 same afl_C c.png"}, got)
+	assert.Equal(t, []string{"T-1 k1 same att_A shot.png", "T-1 k5 same att_B b.png", "T-1 k6 same att_B ", "T-1 k9 redacted k1 ", "home k1 same afl_C c.png"}, got)
 	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE released = 0`))
+	// 0159：每个附件最早的条目就是上传它的，并列的不猜；升级前的标记都标出来
+	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE uploaded = 1 AND child = 'k1'`))
+	assert.Equal(t, 3, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE uploaded IS NULL AND child IN ('k5', 'k6', 'k9')`))
+	assert.Equal(t, 3, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE legacy = 1`))
 	// 文件库文件不随对话删除，它的记录也不能丢
 	exec(`DELETE FROM threads WHERE id = 'T-1'`)
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE scope = 'home' AND thread_id IS NULL AND ref = 'afl_C' AND released = 0`))

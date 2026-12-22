@@ -30,7 +30,15 @@ WHERE ref = @ref AND mark = @mark AND released = 0
 
 -- Every mark ever recorded on a ref (keys: filter by scope), including released ones.
 -- name: ListMarksOfRef :many
-SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE ref = @ref;
+SELECT * FROM withheld_attachments WHERE ref = @ref;
+
+-- Every version a mark was recorded on.
+-- name: ListRefsOfMark :many
+SELECT * FROM withheld_attachments WHERE mark = @mark;
+
+-- Marks from before redactions were tied to the copy that completed them, still active.
+-- name: ListLegacyMarks :many
+SELECT DISTINCT scope, ref FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref;
 
 -- Every mark recorded by one composer.
 -- name: ListMarksOfScope :many
@@ -58,8 +66,8 @@ WHERE scope = 'home' AND updated_at < @before
   AND NOT EXISTS (SELECT 1 FROM assistant_files f WHERE f.id = ref);
 
 -- name: AddLineage :execrows
-INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at)
-VALUES (@scope, @thread_id, @child, @parent, @kind, @name, @now)
+INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at, uploaded)
+VALUES (@scope, @thread_id, @child, @parent, @kind, @name, @now, @uploaded)
 ON CONFLICT DO NOTHING;
 
 -- Every recorded relation of a ref (keys: filter by scope).

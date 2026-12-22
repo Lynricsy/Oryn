@@ -11,8 +11,8 @@ import (
 )
 
 const addLineage = `-- name: AddLineage :execrows
-INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at, uploaded)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 ON CONFLICT DO NOTHING
 `
 
@@ -24,6 +24,7 @@ type AddLineageParams struct {
 	Kind     string  `json:"kind"`
 	Name     string  `json:"name"`
 	Now      int64   `json:"now"`
+	Uploaded *int64  `json:"uploaded"`
 }
 
 func (q *Queries) AddLineage(ctx context.Context, arg AddLineageParams) (int64, error) {
@@ -35,6 +36,7 @@ func (q *Queries) AddLineage(ctx context.Context, arg AddLineageParams) (int64, 
 		arg.Kind,
 		arg.Name,
 		arg.Now,
+		arg.Uploaded,
 	)
 	if err != nil {
 		return 0, err
@@ -125,8 +127,41 @@ func (q *Queries) GetWithheldRev(ctx context.Context) (int64, error) {
 	return rev, err
 }
 
+const listLegacyMarks = `-- name: ListLegacyMarks :many
+SELECT DISTINCT scope, ref FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref
+`
+
+type ListLegacyMarksRow struct {
+	Scope string `json:"scope"`
+	Ref   string `json:"ref"`
+}
+
+// Marks from before redactions were tied to the copy that completed them, still active.
+func (q *Queries) ListLegacyMarks(ctx context.Context) ([]ListLegacyMarksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLegacyMarks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLegacyMarksRow{}
+	for rows.Next() {
+		var i ListLegacyMarksRow
+		if err := rows.Scan(&i.Scope, &i.Ref); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLineageOfRef = `-- name: ListLineageOfRef :many
-SELECT scope, thread_id, child, parent, kind, name, created_at FROM attachment_lineage AS l WHERE l.child = ?1 OR l.parent = ?1
+SELECT scope, thread_id, child, parent, kind, name, created_at, uploaded FROM attachment_lineage AS l WHERE l.child = ?1 OR l.parent = ?1
 `
 
 // Every recorded relation of a ref (keys: filter by scope).
@@ -147,6 +182,7 @@ func (q *Queries) ListLineageOfRef(ctx context.Context, ref string) ([]Attachmen
 			&i.Kind,
 			&i.Name,
 			&i.CreatedAt,
+			&i.Uploaded,
 		); err != nil {
 			return nil, err
 		}
@@ -162,35 +198,30 @@ func (q *Queries) ListLineageOfRef(ctx context.Context, ref string) ([]Attachmen
 }
 
 const listMarksOfRef = `-- name: ListMarksOfRef :many
-SELECT scope, ref, mark, released, withdrawn, rev FROM withheld_attachments WHERE ref = ?1
+SELECT scope, thread_id, ref, mark, released, rev, created_at, updated_at, withdrawn, legacy FROM withheld_attachments WHERE ref = ?1
 `
 
-type ListMarksOfRefRow struct {
-	Scope     string `json:"scope"`
-	Ref       string `json:"ref"`
-	Mark      string `json:"mark"`
-	Released  int64  `json:"released"`
-	Withdrawn int64  `json:"withdrawn"`
-	Rev       int64  `json:"rev"`
-}
-
 // Every mark ever recorded on a ref (keys: filter by scope), including released ones.
-func (q *Queries) ListMarksOfRef(ctx context.Context, ref string) ([]ListMarksOfRefRow, error) {
+func (q *Queries) ListMarksOfRef(ctx context.Context, ref string) ([]WithheldAttachment, error) {
 	rows, err := q.db.QueryContext(ctx, listMarksOfRef, ref)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListMarksOfRefRow{}
+	items := []WithheldAttachment{}
 	for rows.Next() {
-		var i ListMarksOfRefRow
+		var i WithheldAttachment
 		if err := rows.Scan(
 			&i.Scope,
+			&i.ThreadID,
 			&i.Ref,
 			&i.Mark,
 			&i.Released,
-			&i.Withdrawn,
 			&i.Rev,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Withdrawn,
+			&i.Legacy,
 		); err != nil {
 			return nil, err
 		}
@@ -235,6 +266,45 @@ func (q *Queries) ListMarksOfScope(ctx context.Context, scope string) ([]ListMar
 			&i.Released,
 			&i.Withdrawn,
 			&i.Rev,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRefsOfMark = `-- name: ListRefsOfMark :many
+SELECT scope, thread_id, ref, mark, released, rev, created_at, updated_at, withdrawn, legacy FROM withheld_attachments WHERE mark = ?1
+`
+
+// Every version a mark was recorded on.
+func (q *Queries) ListRefsOfMark(ctx context.Context, mark string) ([]WithheldAttachment, error) {
+	rows, err := q.db.QueryContext(ctx, listRefsOfMark, mark)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WithheldAttachment{}
+	for rows.Next() {
+		var i WithheldAttachment
+		if err := rows.Scan(
+			&i.Scope,
+			&i.ThreadID,
+			&i.Ref,
+			&i.Mark,
+			&i.Released,
+			&i.Rev,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Withdrawn,
+			&i.Legacy,
 		); err != nil {
 			return nil, err
 		}

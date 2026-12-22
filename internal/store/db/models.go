@@ -272,6 +272,7 @@ type AttachmentLineage struct {
 	Kind      string  `json:"kind"`
 	Name      string  `json:"name"`
 	CreatedAt int64   `json:"createdAt"`
+	Uploaded  *int64  `json:"uploaded"`
 }
 
 type Blob struct {
@@ -2453,6 +2454,7 @@ type WithheldAttachment struct {
 	CreatedAt int64   `json:"createdAt"`
 	UpdatedAt int64   `json:"updatedAt"`
 	Withdrawn int64   `json:"withdrawn"`
+	Legacy    int64   `json:"legacy"`
 }
 
 type WorkItem struct {
