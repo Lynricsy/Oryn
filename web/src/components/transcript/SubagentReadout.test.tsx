@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import i18n from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelCatalogQuery } from "../../api/model-catalog-queries";
 import { noteServerDate, resetServerClock } from "../../lib/server-clock";
 import { makeOrb } from "../../mock/fixtures";
 import { realtime } from "../../realtime/socket";
@@ -59,6 +60,11 @@ function mount(node = <InfoPanel threadId={TID} />) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	client.setQueryData(modelCatalogQuery().queryKey, {
+		models: [
+			{ kind: "chat", provider: "p", id: "known", contextWindow: 200_000 },
+		],
+	} as never);
 	return render(
 		<QueryClientProvider client={client}>{node}</QueryClientProvider>,
 	);
@@ -149,26 +155,38 @@ describe("信息面板的子 agent 行", () => {
 		},
 	);
 
-	it("占用条用 contextTokens ÷ 窗口，不用累计的 tokens；窗口未知时不画", () => {
+	it("占用条用 contextTokens ÷ 模型目录里的窗口，不用累计的 tokens 或进度自带的窗口；目录里没有这个模型时不画", () => {
 		mount();
+		const usage = {
+			durationMs: 1000,
+			tokens: 900_000,
+			contextTokens: 50_000,
+		};
 		deliver(
-			progress("A", {
-				tokens: 900_000,
-				contextTokens: 50_000,
-				contextWindow: 200_000,
-			}),
+			// 进度没带窗口、目录有；实际所用模型带思考级别后缀
+			progress("A", { ...usage, resolvedModel: "p/known:high" }),
+			// 进度带了窗口、目录没有
 			progress("B", {
-				durationMs: 1000,
-				tokens: 900_000,
-				contextTokens: 50_000,
+				...usage,
+				resolvedModel: "p/unknown",
+				contextWindow: 100_000,
 			}),
+			// 两边都有但不同：以目录为准
+			progress("C", {
+				...usage,
+				resolvedModel: "p/known",
+				contextWindow: 100_000,
+			}),
+			progress("D", usage),
 		);
-		const bars = screen.getAllByTestId("subagent-context");
-		expect(bars).toHaveLength(1);
-		expect(bars[0]?.querySelector('[role="meter"]')).toHaveAttribute(
-			"aria-valuenow",
-			"25",
-		);
+		expect(elapsed()).toHaveLength(4);
+		expect(
+			screen
+				.getAllByTestId("subagent-context")
+				.map((e) =>
+					e.querySelector('[role="meter"]')?.getAttribute("aria-valuenow"),
+				),
+		).toEqual(["25", "25"]);
 	});
 
 	it("工具与意图：都有、只有工具、换工具的间隙用最近的意图、都没有时不占行", () => {
@@ -339,8 +357,8 @@ describe("task 卡片", () => {
 		deliver(progress("A", { durationMs: 30_000 }));
 		const { container } = card({
 			currentTool: "bash",
-			contextTokens: 90,
-			contextWindow: 100,
+			contextTokens: 180_000,
+			resolvedModel: "p/known",
 		});
 		open(container);
 		await tick(0);

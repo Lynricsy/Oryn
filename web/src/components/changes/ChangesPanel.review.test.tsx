@@ -665,12 +665,15 @@ describe("并排显示", () => {
 		expect(left).toMatchObject({ side: "old", line: 63 });
 		expect(left?.quote).toContain("timeout = 30_000");
 		expect(left?.quote).not.toContain("timeout = 45_000");
+		expect(cell(13, "old")).toHaveAttribute("data-comment");
+		expect(cell(13, "new")).not.toHaveAttribute("data-comment");
 
 		dragSelect(cell(10, "new"), contentEnd(cell(13, "new")));
 		const right = comment("右栏");
 		expect(right).toMatchObject({ side: "new", line: 64 });
 		expect(right?.quote).toContain("timeout = 45_000");
 		expect(right?.quote).not.toContain("timeout = 30_000");
+		expect(cell(13, "new")).toHaveAttribute("data-comment");
 	});
 
 	it("行高按实际字号量出：大字号下每行更高，展开后的滚动补偿也按它算", async () => {

@@ -96,6 +96,8 @@ func TestSpaceScopeTargets(t *testing.T) {
 			call("read_thread", ToolReadThread, `{"threadId":"`+id+`"}`)
 			u := e.readURI(e.row(chat.ID), "thread://"+id)
 			check("thread://", u.Content, u.IsError)
+			call("read_thread_activity", ToolReadThreadActivity, `{"threadId":"`+id+`"}`)
+			call("get_thread_status", ToolGetThreadStatus, `{"threadId":"`+id+`"}`)
 			call("read_thread 续读", ToolReadThread, `{"threadId":"`+id+`","seq":1,"offset":0}`)
 			u = e.readURI(e.row(chat.ID), "thread://"+id+"?seq=1")
 			check("thread:// 续读", u.Content, u.IsError)
@@ -129,6 +131,12 @@ func TestSpaceScopeLists(t *testing.T) {
 		return got
 	}
 	assert.ElementsMatch(t, []string{e.in.ID}, list(e.bound, `{}`))
+	r := e.call(e.bound, ToolListThreads, `{"scope":"all","detail":true}`, true)
+	require.False(t, r.IsError, r.Text)
+	assert.Contains(t, r.Text, `"detail":{`)
+	for _, out := range []db.Thread{e.other, e.loose, e.foreignRunner} {
+		assert.NotContains(t, r.Text, out.ID, "detail 只对范围内的线程生效")
+	}
 	assert.ElementsMatch(t, []string{e.in.ID, e.sibling.ID, e.elsewhere.ID, e.runner.ID}, list(e.bound, `{"scope":"all"}`))
 	assert.ElementsMatch(t, []string{e.in.ID}, list(e.bound, `{"scope":"all","project":"beta"}`), "别的项目里只有本 Space 的")
 	assert.ElementsMatch(t, []string{e.elsewhere.ID}, list(e.free, `{"scope":"all"}`))

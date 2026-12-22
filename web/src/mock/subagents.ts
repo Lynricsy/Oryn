@@ -16,8 +16,8 @@ interface Script {
 	id: string;
 	agent: string;
 	description: string;
-	/** 缺失：模型的上下文窗口未知，不画占用条。 */
-	contextWindow?: number;
+	/** 占用条的窗口按它在模型目录里查；目录里没有的不画。 */
+	model: string;
 	steps: Step[];
 	end: "completed" | "failed" | "aborted";
 	parent?: string;
@@ -28,7 +28,7 @@ const SCRIPTS: Script[] = [
 		id: "Reconnect",
 		agent: "task",
 		description: "改重连退避并补测试",
-		contextWindow: 200_000,
+		model: "anthropic/claude-sonnet-5",
 		steps: [
 			{ ms: 6000, tool: "read", intent: "读 socket.ts", context: 24_000 },
 			{ ms: 1500, context: 61_000 },
@@ -41,7 +41,7 @@ const SCRIPTS: Script[] = [
 		id: "Docs",
 		agent: "scout",
 		description: "核对协议文档与实现",
-		contextWindow: 1_000_000,
+		model: "google/gemini-4-carbon",
 		steps: [
 			{
 				ms: 80_000,
@@ -57,7 +57,7 @@ const SCRIPTS: Script[] = [
 		id: "Review",
 		agent: "reviewer",
 		description: "审一遍并发改动",
-		contextWindow: 200_000,
+		model: "anthropic/claude-sonnet-5",
 		steps: [
 			{ ms: 9000, tool: "grep", intent: "找共享状态", context: 30_000 },
 			{ ms: 9000, tool: "bash", intent: "跑竞态检测", context: 47_000 },
@@ -68,7 +68,8 @@ const SCRIPTS: Script[] = [
 		id: "Lint",
 		agent: "sonic",
 		description: "清理告警",
-		steps: [{ ms: 70_000, tool: "bash" }],
+		model: "local/not-in-catalog",
+		steps: [{ ms: 70_000, tool: "bash", context: 12_000 }],
 		end: "completed",
 	},
 ];
@@ -173,8 +174,7 @@ export class MockSubagents {
 						toolCount: n,
 						tokens: n * 210_000,
 						contextTokens: step?.context,
-						contextWindow: s.contextWindow,
-						resolvedModel: "anthropic/claude-opus-5-6",
+						resolvedModel: s.model,
 						durationMs: Date.now() - startedAt,
 					};
 					rows.set(s.id, {

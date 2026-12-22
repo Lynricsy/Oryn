@@ -64,8 +64,10 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 	}
 	needles := s.vaultNeedles(ctx)
 	scan := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
+	// 标题与条目里已报告的命中，按值计次。
+	reported := map[matchKey]int{}
 	if doc != nil {
-		addFindings(&scan, scanText(titleFindingID, th.Title, needles))
+		addFindings(&scan, scanText(titleFindingID, th.Title, needles, reported))
 	}
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
@@ -77,7 +79,7 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 		// 工具的 details、参数和被节选掉的结果也要检查，不能只看可见正文。
 		scan.Scanned++
 		if !scan.Truncated {
-			addFindings(&scan, scanExportEntry(e, needles))
+			addFindings(&scan, scanExportEntry(e, needles, reported))
 		}
 		if doc != nil {
 			// 文件中只有节选，指纹还应覆盖完整工具结果；长度定界避免相邻条目粘连。
@@ -100,21 +102,19 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 	}
 	// 渲染可能产生新命中（如 Markdown 实体解码），JSON 还含条目元数据。
 	// 必须在发响应头之前扫描实际返回的同一份字节，不二次读库或重渲染。
-	fileHits := scanBytes(out.Bytes(), needles, func(f apigen.ShareFinding) apigen.ShareFinding {
-		f.EntryID = id + "." + string(format)
-		return f
+	// 已报告的命中保留其定位，只补充文件里额外出现的次数。按值对账：同一规则命中不同的值时，不能只扣掉预览相同的那几处。
+	var extra []apigen.ShareFinding
+	countMatches(out.Bytes(), needles, func(k matchKey, preview string, n int) {
+		used := min(n, reported[k])
+		reported[k] -= used
+		if n > used {
+			extra = mergeFinding(extra, k, preview, n-used)
+		}
 	})
-	// 原始条目已报告的命中保留其定位，只补充文件里额外出现的次数。
-	for _, hit := range fileHits {
-		for _, prev := range scan.Findings {
-			if prev.Rule == hit.Rule && prev.Preview == hit.Preview && (hit.SecretName == nil || (prev.SecretName != nil && *prev.SecretName == *hit.SecretName)) {
-				hit.Count -= prev.Count
-			}
-		}
-		if hit.Count > 0 {
-			addFindings(&scan, []apigen.ShareFinding{hit})
-		}
+	for i := range extra {
+		extra[i].EntryID = id + "." + string(format)
 	}
+	addFindings(&scan, extra)
 	ack := p.AcknowledgeFindings != nil && *p.AcknowledgeFindings
 	if len(scan.Findings) == 0 && !ack && p.AckToken == nil {
 		return out.Bytes(), nil
@@ -141,8 +141,15 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 
 // JSON 的 Unicode 和斜杠转义可能把密钥拆开。此时还要按解码后的键和值检查，
 // 包括不显示在工具结果节选里的深层字段；不改动实际导出的原始条目。
-func scanExportEntry(e transcript.Entry, needles []vaultNeedle) []apigen.ShareFinding {
-	hits := scanEntry(e, needles)
+// 每个值的次数累加进 reported。
+func scanExportEntry(e transcript.Entry, needles []vaultNeedle, reported map[matchKey]int) []apigen.ShareFinding {
+	seen := map[matchKey]int{}
+	defer func() {
+		for k, n := range seen {
+			reported[k] += n
+		}
+	}()
+	hits := scanEntry(e, needles, seen)
 	if !bytes.Contains(e.Payload, []byte(`\u`)) && !bytes.Contains(e.Payload, []byte(`\/`)) {
 		return hits
 	}
@@ -159,12 +166,15 @@ func scanExportEntry(e transcript.Entry, needles []vaultNeedle) []apigen.ShareFi
 		return hits
 	}
 	e.Payload = buf.Bytes()
-	decodedHits := scanEntry(e, needles)
+	decodedSeen := map[matchKey]int{}
+	decodedHits := scanEntry(e, needles, decodedSeen)
+	for k, n := range decodedSeen {
+		seen[k] = max(seen[k], n)
+	}
 	if len(hits) == 0 {
 		return decodedHits
 	}
 	// 两次扫描覆盖同一条目，按规则（密钥库另按名称）取较大次数，避免重复计算明文。
-	// 保留原始预览，便于最终文件扫描扣除已经报告的命中。
 	type findingKey struct {
 		rule apigen.ShareFindingRule
 		name string

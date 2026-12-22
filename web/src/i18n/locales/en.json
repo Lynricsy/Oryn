@@ -6881,6 +6881,7 @@
 		"confirmService": "Stop the service “{{name}}”? All of its processes will end.",
 		"confirmTask": "Stop this background task? All of its processes will end.",
 		"empty": "No processes to show.",
+		"unnamed": "Unknown process",
 		"hint": "100% CPU is one full core. Refreshes every 2 seconds while open."
 	},
 	"services": {
