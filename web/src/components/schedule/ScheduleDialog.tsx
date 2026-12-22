@@ -886,6 +886,9 @@ function ScheduleForm({
 				{existing?.pausedReason === "bot_archived" && (
 					<Callout tone="neutral">{t("schedule.pausedBotArchived")}</Callout>
 				)}
+				{existing?.pausedReason === "out_of_scope" && (
+					<Callout tone="neutral">{t("schedule.pausedOutOfScope")}</Callout>
+				)}
 				{/* 新建线程模式：目标（项目、Space）与名称同一行（宽屏两列），放在时间字段之前 */}
 				<div
 					className={

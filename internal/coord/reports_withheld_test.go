@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -80,6 +81,8 @@ func TestWithheldReport(t *testing.T) {
 		e, _, sc, id, _ := setup(t, fmt.Errorf("解密 x: %w", secrets.ErrUnreadable))
 		once(t, e, sc, id)
 		chat := e.spaceChat(e.space("s2", ""))
+		_, err := e.th.Patch(e.ctx, id, apigen.ThreadPatch{SpaceID: chat.SpaceID}) // 只有范围内的线程才走到脱敏
+		require.NoError(t, err)
 		require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: id, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_err"}))
 		e.c.TurnEnded(threads.TurnEvent{ThreadID: id, Tag: "rep_err", Status: threads.TurnError, Error: "ERROR-TEXT"})
 		e.waitReport(id)

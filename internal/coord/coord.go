@@ -80,6 +80,10 @@ type Scheduler interface {
 	// BotArchived / BotUnarchived 暂停与恢复 Bot 的定时与它主线上的提醒（M44 D2；mainThreadID 空 = 没有主线）。
 	BotArchived(ctx context.Context, botID, mainThreadID string) error
 	BotUnarchived(ctx context.Context, botID, mainThreadID string) error
+	// ScopeChanged 在线程或 Space 的归属变化后暂停 Space 协调者设在范围外线程上的定时。
+	ScopeChanged(ctx context.Context)
+	// CoordinatorSpaceOf 返回定义线程内定时的协调者所属的 Space（"" = 不是协调者设的）。
+	CoordinatorSpaceOf(ctx context.Context, id string) (string, error)
 }
 
 // 错误码（REST 与宿主工具共用；工具结果的文本以错误码开头）。

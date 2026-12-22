@@ -400,7 +400,7 @@ func TestSpaceFilesRefused(t *testing.T) {
 	}
 	refused(e.work("elsewhere").ID, CodeForbidden)
 	refused(chat.ID, CodeInvalidTarget)
-	refused("T-none", CodeNotFound)
+	refused("T-none", CodeForbidden)
 
 	// 写类工具仍只给全局助手
 	for _, name := range []string{ToolWriteThreadFile, ToolFetchThreadFile, ToolPutThreadFile} {
@@ -449,6 +449,27 @@ func TestSpaceFilesRefused(t *testing.T) {
 	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE threads SET cwd = '/w/app' WHERE id = ?`, w.ID)
 	require.NoError(t, err)
 	refused(w.ID, threads.CodeRunnerUnsupported)
+}
+
+// 等唤醒、读取期间线程离开了 Space 的范围：不再交出内容。
+func TestSpaceFilesLeftScope(t *testing.T) {
+	var leave func()
+	o := &spaceOrb{rt: handlerRT{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leave()
+		leakyOrb{}.ServeHTTP(w, r)
+	})}}
+	e, chat, w := spaceFilesEnv(t, o)
+	move := func(space *string) {
+		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET space_id = ? WHERE id = ?`, space, w.ID)
+		require.NoError(t, err)
+	}
+	leave = func() { move(nil) }
+	for _, name := range []string{ToolListThreadFiles, ToolReadThreadFile, ToolGetThreadChanges} {
+		move(chat.SpaceID)
+		r := e.call(chat, name, toolArgs(t, map[string]any{"threadId": w.ID, "path": "a.txt"}), true)
+		assert.Equal(t, CodeForbidden, errCodeOf(t, r), name)
+		assert.NotContains(t, r.Text, untrustedMark)
+	}
 }
 
 // 续读：按标记给的 offset / column 接着读能拼回原文，每段都不超过上限；内容伪造不了标记与结束标签。
