@@ -6472,7 +6472,12 @@
 			"binary": "二进制文件，不显示 diff。",
 			"large": "未跟踪的文件超过 4 MiB，不显示 diff。",
 			"truncated": "diff 超过 1 MiB，已截断。",
-			"empty": "没有文本改动（可能只是权限或类型变化）。"
+			"empty": "没有文本改动（可能只是权限或类型变化）。",
+			"split": "并排显示",
+			"expand": "展开 {{n}} 行",
+			"hidden": "隐藏了 {{n}} 行",
+			"expandMax": "已展开到上限（上下各 {{n}} 行）",
+			"expandFailed": "展开失败：{{error}}"
 		},
 		"status": {
 			"added": "新增",
@@ -11074,6 +11079,28 @@
 			"delete": "删除了这个文件",
 			"move": "移动了这个文件，没有 diff 记录",
 			"other": "没有 diff 记录"
+		},
+		"compare": {
+			"toggle": "完整对比（含 bash 改动）",
+			"note": "这一轮开始到结束之间工作区的净变化：包含 bash 改动，也包含同一时间其他来源的写入，不区分是谁改的；改了又还原的不会出现",
+			"summary_one": "{{count}} 个文件",
+			"summary_other": "{{count}} 个文件",
+			"pick": "选择一个文件查看这一轮的净变化",
+			"repoEmpty": "没有净变化",
+			"truncated": "文件过多，仅显示前 5000 个。",
+			"unavailable": "完整对比不可用：{{reason}}",
+			"refresh": "刷新",
+			"reason": {
+				"missing": "这一轮没有快照（没有拍摄、已被清理，或目录不是 git 仓库）",
+				"incomplete": "这一轮的结束快照还没有完成，可以稍后刷新",
+				"timeout": "拍摄工作区快照超时",
+				"too_many_files": "改动的文件太多，没有保留快照",
+				"misaligned": "错过了这一轮的开始或结束，首尾对不上",
+				"git_error": "处理快照时 git 出错",
+				"no_turn": "找不到这一轮开头的用户消息，没有对应的快照",
+				"not_ready": "orb 没有在运行，这里不会唤醒它；启动后可以刷新",
+				"outdated": "这台 orb 创建于旧版本，不支持回合快照"
+			}
 		}
 	},
 	"review": {

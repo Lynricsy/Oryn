@@ -247,6 +247,8 @@ describe("本轮改动芯片", () => {
 				{
 					entryId: "S1",
 					seq: 1,
+					file: "main.jsonl",
+					type: "session",
 					payload: { type: "session", cwd: "/home/user/workspace/repo" },
 				},
 			] as unknown as Entry[],
