@@ -6,7 +6,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
 import { answerUi } from "../../state/actions";
@@ -85,10 +85,10 @@ describe("UiRequestCard", () => {
 					el.tabIndex = 0;
 				}
 				document.body.append(el);
+				onTestFinished(() => el.remove());
 				el.focus();
 				card(req);
 				expect(el).toHaveFocus();
-				el.remove();
 			},
 		);
 
