@@ -57,7 +57,15 @@ export function installMock() {
 	globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 		const req = input instanceof Request ? input : new Request(input, init);
 		const res = await mockServer.handleFetch(req);
-		return res ?? realFetch(input, init);
+		if (res) return res;
+		// 线上页面的 CSP 是 `connect-src 'self'`：mock 里读这些地址也要失败，不然只有上了真实控制面才发现
+		if (!req.url.startsWith(`${location.origin}/`)) {
+			console.error(
+				`[oryn] mock: 线上 CSP 不放行 fetch(${req.url.slice(0, 80)})`,
+			);
+			throw new TypeError("Failed to fetch");
+		}
+		return realFetch(input, init);
 	};
 	globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
 	// 画布帧的画框地址（`<origin>/__mock_af/<令牌>/_oryn/v/<n>/<路径>`）换成 mock 生成的 blob
