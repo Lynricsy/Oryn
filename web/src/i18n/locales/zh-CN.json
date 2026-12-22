@@ -1356,6 +1356,7 @@
 		"formTitle": "请填写",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
+		"writeAnswer": "写下回答…",
 		"recommended": "推荐",
 		"required": "必填",
 		"multiChoice": "可多选",
@@ -8091,13 +8092,14 @@
 	},
 	"space": {
 		"questions": {
-			"title_one": "协调者在等你回答 · {{count}}",
-			"title_other": "协调者在等你回答 · {{count}}",
+			"title": "协调者的提问",
+			"prev": "上一个提问",
+			"next": "下一个提问",
+			"collapse": "收起提问",
+			"expand": "展开提问",
 			"badge_one": "{{count}} 问",
 			"badge_other": "{{count}} 问",
 			"section": "Space 协调者的提问",
-			"placeholder": "写下回答",
-			"submit": "回答",
 			"dismiss": "不用答了",
 			"expires": "{{time}} 过期"
 		},

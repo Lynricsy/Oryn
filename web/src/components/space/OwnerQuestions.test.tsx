@@ -75,10 +75,15 @@ function openPage(ui = <Page />) {
 		await waitFor(() => expect(card(id)).not.toBeNull());
 		return within(card(id) as HTMLElement);
 	};
-	return { container, card, shown };
+	/** 翻到下一张（一次只显示一张）。 */
+	const next = async () => {
+		const name = i18n.t("space.questions.next");
+		fireEvent.click(await within(container).findByRole("button", { name }));
+	};
+	return { container, card, shown, next };
 }
 
-const submit = () => i18n.t("space.questions.submit");
+const submit = () => i18n.t("common.submit");
 
 describe("OwnerQuestions", () => {
 	it("推荐项不预选；提交带卡片 id，只结这一张；另一个打开的页面同步撤掉", async () => {
@@ -101,15 +106,50 @@ describe("OwnerQuestions", () => {
 			selected: [1],
 			text: "",
 		});
-		expect(a.card(free)).not.toBeNull();
+		// 结掉的换成下一张，它仍待答
+		await a.shown(free);
 		for (const cb of listeners) cb();
 		await waitFor(() => expect(b.card(choice)).toBeNull());
-		expect(b.card(free)).not.toBeNull();
+		await b.shown(free);
+	});
+
+	it("数字键选中选项但不提交；写到一半翻走再回来还在；看着的那张不因别的卡结掉而换走", async () => {
+		const a = openPage();
+		const card = await a.shown(choice);
+		fireEvent.keyDown(card.getAllByRole("radio")[0] as HTMLElement, {
+			key: "2",
+		});
+		expect(
+			card.getAllByRole<HTMLInputElement>("radio").map((r) => r.checked),
+		).toEqual([false, true]);
+		expect(posts).toHaveLength(0);
+		await a.next();
+		const second = await a.shown(free);
+		fireEvent.change(second.getByRole("textbox"), { target: { value: "v1" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		const back = await a.shown(choice);
+		expect(back.getAllByRole<HTMLInputElement>("radio")[1]?.checked).toBe(true);
+		await a.next();
+		await a.shown(free);
+		// 别处结掉了第一张
+		server.ownerQuestions.open.shift();
+		for (const cb of listeners) cb();
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("button", { name: i18n.t("space.questions.prev") }),
+			).toBeNull(),
+		);
+		const still = await a.shown(free);
+		expect(still.getByRole<HTMLInputElement>("textbox").value).toBe("v1");
 	});
 
 	it("别的页面已经答过：晚到的提交不成功，说明原因并撤掉卡片", async () => {
 		const a = openPage();
 		const b = openPage();
+		await a.next();
+		await b.next();
 		const mine = await a.shown(free);
 		const late = await b.shown(free);
 		fireEvent.click(
@@ -126,6 +166,7 @@ describe("OwnerQuestions", () => {
 
 	it("问题、选项与结果只按纯文本显示：不生成链接与图片", async () => {
 		const page = openPage();
+		await page.next();
 		const card = await page.shown(free);
 		expect(
 			card.getByText(/\[发布说明\]\(https:\/\/example\.com\/notes\)/),

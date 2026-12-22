@@ -1356,6 +1356,7 @@
 		"formTitle": "Please fill in",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
+		"writeAnswer": "Write your answer…",
 		"recommended": "Recommended",
 		"required": "Required",
 		"multiChoice": "Multi-select",
@@ -8091,13 +8092,14 @@
 	},
 	"space": {
 		"questions": {
-			"title_one": "The coordinator is waiting for {{count}} answer",
-			"title_other": "The coordinator is waiting for {{count}} answers",
+			"title": "Question from the coordinator",
+			"prev": "Previous question",
+			"next": "Next question",
+			"collapse": "Collapse question",
+			"expand": "Expand question",
 			"badge_one": "{{count}} question",
 			"badge_other": "{{count}} questions",
 			"section": "Questions from Space coordinators",
-			"placeholder": "Write your answer",
-			"submit": "Answer",
 			"dismiss": "No answer needed",
 			"expires": "Expires {{time}}"
 		},

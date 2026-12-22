@@ -36,16 +36,16 @@ type AskRequest =
 	| ExtensionUiRequestOf<"ask">
 	| ExtensionUiRequestOf<"askDialog">;
 
-interface QuestionAnswer {
+export interface QuestionAnswer {
 	selected: string[];
 	custom: string;
 }
 
 type Answers = Record<string, QuestionAnswer>;
 
-const EMPTY: QuestionAnswer = { selected: [], custom: "" };
+export const EMPTY: QuestionAnswer = { selected: [], custom: "" };
 
-function isAnswered(a: QuestionAnswer | undefined): boolean {
+export function isAnswered(a: QuestionAnswer | undefined): boolean {
 	return !!a && (a.selected.length > 0 || a.custom.trim() !== "");
 }
 
@@ -85,7 +85,22 @@ function askResponse(req: AskRequest, answers: Answers): ExtensionUiResponse {
 	};
 }
 
-function QuestionBlock({
+/** 数字键 n 等同点第 n 个选项；焦点在文本输入框里、带修饰键或按住不放时不响应。 */
+export function pickByDigit(e: ReactKeyboardEvent<HTMLElement>): void {
+	if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+	if (!/^[1-9]$/.test(e.key)) return;
+	if (e.target instanceof HTMLInputElement && e.target.type === "text") return;
+	const option = e.currentTarget.querySelectorAll<HTMLInputElement>(
+		"input[type=radio], input[type=checkbox]",
+	)[Number(e.key) - 1];
+	if (!option) return;
+	e.preventDefault();
+	option.focus();
+	option.click();
+}
+
+/** 一道题：题干、选项与自己写的回答。文字都是文本节点，不解析 Markdown。 */
+export function QuestionBlock({
 	q,
 	value,
 	onChange,
@@ -108,7 +123,7 @@ function QuestionBlock({
 			<legend
 				tabIndex={stepped ? -1 : undefined}
 				data-ask-title={stepped ? "" : undefined}
-				className={`mb-1.5 font-medium text-fg text-sm leading-snug${stepped ? " outline-none" : ""}`}
+				className={`mb-1.5 max-w-full whitespace-pre-wrap font-medium text-fg text-sm leading-snug [overflow-wrap:anywhere]${stepped ? " outline-none" : ""}`}
 			>
 				{q.question}
 			</legend>
@@ -136,7 +151,7 @@ function QuestionBlock({
 								})
 							}
 						/>
-						<span className="min-w-0 flex-1">
+						<span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
 							<span className="text-fg text-sm">{opt.label}</span>
 							{q.recommended === i && (
 								<span className="ml-2 inline-flex align-middle">
@@ -163,7 +178,9 @@ function QuestionBlock({
 				);
 			})}
 			<TextInput
-				placeholder={t("ui.otherAnswer")}
+				placeholder={t(
+					q.options.length > 0 ? "ui.otherAnswer" : "ui.writeAnswer",
+				)}
 				value={value.custom}
 				className="rounded-lg bg-panel/75"
 				onChange={(e) => onChange({ ...value, custom: e.target.value })}
@@ -282,15 +299,7 @@ export function AskStepper({
 			}
 			return;
 		}
-		if (e.repeat || !question || !/^[1-9]$/.test(e.key)) return;
-		if (control?.type === "text") return;
-		const option = e.currentTarget.querySelectorAll<HTMLInputElement>(
-			"input[type=radio], input[type=checkbox]",
-		)[Number(e.key) - 1];
-		if (!option) return;
-		e.preventDefault();
-		option.focus();
-		option.click();
+		if (question) pickByDigit(e);
 	};
 
 	return (
