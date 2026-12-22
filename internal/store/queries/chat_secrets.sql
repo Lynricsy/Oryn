@@ -72,6 +72,19 @@ WHERE ((c.scope = 'thread' AND (c.thread_id IS NULL OR c.thread_id = @thread_id)
 UPDATE chat_secrets SET thread_id = @thread_id
 WHERE scope = 'thread' AND id = @id AND thread_id IS NULL;
 
+-- Run before a Space leaves its project (it switches, unbinds, or the project is deleted), in the same transaction. Drops
+-- the coordinator thread's references that resolve to a secret of that project, and those that resolve to nothing: a
+-- same-named secret of the next project must not reach the coordinator until the owner references it again. References to
+-- the thread's own secrets, and to global ones no project secret shadowed, stay.
+-- name: DropSpaceProjectSecretRefs :exec
+DELETE FROM thread_chat_secret_refs
+WHERE thread_id = (SELECT sp.thread_id FROM spaces sp WHERE sp.id = @space_id)
+  AND NOT EXISTS (SELECT 1 FROM chat_secrets c
+                  WHERE c.id = thread_chat_secret_refs.secret_id AND c.scope = 'thread' AND c.thread_id = thread_chat_secret_refs.thread_id)
+  AND (EXISTS (SELECT 1 FROM chat_secrets c JOIN spaces sp ON sp.project_id = c.project_id
+               WHERE sp.id = @space_id AND c.scope = 'project' AND c.id = thread_chat_secret_refs.secret_id)
+    OR NOT EXISTS (SELECT 1 FROM chat_secrets c WHERE c.scope = 'global' AND c.id = thread_chat_secret_refs.secret_id));
+
 -- name: InsertThreadChatSecretRef :exec
 INSERT INTO thread_chat_secret_refs (thread_id, secret_id, created_at) VALUES (@thread_id, @secret_id, @created_at)
 ON CONFLICT DO NOTHING;

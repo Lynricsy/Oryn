@@ -95,11 +95,11 @@ func TestActTargetRules(t *testing.T) {
 		`{"threadId":"` + asst.ID + `","message":"hi"}`,
 		`{"threadId":"` + other.ID + `","message":"hi"}`,
 	} {
-		assert.Equal(t, CodeInvalidTarget, errCodeOf(t, e.call(chat, ToolSendMessage, args, true)), args)
+		assert.Equal(t, CodeForbidden, errCodeOf(t, e.call(chat, ToolSendMessage, args, true)), args)
 	}
 	assert.Equal(t, CodeInvalid, errCodeOf(t, e.call(chat, ToolSendMessage, `{"space":"Beta","message":"hi"}`, true)), "Space 协调者没有 space 参数")
 	assert.Equal(t, "unknown_tool", errCodeOf(t, e.call(chat, ToolOryn, `{"op":"updateThread","args":{"id":"x","body":{"title":"y"}}}`, true)))
-	assert.Equal(t, CodeInvalidTarget, errCodeOf(t, e.call(chat, ToolReadThread, `{"threadId":"`+other.ID+`"}`, true)))
+	assert.Equal(t, CodeForbidden, errCodeOf(t, e.call(chat, ToolReadThread, `{"threadId":"`+other.ID+`"}`, true)))
 
 	for _, tc := range []struct{ tool, args string }{
 		{ToolSendMessage, `{"threadId":"` + asst2.ID + `","message":"hi"}`},

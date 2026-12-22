@@ -1884,42 +1884,43 @@ type Sandbox struct {
 }
 
 type Schedule struct {
-	ID               string  `json:"id"`
-	Mode             string  `json:"mode"`
-	ThreadID         *string `json:"threadId"`
-	ProjectID        *string `json:"projectId"`
-	SpaceID          *string `json:"spaceId"`
-	Name             string  `json:"name"`
-	Kind             string  `json:"kind"`
-	Spec             string  `json:"spec"`
-	Timezone         string  `json:"timezone"`
-	RunAt            *int64  `json:"runAt"`
-	EndsAt           *int64  `json:"endsAt"`
-	Prompt           string  `json:"prompt"`
-	Enabled          bool    `json:"enabled"`
-	PausedReason     *string `json:"pausedReason"`
-	NextRunAt        *int64  `json:"nextRunAt"`
-	LastRunAt        *int64  `json:"lastRunAt"`
-	RunCount         int64   `json:"runCount"`
-	Failures         int64   `json:"failures"`
-	CreatedBy        string  `json:"createdBy"`
-	CreatedAt        int64   `json:"createdAt"`
-	UpdatedAt        int64   `json:"updatedAt"`
-	Model            *string `json:"model"`
-	ThinkingLevel    *string `json:"thinkingLevel"`
-	Provider         *string `json:"provider"`
-	OrbType          *string `json:"orbType"`
-	Overlap          string  `json:"overlap"`
-	KeepLast         int64   `json:"keepLast"`
-	Rev              int64   `json:"rev"`
-	HandToAssistant  int64   `json:"handToAssistant"`
-	Role             *string `json:"role"`
-	GateHost         *string `json:"gateHost"`
-	GateCommand      *string `json:"gateCommand"`
-	GateTimeout      *int64  `json:"gateTimeout"`
-	BotID            *string `json:"botId"`
-	SelfInitiated    int64   `json:"selfInitiated"`
-	ShowInThreadList int64   `json:"showInThreadList"`
+	ID                 string  `json:"id"`
+	Mode               string  `json:"mode"`
+	ThreadID           *string `json:"threadId"`
+	ProjectID          *string `json:"projectId"`
+	SpaceID            *string `json:"spaceId"`
+	Name               string  `json:"name"`
+	Kind               string  `json:"kind"`
+	Spec               string  `json:"spec"`
+	Timezone           string  `json:"timezone"`
+	RunAt              *int64  `json:"runAt"`
+	EndsAt             *int64  `json:"endsAt"`
+	Prompt             string  `json:"prompt"`
+	Enabled            bool    `json:"enabled"`
+	PausedReason       *string `json:"pausedReason"`
+	NextRunAt          *int64  `json:"nextRunAt"`
+	LastRunAt          *int64  `json:"lastRunAt"`
+	RunCount           int64   `json:"runCount"`
+	Failures           int64   `json:"failures"`
+	CreatedBy          string  `json:"createdBy"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
+	Model              *string `json:"model"`
+	ThinkingLevel      *string `json:"thinkingLevel"`
+	Provider           *string `json:"provider"`
+	OrbType            *string `json:"orbType"`
+	Overlap            string  `json:"overlap"`
+	KeepLast           int64   `json:"keepLast"`
+	Rev                int64   `json:"rev"`
+	HandToAssistant    int64   `json:"handToAssistant"`
+	Role               *string `json:"role"`
+	GateHost           *string `json:"gateHost"`
+	GateCommand        *string `json:"gateCommand"`
+	GateTimeout        *int64  `json:"gateTimeout"`
+	BotID              *string `json:"botId"`
+	SelfInitiated      int64   `json:"selfInitiated"`
+	ShowInThreadList   int64   `json:"showInThreadList"`
+	CoordinatorSpaceID *string `json:"coordinatorSpaceId"`
 }
 
 type ScheduleRun struct {
@@ -2001,6 +2002,12 @@ type Space struct {
 	CreatedAt  int64   `json:"createdAt"`
 	UpdatedAt  int64   `json:"updatedAt"`
 	ArchivedAt *int64  `json:"archivedAt"`
+}
+
+type SpaceScopeNotice struct {
+	ThreadID  string `json:"threadId"`
+	ConvID    string `json:"convId"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type SshAudit struct {

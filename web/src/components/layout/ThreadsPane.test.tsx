@@ -25,6 +25,7 @@ import {
 	M9_IDS,
 	M39_IDS,
 	MAIN_THREAD,
+	projects,
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { connectionStore, indexStore } from "../../state/stores";
@@ -301,7 +302,8 @@ describe("线程分区（M9 / M9.6）", () => {
 		uiStore.setState({
 			sidebarOpen: true,
 			expandedStacks: {},
-			expandedProjects: {},
+			expandedSections: {},
+			collapsedSpaces: {},
 		});
 	});
 
@@ -461,6 +463,81 @@ describe("线程分区（M9 / M9.6）", () => {
 				.queryAllByRole("link")
 				.some((a) => a.getAttribute("href") === `/t/${M9_IDS.spaceChat}`),
 		).toBe(false);
+	});
+
+	const spaceBox = () =>
+		document.querySelector<HTMLElement>(
+			`[data-space="${M9_IDS.space}"]`,
+		) as HTMLElement;
+	const threadLinks = (root: HTMLElement) =>
+		within(root)
+			.queryAllByRole("link")
+			.filter((a) => a.getAttribute("href")?.startsWith("/t/"));
+
+	it("空间的线程只列在空间下；箭头收起后等待输入的状态上卷到空间行，点箭头不跳转", async () => {
+		const base = { spaceId: M9_IDS.space, projectId: projects[0]?.id };
+		indexStore
+			.getState()
+			.setAll(
+				[
+					th("plain", base),
+					th("parent", base),
+					th("kid", { parentThreadId: "parent", state: "awaiting_input" }),
+				],
+				1,
+			);
+		mount();
+		const toggle = await screen.findByRole("button", {
+			name: "「发布 M9」的线程",
+		});
+		expect(toggle).toHaveAttribute("aria-expanded", "true");
+		expect(threadLinks(spaceBox()).map((a) => a.getAttribute("href"))).toEqual([
+			"/t/plain",
+			"/t/parent",
+			"/t/kid",
+		]);
+		// 项目分组不重复列，也不留空分组
+		expect(screen.getAllByRole("link", { name: /plain/ })).toHaveLength(1);
+		expect(
+			screen.queryByRole("button", {
+				name: new RegExp(`^${projects[0]?.name}`),
+			}),
+		).toBeNull();
+		const row = within(spaceBox()).getByRole("link", { name: /发布 M9/ });
+		expect(within(row).queryByTitle("等待输入")).toBeNull();
+		fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(threadLinks(spaceBox())).toEqual([]);
+		expect(within(row).getByTitle("等待输入")).toBeVisible();
+		expect(row).not.toHaveAttribute("aria-current");
+	});
+
+	it("只有项目与空间的项目不同的线程标出项目，标记不进链接文字", async () => {
+		const [own, other] = projects;
+		indexStore
+			.getState()
+			.setAll(
+				[
+					th("same", { spaceId: M9_IDS.space, projectId: own?.id }),
+					th("foreign", { spaceId: M9_IDS.space, projectId: other?.id }),
+				],
+				1,
+			);
+		mount();
+		const mark = await screen.findByRole("img", { name: other?.name });
+		expect(mark.closest("a")).toHaveAttribute("href", "/t/foreign");
+		expect(mark.closest("a")?.textContent).toBe("foreign");
+		expect(screen.queryByRole("img", { name: own?.name })).toBeNull();
+	});
+
+	it("移出空间的线程回到项目分组", async () => {
+		const a = th("moved", { spaceId: M9_IDS.space });
+		indexStore.getState().setAll([a], 1);
+		mount();
+		await waitFor(() => expect(threadLinks(spaceBox())).toHaveLength(1));
+		act(() => indexStore.getState().upsertThread({ ...a, spaceId: undefined }));
+		expect(threadLinks(spaceBox())).toEqual([]);
+		expect(screen.getByRole("link", { name: /moved/ })).toBeVisible();
 	});
 
 	it("没有「全局助手」固定行与底部连接行；助手对话也不作为线程行出现", async () => {

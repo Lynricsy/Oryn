@@ -265,22 +265,19 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（spaceCovers）。协调对话之间不能互相发消息、归档、读取——
+// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相发消息、归档、读取——
 // 这是防止协调者互相唤醒成环的结构规则，不是权限。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
 // orb 内容可能带注入的指令，不能经它转成用户机器上的操作（sec S6）→ runner_unsupported。全局助手走 resolveActTarget。
 func (s *Service) resolveTarget(ctx context.Context, sp *db.Space, threadID string) (db.Thread, error) {
 	if sp == nil {
 		return db.Thread{}, errf(CodeForbidden, "space coordinator has no space")
 	}
-	t, err := s.getTarget(ctx, threadID)
+	t, err := s.getSpaceTarget(ctx, sp, threadID)
 	if err != nil {
 		return db.Thread{}, err
 	}
 	if t.Kind != threads.KindWork {
-		return db.Thread{}, errf(CodeInvalidTarget, "%s is a coordinator conversation, not a work thread", threadID)
-	}
-	if !spaceCovers(sp, t.SpaceID, t.ProjectID) {
-		return db.Thread{}, errOutsideSpace(sp, threadID)
+		return db.Thread{}, errf(CodeInvalidTarget, "%s is this conversation, not a work thread", threadID)
 	}
 	runner, err := s.isRunnerThread(ctx, t)
 	if err != nil {
@@ -938,6 +935,20 @@ func (s *Service) toolSetSchedule(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "set_schedule limit reached (10 per 10 minutes, 40 per 24 hours per conversation)")
 		return nil, err
 	}
+	if c.inSpace() && (a.Action == "pause" || a.Action == "delete") {
+		// 目标已离开范围的定时，协调者仍能停掉自己设的（审计照记名称：只给主人看）
+		own, outside, oerr := s.ownScheduleOutside(ctx, c, a.ScheduleID, a.ThreadID)
+		if oerr != nil {
+			err = oerr
+			return nil, err
+		}
+		if outside {
+			sc = own
+			var v any
+			v, err = s.stopScheduleOutside(ctx, sc, a.Action)
+			return v, err
+		}
+	}
 	if c.inSpace() && a.ScheduleID != "" {
 		if err = s.checkSpaceSchedule(ctx, c, a.ScheduleID); err != nil {
 			return nil, err
@@ -1183,6 +1194,9 @@ func (s *Service) prepareSchedule(ctx context.Context, c toolCtx, a setScheduleA
 	in := schedule.Input{
 		Name: a.Name, Kind: a.Kind, Cron: a.Cron, Every: a.Every, Timezone: a.Timezone, Prompt: a.Prompt,
 		At: a.At, EndsAt: a.EndsAt, Enabled: a.Enabled, Mode: mode,
+	}
+	if c.inSpace() && mode == string(apigen.ScheduleModeThread) {
+		in.CoordinatorSpaceID = c.space.ID // 目标线程离开本 Space 的范围时自动暂停
 	}
 	var owner *string
 	if c.Kind == threads.KindAssistant {

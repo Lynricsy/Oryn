@@ -168,11 +168,25 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			next.ArchivedAt, archiveChange = nil, -1
 		}
 	}
-	if _, err := s.st.Q.UpdateSpace(ctx, next); err != nil {
+	projectChanged := !eqStr(next.ProjectID, cur.ProjectID)
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if projectChanged {
+			// 引用只记密钥名：不删的话，新项目的同名密钥会未经主人重新引用就注册给协调者
+			if err := q.DropSpaceProjectSecretRefs(ctx, id); err != nil {
+				return err
+			}
+		}
+		_, err := q.UpdateSpace(ctx, next)
+		return err
+	})
+	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return apigen.Space{}, errf(CodeSpaceNameTaken, "a Space named %q already exists", next.Name)
 		}
 		return apigen.Space{}, err
+	}
+	if s.sched != nil && projectChanged {
+		s.sched.ScopeChanged(context.WithoutCancel(ctx))
 	}
 	if next.Name != cur.Name {
 		if err := s.th.SetCoordinatorTitle(ctx, cur.ThreadID, next.Name); err != nil {
@@ -190,7 +204,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			return apigen.Space{}, err
 		}
 	}
-	if next.Name != cur.Name || next.Goal != cur.Goal || !eqStr(next.ProjectID, cur.ProjectID) {
+	if next.Name != cur.Name || next.Goal != cur.Goal || projectChanged {
 		s.th.RefreshAgent(ctx, cur.ThreadID)
 	}
 	return s.GetSpace(ctx, id)
