@@ -3,8 +3,22 @@
  * token：连续的字母数字下划线、连续空白、单个中日韩字符、其余单个符号。先去掉公共首尾再求 LCS。
  */
 
-/** 任一行超过这个长度就不做单词级对比（LCS 的代价是两行 token 数之积）。 */
+/** 任一行超过这个长度就不做单词级对比。 */
 export const WORD_DIFF_MAX_CHARS = 2000;
+
+/**
+ * 一对行去掉公共首尾后，两侧 token 数之积（LCS 要填的格子数）的上限：超过就整行着色。
+ * 字符数限制拦不住满是符号的密集行（2000 字符近 2000 个 token，一对要填 400 万格）。
+ */
+export const WORD_DIFF_MAX_CELLS = 250_000;
+
+/** 一次渲染最多填的格子数（各对累计）；剩下的留给下一批。不小于单对上限，每批至少能算完一对。 */
+export const WORD_DIFF_BATCH_CELLS = 1_000_000;
+
+/** 一批计算的余量；`wordDiff` 从中扣掉实际填的格子数。 */
+export interface WordDiffBatch {
+	left: number;
+}
 
 /** 字符区间 `[from, to)`。 */
 export type CharRange = [number, number];
@@ -43,10 +57,14 @@ function changedRanges(
 }
 
 /**
- * 两行的单词级差异。返回 null 表示不标：两行相同、有一行过长，或相同的内容太少（不到较长一行的四分之一，
- * 等于整行重写，逐词标只是噪音）。
+ * 两行的单词级差异。返回 null 表示不标：两行相同、有一行过长或过于密集（`WORD_DIFF_MAX_CELLS`），或相同的内容太少
+ * （不到较长一行的四分之一，等于整行重写，逐词标只是噪音）。返回 undefined 表示这一批的余量不够，没有算，换一批再来。
  */
-export function wordDiff(del: string, add: string): WordDiff | null {
+export function wordDiff(
+	del: string,
+	add: string,
+	batch: WordDiffBatch,
+): WordDiff | null | undefined {
 	if (
 		del === add ||
 		del.length > WORD_DIFF_MAX_CHARS ||

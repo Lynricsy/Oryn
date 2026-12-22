@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { type CharRange, WORD_DIFF_MAX_CHARS, wordDiff } from "./word-diff";
+import {
+	type CharRange,
+	wordDiff as diffIn,
+	WORD_DIFF_BATCH_CELLS,
+	WORD_DIFF_MAX_CELLS,
+	WORD_DIFF_MAX_CHARS,
+} from "./word-diff";
+
+const wordDiff = (del: string, add: string) =>
+	diffIn(del, add, { left: WORD_DIFF_BATCH_CELLS });
 
 const pick = (s: string, ranges: CharRange[] | undefined) =>
 	ranges?.map(([a, b]) => s.slice(a, b));
@@ -39,5 +48,35 @@ describe("wordDiff", () => {
 		expect(pick(at, wordDiff(`${long}c`, at)?.add)).toEqual(["b "]);
 		expect(wordDiff(`${long}c`, `${at}x`)).toBeNull();
 		expect(wordDiff(`${at}x`, `${long}c`)).toBeNull();
+	});
+
+	it("字符数没超限但 token 过密：不填 LCS 表，整行着色", () => {
+		const batch = { left: WORD_DIFF_BATCH_CELLS };
+		const a = `x${"a,b;".repeat(490)}p`;
+		const b = `y${"b,a;".repeat(490)}q`;
+		expect(a.length).toBeLessThan(WORD_DIFF_MAX_CHARS);
+		expect(diffIn(a, b, batch)).toBeNull();
+		expect(batch.left).toBe(WORD_DIFF_BATCH_CELLS);
+	});
+
+	it("上限按去掉公共首尾后的 token 数算：长行里只改一处照常标", () => {
+		const long = "a,b;".repeat(200);
+		const a = `${long}old;${long}`;
+		const b = `${long}new;${long}`;
+		const batch = { left: WORD_DIFF_BATCH_CELLS };
+		expect(pick(a, diffIn(a, b, batch)?.del)).toEqual(["old"]);
+		expect(WORD_DIFF_BATCH_CELLS - batch.left).toBe(1);
+	});
+
+	it("一批的余量不够时不算、不扣，换一批得到与单独算相同的结果", () => {
+		const a = "x1 mid x2 mid x3";
+		const b = "y1 mid y2 mid y3";
+		const batch = { left: 100 };
+		// 9 个 token 对 9 个 token = 81 格
+		expect(diffIn(a, b, batch)).toEqual(wordDiff(a, b));
+		expect(batch.left).toBe(19);
+		expect(diffIn(a, b, batch)).toBeUndefined();
+		expect(batch.left).toBe(19);
+		expect(WORD_DIFF_MAX_CELLS).toBeLessThanOrEqual(WORD_DIFF_BATCH_CELLS);
 	});
 });
