@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,6 +80,45 @@ func TestTurnStoreWorkingTree(t *testing.T) {
 	require.Equal(t, gitRange{from: start, to: end}, got)
 	require.Equal(t, "written", git("show", got.to+":from-shell"))
 	require.Equal(t, "from-shell\ntracked.log\nuntracked", git("diff", "--name-only", got.from, got.to))
+}
+
+// git 只比较到秒的 stat；与索引条目同一秒、长度也相同的改写，靠「条目 mtime 不早于索引文件 mtime」才会复查内容。
+// 索引副本若带着拍摄时的 mtime，这一轮的改动会漏掉，等到真实索引下次被重写时又算进后面的回合。
+func TestTurnStoreSameSecondEdit(t *testing.T) {
+	r, top := newTurnRepo(t)
+	ctx := t.Context()
+	file, index := filepath.Join(top, "a.txt"), filepath.Join(top, ".git", "index")
+	// 用固定的时间戳代替「碰巧落在同一秒」；ctime 无法指定，让 git 不比较它。
+	second := time.Now().Add(-time.Hour).Truncate(time.Second)
+	gitIn(t, r.home, top, "config", "core.trustctime", "false")
+	writeFile(t, file, "orig\n")
+	require.NoError(t, os.Chtimes(file, second, second))
+	gitIn(t, r.home, top, "add", "a.txt")
+	require.NoError(t, os.Chtimes(index, second, second))
+
+	changed := func(turn string, act func()) string {
+		t.Helper()
+		for _, phase := range []string{"start", "end"} {
+			tree, reason := r.captureTree(ctx, top)
+			require.Empty(t, reason)
+			require.NoError(t, r.saveSnapshot(ctx, top, turn, phase, tree, ""))
+			if phase == "start" {
+				act()
+			}
+		}
+		got, reason := r.snapshotRange(ctx, top, turn)
+		require.Empty(t, reason)
+		return gitIn(t, r.home, top, "diff", "--name-only", got.from, got.to)
+	}
+	assert.Equal(t, "a.txt", changed("edit", func() {
+		writeFile(t, file, "four\n")
+		require.NoError(t, os.Chtimes(file, second, second))
+	}))
+	// 下一轮只暂存别的文件，git 随之重写真实索引；上一轮的改动不能到这时才出现。
+	assert.Equal(t, "b.txt", changed("next", func() {
+		writeFile(t, filepath.Join(top, "b.txt"), "new\n")
+		gitIn(t, r.home, top, "add", "b.txt")
+	}))
 }
 
 func TestTurnStoreLimits(t *testing.T) {
