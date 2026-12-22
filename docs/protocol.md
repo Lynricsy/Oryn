@@ -2945,8 +2945,9 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 ### 安全性
 
 - 明文只出现在 `POST /api/v1/chat-secrets` 的请求体、`chat_secrets.value_enc`（加密）与 agent 流上的 `oryn_register_secret` 帧里；接口与列表从不返回值，消息帧、转录、`startup_frames`、实时广播与日志里只有 `@s:<id>`。
+- 协调对话（全局助手、Space 协调者）不能经宿主工具转交对话密钥：Core 执行宿主工具前会把别名还原成原值，控制面在 `coord.HostToolCall` 入口核对参数的字符串值（含嵌套），出现本对话引用过的密钥原值（含本进程注册过、之后被覆盖或删除的旧值）时不执行，回 `forbidden`，不留操作记录与意图，也不改绑密钥；核对不了（读库失败）时回 `coordinator_unavailable`、同样不执行。`computer_*` 放行（在助手的电脑上使用密钥），但意图摘要不记参数。目标线程要用密钥时，由主人在该线程的输入框里引用。
 - 线程级密钥只能被绑定它的线程解析：别的线程提到它的 id 不注册。命名密钥按项目隔离：项目密钥只对该项目的线程解析。不可信线程只解析在它里面粘贴的线程级密钥。
-- 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启。
+- 删除会注销在线 agent 里的注册（见上）。剩余风险：控制面在注销写出之前重启，而 agent 进程跨过重启活着（冻结的 orb）时，该会话里的值留到 Core 重启；这段时间里控制面已不知道这个被删的值，上面对宿主工具参数的核对也认不出它。要消除得由 Core 对转交类宿主工具不还原别名。
 
 ## 线程提及
 
@@ -6767,7 +6768,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 |PUT|`/api/v1/assistant/mcp-servers/{name}/access`|`McpServerAccessInput{workers?, bots?: BotId[]\|null, tools}`：整体替换这个服务器的 Bot 规则（先校验，Bot 不存在或已归档、工具重复 → 400）；`workers` 变了才改写全局 `mcp.json` 原件并热下发，托管服务器（原件里没有）→ 409 `managed`|
 
 - `AssistantMcpServer` 新增 `workers`、`workersLocked?`、`bots`（null = 所有 Bot）、`toolRules?`；`BotReachMcpServer` 新增 `access: all | some | none`、`onlyTools?`、`withoutTools?`（关掉或不可用的服务器为 `none`）。两个接口对 Bot 的 `oryn` 工具 deny。
-- Web：「设置 → 全局助手 → 联网与 MCP」服务器行的「使用范围」对话框（普通线程开关、Bots、按工具细分）与行上的摘要；Bot 详情「能碰到什么」卡的 MCP 行写出这个 Bot 的范围。
+- Web：「设置 → MCP 服务器」全局服务器行的「使用范围」对话框（普通线程开关、Bots、按工具细分）与行上的摘要；Bot 详情「能碰到什么」卡的 MCP 行写出这个 Bot 的范围。
 - 残余：协调宿主上各 agent 同一 uid、`/proc` 可读（见上文 M19 的「残余」），被控制的 Bot 能读到别的 Bot 进程的 `ORYN_MCP_TOKEN` 冒充它，这套规则挡不住这种情况。
 
 ## Bot 线程

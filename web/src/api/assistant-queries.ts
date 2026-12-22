@@ -1,6 +1,6 @@
 /**
  * 全局助手设置（M19）的查询与写入：联网总开关、关掉的 MCP 服务器，以及全局 `mcp.json` 里服务器对助手的可用性。
- * 写入成功后直接写回设置缓存，并让 MCP 列表重新拉取（`enabled` 随禁用表变化）。
+ * 写入成功后直接写回设置缓存，并让 MCP 列表与全部 Bot 的「能碰到什么」重新拉取（`enabled` 随禁用表变化）。
  * 各 Bot 的主线备忘、技能与电脑（M44）在 `bot-queries.ts`。
  * 一台服务器的使用范围（普通线程与按 Bot 的规则）：PUT 成功后写回该服务器的缓存，并让服务器列表（摘要）与
  * 全部 Bot 的「能碰到什么」重新拉取。
@@ -86,6 +86,7 @@ export function usePutAssistantSettings() {
 		onSuccess: (saved) => {
 			qc.setQueryData(assistantKeys.settings, saved);
 			void qc.invalidateQueries({ queryKey: assistantKeys.mcpServers });
+			void qc.invalidateQueries({ queryKey: botKeys.reaches });
 		},
 	});
 }
