@@ -20,6 +20,7 @@ import type { Attachment } from "../../lib/attachments";
 import { formatBytes } from "../../lib/format";
 import type * as ImagesLib from "../../lib/images";
 import {
+	enqueueComposerRestore,
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
@@ -264,6 +265,208 @@ describe("附件的标注副本（T28）", () => {
 		expect(frame?.message).not.toContain("[Attachment #1: shot.png]");
 	});
 
+	/** 附上 shot.png 与 notes.txt，打开前者的标注层并打一块码。 */
+	async function redactShot() {
+		const view = mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
+		redact(await openAnnotator("shot.png"));
+		return view;
+	}
+	const click = (name: string) =>
+		fireEvent.click(screen.getByRole("button", { name }));
+	const exitDialog = () =>
+		screen.queryByRole("dialog", { name: i18n.t("imageAnnotator.exit.title") });
+	/** 按 Enter 发送，返回实际发出的 prompt 帧。 */
+	async function send() {
+		await act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter" });
+		});
+		return framesOf("prompt");
+	}
+	function expectWithoutOriginal(frames: Record<string, unknown>[]) {
+		expect(frames).toHaveLength(1);
+		expect(frames[0]?.orynAttachments).toEqual([NOTES.id]);
+		expect(frames[0]?.message).toContain("[Attachment #1: notes.txt]");
+		expect(frames[0]?.message).not.toContain("shot.png");
+	}
+	function expectWithOriginal(frames: Record<string, unknown>[]) {
+		expect(frames).toHaveLength(1);
+		expect(frames[0]?.orynAttachments).toEqual([ORIGINAL.id, NOTES.id]);
+		expect(frames[0]?.message).toContain("[Attachment #1: shot.png]");
+	}
+
+	it.each<[string, () => void]>([
+		["取消按钮", () => click(i18n.t("common.cancel"))],
+		["Esc", () => fireEvent.keyDown(window, { key: "Escape" })],
+		[
+			"点遮罩",
+			() => {
+				const [scrim] = screen.getAllByRole("button", {
+					name: i18n.t("common.close"),
+				});
+				fireEvent.click(scrim as HTMLElement);
+			},
+		],
+		[
+			"返回手势",
+			() => {
+				// 返回手势弹出标注层压入的历史记录
+				window.history.replaceState(null, "");
+				fireEvent.popState(window);
+			},
+		],
+	])("有打码时经%s退出先询问；选移除后发出的消息不带原图", async (_, exit) => {
+		await redactShot();
+		exit();
+		expect(exitDialog()).not.toBeNull();
+		// 默认焦点在「继续编辑」，回车不会放行原图
+		expect(document.activeElement?.textContent).toBe(
+			i18n.t("imageAnnotator.exit.continue"),
+		);
+		// 还没作出选择：不发送
+		expect(await send()).toEqual([]);
+
+		// 继续编辑：打码还在，再次退出仍然询问
+		click(i18n.t("imageAnnotator.exit.continue"));
+		expect(exitDialog()).toBeNull();
+		const ctx = (
+			screen.getByTestId("annotator-canvas") as HTMLCanvasElement
+		).getContext("2d");
+		expect(Array.from(ctx?.getImageData(10, 10, 1, 1).data ?? [])).toEqual([
+			0, 0, 0, 255,
+		]);
+		exit();
+		click(i18n.t("imageAnnotator.exit.remove"));
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		expect(stripNames()).toEqual(["notes.txt"]);
+		expect(del).toHaveBeenCalledWith(ORIGINAL.id);
+		expectWithoutOriginal(await send());
+	});
+
+	it("PNG 导出失败：留在标注层报错；退出走同一询问，移除后不发原图", async () => {
+		const toBlob = vi
+			.spyOn(HTMLCanvasElement.prototype, "toBlob")
+			.mockImplementation((cb) => cb(null));
+		await redactShot();
+		click(i18n.t("imageAnnotator.done"));
+		await screen.findByRole("alert");
+		expect(screen.getByTestId("annotator-canvas")).not.toBeNull();
+		expect(toBlob).toHaveBeenCalled();
+		click(i18n.t("common.cancel"));
+		expect(exitDialog()).not.toBeNull();
+		click(i18n.t("imageAnnotator.exit.remove"));
+		expectWithoutOriginal(await send());
+	});
+
+	it("PNG 导出失败后可重试：成功时发出的是副本", async () => {
+		const toBlob = vi
+			.spyOn(HTMLCanvasElement.prototype, "toBlob")
+			.mockImplementation((cb) => cb(null));
+		await redactShot();
+		click(i18n.t("imageAnnotator.done"));
+		await screen.findByRole("alert");
+		toBlob.mockRestore();
+		click(i18n.t("imageAnnotator.done"));
+		await waitFor(() =>
+			expect(stripNames()).toEqual(["shot-annotated.png", "notes.txt"]),
+		);
+		const [frame] = await send();
+		expect(frame?.orynAttachments).toEqual([COPY.id, NOTES.id]);
+	});
+
+	it("明确选「放弃打码，保留原图」：原图照常发送", async () => {
+		await redactShot();
+		click(i18n.t("common.cancel"));
+		click(i18n.t("imageAnnotator.exit.keep"));
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		expectWithOriginal(await send());
+	});
+
+	it("撤销打码后取消：不询问，原图照常发送", async () => {
+		await redactShot();
+		click(i18n.t("imageAnnotator.undo"));
+		click(i18n.t("common.cancel"));
+		expect(exitDialog()).toBeNull();
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		expectWithOriginal(await send());
+	});
+
+	it("只有箭头时取消：不询问，原图照常发送", async () => {
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
+		const canvas = await openAnnotator("shot.png");
+		click(i18n.t("imageAnnotator.tool.arrow"));
+		redact(canvas);
+		click(i18n.t("common.cancel"));
+		expect(exitDialog()).toBeNull();
+		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
+		expectWithOriginal(await send());
+	});
+
+	it("有打码时输入区被卸载：重新挂上后原图标为不可发送，消息不带它", async () => {
+		const { unmount } = await redactShot();
+		unmount();
+		mount();
+		expect(
+			strip().getByText(i18n.t("attachments.withheld")).closest("li")?.title,
+		).toBe("shot.png");
+		expectWithoutOriginal(await send());
+	});
+
+	it("卸载后明确恢复：原图重新可发送", async () => {
+		const { unmount } = await redactShot();
+		unmount();
+		mount();
+		fireEvent.click(
+			strip().getByRole("button", {
+				name: i18n.t("attachments.sendOriginal", { name: "shot.png" }),
+			}),
+		);
+		expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull();
+		expectWithOriginal(await send());
+	});
+
+	it("卸载后重新打开标注、不打码就取消：原图仍不可发送", async () => {
+		const { unmount } = await redactShot();
+		unmount();
+		mount();
+		await openAnnotator("shot.png");
+		click(i18n.t("common.cancel"));
+		expectWithoutOriginal(await send());
+	});
+
+	it("别的设备把原图标为不可发送：本机同一条目随同步停发，恢复后重新可发", async () => {
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await attach(new File(["y"], "notes.txt", { type: "text/plain" }));
+		const synced = getComposerDraft(A).attachments;
+		await act(async () =>
+			enqueueComposerRestore(A, {
+				kind: "sync",
+				items: synced.map((a) =>
+					a.name === "shot.png" ? { ...a, withheld: true } : a,
+				),
+			}),
+		);
+		expect(strip().getByText(i18n.t("attachments.withheld"))).not.toBeNull();
+		await act(async () =>
+			enqueueComposerRestore(A, { kind: "sync", items: synced }),
+		);
+		expectWithOriginal(await send());
+	});
+
+	it("草稿里只剩不可发送的原图：不发出空消息，说明原因", async () => {
+		const { unmount } = mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		redact(await openAnnotator("shot.png"));
+		unmount();
+		mount();
+		expect(await send()).toEqual([]);
+		expect(screen.getByText(i18n.t("attachments.withheldOnly"))).not.toBeNull();
+		expect(stripNames()).toEqual(["shot.png"]);
+	});
 	it("打码副本超限后取消再发送：消息不带原图及其占位，其他附件照常发送", async () => {
 		mount();
 		await attach(new File(["x"], "shot.png", { type: "image/png" }));
