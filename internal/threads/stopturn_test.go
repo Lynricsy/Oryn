@@ -17,6 +17,8 @@ type stopFixture struct {
 	th *thread
 	a  *agentConn
 	n  int // Admit 的次数
+	// last 是最近下发的正文：agent 读到的输入就是它。
+	last string
 }
 
 func newStopFixture(t *testing.T) *stopFixture {
@@ -41,7 +43,8 @@ func (g *stopFixture) begin(ts int) {
 }
 
 func (g *stopFixture) input(ts int) {
-	g.frame(`{"type":"message_start","message":{"role":"user","content":"x","timestamp":%d}}`, ts)
+	text, _ := json.Marshal(g.last)
+	g.frame(`{"type":"message_start","message":{"role":"user","content":%s,"timestamp":%d}}`, text, ts)
 }
 
 func (g *stopFixture) auto(text, tag string) string {
@@ -50,13 +53,16 @@ func (g *stopFixture) auto(text, tag string) string {
 	require.NoError(g.t, err)
 	f := recvFrame(g.t, g.a)
 	g.respond(g.th, f, true, `{"agentInvoked":true}`)
+	g.last = text
 	return f
 }
 
 func (g *stopFixture) owner(frame string) {
 	g.t.Helper()
 	require.NoError(g.t, g.s.Command(g.ctx, g.th.id, []byte(frame), noReply))
-	g.respond(g.th, recvFrame(g.t, g.a), true, `{"agentInvoked":true}`)
+	f := recvFrame(g.t, g.a)
+	g.respond(g.th, f, true, `{"agentInvoked":true}`)
+	g.last = messageOf(g.t, f)
 }
 
 type stopResult struct {
@@ -87,6 +93,7 @@ func TestStopTurnBoundToTurn(t *testing.T) {
 	g := newStopFixture(t)
 	g.auto("one", "rep_1")
 	g.begin(100)
+	g.auto("two", "rep_2")
 	g.input(200) // 同一段活动里注入的下一条
 	res := g.stop()
 	f := recvFrame(t, g.a)

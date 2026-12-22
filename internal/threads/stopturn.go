@@ -52,16 +52,14 @@ var ownerTurnCommands = map[string]bool{
 	"resume": true, "retry": true, "goal": true, "set_goal": true, "guided_goal": true, "set_loop_mode": true,
 	"set_plan_mode": true, "plan_approval": true, "handoff": true, "compact": true, "bash": true, "eval": true,
 	"steer_subagent": true, "promote_queued_message": true, "abort_and_deliver_queue": true,
+	"queue_edit": true, "queue_move": true, "btw_inject": true, "btw_steer": true, "resume_after_ask_reanswer": true,
 }
 
-// noteOriginLocked 在命令写到 agent 流之后记下它对「谁在推进、谁在中止」的影响。调用方持有 t.mu。
+// noteOriginLocked 在命令写到 agent 流之后记下是谁在中止。调用方持有 t.mu。
 func noteOriginLocked(t *thread, typ string, p *pendingCmd) {
 	origin := originUser
 	if p != nil {
 		origin = p.origin
-	}
-	if origin == originUser && ownerTurnCommands[typ] {
-		t.ownerSeg = true
 	}
 	if !abortCommands[typ] || t.state != StateWorking && t.state != StateAwaitingInput {
 		return
@@ -96,7 +94,7 @@ func (t *thread) stopOfLocked(status string) Stopper {
 
 // resetSegmentLocked 在一段活动结束（session_settled、agent 退出）时清空它的来源记录。调用方持有 t.mu。
 func resetSegmentLocked(t *thread) {
-	t.autoActive, t.segMsgs, t.ownerSeg = false, false, false
+	t.autoActive, t.segMsgs = false, false
 	t.turnKey, t.stops, t.releaseQueue = 0, nil, false
 }
 
@@ -184,10 +182,10 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams) (id string, ch cha
 	if !t.agentReady() || t.unsynced || orbSuspended(s.orbState(t.orbID)) {
 		return "", nil, errf(CodeAgentUnavailable, "the thread's agent cannot be reached right now; nothing was stopped")
 	}
-	switch {
-	case t.ownerSeg || t.segMsgs && !t.autoOnly || t.ownerMessageWaitingLocked():
+	switch source := t.sourceLocked(); {
+	case source == sourceOwner:
 		return "", nil, errf(CodeOwnerTurn, "the owner is working in this thread themselves; only they can stop this turn")
-	case !t.segMsgs || t.turnKey == 0:
+	case source != sourceAuto || t.turnKey == 0:
 		return "", nil, errf(CodeTurnUnknown, "it is not known who started the current turn, so it was not stopped; the owner can stop it in the thread")
 	}
 	if err := p.Admit(); err != nil {
@@ -217,11 +215,6 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams) (id string, ch cha
 		return "", nil, err
 	}
 	return id, ch, nil
-}
-
-// ownerMessageWaitingLocked 报告主人已经发了消息、但还没下发给 agent（例如在等附件投递）。调用方持有 t.mu。
-func (t *thread) ownerMessageWaitingLocked() bool {
-	return slices.ContainsFunc(t.msgOrder, func(sl *msgSlot) bool { return sl.p == nil || sl.p.origin == originUser })
 }
 
 // releaseQueueLocked 放行中止后停住的队列：Core 把中止当作用户打断，排队的 follow-up 要等下一次输入才执行。把第一条提升为

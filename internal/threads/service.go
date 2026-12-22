@@ -500,11 +500,15 @@ type thread struct {
 	// autoActive 为真表示当前这段活动里下发过自动化消息（宿主工具调用的 OwnerTurn = !autoActive，只用于审计）；
 	// session_settled 或 agent 退出时清零。
 	autoActive bool
-	// ownerSeg / turnKey / stops 是中止的来源与绑定（stopturn.go）：这段活动里主人发过推进线程的非消息命令；工作线程当前
-	// 回合的标识（最近一条输入的时间戳，0 = 不知道）；这段活动里中止过回合的各方。session_settled 或 agent 退出时清空。
-	ownerSeg bool
-	turnKey  int64
-	stops    []Stopper
+	// source / sourceSeen / waiting 是这段活动的来源（segsource.go）：已开始执行的输入合起来的来源；这段活动里是否认过输入；
+	// 已下发、还没开始执行的命令。
+	source     inputSource
+	sourceSeen bool
+	waiting    []waitingInput
+	// turnKey / stops 是中止的绑定与来源（stopturn.go）：工作线程当前回合的标识（最近一条输入的时间戳，0 = 不知道）；这段
+	// 活动里中止过回合的各方。session_settled 或 agent 退出时清空。
+	turnKey int64
+	stops   []Stopper
 	// releaseQueue 为真表示协调者刚中止了回合，还要放行停住的队列（releaseQueueLocked）；下一个 run 开始时清零。
 	releaseQueue bool
 	// inputs / turnTag / groupInputs 是协调线程的回合归属（M46，见 turntag.go）：已下发、还没作为 user 输入出现在 agent 流上的
@@ -772,9 +776,11 @@ func newThread(row db.Thread) *thread {
 		// 重连后的 get_state（isStreaming / isSettled）给出权威值（CP10）。
 		t.live.SetWorking(true)
 		t.settled, t.unsynced = false, true
+		loseSourceLocked(t)
 	case StateAwaitingInput:
 		// 待答 UI 由 orbd 在新 agent 流上重放；在 get_state 之前同样不算静止
 		t.settled, t.unsynced = false, true
+		loseSourceLocked(t)
 	}
 	if op := parseForkOp(row.ForkOp); op != nil {
 		t.forkOp = op

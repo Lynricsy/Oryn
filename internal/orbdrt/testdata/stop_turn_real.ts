@@ -183,19 +183,29 @@ await idle();
 check((await stop(a1)) === "idle", "① 结束后应回 idle");
 check(!sessionLines().some((l) => l.customType === "oryn-coordinator-stop"), "① 没有中止就不该有记录");
 
-// ① 的窄窗口：旧回合收尾的同时发中止。停住的只能是旧回合；下一条无论如何都正常跑完一次
+// ① 的窄窗口：旧回合收尾的同时发中止，每次错开一点。停住的只能是旧回合，下一条无论如何都正常跑完一次。
+// 其中一种时序要特别盯住：中止落在 Core 取走下一条、还没开始执行的时候，中止成功时队列是空的，那一条随后才退回来（returned）。
+// 至少撞上 3 次才算测到。
 const seen: Record<string, number> = {};
-for (const [i, delay] of [0, 0, 1, 2, 3, 4, 5, 7, 9, 12, 16, 24].entries()) {
+let returned = 0;
+for (let i = 0; i < 12 || returned < 3; i++) {
+	check(i < 200, `① 200 次里只撞上 ${returned} 次退回队列，这一项没有测到`);
 	send({ type: "prompt", message: `HOLD-r${i}x 旧${i}。` });
 	const old = await streaming(`旧${i}。`);
 	send({ type: "prompt", message: `新${i}。`, streamingBehavior: "followUp" });
 	await queued(`新${i}。`);
 	gate(`r${i}x`).resolve();
+	const delay = i % 12 === 11 ? 20 : (i % 12) / 2;
 	if (delay) await Bun.sleep(delay);
+	const from = frames.length;
 	const got = await stop(old);
 	seen[got] = (seen[got] ?? 0) + 1;
 	check((await outcomeOf(`新${i}。`)) === "stop", `① 窄窗口第 ${i} 次（${got}）误停了新回合`);
 	await idle();
+	const at = frames.findIndex((f, n) => n >= from && f.data?.result?.details?.outcome === "stopped");
+	const before = frames.slice(0, at).findLast((f) => f.type === "queue_update");
+	const after = frames.slice(at).find((f) => f.type === "queue_update");
+	if (at >= 0 && before?.followUp.length === 0 && after?.followUp.length > 0) returned++;
 	const runs = sessionLines().filter((l) => l.type === "message" && l.message.role === "user" && has(l, `新${i}。`)).length;
 	check(runs === 1, `① 窄窗口第 ${i} 次：新消息执行了 ${runs} 次`);
 }
@@ -230,6 +240,6 @@ check(!bodies.some((b) => b.includes(REASON) || b.includes("oryn-coordinator-sto
 child!.kill();
 await child!.exited;
 rmSync(home, { recursive: true, force: true });
-console.log(`窄窗口结果：${JSON.stringify(seen)}`);
+console.log(`窄窗口结果：${JSON.stringify(seen)}，其中退回队列 ${returned} 次`);
 console.log("OK");
 process.exit(0);

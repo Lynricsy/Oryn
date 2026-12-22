@@ -24,6 +24,7 @@ type crashResume struct {
 	exitCode int
 	stderr   string
 	tags     []string
+	source   inputSource // 被打断回合的来源（segsource.go）
 }
 
 // crashResumeMessage 是自动续跑投递给 agent 的消息；首行是 Oryn 自动消息的固定格式（前端据此渲染成事件卡）。
@@ -116,7 +117,7 @@ func (s *Service) onAgentCrashedLocked(t *thread, p apigen.LinkCtlAgentStatusPar
 	stderr := derefStr(p.StderrTail)
 	left := p.RestartsLeft != nil && *p.RestartsLeft > 0
 	if autoResume && left && t.kind == KindWork && !t.crashResumed {
-		return crashErrorReason, &crashResume{exitCode: exitCode, stderr: stderr, tags: takeTurnTagsLocked(t)}
+		return crashErrorReason, &crashResume{exitCode: exitCode, stderr: stderr, tags: takeTurnTagsLocked(t), source: interruptedSourceLocked(t)}
 	}
 	s.settleCrashTagsLocked(t, takeTurnTagsLocked(t))
 	s.markCrashedLocked(t, exitCode, stderr)
@@ -140,7 +141,7 @@ func (s *Service) resumeCrashLocked(t *thread, ownerFirst bool) {
 	frame, _ := json.Marshal(map[string]any{
 		"type": "prompt", "id": id, "message": crashResumeMessage(r.exitCode), "streamingBehavior": "followUp",
 	})
-	p := &pendingCmd{cmdType: "prompt", id: id, origin: originAuto}
+	p := &pendingCmd{cmdType: "prompt", id: id, origin: originAuto, source: r.source}
 	if len(r.tags) > 0 {
 		// 第一个标签随续跑的 prompt 结算（prompt_result）；其余的挂在同一条命令上，受理成功后才登记为等终态 agent_end
 		// （同 steer）。不能现在就放进 t.steers：前面那次 get_state 的静止快照会把它们当作已结束的回合按 unknown 结算。
