@@ -53,6 +53,17 @@ export function modalHosts(): readonly HTMLElement[] {
 	return stack;
 }
 
+/** 打开着的浮层：对话框（含非模态的提问卡、侧聊）、菜单与 `Floating` 弹层。都是打开时才挂载。 */
+const OPEN_LAYER =
+	'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover], dialog[open]';
+
+/** 有浮层开着；`inside` 自己所在的那一层不算。 */
+export function hasOpenLayer(inside?: Element): boolean {
+	return Array.from(document.querySelectorAll(OPEN_LAYER)).some(
+		(layer) => !inside || !layer.contains(inside),
+	);
+}
+
 const FOCUSABLE = [
 	"a[href]",
 	"button:not([disabled])",

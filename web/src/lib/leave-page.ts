@@ -9,6 +9,7 @@ import type { TFunction } from "i18next";
 import { matchPath } from "react-router";
 import { isTypingTarget } from "../components/artifacts/canvas/keys";
 import { confirmAction } from "./confirm";
+import { hasOpenLayer } from "./modal";
 
 /** 可以自动离开的页面：对话与列表。带表单、编辑器或 iframe 的页面（设置、首页、artifact 等）不在内。 */
 const SAFE_PAGES = [
@@ -30,10 +31,6 @@ const SAFE_PAGES = [
 	"/providers",
 	"/stats/:tab",
 ];
-
-/** 打开着的浮层：对话框（含非模态的提问卡、侧聊）、菜单与 `Floating` 弹层。都是打开时才挂载。 */
-const OPEN_LAYER =
-	'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [popover], dialog[open]';
 
 /** 主人改动过的可编辑元素，以及获得过焦点的 iframe（看不到里面有没有内容，当作有）。 */
 const edited = new Set<Element>();
@@ -106,7 +103,7 @@ export function canLeaveUnasked(pathname: string): boolean {
 		SAFE_PAGES.some((path) => matchPath(path, pathname) !== null) &&
 		!isTypingTarget(focus) &&
 		!(focus instanceof HTMLIFrameElement) &&
-		document.querySelector(OPEN_LAYER) === null &&
+		!hasOpenLayer() &&
 		!hasUnsavedInput()
 	);
 }
