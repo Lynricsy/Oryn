@@ -1,12 +1,12 @@
 /**
- * 不可发送的附件（T28）：给图片打码后，原图和同一张图的其他未打码版本不再交给 agent，直到主人明确恢复。服务端规则见
- * `internal/threads/withheld.go`、`lineage.go`：哪些版本同源由服务端按登记的来源算，本机只登记标记与来源。
+ * 不可发送的附件（T28）：给图片打码后，同一张图里不包含这次打码的版本（原图、别的打码副本）不再交给 agent，直到主人明确确认。
+ * 服务端规则见 `internal/threads/withheld.go`、`lineage.go`：哪个版本缺哪次打码由服务端按登记的来源算，本机只登记标记与来源。
  *
  * 记录按输入框（线程或首页）存在服务端，与草稿分开；这里是它的本机副本，加上还没存上的登记：
  * - 登记（`withholdAttachments`）当即在本机生效，随后存到服务端，失败会重试；没存上之前 `settleWithheld` 一直拒绝，
  *   输入区据此既不发送、也不让打码副本进草稿。没存上的登记另记在 localStorage，刷新、关页面后接着存。
- * - 恢复（`releaseAttachments`）只撤销主人当时看得到的标记，服务端应答后才在本机生效：同时别的设备又打了码的仍不可发送。
- *   只恢复那一个版本；撤回没有完成的打码（`withdraw`）则让那个标记从全部同源版本上作废。
+ * - 确认（`confirmAttachment`）只对那一份、对确认框里显示的那组标记生效；之后又有过打码时服务端整个拒绝，主人重新看。
+ * - 放弃没有画完的打码（`withdrawMarks`）让点名的标记从全部同源版本上作废，别的打码不动。
  * - 来源（`recordDerivation`）在标注副本进附件条、上传之前存好：之后不论哪个版本、在哪台设备上打码，服务端都找得到它。
  * ref 是附件条目的 key（上传完成前就能登记）或线程附件 / 文件库文件的 id，两者都记。
  */
@@ -44,6 +44,8 @@ const server = new Map<string, ServerRecord>();
 let pending: Pending[] | null = null;
 const flushing = new Map<string, Promise<void>>();
 const retries = new Map<string, ReturnType<typeof setTimeout>>();
+/** 上一次发布时各次打码的说明，它变了也要重新显示。 */
+const details = new Map<string, string>();
 const records = createStore<Record<string, WithheldRecord>>(() => ({}));
 
 /** 还没存上的登记；第一次用时接上以前页面留下的（重放是安全的：撤销过的标记在服务端不会复活）。 */
@@ -84,7 +86,10 @@ function publish(scope: string) {
 	for (const p of pendingList())
 		if (p.scope === scope) for (const ref of p.refs) add(ref, p.marks);
 	const cur = records.getState()[scope] ?? EMPTY;
+	const { items = [], redactions = [] } = server.get(scope) ?? {};
+	const detail = JSON.stringify([items.map((i) => i.redacted), redactions]);
 	const same =
+		details.get(scope) === detail &&
 		cur.size === all.size &&
 		[...all].every(([ref, marks]) => {
 			const m = cur.get(ref);
@@ -92,12 +97,13 @@ function publish(scope: string) {
 		});
 	// 没有变化时保持同一个对象：附件列表据此判断要不要重算
 	if (same) return;
+	details.set(scope, detail);
 	records.setState({
 		[scope]: new Map([...all].map(([ref, marks]) => [ref, [...marks]])),
 	});
 }
 
-/** 服务端的记录到了（随草稿取回、推送后重取、登记与恢复的应答）；比手上旧的丢弃。 */
+/** 服务端的记录到了（随草稿取回、推送后重取、登记与确认的应答）；比手上旧的丢弃。 */
 export function applyWithheld(scope: string, rec: ServerRecord): void {
 	const cur = server.get(scope);
 	if (cur && rec.rev < cur.rev) return;
@@ -133,7 +139,7 @@ export function useWithheld(scope: string | undefined): WithheldRecord {
 /** 服务端无法确认是不是同源（没有来源记录的旧副本）时加的标记的开头。 */
 const UNSURE = "unsure:";
 
-/** 只因为无法确认来源才不发送：主人可以确认无关后恢复。 */
+/** 只因为无法确认来源才不发送：主人看过之后可以确认发送。 */
 export function isUnsure(marks: readonly string[]): boolean {
 	return marks.length > 0 && marks.every((m) => m.startsWith(UNSURE));
 }
@@ -147,15 +153,14 @@ function post(
 	scope: string,
 	refs: readonly string[],
 	marks: readonly string[],
-	release: boolean,
-	withdraw?: true,
+	release?: { withdraw: true } | { seenRev: number },
 ): Promise<ServerRecord> {
 	const options = {
 		body: {
 			refs: [...refs],
 			marks: [...marks],
 			device: composerDeviceId(),
-			withdraw,
+			...release,
 		},
 		// 画完紧接着关页面也要送到
 		keepalive: true,
@@ -213,7 +218,7 @@ async function flush(scope: string): Promise<void> {
 			return;
 		}
 		const saved = await withoutMissing(p.refs, (refs) =>
-			post(scope, refs, p.marks, false),
+			post(scope, refs, p.marks),
 		);
 		pending = pendingList().filter((x) => x !== p);
 		persist(p, false);
@@ -268,11 +273,11 @@ function settlePending(scope: string): Promise<void> | undefined {
 	});
 }
 
-/** 在途的恢复。 */
+/** 在途的确认与放弃。 */
 const releasing = new Map<string, Promise<unknown>>();
 
 /**
- * 有没存上的登记或在途的恢复时返回一个 Promise：都存好才完成，存不上时拒绝，调用方不发送、不清草稿。
+ * 有没存上的登记或在途的确认时返回一个 Promise：都存好才完成，存不上时拒绝，调用方不发送、不清草稿。
  * 都存好了返回 undefined，调用方保持同步。
  */
 export function settleWithheld(scope: string): Promise<void> | undefined {
@@ -292,6 +297,8 @@ export interface ImageOrigin {
 	refs: readonly string[];
 	/** 副本里画了打码 */
 	redacted: boolean;
+	/** 画着的时候登记的标记：画完后作废，由绑定在副本上的标记接替 */
+	marks?: readonly string[];
 }
 
 const origins = new WeakMap<File, ImageOrigin>();
@@ -306,7 +313,7 @@ export const fileOrigin = (file: File): ImageOrigin | undefined =>
 
 /**
  * 登记一个标注副本的来源，存好才完成：之后它才能进附件条、上传。存不上时以可读的错误拒绝，副本不要用。
- * 打码副本让来源所在的全部未打码版本不可发送；没打码的副本与来源同进退，应答生效后本机就能看出来。
+ * 打码副本让同一张图里不包含这次打码的版本都不可发送；没打码的副本包含的打码与来源相同，应答生效后本机就能看出来。
  */
 export async function recordDerivation(
 	threadId: string,
@@ -324,6 +331,7 @@ export async function recordDerivation(
 					name: child.name,
 					parents: [...parents],
 					redacted: origin.redacted,
+					marks: origin.redacted ? [...(origin.marks ?? [])] : undefined,
 					seenRev,
 					device: composerDeviceId(),
 				},
@@ -340,15 +348,11 @@ export async function recordDerivation(
 	}
 }
 
-/**
- * 恢复这个版本：撤销这些标记。`withdraw`：这次打码没有完成，标记从全部同源版本上作废。
- * 服务端应答后才生效，失败时抛出、附件仍不可发送。
- */
-export async function releaseAttachments(
+async function release(
 	scope: string,
 	refs: readonly string[],
 	marks: readonly string[],
-	withdraw?: true,
+	how: { withdraw: true } | { seenRev: number },
 ): Promise<void> {
 	if (refs.length === 0 || marks.length === 0) return;
 	const prev = releasing.get(scope);
@@ -356,7 +360,7 @@ export async function releaseAttachments(
 		await prev?.catch(() => undefined);
 		await settlePending(scope);
 		const rec = await withoutMissing(refs, (left) =>
-			post(scope, left, marks, true, withdraw),
+			post(scope, left, marks, how),
 		);
 		if (rec) applyWithheld(scope, rec);
 	})();
@@ -375,6 +379,7 @@ export function resetWithheld(): void {
 	flushing.clear();
 	releasing.clear();
 	server.clear();
+	details.clear();
 	pending = null;
 	records.setState({}, true);
 }

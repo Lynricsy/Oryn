@@ -280,23 +280,25 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			).toBe("done"),
 		);
 	};
-	const restore = (name = "shot.png") => {
+	/** 附件条上的「查看」：确认框里看得到要发送的是哪一份。 */
+	const review = (name = "shot.png") => {
 		fireEvent.click(
 			strip().getByRole("button", {
 				name: i18n.t("attachments.sendOriginal", { name }),
 			}),
 		);
 		const dialog = within(
-			screen.getByRole("dialog", { name: i18n.t("attachments.restoreTitle") }),
+			screen.getByRole("dialog", { name: i18n.t("attachments.review.title") }),
 		);
-		// 确认框里看得到要恢复的是哪一张
-		expect(dialog.getByRole("img", { name })).toBeInTheDocument();
-		fireEvent.click(
-			dialog.getByRole("button", {
-				name: i18n.t("attachments.restoreConfirm"),
-			}),
-		);
+		expect(
+			dialog.getByRole("img", { name: i18n.t("attachments.review.this") }),
+		).toBeInTheDocument();
+		return dialog;
 	};
+	const confirmButton = (dialog: ReturnType<typeof review>) =>
+		dialog.getByRole("button", { name: i18n.t("attachments.review.confirm") });
+	const restore = (name?: string) =>
+		fireEvent.click(confirmButton(review(name)));
 	const pressEnter = () =>
 		act(async () => {
 			fireEvent.keyDown(box(), { key: "Enter" });
@@ -412,12 +414,15 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		expect(withheld.has(COPY.id)).toBe(true);
 	});
 
-	it("原图带着标记，重新打码后点完成：发出打码副本", async () => {
+	it("原图带着别处没画完的打码，本机打码后点完成：副本缺那一次，放弃它之后才发送", async () => {
 		await mount();
 		withheld.set(REFS, OTHER);
 		await push();
 		draw(await annotate());
 		await finish();
+		expect(withheld.has(COPY.id)).toBe(true);
+		withheld.set(REFS, OTHER, true, true);
+		await push();
 		expect(await sentIds()).toEqual([COPY.id, NOTES.id]);
 		expect(withheld.has(ORIGINAL.id)).toBe(true);
 	});
@@ -503,7 +508,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		resetComposerDrafts();
 		withheld.offline = false;
 		await mount();
-		expect(strip().getByText(i18n.t("attachments.withheld"))).not.toBeNull();
+		expect(
+			strip().getByText(i18n.t("attachments.withheldUnfinished")),
+		).not.toBeNull();
 		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(true));
 		expect(await sentIds()).toEqual([NOTES.id]);
 	});
@@ -527,7 +534,7 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
 		await screen.findByText(i18n.t("errors.attachment_withheld"));
 		expect(box().value).toBe("看这里");
-		await screen.findByText(i18n.t("attachments.withheld"));
+		await screen.findByText(i18n.t("attachments.withheldUnfinished"));
 		expect(await sentIds()).toEqual([NOTES.id]);
 	});
 
@@ -559,7 +566,7 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			expect(cmd).toHaveBeenCalledTimes(saveFirst ? 0 : 1);
 			expect(box().value).toBe("离线写的");
 			expect(server).toMatchObject({ text: "离线写的", conflicts: [] });
-			await strip().findByText(i18n.t("attachments.withheld"));
+			await strip().findByText(i18n.t("attachments.withheldUnfinished"));
 			expect(strip().getByText("notes.txt")).toBeInTheDocument();
 			click(i18n.t("attachments.remove", { name: "shot.png" }));
 			expect(await sentIds()).toEqual([NOTES.id]);
@@ -592,7 +599,7 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			});
 			await screen.findByText(i18n.t("errors.attachment_withheld"));
 			expect(box().value).toBe("接着说");
-			await screen.findByText(i18n.t("attachments.withheld"));
+			await screen.findByText(i18n.t("attachments.withheldUnfinished"));
 			await enter();
 			expect(cmd.mock.lastCall?.[1]).toMatchObject({
 				type: mode,
@@ -646,7 +653,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		await push();
 		restore();
 		await waitFor(() =>
-			expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull(),
+			expect(
+				strip().queryByText(i18n.t("attachments.withheldUnfinished")),
+			).toBeNull(),
 		);
 		await act(async () => {
 			insertComposerConflict(A, conflict([SHOT]), 0);
@@ -695,7 +704,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			"notes.txt",
 			"shot-annotated.png",
 		]);
-		expect(rows[0]?.textContent).toContain(i18n.t("attachments.withheld"));
+		await waitFor(() =>
+			expect(rows[0]?.textContent).toContain(i18n.t("attachments.withheld")),
+		);
 		expect(rows[2]?.textContent).not.toContain(i18n.t("attachments.withheld"));
 		expect(server.conflicts[0]?.text).toBe("离线写的");
 		expect(await sentIds()).toEqual([NOTES.id, COPY.id]);
@@ -758,7 +769,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		await act(async () => {
 			await new Promise((r) => setTimeout(r, 20));
 		});
-		expect(strip().getByText(i18n.t("attachments.withheld"))).not.toBeNull();
+		expect(
+			strip().getByText(i18n.t("attachments.withheldUnfinished")),
+		).not.toBeNull();
 		expect(await sentIds()).toEqual([NOTES.id]);
 	});
 
@@ -770,11 +783,143 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			withheld.set(REFS, ["dev-c-9"]),
 		);
 		restore();
-		expect(await sentIds()).toEqual([NOTES.id]);
+		// 整个不生效，换成最新情况让主人重新看
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			i18n.t("attachments.review.changed"),
+		);
 		expect(withheld.record().items.map((i) => i.marks)).toEqual([
-			["dev-c-9"],
-			["dev-c-9"],
+			[...OTHER, "dev-c-9"],
+			[...OTHER, "dev-c-9"],
 		]);
+		click(i18n.t("attachments.review.confirm"));
+		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(false));
+	});
+
+	/** 另一台设备由原图打码的副本。 */
+	const redactOnB = (child: string, id: string) => {
+		withheld.derive({
+			child,
+			parents: [ORIGINAL.id],
+			redacted: true,
+			marks: [`${child}-drawing`],
+			name: "shot-annotated.png",
+			seenRev: 0,
+			device: "dev-b",
+		});
+		withheld.link(child, id);
+	};
+
+	it("另一台设备从原图另遮了一处：本机的打码副本先不发送，对照另一份、确认后才发送", async () => {
+		await mount();
+		draw(await annotate());
+		await finish();
+		redactOnB("from-b", "att-from-b");
+		await push();
+		expect(
+			strip().getByText(i18n.t("attachments.withheldPartial")),
+		).toBeInTheDocument();
+		const dialog = review(COPY.name);
+		const [other] = dialog
+			.getAllByRole("img")
+			.filter((i) => i.getAttribute("src")?.includes("att-from-b"));
+		expect(other).toBeDefined();
+		// 默认是回去补遮，不是发送
+		expect(document.activeElement).toBe(
+			dialog.getByRole("button", { name: i18n.t("attachments.review.redact") }),
+		);
+		fireEvent.click(confirmButton(dialog));
+		await waitFor(() => expect(withheld.has(COPY.id)).toBe(false));
+		expect(withheld.has("att-from-b")).toBe(true);
+		expect(await sentIds()).toEqual([COPY.id, NOTES.id]);
+	});
+
+	it("缺另一次打码的副本不确认就发送：只发出其余附件", async () => {
+		await mount();
+		draw(await annotate());
+		await finish();
+		redactOnB("from-b", "att-from-b");
+		await push();
+		expect(await sentIds()).toEqual([NOTES.id]);
+	});
+
+	it("再次标注已有完整打码副本的图：默认在那份副本上继续，也可以改用点的这份", async () => {
+		await mount();
+		redactOnB("from-b", "att-from-b");
+		await push();
+		await annotate();
+		expect(screen.getByTestId("annotator-base")).toBeInTheDocument();
+		click(i18n.t("imageAnnotator.useOriginal"));
+		expect(screen.queryByTestId("annotator-base")).toBeNull();
+		click(i18n.t("common.cancel"));
+		draw(await annotate());
+		await finish();
+		expect(withheld.derived.at(-1)?.parents).toEqual(["att-from-b"]);
+		// 包含两次打码：不用确认
+		expect(await sentIds()).toEqual([COPY.id, NOTES.id]);
+	});
+
+	it("没画完的打码：附件条说明并可逐次放弃，别的打码不动", async () => {
+		await mount();
+		withheld.set(REFS, ["half-1", "half-2"]);
+		await push();
+		expect(
+			strip().getByText(i18n.t("attachments.withheldUnfinished")),
+		).toBeInTheDocument();
+		const abandon = () =>
+			review().getAllByRole("button", {
+				name: i18n.t("attachments.review.abandon"),
+			});
+		const [first] = abandon();
+		fireEvent.click(first as HTMLElement);
+		await waitFor(() =>
+			expect(withheld.record().items[0]?.marks).toEqual(["half-2"]),
+		);
+		await waitFor(() =>
+			expect(
+				screen.getAllByRole("button", {
+					name: i18n.t("attachments.review.abandon"),
+				}),
+			).toHaveLength(1),
+		);
+		click(i18n.t("attachments.review.abandon"));
+		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(false));
+		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+	});
+
+	it("画到一半刷新页面，重新打开后补完：不用另外放弃上次那一半", async () => {
+		const { unmount } = await mount();
+		draw(await annotate());
+		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(true));
+		unmount();
+		resetComposerSync();
+		await mount();
+		expect(
+			await strip().findByText(i18n.t("attachments.withheldUnfinished")),
+		).toBeInTheDocument();
+		const canvas = await annotate();
+		expect(
+			screen.getByText(i18n.t("imageAnnotator.resumes")),
+		).toBeInTheDocument();
+		draw(canvas);
+		await finish();
+		expect(withheld.has(ORIGINAL.id)).toBe(true);
+		expect(await sentIds()).toEqual([COPY.id, NOTES.id]);
+	});
+
+	it("登记来源的应答丢了、重试「完成」：还是同一份副本，不多算一次打码", async () => {
+		await mount();
+		draw(await annotate());
+		await waitFor(() => expect(withheld.has(ORIGINAL.id)).toBe(true));
+		const derive = withheld.derive.bind(withheld);
+		const lost = vi.spyOn(withheld, "derive").mockImplementationOnce((b) => {
+			derive(b);
+			throw new TypeError("Failed to fetch");
+		});
+		click(i18n.t("imageAnnotator.done"));
+		await screen.findByText(i18n.t("attachments.withheldUnsaved"));
+		await finish();
+		expect(lost).toHaveBeenCalledTimes(2);
+		expect(await sentIds()).toEqual([COPY.id, NOTES.id]);
 	});
 
 	it("别的设备上主人明确恢复：本机随推送恢复发送", async () => {
@@ -783,7 +928,9 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		await push();
 		withheld.set(REFS, OTHER, true);
 		await push();
-		expect(strip().queryByText(i18n.t("attachments.withheld"))).toBeNull();
+		expect(
+			strip().queryByText(i18n.t("attachments.withheldUnfinished")),
+		).toBeNull();
 		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
 	});
 });

@@ -300,7 +300,7 @@ describe("首页草稿", () => {
 			state: "",
 			updatedAt: 1,
 			conflicts: [],
-			withheld: { rev: 0, items: [] },
+			withheld: { rev: 0, items: [], redactions: [] },
 		};
 		renderHome();
 		await waitFor(() => expect(prompt()).toHaveValue("手机起草"));
@@ -359,7 +359,7 @@ describe("首页的不可发送附件（T28）", () => {
 			withheld: { rev: 1, items: [{ ref: "att_SHOT", marks: ["m1"] }] },
 		};
 		renderHome();
-		await screen.findByText(i18n.t("attachments.withheld"));
+		await screen.findByText(i18n.t("attachments.withheldUnfinished"));
 		fireEvent.keyDown(prompt(), { key: "Enter" });
 		await waitFor(() => expect(posts).toHaveLength(1));
 		expect(posts[0]?.body).toMatchObject({ attachments: ["att_NOTES"] });
@@ -765,7 +765,7 @@ describe("首页创建请求在途时不重复发起（WP1-01）", () => {
 			state: "",
 			updatedAt: 1,
 			conflicts: [],
-			withheld: { rev: 0, items: [] },
+			withheld: { rev: 0, items: [], redactions: [] },
 		};
 		renderHome();
 		await waitFor(() => expect(prompt()).toHaveValue("旧稿"));

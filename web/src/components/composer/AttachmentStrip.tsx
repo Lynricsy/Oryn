@@ -4,7 +4,8 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, formatDateTime } from "../../lib/format";
+import type { WithheldKind } from "../../state/withheld";
 import { Badge, Meter } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
@@ -14,7 +15,23 @@ import {
 	type AttachmentItem,
 	annotateSource,
 	attachmentThumbSrc,
+	fileContentUrl,
 } from "./attachments-core";
+import type { WithheldReview } from "./useDraftAttachments";
+
+const HELD_TEXT = {
+	plain: "attachments.withheld",
+	partial: "attachments.withheldPartial",
+	unfinished: "attachments.withheldUnfinished",
+	unsure: "attachments.unsure",
+} as const satisfies Record<WithheldKind, string>;
+
+const REVIEW_TEXT = {
+	plain: "attachments.review.plain",
+	partial: "attachments.review.partial",
+	unfinished: "attachments.review.unfinished",
+	unsure: "attachments.review.unsure",
+} as const satisfies Record<WithheldKind, string>;
 
 /** 附件卡片文件名下面的一行：错误、不可发送的说明、处理 / 上传进度，或大小。 */
 function AttachmentStatus({ it }: { it: AttachmentItem }) {
@@ -24,9 +41,7 @@ function AttachmentStatus({ it }: { it: AttachmentItem }) {
 		return <span className="block truncate text-err">{it.error}</span>;
 	if (it.withheld)
 		return (
-			<span className="block text-warn-ink">
-				{t(it.unsure ? "attachments.unsure" : "attachments.withheld")}
-			</span>
+			<span className="block text-warn-ink">{t(HELD_TEXT[it.withheld])}</span>
 		);
 	if (it.status === "preparing")
 		return (
@@ -58,52 +73,134 @@ function AttachmentStatus({ it }: { it: AttachmentItem }) {
 	);
 }
 
-/** 恢复前先让主人看清是哪一张：同一张图的几个版本名字相近、缩略图很小。 */
-function RestoreDialog({
+function ReviewFigure({ src, label }: { src?: string; label: string }) {
+	const { t } = useTranslation();
+	const [gone, setGone] = useState(false);
+	return (
+		<figure className="flex min-w-0 flex-col gap-1.5">
+			<figcaption className="text-muted text-xs">{label}</figcaption>
+			{src && !gone ? (
+				<img
+					src={src}
+					alt={label}
+					onError={() => setGone(true)}
+					className="max-h-[45dvh] w-full rounded-lg bg-inset object-contain"
+				/>
+			) : (
+				<p className="rounded-lg bg-inset px-3 py-6 text-center text-muted text-xs">
+					{t("attachments.review.gone")}
+				</p>
+			)}
+		</figure>
+	);
+}
+
+/**
+ * 处理一份不可发送的图片：与它缺的那几份打码副本并排，看清各遮了哪里；没画完的打码逐个放弃；默认回去补遮。
+ * 情况在打开时取一次，确认只对显示出来的这些打码生效；之后又有打码时确认不生效，换成最新情况重新看。
+ */
+function ReviewDialog({
 	it,
-	onConfirm,
+	kind,
+	review,
+	onAnnotate,
 	onClose,
 }: {
 	it: AttachmentItem;
-	onConfirm: () => void;
+	kind: WithheldKind;
+	review: WithheldReview;
+	onAnnotate?: () => void;
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
-	const src = attachmentThumbSrc(it);
+	const [seen, setSeen] = useState(() => review.detail(it.key));
+	const [changed, setChanged] = useState(false);
+	const [busy, setBusy] = useState(false);
+	if (!seen) return null;
+	const confirm = async () => {
+		setBusy(true);
+		const ok = await review.confirm(seen);
+		setBusy(false);
+		if (ok) return onClose();
+		setSeen(review.detail(it.key));
+		setChanged(true);
+	};
+	const abandon = async (mark: string) => {
+		setBusy(true);
+		await review.abandon(seen, mark);
+		setBusy(false);
+		setSeen(review.detail(it.key));
+	};
 	return (
 		<Dialog
 			open
-			title={t("attachments.restoreTitle")}
+			size={seen.missing.length > 0 ? "xl" : undefined}
+			title={t("attachments.review.title")}
 			onClose={onClose}
 			footer={
 				<div className="flex flex-wrap justify-end gap-2">
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button disabled={busy} onClick={() => void confirm()}>
+						{t("attachments.review.confirm")}
+					</Button>
 					<Button
 						variant="primary"
+						autoFocus
 						onClick={() => {
-							onConfirm();
 							onClose();
+							onAnnotate?.();
 						}}
 					>
-						{t("attachments.restoreConfirm")}
+						{t(onAnnotate ? "attachments.review.redact" : "common.close")}
 					</Button>
 				</div>
 			}
 		>
 			<div className="flex flex-col gap-3">
-				<p className="text-sm">
-					{t(
-						it.unsure ? "attachments.restoreUnsure" : "attachments.restoreBody",
-						{ name: it.name },
-					)}
-				</p>
-				{src && (
-					<img
-						src={src}
-						alt={it.name}
-						className="max-h-[50dvh] max-w-full self-center rounded-lg bg-inset object-contain"
-					/>
+				{changed && (
+					<p
+						role="alert"
+						className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-sm"
+					>
+						{t("attachments.review.changed")}
+					</p>
 				)}
+				<p className="text-sm">{t(REVIEW_TEXT[kind], { name: it.name })}</p>
+				{seen.unfinished.map((r) => (
+					<div
+						key={r.mark}
+						className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-sm"
+					>
+						<span>
+							{t("attachments.review.unfinishedAt", {
+								time: formatDateTime(r.at),
+							})}
+						</span>
+						<Button
+							size="sm"
+							disabled={busy}
+							onClick={() => void abandon(r.mark)}
+						>
+							{t("attachments.review.abandon")}
+						</Button>
+					</div>
+				))}
+				<div
+					className={`grid gap-3 ${seen.missing.length > 0 ? "sm:grid-cols-2" : ""}`}
+				>
+					<ReviewFigure
+						src={attachmentThumbSrc(it)}
+						label={t("attachments.review.this")}
+					/>
+					{seen.missing.map((r) => (
+						<ReviewFigure
+							key={r.mark}
+							src={r.ref && fileContentUrl(r.ref)}
+							label={t("attachments.review.other", {
+								time: formatDateTime(r.at),
+							})}
+						/>
+					))}
+				</div>
 			</div>
 		</Dialog>
 	);
@@ -113,22 +210,22 @@ export function AttachmentStrip({
 	items,
 	onRemove,
 	onAnnotate,
-	onSendOriginal,
+	review,
 	extra,
 }: {
 	items: AttachmentItem[];
 	onRemove: (key: string) => void;
 	/** 图片附件的「标注」（T28）：标注副本替换这个附件；不给则不显示入口 */
 	onAnnotate?: (key: string) => void;
-	/** 不可发送的图片：主人看过大图、确认之后恢复这一张 */
-	onSendOriginal?: (key: string) => void;
+	/** 不可发送的图片：主人看过之后补遮、放弃没画完的打码或确认发送 */
+	review?: WithheldReview;
 	/** 排在附件后面的卡片（`<li>`，如输入框里折叠的粘贴与密钥，见 `TokenCards`） */
 	extra?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-	const [restoring, setRestoring] = useState<string | null>(null);
-	const restoreItem = items.find((i) => i.key === restoring && i.withheld);
+	const [reviewing, setReviewing] = useState<string | null>(null);
+	const reviewItem = items.find((i) => i.key === reviewing && i.withheld);
 	if (items.length === 0 && !extra) return null;
 	const gallery: LightboxImage[] = [];
 	const galleryIndexByKey = new Map<string, number>();
@@ -231,13 +328,13 @@ export function AttachmentStrip({
 									</span>
 								</>
 							)}
-							{it.withheld && onSendOriginal && (
+							{it.withheld && review && (
 								<Button
 									size="sm"
 									className="shrink-0"
 									aria-label={t("attachments.sendOriginal", { name: it.name })}
 									title={t("attachments.sendOriginal", { name: it.name })}
-									onClick={() => setRestoring(it.key)}
+									onClick={() => setReviewing(it.key)}
 								>
 									{t("attachments.restoreOriginal")}
 								</Button>
@@ -266,11 +363,18 @@ export function AttachmentStrip({
 				})}
 				{extra}
 			</ul>
-			{restoreItem && (
-				<RestoreDialog
-					it={restoreItem}
-					onConfirm={() => onSendOriginal?.(restoreItem.key)}
-					onClose={() => setRestoring(null)}
+			{reviewItem?.withheld && review && (
+				<ReviewDialog
+					key={reviewItem.key}
+					it={reviewItem}
+					kind={reviewItem.withheld}
+					review={review}
+					onAnnotate={
+						onAnnotate && annotateSource(reviewItem)
+							? () => onAnnotate(reviewItem.key)
+							: undefined
+					}
+					onClose={() => setReviewing(null)}
 				/>
 			)}
 			{previewIndex !== null && gallery.length > 0 && (

@@ -56,6 +56,8 @@ export function ImageAnnotator({
 	onDone,
 	redactedExit,
 	onRedactedChange,
+	onUseOriginal,
+	resumes,
 }: {
 	/** 原图：本机选的文件，或它的地址（登记过的本机 blob、data URL、同源附件地址） */
 	src: string | Blob;
@@ -73,6 +75,10 @@ export function ImageAnnotator({
 	redactedExit?: { onRemove: () => void; onKeep: () => void };
 	/** 当前编辑里有没有打码（撤销掉的不算），随每次变化通知 */
 	onRedactedChange?: (redacted: boolean) => void;
+	/** 底图是已打码的那份时，改用主人点的这一份 */
+	onUseOriginal?: () => void;
+	/** 上次在这张图上的打码没有画完：这次画完就算补完 */
+	resumes?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [image, setImage] = useState<LoadedImage | null>(null);
@@ -269,6 +275,22 @@ export function ImageAnnotator({
 					{t(`imageAnnotator.origin.${origin}`)}
 					{redacted && ` ${t("imageAnnotator.redactedNote")}`}
 				</p>
+				{resumes && (
+					<p className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-xs">
+						{t("imageAnnotator.resumes")}
+					</p>
+				)}
+				{onUseOriginal && (
+					<div
+						data-testid="annotator-base"
+						className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-inset px-3 py-2 text-muted text-xs"
+					>
+						<span>{t("imageAnnotator.onCopy")}</span>
+						<Button size="sm" disabled={saving} onClick={onUseOriginal}>
+							{t("imageAnnotator.useOriginal")}
+						</Button>
+					</div>
+				)}
 				<div
 					role="toolbar"
 					aria-label={t("imageAnnotator.tools")}

@@ -131,10 +131,15 @@ import type { HeldReason } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
+	completeCopy,
+	getWithheld,
+	interruptedMarks,
 	newWithholdMark,
+	noteDrawing,
 	recordDerivation,
-	releaseAttachments,
 	settleWithheld,
+	withdrawMarks,
+	withheldMarks,
 	withheldRefs,
 	withholdAttachments,
 } from "../../state/withheld";
@@ -153,6 +158,7 @@ import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	annotateSource,
 	attachmentRefs,
+	fileContentUrl,
 	isSendable,
 	newAttachmentKey,
 	syncedAttachments,
@@ -278,11 +284,17 @@ export const Composer = memo(function Composer({
 		refused?: boolean;
 		/** 打开时原图的条目 key 与附件 id：标注途中草稿可能换成别的设备的版本，条目随之不在了 */
 		refs: readonly string[];
+		/** 底图是同一张图已打码的那份，不是主人点的这一份 */
+		base: boolean;
+		/** 这个浏览器以前在这张图上没画完的打码：画完这次就由它接替 */
+		interrupted: readonly string[];
 		/** 打开时已有的「无法确认来源」的图片，完成后只提示新出现的 */
 		unsure: ReadonlyMap<string, string>;
 	} | null>(null);
 	/** 这次标注眼下的打码在原图上加的不可发送标记；没有打码（或撤销了）时为空。 */
 	const redactMark = useRef<string | null>(null);
+	/** 这次标注的副本的条目 key：登记过来源、还没放进草稿时，重试沿用它。 */
+	const copyKey = useRef<{ key: string; redacted: boolean } | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
 	const assistant = kind === "assistant";
@@ -698,26 +710,34 @@ export const Composer = memo(function Composer({
 		tok.dropAttachmentTokens([key]);
 	};
 
-	/** 附件条上的「标注」：打开标注对话框（原图已上传与否决定对话框里的说明）。 */
-	const openAnnotator = (key: string) => {
+	/**
+	 * 附件条上的「标注」：打开标注对话框（原图已上传与否决定对话框里的说明）。这张图已有一份包含全部打码的副本时，默认在那份上
+	 * 继续：从原图或别的分支重新打码会漏掉已经遮过的地方，画完还要主人确认。`original`：主人要用点的这一份。
+	 */
+	const openAnnotator = (key: string, original = false) => {
 		const item = att.items.find((i) => i.key === key);
 		const source = item && annotateSource(item);
 		if (!item || !source) return;
 		const src = source.file ?? source.src;
 		if (!src) return;
+		const copy = original ? undefined : completeCopy(threadId, item);
 		setAnnotating({
 			key,
 			name: item.name,
-			src,
+			src: copy?.ref ? fileContentUrl(copy.ref) : src,
 			origin: source.uploaded ? "uploaded" : "local",
-			refs: withheldRefs(item),
+			refs: copy?.ref ? [copy.ref] : withheldRefs(item),
+			base: !!copy?.ref,
+			interrupted: interruptedMarks(threadId, item),
 			unsure: unsureImages(threadId),
 		});
 		redactMark.current = null;
+		copyKey.current = null;
 	};
 
-	/** 正在标注的原图的条目 key 与附件 id。 */
+	/** 底图的条目 key 与附件 id。 */
 	const annotatedRefs = (): readonly string[] => {
+		if (annotating?.base) return annotating.refs;
 		const item = draftRef.current.items.find((i) => i.key === annotating?.key);
 		return item ? withheldRefs(item) : (annotating?.refs ?? []);
 	};
@@ -732,18 +752,23 @@ export const Composer = memo(function Composer({
 		if (refs.length === 0 || redacted === (mark !== null)) return;
 		if (mark === null) {
 			redactMark.current = newWithholdMark();
+			noteDrawing(redactMark.current, true);
 			withholdAttachments(threadId, refs, [redactMark.current]);
 		} else {
 			withdrawRedaction();
 		}
 	};
 
-	/** 这次打码没有完成：撤回它的标记。撤不掉时图片仍不可发送，主人可以在附件条上恢复。 */
+	/** 这次打码没有完成：作废它的标记。没存上时图片仍不可发送，主人可以在附件条上放弃它。 */
 	const withdrawRedaction = () => {
-		const mark = redactMark.current;
-		if (mark === null) return;
+		const marks = redactMark.current ? [redactMark.current] : [];
+		if (copyKey.current?.redacted) marks.push(`copy:${copyKey.current.key}`);
 		redactMark.current = null;
-		void releaseAttachments(threadId, annotatedRefs(), [mark], true).catch(
+		copyKey.current = null;
+		void withdrawMarks(threadId, annotatedRefs(), marks).then(
+			() => {
+				for (const m of marks) noteDrawing(m, false);
+			},
 			() => undefined,
 		);
 	};
@@ -766,12 +791,24 @@ export const Composer = memo(function Composer({
 	): Promise<string | undefined> => {
 		const cur = annotating;
 		if (!cur) return;
-		const key = newAttachmentKey();
+		// 上一次「完成」登记了来源但没放进草稿（应答丢了、副本超限）：重试时还是同一份副本，不另算一次打码
+		if (copyKey.current?.redacted !== redacted)
+			copyKey.current = { key: newAttachmentKey(), redacted };
+		const { key } = copyKey.current;
+		const marks = [
+			...cur.interrupted,
+			...(redactMark.current ? [redactMark.current] : []),
+		];
 		await recordDerivation(
 			threadId,
 			{ key, name: file.name },
-			{ refs: annotatedRefs(), redacted },
+			{
+				refs: annotatedRefs(),
+				redacted,
+				marks,
+			},
 		);
+		if (redacted) for (const m of marks) noteDrawing(m, false);
 		await settleComposerSync(threadId);
 		// 对齐时换上的附件由 effect 放进附件条，先让它落地
 		flushSync(() => undefined);
@@ -785,8 +822,13 @@ export const Composer = memo(function Composer({
 			return refused;
 		}
 		redactMark.current = null;
+		copyKey.current = null;
 		closeAnnotator();
-		if (appended)
+		// 另一台设备也打过码：这份缺它遮的地方，或原图上还有没画完的打码
+		const held = withheldMarks(getWithheld(threadId), { key }).length > 0;
+		if (redacted && held)
+			showToast({ text: t("imageAnnotator.partial", { name: file.name }) });
+		else if (appended)
 			showToast({
 				text: t(
 					redacted
@@ -1749,7 +1791,7 @@ export const Composer = memo(function Composer({
 				items={att.items}
 				onRemove={removeAttachment}
 				onAnnotate={openAnnotator}
-				onSendOriginal={att.release}
+				review={att.review}
 				extra={
 					cards.length > 0 ? (
 						<TokenCards
@@ -1793,9 +1835,19 @@ export const Composer = memo(function Composer({
 			)}
 			{annotating && (
 				<ImageAnnotator
+					key={annotating.base ? "copy" : "item"}
 					src={annotating.src}
 					name={annotating.name}
 					origin={annotating.origin}
+					resumes={annotating.interrupted.length > 0}
+					onUseOriginal={
+						annotating.base
+							? () => {
+									withdrawRedaction();
+									openAnnotator(annotating.key, true);
+								}
+							: undefined
+					}
 					onCancel={() => {
 						if (annotating.refused) removeAttachment(annotating.key);
 						closeAnnotator();
@@ -1812,7 +1864,6 @@ export const Composer = memo(function Composer({
 									},
 									onKeep: () => {
 										withdrawRedaction();
-										att.release(annotating.key);
 										closeAnnotator();
 									},
 								}
