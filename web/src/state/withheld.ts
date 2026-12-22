@@ -144,6 +144,103 @@ export function isUnsure(marks: readonly string[]): boolean {
 	return marks.length > 0 && marks.every((m) => m.startsWith(UNSURE));
 }
 
+export type Redaction = Schemas["WithheldRedaction"];
+
+/** 一份不可发送的图片眼下的情况；确认框打开时取一份，确认只对它生效。 */
+export interface WithheldDetail {
+	refs: readonly string[];
+	marks: readonly string[];
+	/** 取的时候记录的版本 */
+	rev: number;
+	/** 它自己打过码，只是缺了别的打码 */
+	redacted: boolean;
+	/** 它缺的、已经画完的打码 */
+	missing: readonly Redaction[];
+	/** 还没画完的打码 */
+	unfinished: readonly Redaction[];
+}
+
+export function withheldDetail(
+	scope: string,
+	item: WithheldTarget,
+): WithheldDetail {
+	const refs = withheldRefs(item);
+	const marks = withheldMarks(getWithheld(scope), item);
+	const rec = server.get(scope);
+	const known = marks
+		.filter((m) => !m.startsWith(UNSURE))
+		.map(
+			(mark): Redaction =>
+				rec?.redactions.find((r) => r.mark === mark) ?? {
+					// 还没存到服务端的登记
+					mark,
+					done: false,
+					at: Date.now(),
+					name: "",
+				},
+		);
+	return {
+		refs,
+		marks,
+		rev: rec?.rev ?? 0,
+		redacted: !!rec?.items.some((i) => i.redacted && refs.includes(i.ref)),
+		missing: known.filter((r) => r.done),
+		unfinished: known.filter((r) => !r.done),
+	};
+}
+
+/** 附件条上怎么说明：来源不明、有打码没画完、自己打过码但缺了别的打码、没打码。 */
+export type WithheldKind = "unsure" | "unfinished" | "partial" | "plain";
+
+export function withheldKind(d: WithheldDetail): WithheldKind {
+	if (isUnsure(d.marks)) return "unsure";
+	if (d.missing.length === 0 && d.unfinished.length > 0) return "unfinished";
+	return d.redacted ? "partial" : "plain";
+}
+
+/**
+ * 接着标注一份不可发送的图片时用的底图：同一张图里唯一一份包含全部打码的副本，在它上面补遮不需要再确认。没有、或不止一份时
+ * 返回 undefined，用主人点的那份。
+ */
+export function completeCopy(
+	scope: string,
+	item: WithheldTarget,
+): Redaction | undefined {
+	const record = getWithheld(scope);
+	const whole = withheldDetail(scope, item).missing.filter(
+		(r) => r.ref && !record.has(r.ref),
+	);
+	return whole.length === 1 ? whole[0] : undefined;
+}
+
+const DRAWING_KEY = "oryn.redacting:";
+
+/** 记下（或去掉）这个浏览器正在画的打码：页面关掉、崩溃之后再打开，接着打码时知道哪次没画完的是自己的。 */
+export function noteDrawing(mark: string, drawing: boolean): void {
+	try {
+		if (drawing) localStorage.setItem(DRAWING_KEY + mark, "1");
+		else localStorage.removeItem(DRAWING_KEY + mark);
+	} catch {
+		// 存储不可用：主人在附件条上放弃那一次
+	}
+}
+
+/** 这份图片上，这个浏览器以前没画完的打码：再画完一次就由新的接替。别的设备没画完的不算，它可能正在画。 */
+export function interruptedMarks(
+	scope: string,
+	item: WithheldTarget,
+): string[] {
+	return withheldDetail(scope, item)
+		.unfinished.map((r) => r.mark)
+		.filter((m) => {
+			try {
+				return localStorage.getItem(DRAWING_KEY + m) !== null;
+			} catch {
+				return false;
+			}
+		});
+}
+
 let seq = 0;
 const PREFIX = Math.random().toString(36).slice(2, 12);
 /** 一次打码用的标记：各设备、各次互不相同；撤销过的不能再用。 */
@@ -371,6 +468,31 @@ async function release(
 		if (releasing.get(scope) === run) releasing.delete(scope);
 	}
 }
+
+/**
+ * 主人看过 `seen` 之后确认发送这一份。返回 false：确认框打开之后又有过打码，没有生效，本机已换成最新情况。
+ * 服务端应答后才生效，没存上时抛出、附件仍不可发送。
+ */
+export async function confirmAttachment(
+	scope: string,
+	seen: WithheldDetail,
+): Promise<boolean> {
+	try {
+		await release(scope, seen.refs, seen.marks, { seenRev: seen.rev });
+		return true;
+	} catch (e) {
+		if (!(e instanceof ApiError) || e.code !== "withheld_changed") throw e;
+		applyWithheld(scope, (e.body as Schemas["WithheldChangedError"]).withheld);
+		return false;
+	}
+}
+
+/** 放弃没有画完的打码：这些标记从全部同源版本上作废，别的打码不动。 */
+export const withdrawMarks = (
+	scope: string,
+	refs: readonly string[],
+	marks: readonly string[],
+): Promise<void> => release(scope, refs, marks, { withdraw: true });
 
 /** 仅测试用。 */
 export function resetWithheld(): void {

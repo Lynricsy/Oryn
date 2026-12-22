@@ -356,7 +356,11 @@ describe("首页的不可发送附件（T28）", () => {
 			state: encodeSyncState([], [image, notes]),
 			updatedAt: 1,
 			conflicts: [],
-			withheld: { rev: 1, items: [{ ref: "att_SHOT", marks: ["m1"] }] },
+			withheld: {
+				rev: 1,
+				items: [{ ref: "att_SHOT", marks: ["m1"], redacted: false }],
+				redactions: [],
+			},
 		};
 		renderHome();
 		await screen.findByText(i18n.t("attachments.withheldUnfinished"));
