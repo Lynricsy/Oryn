@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/library"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -76,7 +77,8 @@ func assertNoSecrets(t *testing.T, text, where string) {
 }
 
 // toolCase 是对一个工具的一次调用。args 里的占位：<T> 目标线程，<S> 目标线程上的定时，<N> new_thread 定时，<V> 目标线程的
-// 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡。
+// 对话密钥，<E> 其余几种凭据，<U> 每次调用不同的后缀，<Q> 刚挂出、正文带 <E> 的提问卡，
+// <F> 目标线程存进文件库的共享文件（名称与正文带凭据）。
 type toolCase struct {
 	args string
 	// code 非空时调用必须失败，且错误以它开头。
@@ -122,7 +124,9 @@ var spaceTools = map[string][]toolCase{
 		{args: `{}`, masked: true, models: leakyModels{}},
 		{args: `{}`, code: CodeCoordinatorUnavailable, masked: true, models: leakyModels{err: errors.New("catalog " + fakeShared)}},
 	},
-	ToolAskOwner: {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
+	ToolListFiles: {{args: `{}`, masked: true}, {args: `{"scope":1}`, code: CodeInvalid}},
+	ToolReadFile:  {{args: `{"id":"<F>"}`, masked: true}, {args: `{"id":"<E>"}`, code: CodeInvalid}, {args: `{"id":"afl_01JD0000000000000000000000"}`, code: CodeNotFound}},
+	ToolAskOwner:  {{args: `{"question":"use <E>?"}`}, {args: `{"question":"q","recommended":"<E>"}`, code: CodeInvalid}},
 	// 撤不掉时列出还在等的问题
 	ToolWithdrawQuestion: {{args: `{"questionId":"<Q>","reason":"<E>"}`}, {args: `{"questionId":"<Q>x","reason":"r"}`, code: CodeNotFound, masked: true}},
 }
@@ -142,6 +146,7 @@ type leakySpace struct {
 	chat    apigen.Thread
 	project string
 	targets map[string]bool
+	lib     *library.Service
 }
 
 func newLeakySpace(t *testing.T) *leakySpace {
@@ -150,6 +155,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))
+	l.lib, _, _ = l.withLibrary()
 	l.readable()
 	return l
 }
@@ -177,7 +183,10 @@ func (l *leakySpace) target() *strings.Replacer {
 	_, err = l.st.Q.InsertUsageRecord(l.ctx, db.InsertUsageRecordParams{ThreadID: &w.ID, EntrySeq: 1, Ts: l.clk.Now().Add(-time.Minute).UnixMilli(),
 		Provider: "p", Model: "m", CostUsd: 1})
 	require.NoError(l.t, err)
-	return strings.NewReplacer("<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
+	file, err := l.lib.Put(l.ctx, library.PutParams{Name: untrustedMark + " " + fakeChatSecret + ".txt", Scope: library.ScopeShared, Source: library.SourceOrb,
+		SourceThreadID: w.ID, R: strings.NewReader("key " + text)})
+	require.NoError(l.t, err)
+	return strings.NewReplacer("<F>", file.ID, "<T>", w.ID, "<S>", own.ID, "<N>", fresh.ID, "<V>", fakeChatSecret, "<E>", fakeShared, "<U>", uniq)
 }
 
 func assertToolClean(t *testing.T, r threads.HostToolResult, where string) {
@@ -269,6 +278,37 @@ func TestSpaceProjectRepoURLWithoutUserinfo(t *testing.T) {
 	}
 	assert.Equal(t, want, got)
 	assert.Contains(t, e.call(e.assistant(), ToolListProjects, `{}`, true).Text, "user:pw@")
+}
+
+// brokenTargets 只读得出 reader 自己的密钥：别的线程一律失败，失败的就是调用里给的那个 id。
+type brokenTargets struct {
+	fakeReadSecrets
+	reader string
+}
+
+func (b brokenTargets) ThreadSecretsStrict(_ context.Context, id string) ([]secrets.ChatValue, error) {
+	if id == b.reader {
+		return nil, nil
+	}
+	return nil, errors.New("db closed")
+}
+
+// threadId 是模型给的，可能误填了凭据：取不到脱敏用的密钥时，服务日志只记格式合法的线程 id。
+func TestRedactUnavailableLogsOnlyValidThreadID(t *testing.T) {
+	logs := captureLogs(t)
+	e := newEnv(t, true)
+	chat := e.spaceChat(e.space("s", ""))
+	target := e.spaceWork(chat)
+	e.c.SetReadSecrets(brokenTargets{reader: chat.ID}, nil)
+	for _, bad := range []string{fakeVaultSecret, "T-" + fakeFormat} {
+		r := e.call(chat, ToolReadThread, `{"threadId":"`+bad+`"}`, true)
+		assert.True(t, r.IsError)
+		assert.NotContains(t, logs.String(), bad)
+	}
+	assert.Contains(t, logs.String(), "db closed", "失败原因仍要记")
+	assert.Contains(t, logs.String(), invalidThreadIDLog)
+	e.call(chat, ToolReadThread, `{"threadId":"`+target.ID+`"}`, true)
+	assert.Contains(t, logs.String(), "thread="+target.ID)
 }
 
 func TestSpaceThreadURIRedacts(t *testing.T) {
