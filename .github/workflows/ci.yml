@@ -97,6 +97,11 @@ jobs:
           bun-version-file: web/package.json
       - name: 安装 git-lfs
         run: git lfs version || (sudo apt-get update && sudo apt-get install -y git-lfs)
+      # runner 上第一次启动 Chromium 要从冷磁盘读几百 MB，实测 1–30 秒以上不等，会撞上 TestLoginFillChromium 的等待上限。
+      # 先在用例之外启动两次：第一次把文件读进页缓存，两次耗时都打印出来；起不来时在这里直接报环境问题。
+      - name: 预热 Chromium
+        if: matrix.shard == 'rest'
+        run: bash .github/scripts/warm-chromium.sh
       - name: go test（${{ matrix.shard }}）
         shell: bash
         run: |
