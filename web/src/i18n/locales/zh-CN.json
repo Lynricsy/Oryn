@@ -236,6 +236,7 @@
 		"scheduledRuns": "定时运行",
 		"allRuns": "全部运行",
 		"projectSettings": "「{{name}}」的设置",
+		"spaceThreads": "「{{name}}」的线程",
 		"projectThreads_one": "{{count}} 个线程",
 		"projectThreads_other": "{{count}} 个线程",
 		"profileAppearance": "个人资料与外观",

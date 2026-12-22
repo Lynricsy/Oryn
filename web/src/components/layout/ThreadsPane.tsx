@@ -1,13 +1,14 @@
 /**
  * 「线程」分区侧栏（按最新 Amp 布局）：收件箱入口（搜索入口在侧栏外壳里，即命令面板）；分组 需要你 → 空间 → 已置顶 → 按项目分组的活跃线程 →
  * 72 小时未活动（一键归档）→ 稍后提醒 → 已归档。协调对话（Space 聊天、助手对话）不进任何线程分组（助手对话在「助手」分区）。
+ * 属于某个空间的活跃线程列在该空间行下，不再进项目分组；空间不在列表里（已归档、还没加载到）时回到项目分组，不会从侧栏消失。
  * 「需要你」是置顶的跨项目分组：等待输入或出错的线程（含子线程，平铺）另在这里列一份，原分组里照常保留；空时不显示。
  * 线程行 = 状态图标 + 标题卡图标 + 标题 + 相对时间 / 子线程计数 / 未读点（标题前最多两个标记）；线程色是行左缘的一根细竖条，
  * 有标题卡图标时图标底色也取线程色。线程下面先挂它尚未结束的子代理（头像带状态，下一行是最新一步的意图），再挂它派出的子线程
  * （`oryn thread new` / 助手派出），都带 L 形引导线；子孙在等待输入或出错时，父线程的状态图标随之上卷。fork 出的线程与源线程
  * 关联不强，按独立线程显示。
  * 带线程内定时的行标一个时钟。「每次新建线程」定时建出的线程在项目分组里按定时折叠成一行（防刷屏），点开才是各次运行。
- * 项目分组（含无项目）的线程超过 `PROJECT_VISIBLE_ROWS` 行时自动折叠，只留最近的几行，末尾一行展开其余。
+ * 项目分组（含无项目）与空间下的线程超过 `PROJECT_VISIBLE_ROWS` 行时自动折叠，只留最近的几行，末尾一行展开其余。
  * 线程与项目分组按最后一次收到提示的先后排（`promptedAt`），不按最后活动：agent 每次工具调用都会推进最后活动，按它排会让行不停换位、点不中。
  * 链接的 textContent 必须只等于标题文字：图标字形、时间、计数、活动行一律走 data 属性 + 伪元素（或无文字的图标）。
  */
@@ -66,7 +67,7 @@ const LazySpaceDialog = lazy(() =>
 
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
-import { Badge, ProjectBadge } from "../ui/data";
+import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
 import {
@@ -85,15 +86,16 @@ import {
 	usePaneLink,
 } from "./pane-parts";
 
+type Project = Schemas["Project"];
 type ThreadSubagent = Schemas["ThreadSubagent"];
 
 const INACTIVE_MS = 72 * 3600_000;
 
-/** 项目分组（含无项目）里线程行超过这个数就自动折叠，只留最近的几行；只多出 1 行时直接全部显示。 */
+/** 项目分组（含无项目）与空间下的线程行超过这个数就自动折叠，只留最近的几行；只多出 1 行时直接全部显示。 */
 export const PROJECT_VISIBLE_ROWS = 8;
 
 /**
- * 项目分组里默认显示的行：超出 `PROJECT_VISIBLE_ROWS` + 1 才截断，保留最前（最近收到提示）的几行；
+ * 项目分组与空间下默认显示的行：超出 `PROJECT_VISIBLE_ROWS` + 1 才截断，保留最前（最近收到提示）的几行；
  * `keep` 是当前打开的线程所在的根行，被截掉时仍按原位置留在列表里，选中行不会藏进折叠（纯函数，便于测试）。
  */
 export function foldProjectRows<T extends { id: string }>(
@@ -131,21 +133,25 @@ function activeRoot(
 	return undefined;
 }
 
-/** 一个「每次新建线程」定时在某项目下的折叠：运行线程新的在前。 */
+/** 一个「每次新建线程」定时在某项目或空间下的折叠：运行线程新的在前。 */
 export interface ScheduleStackGroup {
 	scheduleId: string;
 	threads: Thread[];
+}
+
+/** 一个项目分组或空间下的内容：普通线程行与定时折叠。 */
+export interface ThreadSection {
+	threads: Thread[];
+	stacks: ScheduleStackGroup[];
 }
 
 export interface SidebarGroups {
 	/** 需要你：等待输入在前、出错在后，各按最后活动新的在前；含子线程（平铺） */
 	needsYou: Thread[];
 	pinned: Thread[];
-	byProject: {
-		projectId: string | null;
-		threads: Thread[];
-		stacks: ScheduleStackGroup[];
-	}[];
+	/** 空间 id → 该空间下的线程；没有线程的空间不在里面 */
+	bySpace: Map<string, ThreadSection>;
+	byProject: (ThreadSection & { projectId: string | null })[];
 	inactive: Thread[];
 	snoozed: Thread[];
 	children: Map<string, Thread[]>;
@@ -221,10 +227,22 @@ function createPromptOrder() {
 	};
 }
 
-/** 把线程索引分到侧边栏各分区（纯函数，便于测试）。 */
+const NO_SPACES: ReadonlySet<string> = new Set();
+
+function sectionIn<K>(sections: Map<K, ThreadSection>, key: K): ThreadSection {
+	let section = sections.get(key);
+	if (!section) {
+		section = { threads: [], stacks: [] };
+		sections.set(key, section);
+	}
+	return section;
+}
+
+/** 把线程索引分到侧边栏各分区（纯函数，便于测试）。`spaceIds` 是侧栏列出的空间：线程的空间不在其中时按项目分组。 */
 export function groupThreads(
 	threads: readonly Thread[],
 	now: number,
+	spaceIds = NO_SPACES,
 	promptOrder = createPromptOrder(),
 ): SidebarGroups {
 	const visible: Thread[] = [];
@@ -257,53 +275,45 @@ export function groupThreads(
 					activityOf(b) - activityOf(a),
 			),
 		pinned: [],
+		bySpace: new Map(),
 		byProject: [],
 		inactive: [],
 		snoozed: [],
 		children,
 	};
-	const projects = new Map<string | null, Thread[]>();
-	const stacks = new Map<string | null, Map<string, Thread[]>>();
-	const bucket = (key: string | null) => {
-		const list = projects.get(key) ?? [];
-		projects.set(key, list);
-		return list;
-	};
+	const projects = new Map<string | null, ThreadSection>();
+	const sectionOf = (t: Thread) =>
+		t.spaceId && spaceIds.has(t.spaceId)
+			? sectionIn(g.bySpace, t.spaceId)
+			: sectionIn(projects, t.projectId ?? null);
 	for (const t of roots) {
 		if (t.pinned) g.pinned.push(t);
 		else if (t.snoozedUntil && t.snoozedUntil > now) g.snoozed.push(t);
 		else if (t.scheduleRun) {
 			// 定时建出的线程：按定时折叠，不进「72 小时未活动」（数量由服务端的 keepLast 限制）
-			const key = t.projectId ?? null;
-			bucket(key);
-			const byStack = stacks.get(key) ?? new Map<string, Thread[]>();
-			const list = byStack.get(t.scheduleRun.scheduleId) ?? [];
-			list.push(t);
-			byStack.set(t.scheduleRun.scheduleId, list);
-			stacks.set(key, byStack);
+			const { scheduleId } = t.scheduleRun;
+			const { stacks } = sectionOf(t);
+			const stack = stacks.find((s) => s.scheduleId === scheduleId);
+			if (stack) stack.threads.push(t);
+			else stacks.push({ scheduleId, threads: [t] });
 		} else if (
 			now - activityOf(t) > INACTIVE_MS &&
 			t.state !== "working" &&
 			t.state !== "awaiting_input"
 		)
 			g.inactive.push(t);
-		else bucket(t.projectId ?? null).push(t);
+		else sectionOf(t).threads.push(t);
 	}
+	for (const sections of [g.bySpace, projects])
+		for (const { stacks } of sections.values())
+			for (const { threads: runs } of stacks)
+				runs.sort(
+					(a, b) => (b.scheduleRun?.run ?? 0) - (a.scheduleRun?.run ?? 0),
+				);
 	// 「无项目」排在各项目之前；项目之间按各自最近一次提示的先后（roots 已按 promptedAt 排好，Map 保留插入序）
 	g.byProject = [...projects.entries()]
 		.sort(([a], [b]) => Number(a !== null) - Number(b !== null))
-		.map(([projectId, list]) => ({
-			projectId,
-			threads: list,
-			stacks: [...(stacks.get(projectId)?.entries() ?? [])].map(
-				([scheduleId, runs]) => ({
-					scheduleId,
-					threads: runs.sort(
-						(a, b) => (b.scheduleRun?.run ?? 0) - (a.scheduleRun?.run ?? 0),
-					),
-				}),
-			),
-		}));
+		.map(([projectId, section]) => ({ projectId, ...section }));
 	return g;
 }
 
@@ -356,6 +366,7 @@ export const ThreadRow = memo(function ThreadRow({
 	ancestors,
 	now,
 	time,
+	project,
 }: {
 	thread: Thread;
 	/** 父线程 id → 子线程；每一层都从这里取，fork 再 fork 的后代逐级缩进 */
@@ -368,6 +379,8 @@ export const ThreadRow = memo(function ThreadRow({
 	now?: number;
 	/** 行尾时间文字；缺省为最后活动的相对时间 */
 	time?: string;
+	/** 标在行尾的所属项目：空间下的线程不属于该空间的项目时给出 */
+	project?: Project;
 }) {
 	const { t } = useTranslation();
 	const links = useContext(PaneLinksContext);
@@ -417,6 +430,7 @@ export const ThreadRow = memo(function ThreadRow({
 					>
 						{title}
 					</span>
+					{project && <ProjectMark name={project.name} icon={project.icon} />}
 					{thread.schedule?.enabled && (
 						// 线程内定时：只是一个无文字的时钟图标（不进链接的 textContent）
 						<span
@@ -657,6 +671,35 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 	);
 });
 
+interface RowsProps {
+	childMap: ReadonlyMap<string, Thread[]>;
+	now: number;
+	/** 缩进层级（同 `ThreadRow`） */
+	depth?: number;
+	/** 行尾要标出的项目；缺省都不标 */
+	projectOf?: (thread: Thread) => Project | undefined;
+}
+
+function ThreadRows({
+	threads,
+	childMap,
+	now,
+	depth,
+	projectOf,
+}: RowsProps & { threads: readonly Thread[] }): ReactNode {
+	// 索引任一行变化都会重建 childMap；叶节点不依赖整张映射，保留 memo 命中。
+	return threads.map((th) => (
+		<ThreadRow
+			key={th.id}
+			thread={th}
+			childMap={childMap.has(th.id) ? childMap : undefined}
+			depth={depth}
+			now={now}
+			project={projectOf?.(th)}
+		/>
+	));
+}
+
 /**
  * 「每次新建线程」定时的折叠行：循环时钟 + 定时名 + 汇总状态 + 未读点 + 运行数；点开是缩进一级的运行线程，
  * 末尾「全部运行」跳到设置 → 自动化里该定时的对话框。
@@ -666,11 +709,11 @@ function ScheduleStack({
 	name,
 	childMap,
 	now,
-}: {
+	depth = 0,
+	projectOf,
+}: RowsProps & {
 	stack: ScheduleStackGroup;
 	name: string | undefined;
-	childMap: ReadonlyMap<string, Thread[]>;
-	now: number;
 }) {
 	const { t } = useTranslation();
 	const open = useUi((s) => Boolean(s.expandedStacks[stack.scheduleId]));
@@ -683,7 +726,8 @@ function ScheduleStack({
 				aria-expanded={open}
 				title={label}
 				onClick={() => uiStore.getState().toggleStack(stack.scheduleId)}
-				className="flex h-8 w-full items-center gap-2 rounded-lg pr-2 pl-2 text-left text-fg text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)]"
+				className="flex h-8 w-full items-center gap-2 rounded-lg pr-2 text-left text-fg text-sm transition-colors duration-150 hover:bg-[var(--sb-hover)]"
+				style={{ paddingLeft: `${0.5 + depth}rem` }}
 			>
 				<Icon
 					name="repeat"
@@ -707,19 +751,18 @@ function ScheduleStack({
 			</button>
 			{open && (
 				<div className="flex flex-col">
-					{stack.threads.map((th) => (
-						<ThreadRow
-							key={th.id}
-							thread={th}
-							childMap={childMap.has(th.id) ? childMap : undefined}
-							depth={1}
-							now={now}
-						/>
-					))}
+					<ThreadRows
+						threads={stack.threads}
+						childMap={childMap}
+						depth={depth + 1}
+						now={now}
+						projectOf={projectOf}
+					/>
 					<NavLink
 						to={`/settings/automations?schedule=${stack.scheduleId}`}
 						onClick={closeOnCompact}
-						className="flex h-7 items-center gap-1.5 rounded-lg pr-2 pl-[calc(1.5rem+22px)] text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+						className="flex h-7 items-center gap-1.5 rounded-lg pr-2 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+						style={{ paddingLeft: `calc(${1.5 + depth}rem + 22px)` }}
 					>
 						{t("sidebar.allRuns")}
 						<Icon name="chevronRight" size={11} aria-hidden />
@@ -731,24 +774,27 @@ function ScheduleStack({
 }
 
 /**
- * 项目分组的线程行：过多时只显示最近的 `PROJECT_VISIBLE_ROWS` 行，末尾「还有 N 个线程」展开全部、展开后「收起」。
- * 展开与否按项目记在 ui store（切换分区、重新挂载保留，刷新后回到折叠）。
+ * 一个项目分组或空间的内容：定时折叠在前，线程行在后。线程过多时只显示最近的 `PROJECT_VISIBLE_ROWS` 行，
+ * 末尾「还有 N 个线程」展开全部、展开后「收起」；展开与否按 `foldKey` 记在 ui store（切换分区、重新挂载保留，刷新后回到折叠）。
  */
-function ProjectRows({
-	projectKey,
-	threads,
+function SectionRows({
+	foldKey,
+	section,
 	byId,
-	rows,
-}: {
-	projectKey: string;
-	threads: Thread[];
+	stackNames,
+	depth = 0,
+	...rows
+}: RowsProps & {
+	foldKey: string;
+	section: ThreadSection;
 	byId: Readonly<Record<string, Thread>>;
-	rows: (list: readonly Thread[]) => ReactNode;
+	stackNames: ReadonlyMap<string, string>;
 }) {
+	const { threads, stacks } = section;
 	const { t } = useTranslation();
 	// 路由参数由 React Router 解码（畸形转义不抛错），不自己解析 pathname
 	const openId = useMatch({ path: "/t/:id", end: false })?.params.id;
-	const expanded = useUi((s) => Boolean(s.expandedProjects[projectKey]));
+	const expanded = useUi((s) => Boolean(s.expandedSections[foldKey]));
 	const foldable = threads.length > PROJECT_VISIBLE_ROWS + 1;
 	const keep =
 		foldable && !expanded && openId
@@ -757,14 +803,24 @@ function ProjectRows({
 	const { shown, hidden } = foldProjectRows(threads, expanded, keep);
 	return (
 		<>
-			{rows(shown)}
+			{stacks.map((s) => (
+				<ScheduleStack
+					key={s.scheduleId}
+					stack={s}
+					name={stackNames.get(s.scheduleId)}
+					depth={depth}
+					{...rows}
+				/>
+			))}
+			<ThreadRows threads={shown} depth={depth} {...rows} />
 			{foldable && (
 				<button
 					type="button"
 					data-project-more=""
 					aria-expanded={expanded}
-					onClick={() => uiStore.getState().toggleProjectRows(projectKey)}
-					className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 pl-[calc(0.5rem+22px)] text-left text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+					onClick={() => uiStore.getState().toggleSectionRows(foldKey)}
+					className="flex h-7 w-full items-center gap-1.5 rounded-lg pr-2 text-left text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
+					style={{ paddingLeft: `calc(${0.5 + depth}rem + 22px)` }}
 				>
 					{expanded
 						? t("sidebar.showFewer")
@@ -780,19 +836,27 @@ function ProjectRows({
 	);
 }
 
-/** 「空间」分组：每行 = 聊天的状态 + Space 名 + 聊天未读点 + 未归档线程数；标题行带「新建」。 */
+/** 「空间」分组：每个空间一行，下面列它的线程；标题行带「新建」。 */
 function SpacesGroup({
+	spaces,
 	threads,
 	values,
+	groups,
+	projectsById,
+	stackNames,
+	now,
 }: {
+	spaces: readonly Space[];
 	threads: Record<string, Thread>;
 	values: Thread[];
+	groups: SidebarGroups;
+	projectsById: ReadonlyMap<string, Project>;
+	stackNames: ReadonlyMap<string, string>;
+	now: number;
 }) {
 	const { t } = useTranslation();
-	const spaces = useSpaces();
 	const questions = useOwnerQuestions();
 	const [creating, setCreating] = useState(false);
-	const list = spaces.data?.spaces ?? [];
 	const counts = useMemo(() => {
 		const m = new Map<string, number>();
 		for (const th of values)
@@ -815,13 +879,18 @@ function SpacesGroup({
 					/>
 				}
 			>
-				{list.map((s) => (
-					<SpaceRow
+				{spaces.map((s) => (
+					<SpaceItem
 						key={s.id}
 						space={s}
-						chat={threads[s.threadId]}
+						section={groups.bySpace.get(s.id)}
+						childMap={groups.children}
+						byId={threads}
+						projectsById={projectsById}
+						stackNames={stackNames}
 						count={counts.get(s.id) ?? 0}
 						asking={questions.filter((q) => q.spaceId === s.id).length}
+						now={now}
 					/>
 				))}
 			</Group>
@@ -834,43 +903,140 @@ function SpacesGroup({
 	);
 }
 
-const SpaceRow = memo(function SpaceRow({
+/** 空间下线程的缩进：线程行的状态图标与空间行的对齐（空间行左侧留 1.75rem 给展开箭头）。 */
+const SPACE_DEPTH = 1.25;
+
+/**
+ * 一个空间：空间行加它的线程，默认展开。收起时，藏起来的线程（含子孙与定时运行）里需要你的状态上卷到空间行的图标。
+ * 线程所属项目不是空间的项目（或空间没有项目）时在行尾标出项目。
+ */
+function SpaceItem({
 	space,
-	chat,
+	section,
+	childMap,
+	byId,
+	projectsById,
+	stackNames,
 	count,
 	asking,
+	now,
 }: {
 	space: Space;
-	chat: Thread | undefined;
+	section: ThreadSection | undefined;
+	childMap: ReadonlyMap<string, Thread[]>;
+	byId: Readonly<Record<string, Thread>>;
+	projectsById: ReadonlyMap<string, Project>;
+	stackNames: ReadonlyMap<string, string>;
+	count: number;
+	asking: number;
+	now: number;
+}) {
+	const open = useUi((s) => !s.collapsedSpaces[space.id]);
+	const chat = byId[space.threadId];
+	let state = chat?.state ?? "idle";
+	if (section && !open) {
+		const hidden = [
+			...section.threads,
+			...section.stacks.flatMap((s) => s.threads),
+		];
+		const rolled = stackState(
+			hidden.map((th) => ({ state: rollupState(th, childMap) })),
+		);
+		if (needsYou(rolled) && STATE_RANK[rolled] > STATE_RANK[state])
+			state = rolled;
+	}
+	return (
+		<div data-space={space.id}>
+			<SpaceRow
+				space={space}
+				state={state}
+				unread={Boolean(chat?.unread)}
+				count={count}
+				asking={asking}
+				open={section && open}
+			/>
+			{section && open && (
+				<SectionRows
+					foldKey={`space:${space.id}`}
+					section={section}
+					byId={byId}
+					stackNames={stackNames}
+					childMap={childMap}
+					depth={SPACE_DEPTH}
+					now={now}
+					projectOf={(th) =>
+						th.projectId && th.projectId !== space.projectId
+							? projectsById.get(th.projectId)
+							: undefined
+					}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** 空间行：展开箭头 + 状态 + Space 名 + 聊天未读点 + 未归档线程数。点行进 Space 页，只有箭头控制展开。 */
+const SpaceRow = memo(function SpaceRow({
+	space,
+	state,
+	unread,
+	count,
+	asking,
+	open,
+}: {
+	space: Space;
+	state: ThreadState;
+	/** 协调聊天有未读 */
+	unread: boolean;
 	count: number;
 	/** 协调者在等主人回答的提问卡数 */
 	asking: number;
+	/** 线程是否展开；没有可列的线程时不给，不显示箭头 */
+	open: boolean | undefined;
 }) {
 	const { t } = useTranslation();
 	const { anchor, isActive } = usePaneLink(`/space/${space.id}`);
 	return (
-		<a
-			href={anchor.href}
-			aria-current={anchor["aria-current"]}
-			onClick={anchor.onClick}
-			onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
-			onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
-			className={NAV_ROW({ isActive })}
-		>
-			<ThreadStateIcon state={chat?.state ?? "idle"} size={14} />
-			<span
-				className={`min-w-0 flex-1 truncate ${chat?.unread ? "font-medium" : ""}`}
-			>
-				{space.name}
-			</span>
-			{chat?.unread && <UnreadDot />}
-			{asking > 0 && (
-				<Badge tone="accent">
-					{t("space.questions.badge", { count: asking })}
-				</Badge>
+		<div className="relative">
+			{open !== undefined && (
+				<button
+					type="button"
+					aria-expanded={open}
+					aria-label={t("sidebar.spaceThreads", { name: space.name })}
+					onClick={() => uiStore.getState().toggleSpace(space.id)}
+					className="absolute top-0 left-0 grid h-8 w-7 place-items-center rounded-lg text-faint transition-colors duration-150 hover:text-fg"
+				>
+					<Icon
+						name={open ? "chevronDown" : "chevronRight"}
+						size={11}
+						aria-hidden
+					/>
+				</button>
 			)}
-			<CountPill n={count} />
-		</a>
+			<a
+				href={anchor.href}
+				aria-current={anchor["aria-current"]}
+				onClick={anchor.onClick}
+				onPointerEnter={() => preloadRouteForPath(`/space/${space.id}`)}
+				onFocus={() => preloadRouteForPath(`/space/${space.id}`)}
+				className={NAV_ROW({ isActive })}
+				style={{ paddingLeft: `${0.5 + SPACE_DEPTH}rem` }}
+			>
+				<ThreadStateIcon state={state} size={14} />
+				<span
+					className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
+				>
+					{space.name}
+				</span>
+				{unread && <UnreadDot />}
+				{asking > 0 && (
+					<Badge tone="accent">
+						{t("space.questions.badge", { count: asking })}
+					</Badge>
+				)}
+				<CountPill n={count} />
+			</a>
+		</div>
 	);
 });
 
@@ -958,12 +1124,16 @@ const ThreadList = memo(function ThreadList({
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
+	const spaces = useSpaces().data?.spaces;
+	const spaceIds = useMemo(() => new Set(spaces?.map((s) => s.id)), [spaces]);
 	const promptOrder = useMemo(createPromptOrder, []);
 	const groups = useMemo(
-		() => groupThreads(threadValues, now, promptOrder),
-		[threadValues, now, promptOrder],
+		() => groupThreads(threadValues, now, spaceIds, promptOrder),
+		[threadValues, now, spaceIds, promptOrder],
 	);
-	const hasStacks = groups.byProject.some((g) => g.stacks.length > 0);
+	const hasStacks = [...groups.bySpace.values(), ...groups.byProject].some(
+		(g) => g.stacks.length > 0,
+	);
 	const stackSchedules = useSchedules({ mode: "new_thread" }, hasStacks);
 	const stackNames = useMemo(
 		() =>
@@ -986,16 +1156,6 @@ const ThreadList = memo(function ThreadList({
 		const name = p?.name ?? id;
 		return { name, icon: <ProjectBadge name={name} icon={p?.icon} /> };
 	};
-	// 索引任一行变化都会重建 children；叶节点不依赖整张映射，保留 memo 命中。
-	const rows = (list: readonly Thread[]) =>
-		list.map((th) => (
-			<ThreadRow
-				key={th.id}
-				thread={th}
-				childMap={groups.children.has(th.id) ? groups.children : undefined}
-				now={now}
-			/>
-		));
 	const empty = useMemo(
 		() =>
 			!threadValues.some(
@@ -1023,7 +1183,15 @@ const ThreadList = memo(function ThreadList({
 						}
 					</Group>
 				)}
-				<SpacesGroup threads={threads} values={threadValues} />
+				<SpacesGroup
+					spaces={spaces ?? []}
+					threads={threads}
+					values={threadValues}
+					groups={groups}
+					projectsById={projectsById}
+					stackNames={stackNames}
+					now={now}
+				/>
 				{empty && (
 					<p className="px-3 py-4 text-faint text-sm">
 						{t("sidebar.noThreads")}
@@ -1031,7 +1199,13 @@ const ThreadList = memo(function ThreadList({
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>
-						{() => rows(groups.pinned)}
+						{() => (
+							<ThreadRows
+								threads={groups.pinned}
+								childMap={groups.children}
+								now={now}
+							/>
+						)}
 					</Group>
 				)}
 				{groups.byProject.map((g) => {
@@ -1044,23 +1218,14 @@ const ThreadList = memo(function ThreadList({
 							count={g.threads.length + g.stacks.length}
 						>
 							{() => (
-								<>
-									{g.stacks.map((s) => (
-										<ScheduleStack
-											key={s.scheduleId}
-											stack={s}
-											name={stackNames.get(s.scheduleId)}
-											childMap={groups.children}
-											now={now}
-										/>
-									))}
-									<ProjectRows
-										projectKey={g.projectId ?? ""}
-										threads={g.threads}
-										byId={threads}
-										rows={rows}
-									/>
-								</>
+								<SectionRows
+									foldKey={g.projectId ?? ""}
+									section={g}
+									byId={threads}
+									stackNames={stackNames}
+									childMap={groups.children}
+									now={now}
+								/>
 							)}
 						</Group>
 					);
@@ -1095,7 +1260,13 @@ const ThreadList = memo(function ThreadList({
 								</button>
 							}
 						>
-							{() => rows(groups.inactive)}
+							{() => (
+								<ThreadRows
+									threads={groups.inactive}
+									childMap={groups.children}
+									now={now}
+								/>
+							)}
 						</Group>
 					)}
 					{groups.snoozed.length > 0 && (

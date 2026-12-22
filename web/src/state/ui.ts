@@ -214,9 +214,12 @@ export interface UiState {
 	/** 侧栏里展开的定时折叠（按定时 id，不持久化）。 */
 	expandedStacks: Record<string, boolean>;
 	toggleStack(scheduleId: string): void;
-	/** 侧栏里线程过多、被手动展开全部的项目分组（键 = 项目 id，无项目为 `""`；不持久化）。 */
-	expandedProjects: Record<string, boolean>;
-	toggleProjectRows(projectKey: string): void;
+	/** 侧栏里线程过多、被手动展开全部的分组（键 = 项目 id，无项目为 `""`，空间为 `space:<id>`；不持久化）。 */
+	expandedSections: Record<string, boolean>;
+	toggleSectionRows(key: string): void;
+	/** 侧栏里收起了线程的空间（按 Space id，默认展开；不持久化）。 */
+	collapsedSpaces: Record<string, boolean>;
+	toggleSpace(spaceId: string): void;
 	open(d: DialogState): void;
 	close(): void;
 	setSidebar(open: boolean): void;
@@ -363,13 +366,18 @@ export const uiStore = createStore<UiState>((set, get) => ({
 		set((s) => ({
 			expandedStacks: { ...s.expandedStacks, [id]: !s.expandedStacks[id] },
 		})),
-	expandedProjects: {},
-	toggleProjectRows: (key) =>
+	expandedSections: {},
+	toggleSectionRows: (key) =>
 		set((s) => ({
-			expandedProjects: {
-				...s.expandedProjects,
-				[key]: !s.expandedProjects[key],
+			expandedSections: {
+				...s.expandedSections,
+				[key]: !s.expandedSections[key],
 			},
+		})),
+	collapsedSpaces: {},
+	toggleSpace: (id) =>
+		set((s) => ({
+			collapsedSpaces: { ...s.collapsedSpaces, [id]: !s.collapsedSpaces[id] },
 		})),
 	setSidebarCollapsed: (sidebarCollapsed) => {
 		try {
