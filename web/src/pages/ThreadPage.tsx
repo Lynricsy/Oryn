@@ -984,7 +984,9 @@ export function ThreadScreen({
 								chromeRight: transcriptShown && edgeRight && !dual,
 							})
 						) : compactHeader ? (
+							// 标题栏按线程重建：改到一半的标题、打开的定时等不带到另一个线程
 							<CompactThreadHeader
+								key={threadId}
 								threadId={threadId}
 								veil={topInset}
 								safeTop={bleedTop}
@@ -997,6 +999,7 @@ export function ThreadScreen({
 							/>
 						) : (
 							<ThreadHeader
+								key={threadId}
 								threadId={threadId}
 								sidebarToggle={!expanded}
 								veil={topInset}
