@@ -35,8 +35,13 @@ pub const CHAT_W: f64 = 440.0;
 pub const CHAT_H: f64 = 640.0;
 /// 输入坞的超椭圆折合约 22px 圆弧，加 12px 间距和 1px 描边。单行时按半高收角。
 pub const RADIUS: f64 = 35.0;
-/// 输入条外框圆角（与页面 `[data-quick-bar]` 的 `min(22px, --float-r)` 一致，多行时也不再变大）。
-const BAR_RADIUS: f64 = 22.0;
+/// 输入条外框圆角（与页面 `[data-quick-bar]` 的圆角一致，多行时也不再变大）。
+/// macOS 是圆角矩形：15.4px 圆弧恰好包住 22px 超椭圆（`squircle-geometry.ts` 的 `ROUND_SCALE`）。
+const BAR_RADIUS: f64 = if cfg!(target_os = "macos") {
+    15.4
+} else {
+    22.0
+};
 const EXPAND_MS: f64 = 360.0;
 type Frame = (i32, i32, u32, u32);
 /// 页面至少要这个 bridge 才有 `/quick`。
@@ -56,6 +61,21 @@ impl Mode {
             Mode::Bar => "bar",
             Mode::Chat => "chat",
         }
+    }
+
+    /// 页面外框的圆角（CSS px）。
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    fn radius(self) -> f64 {
+        match self {
+            Mode::Bar => BAR_RADIUS,
+            Mode::Chat => RADIUS,
+        }
+    }
+
+    /// 窗口高 `height`（逻辑像素）时页面实际画出的圆角：展开途中窗口还矮，CSS 把圆角缩到半高。
+    #[cfg(any(target_os = "macos", test))]
+    fn radius_at(self, height: f64) -> f64 {
+        self.radius().min(height / 2.0)
     }
 }
 
@@ -303,6 +323,9 @@ fn show(app: &AppHandle, d: &Desktop, w: &WebviewWindow) {
             let _ = w.set_position(PhysicalPosition::new(x, y));
             s.placed = Some((x, y, pw, ph));
         }
+        // 首次唤起，或隐藏期间换过形态。按目标高度算：上面的 set_size 在 macOS 上是异步的
+        #[cfg(target_os = "macos")]
+        floating::set_corner(w, s.mode.radius_at(size.1));
         s.generation += 1;
         s.dragged = false;
         s.shown = true;
@@ -419,7 +442,10 @@ async fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow, generation: u
     let Some(area) = floating::area_at(app, cx, bottom - 1.0) else {
         return;
     };
-    let (pw, ph) = physical(logical_size(&d.quick.lock()), area.scale);
+    let (mode, (pw, ph)) = {
+        let s = d.quick.lock();
+        (s.mode, physical(logical_size(&s), area.scale))
+    };
     let from = (x, y, width, height);
     let m = 8.0 * area.scale;
     let (ax, ay) = (f64::from(area.x), f64::from(area.y));
@@ -446,7 +472,7 @@ async fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow, generation: u
             }
             s.placed = Some(next);
             drop(s);
-            apply_frame(w, previous, next);
+            apply_frame(w, mode, previous, next);
             previous = next;
         }
         if next == target {
@@ -456,7 +482,7 @@ async fn relayout(app: &AppHandle, d: &Desktop, w: &WebviewWindow, generation: u
     }
 }
 
-fn apply_frame(w: &WebviewWindow, previous: Frame, next: Frame) {
+fn apply_frame(w: &WebviewWindow, mode: Mode, previous: Frame, next: Frame) {
     let window = w.clone();
     let _ = w.run_on_main_thread(move || {
         // AppKit 分开改尺寸和位置会先向下长一帧。以原生坐标的左下角为基准，一次提交整个矩形。
@@ -471,11 +497,12 @@ fn apply_frame(w: &WebviewWindow, previous: Frame, next: Frame) {
                 f64::from(previous.1 + previous.3 as i32 - next.1 - next.3 as i32) / scale;
             frame.size.width = f64::from(next.2) / scale;
             frame.size.height = f64::from(next.3) / scale;
+            floating::set_corner(&window, mode.radius_at(frame.size.height));
             panel.setFrame_display(frame, true);
             return;
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = previous;
+        let _ = (mode, previous);
         #[cfg(target_os = "linux")]
         {
             use gtk::prelude::*;
@@ -555,13 +582,9 @@ pub async fn host_quick(
             height,
             animate,
         } => {
-            floating::set_corner(
-                &window,
-                match mode {
-                    Mode::Bar => BAR_RADIUS,
-                    Mode::Chat => RADIUS,
-                },
-            );
+            // macOS 的圆角受窗口高度限制，随每一帧尺寸一起改（apply_frame），隐藏时留到 show
+            #[cfg(target_os = "windows")]
+            floating::set_corner(&window, mode.radius());
             let generation = {
                 let mut s = d.quick.lock();
                 let changed = s.mode != mode
@@ -671,6 +694,15 @@ mod tests {
             expansion_frame((0, 40, 400, 128), clamped, Duration::from_secs(1)),
             clamped
         );
+    }
+
+    /// 圆角超过半高时 macOS 毛玻璃的上下圆弧相交，输入条两端成尖角。
+    #[test]
+    fn corner_never_exceeds_half_height() {
+        assert_eq!(Mode::Bar.radius_at(BAR_MIN_H), BAR_RADIUS);
+        assert_eq!(Mode::Bar.radius_at(BAR_MAX_H), BAR_RADIUS);
+        assert_eq!(Mode::Chat.radius_at(BAR_MIN_H), BAR_MIN_H / 2.0);
+        assert_eq!(Mode::Chat.radius_at(CHAT_H), RADIUS);
     }
 
     #[test]

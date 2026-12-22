@@ -81,7 +81,7 @@ gtk = "0.18"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSGeometry", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "NSUserActivity"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSGraphics", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSSharingService", "NSToolbar", "NSUserActivity", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSGraphics", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSSharingService", "NSToolbar", "NSUserActivity", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace"] }
 # 浮窗（quick、托盘面板）转成非激活 NSPanel：盖在全屏 App 上、唤起不激活应用、不切 Space
 tauri-nspanel = "=2.1.1"
 
