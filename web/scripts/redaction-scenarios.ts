@@ -437,6 +437,68 @@ export function redactionScenarios({ dragOn }: Kit): Scenario[] {
 			},
 		},
 		{
+			name: "打码：受理之后、交给 agent 之前才打码，只少那一张",
+			async run(openDevice) {
+				const a = await openDevice();
+				await a.goto("/");
+				await box(a).waitFor();
+				const up = async (name: string, secret: boolean) => {
+					const body = await draw(a.page, secret);
+					const { id } = await a.api<{ id: string }>(
+						"POST",
+						`/api/v1/attachments?name=${name}`,
+						body,
+					);
+					const image = {
+						type: "image",
+						mimeType: "image/png",
+						data: body.toString("base64"),
+						orynRef: id,
+					};
+					return { id, image };
+				};
+				const shot = await up(NAME, true);
+				const green = await up("green.png", false);
+				// 新 orb 起来之前消息一直等着：受理后马上登记
+				const { thread } = await a.api<{ thread: { id: string } }>(
+					"POST",
+					"/api/v1/threads",
+					{
+						prompt: "accepted-first",
+						images: [shot.image, green.image],
+						attachments: [shot.id, green.id],
+						executor: { kind: "new_orb", provider: "local", type: "small" },
+					},
+				);
+				await a.api("POST", `${draftUrl(thread.id)}/withheld`, {
+					refs: [shot.id],
+					marks: ["w-late"],
+					device: "probe",
+				});
+				await a.goto(`/t/${thread.id}`);
+				const main = a.page.getByRole("main");
+				await main.getByText("没有随这条消息发送").first().waitFor();
+				await main.getByText(NAME).first().waitFor();
+				// 新 orb 的家目录与探针的那台并列：找到这条线程自己的那一个
+				const homes = join(a.m.home, "..", "..");
+				const files = filesUnder(homes).filter((f) => f.includes(thread.id));
+				const seen: Seen[] = [];
+				for (const f of files) {
+					if (/\.(png|jpe?g|webp)$/.test(f))
+						seen.push(await look(a.page, readFileSync(f)));
+					if (f.endsWith(".jsonl"))
+						for (const m of readFileSync(f, "utf8").matchAll(
+							/"data":"([A-Za-z0-9+/=]{40,})"/g,
+						))
+							seen.push(await look(a.page, Buffer.from(m[1] ?? "", "base64")));
+				}
+				assert(
+					seen.length >= 2 && seen.every((s) => s === "plain"),
+					`agent 收到的图片是 [${seen.join(", ")}]，应当只有无关的那张`,
+				);
+			},
+		},
+		{
 			name: "打码：断网与保存失败时停下，不影响无关的图片",
 			async run(openDevice) {
 				const a = await openDevice();
