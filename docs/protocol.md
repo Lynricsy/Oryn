@@ -2954,7 +2954,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 - Core 命令：`{ type: "oryn_unregister_secret", secretId }` → `{ removed }`，同样不带 `id`、不登记未决、应答丢弃（旧 Core 的 `Unknown command` 同样丢弃）；客户端发来 → `managed_by_oryn`。
 - `DELETE /api/v1/chat-secrets/{id}` 在一个事务里找出引用曾解析到被删行的线程（同 id 被更高优先级的行遮蔽的线程不算），删除该行；删除后同 id 在该线程解析不到别的行的，删掉引用，解析得到的（如删了项目密钥、还有同 id 的全局密钥）保留引用。
 - 随后对这些线程中已加载的（`threads.Service.RevokeChatSecret`）：有 agent 流的立即写 `oryn_unregister_secret`，回落到别的行的再补注册本线程引用（Core 拿到新值）；流暂时不在的记在内存里，下次就绪先注销、再补注册。注销帧已排进流、但流结束时确定没写出的，同样记回内存（不按过期命令丢弃），下次就绪（新流已就绪则立即）先注销、再补注册。没加载的线程没有 agent；引用已更新，下次就绪不会再注册它。
-- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（以及已经解析不到任何密钥的引用），即使还有同名的全局密钥。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级与本来就解析到全局密钥的引用保留；换回原项目也要重新引用。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
+- Space 换项目、解绑项目或所属项目被删除时，在同一个事务里删掉协调线程解析到旧项目密钥的引用（即使还有同名的全局密钥）、已经解析不到任何密钥的引用，以及原先解析到全局密钥、但新项目有同名密钥的引用（项目优先于全局，留着就会改指新项目的密钥）。引用只记密钥名，不删的话新项目的同名密钥会未经主人重新引用就注册给协调者。线程级的引用，以及换项目后仍解析到同一个全局密钥的引用保留；换回原项目也要重新引用。这只管换项目的那一刻：之后主人在当前项目里新建与某个全局密钥同名的项目密钥，已有引用照解析顺序改指项目密钥。读取时的遮盖不依赖引用，旧项目的密钥在旧线程里仍被遮住。
 
 
 ### 安全性
@@ -6916,3 +6916,25 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
   - 协调者仍可以按 `scheduleId` 或 `threadId` 暂停、删除自己设的这类定时，结果不含名称与提示词；恢复与修改仍是 `forbidden`。
   - 升级时按操作记录回填现有定时的归属。操作记录只留 90 天，更早设的查不到归属，不会自动暂停。
   - 删除 Space 时协调者随之消失，它设的线程内定时照旧保留并归主人。
+
+## Space 笔记
+
+每个 Space 有两份笔记（`space_notes` 表，每份 ≤4000 字），信任级别不同：
+
+|字段|谁写|在协调者那里|
+|---|---|---|
+|`ownerNotes`|主人（网页）|与 `goal` 同级，进入系统提示词的指令部分（`## Owner's notes for this Space`）|
+|`notes`|协调者（`update_space_notes` 整体改写），主人可以清空|不可信数据：恒在系统提示词末尾的 `<space-notes-data revision="N">` 里，`<`、`>`、`&` 转义|
+
+|方法与路径|operationId|对 Bot|请求|响应|
+|---|---|---|---|---|
+|`GET /api/v1/spaces/{id}/notes`|`getSpaceNotes`|read|—|`SpaceNotes{ownerNotes, ownerRevision, ownerUpdatedAt?, notes, notesRevision, notesUpdatedAt?}`|
+|`PUT /api/v1/spaces/{id}/notes/owner`|`putSpaceOwnerNotes`|deny|`{text, baseRevision}`|`SpaceNotes`|
+|`DELETE /api/v1/spaces/{id}/notes/coordinator?baseRevision=`|`clearSpaceAgentNotes`|deny|—|`SpaceNotes`|
+
+- **修订号**：每份各一个，从 0 开始，每次写入（含清空）加一。`baseRevision` 与当前值不符 → 409 `conflict`，不写入。主人清空之后，协调者手里基于旧版的改写会被拒绝，清掉的内容不会写回来。
+- **协调者的工具**（只在 Space 协调者的工具表里）：`read_space_notes{}` 返回两份的最新内容与修订号；`update_space_notes{text, baseRevision}` 改写自己的那份，每次调用无论成败记一条 `update_space_notes` 操作记录，限 10 次 / 10 分钟、200 次 / 24 小时。没有写 `ownerNotes` 的工具。
+- **脱敏**：`notes` 载入系统提示词与经 `read_space_notes` 返回之前都先脱敏（规则同线程内容）；取不到脱敏用的密钥时，系统提示词里只写原因、agent 照常启动，`read_space_notes` 报 `coordinator_unavailable`。`ownerNotes` 与 `goal` 一样原样给出。
+- **载入**：agent 每次启动时载入两份。主人改写或清空后，agent 在静止时停下，下一条命令以新的系统提示词启动；重启不触发回合。协调者自己改写后不重启，系统提示词里的那份因此可能较旧，`/clear` 或上下文压缩之后用 `read_space_notes` 取最新的。
+- **WS** `space_notes.changed{spaceId}`：任一份变了，发给全部私有连接。客户端让该 Space 的笔记查询失效，WS 每次重新 open 后失效一次。
+- 界面把 `notes` 按纯文本显示，不渲染 Markdown。
