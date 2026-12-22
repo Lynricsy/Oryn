@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -261,7 +262,7 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 				return err
 			}
 			if reuseProject == "" {
-				reuseProject = strOf(th.ProjectID)
+				reuseProject = strOf(cmp.Or(th.ProjectID, th.SpaceProjectID))
 			}
 			untrusted = th.Untrusted
 		}
@@ -492,7 +493,7 @@ func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (
 		}
 		rest := append(append([]db.ListChatSecretsByIDRow(nil), rows[:target]...), rows[target+1:]...)
 		for _, ref := range refs {
-			th := chatRefThread{threadID: ref.ThreadID, projectID: strOf(ref.ProjectID), untrusted: ref.Untrusted}
+			th := chatRefThread{threadID: ref.ThreadID, projectID: strOf(cmp.Or(ref.ProjectID, ref.SpaceProjectID)), untrusted: ref.Untrusted}
 			if resolveRow(rows, th, false) != target {
 				continue
 			}
@@ -515,6 +516,7 @@ func (c *ChatSecrets) Delete(ctx context.Context, scope, projectID, id string) (
 
 // ThreadSecrets 先把 mentions（消息里的 @s:<id>）里能解析的记入线程的引用，再返回线程全部引用的明文（按引用时间，同一时刻按 id）。
 // 解析顺序：本线程的线程级密钥（未绑定的绑定到本线程；属于别的线程的忽略）→ 线程项目的项目密钥 → 全局密钥。
+// Space 的协调线程自己没有项目，取 spaces.project_id。
 // 信任检查在 SQL 里（ListChatSecretCandidates / ListThreadChatSecrets）：线程不可信（threads.untrusted 或所在 orb 的
 // orbs.untrusted）时只解析创建时就绑定本线程的线程级密钥（pasted），命名密钥与未绑定的不解析、不绑定、不返回。
 // 稳态（提到的都已引用过）只读不写；解密失败的跳过并记日志（日志里没有值）。

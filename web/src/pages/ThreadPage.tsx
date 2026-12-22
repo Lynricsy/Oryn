@@ -405,7 +405,7 @@ export function ThreadScreen({
 	threadId: string;
 	/** `coordinator`：协调对话（Space 聊天、助手对话）——没有右面板与面板开关，页头由 `header` 给，输入区为协调档 */
 	variant: "thread" | "coordinator";
-	/** Space 协调对话所属的 Space（输入区的 `#` 引用与 `/new` 用它的项目） */
+	/** Space 协调对话所属的 Space（输入区的 `#` 引用、项目级密钥与 `/new` 用它的项目） */
 	space?: Schemas["Space"];
 	header?: (layout: ScreenHeaderLayout) => ReactNode;
 	/** 纸面是不是屏幕最右侧的表面（Space 页右侧还有一列时为 false） */

@@ -111,6 +111,78 @@ describe("patchSelection / formatPatchQuote", () => {
 		expect(sel?.lines.at(-1)).toBe("+tail42");
 	});
 
+	describe("并排时只取拖选的那一侧", () => {
+		// 旧 60 是上下文，旧 61–62 换成新 61–63，之后新 64 / 旧 63 是上下文；第二个 hunk 删一行
+		const split = [
+			"@@ -60,5 +60,6 @@",
+			" keep",
+			"-old61",
+			"-old62",
+			"+new61",
+			"+new62",
+			"+new63",
+			" after1",
+			" after2",
+			"@@ -90,3 +91,2 @@",
+			" far1",
+			"-far2",
+			" far3",
+		];
+		const map = patchLines(split);
+		const pick = (from: number, to: number, side?: "old" | "new") =>
+			patchSelection(split, map, from, to, side);
+
+		it("右侧：上下文 + 新增行，不带左侧的删除行；行数与内容相符", () => {
+			expect(pick(1, 4, "new")).toEqual({
+				new: [60, 61],
+				old: [60, 60],
+				header: "@@ -60,1 +60,2 @@",
+				lines: [" keep", "+new61"],
+			});
+		});
+
+		it("左侧：上下文 + 删除行，不带右侧的新增行", () => {
+			expect(pick(1, 7, "old")).toEqual({
+				old: [60, 63],
+				header: "@@ -60,4 +60,2 @@",
+				lines: [" keep", "-old61", "-old62", " after1"],
+			});
+		});
+
+		it("右侧选区跨过整个改动块：另一侧行号不连续，不写它的范围", () => {
+			expect(pick(1, 7, "new")).toEqual({
+				new: [60, 64],
+				header: "@@ -60,2 +60,5 @@",
+				lines: [" keep", "+new61", "+new62", "+new63", " after1"],
+			});
+		});
+
+		it("只选到改动行：另一侧写插入点、0 行", () => {
+			expect(pick(5, 6, "new")).toEqual({
+				new: [62, 63],
+				header: "@@ -62,0 +62,2 @@",
+				lines: ["+new62", "+new63"],
+			});
+		});
+
+		it("跨 hunk：每段各有自己的头，不照抄带着另一侧行数的原头", () => {
+			expect(pick(8, 12, "new")).toEqual({
+				new: [65, 92],
+				header: "@@ -64,1 +65,1 @@",
+				lines: [" after2", "@@ -90,2 +91,2 @@", " far1", " far3"],
+			});
+		});
+
+		it("不给侧别（单栏）照旧取整段", () => {
+			expect(pick(1, 4)).toEqual({
+				new: [60, 61],
+				old: [60, 62],
+				header: "@@ -60,3 +60,2 @@",
+				lines: [" keep", "-old61", "-old62", "+new61"],
+			});
+		});
+	});
+
 	it("只选了文件头或 hunk 头：没有可引用的内容", () => {
 		expect(patchSelection(raw, lines, 0, 4)).toBeNull();
 	});
