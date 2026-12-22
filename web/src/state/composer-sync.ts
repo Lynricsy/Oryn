@@ -7,7 +7,7 @@
  *   内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，服务端把它存成冲突副本。
  * - 保存被拒（`saved: false`）且输入框仍是被拒的那份 → 输入框换成服务端的主草稿，被拒的内容留在冲突副本里，
  *   由主人在输入框上方选择插到光标处、替换当前或丢弃。从不自动合并：两边都在末尾追加时合并的顺序没有意义。
- *   例外是「原图不可发送」标记（T28）：主草稿、冲突副本、本机任一方标过就并进输入框，不等主人处理副本。
+ *   哪些附件不可发送（T28）不在草稿里，另有一份记录（`state/withheld.ts`），随草稿一起取回。
  * - 发送：`beginComposerSend` 等在途保存落地、取消待发保存，给出 `orynDraft`（发出的是哪一版、发出前有没有未保存的改动）；
  *   之后把基准内容记为空（服务端认领时清空），发送途中输入框仍是发出的那份时不保存（不把发出的内容写回去）。
  *   `endComposerSend` 后按常规对账：失败放回的草稿照常保存（服务端允许发出设备基于发出的版本接着保存）。
@@ -16,15 +16,13 @@ import { useEffect } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiError, api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
+import { composerDeviceId, resetComposerDevice } from "../lib/composer-device";
 import {
-	addWithheld,
 	contentKey,
 	decodeSyncState,
 	EMPTY_CONTENT_KEY,
 	encodeSyncState,
 	type SyncedAttachment,
-	type WithheldMarks,
-	withheldMarks,
 } from "../lib/composer-sync-state";
 import {
 	mergeTokenTables,
@@ -37,10 +35,12 @@ import {
 	composerMounted,
 	enqueueComposerRestore,
 	getComposerDraft,
+	HOME_COMPOSER,
 	patchComposerDraft,
 	subscribeComposerContent,
 } from "./composer-drafts";
 import { showToast } from "./toasts";
+import { applyWithheld, resetWithheld, resumeWithheld } from "./withheld";
 
 export type ServerComposerDraft = Schemas["ComposerDraft"];
 export type ComposerConflict = Schemas["ComposerConflict"];
@@ -49,13 +49,9 @@ type DraftEvent = Schemas["WsServerComposerDraft"];
 /** 随消息帧发出的认领（`orynDraft`）。 */
 export type ComposerDraftClaim = Schemas["ComposerDraftClaim"];
 
-/** 与线程 ID（T-…）分开的首页槽位，也是 composer.draft 消息中首页的标识。 */
-export const HOME_COMPOSER = "home";
-
 const SAVE_DEBOUNCE_MS = 500;
 /** keepalive 请求体的上限（浏览器对 keepalive 请求的合计上限是 64 KiB）。 */
 const KEEPALIVE_MAX_BYTES = 60_000;
-const DEVICE_KEY = "oryn.composer-device";
 
 interface Rec {
 	/** 本机内容基于的服务端版本；null = 还没取过。 */
@@ -73,10 +69,6 @@ interface Rec {
 	reload: boolean;
 	/** 草稿超过服务端上限：不再同步（本机照常可用）。 */
 	disabled: boolean;
-	/** 本机见过的不可发送标记，附件移除后仍记着：保存被拒、主草稿把原图带回来时重新标上。 */
-	marks: Map<string, readonly string[]>;
-	/** 已并过标记的远端版本与冲突副本：各并一次，主人随后明确恢复的不再标回去。 */
-	absorbed: Set<number | string>;
 }
 
 const recs = new Map<string, Rec>();
@@ -86,27 +78,6 @@ const conflictsStore = createStore<Record<string, ComposerConflict[]>>(
 	() => ({}),
 );
 const NO_CONFLICTS: ComposerConflict[] = [];
-
-let device: string | null = null;
-
-/** 本浏览器的设备 id（存在 localStorage；不可用时本页随机一个）。 */
-export function composerDeviceId(): string {
-	if (device) return device;
-	try {
-		device = localStorage.getItem(DEVICE_KEY);
-	} catch {
-		device = null;
-	}
-	if (!device || !/^[A-Za-z0-9_-]{1,64}$/.test(device)) {
-		device = `d${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36)}`;
-		try {
-			localStorage.setItem(DEVICE_KEY, device);
-		} catch {
-			// 隐私模式等：本页内保持同一个 id
-		}
-	}
-	return device;
-}
 
 /** 本机草稿的内容（正文 + state）。 */
 function localContent(threadId: string): { text: string; state: string } {
@@ -124,6 +95,7 @@ function remoteKey(d: ServerComposerDraft): string {
 }
 
 function setRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
+	applyWithheld(threadId, d.withheld);
 	if (r.remote && d.rev < r.remote.rev) return;
 	r.remote = d;
 	conflictsStore.setState({
@@ -139,7 +111,6 @@ function applyContent(
 	attachments: readonly SyncedAttachment[],
 ) {
 	// 首页在其它界面也能收到推送，未挂载时只留最新快照，避免下次逐份回放旧附件。
-	// 先入队再改草稿：改草稿会当即触发对账，由它并入的不可发送标记必须排在这次对齐之后，否则被冲掉。
 	if (threadId !== HOME_COMPOSER || composerMounted(threadId))
 		enqueueComposerRestore(threadId, { kind: "sync", items: attachments });
 	patchComposerDraft(threadId, { text, tokens, attachments });
@@ -159,30 +130,6 @@ function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 		return local?.image ? { ...a, image: local.image } : a;
 	});
 	applyContent(threadId, d.text, s.tokens, attachments);
-}
-
-/** 把不可发送标记并进输入框里的同一附件。 */
-function withhold(threadId: string, marks: WithheldMarks) {
-	const cur = getComposerDraft(threadId).attachments;
-	const attachments = addWithheld(cur, marks);
-	if (attachments === cur) return;
-	patchComposerDraft(threadId, { attachments });
-	if (threadId !== HOME_COMPOSER || composerMounted(threadId))
-		enqueueComposerRestore(threadId, { kind: "withhold", marks });
-}
-
-/** 并入还没落进输入框的远端内容（较新的主草稿、冲突副本）里的不可发送标记。 */
-function absorbMarks(threadId: string, r: Rec) {
-	const d = r.remote;
-	// 发送途中不动输入框：结束后对账时再并
-	if (!d || r.rev === null || r.sending !== null) return;
-	const pending: { id: number | string; state: string }[] = [...d.conflicts];
-	if (d.rev > r.rev) pending.push({ id: d.rev, state: d.state });
-	for (const { id, state } of pending) {
-		if (r.absorbed.has(id)) continue;
-		r.absorbed.add(id);
-		withhold(threadId, withheldMarks(decodeSyncState(state).attachments));
-	}
 }
 
 /** 按服务端最近一份草稿对齐本机（见文件头）；本机有未保存的改动时安排保存。 */
@@ -214,7 +161,6 @@ function reconcile(threadId: string) {
 			}
 		}
 	}
-	absorbMarks(threadId, r);
 	if (r.rev !== null && localKey(threadId) !== r.baseKey) schedule(threadId);
 }
 
@@ -260,12 +206,9 @@ function save(threadId: string, keepalive = false): Promise<void> {
 				r.rev = res.draft.rev;
 				r.baseKey = key;
 			} else if (localKey(threadId) === key) {
-				// 被拒且输入框还是那份：换成主草稿，被拒的内容在冲突副本里等主人处理；本机的打码标记带过来
-				const marks = new Map(r.marks);
+				// 被拒且输入框还是那份：换成主草稿，被拒的内容在冲突副本里等主人处理
 				applyRemote(threadId, r, res.draft);
-				withhold(threadId, marks);
 			}
-			absorbMarks(threadId, r);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === "invalid_composer_draft") {
 				r.disabled = true;
@@ -327,12 +270,7 @@ function install() {
 	if (installed) return;
 	installed = true;
 	subscribeComposerContent((threadId) => {
-		const r = recs.get(threadId);
-		if (!r) return;
-		for (const a of getComposerDraft(threadId).attachments)
-			if (a.withheld) r.marks.set(a.key, a.withheld);
-			else r.marks.delete(a.key);
-		reconcile(threadId);
+		if (recs.has(threadId)) reconcile(threadId);
 	});
 	if (typeof window !== "undefined") {
 		const flush = () => {
@@ -348,6 +286,7 @@ function install() {
 /** 开始同步这个线程的草稿（输入区挂上时调用；同一线程只取一次，之后靠推送与重连）。 */
 export function ensureComposerSync(threadId: string): void {
 	install();
+	resumeWithheld(threadId);
 	if (recs.has(threadId)) {
 		void load(threadId);
 		return;
@@ -362,26 +301,31 @@ export function ensureComposerSync(threadId: string): void {
 		loading: null,
 		reload: false,
 		disabled: false,
-		marks: new Map(),
-		absorbed: new Set(),
 	});
+	void load(threadId);
+}
+
+/** 重取草稿与不可发送记录。 */
+export function refreshComposer(threadId: string): void {
 	void load(threadId);
 }
 
 /** 处理 `composer.draft` 推送；`null` = 连接（重新）建立，重取全部在同步的线程。 */
 export function onComposerDraftEvent(msg: DraftEvent | null): void {
 	if (msg === null) {
-		for (const id of recs.keys()) void load(id);
+		for (const id of recs.keys()) {
+			resumeWithheld(id);
+			void load(id);
+		}
 		return;
 	}
 	const r = recs.get(msg.threadId);
 	if (!r) return;
-	// 自己保存写入的：PUT 的应答里已经有了
+	// 自己保存写入的、自己登记或恢复的：应答里已经有了
 	if (
-		msg.cause === "saved" &&
 		msg.device === composerDeviceId() &&
-		r.rev !== null &&
-		msg.rev <= r.rev
+		(msg.cause === "withheld" ||
+			(msg.cause === "saved" && r.rev !== null && msg.rev <= r.rev))
 	)
 		return;
 	void load(msg.threadId);
@@ -516,8 +460,7 @@ async function dropConflict(threadId: string, id: string) {
 }
 
 /**
- * 冲突副本插到光标处：占位表合并（撞号的 `#n` 重新编号，正文跟着改写），副本里的附件按 key 并进附件条
- * （任一方标为不可发送的保留标记），然后删掉副本。
+ * 冲突副本插到光标处：占位表合并（撞号的 `#n` 重新编号，正文跟着改写），副本里的附件按 key 并进附件条，然后删掉副本。
  * 返回插入后光标应在的位置。
  */
 export function insertComposerConflict(
@@ -536,26 +479,22 @@ export function insertComposerConflict(
 	);
 	const text = cur.text.slice(0, at) + merged.text + cur.text.slice(at);
 	const have = new Set(cur.attachments.map((a) => a.key));
-	const attachments = addWithheld(
-		[...cur.attachments, ...s.attachments.filter((a) => !have.has(a.key))],
-		withheldMarks([...cur.attachments, ...s.attachments]),
-	);
+	const attachments = [
+		...cur.attachments,
+		...s.attachments.filter((a) => !have.has(a.key)),
+	];
 	applyContent(threadId, text, pruneTokens(text, merged.tokens), attachments);
 	void dropConflict(threadId, c.id);
 	return at + merged.text.length;
 }
 
-/** 用冲突副本替换当前输入框内容（当前草稿里的不可发送标记带过去），然后删掉副本。 */
+/** 用冲突副本替换当前输入框内容，然后删掉副本。 */
 export function replaceWithComposerConflict(
 	threadId: string,
 	c: ComposerConflict,
 ): void {
 	const s = decodeSyncState(c.state);
-	const marks = withheldMarks([
-		...getComposerDraft(threadId).attachments,
-		...s.attachments,
-	]);
-	applyContent(threadId, c.text, s.tokens, addWithheld(s.attachments, marks));
+	applyContent(threadId, c.text, s.tokens, s.attachments);
 	void dropConflict(threadId, c.id);
 }
 
@@ -572,5 +511,6 @@ export function resetComposerSync(): void {
 	for (const r of recs.values()) clearTimeout(r.timer ?? undefined);
 	recs.clear();
 	conflictsStore.setState({}, true);
-	device = null;
+	resetComposerDevice();
+	resetWithheld();
 }

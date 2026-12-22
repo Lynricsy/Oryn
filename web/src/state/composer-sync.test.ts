@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../lib/attachments";
+import { composerDeviceId } from "../lib/composer-device";
 import { encodeSyncState } from "../lib/composer-sync-state";
 import {
 	type ComposerToken,
@@ -21,7 +22,6 @@ import {
 import {
 	type ComposerConflict,
 	claimComposerSend,
-	composerDeviceId,
 	endComposerSend,
 	ensureComposerSync,
 	insertComposerConflict,
@@ -61,6 +61,7 @@ function fakeServer() {
 		state: s.row.state,
 		updatedAt: 1,
 		conflicts: s.conflicts,
+		withheld: { rev: 0, items: [] },
 	});
 	const fetchMock = vi.fn(async (req: Request) => {
 		const url = new URL(req.url);

@@ -1154,6 +1154,8 @@ const FRIENDLY_CODES = [
 	"queue_full",
 	// 输入框草稿同步：同一版草稿已在另一台设备发出
 	"draft_already_sent",
+	// 打过码的原图，主人还没恢复（T28）
+	"attachment_withheld",
 	"orb_unavailable",
 	"disconnected",
 	"timeout",
