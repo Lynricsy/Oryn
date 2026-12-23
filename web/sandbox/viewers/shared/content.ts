@@ -18,7 +18,8 @@ export type SaveStatus =
 	| { kind: "idle" }
 	| { kind: "saving" }
 	| { kind: "saved"; version: number }
-	| { kind: "conflict" }
+	/** 别人先存了 `version` 这一版：要主人看过之后确认才接在它后面存。 */
+	| { kind: "conflict"; version: number }
 	| { kind: "invalid"; message: string }
 	| { kind: "failed"; message: string };
 
@@ -29,8 +30,8 @@ export interface ViewerContent {
 	editable: boolean;
 	status: SaveStatus;
 	/**
-	 * 把入口文件换成 `text` 保存成新版本。`saved` 与 `conflict`（这时已改为显示最新版本）之后草稿作废；
-	 * `error`（校验没过、网络等）时草稿保留，可以改了再存。
+	 * 把入口文件换成 `text` 保存成新版本。只有 `saved` 之后草稿才作废。`conflict` 时 `doc` 已换成最新版本，草稿保留；主人确认之后
+	 * 再存才接在它后面，那时又有更新的版本就再冲突一次。`error`（校验没过、网络等）时也保留，可以改了再存。
 	 */
 	save(text: string): Promise<SaveOutcome>;
 	/** 收起保存状态条。 */
@@ -130,7 +131,6 @@ export function useViewerContent(
 				// 能力调用失败时运行时抛出带 code 的错误
 				const code = (e as { code?: unknown } | null)?.code;
 				if (code === "conflict") {
-					setStatus({ kind: "conflict" });
 					try {
 						const latest = (await cap.read()) as {
 							text?: unknown;
@@ -138,22 +138,24 @@ export function useViewerContent(
 							head?: unknown;
 						};
 						if (
-							typeof latest.text === "string" &&
-							typeof latest.version === "number"
-						) {
-							const head =
-								typeof latest.head === "number" ? latest.head : latest.version;
-							setDoc({
-								text: latest.text,
-								version: latest.version,
-								head,
-								base: versionBase(
-									config.root,
-									latest.version,
-									window.location.href,
-								),
-							});
-						}
+							typeof latest.text !== "string" ||
+							typeof latest.version !== "number"
+						)
+							throw e;
+						const head =
+							typeof latest.head === "number" ? latest.head : latest.version;
+						setDoc({
+							text: latest.text,
+							version: latest.version,
+							head,
+							base: versionBase(
+								config.root,
+								latest.version,
+								window.location.href,
+							),
+						});
+						// 与上面同一次更新：提示里写的版本就是确认时接着存的那一版
+						setStatus({ kind: "conflict", version: latest.version });
 					} catch (err) {
 						setStatus({ kind: "failed", message: errorMessage(err) });
 					}

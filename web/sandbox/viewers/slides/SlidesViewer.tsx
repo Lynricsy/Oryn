@@ -17,10 +17,14 @@ import {
 	slideSize,
 	withText,
 } from "../../../src/lib/artifacts/slides";
-import type { ViewerComments } from "../shared/bridge";
+import {
+	editingFocused,
+	useReportUnsaved,
+	type ViewerComments,
+} from "../shared/bridge";
 import type { ViewMode } from "../shared/config";
 import type { ViewerContent } from "../shared/content";
-import { EditBar, SaveStatusBar } from "../shared/EditBar";
+import { ConflictBar, EditBar, SaveStatusBar } from "../shared/EditBar";
 import type { ViewerStrings } from "../shared/strings";
 import { ScaledSlide, SlideView } from "./SlideView";
 
@@ -36,6 +40,8 @@ function isTyping(target: EventTarget | null): boolean {
 	if (!el || typeof el.closest !== "function") return false;
 	return !!el.closest("input, textarea, select, [contenteditable]");
 }
+
+const fileText = (deck: Deck) => `${JSON.stringify(deck, null, 2)}\n`;
 
 export function SlidesViewer({
 	content,
@@ -57,6 +63,12 @@ export function SlidesViewer({
 
 	const deck = draft ?? (parsed?.ok ? parsed.deck : null);
 	const count = deck?.slides.length ?? 0;
+	const saved = parsed?.ok ? parsed.deck : null;
+	const changed = useMemo(
+		() => draft !== null && JSON.stringify(draft) !== JSON.stringify(saved),
+		[draft, saved],
+	);
+	useReportUnsaved(changed);
 	const current = Math.min(index, Math.max(0, count - 1));
 	const interactive = view === null && deck !== null;
 
@@ -177,8 +189,10 @@ export function SlidesViewer({
 	};
 	const save = async () => {
 		if (!draft) return;
-		const outcome = await content.save(`${JSON.stringify(draft, null, 2)}\n`);
-		if (outcome !== "error") setDraft(null);
+		const outcome = await content.save(fileText(draft));
+		if (outcome !== "saved") return;
+		// 保存途中又改过、正在改的留着，接着改
+		if (!editingFocused()) setDraft((d) => (d === draft ? null : d));
 	};
 
 	return (
@@ -230,14 +244,24 @@ export function SlidesViewer({
 				<p className="oryn-s-exit-hint">{strings.exitHint}</p>
 			) : (
 				<>
-					{editing && (
+					{draft && content.status.kind === "conflict" && (
+						<ConflictBar
+							key={content.status.version}
+							version={content.status.version}
+							text={() => fileText(draft)}
+							strings={strings}
+							onDiscard={() => {
+								content.dismiss();
+								setDraft(null);
+							}}
+							onConfirm={() => void save()}
+						/>
+					)}
+					{editing && content.status.kind !== "conflict" && (
 						<EditBar
 							hint={strings.slidesHint}
 							nextVersion={doc.head + 1}
-							dirty={
-								JSON.stringify(draft) !==
-								JSON.stringify(parsed.ok ? parsed.deck : null)
-							}
+							dirty={changed}
 							saving={content.status.kind === "saving"}
 							strings={strings}
 							onDiscard={() => setDraft(null)}

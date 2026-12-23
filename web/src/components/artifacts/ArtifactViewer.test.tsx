@@ -62,7 +62,7 @@ let opened: string[];
 // 能力里的 `office.edit`（配置了 Office 引擎）
 let officeEdit: boolean;
 // 提交评论时 POST 的锚点
-let postedAnchors: { path: string }[];
+let postedAnchors: { path: string; version?: number }[];
 
 let client: QueryClient;
 
@@ -427,6 +427,32 @@ describe("ArtifactViewer", () => {
 				path: "index.html",
 			});
 			expect(await submitComment()).toBe("index.html");
+		});
+
+		it("文档已有更新的版本、页面还没换：评论记在显示着的那一版上", async () => {
+			detail = () =>
+				Response.json({
+					artifact: artifact({ type: "document" }),
+					version: 3,
+					head: 3,
+					threads: [],
+				});
+			const { fromPage } = await mountInComment();
+			fromPage({ kind: "ready", params: {}, path: "document.md", version: 2 });
+			fromPage({
+				kind: "anchor-pick",
+				anchor: {
+					page: null,
+					x: null,
+					y: null,
+					range: null,
+					block: 1,
+					text: "这一段",
+				},
+				at: { x: 10, y: 10 },
+			});
+			await submitComment();
+			expect(postedAnchors[0]?.version).toBe(2);
 		});
 	});
 
