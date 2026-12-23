@@ -12,6 +12,7 @@ import { confirmAction } from "../lib/confirm";
 import type { CommandOf, OmpCommandType, ResponseData } from "../omp/types";
 import { type OmpCommandError, realtime } from "../realtime/socket";
 import { isRecord } from "../tool-render/util";
+import { isThreadBusy } from "./actions";
 import { type RunningTurn, stopTarget } from "./running-turn";
 import { getThreadStore, useThread } from "./stores";
 import { showToast } from "./toasts";
@@ -92,8 +93,10 @@ const turnView = (threadId: string) => getThreadStore(threadId).getState().turn;
 function tellWhenKnown(threadId: string) {
 	const store = getThreadStore(threadId);
 	const done = () => {
-		const { current } = store.getState().turn;
-		if (current === undefined) return false;
+		const state = store.getState();
+		const { current } = state.turn;
+		if (current === undefined || (!current && isThreadBusy(state)))
+			return false;
 		if (current) {
 			told.set(threadId, { id: current.id, at: Date.now() });
 			tell(threadId, i18n.t("stopRun.justLoaded"), current);
@@ -228,6 +231,11 @@ export async function stopRun<T extends StopCommand>(
 	)
 		target = view.current;
 	if (target === undefined) {
+		tellWhenKnown(threadId);
+		return undefined;
+	}
+	// 控制面重启后先知道线程在跑，稍后才取到是哪个回合
+	if (target === null && isThreadBusy(getThreadStore(threadId).getState())) {
 		tellWhenKnown(threadId);
 		return undefined;
 	}
