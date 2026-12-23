@@ -4,13 +4,15 @@
  *   选择）、基线分支；发 POST，只带填了的字段，其余由服务端补默认值；
  * - `overview`（设置「概览」）：同上（没有来源选择；托管项目不显示仓库地址），另有 git 提交身份覆盖；
  * - `environment`（设置「环境」）：默认 provider / orb 类型 / 浏览器 Profile、浅克隆、快照与预热、setup / resume 脚本与「仓库内脚本：有 / 无」。
- * 编辑发 PATCH，只带本分组的字段（空串 = 清除）；服务端只改出现的字段，所以两组分开保存互不影响。响应体就是保存后的项目。
+ * 编辑发 PATCH，只带本分组里改过的字段（空串 = 清除）；没动过的跟着服务端值走，同一字段别处也改了就先让主人选（`lib/field-edits.ts`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
+import type { ParseKeys } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Project, type Schemas, unwrap } from "../../api/client";
 import { qk, useBrowserProfiles, useProviders } from "../../api/queries";
+import { FieldConflicts } from "../../components/settings/FieldConflicts";
 import {
 	type FeaturedGlyphs,
 	GlyphPicker,
@@ -29,10 +31,12 @@ import {
 	tabClass,
 } from "../../components/ui/primitives";
 import type { SetupRun } from "../../lib/env-banner";
+import { type Edits, useFieldEdits } from "../../lib/field-edits";
 import { PROJECT_GLYPHS } from "../../lib/glyphs";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { SnapshotsToggle, WarmOrbsStepper } from "./ProjectAccel";
 import { RepoPicker } from "./RepoPicker";
+import { saveProject } from "./save-project";
 
 export type ProjectForm = Schemas["ProjectCreate"];
 
@@ -83,8 +87,8 @@ function createBody(f: ProjectForm, source: RepoSource): ProjectForm {
 	return body;
 }
 
-/** 编辑：只发本分组的字段，未填一律发空串（清除）。 */
-function patchBody(
+/** 本分组全部字段的 PATCH 值，未填一律是空串（清除）。 */
+function sectionBody(
 	section: Exclude<ProjectSection, "create">,
 	f: ProjectForm,
 ): Schemas["ProjectPatch"] {
@@ -112,6 +116,41 @@ function patchBody(
 		warmOrbs: f.warmOrbs ?? 0,
 	};
 }
+
+/** 编辑：只发改过的字段。没动过的不能带上，表单里的旧值会盖掉别处刚改的。 */
+function patchBody(
+	section: Exclude<ProjectSection, "create">,
+	f: ProjectForm,
+	edits: Edits<ProjectForm>,
+): Schemas["ProjectPatch"] {
+	return Object.fromEntries(
+		Object.entries(sectionBody(section, f)).filter(([k]) => k in edits),
+	);
+}
+
+/** 联动的字段：规格属于 provider；提交者名字与邮箱须一起给。 */
+const FIELD_GROUPS = [
+	["defaultProvider", "defaultOrbType"],
+	["gitAuthorName", "gitAuthorEmail"],
+] as const;
+
+const FIELD_LABEL: Partial<Record<keyof ProjectForm, ParseKeys>> = {
+	name: "projects.name",
+	description: "projects.description",
+	repoUrl: "projects.repoUrl",
+	baseBranch: "projects.baseBranch",
+	icon: "projects.icon",
+	gitAuthorName: "projects.gitAuthorName",
+	gitAuthorEmail: "projects.gitAuthorEmail",
+	defaultProvider: "projects.defaultProvider",
+	defaultOrbType: "projects.defaultOrbType",
+	defaultBrowserProfileId: "projects.defaultBrowserProfile",
+	setupScript: "projects.setupScript",
+	resumeScript: "projects.resumeScript",
+	shallowClone: "projects.shallowClone",
+	snapshots: "accel.snapshotsToggle",
+	warmOrbs: "accel.warmOrbs",
+};
 
 /** 「仓库内脚本：有 / 无」：取自该项目最近一次 setup 运行；无记录时为「未知」。 */
 export function RepoScriptText({
@@ -451,19 +490,23 @@ function EnvironmentFields({
 	);
 }
 
+function ProfileName({ id }: { id: string }): ReactNode {
+	return (
+		useBrowserProfiles().data?.profiles.find((p) => p.id === id)?.name ?? id
+	);
+}
+
 export function ProjectEditor({
 	section,
-	initial,
-	id,
+	project,
 	lastSetup,
 	inDialog = false,
 	onSaved,
 	onCancel,
 }: {
 	section: ProjectSection;
-	initial: ProjectForm;
 	/** 编辑的项目（`create` 以外必填） */
-	id?: string;
+	project?: Project;
 	/** 「环境」分组的「仓库内脚本：有 / 无」 */
 	lastSetup?: SetupRun;
 	/** 放在对话框里：离开由对话框自己拦 */
@@ -473,11 +516,13 @@ export function ProjectEditor({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
-	const [f, setF] = useState<ProjectForm>(initial);
-	// 清空的字段是 undefined，序列化时略去，与没填过相同
-	useUnsaved(!inDialog && JSON.stringify(f) !== JSON.stringify(initial));
+	const form = useFieldEdits(
+		project ? formOf(project) : EMPTY_PROJECT,
+		FIELD_GROUPS,
+	);
+	const { value: f, set } = form;
+	useUnsaved(!inDialog && form.dirty);
 	const save = useAsync();
-	const set: SetField = (k, v) => setF((prev) => ({ ...prev, [k]: v }));
 	// 新建页的仓库来源；切换时清掉已填的仓库地址
 	const [source, setSource] = useState<RepoSource>("existing");
 	const pickSource = (s: RepoSource) => {
@@ -502,18 +547,15 @@ export function ProjectEditor({
 							api.POST("/api/v1/projects", { body: createBody(f, source) }),
 						);
 					else {
-						if (!id) throw new Error("ProjectEditor: 编辑需要项目 id");
-						saved = await unwrap(
-							api.PATCH("/api/v1/projects/{id}", {
-								params: { path: { id } },
-								body: patchBody(section, f),
-							}),
+						if (!project) throw new Error("ProjectEditor: 编辑需要项目");
+						saved = await saveProject(project, form, formOf, (next) =>
+							patchBody(section, next, form.edits),
 						);
 					}
 					await qc.invalidateQueries({ queryKey: qk.projects });
 				});
-				const project = saved;
-				if (ok && project) leaveNow(() => onSaved(project));
+				const next = saved;
+				if (ok && next) leaveNow(() => onSaved(next));
 			}}
 		>
 			{section === "environment" ? (
@@ -528,11 +570,26 @@ export function ProjectEditor({
 			{section === "overview" && (
 				<GitIdentityFields f={f} set={set} pairOk={gitPairOk} />
 			)}
+			{form.conflicts.length > 0 && (
+				<div className="sm:col-span-2">
+					<FieldConflicts
+						form={form}
+						label={(k) => t(FIELD_LABEL[k] ?? "projects.name")}
+						show={(k, v) =>
+							k === "defaultBrowserProfileId" && typeof v === "string" ? (
+								<ProfileName id={v} />
+							) : undefined
+						}
+					/>
+				</div>
+			)}
 			<div className="flex gap-2 sm:col-span-2">
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={save.busy || !nameOk || !gitPairOk}
+					disabled={
+						save.busy || !nameOk || !gitPairOk || form.conflicts.length > 0
+					}
 				>
 					{section === "create" ? t("common.create") : t("common.save")}
 				</Button>

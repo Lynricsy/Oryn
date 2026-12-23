@@ -1,6 +1,7 @@
 /**
  * 项目设置（M24，`/projects/<id>/settings/<分组>`）：纸面内左导航 + 右内容；窄屏是一页分组列表，点进去看该组内容，
  * 靠面包屑里的「设置」回到列表。宽屏没有分组时落到「概览」，不认识的分组也落到「概览」。
+ * 两种布局里分组内容在 React 树的同一个位置：旋转屏幕、调整窗口宽度时表单不重建，写到一半的内容与光标都在。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -81,8 +82,42 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 				...(tab ? [{ label: t(`projectSettings.tabs.${tab}`) }] : []),
 			]}
 		>
-			{compact ? (
-				Body ? (
+			<div
+				data-testid={compact ? undefined : "project-settings"}
+				className={
+					compact
+						? ""
+						: "grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-5"
+				}
+			>
+				{!compact && (
+					<nav
+						data-testid="project-settings-nav"
+						aria-label={t("projectSettings.nav")}
+						className="sticky top-0 flex flex-col gap-0.5"
+					>
+						{SETTINGS_TABS.map((k) => (
+							<NavLink
+								key={k}
+								to={`${base}/${k}`}
+								className={({ isActive }) =>
+									`flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg"}`
+								}
+							>
+								<Icon
+									name={TAB_ICON[k]}
+									size={15}
+									aria-hidden
+									className="shrink-0"
+								/>
+								<span className="min-w-0 truncate">
+									{t(`projectSettings.tabs.${k}`)}
+								</span>
+							</NavLink>
+						))}
+					</nav>
+				)}
+				{Body ? (
 					<div className="flex min-w-0 flex-col gap-3">
 						<Body project={project} />
 					</div>
@@ -117,42 +152,8 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 							</ul>
 						</Card>
 					</div>
-				)
-			) : (
-				<div
-					data-testid="project-settings"
-					className="grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-5"
-				>
-					<nav
-						data-testid="project-settings-nav"
-						aria-label={t("projectSettings.nav")}
-						className="sticky top-0 flex flex-col gap-0.5"
-					>
-						{SETTINGS_TABS.map((k) => (
-							<NavLink
-								key={k}
-								to={`${base}/${k}`}
-								className={({ isActive }) =>
-									`flex h-8 items-center gap-2 rounded-md px-2 text-sm transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg"}`
-								}
-							>
-								<Icon
-									name={TAB_ICON[k]}
-									size={15}
-									aria-hidden
-									className="shrink-0"
-								/>
-								<span className="min-w-0 truncate">
-									{t(`projectSettings.tabs.${k}`)}
-								</span>
-							</NavLink>
-						))}
-					</nav>
-					<div className="flex min-w-0 flex-col gap-3">
-						{Body && <Body project={project} />}
-					</div>
-				</div>
-			)}
+				)}
+			</div>
 		</ProjectShell>
 	);
 }

@@ -6,15 +6,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Project } from "../../api/client";
 import { projects, providers } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
-import { formOf, ProjectEditor } from "./ProjectEditor";
+import { ProjectEditor } from "./ProjectEditor";
 
 const PRJ = {
 	...projects[0],
 	defaultProvider: "A",
 	defaultOrbType: "shared",
-} as Parameters<typeof formOf>[0];
+} as Project;
 const base = providers[0];
 const orbType = (name: string) => ({ name, cpus: 1, memoryMB: 1024 });
 // A 有 a-only 与 shared，B 有 b-only 与 shared，C 只有 c-only
@@ -83,8 +84,7 @@ async function switchAndSave(...picks: string[]) {
 			<MemoryRouter>
 				<ProjectEditor
 					section="environment"
-					initial={formOf(PRJ)}
-					id={PRJ.id}
+					project={PRJ}
 					onSaved={() => undefined}
 					onCancel={() => undefined}
 				/>

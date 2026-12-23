@@ -2359,6 +2359,7 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"project_changed": "项目刚在别处改过，请再保存一次",
 		"rate_limited": "请求过于频繁，请稍后再试",
 		"rate_limited_after": "请求过于频繁，请 {{s}} 秒后再试",
 		"unauthorized": "登录已失效，请重新登录",
@@ -9003,6 +9004,15 @@
 			"usage_one": "近 7 天 {{cost}} · {{count}} 个回合",
 			"usage_other": "近 7 天 {{cost}} · {{count}} 个回合"
 		}
+	},
+	"fieldConflict": {
+		"title": "「{{label}}」在别处也改过了，选一份再保存",
+		"theirs": "别处改成了",
+		"empty": "（空）",
+		"on": "开",
+		"off": "关",
+		"takeTheirs": "用别处的",
+		"keepMine": "保留我写的"
 	},
 	"projectSettings": {
 		"title": "设置",

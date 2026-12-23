@@ -2359,6 +2359,7 @@
 		"useRecoveryCode": "Use a recovery code"
 	},
 	"errors": {
+		"project_changed": "The project was just changed elsewhere. Save again",
 		"rate_limited": "Too many attempts — please try again shortly",
 		"rate_limited_after": "Too many attempts — try again in {{s}}s",
 		"unauthorized": "Your session has expired — please sign in again",
@@ -9003,6 +9004,15 @@
 			"usage_one": "Last 7 days {{cost}} · {{count}} turn",
 			"usage_other": "Last 7 days {{cost}} · {{count}} turns"
 		}
+	},
+	"fieldConflict": {
+		"title": "“{{label}}” was also changed elsewhere. Pick one before saving",
+		"theirs": "Changed elsewhere to",
+		"empty": "(empty)",
+		"on": "On",
+		"off": "Off",
+		"takeTheirs": "Use theirs",
+		"keepMine": "Keep mine"
 	},
 	"projectSettings": {
 		"title": "Settings",
