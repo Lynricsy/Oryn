@@ -143,24 +143,27 @@ func (s *Service) CreateAccessToken(ctx context.Context, in AccessTokenInput) (d
 }
 
 // AccessTokenByToken 校验访问令牌 `oat_…`：哈希存在、未吊销、未过期（expires_at 为空按无效处理），
-// 按 deviceTouchEvery 节流更新 last_used_at。每次都查库，不做缓存。
-func AccessTokenByToken(ctx context.Context, st *store.Store, tok string) (Principal, bool) {
+// 按 deviceTouchEvery 节流更新 last_used_at。每次都查库，不做缓存。ok=false 只表示令牌确实无效；读库失败返回错误。
+func AccessTokenByToken(ctx context.Context, st *store.Store, tok string) (p Principal, ok bool, err error) {
 	if ids.TokenPrefix(tok) != AccessTokenPrefix {
-		return Principal{}, false
+		return Principal{}, false, nil
 	}
 	row, err := st.Reader().GetAccessTokenByHash(ctx, ids.Hash(tok))
 	now := time.Now()
-	if err != nil || !accessTokenLive(row, now) {
-		return Principal{}, false
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !accessTokenLive(row, now)) {
+		return Principal{}, false, nil
+	}
+	if err != nil {
+		return Principal{}, false, err
 	}
 	scopes, err := ParseScopes(strings.Fields(row.Scopes))
 	if err != nil || scopes == 0 {
-		return Principal{}, false
+		return Principal{}, false, nil
 	}
 	if row.LastUsedAt == nil || now.Sub(time.UnixMilli(*row.LastUsedAt)) >= deviceTouchEvery {
 		_ = st.Q.TouchAccessToken(ctx, db.TouchAccessTokenParams{LastUsedAt: now.UnixMilli(), ID: row.ID})
 	}
-	return Principal{Kind: KindToken, ID: row.ID, Scopes: scopes}, true
+	return Principal{Kind: KindToken, ID: row.ID, Scopes: scopes}, true, nil
 }
 
 // accessTokenLive 报告令牌行此刻是否可用：未吊销且未过期。

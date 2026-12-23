@@ -10,11 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -424,25 +427,25 @@ func (s *Service) Features(orbID string) (string, []string) {
 }
 
 // orbForToken 按 link / whoami 的 Bearer 令牌找到 orb：oot_ → 按哈希找 orb；ort_ → 按哈希找未停用的 runner provider，
-// 再取它的常驻 orb。其余前缀、未知或已吊销的令牌返回错误。
+// 再取它的常驻 orb。其余前缀、未知或已吊销的令牌返回 link.ErrUnauthorized；其它错误是暂时查不到，不说明令牌无效。
 func (s *Service) orbForToken(ctx context.Context, token string) (db.Orb, error) {
 	switch ids.TokenPrefix(token) {
 	case "oot":
 		o, err := s.st.Q.GetOrbByTokenHash(ctx, ids.Hash(token))
 		if errors.Is(err, sql.ErrNoRows) {
-			return o, errors.New("unknown orb token")
+			return o, fmt.Errorf("%w: unknown orb token", link.ErrUnauthorized)
 		}
 		return o, err
 	case "ort":
 		p, err := s.st.Q.GetProviderByTokenHash(ctx, ids.Hash(token))
 		if errors.Is(err, sql.ErrNoRows) {
-			return db.Orb{}, errors.New("unknown runner token")
+			return db.Orb{}, fmt.Errorf("%w: unknown runner token", link.ErrUnauthorized)
 		}
 		if err != nil {
 			return db.Orb{}, err
 		}
 		if p.Driver != DriverRunner || p.DisabledAt != nil {
-			return db.Orb{}, errors.New("runner token revoked")
+			return db.Orb{}, fmt.Errorf("%w: runner token revoked", link.ErrUnauthorized)
 		}
 		r, err := s.st.Q.GetRunnerByProvider(ctx, p.ID)
 		if err != nil {
@@ -450,7 +453,7 @@ func (s *Service) orbForToken(ctx context.Context, token string) (db.Orb, error)
 		}
 		return s.st.Q.GetOrb(ctx, r.OrbID)
 	}
-	return db.Orb{}, errors.New("not an orb or runner token")
+	return db.Orb{}, fmt.Errorf("%w: not an orb or runner token", link.ErrUnauthorized)
 }
 
 // orbLinkAcceptable 按 orb 种类判断是否接受 link：runner 接受 stopped / connecting / ready（接入即上线），其余同 linkAcceptable。
@@ -689,7 +692,7 @@ func (s *Service) stopRunnerOffline(orbID string) {
 }
 
 // WhoamiHandler 返回 GET /orb/v1/whoami 的处理器：Bearer oot_… | ort_… → 200 OrbWhoami{orbId, kind}；
-// 令牌无效、已吊销或其 orb 已删除 → 401 unauthorized。
+// 令牌无效、已吊销或其 orb 已删除 → 401 unauthorized；暂时查不到 → 503 temporarily_unavailable。
 func (s *Service) WhoamiHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -705,6 +708,12 @@ func (s *Service) WhoamiHandler() http.Handler {
 			return
 		}
 		o, err := s.orbForToken(r.Context(), strings.TrimSpace(v[len(prefix):]))
+		if err != nil && !errors.Is(err, link.ErrUnauthorized) {
+			e := auth.Unavailable(err)
+			w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
+			writeJSON(w, e.Status, apigen.Error{Code: e.Code, Message: e.Message})
+			return
+		}
 		if err != nil || o.State == StateDeleted || o.State == StateDeleting || o.DeletedAt != nil {
 			writeJSON(w, http.StatusUnauthorized, apigen.Error{Code: "unauthorized", Message: "invalid token"})
 			return
