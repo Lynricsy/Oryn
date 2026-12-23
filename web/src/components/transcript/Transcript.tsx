@@ -1617,7 +1617,9 @@ export const Transcript = memo(function Transcript({
 		restore.current = null;
 		if (fromBottom === null || !el) return;
 		el.scrollTop = el.scrollHeight - fromBottom;
-	}, [windowStart]);
+		// 滚动事件要晚一步才到：先对齐虚拟列表记的偏移，否则随后挂上的行测高时，它按旧偏移加补偿写回，阅读位置就跳了
+		virtualizer.scrollOffset = el.scrollTop;
+	}, [windowStart, virtualizer]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂载时定一次起始位置
 	useEffect(() => {
