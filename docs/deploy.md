@@ -875,8 +875,7 @@ workspace: { reclaim_after: "168h", reclaim_notice: "72h", archive_retention: "0
 
 校验失败时 orynd 拒绝启动，错误以 `workspace.` 开头。四项都可以在「设置 → 控制面」覆盖，不用重启，下一轮对账（每 60 秒）生效；同一组下方的「备份用量」行（`GET /api/v1/workspace-archives/usage`）显示已用 / 上限、份数、等待回收的 orb 数与最近至多 10 条失败。
 
-- **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `no_sandbox`）；再维护唤醒这台 orb（不拉起 agent，等它就绪至多 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 在一个事务里复核期间没人用过并删盘。任何一步失败都保留 orb、让它重新停机，这台 orb 24 小时内不再试（只记在内存里，重启后会再试一次）。
-- **resume 会被执行**：维护唤醒与普通唤醒一样运行项目的 `.oryn/resume`（不跑 setup）。resume 按约定必须快速、幂等、没有对外副作用；如果它会推送、发通知或改外部状态，每次回收都会触发一次。
+- **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `no_sandbox`）；再维护唤醒这台 orb（只连上，不跑 resume、不起服务与 agent；至多等 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 在一个事务里复核期间没人用过并删盘。任何一步失败都保留 orb、让它重新停机，这台 orb 24 小时内不再试（只记在内存里，重启后会再试一次）。
 - **删盘前验收需要沙箱后端**：验收在一台 `purpose = restore_check` 的沙箱里导入备份并逐项比对，全部一致才删盘。所以必须 `sandbox.enabled: true`（默认），且至少一个在线 provider 在 `provider.yaml` 里开启了沙箱（docker 见第 5 节、Firecracker 见第 12 节的「Agent 沙箱（M30）」）；provider 默认不提供沙箱，**不配置就永远不回收**，用量行一直显示「没有可用的沙箱做删盘前验收」。验收沙箱零凭据、`network = none`，计入 `sandbox.max_total`、不计 `max_per_orb`，硬寿命取 `min(sandbox.max_lifetime, 2h)`，用完即销毁（`destroy_reason = restore_check_done`）；它是控制面内部资源，orb 里的 agent 与主人都看不到（`oryn sandbox ls` 不列出，`oryn sandbox rm` 回「不存在」），所以回收进行时全局在用的沙箱数可能比列表多一台，`max_total` 设得太紧会让 agent 建沙箱偶尔撞上 `quota_total`。
 - **验收沙箱的磁盘**：备份要在沙箱里完整导入一次。Firecracker 沙箱盘就是 provider 级的 `disk_gb`（默认 40），工作区比它大时验收失败（`verify_failed`），表现为这台 orb 永不回收，而不是丢数据。
 - **镜像要新**：导出、导入与比对是 orbd 的 `workspace-archive` 特性。升级到 M39 后重建 provider 镜像（`make image` 或拉新的 GHCR 镜像；Firecracker 重装根盘），否则验收沙箱里的 orbd 不认识导入（`verify_failed`）。跨 provider 热换要求来源与目标的 orbd 都是新版。

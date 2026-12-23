@@ -583,6 +583,8 @@ func (s *Service) advance(orbID string) {
 // 快照拍完（无论发布成败）再单独 resume.run，快照里只留 setup 的产物；resume 的运行记录由 orbd 照常经 setup.result
 // 上报。拍快照或 resume 期间 link 断开（sysbox 快照会停机再启动）则退回 connecting 由新 link 重跑本阶段：完成标记
 // 已在，setup 不再执行、也就不再发布，deferResume 照旧，resume 随后补上。
+//
+// 工作区正在保存或等着导入的 orb 在这里搁置，见 hold.go。
 func (s *Service) runPhase(l *orbLink) {
 	select {
 	case <-l.prepared:
@@ -603,6 +605,15 @@ func (s *Service) runPhase(l *orbLink) {
 	}
 	if l.sandbox {
 		s.sandboxReady(ctx, l)
+		return
+	}
+	held, err := s.hold(ctx, l.orbID)
+	if err != nil {
+		slog.Warn("开始 setup / resume 之前读取搁置状态失败，由周期对账重来", "orb", l.orbID, "err", err)
+		return
+	}
+	if held == holdSource {
+		slog.Info("orb 的工作区正在保存，不启动服务与 agent", "orb", l.orbID)
 		return
 	}
 	everReady, err := s.st.Q.OrbEverReady(ctx, l.orbID)
@@ -663,8 +674,13 @@ func (s *Service) runPhase(l *orbLink) {
 		plan.Params.Repo.Update = new(true)
 	}
 	pristine := phase == StateSettingUp
-	deferResume := pristine && method == apigen.MethodSetupRun && slices.Contains(l.hello.Features, FeatureSetupDeferResume) &&
-		s.mayPublish(ctx, orb, hash)
+	canDefer := slices.Contains(l.hello.Features, FeatureSetupDeferResume)
+	if held == holdTarget && !canDefer {
+		fail("orbd does not support importing a workspace before resume (setup-defer-resume)")
+		return
+	}
+	deferResume := held == holdTarget ||
+		pristine && method == apigen.MethodSetupRun && canDefer && s.mayPublish(ctx, orb, hash)
 	if deferResume {
 		plan.Params.DeferResume = new(true)
 	}
@@ -709,6 +725,10 @@ func (s *Service) runPhase(l *orbLink) {
 	if s.afterSetupSnapshot(ctx, l, orb, res, pristine, claimed, hash) && l.ctl.Err() != nil {
 		// 提交快照期间容器被暂停或停机、link 断开：由新 link 重跑本阶段（完成标记已在，不会再次发布）。
 		linkLost("快照")
+		return
+	}
+	if held == holdTarget && !s.awaitImport(ctx, l) {
+		linkLost("等待导入工作区")
 		return
 	}
 	if deferResume {

@@ -267,9 +267,11 @@ type Service struct {
 	// advancing 是各 orb 正在推进状态的流程数（hello 处理、setup / resume、runner 配置下发与等待重试）；pausing 是正在跑的
 	// 「shutdown → 入队 pause / delete」，键为「orb/操作」。周期对账据此只处理没有流程在管的 orb（见 reconcile）。
 	advancing map[string]int
-	pausing   map[string]bool
-	egress    map[string]*egressServer
-	policies  map[string]egress.Policy
+	// awaiting 是已跑完 setup、等着导入工作区的 orb（hold.go）。
+	awaiting map[string]bool
+	pausing  map[string]bool
+	egress   map[string]*egressServer
+	policies map[string]egress.Policy
 	// policyGen 是出站策略的代际：InvalidateProjectPolicies 每次加一，读配置之前取的代际已变的策略不写入 policies
 	// （见 egress.go setPolicy）。
 	policyGen uint64
@@ -372,7 +374,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		gates: map[string]*writeGate{},
 		cfg:   cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
-		wakeAfter: map[string]bool{}, advancing: map[string]int{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
+		wakeAfter: map[string]bool{}, advancing: map[string]int{}, awaiting: map[string]bool{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
 		reqs:      map[string]RequestFunc{}, notifies: map[string]NotifyFunc{}, streams: map[string]StreamFunc{},
 		userTouched: map[string]*userTouch{},
@@ -525,13 +527,13 @@ func (s *Service) transitionTx(ctx context.Context, orbID, from, to string, deta
 			}
 		}
 		if to == StateFailed {
-			// 回收的维护唤醒期间失败（还有导出 / 验收中的 reclaim 归档）：记进失败事件，线程服务据此不把线程标成出错。
-			// 回收方自己记失败、让 orb 留在原处；之后用户唤醒再失败时归档已结束，照常报错。
-			under, err := q.OrbUnderReclaim(ctx, orbID)
+			// 为保存工作区而唤醒的期间失败（闲置回收、跨 provider 更换的来源）：记进失败事件，线程服务据此不把线程标成出错。
+			// 发起保存的一方自己记失败、让 orb 留在原处；之后用户唤醒再失败时保存已结束，照常报错。
+			held, err := q.OrbWorkspaceHold(ctx, orbID)
 			if err != nil {
 				return err
 			}
-			if under != 0 {
+			if held == holdSource {
 				detail[DetailMaintenance] = true
 			}
 		}
@@ -817,7 +819,18 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 	var t *time.Timer
 	t = time.AfterFunc(s.cfg.ConnectTimeout, func() {
 		ctx := context.Background()
-		moved, err := s.settle(ctx, orbID, StateConnecting, StateFailed, map[string]any{"reason": "no hello within connect timeout"})
+		var moved bool
+		var err error
+		if l, _ := s.managed(orbID); l != nil {
+			// 已经连上、停在 connecting 的是正在保存工作区的 orb（hold.go）：不算没连上
+			var h string
+			if h, err = s.hold(ctx, orbID); h == holdSource {
+				return
+			}
+		}
+		if err == nil {
+			moved, err = s.settle(ctx, orbID, StateConnecting, StateFailed, map[string]any{"reason": "no hello within connect timeout"})
+		}
 		if err != nil {
 			// 摘掉已到期的计时器：周期对账看到 connecting 却没有计时器，会重新计时
 			s.mu.Lock()
@@ -1358,13 +1371,13 @@ func (s *Service) stopTx(ctx context.Context, orbID, from, reason string, guard 
 	return s.transitionTx(ctx, orbID, from, StateStopping, map[string]any{"reason": reason}, opts)
 }
 
-// afterStop 发布 stopTx 的结果，并为 ready → stopping 启动 shutdown → pause{stop}。
+// afterStop 发布 stopTx 的结果，并为 ready / connecting → stopping 启动 shutdown → pause{stop}。
 func (s *Service) afterStop(ch *change) {
 	if ch == nil {
 		return
 	}
 	s.publish(ch)
-	if ch.from == StateReady {
+	if ch.from == StateReady || ch.from == StateConnecting {
 		s.shutdownThenPauseStop(ch.orb.ID, 0)
 	}
 }

@@ -31,18 +31,23 @@ WHERE a.state = 'ready' AND s.kind = 'restore'
 -- name: ListArchivesByState :many
 SELECT * FROM workspace_archives WHERE state = @state ORDER BY started_at, id;
 
--- The orb's archive still in progress (exporting / verifying): it doubles as the "under maintenance" mark, so the
--- thread service skips scheduleStart and EvaluateIdle skips the orb while it exists.
+-- The orb's archive still in progress (exporting / verifying): one at a time per orb.
 -- name: GetActiveArchiveByOrb :one
 SELECT * FROM workspace_archives
 WHERE orb_id = @orb_id AND state IN ('exporting', 'verifying')
 ORDER BY started_at DESC LIMIT 1;
 
--- Whether the orb is inside a reclaim's maintenance window (a reclaim archive still exporting / verifying). Read by the
--- orbs service when the orb fails, inside the same transaction, to mark the failure as a maintenance one.
--- name: OrbUnderReclaim :one
-SELECT CAST(EXISTS (SELECT 1 FROM workspace_archives
-                    WHERE orb_id = @orb_id AND purpose = 'reclaim' AND state IN ('exporting', 'verifying')) AS INTEGER);
+-- Whether the orb must stay quiet for its workspace: 'source' while it is being saved (an archive in progress, or a
+-- cross-provider move past the quiesce that has not ended), 'target' while it waits for a saved workspace to be
+-- imported, '' otherwise. A held orb gets no resume, no services and no agent.
+-- name: OrbWorkspaceHold :one
+SELECT CAST(CASE
+    WHEN EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = @orb_id AND a.state IN ('exporting', 'verifying'))
+      OR EXISTS (SELECT 1 FROM swap_ops s WHERE s.from_orb_id = @orb_id AND s.kind = 'transfer'
+                 AND s.finished_at IS NULL AND s.stage != 'quiesce') THEN 'source'
+    WHEN EXISTS (SELECT 1 FROM swap_ops s WHERE s.to_orb_id = @orb_id AND s.kind IN ('transfer', 'restore')
+                 AND s.finished_at IS NULL AND s.stage IN ('create_orb', 'import')) THEN 'target'
+    ELSE '' END AS TEXT);
 
 -- Records the finished export (ciphertext size, plaintext sha256, orbd manifest) and moves on to @state
 -- (reclaim to verifying, transfer to ready). 0 rows = the export was aborted meanwhile.
