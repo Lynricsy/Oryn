@@ -189,6 +189,12 @@ export class RealtimeClient {
 	private readonly subs = new Map<string, number>();
 	/** 带 `tail` 订阅的线程 → 窗口条数（M19）。 */
 	private readonly tails = new Map<string, number>();
+	/**
+	 * 补发还没到齐的线程 → 快照的 lastSeq。服务端按 seq 从旧到新分批补发，逐批落地会让页面从旧内容一路刷到最新；
+	 * 期间该线程的消息留在 `batch` 里（顺序不变），补到这个 seq 才一次写入 store。退订也不清除：在途的批次要接着攒，
+	 * 单独落地会在条目里留下缺口。
+	 */
+	private readonly replays = new Map<string, number>();
 	/** 想看的线程（线程页挂载时设置）；实际发出的见 `effectiveFocus`。 */
 	private focused: string | null = null;
 	/** 最近一次发出的 focus（`undefined` = 本连接尚未发过）。 */
@@ -990,6 +996,11 @@ export class RealtimeClient {
 			this.ws = null;
 			this.sentFocus = undefined;
 		}
+		// 没到齐的补发先并入已到的几批：重连后从这里续传，不必整窗重来
+		if (this.replays.size > 0) {
+			this.replays.clear();
+			this.flush();
+		}
 		this.clearPresenceTimers();
 		clearInterval(this.pingTimer);
 		this.pingTimer = undefined;
@@ -1315,6 +1326,11 @@ export class RealtimeClient {
 		});
 	}
 
+	/** 补发不会再到齐（服务端撤销、转录重置）：已到的几批立即并入 store，从那里续传。 */
+	private endReplay(threadId: string) {
+		if (this.replays.delete(threadId)) this.flush();
+	}
+
 	/** 重新订阅一个线程（拿权威快照恢复待答 UI 等状态）；未订阅则无操作。 */
 	resync(threadId: string) {
 		if (!this.subs.has(threadId)) return;
@@ -1509,9 +1525,24 @@ export class RealtimeClient {
 			case "thread.snapshot":
 				indexStore.getState().upsertThread(msg.thread);
 				if (msg.orb) acceptOrbPush(msg.orb);
+				// 上一次补发没到齐就重新订阅了：攒着的几批作废。攒批期间 store 的游标没动过，新的补发从同一处（或更早）补起
+				if (this.replays.delete(msg.threadId)) {
+					const held = this.batch.get(msg.threadId);
+					if (held)
+						this.batch.set(
+							msg.threadId,
+							held.filter((m) => m.type !== "entries"),
+						);
+				}
 				this.enqueue(msg.threadId, { type: "thread.snapshot", snapshot: msg });
 				// 终端同步读 store 里的就绪前提：先落地快照
 				this.flush();
+				// 落后于快照：服务端随后补发，总以一条 lastSeq 到快照 lastSeq 的 entries 收尾
+				if (this.subs.has(msg.threadId)) {
+					const s = peekThreadStore(msg.threadId)?.getState();
+					if (s && s.lastSeq < msg.lastSeq)
+						this.replays.set(msg.threadId, msg.lastSeq);
+				}
 				// 副作用按落地后的 store 判断（快照沿用本地 btw，是否有未终结的一轮要看它）
 				{
 					const s = peekThreadStore(msg.threadId)?.getState();
@@ -1529,6 +1560,9 @@ export class RealtimeClient {
 				}
 				return;
 			case "entries": {
+				const target = this.replays.get(msg.threadId);
+				if (target !== undefined && msg.lastSeq >= target)
+					this.replays.delete(msg.threadId);
 				// 首次打开线程或 fullReplay 补发时跳过 14ms 流式节流，尽快上屏
 				const st = peekThreadStore(msg.threadId)?.getState();
 				const urgent = !st || st.entries.length === 0 || st.awaitingReplay;
@@ -1542,6 +1576,7 @@ export class RealtimeClient {
 					type: "transcript.reset",
 					transcriptRev: msg.transcriptRev,
 				});
+				this.endReplay(msg.threadId);
 				this.resync(msg.threadId);
 				return;
 			case "plan.resolved":
@@ -1570,6 +1605,8 @@ export class RealtimeClient {
 					return;
 				}
 				const frame = msg.frame as OmpFrame;
+				// 实时帧在补发结束之后才放出：收到它就不再等
+				this.replays.delete(msg.threadId);
 				this.enqueue(msg.threadId, { type: "frame", frame });
 				for (const eff of effectsOf(frame))
 					this.scheduleEffect(msg.threadId, eff);
@@ -1752,6 +1789,7 @@ export class RealtimeClient {
 				}
 				// 订阅临时失败：自动重订阅，不弹错误
 				if (msg.code === "sub_failed" && msg.threadId) {
+					this.endReplay(msg.threadId);
 					this.retrySub(msg.threadId);
 					return;
 				}
@@ -1790,6 +1828,7 @@ export class RealtimeClient {
 			this.batch.set(threadId, list);
 		}
 		list.push(m);
+		if (this.replays.has(threadId)) return;
 		if (this.flushScheduled) {
 			// 若紧急补发到达时正被 14ms 节流计时器拦住，立即改挂下一帧
 			if (
@@ -1872,6 +1911,10 @@ export class RealtimeClient {
 		const batch = this.batch;
 		this.batch = new Map();
 		for (const [threadId, messages] of batch) {
+			if (this.replays.has(threadId)) {
+				this.batch.set(threadId, messages);
+				continue;
+			}
 			// 未订阅且 store 已淘汰 / 删除：退订前在途的消息无人消费，丢弃，免得用残缺补发重建 store（重进时从头补发）
 			const store = this.subs.has(threadId)
 				? getThreadStore(threadId)

@@ -263,6 +263,134 @@ describe("RealtimeClient", () => {
 		expect(ws.subs().at(-1)).not.toHaveProperty("tail");
 	});
 
+	describe("一次补发分几批到达：攒齐后一次落地，看不到从旧到新逐段刷出来", () => {
+		const page = (from: number, to: number, threadId = TID): Json => ({
+			type: "entries",
+			threadId,
+			entries: Array.from({ length: to - from + 1 }, (_, i) => entry(from + i)),
+			lastSeq: to,
+		});
+		/** 记下 store 每次变化后的末条 seq（相邻去重）：页面贴底时露出的就是它。 */
+		function watchTail() {
+			const seen: (number | undefined)[] = [];
+			const off = getThreadStore(TID).subscribe((s) => {
+				const last = s.entries.at(-1)?.seq;
+				if (seen.at(-1) !== last) seen.push(last);
+			});
+			return { seen, off };
+		}
+
+		it("首次打开：期间别的线程照常落地，本线程只出现一次最新内容", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID, { tail: 600 });
+			const { seen, off } = watchTail();
+			ws.recv(snapshot({ lastSeq: 5400, windowStart: 4800 }));
+			for (const from of [4801, 5001]) {
+				ws.recv(page(from, from + 199));
+				// 别的消息触发的写入不带出半截补发
+				client.flush();
+			}
+			expect(getThreadStore(TID).getState()).toMatchObject({
+				awaitingReplay: true,
+				entries: [],
+			});
+			ws.recv(page(5201, 5400));
+			client.flush();
+			off();
+			expect(seen.filter((x) => x !== undefined)).toEqual([5400]);
+			expect(getThreadStore(TID).getState()).toMatchObject({
+				awaitingReplay: false,
+				lastSeq: 5400,
+				windowStart: 4800,
+			});
+			expect(getThreadStore(TID).getState().entries).toHaveLength(600);
+			// 之后的实时条目照常逐条落地
+			ws.recv(page(5401, 5401));
+			client.flush();
+			expect(getThreadStore(TID).getState().lastSeq).toBe(5401);
+		});
+
+		it("有缓存时续传：旧条目先留着，缺的几批一次并入", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID, { tail: 600 });
+			ws.recv(snapshot({ lastSeq: 3 }));
+			ws.recv(page(1, 3));
+			client.flush();
+			client.resync(TID);
+			const { seen, off } = watchTail();
+			ws.recv(snapshot({ lastSeq: 303 }));
+			ws.recv(page(4, 203));
+			client.flush();
+			expect(getThreadStore(TID).getState().lastSeq).toBe(3);
+			ws.recv(page(204, 303));
+			client.flush();
+			off();
+			expect(seen).toEqual([3, 303]);
+		});
+
+		it("没加载完就离开又回来：不露出半截，在途的旧批次不留缺口", async () => {
+			const ws = await connected(client);
+			const unsub = client.subscribe(TID, { tail: 600 });
+			const { seen, off } = watchTail();
+			ws.recv(snapshot({ lastSeq: 600 }));
+			ws.recv(page(1, 200));
+			unsub();
+			client.subscribe(TID, { tail: 600 });
+			expect(ws.subs().at(-1)).toMatchObject({ afterSeq: 0 });
+			// 服务端处理退订之前已发出的一批，之后才是第二次订阅的应答
+			ws.recv(page(201, 400));
+			client.flush();
+			ws.recv(snapshot({ lastSeq: 600 }));
+			for (const from of [1, 201, 401]) ws.recv(page(from, from + 199));
+			client.flush();
+			off();
+			expect(seen.filter((x) => x !== undefined)).toEqual([600]);
+			expect(
+				getThreadStore(TID)
+					.getState()
+					.entries.map((e) => e.seq),
+			).toEqual(Array.from({ length: 600 }, (_, i) => i + 1));
+		});
+
+		it("离开后旧订阅的批次在途中到齐：整窗落地，重进从最新处续传", async () => {
+			const ws = await connected(client);
+			const unsub = client.subscribe(TID, { tail: 600 });
+			ws.recv(snapshot({ lastSeq: 400 }));
+			ws.recv(page(1, 200));
+			unsub();
+			ws.recv(page(201, 400));
+			client.flush();
+			client.subscribe(TID, { tail: 600 });
+			expect(ws.subs().at(-1)).toMatchObject({ afterSeq: 400 });
+			expect(getThreadStore(TID).getState().entries).toHaveLength(400);
+		});
+
+		it("中途断线：已到的几批保留，重连从它们之后续传", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID, { tail: 600 });
+			ws.recv(snapshot({ lastSeq: 600 }));
+			ws.recv(page(1, 200));
+			ws.recv(page(201, 400));
+			ws.drop();
+			const again = await connected(client);
+			expect(again.subs().at(-1)).toMatchObject({ afterSeq: 400 });
+		});
+
+		it("中途转录被重写：已到的旧条目不会在重置之后又冒出来", async () => {
+			const ws = await connected(client);
+			client.subscribe(TID, { tail: 600 });
+			ws.recv(snapshot({ lastSeq: 400 }));
+			ws.recv(page(1, 200));
+			ws.recv({ type: "transcript.reset", threadId: TID, transcriptRev: 2 });
+			expect(ws.subs().at(-1)).toMatchObject({ afterSeq: 0, transcriptRev: 2 });
+			expect(getThreadStore(TID).getState().entries).toEqual([]);
+			ws.recv(snapshot({ lastSeq: 2, transcriptRev: 2 }));
+			ws.recv(page(1, 2));
+			client.flush();
+			expect(getThreadStore(TID).getState().entries).toHaveLength(2);
+		});
+	});
+
 	it("fullReplay 快照作废缓存条目：补发到达前暂留显示，首批补发到达时换掉", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);
