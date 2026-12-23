@@ -369,7 +369,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	for _, n := range strings.Split(subs, ",") {
 		asked := time.Now()
-		require.Eventually(t, func() bool {
+		ok := assert.Eventually(t, func() bool {
 			if r.llm.started(n) {
 				return true
 			}
@@ -379,6 +379,12 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 			}
 			return false
 		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
+		if !ok {
+			for _, pid := range pidsUnder(filepath.Dir(t.TempDir()) + "/") {
+				t.Log(procState(pid))
+			}
+			t.FailNow()
+		}
 	}
 	if busy {
 		require.Eventually(t, func() bool { return r.llm.started("(main)") }, 60*time.Second, 10*time.Millisecond, "主会话没有停在半途")
@@ -395,19 +401,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 func reapOmp(t *testing.T) {
 	t.Helper()
 	root := filepath.Dir(t.TempDir()) + "/"
-	left := func() (pids []int) {
-		envs, _ := filepath.Glob("/proc/[0-9]*/environ")
-		for _, f := range envs {
-			env, err := os.ReadFile(f)
-			if err != nil || !bytes.Contains(env, []byte("HOME="+root)) {
-				continue
-			}
-			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil {
-				pids = append(pids, pid)
-			}
-		}
-		return pids
-	}
+	left := func() []int { return pidsUnder(root) }
 	t.Cleanup(func() {
 		told := map[int]bool{}
 		ok := assert.Eventually(t, func() bool {
@@ -423,19 +417,39 @@ func reapOmp(t *testing.T) {
 		t.Logf("用例体已跑完；收尾时有 %d 个进程要结束，剩 %d 个", len(told), len(left()))
 		if !ok {
 			for _, pid := range left() {
-				cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-				status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-				waits, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/wchan", pid))
-				var on []string
-				for _, w := range waits {
-					b, _ := os.ReadFile(w)
-					on = append(on, string(b))
-				}
-				t.Logf("没有退出：%d %s\n各线程停在 %v\n%s", pid, bytes.ReplaceAll(cmd, []byte{0}, []byte(" ")), on, status)
+				t.Logf("没有退出：%s", procState(pid))
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
 	})
+}
+
+// pidsUnder 是 HOME 在 root 里的进程。
+func pidsUnder(root string) (pids []int) {
+	envs, _ := filepath.Glob("/proc/[0-9]*/environ")
+	for _, f := range envs {
+		env, err := os.ReadFile(f)
+		if err != nil || !bytes.Contains(env, []byte("HOME="+root)) {
+			continue
+		}
+		if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// procState 说明进程是谁、各线程停在内核哪里：磁盘停顿时看得出来。
+func procState(pid int) string {
+	cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	waits, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/wchan", pid))
+	var on []string
+	for _, w := range waits {
+		b, _ := os.ReadFile(w)
+		on = append(on, string(b))
+	}
+	return fmt.Sprintf("%d %s\n各线程停在 %v\n%s", pid, bytes.ReplaceAll(cmd, []byte{0}, []byte(" ")), on, status)
 }
 
 // nativesDir 是这份 omp 共用的原生模块目录：它在每个新的 HOME 里第一次启动都要解压约 160 MB，用例每次都是新的 HOME。
