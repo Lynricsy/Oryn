@@ -34,7 +34,7 @@ func (q queueScene) coreQueue(m queueFrame) map[string]any {
 // 断连期间打码：重连后、放行任何排队的命令之前先撤回 Core 里排着的那条。
 func TestWithheldRecallAfterReconnect(t *testing.T) {
 	for _, restarted := range []bool{false, true} {
-		t.Run(map[bool]string{false: "只是断开", true: "控制面也重启过"}[restarted], func(t *testing.T) {
+		t.Run(map[bool]string{false: "只是断开", true: "没有写出时的登记"}[restarted], func(t *testing.T) {
 			q := newQueueScene(t)
 			q.th.mu.Lock()
 			q.th.settled = false
@@ -45,10 +45,9 @@ func TestWithheldRecallAfterReconnect(t *testing.T) {
 			<-q.replies
 			q = q.reconnect(func() {
 				q.redact()
-				if restarted {
-					q.th.mu.Lock()
-					q.th.sentRefs = nil
-					q.th.mu.Unlock()
+				if restarted { // 写出时的登记不在了（升级前发出的）
+					_, err := q.st.DB.Exec("DELETE FROM sent_images")
+					require.NoError(t, err)
 				}
 				require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_and_deliver_queue","id":"later"}`), nil))
 			})
@@ -68,8 +67,13 @@ func TestWithheldRecallAfterReconnect(t *testing.T) {
 				}
 			}
 			assert.Subset(t, order, []string{"get_queue", "queue_remove", "prompt"}, "放行会让模型读排队区的命令之前要撤回完：%v", order)
-			require.Len(t, resent.Images, 1, "无关的图照常留下：%v", resent)
-			assert.Equal(t, "D-"+attCat, resent.Images[0]["data"])
+			if restarted { // 不按顺序猜：认不出的都去掉，并写明是第几张
+				assert.Empty(t, resent.Images)
+				assert.Contains(t, resent.Message, "- 第 1、2 张图片：认不出它是哪个附件")
+			} else {
+				require.Len(t, resent.Images, 1, "无关的图照常留下：%v", resent)
+				assert.Equal(t, "D-"+attCat, resent.Images[0]["data"])
+			}
 			assert.True(t, strings.HasPrefix(resent.Message, "look"), resent.Message)
 			assert.NotContains(t, resent.Message, attShot)
 		})

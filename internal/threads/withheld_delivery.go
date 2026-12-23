@@ -171,10 +171,10 @@ func (s *Service) dropHeld(ctx context.Context, frame []byte, ids, refs, held []
 		}
 		return out
 	}
-	unsure := 0
+	var unsure []string
 	imageNo := renumber(len(images), func(i int) bool {
 		if unknown || i >= len(refs) || refs[i] == "" {
-			unsure++
+			unsure = append(unsure, strconv.Itoa(i+1))
 			return true
 		}
 		return slices.Contains(held, refs[i])
@@ -227,8 +227,8 @@ func (s *Service) dropHeld(ctx context.Context, frame []byte, ids, refs, held []
 			lines = append(lines, "- "+name+pick("：没有包含这张图的全部打码，可能露出要遮住的内容", ": doesn't include every redaction of this image, so it may show what was meant to be hidden"))
 		}
 	}
-	if unsure > 0 {
-		lines = append(lines, fmt.Sprintf(pick("- 另有 %d 张图片：无法确认是不是同一张图", "- %d more image(s): could not tell whether they show the same picture"), unsure))
+	if len(unsure) > 0 {
+		lines = append(lines, fmt.Sprintf(pick("- 第 %s 张图片：认不出它是哪个附件，无法确认有没有遮住", "- image %s: can't tell which attachment it is, so it may not be redacted"), strings.Join(unsure, pick("、", ", "))))
 	}
 	return out, pick("有图片没有随这条消息发送：\n", "Some images were not sent with this message:\n") + strings.Join(lines, "\n") +
 		pick("\n其余内容照常发送。要补发，请重新添加图片、遮住该遮的地方，再发一条消息。",
@@ -315,24 +315,6 @@ func frameText(frame []byte) string {
 	return m.Message
 }
 
-// imageFiles 是 refs 里的图片附件，保持顺序。
-func (s *Service) imageFiles(ctx context.Context, refs []string) (out []string) {
-	for _, ref := range refs {
-		mime := ""
-		if isLibraryRef(ref) {
-			if f, err := s.st.Q.GetAssistantFile(ctx, ref); err == nil {
-				mime = f.Mime
-			}
-		} else if a, err := s.st.Q.GetAttachment(ctx, ref); err == nil {
-			mime = a.Mime
-		}
-		if strings.HasPrefix(mime, "image/") {
-			out = append(out, ref)
-		}
-	}
-	return out
-}
-
 // stripHeld 从已经带着附件块的帧里去掉不可发送的附件与内联图片，返回新的帧与说明；held 之外的照常。
 func (s *Service) stripHeld(ctx context.Context, frame []byte, held []string, unknown bool) ([]byte, string) {
 	text, block, _ := cutAttachmentBlock(frameText(frame))
@@ -359,15 +341,6 @@ func (s *Service) stripHeld(ctx context.Context, frame []byte, held []string, un
 		out = f
 	}
 	return out, note
-}
-
-// sentMessage 是写进 agent 流、模型可能还没读到的一条带附件的消息。
-type sentMessage struct {
-	text      string
-	imageRefs []string
-	refs      []string
-	origin    cmdOrigin
-	source    inputSource
 }
 
 // recheckLocked 在消息写进 agent 流的那一刻重新判定。返回要发送的帧；有发起方可以报错的返回错误，不发送。调用方持有 t.mu。
@@ -416,28 +389,13 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	if p != nil {
 		p.imageRefs = images
 	}
+	if s.beforeNote != nil {
+		s.beforeNote()
+	}
 	if typ == "steer_subagent" { // 它不进主会话的队列
 		return frame, s.noteSteerLocked(ctx, t, frame, refs, len(images), p)
 	}
-	if len(refs) > 0 || len(images) > 0 {
-		m := sentMessage{text: strings.TrimSpace(frameText(frame)), imageRefs: images, refs: refs}
-		if p != nil {
-			m.origin, m.source = p.origin, p.source
-		}
-		t.sentRefs = append(t.sentRefs, m)
-	}
-	return frame, nil
-}
-
-// dropSentLocked 在会话静止时清掉 sentRefs：agent 没有排队的消息了。还有已写出、没应答的消息时留着：那是上一轮收尾与它在路上
-// 交错，它可能正排着队。
-func dropSentLocked(t *thread) {
-	for _, p := range t.pending {
-		if p.sent && messageCommands[p.cmdType] {
-			return
-		}
-	}
-	t.sentRefs = nil
+	return frame, s.noteSentLocked(ctx, t, frame, images, refs, p)
 }
 
 func (s *Service) warnOwner(threadID, note string) {
@@ -467,10 +425,22 @@ func (s *Service) recallWithheld(threadID string) {
 	t := s.threads[threadID]
 	s.mu.Unlock()
 	if t == nil {
-		return
+		if rows, err := s.st.Q.ListSentImages(context.Background(), threadID); err != nil || len(rows) == 0 {
+			return // 没有 agent 收下过的消息
+		}
+		var err error
+		if t, err = s.get(context.Background(), threadID); err != nil {
+			slog.Warn("threads: 读取要撤回消息的线程失败", "thread", threadID, "err", err)
+			return
+		}
 	}
 	t.mu.Lock()
-	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady && (!t.settled || len(t.sentRefs) > 0)
+	// 登记已经提交、又拿到了 t.mu：更早通过检查的消息都已落盘，之后的都看得到登记
+	s.judgeSentLocked(context.Background(), t, false)
+	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady
+	if n, err := s.st.Q.CountPendingSentImages(context.Background(), t.id); err == nil && n == 0 && t.settled {
+		pending = false
+	}
 	t.mu.Unlock()
 	s.go_(func(ctx context.Context) {
 		s.revokeSteered(ctx, t)
@@ -570,9 +540,10 @@ func (s *Service) recallQueued(ctx context.Context, t *thread) {
 		return
 	}
 	skip := s.resumeRecalled(ctx, t, proc)
-	t.mu.Lock()
-	sent := slices.Clone(t.sentRefs)
-	t.mu.Unlock()
+	sent, err := s.sentMessages(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取写给 agent 的消息失败", "thread", t.id, "err", err) // 按没有记录处理：认不出的图都去掉
+	}
 	var all []string
 	for _, m := range sent {
 		all = append(all, m.refs...)
@@ -606,37 +577,36 @@ func (s *Service) recallQueued(ctx context.Context, t *thread) {
 func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc string, e coreQueued, sent []sentMessage, held []string) {
 	refs := blockRefs(e.Text)
 	images := make([]string, len(e.Images))
-	from := slices.DeleteFunc(slices.Clone(sent), func(m sentMessage) bool {
-		return m.text != strings.TrimSpace(e.Text) || len(m.imageRefs) != len(e.Images)
-	})
+	from := slices.DeleteFunc(slices.Clone(sent), func(m sentMessage) bool { return m.Agent != "" || m.Proc != proc || m.QueueID != e.ID })
+	if len(from) == 0 { // 没见到它排进去的推送：按正文认，正文里的附件路径带着附件 id
+		from = slices.DeleteFunc(candidates(sent, proc, e.Text, len(e.Images)), func(m sentMessage) bool { return m.QueueID != "" })
+	}
 	isHeld := func(r string) bool { return slices.Contains(held, r) }
 	// 正文与图片数相同、图不同的有好几条：分不出是哪一条，其中有不可发送的就当作来源不明，不套用某一条的身份
 	same := !slices.ContainsFunc(from, func(m sentMessage) bool { return !slices.Equal(m.imageRefs, from[0].imageRefs) })
-	unclear := len(e.Images) > 0 && (len(from) == 0 || !same && slices.ContainsFunc(from, func(m sentMessage) bool { return slices.ContainsFunc(m.refs, isHeld) }))
+	unclear := len(e.Images) > 0 && len(from) > 0 && !same && slices.ContainsFunc(from, func(m sentMessage) bool { return slices.ContainsFunc(m.refs, isHeld) })
 	if len(from) > 0 && same {
-		copy(images, from[0].imageRefs)
 		refs = append(refs, from[0].refs...)
-	} else if len(from) == 0 && len(e.Images) > 0 {
-		// 控制面重启过，内存里的记录没了：附件块里的图片与内联图片个数相同时按顺序一一对应（发送时就是这样排的）
-		if files := s.imageFiles(ctx, refs); len(files) == len(e.Images) {
-			copy(images, files)
-			unclear = false
+		sums := from[0].hashes
+		if len(sums) == 0 || slices.Equal(sums, imageSums(e.Images)) {
+			copy(images, from[0].imageRefs)
 		}
-		for i, raw := range e.Images { // 内容认得出的以内容为准
-			var img apigen.ImageContent
-			if json.Unmarshal(raw, &img) != nil {
-				continue
-			}
-			if ref, err := s.identifyImage(ctx, t.id, img.Data); err == nil && ref != "" {
-				images[i] = ref
-				refs = append(refs, ref)
-				if more, err := s.st.Q.ListWithheldAmong(ctx, []string{ref}); err != nil || len(more) > 0 {
-					held = append(slices.Clone(held), ref)
-				}
-			}
-		}
-		unclear = slices.Contains(images, "")
 	}
+	for i, raw := range e.Images { // 还不知道是哪个附件的，看内容；不按附件块的顺序猜
+		var img apigen.ImageContent
+		if images[i] != "" || json.Unmarshal(raw, &img) != nil {
+			continue
+		}
+		if ref, err := s.identifyImage(ctx, t.id, img.Data); err == nil && ref != "" {
+			images[i] = ref
+			refs = append(refs, ref)
+			if more, err := s.st.Q.ListWithheldAmong(ctx, []string{ref}); err != nil || len(more) > 0 {
+				held = append(slices.Clone(held), ref)
+			}
+		}
+	}
+	// 没有登记（升级前发出的）又认不出内容的：可能就是打了码的那张
+	unclear = unclear || len(from) == 0 && slices.Contains(images, "")
 	if !unclear && !slices.ContainsFunc(refs, isHeld) {
 		return
 	}
@@ -659,8 +629,8 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	out, note := s.stripHeld(ctx, frame, mine, unclear)
 	p := &pendingCmd{cmdType: "prompt", unattended: true, recall: true, recallKey: ids.New("rcl")}
 	// 几条的来源不一致时按主人的消息算：协调者不会因此误停主人的回合
-	if len(from) > 0 && !slices.ContainsFunc(from, func(m sentMessage) bool { return m.origin != from[0].origin || m.source != from[0].source }) {
-		p.origin, p.source = from[0].origin, from[0].source
+	if len(from) > 0 && !slices.ContainsFunc(from, func(m sentMessage) bool { return m.Origin != from[0].Origin || m.Source != from[0].Source }) {
+		p.origin, p.source = cmdOrigin(from[0].Origin), inputSource(from[0].Source)
 	}
 	out, err := setFrameKeys(out, map[string]any{"orynKey": p.recallKey})
 	if err == nil {
@@ -679,6 +649,9 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 			s.dropRecalled(p.recallKey)
 		}
 		return
+	}
+	if len(from) > 0 && (same || from[0].QueueID == e.ID) { // Core 答复已经移走：不会再读到
+		s.forgetSent(ctx, t.id, from[0].Key)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -804,6 +777,13 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 			slog.Info("threads: 上次的撤回没有成功", "thread", t.id, "err", err)
 			s.dropRecalled(r.Key)
 			continue
+		}
+		if sent, err := s.sentMessages(ctx, t.id); err == nil {
+			for _, m := range sent {
+				if m.Agent == "" && m.Proc == r.Proc && m.QueueID == r.QueueID && m.Taken == 0 {
+					s.forgetSent(ctx, t.id, m.Key)
+				}
+			}
 		}
 		if r.Proc != proc { // 收下它的进程已经不在：不自动发给新的，由主人决定
 			if s.returnToComposer(ctx, t.id, r.Message, frameImageRefs(r.Frame), returnedMain) {

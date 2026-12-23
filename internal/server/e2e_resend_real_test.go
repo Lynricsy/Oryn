@@ -104,7 +104,7 @@ type resendRig struct {
 
 func newResendRig(t *testing.T) *resendRig {
 	t.Helper()
-	omp := coretest.PinnedOmp(t, "../..")
+	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	dir := t.TempDir()
 	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"),
@@ -113,7 +113,7 @@ func newResendRig(t *testing.T) *resendRig {
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(dir, "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+redirectModels(srv.URL)+
-		"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\nexec '"+omp+"' \"$@\"\n"), 0o755))
+		"exec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

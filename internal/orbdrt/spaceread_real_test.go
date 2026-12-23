@@ -376,7 +376,7 @@ func spaceReadCases() map[string][]string {
 }
 
 func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
-	omp := coretest.Omp(t, "../..")
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	for name, msgs := range spaceReadCases() {
 		t.Run(name, func(t *testing.T) {
 			r := newSpaceRig(t)
@@ -404,7 +404,7 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 // 全局助手的溢出阈值是 Core 缺省的 50 KiB，它有 read。工具描述说的两条路都读得全：从结果写明的 local://<N>.log 读回被掏空的
 // 整份结果，或逐条用 seq、offset 与 check 读。
 func TestRealOmpAssistantReadsWholeThread(t *testing.T) {
-	omp := coretest.Omp(t, "../..")
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	msgs := []string{chinese(0), chinese(1), chinese(2) + chinese(3)}
 	logRe := regexp.MustCompile(`local://\d+\.log`)
 	t.Run("溢出日志", func(t *testing.T) {
