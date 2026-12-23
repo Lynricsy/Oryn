@@ -423,7 +423,14 @@ func reapOmp(t *testing.T) {
 		if !ok {
 			for _, pid := range left() {
 				cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-				t.Logf("没有退出：%d %s", pid, bytes.ReplaceAll(cmd, []byte{0}, []byte(" ")))
+				status, _ := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+				waits, _ := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/wchan", pid))
+				var on []string
+				for _, w := range waits {
+					b, _ := os.ReadFile(w)
+					on = append(on, string(b))
+				}
+				t.Logf("没有退出：%d %s\n各线程停在 %v\n%s", pid, bytes.ReplaceAll(cmd, []byte{0}, []byte(" ")), on, status)
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
 		}
