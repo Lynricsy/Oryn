@@ -195,7 +195,11 @@ export function QuestionBlock({
 }
 
 /** 一道题在草稿里的样子。每题都能自己填，有选项可选的题同样可能填进密钥。 */
-function fieldOf(q: AskQuestion, index: number, label: string): AskField {
+export function fieldOf(
+	q: Pick<AskQuestion, "id" | "question" | "header" | "options">,
+	index: number,
+	label: string,
+): AskField {
 	return {
 		id: q.id,
 		index,
