@@ -9,4 +9,4 @@ SELECT * FROM recalled_messages WHERE thread_id = @thread_id ORDER BY created_at
 DELETE FROM recalled_messages WHERE key = @key;
 
 -- name: MarkRecalledMessageRemoved :exec
-UPDATE recalled_messages SET removed = 1 WHERE key = @key;
+UPDATE recalled_messages SET removed = @removed WHERE key = @key;

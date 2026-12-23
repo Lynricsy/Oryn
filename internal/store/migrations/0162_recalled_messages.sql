@@ -7,7 +7,7 @@ CREATE TABLE recalled_messages (
     proc       TEXT NOT NULL,
     message    TEXT NOT NULL,                       -- 撤回前的正文，与 queue_id 一起认出它是不是还排着
     frame      BLOB NOT NULL,                       -- 去掉不可发送的附件之后的帧，图片带来源
-    removed    INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1)), -- 已经确定移走了
+    removed    INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1, 2)), -- 1 = 已经确定移走了；2 = 补发的也写出去了，应答还没回来
     created_at INTEGER NOT NULL
 );
 CREATE INDEX recalled_messages_thread ON recalled_messages (thread_id, created_at);

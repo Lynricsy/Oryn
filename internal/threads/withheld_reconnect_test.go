@@ -115,8 +115,9 @@ func TestWithheldRequeuedUnwritten(t *testing.T) {
 
 // 撤回到一半 agent 重启：新进程的队列编号从头数，同号的是别的消息，不能去动它；结果无从确认的不重发，告诉主人。
 func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
-	for _, removed := range []bool{false, true} {
-		t.Run(map[bool]string{false: "没有结果", true: "已经移走"}[removed], func(t *testing.T) {
+	const lost, removed, resentUnanswered = "没有结果", "移走了还没补发", "补发了没等到应答"
+	for _, stage := range []string{lost, removed, resentUnanswered} {
+		t.Run(stage, func(t *testing.T) {
 			q := newQueueScene(t)
 			rec := &noticeRec{}
 			q.s.SetSink(rec)
@@ -135,11 +136,18 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 			q.answer(m, q.coreQueue(queued))
 			remove := q.recv()
 			require.Equal(t, "queue_remove", remove.Type)
-			if removed {
+			if stage != lost {
 				q.answer(remove, map[string]any{"removed": true})
-				require.Equal(t, "prompt", q.recv().Type) // 重发的写出去了，应答没回来
+				require.Equal(t, "prompt", q.recv().Type)
 			}
 			q = q.reconnect(func() {
+				if stage == removed { // 移走之后、补发写出之前控制面退出
+					_, err := q.st.DB.Exec("UPDATE recalled_messages SET removed = 1")
+					require.NoError(t, err)
+					q.th.mu.Lock()
+					q.th.pending = map[string]*pendingCmd{}
+					q.th.mu.Unlock()
+				}
 				q.th.mu.Lock()
 				q.s.endProcLocked(q.th, "agent_exited")
 				q.th.rxProc = "p2"
@@ -159,22 +167,18 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 					assert.Equal(t, "D-"+attCat, m.Images[0]["data"])
 				}
 			}
-			told := func() bool {
-				rec.mu.Lock()
-				defer rec.mu.Unlock()
-				return slices.ContainsFunc(rec.list, func(s string) bool { return strings.Contains(s, "无法确认") })
-			}
-			if removed {
-				assert.Zero(t, resent, "收下它的进程没了，不自动发给新的")
+			assert.Zero(t, resent, "收下它的进程没了，不自动发给新的")
+			rec.mu.Lock()
+			told := slices.ContainsFunc(rec.list, func(s string) bool { return strings.Contains(s, "无法确认") })
+			rec.mu.Unlock()
+			assert.Equal(t, stage != removed, told)
+			if stage == removed {
 				d, err := q.s.GetComposerDraft(q.ctx, q.th.id)
 				require.NoError(t, err)
 				require.Len(t, d.Conflicts, 1)
 				assert.Equal(t, "look", d.Conflicts[0].Text)
 				assert.Contains(t, d.Conflicts[0].State, attCat)
 				assert.NotContains(t, d.Conflicts[0].State, attShot, "被禁的图不放回")
-			} else {
-				assert.Zero(t, resent)
-				assert.True(t, told())
 			}
 		})
 	}
