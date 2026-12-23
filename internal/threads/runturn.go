@@ -47,6 +47,11 @@ type activeTurn struct {
 	text string // 开启它的输入，给用户辨认用
 	// core 为真表示标识由 Core 发放：中止命令带上它时 Core 会核对。
 	core bool
+	// continues 非空表示没有回合在跑，但目标或循环（goal / loop）的下一轮已经排好；after 是它自动接着的那个回合：针对那个
+	// 回合的停止到这时还算数，由 Core 取消下一轮。
+	continues, after string
+	// last 是上一个回合的摘要（只在 id 为空时有）。
+	last string
 	// hasInput 为真表示已有输入开始执行（只用于控制面自己编的标识）：再来一条就是下一个回合。
 	hasInput bool
 }
@@ -165,6 +170,9 @@ func errAgentUnreachable() error {
 
 // matchTurnLocked 核对 turn 仍是当前回合。调用方持有 t.mu。
 func (s *Service) matchTurnLocked(t *thread, turn string) error {
+	if t.turn.after != "" && turn == t.turn.after {
+		return nil
+	}
 	switch t.turn.id {
 	case turn:
 		return nil
@@ -232,34 +240,41 @@ func (s *Service) RunningTurn(ctx context.Context, threadID string) (*apigen.Run
 }
 
 // StopByAssistant 替全局助手中止 turn 这个回合，等 agent 答复后返回；不是当前回合、或 agent 不能核对时什么也不停。
-func (s *Service) StopByAssistant(ctx context.Context, threadID, turn string) error {
+// cancelled 非空表示没有回合在跑，取消的是目标或循环（goal / loop）排好的下一轮。
+func (s *Service) StopByAssistant(ctx context.Context, threadID, turn string) (cancelled string, err error) {
 	frame, _ := json.Marshal(map[string]string{"type": "abort", orynTurnKey: turn})
 	ch := make(chan json.RawMessage, 1)
 	if _, err := s.command(ctx, threadID, frame, func(resp json.RawMessage) { ch <- resp }, originAssistant, ""); err != nil {
-		return err
+		return "", err
 	}
 	wait := time.NewTimer(s.cfg.CallTimeout)
 	defer wait.Stop()
 	select {
 	case resp := <-ch:
 		var r struct {
-			Success bool   `json:"success"`
-			Code    string `json:"code"`
-			Error   string `json:"error"`
+			Success bool      `json:"success"`
+			Code    string    `json:"code"`
+			Error   string    `json:"error"`
+			Data    abortData `json:"data"`
 		}
 		_ = json.Unmarshal(resp, &r)
 		if r.Success {
-			return nil
+			return r.Data.Cancelled, nil
 		}
 		if r.Code == "" {
 			r.Code = "agent_error"
 		}
-		return errf(r.Code, r.Error)
+		return "", errf(r.Code, r.Error)
 	case <-wait.C:
-		return errf("timeout", "the agent did not confirm the stop in time; it only applies to that turn, so it is safe to try again")
+		return "", errf("timeout", "the agent did not confirm the stop in time; it only applies to that turn, so it is safe to try again")
 	case <-ctx.Done():
-		return ctx.Err()
+		return "", ctx.Err()
 	}
+}
+
+// abortData 是 abort 应答的 data。
+type abortData struct {
+	Cancelled string `json:"orynCancelled"`
 }
 
 // expireForcedLocked 处理重连时要重发的命令：强制停止不补发，换成一条 Core 不认识的命令——占住它在命令计数里的位置，
@@ -283,10 +298,14 @@ func (s *Service) setTurnLocked(t *thread, next activeTurn) {
 	before := t.runningTurn()
 	t.turn = next
 	after := t.runningTurn()
-	if before == nil && after == nil || before != nil && after != nil && *before == *after {
+	if before == nil && after == nil || before != nil && after != nil && sameTurn(*before, *after) {
 		return
 	}
 	s.out().Turn(t.id, after)
+}
+
+func sameTurn(a, b apigen.RunningTurn) bool {
+	return a.ID == b.ID && a.Text == b.Text && a.Verifiable == b.Verifiable && deref(a.Continues) == deref(b.Continues)
 }
 
 // runningTurn 是给客户端看的当前回合；没有时为 nil。
@@ -294,7 +313,11 @@ func (t *thread) runningTurn() *apigen.RunningTurn {
 	if t.turn.id == "" {
 		return nil
 	}
-	return &apigen.RunningTurn{ID: t.turn.id, Text: t.turn.text, Verifiable: t.turn.core}
+	turn := &apigen.RunningTurn{ID: t.turn.id, Text: t.turn.text, Verifiable: t.turn.core}
+	if t.turn.continues != "" {
+		turn.Continues = new(apigen.RunningTurnContinues(t.turn.continues))
+	}
+	return turn
 }
 
 // openTurnLocked 用控制面自己编的标识开始一个回合（旧 Core）。调用方持有 t.mu。
@@ -307,11 +330,12 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 	switch typ {
 	case "oryn_turn":
 		var f struct {
-			Turn *string `json:"turn"`
+			Turn *string  `json:"turn"`
+			Next nextTurn `json:"next"`
 		}
 		_ = json.Unmarshal(line, &f)
 		t.turnCore = true
-		s.coreTurnLocked(t, derefStr(f.Turn))
+		s.coreTurnLocked(t, derefStr(f.Turn), f.Next)
 		return true
 	case "message_start":
 		in, ok := parseTurnInput(line)
@@ -350,15 +374,26 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 	return false
 }
 
+// nextTurn 是 Core 报的、排好还没开始的自动续跑。
+type nextTurn struct{ ID, Kind, After string }
+
 // coreTurnLocked 采用 Core 报的回合。调用方持有 t.mu。
-func (s *Service) coreTurnLocked(t *thread, id string) {
+func (s *Service) coreTurnLocked(t *thread, id string, next nextTurn) {
+	last := t.turn.last
+	if t.turn.id != "" {
+		last = t.turn.text
+	}
 	switch {
+	case id == "" && next.ID != "":
+		s.setTurnLocked(t, activeTurn{id: next.ID, text: last, core: true, continues: next.Kind, after: next.After})
 	case id == "":
-		s.setTurnLocked(t, activeTurn{})
+		s.setTurnLocked(t, activeTurn{last: last})
 	case id != t.turn.id:
 		next := activeTurn{id: id, core: true}
 		if !t.turn.core && !t.turn.hasInput {
 			next.text = t.turn.text // 刚写出、还没开始执行的那条（beginTurnLocked）
+		} else if t.turn.continues != "" {
+			next.text = t.turn.text // 自动续跑的还是同一个目标或循环；它的输入是系统提示，不给用户看
 		}
 		s.setTurnLocked(t, next)
 	}
@@ -369,6 +404,7 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 	var st struct {
 		IsStreaming *bool           `json:"isStreaming"`
 		Turn        json.RawMessage `json:"orynTurn"`
+		Next        nextTurn        `json:"orynNext"`
 	}
 	if json.Unmarshal(state, &st) != nil {
 		return
@@ -377,12 +413,12 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 		var id *string
 		_ = json.Unmarshal(st.Turn, &id)
 		t.turnCore = true
-		if id == nil && !t.turn.core && !t.turn.hasInput {
+		if id == nil && st.Next.ID == "" && !t.turn.core && !t.turn.hasInput {
 			// 刚写出的那条还没开始执行，这份状态比它早：摘要留给随后的 oryn_turn
 			s.setTurnLocked(t, activeTurn{text: t.turn.text})
 			return
 		}
-		s.coreTurnLocked(t, derefStr(id))
+		s.coreTurnLocked(t, derefStr(id), st.Next)
 		return
 	}
 	t.turnCore = false
@@ -408,7 +444,7 @@ func (s *Service) loseTurnLocked(t *thread, ended bool) {
 // beginTurnLocked 在开启回合的命令写给 agent 时记下它的摘要：准备阶段（agent_start 之前的压缩等）也看得到在跑哪一条。
 // Core 自己发标识时等它的 oryn_turn，旧 Core 这时就编一个。调用方持有 t.mu。
 func (s *Service) beginTurnLocked(t *thread, frame []byte) {
-	if t.turn.id != "" {
+	if t.turn.id != "" && t.turn.continues == "" {
 		return
 	}
 	var f struct {

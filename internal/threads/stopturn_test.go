@@ -246,7 +246,7 @@ func TestTurnStopper(t *testing.T) {
 	}{
 		"主人": {owner, TurnAborted, Stopper{Kind: StoppedByOwner}},
 		"系统": {system, TurnAborted, Stopper{Kind: StoppedBySystem}},
-		"助手": {func(g *stopFixture) { stop(g, func() error { return g.s.StopByAssistant(g.ctx, g.th.id, g.turn()) }) }, TurnAborted, Stopper{Kind: StoppedByAssistant}},
+		"助手": {func(g *stopFixture) { stop(g, func() error { return byAssistant(g, g.turn()) }) }, TurnAborted, Stopper{Kind: StoppedByAssistant}},
 		"协调者": {func(g *stopFixture) {
 			res := g.stop()
 			g.respond(g.th, recvFrame(g.t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)

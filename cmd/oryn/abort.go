@@ -52,11 +52,28 @@ func (v *turnView) target(now time.Time) *apigen.RunningTurn {
 }
 
 func describeTurn(t *apigen.RunningTurn) string {
+	name := "「" + t.Text + "」"
 	if t.Text == "" {
-		return "（没有文字的一条）"
+		name = "（没有文字的一条）"
 	}
-	return "「" + t.Text + "」"
+	if t.Continues != nil {
+		name += "（上一轮已结束，即将自动继续）"
+	}
+	return name
 }
+
+// cancelledNext 报告停止的应答说的是不是「没有回合在跑，取消了排好的自动续跑」。
+func cancelledNext(resp json.RawMessage) bool {
+	var r struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Cancelled string `json:"orynCancelled"`
+		} `json:"data"`
+	}
+	return json.Unmarshal(resp, &r) == nil && r.Success && r.Data.Cancelled != ""
+}
+
+const cancelledNextText = "上一轮已经结束；已取消接下来的自动继续"
 
 // stopLine 报告 attach 的一行输入是不是停止（空行在忙时是中断并投递排队的消息）。
 func stopLine(line string) bool {
@@ -185,7 +202,7 @@ func threadAbort(ctx context.Context, c *apiClient, id, want string, force bool,
 				return errors.New("没有停止")
 			}
 		}
-		err := s.stop(ctx, turn)
+		cancelled, err := s.stop(ctx, turn)
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Code == codeTurnChanged && want == "" {
 			fmt.Fprintln(p.out, "刚才那条已经结束，没有停止。")
@@ -194,7 +211,9 @@ func threadAbort(ctx context.Context, c *apiClient, id, want string, force bool,
 		if errors.As(err, &ae) && ae.Code == codeTurnEnded {
 			return errors.New("那条已经结束，没有停止")
 		}
-		if err == nil {
+		if err == nil && cancelled {
+			fmt.Fprintln(p.out, cancelledNextText)
+		} else if err == nil {
 			fmt.Fprintf(p.out, "已停止：%s\n", describeTurn(turn))
 		}
 		return err
@@ -259,34 +278,34 @@ func (s *abortSession) next(ctx context.Context, want func(wsEnvelope) bool) (ws
 }
 
 // stop 发出停止并等答复；agent 不能核对时先换一张只能用一次的票。
-func (s *abortSession) stop(ctx context.Context, turn *apigen.RunningTurn) error {
+func (s *abortSession) stop(ctx context.Context, turn *apigen.RunningTurn) (cancelled bool, err error) {
 	s.seq++
 	id := fmt.Sprintf("abort-%d", s.seq)
 	frame := map[string]any{"type": "abort", "orynTurn": turn.ID}
 	if !turn.Verifiable {
 		if err := s.conn.send(ctx, map[string]any{"type": "stop.confirm", "threadId": s.thread, "id": id, "turn": turn.ID}); err != nil {
-			return err
+			return false, err
 		}
 		m, err := s.next(ctx, func(m wsEnvelope) bool { return m.Type == "stop.ticket" && m.ID == id })
 		if err != nil {
-			return err
+			return false, err
 		}
 		var tk apigen.WsServerStopTicket
 		if err := json.Unmarshal(m.Raw, &tk); err != nil {
-			return err
+			return false, err
 		}
 		frame["orynForce"] = tk.Ticket
 	}
 	if err := s.conn.send(ctx, map[string]any{"type": "cmd", "threadId": s.thread, "id": id, "frame": frame}); err != nil {
-		return err
+		return false, err
 	}
 	m, err := s.next(ctx, func(m wsEnvelope) bool { return m.Type == "res" && m.ID == id })
 	if err != nil {
-		return err
+		return false, err
 	}
 	var r struct{ Code, Error string }
 	if err := json.Unmarshal(m.Response, &r); err == nil && r.Code != "" {
-		return &apiError{Code: r.Code, Message: r.Error}
+		return false, &apiError{Code: r.Code, Message: r.Error}
 	}
-	return agentRejected(m.Response)
+	return cancelledNext(m.Response), agentRejected(m.Response)
 }

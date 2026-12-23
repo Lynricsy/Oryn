@@ -220,7 +220,11 @@ func (s *Service) threadTool(ctx context.Context, c toolCtx) (any, error) {
 	}
 	switch c.Name {
 	case ToolAbortThread:
-		err = s.th.StopByAssistant(ctx, t.ID, a.Turn)
+		var cancelled string
+		if cancelled, err = s.th.StopByAssistant(ctx, t.ID, a.Turn); err == nil && cancelled != "" {
+			return map[string]any{"ok": true, "threadIds": []string{t.ID}, "cancelled": cancelled,
+				"note": "that turn had already ended by itself; the next automatic turn of the thread's " + cancelled + " mode was cancelled"}, nil
+		}
 	case ToolSetThreadModel:
 		err = s.th.SetModel(ctx, t.ID, *model, a.ThinkingLevel)
 	}

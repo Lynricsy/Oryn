@@ -11,6 +11,7 @@ import i18n from "../i18n";
 import { confirmAction } from "../lib/confirm";
 import type { CommandOf, OmpCommandType, ResponseData } from "../omp/types";
 import { type OmpCommandError, realtime } from "../realtime/socket";
+import { isRecord } from "../tool-render/util";
 import { type RunningTurn, stopTarget } from "./running-turn";
 import { getThreadStore, useThread } from "./stores";
 import { showToast } from "./toasts";
@@ -31,6 +32,11 @@ export interface Stopped<T extends StopCommand> {
 /** 正在停止的回合：线程 id → 回合 id。界面据此显示「正在停止」，回合换了就不再算。 */
 export const stoppingStore = createStore<Record<string, string>>(() => ({}));
 
+/** 没有回合在跑，但目标或循环的下一轮即将自动开始。 */
+export function useContinuesSoon(threadId: string): boolean {
+	return useThread(threadId, (s) => s.turn.current?.continues !== undefined);
+}
+
 /** 当前这个回合是否正在停止。 */
 export function useStopping(threadId: string): boolean {
 	const id = useStore(stoppingStore, (s) => s[threadId]);
@@ -49,7 +55,13 @@ function tell(threadId: string, reason: string, turn?: RunningTurn | null) {
 	showToast({
 		id: toastId(threadId),
 		text: turn
-			? i18n.t("stopRun.nowRunning", { reason, name: turnName(turn) })
+			? i18n.t(
+					turn.continues ? "stopRun.nowContinuing" : "stopRun.nowRunning",
+					{
+						reason,
+						name: turnName(turn),
+					},
+				)
 			: reason,
 		...(turn
 			? {
@@ -105,6 +117,15 @@ async function send<T extends StopCommand>(
 	return { data: await realtime.cmd(threadId, forced, timeoutMs, true) };
 }
 
+/** 没有回合在跑，取消的是排好的自动续跑：告诉用户上一条本来就结束了。 */
+function tellCancelled(threadId: string, data: unknown) {
+	if (isRecord(data) && typeof data.orynCancelled === "string")
+		showToast({
+			id: toastId(threadId),
+			text: i18n.t("stopRun.continuationCancelled"),
+		});
+}
+
 /** 停止 `turn` 这一个回合。停成了返回应答；没有停成时已告诉用户，返回 undefined。 */
 async function stopTurn<T extends StopCommand>(
 	threadId: string,
@@ -126,7 +147,9 @@ async function stopTurn<T extends StopCommand>(
 		const { id } = turn;
 		stoppingStore.setState({ [threadId]: id });
 		try {
-			return await send(threadId, frame, turn, timeoutMs);
+			const stopped = await send(threadId, frame, turn, timeoutMs);
+			tellCancelled(threadId, stopped.data);
+			return stopped;
 		} catch (e) {
 			const { code, message } = e as OmpCommandError;
 			const { current } = turnView(threadId);

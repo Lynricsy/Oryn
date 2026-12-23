@@ -395,6 +395,10 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			Error   string `json:"error"`
 			Code    string `json:"code"`
 		}
+		if mine && cancelledNext(m.Response) {
+			a.endLine()
+			fmt.Fprintln(a.o.errw, cancelledNextText)
+		}
 		if mine && json.Unmarshal(m.Response, &r) == nil && !r.Success {
 			a.endLine()
 			if !a.stopRefused(r.Code) {

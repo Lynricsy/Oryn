@@ -1933,28 +1933,28 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 
 // Defines values for CreateThreadRequestStartMode.
 const (
-	Goal       CreateThreadRequestStartMode = "goal"
-	GuidedGoal CreateThreadRequestStartMode = "guided-goal"
-	Loop       CreateThreadRequestStartMode = "loop"
-	Plan       CreateThreadRequestStartMode = "plan"
-	Precise    CreateThreadRequestStartMode = "precise"
-	Vibe       CreateThreadRequestStartMode = "vibe"
+	CreateThreadRequestStartModeGoal       CreateThreadRequestStartMode = "goal"
+	CreateThreadRequestStartModeGuidedGoal CreateThreadRequestStartMode = "guided-goal"
+	CreateThreadRequestStartModeLoop       CreateThreadRequestStartMode = "loop"
+	CreateThreadRequestStartModePlan       CreateThreadRequestStartMode = "plan"
+	CreateThreadRequestStartModePrecise    CreateThreadRequestStartMode = "precise"
+	CreateThreadRequestStartModeVibe       CreateThreadRequestStartMode = "vibe"
 )
 
 // Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
 func (e CreateThreadRequestStartMode) Valid() bool {
 	switch e {
-	case Goal:
+	case CreateThreadRequestStartModeGoal:
 		return true
-	case GuidedGoal:
+	case CreateThreadRequestStartModeGuidedGoal:
 		return true
-	case Loop:
+	case CreateThreadRequestStartModeLoop:
 		return true
-	case Plan:
+	case CreateThreadRequestStartModePlan:
 		return true
-	case Precise:
+	case CreateThreadRequestStartModePrecise:
 		return true
-	case Vibe:
+	case CreateThreadRequestStartModeVibe:
 		return true
 	default:
 		return false
@@ -5666,6 +5666,24 @@ func (e RoomMessageKind) Valid() bool {
 	case RoomMessageKindSystem:
 		return true
 	case RoomMessageKindText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunningTurnContinues.
+const (
+	RunningTurnContinuesGoal RunningTurnContinues = "goal"
+	RunningTurnContinuesLoop RunningTurnContinues = "loop"
+)
+
+// Valid indicates whether the value is a known member of the RunningTurnContinues enum.
+func (e RunningTurnContinues) Valid() bool {
+	switch e {
+	case RunningTurnContinuesGoal:
+		return true
+	case RunningTurnContinuesLoop:
 		return true
 	default:
 		return false
@@ -20663,7 +20681,9 @@ type RunnerList struct {
 // RunningTurn 线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
 // 回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
 type RunningTurn struct {
-	ID string `json:"id"`
+	// Continues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+	Continues *RunningTurnContinues `json:"continues,omitempty"`
+	ID        string                `json:"id"`
 
 	// Text 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空
 	Text string `json:"text"`
@@ -20671,6 +20691,9 @@ type RunningTurn struct {
 	// Verifiable agent 能否在中止的那一刻核对回合。为假时停止要用户当场确认（`stop.confirm`）
 	Verifiable bool `json:"verifiable"`
 }
+
+// RunningTurnContinues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+type RunningTurnContinues string
 
 // SQLiteColumn defines model for SQLiteColumn.
 type SQLiteColumn struct {

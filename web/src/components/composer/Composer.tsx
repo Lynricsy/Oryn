@@ -117,7 +117,7 @@ import {
 	unsureImages,
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
-import { stopRun, useStopping } from "../../state/stop-run";
+import { stopRun, useContinuesSoon, useStopping } from "../../state/stop-run";
 import {
 	addOptimisticQueue,
 	agentQueryable,
@@ -239,6 +239,8 @@ export const Composer = memo(function Composer({
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
 	const stopping = useStopping(threadId);
+	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
+	const continuesSoon = useContinuesSoon(threadId) && !busy;
 	const commands = useThread(threadId, (s) => s.commands);
 	const preciseSupported = useThread(
 		threadId,
@@ -1525,7 +1527,7 @@ export const Composer = memo(function Composer({
 		}
 		const decision = composerKeyAction(
 			e.nativeEvent,
-			busy,
+			busy || (continuesSoon && e.key === "Escape"),
 			escAt.current,
 			Date.now(),
 			text.trim() === "",
@@ -1615,7 +1617,12 @@ export const Composer = memo(function Composer({
 	);
 	const sendKeys = (
 		<>
-			{busy && (
+			{continuesSoon && (
+				<span role="status" className="truncate text-muted text-xs">
+					{t("stopRun.continuesSoon")}
+				</span>
+			)}
+			{(busy || continuesSoon) && (
 				<IconButton
 					icon="stop"
 					label={t(stopping ? "stopRun.stopping" : "composer.abort")}

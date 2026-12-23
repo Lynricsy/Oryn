@@ -116,7 +116,7 @@ import {
 	useComposerDraft,
 } from "../state/composer-drafts";
 import { closeSideAsk } from "../state/side-ask";
-import { stopRun } from "../state/stop-run";
+import { stopRun, useContinuesSoon } from "../state/stop-run";
 import {
 	leafBeforeWindow,
 	loadEarlierEntries,
@@ -335,6 +335,7 @@ const ThreadCommands = memo(function ThreadCommands({
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
 	const busy = useThread(threadId, isThreadBusy);
+	const continuesSoon = useContinuesSoon(threadId);
 	// 省略叶子时沿用末条；空串表示明确的空分支，不可分叉。
 	const hasLeaf = useThread(threadId, (s) =>
 		Boolean(s.leafEntryId ?? s.thread?.leafEntryId ?? s.entries.length),
@@ -353,7 +354,7 @@ const ThreadCommands = memo(function ThreadCommands({
 							}
 						: undefined,
 					abortRun:
-						thread.orbId && busy
+						thread.orbId && (busy || continuesSoon)
 							? () => void stopRun(threadId, { type: "abort" })
 							: undefined,
 					fork:

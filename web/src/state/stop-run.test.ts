@@ -171,4 +171,19 @@ describe("stopRun", () => {
 			expect(toast()?.tone).toBe("err");
 		},
 	);
+
+	it("两轮自动续跑之间也停得住，并说明取消的是接下来的自动继续", async () => {
+		show({ ...turn("n1"), continues: "goal" });
+		cmd.mockResolvedValue({ orynCancelled: "goal" });
+		await stopRun(TID, { type: "abort" });
+		expect(cmd.mock.calls[0]?.[1]).toMatchObject({ orynTurn: "n1" });
+		expect(toast()?.text).toContain("已取消接下来的自动继续");
+	});
+
+	it("停的那条已结束、下一轮即将自动开始：说明将要继续的是哪一条", async () => {
+		show({ ...turn("n1"), continues: "loop" });
+		cmd.mockRejectedValue(refuse("turn_changed"));
+		await stopRun(TID, { type: "abort" }).catch(() => undefined);
+		expect(toast()?.text).toContain("即将自动继续");
+	});
 });

@@ -34,7 +34,8 @@ export function trackTurn(
 	const current = turn ?? null;
 	if (current && view.current?.id === current.id)
 		return view.current.text === current.text &&
-			view.current.verifiable === current.verifiable
+			view.current.verifiable === current.verifiable &&
+			view.current.continues === current.continues
 			? view
 			: { ...view, current };
 	if (current === null && view.current === null) return view;

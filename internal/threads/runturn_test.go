@@ -333,14 +333,62 @@ func TestHeldAbortAndPromptBecomesFollowUp(t *testing.T) {
 func TestStopByAssistant(t *testing.T) {
 	g := newStopFixture(t)
 	g.begin(1)
-	assert.Equal(t, CodeStopUnverifiable, stopCode(g.s.StopByAssistant(g.ctx, g.th.id, g.turn())))
-	assert.Equal(t, CodeTurnRequired, stopCode(g.s.StopByAssistant(g.ctx, g.th.id, "")))
+	assert.Equal(t, CodeStopUnverifiable, stopCode(byAssistant(g, g.turn())))
+	assert.Equal(t, CodeTurnRequired, stopCode(byAssistant(g, "")))
 	g.coreTurn("A")
-	assert.Equal(t, CodeTurnChanged, stopCode(g.s.StopByAssistant(g.ctx, g.th.id, "Z")))
+	assert.Equal(t, CodeTurnChanged, stopCode(byAssistant(g, "Z")))
 	assert.Empty(t, sent(g.a))
 	done := make(chan error, 1)
-	go func() { done <- g.s.StopByAssistant(g.ctx, g.th.id, "A") }()
+	go func() { done <- byAssistant(g, "A") }()
 	f := recvFrame(t, g.a)
 	g.frame(`{"type":"response","id":%q,"command":"abort","success":false,"code":"turn_ended","error":"x"}`, idOf(t, f))
 	assert.Equal(t, CodeTurnEnded, stopCode(<-done))
+}
+
+func byAssistant(g *stopFixture, turn string) error {
+	_, err := g.s.StopByAssistant(g.ctx, g.th.id, turn)
+	return err
+}
+
+// 目标或循环的两轮之间：没有回合在跑也停得住，取消的是排好的下一轮；针对刚结束那条的停止同样算数，更早的不算。
+func TestStopScheduledContinuation(t *testing.T) {
+	g := newStopFixture(t)
+	g.coreTurn("A")
+	g.frame("%s", `{"type":"message_start","message":{"role":"user","content":"ship it","timestamp":1}}`)
+	g.frame("%s", `{"type":"message_end","message":{"role":"user","content":"ship it","timestamp":1}}`)
+	next := `{"type":"oryn_turn","turn":null,"next":{"id":"n1","kind":"goal","after":"A"}}`
+	g.frame("%s", next)
+	g.th.mu.Lock()
+	run := g.th.runningTurn()
+	g.th.mu.Unlock()
+	require.NotNil(t, run)
+	assert.Equal(t, "n1", run.ID)
+	assert.Equal(t, "ship it", run.Text, "续跑的还是那一条")
+	assert.Equal(t, apigen.RunningTurnContinues("goal"), deref(run.Continues))
+
+	assert.Equal(t, CodeTurnChanged, stopCode(byAssistant(g, "Z")))
+	for _, id := range []string{"n1", "A"} {
+		type result struct {
+			cancelled string
+			err       error
+		}
+		done := make(chan result, 1)
+		go func() {
+			c, err := g.s.StopByAssistant(g.ctx, g.th.id, id)
+			done <- result{c, err}
+		}()
+		f := recvFrame(t, g.a)
+		assert.Contains(t, f, `"orynTurn":"`+id+`"`)
+		g.frame(`{"type":"response","id":%q,"command":"abort","success":true,"data":{"orynCancelled":"goal"}}`, idOf(t, f))
+		assert.Equal(t, result{cancelled: "goal"}, <-done)
+	}
+
+	// 下一轮开始：换标识、不再是「即将继续」，对上一条的停止不再算数
+	g.coreTurn("B")
+	g.th.mu.Lock()
+	run = g.th.runningTurn()
+	g.th.mu.Unlock()
+	assert.Nil(t, run.Continues)
+	assert.Equal(t, "ship it", run.Text)
+	assert.Equal(t, CodeTurnChanged, stopCode(byAssistant(g, "A")))
 }

@@ -20197,6 +20197,11 @@ export interface components {
             text: string;
             /** @description agent 能否在中止的那一刻核对回合。为假时停止要用户当场确认（`stop.confirm`） */
             verifiable: boolean;
+            /**
+             * @description 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+             * @enum {string}
+             */
+            continues?: "goal" | "loop";
         };
         /** @description 线程实时缓冲（只含未被条目覆盖的部分） */
         AgentLiveState: {

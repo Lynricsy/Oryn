@@ -7168,6 +7168,8 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 `abort`、`abort_and_prompt`、`abort_and_restore_queue`、`abort_and_deliver_queue` 必须带 `orynTurn`。控制面受理时、写进 agent 流之前各核对一次，再带着标识交给 Core，由 Core 在真正中止的同一刻比对。被拒时什么也不停、不发送，草稿与改稿还原。
 
+两轮自动续跑之间（目标模式、循环模式）没有回合在跑，但下一轮已经排好：这时 `agent.turn` 是那个还没开始的下一轮，带 `continues: goal | loop`，线程状态仍可能是 idle。停止带它的标识，或带刚结束的那个回合的标识，都会取消这次续跑，应答 `data.orynCancelled` 说明取消的是哪一种；用户排队的消息不受影响。用户已经重新排上的续跑，迟到的停止取消不了。
+
 |错误码|含义|
 |---|---|
 |`turn_required`|没带 `orynTurn`（旧网页、旧 CLI、旧 App）。不替它绑定当前回合。另推一条不带 `id` 的 `error`：旧网页不显示停止命令的失败，但会显示这一条|
