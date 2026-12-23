@@ -38,7 +38,7 @@ DROP TABLE fork_ancestors;
 -- 原线程删掉时附件随之删除，但它 fork 出来的线程里还有同样的图：来源关系与标记留给它们，打过的码不失效（scope 不变：条目 key 仍只在
 -- 原来那个输入框里有意义）。
 -- +goose StatementBegin
-CREATE TRIGGER fork_marks_keep BEFORE DELETE ON threads
+CREATE TRIGGER fork_marks_handover BEFORE DELETE ON threads
 WHEN EXISTS (SELECT 1 FROM threads AS t WHERE t.id <> OLD.id
     AND (t.image_scope = COALESCE(OLD.image_scope, OLD.id) OR t.id = OLD.image_scope))
 BEGIN
@@ -54,7 +54,7 @@ END;
 -- +goose StatementEnd
 
 -- +goose Down
-DROP TRIGGER fork_marks_keep;
+DROP TRIGGER fork_marks_handover;
 DROP INDEX threads_image_scope;
 ALTER TABLE threads DROP COLUMN image_scope;
 DROP TABLE attachment_grants;
