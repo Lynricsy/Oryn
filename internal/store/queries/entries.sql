@@ -65,13 +65,17 @@ END AS INTEGER) AS start_seq;
 SELECT * FROM entries WHERE thread_id = @thread_id AND file = @file AND entry_id = @entry_id;
 
 -- name: UpsertEntryCursor :exec
-INSERT INTO entry_cursors (thread_id, file, byte_offset) VALUES (@thread_id, @file, @byte_offset)
-ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset;
+INSERT INTO entry_cursors (thread_id, file, byte_offset, digest) VALUES (@thread_id, @file, @byte_offset, @digest)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset, digest = excluded.digest;
 
 -- entries.reset: replicate the file again from the start; state 2 until entries.reset_done commits.
 -- name: RestartEntryCursor :exec
 INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (@thread_id, @file, 0, 2)
-ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2;
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2, digest = '';
+
+-- The stored rows match the file up to byte_offset (state 1 -> 0); digest covers that prefix.
+-- name: VerifyEntryCursor :exec
+UPDATE entry_cursors SET state = 0, digest = @digest WHERE thread_id = @thread_id AND file = @file;
 
 -- name: SettleEntryCursor :exec
 UPDATE entry_cursors SET state = 0 WHERE thread_id = @thread_id AND file = @file;

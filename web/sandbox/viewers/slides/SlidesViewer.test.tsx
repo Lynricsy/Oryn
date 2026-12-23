@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Deck } from "../../../src/lib/artifacts/slides";
 import { EIGHT_LAYOUT_DECK } from "../../../src/lib/artifacts/slides-fixture";
 import type { ViewerContent } from "../shared/content";
+import { CONFLICT_ARM_MS } from "../shared/EditBar";
 import { viewerStrings } from "../shared/strings";
 import { SlidesViewer } from "./SlidesViewer";
 
@@ -141,6 +142,82 @@ describe("SlidesViewer", () => {
 		);
 		// 保存后退出编辑
 		expect(screen.queryByRole("button", { name: "保存为 v4" })).toBeNull();
+	});
+
+	it("存的时候别人已经存了新版本：说明以谁的为准，明确确认才存；又来了更新的一版就重新问", async () => {
+		const save = vi.fn().mockResolvedValue("conflict");
+		const c = content(EIGHT_LAYOUT_DECK, { editable: true, save });
+		const { container, rerender } = render(
+			<SlidesViewer content={c} view={null} strings={strings} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+		const title = () =>
+			container.querySelector('[data-path="title"]') as HTMLElement;
+		title().textContent = "我写的";
+		fireEvent.blur(title());
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "保存为 v4" }));
+		});
+		vi.useFakeTimers();
+		try {
+			const conflict = (version: number) => {
+				const next = content(EIGHT_LAYOUT_DECK, {
+					editable: true,
+					save,
+					status: { kind: "conflict", version },
+				});
+				if (next.doc) next.doc = { ...next.doc, version, head: version };
+				rerender(<SlidesViewer content={next} view={null} strings={strings} />);
+			};
+			const confirm = (n: number) =>
+				screen.getByRole<HTMLButtonElement>("button", {
+					name: `以我的为准，存为 v${n}`,
+				});
+			conflict(4);
+			expect(title().textContent).toBe("我写的");
+			expect(screen.getByRole("alert").textContent).toContain("v4");
+			// 连点保存的第二下落不到确认上
+			fireEvent.click(confirm(5));
+			expect(save).toHaveBeenCalledTimes(1);
+			act(() => vi.advanceTimersByTime(CONFLICT_ARM_MS));
+			await act(async () => {
+				fireEvent.click(confirm(5));
+			});
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save.mock.calls[1]?.[0]).toBe(save.mock.calls[0]?.[0]);
+			conflict(5);
+			expect(confirm(6).disabled).toBe(true);
+			fireEvent.click(screen.getByRole("button", { name: "放弃修改，看 v5" }));
+			expect(title().textContent).not.toBe("我写的");
+			expect(save).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("保存途中又改的字不会随保存完成清掉", async () => {
+		let resolve: (outcome: "saved") => void = () => {};
+		const promise = new Promise<"saved">((r) => {
+			resolve = r;
+		});
+		const c = content(EIGHT_LAYOUT_DECK, {
+			editable: true,
+			save: vi.fn().mockReturnValue(promise),
+		});
+		const { container } = render(
+			<SlidesViewer content={c} view={null} strings={strings} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+		const title = () =>
+			container.querySelector('[data-path="title"]') as HTMLElement;
+		title().textContent = "第一次";
+		fireEvent.blur(title());
+		fireEvent.click(screen.getByRole("button", { name: "保存为 v4" }));
+		title().focus();
+		title().textContent = "第一次又加了字";
+		await act(async () => resolve("saved"));
+		expect(title().textContent).toBe("第一次又加了字");
+		expect(title().getAttribute("contenteditable")).toBe("plaintext-only");
 	});
 
 	it("没有 content 能力时不显示编辑", () => {

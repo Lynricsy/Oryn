@@ -476,6 +476,43 @@ export const featureScenarios: Scenario[] = [
 		},
 	},
 	{
+		name: "文档：正在改时另一台存了新版本，字还在",
+		async run(open) {
+			const [a, b] = [await open(), await open()];
+			const { id } = await a.importArtifact("note.md", {
+				"note.md": "# 标题\n\n第一段\n",
+			});
+			const edit = async (d: Device, text: string) => {
+				await d.goto(`/artifacts/${id}`);
+				const f = d.page.frameLocator("[data-testid=artifact-frame]");
+				await f.getByRole("button", { name: "编辑", exact: true }).click();
+				await f
+					.locator(".oryn-block", { hasText: "第一段" })
+					.getByRole("button")
+					.click();
+				await f.locator("textarea").press("End");
+				await d.page.keyboard.type(text);
+				return f;
+			};
+			const mine = await edit(a, "，我写的");
+			const theirs = await edit(b, "，别人写的");
+			await theirs.locator("textarea").press("Escape");
+			await theirs.getByRole("button", { name: "保存为 v2" }).click();
+			// 还没失焦的字也在，焦点没断
+			const held = a.page.getByTestId("artifact-version-held");
+			await held.waitFor();
+			await a.page.keyboard.type("，接着写");
+			await mine.locator("textarea").press("Escape");
+			await mine.getByRole("button", { name: "保存为 v2" }).click();
+			await mine.getByText(/已经有了更新的 v2/).waitFor();
+			await mine.getByRole("button", { name: "以我的为准，存为 v3" }).click();
+			for (const f of [mine, theirs])
+				await f.getByText("第一段，我写的，接着写").waitFor();
+			await held.waitFor({ state: "detached" });
+			await mine.getByRole("button", { name: "编辑", exact: true }).waitFor();
+		},
+	},
+	{
 		name: "看图器：复制与标注本机图片",
 		async run(open) {
 			const d = await open();
