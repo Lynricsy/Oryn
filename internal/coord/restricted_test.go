@@ -33,21 +33,28 @@ func countCalls(calls []string, method string) int {
 	return n
 }
 
-// waitSent 反复触发最后一个定时器（没有就直接 flushInbox），直到主线收到一条收件消息。
+// waitSent 触发重查（最后一个定时器，没有就直接 flushInbox），直到主线收到一条收件消息。只在主线 agent 停下或接上之后
+// 触发：真实的重查间隔是 mainModeRetry，不会在一次启动、停止的途中反复来（那种情形见 TestRestrictedSlowStart）。
 func waitSent(t *testing.T, e *env, fa *fakeAfter, sent chan string) string {
 	t.Helper()
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if !fa.fireLast() {
-			e.c.flushInbox(e.ctx)
+		if _, known := e.th.AgentVariant(e.ctx, main.ID); known || e.th.AgentCold(e.ctx, main.ID) {
+			if !fa.fireLast() {
+				e.c.flushInbox(e.ctx)
+			}
 		}
 		select {
 		case text := <-sent:
 			return text
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Fatal("主线没有收到收件消息")
+	v, known := e.th.AgentVariant(e.ctx, main.ID)
+	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、待投 %d、ctl 请求 %v",
+		v, known, e.th.AgentCold(e.ctx, main.ID), e.pendingInbox(), e.orbs.Calls())
 	return ""
 }
 
@@ -137,6 +144,68 @@ func TestRestrictedWaitsForStop(t *testing.T) {
 	assert.True(t, strings.HasPrefix(text, researchHeader), text)
 	starts := e.orbs.Starts(main.ID)
 	require.NotNil(t, starts[len(starts)-1].Variant)
+}
+
+// 受限 agent 启动得比重查间隔慢（协调宿主繁忙、文件库同步较久）时，重查不得把正在启动的它又停掉：否则每次重查都从头
+// 再来，收件一直投不出去。
+func TestRestrictedSlowStart(t *testing.T) {
+	e := newEnv(t, false)
+	fa := &fakeAfter{}
+	e.c.cfg.AfterFunc = fa.AfterFunc
+	sent := make(chan string, 8)
+	e.c.sentInbox = func(_, text string) { sent <- text }
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
+	require.Eventually(t, func() bool {
+		_, known := e.th.AgentVariant(e.ctx, main.ID)
+		return known
+	}, 10*time.Second, 20*time.Millisecond)
+
+	arrived, release := e.orbs.GateStart(string(apigen.AgentVariantMainRestricted))
+	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
+	// 完整表的 agent 停下之后，由重查（或停止期间排进来的命令）拉起受限的；一直重查到启动在途
+	deadline := time.After(15 * time.Second)
+	for waiting := true; waiting; {
+		fa.fireLast()
+		select {
+		case <-arrived:
+			waiting = false
+		case <-deadline:
+			t.Fatal("受限的 agent 没有开始启动")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	before := len(e.orbs.Calls())
+	for range 3 {
+		require.True(t, fa.fireLast(), "启动在途时仍按间隔重查")
+	}
+	// 已报 ready、流还没接上时也一样
+	ready, attach := e.orbs.GateStream()
+	release()
+	select {
+	case <-ready:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("受限的 agent 没有报 ready：%v", e.orbs.Calls())
+	}
+	require.Eventually(t, func() bool {
+		var status apigen.AgentStatus
+		err := e.th.Subscribe(e.ctx, main.ID, func(snap threads.Snapshot) { status = snap.Agent.Status })
+		return err == nil && status == apigen.AgentStatusReady
+	}, 10*time.Second, 5*time.Millisecond)
+	for range 3 {
+		require.True(t, fa.fireLast(), "接流之前仍按间隔重查")
+	}
+	attach()
+	text := waitSent(t, e, fa, sent)
+	assert.True(t, strings.HasPrefix(text, researchHeader), text)
+	after := e.orbs.Calls()[before:]
+	assert.Zero(t, countCalls(after, "agent.stop"), "启动中的受限 agent 没有再被停掉：%v", after)
+	assert.Zero(t, countCalls(after, "agent.start"), "也没有重新启动：%v", after)
+	starts := e.orbs.Starts(main.ID)
+	last := starts[len(starts)-1]
+	require.NotNil(t, last.Variant)
+	assert.Equal(t, apigen.AgentVariantMainRestricted, *last.Variant)
 }
 
 func TestRestrictedRejectsWriteTools(t *testing.T) {

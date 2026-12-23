@@ -405,7 +405,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		return
 	}
 	t.starting = true
-	t.variantKnown = false
+	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
@@ -456,6 +456,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
 	if prof != nil {
+		t.startVariant, t.startVariantSet = prof.Variant, true
 		profile := apigen.AgentProfileCoordinator
 		params.Profile, params.SystemPrompt = &profile, &prof.SystemPrompt
 		if prof.Web {
@@ -1181,7 +1182,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	expireForcedLocked(t, resend)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
-	t.agent = ac
+	t.agent, t.streamSeen = ac, true
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
@@ -1584,7 +1585,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
-	if p := t.pending[h.ID]; attachmentCommands[h.Type] {
+	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
 		// 受理、投递之后又有打码：写进流的这一刻重新判定
 		checked, err := s.recheckLocked(t, h.Type, frame, p)
 		if err != nil {
@@ -2003,10 +2004,8 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	if attachmentCommands[cmdType] {
-		if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
-			return nil, err
-		}
+	if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
+		return nil, err
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {

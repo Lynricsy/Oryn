@@ -757,6 +757,44 @@ func servicesStateHas(name string, status apigen.OrbServiceStatus) func(json.Raw
 	}
 }
 
+// reload 登记了新服务、还在等被替换的旧进程退出时，上报的快照里待启动的服务是 starting，不是 stopped。
+func TestServicesStateStartingWhileReplacing(t *testing.T) {
+	e := newSvcEnv(t, nil, "")
+	e.setup()
+	gate := filepath.Join(e.home, "gate")
+	// 收到 SIGTERM 后等 gate 出现才退出：把「已登记、未启动」的窗口撑到用例放行为止
+	slow := fmt.Sprintf("trap 'while [ ! -e %s ]; do sleep 0.02; done; exit 0' TERM; echo armed; while :; do sleep 0.02; done", shellQuote(gate))
+	e.writeServices(fmt.Sprintf("services:\n  old:\n    command: %s\n", strconv.Quote(slow)))
+	e.rt.svc.Ensure()
+	e.wait("old", runningWithPid)
+	logPath := filepath.Join(e.home, ".cache", "oryn", "logs", "services", "old.log")
+	require.Eventually(t, func() bool {
+		b, _ := os.ReadFile(logPath)
+		return strings.Contains(string(b), "armed")
+	}, 10*time.Second, 10*time.Millisecond, "旧进程已装好 TERM 处理")
+
+	from := e.cp.notifCount()
+	e.writeServices(fmt.Sprintf("services:\n  old:\n    command: %s\n  new:\n    command: %s\n", strconv.Quote(sleepCmd), strconv.Quote(sleepCmd)))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.rt.svc.Ensure()
+	}()
+	_, raw := e.cp.waitNotif(t, from, "services.state", func(raw json.RawMessage) bool {
+		var p apigen.LinkCtlServicesStateParams
+		_ = json.Unmarshal(raw, &p)
+		return find(p.Services, "new").Name != ""
+	})
+	require.NoError(t, os.WriteFile(gate, nil, 0o600))
+	<-done
+	var p apigen.LinkCtlServicesStateParams
+	require.NoError(t, json.Unmarshal(raw, &p))
+	assert.Equal(t, apigen.OrbServiceStatusStarting, find(p.Services, "new").Status, "新增的服务")
+	assert.Equal(t, apigen.OrbServiceStatusStarting, find(p.Services, "old").Status, "定义变化、待重启的服务")
+	assert.Nil(t, find(p.Services, "old").Pid)
+	e.wait("new", runningWithPid)
+}
+
 func TestServicesStateReport(t *testing.T) {
 	e := newSvcEnv(t, nil, "")
 	e.setup()
