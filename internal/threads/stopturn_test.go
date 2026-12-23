@@ -101,6 +101,18 @@ func (g *stopFixture) stop() <-chan stopResult {
 	return ch
 }
 
+// stopFrame 取下发的停止：旧 Core 上先答复循环与目标模式的查询（都没开）。
+func (g *stopFixture) stopFrame() string {
+	g.t.Helper()
+	for {
+		f := recvFrame(g.t, g.a)
+		if typ := typesOf([]string{f})[0]; typ != "get_loop_mode" && typ != "get_goal" {
+			return f
+		}
+		g.respond(g.th, f, true, `{"enabled":false}`)
+	}
+}
+
 func stopCode(err error) string {
 	var e *Error
 	if errors.As(err, &e) {
@@ -117,7 +129,7 @@ func TestStopTurnBoundToTurn(t *testing.T) {
 	g.auto("two", "rep_2")
 	g.input(200) // 同一段活动里注入的下一条
 	res := g.stop()
-	f := recvFrame(t, g.a)
+	f := g.stopFrame()
 	var cmd struct {
 		Type, ToolName string
 		Arguments      struct {
@@ -140,10 +152,105 @@ func TestStopTurnBoundToTurn(t *testing.T) {
 	g.th.mu.Unlock()
 
 	res = g.stop()
-	g.respond(g.th, recvFrame(t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
+	g.respond(g.th, g.stopFrame(), true, `{"result":{"details":{"outcome":"stopped"}}}`)
 	r = <-res
 	assert.True(t, r.stopped)
 	require.NoError(t, r.err)
+}
+
+// 新 Core：发带回合标识的 abort 与转录记录。Core 说已经换了回合或结束就不算中止，不留来源记录、不放行队列。
+func TestStopTurnOnCoreTurn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer  string
+		want    stopResult
+		code    string
+		stops   int
+		release []string
+	}{
+		"停住":   {`"success":true`, stopResult{stopped: true}, "", 1, []string{"promote_queued_message"}},
+		"换了回合": {`"success":false,"error":"x","code":"turn_changed"`, stopResult{}, CodeTurnChanged, 0, nil},
+		"已经结束": {`"success":false,"error":"x","code":"turn_ended"`, stopResult{}, "", 0, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newStopFixture(t)
+			g.auto("one", "rep_1")
+			g.coreTurn("A")
+			g.begin(100)
+			g.frame(`{"type":"queue_update","steering":[],"followUp":[{"text":"two"}]}`)
+			res := g.stop()
+			f := recvFrame(t, g.a)
+			var cmd struct {
+				Type, OrynTurn string
+				OrynNotice     struct {
+					CustomType, Content string
+					Details             map[string]string
+				}
+			}
+			require.NoError(t, json.Unmarshal([]byte(f), &cmd))
+			assert.Equal(t, "abort", cmd.Type)
+			assert.Equal(t, "A", cmd.OrynTurn)
+			assert.Equal(t, "oryn-coordinator-stop", cmd.OrynNotice.CustomType)
+			assert.Equal(t, map[string]string{"space": "A", "reason": "r"}, cmd.OrynNotice.Details)
+			g.frame(`{"type":"response","id":%q,"command":"abort",%s}`, idOf(t, f), tc.answer)
+			r := <-res
+			assert.Equal(t, tc.want.stopped, r.stopped)
+			assert.Equal(t, tc.code, stopCode(r.err))
+			if tc.code == "" {
+				assert.NoError(t, r.err)
+			}
+			g.th.mu.Lock()
+			assert.Len(t, g.th.stops, tc.stops)
+			g.th.mu.Unlock()
+			assert.Equal(t, tc.release, typesOf(sent(g.a)))
+		})
+	}
+}
+
+// 旧 Core 上开着循环或目标模式：停了也会自己续跑，所以不停、不占限额，说明要主人来停。暂停着的，或没有这个模式的，照常停。
+func TestStopTurnAutoContinuesOnOldCore(t *testing.T) {
+	const off = `"success":true,"data":{"enabled":false}`
+	for name, tc := range map[string]struct {
+		loop, goal string
+		refused    bool
+	}{
+		"循环在跑":   {`"success":true,"data":{"enabled":true,"state":"running"}`, off, true},
+		"循环等下一条": {`"success":true,"data":{"enabled":true,"state":"waiting"}`, off, true},
+		"目标在跑":   {off, `"success":true,"data":{"enabled":true,"status":"active"}`, true},
+		"都暂停着":   {`"success":true,"data":{"enabled":true,"state":"paused"}`, `"success":true,"data":{"enabled":true,"status":"paused"}`, false},
+		"没有这些命令": {`"success":false,"error":"Unknown command: get_loop_mode"`, `"success":false,"error":"Unknown command: get_goal"`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newStopFixture(t)
+			g.auto("a", "rep_1")
+			g.begin(1)
+			res := g.stop()
+			for {
+				var f string
+				select {
+				case r := <-res:
+					assert.True(t, tc.refused)
+					assert.Equal(t, CodeAutoContinues, stopCode(r.err))
+					assert.Zero(t, g.n)
+					assert.Empty(t, g.th.stops)
+					return
+				case b := <-g.a.out:
+					f = string(b)
+				}
+				switch typ := typesOf([]string{f})[0]; typ {
+				case "get_loop_mode":
+					g.frame(`{"type":"response","id":%q,"command":%q,%s}`, idOf(t, f), typ, tc.loop)
+				case "get_goal":
+					g.frame(`{"type":"response","id":%q,"command":%q,%s}`, idOf(t, f), typ, tc.goal)
+				default:
+					assert.False(t, tc.refused)
+					assert.Equal(t, "oryn_tool_call", typ)
+					g.respond(g.th, f, true, `{"result":{"details":{"outcome":"stopped"}}}`)
+					assert.Equal(t, stopResult{stopped: true}, <-res)
+					return
+				}
+			}
+		})
+	}
 }
 
 // 主人参与过的活动一律拒绝：主人开的回合、自动回合里主人插话或排队、主人发的推进类命令。来源不明与离开 Space 也拒绝；
@@ -203,7 +310,7 @@ func TestStopTurnAfterOwnerSegment(t *testing.T) {
 	g.auto("a", "rep_1")
 	g.begin(2)
 	res := g.stop()
-	g.respond(g.th, recvFrame(t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
+	g.respond(g.th, g.stopFrame(), true, `{"result":{"details":{"outcome":"stopped"}}}`)
 	assert.Equal(t, stopResult{stopped: true}, <-res)
 }
 
@@ -213,7 +320,7 @@ func TestStopTurnOutdatedAgent(t *testing.T) {
 	g.auto("a", "rep_1")
 	g.begin(1)
 	res := g.stop()
-	f := recvFrame(t, g.a)
+	f := g.stopFrame()
 	id := idOf(t, f)
 	g.frame(`{"type":"response","id":%q,"command":"oryn_tool_call","success":false,"error":"Unknown tool: oryn_stop_turn"}`, id)
 	assert.Equal(t, CodeAgentOutdated, stopCode((<-res).err))
@@ -249,7 +356,7 @@ func TestTurnStopper(t *testing.T) {
 		"助手": {func(g *stopFixture) { stop(g, func() error { return byAssistant(g, g.turn()) }) }, TurnAborted, Stopper{Kind: StoppedByAssistant}},
 		"协调者": {func(g *stopFixture) {
 			res := g.stop()
-			g.respond(g.th, recvFrame(g.t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
+			g.respond(g.th, recvFrame(g.t, g.a), true, `{}`)
 			<-res
 		}, TurnAborted, Stopper{Kind: StoppedByCoordinator, Conversation: "T-c"}},
 		"两方都中止过":    {func(g *stopFixture) { owner(g); system(g) }, TurnAborted, Stopper{}},
@@ -284,7 +391,7 @@ func TestStopTurnReleasesReturnedMessage(t *testing.T) {
 		g.begin(1)
 		g.frame(`{"type":"queue_update","steering":[],"followUp":[]}`)
 		res := g.stop()
-		g.respond(g.th, recvFrame(t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
+		g.respond(g.th, g.stopFrame(), true, `{"result":{"details":{"outcome":"stopped"}}}`)
 		<-res
 		assert.Empty(t, sent(g.a))
 		return g
@@ -317,7 +424,7 @@ func TestStopTurnReleasesQueue(t *testing.T) {
 			g.begin(1)
 			g.frame("%s", tc.queue)
 			res := g.stop()
-			g.respond(g.th, recvFrame(t, g.a), true, `{"result":{"details":{"outcome":"`+tc.outcome+`"}}}`)
+			g.respond(g.th, g.stopFrame(), true, `{"result":{"details":{"outcome":"`+tc.outcome+`"}}}`)
 			<-res
 			out := sent(g.a)
 			assert.Equal(t, tc.want, typesOf(out))

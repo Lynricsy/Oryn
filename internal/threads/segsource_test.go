@@ -41,12 +41,7 @@ func (g *stopFixture) stoppable() {
 	g.t.Helper()
 	sent(g.a)
 	res := g.stop()
-	select {
-	case r := <-res:
-		g.t.Fatalf("应能中止，却被拒绝：%v", r.err)
-	case f := <-g.a.out:
-		g.respond(g.th, string(f), true, `{"result":{"details":{"outcome":"stopped"}}}`)
-	}
+	g.respond(g.th, g.stopFrame(), true, `{"result":{"details":{"outcome":"stopped"}}}`)
 	assert.Equal(g.t, stopResult{stopped: true}, <-res)
 }
 
