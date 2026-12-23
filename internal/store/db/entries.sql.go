@@ -9,6 +9,38 @@ import (
 	"context"
 )
 
+const countFileEntries = `-- name: CountFileEntries :one
+SELECT count(*) FROM entries WHERE thread_id = ?1 AND file = ?2 AND entry_id <> '__title__'
+`
+
+type CountFileEntriesParams struct {
+	ThreadID string `json:"threadId"`
+	File     string `json:"file"`
+}
+
+// Rows of one file, not counting the title slot (omp rewrites it in place without re-sending it).
+func (q *Queries) CountFileEntries(ctx context.Context, arg CountFileEntriesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFileEntries, arg.ThreadID, arg.File)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteEntryAt = `-- name: DeleteEntryAt :exec
+DELETE FROM entries WHERE thread_id = ?1 AND seq = ?2
+`
+
+type DeleteEntryAtParams struct {
+	ThreadID string `json:"threadId"`
+	Seq      int64  `json:"seq"`
+}
+
+// Drop one row so that its re-sent content takes a new seq (rewritten files keep file order).
+func (q *Queries) DeleteEntryAt(ctx context.Context, arg DeleteEntryAtParams) error {
+	_, err := q.db.ExecContext(ctx, deleteEntryAt, arg.ThreadID, arg.Seq)
+	return err
+}
+
 const deleteEntryCursor = `-- name: DeleteEntryCursor :exec
 DELETE FROM entry_cursors WHERE thread_id = ?1 AND file = ?2
 `
@@ -69,7 +101,7 @@ func (q *Queries) GetEntry(ctx context.Context, arg GetEntryParams) (Entry, erro
 }
 
 const getEntryCursor = `-- name: GetEntryCursor :one
-SELECT thread_id, file, byte_offset FROM entry_cursors WHERE thread_id = ?1 AND file = ?2
+SELECT thread_id, file, byte_offset, state FROM entry_cursors WHERE thread_id = ?1 AND file = ?2
 `
 
 type GetEntryCursorParams struct {
@@ -80,7 +112,12 @@ type GetEntryCursorParams struct {
 func (q *Queries) GetEntryCursor(ctx context.Context, arg GetEntryCursorParams) (EntryCursor, error) {
 	row := q.db.QueryRowContext(ctx, getEntryCursor, arg.ThreadID, arg.File)
 	var i EntryCursor
-	err := row.Scan(&i.ThreadID, &i.File, &i.ByteOffset)
+	err := row.Scan(
+		&i.ThreadID,
+		&i.File,
+		&i.ByteOffset,
+		&i.State,
+	)
 	return i, err
 }
 
@@ -316,7 +353,7 @@ func (q *Queries) ListEntriesWithBlob(ctx context.Context, arg ListEntriesWithBl
 }
 
 const listEntryCursors = `-- name: ListEntryCursors :many
-SELECT thread_id, file, byte_offset FROM entry_cursors WHERE thread_id = ?1 ORDER BY file
+SELECT thread_id, file, byte_offset, state FROM entry_cursors WHERE thread_id = ?1 ORDER BY file
 `
 
 func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]EntryCursor, error) {
@@ -328,7 +365,12 @@ func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]Entr
 	items := []EntryCursor{}
 	for rows.Next() {
 		var i EntryCursor
-		if err := rows.Scan(&i.ThreadID, &i.File, &i.ByteOffset); err != nil {
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.File,
+			&i.ByteOffset,
+			&i.State,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -461,6 +503,36 @@ func (q *Queries) MarkEntriesStale(ctx context.Context, arg MarkEntriesStalePara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const restartEntryCursor = `-- name: RestartEntryCursor :exec
+INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (?1, ?2, 0, 2)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2
+`
+
+type RestartEntryCursorParams struct {
+	ThreadID string `json:"threadId"`
+	File     string `json:"file"`
+}
+
+// entries.reset: replicate the file again from the start; state 2 until entries.reset_done commits.
+func (q *Queries) RestartEntryCursor(ctx context.Context, arg RestartEntryCursorParams) error {
+	_, err := q.db.ExecContext(ctx, restartEntryCursor, arg.ThreadID, arg.File)
+	return err
+}
+
+const settleEntryCursor = `-- name: SettleEntryCursor :exec
+UPDATE entry_cursors SET state = 0 WHERE thread_id = ?1 AND file = ?2
+`
+
+type SettleEntryCursorParams struct {
+	ThreadID string `json:"threadId"`
+	File     string `json:"file"`
+}
+
+func (q *Queries) SettleEntryCursor(ctx context.Context, arg SettleEntryCursorParams) error {
+	_, err := q.db.ExecContext(ctx, settleEntryCursor, arg.ThreadID, arg.File)
+	return err
 }
 
 const upsertEntry = `-- name: UpsertEntry :one

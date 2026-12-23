@@ -21600,7 +21600,7 @@ export interface components {
             file: string;
             /**
              * Format: int64
-             * @description 已入库的字节偏移（下一次 append 的 baseOffset）
+             * @description 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
              */
             offset: number;
         };
