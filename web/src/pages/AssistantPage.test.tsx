@@ -2,7 +2,7 @@
  * 全局助手页（M9 / M44）：`/assistant` 落到主 Bot，`/assistant/b/<botId>` 是该 Bot 的主线（索引里没有时确保一次）；
  * 页头动作菜单（新对话（同一个 Bot）/ 归档此对话，M9.6 起切换对话只在侧栏；M17 起助手记忆可用时多一个「不进助手记忆」切换）；
  * 页头小头像跟随 Bot 的生效头像（圆形）；协调宿主不可用时不建主线、显示原因与指向设置 → 关于，已有对话只读。
- * M19 主线：页头标题是 Bot 的名字、菜单只有「新对话」；订阅带 tail、转录用主线模式。
+ * M19 主线：页头标题是 Bot 的名字、菜单只有「新对话」；转录用主线模式。
  * M48 主线旁是「现场」（`BotSide`）：备忘、提醒、跟进都从那里进，页头不再有这三个按钮；expanded 是右侧一列，
  * 窄屏是「聊天 | 现场」标签（有等你的事时带点，换 Bot 回到聊天）；普通对话不挂。
  * `ThreadScreen` 换成桩。数据走 mock 后端，身份接口由本文件的桩应答。
@@ -53,7 +53,6 @@ vi.mock("./ThreadPage", async (orig) => ({
 		disabled,
 		dockNotice,
 		mainline,
-		tail,
 		edgeRight = true,
 		subheader,
 	}: {
@@ -63,7 +62,6 @@ vi.mock("./ThreadPage", async (orig) => ({
 		disabled?: boolean;
 		dockNotice?: ReactNode;
 		mainline?: boolean;
-		tail?: number;
 		edgeRight?: boolean;
 		subheader?: ReactNode;
 	}) => (
@@ -73,7 +71,6 @@ vi.mock("./ThreadPage", async (orig) => ({
 			data-variant={variant}
 			data-disabled={String(Boolean(disabled))}
 			data-mainline={String(Boolean(mainline))}
-			data-tail={tail ?? ""}
 			data-edge-right={String(edgeRight)}
 		>
 			{header?.({
@@ -442,12 +439,11 @@ describe("AssistantPage：主线（M19）", () => {
 		expect(server.threads.get(fresh ?? "")?.botId).toBe(M44_IDS.researcher);
 	});
 
-	it("头像页头：名字胶囊是 Bot 的名字，点开是模型 / 查看过程 / 新对话 / Bot 设置，没有归档；订阅带 tail、转录用主线模式", async () => {
+	it("头像页头：名字胶囊是 Bot 的名字，点开是模型 / 查看过程 / 新对话 / Bot 设置，没有归档；转录用主线模式", async () => {
 		identities.assistant = { name: "小管家" };
 		mount(`/assistant/${M9_IDS.main}`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-mainline", "true");
-		expect(s).toHaveAttribute("data-tail", "600");
 		await waitFor(() =>
 			expect(within(s).getByTestId("bot-hero-name")).toHaveTextContent(
 				"小管家",
@@ -468,11 +464,10 @@ describe("AssistantPage：主线（M19）", () => {
 		act(() => uiStore.getState().setProcess(null));
 	});
 
-	it("普通对话：不挂现场，页头也没有备忘与提醒，订阅不带 tail", async () => {
+	it("普通对话：不挂现场，页头也没有备忘与提醒", async () => {
 		mount(`/assistant/${M9_IDS.assistant}`);
 		const s = await screen.findByTestId("screen");
 		expect(s).toHaveAttribute("data-mainline", "false");
-		expect(s).toHaveAttribute("data-tail", "");
 		expect(s).toHaveAttribute("data-edge-right", "true");
 		expect(screen.queryByTestId("bot-side")).toBeNull();
 		expect(screen.queryByRole("button", { name: "备忘" })).toBeNull();

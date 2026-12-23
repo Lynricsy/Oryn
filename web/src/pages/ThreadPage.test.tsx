@@ -901,7 +901,7 @@ describe("ThreadScreen 尾部订阅：活动叶落在窗口之前（M19）", () 
 	function mountTail() {
 		return render(
 			<MemoryRouter initialEntries={[`/t/${TID}`]}>
-				<ThreadScreen threadId={TID} variant="thread" tail={600} />
+				<ThreadScreen threadId={TID} variant="thread" />
 			</MemoryRouter>,
 			{ wrapper: queryWrapper() },
 		);
