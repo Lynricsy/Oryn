@@ -18,6 +18,7 @@ var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
 type keyedCmd struct {
 	reply    func(json.RawMessage) // 在途：当前等应答的连接
+	ctx      context.Context       // reply 所在的连接；它结束后没有人再等应答
 	resp     json.RawMessage       // 已结束：应答
 	done     bool
 	accepted bool          // 首次下发已被受理（同步没有报错）
@@ -35,7 +36,7 @@ type keyedCmds struct {
 // attach 登记 key：未知时记下 reply 并返回 known=false（调用方随即下发）；已受理在途时把应答改投 reply；
 // 已结束时返回原应答供重放；首次下发还在受理中时返回 wait，调用方等它关闭后重新 attach
 // （首个请求被同步拒绝时 key 已撤销，重新 attach 即按新命令下发，不会把没受理的命令当成已受理）。
-func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json.RawMessage, known bool, wait <-chan struct{}) {
+func (k *keyedCmds) attach(ctx context.Context, key string, reply func(json.RawMessage)) (replay json.RawMessage, known bool, wait <-chan struct{}) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	e := k.entries[key]
@@ -43,7 +44,7 @@ func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json
 		if k.entries == nil {
 			k.entries = map[string]*keyedCmd{}
 		}
-		k.entries[key] = &keyedCmd{reply: reply, settled: make(chan struct{})}
+		k.entries[key] = &keyedCmd{ctx: ctx, reply: reply, settled: make(chan struct{})}
 		return nil, false, nil
 	}
 	if e.done {
@@ -52,8 +53,32 @@ func (k *keyedCmds) attach(key string, reply func(json.RawMessage)) (replay json
 	if !e.accepted {
 		return nil, true, e.settled
 	}
-	e.reply = reply
+	e.ctx, e.reply = ctx, reply
 	return nil, true, nil
+}
+
+// restore 放回控制面重启前受理的键：resp 非空时已有应答，否则在途、等重发的连接来接（见 outbox.go）。
+func (k *keyedCmds) restore(key string, resp json.RawMessage) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.entries == nil {
+		k.entries = map[string]*keyedCmd{}
+	}
+	e := &keyedCmd{settled: make(chan struct{})}
+	e.settle()
+	k.entries[key] = e
+	if resp != nil {
+		e.resp, e.done = resp, true
+		k.order = append(k.order, key)
+	}
+}
+
+// listening 报告 key 的应答现在有没有连接在等。
+func (k *keyedCmds) listening(key string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	e := k.entries[key]
+	return e != nil && e.reply != nil && e.ctx.Err() == nil
 }
 
 // accept 记下首次下发已被受理，放行等着它的同 key 请求。
@@ -119,6 +144,7 @@ func (k *keyedCmds) drop(key string) {
 // 首次下发被同步拒绝时重发按新命令处理。下发的帧带 orynKey，Core 据此去重（控制面重启后重发也不会执行两次）。
 // 只读查询只在在途时合并（客户端每次重连都会重发还没应答的查询；大会话的 get_subagent_messages 一份几十 MB，
 // 叠上几份会撑爆 omp 的输出）：应答不保留，帧不带 orynKey，免得 Core 重放旧结果。
+// ctx 随发起的连接结束；reply 为 nil 表示没有人等应答。
 // 返回 nil 即表示这个 key 的命令已被受理（postThreadMessage 据此回 202）。
 func (s *Service) CommandKeyed(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
 	return s.commandKeyed(ctx, threadID, key, frame, reply, s.Command)
@@ -145,7 +171,7 @@ func (s *Service) commandKeyed(ctx context.Context, threadID, key string, frame 
 		return err
 	}
 	for {
-		replay, known, wait := t.keys.attach(key, reply)
+		replay, known, wait := t.keys.attach(ctx, key, reply)
 		if wait != nil {
 			select {
 			case <-wait:
@@ -155,7 +181,7 @@ func (s *Service) commandKeyed(ctx context.Context, threadID, key string, frame 
 			}
 		}
 		if known {
-			if replay != nil {
+			if replay != nil && reply != nil {
 				reply(replay)
 			}
 			return nil

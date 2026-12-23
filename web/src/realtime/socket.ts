@@ -97,12 +97,14 @@ interface PendingCmd {
 	reject(err: Error): void;
 	timer: Timer;
 	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
-	msg: {
-		type: "cmd" | "ui.response";
-		threadId: string;
-		frame: object;
-		key: string;
-	};
+	msg:
+		| {
+				type: "cmd" | "ui.response";
+				threadId: string;
+				frame: object;
+				key: string;
+		  }
+		| { type: "waiting.return"; threadId: string; keys: string[] };
 }
 
 /** 幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
@@ -1510,6 +1512,23 @@ export class RealtimeClient {
 		}
 	}
 
+	/** 取回 `keys` 里还没送出的消息；控制面按键处理，断线重连后补发结果相同。 */
+	async returnWaiting(
+		threadId: string,
+		keys: string[],
+	): Promise<{ results: Schemas["WaitingResult"][] }> {
+		const probe = setTimeout(() => this.probeNow(), ANSWER_PROBE_MS);
+		try {
+			return (await this.request(
+				"waiting.return",
+				{ type: "waiting.return", threadId, keys },
+				DEFAULT_TIMEOUT_MS,
+			)) as { results: Schemas["WaitingResult"][] };
+		} finally {
+			clearTimeout(probe);
+		}
+	}
+
 	/** 作废还没等到回执的作答，重新连上后不再补发。 */
 	cancelAnswers(): void {
 		for (const [id, p] of this.pending) {
@@ -1588,6 +1607,12 @@ export class RealtimeClient {
 				});
 				this.endReplay(msg.threadId);
 				this.resync(msg.threadId);
+				return;
+			case "agent.waiting":
+				this.enqueue(msg.threadId, {
+					type: "agent.waiting",
+					waiting: msg.waiting,
+				});
 				return;
 			case "plan.resolved":
 				this.enqueue(msg.threadId, { type: "plan.resolved" });

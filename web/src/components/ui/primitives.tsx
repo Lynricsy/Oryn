@@ -1189,6 +1189,8 @@ const FRIENDLY_CODES = [
 	"draft_already_sent",
 	// 这一版由本机发过、但确认不了有没有送达：内容留在输入框里
 	"draft_send_unconfirmed",
+	// 没有送达或无法确认：内容在输入框上方
+	"send_returned",
 	// 打过码的原图，主人还没恢复（T28）
 	"attachment_withheld",
 	"orb_unavailable",

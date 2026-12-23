@@ -879,6 +879,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)
+	s.Threads.ResumeSends()
 	go s.Research.Run(runCtx)
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)

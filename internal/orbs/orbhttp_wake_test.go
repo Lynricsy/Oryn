@@ -3,6 +3,7 @@ package orbs
 import (
 	"context"
 	"errors"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -84,4 +85,26 @@ func TestEnsureUsableWakeWithoutWait(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, StateFrozen, cur.State, "已发起唤醒")
 	assert.NotNil(t, cur.LastUserInteractionAt, "已记用户交互")
+}
+
+// WakeIf：check 不同意就保持原样；同意才唤醒；主人停的与系统停的在事件里分得开。
+func TestWakeIfAsksInsideTheTransition(t *testing.T) {
+	b := newBare(t, nil)
+	ctx := context.Background()
+	orb := b.orb(StateFrozen, time.Now().UnixMilli())
+	no := errors.New("no")
+	require.ErrorIs(t, b.svc.WakeIf(ctx, orb.ID, func(*db.Queries) error { return no }), no)
+	assert.Equal(t, StateFrozen, b.state(orb.ID))
+	assert.Empty(t, b.pending(orb.ID))
+	require.NoError(t, b.svc.WakeIf(ctx, orb.ID, func(*db.Queries) error { return nil }))
+	assert.Equal(t, StateWaking, b.state(orb.ID))
+
+	since := time.Now().Add(-time.Minute).UnixMilli()
+	for byOwner, pause := range map[bool]func(context.Context, string, string) error{true: b.svc.PauseByOwner, false: b.svc.Pause} {
+		o := b.orb(StateFrozen, time.Now().UnixMilli())
+		require.NoError(t, pause(ctx, o.ID, PauseStop))
+		got, err := b.st.Q.OrbPausedByOwnerSince(ctx, db.OrbPausedByOwnerSinceParams{OrbID: o.ID, Since: since})
+		require.NoError(t, err)
+		assert.Equal(t, byOwner, got)
+	}
 }
