@@ -170,6 +170,10 @@ import { ExpandedEditor } from "./ExpandedEditor";
 import { FileDropOverlay, useFileDrop } from "./FileDrop";
 import { type AnnotateOrigin, ImageAnnotator } from "./ImageAnnotator";
 import { useMentionMenu } from "./MentionMenu";
+import {
+	cancelPendingCompaction,
+	usePendingCompaction,
+} from "./PendingCompaction";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
@@ -1429,6 +1433,10 @@ export const Composer = memo(function Composer({
 		ref.current?.focus();
 	};
 
+	// 主线与放大编辑层里看不到发送前压缩的标记，也就不接管退格
+	const cancellableCompaction =
+		usePendingCompaction(threadId) !== null && !mainline && !expanded;
+
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if (ime.shouldIgnoreKeyDown(e)) return;
 		if (mention.onKeyDown(e)) return;
@@ -1479,6 +1487,20 @@ export const Composer = memo(function Composer({
 			e.preventDefault();
 			if (quote) clearQuote();
 			else clearSelection();
+			return;
+		}
+		// 光标在最前（没有可删的字）按退格：取消发送前的那次压缩，与 omp 终端同一手势。
+		// 按住退格清空草稿时的连发不算。
+		if (
+			cancellableCompaction &&
+			e.key === "Backspace" &&
+			!e.repeat &&
+			!e.nativeEvent.isComposing &&
+			e.currentTarget.selectionStart === 0 &&
+			e.currentTarget.selectionEnd === 0
+		) {
+			e.preventDefault();
+			void cancelPendingCompaction(threadId);
 			return;
 		}
 		// 下一条消息预测：在菜单之后处理（菜单先吃掉 Tab），只认无修饰键的 Tab / →，从不发送。
@@ -1931,7 +1953,9 @@ export const Composer = memo(function Composer({
 					data-testid="composer-footer"
 					className="flex min-h-8 items-center gap-3.5 border-[var(--glass-line)] border-t px-5 py-[7px] text-2xs text-faint leading-4"
 				>
-					{!mainline && <ContextReadout threadId={threadId} />}
+					{!mainline && (
+						<ContextReadout threadId={threadId} drafting={text !== ""} />
+					)}
 					{!coordinator && <ModeStatus threadId={threadId} />}
 					<span className="flex-1" />
 					{predicted.cycle && (
