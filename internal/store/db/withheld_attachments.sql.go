@@ -46,30 +46,31 @@ func (q *Queries) AddLineage(ctx context.Context, arg AddLineageParams) (int64, 
 
 const addWithheldMark = `-- name: AddWithheldMark :execrows
 INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-SELECT CAST(?1 AS TEXT), ?2, CAST(?3 AS TEXT), CAST(?4 AS TEXT), CAST(?5 AS INTEGER),
-    CAST(?6 AS INTEGER), CAST(?7 AS INTEGER), CAST(?7 AS INTEGER)
+SELECT CAST(?1 AS TEXT), COALESCE((SELECT t.id FROM threads AS t WHERE t.id = CAST(?1 AS TEXT)),
+        (SELECT l.thread_id FROM attachment_lineage AS l WHERE l.scope = CAST(?1 AS TEXT) LIMIT 1),
+        (SELECT o.thread_id FROM withheld_attachments AS o WHERE o.scope = CAST(?1 AS TEXT) LIMIT 1)), CAST(?2 AS TEXT), CAST(?3 AS TEXT), CAST(?4 AS INTEGER),
+    CAST(?5 AS INTEGER), CAST(?6 AS INTEGER), CAST(?6 AS INTEGER)
 WHERE NOT EXISTS (
     SELECT 1 FROM withheld_attachments AS w
-    WHERE w.ref = CAST(?3 AS TEXT) AND w.mark = CAST(?4 AS TEXT)
+    WHERE w.ref = CAST(?2 AS TEXT) AND w.mark = CAST(?3 AS TEXT)
       AND (w.scope = CAST(?1 AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*' OR w.ref GLOB 'img_*'))
 `
 
 type AddWithheldMarkParams struct {
-	Scope    string  `json:"scope"`
-	ThreadID *string `json:"threadId"`
-	Ref      string  `json:"ref"`
-	Mark     string  `json:"mark"`
-	Released int64   `json:"released"`
-	Rev      int64   `json:"rev"`
-	Now      int64   `json:"now"`
+	Scope    string `json:"scope"`
+	Ref      string `json:"ref"`
+	Mark     string `json:"mark"`
+	Released int64  `json:"released"`
+	Rev      int64  `json:"rev"`
+	Now      int64  `json:"now"`
 }
 
 // Records a mark on one version, active or as a tombstone (released, when a restored version passes its state on). A mark already
 // known for this version is left untouched, so a released one never comes back; file ids are the same version in every composer.
+// The composer's thread may be gone while a fork still uses its images: the row then goes with the fork, like the rest of them.
 func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, addWithheldMark,
 		arg.Scope,
-		arg.ThreadID,
 		arg.Ref,
 		arg.Mark,
 		arg.Released,
@@ -390,6 +391,7 @@ SELECT DISTINCT w.ref, w.mark FROM withheld_attachments AS w
 WHERE w.released = 0
   AND (w.scope = CAST(?1 AS TEXT)
     OR w.ref IN (SELECT a.id FROM attachments AS a WHERE a.thread_id = CAST(?1 AS TEXT))
+    OR w.ref IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?1 AS TEXT))
     OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(?1 AS TEXT) OR f.scope = 'shared'))
 ORDER BY w.ref, w.mark
 `

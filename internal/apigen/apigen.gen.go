@@ -22638,8 +22638,11 @@ type WithheldRedaction struct {
 	At int64 `json:"at"`
 
 	// Done 画完了、有一份打码副本；否则还没画完，可以放弃
-	Done bool   `json:"done"`
-	Mark string `json:"mark"`
+	Done bool `json:"done"`
+
+	// Elsewhere 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空
+	Elsewhere *bool  `json:"elsewhere,omitempty"`
+	Mark      string `json:"mark"`
 
 	// Name 打码副本的文件名；没画完时为空
 	Name string `json:"name"`

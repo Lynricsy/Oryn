@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -155,7 +156,7 @@ func TestE2EWithheldThreadEntrances(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, png, got)
 
-	// fork 出的线程借不走原线程的附件；登记在原线程里的标记也不向它透露
+	// 无关的线程借不走这个附件；登记在原线程里的标记也不向它透露
 	s.idle(th.ID)
 	s.withhold(th.ID, []string{shot.ID}, []string{"m2"})
 	other := s.newThread(map[string]any{"prompt": "other"})
@@ -171,6 +172,120 @@ func TestE2EWithheldThreadEntrances(t *testing.T) {
 		assert.Equal(t, "attachment_not_found", e.Code)
 	}
 	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+th.ID+"/messages", map[string]any{"message": "x", "key": "key-rest-2", "attachments": []string{shot.ID}}, 409))
+}
+
+// 在早期消息处 fork：分叉点之前的图照常查看、发送，在原线程打码后分支里也不再发送；之后发的、草稿与冲突副本里的图，从分支的每个
+// 接口看都与不存在的附件一样。隔一层再测一遍。
+func TestE2EWithheldForks(t *testing.T) {
+	t.Setenv("FAKEOMP_FORK", "1")
+	s, _ := newM9Stack(t)
+	src := s.newThread(map[string]any{"prompt": "hello"})
+	ws := s.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": src.ID, "afterSeq": 0})
+	n := 0
+	send := func(th string, ids ...string) string {
+		n++
+		s.idle(th)
+		id := fmt.Sprint("send-", n)
+		ws.send(map[string]any{"type": "cmd", "threadId": th, "id": id, "frame": map[string]any{"type": "prompt", "message": "look", "orynAttachments": ids}})
+		ok, code, _ := ws.wsOutcome(id)
+		if !ok {
+			return cmp.Or(code, "failed")
+		}
+		ws.answerAsk(th)
+		s.idle(th)
+		return ""
+	}
+	up := func(name string) string {
+		return s.upload(name+".png", src.ID, []byte("\x89PNG\r\n\x1a\n"+name)).ID
+	}
+	shot, plain := up("shot"), up("plain")
+	require.Empty(t, send(src.ID, shot, plain))
+	var page struct {
+		Entries []struct {
+			Entry struct {
+				ID string `json:"id"`
+			} `json:"entry"`
+			EntryID string `json:"entryId"`
+		} `json:"entries"`
+	}
+	s.rest("GET", "/api/v1/threads/"+src.ID+"/entries?tail=1", nil, &page, 200)
+	require.NotEmpty(t, page.Entries)
+	at := page.Entries[len(page.Entries)-1].EntryID
+
+	fork := func(id string, body map[string]any) string {
+		var out struct {
+			Thread threadView `json:"thread"`
+		}
+		s.rest("POST", "/api/v1/threads/"+id+"/fork", body, &out, 201)
+		s.idle(out.Thread.ID)
+		ws.send(map[string]any{"type": "sub", "threadId": out.Thread.ID, "afterSeq": 0})
+		return out.Thread.ID
+	}
+	later, draft, conflict := up("later"), up("draft"), up("conflict")
+	require.Empty(t, send(src.ID, later))
+	child := fork(src.ID, map[string]any{"env": "share", "entryId": at})
+	grand := fork(child, map[string]any{"env": "share"})
+	state := func(id string) string {
+		return `{"attachments":[{"key":"k-` + id[len(id)-6:] + `","name":"secret-name.png","attachment":{"id":"` + id + `","mime":"image/png"}}],"tokens":[]}`
+	}
+	put := func(id string) {
+		s.rest("PUT", "/api/v1/threads/"+src.ID+"/composer-draft", map[string]any{"baseRev": 0, "text": id, "state": state(id), "device": id[len(id)-6:]}, nil, 200)
+	}
+	put(draft)
+	put(conflict)
+	hidden := []string{later, draft, conflict}
+	s.withhold(src.ID, []string{shot}, []string{"m1"})
+	s.withhold(src.ID, hidden, []string{"m2"})
+
+	nothing := "att_" + strings.Repeat("0", 26)
+	for _, th := range []string{child, grand} {
+		var list struct {
+			Attachments []attachmentView `json:"attachments"`
+		}
+		s.rest("GET", "/api/v1/threads/"+th+"/attachments", nil, &list, 200)
+		var got []string
+		for _, a := range list.Attachments {
+			got = append(got, a.ID)
+		}
+		assert.ElementsMatch(t, []string{shot, plain}, got)
+		assert.Equal(t, "attachment_withheld", send(th, shot))
+		assert.Empty(t, send(th, plain), "分叉点之前的图照常发送")
+
+		var raw json.RawMessage
+		s.rest("GET", "/api/v1/threads/"+th+"/composer-draft", nil, &raw, 200)
+		assert.Contains(t, string(raw), shot)
+		assert.NotContains(t, string(raw), "secret-name")
+		// 每个接口对看不到的附件与对不存在的附件给出一样的应答
+		ask := func(id string) []string {
+			base := "/api/v1/threads/" + th
+			var out []string
+			for i, body := range []map[string]any{
+				{"message": "x", "key": "key-" + th[len(th)-8:] + id[len(id)-8:], "attachments": []string{id}},
+				{"refs": []string{id}, "marks": []string{"m2"}, "device": "d", "seenRev": 0},
+				{"refs": []string{id}, "marks": []string{"m2"}, "device": "d", "seenRev": 0},
+				{"child": "c1", "parents": []string{id}, "redacted": false, "name": "x", "seenRev": 0, "device": "d"},
+			} {
+				path := []string{"/messages", "/composer-draft/withheld", "/composer-draft/withheld/release", "/composer-draft/derivations"}[i]
+				var e json.RawMessage
+				s.rest("POST", base+path, body, &e, []int{202, 404, 404, 404}[i]) // 消息先受理，随后以命令失败结束
+				out = append(out, strings.ReplaceAll(string(e), id, "ID"))
+			}
+			return append(out, send(th, id))
+		}
+		want := ask(nothing)
+		for _, id := range hidden {
+			assert.NotContains(t, string(raw), id)
+			assert.Equal(t, want, ask(id))
+			assert.NoDirExists(t, filepath.Join(s.drv.HomeDir(src.OrbID), ".oryn", "attachments", th, id))
+		}
+	}
+
+	// 原线程删掉：附件跟着没有了，记录还在
+	s.rest("DELETE", "/api/v1/threads/"+src.ID, nil, nil, 204)
+	s.rest("GET", "/api/v1/attachments/"+shot+"/content", nil, nil, 404)
+	assert.Equal(t, "attachment_withheld", send(child, shot))
+	assert.Equal(t, "failed", send(child, plain))
 }
 
 // 新建线程（首页、快速提问的工作线程）：还没有线程 id，记在首页名下。

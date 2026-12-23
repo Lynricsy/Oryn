@@ -16941,6 +16941,8 @@ export interface components {
             name: string;
             /** @description 打码副本的附件或文件库文件 id；已删除、不属于这个输入框时省略 */
             ref?: string;
+            /** @description 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空 */
+            elsewhere?: boolean;
         };
         /** @description 确认没有生效（`withheld_changed`）：确认框打开之后这张图又有过打码 */
         WithheldChangedError: {
