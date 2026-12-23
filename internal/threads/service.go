@@ -578,6 +578,12 @@ type thread struct {
 	// 宿主工具的放行按最近一次回报判断，宁可多拦。
 	variant      string
 	variantKnown bool
+	// startVariant 是在途的 agent.start 要用的启动变体；startVariantSet 为假表示这次启动还没取 AgentProfile。只在
+	// starting 为真时有意义（RefreshAgentTo 据此不打断正在换成目标变体的启动）。
+	startVariant    string
+	startVariantSet bool
+	// streamSeen 表示最近一次启动之后接上过 agent 流：ready 走 ctl、流另开一条，ready 可能先到。
+	streamSeen bool
 	// planMode 为真表示最新 get_state 处于计划模式：syncModelLocked 不将临时计划模型/思考级别写回常驻线程行，
 	// 重启时 initFrames 也不传显式模型与思考级别，由 Core 从持久化会话恢复计划态与原基线。
 	planMode bool

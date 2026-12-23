@@ -379,19 +379,26 @@ func (f *lineageFamily) derived(n lineageNode) bool {
 	})
 }
 
-// spread 把这些 ref 所在的整个家族的标记传到底并落盘。
+// spread 把这些 ref 各自所在的整个家族的标记传到底并落盘。refs 可以是互不相干的几张图（一起放回草稿的）：一家一家地传，
+// 一家的标记不会落到另一家头上。
 func (w *withheldWriter) spread(ctx context.Context, refs []string) error {
-	if len(refs) == 0 {
-		return nil
-	}
-	f, err := w.loadFamily(ctx, w.nodes(refs))
-	if err != nil {
-		return err
-	}
-	for n, marks := range f.spread() {
-		for m, st := range marks {
-			if err := w.add(ctx, f.scope[n], n.ref, m, st); err != nil {
-				return err
+	done := map[lineageNode]bool{}
+	for _, n := range w.nodes(refs) {
+		if done[n] {
+			continue
+		}
+		f, err := w.loadFamily(ctx, []lineageNode{n})
+		if err != nil {
+			return err
+		}
+		for n := range f.marks {
+			done[n] = true
+		}
+		for n, marks := range f.spread() {
+			for m, st := range marks {
+				if err := w.add(ctx, f.scope[n], n.ref, m, st); err != nil {
+					return err
+				}
 			}
 		}
 	}

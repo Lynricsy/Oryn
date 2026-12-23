@@ -206,7 +206,7 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	// 下发的 models.yml 指向固定的出站端口：换成假模型端。启动之后还可能再下发一次，所以一直看着
 	fix := "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + srv.URL + "#' \"$f\"; }\n" +
 		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
@@ -239,6 +239,15 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID
 	}
 	return r
+}
+
+// nativesDir 是这份 omp 共用的原生模块目录：它在每个新的 HOME 里第一次启动都要解压约 160 MB，用例每次都是新的 HOME。
+func nativesDir(omp string) string {
+	fi, err := os.Stat(omp)
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("oryn-e2e-natives-%d-%d", fi.Size(), fi.ModTime().UnixNano()))
 }
 
 func (r *steerRig) cmd(frame map[string]any) map[string]any {

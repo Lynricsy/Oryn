@@ -341,7 +341,8 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 	// Create 把投递标签放在持久化帧的 orynTag 上（契约 C1 规则 1）：取出交给未决命令，omp 看不到它；
 	// 「未送达」重排时从原帧 f 再取一次，交给新的未决命令。
 	tag, frame := takeTag(f)
-	p := &pendingCmd{cmdType: typ, tag: tag}
+	// 没有发起方等着应答：里面的图之后又打了码时只去掉那张，不能整条不发
+	p := &pendingCmd{cmdType: typ, tag: tag, unattended: true}
 	if typ == "prompt" && mode != "" {
 		// 开场已确认，但密钥注册或首条 prompt 本身仍可能被拒绝。标题已独立排队；标签由投递路径结算。
 		p.onSendFailure = func(t *thread, reason string) { s.refuseStartLocked(t, mode, nil, reason) }
