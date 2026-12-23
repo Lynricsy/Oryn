@@ -102,8 +102,8 @@ func (q *Queries) ListThreadComposerConflicts(ctx context.Context, threadID stri
 
 const trimThreadComposerConflicts = `-- name: TrimThreadComposerConflicts :exec
 DELETE FROM thread_composer_conflicts
-WHERE thread_composer_conflicts.thread_id = ?1 AND thread_composer_conflicts.id NOT IN (
-    SELECT c.id FROM thread_composer_conflicts AS c WHERE c.thread_id = ?1
+WHERE thread_composer_conflicts.thread_id = ?1 AND thread_composer_conflicts.device NOT LIKE 'recalled-%' AND thread_composer_conflicts.id NOT IN (
+    SELECT c.id FROM thread_composer_conflicts AS c WHERE c.thread_id = ?1 AND c.device NOT LIKE 'recalled-%'
     ORDER BY c.created_at DESC, c.id DESC LIMIT ?2
 )
 `
@@ -113,7 +113,7 @@ type TrimThreadComposerConflictsParams struct {
 	Keep     int64  `json:"keep"`
 }
 
-// Keep the newest copies only.
+// Keep the newest copies only. Withdrawn messages (device recalled-*) exist nowhere else: they stay until the owner decides.
 func (q *Queries) TrimThreadComposerConflicts(ctx context.Context, arg TrimThreadComposerConflictsParams) error {
 	_, err := q.db.ExecContext(ctx, trimThreadComposerConflicts, arg.ThreadID, arg.Keep)
 	return err

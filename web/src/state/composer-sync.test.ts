@@ -13,6 +13,7 @@ import {
 	pasteDisplay,
 	tokensInText,
 } from "../lib/composer-tokens";
+import { losesOnUnload } from "../lib/leave-page";
 import {
 	getComposerDraft,
 	patchComposerDraft,
@@ -63,51 +64,57 @@ function fakeServer() {
 		conflicts: s.conflicts,
 		withheld: { rev: 0, items: [] },
 	});
-	const fetchMock = vi.fn(async (req: Request) => {
-		const url = new URL(req.url);
-		if (req.method === "GET") return Response.json(draft());
-		if (req.method === "DELETE") {
-			const id = url.pathname.split("/").pop() ?? "";
-			s.deleted.push(id);
-			s.conflicts = s.conflicts.filter((c) => c.id !== id);
-			return new Response(null, { status: 204 });
-		}
-		const body = (await req.json()) as {
-			baseRev: number;
-			text: string;
-			state: string;
-			device: string;
-		};
-		s.puts.push({
-			baseRev: body.baseRev,
-			text: body.text,
-			keepalive: req.keepalive,
-		});
-		const r = s.row;
-		const same = body.text === r.text && body.state === r.state;
-		const continues =
-			r.clearedRev !== 0 &&
-			r.rev === r.clearedRev &&
-			body.baseRev === r.sentRev &&
-			body.device === r.sentDevice;
-		if (same) return Response.json({ saved: true, draft: draft() });
-		if (body.baseRev === r.rev || continues) {
-			s.row = { ...r, rev: r.rev + 1, text: body.text, state: body.state };
-			return Response.json({ saved: true, draft: draft() });
-		}
-		s.conflicts = [
-			...s.conflicts.filter((c) => c.device !== body.device),
-			{
-				id: `tcc_${s.puts.length}`,
-				device: body.device,
-				text: body.text,
-				state: body.state,
+	const fetchMock = vi.fn(
+		async (input: Request | string, init?: RequestInit) => {
+			const req =
+				input instanceof Request
+					? input
+					: new Request(new URL(input, location.origin), init);
+			const url = new URL(req.url);
+			if (req.method === "GET") return Response.json(draft());
+			if (req.method === "DELETE") {
+				const id = url.pathname.split("/").pop() ?? "";
+				s.deleted.push(id);
+				s.conflicts = s.conflicts.filter((c) => c.id !== id);
+				return new Response(null, { status: 204 });
+			}
+			const body = (await req.json()) as {
+				baseRev: number;
+				text: string;
+				state: string;
+				device: string;
+			};
+			s.puts.push({
 				baseRev: body.baseRev,
-				createdAt: s.puts.length,
-			},
-		];
-		return Response.json({ saved: false, draft: draft() });
-	});
+				text: body.text,
+				keepalive: req.keepalive,
+			});
+			const r = s.row;
+			const same = body.text === r.text && body.state === r.state;
+			const continues =
+				r.clearedRev !== 0 &&
+				r.rev === r.clearedRev &&
+				body.baseRev === r.sentRev &&
+				body.device === r.sentDevice;
+			if (same) return Response.json({ saved: true, draft: draft() });
+			if (body.baseRev === r.rev || continues) {
+				s.row = { ...r, rev: r.rev + 1, text: body.text, state: body.state };
+				return Response.json({ saved: true, draft: draft() });
+			}
+			s.conflicts = [
+				...s.conflicts.filter((c) => c.device !== body.device),
+				{
+					id: `tcc_${s.puts.length}`,
+					device: body.device,
+					text: body.text,
+					state: body.state,
+					baseRev: body.baseRev,
+					createdAt: s.puts.length,
+				},
+			];
+			return Response.json({ saved: false, draft: draft() });
+		},
+	);
 	return { s, fetchMock };
 }
 
@@ -339,6 +346,33 @@ describe("composer-sync", () => {
 		expect(server.s.puts).toEqual([
 			{ baseRev: 2, text: "第二条", keepalive: false },
 		]);
+	});
+
+	it("页面关掉时当场发出，不等任何微任务（之后脚本不再执行）", async () => {
+		ensureComposerSync(T);
+		await settle();
+		patchComposerDraft(T, { text: "刚打的字" });
+		const before = server.fetchMock.mock.calls.length;
+		window.dispatchEvent(new Event("pagehide"));
+		expect(server.fetchMock.mock.calls.length).toBe(before + 1);
+	});
+
+	it("存不到服务端时刷新先问；存好之后不问", async () => {
+		ensureComposerSync(T);
+		await settle();
+		expect(losesOnUnload()).toBe(false);
+		// 平时关页面前会存好，不打扰
+		patchComposerDraft(T, { text: "断网时写的" });
+		expect(losesOnUnload()).toBe(false);
+		vi.stubGlobal("fetch", async () => {
+			throw new TypeError("Failed to fetch");
+		});
+		await vi.advanceTimersByTimeAsync(600);
+		expect(losesOnUnload()).toBe(true);
+		vi.stubGlobal("fetch", server.fetchMock);
+		await vi.advanceTimersByTimeAsync(1200);
+		expect(server.s.row.text).toBe("断网时写的");
+		expect(losesOnUnload()).toBe(false);
 	});
 
 	it("切走页面时立刻发出待发保存（keepalive），不等防抖", async () => {

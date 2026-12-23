@@ -2,6 +2,7 @@
  * 设置 → Git 与 GitHub 的「提交者」分组：orb 内 git 提交默认使用的 user.name / user.email（全局默认值，项目设置里可覆盖），
  * 一块表单面板，可保存或清除。
  */
+
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +19,7 @@ import {
 } from "../../components/ui/primitives";
 import { FormField, Group, GroupPanel } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { clearSent } from "../../lib/dialog-draft";
 import { useUnsaved } from "../../lib/leave-page";
 
 function GitIdentityForm({
@@ -52,8 +54,9 @@ function GitIdentityForm({
 					// 页面打开时发出的旧读取后到会把缓存还原，先取消再写回
 					await qc.cancelQueries({ queryKey: qk.gitIdentity });
 					qc.setQueryData(qk.gitIdentity, res);
-					setName(res.identity?.name ?? "");
-					setEmail(res.identity?.email ?? "");
+					// 等应答时又改过的留着
+					setName(clearSent(name, res.identity?.name ?? ""));
+					setEmail(clearSent(email, res.identity?.email ?? ""));
 					setSaved(true);
 				});
 			}}

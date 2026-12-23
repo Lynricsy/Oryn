@@ -19,6 +19,7 @@ import { parseOrynMessage } from "../../lib/oryn-message";
 import { M9_IDS, ownerQuestions } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { InboxPage } from "../../pages/InboxPage";
+import { clearAskDrafts } from "../../state/ask-drafts";
 import { toastsStore } from "../../state/toasts";
 import { QuestionLine } from "../transcript/QuestionLine";
 import { OwnerQuestions } from "./OwnerQuestions";
@@ -35,6 +36,7 @@ const client = {
 };
 
 beforeEach(() => {
+	clearAskDrafts();
 	posts = [];
 	server = new MockServer();
 	vi.stubGlobal(
@@ -143,6 +145,64 @@ describe("OwnerQuestions", () => {
 		);
 		const still = await a.shown(free);
 		expect(still.getByRole<HTMLInputElement>("textbox").value).toBe("v1");
+	});
+
+	it("写到一半时在别处结掉：文字可以取回；写下的内容刷新后仍在", async () => {
+		const a = openPage();
+		await a.shown(choice);
+		await a.next();
+		const card = await a.shown(free);
+		fireEvent.change(card.getByRole("textbox"), {
+			target: { value: "写了一半的回答" },
+		});
+		expect(sessionStorage.getItem("oryn.askDrafts")).toContain(
+			"写了一半的回答",
+		);
+		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
+		server.ownerQuestions.open.pop();
+		for (const cb of listeners) cb();
+		const lost = await screen.findByTestId("owner-question-lost");
+		expect(lost).toHaveTextContent("写了一半的回答");
+		fireEvent.click(
+			within(lost).getByRole("button", { name: i18n.t("queue.lostDiscard") }),
+		);
+		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
+		expect(sessionStorage.getItem("oryn.askDrafts")).toBeNull();
+	});
+
+	it("问密码的：翻页留着，但不写盘，取回时不能放进输入框", async () => {
+		const last = server.ownerQuestions.open.pop();
+		if (!last) throw new Error("缺少样例");
+		server.ownerQuestions.open.push({
+			...last,
+			question: "数据库密码是什么？",
+		});
+		const a = openPage();
+		await a.shown(choice);
+		await a.next();
+		const card = await a.shown(free);
+		fireEvent.change(card.getByRole("textbox"), {
+			target: { value: "s3cret" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		await a.shown(choice);
+		await a.next();
+		expect(
+			(await a.shown(free)).getByRole<HTMLInputElement>("textbox").value,
+		).toBe("s3cret");
+		expect(sessionStorage.getItem("oryn.askDrafts") ?? "").not.toContain(
+			"s3cret",
+		);
+		server.ownerQuestions.open.pop();
+		for (const cb of listeners) cb();
+		const lost = await screen.findByTestId("owner-question-lost");
+		expect(
+			within(lost).queryByRole("button", {
+				name: i18n.t("queue.lostToComposer"),
+			}),
+		).toBeNull();
 	});
 
 	it("别的页面已经答过：晚到的提交不成功，说明原因并撤掉卡片", async () => {

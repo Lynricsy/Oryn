@@ -8,6 +8,7 @@ import type {
 	PageSelection,
 	ParentMessageBody,
 } from "../../../sandbox/runtime/messages";
+import { MAX_EDIT_TEXT_RUNES } from "../../lib/artifacts/editable";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { pickOption } from "../../test/select";
 import { EDIT_SAVE_DELAY_MS, EditPanel, fieldValue } from "./EditPanel";
@@ -274,6 +275,28 @@ describe("EditPanel", () => {
 		expect(editBodies.at(-1)).toEqual(
 			expect.objectContaining({ tag: "p", style: { color: "#abcdef" } }),
 		);
+	});
+
+	it("超长的文字切走后仍列在没存上的改动里；回到原元素接着改，改短后保存并撤掉", async () => {
+		const long = "长".repeat(MAX_EDIT_TEXT_RUNES + 1);
+		const title = sel({ textOnly: true });
+		const { rerender, props } = panel({ selection: title });
+		const field = () => screen.getByTestId<HTMLTextAreaElement>("edit-text");
+		await vi.waitFor(() => expect(field()).toBeEnabled());
+		fireEvent.change(field(), { target: { value: long } });
+		await idle();
+		const other = sel({ src: offsetOf("<p"), tag: "p" });
+		rerender(<EditPanel {...props} selection={other} />);
+		await idle();
+		expect(editBodies).toHaveLength(0);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(long);
+
+		rerender(<EditPanel {...props} selection={title} />);
+		expect(field().value).toBe(long);
+		fireEvent.change(field(), { target: { value: "改短了" } });
+		await idle();
+		expect(editBodies.map((b) => b.text)).toEqual(["改短了"]);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
 	});
 });
 

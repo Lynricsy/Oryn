@@ -793,7 +793,7 @@ var coordinatorCommands = map[string]bool{
 	"queue_edit": true, "queue_remove": true, "queue_move": true, "queue_clear": true, "promote_queued_message": true,
 	"set_model": true, "oryn_select_model": true, "set_thinking_level": true, "set_fast_mode": true, "set_ultrafast_mode": true, "set_slow_mode": true,
 	"switch_leaf": true, "navigate_tree": true, "abort_branch_summary": true, "set_label": true, "set_entry_label": true,
-	"compact": true, "clear_context": true, "retry": true, "set_session_name": true,
+	"compact": true, "cancel_pending_cold_compaction": true, "clear_context": true, "retry": true, "set_session_name": true,
 }
 
 // coordinatorDeniedQueries 是协调线程不放行的只读查询（会读宿主上的 git / ssh 状态）。

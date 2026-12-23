@@ -318,6 +318,7 @@ describe("CommentBox", () => {
 			path: `/api/v1/artifacts/${ID}/comments`,
 			body: { anchor, body: "换个颜色" },
 		});
+		fireEvent.change(field, { target: { value: "" } });
 		fireEvent.keyDown(field, { key: "Escape" });
 		expect(onCancel).toHaveBeenCalled();
 	});

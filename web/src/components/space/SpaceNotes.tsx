@@ -5,6 +5,7 @@
  * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按纯文本显示，不渲染 Markdown
  * （不会加载其中的图片与链接）。
  */
+
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../api/space-queries";
 import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { Callout } from "../ui/data";
 import {
 	Button,
@@ -190,11 +192,17 @@ function OwnerNotesDialog({
 					aria-label={t("space.notes.owner")}
 					aria-invalid={over || undefined}
 					value={text}
+					data-draft-kept=""
 					onChange={(e) =>
-						onDraft({
-							text: e.target.value,
-							base: draft?.base ?? notes.ownerRevision,
-						})
+						// 改回原样 = 没写过
+						onDraft(
+							e.target.value === notes.ownerNotes
+								? null
+								: {
+										text: e.target.value,
+										base: draft?.base ?? notes.ownerRevision,
+									},
+						)
 					}
 				/>
 				{!isNotesConflict(put.error) && <ErrorText error={put.error} />}
@@ -269,7 +277,10 @@ export function SpaceNotes({ spaceId }: { spaceId: string }): ReactNode {
 	const { t } = useTranslation();
 	const query = useSpaceNotes(spaceId);
 	const [open, setOpen] = useState<"owner" | "coordinator" | null>(null);
-	const [draft, setDraft] = useState<Draft | null>(null);
+	const [draft, setDraft] = useKeptDraft<Draft | null>(
+		`space-notes:${spaceId}`,
+		null,
+	);
 	const notes = query.data;
 	return (
 		<section data-testid="space-notes" className="flex flex-col gap-1.5">

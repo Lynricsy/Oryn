@@ -7,6 +7,7 @@
  * （`cancel_subagent`），复活与终止在页头的更多菜单里。agent 不可查询或打开的是较早
  * 主会话的同名存档时只读。
  */
+
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -34,6 +35,7 @@ import {
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
+import { SubagentSteers } from "../components/thread/SubagentSteers";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import {
 	AgentAvatar,
@@ -75,6 +77,7 @@ import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import type { ImageContent, OmpCommand } from "../omp/types";
 import { realtime } from "../realtime/socket";
 import { steerSubagentFrame } from "../state/actions";
+import { useKeptDraft } from "../state/kept-drafts";
 import {
 	TAIL_ENTRIES,
 	useConnection,
@@ -395,12 +398,19 @@ function SubagentScreen({
 										{readonlyNote}
 									</p>
 								)}
+								<SubagentSteers
+									threadId={threadId}
+									id={id}
+									running={running}
+									messages={session.messages}
+								/>
 								<SubagentStrip
 									state={session.state}
 									progress={session.progress}
 									timing={session.timing}
 								/>
 								<SubagentComposer
+									subagentId={id}
 									threadId={threadId}
 									controllable={session.controllable}
 									running={running}
@@ -663,6 +673,7 @@ interface SteerInput {
  */
 function SubagentComposer({
 	threadId,
+	subagentId,
 	controllable,
 	running,
 	model,
@@ -672,6 +683,7 @@ function SubagentComposer({
 	onCancel,
 }: {
 	threadId: string;
+	subagentId: string;
 	controllable: boolean;
 	running: boolean;
 	model?: string;
@@ -681,7 +693,7 @@ function SubagentComposer({
 	onCancel: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [text, setText] = useState("");
+	const [text, setText] = useKeptDraft(`steer:${threadId}:${subagentId}`, "");
 	const att = useAttachments({ threadId });
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const escAt = useRef<number | null>(null);
@@ -756,6 +768,7 @@ function SubagentComposer({
 			<textarea
 				ref={ref}
 				rows={1}
+				data-draft-kept=""
 				value={text}
 				disabled={!controllable}
 				aria-label={t("subagent.steer")}

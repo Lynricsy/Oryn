@@ -33,6 +33,8 @@ function Chip({
 }
 
 const PLAIN = {
+	// 搜索条件不是要保存的内容
+	"data-leave-free": "",
 	type: "text",
 	autoComplete: "off",
 	autoCapitalize: "off",

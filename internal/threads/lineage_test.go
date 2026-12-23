@@ -610,6 +610,19 @@ func TestLineageConfirmIsExact(t *testing.T) {
 		}
 		assert.Equal(t, []string{"o", "x", "y"}, l.held("o", "x", "y"))
 	})
+	// 没有来源记录的也不能顺带认成同一份：别的附件、只给条目 key 时的另一个条目、只作为来源出现过的条目
+	t.Run("夹带没有记录的", func(t *testing.T) {
+		l := setup(t)
+		require.NoError(t, l.st.Q.InsertAttachment(l.ctx, db.InsertAttachmentParams{ID: attID("bare"), ThreadID: withheldScope(l.scope), Name: "b.png", Mime: "image/png", Size: 1, Sha256: "bare", CreatedAt: 1}))
+		_, err := l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: "k-child", Parents: []string{"k-source"}, Name: "c.png", Device: "d"})
+		require.NoError(t, err)
+		in := l.shown("x")
+		for _, refs := range [][]string{{attID("x"), attID("bare")}, {itemKey("x"), "k-other"}, {attID("x"), "k-source"}} {
+			in.Refs = refs
+			requireCode(t, confirm(l, in), CodeInvalidComposerDraft)
+		}
+		assert.Equal(t, []string{"o", "x", "y"}, l.held("o", "x", "y"))
+	})
 	// 附件刚放回输入框、草稿还没保存：新的条目 key 服务端没见过，确认照常生效，之后别的版本不能借它放行
 	t.Run("还没保存的条目", func(t *testing.T) {
 		l := setup(t)
@@ -695,6 +708,27 @@ func TestLineageLegacyRedactions(t *testing.T) {
 		// 升级后接着打码
 		l.redact("x2", "x", "m2")
 		assert.Equal(t, []string{"o", "x"}, l.held("o", "x", "x2"))
+	})
+	// 升级前画的标注副本没有来源记录：输入框里名字对得上的先不发送，不必等到再打一次码
+	t.Run("来源不明的标注副本", func(t *testing.T) {
+		l := newFixture(t, Config{}).scene()
+		l.upload("o", "shot.png")
+		copied(l, "x", "o")
+		items := []string{}
+		for name, file := range map[string]string{"arrow": "shot-annotated.png", "cat": "cat-annotated.png", "again": "shot.png"} {
+			require.NoError(t, l.st.Q.InsertAttachment(l.ctx, db.InsertAttachmentParams{ID: attID(name), ThreadID: withheldScope(l.scope), Name: file, Mime: "image/png", Size: 1, Sha256: name, CreatedAt: 1}))
+			items = append(items, fmt.Sprintf(`{"key":%q,"name":%q,"size":1,"attachment":{"id":%q,"mime":"image/png"}}`, itemKey(name), file, attID(name)))
+		}
+		state := `{"attachments":[` + strings.Join(items, ",") + `]}`
+		_, err := l.st.DB.ExecContext(l.ctx, `INSERT INTO thread_composer_drafts (thread_id, rev, text, state, device, updated_at) VALUES (?, 1, '', ?, 'd', 1)`, l.scope, state)
+		require.NoError(t, err)
+		legacy(l, "o m1", "o copy:k-x")
+		for range 2 {
+			require.NoError(t, l.s.SettleLegacyRedactions(l.ctx))
+			assert.NotEmpty(t, l.withheldAmong(attID("arrow")))
+			assert.Empty(t, l.withheldAmong(attID("cat")))
+			assert.Empty(t, l.held("x"))
+		}
 	})
 	t.Run("各遮一处", func(t *testing.T) {
 		l := newFixture(t, Config{}).scene()

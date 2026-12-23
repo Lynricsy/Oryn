@@ -17,6 +17,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -30,6 +31,9 @@ import (
 
 // Code 是拒绝响应里稳定的错误码。
 const Code = "ai_consent_required"
+
+// CodeUnavailable 是读不到同意记录时稳定的错误码：同样不放行，但属于临时故障，稍后重试即可，不需要重新同意。
+const CodeUnavailable = "ai_consent_unavailable"
 
 // Hint 是拒绝时给主人与 agent 看的去处。
 const Hint = "请在「设置 → 隐私与数据」（Settings → Privacy & data）中同意后重试"
@@ -117,7 +121,8 @@ func EndpointRecipient(prefix, baseURL, model string) (id string, thirdParty boo
 	return prefix + host, true
 }
 
-// Checker 判断主人是否已同意把数据发给接收方；nil 表示放行，否则是拒绝原因（*DeniedError）。
+// Checker 判断主人是否已同意把数据发给接收方；nil 表示放行，否则是拒绝原因：没有同意为 *DeniedError，
+// 读不到同意记录为 *UnavailableError。
 type Checker interface {
 	Check(ctx context.Context, recipient string) error
 }
@@ -145,30 +150,53 @@ func (e *DeniedError) Error() string {
 	return Code + "：主人尚未同意把数据发给这个 AI 服务（" + e.Recipient + "），请求没有发出。" + Hint
 }
 
+// UnavailableError 是读不到同意记录、因此无法确认能否发往 Recipient 时的拒绝。
+type UnavailableError struct {
+	Recipient string
+	Err       error
+}
+
+func (e *UnavailableError) Error() string {
+	return CodeUnavailable + "：暂时读不到同意记录，无法确认能否把数据发给这个 AI 服务（" + e.Recipient + "），请求没有发出。请稍后重试，不需要重新同意"
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// HTTPStatus 返回 Check 的错误对应的 HTTP 状态与错误码：读不到同意记录是 503（客户端会自动重试），其余是 403。
+func HTTPStatus(err error) (status int, code string) {
+	var u *UnavailableError
+	if errors.As(err, &u) {
+		return http.StatusServiceUnavailable, CodeUnavailable
+	}
+	return http.StatusForbidden, Code
+}
+
 // IsDenied 报告 err 是否是同意拒绝。
 func IsDenied(err error) bool {
 	var d *DeniedError
 	return errors.As(err, &d)
 }
 
-// Store 是 Gate 读同意记录的来源（*db.Queries 实现）。
+// Store 是 Gate 读同意记录的来源（*store.Store 实现）。只要只读入口：每个模型请求都要判定，走唯一的写连接会排在
+// 写事务后面，写库一停顿就读超时。
 type Store interface {
-	GetOwnerAiConsent(ctx context.Context) (db.GetOwnerAiConsentRow, error)
+	Reader() *db.Queries
 }
 
 // readTimeout 是一次读同意记录的上限（调用方的 context 没有期限时也不会被卡住）。
 const readTimeout = 5 * time.Second
 
 // Gate 按主人当前的同意记录放行：每次现读 owner 行（单行主键查询），设置页的同意与撤回对下一个请求立即生效，
-// 不需要缓存失效。没有同意记录、读库失败、记录无法解析时一律拒绝。拒绝日志每个接收方只记一次，放行后重新计。
+// 不需要缓存失效。没有同意记录、记录无法解析时返回 *DeniedError，读库失败返回 *UnavailableError，都不放行。
+// 拒绝日志每个接收方只记一次，放行后重新计。
 type Gate struct {
-	q      Store
+	st     Store
 	mu     sync.Mutex
 	logged map[string]bool
 }
 
 // NewGate 构造 Gate。
-func NewGate(q Store) *Gate { return &Gate{q: q, logged: map[string]bool{}} }
+func NewGate(st Store) *Gate { return &Gate{st: st, logged: map[string]bool{}} }
 
 // Check 实现 Checker。
 func (g *Gate) Check(ctx context.Context, recipient string) error {
@@ -184,21 +212,22 @@ func (g *Gate) Check(ctx context.Context, recipient string) error {
 	g.mu.Unlock()
 	if first {
 		if err != nil {
-			slog.Warn("AI 数据同意：读同意记录失败，按未同意拒绝", "recipient", recipient, "err", err)
+			slog.Warn("AI 数据同意：读同意记录失败，暂不放行", "recipient", recipient, "err", err)
 		} else {
 			slog.Warn("AI 数据同意：主人尚未同意，拒绝发往该接收方（同一接收方只记一次）", "recipient", recipient)
 		}
 	}
+	if err != nil {
+		return &UnavailableError{Recipient: recipient, Err: err}
+	}
 	return &DeniedError{Recipient: recipient}
 }
 
+// consented 现读同意记录；err 只表示读库失败。
 func (g *Gate) consented(ctx context.Context, recipient string) (bool, error) {
-	if g == nil || g.q == nil {
-		return false, errors.New("aiconsent: 没有同意来源")
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
 	defer cancel()
-	row, err := g.q.GetOwnerAiConsent(ctx)
+	row, err := g.st.Reader().GetOwnerAiConsent(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -210,7 +239,9 @@ func (g *Gate) consented(ctx context.Context, recipient string) (bool, error) {
 	}
 	var ids []string
 	if err := json.Unmarshal([]byte(row.AiConsentRecipients), &ids); err != nil {
-		return false, err
+		// 重试没有用，重新同意会整体改写记录：按没有同意处理（设置页同样如此）
+		slog.Warn("AI 数据同意：同意记录无法解析，按未同意处理", "err", err)
+		return false, nil
 	}
 	return slices.Contains(ids, recipient), nil
 }
