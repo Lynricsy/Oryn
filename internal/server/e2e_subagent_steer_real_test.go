@@ -19,8 +19,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -270,6 +272,7 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	if omp == "" {
 		omp = coretest.PinnedOmp(t, "../..")
 	}
+	reapOmp(t)
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	busy := strings.HasSuffix(subs, " BUSY")
 	words := subs
@@ -328,6 +331,30 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID
 	}
 	return r
+}
+
+// reapOmp 在测试栈关掉之后、临时目录删除之前，结束还在用这个目录的进程：omp 在管道里是 orbd 的孙进程，orbd 被杀之后它会再写一会儿
+// 会话文件，目录就删不干净。
+func reapOmp(t *testing.T) {
+	t.Helper()
+	root := filepath.Dir(t.TempDir()) + "/"
+	t.Cleanup(func() {
+		assert.Eventually(t, func() bool {
+			left := false
+			envs, _ := filepath.Glob("/proc/[0-9]*/environ")
+			for _, f := range envs {
+				env, err := os.ReadFile(f)
+				if err != nil || !bytes.Contains(env, []byte("HOME="+root)) {
+					continue
+				}
+				left = true
+				if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+			return !left
+		}, 10*time.Second, 20*time.Millisecond, "还有进程在用临时目录")
+	})
 }
 
 func (r *steerRig) cmd(frame map[string]any) map[string]any {
