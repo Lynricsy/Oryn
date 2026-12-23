@@ -2,6 +2,7 @@
  * 头像编辑：上传图片（先进裁剪对话框）、恢复 / 清除、内置图标弹层（emoji 与 Nerd 字形，可搜索）、自定义字形。
  * 不含卡片外框与预览；Agent、全局助手、role、我的头像四个入口共用，保存与错误显示由调用方负责。
  */
+
 import {
 	type ChangeEvent,
 	type ReactNode,
@@ -12,6 +13,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import { type AvatarSource, loadAvatarSource } from "../../lib/avatar-image";
+import { clearSent } from "../../lib/dialog-draft";
 import { AVATAR_EMOJI, AVATAR_NERD, isSingleGlyph } from "../../lib/glyphs";
 import { Icon } from "../ui/icons";
 import { Button, Field, TextInput } from "../ui/primitives";
@@ -128,7 +130,7 @@ export function AvatarEditor({
 					const avatarIcon = custom.trim();
 					if (!isSingleGlyph(avatarIcon)) return;
 					void onChange({ avatarIcon }).then((ok) => {
-						if (ok) setCustom("");
+						if (ok) setCustom(clearSent(custom, ""));
 					});
 				}}
 			>
