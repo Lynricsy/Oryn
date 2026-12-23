@@ -4,6 +4,7 @@
  * 拿到 string 视为协议错误。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { mergePatch, type Patch } from "../lib/patch";
 import { api, type Schemas, unwrap } from "./client";
 
 const POLL_MS = 60_000;
@@ -203,11 +204,16 @@ export function useBudget(enabled = true) {
 	});
 }
 
+/** 改其中几项（null = 不设上限）：接口整体替换，提交前先取最新值合并。 */
 export function useSetBudget() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: Budget) =>
-			unwrap(api.PUT("/api/v1/stats/budget", { body })),
+		mutationFn: async (patch: Patch<Budget>) => {
+			const { budget } = await unwrap(api.GET("/api/v1/stats/budget"));
+			return unwrap(
+				api.PUT("/api/v1/stats/budget", { body: mergePatch(budget, patch) }),
+			);
+		},
 		onSuccess: (status) => qc.setQueryData(statsKeys.budget, status),
 	});
 }

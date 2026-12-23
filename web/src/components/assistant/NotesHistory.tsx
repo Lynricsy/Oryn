@@ -1,7 +1,7 @@
 /**
  * 备忘历史（M49）：主线备忘每次被整段覆盖前的文本（最近 10 版，新的在前），右栏备忘区与设置页 `BotNotesCard` 共用。
  * - 每版写明谁覆盖的（你 / Bot（带它当时的对话）/ 导入 / 恢复旧版）与时间，选中看全文，「恢复这一版」整段换回去。
- * - 恢复本身也会把当前文本存成一版，所以恢复可以再撤，不用确认。恢复后调用方丢掉手里没保存的草稿（`onRestored`）。
+ * - 恢复本身也会把当前文本存成一版，所以恢复可以再撤，不用确认；没保存的草稿不在版本里，手里有草稿时先问，恢复成功才丢掉。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,20 +11,25 @@ import {
 	useBotNotesVersions,
 	useRestoreBotNotes,
 } from "../../api/bot-memory-queries";
+import { confirmAction } from "../../lib/confirm";
+import { clearSent, useMounted } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
 
+interface NotesDraft {
+	/** 调用方手里没保存的草稿；null = 没有 */
+	draft: string | null;
+	onDraft: (next: (now: string | null) => string | null) => void;
+}
+
 /** 标题行里的「历史」按钮 + 对话框。 */
 export function NotesHistory({
 	botId,
-	onRestored,
-}: {
-	botId: string;
-	/** 恢复成功之后（调用方清掉草稿） */
-	onRestored?: () => void;
-}): ReactNode {
+	draft,
+	onDraft,
+}: { botId: string } & NotesDraft): ReactNode {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	return (
@@ -42,7 +47,8 @@ export function NotesHistory({
 				<NotesHistoryDialog
 					botId={botId}
 					onClose={() => setOpen(false)}
-					onRestored={onRestored}
+					draft={draft}
+					onDraft={onDraft}
 				/>
 			)}
 		</>
@@ -52,18 +58,36 @@ export function NotesHistory({
 function NotesHistoryDialog({
 	botId,
 	onClose,
-	onRestored,
-}: {
-	botId: string;
-	onClose: () => void;
-	onRestored?: () => void;
-}): ReactNode {
+	draft,
+	onDraft,
+}: { botId: string; onClose: () => void } & NotesDraft): ReactNode {
 	const { t } = useTranslation();
 	const q = useBotNotesVersions(botId);
 	const restore = useRestoreBotNotes(botId);
+	const mounted = useMounted();
 	const [picked, setPicked] = useState<number | null>(null);
 	const items = q.data?.items ?? [];
 	const chosen = items.find((v) => v.id === picked) ?? items[0];
+	const run = async (versionId: number) => {
+		if (
+			draft !== null &&
+			!(await confirmAction({
+				title: t("proactive.notesHistory.discardTitle"),
+				body: t("proactive.notesHistory.discardBody"),
+				action: t("proactive.notesHistory.discardAction"),
+			}))
+		)
+			return;
+		try {
+			await restore.mutateAsync(versionId);
+		} catch {
+			return; // 错误显示在对话框里，草稿留着
+		}
+		// 等应答时可能已关掉对话框接着写：只丢掉问过的那份
+		onDraft(clearSent<string | null>(draft, null));
+		showToast({ text: t("proactive.notesHistory.restored") });
+		if (mounted.current) onClose();
+	};
 	return (
 		<Dialog
 			open
@@ -79,16 +103,7 @@ function NotesHistoryDialog({
 						variant="primary"
 						icon="undo"
 						disabled={!chosen || restore.isPending}
-						onClick={() =>
-							chosen &&
-							restore.mutate(chosen.id, {
-								onSuccess: () => {
-									onRestored?.();
-									showToast({ text: t("proactive.notesHistory.restored") });
-									onClose();
-								},
-							})
-						}
+						onClick={() => chosen && void run(chosen.id)}
 					>
 						{restore.isPending && <Spinner size={12} />}
 						{t("proactive.notesHistory.restore")}

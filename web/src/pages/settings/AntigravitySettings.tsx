@@ -974,7 +974,7 @@ export default function AntigravitySettings(): ReactNode {
 				<Spinner />
 			</GroupPanel>
 		);
-	if (q.isError)
+	if (q.isLoadingError)
 		return (
 			<GroupPanel>
 				<ErrorText error={q.error} />
@@ -983,6 +983,7 @@ export default function AntigravitySettings(): ReactNode {
 	const status = q.data;
 	return (
 		<div className="flex flex-col gap-6" data-testid="antigravity-settings">
+			<ErrorText error={q.error} />
 			<AccountBanner status={status} />
 			<p className="px-1.5 text-[13px] text-muted leading-normal">
 				{t("antigravity.intro")}

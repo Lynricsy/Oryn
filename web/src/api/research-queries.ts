@@ -1,13 +1,15 @@
 /**
- * 全局助手后台研究（M26）的 REST：设置（整体 PUT，信封里带今天的花费）、跟进话题（列出、新建、修改、删除即置
+ * 全局助手后台研究（M26）的 REST：设置（只改传入的字段，信封里带今天的花费）、跟进话题（列出、新建、修改、删除即置
  * `dismissed`、立即检查）与运行记录。增删改成功后让 `researchKeys.all` 失效；没有 WS 推送，跟进对话框开着时
  * 话题列表 30 秒轮询一次。另有列出一个 MCP 服务器的工具（给「研究可用工具」白名单用）。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Edit, resolveEdit } from "../lib/patch";
 import { api, type Schemas, unwrap } from "./client";
 import type { paths } from "./schema";
 
 export type ResearchSettings = Schemas["ResearchSettings"];
+export type ResearchSettingsPatch = Schemas["ResearchSettingsPatch"];
 export type ResearchSettingsEnvelope = Schemas["ResearchSettingsEnvelope"];
 export type ResearchTopic = Schemas["ResearchTopic"];
 export type ResearchTopicInput = Schemas["ResearchTopicInput"];
@@ -44,20 +46,30 @@ function useInvalidateResearch() {
 	return () => qc.invalidateQueries({ queryKey: researchKeys.all });
 }
 
+const fetchSettings = () =>
+	unwrap(api.GET("/api/v1/assistant/research/settings"));
+
 export function useResearchSettings(enabled = true) {
 	return useQuery({
 		queryKey: researchKeys.settings,
 		enabled,
-		queryFn: () => unwrap(api.GET("/api/v1/assistant/research/settings")),
+		queryFn: fetchSettings,
 	});
 }
 
-/** 整体写入设置（PUT 是全量替换，调用方在当前值上改一处再提交）；应答的信封直接写回缓存。 */
-export function usePutResearchSettings() {
+/** 只改传入的字段（PATCH，见 `lib/patch.ts`）；应答的信封直接写回缓存。 */
+export function usePatchResearchSettings() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: ResearchSettings) =>
-			unwrap(api.PUT("/api/v1/assistant/research/settings", { body })),
+		mutationFn: async (edit: Edit<ResearchSettings, ResearchSettingsPatch>) =>
+			unwrap(
+				api.PATCH("/api/v1/assistant/research/settings", {
+					body: await resolveEdit(
+						edit,
+						async () => (await fetchSettings()).settings,
+					),
+				}),
+			),
 		onSuccess: (saved) => qc.setQueryData(researchKeys.settings, saved),
 	});
 }

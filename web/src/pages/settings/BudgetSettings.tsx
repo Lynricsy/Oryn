@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Schemas } from "../../api/client";
 import {
-	type Budget,
 	type BudgetStatus,
 	useBudget,
 	useSetBudget,
@@ -30,6 +29,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { formatCost } from "../../lib/format";
+import { changedOnly } from "../../lib/patch";
 
 /** 金额输入：空 = 不设；否则须 ≥ 0.01（null = 无效）。 */
 function parseUsd(s: string): number | undefined | null {
@@ -114,7 +114,7 @@ export function BudgetGroup(): ReactNode {
 								label={t("notifySettings.budget.enabled")}
 								checked={s.budget.enabled}
 								disabled={save.isPending}
-								onChange={(enabled) => save.mutate({ ...s.budget, enabled })}
+								onChange={(enabled) => save.mutate({ enabled })}
 							/>
 						}
 					>
@@ -178,6 +178,13 @@ function BudgetDialog({
 			? b.timezone
 			: browserTimeZone(),
 	);
+	// 打开时的值：保存只交改过的，别处刚改的不跟着写回去
+	const [opened] = useState({
+		dailyUsd: b?.dailyUsd || null,
+		monthlyUsd: b?.monthlyUsd || null,
+		warnPct: b?.warnPct,
+		timezone: b?.timezone,
+	});
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
@@ -192,14 +199,18 @@ function BudgetDialog({
 		tz.trim() !== "";
 	const submit = () => {
 		if (!valid || save.isPending) return;
-		const body: Budget = {
-			...(d !== undefined ? { dailyUsd: d } : {}),
-			...(m !== undefined ? { monthlyUsd: m } : {}),
-			warnPct: w,
-			timezone: tz.trim(),
-			enabled: b?.enabled ?? true,
-		};
-		save.mutate(body, { onSuccess: onClose });
+		save.mutate(
+			changedOnly(
+				{
+					dailyUsd: d || null,
+					monthlyUsd: m || null,
+					warnPct: w,
+					timezone: tz.trim(),
+				},
+				opened,
+			),
+			{ onSuccess: onClose },
+		);
 	};
 	return (
 		<Dialog

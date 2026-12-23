@@ -67,6 +67,24 @@ func (s *Server) PutResearchSettings(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// PatchResearchSettings 对应 `PATCH assistant/research/settings`：只改出现的字段（`mcpTools` 整个替换）。
+func (s *Server) PatchResearchSettings(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.researchSvc(w)
+	if !ok {
+		return
+	}
+	edit, ok := decodeSettingsPatch[apigen.ResearchSettings](w, r, "model", "thinkingLevel")
+	if !ok {
+		return
+	}
+	out, err := svc.EditSettings(r.Context(), edit)
+	if err != nil {
+		writeResearchErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListResearchTopics 对应 `GET assistant/research/topics`。
 func (s *Server) ListResearchTopics(w http.ResponseWriter, r *http.Request, params apigen.ListResearchTopicsParams) {
 	svc, ok := s.researchSvc(w)

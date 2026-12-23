@@ -1,10 +1,17 @@
 /**
  * 项目设置「关联项目」（M53）：本项目可以挂载哪些项目的仓库。每行是一条关联：对方项目名（链到它的主页）、仓库、
- * 挂载名与说明（失焦保存）、「新线程缺省挂载」开关、删除（确认后只删这一个方向）；对方已归档或没有仓库的行置灰。
+ * 挂载名与说明（失焦保存；存成之前都算没保存，离开先问）、「新线程缺省挂载」开关、删除（确认后只删这一个方向）；
+ * 对方已归档或没有仓库的行置灰。
  * 「添加关联」对话框按服务端同一规则预览缺省挂载名（没改就不发，由服务端算），缺省勾选缺省挂载与反向关联。
  * 页底只读列出关联了本项目的项目。
  */
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import {
+	type ChangeEvent,
+	type FormEvent,
+	type ReactNode,
+	useId,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Project } from "../../../api/client";
@@ -34,13 +41,42 @@ import {
 	Toggle,
 } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
+import { clearSent, useDialogDraft } from "../../../lib/dialog-draft";
+import { useUnsaved } from "../../../lib/leave-page";
 import {
 	defaultMountName,
 	uniqueMountName,
 	validMountName,
 } from "../../../lib/mount-name";
+import { useDropSavedDraft } from "../../../state/kept-drafts";
 
 const MAX_NOTE = 500;
+
+/**
+ * 失焦保存的单行文字：与服务端值不同就算没保存，校验没过、保存在途、保存失败都算。
+ * `commit` 返回是否存成；存成时没再改过才换回显示服务端的值。
+ */
+function useBlurText(saved: string, commit: (v: string) => Promise<boolean>) {
+	const [draft, setDraft] = useState<string | null>(null);
+	useUnsaved(draft !== null && draft.trim() !== saved);
+	useDropSavedDraft(draft, saved, setDraft);
+	return {
+		value: draft ?? saved,
+		"data-draft-kept": "",
+		onChange: (e: ChangeEvent<HTMLInputElement>) => setDraft(e.target.value),
+		onBlur: () => {
+			if (draft === null) return;
+			const v = draft.trim();
+			if (v === saved) {
+				setDraft(null);
+				return;
+			}
+			void commit(v).then((ok) => {
+				if (ok) setDraft(clearSent<string | null>(draft, null));
+			});
+		},
+	};
+}
 
 /** 一条关联：两行，上面是对方项目与操作，下面是可编辑的挂载名、说明与缺省挂载开关。 */
 function LinkRow({
@@ -53,15 +89,31 @@ function LinkRow({
 	const { t } = useTranslation();
 	const put = usePutProjectLink();
 	const del = useDeleteProjectLink();
-	const [err, setErr] = useState<string | null>(null);
+	/** 最近一次失败与出错的那一项：别的项存成了不清掉它 */
+	const [err, setErr] = useState<{ at: string; text: string } | null>(null);
+	const clearErr = (at: string) =>
+		setErr((now) => (now?.at === at ? null : now));
 	const target = { projectId, linkedProjectId: l.linkedProjectId };
-	const save = (body: PutProjectLinkRequest) => {
-		setErr(null);
-		put.mutate(
-			{ ...target, body },
-			{ onError: (e) => setErr(linkErrorText(e, t)) },
-		);
+	const save = async (
+		at: keyof PutProjectLinkRequest,
+		body: PutProjectLinkRequest,
+	): Promise<boolean> => {
+		clearErr(at);
+		try {
+			// 不用 `mutate` 的回调：同一行接着又存了别的，前一次的回调就不执行了
+			await put.mutateAsync({ ...target, body });
+			return true;
+		} catch (e) {
+			setErr({ at, text: linkErrorText(e, t) });
+			return false;
+		}
 	};
+	const mount = useBlurText(l.mountName, async (mountName) => {
+		if (validMountName(mountName)) return save("mountName", { mountName });
+		setErr({ at: "mountName", text: t("projectLinks.mountNameRule") });
+		return false;
+	});
+	const note = useBlurText(l.note, (v) => save("note", { note: v }));
 	const remove = async () => {
 		const ok = await confirmAction({
 			title: t("projectLinks.deleteConfirm", { name: l.linkedProjectName }),
@@ -70,8 +122,10 @@ function LinkRow({
 			danger: true,
 		});
 		if (!ok) return;
-		setErr(null);
-		del.mutate(target, { onError: (e) => setErr(linkErrorText(e, t)) });
+		clearErr("delete");
+		del.mutate(target, {
+			onError: (e) => setErr({ at: "delete", text: linkErrorText(e, t) }),
+		});
 	};
 	return (
 		<li
@@ -109,48 +163,33 @@ function LinkRow({
 			<div
 				className={`flex flex-wrap items-center gap-2 ${l.available ? "" : "opacity-60"}`}
 			>
-				{/* 输入框以服务端值为 key：保存成功、重取后换成新值；失败时保留输入，改正后再失焦重试 */}
+				{/* 失败时保留输入，再失焦就重试 */}
 				<TextInput
-					key={`m:${l.mountName}`}
+					{...mount}
 					aria-label={t("projectLinks.mountNameFor", {
 						name: l.linkedProjectName,
 					})}
 					className="w-44! font-mono"
-					defaultValue={l.mountName}
 					maxLength={40}
 					autoComplete="off"
 					spellCheck={false}
-					onBlur={(e) => {
-						const v = e.target.value.trim();
-						if (v === l.mountName) return;
-						if (!validMountName(v)) {
-							setErr(t("projectLinks.mountNameRule"));
-							return;
-						}
-						save({ mountName: v });
-					}}
 				/>
 				<TextInput
-					key={`n:${l.note}`}
+					{...note}
 					aria-label={t("projectLinks.noteFor", { name: l.linkedProjectName })}
 					className="min-w-48 flex-1"
-					defaultValue={l.note}
 					maxLength={MAX_NOTE}
 					placeholder={t("projectLinks.notePlaceholder")}
-					onBlur={(e) => {
-						const v = e.target.value.trim();
-						if (v !== l.note) save({ note: v });
-					}}
 				/>
 				<Toggle
 					checked={l.autoMount}
-					onChange={(v) => save({ autoMount: v })}
+					onChange={(v) => void save("autoMount", { autoMount: v })}
 					label={t("projectLinks.autoMount")}
 				/>
 			</div>
 			{err && (
 				<p role="alert" className="text-err text-xs">
-					{err}
+					{err.text}
 				</p>
 			)}
 		</li>
@@ -186,6 +225,11 @@ function AddDialog({
 	const [note, setNote] = useState("");
 	const [reverse, setReverse] = useState(true);
 	const [err, setErr] = useState<string | null>(null);
+	const { dirty, leave } = useDialogDraft(
+		{ mount: mount ?? "", note },
+		{ mount: "", note: "" },
+		onClose,
+	);
 	const chosen = candidates.find((p) => p.id === pick);
 	const preview = chosen
 		? uniqueMountName(
@@ -218,12 +262,13 @@ function AddDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("projectLinks.add")}
 			bodyTestId="project-link-add"
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						type="submit"
 						form={formId}
@@ -264,6 +309,7 @@ function AddDialog({
 						className="font-mono"
 						value={name}
 						disabled={!chosen}
+						readOnly={put.isPending}
 						maxLength={40}
 						autoComplete="off"
 						spellCheck={false}
@@ -273,6 +319,7 @@ function AddDialog({
 				<Field label={t("projectLinks.note")}>
 					<TextInput
 						value={note}
+						readOnly={put.isPending}
 						maxLength={MAX_NOTE}
 						placeholder={t("projectLinks.notePlaceholder")}
 						onChange={(e) => setNote(e.target.value)}

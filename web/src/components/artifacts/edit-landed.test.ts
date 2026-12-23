@@ -32,7 +32,8 @@ const landed = (tag: string, change: Partial<ArtifactElementEdit>) =>
 const RED = { color: "#ff0000", "font-size": "18px" };
 
 it("只改样式：含子元素的表格单元格也认得出；中间别人改了别的文件不影响", async () => {
-	expect(await landed("td", { style: RED })).toBeNull();
+	// 还没有新版本：之后仍可能写进去
+	expect(await landed("td", { style: RED })).toBeUndefined();
 	const next = BASE.replace(
 		"margin: 0",
 		"margin: 0; color: #ff0000; font-size: 18px",

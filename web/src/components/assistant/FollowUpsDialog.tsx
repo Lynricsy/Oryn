@@ -23,6 +23,7 @@ import {
 	useDialogDraft,
 } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
+import { changedOnly } from "../../lib/patch";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
 import {
@@ -65,8 +66,8 @@ function TopicForm({
 	pending: boolean;
 	error: unknown;
 	onDirty: (dirty: boolean) => void;
-	/** `saved`：存下之后调用；途中又改过、留在表单里时返回 false */
-	onSubmit: (draft: TopicDraft, saved: () => boolean) => void;
+	/** `saved`：存下之后调用；途中又改过、留在表单里时返回 false。`base`：打开时或上次保存时的内容 */
+	onSubmit: (draft: TopicDraft, saved: () => boolean, base: TopicDraft) => void;
 	/** 收起表单（存好或取消）；不给就清空，接着填下一条 */
 	onDone?: () => void;
 }): ReactNode {
@@ -102,7 +103,7 @@ function TopicForm({
 			className="flex flex-col gap-2"
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (ready && !pending) onSubmit(draft, saved);
+				if (ready && !pending) onSubmit(draft, saved, base);
 			}}
 		>
 			<div className="grid gap-2 sm:grid-cols-[10rem_1fr]">
@@ -310,15 +311,18 @@ function TopicEditor({
 				error={update.error}
 				onDirty={onDirty}
 				onDone={onDone}
-				onSubmit={(d, saved) =>
+				onSubmit={(d, saved, base) =>
 					update.mutate(
 						{
 							id: topic.id,
-							patch: {
-								kind: d.kind,
-								title: d.title.trim(),
-								question: d.question.trim(),
-							},
+							patch: changedOnly(
+								{
+									kind: d.kind,
+									title: d.title.trim(),
+									question: d.question.trim(),
+								},
+								base,
+							),
 						},
 						{ onSuccess: saved },
 					)

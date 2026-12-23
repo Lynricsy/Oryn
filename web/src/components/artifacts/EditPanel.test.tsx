@@ -11,8 +11,8 @@ import type {
 import { MAX_EDIT_TEXT_RUNES } from "../../lib/artifacts/editable";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { pickOption } from "../../test/select";
-import { EDIT_SAVE_DELAY_MS, EditPanel, fieldValue } from "./EditPanel";
-import { resetElementEditsForTest } from "./element-edits";
+import { EditPanel, fieldValue } from "./EditPanel";
+import { EDIT_SAVE_DELAY_MS, resetElementEditsForTest } from "./element-edits";
 
 const ID = "art_01JDNAWEB0000000000000000A";
 const HTML = `<!doctype html>\n<h1 style="margin: 0">标题</h1>\n<p class="x">很长的一段 &amp; 文字\n第二行</p>\n`;
@@ -275,6 +275,26 @@ describe("EditPanel", () => {
 		expect(editBodies.at(-1)).toEqual(
 			expect.objectContaining({ tag: "p", style: { color: "#abcdef" } }),
 		);
+	});
+
+	it("新面板先挂上、旧面板才卸载：刚打的字在新面板里", async () => {
+		const title = sel({ textOnly: true });
+		const { rerender, props } = panel({ selection: title });
+		const field = () => screen.getByTestId<HTMLTextAreaElement>("edit-text");
+		await vi.waitFor(() => expect(field()).toBeEnabled());
+		fireEvent.change(field(), { target: { value: "标题，刚写的" } });
+		fireEvent.change(screen.getByTestId("edit-color"), {
+			target: { value: "#ff0000" },
+		});
+		rerender(<EditPanel key="new" {...props} selection={title} />);
+		expect(field().value).toBe("标题，刚写的");
+		expect(screen.getByTestId<HTMLInputElement>("edit-color").value).toBe(
+			"#ff0000",
+		);
+		await idle();
+		expect(editBodies.map((b) => [b.text, b.style])).toEqual([
+			["标题，刚写的", { color: "#ff0000" }],
+		]);
 	});
 
 	it("超长的文字切走后仍列在没存上的改动里；回到原元素接着改，改短后保存并撤掉", async () => {

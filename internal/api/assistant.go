@@ -44,6 +44,24 @@ func (s *Server) PutAssistantSettings(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// PatchAssistantSettings 对应 `PATCH settings/assistant`：只改出现的字段。
+func (s *Server) PatchAssistantSettings(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	edit, ok := decodeSettingsPatch[apigen.AssistantSettings](w, r, "model", "thinkingLevel", "systemPrompt")
+	if !ok {
+		return
+	}
+	out, err := svc.EditSettings(r.Context(), edit)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListAssistantMcpServers 对应 `GET assistant/mcp-servers`。
 func (s *Server) ListAssistantMcpServers(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.coordSvc(w)

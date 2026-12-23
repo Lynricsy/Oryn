@@ -11,7 +11,7 @@ import {
 	MCP_TOOL_NAME_MAX,
 	MCP_TOOLS_MAX,
 	useAssistantMcpServerTools,
-	usePutResearchSettings,
+	usePatchResearchSettings,
 	useResearchSettings,
 } from "../../api/research-queries";
 import { useDialogDraft } from "../../lib/dialog-draft";
@@ -37,7 +37,7 @@ export function McpResearchToolsDialog({
 	const { t } = useTranslation();
 	const envelope = useResearchSettings();
 	const tools = useAssistantMcpServerTools(server);
-	const put = usePutResearchSettings();
+	const patch = usePatchResearchSettings();
 	const current = envelope.data?.settings;
 	const saved = current?.mcpTools[server] ?? [];
 	// null = 没改过，显示已保存的名单
@@ -46,7 +46,8 @@ export function McpResearchToolsDialog({
 	const selected = picked ?? saved;
 	const listed = tools.data?.tools ?? [];
 	const unlisted = saved.filter((n) => !listed.some((x) => x.name === n));
-	const manualMode = tools.isError;
+	// 已列出过的，重取失败仍按勾选：换成手动输入会丢掉勾选
+	const manualMode = tools.isLoadingError;
 	const manualText = manual ?? saved.join("\n");
 	// 手动输入：每行一个工具名，去掉首尾空白、空行与重复
 	const names = manualMode
@@ -70,17 +71,16 @@ export function McpResearchToolsDialog({
 	);
 	const tooMany = names.length > MCP_TOOLS_MAX;
 	const tooLong = names.some((n) => [...n].length > MCP_TOOL_NAME_MAX);
-	const save = () => {
-		if (!current) return;
-		const { [server]: _drop, ...others } = current.mcpTools;
-		put.mutate(
-			{
-				...current,
-				mcpTools: names.length ? { ...others, [server]: names } : others,
+	const save = () =>
+		patch.mutate(
+			(latest) => {
+				const { [server]: _drop, ...others } = latest.mcpTools;
+				return {
+					mcpTools: names.length ? { ...others, [server]: names } : others,
+				};
 			},
 			{ onSuccess: () => settle(draft) },
 		);
-	};
 	const sse =
 		tools.error instanceof ApiError &&
 		tools.error.code === "unsupported_transport";
@@ -88,7 +88,7 @@ export function McpResearchToolsDialog({
 		<Dialog
 			open
 			wide
-			unsaved={dirty || put.isPending}
+			unsaved={dirty || patch.isPending}
 			onClose={leave}
 			title={t("settings.research.mcpTools.title", { name: server })}
 			footer={
@@ -97,7 +97,11 @@ export function McpResearchToolsDialog({
 					<Button
 						variant="primary"
 						disabled={
-							!current || tools.isPending || put.isPending || tooMany || tooLong
+							!current ||
+							tools.isPending ||
+							patch.isPending ||
+							tooMany ||
+							tooLong
 						}
 						onClick={save}
 					>
@@ -110,9 +114,7 @@ export function McpResearchToolsDialog({
 				<Callout tone="warn">{t("settings.research.mcpTools.note")}</Callout>
 				{tools.isPending || envelope.isPending ? (
 					<Spinner size={14} />
-				) : envelope.isError ? (
-					<ErrorText error={envelope.error} />
-				) : manualMode ? (
+				) : envelope.isLoadingError ? null : manualMode ? (
 					<>
 						<p className="text-muted text-xs">
 							{sse
@@ -191,7 +193,7 @@ export function McpResearchToolsDialog({
 						})}
 					</p>
 				)}
-				<ErrorText error={put.error} />
+				<ErrorText error={envelope.error ?? patch.error} />
 			</div>
 		</Dialog>
 	);

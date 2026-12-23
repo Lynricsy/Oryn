@@ -26,7 +26,7 @@ export function UnsentComments({
 
 	const resend = ({ id, anchor, body }: UnsentComment) => {
 		patchUnsentComment(artifactId, id, { sending: true });
-		mutateAsync({ id: artifactId, anchor, body }).then(
+		mutateAsync({ id: artifactId, anchor, body: body.trim() }).then(
 			() => dropUnsentComment(artifactId, id),
 			(error: unknown) =>
 				patchUnsentComment(artifactId, id, { sending: false, error }),

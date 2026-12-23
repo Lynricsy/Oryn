@@ -1,7 +1,8 @@
 /**
  * 设置 → 全局助手的「后台研究」分组（M26）：总开关、四条管线（公网话题跟进、自动挖掘、内部关联、MCP 检查）、
  * 研究员的模型与思考档位（空 = 与助手相同）、每日花费上限与今天已花、研究偏好（1500 字）。
- * 都整体 PUT 研究设置；请求进行中先显示要改成的值。上限与偏好是文本输入：上限在失焦或回车时保存，偏好点保存。
+ * 每次只提交改过的字段；请求进行中先显示要改成的值。上限与偏好是文本输入：上限在失焦或回车时保存，偏好点保存。
+ * 重取失败时表单照旧，错误另行显示。
  * 思考档位在模型选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
  * 直接选模型行 = 换模型并去掉单独设的档位（跟随助手）。
  */
@@ -13,7 +14,8 @@ import {
 	DAILY_USD_MIN,
 	PREFERENCES_LIMIT,
 	type ResearchSettings,
-	usePutResearchSettings,
+	type ResearchSettingsPatch,
+	usePatchResearchSettings,
 	useResearchSettings,
 } from "../../api/research-queries";
 import { pickedModel } from "../../components/model-picker/ModelField";
@@ -46,6 +48,7 @@ import {
 import { clearSent } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { useUnsaved } from "../../lib/leave-page";
+import { withEdit } from "../../lib/patch";
 import { ProactiveDialog } from "./ProactiveDialog";
 
 /** 四条管线的开关，按显示顺序。 */
@@ -82,11 +85,10 @@ export function ResearchCard(): ReactNode {
 			}
 		>
 			{proactive && <ProactiveDialog onClose={() => setProactive(false)} />}
+			<ErrorText error={envelope.error} />
 			{envelope.isPending ? (
 				<Spinner />
-			) : envelope.isError ? (
-				<ErrorText error={envelope.error} />
-			) : (
+			) : envelope.isLoadingError ? null : (
 				<ResearchBody
 					saved={envelope.data.settings}
 					spent={envelope.data.spentTodayUsd}
@@ -107,17 +109,20 @@ function ResearchBody({
 	capped: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutResearchSettings();
+	const patch = usePatchResearchSettings();
 	// 请求进行中先显示要改成的值
-	const current: ResearchSettings = (put.isPending && put.variables) || saved;
-	const save = (patch: Partial<ResearchSettings>) =>
-		put.mutate({ ...current, ...patch });
+	const current = withEdit(
+		saved,
+		patch.isPending ? patch.variables : undefined,
+	);
+	const save = (body: ResearchSettingsPatch, onSuccess?: () => void) =>
+		patch.mutate(body, { onSuccess });
 	// null = 没在编辑，显示当前值
 	const [cap, setCap] = useState<string | null>(null);
 	const [prefs, setPrefs] = useState<string | null>(null);
 	useUnsaved(prefs !== null && prefs !== saved.preferences);
 	const [picking, setPicking] = useState(false);
-	const busy = put.isPending;
+	const busy = patch.isPending;
 	const capText = cap ?? String(current.dailyUsd);
 	const capValue = Number(capText);
 	const capValid =
@@ -140,12 +145,12 @@ function ResearchBody({
 		value: (target) => (targetKey(target) === selected ? thinking : undefined),
 		onChange: (target, level) => {
 			if (targetKey(target) === selected) {
-				save({ thinkingLevel: level });
+				save({ thinkingLevel: level ?? null });
 				return;
 			}
 			const picked = pickedModel(target);
 			if (!picked) return;
-			save({ model: picked, thinkingLevel: level });
+			save({ model: picked, thinkingLevel: level ?? null });
 			setPicking(false);
 		},
 	};
@@ -216,10 +221,7 @@ function ResearchBody({
 									size="sm"
 									variant="ghost"
 									disabled={busy}
-									onClick={() => {
-										const { model: _m, thinkingLevel: _l, ...rest } = current;
-										put.mutate(rest);
-									}}
+									onClick={() => save({ model: null, thinkingLevel: null })}
 								>
 									{t("settings.research.modelReset")}
 								</Button>
@@ -246,7 +248,7 @@ function ResearchBody({
 												const picked = pickedModel(target);
 												if (!picked) return;
 												// 直接选模型行：换模型，不再单独指定档位
-												save({ model: picked, thinkingLevel: undefined });
+												save({ model: picked, thinkingLevel: null });
 												setPicking(false);
 											}}
 										/>
@@ -339,12 +341,8 @@ function ResearchBody({
 							size="sm"
 							disabled={prefs === null || prefsOver || busy}
 							onClick={() =>
-								put.mutate(
-									{ ...current, preferences: prefsText },
-									{
-										onSuccess: () =>
-											setPrefs(clearSent<string | null>(prefsText, null)),
-									},
+								save({ preferences: prefsText }, () =>
+									setPrefs(clearSent<string | null>(prefsText, null)),
 								)
 							}
 						>
@@ -353,7 +351,7 @@ function ResearchBody({
 					</span>
 				</div>
 			</GroupPanel>
-			<ErrorText error={put.error} />
+			<ErrorText error={patch.error} />
 		</div>
 	);
 }

@@ -513,7 +513,13 @@
 		"lastActivity": "Last activity {{when}}",
 		"closeNote": "Closing note: {{note}}",
 		"changedTitle": "This item just changed",
-		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; unsaved changes are discarded.",
+		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; what you wrote is kept.",
+		"conflict": {
+			"title": "“{{field}}” was changed elsewhere while you were editing. It now reads:",
+			"empty": "(empty)",
+			"mine": "Use mine",
+			"latest": "Use latest"
+		},
 		"refresh": "Refresh",
 		"noDoneMeans": "No done criteria yet",
 		"changeStatus": "Change status",
@@ -5875,6 +5881,7 @@
 			"deletedDays_one": "It stays in Recently deleted for {{count}} more day, then it's removed for good.",
 			"deletedDays_other": "It stays in Recently deleted for {{count}} more days, then it's removed for good.",
 			"restore": "Restore",
+			"stale": "Couldn't refresh; showing earlier content: {{reason}}",
 			"failed": "Can't show this artifact right now",
 			"retry": "Retry"
 		},
@@ -11538,6 +11545,9 @@
 			"blank": "(empty)",
 			"restore": "Restore this version",
 			"restored": "Notes restored; the text before the restore was kept as a version.",
+			"discardTitle": "Discard unsaved notes?",
+			"discardBody": "The notes you are writing are not saved and are not in the history. Restoring this version will lose them.",
+			"discardAction": "Discard and restore",
 			"openThread": "Open chat"
 		}
 	},

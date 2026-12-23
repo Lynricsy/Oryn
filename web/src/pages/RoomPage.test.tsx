@@ -15,6 +15,7 @@ import {
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantPane } from "../components/layout/AssistantPane";
+import { ShellDialogs } from "../components/layout/ShellDialogs";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
 import { answerConfirm } from "../test/confirm";
@@ -86,6 +87,7 @@ function mount(path: string) {
 						element={
 							<>
 								<AssistantPane />
+								<ShellDialogs />
 								<RoomPage />
 							</>
 						}

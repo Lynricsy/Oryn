@@ -6,10 +6,11 @@
  *   点研究话题打开 `FollowUpsDialog`。
  * - `botId` 只列这个 Bot 的；`showBot` 在行里写 Bot 头像与名字（收件箱跨 Bot 时开）。收件箱用自己的分节标题，把定时与话题、
  *   触发分到两节，各传一份 `items`。
+ * - 对话框由 `ShellDialogs` 渲染：列表清空、整节消失时写到一半的内容还在。
  * - 列表本身不带外框：调用方传样式（`className`）。
  * - 末尾是「建议」（M49 巡视，`kind: suggestion`，见 `SuggestionList.tsx`），接在同一个列表末尾；右栏不传建议（它们在「需要你」里）。
  */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { useProjects } from "../../api/queries";
@@ -20,11 +21,10 @@ import {
 } from "../../lib/attention";
 import { formatRelative } from "../../lib/format";
 import { parseTitleCard } from "../../lib/title";
+import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
 import { useBotName } from "../assistant/bot-name";
-import { FollowUpsDialog } from "../assistant/FollowUpsDialog";
 import { IconTile, SIDE_ROW, SideText } from "../assistant/side-parts";
-import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon, type IconName } from "../ui/icons";
 import { SuggestionGroup } from "./SuggestionList";
@@ -63,9 +63,6 @@ export function UpcomingList({
 	variant = "panel",
 }: UpcomingListProps): ReactNode {
 	const rowClass = variant === "side" ? SIDE_ROW : ROW;
-	const [dialog, setDialog] = useState<
-		{ kind: "schedule"; item: AttentionUpcoming } | { kind: "topics" } | null
-	>(null);
 	const { rows, suggestions } = useMemo(() => {
 		const mine = botId ? items.filter((u) => u.botId === botId) : items;
 		return {
@@ -75,7 +72,7 @@ export function UpcomingList({
 			suggestions: mine.filter((u) => u.kind === "suggestion"),
 		};
 	}, [items, botId]);
-	if (rows.length === 0 && suggestions.length === 0 && !dialog) return null;
+	if (rows.length === 0 && suggestions.length === 0) return null;
 	const row = (u: AttentionUpcoming) => (
 		<li key={`${u.kind}:${u.id}`}>
 			{u.kind === "trigger" ? (
@@ -92,10 +89,16 @@ export function UpcomingList({
 					data-upcoming={u.kind}
 					className={rowClass}
 					onClick={() =>
-						setDialog(
+						openShellDialog(
 							u.kind === "schedule"
-								? { kind: "schedule", item: u }
-								: { kind: "topics" },
+								? {
+										kind: "schedule",
+										scheduleId: u.id,
+										target: u.threadId
+											? { mode: "thread", threadId: u.threadId }
+											: { mode: "new_thread" },
+									}
+								: { kind: "followUps" },
 						)
 					}
 				>
@@ -105,28 +108,12 @@ export function UpcomingList({
 		</li>
 	);
 	return (
-		<>
-			<ul data-upcoming-list="" className={`m-0 list-none p-0 ${className}`}>
-				{rows.map(row)}
-				{suggestions.length > 0 && (
-					<SuggestionGroup items={suggestions} now={now} showBot={showBot} />
-				)}
-			</ul>
-			{dialog?.kind === "schedule" && (
-				<ScheduleDialog
-					scheduleId={dialog.item.id}
-					target={
-						dialog.item.threadId
-							? { mode: "thread", threadId: dialog.item.threadId }
-							: { mode: "new_thread" }
-					}
-					onClose={() => setDialog(null)}
-				/>
+		<ul data-upcoming-list="" className={`m-0 list-none p-0 ${className}`}>
+			{rows.map(row)}
+			{suggestions.length > 0 && (
+				<SuggestionGroup items={suggestions} now={now} showBot={showBot} />
 			)}
-			{dialog?.kind === "topics" && (
-				<FollowUpsDialog onClose={() => setDialog(null)} />
-			)}
-		</>
+		</ul>
 	);
 }
 

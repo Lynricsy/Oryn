@@ -120,7 +120,8 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 				)}
 				{Body ? (
 					<div className="flex min-w-0 flex-col gap-3">
-						<Body project={project} />
+						{/* 按项目重建：没存的字不能带到另一个项目里去 */}
+						<Body key={project.id} project={project} />
 					</div>
 				) : (
 					<div data-testid="project-settings-list">

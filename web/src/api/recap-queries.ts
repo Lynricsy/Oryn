@@ -23,32 +23,37 @@ export const recapKeys = {
 	of: (botId: string) => ["recap", botId] as const,
 };
 
+const fetchRecap = (botId: string) =>
+	unwrap(
+		api.GET("/api/v1/bots/{id}/recap", { params: { path: { id: botId } } }),
+	);
+
 export function useBotRecap(botId: string, enabled = true) {
 	return useQuery({
 		queryKey: recapKeys.of(botId),
 		enabled,
-		queryFn: () =>
-			unwrap(
-				api.GET("/api/v1/bots/{id}/recap", {
-					params: { path: { id: botId } },
-				}),
-			),
+		queryFn: () => fetchRecap(botId),
 		// 新鲜度全靠推送失效；右栏与设置卡同时挂着时不重复拉
 		staleTime: 60_000,
 	});
 }
 
-/** 改开关、时间、哪几天或时区；响应就是新的回顾设置（含重算的下次到点）。 */
+/**
+ * 改开关、时间、哪几天或时区里的几项：接口整体替换，其余用提交前取到的最新值。
+ * 响应就是新的回顾设置（含重算的下次到点）。
+ */
 export function usePutBotRecap(botId: string) {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: BotRecapInput) =>
-			unwrap(
+		mutationFn: async (patch: Partial<BotRecapInput>) => {
+			const { enabled, minute, days, timezone } = await fetchRecap(botId);
+			return unwrap(
 				api.PUT("/api/v1/bots/{id}/recap", {
 					params: { path: { id: botId } },
-					body,
+					body: { enabled, minute, days, timezone, ...patch },
 				}),
-			),
+			);
+		},
 		onSuccess: (saved) => qc.setQueryData(recapKeys.of(botId), saved),
 	});
 }

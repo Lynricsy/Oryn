@@ -11,6 +11,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { mergePatch, type Patch } from "../lib/patch";
 import { api, type Schemas, unwrap } from "./client";
 
 export type NotificationSummarySettings =
@@ -46,21 +47,30 @@ export function useNotificationSummarySettings(): UseQueryResult<NotificationSum
 	});
 }
 
+/** 改其中几项（null = 不设）：接口整体替换，提交前先取最新值合并；乐观写入，失败回滚。 */
 export function useSetNotificationSummary(): UseMutationResult<
 	NotificationSummarySettings,
 	Error,
-	NotificationSummarySettings,
+	Patch<NotificationSummarySettings>,
 	{ prev: NotificationSummarySettings | undefined }
 > {
 	const qc = useQueryClient();
 	const queryKey = notificationSummaryKey;
 	return useMutation({
-		mutationFn: (body: NotificationSummarySettings) =>
-			unwrap(api.PUT("/api/v1/settings/notification-summary", { body })),
-		onMutate: async (next) => {
+		mutationFn: async (patch) => {
+			const latest = await unwrap(
+				api.GET("/api/v1/settings/notification-summary"),
+			);
+			return unwrap(
+				api.PUT("/api/v1/settings/notification-summary", {
+					body: mergePatch(latest, patch),
+				}),
+			);
+		},
+		onMutate: async (patch) => {
 			await qc.cancelQueries({ queryKey });
 			const prev = qc.getQueryData<NotificationSummarySettings>(queryKey);
-			qc.setQueryData<NotificationSummarySettings>(queryKey, next);
+			if (prev) qc.setQueryData(queryKey, mergePatch(prev, patch));
 			return { prev };
 		},
 		onError: (_e, _next, context) => {

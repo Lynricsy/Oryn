@@ -110,6 +110,7 @@ import { Button, Spinner } from "../ui/primitives";
 import { ToastLayer } from "../ui/ToastLayer";
 import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
+import { ShellDialogs } from "./ShellDialogs";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
 import { UiOpenHost } from "./UiOpenHost";
@@ -693,6 +694,7 @@ function Shell(): ReactNode {
 			<UiOpenHost />
 			<PaletteHost />
 			<ThreadRowDialogs />
+			<ShellDialogs />
 			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />

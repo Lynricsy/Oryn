@@ -4,7 +4,8 @@
  *
  * - 字段一变就经帧通道发 `preview-style` / `preview-text`，页面立即显示；停手 800 ms 后保存
  *   （`POST …/element`，落成一个作者为「你」的版本），输入法组字期间不保存。换元素或面板关掉时把还没保存的改动立即保存。
- * - 保存队列在 `element-edits.ts`：每次保存绑定发起时的元素，返回后不动当前的选中、焦点与输入。
+ * - 正在写的内容与保存队列在 `element-edits.ts`，按元素存放：表单每次输入都立即写过去，新建的表单从那里接着显示。
+ *   每次保存绑定发起时的元素，返回后不动当前的选中、焦点与输入。
  * - 表单跟着元素走：页面重载后同一个元素带着新偏移回来时表单不重建，正在输入的字还在。选中时还认不出它是不是正在
  *   保存的那个，就等应答到了再显示表单，接着最后写的内容改。
  * - 没存上的改动（请求失败，或 409：文件在别处改过）列在面板里，可以重试、填到当前选中的元素、复制或放弃。
@@ -13,20 +14,13 @@
  * 只有跟随最新版本、不在回收站、且元素带本次响应源码标记（`src` 非空）时可编辑，否则显示原因。
  */
 
-import {
-	type ReactNode,
-	type RefObject,
-	useEffect,
-	useRef,
-	useState,
-} from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
 	PageSelection,
 	ParentMessageBody,
 } from "../../../sandbox/runtime/messages";
 import { fetchArtifactFileBytes } from "../../api/artifact-queries";
-import i18n from "../../i18n";
 import {
 	EDITABLE_PROPS,
 	type EditableProp,
@@ -39,7 +33,6 @@ import {
 	validStyleValue,
 } from "../../lib/artifacts/editable";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
-import { showToast } from "../../state/toasts";
 import {
 	Button,
 	describeError,
@@ -54,26 +47,27 @@ import {
 import { decodeEntities } from "./edit-landed";
 import {
 	awaitsReply,
-	dropUnsaved,
+	contentOf,
+	discardEdit,
 	type ElementChange,
+	type ElementEdit,
 	type ElementRef,
 	isEditing,
-	isUnsaved,
-	keepText,
-	mergeChange,
+	leaveElement,
+	moveEdit,
 	rebase,
+	recheckLost,
 	refOf,
-	type SaveOutcome,
+	retryEdit,
 	sameElement,
-	saveElement,
-	setTyping,
-	type UnsavedEdit,
 	unsavedChange,
 	useElementEdits,
+	watchElementEdits,
+	writeElement,
 } from "./element-edits";
 
-/** 停手多久后保存。 */
-export const EDIT_SAVE_DELAY_MS = 800;
+/** 隔多久再查一次没有应答的保存写进去没有（有表单等着时）。 */
+const RECHECK_MS = 3000;
 
 /** 不能编辑的原因（由查看器给出）：看的是旧版本、artifact 在回收站里，或是设计画布的源码帧。 */
 export type EditBlock = "old-version" | "deleted" | "design-source";
@@ -132,7 +126,10 @@ export function EditPanel({
 	onClose,
 }: EditPanelProps): ReactNode {
 	const { t } = useTranslation();
-	const { saving, saved, unsaved } = useElementEdits(artifactId);
+	const { edits, saved } = useElementEdits(artifactId);
+	const unsaved = edits.filter((e) => e.failed);
+	const saving = edits.some((e) => e.queued || e.sending);
+	useEffect(() => watchElementEdits(artifactId), [artifactId]);
 	// 上次打开面板时留下的「已保存」不再显示
 	const [savedBefore] = useState(saved);
 	// 当前表单对应的元素：`el` 在选中那一刻定下；同一个元素（页面重载后偏移变了也算）沿用 `id`，表单不重建
@@ -147,32 +144,6 @@ export function EditPanel({
 		setForm({ selection, el, id: same ? form.id : form.id + 1 });
 	}
 	const rebuildForm = () => setForm((f) => ({ ...f, id: f.id + 1 }));
-	const flush = useRef<(() => void) | null>(null);
-
-	const mounted = useRef(false);
-	useEffect(() => {
-		mounted.current = true;
-		return () => {
-			mounted.current = false;
-		};
-	}, []);
-
-	const onSaved = (outcome: SaveOutcome) => {
-		// 面板开着时没存上的改动就列在里面；已经关了才另外提示
-		if (outcome.kind === "saved" || mounted.current) return;
-		showToast({
-			id: `element-edit:${artifactId}`,
-			tone: "err",
-			text:
-				outcome.kind === "conflict"
-					? t("artifacts.edit.conflict")
-					: t("artifacts.edit.failedClosed", {
-							reason: describeError(outcome.error, t),
-						}),
-		});
-	};
-	const save = (el: ElementRef, change: ElementChange) =>
-		saveElement(artifactId, el, change, onSaved);
 
 	let body: ReactNode;
 	if (block === "old-version") body = t("artifacts.edit.oldVersion");
@@ -187,29 +158,23 @@ export function EditPanel({
 	const fillBlock = (el: ElementRef): "stale" | "unsaved" | null =>
 		// 刚冲突过的元素也是旧版本的：`version` 可能还没更新到
 		rebase(artifactId, el).version < version ||
-		unsaved.some((x) => x.error === null && sameElement(artifactId, x.el, el))
+		unsaved.some(
+			(x) => x.failed?.error === null && sameElement(artifactId, x.el, el),
+		)
 			? "stale"
 			: isEditing(artifactId, el) || awaitsReply(artifactId, el)
 				? "unsaved"
 				: null;
 	const blocked = editable && form.el ? fillBlock(form.el) : null;
 
-	const fill = (x: UnsavedEdit) => {
+	const fill = (x: ElementEdit) => {
 		if (!editable || !form.el || fillBlock(form.el)) return;
-		dropUnsaved(artifactId, x.id);
-		save(form.el, x.change);
+		moveEdit(artifactId, x.id, form.el);
 		rebuildForm();
 	};
-	const retry = (x: UnsavedEdit) => {
-		// 刚打的字先交出去：同一个元素的话，这一条已经并进那次保存
-		flush.current?.();
-		if (isUnsaved(artifactId, x.id)) save(x.el, {});
-	};
-	const discard = (x: UnsavedEdit) => {
-		dropUnsaved(artifactId, x.id);
+	const discard = (x: ElementEdit) => {
+		discardEdit(artifactId, x.id);
 		if (!form.el || !sameElement(artifactId, x.el, form.el)) return;
-		// 之后又打的字不在这一条里：先交出去保存，重建的表单接着它显示
-		flush.current?.();
 		post?.({ kind: "preview-reset" });
 		rebuildForm();
 	};
@@ -244,8 +209,6 @@ export function EditPanel({
 					selection={selection}
 					el={form.el}
 					post={post}
-					save={save}
-					flushRef={flush}
 				/>
 			) : (
 				<p
@@ -261,7 +224,7 @@ export function EditPanel({
 					data-testid="edit-unsaved"
 					className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto border-border border-t px-3 py-2.5 text-xs"
 				>
-					{blocked && unsaved.some((x) => x.error === null) && (
+					{blocked && unsaved.some((x) => x.failed?.error === null) && (
 						<li data-testid="edit-fill-blocked" className="text-muted">
 							{t(
 								blocked === "stale"
@@ -274,11 +237,11 @@ export function EditPanel({
 						<UnsavedItem
 							key={x.id}
 							item={x}
-							onRetry={() => retry(x)}
+							onRetry={() => retryEdit(artifactId, x.id)}
 							onFill={
 								editable &&
 								!blocked &&
-								(x.change.text === undefined || selection.textOnly)
+								(contentOf(x).text === undefined || selection.textOnly)
 									? () => fill(x)
 									: undefined
 							}
@@ -293,7 +256,7 @@ export function EditPanel({
 				data-testid="edit-status"
 				className="flex min-h-9 shrink-0 items-center gap-2 border-border border-t px-3 text-muted text-xs"
 			>
-				{saving > 0 ? (
+				{saving ? (
 					<>
 						<Spinner size={12} />
 						{t("artifacts.edit.saving")}
@@ -310,19 +273,21 @@ export function EditPanel({
 
 /** 一条没存上的改动：原因、改了什么，以及怎么处理。 */
 function UnsavedItem({
-	item: { el, change, error },
+	item,
 	onRetry,
 	onFill,
 	onDiscard,
 }: {
-	item: UnsavedEdit;
+	item: ElementEdit;
 	onRetry(): void;
 	/** 缺省 = 现在没有能填的元素。 */
 	onFill?: () => void;
 	onDiscard(): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { text, style } = change;
+	const { el, failed } = item;
+	const { text, style } = contentOf(item);
+	const error = failed?.error;
 	return (
 		<li className="flex min-w-0 flex-col gap-1.5">
 			<p className="break-words text-err">
@@ -380,16 +345,20 @@ type ElementFormProps = {
 	selection: PageSelection;
 	el: ElementRef;
 	post: ((body: ParentMessageBody) => void) | null;
-	save(el: ElementRef, change: ElementChange): void;
-	/** 立即保存还没保存的改动。 */
-	flushRef: RefObject<(() => void) | null>;
 };
 
 /** 认得出元素有没有还没存完的改动之后才显示表单（{@link awaitsReply}）；显示了就不再收起。 */
 function ElementFormGate(props: ElementFormProps): ReactNode {
 	const { t } = useTranslation();
+	const { artifactId, el } = props;
 	const [ready, setReady] = useState(false);
-	if (!ready && !awaitsReply(props.artifactId, props.el)) setReady(true);
+	if (!ready && !awaitsReply(artifactId, el)) setReady(true);
+	useEffect(() => {
+		if (ready) return;
+		recheckLost(artifactId);
+		const id = setInterval(() => recheckLost(artifactId), RECHECK_MS);
+		return () => clearInterval(id);
+	}, [ready, artifactId]);
 	if (ready) return <ElementForm {...props} />;
 	return (
 		<p
@@ -408,11 +377,9 @@ function ElementForm({
 	selection,
 	el,
 	post,
-	save,
-	flushRef,
 }: ElementFormProps): ReactNode {
 	const { t } = useTranslation();
-	// 建表单时的元素与它还没落成版本的改动：回到刚改过、还在保存或没存上的元素时，接着原来的内容改
+	// 建表单时的元素与它还没落成版本的改动：回到刚改过、还在保存或没存上的元素时，接着那份内容改
 	const [initial] = useState(() => ({
 		at: rebase(artifactId, el),
 		change: unsavedChange(artifactId, el),
@@ -427,58 +394,23 @@ function ElementForm({
 				? { kind: "ready", value: initial.change.text }
 				: { kind: "loading" },
 	);
-	// 还没保存的改动（只含合规的值）
-	const pending = useRef<ElementChange>({});
-	// 打出来的超长文字：存不了，离开这个元素时留在没存上的改动里
-	const overlong = useRef<string | undefined>(undefined);
 	const composing = useRef(false);
-	const timer = useRef<number | undefined>(undefined);
 	const tooLong = text.kind === "ready" && !validEditText(text.value);
-	const live = useRef({ artifactId, post, save, el, tooLong });
-	live.current = { artifactId, post, save, el, tooLong };
+	const live = useRef({ post, el });
+	live.current = { post, el };
 
-	const flush = useRef(() => {
-		clearTimeout(timer.current);
-		timer.current = undefined;
-		const change = pending.current;
-		if (!change.style && change.text === undefined) return;
-		pending.current = {};
-		// 超长的文字存不了，但仍是没保存的输入
-		setTyping(live.current.artifactId, live.current.tooLong);
-		live.current.save(live.current.el, change);
-	});
-
-	// 卸载（换元素、关面板）时立即保存没保存的改动
-	useEffect(() => {
-		const f = flush.current;
-		flushRef.current = f;
-		return () => {
-			f();
-			if (overlong.current !== undefined)
-				keepText(
-					artifactId,
-					live.current.el,
-					overlong.current,
-					new Error(
-						i18n.t("artifacts.edit.textTooLong", { max: MAX_EDIT_TEXT_RUNES }),
-					),
-				);
-			setTyping(artifactId, false);
-			if (flushRef.current === f) flushRef.current = null;
-		};
-	}, [flushRef, artifactId]);
+	// 卸载（换元素、关面板）时立即保存刚打的字
+	useEffect(
+		() => () => leaveElement(artifactId, live.current.el),
+		[artifactId],
+	);
 
 	// 帧重载后页面重新选中同一元素：它显示的是已保存的版本，把还没落成版本的改动重新预览上去
 	useEffect(() => {
 		void selection;
 		const cur = live.current;
-		const queued = unsavedChange(cur.artifactId, cur.el);
-		const style = { ...queued?.style, ...pending.current.style };
-		preview(cur.post, {
-			...(Object.keys(style).length > 0 ? { style } : {}),
-			text: pending.current.text ?? queued?.text,
-		});
-	}, [selection]);
+		preview(cur.post, unsavedChange(artifactId, cur.el) ?? {});
+	}, [artifactId, selection]);
 
 	// 文字框要填完整的原文（页面回报的只是前 120 个字符的摘录）；只在建表单时读一次，之后以框里的字为准
 	const loading = text.kind === "loading";
@@ -505,38 +437,20 @@ function ElementForm({
 		};
 	}, [artifactId, initial, loading]);
 
-	const schedule = () => {
-		clearTimeout(timer.current);
-		// 组字中的拼音不是要保存的内容，等上屏
-		if (composing.current) return;
-		timer.current = window.setTimeout(
-			() => flush.current(),
-			EDIT_SAVE_DELAY_MS,
-		);
-	};
-
-	const edit = (change: ElementChange) => {
-		pending.current = mergeChange(pending.current, change);
-		setTyping(artifactId, true);
-		preview(post, change);
-		schedule();
-	};
-
 	const change = (prop: EditableProp, value: string) => {
 		setRaw((r) => ({ ...r, [prop]: value }));
 		const v = fieldValue(prop, value);
 		if (v === null) return;
-		edit({ style: { [prop]: v } });
+		const style = { [prop]: v };
+		writeElement(artifactId, el, { style });
+		preview(post, { style });
 	};
 
 	const changeText = (value: string) => {
 		setText({ kind: "ready", value });
-		overlong.current = validEditText(value) ? undefined : value;
-		if (overlong.current !== undefined) {
-			setTyping(artifactId, true);
-			return;
-		}
-		edit({ text: value });
+		// 组字中的拼音不是要保存的内容，等上屏
+		if (!composing.current) writeElement(artifactId, el, { text: value });
+		if (validEditText(value)) preview(post, { text: value });
 	};
 
 	const invalid = (prop: EditableProp) =>
@@ -614,12 +528,11 @@ function ElementForm({
 						onChange={(e) => changeText(e.target.value)}
 						onCompositionStart={() => {
 							composing.current = true;
-							clearTimeout(timer.current);
+							writeElement(artifactId, el, {});
 						}}
-						onCompositionEnd={() => {
+						onCompositionEnd={(e) => {
 							composing.current = false;
-							if (pending.current.style || pending.current.text !== undefined)
-								schedule();
+							changeText(e.currentTarget.value);
 						}}
 						className="resize-y font-sans"
 					/>
