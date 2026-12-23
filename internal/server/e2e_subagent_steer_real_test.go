@@ -39,6 +39,7 @@ type steerLLM struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	last  map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
+	side  map[string][]steerSeen // 子 agent → 旁路请求（取标题、预测输入）里的用户消息；它们可能带着更早的上下文、比回合的请求晚到，不算进 last
 	n     map[string]int
 }
 
@@ -78,7 +79,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
 	var msgs []steerSeen
-	name, spawn, toolDone := "", "", false
+	name, spawn, toolDone, side := "", "", false, false
 	for _, m := range body.Messages {
 		if m.Role == "tool" {
 			toolDone = true
@@ -106,6 +107,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if i := strings.Index(one.text, "SPAWN "); i >= 0 {
 			spawn = strings.Fields(one.text[i:])[1]
 		}
+		side = side || strings.Contains(one.text, "Ephemeral side-channel turn")
 		msgs = append(msgs, one)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -130,7 +132,11 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
-		l.last[name] = msgs
+		if side {
+			l.side[name] = append(l.side[name], msgs...)
+		} else {
+			l.last[name] = msgs
+		}
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
@@ -217,7 +223,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	run, env := omp, "export OMP_NO_WEBP=1\n"
