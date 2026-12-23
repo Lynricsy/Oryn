@@ -2,7 +2,6 @@ import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	dropAskDraft,
-	holdsSensitive,
 	isOwnerQuestion,
 	useAskDrafts,
 	writtenText,
@@ -12,8 +11,8 @@ import { useThread } from "../../state/stores";
 import { LostText } from "./LostText";
 
 /**
- * 提问在作答前已在别处作答、被撤回或过期：说明情况，写了一半的文字可以取回，不会带到别的提问上。
- * 自己提交的正在等确认时不显示；刷新前提交的，快照里有它的幂等键就是收下了，清掉草稿。
+ * 提问在作答前已在别处作答、被撤回或过期：说明情况，写了一半的文字可以复制，不会带到别的提问上。
+ * 自己提交的正在等确认时不显示；刷新前提交的，快照里有它的幂等键就是收下了，否则说明没能确认（内容刷新后已经没有了）。
  */
 export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -38,14 +37,15 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 					return {
 						...d,
 						received,
+						unsure: !received && d.restored === true,
 						text: received && !d.sent?.edited ? "" : writtenText(d),
 					};
 				})
 		: [];
-	const lost = ended.filter((d) => d.text !== "");
+	const lost = ended.filter((d) => d.text !== "" || d.unsure);
 	// 已收下的，与没写过字的（只勾了选项、只翻过步）没有可取回的，提问结束就清掉
 	const empty = ended
-		.filter((d) => d.text === "")
+		.filter((d) => d.text === "" && !d.unsure)
 		.map((d) => d.reqId)
 		.join("\n");
 	useEffect(() => {
@@ -59,18 +59,18 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 				<LostText
 					key={d.reqId}
 					testId="ask-lost-answer"
-					threadId={threadId}
 					message={t(
-						d.received
-							? "ui.lostRewritten"
-							: d.sent
-								? "ui.lostUnsure"
-								: "ui.lostAnswer",
+						d.text === ""
+							? "ui.lostUnsureAfterReload"
+							: d.received
+								? "ui.lostRewritten"
+								: d.sent
+									? "ui.lostUnsure"
+									: "ui.lostAnswer",
 						{ title: d.title },
 					)}
 					text={d.text}
 					masked={writtenText(d, { masked: true })}
-					sensitive={holdsSensitive(d)}
 					onDone={() => dropAskDraft(threadId, d.reqId)}
 				/>
 			))}

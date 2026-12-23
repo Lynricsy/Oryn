@@ -21,7 +21,6 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
-import { secrecyOf, withOptions } from "../../state/ask-secrecy";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
@@ -190,22 +189,13 @@ export function QuestionBlock({
 	);
 }
 
-/** 一道题在草稿里的样子。每题都能自己填，有选项可选的题同样可能填进密钥。 */
+/** 一道题在草稿里的样子。 */
 export function fieldOf(
-	q: Pick<AskQuestion, "id" | "question" | "header" | "options">,
+	q: Pick<AskQuestion, "id">,
 	index: number,
 	label: string,
 ): AskField {
-	return {
-		id: q.id,
-		index,
-		label,
-		from: "",
-		secrecy: withOptions(
-			secrecyOf(q.question, q.header ?? "", q.id),
-			q.options.flatMap((o) => [o.label, o.description ?? ""]),
-		),
-	};
+	return { id: q.id, index, label, from: "", secret: false };
 }
 
 /** 单个问题：选项与提交同屏。写到一半的回答存在页面之外（`state/ask-drafts.ts`），换页再回来接着填。 */
