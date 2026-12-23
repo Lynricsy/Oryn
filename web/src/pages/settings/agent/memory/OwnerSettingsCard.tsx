@@ -206,7 +206,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					disabled={!dirty || form.conflicts.length > 0 || put.isPending}
 					onClick={() =>
 						put.mutate(
-							{ enabled: settings.enabled, ownerNames: names },
+							{ ownerNames: names },
 							{
 								onSuccess: (saved) =>
 									form.settle(form.edits, { names: saved.ownerNames }),

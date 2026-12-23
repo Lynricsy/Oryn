@@ -14,6 +14,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Schemas } from "../../api/client";
 import { BotNotesDialog } from "../../components/assistant/BotNotesDialog";
 import { ProjectTodoList } from "../../components/project-todos/ProjectTodoList";
 import SelectionActionsSettings from "../../components/settings/SelectionActionsSettings";
@@ -24,6 +25,7 @@ import { clearKeptDrafts, useKeptDraft } from "../../state/kept-drafts";
 import { answerConfirm } from "../../test/confirm";
 import AssistantSettings from "./AssistantSettings";
 import MemoryPage from "./agent/MemoryPage";
+import { OwnerSettingsCard } from "./agent/memory/OwnerSettingsCard";
 import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import { ProactiveDialog } from "./ProactiveDialog";
@@ -501,6 +503,64 @@ describe("旧页面的保存不带回别处改过的内容", () => {
 					{ id: "bbbbbbbb", name: "乙", prompt: "乙改过的长提示词" },
 					{ id: "cccccccc", name: "丙", prompt: "别处新加的" },
 				],
+			}),
+		);
+	});
+
+	it("选区快捷动作：只改名称，不把别处改过的提示词写回旧的", async () => {
+		const path = "settings/selection-actions";
+		await elsewhere("PUT", path, {
+			actions: [{ id: "aaaaaaaa", name: "甲", prompt: "甲的提示词" }],
+		});
+		mount(<SelectionActionsSettings />);
+		await screen.findByText("甲");
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("selectionActions.more") }),
+		);
+		fireEvent.click(
+			await screen.findByRole("menuitem", { name: i18n.t("common.edit") }),
+		);
+		await elsewhere("PUT", path, {
+			actions: [{ id: "aaaaaaaa", name: "甲", prompt: "别处改过的提示词" }],
+		});
+		fireEvent.change(screen.getByLabelText(i18n.t("selectionActions.name")), {
+			target: { value: "新名字" },
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.save") }),
+		);
+		await waitFor(async () =>
+			expect(await elsewhere("GET", path)).toEqual({
+				actions: [
+					{ id: "aaaaaaaa", name: "新名字", prompt: "别处改过的提示词" },
+				],
+			}),
+		);
+	});
+
+	it("助手记忆：存名字不把别处关掉的开关又打开", async () => {
+		const path = "owner-memory/settings";
+		await elsewhere("PUT", path, { enabled: true, ownerNames: ["甲", "乙"] });
+		const settings = await elsewhere<Schemas["OwnerMemorySettings"]>(
+			"GET",
+			path,
+		);
+		mount(<OwnerSettingsCard settings={settings} />);
+		await elsewhere("PUT", path, { enabled: false, ownerNames: ["甲", "乙"] });
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("memoryPage.owner.settings.removeName", { name: "乙" }),
+			}),
+		);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: i18n.t("memoryPage.owner.settings.saveNames"),
+			}),
+		);
+		await waitFor(async () =>
+			expect(await elsewhere("GET", path)).toMatchObject({
+				enabled: false,
+				ownerNames: ["甲"],
 			}),
 		);
 	});
