@@ -15,7 +15,6 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -627,14 +626,15 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	frame, _ := json.Marshal(m)
 	mine := slices.DeleteFunc(slices.Clone(held), func(r string) bool { return !slices.Contains(refs, r) })
 	out, note := s.stripHeld(ctx, frame, mine, unclear)
-	p := &pendingCmd{cmdType: "prompt", unattended: true, recall: true, recallKey: ids.New("rcl")}
+	p := &pendingCmd{cmdType: "prompt", unattended: true, recall: true}
+	rec, key := ids.New("rcl"), ""
 	// 几条的来源不一致时按主人的消息算：协调者不会因此误停主人的回合
 	if len(from) > 0 && !slices.ContainsFunc(from, func(m sentMessage) bool { return m.Origin != from[0].Origin || m.Source != from[0].Source }) {
 		p.origin, p.source = cmdOrigin(from[0].Origin), inputSource(from[0].Source)
 	}
-	out, err := setFrameKeys(out, map[string]any{"orynKey": p.recallKey})
+	out, err := setFrameKeys(out, map[string]any{"orynKey": rec})
 	if err == nil {
-		err = s.st.Q.InsertRecalledMessage(ctx, db.InsertRecalledMessageParams{Key: p.recallKey, ThreadID: t.id, QueueID: e.ID, Proc: proc, Message: e.Text, Frame: out, CreatedAt: s.now()})
+		key, err = s.takeOverSend(ctx, t, e, db.InsertRecalledMessageParams{Key: rec, ThreadID: t.id, QueueID: e.ID, Proc: proc, Message: e.Text, Frame: out, CreatedAt: s.now()})
 	}
 	if err != nil {
 		slog.Warn("threads: 记录要撤回的消息失败", "thread", t.id, "err", err)
@@ -643,10 +643,10 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 		}
 		// 照样撤回：没遮的图送出去的代价更大
 	}
-	if err := s.removeQueued(ctx, t, e.ID, proc, p.recallKey); err != nil {
+	if err := s.removeQueued(ctx, t, e.ID, proc, rec); err != nil {
 		slog.Warn("threads: 排队中的消息没能撤回", "thread", t.id, "err", err)
 		if !answerLost(err) && !agentGone(err) { // 模型刚好读到了它：收不回来。不知道结果的留着记录，就绪时再处理（resumeRecalled）
-			s.dropRecalled(p.recallKey)
+			s.dropRecalled(rec)
 		}
 		return
 	}
@@ -657,7 +657,7 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	defer t.mu.Unlock()
 	s.revokeDelivered(t.id, t.orbID, mine)
 	s.warnOwner(t.id, note)
-	s.resendRecalledLocked(t, out, p)
+	s.resendRecalledLocked(ctx, t, rec, key, out, p)
 }
 
 // removeQueued 从 Core 的排队区移走一条。同一个 key 在一个 Core 进程里只执行一次、每次得到同一份应答，应答丢了可以放心再问。
@@ -696,43 +696,22 @@ func answerLost(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && (e.Code == "timeout" || strings.HasSuffix(e.Message, framesLostReason))
 }
 
-// resendRecalledLocked 重新下发撤回的消息，被受理（或明确被拒绝）后删掉记录。调用方持有 t.mu。
-func (s *Service) resendRecalledLocked(t *thread, frame []byte, p *pendingCmd) {
-	p.beforeSend = func(t *thread, _ []byte) {
-		if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 2}); err != nil {
-			slog.Warn("threads: 记录撤回的消息已补发失败", "thread", t.id, "err", err)
-		}
+// resendRecalledLocked 重新下发撤回的消息，rec、key 见 reviveSendLocked。调用方持有 t.mu。
+func (s *Service) resendRecalledLocked(ctx context.Context, t *thread, rec, key string, frame []byte, p *pendingCmd) {
+	r, err := s.reviveSendLocked(context.WithoutCancel(ctx), t, rec, key, frame, p)
+	if err != nil {
+		slog.Error("threads: 撤回的消息没能重新排队，下次就绪时再试", "thread", t.id, "err", err)
+		return
 	}
-	p.after = func(_ *thread, env omprpc.Envelope, _ json.RawMessage) {
-		if undelivered(env) { // 确定没有执行过
-			if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 1}); err != nil {
-				slog.Warn("threads: 记录撤回的消息没有补发失败", "err", err)
-			}
-		}
-		if !undelivered(env) && !strings.HasSuffix(env.ErrorText(), agentExitedReason) && env.ErrorText() != framesLostReason { // 应答没回来的留着：带同一个 key 再发不会重复执行
-			s.dropRecalled(p.recallKey)
-		}
-	}
+	p.send, r.p, r.inFlight = r, p, true
 	if err := s.enqueueLocked(t, frame, p); err != nil {
-		if agentGone(err) {
-			return // 记录还在，下次就绪时补发
+		if agentGone(err) { // 没有写出去：等下一个进程
+			s.resumeSendLocked(ctx, t, r, true)
+			return
 		}
 		slog.Warn("threads: 撤回的消息没能重新排队", "thread", t.id, "err", err)
-		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": err.Error(), "source": "oryn"})
-		s.out().Frame(t.id, notice)
+		s.giveBackLocked(t, r, returnFailed)
 	}
-}
-
-// recallUnknownNotice 说明撤回到一半时 agent 重启、结果无从确认的消息。
-func (s *Service) recallUnknownNotice(ctx context.Context, message string) string {
-	text, _, _ := cutAttachmentBlock(message)
-	if r := []rune(strings.TrimSpace(text)); len(r) > 80 {
-		text = string(r[:80]) + "…"
-	}
-	if s.ownerLanguage(ctx) == apigen.En {
-		return "The agent restarted while a queued message with a redacted image was being taken back. It may or may not have been read, and was not sent again: " + text
-	}
-	return "正在撤回一条带着打码图片的排队消息时 agent 重启了，无法确认它有没有被读到，也没有重发：" + text
 }
 
 func (s *Service) dropRecalled(key string) {
@@ -750,19 +729,24 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 		return nil
 	}
 	for _, r := range rows {
-		t.mu.Lock()
-		inFlight := false
-		for _, p := range t.pending {
-			inFlight = inFlight || p.recallKey == r.Key
-		}
-		t.mu.Unlock()
-		if inFlight {
-			continue
-		}
 		if r.Removed != 1 && r.Proc != proc {
-			// 换了 Core 进程：旧队列没有了，那条读没读到无从知道。不重发（会重复），也不能按旧编号去动新队列
-			s.dropRecalled(r.Key)
-			s.warnOwner(t.id, s.recallUnknownNotice(ctx, r.Message))
+			// 换了 Core 进程：旧队列没有了，不能按旧编号去动新队列。会话里有它就是读到了，否则无从知道：不重发（会重复），还给主人
+			read, err := s.readBeforeRecall(ctx, r)
+			if err != nil {
+				slog.Warn("threads: 核对撤回到一半的消息失败，下次就绪时再试", "thread", t.id, "err", err)
+				continue
+			}
+			if read {
+				s.dropRecalled(r.Key)
+				continue
+			}
+			t.mu.Lock()
+			if o, err := s.reviveSendLocked(ctx, t, r.Key, r.SendKey, r.Frame, &pendingCmd{}); err != nil {
+				slog.Warn("threads: 撤回到一半的消息没能还给主人，下次就绪时再试", "thread", t.id, "err", err)
+			} else {
+				s.giveBackLocked(t, o, returnUnknown)
+			}
+			t.mu.Unlock()
 			continue
 		}
 		var err error
@@ -793,7 +777,7 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 		}
 		skip = append(skip, r.QueueID)
 		t.mu.Lock()
-		s.resendRecalledLocked(t, r.Frame, &pendingCmd{cmdType: "prompt", unattended: true, recall: true, recallKey: r.Key})
+		s.resendRecalledLocked(ctx, t, r.Key, r.SendKey, r.Frame, &pendingCmd{cmdType: "prompt", unattended: true, recall: true})
 		t.mu.Unlock()
 	}
 	return skip

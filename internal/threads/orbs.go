@@ -148,6 +148,8 @@ type OrbEvent struct {
 type Orbs interface {
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
+	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。
+	WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)

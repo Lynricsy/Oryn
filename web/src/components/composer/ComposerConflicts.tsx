@@ -2,6 +2,7 @@
  * 输入框上方的草稿冲突提示（跨设备同步，`state/composer-sync.ts`）：别的设备（或这台设备没能同步出去）的一份不同的草稿，
  * 由主人选择插到光标处、替换当前或丢弃；从不自动合并。占位在预览里显示为标签（`#1` 等），插入时占位表一并合并、撞号重编。
  */
+import type { TFunction } from "i18next";
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { composerDeviceId } from "../../lib/composer-device";
@@ -30,9 +31,45 @@ function preview(c: ComposerConflict): string {
 	return (out + c.text.slice(last)).trim();
 }
 
-/** 撤回了、没有补发的消息（服务端 `withheld_return.go`）原来发给谁：`main` 或子 agent id；别的冲突副本为 undefined。 */
-const returnedTo = (device: string): string | undefined =>
-	/^recalled-tcc_[0-9A-Z]+-(.+)$/.exec(device)?.[1];
+/** 服务端还回来的消息（`withheld_return.go`、`outbox.go`）的标题与说明；别的冲突副本为 undefined。 */
+function returnedNote(
+	device: string,
+	t: TFunction,
+): { title: string; hint: string } | undefined {
+	const [, kind, why = ""] =
+		/^(recalled|unsent)-tcc_[0-9A-Z]+-(.+)$/.exec(device) ?? [];
+	if (kind === "recalled")
+		return {
+			title: t("composer.sync.returnedTitle"),
+			hint:
+				why === "main"
+					? t("composer.sync.returnedHint")
+					: t("composer.sync.returnedHintSubagent", { id: why }),
+		};
+	if (kind !== "unsent") return undefined;
+	const [reason = "", auto] = why.split("-");
+	const known = reason in UNSENT ? (reason as keyof typeof UNSENT) : "failed";
+	return {
+		title: t(
+			known === "unknown"
+				? "composer.sync.unsentTitleUnknown"
+				: "composer.sync.unsentTitle",
+		),
+		hint: auto
+			? `${t("composer.sync.unsentAuto")}${t(UNSENT[known])}`
+			: t(UNSENT[known]),
+	};
+}
+
+const UNSENT = {
+	unknown: "composer.sync.unsentUnknown",
+	failed: "composer.sync.unsentFailed",
+	archived: "composer.sync.unsentArchived",
+	forbidden: "composer.sync.unsentForbidden",
+	stopped: "composer.sync.unsentStopped",
+	expired: "composer.sync.unsentExpired",
+	noorb: "composer.sync.unsentNoOrb",
+} as const;
 
 const ACTION =
 	"inline-flex h-6 shrink-0 items-center rounded-md px-2 text-muted text-xs transition-colors hover:bg-hover hover:text-fg";
@@ -61,13 +98,12 @@ export function ComposerConflicts({
 			data-testid="composer-conflicts"
 		>
 			{conflicts.map((c) => {
-				const returned = returnedTo(c.device);
+				const returned = returnedNote(c.device, t);
 				const title =
-					returned !== undefined
-						? t("composer.sync.returnedTitle")
-						: c.device === me
-							? t("composer.sync.conflictTitleSelf")
-							: t("composer.sync.conflictTitle");
+					returned?.title ??
+					(c.device === me
+						? t("composer.sync.conflictTitleSelf")
+						: t("composer.sync.conflictTitle"));
 				const files = decodeSyncState(c.state).attachments;
 				const text = preview(c);
 				const held = withheldCount(threadId, c.state);
@@ -87,11 +123,7 @@ export function ComposerConflicts({
 							{title}
 						</p>
 						<p className="text-2xs text-faint leading-4">
-							{returned === undefined
-								? t("composer.sync.conflictHint")
-								: returned === "main"
-									? t("composer.sync.returnedHint")
-									: t("composer.sync.returnedHintSubagent", { id: returned })}
+							{returned?.hint ?? t("composer.sync.conflictHint")}
 						</p>
 						<p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5">
 							{text || (files.length === 0 ? t("composer.sync.empty") : "")}

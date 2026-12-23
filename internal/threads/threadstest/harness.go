@@ -448,6 +448,29 @@ func (o *Orbs) Rebind() {
 	o.mu.Unlock()
 }
 
+// Relink 结束 orb 上的 fake orbd（连同它的 agent）并重新拨 link，orb 状态不变：控制面重启时真实的 link 都会断开、由 orbd 重连，
+// 而替身的 agent 流只在进程启动时打开一次。重启后还要在同一台 orb 上收发消息的用例在旧服务关闭之后、新服务启动之前调用它。
+func (o *Orbs) Relink(orbID string) error {
+	o.mu.Lock()
+	old, l := o.orbds[orbID], o.links[orbID]
+	delete(o.links, orbID)
+	o.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if l != nil {
+		_ = l.sess.Close()
+	}
+	d, err := dialOrbd(o, orbID)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	o.orbds[orbID] = d
+	o.mu.Unlock()
+	return nil
+}
+
 // OpenBlob 以 orb 的身份主动打开一条 blob 流并写入 data，等服务端关闭该流后返回（用于测试未请求的 blob）。
 func (o *Orbs) OpenBlob(ctx context.Context, orbID, sha string, data []byte) error {
 	o.mu.Lock()
@@ -569,6 +592,14 @@ func (o *Orbs) serveLink(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+}
+
+// WakeIf 先在一个写事务里问 check，答应了才 Wake。
+func (o *Orbs) WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error {
+	if err := o.st.Tx(ctx, check); err != nil {
+		return err
+	}
+	return o.Wake(ctx, orbID)
 }
 
 // Wake 让非 ready 的 orb 回到 ready（重建 link）。runner 的 orb 不能被唤醒：stopped 时返回 orbs.ErrRunnerOffline（同真实服务）。

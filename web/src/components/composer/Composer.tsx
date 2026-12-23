@@ -131,6 +131,12 @@ import type { HeldReason } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
+	isReturning,
+	returnWaiting,
+	useCanReturn,
+	useReturning,
+} from "../../state/waiting";
+import {
 	completeCopy,
 	getWithheld,
 	interruptedMarks,
@@ -182,6 +188,7 @@ import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
+import { WaitingBar } from "./WaitingBar";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
 const SHOWN_DELAY_MS = 800;
@@ -199,9 +206,12 @@ function hasQueuedMessages(threadId: string): boolean {
 	);
 }
 
-/** 这一版草稿已在另一台设备发出（控制面拒绝重复发送）：不放回草稿，清空输入区。 */
-function alreadySent(e: unknown): boolean {
-	return e instanceof OmpCommandError && e.code === "draft_already_sent";
+/** 内容已经在别处，不放回草稿、清空输入区：另一台设备发出了这一版，或没能送达、服务端已把它放在输入框上方。 */
+function keptElsewhere(e: unknown): boolean {
+	return (
+		e instanceof OmpCommandError &&
+		(e.code === "draft_already_sent" || e.code === "send_returned")
+	);
 }
 
 /** 暂存消息的命令没等到应答（超时、写出后断线）：服务端已持久化暂存，搬完照样下发，不放回草稿。 */
@@ -242,6 +252,9 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	// 没有回合在跑、但有消息排着没送出：停止就是取回它们
+	const canReturn = useCanReturn(threadId);
+	const returning = useReturning(threadId);
 	const commands = useThread(threadId, (s) => s.commands);
 	const preciseSupported = useThread(
 		threadId,
@@ -1189,7 +1202,7 @@ export const Composer = memo(function Composer({
 					return;
 				}
 				removeOptimisticQueue(threadId, optId);
-				if (!alreadySent(e)) restoreDraft(sent);
+				if (!keptElsewhere(e)) restoreDraft(sent);
 				throw e;
 			}
 		};
@@ -1382,8 +1395,6 @@ export const Composer = memo(function Composer({
 				);
 				return;
 			}
-			// 在 reset 清空附件之前定下时限
-			const timeout = sendTimeout();
 			// agent 未就绪（orb 冻结 / 唤醒中、agent 启动中）时命令在服务端排队，agent 接下才应答：消息先以「发送中」气泡
 			// 进转录、输入区立即清空，对应的 user 条目到达时气泡由转录清除。就绪的 agent 几毫秒内应答，不闪气泡，
 			// 仍是应答后清空。未识别的斜杠命令照原文交给 agent，可能不产生 user 条目，不走气泡
@@ -1392,6 +1403,8 @@ export const Composer = memo(function Composer({
 				asText.kind === "text" && !agentQueryable(ts)
 					? addPendingPrompt(threadId, body, ts.lastSeq)
 					: undefined;
+			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
+			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
 			if (bubble === undefined) {
 				await realtime.cmd(threadId, frame, timeout);
 				resetIfUnchanged(sent, true);
@@ -1405,21 +1418,29 @@ export const Composer = memo(function Composer({
 				await realtime.cmd(threadId, frame, timeout);
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
-				if (!alreadySent(e)) restoreDraft(sent);
+				if (!keptElsewhere(e)) restoreDraft(sent);
 				throw e;
 			}
 		} catch (e) {
-			// 另一台设备已发出这一版：输入区里还是它时清空（等待期间的新输入留着）
-			if (alreadySent(e)) resetIfUnchanged(sent, true);
+			// 输入区里还是它时清空（等待期间的新输入留着）
+			if (keptElsewhere(e)) resetIfUnchanged(sent, true);
 			// 别的设备打过码、本机还没收到：取回记录，附件条上标出是哪张
 			// （无法确认送达的那条可能就是因为打码撤回过）
 			if (
 				e instanceof OmpCommandError &&
 				(e.code === "attachment_withheld" ||
-					e.code === "draft_send_unconfirmed")
+					e.code === "draft_send_unconfirmed" ||
+					e.code === "send_returned")
 			)
 				refreshComposer(threadId);
-			setError(e);
+			if (
+				!(
+					e instanceof OmpCommandError &&
+					e.code === "send_returned" &&
+					isReturning(threadId)
+				)
+			)
+				setError(e);
 		} finally {
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
@@ -1535,7 +1556,7 @@ export const Composer = memo(function Composer({
 		}
 		const decision = composerKeyAction(
 			e.nativeEvent,
-			busy,
+			busy || (canReturn && e.key === "Escape"),
 			escAt.current,
 			Date.now(),
 			text.trim() === "",
@@ -1544,6 +1565,10 @@ export const Composer = memo(function Composer({
 		switch (decision.action) {
 			case "abort": {
 				e.preventDefault();
+				if (canReturn) {
+					void returnWaiting(threadId);
+					return;
+				}
 				if (hasQueuedMessages(threadId)) {
 					void realtime
 						.cmd(threadId, { type: "abort_and_restore_queue" })
@@ -1626,7 +1651,7 @@ export const Composer = memo(function Composer({
 	);
 	const sendKeys = (
 		<>
-			{busy && (
+			{busy && !canReturn && (
 				<IconButton
 					icon="stop"
 					label={t("composer.abort")}
@@ -1635,6 +1660,14 @@ export const Composer = memo(function Composer({
 							.cmd(threadId, { type: "abort" })
 							.catch(() => undefined)
 					}
+				/>
+			)}
+			{canReturn && (
+				<IconButton
+					icon="stop"
+					label={t("waiting.stop")}
+					disabled={returning}
+					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}
 			<button
@@ -1797,6 +1830,7 @@ export const Composer = memo(function Composer({
 			<RoleTrack threadId={threadId} anchorRef={rootRef} />
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
+			<WaitingBar threadId={threadId} />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip

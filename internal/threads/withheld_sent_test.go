@@ -33,6 +33,7 @@ type simCore struct {
 	queue     []simEntry
 	read      []simEntry
 	asked     map[string]int
+	last      map[string]string // 每种命令最近一条的 id
 	n         int
 	mute      map[string]bool // 不应答这些命令
 	stopServe chan struct{}
@@ -53,7 +54,7 @@ func newSim(t *testing.T, kind string) *simCore {
 	q.th.kind = kind
 	q.th.settled = false
 	q.th.mu.Unlock()
-	c := &simCore{q: q, asked: map[string]int{}, mute: map[string]bool{}}
+	c := &simCore{q: q, asked: map[string]int{}, last: map[string]string{}, mute: map[string]bool{}}
 	c.serve()
 	return c
 }
@@ -90,6 +91,7 @@ func (c *simCore) handle(q queueScene, line []byte) {
 	}
 	c.mu.Lock()
 	c.asked[m.Type]++
+	c.last[m.Type] = m.ID
 	muted := c.mute[m.Type]
 	var data any
 	ok, reason := true, ""
@@ -516,4 +518,30 @@ func TestSteeredImageIsReported(t *testing.T) {
 	assert.Equal(t, "Scout", *out[0].SubagentID)
 	require.NoError(t, c.q.s.DismissRecall(c.q.ctx, c.q.th.id, out[0].Key))
 	assert.Empty(t, c.redact(attShot, "m2"), "看过的不再列出")
+}
+
+// 撤回后去图补发的那条还在 Core 里准备时遇到中止，被作废：还给主人一份，不带被遮的图。
+func TestRecalledResendVoidedByAbort(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		if typ == "prompt" {
+			t.Skip("只看排着的消息")
+		}
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		c.admit()
+		shot, _, _ := c.refs()
+		c.redact(shot, "m1")
+		c.waitAsked("prompt", 1)
+		require.NoError(t, c.q.s.Command(c.q.ctx, c.q.th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+		c.waitAsked("abort", 1)
+		c.mu.Lock()
+		c.transit = nil // 作废：不进排队区，也不进会话
+		id := c.last["prompt"]
+		c.mu.Unlock()
+		c.frame(map[string]any{"type": "prompt_result", "id": id, "agentInvoked": true, "status": "aborted"})
+		require.Eventually(t, func() bool { return len(c.q.copies(c.q.th.id)) == 1 }, 10*time.Second, time.Millisecond, "没有还给主人")
+		back := c.q.copies(c.q.th.id)[0]
+		assert.Contains(t, back, "look")
+		assert.NotContains(t, back, shot)
+	})
 }
