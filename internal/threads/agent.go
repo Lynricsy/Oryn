@@ -1559,6 +1559,19 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		frame = checked
 	}
+	if messageCommands[h.Type] {
+		if err := s.markSendLocked(t, frameKey(frame), t.pending[h.ID]); err != nil {
+			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
+			if p := t.pending[h.ID]; p != nil {
+				delete(t.pending, h.ID)
+				if p.onSendFailure != nil {
+					p.onSendFailure(t, err.Error())
+				}
+				s.failCmdWith(t, p, err.Error(), err)
+			}
+			return
+		}
+	}
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
@@ -1986,9 +1999,9 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		}
 	}
 	var composer *composerMark
-	if claim != nil && messageCommands[cmdType] && origin == originUser {
+	if key := frameKey(frame); (claim != nil || key != "") && messageCommands[cmdType] && origin == originUser {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。命令没能受理时还原（rev 期间没变才还原内容）
-		if composer, err = s.claimComposerDraft(ctx, threadID, *claim); err != nil {
+		if composer, err = s.claimComposerDraft(ctx, threadID, claim, key); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -2440,6 +2453,8 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	if errors.As(cause, &te) {
 		if b, ok := te.Body.(apigen.AttachmentRefsError); ok {
 			m["code"], m["attachmentIds"] = b.Code, b.AttachmentIds
+		} else if te.Code == CodeDraftSendUnconfirmed {
+			m["code"] = te.Code
 		}
 	}
 	resp, _ := json.Marshal(m)

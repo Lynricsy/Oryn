@@ -66,6 +66,7 @@ var threadErrStatus = map[string]int{
 	"entry_not_found": http.StatusNotFound,
 	// 输入框草稿同步
 	threads.CodeDraftAlreadySent:         http.StatusConflict,
+	threads.CodeDraftSendUnconfirmed:     http.StatusConflict,
 	threads.CodeAttachmentWithheld:       http.StatusConflict,
 	threads.CodeWithheldChanged:          http.StatusConflict,
 	threads.CodeInvalidComposerDraft:     http.StatusBadRequest,

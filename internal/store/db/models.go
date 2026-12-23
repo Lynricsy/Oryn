@@ -2335,6 +2335,14 @@ type ThreadReport struct {
 	SentAt      *int64 `json:"sentAt"`
 }
 
+type ThreadSend struct {
+	ThreadID  string `json:"threadId"`
+	Key       string `json:"key"`
+	Rev       int64  `json:"rev"`
+	Proc      string `json:"proc"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type ThreadShare struct {
 	ID          string  `json:"id"`
 	ThreadID    string  `json:"threadId"`
