@@ -339,19 +339,16 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 			result = &s
 		}
 	}
-	n, err := q.st.Q.FinishJob(ctx, db.FinishJobParams{State: state, FinishedAt: &now, Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen, Result: result})
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	// 写入时一并取回终态行：提交之后不能再有会失败的读取，否则完成回调不会触发，任务也不会再上报。
+	final, err := q.st.Q.FinishJob(ctx, db.FinishJobParams{State: state, FinishedAt: &now, Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen, Result: result})
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotClaimed
 	}
-	if job.Op == OpSpawn {
-		q.scrubToken(ctx, job)
-	}
-	final, err := q.st.Q.GetJob(ctx, job.ID)
 	if err != nil {
 		return err
+	}
+	if job.Op == OpSpawn {
+		final.Params = q.scrubToken(ctx, final)
 	}
 	if res.OK {
 		slog.Info("任务成功", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "durationMs", res.DurationMs)
@@ -373,24 +370,25 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 	return nil
 }
 
-// scrubToken 在 spawn 任务终结后从库中抹掉 orb 令牌明文（令牌只在任务在途期间存在于 params 中）。
-func (q *Queue) scrubToken(ctx context.Context, job db.Job) {
+// scrubToken 在 spawn 任务终结后从库中抹掉 orb 令牌明文（令牌只在任务在途期间存在于 params 中），返回抹掉之后的 params。
+func (q *Queue) scrubToken(ctx context.Context, job db.Job) string {
 	var p map[string]any
 	if err := json.Unmarshal([]byte(job.Params), &p); err != nil {
-		return
+		return job.Params
 	}
 	env, ok := p["env"].(map[string]any)
 	if !ok {
-		return
+		return job.Params
 	}
 	if _, ok := env["ORYN_ORB_TOKEN"]; !ok {
-		return
+		return job.Params
 	}
 	env["ORYN_ORB_TOKEN"] = ""
 	b, _ := json.Marshal(p)
 	if err := q.st.Q.SetJobParams(ctx, db.SetJobParamsParams{Params: string(b), ID: job.ID}); err != nil {
 		slog.Warn("抹除任务令牌失败", "job", job.ID, "err", err)
 	}
+	return string(b)
 }
 
 // Sweep 处理认领租约已过期的任务（视为一次失败尝试）。每条按读到的 claim_gen 比较并交换：
