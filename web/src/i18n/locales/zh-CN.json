@@ -1416,6 +1416,10 @@
 			"hint": "数字键选择，回车继续"
 		},
 		"formTitle": "请填写",
+		"answerSending": "正在等服务端确认收到。连接断了的话，恢复后会自动重发，不会重复提交。",
+		"answerFailed": "回答没有送达：{{reason}}。写的内容都在，可以重试。",
+		"answerUnsent": "上次提交没有送达，写的内容还在，请再提交一次。",
+		"lostUnsure": "「{{title}}」已经结束，没能确认你的回答有没有送达。",
 		"lostAnswer": "「{{title}}」已在别处作答、被撤回或已过期，你写的回答没有提交。",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
