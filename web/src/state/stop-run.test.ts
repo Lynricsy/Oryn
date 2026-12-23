@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { confirmStore, settleConfirm } from "../lib/confirm";
+import { OmpCommandError, realtime } from "../realtime/socket";
+import {
+	type RunningTurn,
+	stopTarget,
+	TURN_GRACE_MS,
+	type TurnView,
+	trackTurn,
+	UNKNOWN_TURN,
+} from "./running-turn";
+import { stoppingStore, stopRun } from "./stop-run";
+import { getThreadStore, resetThreadStores } from "./stores";
+import { toastsStore } from "./toasts";
+
+const TID = "T-0193a1b2-0000-7000-8000-0000000000c1";
+const turn = (id: string, verifiable = true): RunningTurn => ({
+	id,
+	text: `消息 ${id}`,
+	verifiable,
+});
+
+/** 依次在各时刻换到各回合之后的状态。 */
+function history(...steps: [number, RunningTurn | undefined][]): TurnView {
+	return steps.reduce((v, [at, t]) => trackTurn(v, t, at), UNKNOWN_TURN);
+}
+
+describe("停止针对哪一个回合", () => {
+	const T = 1_000_000;
+	it("交接后的一小段时间仍算上一条，不论中间有没有空档、又换了几次", () => {
+		const v = history(
+			[T, turn("A")],
+			[T + 5_000, undefined],
+			[T + 5_010, turn("B")],
+			[T + 5_300, turn("C")],
+		);
+		expect(stopTarget(v, T + 5_300 + TURN_GRACE_MS - 1)?.id).toBe("A");
+		expect(stopTarget(v, T + 5_300 + TURN_GRACE_MS)?.id).toBe("C");
+	});
+
+	it("空闲之后刚开始的就是当前这条，马上停得住", () => {
+		const v = history([T, undefined], [T + 5_000, turn("A")]);
+		expect(stopTarget(v, T + 5_001)?.id).toBe("A");
+	});
+
+	it("刚打开时不替用户决定；同一回合的摘要补上来不算换回合", () => {
+		let v = history([T, turn("A")]);
+		expect(stopTarget(v, T + 10)).toBeUndefined();
+		v = trackTurn(v, { ...turn("A"), text: "补上" }, T + 900);
+		expect(stopTarget(v, T + TURN_GRACE_MS)).toMatchObject({ text: "补上" });
+	});
+});
+
+describe("stopRun", () => {
+	const cmd = vi.spyOn(realtime, "cmd");
+	const confirmStop = vi.spyOn(realtime, "confirmStop");
+	const refuse = (code: string) => new OmpCommandError("abort", code, "");
+	const show = (...turns: RunningTurn[]) =>
+		getThreadStore(TID).setState({
+			turn: { current: turns.at(-1) ?? null, since: 0, prior: null },
+		});
+	const toast = () => toastsStore.getState().toasts.at(-1);
+
+	beforeEach(() => {
+		cmd.mockReset();
+		confirmStop.mockReset();
+		resetThreadStores();
+		toastsStore.setState({ toasts: [] });
+	});
+	afterEach(() => settleConfirm(false));
+
+	it("带上看到的回合；应答之前显示正在停止、重复点击不再发", async () => {
+		show(turn("A"));
+		let answer: (v?: undefined) => void = () => undefined;
+		const reply = new Promise<undefined>((r) => {
+			answer = r;
+		});
+		cmd.mockReturnValue(reply);
+		const done = stopRun(TID, { type: "abort" });
+		expect(stoppingStore.getState()[TID]).toBe("A");
+		expect(await stopRun(TID, { type: "abort" })).toBeUndefined();
+		expect(cmd.mock.calls.map((c) => c[1])).toEqual([
+			{ type: "abort", orynTurn: "A" },
+		]);
+		answer(undefined);
+		expect(await done).toEqual({ data: undefined });
+		expect(stoppingStore.getState()).toEqual({});
+	});
+
+	it("换了回合：没有停，说明现在在跑哪一条，点「停止现在这条」才停它", async () => {
+		show(turn("A"));
+		cmd.mockImplementationOnce(async () => {
+			show(turn("B"));
+			throw refuse("turn_changed");
+		});
+		expect(await stopRun(TID, { type: "abort" })).toBeUndefined();
+		expect(toast()?.text).toContain("消息 B");
+		expect(cmd).toHaveBeenCalledTimes(1);
+		cmd.mockResolvedValue(undefined);
+		toast()?.action?.run();
+		await vi.waitFor(() => expect(cmd).toHaveBeenCalledTimes(2));
+		expect(cmd.mock.calls[1]?.[1]).toEqual({ type: "abort", orynTurn: "B" });
+	});
+
+	it("原来那条已结束、没有下一条：只说已结束，没有可停的按钮", async () => {
+		show(turn("A"));
+		cmd.mockImplementationOnce(async () => {
+			getThreadStore(TID).setState({
+				turn: { current: null, since: 0, prior: null },
+			});
+			throw refuse("turn_ended");
+		});
+		await stopRun(TID, { type: "abort" });
+		expect(toast()?.action).toBeUndefined();
+	});
+
+	it("还没收到快照：不停也不记下，知道在跑哪一条后告诉用户", async () => {
+		await stopRun(TID, { type: "abort" });
+		expect(toast()?.busy).toBe(true);
+		show(turn("A"));
+		expect(toast()).toMatchObject({ busy: false });
+		expect(toast()?.text).toContain("消息 A");
+		expect(cmd).not.toHaveBeenCalled();
+	});
+
+	it("agent 不能核对：先问；取消就不停，确认后换票只发一次", async () => {
+		show(turn("A", false));
+		let done = stopRun(TID, { type: "abort" });
+		expect(confirmStore.getState().pending?.body).toContain("消息 A");
+		settleConfirm(false);
+		expect(await done).toBeUndefined();
+		expect(cmd).not.toHaveBeenCalled();
+
+		confirmStop.mockResolvedValue("tk");
+		cmd.mockResolvedValue(undefined);
+		done = stopRun(TID, { type: "abort" });
+		settleConfirm(true);
+		expect(await done).toEqual({ data: undefined });
+		expect(confirmStop).toHaveBeenCalledExactlyOnceWith(TID, "A");
+		expect(cmd.mock.calls).toEqual([
+			[TID, { type: "abort", orynTurn: "A", orynForce: "tk" }, undefined, true],
+		]);
+	});
+
+	it("确认框开着时换了回合：不停新的，按新的重新问", async () => {
+		show(turn("A", false));
+		confirmStop.mockRejectedValueOnce(refuse("turn_changed"));
+		const done = stopRun(TID, { type: "abort" });
+		show(turn("B", false));
+		settleConfirm(true);
+		await vi.waitFor(() =>
+			expect(confirmStore.getState().pending?.body).toContain("消息 B"),
+		);
+		expect(cmd).not.toHaveBeenCalled();
+		settleConfirm(false);
+		expect(await done).toBeUndefined();
+		expect(cmd).not.toHaveBeenCalled();
+		expect(stoppingStore.getState()).toEqual({});
+	});
+
+	it.each(["disconnected", "timeout", "stop_expired"])(
+		"%s：告诉用户，不自动重试",
+		async (code) => {
+			show(turn("A", false));
+			confirmStop.mockResolvedValue("tk");
+			cmd.mockRejectedValue(refuse(code));
+			const done = stopRun(TID, { type: "abort" });
+			settleConfirm(true);
+			expect(await done).toBeUndefined();
+			expect(cmd).toHaveBeenCalledTimes(1);
+			expect(toast()?.tone).toBe("err");
+		},
+	);
+});

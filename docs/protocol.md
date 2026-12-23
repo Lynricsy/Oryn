@@ -2295,7 +2295,7 @@ firecracker:
 ### CLI
 
 - `oryn thread rpc <id> <json> [--timeout 5m]`：`<json>` 须是带字符串 `type` 的 JSON 对象，经 WS `cmd` 下发，应答缩进打印；`success: false` 时错误打到 stderr 并以 1 退出。托管命令被拒（`managed_by_oryn` 等）沿用现有错误路径。
-- `oryn thread abort <id>`：下发 `{type: "abort"}`。
+- `oryn thread abort <id> [--turn <回合>] [--force]`：先显示正在运行的是哪一条，在终端里确认后只停那一条；不在终端里要用 `--turn` 指定，不带时只打印标识。`--force` 用于 agent 不能核对的环境，只能在终端里当场确认（见「停止绑定回合」）。
 - `oryn thread fork <id> [--entry <entryId>] [--env share|copy] [--json]`：`POST /api/v1/threads/{id}/fork`，`--env` 缺省 `share`。
 - `oryn thread attach` 支持计划审批：快照里的 `agent.planProposal` 或 `plan_proposal` 帧到达时打印 `[plan] <标题>`、计划原文与编号选项；输入编号或选项名（`execute` / `compact` / `keep_context`）→ `plan_approval{approved: true, option}`（不带 `role`，在恢复的进入前模型上执行）；`save <路径>` → `option: "save", savePath`（相对路径由 Core 按会话工作目录解析）；其它文字 → `approved: false, feedback`。有未决 UI 请求时仍先答它；`plan.resolved` 后输入恢复为普通消息。Web 的计划对话框另有「继续使用」档位选择：提案带 `tiers`（两个以上）时初始选中 `defaultTier`，批准执行类选项时带上 `role`。
 - `oryn thread attach` 的 stdin 是管道时也读取输入，管道结束后继续查看（终端上 EOF 仍退出）；`oryn thread abort` 另有 `--timeout`（缺省 1m）。
@@ -7064,7 +7064,7 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 ## 协调者中止线程
 
-Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同名操作没有 `reason`，行为不变）。`reason` 必填，至多 500 字符。
+Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同名操作没有 `reason`，见「停止绑定回合」）。`reason` 必填，至多 500 字符。
 
 - 返回 `{threadId, stopped}`；没有进行中的回合时 `stopped: false` 带 `note`，不是错误、不占限额。不归档、不删除；排队的消息照常执行：Core 中止后会停住 follow-up 队列，控制面用 `promote_queued_message` 放行第一条。中止可能落在 Core 取走下一条、还没开始执行的时候，那一条随后才退回队列，所以到下一个 `agent_start` 为止，每次 `queue_update` 都再看一次。
 - 错误码：`owner_turn`（从上次静止到现在主人发过消息或推进线程的命令，含还没开始执行的）、`turn_unknown`（分不清主人有没有参与：控制面重启时回合正在跑、丢过帧、有认不出的输入、omp 自己开始的回合）、`turn_changed`（核对后换了回合，没有中止）、`agent_unavailable`、`agent_outdated`（orb 里的扩展还没有下面的工具，agent 用新扩展重启后可用）、`rate_limited`（每对话每小时 5 次，只计真正下发的）。
@@ -7153,3 +7153,42 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - 插件命令 `healthState` / `healthEnable` / `healthDisable` / `healthRead` / `healthSynced` / `healthDone`，事件 `{type: "health"}`；宿主命令 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`。
 - 开关按服务器记在本机：没有为当前服务器开启时不读也不传，解除配对时关闭。服务器回 `health_consent_required` 时本机随即关闭。
 - 首次读 90 天，之后每次读 7 天。任一查询出错（如锁屏时数据库不可读）就整次放弃，不把读取失败当成没有数据。
+
+## 停止绑定回合
+
+人和全局助手发起的停止只对他看到的那个回合生效。上一条刚结束、排队的下一条刚开始时点停止，或请求迟到、断线后补发时，都不会停到别的回合。Space 协调者的 `abort_thread` 仍走上文的 `oryn_stop_turn`；控制面自己的中止（权限收紧、守门人、限额、归档、任务时限）不带标识，行为不变。
+
+### 当前回合
+
+- `RunningTurn{id, text, verifiable}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。
+- 一个回合从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话、后台任务结果都在同一个回合里；排队的后续消息开始执行时换回合。
+- 标识由 Core 发放（`oryn_turn` 帧，不转发给客户端；`get_state.orynTurn`），这时 `verifiable: true`。旧 Core 不发，控制面按同样的规则自己编一个，`verifiable: false`，丢帧、重启后重新编。
+
+### 中止命令
+
+`abort`、`abort_and_prompt`、`abort_and_restore_queue`、`abort_and_deliver_queue` 必须带 `orynTurn`。控制面受理时、写进 agent 流之前各核对一次，再带着标识交给 Core，由 Core 在真正中止的同一刻比对。被拒时什么也不停、不发送，草稿与改稿还原。
+
+|错误码|含义|
+|---|---|
+|`turn_required`|没带 `orynTurn`（旧网页、旧 CLI、旧 App）。不替它绑定当前回合。另推一条不带 `id` 的 `error`：旧网页不显示停止命令的失败，但会显示这一条|
+|`turn_changed`|那个回合已经结束，现在在跑另一个|
+|`turn_ended`|那个回合已经结束，没有回合在跑|
+|`stop_unverifiable`|agent 是旧 Core，不能核对；要用户当场确认|
+|`stop_expired`|强制停止的票不存在、已用过、过期，或不是这条连接的|
+|`agent_unavailable`|强制停止时 agent 连不上（不排队）|
+
+搬迁或恢复期间暂持的 `abort_and_prompt`，放出时改为普通的后续消息：原来的回合早已结束。
+
+### 强制停止
+
+只用于 `verifiable: false`。用户看着当前回合确认后，客户端发 `stop.confirm{threadId, id, turn}`；回合没变时回 `stop.ticket{ticket, expiresInMs}`，变了回 `turn_changed` / `turn_ended`，要重新询问。随后的中止命令带 `orynTurn` 与 `orynForce: ticket`。票只在换票的那条连接上有效、只能用一次、5 秒内要写进 agent 流。断线、超时、重连都不补发：orbd 没确认收到的，重连时换成一条 Core 不认识的 `oryn_stop_expired`，只为保持命令计数。恰好在两条交接的一瞬间，它仍可能停到下一条。助手、协调者与 CLI 的非交互用法都不能强制。
+
+### 客户端
+
+- 网页在换回合后的 1 秒内（attach 为 2 秒）仍把停止算作针对上一条：用户还没看到已经换了一条。
+- 还没收到快照时不停，也不记下这次点击；取到状态后说明在跑哪一条，由用户再停一次。
+- 普通停止在断线重连后用同一个幂等键补发，由标识保证只对原来的回合生效。
+
+### 全局助手的 `abort_thread`
+
+`abort_thread {threadId, turn?}`。不带 `turn` 时什么也不停，回 `{stopped: false, running: RunningTurn | null}`；带上 `running.id` 再调一次才停，等 agent 答复后返回。换了回合、agent 不能核对时返回上面的错误码。

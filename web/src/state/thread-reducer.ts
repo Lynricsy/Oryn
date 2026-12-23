@@ -44,6 +44,7 @@ import {
 	type LiveMessage,
 	startLiveMessage,
 } from "./message-builder";
+import { type TurnView, trackTurn, UNKNOWN_TURN } from "./running-turn";
 
 const NO_ENTRIES: readonly Entry[] = Object.freeze([]);
 
@@ -245,6 +246,8 @@ export interface ThreadViewState {
 	thread?: Thread;
 	orb?: Orb;
 	agentStatus: AgentStatus;
+	/** 当前回合（停止据此绑定，见 `running-turn.ts`） */
+	turn: TurnView;
 	entries: Entry[];
 	/** 可续传游标：已并入本地的最大条目 seq（不取服务端补发目标）。 */
 	lastSeq: number;
@@ -351,6 +354,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 	return {
 		threadId,
 		agentStatus: "none",
+		turn: UNKNOWN_TURN,
 		entries: [],
 		lastSeq: 0,
 		awaitingReplay: false,
@@ -1597,6 +1601,7 @@ export function applySnapshot(
 		thread: snap.thread,
 		orb: snap.orb,
 		agentStatus: snap.agent.status,
+		turn: trackTurn(s.turn, snap.agent.turn, Date.now()),
 		leafEntryId: snap.leafEntryId ?? s.leafEntryId,
 		state: isRecord(snap.agent.state)
 			? (snap.agent.state as unknown as SessionState)

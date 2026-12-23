@@ -43,7 +43,7 @@ type options struct {
 	// args 是原始命令行参数（转储与 `probe args` 用）。
 	args []string
 	// legacyCore 模拟升级前的 Core（FAKEOMP_LEGACY_CORE=1）：不认识 oryn_select_model / oryn_mark_session_start，
-	// 两条命令走 handle 的 default 分支（"Unknown command: <type>"）。
+	// 两条命令走 handle 的 default 分支（"Unknown command: <type>"）；也不报回合标识，中止命令不核对 orynTurn。
 	legacyCore bool
 	// modelUsage（FAKEOMP_MODEL_USAGE=1）：默认回合结束前追加一条分支外的 model_usage{purpose:"title"}（M10 统计测试用）。
 	modelUsage bool
@@ -506,7 +506,7 @@ func (s *server) refuseStopLocked(id, typ string, line []byte) bool {
 	}
 	_ = json.Unmarshal(line, &c)
 	switch {
-	case c.Turn == nil || *c.Turn == s.turnID:
+	case s.opts.legacyCore || c.Turn == nil || *c.Turn == s.turnID:
 		return false
 	case s.turnID == "":
 		s.failCode(id, typ, "turn_ended", "The turn to stop has already ended; nothing was stopped.")
@@ -998,7 +998,6 @@ func (s *server) stateLocked() map[string]any {
 	st := map[string]any{
 		"thinkingLevel":         nilIfEmpty(s.thinking),
 		"isStreaming":           s.streaming,
-		"orynTurn":              turnOrNil(s.turnID),
 		"isCompacting":          false,
 		"steeringMode":          "one-at-a-time",
 		"followUpMode":          "one-at-a-time",
@@ -1018,6 +1017,9 @@ func (s *server) stateLocked() map[string]any {
 		"isSettled":             s.pending == 0,
 		"queuedMessages":        map[string]any{"steering": []string{}, "followUp": []string{}, "liveSteered": 0},
 		"todoPhases":            []any{},
+	}
+	if !s.opts.legacyCore {
+		st["orynTurn"] = turnOrNil(s.turnID)
 	}
 	if s.sess != nil {
 		st["sessionId"] = s.sess.id

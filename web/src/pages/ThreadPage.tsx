@@ -116,6 +116,7 @@ import {
 	useComposerDraft,
 } from "../state/composer-drafts";
 import { closeSideAsk } from "../state/side-ask";
+import { stopRun } from "../state/stop-run";
 import {
 	leafBeforeWindow,
 	loadEarlierEntries,
@@ -353,8 +354,7 @@ const ThreadCommands = memo(function ThreadCommands({
 						: undefined,
 					abortRun:
 						thread.orbId && busy
-							? () =>
-									void realtime.cmd(threadId, { type: "abort" }).catch(failed)
+							? () => void stopRun(threadId, { type: "abort" })
 							: undefined,
 					fork:
 						thread.orbId && hasLeaf

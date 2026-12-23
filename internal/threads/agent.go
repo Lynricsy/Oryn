@@ -1485,18 +1485,14 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			// 换了回合、没有中断也没有发送：现在跑的那个回合不受影响
 		} else if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
 			t.live.working = false
-			if !t.turnCore {
-				s.setTurnLocked(t, activeTurn{})
-			}
+			s.abandonTurnLocked(t)
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 			answerInputLocked(t, env.ID, false)
 		}
 	case "resume":
 		if !r.Success {
 			t.live.working = false
-			if !t.turnCore {
-				s.setTurnLocked(t, activeTurn{})
-			}
+			s.abandonTurnLocked(t)
 		}
 	case "oryn_cancel_job":
 		// 取消在 Core 里同步生效（任务立即不再计入 hasPendingAsyncWork）。随后的 session_settled 通常会复位 pendingAsync；
@@ -1944,15 +1940,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 客户端不能伪造投递标签：帧上的 orynTag 删除并丢弃
 	_, frame = takeTag(frame)
-	// 人和助手发起的停止必须带回合标识（先于改稿与草稿认领：被拒时两者都不动）；控制面自己的中止不带
 	var stopTurn, stopTicket string
 	bound := abortCommands[cmdType] && origin != originAuto
 	if bound {
 		if stopTurn, stopTicket, frame, err = takeStop(frame); err != nil {
 			return nil, err
-		}
-		if stopTurn == "" {
-			return nil, errTurnRequired()
 		}
 	}
 	// 输入框草稿认领（orynDraft）一律从帧上取下，只有用户发出的消息才认领
@@ -1972,6 +1964,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
+	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
+		return nil, err
+	}
+	// 人和助手发起的停止只停带来的那个回合（同样先于认领）；控制面自己的中止不带标识
 	var stop *stopBind
 	if bound {
 		t.mu.Lock()
@@ -1980,10 +1977,6 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		if err != nil {
 			return nil, err
 		}
-	}
-	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
-	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
-		return nil, err
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {

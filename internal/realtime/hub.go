@@ -609,6 +609,11 @@ func (c *conn) handle(m clientMsg) {
 		})
 		if err != nil {
 			c.fail(err, m.ThreadID, clientID)
+			var te *threads.Error
+			if errors.As(err, &te) && te.Code == threads.CodeTurnRequired {
+				// 旧网页不显示停止命令的失败，但会显示不带 id 的错误：另发一条，免得用户以为停了
+				c.sendError(te.Code, te.Message, nil, "")
+			}
 		}
 	case "stop.confirm":
 		if !needThread() {

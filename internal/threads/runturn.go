@@ -66,7 +66,8 @@ type stopTicket struct {
 }
 
 func errTurnRequired() error {
-	return errf(CodeTurnRequired, "nothing was stopped: this client is outdated and did not say which turn to stop; refresh the page, or upgrade the CLI / app, and try again")
+	return errf(CodeTurnRequired, "没有停止：这个页面或程序的版本太旧，没有说明要停的是哪一条；请刷新页面，或升级 CLI / App 后再试。"+
+		"Nothing was stopped: this client is outdated and did not say which turn to stop; refresh the page, or upgrade the CLI / app, and try again.")
 }
 
 type connKey struct{}
@@ -144,6 +145,9 @@ func (s *Service) admitStopLocked(ctx context.Context, t *thread, turn, ticket s
 			return nil, errAgentUnreachable()
 		}
 		return b, nil
+	}
+	if turn == "" {
+		return nil, errTurnRequired()
 	}
 	b := &stopBind{turn: turn}
 	if err := s.matchTurnLocked(t, turn); err != nil {
@@ -315,12 +319,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 			return false
 		}
 		switch next := t.turn; {
-		case t.turnCore:
-			// 换不换回合由 Core 说了算（oryn_turn 先于这一帧）；这里只补摘要
-			if next.id != "" && next.text == "" {
-				next.text = in.text
-				s.setTurnLocked(t, next)
-			}
+		case t.turnCore: // 换不换回合由 Core 说了算
 			return false
 		case next.id == "" || in.starts && next.hasInput:
 			s.openTurnLocked(t, in.text)
@@ -329,6 +328,16 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 			s.setTurnLocked(t, next)
 		}
 		t.turn.hasInput = t.turn.hasInput || in.starts
+	case "message_end":
+		// Core 换回合的 oryn_turn 紧跟在那条输入的 message_start 之后：到 message_end 才能把摘要记给新回合
+		if !t.turnCore || t.turn.id == "" || t.turn.text != "" {
+			return false
+		}
+		if in, ok := parseTurnInput(line); ok {
+			next := t.turn
+			next.text = in.text
+			s.setTurnLocked(t, next)
+		}
 	case "agent_start":
 		if !t.turnCore && t.turn.id == "" {
 			s.openTurnLocked(t, "")
@@ -368,6 +377,11 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 		var id *string
 		_ = json.Unmarshal(st.Turn, &id)
 		t.turnCore = true
+		if id == nil && !t.turn.core && !t.turn.hasInput {
+			// 刚写出的那条还没开始执行，这份状态比它早：摘要留给随后的 oryn_turn
+			s.setTurnLocked(t, activeTurn{text: t.turn.text})
+			return
+		}
 		s.coreTurnLocked(t, derefStr(id))
 		return
 	}
@@ -391,17 +405,29 @@ func (s *Service) loseTurnLocked(t *thread, ended bool) {
 	}
 }
 
-// beginTurnLocked 在开启回合的命令写给旧 Core 时就给出标识：agent_start 之前（准备、压缩）也看得到在跑哪一条。
-// 调用方持有 t.mu。
+// beginTurnLocked 在开启回合的命令写给 agent 时记下它的摘要：准备阶段（agent_start 之前的压缩等）也看得到在跑哪一条。
+// Core 自己发标识时等它的 oryn_turn，旧 Core 这时就编一个。调用方持有 t.mu。
 func (s *Service) beginTurnLocked(t *thread, frame []byte) {
-	if t.turnCore || t.turn.id != "" {
+	if t.turn.id != "" {
 		return
 	}
 	var f struct {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(frame, &f)
-	s.openTurnLocked(t, turnText(f.Message))
+	if text := turnText(f.Message); t.turnCore {
+		t.turn.text = text
+	} else {
+		s.openTurnLocked(t, text)
+	}
+}
+
+// abandonTurnLocked 处理没有引起执行的命令（失败、本地处理）：beginTurnLocked 记下的作废。Core 发了标识的由它收回。
+// 调用方持有 t.mu。
+func (s *Service) abandonTurnLocked(t *thread) {
+	if !t.turn.core {
+		s.setTurnLocked(t, activeTurn{})
+	}
 }
 
 type startedInput struct {

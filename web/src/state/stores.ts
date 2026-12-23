@@ -22,6 +22,7 @@ import {
 	type JsonRecord,
 	startLiveMessage,
 } from "./message-builder";
+import { type RunningTurn, trackTurn } from "./running-turn";
 import {
 	applyAgentStatus,
 	applyEntries,
@@ -182,6 +183,7 @@ export type ThreadMessage =
 	| { type: "transcript.reset"; transcriptRev: number }
 	| { type: "plan.resolved" }
 	| { type: "agent.status"; status: AgentStatus }
+	| { type: "agent.turn"; turn?: RunningTurn }
 	| { type: "orb"; orb: Orb }
 	| { type: "thread"; thread: Thread }
 	| { type: "state"; state: SessionState }
@@ -217,6 +219,8 @@ export function reduceThread(
 			return applyTranscriptReset(s, m.transcriptRev);
 		case "plan.resolved":
 			return applyPlanResolved(s);
+		case "agent.turn":
+			return { ...s, turn: trackTurn(s.turn, m.turn, Date.now()) };
 		case "agent.status":
 			return applyAgentStatus(s, m.status);
 		case "orb": {

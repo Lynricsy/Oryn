@@ -628,10 +628,10 @@ func compress(ts []string) []string {
 }
 
 var turnTypes = []string{
-	"agent_start", "message_start", "message_update", "message_end", "oryn_entry_committed",
+	"oryn_turn", "agent_start", "message_start", "message_update", "message_end", "oryn_entry_committed",
 	"tool_execution_start", "tool_execution_update", "tool_execution_end",
 	"message_start", "message_update", "message_end", "oryn_entry_committed",
-	"agent_end", "prompt_result", "session_settled",
+	"agent_end", "oryn_turn", "prompt_result", "session_settled",
 }
 
 // writeHello 在 agent 流上写 oryn_link_hello（rx 取 setHelloRx 的覆盖值，否则取已收到的位置）。

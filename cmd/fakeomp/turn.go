@@ -39,9 +39,11 @@ func (s *server) runTurn(base context.Context, p promptReq) {
 	s.mu.Lock()
 	s.streaming = true
 	s.cancelTurn = cancel
-	s.turnSeq++
-	s.turnID = "fake-" + strconv.Itoa(s.turnSeq)
-	s.emit(map[string]any{"type": "oryn_turn", "turn": s.turnID})
+	if !s.opts.legacyCore {
+		s.turnSeq++
+		s.turnID = "fake-" + strconv.Itoa(s.turnSeq)
+		s.emit(map[string]any{"type": "oryn_turn", "turn": s.turnID})
+	}
 	s.mu.Unlock()
 	t := &turn{s: s, ctx: ctx, promptID: p.id}
 	defer func() {
@@ -143,7 +145,9 @@ func (t *turn) settle() bool {
 		t.settled = true
 		t.s.streaming = false
 		t.s.cancelTurn, t.s.turnKey, t.s.turnID = nil, 0, ""
-		t.s.emit(map[string]any{"type": "oryn_turn", "turn": nil})
+		if !t.s.opts.legacyCore {
+			t.s.emit(map[string]any{"type": "oryn_turn", "turn": nil})
+		}
 		t.s.pending--
 	}
 	return t.s.pending == 0

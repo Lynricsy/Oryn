@@ -787,6 +787,24 @@
 			"title": "Pasted {{size}}"
 		}
 	},
+	"stopRun": {
+		"stopping": "Stopping…",
+		"untitled": "message without text",
+		"stopThis": "Stop this one",
+		"nowRunning": "{{reason}} Now running: “{{name}}”",
+		"ended": "That turn already ended; nothing was stopped.",
+		"justLoaded": "Just connected; nothing was stopped.",
+		"nothingRunning": "Nothing is running right now.",
+		"loading": "Getting the latest state; nothing stopped yet…",
+		"unknown": "It is not known yet which turn is running, so nothing was stopped. Try again shortly.",
+		"unverifiableTitle": "This environment can't check which turn to stop right now",
+		"unverifiableBody": "Now running: “{{name}}”. At the exact moment one turn hands over to the next, this may still stop the next one. Stopping works normally again after this thread's agent restarts.",
+		"stopAnyway": "Stop what is running anyway",
+		"expired": "The confirmation expired; nothing was stopped. Stop again.",
+		"unavailable": "The agent can't be reached right now; nothing was stopped. Try again later.",
+		"noAnswer": "Disconnected or no answer; it may or may not have stopped. Check the thread's current state.",
+		"failed": "Could not stop: {{reason}}"
+	},
 	"composer": {
 		"abort": "Interrupt",
 		"abortBash": "Abort bash",

@@ -164,8 +164,12 @@ func TestTurnBoundariesOnOldCore(t *testing.T) {
 // Core 自己报回合时只认它的；重连后按 get_state 对齐；丢帧不影响（Core 会核对），进程退出则清空。
 func TestTurnFromCore(t *testing.T) {
 	g := newStopFixture(t)
+	g.th.mu.Lock()
+	g.s.syncTurnLocked(g.th, []byte(`{"isStreaming":false,"orynTurn":null}`))
+	g.th.mu.Unlock()
+	g.owner(`{"type":"prompt","message":"one"}`)
 	g.coreTurn("A")
-	g.last = "one"
+	assert.Equal(t, &apigen.RunningTurn{ID: "A", Text: "one", Verifiable: true}, g.snapshotTurn(), "准备阶段就认得出是哪一条")
 	g.begin(1)
 	g.input(2)
 	assert.Equal(t, &apigen.RunningTurn{ID: "A", Text: "one", Verifiable: true}, g.snapshotTurn())

@@ -979,6 +979,9 @@ export class MockServer {
 	readonly predictions = new Map<string, string[]>();
 	/** 快照 `agent.live` 里的在途帧（按线程）。 */
 	readonly liveFrames = new Map<string, Json[]>();
+	/** 正在跑的回合（按线程；同 orynd 的 runturn.go）。 */
+	readonly turns = new Map<string, Schemas["RunningTurn"]>();
+	private turnSeq = 0;
 	/** 首次订阅（afterSeq=0）时按位置插在条目之间投递的帧（按线程）。 */
 	readonly replayFrames = new Map<
 		string,
@@ -5611,6 +5614,7 @@ export class MockServer {
 					orb,
 					agent: {
 						status: orb?.state === "ready" ? "ready" : "starting",
+						turn: this.turnOf(t),
 						state: this.states.get(threadId),
 						pendingUi: this.pendingUi.get(threadId) ?? [],
 						planProposal: this.planProposals.get(threadId),
@@ -5670,6 +5674,27 @@ export class MockServer {
 				this.subs.get(socket)?.delete(threadId);
 				this.termWatch.get(socket)?.delete(threadId);
 				return;
+			case "stop.confirm": {
+				const turn = this.turns.get(threadId);
+				socket.deliver(
+					turn?.id === msg.turn
+						? {
+								type: "stop.ticket",
+								threadId,
+								id: msg.id,
+								ticket: `ticket-${turn?.id}`,
+								expiresInMs: 5000,
+							}
+						: {
+								type: "error",
+								code: turn ? "turn_changed" : "turn_ended",
+								message: "",
+								threadId,
+								id: msg.id,
+							},
+				);
+				return;
+			}
 			case "ui.response": {
 				const frame = msg.frame as Json;
 				if (frame?.type !== "extension_ui_response") {
@@ -5798,6 +5823,42 @@ export class MockServer {
 			this.upsertThread({ ...t, state: "awaiting_input" });
 		if (!waiting && t.state === "awaiting_input")
 			this.upsertThread({ ...t, state: "working" });
+	}
+
+	/** 线程正在跑的回合；夹具里一开始就在工作的线程第一次被问到时补一个。 */
+	turnOf(t: Thread): Schemas["RunningTurn"] | undefined {
+		if (!this.turns.has(t.id) && t.state === "working")
+			this.turns.set(t.id, this.newTurn(t.id, t.title ?? ""));
+		return this.turns.get(t.id);
+	}
+
+	private newTurn(threadId: string, text: string): Schemas["RunningTurn"] {
+		return {
+			id: `mock-${++this.turnSeq}`,
+			text: text.trim().slice(0, 120),
+			verifiable: !this.legacyThreads.has(threadId),
+		};
+	}
+
+	/** 换回合并推给订阅者；`text` 省略 = 没有回合在跑。 */
+	setTurn(threadId: string, text?: string) {
+		if (text === undefined) this.turns.delete(threadId);
+		else this.turns.set(threadId, this.newTurn(threadId, text));
+		this.broadcast(
+			{ type: "agent.turn", threadId, turn: this.turns.get(threadId) },
+			threadId,
+		);
+	}
+
+	/** 中止命令被拒的错误码；没有问题时为空。 */
+	private stopRefusal(threadId: string, frame: Json): string | undefined {
+		const t = this.threads.get(threadId);
+		const turn = t && this.turnOf(t);
+		if (!frame.orynTurn) return "turn_required";
+		if (!turn) return "turn_ended";
+		if (frame.orynTurn !== turn.id) return "turn_changed";
+		if (!turn.verifiable && frame.orynForce !== `ticket-${turn.id}`)
+			return "stop_unverifiable";
 	}
 
 	private respond(
@@ -5999,6 +6060,13 @@ export class MockServer {
 	) {
 		const type = String(frame.type);
 		if (this.termCmd(socket, threadId, id, type, frame)) return;
+		if (type === "abort" || type.startsWith("abort_and_")) {
+			const code = this.stopRefusal(threadId, frame);
+			if (code) {
+				socket.deliver({ type: "error", code, message: code, threadId, id });
+				return;
+			}
+		}
 		const state = this.states.get(threadId) ?? mainState();
 		const list = this.entries.get(threadId) ?? [];
 		// 旧 Core：不认识 Oryn 的命令（同 omp 的 `Unknown command: <type>`，没有 code）
@@ -6791,6 +6859,7 @@ export class MockServer {
 		const t = this.threads.get(threadId);
 		if (!t) return;
 		this.upsertThread({ ...t, state: "working", lastMessageAt: Date.now() });
+		this.setTurn(threadId, text);
 		this.frame(threadId, { type: "agent_start" });
 		// 同控制面：新一轮开始时作废缓存的输入框预测
 		this.predictions.delete(threadId);
@@ -7187,6 +7256,7 @@ export class MockServer {
 			isTerminal: true,
 			yielded: true,
 		});
+		this.setTurn(threadId);
 		this.desktop.turn(this.threads.get(threadId)?.orbId, false);
 		this.frame(threadId, {
 			type: "prompt_result",

@@ -117,6 +117,7 @@ import {
 	unsureImages,
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
+import { stopRun, useStopping } from "../../state/stop-run";
 import {
 	addOptimisticQueue,
 	agentQueryable,
@@ -237,6 +238,7 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	const stopping = useStopping(threadId);
 	const commands = useThread(threadId, (s) => s.commands);
 	const preciseSupported = useThread(
 		threadId,
@@ -1137,7 +1139,22 @@ export const Composer = memo(function Composer({
 		// 引导按普通消息发
 		const restoring =
 			getThreadStore(threadId).getState().thread?.workspace !== undefined;
-		const sendMode: SendMode = restoring && mode === "steer" ? "prompt" : mode;
+		// 「中断并发送」只在有回合可中断时才中断；搬迁、恢复期间与空闲时按普通消息发
+		const sendMode: SendMode =
+			(restoring && mode === "steer") ||
+			(mode === "abort_and_prompt" &&
+				(restoring ||
+					swapping ||
+					!isThreadBusy(getThreadStore(threadId).getState())))
+				? "prompt"
+				: mode;
+		/** 发出普通消息；「中断并发送」没有中断成时返回假（已告诉用户，消息没有发出，留在输入框）。 */
+		const deliver = async (frame: OmpCommand, timeout?: number) => {
+			if (frame.type === "abort_and_prompt")
+				return (await stopRun(threadId, frame, timeout)) !== undefined;
+			await realtime.cmd(threadId, frame, timeout);
+			return true;
+		};
 		// 引导 / 排队 / 暂存：发送后立即在输入框上方排队条中可见、清空输入区；服务端广播权威 `queue_update`（暂存的是
 		// 搬完下发）后自动无缝接管，发送失败则撤回乐观项并放回草稿。
 		const sendQueued = async (
@@ -1226,7 +1243,7 @@ export const Composer = memo(function Composer({
 						!sent.artifactSelection &&
 						hasQueuedMessages(threadId)
 					) {
-						await realtime.cmd(threadId, { type: "abort_and_deliver_queue" });
+						await stopRun(threadId, { type: "abort_and_deliver_queue" });
 					}
 					return;
 				}
@@ -1260,8 +1277,7 @@ export const Composer = memo(function Composer({
 					);
 					return;
 				}
-				await realtime.cmd(threadId, frame, sendTimeout());
-				resetIfUnchanged(sent, true);
+				if (await deliver(frame, sendTimeout())) resetIfUnchanged(sent, true);
 				return;
 			}
 			if (
@@ -1388,8 +1404,7 @@ export const Composer = memo(function Composer({
 					? addPendingPrompt(threadId, body, ts.lastSeq)
 					: undefined;
 			if (bubble === undefined) {
-				await realtime.cmd(threadId, frame, timeout);
-				resetIfUnchanged(sent, true);
+				if (await deliver(frame, timeout)) resetIfUnchanged(sent, true);
 				return;
 			}
 			reset(sent);
@@ -1397,7 +1412,10 @@ export const Composer = memo(function Composer({
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
 			try {
-				await realtime.cmd(threadId, frame, timeout);
+				if (!(await deliver(frame, timeout))) {
+					removePendingPrompts(threadId, [bubble]);
+					restoreDraft(sent);
+				}
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
 				if (!alreadySent(e)) restoreDraft(sent);
@@ -1517,9 +1535,10 @@ export const Composer = memo(function Composer({
 			case "abort": {
 				e.preventDefault();
 				if (hasQueuedMessages(threadId)) {
-					void realtime
-						.cmd(threadId, { type: "abort_and_restore_queue" })
-						.then(async (res) => {
+					void stopRun(threadId, { type: "abort_and_restore_queue" }).then(
+						async (stopped) => {
+							if (!stopped) return;
+							const res = stopped.data;
 							// 按回退的规则拆：附件块还原成附件，随消息发送的内联图片一并放回
 							const { texts, items } = await splitRestoredDrafts(
 								threadId,
@@ -1534,12 +1553,10 @@ export const Composer = memo(function Composer({
 								setText(cur.trim() ? `${restored}\n${cur}` : restored);
 							}
 							addRestoredAttachments(threadId, items);
-						})
-						.catch(() =>
-							realtime.cmd(threadId, { type: "abort" }).catch(() => undefined),
-						);
+						},
+					);
 				} else {
-					void realtime.cmd(threadId, { type: "abort" }).catch(() => undefined);
+					void stopRun(threadId, { type: "abort" });
 				}
 				return;
 			}
@@ -1601,12 +1618,10 @@ export const Composer = memo(function Composer({
 			{busy && (
 				<IconButton
 					icon="stop"
-					label={t("composer.abort")}
-					onClick={() =>
-						void realtime
-							.cmd(threadId, { type: "abort" })
-							.catch(() => undefined)
-					}
+					label={t(stopping ? "stopRun.stopping" : "composer.abort")}
+					aria-busy={stopping}
+					className={stopping ? "animate-pulse" : undefined}
+					onClick={() => void stopRun(threadId, { type: "abort" })}
 				/>
 			)}
 			<button

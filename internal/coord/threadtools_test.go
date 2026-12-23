@@ -163,6 +163,30 @@ func TestCreateThreadAssistantParams(t *testing.T) {
 	assert.Equal(t, sb.ID, deref(row.SpaceID))
 }
 
+// 全局助手停止线程分两步：不带回合时只告诉它在跑哪一条，什么也不停；带上那一条的标识才停，标识不是当前回合时不停。
+func TestAssistantAbortThreadBindsTurn(t *testing.T) {
+	e := newEnv(t, false)
+	asst := e.assistant()
+	w := e.work("please ask A")
+	abort := func(turn string) threads.HostToolResult {
+		return e.call(asst, ToolOryn, `{"op":"abort_thread","args":{"threadId":"`+w.ID+`","turn":"`+turn+`"}}`, true)
+	}
+	require.Eventually(t, func() bool { return e.row(w.ID).State == threads.StateAwaitingInput }, 20*time.Second, 20*time.Millisecond)
+
+	d := details(t, abort(""))
+	assert.Equal(t, false, d["stopped"])
+	running, _ := d["running"].(map[string]any)
+	require.NotNil(t, running, "%v", d)
+	assert.Equal(t, "please ask A", running["text"])
+	assert.Equal(t, threads.CodeTurnChanged, errCodeOf(t, abort("other")))
+	assert.Equal(t, threads.StateAwaitingInput, e.row(w.ID).State, "都没有停")
+
+	details(t, abort(running["id"].(string)))
+	require.Eventually(t, func() bool { return e.row(w.ID).State == threads.StateIdle }, 10*time.Second, 20*time.Millisecond)
+	assert.Equal(t, threads.CodeTurnEnded, errCodeOf(t, abort(running["id"].(string))))
+	assert.Nil(t, details(t, abort(""))["running"])
+}
+
 // 线程操作：abort / set_thread_model 经 oryn 转到原实现，直接执行并写审计（动作名 = 操作名）。
 // 用真实拉起的 fakeomp：中止与改模型需要线程的 agent。
 func TestThreadTools(t *testing.T) {
