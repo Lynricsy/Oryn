@@ -221,6 +221,13 @@ func (s *Service) orbDoAt(ctx context.Context, m Machines, orbID string, cwd *st
 		wait = fileOrbWait
 	}
 	var err error
+	if r.method != http.MethodGet {
+		done, err := m.BeginWrite(ctx, orbID)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+	}
 	if r.admitWake != nil {
 		err = m.EnsureUsableForAgent(ctx, orbID, feature, wait, r.admitWake)
 	} else {

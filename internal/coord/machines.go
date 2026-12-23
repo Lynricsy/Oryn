@@ -24,6 +24,8 @@ type Machines interface {
 	EnsureUsable(ctx context.Context, orbID, feature string, wake bool, wait time.Duration) error
 	// EnsureUsableForAgent 同 EnsureUsable(wake=true)，但记 agent 活动而不是用户交互，确要唤醒时先问 admit。
 	EnsureUsableForAgent(ctx context.Context, orbID, feature string, wait time.Duration, admit func() error) error
+	// BeginWrite 登记一次对 orb 内容的改动，见 orbs.Service.BeginWrite。
+	BeginWrite(ctx context.Context, orbID string) (done func(), err error)
 	Do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error)
 	// CreateComputer 新建助手的电脑（provider / orbType 空 = 默认解析）：botID 为空建共享的那台，否则建该 Bot 的独立电脑（M44）。
 	CreateComputer(ctx context.Context, botID, provider, orbType string) (apigen.Orb, error)

@@ -292,6 +292,10 @@ func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string) (net.Conn, 
 	return a, nil
 }
 
+func (f *fakeOrbs) CancelReclaim(context.Context, string) {}
+
+func (f *fakeOrbs) BeginWrite(context.Context, string) (func(), error) { return func() {}, nil }
+
 func (f *fakeOrbs) TouchUserCoalesced(_ context.Context, orbID string) {
 	f.mu.Lock()
 	f.touches[orbID]++

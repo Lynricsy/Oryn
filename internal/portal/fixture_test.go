@@ -177,6 +177,10 @@ func (f *fakeOrbs) PortalService(_ context.Context, _ string, port int) (apigen.
 	return svc, ok, nil
 }
 
+func (f *fakeOrbs) CancelReclaim(context.Context, string) {}
+
+func (f *fakeOrbs) BeginWrite(context.Context, string) (func(), error) { return func() {}, nil }
+
 func (f *fakeOrbs) TouchUserCoalesced(context.Context, string) {
 	f.mu.Lock()
 	f.touches++

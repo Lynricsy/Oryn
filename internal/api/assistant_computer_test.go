@@ -57,6 +57,8 @@ func (m *computerMachines) Delete(context.Context, string) error {
 func (m *computerMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (*computerMachines) BeginWrite(context.Context, string) (func(), error) { return func() {}, nil }
+
 func (m *computerMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
 	return nil
 }

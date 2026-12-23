@@ -87,6 +87,8 @@ type orbProxyOpt struct {
 	filename string
 	// text：成功响应是纯文本（服务日志），Content-Type 置 text/plain; charset=utf-8；其余同 JSON 路由。
 	text bool
+	// write：主人改动 orb 的内容，经 orbs.BeginWrite 登记（取消闲置回收，不落进已保存的工作区之外）。
+	write bool
 	// workdir 非空时以 X-Oryn-Workdir 转给 orbd（M11b：请求带 thread 且该线程有 cwd；由 proxyOrb 填写）。
 	workdir string
 }
@@ -144,6 +146,14 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 	q := r.URL.Query()
 	threadID := q.Get("thread")
 	q.Del("thread")
+	if opt.write {
+		done, err := svc.BeginWrite(clientCtx, orbID)
+		if err != nil {
+			writeOrbHTTPErr(w, err, opt.bg)
+			return
+		}
+		defer done()
+	}
 	if feature == orbs.FeatureFS || feature == orbs.FeatureGit {
 		wd, ok := s.threadWorkdir(w, r, orbID, threadID)
 		if !ok {
@@ -408,7 +418,7 @@ func (s *Server) ReadOrbFile(w http.ResponseWriter, r *http.Request, id apigen.O
 
 // WriteOrbFile 实现 PUT /api/v1/orbs/{id}/fs/file（流式上传，≤512MiB）。
 func (s *Server) WriteOrbFile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.WriteOrbFileParams) {
-	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{maxBody: MaxFileBytes, upload: true})
+	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{write: true, maxBody: MaxFileBytes, upload: true})
 }
 
 // ListOrbSQLiteTables 列出普通用户表；SQLite 预览始终不唤醒 orb、不记用户交互。
@@ -428,17 +438,17 @@ func (s *Server) GetOrbSQLiteRows(w http.ResponseWriter, r *http.Request, id api
 
 // MkdirOrbFs 实现 POST /api/v1/orbs/{id}/fs/mkdir。
 func (s *Server) MkdirOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.MkdirOrbFsParams) {
-	s.proxyOrb(w, r, id, "/fs/mkdir", orbProxyOpt{maxBody: maxOrbJSONBody})
+	s.proxyOrb(w, r, id, "/fs/mkdir", orbProxyOpt{write: true, maxBody: maxOrbJSONBody})
 }
 
 // RenameOrbFs 实现 POST /api/v1/orbs/{id}/fs/rename。
 func (s *Server) RenameOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.RenameOrbFsParams) {
-	s.proxyOrb(w, r, id, "/fs/rename", orbProxyOpt{maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
+	s.proxyOrb(w, r, id, "/fs/rename", orbProxyOpt{write: true, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
 }
 
 // DeleteOrbFs 实现 POST /api/v1/orbs/{id}/fs/delete。
 func (s *Server) DeleteOrbFs(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.DeleteOrbFsParams) {
-	s.proxyOrb(w, r, id, "/fs/delete", orbProxyOpt{maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
+	s.proxyOrb(w, r, id, "/fs/delete", orbProxyOpt{write: true, maxBody: maxOrbJSONBody, timeout: orbMutateTimeout})
 }
 
 // ---- git ----
@@ -484,12 +494,12 @@ func (s *Server) ListOrbGitCommits(w http.ResponseWriter, r *http.Request, id ap
 
 // StageOrbGit 实现 POST /api/v1/orbs/{id}/git/stage。
 func (s *Server) StageOrbGit(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.StageOrbGitParams) {
-	s.proxyOrb(w, r, id, "/git/stage", orbProxyOpt{maxBody: maxOrbJSONBody})
+	s.proxyOrb(w, r, id, "/git/stage", orbProxyOpt{write: true, maxBody: maxOrbJSONBody})
 }
 
 // UnstageOrbGit 实现 POST /api/v1/orbs/{id}/git/unstage。
 func (s *Server) UnstageOrbGit(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, _ apigen.UnstageOrbGitParams) {
-	s.proxyOrb(w, r, id, "/git/unstage", orbProxyOpt{maxBody: maxOrbJSONBody})
+	s.proxyOrb(w, r, id, "/git/unstage", orbProxyOpt{write: true, maxBody: maxOrbJSONBody})
 }
 
 // ---- sync（特性名即上游路径首段 orbs.FeatureSync：旧版 orbd → 409 orbd_outdated）----
@@ -499,7 +509,7 @@ const orbSyncTimeout = 6 * time.Minute
 
 // PrepareOrbSync 实现 POST /api/v1/orbs/{id}/sync/prepare。
 func (s *Server) PrepareOrbSync(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.PrepareOrbSyncParams) {
-	s.proxyOrb(w, r, id, "/sync/prepare", orbProxyOpt{bg: bgFlag(params.Bg), maxBody: maxOrbJSONBody, timeout: orbSyncTimeout})
+	s.proxyOrb(w, r, id, "/sync/prepare", orbProxyOpt{write: true, bg: bgFlag(params.Bg), maxBody: maxOrbJSONBody, timeout: orbSyncTimeout})
 }
 
 // GetOrbSyncBundle 实现 GET /api/v1/orbs/{id}/sync/bundle（原始字节，以附件返回）。

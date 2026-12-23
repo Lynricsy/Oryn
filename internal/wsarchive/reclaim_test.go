@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/sandboxes"
 	"github.com/Lynricsy/Oryn/internal/store"
@@ -38,6 +39,10 @@ type fakeLife struct {
 	wakes, pauses []string
 	// onWake 非 nil 时在唤醒之后调用（模拟维护期内的用户活动）。
 	onWake func(orbID string)
+	// Service 提供真实的写入口（BeginWrite / Writing / CloseWrites / OpenWrites），取消回收接到被测的归档服务。
+	*orbs.Service
+	// onDelete 非 nil 时在删盘提交之前调用（此时写入口已关上）。
+	onDelete func()
 	// outdated 为真时模拟 M39 之前镜像里的 orbd：hello 不声明 workspace-archive。
 	outdated bool
 }
@@ -92,6 +97,9 @@ func (f *fakeLife) Pause(_ context.Context, orbID, mode string) error {
 var errDecline = errors.New("declined")
 
 func (f *fakeLife) DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error) {
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	err := f.st.Tx(ctx, func(q *db.Queries) error {
 		ok, err := check(q)
 		if err == nil && !ok {
@@ -165,7 +173,9 @@ type reclaimEnv struct {
 func newReclaimEnv(t *testing.T) *reclaimEnv {
 	t.Helper()
 	e := &reclaimEnv{env: newEnv(t), ctx: context.Background()}
-	e.life = &fakeLife{st: e.st}
+	e.life = &fakeLife{st: e.st, Service: orbs.New(orbs.Config{TokenKey: make([]byte, 32)}, e.st, jobs.New(e.st), nil, nil)}
+	t.Cleanup(e.life.Close)
+	e.life.SetReclaimCanceler(func(ctx context.Context, orbID string) { e.svc.AbortReclaim(ctx, orbID) })
 	e.probes = &fakeProbes{orb: dstOrb, available: true}
 	e.lastMsg = time.UnixMilli(e.now.Load()).Add(-8 * day).UnixMilli()
 	for _, id := range testThreads {
