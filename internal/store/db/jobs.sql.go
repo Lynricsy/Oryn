@@ -73,10 +73,11 @@ func (q *Queries) FindSnapshotJob(ctx context.Context, arg FindSnapshotJobParams
 	return i, err
 }
 
-const finishJob = `-- name: FinishJob :execrows
+const finishJob = `-- name: FinishJob :one
 UPDATE jobs SET state = ?1, finished_at = ?2, output = ?3, error = ?4, lease_until = NULL,
     result = ?5
 WHERE id = ?6 AND state = 'claimed' AND claim_gen = ?7
+RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result
 `
 
 type FinishJobParams struct {
@@ -91,8 +92,8 @@ type FinishJobParams struct {
 
 // Finishes one specific claim (fenced by claim_gen): a late completion of an older claim matches no row.
 // result = JobResult JSON reported by the provider (M11a; NULL when absent).
-func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, finishJob,
+func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, finishJob,
 		arg.State,
 		arg.FinishedAt,
 		arg.Output,
@@ -101,10 +102,25 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (int64, er
 		arg.ID,
 		arg.ClaimGen,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.OrbID,
+		&i.Op,
+		&i.Params,
+		&i.State,
+		&i.Attempt,
+		&i.ClaimedAt,
+		&i.LeaseUntil,
+		&i.FinishedAt,
+		&i.Output,
+		&i.Error,
+		&i.CreatedAt,
+		&i.ClaimGen,
+		&i.Result,
+	)
+	return i, err
 }
 
 const getJob = `-- name: GetJob :one

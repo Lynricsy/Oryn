@@ -9,10 +9,11 @@ SELECT * FROM jobs WHERE id = @id;
 
 -- Finishes one specific claim (fenced by claim_gen): a late completion of an older claim matches no row.
 -- result = JobResult JSON reported by the provider (M11a; NULL when absent).
--- name: FinishJob :execrows
+-- name: FinishJob :one
 UPDATE jobs SET state = @state, finished_at = @finished_at, output = @output, error = @error, lease_until = NULL,
     result = sqlc.narg(result)
-WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
+WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen
+RETURNING *;
 
 -- name: ListExpiredClaimedJobs :many
 SELECT * FROM jobs WHERE state = 'claimed' AND lease_until < @now ORDER BY created_at;

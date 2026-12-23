@@ -170,7 +170,7 @@ func (s *Service) claimReady(ctx context.Context, orbID, ident string, automatio
 
 // refreshClaimed 把处于 from 的已认领池 orb（pool_state = claimed）移到 connecting，走与 claimReady 相同的刷新路径
 // （轮换令牌、spawn，重连后 setup.run 带 repo.update）；不是已认领的池 orb 或状态已变时返回 false。
-func (s *Service) refreshClaimed(ctx context.Context, orbID, from string, detail map[string]any) bool {
+func (s *Service) refreshClaimed(ctx context.Context, orbID, from string, detail map[string]any) (bool, error) {
 	d := map[string]any{"reason": "pool claim refresh"}
 	for k, v := range detail {
 		d[k] = v
@@ -183,10 +183,10 @@ func (s *Service) refreshClaimed(ctx context.Context, orbID, from string, detail
 		slog.Warn("刷新已认领的池 orb 失败", "orb", orbID, "err", err)
 	}
 	if err != nil || ch == nil {
-		return false
+		return false, err
 	}
 	s.publish(ch)
-	return true
+	return true, nil
 }
 
 // claimFrozen 认领冻结的池 orb：先 idle → claimed，再唤醒（唤醒失败只记录：线程自己的唤醒逻辑会重试）。
@@ -254,7 +254,7 @@ func (s *Service) recoverPool(ctx context.Context) {
 			switch o.State {
 			case StateReady:
 				slog.Info("对账：补刷新已认领的池 orb", "orb", o.ID)
-				s.refreshClaimed(ctx, o.ID, StateReady, nil)
+				_, _ = s.refreshClaimed(ctx, o.ID, StateReady, nil) // 失败已记日志
 			case StateFrozen:
 				slog.Info("对账：补唤醒已认领的池 orb", "orb", o.ID)
 				if err := s.Wake(ctx, o.ID); err != nil {
