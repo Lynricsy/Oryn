@@ -227,6 +227,11 @@ export function markAskSent(
 		});
 }
 
+/** Space 协调者的提问卡（`OwnerQuestions`）也用这里存草稿；待答清单另有接口，去向由它自己说明。 */
+export function isOwnerQuestion(reqId: string): boolean {
+	return reqId.startsWith("oqs_");
+}
+
 /** 会话结束时调用，见 `ask-session.ts`。 */
 export function clearAskDrafts(): void {
 	store.setState({}, true);

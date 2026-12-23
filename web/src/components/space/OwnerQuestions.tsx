@@ -4,26 +4,89 @@
  * 各自提交、只结自己（问题先后到达，也各自过期），所以没有分步提问那样的汇总页。在输入框里打字不会结掉任何一张。
  * 推荐项只加标记，不预选；问题与选项可能转述不可信内容，一律作文本节点显示。
  */
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type OwnerQuestion,
 	useOwnerQuestions,
+	useOwnerQuestionsLoaded,
 	useSettleOwnerQuestion,
+	useSettlingOwnerQuestions,
 } from "../../api/owner-question-queries";
 import { formatDateTime } from "../../lib/format";
 import {
+	dropAskDraft,
+	holdsSensitive,
+	isOwnerQuestion,
+	useAskDraft,
+	useAskDrafts,
+	writtenText,
+} from "../../state/ask-drafts";
+import {
 	EMPTY,
+	fieldOf,
 	isAnswered,
 	pickByDigit,
 	type QuestionAnswer,
 	QuestionBlock,
 } from "../thread/AskBody";
+import { LostText } from "../thread/LostText";
 import { RequestFrame } from "../thread/UiRequestCard";
 import { Button, IconButton } from "../ui/primitives";
 
-/** 写到一半的回答，按卡片 id：翻到另一张、切走再回来都接着写。只在内存里，结卡后删掉。 */
-const drafts = new Map<string, QuestionAnswer>();
+/** 卡片在作答前过期、被撤回或在别处作答：写了一半的文字可以取回。 */
+function LostReplies({
+	threadId,
+	questions,
+}: {
+	threadId: string;
+	questions: readonly OwnerQuestion[];
+}): ReactNode {
+	const { t } = useTranslation();
+	const loaded = useOwnerQuestionsLoaded();
+	const settling = useSettlingOwnerQuestions();
+	const drafts = useAskDrafts(threadId);
+	const ended = loaded
+		? drafts.filter(
+				(d) =>
+					isOwnerQuestion(d.reqId) &&
+					!settling.includes(d.reqId) &&
+					!questions.some((q) => q.id === d.reqId),
+			)
+		: [];
+	// 只勾了选项的没有文字可取回
+	const empty = ended
+		.filter((d) => writtenText(d) === "")
+		.map((d) => d.reqId)
+		.join("\n");
+	useEffect(() => {
+		if (empty)
+			for (const reqId of empty.split("\n")) dropAskDraft(threadId, reqId);
+	}, [threadId, empty]);
+	const lost = ended.filter((d) => writtenText(d) !== "");
+	if (lost.length === 0) return null;
+	return (
+		<div className="px-3.5 pt-2.5">
+			{lost.map((d) => (
+				<LostText
+					key={d.reqId}
+					testId="owner-question-lost"
+					threadId={threadId}
+					message={t("ui.lostAnswer", { title: d.title })}
+					text={writtenText(d)}
+					sensitive={holdsSensitive(d)}
+					onDone={() => dropAskDraft(threadId, d.reqId)}
+				/>
+			))}
+		</div>
+	);
+}
 
 export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -42,7 +105,8 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 		moved.current = false;
 		root.current?.querySelector<HTMLElement>("[data-ask-title]")?.focus();
 	}, [q?.id]);
-	if (!q) return null;
+	const lost = <LostReplies threadId={threadId} questions={questions} />;
+	if (!q) return lost;
 	const total = questions.length;
 	const go = (to: number) => {
 		moved.current = true;
@@ -50,6 +114,7 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	};
 	return (
 		<div ref={root}>
+			{lost}
 			<RequestFrame
 				data-testid="owner-questions"
 				head={t("space.questions.title")}
@@ -112,17 +177,26 @@ function QuestionCard({
 	onSettle: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [value, setValue] = useState(() => drafts.get(q.id) ?? EMPTY);
+	// 翻到另一张、切走、刷新之后都接着写
+	const draft = useAskDraft(q.threadId, { reqId: q.id, title: q.question });
+	const saved = draft.answers[0];
+	const value: QuestionAnswer = saved
+		? { selected: saved.selected, custom: saved.text }
+		: EMPTY;
 	const settle = useSettleOwnerQuestion(q);
 	// 成功后到清单刷新之前也不能再点
 	const busy = settle.isPending || settle.isSuccess;
 	const change = (v: QuestionAnswer) => {
-		drafts.set(q.id, v);
-		setValue(v);
+		const field = fieldOf(q, 0, "");
+		draft.write(
+			// 翻页就会卸载卡片，不能像工作线程的提问那样只放在组件里：密码一类的留在内存，不写盘
+			{ ...field, secrecy: field.secrecy === "keep" ? "keep" : "memory" },
+			{ selected: v.selected, text: v.custom },
+		);
 	};
 	const send = (reply: Parameters<typeof settle.mutate>[0]) => {
 		onSettle();
-		settle.mutate(reply, { onSuccess: () => drafts.delete(q.id) });
+		settle.mutate(reply);
 	};
 	return (
 		<fieldset

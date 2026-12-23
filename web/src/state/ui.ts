@@ -232,6 +232,8 @@ export interface UiState {
 	toggleSpace(spaceId: string): void;
 	open(d: DialogState): void;
 	close(): void;
+	/** 只关 `dialog` 这一个：它的保存晚到时，打开着的可能已经是另一个。 */
+	closeOnly(dialog: DialogState): void;
 	setSidebar(open: boolean): void;
 	setSidebarCollapsed(collapsed: boolean): void;
 	/** 页头开关与 Ctrl/⌘+B：expanded 收起 / 展开，medium 推入 / 收回，compact 与双段视口开关抽屉。 */
@@ -393,6 +395,8 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	reviewPlan: () => set((s) => ({ planReviewNonce: s.planReviewNonce + 1 })),
 	open: (dialog) => set({ dialog }),
 	close: () => set((s) => (s.dialog ? { dialog: null } : s)),
+	closeOnly: (dialog) =>
+		set((s) => (s.dialog === dialog ? { dialog: null } : s)),
 	setSidebar: (sidebarOpen) =>
 		set((s) => (s.sidebarOpen === sidebarOpen ? s : { sidebarOpen })),
 	sectionPaths: loadSectionPaths(),
