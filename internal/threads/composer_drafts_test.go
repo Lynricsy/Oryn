@@ -262,7 +262,7 @@ func TestComposerClaimRestoreKeepsNewerInput(t *testing.T) {
 	d := f.composer(th.id)
 	assert.Equal(t, "新输入", d.Text, "新输入不被旧稿覆盖")
 	// 发送记录已撤销：第 1 版没有真正发出，不当作重复
-	_, err := f.s.claimComposerDraft(f.ctx, th.id, composerClaim{Rev: 1, Device: "devA"})
+	_, err := f.s.claimComposerDraft(f.ctx, th.id, &composerClaim{Rev: 1, Device: "devA"}, "")
 	assert.NoError(t, err)
 }
 
