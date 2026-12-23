@@ -732,17 +732,20 @@ export function redactionScenarios(): Scenario[] {
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);
 				await attach(a);
-				await attach(a, GREEN, false);
-				await synced(a, thread, [NAME, GREEN]);
+				await synced(a, thread, [NAME]);
 				await a.page.reload();
 				await chip(a, NAME).waitFor();
-				const old = (await draft(a, thread)).state;
 
 				const b = await openDevice();
 				await b.goto(`/t/${thread}`);
 				await chip(b, NAME).waitFor();
 				await b.context.setOffline(true);
 				await type(b, "stale-b");
+
+				// 旧草稿里还有一张无关的图
+				await attach(a, GREEN, false);
+				await synced(a, thread, [NAME, GREEN]);
+				const old = (await draft(a, thread)).state;
 
 				await annotate(a, NAME, arrow);
 				await annotate(a, COPY, redact);
@@ -760,8 +763,6 @@ export function redactionScenarios(): Scenario[] {
 						(await chip(b, NAME).getByText(HELD).isVisible()),
 					"B 既没有发出文字，也没有标出原图",
 				);
-				// 发出去了就带着无关的图，让那一轮结束
-				if (heard(b, thread, "stale-b")) await delivered(b, thread, "stale-b");
 				await expectReceived(a, thread, ["redacted", "plain"]);
 				assert(
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
