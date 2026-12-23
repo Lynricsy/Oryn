@@ -11532,6 +11532,9 @@
 			"blank": "(empty)",
 			"restore": "Restore this version",
 			"restored": "Notes restored; the text before the restore was kept as a version.",
+			"discardTitle": "Discard unsaved notes?",
+			"discardBody": "The notes you are writing are not saved and are not in the history. Restoring this version will lose them.",
+			"discardAction": "Discard and restore",
 			"openThread": "Open chat"
 		}
 	},

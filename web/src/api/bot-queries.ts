@@ -176,7 +176,7 @@ export function useBotNotes(botId: string, enabled = true) {
 	});
 }
 
-/** 整体改写备忘；成功后写回缓存。 */
+/** 整体改写备忘；成功后写回缓存（先取消在途的读取，免得保存前读到的旧值晚到盖回来）。 */
 export function usePutBotNotes(botId: string) {
 	const qc = useQueryClient();
 	return useMutation({
@@ -187,7 +187,10 @@ export function usePutBotNotes(botId: string) {
 					body: { text },
 				}),
 			),
-		onSuccess: (saved) => qc.setQueryData(botKeys.notes(botId), saved),
+		onSuccess: async (saved) => {
+			await qc.cancelQueries({ queryKey: botKeys.notes(botId) });
+			qc.setQueryData(botKeys.notes(botId), saved);
+		},
 	});
 }
 

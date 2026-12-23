@@ -52,7 +52,8 @@ export function useRestoreBotNotes(botId: string) {
 					body: { versionId },
 				}),
 			),
-		onSuccess: (saved) => {
+		onSuccess: async (saved) => {
+			await qc.cancelQueries({ queryKey: botKeys.notes(botId) });
 			qc.setQueryData(botKeys.notes(botId), saved);
 			void qc.invalidateQueries({
 				queryKey: botMemoryKeys.notesVersions(botId),
