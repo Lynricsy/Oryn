@@ -780,6 +780,12 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 	case !slices.Contains(from, orb.State):
 		return fmt.Errorf("%w: orb %s is %s", orbs.ErrInvalidState, orbID, orb.State)
 	}
+	// 同真实服务：状态先提交、发出事件，link 随后才断
+	going := orbs.StateFreezing
+	if to == orbs.StateStopped {
+		going = orbs.StateStopping
+	}
+	o.setState(orbID, going)
 	o.mu.Lock()
 	d := o.orbds[orbID]
 	delete(o.orbds, orbID)

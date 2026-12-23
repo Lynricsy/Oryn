@@ -2809,13 +2809,7 @@ func (s *Service) reconnectMCP(pick func(t *thread) []string) {
 func (s *Service) wake(threadID, orbID string) {
 	s.go_(func(ctx context.Context) {
 		s.abortReclaim(ctx, orbID) // M39：维护期间的唤醒取消回收（命令入口已同步取消过一次，这里兜住其余入口）
-		// 以库里的状态为准：冻结 / 停机已提交而事件还没送到时，缓存仍是 ready，按它只会去找一条已断开的 link，之后没有人再唤醒
-		orb, err := s.st.Q.GetOrb(ctx, orbID)
-		if err != nil {
-			slog.Warn("threads: 唤醒前读取 orb 失败", "orb", orbID, "err", err)
-			return
-		}
-		if orb.State == orbStateReady {
+		if s.orbState(orbID) == orbStateReady {
 			s.startAgent(ctx, threadID)
 			return
 		}
