@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
@@ -24,10 +24,7 @@ func TestRealOmpSpotlight(t *testing.T) {
 }
 
 func realSpotlight(t *testing.T, managed bool) {
-	omp := realOmpPath(t)
-	if _, err := os.Stat(omp); err != nil {
-		t.Skipf("real omp unavailable: %v", err)
-	}
+	omp := coretest.Omp(t, "../..")
 	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
 	e.hello()

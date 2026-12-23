@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/core/coretest"
 )
 
 const (
@@ -86,14 +88,7 @@ func loginFixture(t *testing.T, mode string) (*logins, *atomic.Int32) {
 
 // 真实 Core + 独立的临时 HOME。只验证能生成供远程浏览器使用的授权链接，不打开网页、接触账号或兑换令牌。
 func TestLoginRealOmp(t *testing.T) {
-	if os.Getenv("ORYN_TEST_OMP") != "1" {
-		t.Skip("设 ORYN_TEST_OMP=1 才跑真实的 omp")
-	}
-	bin := os.Getenv("ORYN_TEST_OMP_PATH")
-	if bin == "" {
-		bin = "../../build/core/x64/omp"
-	}
-	h := newHost(t.TempDir(), bin)
+	h := newHost(t.TempDir(), coretest.Omp(t, "../.."))
 	t.Cleanup(h.close)
 	l := newLogins(h, nil)
 	t.Cleanup(l.close)
