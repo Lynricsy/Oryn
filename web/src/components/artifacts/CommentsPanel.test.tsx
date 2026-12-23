@@ -251,7 +251,7 @@ describe("CommentBox", () => {
 						artifactId={ID}
 						anchor={at}
 						at={{ x: 10, y: 10 }}
-						bounds={{ width: 800, height: 600 }}
+						bodyRef={{ current: "" }}
 						onDone={() => done.push(at.text)}
 						onCancel={() => {}}
 					/>
@@ -293,7 +293,7 @@ describe("CommentBox", () => {
 				artifactId={ID}
 				anchor={anchor}
 				at={{ x: 10, y: 10 }}
-				bounds={{ width: 800, height: 600 }}
+				bodyRef={{ current: "" }}
 				onDone={onDone}
 				onCancel={onCancel}
 			/>,

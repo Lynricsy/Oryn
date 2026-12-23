@@ -92,7 +92,7 @@ import { PresenceFaces } from "./PresenceFaces";
 import { Presenter } from "./Presenter";
 import { ShareControl } from "./SharePopover";
 import { UnsentComments } from "./UnsentComments";
-import { keepUnsentComment } from "./unsent-comments";
+import { type CommentDraft, useCommentDraft } from "./use-comment-draft";
 import { VersionHistory } from "./VersionHistory";
 import {
 	FrameErrorState,
@@ -121,13 +121,6 @@ function overlayAccent(): string {
 		.getPropertyValue("--brand")
 		.trim();
 	return v.length <= MAX_ACCENT_CHARS ? v : "";
-}
-
-/** 正在写的新评论：锚点与浮框位置（帧容器坐标）。 */
-interface CommentDraft {
-	anchor: ArtifactCommentAnchor;
-	at: { x: number; y: number };
-	bounds: { width: number; height: number };
 }
 
 export interface ArtifactViewerProps {
@@ -246,7 +239,6 @@ export function ArtifactViewer({
 	const [post, setPost] = useState<FramePost | null>(null);
 	// 页面最近一次报来的路径（帧内跳到别的页面后，整页锚点与图钉跟着它）
 	const [pagePath, setPagePath] = useState(ENTRY_PAGE);
-	const [draft, setDraft] = useState<CommentDraft | null>(null);
 	// 页面最近一次报来的选中元素（选择模式下在侧栏直接编辑它）
 	const [selection, setSelection] = useState<PageSelection | null>(null);
 	const selectionRef = useRef(selection);
@@ -359,7 +351,10 @@ export function ArtifactViewer({
 	const anchorPinsKey = JSON.stringify(
 		pinsShown && canAnchor && entry ? anchorPinsOf(commentThreads, entry) : [],
 	);
-	const shownDraft = activeMode === "comment" || canvasComments ? draft : null;
+	const comment = useCommentDraft(
+		artifactId,
+		activeMode === "comment" || canvasComments,
+	);
 	// 元素直接编辑（3.6）：整页里选择模式下有选中元素、或有没存上的改动时显示
 	const unsavedEdits = useHasUnsavedEdits(artifactId);
 	const editing =
@@ -380,25 +375,9 @@ export function ArtifactViewer({
 		if (typed) post?.({ kind: "anchor-pins", pins: JSON.parse(anchorPinsKey) });
 	}, [post, typed, anchorPinsKey]);
 
-	/** 评论框里还没提交的字（框自己更新）。 */
-	const commentBody = useRef("");
-	/** 切换模式、打开编辑器等连带收起评论框：写了的字转到「没发出的评论」里，不跟着丢。 */
-	const stashDraft = () => {
-		const body = commentBody.current.trim();
-		if (draft && body)
-			keepUnsentComment(artifactId, {
-				anchor: draft.anchor,
-				body,
-				error: new Error(t("artifacts.comments.boxClosed")),
-			});
-		commentBody.current = "";
-		setDraft(null);
-	};
-
 	function toggleMode(m: Exclude<SelectMode, null>) {
 		const entering = activeMode !== m;
 		setMode(entering ? m : null);
-		stashDraft();
 		setSelection(null);
 		setCanvasSelection(null);
 		if (entering && m === "comment" && commentsTab && !compact) {
@@ -416,7 +395,6 @@ export function ArtifactViewer({
 		}
 		if (activeMode) {
 			setMode(null);
-			stashDraft();
 			setSelection(null);
 			setCanvasSelection(null);
 			return true;
@@ -477,10 +455,9 @@ export function ArtifactViewer({
 	) => {
 		const box = frameBoxRef.current?.getBoundingClientRect();
 		if (!box) return;
-		setDraft({
-			anchor,
-			at: { x: client.x - box.left, y: client.y - box.top },
-			bounds: { width: box.width, height: box.height },
+		comment.start(anchor, {
+			x: client.x - box.left,
+			y: client.y - box.top,
 		});
 	};
 
@@ -529,12 +506,9 @@ export function ArtifactViewer({
 		else if (!isEditing(artifactId, el)) setSelection(null);
 	};
 
-	const draftRef = useRef(draft);
-	draftRef.current = draft;
-	/** 收起 `which` 这个评论框；提交返回时用户可能已经在给别的元素写评论，那个不能动。 */
+	const { draft } = comment;
 	const closeDraft = (which: CommentDraft) => {
-		if (draftRef.current !== which) return;
-		setDraft(null);
+		if (!comment.close(which)) return;
 		setSelection(null);
 		// 页面上的选中框随之清掉
 		post?.({ kind: "select-source", src: null });
@@ -606,7 +580,6 @@ export function ArtifactViewer({
 
 	const openEditor = () => {
 		setMode(null);
-		stashDraft();
 		setPresenting(false);
 		setOfficeOpen(artifactId);
 	};
@@ -1058,15 +1031,15 @@ export function ArtifactViewer({
 						}
 					>
 						{body}
-						{shownDraft && (
+						{draft && (
 							<CommentBox
+								key={draft.id}
 								artifactId={artifactId}
-								anchor={shownDraft.anchor}
-								at={shownDraft.at}
-								bounds={shownDraft.bounds}
-								bodyRef={commentBody}
-								onDone={() => closeDraft(shownDraft)}
-								onCancel={() => closeDraft(shownDraft)}
+								anchor={draft.anchor}
+								at={draft.at}
+								bodyRef={comment.bodyRef}
+								onDone={() => closeDraft(draft)}
+								onCancel={() => closeDraft(draft)}
 							/>
 						)}
 					</div>

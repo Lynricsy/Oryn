@@ -64,10 +64,12 @@ let officeEdit: boolean;
 // 提交评论时 POST 的锚点
 let postedAnchors: { path: string }[];
 
+let client: QueryClient;
+
 function wrap(node: ReactNode) {
-	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
-		<QueryClientProvider client={qc}>
+		<QueryClientProvider client={client}>
 			<MemoryRouter>{node}</MemoryRouter>
 		</QueryClientProvider>,
 	);
@@ -176,7 +178,7 @@ describe("ArtifactViewer", () => {
 	describe("帧内跳到子页后的整页评论（WR1-08）", () => {
 		// 挂载网页 artifact、进入评论模式；返回以帧的身份发消息的函数
 		async function mountInComment() {
-			wrap(<ArtifactViewer artifactId={ID} variant="page" />);
+			const view = wrap(<ArtifactViewer artifactId={ID} variant="page" />);
 			const frame = (await screen.findByTestId(
 				"artifact-frame",
 			)) as HTMLIFrameElement;
@@ -206,7 +208,7 @@ describe("ArtifactViewer", () => {
 						}),
 					);
 				});
-			return { frame, fromPage };
+			return { frame, fromPage, unmount: view.unmount };
 		}
 
 		// 在弹出的评论框里写一句并提交，返回 POST 的锚点路径
@@ -241,6 +243,129 @@ describe("ArtifactViewer", () => {
 			expect(await screen.findByTestId("comments-unsent")).toHaveTextContent(
 				"写了一半的评论",
 			);
+		});
+
+		describe("写到一半，评论框跟着收起", () => {
+			const li = {
+				path: "index.html",
+				src: 40,
+				tag: "li",
+				text: "第一条",
+				textOnly: true,
+				version: 3,
+				style: {
+					color: "#18181b",
+					"background-color": "#00000000",
+					"font-size": "28px",
+					"font-weight": "700",
+					"text-align": "left",
+					padding: "0px",
+					"border-radius": "0px",
+				},
+			};
+			const field = async () =>
+				within(await screen.findByTestId("comment-box")).getByRole("textbox");
+			/** 对着第一条写了半句。 */
+			async function writing() {
+				const versions = [3, 2, 1].map((version) => ({
+					version,
+					createdAt: NOW - 60_000,
+					author: "user",
+					size: 10,
+				}));
+				const base = vi.mocked(fetch).getMockImplementation();
+				vi.stubGlobal(
+					"fetch",
+					vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+						const url = input instanceof Request ? input.url : String(input);
+						return url.includes("/versions")
+							? Response.json({ versions })
+							: (base?.(input, init) as Promise<Response>);
+					}),
+				);
+				const opened = await mountInComment();
+				opened.fromPage({ kind: "select", selection: li, at: { x: 9, y: 9 } });
+				fireEvent.change(await field(), { target: { value: "写了一半" } });
+				return opened;
+			}
+
+			it("去看旧版本：字列在外面；回到最新版本时框还对着原来的元素，接着写", async () => {
+				await writing();
+				fireEvent.click(screen.getByTestId("artifact-version"));
+				await waitFor(() =>
+					expect(
+						document.querySelector('button[data-version="1"]'),
+					).toBeTruthy(),
+				);
+				fireEvent.click(
+					document.querySelector('button[data-version="1"]') as HTMLElement,
+				);
+				await screen.findByTestId("artifact-pinned");
+				expect(screen.queryByTestId("comment-box")).toBeNull();
+				expect(screen.getByTestId("comments-unsent")).toHaveTextContent(
+					"写了一半",
+				);
+				fireEvent.click(screen.getByRole("button", { name: "回到最新" }));
+				expect(await field()).toHaveValue("写了一半");
+				expect(screen.queryByTestId("comments-unsent")).toBeNull();
+				fireEvent.change(await field(), {
+					target: { value: "写了一半，写完" },
+				});
+				fireEvent.click(screen.getByTestId("comment-submit"));
+				await waitFor(() => expect(postedAnchors).toHaveLength(1));
+				expect(postedAnchors[0]).toMatchObject({
+					path: "index.html",
+					version: 3,
+					offset: 40,
+					tag: "li",
+				});
+			});
+
+			it("退出再进评论模式：接着写；这时点别的元素，原来的字不会写到它上面", async () => {
+				const { fromPage } = await writing();
+				fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+				fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+				expect(await field()).toHaveValue("写了一半");
+				fromPage({
+					kind: "select",
+					selection: { ...li, src: 80, text: "第二条" },
+					at: { x: 20, y: 20 },
+				});
+				expect(await field()).toHaveValue("");
+				expect(screen.getByTestId("comments-unsent")).toHaveTextContent(
+					"写了一半",
+				);
+			});
+
+			it("查看器卸载（关面板、换 artifact、换页）再打开：字还在，进评论模式接着写", async () => {
+				const view = await writing();
+				view.unmount();
+				wrap(<ArtifactViewer artifactId={ID} variant="panel" />);
+				expect(await screen.findByTestId("comments-unsent")).toHaveTextContent(
+					"写了一半",
+				);
+				fireEvent.click(await screen.findByTestId("artifact-mode-comment"));
+				expect(await field()).toHaveValue("写了一半");
+				expect(screen.queryByTestId("comments-unsent")).toBeNull();
+			});
+
+			it("artifact 在别处被删掉：字还能复制", async () => {
+				await writing();
+				detail = () =>
+					Response.json({
+						artifact: artifact({ deletedAt: NOW }),
+						version: 3,
+						head: 3,
+						files: [],
+						capabilities: [],
+						threads: [],
+					});
+				await act(() => client.invalidateQueries());
+				expect(await screen.findByTestId("comments-unsent")).toHaveTextContent(
+					"写了一半",
+				);
+				expect(screen.queryByTestId("comment-box")).toBeNull();
+			});
 		});
 
 		it("进入子页后直接点空白处：整页锚点的 path 是运行时报来的子页", async () => {
