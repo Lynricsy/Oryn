@@ -266,7 +266,7 @@ func TestDeliveryDropsOnlyWithheld(t *testing.T) {
 		assert.Equal(t, "CAT", got.Images[0]["data"])
 		assert.True(t, strings.HasPrefix(got.Message, "[未发送的图片：shot.png] 对比 [Image #1] 与 [未发送的图片]，见 [Attachment #2: notes.txt]、[Image #9]"), got.Message)
 		assert.Contains(t, got.Message, "- shot.png：没有包含这张图的全部打码")
-		assert.Contains(t, got.Message, "另有 1 张图片：无法确认")
+		assert.Contains(t, got.Message, "- 第 3 张图片：认不出它是哪个附件")
 		assert.Contains(t, got.Message, "重新添加图片")
 		assert.NotContains(t, got.Message, attShot)
 		assert.True(t, strings.HasSuffix(got.Message, "</oryn-attachments>"), "附件块在最后，网页据此显示")
@@ -353,6 +353,7 @@ type queueScene struct {
 func newQueueScene(t *testing.T) queueScene {
 	f := newFixture(t, Config{})
 	q := queueScene{f, f.thread(f.orb("ready"), StateIdle), fakeAgent(16), make(chan json.RawMessage, 4)}
+	f.s.recallWait = 0 // 用例在登记之后才扮演 Core 应答
 	attach(q.th, q.a, apigen.AgentStatusReady)
 	for id, name := range map[string]string{attShot: "shot.png", attCat: "cat.png", attNotes: "notes.txt"} {
 		require.NoError(t, f.st.Q.InsertAttachment(f.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &q.th.id, Name: name, Mime: "image/png", CreatedAt: 1}))
@@ -462,10 +463,9 @@ func TestWithheldRecallsAgentQueue(t *testing.T) {
 		other := q.recv()
 		q.answer(other, nil)
 		require.Len(t, sent.Images, 2)
-		if forget { // 控制面重启过：不记得内联图片是哪个附件
-			q.th.mu.Lock()
-			q.th.sentRefs = nil
-			q.th.mu.Unlock()
+		if forget { // 升级前发出的：没有登记内联图片是哪个附件
+			_, err := q.st.DB.Exec("DELETE FROM sent_images")
+			require.NoError(t, err)
 		}
 		q.redact()
 		get := q.recv()
@@ -497,7 +497,7 @@ func TestWithheldRecallsAgentQueue(t *testing.T) {
 	}
 	t.Run("插话", func(t *testing.T) { run(t, "steer", "steering", false) })
 	t.Run("后续消息", func(t *testing.T) { run(t, "follow_up", "followUp", false) })
-	t.Run("控制面重启过", func(t *testing.T) { run(t, "steer", "steering", true) })
+	t.Run("没有写出时的登记", func(t *testing.T) { run(t, "steer", "steering", true) })
 	t.Run("上一轮的收尾迟到", func(t *testing.T) {
 		q := newQueueScene(t)
 		q.send("follow_up", "看", attShot)
@@ -543,7 +543,7 @@ func TestWithheldRecallsLookalikes(t *testing.T) {
 			assert.Equal(t, "prompt", again.Type)
 			assert.Empty(t, again.Images)
 			assert.Contains(t, again.Message, "看这张")
-			assert.Contains(t, again.Message, "另有 1 张图片：无法确认")
+			assert.Contains(t, again.Message, "- 第 1 张图片：认不出它是哪个附件")
 			assert.NotContains(t, again.Message, "shot.png", "不说成是哪一张")
 			q.answer(again, nil)
 		}

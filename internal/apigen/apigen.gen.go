@@ -6659,6 +6659,27 @@ func (e WithheldAttachmentsSource) Valid() bool {
 	}
 }
 
+// Defines values for WithheldRecallStatus.
+const (
+	RecallStatusPending WithheldRecallStatus = "pending"
+	RecallStatusRead    WithheldRecallStatus = "read"
+	RecallStatusUnknown WithheldRecallStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the WithheldRecallStatus enum.
+func (e WithheldRecallStatus) Valid() bool {
+	switch e {
+	case RecallStatusPending:
+		return true
+	case RecallStatusRead:
+		return true
+	case RecallStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkItemCreatedBy.
 const (
 	WorkItemCreatedByBot   WorkItemCreatedBy = "bot"
@@ -22750,6 +22771,9 @@ type WithheldAttachment struct {
 type WithheldAttachments struct {
 	Items []WithheldAttachment `json:"items"`
 
+	// Recalls agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送
+	Recalls []WithheldRecall `json:"recalls"`
+
 	// Redactions `items` 的标记对应的各次打码（`unsure:` 开头的除外）
 	Redactions []WithheldRedaction `json:"redactions"`
 
@@ -22792,6 +22816,27 @@ type WithheldChangedError struct {
 	// Withheld 一个输入框的不可发送记录。与草稿的 `rev` 无关
 	Withheld WithheldAttachments `json:"withheld"`
 }
+
+// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息
+type WithheldRecall struct {
+	CreatedAt int64 `json:"createdAt"`
+
+	// Images 没有遮住的图片的文件名
+	Images []string `json:"images"`
+	Key    string   `json:"key"`
+
+	// Message 正文开头，不含附件块
+	Message string `json:"message"`
+
+	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+	Status WithheldRecallStatus `json:"status"`
+
+	// SubagentID 收下它的子 agent；缺省是主 agent
+	SubagentID *string `json:"subagentId,omitempty"`
+}
+
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码
 type WithheldRedaction struct {
@@ -31500,6 +31545,9 @@ type ServerInterface interface {
 	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 	// (POST /api/v1/threads/{id}/composer-draft/derivations)
 	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
+	// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
+	DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string)
 	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/threads/{id}/composer-draft/withheld)
 	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -35163,6 +35211,12 @@ func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Req
 // RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 // (POST /api/v1/threads/{id}/composer-draft/derivations)
 func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
+// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
+func (_ Unimplemented) DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -52668,6 +52722,41 @@ func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// DismissWithheldRecall operation middleware
+func (siw *ServerInterfaceWrapper) DismissWithheldRecall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "recallKey" -------------
+	var recallKey string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "recallKey", chi.URLParam(r, "recallKey"), &recallKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "recallKey", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissWithheldRecall(w, r, id, recallKey)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WithholdComposerAttachments operation middleware
 func (siw *ServerInterfaceWrapper) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request) {
 
@@ -56010,6 +56099,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/recalls/{recallKey}", wrapper.DismissWithheldRecall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)

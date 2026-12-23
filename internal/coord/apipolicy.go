@@ -140,7 +140,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyBinary("use read_thread_file on the copy in the thread's orb")), "getAttachmentContent")
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
 	// 输入框草稿：主人还没发出的输入，助手不读也不写
-	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict",
+	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall",
 		"getHomeComposerDraft", "putHomeComposerDraft", "deleteHomeComposerConflict")
 	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation",
 		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments")

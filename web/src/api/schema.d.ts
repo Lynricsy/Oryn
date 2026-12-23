@@ -9380,6 +9380,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/composer-draft/recalls/{recallKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`） */
+        delete: operations["dismissWithheldRecall"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}": {
         parameters: {
             query?: never;
@@ -17080,6 +17101,8 @@ export interface components {
         };
         /** @description 一个输入框的不可发送记录。与草稿的 `rev` 无关 */
         WithheldAttachments: {
+            /** @description agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送 */
+            recalls: components["schemas"]["WithheldRecall"][];
             /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
             redactions: components["schemas"]["WithheldRedaction"][];
             /**
@@ -17095,6 +17118,23 @@ export interface components {
              */
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
+        };
+        /** @description 一条带着没有遮住的图、已经交给 agent 的消息 */
+        WithheldRecall: {
+            key: string;
+            /**
+             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @enum {string}
+             */
+            status: "pending" | "read" | "unknown";
+            /** @description 收下它的子 agent；缺省是主 agent */
+            subagentId?: string;
+            /** @description 正文开头，不含附件块 */
+            message: string;
+            /** @description 没有遮住的图片的文件名 */
+            images: string[];
+            /** Format: int64 */
+            createdAt: number;
         };
         /** @description 主人给子 agent 的一条插话 */
         SubagentSteer: {
@@ -36763,6 +36803,29 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissWithheldRecall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已收起 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

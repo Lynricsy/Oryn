@@ -23,6 +23,9 @@ export class WithheldModel {
 		at: number;
 	}[] = [];
 
+	/** agent 已经收下、没能确定撤回的消息 */
+	recalls: Schemas["WithheldRecall"][] = [];
+
 	private of(ref: string): Map<string, Mark> {
 		let m = this.marks.get(ref);
 		if (!m) {
@@ -247,7 +250,7 @@ export class WithheldModel {
 		const redactions = [...new Set(items.flatMap((i) => i.marks))]
 			.filter((m) => !m.startsWith("unsure:"))
 			.map((m) => this.describe(m));
-		return { rev: this.rev, items, redactions };
+		return { rev: this.rev, items, redactions, recalls: this.recalls };
 	}
 
 	has(ref: string): boolean {
