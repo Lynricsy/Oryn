@@ -188,7 +188,7 @@ func (s *Service) serveLink(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if !s.linkAdmissible(r.Context(), o) {
+		if !orbLinkAcceptable(o) {
 			return fmt.Errorf("orb %s is %s", o.ID, o.State)
 		}
 		orb, token = o, tok
@@ -216,19 +216,10 @@ func (s *Service) recheckToken(ctx context.Context, orbID, token string) error {
 	if o.ID != orbID {
 		return fmt.Errorf("token now belongs to orb %s", o.ID)
 	}
-	if o.DeletedAt != nil || !s.linkAdmissible(ctx, o) {
+	if o.DeletedAt != nil || !orbLinkAcceptable(o) {
 		return fmt.Errorf("orb %s is %s", o.ID, o.State)
 	}
 	return nil
-}
-
-// linkAdmissible 报告是否接下这台 orb 的 link：接受 link 的状态（orbLinkAcceptable），外加可能还带着不被同意降级密钥
-// 的 failed 工作 orb——只为在这条 link 上停掉 agent，onHello 停完即踢（orbd 断线不停 agent，见 envwithdraw.go）。
-func (s *Service) linkAdmissible(ctx context.Context, o db.Orb) bool {
-	if orbLinkAcceptable(o) {
-		return true
-	}
-	return o.State == StateFailed && len(s.envStale(ctx, o)) > 0
 }
 
 // ServeConn 在已建立的字节流上服务协调 orb 的 link（M9 协调宿主分册 H6）：conn 是 orynd 与它拉起的
@@ -526,13 +517,6 @@ func (s *Service) onHello(l *orbLink) {
 		return
 	}
 	if !orbLinkAcceptable(orb) {
-		if orb.State == StateFailed && !l.runner && !l.sandbox {
-			// failed 的 orb 不接受 link，但 orbd 断线时不停 agent：可能还带着不被同意降级密钥的 agent 先在这条 link 上停掉
-			// 再踢（如失败清理时 link 断开、超过连接超时后 orbd 才重连）。
-			if stale := s.envStale(ctx, orb); len(stale) > 0 {
-				s.stopEnvAgents(ctx, l, stale)
-			}
-		}
 		s.Kick(orb.ID, "orb is "+orb.State)
 		return
 	}
@@ -551,17 +535,6 @@ func (s *Service) onHello(l *orbLink) {
 			// 再进 ready（期间线程不向它发 agent.start）
 			if _, _, err := s.transition(ctx, orb.ID, StateReady, StateConnecting, map[string]any{"reason": "runner link"}); err != nil {
 				slog.Warn("runner 重连状态更新失败", "orb", orb.ID, "err", err)
-			}
-			if orb, err = s.Get(ctx, l.orbID); err != nil {
-				return
-			}
-		}
-	}
-	if orb.State == StateReady && !l.runner {
-		if stale := s.envStale(ctx, orb); len(stale) > 0 {
-			// 可能持有主人没有同意的环境变量降级密钥（AI 数据同意，见 envwithdraw.go）：退回 connecting，由本 link 重走 resume
-			if _, _, err := s.transition(ctx, orb.ID, StateReady, StateConnecting, map[string]any{"reason": envWithdrawReason, "providers": stale}); err != nil {
-				slog.Warn("收回环境变量降级密钥时状态更新失败", "orb", orb.ID, "err", err)
 			}
 			if orb, err = s.Get(ctx, l.orbID); err != nil {
 				return
@@ -646,9 +619,6 @@ func (s *Service) runPhase(l *orbLink) {
 	if err != nil || !moved {
 		return
 	}
-	// orb 上可能持有的环境变量降级 provider（AI 数据同意，见 envwithdraw.go）
-	tracked := envTracked(orb)
-	prevHeld, heldKnown := envHeldOf(orb)
 	// linkLost 处理 ctl 调用因 link 断开失败：退回 connecting（开始 hello 计时），若新 link 已 hello 则立即重来。
 	linkLost := func(during string) {
 		slog.Info(during+"期间 link 断开", "orb", l.orbID, "phase", phase)
@@ -656,14 +626,7 @@ func (s *Service) runPhase(l *orbLink) {
 			s.advance(l.orbID)
 		}
 	}
-	// fail 让本阶段进 failed：之前先停掉还带着不被同意降级密钥的 agent（换不了环境，如密钥已从密钥库删除、模型配置因此
-	// 渲染失败）。没能确认停下就断了 link 时不进 failed（failed 拒绝重连，而 orbd 断线不停 agent），退回 connecting 由新
-	// link 重来。
-	fail := func(reason string, held []string, known bool) {
-		if !s.stopEnvOnFailure(ctx, l, tracked, held, known) {
-			linkLost("停止 agent ")
-			return
-		}
+	fail := func(reason string) {
 		_, _, _ = s.transition(ctx, l.orbID, phase, StateFailed, map[string]any{"reason": reason})
 	}
 	gen := s.policyGeneration() // 读配置之前取代际：期间项目门禁被改时不写回旧策略（由 policyFor 按需重建）
@@ -673,7 +636,7 @@ func (s *Service) runPhase(l *orbLink) {
 		plan, err = s.setup.Plan(ctx, orb)
 		if err != nil {
 			slog.Warn("生成 setup 参数失败", "orb", l.orbID, "err", err)
-			fail(err.Error(), prevHeld, heldKnown)
+			fail(err.Error())
 			return
 		}
 	} else {
@@ -696,12 +659,6 @@ func (s *Service) runPhase(l *orbLink) {
 		plan.Params.DeferResume = new(true)
 	}
 	s.setPolicy(l.orbID, plan.Egress, gen)
-	// orbd 收到参数就会替换 setup 环境（应答丢失、脚本失败也一样），还没停掉的 agent 带着之前的环境：发出之前先把 orb 上
-	// 可能持有的降级 provider 记成之前的与本次下发的并集（不知道之前的就仍是不知道）。
-	held := append(slices.Clone(prevHeld), plan.EnvFallback...)
-	if tracked && heldKnown {
-		s.setEnvHeld(ctx, l.orbID, held, true)
-	}
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.SetupTimeout)
 	defer cancel()
 	var res apigen.LinkCtlSetupRunResult
@@ -712,7 +669,7 @@ func (s *Service) runPhase(l *orbLink) {
 			return
 		}
 		slog.Warn("setup / resume 失败", "orb", l.orbID, "phase", phase, "err", err)
-		fail(err.Error(), held, heldKnown)
+		fail(err.Error())
 		return
 	}
 	if method == apigen.MethodSetupRun && res.Ok && res.SetupRan {
@@ -757,36 +714,12 @@ func (s *Service) runPhase(l *orbLink) {
 				return
 			}
 			slog.Warn("推迟的 resume 失败", "orb", l.orbID, "phase", phase, "err", err)
-			fail(err.Error(), held, heldKnown)
+			fail(err.Error())
 			return
 		}
 		detail["resumeOk"] = rres.Ok
 		if linkedOK {
 			s.applyLinkedResults(ctx, l.orbID, planAt, rp.LinkedRepos, rres.LinkedRepos)
-		}
-	}
-	if tracked {
-		// 按最新的同意直接查（不从当前配置反推）：本次下发的 provider 在参数生成之后被撤回的，不进 ready，退回 connecting
-		// 按新同意重走一遍（重走时并集里仍有它，会停掉 agent）。
-		if hit := s.envUnconsented(ctx, plan.EnvFallback); len(hit) > 0 {
-			slog.Warn("orbs: 下发的环境变量降级密钥已不被同意，重走本阶段", "orb", l.orbID, "phase", phase, "providers", hit)
-			if _, moved, _ := s.transition(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": envWithdrawReason, "providers": hit}); moved {
-				s.advance(l.orbID)
-			}
-			return
-		}
-		stale := []string{envUnknown}
-		if heldKnown {
-			stale = s.envUnconsented(ctx, held)
-		}
-		if len(stale) > 0 {
-			// 之前的环境里有现在不被同意的密钥：新环境已生效，停掉还带着旧环境的 agent，进入 ready 后由线程服务重新拉起。
-			// 全部停下之后，orb 上只剩本次下发的。
-			if !s.stopEnvAgents(ctx, l, stale) {
-				linkLost("停止 agent ")
-				return
-			}
-			s.setEnvHeld(ctx, l.orbID, plan.EnvFallback, true)
 		}
 	}
 	if h := s.desktopHooksFor(l); h != nil {
@@ -874,14 +807,6 @@ func (s *Service) runPhase(l *orbLink) {
 				slog.Warn("同步关联仓库失败", "orb", l.orbID, "err", err)
 			}
 		}()
-	}
-	if ready && tracked {
-		// 复查到进 ready 之间同意又被撤回：WithdrawEnvKeys 那时看到的不是 ready，不会动它；这里按最新的同意再查一次
-		if cur, err := s.Get(ctx, l.orbID); err == nil && cur.State == StateReady {
-			if stale := s.envStale(ctx, cur); len(stale) > 0 {
-				s.reprepareForEnv(ctx, l.orbID, stale)
-			}
-		}
 	}
 }
 

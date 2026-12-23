@@ -20,8 +20,8 @@ type agyFakeR struct {
 
 func (f agyFakeR) Antigravity() http.Handler { return f.gw }
 
-// 内置路由（M50）：没同意 → 403 且网关收不到请求；同意后网关收到去掉前缀的路径、没有 Authorization / Cookie，
-// ctx 里是这台 orb 的身份（不可信标记取自策略）；Resolver 没有网关时 404。
+// 内置路由（M50）：网关收到去掉前缀的路径、没有 Authorization / Cookie，ctx 里是这台 orb 的身份（不可信标记取自策略）；
+// 没有同意记录也照常放行；Resolver 没有网关、或内置键不认识时 404。
 func TestBuiltinAntigravityRoute(t *testing.T) {
 	type seen struct {
 		path, auth, cookie, sess string
@@ -34,11 +34,11 @@ func TestBuiltinAntigravityRoute(t *testing.T) {
 		got = append(got, seen{r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Cookie"), r.Header.Get("X-Oryn-Agy-Session"), c, ok})
 		_, _ = io.WriteString(w, "ok")
 	})
-	consent := newConsent()
 	pol := Policy{Untrusted: true, Routes: map[string]Route{
-		BuiltinAntigravity: {Provider: BuiltinAntigravity, Builtin: BuiltinAntigravity},
+		BuiltinAntigravity: {Builtin: BuiltinAntigravity},
+		"unknown":          {Builtin: "unknown"},
 	}}
-	srv := httptest.NewServer(NewHandler("orb-a", agyFakeR{fakeR: fakeR{pol: pol, consent: consent}, gw: gw}))
+	srv := httptest.NewServer(NewHandler("orb-a", agyFakeR{fakeR: fakeR{pol: pol}, gw: gw}))
 	defer srv.Close()
 	call := func(url string) *http.Response {
 		t.Helper()
@@ -49,13 +49,8 @@ func TestBuiltinAntigravityRoute(t *testing.T) {
 		return resp
 	}
 
+	assert.Equal(t, http.StatusNotFound, call(srv.URL+"/llm/unknown/v1/chat/completions").StatusCode)
 	resp := call(srv.URL + "/llm/antigravity/v1/chat/completions")
-	require.Equal(t, http.StatusForbidden, resp.StatusCode)
-	assert.Equal(t, "ai_consent_required model:antigravity@antigravity.google", consentCode(t, resp))
-	assert.Empty(t, got, "没有同意时网关一个请求也收不到")
-
-	consent.set("model:antigravity@antigravity.google")
-	resp = call(srv.URL + "/llm/antigravity/v1/chat/completions")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Len(t, got, 1)
 	assert.Equal(t, seen{
@@ -63,7 +58,7 @@ func TestBuiltinAntigravityRoute(t *testing.T) {
 	}, got[0])
 
 	// 没有网关的 Resolver（模型目录等）：探测得到 404，不会转发到任何地方
-	srv2 := httptest.NewServer(NewHandler("orb-b", fakeR{pol: pol, consent: consent}))
+	srv2 := httptest.NewServer(NewHandler("orb-b", fakeR{pol: pol}))
 	defer srv2.Close()
 	resp = call(srv2.URL + "/llm/antigravity/v1/models")
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -76,14 +71,12 @@ type providerFakeR struct {
 
 func (f providerFakeR) ProviderHandler(key string) http.Handler { return f.lookup(key) }
 
-func TestManagedProviderConsent(t *testing.T) {
-	for key, host := range map[string]string{"stencil": "cloud.stencil.so", "anthropic": "api.anthropic.com", "openai-codex": "chatgpt.com"} {
+// 托管登录的提供商：不带客户端凭据交给网关，没有同意记录也照常放行。
+func TestManagedProviderRoute(t *testing.T) {
+	for _, key := range []string{"stencil", "anthropic", "openai-codex"} {
 		t.Run(key, func(t *testing.T) {
-			consent := newConsent()
-			pol := Policy{Untrusted: true, Routes: map[string]Route{key: {Provider: key, Builtin: key}}}
-			called := false
-			h := NewHandler("orb-a", providerFakeR{fakeR{pol: pol, consent: consent}, func(k string) http.Handler {
-				called = true
+			pol := Policy{Untrusted: true, Routes: map[string]Route{key: {Builtin: key}}}
+			h := NewHandler("orb-a", providerFakeR{fakeR{pol: pol}, func(k string) http.Handler {
 				require.Equal(t, key, k)
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					c, ok := LLMCallerFrom(r.Context())
@@ -101,13 +94,6 @@ func TestManagedProviderConsent(t *testing.T) {
 			req.Header.Set("Cookie", "c=1")
 			req.Header.Set("X-Api-Key", "client")
 			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			require.Equal(t, http.StatusForbidden, rec.Code)
-			assert.Contains(t, rec.Body.String(), "model:"+key+"@"+host)
-			assert.False(t, called)
-
-			consent.set("model:" + key + "@" + host)
-			rec = httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusNoContent, rec.Code)
 		})

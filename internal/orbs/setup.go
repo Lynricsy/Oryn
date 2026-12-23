@@ -20,7 +20,6 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -38,9 +37,6 @@ type SetupPlan struct {
 	ConfigHash string
 	// Withheld 是 runner 下发前因含形似密钥的内容被扣下、没有下发的全局 omp-home 文件（M21，见 planRunner）；orb 恒为空。
 	Withheld []agentcfg.Withheld
-	// EnvFallback 是 Params.Env 里以环境变量降级下发了真实密钥的 provider 键（按键排序）；runPhase 据此把 orb 上可能持有的
-	// 降级 provider 记进 orbs.env_fallback（见 envwithdraw.go）。协调宿主与 runner 恒为空。
-	EnvFallback []string
 }
 
 // SetupSource 为 orb 生成 setup / resume 参数。
@@ -106,9 +102,6 @@ type DefaultSetup struct {
 	// BotSkills 返回全部未归档 Bot 自己写的现行技能文件（M41；M44 起含专职 Bot，同上的路径 → 内容，bots.Service.SkillFiles）；
 	// 各 Bot 的技能前缀不同，会话只按 agent.start 的 skills 白名单加载自己的那一份。nil = 不下发。
 	BotSkills func(ctx context.Context) (map[string][]byte, error)
-	// AIConsent 是 AI 数据同意：环境变量降级的模型密钥只对主人已同意的 provider 下发到工作 orb（降级的密钥让 omp
-	// 直连上游，出站代理管不到）。nil = 一律不下发降级的密钥。
-	AIConsent aiconsent.Checker
 	// Builtins 返回控制面内置的模型 provider（M50 Antigravity 网关；没启用或没登录时为空），渲染 omp-home 时注入
 	// models.yml。nil = 没有。
 	Builtins func() []agentcfg.BuiltinProvider
@@ -586,11 +579,8 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 		}
 	}
 	if d.Home != nil {
-		opts := agentcfg.RenderOptions{EnvConsent: d.envConsent(ctx)}
-		if orb.Untrusted {
-			// 不可信 orb 的模型访问只走出站代理（/llm/）：环境变量降级会把真实的模型密钥放进 orb，关掉
-			opts = agentcfg.RenderOptions{NoEnvFallback: true}
-		}
+		// 不可信 orb 的模型访问只走出站代理（/llm/）：环境变量降级会把真实的模型密钥放进 orb，关掉
+		opts := agentcfg.RenderOptions{NoEnvFallback: orb.Untrusted}
 		home, rendered, _, err := d.renderHome(resolver, opts, nil)
 		if err != nil {
 			return plan, err
@@ -599,7 +589,6 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 			home = filterUntrustedMCP(home, allow)
 		}
 		p.OmpHome = home
-		plan.EnvFallback = slices.Sorted(slices.Values(rendered.EnvProviders))
 		// 环境变量降级的模型密钥优先于同名的 env 密钥与项目环境变量（模型供应商密钥只在全局）。
 		for k, v := range rendered.Env {
 			p.Env[k] = v
@@ -738,15 +727,6 @@ func RunnerProjectConfigOf(projects ProjectConfigs, projectID string, extra map[
 		return nil, withheld, nil
 	}
 	return &apigen.LinkCtlProjectConfig{Files: ompFiles(files, modes)}, withheld, nil
-}
-
-// envConsent 返回环境变量降级的同意判定：provider 没有上游主机，接收方 id 是 `model:<key>`（aiconsent.ModelRecipient）；
-// 本机 provider（ollama / lmstudio）不是第三方，照常降级。
-func (d *DefaultSetup) envConsent(ctx context.Context) func(string) bool {
-	return func(key string) bool {
-		id, third := aiconsent.ModelRecipient(key, "")
-		return !third || aiconsent.Check(ctx, d.AIConsent, id) == nil
-	}
 }
 
 // renderHome 读全局 omp-home 并按 opts 变换（models.yml 的密钥换成占位符、baseUrl 改写到出站代理），返回下发清单与

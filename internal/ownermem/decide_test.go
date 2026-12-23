@@ -7,14 +7,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
 )
@@ -29,10 +27,8 @@ type fakeDecide struct {
 	scores   map[string]float64 // 候选文本 -> 期望分（缺省 0）
 	volatile map[string]float64 // 候选文本 -> 易变状态的概率（Jev，缺省 0）
 	current  float64            // 问题问当前状态的概率（Jev）
-	// onRequest 在收到每个请求时调用（持锁，测试用来模拟请求途中撤回同意）
-	onRequest func()
-	keys      []string
-	bodies    []map[string]any
+	keys     []string
+	bodies   []map[string]any
 }
 
 func newFakeDecide(t *testing.T) *fakeDecide {
@@ -71,9 +67,6 @@ func newFakeDecide(t *testing.T) *fakeDecide {
 		default:
 			status = http.StatusNotFound
 		}
-		if f.onRequest != nil {
-			f.onRequest()
-		}
 		f.mu.Unlock()
 		time.Sleep(delay)
 		if status != http.StatusOK {
@@ -86,65 +79,22 @@ func newFakeDecide(t *testing.T) *fakeDecide {
 	return f
 }
 
-// decideEnv 的判断模型已同意（同意判定见 TestDecideRequiresConsent）。
+// decideEnv 没有任何同意记录：判断模型是主人自己配置的，照常调用。
 func decideEnv(t *testing.T) (*env, *fakeDecide) {
 	t.Helper()
-	return decideEnvWith(t, aiconsent.CheckerFunc(func(context.Context, string) error { return nil }))
+	return decideEnvModel(t, "gemini-decision-1")
 }
 
-func decideEnvWith(t *testing.T, consent aiconsent.Checker) (*env, *fakeDecide) {
-	t.Helper()
-	return decideEnvModel(t, consent, "gemini-decision-1")
-}
-
-func decideEnvModel(t *testing.T, consent aiconsent.Checker, model string) (*env, *fakeDecide) {
+func decideEnvModel(t *testing.T, model string) (*env, *fakeDecide) {
 	t.Helper()
 	e := newEnv(t, true, func(c *ownermem.Config) {
 		c.HTTP = &http.Client{Timeout: 300 * time.Millisecond}
-		c.AIConsent = consent
 	})
 	d := newFakeDecide(t)
 	key := "AQ.decide"
 	_, err := e.svc.PutDecideEndpoint(context.Background(), apigen.OwnerMemoryDecideUpdate{BaseURL: d.srv.URL, Model: model, APIKey: &key})
 	require.NoError(t, err)
 	return e, d
-}
-
-// TestDecideRequiresConsent：判断模型（gemini-decision-*，测试里的假服务在回环上，接收方按 Google 判定）须主人已同意；
-// 没有同意时不发请求、按 RRF 顺序给出并带同意错误；撤回后再次不发。
-func TestDecideRequiresConsent(t *testing.T) {
-	var granted atomic.Bool
-	const id = "memory-decide:generativelanguage.googleapis.com"
-	e, d := decideEnvWith(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
-		if r != id || !granted.Load() {
-			return &aiconsent.DeniedError{Recipient: r}
-		}
-		return nil
-	}))
-	count := func() int {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return len(d.bodies)
-	}
-	d.scores = map[string]float64{"甲": 0.1, "乙": 2.9}
-
-	res := e.svc.RerankTexts(context.Background(), "q", []string{"甲", "乙"})
-	assert.True(t, aiconsent.IsDenied(res.Err), res.Err)
-	assert.False(t, res.Reranked)
-	require.Len(t, res.Items, 2, "按 RRF 顺序给出")
-	assert.Equal(t, "甲", res.Items[0].Fact.Text)
-	assert.Zero(t, count(), "没有同意时判断模型一个请求也收不到")
-
-	granted.Store(true)
-	res = e.svc.RerankTexts(context.Background(), "q", []string{"甲", "乙"})
-	require.NoError(t, res.Err)
-	assert.True(t, res.Reranked)
-	assert.Equal(t, 1, count())
-
-	granted.Store(false)
-	res = e.svc.RerankTexts(context.Background(), "q", []string{"甲", "乙"})
-	assert.True(t, aiconsent.IsDenied(res.Err))
-	assert.Equal(t, 1, count(), "撤回之后不再发送")
 }
 
 // TestDecideRequestAndTiers:一次请求、每候选一个 score 题；按分数降序分档：≥2.0 正常、1.5–2.0 标注、<1.5 丢弃。
@@ -226,20 +176,15 @@ func TestDecideFallback(t *testing.T) {
 }
 
 // TestJevRequestShape：jev-* 走 TypeSafe（Bearer）；state 分字段放规则与主人的问题；每条候选一个 score 题（原文写在
-// instructions 对象里）和一个「易变状态」noul，另加一道「问当前状态」noul；接收方按 TypeSafe 判定同意。
+// instructions 对象里）和一个「易变状态」noul，另加一道「问当前状态」noul。
 func TestJevRequestShape(t *testing.T) {
-	var asked []string
-	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
-		asked = append(asked, r)
-		return nil
-	}), "jev-1.14.0")
+	e, d := decideEnvModel(t, "jev-1.14.0")
 	d.scores = map[string]float64{"甲": 2.5}
 	res := e.svc.RerankTexts(context.Background(), "主人住在哪", []string{"甲", "乙"})
 	require.NoError(t, res.Err)
 	require.True(t, res.Reranked)
 	require.Len(t, res.Items, 1)
 	assert.Equal(t, "甲", res.Items[0].Fact.Text)
-	assert.Equal(t, []string{"memory-decide:api.typesafe.ai"}, asked)
 
 	require.Len(t, d.bodies, 1)
 	assert.Equal(t, "Bearer AQ.decide", d.keys[0])
@@ -262,7 +207,7 @@ func TestJevRequestShape(t *testing.T) {
 // TestJevSupersede：问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为部分相关、排到后面；
 // 长期事实与没有时间的候选不受影响；问的不是当前状态时不降。
 func TestJevSupersede(t *testing.T) {
-	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(context.Context, string) error { return nil }), "jev-1.14.0")
+	e, d := decideEnvModel(t, "jev-1.14.0")
 	d.scores = map[string]float64{"新状态": 2.8, "旧状态": 2.9, "两天前": 2.7, "长期事实": 2.5, "没有时间": 2.6}
 	d.volatile = map[string]float64{"新状态": 0.9, "旧状态": 0.9, "两天前": 0.9, "长期事实": 0.1, "没有时间": 0.9}
 	texts := []string{"旧状态", "长期事实", "新状态", "没有时间", "两天前"}
@@ -295,39 +240,18 @@ func TestJevSupersede(t *testing.T) {
 	assert.Equal(t, []bool{false, false, false, false, false}, partial)
 }
 
-// TestJevRevokeStopsRetry：Jev 收到 429 准备重试时主人撤回了同意，重试不再发出；按 RRF 顺序给出并带同意错误。
-func TestJevRevokeStopsRetry(t *testing.T) {
-	var granted atomic.Bool
-	granted.Store(true)
-	e, d := decideEnvModel(t, aiconsent.CheckerFunc(func(_ context.Context, r string) error {
-		if !granted.Load() {
-			return &aiconsent.DeniedError{Recipient: r}
-		}
-		return nil
-	}), "jev-1.14.0")
+// TestJevRetries：Jev 一直回 429 时按协议的策略重试 2 次，之后按 RRF 顺序给出并带错误。
+func TestJevRetries(t *testing.T) {
+	e, d := decideEnvModel(t, "jev-1.14.0")
 	d.mu.Lock()
 	d.status = http.StatusTooManyRequests
 	d.mu.Unlock()
-	sent := func() int {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		return len(d.bodies)
-	}
-
-	// 同意一直在：429 之后重试 2 次，共 3 次
 	res := e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
 	require.Error(t, res.Err)
-	assert.Equal(t, 3, sent())
-
-	// 第一次请求收到 429 之后撤回：重试前现查同意，不再外发
-	d.mu.Lock()
-	d.bodies = nil
-	d.onRequest = func() { granted.Store(false) }
-	d.mu.Unlock()
-	res = e.svc.RerankTexts(context.Background(), "q", []string{"甲"})
-	assert.True(t, aiconsent.IsDenied(res.Err), res.Err)
 	assert.False(t, res.Reranked)
-	assert.Equal(t, 1, sent(), "撤回之后不再外发")
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	assert.Len(t, d.bodies, 3)
 }
 
 // TestRecallTiersAndSources：recall_memory 的结果带出处（主人陈述 / 角色未确认 / 明确记忆 / 来源未确认）与分档标注；

@@ -39,6 +39,7 @@ type policyResolver struct {
 	egress.NoMemory     // 没有记忆通道
 	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
+	egress.NoWebConsent // 没有正向代理
 	egress.ProviderHandlerFunc
 	routes map[string]egress.Route
 }
@@ -55,10 +56,6 @@ func (policyResolver) GitHubTokenRejected(string) {}
 // 目录运行没有 GitHub 路由，不会出现 GitHub 写操作。
 func (policyResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "" }
 func (policyResolver) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
-
-// AIConsent 实现 egress.ConsentLookup：目录运行（`omp models`）只列出模型、不带主人的任何数据，不是同意要管的出站；
-// 接收方清单本身要靠目录推导，在同意之前也必须能跑。
-func (policyResolver) AIConsent(string) error { return nil }
 
 // serveEgress 在 ln 上提供 egress 代理；调用方负责 Close 返回的 server（同时关闭 ln）。
 func serveEgress(ln net.Listener, r vaultResolver, routes map[string]egress.Route, lookup egress.ProviderHandlerFunc) *http.Server {
