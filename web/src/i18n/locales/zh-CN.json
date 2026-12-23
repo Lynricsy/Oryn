@@ -1719,6 +1719,7 @@
 		"impact": {
 			"turn": "正在进行的回合会等它结束才开始搬迁；期间发出的新消息先暂存，搬完后发送。",
 			"services": "受管服务会在新 orb 上重启，进程里的内存状态和没保存的数据会丢失。",
+			"processes": "开始拍快照后，桌面应用、终端和服务里仍在运行的程序再写的内容不会带到新 orb，请先让它们停下或写完。文件面板里的保存会等更换结束再写到新 orb；等太久会提示没有保存，内容留在编辑器里。",
 			"browser": "桌面浏览器会关闭，在新 orb 上重新打开（Profile 先保存）。",
 			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
 		},
@@ -2490,7 +2491,7 @@
 		"reauth_failed": "密码或验证码错误，请重新输入（验证码只能用一次，等下一个）",
 		"passkey_reauth_failed": "Passkey 验证没通过，请重试或换一把 Passkey",
 		"passkey_cloned": "这把 Passkey 的签名计数回退，疑似被复制。请换一把验证，并考虑删除它",
-		"orb_swapping": "这台 orb 正在更换规格，等搬迁结束或取消后再试",
+		"orb_swapping": "这台 orb 正在更换，这次操作没有执行；等更换结束后再试",
 		"swap_unsupported": "这台 orb 不能更换规格（runner、box、助手的电脑、协调 orb、沙箱、预热池 orb，或上面没有工作线程）",
 		"swap_cross_provider": "这台服务器暂不支持换到其它 provider，请选同一个 provider 的规格",
 		"swap_same_type": "已经是这个规格了",

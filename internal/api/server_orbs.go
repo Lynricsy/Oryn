@@ -66,6 +66,10 @@ func writeOrbHTTPErr(w http.ResponseWriter, err error, bg bool) {
 		WriteError(w, http.StatusServiceUnavailable, "orb_unavailable", err.Error())
 	case errors.Is(err, context.Canceled):
 		// 客户端已离开
+	case errors.Is(err, orbs.ErrSwapping):
+		WriteError(w, http.StatusConflict, "orb_swapping", "这台 orb 正在更换，这次改动没有写入；等更换结束后再试")
+	case errors.Is(err, orbs.ErrThreadNotOnOrb):
+		WriteError(w, http.StatusBadRequest, "invalid_request", "thread 不是该 orb 上的线程")
 	default:
 		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
 	}

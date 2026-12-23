@@ -154,6 +154,11 @@ type Orbs interface {
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))
 	HandleStream(t string, fn func(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream))
 	Subscribe(fn func(OrbEvent))
+	// CloseWrites / OpenWrites / BeginThreadWrite 是 orb 的写入口（internal/orbs/writegate.go）：更换环境从拍快照之前到
+	// 改绑或失败之后关着它。
+	CloseWrites(orbID string) bool
+	OpenWrites(orbID string, moved bool)
+	BeginThreadWrite(ctx context.Context, orbID, threadID string) (t db.Thread, done func(), err error)
 	TouchUser(ctx context.Context, orbID string)
 	TouchAgent(ctx context.Context, orbID string)
 	// SetQuiescence 注册冻结 / 停机闸门（契约 §1 TryQuiesce）：fn 持有该 orb 全部线程的锁确认静止后调用 commit
