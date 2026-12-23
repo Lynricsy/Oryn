@@ -20,12 +20,8 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import {
-	type AskField,
-	secrecyOf,
-	useAskDraft,
-	withOptions,
-} from "../../state/ask-drafts";
+import { type AskField, useAskDraft } from "../../state/ask-drafts";
+import { secrecyOf, withOptions } from "../../state/ask-secrecy";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
