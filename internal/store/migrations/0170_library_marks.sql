@@ -62,8 +62,8 @@ BEGIN
 END;
 -- +goose StatementEnd
 
--- 整个输入框的记录一起留下：文件的来源关系要经过它的条目 key 与别的附件才连得起来。还有 fork 时归 fork（上面那个触发器），等最后一个
--- 也删掉再留下。文件都没了之后由定期清理删掉（DeleteOrphan*）。
+-- 整个输入框的记录一起留下：文件的来源关系要经过它的条目 key 与别的附件才连得起来。派线程时从文件库复制出去的附件归那个线程，同样还在。
+-- 还有 fork 时归 fork（上面那个触发器），等最后一个也删掉再留下。文件都没了之后由定期清理删掉（ListOrphanMarkScopes）。
 -- +goose StatementBegin
 CREATE TRIGGER library_marks_outlive_thread BEFORE DELETE ON threads
 WHEN NOT EXISTS (SELECT 1 FROM threads AS t WHERE t.id <> OLD.id
@@ -71,12 +71,18 @@ WHEN NOT EXISTS (SELECT 1 FROM threads AS t WHERE t.id <> OLD.id
 BEGIN
     UPDATE attachment_lineage SET thread_id = NULL
     WHERE thread_id = OLD.id AND scope IN (
-        SELECT l.scope FROM attachment_lineage AS l JOIN assistant_files AS f ON f.id IN (l.child, l.parent) WHERE l.thread_id = OLD.id
-        UNION SELECT w.scope FROM withheld_attachments AS w JOIN assistant_files AS f ON f.id = w.ref WHERE w.thread_id = OLD.id);
+        SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id = OLD.id
+          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id IN (l.child, l.parent))
+            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id IN (l.child, l.parent) AND a.thread_id IS NOT OLD.id))
+        UNION SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id = OLD.id
+          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref)
+            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref AND a.thread_id IS NOT OLD.id)));
     UPDATE withheld_attachments SET thread_id = NULL
     WHERE thread_id = OLD.id AND scope IN (
-        SELECT w.scope FROM withheld_attachments AS w JOIN assistant_files AS f ON f.id = w.ref WHERE w.thread_id = OLD.id
-        UNION SELECT l.scope FROM attachment_lineage AS l JOIN assistant_files AS f ON f.id IN (l.child, l.parent) WHERE l.thread_id IS NULL);
+        SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL
+        UNION SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id = OLD.id
+          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref)
+            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref AND a.thread_id IS NOT OLD.id)));
 END;
 -- +goose StatementEnd
 

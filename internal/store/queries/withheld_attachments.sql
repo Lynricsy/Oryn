@@ -87,13 +87,15 @@ WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < @before
   AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
     AND (d.child = l.child OR d.parent IN (l.child, l.parent)));
 
--- Records that outlived their conversation because of its library files (thread_id NULL), once none of those files exists.
+-- Records that outlived their conversation because of files used elsewhere (thread_id NULL), once none of those files exists.
 -- name: ListOrphanMarkScopes :many
 SELECT r.scope FROM (
     SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id IS NULL AND w.scope <> 'home'
     UNION SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL AND l.scope <> 'home') AS r
-WHERE NOT EXISTS (SELECT 1 FROM withheld_attachments AS w JOIN assistant_files AS f ON f.id = w.ref WHERE w.scope = r.scope)
-  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS l JOIN assistant_files AS f ON f.id IN (l.child, l.parent) WHERE l.scope = r.scope);
+WHERE NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.scope = r.scope
+    AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref) OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref)))
+  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS l WHERE l.scope = r.scope
+    AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id IN (l.child, l.parent)) OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id IN (l.child, l.parent))));
 
 -- name: DeleteOrphanMarks :exec
 DELETE FROM withheld_attachments WHERE scope = @scope AND thread_id IS NULL;

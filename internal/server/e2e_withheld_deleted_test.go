@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 文件库的文件不随对话删除。在某个对话里打过码、再把那个对话删掉，别的对话里没遮住的那份仍不可发送（T28，迁移 0170）。
@@ -36,10 +39,13 @@ func (s *stack) doomed(kind string) (id string, remove func()) {
 	return id, func() { s.rest("DELETE", "/api/v1/threads/"+id, nil, nil, 204) }
 }
 
-// uploadLibraryItem 把文件传进 owner 的文件库；key 是它在输入框里的条目，空 = 不是输入框传的。
+// uploadLibraryItem 把文件传进 owner 的文件库（空 = 还没归属）；key 是它在输入框里的条目，空 = 不是输入框传的。
 func (s *stack) uploadLibraryItem(owner, name, key string, data []byte) string {
 	s.t.Helper()
-	q := url.Values{"name": {name}, "threadId": {owner}}
+	q := url.Values{"name": {name}}
+	if owner != "" {
+		q.Set("threadId", owner)
+	}
 	if key != "" {
 		q.Set("itemKey", key)
 	}
@@ -142,15 +148,72 @@ func TestE2EWithheldFamilyOutlivesConversation(t *testing.T) {
 	orig := s.uploadLibraryItem(id, "shot.png", "o", []byte("\x89PNG\r\n\x1a\noriginal"))
 	derive(id, "arrow", false, "o", orig)
 	arrow := s.uploadLibraryItem(id, "arrow.png", "arrow", []byte("\x89PNG\r\n\x1a\narrow"))
+	derive(id, "crop", false, "arrow", arrow)
+	crop := s.uploadLibraryItem(id, "crop.png", "crop", []byte("\x89PNG\r\n\x1a\ncrop"))
 	unrelated := s.uploadLibraryItem(id, "cat.png", "cat", []byte("\x89PNG\r\n\x1a\ncat"))
 	remove()
 
 	derive(other, "copy", true, orig)
+	covered := s.uploadLibraryItem(other, "shot-annotated.png", "copy", []byte("\x89PNG\r\n\x1a\ncovered"))
 	path := "/api/v1/threads/" + other + "/messages"
-	for i, f := range []string{orig, arrow} {
+	for i, f := range []string{orig, arrow, crop} {
 		assert.Equal(t, "attachment_withheld", s.restErr("POST", path, map[string]any{"message": "x", "key": "key-family-" + string(rune('a'+i)), "files": []string{f}}, 409))
 	}
-	s.rest("POST", path, map[string]any{"message": "x", "key": "key-family-cat", "files": []string{unrelated}}, nil, 202)
+	s.rest("POST", path, map[string]any{"message": "x", "key": "key-family-cat", "files": []string{unrelated, covered}}, nil, 202)
+}
+
+// 协调者派线程时把文件库的图复制成那个线程的附件：两边是同一份内容，之后打码两边都算数，对话与库文件都删掉也一样。
+func TestE2EWithheldCopiedIntoThread(t *testing.T) {
+	s, _ := newM9Stack(t)
+	id, remove := s.doomed("助手")
+	png := func(tail string) []byte { return []byte("\x89PNG\r\n\x1a\n" + tail) }
+	derive := func(child, parent string) {
+		s.rest("POST", "/api/v1/threads/"+id+"/composer-draft/derivations", map[string]any{
+			"child": child, "parents": []string{parent}, "redacted": true, "name": "shot-annotated.png", "seenRev": 0, "device": "devA",
+		}, nil, 200)
+	}
+	orig := s.uploadLibraryItem(id, "shot.png", "o", png("original"))
+	cat := s.uploadLibraryItem(id, "shot.png", "cat", png("cat"))
+	s.prompt(id, `hosttool create_thread {"prompt":"go","files":["`+orig+`","`+cat+`"]}`)
+	copies := map[string]string{} // 库文件 -> 线程附件
+	var thread string
+	for _, f := range []string{orig, cat} {
+		var att string
+		require.NoError(t, s.srv.Store.DB.QueryRow(`SELECT a.id, a.thread_id FROM attachments AS a JOIN assistant_files AS f ON f.sha256 = a.sha256 WHERE f.id = ?`, f).Scan(&att, &thread))
+		copies[f] = att
+	}
+	send := func(key string, att string, want int) {
+		t.Helper()
+		body := map[string]any{"message": "x", "key": "key-copied-" + key, "attachments": []string{att}}
+		if want == 409 {
+			assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+thread+"/messages", body, 409))
+		} else {
+			s.rest("POST", "/api/v1/threads/"+thread+"/messages", body, nil, 202)
+		}
+	}
+	send("before", copies[orig], 202)
+	derive("copy", orig)
+	covered := s.uploadLibraryItem(id, "shot-annotated.png", "copy", png("covered"))
+	send("orig", copies[orig], 409)
+	send("cat", copies[cat], 202)
+	// 打过码的那份复制过去照样发得出；又打一次码就缺了
+	s.prompt(id, `hosttool create_thread {"prompt":"go","files":["`+covered+`"]}`)
+	assert.Equal(t, "attachment_withheld", s.restErr("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"message": "x", "key": "key-copied-lib", "files": []string{orig}}, 409))
+	first := thread
+	var second string
+	require.NoError(t, s.srv.Store.DB.QueryRow(`SELECT a.id, a.thread_id FROM attachments AS a JOIN assistant_files AS f ON f.sha256 = a.sha256 WHERE f.id = ?`, covered).Scan(&second, &thread))
+	send("covered", second, 202)
+	derive("copy2", orig)
+	send("covered-again", second, 409)
+	thread = first
+
+	remove()
+	for _, f := range []string{orig, cat, covered} {
+		s.rest("DELETE", "/api/v1/assistant/files/"+f, nil, nil, 204)
+	}
+	s.srv.Attachments.GC(t.Context())
+	send("gone", copies[orig], 409)
+	send("gone-cat", copies[cat], 202)
 }
 
 // 留下的记录等文件都删掉才清理；还剩一份就都留着。
@@ -201,35 +264,62 @@ func TestE2EWithheldDeletedConversationRealOmp(t *testing.T) {
 	}
 }
 
-// 共享的文件正排在对话 B 的 agent 那里，主人在对话 A 里给它打码：B 的也撤回，只去掉那张图。
+// 文件库的图正排在别的对话的 agent 那里，主人在另一个输入框里给它打码：那边的也撤回，只去掉那张图；同名但不同源的图照常。
 func TestE2EWithheldSharedFileElsewhereRealOmp(t *testing.T) {
-	r := newCoordRig(t, coretest.PinnedOmp(t, "../.."), "助手")
-	s := r.stack
-	var files []string
-	var images []any
-	for _, hue := range []string{"red", "green"} {
-		f := s.uploadLibraryAs(r.id, hue+".png", swatch(hue))
-		s.rest("PATCH", "/api/v1/assistant/files/"+f, map[string]any{"scope": "shared"}, nil, 200)
-		files = append(files, f)
-		images = append(images, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch(hue)), "orynRef": f})
-	}
-	got := r.cmd(map[string]any{"type": "steer", "message": "look.", "images": images, "orynFiles": files})
-	require.Equal(t, true, got["success"], "%v", got)
-	other, _ := s.doomed("助手")
-	s.withhold(other, files[:1], []string{"m1"})
-	require.Eventually(t, func() bool {
-		rows, err := s.srv.Store.Q.ListSentImages(t.Context(), r.id)
-		if err != nil {
-			return false
-		}
-		for _, row := range rows {
-			if bytes.Contains([]byte(row.Refs), []byte(files[0])) {
-				return false
+	omp := coretest.PinnedOmp(t, "../..")
+	for _, kind := range []string{"助手", "Space", "普通线程", "普通线程/离线时打码", "子 agent"} {
+		t.Run(kind, func(t *testing.T) {
+			var r *steerRig
+			coord := kind == "助手" || kind == "Space"
+			if coord {
+				r = newCoordRig(t, omp, kind)
+			} else {
+				r = newSteerRig(t, map[bool]string{true: "Scout", false: "main"}[kind == "子 agent"])
 			}
-		}
-		return true
-	}, 10*time.Second, 20*time.Millisecond, "别的对话里的没有撤回")
-	assertOnlyGreen(t, r, files[0])
+			s := r.stack
+			var orig string
+			var refs []string
+			var images []any
+			for _, hue := range []string{"red", "green"} {
+				f := s.uploadLibraryItem("", "shot.png", "", swatch(hue))
+				s.rest("PATCH", "/api/v1/assistant/files/"+f, map[string]any{"scope": "shared"}, nil, 200)
+				if hue == "red" {
+					orig = f
+				}
+				if !coord { // 普通线程只能用复制过去的附件
+					var err error
+					f, err = s.srv.Library.CopyToAttachment(t.Context(), f, r.id, "home")
+					require.NoError(t, err)
+				}
+				r.att[hue] = f
+				refs = append(refs, f)
+				images = append(images, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch(hue)), "orynRef": f})
+			}
+			if kind == "子 agent" {
+				r.steer("Scout", "look.", "red", "green")
+				s.withhold("home", []string{orig}, []string{"m1"})
+				require.Equal(t, []string{"resent"}, r.outcomes())
+				r.steer("Scout", "THE-END")
+				got := r.read("Scout", "look.", "THE-END")
+				require.Len(t, got, 1)
+				assert.Equal(t, []string{"green"}, colours(got))
+				return
+			}
+			got := r.cmd(map[string]any{"type": "steer", "message": "look.", "images": images, map[bool]string{true: "orynFiles", false: "orynAttachments"}[coord]: refs})
+			require.Equal(t, true, got["success"], "%v", got)
+			if strings.HasSuffix(kind, "离线时打码") {
+				r.restart()
+				_, online := s.srv.Orbs.Ctl(r.orb)
+				require.False(t, online, "打码时 agent 应当还没连上")
+			}
+			s.withhold("home", []string{orig}, []string{"m1"})
+			require.Eventually(t, func() bool {
+				rows, err := s.srv.Store.Q.ListSentImages(t.Context(), r.id)
+				return err == nil && !slices.ContainsFunc(rows, func(m db.SentImage) bool { return strings.Contains(m.Refs, r.att["red"]) })
+			}, 30*time.Second, 20*time.Millisecond, "别的对话里的没有撤回")
+			assertOnlyGreen(t, r, r.att["red"])
+		})
+	}
 }
 
 // assertOnlyGreen 放行模型，要求它恰好读到一次「look.」、只带绿图，任何请求里都没有红图。
@@ -243,7 +333,7 @@ func assertOnlyGreen(t *testing.T, r *steerRig, withheld string) {
 		seen = nil
 		for _, m := range r.llm.last["main"] {
 			assert.NotContains(t, m.images, "red")
-			if bytes.HasPrefix([]byte(m.text), []byte("look.")) {
+			if strings.Contains(m.text, "look.") {
 				seen = append(seen, m)
 			}
 		}

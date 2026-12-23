@@ -252,7 +252,16 @@ func (f *lineageFamily) madeFrom(n lineageNode) (from []lineageNode, own bool) {
 		var keys []lineageNode
 		underived := false
 		for _, e := range f.edges {
-			if e.Kind != lineageSame || nodeOf(e.Scope, e.Parent) != n || e.Child == e.Parent {
+			if e.Kind != lineageSame || e.Child == e.Parent {
+				continue
+			}
+			if isFileRef(e.Child) { // 由控制面复制出来的（RecordCopy）：内容由原件决定，反过来不影响原件
+				if nodeOf(e.Scope, e.Child) == n {
+					return []lineageNode{nodeOf(e.Scope, e.Parent)}, false
+				}
+				continue
+			}
+			if nodeOf(e.Scope, e.Parent) != n {
 				continue
 			}
 			key := nodeOf(e.Scope, e.Child)
@@ -451,6 +460,17 @@ func RecordUpload(ctx context.Context, q *db.Queries, threadID, key, id, name st
 	}
 	return w.spread(ctx, []string{key})
 }
+
+// RecordCopy 登记控制面自己复制的文件：copied 与 orig 是同一份内容，此后任一份打码另一份也受影响。threadID 是要求复制的对话。
+func RecordCopy(ctx context.Context, q *db.Queries, threadID, copied, orig string, now int64) error {
+	w := withheldWriter{q: q, scope: threadID, now: now}
+	if _, err := w.link(ctx, copied, orig, lineageSame, "", false); err != nil {
+		return err
+	}
+	return w.spread(ctx, []string{copied})
+}
+
+func isFileRef(ref string) bool { return isAttachmentRef(ref) || isLibraryRef(ref) }
 
 // ValidItemKey 报告 key 是草稿附件条目的 key（不是附件或文件 id）。
 func ValidItemKey(key string) bool { return isItemKey(key) }
