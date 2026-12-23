@@ -33,21 +33,28 @@ func countCalls(calls []string, method string) int {
 	return n
 }
 
-// waitSent 反复触发最后一个定时器（没有就直接 flushInbox），直到主线收到一条收件消息。
+// waitSent 触发重查（最后一个定时器，没有就直接 flushInbox），直到主线收到一条收件消息。只在主线 agent 停下或接上之后
+// 触发：真实的重查间隔是 mainModeRetry，不会在一次启动、停止的途中反复来（那种情形见 TestRestrictedSlowStart）。
 func waitSent(t *testing.T, e *env, fa *fakeAfter, sent chan string) string {
 	t.Helper()
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if !fa.fireLast() {
-			e.c.flushInbox(e.ctx)
+		if _, known := e.th.AgentVariant(e.ctx, main.ID); known || e.th.AgentCold(e.ctx, main.ID) {
+			if !fa.fireLast() {
+				e.c.flushInbox(e.ctx)
+			}
 		}
 		select {
 		case text := <-sent:
 			return text
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	t.Fatal("主线没有收到收件消息")
+	v, known := e.th.AgentVariant(e.ctx, main.ID)
+	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、待投 %d、ctl 请求 %v",
+		v, known, e.th.AgentCold(e.ctx, main.ID), e.pendingInbox(), e.orbs.Calls())
 	return ""
 }
 
@@ -137,6 +144,41 @@ func TestRestrictedWaitsForStop(t *testing.T) {
 	assert.True(t, strings.HasPrefix(text, researchHeader), text)
 	starts := e.orbs.Starts(main.ID)
 	require.NotNil(t, starts[len(starts)-1].Variant)
+}
+
+// 受限 agent 启动得比重查间隔慢（协调宿主繁忙、文件库同步较久）时，重查不得把正在启动的它又停掉：否则每次重查都从头
+// 再来，收件一直投不出去。
+func TestRestrictedSlowStart(t *testing.T) {
+	e := newEnv(t, false)
+	fa := &fakeAfter{}
+	e.c.cfg.AfterFunc = fa.AfterFunc
+	sent := make(chan string, 8)
+	e.c.sentInbox = func(_, text string) { sent <- text }
+	main, err := e.c.EnsureMain(e.ctx, "")
+	require.NoError(t, err)
+	require.NoError(t, e.th.KeepWarm(e.ctx, main.ID))
+	require.Eventually(t, func() bool {
+		_, known := e.th.AgentVariant(e.ctx, main.ID)
+		return known
+	}, 10*time.Second, 20*time.Millisecond)
+
+	arrived, release := e.orbs.GateCall("agent.start")
+	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
+	require.True(t, fa.fireLast())
+	require.Eventually(t, func() bool { return e.th.AgentCold(e.ctx, main.ID) }, 10*time.Second, 5*time.Millisecond, "完整表的 agent 先停")
+	require.True(t, fa.fireLast(), "重查")
+	<-arrived
+	for range 3 {
+		require.True(t, fa.fireLast(), "启动在途时仍按间隔重查")
+	}
+	release()
+	text := waitSent(t, e, fa, sent)
+	assert.True(t, strings.HasPrefix(text, researchHeader), text)
+	assert.Equal(t, 1, countCalls(e.orbs.Calls(), "agent.stop"), "只停过完整表的那个")
+	starts := e.orbs.Starts(main.ID)
+	require.Len(t, starts, 2, "受限的 agent 只启动一次")
+	require.NotNil(t, starts[1].Variant)
+	assert.Equal(t, apigen.AgentVariantMainRestricted, *starts[1].Variant)
 }
 
 func TestRestrictedRejectsWriteTools(t *testing.T) {

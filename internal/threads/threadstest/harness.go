@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/agentlink"
@@ -1005,6 +1006,9 @@ type agentProc struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	done  chan struct{}
+	// ran 在 runAgent 返回后关闭；stopped 为真表示 agent.stop 已在停它（由 agent.stop 报 exited，runAgent 不再报）。
+	ran     chan struct{}
+	stopped atomic.Bool
 	// variant 是启动它的 agent.start 带的变体（M26；幂等应答回报它，与真实 orbd 相同）。
 	variant *string
 	// epoch 是它的进程代号（每个线程每次拉起加一），与 boot 组成 agent 流头的 proc。
@@ -1128,7 +1132,14 @@ func (d *Orbd) onRequest(ctx context.Context, method string, params json.RawMess
 		delete(d.agents, p.ThreadID)
 		d.mu.Unlock()
 		if a != nil {
+			a.stopped.Store(true)
 			a.kill()
+			// 与真实 orbd 一样，exited 是这一代进程的最后一条状态：先等 runAgent 收尾，免得它迟到的 ready 排在后面
+			select {
+			case <-a.ran:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		}
 		// 与真实 orbd 一样，停止应答前先上报 exited。
 		_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "exited", ExitCode: new(0)})
@@ -1267,21 +1278,25 @@ func (d *Orbd) agentStart(p apigen.LinkCtlAgentStartParams) (any, error) {
 		return nil, err
 	}
 	d.epochs[p.ThreadID]++
-	a := &agentProc{cmd: cmd, stdin: stdin, done: make(chan struct{}), variant: (*string)(p.Variant), epoch: d.epochs[p.ThreadID]}
+	a := &agentProc{cmd: cmd, stdin: stdin, done: make(chan struct{}), ran: make(chan struct{}), variant: (*string)(p.Variant), epoch: d.epochs[p.ThreadID]}
+	// 与真实 orbd 一样，starting 先于 agent.start 的应答；在登记之前发（持 d.mu），agent.stop 的 exited 不会抢到它前面
+	_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "starting"})
 	d.agents[p.ThreadID] = a
 	d.mu.Unlock()
 	go func() {
 		_ = cmd.Wait()
 		close(a.done)
 	}()
-	go d.runAgent(p, dir, a, stdout)
+	go func() {
+		defer close(a.ran)
+		d.runAgent(p, dir, a, stdout)
+	}()
 	go d.tail(p.ThreadID, dir)
 	return apigen.LinkCtlAgentStartResult{Pid: cmd.Process.Pid, Variant: a.variant}, nil
 }
 
 // runAgent 执行 C4 启动序列（ready → negotiate_protocol → initFrames），然后开 agent 流双向转发。
 func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentProc, stdout io.Reader) {
-	_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "starting"})
 	dec := omprpc.NewDecoder(stdout)
 	w := omprpc.NewWriter(a.stdin, omprpc.MaxReassembledBytes)
 	if _, err := dec.Next(); err != nil { // ready
@@ -1316,6 +1331,9 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 			frame["sessionDir"] = dir
 		}
 		if err := call(frame, fmt.Sprintf("init-%d", i)); err != nil {
+			if a.stopped.Load() {
+				return
+			}
 			code := 1
 			_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "exited", ExitCode: &code})
 			return

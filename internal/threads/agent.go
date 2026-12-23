@@ -393,7 +393,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		return
 	}
 	t.starting = true
-	t.variantKnown = false
+	t.variantKnown, t.startVariantSet = false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
@@ -444,6 +444,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
 	if prof != nil {
+		t.startVariant, t.startVariantSet = prof.Variant, true
 		profile := apigen.AgentProfileCoordinator
 		params.Profile, params.SystemPrompt = &profile, &prof.SystemPrompt
 		if prof.Web {
