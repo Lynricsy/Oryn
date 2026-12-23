@@ -46,7 +46,10 @@ type steerSeen struct {
 	images []string
 }
 
-var assignRe = regexp.MustCompile(`ASSIGN-([A-Za-z0-9]+)`)
+var (
+	assignRe = regexp.MustCompile(`ASSIGN-([A-Za-z0-9]+)`)
+	pauseRe  = regexp.MustCompile(`PAUSE[0-9]*`)
+)
 
 func (l *steerLLM) gate(name string) chan struct{} {
 	l.mu.Lock()
@@ -130,8 +133,10 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
-		if slices.ContainsFunc(msgs, func(m steerSeen) bool { return strings.Contains(m.text, "PAUSE") }) {
-			hold = l.gate(name + "/PAUSE") // 读完插话之后再停一次
+		for _, m := range msgs { // 读完带 PAUSE 的消息之后再停一次
+			if p := pauseRe.FindString(m.text); p != "" {
+				hold = l.gate(name + "/" + p)
+			}
 		}
 		select {
 		case <-hold:
@@ -207,10 +212,14 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
 		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\n", 200)
+	prompt := "SPAWN " + subs
+	if subs == "main" { // 不派子 agent，停住主会话
+		prompt = "ASSIGN-main"
+	}
 	var created struct {
 		Thread threadView `json:"thread"`
 	}
-	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "SPAWN " + subs, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": prompt, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
 	r.id = created.Thread.ID
 	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	for _, n := range strings.Split(subs, ",") {
@@ -221,7 +230,7 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 			}
 			if time.Since(asked) > 10*time.Second { // 那次请求赶在换地址之前：再说一遍
 				asked = time.Now()
-				r.cmd(map[string]any{"type": "prompt", "message": "SPAWN " + subs})
+				r.cmd(map[string]any{"type": "prompt", "message": prompt})
 			}
 			return false
 		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)

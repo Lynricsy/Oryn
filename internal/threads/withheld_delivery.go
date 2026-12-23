@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/omprpc"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 受理之后、交给 agent 之前主人才打码（T28）：没有发起方可以报错的消息（新建线程的首条提示词、放出的暂持消息）仍要发出，
@@ -28,6 +31,12 @@ import (
 
 // imageRefKey 是内联图片上的 Oryn 扩展字段：同一张图的附件 id、文件库文件 id，没有上传时是附件条目的 key。
 const imageRefKey = "orynRef"
+
+// recallAskTimeout 是撤回途中一次询问等多久：应答可能丢在半路，重复问结果相同。
+const recallAskTimeout = 5 * time.Second
+
+// recallFirstTimeout 是就绪后先撤回排队消息的时限：Core 不应答时不能让线程一直停着。
+const recallFirstTimeout = 20 * time.Second
 
 // frameImageRefs 取出帧里内联图片的来源（没有或格式不对的为空串），与 images 一一对应。
 func frameImageRefs(frame []byte) []string {
@@ -77,6 +86,24 @@ func withoutImageRefs(frame []byte) []byte {
 	}
 	m["images"], _ = json.Marshal(images)
 	out, _ := json.Marshal(m)
+	return out
+}
+
+// withImageRefs 把来源写回内联图片；个数对不上时不动。
+func withImageRefs(frame []byte, refs []string) []byte {
+	var f struct {
+		Images []map[string]json.RawMessage `json:"images"`
+	}
+	if json.Unmarshal(frame, &f) != nil || len(f.Images) != len(refs) {
+		return frame
+	}
+	for i, ref := range refs {
+		f.Images[i][imageRefKey], _ = json.Marshal(ref)
+	}
+	out, err := setFrameKeys(frame, map[string]any{"images": f.Images})
+	if err != nil {
+		return frame
+	}
 	return out
 }
 
@@ -287,6 +314,24 @@ func frameText(frame []byte) string {
 	return m.Message
 }
 
+// imageFiles 是 refs 里的图片附件，保持顺序。
+func (s *Service) imageFiles(ctx context.Context, refs []string) (out []string) {
+	for _, ref := range refs {
+		mime := ""
+		if isLibraryRef(ref) {
+			if f, err := s.st.Q.GetAssistantFile(ctx, ref); err == nil {
+				mime = f.Mime
+			}
+		} else if a, err := s.st.Q.GetAttachment(ctx, ref); err == nil {
+			mime = a.Mime
+		}
+		if strings.HasPrefix(mime, "image/") {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 // stripHeld 从已经带着附件块的帧里去掉不可发送的附件与内联图片，返回新的帧与说明；held 之外的照常。
 func (s *Service) stripHeld(ctx context.Context, frame []byte, held []string, unknown bool) ([]byte, string) {
 	text, block, _ := cutAttachmentBlock(frameText(frame))
@@ -329,6 +374,9 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	if !attachmentCommands[typ] {
 		return frame, nil
 	}
+	if p != nil && len(p.imageRefs) > 0 { // 没写出去、重新下发的
+		frame = withImageRefs(frame, p.imageRefs)
+	}
 	images := frameImageRefs(frame)
 	refs := slices.Concat(blockRefs(frameText(frame)), known(images))
 	ctx := context.Background()
@@ -355,6 +403,9 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 		s.warnOwner(t.id, note)
 		refs = slices.DeleteFunc(refs, func(r string) bool { return slices.Contains(held, r) })
 		images = frameImageRefs(frame)
+	}
+	if p != nil {
+		p.imageRefs = images
 	}
 	if typ == "steer_subagent" { // 它不进主会话的队列
 		return frame, s.noteSteerLocked(ctx, t, frame, refs, len(images), p)
@@ -415,6 +466,8 @@ func (s *Service) recallWithheld(threadID string) {
 	s.go_(func(ctx context.Context) {
 		s.revokeSteered(ctx, t)
 		if pending {
+			t.recallMu.Lock()
+			defer t.recallMu.Unlock()
 			s.recallQueued(ctx, t)
 		}
 	})
@@ -426,10 +479,76 @@ type coreQueued struct {
 	Images []json.RawMessage `json:"images"`
 }
 
+// recallFirstLocked 在 agent 就绪、放行排队的命令之前补一次撤回：断连、控制面重启期间打的码那时撤不回 Core 里排着的消息。返回真时
+// 命令先排着，撤回完由它下发。没有打码记录的线程不必问。调用方持有 t.mu 且 agent 就绪。
+func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
+	if t.recalling {
+		return true // 换了流：正在进行的那次会对着新的再来一遍
+	}
+	if !s.hasRedactions(ctx, t.id) {
+		return false
+	}
+	t.recalling = s.go_(func(ctx context.Context) {
+		s.revokeSteered(ctx, t)
+		for done := false; !done; {
+			t.mu.Lock()
+			agent := t.agent
+			t.mu.Unlock()
+			t.recallMu.Lock()
+			cctx, cancel := context.WithTimeout(ctx, recallFirstTimeout)
+			s.recallQueued(cctx, t)
+			cancel()
+			t.recallMu.Unlock()
+			t.mu.Lock()
+			if done = t.agent == agent || !t.agentReady(); done {
+				t.recalling = false
+				if t.agentReady() && !t.stopping {
+					s.dispatchReadyLocked(ctx, t)
+				}
+			}
+			t.mu.Unlock()
+		}
+	})
+	return t.recalling
+}
+
+// hasRedactions 报告线程有没有不可发送的记录，或没补发完的撤回；查不出时当作有。
+func (s *Service) hasRedactions(ctx context.Context, threadID string) bool {
+	marks, err := s.st.Q.ListWithheldMarks(ctx, threadID)
+	if err != nil || len(marks) > 0 {
+		return true
+	}
+	rows, err := s.st.Q.ListRecalledMessages(ctx, threadID)
+	return err != nil || len(rows) > 0
+}
+
+// recheckQueueLocked 在 Core 的排队区变化时重新判定：受理之后它还要先处理图片，打码那一刻可能还没排进去、列不出来。
+// 调用方持有 t.mu。
+func (s *Service) recheckQueueLocked(ctx context.Context, t *thread, frame []byte) {
+	if !bytes.Contains(frame, []byte(`"images"`)) && !bytes.Contains(frame, []byte("oryn-attachments")) || !s.hasRedactions(ctx, t.id) {
+		return
+	}
+	s.go_(func(ctx context.Context) {
+		t.recallMu.Lock()
+		defer t.recallMu.Unlock()
+		s.recallQueued(ctx, t)
+	})
+}
+
+// recallCall 是撤回途中问 Core 的一步，不等 t.recalling；proc 非空时只问这个 Core 进程。
+func (s *Service) recallCall(ctx context.Context, t *thread, frame []byte, proc string) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err // 正在退出：不再写出去，留给下次就绪
+	}
+	_, data, err := s.callWith(ctx, t, frame, &pendingCmd{recall: true, proc: proc})
+	return data, err
+}
+
 func (s *Service) recallQueued(ctx context.Context, t *thread) {
-	t.recallMu.Lock()
-	defer t.recallMu.Unlock()
-	_, data, err := s.call(ctx, t, []byte(`{"type":"get_queue"}`))
+	t.mu.Lock()
+	proc := t.rxProc
+	t.mu.Unlock()
+	data, err := s.recallAsk(ctx, t, []byte(`{"type":"get_queue"}`), proc)
 	if err != nil {
 		slog.Warn("threads: 读取 agent 的排队消息失败", "thread", t.id, "err", err)
 		return
@@ -441,6 +560,7 @@ func (s *Service) recallQueued(ctx context.Context, t *thread) {
 	if json.Unmarshal(data, &q) != nil {
 		return
 	}
+	skip := s.resumeRecalled(ctx, t, proc)
 	t.mu.Lock()
 	sent := slices.Clone(t.sentRefs)
 	t.mu.Unlock()
@@ -465,13 +585,16 @@ func (s *Service) recallQueued(ctx context.Context, t *thread) {
 		items    []coreQueued
 	}{{"steer", q.Steering}, {"followUp", q.FollowUp}} {
 		for _, e := range lane.items {
-			s.recallOne(ctx, t, lane.behavior, e, sent, held)
+			if slices.Contains(skip, e.ID) {
+				continue
+			}
+			s.recallOne(ctx, t, lane.behavior, proc, e, sent, held)
 		}
 	}
 }
 
 // recallOne 撤回一条排队消息：带着不可发送的附件，或有内联图片、却分不清发出的是哪一条（控制面重启过，或有几条正文相同、图不同）。
-func (s *Service) recallOne(ctx context.Context, t *thread, behavior string, e coreQueued, sent []sentMessage, held []string) {
+func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc string, e coreQueued, sent []sentMessage, held []string) {
 	refs := blockRefs(e.Text)
 	images := make([]string, len(e.Images))
 	from := slices.DeleteFunc(slices.Clone(sent), func(m sentMessage) bool {
@@ -484,14 +607,28 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior string, e c
 	if len(from) > 0 && same {
 		copy(images, from[0].imageRefs)
 		refs = append(refs, from[0].refs...)
+	} else if len(from) == 0 && len(e.Images) > 0 {
+		// 控制面重启过，内存里的记录没了：附件块里的图片与内联图片个数相同时按顺序一一对应（发送时就是这样排的）
+		if files := s.imageFiles(ctx, refs); len(files) == len(e.Images) {
+			copy(images, files)
+			unclear = false
+		}
+		for i, raw := range e.Images { // 内容认得出的以内容为准
+			var img apigen.ImageContent
+			if json.Unmarshal(raw, &img) != nil {
+				continue
+			}
+			if ref, err := s.identifyImage(ctx, t.id, img.Data); err == nil && ref != "" {
+				images[i] = ref
+				refs = append(refs, ref)
+				if more, err := s.st.Q.ListWithheldAmong(ctx, []string{ref}); err != nil || len(more) > 0 {
+					held = append(slices.Clone(held), ref)
+				}
+			}
+		}
+		unclear = slices.Contains(images, "")
 	}
 	if !unclear && !slices.ContainsFunc(refs, isHeld) {
-		return
-	}
-	remove, _ := json.Marshal(map[string]string{"type": "queue_remove", "queueId": e.ID})
-	if _, _, err := s.call(ctx, t, remove); err != nil {
-		// 模型刚好读到了它：收不回来
-		slog.Warn("threads: 排队中的消息没能撤回", "thread", t.id, "err", err)
 		return
 	}
 	imgs := make([]map[string]json.RawMessage, 0, len(e.Images))
@@ -511,18 +648,164 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior string, e c
 	frame, _ := json.Marshal(m)
 	mine := slices.DeleteFunc(slices.Clone(held), func(r string) bool { return !slices.Contains(refs, r) })
 	out, note := s.stripHeld(ctx, frame, mine, unclear)
-	p := &pendingCmd{cmdType: "prompt", unattended: true}
+	p := &pendingCmd{cmdType: "prompt", unattended: true, recall: true, recallKey: ids.New("rcl")}
 	// 几条的来源不一致时按主人的消息算：协调者不会因此误停主人的回合
 	if len(from) > 0 && !slices.ContainsFunc(from, func(m sentMessage) bool { return m.origin != from[0].origin || m.source != from[0].source }) {
 		p.origin, p.source = from[0].origin, from[0].source
+	}
+	out, err := setFrameKeys(out, map[string]any{"orynKey": p.recallKey})
+	if err == nil {
+		err = s.st.Q.InsertRecalledMessage(ctx, db.InsertRecalledMessageParams{Key: p.recallKey, ThreadID: t.id, QueueID: e.ID, Proc: proc, Message: e.Text, Frame: out, CreatedAt: s.now()})
+	}
+	if err != nil {
+		slog.Warn("threads: 记录要撤回的消息失败", "thread", t.id, "err", err)
+		if ctx.Err() != nil {
+			return // 正在退出：下次就绪再撤
+		}
+		// 照样撤回：没遮的图送出去的代价更大
+	}
+	if err := s.removeQueued(ctx, t, e.ID, proc, p.recallKey); err != nil {
+		slog.Warn("threads: 排队中的消息没能撤回", "thread", t.id, "err", err)
+		if !answerLost(err) && !agentGone(err) { // 模型刚好读到了它：收不回来。不知道结果的留着记录，就绪时再处理（resumeRecalled）
+			s.dropRecalled(p.recallKey)
+		}
+		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s.revokeDelivered(t.id, t.orbID, mine)
 	s.warnOwner(t.id, note)
-	if err := s.enqueueLocked(t, out, p); err != nil {
+	s.resendRecalledLocked(t, out, p)
+}
+
+// removeQueued 从 Core 的排队区移走一条。同一个 key 在一个 Core 进程里只执行一次、每次得到同一份应答，应答丢了可以放心再问。
+func (s *Service) removeQueued(ctx context.Context, t *thread, id, proc, key string) error {
+	frame, _ := json.Marshal(map[string]string{"type": "queue_remove", "queueId": id, "orynKey": key + "-rm"})
+	if _, err := s.recallAsk(ctx, t, frame, proc); err != nil {
+		return err
+	}
+	if err := s.st.Q.MarkRecalledMessageRemoved(context.WithoutCancel(ctx), db.MarkRecalledMessageRemovedParams{Key: key, Removed: 1}); err != nil {
+		slog.Warn("threads: 记录消息已移走失败", "thread", t.id, "err", err)
+	}
+	return nil
+}
+
+// recallAsk 问到有应答为止。
+func (s *Service) recallAsk(ctx context.Context, t *thread, frame []byte, proc string) (json.RawMessage, error) {
+	for {
+		once, stop := context.WithTimeout(ctx, recallAskTimeout)
+		data, err := s.recallCall(once, t, frame, proc)
+		stop()
+		if err == nil || !answerLost(err) || ctx.Err() != nil {
+			return data, err
+		}
+	}
+}
+
+// agentGone 报告命令因为 agent 进程已经退出而没有结果。
+func agentGone(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (strings.HasSuffix(e.Message, undeliveredError) || strings.HasSuffix(e.Message, agentExitedReason))
+}
+
+// answerLost 报告命令可能执行过、只是应答没有回来：流断开丢了帧，或等得太久。
+func answerLost(err error) bool {
+	var e *Error
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &e) && (e.Code == "timeout" || strings.HasSuffix(e.Message, framesLostReason))
+}
+
+// resendRecalledLocked 重新下发撤回的消息，被受理（或明确被拒绝）后删掉记录。调用方持有 t.mu。
+func (s *Service) resendRecalledLocked(t *thread, frame []byte, p *pendingCmd) {
+	p.beforeSend = func(t *thread, _ []byte) {
+		if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 2}); err != nil {
+			slog.Warn("threads: 记录撤回的消息已补发失败", "thread", t.id, "err", err)
+		}
+	}
+	p.after = func(_ *thread, env omprpc.Envelope, _ json.RawMessage) {
+		if undelivered(env) { // 确定没有执行过
+			if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 1}); err != nil {
+				slog.Warn("threads: 记录撤回的消息没有补发失败", "err", err)
+			}
+		}
+		if !undelivered(env) && !strings.HasSuffix(env.ErrorText(), agentExitedReason) && env.ErrorText() != framesLostReason { // 应答没回来的留着：带同一个 key 再发不会重复执行
+			s.dropRecalled(p.recallKey)
+		}
+	}
+	if err := s.enqueueLocked(t, frame, p); err != nil {
+		if agentGone(err) {
+			return // 记录还在，下次就绪时补发
+		}
 		slog.Warn("threads: 撤回的消息没能重新排队", "thread", t.id, "err", err)
 		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": err.Error(), "source": "oryn"})
 		s.out().Frame(t.id, notice)
 	}
+}
+
+// recallUnknownNotice 说明撤回到一半时 agent 重启、结果无从确认的消息。
+func (s *Service) recallUnknownNotice(ctx context.Context, message string) string {
+	text, _, _ := cutAttachmentBlock(message)
+	if r := []rune(strings.TrimSpace(text)); len(r) > 80 {
+		text = string(r[:80]) + "…"
+	}
+	if s.ownerLanguage(ctx) == apigen.En {
+		return "The agent restarted while a queued message with a redacted image was being taken back. It may or may not have been read, and was not sent again: " + text
+	}
+	return "正在撤回一条带着打码图片的排队消息时 agent 重启了，无法确认它有没有被读到，也没有重发：" + text
+}
+
+func (s *Service) dropRecalled(key string) {
+	if err := s.st.Q.DeleteRecalledMessage(context.Background(), key); err != nil {
+		slog.Warn("threads: 删除撤回的消息记录失败", "err", err)
+	}
+}
+
+// resumeRecalled 接着做上次没做完的撤回（控制面中途退出、应答没有回来）：再问一次移走了没有，移走了的重发。返回还没有结果的
+// queue id，这一次不要再动它们。
+func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (skip []string) {
+	rows, err := s.st.Q.ListRecalledMessages(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取撤回的消息失败", "thread", t.id, "err", err)
+		return nil
+	}
+	for _, r := range rows {
+		t.mu.Lock()
+		inFlight := false
+		for _, p := range t.pending {
+			inFlight = inFlight || p.recallKey == r.Key
+		}
+		t.mu.Unlock()
+		if inFlight {
+			continue
+		}
+		if r.Removed != 1 && r.Proc != proc {
+			// 换了 Core 进程：旧队列没有了，那条读没读到无从知道。不重发（会重复），也不能按旧编号去动新队列
+			s.dropRecalled(r.Key)
+			s.warnOwner(t.id, s.recallUnknownNotice(ctx, r.Message))
+			continue
+		}
+		var err error
+		if r.Removed == 0 {
+			err = s.removeQueued(ctx, t, r.QueueID, proc, r.Key)
+		}
+		if err != nil && (answerLost(err) || agentGone(err)) {
+			skip = append(skip, r.QueueID)
+			continue
+		}
+		if err != nil { // 当时没撤成，模型已经读到了
+			slog.Info("threads: 上次的撤回没有成功", "thread", t.id, "err", err)
+			s.dropRecalled(r.Key)
+			continue
+		}
+		if r.Proc != proc { // 收下它的进程已经不在：不自动发给新的，由主人决定
+			if s.returnToComposer(ctx, t.id, r.Message, frameImageRefs(r.Frame), returnedMain) {
+				s.dropRecalled(r.Key)
+			}
+			continue
+		}
+		skip = append(skip, r.QueueID)
+		t.mu.Lock()
+		s.resendRecalledLocked(t, r.Frame, &pendingCmd{cmdType: "prompt", unattended: true, recall: true, recallKey: r.Key})
+		t.mu.Unlock()
+	}
+	return skip
 }

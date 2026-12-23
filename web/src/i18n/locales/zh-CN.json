@@ -820,6 +820,9 @@
 		"sync": {
 			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
 			"changed": "草稿已变更或正在发送，请确认内容后再发送",
+			"returnedTitle": "已撤回、没有送达的消息",
+			"returnedHint": "收下它的 agent 会话已经结束，没有自动重发。由你决定要不要再发",
+			"returnedHintSubagent": "子 agent {{id}} 原来的会话已经结束，没有自动重发。由你决定发给谁",
 			"conflictTitle": "另一台设备有一份不同的草稿",
 			"conflictTitleSelf": "这台设备有一份没能同步的草稿",
 			"conflictHint": "两边都改了草稿。选择把它放在哪里，不会自动合并",
