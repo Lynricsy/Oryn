@@ -597,6 +597,7 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 	}
 	args = append(args, "--shm-size", "1g")
 	if sb == nil {
+		args = append(args, "--tmpfs", orbTmpfs(memBytes))
 		// 沙箱不加：它的 link 经中继，不需要访问宿主。
 		args = append(args, "--add-host", "host.docker.internal:host-gateway")
 	}
@@ -754,6 +755,17 @@ func (d *Docker) hupOrbd(ctx context.Context, orbID string, out io.Writer) {
 	if err := d.run(ctx, out, nil, "exec", orbID, "pkill", "-HUP", "-x", "orbd"); err != nil {
 		fmt.Fprintf(out, "oryn: 通知 orbd 重连失败（忽略）: %v\n", err)
 	}
+}
+
+// orbTmpfs 是 orb 的 /tmp 的 --tmpfs 参数：构建与测试的临时文件不落盘（同 Firecracker，见 guestinit），上限为内存的一半。
+// 占用计入容器内存，停机后清空，不进快照。不限内存的类型不写 size，内核缺省为宿主内存的一半。
+// docker 的 --tmpfs 缺省带 noexec，要显式给 exec：go test、bun 等会在 /tmp 里执行刚编译的程序。
+func orbTmpfs(memBytes int64) string {
+	spec := "/tmp:exec,mode=1777"
+	if memBytes > 0 {
+		spec += ",size=" + strconv.FormatInt(memBytes/2, 10)
+	}
+	return spec
 }
 
 func (d *Docker) pause(ctx context.Context, j Job, out io.Writer) error {
