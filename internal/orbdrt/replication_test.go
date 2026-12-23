@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/sessiondigest"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
@@ -73,6 +75,9 @@ type replEnv struct {
 	callMu sync.Mutex
 	calls  map[string]int
 	hits   int
+
+	// oldOrbd 去掉 entries.cursors 应答里的校验值：旧守护进程不认识它，其余行为与现在的相同。
+	oldOrbd bool
 }
 
 const replMain = "2026-01-01_main.jsonl"
@@ -108,6 +113,11 @@ func newReplEnv(t *testing.T) *replEnv {
 		var res any
 		var err error
 		e.handle(method, func() { res, err = e.orbs.reqs[method](ctx, "orb-test", params) })
+		if cur, ok := res.(apigen.LinkCtlEntriesCursorsResult); ok && e.oldOrbd {
+			for i := range cur.Cursors {
+				cur.Cursors[i].Digest = nil
+			}
+		}
 		return res, true, err
 	}
 	e.cp.extraNotify = func(method string, params json.RawMessage) bool {
@@ -147,12 +157,12 @@ func (e *replEnv) handle(method string, call func()) {
 	time.Sleep(fault.hold)
 	restore()
 	e.mu.RUnlock()
-	e.callMu.Lock()
-	e.hits++
-	e.callMu.Unlock()
 	if fault.after != nil {
 		fault.after()
 	}
+	e.callMu.Lock()
+	e.hits++
+	e.callMu.Unlock()
 }
 
 // arm 从现在起重新计数并装上故障。
@@ -192,17 +202,17 @@ func (e *replEnv) restartCP() {
 	e.cp.killLink()
 }
 
-// startOrbd 起一个守护进程并登记线程；返回停掉它的函数。
+// startOrbd 起一个守护进程并登记线程；返回停掉它的函数（停完才返回，不留下连接）。
 func (e *replEnv) startOrbd() (stop func()) {
 	e.t.Helper()
-	rt := startRuntime(e.t, e.cp, func(c *Config) {
+	rt, stop := startStoppableRuntime(e.t, e.cp, func(c *Config) {
 		c.Home = e.home
 		c.PollInterval = 50 * time.Millisecond
 		c.ReconcileInterval = 50 * time.Millisecond
 	})
 	require.NoError(e.t, rt.reg.add(thread1, e.dir))
-	th := rt.thread(thread1, e.dir)
-	return func() { th.cancel() }
+	rt.thread(thread1, e.dir)
+	return stop
 }
 
 // rewrite 像 Core 一样写临时文件再改名换上。
@@ -255,6 +265,13 @@ func (e *replEnv) rows(file string) []replRow {
 	return out
 }
 
+func (e *replEnv) digest(file string) (d string) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	_ = e.st.DB.QueryRow(`SELECT digest FROM entry_cursors WHERE thread_id = ? AND file = ?`, thread1, file).Scan(&d)
+	return
+}
+
 func (e *replEnv) state(file string) (offset, state, rev int64) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -267,6 +284,10 @@ func (e *replEnv) state(file string) (offset, state, rev int64) {
 func (e *replEnv) settled(file string) {
 	e.t.Helper()
 	want := e.onDisk(file)
+	d := sessiondigest.New()
+	for _, l := range want {
+		d.Add([]byte(l))
+	}
 	size := int64(len(strings.Join(want, "\n")) + 1)
 	var got []string
 	ok := assert.Eventually(e.t, func() bool {
@@ -284,6 +305,7 @@ func (e *replEnv) settled(file string) {
 		off, state, _ := e.state(file)
 		require.Failf(e.t, "未收敛", "offset=%d size=%d state=%d", off, size, state)
 	}
+	require.Equal(e.t, d.Sum(), e.digest(file), "游标上的校验值与文件相同")
 }
 
 // seed 直接写库，造出旧版控制面留下的状态；游标在文件末尾，state 同迁移 0170 的标记。
@@ -353,10 +375,11 @@ func TestRewriteSurvivesStoreFailure(t *testing.T) {
 		"完成失败后控制面重启":     {{done, 1, restart, 0}},
 		"重置失败、重启后重置再次失败": {{reset, 1, restart, 0}, {reset, 2, nil, 0}},
 	} {
-		for kind, body := range map[string][]string{"换掉条目": replNew, "改写正文": replEdited} {
+		for kind, body := range map[string][]string{"换掉条目": replNew, "改写正文": replEdited, "旧守护进程": replEdited} {
 			t.Run(name+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 				e := newReplEnv(t)
+				e.oldOrbd = kind == "旧守护进程"
 				e.rewrite(replMain, replOld...)
 				e.startOrbd()
 				e.settled(replMain)
@@ -552,4 +575,87 @@ func TestIntactTranscriptIsLeftAlone(t *testing.T) {
 			assert.Zero(t, e.count("entries.reset"))
 		})
 	}
+}
+
+// replOffline 是守护进程看不到时文件可能变成的样子；同 id、同长度的一种只有内容能说明问题。
+var replOffline = map[string][]string{
+	"换掉条目且更长":     replNew,
+	"改写正文且更长":     replEdited,
+	"同 id 同长度":    {replHeader, replLine("old1", "", "新一"), replLine("old2", "old1", "旧二")},
+	"同 id 同长度再追加": {replHeader, replLine("old1", "", "新一"), replLine("old2", "old1", "旧二"), replLine("old3", "old2", "旧三")},
+	"变短":          {replHeader, replLine("new1", "", "新一")},
+}
+
+// 双重启：重置写库失败，补做之前控制面与守护进程都重启，两边的内存都丢了。
+func TestRewriteSurvivesDoubleRestart(t *testing.T) {
+	for name, body := range replOffline {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newReplEnv(t)
+			e.rewrite(replMain, replOld...)
+			stop := e.startOrbd()
+			e.settled(replMain)
+			// 每一次重置和补做都失败，直到两边都停下
+			var fs []replFault
+			for n := 1; n <= 200; n++ {
+				fs = append(fs, replFault{method: "entries.reset", nth: n}, replFault{method: "entries.append", nth: n})
+			}
+			e.arm(fs...)
+			e.rewrite(replMain, body...)
+			require.Eventually(t, func() bool { return e.faulted() >= 2 }, 15*time.Second, 5*time.Millisecond)
+			stop()
+			e.arm()
+			e.restartCP()
+			e.startOrbd()
+			e.settled(replMain)
+			e.append(replMain, replLine("tail", "x", "后续"))
+			e.settled(replMain)
+		})
+	}
+}
+
+// 守护进程没在运行时文件被重写：重新启动后认得出来。
+func TestRewriteWhileOrbdIsDown(t *testing.T) {
+	for name, body := range replOffline {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newReplEnv(t)
+			e.rewrite(replMain, replOld...)
+			stop := e.startOrbd()
+			e.settled(replMain)
+			stop()
+			e.rewrite(replMain, body...)
+			e.startOrbd()
+			e.settled(replMain)
+		})
+	}
+}
+
+// 守护进程重启而文件没被重写（只追加过、标题槽被原地改写）：从游标续传，不重置、不重发已有内容。
+func TestOrbdRestartResumesUnchangedFile(t *testing.T) {
+	t.Parallel()
+	e := newReplEnv(t)
+	title := func(s string) string { return fmt.Sprintf(`{"type":"title","v":1,"title":%q}`, s) }
+	body := append([]string{title("旧标题")}, replOld...)
+	e.rewrite(replMain, body...)
+	stop := e.startOrbd()
+	e.settled(replMain)
+	stop()
+	before := e.rows(replMain)
+
+	f, err := os.OpenFile(filepath.Join(e.dir, replMain), os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString(title("新标题")) // 与旧标题等长
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	more := replLine("old3", "old2", "停机期间追加")
+	e.append(replMain, more)
+	e.arm()
+	e.startOrbd()
+	require.Eventually(t, func() bool { return len(e.rows(replMain)) == len(before)+1 }, 15*time.Second, 10*time.Millisecond)
+	after := e.rows(replMain)
+	assert.Equal(t, before, after[:len(before)])
+	assert.Equal(t, more, after[len(before)].Payload)
+	assert.Zero(t, e.count("entries.reset"))
+	assert.Equal(t, 1, e.count("entries.append"))
 }

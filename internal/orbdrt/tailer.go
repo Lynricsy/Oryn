@@ -22,6 +22,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/sessiondigest"
 )
 
 // entries.append 批次上限：编码后字节与行数。单行超过 maxBatchBytes 时单独成批。
@@ -58,7 +59,7 @@ type tailer struct {
 	flushCh chan chan struct{}
 
 	files   map[string]*tfile
-	cursors map[string]int64
+	cursors map[string]apigen.LinkCtlEntryCursor
 	watched map[string]bool
 	watcher *fsnotify.Watcher
 	// listed 是最近一次列目录得到的文件（相对路径）；写事件只对其中的文件做增量同步。
@@ -354,13 +355,13 @@ func (tl *tailer) loadCursors(ctx context.Context, c *conn) error {
 	if err := c.ctl.Call(cctx, "entries.cursors", apigen.LinkCtlEntriesCursorsParams{ThreadID: tl.t.id}, &res); err != nil {
 		return err
 	}
-	tl.cursors = make(map[string]int64, len(res.Cursors))
+	tl.cursors = make(map[string]apigen.LinkCtlEntryCursor, len(res.Cursors))
 	for _, cur := range res.Cursors {
-		tl.cursors[cur.File] = cur.Offset
+		tl.cursors[cur.File] = cur
 	}
 	for rel, f := range tl.files {
 		if !f.resetPending {
-			f.offset = tl.cursors[rel]
+			f.offset = tl.cursors[rel].Offset
 		}
 	}
 	return nil
@@ -527,7 +528,17 @@ func (tl *tailer) syncFile(ctx context.Context, c *conn, rel string) error {
 	ino := fileID(abs, fi)
 	f := tl.files[rel]
 	if f == nil {
-		f = &tfile{offset: tl.cursors[rel], ino: ino}
+		cur := tl.cursors[rel]
+		f = &tfile{offset: cur.Offset, ino: ino}
+		// 本进程第一次见到这个文件：在此之前（没在运行、或重置还没告诉控制面就重启了）文件可能被重写过，
+		// 新文件不一定更短，inode 也无从比较，只能比内容。之后由下面的 inode 与长度判断接手，不再重算。
+		if cur.Digest != nil && cur.Offset <= fi.Size() {
+			same, err := prefixMatches(ctx, abs, cur.Offset, *cur.Digest)
+			if err != nil {
+				return err
+			}
+			f.resetPending = !same
+		}
 		tl.files[rel] = f
 	}
 	if f.ino != ino {
@@ -553,6 +564,33 @@ func (tl *tailer) syncFile(ctx context.Context, c *conn, rel string) error {
 		return tl.appendFrom(ctx, c, rel, abs, f)
 	}
 	return nil
+}
+
+// prefixMatches 报告文件 abs 前 off 字节的内容校验值是否为 digest；off 不在行首即不是同一份内容。
+func prefixMatches(ctx context.Context, abs string, off int64, digest string) (bool, error) {
+	fh, err := os.Open(abs)
+	if err != nil {
+		return false, err
+	}
+	defer fh.Close()
+	br := bufio.NewReaderSize(fh, 256<<10)
+	d := sessiondigest.New()
+	pos := int64(0)
+	for pos < off {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		line, n, complete, err := readLine(br, entryLineLimit)
+		if err != nil {
+			return false, err
+		}
+		if !complete || line == nil { // 没有这么长，或有一行超长（不可能入库过）
+			return false, nil
+		}
+		d.Add(line)
+		pos += n
+	}
+	return pos == off && d.Sum() == digest, nil
 }
 
 // reset 通知服务端文件被重写，从 0 全量重发，完成后发 reset_done。

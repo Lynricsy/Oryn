@@ -455,6 +455,13 @@ func (l *streamListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127,
 
 func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 	t.Helper()
+	rt, _ := startStoppableRuntime(t, cp, mutate)
+	return rt
+}
+
+// startStoppableRuntime 同 startRuntime，另返回停掉它的函数（可重复调用，测试结束时也会调用）。
+func startStoppableRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) (rt *Runtime, stop func()) {
+	t.Helper()
 	cfg := Config{
 		URL:             cp.srv.URL,
 		OrbID:           "orb-test",
@@ -483,12 +490,13 @@ func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 		defer close(done)
 		_ = rt.Run(ctx)
 	}()
-	t.Cleanup(func() {
+	stop = sync.OnceFunc(func() {
 		rt.stopAllAgents(5 * time.Second)
 		cancel()
 		<-done
 	})
-	return rt
+	t.Cleanup(stop)
+	return rt, stop
 }
 
 // pushAll 在一次加锁内排入全部帧。转发器在测试推帧时已在运行：逐条 push 时它可能先写完已排的帧、
