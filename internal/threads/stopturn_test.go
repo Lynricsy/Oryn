@@ -466,3 +466,34 @@ func TestStopTurnBetweenContinuations(t *testing.T) {
 	assert.Empty(t, sent(g.a))
 	assert.Zero(t, g.n)
 }
+
+// 上一轮刚结束、续跑还没报出来：说「没有在跑」之前先问 Core。
+func TestStopTurnAsksBeforeSayingIdle(t *testing.T) {
+	for name, tc := range map[string]struct{ state, code string }{
+		"真的静止":   {`"orynTurn":null`, ""},
+		"马上自己继续": {`"orynTurn":null,"orynNext":{"id":"n1","kind":"loop"}`, CodeTurnUnknown},
+		"已经又开始":  {`"orynTurn":"B"`, CodeTurnChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newStopFixture(t)
+			g.auto("one", "rep_1")
+			g.coreTurn("A")
+			g.begin(100)
+			g.frame(`{"type":"agent_end","messages":[],"yielded":true}`)
+			g.frame(`{"type":"oryn_turn","turn":null}`)
+			g.settle()
+			_ = sent(g.a)
+			res := g.stop()
+			f := recvFrame(t, g.a)
+			assert.Contains(t, f, `"get_state"`)
+			g.frame(`{"type":"response","id":%q,"command":"get_state","success":true,"data":{%s}}`, idOf(t, f), tc.state)
+			r := <-res
+			assert.False(t, r.stopped)
+			if tc.code == "" {
+				assert.NoError(t, r.err)
+			} else {
+				assert.Equal(t, tc.code, stopCode(r.err))
+			}
+		})
+	}
+}

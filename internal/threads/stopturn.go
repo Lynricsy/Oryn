@@ -171,8 +171,11 @@ func (s *Service) StopTurn(ctx context.Context, threadID string, p StopTurnParam
 		cmd, err = s.stopTurnLocked(t, p, true)
 		t.mu.Unlock()
 	}
-	if err != nil || cmd == nil {
+	if err != nil {
 		return false, "", err
+	}
+	if cmd == nil {
+		return false, "", s.refuseIfContinuing(ctx, t)
 	}
 	env, data, err := s.awaitCall(ctx, t, cmd.id, cmd.typ, cmd.ch)
 	if cmd.typ == cmdAbort {
@@ -203,6 +206,36 @@ func (s *Service) StopTurn(ctx context.Context, threadID string, p StopTurnParam
 		return false, "", errTurnMovedOn()
 	}
 	return false, "", errf("agent_error", "the agent did not confirm the stop")
+}
+
+// refuseIfContinuing 在说「没有在跑」之前向 Core 确认一次：上一轮刚结束、自动续跑还没报出来时，它马上又会自己开始。
+func (s *Service) refuseIfContinuing(ctx context.Context, t *thread) error {
+	t.mu.Lock()
+	ask := t.turnCore && t.agentReady() && !orbSuspended(s.orbState(t.orbID))
+	t.mu.Unlock()
+	if !ask {
+		return nil
+	}
+	_, data, err := s.call(ctx, t, []byte(`{"type":"get_state"}`))
+	if err != nil {
+		return err
+	}
+	var st struct {
+		Turn *string  `json:"orynTurn"`
+		Next nextTurn `json:"orynNext"`
+	}
+	_ = json.Unmarshal(data, &st)
+	switch {
+	case st.Turn != nil:
+		return errTurnMovedOn()
+	case st.Next.ID != "":
+		return errContinuesByItself(st.Next.Kind)
+	}
+	return nil
+}
+
+func errContinuesByItself(mode string) error {
+	return errf(CodeTurnUnknown, "no turn is running right now, but this thread's "+mode+" mode is about to start the next one by itself; nothing was stopped, and only the owner can stop it in the thread")
 }
 
 func errTurnMovedOn() error {
@@ -261,7 +294,7 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams, modesChecked bool)
 		return nil, errf(CodeOwnerTurn, "the owner is working in this thread themselves; only they can stop this turn")
 	case source != sourceAuto && next != "":
 		// 线程静止之后由循环自己开始的回合来源不明，它的下一轮协调者也停不了
-		return nil, errf(CodeTurnUnknown, "no turn is running right now, but this thread's "+next+" mode is about to start the next one by itself; nothing was stopped, and only the owner can stop it in the thread")
+		return nil, errContinuesByItself(next)
 	case source != sourceAuto || (t.turnKey == 0 && next == ""):
 		return nil, errf(CodeTurnUnknown, "it is not known who started the current turn, so it was not stopped; the owner can stop it in the thread")
 	}
