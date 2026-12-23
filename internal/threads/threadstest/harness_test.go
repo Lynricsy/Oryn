@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -19,8 +19,7 @@ import (
 func TestStartOrbdOnce(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "data"))
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, filepath.Join(dir, "data"))
 	t.Cleanup(func() { _ = st.Close() })
 	o, err := NewOrbs(st, "", filepath.Join(dir, "orbs"))
 	require.NoError(t, err)
