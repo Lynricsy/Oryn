@@ -540,7 +540,10 @@ func (s *Service) runnerApply(ctx context.Context, l *orbLink, attempt int, prev
 	if !s.runnerLinkCurrentLocked(l) {
 		return
 	}
+	// 等待重试期间仍算「推进中」：周期对账不会另起一条下发
+	s.advancing[l.orbID]++
 	s.afterFunc(delay, func() {
+		defer s.endAdvance(l.orbID)
 		s.mu.Lock()
 		if !s.runnerLinkCurrentLocked(l) {
 			s.mu.Unlock()
@@ -609,6 +612,11 @@ func (s *Service) armRunnerOffline(orbID string) {
 	if err := s.st.Q.TouchRunner(context.Background(), db.TouchRunnerParams{LastSeenAt: ts, OrbID: orbID}); err != nil {
 		slog.Warn("记录 runner 在线时间失败", "orb", orbID, "err", err)
 	}
+	s.startRunnerOffline(orbID)
+}
+
+// startRunnerOffline 起（或重起）离线定时器，见 armRunnerOffline。
+func (s *Service) startRunnerOffline(orbID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
