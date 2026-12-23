@@ -5,6 +5,7 @@
  * 思考档位在模型选择器的检视栏里选：改已选中模型的档位 = 就地保存；点别的模型的档位 = 连同该档位换过去；
  * 直接选模型行 = 换模型并去掉单独设的档位（跟随助手）。
  */
+
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -42,6 +43,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { clearSent } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { useUnsaved } from "../../lib/leave-page";
 import { ProactiveDialog } from "./ProactiveDialog";
@@ -339,7 +341,10 @@ function ResearchBody({
 							onClick={() =>
 								put.mutate(
 									{ ...current, preferences: prefsText },
-									{ onSuccess: () => setPrefs(null) },
+									{
+										onSuccess: () =>
+											setPrefs(clearSent<string | null>(prefsText, null)),
+									},
 								)
 							}
 						>

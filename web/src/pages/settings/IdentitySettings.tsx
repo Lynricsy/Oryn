@@ -6,8 +6,9 @@
  * 身份接口是整体替换：每次保存都发完整对象——只改一个字段时其余字段按缓存里的当前值原样带回（见 `useIdentityWriter`），
  * 否则 Bot 自己写的工作内容与 persona 会被改名字的保存清空。
  */
+
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -45,6 +46,7 @@ import {
 } from "../../components/ui/workbench";
 import { runeCount } from "../../lib/artifacts/editable";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
+import { clearSent } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useUnsaved } from "../../lib/leave-page";
 
@@ -174,7 +176,12 @@ function LineField({
 	const [draft, setDraft] = useState(value ?? "");
 	/** 已交去保存的内容 */
 	const [committed, setCommitted] = useState<string | null>(null);
-	useEffect(() => setDraft(value ?? ""), [value]);
+	// 服务端的值变了（保存的应答、别处改过）：没有没保存的改动时才跟上，正在写的留着
+	const [followed, setFollowed] = useState(value ?? "");
+	if (followed !== (value ?? "")) {
+		setFollowed(value ?? "");
+		if (draft === followed || draft === committed) setDraft(value ?? "");
+	}
 	const dirty = draft.trim() !== (value ?? "") && draft !== committed;
 	useUnsaved(dirty);
 	return (
@@ -294,7 +301,7 @@ function MultilineField({
 								disabled={!dirty || over || busy || disabled}
 								onClick={() =>
 									void onSave(text).then((ok) => {
-										if (ok) setDraft(null);
+										if (ok) setDraft(clearSent<string | null>(text, null));
 									})
 								}
 							>

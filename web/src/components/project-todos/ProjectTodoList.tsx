@@ -7,6 +7,7 @@
  * - 已完成项折叠在「已完成 N 条」下，可重新打开、删除或一次清除。
  * 已归档项目（`readOnly`）只读。
  */
+
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -30,6 +31,7 @@ import {
 	useUpdateProjectTodo,
 } from "../../api/project-todos-queries";
 import { confirmAction } from "../../lib/confirm";
+import { clearSent } from "../../lib/dialog-draft";
 import { useImeComposition } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useProjectThreads } from "../../pages/projects/project-threads";
@@ -663,7 +665,7 @@ function AddRow({
 		() => {
 			const text = draft.trim();
 			if (!text || create.isPending) return;
-			create.mutate(text, { onSuccess: () => setDraft("") });
+			create.mutate(text, { onSuccess: () => setDraft(clearSent(draft, "")) });
 		},
 		() => {
 			setDraft("");
