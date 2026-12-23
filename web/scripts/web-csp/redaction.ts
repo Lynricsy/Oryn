@@ -1063,6 +1063,10 @@ export function redactionScenarios(): Scenario[] {
 				if (!a.touch) await row.hover();
 				await row.getByRole("button", { name: "消息操作" }).first().click();
 				await a.page.getByRole("menuitem", { name: "回到这里编辑" }).click();
+				// 哪几张不能发由服务端在保存草稿时算：存好之后刷新，看到的才是定论
+				const names = ["图片 1-annotated.png", NAME, "cat.png", "dog.png"];
+				await synced(a, thread, names);
+				await a.page.reload();
 				await chip(a, NAME).getByText(HELD).waitFor();
 				for (const name of ["cat.png", "dog.png"]) {
 					await chip(a, name).waitFor();
