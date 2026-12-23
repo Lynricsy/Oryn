@@ -403,7 +403,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		return
 	}
 	t.starting = true
-	t.variantKnown = false
+	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
@@ -454,6 +454,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
 	if prof != nil {
+		t.startVariant, t.startVariantSet = prof.Variant, true
 		profile := apigen.AgentProfileCoordinator
 		params.Profile, params.SystemPrompt = &profile, &prof.SystemPrompt
 		if prof.Web {
@@ -1176,7 +1177,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	resend := t.tx.rebind(h.Proc, h.CmdRx)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
-	t.agent = ac
+	t.agent, t.streamSeen = ac, true
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
 	t.mu.Unlock()

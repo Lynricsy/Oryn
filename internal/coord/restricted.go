@@ -235,7 +235,7 @@ func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string
 
 	if v, known := s.th.AgentVariant(ctx, mainID); !known || v != research.VariantMainRestricted {
 		s.dropRestricted(bm, key)
-		s.th.RefreshAgent(ctx, mainID)
+		s.th.RefreshAgentTo(ctx, mainID, research.VariantMainRestricted)
 		if err := s.th.KeepWarm(ctx, mainID); err == nil {
 			s.retryModeLater(bm)
 		} else {
