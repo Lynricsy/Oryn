@@ -152,3 +152,23 @@ it("正常发送时一闪而过的不显示", async () => {
 	await new Promise((r) => setTimeout(r, 700));
 	expect(screen.queryByTestId("waiting-bar")).toBeNull();
 });
+
+it("附件还在投递时线程算工作中，但没有回合在跑：停止仍是取回", async () => {
+	returnWaiting.mockResolvedValue({ results: [] });
+	mount();
+	wait("a");
+	act(() => {
+		const store = getThreadStore(A).getState();
+		store.patchLocal({
+			running: false,
+			thread: { ...store.thread, id: A, state: "working" } as NonNullable<
+				typeof store.thread
+			>,
+		});
+	});
+	fireEvent.click(await stop());
+	expect(returnWaiting).toHaveBeenCalledWith(A, ["a"]);
+	expect(
+		screen.queryByRole("button", { name: i18n.t("composer.abort") }),
+	).toBeNull();
+});

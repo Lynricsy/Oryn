@@ -44,6 +44,12 @@ export function useWaiting(threadId: string): readonly WaitingMessage[] {
 	return any && shown === threadId ? waiting : NONE;
 }
 
+/** 停止此刻是不是取回排着的消息：没有回合在跑。附件还在投递时线程也算工作中，所以不能看线程状态。 */
+export function useCanReturn(threadId: string): boolean {
+	const running = useThread(threadId, (s) => s.running);
+	return useWaiting(threadId).length > 0 && !running;
+}
+
 /** 取回此刻看到的排队消息；一次点击只发一次请求。 */
 export async function returnWaiting(threadId: string): Promise<void> {
 	const waiting = getThreadStore(threadId).getState().waiting;
