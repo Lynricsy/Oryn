@@ -841,6 +841,9 @@
 		"sync": {
 			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
 			"changed": "草稿已变更或正在发送，请确认内容后再发送",
+			"returnedTitle": "已撤回、没有送达的消息",
+			"returnedHint": "收下它的 agent 会话已经结束，没有自动重发。由你决定要不要再发",
+			"returnedHintSubagent": "子 agent {{id}} 原来的会话已经结束，没有自动重发。由你决定发给谁",
 			"conflictTitle": "另一台设备有一份不同的草稿",
 			"conflictTitleSelf": "这台设备有一份没能同步的草稿",
 			"conflictHint": "两边都改了草稿。选择把它放在哪里，不会自动合并",
@@ -1376,6 +1379,33 @@
 			"bridgeFailed": "压缩衔接失败",
 			"refreshFailed": "续期请求失败",
 			"refreshMissed": "续期时缓存已失效"
+		}
+	},
+	"pendingCompaction": {
+		"title": "发送前会先压缩",
+		"label": "发送前会先压缩：{{method}}",
+		"labelTarget": "发送前会先压缩：{{method}}，压到 {{target}}",
+		"cancel": "这次不压缩",
+		"hint": "光标在输入框最前面时按退格也可取消。",
+		"method": {
+			"remote": "远程压缩",
+			"snapcompact": "Snapcompact",
+			"handoff": "交接",
+			"soft": "本地摘要",
+			"spotlight": "Spotlight",
+			"shake": "Shake",
+			"smolscan": "Smolscan"
+		},
+		"reason": {
+			"expired": "提示缓存已过期，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"refresh-missed": "提示缓存续期失败，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"idle-timeout": "会话已空闲一段时间，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"model-switch": "刚换了模型，新模型没有这段上下文的缓存。omp 会先压缩，再发给模型。"
+		},
+		"rows": {
+			"context": "上下文",
+			"threshold": "触发线",
+			"fallback": "失败时改用"
 		}
 	},
 	"mode": {
@@ -2069,7 +2099,11 @@
 		"parent": "上级",
 		"children": "下级 {{n}} 个",
 		"empty": "还没有消息",
-		"emptyLive": "子 agent 开始工作后，转录会出现在这里。"
+		"emptyLive": "子 agent 开始工作后，转录会出现在这里。",
+		"unread": "已发出，还没读到",
+		"unreadFiles_one": "{{count}} 个附件",
+		"unreadFiles_other": "{{count}} 个附件",
+		"unreadRedacted": "里面的图片之后打了码，但这一份没有遮住，收不回来。"
 	},
 	"btw": {
 		"title": "旁路提问",
@@ -6257,6 +6291,7 @@
 			}
 		},
 		"comments": {
+			"boxClosed": "评论框已收起",
 			"failedOther": "评论没有发出：{{reason}}",
 			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
 			"resend": "重发",
@@ -11860,10 +11895,11 @@
 		"useOriginal": "改用我点的这份",
 		"partial": "{{name}} 已放进草稿，但这张图还有别的打码它没有包含，先不发送。请在附件条上点「查看」",
 		"resumes": "上次在这张图上的打码没有画完，画过的没有保留。请把要遮的地方都遮住，完成后就算补完。",
-		"redactedUnknownNote": "画了打码后，这张图不再随消息发送。完成时会核对它是哪个附件；对不上时会告诉你哪些还拦不住。",
+		"redactedUnknownNote": "画了打码后，这张图不再随消息发送。完成时会核对它是哪个附件；对不上时会告诉你哪些还拦不住。 agent 已经读到的、已随插话发给子 agent 的收不回来。",
 		"sourceAmbiguous": "没能确定这张图是哪个附件。同一条消息里可能是它的图片都先不发送，请在放回输入框后逐个查看、确认",
 		"sourceUnmatched": "没能找到这张图对应的附件，只拦住了你标注的这一份。如果别处还有同一张图，请分别打码或移除",
-		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。",
+		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。 agent 已经读到的、已随插话发给子 agent 的收不回来。",
+		"sentToSubagents": "这张图没有遮住的版本之前已随插话发给子 agent {{names}}，收不回来",
 		"appended": "草稿刚换成了另一台设备的版本，标注副本加在了最后",
 		"appendedRedacted": "草稿刚换成了另一台设备的版本，打码副本加在了最后；这张图没有打码的版本不会发送"
 	},

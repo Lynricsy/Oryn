@@ -454,7 +454,9 @@ export function ThreadScreen({
 	const panelTab = useUi((s) => (showPanelColumn || dual ? s.panelTab : null));
 	const panelMax = useUi((s) => showPanelColumn && s.panelMax);
 	const dialog = useUi((s) => s.dialog);
-	const closeDialog = useUi((s) => s.close);
+	const closeDialog = useCallback(() => {
+		if (dialog) uiStore.getState().closeOnly(dialog);
+	}, [dialog]);
 	// 主线「查看过程」：原始转录代替消息气泡；离开或换线程时回到聊天
 	const process = useUi((s) => mainline && s.processFor === threadId);
 	useEffect(

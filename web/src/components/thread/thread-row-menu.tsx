@@ -47,8 +47,9 @@ const dialogStore = createStore<{ dialog: RowDialog | null }>(() => ({
 	dialog: null,
 }));
 
-function closeDialog(): void {
-	dialogStore.setState({ dialog: null });
+/** 只关 `dialog` 这一个：它的保存晚到时，打开着的可能已经是另一个。 */
+function closeOnly(dialog: RowDialog): void {
+	dialogStore.setState((s) => (s.dialog === dialog ? { dialog: null } : s));
 }
 
 function openThreadDialog(
@@ -349,6 +350,7 @@ export function assistantRowGroups(
 export function ThreadRowDialogs(): ReactNode {
 	const dialog = useStore(dialogStore, (s) => s.dialog);
 	if (!dialog) return null;
+	const closeDialog = () => closeOnly(dialog);
 	if (dialog.kind === "archive")
 		return (
 			<Suspense fallback={null}>

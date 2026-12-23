@@ -494,6 +494,19 @@ export function isModeCommand(frame: OmpCommand): boolean {
 	return MODE_COMMANDS[frame.type] === true;
 }
 
+/** 向 agent 重取会话状态并写回 store。 */
+export async function refreshThreadState(
+	threadId: string,
+): Promise<SessionState> {
+	const state = (await realtime.cmd(threadId, {
+		type: "get_state",
+	})) as SessionState;
+	getThreadStore(threadId)
+		.getState()
+		.apply([{ type: "state", state }]);
+	return state;
+}
+
 /**
  * 发送一条模式类命令（计划 / 精确 / vibe / loop / goal / 暂停等），并把结果并入线程状态：
  * `set_vibe_mode` / `set_loop_mode` 的应答直接写回，随后刷新 `get_state`。模式条与斜杠命令共用。
@@ -520,10 +533,7 @@ export async function runModeCommand(threadId: string, frame: OmpCommand) {
 		store
 			.getState()
 			.patchLocal({ loopMode: data as unknown as RpcLoopModeState });
-	const state = (await realtime.cmd(threadId, {
-		type: "get_state",
-	})) as SessionState;
-	store.getState().apply([{ type: "state", state }]);
+	const state = await refreshThreadState(threadId);
 	// 既要确认命令生效，也要防止另一端已切回普通模式时继续发送 /precise 的正文。
 	if (
 		frame.type === "set_precise_mode" &&

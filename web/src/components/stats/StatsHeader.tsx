@@ -136,7 +136,7 @@ function CustomRangeDialog({
 				</>
 			}
 		>
-			<div className="grid grid-cols-2 gap-3">
+			<div data-leave-free="" className="grid grid-cols-2 gap-3">
 				<Field label={t("stats.custom.from")}>
 					<TextInput
 						type="date"

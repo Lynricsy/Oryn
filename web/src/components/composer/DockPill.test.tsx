@@ -1,7 +1,7 @@
 /**
  * 收起的输入坞胶囊：Bot 主线（`plain`）不放模型、上下文、成本这些读数，只留草稿标记；普通线程照旧。
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
@@ -46,5 +46,20 @@ describe("DockPill", () => {
 		const readouts = screen.getByTestId("dock-pill-readouts");
 		expect(readouts).toHaveTextContent("42%");
 		expect(readouts).toHaveTextContent("$");
+	});
+});
+
+describe("DockPill 发送前压缩", () => {
+	it("收起后仍能看出下一条消息会先压缩", () => {
+		mount(false);
+		expect(screen.queryByText(/发送前会先压缩/)).toBeNull();
+		act(() =>
+			getThreadStore(TID).setState({
+				state: {
+					pendingColdCompaction: { method: "shake", reason: "expired" },
+				} as never,
+			}),
+		);
+		expect(screen.getByText("发送前会先压缩：Shake")).toBeInTheDocument();
 	});
 });

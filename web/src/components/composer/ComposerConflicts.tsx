@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { composerDeviceId } from "../../lib/composer-device";
 import { decodeSyncState } from "../../lib/composer-sync-state";
 import { findTokens, tokenLabel } from "../../lib/composer-tokens";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import {
 	type ComposerConflict,
 	dismissComposerConflict,
@@ -28,6 +29,10 @@ function preview(c: ComposerConflict): string {
 	}
 	return (out + c.text.slice(last)).trim();
 }
+
+/** 撤回了、没有补发的消息（服务端 `withheld_return.go`）原来发给谁：`main` 或子 agent id；别的冲突副本为 undefined。 */
+const returnedTo = (device: string): string | undefined =>
+	/^recalled-tcc_[0-9A-Z]+-(.+)$/.exec(device)?.[1];
 
 const ACTION =
 	"inline-flex h-6 shrink-0 items-center rounded-md px-2 text-muted text-xs transition-colors hover:bg-hover hover:text-fg";
@@ -53,10 +58,13 @@ export function ComposerConflicts({
 	return (
 		<div className="space-y-2 px-3 pt-3" data-testid="composer-conflicts">
 			{conflicts.map((c) => {
+				const returned = returnedTo(c.device);
 				const title =
-					c.device === me
-						? t("composer.sync.conflictTitleSelf")
-						: t("composer.sync.conflictTitle");
+					returned !== undefined
+						? t("composer.sync.returnedTitle")
+						: c.device === me
+							? t("composer.sync.conflictTitleSelf")
+							: t("composer.sync.conflictTitle");
 				const files = decodeSyncState(c.state).attachments;
 				const text = preview(c);
 				const held = withheldCount(threadId, c.state);
@@ -76,7 +84,11 @@ export function ComposerConflicts({
 							{title}
 						</p>
 						<p className="text-2xs text-faint leading-4">
-							{t("composer.sync.conflictHint")}
+							{returned === undefined
+								? t("composer.sync.conflictHint")
+								: returned === "main"
+									? t("composer.sync.returnedHint")
+									: t("composer.sync.returnedHintSubagent", { id: returned })}
 						</p>
 						<p className="line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5">
 							{text || (files.length === 0 ? t("composer.sync.empty") : "")}
@@ -94,6 +106,15 @@ export function ComposerConflicts({
 							</p>
 						)}
 						<div className="flex justify-end gap-0.5">
+							{returned !== undefined && c.text !== "" && (
+								<button
+									type="button"
+									className={ACTION}
+									onClick={() => void copyWithToast(c.text)}
+								>
+									{t("common.copy")}
+								</button>
+							)}
 							<button
 								type="button"
 								className={ACTION}

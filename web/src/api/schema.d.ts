@@ -1852,6 +1852,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/subagents/{subagentId}/steers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * 主人给一个子 agent 发过的插话（按发出时间）
+         * @description 已被受理的都在，不区分子 agent 读没读到：读到的会出现在它的转录里。线程不存在 → 404 `thread_not_found`；没有发过、没有这个子 agent 都是空列表。
+         */
+        get: operations["listSubagentSteers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/refs/resolve": {
         parameters: {
             query?: never;
@@ -16966,12 +16989,29 @@ export interface components {
              * @enum {string}
              */
             source?: "source_matched" | "source_ambiguous" | "source_unmatched";
+            /** @description 只在登记打码副本的应答里：之前已随插话收到没有遮住的版本的子 agent（id）。发给子 agent 的收不回来 */
+            sentToSubagents?: string[];
             /**
              * Format: int64
              * @description 记录的版本，只增不减；客户端丢弃比手上旧的
              */
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
+        };
+        /** @description 主人给子 agent 的一条插话 */
+        SubagentSteer: {
+            key: string;
+            /** @description 发给子 agent 的正文，含附件块 */
+            message: string;
+            /** @description 内联图片数 */
+            images: number;
+            /** Format: int64 */
+            createdAt: number;
+            /** @description 里面的图片之后又打了码，发出去的这一份没有遮住 */
+            redacted: boolean;
+        };
+        SubagentSteerList: {
+            steers: components["schemas"]["SubagentSteer"][];
         };
         /** @description 点名附件的错误（`attachment_withheld`、登记不可发送时的 `attachment_not_found`）；`attachmentIds` 只含请求里给出的 id */
         AttachmentRefsError: {
@@ -25481,6 +25521,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttachmentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSubagentSteers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 插话列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubagentSteerList"];
                 };
             };
             default: components["responses"]["Error"];

@@ -7,6 +7,7 @@
  * 设计画布（M29 I3）顶部多一个「自动投递」开关：开着时未处理的评论标「已排队」，由控制面在创建线程空闲时自动发出；
  * 手动发送仍然可用。
  */
+
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -28,8 +29,10 @@ import {
 import type { Thread } from "../../api/client";
 import { type CanvasDoc, parseCanvasDoc } from "../../lib/artifacts/canvas-doc";
 import { commentsPrompt } from "../../lib/artifacts/prompt";
+import { clearSent } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { sendGeneratedPrompt } from "../../state/actions";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -568,20 +571,21 @@ function ReplyBox({
 	threadId: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [body, setBody] = useState("");
+	const [body, setBody] = useKeptDraft(`reply:${artifactId}:${threadId}`, "");
 	const reply = useReplyArtifactComment();
 	const ok = commentSubmittable(body) && !reply.isPending;
 	const submit = () => {
 		if (!ok) return;
 		reply.mutate(
 			{ id: artifactId, threadId, body: body.trim() },
-			{ onSuccess: () => setBody("") },
+			{ onSuccess: () => setBody(clearSent(body, "")) },
 		);
 	};
 	return (
 		<div className="flex flex-col gap-1.5">
 			<textarea
 				rows={1}
+				data-draft-kept=""
 				value={body}
 				aria-label={t("artifacts.comments.reply")}
 				placeholder={t("artifacts.comments.replyPlaceholder")}

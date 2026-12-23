@@ -841,6 +841,9 @@
 		"sync": {
 			"changed": "The draft changed or is being sent. Check the text before sending again.",
 			"tooLarge": "This draft is too large to sync across devices (it still works here)",
+			"returnedTitle": "Withdrawn message, not delivered",
+			"returnedHint": "The agent session it was sent to has ended, so it wasn't sent again. You decide what to do with it",
+			"returnedHintSubagent": "The session of subagent {{id}} it was sent to has ended, so it wasn't sent again. You decide who gets it",
 			"conflictTitle": "Another device has a different draft",
 			"conflictTitleSelf": "This device has a draft that couldn't sync",
 			"conflictHint": "Both sides changed the draft. Choose where this one goes — nothing is merged automatically",
@@ -1376,6 +1379,33 @@
 			"bridgeFailed": "bridge compaction failed",
 			"refreshFailed": "refresh failed",
 			"refreshMissed": "refresh missed the cache"
+		}
+	},
+	"pendingCompaction": {
+		"title": "Compacts before sending",
+		"label": "Compacts before sending: {{method}}",
+		"labelTarget": "Compacts before sending: {{method}} to {{target}}",
+		"cancel": "Skip this time",
+		"hint": "Backspace at the start of the input also cancels it.",
+		"method": {
+			"remote": "Remote",
+			"snapcompact": "Snapcompact",
+			"handoff": "Handoff",
+			"soft": "Local summary",
+			"spotlight": "Spotlight",
+			"shake": "Shake",
+			"smolscan": "Smolscan"
+		},
+		"reason": {
+			"expired": "The prompt cache expired, so your next message resends the whole context. omp compacts it first, then sends.",
+			"refresh-missed": "The prompt cache refresh failed, so your next message resends the whole context. omp compacts it first, then sends.",
+			"idle-timeout": "The session has been idle for a while, so your next message resends the whole context. omp compacts it first, then sends.",
+			"model-switch": "You switched models, and the new one has no cache of this context. omp compacts it first, then sends."
+		},
+		"rows": {
+			"context": "Context",
+			"threshold": "Triggers at",
+			"fallback": "If it fails"
 		}
 	},
 	"mode": {
@@ -2069,7 +2099,11 @@
 		"parent": "Spawned by",
 		"children": "Spawned {{n}}",
 		"empty": "No messages yet",
-		"emptyLive": "The transcript appears here once the subagent starts working."
+		"emptyLive": "The transcript appears here once the subagent starts working.",
+		"unread": "Sent, not read yet",
+		"unreadFiles_one": "{{count}} attachment",
+		"unreadFiles_other": "{{count}} attachments",
+		"unreadRedacted": "An image in it was redacted later. This copy isn't redacted and can't be taken back."
 	},
 	"btw": {
 		"title": "Side questions",
@@ -6257,6 +6291,7 @@
 			}
 		},
 		"comments": {
+			"boxClosed": "the comment box was closed",
 			"failedOther": "The comment wasn't sent: {{reason}}",
 			"failedClosed": "The comment wasn't sent: {{reason}}. Go back to the artifact to resend it.",
 			"resend": "Resend",
@@ -11860,10 +11895,11 @@
 		"useOriginal": "Use the one I picked",
 		"partial": "{{name}} was added to the draft, but it doesn't include every redaction of this image, so it won't be sent yet. Choose Review on the attachment strip",
 		"resumes": "The last redaction of this image wasn't finished and what you drew wasn't kept. Cover everything you meant to hide; finishing now completes it.",
-		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked.",
+		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked. Versions the agent has already read, or that were sent to a subagent, can't be taken back.",
 		"sourceAmbiguous": "Couldn't tell which attachment this image is. Every image it might be is held back for now; review and confirm them once they are in the composer",
 		"sourceUnmatched": "Couldn't find the attachment for this image, so only the one you annotated is blocked. If the same image exists elsewhere, redact or remove it there too",
-		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent.",
+		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent. Versions the agent has already read, or that were sent to a subagent, can't be taken back.",
+		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}} and can't be taken back",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
 		"appendedRedacted": "The draft just switched to the other device's version. The redacted copy was added at the end, and unredacted versions of this image won't be sent"
 	},

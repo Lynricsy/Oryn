@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
 	dropAskDraft,
 	holdsSensitive,
+	isOwnerQuestion,
 	useAskDrafts,
 	writtenText,
 } from "../../state/ask-drafts";
@@ -26,6 +27,7 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 		? drafts
 				.filter(
 					(d) =>
+						!isOwnerQuestion(d.reqId) &&
 						!pending.some((r) => r.id === d.reqId) &&
 						!isAskSending(sends, threadId, d.reqId),
 				)

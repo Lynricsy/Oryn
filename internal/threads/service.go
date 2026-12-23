@@ -185,6 +185,8 @@ type Service struct {
 	// turnPrefix / nextTurn 编控制面自己的回合标识（旧 Core，见 runturn.go）；前缀每个进程不同，重启前的标识不会撞上。
 	turnPrefix string
 	nextTurn   atomic.Uint64
+	// cmdIDPrefix 见 newCmdIDPrefix。
+	cmdIDPrefix string
 
 	events eventQueue
 
@@ -261,6 +263,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
 		turnPrefix:  "cp-" + rand.Text()[:8] + "-",
+		cmdIDPrefix: newCmdIDPrefix(),
 		threads:     map[string]*thread{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
@@ -586,6 +589,8 @@ type thread struct {
 	sentRefs []sentMessage
 	// recallMu 让撤回逐次进行；先于 mu 取得。
 	recallMu sync.Mutex
+	// recalling 为真时 agent 刚就绪、正在撤回断连期间打了码的排队消息：其余命令排队，撤回完再下发（见 recallFirstLocked）。
+	recalling bool
 	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
 	// 不进 queue、不挡静止闸门，搬迁结束时经 releaseHeldLocked / returnHeldLocked 放出。
 	swapHeld []*heldCmd

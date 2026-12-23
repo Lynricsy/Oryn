@@ -26,6 +26,7 @@ import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { Spinner } from "../ui/primitives";
 import { useModelName, useSessionCost } from "./ComposerMeta";
+import { usePendingCompaction } from "./PendingCompaction";
 
 /** 收起后胶囊的高度（px），与 index.css 的 `.glass-dock[data-dock="mini"]` 一致。 */
 export const PILL_H = 40;
@@ -192,6 +193,7 @@ function PillReadouts({
 }): ReactNode {
 	const { t } = useTranslation();
 	const ctx = useThread(threadId, (s) => s.state?.contextUsage);
+	const pending = usePendingCompaction(threadId);
 	const { model, name, short } = useModelName(threadId);
 	const { cost, tps } = useSessionCost(threadId);
 	const pct = ctx ? Math.round(ctx.percent) : null;
@@ -220,6 +222,16 @@ function PillReadouts({
 						label={t("status.context", { pct })}
 					/>
 					{pct}%
+				</span>
+			)}
+			{pending && (
+				<span className="inline-flex shrink-0 items-center text-accent-ink">
+					<Icon name="compress" size={12} aria-hidden />
+					<span className="sr-only">
+						{t("pendingCompaction.label", {
+							method: t(`pendingCompaction.method.${pending.method}`),
+						})}
+					</span>
 				</span>
 			)}
 			<span className="shrink-0 tabular-nums">

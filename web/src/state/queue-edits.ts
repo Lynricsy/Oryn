@@ -3,8 +3,10 @@
  * 草稿记着开始编辑时那条消息的 id 与原文：id 在 Core 重启后会复用，原文对不上就不是同一条，不能把改动写进去。
  * 那条消息已发出、已删除或被别处改过时，草稿留着，由排队条说明并让主人取回文字。
  */
+
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
+import { holdsOnUnload } from "../lib/leave-page";
 import type { RpcQueuedMessage } from "../omp/types";
 
 export interface QueueEdit {
@@ -50,6 +52,13 @@ export function putQueueEdit(threadId: string, edit: QueueEdit): void {
 export function dropQueueEdit(threadId: string, edit: QueueEdit): void {
 	write(threadId, (edits) => edits.filter((e) => !same(e, edit)));
 }
+
+// 只在内存里
+holdsOnUnload(() =>
+	Object.values(store.getState()).some((edits) =>
+		edits.some((e) => e.text !== e.from),
+	),
+);
 
 /** 这条草稿此刻的内容（保存往返期间可能又改了）。 */
 export function currentQueueEdit(

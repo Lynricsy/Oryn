@@ -21784,6 +21784,26 @@ type StatsRetention struct {
 	UsageMs int64 `json:"usageMs"`
 }
 
+// SubagentSteer 主人给子 agent 的一条插话
+type SubagentSteer struct {
+	CreatedAt int64 `json:"createdAt"`
+
+	// Images 内联图片数
+	Images int    `json:"images"`
+	Key    string `json:"key"`
+
+	// Message 发给子 agent 的正文，含附件块
+	Message string `json:"message"`
+
+	// Redacted 里面的图片之后又打了码，发出去的这一份没有遮住
+	Redacted bool `json:"redacted"`
+}
+
+// SubagentSteerList defines model for SubagentSteerList.
+type SubagentSteerList struct {
+	Steers []SubagentSteer `json:"steers"`
+}
+
 // SwapOpID `swp_<ulid>`（M37 orb 搬迁）
 type SwapOpID = string
 
@@ -22697,6 +22717,9 @@ type WithheldAttachments struct {
 
 	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
 	Rev int64 `json:"rev"`
+
+	// SentToSubagents 只在登记打码副本的应答里：之前已随插话收到没有遮住的版本的子 agent（id）。发给子 agent 的收不回来
+	SentToSubagents []string `json:"sentToSubagents,omitempty"`
 
 	// Source 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
 	Source *WithheldAttachmentsSource `json:"source,omitempty"`
@@ -31646,6 +31669,9 @@ type ServerInterface interface {
 	// ListThreadSSHHosts 线程所在 orb 可见的 SSH 主机
 	// (GET /api/v1/threads/{id}/ssh-hosts)
 	ListThreadSSHHosts(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
+	// (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
+	ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string)
 	// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
 	// (GET /api/v1/threads/{id}/turn-titles)
 	ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams)
@@ -35354,6 +35380,12 @@ func (_ Unimplemented) CreateThreadShare(w http.ResponseWriter, r *http.Request,
 // ListThreadSSHHosts 线程所在 orb 可见的 SSH 主机
 // (GET /api/v1/threads/{id}/ssh-hosts)
 func (_ Unimplemented) ListThreadSSHHosts(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
+// (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
+func (_ Unimplemented) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53628,6 +53660,41 @@ func (siw *ServerInterfaceWrapper) ListThreadSSHHosts(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// ListSubagentSteers operation middleware
+func (siw *ServerInterfaceWrapper) ListSubagentSteers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subagentId" -------------
+	var subagentID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagentId", chi.URLParam(r, "subagentId"), &subagentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subagentId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSubagentSteers(w, r, id, subagentID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMainTurnTitles operation middleware
 func (siw *ServerInterfaceWrapper) ListMainTurnTitles(w http.ResponseWriter, r *http.Request) {
 
@@ -54643,6 +54710,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/attachments", wrapper.ListThreadAttachments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers", wrapper.ListSubagentSteers)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)

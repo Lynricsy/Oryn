@@ -8,7 +8,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { ParseKeys } from "i18next";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Project, type Schemas, unwrap } from "../../api/client";
 import { qk, useBrowserProfiles, useProviders } from "../../api/queries";
@@ -523,6 +523,13 @@ export function ProjectEditor({
 	const { value: f, set } = form;
 	useUnsaved(!inDialog && form.dirty);
 	const save = useAsync();
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	// 新建页的仓库来源；切换时清掉已填的仓库地址
 	const [source, setSource] = useState<RepoSource>("existing");
 	const pickSource = (s: RepoSource) => {
@@ -555,34 +562,41 @@ export function ProjectEditor({
 					await qc.invalidateQueries({ queryKey: qk.projects });
 				});
 				const next = saved;
-				if (ok && next) leaveNow(() => onSaved(next));
+				// 等应答时已经离开这一页：不再把人拉到新项目去，那边可能正写着别的
+				if (ok && next && mounted.current) leaveNow(() => onSaved(next));
 			}}
 		>
-			{section === "environment" ? (
-				<EnvironmentFields f={f} set={set} lastSetup={lastSetup} />
-			) : (
-				<GeneralFields
-					f={f}
-					set={set}
-					{...(section === "create" ? { source, onSource: pickSource } : {})}
-				/>
-			)}
-			{section === "overview" && (
-				<GitIdentityFields f={f} set={set} pairOk={gitPairOk} />
-			)}
-			{form.conflicts.length > 0 && (
-				<div className="sm:col-span-2">
-					<FieldConflicts
-						form={form}
-						label={(k) => t(FIELD_LABEL[k] ?? "projects.name")}
-						show={(k, v) =>
-							k === "defaultBrowserProfileId" && typeof v === "string" ? (
-								<ProfileName id={v} />
-							) : undefined
-						}
+			{/* 新建成功后就去新项目：等应答时再写的字无处可存，先不让写 */}
+			<fieldset
+				disabled={section === "create" && save.busy}
+				className="contents"
+			>
+				{section === "environment" ? (
+					<EnvironmentFields f={f} set={set} lastSetup={lastSetup} />
+				) : (
+					<GeneralFields
+						f={f}
+						set={set}
+						{...(section === "create" ? { source, onSource: pickSource } : {})}
 					/>
-				</div>
-			)}
+				)}
+				{section === "overview" && (
+					<GitIdentityFields f={f} set={set} pairOk={gitPairOk} />
+				)}
+				{form.conflicts.length > 0 && (
+					<div className="sm:col-span-2">
+						<FieldConflicts
+							form={form}
+							label={(k) => t(FIELD_LABEL[k] ?? "projects.name")}
+							show={(k, v) =>
+								k === "defaultBrowserProfileId" && typeof v === "string" ? (
+									<ProfileName id={v} />
+								) : undefined
+							}
+						/>
+					</div>
+				)}
+			</fieldset>
 			<div className="flex gap-2 sm:col-span-2">
 				<Button
 					type="submit"

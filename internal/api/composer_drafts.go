@@ -16,6 +16,20 @@ func (s *Server) GetComposerDraft(w http.ResponseWriter, r *http.Request, id api
 	}
 }
 
+// ListSubagentSteers 对应 `GET threads/{id}/subagents/{subagentId}/steers`。
+func (s *Server) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, subagentID string) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	list, err := svc.SubagentSteers(r.Context(), id, subagentID)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, apigen.SubagentSteerList{Steers: list})
+}
+
 // GetHomeComposerDraft 读取首页草稿。
 func (s *Server) GetHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
 	s.getComposerDraft(w, r, threads.HomeComposerID)

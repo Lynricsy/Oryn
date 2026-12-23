@@ -529,6 +529,9 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 	})
 	if err == nil {
 		out.Source = origin.source()
+		if in.Redacted {
+			out.SentToSubagents, err = s.tellSteered(ctx, threadID, in.Child)
+		}
 	}
 	return out, err
 }
@@ -891,6 +894,17 @@ func (s *Service) SettleLegacyRedactions(ctx context.Context) error {
 		for _, r := range rows {
 			w := withheldWriter{q: q, scope: r.Scope, now: s.now()}
 			if err := w.spread(ctx, []string{r.Ref}); err != nil {
+				return err
+			}
+			states, err := composerStates(ctx, q, r.Scope)
+			if err != nil {
+				return err
+			}
+			var items []draftItem
+			for _, st := range states {
+				items = append(items, draftItems(st)...)
+			}
+			if err := w.flagUnsure(ctx, []string{r.Ref}, r.Mark, items); err != nil {
 				return err
 			}
 		}
