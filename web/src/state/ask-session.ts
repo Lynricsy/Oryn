@@ -5,6 +5,7 @@
 import { UNAUTHORIZED_EVENT } from "../api/client";
 import { clearAskDrafts } from "./ask-drafts";
 import { clearAskSends } from "./ask-send";
+import { setJournalSession } from "./composer-journal";
 import { clearKeptDrafts } from "./kept-drafts";
 import { connectionStore } from "./stores";
 
@@ -16,6 +17,7 @@ export function clearAskState(): void {
 	clearAskDrafts();
 	clearAskSends();
 	clearKeptDrafts();
+	setJournalSession(null);
 }
 
 function announce(tag: string | null): void {
@@ -43,13 +45,37 @@ export function bindAskSession(tag: string | undefined): void {
 	} catch {
 		// 隐私模式：草稿也只在内存里，刷新就没了
 	}
+	setJournalSession(tag);
 	announce(tag);
 }
 
 function onStorage(e: StorageEvent): void {
 	// key 为 null：整个存储被清空，不说明会话变了
-	if (e.key !== CURRENT) return;
-	if (e.newValue === null || e.newValue !== boundTag()) clearAskState();
+	if (e.key === CURRENT) follow(e.newValue);
+}
+
+/** 冻结过、从前进后退缓存回来的标签页可能没收到通知：回到前台时核对一次。 */
+function onResume(): void {
+	if (document.visibilityState !== "visible" || !boundTag()) return;
+	try {
+		const tag = globalThis.localStorage?.getItem(CURRENT);
+		// 没有值不说明会话变了（存储可能被清空）：真退出了，连接与接口会报未登录
+		if (tag) follow(tag);
+	} catch {
+		// 存储不可用
+	}
+}
+
+/** 浏览器已换成会话 `tag`（null 为退出）：清掉本页属于上一个会话的，并记下新的，免得重取身份时把此后写的也清掉。 */
+function follow(tag: string | null): void {
+	if (tag !== null && tag === boundTag()) return;
+	clearAskState();
+	try {
+		if (tag) globalThis.sessionStorage?.setItem(KEY, tag);
+		else globalThis.sessionStorage?.removeItem(KEY);
+	} catch {
+		// 隐私模式
+	}
 }
 
 function boundTag(): string | null {
@@ -64,6 +90,8 @@ function boundTag(): string | null {
 export function installAskSessionGuard(): void {
 	window.addEventListener(UNAUTHORIZED_EVENT, endAskSession);
 	window.addEventListener("storage", onStorage);
+	window.addEventListener("pageshow", onResume);
+	document.addEventListener("visibilitychange", onResume);
 	connectionStore.subscribe((s) => {
 		if (s.status === "unauthorized") endAskSession();
 	});

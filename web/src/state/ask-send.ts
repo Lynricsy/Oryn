@@ -1,5 +1,5 @@
 /**
- * 提交提问的回答：服务端收下之后才删草稿、收起卡片。
+ * 提交提问的回答：服务端收下之后才删草稿、收起卡片，删的只是交上去的那份，途中又改过的留着。
  * - 没送达（断线、超时、被拒）时卡片与草稿都留着，原因记在这里，由卡片显示并让主人重试；
  * - 同样的内容重试沿用同一个幂等键：上一次其实送到了就不会再交一遍。改过内容则换新键，已被收下的提问会回 `ui_resolved`；
  * - 请求 id 随帧发出，服务端只认这一条提问，不会落到别的提问上。
@@ -9,7 +9,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { ExtensionUiResponse } from "../omp/types";
 import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
-import { dropAskDraft, markAskSent } from "./ask-drafts";
+import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 import { getThreadStore } from "./stores";
 
 export interface AskSend {
@@ -43,8 +43,10 @@ export function isAskSending(
 	return send !== undefined && send.error === undefined;
 }
 
+/** 会话结束时调用：在途的也作废，不留到重新连上之后以下一个会话的身份补发。 */
 export function clearAskSends(): void {
 	store.setState({}, true);
+	realtime.cancelAnswers();
 }
 
 export async function sendAskAnswer(
@@ -57,6 +59,8 @@ export async function sendAskAnswer(
 	const same =
 		prev && JSON.stringify(prev.response) === JSON.stringify(response);
 	const key = same ? prev.key : commandKey();
+	/** 刷新之前提交过的没有 `prev`，只在草稿里有记录 */
+	const again = prev !== undefined || askSentOf(threadId, response.id);
 	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
 	const timedOut = "timedOut" in response;
 	const settle = (error?: unknown) => {
@@ -68,16 +72,20 @@ export async function sendAskAnswer(
 	};
 	store.setState({ [id]: { key, response } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
+	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
+	const ended = () => store.getState()[id]?.key !== key;
 	try {
 		await realtime.answerUi(threadId, response, key);
-		if (!timedOut) dropAskDraft(threadId, response.id);
+		if (ended()) return;
+		if (!timedOut) settleAskDraft(threadId, response.id, key);
 	} catch (e) {
+		if (ended()) return;
 		if (!(e instanceof OmpCommandError && e.code === "ui_resolved")) {
 			settle(timedOut ? undefined : e);
 			return;
 		}
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
-		if (!prev) markAskSent(threadId, response.id, undefined);
+		if (!again) markAskSent(threadId, response.id, undefined);
 	}
 	getThreadStore(threadId)
 		.getState()

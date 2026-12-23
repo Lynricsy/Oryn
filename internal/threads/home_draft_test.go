@@ -63,6 +63,7 @@ func TestHomeDraftOlderSendKeepsNewInputAndSpare(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.s.ClaimSpare(f.ctx, sp.id, CoordinatorParams{Prompt: old.Text, HomeDraft: &apigen.ComposerDraftClaim{Rev: old.Rev, Device: "devB"}})
 	requireCode(t, err, CodeDraftAlreadySent)
+	newer.SentRev, newer.SentDevice = old.Rev, "devA"
 	assert.Equal(t, newer, f.composer(HomeComposerID))
 	assert.Empty(t, rec.take())
 

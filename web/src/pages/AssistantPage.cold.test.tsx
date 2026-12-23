@@ -1,8 +1,7 @@
 /**
- * 冷直达 `/assistant/<id>`（M19）：刷新后索引尚未到达，浏览器 WebSocket 的 onopen 先于首条 `index` 处理。
- * 主线身份（`Thread.main`）只在索引里，未到之前不得发出订阅——否则首条 sub 不带 tail，服务端整条回放主线，
- * 之后带 tail 的重订阅也撤不回已发出的条目。
- * `AssistantPage`、`ThreadScreen` 与 `RealtimeClient` 都用真的；转录、输入坞等子件换成桩，WebSocket 换成假的，
+ * 冷直达协调对话（Bot 主线、普通助手对话、Space 聊天）：首条 sub 就带 tail，长对话只补最近一窗，不整条从头回放
+ * （那样页面从最早的消息一批批刷到最新，之后带 tail 的重订阅也撤不回已发出的条目）。
+ * `AssistantPage`、`SpacePage`、`ThreadScreen` 与 `RealtimeClient` 都用真的；转录、输入坞等子件换成桩，WebSocket 换成假的，
  * 服务端按收到的订阅（afterSeq / tail）应答快照与补发。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -15,6 +14,7 @@ import { MockServer } from "../mock/server";
 import { realtime } from "../realtime/socket";
 import { getThreadStore, indexStore, resetThreadStores } from "../state/stores";
 import { AssistantPage } from "./AssistantPage";
+import { SpacePage } from "./SpacePage";
 
 vi.mock("../state/terminals", () => ({
 	terminalHub: { attach: () => () => {}, onSnapshot: () => {} },
@@ -44,6 +44,7 @@ vi.mock("../components/thread/ModeBar", () => ({
 }));
 vi.mock("../components/thread/QueueBar", () => ({ QueueBar: () => null }));
 vi.mock("../components/thread/UiRequestCard", () => ({
+	RequestFrame: () => null,
 	UiRequestCard: () => null,
 }));
 
@@ -154,14 +155,15 @@ afterEach(() => {
 	resetThreadStores();
 });
 
-/** 冷直达 `/assistant/<id>`：页面先挂载，再连 WS（AppShell 的 connect effect 在子树之后）；onopen 之后才到首条 index。 */
-async function coldOpen(threadId: string): Promise<FakeWS> {
+/** 冷直达 `path`：页面先挂载，再连 WS（AppShell 的 connect effect 在子树之后）；onopen 之后才到首条 index。 */
+async function coldOpen(path: string): Promise<FakeWS> {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter initialEntries={[`/assistant/${threadId}`]}>
+			<MemoryRouter initialEntries={[path]}>
 				<Routes>
 					<Route path="/assistant/:threadId" element={<AssistantPage />} />
+					<Route path="/space/:spaceId" element={<SpacePage />} />
 				</Routes>
 			</MemoryRouter>
 		</QueryClientProvider>,
@@ -185,34 +187,22 @@ const subsOf = (ws: FakeWS, threadId: string) =>
 		(m) => (m.type === "sub" || m.type === "unsub") && m.threadId === threadId,
 	);
 
-describe("AssistantPage 冷直达（M19 尾部订阅）", () => {
-	it("主线：索引到达前不订阅，首条 sub 即带 tail=600，首屏只有尾窗", async () => {
-		const MAIN = M9_IDS.main;
-		expect(fixtureThreads.find((t) => t.id === MAIN)?.main).toBe(true);
-		const ws = await coldOpen(MAIN);
-		await waitFor(() => expect(subsOf(ws, MAIN).length).toBeGreaterThan(0));
-		serve(ws, MAIN);
+describe("协调对话冷直达：尾部订阅", () => {
+	it.each([
+		["Bot 主线", `/assistant/${M9_IDS.main}`, M9_IDS.main],
+		["普通助手对话", `/assistant/${M9_IDS.assistant}`, M9_IDS.assistant],
+		["Space 聊天", `/space/${M9_IDS.space}`, M9_IDS.spaceChat],
+	])("%s：首条 sub 即带 tail=600，首屏只有尾窗", async (_name, path, id) => {
+		const ws = await coldOpen(path);
+		await waitFor(() => expect(subsOf(ws, id).length).toBeGreaterThan(0));
+		serve(ws, id);
 
-		expect(subsOf(ws, MAIN)).toEqual([
-			{ type: "sub", threadId: MAIN, afterSeq: 0, tail: 600 },
+		expect(subsOf(ws, id)).toEqual([
+			{ type: "sub", threadId: id, afterSeq: 0, tail: 600 },
 		]);
-		const st = getThreadStore(MAIN).getState();
+		const st = getThreadStore(id).getState();
 		expect(st.entries.length).toBe(600);
 		expect(st.entries[0]?.seq).toBe(601);
 		expect(st.windowStart).toBe(600);
-	});
-
-	it("普通助手对话：索引到达后订阅不带 tail，整条补发", async () => {
-		const ID = M9_IDS.assistant;
-		const ws = await coldOpen(ID);
-		await waitFor(() => expect(subsOf(ws, ID).length).toBeGreaterThan(0));
-		serve(ws, ID);
-
-		expect(subsOf(ws, ID)).toEqual([
-			{ type: "sub", threadId: ID, afterSeq: 0 },
-		]);
-		const st = getThreadStore(ID).getState();
-		expect(st.entries.length).toBe(LAST);
-		expect(st.windowStart).toBe(0);
 	});
 });

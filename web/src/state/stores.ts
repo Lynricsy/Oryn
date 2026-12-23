@@ -485,7 +485,7 @@ export function agentGone(s: ThreadViewState): boolean {
 	);
 }
 
-/** 尾部订阅的窗口（M19）：线程页与助手主线从头补发时只收最近这么多条，更早的在转录顶部逐页加载。 */
+/** 尾部订阅的窗口（M19）：对话页（线程、助手对话、Space 聊天）从头补发时只收最近这么多条，更早的在转录顶部逐页加载。 */
 export const TAIL_ENTRIES = 600;
 
 /** 向前翻页每页条数（M19）。 */

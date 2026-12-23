@@ -17,15 +17,12 @@ ON CONFLICT (thread_id) DO UPDATE SET
 -- name: ListHomeComposerConflicts :many
 SELECT * FROM home_composer_conflicts WHERE thread_id = @thread_id ORDER BY created_at, id;
 
--- name: UpsertHomeComposerConflict :exec
+-- name: InsertHomeComposerConflict :exec
 INSERT INTO home_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
-VALUES (@thread_id, @id, @device, @text, @state, @base_rev, @created_at)
-ON CONFLICT (device) DO UPDATE SET
-    id = excluded.id,
-    text = excluded.text,
-    state = excluded.state,
-    base_rev = excluded.base_rev,
-    created_at = excluded.created_at;
+VALUES (@thread_id, @id, @device, @text, @state, @base_rev, @created_at);
+
+-- name: DeleteSupersededHomeComposerConflict :exec
+DELETE FROM home_composer_conflicts WHERE thread_id = @thread_id AND device = @device AND (id = @replaces OR (text = @text AND state = @state));
 
 -- name: DeleteHomeComposerConflict :execrows
 DELETE FROM home_composer_conflicts WHERE id = @id;

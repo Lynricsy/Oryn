@@ -20,6 +20,7 @@ import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { type ChangeScope, DIFF_CONTEXT } from "../components/changes/git";
 import i18n from "../i18n";
+import { textHash } from "../lib/text-hash";
 import { insertIntoComposer } from "./composer-drafts";
 
 export type ReviewSide = "old" | "new";
@@ -166,24 +167,6 @@ export function parseReviewKey(key: string): ReviewView | null {
 }
 
 // ---------------------------------------------------------------- 纯函数
-
-/** diff 文本的哈希（cyrb53，非加密；只用来判断「内容变没变」）。 */
-export function diffHash(text: string): string {
-	let h1 = 0xdeadbeef;
-	let h2 = 0x41c6ce57;
-	for (let i = 0; i < text.length; i++) {
-		const c = text.charCodeAt(i);
-		h1 = Math.imul(h1 ^ c, 2654435761);
-		h2 = Math.imul(h2 ^ c, 1597334677);
-	}
-	h1 =
-		Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
-		Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-	h2 =
-		Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
-		Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-	return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
 
 /** 标为已看时记下的内容：有版本只记版本；没有版本的只在本次会话有效（`temp`）。 */
 export function seenMarkOf(fp: FileFingerprint): SeenMark {
@@ -499,9 +482,9 @@ const bump = () => version.setState((s) => ({ n: s.n + 1 }));
  * 的哈希——它们在内容换了之后仍然相同，会被误判为未变并升级成任意新版本。
  */
 const CONTENTLESS_HASHES = new Set([
-	diffHash("\0binary"),
-	diffHash("\0large"),
-	diffHash(""),
+	textHash("\0binary"),
+	textHash("\0large"),
+	textHash(""),
 ]);
 
 /** 读入已看记录：旧版字符串（diff 哈希）迁移为 `{ h }`，不代表内容的哈希作废；新版只认 `v` / `h` 字符串。 */

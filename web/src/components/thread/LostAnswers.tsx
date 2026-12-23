@@ -31,15 +31,16 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 						!pending.some((r) => r.id === d.reqId) &&
 						!isAskSending(sends, threadId, d.reqId),
 				)
-				.map((d) => ({
-					...d,
-					text:
-						d.sent &&
-						!d.sent.edited &&
-						answered.some((a) => a.key === d.sent?.key)
-							? ""
-							: writtenText(d),
-				}))
+				.map((d) => {
+					const received =
+						d.sent !== undefined &&
+						(d.sent.received || answered.some((a) => a.key === d.sent?.key));
+					return {
+						...d,
+						received,
+						text: received && !d.sent?.edited ? "" : writtenText(d),
+					};
+				})
 		: [];
 	const lost = ended.filter((d) => d.text !== "");
 	// 已收下的，与没写过字的（只勾了选项、只翻过步）没有可取回的，提问结束就清掉
@@ -59,10 +60,16 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 					key={d.reqId}
 					testId="ask-lost-answer"
 					threadId={threadId}
-					message={t(d.sent ? "ui.lostUnsure" : "ui.lostAnswer", {
-						title: d.title,
-					})}
+					message={t(
+						d.received
+							? "ui.lostRewritten"
+							: d.sent
+								? "ui.lostUnsure"
+								: "ui.lostAnswer",
+						{ title: d.title },
+					)}
 					text={d.text}
+					masked={writtenText(d, { masked: true })}
 					sensitive={holdsSensitive(d)}
 					onDone={() => dropAskDraft(threadId, d.reqId)}
 				/>
