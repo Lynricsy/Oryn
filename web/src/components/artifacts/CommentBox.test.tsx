@@ -8,13 +8,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactCommentAnchor } from "../../api/artifact-queries";
+import { settleConfirm } from "../../lib/confirm";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { queryWrapper } from "../../test/query";
 import { CommentBox } from "./CommentBox";
 import { UnsentComments } from "./UnsentComments";
 import { resetUnsentCommentsForTest } from "./unsent-comments";
 
-it("输入法组字中的 Esc 与 ⌘/Ctrl+Enter 归输入法：不关评论框、不提交；组字外照常", () => {
+it("输入法组字中的 Esc 与 ⌘/Ctrl+Enter 归输入法：不关评论框、不提交；组字外照常，写了字先确认", async () => {
 	const fetch = vi.fn(() => new Promise<Response>(() => {}));
 	vi.stubGlobal("fetch", fetch);
 	const onCancel = vi.fn();
@@ -48,6 +49,13 @@ it("输入法组字中的 Esc 与 ⌘/Ctrl+Enter 归输入法：不关评论框�
 	expect(box).toHaveValue("写了很长的评论");
 
 	fireEvent.keyDown(box, { key: "Escape", keyCode: 27 });
+	// 写了字：先确认，取消就留着
+	expect(onCancel).not.toHaveBeenCalled();
+	await act(async () => settleConfirm(false));
+	expect(onCancel).not.toHaveBeenCalled();
+	expect(box).toHaveValue("写了很长的评论");
+	fireEvent.keyDown(box, { key: "Escape" });
+	await act(async () => settleConfirm(true));
 	expect(onCancel).toHaveBeenCalledOnce();
 });
 

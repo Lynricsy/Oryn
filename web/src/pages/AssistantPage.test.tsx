@@ -7,6 +7,7 @@
  * 窄屏是「聊天 | 现场」标签（有等你的事时带点，换 Bot 回到聊天）；普通对话不挂。
  * `ThreadScreen` 换成桩。数据走 mock 后端，身份接口由本文件的桩应答。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -37,6 +38,7 @@ import {
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../state/composer-drafts";
+import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, type ThreadStore } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { AssistantPage } from "./AssistantPage";
@@ -105,6 +107,7 @@ function Where() {
 let identities: Record<"agent" | "assistant", Record<string, string>>;
 
 beforeEach(() => {
+	clearKeptDrafts();
 	localStorage.removeItem("oryn.mock.coordinator");
 	server = new MockServer();
 	identities = { agent: {}, assistant: {} };

@@ -7,6 +7,7 @@
  * - 已完成项折叠在「已完成 N 条」下，可重新打开、删除或一次清除。
  * 已归档项目（`readOnly`）只读。
  */
+
 import {
 	type KeyboardEvent,
 	type ReactNode,
@@ -34,6 +35,7 @@ import { useImeComposition } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useProjectThreads } from "../../pages/projects/project-threads";
 import { sendGeneratedPrompt } from "../../state/actions";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -653,8 +655,8 @@ function AddRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const create = useCreateProjectTodo(projectId);
-	const [adding, setAdding] = useState(false);
-	const [draft, setDraft] = useState("");
+	const [draft, setDraft] = useKeptDraft(`todo:${projectId}`, "");
+	const [adding, setAdding] = useState(draft !== "");
 	const ref = useRef<HTMLTextAreaElement>(null);
 	useEffect(() => {
 		if (adding) ref.current?.focus();
@@ -688,6 +690,7 @@ function AddRow({
 			<textarea
 				ref={ref}
 				rows={1}
+				data-draft-kept=""
 				maxLength={MAX_TEXT}
 				aria-label={t("projectTodos.add")}
 				placeholder={t("projectTodos.add")}
