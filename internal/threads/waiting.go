@@ -289,7 +289,11 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 		tag, _ = takeTag(it.first.frame)
 		ps = []*pendingCmd{it.first.gate, it.first.p}
 		t.first, t.firstReturned = nil, true
-		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "info", "message": returnError[returnStopped], "source": "oryn", "code": startReturnedNotice})
+		text := "首条消息已取回，没有发送；内容在输入框上方。"
+		if s.ownerLanguage(context.Background()) == apigen.En {
+			text = "The first message was taken back and not sent; it is above the message box."
+		}
+		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "info", "message": text, "source": "oryn", "code": startReturnedNotice})
 		s.out().Frame(t.id, notice)
 	case it.held != nil:
 		tag, _ = takeTag(it.held.frame)

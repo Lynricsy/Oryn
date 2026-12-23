@@ -5547,6 +5547,10 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
 - **还给主人**：无法确认、没有送达、线程已归档、发起方已无权联系这个线程的，正文与可以发送的附件存成一份冲突副本（`device` 为 `unsent-<id>-<原因>`，自动投递的原因带 `-auto` 后缀；不受 20 份的上限约束），并发一条提示。带标签的自动投递（协调者派发、定时）不放副本，按失败结算给发起方。
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
+- **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。
+  - 不向 agent 发任何东西。还没写出的在一个写事务里全部结清为 `returned`、正文与附件放到输入框上方；出错回 `error`，一条不动。已经写给 agent 的一律答 `handed_over`：不知道它在 agent 的队列里、正在跑还是已经结束，也不给出回合。
+  - 按键生效：断线补发、重复请求结果相同，期间新发的不受影响，重启后也不续投。目标、访谈、循环开场的新线程取回任务原文，开场模式不再开启。
+  - `dispatched: true` 是助手、协调者或定时派来的：一起取回但不放进输入框，派发方收到失败的终态回报。送给协调对话的收件与终态回报不列出。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
 - **首页发送**：`POST threads` 和 `POST assistant/conversations` 可带 `homeDraft {rev, device, edited}`。创建事务内认领，成功才清空对应版本，未改动的同一版重复提交返回 409 `draft_already_sent`。创建失败、发送期间有新输入时保留草稿。不带此字段的入口不影响首页。
 - **助手**：经 `oryn` 调这 6 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。

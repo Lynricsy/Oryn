@@ -221,7 +221,7 @@ func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"exec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
@@ -254,15 +254,6 @@ func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID
 	}
 	return r
-}
-
-// nativesDir 是这份 omp 共用的原生模块目录：它在每个新的 HOME 里第一次启动都要解压约 160 MB，用例每次都是新的 HOME。
-func nativesDir(omp string) string {
-	fi, err := os.Stat(omp)
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("oryn-e2e-natives-%d-%d", fi.Size(), fi.ModTime().UnixNano()))
 }
 
 func (r *steerRig) cmd(frame map[string]any) map[string]any {

@@ -1384,7 +1384,9 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.noteTakenLocked(ctx, t, line)
 	case "session_settled":
 		t.settled = true
-		s.dropSentLocked(ctx, t)
+		if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
+			s.dropSentLocked(ctx, t)
+		}
 		resetSegmentLocked(t)
 		restSourceLocked(t)
 		resetTurnTagLocked(t, true)

@@ -31,7 +31,7 @@ import (
 // TestE2EM27RealOmp 端到端验证 M27 客户端浏览器中继（含真实 orynd + 真实 orbd + 真实 omp browser-relay 进程，
 // 以及 Rev 1 要求的「第 30s 才批准 createTab」真实链路门禁）。
 func TestE2EM27RealOmp(t *testing.T) {
-	realOmp := coretest.Omp(t, "../..")
+	realOmp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 
 	s := newStack(t, config.Idle{})
 	ctx := context.Background()

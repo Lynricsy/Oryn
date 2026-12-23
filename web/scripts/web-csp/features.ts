@@ -366,6 +366,7 @@ export const featureScenarios: Scenario[] = [
 		async run(open) {
 			const d = await open();
 			await putFile(d, `${await repoDir(d)}/needle.txt`, "needle-in-file\n");
+			await putFile(d, `${await repoDir(d)}/other.txt`, "other\n");
 			await d.goto(`/t/${await d.newThread()}`);
 			await openTab(d, "终端");
 			const term = d.page.locator(".xterm-helper-textarea").first();
@@ -385,9 +386,10 @@ export const featureScenarios: Scenario[] = [
 			if (d.touch) await openTab(d, "对话");
 			await runCommand(d, "按文件名打开文件");
 			const dialog = d.page.getByRole("dialog");
-			await dialog.locator("input").fill("needle");
-			// 等列表换成这次查询的结果（只剩一条）再点，免得点在马上被换掉的旧行上
+			// 结果没回来时点击不生效：先等到至少两条，输入后再等列表换成这次查询的结果（只剩一条）才点
 			const options = dialog.getByRole("option");
+			await options.nth(1).waitFor();
+			await dialog.locator("input").fill("needle");
 			await options.nth(1).waitFor({ state: "detached" });
 			await options.first().click();
 			await d.page.getByText("needle-in-file").first().waitFor();
