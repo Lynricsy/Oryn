@@ -760,6 +760,8 @@ export function redactionScenarios(): Scenario[] {
 						(await chip(b, NAME).getByText(HELD).isVisible()),
 					"B 既没有发出文字，也没有标出原图",
 				);
+				// 发出去了就带着无关的图，让那一轮结束
+				if (heard(b, thread, "stale-b")) await delivered(b, thread, "stale-b");
 				await expectReceived(a, thread, ["redacted", "plain"]);
 				assert(
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
