@@ -1,0 +1,86 @@
+/**
+ * 提交提问的回答：服务端收下之后才删草稿、收起卡片。
+ * - 没送达（断线、超时、被拒）时卡片与草稿都留着，原因记在这里，由卡片显示并让主人重试；
+ * - 同样的内容重试沿用同一个幂等键：上一次其实送到了就不会再交一遍。改过内容则换新键，已被收下的提问会回 `ui_resolved`；
+ * - 请求 id 随帧发出，服务端只认这一条提问，不会落到别的提问上。
+ * 提交放在组件之外：等回执期间切到别的线程也照常完成。
+ */
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+import type { ExtensionUiResponse } from "../omp/types";
+import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
+import { dropAskDraft, markAskSent } from "./ask-drafts";
+import { getThreadStore } from "./stores";
+
+export interface AskSend {
+	key: string;
+	response: ExtensionUiResponse;
+	/** 没有 = 还在等服务端确认 */
+	error?: unknown;
+}
+
+const store = createStore<Readonly<Record<string, AskSend>>>(() => ({}));
+const idOf = (threadId: string, reqId: string) => `${threadId}\n${reqId}`;
+
+export function useAskSend(
+	threadId: string,
+	reqId: string,
+): AskSend | undefined {
+	return useStore(store, (s) => s[idOf(threadId, reqId)]);
+}
+
+/** 正在等确认的提交：这时提问从待答里消失多半就是收下了自己的回答，先不当作丢失。 */
+export function useAskSends(): Readonly<Record<string, AskSend>> {
+	return useStore(store);
+}
+
+export function isAskSending(
+	sends: Readonly<Record<string, AskSend>>,
+	threadId: string,
+	reqId: string,
+): boolean {
+	const send = sends[idOf(threadId, reqId)];
+	return send !== undefined && send.error === undefined;
+}
+
+export function clearAskSends(): void {
+	store.setState({}, true);
+}
+
+export async function sendAskAnswer(
+	threadId: string,
+	response: ExtensionUiResponse,
+): Promise<void> {
+	const id = idOf(threadId, response.id);
+	const prev = store.getState()[id];
+	if (prev && prev.error === undefined) return;
+	const same =
+		prev && JSON.stringify(prev.response) === JSON.stringify(response);
+	const key = same ? prev.key : commandKey();
+	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
+	const timedOut = "timedOut" in response;
+	const settle = (error?: unknown) => {
+		const { [id]: _, ...rest } = store.getState();
+		store.setState(
+			error === undefined ? rest : { ...rest, [id]: { key, response, error } },
+			true,
+		);
+	};
+	store.setState({ [id]: { key, response } });
+	if (!timedOut) markAskSent(threadId, response.id, { key });
+	try {
+		await realtime.answerUi(threadId, response, key);
+		if (!timedOut) dropAskDraft(threadId, response.id);
+	} catch (e) {
+		if (!(e instanceof OmpCommandError && e.code === "ui_resolved")) {
+			settle(timedOut ? undefined : e);
+			return;
+		}
+		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到
+		if (!prev) markAskSent(threadId, response.id, undefined);
+	}
+	getThreadStore(threadId)
+		.getState()
+		.apply([{ type: "ui.resolved", requestId: response.id }]);
+	settle();
+}

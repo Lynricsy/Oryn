@@ -9,8 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,8 +108,28 @@ func realChromium(t *testing.T) string {
 	procgroup.Set(cmd)
 	stderr, err := cmd.StderrPipe()
 	require.NoError(t, err)
+	began := time.Now()
 	require.NoError(t, cmd.Start())
+	ws := make(chan string, 1)
+	eof := make(chan struct{}) // stderr 读到底：Chromium 的进程全部退出
+	out := &lineRing{max: 60}
+	go func() {
+		defer close(eof)
+		sc := bufio.NewScanner(stderr)
+		sent := false
+		for sc.Scan() { // 读到底：不读的话 Chromium 写 stderr 会阻塞
+			out.add(fmt.Sprintf("+%.1fs %s", time.Since(began).Seconds(), sc.Text()))
+			if ep, ok := strings.CutPrefix(sc.Text(), "DevTools listening on "); ok && !sent {
+				ws <- ep
+				sent = true
+			}
+		}
+	}()
 	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("Chromium（%s，pid %d）启动于 %.1fs 前\n%s\nstderr 末尾：\n%s", bin, cmd.Process.Pid,
+				time.Since(began).Seconds(), procReport(cmd.Process.Pid), out)
+		}
 		_ = procgroup.Kill(cmd.Process.Pid)
 		_ = cmd.Wait()
 		deadline := time.Now().Add(10 * time.Second)
@@ -114,24 +137,42 @@ func realChromium(t *testing.T) string {
 			time.Sleep(100 * time.Millisecond)
 		}
 	})
-	ws := make(chan string, 1)
-	go func() {
-		sc := bufio.NewScanner(stderr)
-		sent := false
-		for sc.Scan() { // 读到底：不读的话 Chromium 写 stderr 会阻塞
-			if ep, ok := strings.CutPrefix(sc.Text(), "DevTools listening on "); ok && !sent {
-				ws <- ep
-				sent = true
-			}
-		}
-	}()
 	select {
 	case ep := <-ws:
+		t.Logf("Chromium 在 %.1fs 时报出 DevTools 端点", time.Since(began).Seconds())
 		return ep
+	case <-eof:
+		t.Fatal("chromium exited before reporting its DevTools endpoint")
 	case <-time.After(30 * time.Second):
 		t.Fatal("chromium did not report its DevTools endpoint")
-		return ""
 	}
+	return ""
+}
+
+// procReport 列出进程组 pgid 里各进程的状态与等待点，以及整机负载和 CPU / IO / 内存压力：区分 Chromium 自己卡住与整机太慢。
+func procReport(pgid int) string {
+	var b strings.Builder
+	for _, f := range []string{"/proc/loadavg", "/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory"} {
+		if c, err := os.ReadFile(f); err == nil {
+			fmt.Fprintf(&b, "%s: %s\n", f, strings.ReplaceAll(strings.TrimSpace(string(c)), "\n", " | "))
+		}
+	}
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, f := range stats {
+		c, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		// pid (comm) state ppid pgrp …：comm 里可能有空格与括号，从最后一个 ')' 之后切
+		i := strings.LastIndexByte(string(c), ')')
+		fs := strings.Fields(string(c[i+1:]))
+		if i < 0 || len(fs) < 13 || fs[2] != strconv.Itoa(pgid) {
+			continue
+		}
+		wchan, _ := os.ReadFile(filepath.Join(filepath.Dir(f), "wchan"))
+		fmt.Fprintf(&b, "%s) state=%s utime=%s stime=%s majflt=%s wchan=%s\n", c[:i], fs[0], fs[11], fs[12], fs[9], wchan)
+	}
+	return b.String()
 }
 
 // loginPages 是测试登录页。
@@ -178,16 +219,14 @@ func loginServer(t *testing.T) *httptest.Server {
 }
 
 // loginBrowser 是测试里直接驱动真 Chromium 的 CDP 连接。
-type loginBrowser struct {
-	t *testing.T
-	c *cdpSession
-}
+type loginBrowser struct{ c *cdpSession }
 
-func (b *loginBrowser) call(sess, method string, params, result any) {
-	b.t.Helper()
+// call 失败时结束的是 t（调用它的那个子测试）：结束父测试会让其余子测试跟着假失败。
+func (b *loginBrowser) call(t *testing.T, sess, method string, params, result any) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	require.NoError(b.t, b.c.call(ctx, sess, method, params, result), method)
+	require.NoError(t, b.c.call(ctx, sess, method, params, result), method)
 }
 
 // open 在新窗口里开一个标签打开 url（每个窗口的前台标签都可见），等到加载完，返回 targetId 与会话；t 结束时关掉
@@ -197,7 +236,7 @@ func (b *loginBrowser) open(t *testing.T, url string) (string, string) {
 	var tg struct {
 		TargetID string `json:"targetId"`
 	}
-	b.call("", "Target.createTarget", map[string]any{"url": url, "newWindow": true}, &tg)
+	b.call(t, "", "Target.createTarget", map[string]any{"url": url, "newWindow": true}, &tg)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -206,8 +245,15 @@ func (b *loginBrowser) open(t *testing.T, url string) (string, string) {
 	var at struct {
 		SessionID string `json:"sessionId"`
 	}
-	b.call("", "Target.attachToTarget", map[string]any{"targetId": tg.TargetID, "flatten": true}, &at)
+	b.call(t, "", "Target.attachToTarget", map[string]any{"targetId": tg.TargetID, "flatten": true}, &at)
 	// 新标签先是已加载完的 about:blank，要等到导航到 url 之后。
+	// 最近一次求值的结果，超时时说明卡在哪一步（超时后条件函数可能还在跑，故用原子值）
+	var last atomic.Value
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("页面 %s 最近一次状态：%v", url, last.Load())
+		}
+	})
 	require.Eventually(t, func() bool {
 		var res struct {
 			Result struct {
@@ -217,20 +263,21 @@ func (b *loginBrowser) open(t *testing.T, url string) (string, string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		err := b.c.call(ctx, at.SessionID, "Runtime.evaluate", map[string]any{"expression": "location.href + ' ' + document.readyState", "returnByValue": true}, &res)
+		last.Store(fmt.Sprintf("%v（err %v）", res.Result.Value, err))
 		return err == nil && res.Result.Value == url+" complete"
 	}, 10*time.Second, 20*time.Millisecond)
 	return tg.TargetID, at.SessionID
 }
 
 // eval 在页面主世界里求值（按值返回）。
-func (b *loginBrowser) eval(sess, expr string) any {
-	b.t.Helper()
+func (b *loginBrowser) eval(t *testing.T, sess, expr string) any {
+	t.Helper()
 	var res struct {
 		Result struct {
 			Value any `json:"value"`
 		} `json:"result"`
 	}
-	b.call(sess, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}, &res)
+	b.call(t, sess, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}, &res)
 	return res.Result.Value
 }
 
@@ -308,7 +355,7 @@ func TestLoginFillChromium(t *testing.T) {
 	cancel()
 	require.NoError(t, err)
 	t.Cleanup(c.close)
-	br := &loginBrowser{t: t, c: c}
+	br := &loginBrowser{c: c}
 
 	fill := func(p orbsock.LoginFillParams) (orbsock.LoginFillResult, error) {
 		t.Helper()
@@ -345,10 +392,10 @@ func TestLoginFillChromium(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, orbsock.LoginFillResult{Origin: srvA.URL, Filled: []string{"username", "password"}}, res)
 		assert.Equal(t, apigen.LinkCtlLoginGetParams{ThreadID: libThread, ID: "v1:i1", Field: apigen.LoginFieldLogin, URL: srvA.URL + "/login"}, lcp.lastGet())
-		assert.Equal(t, loginTestUser, br.eval(sess, "document.getElementById('user').value"), "旧值被替换")
-		assert.Equal(t, loginTestPass, br.eval(sess, "document.getElementById('pw').value"))
-		assert.Equal(t, "", br.eval(sess, "document.querySelector('[name=q]').value"), "搜索框不动")
-		assert.Equal(t, srvA.URL+"/login", br.eval(sess, "location.href"), "不提交表单")
+		assert.Equal(t, loginTestUser, br.eval(t, sess, "document.getElementById('user').value"), "旧值被替换")
+		assert.Equal(t, loginTestPass, br.eval(t, sess, "document.getElementById('pw').value"))
+		assert.Equal(t, "", br.eval(t, sess, "document.querySelector('[name=q]').value"), "搜索框不动")
+		assert.Equal(t, srvA.URL+"/login", br.eval(t, sess, "location.href"), "不提交表单")
 	})
 
 	t.Run("controlled inputs", func(t *testing.T) {
@@ -356,8 +403,8 @@ func TestLoginFillChromium(t *testing.T) {
 		res, err := fill(orbsock.LoginFillParams{Field: apigen.LoginFieldLogin})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"username", "password"}, res.Filled)
-		assert.Equal(t, loginTestUser, br.eval(sess, "appState.email"))
-		assert.Equal(t, loginTestPass, br.eval(sess, "appState.password"))
+		assert.Equal(t, loginTestUser, br.eval(t, sess, "appState.email"))
+		assert.Equal(t, loginTestPass, br.eval(t, sess, "appState.password"))
 	})
 
 	t.Run("username only step", func(t *testing.T) {
@@ -366,7 +413,7 @@ func TestLoginFillChromium(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"username"}, res.Filled)
 		assert.Contains(t, res.Note, "multi-step")
-		assert.Equal(t, loginTestUser, br.eval(sess, "document.getElementById('user').value"))
+		assert.Equal(t, loginTestUser, br.eval(t, sess, "document.getElementById('user').value"))
 	})
 
 	t.Run("origin mismatch", func(t *testing.T) {
@@ -381,8 +428,8 @@ func TestLoginFillChromium(t *testing.T) {
 		}()
 		_, err := fill(orbsock.LoginFillParams{Field: apigen.LoginFieldLogin})
 		assert.Equal(t, orbsock.CodeOriginMismatch, sockErrCode(err), "%v", err)
-		assert.Equal(t, "", br.eval(sess, "document.getElementById('pw').value"), "不填")
-		assert.Equal(t, "old", br.eval(sess, "document.getElementById('user').value"))
+		assert.Equal(t, "", br.eval(t, sess, "document.getElementById('pw').value"), "不填")
+		assert.Equal(t, "old", br.eval(t, sess, "document.getElementById('user').value"))
 	})
 
 	t.Run("control plane error passes through", func(t *testing.T) {
@@ -420,8 +467,8 @@ func TestLoginFillChromium(t *testing.T) {
 		res, err := fill(orbsock.LoginFillParams{Field: apigen.LoginFieldLogin, URL: srvB.URL + "/login"})
 		require.NoError(t, err)
 		assert.Equal(t, srvB.URL, res.Origin)
-		assert.Equal(t, loginTestPass, br.eval(sessB, "document.getElementById('pw').value"))
-		assert.Equal(t, "", br.eval(sessA, "document.getElementById('pw').value"))
+		assert.Equal(t, loginTestPass, br.eval(t, sessB, "document.getElementById('pw').value"))
+		assert.Equal(t, "", br.eval(t, sessA, "document.getElementById('pw').value"))
 
 		_, err = fill(orbsock.LoginFillParams{Field: apigen.LoginFieldLogin, URL: "https://nowhere.example/login"})
 		assert.Equal(t, orbsock.CodeNoPage, sockErrCode(err))
@@ -433,7 +480,7 @@ func TestLoginFillChromium(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"otp"}, res.Filled)
 		assert.Equal(t, apigen.LoginFieldOtp, lcp.lastGet().Field)
-		assert.Equal(t, loginTestOTP, br.eval(sess, "code()"))
+		assert.Equal(t, loginTestOTP, br.eval(t, sess, "code()"))
 	})
 
 	t.Run("otp single", func(t *testing.T) {
@@ -441,6 +488,6 @@ func TestLoginFillChromium(t *testing.T) {
 		res, err := fill(orbsock.LoginFillParams{Field: apigen.LoginFieldOtp})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"otp"}, res.Filled)
-		assert.Equal(t, loginTestOTP, br.eval(sess, "document.getElementById('code').value"))
+		assert.Equal(t, loginTestOTP, br.eval(t, sess, "document.getElementById('code').value"))
 	})
 }

@@ -264,6 +264,11 @@ type Attachment struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type AttachmentGrant struct {
+	ThreadID     string `json:"threadId"`
+	AttachmentID string `json:"attachmentId"`
+}
+
 type AttachmentLineage struct {
 	Scope     string  `json:"scope"`
 	ThreadID  *string `json:"threadId"`
@@ -2206,6 +2211,7 @@ type Thread struct {
 	OriginBotID        *string `json:"originBotId"`
 	BotOnly            int64   `json:"botOnly"`
 	Muted              int64   `json:"muted"`
+	ImageScope         *string `json:"imageScope"`
 }
 
 type ThreadBrowserRelayBinding struct {

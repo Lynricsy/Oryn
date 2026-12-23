@@ -37,7 +37,8 @@ export class FakeWithheld extends WithheldModel {
 			);
 		if (m[2]) {
 			this.derived.push(b);
-			this.derive(b);
+			const source = this.derive(b);
+			return Response.json({ ...this.record(), source });
 		} else if (m[1] && !b.withdraw) {
 			if (!this.confirm(b.refs, b.marks, b.seenRev ?? 0))
 				return Response.json(

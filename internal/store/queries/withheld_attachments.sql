@@ -5,6 +5,7 @@ SELECT DISTINCT w.ref, w.mark FROM withheld_attachments AS w
 WHERE w.released = 0
   AND (w.scope = CAST(@scope AS TEXT)
     OR w.ref IN (SELECT a.id FROM attachments AS a WHERE a.thread_id = CAST(@scope AS TEXT))
+    OR w.ref IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(@scope AS TEXT))
     OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(@scope AS TEXT) OR f.scope = 'shared'))
 ORDER BY w.ref, w.mark;
 
@@ -13,20 +14,23 @@ SELECT CAST(COALESCE(MAX(rev), 0) AS INTEGER) AS rev FROM withheld_attachments;
 
 -- Records a mark on one version, active or as a tombstone (released, when a restored version passes its state on). A mark already
 -- known for this version is left untouched, so a released one never comes back; file ids are the same version in every composer.
+-- The composer's thread may be gone while a fork still uses its images: the row then goes with the fork, like the rest of them.
 -- name: AddWithheldMark :execrows
 INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at)
-SELECT CAST(@scope AS TEXT), sqlc.narg('thread_id'), CAST(@ref AS TEXT), CAST(@mark AS TEXT), CAST(@released AS INTEGER),
+SELECT CAST(@scope AS TEXT), COALESCE((SELECT t.id FROM threads AS t WHERE t.id = CAST(@scope AS TEXT)),
+        (SELECT l.thread_id FROM attachment_lineage AS l WHERE l.scope = CAST(@scope AS TEXT) LIMIT 1),
+        (SELECT o.thread_id FROM withheld_attachments AS o WHERE o.scope = CAST(@scope AS TEXT) LIMIT 1)), CAST(@ref AS TEXT), CAST(@mark AS TEXT), CAST(@released AS INTEGER),
     CAST(@rev AS INTEGER), CAST(@now AS INTEGER), CAST(@now AS INTEGER)
 WHERE NOT EXISTS (
     SELECT 1 FROM withheld_attachments AS w
     WHERE w.ref = CAST(@ref AS TEXT) AND w.mark = CAST(@mark AS TEXT)
-      AND (w.scope = CAST(@scope AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*'));
+      AND (w.scope = CAST(@scope AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*' OR w.ref GLOB 'img_*'));
 
 -- Releases a mark. File ids are released wherever the mark was recorded, draft item keys only in their own composer.
 -- name: ReleaseWithheldMark :execrows
 UPDATE withheld_attachments SET released = 1, rev = @rev, updated_at = @now
 WHERE ref = @ref AND mark = @mark AND released = 0
-  AND (scope = @scope OR ref GLOB 'att_*' OR ref GLOB 'afl_*');
+  AND (scope = @scope OR ref GLOB 'att_*' OR ref GLOB 'afl_*' OR ref GLOB 'img_*');
 
 -- Every mark ever recorded on a ref (keys: filter by scope), including released ones.
 -- name: ListMarksOfRef :many

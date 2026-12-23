@@ -18,6 +18,7 @@ import { uiOpenStore } from "../state/ui-open";
 import {
 	CONNECT_TIMEOUT_MS,
 	MOBILE_SUSPEND_MS,
+	type OmpCommandError,
 	RealtimeClient,
 	STABLE_CONNECTION_MS,
 	TICKET_TIMEOUT_MS,
@@ -385,6 +386,36 @@ describe("RealtimeClient", () => {
 			response: { success: true, data: { ok: 1 } },
 		});
 		await expect(pending).resolves.toEqual({ ok: 1 });
+	});
+
+	it("作答：连接已断而没发现时，几秒没回执就探测、重连，用同一个键重发；被别处抢先时报 ui_resolved", async () => {
+		const ws = await connected(client);
+		const answers = (w: FakeWS) =>
+			w.sent.filter((m) => m.type === "ui.response");
+		const frame = { type: "extension_ui_response", id: "u1", value: "长回答" };
+		const done = client.answerUi(TID, frame, "key-0001");
+		const outcome = done.then(
+			() => "ok",
+			(e: OmpCommandError) => e.code,
+		);
+		expect(answers(ws)).toEqual([
+			expect.objectContaining({ threadId: TID, frame, key: "key-0001" }),
+		]);
+		// 半开的连接：发得出去，但什么也收不到
+		await vi.advanceTimersByTimeAsync(12_000);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		ws2.accept();
+		expect(answers(ws2)).toEqual(answers(ws));
+		const id = answers(ws2)[0]?.id;
+		ws2.recv({
+			type: "error",
+			threadId: TID,
+			id,
+			code: "ui_resolved",
+			message: "",
+		});
+		expect(await outcome).toBe("ui_resolved");
 	});
 
 	it("快照恢复已有队列时拉取可编辑条目（W11）", async () => {

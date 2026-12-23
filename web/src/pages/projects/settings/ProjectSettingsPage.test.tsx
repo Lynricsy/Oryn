@@ -99,7 +99,7 @@ describe("项目设置：导航", () => {
 });
 
 describe("项目设置：概览", () => {
-	it("编辑后保存：只发概览字段（空串 = 清除），面包屑跟着改名", async () => {
+	it("编辑后保存：只发改过的字段，面包屑跟着改名", async () => {
 		mount(OVERVIEW);
 		const name = await screen.findByLabelText("名称");
 		fireEvent.change(name, { target: { value: "oryn2" } });
@@ -111,12 +111,7 @@ describe("项目设置：概览", () => {
 				`/api/v1/projects/${ORYN.id}`,
 				{
 					name: "oryn2",
-					description: "",
-					repoUrl: "https://github.com/x/oryn",
-					baseBranch: "",
-					icon: "\u{f07d3}",
-					gitAuthorName: "",
-					gitAuthorEmail: "",
+					ifUpdatedAt: ORYN.updatedAt,
 				},
 			],
 		]);
@@ -277,7 +272,7 @@ const SNAP = (
 });
 
 describe("项目设置：环境", () => {
-	it("保存只发环境字段", async () => {
+	it("保存只发改过的字段", async () => {
 		mount(ENV);
 		fireEvent.change(await screen.findByLabelText(/^setup 脚本/), {
 			target: { value: "make deps" },
@@ -289,14 +284,8 @@ describe("项目设置：环境", () => {
 				"PATCH",
 				`/api/v1/projects/${ORYN.id}`,
 				{
-					defaultProvider: "",
-					defaultOrbType: "",
-					defaultBrowserProfileId: "",
 					setupScript: "make deps",
-					resumeScript: "",
-					shallowClone: false,
-					snapshots: true,
-					warmOrbs: 0,
+					ifUpdatedAt: ORYN.updatedAt,
 				},
 			],
 		]);
@@ -364,7 +353,7 @@ describe("项目设置：环境", () => {
 		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(kit.writes[0]?.body).toEqual(
-			expect.objectContaining({ snapshots: false, warmOrbs: 0 }),
+			expect.objectContaining({ snapshots: false }),
 		);
 	});
 

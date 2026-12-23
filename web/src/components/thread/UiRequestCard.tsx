@@ -2,6 +2,7 @@
  * 停靠在输入坞托盘里的 extension UI 对话框（select / confirm / input / editor / ask / askDialog / form），
  * 以及控制面挂出的守门人卡（select + `oryn.action = "gate_review"`，见 GateReviewCard）。
  * 多端镜像：每个订阅者都显示同一请求；任一端作答后控制面广播 `ui.resolved`，其余端自动关闭（先答者生效）。
+ * 提交后等服务端确认收下才收起卡片、删草稿（`state/ask-send.ts`），没送达时卡片里说明原因（`AskSendStatus`）。
  * `ask` 超时：回 `{cancelled, timedOut}`，由 omp 取 recommended。
  * 全局助手的 MCP 授权卡（M43，`oryn.action === "request_mcp_authorization"`）：「去授权」在本端开始授权并打开地址（不作答），
  * 授权结果是手动回调（`manual`）时同时弹出与设置页共用的「粘贴回调链接」对话框，关掉后卡片里留重新打开的入口；
@@ -36,8 +37,8 @@ import {
 	ManualCallbackDialog,
 	McpAuthorizeError,
 } from "../../pages/settings/McpOAuthSettings";
-import { answerUi } from "../../state/actions";
-import { dropAskDraft, secrecyOf, useAskDraft } from "../../state/ask-drafts";
+import { secrecyOf, useAskDraft } from "../../state/ask-drafts";
+import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
 import { escapeAngles, noticeBodyFormat } from "../transcript/NoticeLine";
@@ -46,6 +47,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { Button, TextArea, TextInput } from "../ui/primitives";
 import { AskBody, AskStepper, OPTION, OPTION_IDLE } from "./AskBody";
 import { AskFormBody } from "./AskFormView";
+import { AskSendStatus } from "./AskSendStatus";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
 import { RuleCard } from "./RuleCard";
@@ -327,7 +329,17 @@ function useTextDraft(
 					index: 0,
 					label: "",
 					from,
-					secrecy: secret ? "secret" : secrecyOf(title),
+					secrecy: secret
+						? "secret"
+						: secrecyOf(
+								title,
+								"title" in req && typeof req.title === "string"
+									? req.title
+									: "",
+								"placeholder" in req && typeof req.placeholder === "string"
+									? req.placeholder
+									: "",
+							),
 				},
 				{ text, selected: [] },
 			),
@@ -563,11 +575,9 @@ export function UiRequestCard({
 	queued: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const answer: Answer = (response) => {
-		// 自己提交或忽略了：草稿用完；没发出去（断线）时卡片还在，草稿留着。超时不是主人的意思，写的内容留给 `LostAnswers`
-		if (answerUi(threadId, response) && !("timedOut" in response))
-			dropAskDraft(threadId, response.id);
-	};
+	const answer: Answer = (response) => void sendAskAnswer(threadId, response);
+	const send = useAskSend(threadId, req.id);
+	const sending = send !== undefined && send.error === undefined;
 	const timeout =
 		"timeout" in req && typeof req.timeout === "number"
 			? req.timeout
@@ -683,6 +693,7 @@ export function UiRequestCard({
 						<Button
 							size="sm"
 							variant="ghost"
+							disabled={sending}
 							onClick={() =>
 								answer({
 									type: "extension_ui_response",
@@ -697,14 +708,17 @@ export function UiRequestCard({
 				</>
 			}
 		>
-			{ownLayout || stepped ? (
-				body
-			) : (
-				<div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-					{detail && <TitleDetail head={head} text={detail} />}
-					{body}
-				</div>
-			)}
+			<AskSendStatus threadId={threadId} reqId={req.id} />
+			{/* 等服务端确认期间不能再改：改了的内容不会跟着这次提交走 */}
+			<div
+				inert={sending}
+				className={`min-h-0 flex-1 ${sending ? "opacity-60" : ""} ${ownLayout || stepped ? "flex flex-col" : "overflow-y-auto px-4 py-3"}`}
+			>
+				{!ownLayout && !stepped && detail && (
+					<TitleDetail head={head} text={detail} />
+				)}
+				{body}
+			</div>
 		</RequestFrame>
 	);
 }

@@ -5,7 +5,7 @@
  * 只对正在显示的那一版生效，它刚改写过就拒绝，看过新内容再清。协调者的笔记可能抄录了不可信内容，按纯文本显示，不渲染 Markdown
  * （不会加载其中的图片与链接）。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	isNotesConflict,
@@ -99,6 +99,8 @@ function OwnerNotesDialog({
 	const { t } = useTranslation();
 	const put = usePutSpaceOwnerNotes(spaceId);
 	const text = draft?.text ?? notes.ownerNotes;
+	const latest = useRef(text);
+	latest.current = text;
 	const count = [...text.trim()].length;
 	const over = count > SPACE_NOTES_LIMIT;
 	const stale =
@@ -107,7 +109,12 @@ function OwnerNotesDialog({
 		put.mutate(
 			{ text, baseRevision },
 			{
-				onSuccess: () => {
+				onSuccess: (saved) => {
+					// 保存途中又改过：留着，从刚存下的这一版接着编辑
+					if (latest.current !== text) {
+						onDraft({ text: latest.current, base: saved.ownerRevision });
+						return;
+					}
 					onDraft(null);
 					onClose();
 				},

@@ -895,7 +895,7 @@ export function PatchView({
 		);
 	return (
 		// `.tv-card` 只为提供 `--tv-*` 配色变量；外框交给 `.tv-diff` 的内嵌井，
-		// 且不能裁切：长行由外层滚动容器横向滚动
+		// 且不能裁切：长行由外层滚动容器横向滚动。`contain: layout` 会让溢出不计入外层的滚动范围，要去掉
 		<div
 			className="tv-card flex flex-col gap-2"
 			style={{
@@ -903,6 +903,7 @@ export function PatchView({
 				border: 0,
 				background: "transparent",
 				overflow: "visible",
+				contain: "none",
 			}}
 		>
 			<VirtualPatch
@@ -932,6 +933,26 @@ type RowMark = `${ReviewSide}:${number}`;
 
 const EXPAND_EXTRA_PX = 10;
 const OVERSCAN = 40;
+
+/** 估最长行时每行最多看这么多字；更长的行挂载时自己把滚动范围撑开。 */
+const WIDEST_SCAN_CHARS = 4000;
+
+/** 显示出来最宽的一行：等宽字体的字宽约 0.6em，全角字由后备字体显示、宽 1em，按 1.67 个字宽估。 */
+function widestLine(lines: readonly string[]): string {
+	let widest = "";
+	let most = 0;
+	for (const line of lines) {
+		const n = Math.min(line.length, WIDEST_SCAN_CHARS);
+		if (n * 1.67 <= most) continue;
+		let columns = n;
+		for (let i = 0; i < n; i++)
+			if (line.charCodeAt(i) > 0x10ff) columns += 0.67;
+		if (columns <= most) continue;
+		most = columns;
+		widest = line;
+	}
+	return widest.slice(0, WIDEST_SCAN_CHARS);
+}
 
 /** 量 `1.5em` 的探针得到行高；字号变化时跟着变。没有布局（jsdom）时用缺省值。 */
 function useRowPx(probe: RefObject<HTMLElement | null>): number {
@@ -1012,7 +1033,8 @@ function highlight(
 }
 
 /**
- * git patch 行的虚拟列表：滚动容器是外层的 diff 区域。单栏时行高固定、横向溢出也由外层滚动；
+ * git patch 行的虚拟列表：滚动容器是外层的 diff 区域。单栏时行高固定、横向溢出也由外层滚动，
+ * 宽度按全文最宽的一行定（`data-widest`），纵向滚动换了挂载的行也不变，横向位置不会跳回；
  * 并排时长行折行，行高逐行测量。换补丁（展开上下文、刷新）或换排版时保持阅读位置。
  */
 function VirtualPatch({
@@ -1058,6 +1080,10 @@ function VirtualPatch({
 		};
 	}, [parsed, split, context, truncated, rowPx]);
 	const { rows } = layout;
+	const widest = useMemo(
+		() => (split ? undefined : widestLine(lines)),
+		[lines, split],
+	);
 
 	const pairs = useMemo(() => changePairs(parsed.lines), [parsed]);
 	/** 一行去掉前缀后的内容，与 `diffRows` 同样换掉制表符与 ANSI 转义 */
@@ -1169,7 +1195,7 @@ function VirtualPatch({
 	};
 
 	return (
-		<div className="tv-out">
+		<div className="tv-out relative">
 			{/* 行高探针：借 `.tv-diff` 的字号，放在行容器外面（它的子元素都是显示行） */}
 			<div
 				ref={probe}
@@ -1182,6 +1208,7 @@ function VirtualPatch({
 				className={`tv-diff${split ? " tv-diff--split" : ""}`}
 				data-testid="diff-rows"
 				data-rows={lines.length}
+				data-widest={widest}
 				onPointerDown={
 					split
 						? (e) => {
@@ -1262,6 +1289,7 @@ function VirtualPatch({
 					return (
 						<div
 							key={v.key}
+							ref={split ? virtualizer.measureElement : undefined}
 							data-index={v.index}
 							data-row={r.row}
 							data-comment={marked ? "" : undefined}
@@ -1272,11 +1300,15 @@ function VirtualPatch({
 								...(split
 									? {
 											width: "100%",
-											overflow: "hidden",
-											textOverflow: "ellipsis",
+											minHeight: rowPx,
+											whiteSpace: "pre-wrap",
+											overflowWrap: "anywhere",
 										}
-									: { minWidth: "100%", width: "max-content" }),
-								height: rowPx,
+									: {
+											minWidth: "100%",
+											width: "max-content",
+											height: rowPx,
+										}),
 								lineHeight: `${rowPx}px`,
 								// 有待改评论的行：左侧一道强调色
 								boxShadow: marked

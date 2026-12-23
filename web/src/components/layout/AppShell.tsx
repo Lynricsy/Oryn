@@ -484,6 +484,8 @@ function Shell(): ReactNode {
 		});
 		// 断线重连恢复时自动重试休眠 / 断网期间报错的活跃查询（如设置页），健康查询不受影响
 		const offReconnected = realtime.onReconnected?.(() => {
+			// 断线可能是会话在别处失效、又在另一个标签页重新登录：核对现在是哪个会话
+			void qc.invalidateQueries({ queryKey: qk.me });
 			void qc.refetchQueries({
 				type: "active",
 				predicate: (q) => q.state.status === "error",
@@ -619,10 +621,11 @@ function Shell(): ReactNode {
 			{!drawerMode && (
 				// 外层只负责占位宽度与右侧 8px 缝；内层固定宽度，translate 与列宽同时长同缓动，
 				// 右缘始终贴着列右缘，所以外层不必 overflow-hidden（那会裁掉玻璃的描边与投影）
+				// 手机宽度本来就收起；样式同时按宽度隐藏：变窄的第一帧排版早于 JS，否则正文先被压窄折行，输入框的滚动位置跟着变
 				<div
 					inert={!shown}
 					data-sidebar={shown ? "shown" : "collapsed"}
-					className={`h-full shrink-0 transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `w-64 lg:w-72 ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
+					className={`h-full shrink-0 max-[600px]:hidden transition-[width,margin-right] duration-[260ms] ease-out ${shown ? `w-64 lg:w-72 ${expanded ? "mr-2" : ""}` : "mr-0 w-0"}`}
 				>
 					{/* 只动 translate、不动 opacity（opacity<1 会让玻璃的模糊在收起途中失效，见下面抽屉的注释）；多移出左侧外边距（含左安全区），完全藏住 */}
 					<div

@@ -32,7 +32,7 @@ export function GitHubTab({ project }: { project: Project }): ReactNode {
 		<>
 			<ProjectGitHubCard project={project} />
 			<ProjectGatesCard
-				key={`${project.updatedAt}:${rev}`}
+				key={rev}
 				project={project}
 				onCancel={() => setRev((r) => r + 1)}
 			/>
