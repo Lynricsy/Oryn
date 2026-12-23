@@ -152,6 +152,34 @@ describe("stopRun", () => {
 		expect(cmd).not.toHaveBeenCalled();
 	});
 
+	it("刚打开时告诉过在跑的是哪一条，再点就停它；同一下连点、换了一条都不算", async () => {
+		vi.useFakeTimers();
+		try {
+			cmd.mockResolvedValue({});
+			// 刚打开页面：换到这条之前什么都不知道
+			const justOpened = (id: string) =>
+				getThreadStore(TID).setState({
+					turn: { current: turn(id), since: Date.now(), prior: undefined },
+				});
+			justOpened("A");
+			await stopRun(TID, { type: "abort" });
+			vi.advanceTimersByTime(100);
+			await stopRun(TID, { type: "abort" });
+			expect(cmd).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(600);
+			justOpened("B");
+			await stopRun(TID, { type: "abort" });
+			expect(cmd).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(600);
+			await stopRun(TID, { type: "abort" });
+			expect(cmd.mock.calls.map((c) => c[1])).toEqual([
+				{ type: "abort", orynTurn: "B" },
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("agent 不能核对：先问；取消就不停，确认后换票只发一次", async () => {
 		show(turn("A", false));
 		let done = stopRun(TID, { type: "abort" });

@@ -58,6 +58,10 @@ function turnName(turn: RunningTurn): string {
 	return turn.text || i18n.t("stopRun.untitled");
 }
 
+/** 上次刚打开页面时告诉用户在跑的是哪一条；隔了 `DOUBLE_CLICK_MS` 再点就是要停它，不是同一下连点。 */
+const told = new Map<string, { id: string; at: number }>();
+const DOUBLE_CLICK_MS = 500;
+
 /** 没有停成时的说明。`turn` 是现在在跑的那条：给出「停止现在这条」，点它只停这一条。 */
 function tell(threadId: string, reason: string, turn?: RunningTurn | null) {
 	showToast({
@@ -90,8 +94,10 @@ function tellWhenKnown(threadId: string) {
 	const done = () => {
 		const { current } = store.getState().turn;
 		if (current === undefined) return false;
-		if (current) tell(threadId, i18n.t("stopRun.justLoaded"), current);
-		else tell(threadId, i18n.t("stopRun.nothingRunning"));
+		if (current) {
+			told.set(threadId, { id: current.id, at: Date.now() });
+			tell(threadId, i18n.t("stopRun.justLoaded"), current);
+		} else tell(threadId, i18n.t("stopRun.nothingRunning"));
 		return true;
 	};
 	if (done()) return;
@@ -211,7 +217,16 @@ export async function stopRun<T extends StopCommand>(
 	frame: T,
 	timeoutMs?: number,
 ): Promise<Stopped<T> | undefined> {
-	const target = stopTarget(turnView(threadId), Date.now());
+	const view = turnView(threadId);
+	let target = stopTarget(view, Date.now());
+	const seen = told.get(threadId);
+	if (
+		target === undefined &&
+		view.current &&
+		seen?.id === view.current.id &&
+		Date.now() - seen.at >= DOUBLE_CLICK_MS
+	)
+		target = view.current;
 	if (target === undefined) {
 		tellWhenKnown(threadId);
 		return undefined;
