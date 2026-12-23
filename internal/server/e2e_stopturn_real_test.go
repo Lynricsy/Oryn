@@ -114,10 +114,10 @@ func newStopRig(t *testing.T) *stopRig {
 	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	// 下发的 models.yml 指向固定的出站端口，这个栈的 orbd 用随机端口：启动时把地址换回假模型端；图片不转 WebP，用例才解得开
+	// 图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nf=\"$HOME/.omp/agent/models.yml\"\n[ -f \"$f\" ] && sed -i 's#http://127.0.0.1:7811/llm/fake#"+srv.URL+
-		"#' \"$f\"\nexport OMP_NO_WEBP=1\nexec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+
+		"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\nexec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
