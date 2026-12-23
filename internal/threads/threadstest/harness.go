@@ -5,6 +5,7 @@ package threadstest
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -333,14 +334,15 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 	if p.Type != "" {
 		row.Type = p.Type
 	}
-	if p.Provider != "" {
-		// 同 orbs.resolveTarget：provider 按 id 或名字（不存在时沿用测试 provider）
-		if pr, err := o.st.Q.GetProvider(ctx, p.Provider); err == nil {
-			row.ProviderID = pr.ID
-		} else if pr, err := o.st.Q.GetProviderByName(ctx, p.Provider); err == nil {
-			row.ProviderID = pr.ID
-		}
+	// 同 orbs.resolveProvider：ProviderID 只按 id 查，Provider 只按名字查，都没给时取测试 provider；停用的不能新建
+	pr, err := o.st.Q.GetProvider(ctx, cmp.Or(p.ProviderID, o.provID))
+	if p.ProviderID == "" && p.Provider != "" {
+		pr, err = o.st.Q.GetProviderByName(ctx, p.Provider)
 	}
+	if err != nil || pr.DisabledAt != nil {
+		return db.Orb{}, fmt.Errorf("%w: provider %q / %q", orbs.ErrNoProvider, p.ProviderID, p.Provider)
+	}
+	row.ProviderID = pr.ID
 	if p.ProjectID != "" {
 		row.ProjectID = &p.ProjectID
 	}

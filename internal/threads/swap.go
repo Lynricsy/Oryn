@@ -79,6 +79,8 @@ const (
 	SwapFailImport           = "import_failed"
 	SwapFailQuota            = "quota_exceeded"
 	SwapFailUntrustedProfile = "untrusted_profile"
+	// SwapFailNoProvider：目标 provider 已停用或删除，恢复时也没有可用的默认 provider。
+	SwapFailNoProvider = "no_provider"
 )
 
 // 轮询间隔；变量仅为测试可调小。
@@ -971,7 +973,11 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 			if err := s.swapStillAt(ctx, op.ID, SwapStageCreateOrb); err != nil {
 				return err
 			}
-			return swapFail(SwapFailCreate, "creating the new orb failed: %w", err)
+			code := SwapFailCreate
+			if errors.Is(err, orbs.ErrNoProvider) {
+				code = SwapFailNoProvider
+			}
+			return swapFail(code, "creating the new orb failed: %w", err)
 		}
 		to = o.ID
 		op.ToOrbID = &to
