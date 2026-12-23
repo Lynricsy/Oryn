@@ -690,8 +690,8 @@ func TestResumeOnlyWhatOwnerWaitsFor(t *testing.T) {
 			event(f, th.orbID, "stopping", "idle", 2*time.Second)
 		}, state: "stopped", why: returnStopped},
 		"box 停着": {before: func(f *fixture, th *thread) { f.orbs.boxStopped = map[string]bool{th.orbID: true} }, state: "stopped", why: returnStopped},
-		"发出之后按了停止": {before: func(f *fixture, th *thread) {
-			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), nil))
+		"发出之后清空了排队": {before: func(f *fixture, th *thread) {
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"queue_clear"}`), nil))
 		}, state: "stopped", why: returnStopped},
 		"线程已归档": {before: func(f *fixture, th *thread) {
 			_, err := f.st.DB.Exec(`UPDATE threads SET archived_at = 1 WHERE id = ?`, th.id)
@@ -742,7 +742,7 @@ func TestResumeOnlyWhatOwnerWaitsFor(t *testing.T) {
 func TestStopOnlyHoldsEarlierMessages(t *testing.T) {
 	f, th := startingThread(t)
 	f.sendKeyed(th.id, "stop-key-1", promptText("停之前"), noReply)
-	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), nil))
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"queue_clear"}`), nil))
 	f.sendKeyed(th.id, "stop-key-2", promptText("停之后"), noReply)
 	f2, a := restartReady(t, f, th.id)
 	f2.waitCopies(th.id, "停之前")

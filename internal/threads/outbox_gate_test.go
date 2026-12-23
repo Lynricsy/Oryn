@@ -217,15 +217,24 @@ func TestQueuedResumeChangedWhileWaking(t *testing.T) {
 
 // 排队时主人点了停止：之前排着的还给主人，之后新发的照常送。
 func TestQueuedResumeStopped(t *testing.T) {
-	q := newResumeQueue(t, promptText(gatedText))
-	require.NoError(t, q.s.Command(q.ctx, q.target.id, json.RawMessage(`{"type":"abort"}`), nil))
-	q.waitCopies(q.target.id, gatedText)
-	assert.Equal(t, string(returnStopped), q.reason())
-	q.sendKeyed(q.target.id, "after-stop", promptText("停之后"), noReply)
-	got := q.delivered(q.ready(q.target.id, q.target.orbID))
-	assert.Zero(t, countText(got, gatedText))
-	assert.Equal(t, 1, countText(got, "停之后"))
-	assert.Len(t, q.copies(q.target.id), 1)
+	for how, stop := range map[string]func(q *resumeQueue){
+		"取回": func(q *resumeQueue) { q.returnKeys(q.target.id, q.waitingKeys(q.target.id)...) },
+		"清空排队": func(q *resumeQueue) {
+			require.NoError(t, q.s.Command(q.ctx, q.target.id, json.RawMessage(`{"type":"queue_clear"}`), nil))
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			q := newResumeQueue(t, promptText(gatedText))
+			stop(q)
+			q.waitCopies(q.target.id, gatedText)
+			assert.Equal(t, string(returnStopped), q.reason())
+			q.sendKeyed(q.target.id, "after-stop", promptText("停之后"), noReply)
+			got := q.delivered(q.ready(q.target.id, q.target.orbID))
+			assert.Zero(t, countText(got, gatedText))
+			assert.Equal(t, 1, countText(got, "停之后"))
+			assert.Len(t, q.copies(q.target.id), 1)
+		})
+	}
 }
 
 // 排队时图被打了码：叫醒并送达一次，不带那张图。

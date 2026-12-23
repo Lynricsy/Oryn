@@ -139,8 +139,8 @@ import { uiStore } from "../../state/ui";
 import {
 	isReturning,
 	returnWaiting,
+	useCanReturn,
 	useReturning,
-	useWaiting,
 } from "../../state/waiting";
 import {
 	completeCopy,
@@ -263,7 +263,7 @@ export const Composer = memo(function Composer({
 	const continuesSoon = useContinuesSoon(threadId) && !busy;
 	const stoppable = useAutoContinuing(threadId) || busy;
 	// 没有回合在跑、也没有自动续跑，但有消息排着没送出：停止就是取回它们
-	const canReturn = useWaiting(threadId).length > 0 && !stoppable;
+	const canReturn = useCanReturn(threadId);
 	const returning = useReturning(threadId);
 	const commands = useThread(threadId, (s) => s.commands);
 	const preciseSupported = useThread(
@@ -1676,7 +1676,7 @@ export const Composer = memo(function Composer({
 	);
 	const sendKeys = (
 		<>
-			{stoppable && (
+			{stoppable && !canReturn && (
 				<IconButton
 					icon="stop"
 					label={t(stopping ? "stopRun.stopping" : "composer.abort")}

@@ -9,6 +9,7 @@ import type { Schemas } from "../api/client";
 import { describeError } from "../components/ui/primitives";
 import i18n from "../i18n";
 import { realtime } from "../realtime/socket";
+import { useAutoContinuing } from "./stop-run";
 import { getThreadStore, useThread } from "./stores";
 import { showToast } from "./toasts";
 
@@ -42,6 +43,16 @@ export function useWaiting(threadId: string): readonly WaitingMessage[] {
 		return () => clearTimeout(timer);
 	}, [any, threadId]);
 	return any && shown === threadId ? waiting : NONE;
+}
+
+/** 停止此刻是不是取回排着的消息：没有回合在跑。附件还在投递时线程也算工作中，所以不能看线程状态。 */
+export function useCanReturn(threadId: string): boolean {
+	const idle = useThread(
+		threadId,
+		(s) => !s.running && s.turn.current === null,
+	);
+	const continuing = useAutoContinuing(threadId);
+	return useWaiting(threadId).length > 0 && idle && !continuing;
 }
 
 /** 取回此刻看到的排队消息；一次点击只发一次请求。 */
