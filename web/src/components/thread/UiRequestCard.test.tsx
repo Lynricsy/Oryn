@@ -9,14 +9,14 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatDateTime } from "../../lib/format";
 import type { ExtensionUiRequest } from "../../omp/types";
-import { answerUi } from "../../state/actions";
+import { sendAskAnswer } from "../../state/ask-send";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { UiRequestCard } from "./UiRequestCard";
 
-vi.mock("../../state/actions", async (importOriginal) => ({
+vi.mock("../../state/ask-send", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	answerUi: vi.fn(),
+	sendAskAnswer: vi.fn(),
 }));
 
 const RULE = [
@@ -160,7 +160,7 @@ describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
 		});
 
 	it("新 Core 的三项显示中文，标题也映射；点选回传 Core 原文", () => {
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		const { container } = save([
 			"This project (Oryn project config)",
 			"Global — all projects (Oryn central config)",
@@ -179,7 +179,7 @@ describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
 			"修改反馈…",
 		]);
 		fireEvent.click(screen.getByText("全局（Oryn 中央配置）"));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "o1",
 			value: "Global — all projects (Oryn central config)",
@@ -187,14 +187,14 @@ describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
 	});
 
 	it("旧 Core / runner 的上游原文同样映射，回传原文", () => {
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		save([
 			"This project (.omp/rules)",
 			"Global — all projects (~/.omp/agent/rules)",
 			"Amend with feedback…",
 		]);
 		fireEvent.click(screen.getByText("本项目（仓库 .omp/rules）"));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "o1",
 			value: "This project (.omp/rules)",
@@ -221,7 +221,7 @@ describe("UiRequestCard：/omfg 保存位置的中文映射（M12.2）", () => {
 
 describe("UiRequestCard：desktop_ask_user", () => {
 	it("按约定的标题画成桌面卡片：事项进标题、原因进正文，作答回传原文选项；「打开桌面」切到 Desktop 面板", () => {
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		const { container } = card({
 			type: "extension_ui_request",
 			id: "d1",
@@ -241,7 +241,7 @@ describe("UiRequestCard：desktop_ask_user", () => {
 			panelOpen: true,
 		});
 		fireEvent.click(screen.getByRole("button", { name: "跳过" }));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "d1",
 			value: "跳过",
@@ -279,7 +279,7 @@ describe("UiRequestCard：助手的确认卡（M19）", () => {
 			"删除定时「Daily report」？",
 		);
 		fireEvent.click(screen.getByRole("button", { name: "是" }));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "cfm_1",
 			confirmed: true,
@@ -446,7 +446,7 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 
 	/** `manual` 为真时 authorize 回手动回调结果，`/callback` 记下请求体并回 200。 */
 	function mcpCard(manual = false) {
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		const calls: string[] = [];
 		const bodies: unknown[] = [];
 		const open = vi.fn<Window["open"]>(() => null);
@@ -504,7 +504,7 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 		expect(calls).toEqual([
 			"POST /api/v1/mcp/oauth/o3f1c2a9b8e7d6054/authorize",
 		]);
-		expect(answerUi).not.toHaveBeenCalled();
+		expect(sendAskAnswer).not.toHaveBeenCalled();
 		vi.unstubAllGlobals();
 	});
 
@@ -543,14 +543,14 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 		expect(bodies).toEqual([{ callbackUrl: link }]);
 		expect(dialog).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "粘贴回调链接" })).toBeNull();
-		expect(answerUi).not.toHaveBeenCalled();
+		expect(sendAskAnswer).not.toHaveBeenCalled();
 		vi.unstubAllGlobals();
 	});
 
 	it("我已完成作答 true，取消作答 false", () => {
 		const { view, calls } = mcpCard();
 		fireEvent.click(screen.getByRole("button", { name: "我已完成" }));
-		expect(answerUi).toHaveBeenLastCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "cfm_mcp",
 			confirmed: true,
@@ -558,12 +558,12 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 		view.unmount();
 		mcpCard();
 		fireEvent.click(screen.getByRole("button", { name: "取消" }));
-		expect(answerUi).toHaveBeenLastCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "cfm_mcp",
 			confirmed: false,
 		});
-		expect(answerUi).toHaveBeenCalledTimes(1);
+		expect(sendAskAnswer).toHaveBeenCalledTimes(1);
 		expect(calls).toEqual([]);
 		vi.unstubAllGlobals();
 	});
@@ -571,7 +571,7 @@ describe("UiRequestCard：全局助手的 MCP 授权卡（M43）", () => {
 
 describe("UiRequestCard：重设计的 ask/form 卡片与 HTML/SVG/图片支持", () => {
 	it("从运行中的 ask 工具还原完整 HTML（含内联 SVG、图片、选项拆分、number 与校验）并按规范回传 formData", () => {
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		resetThreadStores();
 		getThreadStore("T-ui")
 			.getState()
@@ -678,18 +678,18 @@ describe("UiRequestCard：重设计的 ask/form 卡片与 HTML/SVG/图片支持"
 		expect(screen.getByRole("alert")).toHaveTextContent("不能小于 1");
 
 		fireEvent.click(screen.getByRole("button", { name: "提交" }));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "f1",
 			formData: { store: "redis", ttl_days: "0" },
 		});
 
 		// 改成合法值后提示消失，再次提交回传最新值
-		vi.mocked(answerUi).mockClear();
+		vi.mocked(sendAskAnswer).mockClear();
 		fireEvent.change(ttlInput, { target: { value: "14" } });
 		expect(screen.queryByRole("alert")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "提交" }));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "f1",
 			formData: { store: "redis", ttl_days: "14" },
@@ -715,7 +715,7 @@ describe("UiRequestCard：重设计的 ask/form 卡片与 HTML/SVG/图片支持"
 		);
 		fireEvent.click(screen.getByText("Prod"));
 		fireEvent.click(screen.getByRole("button", { name: "提交" }));
-		expect(answerUi).toHaveBeenCalledWith("T-ui", {
+		expect(sendAskAnswer).toHaveBeenCalledWith("T-ui", {
 			type: "extension_ui_response",
 			id: "f-html",
 			data: { env: "prod" },

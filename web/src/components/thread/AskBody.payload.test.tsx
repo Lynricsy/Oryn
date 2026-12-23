@@ -4,13 +4,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AskQuestion } from "../../omp/types";
-import { answerUi } from "../../state/actions";
 import { clearAskDrafts } from "../../state/ask-drafts";
+import { sendAskAnswer } from "../../state/ask-send";
 import { UiRequestCard } from "./UiRequestCard";
 
-vi.mock("../../state/actions", async (importOriginal) => ({
+vi.mock("../../state/ask-send", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	answerUi: vi.fn(),
+	sendAskAnswer: vi.fn(),
 }));
 
 const SINGLE: AskQuestion = {
@@ -42,7 +42,7 @@ const BOTH: AskQuestion = {
 };
 
 beforeEach(() => {
-	vi.mocked(answerUi).mockClear();
+	vi.mocked(sendAskAnswer).mockClear();
 	// 各用例的请求 id 相同，真实的不会重复
 	clearAskDrafts();
 });
@@ -88,8 +88,8 @@ function submitted(method: "ask" | "askDialog", questions: AskQuestion[]) {
 		if (many) next();
 	}
 	fireEvent.click(screen.getByRole("button", { name: "提交" }));
-	expect(answerUi).toHaveBeenCalledTimes(1);
-	return vi.mocked(answerUi).mock.calls[0]?.[1];
+	expect(sendAskAnswer).toHaveBeenCalledTimes(1);
+	return vi.mocked(sendAskAnswer).mock.calls[0]?.[1];
 }
 
 it("ask 多问题：单选、多选、自定义文本、选项加自定义文本", () => {
@@ -263,9 +263,9 @@ it.each(["ask", "askDialog"] as const)(
 		expect(screen.getByRole("button", { name: "提交" })).toBeDisabled();
 		pick("选项0");
 		fireEvent.click(screen.getByRole("button", { name: "提交" }));
-		expect(JSON.stringify(vi.mocked(answerUi).mock.calls[0]?.[1])).toContain(
-			'"id":"constructor"',
-		);
+		expect(
+			JSON.stringify(vi.mocked(sendAskAnswer).mock.calls[0]?.[1]),
+		).toContain('"id":"constructor"');
 		cleanup();
 
 		render(

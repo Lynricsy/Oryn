@@ -20096,6 +20096,8 @@ export interface components {
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
          *     `extension_ui_response` 先到先得：只有对应请求仍待答且应答已成功交给 agent（或在 orb 暂停时入队）才广播 `ui.resolved`。
+         *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
+         *     `ui_resolved`）。没等到回执时用同一个 `key` 重发：请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {
             /**
@@ -20104,6 +20106,10 @@ export interface components {
              */
             type: "ui.response";
             threadId: components["schemas"]["ThreadId"];
+            /** @description 客户端侧请求 id（仅在本连接内唯一）；省略 = 不要回执 */
+            id?: string;
+            /** @description 这次作答的幂等键 */
+            key?: string;
             frame: components["schemas"]["OmpFrame"];
         };
         WsClientPing: {
@@ -20187,6 +20193,11 @@ export interface components {
             /** Format: int64 */
             rev: number;
         };
+        UiAnswerRecord: {
+            requestId: string;
+            /** @description 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略 */
+            key?: string;
+        };
         /** @description 线程实时缓冲（只含未被条目覆盖的部分） */
         AgentLiveState: {
             status: components["schemas"]["AgentStatus"];
@@ -20198,6 +20209,8 @@ export interface components {
             queue?: components["schemas"]["OmpFrame"];
             /** @description 未应答的 `extension_ui_request` 帧 */
             pendingUi: components["schemas"]["OmpFrame"][];
+            /** @description 最近被受理的作答（最多 64 条，旧的在前，控制面重启后为空）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略 */
+            answeredUi?: components["schemas"]["UiAnswerRecord"][];
             /** @description 扩展当前的展示类 UI：`setStatus` / `setWidget` 每个 key 最新的 `extension_ui_request` 帧，按到达顺序（空内容的 key 已移除）；agent 重启或 `live.reset` 时清空 */
             displayUi?: components["schemas"]["OmpFrame"][];
             /** @description 未决的 `plan_proposal` 帧 */
