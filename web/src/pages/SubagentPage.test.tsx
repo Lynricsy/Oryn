@@ -326,4 +326,39 @@ describe("SubagentPage", () => {
 		).toBeDisabled();
 		expect(cmd).not.toHaveBeenCalled();
 	});
+
+	it("发出去、还没读到的插话列在输入坞上，读到后不再列；里面的图之后打了码时说明收不回来", async () => {
+		const steer = (key: string, message: string, redacted = false) => ({
+			key,
+			message,
+			images: redacted ? 1 : 0,
+			createdAt: 1,
+			redacted,
+		});
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (req) =>
+			String(req instanceof Request ? req.url : req).endsWith(
+				"/subagents/0-Scout/steers",
+			)
+				? Response.json({
+						steers: [
+							steer("a", "子 agent 的任务"),
+							steer("b", "看这张图", true),
+							steer("c", "看这张图"),
+						],
+					})
+				: Response.json({}, { status: 404 }),
+		);
+		setup({
+			agentStatus: "ready",
+			entries: ENTRIES,
+			subagents: { "0-Scout": { id: "0-Scout", status: "started" } as never },
+		});
+		const list = await screen.findByTestId("subagent-steers");
+		const rows = within(list).getAllByRole("listitem");
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toHaveTextContent("看这张图");
+		expect(rows[0]).toHaveTextContent(i18n.t("subagent.unreadRedacted"));
+		expect(rows[1]).not.toHaveTextContent(i18n.t("subagent.unreadRedacted"));
+		expect(within(list).queryByText("子 agent 的任务")).toBeNull();
+	});
 });

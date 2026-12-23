@@ -1,4 +1,5 @@
 /** 线程内的模态对话框：会话树、fork、更换 orb（`SwapOrbDialog`）、报告、子 agent、btw、goal、标签、改名、附件（含公开发布）、分享、计划提案、调试、setup 日志。模型选择器锚在输入坞模型按钮上（`ThreadModelPicker`）。 */
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
@@ -113,6 +114,7 @@ import { SessionReport } from "./reports/SessionReport";
 import { ToolsReport } from "./reports/ToolsReport";
 import { UsageReport } from "./reports/UsageReport";
 import { applyLeafSwitchDraft } from "./rewind";
+import { SubagentSteers, subagentSteersKey } from "./SubagentSteers";
 import { SwapOrbDialog } from "./SwapOrbDialog";
 import { useSubagentSnapshots } from "./subagent-snapshots";
 import { useOrbOf } from "./ThreadHeader";
@@ -715,6 +717,7 @@ export function useSubagentSession(
 		queryFn: () =>
 			realtime.cmd(threadId, { type: "get_subagent_messages", subagentId: id }),
 	});
+	const client = useQueryClient();
 	const [error, setError] = useState<unknown>(null);
 	const remote = msgs.data?.messages;
 	const messages = useMemo(
@@ -731,13 +734,17 @@ export function useSubagentSession(
 			setError(null);
 			try {
 				await realtime.cmd(threadId, frame, timeoutMs);
+				if (frame.type === "steer_subagent")
+					void client.invalidateQueries({
+						queryKey: subagentSteersKey(threadId, id),
+					});
 				return true;
 			} catch (e) {
 				setError(e);
 				return false;
 			}
 		},
-		[threadId],
+		[threadId, id, client],
 	);
 	// 只剩保存的转录（agent 不可查询 / 较早会话的同名存档）由头像的存档态与 tooltip 说明，控制照旧禁用
 	const archiveReason =
@@ -958,6 +965,12 @@ export function SubagentDialog({
 			}
 			footer={
 				<div className="flex w-full flex-col gap-2">
+					<SubagentSteers
+						threadId={threadId}
+						id={id}
+						running={controllable && state === "running"}
+						messages={messages}
+					/>
 					<ErrorText error={error} />
 					<div className="flex w-full flex-wrap items-center gap-2">
 						<form

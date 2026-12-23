@@ -34,6 +34,7 @@ import {
 	ThreadDialogs,
 	useSubagentSession,
 } from "../components/thread/Dialogs";
+import { SubagentSteers } from "../components/thread/SubagentSteers";
 import { HEADER_VEIL } from "../components/thread/ThreadHeader";
 import {
 	AgentAvatar,
@@ -395,6 +396,12 @@ function SubagentScreen({
 										{readonlyNote}
 									</p>
 								)}
+								<SubagentSteers
+									threadId={threadId}
+									id={id}
+									running={running}
+									messages={session.messages}
+								/>
 								<SubagentStrip
 									state={session.state}
 									progress={session.progress}

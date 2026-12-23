@@ -4435,6 +4435,9 @@ export class MockServer {
 					.filter((a) => a.threadId === listMatch[1]),
 			});
 		}
+		// mock 的子 agent 不收插话
+		if (/^threads\/[^/]+\/subagents\/[^/]+\/steers$/.test(p) && m === "GET")
+			return json({ steers: [] });
 		const attMatch = /^attachments\/([^/]+)(\/content)?$/.exec(p);
 		if (!attMatch) return null;
 		const a = this.attachments.get(attMatch[1] ?? "");

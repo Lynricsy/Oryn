@@ -529,6 +529,9 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 	})
 	if err == nil {
 		out.Source = origin.source()
+		if in.Redacted {
+			out.SentToSubagents, err = s.tellSteered(ctx, threadID, in.Child)
+		}
 	}
 	return out, err
 }
