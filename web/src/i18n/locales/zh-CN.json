@@ -2363,6 +2363,7 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"project_changed": "项目刚在别处改过，请再保存一次",
 		"rate_limited": "请求过于频繁，请稍后再试",
 		"rate_limited_after": "请求过于频繁，请 {{s}} 秒后再试",
 		"unauthorized": "登录已失效，请重新登录",
@@ -9008,6 +9009,15 @@
 			"usage_other": "近 7 天 {{cost}} · {{count}} 个回合"
 		}
 	},
+	"fieldConflict": {
+		"title": "「{{label}}」在别处也改过了，选一份再保存",
+		"theirs": "别处改成了",
+		"empty": "（空）",
+		"on": "开",
+		"off": "关",
+		"takeTheirs": "用别处的",
+		"keepMine": "保留我写的"
+	},
 	"projectSettings": {
 		"title": "设置",
 		"nav": "设置分组",
@@ -11820,6 +11830,9 @@
 		"useOriginal": "改用我点的这份",
 		"partial": "{{name}} 已放进草稿，但这张图还有别的打码它没有包含，先不发送。请在附件条上点「查看」",
 		"resumes": "上次在这张图上的打码没有画完，画过的没有保留。请把要遮的地方都遮住，完成后就算补完。",
+		"redactedUnknownNote": "画了打码后，这张图不再随消息发送。完成时会核对它是哪个附件；对不上时会告诉你哪些还拦不住。",
+		"sourceAmbiguous": "没能确定这张图是哪个附件。同一条消息里可能是它的图片都先不发送，请在放回输入框后逐个查看、确认",
+		"sourceUnmatched": "没能找到这张图对应的附件，只拦住了你标注的这一份。如果别处还有同一张图，请分别打码或移除",
 		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。",
 		"appended": "草稿刚换成了另一台设备的版本，标注副本加在了最后",
 		"appendedRedacted": "草稿刚换成了另一台设备的版本，打码副本加在了最后；这张图没有打码的版本不会发送"

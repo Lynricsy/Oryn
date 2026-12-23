@@ -19,3 +19,7 @@ DELETE FROM attachments WHERE id = @id;
 -- Attachments created before @ts that are still unbound (for cleanup).
 -- name: ListUnboundAttachmentsBefore :many
 SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHERE thread_id IS NULL AND created_at < @ts ORDER BY created_at, id;
+
+-- Attachments of a thread with exactly these bytes.
+-- name: ListThreadAttachmentsBySum :many
+SELECT id FROM attachments WHERE thread_id = @thread_id AND sha256 = @sha256 ORDER BY id;

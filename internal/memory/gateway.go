@@ -690,6 +690,7 @@ func (g *Gateway) createModel(q *gwReq) {
 	trig["tags_match"] = rawJSON("all_strict")
 	trig["full_refresh_cron"] = rawJSON(fullRefreshCron)
 	trig["exclude_mental_models"] = rawJSON(true)
+	trig["min_refresh_interval_seconds"] = rawJSON(minRefreshSeconds)
 	out["trigger"] = rawJSON(trig)
 	if status, raw, ok := q.forward(http.MethodPost, "/mental-models", nil, out); ok {
 		writeRaw(q.w, status, raw)

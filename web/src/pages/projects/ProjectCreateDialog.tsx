@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "../../api/client";
 import { Dialog } from "../../components/ui/primitives";
-import { EMPTY_PROJECT, ProjectEditor } from "./ProjectEditor";
+import { ProjectEditor } from "./ProjectEditor";
 
 export function ProjectCreateDialog({
 	onCreated,
@@ -33,7 +33,6 @@ export function ProjectCreateDialog({
 			<ProjectEditor
 				section="create"
 				inDialog
-				initial={EMPTY_PROJECT}
 				onSaved={(p) => {
 					if (live.current) onCreated(p);
 				}}

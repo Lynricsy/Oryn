@@ -122,6 +122,39 @@ func (q *Queries) ListAttachmentsByThread(ctx context.Context, threadID *string)
 	return items, nil
 }
 
+const listThreadAttachmentsBySum = `-- name: ListThreadAttachmentsBySum :many
+SELECT id FROM attachments WHERE thread_id = ?1 AND sha256 = ?2 ORDER BY id
+`
+
+type ListThreadAttachmentsBySumParams struct {
+	ThreadID *string `json:"threadId"`
+	Sha256   string  `json:"sha256"`
+}
+
+// Attachments of a thread with exactly these bytes.
+func (q *Queries) ListThreadAttachmentsBySum(ctx context.Context, arg ListThreadAttachmentsBySumParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadAttachmentsBySum, arg.ThreadID, arg.Sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnboundAttachmentsBefore = `-- name: ListUnboundAttachmentsBefore :many
 SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHERE thread_id IS NULL AND created_at < ?1 ORDER BY created_at, id
 `

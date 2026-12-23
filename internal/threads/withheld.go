@@ -174,7 +174,7 @@ func (in WithheldInput) check() error {
 	switch {
 	case !composerDeviceRE.MatchString(in.Device):
 		return errf(CodeInvalidComposerDraft, "device must be 1-64 characters of [A-Za-z0-9_-]")
-	case len(in.Refs) == 0 || len(in.Refs) > maxWithheldRefs || slices.ContainsFunc(in.Refs, func(r string) bool { return !withheldRefRE.MatchString(r) }):
+	case len(in.Refs) == 0 || len(in.Refs) > maxWithheldRefs || slices.ContainsFunc(in.Refs, func(r string) bool { return !withheldRefRE.MatchString(r) || isContentRef(r) }):
 		return errf(CodeInvalidComposerDraft, "refs must be 1-64 attachment ids or draft item keys")
 	case len(in.Marks) == 0 || len(in.Marks) > maxWithheldMarks || slices.ContainsFunc(in.Marks, func(m string) bool { return !withheldMarkRE.MatchString(m) }):
 		return errf(CodeInvalidComposerDraft, "marks must be 1-64 strings of [A-Za-z0-9:_-]")

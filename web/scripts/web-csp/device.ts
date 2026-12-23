@@ -18,7 +18,7 @@ export interface Manifest {
 
 export interface Scenario {
 	name: string;
-	run(open: () => Promise<Device>, m: Manifest): Promise<void>;
+	run(open: Open, m: Manifest): Promise<void>;
 }
 
 declare global {
@@ -42,6 +42,13 @@ export const PHONE: BrowserContextOptions = {
 	isMobile: true,
 };
 
+export interface DeviceOptions {
+	/** 显示通知横幅。缺省不显示：别的场景留下的线程随时会弹一条，手机上盖住顶栏的按钮，6 秒后自己消失。 */
+	banners?: boolean;
+}
+
+export type Open = (options?: DeviceOptions) => Promise<Device>;
+
 /** 一台「设备」：独立存储的浏览器上下文。页面上的 CSP 违规与未捕获异常都记进 `problems`。 */
 export class Device {
 	readonly problems: string[] = [];
@@ -56,6 +63,7 @@ export class Device {
 		browser: Browser,
 		m: Manifest,
 		options: BrowserContextOptions,
+		{ banners = false }: DeviceOptions = {},
 	): Promise<Device> {
 		const context = await browser.newContext({
 			locale: "zh-CN",
@@ -91,11 +99,13 @@ export class Device {
 		context.on("weberror", (e) =>
 			d.problems.push(`未捕获异常：${e.error().message.slice(0, 200)}`),
 		);
-		// 别的场景留下的线程会弹通知横幅，手机上盖住顶栏的按钮：挡路时像用户那样关掉
-		const close = page.locator("#toast-layer-notify").getByRole("button", {
-			name: "关闭",
-		});
-		await page.addLocatorHandler(close.first(), (b) => b.click());
+		if (!banners)
+			await context.addInitScript(() => {
+				// 可构造样式表不经 style-src，页面的 CSP 照原样生效
+				const sheet = new CSSStyleSheet();
+				sheet.replaceSync("#toast-layer-notify { display: none }");
+				document.adoptedStyleSheets.push(sheet);
+			});
 		return d;
 	}
 

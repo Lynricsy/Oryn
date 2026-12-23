@@ -11515,6 +11515,11 @@ export interface components {
         };
         /** @description 只修改出现的字段；可选字符串字段传空串表示清除 */
         ProjectPatch: {
+            /**
+             * Format: int64
+             * @description 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+             */
+            ifUpdatedAt?: number;
             name?: string;
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;
@@ -16902,8 +16907,12 @@ export interface components {
         ComposerDerivationInput: {
             /** @description 副本的附件条目 key */
             child: string;
-            /** @description 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片 */
+            /** @description 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片，由 `image` 认 */
             parents: string[];
+            /** @description 来源是聊天里的图片时，它的字节的 sha256。服务端据此在对话记录里找它是哪个附件，并认出之后放回输入框的同一张图 */
+            image?: string;
+            /** @description 与 `image` 同一条消息、可能就是它的附件或文件库文件 id。对不上是哪一个时，打码后它们都先不发送、由主人确认；不属于这个输入框的忽略 */
+            near?: string[];
             /** @description 副本里画了打码 */
             redacted: boolean;
             /** @description 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替 */
@@ -16950,6 +16959,11 @@ export interface components {
         WithheldAttachments: {
             /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
             redactions: components["schemas"]["WithheldRedaction"][];
+            /**
+             * @description 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+             * @enum {string}
+             */
+            source?: "source_matched" | "source_ambiguous" | "source_unmatched";
             /**
              * Format: int64
              * @description 记录的版本，只增不减；客户端丢弃比手上旧的

@@ -20,7 +20,6 @@
  * M49 事项：主线页（含窄屏现场）按 `?item=N` 打开事项对话框（`MainlineItems`），范围内的事项链接只改这个参数。
  */
 import {
-	Activity,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -346,16 +345,16 @@ function MainlineLayout({
 	const segments = useViewportSegments();
 	const chromeLeft = usePageChromeLeft();
 	const sideOpen = useUi((s) => s.botSideOpen);
-	// 现场列首次展开后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没展开过就不挂（省掉它的查询）
-	const [sideMounted, setSideMounted] = useState(sideOpen);
-	if (sideOpen && !sideMounted) setSideMounted(true);
-	// null 也是聊天，但尚未打开过窄屏现场，不挂它的查询。首次打开后保留备忘草稿。
-	const [tab, setTab] = useState<MainTab | null>(null);
+	// 窄屏的标签按 Bot 记：换 Bot 时回到聊天
+	const [picked, setPicked] = useState<{ botId: string; tab: MainTab }>({
+		botId,
+		tab: "chat",
+	});
+	const tab = picked.botId === botId ? picked.tab : "chat";
+	const setTab = (next: MainTab) => setPicked({ botId, tab: next });
 	const intentKey = useIntentKey();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换 Bot 时回到聊天标签
-	useLayoutEffect(() => setTab(null), [botId]);
 	useLayoutEffect(() => {
-		if (intentKey) setTab((current) => (current === null ? null : "chat"));
+		if (intentKey) setPicked((cur) => ({ ...cur, tab: "chat" }));
 	}, [intentKey]);
 	const waiting = useAttention(botId).data?.waiting.length ?? 0;
 	// 页头的「现场」钮：expanded 开合右列，窄屏在聊天与现场之间切换；双段视口右段常驻，不给钮
@@ -372,131 +371,93 @@ function MainlineLayout({
 					toggle: () => setTab(tab === "side" ? "chat" : "side"),
 					waiting,
 				};
-	// 换 Bot 时备忘草稿、对话框等局部状态随之丢掉
-	const side = (column: boolean) => (
-		<BotSide
-			key={botId}
-			botId={botId}
-			threadId={threadId}
-			column={column}
-			onShowChat={column ? undefined : () => setTab("chat")}
-		/>
-	);
-	// 第一次对话的空状态叠在聊天区上，让出头像页头
-	const firstRun = (
-		<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
-	);
+	// 三种布局共用一棵树：旋转屏幕、折叠展开、调整窗口宽度时，输入框（光标、上传中的附件）与现场里写到一半的内容不重建。
+	// 双段：左段聊天，右段隔着铰链常驻现场；expanded：现场是右列，收起时聊天成为最右侧纸面；窄屏：聊天与现场两个标签
+	const tabbed = !segments && bp !== "expanded";
+	const away = tabbed && tab === "side";
+	const sideShown = segments !== null || (tabbed ? away : sideOpen);
+	// 现场首次露出后保持挂载：收起只用 hidden 退出布局，备忘草稿等局部状态不丢；从没露出过就不挂（省掉它的查询）
+	const [sideFor, setSideFor] = useState<string | null>(null);
+	if (sideShown && sideFor !== botId) setSideFor(botId);
 	return (
 		<HeroSideContext.Provider value={heroSide}>
-			{segments
-				? splitLayout()
-				: bp === "expanded"
-					? columnLayout()
-					: tabLayout()}
-		</HeroSideContext.Provider>
-	);
-
-	function splitLayout(): ReactNode {
-		// 双段视口：左段聊天，右段隔着铰链常驻现场
-		if (!segments) return null;
-		return (
-			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
-				<div
-					className="relative flex h-full min-w-0"
-					style={{ width: segments.left, flex: "none" }}
-				>
-					{screen({ edgeRight: false })}
-					{firstRun}
-				</div>
-				<aside
-					data-testid="bot-side"
-					aria-label={t("botSide.label")}
-					className="h-full min-w-0"
-					style={{ marginLeft: segments.gap, flex: 1 }}
-				>
-					<Sheet inset={false} className="h-full overflow-hidden">
-						{side(true)}
-					</Sheet>
-				</aside>
-			</div>
-		);
-	}
-
-	function columnLayout(): ReactNode {
-		// 现场列收起时聊天保持原位挂载（成为最右侧纸面），现场列隐藏而不卸载
-		return (
-			<div data-testid="assistant-page" className="flex h-full min-w-0 flex-1">
-				<div className="relative flex h-full min-w-0 flex-1">
-					{screen({ edgeRight: !sideOpen })}
-					{firstRun}
-				</div>
-				{sideMounted && (
-					<aside
-						data-testid="bot-side"
-						aria-label={t("botSide.label")}
-						hidden={!sideOpen}
-						className="ml-2 h-full w-80 shrink-0"
-					>
-						<Sheet inset className={`h-full overflow-hidden ${DC_SHEET_RIGHT}`}>
-							{side(true)}
-						</Sheet>
-					</aside>
-				)}
-			</div>
-		);
-	}
-
-	function tabLayout(): ReactNode {
-		const away = tab === "side";
-		return (
 			<div
 				data-testid="assistant-page"
 				className="relative flex h-full min-w-0 flex-1"
 			>
 				{/* 切到「现场」时聊天不用 display:none（虚拟列表会把在屏行测成 0），叠在原处、透明且 inert（同 Space 页） */}
 				<div
-					data-testid="assistant-chat"
+					data-testid={tabbed ? "assistant-chat" : undefined}
 					inert={away}
-					className={`flex h-full min-w-0 flex-1 ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+					className={`flex h-full min-w-0 ${segments ? "" : "flex-1"} ${away ? "pointer-events-none absolute inset-0 opacity-0" : "relative"}`}
+					style={segments ? { width: segments.left, flex: "none" } : undefined}
 				>
 					<HeroNativeContext.Provider value={!away}>
-						{screen({ hidden: away })}
+						{screen(
+							tabbed ? { hidden: away } : { edgeRight: !segments && !sideOpen },
+						)}
 					</HeroNativeContext.Provider>
-					{firstRun}
+					{/* 第一次对话的空状态叠在聊天区上，让出头像页头 */}
+					<FirstRunEmpty botId={botId} threadId={threadId} top="top-28" />
 				</div>
-				{tab !== null && (
-					<Activity mode={away ? "visible" : "hidden"}>
+				{(sideShown || sideFor === botId) && (
+					<aside
+						data-testid={tabbed ? undefined : "bot-side"}
+						aria-label={t("botSide.label")}
+						hidden={!sideShown}
+						className={`h-full min-w-0 ${tabbed ? "flex-1" : segments ? "" : "ml-2 w-80 shrink-0"}`}
+						style={segments ? { marginLeft: segments.gap, flex: 1 } : undefined}
+					>
 						<Sheet
-							inset={false}
-							className="flex h-full min-w-0 flex-1 flex-col"
+							inset={!segments && !tabbed}
+							className={`h-full ${tabbed ? "flex min-w-0 flex-col" : `overflow-hidden ${segments ? "" : DC_SHEET_RIGHT}`}`}
 						>
-							<div className="relative z-10 shrink-0">
-								{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
-								<HeroPickerContext.Provider value={false}>
-									<HeroNativeContext.Provider value={away}>
-										{header({
-											sidebarToggle: true,
-											veil: HERO.compact.veil,
-											chromeLeft,
-											chromeRight: true,
-										})}
-									</HeroNativeContext.Provider>
-								</HeroPickerContext.Provider>
-							</div>
+							{tabbed && (
+								<div className="relative z-10 shrink-0">
+									{/* 聊天那份页头仍挂着，模型选择器只由它弹出；原生页头改由这一份登记 */}
+									<HeroPickerContext.Provider value={false}>
+										<HeroNativeContext.Provider value={away}>
+											{header({
+												sidebarToggle: true,
+												veil: HERO.compact.veil,
+												chromeLeft,
+												chromeRight: true,
+											})}
+										</HeroNativeContext.Provider>
+									</HeroPickerContext.Provider>
+								</div>
+							)}
 							<div
-								data-testid="bot-side"
-								className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
+								data-testid={tabbed ? "bot-side" : undefined}
+								className={
+									tabbed
+										? "flex min-h-0 flex-1 flex-col overflow-y-auto px-1 pt-2 pb-safe sm:px-3"
+										: "h-full"
+								}
 							>
-								<div className="mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6">
-									{side(false)}
+								<div
+									className={
+										tabbed
+											? "mx-auto flex w-full max-w-2xl flex-1 flex-col pb-6"
+											: "h-full"
+									}
+								>
+									{/* 换 Bot 时备忘草稿、对话框等局部状态随之丢掉 */}
+									<BotSide
+										key={botId}
+										botId={botId}
+										threadId={threadId}
+										column={!tabbed}
+										onShowChat={tabbed ? () => setTab("chat") : undefined}
+									/>
 								</div>
 							</div>
 						</Sheet>
-					</Activity>
+					</aside>
 				)}
 			</div>
-		);
-	}
+		</HeroSideContext.Provider>
+	);
 }
 
 /**

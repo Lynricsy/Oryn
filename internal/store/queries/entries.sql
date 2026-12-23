@@ -68,3 +68,11 @@ SELECT * FROM entry_cursors WHERE thread_id = @thread_id ORDER BY file;
 
 -- name: DeleteEntryCursor :exec
 DELETE FROM entry_cursors WHERE thread_id = @thread_id AND file = @file;
+
+-- Entries of a thread that carry an image, by its blob reference (blob_refs answers "none" without reading any payload).
+-- name: ListEntriesWithBlob :many
+SELECT e.payload FROM entries AS e
+WHERE e.thread_id = @thread_id
+  AND EXISTS (SELECT 1 FROM blob_refs AS r WHERE r.sha256 = CAST(@sha256 AS TEXT) AND r.thread_id = @thread_id)
+  AND instr(CAST(e.payload AS BLOB), CAST('blob:sha256:' || CAST(@sha256 AS TEXT) AS BLOB)) > 0
+ORDER BY e.seq;

@@ -35,8 +35,8 @@ import {
 	undoOp,
 } from "./image-annotate";
 
-/** 原图从哪来：草稿里已上传的、只在本机的，或聊天消息里的。 */
-export type AnnotateOrigin = "uploaded" | "local" | "chat";
+/** 原图从哪来：草稿里已上传的、只在本机的，或聊天消息里的（`chatUnknown`：还不知道是哪个附件，完成时由服务端认）。 */
+export type AnnotateOrigin = "uploaded" | "local" | "chat" | "chatUnknown";
 
 const TOOLS: readonly { tool: AnnotateTool; icon: IconName }[] = [
 	{ tool: "crop", icon: "frameCorners" },
@@ -272,8 +272,13 @@ export function ImageAnnotator({
 					data-testid="annotator-origin"
 					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
 				>
-					{t(`imageAnnotator.origin.${origin}`)}
-					{redacted && ` ${t("imageAnnotator.redactedNote")}`}
+					{t(
+						origin === "chatUnknown"
+							? "imageAnnotator.origin.chat"
+							: `imageAnnotator.origin.${origin}`,
+					)}
+					{redacted &&
+						` ${t(origin === "chatUnknown" ? "imageAnnotator.redactedUnknownNote" : "imageAnnotator.redactedNote")}`}
 				</p>
 				{resumes && (
 					<p className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-xs">

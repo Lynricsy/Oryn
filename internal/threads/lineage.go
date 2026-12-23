@@ -57,11 +57,11 @@ const (
 	maxLineageName = 1024
 )
 
-// lineageNode 是关系图上的一个版本。附件 / 文件 id 全局唯一，scope 为空；条目 key 只在自己的输入框里有意义。
+// lineageNode 是关系图上的一个版本。附件 / 文件 id 与聊天图片的内容（contentRef）全局唯一，scope 为空；条目 key 只在自己的输入框里有意义。
 type lineageNode struct{ scope, ref string }
 
 func nodeOf(scope, ref string) lineageNode {
-	if isAttachmentRef(ref) || isLibraryRef(ref) {
+	if isAttachmentRef(ref) || isLibraryRef(ref) || isContentRef(ref) {
 		return lineageNode{ref: ref}
 	}
 	return lineageNode{scope, ref}
@@ -244,7 +244,7 @@ func (f *lineageFamily) redactions(n lineageNode) map[string]bool {
 // madeFrom 返回决定 n 的内容的版本；own 为真表示 n 自己是一份打码副本。附件的内容由上传它的条目决定，条目的内容由它登记的来源
 // 决定；没有登记来源、内容也不是自己上传的条目（回退、旧消息放回来的附件）与它引用的附件相同。
 func (f *lineageFamily) madeFrom(n lineageNode) (from []lineageNode, own bool) {
-	if n.scope == "" {
+	if n.scope == "" && !isContentRef(n.ref) {
 		var keys []lineageNode
 		underived := false
 		for _, e := range f.edges {
@@ -445,15 +445,18 @@ func RecordUpload(ctx context.Context, q *db.Queries, threadID, key, id, name st
 func ValidItemKey(key string) bool { return isItemKey(key) }
 
 func isItemKey(ref string) bool {
-	return withheldRefRE.MatchString(ref) && !isAttachmentRef(ref) && !isLibraryRef(ref)
+	return withheldRefRE.MatchString(ref) && !isAttachmentRef(ref) && !isLibraryRef(ref) && !isContentRef(ref)
 }
 
 // DerivationInput 登记一个标注副本的来源。
 type DerivationInput struct {
 	// Child 是副本的条目 key；一个副本只能登记一次。
 	Child string
-	// Parents 是来源条目的 key 与附件 id；空表示来源是聊天里没有 id 的图片。
+	// Parents 是来源条目的 key 与附件 id；空表示来源是聊天里没有 id 的图片，由 Image 认（见 lineage_content.go）。
 	Parents []string
+	// Image 是聊天里那张图的内容（字节的 sha256，十六进制）；Near 是同一条消息里可能是它的附件。
+	Image string
+	Near  []string
 	// Redacted 为真表示副本里画了打码。
 	Redacted bool
 	// Marks 是这份打码副本画着时登记的标记：完成后作废，由绑定在副本上的标记接替。
@@ -471,12 +474,16 @@ func (in DerivationInput) check() error {
 	case !isItemKey(in.Child):
 		return errf(CodeInvalidComposerDraft, "child must be a draft item key")
 	case len(in.Parents) > maxWithheldRefs || slices.Contains(in.Parents, in.Child) ||
-		slices.ContainsFunc(in.Parents, func(r string) bool { return !withheldRefRE.MatchString(r) }):
+		slices.ContainsFunc(in.Parents, func(r string) bool { return !withheldRefRE.MatchString(r) || isContentRef(r) }):
 		return errf(CodeInvalidComposerDraft, "parents must be at most 64 other attachment ids or draft item keys")
 	case len(in.Marks) > maxWithheldMarks || len(in.Marks) > 0 && !in.Redacted || slices.ContainsFunc(in.Marks, func(m string) bool { return !drawingMark(m) }):
 		return errf(CodeInvalidComposerDraft, "marks must be the marks of the redaction this copy completes")
 	case len(in.Name) > maxLineageName:
 		return errf(CodeInvalidComposerDraft, "name is too long")
+	case in.Image != "" && !imageSumRE.MatchString(in.Image):
+		return errf(CodeInvalidComposerDraft, "image must be a hex sha256")
+	case len(in.Near) > maxWithheldRefs || slices.ContainsFunc(in.Near, func(r string) bool { return !isAttachmentRef(r) && !isLibraryRef(r) || !withheldRefRE.MatchString(r) }):
+		return errf(CodeInvalidComposerDraft, "near must be at most 64 attachment or library file ids")
 	}
 	return nil
 }
@@ -492,51 +499,78 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 	if err := in.check(); err != nil {
 		return apigen.WithheldAttachments{}, err
 	}
-	return s.updateWithheld(ctx, threadID, in.Device, func(w *withheldWriter) error {
+	origin, err := s.chatImage(ctx, threadID, in)
+	if err != nil {
+		return apigen.WithheldAttachments{}, err
+	}
+	out, err := s.updateWithheld(ctx, threadID, in.Device, func(w *withheldWriter) error {
 		if err := w.requireUsable(ctx, in.Parents); err != nil {
 			return err
 		}
-		kind, parents := lineagePlain, in.Parents
-		switch {
-		case len(parents) == 0:
-			kind, parents = lineageRoot, []string{""}
-		case in.Redacted:
-			kind = lineageRedacted
+		given := in.Parents
+		if len(given) == 0 && origin.content != "" {
+			var err error
+			if given, err = w.replayed(ctx, in.Child, &origin); err != nil {
+				return err
+			}
 		}
-		known, err := w.loadFamily(ctx, w.nodes([]string{in.Child}))
+		parents, err := w.contentParents(ctx, given, &origin)
 		if err != nil {
 			return err
 		}
-		has := func(parent string) bool {
-			return slices.ContainsFunc(known.edges, func(e db.AttachmentLineage) bool {
-				return e.Scope == w.scope && e.Child == in.Child && e.Parent == parent && e.Kind == kind
-			})
+		if err := w.recordDerivation(ctx, in, parents); err != nil {
+			return err
 		}
-		if len(known.edges) > 0 {
-			if slices.ContainsFunc(parents, func(p string) bool { return !has(p) }) {
-				return errf(CodeInvalidComposerDraft, "the source of this item is already recorded")
-			}
-			// 登记之后没能放进草稿、又接着画的：副本还没有内容，新画的也算在它里面
-			if _, done := known.copyOf(copyMark + in.Child); kind != lineageRedacted || done {
-				return nil
-			}
-			return w.complete(ctx, parents, in.Child, in.Marks)
+		return w.flagNear(ctx, in, &origin)
+	})
+	if err == nil {
+		out.Source = origin.source()
+	}
+	return out, err
+}
+
+// recordDerivation 登记副本 in.Child 由 parents 而来。
+func (w *withheldWriter) recordDerivation(ctx context.Context, in DerivationInput, parents []string) error {
+	kind := lineagePlain
+	switch {
+	case len(parents) == 0:
+		kind, parents = lineageRoot, []string{""}
+	case in.Redacted:
+		kind = lineageRedacted
+	}
+	known, err := w.loadFamily(ctx, w.nodes([]string{in.Child}))
+	if err != nil {
+		return err
+	}
+	has := func(parent string) bool {
+		return slices.ContainsFunc(known.edges, func(e db.AttachmentLineage) bool {
+			return e.Scope == w.scope && e.Child == in.Child && e.Parent == parent && e.Kind == kind
+		})
+	}
+	if len(known.edges) > 0 {
+		if slices.ContainsFunc(parents, func(p string) bool { return !has(p) }) {
+			return errf(CodeInvalidComposerDraft, "the source of this item is already recorded")
 		}
-		if kind != lineageRoot {
-			if err := w.inheritReleased(ctx, in.Child, parents, in.SeenRev); err != nil {
-				return err
-			}
-		}
-		for _, p := range parents {
-			if _, err := w.link(ctx, in.Child, p, kind, in.Name, false); err != nil {
-				return err
-			}
-		}
-		if kind != lineageRedacted {
-			return w.spread(ctx, []string{in.Child})
+		// 登记之后没能放进草稿、又接着画的：副本还没有内容，新画的也算在它里面
+		if _, done := known.copyOf(copyMark + in.Child); kind != lineageRedacted || done {
+			return nil
 		}
 		return w.complete(ctx, parents, in.Child, in.Marks)
-	})
+	}
+	if kind != lineageRoot {
+		if err := w.inheritReleased(ctx, in.Child, parents, in.SeenRev); err != nil {
+			return err
+		}
+	}
+	for _, p := range parents {
+		if _, err := w.link(ctx, in.Child, p, kind, in.Name, false); err != nil {
+			return err
+		}
+	}
+	if kind != lineageRedacted {
+		return w.spread(ctx, []string{in.Child})
+	}
+	return w.complete(ctx, parents, in.Child, in.Marks)
 }
 
 // complete 把画着时的标记换成绑定在副本 child 上的标记：同一个家族里除了它（和以后由它而来的）都不可发送。

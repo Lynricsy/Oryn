@@ -2720,8 +2720,13 @@ export class MockServer {
 			const cur = this.projects[i];
 			if (!cur) return json({ code: "not_found", message: "project" }, 404);
 			if (m === "PATCH") {
-				const { archived, githubListen, ...b } =
+				const { archived, githubListen, ifUpdatedAt, ...b } =
 					(await body()) as Schemas["ProjectPatch"];
+				if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
+					return json(
+						{ code: "project_changed", message: "项目刚在别处改过" },
+						409,
+					);
 				const bad =
 					badGitPair(b.gitAuthorName, b.gitAuthorEmail) ??
 					badWarmOrbs(b.warmOrbs);
@@ -2743,7 +2748,10 @@ export class MockServer {
 						},
 						400,
 					);
-				const next: Project = { ...cur, updatedAt: Date.now() };
+				const next: Project = {
+					...cur,
+					updatedAt: Math.max(Date.now(), cur.updatedAt + 1),
+				};
 				for (const [k, v] of Object.entries(b)) {
 					const key = k as keyof Project;
 					// 空串清除；null（agentAutoResume）改回继承
@@ -3574,9 +3582,11 @@ export class MockServer {
 			}
 			if (composerMatch[3] === "derivations") {
 				const b = (await body()) as Schemas["ComposerDerivationInput"];
-				return this.changeWithheld(tid, b.device, b.parents, () =>
-					this.withheld.derive(b, tid),
-				);
+				let source: Schemas["WithheldAttachments"]["source"];
+				const res = this.changeWithheld(tid, b.device, b.parents, () => {
+					source = this.withheld.derive(b, tid);
+				});
+				return res.ok ? json({ ...(await res.json()), source }) : res;
 			}
 			if (composerMatch[3]) {
 				const b = (await body()) as Schemas["WithheldAttachmentsInput"];
