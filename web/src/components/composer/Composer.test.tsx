@@ -84,12 +84,10 @@ vi.mock("../../realtime/socket", () => ({
 		onBrowserRelayClients: () => () => undefined,
 	},
 	OmpCommandError: class extends Error {
-		constructor(
-			readonly command: string,
-			readonly code: string,
-			message: string,
-		) {
+		readonly code: string;
+		constructor(_command: string, code: string, message: string) {
 			super(message);
+			this.code = code;
 		}
 	},
 }));
