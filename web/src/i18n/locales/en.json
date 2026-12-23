@@ -2437,6 +2437,7 @@
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
+		"draft_send_unconfirmed": "Oryn can't tell whether this message reached the agent. It's back in the input box — check the conversation before sending it again",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
 		"orb_unavailable": "The orb is unavailable",

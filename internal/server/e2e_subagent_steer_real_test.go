@@ -283,8 +283,8 @@ type steerRig struct {
 }
 
 // newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
-// 默认不让 omp 把图片转成 WebP；给了 webp 就照真实环境转。
-func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
+// 默认不让 omp 把图片转成 WebP；给了 wrapped 就用它启动 omp，照真实环境转。
+func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := os.Getenv("ORYN_NEXT_OMP")
 	if omp == "" {
@@ -305,15 +305,17 @@ func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
 	}
 	srv.Start()
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	wrap := filepath.Join(t.TempDir(), "omp")
 	run := "'" + omp + "' \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
-	// 下发的 models.yml 指向固定的出站端口：换成假模型端。启动之后还可能再下发一次，所以一直看着
-	fix := "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + srv.URL + "#' \"$f\"; }\n" +
-		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
+	env := "export OMP_NO_WEBP=1 PI_NATIVES_DIR='" + nativesDir(omp) + "'\n"
+	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
+		run, env = "exec '"+wrapped[0]+"' \"$@\"\n", ""
+	}
+	wrap := filepath.Join(t.TempDir(), "omp")
+	fix := redirectModels(srv.URL)
 	if fixed {
 		fix = ""
 	}
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+run), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+env+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

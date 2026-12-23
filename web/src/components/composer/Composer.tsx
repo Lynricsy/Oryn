@@ -1412,7 +1412,12 @@ export const Composer = memo(function Composer({
 			// 另一台设备已发出这一版：输入区里还是它时清空（等待期间的新输入留着）
 			if (alreadySent(e)) resetIfUnchanged(sent, true);
 			// 别的设备打过码、本机还没收到：取回记录，附件条上标出是哪张
-			if (e instanceof OmpCommandError && e.code === "attachment_withheld")
+			// （无法确认送达的那条可能就是因为打码撤回过）
+			if (
+				e instanceof OmpCommandError &&
+				(e.code === "attachment_withheld" ||
+					e.code === "draft_send_unconfirmed")
+			)
 				refreshComposer(threadId);
 			setError(e);
 		} finally {

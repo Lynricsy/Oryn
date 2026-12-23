@@ -2437,6 +2437,7 @@
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
+		"draft_send_unconfirmed": "无法确认这条消息有没有送到 agent，内容已放回输入框。再发之前，请先看看对话里有没有它",
 		"attachment_withheld": "消息没有发送：里面有一张图没有包含这张图的全部打码。请移除它，或在附件条上点「查看」处理后再发",
 		"withheld_changed": "没有生效：这张图又有过新的打码，请重新看过再决定",
 		"orb_unavailable": "orb 不可用",

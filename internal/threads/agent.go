@@ -256,6 +256,8 @@ type pendingCmd struct {
 	cmdType string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
+	// on 是写给的那条 agent 流：流开头声明丢帧时，只有写在更早的流上的命令才等不到应答（见 failPendingLocked）。
+	on *agentConn
 	// reply 把应答交给发起方（WS 连接）；internal 用于服务内部调用。二者至多其一。
 	reply    func(json.RawMessage)
 	internal chan json.RawMessage
@@ -1089,7 +1091,15 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 		if !p.sent && !all {
 			continue
 		}
-		resp, _ := json.Marshal(map[string]any{"type": "response", "id": id, "command": p.cmdType, "success": false, "error": reason})
+		if reason == framesLostReason && p.on == t.agent {
+			// 就写在眼下这条流上（换流之后、收到丢帧声明之前）：丢的是更早的帧，它的应答还会来
+			continue
+		}
+		m := map[string]any{"type": "response", "id": id, "command": p.cmdType, "success": false, "error": reason}
+		if p.sent && p.composer != nil && p.composer.key != "" {
+			m["code"] = CodeDraftSendUnconfirmed // 已经写给 agent，应答没有回来
+		}
+		resp, _ := json.Marshal(m)
 		s.deliver(p, resp)
 		s.failTagged(t.id, p, reason)
 		delete(t.pending, id)
@@ -1568,6 +1578,19 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		frame = checked
 	}
+	if attachmentCommands[h.Type] {
+		if err := s.markSendLocked(t, frameKey(frame), t.pending[h.ID]); err != nil {
+			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
+			if p := t.pending[h.ID]; p != nil {
+				delete(t.pending, h.ID)
+				if p.onSendFailure != nil {
+					p.onSendFailure(t, err.Error())
+				}
+				s.failCmdWith(t, p, err.Error(), err)
+			}
+			return
+		}
+	}
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
@@ -1597,7 +1620,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	auto := false
 	p := t.pending[h.ID]
 	if p != nil {
-		p.sent = true
+		p.sent, p.on = true, t.agent
 		auto = p.origin == originAuto
 		if p.origin == originAuto && messageCommands[h.Type] {
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
@@ -1815,35 +1838,19 @@ func (s *Service) syncModelLocked(t *thread, state json.RawMessage) {
 	if t.refresh || t.stopping {
 		return
 	}
-	var st struct {
-		Model *struct {
-			Provider string `json:"provider"`
-			ID       string `json:"id"`
-		} `json:"model"`
-		ThinkingLevel           *string `json:"thinkingLevel"`
-		ThinkingConfigured      *string `json:"thinkingConfigured"`
-		ConfiguredThinkingLevel *string `json:"configuredThinkingLevel"`
-		PlanModeEnabled         bool    `json:"planModeEnabled"`
-	}
-	if json.Unmarshal(state, &st) != nil {
+	st, ok := omprpc.ParseModelState(state)
+	if !ok {
 		return
 	}
-	t.planMode = st.PlanModeEnabled
-	if st.PlanModeEnabled {
+	t.planMode = st.PlanMode
+	if st.PlanMode {
 		return
 	}
 	var model *string
-	if st.Model != nil {
-		model = modelString(&apigen.ModelRef{Provider: st.Model.Provider, ID: st.Model.ID})
+	if st.ModelID != "" {
+		model = modelString(&apigen.ModelRef{Provider: st.Provider, ID: st.ModelID})
 	}
-	// Core 19.2.0 起用户选「自动」时 thinkingLevel 是当轮解析出的具体档位（如 high），配置值在
-	// configuredThinkingLevel / thinkingConfigured（"auto"）；优先落库配置值，避免重启后 open_session 把 auto 覆盖成固定档位。
-	thinking := st.ThinkingLevel
-	if st.ConfiguredThinkingLevel != nil && *st.ConfiguredThinkingLevel != "" {
-		thinking = st.ConfiguredThinkingLevel
-	} else if st.ThinkingConfigured != nil && *st.ThinkingConfigured != "" {
-		thinking = st.ThinkingConfigured
-	}
+	thinking := st.Thinking
 	if eqPtr(model, t.model) && eqPtr(thinking, t.thinking) {
 		return
 	}
@@ -1976,7 +1983,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
-		return nil, err
+		return nil, s.checkResendWithheld(ctx, threadID, frameKey(frame), err)
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
@@ -1997,9 +2004,12 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		}
 	}
 	var composer *composerMark
-	if claim != nil && messageCommands[cmdType] && origin == originUser {
+	if !messageCommands[cmdType] {
+		claim = nil
+	}
+	if key := frameKey(frame); (claim != nil || key != "") && attachmentCommands[cmdType] && origin == originUser {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。命令没能受理时还原（rev 期间没变才还原内容）
-		if composer, err = s.claimComposerDraft(ctx, threadID, *claim); err != nil {
+		if composer, err = s.claimComposerDraft(ctx, threadID, claim, key); err != nil {
 			return nil, err
 		}
 		defer func() {
@@ -2451,6 +2461,8 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	if errors.As(cause, &te) {
 		if b, ok := te.Body.(apigen.AttachmentRefsError); ok {
 			m["code"], m["attachmentIds"] = b.Code, b.AttachmentIds
+		} else if te.Code == CodeDraftSendUnconfirmed {
+			m["code"] = te.Code
 		}
 	}
 	resp, _ := json.Marshal(m)
