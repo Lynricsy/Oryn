@@ -6232,6 +6232,8 @@
 		},
 		"comments": {
 			"failedOther": "The comment wasn't sent: {{reason}}",
+			"failedClosed": "The comment wasn't sent: {{reason}}. Go back to the artifact to resend it.",
+			"resend": "Resend",
 			"copyBody": "Copy comment",
 			"title": "Comments",
 			"tabHistory": "History",

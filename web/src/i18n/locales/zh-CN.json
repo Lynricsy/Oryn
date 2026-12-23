@@ -6232,6 +6232,8 @@
 		},
 		"comments": {
 			"failedOther": "评论没有发出：{{reason}}",
+			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
+			"resend": "重发",
 			"copyBody": "复制评论内容",
 			"title": "评论",
 			"tabHistory": "历史",
