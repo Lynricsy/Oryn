@@ -124,8 +124,8 @@ func (b *bare) waitBG() {
 	}
 }
 
-// 回收的维护唤醒期间（有导出中的 reclaim 归档）失败：失败事件记 maintenance。回收方记下失败之后再失败（主人唤醒）、
-// 热换导出期间的失败都不记。
+// 只为保存工作区的唤醒（回收、跨 provider 热换的来源）失败：失败事件记 maintenance，由发起保存的一方报告。
+// 保存已记失败之后再失败（主人唤醒）的不记。
 func TestFailureDuringReclaimMarked(t *testing.T) {
 	b := newBare(t, nil)
 	ctx := context.Background()
@@ -166,7 +166,7 @@ func TestFailureDuringReclaimMarked(t *testing.T) {
 	moving := b.orb(StateWaking, 1)
 	archive(moving.ID, "transfer")
 	fail(moving.ID, StateWaking)
-	assert.False(t, marked(moving.ID), "热换导出期间的失败")
+	assert.True(t, marked(moving.ID), "热换保存期间的失败由热换自己报告")
 }
 
 // CP4：重启时每个中间状态都与任务表对账，且对账幂等。

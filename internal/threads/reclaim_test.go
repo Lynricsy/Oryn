@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -34,18 +33,11 @@ import (
 type recReclaimer struct {
 	*wsarchive.Service
 	st *store.Store
+	o  *threadstest.Orbs
 
 	mu      sync.Mutex
 	aborts  []string // AbortReclaim 的 orb（只记取消成功的）
-	asked   []string // Reclaiming 被问到的 orb
 	release []string // ReleaseIfUnused 的归档
-}
-
-func (r *recReclaimer) Reclaiming(orbID string) bool {
-	r.mu.Lock()
-	r.asked = append(r.asked, orbID)
-	r.mu.Unlock()
-	return r.Service.Reclaiming(orbID)
 }
 
 func (r *recReclaimer) AbortReclaim(ctx context.Context, orbID string) bool {
@@ -60,6 +52,7 @@ func (r *recReclaimer) AbortReclaim(ctx context.Context, orbID string) bool {
 	r.mu.Lock()
 	r.aborts = append(r.aborts, orbID)
 	r.mu.Unlock()
+	r.o.Resume(orbID)
 	return true
 }
 
@@ -74,12 +67,6 @@ func (r *recReclaimer) aborted() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.aborts...)
-}
-
-func (r *recReclaimer) wasAsked(orbID string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Contains(r.asked, orbID)
 }
 
 type reclaimThreadsEnv struct {
@@ -103,7 +90,7 @@ func newReclaimThreadsEnv(t *testing.T) *reclaimThreadsEnv {
 	archDir := filepath.Join(data, wsarchive.DirName)
 	svc, err := wsarchive.New(wsarchive.Config{Dir: archDir, Box: box}, st, nil)
 	require.NoError(t, err)
-	rec := &recReclaimer{Service: svc, st: st}
+	rec := &recReclaimer{Service: svc, st: st, o: o}
 	cfg := threads.Config{DataDir: data, Swap: threads.SwapConfig{RetainOld: time.Hour, ProbeTimeout: time.Minute}}
 	e := &reclaimThreadsEnv{swapEnv: &swapEnv{t: t, ctx: ctx, st: st, o: o, cfg: cfg, ho: &recHandOver{st: st}}, rec: rec, dir: archDir}
 	e.s = threads.New(cfg, st, o)
@@ -123,15 +110,11 @@ func (e *reclaimThreadsEnv) maintain(orbID string) string {
 	return a.ID
 }
 
-// wakeForMaintenance 维护唤醒（同回收循环的 orbs.Wake），等线程服务处理完就绪事件（问过维护标记）。
+// wakeForMaintenance 维护唤醒（同回收循环的 orbs.Wake），等 orbd 连上：orb 停在 connecting。
 func (e *reclaimThreadsEnv) wakeForMaintenance(orbID string) {
 	e.t.Helper()
-	e.rec.mu.Lock()
-	e.rec.asked = nil
-	e.rec.mu.Unlock()
 	require.NoError(e.t, e.o.Wake(e.ctx, orbID))
-	require.Eventually(e.t, func() bool { return e.orb(orbID).State == orbs.StateReady && e.rec.wasAsked(orbID) },
-		10*time.Second, 10*time.Millisecond)
+	require.Eventually(e.t, func() bool { _, ok := e.o.Ctl(orbID); return ok }, 10*time.Second, 10*time.Millisecond)
 }
 
 func (e *reclaimThreadsEnv) archiveState(id string) (string, string) {
@@ -158,6 +141,7 @@ func TestReclaimMaintenanceWake(t *testing.T) {
 	startsA, startsB := len(e.o.Starts(a)), len(e.o.Starts(b))
 	e.wakeForMaintenance(orb)
 	time.Sleep(300 * time.Millisecond) // 给可能的后台 startAgent 时间（不应有）
+	assert.Equal(t, orbs.StateConnecting, e.orb(orb).State, "维护唤醒不进 ready")
 	assert.Len(t, e.o.Starts(a), startsA, "维护唤醒不拉起 agent")
 	assert.Len(t, e.o.Starts(b), startsB)
 	assert.Empty(t, e.rec.aborted())
