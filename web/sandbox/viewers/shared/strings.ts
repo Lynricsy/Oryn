@@ -15,7 +15,13 @@ export interface ViewerStrings {
 	saveAs(n: number): string;
 	saving: string;
 	saved(n: number): string;
-	conflict: string;
+	/** 存的时候别人已经存了 v{n}。 */
+	conflict(n: number): string;
+	saveAnyway(n: number): string;
+	copyMine: string;
+	copied: string;
+	copyFailed: string;
+	discardFor(n: number): string;
 	notSaved(reason: string): string;
 	dismiss: string;
 	documentHint: string;
@@ -102,7 +108,13 @@ const ZH: ViewerStrings = {
 	saveAs: (n) => `保存为 v${n}`,
 	saving: "正在保存…",
 	saved: (n) => `已保存为 v${n}`,
-	conflict: "已有更新的版本，现在显示的是新版本",
+	conflict: (n) =>
+		`没有保存：已经有了更新的 v${n}，它的改动不在你这份里。继续保存会以你的内容为准，v${n} 留在历史里。`,
+	saveAnyway: (n) => `以我的为准，存为 v${n}`,
+	copyMine: "复制我的内容",
+	copied: "已复制",
+	copyFailed: "没能复制",
+	discardFor: (n) => `放弃修改，看 v${n}`,
 	notSaved: (reason) => `没有保存。${reason}`,
 	dismiss: "关闭",
 	documentHint: "点击段落、标题或列表来修改文字",
@@ -154,7 +166,13 @@ const EN: ViewerStrings = {
 	saveAs: (n) => `Save as v${n}`,
 	saving: "Saving…",
 	saved: (n) => `Saved as v${n}`,
-	conflict: "A newer version arrived; you're now looking at it",
+	conflict: (n) =>
+		`Not saved: v${n} was saved meanwhile and your copy doesn't include its changes. If you save anyway, your content wins and v${n} stays in history.`,
+	saveAnyway: (n) => `Keep mine, save as v${n}`,
+	copyMine: "Copy my content",
+	copied: "Copied",
+	copyFailed: "Couldn't copy",
+	discardFor: (n) => `Discard mine, see v${n}`,
 	notSaved: (reason) => `Not saved. ${reason}`,
 	dismiss: "Dismiss",
 	documentHint: "Click a paragraph, heading or list to change its text",

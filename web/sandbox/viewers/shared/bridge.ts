@@ -1,7 +1,7 @@
 // 查看器 bundle 读帧运行时的评论桥（`window.__orynViewer`，见 sandbox/runtime/viewer.ts）：父页面的评论模式、
 // 要画的图钉、要定位的锚点，以及把点选报回父页面。没有运行时（顶层帧、发布页、渲染模式）时全部为空。
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
 	AnchorPin,
 	SelectMode,
@@ -65,4 +65,58 @@ export function useViewerBridge(): ViewerComments {
 		() => ({ mode, pins, locate, pick }),
 		[mode, pins, locate, pick],
 	);
+}
+
+const EDITABLE = "textarea, [contenteditable]";
+
+/** 焦点在正在改的文字上。 */
+export function editingFocused(): boolean {
+	return document.activeElement?.matches(EDITABLE) ?? false;
+}
+
+/**
+ * 告诉父页面有没有没保存的修改（草稿只在这一帧里，父页面据此先不换成新版本）。`changed`：草稿与已保存的不同；还没失焦、没并入草稿的
+ * 字也算，所以另外听 `input`。
+ */
+export function useReportUnsaved(changed: boolean): void {
+	const [bridge] = useState(() => bridgeOf(window));
+	const state = useRef({ typed: false, changed: false, told: false });
+
+	const tell = useCallback(() => {
+		const s = state.current;
+		const on = s.typed || s.changed;
+		if (on === s.told) return;
+		s.told = on;
+		bridge?.unsaved(on);
+	}, [bridge]);
+
+	useEffect(() => {
+		state.current.changed = changed;
+		tell();
+	}, [changed, tell]);
+
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const onInput = (e: Event) => {
+			if (!(e.target instanceof Element) || !e.target.matches(EDITABLE)) return;
+			state.current.typed = true;
+			tell();
+		};
+		// 失焦时字并入草稿：等 `changed` 算出来再放下，中间不能有一刻报成「没有」
+		const onOut = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				if (editingFocused()) return;
+				state.current.typed = false;
+				tell();
+			});
+		};
+		window.addEventListener("input", onInput, true);
+		window.addEventListener("focusout", onOut, true);
+		return () => {
+			clearTimeout(timer);
+			window.removeEventListener("input", onInput, true);
+			window.removeEventListener("focusout", onOut, true);
+		};
+	}, [tell]);
 }

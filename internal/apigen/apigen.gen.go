@@ -14202,6 +14202,9 @@ type LinkCtlEntriesResetParams struct {
 
 // LinkCtlEntryCursor defines model for LinkCtlEntryCursor.
 type LinkCtlEntryCursor struct {
+	// Digest `offset` 之前内容的校验值（`internal/sessiondigest`）；省略表示不知道。orbd 启动后第一次同步该文件时用本地文件算同一段，不同即按文件被重写处理。
+	Digest *string `json:"digest,omitempty"`
+
 	// File 相对会话目录的路径
 	File string `json:"file"`
 

@@ -120,8 +120,7 @@ WHERE orb_id = ?1 AND state IN ('exporting', 'verifying')
 ORDER BY started_at DESC LIMIT 1
 `
 
-// The orb's archive still in progress (exporting / verifying): it doubles as the "under maintenance" mark, so the
-// thread service skips scheduleStart and EvaluateIdle skips the orb while it exists.
+// The orb's archive still in progress (exporting / verifying): one at a time per orb.
 func (q *Queries) GetActiveArchiveByOrb(ctx context.Context, orbID string) (WorkspaceArchive, error) {
 	row := q.db.QueryRowContext(ctx, getActiveArchiveByOrb, orbID)
 	var i WorkspaceArchive
@@ -543,16 +542,22 @@ func (q *Queries) OrbReclaimAt(ctx context.Context, orbID string) (int64, error)
 	return last_activity, err
 }
 
-const orbUnderReclaim = `-- name: OrbUnderReclaim :one
-SELECT CAST(EXISTS (SELECT 1 FROM workspace_archives
-                    WHERE orb_id = ?1 AND purpose = 'reclaim' AND state IN ('exporting', 'verifying')) AS INTEGER)
+const orbWorkspaceHold = `-- name: OrbWorkspaceHold :one
+SELECT CAST(CASE
+    WHEN EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = ?1 AND a.state IN ('exporting', 'verifying'))
+      OR EXISTS (SELECT 1 FROM swap_ops s WHERE s.from_orb_id = ?1 AND s.kind = 'transfer'
+                 AND s.finished_at IS NULL AND s.stage != 'quiesce') THEN 'source'
+    WHEN EXISTS (SELECT 1 FROM swap_ops s WHERE s.to_orb_id = ?1 AND s.kind IN ('transfer', 'restore')
+                 AND s.finished_at IS NULL AND s.stage IN ('create_orb', 'import')) THEN 'target'
+    ELSE '' END AS TEXT)
 `
 
-// Whether the orb is inside a reclaim's maintenance window (a reclaim archive still exporting / verifying). Read by the
-// orbs service when the orb fails, inside the same transaction, to mark the failure as a maintenance one.
-func (q *Queries) OrbUnderReclaim(ctx context.Context, orbID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, orbUnderReclaim, orbID)
-	var column_1 int64
+// Whether the orb must stay quiet for its workspace: 'source' while it is being saved (an archive in progress, or a
+// cross-provider move past the quiesce that has not ended), 'target' while it waits for a saved workspace to be
+// imported, ” otherwise. A held orb gets no resume, no services and no agent.
+func (q *Queries) OrbWorkspaceHold(ctx context.Context, orbID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, orbWorkspaceHold, orbID)
+	var column_1 string
 	err := row.Scan(&column_1)
 	return column_1, err
 }

@@ -152,6 +152,36 @@ describe("stopRun", () => {
 		expect(cmd).not.toHaveBeenCalled();
 	});
 
+	it("线程在跑、但还没取到是哪个回合（控制面刚重启）：不说没有在跑，取到后告诉用户", async () => {
+		show();
+		getThreadStore(TID).setState({ running: true });
+		await stopRun(TID, { type: "abort" });
+		expect(cmd).not.toHaveBeenCalled();
+		expect(toast()?.busy).toBe(true);
+		show(turn("A"), turn("B"));
+		expect(toast()?.text).toContain("消息 B");
+		expect(cmd).not.toHaveBeenCalled(); // 等的时候换了一条也只提示
+	});
+
+	it("一直取不到在跑的是哪个回合：到时限就说没有停，不一直转圈", async () => {
+		vi.useFakeTimers();
+		try {
+			show();
+			getThreadStore(TID).setState({ running: true });
+			await stopRun(TID, { type: "abort" });
+			vi.advanceTimersByTime(14_900);
+			expect(toast()?.busy).toBe(true);
+			vi.advanceTimersByTime(200);
+			expect(toast()?.busy).toBe(false);
+			expect(toast()?.text).toContain("没有停止");
+			show(turn("A"));
+			expect(toast()?.text).not.toContain("消息 A");
+			expect(cmd).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("刚打开时告诉过在跑的是哪一条，再点就停它；同一下连点、换了一条都不算", async () => {
 		vi.useFakeTimers();
 		try {

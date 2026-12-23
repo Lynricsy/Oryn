@@ -35,9 +35,10 @@
 ## 相对计划的补充与偏差
 
 - `entries.append` 定为 **orbd→orynd 请求**（计划表写作通知）：结果 `LinkCtlEntriesAppendResult{accepted, offset}`，`accepted=false` 时 orbd 从 `offset` 重发。这样「`baseOffset` 与游标不符时要求重发」才有应答通道。
-  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，该文件随后的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面隔 2 秒重做收尾。
+  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，该文件随后的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面重做收尾，直到成功、文件又被重写或线程被删除：间隔从 2 秒翻倍到 1 分钟，本线程有新内容入库或重连时提前再试。
   - **控制面要求整文件重发**：`entries.cursors` 或 `accepted=false` 的 `offset` 回一个大于文件长度的值，orbd 按「文件变短」走 `reset` → 从 0 重发 → `reset_done`。`entry_cursors.state`（迁移 0170）为 2（重发未完成）时重连即回这个值。
-  - **核对**：`state` 为 1（待核对，只由迁移 0170 给发生过重写的线程标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
+  - **内容校验值**：游标另存已入库前缀的内容校验值（`entry_cursors.digest`，迁移 0171；算法见 `internal/sessiondigest`，标题槽与空白行不计入），随入库逐行累加，经 `entries.cursors` 的 `digest` 下发。orbd 启动后第一次同步某个文件时，用本地文件算同一段来比较，不同即按文件被重写处理。这样能认出 orbd 没在运行时、或重置还没告诉控制面两边就都重启时发生的重写；长度与条目 id 都没变也不例外。旧 orbd 忽略该字段，旧控制面不给该字段时新 orbd 不比较，行为都与此前相同。
+  - **核对**：`state` 为 1（待核对，由迁移 0170、0171 给升级前已有条目的文件标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记、记下校验值并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
   - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
@@ -1776,7 +1777,7 @@ provider 协议（C1）：
 
 orb link（C2）：
 
-- `LinkCtlSetupRunParams.deferResume?: boolean`：true 时 orbd 只跑 setup（clone、`repo.update`、setup 脚本），不跑 resume 脚本，也不启动受管服务；控制面随后单独调 `resume.run`。控制面只在 hello 含 `setup-defer-resume`、且本次可能发布项目快照时置位，所以快照里只留 setup 的产物。`resume.run` 忽略此字段。
+- `LinkCtlSetupRunParams.deferResume?: boolean`：true 时 orbd 只跑 setup（clone、`repo.update`、setup 脚本），不跑 resume 脚本，也不启动受管服务；控制面随后单独调 `resume.run`。控制面在本次可能发布项目快照（hello 须含 `setup-defer-resume`；快照里只留 setup 的产物）或 orb 等着导入工作区时置位（见「工作区保存与导入期间的搁置」）。orbd 的显示栈等到第一次 `resume.run`（或不带 `deferResume` 的 `setup.run`）才起，嵌套 dockerd 等到第一次 `setup.run` / `resume.run`（沙箱一启动就起）。`resume.run` 忽略此字段。
 - `LinkCtlSetupRunResult` 与 `LinkCtlSetupResultParams` 增加 `setupChanged?: boolean`：本次 `repo.update` 前后，`.oryn/setup`、`.agents/setup`、`.oryn/services.yaml`、`.amp/services.yaml` 任一有变化（内容、可执行位或符号链接目标），或者旧 HEAD 不是新基线的祖先（浅克隆会先多 fetch 一次历史再判断，仍判断不了按不是祖先算），就为 true。没有更新、fetch 失败或全新 clone 时为 false。为 true 时控制面不以来源快照为父发布，把来源快照退役（原因 `setup_changed`）。
 - `LinkCtlHelloParams.features` 新增 `setup-defer-resume`：orbd 认识 `deferResume`，结果里会给 `setupChanged`。
 - `JobResult.snapshotUsed` 只有明确为 true 时，控制面才保留 orb 的 `snapshot_of`。首次 spawn 报 false：清空 `snapshot_of`，来源快照记为 `image_missing`，这台 orb 可以开新血统。缺省（未知）：同样清空 `snapshot_of`，但快照不退役，并在 orb 事件里记 `snapshotUsedUnknown`，这台 orb 不发布任何新快照。dispatch 脚本的 `ORYN_SNAPSHOT_USED=` 行见 `docs/deploy.md`。
@@ -1855,9 +1856,9 @@ snapshots:
   - 这台 orb 已在搬迁（作为来源或目标），或闲置回收正在保存它（有 `exporting / verifying` 的归档）→ 409 `orb_swapping`；orb 不存在 → 404 `not_found`。
   - 校验通过后在一个事务里写 `swap_ops`（`stage = quiesce`；快照热换预先生成 `snapshot_id`，`transfer` 没有）与 `swap_op_threads`（受理时这台 orb 上的全部线程，含已归档），复核来源没在删除，然后后台推进。
 - **跨 provider 热换**（`transfer`：`quiesce → export → create_orb → import → probe → rebind → done`）：
-  - `export`：先写 `purpose = transfer` 的归档行（维护标记，记进 `swap_ops.archive_id`），来源已冻结 / 停机时再唤醒它——维护唤醒，就绪时不拉起任何 agent；随后导出落盘，成功即 `ready`。备份总量上限同样生效，超限 → `failed(quota_exceeded)`；其余导出失败 → `export_failed`。
+  - `export`：先写 `purpose = transfer` 的归档行（维护标记，记进 `swap_ops.archive_id`），让来源停机（`orbs.StopForArchive`：服务与浏览器正常退出）再唤醒——搁置在 `connecting`，不跑 resume、不起服务与 agent；随后导出落盘，成功即 `ready`，来源再次停机直到改绑或失败（失败后 `Wake`）。备份总量上限同样生效，超限 → `failed(quota_exceeded)`；其余导出失败 → `export_failed`。
   - `create_orb`：目标 provider / 类型；`githubIdentity`、`automation`、`untrusted` 沿用来源 orb；不在此处解析 Profile；不认领预热池，项目快照由建 orb 时决定（不可信 orb 不选用）。
-  - `import` → `probe` → `rebind`：改绑与快照热换相同（同一事务经 `desktop.HandOver` 原样移交 Profile 绑定、模式与出口覆盖），同事务软删中转归档、提交后删文件；旧 orb 冻结保留 `swap.retain_old`，可回滚。
+  - `import` → `probe` → `rebind`：改绑与快照热换相同（同一事务经 `desktop.HandOver` 原样移交 Profile 绑定、模式与出口覆盖），同事务软删中转归档、提交后删文件；旧 orb 停机保留 `swap.retain_old`，可回滚。`probe` 先等目标进入 `ready`。
   - 任何一步失败：删目标 orb、删中转归档，线程留在来源 orb；来源 orb 从不删除。
 - **取消**：只在 `stage = quiesce` 时接受（按阶段条件更新）；已过 `quiesce` 或没有未结束的搬迁 → 409 `swap_not_cancellable`。暂持的输入按原顺序回到来源下发。
 - **回滚**：`id` 是一次热换的**目标**，且存在 `kind = snapshot | transfer`、`stage = done`、`to_orb_id = id`、`from_released_at IS NULL`、`retain_until > now`、旧 orb 未删除的行；否则 409 `swap_no_rollback`。新建一条 `kind = rollback`：`from` = 当前 orb，`to` = 保留的旧 orb（跨 provider 时就在原 provider 上），`target_provider / target_type` 取旧 orb 的，不拍快照。在途搬迁 → 409 `orb_swapping`。
@@ -2071,19 +2072,22 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 - **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
 - **流程**（`reclaim`）：
   1. `Begin(orb, reclaim)` 写维护标记，并在同一把锁下登记回收任务；复核 orb 仍是 `stopped`（被唤醒了就 `Release` 标记，不算失败）。
-  2. **维护唤醒**：`orbs.Wake`，等 `ready` 且 link 声明 `workspace-archive`（至多 10 分钟）；`ready` 且已 hello（`orbs.HelloFeatures`）但没声明该特性 → 不再等，立即 `failed(orbd_outdated)`（`error` 以 `maintenance wake:` 开头）。`threads` 的 `handleOrbEvent` 就绪分支在 `Reclaiming(orb)`（读库：有 `exporting / verifying` 归档，不分用途）时直接返回、不 `scheduleStart`；`EvaluateIdle` 同样跳过这台 orb。everReady 的 orb 只跑 resume、不跑 setup。
+  2. **维护唤醒**：`orbs.Wake`，等 orb 停在 `connecting` 且 link 声明 `workspace-archive`（至多 10 分钟）；已 hello（`orbs.HelloFeatures`）但没声明该特性 → 不再等，立即 `failed(orbd_outdated)`（`error` 以 `maintenance wake:` 开头）。归档行还在进行时 orb 是搁置的（见下），不进 `ready`。
   3. `Write` → `verifying`。
   4. **删盘前验收**（`verify`）：`CreateProbe` → `Import(archive, probe)` → `Check(archive, probe)` → `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；导入或比对出错、比对不一致 = `verify_failed`（不一致时 `error = inspect_mismatch:<字段>[:<路径>]`）。
   5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying`；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
 
   唤醒、导出、超额、验收或提交出错：归档 `failed`（唤醒失败记 `export_failed`、旧 orbd 记 `orbd_outdated`，`error` 都以 `maintenance wake:` 开头）、`Pause(stop)`、这台 orb 24 小时内不再试（只在内存里；`orbd_outdated` 另由上面的持久标记排除，不受重启影响）。
   维护期间的失败不让线程进 `error`，失败只记在归档上：
-  - orb 在维护期间进入 `failed`（例如连接超时）时，`orbs.transitionTx` 在同一事务里查 `OrbUnderReclaim`（有 `exporting / verifying` 的 `reclaim` 归档），失败事件的 `detail` 记 `maintenance: true`（`orbs.DetailMaintenance`）。这时 orb 留在 `failed`，`Pause(stop)` 不接受 `failed`。
+  - orb 在维护期间进入 `failed`（例如连接超时）时，`orbs.transitionTx` 在同一事务里查 `OrbWorkspaceHold`（见下，保存的来源），失败事件的 `detail` 记 `maintenance: true`（`orbs.DetailMaintenance`）。这时 orb 留在 `failed`，`Pause(stop)` 不接受 `failed`。
   - `threads` 的状态缓存随失败事件（按事件 `Seq` 读 `GetOrbEventMaintenance`）或 `GetOrbStateSeq.maintenance` 带上这个标记；带标记时 `orbErrored` 为假，线程不进 `error`、没有 `Thread.error`、不进「需要你」。
   - 主人之后发消息或唤醒（`failed → waking`）时这次回收早已结束，再失败的事件不带标记，线程照常 `error(orb_failed)`。
-  - 热换导出（`transfer`）期间的失败不带标记，照常报错。
+  - 热换（`transfer`）保存来源期间的失败同样带标记：热换自己以 `export_failed` 结束并提示，随后唤醒来源；那次唤醒再失败才照常报错。
   - agent.start 在 orb 已经停机 / 冻结 / 失败 / 删除时失败（例如维护唤醒以 `orbd_outdated` 失败、随即停机，作废了就绪事件发出的启动）：不记启动失败，下次唤醒照常启动。
-- **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，取消成功且 orb 已就绪时补启动 agent。`transfer` 的导出不受影响。
+- **工作区保存与导入期间的搁置**（`internal/orbs/hold.go`，判定是查询 `OrbWorkspaceHold`，只读库里的行，控制面重启后照旧成立）：
+  - 来源：有 `exporting / verifying` 归档，或是过了 `quiesce` 还没结束的 `transfer` 的来源。`runPhase` 直接返回，orb 停在 `connecting`、link 保持：不发 `resume.run`，所以不跑 resume 脚本、不起受管服务、dockerd、显示栈与 agent，也不同步浏览器 Profile。连接超时不把它判为 `failed`；经 HTTP / 文件接口按未就绪处理。解除后由 `Resume` 或周期对账接着走。对旧 orbd 同样有效（服务只由 `resume.run` 启动），只是它连上就会起显示栈与 dockerd。
+  - 目标：`transfer` / `restore` 在 `create_orb`、`import` 阶段的目标 orb。`setup.run` 带 `deferResume`，之后停在 `setting_up`（`AwaitingImport`）等导入完成，搬迁进入 `probe` 之后才发 `resume.run`、进入 `ready`；hello 须含 `setup-defer-resume`，否则 `failed`。
+- **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，orb 经 `orbs.Resume` 接着跑 resume、进入 `ready`，agent 由就绪事件照常启动。`transfer` 的导出不受影响。
 - **写入与回收互斥**（`orbs` 的写入口，`writegate.go`）：主人改动 orb 内容的请求经 `orbs.BeginWrite(orb)` 登记，从判定可用之前到拿到应答都算在途，登记后随即取消回收（`threads.CancelReclaim` → `AbortReclaim`）。回收有在途写入时不开始；删盘提交前先 `CloseWrites`（有在途写入就不删）并看回收是否已被取消，提交后 `OpenWrites`，关上期间到来的写入随后看到 `deleting` 的 orb（410）。因此返回成功的写入要么还在原 orb 里，要么在归档里；一直不结束的写入只让这一轮不回收。
   - 登记写入：`PUT fs/file`、`fs/mkdir|rename|delete`、`git/stage|unstage`、`sync/prepare`、服务启停、助手与协调对话往线程 orb 写文件、桌面输入、portal 的非 `GET / HEAD / OPTIONS` 请求（到应用给出响应头为止）。只取消回收：桌面的打开与操作、portal 的其余请求。只读的 fs / git 请求不取消。
 - **写入与更换环境互斥**（M37 / M39 `snapshot`、`transfer`、`rollback`）：同一个写入口。`swapQuiesce` 推进到 `snapshot / export / create_orb` 之前先 `CloseWrites(来源)`，有在途写入时同回合没结束一样继续等（超过 `quiesce_timeout` 失败）；改绑交接后 `OpenWrites(来源, moved)`，失败后 `OpenWrites(来源)`；控制面重启时 `StartSwaps` 在受理请求之前按未结束的搬迁重新关上。

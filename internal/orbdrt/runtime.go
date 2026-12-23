@@ -322,6 +322,10 @@ type Runtime struct {
 	desk *desktop
 	// dockerd 是嵌套 Docker 的守护进程监督器（M11a）；未启用为 nil。
 	dockerd *dockerd
+	// dockerdOn 在第一次收到 setup.run / resume.run 时打开（沙箱一启动就打开），desktopOn 在进入 resume 阶段时打开，
+	// 之后才起 dockerd / 显示栈。为保存工作区而唤醒的 orb 收不到这两个命令，等着导入工作区的 orb 停在 resume 之前
+	// （控制面 internal/orbs/hold.go）：两种情况下都不能有它们（以及它们拉起的容器与桌面程序）在写文件。
+	dockerdOn, desktopOn latch
 
 	// syncs 串行化并按仓库合并 /sync/prepare（见 syncapi.go）；零值可用。
 	syncs syncCoord
@@ -709,6 +713,45 @@ func New(cfg Config) (_ *Runtime, err error) {
 	return r, nil
 }
 
+// latch 是只打开一次的闸门，零值为关着。
+type latch struct {
+	mu sync.Mutex
+	ch chan struct{}
+	on bool
+}
+
+func (l *latch) open() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.on {
+		return
+	}
+	l.on = true
+	if l.ch != nil {
+		close(l.ch)
+	}
+}
+
+// wait 等闸门打开；ctx 先结束则返回 false。
+func (l *latch) wait(ctx context.Context) bool {
+	l.mu.Lock()
+	if l.on {
+		l.mu.Unlock()
+		return ctx.Err() == nil
+	}
+	if l.ch == nil {
+		l.ch = make(chan struct{})
+	}
+	ch := l.ch
+	l.mu.Unlock()
+	select {
+	case <-ch:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // EgressAddr 返回 egress 实际监听地址；沙箱没有 egress（空串）。
 func (r *Runtime) EgressAddr() string {
 	if r.egressLn == nil {
@@ -776,7 +819,11 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 	if d := r.desk; d != nil {
 		// 显示栈常驻；ctx 结束时三者的进程组都被 SIGKILL（优雅停浏览器由 Shutdown 负责）。
-		wg.Go(func() { d.run(ctx) })
+		wg.Go(func() {
+			if r.desktopOn.wait(ctx) {
+				d.run(ctx)
+			}
+		})
 		wg.Go(func() { d.serveCDP(ctx) })
 		wg.Go(func() { d.reportLoop(ctx) })
 		// M45：非 main 屏的 CDP 前门与显示栈；ctx 结束后等它们退出。
@@ -787,7 +834,14 @@ func (r *Runtime) Run(ctx context.Context) error {
 		})
 	}
 	if dk := r.dockerd; dk != nil {
-		wg.Go(func() { dk.run(ctx) })
+		if r.cfg.Sandbox {
+			r.dockerdOn.open()
+		}
+		wg.Go(func() {
+			if r.dockerdOn.wait(ctx) {
+				dk.run(ctx)
+			}
+		})
 	}
 	r.linkLoop(ctx)
 	if r.unauthorized.Load() {

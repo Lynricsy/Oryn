@@ -229,6 +229,33 @@ func TestEndedTurnNotKept(t *testing.T) {
 	assert.Equal(t, "C", g.turn())
 }
 
+// 控制面刚重启、还没从 agent 取到状态：带着重启前标识的停止不能说「已经结束」（它多半还在跑），只说现在停不了；取到之后照常核对。
+func TestStopBeforeResyncNotCalledEnded(t *testing.T) {
+	g := newStopFixture(t)
+	g.owner(`{"type":"prompt","message":"one"}`)
+	g.coreTurn("A")
+	g.begin(1)
+	stop := func() string {
+		return stopCode(g.s.Command(g.ctx, g.th.id, []byte(`{"type":"abort","orynTurn":"A"}`), noReply))
+	}
+	g.th.mu.Lock()
+	g.th.turn, g.th.unsynced = activeTurn{}, true
+	g.th.mu.Unlock()
+	assert.Equal(t, CodeAgentUnavailable, stop())
+
+	g.th.mu.Lock()
+	g.th.unsynced = false
+	g.th.mu.Unlock()
+	g.coreTurn("A")
+	assert.Empty(t, stop())
+	assert.Contains(t, recvFrame(t, g.a), `"orynTurn":"A"`)
+
+	g.coreTurn("")
+	g.frame(`{"type":"agent_end","messages":[],"isTerminal":true}`)
+	g.frame(`{"type":"session_settled"}`)
+	assert.Equal(t, CodeTurnEnded, stop())
+}
+
 // 旧 Core 丢过帧：缺口里可能换过回合，先前的标识作废。
 func TestOldCoreTurnLostOnGap(t *testing.T) {
 	g := newStopFixture(t)

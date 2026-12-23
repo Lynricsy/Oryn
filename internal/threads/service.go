@@ -136,7 +136,7 @@ type Service struct {
 	profiles Profiles
 	// handOver 在热换改绑时移交 Profile 与桌面出口（M37，SetHandOver；nil = 改绑只执行线程事务）。
 	handOver ProfileHandOver
-	// reclaimer 是工作区回收的钩子（M39，SetReclaimer；nil = 不回收）：维护唤醒不起 agent、用户活动取消回收、线程删除后
+	// reclaimer 是工作区回收的钩子（M39，SetReclaimer；nil = 不回收）：用户活动取消回收、线程删除后
 	// 释放没人引用的归档、Orb.reclaimAt。
 	reclaimer Reclaimer
 	// wsa 是工作区归档服务（M39 恢复，SetWorkspaceArchives；nil = 不支持，线程无 orb 时一律 no_orb）。
@@ -1474,11 +1474,6 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 	}
 	s.restoreHeldAfterDelete(ctx, restore)
 	if state == orbStateReady && (ev.Kind == OrbEventLinkUp || ev.To == orbStateReady) {
-		if s.reclaimer != nil && s.reclaimer.Reclaiming(ev.OrbID) {
-			// M39 维护唤醒（回收的在线备份、跨 provider 热换的导出）：不拉起任何 agent；维护期间有人用这台 orb 时由
-			// abortReclaim 补启动
-			return
-		}
 		s.startOrbThreads(ctx, rows)
 	}
 }
