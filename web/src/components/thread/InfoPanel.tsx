@@ -6,6 +6,7 @@
  * - 入口行：服务（M4）、环境（最近 setup / resume）、浏览器 Profile（M8）、能力（只读）、SSH 主机（M18），
  *   以及报告 / btw 入口。
  */
+
 import { useQuery } from "@tanstack/react-query";
 import {
 	memo,
@@ -30,6 +31,7 @@ import {
 	useServiceAction,
 } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
+import { clearSent } from "../../lib/dialog-draft";
 import {
 	cpuShare,
 	formatBytes,
@@ -1079,7 +1081,7 @@ function TodoSection({ threadId }: { threadId: string }) {
 										}
 									: p,
 							),
-						).then(() => setDraft(""));
+						).then(() => setDraft(clearSent(draft, "")));
 					}}
 				>
 					{/* 纸面上的输入框只用一层浅底，不画边框；焦点环由全局 :focus-visible 给 */}

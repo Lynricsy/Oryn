@@ -105,6 +105,8 @@ export function ContentEditor({
 				mono={false}
 				aria-label={label}
 				value={text}
+				// 存成就收起编辑区：等应答时再写的字无处可存
+				readOnly={busy}
 				maxLength={MEMORY_CONTENT_MAX}
 				rows={4}
 				onChange={(e) => setText(e.target.value)}

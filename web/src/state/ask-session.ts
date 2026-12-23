@@ -1,9 +1,11 @@
 /**
  * 提问的草稿只属于写它的那次登录：退出、会话在别处失效、换了会话（另一个标签页重新登录、换账号）时清掉，不留给下一个会话。
  */
+
 import { UNAUTHORIZED_EVENT } from "../api/client";
 import { clearAskDrafts } from "./ask-drafts";
 import { clearAskSends } from "./ask-send";
+import { clearKeptDrafts } from "./kept-drafts";
 import { connectionStore } from "./stores";
 
 const KEY = "oryn.askSession";
@@ -13,6 +15,7 @@ const CURRENT = "oryn.askSession.current";
 export function clearAskState(): void {
 	clearAskDrafts();
 	clearAskSends();
+	clearKeptDrafts();
 }
 
 function announce(tag: string | null): void {

@@ -8,6 +8,7 @@
  * 打开时默认选中最新话题（`/btw <问题>` 先发问再打开，最新的就是刚发的那个）；用户点过之后固定在所点话题。
  * Core 一次只跑一个 btw（否则报「cancel it first」），有运行中或正在发起时提问与追问都禁用。
  */
+
 import { useQuery } from "@tanstack/react-query";
 import {
 	type FormEvent,
@@ -23,6 +24,7 @@ import { formatDateTime } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
 import type { RpcBtwHistoryRecord } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { getThreadStore, useThread } from "../../state/stores";
 import { isRecord } from "../../tool-render/util";
 import { Callout } from "../ui/data";
@@ -98,9 +100,8 @@ export function BtwDialog({
 		setComposing(false);
 		setPage("detail");
 	}, [initialRecordId]);
-	const [question, setQuestion] = useState("");
+	const [question, setQuestion] = useKeptDraft(`btw:${threadId}`, "");
 	const [followOpen, setFollowOpen] = useState(false);
-	const [followUp, setFollowUp] = useState("");
 	const [error, setError] = useState<unknown>(null);
 	// 一个 btw 命令在途（Core 还没写入运行中的记录）：同样不能再发起
 	const [asking, setAsking] = useState(false);
@@ -147,6 +148,10 @@ export function BtwDialog({
 	const loading = selected === undefined && history.isPending;
 	const newMode = !loading && (composing || selected === undefined);
 	const topic = newMode ? undefined : selected;
+	const [followUp, setFollowUp] = useKeptDraft(
+		topic ? `btw:${threadId}:${topic.id}` : null,
+		"",
+	);
 	const topicRunning =
 		topic !== undefined && latestTurn(topic).status === "running";
 	const newest = records.at(0);
@@ -162,7 +167,6 @@ export function BtwDialog({
 		setPicked(id);
 		setComposing(false);
 		setFollowOpen(false);
-		setFollowUp("");
 		setError(null);
 	};
 	const startNew = () => {
@@ -257,6 +261,7 @@ export function BtwDialog({
 					autoFocus
 					aria-label={t("btw.placeholder")}
 					placeholder={t("btw.placeholder")}
+					data-draft-kept=""
 					value={question}
 					disabled={busy}
 					onChange={(e) => setQuestion(e.target.value)}
@@ -285,6 +290,7 @@ export function BtwDialog({
 						autoFocus
 						aria-label={t("btw.followUpPlaceholder")}
 						placeholder={t("btw.followUpPlaceholder")}
+						data-draft-kept=""
 						value={followUp}
 						disabled={busy}
 						onChange={(e) => setFollowUp(e.target.value)}

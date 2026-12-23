@@ -32,6 +32,7 @@ import { commentsPrompt } from "../../lib/artifacts/prompt";
 import { clearSent } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { sendGeneratedPrompt } from "../../state/actions";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -570,7 +571,7 @@ function ReplyBox({
 	threadId: string;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [body, setBody] = useState("");
+	const [body, setBody] = useKeptDraft(`reply:${artifactId}:${threadId}`, "");
 	const reply = useReplyArtifactComment();
 	const ok = commentSubmittable(body) && !reply.isPending;
 	const submit = () => {
@@ -584,6 +585,7 @@ function ReplyBox({
 		<div className="flex flex-col gap-1.5">
 			<textarea
 				rows={1}
+				data-draft-kept=""
 				value={body}
 				aria-label={t("artifacts.comments.reply")}
 				placeholder={t("artifacts.comments.replyPlaceholder")}

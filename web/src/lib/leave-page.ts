@@ -6,6 +6,7 @@
  * - `data-unsaved`：没有可编辑元素可看、换页就丢的状态（如上传中的附件）；
  * - `data-leave-free`：此刻里面没有会丢的内容的模态层（命令面板、快答浮层、没改过的编辑对话框），换页不用问。
  * 搜索框里的字不算内容；写请求成功后，已经随请求存下的字也不再算没保存。
+ * 刷新、关页面用另一套判断（{@link losesOnUnload}）：只留在内存里的草稿此时也会丢，选项与单个短字段不算。
  * 要手动保存的整页表单都用 `useUnsaved` 登记自己有没有改动，页内链接与后退据此拦下（`components/layout/LeaveGuard.tsx`）。
  */
 import type { TFunction } from "i18next";
@@ -44,6 +45,8 @@ const SAFE_PAGES = [
 const edited = new Map<Element, number>();
 /** 各文本元素上次改动后的内容 */
 const lastText = new WeakMap<Element, string>();
+/** 改动之前（获得焦点时、或上次保存成功时）的内容：改回原样就不算改过 */
+const original = new WeakMap<Element, string>();
 /** 正在处理 change 事件的勾选与下拉：这时发出的写请求就是它触发的自动保存 */
 const changing = new Set<Element>();
 
@@ -81,8 +84,10 @@ function forgetSaved({ at: sentAt, body, from }: Write): void {
 	for (const [el, at] of edited) {
 		if (at > sentAt) continue;
 		const text = textOf(el);
-		if (text === null ? from.includes(el) : sent.has(text.trim()))
+		if (text === null ? from.includes(el) : sent.has(text.trim())) {
 			edited.delete(el);
+			if (text !== null) original.set(el, text);
+		}
 	}
 }
 
@@ -130,6 +135,15 @@ export function installEditTracking(): () => void {
 		}
 		note(el);
 	};
+	const onFocusIn = (e: FocusEvent) => {
+		const el = e.target instanceof Element ? e.target : null;
+		if (!el || edited.has(el) || !isTypingTarget(el)) return;
+		const text = textOf(el);
+		if (text !== null) original.set(el, text);
+	};
+	const onBeforeUnload = (e: BeforeUnloadEvent) => {
+		if (losesOnUnload()) e.preventDefault();
+	};
 	// 焦点进入 iframe 时本窗口失焦，activeElement 是那个 iframe
 	const onBlur = () => {
 		const el = document.activeElement;
@@ -138,12 +152,16 @@ export function installEditTracking(): () => void {
 	window.addEventListener("input", onEdit, true);
 	window.addEventListener("change", onEdit, true);
 	window.addEventListener("blur", onBlur);
+	window.addEventListener("focusin", onFocusIn, true);
+	window.addEventListener("beforeunload", onBeforeUnload);
 	api.use(trackSaves);
 	return () => {
 		api.eject(trackSaves);
 		window.removeEventListener("input", onEdit, true);
 		window.removeEventListener("change", onEdit, true);
 		window.removeEventListener("blur", onBlur);
+		window.removeEventListener("focusin", onFocusIn, true);
+		window.removeEventListener("beforeunload", onBeforeUnload);
 		edited.clear();
 	};
 }
@@ -157,6 +175,39 @@ function holdsContent(el: Element): boolean {
 	if (el instanceof HTMLSelectElement || el instanceof HTMLIFrameElement)
 		return true;
 	return el.textContent?.trim() !== "";
+}
+
+/**
+ * `root` 里有没有关掉就要重写的内容：改过的多行文本，或两个以上改过的单行字段。
+ * 单个短字段（改名、验证码、过滤词）不算，重打的代价比每次多问一句小。
+ */
+export function holdsLongEdit(root: Node): boolean {
+	let fields = 0;
+	for (const el of edited.keys()) {
+		if (!root.contains(el) || !holdsContent(el)) continue;
+		const text = textOf(el);
+		if (text === null || text === (original.get(el) ?? "")) continue;
+		if (!(el instanceof HTMLInputElement) || ++fields > 1) return true;
+	}
+	return false;
+}
+
+const unloadChecks = new Set<() => boolean>();
+
+/** 登记只留在内存里的内容：`holds` 返回 true 时，刷新、关页面前由浏览器询问。返回注销函数。 */
+export function holdsOnUnload(holds: () => boolean): () => void {
+	unloadChecks.add(holds);
+	return () => unloadChecks.delete(holds);
+}
+
+/** 刷新、关掉页面会丢内容。没有改动、已经保存的都不算。 */
+export function losesOnUnload(): boolean {
+	return (
+		hasRegisteredUnsaved() ||
+		[...unloadChecks].some((holds) => holds()) ||
+		document.querySelector("[data-unsaved]") !== null ||
+		holdsLongEdit(document)
+	);
 }
 
 /** 登记了「有没保存的改动」的整页表单。 */
