@@ -7028,24 +7028,6 @@ func (e WorkspaceArchiveRoot) Valid() bool {
 	}
 }
 
-// Defines values for WorkspaceTreeEntryType.
-const (
-	WorkspaceTreeFile    WorkspaceTreeEntryType = "file"
-	WorkspaceTreeSymlink WorkspaceTreeEntryType = "symlink"
-)
-
-// Valid indicates whether the value is a known member of the WorkspaceTreeEntryType enum.
-func (e WorkspaceTreeEntryType) Valid() bool {
-	switch e {
-	case WorkspaceTreeFile:
-		return true
-	case WorkspaceTreeSymlink:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for WsClientArtifactUnwatchType.
 const (
 	WsClientArtifactUnwatchTypeArtifactUnwatch WsClientArtifactUnwatchType = "artifact.unwatch"
@@ -16888,12 +16870,18 @@ type Orb struct {
 
 	// ReclaimAt M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
 	// orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
-	// （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪、正在搬迁，
-	// 或最近一次连上时 orbd 不支持工作区归档（旧镜像建的 orb）时省略
+	// （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪或正在搬迁时省略
 	ReclaimAt *TimestampMs `json:"reclaimAt,omitempty"`
+
+	// ReclaimBlocked 这台 orb 闲置够久却没有释放的原因：最近一次保存没有成功，内容原样留在 orb 里。原因消除后会自动重试（每 24 小时至多一次）；
+	// orb 之后又被使用过、或释放成功后不再给出
+	ReclaimBlocked *OrbReclaimBlocked `json:"reclaimBlocked,omitempty"`
 
 	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
 	ReclaimNoticeAt *TimestampMs `json:"reclaimNoticeAt,omitempty"`
+
+	// RestoredWorkspaceOnly true = 这台 orb 由旧格式的备份恢复而来（见 `ThreadWorkspace.workspaceOnly`）：原 orb 里没进备份的内容不在这里
+	RestoredWorkspaceOnly *bool `json:"restoredWorkspaceOnly,omitempty"`
 
 	// Rollback M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略
 	Rollback *OrbRollback `json:"rollback,omitempty"`
@@ -17442,6 +17430,26 @@ type OrbProcessOwner struct {
 // OrbProcessOwnerKind 受管服务、Core 主进程、Core 后台子进程、终端、其他
 type OrbProcessOwnerKind string
 
+// OrbReclaimBlocked 这台 orb 闲置够久却没有释放的原因：最近一次保存没有成功，内容原样留在 orb 里。原因消除后会自动重试（每 24 小时至多一次）；
+// orb 之后又被使用过、或释放成功后不再给出
+type OrbReclaimBlocked struct {
+	// At UTC 毫秒时间戳
+	At TimestampMs `json:"at"`
+
+	// Bytes orb 里要保存的内容的字节数；没有算出时省略
+	Bytes *int64  `json:"bytes,omitempty"`
+	Error *string `json:"error,omitempty"`
+
+	// ErrorCode 同 `WorkspaceArchiveFailure.errorCode`
+	ErrorCode string `json:"errorCode"`
+
+	// IssueCount `issues` 的总条数
+	IssueCount *int `json:"issueCount,omitempty"`
+
+	// Issues 不能完整保存的内容（至多 20 条）；只在 `errorCode = incomplete` 时给出
+	Issues []WorkspaceArchiveIssue `json:"issues,omitempty"`
+}
+
 // OrbRollback 可回滚的已完成热换（M37）
 type OrbRollback struct {
 	// FromOrbID 保留的旧 orb
@@ -17729,7 +17737,8 @@ type OrbSwap struct {
 	// ErrorCode `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
 	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
-	// M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+	// M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
+	// `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
 	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
 	// `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
@@ -22567,8 +22576,8 @@ type ThreadWorkState struct {
 // - `unverified`：控制面没有可用的项目仓库（git 不可用、镜像不存在或从未同步成功），或 HEAD 未出生。
 type ThreadWorkStateState string
 
-// ThreadWorkspace M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
-// `~/workspace/linked/<挂载名>` 下各关联仓库（M53，规则同工作区根）、同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+// ThreadWorkspace M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是整个 `$HOME`（可以重新生成的缓存除外）与镜像之外的系统文件；
+// 发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
 type ThreadWorkspace struct {
 	// ArchiveID `wsa_<ulid>`（M39 工作区归档）
 	ArchiveID WorkspaceArchiveID `json:"archiveId"`
@@ -22594,6 +22603,10 @@ type ThreadWorkspace struct {
 
 	// State `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
 	State ThreadWorkspaceState `json:"state"`
+
+	// WorkspaceOnly true = 旧格式的备份：只有工作区里未被 `.gitignore` 忽略的文件、关联仓库、会话与 `~/orb-backup/`，当时的其它内容（第二个
+	// 仓库、git 工作树、`.env`、家目录里的文件、装过的软件包）没有保存。新备份省略
+	WorkspaceOnly *bool `json:"workspaceOnly,omitempty"`
 }
 
 // ThreadWorkspaceState `saved` 已保存、等待恢复；`restoring` 正在恢复；`restore_failed` 上一次恢复失败（归档仍在，可重试）
@@ -23146,43 +23159,87 @@ type WorkspaceArchiveFailure struct {
 	// At 失败或跳过的时刻
 	At TimestampMs `json:"at"`
 
+	// Bytes orb 里要保存的内容的字节数；没有算出时省略
+	Bytes *int64 `json:"bytes,omitempty"`
+
 	// Error 失败详情
 	Error *string `json:"error,omitempty"`
 
 	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
-	// `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
-	// `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）、
-	// `orbd_outdated`（维护唤醒后发现这台 orb 的 orbd 太旧、不支持工作区归档；之后不再回收它，直到它的 orbd 换成新版）；客户端应容忍未知值
+	// `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
+	// 控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
+	// `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
+	// 代为保存）；客户端应容忍未知值
 	ErrorCode string `json:"errorCode"`
+
+	// IssueCount `issues` 的总条数
+	IssueCount *int `json:"issueCount,omitempty"`
+
+	// Issues 不能完整保存的内容（至多 20 条）；只在 `errorCode = incomplete` 时给出
+	Issues []WorkspaceArchiveIssue `json:"issues,omitempty"`
 
 	// OrbID 来源 orb
 	OrbID OrbID `json:"orbId"`
 
 	// Purpose `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
 	Purpose WorkspaceArchivePurpose `json:"purpose"`
+
+	// ThreadID 这台 orb 上的一个线程；orb 或线程已不在时省略
+	ThreadID    *ThreadID `json:"threadId,omitempty"`
+	ThreadTitle *string   `json:"threadTitle,omitempty"`
 }
 
 // WorkspaceArchiveID `wsa_<ulid>`（M39 工作区归档）
 type WorkspaceArchiveID = string
 
-// WorkspaceArchiveManifest M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
-// 同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
-// `inspect` 与打包同一遍计算，描述的正是归档内容。
+// WorkspaceArchiveIssue 一处不能完整保存的内容。有任何一处，orb 就保留原样、不删除
+type WorkspaceArchiveIssue struct {
+	// Path orb 里的绝对路径
+	Path string `json:"path"`
+
+	// Reason `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
+	// `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
+	// `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+	Reason string `json:"reason"`
+}
+
+// WorkspaceArchiveManifest 工作区归档的 manifest：`GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`。
+// 版本 2（当前写出的）用 `home` 起的各字段；版本 1（M39，只含工作区，仍可恢复）用 `root`、`mode`、`inspect`。
 type WorkspaceArchiveManifest struct {
-	// Inspect M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
-	// git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
-	// `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
-	// 清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
-	Inspect WorkspaceInspect `json:"inspect"`
+	// Bytes 普通文件字节数
+	Bytes *int64 `json:"bytes,omitempty"`
+
+	// Digest 逐项清单（路径、类型、权限、属主、大小、修改时间、内容 sha256 或链接目标）的 sha256；导入端算出同一个值才算完整
+	Digest *string `json:"digest,omitempty"`
+
+	// Files 普通文件数
+	Files *int64 `json:"files,omitempty"`
+
+	// Home 来源 orb 的 `$HOME` 绝对路径
+	Home *string `json:"home,omitempty"`
+
+	// Inspect 版本 1 的源端比对项；现在只读其中 `linked` 的键（挂载名）
+	Inspect *struct {
+		Linked map[string]interface{} `json:"linked,omitempty"`
+	} `json:"inspect,omitempty"`
+
+	// Issues 不能完整保存的内容。版本 2 总是给出且为空（有问题时 orbd 不给出归档）；缺省不等于没有
+	Issues []WorkspaceArchiveIssue `json:"issues"`
+
+	// Linked 关联仓库的挂载名（`~/workspace/linked/<挂载名>`，克隆成功的）
+	Linked []string `json:"linked,omitempty"`
 
 	// Mode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
-	Mode WorkspaceArchiveMode `json:"mode"`
+	Mode *WorkspaceArchiveMode `json:"mode,omitempty"`
 
 	// Root 工作区根（相对 `$HOME`）
-	Root    WorkspaceArchiveRoot `json:"root"`
-	Threads []ThreadID           `json:"threads"`
+	Root *WorkspaceArchiveRoot `json:"root,omitempty"`
 
-	// Version 格式版本，当前为 1
+	// Skipped 按规则略去的缓存目录（相对 `$HOME`）：带 `CACHEDIR.TAG` 的目录与 Go 编译缓存
+	Skipped []string   `json:"skipped,omitempty"`
+	Threads []ThreadID `json:"threads"`
+
+	// Version 格式版本：2 = 整个 `$HOME` 与镜像以外的系统文件；1 = 只有工作区
 	Version int `json:"version"`
 }
 
@@ -23191,6 +23248,24 @@ type WorkspaceArchiveMode string
 
 // WorkspaceArchivePurpose `reclaim` = 闲置回收的离盘保存；`transfer` = 跨 provider 热换的中转
 type WorkspaceArchivePurpose string
+
+// WorkspaceArchiveReport orbd 对一次保存的完整性检查：`GET /workspace/export` 拒绝时（409 `workspace_incomplete`）与 `POST /workspace/export/check` 的
+// 结果。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；缺字段一律按不完整处理。
+type WorkspaceArchiveReport struct {
+	// Bytes 用户内容的总字节数
+	Bytes int64   `json:"bytes"`
+	Code  *string `json:"code,omitempty"`
+
+	// IssueCount 总条数；0 = 完整且没有变化
+	IssueCount int `json:"issueCount"`
+
+	// Issues 不能完整保存的内容（至多 20 条）
+	Issues  []WorkspaceArchiveIssue `json:"issues"`
+	Message *string                 `json:"message,omitempty"`
+
+	// Version 完整性检查的版本，与 `WorkspaceArchiveManifest.version` 同一编号
+	Version int `json:"version"`
+}
 
 // WorkspaceArchiveRoot 工作区根（相对 `$HOME`）
 type WorkspaceArchiveRoot string
@@ -23218,95 +23293,15 @@ type WorkspaceImportResult struct {
 	// Bytes 写入的普通文件字节数
 	Bytes int64 `json:"bytes"`
 
+	// Conflicts 因目标镜像的同一位置已经换过版本、没有放回原处而存到 `~/.oryn/restored-system/` 的系统文件数
+	Conflicts *int64 `json:"conflicts,omitempty"`
+
 	// Files 写入的普通文件数
 	Files int `json:"files"`
 
 	// SetupInputsChanged 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice）
 	SetupInputsChanged bool `json:"setupInputsChanged"`
 }
-
-// WorkspaceInspect M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
-// git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
-// `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
-// 清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
-type WorkspaceInspect struct {
-	// Backup `~/orb-backup/` 的清单摘要；目录不存在为空串
-	Backup string `json:"backup"`
-
-	// Head `symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`；`plain` 为空串
-	Head string `json:"head"`
-
-	// IndexTree 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串
-	IndexTree string `json:"indexTree"`
-
-	// Linked M53：挂载名 → 该关联仓库（`~/workspace/linked/<挂载名>`，归档段 `linked/<挂载名>/`）的比对项，字段含义同顶层同名字段；
-	// 只含 `~/.oryn/linked-repos.json` 里克隆成功且有检出的挂载，没有时省略。差异路径形如 `linked.<挂载名>.head`
-	Linked map[string]WorkspaceLinkedInspect `json:"linked,omitempty"`
-
-	// Mode `git` = 工作区根有 `.git`（`~/workspace/repo` 优先，其次 `~/workspace`）；`plain` = 都没有，`~/workspace` 按普通目录处理
-	Mode WorkspaceArchiveMode `json:"mode"`
-
-	// Refs `for-each-ref` 的全部引用（含 `refs/stash`、tag、远端跟踪分支），按引用名排序；`plain` 为空
-	Refs []WorkspaceRef `json:"refs"`
-
-	// Root 工作区根（相对 `$HOME`）
-	Root WorkspaceArchiveRoot `json:"root"`
-
-	// Shallow `.git/shallow` 内容的 sha256；不存在或 `plain` 为空串
-	Shallow string `json:"shallow"`
-
-	// Status `status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256；`plain` 为空串
-	Status string `json:"status"`
-
-	// Threads 线程 id → 会话目录（`~/.oryn/threads/<id>`，含子 agent 产物子目录）的清单摘要
-	Threads map[string]string `json:"threads"`
-
-	// Tree 工作区根的清单摘要。`git`：`.git/` 下全部文件与 `ls-files --cached --others --exclude-standard` 列出且存在的文件
-	// （检出的子模块与嵌套仓库递归同一规则，含它们的 `.git`）；`plain`：`~/workspace` 下全部普通文件与符号链接。目录不计。
-	Tree string `json:"tree"`
-
-	// TreeEntries `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径
-	TreeEntries []WorkspaceTreeEntry `json:"treeEntries,omitempty"`
-}
-
-// WorkspaceLinkedInspect M53：一个关联仓库的比对项（见 `WorkspaceInspect.linked`）
-type WorkspaceLinkedInspect struct {
-	Head        string               `json:"head"`
-	IndexTree   string               `json:"indexTree"`
-	Refs        []WorkspaceRef       `json:"refs"`
-	Shallow     string               `json:"shallow"`
-	Status      string               `json:"status"`
-	Tree        string               `json:"tree"`
-	TreeEntries []WorkspaceTreeEntry `json:"treeEntries,omitempty"`
-}
-
-// WorkspaceRef `git for-each-ref --format='%(refname) %(objectname)'` 的一行
-type WorkspaceRef struct {
-	Name string `json:"name"`
-	Oid  string `json:"oid"`
-}
-
-// WorkspaceTreeEntry 字节级清单的一项（M39 已定决策 6 补充）；目录不计
-type WorkspaceTreeEntry struct {
-	// Mode 权限位（`file` 为 `0..0777`，`symlink` 恒为 0）
-	Mode int `json:"mode"`
-
-	// Path 相对工作区根的路径（`/` 分隔）
-	Path string `json:"path"`
-
-	// Sha256 `file` 内容的 sha256（hex）
-	Sha256 *string `json:"sha256,omitempty"`
-
-	// Size `file` 的字节数；`symlink` 为链接目标的字节数
-	Size int64 `json:"size"`
-
-	// Target `symlink` 的链接目标（原样）
-	Target *string                `json:"target,omitempty"`
-	Type   WorkspaceTreeEntryType `json:"type"`
-}
-
-// WorkspaceTreeEntryType defines model for WorkspaceTreeEntryType.
-type WorkspaceTreeEntryType string
 
 // WsClientArtifactUnwatch defines model for WsClientArtifactUnwatch.
 type WsClientArtifactUnwatch struct {

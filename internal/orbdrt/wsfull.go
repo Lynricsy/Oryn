@@ -1,0 +1,361 @@
+package orbdrt
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
+)
+
+// 工作区的完整保存与恢复（docs/protocol.md「工作区归档」）。三条本机路由：
+//   - GET /workspace/export?thread=<id>…：先暂停 orbd 以外的进程、检查有没有不能完整保存的内容。有就回 409
+//     workspace_incomplete（WorkspaceArchiveReport），否则回 tar 流。流中途出错时正常结束响应，把原因放进 trailer
+//     X-Oryn-Archive-Error（base64 的 fsarchive.Failure）；这样的流没有 manifest.json，不会被当成完整的归档。
+//   - POST /workspace/export/check → WorkspaceArchiveReport：上次 export 开始之后有没有变化，删除来源之前查。
+//   - PUT /workspace/import[?version=2] ← tar 流 → WorkspaceImportResult。写完读回来逐项核对，不一致即失败；缺省版本 1。
+//
+// 收什么、怎么放回去在 internal/fsarchive；这里决定 ~/.oryn 与 ~/.omp 里哪些归 orbd 管、不随归档走。
+// runner 没有这三条路由；沙箱只有 import（删盘前验收在沙箱里完整恢复一遍）。
+
+// wsErrorTrailer 是 export 中途失败的原因。
+const wsErrorTrailer = "X-Oryn-Archive-Error"
+
+// wsBytesHeader 是要保存的内容的字节数：放不下时控制面不必先收完。
+const wsBytesHeader = "X-Oryn-Archive-Bytes"
+
+func (r *Runtime) wsArchiveRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /workspace/export", r.handleWorkspaceExport)
+	mux.HandleFunc("POST /workspace/export/check", r.handleWorkspaceCheck)
+	mux.HandleFunc("PUT /workspace/import", r.handleWorkspaceImport)
+}
+
+// wsManaged 是 $HOME 下由 orbd、控制面下发或只对这台 orb 有意义的内容，归档不收、导入时不动。其余一律收。
+func (r *Runtime) wsManaged() []string {
+	out := []string{
+		".cache/oryn", // 日志与临时程序
+		".themes/Oryn",
+		".omp/natives", ".omp/run",
+		".oryn/tmp", ".oryn/core", ".oryn/orbd", ".oryn/orb-token", ".oryn/omp-home.manifest.json",
+		".oryn/project-config", ".oryn/gh", ".oryn/ssh", ".oryn/coordinator", ".oryn/memory-overlay.yml",
+		".oryn/linked-repos.json", ".oryn/linked-overlay.yml", ".oryn/linked-seeds.json",
+		".oryn/services-status.json", ".oryn/setup-status.json",
+	}
+	// 按清单下发的 omp 配置：每次唤醒都由控制面重写
+	var files []string
+	if b, err := os.ReadFile(filepath.Join(r.home, ".oryn", "omp-home.manifest.json")); err == nil {
+		_ = json.Unmarshal(b, &files)
+	}
+	if agent, err := filepath.Rel(r.home, r.ompAgentDir()); err == nil {
+		for _, f := range files {
+			out = append(out, filepath.Join(agent, f))
+		}
+	}
+	for _, skill := range []string{"oryn-setup", "oryn-library", "oryn-boxes", "oryn-design", "oryn-office"} {
+		out = append(out, filepath.Join(".agents", "skills", skill)) // orbd 每次启动重写
+	}
+	for _, d := range r.wsScreens() {
+		for _, name := range []string{"run", "profile.json", "profile.new", "openbox-rc.xml"} {
+			out = append(out, filepath.Join(d, name))
+		}
+		if m := r.wsMarker(d); m.ProfileID != "" {
+			out = append(out, filepath.Join(d, "profile")) // 控制面有这个 Profile 的归档，恢复时重新装载
+		}
+	}
+	return out
+}
+
+// wsScreens 是各块屏的状态目录（相对 $HOME）。
+func (r *Runtime) wsScreens() []string {
+	out := []string{filepath.Join(".oryn", "desktop")}
+	screens := filepath.Join(".oryn", "desktop", "screens")
+	des, _ := os.ReadDir(filepath.Join(r.home, screens))
+	for _, de := range des {
+		if de.IsDir() {
+			out = append(out, filepath.Join(screens, de.Name()))
+		}
+	}
+	return out
+}
+
+func (r *Runtime) wsMarker(screen string) profileMarker {
+	var m profileMarker
+	if b, err := os.ReadFile(filepath.Join(r.home, screen, "profile.json")); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// wsRequest 是交给 fsarchive 的请求中各操作共用的部分。
+func (r *Runtime) wsRequest(op string) fsarchive.Request {
+	return fsarchive.Request{
+		Op: op, Home: r.home, Exclude: r.wsManaged(), System: !r.cfg.HomeOnly,
+		// /tmp 在 orb 里是内存盘：盘满了也写得下，且不在归档范围内
+		State:     filepath.Join(r.home, ".cache", "oryn", "archive.state"),
+		Conflicts: filepath.Join(r.home, ".oryn", "restored-system"),
+		OrbdPID:   os.Getpid(), Freeze: !r.cfg.HomeOnly,
+	}
+}
+
+// wsRun 执行一个 fsarchive 请求：orb 里以 root 起助手进程（读得了属主不是 user 的文件，也能还原属主），HomeOnly（process
+// 驱动，宿主机上没有自己的根文件系统）在进程内执行。
+func (r *Runtime) wsRun(ctx context.Context, req fsarchive.Request, in io.Reader, out io.Writer) error {
+	line, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	stdin := io.Reader(bytes.NewReader(append(line, '\n')))
+	if in != nil {
+		stdin = io.MultiReader(stdin, in)
+	}
+	if r.cfg.HomeOnly {
+		return fsarchive.Serve(ctx, stdin, out)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := r.bins.command(ctx, "sudo", "-n", self, fsarchive.Helper)
+	var stderr tailBuffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, &stderr
+	// 助手以 root 运行，本进程不能给它发信号：取消时关掉管道，它读写出错自己退出
+	cmd.WaitDelay = 5 * time.Second
+	err = cmd.Run()
+	if err == nil || ctx.Err() != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	lines := strings.Split(strings.TrimSpace(string(stderr.b)), "\n")
+	f := &fsarchive.Failure{}
+	if json.Unmarshal([]byte(lines[len(lines)-1]), f) == nil && f.Message != "" {
+		return f
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && len(stderr.b) > 0 {
+		return &fsarchive.Failure{Message: err.Error() + ": " + strings.TrimSpace(string(stderr.b))}
+	}
+	return err
+}
+
+func (r *Runtime) wsLock(w http.ResponseWriter) bool {
+	if r.wsArchiveMu.TryLock() {
+		return true
+	}
+	writeErr(w, errf(http.StatusConflict, "busy", "another workspace export or import is in progress"))
+	return false
+}
+
+func wsReport(rep fsarchive.Report) apigen.WorkspaceArchiveReport {
+	out := apigen.WorkspaceArchiveReport{Version: rep.Version, Issues: []apigen.WorkspaceArchiveIssue{}, IssueCount: rep.IssueCount, Bytes: rep.Bytes}
+	for _, is := range rep.Issues {
+		out.Issues = append(out.Issues, apigen.WorkspaceArchiveIssue{Path: is.Path, Reason: is.Reason})
+	}
+	return out
+}
+
+func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Request) {
+	req := r.wsRequest("export")
+	for _, id := range httpReq.URL.Query()["thread"] {
+		if !validThreadID(id) {
+			writeErr(w, badRequest("invalid thread %q", id))
+			return
+		}
+		// 会话目录不在就是出了别的问题（例如盘坏了）：不能当成「没有会话」保存下来
+		if st, err := os.Stat(filepath.Join(r.threadsDir(), id)); err != nil || !st.IsDir() {
+			writeErr(w, errf(http.StatusBadRequest, "session_missing", "thread %s has no session directory", id))
+			return
+		}
+		req.Threads = append(req.Threads, id)
+	}
+	slices.Sort(req.Threads)
+	req.Threads = slices.Compact(req.Threads)
+	for _, l := range r.wsLinkedMounts() {
+		req.Linked = append(req.Linked, l.MountName)
+	}
+	for _, d := range r.wsScreens() {
+		// 停机时控制面会存下 Profile 的改动；没存成的那份只在这台 orb 上
+		if m := r.wsMarker(d); m.ProfileID != "" && m.Dirty && m.access() == apigen.BrowserProfileAccessExclusive {
+			req.Known = append(req.Known, fsarchive.Issue{Path: filepath.Join(r.home, d, "profile"), Reason: fsarchive.ReasonProfileUnsaved})
+		}
+	}
+	if !r.wsLock(w) {
+		return
+	}
+	defer r.wsArchiveMu.Unlock()
+	r.wsFrozen.Store(req.Freeze)
+
+	ctx, cancel := context.WithCancel(httpReq.Context())
+	defer cancel()
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := r.wsRun(ctx, req, nil, pw)
+		_ = pw.CloseWithError(err)
+		done <- err
+	}()
+	defer func() { _ = pr.Close() }()
+	br := bufio.NewReaderSize(pr, 1<<20)
+	line, err := br.ReadBytes('\n')
+	var rep fsarchive.Report
+	if err == nil {
+		err = json.Unmarshal(line, &rep)
+	}
+	if err != nil {
+		r.log.Warn("workspace/export failed", "err", err)
+		writeErr(w, errf(http.StatusInternalServerError, "failed", "%v", err))
+		return
+	}
+	if rep.IssueCount > 0 {
+		out := wsReport(rep)
+		out.Code, out.Message = new("workspace_incomplete"), new("some content cannot be saved")
+		writeJSON(w, http.StatusConflict, out)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.Header().Set("Trailer", wsErrorTrailer)
+	w.Header().Set(wsBytesHeader, strconv.FormatInt(rep.Bytes, 10))
+	w.WriteHeader(http.StatusOK)
+	_, err = io.Copy(w, br)
+	if err == nil {
+		err = <-done
+	}
+	if err != nil {
+		r.log.Warn("workspace/export: aborted", "err", err)
+		b, _ := json.Marshal(fsarchive.AsFailure(err))
+		w.Header().Set(wsErrorTrailer, base64.StdEncoding.EncodeToString(b))
+	}
+}
+
+func (r *Runtime) handleWorkspaceCheck(w http.ResponseWriter, httpReq *http.Request) {
+	if !r.wsLock(w) {
+		return
+	}
+	defer r.wsArchiveMu.Unlock()
+	var out bytes.Buffer
+	var rep fsarchive.Report
+	err := r.wsRun(httpReq.Context(), r.wsRequest("check"), nil, &out)
+	if err == nil {
+		err = json.Unmarshal(out.Bytes(), &rep)
+	}
+	if err != nil {
+		writeErr(w, errf(http.StatusInternalServerError, "failed", "%v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, wsReport(rep))
+}
+
+func (r *Runtime) handleWorkspaceImport(w http.ResponseWriter, httpReq *http.Request) {
+	if !r.wsLock(w) {
+		return
+	}
+	defer r.wsArchiveMu.Unlock()
+	var res apigen.WorkspaceImportResult
+	var err error
+	switch v := httpReq.URL.Query().Get("version"); v {
+	case "", "1":
+		res, err = r.wsImportV1(httpReq.Context(), httpReq.Body)
+	case "2":
+		res, err = r.wsImport(httpReq.Context(), httpReq.Body)
+	default:
+		err = badRequest("unsupported archive version %q", v)
+	}
+	if err != nil {
+		var f *fsarchive.Failure
+		if errors.As(err, &f) {
+			err = errf(http.StatusInternalServerError, "failed", "%s", f.Message)
+		}
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// wsImport 放回一份完整归档，再把 orbd 自己的状态接上：受管服务的登记、关联仓库的记录与浏览器数据的归属。
+func (r *Runtime) wsImport(ctx context.Context, body io.Reader) (apigen.WorkspaceImportResult, error) {
+	var res apigen.WorkspaceImportResult
+	if !r.cfg.Sandbox { // 沙箱没有 setup 与关联仓库
+		if err := r.acquireSetup(ctx); err != nil {
+			return res, err
+		}
+		defer r.releaseSetup()
+	}
+	inputs := func() [32]byte {
+		root := filepath.Join(r.home, "workspace", "repo")
+		if !hasCheckout(root) {
+			root = filepath.Dir(root)
+		}
+		return setupInputsDigest(root)
+	}
+	before := inputs()
+	var out bytes.Buffer
+	if err := r.wsRun(ctx, r.wsRequest("import"), body, &out); err != nil {
+		return res, err
+	}
+	var got fsarchive.ImportResult
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		return res, err
+	}
+	if got.Conflicts > 0 {
+		res.Conflicts = &got.Conflicts
+	}
+	res.Files, res.Bytes, res.SetupInputsChanged = int(got.Files), got.Bytes, before != inputs()
+	if r.cfg.Sandbox {
+		return res, nil
+	}
+	if len(got.Linked) > 0 {
+		if err := r.wsRecordLinked(got.Linked); err != nil {
+			return res, err
+		}
+	}
+	r.svc.mu.Lock()
+	r.svc.loadState()
+	r.svc.mu.Unlock()
+	return res, r.wsAdoptProfiles()
+}
+
+// wsAdoptProfiles 把导入的浏览器数据记为这台 orb 的（无 Profile）：标记里是别的 orb 的数据会被当成残留删掉。
+func (r *Runtime) wsAdoptProfiles() error {
+	for _, d := range r.wsScreens() {
+		if _, err := os.Stat(filepath.Join(r.home, d, "profile")); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		m := profileMarker{OrbID: r.cfg.OrbID}
+		if r.desk != nil && filepath.Base(d) == "desktop" {
+			if err := r.desk.commitMarker(m, new(false)); err != nil {
+				return err
+			}
+			continue
+		}
+		b, err := json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(filepath.Join(r.home, d, "profile.json"), append(b, '\n'), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wsThaw 恢复保存时暂停的进程：保存取消或失败、orb 接着正常使用时（第一个 setup.run / resume.run）调用。
+func (r *Runtime) wsThaw(ctx context.Context) {
+	if !r.wsFrozen.CompareAndSwap(true, false) {
+		return
+	}
+	if err := r.wsRun(ctx, r.wsRequest("thaw"), nil, io.Discard); err != nil {
+		r.log.Warn("resume paused processes", "err", err)
+	}
+}

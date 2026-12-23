@@ -45,7 +45,7 @@ func (r *recReclaimer) AbortReclaim(ctx context.Context, orbID string) bool {
 	if err != nil || a.Purpose != wsarchive.PurposeReclaim {
 		return false
 	}
-	ok, err := r.Fail(ctx, a.ID, wsarchive.CodeUserActivity, "used")
+	ok, err := r.Fail(ctx, a.ID, wsarchive.CodeUserActivity, errors.New("used"))
 	if err != nil || !ok {
 		return false
 	}

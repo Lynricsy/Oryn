@@ -42,3 +42,40 @@ export function restoreFailLabel(
  * （恢复失败时再发一条同样会重试）。暂存的命令最多等这么久应答：建 orb、导入工作区、探测会话，与热换的暂存同一量级。
  */
 export const RESTORE_HOLD_TIMEOUT_MS = 3 * 3600_000;
+
+/** 有文案的保存失败原因（`WorkspaceArchiveFailure.errorCode`，也用于 `Orb.reclaimBlocked`）；其它退到通用文案。 */
+export const ARCHIVE_FAIL_CODES = [
+	"quota_exceeded",
+	"no_sandbox",
+	"incomplete",
+	"export_failed",
+	"export_interrupted",
+	"verify_failed",
+	"user_activity",
+	"orbd_outdated",
+	"image_outdated",
+] as const;
+
+export function archiveFailLabel(
+	code: string,
+): `workspace.failure.${(typeof ARCHIVE_FAIL_CODES)[number] | "unknown"}` {
+	const known = ARCHIVE_FAIL_CODES.find((c) => c === code);
+	return `workspace.failure.${known ?? "unknown"}`;
+}
+
+/** 有文案的「不能保存」原因（`WorkspaceArchiveIssue.reason`）。 */
+export const ARCHIVE_ISSUE_REASONS = [
+	"unreadable",
+	"changed",
+	"unsupported_type",
+	"docker_data",
+	"no_baseline",
+	"profile_unsaved",
+] as const;
+
+export function archiveIssueLabel(
+	reason: string,
+): `workspace.blocked.reason.${(typeof ARCHIVE_ISSUE_REASONS)[number] | "unknown"}` {
+	const known = ARCHIVE_ISSUE_REASONS.find((r) => r === reason);
+	return `workspace.blocked.reason.${known ?? "unknown"}`;
+}

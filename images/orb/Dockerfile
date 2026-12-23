@@ -286,4 +286,10 @@ WORKDIR /home/user/workspace
 RUN omp --version && omp --smoke-test && rm -rf /home/user/.omp/logs /home/user/.omp/run \
  && test -n "$(ls -A /home/user/.omp/natives)"
 
+# 镜像基线：每个系统文件的属性。保存工作区时据此分出哪些系统文件是用户装的或改过的。必须是最后一个改动文件的步骤，
+# 派生镜像（见 Dockerfile.vscode）改过文件后要重新生成。
+USER root
+RUN orbd workspace-baseline
+USER user
+
 CMD ["orbd", "run"]

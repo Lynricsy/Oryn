@@ -52,6 +52,12 @@ func workspaceArchiveUsage(u wsarchive.Usage) apigen.WorkspaceArchiveUsage {
 		if f.Error != "" {
 			v.Error = &f.Error
 		}
+		if f.ThreadID != "" {
+			v.ThreadID, v.ThreadTitle = &f.ThreadID, &f.ThreadTitle
+		}
+		if r := f.Report; r != nil {
+			v.Issues, v.IssueCount, v.Bytes = r.Issues, &r.IssueCount, &r.Bytes
+		}
 		out.LastFailures = append(out.LastFailures, v)
 	}
 	return out

@@ -143,6 +143,10 @@ type Config struct {
 	// Sandbox 为真时以 Agent 沙箱的精简模式运行（M30，ConfigFromEnv 读 ORYN_SANDBOX=1）：只服务控制面的 fs 流
 	// （`/fs/*` 与 `/sandbox/*`）与 shutdown；不开 egress、orbd.sock、SSH 网关、桌面、box 与受管服务的上报。
 	Sandbox bool
+	// Keeper 为真时只做工作区保存（见 keeper.go）：同样是精简模式，本机 API 只有 /workspace/*。
+	Keeper bool
+	// HomeOnly 为真时保存与恢复只涉及 $HOME，且不起 root 助手进程（ORYN_HOME_ONLY=1，process 驱动）。
+	HomeOnly bool
 
 	// Runner 非 nil 时以 runner 形态运行（M11b，`orbd run --runner`，见 runner.go）：用户自己的机器与真实 $HOME，
 	// 只服务声明的目录；不开 orbd.sock / 受管服务 / 桌面，不写技能。OrbID 为空时 New 经 whoami 取得。
@@ -205,6 +209,9 @@ func ConfigFromEnv(version string) (Config, error) {
 	cfg.OrbCAPEM = os.Getenv("ORYN_ORB_CA_PEM")
 	cfg.LinkVia = os.Getenv("ORYN_LINK_VIA")
 	cfg.Sandbox = os.Getenv("ORYN_SANDBOX") == "1"
+	cfg.Keeper = os.Getenv(keeperEnv) != ""
+	// process 驱动的 orb 没有自己的根文件系统：保存工作区时只收 $HOME
+	cfg.HomeOnly = os.Getenv("ORYN_HOME_ONLY") == "1"
 	return cfg, nil
 }
 
@@ -343,6 +350,8 @@ type Runtime struct {
 	// swapProbeMu 让 swap.probe 同一时刻只有一个在跑（见 swapprobe.go）。
 	swapProbeMu sync.Mutex
 	// wsArchiveMu 让工作区导出与导入同一时刻只有一个在跑（见 wsarchive.go），另一个回 409 busy。
+	// wsFrozen 记着保存工作区时暂停了 orb 里的其它进程（见 wsThaw）。
+	wsFrozen    atomic.Bool
 	wsArchiveMu sync.Mutex
 	// tailScans 是全部线程 tailer 的全量核对并发预算（见 tailer.go），满时排队。
 	tailScans chan struct{}
@@ -618,7 +627,8 @@ func New(cfg Config) (_ *Runtime, err error) {
 	// 出站通道常驻（M21 起 runner 也是）：控制面在其上注入密钥，runner 只被放行模型中转与记忆。
 	// 协调宿主由调用方给好监听（EgressListener）。沙箱没有出站通道（M30）。
 	ln := cfg.EgressListener
-	if ln == nil && !cfg.Sandbox {
+	slim := cfg.Sandbox || cfg.Keeper
+	if ln == nil && !slim {
 		if ln, err = net.Listen("tcp", cfg.EgressAddr); err != nil {
 			if rs != nil {
 				return nil, fmt.Errorf("orbdrt: egress listen %s: %w (another process holds the port; set ORYN_EGRESS_ADDR to another address)", cfg.EgressAddr, err)
@@ -671,7 +681,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 			return nil, fmt.Errorf("orbdrt: %w", err)
 		}
 	}
-	if !cfg.Coordinator && rs == nil && !cfg.Sandbox {
+	if !cfg.Coordinator && rs == nil && !slim {
 		// 协调宿主没有桌面，也不写 orb 扩展与技能（协调档的 omp 以 --no-extensions 启动；全局助手只加载控制面经
 		// omp-home 下发的内置技能 oryn，Space 协调者 --no-skills）；
 		// runner 的扩展与技能见上，也没有桌面、工具执行器与嵌套 Docker。
@@ -690,7 +700,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 			return nil, fmt.Errorf("orbdrt: %w", err)
 		}
 	}
-	if !cfg.Coordinator && rs == nil && !cfg.Sandbox {
+	if !cfg.Coordinator && rs == nil && !slim {
 		// 不依赖桌面：桌面未启用时同样监听，别的进程的连接照常直连。
 		if bln := r.listenBrowserProxy(); bln != nil {
 			r.browserProxy = newBrowserProxy(bln, cfg.ProcRoot, r.desktopBrowser, r.log, r.browserProxyChanged)
@@ -700,14 +710,14 @@ func New(cfg Config) (_ *Runtime, err error) {
 			}
 		}
 	}
-	if !cfg.Coordinator && !cfg.Sandbox {
+	if !cfg.Coordinator && !slim {
 		r.sshLn = r.listenSSH()
 		r.browserRelay = newBrowserRelayManager(r)
 	}
 	r.loadSetupStatus()
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	r.tailScans = make(chan struct{}, maxConcurrentTailScans)
-	if !cfg.Sandbox {
+	if !slim {
 		r.agentVersion = detectAgentVersion(r.bins, cfg.AgentBin)
 	}
 	return r, nil
@@ -791,6 +801,9 @@ func (r *Runtime) Run(ctx context.Context) error {
 	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
 	r.sweepSyncBundles(true)
 	for id, dir := range r.reg.list() {
+		if r.cfg.Keeper {
+			break // 会话由原来的 orbd 复制，这里只保存
+		}
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			r.thread(id, dir)
 		}
@@ -809,7 +822,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 		wg.Go(func() { r.metricsLoop(ctx) })
 		wg.Go(func() { _ = r.localSrv.Serve(r.local) })
 	}
-	if !r.cfg.Coordinator && r.runner == nil && !r.cfg.Sandbox {
+	if !r.cfg.Coordinator && r.runner == nil && !r.cfg.Sandbox && !r.cfg.Keeper {
 		wg.Go(func() { r.serveSocket(ctx) })
 		wg.Go(func() { r.serveGh(ctx) })
 		wg.Go(func() { r.svc.reportLoop(ctx) })
@@ -1160,9 +1173,10 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// terminal（终端面板）与 metrics（metrics.sample）是 M11b 才有名字的既有能力，orb 一直具备。
 	// memory（M16）：agent.start 接受 memory 参数。computer（M19）：认识 computer.*（工具执行器）。
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
-	// workspace-archive（M39）：本机 API 的 /workspace/export、/workspace/import、/workspace/inspect（wsarchive.go）。
+	// workspace-archive-2：完整保存与恢复，本机 API 的 /workspace/*（wsfull.go）。只含工作区的旧特性 workspace-archive 不再声明：
+	// 旧控制面据此不回收这台 orb，而不是把新格式当旧格式用。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive", "linked-repos"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", "linked-repos"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
@@ -1187,11 +1201,14 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	}
 	if r.cfg.Sandbox {
 		// M30：精简模式只有本机 API 的 /fs/* 与 /sandbox/*、指标，监督着 dockerd 时另有 docker。
-		// M39：删盘前验收在沙箱里恢复与比对，另有 /workspace/import 与 /workspace/inspect。
-		features = []string{"fs", "fs-tar", "metrics", "sandbox", "workspace-archive"}
+		// 删盘前验收在沙箱里完整恢复一遍，另有 /workspace/import。
+		features = []string{"fs", "fs-tar", "metrics", "sandbox", "workspace-archive-2"}
 		if r.dockerd != nil {
 			features = append(features, "docker")
 		}
+	}
+	if r.cfg.Keeper {
+		features, threads = []string{"fs", "workspace-archive-2", "archive-keeper"}, []apigen.LinkCtlHelloThread{}
 	}
 	var runnerInfo *apigen.LinkRunnerInfo
 	if r.runner != nil {
@@ -1240,6 +1257,19 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 	ctx := r.ctx
 	if r.cfg.Sandbox && method != "shutdown" {
 		return nil, link.ErrMethodNotFound
+	}
+	if r.cfg.Keeper {
+		if method == "shutdown" {
+			return apigen.LinkCtlOkResult{Ok: true}, nil // 没有要停的东西
+		}
+		if method != string(apigen.MethodResumeRun) {
+			return nil, link.ErrMethodNotFound
+		}
+		// 不保存了：叫醒原来的 orbd 与其它进程，自己退出；resume 由原来的 orbd 重新连上后照常跑
+		r.wsFrozen.Store(true)
+		r.wsThaw(ctx)
+		r.cancel()
+		return apigen.LinkCtlSetupRunResult{}, nil
 	}
 	if computerMethods[method] && r.comp == nil {
 		return nil, ctlErr(CodeNotSupported, "%s is only available on an orb", method)

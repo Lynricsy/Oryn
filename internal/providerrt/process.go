@@ -241,6 +241,7 @@ func (p *Process) spawn(j Job, out io.Writer) (*apigen.JobResult, error) {
 		"HOME="+home,
 		"ORYN_URL="+j.Spawn.Env.OrynURL,
 		"ORYN_ORB_ID="+j.OrbID,
+		"ORYN_HOME_ONLY=1",
 		"ORYN_ORB_TOKEN="+j.Spawn.Env.OrynOrbToken,
 	)
 	if c := j.Spawn.OrbCaPem; c != nil && *c != "" {

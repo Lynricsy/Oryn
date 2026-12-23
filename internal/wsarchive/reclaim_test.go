@@ -4,10 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +28,7 @@ import (
 const day = 24 * time.Hour
 
 // fakeLife 实现 ReclaimOrbs：直接改 orbs 行的状态并记录调用；DeleteIf 在一个事务里跑删盘提交的复核，通过才进入 deleting。
-// 唤醒时模拟 orbd 的 hello（同 orbs 收到 hello 时的落库：版本与「不支持工作区归档」标记），再停在 connecting。
+// 唤醒之后停在 connecting。
 type fakeLife struct {
 	st *store.Store
 	mu sync.Mutex
@@ -43,28 +40,11 @@ type fakeLife struct {
 	*orbs.Service
 	// onDelete 非 nil 时在删盘提交之前调用（此时写入口已关上）。
 	onDelete func()
-	// outdated 为真时模拟 M39 之前镜像里的 orbd：hello 不声明 workspace-archive。
 	outdated bool
 }
 
 func (f *fakeLife) setState(orbID, state string) {
 	_, _ = f.st.DB.ExecContext(context.Background(), `UPDATE orbs SET state = ? WHERE id = ?`, state, orbID)
-}
-
-func (f *fakeLife) features() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.outdated {
-		return []string{orbs.FeatureFS}
-	}
-	return []string{orbs.FeatureFS, orbs.FeatureWorkspaceArchive}
-}
-
-// hello 模拟 orbd 连上后的 hello：orbs 在放行 hello 之前写 orbs 行（SetOrbHello）。
-func (f *fakeLife) hello(orbID string) {
-	v := "fake"
-	_ = f.st.Q.SetOrbHello(context.Background(), db.SetOrbHelloParams{OrbdVersion: &v, AgentVersion: &v, ID: orbID,
-		WorkspaceArchiveUnsupported: !slices.Contains(f.features(), orbs.FeatureWorkspaceArchive)})
 }
 
 func (f *fakeLife) setOutdated(v bool) {
@@ -73,12 +53,21 @@ func (f *fakeLife) setOutdated(v bool) {
 	f.mu.Unlock()
 }
 
+// ReadyForArchive：outdated 时模拟旧 orbd 又送不进新的。
+func (f *fakeLife) ReadyForArchive(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.outdated {
+		return fmt.Errorf("%w (orbd v0.1.0): it cannot run a newer orbd for the save", orbs.ErrOrbdOutdated)
+	}
+	return nil
+}
+
 func (f *fakeLife) Wake(_ context.Context, orbID string) error {
 	f.mu.Lock()
 	f.wakes = append(f.wakes, orbID)
 	hook := f.onWake
 	f.mu.Unlock()
-	f.hello(orbID)
 	f.setState(orbID, orbs.StateConnecting) // 归档行在：连上之后停在 connecting（internal/orbs/hold.go）
 	if hook != nil {
 		hook(orbID)
@@ -123,8 +112,6 @@ func (f *fakeLife) DeleteIf(ctx context.Context, orbID string, check func(q *db.
 	f.setState(orbID, orbs.StateDeleting)
 	return true, nil
 }
-
-func (f *fakeLife) HelloFeatures(string) ([]string, bool) { return f.features(), true }
 
 func (f *fakeLife) calls() (wakes, pauses []string) {
 	f.mu.Lock()
@@ -192,8 +179,12 @@ func newReclaimEnv(t *testing.T) *reclaimEnv {
 	e.exec(`UPDATE orbs SET state = 'stopped' WHERE id = ?`, srcOrb)
 	require.NoError(t, e.st.Q.InsertOrbEvent(e.ctx, db.InsertOrbEventParams{OrbID: srcOrb, Ts: 1, FromState: "connecting", ToState: "ready", Detail: "{}"}))
 	e.svc.EnableReclaim(e.life, e.probes)
-	e.svc.SetWorkspace(config.Workspace{ReclaimAfter: config.Duration(7 * day), ReclaimNotice: config.Duration(3 * day)})
+	e.svc.SetWorkspace(*e.reclaimConfig())
 	return e
+}
+
+func (e *reclaimEnv) reclaimConfig() *config.Workspace {
+	return &config.Workspace{ReclaimAfter: config.Duration(7 * day), ReclaimNotice: config.Duration(3 * day)}
 }
 
 func (e *reclaimEnv) exec(q string, args ...any) {
@@ -256,6 +247,15 @@ func (e *reclaimEnv) kept(orbID string) {
 		assert.Nil(e.t, e.threadArchive(id), "线程没有挂上归档")
 	}
 	assert.Empty(e.t, e.dirFiles(), "失败的归档不留文件")
+}
+
+// blocked 是 orb 视图上「为什么没释放」。
+func (e *reclaimEnv) blocked() *apigen.OrbReclaimBlocked {
+	e.t.Helper()
+	v := apigen.Orb{ID: srcOrb}
+	e.svc.ApplyReclaim(e.ctx, &v)
+	require.NotNil(e.t, v.ReclaimBlocked)
+	return v.ReclaimBlocked
 }
 
 func failCode(a db.WorkspaceArchive) string {
@@ -356,7 +356,7 @@ func TestReclaimQuota(t *testing.T) {
 	u, err := e.svc.Usage(e.ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, u.LastFailures)
-	assert.Equal(t, Failure{OrbID: srcOrb, Purpose: PurposeReclaim, Code: CodeQuotaExceeded, Error: u.LastFailures[0].Error, At: u.LastFailures[0].At}, u.LastFailures[0])
+	assert.Equal(t, Failure{OrbID: srcOrb, Purpose: PurposeReclaim, Code: CodeQuotaExceeded, Error: u.LastFailures[0].Error, ThreadID: testThreads[0], ThreadTitle: testThreads[0], At: u.LastFailures[0].At}, u.LastFailures[0])
 	assert.Equal(t, 1, u.Reclaimable)
 	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	u, err = e.svc.Usage(e.ctx)
@@ -394,24 +394,16 @@ func TestReclaimNoSandbox(t *testing.T) {
 	assert.Empty(t, u.LastFailures[0].ArchiveID)
 }
 
-// 验收沙箱比对出一个字段不同 → 不删盘、orb 回到停机、error 记字段名；只改坏文件字节（git status 不变）→ tree 不同，
-// error 为 inspect_mismatch:tree:<首个差异路径>。
-func TestReclaimVerifyMismatch(t *testing.T) {
+// 验收沙箱里恢复不出一样的内容 → 不删盘、orb 回到停机、记下原因；24 小时后再试，恢复正常就照常回收。
+func TestReclaimVerifyFailed(t *testing.T) {
 	e := newReclaimEnv(t)
-	dstGit := filepath.Join(e.homes[dstOrb], "workspace", "repo", ".git")
-	e.o.afterImport = func(orbID string) {
-		if orbID != dstOrb {
-			return
-		}
-		head, err := os.ReadFile(filepath.Join(dstGit, "refs", "heads", "feature"))
-		require.NoError(t, err)
-		writeFile(t, filepath.Join(dstGit, "refs", "heads", "extra"), string(head), 0o644)
+	e.o.beforeImport = func(string) error {
+		return &orbs.OrbdError{Status: 500, Code: "failed", Message: "/home/user/a differs from the archive after the import"}
 	}
 	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	a := e.only(srcOrb)
-	assert.Equal(t, StateFailed, a.State)
 	assert.Equal(t, CodeVerifyFailed, failCode(a))
-	assert.Equal(t, "inspect_mismatch:refs", failMsg(a), "记下不一致的字段")
+	assert.Contains(t, failMsg(a), "/home/user/a differs")
 	_, pauses := e.life.calls()
 	assert.Equal(t, []string{srcOrb + " stop"}, pauses, "orb 回到停机")
 	assert.Equal(t, orbs.StateStopped, e.orbState(srcOrb))
@@ -420,21 +412,17 @@ func TestReclaimVerifyMismatch(t *testing.T) {
 	e.kept(srcOrb)
 	assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "失败后在 RetryAfter 之内不再尝试")
 
-	// RetryAfter 之后再试：这次只改坏未跟踪文件的字节（同长度，git status 不变）
+	// 供应端的镜像太旧，沙箱不认识新格式
 	e.now.Add((25 * time.Hour).Milliseconds())
-	e.o.afterImport = func(orbID string) {
-		p := filepath.Join(e.homes[dstOrb], "workspace", "repo", "u.txt")
-		writeFile(t, p, strings.ToLower(marker)+"\n", 0o644)
-	}
+	e.o.beforeImport = func(string) error { return orbs.ErrOrbdOutdated }
 	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
-	rows := e.archives(srcOrb)
-	require.Len(t, rows, 2)
-	for _, r := range rows {
-		assert.Equal(t, StateFailed, r.State)
-	}
-	msgs := []string{failMsg(rows[0]), failMsg(rows[1])}
-	assert.Contains(t, msgs, "inspect_mismatch:tree:u.txt")
+	assert.Equal(t, CodeImageOutdated, e.blocked().ErrorCode)
 	e.kept(srcOrb)
+
+	e.now.Add((25 * time.Hour).Milliseconds())
+	e.o.beforeImport = nil
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
 }
 
 // 维护期内有人使用 orb：AbortReclaim（线程服务在命令 / 投递 / 唤醒入口调用）→ 回收取消、orb 不停机也不删除；
@@ -612,73 +600,4 @@ func TestReclaimTransferMaintenance(t *testing.T) {
 	assert.False(t, e.held(srcOrb))
 	_, err = e.st.Q.GetActiveArchiveByOrb(e.ctx, srcOrb)
 	assert.ErrorIs(t, err, sql.ErrNoRows)
-}
-
-// M39 之前镜像建的 orb（hello 不含 workspace-archive）：维护唤醒后不等 WakeTimeout、立即以 orbd_outdated 失败并回到停机；
-// 那次 hello 落了「不支持」标记，之后的扫描（退避已过）不再唤醒它，也没有回收时刻、不计入 reclaimable；某次 hello 声明了
-// 特性（orbd 换成新版）→ 标记清除，重新成为候选并照常回收。
-func TestReclaimOrbdOutdated(t *testing.T) {
-	e := newReclaimEnv(t)
-	e.svc.cfg.WakeTimeout = 20 * time.Second // 快速失败被去掉时测试在这里等满、以 export_failed 失败，而不是挂住
-	e.life.setOutdated(true)
-	start := time.Now()
-	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
-	assert.Less(t, time.Since(start), 5*time.Second, "不等 WakeTimeout")
-	a := e.only(srcOrb)
-	assert.Equal(t, StateFailed, a.State)
-	assert.Equal(t, CodeOrbdOutdated, failCode(a))
-	assert.Contains(t, failMsg(a), orbs.FeatureWorkspaceArchive)
-	wakes, pauses := e.life.calls()
-	assert.Equal(t, []string{srcOrb}, wakes, "维护唤醒一次")
-	assert.Equal(t, []string{srcOrb + " stop"}, pauses, "回到停机")
-	assert.Equal(t, orbs.StateStopped, e.orbState(srcOrb))
-	created, _ := e.probes.counts()
-	assert.Zero(t, created, "没到验收")
-	e.kept(srcOrb)
-	u, err := e.svc.Usage(e.ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, u.LastFailures)
-	assert.Equal(t, a.ID, u.LastFailures[0].ArchiveID)
-	assert.Equal(t, CodeOrbdOutdated, u.LastFailures[0].Code)
-	assert.Zero(t, u.Reclaimable, "不支持的 orb 不算等待回收")
-
-	// 退避已过：不再选它、不再唤醒；没有回收时刻（前端不显示到期提示条）
-	e.now.Add((25 * time.Hour).Milliseconds())
-	assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "退避已过也不再选它")
-	wakes, _ = e.life.calls()
-	assert.Len(t, wakes, 1, "不再维护唤醒")
-	_, ok := e.svc.ReclaimAt(e.ctx, srcOrb)
-	assert.False(t, ok)
-	v := apigen.Orb{ID: srcOrb}
-	e.svc.ApplyReclaim(e.ctx, &v)
-	assert.Nil(t, v.ReclaimAt)
-	assert.Nil(t, v.ReclaimNoticeAt)
-	assert.Len(t, e.archives(srcOrb), 1, "没有新的归档行")
-
-	// orbd 换成新版：之后某次 hello 声明了特性（例如用户唤醒时）→ 标记清除，停机后照常回收
-	e.life.setOutdated(false)
-	e.life.hello(srcOrb)
-	_, ok = e.svc.ReclaimAt(e.ctx, srcOrb)
-	assert.True(t, ok, "重新有回收时刻")
-	n, err := e.svc.Reclaimable(e.ctx)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
-	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
-	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb), "回收成功")
-}
-
-// 升级后以旧 orbd 连上过的 orb：hello 时就记下了不支持，停机到期后从未被维护唤醒（不需要先失败一次）。
-func TestReclaimOrbdOutdatedKnown(t *testing.T) {
-	e := newReclaimEnv(t)
-	e.life.setOutdated(true)
-	e.life.hello(srcOrb)
-	assert.Equal(t, "", e.svc.reclaimNext(e.ctx))
-	wakes, _ := e.life.calls()
-	assert.Empty(t, wakes, "从未唤醒")
-	assert.Empty(t, e.archives(srcOrb))
-	n, err := e.svc.Reclaimable(e.ctx)
-	require.NoError(t, err)
-	assert.Zero(t, n)
-	_, ok := e.svc.ReclaimAt(e.ctx, srcOrb)
-	assert.False(t, ok)
 }
