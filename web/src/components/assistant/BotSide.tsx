@@ -11,6 +11,7 @@
  * `column`：与聊天并排（expanded 右列、双段右段）。页头带右侧自绘窗口按钮（这一列是最右侧表面，聊天纸面
  * `edgeRight={false}` 时不画），下面自己滚动；否则（窄屏「现场」标签）页头与内容一起由调用方滚动。
  */
+
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -32,6 +33,7 @@ import {
 	PRIMARY_BOT_ID,
 } from "../../lib/bots";
 import { RECAP_ANCHOR } from "../../lib/recap";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { SuggestionDialog } from "../attention/SuggestionList";
 import { useNow } from "../layout/pane-parts";
 import { WindowControls } from "../layout/WindowControls";
@@ -211,7 +213,10 @@ export function BotSide({
 	const [dialog, setDialog] = useState<SideDialog>(null);
 	const [suggestion, setSuggestion] = useState<AttentionUpcoming | null>(null);
 	// 备忘的草稿放在这里：关掉对话框、收起右栏都不丢
-	const [notesDraft, setNotesDraft] = useState<string | null>(null);
+	const [notesDraft, setNotesDraft] = useKeptDraft<string | null>(
+		`bot-notes:${botId}`,
+		null,
+	);
 	const waiting = attention.data?.waiting;
 	// 并排时（`column`）主线自己的待答卡已经在左边的输入坞里：不在旁边重复成行，只给一行数量
 	const { cards, inDock, workersWaiting } = useMemo(() => {

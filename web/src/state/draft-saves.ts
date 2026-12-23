@@ -4,6 +4,7 @@
  * - 同一块的请求按顺序串行发出（前一个在途时后一个排在它后面），避免乱序覆盖；
  * - 成功后直接改 `threadDraftsKey` 缓存；失败给出带「重试」的提示，不阻断发送。
  */
+
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiError, api, type Schemas, unwrap } from "../api/client";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../api/draft-queries";
 import i18n from "../i18n";
 import type { DraftKind } from "../lib/draft-blocks";
+import { holdsOnUnload } from "../lib/leave-page";
 import { showToast } from "./toasts";
 
 export interface DraftSavePayload {
@@ -180,6 +182,9 @@ export function scheduleDraftSave(
 	}
 	byKey.set(key, entry);
 }
+
+// 停手后还没发出、或还在途的改稿：刷新就断在半路
+holdsOnUnload(() => pending.size > 0 || inflight.size > 0);
 
 /** 立刻发出该线程所有待发保存，并等它们（连同已在途的）结束；失败已有提示，这里不抛出。 */
 export async function flushDraftSaves(threadId: string): Promise<void> {

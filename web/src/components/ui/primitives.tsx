@@ -20,7 +20,9 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
+import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
+import { holdsLongEdit } from "../../lib/leave-page";
 import {
 	focusablesIn,
 	isTopModal,
@@ -197,7 +199,8 @@ export function Dialog({
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
 	bodyTestId?: string;
 	/**
-	 * 里面有没有还没保存的内容；为 false 时换页不用先确认（`lib/leave-page.ts`）。不给就当作可能有。
+	 * 里面有没有还没保存的内容；为 false 时换页不用先确认（`lib/leave-page.ts`）。不给就当作可能有，
+	 * 并由对话框自己按输入框判断：写了长内容时，Esc、点遮罩与右上角关闭先确认（{@link holdsLongEdit}）。给了的由调用方确认。
 	 * 正文里另有自己状态的部分（不算进这个值的）要自己标 `data-unsaved`。
 	 */
 	unsaved?: boolean;
@@ -206,8 +209,23 @@ export function Dialog({
 	const hostRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const requestClose = () => {
+		if (
+			unsaved !== undefined ||
+			!panelRef.current ||
+			!holdsLongEdit(panelRef.current)
+		) {
+			onClose?.();
+			return;
+		}
+		void confirmDiscard(t).then((ok) => {
+			if (ok) onCloseRef.current?.();
+		});
+	};
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
+	const requestCloseRef = useRef(requestClose);
+	requestCloseRef.current = requestClose;
 	// 触发者要在提交之前取：内容里的 autoFocus 在子元素提交时就抢走焦点，早于下面的 layout effect。
 	// 打开那次渲染里记下（关闭时清掉），对话框随打开才挂载（`open` 恒为 true）也成立。
 	const openerRef = useRef<HTMLElement | null | undefined>(undefined);
@@ -240,7 +258,7 @@ export function Dialog({
 			if (!isTopModal(host)) return;
 			// 输入法组字中的 Esc 是取消组字，不是关对话框
 			if (e.key === "Escape") {
-				if (!isImeKeyEvent(e)) onCloseRef.current?.();
+				if (!isImeKeyEvent(e)) requestCloseRef.current();
 			} else trapTab(e, panel);
 		};
 		window.addEventListener("keydown", onKey);
@@ -265,7 +283,7 @@ export function Dialog({
 					tabIndex={-1}
 					aria-label={t("common.close")}
 					className="absolute inset-0 bg-scrim backdrop-blur-[3px]"
-					onClick={onClose}
+					onClick={requestClose}
 				/>
 			) : (
 				<div
@@ -301,7 +319,7 @@ export function Dialog({
 							box="sm"
 							label={t("common.close")}
 							className="-mt-0.5 rounded-full! bg-inset"
-							onClick={onClose}
+							onClick={requestClose}
 						/>
 					)}
 				</div>

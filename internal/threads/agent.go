@@ -1638,6 +1638,10 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 		s.dispatchLocked(t, frame)
 		return nil
 	}
+	if p != nil && p.recall {
+		// 撤回的一步不排队：就绪后要先撤回完才放行队列，排在里面就互相等着。没做完的留有记录，就绪时重新来（recallFirstLocked）
+		return errf("agent_error", undeliveredError)
+	}
 	if len(t.queue) >= queueLimit {
 		return errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}

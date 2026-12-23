@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -181,5 +182,25 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 				assert.NotContains(t, d.Conflicts[0].State, attShot, "被禁的图不放回")
 			}
 		})
+	}
+}
+
+// agent 就绪之前补放的排队区变化不能把补撤回卡住：它的查询若排在就绪前的队列里，就绪后的补撤回又等着它，主人的命令就一直发不出去。
+func TestQueueUpdateBeforeReadyDoesNotBlock(t *testing.T) {
+	q := newQueueScene(t)
+	q.redact()
+	q.th.mu.Lock()
+	q.th.settled = false
+	q.th.agent = nil
+	q.th.mu.Unlock()
+	update, _ := json.Marshal(map[string]any{"type": "queue_update", "steering": []any{map[string]any{"id": "s1", "text": "look", "images": []any{map[string]any{"type": "image", "data": "D", "mimeType": "image/png"}}}}, "followUp": []any{}})
+	q.s.onFrame(q.ctx, q.th, q.th.orbID, update)
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))
+	q = q.reconnect(func() {})
+	for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+		if m.Type == "get_queue" {
+			q.answer(m, map[string]any{"steering": []any{}, "followUp": []any{}})
+		}
 	}
 }

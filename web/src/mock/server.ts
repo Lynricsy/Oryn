@@ -62,6 +62,7 @@ import {
 	buildM96Transcripts,
 	buildMainTranscript,
 	buildToolZooTranscript,
+	DESKTOP_THREADS,
 	projects as fixtureProjects,
 	runners as fixtureRunners,
 	threads as fixtureThreads,
@@ -1646,6 +1647,26 @@ export class MockServer {
 				} as unknown as SessionState["model"],
 				...mockSpeedCaps(M96_ROLE_THREAD_MODEL.provider),
 			});
+		// 发送前压缩：上下文过了触发线、提示缓存已冷的线程
+		const coldState = this.states.get(DESKTOP_THREADS.takenOver);
+		if (coldState) {
+			this.cacheTouchedAt.set(
+				DESKTOP_THREADS.takenOver,
+				Date.now() - 40 * 60_000,
+			);
+			this.states.set(DESKTOP_THREADS.takenOver, {
+				...coldState,
+				contextUsage: { tokens: 236_000, contextWindow: 400_000, percent: 59 },
+				pendingColdCompaction: {
+					method: "spotlight",
+					methods: ["spotlight", "shake"],
+					reason: "expired",
+					targetTokens: 64_000,
+					contextTokens: 236_000,
+					thresholdTokens: 200_000,
+				},
+			});
+		}
 		try {
 			if (globalThis.localStorage?.getItem("oryn.debug") === "1")
 				(globalThis as { __orynMock?: MockServer }).__orynMock = this;
@@ -6378,6 +6399,11 @@ export class MockServer {
 					undefined,
 					"managed_by_oryn",
 				);
+			case "cancel_pending_cold_compaction":
+				this.states.set(threadId, { ...state, pendingColdCompaction: null });
+				return this.respond(socket, threadId, id, type, {
+					cancelled: Boolean(state.pendingColdCompaction),
+				});
 			case "set_thinking_level": {
 				const level = String(frame.level);
 				// auto 时实际生效的级别不变（真实 omp 由模型自己挑），只改配置值
@@ -6669,6 +6695,7 @@ export class MockServer {
 				this.composer.learn(threadId, String(frame.message ?? ""));
 				// 主人在 Bot 主线上发出消息：结束它的首轮（M49）
 				this.bots.endFirstRun(threadId);
+				await this.runPendingCompaction(threadId);
 				await this.runPrompt(threadId, message);
 				return;
 			}
@@ -6830,6 +6857,35 @@ export class MockServer {
 	}
 
 	/** fakeomp 风格的一轮：流式帧 + 条目复制。 */
+	/** 发送前的那次压缩：与真 Core 一致，在 agent_start 之前执行。 */
+	private async runPendingCompaction(threadId: string) {
+		const state = this.states.get(threadId);
+		const pending = state?.pendingColdCompaction;
+		if (!state || !pending) return;
+		this.frame(threadId, {
+			type: "auto_compaction_start",
+			reason: "idle",
+			action: pending.method,
+		});
+		await sleep(this.delay * 8);
+		const tokens = pending.targetTokens ?? 64_000;
+		this.states.set(threadId, {
+			...state,
+			pendingColdCompaction: null,
+			contextUsage: {
+				tokens,
+				contextWindow: 400_000,
+				percent: (tokens / 400_000) * 100,
+			},
+		});
+		this.frame(threadId, {
+			type: "auto_compaction_end",
+			action: pending.method,
+			aborted: false,
+			willRetry: false,
+		});
+	}
+
 	async runPrompt(
 		threadId: string,
 		text: string,

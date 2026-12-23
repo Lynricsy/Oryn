@@ -13,9 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -228,6 +230,55 @@ func TestEgressResolverLinkedGitToken(t *testing.T) {
 
 	require.NoError(t, l.st.Close())
 	assert.Equal(t, "<denied>", get("team/core"))
+}
+
+// 写连接被占住（写事务卡在磁盘上）时，出站代理为一次请求做的判定与取凭据照常完成：AI 同意、模型密钥、git 令牌、记忆调用方。
+func TestEgressResolverDuringWriteStall(t *testing.T) {
+	ctx := context.Background()
+	l := newLinkedStore(t)
+	a := l.project("app", repoURL("https://gitlab.com/team/app"))
+	b := l.project("core", repoURL("https://gitlab.com/team/core"))
+	o := l.orb(a)
+	l.mount(o, b, "core")
+	tid := ids.Thread()
+	require.NoError(t, l.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: tid, ProjectID: &a, OrbID: &o, Title: "t", TitleSource: "auto",
+		State: "idle", SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "work"}))
+	const recipient = "model:gw@a.example.com"
+	require.NoError(t, l.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := l.st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: new(int64(1)), Recipients: `["` + recipient + `"]`})
+	require.NoError(t, err)
+	box, err := secrets.New(make([]byte, 32))
+	require.NoError(t, err)
+	v := secrets.NewVault(l.st, box)
+	key, err := v.Put(ctx, "omp/models/gw/apiKey", secrets.ModeProxy, "sk-one", nil)
+	require.NoError(t, err)
+	_, err = v.Put(ctx, secrets.GitTokenName("gitlab.com"), secrets.ModeProxy, "gtok", nil)
+	require.NoError(t, err)
+	r := egressResolver{s: &Service{st: l.st, secrets: v, aiConsent: aiconsent.NewGate(l.st)}, orbID: o}
+
+	tx, err := l.st.DB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	done := make(chan struct{})
+	// 先放开写连接、等读取结束再返回：失败时不留下还在用库的协程
+	defer func() { _ = tx.Rollback(); <-done }()
+	go func() {
+		defer close(done)
+		assert.NoError(t, r.AIConsent(recipient))
+		val, _, ok := r.SecretByID(key.ID)
+		assert.True(t, ok)
+		assert.Equal(t, "sk-one", val)
+		tok, ok := r.GitToken("gitlab.com", "team/core")
+		assert.True(t, ok)
+		assert.Equal(t, "gtok", tok)
+		c, err := r.Caller(tid)
+		assert.NoError(t, err)
+		assert.Equal(t, tid, c.ThreadID)
+	}()
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Error("出站判定排在写事务后面")
+	}
 }
 
 // M53：挂载了某个项目的 orb 在该项目门禁变化时一起作废出站策略缓存。

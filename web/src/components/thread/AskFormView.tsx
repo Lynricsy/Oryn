@@ -50,7 +50,12 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import { type AskField, secrecyOf, useAskDraft } from "../../state/ask-drafts";
+import {
+	type AskField,
+	secrecyOf,
+	useAskDraft,
+	withOptions,
+} from "../../state/ask-drafts";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -919,10 +924,15 @@ function draftFieldOf(
 ): AskField {
 	const prompts = fieldPrompts(doc, field);
 	const label = prompts[0] ?? field.name;
-	const secrecy = secrecyOf(
-		...prompts,
-		field.name,
-		field.kind === "text" ? field.placeholder : "",
+	const secrecy = withOptions(
+		secrecyOf(
+			...prompts,
+			field.name,
+			field.kind === "text" ? field.placeholder : "",
+		),
+		field.kind === "choice"
+			? field.options.map((o) => richNodesToPlainText(o.label))
+			: [],
 	);
 	return {
 		id: field.name,

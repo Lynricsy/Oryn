@@ -4,9 +4,11 @@
  * `Mod+Enter` 提交，`Esc` 取消；正文超过 4000 字禁用提交。提交成功后由调用方收起；提交在途时又补写了字，框留着，只剩补写的部分。
  * 提交失败时框还在就把原因写在框里；框已经收起或换到别的元素，那条评论留在查看器的「没发出」列表里（`unsent-comments.ts`）。
  */
+
 import {
 	type KeyboardEvent,
 	type ReactNode,
+	type RefObject,
 	useEffect,
 	useRef,
 	useState,
@@ -19,7 +21,9 @@ import {
 } from "../../api/artifact-queries";
 import { runeCount } from "../../lib/artifacts/editable";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
+import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
+import { useUnsaved } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
@@ -97,7 +101,10 @@ export function CommentBox({
 	bounds,
 	onDone,
 	onCancel,
+	bodyRef,
 }: {
+	/** 调用方要在收起时留住没提交的字：这里写当前内容，已在途的那份不算 */
+	bodyRef?: RefObject<string>;
 	artifactId: string;
 	anchor: ArtifactCommentAnchor;
 	/** 点击处（容器坐标）。 */
@@ -119,6 +126,11 @@ export function CommentBox({
 
 	const live = useRef({ anchor, body });
 	live.current = { anchor, body };
+	if (bodyRef)
+		bodyRef.current =
+			create.isPending && create.variables.anchor === anchor
+				? restOf(body, create.variables.body)
+				: body;
 	const mounted = useRef(false);
 	useEffect(() => {
 		mounted.current = true;
@@ -136,6 +148,15 @@ export function CommentBox({
 		if (create.isPending) setBody(restOf(body, create.variables.body));
 	}
 
+	useUnsaved(body.trim() !== "");
+	/** 主人要收起评论框：写了字先确认。 */
+	const cancel = () => {
+		if (body.trim() === "") onCancel();
+		else
+			void confirmDiscard(t).then((ok) => {
+				if (ok) onCancel();
+			});
+	};
 	const submit = () => {
 		if (!ok) return;
 		const text = body.trim();
@@ -204,7 +225,7 @@ export function CommentBox({
 					if (e.key === "Escape") {
 						e.preventDefault();
 						e.stopPropagation();
-						onCancel();
+						cancel();
 					} else if (isSubmitKey(e)) {
 						e.preventDefault();
 						submit();
@@ -220,7 +241,7 @@ export function CommentBox({
 			<div className="flex items-center gap-2">
 				<CommentCount body={body} />
 				<span className="flex-1" />
-				<Button size="sm" variant="ghost" onClick={onCancel}>
+				<Button size="sm" variant="ghost" onClick={cancel}>
 					{t("common.cancel")}
 				</Button>
 				<Button

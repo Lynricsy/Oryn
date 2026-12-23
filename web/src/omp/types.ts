@@ -82,6 +82,11 @@ export type GoalModeState = NonNullable<RpcSessionState["goal"]>;
 export type ContextUsage = NonNullable<RpcSessionState["contextUsage"]>;
 export type OmpModel = NonNullable<RpcSessionState["model"]>;
 
+/** 下一条用户消息之前会先执行的压缩（`get_state.pendingColdCompaction`）。 */
+export type PendingColdCompaction = NonNullable<
+	SessionState["pendingColdCompaction"]
+>;
+
 /**
  * 下一次请求在 prompt cache 里能找到什么（Core `PromptCacheStatus`，见 oryn-core `modes/rpc/wire/state.ts`）。
  * Core 19.2 起 `get_session_stats` 在运行时把它展开到应答上（rpc-mode 的 `{ ...stats, promptCache }`），

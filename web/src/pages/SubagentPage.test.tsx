@@ -1,6 +1,7 @@
 /**
  * 子 agent 整页：只渲染该子 agent 自己会话的转录（主会话同一套构建），输入坞发引导；agent 不可查询时只读。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -11,6 +12,7 @@ import type * as AttachmentsLib from "../lib/attachments";
 import type { Attachment } from "../lib/attachments";
 import type * as ImagesLib from "../lib/images";
 import type { PreparedImage } from "../lib/images";
+import { clearKeptDrafts } from "../state/kept-drafts";
 import { getThreadStore, indexStore, resetThreadStores } from "../state/stores";
 import type { ThreadViewState } from "../state/thread-reducer";
 import { uiStore } from "../state/ui";
@@ -139,6 +141,7 @@ const steerBox = () =>
 	screen.getByRole("textbox", { name: i18n.t("subagent.steer") });
 
 beforeEach(() => {
+	clearKeptDrafts();
 	resetThreadStores();
 	uiStore.getState().close();
 	cmd.mockReset();

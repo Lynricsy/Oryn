@@ -72,6 +72,7 @@ export function CommentEditorDialog({
 	return (
 		<Dialog
 			open
+			unsaved={isDirty(body)}
 			onClose={() => void cancel()}
 			title={t("review.dialogTitle")}
 			footer={

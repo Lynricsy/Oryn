@@ -954,6 +954,15 @@ function handleUiRequest(
 	}
 }
 
+/** 新回合或压缩开始：发送前的那次压缩已经执行或不再欠着，标记立即撤下（回合结束重取 state 再给出新的判定）。 */
+function withoutPendingCompaction(
+	state: ThreadViewState["state"],
+): ThreadViewState["state"] {
+	return state?.pendingColdCompaction
+		? { ...state, pendingColdCompaction: null }
+		: state;
+}
+
 /** 应用一条实时 omp 帧。 */
 export function applyFrame(
 	s: ThreadViewState,
@@ -966,6 +975,7 @@ export function applyFrame(
 			// 新一轮开始：上一轮的输入预测作废
 			return {
 				...s,
+				state: withoutPendingCompaction(s.state),
 				running: true,
 				lastPromptResult: null,
 				composerPrediction: [],
@@ -1066,6 +1076,7 @@ export function applyFrame(
 		case "auto_compaction_start":
 			return {
 				...s,
+				state: withoutPendingCompaction(s.state),
 				compaction: {
 					kind: "auto",
 					reason: str(f.reason),
@@ -1073,7 +1084,11 @@ export function applyFrame(
 				},
 			};
 		case "auto_compaction_end": {
-			const next = { ...s, compaction: null };
+			const next = {
+				...s,
+				state: withoutPendingCompaction(s.state),
+				compaction: null,
+			};
 			if (f.aborted === true)
 				return pushNotice(
 					next,

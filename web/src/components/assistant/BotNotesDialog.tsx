@@ -93,7 +93,11 @@ export function BotNotesDialog({
 						aria-label={t("mainline.notes.title")}
 						aria-invalid={over || undefined}
 						value={text}
-						onChange={(e) => onDraft(e.target.value)}
+						data-draft-kept=""
+						onChange={(e) =>
+							// 改回原样 = 没写过
+							onDraft(e.target.value === saved ? null : e.target.value)
+						}
 					/>
 				)}
 				<ErrorText error={notes.error ?? put.error} />
