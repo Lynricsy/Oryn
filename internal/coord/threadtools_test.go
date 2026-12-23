@@ -344,3 +344,25 @@ func TestAssistantPromptThirdLayer(t *testing.T) {
 	assert.NotContains(t, sp, "oryn{op")
 	assert.NotContains(t, sp, "confirmation")
 }
+
+// 线程还没启动、只有消息排着时，助手与协调者的停止什么也不停，如实说明有几条在等、只有主人能取回；消息照常送达。
+func TestAbortThreadReportsWaiting(t *testing.T) {
+	e := newEnv(t, false)
+	e.c.SetReadSecrets(fakeReadSecrets{}, fakeReadSecrets{})
+	asst := e.assistant()
+	sp := e.space("Alpha", "")
+	chat := e.spaceChat(sp)
+	e.orbs.Hold(true)
+	id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"hi"}`, true))["threadId"].(string)
+	for who, res := range map[string]map[string]any{
+		"助手":  details(t, e.call(asst, ToolOryn, `{"op":"abort_thread","args":{"threadId":"`+id+`"}}`, true)),
+		"协调者": details(t, e.call(chat, ToolAbortThread, abortArgs(id, "不要了"), true)),
+	} {
+		assert.Equal(t, false, res["stopped"], who)
+		assert.EqualValues(t, 1, res["waiting"], who)
+		assert.Contains(t, res["note"], "Only the owner can take them back", who)
+	}
+	e.orbs.Hold(false)
+	e.orbs.Release(*e.row(id).OrbID)
+	require.Eventually(t, func() bool { r := e.row(id); return r.State == threads.StateIdle && r.LeafEntryID != nil }, 30*time.Second, 20*time.Millisecond)
+}

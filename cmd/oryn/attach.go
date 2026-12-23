@@ -91,8 +91,11 @@ type attacher struct {
 	plan        json.RawMessage // 未决的 plan_proposal 帧（nil = 无）
 	planPrinted bool
 
-	turn    turnView // 当前回合与该停哪一个（abort.go）
-	askTurn bool     // 收到快照之前用户要求过停止
+	turn turnView // 当前回合与该停哪一个（abort.go）
+	// waiting 是还没送出的消息；listed 是上次 /abort 列给用户看的，再输入一次就取回这些；recallID 是等着应答的取回请求。
+	waiting, listed []apigen.WaitingMessage
+	recallID        string
+	askTurn         bool // 收到快照之前用户要求过停止
 
 	state       string
 	queuedCount int // 来自 queue_update 的待投递队列总数（忙时空回车走 abort_and_deliver_queue）
@@ -269,9 +272,10 @@ type snapshotMsg struct {
 	TranscriptRev int64         `json:"transcriptRev"`
 	FullReplay    bool          `json:"fullReplay"`
 	Agent         struct {
-		PendingUI    []json.RawMessage   `json:"pendingUi"`
-		PlanProposal json.RawMessage     `json:"planProposal"`
-		Turn         *apigen.RunningTurn `json:"turn"`
+		PendingUI    []json.RawMessage       `json:"pendingUi"`
+		PlanProposal json.RawMessage         `json:"planProposal"`
+		Turn         *apigen.RunningTurn     `json:"turn"`
+		Waiting      []apigen.WaitingMessage `json:"waiting"`
 	} `json:"agent"`
 }
 
@@ -332,6 +336,7 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		}
 		a.setPlan(s.Agent.PlanProposal)
 		a.turn.set(s.Agent.Turn, time.Now())
+		a.waiting = s.Agent.Waiting
 		a.tellTurn()
 		a.setState(string(s.Thread.State))
 		if a.lastSeq >= a.snapSeq {
@@ -357,6 +362,13 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 	case "plan.resolved":
 		if mine {
 			a.setPlan(nil)
+		}
+	case "agent.waiting":
+		if mine {
+			var u apigen.WsServerAgentWaiting
+			if json.Unmarshal(m.Raw, &u) == nil {
+				a.waiting = u.Waiting
+			}
 		}
 	case "agent.turn":
 		if mine {
@@ -394,6 +406,9 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			Success bool   `json:"success"`
 			Error   string `json:"error"`
 			Code    string `json:"code"`
+		}
+		if mine && a.recalled(m) {
+			break
 		}
 		if mine && cancelledNext(m.Response) {
 			a.endLine()

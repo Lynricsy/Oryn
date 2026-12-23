@@ -5549,6 +5549,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
 - **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。
   - 不向 agent 发任何东西。还没写出的在一个写事务里全部结清为 `returned`、正文与附件放到输入框上方；出错回 `error`，一条不动。已经写给 agent 的一律答 `handed_over`：不知道它在 agent 的队列里、正在跑还是已经结束，也不给出回合。
+  - 带 `orynTurn` 的停止只停那个回合，不影响还在等的消息，控制面重启后也一样；`queue_clear` 才连它们一起清。停下之后还在等的列在输入框上方，可以取回。命令行（`oryn thread abort`、attach 的 `/abort`）在没有回合时先列出、确认后取回；助手与协调者的 `abort_thread` 不能取回，只回 `waiting` 条数。
   - 按键生效：断线补发、重复请求结果相同，期间新发的不受影响，重启后也不续投。目标、访谈、循环开场的新线程取回任务原文，开场模式不再开启。
   - `dispatched: true` 是助手、协调者或定时派来的：一起取回但不放进输入框，派发方收到失败的终态回报。送给协调对话的收件与终态回报不列出。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
