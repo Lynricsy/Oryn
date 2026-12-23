@@ -174,6 +174,7 @@ import {
 	cancelPendingCompaction,
 	usePendingCompaction,
 } from "./PendingCompaction";
+import { RecallNotices } from "./RecallNotices";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
 import { SuggestionStrip } from "./SuggestionStrip";
@@ -1795,6 +1796,7 @@ export const Composer = memo(function Composer({
 			)}
 			<RoleTrack threadId={threadId} anchorRef={rootRef} />
 			{!expanded && popovers}
+			<RecallNotices threadId={threadId} />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip

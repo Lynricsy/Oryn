@@ -181,6 +181,9 @@ type Service struct {
 	nextID atomic.Uint64
 	// cmdIDPrefix 见 newCmdIDPrefix。
 	cmdIDPrefix string
+	// recallWait 见 defaultRecallWait；beforeNote 是用例的暂停点：消息通过了最后一次检查、还没落盘写出（持有 t.mu）。
+	recallWait time.Duration
+	beforeNote func()
 
 	events eventQueue
 
@@ -256,6 +259,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
 		cmdIDPrefix: newCmdIDPrefix(),
+		recallWait:  defaultRecallWait,
 		threads:     map[string]*thread{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
@@ -577,8 +581,6 @@ type thread struct {
 	// oryn_select_model{role:"default"} + set_thinking_level），持久化在 threads.startup_frames 中，
 	// 在下次 onReadyLocked 优先于普通队列下发并在确认后清除（不进入 queue、不阻塞静止停机、不唤醒离线主线）。
 	pendingModelSync []json.RawMessage
-	// sentRefs 是写进 agent 流、模型可能还没读到的带附件的消息：又有打码时据此撤回，见 withheld_delivery.go。
-	sentRefs []sentMessage
 	// recallMu 让撤回逐次进行；先于 mu 取得。
 	recallMu sync.Mutex
 	// recalling 为真时 agent 刚就绪、正在撤回断连期间打了码的排队消息：其余命令排队，撤回完再下发（见 recallFirstLocked）。

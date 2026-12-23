@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -149,14 +150,16 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // swatch 是一张纯色 PNG；hueOf 按像素认回来。
-func swatch(name string) []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 220, 220))
+func swatch(name string) []byte { return swatchOf(name, 220) }
+
+func swatchOf(name string, size int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for i := range img.Pix {
 		img.Pix[i] = 255
 	}
 	c := hues[name]
-	for y := range 220 {
-		for x := range 220 {
+	for y := range size {
+		for x := range size {
 			img.Set(x, y, c)
 		}
 	}
@@ -172,6 +175,13 @@ func hueOf(url string) string {
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return "坏的 base64"
+	}
+	if strings.Contains(url[:min(len(url), 40)], "image/webp") { // 标准库解不开
+		cmd := exec.Command("magick", "webp:-", "png:-")
+		cmd.Stdin = bytes.NewReader(raw)
+		if raw, err = cmd.Output(); err != nil {
+			return "解不开 WebP：" + err.Error()
+		}
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -202,7 +212,8 @@ type steerRig struct {
 	att map[string]string
 }
 
-func newSteerRig(t *testing.T, subs string) *steerRig {
+// newSteerRig 默认不让 omp 把图片转成 WebP；给了 webp 就照真实环境转。
+func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
@@ -210,7 +221,7 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

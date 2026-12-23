@@ -616,7 +616,7 @@ func TestE2EWithheldQueuedRealOmp(t *testing.T) {
 	}{
 		{"后续消息", "followUp", true, false, []string{"green"}},
 		{"插话", "steer", true, false, []string{"green"}},
-		{"控制面重启过", "followUp", true, true, []string{}},
+		{"控制面重启过", "followUp", true, true, []string{"green"}},
 		{"没有打码", "followUp", false, false, []string{"red", "green"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -667,6 +667,15 @@ func TestE2EWithheldQueuedRealOmp(t *testing.T) {
 			assert.FileExists(t, filepath.Join(dir, cat.ID, "cat.png"))
 			close(r.llm.gate(next))
 			r.idle()
+			rows, err := r.srv.Store.Q.ListEntriesAfter(t.Context(), db.ListEntriesAfterParams{ThreadID: r.id, Limit: 1000})
+			require.NoError(t, err)
+			sent := 0
+			for _, e := range rows {
+				if bytes.Contains(e.Payload, []byte(`"role":"user"`)) && bytes.Contains(e.Payload, []byte(text)) {
+					sent++
+				}
+			}
+			assert.Equal(t, 1, sent, "消息只送到一次")
 			if tc.redact {
 				return
 			}

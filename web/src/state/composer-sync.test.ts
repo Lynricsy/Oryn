@@ -73,7 +73,7 @@ function fakeServer() {
 		sentDevice: s.row.sentDevice || undefined,
 		updatedAt: 1,
 		conflicts: s.conflicts,
-		withheld: { rev: 0, items: [] },
+		withheld: { rev: 0, items: [], redactions: [], recalls: [] },
 	});
 	const fetchMock = vi.fn(
 		async (input: Request | string, init?: RequestInit) => {

@@ -35,6 +35,8 @@ const (
 	CodeInvalidComposerDraft = "invalid_composer_draft"
 	// CodeComposerConflictNotFound 表示冲突副本不存在（404）。
 	CodeComposerConflictNotFound = "composer_conflict_not_found"
+	// CodeRecallNotFound 表示没有这条有结果的撤回（404）。
+	CodeRecallNotFound = "recall_not_found"
 
 	// maxComposerText 是输入框草稿正文的字节数上限（256 KiB）。
 	maxComposerText = 256 << 10
@@ -323,6 +325,9 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 		s.composerSink(threadID, res.Draft.Rev, in.Device, cause)
 	}
 	s.notifyWithheld(ctx, &w, in.Device)
+	if len(w.touched) > 0 {
+		res.Draft.Withheld.Recalls = s.awaitRecall(ctx, threadID)
+	}
 	return res, nil
 }
 

@@ -5536,6 +5536,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
 |`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device, replaces?}` → `{saved, conflictId?, draft}`|
+|`DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey}`|`dismissWithheldRecall`|主人看过一条撤回结果 → 204；没有，或还在撤回 → 404 `recall_not_found`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
 
 - **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
@@ -5566,7 +5567,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 |接口|operationId|说明|
 |---|---|---|
-|`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items, redactions}`，应答时已落盘|
+|`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items, redactions, recalls}`，应答时已落盘；已经交给 agent 的最多等 3 秒撤回结果（见「撤回结果」）|
 |`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|确认发送 `refs` 这一份：`{refs, marks, seenRev, device}`，只对列出的标记生效；之后又有过打码 → 409 `withheld_changed`（带最新记录），整个不生效。带 `withdraw: true` 时是放弃没有画完的打码，点名的标记从全部同源版本上作废|
 |`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
@@ -5586,8 +5587,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **放弃**：只能作废没画完的打码；放弃之后那份副本却还是传完了，算一次新的打码。
 - **并发**：写事务彼此串行，打码、确认、登记副本不论谁先到结果相同。撤销过的标记留有墓碑，迟到或重放的登记不会让它复活。`rev` 只增不减，客户端丢弃比手上旧的应答。
 - **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，以及别的带 `images` 的命令（`btw`、`btw_aside`），`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次（助手与 Space 对话相同）：写进 agent 流的那一刻、附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍然发出，只去掉不可发送的附件与内联图片：无关的附件照常投递，内联图片按 `images[].orynRef`（附件 id、文件库文件 id 或条目 key，交给 agent 前删除）判断，没有这个字段的来源不明、一并去掉；正文里 `[Image #n]`、`[Attachment #n: …]` 的编号对到剩下的附件，附件块之前按主人的界面语言写明去掉了哪些文件、原因与怎样补发，并推一条 `notice`。受理时也查 `orynRef`。
-- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；控制面重启后对不上来源的内联图保守去掉。断连、控制面重启期间的打码在 agent 就绪、放行其它命令之前补撤回；Core 排队区变化（`queue_update`）时也重新判定。撤回一条之前先落盘（`recalled_messages`），移走与重发都带幂等键，应答丢失或中途退出后接着做，不丢也不重复。Core 的队列编号每个进程从头数，所以只对原来那个进程撤回和补发；它已经换了的不自动重发：确定移走了的，正文与没被禁的附件作为一份冲突副本放在输入框上方（`device` 为 `recalled-<id>-main`，不计入保留份数），由主人取回、复制或丢弃；无从确认的只说明可能已经读到。没有交出去的附件，orb 里的投递副本一并删除。模型已经读到的、以及发给子 agent 的引导收不回来。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 5 个操作一律被拒。
+- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；带附件或内联图的消息写出之前先落盘（`sent_images`：正文、来源、Core 进程；排进队列后再记队列 id 与转码后的字节摘要），撤回与重启后都按它认图；没有记录、内容又认不出的内联图一律去掉并写明是第几张，不按附件顺序猜。断连、控制面重启期间的打码在 agent 就绪、放行其它命令之前补撤回；Core 排队区变化（`queue_update`）时也重新判定。撤回一条之前先落盘（`recalled_messages`），移走与重发都带幂等键，应答丢失或中途退出后接着做，不丢也不重复。Core 的队列编号每个进程从头数，所以只对原来那个进程撤回和补发；它已经换了的不自动重发：确定移走了的，正文与没被禁的附件作为一份冲突副本放在输入框上方（`device` 为 `recalled-<id>-main`，不计入保留份数），由主人取回、复制或丢弃；无从确认的只说明可能已经读到。没有交出去的附件，orb 里的投递副本一并删除。模型已经读到的、以及发给子 agent 的引导收不回来。
+- **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的一律如此）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 6 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
 - **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
 - **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。

@@ -581,6 +581,11 @@ export function refreshComposer(threadId: string): void {
 	void load(threadId);
 }
 
+/** 重取一份正在同步的草稿与不可发送记录。 */
+export function refetchComposerDraft(threadId: string): void {
+	if (recs.has(threadId)) void load(threadId);
+}
+
 /** 处理 `composer.draft` 推送；`null` = 连接（重新）建立，重取全部在同步的线程。 */
 export function onComposerDraftEvent(msg: DraftEvent | null): void {
 	if (msg === null) {
