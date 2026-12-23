@@ -1241,7 +1241,7 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 		t.unsynced = false
 		s.resetLiveLocked(t)
 		s.broadcastLiveResetLocked(t, true)
-		s.releaseHeldLocked(ctx, t)
+		_ = s.releaseHeldLocked(ctx, t) // 已记日志，仍暂持
 		if !s.recompute(ctx, t) {
 			s.publish(ctx, t.id)
 		}
