@@ -205,6 +205,30 @@ func TestStaleStateKeepsTurn(t *testing.T) {
 	assert.Equal(t, "B", g.turn())
 }
 
+// 查询途中报过的回合已经结束，或之后的变化没有收到（丢帧）：都不留下旧标识，下一个回合开始后停得住的是它。
+func TestEndedTurnNotKept(t *testing.T) {
+	const idle = `{"isStreaming":false,"isSettled":true,"orynTurn":null}`
+	g := newStopFixture(t)
+	g.s.refreshState(g.th)
+	ask := g.next(`"get_state"`)
+	g.coreTurn("A")
+	g.coreTurn("")
+	g.respond(g.th, ask, true, idle)
+	assert.Nil(t, g.snapshotTurn(), "开始又结束了")
+
+	g.s.refreshState(g.th)
+	ask = g.next(`"get_state"`)
+	g.coreTurn("B")
+	g.s.onFramesLost(g.ctx, g.th) // B 结束的那一帧丢了
+	g.respond(g.th, ask, true, `{"isStreaming":true,"orynTurn":"B"}`)
+	g.respond(g.th, g.next(`"get_state"`), true, idle)
+	assert.Nil(t, g.snapshotTurn(), "以丢帧之后重新问到的为准")
+
+	g.coreTurn("C")
+	assert.Equal(t, CodeTurnChanged, errCode(g.s.Command(g.ctx, g.th.id, []byte(`{"type":"abort","orynTurn":"B"}`), noReply)))
+	assert.Equal(t, "C", g.turn())
+}
+
 // 旧 Core 丢过帧：缺口里可能换过回合，先前的标识作废。
 func TestOldCoreTurnLostOnGap(t *testing.T) {
 	g := newStopFixture(t)
