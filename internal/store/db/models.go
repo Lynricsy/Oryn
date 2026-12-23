@@ -2137,6 +2137,17 @@ type StatsState struct {
 	Value string `json:"value"`
 }
 
+type SubagentSteer struct {
+	Key        string `json:"key"`
+	ThreadID   string `json:"threadId"`
+	SubagentID string `json:"subagentId"`
+	Message    string `json:"message"`
+	Refs       string `json:"refs"`
+	ImageRefs  string `json:"imageRefs"`
+	Settled    int64  `json:"settled"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
 type SwapOp struct {
 	ID             string  `json:"id"`
 	Kind           string  `json:"kind"`

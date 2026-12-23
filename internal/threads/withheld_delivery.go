@@ -351,6 +351,9 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 		refs = slices.DeleteFunc(refs, func(r string) bool { return slices.Contains(held, r) })
 		images = frameImageRefs(frame)
 	}
+	if typ == "steer_subagent" {
+		return s.noteSteerLocked(ctx, t, frame, refs, images, p)
+	}
 	if len(refs) > 0 || len(images) > 0 {
 		m := sentMessage{text: strings.TrimSpace(frameText(frame)), imageRefs: images, refs: refs}
 		if p != nil {
@@ -402,11 +405,17 @@ func (s *Service) recallWithheld(threadID string) {
 		return
 	}
 	t.mu.Lock()
-	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady && (!t.settled || len(t.sentRefs) > 0)
+	ready := t.agentReady() && s.orbState(t.orbID) == orbStateReady
+	queued := ready && (!t.settled || len(t.sentRefs) > 0)
 	t.mu.Unlock()
-	if pending {
-		s.go_(func(ctx context.Context) { s.recallQueued(ctx, t) })
-	}
+	s.go_(func(ctx context.Context) {
+		t.recallMu.Lock()
+		defer t.recallMu.Unlock()
+		if queued {
+			s.recallQueued(ctx, t)
+		}
+		s.recallSteers(ctx, t, ready)
+	})
 }
 
 type coreQueued struct {
@@ -415,9 +424,8 @@ type coreQueued struct {
 	Images []json.RawMessage `json:"images"`
 }
 
+// recallQueued 撤回主会话排队的消息。调用方持有 t.recallMu。
 func (s *Service) recallQueued(ctx context.Context, t *thread) {
-	t.recallMu.Lock()
-	defer t.recallMu.Unlock()
 	_, data, err := s.call(ctx, t, []byte(`{"type":"get_queue"}`))
 	if err != nil {
 		slog.Warn("threads: 读取 agent 的排队消息失败", "thread", t.id, "err", err)
