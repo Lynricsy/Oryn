@@ -4247,6 +4247,30 @@ func (e OrbPoolState) Valid() bool {
 	}
 }
 
+// Defines values for OrbPressureKind.
+const (
+	OrbPressureCPU    OrbPressureKind = "cpu"
+	OrbPressureDisk   OrbPressureKind = "disk"
+	OrbPressureMemory OrbPressureKind = "memory"
+	OrbPressureTmp    OrbPressureKind = "tmp"
+)
+
+// Valid indicates whether the value is a known member of the OrbPressureKind enum.
+func (e OrbPressureKind) Valid() bool {
+	switch e {
+	case OrbPressureCPU:
+		return true
+	case OrbPressureDisk:
+		return true
+	case OrbPressureMemory:
+		return true
+	case OrbPressureTmp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbProcessOwnerKind.
 const (
 	OrbProcAgent      OrbProcessOwnerKind = "agent"
@@ -17308,6 +17332,9 @@ type OrbMetricSample struct {
 	NetRxBytes int64   `json:"netRxBytes"`
 	NetTxBytes int64   `json:"netTxBytes"`
 
+	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
 }
@@ -17359,6 +17386,10 @@ type OrbPortalPublic struct {
 	// ExpiresAt UTC 毫秒时间戳
 	ExpiresAt TimestampMs `json:"expiresAt"`
 }
+
+// OrbPressureKind 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+// `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
+type OrbPressureKind string
 
 // OrbProcTop defines model for OrbProcTop.
 type OrbProcTop struct {

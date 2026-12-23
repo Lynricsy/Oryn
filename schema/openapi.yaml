@@ -23293,6 +23293,17 @@ components:
           description: 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报
         netRxBytes: { type: integer, format: int64 }
         netTxBytes: { type: integer, format: int64 }
+        pressure:
+          type: array
+          items: { $ref: '#/components/schemas/OrbPressureKind' }
+          description: 持续紧张的资源；没有时省略。旧 orbd 不上报
+    OrbPressureKind:
+      type: string
+      enum: [cpu, memory, tmp, disk]
+      x-enum-varnames: [OrbPressureCPU, OrbPressureMemory, OrbPressureTmp, OrbPressureDisk]
+      description: |
+        按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+        `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
     OrbProcessOwner:
       type: object
       required: [kind]
