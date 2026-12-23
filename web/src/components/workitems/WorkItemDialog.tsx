@@ -3,7 +3,8 @@
  * - 头部：状态点 + 状态、「在等你」、在等什么 / 关闭说明、谁建的、最近活动；「编辑」就地改标题、完成标准、说明。
  * - 改状态：按当前状态给可去的状态。等待必须写单行的等什么（200 字以内），取消必须写理由。关闭被守卫拦下（409
  *   `item_has_open_work`）时列出未完成的工作（取事项现算的 `openWork`，错误体带了就用错误体的），并给「仍要关闭（写理由）」，
- *   以 `force` + 理由再提交；`expectedVersion` 不符（409 `item_changed`）时提示刷新，刷新后丢掉没提交的改动。
+ *   以 `force` + 理由再提交；`expectedVersion` 不符（409 `item_changed`）时提示刷新。编辑时只提交主人改过的字段，
+ *   没动过的跟着最新的显示，别处也改了同一字段的由主人选用哪份。
  * - 链接：线程链到 `/t/<id>`（标题取索引里的当前标题）；PR 外链到 GitHub，CI 状态写明是缓存；缓存里没有的 PR 如实写「未读取」；
  *   经关联线程现查出来的 PR 标「经 <线程>」。不列 worker。
  * - 事件时间线（从旧到新）与评论框（Ctrl/⌘+Enter 发出）。主人的每次写入服务端都会通知 Bot。
@@ -362,11 +363,78 @@ function Section({
 	);
 }
 
-/** 字段的就地编辑草稿。 */
-interface Draft {
-	title: string;
-	doneMeans: string;
-	description: string;
+const FIELDS = ["title", "doneMeans", "description"] as const;
+type FieldName = (typeof FIELDS)[number];
+type Draft = Record<FieldName, string>;
+
+/** 字段的就地编辑。 */
+interface Edit {
+	/** 编辑框里的内容 */
+	form: Draft;
+	/** 主人动笔时服务端的值；与 `form` 相同就是没改过 */
+	base: Draft;
+	/** 上次提交的字段：服务端变成这个值是自己存下的，应答丢了也认得出 */
+	sent: Partial<Draft>;
+}
+
+const fieldsOf = ({ title, doneMeans, description }: WorkItem): Draft => ({
+	title,
+	doneMeans,
+	description,
+});
+
+/** 对上最新的事项：没改过的字段跟着换，已经存下的换基线；两边都改了的不动，留给主人选。 */
+function rebase(edit: Edit, item: WorkItem): Edit {
+	let next = edit;
+	for (const f of FIELDS) {
+		const latest = item[f];
+		if (latest === edit.base[f]) continue;
+		const untouched = edit.form[f] === edit.base[f];
+		if (!untouched && latest !== edit.form[f] && latest !== edit.sent[f])
+			continue;
+		next = {
+			...next,
+			base: { ...next.base, [f]: latest },
+			form: untouched ? { ...next.form, [f]: latest } : next.form,
+		};
+	}
+	return next;
+}
+
+/** 编辑途中别处也改了同一字段：给出最新的内容，由主人选用哪份。 */
+function FieldConflict({
+	label,
+	latest,
+	onMine,
+	onLatest,
+}: {
+	label: string;
+	latest: string;
+	onMine: () => void;
+	onLatest: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div data-testid="work-item-conflict">
+			<Callout
+				tone="warn"
+				role="alert"
+				title={t("workItems.conflict.title", { field: label })}
+			>
+				<span className="block max-h-40 overflow-y-auto whitespace-pre-wrap break-words">
+					{latest || t("workItems.conflict.empty")}
+				</span>
+				<span className="mt-2 flex flex-wrap gap-1.5">
+					<Button size="sm" onClick={onMine}>
+						{t("workItems.conflict.mine")}
+					</Button>
+					<Button size="sm" onClick={onLatest}>
+						{t("workItems.conflict.latest")}
+					</Button>
+				</span>
+			</Callout>
+		</div>
+	);
 }
 
 function ItemBody({
@@ -385,13 +453,15 @@ function ItemBody({
 	const refetchItem = useWorkItem(item.number).refetch;
 	const botName = useBotName(item.botId);
 	const [form, setForm] = useState<StatusForm | null>(null);
-	const [draft, setDraft] = useState<Draft | null>(null);
+	const [stored, setEdit] = useState<Edit | null>(null);
+	const edit = stored && rebase(stored, item);
+	if (edit !== stored) setEdit(edit);
 	const [text, setText] = useState("");
-	const editing =
-		draft !== null &&
-		(draft.title !== item.title ||
-			draft.doneMeans !== item.doneMeans ||
-			draft.description !== item.description);
+	const changed = edit
+		? FIELDS.filter((f) => edit.form[f] !== edit.base[f])
+		: [];
+	const conflicts = changed.filter((f) => item[f] !== edit?.base[f]);
+	const editing = changed.length > 0;
 	const dirty =
 		editing || text.trim() !== "" || (form !== null && form.text !== form.from);
 	useEffect(() => {
@@ -408,7 +478,7 @@ function ItemBody({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只随事项编号重置
 	useEffect(() => {
 		setForm(null);
-		setDraft(null);
+		setEdit(null);
 		setBlocked(null);
 		setText("");
 		update.reset();
@@ -453,25 +523,27 @@ function ItemBody({
 	};
 	const refresh = () => {
 		update.reset();
-		setForm(null);
-		setDraft(null);
 		setBlocked(null);
 		void refetchItem();
 		void events.refetch();
 	};
-	const saveDraft = () => {
-		if (!draft?.title.trim()) return;
-		const body: Omit<WorkItemPatch, "expectedVersion"> = {};
-		if (draft.title.trim() !== item.title) body.title = draft.title.trim();
-		if (draft.doneMeans !== item.doneMeans) body.doneMeans = draft.doneMeans;
-		if (draft.description !== item.description)
-			body.description = draft.description;
+	const saveEdit = () => {
+		if (!edit?.form.title.trim()) return;
+		const { form } = edit;
+		const body: Partial<Draft> = {};
+		for (const f of changed) {
+			const v = f === "title" ? form.title.trim() : form[f];
+			if (v !== item[f]) body[f] = v;
+		}
 		if (Object.keys(body).length === 0) {
-			setDraft(null);
+			setEdit(null);
 			return;
 		}
+		setEdit({ ...edit, sent: body });
 		// 保存途中又改过的留着
-		patch(body, () => setDraft((cur) => (sameDraft(cur, draft) ? null : cur)));
+		patch(body, () =>
+			setEdit((now) => (now && sameDraft(now.form, form) ? null : now)),
+		);
 	};
 	const sendComment = () => {
 		const v = text.trim();
@@ -482,8 +554,28 @@ function ItemBody({
 	};
 	const cancelDraft = async () => {
 		if (editing && !(await confirmDiscard(t))) return;
-		setDraft(null);
+		setEdit(null);
 	};
+	const write = (f: FieldName, v: string) =>
+		edit && setEdit({ ...edit, form: { ...edit.form, [f]: v } });
+	const conflict = (f: FieldName) =>
+		edit &&
+		conflicts.includes(f) && (
+			<FieldConflict
+				label={t(`workItems.field.${f}`)}
+				latest={item[f]}
+				onMine={() =>
+					setEdit({ ...edit, base: { ...edit.base, [f]: item[f] } })
+				}
+				onLatest={() =>
+					setEdit({
+						...edit,
+						form: { ...edit.form, [f]: item[f] },
+						base: { ...edit.base, [f]: item[f] },
+					})
+				}
+			/>
+		);
 	const closed = isClosedStatus(item.status);
 	const days = staleDays(item, now);
 	const ownLinks = item.links;
@@ -526,16 +618,16 @@ function ItemBody({
 						</span>
 					)}
 					<span className="min-w-0 flex-1" />
-					{!draft && (
+					{!edit && (
 						<Button
 							size="sm"
 							icon="edit"
 							variant="ghost"
 							onClick={() =>
-								setDraft({
-									title: item.title,
-									doneMeans: item.doneMeans,
-									description: item.description,
+								setEdit({
+									form: fieldsOf(item),
+									base: fieldsOf(item),
+									sent: {},
 								})
 							}
 						>
@@ -568,36 +660,35 @@ function ItemBody({
 					</Button>
 				</Callout>
 			)}
-			{draft ? (
+			{edit ? (
 				<div className="flex flex-col gap-4">
 					<Field label={t("workItems.field.title")}>
 						<TextInput
 							autoFocus
 							maxLength={TITLE_LIMIT}
-							value={draft.title}
-							onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+							value={edit.form.title}
+							onChange={(e) => write("title", e.target.value)}
 						/>
 					</Field>
+					{conflict("title")}
 					<Field label={t("workItems.field.doneMeans")}>
 						<TextArea
 							mono={false}
 							rows={2}
-							value={draft.doneMeans}
-							onChange={(e) =>
-								setDraft({ ...draft, doneMeans: e.target.value })
-							}
+							value={edit.form.doneMeans}
+							onChange={(e) => write("doneMeans", e.target.value)}
 						/>
 					</Field>
+					{conflict("doneMeans")}
 					<Field label={t("workItems.field.description")}>
 						<TextArea
 							mono={false}
 							rows={4}
-							value={draft.description}
-							onChange={(e) =>
-								setDraft({ ...draft, description: e.target.value })
-							}
+							value={edit.form.description}
+							onChange={(e) => write("description", e.target.value)}
 						/>
 					</Field>
+					{conflict("description")}
 					<div className="flex justify-end gap-2">
 						<Button size="sm" onClick={() => void cancelDraft()}>
 							{t("common.cancel")}
@@ -605,8 +696,12 @@ function ItemBody({
 						<Button
 							size="sm"
 							variant="primary"
-							disabled={!draft.title.trim() || update.isPending}
-							onClick={saveDraft}
+							disabled={
+								!edit.form.title.trim() ||
+								update.isPending ||
+								conflicts.length > 0
+							}
+							onClick={saveEdit}
 						>
 							{t("common.save")}
 						</Button>

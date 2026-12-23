@@ -513,7 +513,13 @@
 		"lastActivity": "Last activity {{when}}",
 		"closeNote": "Closing note: {{note}}",
 		"changedTitle": "This item just changed",
-		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; unsaved changes are discarded.",
+		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; what you wrote is kept.",
+		"conflict": {
+			"title": "“{{field}}” was changed elsewhere while you were editing. It now reads:",
+			"empty": "(empty)",
+			"mine": "Use mine",
+			"latest": "Use latest"
+		},
 		"refresh": "Refresh",
 		"noDoneMeans": "No done criteria yet",
 		"changeStatus": "Change status",

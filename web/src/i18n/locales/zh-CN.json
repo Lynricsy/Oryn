@@ -513,7 +513,13 @@
 		"lastActivity": "最近活动 {{when}}",
 		"closeNote": "关闭说明：{{note}}",
 		"changedTitle": "事项刚被改过",
-		"changedBody": "可能是 Bot 刚改了它。刷新看最新的内容再改，没提交的改动会丢掉。",
+		"changedBody": "可能是 Bot 刚改了它。刷新看最新的内容再改，你写的会留着。",
+		"conflict": {
+			"title": "「{{field}}」在你编辑时被别处改过，现在是：",
+			"empty": "（空）",
+			"mine": "用我写的",
+			"latest": "用最新的"
+		},
 		"refresh": "刷新",
 		"noDoneMeans": "还没写怎样算完成",
 		"changeStatus": "改状态",
