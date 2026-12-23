@@ -336,6 +336,39 @@ func (l lineageScene) draft(device string, items ...string) {
 	require.NoError(l.t, err)
 }
 
+// 「回到这里编辑」把一条消息的几张图一起放回草稿：只有打过码的那一家不可发送，无关的图、同名的另一张图照常，不论谁排在前面。
+func TestLineageRestoredTogether(t *testing.T) {
+	src := newFixture(t, Config{}).scene()
+	files := []string{"shot=shot.png", "cat=cat.png", "dog=dog.png", "same=shot.png"}
+	ids, inline := []string{}, []string{}
+	for _, f := range files {
+		name, file, _ := strings.Cut(f, "=")
+		src.upload(name, file)
+		ids, inline = append(ids, attID(name)), append(inline, strings.ToUpper(name))
+	}
+	src.chat("m1", inline, ids)
+	fork := src.fork("m1")
+	fork.chat("m1", inline, ids)
+	grand := fork.fork("m1")
+	src.annotate("x", "shot", true)
+	put := func(l lineageScene, device string, order ...int) {
+		items := make([]string, len(order))
+		for i, n := range order {
+			name, file, _ := strings.Cut(files[n], "=")
+			items[i] = fmt.Sprintf(`{"key":%q,"name":%q,"size":1,"attachment":{"id":%q,"mime":"image/png"}}`, itemKey(device+name), file, attID(name))
+		}
+		_, _, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: device, State: `{"attachments":[` + strings.Join(items, ",") + `],"tokens":[]}`, Device: device})
+		require.NoError(t, err)
+		// 同一条消息再放回一次；基于旧版本的保存进冲突副本
+		assert.Equal(t, []string{attID("shot")}, l.withheldAmong(ids...), device)
+		assert.Equal(t, []string{itemKey(device + "shot")}, l.withheldAmong(itemKey(device+"shot"), itemKey(device+"cat"), itemKey(device+"dog"), itemKey(device+"same")), device)
+	}
+	for i, l := range []lineageScene{src, fork, grand} {
+		put(l, fmt.Sprintf("p%d", i), 0, 1, 2, 3)
+		put(l, fmt.Sprintf("q%d", i), 3, 2, 1, 0)
+	}
+}
+
 // 没有来源记录的旧副本：名字对得上的先不发送、由主人确认；名字对不上的不受影响。
 func TestLineageUnknownSources(t *testing.T) {
 	unsure := func(l lineageScene, name string) bool {
