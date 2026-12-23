@@ -14138,7 +14138,7 @@ type LinkCtlEntryCursor struct {
 	// File 相对会话目录的路径
 	File string `json:"file"`
 
-	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）
+	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
 	Offset int64 `json:"offset"`
 }
 

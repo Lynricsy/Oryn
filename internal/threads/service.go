@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -162,9 +163,11 @@ type Service struct {
 	goMu    sync.Mutex
 	closing bool
 
-	loadMu    sync.Mutex // 加载线程（get）逐个进行；先于 mu 与线程锁取得
-	mu        sync.Mutex
-	threads   map[string]*thread
+	loadMu  sync.Mutex // 加载线程（get）逐个进行；先于 mu 与线程锁取得
+	mu      sync.Mutex
+	threads map[string]*thread
+	// resetOwed 是 entries.reset 没能落库、还欠着补做的会话文件（见 onReset）；按线程 id 记，线程没载入也记得下。
+	resetOwed map[entryFile]bool
 	orbStates map[string]orbCache
 	touched   map[string]time.Time  // orb → 上次 TouchAgent（节流）
 	userTouch map[string]time.Time  // orb → 上次 TouchUser（节流）
@@ -272,6 +275,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		sendCheck:   defaultSendCheck,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
+		resetOwed:   map[entryFile]bool{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
 		userTouch:   map[string]time.Time{},
@@ -443,7 +447,8 @@ type thread struct {
 	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
 	trailUntil int64
 	trailSeqs  []int64
-	resetting  map[string]bool
+	resetting  map[string]*resend
+	verifying  map[string]*verification
 	ignored    map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
 	// forking > 0 时有 fork_from 在途：其间新出现的主会话文件暂存在 held，不入库（见 onAppend / endForkLocked）。
 	forking  int
@@ -780,7 +785,7 @@ func newThread(row db.Thread) *thread {
 	t := &thread{
 		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind,
 		live: NewLive(), agentStatus: apigen.AgentStatusNone,
-		pending: map[string]*pendingCmd{}, resetting: map[string]bool{}, ignored: map[string]bool{}, held: map[string][]apigen.LinkCtlEntriesAppendParams{},
+		pending: map[string]*pendingCmd{}, resetting: map[string]*resend{}, verifying: map[string]*verification{}, ignored: map[string]bool{}, held: map[string][]apigen.LinkCtlEntriesAppendParams{},
 		settled: true, state: row.State, unread: row.Unread, leaf: row.LeafEntryID, lastSeq: row.LastSeq,
 		model: row.Model, thinking: row.ThinkingLevel, hostCalls: map[string]context.CancelFunc{},
 	}
@@ -887,6 +892,7 @@ func (s *Service) forget(id string) {
 	delete(s.activity, id)
 	delete(s.agentFail, id)
 	delete(s.agentCrash, id)
+	maps.DeleteFunc(s.resetOwed, func(f entryFile, _ bool) bool { return f.threadID == id })
 	s.mu.Unlock()
 }
 
