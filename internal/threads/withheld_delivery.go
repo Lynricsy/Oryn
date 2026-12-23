@@ -279,7 +279,8 @@ func (s *Service) deliverRemaining(ctx context.Context, t *thread, frame []byte,
 	return final, note, reason, nil
 }
 
-var blockPathRE = regexp.MustCompile(`(?m)^- (/.*/((?:att|afl)_[0-9A-Z]{26})/[^/\n]+) \([^\n]*\)\n`)
+// blockPathRE 认出附件块里的一行：线程附件是绝对路径，文件库文件以 ~/ 开头。
+var blockPathRE = regexp.MustCompile(`(?m)^- (~?/.*/((?:att|afl)_[0-9A-Z]{26})/[^/\n]+) \([^\n]*\)\n`)
 
 // blockRefs 是消息末尾附件块里列出的附件与文件库文件 id。
 func blockRefs(msg string) []string {
@@ -368,8 +369,16 @@ type sentMessage struct {
 
 // recheckLocked 在消息写进 agent 流的那一刻重新判定。返回要发送的帧；有发起方可以报错的返回错误，不发送。调用方持有 t.mu。
 func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingCmd) ([]byte, error) {
-	if !attachmentCommands[typ] {
-		return frame, nil
+	if !attachmentCommands[typ] { // 旁路提问也能带图，不进排队区、没有附件块：不能发就整条退回
+		refs := known(frameImageRefs(frame))
+		if len(refs) == 0 {
+			return frame, nil
+		}
+		held, err := s.st.Q.ListWithheldAmong(context.Background(), refs)
+		if err == nil && len(held) > 0 {
+			err = attachmentRefsError(CodeAttachmentWithheld, "not sent: an image in this message was redacted before it reached the agent", held)
+		}
+		return frame, err
 	}
 	if p != nil && len(p.imageRefs) > 0 { // 没写出去、重新下发的
 		frame = withImageRefs(frame, p.imageRefs)
