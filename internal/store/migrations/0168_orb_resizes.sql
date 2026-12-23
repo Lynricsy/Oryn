@@ -41,7 +41,7 @@ CREATE TABLE orb_resizes (
     from_type   TEXT    NOT NULL,                                         -- 恢复时回到的类型
     to_type     TEXT    NOT NULL,
     reason      TEXT    NOT NULL,                                         -- agent 写的理由，未经核实
-    state       TEXT    NOT NULL,                                         -- pending | applying | applied；终态 declined | cancelled | failed | restored | superseded
+    state       TEXT    NOT NULL,                                         -- pending | applying | applied；终态 declined | cancelled | failed | restored | superseded | swapped
     error       TEXT,                                                     -- failed 的原因；applied 时为上次没能恢复的原因
     created_at  INTEGER NOT NULL,
     decided_at  INTEGER,
