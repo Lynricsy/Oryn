@@ -249,6 +249,15 @@ func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device 
 				scopes[id] = true
 			}
 		}
+		if isLibraryRef(n.ref) { // 共享的、原对话已删掉的文件，别的对话也可能正发着
+			using, err := s.st.Q.ListThreadsSentRef(ctx, n.ref)
+			if err != nil {
+				slog.Warn("threads: 读取发过文件的对话失败", "file", n.ref, "err", err)
+			}
+			for _, id := range using {
+				scopes[id] = true
+			}
+		}
 	}
 	for scope := range scopes {
 		s.recallWithheld(scope)

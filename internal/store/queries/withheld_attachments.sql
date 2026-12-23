@@ -1,12 +1,12 @@
 -- Active marks that concern one composer (thread id or 'home'): its own, plus those on files it can use that were
--- recorded elsewhere (attachments uploaded on the home page, shared library files).
+-- recorded elsewhere (attachments uploaded on the home page, library files that are shared or whose conversation is gone).
 -- name: ListWithheldMarks :many
 SELECT DISTINCT w.ref, w.mark FROM withheld_attachments AS w
 WHERE w.released = 0
   AND (w.scope = CAST(@scope AS TEXT)
     OR w.ref IN (SELECT a.id FROM attachments AS a WHERE a.thread_id = CAST(@scope AS TEXT))
     OR w.ref IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(@scope AS TEXT))
-    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(@scope AS TEXT) OR f.scope = 'shared'))
+    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(@scope AS TEXT) OR f.thread_id IS NULL OR f.scope = 'shared'))
 ORDER BY w.ref, w.mark;
 
 -- name: GetWithheldRev :one
@@ -86,3 +86,17 @@ WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < @before
   AND NOT EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = l.parent)
   AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
     AND (d.child = l.child OR d.parent IN (l.child, l.parent)));
+
+-- Records that outlived their conversation because of its library files (thread_id NULL), once none of those files exists.
+-- name: ListOrphanMarkScopes :many
+SELECT r.scope FROM (
+    SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id IS NULL AND w.scope <> 'home'
+    UNION SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL AND l.scope <> 'home') AS r
+WHERE NOT EXISTS (SELECT 1 FROM withheld_attachments AS w JOIN assistant_files AS f ON f.id = w.ref WHERE w.scope = r.scope)
+  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS l JOIN assistant_files AS f ON f.id IN (l.child, l.parent) WHERE l.scope = r.scope);
+
+-- name: DeleteOrphanMarks :exec
+DELETE FROM withheld_attachments WHERE scope = @scope AND thread_id IS NULL;
+
+-- name: DeleteOrphanLineage :exec
+DELETE FROM attachment_lineage WHERE scope = @scope AND thread_id IS NULL;

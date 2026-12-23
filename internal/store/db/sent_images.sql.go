@@ -210,6 +210,34 @@ func (q *Queries) ListSentImages(ctx context.Context, threadID string) ([]SentIm
 	return items, nil
 }
 
+const listThreadsSentRef = `-- name: ListThreadsSentRef :many
+SELECT DISTINCT i.thread_id FROM sent_images AS i, json_each(i.refs) AS r WHERE r.value = CAST(?1 AS TEXT)
+`
+
+// Threads whose agent took a message with this file and whose outcome is not settled yet (a library file is used by many).
+func (q *Queries) ListThreadsSentRef(ctx context.Context, ref string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadsSentRef, ref)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markSentImagesTaken = `-- name: MarkSentImagesTaken :exec
 UPDATE sent_images SET taken = 1 WHERE key = ?1
 `

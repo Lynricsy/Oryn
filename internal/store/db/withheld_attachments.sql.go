@@ -83,6 +83,24 @@ func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams
 	return result.RowsAffected()
 }
 
+const deleteOrphanLineage = `-- name: DeleteOrphanLineage :exec
+DELETE FROM attachment_lineage WHERE scope = ?1 AND thread_id IS NULL
+`
+
+func (q *Queries) DeleteOrphanLineage(ctx context.Context, scope string) error {
+	_, err := q.db.ExecContext(ctx, deleteOrphanLineage, scope)
+	return err
+}
+
+const deleteOrphanMarks = `-- name: DeleteOrphanMarks :exec
+DELETE FROM withheld_attachments WHERE scope = ?1 AND thread_id IS NULL
+`
+
+func (q *Queries) DeleteOrphanMarks(ctx context.Context, scope string) error {
+	_, err := q.db.ExecContext(ctx, deleteOrphanMarks, scope)
+	return err
+}
+
 const deleteStaleHomeLineage = `-- name: DeleteStaleHomeLineage :execrows
 DELETE FROM attachment_lineage AS l
 WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < ?1
@@ -282,6 +300,38 @@ func (q *Queries) ListMarksOfScope(ctx context.Context, scope string) ([]ListMar
 	return items, nil
 }
 
+const listOrphanMarkScopes = `-- name: ListOrphanMarkScopes :many
+SELECT r.scope FROM (
+    SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id IS NULL AND w.scope <> 'home'
+    UNION SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL AND l.scope <> 'home') AS r
+WHERE NOT EXISTS (SELECT 1 FROM withheld_attachments AS w JOIN assistant_files AS f ON f.id = w.ref WHERE w.scope = r.scope)
+  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS l JOIN assistant_files AS f ON f.id IN (l.child, l.parent) WHERE l.scope = r.scope)
+`
+
+// Records that outlived their conversation because of its library files (thread_id NULL), once none of those files exists.
+func (q *Queries) ListOrphanMarkScopes(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOrphanMarkScopes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, err
+		}
+		items = append(items, scope)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRefsOfMark = `-- name: ListRefsOfMark :many
 SELECT scope, thread_id, ref, mark, released, rev, created_at, updated_at, withdrawn, legacy FROM withheld_attachments WHERE mark = ?1
 `
@@ -393,7 +443,7 @@ WHERE w.released = 0
   AND (w.scope = CAST(?1 AS TEXT)
     OR w.ref IN (SELECT a.id FROM attachments AS a WHERE a.thread_id = CAST(?1 AS TEXT))
     OR w.ref IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?1 AS TEXT))
-    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(?1 AS TEXT) OR f.scope = 'shared'))
+    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(?1 AS TEXT) OR f.thread_id IS NULL OR f.scope = 'shared'))
 ORDER BY w.ref, w.mark
 `
 
@@ -403,7 +453,7 @@ type ListWithheldMarksRow struct {
 }
 
 // Active marks that concern one composer (thread id or 'home'): its own, plus those on files it can use that were
-// recorded elsewhere (attachments uploaded on the home page, shared library files).
+// recorded elsewhere (attachments uploaded on the home page, library files that are shared or whose conversation is gone).
 func (q *Queries) ListWithheldMarks(ctx context.Context, scope string) ([]ListWithheldMarksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWithheldMarks, scope)
 	if err != nil {

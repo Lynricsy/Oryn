@@ -97,11 +97,12 @@ func TestAttachmentLineageMigration(t *testing.T) {
 	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE uploaded = 1 AND child = 'k1'`))
 	assert.Equal(t, 3, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE uploaded IS NULL AND child IN ('k5', 'k6', 'k9')`))
 	assert.Equal(t, 3, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE legacy = 1`))
-	// 文件库文件不随对话删除，它的记录也不能丢
+	// 文件库文件不随对话删除，它的记录与来源关系也不能丢
+	const both = `SELECT (SELECT COUNT(*) FROM withheld_attachments) * 100 + (SELECT COUNT(*) FROM attachment_lineage)`
+	before := queryInt(ctx, t, s, both)
 	exec(`DELETE FROM threads WHERE id = 'T-1'`)
-	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE scope = 'home' AND thread_id IS NULL AND ref = 'afl_C' AND released = 0`))
-	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`))
-	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
+	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE scope = 'T-1' AND thread_id IS NULL AND ref = 'afl_C' AND released = 0`))
+	assert.Equal(t, before, queryInt(ctx, t, s, both))
 	downTo(ctx, t, p, 157)
 }
 

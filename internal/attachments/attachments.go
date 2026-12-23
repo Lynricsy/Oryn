@@ -586,6 +586,25 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
+// dropOrphanMarks 清掉对话删除后为文件库文件留着、而文件也都已经删掉的不可发送记录与来源关系。
+func (s *Service) dropOrphanMarks(ctx context.Context) error {
+	return s.st.Tx(ctx, func(q *db.Queries) error {
+		scopes, err := q.ListOrphanMarkScopes(ctx)
+		if err != nil {
+			return err
+		}
+		for _, scope := range scopes {
+			if err := q.DeleteOrphanMarks(ctx, scope); err != nil {
+				return err
+			}
+			if err := q.DeleteOrphanLineage(ctx, scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // GC 执行一轮清理。创建超过 24h 仍未被任何线程引用的线程级对话密钥（chat_secrets）也在这里回收：与未绑定附件同一节拍、同一时限。
 func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteUnboundChatSecretsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli()); err != nil {
@@ -596,6 +615,9 @@ func (s *Service) GC(ctx context.Context) {
 	}
 	if _, err := s.st.Q.DeleteStaleHomeLineage(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收首页的图片来源记录失败", "err", err)
+	}
+	if err := s.dropOrphanMarks(ctx); err != nil {
+		slog.Warn("attachments: 回收已删除文件的不可发送记录失败", "err", err)
 	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {
