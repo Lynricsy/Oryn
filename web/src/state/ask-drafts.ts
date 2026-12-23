@@ -2,7 +2,8 @@
  * 提问写到一半的回答：单条（input / editor / 只有一个问题的 ask）、分步与表单共用，按线程 + 请求 id 保存，
  * 切到别的线程再回来、刷新页面之后都能接着填。请求 id 由 Core 生成、不重复，草稿只会回到它自己的那条提问上。
  *
- * 提问在别处作答、被撤回或过期时草稿留着，由 `LostAnswers` 说明并让主人取回文字；自己提交、忽略或取回后清除。
+ * 提问在别处作答、被撤回或过期时草稿留着，由 `LostAnswers` 说明并让主人取回文字；自己的提交被服务端收下（`ask-send.ts`）、
+ * 忽略或取回后清除。
  * 刷新后仍在靠 sessionStorage（只属于这个标签页，关掉标签页就没了，不上传）。涉及密码、密钥的见 {@link AskSecrecy}。
  */
 import { useCallback, useState } from "react";
@@ -70,6 +71,8 @@ export interface AskDraft {
 	step: number;
 	/** 分步提问：从汇总页点进来修改 */
 	editing: boolean;
+	/** 提交过、还没确认收下：那次作答的幂等键。`edited`：之后又改过内容 */
+	sent?: { key: string; edited?: boolean };
 }
 
 type Drafts = Readonly<Record<string, readonly AskDraft[]>>;
@@ -102,6 +105,8 @@ function isDraft(v: unknown): v is AskDraft {
 		typeof v.title === "string" &&
 		typeof v.step === "number" &&
 		typeof v.editing === "boolean" &&
+		(v.sent === undefined ||
+			(isObject(v.sent) && typeof v.sent.key === "string")) &&
 		Array.isArray(v.answers) &&
 		v.answers.every(isAnswer)
 	);
@@ -156,6 +161,19 @@ export function dropAskDraft(threadId: string, reqId: string): void {
 	const list = store.getState()[threadId];
 	if (list?.some((d) => d.reqId === reqId))
 		store.setState({ [threadId]: list.filter((d) => d.reqId !== reqId) });
+}
+
+/** 记下（或去掉）「提交过、还没确认收下」；没有草稿的提问（只点了选项按钮）不用记。 */
+export function markAskSent(
+	threadId: string,
+	reqId: string,
+	sent: AskDraft["sent"],
+): void {
+	const list = store.getState()[threadId];
+	if (list?.some((d) => d.reqId === reqId))
+		store.setState({
+			[threadId]: list.map((d) => (d.reqId === reqId ? { ...d, sent } : d)),
+		});
 }
 
 /** 退出登录：不把写到一半的回答留给下一个用这个标签页的人。 */
@@ -224,7 +242,11 @@ export function useAskDraft(
 		(field: AskField, answer: AskAnswer) => {
 			const next = { ...field, ...answer };
 			if (field.secrecy === "secret") setSecrets((prev) => put(prev, next));
-			else update((d) => ({ answers: put(d.answers, next) }));
+			else
+				update((d) => ({
+					answers: put(d.answers, next),
+					...(d.sent ? { sent: { ...d.sent, edited: true } } : {}),
+				}));
 		},
 		[update],
 	);

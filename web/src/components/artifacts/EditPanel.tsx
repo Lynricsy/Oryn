@@ -5,7 +5,8 @@
  * - 字段一变就经帧通道发 `preview-style` / `preview-text`，页面立即显示；停手 800 ms 后保存
  *   （`POST …/element`，落成一个作者为「你」的版本），输入法组字期间不保存。换元素或面板关掉时把还没保存的改动立即保存。
  * - 保存队列在 `element-edits.ts`：每次保存绑定发起时的元素，返回后不动当前的选中、焦点与输入。
- * - 表单跟着元素走：页面重载后同一个元素带着新偏移回来时表单不重建，正在输入的字还在。
+ * - 表单跟着元素走：页面重载后同一个元素带着新偏移回来时表单不重建，正在输入的字还在。选中时还认不出它是不是正在
+ *   保存的那个，就等应答到了再显示表单，接着最后写的内容改。
  * - 没存上的改动（请求失败，或 409：文件在别处改过）列在面板里，可以重试、填到当前选中的元素、复制或放弃。
  *   当前元素选中于旧版本、或它自己还有没落成版本的改动时不能填，两份都留着：填进去会盖掉当前元素的那一份。
  *
@@ -48,11 +49,14 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
+import { decodeEntities } from "./edit-landed";
 import {
+	awaitsReply,
 	dropUnsaved,
 	type ElementChange,
 	type ElementRef,
 	isEditing,
+	isUnsaved,
 	mergeChange,
 	rebase,
 	refOf,
@@ -105,16 +109,6 @@ function initialRaw(
 	const out = { ...panelStyle(style), ...unsaved };
 	for (const prop of PX_PROPS) out[prop] = out[prop].replace(/px$/, "");
 	return out;
-}
-
-/** 解码 HTML 实体（原文里已确认没有标签）；DOMParser 生成的文档是惰性的，不执行任何东西。 */
-function decodeEntities(raw: string): string {
-	if (!raw.includes("&")) return raw;
-	const doc = new DOMParser().parseFromString(
-		`<!doctype html><body><div>${raw}</div>`,
-		"text/html",
-	);
-	return doc.body.textContent ?? raw;
 }
 
 /** 把改动发给页面预览。 */
@@ -192,7 +186,7 @@ export function EditPanel({
 		rebase(artifactId, el).version < version ||
 		unsaved.some((x) => x.error === null && sameElement(artifactId, x.el, el))
 			? "stale"
-			: isEditing(artifactId, el)
+			: isEditing(artifactId, el) || awaitsReply(artifactId, el)
 				? "unsaved"
 				: null;
 	const blocked = editable && form.el ? fillBlock(form.el) : null;
@@ -202,6 +196,11 @@ export function EditPanel({
 		dropUnsaved(artifactId, x.id);
 		save(form.el, x.change);
 		rebuildForm();
+	};
+	const retry = (x: UnsavedEdit) => {
+		// 刚打的字先交出去：同一个元素的话，这一条已经并进那次保存
+		flush.current?.();
+		if (isUnsaved(artifactId, x.id)) save(x.el, {});
 	};
 	const discard = (x: UnsavedEdit) => {
 		dropUnsaved(artifactId, x.id);
@@ -236,7 +235,7 @@ export function EditPanel({
 				/>
 			</div>
 			{editable && form.el ? (
-				<ElementForm
+				<ElementFormGate
 					key={`${artifactId}:${form.id}`}
 					artifactId={artifactId}
 					selection={selection}
@@ -272,7 +271,7 @@ export function EditPanel({
 						<UnsavedItem
 							key={x.id}
 							item={x}
-							onRetry={() => save(x.el, {})}
+							onRetry={() => retry(x)}
 							onFill={
 								editable &&
 								!blocked &&
@@ -373,6 +372,33 @@ type TextState =
 	| { kind: "ready"; value: string }
 	| { kind: "unavailable" };
 
+type ElementFormProps = {
+	artifactId: string;
+	selection: PageSelection;
+	el: ElementRef;
+	post: ((body: ParentMessageBody) => void) | null;
+	save(el: ElementRef, change: ElementChange): void;
+	/** 立即保存还没保存的改动。 */
+	flushRef: RefObject<(() => void) | null>;
+};
+
+/** 认得出元素有没有还没存完的改动之后才显示表单（{@link awaitsReply}）；显示了就不再收起。 */
+function ElementFormGate(props: ElementFormProps): ReactNode {
+	const { t } = useTranslation();
+	const [ready, setReady] = useState(false);
+	if (!ready && !awaitsReply(props.artifactId, props.el)) setReady(true);
+	if (ready) return <ElementForm {...props} />;
+	return (
+		<p
+			data-testid="edit-waiting"
+			className="flex min-h-0 flex-1 items-start justify-center gap-2 px-3 py-6 text-muted text-sm"
+		>
+			<Spinner size={14} />
+			{t("artifacts.edit.waiting")}
+		</p>
+	);
+}
+
 /** 一个元素的编辑表单；换元素 = 换 key 重建（卸载时把没保存的改动立即保存到原来的元素）。 */
 function ElementForm({
 	artifactId,
@@ -381,15 +407,7 @@ function ElementForm({
 	post,
 	save,
 	flushRef,
-}: {
-	artifactId: string;
-	selection: PageSelection;
-	el: ElementRef;
-	post: ((body: ParentMessageBody) => void) | null;
-	save(el: ElementRef, change: ElementChange): void;
-	/** 立即保存还没保存的改动。 */
-	flushRef: RefObject<(() => void) | null>;
-}): ReactNode {
+}: ElementFormProps): ReactNode {
 	const { t } = useTranslation();
 	// 建表单时的元素与它还没落成版本的改动：回到刚改过、还在保存或没存上的元素时，接着原来的内容改
 	const [initial] = useState(() => ({
