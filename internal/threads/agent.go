@@ -1813,35 +1813,19 @@ func (s *Service) syncModelLocked(t *thread, state json.RawMessage) {
 	if t.refresh || t.stopping {
 		return
 	}
-	var st struct {
-		Model *struct {
-			Provider string `json:"provider"`
-			ID       string `json:"id"`
-		} `json:"model"`
-		ThinkingLevel           *string `json:"thinkingLevel"`
-		ThinkingConfigured      *string `json:"thinkingConfigured"`
-		ConfiguredThinkingLevel *string `json:"configuredThinkingLevel"`
-		PlanModeEnabled         bool    `json:"planModeEnabled"`
-	}
-	if json.Unmarshal(state, &st) != nil {
+	st, ok := omprpc.ParseModelState(state)
+	if !ok {
 		return
 	}
-	t.planMode = st.PlanModeEnabled
-	if st.PlanModeEnabled {
+	t.planMode = st.PlanMode
+	if st.PlanMode {
 		return
 	}
 	var model *string
-	if st.Model != nil {
-		model = modelString(&apigen.ModelRef{Provider: st.Model.Provider, ID: st.Model.ID})
+	if st.ModelID != "" {
+		model = modelString(&apigen.ModelRef{Provider: st.Provider, ID: st.ModelID})
 	}
-	// Core 19.2.0 起用户选「自动」时 thinkingLevel 是当轮解析出的具体档位（如 high），配置值在
-	// configuredThinkingLevel / thinkingConfigured（"auto"）；优先落库配置值，避免重启后 open_session 把 auto 覆盖成固定档位。
-	thinking := st.ThinkingLevel
-	if st.ConfiguredThinkingLevel != nil && *st.ConfiguredThinkingLevel != "" {
-		thinking = st.ConfiguredThinkingLevel
-	} else if st.ThinkingConfigured != nil && *st.ThinkingConfigured != "" {
-		thinking = st.ThinkingConfigured
-	}
+	thinking := st.Thinking
 	if eqPtr(model, t.model) && eqPtr(thinking, t.thinking) {
 		return
 	}
