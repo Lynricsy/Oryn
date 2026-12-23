@@ -88,19 +88,16 @@ func startupFrames(frames ...[]byte) []byte {
 	return b
 }
 
-// pendingStartup 返回线程行里仍未被 agent 确认的持久化输入，按暂持标记分成三类（见 swaphold.go）：
+// pendingStartup 返回线程行里仍未被 agent 确认的持久化输入，按暂持标记分成两类（见 swaphold.go）：
 //   - startup：首批命令（无标记）。含首轮输入且主会话已有消息条目时，说明它在重启前已被 agent 接收（应答丢在了
 //     重启里），此时清除记录而不重发。消息计数不限定 role：guided_goal 的首条消息是 Core 合成的 developer 消息。
 //     不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
-//   - released：要重新下发的已放出暂持帧。只凭每帧自己的投递凭据判断：没有 orynSent 的一律重发；有 orynSent 且
-//     matchSent 找到属于它的条目的视为已送达、移除；找不到的去掉凭据重发。墓碑（已应答）从不下发：对应上的移除，
-//     对应不上的保留（条目还没入库，留着防止后面内容相同的帧把它误认成自己的）。
 //   - held：暂持中的帧，从未下发，原样返回。
 //
 // 缺 orynHoldId 的暂持帧补上 id。结果按原顺序写回库。
-func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, released, held []json.RawMessage) {
+func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, held []json.RawMessage) {
 	if len(row.StartupFrames) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	frames := decodeStartup(row.ID, row.StartupFrames)
 	for i, f := range frames {
@@ -108,53 +105,30 @@ func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, r
 			frames[i] = mustSetKeys(f, map[string]any{orynHoldIDKey: newHoldID()})
 		}
 	}
-	var batch []json.RawMessage
+	frames = s.importReleased(ctx, row, frames)
 	for _, f := range frames {
-		if holdOf(f) == holdNone {
-			batch = append(batch, f)
+		switch holdOf(f) {
+		case holdNone:
+			startup = append(startup, f)
+		case holdPending:
+			held = append(held, f)
 		}
 	}
-	dropBatch := false
-	if hasFrame(batch, "prompt", "set_goal", "guided_goal", "set_loop_mode") {
+	if hasFrame(startup, "prompt", "set_goal", "guided_goal", "set_loop_mode") {
 		n, err := s.st.Q.CountThreadMessageEntries(ctx, row.ID)
 		if err != nil {
 			// 读不到消息数：按未送达处理（宁可重发，不丢已受理的输入）
 			slog.Warn("threads: 读取消息数失败", "thread", row.ID, "err", err)
 		}
-		dropBatch = err == nil && n > 0
-	}
-	matched := s.matchSent(ctx, row.ID, frames)
-	rest := make([]json.RawMessage, 0, len(frames))
-	for i, f := range frames {
-		m := metaOf(f)
-		switch {
-		case m.hold == holdNone:
-			if dropBatch {
-				continue
-			}
-			startup = append(startup, f)
-		case m.hold == holdPending:
-			held = append(held, f)
-		case m.acked:
-			// 墓碑：重发的帧在下面去掉了凭据，不再有待应答的带凭据帧，对应上的墓碑都可移除
-			if _, ok := matched[i]; ok || m.sent == nil {
-				continue
-			}
-		case m.sent != nil:
-			if _, ok := matched[i]; ok {
-				continue // 已写到 agent 流且会话里有它的条目：应答丢在了重启里
-			}
-			f = mustSetKeys(f, map[string]any{orynSentKey: nil})
-			released = append(released, f)
-		default:
-			released = append(released, f)
+		if err == nil && n > 0 {
+			startup = nil
+			frames = slices.DeleteFunc(frames, func(f json.RawMessage) bool { return holdOf(f) == holdNone })
 		}
-		rest = append(rest, f)
 	}
-	if out := encodeStartup(rest); !bytes.Equal(out, row.StartupFrames) {
+	if out := encodeStartup(frames); !bytes.Equal(out, row.StartupFrames) {
 		_ = s.st.Q.SetThreadStartupHold(ctx, db.SetThreadStartupHoldParams{StartupFrames: out, StartupAfter: row.StartupAfter, ID: row.ID})
 	}
-	return startup, released, held
+	return startup, held
 }
 
 // clearStartupBatchLocked 在首批命令得到 agent 确认后从 startup_frames 移除它们（无标记的帧），暂持帧保留。调用方持有 t.mu。
@@ -175,7 +149,9 @@ func (s *Service) clearStartupBatchLocked(t *thread) {
 	if len(frames) > 0 && len(keep) == len(frames) {
 		return
 	}
-	_ = s.writeStartupLocked(ctx, t, keep, row.StartupAfter)
+	if err := writeStartup(ctx, s.st.Q, t.id, keep, row.StartupAfter); err != nil {
+		slog.Warn("threads: 清除首批命令失败", "thread", t.id, "err", err)
+	}
 }
 
 func hasFrame(frames []json.RawMessage, types ...string) bool {

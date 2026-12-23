@@ -319,9 +319,8 @@ func TestTextStartNotResentAfterMessages(t *testing.T) {
 			f.appendLines(th, *row.OrbID, "main.jsonl", 0, msgLine("u1", "", "user", 1))
 			row, err = f.st.Q.GetThread(f.ctx, out.ID)
 			require.NoError(t, err)
-			startup, released, held := f.s.pendingStartup(f.ctx, row)
+			startup, held := f.s.pendingStartup(f.ctx, row)
 			assert.Empty(t, startup)
-			assert.Empty(t, released)
 			assert.Empty(t, held)
 		})
 	}

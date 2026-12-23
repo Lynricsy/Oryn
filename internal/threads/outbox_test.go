@@ -1,0 +1,659 @@
+package threads
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// resendFrame 是网页发出消息的帧：带本机认领的草稿版本（发送前已自动保存，没有未保存的改动）。
+func resendFrame(cmd, msg string, rev int64, device string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"type":%q,"message":%q,"orynDraft":{"rev":%d,"device":%q,"edited":false}}`, cmd, msg, rev, device))
+}
+
+// startingThread 是 agent 还没就绪的线程：消息只能在内存里排队。
+func startingThread(t *testing.T) (*fixture, *thread) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	th.mu.Lock()
+	th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+	th.mu.Unlock()
+	return f, th
+}
+
+// restartReady 重启控制面，agent 就绪后返回它的连接。
+func restartReady(t *testing.T, f *fixture, id string) (*fixture, *agentConn) {
+	return restartOn(t, f, id, "bootA.1")
+}
+
+// restartOn 同 restartReady，就绪的 agent 是进程 proc。核对间隔调短：等的是结论，不是固定时长。
+func restartOn(t *testing.T, f *fixture, id, proc string) (*fixture, *agentConn) {
+	t.Helper()
+	f2 := f.restart()
+	f2.s.sendCheck = 5 * time.Millisecond
+	th, err := f2.s.get(f2.ctx, id)
+	require.NoError(t, err)
+	return f2, onProc(th, proc, f2.s)
+}
+
+// countText 是 frames 里正文为 msg 的帧数（任何消息命令，含 steer）。
+func countText(frames []string, msg string) int {
+	n := 0
+	for _, fr := range frames {
+		var m struct{ Message string }
+		if json.Unmarshal([]byte(fr), &m) == nil && m.Message == msg {
+			n++
+		}
+	}
+	return n
+}
+
+// onProc 接上进程 proc 的 agent 流；给了 ready 时走就绪流程（下发排着的消息）。
+func onProc(th *thread, proc string, ready ...*Service) *agentConn {
+	a := fakeAgent(64)
+	attach(th, a, apigen.AgentStatusReady)
+	th.mu.Lock()
+	defer th.mu.Unlock()
+	th.rxProc = proc
+	for _, s := range ready {
+		s.onReadyLocked(context.Background(), th)
+	}
+	return a
+}
+
+// lateReply 收下一条命令的应答：应答可能在后台才给出。
+type lateReply chan json.RawMessage
+
+func (r lateReply) fn(m json.RawMessage) { r <- m }
+
+func (r lateReply) code(t *testing.T) string {
+	t.Helper()
+	select {
+	case m := <-r:
+		var v struct {
+			Success bool
+			Code    string
+		}
+		require.NoError(t, json.Unmarshal(m, &v))
+		if v.Success {
+			return "ok"
+		}
+		return v.Code
+	case <-time.After(10 * time.Second):
+		t.Fatal("没有等到应答")
+		return ""
+	}
+}
+
+// sendState 是一条消息在库里的状态与是否还留着正文。
+func (f *fixture) sendState(threadID, key string) string {
+	f.t.Helper()
+	rows, err := f.st.Q.ListThreadSends(f.ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+	require.NoError(f.t, err)
+	if len(rows) == 0 {
+		return ""
+	}
+	if rows[0].Frame != nil {
+		return rows[0].State + "+正文"
+	}
+	return rows[0].State
+}
+
+// copies 是还给主人的正文（输入框上方的副本），按放回的先后。
+func (f *fixture) copies(threadID string) []string {
+	f.t.Helper()
+	d, err := f.s.GetComposerDraft(f.ctx, threadID)
+	require.NoError(f.t, err)
+	out := []string{}
+	for _, c := range d.Conflicts {
+		out = append(out, c.Text)
+	}
+	return out
+}
+
+func (f *fixture) waitCopies(threadID string, want ...string) {
+	f.t.Helper()
+	require.EventuallyWithT(f.t, func(c *assert.CollectT) { assert.ElementsMatch(c, want, f.copies(threadID)) }, 10*time.Second, 5*time.Millisecond)
+}
+
+func (f *fixture) sendKeyed(threadID, key, frame string, reply func(json.RawMessage)) {
+	f.t.Helper()
+	require.NoError(f.t, f.s.CommandKeyed(f.ctx, threadID, key, json.RawMessage(frame), reply))
+}
+
+func promptText(msg string) string { return string(prompt(msg)) }
+
+// 草稿已自动保存、点发送、agent 还没就绪时控制面重启：网页用同一个键重发，消息恰好送达一次，不能答「另一台设备已发出」。
+// 连着发两条时，先发的那条也一样（发送记录不只留最近一条）。
+func TestResendAfterRestartDelivers(t *testing.T) {
+	for _, cmd := range []string{"prompt", "steer", "follow_up"} {
+		t.Run(cmd, func(t *testing.T) {
+			f, th := startingThread(t)
+			f.putComposer(th.id, 0, "第一条", "devA")
+			first := resendFrame(cmd, "第一条", 1, "devA")
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", first, noReply))
+			f.putComposer(th.id, 2, "第二条", "devA")
+			second := resendFrame(cmd, "第二条", 3, "devA")
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-2", second, noReply))
+
+			f2, a := restartReady(t, f, th.id)
+			f2.putComposer(th.id, 4, "重启后接着写的", "devA")
+			require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", first, noReply))
+			require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-2", second, noReply))
+			// 断线再重连又发一次：不再下发
+			require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", first, noReply))
+			frames := sent(a)
+			assert.Equal(t, 1, countText(frames, "第一条"), "%v", frames)
+			assert.Equal(t, 1, countText(frames, "第二条"), "%v", frames)
+			assert.Equal(t, "重启后接着写的", f2.composer(th.id).Text, "重发不动草稿里的新输入")
+		})
+	}
+}
+
+// 真的由另一台设备发出：重启后仍拒绝，不重复下发。
+func TestOtherDeviceStillRejectedAfterRestart(t *testing.T) {
+	f, th := startingThread(t)
+	f.putComposer(th.id, 0, "明天开会", "devA")
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", resendFrame("prompt", "明天开会", 1, "devA"), noReply))
+	f2, a := restartReady(t, f, th.id)
+	for i, device := range []string{"devB", "devA"} { // devA：同一设备的另一个标签页，键不同
+		err := f2.s.CommandKeyed(f2.ctx, th.id, fmt.Sprintf("other-key-%d", i), resendFrame("prompt", "明天开会", 1, device), noReply)
+		requireCode(t, err, CodeDraftAlreadySent)
+	}
+	assert.Equal(t, 1, countText(sent(a), "明天开会"), "只有续投的那一次")
+}
+
+// 升级前发出的没有键记录：认不出是不是同一条，答「无法确认」让网页把内容留住，不说成另一台设备已发出，也不下发。
+func TestResendWithoutRecordIsUnconfirmed(t *testing.T) {
+	f, th := startingThread(t)
+	f.putComposer(th.id, 0, "升级前发的", "devA")
+	frame := resendFrame("prompt", "升级前发的", 1, "devA")
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+	require.NoError(t, f.st.Q.DeleteThreadSend(f.ctx, db.DeleteThreadSendParams{ThreadID: th.id, Key: "resend-key-1"}))
+	f2, a := restartReady(t, f, th.id)
+	requireCode(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, noReply), CodeDraftSendUnconfirmed)
+	assert.Zero(t, countText(sent(a), "升级前发的"))
+}
+
+// 命令没能受理：草稿还原，键的记录也撤掉；之后换一条命令发同一版，不会被当成已发出。
+func TestRejectedSendLeavesNoRecord(t *testing.T) {
+	f, th := startingThread(t)
+	_, d := f.putComposer(th.id, 0, "带附件", "devA")
+	bad := json.RawMessage(`{"type":"prompt","message":"带附件","orynAttachments":["att_missing"],"orynDraft":{"rev":1,"device":"devA","edited":false}}`)
+	require.Error(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", bad, noReply))
+	rows, err := f.st.Q.ListThreadSends(f.ctx, db.ListThreadSendsParams{ThreadID: th.id, Key: "resend-key-1", Rev: d.Rev})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	now := f.composer(th.id)
+	assert.Equal(t, "带附件", now.Text)
+	f2, a := restartReady(t, f, th.id)
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-2", resendFrame("prompt", "带附件", now.Rev, "devA"), noReply))
+	assert.Equal(t, 1, countText(sent(a), "带附件"))
+}
+
+// 消息已写给 agent、应答还没等到，控制面重启。agent 还是同一个进程：用同一个键再写一次，由 Core 去重（真实 Core 见
+// TestE2EResendReceivedRealOmp）；换了进程：会话里有它就是送达了，没有就无法确认，不写给新进程，正文还给主人。网页这时用同一个键重发，
+// 得到的是同一个结论，不会多写一次。没有同步过草稿的消息（不带 orynDraft）一样。
+func TestResendAfterWritten(t *testing.T) {
+	for name, frame := range map[string]string{"有草稿": string(resendFrame("prompt", "写出过", 1, "devA")), "没有草稿": promptText("写出过")} {
+		for _, tc := range []struct{ how, proc, want string }{{"同一进程", "bootA.1", ""}, {"换了进程、会话里有", "bootA.2", "ok"}, {"换了进程、会话里没有", "bootA.2", CodeSendReturned}} {
+			t.Run(name+"/"+tc.how, func(t *testing.T) {
+				f := newFixture(t, Config{})
+				th := f.thread(f.orb("ready"), StateIdle)
+				a := onProc(th, "bootA.1")
+				f.putComposer(th.id, 0, "写出过", "devA")
+				f.sendKeyed(th.id, "resend-key-1", frame, noReply)
+				require.Equal(t, 1, countText(sent(a), "写出过"))
+				if tc.want == "ok" {
+					f.userEntry(th.id, "u1", "写出过")
+				}
+
+				f2, a2 := restartOn(t, f, th.id, tc.proc)
+				reply := make(lateReply, 4)
+				f2.sendKeyed(th.id, "resend-key-1", frame, reply.fn)
+				if tc.want == "" {
+					frames := sent(a2)
+					require.Equal(t, 1, countText(frames, "写出过"))
+					assert.Contains(t, fmt.Sprint(frames), `"orynKey":"resend-key-1"`)
+					assert.Empty(t, reply)
+					return
+				}
+				assert.Equal(t, tc.want, reply.code(t))
+				assert.Zero(t, countText(sent(a2), "写出过"), "可能已经执行过，不能写给新进程")
+				if tc.want == "ok" {
+					assert.Equal(t, sendDone, f2.sendState(th.id, "resend-key-1"))
+					assert.Empty(t, f2.copies(th.id))
+				} else {
+					assert.Equal(t, sendReturned, f2.sendState(th.id, "resend-key-1"))
+					assert.Equal(t, []string{"写出过"}, f2.copies(th.id))
+				}
+
+				// 再重启一次、再重发一次：结论不变，也不会多出一份
+				f3, a3 := restartOn(t, f2, th.id, "bootA.3")
+				err := f3.s.CommandKeyed(f3.ctx, th.id, "resend-key-1", json.RawMessage(frame), reply.fn)
+				if tc.want == "ok" {
+					require.NoError(t, err)
+					assert.Equal(t, "ok", reply.code(t))
+				} else {
+					requireCode(t, err, CodeSendReturned)
+					assert.Len(t, f3.copies(th.id), 1)
+				}
+				assert.Zero(t, countText(sent(a3), "写出过"))
+			})
+		}
+	}
+}
+
+// Core 只在进程内记最近 512 个键：写出太久，或其后又写出很多条，就不能再指望它去重，按无法确认处理。
+func TestResendBeyondCoreDedupe(t *testing.T) {
+	for name, age := range map[string]func(f *fixture, id string){
+		"太久": func(f *fixture, id string) {
+			_, err := f.st.DB.Exec(`UPDATE thread_sends SET written_at = written_at - ?`, (resendWithin + time.Second).Milliseconds())
+			require.NoError(f.t, err)
+		},
+		"其后太多条": func(f *fixture, id string) {
+			_, err := f.st.DB.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= ?)
+				INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at) SELECT ?, 'later-' || i, 0, 'bootA.1', s.written_at + 1, s.created_at
+				FROM n, thread_sends AS s WHERE s.key = 'resend-key-1'`, resendNewer, id)
+			require.NoError(f.t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			onProc(th, "bootA.1")
+			f.sendKeyed(th.id, "resend-key-1", promptText("写出过"), noReply)
+			age(f, th.id)
+			f2, a := restartReady(t, f, th.id)
+			f2.waitCopies(th.id, "写出过")
+			assert.Zero(t, countText(sent(a), "写出过"))
+		})
+	}
+}
+
+// 给子 agent 的插话：没写出过的续投；写出后换了进程，那个子 agent 已经不在，正文还给主人。
+func TestResendSubagentSteer(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	frame := `{"type":"steer_subagent","subagentId":"Scout","message":"看这里"}`
+	f.sendKeyed(th.id, "resend-key-1", frame, noReply)
+	require.Equal(t, 1, countText(sent(a), "看这里"))
+	f2, a2 := restartOn(t, f, th.id, "bootA.2")
+	reply := make(lateReply, 1)
+	f2.sendKeyed(th.id, "resend-key-1", frame, reply.fn)
+	assert.Equal(t, CodeSendReturned, reply.code(t))
+	assert.Zero(t, countText(sent(a2), "看这里"))
+	assert.Equal(t, []string{"看这里"}, f2.copies(th.id))
+}
+
+// 消息带的图后来打了码、控制面又重启：原图不再写出。没写出过的去掉那张图后续投一次；写给过 agent 的用同一个键再写时也已去图。
+func TestResendWithheldImage(t *testing.T) {
+	for _, written := range []bool{true, false} {
+		t.Run(fmt.Sprintf("写出过=%t", written), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			if written {
+				onProc(th, "bootA.1")
+			} else {
+				th.mu.Lock()
+				th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+				th.mu.Unlock()
+			}
+			f.attachment(attShot, &th.id)
+			f.attachment(attPlain, &th.id)
+			f.sendKeyed(th.id, "resend-key-1", `{"type":"prompt","message":"看图","images":[{"type":"image","mimeType":"image/png","data":"aGk=","orynRef":"`+attShot+`"},{"type":"image","mimeType":"image/png","data":"eW8=","orynRef":"`+attPlain+`"}]}`, noReply)
+			f.s.recallWait = 0
+			_, err := f.setWithheld(th.id, false, []string{attShot}, []string{"m1"})
+			require.NoError(t, err)
+
+			f2, a := restartReady(t, f, th.id)
+			// 就绪后先问 Core 的排队区（撤回断连期间打的码），答复之后才放行
+			var got string
+			require.Eventually(t, func() bool {
+				for _, fr := range sent(a) {
+					if strings.Contains(fr, `"get_queue"`) {
+						th2, err := f2.s.get(f2.ctx, th.id)
+						require.NoError(t, err)
+						f2.respond(th2, fr, true, `{"steering":[],"followUp":[]}`)
+					}
+					if strings.Contains(fr, "看图") {
+						got = fr
+					}
+				}
+				return got != ""
+			}, 10*time.Second, 5*time.Millisecond)
+			assert.NotContains(t, got, "aGk=")
+			assert.Contains(t, got, "eW8=", "无关的图照常")
+			assert.Contains(t, got, `"orynKey":"resend-key-1"`)
+			require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", prompt("看图"), noReply))
+			assert.Zero(t, countText(sent(a), "看图"))
+		})
+	}
+}
+
+// 搬迁期间暂存的消息本来就在库里，重启后网页又重发：两份带同一个键、写给同一个进程，由 Core 去重。
+func TestResendWhileHeld(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	onProc(th, "bootA.1")
+	op := f.startSwap(orb)
+	frame := json.RawMessage(`{"type":"prompt","message":"搬迁时发的"}`)
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+	f2, a := restartOn(t, f, th.id, "bootB.1")
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, noReply))
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.releaseNow(th2, op)
+	frames := sent(a)
+	require.NotZero(t, countText(frames, "搬迁时发的"))
+	for _, fr := range frames {
+		if countText([]string{fr}, "搬迁时发的") > 0 {
+			assert.Contains(t, fr, `"orynKey":"resend-key-1"`)
+		}
+	}
+}
+
+// 控制面重启后，新流一接上就写出重发的那条，随后流开头才声明丢过帧：丢的是更早的帧，这条的应答还会来，不动它。
+// 写在更早的流上、应答确实丢了的，用同一个键再问一次 Core。
+func TestResendBeforeStreamDeclaresLoss(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "resend-key-1", promptText("写出过"), noReply)
+	f2, a := restartReady(t, f, th.id)
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	reply := make(lateReply, 1)
+	f2.sendKeyed(th.id, "resend-key-1", promptText("写出过"), reply.fn)
+	require.Equal(t, 1, countText(sent(a), "写出过"))
+	f2.s.onFramesLost(f2.ctx, th2)
+	assert.Zero(t, countText(sent(a), "写出过"))
+
+	b := onProc(th2, "bootA.1") // 又换了一条流，这回应答真的丢了
+	f2.s.onFramesLost(f2.ctx, th2)
+	frames := sent(b)
+	require.Equal(t, 1, countText(frames, "写出过"))
+	assert.Empty(t, reply)
+	for _, fr := range frames {
+		if countText([]string{fr}, "写出过") == 1 {
+			f2.respond(th2, fr, true, `{"agentInvoked":true}`)
+		}
+	}
+	assert.Equal(t, "ok", reply.code(t))
+}
+
+// 页面已经关掉：重启前没写出过的消息照受理顺序各送达一次，不需要网页重发；附件随后投递，仍排在原来的位置。
+func TestQueuedSurvivesRestartWithoutPage(t *testing.T) {
+	f, th := startingThread(t)
+	deliver := &stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
+		return []DeliveredAttachment{{ID: ids[0], Path: "/" + ids[0]}}, nil
+	}}
+	f.s.SetAttachments(deliver)
+	f.attachment(attPlain, nil)
+	f.sendKeyed(th.id, "queued-key-1", promptText("一"), noReply)
+	f.sendKeyed(th.id, "queued-key-2", `{"type":"follow_up","message":"二","orynAttachments":["`+attPlain+`"]}`, noReply)
+	f.sendKeyed(th.id, "queued-key-3", promptText("三"), noReply)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "四", Tag: "gen-1"}, nil)
+	require.NoError(t, err)
+	stale, err := f.st.Q.ListUnboundAttachmentsBefore(f.ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, stale, "排着的消息还要用的附件不能清掉")
+
+	f2 := f.restart()
+	f2.s.SetAttachments(deliver)
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a := onProc(th2, "bootA.1", f2.s)
+	var texts, frames []string
+	require.Eventually(t, func() bool {
+		for _, fr := range sent(a) {
+			if typ, _, _ := frameHeader(json.RawMessage(fr)); messageCommands[typ] {
+				frames, texts = append(frames, fr), append(texts, strings.SplitN(frameText([]byte(fr)), "\n", 2)[0])
+			}
+		}
+		return len(texts) == 4
+	}, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, []string{"一", "二", "三", "四"}, texts)
+	assert.Contains(t, frames[1], "/"+attPlain)
+
+	// 收下、读到之后不再续投
+	for i, fr := range frames {
+		f2.respond(th2, fr, true, `{"agentInvoked":true}`)
+		f2.s.onFrame(f2.ctx, th2, th2.orbID, userStart(t, frameText([]byte(frames[i]))))
+	}
+	assert.Equal(t, sendDone, f2.sendState(th.id, "queued-key-2"))
+	open, err := f2.st.Q.ListOpenThreadSends(f2.ctx, th.id)
+	require.NoError(t, err)
+	assert.Empty(t, open)
+}
+
+func userStart(t *testing.T, text string) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"type": "message_start", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": text}}}})
+	require.NoError(t, err)
+	return b
+}
+
+// agent 收下的消息可能还在它内存里排着：进程退出时会话里没有的还给主人，读到过的不提示。正文相同的两条各算各的。
+func TestAcceptedLostWithProcess(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.sendCheck = 5 * time.Millisecond
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	for i, text := range []string{"相同", "相同", "读到了"} {
+		f.sendKeyed(th.id, fmt.Sprintf("accept-key-%d", i), promptText(text), noReply)
+	}
+	for _, fr := range sent(a) {
+		f.respond(th, fr, true, `{"agentInvoked":true}`)
+	}
+	assert.Equal(t, "accepted+正文", f.sendState(th.id, "accept-key-0"), "收下不等于读到")
+	f.s.onFrame(f.ctx, th, th.orbID, userStart(t, "读到了"))
+	assert.Equal(t, sendDone, f.sendState(th.id, "accept-key-2"))
+	f.userEntry(th.id, "u1", "相同")
+	f.crashExit(th, 1)
+	f.waitCopies(th.id, "相同")
+	require.Eventually(t, func() bool { return f.sendState(th.id, "accept-key-0") == sendDone }, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, sendReturned, f.sendState(th.id, "accept-key-1"))
+}
+
+// 会话静止说明 agent 的队列空了：收下的都执行过。之后进程退出不再提示。
+func TestAcceptedDoneWhenSettled(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "accept-key-1", promptText("/展开成别的正文"), noReply)
+	f.respond(th, sent(a)[0], true, `{"agentInvoked":true}`)
+	f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"session_settled"}`))
+	assert.Equal(t, sendDone, f.sendState(th.id, "accept-key-1"))
+}
+
+// 主人从 agent 的排队区移走的不再提示；改过的，还给主人的是改后的正文。
+func TestOwnerQueueChanges(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.sendCheck = 5 * time.Millisecond
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	for i, text := range []string{"不要了", "改之前", "没动"} {
+		f.sendKeyed(th.id, fmt.Sprintf("queue-key-%d", i), promptText(text), noReply)
+	}
+	for _, fr := range sent(a) {
+		f.respond(th, fr, true, `{"agentInvoked":true}`)
+	}
+	f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"queue_update","steering":[{"id":"q2","text":"改之前"}],"followUp":[{"id":"q1","text":"不要了"},{"id":"q3","text":"没动"}]}`))
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"queue_remove","queueId":"q1"}`), noReply))
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"queue_edit","queueId":"q2","text":"改之后"}`), noReply))
+	for _, fr := range sent(a) {
+		f.respond(th, fr, true, `null`)
+	}
+	assert.Equal(t, sendDone, f.sendState(th.id, "queue-key-0"))
+	f.crashExit(th, 1)
+	f.waitCopies(th.id, "改之后", "没动")
+}
+
+// 命令到达之前进程已经退出：确定没有执行过，自动排给下一个进程，不必主人动手。
+func TestUndeliveredGoesToNextProcess(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	reply := make(lateReply, 1)
+	f.sendKeyed(th.id, "undeliv-key-1", promptText("没到"), reply.fn)
+	f.sendKeyed(th.id, "undeliv-key-2", promptText("后一条"), noReply)
+	first := sent(a)
+	f.respondErr(th, first[1], undeliveredError)
+	f.respondErr(th, first[0], undeliveredError)
+	assert.Empty(t, reply)
+	assert.Equal(t, "queued+正文", f.sendState(th.id, "undeliv-key-1"))
+	f.crashExit(th, 1)
+	b := onProc(th, "bootA.2", f.s)
+	var got []string
+	for _, fr := range sent(b) {
+		if typ, _, _ := frameHeader(json.RawMessage(fr)); typ == "prompt" {
+			got = append(got, frameText([]byte(fr)))
+		}
+	}
+	assert.Equal(t, []string{"没到", "后一条"}, got)
+}
+
+// agent 明确拒绝：页面还开着就由页面放回输入框，关掉了就留一份在输入框上方。
+func TestRefusedAfterAccept(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		t.Run(fmt.Sprintf("页面开着=%t", open), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			conn, closePage := context.WithCancel(f.ctx)
+			defer closePage()
+			require.NoError(t, f.s.CommandKeyed(conn, th.id, "refuse-key-1", prompt("被拒"), noReply))
+			if !open {
+				closePage()
+			}
+			f.respondErr(th, sent(a)[0], "no model configured")
+			if open {
+				assert.Equal(t, sendReturned, f.sendState(th.id, "refuse-key-1"))
+				assert.Empty(t, f.copies(th.id))
+				return
+			}
+			f.waitCopies(th.id, "被拒")
+		})
+	}
+}
+
+// 重启后线程已归档：排着的不再发送，正文还给主人。
+func TestArchivedThreadReturnsQueued(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "archive-key-1", promptText("还没发"), noReply)
+	_, err := f.st.DB.Exec(`UPDATE threads SET archived_at = 1 WHERE id = ?`, th.id)
+	require.NoError(t, err)
+	f2, a := restartReady(t, f, th.id)
+	f2.waitCopies(th.id, "还没发")
+	assert.Zero(t, countText(sent(a), "还没发"))
+}
+
+type gateCoordinator struct {
+	Coordinator
+	allow bool
+}
+
+func (g gateCoordinator) MayResume(context.Context, string, string) bool { return g.allow }
+
+// 协调者派发的消息：重启后续投并照常结算；送不到（发起方没有权限了、无法确认）时按失败结算，协调者不会一直等。
+// 自己等应答的发起方（收件箱、定时、GitHub）重启后会自己重投，这里不再存一份。
+func TestAutoDeliverySurvivesRestart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		written, allow bool
+		want           string
+	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, returnError[returnUnknown]}} {
+		t.Run(name, func(t *testing.T) {
+			f, th := startingThread(t)
+			if tc.written {
+				onProc(th, "bootA.1")
+				th.mu.Lock()
+				th.starting = false
+				th.mu.Unlock()
+			}
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "派活", Tag: "gen-1"}, nil)
+			require.NoError(t, err)
+			_, err = f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "自己会重投", Tag: "gen-2"}, func(error) {})
+			require.NoError(t, err)
+
+			f2 := f.restart()
+			f2.s.sendCheck = 5 * time.Millisecond
+			o := &recObserver{}
+			f2.s.AddObserver(o)
+			f2.s.SetCoordinator(gateCoordinator{allow: tc.allow})
+			th2, err := f2.s.get(f2.ctx, th.id)
+			require.NoError(t, err)
+			a := onProc(th2, "bootA.2", f2.s)
+			frames := sent(a)
+			assert.Zero(t, countText(frames, "自己会重投"))
+			if tc.want == "" {
+				require.Equal(t, 1, countText(frames, "派活"))
+				return
+			}
+			assert.Zero(t, countText(frames, "派活"))
+			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
+			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want}, o.turnEvents()[0])
+			assert.Empty(t, f2.copies(th.id), "主人没有写过它")
+		})
+	}
+}
+
+// 启动时没有人打开线程，排着消息的也要唤醒。
+func TestResumeSendsWakesThread(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	th.mu.Lock()
+	th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+	th.mu.Unlock()
+	f.sendKeyed(th.id, "wake-key-1", promptText("醒来再发"), noReply)
+	f.setOrbState(th.orbID, "stopped")
+	f2 := f.restart()
+	f2.s.ResumeSends()
+	select {
+	case id := <-f2.orbs.wakes:
+		assert.Equal(t, th.orbID, id)
+	case <-time.After(10 * time.Second):
+		t.Fatal("没有唤醒")
+	}
+}
+
+// 收下消息的进程随 orb 一起没了，线程之后也没有再启动：不等下一次启动，直接核对并还给主人。
+func TestWrittenReturnedWhenOrbGone(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "gone-key-1", promptText("写出过"), noReply)
+	f.setOrbState(th.orbID, "stopped")
+	f2 := f.restart()
+	f2.s.sendCheck = 5 * time.Millisecond
+	f2.s.ResumeSends()
+	f2.waitCopies(th.id, "写出过")
+}
+
+// orb 冻结着：进程还在，不下结论。
+func TestWrittenKeptWhileFrozen(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "frozen-key-1", promptText("写出过"), noReply)
+	f.setOrbState(th.orbID, "frozen")
+	f2 := f.restart()
+	f2.s.sendCheck = time.Millisecond
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	time.Sleep(50 * time.Millisecond) // 几十次核对都不能下结论
+	assert.Equal(t, "written+正文", f2.sendState(th.id, "frozen-key-1"))
+	a := onProc(th2, "bootA.1", f2.s)
+	assert.Zero(t, countText(sent(a), "写出过"), "冻结途中不写")
+}

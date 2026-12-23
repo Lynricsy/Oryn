@@ -22,15 +22,43 @@ import (
 const (
 	returnedDevice = "recalled-"
 	returnedMain   = "main"
+	// unsentDevice 是没送达、或无法确认有没有送达的消息，之后是原因（见 returnReason）。
+	unsentDevice = "unsent-"
 )
+
+// returned 是一条要放回输入框的消息。message 可以带附件块，refs 是附件 id 与内联图片的来源。
+type returned struct {
+	message string
+	refs    []string
+	device  string // 设备 id 前缀
+	to      string
+	note    [2]string // 提示：中文、英文
+	settle  func(q *db.Queries) error
+}
 
 // returnToComposer 把撤回的消息放回输入框，返回是否已经落盘。refs 是内联图片的来源；text 可以带附件块。
 func (s *Service) returnToComposer(ctx context.Context, threadID, message string, refs []string, to string) bool {
-	text, _, _ := cutAttachmentBlock(message)
+	zh, en := "agent", "agent"
+	if to != returnedMain {
+		zh, en = "子 agent "+to, "subagent "+to
+	}
+	err := s.putBack(ctx, threadID, returned{message: message, refs: refs, device: returnedDevice, to: to, note: [2]string{
+		"一条带着打码图片的消息已撤回、没有送达：" + zh + " 原来的会话已经结束，没有自动重发。文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。",
+		"A message with a redacted image was withdrawn and not delivered: the session of " + en + " it was sent to has ended, so it was not sent again. Its text and the attachments that may be sent are above the message box.",
+	}})
+	if err != nil {
+		slog.Error("threads: 撤回的消息没能放回输入框", "thread", threadID, "err", err)
+	}
+	return err == nil
+}
+
+// putBack 把一条没有送达的消息作为冲突副本放到输入框上方，settle 与它同一事务。调用方不能持有线程锁。
+func (s *Service) putBack(ctx context.Context, threadID string, r returned) error {
+	text, _, _ := cutAttachmentBlock(r.message)
 	var all []string
-	for _, r := range slices.Concat(blockRefs(message), refs) {
-		if r != "" && !slices.Contains(all, r) {
-			all = append(all, r)
+	for _, ref := range slices.Concat(blockRefs(r.message), r.refs) {
+		if ref != "" && !slices.Contains(all, ref) {
+			all = append(all, ref)
 		}
 	}
 	id := ids.New("tcc")
@@ -52,7 +80,7 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 			} else if a != refUsable {
 				continue
 			}
-			item := map[string]any{"key": uuid.NewString(), "restoredTag": returnedDevice + id}
+			item := map[string]any{"key": uuid.NewString(), "restoredTag": r.device + id}
 			switch {
 			case isAttachmentRef(ref):
 				a, err := q.GetAttachment(ctx, ref)
@@ -83,31 +111,28 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 		}
 		rev = cur.Rev
 		if err := q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{
-			ThreadID: threadID, ID: id, Device: returnedDevice + id + "-" + to, Text: strings.TrimSpace(text), State: state, BaseRev: cur.Rev, CreatedAt: s.now(),
+			ThreadID: threadID, ID: id, Device: r.device + id + "-" + r.to, Text: strings.TrimSpace(text), State: state, BaseRev: cur.Rev, CreatedAt: s.now(),
 		}); err != nil {
 			return err
+		}
+		if r.settle != nil {
+			if err := r.settle(q); err != nil {
+				return err
+			}
 		}
 		return w.absorbDraft(ctx, state)
 	})
 	if err != nil {
-		slog.Error("threads: 撤回的消息没能放回输入框", "thread", threadID, "err", err)
-		return false
+		return err
 	}
 	s.composerSink(threadID, rev, "", ComposerDraftConflict)
 	s.notifyWithheld(ctx, &w, "")
-	who := "agent"
-	if to != returnedMain {
-		who = "子 agent " + to
-	}
-	note := "一条带着打码图片的消息已撤回、没有送达：" + who + " 原来的会话已经结束，没有自动重发。文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。"
+	note := r.note[0]
 	if s.ownerLanguage(ctx) == apigen.En {
-		if to != returnedMain {
-			who = "subagent " + to
-		}
-		note = "A message with a redacted image was withdrawn and not delivered: the session of " + who + " it was sent to has ended, so it was not sent again. Its text and the attachments that may be sent are above the message box."
+		note = r.note[1]
 	}
 	s.warnOwner(threadID, note)
-	return true
+	return nil
 }
 
 // sortedJSON 与前端的 stableStringify 编码相同：键按字典序，不转义 HTML 字符。

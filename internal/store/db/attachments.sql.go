@@ -219,10 +219,12 @@ func (q *Queries) ListThreadAttachmentsBySum(ctx context.Context, arg ListThread
 }
 
 const listUnboundAttachmentsBefore = `-- name: ListUnboundAttachmentsBefore :many
-SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHERE thread_id IS NULL AND created_at < ?1 ORDER BY created_at, id
+SELECT a.id, a.thread_id, a.name, a.mime, a.size, a.sha256, a.created_at FROM attachments AS a WHERE a.thread_id IS NULL AND a.created_at < ?1
+    AND NOT EXISTS (SELECT 1 FROM thread_sends AS s, json_each(s.attachments) AS j WHERE s.frame IS NOT NULL AND j.value = a.id)
+ORDER BY a.created_at, a.id
 `
 
-// Attachments created before @ts that are still unbound (for cleanup).
+// Attachments created before @ts that are still unbound (for cleanup). A message waiting to be delivered still needs its attachments.
 func (q *Queries) ListUnboundAttachmentsBefore(ctx context.Context, ts int64) ([]Attachment, error) {
 	rows, err := q.db.QueryContext(ctx, listUnboundAttachmentsBefore, ts)
 	if err != nil {

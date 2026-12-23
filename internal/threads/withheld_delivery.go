@@ -634,7 +634,7 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	}
 	out, err := setFrameKeys(out, map[string]any{"orynKey": p.recallKey})
 	if err == nil {
-		err = s.st.Q.InsertRecalledMessage(ctx, db.InsertRecalledMessageParams{Key: p.recallKey, ThreadID: t.id, QueueID: e.ID, Proc: proc, Message: e.Text, Frame: out, CreatedAt: s.now()})
+		err = s.takeOverSend(ctx, t, e, db.InsertRecalledMessageParams{Key: p.recallKey, ThreadID: t.id, QueueID: e.ID, Proc: proc, Message: e.Text, Frame: out, CreatedAt: s.now()})
 	}
 	if err != nil {
 		slog.Warn("threads: 记录要撤回的消息失败", "thread", t.id, "err", err)

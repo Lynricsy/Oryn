@@ -2353,12 +2353,21 @@ type ThreadReport struct {
 }
 
 type ThreadSend struct {
-	ThreadID  string `json:"threadId"`
-	Key       string `json:"key"`
-	Rev       int64  `json:"rev"`
-	Proc      string `json:"proc"`
-	WrittenAt int64  `json:"writtenAt"`
-	CreatedAt int64  `json:"createdAt"`
+	ThreadID    string `json:"threadId"`
+	Key         string `json:"key"`
+	Rev         int64  `json:"rev"`
+	Proc        string `json:"proc"`
+	WrittenAt   int64  `json:"writtenAt"`
+	CreatedAt   int64  `json:"createdAt"`
+	Seq         int64  `json:"seq"`
+	State       string `json:"state"`
+	Frame       []byte `json:"frame"`
+	Attachments string `json:"attachments"`
+	Origin      int64  `json:"origin"`
+	Source      int64  `json:"source"`
+	Tag         string `json:"tag"`
+	Anchor      int64  `json:"anchor"`
+	Sha         string `json:"sha"`
 }
 
 type ThreadShare struct {
