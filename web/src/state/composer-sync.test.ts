@@ -6,7 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../lib/attachments";
 import { composerDeviceId } from "../lib/composer-device";
-import { encodeSyncState } from "../lib/composer-sync-state";
+import {
+	encodeSyncState,
+	type SyncedAttachment,
+} from "../lib/composer-sync-state";
 import {
 	type ComposerToken,
 	expandTokens,
@@ -20,6 +23,7 @@ import {
 	resetComposerDrafts,
 	takeComposerRestores,
 } from "./composer-drafts";
+import { setJournalSession } from "./composer-journal";
 import {
 	type ComposerConflict,
 	claimComposerSend,
@@ -36,6 +40,7 @@ interface Row {
 	rev: number;
 	text: string;
 	state: string;
+	device?: string;
 	sentRev: number;
 	sentDevice: string;
 	clearedRev: number;
@@ -55,17 +60,24 @@ function fakeServer() {
 		conflicts: [] as ComposerConflict[],
 		puts: [] as { baseRev: number; text: string; keepalive: boolean }[],
 		deleted: [] as string[],
+		/** 页面在应答到达之前就没了：保存照常写入，应答永远不来 */
+		silent: false,
+		down: false,
 	};
 	const draft = () => ({
 		rev: s.row.rev,
 		text: s.row.text,
 		state: s.row.state,
+		device: s.row.device,
+		sentRev: s.row.sentDevice ? s.row.sentRev : undefined,
+		sentDevice: s.row.sentDevice || undefined,
 		updatedAt: 1,
 		conflicts: s.conflicts,
 		withheld: { rev: 0, items: [] },
 	});
 	const fetchMock = vi.fn(
 		async (input: Request | string, init?: RequestInit) => {
+			if (s.down) throw new TypeError("Failed to fetch");
 			const req =
 				input instanceof Request
 					? input
@@ -83,6 +95,7 @@ function fakeServer() {
 				text: string;
 				state: string;
 				device: string;
+				replaces?: string;
 			};
 			s.puts.push({
 				baseRev: body.baseRev,
@@ -96,13 +109,31 @@ function fakeServer() {
 				r.rev === r.clearedRev &&
 				body.baseRev === r.sentRev &&
 				body.device === r.sentDevice;
-			if (same) return Response.json({ saved: true, draft: draft() });
+			const answer = (saved: boolean, conflictId?: string) =>
+				s.silent
+					? new Promise<Response>(() => {})
+					: Response.json({ saved, conflictId, draft: draft() });
+			if (same) return answer(true);
 			if (body.baseRev === r.rev || continues) {
-				s.row = { ...r, rev: r.rev + 1, text: body.text, state: body.state };
-				return Response.json({ saved: true, draft: draft() });
+				s.row = {
+					...r,
+					rev: r.rev + 1,
+					text: body.text,
+					state: body.state,
+					device: body.device,
+				};
+				s.conflicts = s.conflicts.filter(
+					(c) => c.text !== body.text || c.state !== body.state,
+				);
+				return answer(true);
 			}
+			if (body.text === "" && body.state === "") return answer(false);
 			s.conflicts = [
-				...s.conflicts.filter((c) => c.device !== body.device),
+				...s.conflicts.filter(
+					(c) =>
+						c.id !== body.replaces &&
+						(c.text !== body.text || c.state !== body.state),
+				),
 				{
 					id: `tcc_${s.puts.length}`,
 					device: body.device,
@@ -112,7 +143,7 @@ function fakeServer() {
 					createdAt: s.puts.length,
 				},
 			];
-			return Response.json({ saved: false, draft: draft() });
+			return answer(false, `tcc_${s.puts.length}`);
 		},
 	);
 	return { s, fetchMock };
@@ -127,6 +158,7 @@ function remoteSave(text: string, state = "") {
 		rev: server.s.row.rev + 1,
 		text,
 		state,
+		device: "devB",
 	};
 	onComposerDraftEvent({
 		type: "composer.draft",
@@ -137,6 +169,25 @@ function remoteSave(text: string, state = "") {
 	});
 }
 
+/** 刷新：内存里的都没了，重新打开同一个线程；`tag` 是重开时的会话。 */
+async function reopen(tag = "s1") {
+	resetComposerSync();
+	resetComposerDrafts();
+	server.s.silent = false;
+	server.s.down = false;
+	setJournalSession(tag);
+	ensureComposerSync(T);
+	await settle();
+}
+
+const stored = () => JSON.stringify({ ...localStorage });
+
+const image = (key: string): SyncedAttachment => ({
+	key,
+	name: `${key}.png`,
+	size: 1,
+});
+
 async function settle() {
 	await vi.advanceTimersByTimeAsync(600);
 }
@@ -145,8 +196,10 @@ beforeEach(() => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	server = fakeServer();
 	vi.stubGlobal("fetch", server.fetchMock);
-	resetComposerDrafts();
 	resetComposerSync();
+	resetComposerDrafts();
+	localStorage.clear();
+	setJournalSession("s1");
 });
 
 afterEach(() => {
@@ -357,7 +410,7 @@ describe("composer-sync", () => {
 		expect(server.fetchMock.mock.calls.length).toBe(before + 1);
 	});
 
-	it("存不到服务端时刷新先问；存好之后不问", async () => {
+	it("存不到服务端、本机也没有底稿时刷新先问；存好之后不问", async () => {
 		ensureComposerSync(T);
 		await settle();
 		expect(losesOnUnload()).toBe(false);
@@ -368,10 +421,202 @@ describe("composer-sync", () => {
 			throw new TypeError("Failed to fetch");
 		});
 		await vi.advanceTimersByTimeAsync(600);
+		setJournalSession(null);
 		expect(losesOnUnload()).toBe(true);
 		vi.stubGlobal("fetch", server.fetchMock);
 		await vi.advanceTimersByTimeAsync(1200);
 		expect(server.s.row.text).toBe("断网时写的");
+		expect(losesOnUnload()).toBe(false);
+	});
+
+	it("改完还没发出就刷新：重开后还在，随后存到服务端，本机不再留底", async () => {
+		server.s.row = { ...server.s.row, rev: 3, text: "旧稿" };
+		ensureComposerSync(T);
+		await settle();
+		// 关页面时发出的那次没能送到
+		server.s.down = true;
+		patchComposerDraft(T, { text: "旧稿，刚粘贴的一大段" });
+		expect(losesOnUnload()).toBe(false);
+		await reopen();
+		expect(getComposerDraft(T).text).toBe("旧稿，刚粘贴的一大段");
+		expect(server.s.row.text).toBe("旧稿，刚粘贴的一大段");
+		expect(stored()).not.toContain("刚粘贴");
+	});
+
+	it("保存在途时又改，随后刷新：以最后写的为准，不把自己那次保存当成别人的改动", async () => {
+		for (const last of ["第一句，第二句", "第一", ""]) {
+			server.s.row = { ...server.s.row, rev: 1, text: "", device: "devB" };
+			await reopen();
+			server.s.silent = true;
+			patchComposerDraft(T, { text: "第一句" });
+			await settle();
+			expect(server.s.row.text).toBe("第一句");
+			patchComposerDraft(T, { text: last });
+			await reopen();
+			expect(getComposerDraft(T).text).toBe(last);
+			expect(server.s.row.text).toBe(last);
+			expect(server.s.conflicts).toEqual([]);
+		}
+	});
+
+	it("应答丢了、接着写：不会和自己存上的那版冲突", async () => {
+		ensureComposerSync(T);
+		await settle();
+		const lost = server.fetchMock;
+		vi.stubGlobal("fetch", async (...args: Parameters<typeof lost>) => {
+			await lost(...args);
+			throw new TypeError("Failed to fetch");
+		});
+		patchComposerDraft(T, { text: "第一句" });
+		await vi.advanceTimersByTimeAsync(510);
+		patchComposerDraft(T, { text: "第一句，第二句" });
+		vi.stubGlobal("fetch", server.fetchMock);
+		await vi.advanceTimersByTimeAsync(1500);
+		expect(getComposerDraft(T).text).toBe("第一句，第二句");
+		expect(server.s.row.text).toBe("第一句，第二句");
+		expect(server.s.conflicts).toEqual([]);
+	});
+
+	it("保存在途时删了图，随后刷新：删掉的附件不回来", async () => {
+		ensureComposerSync(T);
+		await settle();
+		server.s.silent = true;
+		patchComposerDraft(T, {
+			text: "看图",
+			attachments: [image("a"), image("b")],
+		});
+		await settle();
+		patchComposerDraft(T, { attachments: [image("b")] });
+		await reopen();
+		expect(getComposerDraft(T).attachments.map((a) => a.key)).toEqual(["b"]);
+		expect(server.s.row.state).not.toContain("a.png");
+	});
+
+	it("草稿接口取不到时刷新：文字先放回，取到之后存上；带图的等取到不可发送记录才放回", async () => {
+		ensureComposerSync(T);
+		await settle();
+		server.s.down = true;
+		patchComposerDraft(T, { text: "断网写的" });
+		await settle();
+		resetComposerSync();
+		resetComposerDrafts();
+		setJournalSession("s1");
+		ensureComposerSync(T);
+		await settle();
+		expect(getComposerDraft(T).text).toBe("断网写的");
+		patchComposerDraft(T, { attachments: [image("a")] });
+		resetComposerSync();
+		resetComposerDrafts();
+		setJournalSession("s1");
+		ensureComposerSync(T);
+		await settle();
+		expect(getComposerDraft(T).attachments).toEqual([]);
+		server.s.down = false;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(getComposerDraft(T).attachments.map((a) => a.key)).toEqual(["a"]);
+		expect(server.s.row.text).toBe("断网写的");
+	});
+
+	it("刷新期间别的设备改了草稿：主草稿不动，没存上的另存一份供取回", async () => {
+		server.s.row = { ...server.s.row, rev: 1, text: "开头" };
+		ensureComposerSync(T);
+		await settle();
+		server.s.down = true;
+		patchComposerDraft(T, { text: "开头，电脑写的" });
+		server.s.row = {
+			...server.s.row,
+			rev: 2,
+			text: "开头，手机写的",
+			device: "devB",
+		};
+		await reopen();
+		await settle();
+		expect(getComposerDraft(T).text).toBe("开头，手机写的");
+		expect(server.s.row.text).toBe("开头，手机写的");
+		expect(server.s.conflicts.map((c) => c.text)).toEqual(["开头，电脑写的"]);
+		expect(stored()).not.toContain("电脑写的");
+	});
+
+	it("连着冲突两次：两份都能取回；接着写的同一份不会多出半截", async () => {
+		ensureComposerSync(T);
+		await settle();
+		for (const [i, mine] of ["第一份", "第二份"].entries()) {
+			server.s.row = {
+				...server.s.row,
+				rev: server.s.row.rev + 1,
+				text: `手机 ${i}`,
+				device: "devB",
+			};
+			patchComposerDraft(T, { text: mine });
+			await settle();
+			expect(getComposerDraft(T).text).toBe(`手机 ${i}`);
+		}
+		expect(server.s.conflicts.map((c) => c.text)).toEqual(["第一份", "第二份"]);
+	});
+
+	it("发送途中刷新：送到了的不回来，没送到的放回；说不清的另存一份", async () => {
+		const send = async (text: string) => {
+			patchComposerDraft(T, { text });
+			claimComposerSend(T, { text, tokens: [], attachments: [] });
+		};
+		ensureComposerSync(T);
+		await settle();
+		await send("已送到的消息");
+		server.s.row = {
+			...server.s.row,
+			rev: 1,
+			sentRev: 0,
+			sentDevice: composerDeviceId(),
+			clearedRev: 1,
+		};
+		await reopen();
+		expect(getComposerDraft(T).text).toBe("");
+		expect(server.s.conflicts).toEqual([]);
+
+		await send("没送到的消息");
+		await reopen();
+		await settle();
+		expect([
+			getComposerDraft(T).text,
+			...server.s.conflicts.map((c) => c.text),
+		]).toContain("没送到的消息");
+	});
+
+	it("底稿只属于这次登录：退出后不留、也不再写，换了会话不放回；离开前照样先问", async () => {
+		ensureComposerSync(T);
+		await settle();
+		server.s.down = true;
+		patchComposerDraft(T, { text: "上一个会话写的" });
+		expect(stored()).toContain("上一个会话写的");
+		setJournalSession(null);
+		expect(stored()).not.toContain("上一个会话写的");
+		expect(losesOnUnload()).toBe(true);
+		expect(stored()).not.toContain("上一个会话写的");
+		setJournalSession("s1");
+		expect(losesOnUnload()).toBe(false);
+		await reopen("s2");
+		expect(getComposerDraft(T).text).toBe("");
+		expect(stored()).not.toContain("上一个会话写的");
+	});
+
+	it("认出密钥的、本机存不下的：不留底，刷新前先问", async () => {
+		ensureComposerSync(T);
+		await settle();
+		const secret = `ghp_${"a1B2".repeat(10)}`;
+		patchComposerDraft(T, { text: `用这个 ${secret} 登录` });
+		expect(stored()).not.toContain(secret);
+		expect(losesOnUnload()).toBe(true);
+		await settle();
+		expect(losesOnUnload()).toBe(false);
+
+		const full = vi
+			.spyOn(Storage.prototype, "setItem")
+			.mockImplementation(() => {
+				throw new DOMException("full", "QuotaExceededError");
+			});
+		patchComposerDraft(T, { text: "存储满了" });
+		expect(losesOnUnload()).toBe(true);
+		full.mockRestore();
 		expect(losesOnUnload()).toBe(false);
 	});
 

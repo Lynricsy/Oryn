@@ -820,6 +820,7 @@
 		"sync": {
 			"changed": "The draft changed or is being sent. Check the text before sending again.",
 			"tooLarge": "This draft is too large to sync across devices (it still works here)",
+			"notKept": "This draft hasn’t reached the server and couldn’t be kept on this device. Keep the page open; it saves automatically once reconnected",
 			"returnedTitle": "Withdrawn message, not delivered",
 			"returnedHint": "The agent session it was sent to has ended, so it wasn't sent again. You decide what to do with it",
 			"returnedHintSubagent": "The session of subagent {{id}} it was sent to has ended, so it wasn't sent again. You decide who gets it",

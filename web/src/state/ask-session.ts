@@ -5,6 +5,7 @@
 import { UNAUTHORIZED_EVENT } from "../api/client";
 import { clearAskDrafts } from "./ask-drafts";
 import { clearAskSends } from "./ask-send";
+import { setJournalSession } from "./composer-journal";
 import { clearKeptDrafts } from "./kept-drafts";
 import { connectionStore } from "./stores";
 
@@ -16,6 +17,7 @@ export function clearAskState(): void {
 	clearAskDrafts();
 	clearAskSends();
 	clearKeptDrafts();
+	setJournalSession(null);
 }
 
 function announce(tag: string | null): void {
@@ -43,6 +45,7 @@ export function bindAskSession(tag: string | undefined): void {
 	} catch {
 		// 隐私模式：草稿也只在内存里，刷新就没了
 	}
+	setJournalSession(tag);
 	announce(tag);
 }
 

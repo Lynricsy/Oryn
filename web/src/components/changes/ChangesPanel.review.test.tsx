@@ -18,6 +18,7 @@ import { qk } from "../../api/queries";
 import i18n from "../../i18n";
 import { installContextMenu } from "../../lib/context-menu/dispatch";
 import { closeContextMenu } from "../../lib/context-menu/store";
+import { textHash } from "../../lib/text-hash";
 import {
 	handleOrbFetch,
 	resetOrbFs,
@@ -29,7 +30,6 @@ import {
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
 import {
-	diffHash,
 	getReviewDraft,
 	resetReviewDrafts,
 	reviewKey,
@@ -786,7 +786,7 @@ describe("展开上下文", () => {
 	it("只能按 patch 哈希判断的「已看」：展开后的 patch 不同也不取消", async () => {
 		const key = reviewKey({ threadId: "T-hash", scope: { scope: "all" } });
 		const patch = "@@ -9,2 +9,2 @@\n l9\n-l10\n+x10\n";
-		setFileSeen(key, "a.ts", { h: diffHash(patch), temp: true });
+		setFileSeen(key, "a.ts", { h: textHash(patch), temp: true });
 		render(
 			<FileDiff
 				target={{ orbId: ORB, threadId: "T-hash", scope: { scope: "all" } }}
