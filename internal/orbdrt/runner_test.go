@@ -256,6 +256,21 @@ func TestRunnerManagedUnauthorized(t *testing.T) {
 	go func() { done <- rt.Run(ctx) }()
 	helloOf(t, f.cp)
 
+	// 控制面暂时查不到令牌（503）：保留现状继续重连，不当成被拒
+	f.cp.blocked.Store(true)
+	f.cp.killLink()
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned on a retryable error: %v", err)
+	case <-time.After(2 * time.Second):
+	}
+	f.cp.blocked.Store(false)
+	require.Eventually(t, func() bool {
+		f.cp.mu.Lock()
+		defer f.cp.mu.Unlock()
+		return f.cp.hellos == 2
+	}, 30*time.Second, 20*time.Millisecond)
+
 	f.cp.token.Store("ort_other")
 	f.cp.killLink()
 	select {

@@ -1766,6 +1766,45 @@ mod tests {
         }
     }
 
+    /// 控制面暂时查不到令牌（503）不是吊销：令牌、设备 id 与网页数据都保留，按退避重连后照常进入。
+    #[tokio::test]
+    async fn unavailable_keeps_pairing() {
+        let mut r = paired();
+        let device_id = Config::load(r.dir.path()).device_id;
+        r.api
+            .app_session
+            .lock()
+            .unwrap()
+            .push_back(Err(ApiError::Status {
+                status: 503,
+                code: "temporarily_unavailable".into(),
+                message: String::new(),
+            }));
+        let Next::Retry { gen, .. } = r.core.start(None).await else {
+            panic!()
+        };
+        assert_eq!(err_code(r.core.state()), Some(codes::UNREACHABLE));
+        assert_eq!(r.store.map.lock().unwrap().len(), 1);
+        assert_eq!(Config::load(r.dir.path()).device_id, device_id);
+        assert!(!r
+            .shell
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, Call::ClearWebData(_))));
+
+        r.api
+            .app_session
+            .lock()
+            .unwrap()
+            .push_back(Ok("oac_ok".into()));
+        assert!(matches!(
+            r.core.retry_fired(gen).await,
+            Next::Watchdog { .. }
+        ));
+    }
+
     #[tokio::test]
     async fn server_too_old() {
         for status in [404, 405] {

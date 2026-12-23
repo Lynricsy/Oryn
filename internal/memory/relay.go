@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -94,13 +95,13 @@ func relayTokens(r *http.Request) []string {
 	return out
 }
 
-func (h *relay) authorized(r *http.Request) bool {
+func (h *relay) authorized(r *http.Request) (bool, error) {
 	for _, t := range relayTokens(r) {
-		if h.s.VerifyRelayToken(r.Context(), t) {
-			return true
+		if ok, err := h.s.VerifyRelayToken(r.Context(), t); ok || err != nil {
+			return ok, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 func (h *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +110,14 @@ func (h *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "未知的中转路径")
 		return
 	}
-	if !h.authorized(r) {
+	ok, err := h.authorized(r)
+	if err != nil {
+		e := auth.Unavailable(err)
+		w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
+		WriteError(w, e.Status, e.Code, e.Message)
+		return
+	}
+	if !ok {
 		WriteError(w, http.StatusUnauthorized, "unauthorized", "中转令牌无效")
 		return
 	}

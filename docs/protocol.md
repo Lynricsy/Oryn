@@ -18,6 +18,7 @@
 
 - 时间：UTC 毫秒整数（`TimestampMs`）。错误体：`Error{code, message}`，每个操作以 `default` 响应描述。
 - 鉴权：Cookie `__Host-oryn_session`（变更类请求另需 `X-Oryn-CSRF: 1`，规格中为 `cookieAuth + csrfHeader` 组合）或 `Authorization: Bearer odt_…`；访问令牌 `Bearer oat_…`（M38，规格中为 `accessTokenBearer`）只能调用 tag `external` 的四个对外线程接口，其余接口一律 403 `token_forbidden`（见「M38：访问令牌与对外线程 API」）；provider 用 `opv_…`，orb 用 `oot_…`，runner 用 `ort_…`（M11b，只用于 `/orb/v1/link` 与 `/orb/v1/whoami`）。
+- 鉴权失败分两种：凭据确实无效、已吊销或已过期 → 401 `unauthorized`；暂时读不到凭据记录（数据库出错）→ 503 `temporarily_unavailable`，带 `Retry-After`，请求同样不放行。两者不能混用：App 与托管 runner 收到 401 会当作已吊销，删除配对、停掉 agent；收到 503 只退避重试。`/git/`、portal 主机的设备令牌、`/orb/v1/link`、`/orb/v1/whoami` 与记忆中转令牌遵守同一规则
 - 路径参数中的 `/` 编码为 `%2F`：`/api/v1/agent-config/files/{path}`、`/api/v1/projects/{id}/agent-config/files/{path}`、`/api/v1/secrets/{name}`、`/api/v1/projects/{id}/secrets/{name}`（chi 按 RawPath 路由，生成代码自动解码，见 `internal/apigen/apigen_test.go`）。
 - omp RPC 命令与帧对控制面不透明：`OmpFrame`（任意对象），权威类型在 agent 仓库。
 
@@ -2171,7 +2172,7 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 ### 令牌与 whoami
 
 - runner 令牌前缀 `ort_`（`ids.RunnerToken()`，格式同其它令牌）；库里只存哈希（`providers.token_hash`）。
-- `GET /orb/v1/whoami`（`orbWhoami`，tag `orb-link`，挂在 `/orb/v1/link` 旁，由手写处理器服务，不进 `ServerInterface`）：`Authorization: Bearer oot_… | ort_…` → `200 OrbWhoami{orbId, kind: orb | runner}`；令牌无效、已吊销或其 orb 已删除 → 401 `unauthorized`。runner 形态的 orbd 在拨 link 之前用它得知自己的 orb id。
+- `GET /orb/v1/whoami`（`orbWhoami`，tag `orb-link`，挂在 `/orb/v1/link` 旁，由手写处理器服务，不进 `ServerInterface`）：`Authorization: Bearer oot_… | ort_…` → `200 OrbWhoami{orbId, kind: orb | runner}`；令牌无效、已吊销或其 orb 已删除 → 401 `unauthorized`；暂时查不到 → 503 `temporarily_unavailable`。runner 形态的 orbd 在拨 link 之前用它得知自己的 orb id。
 - `/orb/v1/link` 同样接受 `ort_…`（安全方案 `runnerBearer`），对应 runner 的常驻 orb；控制面对该 orb 的 `egress` 流经 `runnerEgressHandler`（M21）只放行 origin-form 的 `/llm/` 与 `/memory/`，其余路径（`/git/`、`/gh/`、`/mcp/`、CONNECT 与代理形式请求）一律回 403。
 
 ### orb link（C2）
