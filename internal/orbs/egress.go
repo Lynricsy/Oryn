@@ -231,7 +231,7 @@ func (r egressResolver) GitToken(host, repo string) (string, bool) {
 
 // orbProjectID 返回 orb 所属项目 id；orb 不存在或不属于项目时为空串；读库失败返回错误。
 func (s *Service) orbProjectID(ctx context.Context, orbID string) (string, error) {
-	orb, err := s.st.Q.GetOrb(ctx, orbID)
+	orb, err := s.st.Reader().GetOrb(ctx, orbID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -250,7 +250,7 @@ func (s *Service) tokenProject(ctx context.Context, orbID, pid, host, repo strin
 	if repo == "" {
 		return pid, nil
 	}
-	rows, err := s.st.Q.ListOrbRepos(ctx, orbID)
+	rows, err := s.st.Reader().ListOrbRepos(ctx, orbID)
 	if err != nil || len(rows) == 0 {
 		return pid, err
 	}
@@ -266,7 +266,7 @@ func (s *Service) tokenProject(ctx context.Context, orbID, pid, host, repo strin
 		if row.ProjectID == pid || !same(row.RepoUrl) {
 			continue
 		}
-		prj, err := s.st.Q.GetProject(ctx, pid)
+		prj, err := s.st.Reader().GetProject(ctx, pid)
 		if err != nil {
 			return "", err
 		}
@@ -408,7 +408,7 @@ func (r egressResolver) Caller(threadID string) (memory.Caller, error) {
 // 普通 orb 取 orb 的项目，runner 按线程区分项目，取 threads.project_id。已删除的 orb 与全局助手不接入记忆。
 // 读库失败返回错误（出站代理按拒绝处理）。
 func (s *Service) memoryCaller(ctx context.Context, orbID, threadID string) (memory.Caller, error) {
-	th, err := s.st.Q.GetThread(ctx, threadID)
+	th, err := s.st.Reader().GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return memory.Caller{}, errForeignThread
 	}
@@ -418,7 +418,7 @@ func (s *Service) memoryCaller(ctx context.Context, orbID, threadID string) (mem
 	if th.OrbID == nil || *th.OrbID != orbID {
 		return memory.Caller{}, errForeignThread
 	}
-	orb, err := s.st.Q.GetOrb(ctx, orbID)
+	orb, err := s.st.Reader().GetOrb(ctx, orbID)
 	if err != nil {
 		return memory.Caller{}, fmt.Errorf("读取 orb %s：%w", orbID, err)
 	}
@@ -456,7 +456,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 	if err != nil || tid == "" {
 		return tg, err
 	}
-	ti, err := s.st.Q.GetThreadIssueByThread(ctx, tid)
+	ti, err := s.st.Reader().GetThreadIssueByThread(ctx, tid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tg, nil
 	}
@@ -471,7 +471,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 	if rule == nil {
 		return tg, nil
 	}
-	trig, err := s.st.Q.GetGithubTrigger(ctx, *rule)
+	trig, err := s.st.Reader().GetGithubTrigger(ctx, *rule)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tg, nil
 	}
@@ -484,7 +484,7 @@ func (s *Service) threadGates(ctx context.Context, orbID string) (egress.ThreadG
 
 // workThread 返回 orb 唯一的未归档工作线程；没有或不止一个时为空串，读库失败返回错误。
 func (s *Service) workThread(ctx context.Context, orbID string) (string, error) {
-	ths, err := s.st.Q.ListThreadsByOrb(ctx, &orbID)
+	ths, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
 	if err != nil {
 		return "", fmt.Errorf("读取 orb 的线程: %w", err)
 	}
@@ -525,7 +525,7 @@ func (r egressResolver) GitPushed(p egress.GitPush) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	orb, err := r.s.st.Q.GetOrb(ctx, r.orbID)
+	orb, err := r.s.st.Reader().GetOrb(ctx, r.orbID)
 	if err != nil {
 		slog.Warn("记录推送：读取 orb", "orb", r.orbID, "err", err)
 		return
@@ -661,7 +661,7 @@ func (s *Service) policyFor(orbID string) egress.Policy {
 	defer cancel()
 	for range policyRebuildRetries {
 		gen := s.policyGeneration()
-		orb, err := s.st.Q.GetOrb(ctx, orbID)
+		orb, err := s.st.Reader().GetOrb(ctx, orbID)
 		if err != nil || s.setup == nil {
 			return denyPolicy
 		}
