@@ -135,6 +135,57 @@ func (q *Queries) DeleteStaleHomeWithheldMarks(ctx context.Context, before int64
 	return result.RowsAffected()
 }
 
+const findCopySource = `-- name: FindCopySource :many
+SELECT c.id FROM (
+    SELECT a.id, a.created_at, 0 AS far FROM attachments AS a
+    WHERE a.sha256 = CAST(?1 AS TEXT) AND (a.thread_id = CAST(?2 AS TEXT)
+        OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?2 AS TEXT)))
+    UNION ALL
+    SELECT f.id, f.created_at, CASE WHEN f.scope = 'shared' OR f.thread_id = CAST(?3 AS TEXT) THEN 1 ELSE 2 END
+    FROM assistant_files AS f WHERE f.sha256 = CAST(?1 AS TEXT)) AS c
+WHERE c.id <> CAST(?4 AS TEXT)
+ORDER BY c.far, EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.id AND w.released = 0) DESC, c.created_at DESC, c.id DESC
+LIMIT 1
+`
+
+type FindCopySourceParams struct {
+	Sha256         string `json:"sha256"`
+	SourceThreadID string `json:"sourceThreadId"`
+	ThreadID       string `json:"threadId"`
+	ID             string `json:"id"`
+}
+
+// What a file the control plane just stored was copied from: the same bytes among what its source thread can use, else a library file its
+// conversation can see, else any library file (they are also copied into workspaces, put_thread_file). The same picture may have been
+// uploaded more than once: a withheld one first, then the newest.
+func (q *Queries) FindCopySource(ctx context.Context, arg FindCopySourceParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, findCopySource,
+		arg.Sha256,
+		arg.SourceThreadID,
+		arg.ThreadID,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getWithheldRev = `-- name: GetWithheldRev :one
 SELECT CAST(COALESCE(MAX(rev), 0) AS INTEGER) AS rev FROM withheld_attachments
 `

@@ -209,6 +209,16 @@ func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader
 // UploadItem 同 Upload；itemKey 非空时在插入行的同一事务里登记它是输入框（线程，threadID 为空时是首页）里哪个附件条目的内容：
 // 条目已经不可发送时，这个附件从一开始就不可发送（见 threads.RecordUpload）。
 func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string, r io.Reader) (db.Attachment, error) {
+	return s.UploadCopy(ctx, name, threadID, r, func(q *db.Queries, a db.Attachment) error {
+		if itemKey == "" {
+			return nil
+		}
+		return threads.RecordUpload(ctx, q, threadID, itemKey, a.ID, a.Name, a.CreatedAt)
+	})
+}
+
+// UploadCopy 同 Upload，供控制面自己复制文件：record 在插入行的同一事务里登记它是谁的副本。
+func (s *Service) UploadCopy(ctx context.Context, name, threadID string, r io.Reader, record func(q *db.Queries, a db.Attachment) error) (db.Attachment, error) {
 	if strings.TrimSpace(name) == "" {
 		return db.Attachment{}, errf(CodeInvalid, "name is required")
 	}
@@ -262,10 +272,10 @@ func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string
 	}
 	keep = true
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil || itemKey == "" {
+		if err := q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil {
 			return err
 		}
-		return threads.RecordUpload(ctx, q, threadID, itemKey, row.ID, row.Name, row.CreatedAt)
+		return record(q, row)
 	}); err != nil {
 		_ = os.Remove(s.path(row.ID))
 		return db.Attachment{}, err

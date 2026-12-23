@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -468,6 +469,26 @@ func RecordCopy(ctx context.Context, q *db.Queries, threadID, copied, orig strin
 		return err
 	}
 	return w.spread(ctx, []string{copied})
+}
+
+// StoredCopy 是控制面从 agent 那边取来、刚写进 q 的事务里的文件：ID、SHA256、Mime 是它自己的，SourceThreadID 是取自哪个线程，
+// ThreadID 是存进哪个对话的文件库；两个线程至少有一个。
+type StoredCopy struct {
+	ID, SHA256, Mime, ThreadID, SourceThreadID string
+	Now                                        int64
+}
+
+// RecordStored 登记取来的图片是谁的副本：与来源线程的附件、文件库里的文件字节相同的就是它（FindCopySource）。agent 重新编码、截图得到的认不出来。
+// 主人自己上传的不走这里：重新上传同一张图算新附件。
+func RecordStored(ctx context.Context, q *db.Queries, c StoredCopy) error {
+	if !strings.HasPrefix(c.Mime, "image/") {
+		return nil
+	}
+	from, err := q.FindCopySource(ctx, db.FindCopySourceParams{Sha256: c.SHA256, SourceThreadID: c.SourceThreadID, ThreadID: c.ThreadID, ID: c.ID})
+	if err != nil || len(from) == 0 {
+		return err
+	}
+	return RecordCopy(ctx, q, cmp.Or(c.ThreadID, c.SourceThreadID), c.ID, from[0], c.Now)
 }
 
 func isFileRef(ref string) bool { return isAttachmentRef(ref) || isLibraryRef(ref) }

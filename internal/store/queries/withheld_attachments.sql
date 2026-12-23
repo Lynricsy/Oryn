@@ -102,3 +102,18 @@ DELETE FROM withheld_attachments WHERE scope = @scope AND thread_id IS NULL;
 
 -- name: DeleteOrphanLineage :exec
 DELETE FROM attachment_lineage WHERE scope = @scope AND thread_id IS NULL;
+
+-- What a file the control plane just stored was copied from: the same bytes among what its source thread can use, else a library file its
+-- conversation can see, else any library file (they are also copied into workspaces, put_thread_file). The same picture may have been
+-- uploaded more than once: a withheld one first, then the newest.
+-- name: FindCopySource :many
+SELECT c.id FROM (
+    SELECT a.id, a.created_at, 0 AS far FROM attachments AS a
+    WHERE a.sha256 = CAST(@sha256 AS TEXT) AND (a.thread_id = CAST(@source_thread_id AS TEXT)
+        OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(@source_thread_id AS TEXT)))
+    UNION ALL
+    SELECT f.id, f.created_at, CASE WHEN f.scope = 'shared' OR f.thread_id = CAST(@thread_id AS TEXT) THEN 1 ELSE 2 END
+    FROM assistant_files AS f WHERE f.sha256 = CAST(@sha256 AS TEXT)) AS c
+WHERE c.id <> CAST(@id AS TEXT)
+ORDER BY c.far, EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.id AND w.released = 0) DESC, c.created_at DESC, c.id DESC
+LIMIT 1;

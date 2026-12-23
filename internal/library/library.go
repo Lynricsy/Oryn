@@ -258,8 +258,15 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 	}
 	keep = true
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertAssistantFile(ctx, row); err != nil || itemKey == "" {
+		if err := q.InsertAssistantFile(ctx, row); err != nil {
 			return err
+		}
+		if row.Source != SourceUpload {
+			return threads.RecordStored(ctx, q, threads.StoredCopy{ID: row.ID, SHA256: row.Sha256, Mime: row.Mime,
+				ThreadID: deref(row.ThreadID), SourceThreadID: deref(row.SourceThreadID), Now: row.CreatedAt})
+		}
+		if itemKey == "" {
+			return nil
 		}
 		return threads.RecordUpload(ctx, q, deref(row.ThreadID), itemKey, row.ID, row.Name, row.CreatedAt)
 	}); err != nil {
@@ -472,17 +479,14 @@ func (s *Service) CopyToAttachment(ctx context.Context, id, threadID, by string)
 		return "", err
 	}
 	defer rc.Close()
-	a, err := s.att.Upload(ctx, f.Name, threadID, rc)
+	a, err := s.att.UploadCopy(ctx, f.Name, threadID, rc, func(q *db.Queries, a db.Attachment) error {
+		return threads.RecordCopy(ctx, q, by, a.ID, f.ID, a.CreatedAt)
+	})
 	if err != nil {
 		var ae *attachments.Error
 		if errors.As(err, &ae) && ae.Code == attachments.CodeThreadNotFound {
 			return "", ErrThreadNotFound
 		}
-		return "", err
-	}
-	if err := s.st.Tx(ctx, func(q *db.Queries) error {
-		return threads.RecordCopy(ctx, q, by, a.ID, f.ID, a.CreatedAt)
-	}); err != nil {
 		return "", err
 	}
 	return a.ID, nil
