@@ -6306,6 +6306,8 @@
 			"closeSide": "关闭侧栏",
 			"selectMode": "选择（V）",
 			"commentMode": "评论（C）",
+			"notReady": "页面还没加载完，暂时点选不了",
+			"exitMode": "退出",
 			"new": "新评论",
 			"placeholder": "写下你的评论…",
 			"submit": "评论",
