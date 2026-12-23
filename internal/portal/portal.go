@@ -480,6 +480,9 @@ func (s *Service) usableErr(w http.ResponseWriter, p *portalReq, err error) {
 		s.fail(w, p.nav, http.StatusGone, "orb_deleted", "orb 已删除")
 	case errors.Is(err, orbs.ErrNotFound):
 		s.fail(w, p.nav, http.StatusNotFound, "portal_not_found", "portal 不存在")
+	case errors.Is(err, orbs.ErrSwapping):
+		w.Header().Set("Retry-After", "3")
+		s.fail(w, p.nav, http.StatusServiceUnavailable, "orb_swapping", "环境正在更换，这次请求没有送达；请稍后重试")
 	case errors.Is(err, orbs.ErrOrbNotReady), errors.Is(err, context.DeadlineExceeded):
 		w.Header().Set("Retry-After", "3")
 		s.fail(w, p.nav, http.StatusServiceUnavailable, "orb_unavailable", "orb 暂不可用，请稍后重试")

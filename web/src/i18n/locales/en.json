@@ -1748,6 +1748,7 @@
 			"turn": "A turn in progress finishes before the move starts. New messages sent meanwhile are held and sent once the move is done.",
 			"services": "Managed services restart on the new orb. In-memory process state and unsaved data are lost.",
 			"browser": "The desktop browser closes and reopens on the new orb (the profile is saved first).",
+			"processes": "Once the snapshot starts, anything that desktop apps, terminals or services still running write is not carried to the new orb, so let them finish or stop them first. Saves in the Files panel wait and go to the new orb; if that takes too long you are told nothing was saved, and your edits stay in the editor.",
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
 		"lostTitle": "What doesn't move to another provider",
@@ -2520,7 +2521,7 @@
 		"reauth_failed": "Wrong password or code. Try again with the next code; each code works once.",
 		"passkey_reauth_failed": "Passkey verification failed. Try again or use another passkey.",
 		"passkey_cloned": "This passkey's signature counter went backwards, so it may have been copied. Verify with another passkey and consider deleting this one.",
-		"orb_swapping": "This orb is changing size. Try again once the swap finishes or is cancelled.",
+		"orb_swapping": "This orb is being replaced, so nothing was changed. Try again once that finishes.",
 		"swap_unsupported": "This orb can't change size (runners, boxes, the assistant's computer, coordinator orbs, sandboxes, warm-pool orbs, or an orb without work threads).",
 		"swap_cross_provider": "This server can't move orbs to another provider yet. Pick a size from the same provider.",
 		"swap_same_type": "The orb is already this size.",

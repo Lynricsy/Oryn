@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -55,6 +57,7 @@ type Orbs struct {
 	home    string
 	env     []string
 	provID  string
+	gate    *orbs.Service // 只用它的写入口
 	closeCh chan struct{}
 
 	// starting 在 mu 下登记；Close 先禁止新启动，再等已登记的启动结束。
@@ -81,6 +84,7 @@ type Orbs struct {
 	held map[string]bool
 	// booting 是正在拉起 fake orbd 的 orb（startOrbd 在途；同一 orb 同时只拉起一个）。
 	booting  map[string]bool
+	awaiting map[string]bool // 停在 setting_up 等导入的目标 orb
 	snapGate chan struct{}
 	// features 是 HasFeature 对任意 orb 报告的特性（M9：协调线程要求 "coordinator"）。
 	features map[string]bool
@@ -114,6 +118,8 @@ type Orbs struct {
 	setupChanged         bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string
+	// onWorkspace 在导出 / 导入开始时调用（OnWorkspace）。
+	onWorkspace func(op, orbID string)
 	// mountErr 非 nil 时 MountLinked 返回它（FailMount，M53）。
 	mountErr error
 }
@@ -193,10 +199,12 @@ func NewOrbs(st *store.Store, fakeompBin, home string, env ...string) (*Orbs, er
 		blobs:    map[string][]byte{},
 		held:     map[string]bool{},
 		booting:  map[string]bool{},
+		awaiting: map[string]bool{},
 		features: map[string]bool{},
 		starts:   map[string][]apigen.LinkCtlAgentStartParams{},
 		commands: map[string][]string{},
 	}
+	o.gate = orbs.New(orbs.Config{TokenKey: make([]byte, 32)}, st, jobs.New(st), nil, nil)
 	o.provID = ids.New("prov")
 	if err := st.Q.CreateProvider(context.Background(), db.CreateProviderParams{ID: o.provID, Name: "test", TokenHash: ids.Hash("opv_test"), CreatedAt: time.Now().UnixMilli()}); err != nil {
 		return nil, err
@@ -358,7 +366,7 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 	if p.SnapshotOf != "" {
 		row.SnapshotOf = &p.SnapshotOf
 		// 快照副本：复制源 orb 的 $HOME
-		if err := copyTree(o.Home(p.SnapshotOf), o.Home(id)); err != nil {
+		if err := copyTree(o.snapHome(p.SnapshotID), o.Home(id)); err != nil {
 			return db.Orb{}, err
 		}
 	}
@@ -425,12 +433,13 @@ func (o *Orbs) Release(orbID string) {
 	}
 }
 
-// GateSnapshots 让之后的 Snapshot 调用阻塞到 ctx 结束（模拟快照进行中控制面重启）；off 时恢复立即返回。
+// GateSnapshots 让之后的 Snapshot 调用拍完后不返回，直到关掉闸门（放行等着的调用）或 ctx 结束（模拟快照进行中控制面重启）。
 func (o *Orbs) GateSnapshots(on bool) {
 	o.mu.Lock()
 	if on {
 		o.snapGate = make(chan struct{})
-	} else {
+	} else if o.snapGate != nil {
+		close(o.snapGate)
 		o.snapGate = nil
 	}
 	o.mu.Unlock()
@@ -442,6 +451,29 @@ func (o *Orbs) Rebind() {
 	o.mu.Lock()
 	o.subs = nil
 	o.mu.Unlock()
+}
+
+// Relink 结束 orb 上的 fake orbd（连同它的 agent）并重新拨 link，orb 状态不变：控制面重启时真实的 link 都会断开、由 orbd 重连，
+// 而替身的 agent 流只在进程启动时打开一次。重启后还要在同一台 orb 上收发消息的用例在旧服务关闭之后、新服务启动之前调用它。
+func (o *Orbs) Relink(orbID string) error {
+	o.mu.Lock()
+	old, l := o.orbds[orbID], o.links[orbID]
+	delete(o.links, orbID)
+	o.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if l != nil {
+		_ = l.sess.Close()
+	}
+	d, err := dialOrbd(o, orbID)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	o.orbds[orbID] = d
+	o.mu.Unlock()
+	return nil
 }
 
 // OpenBlob 以 orb 的身份主动打开一条 blob 流并写入 data，等服务端关闭该流后返回（用于测试未请求的 blob）。
@@ -499,7 +531,60 @@ func (o *Orbs) startOrbd(orbID string) {
 	o.mu.Lock()
 	o.orbds[orbID] = d
 	o.mu.Unlock()
+	o.advance(orbID)
+}
+
+// advance 同 orbs.runPhase：正在保存工作区的来源停在 connecting；等着导入的目标停在 setting_up，直到搬迁离开 import；
+// 其余进入 ready。
+func (o *Orbs) advance(orbID string) {
+	ctx := context.Background()
+	if _, ok := o.Ctl(orbID); !ok {
+		return
+	}
+	held, _ := o.st.Q.OrbWorkspaceHold(ctx, orbID)
+	switch held {
+	case "source":
+		return
+	case "target":
+		o.setState(orbID, orbs.StateSettingUp)
+		o.setAwaiting(orbID, true)
+		defer o.setAwaiting(orbID, false)
+		for held == "target" {
+			select {
+			case <-o.closeCh:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			held, _ = o.st.Q.OrbWorkspaceHold(ctx, orbID)
+		}
+		if orb, err := o.st.Q.GetOrb(ctx, orbID); err != nil || orb.State != orbs.StateSettingUp {
+			return // 导入失败，目标已被删除
+		}
+	}
 	o.setState(orbID, "ready")
+}
+
+func (o *Orbs) setAwaiting(orbID string, on bool) {
+	o.mu.Lock()
+	o.awaiting[orbID] = on
+	o.mu.Unlock()
+}
+
+// AwaitingImport / Resume / StopForArchive 同 internal/orbs/hold.go。
+func (o *Orbs) AwaitingImport(orbID string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.awaiting[orbID]
+}
+
+func (o *Orbs) Resume(orbID string) {
+	if orb, err := o.st.Q.GetOrb(context.Background(), orbID); err == nil && orb.State == orbs.StateConnecting {
+		o.advance(orbID)
+	}
+}
+
+func (o *Orbs) StopForArchive(_ context.Context, orbID string) error {
+	return o.pause(orbID, orbs.StateStopped, orbs.StateReady, orbs.StateConnecting, orbs.StateFrozen)
 }
 
 func (o *Orbs) serveLink(w http.ResponseWriter, r *http.Request) {
@@ -610,6 +695,11 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 	gate := o.snapGate
 	snapErr := o.snapErr
 	o.mu.Unlock()
+	if snapErr == nil {
+		if err := copyTree(o.Home(orbID), o.snapHome(snapID)); err != nil {
+			return err
+		}
+	}
 	if gate != nil {
 		select {
 		case <-gate:
@@ -618,6 +708,16 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 		}
 	}
 	return snapErr
+}
+
+// snapHome 是 Snapshot 拍下的 $HOME：副本从它起，拍完之后写进源 orb 的内容不会带过去。
+func (o *Orbs) snapHome(snapID string) string { return filepath.Join(o.home, "snapshots", snapID) }
+
+// CloseWrites / OpenWrites / BeginThreadWrite 是真实的写入口。
+func (o *Orbs) CloseWrites(orbID string) bool       { return o.gate.CloseWrites(orbID) }
+func (o *Orbs) OpenWrites(orbID string, moved bool) { o.gate.OpenWrites(orbID, moved) }
+func (o *Orbs) BeginThreadWrite(ctx context.Context, orbID, threadID string) (db.Thread, func(), error) {
+	return o.gate.BeginThreadWrite(ctx, orbID, threadID)
 }
 
 // FailSnapshots 让之后的 Snapshot 返回 err（nil 恢复成功）。
@@ -658,11 +758,7 @@ func (o *Orbs) FailSwapProbe(threadID, reason string) {
 
 // Pause 实现 threads.Orbs：记录调用；ready 的 orb 关闭 fake orbd（含 agent 进程）后进入 frozen / stopped，
 // 已在该状态时无操作，其它状态同真实服务返回 orbs.ErrInvalidState。
-func (o *Orbs) Pause(ctx context.Context, orbID, mode string) error {
-	orb, err := o.st.Q.GetOrb(ctx, orbID)
-	if err != nil {
-		return err
-	}
+func (o *Orbs) Pause(_ context.Context, orbID, mode string) error {
 	o.mu.Lock()
 	o.pauses = append(o.pauses, orbID+" "+mode)
 	o.mu.Unlock()
@@ -670,10 +766,18 @@ func (o *Orbs) Pause(ctx context.Context, orbID, mode string) error {
 	if mode == orbs.PauseStop {
 		to = orbs.StateStopped
 	}
+	return o.pause(orbID, to, orbs.StateReady)
+}
+
+func (o *Orbs) pause(orbID, to string, from ...string) error {
+	orb, err := o.st.Q.GetOrb(context.Background(), orbID)
+	if err != nil {
+		return err
+	}
 	switch {
 	case orb.State == to:
 		return nil
-	case orb.State != "ready":
+	case !slices.Contains(from, orb.State):
 		return fmt.Errorf("%w: orb %s is %s", orbs.ErrInvalidState, orbID, orb.State)
 	}
 	o.mu.Lock()

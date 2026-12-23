@@ -22,9 +22,11 @@ import (
 //     全自动与不可信标记；桌面状态（Profile、模式、出口覆盖）按归档原样「显式指定」，绝不回落到项目默认 Profile。
 //     不可信归档不认领预热池、不选用项目快照（orbs.Create 对 Untrusted 不选用；这里从不认领池），记着 Profile 则硬拒绝。
 //     失败：删目标 orb、归档保留、线程进 error（reason 以 restore_failed: 开头）、暂持的消息留在 startup_frames 等下一次恢复。
-//   - transfer（跨 provider 热换）：quiesce → export → create_orb → import → probe → rebind。export 先写归档行（维护标记：
-//     orb 进入 ready 时线程服务不拉起 agent），来源已冻结 / 停机时再唤醒它；改绑同 M37（HandOver 移交 Profile 与出口覆盖），
-//     中转归档随改绑软删。失败：删目标 orb、删中转归档、线程留在来源 orb。
+//   - transfer（跨 provider 热换）：quiesce → export → create_orb → import → probe → rebind。export 先写归档行、让来源停机
+//     （服务与浏览器正常关闭），再唤醒它只做保存（internal/orbs/hold.go：不跑 resume、不起服务与 agent），保存完再停机，直到
+//     改绑；改绑同 M37（HandOver 移交 Profile 与出口覆盖），中转归档随改绑软删。失败：删目标 orb、删中转归档、线程留在来源
+//     orb，来源照常唤醒。
+//   - 两者的目标 orb 都在导入完成之后才跑 resume、起服务、进 ready：先起来的服务会改掉正在导入的内容。
 
 // 线程没有 orb 时的错误码（HTTP 409）。
 const (
@@ -358,7 +360,7 @@ func (s *Service) noOrbErr(ctx context.Context, threadID string) error {
 
 // ---- 阶段 ----
 
-// swapExport（transfer）：写归档行（维护标记）并记进 swap_ops.archive_id，来源已冻结 / 停机时唤醒它（不拉起 agent），
+// swapExport（transfer）：写归档行（保存标记）并记进 swap_ops.archive_id，来源停机后再唤醒（只做保存，见 waitExportSource），
 // 然后导出落盘（成功即 ready）。重启续作：记下的归档已 ready 直接推进；中断的导出（Recover 已置 failed）重新导出。
 func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 	from := deref(op.FromOrbID)
@@ -374,7 +376,7 @@ func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 	if err != nil {
 		return err
 	}
-	// 维护标记先于唤醒（同 S5 回收）：来源进入 ready 时线程服务看到它，不拉起 agent
+	// 保存标记先于停机与唤醒（同 S5 回收）
 	a, err := s.wsa.Begin(ctx, from, archivePurposeTransfer)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -425,10 +427,10 @@ func (s *Service) liveSwapThreads(ctx context.Context, opID string) ([]string, e
 	return out, nil
 }
 
-// waitExportSource 等来源 orb ready 且 link 已接入；冻结 / 停机的先唤醒一次（归档行已写：维护唤醒，不拉起 agent），
-// failed / 删除即失败。
+// waitExportSource 让来源 orb 停机，再唤醒它只做保存：停机请服务、终端里的程序与浏览器正常退出，唤醒后（归档行已写）停在
+// connecting、什么都不起，所以保存期间没有东西在写。failed / 删除即失败。
 func (s *Service) waitExportSource(ctx context.Context, op db.SwapOp, from string) error {
-	woke := false
+	stopped, woke := false, false
 	for {
 		o, err := s.st.Q.GetOrb(ctx, from)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -438,13 +440,25 @@ func (s *Service) waitExportSource(ctx context.Context, op db.SwapOp, from strin
 			return err
 		}
 		switch o.State {
-		case orbStateReady:
-			if _, ok := s.orbs.Ctl(from); ok {
-				return nil
+		case orbStateReady, orbs.StateFrozen, orbs.StateConnecting:
+			if woke && o.State == orbs.StateConnecting {
+				if _, ok := s.orbs.Ctl(from); ok {
+					return nil
+				}
+			} else if !stopped {
+				if err := s.orbs.StopForArchive(ctx, from); err != nil && !errors.Is(err, orbs.ErrInvalidState) {
+					if ctx.Err() != nil {
+						return errSwapStop
+					}
+					return swapFail(SwapFailExport, "stopping orb %s for the export failed: %w", from, err)
+				} else if err == nil {
+					stopped = true
+				}
 			}
 		case orbStateFailed, orbs.StateDeleting, orbStateDeleted:
 			return swapFail(SwapFailExport, "the source orb %s is %s", from, o.State)
-		case orbs.StateFrozen, orbs.StateStopped:
+		case orbs.StateStopped:
+			stopped = true
 			if !woke {
 				if err := s.orbs.Wake(ctx, from); err != nil {
 					if ctx.Err() != nil {
@@ -544,6 +558,10 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 	to := deref(op.ToOrbID)
 	if s.wsa == nil {
 		return swapFail(SwapFailImport, "this control plane has no workspace archive service")
+	}
+	// 重启续作：目标的 link 断过，等它重新停在等待导入
+	if err := s.waitSwapTarget(ctx, op, to); err != nil {
+		return err
 	}
 	res, err := s.wsa.Import(ctx, deref(op.ArchiveID), to)
 	if err != nil {

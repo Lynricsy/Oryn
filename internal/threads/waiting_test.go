@@ -277,3 +277,26 @@ func TestWaitingPushed(t *testing.T) {
 	defer k.mu.Unlock()
 	assert.Equal(t, []int{1, 2, 1, 0}, k.got)
 }
+
+// 控制面重启后，页面从快照里看到的排队消息写出时照样推一次清空：推送比较的是页面已知的内容，不只是本进程推过的。
+func TestWaitingPushedAfterSnapshot(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "push-key-1", promptText("一"), noReply)
+	f2 := f.restart()
+	k := &waitSink{}
+	f2.s.SetSink(k)
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	var seen int
+	require.NoError(t, f2.s.Subscribe(f2.ctx, th.id, func(s Snapshot) { seen = len(s.Agent.Waiting) }))
+	require.Equal(t, 1, seen)
+	a := onProc(th2, "bootA.1", f2.s)
+	th2.mu.Lock()
+	f2.s.recompute(f2.ctx, th2)
+	th2.mu.Unlock()
+	require.Equal(t, 1, countText(sent(a), "一"))
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	require.NotEmpty(t, k.got, "页面还以为有一条排着")
+	assert.Zero(t, k.got[len(k.got)-1])
+}

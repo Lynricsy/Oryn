@@ -152,6 +152,8 @@ func (s *Service) SetHandOver(h ProfileHandOver) { s.handOver = h }
 // 须在 SetHandOver、SetWorkspaceArchives、SetReclaimer 之后、服务对外可用之前调用一次：续作可能直接走到改绑，改绑要用到
 // Profile 移交；对账可能为删盘窗口里暂持了消息的线程启动恢复，要用到归档服务。
 func (s *Service) StartSwaps() {
+	// 同步做：服务开始受理请求之前，过了静止闸门的搬迁的来源就不能再写
+	s.holdSwapWrites()
 	s.go_(func(ctx context.Context) {
 		// 对账先于续作：恢复的改绑（RebindArchivedThreadsCAS）要求归档上的全部线程都已解绑（orb_id IS NULL），仍指着
 		// 已删 orb 的线程会让续作的恢复以 threads_changed 失败；而已删的 orb 是终态，不会有搬迁需要线程继续指着它。
@@ -159,6 +161,20 @@ func (s *Service) StartSwaps() {
 		s.recoverSwaps(ctx)
 	})
 	s.go_(s.retainLoop)
+}
+
+// holdSwapWrites 在启动时关上已过静止闸门、还没结束的搬迁的来源 orb 的写入口（重启前由 swapQuiesce 关上，只在内存里）。
+func (s *Service) holdSwapWrites() {
+	rows, err := s.st.Q.ListUnfinishedSwapOps(s.ctx)
+	if err != nil {
+		slog.Warn("threads: 读取未完成的搬迁失败", "err", err)
+		return
+	}
+	for _, op := range rows {
+		if from := deref(op.FromOrbID); from != "" && op.Kind != SwapKindRestore && op.Stage != SwapStageQuiesce {
+			s.orbs.CloseWrites(from)
+		}
+	}
 }
 
 // unbindDeletedOrbs 是启动对账：orb 的 deleted 已提交（orbs.transitionTx）、事件还没送到线程服务时控制面重启，那台 orb 上
@@ -863,9 +879,18 @@ func (s *Service) swapQuiesce(ctx context.Context, op db.SwapOp) error {
 	case SwapKindTransfer:
 		next = SwapStageExport
 	}
+	// 主人的写入与线程的回合一样要先结束：有在途写入时不推进；推进之后写入口关着，直到改绑或失败（之后的写入等到那时，
+	// 落在线程那时所在的 orb 上）
 	commit := func() bool {
+		if !s.orbs.CloseWrites(from) {
+			return false
+		}
 		n, err := s.st.Q.SetSwapOpStage(ctx, db.SetSwapOpStageParams{ID: op.ID, FromStage: SwapStageQuiesce, Stage: next, Now: s.now()})
-		return err == nil && n == 1
+		if err != nil || n != 1 {
+			s.orbs.OpenWrites(from, false)
+			return false
+		}
+		return true
 	}
 	for {
 		o, err := s.st.Q.GetOrb(ctx, from)
@@ -875,10 +900,9 @@ func (s *Service) swapQuiesce(ctx context.Context, op db.SwapOp) error {
 		if o.State == orbs.StateFrozen || o.State == orbs.StateStopped {
 			if commit() {
 				s.publishOrbs(ctx, from, deref(op.ToOrbID))
+				return nil
 			}
-			return nil
-		}
-		if s.TryQuiesce(from, commit) {
+		} else if s.TryQuiesce(from, commit) {
 			s.publishOrbs(ctx, from, deref(op.ToOrbID))
 			return nil
 		}
@@ -889,7 +913,7 @@ func (s *Service) swapQuiesce(ctx context.Context, op db.SwapOp) error {
 			return err
 		}
 		if d := s.cfg.Swap.QuiesceTimeout; d > 0 && s.now() >= op.CreatedAt+d.Milliseconds() {
-			return swapFail(SwapFailQuiesceTimeout, "threads on orb %s did not settle within %s", from, d)
+			return swapFail(SwapFailQuiesceTimeout, "threads or file writes on orb %s did not settle within %s", from, d)
 		}
 		if err := sleepSwap(ctx, swapQuiescePoll); err != nil {
 			return err
@@ -915,6 +939,12 @@ func (s *Service) swapSnapshot(ctx context.Context, op db.SwapOp) error {
 func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 	from := deref(op.FromOrbID)
 	to := deref(op.ToOrbID)
+	if op.Kind == SwapKindTransfer {
+		// 内容已经保存：来源停机，直到改绑或失败
+		if err := s.orbs.StopForArchive(ctx, from); err != nil {
+			slog.Warn("threads: 保存之后让来源 orb 停机失败", "op", op.ID, "orb", from, "err", err)
+		}
+	}
 	if to == "" && op.Kind == SwapKindSnapshot {
 		// 升级前的行或没走 CreateParams.SwapOp 的目标：按快照 id 找回未绑定的那台
 		if o, err := s.st.Q.FindUnboundSnapshotOrb(ctx, deref(op.SnapshotID)); err == nil {
@@ -982,9 +1012,14 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 }
 
 // waitSwapTarget 等目标 orb ready 且 link 已接入；冻结 / 停机的（回滚的旧 orb）先唤醒，failed / 删除即失败。
+// 跨 provider 热换与恢复在导入完成之前，等的是目标跑完 setup、停下来等导入（orbs.AwaitingImport）。
 func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) error {
 	woke := false
+	importing := (op.Kind == SwapKindTransfer || op.Kind == SwapKindRestore) && op.Stage != SwapStageProbe
 	for {
+		if importing && s.orbs.AwaitingImport(to) {
+			return nil
+		}
 		o, err := s.st.Q.GetOrb(ctx, to)
 		if errors.Is(err, sql.ErrNoRows) {
 			return swapFail(SwapFailCreate, "the target orb %s no longer exists", to)
@@ -1010,7 +1045,7 @@ func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) e
 				woke = true
 			}
 		}
-		if err := s.swapStillAt(ctx, op.ID, SwapStageCreateOrb); err != nil {
+		if err := s.swapStillAt(ctx, op.ID, op.Stage); err != nil {
 			return err
 		}
 		if err := sleepSwap(ctx, swapPoll); err != nil {
@@ -1023,6 +1058,9 @@ func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) e
 // 回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘的会话短于游标，探测失败（不允许转录与盘上会话分叉）。
 func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 	to := deref(op.ToOrbID)
+	if err := s.waitSwapTarget(ctx, op, to); err != nil {
+		return err
+	}
 	tids, err := s.st.Q.ListSwapOpThreads(ctx, op.ID)
 	if err != nil {
 		return err
@@ -1178,9 +1216,12 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 	slog.Info("threads: orb 搬迁完成", "op", op.ID, "kind", op.Kind, "from", from, "to", to, "threads", len(moved))
 	s.dropArchive(ctx, deref(op.ArchiveID))
 	s.rebound(ctx, to, moved)
+	s.orbs.OpenWrites(from, true)
 	s.publishOrbs(ctx, from, to)
-	if err := s.orbs.Pause(ctx, from, orbs.PauseFreeze); err != nil {
-		slog.Info("threads: 冻结被换下的 orb 未执行", "orb", from, "err", err)
+	if op.Kind != SwapKindTransfer { // 跨 provider 的来源保存之后就停机了
+		if err := s.orbs.Pause(ctx, from, orbs.PauseFreeze); err != nil {
+			slog.Info("threads: 冻结被换下的 orb 未执行", "orb", from, "err", err)
+		}
 	}
 	return errSwapStop
 }
@@ -1269,6 +1310,15 @@ func (s *Service) failSwap(ctx context.Context, op db.SwapOp, code string, cause
 		}
 		return
 	}
+	if op.Kind == SwapKindTransfer && op.Stage != SwapStageQuiesce {
+		// 来源为保存停过机：重新唤醒，服务照常起来（线程的消息也会唤醒它，但没有消息时服务也该回来）
+		from := deref(op.FromOrbID)
+		if err := s.orbs.Wake(ctx, from); err != nil {
+			slog.Warn("threads: 更换失败后唤醒来源 orb 失败", "op", op.ID, "orb", from, "err", err)
+		}
+		s.orbs.Resume(from)
+	}
+	s.orbs.OpenWrites(deref(op.FromOrbID), false)
 	slog.Warn("threads: orb 搬迁失败，线程留在原 orb", "op", op.ID, "kind", op.Kind, "orb", deref(op.FromOrbID), "code", code, "err", cause)
 	s.swapEnded(ctx, op.ID, fmt.Sprintf("Changing this thread's orb failed (%s); the thread stays on its current orb. %s", code, msg))
 	s.publishOrbs(ctx, deref(op.FromOrbID), to)

@@ -9,6 +9,7 @@
 import {
 	type ReactNode,
 	useCallback,
+	useLayoutEffect,
 	useMemo,
 	useReducer,
 	useState,
@@ -29,6 +30,7 @@ import { uiStore, useUi } from "../../state/ui";
 import { BoxStartLink } from "../boxes/BoxStartLink";
 import { Icon } from "../ui/icons";
 import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { followThreadOrb } from "./drafts";
 import {
 	type FileArtifactImporter,
 	FileBrowser,
@@ -100,6 +102,9 @@ export default function FilesPanel({
 			agentConfigSource(saved),
 		];
 	}, [orbId, threadId, projectId, offline]);
+	useLayoutEffect(() => {
+		if (orbId) followThreadOrb(threadId, orbId);
+	}, [threadId, orbId]);
 	const [refreshKey, bump] = useReducer((n: number) => n + 1, 0);
 	const publishFile = usePublishOrbFile(orbId ?? "");
 	// 发布要从 orb 里复制文件，会唤醒 orb：停机预览时不提供

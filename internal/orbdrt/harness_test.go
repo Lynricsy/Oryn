@@ -138,6 +138,8 @@ type fakeCP struct {
 
 	// extra 先于内置方法处理 orbd 发来的请求（M9 线程 / 定时方法）；ok=false 表示不处理。
 	extra func(method string, params json.RawMessage) (res any, ok bool, err error)
+	// extraNotify 先于内置方法处理 orbd 发来的通知（仍记入 notifs）；返回 false 表示不处理。
+	extraNotify func(method string, params json.RawMessage) bool
 }
 
 func newFakeCP(t *testing.T) *fakeCP { return newFakeCPWith(t, false) }
@@ -345,8 +347,13 @@ func (cp *fakeCP) onRequest(_ context.Context, method string, params json.RawMes
 
 func (cp *fakeCP) onNotify(_ context.Context, method string, params json.RawMessage) {
 	cp.mu.Lock()
-	defer cp.mu.Unlock()
 	cp.notifs = append(cp.notifs, notif{method, append(json.RawMessage(nil), params...)})
+	cp.mu.Unlock()
+	if cp.extraNotify != nil && cp.extraNotify(method, params) {
+		return
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
 	switch method {
 	case "hello":
 		cp.hellos++
@@ -446,7 +453,17 @@ func (l *streamListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127,
 
 // ---- orbd 运行时 ----
 
+// startRuntime 起一个已配置过的 orbd：显示栈与 dockerd 不等 setup.run / resume.run。
 func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
+	t.Helper()
+	rt := startQuiet(t, cp, mutate)
+	rt.dockerdOn.open()
+	rt.desktopOn.open()
+	return rt
+}
+
+// startQuiet 起一个刚连上、还没收到 setup.run / resume.run 的 orbd（保存工作区时唤醒的 orb 就是这样）。
+func startQuiet(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 	t.Helper()
 	cfg := Config{
 		URL:             cp.srv.URL,
