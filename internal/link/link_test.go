@@ -26,7 +26,7 @@ func startServer(t *testing.T, onSession func(*Session)) *httptest.Server {
 	mux.HandleFunc(Path, func(w http.ResponseWriter, r *http.Request) {
 		s, err := Accept(w, r, func(_ *http.Request, token string) error {
 			if token != testToken {
-				return errors.New("bad token")
+				return ErrUnauthorized
 			}
 			return nil
 		})
@@ -57,7 +57,7 @@ func TestDialClientTLS(t *testing.T) {
 	mux.HandleFunc(Path, func(w http.ResponseWriter, r *http.Request) {
 		s, err := Accept(w, r, func(_ *http.Request, token string) error {
 			if token != testToken {
-				return errors.New("bad token")
+				return ErrUnauthorized
 			}
 			return nil
 		})

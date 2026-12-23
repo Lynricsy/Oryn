@@ -192,7 +192,7 @@ func (s *Service) researchText(ctx context.Context, g *inboxGroup) string {
 			s.markInbox(ctx, []db.AssistantInbox{r})
 			continue
 		}
-		items = append(items, json.RawMessage(r.Body))
+		items = append(items, s.lateFinding(r))
 		kept = append(kept, r)
 	}
 	g.rows = kept

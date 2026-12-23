@@ -196,7 +196,7 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := link.Accept(w, r, func(_ *http.Request, tok string) error {
 		if want, _ := cp.token.Load().(string); tok != want {
-			return errors.New("bad token")
+			return link.ErrUnauthorized
 		}
 		return nil
 	})

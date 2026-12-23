@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 主机解析：非 portal 主机交给主站；非法标签、未知短码、保留路径 404；orb 已删除 410；
@@ -94,6 +95,13 @@ func TestUnauthorized(t *testing.T) {
 	// 无效的设备令牌：401，不再往下判定
 	resp = e.get(portA, "/", "Authorization", "Bearer odt_bogus", "Accept", "text/html")
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	// 暂时读不到设备记录：不放行，回可重试的 503
+	restore := storetest.Break(t, e.st, "devices")
+	resp = e.get(portA, "/", e.bearer()...)
+	restore()
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.NotEmpty(t, resp.Header.Get("Retry-After"))
 
 	calls, touches, _ := e.orbs.snapshot()
 	assert.Zero(t, touches, "未授权请求不计交互")

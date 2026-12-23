@@ -24,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 假上游里出现的真实密钥（只在 orynd 的密钥库和 memory_endpoints 里）。
@@ -299,6 +300,12 @@ func TestRelayUnauthorized(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, w.Code, tc.name)
 		assert.Equal(t, "unauthorized", errCode(t, w), tc.name)
 	}
+	// 读不到设置：不放行，但回可重试的 503，不说成令牌无效
+	restore := storetest.Break(t, e.st, "memory_settings")
+	w := e.post(t, "default/chat/completions", "", e.token, body)
+	restore()
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 	assert.Zero(t, e.up.count(), "未鉴权的请求不能到达上游")
 	assert.Zero(t, e.gw.count(), "未鉴权的请求不能到达 Core 网关")
 
