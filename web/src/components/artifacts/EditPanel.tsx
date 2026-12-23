@@ -12,6 +12,7 @@
  *
  * 只有跟随最新版本、不在回收站、且元素带本次响应源码标记（`src` 非空）时可编辑，否则显示原因。
  */
+
 import {
 	type ReactNode,
 	type RefObject,
@@ -25,6 +26,7 @@ import type {
 	ParentMessageBody,
 } from "../../../sandbox/runtime/messages";
 import { fetchArtifactFileBytes } from "../../api/artifact-queries";
+import i18n from "../../i18n";
 import {
 	EDITABLE_PROPS,
 	type EditableProp,
@@ -57,6 +59,7 @@ import {
 	type ElementRef,
 	isEditing,
 	isUnsaved,
+	keepText,
 	mergeChange,
 	rebase,
 	refOf,
@@ -426,6 +429,8 @@ function ElementForm({
 	);
 	// 还没保存的改动（只含合规的值）
 	const pending = useRef<ElementChange>({});
+	// 打出来的超长文字：存不了，离开这个元素时留在没存上的改动里
+	const overlong = useRef<string | undefined>(undefined);
 	const composing = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
 	const tooLong = text.kind === "ready" && !validEditText(text.value);
@@ -449,6 +454,15 @@ function ElementForm({
 		flushRef.current = f;
 		return () => {
 			f();
+			if (overlong.current !== undefined)
+				keepText(
+					artifactId,
+					live.current.el,
+					overlong.current,
+					new Error(
+						i18n.t("artifacts.edit.textTooLong", { max: MAX_EDIT_TEXT_RUNES }),
+					),
+				);
 			setTyping(artifactId, false);
 			if (flushRef.current === f) flushRef.current = null;
 		};
@@ -517,7 +531,8 @@ function ElementForm({
 
 	const changeText = (value: string) => {
 		setText({ kind: "ready", value });
-		if (!validEditText(value)) {
+		overlong.current = validEditText(value) ? undefined : value;
+		if (overlong.current !== undefined) {
 			setTyping(artifactId, true);
 			return;
 		}
