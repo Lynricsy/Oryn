@@ -19,10 +19,12 @@ import {
 	editArtifactElement,
 	fetchArtifactFileBytes,
 } from "../../api/artifact-queries";
+import { ApiError } from "../../api/client";
 import {
 	type EditableStyle,
 	textElementAt,
 } from "../../lib/artifacts/editable";
+import { landedEdit } from "./edit-landed";
 
 /** 一个版本里的一个元素。 */
 export interface ElementRef {
@@ -207,6 +209,9 @@ export function awaitsReply(artifactId: string, el: ElementRef): boolean {
 	return false;
 }
 
+const isRejected = (error: unknown) =>
+	error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 /** 保存一次改动（排队，按发起时的元素）。同一元素之前没存上的改动一并带上。 */
 export function saveElement(
 	artifactId: string,
@@ -231,29 +236,34 @@ export function saveElement(
 	});
 	s.queue = s.queue.then(async () => {
 		const at = rebaseIn(s.steps, el);
+		const body: ArtifactElementEdit = {
+			path: at.path,
+			offset: at.offset,
+			tag: at.tag,
+			...job.change,
+			baseVersion: at.version,
+		};
 		let outcome: SaveOutcome;
+		let saved: { version: number; delta: number } | null = null;
 		try {
-			const body: ArtifactElementEdit = {
-				path: at.path,
-				offset: at.offset,
-				tag: at.tag,
-				...job.change,
-				baseVersion: at.version,
-			};
 			const r = await editArtifactElement(artifactId, body);
-			if (r.kind === "conflict") outcome = { kind: "conflict" };
-			else {
-				s.steps.push({
-					path: at.path,
-					base: at.version,
-					version: r.version,
-					offset: at.offset,
-					delta: r.delta,
-				});
-				outcome = { kind: "saved", version: r.version };
-			}
+			outcome = { kind: "conflict" };
+			if (r.kind === "saved") saved = r;
 		} catch (error) {
 			outcome = { kind: "failed", error };
+		}
+		// 服务端明确拒绝的不用查；其余可能已经写进去、只是应答丢了
+		if (!saved && !(outcome.kind === "failed" && isRejected(outcome.error)))
+			saved = await landedEdit(artifactId, body);
+		if (saved) {
+			s.steps.push({
+				path: at.path,
+				base: at.version,
+				version: saved.version,
+				offset: at.offset,
+				delta: saved.delta,
+			});
+			outcome = { kind: "saved", version: saved.version };
 		}
 		s.jobs.delete(job);
 		if (outcome.kind !== "saved") {

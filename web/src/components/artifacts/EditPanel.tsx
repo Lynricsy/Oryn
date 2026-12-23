@@ -49,6 +49,7 @@ import {
 	TextInput,
 	tabClass,
 } from "../ui/primitives";
+import { decodeEntities } from "./edit-landed";
 import {
 	awaitsReply,
 	dropUnsaved,
@@ -108,16 +109,6 @@ function initialRaw(
 	const out = { ...panelStyle(style), ...unsaved };
 	for (const prop of PX_PROPS) out[prop] = out[prop].replace(/px$/, "");
 	return out;
-}
-
-/** 解码 HTML 实体（原文里已确认没有标签）；DOMParser 生成的文档是惰性的，不执行任何东西。 */
-function decodeEntities(raw: string): string {
-	if (!raw.includes("&")) return raw;
-	const doc = new DOMParser().parseFromString(
-		`<!doctype html><body><div>${raw}</div>`,
-		"text/html",
-	);
-	return doc.body.textContent ?? raw;
 }
 
 /** 把改动发给页面预览。 */

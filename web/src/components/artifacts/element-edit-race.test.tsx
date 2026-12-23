@@ -38,8 +38,10 @@ function offsetOf(html: string, tag: string, n: number): number {
 /** 假后端：版本从 1 起；保存按真实规则写回，`rtt` 一半用在去程，一半用在回程。 */
 let versions: string[];
 let rtt: number;
-/** 依次给每个保存请求的结果；缺省正常。 */
-let failures: ("network" | undefined)[];
+/** 依次给每个保存请求的结果；缺省正常，`lost` = 写进去了但应答丢了。 */
+let failures: ("network" | "lost" | undefined)[];
+/** 断网：之后的读取都失败。 */
+let offline: boolean;
 let requests: { body: ElementBody; wrote: string | null }[];
 let onVersion: ((msg: { type: string; version: number }) => void)[];
 
@@ -87,6 +89,7 @@ async function editElement(body: ElementBody): Promise<Response> {
 	push(next);
 	const version = head();
 	await wait(rtt / 2);
+	if (failure === "lost") throw new TypeError("Failed to fetch");
 	return Response.json({
 		version,
 		delta: enc.encode(next).length - bytes.length,
@@ -210,6 +213,7 @@ beforeEach(() => {
 	versions = [HTML];
 	rtt = 0;
 	failures = [];
+	offline = false;
 	requests = [];
 	onVersion = [];
 	vi.spyOn(realtime, "onArtifact").mockImplementation((_id, cb) => {
@@ -231,6 +235,7 @@ beforeEach(() => {
 			const at = `/api/v1/artifacts/${ID}`;
 			if (url.pathname === `${at}/element`)
 				return editElement((await req.json()) as ElementBody);
+			if (offline) throw new TypeError("Failed to fetch");
 			if (url.pathname === `${at}/file`)
 				return new Response(
 					enc.encode(versions[Number(url.searchParams.get("version")) - 1]),
@@ -524,6 +529,50 @@ describe("没存上的改动", () => {
 		});
 		expect(box().value).toBe("旧字，新写的");
 		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("写进去了、只是应答丢了：显示已保存，接着改、改别的元素都写对地方", async () => {
+		rtt = 400;
+		failures = ["lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，改长了");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("第一条，改长了，再写");
+		page.pick("li", 1);
+		await tick(20);
+		type("第二条新");
+		await tick(5000);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		expect(source()).toBe(
+			HTML.replace("第一条", "第一条，改长了，再写").replace(
+				"第二条",
+				"第二条新",
+			),
+		);
+		expect(screen.getByTestId("edit-status").textContent).toBe("已保存为 v4");
+	});
+
+	it("应答丢了、当时也查不了：先列着，重试时认出已经写进去，不报冲突", async () => {
+		rtt = 400;
+		failures = ["lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条新");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		offline = true;
+		await tick(1000);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"第一条新",
+		);
+		offline = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await tick(2000);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		expect(versions).toHaveLength(2);
+		expect(source()).toBe(HTML.replace("第一条", "第一条新"));
 	});
 
 	it("前后两次都失败：列表里只有一条，重试存上最后写的", async () => {
