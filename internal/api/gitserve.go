@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/auth"
@@ -33,7 +34,14 @@ func (s *Server) GitHandler() http.Handler {
 			gitError(w, isLFS, http.StatusForbidden, "oryn: 访问令牌不能访问托管仓库")
 			return
 		}
-		if _, ok := auth.GitCredential(r.Context(), s.Store, r); !ok {
+		_, ok, err := auth.GitCredential(r.Context(), s.Store, r)
+		if err != nil {
+			e := auth.Unavailable(err)
+			w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
+			gitError(w, isLFS, e.Status, "oryn: "+e.Message)
+			return
+		}
+		if !ok {
 			// 来自浏览器（带 Sec-Fetch-Site）时不回 WWW-Authenticate，免得弹出原生口令框
 			if r.Header.Get("Sec-Fetch-Site") == "" {
 				w.Header().Set("WWW-Authenticate", `Basic realm="Oryn"`)

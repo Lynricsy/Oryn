@@ -387,6 +387,12 @@ export function ArtifactViewer({
 		}
 	}
 
+	function exitMode() {
+		setMode(null);
+		setSelection(null);
+		setCanvasSelection(null);
+	}
+
 	// Esc 依次：回到最新版本 → 退出选择 / 评论模式 → 关掉侧栏 → 返回（整页）/ 还原（最大化的右面板）
 	const escRef = useRef<() => boolean>(() => false);
 	escRef.current = () => {
@@ -395,9 +401,7 @@ export function ArtifactViewer({
 			return true;
 		}
 		if (activeMode) {
-			setMode(null);
-			setSelection(null);
-			setCanvasSelection(null);
+			exitMode();
 			return true;
 		}
 		if (showSide) {
@@ -693,6 +697,7 @@ export function ArtifactViewer({
 					if (!p) setSelection(null);
 				}}
 				onSelect={onPageSelect}
+				onSelectExit={exitMode}
 				onPageReady={(page) => void onPageReady(page)}
 				onAnchorPick={canAnchor ? onAnchorPick : undefined}
 			/>

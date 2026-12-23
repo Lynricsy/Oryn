@@ -1,17 +1,14 @@
 package api
 
-// ai_consent.go：主人对「把个人数据发给第三方 AI 服务」的同意（App Store 审核指南 5.1.2(i)）。
+// ai_consent.go：会收到主人数据的第三方清单，以及全局助手联网的同意。
 //
-// 服务端强制执行：接收方 id 的规则在 internal/aiconsent（本文件推导设置页列出的接收方，各出站卡点按同一规则算出 id），
-// 每个受管的出站路径在发出第一个字节之前用 aiconsent.Gate 现查同意记录，没有同意（含从未同意、撤回之后、新出现的接收方）
-// 一律拒绝并回 `ai_consent_required`；读不到同意记录时同样不放行，回 503 `ai_consent_unavailable`，由客户端重试：
-//   - orb、协调宿主、记忆中转、artifact sample 的模型请求 → egress 的 /llm/ 路由（按路由的 provider 与上游主机）；
-//   - 不带 Oryn 密钥、上游在公网的 provider 由 agentcfg 同样改写到 /llm/ 路由；以环境变量降级的密钥在 orb setup 时
-//     只对已同意的 provider 注入，同意记录变化后由 aiConsentChanged 从在跑的 orb 里收回（orbs.Service.WithdrawEnvKeys）；
-//   - 记忆的嵌入 / 重排接口 → 记忆中转（memory.relay.endpoint）；助手记忆的判断模型 → ownermem.decideScores；
-//   - 全局助手与后台研究联网 → egress 的正向代理（web:public）。
-// 后台任务（定时、后台研究、记忆抽取）在主人同意之前因此暂停（请求被拒、稍后重试或记失败），同意后的下一个请求即恢复。
-// 接收方由当前配置推导（deriveAIRecipients），新的接收方出现时 required 变为真，界面随即重新征求同意。
+// 模型上游与记忆接口是主人自己配置的，配置即同意，服务端任何请求都不查它们的同意记录；清单只供展示：设置页列出去向，
+// iOS App 首次使用前按它征得同意（App Store 审核指南 5.1.2(i)），那份同意只记在设备上。
+// 全局助手与后台研究联网（web:public）发往公网上的任意网站，不是主人配置的服务：egress 的正向代理在拨号之前用
+// aiconsent.Gate 现查这里写下的记录，没有同意回 403 `ai_consent_required`，读不到记录回 503 `ai_consent_unavailable`。
+//
+// 旧网页（升级前就打开着的标签页）会按 required 弹框，并 PUT 当前全部接收方的 id：PUT 因此仍接受清单里的任何 id，
+// GET 仍返回 consentedRecipientIds 全集。其中模型与记忆的 id 不影响任何请求；新的 iOS App 用它认出升级前已经同意过的主人。
 
 import (
 	"context"
@@ -34,7 +31,7 @@ import (
 )
 
 // aiConsentCatalogWait 是推导接收方时等模型目录的上限：目录在 models.yml 变化后要重跑 omp（最长一分钟），
-// 同意框每次加载都会请求本接口，不能被它拖住；等不到时只按 models.yml 推导。
+// 界面每次加载都会请求本接口，不能被它拖住；等不到时只按 models.yml 推导。
 const aiConsentCatalogWait = 3 * time.Second
 
 // providerLabels 是已知 provider 的显示名（与 web/src/lib/model-picker.ts 的 PROVIDER_LABELS 一致）。
@@ -107,17 +104,17 @@ type aiRecipientSources struct {
 	ProviderLogins []string
 }
 
-// deriveAIRecipients 推导会收到主人个人数据做 AI 处理的第三方，按实际出站上游（provider + 主机）逐条列出：
+// deriveAIRecipients 推导会收到主人个人数据的第三方，按实际出站上游（provider + 主机）逐条列出：
 //   - models.yml 里有凭据（apiKey）或自定义上游（baseUrl）的 provider，以及模型目录里出现的 provider → 它的上游
 //     （顶层 baseUrl，缺省取内置上游）；provider 下各模型条目自带的 baseUrl 是另一条上游，同样列出——agentcfg 会把
-//     它们分别改写成独立的出站路由（`<key>.m<i>`），不列就会出现「同意框只写了 A、实际发给了 B」；
+//     它们分别改写成独立的出站路由（`<key>.m<i>`），不列就会出现「清单只写了 A、实际发给了 B」；
 //     记忆用途选中的 provider 在它的每条上游上追加 memory；
 //   - 记忆的嵌入 / 重排接口 → memory-embed:<host> / memory-rerank:<host>，助手记忆的判断模型 → memory-decide:<host>
 //     （aiconsent.EndpointRecipient：本机的 decision-rerank 适配器按模型名转发到 Google 或 TypeSafe，按那个上游列出）；
 //   - 助手联网 → web:public。
 //
-// id 规则在 aiconsent（ModelRecipient、EndpointRecipient），出站卡点用同一套规则判定。上游换了主机，id 随之变化，
-// 界面重新征求同意。上游在本机、内网、链路本地或单标签主机名上的不算第三方；没写 baseUrl 的 ollama / lmstudio 同样排除。
+// id 规则在 aiconsent（ModelRecipient、EndpointRecipient）。上游在本机、内网、链路本地或单标签主机名上的不算第三方；
+// 没写 baseUrl 的 ollama / lmstudio 同样排除。
 func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 	type modelRecip struct {
 		key, host string
@@ -160,7 +157,7 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 				if !src.Antigravity {
 					return // 网关没启用：目录缓存里残留的键没有任何上游
 				}
-				// 控制面内置的网关：数据经它发往 Google（egress 按同一个接收方判定）
+				// 控制面内置的网关：数据经它发往 Google
 				host = egress.AntigravityRecipientHost
 			}
 			addHost(key, host, p)
@@ -225,7 +222,7 @@ func deriveAIRecipients(src aiRecipientSources) []apigen.AiDataRecipient {
 	return out
 }
 
-// ymlProvider 是 models.yml 里一个 provider 与同意有关的字段。
+// ymlProvider 是 models.yml 里一个 provider 与接收方清单有关的字段。
 type ymlProvider struct {
 	BaseURL string `yaml:"baseUrl"`
 	APIKey  string `yaml:"apiKey"`
@@ -366,12 +363,7 @@ func (s *Server) aiDataConsent(ctx context.Context) (apigen.AiDataConsent, error
 			out.ConsentedRecipientIds = []string{}
 		}
 	}
-	for _, r := range out.Recipients {
-		if !slices.Contains(out.ConsentedRecipientIds, r.ID) {
-			out.Required = true
-			break
-		}
-	}
+	out.Required = src.Web && !slices.Contains(out.ConsentedRecipientIds, aiconsent.WebRecipientID)
 	return out, nil
 }
 
@@ -414,7 +406,6 @@ func (s *Server) PutAiDataConsent(w http.ResponseWriter, r *http.Request) {
 	if !savedOwner(w, r, n, err) {
 		return
 	}
-	s.aiConsentChanged(r.Context())
 	s.GetAiDataConsent(w, r)
 }
 
@@ -424,14 +415,5 @@ func (s *Server) DeleteAiDataConsent(w http.ResponseWriter, r *http.Request) {
 	if !savedOwner(w, r, n, err) {
 		return
 	}
-	s.aiConsentChanged(r.Context())
 	s.GetAiDataConsent(w, r)
-}
-
-// aiConsentChanged 在同意记录变化之后收回 orb 环境里已不被同意的环境变量降级密钥（orbs.Service.WithdrawEnvKeys：
-// 带着这类密钥的工作 orb 重走 resume、停掉其上的 agent）。没有被扣下的 provider 时不做任何事。
-func (s *Server) aiConsentChanged(ctx context.Context) {
-	if s.Orbs != nil && s.Orbs.Service != nil {
-		s.Orbs.Service.WithdrawEnvKeys(context.WithoutCancel(ctx), "consent")
-	}
 }

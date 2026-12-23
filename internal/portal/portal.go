@@ -268,7 +268,11 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request, p *portalReq
 		s.fail(w, p.nav, http.StatusForbidden, "token_not_allowed", "访问令牌不能访问 portal")
 		return identity{}, false
 	}
-	if pr, isDevice, valid := s.deviceOwner(r); isDevice {
+	if pr, isDevice, valid, err := s.deviceOwner(r); isDevice {
+		if err != nil {
+			s.unavailable(w, p.nav, auth.Unavailable(err))
+			return identity{}, false
+		}
 		if !valid {
 			noStore(w)
 			s.fail(w, p.nav, http.StatusUnauthorized, "portal_unauthorized", "设备令牌无效或已吊销")
@@ -315,18 +319,18 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request, p *portalReq
 	return identity{}, false
 }
 
-// deviceOwner：`Authorization: Bearer odt_…` 时 isDevice=true，valid 表示令牌有效（未吊销）。
+// deviceOwner：`Authorization: Bearer odt_…` 时 isDevice=true，valid 表示令牌有效（未吊销），err 表示暂时查不到。
 // 其它形态的 Authorization 属于应用，不参与判定；`Bearer oat_…` 在此之前已由 accessTokenBearer 拒绝。
-func (s *Service) deviceOwner(r *http.Request) (key string, isDevice, valid bool) {
+func (s *Service) deviceOwner(r *http.Request) (key string, isDevice, valid bool, err error) {
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || ids.TokenPrefix(tok) != "odt" {
-		return "", false, false
+		return "", false, false, nil
 	}
-	pr, ok := auth.DeviceByToken(r.Context(), s.st, tok)
-	if !ok {
-		return "", true, false
+	pr, ok, err := auth.DeviceByToken(r.Context(), s.st, tok)
+	if err != nil || !ok {
+		return "", true, false, err
 	}
-	return pr.Kind + "/" + pr.ID, true, true
+	return pr.Kind + "/" + pr.ID, true, true, nil
 }
 
 // accessTokenBearer 报告请求是否带 `Authorization: Bearer oat_…`（M38 访问令牌）。访问令牌不能访问 portal：
@@ -468,6 +472,13 @@ func (s *Service) usableErr(w http.ResponseWriter, p *portalReq, err error) {
 	default:
 		s.internal(w, p.nav, "判定 orb 可用性失败", err)
 	}
+}
+
+// unavailable 回「暂时查不到凭据」：可重试的 503，不跳登录页。
+func (s *Service) unavailable(w http.ResponseWriter, nav bool, e *auth.Error) {
+	noStore(w)
+	w.Header().Set("Retry-After", strconv.Itoa(e.RetryAfter))
+	s.fail(w, nav, e.Status, e.Code, e.Message)
 }
 
 func (s *Service) internal(w http.ResponseWriter, nav bool, msg string, err error) {

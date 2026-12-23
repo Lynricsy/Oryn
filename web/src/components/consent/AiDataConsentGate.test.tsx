@@ -1,12 +1,26 @@
-/** AI 数据共享同意框：required 时整页拦住（不能 Esc / 点遮罩关闭）、按用途列出接收方、同意即 PUT 当前全部 id；不需要时不出现；不同意给出退出路径；查询失败时拦住并可重试。 */
+/**
+ * 两种询问。iOS App：首次使用前整页拦住（不能 Esc / 点遮罩关闭）、按用途列出接收方，同意只记在本机、一次后不再问，
+ * 拿不到清单时拦住并可重试。其它端：不出现 AI 数据共享同意框，只在助手联网还没有同意时询问，可以先关掉。
+ */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AiDataConsent } from "../../api/ai-consent-queries";
+import {
+	type AiDataConsent,
+	aiDataConsentKey,
+	IOS_CONSENT_STORAGE,
+} from "../../api/ai-consent-queries";
+import { host } from "../../lib/host";
 import { AiDataConsentGate } from "./AiDataConsentGate";
 
-const REQUIRED: AiDataConsent = {
+const STATE: AiDataConsent = {
 	recipients: [
 		{
 			id: "model:anthropic",
@@ -26,23 +40,41 @@ const REQUIRED: AiDataConsent = {
 	consentedRecipientIds: [],
 	required: true,
 };
+const NO_WEB: AiDataConsent = {
+	...STATE,
+	recipients: STATE.recipients.slice(0, 2),
+	required: false,
+};
 
+const IOS_TITLE = "AI 功能会把你的数据发给这些服务";
+const WEB_TITLE = "允许助手联网？";
+
+let qc: QueryClient;
 let puts: unknown[];
-let posts: string[];
 
-/** failGets 是前几次 GET 回 500 的次数（模拟查不到同意状态）。 */
-function renderWith(state: AiDataConsent, failGets = 0) {
+/** failGets 是前几次 GET 回 500 的次数（模拟服务器读不到清单）。 */
+function renderWith(
+	state: AiDataConsent,
+	{ ios = false, failGets = 0, failPuts = false } = {},
+) {
+	vi.spyOn(host, "platform", "get").mockReturnValue(ios ? "ios" : null);
 	puts = [];
-	posts = [];
 	let current = state;
 	let fails = failGets;
+	const boom = () =>
+		Response.json({ code: "internal", message: "boom" }, { status: 500 });
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: Request) => {
-			const u = new URL(input.url);
 			if (input.method === "PUT") {
-				const body = (await input.json()) as { recipientIds: string[] };
+				const body = (await input.json()) as {
+					recipientIds?: string[];
+					enabled?: boolean;
+				};
 				puts.push(body);
+				if (!body.recipientIds)
+					return Response.json({ consentedAt: 1, lastSyncAt: null });
+				if (failPuts) return boom();
 				current = {
 					...current,
 					consentedAt: 1,
@@ -51,26 +83,16 @@ function renderWith(state: AiDataConsent, failGets = 0) {
 				};
 				return Response.json(current);
 			}
-			if (input.method === "POST") {
-				posts.push(u.pathname);
-				return new Response(null, { status: 204 });
-			}
 			if (fails > 0) {
 				fails--;
-				return Response.json(
-					{ code: "internal", message: "boom" },
-					{ status: 500 },
-				);
+				return boom();
 			}
 			return Response.json(current);
 		}),
 	);
+	qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
-		<QueryClientProvider
-			client={
-				new QueryClient({ defaultOptions: { queries: { retry: false } } })
-			}
-		>
+		<QueryClientProvider client={qc}>
 			<MemoryRouter>
 				<AiDataConsentGate />
 			</MemoryRouter>
@@ -78,16 +100,24 @@ function renderWith(state: AiDataConsent, failGets = 0) {
 	);
 }
 
+/** 等 GET 应答落地再断言没有任何询问。 */
+async function expectNoDialog() {
+	await waitFor(() =>
+		expect(qc.getQueryState(aiDataConsentKey)?.status).not.toBe("pending"),
+	);
+	expect(screen.queryByRole("dialog")).toBeNull();
+}
+
 afterEach(() => {
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	localStorage.clear();
 });
 
-describe("AiDataConsentGate", () => {
-	it("required：按用途列出接收方，链接隐私政策，不能关闭；同意后 PUT 全部 id 并收起", async () => {
-		renderWith(REQUIRED);
-		const dialog = await screen.findByRole("dialog", {
-			name: "AI 功能会把你的数据发给这些服务",
-		});
+describe("iOS App 的 AI 数据共享同意", () => {
+	it("按用途列出接收方，不能关闭；同意记在本机，重新打开、新增服务商都不再问", async () => {
+		renderWith(STATE, { ios: true });
+		const dialog = await screen.findByRole("dialog", { name: IOS_TITLE });
 		const chat = dialog.querySelector('[data-purpose="chat"]') as HTMLElement;
 		const memory = dialog.querySelector(
 			'[data-purpose="memory"]',
@@ -109,87 +139,119 @@ describe("AiDataConsentGate", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "同意并继续" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(puts).toEqual([
+		expect(puts).toEqual([{ recipientIds: ["web:public"] }]);
+
+		cleanup();
+		renderWith(
 			{
-				recipientIds: [
-					"model:anthropic",
-					"memory-embed:api.voyageai.com",
-					"web:public",
+				...NO_WEB,
+				recipients: [
+					...NO_WEB.recipients,
+					{ id: "model:deepseek", name: "DeepSeek", purposes: ["chat"] },
 				],
 			},
-		]);
+			{ ios: true },
+		);
+		await expectNoDialog();
 	});
 
-	it("健康数据缺省不勾；勾了才另记一份同意，且先于 AI 同意", async () => {
-		renderWith(REQUIRED);
+	it("没有助手联网时，同意不写服务器", async () => {
+		renderWith(NO_WEB, { ios: true });
+		fireEvent.click(await screen.findByRole("button", { name: "同意并继续" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(puts).toEqual([]);
+	});
+
+	it("服务器写不进去也不影响本机的同意，联网改为单独询问", async () => {
+		renderWith(STATE, { ios: true, failPuts: true });
+		fireEvent.click(await screen.findByRole("button", { name: "同意并继续" }));
+		expect(
+			await screen.findByRole("dialog", { name: WEB_TITLE }),
+		).toBeInTheDocument();
+		expect(localStorage.getItem(IOS_CONSENT_STORAGE)).not.toBeNull();
+	});
+
+	it("升级前同意过的不再问，并记到本机：之后服务器读不到清单也不拦", async () => {
+		renderWith(
+			{
+				...NO_WEB,
+				consentedAt: 1700000000000,
+				consentedRecipientIds: ["model:anthropic"],
+			},
+			{ ios: true },
+		);
+		await waitFor(() =>
+			expect(localStorage.getItem(IOS_CONSENT_STORAGE)).toBe("1700000000000"),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		cleanup();
+		renderWith(NO_WEB, { ios: true, failGets: 9 });
+		await expectNoDialog();
+	});
+
+	it("健康数据缺省不勾；勾了才另记一份同意", async () => {
+		renderWith(STATE, { ios: true });
 		const box = await screen.findByRole("checkbox", { name: /健康数据/ });
 		expect(box).not.toBeChecked();
 		fireEvent.click(box);
 		fireEvent.click(screen.getByRole("button", { name: "同意并继续" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(puts).toEqual([
-			{ enabled: true },
-			{ recipientIds: REQUIRED.recipients.map((r) => r.id) },
-		]);
+		expect(puts).toEqual([{ enabled: true }, { recipientIds: ["web:public"] }]);
 	});
 
-	it("不需要同意时不出现", async () => {
-		renderWith({
-			...REQUIRED,
-			consentedAt: 1,
-			consentedRecipientIds: REQUIRED.recipients.map((r) => r.id),
-			required: false,
-		});
-		await waitFor(() => expect(fetch).toHaveBeenCalled());
-		expect(screen.queryByRole("dialog")).toBeNull();
-	});
-
-	it("不同意：说明 AI 功能不可用，浏览器里给退出登录，返回可再次同意", async () => {
-		renderWith(REQUIRED);
+	it("不同意：说明 AI 功能不可用，只能更换服务器，返回可再次同意", async () => {
+		renderWith(STATE, { ios: true });
 		fireEvent.click(await screen.findByRole("button", { name: "不同意" }));
 		expect(
 			screen.getByRole("dialog", { name: "不同意就无法使用 AI 功能" }),
 		).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
-		await waitFor(() => expect(posts).toEqual(["/api/v1/auth/logout"]));
+		expect(
+			screen.getByRole("button", { name: "更换服务器…" }),
+		).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "返回" }));
 		expect(
 			screen.getByRole("button", { name: "同意并继续" }),
 		).toBeInTheDocument();
 		expect(puts).toEqual([]);
+		expect(localStorage.getItem(IOS_CONSENT_STORAGE)).toBeNull();
 	});
 
-	it("查不到同意状态：不放行，整页拦住，重试成功后显示同意框", async () => {
-		renderWith(REQUIRED, 1);
-		const dialog = await screen.findByRole("dialog", {
-			name: "无法确认 AI 数据共享的同意状态",
+	it("还没同意又读不到清单：拦住，重试成功后显示同意框", async () => {
+		renderWith(STATE, { ios: true, failGets: 1 });
+		await screen.findByRole("dialog", {
+			name: "读不到会收到数据的 AI 服务",
 		});
-		expect(dialog).toHaveTextContent("在你同意之前");
-		expect(
-			screen.getByRole("button", { name: "退出登录" }),
-		).toBeInTheDocument();
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-
 		fireEvent.click(screen.getByRole("button", { name: "重试" }));
 		expect(
-			await screen.findByRole("dialog", {
-				name: "AI 功能会把你的数据发给这些服务",
-			}),
+			await screen.findByRole("dialog", { name: IOS_TITLE }),
 		).toBeInTheDocument();
 	});
+});
 
-	it("查不到同意状态、重试后不需要同意：收起", async () => {
-		renderWith(
-			{
-				...REQUIRED,
-				consentedAt: 1,
-				consentedRecipientIds: REQUIRED.recipients.map((r) => r.id),
-				required: false,
-			},
-			1,
-		);
-		fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+describe("网页与其它客户端", () => {
+	it("没有任何同意记录也不出现 AI 数据共享同意框；读不到清单时不拦", async () => {
+		renderWith(NO_WEB);
+		await expectNoDialog();
+		cleanup();
+		renderWith(STATE, { failGets: 9 });
+		await expectNoDialog();
+	});
+
+	it("助手联网还没有同意：只问联网，允许后只记 web:public", async () => {
+		renderWith(STATE);
+		const dialog = await screen.findByRole("dialog", { name: WEB_TITLE });
+		expect(dialog).toHaveTextContent("公网网站");
+		expect(dialog).not.toHaveTextContent("Anthropic");
+		fireEvent.click(screen.getByRole("button", { name: "允许联网" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(puts).toEqual([{ recipientIds: ["web:public"] }]);
+	});
+
+	it("暂不允许：关掉继续使用，不写记录", async () => {
+		renderWith(STATE);
+		fireEvent.click(await screen.findByRole("button", { name: "暂不允许" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(puts).toEqual([]);
 	});
 });

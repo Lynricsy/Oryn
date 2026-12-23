@@ -83,6 +83,10 @@ func TestE2EWithheldCoordinatorRealOmp(t *testing.T) {
 					require.Eventually(t, read, 60*time.Second, 20*time.Millisecond)
 					time.Sleep(time.Second)
 					read()
+					r.llm.mu.Lock()
+					side := colours(r.llm.side["main"])
+					r.llm.mu.Unlock()
+					assert.NotContains(t, side, "red", "旁路请求也不能带出原图")
 					if restart { // 协调宿主随控制面退出，它的 agent 里排着的消息不保留（没打码的也一样）：只看原图没有送达
 						assert.NotContains(t, colours(seen), "red")
 						return
@@ -106,13 +110,15 @@ func TestE2EWithheldCoordinatorRealOmp(t *testing.T) {
 func newCoordRig(t *testing.T, omp, kind string) *steerRig {
 	t.Helper()
 	s, _ := newM9Stack(t, func(c *config.Orynd) { c.Coordinator.OmpPath = omp })
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
 		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
-	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\n", 200)
+	// 同一个对话要跑上百遍：压缩掉开头的 ASSIGN-main，假模型就认不出它是谁
+	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\n"+
+		"compaction:\n  enabled: false\n", 200)
 	if kind == "助手" {
 		var env apigen.ThreadEnvelope
 		s.rest("POST", "/api/v1/assistant/conversations", nil, &env, 201)

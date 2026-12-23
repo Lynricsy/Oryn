@@ -4190,16 +4190,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * AI 数据共享同意状态
+         * 会收到主人数据的第三方与助手联网的同意
          * @description 按当前配置推导会收到主人个人数据（对话、附件、agent 读到的文件与工具输出、记忆文本、搜索词与网址）的第三方，
-         *     并给出主人的同意记录。`required` = 当前有接收方不在已同意列表里（客户端据此弹出同意框）。
+         *     并给出主人的同意记录。模型与记忆服务是主人自己配置的，清单只供展示，服务端发往它们的请求不查同意记录；
+         *     只有全局助手联网（`web:public`）由服务端按记录判定。`required` = 助手联网开着、还没有同意（客户端据此询问）。
          *     尚未初始化所有者时同意记录为空。
          */
         get: operations["getAiDataConsent"];
         /**
          * 记录同意（整体替换）
-         * @description 以当前时间记录主人同意向 `recipientIds` 列出的接收方发送数据。id 必须都在当前接收方里，否则 400；
-         *     尚未初始化所有者 → 409。
+         * @description 以当前时间记录主人同意向 `recipientIds` 列出的接收方发送数据，只有其中的 `web:public` 有作用；仍接受模型与记忆的 id，
+         *     供升级前就打开着的旧网页使用。id 必须都在当前接收方里，否则 400；尚未初始化所有者 → 409。
          */
         put: operations["putAiDataConsent"];
         post?: never;
@@ -13229,7 +13230,7 @@ export interface components {
              */
             consentedAt: number | null;
             consentedRecipientIds: string[];
-            /** @description 当前有接收方不在已同意列表里 */
+            /** @description 助手联网开着、`web:public` 不在已同意列表里 */
             required: boolean;
         };
         AiDataConsentUpdate: {
@@ -20376,7 +20377,10 @@ export interface components {
             id: string;
             /** @description 不带 `id` 的 omp RPC 命令对象 */
             frame: components["schemas"]["OmpFrame"];
-            /** @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发 */
+            /**
+             * @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
+             *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
+             */
             key?: string;
         };
         /**

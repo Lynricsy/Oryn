@@ -1319,7 +1319,7 @@ export class MockServer {
 	composerPrefs: Schemas["ComposerPrefs"] = { defaultTarget: "role" };
 	/** 全局语言设置（`owner.language`）。 */
 	languageSettings: Schemas["LanguageSettings"] = { language: "zh-CN" };
-	/** AI 数据共享同意（`owner.ai_consent_*`）：演示数据只有一个接收方，默认已同意。 */
+	/** 接收方清单与助手联网的同意（`owner.ai_consent_*`）：默认已同意联网，与升级前同意过全部接收方的主人一致。 */
 	aiConsent: Schemas["AiDataConsent"] = {
 		recipients: [
 			{
@@ -1328,9 +1328,10 @@ export class MockServer {
 				host: "api.anthropic.com",
 				purposes: ["chat"],
 			},
+			{ id: "web:public", name: "Web", purposes: ["web"] },
 		],
 		consentedAt: Date.now(),
-		consentedRecipientIds: ["model:anthropic@api.anthropic.com"],
+		consentedRecipientIds: ["model:anthropic@api.anthropic.com", "web:public"],
 		required: false,
 	};
 	/** 健康数据的同意与同步状态（M57）。 */
@@ -3029,9 +3030,7 @@ export class MockServer {
 				c.consentedAt = null;
 				c.consentedRecipientIds = [];
 			}
-			c.required = c.recipients.some(
-				(r) => !c.consentedRecipientIds.includes(r.id),
-			);
+			c.required = !c.consentedRecipientIds.includes("web:public");
 			return json(c);
 		}
 		if (p === "settings/health") {

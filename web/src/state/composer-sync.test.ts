@@ -599,6 +599,25 @@ describe("composer-sync", () => {
 		expect(stored()).not.toContain("上一个会话写的");
 	});
 
+	it.each([
+		"把v2接口的超时改成30秒，然后重新部署一次",
+		"帮我看下PR365的改动有没有问题，重点看composer部分",
+		"用python写个脚本，把data目录下2024年的csv合并成一个",
+		"登录页在iPhone15上按钮被挡住了，麻烦修一下",
+		"日本語のテキストにabc123を入れて長い文章にする",
+	])("普通句子不当成密钥，在途时续写再刷新也都在：%s", async (text) => {
+		ensureComposerSync(T);
+		await settle();
+		server.s.silent = true;
+		patchComposerDraft(T, { text: text.slice(0, 6) });
+		await vi.advanceTimersByTimeAsync(600);
+		patchComposerDraft(T, { text });
+		expect(losesOnUnload()).toBe(false);
+		server.s.silent = false;
+		await reopen();
+		expect(getComposerDraft(T).text).toBe(text);
+	});
+
 	it("认出密钥的、本机存不下的：不留底，刷新前先问", async () => {
 		ensureComposerSync(T);
 		await settle();

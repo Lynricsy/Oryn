@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -368,7 +369,7 @@ func TestPatrolStartDismiss(t *testing.T) {
 	assert.Nil(t, out.ExpiresAt)
 	assert.Equal(t, []string{"bot_b"}, e.started)
 	assert.Positive(t, e.changed)
-	rows, err := e.st.Q.ListPendingAssistantInboxForBot(e.ctx, db.ListPendingAssistantInboxForBotParams{BotID: "bot_b", Lim: 10})
+	rows, err := e.st.Q.ListPendingAssistantInboxForBot(e.ctx, db.ListPendingAssistantInboxForBotParams{BotID: "bot_b", Until: math.MaxInt64, Lim: 10})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, InboxKind, rows[0].Kind)
@@ -554,7 +555,7 @@ func TestPatrolPropose(t *testing.T) {
 
 	_, err = e.svc.Start(e.ctx, "bot_h", got.ID)
 	require.NoError(t, err)
-	rows, err := e.st.Q.ListPendingAssistantInboxForBot(e.ctx, db.ListPendingAssistantInboxForBotParams{BotID: "bot_h", Lim: 10})
+	rows, err := e.st.Q.ListPendingAssistantInboxForBot(e.ctx, db.ListPendingAssistantInboxForBotParams{BotID: "bot_h", Until: math.MaxInt64, Lim: 10})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, got.Ask, rows[0].Body)

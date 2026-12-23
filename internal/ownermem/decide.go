@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/decision"
 )
 
@@ -93,20 +92,14 @@ type judgement struct {
 	current  float64
 }
 
-// judge 一次请求给全部候选打分。判断模型是第三方时须主人已同意（AI 数据同意）：每次外发（首发与每次重试）之前
-// 现查，没有同意或中途撤回时不再发送、返回 *aiconsent.DeniedError（rerank 按 RRF 顺序给出）。
+// judge 一次请求给全部候选打分。
 func (s *Service) judge(ctx context.Context, query string, facts []string, now time.Time) (judgement, error) {
 	ep, ok := s.decideEndpoint(ctx)
 	if !ok {
 		return judgement{}, errDecideUnset
 	}
-	// 本机、内网的接口不是第三方，不需要同意；Gate 仍然给出，重试才会开启（没有 Gate 时只发一次）
-	opts := decision.Options{Gate: func(context.Context) error { return nil }}
-	if id, third := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, ep.base, ep.model); third {
-		opts.Gate = func(ctx context.Context) error { return aiconsent.Check(ctx, s.cfg.AIConsent, id) }
-	}
 	if decision.Of(ep.model) == decision.TypeSafe {
-		return s.judgeJev(ctx, ep, query, facts, opts)
+		return s.judgeJev(ctx, ep, query, facts)
 	}
 	// 认不出的模型名按 Gemini Decisions 处理（早先的配置可以填任意模型名）
 	questions := make(map[string]decision.Question, len(facts))
@@ -117,7 +110,7 @@ func (s *Service) judge(ctx context.Context, query string, facts []string, now t
 		}
 	}
 	input := strings.NewReplacer("{today}", now.Format("2006-01-02"), "{query}", query).Replace(decideInput)
-	res, err := decision.Gemini.Ask(ctx, s.cfg.HTTP, ep.base, ep.key, ep.model, input, questions, opts)
+	res, err := decision.Gemini.Ask(ctx, s.cfg.HTTP, ep.base, ep.key, ep.model, input, questions)
 	if err != nil {
 		return judgement{}, err
 	}
@@ -128,7 +121,7 @@ func (s *Service) judge(ctx context.Context, query string, facts []string, now t
 	return j, nil
 }
 
-func (s *Service) judgeJev(ctx context.Context, ep decideEndpoint, query string, facts []string, opts decision.Options) (judgement, error) {
+func (s *Service) judgeJev(ctx context.Context, ep decideEndpoint, query string, facts []string) (judgement, error) {
 	questions := make(map[string]decision.Question, 2*len(facts)+1)
 	questions["current"] = decision.Question{Instructions: jevCurrentQuestion, True: jevCurrentTrue, False: jevCurrentFalse}
 	for i, f := range facts {
@@ -142,7 +135,7 @@ func (s *Service) judgeJev(ctx context.Context, ep decideEndpoint, query string,
 		}
 	}
 	state := map[string]string{"rules": jevRules, "owner_question": query}
-	res, err := decision.TypeSafe.Ask(ctx, s.cfg.HTTP, ep.base, ep.key, ep.model, state, questions, opts)
+	res, err := decision.TypeSafe.Ask(ctx, s.cfg.HTTP, ep.base, ep.key, ep.model, state, questions)
 	if err != nil {
 		return judgement{}, err
 	}

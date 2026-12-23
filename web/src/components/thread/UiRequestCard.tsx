@@ -38,7 +38,6 @@ import {
 	McpAuthorizeError,
 } from "../../pages/settings/McpOAuthSettings";
 import { useAskDraft } from "../../state/ask-drafts";
-import { secrecyOf } from "../../state/ask-secrecy";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
@@ -326,23 +325,7 @@ function useTextDraft(
 		draft.answers[0]?.text ?? from,
 		(text) =>
 			draft.write(
-				{
-					id: "",
-					index: 0,
-					label: "",
-					from,
-					secrecy: secret
-						? "secret"
-						: secrecyOf(
-								title,
-								"title" in req && typeof req.title === "string"
-									? req.title
-									: "",
-								"placeholder" in req && typeof req.placeholder === "string"
-									? req.placeholder
-									: "",
-							),
-				},
+				{ id: "", index: 0, label: "", from, secret },
 				{ text, selected: [] },
 			),
 	];

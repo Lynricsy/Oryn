@@ -238,7 +238,7 @@ func (e2eResolver) GitHubToken() (string, bool)                      { return ""
 func (e2eResolver) GitHubTokenRejected(string)                       {}
 func (e2eResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "denied in test" }
 func (e2eResolver) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
-func (e2eResolver) AIConsent(string) error                           { return errors.New("denied in test") }
+func (e2eResolver) WebConsent() error                                { return errors.New("denied in test") }
 
 func (r e2eResolver) MCPAccessToken(key string) (string, bool, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

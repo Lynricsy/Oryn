@@ -527,22 +527,17 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 **Fireworks Nexus**：在 `models.yml` 的 `providers` 下写 `fireworks-nexus`，只需 `apiKey`，不用写 `baseUrl`。密钥请在 Nexus 设置里手动创建（`fw_…`）；`omp` 或 Nexus CLI 浏览器登录得到的密钥 7 天过期且不能续期，不适合后台任务，「供应商登录」因此不含 Nexus。可用模型由套餐决定：Pro 与 Team 只有自动路由 `auto`，Enterprise 另可直接选开源模型。
 
-### AI 数据同意（App Store 5.1.2(i)）
+### 数据去向与同意
 
-主人在「设置 → 隐私与数据」同意之前，orynd 不把数据发给任何第三方 AI 服务。接收方按当前配置推导（设置页列出的就是这些，id 规则在 `internal/aiconsent`）：模型上游 `model:<provider>@<主机>`（没有 baseUrl 也不在内置表里、以环境变量降级的 provider 是 `model:<provider>`）、记忆的嵌入 / 重排接口 `memory-embed:<主机>` / `memory-rerank:<主机>`、助手记忆的判断模型 `memory-decide:<主机>`，以及全局助手联网 `web:public`。本机、内网、链路本地、CGNAT 与单标签主机名上的上游不算第三方，不需要同意；本机的 `decision-rerank` 适配器按模型名把重排请求转给判断模型的官方上游：`gemini-decision-*` 按 `memory-rerank:generativelanguage.googleapis.com` 判定，`jev-*` 按 `memory-rerank:api.typesafe.ai` 判定。
+模型上游与记忆接口是主人自己配置的，配置即同意：orynd 发往它们的请求（工作 orb、Runner、协调宿主、记忆中转、artifact 的 `sample`、守门人与各后台调用）不读同意记录，数据库或磁盘再慢也不会因此被拒。以环境变量降级的模型密钥同样直接在工作 orb 的 setup 里注入。不带 Oryn 密钥、上游在公网的 provider（`apiKey` 是环境变量名或 `!命令`，或只写了 `baseUrl`）与带密钥的一样改写到出站代理，请求里的凭据原样转发；上游在本机或内网的维持直连。
 
-每个出站卡点在发出第一个字节之前现读同意记录（不缓存，同意与撤回对下一个请求立即生效）；没有同意、撤回之后、或出现了新的接收方（新的 provider、模型条目自带的新 `baseUrl` 主机）时一律拒绝：
+「设置 → 隐私与数据」列出的接收方按当前配置推导，只供展示（id 规则在 `internal/aiconsent`）：模型上游 `model:<provider>@<主机>`（主机未知时 `model:<provider>`）、记忆的嵌入 / 重排接口 `memory-embed:<主机>` / `memory-rerank:<主机>`、助手记忆的判断模型 `memory-decide:<主机>`，以及全局助手联网 `web:public`。本机、内网、链路本地、CGNAT 与单标签主机名上的上游不列出。
 
-- 模型请求（工作 orb、Runner、协调宿主、记忆中转里 Hindsight 调用的模型、artifact 的 `sample` 能力）经出站代理的 `/llm/` 路由，拒绝回 403 JSON，`error.code` 为 `ai_consent_required`，`error.message` 指向「设置 → 隐私与数据」。不带 Oryn 密钥、上游在公网的 provider（`apiKey` 是环境变量名或 `!命令`，或只写了 `baseUrl`）同样改写到出站代理，请求里的凭据原样转发；上游在本机或内网的维持直连。
-- 记忆中转转发嵌入 / 重排之前判定，拒绝回 403 `{"code":"ai_consent_required"}`；助手记忆召回时判断模型被拒则按 RRF 顺序给出、不重排。
-- 全局助手与后台研究的正向代理（CONNECT 与 http 转发）在拨号之前判定 `web:public`，拒绝回 403；`coordinator.web_allow_hosts` 里的内网主机不需要同意。
-- 以环境变量降级的模型密钥（omp 直连上游，出站代理管不到）只在主人同意了 `model:<provider>` 之后才在工作 orb 的 setup 里注入。控制面在 `orbs.env_fallback` 里记下每台 orb 上可能持有的降级 provider：新的 setup / resume 只并入本次下发的（在发出参数之前写入），停掉 orb 上全部 agent 之后才收窄为本次下发的那组。收回时按这里记下的 provider 直接查 `model:<provider>` 的同意，不从当前的 `models.yml` 或密钥库反推，所以先删密钥或改配置、再撤回同意，已经下发的密钥同样会被收回。撤回时控制面立即收回：可能持有不被同意密钥的 ready 工作 orb 退回 connecting、经现有 link 重走一次 resume（新的 resume 参数里没有被撤回的密钥，orbd 用它整体替换 setup 环境并重写 `models.yml`），随后停掉这台 orb 上的 agent，orb 回到 ready 后会话照常重新拉起（正在进行的回合会被中断）。resume 因此失败（例如密钥已删、模型配置渲染不出来）时，进 failed 之前同样先停掉 agent；停的时候 link 断开、没有确认停下，就不进 failed，退回 connecting，由新 link 重走一遍。orbd 断线时不会停 agent，所以 failed 的工作 orb 若仍可能持有不被同意的密钥（例如断线超过连接超时后才重连），控制面照样接下它的 link，先停掉其上的 agent 再踢掉。任何一个 agent 没能停下（超时或出错），orb 就停在 resuming、不进 ready，按退避（1 秒起、至多 1 分钟）一直重试停止，直到全部停下或 link 断开（断开后由新 link 重来）。每次 setup / resume 应答之后、进入 ready 之前与刚进入 ready 时，还会按最新的同意再查一次：参数生成之后才撤回的，同样不进 ready、按新同意重走一遍。冻结或 link 不在的 orb 在下次恢复或重连时按记录处理。同意之后要等 orb 下一次 setup（停机后恢复、重建）才拿到密钥。受管服务（`services`）不会被重启，它们的进程环境要到下次启动才更新。
+**全局助手与后台研究联网**发往公网上的任意网站，不是主人配置的服务，仍由服务端判定：正向代理（CONNECT 与 http 转发）在拨号之前现读 `web:public` 的同意记录，同意与撤回对下一个请求立即生效。没有同意回 403 `ai_consent_required`；读不到记录回 503 `ai_consent_unavailable`，稍后重试即可。`coordinator.web_allow_hosts` 里的内网主机不需要同意。连续被拒只记一条日志（`助手联网同意：…`）。
 
-控制面读不到同意记录（数据库故障或磁盘长时间停顿）时同样不放行，但回 503、错误码 `ai_consent_unavailable`，日志为 `AI 数据同意：读同意记录失败…`：这是临时故障，agent 会自动重试，不需要重新同意。
+iOS App 首次使用前的 AI 数据共享同意（App Store 审核指南 5.1.2(i)）只在 App 里展示、只记在那台设备上，见 [app-store.md](app-store.md)。
 
-每个被拒的接收方只记一条日志（`AI 数据同意：主人尚未同意…`），同意后再被撤回会重新记。模型目录（`omp models`，只列模型、不带主人数据）不受同意限制。
-
-**升级到带服务端执行的版本**：已有服务器升级后，主人在「设置 → 隐私与数据」同意之前，AI 功能与后台 AI 任务（定时任务、后台研究、记忆抽取与整理）都会暂停：模型与记忆请求被拒、记失败或稍后重试，不会把数据发出去。定时任务的运行因此失败，连续失败达到上限（默认 3 次）会按原有规则自动暂停，同意后到定时页重新启用。升级后打开 Web UI 或 App，同意框列出当前的接收方，同意后下一个请求即恢复；以环境变量降级的 provider 要等 orb 下一次 setup 才拿到密钥。旧版本不看同意就把降级密钥注入了 orb，而且没有记录注入过什么：迁移 0075 把升级前已有的 orb 记为「不知道」，每台仍在运行的工作 orb（ready 的在 orbd 重连时，冻结的在恢复时）都会重走一次 resume 并重启其上的 agent，之后记录变为已知、不再重复；每个动作记一行 `orbs: …` 日志（带 orb id 与 provider 名，不含密钥）。之后控制面重启不会再触发这一步。
+**从会检查同意的版本升级**：不需要额外操作。之前因为没有同意、或同意记录读超时而被拒的模型与记忆请求，升级后的下一个请求即恢复；因此连续失败被自动暂停的定时任务，到定时页重新启用。没有下发过的环境变量降级密钥在 orb 下一次 setup 或 resume 时注入。`orbs.env_fallback` 列不再使用，保留是为了能回滚到旧版本。
 
 ## 8. 协调宿主（Space 与全局助手）
 
@@ -1406,7 +1401,7 @@ bank 里已有记忆时，管理页的嵌入模型与维度只读。只有勾选
 
 **主题与注入**：每天一次主题整理，保留固定的「主人画像」，另有至多 12 个动态主题。主题生成时只读事实与 observation，不读其他主题（否则会照抄自己的旧内容）。助手启动时把主题（合计约 8,000 字）与最近 14 天的活动附在系统提示词末尾，按对话存快照，1 小时内重新拉起沿用快照。
 
-**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒；每次重试之前都重新确认 AI 数据同意，中途撤回就不再发送。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
+**判断模型接口**：`recall_memory` 先在 Hindsight 召回前 50 条（关掉 Hindsight 自带的重排），再交给判断模型逐条打 0–3 分：≥ 2.0 正常给出，1.5–2.0 标注「部分相关」，< 1.5 不给。默认用 Google Gemini Decisions API 的 `gemini-decision-1`（地址 `https://generativelanguage.googleapis.com`），key 只写不读。也可以改用 TypeSafe Jev（地址 `https://api.typesafe.ai`，模型写固定版本如 `jev-1.14.0`，卡片里有两种预设）：模型名以 `jev` 开头时按 TypeSafe 协议调用。Jev 版另问每条候选「是不是会随时间变化的状态」、问题「是不是问当前状态」；问当前状态时，直接可用的易变状态里比最新一条早 3 天以上的降为「部分相关」（新旧按记忆的时间在服务端比较，不交给模型）。Jev 遇到 408、429、5xx 时按 TypeSafe 官方 SDK 的默认策略重试至多 2 次，总共不超过 8 秒。没有配置、超时或最终仍返回 429 时，退回 Hindsight 的原始排序并标注「未经重排」，召回不会因此失败。
 
 **成本**（2026-11-17 用主人 16 天的真实会话实测，抽取与主题模型为 `gemini-3.5-flash-lite`；按 token 计，价格以所用模型的发布价换算）：
 
@@ -1451,7 +1446,7 @@ ORYN_OWNERMEM_EVAL_DECIDE_KEY=<判断模型 key> ORYN_OWNERMEM_EVAL_DECIDE_MODEL
 
 ## 供应商登录
 
-「设置 → 供应商登录」中的 Stencil、Codex 与 Claude Code 使用 `coordinator.omp_path` 指定的 Core。首次登录时，控制面会在本机回环地址启动凭据服务与模型网关，无需开放入站端口。控制面需要能连接各供应商的授权、模型与配额服务。模型请求首次发出前，请在「设置 → 隐私与数据」确认相应接收方。
+「设置 → 供应商登录」中的 Stencil、Codex 与 Claude Code 使用 `coordinator.omp_path` 指定的 Core。首次登录时，控制面会在本机回环地址启动凭据服务与模型网关，无需开放入站端口。控制面需要能连接各供应商的授权、模型与配额服务。
 
 凭据保存在 `<data_dir>/provider-logins/.omp/agent/agent.db`。专用目录权限为 `0700`。没有系统密钥环时，Core 可能以明文保存凭据。请限制服务账号权限，使用加密磁盘并加密备份，勿将目录挂载给 orb。登出后 Core 停用本机凭据，数据库可能保留含有令牌的停用记录。如需撤销上游授权，请同时在供应商处操作。
 
@@ -1495,7 +1490,7 @@ antigravity:
 1. 在「设置 → 供应商登录 → Antigravity」勾选风险说明。
 2. 「运行环境」里点「安装」：orynd 按 Google 的 manifest 下载 `agy` 到 `<dir>/bin/<版本>/agy` 并校验 SHA-512。orynd 要能访问 Google 的 manifest 与下载地址，下载走 orynd 进程环境里的代理变量。最低版本 1.5.22；不在验证过的版本区间里的版本照常可用，设置页标「未验证」。不自动更新，也不跑 agy 的安装脚本；要更新时再点一次。
 3. 「账号」里点「登录」：设置页给出 Google 授权地址，在自己的浏览器里授权后把授权码贴回（10 分钟内）。
-4. 打开「启用」。之后各 orb 收到带 `antigravity` provider 的 `models.yml`，按「需要重启 agent」提示；主人在「设置 → 隐私与数据」同意 `model:antigravity@antigravity.google` 之后请求才会发出。
+4. 打开「启用」。之后各 orb 收到带 `antigravity` provider 的 `models.yml`，按「需要重启 agent」提示。
 
 ### 沙箱
 
@@ -1627,7 +1622,7 @@ curl --fail https://oryn.ling.plus/healthz
 
 工程记忆使用 `gemini-decision-1` 重排。Hindsight 继续走已有 Cohere 兼容协议，中转目标为本机 `decision-rerank` 适配器；适配器与助手记忆复用 `internal/decision` 的判断模型客户端。助手记忆自己的判断模型也配置为 `gemini-decision-1`；它召回时关闭 Hindsight 重排，避免重复判定。
 
-适配器只监听回环，按模型名固定调用官方上游：`gemini-decision-*` 走 Google `/v1beta/decisions`（key 转换为 `x-goog-api-key`，不重试），`jev-*` 走 TypeSafe `/v1/systemone`（Bearer；候选按每块 100 条或 64 KiB 切块、各块同时发出）。适配器没有同意来源，同意由记忆中转在转发这次重排之前判定，所以它不重试、不排队，失败直接回 502，其他模型名直接 400。它以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。key 只由控制面从加密存储注入当前请求，适配器不落盘、不记录密钥或记忆正文、不跟随重定向。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
+适配器只监听回环，按模型名固定调用官方上游：`gemini-decision-*` 走 Google `/v1beta/decisions`（key 转换为 `x-goog-api-key`，不重试），`jev-*` 走 TypeSafe `/v1/systemone`（Bearer；候选按每块 100 条或 64 KiB 切块、各块同时发出；408、429、5xx 重试至多 2 次，每块总共不超过 8 秒）。最终失败回 502，其他模型名直接 400。它以动态非特权账号运行，不能读取控制面数据、配置、CLI 凭据或数据库目录。key 只由控制面从加密存储注入当前请求，适配器不落盘、不记录密钥或记忆正文、不跟随重定向。候选的 0–3 期望分映射为 0–1 分数，同分保持原序；缺分、越界或上游失败使整批明确失败，不返回伪造结果。Google 嵌入和判断请求按官方账户计费。
 
 `decision-rerank` 随 `make build` 生成，通用 systemd 模板在 `deploy/systemd/oryn-decision-rerank.service`；本机实际单元位于 `/root/Oryn/systemd/oryn-prod-rerank.service`。适配器无上游地址参数，不能用来代理任意 URL。它原名 `gemini-rerank`，改名后升级时要把本机单元的 `ExecStart` 改成新的 `decision-rerank` 路径、删掉旧二进制，再 `systemctl daemon-reload` 并重启 `oryn-prod-rerank.service`；监听地址不变，Hindsight 与记忆中转的配置都不用动。Hindsight 的管理页会显示 Cohere 兼容传输与实际模型名 `gemini-decision-1`，并非调用 Cohere 的模型。
 

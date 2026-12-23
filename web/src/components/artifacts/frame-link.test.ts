@@ -15,6 +15,8 @@ function setup() {
 	const frame = document.createElement("iframe");
 	document.body.appendChild(frame);
 	const win = frame.contentWindow as Window;
+	// jsdom 改 `src` 会换掉窗口对象，真实浏览器不会
+	vi.spyOn(frame, "contentWindow", "get").mockReturnValue(win);
 	const post = vi.fn();
 	vi.spyOn(win, "postMessage").mockImplementation(post);
 	const link = new FrameLink(frame);
@@ -32,7 +34,9 @@ function setup() {
 				source: win,
 			}),
 		);
-	return { frame, link, post, kinds, load, fromPage };
+	/** 一次加载重发的选择状态；挡帧用的 `keep-scroll` 探询另测。 */
+	const resent = () => load().filter((m) => m.kind !== "keep-scroll");
+	return { frame, link, post, kinds, load, resent, fromPage };
 }
 
 afterEach(() => {
@@ -42,7 +46,7 @@ afterEach(() => {
 
 describe("FrameLink 的选择状态重发", () => {
 	it("每次 load 后在 hello 之后重发最近一次的 select-mode、select-pins、select-source", () => {
-		const { link, load } = setup();
+		const { link, resent } = setup();
 		link.post({ kind: "select-mode", mode: "select", accent: "#000000" });
 		link.post({ kind: "select-mode", mode: "comment", accent: "#2563eb" });
 		link.post({
@@ -51,7 +55,7 @@ describe("FrameLink 的选择状态重发", () => {
 		});
 		link.post({ kind: "select-source", src: 42 });
 		link.post({ kind: "preview-style", style: { color: "#ff0000" } });
-		const first = load();
+		const first = resent();
 		expect(first.map((m) => m.kind)).toEqual([
 			"hello",
 			"select-mode",
@@ -61,7 +65,7 @@ describe("FrameLink 的选择状态重发", () => {
 		expect(first[1]).toMatchObject({ mode: "comment", accent: "#2563eb" });
 		expect(first[3]).toMatchObject({ src: 42 });
 		// 第二次加载照样重发
-		expect(load().map((m) => m.kind)).toEqual([
+		expect(resent().map((m) => m.kind)).toEqual([
 			"hello",
 			"select-mode",
 			"select-pins",
@@ -70,7 +74,7 @@ describe("FrameLink 的选择状态重发", () => {
 	});
 
 	it("查看器的 anchor-pins 也在每次 load 后重发", () => {
-		const { link, load } = setup();
+		const { link, resent } = setup();
 		link.post({ kind: "select-mode", mode: "comment", accent: "" });
 		const anchor = {
 			page: { number: 1, name: "" },
@@ -84,7 +88,7 @@ describe("FrameLink 的选择状态重发", () => {
 			kind: "anchor-pins",
 			pins: [{ n: 1, answered: false, anchor }],
 		});
-		const msgs = load();
+		const msgs = resent();
 		expect(msgs.map((m) => m.kind)).toEqual([
 			"hello",
 			"select-mode",
@@ -94,7 +98,7 @@ describe("FrameLink 的选择状态重发", () => {
 	});
 
 	it("页面里点选的元素成为重载后要重选的那个；没有源码偏移或清掉选中就不重发", () => {
-		const { link, load, fromPage } = setup();
+		const { link, resent, fromPage } = setup();
 		link.post({ kind: "select-mode", mode: "select", accent: "" });
 		fromPage({
 			kind: "select",
@@ -107,7 +111,7 @@ describe("FrameLink 的选择状态重发", () => {
 				style: STYLE,
 			},
 		});
-		expect(load().at(-1)).toMatchObject({ kind: "select-source", src: 7 });
+		expect(resent().at(-1)).toMatchObject({ kind: "select-source", src: 7 });
 
 		// select-locate 的回应不改记住的选中
 		fromPage({
@@ -115,21 +119,74 @@ describe("FrameLink 的选择状态重发", () => {
 			selection: null,
 			located: { src: 9, box: null },
 		});
-		expect(load().at(-1)).toMatchObject({ kind: "select-source", src: 7 });
+		expect(resent().at(-1)).toMatchObject({ kind: "select-source", src: 7 });
 
 		link.post({ kind: "select-source", src: null });
-		expect(load().map((m) => m.kind)).toEqual(["hello", "select-mode"]);
+		expect(resent().map((m) => m.kind)).toEqual(["hello", "select-mode"]);
 
 		link.post({ kind: "select-source", src: 5 });
 		link.post({ kind: "select-mode", mode: null, accent: "" });
-		const after = load();
+		const after = resent();
 		expect(after.map((m) => m.kind)).toEqual(["hello", "select-mode"]);
 		expect(after[1]).toMatchObject({ mode: null });
 	});
 
 	it("没有发过选择类消息时 load 只发 hello", () => {
-		const { kinds, load } = setup();
-		load();
+		const { kinds, resent } = setup();
+		resent();
 		expect(kinds()).toEqual(["hello"]);
+	});
+});
+
+describe("FrameLink：选择模式就绪之前挡住帧", () => {
+	const SELECT = { kind: "select-mode", mode: "select", accent: "" } as const;
+	const scroll = { kind: "scroll", x: 0, y: 0 };
+
+	it("换页面起挡住，加载完并处理过选择模式才放开；旧页面的回复不算", async () => {
+		const { frame, link, load, fromPage } = setup();
+		load();
+		link.post(SELECT);
+		expect(frame.inert).toBe(true);
+		fromPage(scroll);
+		expect(frame.inert).toBe(false);
+		frame.src = "about:blank#2";
+		await Promise.resolve();
+		expect(frame.inert).toBe(true);
+		fromPage(scroll);
+		expect(frame.inert).toBe(true);
+		expect(load().map((m) => m.kind)).toEqual([
+			"hello",
+			"select-mode",
+			"keep-scroll",
+		]);
+		expect(frame.inert).toBe(true);
+		fromPage(scroll);
+		expect(frame.inert).toBe(false);
+	});
+
+	it("让画布帧整页刷新时同样挡住，直到刷新后的页面就绪", () => {
+		const { frame, link, load, fromPage } = setup();
+		load();
+		link.post(SELECT);
+		fromPage(scroll);
+		link.post({ kind: "design-reload" });
+		expect(frame.inert).toBe(true);
+		load();
+		fromPage(scroll);
+		expect(frame.inert).toBe(false);
+	});
+
+	it("一直没就绪时退出选择模式或拆掉通道就放开；没开选择模式时不挡", async () => {
+		const { frame, link } = setup();
+		frame.src = "about:blank#1";
+		await Promise.resolve();
+		expect(frame.inert).toBeFalsy();
+		link.post(SELECT);
+		expect(frame.inert).toBe(true);
+		link.post({ kind: "select-mode", mode: null, accent: "" });
+		expect(frame.inert).toBe(false);
+		link.post(SELECT);
+		link.dispose();
+		expect(frame.inert).toBe(false);
 	});
 });

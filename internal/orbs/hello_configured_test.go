@@ -79,3 +79,13 @@ func TestOldOrbdReconnectKeepsReady(t *testing.T) {
 	assert.Equal(t, []string{"setup.run"}, o.methods())
 	assert.Zero(t, countEvent(h.eventSeq(orb.ID), "ready>connecting"))
 }
+
+func countEvent(seq []string, ev string) int {
+	n := 0
+	for _, e := range seq {
+		if e == ev {
+			n++
+		}
+	}
+	return n
+}

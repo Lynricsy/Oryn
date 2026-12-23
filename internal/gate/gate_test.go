@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/memory"
@@ -692,7 +691,6 @@ func TestDecideReviewFailure(t *testing.T) {
 		name     string
 		m1, m2   *fakeModel
 		one      bool // 回落链只有一个模型
-		consent  error
 		upErr    error
 		modelErr error
 		outcome  Outcome
@@ -710,8 +708,6 @@ func TestDecideReviewFailure(t *testing.T) {
 			outcome: OutcomeCard, path: PathReviewFailed, errHas: "HTTP 500"},
 		{name: "超时换模型", m1: &fakeModel{stage1: []string{"HANG"}}, m2: &fakeModel{stage1: []string{"low"}},
 			outcome: OutcomeAllow, path: PathStage1, model: "acme/guard-2"},
-		{name: "同意被拒换模型仍拒出卡", m1: &fakeModel{}, m2: &fakeModel{}, consent: &aiconsent.DeniedError{Recipient: "acme"},
-			outcome: OutcomeCard, path: PathReviewFailed, errHas: "consent"},
 		{name: "上游解析失败", m1: &fakeModel{}, m2: &fakeModel{}, upErr: errors.New("provider gone"),
 			outcome: OutcomeCard, path: PathReviewFailed, errHas: "provider gone"},
 		{name: "模型无法解析", m1: &fakeModel{}, m2: &fakeModel{}, modelErr: ErrModelUnresolved,
@@ -727,9 +723,6 @@ func TestDecideReviewFailure(t *testing.T) {
 			s.callTimeout = 50 * time.Millisecond
 			if tc.upErr != nil {
 				up.errs["guard-1"], up.errs["guard-2"] = tc.upErr, tc.upErr
-			}
-			if tc.consent != nil {
-				s.cfg.Consent = func(context.Context, string, string) error { return tc.consent }
 			}
 			if tc.modelErr != nil {
 				s.cfg.Models = func(context.Context) ([]ModelRef, error) { return nil, tc.modelErr }

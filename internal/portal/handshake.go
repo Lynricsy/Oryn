@@ -71,8 +71,8 @@ func (s *Service) AuthHandler() http.Handler {
 		next := sanitizeNext(q.Get("next"))
 		pr, err := auth.Authenticate(w, r, s.st)
 		var aerr *auth.Error
-		if err != nil && !errors.As(err, &aerr) {
-			s.internal(w, false, "鉴权失败", err)
+		if errors.As(err, &aerr) && aerr.Status == http.StatusServiceUnavailable {
+			s.unavailable(w, false, aerr)
 			return
 		}
 		if err == nil && pr.Kind == auth.KindDevice {
@@ -197,7 +197,10 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request, p *portalReq) {
 		s.fail(w, p.nav, http.StatusForbidden, "token_not_allowed", "访问令牌不能访问 portal")
 		return
 	}
-	if _, isDevice, valid := s.deviceOwner(r); isDevice && valid {
+	if _, isDevice, valid, err := s.deviceOwner(r); err != nil {
+		s.unavailable(w, p.nav, auth.Unavailable(err))
+		return
+	} else if isDevice && valid {
 		redirect(w, next)
 		return
 	}

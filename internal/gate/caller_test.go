@@ -13,17 +13,9 @@ func TestCaller(t *testing.T) {
 	m := &fakeModel{stage2: []string{`{"ok":true}`}}
 	up := fakeUpstreams{models: map[string]*fakeModel{"small": m}, errs: map[string]error{"broken": errors.New("no route")}}
 	refs := []ModelRef{{Provider: "acme", ID: "small"}}
-	var consented []string
 	c := NewCaller(Config{
 		Upstream: up,
 		Models:   func(context.Context) ([]ModelRef, error) { return refs, nil },
-		Consent: func(_ context.Context, provider, id string) error {
-			consented = append(consented, provider+"/"+id)
-			if id == "denied" {
-				return errors.New("no consent")
-			}
-			return nil
-		},
 	})
 	tool := ToolSpec{Name: "assess_action", Parameters: map[string]any{"type": "object"}}
 
@@ -38,16 +30,9 @@ func TestCaller(t *testing.T) {
 	if _, n := m.calls(); n != 1 {
 		t.Fatalf("工具调用 %d 次，应为 1", n)
 	}
-	if _, err := c.CallTool(ctx, ModelRef{Provider: "acme", ID: "denied"}, "", "U", tool, time.Second); err == nil ||
-		!strings.Contains(err.Error(), "AI data consent") {
-		t.Fatalf("没有同意时 err = %v", err)
-	}
 	if _, err := c.CallTool(ctx, ModelRef{Provider: "acme", ID: "broken"}, "", "U", tool, time.Second); err == nil ||
 		!strings.Contains(err.Error(), "model upstream") {
 		t.Fatalf("上游解析失败时 err = %v", err)
-	}
-	if strings.Join(consented, ",") != "acme/small,acme/denied,acme/broken" {
-		t.Fatalf("同意检查 = %v", consented)
 	}
 
 	// 没接模型、解析失败、空链都包装 ErrModelUnresolved

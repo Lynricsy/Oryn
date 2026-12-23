@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -221,8 +223,8 @@ type Service struct {
 	// hostedGit 在本地服务 orb 所属项目的托管仓库（M24 阶段 ③，SetHostedGit 在服务对外可用之前设置；nil = 没有通道，
 	// 托管路由一律 403）。
 	hostedGit egress.HostedGitServer
-	// aiConsent 是 AI 数据同意（SetAIConsent 在服务对外可用之前设置；nil = 出站代理一律拒绝第三方 AI 上游）。
-	aiConsent aiconsent.Checker
+	// webConsent 是全局助手联网的同意判定（SetWebConsent 在服务对外可用之前设置；nil = 正向代理一律拒绝公网目标）。
+	webConsent aiconsent.Checker
 	// antigravity 是 M50 内置模型网关（SetAntigravity 在服务对外可用之前设置；nil = 内置路由一律 404）。
 	antigravity Antigravity
 	// providerHandler 按托管登录 provider 选择网关，启动时设置。
@@ -254,6 +256,10 @@ type Service struct {
 	// timerSeq 是各 orb 已应用到 connect 计时器的最大事件 Seq（乱序到达的旧状态不再改动计时器）。
 	timerSeq  map[string]int64
 	wakeAfter map[string]bool
+	// advancing 是各 orb 正在推进状态的流程数（hello 处理、setup / resume、runner 配置下发与等待重试）；pausing 是正在跑的
+	// 「shutdown → 入队 pause / delete」，键为「orb/操作」。周期对账据此只处理没有流程在管的 orb（见 reconcile）。
+	advancing map[string]int
+	pausing   map[string]bool
 	egress    map[string]*egressServer
 	policies  map[string]egress.Policy
 	// policyGen 是出站策略的代际：InvalidateProjectPolicies 每次加一，读配置之前取的代际已变的策略不写入 policies
@@ -357,7 +363,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 	s := &Service{
 		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
-		wakeAfter: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
+		wakeAfter: map[string]bool{}, advancing: map[string]int{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
 		reqs:      map[string]RequestFunc{}, notifies: map[string]NotifyFunc{}, streams: map[string]StreamFunc{},
 		userTouched: map[string]*userTouch{},
@@ -585,6 +591,35 @@ func (s *Service) transitionThen(ctx context.Context, orbID, from, to string, de
 	return ch.orb, true, nil
 }
 
+// settle 是没有调用方可报错时的 transition（任务完成回调、准备流程的收尾）：写库失败记日志并返回错误，orb 停在原状态，
+// 由周期对账按任务结果或 link 重新推进。
+func (s *Service) settle(ctx context.Context, orbID, from, to string, detail map[string]any) (bool, error) {
+	_, moved, err := s.transition(ctx, orbID, from, to, detail)
+	if err != nil {
+		slog.Warn("orb 状态更新失败，由周期对账重来", "orb", orbID, "from", from, "to", to, "err", err)
+	}
+	return moved, err
+}
+
+// goAdvance 在后台跑一条推进 orbID 的流程，启动之前先登记进 advancing。
+func (s *Service) goAdvance(orbID string, fn func()) {
+	s.mu.Lock()
+	s.advancing[orbID]++
+	s.mu.Unlock()
+	s.goBG(func() {
+		defer s.endAdvance(orbID)
+		fn()
+	})
+}
+
+func (s *Service) endAdvance(orbID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.advancing[orbID]--; s.advancing[orbID] <= 0 {
+		delete(s.advancing, orbID)
+	}
+}
+
 // enqueueIn 在事务内为 t.orb 入队任务。
 func (s *Service) enqueueIn(t *txn, op string, params any) error {
 	j, err := s.jobs.EnqueueTx(t.ctx, t.q, t.now, t.orb.ProviderID, t.orb.ID, op, params)
@@ -713,13 +748,27 @@ func (s *Service) rotateToken(ctx context.Context, orbID string) error {
 // errTokenRotate 表示快照已拍成、但随后轮换源 orb 令牌失败：快照里的令牌仍可用，快照必须作废。
 var errTokenRotate = errors.New("orbs: 快照后轮换 orb 令牌失败")
 
-// enqueueIfState 在 orb 仍处于 state 时（同一事务内判断）入队任务；返回是否入队。
-func (s *Service) enqueueIfState(ctx context.Context, orbID, state, op string, params any) (bool, error) {
+// needsJob 报告 orb 是否仍处于 state、且进入该状态之后还没有入队过 op（pause 按 mode 区分）。
+func needsJob(ctx context.Context, q *db.Queries, orbID, state, op string, mode *string) (db.Orb, bool, error) {
+	orb, err := q.GetOrb(ctx, orbID)
+	if err != nil || orb.State != state {
+		return orb, false, err
+	}
+	_, err = q.LatestOrbJob(ctx, db.LatestOrbJobParams{OrbID: &orbID, Op: op, Since: orb.StateChangedAt, Mode: mode})
+	if errors.Is(err, sql.ErrNoRows) {
+		return orb, true, nil
+	}
+	return orb, false, err
+}
+
+// enqueueIfState 在 orb 仍处于 state、且本状态期间没有入队过 op 时（同一事务内判断）入队任务；返回是否入队。
+func (s *Service) enqueueIfState(ctx context.Context, orbID, state, op string, mode *string, params any) (bool, error) {
 	var orb db.Orb
 	queued := false
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		var need bool
 		var err error
-		if orb, err = q.GetOrb(ctx, orbID); err != nil || orb.State != state {
+		if orb, need, err = needsJob(ctx, q, orbID, state, op, mode); err != nil || !need {
 			return err
 		}
 		if _, err := s.jobs.EnqueueTx(ctx, q, s.nowMs(), orb.ProviderID, orbID, op, params); err != nil {
@@ -728,10 +777,13 @@ func (s *Service) enqueueIfState(ctx context.Context, orbID, state, op string, p
 		queued = true
 		return nil
 	})
+	if err != nil {
+		return false, err
+	}
 	if queued {
 		s.jobs.Signal(orb.ProviderID)
 	}
-	return queued, err
+	return queued, nil
 }
 
 // armConnectTimer 在进入 connecting 时启动 hello 超时；离开时取消。seq 小于已应用值的（乱序到达的旧）状态被忽略。
@@ -753,15 +805,22 @@ func (s *Service) armConnectTimer(orbID, state string, seq int64) {
 	if state != StateConnecting {
 		return
 	}
-	s.timers[orbID] = time.AfterFunc(s.cfg.ConnectTimeout, func() {
+	var t *time.Timer
+	t = time.AfterFunc(s.cfg.ConnectTimeout, func() {
 		ctx := context.Background()
-		_, moved, err := s.transition(ctx, orbID, StateConnecting, StateFailed, map[string]any{"reason": "no hello within connect timeout"})
+		moved, err := s.settle(ctx, orbID, StateConnecting, StateFailed, map[string]any{"reason": "no hello within connect timeout"})
 		if err != nil {
-			slog.Warn("connecting 超时处理失败", "orb", orbID, "err", err)
+			// 摘掉已到期的计时器：周期对账看到 connecting 却没有计时器，会重新计时
+			s.mu.Lock()
+			if s.timers[orbID] == t {
+				delete(s.timers, orbID)
+			}
+			s.mu.Unlock()
 		} else if moved {
 			slog.Warn("orb 在超时时间内没有连上", "orb", orbID, "timeout", s.cfg.ConnectTimeout)
 		}
 	})
+	s.timers[orbID] = t
 }
 
 // Defaults 返回配置的 orb_defaults（客户端据此预先显示新 orb 的落点，解析顺序见 resolveTarget）。
@@ -1272,8 +1331,7 @@ func (s *Service) afterStop(ch *change) {
 	}
 	s.publish(ch)
 	if ch.from == StateReady {
-		orbID := ch.orb.ID
-		s.goBG(func() { s.shutdownThenPauseStop(orbID, 0) })
+		s.shutdownThenPauseStop(ch.orb.ID, 0)
 	}
 }
 
@@ -1281,38 +1339,63 @@ func (s *Service) afterStop(ch *change) {
 // 入队、记进 detail.spawnJob 的就是这个任务。之前入队、在 stopping 期间才结束的 spawn（如快照后送达新令牌的那次），
 // 以及 ready → stopping（根本不入队 spawn）期间结束的 spawn 都不算：它成功会再发一遍 shutdown 与 pause{stop}，失败会把
 // 正常停机误判为 failed。按任务标识认，不比较时间：两个事务可以落在同一毫秒。
-func (s *Service) stopSpawn(ctx context.Context, job db.Job, orb db.Orb) bool {
-	id := s.stopSpawnJob(ctx, orb)
-	return id != "" && id == job.ID
+func (s *Service) stopSpawn(ctx context.Context, job db.Job, orb db.Orb) (bool, error) {
+	id, err := s.stopSpawnJob(ctx, orb)
+	return id != "" && id == job.ID, err
 }
 
 // stopSpawnJob 返回这次停机要等的 spawn 任务 id（frozen → stopping 的状态事件里记下的 spawnJob）；不是从冻结停机时为空。
-func (s *Service) stopSpawnJob(ctx context.Context, orb db.Orb) string {
+func (s *Service) stopSpawnJob(ctx context.Context, orb db.Orb) (string, error) {
 	ev, err := s.st.Q.GetLatestOrbStateChange(ctx, orb.ID)
 	if err != nil {
-		slog.Warn("读取 orb 最近一次状态变化失败", "orb", orb.ID, "err", err)
-		return ""
+		return "", fmt.Errorf("读取 orb 最近一次状态变化: %w", err)
 	}
 	if ev.FromState != StateFrozen || ev.ToState != StateStopping {
-		return ""
+		return "", nil
 	}
 	var detail struct {
 		SpawnJob string `json:"spawnJob"`
 	}
 	if json.Unmarshal([]byte(ev.Detail), &detail) != nil {
-		return ""
+		return "", nil
 	}
-	return detail.SpawnJob
+	return detail.SpawnJob, nil
 }
 
-// shutdownThenPauseStop 等待 link（至多 wait）后发 shutdown，再在 orb 仍处于 stopping 时入队 pause{stop}。
-func (s *Service) shutdownThenPauseStop(orbID string, wait time.Duration) {
-	ctx := context.Background()
-	s.shutdownOrbd(ctx, orbID, wait)
-	if _, err := s.enqueueIfState(ctx, orbID, StateStopping, jobs.OpPause, apigen.JobPauseParams{Mode: apigen.Stop}); err != nil {
-		slog.Warn("入队停机任务失败", "orb", orbID, "err", err)
-		_, _, _ = s.transition(ctx, orbID, StateStopping, StateFailed, map[string]any{"reason": err.Error()})
+// shutdownThenPauseStop 在后台等待 link（至多 wait）后发 shutdown，再在 orb 仍处于 stopping 时入队 pause{stop}。
+func (s *Service) shutdownThenPauseStop(orbID string, wait time.Duration) bool {
+	return s.shutdownThenEnqueue(orbID, wait, StateStopping, jobs.OpPause, new(PauseStop), apigen.JobPauseParams{Mode: apigen.Stop})
+}
+
+// shutdownThenEnqueue 在后台向 orbd 发 shutdown（无 link 时至多等待 wait），再在 orb 仍处于 state 时入队 op。同一台 orb 的
+// 同一操作不并发；本状态期间已入队过的不再重来——迟到的 shutdown 会落到之后又被唤醒的机器上。读写库失败只记日志，由周期对账
+// 重来。返回是否启动（false = 已经在跑）。
+func (s *Service) shutdownThenEnqueue(orbID string, wait time.Duration, state, op string, mode *string, params any) bool {
+	key := orbID + "/" + op
+	s.mu.Lock()
+	running := s.pausing[key]
+	s.pausing[key] = true
+	s.mu.Unlock()
+	if running {
+		return false
 	}
+	s.goBG(func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.pausing, key)
+			s.mu.Unlock()
+		}()
+		ctx := context.Background()
+		_, need, err := needsJob(ctx, s.st.Q, orbID, state, op, mode)
+		if err == nil && need {
+			s.shutdownOrbd(ctx, orbID, wait)
+			_, err = s.enqueueIfState(ctx, orbID, state, op, mode, params)
+		}
+		if err != nil {
+			slog.Warn("停机 / 删除任务没能入队，由周期对账重来", "orb", orbID, "op", op, "err", err)
+		}
+	})
+	return true
 }
 
 // shutdownOrbd 向 orbd 发 shutdown（无 link 时至多等待 wait）。失败只记录。
@@ -1437,20 +1520,15 @@ func (s *Service) deleteIf(ctx context.Context, orbID string, check func(q *db.Q
 		delete(s.wakeAfter, orbID)
 		s.mu.Unlock()
 		if !frozen {
-			s.goBG(func() { s.shutdownThenDelete(orbID, 0) })
+			s.shutdownThenDelete(orbID, 0)
 		}
 		return true, nil
 	}
 }
 
-// shutdownThenDelete 向 orbd 发 shutdown（无 link 时至多等待 wait），再在 orb 仍处于 deleting 时入队 delete。
-func (s *Service) shutdownThenDelete(orbID string, wait time.Duration) {
-	ctx := context.Background()
-	s.shutdownOrbd(ctx, orbID, wait)
-	if _, err := s.enqueueIfState(ctx, orbID, StateDeleting, jobs.OpDelete, nil); err != nil {
-		slog.Warn("入队删除任务失败", "orb", orbID, "err", err)
-		_, _, _ = s.transition(ctx, orbID, StateDeleting, StateFailed, map[string]any{"reason": err.Error()})
-	}
+// shutdownThenDelete 在后台向 orbd 发 shutdown（无 link 时至多等待 wait），再在 orb 仍处于 deleting 时入队 delete。
+func (s *Service) shutdownThenDelete(orbID string, wait time.Duration) bool {
+	return s.shutdownThenEnqueue(orbID, wait, StateDeleting, jobs.OpDelete, nil, nil)
 }
 
 // releaseSnapshot 在没有未删除的 orb 使用快照 snap 时入队 delete_snapshot（使用它的容器删除后镜像才可删除）。
@@ -1621,8 +1699,8 @@ func (s *Service) onJobClaimed(ctx context.Context, job db.Job) {
 	}
 }
 
-// onJobFinished 按任务结果推进 orb 状态。所有推进都是基于当前状态的比较并交换，重复调用（重启后的 reconcile
-// 重放同一个终态任务）不会重复生效。
+// onJobFinished 按任务结果推进 orb 状态。所有推进都是基于当前状态的比较并交换，重复调用（reconcile 重放同一个终态任务）
+// 不会重复生效；写库失败时 orb 停在原状态，由 reconcile 重放。
 func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 	if job.Op == jobs.OpDeleteSnapshot {
 		if ok {
@@ -1636,6 +1714,7 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 	orbID := *job.OrbID
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
+		slog.Warn("任务已结束，读取 orb 失败", "orb", orbID, "job", job.ID, "op", job.Op, "err", err)
 		return
 	}
 	detail := map[string]any{"job": job.ID}
@@ -1673,53 +1752,61 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 					return err
 				}
 			}
-			if _, moved, _ := s.transitionThen(ctx, orbID, orb.State, to, detail, then); moved && ok {
+			_, moved, err := s.transitionThen(ctx, orbID, orb.State, to, detail, then)
+			if err != nil {
+				slog.Warn("spawn 已结束，orb 状态更新失败，由周期对账重来", "orb", orbID, "job", job.ID, "err", err)
+			}
+			if moved && ok {
 				if fellBack != "" {
 					s.retireSnapshot(ctx, fellBack, RetireImageMissing)
 				}
 				s.advance(orbID)
 			}
 		case StateStopping:
-			if !s.stopSpawn(ctx, job, orb) {
+			mine, err := s.stopSpawn(ctx, job, orb)
+			if err != nil {
+				slog.Warn("spawn 已结束，无法判断是否属于这次停机，由周期对账重来", "orb", orbID, "job", job.ID, "err", err)
+				return
+			}
+			if !mine {
 				slog.Info("忽略不属于这次停机的 spawn", "orb", orbID, "job", job.ID)
 				return
 			}
 			if ok {
-				s.goBG(func() { s.shutdownThenPauseStop(orbID, s.cfg.ConnectTimeout/2) })
+				s.shutdownThenPauseStop(orbID, s.cfg.ConnectTimeout/2)
 			} else {
-				_, _, _ = s.transition(ctx, orbID, StateStopping, StateFailed, detail)
+				_, _ = s.settle(ctx, orbID, StateStopping, StateFailed, detail)
 			}
 		}
 	case jobs.OpPause:
+		var err error
 		if jobPauseMode(job) == PauseFreeze {
 			if ok {
-				_, _, _ = s.transition(ctx, orbID, StateFreezing, StateFrozen, detail)
-			} else if !s.refreshClaimed(ctx, orbID, StateFreezing, detail) {
+				_, err = s.settle(ctx, orbID, StateFreezing, StateFrozen, detail)
+			} else {
 				// 冻结失败回到 ready；冻结期间被认领的池 orb（CP-3）改走与认领 ready 相同的刷新路径，不能直接 ready
-				_, _, _ = s.transition(ctx, orbID, StateFreezing, StateReady, detail)
+				var refreshed bool
+				if refreshed, err = s.refreshClaimed(ctx, orbID, StateFreezing, detail); err == nil && !refreshed {
+					_, err = s.settle(ctx, orbID, StateFreezing, StateReady, detail)
+				}
 			}
 		} else {
 			to := StateStopped
 			if !ok {
 				to = StateFailed
 			}
-			_, _, _ = s.transition(ctx, orbID, StateStopping, to, detail)
+			_, err = s.settle(ctx, orbID, StateStopping, to, detail)
 		}
-		s.mu.Lock()
-		again := s.wakeAfter[orbID]
-		delete(s.wakeAfter, orbID)
-		s.mu.Unlock()
-		if again {
-			if err := s.Wake(ctx, orbID); err != nil {
-				slog.Warn("延迟唤醒失败", "orb", orbID, "err", err)
-			}
+		if err != nil {
+			return // 延迟唤醒的登记留到对账重放这个任务时
 		}
+		s.wakeDeferred(ctx, orbID)
 	case jobs.OpDelete:
 		if !ok {
-			_, _, _ = s.transition(ctx, orbID, StateDeleting, StateFailed, detail)
+			_, _ = s.settle(ctx, orbID, StateDeleting, StateFailed, detail)
 			return
 		}
-		if _, moved, _ := s.transition(ctx, orbID, StateDeleting, StateDeleted, detail); moved {
+		if moved, _ := s.settle(ctx, orbID, StateDeleting, StateDeleted, detail); moved {
 			s.Kick(orbID, "orb deleted")
 			s.closeEgress(orbID)
 			s.forgetAntigravity(orbID)
@@ -1752,11 +1839,31 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 	}
 }
 
+// wakeDeferred 执行 Wake 在 freezing / stopping 期间登记的延迟唤醒。读写库失败时保留登记，由周期对账再试。
+func (s *Service) wakeDeferred(ctx context.Context, orbID string) {
+	s.mu.Lock()
+	again := s.wakeAfter[orbID]
+	delete(s.wakeAfter, orbID)
+	s.mu.Unlock()
+	if !again {
+		return
+	}
+	err := s.Wake(ctx, orbID)
+	if err == nil {
+		return
+	}
+	slog.Warn("延迟唤醒失败", "orb", orbID, "err", err)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidState) || errors.Is(err, ErrBoxStopped) {
+		return
+	}
+	s.mu.Lock()
+	s.wakeAfter[orbID] = true
+	s.mu.Unlock()
+}
+
 // Run 恢复中间状态并运行空闲评估，直到 ctx 结束。任务队列的租约巡检（jobs.Queue.Run）由调用方另行运行。
-// 对账之后收回升级前（或上次运行期间）下发、主人现在没有同意的环境变量降级密钥（见 envwithdraw.go）。
 func (s *Service) Run(ctx context.Context) {
 	s.recover(ctx)
-	s.WithdrawEnvKeys(ctx, "startup")
 	t := time.NewTicker(s.cfg.EvalInterval)
 	defer t.Stop()
 	for {
@@ -1764,6 +1871,7 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.reconcileStuck(ctx)
 			s.EvaluateIdle(ctx)
 			s.reviveUnlinked(ctx)
 			s.sweepSnapshots(ctx)
@@ -1777,44 +1885,131 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// recover 在 orynd 启动时把每个处于中间状态的 orb 与任务表对账（幂等：可重复执行）。
-//
-// 状态变化与它所需的任务（spawn / pause{freeze} / 冻结时的 delete）同一事务提交；不能同事务的后续动作
-// （ready → stopping / deleting 之后的 shutdown 与入队、任务终态之后的状态推进）可能因重启丢失，这里补做：
-//   - setting_up / resuming → connecting（等待重新 hello）；connecting 重新计时。
-//   - 任务仍在 queued / claimed：什么也不做，完成回调会推进。
-//   - 本状态对应的任务已终态：重放 onJobFinished（基于当前状态比较并交换，已生效的重放无操作）。
-//   - 本状态对应的任务不存在：补入队（requested / spawning / waking → spawn；freezing → pause{freeze}；
-//     stopping → shutdown 后 pause{stop}；deleting → shutdown 后 delete）。
+// recover 在 orynd 启动时把每个处于中间状态的 orb 与任务表对账（见 reconcile），并补做被打断的池操作。
 func (s *Service) recover(ctx context.Context) {
-	orbs, err := s.st.Q.ListLiveOrbs(ctx)
+	orbs, err := s.st.Reader().ListLiveOrbs(ctx)
 	if err != nil {
 		slog.Warn("恢复 orb 状态失败", "err", err)
 		return
 	}
 	for _, orb := range orbs {
-		if err := s.reconcile(ctx, orb); err != nil {
+		var err error
+		if IsRunner(orb) {
+			// runner 的 link 在重启后必然断了：在线状态回到 stopped，等它重连（不计 connect 超时、没有任务可对账）
+			if orb.State == StateReady || orb.State == StateConnecting {
+				_, _, err = s.transition(ctx, orb.ID, orb.State, StateStopped, map[string]any{"reason": "control plane restarted"})
+			}
+		} else {
+			err = s.reconcile(ctx, orb, "control plane restarted")
+		}
+		if err != nil {
 			slog.Warn("orb 对账失败", "orb", orb.ID, "state", orb.State, "err", err)
 		}
 	}
 	s.recoverPool(ctx)
 }
 
-func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
-	if IsRunner(orb) {
-		// runner 的 link 在重启后必然断了：在线状态回到 stopped，等它重连（不计 connect 超时、没有任务可对账）
-		if orb.State == StateReady || orb.State == StateConnecting {
-			_, _, err := s.transition(ctx, orb.ID, orb.State, StateStopped, map[string]any{"reason": "control plane restarted"})
-			return err
+// reconcileStuck 是运行期间的对账：状态推进写库失败（数据库繁忙）之后没有别的事件会再来，由它接着走完。正常推进中的 orb
+// 不受影响（见 reconcile）。只在 Run 的循环里调用，每轮读一次未删除的 orb，另对处于中间状态的各查一行任务。
+func (s *Service) reconcileStuck(ctx context.Context) {
+	orbs, err := s.st.Reader().ListLiveOrbs(ctx)
+	if err != nil {
+		slog.Warn("orb 对账读取失败", "err", err)
+		return
+	}
+	for _, orb := range orbs {
+		if IsRunner(orb) {
+			s.reconcileRunner(ctx, orb)
+		} else if err := s.reconcile(ctx, orb, "interrupted"); err != nil {
+			slog.Warn("orb 对账失败", "orb", orb.ID, "state", orb.State, "err", err)
 		}
-		return nil
+	}
+	s.mu.Lock()
+	wake := slices.Collect(maps.Keys(s.wakeAfter))
+	s.mu.Unlock()
+	for _, id := range wake {
+		s.wakeDeferred(ctx, id)
+	}
+}
+
+// managed 返回 orb 已完成 hello 的当前 link（没有为 nil），以及是否有流程正在推进它。
+func (s *Service) managed(orbID string) (l *orbLink, advancing bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l = s.links[orbID]; l != nil && !l.helloSeen() {
+		l = nil
+	}
+	return l, s.advancing[orbID] > 0
+}
+
+// reconcileRunner 补做 runner 上线 / 离线时没写成的状态。
+func (s *Service) reconcileRunner(ctx context.Context, orb db.Orb) {
+	s.mu.Lock()
+	_, linked := s.links[orb.ID]
+	timing := s.runnerOffline[orb.ID] != nil
+	s.mu.Unlock()
+	if !linked {
+		if !timing && (orb.State == StateReady || orb.State == StateConnecting) {
+			s.startRunnerOffline(orb.ID)
+		}
+		return
+	}
+	if l, advancing := s.managed(orb.ID); l == nil || advancing {
+		return
 	}
 	switch orb.State {
-	case StateSettingUp, StateResuming:
-		_, _, err := s.transition(ctx, orb.ID, orb.State, StateConnecting, map[string]any{"reason": "control plane restarted"})
-		return err
+	case StateStopped:
+		s.runnerConnecting(ctx, orb.ID)
+		s.advance(orb.ID)
 	case StateConnecting:
-		seq, err := s.st.Q.MaxOrbEventID(ctx, orb.ID)
+		s.advance(orb.ID)
+	}
+}
+
+// reconcile 把一台处于中间状态的 orb 与 link、任务表对账（幂等：可重复执行；启动与运行期间共用，orb 是调用方刚读到的行）。
+//
+// 状态变化与它所需的任务（spawn / pause{freeze} / 冻结时的 delete）同一事务提交；不能同事务的后续动作
+// （ready → stopping / deleting 之后的 shutdown 与入队、任务终态之后的状态推进）可能因重启或写库失败丢失，这里补做：
+//   - setting_up / resuming 却没有流程在跑 → connecting，已有 link 则立即重来，否则等待重新 hello。
+//   - connecting：已有完成 hello 的 link 却没有流程在跑则重新开始；没在计时的重新计时。
+//   - 任务仍在 queued / claimed：什么也不做，完成回调会推进。
+//   - 本状态对应的任务已终态：重放 onJobFinished（基于当前状态比较并交换，已生效的重放无操作）。
+//   - 本状态对应的任务不存在：补入队（requested / spawning / waking → spawn；freezing → pause{freeze}；
+//     stopping → shutdown 后 pause{stop}；deleting → shutdown 后 delete）。
+func (s *Service) reconcile(ctx context.Context, orb db.Orb, reason string) error {
+	rq := s.st.Reader()
+	switch orb.State {
+	case StateSettingUp, StateResuming:
+		// 流程先登记、后改状态：读到这一行之后仍没有登记，就是进入本状态的那条流程已经结束却没写成结果。
+		// 行在此期间又变过的（state_changed_at 不同）不动。
+		if _, advancing := s.managed(orb.ID); advancing {
+			return nil
+		}
+		ch, err := s.transitionTx(ctx, orb.ID, orb.State, StateConnecting, map[string]any{"reason": reason}, transitionOpts{
+			guard: func(cur db.Orb) bool { return cur.StateChangedAt == orb.StateChangedAt },
+		})
+		if err != nil || ch == nil {
+			return err
+		}
+		s.publish(ch)
+		s.advance(orb.ID)
+		return nil
+	case StateConnecting:
+		l, advancing := s.managed(orb.ID)
+		if advancing {
+			return nil
+		}
+		if l != nil {
+			s.advance(orb.ID)
+			return nil
+		}
+		s.mu.Lock()
+		timing := s.timers[orb.ID] != nil
+		s.mu.Unlock()
+		if timing {
+			return nil
+		}
+		seq, err := rq.MaxOrbEventID(ctx, orb.ID)
 		if err != nil {
 			return err
 		}
@@ -1831,7 +2026,7 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 		if sinceState {
 			since = orb.StateChangedAt
 		}
-		j, err := s.st.Q.LatestOrbJob(ctx, db.LatestOrbJobParams{OrbID: &orb.ID, Op: op, Since: since, Mode: mode})
+		j, err := rq.LatestOrbJob(ctx, db.LatestOrbJobParams{OrbID: &orb.ID, Op: op, Since: since, Mode: mode})
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -1852,13 +2047,21 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 	case StateStopping:
 		// 不属于这次停机的 spawn（stopSpawn）不算：否则会把它的终态当作停机进度重放，而不是补发 shutdown → pause{stop}
 		j, err = latest(true, jobs.OpPause, new(PauseStop))
-		if err == nil {
-			if id := s.stopSpawnJob(ctx, orb); id != "" {
-				sp, gerr := s.st.Q.GetJob(ctx, id)
-				if gerr == nil && sp.OrbID != nil && *sp.OrbID == orb.ID && sp.CreatedAt >= orb.StateChangedAt &&
-					(j == nil || sp.CreatedAt > j.CreatedAt || (sp.CreatedAt == j.CreatedAt && sp.ID > j.ID)) {
-					j = &sp
-				}
+		if err != nil {
+			return err
+		}
+		id, err := s.stopSpawnJob(ctx, orb)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			sp, err := rq.GetJob(ctx, id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil && sp.OrbID != nil && *sp.OrbID == orb.ID && sp.CreatedAt >= orb.StateChangedAt &&
+				(j == nil || sp.CreatedAt > j.CreatedAt || (sp.CreatedAt == j.CreatedAt && sp.ID > j.ID)) {
+				j = &sp
 			}
 		}
 	case StateDeleting:
@@ -1875,16 +2078,19 @@ func (s *Service) reconcile(ctx context.Context, orb db.Orb) error {
 		s.onJobFinished(ctx, *j, j.State == jobs.StateSucceeded)
 		return nil
 	}
-	slog.Info("对账：补入队缺失的任务", "orb", orb.ID, "state", orb.State)
+	queued := false
 	switch orb.State {
 	case StateRequested, StateSpawning, StateWaking:
-		_, err = s.enqueueSpawn(ctx, orb.ID, orb.State)
+		queued, err = s.enqueueSpawn(ctx, orb.ID, orb.State)
 	case StateFreezing:
-		_, err = s.enqueueIfState(ctx, orb.ID, StateFreezing, jobs.OpPause, apigen.JobPauseParams{Mode: apigen.Freeze})
+		queued, err = s.enqueueIfState(ctx, orb.ID, StateFreezing, jobs.OpPause, new(PauseFreeze), apigen.JobPauseParams{Mode: apigen.Freeze})
 	case StateStopping:
-		s.goBG(func() { s.shutdownThenPauseStop(orb.ID, s.cfg.ConnectTimeout/2) })
+		queued = s.shutdownThenPauseStop(orb.ID, s.cfg.ConnectTimeout/2)
 	case StateDeleting:
-		s.goBG(func() { s.shutdownThenDelete(orb.ID, s.cfg.ConnectTimeout/2) })
+		queued = s.shutdownThenDelete(orb.ID, s.cfg.ConnectTimeout/2)
+	}
+	if queued {
+		slog.Info("对账：补入队缺失的任务", "orb", orb.ID, "state", orb.State)
 	}
 	return err
 }

@@ -506,7 +506,7 @@ func (o *Orbs) serveLink(w http.ResponseWriter, r *http.Request) {
 	sess, err := link.Accept(w, r, func(_ *http.Request, token string) error {
 		orbID = strings.TrimPrefix(token, "oot_")
 		if _, err := o.st.Q.GetOrb(r.Context(), orbID); err != nil {
-			return err
+			return fmt.Errorf("%w: %v", link.ErrUnauthorized, err)
 		}
 		return nil
 	})

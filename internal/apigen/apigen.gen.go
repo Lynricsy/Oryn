@@ -8751,7 +8751,7 @@ type AiDataConsent struct {
 	ConsentedRecipientIds []string          `json:"consentedRecipientIds"`
 	Recipients            []AiDataRecipient `json:"recipients"`
 
-	// Required 当前有接收方不在已同意列表里
+	// Required 助手联网开着、`web:public` 不在已同意列表里
 	Required bool `json:"required"`
 }
 
@@ -23475,7 +23475,8 @@ type WsClientCmd struct {
 	// ID 客户端侧请求 id（仅在本连接内唯一）
 	ID string `json:"id"`
 
-	// Key 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发
+	// Key 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
+	// 只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
 	Key *string `json:"key,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
@@ -31524,7 +31525,7 @@ type ServerInterface interface {
 	// DeleteAiDataConsent 撤回同意
 	// (DELETE /api/v1/settings/ai-data-consent)
 	DeleteAiDataConsent(w http.ResponseWriter, r *http.Request)
-	// GetAiDataConsent AI 数据共享同意状态
+	// GetAiDataConsent 会收到主人数据的第三方与助手联网的同意
 	// (GET /api/v1/settings/ai-data-consent)
 	GetAiDataConsent(w http.ResponseWriter, r *http.Request)
 	// PutAiDataConsent 记录同意（整体替换）
@@ -34962,7 +34963,7 @@ func (_ Unimplemented) DeleteAiDataConsent(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAiDataConsent AI 数据共享同意状态
+// GetAiDataConsent 会收到主人数据的第三方与助手联网的同意
 // (GET /api/v1/settings/ai-data-consent)
 func (_ Unimplemented) GetAiDataConsent(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
