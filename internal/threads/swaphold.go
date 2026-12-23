@@ -367,6 +367,9 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 			r.origin = originAuto
 		}
 		t.sends = append(t.sends, r)
+		if h.p == nil && s.recheckResumeLocked(ctx, t, r, beforeWake) { // 控制面重启过
+			continue
+		}
 		s.resumeSendLocked(ctx, t, r, false)
 	}
 }
@@ -395,7 +398,7 @@ func (s *Service) moveToSends(ctx context.Context, q *db.Queries, threadID strin
 }
 
 // importReleased 把旧版本留在 startup_frames 里、已放出的帧移进 thread_sends，返回剩下的帧。有应答的不再要；有投递凭据的按
-// 「写给了已经不在的进程」核对，没有的照常续投。
+// 「写给了已经不在的进程」核对，没有的还给主人：不知道放了多久。
 func (s *Service) importReleased(ctx context.Context, row db.Thread, frames []json.RawMessage) []json.RawMessage {
 	rest := slices.DeleteFunc(slices.Clone(frames), func(f json.RawMessage) bool { return holdOf(f) == holdReleased })
 	if len(rest) == len(frames) {
@@ -413,6 +416,9 @@ func (s *Service) importReleased(ctx context.Context, row db.Thread, frames []js
 			}
 			key, err := s.moveToSends(ctx, q, row.ID, f, origin)
 			if err != nil {
+				return err
+			}
+			if err := q.ExpireThreadSend(ctx, db.ExpireThreadSendParams{ThreadID: row.ID, Key: key}); err != nil {
 				return err
 			}
 			if m.sent != nil {

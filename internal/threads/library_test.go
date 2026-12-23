@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +15,7 @@ import (
 
 // fakeLibrary 是测试用的 LibraryFiles：按对话目录给出沙箱路径，记录每次绑定与同步；missing 中的 id 返回 not_found。
 type fakeLibrary struct {
+	mu      sync.Mutex
 	binds   []fakeBind
 	missing map[string]bool
 	syncs   []string
@@ -52,6 +54,8 @@ func (l *fakeLibrary) BindTx(_ context.Context, q *db.Queries, threadID string, 
 }
 
 func (l *fakeLibrary) SyncHost(_ context.Context, orbID string) error {
+	l.mu.Lock() // 几处打码同时登记时会并发同步
+	defer l.mu.Unlock()
 	l.syncs = append(l.syncs, orbID)
 	return nil
 }

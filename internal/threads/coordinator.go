@@ -112,6 +112,8 @@ type AgentProfile struct {
 
 // Coordinator 由 internal/coord 实现。
 type Coordinator interface {
+	// MayResume 报告控制面重启前以 tag 投递、还没写给 agent 的消息现在还能不能投给 threadID（发起方可能已无权联系它）。
+	MayResume(ctx context.Context, threadID, tag string) bool
 	// EnsureOrb 返回（必要时创建）协调 orb。
 	EnsureOrb(ctx context.Context) (orbID string, err error)
 	AgentProfile(ctx context.Context, threadID string) (AgentProfile, error)

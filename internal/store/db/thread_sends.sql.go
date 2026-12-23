@@ -9,6 +9,15 @@ import (
 	"context"
 )
 
+const countThreadSendResume = `-- name: CountThreadSendResume :exec
+UPDATE thread_sends SET resumes = resumes + 1 WHERE thread_id = ?1 AND state = 'queued' AND frame IS NOT NULL AND resumes >= 0
+`
+
+func (q *Queries) CountThreadSendResume(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, countThreadSendResume, threadID)
+	return err
+}
+
 const countThreadSendsWrittenAfter = `-- name: CountThreadSendsWrittenAfter :one
 SELECT COUNT(*) FROM thread_sends WHERE thread_id = ?1 AND proc = ?2 AND written_at > ?3
 `
@@ -63,8 +72,23 @@ func (q *Queries) EditThreadSend(ctx context.Context, arg EditThreadSendParams) 
 	return err
 }
 
+const expireThreadSend = `-- name: ExpireThreadSend :exec
+UPDATE thread_sends SET created_at = 0 WHERE thread_id = ?1 AND key = ?2
+`
+
+type ExpireThreadSendParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// Imported from before the upgrade: not something the owner is waiting for.
+func (q *Queries) ExpireThreadSend(ctx context.Context, arg ExpireThreadSendParams) error {
+	_, err := q.db.ExecContext(ctx, expireThreadSend, arg.ThreadID, arg.Key)
+	return err
+}
+
 const getOpenThreadSend = `-- name: GetOpenThreadSend :one
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
 `
 
 type GetOpenThreadSendParams struct {
@@ -89,6 +113,7 @@ func (q *Queries) GetOpenThreadSend(ctx context.Context, arg GetOpenThreadSendPa
 		&i.Origin,
 		&i.Source,
 		&i.Tag,
+		&i.Resumes,
 		&i.Anchor,
 		&i.Sha,
 	)
@@ -131,7 +156,7 @@ func (q *Queries) InsertThreadSend(ctx context.Context, arg InsertThreadSendPara
 }
 
 const listOpenThreadSends = `-- name: ListOpenThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
 `
 
 // Messages whose text is still kept: not known to have reached the agent. In acceptance order.
@@ -158,6 +183,7 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 			&i.Origin,
 			&i.Source,
 			&i.Tag,
+			&i.Resumes,
 			&i.Anchor,
 			&i.Sha,
 		); err != nil {
@@ -175,7 +201,7 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 }
 
 const listThreadSends = `-- name: ListThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
 
 type ListThreadSendsParams struct {
@@ -207,6 +233,7 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 			&i.Origin,
 			&i.Source,
 			&i.Tag,
+			&i.Resumes,
 			&i.Anchor,
 			&i.Sha,
 		); err != nil {
@@ -224,7 +251,7 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 }
 
 const listThreadsWithOpenSends = `-- name: ListThreadsWithOpenSends :many
-SELECT DISTINCT thread_id FROM thread_sends WHERE frame IS NOT NULL
+SELECT thread_id FROM thread_sends WHERE frame IS NOT NULL GROUP BY thread_id ORDER BY MIN(created_at), thread_id
 `
 
 func (q *Queries) ListThreadsWithOpenSends(ctx context.Context) ([]string, error) {
@@ -276,6 +303,27 @@ func (q *Queries) MarkThreadSendWritten(ctx context.Context, arg MarkThreadSendW
 	return err
 }
 
+const orbPausedByOwnerSince = `-- name: OrbPausedByOwnerSince :one
+SELECT EXISTS (
+    SELECT 1 FROM orb_events AS e
+    WHERE e.orb_id = ?1 AND e.ts >= ?2 AND e.to_state IN ('freezing', 'stopping') AND json_extract(e.detail, '$.reason') = 'manual'
+        AND NOT EXISTS (SELECT 1 FROM orb_events AS w WHERE w.orb_id = e.orb_id AND w.id > e.id AND w.to_state = 'waking')
+)
+`
+
+type OrbPausedByOwnerSinceParams struct {
+	OrbID string `json:"orbId"`
+	Since int64  `json:"since"`
+}
+
+// Paused by the owner and not woken since.
+func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwnerSinceParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, orbPausedByOwnerSince, arg.OrbID, arg.Since)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const pruneThreadSends = `-- name: PruneThreadSends :exec
 DELETE FROM thread_sends WHERE thread_id = ?1 AND created_at < ?2 AND frame IS NULL AND state <> 'held'
 `
@@ -317,6 +365,35 @@ func (q *Queries) ReopenThreadSend(ctx context.Context, arg ReopenThreadSendPara
 	return result.RowsAffected()
 }
 
+const reviveThreadSend = `-- name: ReviveThreadSend :exec
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, origin, source, tag, created_at)
+VALUES (?1, ?2, 0, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = ?1),
+    'queued', ?3, ?4, ?5, '', ?6)
+ON CONFLICT (thread_id, key) DO UPDATE SET seq = excluded.seq, state = 'queued', frame = excluded.frame, attachments = '[]', proc = '', written_at = 0
+`
+
+type ReviveThreadSendParams struct {
+	ThreadID  string `json:"threadId"`
+	Key       string `json:"key"`
+	Frame     []byte `json:"frame"`
+	Origin    int64  `json:"origin"`
+	Source    int64  `json:"source"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// A message taken back from the agent's queue continues without the redacted images, under the same key.
+func (q *Queries) ReviveThreadSend(ctx context.Context, arg ReviveThreadSendParams) error {
+	_, err := q.db.ExecContext(ctx, reviveThreadSend,
+		arg.ThreadID,
+		arg.Key,
+		arg.Frame,
+		arg.Origin,
+		arg.Source,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const setThreadSendState = `-- name: SetThreadSendState :exec
 UPDATE thread_sends SET state = ?1 WHERE thread_id = ?2 AND key = ?3 AND frame IS NOT NULL
 `
@@ -349,4 +426,14 @@ func (q *Queries) SettleThreadSend(ctx context.Context, arg SettleThreadSendPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const stopQueuedThreadSends = `-- name: StopQueuedThreadSends :exec
+UPDATE thread_sends SET resumes = -1 WHERE thread_id = ?1 AND state = 'queued' AND frame IS NOT NULL
+`
+
+// The owner stopped the thread before these were written to the agent.
+func (q *Queries) StopQueuedThreadSends(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, stopQueuedThreadSends, threadID)
+	return err
 }

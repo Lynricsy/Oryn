@@ -657,3 +657,193 @@ func TestWrittenKeptWhileFrozen(t *testing.T) {
 	a := onProc(th2, "bootA.1", f2.s)
 	assert.Zero(t, countText(sent(a), "写出过"), "冻结途中不写")
 }
+
+// 控制面重启后只为主人还在等的消息叫醒 orb，别的还给主人并说明原因，一次也不叫醒。
+func TestResumeOnlyWhatOwnerWaitsFor(t *testing.T) {
+	event := func(f *fixture, orb, to, reason string, at time.Duration) {
+		t.Helper()
+		_, err := f.st.DB.Exec(`INSERT INTO orb_events (orb_id, ts, from_state, to_state, detail) VALUES (?, ?, 'ready', ?, ?)`,
+			orb, time.Now().Add(at).UnixMilli(), to, `{"reason":"`+reason+`"}`)
+		require.NoError(t, err)
+	}
+	age := func(f *fixture, d time.Duration) {
+		t.Helper()
+		_, err := f.st.DB.Exec(`UPDATE thread_sends SET created_at = ?`, time.Now().Add(-d).UnixMilli())
+		require.NoError(t, err)
+	}
+	for name, tc := range map[string]struct {
+		before func(f *fixture, th *thread) // 控制面停下之前或停机期间发生的事
+		state  string
+		why    returnReason // 空 = 照常续投
+	}{
+		"照常":           {state: "stopped"},
+		"因空闲停下":        {before: func(f *fixture, th *thread) { event(f, th.orbID, "stopping", "idle", time.Second) }, state: "stopped"},
+		"主人先停的机器再发的消息": {before: func(f *fixture, th *thread) { event(f, th.orbID, "stopping", "manual", -time.Minute) }, state: "stopped"},
+		"主人停过又叫醒了": {before: func(f *fixture, th *thread) {
+			event(f, th.orbID, "stopping", "manual", time.Second)
+			event(f, th.orbID, "waking", "", 2*time.Second)
+			event(f, th.orbID, "stopping", "idle", 3*time.Second)
+		}, state: "stopped"},
+		"发出之后主人停了机器": {before: func(f *fixture, th *thread) { event(f, th.orbID, "stopping", "manual", time.Second) }, state: "stopped", why: returnStopped},
+		"主人冻结后又因空闲停机": {before: func(f *fixture, th *thread) {
+			event(f, th.orbID, "freezing", "manual", time.Second)
+			event(f, th.orbID, "stopping", "idle", 2*time.Second)
+		}, state: "stopped", why: returnStopped},
+		"box 停着": {before: func(f *fixture, th *thread) { f.orbs.boxStopped = map[string]bool{th.orbID: true} }, state: "stopped", why: returnStopped},
+		"发出之后按了停止": {before: func(f *fixture, th *thread) {
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), nil))
+		}, state: "stopped", why: returnStopped},
+		"线程已归档": {before: func(f *fixture, th *thread) {
+			_, err := f.st.DB.Exec(`UPDATE threads SET archived_at = 1 WHERE id = ?`, th.id)
+			require.NoError(t, err)
+		}, state: "stopped", why: returnArchived},
+		"机器已删除": {before: func(f *fixture, th *thread) {
+			_, err := f.st.DB.Exec(`UPDATE threads SET orb_id = NULL WHERE id = ?`, th.id)
+			require.NoError(t, err)
+		}, state: "stopped", why: returnNoOrb},
+		"机器正在删除":   {state: "deleting", why: returnNoOrb},
+		"机器起不来":    {state: "failed", why: returnFailed},
+		"放了 59 分钟": {before: func(f *fixture, th *thread) { age(f, 59*time.Minute) }, state: "stopped"},
+		"放了 61 分钟": {before: func(f *fixture, th *thread) { age(f, 61*time.Minute) }, state: "stopped", why: returnExpired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, th := startingThread(t)
+			f.sendKeyed(th.id, "verdict-key-1", promptText("排着的"), noReply)
+			if tc.before != nil {
+				tc.before(f, th)
+			}
+			f.setOrbState(th.orbID, tc.state)
+			f2 := f.restart()
+			for len(f2.orbs.wakes) > 0 {
+				<-f2.orbs.wakes
+			}
+			f2.s.ResumeSends()
+			if tc.why == "" {
+				select {
+				case id := <-f2.orbs.wakes:
+					assert.Equal(t, th.orbID, id)
+				case <-time.After(10 * time.Second):
+					t.Fatal("没有叫醒")
+				}
+				assert.Empty(t, f2.copies(th.id))
+				return
+			}
+			f2.waitCopies(th.id, "排着的")
+			d, err := f2.s.GetComposerDraft(f2.ctx, th.id)
+			require.NoError(t, err)
+			assert.True(t, strings.HasSuffix(d.Conflicts[0].Device, "-"+string(tc.why)), d.Conflicts[0].Device)
+			f2.s.Close() // 后台都结束了再数
+			assert.Empty(t, f2.orbs.wakes)
+		})
+	}
+}
+
+// 停下之后又发的那条照常续投，停下之前排着的不再送。
+func TestStopOnlyHoldsEarlierMessages(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "stop-key-1", promptText("停之前"), noReply)
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), nil))
+	f.sendKeyed(th.id, "stop-key-2", promptText("停之后"), noReply)
+	f2, a := restartReady(t, f, th.id)
+	f2.waitCopies(th.id, "停之前")
+	frames := sent(a)
+	assert.Zero(t, countText(frames, "停之前"))
+	assert.Equal(t, 1, countText(frames, "停之后"))
+}
+
+// 一次次重启又一次次叫不醒：叫醒满次数后还给主人，不再叫醒。
+func TestResumeGivesUp(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "retry-key-1", promptText("叫不醒"), noReply)
+	f.setOrbState(th.orbID, "stopped")
+	for i := range maxResumes {
+		f.setOrbState(th.orbID, "stopped") // 上次没起来，又停了
+		f = f.restart()
+		for len(f.orbs.wakes) > 0 {
+			<-f.orbs.wakes
+		}
+		f.s.ResumeSends()
+		select {
+		case <-f.orbs.wakes:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("第 %d 次没有叫醒", i+1)
+		}
+	}
+	f.setOrbState(th.orbID, "stopped")
+	f = f.restart()
+	f.s.ResumeSends()
+	f.waitCopies(th.id, "叫不醒")
+	f.s.Close()
+	assert.Empty(t, f.orbs.wakes)
+}
+
+// 很多线程都有没送达的消息时，同时叫醒的不超过 resumeParallel 个；一个就绪了才轮到下一个，最后都轮到。
+func TestResumeLimitsParallelWakes(t *testing.T) {
+	f, _ := startingThread(t)
+	const n = resumeParallel*2 + 1
+	byOrb := map[string]string{}
+	for i := range n {
+		th := f.thread(f.orb("ready"), StateIdle)
+		th.mu.Lock()
+		th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+		th.mu.Unlock()
+		f.sendKeyed(th.id, fmt.Sprintf("many-key-%d", i), promptText("排着的"), noReply)
+		f.setOrbState(th.orbID, "stopped")
+		byOrb[th.orbID] = th.id
+	}
+	f2 := f.restart()
+	for len(f2.orbs.wakes) > 0 {
+		<-f2.orbs.wakes
+	}
+	f2.s.cfg.ProvisionTimeout = time.Minute
+	f2.s.ResumeSends()
+	next := func() string {
+		select {
+		case id := <-f2.orbs.wakes:
+			return id
+		case <-time.After(10 * time.Second):
+			t.Fatal("没有轮到下一个")
+			return ""
+		}
+	}
+	var up []string
+	for range resumeParallel {
+		up = append(up, next())
+	}
+	time.Sleep(300 * time.Millisecond)
+	require.Empty(t, f2.orbs.wakes, "没有就绪之前不叫醒更多的")
+	for done := resumeParallel; len(up) > 0; {
+		orb := up[0]
+		up = up[1:]
+		th, err := f2.s.get(f2.ctx, byOrb[orb])
+		require.NoError(t, err)
+		f2.setOrbState(orb, "ready")
+		f2.s.applyOrbState(orb, orbStateReady, 1<<40, false)
+		onProc(th, "bootA.1", f2.s)
+		if done < n {
+			up = append(up, next())
+			done++
+		}
+	}
+}
+
+// 升级之前的发送记录没有正文，旧版本放出的暂持帧不知道放了多久：都不当成等着送达的消息。
+func TestUpgradeResumesNothing(t *testing.T) {
+	f, th := startingThread(t)
+	_, err := f.st.DB.Exec(`INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at) VALUES (?, 'old-key-1', 1, '', 0, ?)`, th.id, time.Now().UnixMilli())
+	require.NoError(t, err)
+	_, err = f.st.DB.Exec(`UPDATE threads SET startup_frames = ? WHERE id = ?`,
+		encodeStartup([]json.RawMessage{mustSetKeys(prompt("旧版放出的"), map[string]any{orynHeldKey: false, orynHoldIDKey: "hld_old"})}), th.id)
+	require.NoError(t, err)
+	f.setOrbState(th.orbID, "stopped")
+	f2 := f.restart()
+	for len(f2.orbs.wakes) > 0 {
+		<-f2.orbs.wakes
+	}
+	f2.s.ResumeSends()
+	_, err = f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.waitCopies(th.id, "旧版放出的")
+	f2.s.Close()
+	assert.Empty(t, f2.orbs.wakes)
+}

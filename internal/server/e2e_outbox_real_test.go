@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -48,13 +49,15 @@ func crash(t *testing.T, s *stack, step string, keys ...string) {
 	})
 }
 
-func (r *resendRig) kill() {
-	r.t.Helper()
-	old, err := os.ReadFile(r.pid)
-	require.NoError(r.t, err)
-	n, err := strconv.Atoi(strings.TrimSpace(string(old)))
-	require.NoError(r.t, err)
-	require.NoError(r.t, syscall.Kill(n, syscall.SIGKILL))
+func (r *resendRig) kill() { killPID(r.t, r.pid) }
+
+func killPID(t *testing.T, file string) {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	require.NoError(t, err)
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	require.NoError(t, err)
+	require.NoError(t, syscall.Kill(n, syscall.SIGKILL))
 }
 
 func copies(t *testing.T, s *stack, threadID string) []string {
@@ -199,6 +202,88 @@ func TestE2EOutboxCoordinatorRealOmp(t *testing.T) {
 				}
 				assert.Zero(t, seen, "会话里不该有它")
 				assert.Equal(t, []string{"还排着"}, copies(t, r.stack, r.id), "只有一份")
+				r.srv.Close()
+			}
+		})
+	}
+}
+
+// 带图的消息在 orb 唤醒途中排着，重启前或重启后其中一张被打了码：续投的那条不带它，文字、另一张图与附件照常恰好送达一次。
+// 已经被 agent 收下、没读到就丢了的，还给主人的那份同样不带它。按模型实际收到的像素判定。
+func TestE2EOutboxWithheldRealOmp(t *testing.T) {
+	for _, when := range []string{"不打码", "重启前打码", "重启后打码", "agent 收下后打码、agent 也没了"} {
+		t.Run(when, func(t *testing.T) {
+			for i := range resendRounds() {
+				r := newSteerRig(t, "main")
+				bin := os.Getenv("ORYN_AGENT_BIN")
+				lost := strings.HasPrefix(when, "agent")
+				if !lost {
+					close(r.llm.gate("main"))
+					r.idle(r.id)
+					r.rest("POST", "/api/v1/orbs/"+r.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+					r.waitOrbState(r.orb, "stopped", 60*time.Second)
+					require.NoError(t, os.WriteFile(bin+".hold", nil, 0o600))
+				}
+				var imgs []any
+				for _, n := range []string{"red", "green"} {
+					imgs = append(imgs, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch(n)), "orynRef": r.att[n]})
+				}
+				frame, err := json.Marshal(map[string]any{"type": "follow_up", "message": "看这两张", "images": imgs, "orynAttachments": []string{r.att["red"], r.att["green"]}})
+				require.NoError(t, err)
+				reply := make(chan json.RawMessage, 1)
+				require.NoError(t, r.srv.Threads.CommandKeyed(context.Background(), r.id, "withheld-key", frame, func(b json.RawMessage) { reply <- b }))
+				if lost {
+					require.Contains(t, string(<-reply), `"success":true`)
+				}
+				mask := func() { r.withhold(r.id, []string{r.att["red"]}, []string{"m1"}) }
+				if when == "重启前打码" || lost {
+					mask()
+				}
+				if lost {
+					r.restartWith(func() { killPID(t, bin+".pid") })
+				} else {
+					r.restart()
+				}
+				if when == "重启后打码" {
+					mask()
+				}
+				if lost {
+					require.EventuallyWithT(t, func(c *assert.CollectT) { assert.Len(c, copies(t, r.stack, r.id), 1) }, 60*time.Second, 20*time.Millisecond)
+					noOpen(t, r.stack, r.id)
+					d, err := r.srv.Threads.GetComposerDraft(context.Background(), r.id)
+					require.NoError(t, err)
+					require.Len(t, d.Conflicts, 1, "只有一份")
+					assert.Contains(t, d.Conflicts[0].Text, "看这两张")
+					assert.Contains(t, d.Conflicts[0].State, r.att["green"])
+					assert.NotContains(t, d.Conflicts[0].State, r.att["red"])
+					close(r.llm.gate("main")) // 被打断的首回合自动续跑，放行它
+				} else {
+					require.NoError(t, os.Remove(bin+".hold"))
+					noOpen(t, r.stack, r.id)
+				}
+				r.idle(r.id)
+				var seen []steerSeen
+				r.llm.mu.Lock()
+				for _, m := range r.llm.last["main"] {
+					if strings.Contains(m.text, "看这两张") {
+						seen = append(seen, m)
+					}
+				}
+				r.llm.mu.Unlock()
+				if lost {
+					assert.Empty(t, seen, "第 %d 轮", i)
+				} else if assert.Len(t, seen, 1, "第 %d 轮", i) {
+					want := []string{"green"}
+					if when == "不打码" {
+						want = []string{"red", "green"}
+						assert.Contains(t, seen[0].text, r.att["red"])
+					} else {
+						assert.NotContains(t, seen[0].text, r.att["red"])
+					}
+					assert.Equal(t, want, colours(seen), "第 %d 轮", i)
+					assert.Contains(t, seen[0].text, r.att["green"])
+					assert.Empty(t, copies(t, r.stack, r.id))
+				}
 				r.srv.Close()
 			}
 		})

@@ -1750,6 +1750,7 @@ type RecalledMessage struct {
 	Frame     []byte `json:"frame"`
 	Removed   int64  `json:"removed"`
 	CreatedAt int64  `json:"createdAt"`
+	SendKey   string `json:"sendKey"`
 }
 
 type RecoveryCode struct {
@@ -2366,6 +2367,7 @@ type ThreadSend struct {
 	Origin      int64  `json:"origin"`
 	Source      int64  `json:"source"`
 	Tag         string `json:"tag"`
+	Resumes     int64  `json:"resumes"`
 	Anchor      int64  `json:"anchor"`
 	Sha         string `json:"sha"`
 }

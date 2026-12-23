@@ -494,10 +494,9 @@ func TestImportReleasedFrames(t *testing.T) {
 	require.NoError(t, f.st.Q.SetThreadStartupHold(f.ctx, db.SetThreadStartupHoldParams{StartupFrames: blob, ID: th.id}))
 	f.userEntry(th.id, "u1", "读到了")
 	f2, a := restartOn(t, f, th.id, "bootA.2")
-	f2.waitCopies(th.id, "不知道")
+	f2.waitCopies(th.id, "不知道", "没写出")
 	frames := sent(a)
-	assert.Equal(t, 1, countText(frames, "没写出"))
-	for _, m := range []string{"应答过", "读到了", "不知道"} {
+	for _, m := range []string{"应答过", "读到了", "不知道", "没写出"} {
 		assert.Zero(t, countText(frames, m), m)
 	}
 	left, _ := f2.startupRow(th.id)

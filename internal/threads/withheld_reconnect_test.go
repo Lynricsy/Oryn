@@ -118,10 +118,11 @@ func TestWithheldRequeuedUnwritten(t *testing.T) {
 	assert.Equal(t, "D-CAT", m.Images[0]["data"])
 }
 
-// 撤回到一半 agent 重启：新进程的队列编号从头数，同号的是别的消息，不能去动它；结果无从确认的不重发，告诉主人。
+// 撤回到一半 agent 重启：新进程的队列编号从头数，同号的是别的消息，不能去动它；收下它的进程没了的不重发，去掉被禁的图之后
+// 还给主人，恰好一份。
 func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
-	const lost, removed, resentUnanswered = "没有结果", "移走了还没补发", "补发了没等到应答"
-	for _, stage := range []string{lost, removed, resentUnanswered} {
+	const lost, removed, resentUnanswered, accepted = "没有结果", "移走了还没补发", "补发了没等到应答", "补发的已收下还没读到"
+	for _, stage := range []string{lost, removed, resentUnanswered, accepted} {
 		t.Run(stage, func(t *testing.T) {
 			q := newQueueScene(t)
 			rec := &noticeRec{}
@@ -141,16 +142,22 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 			q.answer(m, q.coreQueue(queued))
 			remove := q.recv()
 			require.Equal(t, "queue_remove", remove.Type)
+			_, err := q.st.DB.Exec("CREATE TABLE zz_recalled AS SELECT * FROM recalled_messages")
+			require.NoError(t, err)
 			if stage != lost {
 				q.answer(remove, map[string]any{"removed": true})
-				require.Equal(t, "prompt", q.recv().Type)
+				resent := q.recv()
+				require.Equal(t, "prompt", resent.Type)
+				if stage == accepted {
+					q.answer(resent, nil)
+				}
 			}
 			q = q.reconnect(func() {
 				if stage == removed { // 移走之后、补发写出之前控制面退出
-					_, err := q.st.DB.Exec("UPDATE recalled_messages SET removed = 1")
+					_, err := q.st.DB.Exec("DELETE FROM thread_sends; INSERT INTO recalled_messages SELECT * FROM zz_recalled; UPDATE recalled_messages SET removed = 1")
 					require.NoError(t, err)
 					q.th.mu.Lock()
-					q.th.pending = map[string]*pendingCmd{}
+					q.th.pending, q.th.sends = map[string]*pendingCmd{}, nil
 					q.th.mu.Unlock()
 				}
 				q.th.mu.Lock()
@@ -173,18 +180,20 @@ func TestRecallNeverTouchesTheNextProcess(t *testing.T) {
 				}
 			}
 			assert.Zero(t, resent, "收下它的进程没了，不自动发给新的")
-			rec.mu.Lock()
-			told := slices.ContainsFunc(rec.list, func(s string) bool { return strings.Contains(s, "无法确认") })
-			rec.mu.Unlock()
-			assert.Equal(t, stage != removed, told)
-			if stage == removed {
-				d, err := q.s.GetComposerDraft(q.ctx, q.th.id)
-				require.NoError(t, err)
-				require.Len(t, d.Conflicts, 1)
-				assert.Equal(t, "look", d.Conflicts[0].Text)
-				assert.Contains(t, d.Conflicts[0].State, attCat)
-				assert.NotContains(t, d.Conflicts[0].State, attShot, "被禁的图不放回")
-			}
+			var d ComposerDraft
+			require.Eventually(t, func() bool {
+				d, err = q.s.GetComposerDraft(q.ctx, q.th.id)
+				return err == nil && len(d.Conflicts) > 0
+			}, 10*time.Second, 5*time.Millisecond)
+			require.Len(t, d.Conflicts, 1)
+			assert.Contains(t, d.Conflicts[0].Text, "look")
+			assert.Contains(t, d.Conflicts[0].State, attCat)
+			assert.NotContains(t, d.Conflicts[0].State, attShot, "被禁的图不放回")
+			require.Eventually(t, func() bool {
+				rec.mu.Lock()
+				defer rec.mu.Unlock()
+				return slices.ContainsFunc(rec.list, func(s string) bool { return strings.Contains(s, "无法确认") }) == (stage != removed)
+			}, 10*time.Second, 5*time.Millisecond)
 		})
 	}
 }

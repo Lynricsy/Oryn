@@ -11,7 +11,7 @@ VALUES (@thread_id, @key, @rev, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND frame IS NOT NULL ORDER BY seq;
 
 -- name: ListThreadsWithOpenSends :many
-SELECT DISTINCT thread_id FROM thread_sends WHERE frame IS NOT NULL;
+SELECT thread_id FROM thread_sends WHERE frame IS NOT NULL GROUP BY thread_id ORDER BY MIN(created_at), thread_id;
 
 -- name: GetOpenThreadSend :one
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
@@ -32,6 +32,32 @@ UPDATE thread_sends SET state = @state, frame = NULL, attachments = '[]' WHERE t
 UPDATE thread_sends SET state = 'queued', frame = @frame, attachments = @attachments,
     seq = (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = @thread_id)
 WHERE thread_sends.thread_id = @thread_id AND thread_sends.key = @key AND thread_sends.state = 'held';
+
+-- A message taken back from the agent's queue continues without the redacted images, under the same key.
+-- name: ReviveThreadSend :exec
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, origin, source, tag, created_at)
+VALUES (@thread_id, @key, 0, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = @thread_id),
+    'queued', @frame, @origin, @source, '', @created_at)
+ON CONFLICT (thread_id, key) DO UPDATE SET seq = excluded.seq, state = 'queued', frame = excluded.frame, attachments = '[]', proc = '', written_at = 0;
+
+-- name: CountThreadSendResume :exec
+UPDATE thread_sends SET resumes = resumes + 1 WHERE thread_id = @thread_id AND state = 'queued' AND frame IS NOT NULL AND resumes >= 0;
+
+-- The owner stopped the thread before these were written to the agent.
+-- name: StopQueuedThreadSends :exec
+UPDATE thread_sends SET resumes = -1 WHERE thread_id = @thread_id AND state = 'queued' AND frame IS NOT NULL;
+
+-- Imported from before the upgrade: not something the owner is waiting for.
+-- name: ExpireThreadSend :exec
+UPDATE thread_sends SET created_at = 0 WHERE thread_id = @thread_id AND key = @key;
+
+-- Paused by the owner and not woken since.
+-- name: OrbPausedByOwnerSince :one
+SELECT EXISTS (
+    SELECT 1 FROM orb_events AS e
+    WHERE e.orb_id = @orb_id AND e.ts >= @since AND e.to_state IN ('freezing', 'stopping') AND json_extract(e.detail, '$.reason') = 'manual'
+        AND NOT EXISTS (SELECT 1 FROM orb_events AS w WHERE w.orb_id = e.orb_id AND w.id > e.id AND w.to_state = 'waking')
+);
 
 -- The owner edited it while it waited in the agent's queue.
 -- name: EditThreadSend :exec

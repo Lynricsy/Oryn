@@ -290,15 +290,10 @@ type pendingCmd struct {
 	drafts []draftMark
 	// composer 是这条消息认领的输入框草稿（orynDraft）；命令在入队前失败时据此还原（见 failCmd）。
 	composer *composerMark
-	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
-	// 投递凭据（markSentLocked）。
-	beforeSend func(t *thread, line []byte)
 	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
 	unattended bool
 	// recall 表示它是撤回的一步，不等 t.recalling。
 	recall bool
-	// recallKey 是撤回后重发的那条在 recalled_messages 里的键。
-	recallKey string
 	// proc 非空时只能写给这个 Core 进程：Core 的队列 id 每个进程从头数，换了进程指的就是另一条。
 	proc string
 	// imageRefs 是写出时内联图片的来源（帧上的已经去掉）：没写出去、换一条流重发时据此重新判定。
@@ -984,6 +979,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 		// （orbs 在暂停完成后执行）；orb 回到非暂停状态时 handleOrbEvent 下发队列。只有只读查询时不唤醒：
 		// 它们不是用户交互，唤醒会让停机 / 冻结刚完成就被撤销。
 		// 其余「暂停」状态出现在这里只可能是缓存滞后：agent 能上报就绪，说明进程在跑。
+		s.recheckResumedLocked(ctx, t)
 		if t.queueNeedsWake() {
 			s.wake(t.id, t.orbID)
 		}
@@ -1006,6 +1002,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	q := t.queue
 	t.queue = nil
 	s.rewriteSendsLocked(ctx, t)
+	s.startWaitingSendsLocked(ctx, t)
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
@@ -1613,6 +1610,12 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	if attachmentCommands[h.Type] {
 		if err := s.markSendLocked(t, frame, t.pending[h.ID]); err != nil {
+			if none := (errNotResumed{}); errors.As(err, &none) {
+				r := t.pending[h.ID].send
+				s.withdrawLocked(t, r)
+				s.endResumeLocked(t, r, none.why)
+				return
+			}
 			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
 			if p := t.pending[h.ID]; p != nil {
 				delete(t.pending, h.ID)
@@ -1627,9 +1630,6 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
-	}
-	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
-		p.beforeSend(t, frame)
 	}
 	if p := t.pending[h.ID]; p != nil && changesQueue[h.Type] {
 		p.queueChange = &queueChange{}
@@ -2172,6 +2172,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		return nil, err
 	}
+	if stopCommands[cmdType] {
+		s.returnResumedLocked(t)
+		s.stopQueuedLocked(ctx, t)
+	}
+	s.startWaitingSendsLocked(ctx, t) // 重启前排着的先于这一条
 	p.id = id
 	if cmdType == "switch_leaf" || cmdType == "navigate_tree" {
 		p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
@@ -2499,6 +2504,11 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 	s.mu.Unlock()
 	if !live {
 		s.failCmd(t, p, "thread deleted")
+		return
+	}
+	if p.send != nil && p.send.resumed && !p.send.openIn(t) { // 投递附件期间不再续投了
+		s.readyMsgLocked(t, sl, nil, nil)
+		s.recompute(ctx, t)
 		return
 	}
 	s.warnOwner(t.id, note)

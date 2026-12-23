@@ -2,6 +2,7 @@ package threads
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -82,6 +83,8 @@ type outSend struct {
 	tag           string
 	// queueID 是它在 Core 排队区里的 id（见 bindSendsLocked）。
 	queueID string
+	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
+	resumed bool
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
 	p        *pendingCmd
 	inFlight bool
@@ -165,15 +168,35 @@ func (s *Service) markSendLocked(t *thread, frame []byte, p *pendingCmd) error {
 	if p == nil || p.send == nil || p.send.state != sendQueued {
 		return nil // 同一个键再写一次的（resumeSendLocked）保留第一次的记录
 	}
-	r := p.send
+	r, ctx := p.send, context.Background()
 	at, anchor, sha := s.now(), t.lastSeq, textSha(strings.TrimSpace(frameText(frame)))
-	if err := s.st.Q.MarkThreadSendWritten(context.Background(), db.MarkThreadSendWrittenParams{Proc: t.rxProc, WrittenAt: at, Anchor: anchor, Sha: sha,
-		ThreadID: t.id, Key: r.key}); err != nil {
+	var gate resumeGate
+	if r.resumed {
+		gate = s.gateFor(ctx, t, r)
+	}
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if r.resumed { // 核对与记下写出在同一事务里：之后才归档、停机的，都发生在它写出之后
+			why, err := s.resumeVerdict(ctx, q, t.id, r.key, gate, beforeWrite)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				return errNotResumed{why}
+			}
+		}
+		return q.MarkThreadSendWritten(ctx, db.MarkThreadSendWrittenParams{Proc: t.rxProc, WrittenAt: at, Anchor: anchor, Sha: sha, ThreadID: t.id, Key: r.key})
+	})
+	if err != nil {
 		return err
 	}
 	r.state, r.proc, r.writtenAt, r.anchor, r.sha = sendWritten, t.rxProc, at, anchor, sha
 	return nil
 }
+
+// errNotResumed 表示重启前排着的消息在写出那一刻不该再送。
+type errNotResumed struct{ why returnReason }
+
+func (e errNotResumed) Error() string { return "not resumed: " + string(e.why) }
 
 // unwriteSendLocked 把确定没有到达 agent 的消息改回 queued。调用方持有 t.mu。
 func (s *Service) unwriteSendLocked(t *thread, r *outSend) {
@@ -326,8 +349,8 @@ func (s *Service) editSendLocked(t *thread, r *outSend, text string) {
 	r.sha = sha
 }
 
-// takeOverSend 记下要撤回的消息，同一事务里结清它原来的记录：之后补发、提示都由撤回负责，主人不会看到两份。
-func (s *Service) takeOverSend(ctx context.Context, t *thread, e coreQueued, m db.InsertRecalledMessageParams) error {
+// takeOverSend 记下要撤回的消息，同一事务里结清它原来的记录：确认移走之前由撤回负责，主人不会看到两份。返回原来那条的键。
+func (s *Service) takeOverSend(ctx context.Context, t *thread, e coreQueued, m db.InsertRecalledMessageParams) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var from *outSend
@@ -344,6 +367,9 @@ func (s *Service) takeOverSend(ctx context.Context, t *thread, e coreQueued, m d
 			from = r
 		}
 	}
+	if from != nil {
+		m.SendKey = from.key
+	}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.InsertRecalledMessage(ctx, m); err != nil || from == nil {
 			return err
@@ -354,13 +380,55 @@ func (s *Service) takeOverSend(ctx context.Context, t *thread, e coreQueued, m d
 	if err == nil && from != nil {
 		untrackSendLocked(t, from)
 	}
-	return err
+	return m.SendKey, err
+}
+
+// reviveSendLocked 把确认已从 agent 排队区移走的消息（去掉了不可发送的图）转回原来那条记录，此后与别的消息一样送达、续投或还给主人。
+// rec 是撤回记录的键；key 为空（没有原来的记录）时用它。调用方持有 t.mu。
+func (s *Service) reviveSendLocked(ctx context.Context, t *thread, rec, key string, frame []byte, p *pendingCmd) (*outSend, error) {
+	if key == "" {
+		key = rec
+	}
+	r := &outSend{threadID: t.id, key: key, cmdType: "prompt", state: sendQueued, origin: p.origin}
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.ReviveThreadSend(ctx, db.ReviveThreadSendParams{ThreadID: t.id, Key: key, Frame: frame, Origin: int64(p.origin), Source: int64(p.source), CreatedAt: s.now()}); err != nil {
+			return err
+		}
+		row, err := q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: t.id, Key: key})
+		if err != nil {
+			return err
+		}
+		r.origin, r.tag = cmdOrigin(row.Origin), row.Tag
+		if err := q.DeleteSentImages(ctx, sentImagesKey(r)); err != nil { // 移走的那份带着原图；去图的写出时重新登记
+			return err
+		}
+		return q.DeleteRecalledMessage(ctx, rec)
+	})
+	if err != nil {
+		return nil, err
+	}
+	t.sends = append(t.sends, r)
+	return r, nil
+}
+
+// readBeforeRecall 报告撤回途中 agent 进程没了的那条是不是其实已经读到了（会话里有它）。
+func (s *Service) readBeforeRecall(ctx context.Context, m db.RecalledMessage) (bool, error) {
+	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: m.ThreadID, Key: m.SendKey, Rev: -1})
+	if err != nil || len(rows) == 0 {
+		return false, err
+	}
+	r := &outSend{anchor: rows[0].Anchor, sha: rows[0].Sha}
+	taken, err := s.matchSends(ctx, m.ThreadID, []*outSend{r})
+	return taken[r], err
 }
 
 // ---- 续投 ----
 
 // loadSendsLocked 在线程加载时放回没有结果的消息：没写出过的排队，写出过的等 agent 流接上再判断。调用方持有 t.mu。
-func (s *Service) loadSendsLocked(ctx context.Context, t *thread, row db.Thread) {
+//
+// 没写出过的只有主人还在等的才续投（resumeVerdict，叫醒前与写出前各核对一次）；orb 没在跑的先不排队，等 ResumeSends 轮到这个线程、主人又发了消息或 agent
+// 自己就绪（startWaitingSendsLocked）：附件投递一开始就计时，不能让它空等前面的线程。
+func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	rows, err := s.st.Q.ListOpenThreadSends(ctx, t.id)
 	if err != nil {
 		slog.Error("threads: 读取没送达的消息失败", "thread", t.id, "err", err)
@@ -377,18 +445,186 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread, row db.Thread)
 			t.keys.restore(m.Key, nil)
 		}
 		switch {
-		case row.ArchivedAt != nil && m.State == sendQueued:
-			s.giveBackLocked(t, r, returnArchived)
-		case m.State == sendQueued && !s.mayResume(ctx, r):
-			s.giveBackLocked(t, r, returnForbidden)
-		case m.State == sendQueued:
+		case m.State != sendQueued:
+		case s.recheckResumeLocked(ctx, t, r, beforeWake):
+		case t.waitingSends || t.orbID != "" && s.orbState(t.orbID) != orbStateReady:
+			t.waitingSends = true
+		default:
 			s.resumeSendLocked(ctx, t, r, false)
 		}
 	}
 	s.watchSendsLocked(t)
 }
 
-// ResumeSends 在控制面启动、协调服务就位之后加载有未送达消息的线程，需要时唤醒它们的 orb。
+const (
+	// resumeAge 之前受理、控制面重启后还没写给 agent 的消息不自动执行：主人可能早已不需要它。与定时任务错过后补投的时限相同。
+	resumeAge = time.Hour
+	// maxResumes 是为同一条消息叫醒 orb 的次数上限（每次控制面重启至多一次）。
+	maxResumes = 3
+	// resumeParallel 是启动时同时叫醒的线程数：一个线程的 agent 就绪（或没能启动）后才轮到下一个。
+	resumeParallel = 3
+)
+
+// resumeStage 是核对续投条件的时机：轮到这个线程、要叫醒 orb 之前，或 orb 已就绪、正要写给 agent。
+type resumeStage int
+
+const (
+	beforeWake  resumeStage = iota
+	whileWaking             // 在唤醒 orb 的事务里：条件同 beforeWake，这次唤醒的事件已经在库里
+	beforeWrite
+)
+
+// resumeGate 是核对时要问别的服务的两件事；它们自己查库，在写事务之外先问好。
+type resumeGate struct{ allowed, box bool }
+
+func (s *Service) gateFor(ctx context.Context, t *thread, r *outSend) resumeGate {
+	return resumeGate{allowed: s.mayResume(ctx, r), box: t.orbID != "" && s.orbState(t.orbID) != orbStateReady && s.orbs.BoxStopped(ctx, t.orbID)}
+}
+
+// resumeVerdict 按库里此刻的状态返回一条重启前没写出过的消息不续投的原因：空串 = 照常续投，returnNone = 已经有了结果（撤回、线程已删除）。
+func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, key string, g resumeGate, stage resumeStage) (returnReason, error) {
+	m, err := q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: threadID, Key: key})
+	if errors.Is(err, sql.ErrNoRows) || err == nil && m.State != sendQueued {
+		return returnNone, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	row, err := q.GetThread(ctx, threadID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case row.ArchivedAt != nil:
+		return returnArchived, nil
+	case !g.allowed:
+		return returnForbidden, nil
+	case m.Resumes < 0:
+		return returnStopped, nil
+	case stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
+		return returnExpired, nil
+	case stage == beforeWake && m.Resumes >= maxResumes:
+		return returnFailed, nil
+	case row.Kind != KindWork:
+		return "", nil // 协调宿主不归主人停，没有时重建
+	case row.OrbID == nil:
+		return returnNoOrb, nil
+	}
+	orb, err := q.GetOrb(ctx, *row.OrbID)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case orb.State == orbStateDeleted || orb.State == "deleting":
+		return returnNoOrb, nil
+	case orb.State == orbStateFailed && stage == beforeWake:
+		return returnFailed, nil
+	case g.box:
+		return returnStopped, nil
+	}
+	paused, err := q.OrbPausedByOwnerSince(ctx, db.OrbPausedByOwnerSinceParams{OrbID: orb.ID, Since: m.CreatedAt})
+	if err != nil {
+		return "", err
+	}
+	if paused {
+		return returnStopped, nil
+	}
+	return "", nil
+}
+
+// recheckResumeLocked 重新核对一条还没写出的消息，不该再续投的撤出队列、还给主人（已有结果的只撤出），返回真。查不出来时当作不能续投：
+// 留在库里，下次重启再判断。调用方持有 t.mu。
+func (s *Service) recheckResumeLocked(ctx context.Context, t *thread, r *outSend, stage resumeStage) bool {
+	why, err := s.resumeVerdict(ctx, s.st.Q, t.id, r.key, s.gateFor(ctx, t, r), stage)
+	if err != nil {
+		slog.Error("threads: 核对要续投的消息失败，这次不送", "thread", t.id, "err", err)
+		s.withdrawLocked(t, r)
+		untrackSendLocked(t, r)
+		return true
+	}
+	if why == "" {
+		return false
+	}
+	s.withdrawLocked(t, r)
+	s.endResumeLocked(t, r, why)
+	return true
+}
+
+// endResumeLocked 结束一条不再续投的消息。调用方持有 t.mu。
+func (s *Service) endResumeLocked(t *thread, r *outSend, why returnReason) {
+	if why == returnNone {
+		untrackSendLocked(t, r)
+		return
+	}
+	s.giveBackLocked(t, r, why)
+}
+
+// recheckResumedLocked 对全部还没写出的续投消息重新核对一遍（orb 被停下等）。调用方持有 t.mu。
+func (s *Service) recheckResumedLocked(ctx context.Context, t *thread) {
+	for _, r := range slices.Clone(t.sends) {
+		if r.resumed && r.state == sendQueued {
+			s.recheckResumeLocked(ctx, t, r, beforeWrite)
+		}
+	}
+}
+
+// withdrawLocked 把一条消息的命令撤出控制面的队列；附件还在投递的，投递完时丢弃（runDelivery）。调用方持有 t.mu。
+func (s *Service) withdrawLocked(t *thread, r *outSend) {
+	p := r.p
+	if p == nil {
+		return
+	}
+	delete(t.pending, p.id)
+	t.queue = slices.DeleteFunc(t.queue, func(f []byte) bool {
+		_, id, ok := frameHeader(f)
+		return ok && id == p.id
+	})
+	for _, sl := range t.msgOrder {
+		if sl.p == p {
+			sl.frame = nil
+		}
+	}
+}
+
+// startWaitingSendsLocked 开始续投加载时先等着的消息，逐条按此刻的状态重新核对。调用方持有 t.mu。
+func (s *Service) startWaitingSendsLocked(ctx context.Context, t *thread) {
+	if !t.waitingSends {
+		return
+	}
+	t.waitingSends = false
+	for _, r := range slices.Clone(t.sends) {
+		if r.state == sendQueued && r.p == nil && !s.recheckResumeLocked(ctx, t, r, beforeWake) {
+			s.resumeSendLocked(ctx, t, r, false)
+		}
+	}
+}
+
+// returnResumedLocked 在主人停止线程时把重启前排着、还没写出的消息直接还给主人。调用方持有 t.mu。
+func (s *Service) returnResumedLocked(t *thread) {
+	for _, r := range slices.Clone(t.sends) {
+		if r.state == sendQueued && (r.resumed || r.p == nil) {
+			s.withdrawLocked(t, r)
+			s.giveBackLocked(t, r, returnStopped)
+		}
+	}
+	t.waitingSends = false
+}
+
+// stopQueuedLocked 在主人停止线程时标记还没写给 agent 的消息：这个进程里它们与停止命令按顺序送出（先送到、随即被停下），停止命令不
+// 落库，所以控制面若在那之前重启，它们不再送。调用方持有 t.mu。
+func (s *Service) stopQueuedLocked(ctx context.Context, t *thread) {
+	if !slices.ContainsFunc(t.sends, func(r *outSend) bool { return r.state == sendQueued }) {
+		return
+	}
+	if err := s.st.Q.StopQueuedThreadSends(ctx, t.id); err != nil {
+		slog.Warn("threads: 记录停止前排着的消息失败", "thread", t.id, "err", err)
+	}
+}
+
+// stopCommands 是主人停止线程、不要排着的消息再执行的命令。
+var stopCommands = map[string]bool{"abort": true, "queue_clear": true, "abort_and_restore_queue": true}
+
+// ResumeSends 在控制面启动、协调服务就位之后加载有未送达消息的线程，需要时唤醒它们的 orb；同时进行的不超过 resumeParallel 个。
 func (s *Service) ResumeSends() {
 	s.go_(func(ctx context.Context) {
 		threads, err := s.st.Q.ListThreadsWithOpenSends(ctx)
@@ -396,32 +632,94 @@ func (s *Service) ResumeSends() {
 			slog.Error("threads: 读取有未送达消息的线程失败", "err", err)
 			return
 		}
+		slots := make(chan struct{}, resumeParallel)
 		for _, id := range threads {
-			t, err := s.get(ctx, id)
-			if err != nil {
-				slog.Warn("threads: 加载有未送达消息的线程失败", "thread", id, "err", err)
-				continue
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
 			}
-			t.mu.Lock()
-			orbID := t.orbID
-			wake := orbID != "" && (t.queueNeedsWake() || len(t.msgOrder) > 0) && (!t.agentReady() || s.orbState(orbID) != orbStateReady)
-			s.recompute(ctx, t)
-			t.mu.Unlock()
-			if wake {
-				s.wake(id, orbID)
-			}
+			s.go_(func(ctx context.Context) {
+				defer func() { <-slots }()
+				s.resumeThread(ctx, id)
+			})
 		}
 	})
 }
 
-// sendGate 是 Coordinator 的可选扩展：协调者派发的消息在控制面重启后续投之前，再问一次它是否仍可以联系这个线程。
-type sendGate interface {
-	MayResume(ctx context.Context, threadID, tag string) bool
+func (s *Service) resumeThread(ctx context.Context, id string) {
+	t, err := s.get(ctx, id)
+	if err == nil && t.kind != KindWork {
+		err = s.ensureCoordOrb(ctx, t)
+	}
+	if err != nil {
+		slog.Warn("threads: 加载有未送达消息的线程失败", "thread", id, "err", err)
+		return
+	}
+	// 正在因空闲冻结 / 停机：停稳了再叫醒
+	for {
+		t.mu.Lock()
+		orbID := t.orbID
+		t.mu.Unlock()
+		if st := s.orbState(orbID); st != "freezing" && st != "stopping" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	t.mu.Lock()
+	s.startWaitingSendsLocked(ctx, t)
+	orbID, st := t.orbID, s.orbState(t.orbID)
+	// 主人打开过线程的，orb 已经在启动或 agent 已经就绪：不重复叫醒
+	wake := orbID != "" && (t.queueNeedsWake() || len(t.msgOrder) > 0) && !t.starting && (orbGoingDown(st) || st == orbStateReady && !t.agentReady())
+	keys := map[string]resumeGate{}
+	for _, r := range t.sends {
+		if r.resumed && r.state == sendQueued {
+			keys[r.key] = s.gateFor(ctx, t, r)
+		}
+	}
+	s.recompute(ctx, t)
+	t.mu.Unlock()
+	if !wake {
+		return
+	}
+	if st == orbStateReady {
+		s.startAgent(ctx, id)
+	} else {
+		s.abortReclaim(ctx, orbID)
+		err := s.orbs.WakeIf(ctx, orbID, func(q *db.Queries) error {
+			for key, g := range keys {
+				if why, err := s.resumeVerdict(ctx, q, id, key, g, beforeWake); err != nil || why == "" {
+					if err == nil {
+						err = q.CountThreadSendResume(ctx, id)
+					}
+					return err
+				}
+			}
+			return errNotResumed{returnStopped}
+		})
+		if none := (errNotResumed{}); errors.As(err, &none) { // 刚刚才被停下、归档或撤回
+			t.mu.Lock()
+			s.recheckResumedLocked(ctx, t)
+			s.recompute(ctx, t)
+			t.mu.Unlock()
+			return
+		}
+		if err != nil {
+			slog.Warn("threads: 为没送达的消息唤醒 orb 失败", "thread", id, "orb", orbID, "err", err)
+			return
+		}
+	}
+	if err := s.waitAgentReady(ctx, t, s.cfg.ProvisionTimeout); err != nil && ctx.Err() == nil {
+		slog.Warn("threads: 为没送达的消息叫醒 agent 没有成功", "thread", id, "err", err)
+	}
 }
 
 func (s *Service) mayResume(ctx context.Context, r *outSend) bool {
-	gate, ok := s.coord.(sendGate)
-	return !ok || r.origin != originAuto || r.tag == "" || gate.MayResume(ctx, r.threadID, r.tag)
+	return s.coord == nil || r.origin != originAuto || r.tag == "" || s.coord.MayResume(ctx, r.threadID, r.tag)
 }
 
 // resumeSendLocked 重新下发一条消息：没写出过的照原来的顺序；写给了眼下这个进程、应答丢了的用同一个键再写一次。
@@ -449,6 +747,9 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 	}
 	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, unattended: true, send: r}
 	p.reply = func(resp json.RawMessage) { t.keys.finish(r.key, resp) }
+	if r.p == nil && r.state == sendQueued {
+		r.resumed = true
+	}
 	if old := r.p; old != nil {
 		p.drafts, p.composer, p.extraTags = old.drafts, old.composer, old.extraTags
 		if old.reply != nil {
@@ -635,10 +936,14 @@ func (s *Service) matchSends(ctx context.Context, threadID string, rows []*outSe
 type returnReason string
 
 const (
+	returnNone      returnReason = "none"      // 已经有了结果，没有什么要还
 	returnUnknown   returnReason = "unknown"   // 无法确认有没有送达
 	returnFailed    returnReason = "failed"    // 没有送达
 	returnArchived  returnReason = "archived"  // 线程已归档，没有发送
 	returnForbidden returnReason = "forbidden" // 发起方已不能联系这个线程，没有发送
+	returnStopped   returnReason = "stopped"   // 送出之前主人停止了线程或它的机器
+	returnExpired   returnReason = "expired"   // 放了太久，或是升级前留下的
+	returnNoOrb     returnReason = "noorb"     // 线程的机器已经删除
 )
 
 var returnError = map[returnReason]string{
@@ -646,6 +951,9 @@ var returnError = map[returnReason]string{
 	returnFailed:    "this message was not delivered",
 	returnArchived:  "this message was not delivered: the thread is archived",
 	returnForbidden: "this message was not delivered: its sender can no longer reach this thread",
+	returnStopped:   "this message was not delivered: the thread or its machine was stopped first",
+	returnExpired:   "this message was not delivered: Oryn was down and it had waited too long to run on its own",
+	returnNoOrb:     "this message was not delivered: the thread's machine was deleted",
 }
 
 const unsentTail, unsentTailEn = "文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。", " Its text and the attachments that may be sent are above the message box."
@@ -658,6 +966,12 @@ var unsentNotes = map[returnReason][2]string{
 		"This thread is archived, so one queued message was not sent." + unsentTailEn},
 	returnForbidden: {"有一条排队的消息没有发送：发起方已不能联系这个线程。" + unsentTail,
 		"One queued message was not sent: its sender can no longer reach this thread." + unsentTailEn},
+	returnStopped: {"有一条排队的消息没有发送：它送出之前，这个线程或它的机器被停下了。" + unsentTail,
+		"One queued message was not sent: this thread or its machine was stopped first." + unsentTailEn},
+	returnExpired: {"有一条排队的消息没有发送：Oryn 重启前它已经等了太久，没有自动执行。" + unsentTail,
+		"One queued message was not sent: it had waited too long by the time Oryn restarted, so it did not run on its own." + unsentTailEn},
+	returnNoOrb: {"有一条排队的消息没有发送：这个线程的机器已经删除。" + unsentTail,
+		"One queued message was not sent: this thread's machine was deleted." + unsentTailEn},
 }
 
 // giveBackLocked 结束一条不会再发的消息：带标签的自动投递按失败结算给发起方，其余把正文与附件放到输入框上方。放好之前记录留着，

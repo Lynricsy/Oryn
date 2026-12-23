@@ -66,6 +66,9 @@ const UNSENT = {
 	failed: "composer.sync.unsentFailed",
 	archived: "composer.sync.unsentArchived",
 	forbidden: "composer.sync.unsentForbidden",
+	stopped: "composer.sync.unsentStopped",
+	expired: "composer.sync.unsentExpired",
+	noorb: "composer.sync.unsentNoOrb",
 } as const;
 
 const ACTION =
