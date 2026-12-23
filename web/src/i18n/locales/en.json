@@ -5928,6 +5928,7 @@
 			"version": "v{{n}}",
 			"versionTitle": "Version {{n}}",
 			"frameTitle": "Artifact: {{title}}",
+			"versionHeld": "A newer version is ready. This page stays as it is because your edits aren't saved; save or discard them to see the latest.",
 			"blocked": "This page tried to open {{host}}",
 			"openFailed": "Couldn't open in the browser: {{reason}}",
 			"loading": "Loading artifact",

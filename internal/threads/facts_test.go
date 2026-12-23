@@ -251,7 +251,7 @@ func BenchmarkIngestBatch(b *testing.B) {
 					p.EndOffset += int64(len(line) + 1)
 				}
 				b.StartTimer()
-				if _, err := e.s.ingestLocked(e.ctx, th, factsOrb, p); err != nil {
+				if _, err := e.s.ingestLocked(e.ctx, th, factsOrb, p, ""); err != nil {
 					b.Fatal(err)
 				}
 			}

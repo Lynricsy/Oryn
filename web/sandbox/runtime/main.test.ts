@@ -240,6 +240,29 @@ describe("页面运行时", () => {
 		]);
 	});
 
+	it("父页面打招呼之前就改了字：之后补报，父页面不会当成没有修改", () => {
+		const { page, posted, deliver } = setup({
+			v: 1,
+			mark: "",
+			path: "slides.json",
+			root: "/",
+			runtime: true,
+			viewer: true,
+		});
+		const { __orynViewer: bridge } = page as unknown as {
+			__orynViewer: ViewerBridge;
+		};
+		bridge.unsaved(true);
+		expect(posted).not.toHaveBeenCalled();
+		deliver({ v: 1, channel: CHANNEL, kind: "hello" });
+		expect(sent(posted)).toContainEqual({
+			v: 1,
+			channel: CHANNEL,
+			kind: "unsaved",
+			on: true,
+		});
+	});
+
 	it("查看器页装 __orynViewer：重放模式与图钉，评论模式下报点选", () => {
 		const { page, posted, deliver } = setup({
 			v: 1,

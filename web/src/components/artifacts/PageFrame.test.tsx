@@ -3,6 +3,7 @@
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hasRegisteredUnsaved } from "../../lib/leave-page";
 import { type ArtifactEvent, realtime } from "../../realtime/socket";
 import { ARTIFACT_SANDBOX, PageFrame } from "./PageFrame";
 
@@ -279,5 +280,58 @@ describe("PageFrame", () => {
 			frame.dispatchEvent(new Event("load"));
 		});
 		expect(onPresent).toHaveBeenLastCalledWith(false);
+	});
+
+	it("帧里有没保存的修改时新版本先不换页面，也算没保存；改完才换", async () => {
+		const { frame, post, emitVersion } = await mountFrame();
+		act(() => {
+			frame.dispatchEvent(new Event("load"));
+		});
+		const channel = String(
+			posted(post).find((m) => m.kind === "hello")?.channel,
+		);
+		const unsaved = (on: boolean) =>
+			act(() => {
+				window.dispatchEvent(
+					new MessageEvent("message", {
+						data: { v: 1, channel, kind: "unsaved", on },
+						source: frame.contentWindow,
+					}),
+				);
+			});
+		const asked = () => posted(post).some((m) => m.kind === "keep-scroll");
+		unsaved(true);
+		expect(hasRegisteredUnsaved()).toBe(true);
+		emitVersion(2);
+		expect(asked()).toBe(false);
+		expect(screen.getByTestId("artifact-version-held")).toBeTruthy();
+		emitVersion(3);
+		expect(asked()).toBe(false);
+		unsaved(false);
+		expect(asked()).toBe(true);
+		expect(screen.queryByTestId("artifact-version-held")).toBeNull();
+		expect(hasRegisteredUnsaved()).toBe(false);
+	});
+
+	it("页面报告自己就是这一版：晚到的 head 不再重载", async () => {
+		const { frame, post, setHead } = await mountFrame();
+		act(() => {
+			frame.dispatchEvent(new Event("load"));
+		});
+		const channel = String(
+			posted(post).find((m) => m.kind === "hello")?.channel,
+		);
+		act(() => {
+			window.dispatchEvent(
+				new MessageEvent("message", {
+					data: { v: 1, channel, kind: "ready", params: {}, version: 1 },
+					source: frame.contentWindow,
+				}),
+			);
+		});
+		setHead(1);
+		expect(posted(post).some((m) => m.kind === "keep-scroll")).toBe(false);
+		setHead(2);
+		expect(posted(post).some((m) => m.kind === "keep-scroll")).toBe(true);
 	});
 });

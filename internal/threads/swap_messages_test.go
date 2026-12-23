@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -143,6 +144,60 @@ func TestSwapKeepsUndeliveredFromBefore(t *testing.T) {
 			})
 		}
 	}
+}
+
+// notReturned 断言没有消息还给主人。
+func (e *swapEnv) notReturned(id string) {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM recalled_messages WHERE thread_id = ?`, id).Scan(&n))
+	assert.Zero(e.t, n)
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM thread_sends WHERE thread_id = ? AND state = 'returned'`, id).Scan(&n))
+	assert.Zero(e.t, n, "消息不能既续投又还给主人")
+}
+
+// 闲置回收正在保存工作区时来了消息，控制面接着重启：orb 是系统停的，不算主人停机。保存取消、orb 就绪后各执行一次，只叫醒一次。
+func TestSaveInProgressKeepsMessages(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	require.NoError(t, e.o.Pause(e.ctx, x, orbs.PauseStop))
+	require.Eventually(t, func() bool { return e.orb(x).State == orbs.StateStopped }, 10*time.Second, 10*time.Millisecond)
+	e.o.HoldWake(x)
+	e.o.SetState(x, orbs.StateConnecting)
+	e.followUp(a, "msg-one")
+	e.followUp(a, "msg-two")
+	e.s.Close()
+	e.o.Rebind()
+	e.start()
+	wakes := len(e.o.Wakes())
+	e.s.ResumeSends()
+	time.Sleep(300 * time.Millisecond)
+	assert.Zero(t, e.userMessages(a, "msg-one"), "保存期间不送")
+	assert.LessOrEqual(t, len(e.o.Wakes())-wakes, 1, "只叫醒一次")
+	e.o.Release(x)
+	e.followUp(a, "msg-three")
+	e.deliveredInOrder(a, "msg-one", "msg-two", "msg-three")
+	e.notReturned(a)
+}
+
+// 删盘提交之后、orb 真正删除之前来了消息，控制面接着重启：消息随工作区恢复到新 orb，各执行一次。
+func TestDeleteWindowKeepsMessages(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	arc := w.deleteWindow(x, a)
+	w.followUp(a, "msg-one")
+	w.followUp(a, "msg-two")
+	calls := w.o.CallsTo(x)
+	w.crashDeleted(x)
+	w.s.ResumeSends()
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+	require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+	w.followUp(a, "msg-three")
+	w.deliveredInOrder(a, "msg-one", "msg-two", "msg-three")
+	w.notReturned(a)
+	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 没收到 ctl")
 }
 
 // endingOrbs 在更换失败已落库、暂持的消息还没放出时停住（收尾先开写入口，再放消息）。

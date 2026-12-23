@@ -422,6 +422,13 @@ func (o *Orbs) Hold(on bool) {
 	o.mu.Unlock()
 }
 
+// HoldWake 让 orb 被唤醒后停住、不进 ready（保存工作区期间的搁置），直到 Release。
+func (o *Orbs) HoldWake(orbID string) {
+	o.mu.Lock()
+	o.held[orbID] = true
+	o.mu.Unlock()
+}
+
 // Release 放行被 Hold 住的 orb（拉起其 fake orbd）。
 func (o *Orbs) Release(orbID string) {
 	o.mu.Lock()

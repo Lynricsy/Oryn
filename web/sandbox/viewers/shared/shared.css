@@ -150,6 +150,25 @@ body {
 	white-space: nowrap;
 }
 
+.oryn-conflict {
+	flex-direction: column;
+	align-items: stretch;
+	width: 480px;
+	padding: 12px;
+	font-size: 13px;
+}
+
+.oryn-conflict p {
+	margin: 0;
+}
+
+.oryn-conflict-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
 .oryn-status {
 	position: fixed;
 	left: 50%;
