@@ -18077,6 +18077,7 @@ components:
           items: { type: string, minLength: 1, maxLength: 200 }
         computer: { $ref: '#/components/schemas/AssistantComputerSettings' }
         model:
+          type: object
           nullable: true
           allOf:
             - $ref: '#/components/schemas/ModelRef'
@@ -19145,6 +19146,7 @@ components:
         internal: { type: boolean, description: 内部数据关联（跨线程的矛盾、重复与卡住） }
         mcp: { type: boolean, description: 用 `mcpTools` 白名单里的 MCP 工具检查邮件、日历等 }
         model:
+          type: object
           nullable: true
           allOf:
             - $ref: '#/components/schemas/ModelRef'
