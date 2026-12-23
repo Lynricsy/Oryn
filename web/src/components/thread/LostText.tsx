@@ -11,18 +11,17 @@ export function LostText({
 	text,
 	masked = text,
 	onDone,
-	sensitive = false,
 	testId,
 }: {
-	threadId: string;
+	/** 给了才能放进这个线程的输入框。提问的回答不给：输入框会写进本机并同步到服务端，而回答里可能有密码 */
+	threadId?: string;
 	message: string;
+	/** 空的只说明情况，没有内容可取回 */
 	text: string;
 	/** 先显示的样子：密码一类的遮住，主人点了才显示 */
 	masked?: string;
 	/** 已放进输入框或不要了 */
 	onDone: () => void;
-	/** 内容可能是密码、密钥：输入框会明文同步到服务端，只给复制和丢弃 */
-	sensitive?: boolean;
 	testId: string;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -34,11 +33,13 @@ export function LostText({
 			className="mb-2 flex flex-col gap-1.5 rounded-lg border border-border bg-panel/70 px-2.5 py-2 text-xs"
 		>
 			<p className="break-words text-muted">{message}</p>
-			<p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg">
-				{revealed ? text : masked}
-			</p>
+			{text && (
+				<p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg">
+					{revealed ? text : masked}
+				</p>
+			)}
 			<div className="flex flex-wrap items-center gap-1.5">
-				{!sensitive && (
+				{threadId !== undefined && (
 					<Button
 						size="sm"
 						onClick={() => {
@@ -58,9 +59,9 @@ export function LostText({
 						{t(revealed ? "ui.lostHide" : "ui.lostShow")}
 					</Button>
 				)}
-				<CopyButton text={text} />
+				{text && <CopyButton text={text} />}
 				<Button size="sm" variant="ghost" onClick={onDone}>
-					{t("queue.lostDiscard")}
+					{t(text ? "queue.lostDiscard" : "ui.lostOk")}
 				</Button>
 			</div>
 		</div>

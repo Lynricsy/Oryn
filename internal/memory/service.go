@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -62,9 +61,6 @@ type Config struct {
 	// Gateway 把一个对话请求交给 Core 网关（`omp auth-gateway stdio`，见 relay.go）：path 是网关路由，body 里的
 	// model 是 `provider/id`；nil 时 LLM 中转返回 503。
 	Gateway func(ctx context.Context, path string, body []byte) (GatewayReply, error)
-	// AIConsent 是 AI 数据同意：中转发往第三方嵌入 / 重排接口之前现查（LLM 中转由 Core 网关的出站代理判定）；
-	// nil = 一律拒绝第三方接口。
-	AIConsent aiconsent.Checker
 }
 
 // Service 是记忆服务。

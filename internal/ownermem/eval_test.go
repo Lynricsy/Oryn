@@ -32,7 +32,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/decision"
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -145,15 +144,7 @@ func newDecideService(t *testing.T, now func() time.Time) *Service {
 		decideURL = p.BaseURL()
 	}
 	decideURL = evalEnvOr("ORYN_OWNERMEM_EVAL_DECIDE_URL", decideURL)
-	// 运行评测并给出判断模型 key，就是授权把评测数据发给这一个接收方；只放行它，其余接收方照常拒绝
-	allowed, _ := aiconsent.EndpointRecipient(aiconsent.PrefixMemoryDecide, decideURL, decideModel)
-	consent := aiconsent.CheckerFunc(func(_ context.Context, recipient string) error {
-		if recipient != allowed {
-			return &aiconsent.DeniedError{Recipient: recipient}
-		}
-		return nil
-	})
-	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, AIConsent: consent, Now: now})
+	svc := New(Config{Q: st.Q, Box: box, HTTP: &http.Client{Timeout: time.Minute}, Now: now})
 	_, err = svc.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: decideURL, Model: decideModel, APIKey: &dkey})
 	require.NoError(t, err)
 	return svc

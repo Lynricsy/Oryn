@@ -24,10 +24,9 @@
 //     抹掉，上游回 401 时刷新重放一次，仍失败回不带 WWW-Authenticate 的 401（web.go 的 mcpOAuthRetry）；助手凭据的请求在
 //     Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：tools/call 先审后转发，tools/list 的应答按调用方的可见范围
 //     （工具级 deny 与按 Bot 的访问规则）剔除工具，受限时过滤不了的应答不转交；
-//   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
-//     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，读不到同意记录回 503
-//     `ai_consent_unavailable`，两种情况都一个字节也不发往上游；
-//     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
+//   - 模型路由的上游都是主人自己配置的，配置即同意，转发之前不查任何同意记录；
+//   - 正向代理的公网目标不是主人配置的服务，拨号之前经 Resolver.WebConsent 现查主人是否已同意助手联网
+//     （internal/aiconsent）：没有同意回 403 `ai_consent_required`，读不到同意记录回 503 `ai_consent_unavailable`。
 package egress
 
 import (
@@ -57,25 +56,22 @@ import (
 // Route 是一条模型路由：上游前缀与允许在该路由上使用的密钥 id。
 type Route struct {
 	Origin string `json:"origin"`
-	// Provider 是路由所属的 models.yml provider 键（模型条目自带 baseUrl 的路由键是 `<key>.m<i>`，provider 仍是 key）；
-	// 与上游主机一起决定 AI 数据同意的接收方 id（aiconsent.ModelRecipient）。为空时按路由键算。
-	Provider string `json:"provider,omitempty"`
 	// SecretIDs 是路由所属 provider 自己的 apiKey 密钥：hosts 为空时不限主机（只绑定在它自己的路由上），
 	// 非空时须与上游主机匹配。
 	SecretIDs []string `json:"secretIds"`
 	// HostBoundIDs 是 provider 子树里引用的其它密钥：只有 hosts 非空且与上游主机匹配时才可注入。
 	HostBoundIDs []string `json:"hostBoundIds,omitempty"`
-	// Builtin 非空时交给控制面进程内的模型网关：没有 Origin，出站代理只校验同意并去掉 /llm/<键> 前缀。
+	// Builtin 非空时交给控制面进程内的模型网关：没有 Origin，出站代理只去掉 /llm/<键> 前缀。
 	Builtin string `json:"builtin,omitempty"`
 }
 
 // BuiltinAntigravity 是 Antigravity 订阅网关（M50）的内置路由名，也是它注入 models.yml 的 provider 键。
 const BuiltinAntigravity = "antigravity"
 
-// AntigravityRecipientHost 是 Antigravity 网关在 AI 数据同意里的接收方主机（aiconsent.ModelRecipient）。
+// AntigravityRecipientHost 是 Antigravity 网关在接收方清单里的主机（aiconsent.ModelRecipient）。
 const AntigravityRecipientHost = "antigravity.google"
 
-// ProviderHost 返回托管登录在 AI 数据同意里的接收方主机，未支持的 provider 返回空串。
+// ProviderHost 返回托管登录在接收方清单里的主机，未支持的 provider 返回空串。
 func ProviderHost(key string) string {
 	switch key {
 	case "stencil":
@@ -181,7 +177,7 @@ type UntrustedAllow struct {
 const CodeUntrustedDenied = "untrusted_credential_denied"
 
 // writeUntrustedDenied 回不可信 orb 的凭据拒绝：403 JSON，同时带 Anthropic（type / error.type）与 OpenAI（error.code）
-// 认得的字段（同 writeConsentDenied），agent 能把原因原样转述。
+// 认得的字段，agent 能把原因原样转述。
 func writeUntrustedDenied(w http.ResponseWriter, msg string) {
 	body, _ := json.Marshal(map[string]any{
 		"type":  "error",
@@ -273,18 +269,22 @@ type Resolver interface {
 	MemoryLookup
 	// HostedGitLookup 是托管仓库通道（M24 阶段 ③）。
 	HostedGitLookup
-	// ConsentLookup 是 AI 数据同意（App Store 5.1.2(i)）。
+	// ConsentLookup 是全局助手联网的同意（M19 正向代理）。
 	ConsentLookup
 	// MCPAuthLookup 是 MCP OAuth 路由的令牌来源（M43）。
 	MCPAuthLookup
 }
 
-// ConsentLookup 判定主人是否已同意把数据发给第三方 AI 接收方。
+// ConsentLookup 判定主人是否已同意全局助手联网。
 type ConsentLookup interface {
-	// AIConsent 返回 nil 表示放行；否则是拒绝原因，请求不转发，状态码与错误码取自 aiconsent.HTTPStatus。recipient 是
-	// aiconsent 的接收方 id（模型路由为 aiconsent.ModelRecipient，正向代理为 aiconsent.WebRecipientID）。
-	AIConsent(recipient string) error
+	// WebConsent 返回 nil 表示放行；否则是拒绝原因，不拨号，状态码取自 aiconsent.HTTPStatus。只在策略带 Web 时调用。
+	WebConsent() error
 }
+
+// NoWebConsent 是策略从不带 Web 的 Resolver 用的 ConsentLookup。
+type NoWebConsent struct{}
+
+func (NoWebConsent) WebConsent() error { return &aiconsent.DeniedError{} }
 
 // MemoryLookup 提供 `/memory/t/<threadId>/…` 的处理器与可信调用方身份（M16）。
 type MemoryLookup interface {
@@ -391,11 +391,8 @@ type target struct {
 	hostedProject, hostedEndpoint string
 	// builtin 非空时交给内置模型网关，builtinPath 是 /llm/<键> 之后的路径。
 	builtin, builtinPath string
-	// consent 非空时是没有通过 AI 数据同意判定的接收方 id，consentErr 是原因（应答见 writeConsentDenied）。
-	consent    string
-	consentErr error
 	// model 为真表示模型路由（/llm/）：上游的 3xx 不转给调用方（见 blockRedirect），免得调用方跟着 Location
-	// 把完整请求直接发给未经同意判定的另一台主机。
+	// 把完整请求直接发给主人没有配置过的另一台主机。
 	model bool
 	// untrusted 非 nil 时这台 orb 不可信（M38）：host-bound 占位符只替换其中 SecretIDs 列出的。untrustedDeny 非空时是 resolve
 	// 因不可信凭据边界拒绝（403 CodeUntrustedDenied）的原因。
@@ -423,10 +420,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	t, status := h.resolve(r)
 	if status != http.StatusOK {
-		if t.consent != "" {
-			writeConsentDenied(w, t.consent, t.consentErr)
-			return
-		}
 		if t.untrustedDeny != "" && !t.lfs {
 			writeUntrustedDenied(w, t.untrustedDeny)
 			return
@@ -611,7 +604,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.ServeHTTP(w, r)
 }
 
-// blockRedirect 把模型上游的重定向换成 502：Location 指向的主机没有经过 AI 数据同意判定，调用方（omp、Hindsight 的
+// blockRedirect 把模型上游的重定向换成 502：Location 指向的主机不是主人配置的，调用方（omp、Hindsight 的
 // SDK）若照着跟随，会绕开出站代理把完整请求直接发过去。模型 API 本身不需要重定向。
 // 日志只记上游主机、状态码与 Location 的目标主机：Location 可能原样带回注入过真实凭据的查询串，不得写进日志。
 func blockRedirect(resp *http.Response, host string) {
@@ -624,7 +617,7 @@ func blockRedirect(resp *http.Response, host string) {
 	_ = resp.Body.Close()
 	body, _ := json.Marshal(map[string]any{
 		"type":  "error",
-		"error": map[string]string{"type": "upstream_redirect", "code": "upstream_redirect", "message": "oryn egress: 模型上游返回了重定向，已拦下（不跟随到未经同意的主机）"},
+		"error": map[string]string{"type": "upstream_redirect", "code": "upstream_redirect", "message": "oryn egress: 模型上游返回了重定向，已拦下（不跟随到没有配置过的主机）"},
 	})
 	resp.StatusCode, resp.Status = http.StatusBadGateway, "502 Bad Gateway"
 	resp.Header = http.Header{"Content-Type": {"application/json"}}
@@ -724,30 +717,14 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 			return target{}, http.StatusNotFound
 		}
 		if rt.Builtin != "" {
-			// 同意跟实际网关的上游绑定，未知网关不能借别家的同意出站。
-			host := ProviderHost(rt.Builtin)
-			if rt.Builtin == BuiltinAntigravity {
-				host = AntigravityRecipientHost
-			}
-			if host == "" {
+			if rt.Builtin != BuiltinAntigravity && ProviderHost(rt.Builtin) == "" {
 				return target{}, http.StatusNotFound
-			}
-			if id, third := aiconsent.ModelRecipient(rt.Builtin, host); third {
-				if err := h.R.AIConsent(id); err != nil {
-					return target{consent: id, consentErr: err}, http.StatusForbidden
-				}
 			}
 			return target{builtin: rt.Builtin, builtinPath: rest, model: true}, http.StatusOK
 		}
 		u, err := url.Parse(rt.Origin)
 		if err != nil || u.Host == "" {
 			return target{}, http.StatusNotFound
-		}
-		// AI 数据同意：在占位符替换与转发之前判定，拒绝时一个字节也不发往上游
-		if id, third := aiconsent.ModelRecipient(cmp.Or(rt.Provider, parts[1]), u.Hostname()); third {
-			if err := h.R.AIConsent(id); err != nil {
-				return target{consent: id, consentErr: err}, http.StatusForbidden
-			}
 		}
 		u.Path = rest
 		t := target{url: u, own: rt.SecretIDs, hostBound: rt.HostBoundIDs, model: true}
@@ -857,21 +834,6 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		return t, http.StatusOK
 	}
 	return target{}, http.StatusNotFound
-}
-
-// writeConsentDenied 回模型路由的同意拒绝：没有同意为 403，读不到同意记录为 503（omp 会自动重试）。JSON 同时带
-// Anthropic（type / error.type）与 OpenAI（error.code）认得的字段，omp 与 Hindsight 的 SDK 都能把 message 原样显示给
-// 主人或 agent。
-func writeConsentDenied(w http.ResponseWriter, recipient string, err error) {
-	status, code := aiconsent.HTTPStatus(err)
-	body, _ := json.Marshal(map[string]any{
-		"type":  "error",
-		"error": map[string]string{"type": code, "code": code, "recipient": recipient, "message": err.Error()},
-	})
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
 }
 
 // denyProxyNotGit 是代理形式请求不是 git 端点、也没有有效门票时的拒绝原因。

@@ -51,7 +51,6 @@ import type {
 	ExtensionUiResponse,
 } from "../../omp/types";
 import { type AskField, useAskDraft } from "../../state/ask-drafts";
-import { secrecyOf, withOptions } from "../../state/ask-secrecy";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -912,34 +911,18 @@ function FormBlockView({
 	}
 }
 
-/** 一个表单字段在草稿里的样子。表单标题也算题干：「银行卡信息」里的「号码」要一起看才知道。 */
+/** 一个表单字段在草稿里的样子。 */
 function draftFieldOf(
 	doc: AskFormDoc,
 	field: AskFormField,
 	index: number,
 ): AskField {
-	const prompts = fieldPrompts(doc, field);
-	const label = prompts[0] ?? field.name;
-	const secrecy = withOptions(
-		secrecyOf(
-			...prompts,
-			field.name,
-			field.kind === "text" ? field.placeholder : "",
-		),
-		[
-			askFormTitle(doc),
-			...(field.kind === "choice"
-				? field.options.map((o) => richNodesToPlainText(o.label))
-				: []),
-		],
-	);
 	return {
 		id: field.name,
 		index,
-		label,
+		label: fieldPrompts(doc, field)[0] ?? field.name,
 		from: field.kind === "text" ? field.value : "",
-		secrecy:
-			field.kind === "text" && field.type === "password" ? "secret" : secrecy,
+		secret: field.kind === "text" && field.type === "password",
 	};
 }
 
