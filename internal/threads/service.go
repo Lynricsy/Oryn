@@ -505,9 +505,8 @@ type thread struct {
 	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
 	waitingSends  bool
 	watchingSends bool
-	// aborts 数写给 agent 的中止命令；traces 数 agent 开始的回合与对不上 sends 的输入，strays 是排队区里对不上的那些（见 voidedSend）。
-	aborts, traces int
-	strays         []string
+	// aborts 数写给 agent 的中止命令（见 voidedSend）。
+	aborts int
 	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）。
 	answered uiAnswers
 	// transcriptRev 是转录版本（threads.transcript_rev）。

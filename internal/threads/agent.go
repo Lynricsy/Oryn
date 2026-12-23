@@ -1369,7 +1369,6 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	eff := t.live.applyFrame(frame, h)
 	switch env.Type {
 	case "agent_start":
-		t.traces++
 		t.settled = false
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)

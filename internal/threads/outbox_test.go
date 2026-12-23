@@ -887,31 +887,86 @@ func TestDroppedByCoreGivenBack(t *testing.T) {
 	assert.False(t, editor("被丢掉"), "只还一份")
 }
 
-// 斜杠命令与模板展开后对不上：写出后又停止、之后什么痕迹都没有的，按无法确认还给主人；开始过回合、出现过认不出的输入的当作已经执行。
+// 模板展开后对不上，只看它自己的信号：应答之前写过停止、又没有别的证明的，按无法确认还给主人。期间别的消息排了队、开了回合，
+// 目标或循环自动续跑，都不算它执行过。它先受理、或自己的 prompt_result 说跑完了的，不还。
 func TestVoidedSlashCommand(t *testing.T) {
-	for name, tc := range map[string]struct{ before, want string }{
-		"没有痕迹":   {want: sendReturned},
-		"开始过回合":  {before: `{"type":"agent_start"}`, want: sendAccepted + "+正文"},
-		"模板进了会话": {before: `{"type":"message_start","message":{"role":"user","content":"展开后的正文"}}`, want: sendAccepted + "+正文"},
-		"模板在排队":  {before: `{"type":"queue_update","steering":[{"id":"q1","text":"展开后的正文"}],"followUp":[]}`, want: sendAccepted + "+正文"},
+	const (
+		tplA, tplC = "/review 看看", "/review 再看看"
+		other      = "普通消息"
+		stop       = `{"type":"abort"}`
+		start      = `{"type":"agent_start"}`
+		settled    = `{"type":"session_settled"}`
+		// 展开后的正文与自动续跑的输入都对不上任何一条
+		expanded = `{"type":"message_start","message":{"role":"user","content":"展开后的正文"}}`
+		loop     = `{"type":"message_start","message":{"role":"user","content":"继续下一轮"}}`
+		queued   = `{"type":"queue_update","steering":[{"id":"q1","text":"普通消息"}],"followUp":[]}`
+		began    = `{"type":"message_start","message":{"role":"user","content":"普通消息"}}`
+	)
+	done, kept := []string(nil), []string{tplA}
+	// 步骤：send X / ack X / result X <结局>，其余是写给 agent 的停止或 agent 发来的帧。
+	for name, tc := range map[string]struct {
+		steps []string
+		want  []string
+	}{
+		"没有痕迹":       {[]string{"send A", stop, "ack A", "result A aborted", settled}, kept},
+		"期间普通消息排了队":  {[]string{"send A", stop, "send B", queued, "ack B", "ack A", "result A aborted"}, kept},
+		"期间普通消息开了回合": {[]string{"send A", stop, "send B", start, began, "ack B", "ack A", "result A aborted", settled}, kept},
+		"期间自动续跑开了回合": {[]string{"send A", stop, start, loop, "ack A", "result A aborted", settled}, kept},
+		"没有等到结局就静止":  {[]string{"send A", stop, start, loop, "ack A", settled}, kept},
+		"两条模板都作废":    {[]string{"send A", "send C", stop, start, loop, "ack A", "ack C", "result A aborted", "result C aborted", settled}, []string{tplA, tplC}},
+		"正常执行期间也有别的": {[]string{"send A", "ack A", start, expanded, "send B", queued, "ack B", began, "result A completed", settled}, done},
+		"执行到一半停止":    {[]string{"send A", "ack A", start, expanded, "send B", queued, "ack B", stop, "result A aborted", settled}, done},
+		"停止之后照样跑完":   {[]string{"send A", stop, "ack A", start, expanded, "result A completed", settled}, done},
 	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, Config{})
-			th := f.thread(f.orb("ready"), StateIdle)
-			a := onProc(th, "bootA.1")
-			f.sendKeyed(th.id, "slash-key-1", promptText("/review 看看"), noReply)
-			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
-			if tc.before != "" {
-				f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.before))
+		for _, cmd := range []string{"prompt", "steer"} {
+			if cmd == "steer" && name == "停止之后照样跑完" {
+				continue // 插话没有自己的 prompt_result，分不清，按无法确认处理
 			}
-			line := sent(a)[0]
-			f.respond(th, line, true, `{"agentInvoked":true}`)
-			f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted"}`, idOf(t, line)))
-			if tc.want == sendReturned {
-				f.waitCopies(th.id, "/review 看看")
-			}
-			assert.Equal(t, tc.want, f.sendState(th.id, "slash-key-1"))
-		})
+			t.Run(name+"/"+cmd, func(t *testing.T) {
+				f := newFixture(t, Config{})
+				th := f.thread(f.orb("ready"), StateIdle)
+				a := onProc(th, "bootA.1")
+				texts := map[string]string{"A": tplA, "B": other, "C": tplC}
+				lines := map[string]string{}
+				var out []string // 写给 agent 的全部帧
+				for _, step := range tc.steps {
+					w := strings.Fields(step)
+					switch w[0] {
+					case "send":
+						typ := cmd
+						if w[1] == "B" {
+							typ = "steer"
+						}
+						f.sendKeyed(th.id, "slash-key-"+w[1], fmt.Sprintf(`{"type":%q,"message":%q}`, typ, texts[w[1]]), noReply)
+						for _, line := range sent(a) {
+							out = append(out, line)
+							if strings.Contains(line, "slash-key-"+w[1]) {
+								lines[w[1]] = line
+							}
+						}
+						require.NotEmpty(t, lines[w[1]], "没有写给 agent")
+					case "ack":
+						f.respond(th, lines[w[1]], true, `{}`)
+					case "result":
+						if cmd == "prompt" {
+							f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":%q}`, idOf(t, lines[w[1]]), w[2]))
+						}
+					case stop:
+						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(stop), noReply))
+					default:
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(step))
+					}
+				}
+				f.waitCopies(th.id, tc.want...)
+				if tc.want == nil {
+					assert.Equal(t, sendDone, f.sendState(th.id, "slash-key-A"))
+				}
+				out = append(out, sent(a)...)
+				for k := range lines {
+					assert.Equal(t, 1, countText(out, texts[k]), "%s 只写给 agent 一次", k)
+				}
+			})
+		}
 	}
 }
 
