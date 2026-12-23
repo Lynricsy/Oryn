@@ -1,7 +1,8 @@
 /**
  * 新建评论的浮框（计划 M14 3.3）：评论模式下点页面元素后，在点击处弹出（宽 340）。
  * 定位在调用方的 `relative` 容器里：`at` 是容器坐标，浮框自己夹在 `bounds` 之内（下方放不下就翻到上方）。
- * `Mod+Enter` 提交，`Esc` 取消；正文超过 4000 字禁用提交。提交成功后由调用方收起。
+ * `Mod+Enter` 提交，`Esc` 取消；正文超过 4000 字禁用提交。提交成功后由调用方收起；提交在途时又补写了字，框留着，只剩补写的部分。
+ * 提交失败时框还在就把原因写在框里；框已经收起或换到别的元素，那条评论留在查看器的「没发出」列表里（`unsent-comments.ts`）。
  */
 import {
 	type KeyboardEvent,
@@ -23,6 +24,7 @@ import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
 import { anchorLabel } from "./anchors";
+import { keepUnsentComment } from "./unsent-comments";
 
 export const COMMENT_BOX_WIDTH = 340;
 /** 单条评论的码点上限（同服务端 `MaxCommentRunes`）。 */
@@ -82,6 +84,12 @@ export function commentBoxPlacement(
 	return { left, top, width };
 }
 
+/** 框里的字去掉已经提交的那段；改过前文、认不出那段时原样返回。 */
+function restOf(body: string, sent: string): string {
+	const s = body.trimStart();
+	return s.startsWith(sent) ? s.slice(sent.length).trimStart() : body;
+}
+
 export function CommentBox({
 	artifactId,
 	anchor,
@@ -109,36 +117,54 @@ export function CommentBox({
 	const place = commentBoxPlacement(at, bounds);
 	const label = anchorLabel(anchor, t);
 
-	const anchorRef = useRef(anchor);
-	anchorRef.current = anchor;
+	const live = useRef({ anchor, body });
+	live.current = { anchor, body };
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	const composing = useRef(false);
+	/** 组字期间已提交成功的正文：等上屏再从框里去掉，否则会打断组字。 */
+	const sentWhileComposing = useRef<string | null>(null);
 	// 提交在途时改点了别的元素：已提交的字属于原来那条评论，不带到新的框里
 	const [shownAnchor, setShownAnchor] = useState(anchor);
 	if (shownAnchor !== anchor) {
 		setShownAnchor(anchor);
-		if (create.isPending && body.trim() === create.variables.body) setBody("");
+		if (create.isPending) setBody(restOf(body, create.variables.body));
 	}
 
 	const submit = () => {
 		if (!ok) return;
 		const text = body.trim();
-		create.mutate(
-			{ id: artifactId, anchor, body: text },
-			{
-				onSuccess: onDone,
-				onError: (e) => {
-					// 框已经属于别的元素：在提示里给回原来的字
-					if (anchorRef.current !== anchor)
-						showToast({
-							tone: "err",
-							text: t("artifacts.comments.failedOther", {
-								reason: describeError(e, t),
-							}),
-							action: {
-								label: t("artifacts.comments.copyBody"),
-								run: () => void copyWithToast(text),
-							},
-						});
-				},
+		/** 框还开着，且还是给发起时的那个元素写的。 */
+		const shown = () => mounted.current && live.current.anchor === anchor;
+		// 用 Promise 而不是 mutate 的回调：框卸载之后那些回调不再触发
+		create.mutateAsync({ id: artifactId, anchor, body: text }).then(
+			(thread) => {
+				if (!shown() || restOf(live.current.body, text) === "") {
+					onDone(thread);
+					return;
+				}
+				if (composing.current) sentWhileComposing.current = text;
+				else setBody((now) => restOf(now, text));
+			},
+			(error: unknown) => {
+				if (shown()) return;
+				if (keepUnsentComment(artifactId, { anchor, body: text, error }))
+					return;
+				showToast({
+					tone: "err",
+					text: t("artifacts.comments.failedClosed", {
+						reason: describeError(error, t),
+					}),
+					action: {
+						label: t("artifacts.comments.copyBody"),
+						run: () => void copyWithToast(text),
+					},
+				});
 			},
 		);
 	};
@@ -164,6 +190,15 @@ export function CommentBox({
 				aria-label={t("artifacts.comments.new")}
 				placeholder={t("artifacts.comments.placeholder")}
 				onChange={(e) => setBody(e.target.value)}
+				onCompositionStart={() => {
+					composing.current = true;
+				}}
+				onCompositionEnd={() => {
+					composing.current = false;
+					const sent = sentWhileComposing.current;
+					sentWhileComposing.current = null;
+					if (sent !== null) setBody((now) => restOf(now, sent));
+				}}
 				onKeyDown={(e) => {
 					if (isImeKeyEvent(e.nativeEvent)) return;
 					if (e.key === "Escape") {

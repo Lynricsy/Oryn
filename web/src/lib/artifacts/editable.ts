@@ -176,6 +176,36 @@ export function panelStyle(computed: EditableStyle): EditableStyle {
 
 const MARKUP_AFTER_LT = /[A-Za-z/!?]/;
 
+/** `s` 开头的起始标签 `tag` 结束在哪（`>` 之后）；开头不是它、没写完或是自闭合时为 -1。 */
+function startTagLength(s: string, tag: string): number {
+	if (s.slice(1, 1 + tag.length).toLowerCase() !== tag) return -1;
+	if (!isTagNameEnd(s[1 + tag.length])) return -1;
+	let quote = "";
+	for (let i = 1 + tag.length; i < s.length; i++) {
+		const c = s[i];
+		if (quote) {
+			if (c === quote) quote = "";
+		} else if (c === '"' || c === "'") quote = c;
+		else if (c === ">") return s[i - 1] === "/" ? -1 : i + 1;
+	}
+	return -1;
+}
+
+const isTagNameEnd = (c: string | undefined) =>
+	c === undefined || c === ">" || c === "/" || /\s/.test(c);
+
+/** 源文件字节 `src` 里 `offset` 处起始标签 `tag` 的原文；不是它时为 `null`。 */
+export function startTagAt(
+	src: Uint8Array,
+	offset: number,
+	tag: string,
+): string | null {
+	if (offset < 0 || offset >= src.length || src[offset] !== 0x3c) return null;
+	const s = new TextDecoder().decode(src.subarray(offset));
+	const n = startTagLength(s, tag);
+	return n < 0 ? null : s.slice(0, n);
+}
+
 /**
  * 源文件字节 `src` 里 `offset` 处起始标签 `tag` 的文字内容（解码实体之前的原文）：起始标签之后到同名结束标签之间
  * 不能有别的标签或注释，否则回 `null`。页面回报的摘录只有前 120 个字符且折叠了空白，文字框要填完整的原文；
@@ -198,27 +228,14 @@ export function textElementAt(
 	if (offset < 0 || offset >= src.length || src[offset] !== 0x3c) return null;
 	// offset 处是 ASCII 的 `<`，从这里解码不会切开多字节字符
 	const s = new TextDecoder().decode(src.subarray(offset));
-	const isEnd = (c: string | undefined) =>
-		c === undefined || c === ">" || c === "/" || /\s/.test(c);
-	if (s.slice(1, 1 + tag.length).toLowerCase() !== tag) return null;
-	if (!isEnd(s[1 + tag.length])) return null;
-	let i = 1 + tag.length;
-	let quote = "";
-	for (; i < s.length; i++) {
-		const c = s[i];
-		if (quote) {
-			if (c === quote) quote = "";
-		} else if (c === '"' || c === "'") quote = c;
-		else if (c === ">") break;
-	}
-	if (i >= s.length || s[i - 1] === "/") return null;
-	const start = i + 1;
+	const start = startTagLength(s, tag);
+	if (start < 0) return null;
 	const close = `</${tag}`;
 	for (let j = s.indexOf("<", start); j >= 0; j = s.indexOf("<", j + 1)) {
 		if (!MARKUP_AFTER_LT.test(s[j + 1] ?? "")) continue;
 		if (
 			s.slice(j, j + close.length).toLowerCase() === close &&
-			isEnd(s[j + close.length]) &&
+			isTagNameEnd(s[j + close.length]) &&
 			s[j + close.length] !== "/"
 		) {
 			const end =

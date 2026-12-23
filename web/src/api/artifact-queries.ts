@@ -667,6 +667,14 @@ export async function setArtifactParams(
 	return r.version;
 }
 
+/** 现在的最新版本号（不经查询缓存）。失败抛 `ApiError`。 */
+export async function fetchArtifactVersion(id: string): Promise<number> {
+	const r = await unwrap(
+		api.GET("/api/v1/artifacts/{id}", { params: { path: { id } } }),
+	);
+	return r.head;
+}
+
 /** 读某个版本里一个文件的原始字节。失败抛 `ApiError`。 */
 export async function fetchArtifactFileBytes(
 	id: string,
