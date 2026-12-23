@@ -6307,6 +6307,8 @@
 			"closeSide": "Close side panel",
 			"selectMode": "Select (V)",
 			"commentMode": "Comment (C)",
+			"notReady": "The page is still loading, so you can't pick anything yet",
+			"exitMode": "Exit",
 			"new": "New comment",
 			"placeholder": "Write a comment…",
 			"submit": "Comment",
