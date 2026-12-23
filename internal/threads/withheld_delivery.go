@@ -23,6 +23,8 @@ import (
 // 投递完到模型读到之间还有两段排队，都重新判定：
 //   - 控制面的队列（等前一条投递、等 agent 就绪）：写进 agent 流的那一刻再查（recheckLocked）；
 //   - Core 的排队区（插话、后续消息，get_queue 列得出来的）：记录变化时撤回，去掉不可发送的附件后重新排队（recallWithheld）。
+//
+// 给子 agent 的插话不在其中，见 withheld_subagent.go。
 
 // imageRefKey 是内联图片上的 Oryn 扩展字段：同一张图的附件 id、文件库文件 id，没有上传时是附件条目的 key。
 const imageRefKey = "orynRef"
@@ -329,10 +331,13 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	}
 	images := frameImageRefs(frame)
 	refs := slices.Concat(blockRefs(frameText(frame)), known(images))
+	ctx := context.Background()
 	if len(refs) == 0 && len(images) == 0 {
+		if typ == "steer_subagent" {
+			return frame, s.noteSteerLocked(ctx, t, frame, nil, 0, p)
+		}
 		return frame, nil
 	}
-	ctx := context.Background()
 	held, err := s.st.Q.ListWithheldAmong(ctx, refs)
 	if err != nil || len(held) > 0 {
 		s.revokeDelivered(t.id, t.orbID, held)
@@ -350,6 +355,9 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 		s.warnOwner(t.id, note)
 		refs = slices.DeleteFunc(refs, func(r string) bool { return slices.Contains(held, r) })
 		images = frameImageRefs(frame)
+	}
+	if typ == "steer_subagent" { // 它不进主会话的队列
+		return frame, s.noteSteerLocked(ctx, t, frame, refs, len(images), p)
 	}
 	if len(refs) > 0 || len(images) > 0 {
 		m := sentMessage{text: strings.TrimSpace(frameText(frame)), imageRefs: images, refs: refs}
@@ -404,9 +412,12 @@ func (s *Service) recallWithheld(threadID string) {
 	t.mu.Lock()
 	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady && (!t.settled || len(t.sentRefs) > 0)
 	t.mu.Unlock()
-	if pending {
-		s.go_(func(ctx context.Context) { s.recallQueued(ctx, t) })
-	}
+	s.go_(func(ctx context.Context) {
+		s.revokeSteered(ctx, t)
+		if pending {
+			s.recallQueued(ctx, t)
+		}
+	})
 }
 
 type coreQueued struct {

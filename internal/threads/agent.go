@@ -292,6 +292,8 @@ type pendingCmd struct {
 	beforeSend func(t *thread, line []byte)
 	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
 	unattended bool
+	// steerKey 是给子 agent 的插话的登记（见 withheld_subagent.go）。
+	steerKey string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -1428,6 +1430,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		dropInputLocked(t, env.ID) // 没被受理：不会作为 user 输入出现
 	}
 	answerInputLocked(t, env.ID, r.Success)
+	if !r.Success {
+		s.dropSteer(p)
+	}
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1549,6 +1554,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
+			s.dropSteer(p)
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)

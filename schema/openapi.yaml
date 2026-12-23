@@ -2274,6 +2274,25 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/AttachmentList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/subagents/{subagentId}/steers:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: subagentId
+        in: path
+        required: true
+        schema: { type: string, maxLength: 200 }
+    get:
+      tags: [threads]
+      operationId: listSubagentSteers
+      summary: 主人给一个子 agent 发过的插话（按发出时间）
+      description: 已被受理的都在，不区分子 agent 读没读到：读到的会出现在它的转录里。线程不存在 → 404 `thread_not_found`；没有发过、没有这个子 agent 都是空列表。
+      responses:
+        '200':
+          description: 插话列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubagentSteerList' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/refs/resolve:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -21445,10 +21464,31 @@ components:
           type: string
           enum: [source_matched, source_ambiguous, source_unmatched]
           description: 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+        sentToSubagents:
+          type: array
+          description: 只在登记打码副本的应答里：之前已随插话收到没有遮住的版本的子 agent（id）。发给子 agent 的收不回来
+          items: { type: string }
         rev: { type: integer, format: int64, description: 记录的版本，只增不减；客户端丢弃比手上旧的 }
         items:
           type: array
           items: { $ref: '#/components/schemas/WithheldAttachment' }
+    SubagentSteer:
+      type: object
+      description: 主人给子 agent 的一条插话
+      required: [key, message, images, createdAt, redacted]
+      properties:
+        key: { type: string }
+        message: { type: string, description: 发给子 agent 的正文，含附件块 }
+        images: { type: integer, description: 内联图片数 }
+        createdAt: { type: integer, format: int64 }
+        redacted: { type: boolean, description: 里面的图片之后又打了码，发出去的这一份没有遮住 }
+    SubagentSteerList:
+      type: object
+      required: [steers]
+      properties:
+        steers:
+          type: array
+          items: { $ref: '#/components/schemas/SubagentSteer' }
     AttachmentRefsError:
       type: object
       description: 点名附件的错误（`attachment_withheld`、登记不可发送时的 `attachment_not_found`）；`attachmentIds` 只含请求里给出的 id
