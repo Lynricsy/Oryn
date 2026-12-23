@@ -35,6 +35,7 @@ import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard, withTitleCard } from "../../lib/title";
 import { useBreakpoint, useViewportSegments } from "../../lib/viewport";
 import { deleteThread, patchThread, renameThread } from "../../state/actions";
+import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex, useThread } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { BrowserRelayChip } from "../BrowserRelayControl";
@@ -42,7 +43,6 @@ import { boxThreadLabel } from "../boxes/box-model";
 import { PrChip, prRepoLabel } from "../github/PrChip";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
-import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
@@ -320,21 +320,31 @@ export type ScheduleTarget =
 
 /**
  * 线程的全部操作（宽页头的 More Actions 与手机标题菜单共用）：菜单项按宽页头菜单的顺序排，`key` 稳定（手机菜单按 key 取用、重排）。
- * `act` 包一层错误收集（失败文案进 `error`）；`dialogs` 是操作要用的定时 / 归档对话框，调用方渲染。
+ * `act` 包一层错误收集（失败文案进 `error`）；`archiveDialog` 由调用方渲染。
  */
 export function useThreadActions(threadId: string): {
 	items: MenuItem[];
 	act: (fn: () => Promise<unknown>) => () => void;
 	error: string | null;
 	openSchedule: (target: ScheduleTarget) => void;
-	dialogs: ReactNode;
+	archiveDialog: ReactNode;
 } {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const thread = useThread(threadId, (s) => s.thread);
 	const swapBlocked = swapBlock(useOrbOf(threadId));
 	const [error, setError] = useState<string | null>(null);
-	const [scheduleOpen, setScheduleOpen] = useState<ScheduleTarget | null>(null);
+	// 宽、窄两种页头随断点互换，定时对话框不能放在页头里
+	const openSchedule = (target: ScheduleTarget) =>
+		openShellDialog(
+			target.mode === "thread"
+				? { kind: "schedule", target: { mode: "thread", threadId } }
+				: {
+						kind: "schedule",
+						scheduleId: target.id,
+						target: { mode: "new_thread" },
+					},
+		);
 	const act = (fn: () => Promise<unknown>) => () => {
 		setError(null);
 		fn().catch((e: unknown) =>
@@ -385,7 +395,7 @@ export function useThreadActions(threadId: string): {
 			icon: "clock",
 			label: t("thread.schedule"),
 			disabled: Boolean(thread?.archivedAt),
-			onSelect: () => setScheduleOpen({ mode: "thread" }),
+			onSelect: () => openSchedule({ mode: "thread" }),
 		},
 		{
 			key: "archive",
@@ -549,25 +559,7 @@ export function useThreadActions(threadId: string): {
 			},
 		},
 	];
-	const dialogs = (
-		<>
-			{scheduleOpen?.mode === "thread" && (
-				<ScheduleDialog
-					target={{ mode: "thread", threadId }}
-					onClose={() => setScheduleOpen(null)}
-				/>
-			)}
-			{scheduleOpen?.mode === "new_thread" && (
-				<ScheduleDialog
-					scheduleId={scheduleOpen.id}
-					target={{ mode: "new_thread" }}
-					onClose={() => setScheduleOpen(null)}
-				/>
-			)}
-			{archiveDialog}
-		</>
-	);
-	return { items, act, error, openSchedule: setScheduleOpen, dialogs };
+	return { items, act, error, openSchedule, archiveDialog };
 }
 
 /**
@@ -611,7 +603,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 	const hue = threadHue(thread?.color);
 	const [editing, setEditing] = useState<string | null>(null);
 	const space = useThreadSpace(thread?.spaceId);
-	const { items, act, error, openSchedule, dialogs } =
+	const { items, act, error, openSchedule, archiveDialog } =
 		useThreadActions(threadId);
 	const isRunner = orb?.kind === "runner";
 	// iPhone Duo 竖栏在时树、信息面板、更多这三个进竖栏（Rail.tsx），页头只留标题与状态
@@ -887,7 +879,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 				</>
 			)}
 			{chromeRight && <WindowControls side="right" className="ml-1" />}
-			{dialogs}
+			{archiveDialog}
 		</header>
 	);
 });

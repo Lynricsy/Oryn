@@ -114,7 +114,8 @@ export function CompactThreadHeader({
 	const space = useThreadSpace(thread?.spaceId);
 	const runSchedule = useSchedule(thread?.scheduleRun?.scheduleId);
 	const { cost } = useSessionCost(threadId);
-	const { items, error, openSchedule, dialogs } = useThreadActions(threadId);
+	const { items, error, openSchedule, archiveDialog } =
+		useThreadActions(threadId);
 	const [open, setOpen] = useState(false);
 	const [pullDetail, setPullDetail] = useState<PullRef | null>(null);
 	// 页头在切线程（返回 / 前进）时被复用：标题菜单是上一个线程的，立刻收起（渲染期重置，不留一帧旧菜单）
@@ -603,7 +604,7 @@ export function CompactThreadHeader({
 			{/* iPhone Duo 竖栏在时视图菜单登记进竖栏、这里不画（ThreadViewMenu），侧栏钮由竖栏顶上的开关取代 */}
 			{viewMenu}
 			{chromeRight && <WindowControls side="right" className="ml-1" />}
-			{dialogs}
+			{archiveDialog}
 			{detailPull && (
 				<PullDetailDialog
 					threadId={threadId}
