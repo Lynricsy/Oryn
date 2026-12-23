@@ -453,6 +453,7 @@ func (l *streamListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127,
 
 // ---- orbd 运行时 ----
 
+// startRuntime 起一个已配置过的 orbd：显示栈与 dockerd 不等 setup.run / resume.run。
 func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 	t.Helper()
 	rt, _ := startStoppableRuntime(t, cp, mutate)
@@ -461,6 +462,22 @@ func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 
 // startStoppableRuntime 同 startRuntime，另返回停掉它的函数（可重复调用，测试结束时也会调用）。
 func startStoppableRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) (rt *Runtime, stop func()) {
+	t.Helper()
+	rt, stop = runRuntime(t, cp, mutate)
+	rt.dockerdOn.open()
+	rt.desktopOn.open()
+	return rt, stop
+}
+
+// startQuiet 起一个刚连上、还没收到 setup.run / resume.run 的 orbd（保存工作区时唤醒的 orb 就是这样）。
+func startQuiet(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
+	t.Helper()
+	rt, _ := runRuntime(t, cp, mutate)
+	return rt
+}
+
+// runRuntime 起一个 orbd 并在后台运行，返回它与停掉它的函数。
+func runRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) (rt *Runtime, stop func()) {
 	t.Helper()
 	cfg := Config{
 		URL:             cp.srv.URL,

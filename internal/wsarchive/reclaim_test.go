@@ -31,7 +31,7 @@ import (
 const day = 24 * time.Hour
 
 // fakeLife 实现 ReclaimOrbs：直接改 orbs 行的状态并记录调用；DeleteIf 在一个事务里跑删盘提交的复核，通过才进入 deleting。
-// 唤醒时模拟 orbd 的 hello（同 orbs 收到 hello 时的落库：版本与「不支持工作区归档」标记），再进入 ready。
+// 唤醒时模拟 orbd 的 hello（同 orbs 收到 hello 时的落库：版本与「不支持工作区归档」标记），再停在 connecting。
 type fakeLife struct {
 	st *store.Store
 	mu sync.Mutex
@@ -79,19 +79,26 @@ func (f *fakeLife) Wake(_ context.Context, orbID string) error {
 	hook := f.onWake
 	f.mu.Unlock()
 	f.hello(orbID)
-	f.setState(orbID, orbs.StateReady)
+	f.setState(orbID, orbs.StateConnecting) // 归档行在：连上之后停在 connecting（internal/orbs/hold.go）
 	if hook != nil {
 		hook(orbID)
 	}
 	return nil
 }
 
-func (f *fakeLife) Pause(_ context.Context, orbID, mode string) error {
+func (f *fakeLife) StopForArchive(_ context.Context, orbID string) error {
 	f.mu.Lock()
-	f.pauses = append(f.pauses, orbID+" "+mode)
+	f.pauses = append(f.pauses, orbID+" stop")
 	f.mu.Unlock()
 	f.setState(orbID, orbs.StateStopped)
 	return nil
+}
+
+// Resume 让搁置的 orb 进入 ready；归档还在进行时不该被调用。
+func (f *fakeLife) Resume(orbID string) {
+	if h, err := f.st.Q.OrbWorkspaceHold(context.Background(), orbID); err == nil && h == "" {
+		f.setState(orbID, orbs.StateReady)
+	}
 }
 
 var errDecline = errors.New("declined")
@@ -193,6 +200,14 @@ func (e *reclaimEnv) exec(q string, args ...any) {
 	e.t.Helper()
 	_, err := e.st.DB.ExecContext(e.ctx, q, args...)
 	require.NoError(e.t, err)
+}
+
+// held 报告 orb 是否因为正在保存工作区而搁置。
+func (e *reclaimEnv) held(orbID string) bool {
+	e.t.Helper()
+	h, err := e.st.Q.OrbWorkspaceHold(e.ctx, orbID)
+	require.NoError(e.t, err)
+	return h == "source"
 }
 
 func (e *reclaimEnv) orbState(id string) string {
@@ -429,9 +444,9 @@ func TestReclaimUserActivity(t *testing.T) {
 	assert.False(t, e.svc.AbortReclaim(e.ctx, srcOrb), "没有回收在跑")
 	var aborted bool
 	e.life.onWake = func(orbID string) {
-		assert.True(t, e.svc.Reclaiming(orbID), "唤醒时维护标记已在")
+		assert.True(t, e.held(orbID), "唤醒时维护标记已在")
 		aborted = e.svc.AbortReclaim(e.ctx, orbID)
-		assert.False(t, e.svc.Reclaiming(orbID), "取消返回时维护标记已撤")
+		assert.False(t, e.held(orbID), "取消返回时维护标记已撤")
 	}
 	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	assert.True(t, aborted)
@@ -583,18 +598,18 @@ func TestReclaimRestartInterrupted(t *testing.T) {
 	assert.Empty(t, e.dirFiles())
 }
 
-// Reclaiming 不分用途：热换（transfer）的导出同样是维护中；AbortReclaim 不动它。
+// 维护标记不分用途：热换（transfer）的导出同样是维护中；AbortReclaim 不动它。
 func TestReclaimTransferMaintenance(t *testing.T) {
 	e := newReclaimEnv(t)
 	a, err := e.svc.Begin(e.ctx, srcOrb, PurposeTransfer)
 	require.NoError(t, err)
-	assert.True(t, e.svc.Reclaiming(srcOrb))
+	assert.True(t, e.held(srcOrb))
 	assert.False(t, e.svc.AbortReclaim(e.ctx, srcOrb))
 	got, err := e.svc.Get(e.ctx, a.ID)
 	require.NoError(t, err)
 	assert.Equal(t, StateExporting, got.State)
 	require.NoError(t, e.svc.Release(e.ctx, a.ID))
-	assert.False(t, e.svc.Reclaiming(srcOrb))
+	assert.False(t, e.held(srcOrb))
 	_, err = e.st.Q.GetActiveArchiveByOrb(e.ctx, srcOrb)
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
