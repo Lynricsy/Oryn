@@ -6173,6 +6173,8 @@
 			"failedClosed": "Your change to the page element wasn't saved: {{reason}}. Enter select mode to retry.",
 			"pick": "Click an element on the page to edit it",
 			"fill": "Apply to selected element",
+			"fillStale": "The selected element is from an older version. Select it again on the page before applying.",
+			"fillUnsaved": "The selected element has unsaved changes that this would overwrite. Resolve those first, or select another element.",
 			"retry": "Retry",
 			"discard": "Discard",
 			"title": "Edit element",

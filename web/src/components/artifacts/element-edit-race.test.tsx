@@ -8,7 +8,10 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ParentMessage } from "../../../sandbox/runtime/messages";
 import type { Schemas } from "../../api/client";
-import { sourceTextAt } from "../../lib/artifacts/editable";
+import {
+	MAX_EDIT_TEXT_RUNES,
+	sourceTextAt,
+} from "../../lib/artifacts/editable";
 import { realtime } from "../../realtime/socket";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { ArtifactViewer } from "./ArtifactViewer";
@@ -485,6 +488,123 @@ describe("没存上的改动", () => {
 		await tick(1000);
 		expect(source()).toBe(theirs.replace("第一条", "我的字"));
 		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("两处都没存上、没有重新选中就点「填到当前元素」：不盖掉另一处的字，两份各自填回原处", async () => {
+		rtt = 400;
+		const { page } = await open();
+		const theirs = HTML.replace("<ul>", "<ul>\n<li>别人加的</li>");
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		page.pick("li", 1);
+		await tick(10);
+		type("乙的字");
+		act(() => push(theirs));
+		await tick(4000);
+		const list = () => screen.getByTestId("edit-unsaved").textContent;
+		expect(list()).toContain("甲的字");
+		expect(list()).toContain("乙的字");
+		// 当前元素仍是旧版本里的第二条
+		for (const b of screen.getAllByRole("button", { name: "填到当前元素" })) {
+			fireEvent.click(b);
+			await tick(2000);
+			expect(list()).toContain("甲的字");
+			expect(list()).toContain("乙的字");
+			expect((b as HTMLButtonElement).disabled).toBe(true);
+		}
+		expect(screen.getByTestId("edit-fill-blocked").textContent).toBe(
+			"选中的元素是旧版本里的。先在页面上重新选中它，再填进去。",
+		);
+		expect(box().value).toBe("乙的字");
+		expect(source()).toBe(theirs);
+
+		page.pick("li", 1);
+		await tick(20);
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "填到当前元素" })[0] as HTMLElement,
+		);
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		fireEvent.click(screen.getByRole("button", { name: "填到当前元素" }));
+		await tick(2000);
+		expect(source()).toBe(
+			theirs.replace("第一条", "甲的字").replace("第二条", "乙的字"),
+		);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("当前元素有刚打的、在途的或没存上的字时不能填；存好之后才能填", async () => {
+		rtt = 400;
+		const { page } = await open();
+		const theirs = HTML.replace("<ul>", "<ul>\n<li>别人加的</li>");
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		act(() => push(theirs));
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		const fill = () =>
+			screen.getByRole("button", { name: "填到当前元素" }) as HTMLButtonElement;
+		expect(fill().disabled).toBe(false);
+
+		failures = ["network"];
+		type("乙的字");
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		expect(fill().disabled).toBe(true);
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		expect(requests.at(-1)?.body.text).toBe("乙的字");
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		await tick(1000);
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain("乙的字");
+		expect(screen.getByTestId("edit-fill-blocked").textContent).toContain(
+			"当前元素还有没保存的改动",
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await tick(1000);
+		expect(source()).toBe(theirs.replace("第二条", "乙的字"));
+		expect(fill().disabled).toBe(false);
+		expect(screen.queryByTestId("edit-fill-blocked")).toBeNull();
+	});
+
+	it("当前元素的字超长、存不了：不能填，字还在", async () => {
+		rtt = 150;
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		act(() => push(HTML.replace("<ul>", "<ul>\n<li>别人加的</li>")));
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		const long = "长".repeat(MAX_EDIT_TEXT_RUNES + 1);
+		type(long);
+		fireEvent.click(screen.getByRole("button", { name: "填到当前元素" }));
+		await tick(2000);
+		expect(box().value).toBe(long);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain("甲的字");
+	});
+
+	it("放弃没存上的改动时，之后又打的字照样保存、留在框里", async () => {
+		failures = ["network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条新");
+		await tick(1000);
+		type("第一条新，又写一段");
+		fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+		expect(box().value).toBe("第一条新，又写一段");
+		await tick(2000);
+		expect(box().value).toBe("第一条新，又写一段");
+		expect(source()).toBe(HTML.replace("第一条", "第一条新，又写一段"));
 	});
 
 	it("关掉面板后才失败：提示，再进选择模式还能重试", async () => {

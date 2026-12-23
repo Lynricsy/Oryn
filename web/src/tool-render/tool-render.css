@@ -777,6 +777,21 @@
 	white-space: pre;
 }
 
+/* 虚拟列表的行是绝对定位的，撑不开容器：用看不见的最宽一行定宽，底色铺满整个横向滚动范围 */
+.tv-diff[data-widest] {
+	width: max-content;
+	min-width: 100%;
+}
+
+.tv-diff[data-widest]::before {
+	display: block;
+	overflow: hidden;
+	height: 0;
+	padding: 0 10px;
+	content: attr(data-widest);
+	white-space: pre;
+}
+
 .tv-diff-row--add {
 	background: color-mix(in oklab, var(--tv-ok) 12%, transparent);
 	color: color-mix(in oklab, var(--tv-ok) 55%, var(--tv-fg));

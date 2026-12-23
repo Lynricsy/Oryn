@@ -7,6 +7,7 @@
  * - 保存队列在 `element-edits.ts`：每次保存绑定发起时的元素，返回后不动当前的选中、焦点与输入。
  * - 表单跟着元素走：页面重载后同一个元素带着新偏移回来时表单不重建，正在输入的字还在。
  * - 没存上的改动（请求失败，或 409：文件在别处改过）列在面板里，可以重试、填到当前选中的元素、复制或放弃。
+ *   当前元素选中于旧版本、或它自己还有没落成版本的改动时不能填，两份都留着：填进去会盖掉当前元素的那一份。
  *
  * 只有跟随最新版本、不在回收站、且元素带本次响应源码标记（`src` 非空）时可编辑，否则显示原因。
  */
@@ -51,6 +52,7 @@ import {
 	dropUnsaved,
 	type ElementChange,
 	type ElementRef,
+	isEditing,
 	mergeChange,
 	rebase,
 	refOf,
@@ -184,10 +186,19 @@ export function EditPanel({
 	else if (selection.src === null) body = t("artifacts.edit.scripted");
 	const editable = body === undefined && selection && form.el;
 
+	/** 当前元素现在为什么不能填；`null` = 能填。点按时重新算，不用渲染时的结果。 */
+	const fillBlock = (el: ElementRef): "stale" | "unsaved" | null =>
+		// 刚冲突过的元素也是旧版本的：`version` 可能还没更新到
+		rebase(artifactId, el).version < version ||
+		unsaved.some((x) => x.error === null && sameElement(artifactId, x.el, el))
+			? "stale"
+			: isEditing(artifactId, el)
+				? "unsaved"
+				: null;
+	const blocked = editable && form.el ? fillBlock(form.el) : null;
+
 	const fill = (x: UnsavedEdit) => {
-		if (!editable || !form.el) return;
-		// 表单里刚打的字先交出去，再用这条改动盖上
-		flush.current?.();
+		if (!editable || !form.el || fillBlock(form.el)) return;
 		dropUnsaved(artifactId, x.id);
 		save(form.el, x.change);
 		rebuildForm();
@@ -195,6 +206,8 @@ export function EditPanel({
 	const discard = (x: UnsavedEdit) => {
 		dropUnsaved(artifactId, x.id);
 		if (!form.el || !sameElement(artifactId, x.el, form.el)) return;
+		// 之后又打的字不在这一条里：先交出去保存，重建的表单接着它显示
+		flush.current?.();
 		post?.({ kind: "preview-reset" });
 		rebuildForm();
 	};
@@ -246,13 +259,24 @@ export function EditPanel({
 					data-testid="edit-unsaved"
 					className="flex max-h-48 shrink-0 flex-col gap-3 overflow-y-auto border-border border-t px-3 py-2.5 text-xs"
 				>
+					{blocked && unsaved.some((x) => x.error === null) && (
+						<li data-testid="edit-fill-blocked" className="text-muted">
+							{t(
+								blocked === "stale"
+									? "artifacts.edit.fillStale"
+									: "artifacts.edit.fillUnsaved",
+							)}
+						</li>
+					)}
 					{unsaved.map((x) => (
 						<UnsavedItem
 							key={x.id}
 							item={x}
 							onRetry={() => save(x.el, {})}
 							onFill={
-								editable && (x.change.text === undefined || selection.textOnly)
+								editable &&
+								!blocked &&
+								(x.change.text === undefined || selection.textOnly)
 									? () => fill(x)
 									: undefined
 							}
@@ -386,8 +410,9 @@ function ElementForm({
 	const pending = useRef<ElementChange>({});
 	const composing = useRef(false);
 	const timer = useRef<number | undefined>(undefined);
-	const live = useRef({ artifactId, post, save, el });
-	live.current = { artifactId, post, save, el };
+	const tooLong = text.kind === "ready" && !validEditText(text.value);
+	const live = useRef({ artifactId, post, save, el, tooLong });
+	live.current = { artifactId, post, save, el, tooLong };
 
 	const flush = useRef(() => {
 		clearTimeout(timer.current);
@@ -395,7 +420,8 @@ function ElementForm({
 		const change = pending.current;
 		if (!change.style && change.text === undefined) return;
 		pending.current = {};
-		setTyping(live.current.artifactId, false);
+		// 超长的文字存不了，但仍是没保存的输入
+		setTyping(live.current.artifactId, live.current.tooLong);
 		live.current.save(live.current.el, change);
 	});
 
@@ -405,9 +431,10 @@ function ElementForm({
 		flushRef.current = f;
 		return () => {
 			f();
+			setTyping(artifactId, false);
 			if (flushRef.current === f) flushRef.current = null;
 		};
-	}, [flushRef]);
+	}, [flushRef, artifactId]);
 
 	// 帧重载后页面重新选中同一元素：它显示的是已保存的版本，把还没落成版本的改动重新预览上去
 	useEffect(() => {
@@ -472,7 +499,10 @@ function ElementForm({
 
 	const changeText = (value: string) => {
 		setText({ kind: "ready", value });
-		if (!validEditText(value)) return;
+		if (!validEditText(value)) {
+			setTyping(artifactId, true);
+			return;
+		}
 		edit({ text: value });
 	};
 
@@ -524,8 +554,6 @@ function ElementForm({
 			</span>
 		</Field>
 	);
-
-	const tooLong = text.kind === "ready" && !validEditText(text.value);
 
 	return (
 		// 输入会自动保存、失败时也留着，离开页面不必为它再问
