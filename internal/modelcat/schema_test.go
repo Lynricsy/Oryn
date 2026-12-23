@@ -205,7 +205,7 @@ func TestParseSchemaResponse(t *testing.T) {
 
 // 用真实 Core 跑一次。
 func TestSettingsSchemaRealOmp(t *testing.T) {
-	omp := coretest.Omp(t, "../..")
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	c := New(Config{OmpPath: omp}, newHome(t), nil)
 	start := time.Now()
 	s, err := c.SettingsSchema(t.Context())

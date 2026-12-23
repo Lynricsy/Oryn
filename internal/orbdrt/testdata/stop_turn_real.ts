@@ -108,7 +108,7 @@ async function start(): Promise<void> {
 	frames = [];
 	child = Bun.spawn([omp, "--mode", "rpc-ui", "--cwd", work, "-e", ext, "--model", "fake/fake-model"], {
 		cwd: work,
-		env: { HOME: home, PATH: process.env.PATH ?? "", PI_AUTO_QA: "0" },
+		env: { HOME: home, PATH: process.env.PATH ?? "", PI_AUTO_QA: "0", PI_NATIVES_DIR: process.env.PI_NATIVES_DIR ?? "" },
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",
