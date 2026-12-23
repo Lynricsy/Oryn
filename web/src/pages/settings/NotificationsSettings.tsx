@@ -84,6 +84,7 @@ import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
+import { changedOnly, type Patch } from "../../lib/patch";
 import {
 	needsHomeScreen,
 	pushRegistration,
@@ -503,20 +504,23 @@ function ChannelDialog({
 	const submit = async (e: FormEvent) => {
 		e.preventDefault();
 		if (!valid) return;
-		const base = {
-			name: form.name.trim(),
-			events: form.events,
-			locale: form.locale,
-		};
+		const baseOf = ({ name, events, locale }: FormState) => ({
+			name: name.trim(),
+			events,
+			locale,
+		});
 		const res = target
 			? await update.mutateAsync({
 					id: target.id,
-					patch: { ...base, ...(config ? { [kind]: config } : {}) },
+					patch: {
+						...changedOnly(baseOf(form), baseOf(saved)),
+						...(config ? { [kind]: config } : {}),
+					},
 				})
 			: await create.mutateAsync({
 					kind,
 					enabled: true,
-					...base,
+					...baseOf(form),
 					[kind]: config,
 				});
 		if (settle(form, channel ? onClose : () => onCreated(res))) return;
@@ -1230,13 +1234,8 @@ function SummaryGroup(): ReactNode {
 	const model = saved?.model;
 	const thinking = saved?.thinkingLevel;
 	const selected = model ? modelKey(model) : undefined;
-	// 整体 PUT：清掉空的可选项（省略 = 不设）
-	const save = (patch: Partial<NotificationSummarySettings>) => {
-		if (!saved) return;
-		const next: NotificationSummarySettings = { ...saved, ...patch };
-		if (!next.model) delete next.model;
-		if (!next.thinkingLevel) delete next.thinkingLevel;
-		set.mutate(next);
+	const save = (patch: Patch<NotificationSummarySettings>) => {
+		if (saved) set.mutate(patch);
 	};
 	const pickerThinking: PickerThinking = {
 		value: (target) =>
@@ -1248,7 +1247,7 @@ function SummaryGroup(): ReactNode {
 			),
 		],
 		onChange: (target, level) => {
-			const thinkingLevel = level === "auto" ? undefined : level;
+			const thinkingLevel = level === "auto" ? null : level;
 			if (targetKey(target) === selected) {
 				save({ thinkingLevel });
 				return;
@@ -1324,9 +1323,7 @@ function SummaryGroup(): ReactNode {
 										size="sm"
 										variant="ghost"
 										disabled={set.isPending}
-										onClick={() =>
-											save({ model: undefined, thinkingLevel: undefined })
-										}
+										onClick={() => save({ model: null, thinkingLevel: null })}
 									>
 										{t("notifySettings.summary.modelReset")}
 									</Button>
@@ -1354,7 +1351,7 @@ function SummaryGroup(): ReactNode {
 													const picked = pickedModel(target);
 													if (!picked) return;
 													// 直接选模型行：换模型，不再单独指定档位
-													save({ model: picked, thinkingLevel: undefined });
+													save({ model: picked, thinkingLevel: null });
 													setPicking(false);
 												}}
 											/>

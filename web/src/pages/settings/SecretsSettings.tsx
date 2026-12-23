@@ -28,6 +28,7 @@ import {
 	GroupRow,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { ChatSecretsGroup } from "./ChatSecretsGroup";
 
@@ -49,6 +50,9 @@ function SecretDialog({
 	const [value, setValue] = useState("");
 	const [mode, setMode] = useState<Mode>(initial?.mode ?? "proxy");
 	const [hosts, setHosts] = useState(initial?.hosts?.join(", ") ?? "");
+	const draft = { name, value, mode, hosts };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 	const save = useMutation({
 		mutationFn: (body: Schemas["SecretPut"]) =>
 			unwrap(
@@ -64,7 +68,8 @@ function SecretDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			title={
 				initial
 					? t("secrets.updateTitle", { name: initial.name })
@@ -72,7 +77,7 @@ function SecretDialog({
 			}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
@@ -106,7 +111,12 @@ function SecretDialog({
 									}
 								: {}),
 						},
-						{ onSuccess: onClose },
+						{
+							onSuccess: () => {
+								// 途中又改过的留着
+								if (!settle(draft)) setSaved(draft);
+							},
+						},
 					);
 				}}
 			>

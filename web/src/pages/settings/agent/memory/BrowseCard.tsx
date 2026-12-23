@@ -47,9 +47,12 @@ export function BrowseCard(): ReactNode {
 
 	return (
 		<Group title={t("memoryPage.browse.title")}>
+			{projects.data && (
+				<MemoryError step="loadProjects" error={projects.error} />
+			)}
 			{projects.isPending ? (
 				<Spinner />
-			) : projects.error ? (
+			) : projects.isLoadingError ? (
 				<MemoryError step="loadProjects" error={projects.error} />
 			) : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.projects.empty")}</EmptyPanel>

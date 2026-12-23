@@ -38,6 +38,24 @@ func (s *Server) PutProactiveSettings(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// PatchProactiveSettings 对应 `PATCH assistant/proactive`：主人只改出现的字段。
+func (s *Server) PatchProactiveSettings(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	edit, ok := decodeSettingsPatch[apigen.ProactiveSettings](w, r)
+	if !ok {
+		return
+	}
+	out, err := svc.EditProactiveSettings(r.Context(), edit)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListProactivePrefsVersions 对应 `GET assistant/proactive/versions`：主动偏好被覆盖前的最近 10 版。
 func (s *Server) ListProactivePrefsVersions(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.coordSvc(w)

@@ -1,8 +1,8 @@
 /**
  * 「主动消息」对话框（M55，从后台研究分组标题行的「⋯」菜单打开，平时不占页面）：
  * - 「过去 24 小时用量」一块托盘：普通推送、紧急推送、对话跟进三行，左边名字与说明，右边是用量（数字 + 细进度条）和上限调节器（− / 数值 / +）；
- * - 「主动偏好」：全局一份的文字（主人与助手都能改，留最近 10 版），标题行右侧「历史」打开版本列表，「恢复这一版」= 用该文字整体 PUT。
- * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限点 − / + 立即保存，或直接输入、在失焦或回车时保存；偏好点保存，
+ * - 「主动偏好」：全局一份的文字（主人与助手都能改，留最近 10 版），标题行右侧「历史」打开版本列表，「恢复这一版」= 只把偏好改成该文字。
+ * 每次只提交改过的字段；请求进行中先显示要改成的值。上限点 − / + 立即保存，或直接输入、在失焦或回车时保存；偏好点保存，
  * 没保存就关对话框先确认（`lib/dialog-draft.ts`）。
  */
 import {
@@ -19,11 +19,10 @@ import {
 	PROACTIVE_FOLLOWUP_MAX,
 	PROACTIVE_PREFS_LIMIT,
 	type ProactivePrefsVersion,
-	type ProactiveSettings,
 	type ProactiveSettingsEnvelope,
+	usePatchProactiveSettings,
 	useProactivePrefsVersions,
 	useProactiveSettings,
-	usePutProactiveSettings,
 } from "../../api/proactive-queries";
 import { Meter } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -36,6 +35,7 @@ import {
 } from "../../components/ui/primitives";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
+import { withEdit } from "../../lib/patch";
 
 /** 三个每日上限，按显示顺序：设置字段、用量字段、上限的最大值。 */
 const LIMITS = [
@@ -95,11 +95,10 @@ export function ProactiveDialog({
 			onClose={leave}
 			title={t("settings.proactive.title")}
 		>
+			<ErrorText error={envelope.error} />
 			{envelope.isPending ? (
 				<Spinner />
-			) : envelope.isError ? (
-				<ErrorText error={envelope.error} />
-			) : (
+			) : envelope.isLoadingError ? null : (
 				<ProactiveBody
 					envelope={envelope.data}
 					prefs={prefs}
@@ -107,12 +106,7 @@ export function ProactiveDialog({
 					onHistory={() => setHistory(true)}
 				/>
 			)}
-			{history && envelope.data && (
-				<HistoryDialog
-					current={envelope.data.settings}
-					onClose={() => setHistory(false)}
-				/>
-			)}
+			{history && <HistoryDialog onClose={() => setHistory(false)} />}
 		</Dialog>
 	);
 }
@@ -130,13 +124,15 @@ function ProactiveBody({
 	onHistory: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutProactiveSettings();
+	const patch = usePatchProactiveSettings();
 	// 请求进行中先显示要改成的值
-	const current: ProactiveSettings =
-		(put.isPending && put.variables) || envelope.settings;
+	const current = withEdit(
+		envelope.settings,
+		patch.isPending ? patch.variables : undefined,
+	);
 	// 没在编辑的上限不在表里
 	const [drafts, setDrafts] = useState<Partial<Record<LimitKey, string>>>({});
-	const busy = put.isPending;
+	const busy = patch.isPending;
 	const prefsText = prefs ?? current.preferences;
 	const prefsCount = [...prefsText].length;
 	const prefsOver = prefsCount > PROACTIVE_PREFS_LIMIT;
@@ -162,16 +158,14 @@ function ProactiveBody({
 						const valid = /^\d+$/.test(text.trim()) && value <= max;
 						const commit = () => {
 							if (drafts[key] === undefined || !valid) return;
-							if (value !== current[key])
-								put.mutate({ ...current, [key]: value });
+							if (value !== current[key]) patch.mutate({ [key]: value });
 							setDrafts(({ [key]: _, ...rest }) => rest);
 						};
 						const step = (delta: number) => {
 							if (busy) return;
 							const next = Math.min(max, Math.max(0, current[key] + delta));
 							setDrafts(({ [key]: _, ...rest }) => rest);
-							if (next !== current[key])
-								put.mutate({ ...current, [key]: next });
+							if (next !== current[key]) patch.mutate({ [key]: next });
 						};
 						const used = envelope.usage[usage];
 						const cap = envelope.settings[key];
@@ -326,8 +320,8 @@ function ProactiveBody({
 							size="sm"
 							disabled={prefs === null || prefsOver || busy}
 							onClick={() =>
-								put.mutate(
-									{ ...current, preferences: prefsText },
+								patch.mutate(
+									{ preferences: prefsText },
 									{
 										// 保存途中又改过的留着
 										onSuccess: () =>
@@ -341,21 +335,15 @@ function ProactiveBody({
 					</span>
 				</div>
 			</section>
-			<ErrorText error={put.error} />
+			<ErrorText error={patch.error} />
 		</div>
 	);
 }
 
-/** 偏好文字的历史版本：选中看全文，「恢复这一版」用该文字整体 PUT。 */
-function HistoryDialog({
-	current,
-	onClose,
-}: {
-	current: ProactiveSettings;
-	onClose: () => void;
-}): ReactNode {
+/** 偏好文字的历史版本：选中看全文，「恢复这一版」把偏好改成该文字。 */
+function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutProactiveSettings();
+	const patch = usePatchProactiveSettings();
 	const q = useProactivePrefsVersions(true);
 	const [picked, setPicked] = useState<number | null>(null);
 	const items = q.data?.items ?? [];
@@ -376,15 +364,15 @@ function HistoryDialog({
 						<Button
 							variant="primary"
 							icon="undo"
-							disabled={put.isPending}
+							disabled={patch.isPending}
 							onClick={() =>
-								put.mutate(
-									{ ...current, preferences: chosen.text },
+								patch.mutate(
+									{ preferences: chosen.text },
 									{ onSuccess: onClose },
 								)
 							}
 						>
-							{put.isPending && <Spinner size={12} />}
+							{patch.isPending && <Spinner size={12} />}
 							{t("settings.proactive.restore")}
 						</Button>
 					)}
@@ -400,7 +388,7 @@ function HistoryDialog({
 				</p>
 				{q.isPending ? (
 					<Spinner />
-				) : q.isError ? (
+				) : q.isLoadingError ? (
 					<ErrorText error={q.error} />
 				) : items.length === 0 ? (
 					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
@@ -436,7 +424,7 @@ function HistoryDialog({
 						)}
 					</>
 				)}
-				<ErrorText error={put.error} />
+				<ErrorText error={patch.error} />
 			</div>
 		</Dialog>
 	);

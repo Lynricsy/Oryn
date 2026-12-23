@@ -277,7 +277,7 @@ const CASES: Case[] = [
 		field: label("主动偏好"),
 		save: "保存",
 		stays: true,
-		second: /^PUT .*\/assistant\/proactive$/,
+		second: /^PATCH .*\/assistant\/proactive$/,
 	},
 	{
 		name: "新建事项",

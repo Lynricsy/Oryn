@@ -11544,6 +11544,9 @@
 			"blank": "（空）",
 			"restore": "恢复这一版",
 			"restored": "已恢复备忘；恢复前的文本也留了一版。",
+			"discardTitle": "放弃没保存的备忘？",
+			"discardBody": "你正在写的备忘还没有保存，不在历史版本里，恢复旧版后会丢失。",
+			"discardAction": "放弃并恢复",
 			"openThread": "看对话"
 		}
 	},

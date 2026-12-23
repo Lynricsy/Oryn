@@ -73,9 +73,10 @@ export function ModelsCard(): ReactNode {
 	const q = useMemoryModels();
 	return (
 		<Group id="memory-models" title={t("memoryPage.models.title")}>
+			{q.data && <MemoryError step="loadModels" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadModels" error={q.error} />
 			) : (
 				<ModelsForm models={q.data} />
@@ -122,16 +123,17 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 		? t("memoryPage.models.followNamed", { name: defaultName })
 		: t("memoryPage.models.follow");
 
+	// 只交改过的用途
 	const save = () =>
 		put.mutate(
-			{
-				items: MEMORY_PURPOSES.map((purpose) => {
+			MEMORY_PURPOSES.filter((purpose) => form.edits[purpose]).map(
+				(purpose) => {
 					const { model, thinking } = draft[purpose];
 					if (!model) return { purpose };
 					const [providerKey, modelId] = JSON.parse(model) as [string, string];
 					return { purpose, providerKey, modelId, thinkingLevel: thinking };
-				}),
-			},
+				},
+			),
 			{ onSuccess: (next) => form.settle(form.edits, draftOf(next)) },
 		);
 

@@ -3,7 +3,7 @@
  * 放在组件外，换页、关面板、虚拟列表卸载之后回来接着写。只在内存里、不上传：刷新页面前由浏览器询问，会话结束时清掉。
  * 会同步到别的设备的线程输入框在 `composer-drafts.ts`，提问的回答在 `ask-drafts.ts`。
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { holdsOnUnload } from "../lib/leave-page";
@@ -51,4 +51,19 @@ export function useKeptDraft<T>(
 		[key, none],
 	);
 	return [key === null ? local : kept, set];
+}
+
+/**
+ * 草稿已经和服务端一致就丢掉：改回了原样，或已经存成但应答丢了、弹窗先关了。
+ * 留着的话，别处之后写的新内容会被这份旧草稿盖住。`saved` 还没取到时传 undefined。
+ */
+export function useDropSavedDraft(
+	draft: string | null,
+	saved: string | undefined,
+	setDraft: (next: (now: string | null) => string | null) => void,
+): void {
+	useEffect(() => {
+		if (draft !== null && draft === saved)
+			setDraft((now) => (now === draft ? null : now));
+	}, [draft, saved, setDraft]);
 }

@@ -96,11 +96,24 @@ export function useMemorySettings() {
 	});
 }
 
+/** 改开关或地址（空串 = 清空）：接口两项一起替换，没改的那项用提交前取到的最新值。 */
 export function usePutMemorySettings() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: Schemas["MemorySettingsUpdate"]) =>
-			unwrap(api.PUT("/api/v1/memory/settings", { body })),
+		mutationFn: async (patch: Partial<Schemas["MemorySettingsUpdate"]>) => {
+			const { enabled, hindsightUrl } = await unwrap(
+				api.GET("/api/v1/memory/settings"),
+			);
+			return unwrap(
+				api.PUT("/api/v1/memory/settings", {
+					body: {
+						enabled,
+						...(hindsightUrl ? { hindsightUrl } : {}),
+						...patch,
+					},
+				}),
+			);
+		},
 		onSuccess: (data) => {
 			qc.setQueryData(memoryQk.settings, data);
 			invalidateMemory(qc);
@@ -165,12 +178,24 @@ export function useMemoryModels() {
 /**
  * 模型卡与接口卡的 `.env` 片段都覆盖全部待部署的变化（各用途协议类型 + 重排模式，「我已重启」一起确认），
  * 所以改了其中一边，另一边的片段也要重新取。
+ * 只传改过的用途：接口整体替换，其余用途用提交前取到的最新值。
  */
 export function usePutMemoryModels() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: MemoryModelsUpdate) =>
-			unwrap(api.PUT("/api/v1/memory/models", { body })),
+		mutationFn: async (changed: MemoryModelsUpdate["items"]) => {
+			const latest = await unwrap(api.GET("/api/v1/memory/models"));
+			const items = latest.items.map(
+				({ purpose, followsDefault, providerKey, modelId, thinkingLevel }) =>
+					changed.find((c) => c.purpose === purpose) ??
+					(followsDefault
+						? { purpose }
+						: { purpose, providerKey, modelId, thinkingLevel }),
+			);
+			for (const c of changed)
+				if (!items.some((i) => i.purpose === c.purpose)) items.push(c);
+			return unwrap(api.PUT("/api/v1/memory/models", { body: { items } }));
+		},
 		onSuccess: (data) => {
 			qc.setQueryData(memoryQk.models, data);
 			void qc.invalidateQueries({ queryKey: memoryQk.endpoints });

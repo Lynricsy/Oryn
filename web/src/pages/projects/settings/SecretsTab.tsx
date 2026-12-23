@@ -39,7 +39,7 @@ import {
 	TextInput,
 } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
-import { useDialogDraft } from "../../../lib/dialog-draft";
+import { clearSent, useDialogDraft } from "../../../lib/dialog-draft";
 import { ENV_NAME_RE, parseDotenv } from "../../../lib/dotenv";
 import { formatRelative } from "../../../lib/format";
 import { useUnsaved } from "../../../lib/leave-page";
@@ -196,7 +196,8 @@ function AddCard({ projectId }: { projectId: string }): ReactNode {
 			putProjectSecret(projectId, draftName(draft), draftBody(draft)),
 		);
 		if (!ok) return;
-		setDraft(draftOf(undefined, draft.kind));
+		// 保存途中填的下一条留着
+		setDraft(clearSent(draft, draftOf(undefined, draft.kind)));
 		void qc.invalidateQueries({
 			queryKey: projectSecretKeys.list(projectId),
 		});
