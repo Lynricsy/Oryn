@@ -586,6 +586,18 @@ func TestRelayEndpointRequiresConsent(t *testing.T) {
 	assert.Equal(t, 2, e.up.count())
 }
 
+// 读不到同意记录：嵌入中转回可重试的 503 ai_consent_unavailable，上游 0 个请求。
+func TestRelayEndpointConsentUnavailable(t *testing.T) {
+	e := newRelayEnvWith(t, aiconsent.CheckerFunc(func(_ context.Context, id string) error {
+		return &aiconsent.UnavailableError{Recipient: id, Err: context.DeadlineExceeded}
+	}), http.DefaultClient)
+	e.endpoint(t, apigen.MemoryEndpointEmbed, "http://embed.example.com/emb", "qwen-embed", keyEmbed)
+	w := e.post(t, "embed/embeddings", "", e.token, map[string]any{"model": "oryn-embed", "input": []string{"你好"}})
+	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+	assert.Equal(t, aiconsent.CodeUnavailable, errCode(t, w))
+	assert.Zero(t, e.up.count())
+}
+
 // 已同意的嵌入接口 A 返回 307 指向 B：中转不跟随、也不把 3xx 交给 Hindsight（它会自己直连 B），B 收不到记忆文本。
 func TestRelayEndpointBlocksRedirect(t *testing.T) {
 	var bHits atomic.Int32

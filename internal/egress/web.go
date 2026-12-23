@@ -630,7 +630,7 @@ func denyWeb(w http.ResponseWriter, who, target string, err error) {
 }
 
 // serveConnect 处理 `CONNECT host:port`（M19 正向代理）：策略没有 Web 时 403；目标不是主人放行的内网服务时须主人
-// 已同意联网（aiconsent.WebRecipientID），否则 403 `ai_consent_required`，不拨号。
+// 已同意联网（aiconsent.WebRecipientID），否则 403 `ai_consent_required`（读不到同意记录时 503），不拨号。
 func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request) {
 	pol := h.R.Policy().Web
 	if pol != nil && !h.webConsented(w, pol, r.Host) {
@@ -648,8 +648,8 @@ func (h *Handler) serveForward(w http.ResponseWriter, r *http.Request, pol *WebP
 }
 
 // webConsented 判定正向代理的目标（host[:port]）能否发出：写在 AllowHosts 里、且是本机或内网主机名的目标
-// （主人放行的内网服务）不是第三方，直接放行；其余（公网目标）须主人已同意全局助手联网。拒绝时已写出 403
-// （正文含 ai_consent_required 与去处），不拨号。
+// （主人放行的内网服务）不是第三方，直接放行；其余（公网目标）须主人已同意全局助手联网。拒绝时已写出应答，不拨号：
+// 没有同意为 403（正文含 ai_consent_required 与去处），读不到同意记录为 503。
 func (h *Handler) webConsented(w http.ResponseWriter, pol *WebPolicy, hostport string) bool {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
@@ -659,7 +659,8 @@ func (h *Handler) webConsented(w http.ResponseWriter, pol *WebPolicy, hostport s
 		return true
 	}
 	if err := h.R.AIConsent(aiconsent.WebRecipientID); err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
+		status, _ := aiconsent.HTTPStatus(err)
+		http.Error(w, err.Error(), status)
 		return false
 	}
 	return true
