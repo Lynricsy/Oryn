@@ -53,6 +53,10 @@ type ReclaimOrbs interface {
 	DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error)
 	// HelloFeatures 返回当前已 hello 的 link 声明的特性；没有已 hello 的 link 时 ok 为假。
 	HelloFeatures(orbID string) (features []string, ok bool)
+	// Writing 报告 orb 是否有在途的主人写入；CloseWrites 在没有在途写入时关上写入口（之后的写入等到 OpenWrites）。
+	Writing(orbID string) bool
+	CloseWrites(orbID string) bool
+	OpenWrites(orbID string)
 }
 
 // Probes 是删盘前验收用的沙箱（*sandboxes.Service 满足）。
@@ -348,8 +352,9 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		s.backoff(orbID)
 	}
 
-	// 列候选与写维护标记之间有人唤醒了它（之后的唤醒由 AbortReclaim 取消）：不是失败，撤掉标记
-	if o, err := s.st.Q.GetOrb(ctx, orbID); err != nil || o.State != orbs.StateStopped {
+	// 列候选与写维护标记之间有人唤醒了它，或有写入在登记任务之前就进来了（正等着唤醒；之后的由 AbortReclaim 取消）：
+	// 不是失败，撤掉标记
+	if o, err := s.st.Q.GetOrb(ctx, orbID); err != nil || o.State != orbs.StateStopped || s.ro.Writing(orbID) {
 		if rerr := s.Release(bg, a.ID); rerr != nil {
 			slog.Warn("撤销回收的维护标记失败", "archive", a.ID, "err", rerr)
 		}
@@ -382,13 +387,21 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		fail(code, err)
 		return
 	}
-	deleted, err := s.ro.DeleteIf(bg, orbID, s.commitCheck(bg, a.ID, orbID, a.StartedAt))
+	// 写入从判定可用到应答都登记为在途，登记后随即置位 aborted：关上写入口时没有在途写入、aborted 也没有置位，
+	// 就没有写入落在导出之后；关上期间到来的写入等到删盘提交之后，看到的是删除中的 orb
+	deleted := false
+	if s.ro.CloseWrites(orbID) {
+		if !j.aborted.Load() {
+			deleted, err = s.ro.DeleteIf(bg, orbID, s.commitCheck(bg, a.ID, orbID, a.StartedAt))
+		}
+		s.ro.OpenWrites(orbID)
+	}
 	if err != nil {
 		fail(CodeVerifyFailed, fmt.Errorf("delete the orb: %w", err))
 		return
 	}
 	if !deleted {
-		// 期间有人用过（新消息、agent 活动、线程增删）或回收已被取消：不删盘，orb 照常
+		// 期间有人用过（新消息、agent 活动、写入、线程增删）或回收已被取消：不删盘，orb 照常
 		if !j.aborted.Load() {
 			if _, ferr := s.Fail(bg, a.ID, CodeUserActivity, "the orb was used while its workspace was being saved"); ferr != nil {
 				slog.Warn("记录回收失败时出错", "archive", a.ID, "err", ferr)

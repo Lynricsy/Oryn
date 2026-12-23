@@ -144,8 +144,14 @@ func (s *Service) pumpToOrb(c *deskConn, desk net.Conn) {
 		if err != nil {
 			return
 		}
+		done, err := s.o.BeginWrite(c.ctx, c.key.OrbID)
+		if err != nil {
+			return
+		}
 		s.o.TouchUserCoalesced(c.ctx, c.key.OrbID)
-		if _, err := desk.Write(data); err != nil {
+		_, err = desk.Write(data)
+		done()
+		if err != nil {
 			return
 		}
 	}
