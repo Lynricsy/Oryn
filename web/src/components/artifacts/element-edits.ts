@@ -305,6 +305,30 @@ export function saveElement(
 	});
 }
 
+/** 存不了的文字（超长）也留下来：与同一元素之前留下的合成一条，回到这个元素时接着改。 */
+export function keepText(
+	artifactId: string,
+	el: ElementRef,
+	text: string,
+	error: Error,
+): void {
+	// 刚随样式一起交出去的那次保存已经带着它，失败时自会留下
+	if (unsavedChange(artifactId, el)?.text === text) return;
+	const s = sessionOf(artifactId);
+	s.store.setState((st) => {
+		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
+		const change = [...earlier.map((x) => x.change), { text }].reduce(
+			mergeChange,
+		);
+		return {
+			unsaved: [
+				...st.unsaved.filter((x) => !earlier.includes(x)),
+				{ id: ++seq, el, change, error },
+			],
+		};
+	});
+}
+
 /** 从没保存的改动里拿走一条（放弃，或马上用它重新保存）。 */
 export function dropUnsaved(artifactId: string, id: number): void {
 	sessionOf(artifactId).store.setState((st) => ({

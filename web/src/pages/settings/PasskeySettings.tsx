@@ -9,6 +9,7 @@
  * 桌面壳与移动壳的 WebView 里没有可用的 Passkey：新增 Passkey 引导到系统浏览器（壳把 `target="_blank"` 交给系统）；
  * 已启用密码登录时其余操作照常用密码验证。用户在系统提示里取消（`NotAllowedError`）或关掉验证对话框都不算错误。
  */
+
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
@@ -54,6 +55,7 @@ import {
 	Reveal,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useMounted } from "../../lib/dialog-draft";
 
 type Passkey = Schemas["Passkey"];
 
@@ -89,12 +91,17 @@ function RenameDialog({
 }) {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
+	const mounted = useMounted();
 	const [name, setName] = useState(passkey.name);
 	const op = useCeremony();
 	const trimmed = name.trim();
 	const submit = async () => {
 		if (!trimmed || trimmed === passkey.name) return;
-		if (await op.run(() => renamePasskey(qc, passkey.id, trimmed))) onClose();
+		if (
+			(await op.run(() => renamePasskey(qc, passkey.id, trimmed))) &&
+			mounted.current
+		)
+			onClose();
 	};
 	return (
 		<Dialog
@@ -136,10 +143,12 @@ function RenameDialog({
 function AddDialog({ onClose }: { onClose: () => void }) {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
+	const mounted = useMounted();
 	const [name, setName] = useState(() => navigator.platform || "Passkey");
 	const op = useCeremony();
 	const submit = async () => {
-		if (await op.run(() => addPasskey(qc, name.trim()))) onClose();
+		if ((await op.run(() => addPasskey(qc, name.trim()))) && mounted.current)
+			onClose();
 	};
 	return (
 		<Dialog

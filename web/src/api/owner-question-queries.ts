@@ -3,11 +3,18 @@
  * 变化经 WS `owner_questions.changed` 推送，`useRealtimeOwnerQuestionsSync` 据此让清单失效，所以一处结卡，所有打开的页面
  * 都会撤掉；WS 每次重新连上时失效一次。回答与忽略都带卡片 id，每张卡只结一次，晚到的提交得到 409。
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import {
+	useMutation,
+	useMutationState,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { describeError } from "../components/ui/primitives";
 import { type RealtimeClient, realtime } from "../realtime/socket";
+import { dropAskDraft } from "../state/ask-drafts";
 import { showToast } from "../state/toasts";
 import { api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
@@ -25,6 +32,25 @@ export function useOwnerQuestions(): readonly OwnerQuestion[] {
 		queryFn: () => unwrap(api.GET("/api/v1/owner-questions")),
 	});
 	return q.data?.questions ?? NONE;
+}
+
+/** 清单取到过没有；没取到时不能断定某张卡已经结掉。 */
+export function useOwnerQuestionsLoaded(): boolean {
+	return useQuery({
+		queryKey: KEY,
+		staleTime: 30_000,
+		queryFn: () => unwrap(api.GET("/api/v1/owner-questions")),
+	}).isSuccess;
+}
+
+const SETTLE = ["settle-owner-question"] as const;
+
+/** 正在提交的卡片 id：可能先从清单里消失、应答后到。 */
+export function useSettlingOwnerQuestions(): readonly unknown[] {
+	return useMutationState({
+		filters: { mutationKey: SETTLE, status: "pending" },
+		select: (m) => m.options.mutationKey?.[1],
+	});
 }
 
 /** 在调 `realtime.connect()` 的应用壳里调用一次。 */
@@ -51,6 +77,7 @@ export function useSettleOwnerQuestion(q: OwnerQuestion) {
 	const qc = useQueryClient();
 	const { t } = useTranslation();
 	return useMutation({
+		mutationKey: [...SETTLE, q.id],
 		mutationFn: async (reply: OwnerQuestionReply) => {
 			const params = { path: { id: q.id } };
 			await unwrap(
@@ -65,6 +92,8 @@ export function useSettleOwnerQuestion(q: OwnerQuestion) {
 						}),
 			);
 		},
+		// 应答可能在卡片被收起之后才到，所以写在这里而不是 `mutate` 的回调里
+		onSuccess: () => dropAskDraft(q.threadId, q.id),
 		onError: (e) => showToast({ text: describeError(e, t), tone: "err" }),
 		onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
 	});

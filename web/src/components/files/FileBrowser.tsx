@@ -551,7 +551,8 @@ export function FileBrowser({
 				await loadDir(p);
 			}
 		});
-		if (ok) setDialog(null);
+		// 等的时候可能已经关掉它、开了另一个
+		if (ok) setDialog((d) => (d === dialog ? null : d));
 	};
 
 	const doDelete = async (entry: FileEntry) => {
@@ -562,7 +563,7 @@ export function FileBrowser({
 			if (selected && isWithin(selected, entry.path)) select(null);
 			await loadDir(parentPath(entry.path) || (rootPath ?? ""));
 		});
-		if (ok) setConfirmDelete(null);
+		if (ok) setConfirmDelete((e) => (e === entry ? null : e));
 	};
 
 	// 根标签放不下时（窄面板 / 手机）横向滚动：哪一侧还有标签，就在那一侧渐隐，提示可以滑；选中的标签滚进可视范围
