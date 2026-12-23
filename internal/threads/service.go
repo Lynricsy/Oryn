@@ -10,6 +10,7 @@ package threads
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,8 @@ type Sink interface {
 	PlanResolved(threadID string)
 	// AgentStatus 表示线程 agent 的进程状态变了（快照 agent.status 的增量）。
 	AgentStatus(threadID string, status apigen.AgentStatus)
+	// Turn 表示线程当前的回合变了（快照 agent.turn 的增量）；nil 表示没有回合在跑。
+	Turn(threadID string, turn *apigen.RunningTurn)
 	Orb(o apigen.Orb)
 	// TermOutput 是 terminal_output 帧（热路径，未持线程锁）：只发给开启了 term.watch 的连接，可丢弃。
 	TermOutput(threadID string, frame json.RawMessage)
@@ -179,6 +182,9 @@ type Service struct {
 	swapRunning map[string]bool
 
 	nextID atomic.Uint64
+	// turnPrefix / nextTurn 编控制面自己的回合标识（旧 Core，见 runturn.go）；前缀每个进程不同，重启前的标识不会撞上。
+	turnPrefix string
+	nextTurn   atomic.Uint64
 
 	events eventQueue
 
@@ -234,6 +240,7 @@ func (nopSink) LiveReset(string, bool)                  {}
 func (nopSink) TranscriptReset(string, int64)           {}
 func (nopSink) PlanResolved(string)                     {}
 func (nopSink) AgentStatus(string, apigen.AgentStatus)  {}
+func (nopSink) Turn(string, *apigen.RunningTurn)        {}
 func (nopSink) Orb(apigen.Orb)                          {}
 func (nopSink) TermOutput(string, json.RawMessage)      {}
 func (nopSink) TermLagged(string)                       {}
@@ -253,6 +260,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
+		turnPrefix:  "cp-" + rand.Text()[:8] + "-",
 		threads:     map[string]*thread{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
@@ -554,6 +562,12 @@ type thread struct {
 	// 生效的配置变化（M13 6.3，见 apply.go）。agent 退出时都清空。
 	reloadPending  bool
 	restartReasons []string
+	// turn 是当前回合（runturn.go）；turnCore 为真表示在跑的 Core 自己发放并核对回合标识。stopTicket / stopTicketID 是
+	// 最近签发、还没用掉的强制停止票。
+	turn         activeTurn
+	turnCore     bool
+	stopTicket   *stopTicket
+	stopTicketID string
 	// variant 是 orbd 在最近一次 agent.start 应答里报回的启动变体（M26；幂等应答时是已有监督器的那个）；variantKnown
 	// 为真表示这份回报属于当前的 agent.start（发起新的 agent.start 时置假，应答到达后置真）。新的 agent.start 不清 variant：
 	// 宿主工具的放行按最近一次回报判断，宁可多拦。

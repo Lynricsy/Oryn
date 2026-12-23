@@ -1519,13 +1519,14 @@ type Snapshot struct {
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。
 type AgentSnapshot struct {
-	Status       apigen.AgentStatus `json:"status"`
-	Working      bool               `json:"working"`
-	State        json.RawMessage    `json:"state,omitempty"`
-	Queue        json.RawMessage    `json:"queue,omitempty"`
-	PendingUI    []json.RawMessage  `json:"pendingUi"`
-	DisplayUI    []json.RawMessage  `json:"displayUi"`
-	PlanProposal json.RawMessage    `json:"planProposal,omitempty"`
+	Status       apigen.AgentStatus  `json:"status"`
+	Turn         *apigen.RunningTurn `json:"turn,omitempty"`
+	Working      bool                `json:"working"`
+	State        json.RawMessage     `json:"state,omitempty"`
+	Queue        json.RawMessage     `json:"queue,omitempty"`
+	PendingUI    []json.RawMessage   `json:"pendingUi"`
+	DisplayUI    []json.RawMessage   `json:"displayUi"`
+	PlanProposal json.RawMessage     `json:"planProposal,omitempty"`
 	// ComposerPrediction 为空时省略（规格：没有预测）。
 	ComposerPrediction []string          `json:"composerPrediction,omitempty"`
 	Subagents          []json.RawMessage `json:"subagents"`
@@ -1623,7 +1624,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		state = nil
 	}
 	snap.Agent = AgentSnapshot{
-		Status: t.agentStatus, Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
+		Status: t.agentStatus, Turn: t.runningTurn(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
 		PendingUI:          nonNilFrames(l.PendingUI()), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),

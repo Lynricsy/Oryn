@@ -91,6 +91,9 @@ type attacher struct {
 	plan        json.RawMessage // 未决的 plan_proposal 帧（nil = 无）
 	planPrinted bool
 
+	turn    turnView // 当前回合与该停哪一个（abort.go）
+	askTurn bool     // 收到快照之前用户要求过停止
+
 	state       string
 	queuedCount int // 来自 queue_update 的待投递队列总数（忙时空回车走 abort_and_deliver_queue）
 	turnSeen    bool
@@ -218,7 +221,12 @@ func (a *attacher) session(ctx context.Context, conn *wsConn, lines chan string)
 				return 0, true, nil
 			}
 			if !a.subscribed {
-				a.queued = append(a.queued, line)
+				if stopLine(line) {
+					// 还不知道正在运行的是哪一条：不记下这次停止，等快照到了告诉用户，由他再停一次
+					a.askTurn = true
+				} else {
+					a.queued = append(a.queued, line)
+				}
 				continue
 			}
 			if quit, err := a.input(ctx, conn, line); quit || err != nil {
@@ -261,8 +269,9 @@ type snapshotMsg struct {
 	TranscriptRev int64         `json:"transcriptRev"`
 	FullReplay    bool          `json:"fullReplay"`
 	Agent         struct {
-		PendingUI    []json.RawMessage `json:"pendingUi"`
-		PlanProposal json.RawMessage   `json:"planProposal"`
+		PendingUI    []json.RawMessage   `json:"pendingUi"`
+		PlanProposal json.RawMessage     `json:"planProposal"`
+		Turn         *apigen.RunningTurn `json:"turn"`
 	} `json:"agent"`
 }
 
@@ -322,6 +331,8 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			a.uiRequest(f)
 		}
 		a.setPlan(s.Agent.PlanProposal)
+		a.turn.set(s.Agent.Turn, time.Now())
+		a.tellTurn()
 		a.setState(string(s.Thread.State))
 		if a.lastSeq >= a.snapSeq {
 			a.finishBackfill()
@@ -346,6 +357,13 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 	case "plan.resolved":
 		if mine {
 			a.setPlan(nil)
+		}
+	case "agent.turn":
+		if mine {
+			var u apigen.WsServerAgentTurn
+			if json.Unmarshal(m.Raw, &u) == nil {
+				a.turn.set(u.Turn, time.Now())
+			}
 		}
 	case "live.reset":
 		// 服务端已清空待答请求与计划提案（仍有效的 hostUI 请求随后重发）；askPrinted 保留，重发的同一请求不重复打印
@@ -375,16 +393,21 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		var r struct {
 			Success bool   `json:"success"`
 			Error   string `json:"error"`
+			Code    string `json:"code"`
 		}
 		if mine && json.Unmarshal(m.Response, &r) == nil && !r.Success {
 			a.endLine()
-			fmt.Fprintf(a.o.errw, "agent 拒绝了命令: %s\n", r.Error)
+			if !a.stopRefused(r.Code) {
+				fmt.Fprintf(a.o.errw, "agent 拒绝了命令: %s\n", r.Error)
+			}
 		}
 	case "error":
 		switch {
 		case m.ID != "":
 			a.endLine()
-			fmt.Fprintf(a.o.errw, "命令失败: %s (%s)\n", m.Message, m.Code)
+			if !a.stopRefused(m.Code) {
+				fmt.Fprintf(a.o.errw, "命令失败: %s (%s)\n", m.Message, m.Code)
+			}
 		case mine && m.Code == "ui_resolved":
 			// ui.response 不带 id：待答先到先得，落败的应答收到此错误，不是订阅失败（请求的撤销随 ui.resolved / live.reset 到达）
 			a.endLine()
@@ -774,7 +797,7 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 	if line == "" {
 		if a.state == string(apigen.ThreadStateWorking) && a.queuedCount > 0 && a.plan == nil {
 			if a.latestPending().frame == nil {
-				return false, a.cmd(ctx, conn, map[string]any{"type": "abort_and_deliver_queue"})
+				return false, a.stop(ctx, conn, "abort_and_deliver_queue")
 			}
 		}
 		return false, nil
@@ -784,7 +807,7 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 		a.endLine()
 		return true, nil
 	case "/abort":
-		return false, a.cmd(ctx, conn, map[string]any{"type": "abort"})
+		return false, a.stop(ctx, conn, "abort")
 	}
 	if ask := a.latestPending(); ask.frame != nil {
 		if ask.desktop {

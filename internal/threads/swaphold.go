@@ -392,6 +392,12 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 	}
 	holdID := metaOf(f).id
 	tag, frame := takeTag(stripped)
+	if typ == "abort_and_prompt" {
+		if frame, err = asQueuedPrompt(frame); err != nil {
+			return
+		}
+		typ = "prompt"
+	}
 	p := base
 	if p == nil {
 		p = &pendingCmd{}
@@ -399,7 +405,7 @@ func (s *Service) queueReleasedLocked(t *thread, f json.RawMessage, base *pendin
 			p.origin = originAuto
 		}
 	}
-	p.cmdType, p.tag, p.sent = typ, tag, false
+	p.cmdType, p.tag, p.sent, p.stop = typ, tag, false, nil
 	p.beforeSend = func(t *thread, line []byte) { s.markSentLocked(t, holdID, line) }
 	p.after = func(t *thread, env omprpc.Envelope, _ json.RawMessage) {
 		if undelivered(env) {

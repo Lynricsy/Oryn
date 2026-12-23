@@ -479,7 +479,9 @@ type clientMsg struct {
 	ThreadID *string `json:"threadId"`
 	ID       string  `json:"id"`
 	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
-	Key           string `json:"key"`
+	Key string `json:"key"`
+	// Turn 是 stop.confirm 确认的回合。
+	Turn          string `json:"turn"`
 	AfterSeq      *int64 `json:"afterSeq"`
 	TranscriptRev *int64 `json:"transcriptRev"`
 	// Tail 是 sub 的补发窗口（M19）：从 seq 0 补发时只补最近 Tail 条，夹到 50–2000。
@@ -597,7 +599,7 @@ func (c *conn) handle(m clientMsg) {
 			return
 		}
 		clientID := m.ID
-		err := c.h.svc.CommandKeyed(c.ctx, tid, m.Key, m.Frame, func(resp json.RawMessage) {
+		err := c.h.svc.CommandKeyed(threads.WithConn(c.ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
 			if clientID != "" {
 				if r, err := omprpc.SetID(resp, clientID); err == nil {
 					resp = r
@@ -608,6 +610,16 @@ func (c *conn) handle(m clientMsg) {
 		if err != nil {
 			c.fail(err, m.ThreadID, clientID)
 		}
+	case "stop.confirm":
+		if !needThread() {
+			return
+		}
+		ticket, ttl, err := c.h.svc.StopTicket(c.ctx, tid, c.id, m.Turn)
+		if err != nil {
+			c.fail(err, m.ThreadID, m.ID)
+			return
+		}
+		c.send(apigen.WsServerStopTicket{Type: apigen.StopTicket, ThreadID: tid, ID: m.ID, Ticket: ticket, ExpiresInMs: int(ttl.Milliseconds())})
 	case "ui.response":
 		if !needThread() {
 			return
@@ -1013,6 +1025,11 @@ func (h *Hub) TranscriptReset(threadID string, rev int64) {
 // PlanResolved 实现 threads.Sink。
 func (h *Hub) PlanResolved(threadID string) {
 	h.toThread(threadID, map[string]string{"type": "plan.resolved", "threadId": threadID})
+}
+
+// Turn 实现 threads.Sink。
+func (h *Hub) Turn(threadID string, turn *apigen.RunningTurn) {
+	h.toThread(threadID, apigen.WsServerAgentTurn{Type: apigen.WsServerAgentTurnTypeAgentTurn, ThreadID: threadID, Turn: turn})
 }
 
 // AgentStatus 实现 threads.Sink。

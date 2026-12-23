@@ -198,6 +198,9 @@ type server struct {
 	messageCount   int
 	cancelTurn     context.CancelFunc
 	turnKey        int64 // 当前回合 user 输入的时间戳（oryn_stop_turn 据此核对回合）
+	// turnID 是当前回合的标识（oryn_turn 帧、get_state.orynTurn，空 = 没有），中止命令的 orynTurn 与它不一致就拒绝。
+	turnID  string
+	turnSeq int
 	// 宿主工具（M9）：set_host_tools 注册的工具；hostWait 是等待 host_tool_result 的调用（按 host_tool_call 的 id）；
 	// hostCalls 是这些调用对应的工具调用（M19：host_tool_update 转成该调用的 tool_execution_update）。
 	hostDescs []hostTool
@@ -494,6 +497,30 @@ var sessionEventTypes = map[string]bool{
 	"agent_start": true, "agent_end": true, "turn_start": true, "turn_end": true,
 	"message_start": true, "message_update": true, "message_end": true,
 	"tool_execution_start": true, "tool_execution_update": true, "tool_execution_end": true, "tool_stream_update": true,
+}
+
+// refuseStopLocked 核对中止命令的 orynTurn（oryn-core 的 oryn-turn.ts）：不是当前回合时答复拒绝并返回真。调用方持有 mu。
+func (s *server) refuseStopLocked(id, typ string, line []byte) bool {
+	var c struct {
+		Turn *string `json:"orynTurn"`
+	}
+	_ = json.Unmarshal(line, &c)
+	switch {
+	case c.Turn == nil || *c.Turn == s.turnID:
+		return false
+	case s.turnID == "":
+		s.failCode(id, typ, "turn_ended", "The turn to stop has already ended; nothing was stopped.")
+	default:
+		s.failCode(id, typ, "turn_changed", "Another turn is running now; nothing was stopped.")
+	}
+	return true
+}
+
+func turnOrNil(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
 }
 
 func (s *server) emitEvent(frame map[string]any) {
@@ -853,6 +880,10 @@ func (s *server) handle(line []byte) {
 
 	case "abort":
 		s.mu.Lock()
+		if s.refuseStopLocked(id, env.Type, line) {
+			s.mu.Unlock()
+			return
+		}
 		if s.cancelTurn != nil {
 			s.cancelTurn()
 		}
@@ -861,6 +892,10 @@ func (s *server) handle(line []byte) {
 
 	case "abort_and_deliver_queue":
 		s.mu.Lock()
+		if s.refuseStopLocked(id, env.Type, line) {
+			s.mu.Unlock()
+			return
+		}
 		aborted := false
 		if s.streaming && s.pending > 1 && s.cancelTurn != nil {
 			s.cancelTurn()
@@ -871,6 +906,10 @@ func (s *server) handle(line []byte) {
 
 	case "abort_and_restore_queue":
 		s.mu.Lock()
+		if s.refuseStopLocked(id, env.Type, line) {
+			s.mu.Unlock()
+			return
+		}
 		if s.cancelTurn != nil {
 			s.cancelTurn()
 		}
@@ -959,6 +998,7 @@ func (s *server) stateLocked() map[string]any {
 	st := map[string]any{
 		"thinkingLevel":         nilIfEmpty(s.thinking),
 		"isStreaming":           s.streaming,
+		"orynTurn":              turnOrNil(s.turnID),
 		"isCompacting":          false,
 		"steeringMode":          "one-at-a-time",
 		"followUpMode":          "one-at-a-time",

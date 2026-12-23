@@ -23,7 +23,11 @@ const (
 func threadToolDefs() []apigen.OmpFrame {
 	id := str("Thread id (T-…).")
 	return []apigen.OmpFrame{
-		tool(ToolAbortThread, "Stop the current turn of a work thread.", obj{"threadId": id}, "threadId"),
+		tool(ToolAbortThread, "Stop one turn of a work thread. Call it without turn first: nothing is stopped and the answer names the turn that is running. "+
+			"Then call it again with that turn; if the thread has moved on by then, nothing is stopped.", obj{
+			"threadId": id,
+			"turn":     str("Id of the turn to stop, from the previous answer."),
+		}, "threadId"),
 		tool(ToolSetThreadModel, "Change the model of a work thread; it applies from its next turn.", obj{
 			"threadId":      id,
 			"model":         str("Model as provider/id."),
@@ -166,6 +170,8 @@ func (s *Service) allowMutate(c toolCtx) error {
 // threadOpArgs 是 abort_thread / set_thread_model 的参数。
 type threadOpArgs struct {
 	ThreadID string `json:"threadId"`
+	// abort_thread
+	Turn string `json:"turn"`
 	// set_thread_model
 	Model         string `json:"model"`
 	ThinkingLevel string `json:"thinkingLevel"`
@@ -200,12 +206,21 @@ func (s *Service) threadTool(ctx context.Context, c toolCtx) (any, error) {
 			summary += " · " + a.ThinkingLevel
 		}
 	}
+	if c.Name == ToolAbortThread && a.Turn == "" {
+		// 没说停哪一个回合：什么也不停，只告诉它现在跑的是哪一个
+		var turn *apigen.RunningTurn
+		if turn, err = s.th.RunningTurn(ctx, t.ID); err != nil {
+			return nil, err
+		}
+		summary = "nothing stopped"
+		return map[string]any{"stopped": false, "running": turn}, nil
+	}
 	if err = s.allowMutate(c); err != nil {
 		return nil, err
 	}
 	switch c.Name {
 	case ToolAbortThread:
-		err = s.th.AbortByAssistant(ctx, t.ID)
+		err = s.th.StopByAssistant(ctx, t.ID, a.Turn)
 	case ToolSetThreadModel:
 		err = s.th.SetModel(ctx, t.ID, *model, a.ThinkingLevel)
 	}

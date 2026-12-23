@@ -292,6 +292,8 @@ type pendingCmd struct {
 	beforeSend func(t *thread, line []byte)
 	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
 	unattended bool
+	// stop 非 nil 时这是人或助手发起的停止，只对它绑定的回合生效（runturn.go）。
+	stop *stopBind
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -824,6 +826,7 @@ func (s *Service) endProcLocked(t *thread, reason string) {
 	t.lastYield = nil
 	s.resetLiveLocked(t)
 	s.broadcastLiveResetLocked(t, true)
+	s.loseTurnLocked(t, true)
 	resetSegmentLocked(t)
 	t.source, t.sourceSeen, t.waiting = sourceNone, false, nil
 	resetTurnTagLocked(t, true)
@@ -854,6 +857,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	s.suspendLiveLocked(t)
 	// 断连期间的帧（含应答、agent_end / session_settled）可能已丢失：等 get_state 重新同步
 	t.unsynced = true
+	s.loseTurnLocked(t, false)
 	// 缺口里可能丢了 user 输入：当前回合归属不明
 	resetTurnTagLocked(t, false)
 	loseSourceLocked(t)
@@ -1149,6 +1153,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	}
 	t.rxProc = h.Proc
 	resend := t.tx.rebind(h.Proc, h.CmdRx)
+	expireForcedLocked(t, resend)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent = ac
@@ -1239,6 +1244,12 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 			continue
 		}
 		if p := t.pending[id]; id != "" && p != nil {
+			if p.stop != nil && p.stop.force {
+				// 用户只确认了当场发一次：没写出去就作废
+				delete(t.pending, id)
+				s.failCmdWith(t, p, errAgentUnreachable().Error(), errAgentUnreachable())
+				continue
+			}
 			p.sent = false
 		} else if !sideChannelTypes[typ] {
 			continue
@@ -1302,7 +1313,13 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 
 	t.mu.Lock()
+	if env.Type == "oryn_turn" {
+		s.turnFrameLocked(t, env.Type, line)
+		t.mu.Unlock()
+		return
+	}
 	eff := t.live.applyFrame(frame, h)
+	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
 	case "agent_start":
 		t.settled = false
@@ -1419,6 +1436,10 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		dropInputLocked(t, env.ID) // 没被受理：不会作为 user 输入出现
 	}
 	answerInputLocked(t, env.ID, r.Success)
+	refused := refusedStop(p, frame)
+	if refused {
+		s.undoStopLocked(t, p)
+	}
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1460,14 +1481,22 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			AgentInvoked *bool `json:"agentInvoked"`
 		}
 		_ = json.Unmarshal(r.Data, &d)
-		if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
+		if refused {
+			// 换了回合、没有中断也没有发送：现在跑的那个回合不受影响
+		} else if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
 			t.live.working = false
+			if !t.turnCore {
+				s.setTurnLocked(t, activeTurn{})
+			}
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
 			answerInputLocked(t, env.ID, false)
 		}
 	case "resume":
 		if !r.Success {
 			t.live.working = false
+			if !t.turnCore {
+				s.setTurnLocked(t, activeTurn{})
+			}
 		}
 	case "oryn_cancel_job":
 		// 取消在 Core 里同步生效（任务立即不再计入 hasPendingAsyncWork）。随后的 session_settled 通常会复位 pendingAsync；
@@ -1511,6 +1540,20 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		ID   string `json:"id"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	if p := t.pending[h.ID]; p != nil && p.stop != nil {
+		err := s.checkStopLocked(t, p.stop)
+		if err == nil && !p.stop.force {
+			frame, err = withTurn(frame, p.stop.turn)
+		}
+		if err != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
+	}
 	if p := t.pending[h.ID]; attachmentCommands[h.Type] {
 		// 受理、投递之后又有打码：写进流的这一刻重新判定
 		checked, err := s.recheckLocked(t, h.Type, frame, p)
@@ -1573,6 +1616,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
+		s.beginTurnLocked(t, frame)
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
 		t.live.working = true
 		t.settled = false
@@ -1686,6 +1730,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		rs := t.live.SetState(data)
+		defer s.syncTurnLocked(t, data)
 		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
 		}
@@ -1842,27 +1887,23 @@ func (s *Service) SetModel(ctx context.Context, threadID string, m apigen.ModelR
 // Abort 以自动化来源中止线程正在进行的回合（abort 帧；M15 R25 的任务时限）。agent 没有就绪或线程不在工作中时什么也不做：
 // 不为一次中止唤醒 orb，也不把 abort 排进队列等到下一个回合才生效。
 func (s *Service) Abort(ctx context.Context, threadID string) error {
-	return s.abort(ctx, threadID, originAuto)
-}
-
-// AbortByAssistant 同 Abort，中止者记为全局助手。
-func (s *Service) AbortByAssistant(ctx context.Context, threadID string) error {
-	return s.abort(ctx, threadID, originAssistant)
-}
-
-func (s *Service) abort(ctx context.Context, threadID string, origin cmdOrigin) error {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
-	working := t.agentReady() && (t.state == StateWorking || t.state == StateAwaitingInput)
+	working := t.stoppableLocked()
 	t.mu.Unlock()
 	if !working {
 		return nil
 	}
-	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, origin, "")
+	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, "")
 	return err
+}
+
+// stoppableLocked 报告线程是否有能中止的活动。调用方持有 t.mu。
+func (t *thread) stoppableLocked() bool {
+	return t.agentReady() && (t.state == StateWorking || t.state == StateAwaitingInput)
 }
 
 // sshSelfManaged 报告线程当前的 orb 是否自管 SSH 主机：只有不支持 omphome-apply 的旧版 runner（用那台机器自己的
@@ -1903,6 +1944,17 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 客户端不能伪造投递标签：帧上的 orynTag 删除并丢弃
 	_, frame = takeTag(frame)
+	// 人和助手发起的停止必须带回合标识（先于改稿与草稿认领：被拒时两者都不动）；控制面自己的中止不带
+	var stopTurn, stopTicket string
+	bound := abortCommands[cmdType] && origin != originAuto
+	if bound {
+		if stopTurn, stopTicket, frame, err = takeStop(frame); err != nil {
+			return nil, err
+		}
+		if stopTurn == "" {
+			return nil, errTurnRequired()
+		}
+	}
 	// 输入框草稿认领（orynDraft）一律从帧上取下，只有用户发出的消息才认领
 	claim, frame, err := takeComposerClaim(frame)
 	if err != nil {
@@ -1919,6 +1971,15 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	t, err := s.get(ctx, threadID)
 	if err != nil {
 		return nil, err
+	}
+	var stop *stopBind
+	if bound {
+		t.mu.Lock()
+		stop, err = s.admitStopLocked(ctx, t, stopTurn, stopTicket)
+		t.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
@@ -1984,7 +2045,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		return nil, errf(RouteManaged, sshManagedMessage)
 	}
 	if len(ids) > 0 {
-		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts, composer)
+		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts, composer, stop)
 	}
 	id := s.newCmdID()
 	line, err := omprpc.SetID(frame, id)
@@ -2038,7 +2099,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		return nil, err
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, id: id, origin: origin, tag: tag, drafts: drafts, composer: composer}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, id: id, origin: origin, tag: tag, drafts: drafts, composer: composer, stop: stop}
 	if cmdType == "switch_leaf" || cmdType == "navigate_tree" {
 		p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
 	}
@@ -2224,7 +2285,7 @@ func asThreadErr(err error) error {
 
 // commandWithAttachments 处理带附件的客户端命令：受理时即在消息顺序队列里占位，记用户交互、必要时唤醒，
 // 等 agent 就绪后投递附件、追加附件块，再按受理顺序入队；投递失败时以合成的失败应答结束该命令，并向线程广播一条 notice。
-func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType string, frame []byte, ids []string, reply func(json.RawMessage), drafts []draftMark, composer *composerMark) error {
+func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType string, frame []byte, ids []string, reply func(json.RawMessage), drafts []draftMark, composer *composerMark, stop *stopBind) error {
 	if s.attach == nil {
 		return errf("invalid", "attachments are not supported")
 	}
@@ -2261,7 +2322,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	}
-	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer}, false, false, s.cfg.CallTimeout); err != nil {
+	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer, stop: stop}, false, false, s.cfg.CallTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -2386,7 +2447,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 // 认领的输入框草稿还原。
 func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) { s.failCmdWith(t, p, reason, nil) }
 
-// failCmdWith 同 failCmd；cause 是附件不可发送（attachment_withheld）时应答带上错误码与附件 id。
+// failCmdWith 同 failCmd；cause 带错误码时应答带上它，附件不可发送（attachment_withheld）时另带附件 id。
 func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause error) {
 	if len(p.drafts) > 0 {
 		s.restoreDrafts(context.Background(), t.id, p.drafts)
@@ -2395,6 +2456,7 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	m := map[string]any{"type": "response", "id": s.newCmdID(), "command": p.cmdType, "success": false, "error": reason}
 	var te *Error
 	if errors.As(cause, &te) {
+		m["code"], m["error"] = te.Code, te.Message
 		if b, ok := te.Body.(apigen.AttachmentRefsError); ok {
 			m["code"], m["attachmentIds"] = b.Code, b.AttachmentIds
 		}
