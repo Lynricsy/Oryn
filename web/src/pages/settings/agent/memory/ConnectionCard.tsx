@@ -36,9 +36,10 @@ export function ConnectionCard(): ReactNode {
 	const q = useMemorySettings();
 	return (
 		<Group id="memory-connection" title={t("memoryPage.connection.title")}>
+			{q.data && <MemoryError step="loadSettings" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadSettings" error={q.error} />
 			) : (
 				<ConnectionForm settings={q.data} />

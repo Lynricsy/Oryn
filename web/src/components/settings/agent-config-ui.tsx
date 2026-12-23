@@ -331,7 +331,8 @@ export function TextFileDialog({
 		>
 			<div className="flex flex-col gap-3">
 				{before}
-				{q.error ? (
+				{base !== undefined && <ErrorText error={q.error} />}
+				{base === undefined && q.error ? (
 					<ErrorText error={q.error} />
 				) : base === undefined ? (
 					<div className="flex h-64 items-center justify-center">

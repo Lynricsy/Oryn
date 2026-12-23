@@ -64,9 +64,10 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 				)
 			}
 		>
+			{q.data && <ErrorText error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.isError ? (
+			) : q.isLoadingError ? (
 				<ErrorText error={q.error} />
 			) : (
 				p && (

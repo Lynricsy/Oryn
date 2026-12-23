@@ -46,9 +46,10 @@ export function OwnerTopicsCard(): ReactNode {
 			}
 		>
 			<MemoryError step="ownerCurate" error={curate.error} />
+			{q.data && <MemoryError step="ownerLoadTopics" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="ownerLoadTopics" error={q.error} />
 			) : (
 				<>
