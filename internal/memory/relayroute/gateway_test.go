@@ -139,7 +139,7 @@ func newGwEnv(t *testing.T) *gwEnv {
 	e.putModels(t, "m1")
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	e.g = New(e.home, e.vault, nil).Gateway(exe)
+	e.g = New(e.home, e.vault).Gateway(exe)
 	e.g.readyTimeout = 10 * time.Second
 	t.Cleanup(e.g.Close)
 	return e

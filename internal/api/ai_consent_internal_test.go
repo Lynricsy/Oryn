@@ -1,20 +1,51 @@
 package api
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/coord"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
+
+// 只有助手联网需要同意：模型接收方不影响 required，记录里有 web:public 即不再需要。
+func TestAiDataConsentRequiredForWebOnly(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t, ctx, t.TempDir())
+	defer st.Close()
+	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	s := &Server{Store: st, Coord: &CoordDeps{Service: &coord.Service{}}}
+	set := func(recipients string) {
+		t.Helper()
+		at := int64(1)
+		_, err := st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: &at, Recipients: recipients})
+		require.NoError(t, err)
+	}
+	required := func() bool {
+		t.Helper()
+		out, err := s.aiDataConsent(ctx)
+		require.NoError(t, err)
+		return out.Required
+	}
+	assert.True(t, required(), "联网缺省开着，还没有同意")
+	set(`["model:anthropic@api.anthropic.com"]`)
+	assert.True(t, required(), "只同意过模型服务")
+	set(`["web:public"]`)
+	assert.False(t, required())
+}
 
 func TestDeriveAIRecipients(t *testing.T) {
 	chat := []apigen.AiDataPurpose{apigen.AiDataPurposeChat}
 	mem := []apigen.AiDataPurpose{apigen.AiDataPurposeMemory}
 	host := func(h string) *string { return &h }
 
-	t.Run("供应商登录按实际出口征求同意，注销后忽略目录缓存", func(t *testing.T) {
+	t.Run("供应商登录按实际出口列出，注销后忽略目录缓存", func(t *testing.T) {
 		src := aiRecipientSources{
 			ProviderLogins:   []string{"stencil", "openai-codex", "anthropic"},
 			CatalogProviders: []string{"stencil", "openai-codex"},
@@ -88,7 +119,7 @@ func TestDeriveAIRecipients(t *testing.T) {
 	})
 
 	t.Run("模型条目自带的 baseUrl 是独立接收方", func(t *testing.T) {
-		// 顶层指向 A、某个模型单独指向 B：两条上游都要列出，否则同意框只写 A、实际也发给 B
+		// 顶层指向 A、某个模型单独指向 B：两条上游都要列出，否则清单只写 A、实际也发给 B
 		yml := []byte(`providers:
   gw:
     apiKey: k

@@ -1,5 +1,9 @@
-// Package aiconsent 是「把主人的个人数据发给第三方 AI 服务」的同意（App Store 审核指南 5.1.2(i)）在服务端的唯一口径：
-// 接收方 id 的推导规则（设置页的同意框与各出站卡点共用），以及按主人当前的同意记录放行或拒绝的 Gate。
+// Package aiconsent 给出「会收到主人数据的第三方」的接收方 id 规则（设置页与 iOS App 的同意框按它列出），以及全局助手
+// 联网的同意判定 Gate。
+//
+// 模型上游与记忆接口都是主人自己配置的，配置即同意：发往它们的请求不查任何同意记录，这里只用来列出接收方。iOS App 为
+// App Store 审核指南 5.1.2(i) 展示的同意只记在那台设备上（web/src/api/ai-consent-queries.ts），服务端不知道也不依赖它。
+// 唯一由服务端判定的是全局助手联网（WebRecipientID）：目标是公网上的任意网站，不是主人配置的服务。
 //
 // 接收方 id：
 //   - 模型上游：`model:<provider>@<host>`（主机未知时为 `model:<provider>`），见 ModelRecipient；
@@ -7,7 +11,7 @@
 //     见 EndpointRecipient；
 //   - 全局助手联网：`web:public`。
 //
-// 上游在本机、内网、链路本地或单标签主机名上的不算第三方（IsLocalHost），不需要同意；没写 baseUrl 的 ollama / lmstudio 同样。
+// 上游在本机、内网、链路本地或单标签主机名上的不算第三方（IsLocalHost），不列出；没写 baseUrl 的 ollama / lmstudio 同样。
 package aiconsent
 
 import (
@@ -22,7 +26,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/decision"
@@ -89,7 +93,7 @@ func IsLocalHost(host string) bool {
 }
 
 // ModelRecipient 返回 provider 经主机 host（小写，可为空）上游时的接收方 id；thirdParty 为假表示上游不是第三方
-// （本机 / 内网，或没有主机的本机 provider），不需要同意。
+// （本机 / 内网，或没有主机的本机 provider）。
 func ModelRecipient(provider, host string) (id string, thirdParty bool) {
 	host = strings.ToLower(host)
 	if (host == "" && LocalProviders[provider]) || IsLocalHost(host) {
@@ -121,63 +125,46 @@ func EndpointRecipient(prefix, baseURL, model string) (id string, thirdParty boo
 	return prefix + host, true
 }
 
-// Checker 判断主人是否已同意把数据发给接收方；nil 表示放行，否则是拒绝原因：没有同意为 *DeniedError，
+// Checker 判断主人是否已同意全局助手联网；nil 错误表示放行，否则是拒绝原因：没有同意为 *DeniedError，
 // 读不到同意记录为 *UnavailableError。
-type Checker interface {
-	Check(ctx context.Context, recipient string) error
-}
+type Checker func(ctx context.Context) error
 
-// CheckerFunc 把函数适配为 Checker。
-type CheckerFunc func(ctx context.Context, recipient string) error
-
-// Check 实现 Checker。
-func (f CheckerFunc) Check(ctx context.Context, recipient string) error { return f(ctx, recipient) }
-
-// Check 用 c 判定；c 为 nil 时一律拒绝（没有接上同意来源的出站卡点不放行）。
-func Check(ctx context.Context, c Checker, recipient string) error {
+// Check 判定一次；c 为 nil 时一律拒绝（没有接上同意来源的出站卡点不放行）。
+func (c Checker) Check(ctx context.Context) error {
 	if c == nil {
-		return &DeniedError{Recipient: recipient}
+		return &DeniedError{}
 	}
-	return c.Check(ctx, recipient)
+	return c(ctx)
 }
 
-// DeniedError 是主人尚未同意发往 Recipient 时的拒绝。
-type DeniedError struct {
-	Recipient string
-}
+// DeniedError 是主人尚未同意全局助手联网时的拒绝。
+type DeniedError struct{}
 
 func (e *DeniedError) Error() string {
-	return Code + "：主人尚未同意把数据发给这个 AI 服务（" + e.Recipient + "），请求没有发出。" + Hint
+	return Code + "：主人尚未同意助手联网（" + WebRecipientID + "），请求没有发出。" + Hint
 }
 
-// UnavailableError 是读不到同意记录、因此无法确认能否发往 Recipient 时的拒绝。
+// UnavailableError 是读不到同意记录、因此无法确认能否联网时的拒绝。
 type UnavailableError struct {
-	Recipient string
-	Err       error
+	Err error
 }
 
 func (e *UnavailableError) Error() string {
-	return CodeUnavailable + "：暂时读不到同意记录，无法确认能否把数据发给这个 AI 服务（" + e.Recipient + "），请求没有发出。请稍后重试，不需要重新同意"
+	return CodeUnavailable + "：暂时读不到同意记录，无法确认助手能否联网（" + WebRecipientID + "），请求没有发出。请稍后重试，不需要重新同意"
 }
 
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
-// HTTPStatus 返回 Check 的错误对应的 HTTP 状态与错误码：读不到同意记录是 503（客户端会自动重试），其余是 403。
-func HTTPStatus(err error) (status int, code string) {
+// HTTPStatus 返回 Check 的错误对应的 HTTP 状态：读不到同意记录是 503，其余是 403。
+func HTTPStatus(err error) int {
 	var u *UnavailableError
 	if errors.As(err, &u) {
-		return http.StatusServiceUnavailable, CodeUnavailable
+		return http.StatusServiceUnavailable
 	}
-	return http.StatusForbidden, Code
+	return http.StatusForbidden
 }
 
-// IsDenied 报告 err 是否是同意拒绝。
-func IsDenied(err error) bool {
-	var d *DeniedError
-	return errors.As(err, &d)
-}
-
-// Store 是 Gate 读同意记录的来源（*store.Store 实现）。只要只读入口：每个模型请求都要判定，走唯一的写连接会排在
+// Store 是 Gate 读同意记录的来源（*store.Store 实现）。只要只读入口：每个联网请求都要判定，走唯一的写连接会排在
 // 写事务后面，写库一停顿就读超时。
 type Store interface {
 	Reader() *db.Queries
@@ -186,45 +173,39 @@ type Store interface {
 // readTimeout 是一次读同意记录的上限（调用方的 context 没有期限时也不会被卡住）。
 const readTimeout = 5 * time.Second
 
-// Gate 按主人当前的同意记录放行：每次现读 owner 行（单行主键查询），设置页的同意与撤回对下一个请求立即生效，
+// Gate 按主人当前的同意记录判定全局助手联网：每次现读 owner 行（单行主键查询），设置页的同意与撤回对下一个请求立即生效，
 // 不需要缓存失效。没有同意记录、记录无法解析时返回 *DeniedError，读库失败返回 *UnavailableError，都不放行。
-// 拒绝日志每个接收方只记一次，放行后重新计。
+// 连续拒绝只记一条日志，放行后重新计。
 type Gate struct {
 	st     Store
-	mu     sync.Mutex
-	logged map[string]bool
+	logged atomic.Bool
 }
 
 // NewGate 构造 Gate。
-func NewGate(st Store) *Gate { return &Gate{st: st, logged: map[string]bool{}} }
+func NewGate(st Store) *Gate { return &Gate{st: st} }
 
-// Check 实现 Checker。
-func (g *Gate) Check(ctx context.Context, recipient string) error {
-	ok, err := g.consented(ctx, recipient)
-	g.mu.Lock()
+// Check 是一次判定，签名同 Checker。
+func (g *Gate) Check(ctx context.Context) error {
+	ok, err := g.consented(ctx)
 	if ok {
-		delete(g.logged, recipient)
-		g.mu.Unlock()
+		g.logged.Store(false)
 		return nil
 	}
-	first := !g.logged[recipient]
-	g.logged[recipient] = true
-	g.mu.Unlock()
-	if first {
-		if err != nil {
-			slog.Warn("AI 数据同意：读同意记录失败，暂不放行", "recipient", recipient, "err", err)
-		} else {
-			slog.Warn("AI 数据同意：主人尚未同意，拒绝发往该接收方（同一接收方只记一次）", "recipient", recipient)
-		}
-	}
+	first := !g.logged.Swap(true)
 	if err != nil {
-		return &UnavailableError{Recipient: recipient, Err: err}
+		if first {
+			slog.Warn("助手联网同意：读同意记录失败，暂不放行", "err", err)
+		}
+		return &UnavailableError{Err: err}
 	}
-	return &DeniedError{Recipient: recipient}
+	if first {
+		slog.Warn("助手联网同意：主人尚未同意，拒绝联网（连续拒绝只记一次）")
+	}
+	return &DeniedError{}
 }
 
 // consented 现读同意记录；err 只表示读库失败。
-func (g *Gate) consented(ctx context.Context, recipient string) (bool, error) {
+func (g *Gate) consented(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
 	defer cancel()
 	row, err := g.st.Reader().GetOwnerAiConsent(ctx)
@@ -240,8 +221,8 @@ func (g *Gate) consented(ctx context.Context, recipient string) (bool, error) {
 	var ids []string
 	if err := json.Unmarshal([]byte(row.AiConsentRecipients), &ids); err != nil {
 		// 重试没有用，重新同意会整体改写记录：按没有同意处理（设置页同样如此）
-		slog.Warn("AI 数据同意：同意记录无法解析，按未同意处理", "err", err)
+		slog.Warn("助手联网同意：同意记录无法解析，按未同意处理", "err", err)
 		return false, nil
 	}
-	return slices.Contains(ids, recipient), nil
+	return slices.Contains(ids, WebRecipientID), nil
 }
