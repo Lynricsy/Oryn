@@ -538,7 +538,9 @@ func (s *Server) init(ctx context.Context) error {
 	if err := s.Threads.SettleLegacyRedactions(ctx); err != nil {
 		return err
 	}
-	s.Threads.StartSwaps()
+	if err := s.Threads.StartSwaps(); err != nil {
+		return err
+	}
 	// M36：orb 内 `oryn profile ls|use|none`（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileList), s.Desktop.OnProfileList)
 	s.Orbs.HandleRequest(string(apigen.MethodDesktopProfileUse), s.Desktop.OnProfileUse)
