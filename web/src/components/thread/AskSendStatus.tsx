@@ -1,5 +1,6 @@
 /**
  * 提问卡里这次提交的状况：等得久了说明正在等确认；没送达时写明原因，可以重试，写的文字可以放进输入框或复制。
+ * 重试发的是上次那份；之后改写过就不再给，由卡片自己的「提交」交出现在这份。
  * 刷新页面后提问还在，说明刷新前提交的没有收下，同样提示一句。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -40,6 +41,12 @@ export function AskSendStatus({
 	}, [sending]);
 	if (sending ? !slow : !send && !draft?.sent) return null;
 	const text = draft ? writtenText(draft) : "";
+	// 忽略没送达之后才写的，草稿里没有那次提交的记录
+	const rewritten =
+		send !== undefined &&
+		draft !== undefined &&
+		draft.answers.length > 0 &&
+		(draft.sent?.key !== send.key || draft.sent.edited === true);
 	return (
 		<div data-testid="ask-send-status" className="shrink-0 px-4 pt-3">
 			<Callout
@@ -51,11 +58,13 @@ export function AskSendStatus({
 						{sending
 							? t("ui.answerSending")
 							: send
-								? t("ui.answerFailed", { reason: describeError(send.error, t) })
+								? t(rewritten ? "ui.answerRewritten" : "ui.answerFailed", {
+										reason: describeError(send.error, t),
+									})
 								: t("ui.answerUnsent")}
 					</span>
 					<div className="flex flex-wrap items-center gap-1.5">
-						{send && !sending && (
+						{send && !sending && !rewritten && (
 							<Button
 								size="sm"
 								icon="refresh"
