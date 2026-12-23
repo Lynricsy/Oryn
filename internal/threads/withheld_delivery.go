@@ -32,6 +32,9 @@ import (
 // imageRefKey 是内联图片上的 Oryn 扩展字段：同一张图的附件 id、文件库文件 id，没有上传时是附件条目的 key。
 const imageRefKey = "orynRef"
 
+// recallAskTimeout 是撤回途中一次询问等多久：应答可能丢在半路，重复问结果相同。
+const recallAskTimeout = 5 * time.Second
+
 // recallFirstTimeout 是就绪后先撤回排队消息的时限：Core 不应答时不能让线程一直停着。
 const recallFirstTimeout = 20 * time.Second
 
@@ -690,7 +693,9 @@ func (s *Service) removeQueued(ctx context.Context, t *thread, id, proc, key str
 // recallAsk 问到有应答为止。
 func (s *Service) recallAsk(ctx context.Context, t *thread, frame []byte, proc string) (json.RawMessage, error) {
 	for {
-		data, err := s.recallCall(ctx, t, frame, proc)
+		once, stop := context.WithTimeout(ctx, recallAskTimeout)
+		data, err := s.recallCall(once, t, frame, proc)
+		stop()
 		if err == nil || !answerLost(err) || ctx.Err() != nil {
 			return data, err
 		}
@@ -727,6 +732,9 @@ func (s *Service) resendRecalledLocked(t *thread, frame []byte, p *pendingCmd) {
 		}
 	}
 	if err := s.enqueueLocked(t, frame, p); err != nil {
+		if agentGone(err) {
+			return // 记录还在，下次就绪时补发
+		}
 		slog.Warn("threads: 撤回的消息没能重新排队", "thread", t.id, "err", err)
 		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "error", "message": err.Error(), "source": "oryn"})
 		s.out().Frame(t.id, notice)
