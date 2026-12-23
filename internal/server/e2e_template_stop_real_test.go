@@ -17,7 +17,7 @@ import (
 )
 
 // 提示词模板展开后与主人输入的不同（真实 omp）：正常执行、跑到一半停止的不还给主人；还在转码图片时停止、期间又有别的消息的，要么
-// 模型读到了，要么原文还在输入框上方。没有钉住的 omp 时跳过（CI 没有）。
+// 模型读到了，要么原文还在输入框上方；停止后立刻重启控制面也一样。没有钉住的 omp 时跳过（CI 没有）。
 func TestE2ETemplateStopRealOmp(t *testing.T) {
 	omp := coretest.PinnedOmp(t, "../..")
 	wrap := filepath.Join(t.TempDir(), "omp-tpl")
@@ -69,37 +69,54 @@ func TestE2ETemplateStopRealOmp(t *testing.T) {
 		assert.Zero(t, kept("/tpl "+arg), "执行过的不该再还给主人")
 	}
 
-	lost, back, read, both := 0, 0, 0, 0
-	delays := []time.Duration{0, 3, 5, 7, 9, 11, 13, 20, 40, 100}
-	for i, d := range delays {
-		arg, other, probe := fmt.Sprintf("VOID%d-", i), fmt.Sprintf("OTHER%d-", i), fmt.Sprintf("PROBE%d-", i)
-		shot := r.upload(arg+".png", r.id, red).ID
-		ack := send(fmt.Sprintf("tpl-void-%d", i), "/tpl "+arg, shot)
-		time.Sleep(d * time.Millisecond)
-		stop()
-		ackOther := send(fmt.Sprintf("tpl-other-%d", i), other)
-		<-ack
-		<-ackOther
-		idle()
-		<-send(fmt.Sprintf("tpl-probe-%d", i), probe) // 之后的一轮带着全部历史：读没读到看它
-		require.Eventually(t, func() bool { return reads(probe) == 1 }, 60*time.Second, 5*time.Millisecond)
-		idle()
-		n, k := reads("EXPANDED "+arg), kept("/tpl "+arg)
-		t.Logf("第 %d 遍 停止 +%dms：模型读到 %d，还给主人 %d", i, d, n, k)
-		assert.LessOrEqual(t, n, 1)
-		assert.LessOrEqual(t, k, 1)
-		assert.Equal(t, 1, reads(other), "别的消息恰好送达一次")
-		switch {
-		case n == 0 && k == 0:
-			lost++
-		case n > 0 && k > 0:
-			both++
-		case k > 0:
-			back++
-		default:
-			read++
+	n := 0
+	for _, tc := range []struct {
+		name, prefix, seen string
+		restart            bool
+	}{
+		{"模板", "/tpl ", "EXPANDED ", false},
+		{"模板、停止后立刻重启控制面", "/tpl ", "EXPANDED ", true},
+		{"普通正文、停止后立刻重启控制面", "plain ", "plain ", true},
+	} {
+		lost, back, read, both := 0, 0, 0, 0
+		delays := []time.Duration{0, 3, 5, 7, 9, 11, 13, 20, 40, 100}
+		for i, d := range delays {
+			n++
+			arg, other, probe := fmt.Sprintf("VOID%d-", n), fmt.Sprintf("OTHER%d-", n), fmt.Sprintf("PROBE%d-", n)
+			shot := r.upload(arg+".png", r.id, red).ID
+			ack := send(fmt.Sprintf("tpl-void-%d", n), tc.prefix+arg, shot)
+			time.Sleep(d * time.Millisecond)
+			if tc.restart {
+				b, _ := json.Marshal(map[string]any{"type": "abort"})
+				require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {}))
+				r.restart()
+			} else {
+				stop()
+				<-ack
+			}
+			<-send(fmt.Sprintf("tpl-other-%d", n), other)
+			idle()
+			noOpen(t, r.stack, r.id)
+			<-send(fmt.Sprintf("tpl-probe-%d", n), probe) // 之后的一轮带着全部历史：读没读到看它
+			require.Eventually(t, func() bool { return reads(probe) == 1 }, 60*time.Second, 5*time.Millisecond)
+			idle()
+			got, k := reads(tc.seen+arg), kept(tc.prefix+arg)
+			t.Logf("%s 第 %d 遍 停止 +%dms：模型读到 %d，还给主人 %d", tc.name, i, d, got, k)
+			assert.LessOrEqual(t, got, 1, "不能执行两次")
+			assert.LessOrEqual(t, k, 1)
+			assert.Equal(t, 1, reads(other), "别的消息恰好送达一次")
+			switch {
+			case got == 0 && k == 0:
+				lost++
+			case got > 0 && k > 0:
+				both++
+			case k > 0:
+				back++
+			default:
+				read++
+			}
 		}
+		t.Logf("%s %d 遍：丢 %d，只还给主人 %d，只被读到 %d，两样都有（无法确认）%d", tc.name, len(delays), lost, back, read, both)
+		assert.Zero(t, lost, "不能默默丢掉")
 	}
-	t.Logf("准备中停止 %d 遍：丢 %d，只还给主人 %d，只被读到 %d，两样都有（无法确认）%d", len(delays), lost, back, read, both)
-	assert.Zero(t, lost, "不能默默丢掉")
 }
