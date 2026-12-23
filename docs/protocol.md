@@ -5542,6 +5542,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
 - **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
+- **重启后重发**：用户消息的幂等键与认领在同一事务写入 `thread_sends`（留一天，命令没能受理时删除），写给 agent 之前再记下写给了哪个进程（`proc`）。控制面重启后网页用同一个键重发时，草稿不再动，并且：从没写出过 → 照常下发；写给的就是眼下这个进程 → 再写一次，Core 按键去重，不会执行两次（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条消息时这样做）；写给了别的进程或超出上述范围 → 不再下发，应答 `code: draft_send_unconfirmed`。`steer_subagent` 同样处理。重发的消息带着已被禁发的图时一律不写出：以前写给过 agent 的答 `draft_send_unconfirmed`（可能已撤回并去图重发），没写出过的照旧答 `attachment_withheld`。`rev` 已发出而键没见过时：有别的命令发过这一版，或 `sent_device` 是别的设备 → `draft_already_sent`；否则（例如升级前发出、没有键的记录）→ `draft_send_unconfirmed`。Web 收到 `draft_send_unconfirmed` 时把内容放回输入框，由主人决定要不要再发。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
 - **首页发送**：`POST threads` 和 `POST assistant/conversations` 可带 `homeDraft {rev, device, edited}`。创建事务内认领，成功才清空对应版本，未改动的同一版重复提交返回 409 `draft_already_sent`。创建失败、发送期间有新输入时保留草稿。不带此字段的入口不影响首页。
 - **助手**：经 `oryn` 调这 6 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
@@ -6826,7 +6827,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 ### 命令幂等键
 
 - WS `cmd` 可带 `key`（`^[A-Za-z0-9_-]{8,64}$`，Web 每条命令随机 32 位十六进制）。同一线程上重发同一个 `key`：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发（`internal/threads/keyed.go`，每线程保留最近 256 个已结束的键，超过 256 KiB 的应答不保留）。只读命令（`get_*`、终端列表 / 快照）与同步拒绝的命令不记键。
-- 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时没有任何记录，不去重。
+- 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时 Core 没有记录：用户消息由控制面按 `thread_sends` 判断，不会写给另一个进程（见「输入框草稿跨设备同步」的重启后重发）；其余命令不去重。
 - Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发；超时计时器照走。
 
 ### `live.reset` 与活动快照

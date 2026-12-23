@@ -1187,6 +1187,8 @@ const FRIENDLY_CODES = [
 	"queue_full",
 	// 输入框草稿同步：同一版草稿已在另一台设备发出
 	"draft_already_sent",
+	// 这一版由本机发过、但确认不了有没有送达：内容留在输入框里
+	"draft_send_unconfirmed",
 	// 打过码的原图，主人还没恢复（T28）
 	"attachment_withheld",
 	"orb_unavailable",
