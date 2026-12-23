@@ -37,6 +37,14 @@ export function useContinuesSoon(threadId: string): boolean {
 	return useThread(threadId, (s) => s.turn.current?.continues !== undefined);
 }
 
+/** 自动续跑的这一轮即将开始或刚开始：停止要一直可点，不等线程状态变成运行中。 */
+export function useAutoContinuing(threadId: string): boolean {
+	return useThread(
+		threadId,
+		(s) => s.turn.current?.continues !== undefined || !!s.turn.continued,
+	);
+}
+
 /** 当前这个回合是否正在停止。 */
 export function useStopping(threadId: string): boolean {
 	const id = useStore(stoppingStore, (s) => s[threadId]);

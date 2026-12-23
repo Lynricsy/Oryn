@@ -18,6 +18,10 @@ export interface TurnView {
 	since: number;
 	/** `current` 之前、显示满 `TURN_GRACE_MS` 的最后一个 */
 	prior: RunningTurn | null | undefined;
+	/** 第一次知道状态的时刻：连着很快换了几个回合，也不会一直算「刚打开」 */
+	knownAt?: number;
+	/** 这一轮是自动续跑的：它开始时线程状态要晚一点才变成运行中，停止按钮不能在这中间消失 */
+	continued?: boolean;
 }
 
 export const UNKNOWN_TURN: TurnView = {
@@ -39,10 +43,16 @@ export function trackTurn(
 			? view
 			: { ...view, current };
 	if (current === null && view.current === null) return view;
+	const knownAt = view.knownAt ?? now;
+	const seen =
+		now - view.since >= TURN_GRACE_MS ||
+		(view.prior === undefined && now - knownAt >= TURN_GRACE_MS);
 	return {
 		current,
 		since: now,
-		prior: now - view.since >= TURN_GRACE_MS ? view.current : view.prior,
+		prior: seen ? view.current : view.prior,
+		knownAt,
+		continued: current !== null && view.current?.continues !== undefined,
 	};
 }
 
@@ -51,6 +61,8 @@ export function stopTarget(
 	view: TurnView,
 	now: number,
 ): RunningTurn | null | undefined {
+	// 两轮自动续跑之间：没有回合在跑，停止只会取消排好的下一轮，不会误停别的
+	if (view.current?.continues) return view.current;
 	// 之前空闲：没有别的回合可混淆，刚开始的就是要停的
 	if (now - view.since < TURN_GRACE_MS && view.prior !== null)
 		return view.prior;

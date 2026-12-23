@@ -5,7 +5,14 @@
  * agent 未就绪时发出的消息立即以「发送中」气泡进转录、输入区清空，失败时草稿放回。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { type ReactNode, StrictMode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +32,7 @@ import {
 	patchComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
+import { trackTurn } from "../../state/running-turn";
 import {
 	getThreadStore,
 	indexStore,
@@ -1271,6 +1279,35 @@ describe("忙时「中断并发送」只中断看到的那个回合", () => {
 			"true",
 		);
 		await act(async () => answer(undefined));
+		expect(screen.getByRole("button", { name: "中断" })).toBeInTheDocument();
+	});
+
+	it("没有回合在跑、但即将自动继续时说明并可停止；这一轮刚开始、状态还没变时停止也不消失", async () => {
+		const next = { id: "n1", text: "x", verifiable: true };
+		getThreadStore(A).setState({
+			running: false,
+			turn: {
+				current: { ...next, continues: "loop" },
+				since: 0,
+				prior: null,
+			},
+		});
+		cmd.mockResolvedValue({ orynCancelled: "loop" });
+		wrap(<Composer threadId={A} />);
+		expect(screen.getByText("即将自动继续")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "中断" }));
+		await waitFor(() =>
+			expect(cmd.mock.calls.at(-1)?.[1]).toEqual({
+				type: "abort",
+				orynTurn: "n1",
+			}),
+		);
+		act(() =>
+			getThreadStore(A).setState((s) => ({
+				turn: trackTurn(s.turn, { ...next, id: "B" }, Date.now()),
+			})),
+		);
+		expect(screen.queryByText("即将自动继续")).toBeNull();
 		expect(screen.getByRole("button", { name: "中断" })).toBeInTheDocument();
 	});
 });

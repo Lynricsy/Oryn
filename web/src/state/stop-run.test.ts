@@ -49,6 +49,25 @@ describe("停止针对哪一个回合", () => {
 		v = trackTurn(v, { ...turn("A"), text: "补上" }, T + 900);
 		expect(stopTarget(v, T + TURN_GRACE_MS)).toMatchObject({ text: "补上" });
 	});
+
+	it("打开一秒之后，连着很快换回合也不再算刚打开", () => {
+		const steps = [0, 400, 800, 1_200, 1_600].map(
+			(d, i): [number, RunningTurn] => [T + d, turn(`t${i}`)],
+		);
+		expect(stopTarget(history(...steps), T + 1_700)).toBeDefined();
+	});
+
+	it("自动续跑的间隙里没有歧义，不论刚换过几次都取消排好的下一轮", () => {
+		const v = history(
+			[T, turn("A")],
+			[T + 300, { ...turn("n1"), continues: "loop" }],
+		);
+		expect(stopTarget(v, T + 301)?.id).toBe("n1");
+		// 下一轮刚开始时仍算自动续跑中（停止按钮不消失），再下一条就不算
+		const b = trackTurn(v, turn("B"), T + 900);
+		expect(b.continued).toBe(true);
+		expect(trackTurn(b, turn("C"), T + 950).continued).toBe(false);
+	});
 });
 
 describe("stopRun", () => {
@@ -174,7 +193,7 @@ describe("stopRun", () => {
 
 	it("两轮自动续跑之间也停得住，并说明取消的是接下来的自动继续", async () => {
 		show({ ...turn("n1"), continues: "goal" });
-		cmd.mockResolvedValue({ orynCancelled: "goal" });
+		cmd.mockResolvedValue({ orynCancelled: "goal" } as never); // 钉住的 Core 的类型里还没有这个字段
 		await stopRun(TID, { type: "abort" });
 		expect(cmd.mock.calls[0]?.[1]).toMatchObject({ orynTurn: "n1" });
 		expect(toast()?.text).toContain("已取消接下来的自动继续");
