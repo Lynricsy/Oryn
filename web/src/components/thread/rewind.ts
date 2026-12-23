@@ -10,6 +10,7 @@ import {
 	listThreadAttachments,
 	parseAttachmentBlock,
 } from "../../lib/attachments";
+import { chatImageOrigin } from "../../lib/chat-image-origin";
 import { parseDraftEditsBlock } from "../../lib/draft-edits";
 import type { ImageContent } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
@@ -43,7 +44,7 @@ const IMAGE_EXT: Record<string, string> = {
  * 改稿仍在服务端，不放回输入区），块里的附件按 id 对上线程附件后
  * 原样复用。发送时图片既上传为线程附件、又按条目顺序附一份内联副本，所以两边的图片个数相等时按顺序配回同一项；
  * 对不上（有的图片超了内联预算、只作为文件发送）时无法判断对应关系，图片只作为文件放回。没有线程附件的图片
- * （全局助手对话的图片只随 `images` 发送）作为内联图片放回。
+ * （全局助手对话的图片只随 `images` 发送，或附件列表取不到）作为内联图片放回，由附件条登记它是哪张图：打过码的照样不发送。
  */
 export function draftFromLeafSwitch(
 	draft: LeafSwitchDraft,
@@ -73,10 +74,12 @@ export function draftFromLeafSwitch(
 	});
 	if (imageFiles === 0)
 		images.forEach((image, i) => {
+			const from = chatImageOrigin(attachments, images.length, i);
 			items.push({
 				name: `image-${i + 1}.${IMAGE_EXT[image.mimeType] ?? "img"}`,
 				size: Math.floor((image.data.length * 3) / 4),
 				image,
+				near: from.id ? [from.id] : from.near,
 			});
 		});
 	return { text, items };

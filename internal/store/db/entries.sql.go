@@ -278,6 +278,43 @@ func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangePara
 	return items, nil
 }
 
+const listEntriesWithBlob = `-- name: ListEntriesWithBlob :many
+SELECT e.payload FROM entries AS e
+WHERE e.thread_id = ?1
+  AND EXISTS (SELECT 1 FROM blob_refs AS r WHERE r.sha256 = CAST(?2 AS TEXT) AND r.thread_id = ?1)
+  AND instr(CAST(e.payload AS BLOB), CAST('blob:sha256:' || CAST(?2 AS TEXT) AS BLOB)) > 0
+ORDER BY e.seq
+`
+
+type ListEntriesWithBlobParams struct {
+	ThreadID string `json:"threadId"`
+	Sha256   string `json:"sha256"`
+}
+
+// Entries of a thread that carry an image, by its blob reference (blob_refs answers "none" without reading any payload).
+func (q *Queries) ListEntriesWithBlob(ctx context.Context, arg ListEntriesWithBlobParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, listEntriesWithBlob, arg.ThreadID, arg.Sha256)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntryCursors = `-- name: ListEntryCursors :many
 SELECT thread_id, file, byte_offset FROM entry_cursors WHERE thread_id = ?1 ORDER BY file
 `
@@ -352,6 +389,52 @@ func (q *Queries) ListEntryPageAfter(ctx context.Context, arg ListEntryPageAfter
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listForkAttachmentMessages = `-- name: ListForkAttachmentMessages :many
+WITH RECURSIVE branch (file, entry_id, parent_id) AS (
+    SELECT e.file, e.entry_id, e.parent_id FROM entries AS e
+    WHERE e.thread_id = CAST(?1 AS TEXT) AND e.entry_id = CAST(?3 AS TEXT)
+    UNION
+    SELECT p.file, p.entry_id, p.parent_id FROM branch AS b
+    JOIN entries AS p ON p.thread_id = CAST(?1 AS TEXT) AND p.file = b.file AND p.entry_id = b.parent_id
+)
+SELECT m.payload FROM entries AS m
+WHERE m.thread_id = CAST(?1 AS TEXT) AND m.type = 'message' AND m.stale = 0
+  AND m.file IN (SELECT b.file FROM branch AS b)
+  AND (CAST(?2 AS INTEGER) = 1 OR EXISTS (SELECT 1 FROM branch AS b WHERE b.file = m.file AND b.entry_id = m.entry_id))
+  AND instr(CAST(m.payload AS TEXT), 'oryn-attachments') > 0
+`
+
+type ListForkAttachmentMessagesParams struct {
+	ThreadID string `json:"threadId"`
+	Whole    int64  `json:"whole"`
+	EntryID  string `json:"entryId"`
+}
+
+// Messages with an attachment block that a fork at an entry inherits: those on the path from it back to the start of its branch, or
+// everything in its session file when the whole session is copied.
+func (q *Queries) ListForkAttachmentMessages(ctx context.Context, arg ListForkAttachmentMessagesParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, listForkAttachmentMessages, arg.ThreadID, arg.Whole, arg.EntryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

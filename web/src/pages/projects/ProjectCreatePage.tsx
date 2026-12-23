@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { Card } from "../../components/ui/data";
-import { EMPTY_PROJECT, ProjectEditor } from "./ProjectEditor";
+import { ProjectEditor } from "./ProjectEditor";
 import { ProjectShell } from "./ProjectShell";
 
 export function ProjectCreatePage(): ReactNode {
@@ -14,7 +14,6 @@ export function ProjectCreatePage(): ReactNode {
 			<Card>
 				<ProjectEditor
 					section="create"
-					initial={EMPTY_PROJECT}
 					onSaved={(p) => navigate(`/projects/${p.id}`, { replace: true })}
 					onCancel={() => navigate("/projects")}
 				/>

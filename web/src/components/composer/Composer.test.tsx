@@ -5,7 +5,14 @@
  * agent 未就绪时发出的消息立即以「发送中」气泡进转录、输入区清空，失败时草稿放回。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { type ReactNode, StrictMode } from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +38,7 @@ import {
 	resetThreadStores,
 } from "../../state/stores";
 import type { TranscriptItem } from "../../state/transcript";
+import { FakeWithheld } from "../../test/withheld";
 import { QueueBar } from "../thread/QueueBar";
 import { TranscriptContext } from "../transcript/context";
 import { pendingPromptStore } from "../transcript/pending-prompt";
@@ -1260,6 +1268,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 
 	it("撤回结果里的图片随文本回到输入区，再次发送仍带 images", async () => {
 		const img = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+		new FakeWithheld().stub();
 		cmd.mockResolvedValue({
 			steering: [],
 			followUp: [{ text: "看这张图", images: [img] }],
@@ -1275,6 +1284,10 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		expect(framesOf("abort_and_restore_queue")).toHaveLength(1);
 		// 放回的图片在正文后插入图片占位，发送时展开成 `[Image #1]`
 		expect(box().value).toBe(`看这张图 ${GLYPH.image}\u2009#1 `);
+		// 登记好它是聊天里的哪张图之后才能发送
+		await waitFor(() =>
+			expect(document.querySelector('li[data-status="done"]')).not.toBeNull(),
+		);
 		// 撤回后 agent 空闲：直接发送放回的草稿
 		cmd.mockResolvedValue({});
 		await act(async () => {

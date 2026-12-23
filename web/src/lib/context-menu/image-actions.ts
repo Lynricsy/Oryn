@@ -7,7 +7,7 @@ import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { setFileOrigin } from "../../state/withheld";
-import { fileIdOfSrc } from "../attachments";
+import { type ChatImageOrigin, originOfChatImage } from "../chat-image-origin";
 import { readImageBlob } from "../image-blob";
 import { openShareSheet } from "../share-sheet";
 import type { MenuGroup } from "./types";
@@ -97,7 +97,11 @@ export function downloadImage(src: string, filename?: string): void {
 	save(src, filename?.trim() || `image-${Date.now()}.${extOf(src, type)}`);
 }
 
-export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
+export function imageGroup(
+	src: string,
+	askThreadId: string | null,
+	origin?: ChatImageOrigin,
+): MenuGroup {
 	const items: MenuGroup["items"] = [];
 	if (canCopyImage())
 		items.push({
@@ -137,14 +141,13 @@ export function imageGroup(src: string, askThreadId: string | null): MenuGroup {
 			label: i18n.t("contextMenu.insert"),
 			onSelect: () =>
 				void readImageBlob(src).then(
-					(blob) => {
+					async (blob) => {
 						const file = new File(
 							[blob],
 							`image-${Date.now()}.${extOf(src, blob.type)}`,
 							{ type: blob.type || "image/png" },
 						);
-						const id = fileIdOfSrc(src);
-						if (id) setFileOrigin(file, { refs: [id], redacted: false });
+						setFileOrigin(file, await originOfChatImage(src, origin, false));
 						enqueueComposerFiles(askThreadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 					},

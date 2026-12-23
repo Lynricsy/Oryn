@@ -370,7 +370,9 @@ export async function handle(req: Request): Promise<Response> {
 		if (!cur) return Response.json({ code: "not_found" }, { status: 404 });
 		if (req.method === "GET") return Response.json(cur);
 		// PATCH：archived 是动作不是字段，换成 archivedAt 并在两个列表间挪动；其余字段照抄
-		const { archived, ...patch } = body ?? {};
+		const { archived, ifUpdatedAt, ...patch } = body ?? {};
+		if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
+			return Response.json({ code: "project_changed" }, { status: 409 });
 		const next: Project = { ...cur, ...patch, updatedAt: cur.updatedAt + 1 };
 		if (archived === true) next.archivedAt = next.updatedAt;
 		// agentAutoResume: null = 改回继承全局（视图里省略）
@@ -505,12 +507,12 @@ export function Where(): ReactNode {
 	return <span data-testid="where">{loc.pathname + loc.search}</span>;
 }
 
-/** 与 App 里项目分区一致的路由表。 */
+/** 与 App 里项目分区一致的路由表。`refetch`：改了桩数据之后重取项目，相当于别处改过、本页重连。 */
 export function mount(path: string) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	return render(
+	const view = render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter initialEntries={[path]}>
 				<Routes>
@@ -548,6 +550,10 @@ export function mount(path: string) {
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+	return {
+		...view,
+		refetch: () => client.invalidateQueries({ queryKey: ["projects"] }),
+	};
 }
 
 export const where = () => screen.getByTestId("where");

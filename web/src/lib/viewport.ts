@@ -194,7 +194,8 @@ export function settleViewport(
 }
 
 /**
- * 安装一次：跟踪软键盘高度（`--kb-inset`）与可视高度（`--vvh`），页面被推走时拉回（`settleViewport`），
+ * 安装一次：跟踪软键盘高度（`--kb-inset`）与可视高度（`--vvh`），页面被推走时拉回（`settleViewport`），宽度变了让正在写的
+ * 输入框留在视野里，
  * 并在根元素上写 `data-bp`（当前断点）与 `data-segments`（"2" 左右双段，否则 "1"）。
  */
 export function installViewportTracking(): () => void {
@@ -232,11 +233,23 @@ export function installViewportTracking(): () => void {
 		settleViewport(window);
 	};
 	const settle = () => settleViewport(window);
+	// 旋转屏幕、拖窗口宽度后内容重新排版，滚动容器的 scrollTop 不变但位置对不上了：正在写的输入框转出视野时滚回来。
+	// 只看宽度：软键盘弹出只改高度，那时由输入区自己让位
+	let width = window.innerWidth;
+	const keepFocused = () => {
+		if (window.innerWidth === width) return;
+		width = window.innerWidth;
+		requestAnimationFrame(() => {
+			const el = document.activeElement;
+			if (isEditable(el)) el?.scrollIntoView?.({ block: "nearest" });
+		});
+	};
 	update();
 	const mq = window.matchMedia?.(SEGMENTS_QUERY);
 	vv?.addEventListener("resize", update);
 	vv?.addEventListener("scroll", update);
 	window.addEventListener("resize", update);
+	window.addEventListener("resize", keepFocused);
 	// 根横滚（下沉侧栏）时 scroll 每帧都来：这里只判定拉回，不重写变量
 	window.addEventListener("scroll", settle, { passive: true });
 	mq?.addEventListener?.("change", update);
@@ -244,6 +257,7 @@ export function installViewportTracking(): () => void {
 		vv?.removeEventListener("resize", update);
 		vv?.removeEventListener("scroll", update);
 		window.removeEventListener("resize", update);
+		window.removeEventListener("resize", keepFocused);
 		window.removeEventListener("scroll", settle);
 		mq?.removeEventListener?.("change", update);
 		ruler.remove();

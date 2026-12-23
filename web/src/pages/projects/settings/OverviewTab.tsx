@@ -17,7 +17,7 @@ import { confirmAction } from "../../../lib/confirm";
 import { formatBytes, formatRelative } from "../../../lib/format";
 import { leaveNow } from "../../../lib/leave-page";
 import { RepoSyncText, useRepoSyncAction } from "../home/RepoSyncStatus";
-import { formOf, ProjectEditor } from "../ProjectEditor";
+import { ProjectEditor } from "../ProjectEditor";
 import { HostedRepoCard } from "./HostedRepoCard";
 
 /** 危险操作的一行：标题与说明在左，按钮在右（窄屏换行）。 */
@@ -207,10 +207,9 @@ export function OverviewTab({ project }: { project: Project }): ReactNode {
 		<>
 			<Card title={t("projectSettings.general")} icon="settings">
 				<ProjectEditor
-					key={`${project.updatedAt}:${rev}`}
+					key={rev}
 					section="overview"
-					initial={formOf(project)}
-					id={project.id}
+					project={project}
 					onSaved={() => undefined}
 					onCancel={() => setRev((r) => r + 1)}
 				/>
