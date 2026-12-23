@@ -14,6 +14,19 @@ make android        # 构建 Android APK（DIST=foss 或 DIST=gms）
 make fc-artifacts   # 构建锁定摘要的 Firecracker 二进制、vmlinux 内核与 ext4 根盘
 ```
 
+## 要用真实 omp 的用例
+
+CI 没有真实 omp，下面这些用例在那里全部跳过，CI 通过不代表它们通过。换 Core 版本、改控制面与 Core 的交互，以及发版之前，在本机跑一遍：
+
+```bash
+scripts/fetch-core.sh                    # 取回 core/source.json 钉住的 omp
+scripts/real-omp-tests.sh                # 全部跑一遍；有一项失败、跳过或没跑到就以非零退出
+scripts/real-omp-tests.sh --list         # 只列出用例
+scripts/real-omp-tests.sh <omp 的路径>    # 测还没钉住的构建
+```
+
+新写这类用例时，用 `core/coretest` 的 `Omp` 或 `PinnedOmp` 取 omp，名字里带上 `RealOmp`；没带的在 CI 里就会失败，不会漏跑。
+
 ## Web 校验
 
 CI 入口：

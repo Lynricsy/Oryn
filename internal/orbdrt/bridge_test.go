@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/procgroup"
 )
@@ -477,12 +478,8 @@ func TestGitEgressSkipsNoProxyHosts(t *testing.T) {
 }
 
 // OD1 真机验证（需要真实 omp）：用户扩展的 session_start 等一个 ui.select；对话框经 orbd 作答后 agent 就绪。
-// ORYN_REAL_OMP=<omp 可执行文件> 时运行，例如 build/core/x64/omp。
 func TestRealOmpStartupDialog(t *testing.T) {
-	bin := os.Getenv("ORYN_REAL_OMP")
-	if bin == "" {
-		t.Skip("set ORYN_REAL_OMP to a real omp binary")
-	}
+	bin := coretest.Omp(t, "../..")
 	cp := newFakeCP(t)
 	rt := startRuntime(t, cp, func(c *Config) {
 		c.AgentBin = bin

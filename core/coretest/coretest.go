@@ -17,21 +17,32 @@ import (
 	"github.com/Lynricsy/Oryn/core"
 )
 
-// PinnedOmp 返回真实 omp 的绝对路径（ORYN_REAL_OMP，缺省为 root 下的 build/core；没有时跳过），并核对它就是
-// core/source.json 钉住的那一个，不是则失败：用别的版本测出来的行为不算数。同一版本号可以有多次构建，所以比 sha256。
-func PinnedOmp(t *testing.T, root string) string {
+var arch = map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+
+// Omp 返回真实 omp 的绝对路径（ORYN_REAL_OMP，缺省为 root 下的 build/core；没有时跳过）。CI 没有真实 omp，这类用例在那里
+// 全部跳过，要靠 scripts/real-omp-tests.sh 按名字找出来跑，所以名字里必须有 RealOmp：没有就失败，在 CI 里也是。
+func Omp(t *testing.T, root string) string {
 	t.Helper()
-	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	require.Contains(t, t.Name(), "RealOmp", "要用真实 omp 的用例名字里必须有 RealOmp，否则 scripts/real-omp-tests.sh 会漏掉它")
 	p := os.Getenv("ORYN_REAL_OMP")
 	if p == "" {
 		p = filepath.Join(root, "build", "core", arch, "omp")
 	}
 	p, err := filepath.Abs(p)
 	require.NoError(t, err)
-	f, err := os.Open(p)
-	if err != nil {
+	if _, err := os.Stat(p); err != nil {
 		t.Skipf("没有真实 omp（scripts/fetch-core.sh，或设 ORYN_REAL_OMP）：%v", err)
 	}
+	return p
+}
+
+// PinnedOmp 同 Omp，并核对它就是 core/source.json 钉住的那一个，不是则失败：用别的版本测出来的行为不算数。
+// 同一版本号可以有多次构建，所以比 sha256。
+func PinnedOmp(t *testing.T, root string) string {
+	t.Helper()
+	p := Omp(t, root)
+	f, err := os.Open(p)
+	require.NoError(t, err)
 	defer f.Close()
 	h := sha256.New()
 	_, err = io.Copy(h, f)
