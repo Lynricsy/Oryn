@@ -8,12 +8,14 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
@@ -29,6 +31,7 @@ import {
 } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { indexStore } from "../../state/stores";
+import { answerConfirm } from "../../test/confirm";
 import { pickOption } from "../../test/select";
 import { ScheduleDialog, type ScheduleTarget } from "./ScheduleDialog";
 
@@ -42,7 +45,7 @@ let server: MockServer;
 let qc: QueryClient;
 /** 测试接管某些请求（模拟 500 / 断网）；返回 undefined 时照常走 mock 后端。 */
 let override:
-	| ((req: Request, path: string) => Response | undefined)
+	| ((req: Request, path: string) => Response | Promise<Response> | undefined)
 	| undefined;
 
 beforeEach(() => {
@@ -430,6 +433,110 @@ describe("ScheduleDialog：版本冲突（M9 审查 W1）", () => {
 		expect(writes()[1]?.body).toMatchObject({ ifRev: 2, name: "nightly-2" });
 		expect(stored(M9_IDS.projectSchedule).name).toBe("nightly-2");
 	});
+});
+
+/** 按顺序打开两条定时的页面 */
+function TwoSchedules() {
+	const [id, setId] = useState<string | null>(M9_IDS.projectSchedule);
+	return (
+		<>
+			<button type="button" onClick={() => setId(M9_IDS.webhookSchedule)}>
+				开另一条
+			</button>
+			{id && (
+				<ScheduleDialog
+					key={id}
+					target={{ mode: "new_thread" }}
+					scheduleId={id}
+					onClose={() => setId(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+describe("ScheduleDialog：删除的应答晚到", () => {
+	beforeEach(() => {
+		qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	});
+	/** 删除先到服务端，应答等返回的函数放行 */
+	function holdDelete() {
+		let release = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		override = (req) =>
+			req.method === "DELETE"
+				? gate.then(async () => (await server.handleFetch(req)) as Response)
+				: undefined;
+		return () => act(async () => release());
+	}
+	const remove = async () => {
+		fireEvent.click(within(dialog()).getByRole("button", { name: "删除" }));
+		await answerConfirm(true);
+		await waitFor(() =>
+			expect(writes().some((w) => w.method === "DELETE")).toBe(true),
+		);
+	};
+
+	it("已经关掉、正在写另一条：不关掉那一条", async () => {
+		const release = holdDelete();
+		render(
+			<QueryClientProvider client={qc}>
+				<MemoryRouter>
+					<TwoSchedules />
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		await ready();
+		await remove();
+		fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
+		fireEvent.click(screen.getByText("开另一条"));
+		await ready();
+		fireEvent.change(field("提示词"), { target: { value: "另一条写到一半" } });
+		await release();
+		await waitFor(() =>
+			expect(
+				server.automation.schedules.some(
+					(x) => x.id === M9_IDS.projectSchedule,
+				),
+			).toBe(false),
+		);
+		await act(() => new Promise((r) => setTimeout(r, 50)));
+		expect(field("提示词")).toHaveValue("另一条写到一半");
+	});
+
+	it.each<["thread" | "new_thread"]>([["new_thread"], ["thread"]])(
+		"等应答时又接着写（%s）：对话框留着，再保存就新建一条",
+		async (mode) => {
+			const release = holdDelete();
+			const id =
+				mode === "thread" ? M9_IDS.threadSchedule : M9_IDS.projectSchedule;
+			const onClose = mount(
+				mode === "thread"
+					? { mode, threadId: M9_IDS.scheduledThread }
+					: { mode },
+				id,
+			);
+			await ready();
+			await remove();
+			fireEvent.change(field("提示词"), { target: { value: "又写了很多" } });
+			await release();
+			await waitFor(() =>
+				expect(
+					within(dialog()).queryByRole("button", { name: "删除" }),
+				).toBeNull(),
+			);
+			expect(onClose).not.toHaveBeenCalled();
+			expect(field("提示词")).toHaveValue("又写了很多");
+			expect(within(dialog()).queryByTestId("schedule-conflict")).toBeNull();
+			fireEvent.click(save());
+			await waitFor(() => expect(onClose).toHaveBeenCalled());
+			expect(
+				server.automation.schedules.filter((x) => x.prompt === "又写了很多"),
+			).toHaveLength(1);
+		},
+	);
 });
 
 describe("ScheduleDialog：读取失败（M9 审查 W2）", () => {

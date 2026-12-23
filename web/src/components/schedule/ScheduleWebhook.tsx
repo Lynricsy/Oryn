@@ -16,6 +16,7 @@ import {
 	usePutScheduleWebhook,
 } from "../../api/schedule-queries";
 import { confirmAction } from "../../lib/confirm";
+import { useSettle } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import { CopyButton } from "../ui/CopyButton";
@@ -39,6 +40,10 @@ export function ScheduleWebhookSection({
 	const [url, setUrl] = useState<string | null>(null);
 	const [editing, setEditing] = useState(false);
 	const [secret, setSecret] = useState("");
+	const settleSecret = useSettle(secret, () => {
+		setSecret("");
+		setEditing(false);
+	});
 	const hook = schedule.webhook;
 	const busy = put.isPending || del.isPending;
 
@@ -65,10 +70,8 @@ export function ScheduleWebhookSection({
 	};
 	const saveSecret = async () => {
 		if (!secret || busy) return;
-		if (await apply({ secret })) {
-			setSecret("");
-			setEditing(false);
-		}
+		// 等应答时又改过的留着
+		if (await apply({ secret })) settleSecret(secret);
 	};
 	const removeSecret = async () => {
 		if (
