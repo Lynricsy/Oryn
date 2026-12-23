@@ -970,6 +970,26 @@ func TestVoidedSlashCommand(t *testing.T) {
 	}
 }
 
+// 续投的普通 prompt 前面可能已有别的消息开始了回合：没写忙时怎么办的改成排队，写了的不动。
+func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "many-key-1", promptText("一"), noReply)
+	f.sendKeyed(th.id, "many-key-2", `{"type":"prompt","message":"二","streamingBehavior":"steer"}`, noReply)
+	f2, a := restartReady(t, f, th.id)
+	got := map[string]string{}
+	require.Eventually(t, func() bool {
+		for _, fr := range sent(a) {
+			var m struct{ Type, Message, StreamingBehavior string }
+			if json.Unmarshal([]byte(fr), &m) == nil && m.Message != "" {
+				got[m.Message] = m.Type + "/" + m.StreamingBehavior
+			}
+		}
+		return len(got) == 2
+	}, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Empty(t, f2.copies(th.id))
+}
+
 // 停止已写给 agent、消息还没有结局时控制面重启：停止可能已把它作废，不再写出，也不当作已经送达。会话里有它的算送达；没有的正文与附件
 // 还给主人。模板在会话里认不出来，Core 其实收下了也多一次提示，但不会执行第二次。
 func TestStoppedSendSurvivesRestart(t *testing.T) {
