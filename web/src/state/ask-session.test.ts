@@ -6,6 +6,7 @@ import { useAskDraft } from "./ask-drafts";
 import {
 	bindAskSession,
 	clearAskState,
+	endAskSession,
 	installAskSessionGuard,
 } from "./ask-session";
 import { connectionStore } from "./stores";
@@ -28,6 +29,7 @@ function draft() {
 installAskSessionGuard();
 beforeEach(() => {
 	sessionStorage.clear();
+	localStorage.clear();
 	clearAskState();
 	connectionStore.setState({ status: "open" });
 	bindAskSession("tag-a");
@@ -51,4 +53,31 @@ it.each([
 	act(() => void expire());
 	expect(texts()).toEqual([]);
 	expect(stored()).not.toContain(TEXT);
+});
+
+/** 浏览器只把改动通知给其他标签页：照着本页写下的内容补发一次事件，就是其他标签页收到的那一次。 */
+function heardElsewhere(): void {
+	window.dispatchEvent(
+		new StorageEvent("storage", {
+			key: "oryn.askSession.current",
+			newValue: localStorage.getItem("oryn.askSession.current"),
+		}),
+	);
+}
+
+it("别的标签页退出或换了会话：这一页立即清掉；同一会话的标签页打开不影响", () => {
+	for (const change of [endAskSession, () => bindAskSession("tag-b")]) {
+		bindAskSession("tag-a");
+		change();
+		sessionStorage.setItem("oryn.askSession", "tag-a");
+		const texts = draft();
+		expect(texts()).toEqual([TEXT]);
+		act(heardElsewhere);
+		expect(texts()).toEqual([]);
+		expect(stored()).not.toContain(TEXT);
+	}
+	bindAskSession("tag-a");
+	const texts = draft();
+	act(heardElsewhere);
+	expect(texts()).toEqual([TEXT]);
 });

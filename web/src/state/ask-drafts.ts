@@ -57,6 +57,16 @@ export function secrecyOf(...labels: readonly string[]): AskSecrecy {
 	return texts.some((label) => MENTIONS_SECRET.test(label)) ? "memory" : "keep";
 }
 
+/** 题干看不出来、但选项里提到密码一类的词：回答可能带着，不写盘；选项只是列举，不当作就是要它。 */
+export function withOptions(
+	secrecy: AskSecrecy,
+	options: readonly string[],
+): AskSecrecy {
+	return secrecy === "keep" && secrecyOf(...options) !== "keep"
+		? "memory"
+		: secrecy;
+}
+
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
 export interface AskField {
 	id: string;
