@@ -87,16 +87,17 @@ func (g *stopFixture) abort() []byte {
 }
 
 type stopResult struct {
-	stopped bool
-	err     error
+	stopped   bool
+	cancelled string
+	err       error
 }
 
 func (g *stopFixture) stop() <-chan stopResult {
 	ch := make(chan stopResult, 1)
 	go func() {
-		ok, err := g.s.StopTurn(g.ctx, g.th.id, StopTurnParams{Conversation: "T-c", SpaceID: "spc_a", SpaceName: "A", Reason: "r",
+		ok, cancelled, err := g.s.StopTurn(g.ctx, g.th.id, StopTurnParams{Conversation: "T-c", SpaceID: "spc_a", SpaceName: "A", Reason: "r",
 			Admit: func() error { g.n++; return nil }})
-		ch <- stopResult{ok, err}
+		ch <- stopResult{ok, cancelled, err}
 	}()
 	return ch
 }
@@ -433,4 +434,35 @@ func TestStopTurnReleasesQueue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 两轮自动续跑之间：同一段活动里取消排好的下一轮；线程已经静止时来源不明，不停也不说「没有在跑」就完事。
+func TestStopTurnBetweenContinuations(t *testing.T) {
+	const next = `{"type":"oryn_turn","turn":null,"next":{"id":"n1","kind":"goal","after":"A"}}`
+	g := newStopFixture(t)
+	g.auto("one", "rep_1")
+	g.coreTurn("A")
+	g.begin(100)
+	g.frame(`{"type":"agent_end","messages":[],"yielded":true}`)
+	g.frame("%s", next)
+	_ = sent(g.a)
+	res := g.stop()
+	f := recvFrame(t, g.a)
+	assert.Contains(t, f, `"orynTurn":"n1"`)
+	g.frame(`{"type":"response","id":%q,"command":"abort","success":true,"data":{"orynCancelled":"goal"}}`, idOf(t, f))
+	assert.Equal(t, stopResult{stopped: true, cancelled: "goal"}, <-res)
+
+	g = newStopFixture(t)
+	g.auto("one", "rep_1")
+	g.coreTurn("A")
+	g.begin(100)
+	g.frame(`{"type":"agent_end","messages":[],"yielded":true}`)
+	g.settle()
+	_ = sent(g.a)
+	g.frame("%s", next)
+	r := <-g.stop()
+	assert.Equal(t, CodeTurnUnknown, stopCode(r.err))
+	assert.ErrorContains(t, r.err, "goal mode is about to start the next one")
+	assert.Empty(t, sent(g.a))
+	assert.Zero(t, g.n)
 }

@@ -153,53 +153,56 @@ type StopTurnParams struct {
 }
 
 // StopTurn 中止工作线程正在进行的回合，不动排队的消息。没有进行中的回合时返回 stopped = false。主人参与过的活动、认不出
-// 来源的回合一律拒绝；核对后换了回合时不中止，回 turn_changed。
-func (s *Service) StopTurn(ctx context.Context, threadID string, p StopTurnParams) (stopped bool, err error) {
+// 来源的回合一律拒绝；核对后换了回合时不中止，回 turn_changed。cancelled 非空表示回合已自己结束，取消的是目标或循环
+// （goal / loop）排好的下一轮。
+func (s *Service) StopTurn(ctx context.Context, threadID string, p StopTurnParams) (stopped bool, cancelled string, err error) {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	t.mu.Lock()
 	cmd, err := s.stopTurnLocked(t, p, false)
 	t.mu.Unlock()
 	if errors.Is(err, errCheckModes) {
 		if err := s.refuseAutoContinue(ctx, t); err != nil {
-			return false, err
+			return false, "", err
 		}
 		t.mu.Lock()
 		cmd, err = s.stopTurnLocked(t, p, true)
 		t.mu.Unlock()
 	}
 	if err != nil || cmd == nil {
-		return false, err
+		return false, "", err
 	}
 	env, data, err := s.awaitCall(ctx, t, cmd.id, cmd.typ, cmd.ch)
 	if cmd.typ == cmdAbort {
 		switch code := env.Code; {
 		case err == nil:
-			return true, nil
+			var r abortData
+			_ = json.Unmarshal(data, &r)
+			return true, r.Cancelled, nil
 		case code == CodeTurnEnded:
-			return false, nil
+			return false, "", nil
 		case code == CodeTurnChanged:
-			return false, errTurnMovedOn()
+			return false, "", errTurnMovedOn()
 		}
-		return false, err
+		return false, "", err
 	}
 	if err != nil {
 		if strings.Contains(env.ErrorText(), "Unknown tool") {
-			return false, errf(CodeAgentOutdated, "the agent of this thread was started before stopping was supported; it can be stopped after its agent restarts")
+			return false, "", errf(CodeAgentOutdated, "the agent of this thread was started before stopping was supported; it can be stopped after its agent restarts")
 		}
-		return false, err
+		return false, "", err
 	}
 	switch stopOutcome(data) {
 	case "stopped":
-		return true, nil
+		return true, "", nil
 	case "idle":
-		return false, nil
+		return false, "", nil
 	case "changed":
-		return false, errTurnMovedOn()
+		return false, "", errTurnMovedOn()
 	}
-	return false, errf("agent_error", "the agent did not confirm the stop")
+	return false, "", errf("agent_error", "the agent did not confirm the stop")
 }
 
 func errTurnMovedOn() error {
@@ -246,7 +249,8 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams, modesChecked bool)
 	if t.kind != KindWork || t.spaceID != p.SpaceID {
 		return nil, errf("forbidden", "the thread is no longer in this Space")
 	}
-	if t.state != StateWorking && t.state != StateAwaitingInput {
+	next := t.turn.continues
+	if t.state != StateWorking && t.state != StateAwaitingInput && next == "" {
 		return nil, nil
 	}
 	if !t.agentReady() || t.unsynced || orbSuspended(s.orbState(t.orbID)) {
@@ -255,7 +259,10 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams, modesChecked bool)
 	switch source := t.sourceLocked(); {
 	case source == sourceOwner:
 		return nil, errf(CodeOwnerTurn, "the owner is working in this thread themselves; only they can stop this turn")
-	case source != sourceAuto || t.turnKey == 0:
+	case source != sourceAuto && next != "":
+		// 线程静止之后由循环自己开始的回合来源不明，它的下一轮协调者也停不了
+		return nil, errf(CodeTurnUnknown, "no turn is running right now, but this thread's "+next+" mode is about to start the next one by itself; nothing was stopped, and only the owner can stop it in the thread")
+	case source != sourceAuto || (t.turnKey == 0 && next == ""):
 		return nil, errf(CodeTurnUnknown, "it is not known who started the current turn, so it was not stopped; the owner can stop it in the thread")
 	}
 	if !t.turn.core && !modesChecked {
