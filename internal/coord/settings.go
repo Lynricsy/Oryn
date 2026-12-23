@@ -65,8 +65,12 @@ type assistantSettings struct {
 }
 
 func (s *Service) loadSettings(ctx context.Context) (assistantSettings, error) {
+	return readAssistantSettings(ctx, s.st.Q)
+}
+
+func readAssistantSettings(ctx context.Context, q *db.Queries) (assistantSettings, error) {
 	out := assistantSettings{webAccess: true, disabled: []string{}, turnTitles: true}
-	row, err := s.st.Q.GetAssistantSettings(ctx)
+	row, err := q.GetAssistantSettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -129,17 +133,25 @@ func (s *Service) Settings(ctx context.Context) (apigen.AssistantSettings, error
 	return a.api(), nil
 }
 
-// PutSettings 整体替换全局助手的设置。联网或 MCP 禁用表变更时刷新协调宿主出站策略并让助手对话静止后重启；
-// 自定义提示词变更时让未归档助手对话静止后重启并丢弃旧备用对话；默认模型或思考档位变更时同步切换主线并丢弃旧备用对话，已有其他助手对话不变。
+// PutSettings 整体替换全局助手的设置（后续动作见 EditSettings）。
 func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) (apigen.AssistantSettings, error) {
+	return s.EditSettings(ctx, func(set *apigen.AssistantSettings) error {
+		*set = in
+		return nil
+	})
+}
+
+// settingsFromAPI 校验并规范化写入的设置。
+func settingsFromAPI(in apigen.AssistantSettings) (assistantSettings, error) {
+	var none assistantSettings
 	if len(in.DisabledMcpServers) > maxDisabledMCP {
-		return apigen.AssistantSettings{}, errf(CodeInvalid, "at most %d disabled MCP servers", maxDisabledMCP)
+		return none, errf(CodeInvalid, "at most %d disabled MCP servers", maxDisabledMCP)
 	}
 	disabled := make([]string, 0, len(in.DisabledMcpServers))
 	seen := map[string]bool{}
 	for _, n := range in.DisabledMcpServers {
 		if n == "" || utf8.RuneCountInString(n) > maxMCPNameRunes {
-			return apigen.AssistantSettings{}, errf(CodeInvalid, "MCP server names must be 1–%d characters", maxMCPNameRunes)
+			return none, errf(CodeInvalid, "MCP server names must be 1–%d characters", maxMCPNameRunes)
 		}
 		if !seen[n] {
 			seen[n] = true
@@ -155,20 +167,20 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	provider, orbType := norm(in.Computer.Provider), norm(in.Computer.OrbType)
 	for _, v := range []*string{provider, orbType} {
 		if v != nil && utf8.RuneCountInString(*v) > maxComputerString {
-			return apigen.AssistantSettings{}, errf(CodeInvalid, "computer provider and type must be at most %d characters", maxComputerString)
+			return none, errf(CodeInvalid, "computer provider and type must be at most %d characters", maxComputerString)
 		}
 	}
 	var model *string
 	if in.Model != nil {
 		p, id := strings.TrimSpace(in.Model.Provider), strings.TrimSpace(in.Model.ID)
 		if p == "" || id == "" {
-			return apigen.AssistantSettings{}, errf(CodeInvalid, "model must have provider and id")
+			return none, errf(CodeInvalid, "model must have provider and id")
 		}
 		if strings.Contains(p, "/") {
-			return apigen.AssistantSettings{}, errf(CodeInvalid, "model provider must not contain '/'")
+			return none, errf(CodeInvalid, "model provider must not contain '/'")
 		}
 		if utf8.RuneCountInString(p) > maxModelPart || utf8.RuneCountInString(id) > maxModelPart {
-			return apigen.AssistantSettings{}, errf(CodeInvalid, "model provider and id must be at most %d characters", maxModelPart)
+			return none, errf(CodeInvalid, "model provider and id must be at most %d characters", maxModelPart)
 		}
 		m := p + "/" + id
 		model = &m
@@ -177,7 +189,7 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	if in.ThinkingLevel != nil {
 		if v := strings.TrimSpace(*in.ThinkingLevel); v != "" {
 			if !agentcfg.ValidThinkingLevel(v) {
-				return apigen.AssistantSettings{}, errf(CodeInvalid, "invalid thinkingLevel %q", v)
+				return none, errf(CodeInvalid, "invalid thinkingLevel %q", v)
 			}
 			thinking = &v
 		}
@@ -186,43 +198,54 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	if in.SystemPrompt != nil {
 		if v := strings.TrimSpace(*in.SystemPrompt); v != "" {
 			if n := utf8.RuneCountInString(v); n > maxSystemPromptRunes {
-				return apigen.AssistantSettings{}, errf(CodeInvalid, "system prompt has %d characters; the limit is %d", n, maxSystemPromptRunes)
+				return none, errf(CodeInvalid, "system prompt has %d characters; the limit is %d", n, maxSystemPromptRunes)
 			}
 			systemPrompt = v
 		}
 	}
-	prev, err := s.loadSettings(ctx)
-	if err != nil {
-		return apigen.AssistantSettings{}, err
-	}
-	b, err := json.Marshal(disabled)
-	if err != nil {
-		return apigen.AssistantSettings{}, err
-	}
-	web := int64(0)
-	if in.WebAccess {
-		web = 1
-	}
-	// 回合标题：省略 = 开
-	turnTitles := in.TurnTitles == nil || *in.TurnTitles
-	titles := int64(0)
-	if turnTitles {
-		titles = 1
-	}
-	if err := s.st.Q.UpsertAssistantSettings(ctx, db.UpsertAssistantSettingsParams{
-		WebAccess: web, DisabledMcp: string(b), ComputerProvider: provider, ComputerOrbType: orbType,
-		Model: model, ThinkingLevel: thinking, SystemPrompt: systemPrompt, TurnTitles: titles,
-		UpdatedAt: s.cfg.Now().UnixMilli(),
+	return assistantSettings{
+		webAccess: in.WebAccess, disabled: disabled, provider: provider, orbTyp: orbType,
+		model: model, thinkingLevel: thinking, systemPrompt: systemPrompt,
+		// 省略 = 开
+		turnTitles: in.TurnTitles == nil || *in.TurnTitles,
+	}, nil
+}
+
+// EditSettings 在一个事务里读出现值、交给 edit 修改、校验后写回；别处同时改的其它字段不受影响。
+// 联网或 MCP 禁用表变更时刷新协调宿主出站策略并让助手对话静止后重启；自定义提示词变更时让未归档助手对话静止后重启并
+// 丢弃旧备用对话；默认模型或思考档位变更时同步切换主线并丢弃旧备用对话，已有其他助手对话不变。
+func (s *Service) EditSettings(ctx context.Context, edit func(*apigen.AssistantSettings) error) (apigen.AssistantSettings, error) {
+	var prev, next assistantSettings
+	if err := s.st.Tx(ctx, func(q *db.Queries) (err error) {
+		if prev, err = readAssistantSettings(ctx, q); err != nil {
+			return err
+		}
+		in := prev.api()
+		if err = edit(&in); err != nil {
+			return err
+		}
+		if next, err = settingsFromAPI(in); err != nil {
+			return err
+		}
+		b, err := json.Marshal(next.disabled)
+		if err != nil {
+			return err
+		}
+		return q.UpsertAssistantSettings(ctx, db.UpsertAssistantSettingsParams{
+			WebAccess: b2i(next.webAccess), DisabledMcp: string(b), ComputerProvider: next.provider, ComputerOrbType: next.orbTyp,
+			Model: next.model, ThinkingLevel: next.thinkingLevel, SystemPrompt: next.systemPrompt, TurnTitles: b2i(next.turnTitles),
+			UpdatedAt: s.cfg.Now().UnixMilli(),
+		})
 	}); err != nil {
 		return apigen.AssistantSettings{}, err
 	}
-	policyChanged := prev.webAccess != in.WebAccess || !slices.Equal(prev.disabled, disabled)
-	modelChanged := !strPtrEqual(prev.model, model)
-	thinkingChanged := !strPtrEqual(prev.thinkingLevel, thinking)
-	promptChanged := prev.systemPrompt != systemPrompt
+	policyChanged := prev.webAccess != next.webAccess || !slices.Equal(prev.disabled, next.disabled)
+	modelChanged := !strPtrEqual(prev.model, next.model)
+	thinkingChanged := !strPtrEqual(prev.thinkingLevel, next.thinkingLevel)
+	promptChanged := prev.systemPrompt != next.systemPrompt
 	willRestart := policyChanged || promptChanged
 	if modelChanged || thinkingChanged {
-		s.syncMainModel(ctx, "", modelChanged, model, thinkingChanged, thinking, willRestart)
+		s.syncMainModel(ctx, "", modelChanged, next.model, thinkingChanged, next.thinkingLevel, willRestart)
 	}
 	// M41 D5：主人改思考档位时清掉各 Bot 自己设的覆盖（上面已按设置切了各条主线）
 	if thinkingChanged {
@@ -236,10 +259,14 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.AssistantSettings) 
 	} else if promptChanged {
 		s.refreshConversations(ctx)
 	}
-	return assistantSettings{
-		webAccess: in.WebAccess, disabled: disabled, provider: provider, orbTyp: orbType,
-		model: model, thinkingLevel: thinking, systemPrompt: systemPrompt, turnTitles: turnTitles,
-	}.api(), nil
+	return next.api(), nil
+}
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func strPtrEqual(a, b *string) bool {
