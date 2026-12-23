@@ -11,7 +11,7 @@ import { Badge, Card, Stat } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import { formatDuration, formatRelative } from "../../../lib/format";
 import { AccelCard } from "../ProjectAccel";
-import { formOf, ProjectEditor, RepoScriptText } from "../ProjectEditor";
+import { ProjectEditor, RepoScriptText } from "../ProjectEditor";
 import { latestSetupOrb, type SetupOrb } from "../project-orbs";
 import { UntrustedCredentialsCard } from "./UntrustedCredentialsCard";
 
@@ -89,10 +89,9 @@ export function EnvironmentTab({ project }: { project: Project }): ReactNode {
 		<>
 			<Card title={t("projectSettings.envForm")} icon="settings">
 				<ProjectEditor
-					key={`${project.updatedAt}:${rev}`}
+					key={rev}
 					section="environment"
-					initial={formOf(project)}
-					id={project.id}
+					project={project}
 					lastSetup={setupOrb?.lastSetup}
 					onSaved={() => undefined}
 					onCancel={() => setRev((r) => r + 1)}

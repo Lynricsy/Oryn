@@ -5,7 +5,7 @@
  * 判断模型（召回重排：Google Gemini Decisions 或 TypeSafe Jev，服务端按模型名认协议）的 key 只写不读：只显示是否已设置，留空保存 = 保留原 key，可单独清除；
  * 删除接口后召回改按 RRF 顺序给出并标注未经重排。
  */
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type OwnerMemoryDecideEndpoint,
@@ -14,6 +14,7 @@ import {
 	usePutOwnerMemoryDecideEndpoint,
 	usePutOwnerMemorySettings,
 } from "../../../../api/owner-memory-queries";
+import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import {
 	Button,
@@ -28,6 +29,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { useFieldEdits } from "../../../../lib/field-edits";
 import { isImeKeyEvent } from "../../../../lib/ime";
 import { useUnsaved } from "../../../../lib/leave-page";
 import { MemoryError } from "./errors";
@@ -106,14 +108,13 @@ function nameProblem(
 function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 	const { t } = useTranslation();
 	const put = usePutOwnerMemorySettings();
-	const [names, setNames] = useState<string[]>(settings.ownerNames);
+	const form = useFieldEdits({ names: settings.ownerNames });
+	const { names } = form.value;
+	const setNames = (next: string[]) => form.set("names", next);
 	const [draft, setDraft] = useState("");
-	useEffect(() => setNames(settings.ownerNames), [settings.ownerNames]);
 	const candidate = draft.trim();
 	const problem = draft === "" ? null : nameProblem(candidate, names);
-	const dirty =
-		names.length !== settings.ownerNames.length ||
-		names.some((n, i) => n !== settings.ownerNames[i]);
+	const { dirty } = form;
 	useUnsaved(dirty || candidate !== "");
 	const add = () => {
 		if (nameProblem(candidate, names)) return;
@@ -165,6 +166,13 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					})}
 				</p>
 			)}
+			{form.conflicts.length > 0 && (
+				<FieldConflicts
+					form={form}
+					label={() => t("memoryPage.owner.settings.names")}
+					show={(_, v) => v.join("\n")}
+				/>
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				{names.length === 0 ? (
 					<p className="text-[12.5px] text-muted">
@@ -197,9 +205,15 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 				<Button
 					variant="primary"
 					className="ml-auto"
-					disabled={!dirty || put.isPending}
+					disabled={!dirty || form.conflicts.length > 0 || put.isPending}
 					onClick={() =>
-						put.mutate({ enabled: settings.enabled, ownerNames: names })
+						put.mutate(
+							{ enabled: settings.enabled, ownerNames: names },
+							{
+								onSuccess: (saved) =>
+									form.settle(form.edits, { names: saved.ownerNames }),
+							},
+						)
 					}
 				>
 					{t("memoryPage.owner.settings.saveNames")}
@@ -210,6 +224,11 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 	);
 }
 
+const endpointOf = (decide: OwnerMemoryDecideEndpoint | undefined) => ({
+	baseUrl: decide?.baseUrl ?? DEFAULT_DECIDE_BASE_URL,
+	model: decide?.model ?? DEFAULT_DECIDE_MODEL,
+});
+
 /** 判断模型（召回重排）：一组，标题旁标「可选」。 */
 export function OwnerDecideCard({
 	decide,
@@ -219,16 +238,9 @@ export function OwnerDecideCard({
 	const { t } = useTranslation();
 	const put = usePutOwnerMemoryDecideEndpoint();
 	const del = useDeleteOwnerMemoryDecideEndpoint();
-	const [baseUrl, setBaseUrl] = useState(
-		decide?.baseUrl ?? DEFAULT_DECIDE_BASE_URL,
-	);
-	const [model, setModel] = useState(decide?.model ?? DEFAULT_DECIDE_MODEL);
+	const form = useFieldEdits(endpointOf(decide));
+	const { baseUrl, model } = form.value;
 	const [apiKey, setApiKey] = useState("");
-	useEffect(() => {
-		setBaseUrl(decide?.baseUrl ?? DEFAULT_DECIDE_BASE_URL);
-		setModel(decide?.model ?? DEFAULT_DECIDE_MODEL);
-		setApiKey("");
-	}, [decide]);
 	const busy = put.isPending || del.isPending;
 	// 没配置过时预填的默认值不算改动
 	useUnsaved(
@@ -241,7 +253,11 @@ export function OwnerDecideCard({
 		baseUrl.trim() !== decide.baseUrl ||
 		model.trim() !== decide.model ||
 		apiKey !== "";
-	const canSave = dirty && baseUrl.trim() !== "" && model.trim() !== "";
+	const canSave =
+		dirty &&
+		baseUrl.trim() !== "" &&
+		model.trim() !== "" &&
+		form.conflicts.length === 0;
 	const save = () =>
 		put.mutate(
 			{
@@ -250,7 +266,13 @@ export function OwnerDecideCard({
 				// 留空 = 保留原 key（省略字段）；空串会清除 key，只由「清除 key」发出
 				...(apiKey ? { apiKey } : {}),
 			},
-			{ onSuccess: () => setApiKey("") },
+			{
+				onSuccess: (saved) => {
+					form.settle(form.edits, endpointOf(saved.decide));
+					// 保存途中又填的 key 留着
+					setApiKey((now) => (now === apiKey ? "" : now));
+				},
+			},
 		);
 	return (
 		<Group
@@ -283,8 +305,8 @@ export function OwnerDecideCard({
 								variant="ghost"
 								disabled={busy}
 								onClick={() => {
-									setBaseUrl(p.baseUrl);
-									setModel(p.model);
+									form.set("baseUrl", p.baseUrl);
+									form.set("model", p.model);
 								}}
 							>
 								{p.label}
@@ -296,7 +318,7 @@ export function OwnerDecideCard({
 							<TextInput
 								{...p}
 								value={baseUrl}
-								onChange={(e) => setBaseUrl(e.target.value)}
+								onChange={(e) => form.set("baseUrl", e.target.value)}
 								inputMode="url"
 								autoComplete="off"
 								spellCheck={false}
@@ -309,7 +331,7 @@ export function OwnerDecideCard({
 							<TextInput
 								{...p}
 								value={model}
-								onChange={(e) => setModel(e.target.value)}
+								onChange={(e) => form.set("model", e.target.value)}
 								autoComplete="off"
 								spellCheck={false}
 								className="font-mono"
@@ -339,6 +361,12 @@ export function OwnerDecideCard({
 							/>
 						)}
 					</FormField>
+					{form.conflicts.length > 0 && (
+						<FieldConflicts
+							form={form}
+							label={(k) => t(`memoryPage.owner.decide.${k}`)}
+						/>
+					)}
 					<div className="flex flex-wrap items-center justify-end gap-2">
 						{decide?.hasKey && (
 							<ConfirmButton

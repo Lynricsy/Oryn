@@ -18652,7 +18652,10 @@ type ProjectPatch struct {
 	GithubListen *GitHubListen `json:"githubListen,omitempty"`
 
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
-	Icon         *string `json:"icon,omitempty"`
+	Icon *string `json:"icon,omitempty"`
+
+	// IfUpdatedAt 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+	IfUpdatedAt  *int64  `json:"ifUpdatedAt,omitempty"`
 	Name         *string `json:"name,omitempty"`
 	RepoURL      *string `json:"repoUrl,omitempty"`
 	ResumeScript *string `json:"resumeScript,omitempty"`
