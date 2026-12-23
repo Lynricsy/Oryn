@@ -787,7 +787,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.clearFailedLocked(t)
 		s.onReadyLocked(ctx, t)
 	case "exited":
-		endReason, resume := "agent_exited", (*crashResume)(nil)
+		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
 			endReason, resume = s.onAgentCrashedLocked(t, p, autoResume)
 		} else {
@@ -826,6 +826,14 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 			t.live.RestartExhausted()
 			t.settled, t.unsynced = true, false
 			s.dropPassiveLocked(t, "agent restarts exhausted")
+			if neverReady {
+				// 一直没能就绪：按启动失败报错，页面才有原因与重试；否则全新的线程会一直停在准备中
+				code := "unknown"
+				if p.ExitCode != nil {
+					code = strconv.FormatInt(int64(*p.ExitCode), 10)
+				}
+				s.markFailedLocked(ctx, t, errors.New("agent exited before it was ready (exit code "+code+")"))
+			}
 		}
 		s.notifyReadyWaiters(t, apigen.AgentStatusExited)
 		if p.StderrTail != nil {

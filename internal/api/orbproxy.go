@@ -146,7 +146,20 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 	q := r.URL.Query()
 	threadID := q.Get("thread")
 	q.Del("thread")
-	if opt.write {
+	switch {
+	case opt.write && threadID != "":
+		// 线程在等待期间换到了新 orb：写到新 orb
+		t, done, err := svc.BeginThreadWrite(clientCtx, orbID, threadID)
+		if err != nil {
+			writeOrbHTTPErr(w, err, opt.bg)
+			return
+		}
+		defer done()
+		orbID = *t.OrbID
+		if t.Cwd != nil {
+			opt.workdir = *t.Cwd
+		}
+	case opt.write:
 		done, err := svc.BeginWrite(clientCtx, orbID)
 		if err != nil {
 			writeOrbHTTPErr(w, err, opt.bg)
@@ -154,7 +167,7 @@ func (s *Server) proxyOrb(w http.ResponseWriter, r *http.Request, orbID, upstrea
 		}
 		defer done()
 	}
-	if feature == orbs.FeatureFS || feature == orbs.FeatureGit {
+	if (feature == orbs.FeatureFS || feature == orbs.FeatureGit) && (!opt.write || threadID == "") {
 		wd, ok := s.threadWorkdir(w, r, orbID, threadID)
 		if !ok {
 			return
