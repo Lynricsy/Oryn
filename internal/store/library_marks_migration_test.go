@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0172：重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
+// 0172：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
 func TestLibraryMarksMigration(t *testing.T) {
-	for _, from := range []int64{147, 170} { // 线上 v0.3.3 与写这个迁移时的 main
+	for _, from := range []int64{147, 171} { // 线上 v0.3.3 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
 			ctx := t.Context()
 			s := openTemp(t, t.TempDir())
@@ -67,12 +67,12 @@ func TestLibraryMarksMigration(t *testing.T) {
 			if from >= 160 {
 				fill()
 				marks, lineage, files := dump("withheld_attachments", "scope, ref, mark"), dump("attachment_lineage", "scope, child"), schema()
-				_, err := p.UpTo(ctx, 171)
-				require.NoError(t, err)
 				// 第一张表重建完、第二张建不出来：整个迁移不生效
 				exec(`CREATE TABLE attachment_lineage_new (x)`)
-				_, err = p.Up(ctx)
+				_, err := p.Up(ctx)
 				require.Error(t, err)
+				_, err = s.DB.ExecContext(ctx, `SELECT outcome FROM subagent_steers`)
+				require.Error(t, err, "加的列也一起回滚")
 				assert.Equal(t, marks, dump("withheld_attachments", "scope, ref, mark"))
 				assert.Equal(t, files, schema())
 				v, err := p.GetDBVersion(ctx)

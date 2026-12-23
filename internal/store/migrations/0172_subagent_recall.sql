@@ -1,4 +1,12 @@
 -- +goose Up
+-- 打码之后撤回子 agent 还没读到的插话（T28）。key 就是交给 Core 的 orynMessageId：全局唯一，不复用。
+-- outcome：空 = 还没问过 Core；removed = 撤回了，还没补发完；resent = 去掉不可发送的图后由 resend_key 那条替代；
+-- returned = 原来的会话已经不在，放回了输入框；taken = 模型已经读到；unknown = 可能读到了，无法确认；unsupported = Core 不支持撤回；
+-- discarded = 子 agent 没读到就结束了，主人丢弃了它。
+ALTER TABLE subagent_steers ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
+ALTER TABLE subagent_steers ADD COLUMN image_refs TEXT NOT NULL DEFAULT '[]'; -- 内联图片依次的来源
+ALTER TABLE subagent_steers ADD COLUMN resend_key TEXT NOT NULL DEFAULT '';
+
 -- 文件库的文件不随对话删除，之后别的对话也能用它；登记在那个对话里的打码标记与来源关系要跟着文件留下（T28）。留下的行 thread_id 为
 -- NULL、scope 仍是原来的对话：条目 key 只在那个输入框里有意义。所以去掉「NULL 只能是首页」的约束，两张表照原样重建。
 -- 0158 只把文件自己的标记转到首页名下：来源关系没了，之后再打的码传不到同源的别的副本。
@@ -158,3 +166,7 @@ BEGIN
     WHERE thread_id = OLD.id AND ref GLOB 'afl_*';
 END;
 -- +goose StatementEnd
+
+ALTER TABLE subagent_steers DROP COLUMN resend_key;
+ALTER TABLE subagent_steers DROP COLUMN image_refs;
+ALTER TABLE subagent_steers DROP COLUMN outcome;
