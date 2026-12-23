@@ -30,9 +30,21 @@ test("项目设置：旋转后 setup 脚本、光标、输入框里的滚动位�
 	await box.fill(SCRIPT);
 	await box.evaluate((el: HTMLTextAreaElement) => {
 		el.dataset.probe = "setup";
-		el.setSelectionRange(200, 210);
+		el.setSelectionRange(150, 155);
 		el.scrollTop = 180;
 	});
+	// 选区在露出的几行里：选到露不出来的行时，浏览器会自己滚过去
+	const place = () =>
+		page
+			.locator('[data-probe="setup"]')
+			.evaluate((el: HTMLTextAreaElement) => [
+				el.selectionStart,
+				el.selectionEnd,
+				el.scrollTop,
+			]);
+	await page.waitForTimeout(300);
+	const before = await place();
+	expect(before).toEqual([150, 155, 180]);
 	for (const size of [LANDSCAPE, PORTRAIT, { width: 700, height: 800 }]) {
 		await page.setViewportSize(size);
 		await page.waitForFunction((w) => innerWidth === w, size.width);
@@ -40,13 +52,7 @@ test("项目设置：旋转后 setup 脚本、光标、输入框里的滚动位�
 		const probe = page.locator('[data-probe="setup"]');
 		await expect(probe).toHaveValue(SCRIPT);
 		await expect(probe).toBeFocused();
-		expect(
-			await probe.evaluate((el: HTMLTextAreaElement) => [
-				el.selectionStart,
-				el.selectionEnd,
-				el.scrollTop,
-			]),
-		).toEqual([200, 210, 180]);
+		expect(await place()).toEqual(before);
 		expect(await inView(page, '[data-probe="setup"]')).toBe(true);
 	}
 });

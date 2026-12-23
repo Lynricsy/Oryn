@@ -87,14 +87,15 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 				className={
 					compact
 						? ""
-						: "grid grid-cols-[11rem_minmax(0,1fr)] items-start gap-5"
+						: "grid items-start gap-5 min-[600px]:grid-cols-[11rem_minmax(0,1fr)]"
 				}
 			>
+				{/* 变窄的第一帧排版早于 JS 收起导航：样式同时按宽度隐藏，免得表单先被压窄、文字折行，输入框的滚动位置跟着变 */}
 				{!compact && (
 					<nav
 						data-testid="project-settings-nav"
 						aria-label={t("projectSettings.nav")}
-						className="sticky top-0 flex flex-col gap-0.5"
+						className="sticky top-0 flex flex-col gap-0.5 max-[600px]:hidden"
 					>
 						{SETTINGS_TABS.map((k) => (
 							<NavLink
