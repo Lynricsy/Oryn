@@ -122,7 +122,7 @@ type ProfileHandOver interface {
 type WorkspaceArchives interface {
 	// Get 读归档行；不存在时返回错误。
 	Get(ctx context.Context, id string) (db.WorkspaceArchive, error)
-	// Begin 为 orb 写 exporting 的归档行（同时是「维护中」标记：orb 进入 ready 时不拉起 agent）。
+	// Begin 为 orb 写 exporting 的归档行（同时是「保存中」标记：orb 唤醒后不跑 resume、不起服务与 agent）。
 	Begin(ctx context.Context, orbID, purpose string) (db.WorkspaceArchive, error)
 	// Write 导出 threads 的工作区并加密落盘；purpose = transfer 成功即 ready，失败时行已置 failed(error_code)。
 	Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error)
@@ -157,6 +157,11 @@ type Orbs interface {
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))
 	HandleStream(t string, fn func(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream))
 	Subscribe(fn func(OrbEvent))
+	// StopForArchive / Resume / AwaitingImport 见 internal/orbs/hold.go：跨 provider 更换的来源停机后再保存，目标导入完成
+	// 之后才跑 resume、起服务。
+	StopForArchive(ctx context.Context, orbID string) error
+	Resume(orbID string)
+	AwaitingImport(orbID string) bool
 	// CloseWrites / OpenWrites / BeginThreadWrite 是 orb 的写入口（internal/orbs/writegate.go）：更换环境从拍快照之前到
 	// 改绑或失败之后关着它。
 	CloseWrites(orbID string) bool
