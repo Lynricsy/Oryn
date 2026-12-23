@@ -154,27 +154,28 @@ func TestGitCredential(t *testing.T) {
 	basic := req(func(r *http.Request) { r.SetBasicAuth("x", tok) })
 	bearer := req(func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) })
 
-	p, ok := GitCredential(ctx, svc.st, basic)
+	p, ok, err := GitCredential(ctx, svc.st, basic)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, Principal{Kind: KindDevice, ID: dev.ID}, p)
-	_, ok = GitCredential(ctx, svc.st, bearer)
+	_, ok, _ = GitCredential(ctx, svc.st, bearer)
 	assert.True(t, ok)
 
-	_, ok = GitCredential(ctx, svc.st, req(func(r *http.Request) {
+	_, ok, _ = GitCredential(ctx, svc.st, req(func(r *http.Request) {
 		r.AddCookie(&http.Cookie{Name: CookieName, Value: cookie})
 	}))
 	assert.False(t, ok, "只带会话 Cookie")
-	_, ok = GitCredential(ctx, svc.st, req(func(r *http.Request) { r.SetBasicAuth(tok, "hunter2") }))
+	_, ok, _ = GitCredential(ctx, svc.st, req(func(r *http.Request) { r.SetBasicAuth(tok, "hunter2") }))
 	assert.False(t, ok, "Basic 的密码不是 odt")
-	_, ok = GitCredential(ctx, svc.st, req(func(r *http.Request) { r.SetBasicAuth("x", "odt_nope") }))
+	_, ok, _ = GitCredential(ctx, svc.st, req(func(r *http.Request) { r.SetBasicAuth("x", "odt_nope") }))
 	assert.False(t, ok, "不存在的令牌")
-	_, ok = GitCredential(ctx, svc.st, req(func(*http.Request) {}))
+	_, ok, _ = GitCredential(ctx, svc.st, req(func(*http.Request) {}))
 	assert.False(t, ok, "没有凭据")
 
 	require.NoError(t, svc.RevokeDevice(ctx, dev.ID))
-	_, ok = GitCredential(ctx, svc.st, basic)
+	_, ok, _ = GitCredential(ctx, svc.st, basic)
 	assert.False(t, ok, "吊销之后")
-	_, ok = GitCredential(ctx, svc.st, bearer)
+	_, ok, _ = GitCredential(ctx, svc.st, bearer)
 	assert.False(t, ok, "吊销之后")
 }
 

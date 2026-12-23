@@ -257,6 +257,8 @@ type pendingCmd struct {
 	cmdType string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
+	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
+	stops bool
 	// on 是写给的那条 agent 流：流开头声明丢帧时，只有写在更早的流上的命令才等不到应答（见 failPendingLocked）。
 	on *agentConn
 	// reply 把应答交给发起方（WS 连接）；internal 用于服务内部调用。二者至多其一。
@@ -1627,8 +1629,8 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, err.Error(), err)
 		return
 	}
-	if strings.HasPrefix(h.Type, "abort") {
-		t.aborts++
+	if p := t.pending[h.ID]; abortCommands[h.Type] || p != nil && p.stops {
+		s.markStoppedLocked(t)
 	}
 	if attachmentCommands[h.Type] {
 		if err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID]); err != nil {

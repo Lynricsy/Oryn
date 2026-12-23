@@ -970,6 +970,121 @@ func TestVoidedSlashCommand(t *testing.T) {
 	}
 }
 
+// 续投的普通 prompt 前面可能已有别的消息开始了回合：没写忙时怎么办的改成排队，写了的不动。
+func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "many-key-1", promptText("一"), noReply)
+	f.sendKeyed(th.id, "many-key-2", `{"type":"prompt","message":"二","streamingBehavior":"steer"}`, noReply)
+	f2, a := restartReady(t, f, th.id)
+	got := map[string]string{}
+	require.Eventually(t, func() bool {
+		for _, fr := range sent(a) {
+			var m struct{ Type, Message, StreamingBehavior string }
+			if json.Unmarshal([]byte(fr), &m) == nil && m.Message != "" {
+				got[m.Message] = m.Type + "/" + m.StreamingBehavior
+			}
+		}
+		return len(got) == 2
+	}, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Empty(t, f2.copies(th.id))
+}
+
+// 停止已写给 agent、消息还没有结局时控制面重启：停止可能已把它作废，不再写出，也不当作已经送达。会话里有它的算送达；没有的正文与附件
+// 还给主人。模板在会话里认不出来，Core 其实收下了也多一次提示，但不会执行第二次。
+func TestStoppedSendSurvivesRestart(t *testing.T) {
+	const stopFrame = `{"type":"abort"}`
+	deliver := &stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
+		return []DeliveredAttachment{{ID: ids[0], Path: "/" + ids[0]}}, nil
+	}}
+	for name, tc := range map[string]struct {
+		text, inSession string // inSession 是 Core 收下时写进会话的正文；空 = 与写出的相同
+		att             bool
+	}{
+		"普通正文": {text: "停下的"},
+		"模板":   {text: "/review 看看", inSession: "展开后的正文"},
+		"带附件":  {text: "看这张", att: true},
+	} {
+		for _, cmd := range []string{"prompt", "steer"} {
+			for _, acked := range []bool{false, true} {
+				if acked && cmd == "steer" {
+					continue // 插话的应答到了就有结论，见 TestVoidedByAbortGivenBack
+				}
+				for _, taken := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/%s/应答过=%t/收下了=%t", name, cmd, acked, taken), func(t *testing.T) {
+						f := newFixture(t, Config{})
+						f.s.SetAttachments(deliver)
+						th := f.thread(f.orb("ready"), StateIdle)
+						a := onProc(th, "bootA.1")
+						m := map[string]any{"type": cmd, "message": tc.text}
+						if tc.att {
+							f.attachment(attPlain, nil)
+							m["orynAttachments"] = []string{attPlain}
+						}
+						frame, err := json.Marshal(m)
+						require.NoError(t, err)
+						f.sendKeyed(th.id, "stopped-key-1", string(frame), noReply)
+						line := recvFrame(t, a)
+						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(stopFrame), noReply))
+						require.Contains(t, recvFrame(t, a), `"abort"`)
+						if taken {
+							text := tc.inSession
+							if text == "" {
+								text = frameText([]byte(line))
+							}
+							f.userEntry(th.id, "u1", text)
+						}
+						if acked {
+							f.respond(th, line, true, `{}`)
+							require.Equal(t, sendAccepted+"+正文", f.sendState(th.id, "stopped-key-1"))
+						}
+
+						f2 := f.restart()
+						f2.s.sendCheck = 5 * time.Millisecond
+						f2.s.SetAttachments(deliver)
+						th2, err := f2.s.get(f2.ctx, th.id)
+						require.NoError(t, err)
+						a2 := onProc(th2, "bootA.1", f2.s)
+						f2.s.onFrame(f2.ctx, th2, th2.orbID, []byte(`{"type":"session_settled"}`))
+						require.Eventually(t, func() bool {
+							open, err := f2.st.Q.ListOpenThreadSends(f2.ctx, th.id)
+							return err == nil && len(open) == 0
+						}, 10*time.Second, 5*time.Millisecond, "没有结论")
+						if taken && tc.inSession == "" {
+							assert.Equal(t, sendDone, f2.sendState(th.id, "stopped-key-1"))
+							assert.Empty(t, f2.copies(th.id))
+						} else {
+							f2.waitCopies(th.id, tc.text)
+							if tc.att {
+								d, err := f2.s.GetComposerDraft(f2.ctx, th.id)
+								require.NoError(t, err)
+								assert.Contains(t, d.Conflicts[0].State, attPlain, "附件一起还")
+							}
+						}
+						for _, fr := range sent(a2) {
+							assert.NotContains(t, fr, "stopped-key-1", "不能再写给 agent")
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+// 控制面没重启、只是断线丢了应答的一样：写过停止的不再写。
+func TestStoppedSendNotRewrittenAfterLostFrames(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.sendCheck = 5 * time.Millisecond
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "stopped-key-1", promptText("停下的"), noReply)
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+	b := onProc(th, "bootA.1")
+	f.s.onFramesLost(f.ctx, th)
+	f.waitCopies(th.id, "停下的")
+	assert.Zero(t, countText(sent(b), "停下的"))
+}
+
 // Core 还在准备时遇到中止而作废的消息：steer / follow_up 照样答成功，prompt 另有一条 aborted 的 prompt_result。都还给主人。
 // 先进了排队区、进了会话，或之后没有中止过的，不还。
 func TestVoidedByAbortGivenBack(t *testing.T) {

@@ -2371,6 +2371,7 @@ type ThreadSend struct {
 	Source      int64  `json:"source"`
 	Tag         string `json:"tag"`
 	Resumes     int64  `json:"resumes"`
+	Stopped     int64  `json:"stopped"`
 	Anchor      int64  `json:"anchor"`
 	Sha         string `json:"sha"`
 }

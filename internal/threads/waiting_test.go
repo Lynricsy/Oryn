@@ -1,8 +1,10 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -146,7 +148,7 @@ func TestReturnWaitingDispatched(t *testing.T) {
 func TestReturnWaitingFirstMessage(t *testing.T) {
 	for _, mode := range []string{"", StartModePlan, StartModeGoal, StartModeLoop} {
 		for _, restart := range []bool{false, true} {
-			t.Run(mode+map[bool]string{true: "/重启"}[restart], func(t *testing.T) {
+			t.Run(fmt.Sprintf("模式=%s/重启=%t", cmp.Or(mode, "无"), restart), func(t *testing.T) {
 				f := newFixture(t, Config{})
 				k := &termSink{}
 				f.s.SetSink(k)

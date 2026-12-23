@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // fakeRunner 是 runner 形态 orbd 的替身：用 ort_ 令牌拨 link、hello 带 runner 信息，记下收到的 ctl 请求。
@@ -314,6 +315,50 @@ func TestRunnerViewAndOrbWhoami(t *testing.T) {
 	assert.Equal(t, apigen.OrbWhoami{OrbID: o.ID, Kind: apigen.OrbKindOrb}, who)
 	// 普通 provider 不能当 runner 删除
 	assert.ErrorIs(t, h.svc.DeleteRunner(ctx, o.ProviderID), ErrNotFound)
+}
+
+// 读库失败不等于令牌无效：whoami 与 link 握手都回 503（托管 runner 收到 401 会停掉全部 agent 并退出），恢复后同一令牌照常可用；
+// 确实吊销的令牌仍是 401。
+func TestOrbTokenReadFailure(t *testing.T) {
+	h := newHarnessRun(t, newFakeDriver(), fakeSetup{}, nil, false)
+	ctx := context.Background()
+	r, tok, err := h.svc.CreateRunner(ctx, "box")
+	require.NoError(t, err)
+	o, err := h.svc.Create(ctx, CreateParams{})
+	require.NoError(t, err)
+	dial := func(token string) error {
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		sess, err := link.Dial(dctx, link.URL(h.srv.URL), token)
+		if err == nil {
+			_ = sess.Close()
+		}
+		return err
+	}
+	for _, tc := range []struct{ name, token, table string }{
+		{"orb", orbToken(h.svc.cfg.TokenKey, o.ID, o.TokenGen), "orbs"},
+		{"runner 的 provider", tok, "providers"},
+		{"runner", tok, "runners"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restore := storetest.Break(t, h.st, tc.table)
+			code, _ := whoami(t, h.svc, tc.token)
+			err := dial(tc.token)
+			restore()
+			assert.Equal(t, http.StatusServiceUnavailable, code)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, link.ErrUnauthorized)
+
+			code, _ = whoami(t, h.svc, tc.token)
+			assert.Equal(t, http.StatusOK, code)
+		})
+	}
+	require.NoError(t, dial(tok))
+
+	require.NoError(t, h.svc.DeleteRunner(ctx, r.ID))
+	code, _ := whoami(t, h.svc, tok)
+	assert.Equal(t, http.StatusUnauthorized, code)
+	assert.ErrorIs(t, dial(tok), link.ErrUnauthorized)
 }
 
 // M21：hello 带 omphome-apply 的 runner 先同步收到 omphome.apply（此时仍是 connecting），之后才 ready；出站策略随之

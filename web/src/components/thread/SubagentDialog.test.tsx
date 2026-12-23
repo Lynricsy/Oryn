@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -11,7 +12,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry } from "../../api/client";
 import i18n from "../../i18n";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
@@ -165,13 +166,129 @@ describe("SubagentDialog", () => {
 	});
 
 	it("没有入库转录且 agent 在线：向 agent 拉取", async () => {
-		setup({ agentStatus: "ready", entries: [] });
+		setup({ agentStatus: "ready", entries: [], snapshotReceived: true });
 		await vi.waitFor(() =>
 			expect(cmd).toHaveBeenCalledWith(T, {
 				type: "get_subagent_messages",
 				subagentId: "0-Scout",
 			}),
 		);
+	});
+
+	it("历史还在补发：不向 agent 拉取；补发追上快照仍没有才拉", async () => {
+		getThreadStore(T).setState({ snapshotLastSeq: 5 });
+		setup({
+			agentStatus: "ready",
+			entries: [],
+			snapshotReceived: true,
+			lastSeq: 2,
+		});
+		await vi.waitFor(() => expect(sentTypes()).toContain("get_subagents"));
+		expect(sentTypes()).not.toContain("get_subagent_messages");
+		act(() => getThreadStore(T).getState().patchLocal({ lastSeq: 5 }));
+		await vi.waitFor(() =>
+			expect(sentTypes()).toContain("get_subagent_messages"),
+		);
+	});
+
+	describe("运行中续取转录", () => {
+		const text = (s: string) => ({
+			role: "assistant",
+			content: [{ type: "text", text: s }],
+		});
+		/** 依次应答 get_subagent_messages，返回每次请求带的 fromByte。 */
+		function serve(replies: object[]): (number | undefined)[] {
+			const offsets: (number | undefined)[] = [];
+			cmd.mockImplementation(async (_t, f) => {
+				if (f.type !== "get_subagent_messages") return { subagents: [] };
+				offsets.push(f.fromByte);
+				return replies[Math.min(offsets.length, replies.length) - 1];
+			});
+			return offsets;
+		}
+		const open = () =>
+			setup({
+				agentStatus: "ready",
+				entries: [],
+				snapshotReceived: true,
+				subagents: liveSub({ status: "started" }),
+			});
+
+		beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+		afterEach(() => vi.useRealTimers());
+
+		it("只取新增的部分并接在后面", async () => {
+			const offsets = serve([
+				{
+					sessionFile: "a",
+					nextByte: 100,
+					reset: false,
+					messages: [text("甲")],
+				},
+				{
+					sessionFile: "a",
+					nextByte: 160,
+					reset: false,
+					messages: [text("乙")],
+				},
+				{ sessionFile: "a", nextByte: 160, reset: false, messages: [] },
+			]);
+			open();
+			expect(await screen.findByText("甲")).toBeInTheDocument();
+			await vi.advanceTimersByTimeAsync(2100);
+			expect(await screen.findByText("乙")).toBeInTheDocument();
+			expect(screen.getByText("甲")).toBeInTheDocument();
+			await vi.advanceTimersByTimeAsync(2100);
+			expect(offsets.slice(0, 3)).toEqual([undefined, 100, 160]);
+			expect(screen.getAllByText("乙")).toHaveLength(1);
+		});
+
+		it("会话文件变短（reset）：整份换掉", async () => {
+			serve([
+				{
+					sessionFile: "a",
+					nextByte: 100,
+					reset: false,
+					messages: [text("旧")],
+				},
+				{ sessionFile: "a", nextByte: 40, reset: true, messages: [text("新")] },
+			]);
+			open();
+			expect(await screen.findByText("旧")).toBeInTheDocument();
+			await vi.advanceTimersByTimeAsync(2100);
+			expect(await screen.findByText("新")).toBeInTheDocument();
+			expect(screen.queryByText("旧")).toBeNull();
+		});
+
+		it("换了会话文件：从头重取，不把两份拼在一起", async () => {
+			const offsets = serve([
+				{
+					sessionFile: "a",
+					nextByte: 100,
+					reset: false,
+					messages: [text("旧")],
+				},
+				{
+					sessionFile: "b",
+					nextByte: 300,
+					reset: false,
+					messages: [text("半截")],
+				},
+				{
+					sessionFile: "b",
+					nextByte: 300,
+					reset: false,
+					messages: [text("完整")],
+				},
+			]);
+			open();
+			expect(await screen.findByText("旧")).toBeInTheDocument();
+			await vi.advanceTimersByTimeAsync(2100);
+			expect(await screen.findByText("完整")).toBeInTheDocument();
+			expect(offsets.slice(0, 3)).toEqual([undefined, 100, undefined]);
+			expect(screen.queryByText("旧")).toBeNull();
+			expect(screen.queryByText("半截")).toBeNull();
+		});
 	});
 
 	it("冷加载标题读持久化的 title_change，不用完整 task；与热态的 description 一致", () => {

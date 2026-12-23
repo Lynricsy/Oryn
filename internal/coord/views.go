@@ -344,7 +344,7 @@ func viewAnswerResult(resp json.RawMessage, spec any) threads.HostToolResult {
 
 // viewWaitingTitle 是视图没有 title 时阻塞作答请求的标题，按全局语言设置取（读不到按简体中文）。
 func (s *Service) viewWaitingTitle(ctx context.Context) string {
-	if v, err := s.st.Q.GetOwnerLanguage(ctx); err == nil && apigen.LanguageCode(v) == apigen.En {
+	if s.ownerEnglish(ctx) {
 		return viewWaitingTitleEn
 	}
 	return viewWaitingTitleZh

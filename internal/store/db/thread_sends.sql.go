@@ -88,7 +88,7 @@ func (q *Queries) ExpireThreadSend(ctx context.Context, arg ExpireThreadSendPara
 }
 
 const getOpenThreadSend = `-- name: GetOpenThreadSend :one
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
 `
 
 type GetOpenThreadSendParams struct {
@@ -114,6 +114,7 @@ func (q *Queries) GetOpenThreadSend(ctx context.Context, arg GetOpenThreadSendPa
 		&i.Source,
 		&i.Tag,
 		&i.Resumes,
+		&i.Stopped,
 		&i.Anchor,
 		&i.Sha,
 	)
@@ -156,7 +157,7 @@ func (q *Queries) InsertThreadSend(ctx context.Context, arg InsertThreadSendPara
 }
 
 const listOpenThreadSends = `-- name: ListOpenThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
 `
 
 // Messages whose text is still kept: not known to have reached the agent. In acceptance order.
@@ -184,6 +185,7 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 			&i.Source,
 			&i.Tag,
 			&i.Resumes,
+			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
 		); err != nil {
@@ -201,7 +203,7 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 }
 
 const listThreadSends = `-- name: ListThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
 
 type ListThreadSendsParams struct {
@@ -234,6 +236,7 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 			&i.Source,
 			&i.Tag,
 			&i.Resumes,
+			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
 		); err != nil {
@@ -277,8 +280,23 @@ func (q *Queries) ListThreadsWithOpenSends(ctx context.Context) ([]string, error
 	return items, nil
 }
 
+const markThreadSendStopped = `-- name: MarkThreadSendStopped :exec
+UPDATE thread_sends SET stopped = 1 WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+`
+
+type MarkThreadSendStoppedParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// A stop is about to be written while the agent may still be preparing this message.
+func (q *Queries) MarkThreadSendStopped(ctx context.Context, arg MarkThreadSendStoppedParams) error {
+	_, err := q.db.ExecContext(ctx, markThreadSendStopped, arg.ThreadID, arg.Key)
+	return err
+}
+
 const markThreadSendWritten = `-- name: MarkThreadSendWritten :exec
-UPDATE thread_sends SET state = 'written', proc = ?1, written_at = ?2, anchor = ?3, sha = ?4
+UPDATE thread_sends SET state = 'written', proc = ?1, written_at = ?2, anchor = ?3, sha = ?4, stopped = 0
 WHERE thread_id = ?5 AND key = ?6 AND frame IS NOT NULL
 `
 
