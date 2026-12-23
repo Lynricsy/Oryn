@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,10 +37,13 @@ import (
 
 // steerLLM 让主会话派出子 agent，每个子 agent 停在第一次请求里。
 type steerLLM struct {
-	mu    sync.Mutex
-	gates map[string]chan struct{}
-	last  map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
-	n     map[string]int
+	mu      sync.Mutex
+	gates   map[string]chan struct{}
+	last    map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
+	n       map[string]int
+	usage   int         // 这次起的回答报告这么多输入 token
+	compact bool        // 停住压缩用的请求
+	btw     []steerSeen // 旁路提问的请求里收到的
 }
 
 type steerSeen struct {
@@ -59,6 +63,12 @@ func (l *steerLLM) gate(name string) chan struct{} {
 		l.gates[name] = make(chan struct{})
 	}
 	return l.gates[name]
+}
+
+func (l *steerLLM) compacting() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.compact
 }
 
 func (l *steerLLM) started(name string) bool {
@@ -109,6 +119,13 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		wake = strings.HasPrefix(one.text, "WAKE ")
 		msgs = append(msgs, one)
 	}
+	if os.Getenv("STEER_TRACE") != "" {
+		last := ""
+		if len(msgs) > 0 {
+			last = msgs[len(msgs)-1].text
+		}
+		fmt.Printf("TRACE name=%s tools=%d msgs=%d filler=%v len=%d last=%.160q\n", name, len(body.Tools), len(body.Messages), strings.Contains(string(raw), "FILLER"), len(raw), last)
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	chunk := func(delta map[string]any, finish any) {
 		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m",
@@ -135,6 +152,27 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		chunk(map[string]any{}, "tool_calls")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		return
+	}
+	done := "done"
+	if strings.Contains(string(raw), "BTW-ASK") {
+		l.mu.Lock()
+		l.btw = msgs
+		l.mu.Unlock()
+		select {
+		case <-l.gate("(btw)"):
+		case <-r.Context().Done():
+			return
+		}
+	} else if l.compacting() && len(body.Tools) == 0 && strings.Contains(string(raw), "FILLER") && !strings.Contains(string(raw), "title") {
+		l.mu.Lock()
+		l.n["(compact)"]++
+		l.mu.Unlock()
+		done += " " + string(assignRe.Find(raw)) // 摘要里留着它是谁
+		select {
+		case <-l.gate("(compact)"):
+		case <-r.Context().Done():
+			return
+		}
 	}
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
 	if spawn != "" && name == "" && toolDone && len(body.Tools) > 0 && strings.Contains(string(raw), "BUSY") {
@@ -164,7 +202,15 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	chunk(map[string]any{"content": "done"}, "stop")
+	chunk(map[string]any{"content": done}, "stop")
+	l.mu.Lock()
+	usage := l.usage
+	l.mu.Unlock()
+	if usage > 0 && name != "" && len(body.Tools) > 0 {
+		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": []any{},
+			"usage": map[string]int{"prompt_tokens": usage, "completion_tokens": 1, "total_tokens": usage + 1}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+	}
 	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
@@ -229,19 +275,29 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	words := subs
 	subs = strings.TrimSuffix(subs, " BUSY")
 	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
-	srv := httptest.NewServer(r.llm)
+	// 下发的 models.yml 指向固定的 127.0.0.1:7811。那个端口空着时（脚本在单独的网络命名空间里跑）假模型端直接听在那里
+	srv := httptest.NewUnstartedServer(r.llm)
+	fixed := false
+	if l, err := net.Listen("tcp", "127.0.0.1:7811"); err == nil {
+		srv.Listener.Close()
+		srv.Listener, fixed = l, true
+	}
+	srv.Start()
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(t.TempDir(), "omp")
 	run := "'" + omp + "' \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	// 下发的 models.yml 指向固定的出站端口：换成假模型端。启动之后还可能再下发一次，所以一直看着
 	fix := "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + srv.URL + "#' \"$f\"; }\n" +
 		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
+	if fixed {
+		fix = ""
+	}
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1\n"+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
 		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
-	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\ntask:\n  agentIdleTtlMs: 300\n", 200)
+	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\ntask:\n  agentIdleTtlMs: 300\ncompaction:\n  methodOrder: [soft]\n", 200)
 	prompt := "SPAWN " + words
 	if subs == "main" {
 		prompt = "ASSIGN-main"
@@ -526,6 +582,86 @@ func TestE2ESubagentSteerRecallRealOmp(t *testing.T) {
 		assert.Equal(t, "removed", remove(id(0))["status"])
 		close(r.llm.gate("Scout/PAUSE"))
 	})
+}
+
+// 自动压缩、旁路提问正在进行时打码：排着的插话照样撤回，去掉图后恰好送到一次。主会话与子 agent 各跑一遍。
+func TestE2ESteerRecallDuringOtherWorkRealOmp(t *testing.T) {
+	for _, who := range []string{"main", "Scout"} {
+		steer := func(r *steerRig, text string, imgs ...string) {
+			if who != "main" {
+				r.steer(who, text, imgs...)
+				return
+			}
+			f := map[string]any{"type": "steer", "message": text}
+			var list []any
+			for _, n := range imgs {
+				list = append(list, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch(n)), "orynRef": r.att[n]})
+			}
+			if len(list) > 0 {
+				f["images"] = list
+			}
+			got := r.cmd(f)
+			require.Equal(r.t, true, got["success"], "%v", got)
+		}
+		recalled := func(r *steerRig) {
+			if who != "main" {
+				require.Equal(r.t, []string{"resent"}, r.outcomes())
+				return
+			}
+			require.Eventually(r.t, func() bool {
+				q := r.cmd(map[string]any{"type": "get_queue"})["data"].(map[string]any)["steering"].([]any)
+				return len(q) == 1 && len(q[0].(map[string]any)["images"].([]any)) == 1
+			}, 30*time.Second, 20*time.Millisecond, "没有撤回重排")
+		}
+		check := func(r *steerRig) {
+			require.Eventually(r.t, func() bool { return len(r.all("look")) > 0 }, 60*time.Second, 10*time.Millisecond, "没有送到")
+			time.Sleep(500 * time.Millisecond)
+			got := r.all("look")
+			assert.Len(r.t, got, 1, "%v", got)
+			assert.Equal(r.t, []string{"green"}, colours(got))
+		}
+		t.Run(who+"/自动压缩", func(t *testing.T) {
+			r := newSteerRig(t, who)
+			for i := range 6 { // 有足够多的旧内容可压缩
+				steer(r, fmt.Sprintf("FILLER%d %s", i, strings.Repeat("words to summarize later ", 4000)))
+			}
+			steer(r, "PAUSE1")
+			close(r.llm.gate(who))
+			require.Eventually(t, func() bool { return len(r.all("PAUSE1")) > 0 }, 30*time.Second, 10*time.Millisecond)
+			r.llm.mu.Lock()
+			r.llm.usage, r.llm.compact = 990_000, true
+			r.llm.mu.Unlock()
+			steer(r, "look", "red", "green")
+			close(r.llm.gate(who + "/PAUSE1"))
+			require.Eventually(t, func() bool { return r.llm.started("(compact)") }, 60*time.Second, 10*time.Millisecond, "没有开始压缩")
+			r.llm.mu.Lock()
+			r.llm.usage = 0
+			r.llm.mu.Unlock()
+			require.Empty(t, r.all("look"), "压缩开始之前已经读走")
+			r.redact()
+			recalled(r)
+			close(r.llm.gate("(compact)"))
+			check(r)
+		})
+		t.Run(who+"/旁路提问", func(t *testing.T) {
+			r := newSteerRig(t, who)
+			steer(r, "look", "red", "green")
+			got := r.cmd(map[string]any{"type": "btw", "question": "BTW-ASK"})
+			require.Equal(t, true, got["success"], "%v", got)
+			seen := func() []steerSeen {
+				r.llm.mu.Lock()
+				defer r.llm.mu.Unlock()
+				return r.llm.btw
+			}
+			require.Eventually(t, func() bool { return len(seen()) > 0 }, 30*time.Second, 10*time.Millisecond, "旁路提问没有开始")
+			assert.Empty(t, colours(seen()), "旁路提问带出了排着的图")
+			r.redact()
+			recalled(r)
+			close(r.llm.gate("(btw)"))
+			close(r.llm.gate(who))
+			check(r)
+		})
+	}
 }
 
 // 撤回之后立刻重启控制面，以及应答还没回来就重启：用同一个标识接着问，恰好补发一次。
