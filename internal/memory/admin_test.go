@@ -72,6 +72,9 @@ type admModel struct {
 	Content     string         `json:"content"`
 	Trigger     map[string]any `json:"trigger"`
 	LastFull    string         `json:"last_full_refreshed_at,omitempty"`
+	Stale       bool           `json:"is_stale"`
+	Refreshed   *time.Time     `json:"last_refreshed_at"`
+	Failed      *time.Time     `json:"last_refresh_failed_at"`
 }
 
 func newAdmFake(t *testing.T) *admFake {
@@ -309,6 +312,14 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 		id := fmt.Sprintf("op-exp-%d", len(f.ops)+1)
 		f.ops[id] = map[string]any{"operation_id": id, "status": "pending", "operation_type": "export_bank", "created_at": "2027-01-15T08:00:00.000000+00:00"}
 		writeJSONTo(w, 202, map[string]any{"operation_id": id, "status": "pending"})
+	case rel == "/operations" && r.Method == http.MethodGet:
+		ops := []map[string]any{}
+		for _, op := range f.ops {
+			if op["operation_type"] == q.Get("type") && op["status"] == q.Get("status") {
+				ops = append(ops, op)
+			}
+		}
+		writeJSONTo(w, 200, map[string]any{"operations": ops, "total": len(ops)})
 	case strings.HasPrefix(rel, "/operations/") && r.Method == http.MethodGet:
 		id := strings.TrimPrefix(rel, "/operations/")
 		op, ok := f.ops[id]
@@ -705,7 +716,96 @@ func TestCandidateRejectLeavesHindsightUntouched(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, memErr(t, e.svc.RejectCandidate(ctx, "mcd_01J00000000000000000000003")).Status)
 }
 
-// 早先建出的模型没有每周全量刷新，还会读同项目的另一篇摘要：内容只增不减，每次刷新都把它重复计入输入。
+// Hindsight 的最小间隔之外由 orynd 补的两件事：consolidation 结束时刷新正在执行，那次提交会被丢弃，之后没有新的
+// consolidation 也要补上；每周全量重写被间隔挡住时放行。其余情形都不得多提交。
+func TestMemoryAdminSettleRefreshes(t *testing.T) {
+	const mm = "project-decisions-prj_a"
+	// 2027-01-15（周五）08:00 UTC；最近一次每周全量重写是 01-10（周日）03:00
+	now := time.Unix(1_800_000_000, 0)
+	ago := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
+	fullAt := func(s string) string { return "2027-01-" + s + "+00:00" }
+	op := func(typ, status string) map[string]any {
+		return map[string]any{"operation_type": typ, "status": status, "mental_model_id": mm}
+	}
+	cases := []struct {
+		name string
+		mod  func(f *admFake, m *admModel)
+		want []string
+	}{
+		{"漏掉的内容在间隔过后补刷", func(_ *admFake, _ *admModel) {}, []string{mm + ":"}},
+		{"没有新内容不刷", func(_ *admFake, m *admModel) { m.Stale = false }, nil},
+		{"间隔未到不补", func(_ *admFake, m *admModel) { m.Refreshed = ago(29 * time.Minute) }, nil},
+		{"已有停放的刷新会带上它", func(f *admFake, _ *admModel) { f.ops["r"] = op("refresh_mental_model", "pending") }, nil},
+		{"刷新正在执行", func(f *admFake, _ *admModel) { f.ops["r"] = op("refresh_mental_model", "processing") }, nil},
+		{"consolidation 在排队", func(f *admFake, _ *admModel) { f.ops["c"] = op("consolidation", "pending") }, nil},
+		{"consolidation 正在执行", func(f *admFake, _ *admModel) { f.ops["c"] = op("consolidation", "processing") }, nil},
+		{"上次失败而暂停的模型", func(_ *admFake, m *admModel) { m.Failed = ago(time.Hour) }, nil},
+		{"不是 Oryn 建的模型", func(_ *admFake, m *admModel) { m.Tags = []string{"project:prj_b"} }, nil},
+		{"到期的全量重写不等间隔", func(f *admFake, m *admModel) {
+			m.LastFull, m.Refreshed = fullAt("10T02:59:59"), ago(time.Minute)
+			f.ops["r"] = op("refresh_mental_model", "pending")
+		}, []string{mm + ":full"}},
+		{"本周已重写过，停放的增量刷新照常等", func(f *admFake, m *admModel) {
+			m.LastFull = fullAt("10T03:00:01")
+			f.ops["r"] = op("refresh_mental_model", "pending")
+		}, nil},
+	}
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.addModel(mm, "project:prj_a")
+			f.with(func(f *admFake) {
+				f.ops, f.refresh = map[string]map[string]any{}, nil
+				m := f.models[mm]
+				m.Stale, m.Refreshed, m.LastFull = true, ago(30*time.Minute), fullAt("11T00:00:00")
+				tc.mod(f, m)
+			})
+			// 每个用例一个新服务：补交时间记在进程内存里
+			require.NoError(t, memory.New(e.cfg).SettleRefreshes(context.Background()))
+			f.with(func(f *admFake) { assert.Equal(t, tc.want, f.refresh) })
+		})
+	}
+}
+
+// 补交的刷新失败时 last_refreshed_at 不变、模型仍过期：30 分钟内不再补，之后再试，不能每轮都提交。
+func TestMemoryAdminSettleRefreshesBacksOff(t *testing.T) {
+	const mm = "project-decisions-prj_a"
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	f.addModel(mm, "project:prj_a")
+	at := e.now.Add(-time.Hour)
+	f.with(func(f *admFake) { f.models[mm].Stale, f.models[mm].Refreshed = true, &at })
+	for range 7 { // 0、5、…、30 分钟
+		require.NoError(t, e.svc.SettleRefreshes(ctx))
+		f.with(func(f *admFake) {
+			for _, op := range f.ops {
+				op["status"] = "failed"
+			}
+		})
+		e.now = e.now.Add(5 * time.Minute)
+	}
+	f.with(func(f *admFake) { assert.Equal(t, []string{mm + ":", mm + ":"}, f.refresh) })
+}
+
+// 遗忘后等待刷新的模型归 stale.go 管：删除还没结束时提交刷新，会读到尚未删除的数据。
+func TestMemoryAdminSettleSkipsForgottenModels(t *testing.T) {
+	const mm = "project-decisions-prj_a"
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	f.addModel(mm, "project:prj_a")
+	at := e.now.Add(-time.Hour)
+	f.with(func(f *admFake) { f.models[mm].Stale, f.models[mm].Refreshed = true, &at })
+	require.NoError(t, e.st.Q.UpsertMemoryStaleModel(ctx, db.UpsertMemoryStaleModelParams{
+		ModelID: mm, Now: e.now.Unix(), Token: "t", Bank: memory.BankID,
+	}))
+	require.NoError(t, e.svc.SettleRefreshes(ctx))
+	f.with(func(f *admFake) { assert.Empty(t, f.refresh) })
+}
+
+// 早先建出的模型没有每周全量刷新和最小间隔，还会读同项目的另一篇摘要：内容只增不减，每次刷新都把它重复计入输入。
 // 启动后补上缺的字段，其余字段、别人建的模型和已有的计划不动；补完再跑一次不再写。
 func TestMemoryAdminAlignModelTriggers(t *testing.T) {
 	ctx := context.Background()
@@ -745,7 +845,7 @@ func TestMemoryAdminAlignModelTriggers(t *testing.T) {
 	want := func(cron string) map[string]any {
 		return map[string]any{
 			"mode": "delta", "refresh_after_consolidation": true, "tags_match": "all_strict",
-			"full_refresh_cron": cron, "exclude_mental_models": true,
+			"full_refresh_cron": cron, "exclude_mental_models": true, "min_refresh_interval_seconds": 1800.0,
 		}
 	}
 	var patched int

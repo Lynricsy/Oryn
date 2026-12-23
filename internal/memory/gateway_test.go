@@ -431,10 +431,10 @@ func TestGatewayMentalModels(t *testing.T) {
 	assert.Equal(t, "/v1/default/banks/oryn/mental-models", calls[0].path)
 	assert.Equal(t, decID, calls[0].body["id"])
 	assert.Equal(t, []string{"project:prj_a"}, tagsOf(calls[0].body["tags"]))
-	// 刷新策略由网关强制：每周全量重写一次，且不读别的 mental model
+	// 刷新策略由网关强制：每周全量重写一次，不读别的 mental model，两次自动刷新至少隔 30 分钟
 	assert.Equal(t, map[string]any{
 		"mode": "delta", "refresh_after_consolidation": true, "tags_match": "all_strict",
-		"full_refresh_cron": "0 3 * * 0", "exclude_mental_models": true,
+		"full_refresh_cron": "0 3 * * 0", "exclude_mental_models": true, "min_refresh_interval_seconds": 1800.0,
 	}, calls[0].body["trigger"])
 	for _, bad := range []map[string]any{
 		seed("user-preferences", nil),
