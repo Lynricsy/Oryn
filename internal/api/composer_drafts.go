@@ -93,6 +93,22 @@ func (s *Server) DeleteComposerConflict(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// DismissWithheldRecall 对应 `DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey}`。
+func (s *Server) DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, recallKey string) {
+	if !validDraftThread(w, id) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	if err := svc.DismissRecall(r.Context(), id, recallKey); err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // DeleteHomeComposerConflict 删除一份首页草稿冲突副本。
 func (s *Server) DeleteHomeComposerConflict(w http.ResponseWriter, r *http.Request, conflictID string) {
 	s.deleteComposerConflict(w, r, threads.HomeComposerID, conflictID)

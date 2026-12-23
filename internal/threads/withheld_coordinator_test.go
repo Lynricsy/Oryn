@@ -118,7 +118,7 @@ func TestCoordinatorRechecksAcceptedMessages(t *testing.T) {
 					break
 				}
 			})
-			for _, away := range []string{"agent 正忙", "断连", "控制面重启"} {
+			for _, away := range []string{"agent 正忙", "断连", "没有登记"} {
 				t.Run(name+away, func(t *testing.T) {
 					q := setup(t, kind)
 					require.NoError(t, q.s.Command(q.ctx, q.th.id, message("steer", form), func(b json.RawMessage) { q.replies <- b }))
@@ -130,10 +130,9 @@ func TestCoordinatorRechecksAcceptedMessages(t *testing.T) {
 					} else {
 						q = q.reconnect(func() {
 							redact(q, form)
-							if away == "控制面重启" {
-								q.th.mu.Lock()
-								q.th.sentRefs = nil
-								q.th.mu.Unlock()
+							if away == "没有登记" {
+								_, err := q.st.DB.Exec("DELETE FROM sent_images")
+								require.NoError(t, err)
 							}
 						})
 					}
@@ -147,8 +146,8 @@ func TestCoordinatorRechecksAcceptedMessages(t *testing.T) {
 							q.answer(m, map[string]any{"removed": true})
 							continue
 						case "prompt":
-							if away == "控制面重启" && form == byItem {
-								// 只有条目 key、内存里的记录又没了：分不清是哪张，都去掉
+							if away == "没有登记" {
+								// 认不出是哪个附件：都去掉，不按顺序猜
 								assert.Empty(t, m.Images)
 								assert.Contains(t, m.Message, "没有随这条消息发送")
 							} else {

@@ -10910,6 +10910,26 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WithheldAttachments' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/composer-draft/recalls/{recallKey}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: recallKey
+        in: path
+        required: true
+        description: 撤回结果的 key
+        schema: { type: string }
+    delete:
+      tags: [threads]
+      operationId: dismissWithheldRecall
+      summary: 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已收起 }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -21454,8 +21474,12 @@ components:
     WithheldAttachments:
       type: object
       description: 一个输入框的不可发送记录。与草稿的 `rev` 无关
-      required: [rev, items, redactions]
+      required: [rev, items, redactions, recalls]
       properties:
+        recalls:
+          type: array
+          description: agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送
+          items: { $ref: '#/components/schemas/WithheldRecall' }
         redactions:
           type: array
           description: '`items` 的标记对应的各次打码（`unsure:` 开头的除外）'
@@ -21472,6 +21496,21 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/WithheldAttachment' }
+    WithheldRecall:
+      type: object
+      description: 一条带着没有遮住的图、已经交给 agent 的消息
+      required: [key, status, message, images, createdAt]
+      properties:
+        key: { type: string }
+        status:
+          type: string
+          enum: [pending, read, unknown]
+          x-enum-varnames: [RecallStatusPending, RecallStatusRead, RecallStatusUnknown]
+          description: 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+        subagentId: { type: string, description: 收下它的子 agent；缺省是主 agent }
+        message: { type: string, description: 正文开头，不含附件块 }
+        images: { type: array, items: { type: string }, description: 没有遮住的图片的文件名 }
+        createdAt: { type: integer, format: int64 }
     SubagentSteer:
       type: object
       description: 主人给子 agent 的一条插话
