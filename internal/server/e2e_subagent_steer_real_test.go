@@ -218,7 +218,7 @@ type steerRig struct {
 	att map[string]string
 }
 
-// newSteerRig 默认不让 omp 把图片转成 WebP；给了 webp 就照真实环境转。
+// newSteerRig 默认不让 omp 把图片转成 WebP；给了 wrapped 就照真实环境转，用它启动。包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
 func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
@@ -231,7 +231,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 		run, env = wrapped[0], ""
 	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+env+"exec '"+run+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+env+"exec '"+run+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

@@ -46,6 +46,8 @@ type Sink interface {
 	TranscriptReset(threadID string, transcriptRev int64)
 	// PlanResolved 表示计划提案已被成功处理：所有客户端清除 planProposal。
 	PlanResolved(threadID string)
+	// Waiting 是线程里受理了、还没写给 agent 的消息（快照 agent.waiting 的增量）。
+	Waiting(threadID string, waiting []apigen.WaitingMessage)
 	// AgentStatus 表示线程 agent 的进程状态变了（快照 agent.status 的增量）。
 	AgentStatus(threadID string, status apigen.AgentStatus)
 	Orb(o apigen.Orb)
@@ -161,6 +163,7 @@ type Service struct {
 	goMu    sync.Mutex
 	closing bool
 
+	loadMu  sync.Mutex // 加载线程（get）逐个进行；先于 mu 与线程锁取得
 	mu      sync.Mutex
 	threads map[string]*thread
 	// resetOwed 是 entries.reset 没能落库、还欠着补做的会话文件（见 onReset）；按线程 id 记，线程没载入也记得下。
@@ -189,6 +192,8 @@ type Service struct {
 	cmdIDPrefix string
 	// recallWait 见 defaultRecallWait；beforeNote 是用例的暂停点：消息通过了最后一次检查、还没落盘写出（持有 t.mu）。
 	recallWait time.Duration
+	// sendCheck 见 defaultSendCheck。
+	sendCheck  time.Duration
 	beforeNote func()
 
 	events eventQueue
@@ -244,6 +249,7 @@ func (nopSink) UIResolved(string, string)               {}
 func (nopSink) LiveReset(string, bool)                  {}
 func (nopSink) TranscriptReset(string, int64)           {}
 func (nopSink) PlanResolved(string)                     {}
+func (nopSink) Waiting(string, []apigen.WaitingMessage) {}
 func (nopSink) AgentStatus(string, apigen.AgentStatus)  {}
 func (nopSink) Orb(apigen.Orb)                          {}
 func (nopSink) TermOutput(string, json.RawMessage)      {}
@@ -266,6 +272,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
 		cmdIDPrefix: newCmdIDPrefix(),
 		recallWait:  defaultRecallWait,
+		sendCheck:   defaultSendCheck,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
 		resetOwed:   map[entryFile]bool{},
@@ -500,6 +507,15 @@ type thread struct {
 	stream     *agentConn
 	// keys 是带幂等键的命令（WS cmd 的 key，见 keyed.go）。
 	keys keyedCmds
+	// sends 是正文还留在库里的消息，按受理顺序（见 outbox.go）；watchingSends 为真时有一个后台核对在跑。
+	sends []*outSend
+	// first 是还没有结果的首条消息，firstReturned 为真表示主人已把它取回；waitingSent 是最近推给客户端的未送出消息（waiting.go）。
+	first         *firstInput
+	firstReturned bool
+	waitingSent   []apigen.WaitingMessage
+	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
+	waitingSends  bool
+	watchingSends bool
 	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）。
 	answered uiAnswers
 	// transcriptRev 是转录版本（threads.transcript_rev）。
@@ -636,6 +652,15 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	if t != nil {
 		return t, nil
 	}
+	// 同一个线程只加载一次：加载时会排好没送达的消息、开始核对
+	s.loadMu.Lock()
+	defer s.loadMu.Unlock()
+	s.mu.Lock()
+	t = s.threads[id]
+	s.mu.Unlock()
+	if t != nil {
+		return t, nil
+	}
 	row, err := s.st.Q.GetThread(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -643,43 +668,40 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 	if err != nil {
 		return nil, err
 	}
+	startup, held := s.pendingStartup(ctx, row)
 	t = newThread(row)
-	if startup, released, held := s.pendingStartup(ctx, row); len(startup)+len(released)+len(held) > 0 {
-		// 线程尚未对外可见：在登记前排好已受理的首批命令，保证它们先于任何其它命令下发；
-		// 主线纯模型/档位复位帧挂到 pendingModelSync，在下次 onReadyLocked 优先下发而不唤醒离线主线。
-		// 其后是已放出的暂持帧；暂持中的帧在搬迁仍未结束时继续暂持，否则立即放出（搬迁在控制面停机期间已结束）。
-		t.mu.Lock()
-		if t.main && isModelSyncFrames(startup) {
-			t.pendingModelSync = startup
-		} else if len(startup) > 0 {
-			s.queueStartupLocked(t, startup)
+	// 登记之前先排好已受理的命令，保证它们先于任何其它命令下发
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.main && isModelSyncFrames(startup) {
+		// 主线纯模型/档位复位帧：下次 onReadyLocked 优先下发，不唤醒离线主线
+		t.pendingModelSync = startup
+	} else if len(startup) > 0 {
+		s.queueStartupLocked(t, startup)
+	}
+	s.loadSendsLocked(ctx, t)
+	for _, f := range held {
+		if key := frameKey(f); key != "" {
+			t.keys.restore(key, nil)
 		}
-		for _, f := range released {
-			s.queueReleasedLocked(t, f, nil, false)
+		t.swapHeld = append(t.swapHeld, &heldCmd{frame: f})
+	}
+	switch {
+	case len(held) == 0:
+	case t.orbID == "" || row.WorkspaceArchiveID != nil:
+		// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）。
+		// 回收的删盘窗口（reclaimWindow：orb 正被删除）同样保留，deleted 事件到来后启动恢复
+	default:
+		// 搬迁仍未结束时继续暂持，否则立即放出（搬迁在控制面停机期间已结束）
+		if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
+			slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
+		} else if !active {
+			s.releaseHeldLocked(ctx, t)
 		}
-		for _, f := range held {
-			t.swapHeld = append(t.swapHeld, &heldCmd{frame: f})
-		}
-		switch {
-		case len(held) == 0:
-		case t.orbID == "" || row.WorkspaceArchiveID != nil:
-			// 没有 orb：工作区已保存、正在恢复或上次恢复失败（M39）。暂持帧等恢复改绑后放出（rebound）。
-			// 回收的删盘窗口（reclaimWindow：orb 正被删除）同样保留，deleted 事件到来后启动恢复
-		default:
-			if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
-				slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
-			} else if !active {
-				s.releaseHeldLocked(ctx, t)
-			}
-		}
-		t.mu.Unlock()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cur := s.threads[id]; cur != nil {
-		return cur, nil
-	}
 	s.threads[id] = t
+	s.mu.Unlock()
 	return t, nil
 }
 
@@ -955,6 +977,7 @@ func (t *thread) cardsOnlyLocked() bool {
 
 // recompute 重新推导状态；变化时写库、处理未读并推送 index.patch，返回是否变化。调用方持有 t.mu。
 func (s *Service) recompute(ctx context.Context, t *thread) bool {
+	s.syncWaitingLocked(t)
 	st := s.status(t)
 	if st == t.state {
 		return false
@@ -1392,6 +1415,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			continue
 		}
 		t.mu.Lock()
+		if orbGoingDown(state) && state != orbStateFailed && state != orbStateDeleted {
+			s.recheckResumedLocked(ctx, t)
+		}
 		switch {
 		case state == orbStateDeleted:
 			t.orbID = ""
@@ -1403,6 +1429,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			s.resetLiveLocked(t)
 			_ = s.st.Q.SetThreadOrb(ctx, db.SetThreadOrbParams{OrbID: nil, UpdatedAt: s.now(), ID: t.id})
 			s.broadcastLiveResetLocked(t, true)
+			s.recheckResumedLocked(ctx, t)
 			s.publish(ctx, t.id)
 			if len(t.swapHeld) > 0 {
 				restore = append(restore, t)
