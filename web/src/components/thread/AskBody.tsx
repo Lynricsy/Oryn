@@ -20,7 +20,12 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import { type AskField, secrecyOf, useAskDraft } from "../../state/ask-drafts";
+import {
+	type AskField,
+	secrecyOf,
+	useAskDraft,
+	withOptions,
+} from "../../state/ask-drafts";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Checkbox, Kbd, Radio, TextInput } from "../ui/primitives";
@@ -196,7 +201,10 @@ function fieldOf(q: AskQuestion, index: number, label: string): AskField {
 		index,
 		label,
 		from: "",
-		secrecy: secrecyOf(q.question, q.header ?? "", q.id),
+		secrecy: withOptions(
+			secrecyOf(q.question, q.header ?? "", q.id),
+			q.options.flatMap((o) => [o.label, o.description ?? ""]),
+		),
 	};
 }
 
