@@ -2,6 +2,7 @@
  * ArtifactViewer：顶栏、观看登记、被拦截跳转的提示条、各空态与「在浏览器中打开」；Office 编辑按钮的显示条件、
  * 进入编辑器与「正在编辑器中编辑」提示条。
  */
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
@@ -18,6 +19,7 @@ import type { Schemas } from "../../api/client";
 import i18n from "../../i18n";
 import { realtime } from "../../realtime/socket";
 import { ArtifactViewer, safeBlockedUrl } from "./ArtifactViewer";
+import { resetUnsentCommentsForTest } from "./unsent-comments";
 
 const ID = "art_01JDNAWEB0000000000000000A";
 const FRAME_URL = "https://a-abcdefghijklmnopqrstuvwxyz.example.test/";
@@ -165,6 +167,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	resetUnsentCommentsForTest();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -216,6 +219,29 @@ describe("ArtifactViewer", () => {
 			await waitFor(() => expect(postedAnchors.length).toBeGreaterThan(0));
 			return postedAnchors.at(-1)?.path;
 		}
+
+		it("评论写到一半退出评论模式：文字转到没发出的评论里；没写字的不留", async () => {
+			const { fromPage } = await mountInComment();
+			const open = () =>
+				fromPage({ kind: "select", selection: null, at: { x: 10, y: 10 } });
+			open();
+			await screen.findByTestId("comment-box");
+			fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+			expect(screen.queryByTestId("comment-box")).toBeNull();
+			expect(screen.queryByTestId("comments-unsent")).toBeNull();
+
+			fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+			open();
+			fireEvent.change(
+				within(await screen.findByTestId("comment-box")).getByRole("textbox"),
+				{ target: { value: "写了一半的评论" } },
+			);
+			fireEvent.click(screen.getByTestId("artifact-mode-comment"));
+			expect(screen.queryByTestId("comment-box")).toBeNull();
+			expect(await screen.findByTestId("comments-unsent")).toHaveTextContent(
+				"写了一半的评论",
+			);
+		});
 
 		it("进入子页后直接点空白处：整页锚点的 path 是运行时报来的子页", async () => {
 			const { fromPage } = await mountInComment();

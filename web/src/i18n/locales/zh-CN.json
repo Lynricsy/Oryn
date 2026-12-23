@@ -6236,6 +6236,7 @@
 			}
 		},
 		"comments": {
+			"boxClosed": "评论框已收起",
 			"failedOther": "评论没有发出：{{reason}}",
 			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
 			"resend": "重发",

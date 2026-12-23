@@ -8,6 +8,7 @@
 import {
 	type KeyboardEvent,
 	type ReactNode,
+	type RefObject,
 	useEffect,
 	useRef,
 	useState,
@@ -100,7 +101,10 @@ export function CommentBox({
 	bounds,
 	onDone,
 	onCancel,
+	bodyRef,
 }: {
+	/** 调用方要在收起时留住没提交的字：这里写当前内容，已在途的那份不算 */
+	bodyRef?: RefObject<string>;
 	artifactId: string;
 	anchor: ArtifactCommentAnchor;
 	/** 点击处（容器坐标）。 */
@@ -122,6 +126,11 @@ export function CommentBox({
 
 	const live = useRef({ anchor, body });
 	live.current = { anchor, body };
+	if (bodyRef)
+		bodyRef.current =
+			create.isPending && create.variables.anchor === anchor
+				? restOf(body, create.variables.body)
+				: body;
 	const mounted = useRef(false);
 	useEffect(() => {
 		mounted.current = true;
