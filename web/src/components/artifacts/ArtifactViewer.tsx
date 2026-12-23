@@ -51,6 +51,7 @@ import { kindIcon, typeBadge } from "../../lib/artifacts/kinds";
 import type { ArtifactSelectionRef } from "../../lib/artifacts/prompt";
 import { typedAnchorKind, typedEntry } from "../../lib/artifacts/typed-anchor";
 import { formatRelative } from "../../lib/format";
+import { leaveThen } from "../../lib/leave-page";
 import { useBreakpoint } from "../../lib/viewport";
 import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
@@ -227,6 +228,8 @@ export function ArtifactViewer({
 	const restore = useRestoreArtifactVersion();
 	const caps = useArtifactCapabilities();
 	const [reloadNonce, setReloadNonce] = useState(0);
+	/** 页面里显示着的版本；新版本到了而页面还没换时比 `head` 旧。 */
+	const shownVersion = useRef<number>(undefined);
 	const [blocked, setBlocked] = useState<string | null>(null);
 	const [openError, setOpenError] = useState<unknown>(null);
 	const [side, setSide] = useState<SideTab | null>(
@@ -494,7 +497,9 @@ export function ArtifactViewer({
 			?.querySelector("iframe")
 			?.getBoundingClientRect();
 		if (!frame) return;
-		startComment(anchorOfViewer(msg.anchor, { version: head, path: entry }), {
+		// 新版本可能已经到了、页面还没换：点的是显示着的那一版
+		const version = shownVersion.current ?? head;
+		startComment(anchorOfViewer(msg.anchor, { version, path: entry }), {
 			x: frame.left + msg.at.x,
 			y: frame.top + msg.at.y,
 		});
@@ -502,6 +507,7 @@ export function ArtifactViewer({
 
 	// 页面重载后恢复原来的选中：偏移换算到新版本；用户期间改选过就不动
 	const onPageReady = async (page: { path?: string; version?: number }) => {
+		shownVersion.current = page.version;
 		const el = selection && refOf(selection, head);
 		if (!el || page.version === undefined || page.path !== el.path) return;
 		const src = await locateElement(artifactId, el, page.version);
@@ -771,8 +777,10 @@ export function ArtifactViewer({
 						threadId={threadId}
 						align="left"
 						onReload={() => {
-							setBlocked(null);
-							setReloadNonce((n) => n + 1);
+							leaveThen(t, () => {
+								setBlocked(null);
+								setReloadNonce((n) => n + 1);
+							});
 						}}
 						onHistory={() => {
 							setSegment("side");
@@ -872,8 +880,10 @@ export function ArtifactViewer({
 									size={15}
 									label={t("artifacts.viewer.reload")}
 									onClick={() => {
-										setBlocked(null);
-										setReloadNonce((n) => n + 1);
+										leaveThen(t, () => {
+											setBlocked(null);
+											setReloadNonce((n) => n + 1);
+										});
 									}}
 								/>
 								<IconButton
@@ -1174,8 +1184,10 @@ export function ArtifactViewer({
 									threads={detail.data?.threads ?? []}
 									selected={pinnedVersion?.version ?? head}
 									onSelect={(v) => {
-										setPinned(v.version === head ? null : v);
-										if (compact) setSegment("page");
+										leaveThen(t, () => {
+											setPinned(v.version === head ? null : v);
+											if (compact) setSegment("page");
+										});
 									}}
 								/>
 							)}

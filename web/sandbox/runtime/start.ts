@@ -182,6 +182,7 @@ export function install(win: Window, parent: Window, raw: unknown): void {
 			switch (msg.kind) {
 				case "hello":
 					sendReady();
+					viewer?.greeted();
 					break;
 				case "keep-scroll":
 					send({ kind: "scroll", x: win.scrollX, y: win.scrollY });

@@ -184,6 +184,8 @@ export type PageMessage = Envelope &
 		| { kind: "blocked"; url: string }
 		/** 类型化 artifact 的查看器进入 / 退出演示：父页面把帧铺满窗口或还原。 */
 		| { kind: "present"; on: boolean }
+		/** 查看器里有没有没保存的修改：草稿只在帧里，有的时候父页面先不换成新版本。 */
+		| { kind: "unsaved"; on: boolean }
 		/** 设计画布：页面现在显示的帧（每次带 `design` 的 `ready` 之后紧跟一条，帧内跳转后即新帧）。 */
 		| { kind: "navigated"; frame: string }
 		/** 查看器在评论模式下的点选：`anchor` 为 `null` 表示点在可评论的内容之外；`at` 是点击处的视口坐标。 */
@@ -592,6 +594,10 @@ export function parsePageMessage(data: unknown): PageMessage | null {
 				? { ...head, kind: m.kind, url: m.url }
 				: null;
 		case "present":
+			return typeof m.on === "boolean"
+				? { ...head, kind: m.kind, on: m.on }
+				: null;
+		case "unsaved":
 			return typeof m.on === "boolean"
 				? { ...head, kind: m.kind, on: m.on }
 				: null;

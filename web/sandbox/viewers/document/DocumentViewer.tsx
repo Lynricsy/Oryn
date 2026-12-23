@@ -19,10 +19,14 @@ import {
 } from "../../../src/lib/artifacts/office/anchor";
 import { PinDot } from "../../../src/lib/artifacts/office/pins";
 import type { AnchorPin } from "../../runtime/messages";
-import type { ViewerComments } from "../shared/bridge";
+import {
+	editingFocused,
+	useReportUnsaved,
+	type ViewerComments,
+} from "../shared/bridge";
 import type { ViewMode } from "../shared/config";
 import type { ViewerContent } from "../shared/content";
-import { EditBar, SaveStatusBar } from "../shared/EditBar";
+import { ConflictBar, EditBar, SaveStatusBar } from "../shared/EditBar";
 import type { ViewerStrings } from "../shared/strings";
 import {
 	blockContext,
@@ -73,6 +77,7 @@ export function DocumentViewer({
 	// 编辑态的草稿全文；null = 不在编辑
 	const [draft, setDraft] = useState<string | null>(null);
 	const [active, setActive] = useState<number | null>(null);
+	useReportUnsaved(draft !== null && draft !== doc?.text);
 	const base = doc?.base ?? "";
 	const blocks = useMemo(
 		() => (draft === null ? [] : splitBlocks(draft)),
@@ -156,7 +161,9 @@ export function DocumentViewer({
 	const save = async () => {
 		if (draft === null) return;
 		const outcome = await content.save(draft);
-		if (outcome !== "error") stopEditing();
+		if (outcome !== "saved") return;
+		// 保存途中又改过、正在改的留着，接着改
+		if (!editingFocused()) setDraft((d) => (d === draft ? null : d));
 	};
 
 	let body: ReactNode;
@@ -287,7 +294,20 @@ export function DocumentViewer({
 				{body}
 				{blockNotes}
 			</article>
-			{draft !== null && (
+			{draft !== null && content.status.kind === "conflict" && (
+				<ConflictBar
+					key={content.status.version}
+					version={content.status.version}
+					text={() => draft}
+					strings={strings}
+					onDiscard={() => {
+						content.dismiss();
+						stopEditing();
+					}}
+					onConfirm={() => void save()}
+				/>
+			)}
+			{draft !== null && content.status.kind !== "conflict" && (
 				<EditBar
 					hint={strings.documentHint}
 					nextVersion={doc.head + 1}

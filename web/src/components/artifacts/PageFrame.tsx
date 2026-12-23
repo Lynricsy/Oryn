@@ -5,7 +5,8 @@
  *
  * - 跟随最新版本（`version` 缺省）：收到 `artifact.version` 后先发 `keep-scroll`，拿到 `scroll`（最多等 300 ms）后把 `src`
  *   重设为帧根，`load` 后发 `restore-scroll`，页面原地热更新且滚动位置不变。服务端不回放断线期间的 `artifact.version`：
- *   重连后查看器重取到的 `head` 超过帧已加载的版本时，走同一条重载路径追上。
+ *   重连后查看器重取到的 `head` 超过帧已加载的版本时，走同一条重载路径追上。文档、幻灯片在帧里有没保存的修改（`unsaved`）时先不重载，
+ *   保存或放弃之后再追上。
  * - 加载超过 200 ms 才显示转圈；3000 ms 后无论是否加载完都显示内容。
  * - 帧失效（orynd 重启、空闲过期）时帧地址回 404，跨源读不到状态码；跟随最新版本的帧在 `hello` 之后 1 秒内
  *   收不到运行时的 `ready` 就当作失效，重新申请一次帧（收到过 `ready` 才会再给下一次机会，运行时缺失时不会反复申请）。
@@ -23,6 +24,7 @@ import {
 	closeArtifactFrame,
 	openArtifactFrame,
 } from "../../api/artifact-queries";
+import { useUnsaved } from "../../lib/leave-page";
 import { realtime } from "../../realtime/socket";
 import { Button, Spinner } from "../ui/primitives";
 import { FrameLink } from "./frame-link";
@@ -303,10 +305,15 @@ function LiveFrame({
 	onReady(): void;
 	onStale(): void;
 }): ReactNode {
+	const { t } = useTranslation();
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [visible, setVisible] = useState(false);
 	const [guarded, setGuarded] = useState(false);
 	const hint = useRef<HTMLDivElement>(null);
+	// 帧里有没保存的修改；有新版本在等它改完
+	const [dirty, setDirty] = useState(false);
+	const [held, setHeld] = useState(false);
+	useUnsaved(dirty);
 	// 帧里已加载（或正在重载到）的版本下限：挂载时取查看器已知的 head，之后随 artifact.version 与 head 前进
 	const shown = useRef(head ?? 0);
 	// 当前帧的「先问滚动位置再重载」入口；帧未挂好时为空操作
@@ -356,10 +363,18 @@ function LiveFrame({
 		let scrollTimer: number | undefined;
 		let waitingScroll = false;
 		let restore: { x: number; y: number } | null = null;
+		let unsaved = false;
+		let waitingVersion = false;
 
 		const reload = () => {
 			ready = false;
 			el.src = url;
+		};
+		// 帧里有没保存的修改时不换页面，那份草稿只在帧里：等它保存或放弃
+		const holdVersion = () => {
+			waitingVersion = unsaved;
+			setHeld(unsaved);
+			return unsaved;
 		};
 		const offs = [
 			link.on("blocked", (m) => cb.current.onBlocked(m.url)),
@@ -369,6 +384,8 @@ function LiveFrame({
 			link.on("ready", (m) => {
 				ready = true;
 				clearTimeout(readyTimer);
+				// 页面已经是这一版：晚到的 head 与实时消息不再为它重载
+				shown.current = Math.max(shown.current, m.version ?? 0);
 				cb.current.onReady();
 				cb.current.onPageReady?.({ path: m.path, version: m.version });
 			}),
@@ -376,13 +393,24 @@ function LiveFrame({
 				if (!waitingScroll) return;
 				waitingScroll = false;
 				clearTimeout(scrollTimer);
+				if (holdVersion()) return;
 				restore = { x: m.x, y: m.y };
 				reload();
 			}),
+			link.on("unsaved", (m) => {
+				unsaved = m.on;
+				setDirty(unsaved);
+				if (unsaved || !waitingVersion) return;
+				holdVersion();
+				reloadLatest();
+			}),
 			link.onLoaded(() => {
 				setVisible(true);
-				// 新加载的页面不在演示态
+				// 新加载的页面不在演示态，也没有修改
 				cb.current.onPresent?.(false);
+				unsaved = false;
+				setDirty(false);
+				holdVersion();
 				if (restore) {
 					link.post({ kind: "restore-scroll", ...restore });
 					restore = null;
@@ -398,13 +426,13 @@ function LiveFrame({
 
 		// 新版本：先问滚动位置，再重载帧根
 		const reloadLatest = () => {
-			if (waitingScroll) return;
+			if (waitingScroll || holdVersion()) return;
 			waitingScroll = true;
 			restore = null;
 			link.post({ kind: "keep-scroll" });
 			scrollTimer = window.setTimeout(() => {
 				waitingScroll = false;
-				reload();
+				if (!holdVersion()) reload();
 			}, KEEP_SCROLL_WAIT_MS);
 		};
 		if (follow) refresh.current = reloadLatest;
@@ -423,7 +451,8 @@ function LiveFrame({
 					if (
 						msg.kind === "settled" &&
 						msg.reload === true &&
-						msg.artifactId === artifactId
+						msg.artifactId === artifactId &&
+						!holdVersion()
 					)
 						reload();
 				})
@@ -459,7 +488,16 @@ function LiveFrame({
 	}, [follow, head]);
 
 	return (
-		<>
+		<div className="flex h-full flex-col">
+			{held && (
+				<p
+					role="status"
+					data-testid="artifact-version-held"
+					className="shrink-0 border-border border-b bg-bg px-3 py-1.5 text-sm"
+				>
+					{t("artifacts.viewer.versionHeld")}
+				</p>
+			)}
 			<iframe
 				ref={ref}
 				data-testid="artifact-frame"
@@ -468,12 +506,12 @@ function LiveFrame({
 				sandbox={ARTIFACT_SANDBOX}
 				allow=""
 				referrerPolicy="no-referrer"
-				className={`block h-full w-full border-0 ${visible ? "" : "opacity-0"}`}
+				className={`block min-h-0 w-full flex-1 border-0 ${visible ? "" : "opacity-0"}`}
 			/>
 			{!visible && <DelayedSpinner />}
 			{guarded && onSelectExit && (
 				<GuardHint ref={hint} onExit={onSelectExit} />
 			)}
-		</>
+		</div>
 	);
 }

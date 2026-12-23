@@ -5927,6 +5927,7 @@
 			"version": "v{{n}}",
 			"versionTitle": "版本 {{n}}",
 			"frameTitle": "Artifact：{{title}}",
+			"versionHeld": "有新版本，先不换页面：你的修改还没保存。保存或放弃后显示最新版本。",
 			"blocked": "此页面试图打开 {{host}}",
 			"openFailed": "无法在浏览器中打开：{{reason}}",
 			"loading": "正在加载 artifact",
