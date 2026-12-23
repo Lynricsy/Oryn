@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0170：重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
+// 0172：重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
 func TestLibraryMarksMigration(t *testing.T) {
-	for _, from := range []int64{147, 168} { // 线上 v0.3.3 与写这个迁移时的 main
+	for _, from := range []int64{147, 170} { // 线上 v0.3.3 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
 			ctx := t.Context()
 			s := openTemp(t, t.TempDir())
@@ -67,7 +67,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 			if from >= 160 {
 				fill()
 				marks, lineage, files := dump("withheld_attachments", "scope, ref, mark"), dump("attachment_lineage", "scope, child"), schema()
-				_, err := p.UpTo(ctx, 169)
+				_, err := p.UpTo(ctx, 171)
 				require.NoError(t, err)
 				// 第一张表重建完、第二张建不出来：整个迁移不生效
 				exec(`CREATE TABLE attachment_lineage_new (x)`)
@@ -77,7 +77,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 				assert.Equal(t, files, schema())
 				v, err := p.GetDBVersion(ctx)
 				require.NoError(t, err)
-				assert.EqualValues(t, 169, v)
+				assert.EqualValues(t, 171, v)
 				exec(`DROP TABLE attachment_lineage_new`)
 
 				_, err = p.Up(ctx)
@@ -102,7 +102,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE thread_id IS NULL AND scope IN ('T-lib', 'home')`))
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
 			assert.Empty(t, dump("pragma_foreign_key_check", "1"))
-			downTo(ctx, t, p, 169)
+			downTo(ctx, t, p, 171)
 			assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "退回去只留首页的")
 		})
 	}
