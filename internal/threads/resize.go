@@ -120,6 +120,10 @@ func (s *Service) DecideResize(ctx context.Context, orbID, id string, approve bo
 	live := orbs.CanResizeLive(prov, row.FromType, row.ToType)
 	switch {
 	case approve && live:
+		// 正在搬迁：扩的会是马上换下的这台。与转热换时一样拒绝，申请留在待批准
+		if err := swapActiveTx(ctx, s.st.Q, orbID); err != nil {
+			return apigen.OrbResize{}, err
+		}
 		to, note = apigen.OrbResizeApplying, ""
 		params.FinishedAt = nil
 	case approve:

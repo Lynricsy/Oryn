@@ -57,9 +57,12 @@ func (e *swapEnv) approve(orb, id string) {
 	e.waitResize(id, apigen.OrbResizeApplied)
 }
 
-// freeze 让 orb 在扩容之后冻结（state_changed_at 晚于 applied_at）。
-func (e *swapEnv) freeze(orb string) {
+// freeze 让 orb 在扩容之后冻结（state_changed_at 晚于 applied_at）。先等线程处理完扩容的结果：它在记为已生效之后才投递，
+// 晚于冻结到达会把 orb 唤醒（真实的冻结要先确认线程静止）。
+func (e *swapEnv) freeze(orb, thread string) {
 	e.t.Helper()
+	e.waitText(thread, "这台 orb 已换成 "+e.orb(orb).Type+"，")
+	e.waitIdle(thread)
 	time.Sleep(2 * time.Millisecond)
 	e.o.SetState(orb, orbs.StateFrozen)
 }
@@ -88,7 +91,7 @@ func TestResizeApprovedThenRestoredOnceTheOrbIsFrozen(t *testing.T) {
 	e.s.SweepResizes(e.ctx)
 	assert.Equal(t, "large", e.orb(orb).Type)
 
-	e.freeze(orb)
+	e.freeze(orb, th)
 	e.s.SweepResizes(e.ctx)
 	assert.Equal(t, "medium", e.orb(orb).Type)
 	e.waitResize(r.ID, apigen.OrbResizeRestored)
@@ -102,7 +105,7 @@ func TestResizeRestoreWaitsUntilUsageFits(t *testing.T) {
 	e.o.OnResize(func(string, string) error {
 		return &orbs.ResizeError{Busy: true, Detail: "/tmp 已用的空间超过 4096 MiB"}
 	})
-	e.freeze(orb)
+	e.freeze(orb, th)
 	e.s.SweepResizes(e.ctx)
 	assert.Equal(t, "large", e.orb(orb).Type)
 	st, err := e.s.SwapStates(e.ctx, orb)
@@ -207,7 +210,7 @@ func TestResizeUnknownOutcomeIsRedoneBySweep(t *testing.T) {
 			assert.Equal(t, 1, e.userMessages(th, "[Oryn] 主人同意"), "只通知一次")
 			if tc.final == apigen.OrbResizeApplied {
 				assert.Equal(t, "large", e.orb(orb).Type)
-				e.freeze(orb)
+				e.freeze(orb, th)
 				e.s.SweepResizes(e.ctx)
 				assert.Equal(t, "medium", e.orb(orb).Type)
 			}
@@ -245,7 +248,7 @@ func TestResizeTwiceRestoresTheOriginalType(t *testing.T) {
 	assert.Equal(t, string(apigen.OrbResizeSuperseded), st)
 	_, from = e.resizeRow(b.ID)
 	assert.Equal(t, "medium", from)
-	e.freeze(orb)
+	e.freeze(orb, th)
 	e.s.SweepResizes(e.ctx)
 	assert.Equal(t, "medium", e.orb(orb).Type)
 }
@@ -273,9 +276,17 @@ func TestResizeFallsBackToSwap(t *testing.T) {
 			e.o.OnResize(func(string, string) error { calls.Add(1); return nil })
 			r := e.request(orb, th, tc.typ)
 			assert.Equal(t, apigen.OrbResizeSwap, r.Mode)
+			arrived, release := e.o.GateCall("swap.probe")
 			_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
 			require.NoError(t, err)
 			e.waitResize(r.ID, apigen.OrbResizeSwapped)
+			// 快照已拍：这时写进旧 orb 的内容不会带过去，写入口必须关着
+			<-arrived
+			wctx, cancel := context.WithTimeout(e.ctx, 100*time.Millisecond)
+			defer cancel()
+			_, _, err = e.o.BeginThreadWrite(wctx, orb, th)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			release()
 			require.Eventually(t, func() bool { return e.orbOf(th) != orb }, 20*time.Second, 10*time.Millisecond)
 			assert.Equal(t, tc.typ, e.orb(e.orbOf(th)).Type)
 			e.waitText(th, "需要换一台机器")
@@ -284,15 +295,25 @@ func TestResizeFallsBackToSwap(t *testing.T) {
 	}
 }
 
-// 热换没有被受理时，申请留在待批准，主人可以再试。
-func TestResizeStaysPendingWhenSwapIsRefused(t *testing.T) {
-	e, th, orb := newResizeEnv(t, false)
-	r := e.request(orb, th, "large")
-	e.swap(orb, "xlarge")
-	_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
-	require.Error(t, err)
-	st, _ := e.resizeRow(r.ID)
-	assert.Equal(t, string(apigen.OrbResizePending), st)
+// orb 正在搬迁时不受理批准（就地扩容也一样：扩的是马上换下的那台），申请留在待批准，主人可以再试。
+func TestResizeStaysPendingWhileSwapping(t *testing.T) {
+	for name, live := range map[string]bool{"就地": true, "热换": false} {
+		t.Run(name, func(t *testing.T) {
+			e, th, orb := newResizeEnv(t, live)
+			r := e.request(orb, th, "large")
+			require.NoError(t, e.s.BlockQuiesceForTest(e.ctx, th, true))
+			e.swap(orb, "xlarge")
+			_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
+			assert.Equal(t, threads.CodeOrbSwapping, errCodeOf(err))
+			st, _ := e.resizeRow(r.ID)
+			assert.Equal(t, string(apigen.OrbResizePending), st)
+			_, err = e.s.CancelSwap(e.ctx, orb)
+			require.NoError(t, err)
+			require.NoError(t, e.s.BlockQuiesceForTest(e.ctx, th, false))
+			_, err = e.s.DecideResize(e.ctx, orb, r.ID, true)
+			assert.NoError(t, err, "搬迁取消后可以再批准")
+		})
+	}
 }
 
 func TestResizeRequestValidation(t *testing.T) {
