@@ -341,9 +341,9 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	key1 := envValue(t, first, "HINDSIGHT_API_TENANT_API_KEY")
 	assert.Equal(t, token1, envValue(t, first, "HINDSIGHT_API_RERANKER_COHERE_API_KEY"))
 	assert.NotEqual(t, token1, key1)
-	assert.True(t, e.svc.VerifyRelayToken(ctx, token1))
-	assert.False(t, e.svc.VerifyRelayToken(ctx, ""))
-	assert.False(t, e.svc.VerifyRelayToken(ctx, token1+"x"))
+	assert.True(t, relayTokenOK(t, e.svc, token1))
+	assert.False(t, relayTokenOK(t, e.svc, ""))
+	assert.False(t, relayTokenOK(t, e.svc, token1+"x"))
 
 	settings, err := e.svc.Settings(ctx)
 	require.NoError(t, err)
@@ -366,8 +366,8 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	key2 := envValue(t, second.Content, "HINDSIGHT_API_TENANT_API_KEY")
 	assert.NotEqual(t, token1, token2)
 	assert.NotEqual(t, key1, key2)
-	assert.False(t, e.svc.VerifyRelayToken(ctx, token1), "旧中转令牌立即失效")
-	assert.True(t, e.svc.VerifyRelayToken(ctx, token2))
+	assert.False(t, relayTokenOK(t, e.svc, token1), "旧中转令牌立即失效")
+	assert.True(t, relayTokenOK(t, e.svc, token2))
 
 	// orynd 立即改用新 key：Hindsight 还没换 key 时报 unauthorized
 	st, err := e.svc.Status(ctx)
@@ -543,4 +543,11 @@ func TestMemoryAgentMemoryMatrix(t *testing.T) {
 	var me *memory.Error
 	require.ErrorAs(t, err, &me)
 	assert.Equal(t, http.StatusNotFound, me.Status)
+}
+
+func relayTokenOK(t *testing.T, svc *memory.Service, token string) bool {
+	t.Helper()
+	ok, err := svc.VerifyRelayToken(context.Background(), token)
+	require.NoError(t, err)
+	return ok
 }
