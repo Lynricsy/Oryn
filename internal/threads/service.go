@@ -597,6 +597,7 @@ type thread struct {
 	// 最近签发、还没用掉的强制停止票。
 	turn         activeTurn
 	turnCore     bool
+	turnFrames   int // 收到过几帧 oryn_turn，见 refreshStateLocked
 	stopTicket   *stopTicket
 	stopTicketID string
 	// variant 是 orbd 在最近一次 agent.start 应答里报回的启动变体（M26；幂等应答时是已有监督器的那个）；variantKnown

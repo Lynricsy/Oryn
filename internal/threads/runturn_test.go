@@ -187,6 +187,24 @@ func TestTurnFromCore(t *testing.T) {
 	g.th.mu.Unlock()
 }
 
+// Core 算好状态之后、写出之前，刚受理的输入先报了回合：过时的状态不能把它清掉，否则这一整个回合都停不了。之后没再报过的照常按状态对齐。
+func TestStaleStateKeepsTurn(t *testing.T) {
+	g := newStopFixture(t)
+	g.s.refreshState(g.th)
+	ask := g.next(`"get_state"`)
+	g.owner(`{"type":"prompt","message":"one"}`)
+	g.coreTurn("A")
+	g.respond(g.th, ask, true, `{"isStreaming":false,"isSettled":true,"orynTurn":null}`)
+	assert.Equal(t, &apigen.RunningTurn{ID: "A", Text: "one", Verifiable: true}, g.snapshotTurn())
+	turn, err := g.s.RunningTurn(g.ctx, g.th.id)
+	require.NoError(t, err)
+	assert.Equal(t, "A", turn.ID)
+
+	g.s.refreshState(g.th)
+	g.respond(g.th, g.next(`"get_state"`), true, `{"isStreaming":true,"orynTurn":"B"}`)
+	assert.Equal(t, "B", g.turn())
+}
+
 // 旧 Core 丢过帧：缺口里可能换过回合，先前的标识作废。
 func TestOldCoreTurnLostOnGap(t *testing.T) {
 	g := newStopFixture(t)

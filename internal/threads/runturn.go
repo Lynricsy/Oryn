@@ -335,6 +335,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		}
 		_ = json.Unmarshal(line, &f)
 		t.turnCore = true
+		t.turnFrames++
 		s.coreTurnLocked(t, derefStr(f.Turn), f.Next)
 		return true
 	case "message_start":

@@ -1864,7 +1864,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 	if !t.agentReady() {
 		return
 	}
-	frame := []byte(`{"type":"get_state"}`)
+	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
 	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
@@ -1872,7 +1872,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		rs := t.live.SetState(data)
-		defer s.syncTurnLocked(t, data)
+		if t.turnFrames == turns { // Core 先算好状态、晚一步才写出：这期间报过换回合的，以那一帧为准，否则刚开始的回合会被清掉、停不了
+			defer s.syncTurnLocked(t, data)
+		}
 		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
 		}
