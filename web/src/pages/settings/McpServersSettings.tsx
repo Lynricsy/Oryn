@@ -15,7 +15,7 @@ import {
 	type AssistantMcpServer,
 	useAssistantMcpServers,
 	useAssistantSettings,
-	usePutAssistantSettings,
+	usePatchAssistantSettings,
 } from "../../api/assistant-queries";
 import { useBots } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
@@ -37,6 +37,7 @@ import {
 	GroupRow,
 	StatusText,
 } from "../../components/ui/workbench";
+import { withEdit } from "../../lib/patch";
 import { McpOAuthGroup, McpOAuthNotice, STATUS_TONE } from "./McpOAuthSettings";
 
 /** 行说明里的分隔点 */
@@ -190,7 +191,7 @@ function GlobalServersGroup(): ReactNode {
 	const { t } = useTranslation();
 	const settings = useAssistantSettings();
 	const servers = useAssistantMcpServers();
-	const put = usePutAssistantSettings();
+	const patch = usePatchAssistantSettings();
 	const research = useResearchSettings();
 	// 正在编辑研究可用工具的服务器
 	const [toolsFor, setToolsFor] = useState<string | null>(null);
@@ -203,19 +204,21 @@ function GlobalServersGroup(): ReactNode {
 		servers.data?.servers.some((s) => s.usable && s.bots?.length) ?? false,
 	);
 	// 请求进行中先显示要改成的值
-	const current = (put.isPending && put.variables) || settings.data;
+	const current =
+		settings.data &&
+		withEdit(settings.data, patch.isPending ? patch.variables : undefined);
 	const disabledNames = current?.disabledMcpServers ?? [];
-	const setServer = (name: string, on: boolean) => {
-		if (!current) return;
-		const rest = current.disabledMcpServers.filter((n) => n !== name);
-		put.mutate({
-			...current,
-			disabledMcpServers: on ? rest : [...rest, name],
+	const setServer = (name: string, on: boolean) =>
+		patch.mutate((latest) => {
+			const rest = latest.disabledMcpServers.filter((n) => n !== name);
+			return { disabledMcpServers: on ? rest : [...rest, name] };
 		});
-	};
 	return (
 		<Group title={t("mcpServers.globalTitle")}>
-			{servers.isError || settings.isError ? (
+			{servers.data && settings.data && (
+				<ErrorText error={servers.error ?? settings.error} />
+			)}
+			{servers.isLoadingError || settings.isLoadingError ? (
 				<GroupPanel>
 					<ErrorText error={servers.error ?? settings.error} />
 				</GroupPanel>
@@ -236,7 +239,7 @@ function GlobalServersGroup(): ReactNode {
 							key={s.name}
 							server={s}
 							enabled={!disabledNames.includes(s.name)}
-							disabled={put.isPending}
+							disabled={patch.isPending}
 							researchTools={
 								research.data?.settings.mcpTools[s.name]?.length ?? 0
 							}
@@ -249,7 +252,7 @@ function GlobalServersGroup(): ReactNode {
 				</GroupList>
 			)}
 			<GroupNote>{t("assistantSettings.mcpHint")}</GroupNote>
-			<ErrorText error={put.error} />
+			<ErrorText error={patch.error} />
 			{toolsFor && (
 				<McpResearchToolsDialog
 					server={toolsFor}

@@ -79,9 +79,7 @@ export function OwnerSettingsCard({
 							hideLabel
 							checked={settings.enabled}
 							disabled={put.isPending}
-							onChange={(enabled) =>
-								put.mutate({ enabled, ownerNames: settings.ownerNames })
-							}
+							onChange={(enabled) => put.mutate({ enabled })}
 							label={t("memoryPage.owner.settings.enabled")}
 						/>
 					}

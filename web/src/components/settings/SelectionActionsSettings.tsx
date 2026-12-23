@@ -56,14 +56,14 @@ export default function SelectionActionsSettings(): ReactNode {
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const full = actions.length >= MAX_ACTIONS;
 
-	/** 整体保存；成功返回 true，失败把错误交给 `fail`。 */
+	/** 在服务端最新的列表上改；成功返回 true，失败把错误交给 `fail`。 */
 	const save = async (
-		next: SelectionAction[],
+		change: (latest: SelectionAction[]) => SelectionAction[],
 		fail: (e: unknown) => void,
 	): Promise<boolean> => {
 		setPending(true);
 		try {
-			await saveSelectionActions(qc, { actions: next });
+			await saveSelectionActions(qc, change);
 			return true;
 		} catch (e) {
 			fail(e);
@@ -72,16 +72,22 @@ export default function SelectionActionsSettings(): ReactNode {
 			setPending(false);
 		}
 	};
-	const saveList = (next: SelectionAction[]) => {
+	const saveList = (
+		change: (latest: SelectionAction[]) => SelectionAction[],
+	) => {
 		setError(null);
-		void save(next, setError);
+		void save(change, setError);
 	};
 	const move = (i: number, by: -1 | 1) => {
-		const j = i + by;
-		const a = actions[i];
-		const b = actions[j];
-		if (!a || !b) return;
-		saveList(actions.with(i, b).with(j, a));
+		const id = actions[i]?.id;
+		const otherId = actions[i + by]?.id;
+		saveList((latest) => {
+			const from = latest.findIndex((a) => a.id === id);
+			const to = latest.findIndex((a) => a.id === otherId);
+			const a = latest[from];
+			const b = latest[to];
+			return a && b ? latest.with(from, b).with(to, a) : latest;
+		});
 	};
 	const remove = async (action: SelectionAction) => {
 		if (
@@ -92,16 +98,17 @@ export default function SelectionActionsSettings(): ReactNode {
 			}))
 		)
 			return;
-		saveList(actions.filter((a) => a.id !== action.id));
+		saveList((latest) => latest.filter((a) => a.id !== action.id));
 	};
 	const saveDraft = (
 		{ id, name, prompt }: SelectionAction,
 		fail: (e: unknown) => void,
 	) =>
 		save(
-			actions.some((a) => a.id === id)
-				? actions.map((a) => (a.id === id ? { ...a, name, prompt } : a))
-				: [...actions, { id, name, prompt }],
+			(latest) =>
+				latest.some((a) => a.id === id)
+					? latest.map((a) => (a.id === id ? { ...a, name, prompt } : a))
+					: [...latest, { id, name, prompt }],
 			fail,
 		);
 
@@ -124,7 +131,8 @@ export default function SelectionActionsSettings(): ReactNode {
 				</>
 			}
 		>
-			{q.error ? (
+			{q.data && <ErrorText error={q.error} />}
+			{q.isLoadingError ? (
 				<ErrorText error={q.error} />
 			) : !q.data ? (
 				<Spinner />

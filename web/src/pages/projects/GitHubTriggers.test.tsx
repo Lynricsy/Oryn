@@ -541,7 +541,7 @@ describe("GitHubTriggers", () => {
 		).toHaveValue("chore: release ");
 	});
 
-	it("编辑：回填 M15 字段；移除模型后 PATCH 带上剩下的模型池", async () => {
+	it("编辑：回填 M15 字段；移除模型后 PATCH 只带剩下的模型池", async () => {
 		renderList([
 			{
 				...TRIGGER,
@@ -579,11 +579,9 @@ describe("GitHubTriggers", () => {
 		fireEvent.click(saveButton());
 		await waitFor(() => expect(sent).toHaveLength(1));
 		expect(sent[0]?.method).toBe("PATCH");
-		expect(sent[0]?.body).toMatchObject({
+		// 没改过的字段不交：别处刚改的不会被打开时的旧值盖掉
+		expect(sent[0]?.body).toEqual({
 			models: [{ provider: "anthropic", id: "claude-sonnet-4-5" }],
-			maxDurationSec: 1800,
-			maintainers: ["alice"],
-			label: "oryn",
 		});
 	});
 

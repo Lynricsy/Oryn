@@ -221,7 +221,7 @@ export function McpAccessDialog({
 	const unlisted = curRules.filter(
 		(r) => !listed.some((x) => x.name === r.tool),
 	);
-	const manualMode = tools.isError;
+	const manualMode = tools.isLoadingError;
 	const sse =
 		tools.error instanceof ApiError &&
 		tools.error.code === "unsupported_transport";
@@ -244,20 +244,25 @@ export function McpAccessDialog({
 			setRules([...curRules, { tool: manualName, bots: [] }]);
 		setManual("");
 	};
-	const save = () => {
-		if (!saved) return;
+	const save = () =>
 		put.mutate(
 			{
 				name: server.name,
-				body: {
-					...(curWorkers !== saved.workers ? { workers: curWorkers } : {}),
-					bots: curMode === "some" ? curPicked : null,
-					tools: curRules,
-				},
+				body: (latest) => ({
+					...(curWorkers !== latest.workers && workers !== null
+						? { workers: curWorkers }
+						: {}),
+					bots:
+						mode === null && picked === null
+							? latest.bots
+							: curMode === "some"
+								? curPicked
+								: null,
+					tools: rules ?? latest.tools,
+				}),
 			},
 			{ onSuccess: onClose },
 		);
-	};
 	const managed = put.error instanceof ApiError && put.error.code === "managed";
 
 	return (
@@ -283,11 +288,10 @@ export function McpAccessDialog({
 				<p className="text-muted text-xs">
 					{t("assistantSettings.mcpAccess.note")}
 				</p>
+				<ErrorText error={access.error} />
 				{access.isPending ? (
 					<Spinner size={14} />
-				) : access.isError ? (
-					<ErrorText error={access.error} />
-				) : (
+				) : access.isLoadingError ? null : (
 					<>
 						<section className="flex flex-col gap-1.5">
 							<div className="flex items-center justify-between gap-3">
@@ -345,7 +349,7 @@ export function McpAccessDialog({
 									{curMode === "some" &&
 										(botList.isPending ? (
 											<Spinner size={14} />
-										) : botList.isError ? (
+										) : botList.isLoadingError ? (
 											<ErrorText error={botList.error} />
 										) : (
 											<>

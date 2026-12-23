@@ -71,7 +71,7 @@ export function setCachedAssistantAvatar(v: AvatarIdentity | undefined): void {
 	}
 }
 
-async function fetchIdentity(who: IdentityOwner): Promise<Identity> {
+export async function fetchIdentity(who: IdentityOwner): Promise<Identity> {
 	switch (who) {
 		case "agent":
 			return unwrap(api.GET("/api/v1/settings/agent-identity"));

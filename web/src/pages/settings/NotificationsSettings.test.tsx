@@ -285,7 +285,7 @@ describe("NotificationsSettings 渠道", () => {
 		});
 	});
 
-	it("编辑：机密留空 = 不提交配置对象；填了就整体替换", async () => {
+	it("编辑：只提交改过的；机密留空 = 不提交配置对象；填了就整体替换", async () => {
 		mount();
 		const row = await rowOf("CI 钩子");
 		await rowMenu(row, "编辑");
@@ -299,11 +299,7 @@ describe("NotificationsSettings 渠道", () => {
 		expect(patch?.path).toBe(
 			"/api/v1/notification-channels/nch_01JD0000000000000000000002",
 		);
-		expect(patch?.body).toEqual({
-			name: "CI",
-			events: ["done", "error"],
-			locale: "en",
-		});
+		expect(patch?.body).toEqual({ name: "CI" });
 
 		const row2 = await rowOf("CI");
 		await rowMenu(row2, "编辑");
