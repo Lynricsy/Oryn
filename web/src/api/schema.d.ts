@@ -20278,7 +20278,10 @@ export interface components {
             id: string;
             /** @description 不带 `id` 的 omp RPC 命令对象 */
             frame: components["schemas"]["OmpFrame"];
-            /** @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发 */
+            /**
+             * @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
+             *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
+             */
             key?: string;
         };
         /**
