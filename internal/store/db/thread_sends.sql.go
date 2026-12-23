@@ -45,7 +45,7 @@ func (q *Queries) InsertThreadSend(ctx context.Context, arg InsertThreadSendPara
 }
 
 const listThreadSends = `-- name: ListThreadSends :many
-SELECT thread_id, "key", rev, proc, created_at FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
+SELECT thread_id, "key", rev, proc, written_at, created_at FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
 
 type ListThreadSendsParams struct {
@@ -68,6 +68,7 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 			&i.Key,
 			&i.Rev,
 			&i.Proc,
+			&i.WrittenAt,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -84,18 +85,32 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 }
 
 const markThreadResend = `-- name: MarkThreadResend :execrows
-UPDATE thread_sends SET proc = ?1 WHERE thread_id = ?2 AND key = ?3 AND proc IN ('', ?1)
+UPDATE thread_sends SET proc = ?1, written_at = CASE WHEN thread_sends.proc = '' THEN ?2 ELSE thread_sends.written_at END
+WHERE thread_sends.thread_id = ?3 AND thread_sends.key = ?4 AND (thread_sends.proc = '' OR (thread_sends.proc = ?1 AND thread_sends.written_at >= ?5 AND (
+    SELECT COUNT(*) FROM thread_sends AS n WHERE n.thread_id = ?3 AND n.proc = ?1 AND n.written_at > thread_sends.written_at
+) <= CAST(?6 AS INTEGER)))
 `
 
 type MarkThreadResendParams struct {
-	Proc     string `json:"proc"`
-	ThreadID string `json:"threadId"`
-	Key      string `json:"key"`
+	Proc      string `json:"proc"`
+	WrittenAt int64  `json:"writtenAt"`
+	ThreadID  string `json:"threadId"`
+	Key       string `json:"key"`
+	Since     int64  `json:"since"`
+	Newer     int64  `json:"newer"`
 }
 
-// A resend may only go to the process that already has the message, or anywhere if it was never written out.
+// A resend goes anywhere if the message was never written out; otherwise only to the process that has it, and only while that
+// process still remembers the key: written since @since, with at most @newer messages written after it.
 func (q *Queries) MarkThreadResend(ctx context.Context, arg MarkThreadResendParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markThreadResend, arg.Proc, arg.ThreadID, arg.Key)
+	result, err := q.db.ExecContext(ctx, markThreadResend,
+		arg.Proc,
+		arg.WrittenAt,
+		arg.ThreadID,
+		arg.Key,
+		arg.Since,
+		arg.Newer,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -103,17 +118,23 @@ func (q *Queries) MarkThreadResend(ctx context.Context, arg MarkThreadResendPara
 }
 
 const markThreadSend = `-- name: MarkThreadSend :exec
-UPDATE thread_sends SET proc = ?1 WHERE thread_id = ?2 AND key = ?3
+UPDATE thread_sends SET proc = ?1, written_at = ?2 WHERE thread_id = ?3 AND key = ?4
 `
 
 type MarkThreadSendParams struct {
-	Proc     string `json:"proc"`
-	ThreadID string `json:"threadId"`
-	Key      string `json:"key"`
+	Proc      string `json:"proc"`
+	WrittenAt int64  `json:"writtenAt"`
+	ThreadID  string `json:"threadId"`
+	Key       string `json:"key"`
 }
 
 func (q *Queries) MarkThreadSend(ctx context.Context, arg MarkThreadSendParams) error {
-	_, err := q.db.ExecContext(ctx, markThreadSend, arg.Proc, arg.ThreadID, arg.Key)
+	_, err := q.db.ExecContext(ctx, markThreadSend,
+		arg.Proc,
+		arg.WrittenAt,
+		arg.ThreadID,
+		arg.Key,
+	)
 	return err
 }
 

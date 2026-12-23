@@ -11,14 +11,20 @@ import (
 // 随重启没了。受理时把键落库，写给 agent 之前再记下写给了哪个进程，重发时据此三选一：
 //
 //   - 从没写出过：只在旧控制面的内存里排过队，照常下发；
-//   - 写给了眼下这个进程：再写一次，Core 按键去重，不会执行两次，应答也是同一份；
-//   - 写给了别的进程：它收没收到、执行到哪都无从确认，不自动再发，答 CodeDraftSendUnconfirmed，由主人决定。
+//   - 写给了眼下这个进程：再写一次，Core 按键去重（oryn-command-dedupe.ts），不会执行两次，应答也是同一份。它在进程内只留最近
+//     512 个键，所以只在写出不久、其后写出的消息也不多时这样做（resendWithin、resendNewer）；
+//   - 写给了别的进程，或 Core 可能已经忘了这个键：收没收到、执行到哪都无从确认，不自动再发，答 CodeDraftSendUnconfirmed，由主人决定。
+//
+// 撤回、停止清掉的都是已经写给 Core 的消息，重发落在后两条里，不会再进队列。
 
 const (
 	// CodeDraftSendUnconfirmed 表示这条消息以前发过，但无法确认有没有送达（409）；没有再次下发，内容应留在输入框里。
 	CodeDraftSendUnconfirmed = "draft_send_unconfirmed"
 	// sendKeep 是键的保留时长，远大于网页重发的时限。
 	sendKeep = 24 * time.Hour
+	// resendWithin / resendNewer：写出多久之内、其后又写出不超过多少条时，相信 Core 还记得这个键。
+	resendWithin = 10 * time.Minute
+	resendNewer  = 256
 )
 
 func errSendUnconfirmed() error {
@@ -71,13 +77,27 @@ func (s *Service) markSendLocked(t *thread, key string, p *pendingCmd) error {
 	if key == "" {
 		return nil
 	}
-	ctx := context.Background()
+	ctx, now := context.Background(), s.now()
 	if p == nil || p.composer == nil || !p.composer.replay {
-		return s.st.Q.MarkThreadSend(ctx, db.MarkThreadSendParams{Proc: t.rxProc, ThreadID: t.id, Key: key})
+		return s.st.Q.MarkThreadSend(ctx, db.MarkThreadSendParams{Proc: t.rxProc, WrittenAt: now, ThreadID: t.id, Key: key})
 	}
-	n, err := s.st.Q.MarkThreadResend(ctx, db.MarkThreadResendParams{Proc: t.rxProc, ThreadID: t.id, Key: key})
+	n, err := s.st.Q.MarkThreadResend(ctx, db.MarkThreadResendParams{Proc: t.rxProc, WrittenAt: now, ThreadID: t.id, Key: key,
+		Since: now - resendWithin.Milliseconds(), Newer: resendNewer})
 	if err == nil && n == 0 {
 		return errSendUnconfirmed()
 	}
 	return err
+}
+
+// checkResendWithheld 把「带着禁发的图」换成更准确的说法：这个键的消息以前已经写给过 agent（那时还没打码，或者已被撤回、去图后
+// 重发），不能说它没有发送。两种情况都不会再写出。
+func (s *Service) checkResendWithheld(ctx context.Context, threadID, key string, withheld error) error {
+	if key == "" {
+		return withheld
+	}
+	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+	if err != nil || len(rows) == 0 || rows[0].Proc == "" {
+		return withheld
+	}
+	return errSendUnconfirmed()
 }

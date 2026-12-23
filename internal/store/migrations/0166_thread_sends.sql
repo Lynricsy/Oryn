@@ -8,6 +8,7 @@ CREATE TABLE thread_sends (
     key        TEXT    NOT NULL,
     rev        INTEGER NOT NULL,
     proc       TEXT    NOT NULL DEFAULT '',
+    written_at INTEGER NOT NULL DEFAULT 0, -- 第一次写给 proc 的时刻
     created_at INTEGER NOT NULL,
     PRIMARY KEY (thread_id, key)
 );

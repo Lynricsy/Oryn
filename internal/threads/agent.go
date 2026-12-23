@@ -1559,7 +1559,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		frame = checked
 	}
-	if messageCommands[h.Type] {
+	if attachmentCommands[h.Type] {
 		if err := s.markSendLocked(t, frameKey(frame), t.pending[h.ID]); err != nil {
 			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
 			if p := t.pending[h.ID]; p != nil {
@@ -1978,7 +1978,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
-		return nil, err
+		return nil, s.checkResendWithheld(ctx, threadID, frameKey(frame), err)
 	}
 	var drafts []draftMark
 	if messageCommands[cmdType] && origin == originUser {
@@ -1999,7 +1999,10 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		}
 	}
 	var composer *composerMark
-	if key := frameKey(frame); (claim != nil || key != "") && messageCommands[cmdType] && origin == originUser {
+	if !messageCommands[cmdType] {
+		claim = nil
+	}
+	if key := frameKey(frame); (claim != nil || key != "") && attachmentCommands[cmdType] && origin == originUser {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。命令没能受理时还原（rev 期间没变才还原内容）
 		if composer, err = s.claimComposerDraft(ctx, threadID, claim, key); err != nil {
 			return nil, err

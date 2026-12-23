@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -164,6 +165,103 @@ func TestResendAfterWritten(t *testing.T) {
 				require.NoError(t, json.Unmarshal(reply, &r))
 				assert.Equal(t, CodeDraftSendUnconfirmed, r.Code)
 			})
+		}
+	}
+}
+
+// Core 只在进程内记最近 512 个键：写出太久，或其后又写出很多条，就不能再指望它去重，按无法确认处理。
+func TestResendBeyondCoreDedupe(t *testing.T) {
+	for name, age := range map[string]func(f *fixture, id string){
+		"太久": func(f *fixture, id string) {
+			_, err := f.st.DB.Exec(`UPDATE thread_sends SET written_at = written_at - ?`, (resendWithin + time.Second).Milliseconds())
+			require.NoError(f.t, err)
+		},
+		"其后太多条": func(f *fixture, id string) {
+			_, err := f.st.DB.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= ?)
+				INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at) SELECT ?, 'later-' || i, 0, 'bootA.1', s.written_at + 1, s.created_at
+				FROM n, thread_sends AS s WHERE s.key = 'resend-key-1'`, resendNewer, id)
+			require.NoError(f.t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			onProc(th, "bootA.1")
+			frame := json.RawMessage(`{"type":"prompt","message":"写出过"}`)
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+			age(f, th.id)
+			f2, a := restartReady(t, f, th.id)
+			var reply json.RawMessage
+			require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, func(m json.RawMessage) { reply = m }))
+			assert.Zero(t, countText(sent(a), "写出过"))
+			assert.Contains(t, string(reply), CodeDraftSendUnconfirmed)
+		})
+	}
+}
+
+// 子 agent 插话同样按键处理：换了进程就不再写出。
+func TestResendSubagentSteer(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	frame := json.RawMessage(`{"type":"steer_subagent","subagentId":"Scout","message":"看这里"}`)
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+	require.Equal(t, 1, countText(sent(a), "看这里"))
+	f2, a2 := restartOn(t, f, th.id, "bootA.2")
+	var reply json.RawMessage
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, func(m json.RawMessage) { reply = m }))
+	assert.Zero(t, countText(sent(a2), "看这里"))
+	assert.Contains(t, string(reply), CodeDraftSendUnconfirmed)
+}
+
+// 消息带的图后来打了码，重启后再重发：原图不写出。写给过 agent 的说无法确认（可能已撤回、去图重发过），没写出过的照旧说明没有发送。
+func TestResendWithheldImage(t *testing.T) {
+	for _, written := range []bool{true, false} {
+		t.Run(fmt.Sprintf("写出过=%t", written), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			if written {
+				onProc(th, "bootA.1")
+			} else {
+				th.mu.Lock()
+				th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+				th.mu.Unlock()
+			}
+			f.attachment("att_secret", &th.id)
+			frame := json.RawMessage(`{"type":"prompt","message":"看图","images":[{"type":"image","mimeType":"image/png","data":"aGk=","orynRef":"att_secret"}]}`)
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+			_, err := f.setWithheld(th.id, false, []string{"att_secret"}, []string{"m1"})
+			require.NoError(t, err)
+			f2, a := restartReady(t, f, th.id)
+			want := CodeAttachmentWithheld
+			if written {
+				want = CodeDraftSendUnconfirmed
+			}
+			requireCode(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, noReply), want)
+			assert.Zero(t, countText(sent(a), "看图"))
+		})
+	}
+}
+
+// 搬迁期间暂存的消息本来就在库里，重启后网页又重发：两份带同一个键、写给同一个进程，由 Core 去重。
+func TestResendWhileHeld(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	onProc(th, "bootA.1")
+	op := f.startSwap(orb)
+	frame := json.RawMessage(`{"type":"prompt","message":"搬迁时发的"}`)
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+	f2, a := restartOn(t, f, th.id, "bootB.1")
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, noReply))
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.releaseNow(th2, op)
+	frames := sent(a)
+	require.NotZero(t, countText(frames, "搬迁时发的"))
+	for _, fr := range frames {
+		if countText([]string{fr}, "搬迁时发的") > 0 {
+			assert.Contains(t, fr, `"orynKey":"resend-key-1"`)
 		}
 	}
 }

@@ -2340,6 +2340,7 @@ type ThreadSend struct {
 	Key       string `json:"key"`
 	Rev       int64  `json:"rev"`
 	Proc      string `json:"proc"`
+	WrittenAt int64  `json:"writtenAt"`
 	CreatedAt int64  `json:"createdAt"`
 }
 
