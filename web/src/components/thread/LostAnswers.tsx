@@ -2,6 +2,7 @@ import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	dropAskDraft,
+	holdsSensitive,
 	useAskDrafts,
 	writtenText,
 } from "../../state/ask-drafts";
@@ -60,6 +61,7 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 						title: d.title,
 					})}
 					text={d.text}
+					sensitive={holdsSensitive(d)}
 					onDone={() => dropAskDraft(threadId, d.reqId)}
 				/>
 			))}

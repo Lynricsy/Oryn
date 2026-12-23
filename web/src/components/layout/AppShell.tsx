@@ -484,6 +484,8 @@ function Shell(): ReactNode {
 		});
 		// 断线重连恢复时自动重试休眠 / 断网期间报错的活跃查询（如设置页），健康查询不受影响
 		const offReconnected = realtime.onReconnected?.(() => {
+			// 断线可能是会话在别处失效、又在另一个标签页重新登录：核对现在是哪个会话
+			void qc.invalidateQueries({ queryKey: qk.me });
 			void qc.refetchQueries({
 				type: "active",
 				predicate: (q) => q.state.status === "error",
