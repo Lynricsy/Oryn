@@ -239,6 +239,11 @@ type Service struct {
 	// mcpAuth 是 M43 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
 	mcpAuth MCPAuth
 	now     func() time.Time
+	// cancelReclaim 取消 orb 正在进行的闲置回收（SetReclaimCanceler；nil = 不回收）。
+	cancelReclaim func(ctx context.Context, orbID string)
+	// gates 是各 orb 的写入口（writegate.go）；没有在途写入、也没有关上的不占条目。
+	gateMu sync.Mutex
+	gates  map[string]*writeGate
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]
@@ -364,7 +369,8 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		cfg.TokenKey = []byte(ids.Token("key"))
 	}
 	s := &Service{
-		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
+		gates: map[string]*writeGate{},
+		cfg:   cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
 		wakeAfter: map[string]bool{}, advancing: map[string]int{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},

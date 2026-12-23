@@ -31,6 +31,8 @@ func (f *fakeMachines) Delete(context.Context, string) error                 { r
 func (f *fakeMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (*fakeMachines) BeginWrite(context.Context, string) (func(), error) { return func() {}, nil }
+
 func (f *fakeMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
 	return nil
 }
