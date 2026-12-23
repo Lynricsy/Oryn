@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 )
@@ -392,13 +393,10 @@ func TestCDPFrontDoorHold(t *testing.T) {
 }
 
 // 真机验证（需要真实 omp）：oryn-orb.ts 在启用桌面时注册 desktop_ask_user；工具的 ctx.ui.select 经 orbd 往返，
-// orbd 据此进入 ask 状态，作答后工具返回「完成」的结果、状态回到 idle。ORYN_REAL_OMP=<omp>（如 build/core/x64/omp）时运行。
+// orbd 据此进入 ask 状态，作答后工具返回「完成」的结果、状态回到 idle。
 // 没有模型可用，探针扩展在 session_start 里以真实 ctx 调用该工具的 execute（经代理截获 registerTool）。
 func TestRealOmpDesktopAsk(t *testing.T) {
-	bin := os.Getenv("ORYN_REAL_OMP")
-	if bin == "" {
-		t.Skip("set ORYN_REAL_OMP to a real omp binary")
-	}
+	bin := coretest.Omp(t, "../..")
 	e := newDeskEnv(t, func(c *Config) {
 		c.AgentBin = bin
 		c.InitTimeout = 90 * time.Second
