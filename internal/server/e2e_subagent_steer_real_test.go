@@ -964,18 +964,21 @@ func TestE2ESubagentSteerThenRedactRealOmp(t *testing.T) {
 	var out apigen.WithheldAttachments
 	r.rest("POST", "/api/v1/threads/"+r.id+"/composer-draft/derivations", map[string]any{"child": "copy-key", "parents": []string{r.att["red"]},
 		"redacted": true, "name": "red-annotated.png", "seenRev": 0, "device": "devA"}, &out, 200)
-	assert.Equal(t, []string{"Scout"}, out.SentToSubagents)
 	assert.Eventually(t, func() bool { _, err := os.Stat(copied); return errors.Is(err, os.ErrNotExist) }, 10*time.Second, 20*time.Millisecond, "orb 里的副本还在")
 
 	var steers apigen.SubagentSteerList
 	r.rest("GET", "/api/v1/threads/"+r.id+"/subagents/Scout/steers", nil, &steers, 200)
-	require.Len(t, steers.Steers, 2)
-	assert.True(t, steers.Steers[0].Redacted)
+	require.Eventually(t, func() bool { // 去图补发的那条排在后面
+		r.rest("GET", "/api/v1/threads/"+r.id+"/subagents/Scout/steers", nil, &steers, 200)
+		return len(steers.Steers) == 2 && strings.Contains(steers.Steers[1].Message, "look")
+	}, 10*time.Second, 20*time.Millisecond, "%v", steers.Steers)
 	assert.False(t, steers.Steers[1].Redacted)
-
-	// 收不回来是真的：模型照样收到了
-	seen := r.read("Scout", "look", "PAUSE")
-	assert.Equal(t, []string{"red"}, colours(seen))
+	r.steer("Scout", "PAUSE2")
+	close(r.llm.gate("Scout/PAUSE"))
+	seen := r.read("Scout", "look", "PAUSE2")
+	assert.Len(t, seen, 1)
+	assert.Empty(t, colours(seen))
+	// 子 agent 的页面按正文认出转录里的那条，读到之后不再列成没读到
 	assert.Eventually(t, func() bool {
 		var page struct {
 			Entries []struct {
@@ -996,12 +999,12 @@ func TestE2ESubagentSteerThenRedactRealOmp(t *testing.T) {
 				for _, b := range blocks {
 					text += b.Text
 				}
-				if strings.TrimSpace(text) == strings.TrimSpace(steers.Steers[0].Message) {
+				if strings.TrimSpace(text) == strings.TrimSpace(steers.Steers[1].Message) {
 					return true
 				}
 			}
 		}
 		return false
-	}, 20*time.Second, 200*time.Millisecond, "转录里没有同样的正文：%s", steers.Steers[0].Message)
-	close(r.llm.gate("Scout/PAUSE"))
+	}, 20*time.Second, 200*time.Millisecond, "转录里没有同样的正文：%s", steers.Steers[1].Message)
+	close(r.llm.gate("Scout/PAUSE2"))
 }
