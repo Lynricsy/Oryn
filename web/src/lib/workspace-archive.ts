@@ -15,6 +15,7 @@ export const RESTORE_FAIL_CODES = [
 	"threads_changed",
 	"rebind_failed",
 	"untrusted_profile",
+	"no_provider",
 ] as const;
 export type RestoreFailKey = (typeof RESTORE_FAIL_CODES)[number] | "unknown";
 

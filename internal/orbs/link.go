@@ -447,7 +447,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 		}
 		close(l.helloCh)
 		slog.Info("orbd hello", "orb", l.orbID, "orbd", h.OrbdVersion, "agent", h.AgentVersion, "threads", len(h.Threads))
-		s.goBG(func() { s.onHello(l) })
+		s.goAdvance(l.orbID, func() { s.onHello(l) })
 	case string(apigen.MethodMetricsSample):
 		var m apigen.OrbMetricSample
 		if err := json.Unmarshal(params, &m); err != nil {
@@ -565,7 +565,7 @@ func (s *Service) advance(orbID string) {
 	l := s.links[orbID]
 	s.mu.Unlock()
 	if l != nil && l.helloSeen() {
-		s.goBG(func() { s.runPhase(l) })
+		s.goAdvance(orbID, func() { s.runPhase(l) })
 	}
 }
 
@@ -620,18 +620,21 @@ func (s *Service) runPhase(l *orbLink) {
 		}
 	}
 	orb, moved, err := s.transition(ctx, l.orbID, StateConnecting, phase, nil)
+	if err != nil {
+		slog.Warn("开始 setup / resume 时状态更新失败，由周期对账重来", "orb", l.orbID, "err", err)
+	}
 	if err != nil || !moved {
 		return
 	}
 	// linkLost 处理 ctl 调用因 link 断开失败：退回 connecting（开始 hello 计时），若新 link 已 hello 则立即重来。
 	linkLost := func(during string) {
 		slog.Info(during+"期间 link 断开", "orb", l.orbID, "phase", phase)
-		if _, moved, _ := s.transition(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "link lost during " + phase}); moved {
+		if moved, _ := s.settle(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "link lost during " + phase}); moved {
 			s.advance(l.orbID)
 		}
 	}
 	fail := func(reason string) {
-		_, _, _ = s.transition(ctx, l.orbID, phase, StateFailed, map[string]any{"reason": reason})
+		_, _ = s.settle(ctx, l.orbID, phase, StateFailed, map[string]any{"reason": reason})
 	}
 	gen := s.policyGeneration() // 读配置之前取代际：期间项目门禁被改时不写回旧策略（由 policyFor 按需重建）
 	planAt := s.now().UnixMilli()
@@ -731,10 +734,7 @@ func (s *Service) runPhase(l *orbLink) {
 		// 与 setup 期间断开同样退回 connecting，由新 link 重跑本阶段（setup 有完成标记，不会重复执行脚本）。
 		h.BeforeReady(ctx, l.orbID)
 		if l.ctl.Err() != nil {
-			slog.Info("Profile 同步期间 link 断开", "orb", l.orbID, "phase", phase)
-			if _, moved, _ := s.transition(ctx, l.orbID, phase, StateConnecting, map[string]any{"reason": "link lost during " + phase}); moved {
-				s.advance(l.orbID)
-			}
+			linkLost("Profile 同步")
 			return
 		}
 	}
@@ -786,11 +786,13 @@ func (s *Service) runPhase(l *orbLink) {
 				return err
 			},
 		})
-		if err != nil || ch != nil {
-			if ch != nil {
-				s.publish(ch)
-				ready = true
-			}
+		if err != nil {
+			slog.Warn("进入 ready 时状态更新失败，由周期对账重来", "orb", l.orbID, "phase", phase, "err", err)
+			break
+		}
+		if ch != nil {
+			s.publish(ch)
+			ready = true
 			break
 		}
 		// 没有变化：要么状态已被别人移走，要么复核时发现刚被认领（种子待定）——后者回到循环开头重做

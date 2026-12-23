@@ -124,7 +124,10 @@ func (s *Service) startRestore(ctx context.Context, archiveID, by string) (strin
 	if err != nil || a.State != archiveStateReady {
 		return "", errf("no_orb", "this thread's saved workspace is no longer available")
 	}
-	prov, typ := s.restoreTarget(ctx, a)
+	prov, typ, err := s.restoreTarget(ctx, a)
+	if err != nil {
+		return "", err
+	}
 	id := ids.New("swp")
 	created := false
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
@@ -172,12 +175,15 @@ func (s *Service) startRestore(ctx context.Context, archiveID, by string) (strin
 
 // restoreTarget 是恢复的目标规格：优先沿用归档的 provider / 类型；provider 已停用、不存在或类型已不在它的类型表里时
 // 取空串（orbs.Create 按项目默认解析）。
-func (s *Service) restoreTarget(ctx context.Context, a db.WorkspaceArchive) (string, string) {
+func (s *Service) restoreTarget(ctx context.Context, a db.WorkspaceArchive) (providerID, typ string, err error) {
 	p, err := s.st.Q.GetProvider(ctx, a.ProviderID)
-	if err != nil || !targetProviderOK(p) || !typeOf(p, a.Type) {
-		return "", ""
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", err
 	}
-	return p.ID, a.Type
+	if err != nil || !targetProviderOK(p) || !typeOf(p, a.Type) {
+		return "", "", nil
+	}
+	return p.ID, a.Type, nil
 }
 
 func typeOf(p db.Provider, typ string) bool {
@@ -472,7 +478,7 @@ func (s *Service) workspaceTarget(ctx context.Context, op db.SwapOp) (OrbCreate,
 		if err != nil {
 			return OrbCreate{}, nil, err
 		}
-		return OrbCreate{Provider: op.TargetProvider, Type: op.TargetType, ProjectID: deref(src.ProjectID),
+		return OrbCreate{ProviderID: op.TargetProvider, Type: op.TargetType, ProjectID: deref(src.ProjectID),
 			GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}, nil, nil
 	}
 	if s.wsa == nil {
@@ -525,7 +531,7 @@ func (s *Service) workspaceTarget(ctx context.Context, op db.SwapOp) (OrbCreate,
 			return OrbCreate{}, nil, err
 		}
 	}
-	req := OrbCreate{Provider: op.TargetProvider, Type: op.TargetType, ProjectID: deref(a.ProjectID), BrowserProfileID: profile,
+	req := OrbCreate{ProviderID: op.TargetProvider, Type: op.TargetType, ProjectID: deref(a.ProjectID), BrowserProfileID: profile,
 		EgressOverride: egress, GithubIdentity: a.GithubIdentity, Automation: a.Automation, Untrusted: a.Untrusted, SwapOp: op.ID}
 	if profile != "" {
 		req.ProfileMode = string(mode)
