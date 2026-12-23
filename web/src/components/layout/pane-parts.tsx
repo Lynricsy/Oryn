@@ -22,9 +22,8 @@ import {
 } from "react-router";
 import type { Thread } from "../../api/client";
 import { useSharedClock } from "../../lib/clock";
-import { breakpointFor } from "../../lib/viewport";
 import { indexStore } from "../../state/stores";
-import { uiStore } from "../../state/ui";
+import { sidebarCovers, uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 import { hoverCard } from "./hover-card/target";
 
@@ -84,10 +83,9 @@ export function GroupIcon({ name }: { name: IconName }): ReactNode {
 	);
 }
 
-/** 侧栏里跳转之后：抽屉 / 下沉侧栏（compact）收起；medium 的推入式侧边栏保持用户的开关选择。 */
+/** 侧栏里跳转之后：抽屉 / 下沉侧栏收起；medium 的推入式侧边栏保持用户的开关选择。 */
 export function closeOnCompact(): void {
-	if (breakpointFor(window.innerWidth) === "compact")
-		uiStore.getState().setSidebar(false);
+	if (sidebarCovers()) uiStore.getState().setSidebar(false);
 }
 
 // 列表链接只用站内绝对路径。每个分区只订阅一次路由，按路径通知旧、新选中行；

@@ -20,6 +20,7 @@ import {
 } from "../../lib/attachments";
 import { confirmAction } from "../../lib/confirm";
 import { isHiddenMessage } from "../../lib/custom-messages";
+import { useDialogDraft, useSettle } from "../../lib/dialog-draft";
 import {
 	formatBytes,
 	formatCount,
@@ -64,6 +65,7 @@ import {
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
 import { uiStore, useUi } from "../../state/ui";
+import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
 import { AttachmentPublishButton } from "../share/AttachmentPublish";
 import { ExportDialog } from "../share/ExportDialog";
@@ -407,6 +409,7 @@ export function ForkDialog({
 							try {
 								const thread = await forkThread(threadId, env, entryId);
 								onClose();
+								closeOnCompact();
 								navigate(`/t/${thread.id}`);
 							} catch (e) {
 								setError(e);
@@ -1128,6 +1131,7 @@ function goalSignature(g: SessionState["goal"] | undefined): string {
 /**
  * 目标对话框：当前目标（状态、用量、暂停 / 继续 / 丢弃）、预算（只调预算，`set_goal` 只带 `tokenBudget`）、
  * 设定新目标（已有进行中的目标时提示会替换；目标暂停时须先继续或丢弃）。丢弃前确认；失败就近显示在对应分区。
+ * 写了新目标没设定就关对话框先确认（`lib/dialog-draft.ts`）。
  */
 function GoalDialog({
 	threadId,
@@ -1141,6 +1145,12 @@ function GoalDialog({
 	const [objective, setObjective] = useState("");
 	const [budget, setBudget] = useState("");
 	const [nextBudget, setNextBudget] = useState("");
+	const settle = useSettle(objective, onClose);
+	const { dirty, leave } = useDialogDraft(
+		objective.trim() !== "",
+		false,
+		onClose,
+	);
 	const [confirmDrop, setConfirmDrop] = useState(false);
 	const [busy, setBusy] = useState<GoalStep | null>(null);
 	const [failure, setFailure] = useState<{
@@ -1191,7 +1201,7 @@ function GoalDialog({
 	const used = g?.tokensUsed ?? 0;
 	const parsedBudget = Number(nextBudget);
 	return (
-		<Dialog open onClose={onClose} title={t("goal.title")}>
+		<Dialog open unsaved={dirty} onClose={leave} title={t("goal.title")}>
 			{goal.isPending ? (
 				<ReportLoading label={t("goal.loading")} />
 			) : goal.isError ? (
@@ -1432,8 +1442,11 @@ function GoalDialog({
 												...(budget ? { tokenBudget: Number(budget) } : {}),
 											}).then((ok) => {
 												if (!ok) return;
-												setObjective("");
-												setBudget("");
+												// 途中又改过的留着
+												settle(objective, () => {
+													setObjective("");
+													setBudget("");
+												});
 											})
 										}
 									>
@@ -1449,7 +1462,7 @@ function GoalDialog({
 													objective.trim()
 														? { type: "guided_goal", initial: objective.trim() }
 														: { type: "guided_goal" },
-												).then((ok) => ok && onClose())
+												).then((ok) => ok && settle(objective))
 											}
 										>
 											{t("goal.guided")}

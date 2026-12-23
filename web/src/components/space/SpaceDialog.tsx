@@ -1,7 +1,8 @@
 /**
  * 新建 / 编辑 Space：名称、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
  * 服务端 409 `coordinator_unavailable` 显示其 `message`，`space_name_taken` 标在名称框上。新建成功后跳到 Space 页。
- * 编辑时改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭与点遮罩，确认放弃才关（「取消」直接放弃）；保存始终写回打开时的那个 Space。
+ * 改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭与点遮罩，确认放弃才关（「取消」直接放弃）；编辑始终写回打开时的那个 Space。
+ * 保存途中又改过就不关，改过的仍算没保存；新建的已经建好时，接着改的是它。
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,8 @@ import {
 } from "../../api/space-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { confirmAction } from "../../lib/confirm";
+import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import { closeOnCompact } from "../layout/pane-parts";
 import { Callout } from "../ui/data";
 import {
 	Button,
@@ -43,7 +46,9 @@ export function SpaceDialog({
 	const projects = useProjects();
 	const coordinator = useCoordinatorStatus();
 	const create = useCreateSpace();
-	const update = useUpdateSpace(space?.id ?? "");
+	const [created, setCreated] = useState<Space | null>(null);
+	const target = space ?? created;
+	const update = useUpdateSpace(target?.id ?? "");
 	const [name, setName] = useState(space?.name ?? "");
 	const [goal, setGoal] = useState(space?.goal ?? "");
 	const [projectId, setProjectId] = useState(space?.projectId ?? "");
@@ -52,11 +57,11 @@ export function SpaceDialog({
 	const error = create.error ?? update.error;
 	const nameTaken =
 		error instanceof ApiError && error.code === "space_name_taken";
-	const changed =
-		name !== (space?.name ?? "") ||
-		goal !== (space?.goal ?? "") ||
-		projectId !== (space?.projectId ?? "");
-	const dirty = space !== undefined && changed;
+	const draft = { name, goal, projectId };
+	/** 打开时或上次保存时的内容 */
+	const [saved, setSaved] = useState(draft);
+	const dirty = !sameDraft(draft, saved);
+	const settle = useSettle(draft, onClose);
 	// 改过就一直拦着后退：改回原样时不撤标记，否则接着再改会和异步的 history.back() 抢先后
 	const [guarded, setGuarded] = useState(false);
 	if (dirty && !guarded) setGuarded(true);
@@ -64,11 +69,13 @@ export function SpaceDialog({
 		if (busy) return;
 		if (
 			!dirty ||
-			(await confirmAction({
-				title: t("space.discardTitle", { name: space.name }),
-				body: t("space.discardBody"),
-				action: t("space.discard"),
-			}))
+			(await (space
+				? confirmAction({
+						title: t("space.discardTitle", { name: space.name }),
+						body: t("space.discardBody"),
+						action: t("space.discard"),
+					})
+				: confirmDiscard(t)))
 		)
 			onClose();
 	};
@@ -83,30 +90,43 @@ export function SpaceDialog({
 	const submit = async () => {
 		const trimmed = name.trim();
 		if (!trimmed) return;
-		if (space) {
-			// 回调只在对话框还开着时触发：取消后迟到的结果不会关掉另一次编辑
-			update.mutate(
-				{
-					...(trimmed !== space.name ? { name: trimmed } : {}),
-					...(goal !== space.goal ? { goal } : {}),
-					...(projectId !== (space.projectId ?? "") ? { projectId } : {}),
-				},
-				{ onSuccess: onClose },
-			);
+		if (target) {
+			await update.mutateAsync({
+				...(trimmed !== saved.name.trim() ? { name: trimmed } : {}),
+				...(goal !== saved.goal ? { goal } : {}),
+				...(projectId !== saved.projectId ? { projectId } : {}),
+			});
+			if (
+				!settle(draft, () => {
+					onClose();
+					if (!created) return;
+					closeOnCompact();
+					navigate(`/space/${created.id}`);
+				})
+			)
+				setSaved(draft);
 			return;
 		}
-		const created = await create.mutateAsync({
+		const made = await create.mutateAsync({
 			name: trimmed,
 			...(goal.trim() ? { goal: goal.trim() } : {}),
 			...(projectId ? { projectId } : {}),
 		});
-		onClose();
-		navigate(`/space/${created.id}`);
+		if (
+			settle(draft, () => {
+				onClose();
+				closeOnCompact();
+				navigate(`/space/${made.id}`);
+			})
+		)
+			return;
+		setSaved(draft);
+		setCreated(made);
 	};
 	return (
 		<Dialog
 			open
-			unsaved={changed || busy}
+			unsaved={dirty || busy}
 			onClose={() => void leave()}
 			title={space ? t("space.edit") : t("space.new")}
 			footer={
@@ -114,10 +134,10 @@ export function SpaceDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy || unavailable || !name.trim()}
+						disabled={busy || (unavailable && !created) || !name.trim()}
 						onClick={() => void submit().catch(() => undefined)}
 					>
-						{space ? t("common.save") : t("common.create")}
+						{target ? t("common.save") : t("common.create")}
 					</Button>
 				</>
 			}

@@ -6,7 +6,8 @@
  * - 名称与 Core 一致：技能取 frontmatter `name`（去空白）否则目录名（`discovery/helpers.ts` 的 `scanSkillsFromDir`）；
  *   其余取文件名去掉扩展名（`nameFromFile` 可覆盖，如 instruction 另去掉 `.instructions`）。
  * - 新建 / 编辑对话框：名称（只在新建时可填）、`fields` 列出的 frontmatter 字段、正文编辑器；
- *   未列出的 frontmatter 键原样保留。frontmatter 无法解析时退回整份原文编辑。
+ *   未列出的 frontmatter 键原样保留。frontmatter 无法解析时退回整份原文编辑。关闭规则见 `lib/dialog-draft.ts`；
+ *   新建的文件已经写下、但保存途中又改过时，对话框转为编辑这个条目。
  * - 删除前确认；被停用的条目删除后顺带把它的键从 `disabledExtensions` 里移除。
  * - `dir-skill` 是多文件条目：行上显示文件数，可打开文件管理（附属文件的编辑、新建、上传、删除），
  *   分组另有「导入」（文件夹或 zip，整目录一次写入；同名时可整体替换）。
@@ -21,6 +22,7 @@ import {
 	useAgentTexts,
 	useOmpConfig,
 } from "../../api/agent-config-queries";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import {
 	parseFrontmatter,
 	stringifyFrontmatter,
@@ -390,6 +392,7 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 					text={editing === "new" ? null : (texts.get(editing.path) ?? null)}
 					taken={names}
 					onReload={() => setEditKey((k) => k + 1)}
+					onCreated={setEditing}
 					onClose={() => setEditing(null)}
 					onManageFiles={
 						multiFile && editing !== "new"
@@ -497,6 +500,7 @@ function EntryDialog({
 	text,
 	taken,
 	onReload,
+	onCreated,
 	onClose,
 	onManageFiles,
 }: {
@@ -507,6 +511,8 @@ function EntryDialog({
 	text: string | null;
 	taken: ReadonlySet<string>;
 	onReload(): void;
+	/** 新建的条目已写下而对话框还留着：此后按编辑它处理 */
+	onCreated(entry: Entry): void;
 	onClose(): void;
 	/** 目录式条目：打开文件管理（叠在本对话框上） */
 	onManageFiles?(): void;
@@ -517,8 +523,8 @@ function EntryDialog({
 	const namePattern = props.namePattern ?? DEFAULT_NAME;
 	const { t } = useTranslation();
 	const actions = useAgentFileActions();
-	// 基线与表单一起冻结：保存只在文件仍是打开时的原文时写入，冲突后再点保存仍会冲突，不会静默覆盖。
-	const [base] = useState(text);
+	// 基线与表单一起冻结：保存只在文件仍是打开时（或本对话框上次存下）的原文时写入，冲突后再点保存仍会冲突，不会静默覆盖。
+	const [base, setBase] = useState(text);
 	const original = useMemo(
 		() =>
 			entry && base !== null
@@ -527,7 +533,7 @@ function EntryDialog({
 		[entry, base, layout, nameFromFile],
 	);
 	const [name, setName] = useState(original?.name ?? "");
-	const [initial] = useState<FormValues>(() =>
+	const [initial, setInitial] = useState<FormValues>(() =>
 		Object.fromEntries(
 			fields.map((f) => [f.key, formValue(f, original?.data[f.key])]),
 		),
@@ -539,6 +545,9 @@ function EntryDialog({
 	const [showErrors, setShowErrors] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
+	const draft = { name, values, body, raw };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 
 	const creating = entry === null;
 	const trimmed = name.trim();
@@ -588,11 +597,18 @@ function EntryDialog({
 		}
 		try {
 			await actions.write(path, out, creating ? null : base);
-			onClose();
 		} catch (e) {
 			setError(e);
 			setBusy(false);
+			return;
 		}
+		if (settle(draft)) return;
+		setBase(out);
+		setInitial(values);
+		setSaved(draft);
+		setBusy(false);
+		if (creating)
+			onCreated({ path, paths: [path], stem: trimmed, ext: extOf(path) });
 	};
 
 	const set = (key: string, v: string | boolean) =>
@@ -602,7 +618,8 @@ function EntryDialog({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={
 				creating
 					? t("agentPages.newTitle", { kind: props.title })
@@ -610,7 +627,7 @@ function EntryDialog({
 			}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
@@ -633,11 +650,13 @@ function EntryDialog({
 			>
 				{raw !== null ? (
 					<>
-						<Callout tone="warn">
-							{t("agentPages.frontmatterRaw", {
-								reason: original?.error ?? "",
-							})}
-						</Callout>
+						{original?.error && (
+							<Callout tone="warn">
+								{t("agentPages.frontmatterRaw", {
+									reason: original.error,
+								})}
+							</Callout>
+						)}
 						<CodeField tall value={raw} path={path} onChange={setRaw} />
 					</>
 				) : (
@@ -652,7 +671,8 @@ function EntryDialog({
 						>
 							<TextInput
 								value={name}
-								readOnly={!creating}
+								// 新建请求发出后文件名就定了
+								readOnly={!creating || busy}
 								disabled={!creating}
 								autoFocus={creating}
 								aria-invalid={showErrors && nameError !== null}

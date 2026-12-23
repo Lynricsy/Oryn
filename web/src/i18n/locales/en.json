@@ -11622,7 +11622,10 @@
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
 	},
 	"leaveGuard": {
-		"leave": "Leave"
+		"leave": "Leave",
+		"dialogTitle": "Discard unsaved changes?",
+		"dialogBody": "What you wrote here hasn't been saved. Closing will lose it.",
+		"dialogDiscard": "Discard and close"
 	},
 	"hostOpen": {
 		"stayed": "Nothing was opened. This page stays as it was."

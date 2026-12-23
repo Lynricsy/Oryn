@@ -2,7 +2,7 @@
  * 设置 → 输入与快捷键 → 常用语与习惯（M47）：
  * 1. 「显示常用语」「从我发的消息里学习」两个开关（`PUT composer/settings`，乐观写入）与「清空学习记录」（应用内确认后
  *    `DELETE composer/habits`）。说明里写明习惯不进模型、只记主人亲手发的短句、90 天没再出现自动删除。
- * 2. 常用语列表：新增 / 改写在对话框里填（≤ 120 字，计数提示），⋯ 里编辑 / 删除；行尾上移 / 下移（键盘与读屏），整行可拖
+ * 2. 常用语列表：新增 / 改写在对话框里填（≤ 120 字，计数提示；关闭规则见 `lib/dialog-draft.ts`），⋯ 里编辑 / 删除；行尾上移 / 下移（键盘与读屏），整行可拖
  *    动重排（鼠标捷径）。上限 50 条；重复（409 `phrase_exists`）与已满（409 `phrase_limit`）给本地文案。
  * 查询随 WS `composer.changed` 失效（`useRealtimeComposerSync`），别的设备改了这里跟着变。
  */
@@ -24,6 +24,7 @@ import {
 	useSaveComposerPhrase,
 } from "../../api/composer-queries";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import {
 	Button,
@@ -146,7 +147,7 @@ function phraseError(e: unknown, t: TFunction): string | null {
 	return null;
 }
 
-/** 正在编辑的常用语；`id` 省略 = 新增。 */
+/** 打开对话框时的常用语；`id` 省略 = 新增。 */
 interface Draft {
 	id?: string;
 	text: string;
@@ -155,16 +156,13 @@ interface Draft {
 function PhrasesGroup(): ReactNode {
 	const { t } = useTranslation();
 	const q = useComposerPhrases();
-	const save = useSaveComposerPhrase();
 	const del = useDeleteComposerPhrase();
 	const reorder = useReorderComposerPhrases();
 	const phrases = q.data ?? [];
 	const full = phrases.length >= MAX_PHRASES;
-	const pending = save.isPending || del.isPending || reorder.isPending;
+	const pending = del.isPending || reorder.isPending;
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [dragging, setDragging] = useState<string | null>(null);
-	const chars = draft ? [...draft.text.trim()].length : 0;
-	const valid = chars > 0 && chars <= MAX_PHRASE_CHARS;
 
 	const moveTo = (id: string, to: number) => {
 		const from = phrases.findIndex((p) => p.id === id);
@@ -185,21 +183,6 @@ function PhrasesGroup(): ReactNode {
 			return;
 		del.mutate(p.id);
 	};
-	const openDraft = (next: Draft) => {
-		save.reset();
-		setDraft(next);
-	};
-	const submit = (e: FormEvent) => {
-		e.preventDefault();
-		if (!draft || !valid || save.isPending) return;
-		save.mutate(
-			{ id: draft.id, text: draft.text.trim() },
-			{ onSuccess: () => setDraft(null) },
-		);
-	};
-	const saveError = save.error
-		? (phraseError(save.error, t) ?? describeError(save.error, t))
-		: null;
 
 	return (
 		<Group
@@ -220,7 +203,7 @@ function PhrasesGroup(): ReactNode {
 								? t("composerSettings.errors.limit", { max: MAX_PHRASES })
 								: undefined
 						}
-						onClick={() => openDraft({ text: "" })}
+						onClick={() => setDraft({ text: "" })}
 					>
 						{t("composerSettings.add")}
 					</Button>
@@ -298,7 +281,7 @@ function PhrasesGroup(): ReactNode {
 												icon: "edit",
 												label: t("common.edit"),
 												disabled: pending,
-												onSelect: () => openDraft({ id: p.id, text: p.text }),
+												onSelect: () => setDraft({ id: p.id, text: p.text }),
 											},
 											{
 												key: "delete",
@@ -323,81 +306,119 @@ function PhrasesGroup(): ReactNode {
 				})}
 			</p>
 			<ErrorText error={del.error ?? reorder.error} />
-			<Dialog
-				open={draft !== null}
-				onClose={() => setDraft(null)}
-				title={
-					draft?.id === undefined
-						? t("composerSettings.add")
-						: t("composerSettings.editTitle")
-				}
-				footer={
-					<>
-						<Button variant="ghost" onClick={() => setDraft(null)}>
-							{t("common.cancel")}
-						</Button>
-						<Button
-							type="submit"
-							form="composer-phrase-form"
-							variant="primary"
-							disabled={!valid || save.isPending}
-						>
-							{t("common.save")}
-						</Button>
-					</>
-				}
-			>
-				{draft && (
-					<form
-						id="composer-phrase-form"
-						className="flex flex-col gap-3"
-						onSubmit={submit}
-					>
-						<FormField
-							label={t("composerSettings.phraseText")}
-							aside={t("composerSettings.charCount", {
-								n: chars,
-								max: MAX_PHRASE_CHARS,
-							})}
-						>
-							{(fp) => (
-								<TextArea
-									{...fp}
-									autoFocus
-									mono={false}
-									rows={3}
-									value={draft.text}
-									aria-invalid={chars > MAX_PHRASE_CHARS || undefined}
-									onChange={(e) => setDraft({ ...draft, text: e.target.value })}
-									onKeyDown={(e) => {
-										// Enter 保存，Shift+Enter 换行（常用语多是一句话）
-										if (
-											e.key === "Enter" &&
-											!e.shiftKey &&
-											!isImeKeyEvent(e.nativeEvent)
-										) {
-											e.preventDefault();
-											e.currentTarget.form?.requestSubmit();
-										}
-									}}
-								/>
-							)}
-						</FormField>
-						{chars > MAX_PHRASE_CHARS && (
-							<p role="alert" className="text-err text-sm">
-								{t("composerSettings.errors.tooLong", {
-									max: MAX_PHRASE_CHARS,
-								})}
-							</p>
-						)}
-						{saveError && (
-							<p role="alert" className="text-err text-sm">
-								{saveError}
-							</p>
-						)}
-					</form>
-				)}
-			</Dialog>
+			{draft && <PhraseDialog initial={draft} onClose={() => setDraft(null)} />}
 		</Group>
+	);
+}
+
+function PhraseDialog({
+	initial,
+	onClose,
+}: {
+	initial: Draft;
+	onClose: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const save = useSaveComposerPhrase();
+	/** 新增的存下之后就有了 id：接着改的是这一条 */
+	const [id, setId] = useState(initial.id);
+	const [text, setText] = useState(initial.text);
+	const [saved, setSaved] = useState(initial.text);
+	const { dirty, leave, settle } = useDialogDraft(text, saved, onClose);
+	const chars = [...text.trim()].length;
+	const valid = chars > 0 && chars <= MAX_PHRASE_CHARS;
+	const submit = (e: FormEvent) => {
+		e.preventDefault();
+		if (!valid || save.isPending) return;
+		save.mutate(
+			{ id, text: text.trim() },
+			{
+				onSuccess: (phrase) => {
+					if (settle(text)) return;
+					setSaved(text);
+					setId(phrase.id);
+				},
+			},
+		);
+	};
+	const saveError = save.error
+		? (phraseError(save.error, t) ?? describeError(save.error, t))
+		: null;
+	return (
+		<Dialog
+			open
+			unsaved={dirty || save.isPending}
+			onClose={leave}
+			title={
+				initial.id === undefined
+					? t("composerSettings.add")
+					: t("composerSettings.editTitle")
+			}
+			footer={
+				<>
+					<Button variant="ghost" onClick={leave}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						type="submit"
+						form="composer-phrase-form"
+						variant="primary"
+						disabled={!valid || save.isPending}
+					>
+						{save.isPending && <Spinner size={12} />}
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
+			<form
+				id="composer-phrase-form"
+				className="flex flex-col gap-3"
+				onSubmit={submit}
+			>
+				<FormField
+					label={t("composerSettings.phraseText")}
+					aside={t("composerSettings.charCount", {
+						n: chars,
+						max: MAX_PHRASE_CHARS,
+					})}
+				>
+					{(fp) => (
+						<TextArea
+							{...fp}
+							autoFocus
+							mono={false}
+							rows={3}
+							value={text}
+							aria-invalid={chars > MAX_PHRASE_CHARS || undefined}
+							onChange={(e) => setText(e.target.value)}
+							onKeyDown={(e) => {
+								// Enter 保存，Shift+Enter 换行（常用语多是一句话）
+								if (
+									e.key === "Enter" &&
+									!e.shiftKey &&
+									!isImeKeyEvent(e.nativeEvent)
+								) {
+									e.preventDefault();
+									e.currentTarget.form?.requestSubmit();
+								}
+							}}
+						/>
+					)}
+				</FormField>
+				{chars > MAX_PHRASE_CHARS && (
+					<p role="alert" className="text-err text-sm">
+						{t("composerSettings.errors.tooLong", {
+							max: MAX_PHRASE_CHARS,
+						})}
+					</p>
+				)}
+				{saveError && (
+					<p role="alert" className="text-err text-sm">
+						{saveError}
+					</p>
+				)}
+			</form>
+		</Dialog>
 	);
 }
