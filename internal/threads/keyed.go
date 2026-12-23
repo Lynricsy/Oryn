@@ -170,6 +170,15 @@ func (s *Service) commandKeyed(ctx context.Context, threadID, key string, frame 
 	return nil
 }
 
+// frameKey 取出控制面写进帧的 orynKey；没有时为空。
+func frameKey(frame json.RawMessage) string {
+	var m struct {
+		Key string `json:"orynKey"`
+	}
+	_ = json.Unmarshal(frame, &m)
+	return m.Key
+}
+
 // stripKey 删除客户端自带的 orynKey（只有控制面能写它），返回帧的字段表与去掉该字段后的帧。
 // 帧不是 JSON 对象时 fields 为 nil、帧原样返回（随后按无效帧处理）。
 func stripKey(frame json.RawMessage) (map[string]json.RawMessage, json.RawMessage) {
