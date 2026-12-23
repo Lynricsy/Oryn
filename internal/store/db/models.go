@@ -649,6 +649,7 @@ type EntryCursor struct {
 	ThreadID   string `json:"threadId"`
 	File       string `json:"file"`
 	ByteOffset int64  `json:"byteOffset"`
+	State      int64  `json:"state"`
 }
 
 type EntryEmbed struct {

@@ -35,6 +35,10 @@
 ## 相对计划的补充与偏差
 
 - `entries.append` 定为 **orbd→orynd 请求**（计划表写作通知）：结果 `LinkCtlEntriesAppendResult{accepted, offset}`，`accepted=false` 时 orbd 从 `offset` 重发。这样「`baseOffset` 与游标不符时要求重发」才有应答通道。
+  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，随后 `baseOffset=0` 的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面隔 2 秒重做收尾。
+  - **控制面要求整文件重发**：`entries.cursors` 或 `accepted=false` 的 `offset` 回一个大于文件长度的值，orbd 按「文件变短」走 `reset` → 从 0 重发 → `reset_done`。`entry_cursors.state`（迁移 0170）为 2（重发未完成）时重连即回这个值。
+  - **核对**：`state` 为 1（待核对，只由迁移 0170 给发生过重写的线程标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
+  - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
 - WebAuthn 仪式：`begin` 返回 `{ceremonyId, options}`，`finish` 回传 `ceremonyId` 与浏览器凭据 JSON。恢复：`auth/recovery` 发放一次性会话后，以该会话调用 `auth/setup/*`（省略 `token`）重新注册 Passkey，或调用 `auth/password/setup/*` 重设密码 + TOTP。

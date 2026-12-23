@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -25,21 +26,62 @@ import (
 // entriesBatch 是单条 WS `entries` 消息的条目上限。
 const entriesBatch = 200
 
+// entry_cursors.state 的取值（见迁移 0170）；0 为正常续传。
+const (
+	cursorVerify  = 1 // 待核对
+	cursorRestart = 2 // 重发未完成
+)
+
+// restartOffset 大于任何会话文件：tailer（含旧版）发现文件比确认的偏移短，就当作文件被重写，
+// 走 entries.reset → 从 0 重发 → entries.reset_done。控制面需要整文件重发时回这个偏移。
+const restartOffset = int64(1) << 62
+
+// resetDoneRetry 是 reset_done 写库失败后再次收尾的间隔（同 tailer 同步失败后的重试间隔；测试可调小）。
+var resetDoneRetry = 2 * time.Second
+
+// resend 是一个文件进行中的整文件重发。
+type resend struct {
+	seq  int64 // 本次重发里最后一条的 seq：文件里排在后面的条目 seq 必须更大
+	done bool  // 已收到 reset_done，收尾写库失败、等待重做
+}
+
+// verification 是一个文件进行中的核对：tailer 从 0 重读文件，逐条与库里比较，不写库。
+type verification struct {
+	offset int64 // 下一批的 baseOffset
+	seq    int64 // 上一条的 seq：库里的先后须与文件一致
+	seen   map[string]struct{}
+}
+
 func (s *Service) onCursors(ctx context.Context, orbID string, params json.RawMessage) (any, error) {
 	var p apigen.LinkCtlEntriesCursorsParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &link.CtlError{Code: link.CodeInvalidParams, Message: err.Error()}
 	}
-	if _, err := s.ownThread(ctx, orbID, p.ThreadID); err != nil {
+	t, err := s.ownThread(ctx, orbID, p.ThreadID)
+	if err != nil {
 		return nil, err
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	rows, err := s.st.Q.ListEntryCursors(ctx, p.ThreadID)
 	if err != nil {
 		return nil, err
 	}
+	clear(t.verifying)
 	res := apigen.LinkCtlEntriesCursorsResult{Cursors: make([]apigen.LinkCtlEntryCursor, 0, len(rows))}
 	for _, r := range rows {
-		res.Cursors = append(res.Cursors, apigen.LinkCtlEntryCursor{File: r.File, Offset: r.ByteOffset})
+		offset := r.ByteOffset
+		switch r.State {
+		case cursorVerify:
+			t.verifying[r.File] = &verification{seen: map[string]struct{}{}}
+			offset = 0
+		case cursorRestart:
+			// 只差收尾的由 finishResetLocked 自行重做，不必重发
+			if rs := t.resetting[r.File]; rs == nil || !rs.done {
+				offset = restartOffset
+			}
+		}
+		res.Cursors = append(res.Cursors, apigen.LinkCtlEntryCursor{File: r.File, Offset: offset})
 	}
 	return res, nil
 }
@@ -71,7 +113,10 @@ func (s *Service) onAppend(ctx context.Context, orbID string, params json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	if h, held := t.held[p.File]; held || (t.forking > 0 && isMainFile(p.File) && cur == 0 && p.BaseOffset == 0 && !t.resetting[p.File]) {
+	if v := t.verifying[p.File]; v != nil {
+		return s.verifyLocked(ctx, t, p, v, cur)
+	}
+	if h, held := t.held[p.File]; held || (t.forking > 0 && isMainFile(p.File) && cur == 0 && p.BaseOffset == 0 && t.resetting[p.File] == nil) {
 		// fork_from 在途时新出现的主会话文件多半是其产物：先暂存（不推进游标），应答后再决定丢弃或入库
 		switch {
 		case p.BaseOffset == 0:
@@ -84,6 +129,14 @@ func (s *Service) onAppend(ctx context.Context, orbID string, params json.RawMes
 		}
 		t.held[p.File] = h
 		return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil
+	}
+	if p.BaseOffset == 0 && cur > 0 && !t.ignored[p.File] {
+		// 从头重发而游标不在 0：entries.reset 没能落库。先补做；仍失败就回错误，tailer 保持待重置、稍后整个重来。
+		// 不能让它从旧游标续传，否则新文件前面的部分再也不会补上。
+		if err := s.resetLocked(ctx, t, p.File); err != nil {
+			return nil, err
+		}
+		cur = 0
 	}
 	if p.BaseOffset != cur {
 		return apigen.LinkCtlEntriesAppendResult{Accepted: false, Offset: cur}, nil
@@ -133,7 +186,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		embeds bool
 	}
 	main := isMainFile(p.File)
-	resetting := t.resetting[p.File]
+	resending := t.resetting[p.File]
+	var resentSeq int64
 	prevLast := t.lastSeq
 	now := s.now()
 	leaf := t.leaf
@@ -171,11 +225,30 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	// 只记录实际需要推送的行和序号，提交后再组装 Entry，不在写事务中复制整批解析结果。
 	out := make([]ingested, 0, len(parsed))
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
+		if resending != nil {
+			resentSeq = resending.seq
+		}
 		for i := range parsed {
 			pe := &parsed[i]
 			var old []byte
-			if resetting {
-				if e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID}); err == nil {
+			var released []factRef
+			moved := false
+			if resending != nil {
+				e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: t.id, File: p.File, EntryID: pe.EntryID})
+				switch {
+				case errors.Is(err, sql.ErrNoRows):
+				case err != nil:
+					return err
+				case e.Seq < resentSeq:
+					// 它前面有新插入的条目：换到新 seq，库里的先后与文件一致
+					if released, err = deleteFactsAt(ctx, q, t.id, e.Seq); err != nil {
+						return err
+					}
+					if err := q.DeleteEntryAt(ctx, db.DeleteEntryAtParams{ThreadID: t.id, Seq: e.Seq}); err != nil {
+						return err
+					}
+					moved = true
+				default:
 					old = e.Payload
 				}
 			}
@@ -185,6 +258,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if err != nil {
 				return err
 			}
+			resentSeq = seq
 			isNew := seq > prevLast
 			var embeds []apigen.EntryEmbed
 			if lineEmbeds != nil {
@@ -210,7 +284,6 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 			if !isNew && old != nil && string(old) == string(pe.Payload) {
 				continue
 			}
-			var released []factRef
 			if !isNew && old != nil { // reset 重发且内容变了：先清掉该条目旧的派生行
 				if released, err = deleteFactsAt(ctx, q, t.id, seq); err != nil {
 					return err
@@ -230,8 +303,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 			out = append(out, ingested{parsed: pe, seq: seq,
-				user:   main && isNew && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
-				embeds: pe.Assistant && (len(embeds) > 0 || !isNew)})
+				user:   main && isNew && !moved && !pe.OffBranch && pe.TurnTS != nil && !strings.HasPrefix(pe.EntryID, "__"),
+				embeds: pe.Assistant && (len(embeds) > 0 || !isNew || moved)})
 			if !main {
 				continue
 			}
@@ -289,6 +362,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	})
 	if err != nil {
 		return apigen.LinkCtlEntriesAppendResult{}, err
+	}
+	if resending != nil {
+		resending.seq = resentSeq
 	}
 	// 同一 ID 可原位覆盖父链、类型或正文，不能只靠 lastSeq / transcriptRev 判新旧。
 	if main && len(parsed) > 0 {
@@ -377,6 +453,73 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil
 }
 
+// verifyLocked 把 tailer 从 0 重读的一批行与库里比较（迁移 0170 标为待核对的文件，每个文件一次；持有 t.mu）。
+// 比较条目 id、正文与先后，不看条数或偏移；只读库、不推送。一致则清除标记并从原游标续传；不一致就让 tailer 整文件重发，
+// 标记留到重发完成，中途断开或写库失败时下次连接重新核对。
+func (s *Service) verifyLocked(ctx context.Context, t *thread, p apigen.LinkCtlEntriesAppendParams, v *verification, cur int64) (any, error) {
+	if p.BaseOffset != v.offset {
+		return apigen.LinkCtlEntriesAppendResult{Accepted: false, Offset: v.offset}, nil
+	}
+	same, err := s.matchesFile(ctx, t.id, p, v, cur)
+	if err != nil {
+		return nil, err
+	}
+	if !same {
+		slog.Info("threads: 会话文件与已入库的条目不一致，整文件重发", "thread", t.id, "file", p.File)
+		delete(t.verifying, p.File)
+		return apigen.LinkCtlEntriesAppendResult{Accepted: false, Offset: restartOffset}, nil
+	}
+	if p.EndOffset < cur {
+		v.offset = p.EndOffset
+		return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil
+	}
+	if err := s.st.Q.SettleEntryCursor(ctx, db.SettleEntryCursorParams{ThreadID: t.id, File: p.File}); err != nil {
+		return nil, err
+	}
+	delete(t.verifying, p.File)
+	return apigen.LinkCtlEntriesAppendResult{Accepted: p.EndOffset == cur, Offset: cur}, nil
+}
+
+// matchesFile 报告这批行里位于游标 cur 之前的部分是否与库里一致；到达 cur 时另查库里有没有文件里已不存在的条目。
+func (s *Service) matchesFile(ctx context.Context, threadID string, p apigen.LinkCtlEntriesAppendParams, v *verification, cur int64) (bool, error) {
+	q := s.st.Reader()
+	pos := p.BaseOffset
+	for _, line := range p.Lines {
+		if pos >= cur {
+			break
+		}
+		pos += int64(len(line)) + 1
+		payload := []byte(strings.TrimRight(line, "\r\n"))
+		pe, err := parseEntry(payload)
+		if err != nil || pe.EntryID == EntryIDTitle { // 标题槽由 omp 原地改写，不重发，库里可以是旧标题
+			continue
+		}
+		e, err := q.GetEntry(ctx, db.GetEntryParams{ThreadID: threadID, File: p.File, EntryID: pe.EntryID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(e.Payload, payload) {
+			return false, nil
+		}
+		if _, dup := v.seen[pe.EntryID]; dup {
+			continue
+		}
+		if e.Seq <= v.seq {
+			return false, nil
+		}
+		v.seen[pe.EntryID], v.seq = struct{}{}, e.Seq
+	}
+	if p.EndOffset < cur {
+		return true, nil
+	}
+	n, err := q.CountFileEntries(ctx, db.CountFileEntriesParams{ThreadID: threadID, File: p.File})
+	return n == int64(len(v.seen)), err
+}
+
+// onReset 处理会话文件被重写的通知。通知没有应答：失败时只记日志，随后从 0 开始的 append 会补做（见 onAppend）。
 func (s *Service) onReset(ctx context.Context, orbID string, params json.RawMessage) {
 	var p apigen.LinkCtlEntriesResetParams
 	if json.Unmarshal(params, &p) != nil {
@@ -388,16 +531,24 @@ func (s *Service) onReset(ctx context.Context, orbID string, params json.RawMess
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.resetting[p.File] = true
-	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		if _, err := q.MarkEntriesStale(ctx, db.MarkEntriesStaleParams{ThreadID: t.id, File: p.File}); err != nil {
+	delete(t.verifying, p.File)
+	if err := s.resetLocked(ctx, t, p.File); err != nil {
+		slog.Warn("threads: entries.reset 失败，等重发时补做", "thread", t.id, "file", p.File, "err", err)
+	}
+}
+
+// resetLocked 把文件的现有条目标为 stale、游标归零并记下「重发未完成」（持有 t.mu）。旧条目留到 reset_done 才删。
+func (s *Service) resetLocked(ctx context.Context, t *thread, file string) error {
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.MarkEntriesStale(ctx, db.MarkEntriesStaleParams{ThreadID: t.id, File: file}); err != nil {
 			return err
 		}
-		return q.UpsertEntryCursor(ctx, db.UpsertEntryCursorParams{ThreadID: t.id, File: p.File, ByteOffset: 0})
+		return q.RestartEntryCursor(ctx, db.RestartEntryCursorParams{ThreadID: t.id, File: file})
 	})
-	if err != nil {
-		slog.Warn("threads: entries.reset 失败", "thread", t.id, "file", p.File, "err", err)
+	if err == nil {
+		t.resetting[file] = &resend{}
 	}
+	return err
 }
 
 func (s *Service) onResetDone(ctx context.Context, orbID string, params json.RawMessage) {
@@ -411,12 +562,32 @@ func (s *Service) onResetDone(ctx context.Context, orbID string, params json.Raw
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.resetting, p.File)
-	if err := s.rewriteTranscriptLocked(ctx, t, p.File, false); err != nil {
-		slog.Warn("threads: entries.reset_done 失败", "thread", t.id, "file", p.File, "err", err)
+	if rs := t.resetting[p.File]; rs != nil {
+		s.finishResetLocked(ctx, t, p.File, rs)
+	}
+}
+
+// finishResetLocked 收尾一次整文件重发（持有 t.mu）。reset_done 只来一次，写库失败时隔 resetDoneRetry 重做，
+// 直到成功或文件又被重写；其间照常追加，控制面重启则由游标上的「重发未完成」让 tailer 整个重来。
+func (s *Service) finishResetLocked(ctx context.Context, t *thread, file string, rs *resend) {
+	err := s.rewriteTranscriptLocked(ctx, t, file, false)
+	if err == nil {
+		delete(t.resetting, file)
+		s.observer().EntriesAppended(t.id)
 		return
 	}
-	s.observer().EntriesAppended(t.id)
+	slog.Warn("threads: entries.reset_done 失败", "thread", t.id, "file", file, "err", err)
+	if errors.Is(err, sql.ErrNoRows) { // 线程已删除
+		return
+	}
+	rs.done = true
+	time.AfterFunc(resetDoneRetry, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if s.ctx.Err() == nil && t.resetting[file] == rs {
+			s.finishResetLocked(s.ctx, t, file, rs)
+		}
+	})
 }
 
 // rewriteTranscriptLocked 删除文件中仍为 stale 的条目（mark 为真时先把它的全部条目标为 stale，即整体移除），
@@ -433,6 +604,9 @@ func (s *Service) rewriteTranscriptLocked(ctx context.Context, t *thread, file s
 			}
 		}
 		if _, err := q.DeleteStaleEntries(ctx, db.DeleteStaleEntriesParams{ThreadID: t.id, File: file}); err != nil {
+			return err
+		}
+		if err := q.SettleEntryCursor(ctx, db.SettleEntryCursorParams{ThreadID: t.id, File: file}); err != nil {
 			return err
 		}
 		if err := deleteOrphanFacts(ctx, q, t.id, s.now()); err != nil {

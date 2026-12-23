@@ -430,7 +430,8 @@ type thread struct {
 	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
 	trailUntil int64
 	trailSeqs  []int64
-	resetting  map[string]bool
+	resetting  map[string]*resend
+	verifying  map[string]*verification
 	ignored    map[string]bool // fork_from 产物：移出前被 tail 到的文件，丢弃
 	// forking > 0 时有 fork_from 在途：其间新出现的主会话文件暂存在 held，不入库（见 onAppend / endForkLocked）。
 	forking  int
@@ -752,7 +753,7 @@ func newThread(row db.Thread) *thread {
 	t := &thread{
 		id: row.ID, sessionDir: row.SessionDir, kind: row.Kind,
 		live: NewLive(), agentStatus: apigen.AgentStatusNone,
-		pending: map[string]*pendingCmd{}, resetting: map[string]bool{}, ignored: map[string]bool{}, held: map[string][]apigen.LinkCtlEntriesAppendParams{},
+		pending: map[string]*pendingCmd{}, resetting: map[string]*resend{}, verifying: map[string]*verification{}, ignored: map[string]bool{}, held: map[string][]apigen.LinkCtlEntriesAppendParams{},
 		settled: true, state: row.State, unread: row.Unread, leaf: row.LeafEntryID, lastSeq: row.LastSeq,
 		model: row.Model, thinking: row.ThinkingLevel, hostCalls: map[string]context.CancelFunc{},
 	}
