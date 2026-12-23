@@ -6,26 +6,47 @@
  * 忽略或取回后清除。
  * 刷新后仍在靠 sessionStorage（只属于这个标签页，关掉标签页就没了，不上传）。涉及密码、密钥的见 {@link AskSecrecy}。
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { useUnsaved } from "../lib/leave-page";
 
 /**
  * - `secret`：要的就是密码或密钥。只在卡片里，不留草稿，离开前先确认；
- * - `memory`：题干提到密码或密钥，回答里可能带着。草稿只在内存里，不写 sessionStorage；
+ * - `memory`：题干提到密码或密钥，或拿不准，回答里可能带着。草稿只在内存里，不写 sessionStorage，刷新、关页面前由浏览器询问；
  * - `keep`：其余的照常保存。
  */
 export type AskSecrecy = "secret" | "memory" | "keep";
 
-const SECRET_WORD =
-	"(?:pass(?:word|wd|phrase|code)s?|secrets?|credentials?|(?:api|access|private|auth)[\\s_-]*keys?|(?:api|access|auth|bearer)[\\s_-]*tokens?|token(?![a-z])|密码|密钥|口令|令牌|私钥|凭据|验证码)";
-const MENTIONS_SECRET = new RegExp(SECRET_WORD, "i");
-const ASKS_FOR_SECRET = new RegExp(`${SECRET_WORD}$`, "i");
+/** 要的就是密码、密钥、验证码一类的内容 */
+const SECRET_WORD = [
+	"pass(?:word|wd|phrase|code)s?|secrets?|credentials?|token(?![a-z])",
+	"(?:api|access|private|auth|ssh|rsa|pgp|gpg|signing|encryption|master|recovery|backup)[\\s_-]*keys?",
+	"(?:api|access|auth|bearer)[\\s_-]*tokens?",
+	"(?:verification|security|authenticat(?:ion|or)|auth|access|log-?in|sign-?in|sms|2fa|mfa|otp|backup|recovery|one[\\s_-]*time)[\\s_-]*codes?",
+	"(?<![a-z])(?:t?otp|2fa|mfa|cvv2?|cvc2?)(?![a-z])",
+	"mnemonics?|(?:seed|recovery|backup)[\\s_-]*(?:phrases?|words?)",
+	"密码|密钥|口令|令牌|私钥|凭据|凭证|助记词|恢复短语",
+	"(?:验证|校验|动态|恢复|备份|备用|安全|授权|访问|解锁|一次性|pin\\s*)码",
+].join("|");
+/** 拿不准的：多半敏感，也可能是普通的词。不写盘，但换页时留着 */
+const SENSITIVE_WORD =
+	"(?<![a-z])(?:pin|seed|ssn|iban)(?![a-z])|(?:card|account|passport|social[\\s_-]*security)[\\s_-]*(?:numbers?|no(?![a-z]))|(?:bank|credit|debit)[\\s_-]*cards?|卡号|银行卡|信用卡|银行账号|身份证|护照号|社保号";
+const MENTIONS_SECRET = new RegExp(`${SECRET_WORD}|${SENSITIVE_WORD}`, "i");
+const ASKS_FOR_SECRET = new RegExp(`(?:${SECRET_WORD})$`, "i");
 
-/** 按题干 / 字段名判断：以密码、密钥一类的词收尾（不计括号里的说明与标点）的当作就是要它。 */
+/** 字段名里的 `cardNumber`、`OTPCode`、`cvv2Code` 拆成词，免得前后的字母挡住判断；`2FA` 不拆。 */
+const words = (label: string) =>
+	label
+		.replace(/([a-z])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z\d])([A-Z][a-z])/g, "$1 $2");
+
+/**
+ * 按题干 / 字段名判断：以密码、密钥一类的词收尾（不计括号里的说明与标点）的当作就是要它；只是提到、或拿不准的当作可能带着。
+ */
 export function secrecyOf(...labels: readonly string[]): AskSecrecy {
-	const asks = labels.some((label) =>
+	const texts = labels.map(words);
+	const asks = texts.some((label) =>
 		ASKS_FOR_SECRET.test(
 			label
 				.replace(/[(（[【][^)）\]】]*[)）\]】]/g, "")
@@ -33,9 +54,17 @@ export function secrecyOf(...labels: readonly string[]): AskSecrecy {
 		),
 	);
 	if (asks) return "secret";
-	return labels.some((label) => MENTIONS_SECRET.test(label))
+	return texts.some((label) => MENTIONS_SECRET.test(label)) ? "memory" : "keep";
+}
+
+/** 题干看不出来、但选项里提到密码一类的词：回答可能带着，不写盘；选项只是列举，不当作就是要它。 */
+export function withOptions(
+	secrecy: AskSecrecy,
+	options: readonly string[],
+): AskSecrecy {
+	return secrecy === "keep" && secrecyOf(...options) !== "keep"
 		? "memory"
-		: "keep";
+		: secrecy;
 }
 
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
@@ -122,7 +151,13 @@ function load(): Drafts {
 		return Object.fromEntries(
 			Object.entries(raw).map(([threadId, list]) => [
 				threadId,
-				Array.isArray(list) ? list.filter(isDraft) : [],
+				// 判断规则变严之后，以前存下的也按现在的规则筛一遍
+				(Array.isArray(list) ? list.filter(isDraft) : []).map((d) => ({
+					...d,
+					answers: d.answers.filter(
+						(a) => secrecyOf(d.title, a.label, a.id) === "keep",
+					),
+				})),
 			]),
 		);
 	} catch {
@@ -153,6 +188,22 @@ function persist(drafts: Drafts): void {
 const store = createStore<Drafts>(load);
 store.subscribe(persist);
 
+function onBeforeUnload(e: BeforeUnloadEvent): void {
+	e.preventDefault();
+}
+const isWritten = (a: AskDraftAnswer) =>
+	(a.text.trim() !== "" && a.text !== a.from) || a.selected.length > 0;
+// 只在内存里的回答，刷新或关掉页面就没了：由浏览器先问一句（换页不丢，不问）
+store.subscribe((drafts) => {
+	const held = Object.values(drafts).some((list) =>
+		list.some((d) =>
+			d.answers.some((a) => a.secrecy === "memory" && isWritten(a)),
+		),
+	);
+	if (held) window.addEventListener("beforeunload", onBeforeUnload);
+	else window.removeEventListener("beforeunload", onBeforeUnload);
+});
+
 export function useAskDrafts(threadId: string): readonly AskDraft[] {
 	return useStore(store, (s) => s[threadId] ?? NONE);
 }
@@ -176,9 +227,14 @@ export function markAskSent(
 		});
 }
 
-/** 退出登录：不把写到一半的回答留给下一个用这个标签页的人。 */
+/** 会话结束时调用，见 `ask-session.ts`。 */
 export function clearAskDrafts(): void {
 	store.setState({}, true);
+}
+
+/** 写过的内容里有敏感的：取回时只能复制或丢弃，放进输入框会明文同步到服务端。 */
+export function holdsSensitive(draft: AskDraft): boolean {
+	return draft.answers.some((a) => a.secrecy !== "keep" && isWritten(a));
 }
 
 /** 自己写过、没有提交的文字；没改过的预填内容与只勾了选项的不算。 */
@@ -214,11 +270,14 @@ export function useAskDraft(
 ): AskDraftControl {
 	const saved = useAskDrafts(threadId).find((d) => d.reqId === reqId);
 	const [secrets, setSecrets] = useState(NO_ANSWERS);
-	useUnsaved(
-		secrets.some(
-			(a) => (a.text !== "" && a.text !== a.from) || a.selected.length > 0,
-		),
-	);
+	const holding = secrets.some(isWritten);
+	useUnsaved(holding);
+	useEffect(() => {
+		if (!holding) return;
+		const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+		window.addEventListener("beforeunload", ask);
+		return () => window.removeEventListener("beforeunload", ask);
+	}, [holding]);
 	const update = useCallback(
 		(change: (draft: AskDraft) => Partial<AskDraft>) => {
 			const list = store.getState()[threadId] ?? NONE;

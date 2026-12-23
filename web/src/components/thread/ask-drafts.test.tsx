@@ -357,6 +357,31 @@ it("刷新页面：读回这个标签页存下的草稿，形状不对的丢弃"
 	expect(result.current[2]?.map(fresh.writtenText)).toEqual([LONG]);
 });
 
+it("题干提到密码的回答：不写盘、刷新前询问；提问没了只能复制或丢弃，不能放进会同步的输入框", async () => {
+	const unload = () => {
+		const e = new Event("beforeunload", { cancelable: true });
+		window.dispatchEvent(e);
+		return e.defaultPrevented;
+	};
+	vi.mocked(realtime.answerUi).mockRejectedValue(failed("timeout"));
+	setPending(T, [request("input", { title: "数据库密码是什么" })]);
+	show(T);
+	expect(unload()).toBe(false);
+	type("占位密钥");
+	expect(stored()).not.toContain("占位密钥");
+	expect(unload()).toBe(true);
+	const toComposer = () => screen.queryByRole("button", { name: "放进输入框" });
+	await act(async () => submit());
+	expect(screen.getByTestId("ask-send-status")).toBeVisible();
+	expect(toComposer()).toBeNull();
+	setPending(T, []);
+	expect(screen.getByTestId("ask-lost-answer")).toHaveTextContent("占位密钥");
+	expect(toComposer()).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
+	expect(screen.queryByText("占位密钥")).toBeNull();
+	expect(unload()).toBe(false);
+});
+
 /** 刷新：线程状态重来，草稿从 sessionStorage 读回（模块内的副本与它一致）。 */
 it.each([
 	["快照里有这次作答：已收下，不再提示", true],

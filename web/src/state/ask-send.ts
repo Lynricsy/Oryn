@@ -43,6 +43,10 @@ export function isAskSending(
 	return send !== undefined && send.error === undefined;
 }
 
+export function clearAskSends(): void {
+	store.setState({}, true);
+}
+
 export async function sendAskAnswer(
 	threadId: string,
 	response: ExtensionUiResponse,

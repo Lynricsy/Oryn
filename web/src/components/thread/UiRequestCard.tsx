@@ -329,7 +329,17 @@ function useTextDraft(
 					index: 0,
 					label: "",
 					from,
-					secrecy: secret ? "secret" : secrecyOf(title),
+					secrecy: secret
+						? "secret"
+						: secrecyOf(
+								title,
+								"title" in req && typeof req.title === "string"
+									? req.title
+									: "",
+								"placeholder" in req && typeof req.placeholder === "string"
+									? req.placeholder
+									: "",
+							),
 				},
 				{ text, selected: [] },
 			),

@@ -15826,6 +15826,9 @@ type Me struct {
 		// DeviceID 设备令牌鉴权时为该设备；App 会话（`kind = web` 且由设备换取）时同样给出
 		DeviceID *DeviceID  `json:"deviceId,omitempty"`
 		Kind     MeAuthKind `json:"kind"`
+
+		// SessionTag 当前登录会话的标识（会话 id 的单向哈希，不能用来登录）；重新登录后会变。客户端据此丢掉上一个会话留在本机的内容
+		SessionTag *string `json:"sessionTag,omitempty"`
 	} `json:"auth"`
 
 	// CreatedAt UTC 毫秒时间戳
