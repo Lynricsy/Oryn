@@ -190,15 +190,16 @@ func resendRounds() int {
 // 之后 agent 进程也没了再重发：收没收到无从确认，答 draft_send_unconfirmed，同样不再执行。
 func TestE2EResendReceivedRealOmp(t *testing.T) {
 	r := newResendRig(t)
-	r.create()
-	r.idle(r.id)
 	for i := range resendRounds() {
+		r.create() // 每轮一条新线程：同一条反复杀进程会用尽自动重启次数
+		r.idle(r.id)
 		name, key := fmt.Sprintf("a%d", i), fmt.Sprintf("resend-key-a%d", i)
 		frame, _ := r.send("prompt", key, "RUN-"+name)
 		r.ranAndHeld(name)
 		r.restart()
 		first, second := r.resend(key, frame), r.resend(key, frame)
-		assert.True(t, r.reply(second).Success, "应答改投最后一次重发")
+		got := r.reply(second)
+		assert.True(t, got.Success, "第 %d 轮：应答改投最后一次重发 %s %s", i, got.Code, got.Error)
 		assert.Empty(t, first)
 
 		pid, _ := os.ReadFile(r.pid)
@@ -210,7 +211,7 @@ func TestE2EResendReceivedRealOmp(t *testing.T) {
 			close(r.llm.gate(name))
 			r.idle(r.id)
 			r.restart()
-			got := r.reply(r.resend(key, frame))
+			got = r.reply(r.resend(key, frame))
 			assert.False(t, got.Success)
 			assert.Equal(t, threads.CodeDraftSendUnconfirmed, got.Code)
 		} else {

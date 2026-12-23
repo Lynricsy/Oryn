@@ -265,3 +265,25 @@ func TestResendWhileHeld(t *testing.T) {
 		}
 	}
 }
+
+// 控制面重启后，新流一接上就写出重发的那条，随后流开头才声明丢过帧：丢的是更早的帧，这条的应答还会来，不能先按失败结束。
+// 写在更早的流上、应答确实丢了的，答无法确认。
+func TestResendBeforeStreamDeclaresLoss(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	frame := json.RawMessage(`{"type":"prompt","message":"写出过"}`)
+	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "resend-key-1", frame, noReply))
+	f2, a := restartReady(t, f, th.id)
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	var reply json.RawMessage
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "resend-key-1", frame, func(m json.RawMessage) { reply = m }))
+	require.Equal(t, 1, countText(sent(a), "写出过"))
+	f2.s.onFramesLost(f2.ctx, th2)
+	assert.Nil(t, reply)
+
+	onProc(th2, "bootA.1") // 又换了一条流，这回应答真的丢了
+	f2.s.onFramesLost(f2.ctx, th2)
+	assert.Contains(t, string(reply), CodeDraftSendUnconfirmed)
+}

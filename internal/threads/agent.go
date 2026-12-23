@@ -256,6 +256,8 @@ type pendingCmd struct {
 	cmdType string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
+	// on 是写给的那条 agent 流：流开头声明丢帧时，只有写在更早的流上的命令才等不到应答（见 failPendingLocked）。
+	on *agentConn
 	// reply 把应答交给发起方（WS 连接）；internal 用于服务内部调用。二者至多其一。
 	reply    func(json.RawMessage)
 	internal chan json.RawMessage
@@ -1084,7 +1086,15 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 		if !p.sent && !all {
 			continue
 		}
-		resp, _ := json.Marshal(map[string]any{"type": "response", "id": id, "command": p.cmdType, "success": false, "error": reason})
+		if reason == framesLostReason && p.on == t.agent {
+			// 就写在眼下这条流上（换流之后、收到丢帧声明之前）：丢的是更早的帧，它的应答还会来
+			continue
+		}
+		m := map[string]any{"type": "response", "id": id, "command": p.cmdType, "success": false, "error": reason}
+		if p.sent && p.composer != nil && p.composer.key != "" {
+			m["code"] = CodeDraftSendUnconfirmed // 已经写给 agent，应答没有回来
+		}
+		resp, _ := json.Marshal(m)
 		s.deliver(p, resp)
 		s.failTagged(t.id, p, reason)
 		delete(t.pending, id)
@@ -1601,7 +1611,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	auto := false
 	p := t.pending[h.ID]
 	if p != nil {
-		p.sent = true
+		p.sent, p.on = true, t.agent
 		auto = p.origin == originAuto
 		if p.origin == originAuto && messageCommands[h.Type] {
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
