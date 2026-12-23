@@ -1623,11 +1623,6 @@ export const Composer = memo(function Composer({
 	);
 	const sendKeys = (
 		<>
-			{continuesSoon && (
-				<span role="status" className="truncate text-muted text-xs">
-					{t("stopRun.continuesSoon")}
-				</span>
-			)}
 			{stoppable && (
 				<IconButton
 					icon="stop"
@@ -1961,6 +1956,12 @@ export const Composer = memo(function Composer({
 				>
 					{!mainline && <ContextReadout threadId={threadId} />}
 					{!coordinator && <ModeStatus threadId={threadId} />}
+					{/* 放页脚而不放停止旁边：每一轮开始它都会消失，不能让停止按钮跟着移位、点空 */}
+					{continuesSoon && (
+						<span role="status" className="truncate text-muted">
+							{t("stopRun.continuesSoon")}
+						</span>
+					)}
 					<span className="flex-1" />
 					{predicted.cycle && (
 						<span
