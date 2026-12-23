@@ -43,9 +43,11 @@ SELECT thread_id FROM attachment_grants WHERE attachment_id = @attachment_id ORD
 -- name: DeleteAttachment :execrows
 DELETE FROM attachments WHERE id = @id;
 
--- Attachments created before @ts that are still unbound (for cleanup).
+-- Attachments created before @ts that are still unbound (for cleanup). A message waiting to be delivered still needs its attachments.
 -- name: ListUnboundAttachmentsBefore :many
-SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHERE thread_id IS NULL AND created_at < @ts ORDER BY created_at, id;
+SELECT a.id, a.thread_id, a.name, a.mime, a.size, a.sha256, a.created_at FROM attachments AS a WHERE a.thread_id IS NULL AND a.created_at < @ts
+    AND NOT EXISTS (SELECT 1 FROM thread_sends AS s, json_each(s.attachments) AS j WHERE s.frame IS NOT NULL AND j.value = a.id)
+ORDER BY a.created_at, a.id;
 
 -- Attachments of a thread with exactly these bytes.
 -- name: ListThreadAttachmentsBySum :many

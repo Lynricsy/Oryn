@@ -284,6 +284,7 @@ type steerRig struct {
 
 // newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
 // 默认不让 omp 把图片转成 WebP；给了 wrapped 就用它启动 omp，照真实环境转。
+// 包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
 func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := os.Getenv("ORYN_NEXT_OMP")
@@ -305,17 +306,17 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	}
 	srv.Start()
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	run := "'" + omp + "' \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
+	run := "sh -c 'echo $$ > \"$0.pid\"; exec " + omp + " \"$@\"' \"$0\" \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	env := "export OMP_NO_WEBP=1 PI_NATIVES_DIR='" + nativesDir(omp) + "'\n"
 	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
-		run, env = "exec '"+wrapped[0]+"' \"$@\"\n", ""
+		run, env = "echo $$ > \"$0.pid\"\nexec '"+wrapped[0]+"' \"$@\"\n", ""
 	}
 	wrap := filepath.Join(t.TempDir(), "omp")
 	fix := redirectModels(srv.URL)
 	if fixed {
 		fix = ""
 	}
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+env+run), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\n"+fix+env+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

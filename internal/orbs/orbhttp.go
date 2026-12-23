@@ -153,7 +153,11 @@ func (s *Service) EnsureUsableForAgent(ctx context.Context, orbID, feature strin
 // wakeUntilUsable 唤醒 orb（admit 见 wake）并复查可用性至多 wait。
 func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wait time.Duration, admit func() error) error {
 	wake := func() error {
-		err := s.wake(ctx, orbID, admit)
+		var in func(*txn) error
+		if admit != nil {
+			in = func(*txn) error { return admit() }
+		}
+		err := s.wake(ctx, orbID, in)
 		if errors.Is(err, ErrInvalidState) {
 			return ErrOrbGone
 		}

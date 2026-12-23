@@ -180,6 +180,7 @@ export type ThreadMessage =
 	| { type: "ui.resolved"; requestId: string }
 	| { type: "live.reset"; processEnded: boolean }
 	| { type: "transcript.reset"; transcriptRev: number }
+	| { type: "agent.waiting"; waiting: ThreadViewState["waiting"] }
 	| { type: "plan.resolved" }
 	| { type: "agent.status"; status: AgentStatus }
 	| { type: "orb"; orb: Orb }
@@ -215,6 +216,8 @@ export function reduceThread(
 			return applyLiveReset(s, m.processEnded);
 		case "transcript.reset":
 			return applyTranscriptReset(s, m.transcriptRev);
+		case "agent.waiting":
+			return { ...s, waiting: m.waiting };
 		case "plan.resolved":
 			return applyPlanResolved(s);
 		case "agent.status":

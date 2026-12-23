@@ -266,7 +266,6 @@ func (s *Service) returnSteer(ctx context.Context, t *thread, r db.SubagentSteer
 	if !s.returnToComposer(ctx, t.id, r.Message, steerRefs(r), r.SubagentID) {
 		return false
 	}
-	s.tellReturned(ctx, t.id, r.SubagentID)
 	return s.settleSteer(ctx, t, r, steerReturned, "")
 }
 
@@ -399,8 +398,8 @@ func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, 
 			}
 			own = prev
 		}
-		if !s.returnToComposer(ctx, threadID, own.Message, steerRefs(own), subagentID) {
-			return errors.New("could not put the message back")
+		if err := s.putBack(ctx, threadID, returned{message: own.Message, refs: steerRefs(own), device: returnedDevice, to: subagentID}); err != nil {
+			return fmt.Errorf("put the message back: %w", err)
 		}
 		outcome = steerReturned
 	}
@@ -452,4 +451,16 @@ func (s *Service) SubagentSteers(ctx context.Context, threadID, subagentID strin
 		out[i] = apigen.SubagentSteer{Key: r.Key, Message: r.Message, Images: int(r.Images), CreatedAt: r.CreatedAt, Redacted: len(held) > 0}
 	}
 	return out, nil
+}
+
+// recallUnknownNotice 说明补发到一半时 agent 重启、结果无从确认的插话。
+func (s *Service) recallUnknownNotice(ctx context.Context, message string) string {
+	text, _, _ := cutAttachmentBlock(message)
+	if r := []rune(strings.TrimSpace(text)); len(r) > 80 {
+		text = string(r[:80]) + "…"
+	}
+	if s.ownerLanguage(ctx) == apigen.En {
+		return "The agent restarted while a queued message with a redacted image was being taken back. It may or may not have been read, and was not sent again: " + text
+	}
+	return "正在撤回一条带着打码图片的排队消息时 agent 重启了，无法确认它有没有被读到，也没有重发：" + text
 }

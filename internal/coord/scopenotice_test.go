@@ -130,6 +130,22 @@ func TestReportOutsideScope(t *testing.T) {
 	}
 }
 
+// 派发的消息还排着时控制面重启：派发它的 Space 已不管这个线程的不再投递，别的照常。
+func TestMayResumeOutsideScope(t *testing.T) {
+	for _, d := range departures() {
+		t.Run(d.name, func(t *testing.T) {
+			e, sp, chat, target := leaveEnv(t, d.inSpace)
+			gen := e.askThread(chat, target.ID)
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+			d.leave(e, sp, target.ID)
+			assert.False(t, e.c.MayResume(e.ctx, target.ID, gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "wdg_other"), "不是这次派发的")
+			d.goBack(e, sp, target.ID)
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+		})
+	}
+}
+
 // 等输入的回报不消费登记：只通知一次，提问内容不带出；登记留着，回到范围内后的终态回报照常送达。
 func TestQuestionOutsideScope(t *testing.T) {
 	d := departures()[0]

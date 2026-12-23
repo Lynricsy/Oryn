@@ -1,0 +1,326 @@
+package threads
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// 还没写给 agent 的消息：告诉页面有哪些，并让主人把它们取回。
+//
+// orb 冷启动、唤醒、搬迁途中没有回合在跑，停止命令没有目标；主人这时点停止，意思是「我看到的这些排队消息不要执行」。页面把看到
+// 的键交给 ReturnWaiting：还没写出的在一个写事务里全部还给主人，已经写给 agent 的如实答复、不动。写出与取回都持 t.mu，一条消息
+// 只会是其中之一。取回按键生效，断线补发、重复请求得到同样的结果，期间新发的消息不受影响。
+//
+// 系统送给协调对话的（收件、终态回报）不是主人能取消的消息，不列出也不取回。
+
+const (
+	// firstSendKey 是新线程首条消息的键：它存在 startup_frames 里，没有自己的幂等键；一个线程只有一条。写出过、取回过都以
+	// 这个键在 thread_sends 里留一行。
+	firstSendKey = "first-message"
+
+	waitingTextMax = 120
+	// startReturnedNotice 是首条消息被取回时广播的 notice 的 code：客户端据此去掉「发送中」的气泡。
+	startReturnedNotice = "start_returned"
+)
+
+// 取回请求对每个键的结果。
+const (
+	waitingReturned   = "returned"
+	waitingHandedOver = "handed_over"
+)
+
+// firstInput 是还没有结果的首条消息。
+type firstInput struct {
+	typ   string // 命令类型：prompt，或直接带着任务的开场命令
+	frame json.RawMessage
+	// gate 是它前面的开场命令（计划模式等），p 是它自己在途的命令；还没排入时为 nil。
+	gate, p *pendingCmd
+	written bool
+}
+
+// opensWithTask 报告开场命令本身是不是就带着首条任务（目标、访谈、循环）。
+func opensWithTask(typ string) bool {
+	switch startModeOf[typ] {
+	case StartModeGoal, StartModeGuidedGoal, StartModeLoop:
+		return true
+	}
+	return false
+}
+
+// trackFirstLocked 记下首批命令里的首条消息。调用方持有 t.mu。
+func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) {
+	for _, f := range frames {
+		typ, _, ok := frameHeader(f)
+		if !ok || typ != "prompt" && !opensWithTask(typ) {
+			continue
+		}
+		t.first = &firstInput{typ: typ, frame: f}
+		rows, err := s.st.Q.ListThreadSends(context.Background(), db.ListThreadSendsParams{ThreadID: t.id, Key: firstSendKey, Rev: -1})
+		if err != nil {
+			slog.Warn("threads: 读取首条消息的记录失败", "thread", t.id, "err", err)
+		}
+		t.first.written = err != nil || len(rows) > 0
+		return
+	}
+}
+
+// markFirstLocked 在首条消息写给 agent 之前记下来：控制面重启后不能再当它没送出过。调用方持有 t.mu。
+func (s *Service) markFirstLocked(t *thread, p *pendingCmd) error {
+	if t.first == nil || t.first.p != p || p == nil || t.first.written {
+		return nil
+	}
+	if err := s.st.Q.InsertThreadSend(context.Background(), db.InsertThreadSendParams{ThreadID: t.id, Key: firstSendKey, State: sendDone, Attachments: "[]", CreatedAt: s.now()}); err != nil {
+		return err
+	}
+	t.first.written = true
+	return nil
+}
+
+// unwriteFirstLocked 在首条消息确定没有到达 agent 时撤销 markFirstLocked。调用方持有 t.mu。
+func (s *Service) unwriteFirstLocked(t *thread) {
+	if t.first == nil || !t.first.written {
+		return
+	}
+	if err := s.st.Q.DeleteThreadSend(context.Background(), db.DeleteThreadSendParams{ThreadID: t.id, Key: firstSendKey}); err != nil {
+		slog.Warn("threads: 撤销首条消息的记录失败", "thread", t.id, "err", err)
+		return
+	}
+	t.first.written = false
+}
+
+// waitItem 是一条还没写给 agent 的消息；first / send / held 恰有一个。
+type waitItem struct {
+	apigen.WaitingMessage
+	first *firstInput
+	send  *outSend
+	held  *heldCmd
+}
+
+// waitingItemsLocked 按受理顺序列出主人能取回的消息。调用方持有 t.mu。
+func (t *thread) waitingItemsLocked() []waitItem {
+	var out []waitItem
+	add := func(it waitItem, auto bool, tag string) {
+		if auto && (t.kind != KindWork || tag == "") {
+			return
+		}
+		it.Dispatched = auto
+		out = append(out, it)
+	}
+	if f := t.first; f != nil && !f.written {
+		tag, _ := takeTag(f.frame)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey, Text: excerpt(taskText(f.typ, f.frame))}, first: f}, tag != "", tag)
+	}
+	for _, r := range t.sends {
+		if r.state == sendQueued {
+			add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: r.key, Text: r.text}, send: r}, r.origin == originAuto, r.tag)
+		}
+	}
+	for _, h := range t.swapHeld {
+		tag, _ := takeTag(h.frame)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: heldSendKey(h.frame), Text: excerpt(frameText(h.frame))}, held: h}, h.originLocked() == originAuto, tag)
+	}
+	return out
+}
+
+func (t *thread) waitingLocked() []apigen.WaitingMessage {
+	var out []apigen.WaitingMessage
+	for _, it := range t.waitingItemsLocked() {
+		out = append(out, it.WaitingMessage)
+	}
+	return out
+}
+
+// syncWaitingLocked 在还没写出的消息有变化时推给客户端。调用方持有 t.mu。
+func (s *Service) syncWaitingLocked(t *thread) {
+	now := t.waitingLocked()
+	if slices.Equal(now, t.waitingSent) {
+		return
+	}
+	t.waitingSent = now
+	s.out().Waiting(t.id, now)
+}
+
+// taskText 是首条消息的正文：开场命令把任务放在各自的字段里。
+func taskText(typ string, frame []byte) string {
+	if typ == "prompt" {
+		return frameText(frame)
+	}
+	var m map[string]json.RawMessage
+	var text string
+	if json.Unmarshal(frame, &m) == nil {
+		_ = json.Unmarshal(m[chatSecretFields[typ]], &text)
+	}
+	return text
+}
+
+// attachmentToken 是网页在正文里给附件留的占位（web 的 lib/tokens），带着文件名。
+var attachmentToken = regexp.MustCompile(`\[(?:Attachment|Image) #\d+[^\]]*\]`)
+
+// excerpt 是正文的一行摘要，不含附件块与附件占位（打过码的图连名字也不露出）。
+func excerpt(text string) string {
+	text, _, _ = cutAttachmentBlock(text)
+	text = attachmentToken.ReplaceAllString(text, "")
+	r := []rune(strings.Join(strings.Fields(text), " "))
+	if len(r) > waitingTextMax {
+		return string(r[:waitingTextMax]) + "…"
+	}
+	return string(r)
+}
+
+// ReturnWaiting 把 keys 里还没写给 agent 的消息还给主人，逐个答复结果。要么全部取回，要么出错、一条不动。
+func (s *Service) ReturnWaiting(ctx context.Context, threadID string, keys []string) ([]apigen.WaitingResult, error) {
+	if len(keys) == 0 || len(keys) > 2*queueLimit {
+		return nil, errf("invalid", fmt.Sprintf("keys must list 1 to %d messages", 2*queueLimit))
+	}
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithoutCancel(ctx) // 客户端断开不能停在半路
+	t.mu.Lock()
+	var picked []waitItem
+	for _, it := range t.waitingItemsLocked() {
+		if slices.Contains(keys, it.Key) {
+			picked = append(picked, it)
+		}
+	}
+	w := withheldWriter{scope: threadID, now: s.now()}
+	rev := int64(-1)
+	out := make([]apigen.WaitingResult, 0, len(keys))
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		w.q = q
+		if err := s.returnWaitingTx(ctx, &w, t, picked, &rev); err != nil {
+			return err
+		}
+		out = out[:0]
+		for _, key := range keys {
+			rows, err := q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+			if err != nil {
+				return err
+			}
+			status := waitingHandedOver
+			if len(rows) > 0 && rows[0].State == sendReturned {
+				status = waitingReturned
+			}
+			out = append(out, apigen.WaitingResult{Key: key, Status: apigen.WaitingResultStatus(status)})
+		}
+		return nil
+	})
+	if err != nil {
+		t.mu.Unlock()
+		slog.Error("threads: 取回排队的消息失败", "thread", threadID, "err", err)
+		return nil, errf("internal", "nothing was taken back: saving the messages failed; try again")
+	}
+	for _, it := range picked {
+		s.forgetWaitingLocked(t, it)
+	}
+	if len(picked) > 0 {
+		s.recompute(ctx, t)
+	}
+	t.mu.Unlock()
+	if rev >= 0 {
+		s.composerSink(threadID, rev, "", ComposerDraftConflict)
+		s.notifyWithheld(ctx, &w, "")
+	}
+	return out, nil
+}
+
+// returnWaitingTx 把 items 一并结清为已还给主人，正文与附件放到输入框上方；别的 agent 派来的只结清，由派发方得知没有送达。
+// 有正文放回时 rev 写成草稿的版本。
+func (s *Service) returnWaitingTx(ctx context.Context, w *withheldWriter, t *thread, items []waitItem, rev *int64) error {
+	var startup, held []json.RawMessage
+	for _, it := range items {
+		switch {
+		case it.first != nil:
+			startup = append(startup, it.first.frame)
+			tag, frame := takeTag(it.first.frame)
+			ids, frame, err := takeAttachments(it.first.typ, frame)
+			if err != nil {
+				return err
+			}
+			if it.first.typ != "prompt" {
+				frame, _ = json.Marshal(map[string]string{"type": "prompt", "message": taskText(it.first.typ, frame)})
+			}
+			if err := s.recordSendTx(ctx, w.q, t.id, newSend{key: firstSendKey, frame: frame, attachments: ids, tag: tag}, 0); err != nil {
+				return err
+			}
+		case it.held != nil:
+			held = append(held, it.held.frame)
+			if _, err := s.moveToSends(ctx, w.q, t.id, it.held.frame, it.held.originLocked()); err != nil {
+				return err
+			}
+		}
+		row, err := w.q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: t.id, Key: it.Key})
+		if err != nil {
+			return err
+		}
+		if !it.Dispatched {
+			if *rev, err = s.putBackTx(ctx, w, t.id, unsentMessage(row, returnStopped)); err != nil {
+				return err
+			}
+		}
+		if _, err := w.q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: t.id, Key: it.Key}); err != nil {
+			return err
+		}
+	}
+	if len(startup) == 0 && len(held) == 0 {
+		return nil
+	}
+	row, err := w.q.GetThread(ctx, t.id)
+	if err != nil {
+		return err
+	}
+	rest := slices.DeleteFunc(decodeStartup(t.id, row.StartupFrames), func(f json.RawMessage) bool {
+		// 首条消息不发了，首批命令里的开场模式也不再开启；模型与标题记在线程上
+		return holdOf(f) == holdNone && len(startup) > 0 || heldIndex(held, metaOf(f).id) >= 0
+	})
+	return writeStartup(ctx, w.q, t.id, rest, row.StartupAfter)
+}
+
+// forgetWaitingLocked 在取回落库之后把消息撤出内存里的队列，答复发送它的一方。调用方持有 t.mu。
+func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
+	var tag string
+	var ps []*pendingCmd
+	switch {
+	case it.first != nil:
+		tag, _ = takeTag(it.first.frame)
+		ps = []*pendingCmd{it.first.gate, it.first.p}
+		t.first, t.firstReturned = nil, true
+		text := "首条消息已取回，没有发送；内容在输入框上方。"
+		if s.ownerLanguage(context.Background()) == apigen.En {
+			text = "The first message was taken back and not sent; it is above the message box."
+		}
+		notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "info", "message": text, "source": "oryn", "code": startReturnedNotice})
+		s.out().Frame(t.id, notice)
+	case it.held != nil:
+		tag, _ = takeTag(it.held.frame)
+		ps = []*pendingCmd{it.held.p}
+		t.swapHeld = slices.DeleteFunc(t.swapHeld, func(h *heldCmd) bool { return h == it.held })
+	default:
+		tag = it.send.tag
+		ps = []*pendingCmd{it.send.p}
+		untrackSendLocked(t, it.send)
+	}
+	for _, p := range ps {
+		if p != nil && !p.sent {
+			t.withdrawCmdLocked(p)
+			p.tag = ""
+		}
+	}
+	if tag != "" {
+		s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: returnError[returnStopped]})
+	}
+	typ := "prompt"
+	if it.send != nil {
+		typ = it.send.cmdType
+	}
+	t.keys.finish(it.Key, returnedResponse(typ, returnStopped))
+}

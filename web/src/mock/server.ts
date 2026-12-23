@@ -980,6 +980,8 @@ export class MockServer {
 	/** 受管服务日志（服务名 → 文本）。 */
 	readonly serviceLogs = new Map<string, string>(Object.entries(serviceLogs));
 	readonly planProposals = new Map<string, Json>();
+	/** 受理了、还没写给 agent 的消息（按线程）。 */
+	readonly waiting = new Map<string, Schemas["WaitingMessage"][]>();
 	/** 最近一次非空的输入框预测（同控制面缓存，进 `thread.snapshot` 的 `agent.composerPrediction`）。 */
 	readonly predictions = new Map<string, string[]>();
 	/** 快照 `agent.live` 里的在途帧（按线程）。 */
@@ -5492,6 +5494,10 @@ export class MockServer {
 		}
 	}
 
+	setWaiting(threadId: string, waiting: Schemas["WaitingMessage"][]) {
+		this.waiting.set(threadId, waiting);
+		this.broadcast({ type: "agent.waiting", threadId, waiting }, threadId);
+	}
 	private broadcast(msg: Json, threadId?: string) {
 		for (const s of this.sockets) {
 			if (threadId && !this.subs.get(s)?.has(threadId)) continue;
@@ -5656,6 +5662,7 @@ export class MockServer {
 					thread: t,
 					orb,
 					agent: {
+						waiting: this.waiting.get(threadId),
 						status: orb?.state === "ready" ? "ready" : "starting",
 						state: this.states.get(threadId),
 						pendingUi: this.pendingUi.get(threadId) ?? [],
@@ -5717,6 +5724,30 @@ export class MockServer {
 				this.subs.get(socket)?.delete(threadId);
 				this.termWatch.get(socket)?.delete(threadId);
 				return;
+			case "waiting.return": {
+				const keys = msg.keys as string[];
+				const left = this.waiting.get(threadId) ?? [];
+				const results = keys.map((key) => ({
+					key,
+					status: left.some((m) => m.key === key) ? "returned" : "handed_over",
+				}));
+				this.setWaiting(
+					threadId,
+					left.filter((m) => !keys.includes(m.key)),
+				);
+				socket.deliver({
+					type: "res",
+					threadId,
+					id: msg.id,
+					response: {
+						type: "response",
+						command: "waiting.return",
+						success: true,
+						data: { results },
+					},
+				});
+				return;
+			}
 			case "ui.response": {
 				const frame = msg.frame as Json;
 				if (frame?.type !== "extension_ui_response") {

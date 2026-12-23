@@ -67,6 +67,14 @@ func (s *Service) sentMessages(ctx context.Context, threadID string) ([]sentMess
 
 // noteSentLocked 登记一条正要写出的消息；登记不上就不发：之后打码时会漏掉它。调用方持有 t.mu。
 func (s *Service) noteSentLocked(ctx context.Context, t *thread, frame []byte, images, refs []string, p *pendingCmd) error {
+	key := ids.New("snt")
+	if p != nil && p.send != nil {
+		if p.send.state != sendQueued {
+			return nil // 用同一个键再写一次：agent 可能早已收下第一次的，留着那时的登记才认得出它
+		}
+		key = sentImagesKey(p.send)
+		p.sentKey = key // 上一次没写出去的可能还留着
+	}
 	if p != nil && p.sentKey != "" { // 没写出去、重新下发的：内容可能又少了几张
 		if err := s.st.Q.DeleteSentImages(ctx, p.sentKey); err != nil {
 			return err
@@ -86,7 +94,7 @@ func (s *Service) noteSentLocked(ctx context.Context, t *thread, frame []byte, i
 			refs = append(refs, ref)
 		}
 	}
-	row := db.InsertSentImagesParams{Key: ids.New("snt"), ThreadID: t.id, Proc: t.rxProc, Message: strings.TrimSpace(frameText(frame)),
+	row := db.InsertSentImagesParams{Key: key, ThreadID: t.id, Proc: t.rxProc, Message: strings.TrimSpace(frameText(frame)),
 		Refs: jsonList(refs), ImageRefs: jsonList(images), CreatedAt: s.now()}
 	if p != nil {
 		row.Origin, row.Source = int64(p.origin), int64(p.source)
@@ -335,7 +343,7 @@ func messagePreview(message string) string {
 	return strings.TrimSpace(message)
 }
 
-// dropSentLocked 在会话静止时结清登记：agent 没有排队的消息了。还有已写出、没应答的消息时留着：那是上一轮收尾与它在路上交错，
+// dropSentLocked 在会话静止时结清登记与落库的正文（outbox.go）：agent 没有排队的消息了。还有已写出、没应答的消息时留着：那是上一轮收尾与它在路上交错，
 // 它可能正排着队。调用方持有 t.mu。
 func (s *Service) dropSentLocked(ctx context.Context, t *thread) {
 	for _, p := range t.pending {
@@ -343,6 +351,7 @@ func (s *Service) dropSentLocked(ctx context.Context, t *thread) {
 			return
 		}
 	}
+	s.settleSendsLocked(t)
 	s.judgeSentLocked(ctx, t, true)
 	if err := s.st.Q.DeleteSettledSentImages(ctx, t.id); err != nil {
 		slog.Warn("threads: 清理写给 agent 的消息登记失败", "thread", t.id, "err", err)
