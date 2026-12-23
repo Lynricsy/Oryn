@@ -592,18 +592,6 @@ export function ArtifactViewer({
 			clearSelection();
 	}, [selectionHeld]);
 
-	const editPanel = () => (
-		<EditPanel
-			artifactId={artifactId}
-			selection={selection}
-			version={head}
-			block={pinnedVersion ? "old-version" : live ? null : "deleted"}
-			post={post}
-			// 没有选中时面板只剩没存上的改动，关掉它就是退出选择模式（改动仍留着）
-			onClose={selection ? clearSelection : () => setMode(null)}
-		/>
-	);
-
 	const openInBrowser = (url?: string) => {
 		setOpenError(null);
 		if (url) {
@@ -1000,7 +988,9 @@ export function ArtifactViewer({
 					})}
 				</div>
 			)}
-			<div className="relative flex min-h-0 flex-1">
+			<div
+				className={`relative flex min-h-0 flex-1 ${compact ? "flex-col" : ""}`}
+			>
 				<div
 					className={`flex min-h-0 min-w-0 flex-1 flex-col ${sideOnly ? "hidden" : ""}`}
 				>
@@ -1080,34 +1070,40 @@ export function ArtifactViewer({
 							/>
 						)}
 					</div>
-					{editing && compact && (
-						// 手机：非模态的底部抽屉（与对话框的抽屉同一套外观），帧留在上方看实时预览
-						<section
-							data-testid="artifact-edit-drawer"
-							aria-label={t("artifacts.edit.title")}
-							className="relative z-10 flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-xl ring-1 ring-[var(--glass-line)]"
-						>
+				</div>
+				{editing && (
+					// 两种布局是同一个元素：旋转、调窗口宽度时输入框、焦点与组字都不断。手机上是非模态的底部抽屉
+					// （与对话框的抽屉同一套外观），帧留在上方看实时预览
+					<section
+						data-testid={
+							compact ? "artifact-edit-drawer" : "artifact-edit-side"
+						}
+						aria-label={t("artifacts.edit.title")}
+						style={compact ? undefined : { width: SIDE_WIDTH }}
+						className={
+							compact
+								? `relative z-10 max-h-[55%] min-h-0 shrink-0 flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-xl ring-1 ring-[var(--glass-line)] ${sideOnly ? "hidden" : "flex"}`
+								: inline
+									? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
+									: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
+						}
+					>
+						{compact && (
 							<span
 								aria-hidden
 								className="mx-auto mt-1.5 h-1 w-9 shrink-0 rounded-full bg-border-strong"
 							/>
-							{editPanel()}
-						</section>
-					)}
-				</div>
-				{editing && !compact && (
-					<aside
-						data-testid="artifact-edit-side"
-						aria-label={t("artifacts.edit.title")}
-						style={{ width: SIDE_WIDTH }}
-						className={
-							inline
-								? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
-								: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
-						}
-					>
-						{editPanel()}
-					</aside>
+						)}
+						<EditPanel
+							artifactId={artifactId}
+							selection={selection}
+							version={head}
+							block={pinnedVersion ? "old-version" : live ? null : "deleted"}
+							post={post}
+							// 没有选中时面板只剩没存上的改动，关掉它就是退出选择模式（改动仍留着）
+							onClose={selection ? clearSelection : () => setMode(null)}
+						/>
+					</section>
 				)}
 				{sideVisible && (
 					<aside
@@ -1117,7 +1113,7 @@ export function ArtifactViewer({
 						style={compact ? undefined : { width: SIDE_WIDTH }}
 						className={
 							compact
-								? "flex min-h-0 w-full flex-col bg-panel"
+								? "flex min-h-0 w-full flex-1 flex-col bg-panel"
 								: inline
 									? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
 									: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
