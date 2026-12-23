@@ -74,3 +74,34 @@ func TestStrayResetDoneIsIgnored(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []apigen.LinkCtlEntryCursor{{File: file, Offset: e.offsets[tid+"\x00"+file]}}, res.(apigen.LinkCtlEntriesCursorsResult).Cursors)
 }
+
+// 同一文件的首批重复到达（新旧连接交接、应答丢失）不是重写：照旧要求从游标续传，不重置。
+func TestDuplicateFirstBatchIsNotARewrite(t *testing.T) {
+	e := newFactsEnv(t)
+	const tid, file = "T-1", "s.jsonl"
+	e.thread(tid, threadOpt{})
+	first, second := factUserLine("u1", "", 1000), factUserLine("u2", "u1", 2000)
+	e.appendLines(tid, file, first)
+	e.appendLines(tid, file, second)
+	raw, _ := json.Marshal(apigen.LinkCtlEntriesAppendParams{ThreadID: tid, File: file, EndOffset: int64(len(first) + 1), Lines: []string{first}})
+	res, err := e.s.onAppend(e.ctx, factsOrb, raw)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.LinkCtlEntriesAppendResult{Offset: e.offsets[tid+"\x00"+file]}, res)
+	assert.Equal(t, []string{first + "|0", second + "|0"}, e.rows(`SELECT payload, stale FROM entries ORDER BY seq`))
+}
+
+// 重写后的文件还没有完整的行：reset 失败后直接来的 reset_done 补做重置并删掉旧条目，之后照常从 0 追加。
+func TestResetDoneRedoesFailedReset(t *testing.T) {
+	e := newFactsEnv(t)
+	const tid, file = "T-1", "s.jsonl"
+	e.thread(tid, threadOpt{})
+	e.appendLines(tid, file, factUserLine("old1", "", 1000))
+	restore := storetest.Break(t, e.st, "entries")
+	e.reset(tid, file)
+	restore()
+	e.resetDone(tid, file)
+	assert.Empty(t, e.rows(`SELECT payload FROM entries`))
+	want := factUserLine("new1", "", 2000)
+	e.appendLines(tid, file, want)
+	assert.Equal(t, []string{want}, e.rows(`SELECT payload FROM entries`))
+}

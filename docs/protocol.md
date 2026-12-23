@@ -35,7 +35,7 @@
 ## 相对计划的补充与偏差
 
 - `entries.append` 定为 **orbd→orynd 请求**（计划表写作通知）：结果 `LinkCtlEntriesAppendResult{accepted, offset}`，`accepted=false` 时 orbd 从 `offset` 重发。这样「`baseOffset` 与游标不符时要求重发」才有应答通道。
-  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，随后 `baseOffset=0` 的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面隔 2 秒重做收尾。
+  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，该文件随后的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面隔 2 秒重做收尾。
   - **控制面要求整文件重发**：`entries.cursors` 或 `accepted=false` 的 `offset` 回一个大于文件长度的值，orbd 按「文件变短」走 `reset` → 从 0 重发 → `reset_done`。`entry_cursors.state`（迁移 0170）为 2（重发未完成）时重连即回这个值。
   - **核对**：`state` 为 1（待核对，只由迁移 0170 给发生过重写的线程标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
   - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。

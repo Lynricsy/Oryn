@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -160,8 +161,10 @@ type Service struct {
 	goMu    sync.Mutex
 	closing bool
 
-	mu        sync.Mutex
-	threads   map[string]*thread
+	mu      sync.Mutex
+	threads map[string]*thread
+	// resetOwed 是 entries.reset 没能落库、还欠着补做的会话文件（见 onReset）；按线程 id 记，线程没载入也记得下。
+	resetOwed map[entryFile]bool
 	orbStates map[string]orbCache
 	touched   map[string]time.Time  // orb → 上次 TouchAgent（节流）
 	userTouch map[string]time.Time  // orb → 上次 TouchUser（节流）
@@ -265,6 +268,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		recallWait:  defaultRecallWait,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
+		resetOwed:   map[entryFile]bool{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
 		userTouch:   map[string]time.Time{},
@@ -866,6 +870,7 @@ func (s *Service) forget(id string) {
 	delete(s.activity, id)
 	delete(s.agentFail, id)
 	delete(s.agentCrash, id)
+	maps.DeleteFunc(s.resetOwed, func(f entryFile, _ bool) bool { return f.threadID == id })
 	s.mu.Unlock()
 }
 

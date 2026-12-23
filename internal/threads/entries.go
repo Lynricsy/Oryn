@@ -39,6 +39,9 @@ const restartOffset = int64(1) << 62
 // resetDoneRetry 是 reset_done 写库失败后再次收尾的间隔（同 tailer 同步失败后的重试间隔；测试可调小）。
 var resetDoneRetry = 2 * time.Second
 
+// entryFile 指一个线程的一个会话文件。
+type entryFile struct{ threadID, file string }
+
 // resend 是一个文件进行中的整文件重发。
 type resend struct {
 	seq  int64 // 本次重发里最后一条的 seq：文件里排在后面的条目 seq 必须更大
@@ -81,6 +84,9 @@ func (s *Service) onCursors(ctx context.Context, orbID string, params json.RawMe
 				offset = restartOffset
 			}
 		}
+		if s.owesReset(t.id, r.File) { // tailer 若也重启过，就不记得文件被重写了
+			offset = restartOffset
+		}
 		res.Cursors = append(res.Cursors, apigen.LinkCtlEntryCursor{File: r.File, Offset: offset})
 	}
 	return res, nil
@@ -109,6 +115,11 @@ func (s *Service) onAppend(ctx context.Context, orbID string, params json.RawMes
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// 上一次 entries.reset 没能落库：先补做。仍失败就回错误，tailer 保持待重置、稍后整个重来。
+	// 不能让它从旧游标续传，否则新文件前面的部分再也不会补上。
+	if err := s.redoResetLocked(ctx, t, p.File); err != nil {
+		return nil, err
+	}
 	cur, err := s.cursor(ctx, s.st.Q, t.id, p.File)
 	if err != nil {
 		return nil, err
@@ -129,14 +140,6 @@ func (s *Service) onAppend(ctx context.Context, orbID string, params json.RawMes
 		}
 		t.held[p.File] = h
 		return apigen.LinkCtlEntriesAppendResult{Accepted: true, Offset: p.EndOffset}, nil
-	}
-	if p.BaseOffset == 0 && cur > 0 && !t.ignored[p.File] {
-		// 从头重发而游标不在 0：entries.reset 没能落库。先补做；仍失败就回错误，tailer 保持待重置、稍后整个重来。
-		// 不能让它从旧游标续传，否则新文件前面的部分再也不会补上。
-		if err := s.resetLocked(ctx, t, p.File); err != nil {
-			return nil, err
-		}
-		cur = 0
 	}
 	if p.BaseOffset != cur {
 		return apigen.LinkCtlEntriesAppendResult{Accepted: false, Offset: cur}, nil
@@ -519,22 +522,41 @@ func (s *Service) matchesFile(ctx context.Context, threadID string, p apigen.Lin
 	return n == int64(len(v.seen)), err
 }
 
-// onReset 处理会话文件被重写的通知。通知没有应答：失败时只记日志，随后从 0 开始的 append 会补做（见 onAppend）。
+// onReset 处理会话文件被重写的通知。通知没有应答：失败时记下来，随后的 append 或 reset_done 先补做。
+// 只记在内存里就够：控制面重启会断开 link，tailer 的重发随之失败，它保持待重置、重连后再发一次 entries.reset。
 func (s *Service) onReset(ctx context.Context, orbID string, params json.RawMessage) {
 	var p apigen.LinkCtlEntriesResetParams
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
 	t, err := s.ownThread(ctx, orbID, p.ThreadID)
-	if err != nil {
+	if err == nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		err = s.resetLocked(ctx, t, p.File)
+	}
+	if ce := (*link.CtlError)(nil); err == nil || errors.As(err, &ce) && ce.Code == "foreign_thread" {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.verifying, p.File)
-	if err := s.resetLocked(ctx, t, p.File); err != nil {
-		slog.Warn("threads: entries.reset 失败，等重发时补做", "thread", t.id, "file", p.File, "err", err)
+	slog.Warn("threads: entries.reset 失败，等重发时补做", "thread", p.ThreadID, "file", p.File, "err", err)
+	s.mu.Lock()
+	s.resetOwed[entryFile{p.ThreadID, p.File}] = true
+	s.mu.Unlock()
+}
+
+// owesReset 报告文件的 entries.reset 是否没能落库、还欠着补做。
+func (s *Service) owesReset(threadID, file string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resetOwed[entryFile{threadID, file}]
+}
+
+// redoResetLocked 补做没能落库的 entries.reset；没有欠着的就什么也不做（持有 t.mu）。
+func (s *Service) redoResetLocked(ctx context.Context, t *thread, file string) error {
+	if !s.owesReset(t.id, file) {
+		return nil
 	}
+	return s.resetLocked(ctx, t, file)
 }
 
 // resetLocked 把文件的现有条目标为 stale、游标归零并记下「重发未完成」（持有 t.mu）。旧条目留到 reset_done 才删。
@@ -545,10 +567,15 @@ func (s *Service) resetLocked(ctx context.Context, t *thread, file string) error
 		}
 		return q.RestartEntryCursor(ctx, db.RestartEntryCursorParams{ThreadID: t.id, File: file})
 	})
-	if err == nil {
-		t.resetting[file] = &resend{}
+	if err != nil {
+		return err
 	}
-	return err
+	t.resetting[file] = &resend{}
+	delete(t.verifying, file)
+	s.mu.Lock()
+	delete(s.resetOwed, entryFile{t.id, file})
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Service) onResetDone(ctx context.Context, orbID string, params json.RawMessage) {
@@ -562,6 +589,11 @@ func (s *Service) onResetDone(ctx context.Context, orbID string, params json.Raw
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// 重写后的文件没有完整的行时，reset 之后直接就是 reset_done
+	if err := s.redoResetLocked(ctx, t, p.File); err != nil {
+		slog.Warn("threads: 补做 entries.reset 失败", "thread", t.id, "file", p.File, "err", err)
+		return
+	}
 	if rs := t.resetting[p.File]; rs != nil {
 		s.finishResetLocked(ctx, t, p.File, rs)
 	}
