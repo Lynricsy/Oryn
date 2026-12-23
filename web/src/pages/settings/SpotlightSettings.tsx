@@ -9,7 +9,6 @@ import {
 	type OmpConfig,
 	useOmpConfig,
 } from "../../api/agent-config-queries";
-import { useAiDataConsent } from "../../api/ai-consent-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
 import {
 	AgentPageHead,
@@ -44,15 +43,11 @@ import {
 	writeSpotlight,
 } from "../../lib/spotlight-config";
 
-/** 登录、密钥与配额只在统一的供应商页面管理。这里只展示能否使用该登录和共享授权。 */
+/** 登录、密钥与配额只在统一的供应商页面管理。这里只展示能否使用该登录。 */
 function StencilStatus() {
 	const { t } = useTranslation();
 	const logins = useProviderLogins();
-	const consent = useAiDataConsent();
 	const provider = logins.data?.providers.find((p) => p.provider === "stencil");
-	const recipient = `model:stencil@${STENCIL_HOST}`;
-	const granted = consent.data?.consentedRecipientIds.includes(recipient);
-	const listed = consent.data?.recipients.some((r) => r.id === recipient);
 	const active = provider?.accounts.some((a) => !a.disabled);
 	return (
 		<Group title={t("spotlightSettings.stencil")}>
@@ -79,31 +74,6 @@ function StencilStatus() {
 							to="/settings/provider-logins?provider=stencil"
 						>
 							{t("settings.provider-logins")}
-						</Link>
-					}
-				/>
-				<GroupRow
-					icon="shield"
-					title={t("spotlightSettings.consent")}
-					meta={
-						consent.isPending ? (
-							<Spinner />
-						) : consent.error ? (
-							t("spotlightSettings.loadError")
-						) : !listed ? (
-							t("spotlightSettings.unlisted")
-						) : granted ? (
-							t("spotlightSettings.granted")
-						) : (
-							t("spotlightSettings.pending")
-						)
-					}
-					trailing={
-						<Link
-							className={buttonClass("secondary", "sm")}
-							to="/settings/privacy"
-						>
-							{t("settings.privacy")}
 						</Link>
 					}
 				/>

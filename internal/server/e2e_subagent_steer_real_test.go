@@ -44,9 +44,10 @@ type steerLLM struct {
 	gates   map[string]chan struct{}
 	last    map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
 	n       map[string]int
-	usage   int         // 这次起的回答报告这么多输入 token
-	compact bool        // 停住压缩用的请求
-	btw     []steerSeen // 旁路提问的请求里收到的
+	usage   int                    // 这次起的回答报告这么多输入 token
+	compact bool                   // 停住压缩用的请求
+	btw     []steerSeen            // 旁路提问的请求里收到的
+	side    map[string][]steerSeen // 子 agent → 旁路请求（取标题、预测输入）里的用户消息；它们可能带着更早的上下文、比回合的请求晚到，不算进 last
 }
 
 type steerSeen struct {
@@ -91,7 +92,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
 	var msgs []steerSeen
-	name, spawn, toolDone, wake := "", "", false, false
+	name, spawn, toolDone, wake, side := "", "", false, false, false
 	for _, m := range body.Messages {
 		if m.Role == "tool" {
 			toolDone = true
@@ -120,6 +121,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			spawn = strings.Fields(one.text[i:])[1]
 		}
 		wake = strings.HasPrefix(one.text, "WAKE ")
+		side = side || strings.Contains(one.text, "Ephemeral side-channel turn")
 		msgs = append(msgs, one)
 	}
 	if os.Getenv("STEER_TRACE") != "" {
@@ -190,7 +192,11 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
-		l.last[name] = msgs
+		if side {
+			l.side[name] = append(l.side[name], msgs...)
+		} else {
+			l.last[name] = msgs
+		}
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
@@ -296,7 +302,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	busy := strings.HasSuffix(subs, " BUSY")
 	words := subs
 	subs = strings.TrimSuffix(subs, " BUSY")
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
 	// 下发的 models.yml 指向固定的 127.0.0.1:7811。那个端口空着时（脚本在单独的网络命名空间里跑）假模型端直接听在那里
 	srv := httptest.NewUnstartedServer(r.llm)
 	fixed := false

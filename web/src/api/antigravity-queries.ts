@@ -50,7 +50,7 @@ export function invalidateAntigravityConsumers(qc: QueryClient) {
 	]);
 }
 
-/** 写入成功后的回写：返回的状态写回缓存；`affectsProvider` 为真时让目录与同意重新读取。 */
+/** 写入成功后的回写：返回的状态写回缓存；`affectsProvider` 为真时让目录与接收方清单重新读取。 */
 function useWriteBack() {
 	const qc = useQueryClient();
 	return (status: AntigravityStatus, affectsProvider: boolean) => {

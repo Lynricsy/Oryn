@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -351,18 +350,6 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "接口地址无效")
 		return
 	}
-	// AI 数据同意：第三方接口须主人已同意，拒绝时不发出请求（本机的 decision-rerank 适配器按模型名对应的上游判定）
-	prefix := aiconsent.PrefixMemoryEmbed
-	if kind == apigen.MemoryEndpointRerank {
-		prefix = aiconsent.PrefixMemoryRerank
-	}
-	if id, third := aiconsent.EndpointRecipient(prefix, ep.BaseUrl, ep.Model); third {
-		if err := aiconsent.Check(ctx, h.s.cfg.AIConsent, id); err != nil {
-			status, code := aiconsent.HTTPStatus(err)
-			WriteError(w, status, code, err.Error())
-			return
-		}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "接口地址无效")
@@ -376,7 +363,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	// 不跟随重定向：307 / 308 会把记忆文本原样重放到 Location 的主机，那台主机没有经过 AI 数据同意判定（同 internal/decision）
+	// 不跟随重定向：307 / 308 会把记忆文本原样重放到 Location 的主机，那台主机不是主人配置的（同 internal/decision）
 	guarded := *h.s.cfg.HTTP
 	guarded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := guarded.Do(req)
@@ -389,7 +376,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	// 3xx 也不转给 Hindsight：它的客户端会自己跟着 Location 直连过去，同样绕开同意判定
 	if resp.StatusCode/100 == 3 {
 		slog.Warn("记忆中转：拦下接口的重定向", "kind", kind, "host", u.Host, "status", resp.StatusCode)
-		WriteError(w, http.StatusBadGateway, "upstream_redirect", "接口返回了重定向，已拦下（不跟随到未经同意的主机）")
+		WriteError(w, http.StatusBadGateway, "upstream_redirect", "接口返回了重定向，已拦下（不跟随到没有配置过的主机）")
 		return
 	}
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, relayRespMax+1))

@@ -51,9 +51,8 @@ func TestLLMRedirectLogOmitsInjectedKey(t *testing.T) {
 	}))
 	t.Cleanup(a.Close)
 	h := NewHandler("orb-x", fakeR{
-		pol:     Policy{Routes: map[string]Route{"gm": {Origin: "http://a.example.com", Provider: "gm", SecretIDs: []string{"s1"}}}},
+		pol:     Policy{Routes: map[string]Route{"gm": {Origin: "http://a.example.com", SecretIDs: []string{"s1"}}}},
 		secrets: map[string][2]string{"s1": {"REAL-KEY-EG101", ""}},
-		consent: newConsent("model:gm@a.example.com"),
 	})
 	h.transport = redirectTransport(map[string]string{"a.example.com:80": a.Listener.Addr().String()})
 	srv := httptest.NewServer(h)

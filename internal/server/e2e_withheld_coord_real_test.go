@@ -86,6 +86,10 @@ func TestE2EWithheldCoordinatorRealOmp(t *testing.T) {
 					require.Eventually(t, read, 60*time.Second, 20*time.Millisecond)
 					time.Sleep(time.Second)
 					read()
+					r.llm.mu.Lock()
+					side := colours(r.llm.side["main"])
+					r.llm.mu.Unlock()
+					assert.NotContains(t, side, "red", "旁路请求也不能带出原图")
 					if restart { // 协调宿主随控制面退出，它的 agent 里排着的消息不保留（没打码的也一样）：只看原图没有送达
 						assert.NotContains(t, colours(seen), "red")
 						return
@@ -109,7 +113,7 @@ func TestE2EWithheldCoordinatorRealOmp(t *testing.T) {
 func newCoordRig(t *testing.T, omp, kind string) *steerRig {
 	t.Helper()
 	s, _ := newM9Stack(t, func(c *config.Orynd) { c.Coordinator.OmpPath = omp })
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	e := &m16Env{stack: s}

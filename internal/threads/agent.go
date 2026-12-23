@@ -1364,6 +1364,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 
 	t.mu.Lock()
+	if env.Type == "extension_ui_request" && s.takeBackDroppedLocked(t, line) {
+		t.mu.Unlock()
+		return
+	}
 	eff := t.live.applyFrame(frame, h)
 	switch env.Type {
 	case "agent_start":
@@ -1427,6 +1431,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
+		s.voidPromptLocked(t, line)
 		s.onPromptResultLocked(t, line)
 		finishInputLocked(t, line)
 	}
@@ -1622,8 +1627,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, err.Error(), err)
 		return
 	}
+	if strings.HasPrefix(h.Type, "abort") {
+		t.aborts++
+	}
 	if attachmentCommands[h.Type] {
-		if err := s.markSendLocked(t, frame, t.pending[h.ID]); err != nil {
+		if err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID]); err != nil {
 			if none := (errNotResumed{}); errors.As(err, &none) {
 				r := t.pending[h.ID].send
 				s.withdrawLocked(t, r)

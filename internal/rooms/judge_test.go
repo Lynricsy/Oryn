@@ -234,20 +234,6 @@ func TestJudgeFailures(t *testing.T) {
 			t.Fatal("未配置时不应调模型")
 		}
 	})
-	t.Run("没有同意", func(t *testing.T) {
-		small, big := &fakeJudgeModel{}, &fakeJudgeModel{}
-		j := NewJudge(gate.NewCaller(gate.Config{
-			Upstream: fakeJudgeUpstreams{"small": small, "big": big},
-			Models: func(context.Context) ([]gate.ModelRef, error) {
-				return gate.ResolveModels([]byte(bothModels), gate.JudgeRole)
-			},
-			Consent: func(context.Context, string, string) error { return errors.New("not consented") },
-		}))
-		_, err := j.Pick(context.Background(), judgeInput())
-		if err == nil || !strings.Contains(err.Error(), "AI data consent") || small.calls()+big.calls() != 0 {
-			t.Fatalf("err = %v", err)
-		}
-	})
 }
 
 func TestJudgeNoCandidates(t *testing.T) {

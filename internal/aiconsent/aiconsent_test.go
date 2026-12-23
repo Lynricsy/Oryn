@@ -2,6 +2,7 @@ package aiconsent
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -73,50 +74,49 @@ func TestGate(t *testing.T) {
 		require.NoError(t, err)
 	}
 	g := NewGate(st)
-	const a, b = "model:gw@a.example.com", "model:gw@b.example.net"
+	denied := func(err error) bool {
+		var d *DeniedError
+		return errors.As(err, &d)
+	}
 
-	err := g.Check(ctx, a)
+	err := g.Check(ctx)
 	require.Error(t, err, "还没有所有者：拒绝")
-	assert.True(t, IsDenied(err))
+	assert.True(t, denied(err))
 	assert.Contains(t, err.Error(), Code)
 	assert.Contains(t, err.Error(), "设置 → 隐私与数据")
 
 	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
-	set(nil, `["`+a+`"]`)
-	assert.Error(t, g.Check(ctx, a), "没有同意时间（撤回之后）：拒绝")
+	set(nil, `["web:public"]`)
+	assert.True(t, denied(g.Check(ctx)), "没有同意时间（撤回之后）：拒绝")
 
-	set(&at, `["`+a+`"]`)
-	assert.NoError(t, g.Check(ctx, a), "同意之后立即放行（每次现读）")
-	assert.Error(t, g.Check(ctx, b), "新的接收方没有同意")
+	set(&at, `["model:gw@a.example.com","web:public"]`)
+	assert.NoError(t, g.Check(ctx), "同意之后立即放行（每次现读）")
 
-	set(&at, "[]")
-	assert.Error(t, g.Check(ctx, a), "撤回之后立即拒绝")
+	set(&at, `["model:gw@a.example.com"]`)
+	assert.True(t, denied(g.Check(ctx)), "只同意过模型服务：不算同意联网")
 
 	set(&at, "{bad")
-	assert.True(t, IsDenied(g.Check(ctx, a)), "记录坏了：重试没有用，按没有同意拒绝")
+	assert.True(t, denied(g.Check(ctx)), "记录坏了：重试没有用，按没有同意拒绝")
 
-	assert.True(t, IsDenied(Check(ctx, nil, a)), "没有接上同意来源：拒绝")
-	assert.NoError(t, Check(ctx, CheckerFunc(func(context.Context, string) error { return nil }), a))
+	assert.True(t, denied(Checker(nil).Check(ctx)), "没有接上同意来源：拒绝")
+	assert.NoError(t, Checker(func(context.Context) error { return nil }).Check(ctx))
 }
 
-// 写连接被占住（写事务卡在磁盘上）时，已同意的接收方照常放行、撤回过的照常拒绝，不排在写事务后面。
+// 写连接被占住（写事务卡在磁盘上）时照常按记录放行，不排在写事务后面。
 func TestGateDuringWriteStall(t *testing.T) {
 	ctx := context.Background()
 	at := int64(1)
 	st := storetest.Open(t, ctx, t.TempDir())
 	defer st.Close()
-	const a, b = "model:gw@a.example.com", "model:gw@b.example.net"
 	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
-	_, err := st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: &at, Recipients: `["` + a + `"]`})
+	_, err := st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: &at, Recipients: `["web:public"]`})
 	require.NoError(t, err)
 
 	tx, err := st.DB.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	start := time.Now()
-	g := NewGate(st)
-	assert.NoError(t, g.Check(ctx, a))
-	assert.True(t, IsDenied(g.Check(ctx, b)))
+	assert.NoError(t, NewGate(st).Check(ctx))
 	assert.Less(t, time.Since(start), readTimeout, "不等写事务")
 }
 
@@ -125,17 +125,11 @@ func TestGateReadFailure(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t, ctx, t.TempDir())
 	require.NoError(t, st.Close())
-	const a = "model:gw@a.example.com"
 
-	err := NewGate(st).Check(ctx, a)
+	err := NewGate(st).Check(ctx)
 	require.Error(t, err)
-	assert.False(t, IsDenied(err))
 	assert.NotContains(t, err.Error(), Code)
-	status, code := HTTPStatus(err)
-	assert.Equal(t, http.StatusServiceUnavailable, status)
-	assert.Equal(t, CodeUnavailable, code)
-
-	status, code = HTTPStatus(&DeniedError{Recipient: a})
-	assert.Equal(t, http.StatusForbidden, status)
-	assert.Equal(t, Code, code)
+	assert.Contains(t, err.Error(), CodeUnavailable)
+	assert.Equal(t, http.StatusServiceUnavailable, HTTPStatus(err))
+	assert.Equal(t, http.StatusForbidden, HTTPStatus(&DeniedError{}))
 }

@@ -1,5 +1,5 @@
 // Package relayroute 为记忆模型中转查出中央模型目录里一个模型的协议类型与上游：按控制面的 models.yml 渲染出
-// egress 路由（agentcfg.RenderAt），再经 egress.Handler 转发。真实密钥的注入、绑定检查、响应脱敏与 AI 数据同意的判定
+// egress 路由（agentcfg.RenderAt），再经 egress.Handler 转发。真实密钥的注入、绑定检查与响应脱敏
 // 全部沿用 egress 的规则，这里不接触密钥明文。
 //
 // 它单独成包是因为 egress 依赖 memory（网关的调用方身份），memory 不能反过来依赖 egress；由 orynd 装配进 memory.Config。
@@ -18,7 +18,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/memory"
@@ -37,18 +36,17 @@ var ErrUnsupported = errors.New("模型协议不受记忆中转支持")
 // Router 按控制面的 omp-home（中央模型目录同一份 models.yml）解析模型路由。每次调用都重新渲染，
 // 管理页换模型、主人改 models.yml 或轮换密钥都在下一条请求生效。
 type Router struct {
-	home    *agentcfg.Home
-	vault   *secrets.Vault
-	consent aiconsent.Checker
+	home  *agentcfg.Home
+	vault *secrets.Vault
 	// builtins 注入所有内置 provider，agy 与 providerHandler 分别处理 Antigravity 和托管登录。
 	builtins        func() []agentcfg.BuiltinProvider
 	agy             func() http.Handler
 	providerHandler egress.ProviderHandlerFunc
 }
 
-// New 构造路由解析器。consent 是 AI 数据同意（nil = 一律拒绝发往第三方上游）。
-func New(home *agentcfg.Home, vault *secrets.Vault, consent aiconsent.Checker) *Router {
-	return &Router{home: home, vault: vault, consent: consent}
+// New 构造路由解析器。
+func New(home *agentcfg.Home, vault *secrets.Vault) *Router {
+	return &Router{home: home, vault: vault}
 }
 
 // SetAntigravity 接上内置模型网关（M50）：builtins 在渲染 models.yml 时注入，gw 是 /llm/antigravity/ 的处理器。
@@ -62,7 +60,7 @@ func (r *Router) SetProviderHandler(f func(string) http.Handler) { r.providerHan
 
 func (r *Router) handler(routes map[string]egress.Route) *egress.Handler {
 	return egress.NewHandler(egressID, policy{
-		vault: r.vault, routes: routes, consent: r.consent,
+		vault: r.vault, routes: routes,
 		agy: r.agy, ProviderHandlerFunc: r.providerHandler,
 	})
 }
@@ -257,11 +255,11 @@ type policy struct {
 	egress.NoMemory     // 中转不经 /memory/
 	egress.NoMCPAuth    // 没有 MCP 路由
 	egress.NoHostedGit  // 没有托管仓库通道
+	egress.NoWebConsent // 没有正向代理
 	egress.ProviderHandlerFunc
-	vault   *secrets.Vault
-	routes  map[string]egress.Route
-	consent aiconsent.Checker
-	agy     func() http.Handler
+	vault  *secrets.Vault
+	routes map[string]egress.Route
+	agy    func() http.Handler
 }
 
 // Antigravity 实现 egress.AntigravityLookup（M50）。
@@ -286,8 +284,3 @@ func (policy) GitHubTokenRejected(string) {}
 // 中转没有 GitHub 路由，不会出现 GitHub 写操作。
 func (policy) GitHubWriteBegin(egress.GitHubWrite) string       { return "" }
 func (policy) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
-
-// AIConsent 实现 egress.ConsentLookup：Hindsight 调用的模型（记忆抽取、整理、回答）同样要主人已同意。
-func (p policy) AIConsent(recipient string) error {
-	return aiconsent.Check(context.Background(), p.consent, recipient)
-}
