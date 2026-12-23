@@ -33,8 +33,11 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 	}
 	o.mu.Lock()
 	o.exports = append(o.exports, orbID)
-	exportErr := o.exportErr
+	exportErr, hook := o.exportErr, o.onWorkspace
 	o.mu.Unlock()
+	if hook != nil {
+		hook("export", orbID)
+	}
 	if exportErr != nil {
 		return nil, exportErr
 	}
@@ -118,8 +121,11 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) 
 	}
 	o.mu.Lock()
 	o.imports = append(o.imports, orbID)
-	importErr, changed := o.importErr, o.setupChanged
+	importErr, changed, hook := o.importErr, o.setupChanged, o.onWorkspace
 	o.mu.Unlock()
+	if hook != nil {
+		hook("import", orbID)
+	}
 	if importErr != nil {
 		return res, importErr
 	}
@@ -199,6 +205,13 @@ func fakeLinked(home string) map[string]apigen.WorkspaceLinkedInspect {
 		out[de.Name()] = apigen.WorkspaceLinkedInspect{Refs: []apigen.WorkspaceRef{}, Tree: de.Name()}
 	}
 	return out
+}
+
+// OnWorkspace 让每次导出 / 导入开始时调用 fn（op 为 export / import）。
+func (o *Orbs) OnWorkspace(fn func(op, orbID string)) {
+	o.mu.Lock()
+	o.onWorkspace = fn
+	o.mu.Unlock()
 }
 
 // FailImport 让之后的 WorkspaceImport 返回 err（nil 恢复成功）。
