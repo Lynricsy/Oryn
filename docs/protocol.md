@@ -1978,7 +1978,7 @@ orbd 对每个线程依次：
 |`swap_cross_provider`|400|`provider` 与来源不同，而控制面没有装配工作区归档服务（M39 起正常部署不再出现）|
 |`swap_same_type`|400|目标类型就是当前类型|
 |`not_found`|404|orb 不存在|
-|`orb_swapping`|409|这台 orb 正在搬迁（受理、回滚、建线程挂它、fork、换 Profile、改出口、冻结 / 删除 orb）；搬迁期间线程上不能暂持的命令|
+|`orb_swapping`|409|这台 orb 正在搬迁（受理、回滚、建线程挂它、fork、换 Profile、改出口、冻结 / 删除 orb）；搬迁期间线程上不能暂持的命令；改动 orb 内容的请求等满 25 秒搬迁仍未结束（没有写入）|
 |`swap_fork_pending`|409|有未完成的 fork|
 |`swap_not_cancellable`|409|没有未结束的搬迁，或已过 `quiesce`|
 |`swap_no_rollback`|409|这台 orb 不是保留期内一次热换的目标，或旧 orb 已不在|
@@ -2082,6 +2082,9 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 - **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，取消成功且 orb 已就绪时补启动 agent。`transfer` 的导出不受影响。
 - **写入与回收互斥**（`orbs` 的写入口，`writegate.go`）：主人改动 orb 内容的请求经 `orbs.BeginWrite(orb)` 登记，从判定可用之前到拿到应答都算在途，登记后随即取消回收（`threads.CancelReclaim` → `AbortReclaim`）。回收有在途写入时不开始；删盘提交前先 `CloseWrites`（有在途写入就不删）并看回收是否已被取消，提交后 `OpenWrites`，关上期间到来的写入随后看到 `deleting` 的 orb（410）。因此返回成功的写入要么还在原 orb 里，要么在归档里；一直不结束的写入只让这一轮不回收。
   - 登记写入：`PUT fs/file`、`fs/mkdir|rename|delete`、`git/stage|unstage`、`sync/prepare`、服务启停、助手与协调对话往线程 orb 写文件、桌面输入、portal 的非 `GET / HEAD / OPTIONS` 请求（到应用给出响应头为止）。只取消回收：桌面的打开与操作、portal 的其余请求。只读的 fs / git 请求不取消。
+- **写入与更换环境互斥**（M37 / M39 `snapshot`、`transfer`、`rollback`）：同一个写入口。`swapQuiesce` 推进到 `snapshot / export / create_orb` 之前先 `CloseWrites(来源)`，有在途写入时同回合没结束一样继续等（超过 `quiesce_timeout` 失败）；改绑交接后 `OpenWrites(来源, moved)`，失败后 `OpenWrites(来源)`；控制面重启时 `StartSwaps` 在受理请求之前按未结束的搬迁重新关上。
+  - 关着时到来的写入至多等 25 秒：带 `thread` 的（`orbs.BeginThreadWrite`）换完后写到线程的新 orb，用旧 orb id 的迟到请求同样；失败则写到原 orb；等满 → 409 `orb_swapping`，没有写入。不带 `thread` 而 orb 已被换下 → 同样 409。portal 的非只读请求回 503 `orb_swapping`，桌面连接以 4503 关闭，由客户端重连到新 orb；挂载关联仓库同样经写入口。
+  - 不经控制面逐条转发的写入（桌面应用、终端与服务里仍在运行的程序、portal 的 WebSocket）拦不住：拍快照之后写的内容留在旧 orb，更换对话框里事先写明。
 - **删盘窗口**：删盘事务提交到 orb 的 `deleted` 事件之间，线程已挂上 `ready` 归档、内存里仍指着旧 orb。`swapGateLocked` 对非只读命令读线程行，`workspace_archive_id` 非空且库里 `orb_id` 为空或就是内存 orb 时按「已保存」处理：消息类命令暂持进 `startup_frames`，其余回 `workspace_saved`，不下发、不唤醒旧 orb；`deleted` 事件解绑全部线程后对暂持了消息的线程启动恢复。控制面在窗口里重启：加载时带 `workspace_archive_id` 的线程的暂持帧继续暂持。`deleted` 已提交、事件还没处理就重启（`orbs` 启动只扫活着的 orb，不补发事件）：线程服务启动对账（`StartSwaps` 里、续作搬迁之前）对 `ListDeletedOrbsWithThreads` 列出的每台 orb 排入一个按库重读状态的事件，与 `deleted` 事件走同一条 `handleOrbEvent` 路径解绑、启动恢复；普通删除留下的线程同样解绑。
 - **到期与跟随线程**：`archive_retention` 变化（含首次）时 `SetReclaimArchiveExpiry` 按 `ready_at + 新保留期` 重算全部 `ready` 回收归档（0 = `NULL`）；`ListExpiredArchives(now)` → `Release`，之后线程只读、不能恢复。线程删除（`deleteThread` 在删行事务里取 `workspace_archive_id`，提交后）调 `ReleaseIfUnused`：`ready` 回收归档已没有线程引用就释放，不论保留期。
 - **到期提示的数据源**：`Orb.reclaimAt = OrbReclaimAt(orb) + reclaim_after`（`OrbReclaimAt` 同候选口径与排除集，但不要求 `stopped`）；`Orb.reclaimNoticeAt = reclaimAt − reclaim_notice`，`reclaim_notice = 0` 时省略。`getOrb`、`listOrbs` 与实时 `orb` 推送都经 `ApplyReclaim` 填写。

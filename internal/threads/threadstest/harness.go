@@ -28,6 +28,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -55,6 +56,7 @@ type Orbs struct {
 	home    string
 	env     []string
 	provID  string
+	gate    *orbs.Service // 只用它的写入口
 	closeCh chan struct{}
 
 	// starting 在 mu 下登记；Close 先禁止新启动，再等已登记的启动结束。
@@ -197,6 +199,7 @@ func NewOrbs(st *store.Store, fakeompBin, home string, env ...string) (*Orbs, er
 		starts:   map[string][]apigen.LinkCtlAgentStartParams{},
 		commands: map[string][]string{},
 	}
+	o.gate = orbs.New(orbs.Config{TokenKey: make([]byte, 32)}, st, jobs.New(st), nil, nil)
 	o.provID = ids.New("prov")
 	if err := st.Q.CreateProvider(context.Background(), db.CreateProviderParams{ID: o.provID, Name: "test", TokenHash: ids.Hash("opv_test"), CreatedAt: time.Now().UnixMilli()}); err != nil {
 		return nil, err
@@ -358,7 +361,7 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 	if p.SnapshotOf != "" {
 		row.SnapshotOf = &p.SnapshotOf
 		// 快照副本：复制源 orb 的 $HOME
-		if err := copyTree(o.Home(p.SnapshotOf), o.Home(id)); err != nil {
+		if err := copyTree(o.snapHome(p.SnapshotID), o.Home(id)); err != nil {
 			return db.Orb{}, err
 		}
 	}
@@ -425,12 +428,13 @@ func (o *Orbs) Release(orbID string) {
 	}
 }
 
-// GateSnapshots 让之后的 Snapshot 调用阻塞到 ctx 结束（模拟快照进行中控制面重启）；off 时恢复立即返回。
+// GateSnapshots 让之后的 Snapshot 调用拍完后不返回，直到关掉闸门（放行等着的调用）或 ctx 结束（模拟快照进行中控制面重启）。
 func (o *Orbs) GateSnapshots(on bool) {
 	o.mu.Lock()
 	if on {
 		o.snapGate = make(chan struct{})
-	} else {
+	} else if o.snapGate != nil {
+		close(o.snapGate)
 		o.snapGate = nil
 	}
 	o.mu.Unlock()
@@ -442,6 +446,29 @@ func (o *Orbs) Rebind() {
 	o.mu.Lock()
 	o.subs = nil
 	o.mu.Unlock()
+}
+
+// Relink 结束 orb 上的 fake orbd（连同它的 agent）并重新拨 link，orb 状态不变：控制面重启时真实的 link 都会断开、由 orbd 重连，
+// 而替身的 agent 流只在进程启动时打开一次。重启后还要在同一台 orb 上收发消息的用例在旧服务关闭之后、新服务启动之前调用它。
+func (o *Orbs) Relink(orbID string) error {
+	o.mu.Lock()
+	old, l := o.orbds[orbID], o.links[orbID]
+	delete(o.links, orbID)
+	o.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if l != nil {
+		_ = l.sess.Close()
+	}
+	d, err := dialOrbd(o, orbID)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	o.orbds[orbID] = d
+	o.mu.Unlock()
+	return nil
 }
 
 // OpenBlob 以 orb 的身份主动打开一条 blob 流并写入 data，等服务端关闭该流后返回（用于测试未请求的 blob）。
@@ -610,6 +637,11 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 	gate := o.snapGate
 	snapErr := o.snapErr
 	o.mu.Unlock()
+	if snapErr == nil {
+		if err := copyTree(o.Home(orbID), o.snapHome(snapID)); err != nil {
+			return err
+		}
+	}
 	if gate != nil {
 		select {
 		case <-gate:
@@ -618,6 +650,16 @@ func (o *Orbs) Snapshot(ctx context.Context, orbID, snapID string) error {
 		}
 	}
 	return snapErr
+}
+
+// snapHome 是 Snapshot 拍下的 $HOME：副本从它起，拍完之后写进源 orb 的内容不会带过去。
+func (o *Orbs) snapHome(snapID string) string { return filepath.Join(o.home, "snapshots", snapID) }
+
+// CloseWrites / OpenWrites / BeginThreadWrite 是真实的写入口。
+func (o *Orbs) CloseWrites(orbID string) bool       { return o.gate.CloseWrites(orbID) }
+func (o *Orbs) OpenWrites(orbID string, moved bool) { o.gate.OpenWrites(orbID, moved) }
+func (o *Orbs) BeginThreadWrite(ctx context.Context, orbID, threadID string) (db.Thread, func(), error) {
+	return o.gate.BeginThreadWrite(ctx, orbID, threadID)
 }
 
 // FailSnapshots 让之后的 Snapshot 返回 err（nil 恢复成功）。
