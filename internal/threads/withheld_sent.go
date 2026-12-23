@@ -352,6 +352,7 @@ func (s *Service) dropSentLocked(ctx context.Context, t *thread) {
 		}
 	}
 	s.settleSendsLocked(t)
+	s.watchSendsLocked(t)
 	s.judgeSentLocked(ctx, t, true)
 	if err := s.st.Q.DeleteSettledSentImages(ctx, t.id); err != nil {
 		slog.Warn("threads: 清理写给 agent 的消息登记失败", "thread", t.id, "err", err)

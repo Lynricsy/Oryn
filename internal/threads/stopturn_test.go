@@ -127,6 +127,25 @@ func TestStopTurnBoundToTurn(t *testing.T) {
 
 // 主人参与过的活动一律拒绝：主人开的回合、自动回合里主人插话或排队、主人发的推进类命令。来源不明与离开 Space 也拒绝；
 // 拒绝时什么也不下发，不占限额。
+// 协调者的停止不是 abort 命令，但同样会作废 agent 还在准备的消息：写出之前也要落库。
+func TestStopTurnMarksUnsettledSends(t *testing.T) {
+	g := newStopFixture(t)
+	g.auto("one", "rep_1")
+	g.begin(100)
+	g.auto("two", "rep_2")
+	res := g.stop()
+	f := recvFrame(t, g.a)
+	rows, err := g.st.Q.ListOpenThreadSends(g.ctx, g.th.id)
+	require.NoError(t, err)
+	stopped := map[string]bool{}
+	for _, r := range rows {
+		stopped[r.Tag] = r.Stopped != 0
+	}
+	assert.True(t, stopped["rep_2"], "%v", stopped)
+	g.respond(g.th, f, true, `{"result":{"details":{"outcome":"stopped"}}}`)
+	<-res
+}
+
 func TestStopTurnRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup func(g *stopFixture)
