@@ -1357,6 +1357,33 @@
 			"refreshMissed": "refresh missed the cache"
 		}
 	},
+	"pendingCompaction": {
+		"title": "Compacts before sending",
+		"label": "Compacts before sending: {{method}}",
+		"labelTarget": "Compacts before sending: {{method}} to {{target}}",
+		"cancel": "Skip this time",
+		"hint": "Backspace at the start of the input also cancels it.",
+		"method": {
+			"remote": "Remote",
+			"snapcompact": "Snapcompact",
+			"handoff": "Handoff",
+			"soft": "Local summary",
+			"spotlight": "Spotlight",
+			"shake": "Shake",
+			"smolscan": "Smolscan"
+		},
+		"reason": {
+			"expired": "The prompt cache expired, so your next message resends the whole context. omp compacts it first, then sends.",
+			"refresh-missed": "The prompt cache refresh failed, so your next message resends the whole context. omp compacts it first, then sends.",
+			"idle-timeout": "The session has been idle for a while, so your next message resends the whole context. omp compacts it first, then sends.",
+			"model-switch": "You switched models, and the new one has no cache of this context. omp compacts it first, then sends."
+		},
+		"rows": {
+			"context": "Context",
+			"threshold": "Triggers at",
+			"fallback": "If it fails"
+		}
+	},
 	"mode": {
 		"compacting": "Compacting…",
 		"goal": "Goal",

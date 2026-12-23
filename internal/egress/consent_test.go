@@ -20,8 +20,9 @@ import (
 
 // consentFake 是可在测试中途改动的同意记录。
 type consentFake struct {
-	mu  sync.Mutex
-	ids map[string]bool
+	mu   sync.Mutex
+	ids  map[string]bool
+	down bool // 读不到同意记录
 }
 
 func newConsent(ids ...string) *consentFake {
@@ -46,6 +47,9 @@ func (f fakeR) AIConsent(recipient string) error {
 	}
 	f.consent.mu.Lock()
 	defer f.consent.mu.Unlock()
+	if f.consent.down {
+		return &aiconsent.UnavailableError{Recipient: recipient, Err: context.DeadlineExceeded}
+	}
 	if !f.consent.ids[recipient] {
 		return &aiconsent.DeniedError{Recipient: recipient}
 	}
@@ -144,6 +148,47 @@ func TestLLMRouteRequiresConsent(t *testing.T) {
 	resp = call("gw.m1")
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.EqualValues(t, 1, bCount.Load())
+}
+
+// 读不到同意记录：模型路由与正向代理（http 转发、CONNECT）都回 503、一个字节也不外发；模型路由的错误码与「没有同意」分开。
+func TestConsentUnavailable(t *testing.T) {
+	up, upCount := countingServer(t)
+	consent := newConsent("model:gw@a.example.com", aiconsent.WebRecipientID)
+	consent.down = true
+	h := NewHandler("orb-x", fakeR{pol: Policy{Routes: map[string]Route{"gw": {Origin: "http://a.example.com"}}}, consent: consent})
+	h.transport = redirectTransport(map[string]string{"a.example.com:80": up.Listener.Addr().String()})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	resp := do(t, "POST", srv.URL+"/llm/gw/v1/chat/completions", nil)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	var body struct {
+		Error struct{ Type, Code, Recipient string }
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, aiconsent.CodeUnavailable, body.Error.Code)
+	assert.Equal(t, aiconsent.CodeUnavailable, body.Error.Type)
+	assert.Equal(t, "model:gw@a.example.com", body.Error.Recipient)
+
+	var dials atomic.Int32
+	prev := webTestDial
+	webTestDial = func(ctx context.Context, _ string) (net.Conn, error) {
+		dials.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, "tcp", up.Listener.Addr().String())
+	}
+	t.Cleanup(func() { webTestDial = prev })
+	web := httptest.NewServer(NewHandler("coord", fakeR{pol: Policy{NoGit: true, Web: &WebPolicy{}}, consent: consent}))
+	defer web.Close()
+	for _, req := range []string{
+		"GET http://web.example.com/ HTTP/1.1\r\nHost: web.example.com\r\nConnection: close\r\n\r\n",
+		"CONNECT web.example.com:443 HTTP/1.1\r\nHost: web.example.com:443\r\n\r\n",
+	} {
+		code, _, conn := rawProxy(t, web.URL, req)
+		_ = conn.Close()
+		assert.Equal(t, http.StatusServiceUnavailable, code, req)
+	}
+	assert.Zero(t, dials.Load())
+	assert.Zero(t, upCount.Load())
 }
 
 // Resolver 没有接上同意来源（nil）时一律拒绝；Provider 为空时按路由键算接收方；本机上游不问同意。
