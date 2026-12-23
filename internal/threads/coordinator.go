@@ -363,6 +363,9 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 		if first {
 			prompt := map[string]any{"type": "prompt", "message": p.Prompt}
 			if len(p.Images) > 0 {
+				if err := CheckWithheld(ctx, q, "", imageRefs(p.Images)); err != nil {
+					return err
+				}
 				prompt["images"] = p.Images
 			}
 			frame, _ := json.Marshal(prompt)

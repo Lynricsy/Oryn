@@ -6,10 +6,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import type { ChatImageOrigin } from "../../lib/chat-image-origin";
 import {
 	resetComposerDrafts,
 	takeComposerFiles,
 } from "../../state/composer-drafts";
+import { fileOrigin } from "../../state/withheld";
 import type * as AnnotateLib from "../composer/image-annotate";
 import { ImageViewer } from "./ImageViewer";
 
@@ -111,5 +113,62 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 	it("不在线程页：没有标注入口", () => {
 		mount("/settings");
 		expect(annotateBtn()).toBeNull();
+	});
+
+	it("聊天大图：副本带着它是哪个附件；分不清时带候选与图的内容，说明不许诺全部拦住", async () => {
+		const SUM = "ab".repeat(32);
+		const annotate = async (origin: ChatImageOrigin) => {
+			const view = render(
+				<MemoryRouter initialEntries={[`/t/${A}`]}>
+					<Routes>
+						<Route
+							path="t/:threadId"
+							element={
+								<ImageViewer
+									images={[
+										{ src: `/api/v1/blobs/${SUM}`, alt: "图片 1", origin },
+									]}
+									onClose={() => undefined}
+								/>
+							}
+						/>
+					</Routes>
+				</MemoryRouter>,
+			);
+			fireEvent.click(annotateBtn() as HTMLElement);
+			const canvas = await screen.findByTestId("annotator-canvas");
+			vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+				new DOMRect(0, 0, 20, 10),
+			);
+			fireEvent.pointerDown(canvas, { button: 0, clientX: 1, clientY: 1 });
+			fireEvent.pointerUp(canvas, { button: 0, clientX: 15, clientY: 8 });
+			const note = screen.getByTestId("annotator-origin").textContent;
+			fireEvent.click(
+				screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+			);
+			let files: File[] = [];
+			await waitFor(() => {
+				files = takeComposerFiles(A);
+				expect(files).toHaveLength(1);
+			});
+			view.unmount();
+			return { note, origin: fileOrigin(files[0] as File) };
+		};
+		const known = await annotate({ id: "att_1" });
+		expect(known.origin).toEqual({
+			refs: ["att_1"],
+			redacted: true,
+			image: SUM,
+		});
+		expect(known.note).toContain(i18n.t("imageAnnotator.redactedNote"));
+		const unsure = await annotate({ near: ["att_1", "att_2"] });
+		expect(unsure.origin).toEqual({
+			refs: [],
+			redacted: true,
+			image: SUM,
+			near: ["att_1", "att_2"],
+		});
+		expect(unsure.note).toContain(i18n.t("imageAnnotator.redactedUnknownNote"));
+		expect(unsure.note).not.toContain(i18n.t("imageAnnotator.redactedNote"));
 	});
 });

@@ -10,6 +10,7 @@ export function LostText({
 	message,
 	text,
 	onDone,
+	sensitive = false,
 	testId,
 }: {
 	threadId: string;
@@ -17,6 +18,8 @@ export function LostText({
 	text: string;
 	/** 已放进输入框或不要了 */
 	onDone: () => void;
+	/** 内容可能是密码、密钥：输入框会明文同步到服务端，只给复制和丢弃 */
+	sensitive?: boolean;
 	testId: string;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -31,15 +34,17 @@ export function LostText({
 				{text}
 			</p>
 			<div className="flex flex-wrap items-center gap-1.5">
-				<Button
-					size="sm"
-					onClick={() => {
-						insertIntoComposer(threadId, text);
-						onDone();
-					}}
-				>
-					{t("queue.lostToComposer")}
-				</Button>
+				{!sensitive && (
+					<Button
+						size="sm"
+						onClick={() => {
+							insertIntoComposer(threadId, text);
+							onDone();
+						}}
+					>
+						{t("queue.lostToComposer")}
+					</Button>
+				)}
 				<CopyButton text={text} />
 				<Button size="sm" variant="ghost" onClick={onDone}>
 					{t("queue.lostDiscard")}

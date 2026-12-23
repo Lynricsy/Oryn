@@ -313,7 +313,7 @@ func (s *Service) Open(ctx context.Context, id string) (*os.File, db.Attachment,
 	return f, a, err
 }
 
-// List 返回线程的附件（按上传时间）；线程不存在 → thread_not_found。
+// List 返回线程能用的附件，含 fork 时继承的（按上传时间）；线程不存在 → thread_not_found。
 func (s *Service) List(ctx context.Context, threadID string) ([]db.Attachment, error) {
 	if _, err := s.st.Q.GetThread(ctx, threadID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -321,7 +321,7 @@ func (s *Service) List(ctx context.Context, threadID string) ([]db.Attachment, e
 		}
 		return nil, err
 	}
-	return s.st.Q.ListAttachmentsByThread(ctx, &threadID)
+	return s.st.Q.ListUsableAttachments(ctx, threadID)
 }
 
 // Delete 删除附件的行与文件；已绑定且所在 orb 可用时尽力删除 orb 内的投递副本（不唤醒）。
@@ -346,7 +346,8 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteThread 删除线程的全部附件（线程行删除之前调用；行随线程级联删除，这里先删文件）。
+// DeleteThread 删除线程的全部附件（线程行删除之前调用；行随线程级联删除，这里先删文件）。由它 fork 出来的线程
+// 随之不能再用这些附件，不可发送的记录留给它们（迁移 0160）。
 func (s *Service) DeleteThread(ctx context.Context, threadID string) error {
 	list, err := s.st.Q.ListAttachmentsByThread(ctx, &threadID)
 	if err != nil {
@@ -422,7 +423,13 @@ func (s *Service) CheckUnbound(ctx context.Context, threadID string, list []stri
 			return err
 		}
 		if a.ThreadID != nil && *a.ThreadID != threadID {
-			return errf(CodeAttachNotFound, "attachment %s not found", id)
+			inherited, err := s.st.Q.HasAttachmentGrant(ctx, db.HasAttachmentGrantParams{ThreadID: threadID, AttachmentID: id})
+			if err != nil {
+				return err
+			}
+			if !inherited {
+				return errf(CodeAttachNotFound, "attachment %s not found", id)
+			}
 		}
 	}
 	return threads.CheckWithheld(ctx, s.st.Q, threadID, list)

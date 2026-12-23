@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -166,6 +168,8 @@ func (s *Server) me(ctx context.Context, p auth.Principal) (apigen.Me, error) {
 			me.Auth.DeviceID = new(p.DeviceID)
 		}
 	}
+	sum := sha256.Sum256([]byte("session-tag:" + p.ID))
+	me.Auth.SessionTag = new(hex.EncodeToString(sum[:8]))
 	o, err := s.Store.Q.GetOwner(ctx)
 	if err == nil {
 		me.DisplayName, me.CreatedAt = o.DisplayName, o.CreatedAt

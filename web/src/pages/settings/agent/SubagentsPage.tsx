@@ -4,7 +4,7 @@
  * - 自定义 agent 是 `agents/*.md`：名字以 frontmatter `name` 为准，Core 只加载同时有 `name` 与 `description` 的定义
  *   （`discovery/helpers.ts` 的 `parseAgentFields`）。表单字段对应 Core 认的 frontmatter，未列出的键原样保留；
  * - 每行都能启停（`task.disabledAgents`）；「设置」对话框里设模型覆盖（`task.agentModelOverrides.<agent>`）与改头像。
- * 编辑框的保存基线在打开时冻结（同 MarkdownCollection 的 EntryDialog）：之后文件在别处被改，保存一律冲突，
+ * 编辑框的关闭规则与保存基线同 MarkdownCollection 的 EntryDialog：打开之后文件在别处被改，保存一律冲突，
  * 只能「载入最新内容」后重做，不会静默覆盖。
  */
 import { useQueryClient } from "@tanstack/react-query";
@@ -64,6 +64,7 @@ import {
 	Reveal,
 } from "../../../components/ui/workbench";
 import i18n from "../../../i18n";
+import { useDialogDraft } from "../../../lib/dialog-draft";
 import {
 	parseFrontmatter,
 	stringifyFrontmatter,
@@ -587,6 +588,7 @@ export default function SubagentsPage(): ReactNode {
 					taken={taken}
 					roles={roles}
 					onReload={() => setEditKey((k) => k + 1)}
+					onCreated={setEditing}
 					onClose={() => setEditing(null)}
 				/>
 			)}
@@ -660,6 +662,7 @@ function AgentDialog({
 	taken,
 	roles,
 	onReload,
+	onCreated,
 	onClose,
 }: {
 	/** null = 新建 */
@@ -669,12 +672,14 @@ function AgentDialog({
 	taken: ReadonlySet<string>;
 	roles: readonly string[];
 	onReload(): void;
+	/** 新建的 agent 已写下而对话框还留着：此后按编辑它处理 */
+	onCreated(agent: CustomAgent): void;
 	onClose(): void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const actions = useAgentFileActions();
-	// 基线与表单一起冻结：保存只在文件仍是打开时的原文时写入，冲突后再点保存仍会冲突，不会静默覆盖。
-	const [base] = useState(text);
+	// 基线与表单一起冻结：保存只在文件仍是打开时（或本对话框上次存下）的原文时写入，冲突后再点保存仍会冲突，不会静默覆盖。
+	const [base, setBase] = useState(text);
 	const original = useMemo(
 		() =>
 			agent && base !== null ? parseAgent(agent.path, agent.stem, base) : null,
@@ -690,6 +695,9 @@ function AgentDialog({
 	const [showErrors, setShowErrors] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
+	const draft = { name, form, body, raw };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 
 	const creating = agent === null;
 	const trimmed = name.trim();
@@ -736,18 +744,24 @@ function AgentDialog({
 			);
 		try {
 			await actions.write(path, out, creating ? null : base);
-			onClose();
 		} catch (e) {
 			setError(e);
 			setBusy(false);
+			return;
 		}
+		if (settle(draft)) return;
+		setBase(out);
+		setSaved(draft);
+		setBusy(false);
+		if (creating) onCreated(parseAgent(path, trimmed, out));
 	};
 
 	return (
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={
 				creating
 					? t("agentPages.subagents.newTitle")
@@ -755,7 +769,7 @@ function AgentDialog({
 			}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
@@ -778,11 +792,13 @@ function AgentDialog({
 			>
 				{raw !== null ? (
 					<>
-						<Callout tone="warn">
-							{t("agentPages.frontmatterRaw", {
-								reason: original?.error ?? "",
-							})}
-						</Callout>
+						{original?.error && (
+							<Callout tone="warn">
+								{t("agentPages.frontmatterRaw", {
+									reason: original.error,
+								})}
+							</Callout>
+						)}
 						<CodeField tall value={raw} path={path} onChange={setRaw} />
 					</>
 				) : (
@@ -793,7 +809,8 @@ function AgentDialog({
 						>
 							<TextInput
 								value={name}
-								readOnly={!creating && Boolean(original?.name)}
+								// 保存请求发出后名字就定了
+								readOnly={(!creating && Boolean(original?.name)) || busy}
 								disabled={!creating && Boolean(original?.name)}
 								autoFocus={creating}
 								aria-invalid={showErrors && nameError !== null}

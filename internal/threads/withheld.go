@@ -147,6 +147,10 @@ func (w *withheldWriter) describe(ctx context.Context, f *lineageFamily, mark st
 		return r, nil
 	}
 	r.At, r.Name = c.CreatedAt, c.Name
+	if c.Scope != w.scope && c.Scope != HomeComposerID {
+		// 另一条线程里画的（fork 的另一边）：看不到那份副本时只说有过这次打码，不给名字
+		r.Name, r.Elsewhere = "", new(true)
+	}
 	for _, e := range f.edges {
 		if e.Kind != lineageSame || e.Scope != c.Scope || e.Child != c.Child || e.Parent == e.Child {
 			continue
@@ -154,7 +158,7 @@ func (w *withheldWriter) describe(ctx context.Context, f *lineageFamily, mark st
 		if a, err := w.access(ctx, e.Parent); err != nil {
 			return r, err
 		} else if a == refUsable {
-			r.Ref = &e.Parent
+			r.Ref, r.Name, r.Elsewhere = &e.Parent, c.Name, nil
 			break
 		}
 	}
@@ -174,7 +178,7 @@ func (in WithheldInput) check() error {
 	switch {
 	case !composerDeviceRE.MatchString(in.Device):
 		return errf(CodeInvalidComposerDraft, "device must be 1-64 characters of [A-Za-z0-9_-]")
-	case len(in.Refs) == 0 || len(in.Refs) > maxWithheldRefs || slices.ContainsFunc(in.Refs, func(r string) bool { return !withheldRefRE.MatchString(r) }):
+	case len(in.Refs) == 0 || len(in.Refs) > maxWithheldRefs || slices.ContainsFunc(in.Refs, func(r string) bool { return !withheldRefRE.MatchString(r) || isContentRef(r) }):
 		return errf(CodeInvalidComposerDraft, "refs must be 1-64 attachment ids or draft item keys")
 	case len(in.Marks) == 0 || len(in.Marks) > maxWithheldMarks || slices.ContainsFunc(in.Marks, func(m string) bool { return !withheldMarkRE.MatchString(m) }):
 		return errf(CodeInvalidComposerDraft, "marks must be 1-64 strings of [A-Za-z0-9:_-]")
@@ -232,6 +236,13 @@ func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device 
 		if isAttachmentRef(n.ref) {
 			if a, err := s.st.Q.GetAttachment(ctx, n.ref); err == nil && a.ThreadID != nil {
 				scopes[*a.ThreadID] = true
+			}
+			forks, err := s.st.Q.ListAttachmentGrantees(ctx, n.ref)
+			if err != nil {
+				slog.Warn("threads: 读取继承附件的线程失败", "attachment", n.ref, "err", err)
+			}
+			for _, id := range forks {
+				scopes[id] = true
 			}
 		}
 	}
@@ -308,7 +319,7 @@ func (w *withheldWriter) touch(scope, ref string) {
 
 // add 给一个版本记上标记；它已经有这个标记（包括撤销过的）时没有变化。st 是照抄来的恢复状态时留下同样的墓碑。
 func (w *withheldWriter) add(ctx context.Context, scope, ref, mark string, st markState) error {
-	p := db.AddWithheldMarkParams{Scope: scope, ThreadID: withheldScope(scope), Ref: ref, Mark: mark, Rev: st.rev, Now: w.now}
+	p := db.AddWithheldMarkParams{Scope: scope, Ref: ref, Mark: mark, Rev: st.rev, Now: w.now}
 	if st.released {
 		p.Released = 1
 	} else {
@@ -483,7 +494,7 @@ const (
 	refForeign           // 属于别的对话
 )
 
-// access 判断这个输入框能不能动 ref：线程附件须已绑定到本线程或还没绑定（首页与新线程只能动没绑定的），库文件须属于本对话、
+// access 判断这个输入框能不能动 ref：线程附件须已绑定到本线程、由 fork 继承来或还没绑定（首页与新线程只能动没绑定的），库文件须属于本对话、
 // 还没有归属或已共享；附件条目的 key 只在本输入框内有意义，总是可以。
 func (w *withheldWriter) access(ctx context.Context, ref string) (refAccess, error) {
 	var owner *string
@@ -506,6 +517,15 @@ func (w *withheldWriter) access(ctx context.Context, ref string) (refAccess, err
 		return refMissing, err
 	case owner == nil || *owner == w.scope || shared:
 		return refUsable, nil
+	}
+	if isAttachmentRef(ref) {
+		ok, err := w.q.HasAttachmentGrant(ctx, db.HasAttachmentGrantParams{ThreadID: w.scope, AttachmentID: ref})
+		if err != nil {
+			return refMissing, err
+		}
+		if ok {
+			return refUsable, nil
+		}
 	}
 	return refForeign, nil
 }

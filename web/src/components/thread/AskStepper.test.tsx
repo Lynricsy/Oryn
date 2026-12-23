@@ -15,13 +15,13 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import type { AskQuestion, ExtensionUiRequestOf } from "../../omp/types";
-import { answerUi } from "../../state/actions";
+import { sendAskAnswer } from "../../state/ask-send";
 import { QuickAnswerOverlay } from "../attention/QuickAnswerOverlay";
 import { UiRequestCard } from "./UiRequestCard";
 
-vi.mock("../../state/actions", async (importOriginal) => ({
+vi.mock("../../state/ask-send", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	answerUi: vi.fn(),
+	sendAskAnswer: vi.fn(),
 }));
 
 const QUESTIONS: AskQuestion[] = [
@@ -42,7 +42,7 @@ const QUESTIONS: AskQuestion[] = [
 let seq = 0;
 let reqId = "";
 beforeEach(() => {
-	vi.mocked(answerUi).mockClear();
+	vi.mocked(sendAskAnswer).mockClear();
 	reqId = `ask-${seq++}`;
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -95,7 +95,7 @@ describe("多问题 ask 分步填写", () => {
 		expect(radio("Postgres")).toBeChecked();
 		click("下一步");
 		expect(custom()).toHaveValue("BSD");
-		expect(answerUi).not.toHaveBeenCalled();
+		expect(sendAskAnswer).not.toHaveBeenCalled();
 	});
 
 	it("汇总页点一项回去改，改完回到汇总并聚焦那一项，最后只提交一次", () => {
@@ -108,9 +108,9 @@ describe("多问题 ask 分步填写", () => {
 		const item = screen.getByRole("button", { name: /用哪个数据库/ });
 		expect(item).toHaveTextContent("Postgres");
 		expect(item).toHaveFocus();
-		expect(answerUi).not.toHaveBeenCalled();
+		expect(sendAskAnswer).not.toHaveBeenCalled();
 		click("提交");
-		expect(vi.mocked(answerUi).mock.calls).toEqual([
+		expect(vi.mocked(sendAskAnswer).mock.calls).toEqual([
 			[
 				"T-steps",
 				{

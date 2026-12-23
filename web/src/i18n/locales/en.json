@@ -1437,6 +1437,10 @@
 			"hint": "Number keys to choose, Enter to continue"
 		},
 		"formTitle": "Please fill in",
+		"answerSending": "Waiting for the server to confirm. If the connection dropped, this is resent automatically once it is back, never twice.",
+		"answerFailed": "Your answer was not delivered: {{reason}}. Everything you wrote is still here; you can retry.",
+		"answerUnsent": "Your last submission was not delivered. What you wrote is still here; please submit again.",
+		"lostUnsure": "“{{title}}” has ended. We could not confirm whether your answer was delivered.",
 		"lostAnswer": "“{{title}}” was answered elsewhere, withdrawn or expired. Your answer was not submitted.",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
@@ -2380,6 +2384,7 @@
 		"useRecoveryCode": "Use a recovery code"
 	},
 	"errors": {
+		"project_changed": "The project was just changed elsewhere. Save again",
 		"rate_limited": "Too many attempts — please try again shortly",
 		"rate_limited_after": "Too many attempts — try again in {{s}}s",
 		"unauthorized": "Your session has expired — please sign in again",
@@ -6193,6 +6198,9 @@
 			"failedClosed": "Your change to the page element wasn't saved: {{reason}}. Enter select mode to retry.",
 			"pick": "Click an element on the page to edit it",
 			"fill": "Apply to selected element",
+			"waiting": "Your last change is still saving. You can continue in a moment.",
+			"fillStale": "The selected element is from an older version. Select it again on the page before applying.",
+			"fillUnsaved": "The selected element has unsaved changes that this would overwrite. Resolve those first, or select another element.",
 			"retry": "Retry",
 			"discard": "Discard",
 			"title": "Edit element",
@@ -6250,6 +6258,8 @@
 		},
 		"comments": {
 			"failedOther": "The comment wasn't sent: {{reason}}",
+			"failedClosed": "The comment wasn't sent: {{reason}}. Go back to the artifact to resend it.",
+			"resend": "Resend",
 			"copyBody": "Copy comment",
 			"title": "Comments",
 			"tabHistory": "History",
@@ -6982,10 +6992,11 @@
 			"plain": "“{{name}}” isn't redacted, but the same image was. If you confirm, only the version labelled “This version” below is sent, exactly as shown.",
 			"partial": "“{{name}}” is redacted, but the same image was also redacted elsewhere. Compare what each version hides: this one may still show what the other hides.",
 			"unfinished": "A redaction of this image wasn't finished, so it's unknown what it was meant to hide. Finish it, or discard that redaction.",
-			"unsure": "“{{name}}” has a name close to the redacted image and no record of where it came from. Check that the image below shows nothing you meant to hide.",
+			"unsure": "“{{name}}” may be the same picture as one you redacted, but there is no reliable record of where it came from. Make sure nothing below needs hiding.",
 			"this": "This version",
 			"other": "Other redacted version ({{time}})",
 			"gone": "This image was deleted, so what it hid can't be shown",
+			"elsewhere": "Another conversation this image came from has one more redaction; it can't be shown here",
 			"unfinishedAt": "A redaction wasn't finished ({{time}})",
 			"abandon": "Discard this redaction",
 			"redact": "Go back and redact",
@@ -9024,6 +9035,15 @@
 			"usage_one": "Last 7 days {{cost}} · {{count}} turn",
 			"usage_other": "Last 7 days {{cost}} · {{count}} turns"
 		}
+	},
+	"fieldConflict": {
+		"title": "“{{label}}” was also changed elsewhere. Pick one before saving",
+		"theirs": "Changed elsewhere to",
+		"empty": "(empty)",
+		"on": "On",
+		"off": "Off",
+		"takeTheirs": "Use theirs",
+		"keepMine": "Keep mine"
 	},
 	"projectSettings": {
 		"title": "Settings",
@@ -11623,7 +11643,10 @@
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
 	},
 	"leaveGuard": {
-		"leave": "Leave"
+		"leave": "Leave",
+		"dialogTitle": "Discard unsaved changes?",
+		"dialogBody": "What you wrote here hasn't been saved. Closing will lose it.",
+		"dialogDiscard": "Discard and close"
 	},
 	"hostOpen": {
 		"stayed": "Nothing was opened. This page stays as it was."
@@ -11837,6 +11860,9 @@
 		"useOriginal": "Use the one I picked",
 		"partial": "{{name}} was added to the draft, but it doesn't include every redaction of this image, so it won't be sent yet. Choose Review on the attachment strip",
 		"resumes": "The last redaction of this image wasn't finished and what you drew wasn't kept. Cover everything you meant to hide; finishing now completes it.",
+		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked.",
+		"sourceAmbiguous": "Couldn't tell which attachment this image is. Every image it might be is held back for now; review and confirm them once they are in the composer",
+		"sourceUnmatched": "Couldn't find the attachment for this image, so only the one you annotated is blocked. If the same image exists elsewhere, redact or remove it there too",
 		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent.",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
 		"appendedRedacted": "The draft just switched to the other device's version. The redacted copy was added at the end, and unredacted versions of this image won't be sent"

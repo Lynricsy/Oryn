@@ -11119,6 +11119,8 @@ export interface components {
                 kind: "web" | "device" | "recovery";
                 /** @description 设备令牌鉴权时为该设备；App 会话（`kind = web` 且由设备换取）时同样给出 */
                 deviceId?: components["schemas"]["DeviceId"];
+                /** @description 当前登录会话的标识（会话 id 的单向哈希，不能用来登录）；重新登录后会变。客户端据此丢掉上一个会话留在本机的内容 */
+                sessionTag?: string;
             };
             passkeyCount?: number;
             /** @description 已启用密码 + TOTP 登录 */
@@ -11513,6 +11515,11 @@ export interface components {
         };
         /** @description 只修改出现的字段；可选字符串字段传空串表示清除 */
         ProjectPatch: {
+            /**
+             * Format: int64
+             * @description 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+             */
+            ifUpdatedAt?: number;
             name?: string;
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;
@@ -16900,8 +16907,12 @@ export interface components {
         ComposerDerivationInput: {
             /** @description 副本的附件条目 key */
             child: string;
-            /** @description 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片 */
+            /** @description 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片，由 `image` 认 */
             parents: string[];
+            /** @description 来源是聊天里的图片时，它的字节的 sha256。服务端据此在对话记录里找它是哪个附件，并认出之后放回输入框的同一张图 */
+            image?: string;
+            /** @description 与 `image` 同一条消息、可能就是它的附件或文件库文件 id。对不上是哪一个时，打码后它们都先不发送、由主人确认；不属于这个输入框的忽略 */
+            near?: string[];
             /** @description 副本里画了打码 */
             redacted: boolean;
             /** @description 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替 */
@@ -16937,6 +16948,8 @@ export interface components {
             name: string;
             /** @description 打码副本的附件或文件库文件 id；已删除、不属于这个输入框时省略 */
             ref?: string;
+            /** @description 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空 */
+            elsewhere?: boolean;
         };
         /** @description 确认没有生效（`withheld_changed`）：确认框打开之后这张图又有过打码 */
         WithheldChangedError: {
@@ -16948,6 +16961,11 @@ export interface components {
         WithheldAttachments: {
             /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
             redactions: components["schemas"]["WithheldRedaction"][];
+            /**
+             * @description 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+             * @enum {string}
+             */
+            source?: "source_matched" | "source_ambiguous" | "source_unmatched";
             /**
              * Format: int64
              * @description 记录的版本，只增不减；客户端丢弃比手上旧的
@@ -20096,6 +20114,8 @@ export interface components {
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
          *     `extension_ui_response` 先到先得：只有对应请求仍待答且应答已成功交给 agent（或在 orb 暂停时入队）才广播 `ui.resolved`。
+         *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
+         *     `ui_resolved`）。没等到回执时用同一个 `key` 重发：请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {
             /**
@@ -20104,6 +20124,10 @@ export interface components {
              */
             type: "ui.response";
             threadId: components["schemas"]["ThreadId"];
+            /** @description 客户端侧请求 id（仅在本连接内唯一）；省略 = 不要回执 */
+            id?: string;
+            /** @description 这次作答的幂等键 */
+            key?: string;
             frame: components["schemas"]["OmpFrame"];
         };
         WsClientPing: {
@@ -20203,6 +20227,11 @@ export interface components {
              */
             continues?: "goal" | "loop";
         };
+        UiAnswerRecord: {
+            requestId: string;
+            /** @description 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略 */
+            key?: string;
+        };
         /** @description 线程实时缓冲（只含未被条目覆盖的部分） */
         AgentLiveState: {
             status: components["schemas"]["AgentStatus"];
@@ -20215,6 +20244,8 @@ export interface components {
             queue?: components["schemas"]["OmpFrame"];
             /** @description 未应答的 `extension_ui_request` 帧 */
             pendingUi: components["schemas"]["OmpFrame"][];
+            /** @description 最近被受理的作答（最多 64 条，旧的在前，控制面重启后为空）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略 */
+            answeredUi?: components["schemas"]["UiAnswerRecord"][];
             /** @description 扩展当前的展示类 UI：`setStatus` / `setWidget` 每个 key 最新的 `extension_ui_request` 帧，按到达顺序（空内容的 key 已移除）；agent 重启或 `live.reset` 时清空 */
             displayUi?: components["schemas"]["OmpFrame"][];
             /** @description 未决的 `plan_proposal` 帧 */

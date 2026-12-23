@@ -969,6 +969,10 @@ export class MockServer {
 	/** runner（M11b）：列表、新建、删除；它们的常驻 orb 在 `orbs` 里（`kind: "runner"`）。 */
 	readonly runners: Schemas["Runner"][] = fixtureRunners.map((r) => ({ ...r }));
 	readonly pendingUi = new Map<string, Json[]>();
+	readonly answeredUi = new Map<
+		string,
+		{ requestId: string; key?: string }[]
+	>();
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
@@ -2719,8 +2723,13 @@ export class MockServer {
 			const cur = this.projects[i];
 			if (!cur) return json({ code: "not_found", message: "project" }, 404);
 			if (m === "PATCH") {
-				const { archived, githubListen, ...b } =
+				const { archived, githubListen, ifUpdatedAt, ...b } =
 					(await body()) as Schemas["ProjectPatch"];
+				if (ifUpdatedAt !== undefined && ifUpdatedAt !== cur.updatedAt)
+					return json(
+						{ code: "project_changed", message: "项目刚在别处改过" },
+						409,
+					);
 				const bad =
 					badGitPair(b.gitAuthorName, b.gitAuthorEmail) ??
 					badWarmOrbs(b.warmOrbs);
@@ -2742,7 +2751,10 @@ export class MockServer {
 						},
 						400,
 					);
-				const next: Project = { ...cur, updatedAt: Date.now() };
+				const next: Project = {
+					...cur,
+					updatedAt: Math.max(Date.now(), cur.updatedAt + 1),
+				};
 				for (const [k, v] of Object.entries(b)) {
 					const key = k as keyof Project;
 					// 空串清除；null（agentAutoResume）改回继承
@@ -3573,9 +3585,11 @@ export class MockServer {
 			}
 			if (composerMatch[3] === "derivations") {
 				const b = (await body()) as Schemas["ComposerDerivationInput"];
-				return this.changeWithheld(tid, b.device, b.parents, () =>
-					this.withheld.derive(b, tid),
-				);
+				let source: Schemas["WithheldAttachments"]["source"];
+				const res = this.changeWithheld(tid, b.device, b.parents, () => {
+					source = this.withheld.derive(b, tid);
+				});
+				return res.ok ? json({ ...(await res.json()), source }) : res;
 			}
 			if (composerMatch[3]) {
 				const b = (await body()) as Schemas["WithheldAttachmentsInput"];
@@ -5617,6 +5631,7 @@ export class MockServer {
 						turn: this.turnOf(t),
 						state: this.states.get(threadId),
 						pendingUi: this.pendingUi.get(threadId) ?? [],
+						answeredUi: this.answeredUi.get(threadId),
 						planProposal: this.planProposals.get(threadId),
 						subagents: [],
 						live: this.liveFrames.get(threadId) ?? [],
@@ -5708,7 +5723,36 @@ export class MockServer {
 				}
 				const reqId = String(frame.id ?? "");
 				const list = this.pendingUi.get(threadId) ?? [];
-				if (!list.some((r) => r.id === reqId)) return; // 已被别人先答
+				const key = typeof msg.key === "string" ? msg.key : undefined;
+				const answered = this.answeredUi.get(threadId) ?? [];
+				const reply = (ok: boolean) => {
+					if (typeof msg.id !== "string") return;
+					socket.deliver(
+						ok
+							? {
+									type: "res",
+									threadId,
+									id: msg.id,
+									response: {
+										type: "response",
+										command: "extension_ui_response",
+										success: true,
+									},
+								}
+							: {
+									type: "error",
+									code: "ui_resolved",
+									message: "ui request already resolved",
+									threadId,
+									id: msg.id,
+								},
+					);
+				};
+				if (!list.some((r) => r.id === reqId)) {
+					reply(answered.some((a) => a.requestId === reqId && a.key === key));
+					return;
+				}
+				this.answeredUi.set(threadId, [...answered, { requestId: reqId, key }]);
 				this.pendingUi.set(
 					threadId,
 					list.filter((r) => r.id !== reqId),
@@ -5720,6 +5764,7 @@ export class MockServer {
 				this.waiters.get(reqId)?.(frame);
 				this.waiters.delete(reqId);
 				this.refreshThreadState(threadId);
+				reply(true);
 				return;
 			}
 			case "term.watch": {

@@ -6656,6 +6656,27 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WithheldAttachmentsSource.
+const (
+	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
+	SourceMatched   WithheldAttachmentsSource = "source_matched"
+	SourceUnmatched WithheldAttachmentsSource = "source_unmatched"
+)
+
+// Valid indicates whether the value is a known member of the WithheldAttachmentsSource enum.
+func (e WithheldAttachmentsSource) Valid() bool {
+	switch e {
+	case SourceAmbiguous:
+		return true
+	case SourceMatched:
+		return true
+	case SourceUnmatched:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkItemCreatedBy.
 const (
 	WorkItemCreatedByBot   WorkItemCreatedBy = "bot"
@@ -8620,6 +8641,9 @@ type AgentIdentity struct {
 
 // AgentLiveState 线程实时缓冲（只含未被条目覆盖的部分）
 type AgentLiveState struct {
+	// AnsweredUI 最近被受理的作答（最多 64 条，旧的在前，控制面重启后为空）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略
+	AnsweredUI []UIAnswerRecord `json:"answeredUi,omitempty"`
+
 	// ComposerPrediction 最近一次 `oryn_composer_prediction` 帧的 `choices`（下一条消息预测，按可能性从高到低）；没有预测、新回合开始（`agent_start`）、agent 重启或 `live.reset` 时省略
 	ComposerPrediction []string `json:"composerPrediction,omitempty"`
 
@@ -11948,13 +11972,19 @@ type ComposerDerivationInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Image 来源是聊天里的图片时，它的字节的 sha256。服务端据此在对话记录里找它是哪个附件，并认出之后放回输入框的同一张图
+	Image *string `json:"image,omitempty"`
+
 	// Marks 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替
 	Marks []string `json:"marks,omitempty"`
 
 	// Name 副本的文件名
 	Name string `json:"name"`
 
-	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片
+	// Near 与 `image` 同一条消息、可能就是它的附件或文件库文件 id。对不上是哪一个时，打码后它们都先不发送、由主人确认；不属于这个输入框的忽略
+	Near []string `json:"near,omitempty"`
+
+	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片，由 `image` 认
 	Parents []string `json:"parents"`
 
 	// Redacted 副本里画了打码
@@ -15863,6 +15893,9 @@ type Me struct {
 		// DeviceID 设备令牌鉴权时为该设备；App 会话（`kind = web` 且由设备换取）时同样给出
 		DeviceID *DeviceID  `json:"deviceId,omitempty"`
 		Kind     MeAuthKind `json:"kind"`
+
+		// SessionTag 当前登录会话的标识（会话 id 的单向哈希，不能用来登录）；重新登录后会变。客户端据此丢掉上一个会话留在本机的内容
+		SessionTag *string `json:"sessionTag,omitempty"`
 	} `json:"auth"`
 
 	// CreatedAt UTC 毫秒时间戳
@@ -18692,7 +18725,10 @@ type ProjectPatch struct {
 	GithubListen *GitHubListen `json:"githubListen,omitempty"`
 
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
-	Icon         *string `json:"icon,omitempty"`
+	Icon *string `json:"icon,omitempty"`
+
+	// IfUpdatedAt 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+	IfUpdatedAt  *int64  `json:"ifUpdatedAt,omitempty"`
 	Name         *string `json:"name,omitempty"`
 	RepoURL      *string `json:"repoUrl,omitempty"`
 	ResumeScript *string `json:"resumeScript,omitempty"`
@@ -22486,6 +22522,13 @@ type TotpEnrollment struct {
 	Secret string `json:"secret"`
 }
 
+// UIAnswerRecord defines model for UiAnswerRecord.
+type UIAnswerRecord struct {
+	// Key 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略
+	Key       *string `json:"key,omitempty"`
+	RequestID string  `json:"requestId"`
+}
+
 // UntrustedCredential 项目允许不可信线程使用的一项主人凭据（M38）
 type UntrustedCredential struct {
 	// Kind `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
@@ -22654,7 +22697,13 @@ type WithheldAttachments struct {
 
 	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
 	Rev int64 `json:"rev"`
+
+	// Source 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+	Source *WithheldAttachmentsSource `json:"source,omitempty"`
 }
+
+// WithheldAttachmentsSource 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+type WithheldAttachmentsSource string
 
 // WithheldAttachmentsInput defines model for WithheldAttachmentsInput.
 type WithheldAttachmentsInput struct {
@@ -22689,8 +22738,11 @@ type WithheldRedaction struct {
 	At int64 `json:"at"`
 
 	// Done 画完了、有一份打码副本；否则还没画完，可以放弃
-	Done bool   `json:"done"`
-	Mark string `json:"mark"`
+	Done bool `json:"done"`
+
+	// Elsewhere 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空
+	Elsewhere *bool  `json:"elsewhere,omitempty"`
+	Mark      string `json:"mark"`
 
 	// Name 打码副本的文件名；没画完时为空
 	Name string `json:"name"`
@@ -23235,9 +23287,17 @@ type WsClientTermWatchType string
 // WsClientUIResponse 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
 // 之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
 // `extension_ui_response` 先到先得：只有对应请求仍待答且应答已成功交给 agent（或在 orb 暂停时入队）才广播 `ui.resolved`。
+// 带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
+// `ui_resolved`）。没等到回执时用同一个 `key` 重发：请求已被这个 key 答掉就再回一次成功，不会重复下发。
 type WsClientUIResponse struct {
 	// Frame omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
 	Frame OmpFrame `json:"frame"`
+
+	// ID 客户端侧请求 id（仅在本连接内唯一）；省略 = 不要回执
+	ID *string `json:"id,omitempty"`
+
+	// Key 这次作答的幂等键
+	Key *string `json:"key,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//

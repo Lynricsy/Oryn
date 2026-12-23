@@ -396,6 +396,31 @@ func TestUIResponseRetainedUntilDelivered(t *testing.T) {
 	require.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, resp), ErrUIResolved)
 }
 
+// 没等到回执的客户端用同一个键重发：不重复下发，也不报「已被作答」；别的键照常被拒。快照带着受理过的键，刷新后也能确认。
+func TestUIResponseKeyedReplay(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	a := fakeAgent(4)
+	attach(th, a, apigen.AgentStatusReady)
+	pendingAsk(th, "ui-1")
+	pendingAsk(th, "ui-2")
+	resp := json.RawMessage(`{"type":"extension_ui_response","id":"ui-1","value":"a"}`)
+	other := json.RawMessage(`{"type":"extension_ui_response","id":"ui-2","value":"a"}`)
+
+	require.NoError(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-mine", resp))
+	require.NoError(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-mine", resp), "重发")
+	require.ErrorIs(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-other", resp), ErrUIResolved)
+	require.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, resp), ErrUIResolved)
+	require.NoError(t, f.s.UIResponse(f.ctx, th.id, other))
+	require.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, other), ErrUIResolved, "没带键的重发照旧被拒")
+	require.Error(t, f.s.UIResponseKeyed(f.ctx, th.id, "short", resp))
+	assert.Equal(t, []string{string(resp), string(other)}, sent(a), "只下发一次")
+	require.NoError(t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) {
+		assert.Equal(t, []UIAnswer{{RequestID: "ui-1", Key: "key-mine"}, {RequestID: "ui-2"}}, s.Agent.AnsweredUI)
+	}))
+}
+
 // agent 流已建立但仍在启动（扩展的 session_start 正等着对话框）：UI 应答直接写入流，而不是排队等 ready（OD1）。
 func TestUIResponseReachesStartingAgent(t *testing.T) {
 	f := newFixture(t, Config{})

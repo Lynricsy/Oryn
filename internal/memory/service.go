@@ -70,6 +70,8 @@ type Config struct {
 // Service 是记忆服务。
 type Service struct {
 	cfg Config
+	// settled 记着每个 mental model 上次补交刷新的时间，只由后台循环读写（见 SettleRefreshes）
+	settled map[settleKey]time.Time
 }
 
 // New 构造记忆服务。构造时清空上个进程留下的删除 hold（见 RecoverStaleModels），这发生在本进程
@@ -82,7 +84,7 @@ func New(cfg Config) *Service {
 		cfg.Now = time.Now
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
-	s := &Service{cfg: cfg}
+	s := &Service{cfg: cfg, settled: map[settleKey]time.Time{}}
 	if cfg.Q != nil {
 		if err := s.RecoverStaleModels(context.Background()); err != nil {
 			slog.Warn("清空上次退出时进行中的记忆删除 hold 失败", "err", err)

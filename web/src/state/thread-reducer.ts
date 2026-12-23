@@ -303,6 +303,8 @@ export interface ThreadViewState {
 	/** 已发出、等待服务端 `queue_update` 接管的本地乐观排队项。 */
 	optimisticQueue: OptimisticQueuedMessage[];
 	pendingUi: ExtensionUiRequest[];
+	/** 快照带来的、最近被受理的作答：确认刷新前提交的回答有没有送达 */
+	answeredUi: readonly { requestId: string; key?: string }[];
 	statuses: Record<string, string>;
 	widgets: Record<
 		string,
@@ -373,6 +375,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		queue: null,
 		queueItems: null,
 		optimisticQueue: [],
+		answeredUi: [],
 		pendingUi: [],
 		statuses: {},
 		widgets: {},
@@ -1636,6 +1639,7 @@ export function applySnapshot(
 			optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),
 		};
 	}
+	next = { ...next, answeredUi: snap.agent.answeredUi ?? [] };
 	for (const ui of snap.agent.pendingUi) {
 		if (isRecord(ui) && typeof ui.type === "string")
 			next = applyFrame(next, ui as OmpFrame);

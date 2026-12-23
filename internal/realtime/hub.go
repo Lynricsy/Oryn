@@ -629,8 +629,11 @@ func (c *conn) handle(m clientMsg) {
 		if !needThread() {
 			return
 		}
-		if err := c.h.svc.UIResponse(c.ctx, tid, m.Frame); err != nil {
-			c.fail(err, m.ThreadID, "")
+		if err := c.h.svc.UIResponseKeyed(c.ctx, tid, m.Key, m.Frame); err != nil {
+			c.fail(err, m.ThreadID, m.ID)
+		} else if m.ID != "" {
+			c.send(map[string]any{"type": "res", "threadId": tid, "id": m.ID,
+				"response": map[string]any{"type": "response", "command": "extension_ui_response", "success": true}})
 		}
 	case "term.watch":
 		if !needThread() {

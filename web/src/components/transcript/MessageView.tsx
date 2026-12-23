@@ -24,6 +24,7 @@ import {
 	type MessageAttachment,
 	parseAttachmentBlock,
 } from "../../lib/attachments";
+import { chatImageOrigin } from "../../lib/chat-image-origin";
 import { imageGroup } from "../../lib/context-menu/image-actions";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
@@ -208,7 +209,14 @@ export function textOfContent(content: unknown): string {
 		.join("\n\n");
 }
 
-function Images({ content }: { content: unknown }): ReactNode {
+function Images({
+	content,
+	attachments = [],
+}: {
+	content: unknown;
+	/** 同一条消息的附件：据此认出内联图片是哪一个 */
+	attachments?: readonly MessageAttachment[];
+}): ReactNode {
 	const { t } = useTranslation();
 	const assets = useAssetUrls();
 	const [viewingIndex, setViewingIndex] = useState<number | null>(null);
@@ -216,10 +224,20 @@ function Images({ content }: { content: unknown }): ReactNode {
 		items: (req) => {
 			const img = req.target.closest("img");
 			return img
-				? [imageGroup(img.currentSrc || img.src, req.askThreadId)]
+				? [
+						imageGroup(
+							img.currentSrc || img.src,
+							req.askThreadId,
+							originOf(Number(img.dataset.image)),
+						),
+					]
 				: null;
 		},
 	});
+	const total = Array.isArray(content)
+		? content.filter((b) => isRecord(b) && b.type === "image").length
+		: 0;
+	const originOf = (i: number) => chatImageOrigin(attachments, total, i);
 	if (!Array.isArray(content)) return null;
 	const imgs = content.filter(
 		(b): b is { type: "image"; data: string; mimeType: string } =>
@@ -242,6 +260,7 @@ function Images({ content }: { content: unknown }): ReactNode {
 		gallery.push({
 			src: item.src,
 			alt: t("image.alt", { n: item.n }),
+			origin: originOf(i),
 		});
 	});
 	return (
@@ -271,6 +290,7 @@ function Images({ content }: { content: unknown }): ReactNode {
 						<img
 							src={src}
 							alt=""
+							data-image={i}
 							className="max-h-64 max-w-full rounded-md border border-border"
 							loading="lazy"
 						/>
@@ -952,7 +972,7 @@ function UserMessage({
 							</div>
 						</Foldable>
 					)}
-					<Images content={message.content} />
+					<Images content={message.content} attachments={attachments} />
 					<DraftEditChips drafts={draftEdits} />
 					<AttachmentChips attachments={attachments} />
 				</AutoMessageCard>
@@ -996,7 +1016,7 @@ function UserMessage({
 				) : (
 					shown && <UserText text={shown} hints={source.hints} />
 				)}
-				<Images content={message.content} />
+				<Images content={message.content} attachments={attachments} />
 				<DraftEditChips drafts={draftEdits} />
 				<AttachmentChips attachments={attachments} />
 				{reaction && (

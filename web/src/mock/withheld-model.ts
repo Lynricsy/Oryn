@@ -113,7 +113,16 @@ export class WithheldModel {
 		this.spread();
 	}
 
-	derive(b: Schemas["ComposerDerivationInput"], scope = "") {
+	/** 聊天里的图片没有附件 id：mock 不翻转录，来源是图的内容，可能是它的附件都标为无法确认。返回来源认到了没有。 */
+	derive(
+		input: Schemas["ComposerDerivationInput"],
+		scope = "",
+	): NonNullable<Schemas["WithheldAttachments"]["source"]> {
+		const chat = input.parents.length === 0 && !!input.image;
+		const b = chat ? { ...input, parents: [`img:${input.image}`] } : input;
+		const near = (chat && input.redacted && input.near) || [];
+		if (near.length > 0)
+			this.set(near, [`unsure:copy:${b.child}`], false, false, scope);
 		const known = this.edges.some((e) => e.child === b.child);
 		if (!known) {
 			const marks = new Set(b.parents.flatMap((p) => [...this.of(p).keys()]));
@@ -136,6 +145,8 @@ export class WithheldModel {
 			if (b.marks?.length) this.set(b.parents, b.marks, true, true, scope);
 			this.set(b.parents, [`copy:${b.child}`], false, false, scope);
 		} else this.spread();
+		if (!chat) return "source_matched";
+		return near.length > 0 ? "source_ambiguous" : "source_unmatched";
 	}
 
 	/** 派生链上包含的打码。 */
