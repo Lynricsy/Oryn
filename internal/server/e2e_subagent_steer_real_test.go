@@ -390,7 +390,8 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 }
 
 // reapOmp 在测试栈关掉之后、临时目录删除之前，让还在用这个目录的进程退出并等它们退完：omp 在管道里是 orbd 的孙进程，orbd 被杀时
-// 收不到它的父进程死亡信号，会再写一会儿会话文件。只认 HOME 在本用例临时目录里的进程；10 秒没退出算失败。
+// 收不到它的父进程死亡信号，会再写一会儿会话文件。只认 HOME 在本用例临时目录里的进程；90 秒没退出算失败：它退出前要等会话文件落盘，
+// 磁盘停顿时实测最长 48 秒（单独启动 omp 再发 SIGTERM，200 次里 11 次超过 10 秒，都停在 wait_log_commit，之后都自己退出）。
 func reapOmp(t *testing.T) {
 	t.Helper()
 	root := filepath.Dir(t.TempDir()) + "/"
@@ -418,7 +419,7 @@ func reapOmp(t *testing.T) {
 				}
 			}
 			return len(pids) == 0
-		}, 10*time.Second, 20*time.Millisecond, "还有进程在用临时目录")
+		}, 90*time.Second, 20*time.Millisecond, "还有进程在用临时目录")
 		t.Logf("用例体已跑完；收尾时有 %d 个进程要结束，剩 %d 个", len(told), len(left()))
 		if !ok {
 			for _, pid := range left() {

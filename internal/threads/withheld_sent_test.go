@@ -545,3 +545,80 @@ func TestRecalledResendVoidedByAbort(t *testing.T) {
 		assert.NotContains(t, back, shot)
 	})
 }
+
+// resendFile 模拟会话文件整个重发（守护进程重启后发现内容对不上）：entries.reset → 从 0 重发 → entries.reset_done。
+func (c *simCore) resendFile(entries ...simEntry) {
+	c.q.t.Helper()
+	p := apigen.LinkCtlEntriesAppendParams{ThreadID: c.q.th.id, File: "s.jsonl"}
+	for i, e := range entries {
+		content := []any{map[string]any{"type": "text", "text": e.text}}
+		for _, img := range e.images {
+			content = append(content, img)
+		}
+		b, _ := json.Marshal(map[string]any{"type": "message", "id": fmt.Sprintf("u%d", i), "parentId": nil, "timestamp": "2026-12-23T00:00:00Z",
+			"message": map[string]any{"role": "user", "content": content, "timestamp": 1}})
+		p.Lines, p.EndOffset = append(p.Lines, string(b)), p.EndOffset+int64(len(b))+1
+	}
+	raw, _ := json.Marshal(apigen.LinkCtlEntriesResetParams{ThreadID: c.q.th.id, File: p.File})
+	c.q.s.onReset(c.q.ctx, c.q.th.orbID, raw)
+	b, _ := json.Marshal(p)
+	res, err := c.q.s.onAppend(c.q.ctx, c.q.th.orbID, b)
+	require.NoError(c.q.t, err)
+	require.True(c.q.t, res.(apigen.LinkCtlEntriesAppendResult).Accepted)
+	c.q.s.onResetDone(c.q.ctx, c.q.th.orbID, raw)
+}
+
+// 会话记录整个重发一遍，不是模型又读了一遍：撤回的结果不变，不多出、不丢掉提示，打过码的原图仍不可发送。
+func TestResentFileKeepsRecalls(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		shot, cat, _ := c.refs()
+		// 以前发过、已经读完的同一句话同一组图
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		c.admit()
+		c.take()
+		c.frame(map[string]any{"type": "session_settled"})
+		old := slices.Clone(c.read)
+
+		c.send(typ, "look")
+		c.waitAsked(typ, 2)
+		require.Equal(t, recallPending, status(t, c.redact(shot, "m1")))
+		c.resendFile(old...)
+		assert.Equal(t, recallPending, status(t, c.recalls()), "重发的是旧的那条，不是这条被读到了")
+		c.admit()
+		c.waitAsked("queue_remove", 1)
+		require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.transit) == 1 }, 10*time.Second, time.Millisecond, "没有去图补发")
+		require.Eventually(t, func() bool { return len(c.recalls()) == 0 }, 10*time.Second, time.Millisecond)
+		c.admit()
+		c.take()
+		c.resendFile(c.read...)
+		assert.Empty(t, c.recalls(), "撤回了的不再提示")
+		n, images := c.got("look")
+		assert.Equal(t, 2, n, "重发不会再送一次")
+		assert.Equal(t, []string{"shot", "cat", "cat"}, images)
+		require.Error(t, CheckWithheld(c.q.ctx, c.q.st.Q, c.q.th.id, []string{shot}))
+		require.NoError(t, CheckWithheld(c.q.ctx, c.q.st.Q, c.q.th.id, []string{cat}))
+	})
+}
+
+// 已经被读到的提示：重发前后都是同一条，看过收起的不会回来。
+func TestResentFileKeepsReadNotice(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		shot, _, _ := c.refs()
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		require.Equal(t, recallPending, status(t, c.redact(shot, "m1")))
+		c.mu.Lock()
+		taken := c.transit
+		c.transit, c.read = nil, append(c.read, taken...)
+		c.mu.Unlock()
+		c.announce(taken)
+		before := c.recalls()
+		require.Equal(t, recallRead, status(t, before))
+		c.resendFile(taken...)
+		assert.Equal(t, before, c.recalls())
+		require.NoError(t, c.q.s.DismissRecall(c.q.ctx, c.q.th.id, before[0].Key))
+		c.resendFile(taken...)
+		assert.Empty(t, c.recalls())
+	})
+}

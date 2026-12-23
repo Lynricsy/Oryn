@@ -739,6 +739,7 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 	for _, r := range rows {
 		if r.Removed != 1 && r.Proc != proc {
 			// 换了 Core 进程：旧队列没有了，不能按旧编号去动新队列。会话里有它就是读到了，否则无从知道：不重发（会重复），还给主人
+			s.awaitResent(ctx, t)
 			read, err := s.readBeforeRecall(ctx, r)
 			if err != nil {
 				slog.Warn("threads: 核对撤回到一半的消息失败，下次就绪时再试", "thread", t.id, "err", err)

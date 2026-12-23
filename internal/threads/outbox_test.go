@@ -467,6 +467,33 @@ func TestAcceptedLostWithProcess(t *testing.T) {
 	assert.Equal(t, sendReturned, f.sendState(th.id, "accept-key-1"))
 }
 
+// 收下消息的进程没了，而会话记录正在整文件重发、那一条还没重发到：不下结论。重发到了就是送达，不还给主人；重发完也没有的才还。
+func TestLostWithProcessWaitsForResentFile(t *testing.T) {
+	f := newFixture(t, Config{})
+	f.s.sendCheck = 5 * time.Millisecond
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	for i, text := range []string{"读到了", "没读到"} {
+		f.sendKeyed(th.id, fmt.Sprintf("resent-key-%d", i), promptText(text), noReply)
+	}
+	for _, fr := range sent(a) {
+		f.respond(th, fr, true, `{"agentInvoked":true}`)
+	}
+	f.userEntry(th.id, "u1", "读到了")
+	raw, err := json.Marshal(apigen.LinkCtlEntriesResetParams{ThreadID: th.id, File: "s.jsonl"})
+	require.NoError(t, err)
+	f.s.onReset(f.ctx, th.orbID, raw)
+	f.crashExit(th, 1)
+	time.Sleep(100 * time.Millisecond) // 十几次核对都不能下结论
+	assert.Empty(t, f.copies(th.id))
+	assert.Equal(t, "accepted+正文", f.sendState(th.id, "resent-key-0"))
+
+	f.userEntry(th.id, "u1", "读到了")
+	f.s.onResetDone(f.ctx, th.orbID, raw)
+	f.waitCopies(th.id, "没读到")
+	assert.Equal(t, sendDone, f.sendState(th.id, "resent-key-0"))
+}
+
 // 会话静止说明 agent 的队列空了：收下的都执行过。之后进程退出不再提示。
 func TestAcceptedDoneWhenSettled(t *testing.T) {
 	f := newFixture(t, Config{})
