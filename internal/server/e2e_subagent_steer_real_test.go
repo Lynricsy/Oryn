@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +45,10 @@ type steerSeen struct {
 	images []string
 }
 
-var assignRe = regexp.MustCompile(`ASSIGN-([A-Za-z0-9]+)`)
+var (
+	assignRe = regexp.MustCompile(`ASSIGN-([A-Za-z0-9]+)`)
+	pauseRe  = regexp.MustCompile(`PAUSE[0-9]*`)
+)
 
 func (l *steerLLM) gate(name string) chan struct{} {
 	l.mu.Lock()
@@ -122,14 +126,26 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
+	if spawn != "" && name == "" && toolDone && len(body.Tools) > 0 && strings.Contains(string(raw), "BUSY") {
+		l.mu.Lock()
+		l.n["(main)"]++
+		l.mu.Unlock()
+		select { // 主会话也停在半途，好让人去停它
+		case <-l.gate("(main)"):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
 		l.last[name] = msgs
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
-		if slices.ContainsFunc(msgs, func(m steerSeen) bool { return strings.Contains(m.text, "PAUSE") }) {
-			hold = l.gate(name + "/PAUSE") // 读完插话之后再停一次
+		for _, m := range msgs { // 读完带 PAUSE 的消息之后再停一次
+			if p := pauseRe.FindString(m.text); p != "" {
+				hold = l.gate(name + "/" + p)
+			}
 		}
 		select {
 		case <-hold:
@@ -194,6 +210,9 @@ func newSteerRig(t *testing.T, subs, drop string) *steerRig {
 		omp = coretest.PinnedOmp(t, "../..")
 	}
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
+	busy := strings.HasSuffix(subs, " BUSY")
+	words := subs
+	subs = strings.TrimSuffix(subs, " BUSY")
 	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
@@ -214,7 +233,7 @@ func newSteerRig(t *testing.T, subs, drop string) *steerRig {
 	var created struct {
 		Thread threadView `json:"thread"`
 	}
-	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "SPAWN " + subs, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "SPAWN " + words, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
 	r.id = created.Thread.ID
 	for _, n := range strings.Split(subs, ",") {
 		asked := time.Now()
@@ -224,10 +243,13 @@ func newSteerRig(t *testing.T, subs, drop string) *steerRig {
 			}
 			if time.Since(asked) > 10*time.Second { // 那次请求赶在换地址之前：再说一遍
 				asked = time.Now()
-				r.cmd(map[string]any{"type": "prompt", "message": "SPAWN " + subs})
+				r.cmd(map[string]any{"type": "prompt", "message": "SPAWN " + words})
 			}
 			return false
 		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
+	}
+	if busy {
+		require.Eventually(t, func() bool { return r.llm.started("(main)") }, 60*time.Second, 10*time.Millisecond, "主会话没有停在半途")
 	}
 	for n := range hues {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID
@@ -405,4 +427,145 @@ func TestE2ESubagentSteerRecallRealOmp(t *testing.T) {
 		assert.Equal(t, "removed", status(red))
 		close(r.llm.gate("Scout/PAUSE"))
 	})
+}
+
+// 撤回与停止交错：不误停、不重复投递，说撤回了的模型一定没收到。
+func TestE2ESubagentSteerRecallWhileStoppingRealOmp(t *testing.T) {
+	run := func(t *testing.T, stop func(r *steerRig) map[string]any, before bool, delay time.Duration) {
+		r := newSteerRig(t, "Scout BUSY", "")
+		r.steer("Scout", "look", "red")
+		r.steer("Scout", "other", "green")
+		done := make(chan map[string]any, 1)
+		if before {
+			done <- stop(r)
+			time.Sleep(delay)
+		} else {
+			go func() { time.Sleep(delay); done <- stop(r) }()
+		}
+		r.withhold(r.id, []string{r.att["red"]}, []string{"m1"})
+		rows := func(where string) (n int) {
+			require.NoError(t, r.srv.Store.DB.QueryRow("SELECT COUNT(*) FROM subagent_steers WHERE instr(refs, ?) > 0 AND "+where, r.att["red"]).Scan(&n))
+			return n
+		}
+		require.Eventually(t, func() bool { return rows("settled = 0") == 0 }, 60*time.Second, 20*time.Millisecond, "没有处理完")
+		stopped := <-done
+		recalled := rows("1") == 0
+		time.Sleep(300 * time.Millisecond)
+		alive := r.cmd(map[string]any{"type": "steer_subagent", "subagentId": "Scout", "message": "THE-END"})["success"] == true
+		if alive {
+			r.read("Scout", "look", "THE-END")
+		} else {
+			time.Sleep(time.Second)
+		}
+		r.llm.mu.Lock()
+		defer r.llm.mu.Unlock()
+		looks, reds, greens := 0, 0, 0
+		for _, m := range r.llm.last["Scout"] {
+			if strings.Contains(m.text, "look") {
+				looks++
+			}
+			for _, c := range m.images {
+				if c == "red" {
+					reds++
+				} else {
+					greens++
+				}
+			}
+		}
+		t.Logf("停止应答 success=%v code=%v error=%v；子 agent 还在=%v 撤回=%v；look %d 条，红 %d 绿 %d", stopped["success"], stopped["code"], stopped["error"], alive, recalled, looks, reds, greens)
+		assert.LessOrEqual(t, looks, 1, "重复投递")
+		if recalled {
+			assert.Zero(t, reds, "说撤回了，模型却收到了")
+		}
+		if alive {
+			assert.Equal(t, 1, looks)
+			assert.Equal(t, 1, greens)
+			assert.True(t, recalled, "子 agent 一直没读，应当撤得回")
+		}
+	}
+	turn := func(r *steerRig) any {
+		return r.cmd(map[string]any{"type": "get_state"})["data"].(map[string]any)["orynTurn"]
+	}
+	abort := func(r *steerRig) map[string]any {
+		id := turn(r)
+		assert.NotEmpty(r.t, id, "主会话应当在回合里")
+		return r.cmd(map[string]any{"type": "abort", "orynTurn": id})
+	}
+	for _, d := range []time.Duration{0, 2 * time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond} {
+		t.Run("同时停主线程/"+d.String(), func(t *testing.T) { run(t, abort, false, d) })
+		t.Run("同时停子 agent/"+d.String(), func(t *testing.T) {
+			run(t, func(r *steerRig) map[string]any {
+				return r.cmd(map[string]any{"type": "cancel_subagent", "subagentId": "Scout"})
+			}, false, d)
+		})
+	}
+	t.Run("先停了主线程", func(t *testing.T) { run(t, abort, true, 500*time.Millisecond) })
+	t.Run("停的是已经过去的回合", func(t *testing.T) {
+		run(t, func(r *steerRig) map[string]any {
+			got := r.cmd(map[string]any{"type": "abort", "orynTurn": "gone"})
+			assert.Equal(r.t, false, got["success"], "%v", got)
+			assert.NotNil(r.t, turn(r), "主会话被误停")
+			return got
+		}, false, 0)
+	})
+}
+
+// 撤回与子 agent 读取同时发生：同文三条，只给中间那张打码。每条恰好收到一次；中间那条要么撤回了（没有图），要么被读走（有图、登记为收不回来）。
+func TestE2ESubagentSteerRecallRacesReadRealOmp(t *testing.T) {
+	r := newSteerRig(t, "Scout", "")
+	gate := "Scout"
+	read, recalled := 0, 0
+	for i := range 40 {
+		look, pause := fmt.Sprintf("look%d.", i), fmt.Sprintf("PAUSE%d", i)
+		r.att["red"] = r.upload("red.png", r.id, swatch("red")).ID
+		r.steer("Scout", look, "green")
+		r.steer("Scout", look, "red")
+		r.steer("Scout", look, "blue")
+		r.steer("Scout", pause)
+		done := make(chan struct{})
+		go func() {
+			time.Sleep(time.Duration(rand.IntN(12000)) * time.Microsecond)
+			close(r.llm.gate(gate))
+			close(done)
+		}()
+		time.Sleep(time.Duration(rand.IntN(15000)) * time.Microsecond)
+		r.withhold(r.id, []string{r.att["red"]}, []string{fmt.Sprintf("m%d", i)})
+		<-done
+		var open int
+		require.Eventually(t, func() bool {
+			require.NoError(t, r.srv.Store.DB.QueryRow("SELECT COUNT(*) FROM subagent_steers WHERE instr(refs, ?) > 0 AND settled = 0", r.att["red"]).Scan(&open))
+			return open == 0
+		}, 30*time.Second, 5*time.Millisecond, "没有处理完")
+		var told int
+		require.NoError(t, r.srv.Store.DB.QueryRow("SELECT COUNT(*) FROM subagent_steers WHERE instr(refs, ?) > 0", r.att["red"]).Scan(&told))
+		time.Sleep(200 * time.Millisecond)
+		next := pause + "0000"
+		r.steer("Scout", next)
+		close(r.llm.gate("Scout/" + pause))
+		gate = "Scout/" + next
+		var seen []steerSeen
+		require.Eventually(t, func() bool {
+			r.llm.mu.Lock()
+			defer r.llm.mu.Unlock()
+			seen = nil
+			paused := false
+			for _, m := range r.llm.last["Scout"] {
+				paused = paused || strings.Contains(m.text, next)
+				if strings.Contains(m.text, look) {
+					seen = append(seen, m)
+				}
+			}
+			return paused
+		}, 60*time.Second, 5*time.Millisecond, "第 %d 轮没有读到", i)
+		require.Len(t, seen, 3, "第 %d 轮：%v", i, seen)
+		if told == 0 {
+			recalled++
+			assert.ElementsMatch(t, []string{"green", "blue"}, colours(seen), "第 %d 轮说撤回了", i)
+		} else {
+			read++
+			assert.ElementsMatch(t, []string{"green", "red", "blue"}, colours(seen), "第 %d 轮说收不回来", i)
+		}
+	}
+	t.Logf("被读走 %d 次，撤回 %d 次", read, recalled)
+	close(r.llm.gate(gate))
 }
