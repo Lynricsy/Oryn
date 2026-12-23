@@ -304,6 +304,8 @@ type pendingCmd struct {
 	steerKey string
 	// steerResend 是补发撤回的插话时用的标识（见 resendSteer）：重发同一条不重复投递。
 	steerResend string
+	// sentKey 是带附件的消息写出时的登记（见 withheld_sent.go）。
+	sentKey string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -405,7 +407,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		return
 	}
 	t.starting = true
-	t.variantKnown = false
+	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
@@ -456,6 +458,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	params.ProjectID, params.ProjectConfig = projectID, projectCfg
 	params.Language = &lang
 	if prof != nil {
+		t.startVariant, t.startVariantSet = prof.Variant, true
 		profile := apigen.AgentProfileCoordinator
 		params.Profile, params.SystemPrompt = &profile, &prof.SystemPrompt
 		if prof.Web {
@@ -840,6 +843,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 func (s *Service) endProcLocked(t *thread, reason string) {
 	t.procReady = false
 	t.rxProc = ""
+	s.orphanSentLocked(context.Background(), t)
 	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
@@ -1178,7 +1182,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	resend := t.tx.rebind(h.Proc, h.CmdRx)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
-	t.agent = ac
+	t.agent, t.streamSeen = ac, true
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
@@ -1340,14 +1344,18 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		beginRunLocked(t)
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		s.bindQueuedLocked(ctx, t, line)
 		s.recheckQueueLocked(ctx, t, line)
 	case "message_start":
 		onMessageStartLocked(t, line)
 		noteTurnKeyLocked(t, line)
 		beginInputLocked(t, line)
+		s.noteTakenLocked(ctx, t, line)
 	case "session_settled":
 		t.settled = true
-		dropSentLocked(t)
+		if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
+			s.dropSentLocked(ctx, t)
+		}
 		resetSegmentLocked(t)
 		restSourceLocked(t)
 		resetTurnTagLocked(t, true)
@@ -1448,7 +1456,7 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	}
 	answerInputLocked(t, env.ID, r.Success)
 	if !r.Success {
-		s.dropSteer(p)
+		s.dropSent(p)
 	}
 	switch p.cmdType {
 	case "switch_leaf":
@@ -1576,7 +1584,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
-			s.dropSteer(p)
+			s.dropSent(p)
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
@@ -1736,7 +1744,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 				t.live.SetWorking(*rs.IsStreaming)
 			}
 			if rs.IsSettled != nil {
-				t.settled = *rs.IsSettled
+				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
+					s.dropSentLocked(context.Background(), t)
+				}
 			}
 			t.unsynced = false
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发

@@ -12,6 +12,9 @@
  * - 发送：`beginComposerSend` 等在途保存落地、取消待发保存，给出 `orynDraft`（发出的是哪一版、发出前有没有未保存的改动）；
  *   之后把基准内容记为空（服务端认领时清空），发送途中输入框仍是发出的那份时不保存（不把发出的内容写回去）。
  *   `endComposerSend` 后按常规对账：失败放回的草稿照常保存（服务端允许发出设备基于发出的版本接着保存）。
+ * - 底稿：内容与服务端确认收下的不一样（待发、在途、失败、应答丢失、在途时又改）就同步写进本机（`composer-journal.ts`），
+ *   对上了才删。重开页面、取回服务端草稿与不可发送记录之后放回：本机没有别的改动就进输入框，否则另存成冲突副本。
+ *   附件能不能发只看服务端的记录，底稿里不带标记。
  */
 
 import { useEffect } from "react";
@@ -33,6 +36,7 @@ import {
 	type TokenTable,
 } from "../lib/composer-tokens";
 import { holdsOnUnload } from "../lib/leave-page";
+import { textHash } from "../lib/text-hash";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import {
 	composerMounted,
@@ -42,6 +46,16 @@ import {
 	patchComposerDraft,
 	subscribeComposerContent,
 } from "./composer-drafts";
+import {
+	holdPageLock,
+	type JournalContent,
+	type JournalEntry,
+	orphanEntries,
+	removeEntry,
+	reopenJournalPage,
+	watchOrphans,
+	writeJournal,
+} from "./composer-journal";
 import { showToast } from "./toasts";
 import {
 	applyWithheld,
@@ -62,6 +76,12 @@ export type ComposerDraftClaim = Schemas["ComposerDraftClaim"];
 const SAVE_DEBOUNCE_MS = 500;
 /** keepalive 请求体的上限（浏览器对 keepalive 请求的合计上限是 64 KiB）。 */
 const KEEPALIVE_MAX_BYTES = 60_000;
+/** 草稿一次都没取到时，隔多久再取。 */
+const RELOAD_MS = 3_000;
+/** 记住多少次没等到应答的保存。 */
+const MAX_TRIED = 20;
+/** 离线时放回底稿的基准：与任何内容都不同，一定会再保存一次（内容相同时服务端视同已保存）。 */
+const UNCONFIRMED = "\u0001";
 
 interface Rec {
 	/** 本机内容基于的服务端版本；null = 还没取过。 */
@@ -71,16 +91,26 @@ interface Rec {
 	/** 服务端最近一份草稿。 */
 	remote: ServerComposerDraft | null;
 	timer: ReturnType<typeof setTimeout> | null;
+	/** 一次都没取到草稿时，等着再取 */
+	reloadTimer: ReturnType<typeof setTimeout> | null;
 	inflight: Promise<void> | null;
 	/** 正在发送的那份内容的键：发送途中输入框仍是它时不保存。 */
 	sending: string | null;
 	loading: Promise<void> | null;
+	/** 取过一次了（不论取没取到）：可以放回底稿 */
+	fetched: boolean;
 	/** 加载途中又收到推送：结束后再取一次。 */
 	reload: boolean;
 	/** 草稿超过服务端上限：不再同步（本机照常可用）。 */
 	disabled: boolean;
-	/** 最近一次保存没有送到（断线等）。 */
-	failed: boolean;
+	/** 已经发出、不知道存上没有的内容（摘要）：服务端出现它就是自己存下的，不算别人的改动 */
+	tried: readonly string[];
+	/** 接着写的这份内容上一次被拒后存成的冲突副本：再被拒时由新的顶替它 */
+	conflict: string | null;
+	/** 上一次认领的版本 */
+	sentRev: number | null;
+	/** 正在随消息发出的那份；`sending` 是它的键 */
+	claimed: JournalEntry["sending"];
 }
 
 const recs = new Map<string, Rec>();
@@ -100,6 +130,45 @@ function localContent(threadId: string): { text: string; state: string } {
 function localKey(threadId: string): string {
 	const c = localContent(threadId);
 	return contentKey(c.text, c.state);
+}
+
+/** 服务端这一版就是自己发出、没等到应答的那次保存。 */
+function isOwnSave(r: Rec, d: ServerComposerDraft): boolean {
+	return (
+		d.device === composerDeviceId() && r.tried.includes(textHash(remoteKey(d)))
+	);
+}
+
+/** 服务端存着的就是这份内容。有不知道存上没有的保存时，改回原样也不算：服务端可能已经是改之前的那份。 */
+function isSaved(r: Rec, key: string): boolean {
+	return key === r.baseKey && r.tried.length === 0;
+}
+
+/** 本机内容改成基于服务端这一版。 */
+function rebase(r: Rec, d: ServerComposerDraft) {
+	r.rev = d.rev;
+	r.baseKey = remoteKey(d);
+	r.tried = [];
+}
+
+/**
+ * 更新本机的底稿：内容（或正在发送的那份）还没被服务端确认收下就写进本机，否则删掉。返回 false：该留底但没有存住。
+ */
+function record(threadId: string): boolean {
+	const r = recs.get(threadId);
+	if (!r) return true;
+	const { text, state } = localContent(threadId);
+	const key = contentKey(text, state);
+	const saved = isSaved(r, key) || key === r.sending;
+	if (saved && !r.claimed) return writeJournal(threadId, null);
+	return writeJournal(threadId, {
+		rev: r.rev,
+		text: saved ? "" : text,
+		state: saved ? "" : state,
+		tried: r.tried,
+		conflict: r.conflict ?? undefined,
+		sending: r.claimed,
+	});
 }
 
 function remoteKey(d: ServerComposerDraft): string {
@@ -129,8 +198,8 @@ function applyContent(
 }
 
 function applyRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
-	r.rev = d.rev;
-	r.baseKey = remoteKey(d);
+	rebase(r, d);
+	r.conflict = null;
 	if (localKey(threadId) === r.baseKey) return;
 	const s = decodeSyncState(d.state);
 	// 同一设备上带着内联副本的附件：保留本机内存里的副本（远端 state 不带图片数据）
@@ -158,22 +227,17 @@ function reconcile(threadId: string) {
 			// 服务端有内容时这次保存会成为冲突副本，不覆盖别的设备
 			if (local === EMPTY_CONTENT_KEY || local === rk)
 				applyRemote(threadId, r, d);
-			else if (rk === EMPTY_CONTENT_KEY) {
-				r.rev = d.rev;
-				r.baseKey = rk;
-			} else {
+			else if (rk === EMPTY_CONTENT_KEY) rebase(r, d);
+			else {
 				r.rev = 0;
 				r.baseKey = EMPTY_CONTENT_KEY;
 			}
 		} else if (d.rev > r.rev) {
-			if (local === r.baseKey) applyRemote(threadId, r, d);
-			else if (local === rk) {
-				r.rev = d.rev;
-				r.baseKey = rk;
-			}
+			if (local === rk || isOwnSave(r, d)) rebase(r, d);
+			else if (local === r.baseKey) applyRemote(threadId, r, d);
 		}
 	}
-	if (r.rev !== null && localKey(threadId) !== r.baseKey) schedule(threadId);
+	if (r.rev !== null && !isSaved(r, localKey(threadId))) schedule(threadId);
 }
 
 function schedule(threadId: string) {
@@ -205,20 +269,22 @@ async function putNow(
 	return res.json();
 }
 
-/** 有内容存不到服务端（断线、超长、太大赶不及）：刷新、关页面前由浏览器询问。平时 `pagehide` 会存好，不问。 */
-holdsOnUnload(() =>
-	[...recs].some(([threadId, r]) => {
-		const { text, state } = localContent(threadId);
-		const key = contentKey(text, state);
-		if (key === r.baseKey || key === r.sending) return false;
-		return (
-			r.rev === null ||
-			r.failed ||
-			r.disabled ||
-			new Blob([text, state]).size * 1.2 >= KEEPALIVE_MAX_BYTES
-		);
-	}),
-);
+function put(
+	threadId: string,
+	body: Schemas["ComposerDraftInput"],
+): Promise<Schemas["ComposerDraftSaveResult"]> {
+	return unwrap(
+		threadId === HOME_COMPOSER
+			? api.PUT("/api/v1/composer/home-draft", { body })
+			: api.PUT("/api/v1/threads/{id}/composer-draft", {
+					body,
+					params: { path: { id: threadId } },
+				}),
+	);
+}
+
+// 本机留了底稿的重开就会放回，不打扰；存不住的（没有存储、存满、认出密钥）刷新、关页面前由浏览器询问
+holdsOnUnload(() => [...recs.keys()].some((id) => !record(id)));
 
 /** 立刻保存本机内容（排在在途保存之后）。 */
 function save(threadId: string, keepalive = false): Promise<void> {
@@ -232,35 +298,43 @@ function save(threadId: string, keepalive = false): Promise<void> {
 		if (r.disabled || r.rev === null) return;
 		const { text, state } = localContent(threadId);
 		const key = contentKey(text, state);
-		if (key === r.baseKey || (r.sending !== null && key === r.sending)) return;
-		const body = { baseRev: r.rev, text, state, device: composerDeviceId() };
+		if (isSaved(r, key) || (r.sending !== null && key === r.sending)) return;
+		const body = {
+			baseRev: r.rev,
+			text,
+			state,
+			device: composerDeviceId(),
+			replaces: r.conflict ?? undefined,
+		};
+		const hash = textHash(key);
+		if (!r.tried.includes(hash)) r.tried = [...r.tried, hash].slice(-MAX_TRIED);
+		record(threadId);
 		try {
-			const res = keepalive
-				? await putNow(threadId, body)
-				: await unwrap(
-						threadId === HOME_COMPOSER
-							? api.PUT("/api/v1/composer/home-draft", { body })
-							: api.PUT("/api/v1/threads/{id}/composer-draft", {
-									body,
-									params: { path: { id: threadId } },
-								}),
-					);
-			r.failed = false;
+			const res = await (keepalive ? putNow : put)(threadId, body);
+			// 主草稿已被别的设备发出或清空（没有要保护的内容）、就是自己上一次没等到应答的保存、或等应答时已经换了基准：重存
 			if (
 				!res.saved &&
-				remoteKey(res.draft) === EMPTY_CONTENT_KEY &&
-				localKey(threadId) === key
+				(remoteKey(res.draft) === EMPTY_CONTENT_KEY ||
+					isOwnSave(r, res.draft) ||
+					r.rev !== body.baseRev)
 			) {
-				// 别的设备已把主草稿发出或清空：没有要保护的内容，输入框照旧，基于新版本重存（服务端随之删掉刚存的冲突副本）
-				r.rev = res.draft.rev;
-				r.baseKey = EMPTY_CONTENT_KEY;
+				rebase(r, res.draft);
+				r.conflict = res.conflictId ?? null;
 				return run();
 			}
 			setRemote(threadId, r, res.draft);
 			if (res.saved) {
 				r.rev = res.draft.rev;
 				r.baseKey = key;
-			} else if (localKey(threadId) === key) {
+				r.tried = [];
+				// 被拒时存下的是这份内容的前身，已经接着写完、存进了主草稿
+				const old = r.conflict;
+				r.conflict = null;
+				if (old && res.draft.conflicts.some((c) => c.id === old))
+					void dropConflict(threadId, old);
+			} else {
+				r.conflict = res.conflictId ?? null;
+				if (localKey(threadId) !== key) return;
 				// 被拒且输入框还是那份：换成主草稿，被拒的内容在冲突副本里等主人处理
 				applyRemote(threadId, r, res.draft);
 				const held = withheldCount(threadId, res.draft.state);
@@ -270,15 +344,18 @@ function save(threadId: string, keepalive = false): Promise<void> {
 					});
 			}
 		} catch (e) {
-			if (e instanceof ApiError && e.code === "invalid_composer_draft") {
-				r.disabled = true;
+			const tooLarge =
+				e instanceof ApiError && e.code === "invalid_composer_draft";
+			if (tooLarge) r.disabled = true;
+			// 网络错误：稍后、下一次改动、重连对账时再保存
+			const kept = record(threadId);
+			if (tooLarge || !kept)
 				showToast({
 					id: `composer-sync-${threadId}`,
-					text: i18n.t("composer.sync.tooLarge"),
+					text: i18n.t(
+						tooLarge ? "composer.sync.tooLarge" : "composer.sync.notKept",
+					),
 				});
-			}
-			// 网络错误：下一次改动、重连对账时再保存
-			r.failed = true;
 		}
 	};
 	// 页面正在关掉：没有在途的就当场发出，晚几个微任务都可能不再执行
@@ -286,16 +363,92 @@ function save(threadId: string, keepalive = false): Promise<void> {
 	r.inflight = next;
 	void next.finally(() => {
 		if (r.inflight === next) r.inflight = null;
+		record(threadId);
 		// 保存期间又有改动：照常安排下一次
-		if (!r.timer && r.rev !== null && localKey(threadId) !== r.baseKey)
+		if (!r.timer && r.rev !== null && !isSaved(r, localKey(threadId)))
 			reconcile(threadId);
 	});
 	return next;
 }
 
+/**
+ * 放回别的页面（刷新前的、关掉的、崩溃的）留下的底稿。本机没有别的改动、它又接得上服务端这一版时进输入框；接不上的、
+ * 以及发出后不知道送到没有的，另存成冲突副本由主人决定。带附件的要等取到不可发送记录（随草稿取回）之后才放回。
+ */
+function restoreEntries(threadId: string, r: Rec) {
+	const d = r.remote;
+	for (const { key: entryKey, entry } of orphanEntries(threadId)) {
+		const { tokens, attachments } = decodeSyncState(entry.state);
+		if (!d && (entry.sending || attachments.length > 0)) continue;
+		const key = contentKey(entry.text, entry.state);
+		const spare: JournalContent[] = [];
+		// 正在发送时留下的空内容只表示「没有别的」；平时的空内容是主人清空了，要照样生效
+		if (
+			!(entry.sending && key === EMPTY_CONTENT_KEY) &&
+			!(d && key === remoteKey(d)) &&
+			(key !== localKey(threadId) || isSaved(r, key))
+		) {
+			const follows =
+				!d ||
+				entry.rev === d.rev ||
+				remoteKey(d) === EMPTY_CONTENT_KEY ||
+				(d.device === composerDeviceId() &&
+					entry.tried?.includes(textHash(remoteKey(d))));
+			if (follows && isSaved(r, localKey(threadId))) {
+				r.rev = d ? d.rev : entry.rev;
+				if (d) r.baseKey = remoteKey(d);
+				else if (entry.rev !== null) r.baseKey = UNCONFIRMED;
+				r.tried = entry.tried ?? [];
+				r.conflict = entry.conflict ?? null;
+				applyContent(threadId, entry.text, tokens, attachments);
+			} else if (key !== EMPTY_CONTENT_KEY) spare.push(entry);
+		}
+		const sent = entry.sending;
+		const delivered =
+			sent &&
+			!sent.again &&
+			d?.sentRev === sent.rev &&
+			d.sentDevice === composerDeviceId();
+		if (sent && !delivered) spare.push(sent);
+		if (spare.length > 0) void keepSpare(threadId, r, spare, entryKey);
+		else if (record(threadId)) removeEntry(entryKey);
+	}
+}
+
+/** 把放不进输入框的底稿存成冲突副本；存好才删底稿，没存上的下次再来。 */
+async function keepSpare(
+	threadId: string,
+	r: Rec,
+	spare: readonly JournalContent[],
+	entryKey: string,
+) {
+	// 先存输入框里的：主草稿有了更新的版本，下面这些才不会顶掉它
+	await save(threadId);
+	try {
+		for (const { text, state } of spare)
+			setRemote(
+				threadId,
+				r,
+				(
+					await put(threadId, {
+						baseRev: 0,
+						text,
+						state,
+						device: composerDeviceId(),
+					})
+				).draft,
+			);
+	} catch {
+		return;
+	}
+	if (record(threadId)) removeEntry(entryKey);
+	reconcile(threadId);
+}
+
 async function load(threadId: string): Promise<void> {
 	const r = recs.get(threadId);
 	if (!r) return;
+	clearTimeout(r.reloadTimer ?? undefined);
 	if (r.loading) {
 		r.reload = true;
 		return r.loading;
@@ -312,9 +465,16 @@ async function load(threadId: string): Promise<void> {
 							}),
 				);
 				setRemote(threadId, r, d);
+				r.fetched = true;
+				restoreEntries(threadId, r);
 				reconcile(threadId);
-			} catch {
+				record(threadId);
+			} catch (e) {
 				// 取不到（离线、线程已删）：本机照常可用，重连时再取
+				r.fetched = true;
+				restoreEntries(threadId, r);
+				if (!r.remote && !(e instanceof ApiError && e.status === 404))
+					r.reloadTimer = setTimeout(() => void load(threadId), RELOAD_MS);
 				return;
 			}
 		} while (r.reload);
@@ -363,8 +523,11 @@ let installed = false;
 function install() {
 	if (installed) return;
 	installed = true;
+	holdPageLock();
 	subscribeComposerContent((threadId) => {
-		if (recs.has(threadId)) reconcile(threadId);
+		if (!recs.has(threadId)) return;
+		reconcile(threadId);
+		record(threadId);
 	});
 	if (typeof window !== "undefined") {
 		const flush = () => {
@@ -390,12 +553,25 @@ export function ensureComposerSync(threadId: string): void {
 		baseKey: EMPTY_CONTENT_KEY,
 		remote: null,
 		timer: null,
+		reloadTimer: null,
 		inflight: null,
 		sending: null,
 		loading: null,
+		fetched: false,
 		reload: false,
 		disabled: false,
-		failed: false,
+		tried: [],
+		conflict: null,
+		claimed: undefined,
+		sentRev: null,
+	});
+	record(threadId);
+	watchOrphans(() => {
+		for (const [id, r] of recs)
+			if (r.fetched) {
+				restoreEntries(id, r);
+				reconcile(id);
+			}
 	});
 	void load(threadId);
 }
@@ -403,6 +579,11 @@ export function ensureComposerSync(threadId: string): void {
 /** 重取草稿与不可发送记录。 */
 export function refreshComposer(threadId: string): void {
 	void load(threadId);
+}
+
+/** 重取一份正在同步的草稿与不可发送记录。 */
+export function refetchComposerDraft(threadId: string): void {
+	if (recs.has(threadId)) void load(threadId);
 }
 
 /** 处理 `composer.draft` 推送；`null` = 连接（重新）建立，重取全部在同步的线程。 */
@@ -463,17 +644,23 @@ export function claimComposerSend(
 	if (!r || r.disabled || r.rev === null) return undefined;
 	clearTimeout(r.timer ?? undefined);
 	r.timer = null;
-	const key = contentKey(
-		sent.text,
-		encodeSyncState(sent.tokens, sent.attachments),
-	);
+	const state = encodeSyncState(sent.tokens, sent.attachments);
+	const key = contentKey(sent.text, state);
 	const claim = {
 		rev: r.rev,
 		device: composerDeviceId(),
-		edited: key !== r.baseKey,
+		edited: !isSaved(r, key),
 	};
 	r.sending = key;
+	r.claimed = {
+		rev: r.rev,
+		text: sent.text,
+		state,
+		again: r.sentRev === r.rev,
+	};
+	r.sentRev = r.rev;
 	r.baseKey = EMPTY_CONTENT_KEY;
+	record(threadId);
 	return claim;
 }
 
@@ -482,7 +669,9 @@ export function endComposerSend(threadId: string): void {
 	const r = recs.get(threadId);
 	if (!r) return;
 	r.sending = null;
+	r.claimed = undefined;
 	reconcile(threadId);
+	record(threadId);
 }
 
 /** 创建和重试都绑定点击时的内容，避免把随后收到的另一版当成已发送。 */
@@ -509,9 +698,11 @@ export async function createFromHomeDraft<T>(
 	}
 	const claim =
 		r.rev !== null && !r.disabled
-			? { rev: r.rev, device: composerDeviceId(), edited: key !== r.baseKey }
+			? { rev: r.rev, device: composerDeviceId(), edited: !isSaved(r, key) }
 			: undefined;
 	r.sending = key;
+	if (claim) r.claimed = { rev: claim.rev, ...localContent(HOME_COMPOSER) };
+	record(HOME_COMPOSER);
 	let sent = false;
 	try {
 		const result = await create(claim);
@@ -526,7 +717,9 @@ export async function createFromHomeDraft<T>(
 			if (homeDraftKey() === key) applyContent(HOME_COMPOSER, "", [], []);
 		}
 		r.sending = null;
+		r.claimed = undefined;
 		reconcile(HOME_COMPOSER);
+		record(HOME_COMPOSER);
 	}
 }
 
@@ -601,9 +794,13 @@ export function dismissComposerConflict(
 	void dropConflict(threadId, c.id);
 }
 
-/** 仅测试用：清空同步状态。 */
+/** 仅测试用：清空同步状态，相当于重新打开页面（本机的底稿还在）。 */
 export function resetComposerSync(): void {
-	for (const r of recs.values()) clearTimeout(r.timer ?? undefined);
+	for (const r of recs.values()) {
+		clearTimeout(r.timer ?? undefined);
+		clearTimeout(r.reloadTimer ?? undefined);
+	}
+	reopenJournalPage();
 	recs.clear();
 	conflictsStore.setState({}, true);
 	resetComposerDevice();

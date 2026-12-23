@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -217,14 +218,16 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // swatch 是一张纯色 PNG；hueOf 按像素认回来。
-func swatch(name string) []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 220, 220))
+func swatch(name string) []byte { return swatchOf(name, 220) }
+
+func swatchOf(name string, size int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for i := range img.Pix {
 		img.Pix[i] = 255
 	}
 	c := hues[name]
-	for y := range 220 {
-		for x := range 220 {
+	for y := range size {
+		for x := range size {
 			img.Set(x, y, c)
 		}
 	}
@@ -241,6 +244,13 @@ func hueOf(url string) string {
 	if err != nil {
 		return "坏的 base64"
 	}
+	if strings.Contains(url[:min(len(url), 40)], "image/webp") { // 标准库解不开
+		cmd := exec.Command("magick", "webp:-", "png:-")
+		cmd.Stdin = bytes.NewReader(raw)
+		if raw, err = cmd.Output(); err != nil {
+			return "解不开 WebP：" + err.Error()
+		}
+	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return "解不开：" + err.Error()
@@ -255,6 +265,13 @@ func hueOf(url string) string {
 	return "别的颜色"
 }
 
+// redirectModels 是 omp 包装脚本的开头：下发的 models.yml 指向固定的出站端口，把它换成 url 处的假模型端。启动之后还可能
+// 再下发一次，所以一直看着。
+func redirectModels(url string) string {
+	return "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + url + "#' \"$f\"; }\n" +
+		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
+}
+
 type steerRig struct {
 	*stack
 	llm *steerLLM
@@ -266,7 +283,8 @@ type steerRig struct {
 }
 
 // newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
-func newSteerRig(t *testing.T, subs string) *steerRig {
+// 默认不让 omp 把图片转成 WebP；给了 webp 就照真实环境转。
+func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
 	t.Helper()
 	omp := os.Getenv("ORYN_NEXT_OMP")
 	if omp == "" {
@@ -295,7 +313,7 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	if fixed {
 		fix = ""
 	}
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+run), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

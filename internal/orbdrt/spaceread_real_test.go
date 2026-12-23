@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
@@ -37,21 +38,7 @@ import (
 )
 
 // 真实 omp 的端到端验收（M56）：以 Space 协调者的真实启动参数起钉住的 omp，模型端按脚本出招，宿主工具由真实的 coord
-// 执行。断言只看模型端实际收到的工具结果。没有真实 omp 时跳过（同 coordhost 的 TestRealOmp*：ORYN_REAL_OMP 或 build/core）。
-
-func realOmp(t *testing.T) string {
-	t.Helper()
-	p := os.Getenv("ORYN_REAL_OMP")
-	if p == "" {
-		p = filepath.Join("..", "..", "build", "core", "x64", "omp")
-	}
-	if _, err := os.Stat(p); err != nil {
-		t.Skipf("real omp unavailable (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", err)
-	}
-	abs, err := filepath.Abs(p)
-	require.NoError(t, err)
-	return abs
-}
+// 执行。断言只看模型端实际收到的工具结果。没有真实 omp 时跳过。
 
 // spaceRig 是一个 Space、它的协调对话与一条工作线程，只有库里的行。asAssistant 把协调对话换成全局助手的。
 type spaceRig struct {
@@ -389,7 +376,7 @@ func spaceReadCases() map[string][]string {
 }
 
 func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
-	omp := realOmp(t)
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	for name, msgs := range spaceReadCases() {
 		t.Run(name, func(t *testing.T) {
 			r := newSpaceRig(t)
@@ -417,7 +404,7 @@ func TestRealOmpSpaceReadsWholeThread(t *testing.T) {
 // 全局助手的溢出阈值是 Core 缺省的 50 KiB，它有 read。工具描述说的两条路都读得全：从结果写明的 local://<N>.log 读回被掏空的
 // 整份结果，或逐条用 seq、offset 与 check 读。
 func TestRealOmpAssistantReadsWholeThread(t *testing.T) {
-	omp := realOmp(t)
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	msgs := []string{chinese(0), chinese(1), chinese(2) + chinese(3)}
 	logRe := regexp.MustCompile(`local://\d+\.log`)
 	t.Run("溢出日志", func(t *testing.T) {

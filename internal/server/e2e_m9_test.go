@@ -43,12 +43,13 @@ func newM9Stack(t *testing.T, opts ...func(*config.Orynd)) (*stack, string) {
 		t.Cleanup(func() { _ = exec.Command("userdel", coordhost.AutoUserName(dir)).Run() })
 	}
 	no := false
-	s := newStack(t, m9Idle, append(opts, func(c *config.Orynd) {
+	// opts 排在后面：真实 omp 的用例要换掉假的
+	s := newStack(t, m9Idle, append([]func(*config.Orynd){func(c *config.Orynd) {
 		c.Coordinator.OmpPath = filepath.Join(binDir, "fakeomp")
 		c.Coordinator.Dir = dir
 		c.Coordinator.VerifyOmp = &no
 		c.Coordinator.EgressPort = useCoordhost(t, []string{filepath.Join(binDir, "orynd"), "coordinator-host"})
-	})...)
+	}}, opts...)...)
 	if err := s.srv.Host.Check(context.Background()); err != nil {
 		if os.Getenv("ORYN_REQUIRE_SANDBOX") == "1" {
 			t.Fatalf("协调宿主不可用（ORYN_REQUIRE_SANDBOX=1）：%v", err)

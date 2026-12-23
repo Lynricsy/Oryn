@@ -16,11 +16,11 @@ import (
 
 // 输入框草稿的跨设备同步：首页和每个线程各一份主草稿（正文 + 前端 JSON 编码的占位表与附件 state），rev 只增不减。
 // 保存须带上基于的 rev：一致才写入；不一致但内容与主草稿相同时视同已保存；其余（过期的、迟到的保存）不覆盖
-// 主草稿，按设备存成冲突副本，由主人在输入框上方决定放在哪里。服务端从不自动合并两份内容；state 只用来取不可发送标记（withheld.go）。
+// 主草稿，存成冲突副本，由主人在输入框上方决定放在哪里；接着同一份写又被拒时顶替它自己的上一份（replaces），别的一概不动。服务端从不自动合并两份内容；state 只用来取不可发送标记（withheld.go）。
 //
 // 消息随帧带上 `orynDraft {rev, device, edited}` 时，受理前在同一事务里认领这一版：未改动（edited = false）的
 // 同一版本已发出过 → 拒绝（并发发送去重）；主草稿仍是这一版 → 清空（rev + 1）并记下 sent_rev / sent_device /
-// cleared_rev；主草稿已被别的设备改过 → 不清空（别人的新输入留着）。命令没能受理（同步出错或 failCmd）时，
+// cleared_rev；主草稿已被别的设备改过 → 不清空（别人的新输入留着），只记 sent_rev / sent_device。发出的设备重开页面时据此知道那一版送到了没有。命令没能受理（同步出错或 failCmd）时，
 // 只有 rev 仍是本次清空后的值才还原，期间又有新输入的不动。
 
 const (
@@ -33,13 +33,15 @@ const (
 	CodeInvalidComposerDraft = "invalid_composer_draft"
 	// CodeComposerConflictNotFound 表示冲突副本不存在（404）。
 	CodeComposerConflictNotFound = "composer_conflict_not_found"
+	// CodeRecallNotFound 表示没有这条有结果的撤回（404）。
+	CodeRecallNotFound = "recall_not_found"
 
 	// maxComposerText 是输入框草稿正文的字节数上限（256 KiB）。
 	maxComposerText = 256 << 10
 	// maxComposerState 是 state（占位表与附件的 JSON）的字节数上限（1 MiB；折叠的长粘贴原文在占位表里）。
 	maxComposerState = 1 << 20
-	// maxComposerConflicts 是每个输入框保留的冲突副本数（每设备一份，超出时删最旧的）。
-	maxComposerConflicts = 5
+	// maxComposerConflicts 是每个输入框保留的冲突副本数（超出时删最旧的）。
+	maxComposerConflicts = 20
 
 	// orynDraftKey 是消息帧上的草稿认领字段（取出后删除，不交给 agent）。
 	orynDraftKey = "orynDraft"
@@ -69,12 +71,15 @@ type ComposerDraft struct {
 	State     string
 	Device    string
 	UpdatedAt int64
-	Conflicts []ComposerConflict
+	// SentRev / SentDevice 是最近一次随消息发出的版本与发出的设备；没有发出过时 SentDevice 为空。
+	SentRev    int64
+	SentDevice string
+	Conflicts  []ComposerConflict
 	// Withheld 是这个输入框的不可发送附件记录（withheld.go），与草稿内容、Rev 无关。
 	Withheld apigen.WithheldAttachments
 }
 
-// ComposerConflict 是一份被拒的过期保存（每设备最新一份）。
+// ComposerConflict 是一份被拒的过期保存。
 type ComposerConflict struct {
 	ID        string
 	Device    string
@@ -90,6 +95,17 @@ type ComposerDraftInput struct {
 	Text    string
 	State   string
 	Device  string
+	// Replaces 是接着同一份写时顶替的那份冲突副本（上一次应答的 ConflictID），可以为空。
+	Replaces string
+}
+
+// ComposerSaveResult 是一次保存的结果。
+type ComposerSaveResult struct {
+	// Saved 为真：主草稿已是这份内容；为假：基于的 rev 已过期且内容不同，主草稿不变。
+	Saved bool
+	// ConflictID 是这次存成的冲突副本；Saved 为真、或内容是空的时为空。
+	ConflictID string
+	Draft      ComposerDraft
 }
 
 // composerClaim 是消息帧的 orynDraft 和创建请求的 homeDraft 共用的草稿版本、设备与未保存改动标记。
@@ -151,7 +167,7 @@ func composerConflictFrom(c db.ThreadComposerConflict) ComposerConflict {
 }
 
 func composerDraftFrom(ctx context.Context, q *db.Queries, r db.ThreadComposerDraft) (ComposerDraft, error) {
-	d := ComposerDraft{Rev: r.Rev, Text: r.Text, State: r.State, Device: r.Device, UpdatedAt: r.UpdatedAt}
+	d := ComposerDraft{Rev: r.Rev, Text: r.Text, State: r.State, Device: r.Device, UpdatedAt: r.UpdatedAt, SentRev: r.SentRev, SentDevice: r.SentDevice}
 	var err error
 	if d.Withheld, err = getWithheld(ctx, q, r.ThreadID); err != nil {
 		return ComposerDraft{}, err
@@ -219,40 +235,49 @@ func saveComposerRow(ctx context.Context, q *db.Queries, r db.ThreadComposerDraf
 	return q.DeleteThreadComposerConflictsMatching(ctx, match)
 }
 
-func saveComposerConflict(ctx context.Context, q *db.Queries, c db.UpsertThreadComposerConflictParams) error {
+// saveComposerConflict 另存一份冲突副本；`replaces` 点名的、与同一设备内容相同的由它顶替。
+func saveComposerConflict(ctx context.Context, q *db.Queries, c db.InsertThreadComposerConflictParams, replaces string) error {
+	old := db.DeleteSupersededThreadComposerConflictParams{ThreadID: c.ThreadID, Device: c.Device, Replaces: replaces, Text: c.Text, State: c.State}
 	if c.ThreadID == HomeComposerID {
-		if err := q.UpsertHomeComposerConflict(ctx, db.UpsertHomeComposerConflictParams(c)); err != nil {
+		if err := q.DeleteSupersededHomeComposerConflict(ctx, db.DeleteSupersededHomeComposerConflictParams(old)); err != nil {
+			return err
+		}
+		if err := q.InsertHomeComposerConflict(ctx, db.InsertHomeComposerConflictParams(c)); err != nil {
 			return err
 		}
 		return q.TrimHomeComposerConflicts(ctx, maxComposerConflicts)
 	}
-	if err := q.UpsertThreadComposerConflict(ctx, c); err != nil {
+	if err := q.DeleteSupersededThreadComposerConflict(ctx, old); err != nil {
+		return err
+	}
+	if err := q.InsertThreadComposerConflict(ctx, c); err != nil {
 		return err
 	}
 	return q.TrimThreadComposerConflicts(ctx, db.TrimThreadComposerConflictsParams{ThreadID: c.ThreadID, Keep: maxComposerConflicts})
 }
 
-// PutComposerDraft 保存输入框草稿。saved 为真：主草稿已是这份内容（写入了，或本来就相同）；为假：基于的 rev 已过期且
-// 内容不同，这份内容存成了该设备的冲突副本，主草稿不变。两种情况都返回保存后的草稿与冲突副本。
+// PutComposerDraft 保存输入框草稿，返回保存后的草稿与冲突副本。基于的 rev 已过期且内容不同时不写主草稿，存成冲突副本；
+// 空内容没有要保护的，不留副本。
 //
 // 发出设备的接续：最近一次发送清空了主草稿、之后没有别的改动（rev 仍是 cleared_rev）时，同一设备基于 sent_rev 的
 // 保存照常写入（发送失败放回的草稿、刚发完接着打的字，在它收到清空推送之前就能保存）。
-func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in ComposerDraftInput) (saved bool, out ComposerDraft, err error) {
+func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in ComposerDraftInput) (ComposerSaveResult, error) {
+	var res ComposerSaveResult
 	if err := s.checkComposerTarget(ctx, threadID); err != nil {
-		return false, ComposerDraft{}, err
+		return res, err
 	}
 	if !composerDeviceRE.MatchString(in.Device) {
-		return false, ComposerDraft{}, errf(CodeInvalidComposerDraft, "device must be 1-64 characters of [A-Za-z0-9_-]")
+		return res, errf(CodeInvalidComposerDraft, "device must be 1-64 characters of [A-Za-z0-9_-]")
 	}
 	if in.BaseRev < 0 {
-		return false, ComposerDraft{}, errf(CodeInvalidComposerDraft, "baseRev must not be negative")
+		return res, errf(CodeInvalidComposerDraft, "baseRev must not be negative")
 	}
 	if err := validComposerContent(in.Text, in.State); err != nil {
-		return false, ComposerDraft{}, err
+		return res, err
 	}
 	cause := ""
 	w := withheldWriter{scope: threadID, now: s.now()}
-	err = s.st.Tx(ctx, func(q *db.Queries) error {
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		cur, err := getComposerRow(ctx, q, threadID)
 		if err != nil {
 			return err
@@ -263,20 +288,21 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 		continues := cur.ClearedRev != 0 && cur.Rev == cur.ClearedRev && in.BaseRev == cur.SentRev && in.Device == cur.SentDevice
 		switch {
 		case same:
-			saved = true
+			res.Saved = true
 		case in.BaseRev == cur.Rev || continues:
-			saved, cause = true, ComposerDraftSaved
+			res.Saved, cause = true, ComposerDraftSaved
 			cur.Rev++
 			cur.Text, cur.State, cur.Device = in.Text, in.State, in.Device
 			cur.UpdatedAt = s.now()
 			if err := saveComposerRow(ctx, q, cur); err != nil {
 				return err
 			}
-		default:
+		case in.Text != "" || in.State != "":
 			cause = ComposerDraftConflict
-			if err := saveComposerConflict(ctx, q, db.UpsertThreadComposerConflictParams{
-				ThreadID: threadID, ID: ids.New("tcc"), Device: in.Device, Text: in.Text, State: in.State, BaseRev: in.BaseRev, CreatedAt: s.now(),
-			}); err != nil {
+			res.ConflictID = ids.New("tcc")
+			if err := saveComposerConflict(ctx, q, db.InsertThreadComposerConflictParams{
+				ThreadID: threadID, ID: res.ConflictID, Device: in.Device, Text: in.Text, State: in.State, BaseRev: in.BaseRev, CreatedAt: s.now(),
+			}, in.Replaces); err != nil {
 				return err
 			}
 		}
@@ -285,17 +311,20 @@ func (s *Service) PutComposerDraft(ctx context.Context, threadID string, in Comp
 				return err
 			}
 		}
-		out, err = composerDraftFrom(ctx, q, cur)
+		res.Draft, err = composerDraftFrom(ctx, q, cur)
 		return err
 	})
 	if err != nil {
-		return false, ComposerDraft{}, err
+		return ComposerSaveResult{}, err
 	}
 	if cause != "" {
-		s.composerSink(threadID, out.Rev, in.Device, cause)
+		s.composerSink(threadID, res.Draft.Rev, in.Device, cause)
 	}
 	s.notifyWithheld(ctx, &w, in.Device)
-	return saved, out, nil
+	if len(w.touched) > 0 {
+		res.Draft.Withheld.Recalls = s.awaitRecall(ctx, threadID)
+	}
+	return res, nil
 }
 
 // DeleteComposerConflict 删除一份冲突副本（主人已处理：插入、替换或丢弃）。
@@ -404,7 +433,7 @@ func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threa
 		next.SentRev, next.SentDevice, next.ClearedRev = c.Rev, c.Device, next.Rev
 		mark.cleared, mark.newRev = true, next.Rev
 	} else if c.Rev > cur.SentRev {
-		next.SentRev = c.Rev
+		next.SentRev, next.SentDevice = c.Rev, c.Device
 	} else {
 		return mark, nil
 	}

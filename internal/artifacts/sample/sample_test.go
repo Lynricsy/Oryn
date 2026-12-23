@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -338,55 +340,42 @@ func TestAvailable(t *testing.T) {
 	assert.False(t, nilSampler.Available())
 }
 
-// 真实调用（ORYN_TEST_OMP=1）：用开发环境的数据目录（ORYN_TEST_OMP_DATA，缺省仓库的 .dev/data）的 omp-home 与
-// 密钥库、钉住的 Core（ORYN_TEST_OMP_PATH，缺省 build/core/x64/omp）问一个问题。数据目录先复制一份再打开，
-// 不动原库。
+// 真实 omp、假模型端：问题原样到达模型，回答边生成边交出。
 func TestAskRealOmp(t *testing.T) {
-	if os.Getenv("ORYN_TEST_OMP") != "1" {
-		t.Skip("设 ORYN_TEST_OMP=1 才跑真实的 omp")
-	}
-	root, err := filepath.Abs("../../..")
-	require.NoError(t, err)
-	src := envOr("ORYN_TEST_OMP_DATA", filepath.Join(root, ".dev/data"))
-	omp := envOr("ORYN_TEST_OMP_PATH", filepath.Join(root, "build/core/x64/omp"))
-	data := t.TempDir()
-	for _, name := range []string{store.FileName, store.FileName + "-wal", "master.key"} {
-		b, err := os.ReadFile(filepath.Join(src, name))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../../.."))
+	const question = "Reply with exactly the word: pong"
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		parts := []string{"没收到问题"}
+		if strings.Contains(string(body), question) {
+			parts = []string{"po", "ng"}
 		}
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(data, name), b, 0o600))
-	}
-	require.NoError(t, os.MkdirAll(filepath.Join(data, agentcfg.HomeDirName), 0o700))
-	for _, name := range []string{agentcfg.ModelsFile, agentcfg.ConfigFile} {
-		b, err := os.ReadFile(filepath.Join(src, agentcfg.HomeDirName, name))
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(data, agentcfg.HomeDirName, name), b, 0o600))
-	}
-	ctx := context.Background()
-	st, err := store.Open(ctx, data)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, p := range parts {
+			fmt.Fprintf(w, "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":%q},\"finish_reason\":null}]}\n\n", p)
+		}
+		_, _ = io.WriteString(w, "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(llm.Close)
+	data := t.TempDir()
+	home, err := agentcfg.NewHome(data)
+	require.NoError(t, err)
+	dir := filepath.Join(data, agentcfg.HomeDirName)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, agentcfg.ModelsFile), []byte("providers:\n  fake:\n    baseUrl: "+llm.URL+"/v1\n    api: openai-completions\n    apiKey: k\n    models:\n      - id: fake-model\n        name: Fake\n        contextWindow: 100000\n        maxTokens: 4000\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, agentcfg.ConfigFile), []byte("modelRoles:\n  default: fake/fake-model\n  smol: fake/fake-model\n"), 0o600))
+	st, err := store.Open(t.Context(), data)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.LoadOrCreate(data)
 	require.NoError(t, err)
-	home, err := agentcfg.NewHome(data)
-	require.NoError(t, err)
 	s := New(Config{OmpPath: omp, Home: home, Vault: secrets.NewVault(st, box)})
 	require.True(t, s.Available())
 	var streamed strings.Builder
-	answer, err := s.Ask(ctx, "Reply with exactly the word: pong", nil, func(p string) error {
+	answer, err := s.Ask(t.Context(), question, nil, func(p string) error {
 		streamed.WriteString(p)
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Contains(t, strings.ToLower(answer), "pong")
+	assert.Equal(t, "pong", answer)
 	assert.Equal(t, answer, streamed.String())
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
 }

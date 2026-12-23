@@ -5,20 +5,21 @@
  * 3. 自定义提示词：附加到全局助手系统提示词中的指令（最多 8000 字，不影响内置工具与安全规则）；改动后未归档助手对话在空闲后自动应用。
  * 4. 联网与 MCP：助手沙箱经 orynd 代理访问公网的总开关（关掉后 `web_search` 与读网页失败）；MCP 服务器只放指向
  *    「设置 → MCP 服务器」的入口（Bots 侧开关、使用范围、授权与研究可用工具都在那里，一个设置只有一个家）。
- * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，整体 PUT 研究设置；
+ * 5. 后台研究（M26，`ResearchCard`）：总开关、四条管线、研究员的模型、每日上限与研究偏好，另有自己的设置接口；
  *    标题行的「⋯」菜单打开「主动消息」对话框（M55，`ProactiveDialog`：三个每日推送上限、主动偏好与其历史版本）。
  * 6. 助手的电脑：创建它时用的 provider 与 orb 类型（都留空走 orb 的默认解析）；只影响下一次创建。
  * 7. 助手记忆（M17，`OwnerMemorySection`）。
- * 2–4、6 共用一份助手设置：加载与加载失败在页内统一处理一次；都整体 PUT，请求进行中先显示要改成的值；
- * 保存失败的错误显示在发起改动的那一组下方。
+ * 2–4、6 共用一份助手设置：加载与加载失败在页内统一处理一次；每次只提交改过的字段，请求进行中先显示要改成的值；
+ * 保存失败的错误显示在发起改动的那一组下方，重取失败时各组照旧。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
 	type AssistantSettings as Settings,
+	type AssistantSettingsPatch as SettingsPatch,
 	useAssistantSettings,
-	usePutAssistantSettings,
+	usePatchAssistantSettings,
 } from "../../api/assistant-queries";
 import { useProviders } from "../../api/queries";
 import { pickedModel } from "../../components/model-picker/ModelField";
@@ -50,6 +51,7 @@ import {
 } from "../../components/ui/workbench";
 import { useUnsaved } from "../../lib/leave-page";
 import { THINKING_LEVELS } from "../../lib/omp-config";
+import { withEdit } from "../../lib/patch";
 import { useModelCaps } from "../../state/model-caps";
 import { OwnerMemorySection } from "./agent/memory/OwnerMemorySection";
 import { BotsEntryCard, LINK_BUTTON } from "./BotsSettings";
@@ -61,51 +63,57 @@ const SYSTEM_PROMPT_LIMIT = 8000;
 /** 发起保存的分组：保存失败的错误显示在它下方。 */
 type Area = "model" | "prompt" | "titles" | "web" | "computer";
 
+interface Editor {
+	/** 服务端的值 */
+	saved: Settings;
+	/** 请求进行中是要改成的值，否则同 `saved` */
+	current: Settings;
+	busy: boolean;
+	save: (at: Area, patch: SettingsPatch, onSuccess?: () => void) => void;
+	/** 最近一次保存由这一组发起且失败时的错误 */
+	saveError: (at: Area) => ReactNode;
+}
+
 export default function AssistantSettings(): ReactNode {
 	const settings = useAssistantSettings();
+	const patch = usePatchAssistantSettings();
+	// 最近一次保存由哪一组发起
+	const [area, setArea] = useState<Area>("model");
+	const editor: Editor | undefined = settings.data && {
+		saved: settings.data,
+		current: withEdit(
+			settings.data,
+			patch.isPending ? patch.variables : undefined,
+		),
+		busy: patch.isPending,
+		save: (at, body, onSuccess) => {
+			setArea(at);
+			patch.mutate(body, { onSuccess });
+		},
+		saveError: (at) => (area === at ? <ErrorText error={patch.error} /> : null),
+	};
+	// 后台研究有自己的设置：位置固定，不随助手设置的加载重新挂载（会丢掉写到一半的偏好）
 	return (
 		<>
 			<BotsEntryCard />
-			{settings.data ? (
-				<SettingsGroups saved={settings.data} />
-			) : (
-				<>
-					{settings.isError ? (
-						<ErrorText error={settings.error} />
-					) : (
-						<Spinner />
-					)}
-					<ResearchCard />
-				</>
-			)}
+			<ErrorText error={settings.error} />
+			{settings.isPending && <Spinner />}
+			{editor && <MainGroups editor={editor} />}
+			<ResearchCard />
+			{editor && <ComputerGroup editor={editor} />}
 			<OwnerMemorySection />
 		</>
 	);
 }
 
-/** 共用助手设置的各组：模型与思考、提示词、联网与 MCP，之后是后台研究（自有设置），最后助手的电脑。 */
-function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
+/** 模型与思考、提示词、主线时间线、联网与 MCP。 */
+function MainGroups({ editor }: { editor: Editor }): ReactNode {
 	const { t } = useTranslation();
-	const put = usePutAssistantSettings();
-	const providers = useProviders();
+	const { saved, current, busy, save, saveError } = editor;
 	// 正在弹出全局助手模型选择器
 	const [pickingModel, setPickingModel] = useState(false);
 	// 自定义提示词草稿（null = 未编辑，显示服务端值）
 	const [promptDraft, setPromptDraft] = useState<string | null>(null);
-	// 最近一次保存由哪一组发起
-	const [area, setArea] = useState<Area>("model");
-	// 请求进行中先显示要改成的值
-	const current: Settings = (put.isPending && put.variables) || saved;
-	const save = (at: Area, patch: Partial<Settings>, onSuccess?: () => void) => {
-		const next: Settings = { ...current, ...patch };
-		if (!next.model) delete next.model;
-		if (!next.thinkingLevel) delete next.thinkingLevel;
-		if (!next.systemPrompt) delete next.systemPrompt;
-		setArea(at);
-		put.mutate(next, onSuccess ? { onSuccess } : undefined);
-	};
-	const putError = (at: Area) =>
-		area === at ? <ErrorText error={put.error} /> : null;
 	const model = current.model;
 	const thinking = current.thinkingLevel ?? "";
 	const modelCaps = useModelCaps(model ? `${model.provider}/${model.id}` : "");
@@ -130,13 +138,8 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 		label: thinkingLabel(l),
 		leading: <LevelGlyph level={l} size={14} />,
 		checked: l === thinking,
-		onSelect: () => save("model", { thinkingLevel: l || undefined }),
+		onSelect: () => save("model", { thinkingLevel: l || null }),
 	}));
-	const computer = current.computer ?? {};
-	const provider = providers.data?.providers.find(
-		(p) => p.name === computer.provider,
-	);
-	const busy = put.isPending;
 	const savedPrompt = current.systemPrompt ?? "";
 	const promptText = promptDraft ?? savedPrompt;
 	const promptCount = [...promptText].length;
@@ -181,7 +184,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 											size="sm"
 											variant="ghost"
 											disabled={busy}
-											onClick={() => save("model", { model: undefined })}
+											onClick={() => save("model", { model: null })}
 										>
 											{t("assistantSettings.modelReset")}
 										</Button>
@@ -231,9 +234,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 											size="sm"
 											variant="ghost"
 											disabled={busy}
-											onClick={() =>
-												save("model", { thinkingLevel: undefined })
-											}
+											onClick={() => save("model", { thinkingLevel: null })}
 										>
 											{t("assistantSettings.modelReset")}
 										</Button>
@@ -271,7 +272,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 					</GroupList>
 				</div>
 				<GroupNote>{t("assistantSettings.modelHint")}</GroupNote>
-				{putError("model")}
+				{saveError("model")}
 			</Group>
 			<Group id="assistant-prompt" title={t("assistantSettings.promptTitle")}>
 				<GroupPanel>
@@ -314,7 +315,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 										variant="ghost"
 										disabled={busy}
 										onClick={() =>
-											save("prompt", { systemPrompt: undefined }, () =>
+											save("prompt", { systemPrompt: null }, () =>
 												setPromptDraft(null),
 											)
 										}
@@ -329,7 +330,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 									onClick={() =>
 										save(
 											"prompt",
-											{ systemPrompt: promptText.trim() || undefined },
+											{ systemPrompt: promptText.trim() || null },
 											() => setPromptDraft(null),
 										)
 									}
@@ -341,7 +342,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 					</div>
 				</GroupPanel>
 				<GroupNote>{t("assistantSettings.promptHint")}</GroupNote>
-				{putError("prompt")}
+				{saveError("prompt")}
 			</Group>
 			<Group title={t("assistantSettings.turnTitlesTitle")}>
 				<GroupList>
@@ -361,7 +362,7 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 						}
 					/>
 				</GroupList>
-				{putError("titles")}
+				{saveError("titles")}
 			</Group>
 			<Group title={t("assistantSettings.webMcpTitle")}>
 				<GroupList>
@@ -396,69 +397,78 @@ function SettingsGroups({ saved }: { saved: Settings }): ReactNode {
 						}
 					/>
 				</GroupList>
-				{putError("web")}
-			</Group>
-			<ResearchCard />
-			<Group
-				id="assistant-computer"
-				title={t("assistantSettings.computerTitle")}
-			>
-				<GroupList>
-					<GroupRow
-						icon="box"
-						title={t("assistantSettings.computerProvider")}
-						trailing={
-							<Select
-								id="computer-provider"
-								className="w-44"
-								aria-label={t("assistantSettings.computerProvider")}
-								value={computer.provider ?? ""}
-								disabled={busy}
-								options={[
-									{ value: "", label: t("assistantSettings.computerDefault") },
-									...(providers.data?.providers ?? []).map((p) => ({
-										value: p.name,
-										label: p.name,
-									})),
-								]}
-								onChange={(v) =>
-									// 换 provider 时类型回到默认（各 provider 的类型表不同）
-									save("computer", { computer: v ? { provider: v } : {} })
-								}
-							/>
-						}
-					/>
-					<GroupRow
-						icon="cpu"
-						title={t("assistantSettings.computerOrbType")}
-						trailing={
-							<Select
-								id="computer-orb-type"
-								className="w-44"
-								aria-label={t("assistantSettings.computerOrbType")}
-								value={computer.orbType ?? ""}
-								disabled={busy}
-								options={[
-									{ value: "", label: t("assistantSettings.computerDefault") },
-									...(provider?.orbTypes ?? []).map((ot) => ({
-										value: ot.name,
-										label: typeHasDocker(ot)
-											? `${ot.name} · ${t("accel.docker")}`
-											: ot.name,
-									})),
-								]}
-								onChange={(v) =>
-									save("computer", {
-										computer: { ...computer, orbType: v || undefined },
-									})
-								}
-							/>
-						}
-					/>
-				</GroupList>
-				<GroupNote>{t("assistantSettings.computerHint")}</GroupNote>
-				{putError("computer")}
+				{saveError("web")}
 			</Group>
 		</>
+	);
+}
+
+/** 助手的电脑：创建时用的 provider 与 orb 类型（两者相关，一起提交）。 */
+function ComputerGroup({ editor }: { editor: Editor }): ReactNode {
+	const { t } = useTranslation();
+	const { current, busy, save, saveError } = editor;
+	const providers = useProviders();
+	const computer = current.computer ?? {};
+	const provider = providers.data?.providers.find(
+		(p) => p.name === computer.provider,
+	);
+	return (
+		<Group id="assistant-computer" title={t("assistantSettings.computerTitle")}>
+			<GroupList>
+				<GroupRow
+					icon="box"
+					title={t("assistantSettings.computerProvider")}
+					trailing={
+						<Select
+							id="computer-provider"
+							className="w-44"
+							aria-label={t("assistantSettings.computerProvider")}
+							value={computer.provider ?? ""}
+							disabled={busy}
+							options={[
+								{ value: "", label: t("assistantSettings.computerDefault") },
+								...(providers.data?.providers ?? []).map((p) => ({
+									value: p.name,
+									label: p.name,
+								})),
+							]}
+							onChange={(v) =>
+								// 换 provider 时类型回到默认（各 provider 的类型表不同）
+								save("computer", { computer: v ? { provider: v } : {} })
+							}
+						/>
+					}
+				/>
+				<GroupRow
+					icon="cpu"
+					title={t("assistantSettings.computerOrbType")}
+					trailing={
+						<Select
+							id="computer-orb-type"
+							className="w-44"
+							aria-label={t("assistantSettings.computerOrbType")}
+							value={computer.orbType ?? ""}
+							disabled={busy}
+							options={[
+								{ value: "", label: t("assistantSettings.computerDefault") },
+								...(provider?.orbTypes ?? []).map((ot) => ({
+									value: ot.name,
+									label: typeHasDocker(ot)
+										? `${ot.name} · ${t("accel.docker")}`
+										: ot.name,
+								})),
+							]}
+							onChange={(v) =>
+								save("computer", {
+									computer: { ...computer, orbType: v || undefined },
+								})
+							}
+						/>
+					}
+				/>
+			</GroupList>
+			<GroupNote>{t("assistantSettings.computerHint")}</GroupNote>
+			{saveError("computer")}
+		</Group>
 	);
 }

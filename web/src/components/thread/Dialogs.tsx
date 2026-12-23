@@ -1238,7 +1238,7 @@ function GoalDialog({
 		<Dialog open unsaved={dirty} onClose={leave} title={t("goal.title")}>
 			{goal.isPending ? (
 				<ReportLoading label={t("goal.loading")} />
-			) : goal.isError ? (
+			) : goal.isLoadingError ? (
 				<ReportError
 					title={t("goal.loadFailed")}
 					error={goal.error}
@@ -1247,6 +1247,7 @@ function GoalDialog({
 				/>
 			) : (
 				<div className="flex flex-col gap-5">
+					<ErrorText error={goal.error} />
 					{/* 没有目标时不单列「当前目标 / 当前没有目标」：下面的设定表单本身就说明了空态 */}
 					{hasGoal && g ? (
 						<ReportSection title={t("goal.current")}>

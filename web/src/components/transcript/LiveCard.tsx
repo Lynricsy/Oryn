@@ -12,8 +12,8 @@ import { formatUpcoming } from "../../lib/attention";
 import { isLiveWorker } from "../../lib/bot-workers";
 import { motionAllowed } from "../../lib/motion";
 import { parseTitleCard } from "../../lib/title";
+import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
-import { ScheduleDialog } from "../schedule/ScheduleDialog";
 import { Icon } from "../ui/icons";
 import { ThreadStateIcon } from "../ui/primitives";
 import type { BubbleLive } from "./bubble-rows";
@@ -51,12 +51,10 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 	const [phase, setPhase] = useState<"in" | "out" | "gone">(
 		visible ? "in" : "gone",
 	);
-	const [open, setOpen] = useState<string | null>(null);
 	// 渲染期间按可见性推进显隐：可见 → in；由可见变不可见 → 有动效时先 out、动画结束后 gone
 	if (visible && phase !== "in") setPhase("in");
 	else if (!visible && phase === "in")
 		setPhase(motionAllowed() ? "out" : "gone");
-	const dialog = open ? schedules.find((s) => s.id === open)?.data : undefined;
 	if (phase === "gone") return null;
 	const liveCount = threads.filter((th) => th && isLiveWorker(th)).length;
 	return (
@@ -149,7 +147,15 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 									type="button"
 									data-live-schedule={s.id}
 									className={ROW}
-									onClick={() => setOpen(s.id)}
+									onClick={() =>
+										openShellDialog({
+											kind: "schedule",
+											scheduleId: s.id,
+											target: s.data.threadId
+												? { mode: "thread", threadId: s.data.threadId }
+												: { mode: "new_thread" },
+										})
+									}
 								>
 									<span className="live-st">
 										<Icon name="clock" size={12} aria-hidden />
@@ -171,17 +177,6 @@ export function LiveCard({ row }: { row: BubbleLive }): ReactNode {
 					)}
 				</section>
 			</div>
-			{open && dialog && (
-				<ScheduleDialog
-					scheduleId={open}
-					target={
-						dialog.threadId
-							? { mode: "thread", threadId: dialog.threadId }
-							: { mode: "new_thread" }
-					}
-					onClose={() => setOpen(null)}
-				/>
-			)}
 		</div>
 	);
 }

@@ -270,12 +270,39 @@ func (s *Service) returnSteer(ctx context.Context, t *thread, r db.SubagentSteer
 	return s.settleSteer(ctx, t, r, steerReturned, "")
 }
 
+// settleSteer 记下一条插话撤回到哪一步，给主人看的撤回结果随之更新。
 func (s *Service) settleSteer(ctx context.Context, t *thread, r db.SubagentSteer, outcome, resend string) bool {
-	err := s.st.Q.SetSubagentSteerOutcome(context.WithoutCancel(ctx), db.SetSubagentSteerOutcomeParams{Key: r.Key, Outcome: outcome, ResendKey: resend})
+	ctx = context.WithoutCancel(ctx)
+	t.mu.Lock() // judgeSentLocked 在同一把锁里读登记、写结果
+	defer t.mu.Unlock()
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.SetSubagentSteerOutcome(ctx, db.SetSubagentSteerOutcomeParams{Key: r.Key, Outcome: outcome, ResendKey: resend}); err != nil {
+			return err
+		}
+		if recall := steerRecall(outcome); recall != "" {
+			return q.SetSentImagesOutcome(ctx, db.SetSentImagesOutcomeParams{Key: r.Key, Outcome: recall, Message: messagePreview(r.Message)})
+		}
+		return q.DeleteSentImages(ctx, r.Key)
+	})
 	if err != nil {
 		slog.Error("threads: 记录插话的撤回结果失败", "thread", t.id, "err", err)
+		return false
 	}
-	return err == nil
+	s.go_(func(ctx context.Context) { s.notifyRecalls(ctx, t.id) })
+	return true
+}
+
+// steerRecall 是插话的登记对应的撤回结果；撤回了、处理完的为空。
+func steerRecall(outcome string) string {
+	switch outcome {
+	case "", steerRemoved:
+		return recallPending
+	case steerTaken:
+		return recallRead
+	case steerUnknown, steerUnsupported:
+		return recallUnknown
+	}
+	return ""
 }
 
 // askSteer 问 Core 一步，应答丢失时原样再问：按标识撤回、按标识补发重复执行结果相同。每次只等一小会儿，子 agent 随时会读到。
@@ -377,7 +404,10 @@ func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, 
 		}
 		outcome = steerReturned
 	}
-	return s.st.Q.SetSubagentSteerOutcome(context.WithoutCancel(ctx), db.SetSubagentSteerOutcomeParams{Key: key, Outcome: outcome})
+	if !s.settleSteer(ctx, t, r, outcome, "") {
+		return errors.New("could not record the result")
+	}
+	return nil
 }
 
 func (s *Service) subagentRunning(threadID, id string) bool {

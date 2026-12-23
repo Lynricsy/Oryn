@@ -51,9 +51,7 @@ func (s *Service) proactiveEnvelope(ctx context.Context, set db.ProactiveSetting
 		return apigen.ProactiveSettingsEnvelope{}, err
 	}
 	return apigen.ProactiveSettingsEnvelope{
-		Settings: apigen.ProactiveSettings{NormalDaily: int(set.NormalDaily), UrgentDaily: int(set.UrgentDaily),
-			FollowupDaily: int(set.FollowupDaily), Preferences: set.Preferences},
-		Usage: u, PreferencesUpdatedAt: set.PreferencesUpdatedAt,
+		Settings: proactiveSettingsAPI(set), Usage: u, PreferencesUpdatedAt: set.PreferencesUpdatedAt,
 	}, nil
 }
 
@@ -71,24 +69,45 @@ func (s *Service) proactiveUsage(ctx context.Context) (apigen.ProactiveUsage, er
 	return apigen.ProactiveUsage{Normal: int(pushes.Normal), Urgent: int(pushes.Urgent), Followups: int(fu)}, nil
 }
 
-// PutProactiveSettings 是主人的整体替换（REST）。
-func (s *Service) PutProactiveSettings(ctx context.Context, in apigen.ProactiveSettings) (apigen.ProactiveSettingsEnvelope, error) {
+func proactiveSettingsAPI(set db.ProactiveSetting) apigen.ProactiveSettings {
+	return apigen.ProactiveSettings{NormalDaily: int(set.NormalDaily), UrgentDaily: int(set.UrgentDaily),
+		FollowupDaily: int(set.FollowupDaily), Preferences: set.Preferences}
+}
+
+func checkProactiveSettings(in apigen.ProactiveSettings) error {
 	switch {
 	case in.NormalDaily < 0 || in.NormalDaily > proactive.MaxDaily:
-		return apigen.ProactiveSettingsEnvelope{}, errf(CodeInvalid, "normalDaily must be between 0 and %d", proactive.MaxDaily)
+		return errf(CodeInvalid, "normalDaily must be between 0 and %d", proactive.MaxDaily)
 	case in.UrgentDaily < 0 || in.UrgentDaily > proactive.MaxDaily:
-		return apigen.ProactiveSettingsEnvelope{}, errf(CodeInvalid, "urgentDaily must be between 0 and %d", proactive.MaxDaily)
+		return errf(CodeInvalid, "urgentDaily must be between 0 and %d", proactive.MaxDaily)
 	case in.FollowupDaily < 0 || in.FollowupDaily > proactive.MaxFollowupDaily:
-		return apigen.ProactiveSettingsEnvelope{}, errf(CodeInvalid, "followupDaily must be between 0 and %d", proactive.MaxFollowupDaily)
+		return errf(CodeInvalid, "followupDaily must be between 0 and %d", proactive.MaxFollowupDaily)
 	}
-	if err := checkPrefsText(in.Preferences); err != nil {
-		return apigen.ProactiveSettingsEnvelope{}, err
-	}
+	return checkPrefsText(in.Preferences)
+}
+
+// PutProactiveSettings 是主人的整体替换（REST）。
+func (s *Service) PutProactiveSettings(ctx context.Context, in apigen.ProactiveSettings) (apigen.ProactiveSettingsEnvelope, error) {
+	return s.EditProactiveSettings(ctx, func(set *apigen.ProactiveSettings) error {
+		*set = in
+		return nil
+	})
+}
+
+// EditProactiveSettings 在一个事务里读出现值、交给 edit 修改并写回，别处（另一台设备、助手）同时改的其它字段不受影响。
+func (s *Service) EditProactiveSettings(ctx context.Context, edit func(*apigen.ProactiveSettings) error) (apigen.ProactiveSettingsEnvelope, error) {
 	now := s.nowMs()
 	var out db.ProactiveSetting
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		cur, err := proactive.Load(ctx, q)
 		if err != nil {
+			return err
+		}
+		in := proactiveSettingsAPI(cur)
+		if err := edit(&in); err != nil {
+			return err
+		}
+		if err := checkProactiveSettings(in); err != nil {
 			return err
 		}
 		next := cur

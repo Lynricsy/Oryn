@@ -2056,6 +2056,23 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SentImage struct {
+	Key       string `json:"key"`
+	ThreadID  string `json:"threadId"`
+	Agent     string `json:"agent"`
+	Proc      string `json:"proc"`
+	Message   string `json:"message"`
+	Refs      string `json:"refs"`
+	ImageRefs string `json:"imageRefs"`
+	Origin    int64  `json:"origin"`
+	Source    int64  `json:"source"`
+	QueueID   string `json:"queueId"`
+	Hashes    string `json:"hashes"`
+	Taken     int64  `json:"taken"`
+	Outcome   string `json:"outcome"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type SlashCommandCache struct {
 	ProjectID string `json:"projectId"`
 	ThreadID  string `json:"threadId"`

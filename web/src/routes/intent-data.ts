@@ -11,20 +11,18 @@ import { PRIMARY_BOT_ID, threadBotId } from "../lib/bots";
 import { realtime } from "../realtime/socket";
 import { indexStore, TAIL_ENTRIES } from "../state/stores";
 
-/** 索引尚未到达时不能猜助手对话是不是主线；主线必须带 tail，普通助手和 Space 不能截断。 */
-function conversation(qc: QueryClient, path: string) {
+/** 目标页的对话线程。`/assistant/` 下还有别的页面，索引里有的才是对话。 */
+function conversation(qc: QueryClient, path: string): string | undefined {
 	const { threads } = indexStore.getState();
 	const thread = /^\/(t|assistant)\/([\w-]+)$/.exec(path);
 	if (thread?.[2]) {
 		const id = thread[2];
-		const t = threads[id];
 		if (
 			thread[1] === "assistant" &&
-			(!t || id === "computer" || id === "rooms")
+			(!threads[id] || id === "computer" || id === "rooms")
 		)
 			return;
-		const tail = t?.kind === "assistant" ? t.main : t?.kind !== "space";
-		return { id, tail: tail ? TAIL_ENTRIES : undefined };
+		return id;
 	}
 	const bot =
 		path === "/assistant"
@@ -33,14 +31,11 @@ function conversation(qc: QueryClient, path: string) {
 	if (bot) {
 		for (const id in threads) {
 			const t = threads[id];
-			if (t?.main && threadBotId(t) === bot) return { id, tail: TAIL_ENTRIES };
+			if (t?.main && threadBotId(t) === bot) return id;
 		}
 	}
 	const space = /^\/space\/([^/]+)$/.exec(path)?.[1];
-	if (space) {
-		const id = qc.getQueryData<Space>(spaceKeys.one(space))?.threadId;
-		if (id) return { id };
-	}
+	if (space) return qc.getQueryData<Space>(spaceKeys.one(space))?.threadId;
 }
 
 export function prepareDestination(
@@ -66,7 +61,7 @@ export function prepareDestination(
 	}
 	const target = conversation(qc, path);
 	if (explicit || target)
-		realtime.prepareIntent(target?.id, { tail: target?.tail });
+		realtime.prepareIntent(target, { tail: TAIL_ENTRIES });
 	if (
 		!target &&
 		!room &&
@@ -77,8 +72,7 @@ export function prepareDestination(
 			if (!s.loaded) return;
 			off();
 			const resolved = conversation(qc, path);
-			if (resolved)
-				realtime.prefetchThread(resolved.id, { tail: resolved.tail });
+			if (resolved) realtime.prefetchThread(resolved, { tail: TAIL_ENTRIES });
 		});
 		return off;
 	}

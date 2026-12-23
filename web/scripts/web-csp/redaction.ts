@@ -153,7 +153,7 @@ function heard(d: Device, thread: string, text: string): boolean {
 	);
 }
 
-async function until(ok: () => boolean | Promise<boolean>, why: string) {
+export async function until(ok: () => boolean | Promise<boolean>, why: string) {
 	for (let i = 0; i < 100; i++) {
 		if (await ok()) return;
 		await Bun.sleep(150);
@@ -164,7 +164,7 @@ async function until(ok: () => boolean | Promise<boolean>, why: string) {
 const strip = (d: Device) => d.page.getByTestId("attachment-strip");
 const chip = (d: Device, name: string) =>
 	strip(d).locator(`li[title="${name}"]`);
-const box = (d: Device) => d.page.locator("textarea").first();
+export const box = (d: Device) => d.page.locator("textarea").first();
 
 async function attachSpots(d: Device) {
 	const input = d.page.getByTestId("attach-file-input").first();
@@ -193,11 +193,13 @@ async function attach(d: Device, name = NAME, secret = true) {
 
 interface Draft {
 	rev: number;
+	text: string;
 	state: string;
 	conflicts: { id: string }[];
 }
-const draftUrl = (thread: string) => `/api/v1/threads/${thread}/composer-draft`;
-const draft = (d: Device, thread: string) =>
+export const draftUrl = (thread: string) =>
+	`/api/v1/threads/${thread}/composer-draft`;
+export const draft = (d: Device, thread: string) =>
 	d.api<Draft>("GET", draftUrl(thread), undefined);
 
 /** 等服务端的主草稿里正好有这几张上传好的图片（按文件名）。 */
@@ -446,6 +448,29 @@ export function redactionScenarios(): Scenario[] {
 	const BOTH = COPY.replace(".png", "-annotated.png");
 
 	return [
+		{
+			name: "打码：没存上的草稿刷新后放回，里面的原图仍不可发送",
+			async run(openDevice) {
+				const { a, b, thread } = await spotsOnBoth(openDevice);
+				const url = `**${draftUrl(thread)}`;
+				await a.context.route(url, (r) =>
+					r.request().method() === "PUT" ? r.abort() : r.fallback(),
+				);
+				await type(a, "offline-a");
+				await annotate(b, NAME, cover("X"));
+				await synced(b, thread, [COPY]);
+				await a.context.unroute(url);
+				await a.page.reload();
+				const copies = a.page.getByTestId("composer-conflicts");
+				await copies.getByText("offline-a").waitFor();
+				await chip(a, COPY).waitFor();
+				await a.button("替换当前").first().click();
+				await chip(a, NAME).getByText(HELD).waitFor();
+				await submit(a);
+				await delivered(a, thread, "offline-a");
+				await expectSpots(a, thread, []);
+			},
+		},
 		{
 			name: "打码：两台设备各遮一处，补遮并确认之后才发送",
 			async run(openDevice) {

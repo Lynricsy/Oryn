@@ -13,10 +13,15 @@ import {
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { describeError } from "../components/ui/primitives";
-import { type RealtimeClient, realtime } from "../realtime/socket";
-import { dropAskDraft } from "../state/ask-drafts";
+import { commandKey, type RealtimeClient, realtime } from "../realtime/socket";
+import {
+	askSentOf,
+	dropAskDraft,
+	markAskSent,
+	settleAskDraft,
+} from "../state/ask-drafts";
 import { showToast } from "../state/toasts";
-import { api, type Schemas, unwrap } from "./client";
+import { ApiError, api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
 
 export type OwnerQuestion = Schemas["OwnerQuestion"];
@@ -72,7 +77,10 @@ export type OwnerQuestionReply =
 	| { selected: number[]; text: string }
 	| "dismiss";
 
-/** 结掉一张卡。失败（含别处已经结掉）时弹出原因；不论成败都重取清单。 */
+/**
+ * 结掉一张卡。失败（含别处已经结掉）时弹出原因；不论成败都重取清单。服务端每张卡只收一次，`key` 只在本页用来认出
+ * 交上去的是草稿的哪一份。
+ */
 export function useSettleOwnerQuestion(q: OwnerQuestion) {
 	const qc = useQueryClient();
 	const { t } = useTranslation();
@@ -92,9 +100,28 @@ export function useSettleOwnerQuestion(q: OwnerQuestion) {
 						}),
 			);
 		},
+		onMutate: (reply) => {
+			const again = askSentOf(q.threadId, q.id) !== undefined;
+			const key = commandKey();
+			if (reply !== "dismiss") markAskSent(q.threadId, q.id, { key });
+			return { key, again };
+		},
 		// 应答可能在卡片被收起之后才到，所以写在这里而不是 `mutate` 的回调里
-		onSuccess: () => dropAskDraft(q.threadId, q.id),
-		onError: (e) => showToast({ text: describeError(e, t), tone: "err" }),
+		onSuccess: (_, reply, { key }) =>
+			reply === "dismiss"
+				? dropAskDraft(q.threadId, q.id)
+				: settleAskDraft(q.threadId, q.id, key),
+		onError: (e, reply, sent) => {
+			// 第一次提交就被拒：确定没有收下。没等到应答的、重试才被拒的，可能已经收下
+			if (
+				reply !== "dismiss" &&
+				!sent?.again &&
+				e instanceof ApiError &&
+				e.status < 500
+			)
+				markAskSent(q.threadId, q.id, undefined);
+			showToast({ text: describeError(e, t), tone: "err" });
+		},
 		onSettled: () => qc.invalidateQueries({ queryKey: KEY }),
 	});
 }

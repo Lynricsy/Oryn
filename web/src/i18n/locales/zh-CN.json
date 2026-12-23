@@ -513,7 +513,13 @@
 		"lastActivity": "最近活动 {{when}}",
 		"closeNote": "关闭说明：{{note}}",
 		"changedTitle": "事项刚被改过",
-		"changedBody": "可能是 Bot 刚改了它。刷新看最新的内容再改，没提交的改动会丢掉。",
+		"changedBody": "可能是 Bot 刚改了它。刷新看最新的内容再改，你写的会留着。",
+		"conflict": {
+			"title": "「{{field}}」在你编辑时被别处改过，现在是：",
+			"empty": "（空）",
+			"mine": "用我写的",
+			"latest": "用最新的"
+		},
 		"refresh": "刷新",
 		"noDoneMeans": "还没写怎样算完成",
 		"changeStatus": "改状态",
@@ -788,6 +794,18 @@
 		}
 	},
 	"composer": {
+		"recall": {
+			"main": "agent",
+			"subagent": "子 agent {{id}}",
+			"noText": "（只有图片）",
+			"dismiss": "知道了",
+			"pending": "正在撤回，尚未确认",
+			"pendingHint": "打码时这条消息已经交给 agent，不一定拦得住。有结果后会更新。",
+			"read": "{{agent}} 已经读到没有遮住的图",
+			"readHint": "打码时它已经被读走，收不回来。之后不会再发送没有遮住的图。",
+			"unknown": "无法确认是否撤回，{{agent}} 可能已经读到没有遮住的图",
+			"unknownHint": "没有收到已撤回的答复，没有自动重发。之后不会再发送没有遮住的图。"
+		},
 		"abort": "中断",
 		"abortBash": "中止 bash",
 		"commands": "命令",
@@ -819,6 +837,7 @@
 		"removeQuote": "移除引用",
 		"sync": {
 			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
+			"notKept": "草稿还没送到服务端，这台设备上也存不下。先别关页面，连上后会自动保存",
 			"changed": "草稿已变更或正在发送，请确认内容后再发送",
 			"returnedTitle": "没有送达的消息",
 			"returnedHint": "收下它的 agent 会话已经结束，没有自动重发。由你决定要不要再发",
@@ -1448,8 +1467,12 @@
 		"formTitle": "请填写",
 		"answerSending": "正在等服务端确认收到。连接断了的话，恢复后会自动重发，不会重复提交。",
 		"answerFailed": "回答没有送达：{{reason}}。写的内容都在，可以重试。",
+		"answerRewritten": "上次提交的回答没有送达：{{reason}}。之后你改写过，请用下面的「提交」交出现在这份。",
 		"answerUnsent": "上次提交没有送达，写的内容还在，请再提交一次。",
-		"lostUnsure": "「{{title}}」已经结束，没能确认你的回答有没有送达。",
+		"lostUnsure": "「{{title}}」已经结束，没能确认你先前提交的回答有没有被收下。下面是你最后写的内容。",
+		"lostRewritten": "「{{title}}」收下的是你先前提交的回答，之后改写的这份没有交上去。",
+		"lostShow": "显示内容",
+		"lostHide": "隐藏内容",
 		"lostAnswer": "「{{title}}」已在别处作答、被撤回或已过期，你写的回答没有提交。",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
@@ -5875,6 +5898,7 @@
 			"deletedDays_one": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"deletedDays_other": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"restore": "恢复",
+			"stale": "没能刷新，显示的是之前的内容：{{reason}}",
 			"failed": "暂时无法显示这个 artifact",
 			"retry": "重试"
 		},
@@ -11538,6 +11562,9 @@
 			"blank": "（空）",
 			"restore": "恢复这一版",
 			"restored": "已恢复备忘；恢复前的文本也留了一版。",
+			"discardTitle": "放弃没保存的备忘？",
+			"discardBody": "你正在写的备忘还没有保存，不在历史版本里，恢复旧版后会丢失。",
+			"discardAction": "放弃并恢复",
 			"openThread": "看对话"
 		}
 	},
@@ -11880,10 +11907,10 @@
 		"useOriginal": "改用我点的这份",
 		"partial": "{{name}} 已放进草稿，但这张图还有别的打码它没有包含，先不发送。请在附件条上点「查看」",
 		"resumes": "上次在这张图上的打码没有画完，画过的没有保留。请把要遮的地方都遮住，完成后就算补完。",
-		"redactedUnknownNote": "画了打码后，这张图不再随消息发送。完成时会核对它是哪个附件；对不上时会告诉你哪些还拦不住。 agent 已经读到的、已随插话发给子 agent 的收不回来。",
+		"redactedUnknownNote": "画了打码后，这张图不再随消息发送。完成时会核对它是哪个附件；对不上时会告诉你哪些还拦不住。 已经交给 agent 或子 agent 的会尽量撤回，不一定拦得住；读到的收不回来。",
 		"sourceAmbiguous": "没能确定这张图是哪个附件。同一条消息里可能是它的图片都先不发送，请在放回输入框后逐个查看、确认",
 		"sourceUnmatched": "没能找到这张图对应的附件，只拦住了你标注的这一份。如果别处还有同一张图，请分别打码或移除",
-		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。 agent 已经读到的、已随插话发给子 agent 的收不回来。",
+		"redactedNote": "画了打码后，这张图没有打码的版本都不再随消息发送。 已经交给 agent 或子 agent 的会尽量撤回，不一定拦得住；读到的收不回来。",
 		"sentToSubagents": "这张图没有遮住的版本之前已随插话发给子 agent {{names}}。还没读到的会撤回，结果写在对话里",
 		"appended": "草稿刚换成了另一台设备的版本，标注副本加在了最后",
 		"appendedRedacted": "草稿刚换成了另一台设备的版本，打码副本加在了最后；这张图没有打码的版本不会发送"

@@ -513,7 +513,13 @@
 		"lastActivity": "Last activity {{when}}",
 		"closeNote": "Closing note: {{note}}",
 		"changedTitle": "This item just changed",
-		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; unsaved changes are discarded.",
+		"changedBody": "The bot may have just updated it. Refresh to see the latest before changing it; what you wrote is kept.",
+		"conflict": {
+			"title": "“{{field}}” was changed elsewhere while you were editing. It now reads:",
+			"empty": "(empty)",
+			"mine": "Use mine",
+			"latest": "Use latest"
+		},
 		"refresh": "Refresh",
 		"noDoneMeans": "No done criteria yet",
 		"changeStatus": "Change status",
@@ -788,6 +794,18 @@
 		}
 	},
 	"composer": {
+		"recall": {
+			"main": "the agent",
+			"subagent": "subagent {{id}}",
+			"noText": "(image only)",
+			"dismiss": "Got it",
+			"pending": "Taking it back, not confirmed yet",
+			"pendingHint": "The message had already been handed to the agent when you redacted it, so it may not be stopped. This updates when the result is known.",
+			"read": "An unredacted image was already read by {{agent}}",
+			"readHint": "It had been read by the time you redacted it and can't be taken back. Unredacted versions won't be sent again.",
+			"unknown": "Couldn't confirm it was taken back; an unredacted image may have been read by {{agent}}",
+			"unknownHint": "No confirmation came back, and it was not sent again automatically. Unredacted versions won't be sent again."
+		},
 		"abort": "Interrupt",
 		"abortBash": "Abort bash",
 		"commands": "Commands",
@@ -820,6 +838,7 @@
 		"sync": {
 			"changed": "The draft changed or is being sent. Check the text before sending again.",
 			"tooLarge": "This draft is too large to sync across devices (it still works here)",
+			"notKept": "This draft hasn’t reached the server and couldn’t be kept on this device. Keep the page open; it saves automatically once reconnected",
 			"returnedTitle": "Message that was not delivered",
 			"returnedHint": "The agent session it was sent to has ended, so it wasn't sent again. You decide what to do with it",
 			"returnedHintSubagent": "The session of subagent {{id}} it was sent to has ended, so it wasn't sent again. You decide who gets it",
@@ -1448,8 +1467,12 @@
 		"formTitle": "Please fill in",
 		"answerSending": "Waiting for the server to confirm. If the connection dropped, this is resent automatically once it is back, never twice.",
 		"answerFailed": "Your answer was not delivered: {{reason}}. Everything you wrote is still here; you can retry.",
+		"answerRewritten": "Your last submission was not delivered: {{reason}}. You have rewritten it since; use “Submit” below to send what is here now.",
 		"answerUnsent": "Your last submission was not delivered. What you wrote is still here; please submit again.",
-		"lostUnsure": "“{{title}}” has ended. We could not confirm whether your answer was delivered.",
+		"lostUnsure": "“{{title}}” has ended. We could not confirm whether the answer you submitted earlier was accepted. Below is what you last wrote.",
+		"lostRewritten": "“{{title}}” accepted the answer you submitted earlier. This later rewrite was not submitted.",
+		"lostShow": "Show text",
+		"lostHide": "Hide text",
 		"lostAnswer": "“{{title}}” was answered elsewhere, withdrawn or expired. Your answer was not submitted.",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
@@ -5875,6 +5898,7 @@
 			"deletedDays_one": "It stays in Recently deleted for {{count}} more day, then it's removed for good.",
 			"deletedDays_other": "It stays in Recently deleted for {{count}} more days, then it's removed for good.",
 			"restore": "Restore",
+			"stale": "Couldn't refresh; showing earlier content: {{reason}}",
 			"failed": "Can't show this artifact right now",
 			"retry": "Retry"
 		},
@@ -11538,6 +11562,9 @@
 			"blank": "(empty)",
 			"restore": "Restore this version",
 			"restored": "Notes restored; the text before the restore was kept as a version.",
+			"discardTitle": "Discard unsaved notes?",
+			"discardBody": "The notes you are writing are not saved and are not in the history. Restoring this version will lose them.",
+			"discardAction": "Discard and restore",
 			"openThread": "Open chat"
 		}
 	},
@@ -11880,10 +11907,10 @@
 		"useOriginal": "Use the one I picked",
 		"partial": "{{name}} was added to the draft, but it doesn't include every redaction of this image, so it won't be sent yet. Choose Review on the attachment strip",
 		"resumes": "The last redaction of this image wasn't finished and what you drew wasn't kept. Cover everything you meant to hide; finishing now completes it.",
-		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked. Versions the agent has already read, or that were sent to a subagent, can't be taken back.",
+		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Versions already read can't be taken back.",
 		"sourceAmbiguous": "Couldn't tell which attachment this image is. Every image it might be is held back for now; review and confirm them once they are in the composer",
 		"sourceUnmatched": "Couldn't find the attachment for this image, so only the one you annotated is blocked. If the same image exists elsewhere, redact or remove it there too",
-		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent. Versions the agent has already read, or that were sent to a subagent, can't be taken back.",
+		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Versions already read can't be taken back.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
 		"appendedRedacted": "The draft just switched to the other device's version. The redacted copy was added at the end, and unredacted versions of this image won't be sent"

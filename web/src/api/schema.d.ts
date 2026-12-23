@@ -3770,7 +3770,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改全局助手的设置（只改出现的字段）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）；`model`、`thinkingLevel`、`systemPrompt` 给 null = 清除。
+         *     校验与保存后的动作同 `putAssistantSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchAssistantSettings"];
         trace?: never;
     };
     "/api/v1/settings/role-identities": {
@@ -5860,7 +5865,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改守门人设置（只改出现的字段，M42）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）。校验与广播同 `putAssistantGate`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchAssistantGate"];
         trace?: never;
     };
     "/api/v1/assistant/gate/tools": {
@@ -6082,7 +6091,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改后台研究的设置（只改出现的字段，M26）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）；`model`、`thinkingLevel` 给 null = 与助手相同。
+         *     取值范围同 `putResearchSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchResearchSettings"];
         trace?: never;
     };
     "/api/v1/assistant/research/topics": {
@@ -6214,7 +6228,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改主动消息设置（只改出现的字段，M55）
+         * @description 没出现的字段不变。取值范围同 `putProactiveSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchProactiveSettings"];
         trace?: never;
     };
     "/api/v1/assistant/proactive/versions": {
@@ -9300,9 +9318,9 @@ export interface paths {
         /** 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空） */
         get: operations["getComposerDraft"];
         /**
-         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
          * @description `baseRev` 等于当前 `rev` → 写入（`rev` + 1）；内容与当前相同 → 视同已保存；最近一次发送清空了草稿、之后没有别的改动时，
-         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成该设备的冲突副本（每设备最新一份，每线程至多 5 份），`saved` 为 false。
+         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成一份冲突副本（每线程至多 20 份，超出删最旧的；`replaces` 点名的那份由它顶替；空内容不存），`saved` 为 false。
          *     写入后与新内容相同的冲突副本随之删除。`device` 不合格式、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
          *     成功后向该线程的订阅者推送 `composer.draft`。
          */
@@ -9382,6 +9400,27 @@ export interface paths {
          */
         post: operations["recordComposerDerivation"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/recalls/{recallKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`） */
+        delete: operations["dismissWithheldRecall"];
         options?: never;
         head?: never;
         patch?: never;
@@ -14325,6 +14364,22 @@ export interface components {
             /** @description 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出 */
             turnTitles?: boolean;
         };
+        /** @description 全局助手设置的部分修改：没出现的字段不变 */
+        AssistantSettingsPatch: {
+            /** @description 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败） */
+            webAccess?: boolean;
+            /** @description 全局 `mcp.json` 里助手不用的服务器名 */
+            disabledMcpServers?: string[];
+            computer?: components["schemas"]["AssistantComputerSettings"];
+            /** @description 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变 */
+            model?: components["schemas"]["ModelRef"] | null;
+            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
+            thinkingLevel?: string | null;
+            /** @description 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效 */
+            systemPrompt?: string | null;
+            /** @description 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出 */
+            turnTitles?: boolean;
+        };
         /** @description 助手的电脑下一次创建时用的 provider 与 orb 类型；省略 = 默认解析 */
         AssistantComputerSettings: {
             provider?: string;
@@ -14453,6 +14508,32 @@ export interface components {
             allowInstructions: components["schemas"]["AssistantGateAllowInstruction"][];
             /** @description 禁止说明：命中即「先问我」，不是硬禁 */
             blockInstructions: string[];
+        };
+        /** @description 守门人设置的部分修改（M42）：没出现的字段不变 */
+        AssistantGateSettingsPatch: {
+            mode?: components["schemas"]["AssistantGateMode"];
+            toolRules?: components["schemas"]["AssistantGateToolRule"][];
+            /** @description 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审 */
+            untrustedServers?: string[];
+            /** @description 每个 Bot 每小时对外消息条数上限 */
+            quotaHourly?: number;
+            /** @description 每个 Bot 每天新收件人数上限 */
+            quotaNewRecipientsDaily?: number;
+            /** @description 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaHourly?: number;
+            /** @description 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaNewRecipientsDaily?: number;
+            /** @description 单条对外消息的收件人数上限 */
+            quotaPerMessage?: number;
+            /** @description 批量删除阈值：任一数组参数超过这么多个元素算批量 */
+            bulkDeleteThreshold?: number;
+            /** @description 我的身份：主人自己的邮箱、`@` 账号、电话与域名 */
+            identities?: string[];
+            /** @description 环境描述（常联系的人与组织、可信域名、敏感数据在哪） */
+            environment?: string;
+            allowInstructions?: components["schemas"]["AssistantGateAllowInstruction"][];
+            /** @description 禁止说明：命中即「先问我」，不是硬禁 */
+            blockInstructions?: string[];
         };
         AssistantGateDefaults: {
             quotaHourly: number;
@@ -15104,6 +15185,31 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** @description 后台研究设置的部分修改（M26）：没出现的字段不变 */
+        ResearchSettingsPatch: {
+            /** @description 总开关（缺省关闭）；关闭时不发起任何研究运行 */
+            enabled?: boolean;
+            /** @description 公网话题跟进 */
+            web?: boolean;
+            /** @description 从助手对话与主线自动挖掘话题 */
+            mine?: boolean;
+            /** @description 内部数据关联（跨线程的矛盾、重复与卡住） */
+            internal?: boolean;
+            /** @description 用 `mcpTools` 白名单里的 MCP 工具检查邮件、日历等 */
+            mcp?: boolean;
+            /** @description 研究员用的模型；省略 = 与助手相同 */
+            model?: components["schemas"]["ModelRef"] | null;
+            /** @description 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同 */
+            thinkingLevel?: string | null;
+            /** @description 研究员对话每日花费硬上限（美元，本地时区的自然日） */
+            dailyUsd?: number;
+            /** @description 主人的研究偏好（自由文本，交给研究员） */
+            preferences?: string;
+            /** @description 服务器名 → 研究可用的只读工具名；不在其中的服务器后台研究一律不可用 */
+            mcpTools?: {
+                [key: string]: string[];
+            };
+        };
         ResearchSettingsEnvelope: {
             settings: components["schemas"]["ResearchSettings"];
             /** @description 研究员对话今天的花费 */
@@ -15194,6 +15300,17 @@ export interface components {
             followupDaily: number;
             /** @description 主动偏好文字 */
             preferences: string;
+        };
+        /** @description 主动消息设置的部分修改（M55）：没出现的字段不变 */
+        ProactiveSettingsPatch: {
+            /** @description 普通主动消息每 24 小时最多推送几次 */
+            normalDaily?: number;
+            /** @description 紧急主动消息每 24 小时最多推送几次 */
+            urgentDaily?: number;
+            /** @description 对话跟进每 24 小时最多几条；0 = 关闭 */
+            followupDaily?: number;
+            /** @description 主动偏好文字 */
+            preferences?: string;
         };
         /** @description 过去 24 小时的用量 */
         ProactiveUsage: {
@@ -16922,6 +17039,8 @@ export interface components {
             state: string;
             /** @description 浏览器本地生成的设备 id */
             device: string;
+            /** @description 接着同一份写、又一次基于过期版本保存时，它顶替的那份冲突副本（上一次应答的 `conflictId`）；省略则另存一份 */
+            replaces?: string;
         };
         ComposerConflict: {
             id: string;
@@ -17007,6 +17126,8 @@ export interface components {
         };
         /** @description 一个输入框的不可发送记录。与草稿的 `rev` 无关 */
         WithheldAttachments: {
+            /** @description agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送 */
+            recalls: components["schemas"]["WithheldRecall"][];
             /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
             redactions: components["schemas"]["WithheldRedaction"][];
             /**
@@ -17022,6 +17143,23 @@ export interface components {
              */
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
+        };
+        /** @description 一条带着没有遮住的图、已经交给 agent 的消息 */
+        WithheldRecall: {
+            key: string;
+            /**
+             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @enum {string}
+             */
+            status: "pending" | "read" | "unknown";
+            /** @description 收下它的子 agent；缺省是主 agent */
+            subagentId?: string;
+            /** @description 正文开头，不含附件块 */
+            message: string;
+            /** @description 没有遮住的图片的文件名 */
+            images: string[];
+            /** Format: int64 */
+            createdAt: number;
         };
         /** @description 主人给子 agent 的一条插话 */
         SubagentSteer: {
@@ -17056,13 +17194,22 @@ export interface components {
             device?: string;
             /** Format: int64 */
             updatedAt: number;
+            /**
+             * Format: int64
+             * @description 最近一次随消息发出的版本；没有发出过时省略
+             */
+            sentRev?: number;
+            /** @description 发出它的设备 */
+            sentDevice?: string;
             /** @description 冲突副本，按时间升序 */
             conflicts: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
-            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本 */
+            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了冲突副本 */
             saved: boolean;
+            /** @description 这次存成的冲突副本；`saved` 为真、或这份内容是空的（没有要保护的内容）时省略 */
+            conflictId?: string;
             draft: components["schemas"]["ComposerDraft"];
         };
         ThreadDraftList: {
@@ -28151,6 +28298,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchAssistantSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listRoleIdentities: {
         parameters: {
             query?: never;
@@ -31263,6 +31435,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchAssistantGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantGateSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listAssistantGateTools: {
         parameters: {
             query?: never;
@@ -31566,6 +31763,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchResearchSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listResearchTopics: {
         parameters: {
             query?: {
@@ -31830,6 +32052,31 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProactiveSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置与用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProactiveSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchProactiveSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProactiveSettingsPatch"];
             };
         };
         responses: {
@@ -36607,6 +36854,29 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissWithheldRecall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已收起 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

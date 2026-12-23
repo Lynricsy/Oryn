@@ -454,14 +454,41 @@ describe("桌面壳里（M6）", () => {
 		await waitFor(() => expect(sent()).toHaveLength(1));
 	});
 
-	it("浏览器里（非壳）行为不变：me 500 仍回登录页", async () => {
+	it("浏览器里首次加载 me 503：显示原因与重试，不去登录页；重试成功后进入界面", async () => {
 		h.kind = "web";
-		const reauth = vi.spyOn(host, "reauth").mockImplementation(() => {});
-		mount(() =>
-			Response.json({ code: "internal", message: "boom" }, { status: 500 }),
+		let reply = () =>
+			Response.json({ code: "unavailable", message: "" }, { status: 503 });
+		mount(() => reply());
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"读取登录信息失败",
 		);
-		await screen.findByText("LOGIN");
-		expect(reauth).not.toHaveBeenCalled();
+		expect(screen.queryByText("LOGIN")).toBeNull();
+		reply = () =>
+			Response.json({
+				displayName: "Ada",
+				createdAt: 1,
+				auth: { kind: "web", deviceId: "dev_1" },
+			});
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(await screen.findByTestId("where")).toHaveTextContent("/t/T-1");
+	});
+
+	it("浏览器里已有身份时重取 503：页面不卸载；之后重取 401 才去登录页", async () => {
+		h.kind = "web";
+		let reply = () =>
+			Response.json({ code: "unavailable", message: "" }, { status: 503 });
+		const { qc } = mount(() => reply(), { cached: true });
+		const page = screen.getByTestId("where");
+		await act(async () => {
+			await qc.refetchQueries({ queryKey: qk.me });
+		});
+		await waitFor(() => expect(page.dataset.me).toBe("error"));
+		expect(screen.getByTestId("where")).toBe(page);
+		reply = unauthorized;
+		await act(async () => {
+			await qc.refetchQueries({ queryKey: qk.me });
+		});
+		expect(await screen.findByText("LOGIN")).toBeVisible();
 	});
 
 	it("ready 握手带上语言与当前路径；返回的待开路径与壳推来的 navigate 都走路由跳转", async () => {

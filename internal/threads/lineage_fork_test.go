@@ -2,6 +2,7 @@ package threads
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,12 @@ func (l lineageScene) fork(entry string) lineageScene {
 	require.NoError(l.t, err)
 	th, err := l.s.get(l.ctx, c.ID)
 	require.NoError(l.t, err)
+	// 后台建好 orb 才写 orbID：不等它，下面换上的会被它盖掉
+	require.Eventually(l.t, func() bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		return th.orbID != "" && !th.forkRunning
+	}, 10*time.Second, time.Millisecond)
 	orb := l.orb("ready")
 	th.mu.Lock()
 	th.orbID = orb

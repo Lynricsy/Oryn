@@ -1,6 +1,6 @@
 /**
  * 设置 → 全局助手（M19 步骤 1.6，M26 步骤 1.6 / 4.2）：联网开关保存、指向「设置 → MCP 服务器」的入口；
- * 后台研究卡片的总开关、今天已花、每日上限与研究偏好整体 PUT；
+ * 后台研究卡片的总开关、今天已花、每日上限与研究偏好各自只提交改过的字段；
  * 主动消息卡片（M55）的三个每日上限、用量、主动偏好与历史版本恢复。MCP 服务器本身见 `McpServersSettings.test.tsx`。
  * 走 mock 后端。
  */
@@ -18,29 +18,32 @@ import { MockServer } from "../../mock/server";
 import AssistantSettings from "./AssistantSettings";
 
 let server: MockServer;
-let puts: unknown[];
-let researchPuts: unknown[];
-let proactivePuts: unknown[];
+let patches: unknown[];
+let researchPatches: unknown[];
+let proactivePatches: unknown[];
 
 beforeEach(() => {
 	server = new MockServer();
-	puts = [];
-	researchPuts = [];
-	proactivePuts = [];
+	patches = [];
+	researchPatches = [];
+	proactivePatches = [];
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			const req = input instanceof Request ? input : new Request(input, init);
 			const u = new URL(req.url);
-			if (req.method === "PUT" && u.pathname === "/api/v1/settings/assistant")
-				puts.push(await req.clone().json());
+			if (req.method === "PATCH" && u.pathname === "/api/v1/settings/assistant")
+				patches.push(await req.clone().json());
 			if (
-				req.method === "PUT" &&
+				req.method === "PATCH" &&
 				u.pathname === "/api/v1/assistant/research/settings"
 			)
-				researchPuts.push(await req.clone().json());
-			if (req.method === "PUT" && u.pathname === "/api/v1/assistant/proactive")
-				proactivePuts.push(await req.clone().json());
+				researchPatches.push(await req.clone().json());
+			if (
+				req.method === "PATCH" &&
+				u.pathname === "/api/v1/assistant/proactive"
+			)
+				proactivePatches.push(await req.clone().json());
 			return (
 				(await server.handleFetch(req)) ?? new Response(null, { status: 404 })
 			);
@@ -71,7 +74,7 @@ async function choose(combo: HTMLElement, option: string | RegExp) {
 }
 
 describe("设置 → 全局助手", () => {
-	it("联网开关保存整份设置", async () => {
+	it("联网开关只提交这一项", async () => {
 		mount();
 		const web = await screen.findByRole("switch", { name: "允许助手联网" });
 		expect(web).toBeChecked();
@@ -79,14 +82,7 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() =>
 			expect(server.assistant.settings.webAccess).toBe(false),
 		);
-		expect(puts).toEqual([
-			{
-				webAccess: false,
-				disabledMcpServers: [],
-				computer: {},
-				turnTitles: true,
-			},
-		]);
+		expect(patches).toEqual([{ webAccess: false }]);
 		await waitFor(() => expect(web).not.toBeChecked());
 		expect(web).toBeEnabled();
 	});
@@ -158,7 +154,7 @@ describe("设置 → 全局助手", () => {
 		).toBeInTheDocument();
 	});
 
-	it("主动消息（M55）：页面上默认不显示，从后台研究的「⋯」菜单打开；默认上限与用量；改上限整体 PUT，越界不发；偏好保存后可从历史恢复上一版", async () => {
+	it("主动消息（M55）：页面上默认不显示，从后台研究的「⋯」菜单打开；默认上限与用量；改上限只提交这一项，越界不发；偏好保存后可从历史恢复上一版", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "允许助手联网" });
 		expect(screen.queryByTestId("proactive-card")).toBeNull();
@@ -184,7 +180,7 @@ describe("设置 → 全局助手", () => {
 		).toHaveAttribute("aria-valuenow", "1");
 		expect(card).toHaveTextContent("0 = 关闭，需要开启后台研究");
 
-		// − 立即整体 PUT，直接输入则在失焦时保存
+		// − 立即保存，直接输入则在失焦时保存
 		fireEvent.click(
 			within(card).getByRole("button", { name: "普通推送上限减一" }),
 		);
@@ -192,10 +188,7 @@ describe("设置 → 全局助手", () => {
 		fireEvent.change(normal, { target: { value: "2" } });
 		fireEvent.blur(normal);
 		await waitFor(() => expect(server.assistant.proactive.normalDaily).toBe(2));
-		expect(proactivePuts).toEqual([
-			{ normalDaily: 3, urgentDaily: 3, followupDaily: 1, preferences: "" },
-			{ normalDaily: 2, urgentDaily: 3, followupDaily: 1, preferences: "" },
-		]);
+		expect(proactivePatches).toEqual([{ normalDaily: 3 }, { normalDaily: 2 }]);
 
 		await waitFor(() => expect(urgent).toBeEnabled());
 		fireEvent.change(urgent, { target: { value: "51" } });
@@ -203,7 +196,7 @@ describe("设置 → 全局助手", () => {
 			"请输入 0 到 50 之间的整数",
 		);
 		fireEvent.blur(urgent);
-		expect(proactivePuts).toHaveLength(2);
+		expect(proactivePatches).toHaveLength(2);
 		fireEvent.change(urgent, { target: { value: "3" } });
 		fireEvent.blur(urgent);
 
@@ -235,10 +228,7 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() =>
 			expect(server.assistant.proactive.preferences).toBe("只提和发布有关的事"),
 		);
-		expect(proactivePuts.at(-1)).toEqual({
-			normalDaily: 2,
-			urgentDaily: 3,
-			followupDaily: 1,
+		expect(proactivePatches.at(-1)).toEqual({
 			preferences: "只提和发布有关的事",
 		});
 
@@ -259,7 +249,7 @@ describe("设置 → 全局助手", () => {
 		await waitFor(() =>
 			expect(server.assistant.proactive.preferences).toBe("只提和发布有关的事"),
 		);
-		expect(proactivePuts.at(-1)).toMatchObject({
+		expect(proactivePatches.at(-1)).toMatchObject({
 			preferences: "只提和发布有关的事",
 		});
 		await waitFor(() =>
@@ -268,7 +258,7 @@ describe("设置 → 全局助手", () => {
 		expect(prefs).toHaveValue("只提和发布有关的事");
 	});
 
-	it("后台研究（M26）：总开关整体 PUT，带今天已花；上限与偏好各自保存", async () => {
+	it("后台研究（M26）：总开关只提交这一项，带今天已花；上限与偏好各自保存", async () => {
 		mount();
 		const master = await screen.findByRole("switch", {
 			name: "开启后台研究",
@@ -279,18 +269,7 @@ describe("设置 → 全局助手", () => {
 		);
 		fireEvent.click(master);
 		await waitFor(() => expect(server.assistant.research.enabled).toBe(true));
-		expect(researchPuts).toEqual([
-			{
-				enabled: true,
-				web: true,
-				mine: true,
-				internal: true,
-				mcp: false,
-				dailyUsd: 20,
-				preferences: "",
-				mcpTools: {},
-			},
-		]);
+		expect(researchPatches).toEqual([{ enabled: true }]);
 		await waitFor(() => expect(master).toBeChecked());
 		const cap = screen.getByRole("spinbutton", {
 			name: /^每日花费上限（美元）/,
@@ -301,7 +280,7 @@ describe("设置 → 全局助手", () => {
 			"请输入 0.1 到 1000 之间的数",
 		);
 		fireEvent.blur(cap);
-		expect(researchPuts).toHaveLength(1);
+		expect(researchPatches).toHaveLength(1);
 		fireEvent.change(cap, { target: { value: "5" } });
 		fireEvent.blur(cap);
 		await waitFor(() => expect(server.assistant.research.dailyUsd).toBe(5));
@@ -413,12 +392,7 @@ describe("设置 → 全局助手", () => {
 			),
 		);
 		expect(server.assistant.settings.thinkingLevel).toBe("high");
-		expect(puts.at(-1)).toEqual(
-			expect.objectContaining({
-				model: { provider: "anthropic", id: "claude-opus-4-6" },
-				thinkingLevel: "high",
-			}),
-		);
+		expect(patches.at(-1)).toEqual({ thinkingLevel: "high" });
 
 		// 分别恢复默认
 		const resets = within(card).getAllByRole("button", { name: "恢复默认" });
@@ -463,11 +437,9 @@ describe("设置 → 全局助手", () => {
 				"始终用简体中文回答，先给结论。",
 			),
 		);
-		expect(puts.at(-1)).toEqual(
-			expect.objectContaining({
-				systemPrompt: "始终用简体中文回答，先给结论。",
-			}),
-		);
+		expect(patches.at(-1)).toEqual({
+			systemPrompt: "始终用简体中文回答，先给结论。",
+		});
 		await waitFor(() => expect(saveBtn).toBeDisabled());
 
 		// 一键清空

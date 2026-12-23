@@ -108,7 +108,7 @@ async function start(): Promise<void> {
 	frames = [];
 	child = Bun.spawn([omp, "--mode", "rpc-ui", "--cwd", work, "-e", ext, "--model", "fake/fake-model"], {
 		cwd: work,
-		env: { HOME: home, PATH: process.env.PATH ?? "", PI_AUTO_QA: "0" },
+		env: { HOME: home, PATH: process.env.PATH ?? "", PI_AUTO_QA: "0", PI_NATIVES_DIR: process.env.PI_NATIVES_DIR ?? "" },
 		stdin: "pipe",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -130,21 +130,20 @@ async function start(): Promise<void> {
 }
 
 const has = (f: Frame, text: string) => JSON.stringify(f.message?.content ?? "").includes(text);
-/** 等正文含 text 的输入开始执行，返回它的回合标识（时间戳）。 */
-const begun = async (text: string): Promise<number> =>
-	(await until(`开始执行 ${text}`, () => frames.find((f) => f.type === "message_start" && f.message.role === "user" && has(f, text)))).message
-		.timestamp;
-/** 等 text 那条输入的回复开始流式输出。 */
+/** 等正文含 text 的输入开始执行，返回它在 frames 里的位置。接连排进的两条时间戳可能相同，先后与各自的回复都按位置认。 */
+const begun = async (text: string): Promise<number> => {
+	const start = await until(`开始执行 ${text}`, () => frames.find((f) => f.type === "message_start" && f.message.role === "user" && has(f, text)));
+	return frames.indexOf(start);
+};
+/** 等 text 那条输入的回复开始流式输出，返回它的回合标识（时间戳）。 */
 const streaming = async (text: string): Promise<number> => {
-	const turn = await begun(text);
-	const at = frames.findIndex((f) => f.type === "message_start" && f.message.timestamp === turn);
+	const at = await begun(text);
 	await until(`${text} 的回复`, () => frames.slice(at).some((f) => f.type === "message_update"));
-	return turn;
+	return frames[at].message.timestamp;
 };
 /** text 那条输入的回复的 stopReason（等它结束）。 */
 const outcomeOf = async (text: string): Promise<string> => {
-	const turn = await begun(text);
-	const at = frames.findIndex((f) => f.type === "message_start" && f.message.timestamp === turn);
+	const at = await begun(text);
 	const end = await until(`${text} 的回复结束`, () => frames.slice(at).find((f) => f.type === "message_end" && f.message.role === "assistant"));
 	return end.message.stopReason;
 };
@@ -162,7 +161,8 @@ async function stop(turn: number): Promise<string> {
 const queued = (text: string) => until(`${text} 进队列`, () => JSON.stringify([queue.steering, queue.followUp]).includes(text));
 const sessionLines = (): Frame[] => {
 	const file = readdirSync(sessions).find((f) => f.endsWith(".jsonl")) ?? fail("没有会话文件");
-	return readFileSync(join(sessions, file), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	// omp 可能正在追加：最后一行没写完时不算
+	return readFileSync(join(sessions, file), "utf8").split("\n").slice(0, -1).map((l) => JSON.parse(l));
 };
 
 await start();

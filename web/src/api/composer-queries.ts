@@ -13,6 +13,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { mergePatch, type Patch } from "../lib/patch";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
@@ -54,15 +55,21 @@ export function useComposerSettings() {
 	});
 }
 
-/** 整体替换设置；乐观写入，失败回滚。 */
+/** 改设置里的一项：接口整体替换，提交前先取最新值合并；乐观写入，失败回滚。 */
 export function usePutComposerSettings() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: ComposerSettings) =>
-			unwrap(api.PUT("/api/v1/composer/settings", { body })),
-		onMutate: (next) => {
+		mutationFn: async (patch: Patch<ComposerSettings>) => {
+			const latest = await unwrap(api.GET("/api/v1/composer/settings"));
+			return unwrap(
+				api.PUT("/api/v1/composer/settings", {
+					body: mergePatch(latest, patch),
+				}),
+			);
+		},
+		onMutate: (patch) => {
 			const prev = qc.getQueryData<ComposerSettings>(composerKeys.settings);
-			qc.setQueryData(composerKeys.settings, next);
+			if (prev) qc.setQueryData(composerKeys.settings, mergePatch(prev, patch));
 			return { prev };
 		},
 		onError: (_e, _next, ctx) => {

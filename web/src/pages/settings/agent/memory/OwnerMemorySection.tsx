@@ -30,9 +30,10 @@ export function OwnerMemorySection(): ReactNode {
 		// 各组仍是设置页内容区的直接子项（display: contents），沿用外壳的分组间距
 		<div data-testid="owner-memory-section" className="contents">
 			<Group title={t("memoryPage.owner.title")}>
+				{q.data && <MemoryError step="ownerLoadSettings" error={q.error} />}
 				{q.isPending ? (
 					<Spinner />
-				) : q.error ? (
+				) : q.isLoadingError ? (
 					<MemoryError step="ownerLoadSettings" error={q.error} />
 				) : data ? (
 					<OwnerSettingsCard settings={data} />

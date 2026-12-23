@@ -1,5 +1,5 @@
 /**
- * mock 的全局助手设置（M19，与控制面同形）：`GET / PUT /settings/assistant` 与 `GET /assistant/mcp-servers`。
+ * mock 的全局助手设置（M19，与控制面同形）：`GET / PUT / PATCH /settings/assistant` 与 `GET /assistant/mcp-servers`。
  * 全局 `mcp.json` 用内置的四台服务器代替：三台可用（HTTP / SSE，其中 notion 由控制面统一做 OAuth，授权状态经
  * `deps.mcpOAuthStatus` 取自 `MockMcpOAuth`），一台 stdio；`enabled` 随禁用表变化。PUT 的校验与去重同服务端。
  * 主线备忘 `GET / PUT /assistant/main/notes` 也在这里（上限同服务端）。
@@ -7,20 +7,21 @@
  * 存储位 `ComputerSlot`——共享电脑那一位在这里（`sharedComputer`），独立电脑的由 `MockBots` 按 Bot 记。唤醒时没有则按设置里的
  * provider 与类型建一台带桌面、不属于任何线程的 orb（`computer: true`），直接到 ready；暂停是冻结（没有 → 404）；
  * 重置删除它（没有时无操作）。orb 经 `deps.setOrb` 写进 server 的 orb 表并推送，文件与桌面接口照常可用。
- * 后台研究（M26）：`GET / PUT /assistant/research/settings`（总开关缺省关闭，今天已花固定为一个演示值）、
+ * 后台研究（M26）：`GET / PUT / PATCH /assistant/research/settings`（总开关缺省关闭，今天已花固定为一个演示值）、
  * 跟进话题的列出 / 新建 / 读取 / 修改 / 删除（置 `dismissed`）/ 立即检查，以及空的运行记录。校验同服务端。
  * 列出 MCP 服务器的工具（M26）：可用的 HTTP 服务器回 `MOCK_MCP_TOOLS`；SSE → 400 `unsupported_transport`；
  * 不可用 → 400 `invalid_request`；找不到 → 404。
  * 按 Bot 的 MCP 访问：`GET / PUT /assistant/mcp-servers/{name}/access`（`mcpAccess`，缺省普通线程拿得到、所有 Bot 可用、
  * 没有工具规则）；列表带 `workers` / `bots` / `toolRules`；托管服务器（`workersLocked`）改 `workers` → 409 `managed`；
  * Bot 不存在或已归档、工具重复 → 400；「能碰到什么」的 `access` 由 `mcpReach` 按同服务端的优先级算出。
- * 主动消息（M55）：`GET / PUT /assistant/proactive`（缺省值同服务端，过去 24 小时用量是演示值）与
+ * 主动消息（M55）：`GET / PUT / PATCH /assistant/proactive`（缺省值同服务端，过去 24 小时用量是演示值）与
  * `GET /assistant/proactive/versions`（偏好文字变化时把旧文字压进版本表，最多 10 版，新的在前）。校验同服务端。
  * 主 Bot 技能（M41 D4）：`GET /assistant/skills`（现行版本，已删除的不列）、`GET /assistant/skills/{name}?version=N`
  * （缺省现行版本，已删除 → 404）、`DELETE /assistant/skills/{name}`（追加主人写的墓碑版；没有或已删除 → 404）。
  */
 import type { Orb, Schemas } from "../api/client";
 import { MAIN_SCREEN, screenDesktop } from "../lib/desktop-screens";
+import { mergePatch } from "../lib/patch";
 import {
 	type BotSkillVersion,
 	botSkillFixtures,
@@ -334,6 +335,8 @@ export class MockAssistant {
 		if (p === "settings/assistant") {
 			if (m === "GET") return json(this.settings);
 			if (m === "PUT") return this.put((await req.json()) as Settings);
+			if (m === "PATCH")
+				return this.put(mergePatch(this.settings, await req.json()));
 			return null;
 		}
 		if (p === "assistant/mcp-servers" && m === "GET")
@@ -412,6 +415,8 @@ export class MockAssistant {
 				return this.putProactive(
 					(await req.json()) as Schemas["ProactiveSettings"],
 				);
+			if (m === "PATCH")
+				return this.putProactive(mergePatch(this.proactive, await req.json()));
 			return null;
 		}
 		if (p === "assistant/proactive/versions" && m === "GET")
@@ -485,8 +490,10 @@ export class MockAssistant {
 	): Promise<Response | null> {
 		if (p === "settings") {
 			if (m === "GET") return json(this.researchEnvelope());
-			if (m !== "PUT") return null;
-			const b = (await req.json()) as ResearchSettings;
+			if (m !== "PUT" && m !== "PATCH") return null;
+			const body = await req.json();
+			const b: ResearchSettings =
+				m === "PUT" ? body : mergePatch(this.research, body);
 			if (!(b.dailyUsd >= 0.1 && b.dailyUsd <= 1000))
 				return invalid("dailyUsd must be between 0.1 and 1000");
 			if ([...(b.preferences ?? "")].length > PREFERENCES_MAX)

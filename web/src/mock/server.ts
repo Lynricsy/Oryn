@@ -3637,7 +3637,7 @@ export class MockServer {
 			});
 			if (m === "GET") return json(full(cur));
 			if (m === "PUT") {
-				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成该设备的冲突副本
+				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成冲突副本（空内容不存）
 				const b = (await body()) as Schemas["ComposerDraftInput"];
 				if (b.text === cur.text && b.state === cur.state)
 					return json({ saved: true, draft: full(cur) });
@@ -3656,12 +3656,20 @@ export class MockServer {
 					this.composerDrafts.set(tid, next);
 					return json({ saved: true, draft: full(next) });
 				}
+				if (b.text === "" && b.state === "")
+					return json({ saved: false, draft: full(cur) });
+				const conflictId = `tcc_${++this.idSeq}`;
 				const next = {
 					...cur,
 					conflicts: [
-						...cur.conflicts.filter((c) => c.device !== b.device),
+						...cur.conflicts.filter(
+							(c) =>
+								c.device !== b.device ||
+								(c.id !== b.replaces &&
+									(c.text !== b.text || c.state !== b.state)),
+						),
 						{
-							id: `tcc_${++this.idSeq}`,
+							id: conflictId,
 							device: b.device,
 							text: b.text,
 							state: b.state,
@@ -3671,7 +3679,7 @@ export class MockServer {
 					],
 				};
 				this.composerDrafts.set(tid, next);
-				return json({ saved: false, draft: full(next) });
+				return json({ saved: false, conflictId, draft: full(next) });
 			}
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);

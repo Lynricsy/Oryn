@@ -82,9 +82,10 @@ function MemoryCard({ project }: { project: Project }): ReactNode {
 	const mine = q.data?.items.find((m) => m.projectId === project.id);
 	return (
 		<Card title={t("projectSettings.memory.title")} icon="brain">
+			{q.data && <MemoryError step="loadProjects" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadProjects" error={q.error} />
 			) : !mine ? (
 				<p className="text-faint text-sm">

@@ -1,6 +1,6 @@
 /**
  * 单条提问写到一半的回答：换页卸载后再回来接着写，只回到自己那条提问；自己提交、忽略后用完；在别处作答或过期时能取回文字，
- * 不带到下一条提问上；密码不留、离开前确认。
+ * 不带到下一条提问上；密码只留在本页内存里，同样能取回，取回时先遮住。
  */
 import {
 	act,
@@ -149,6 +149,9 @@ describe.each(["input", "editor", "ask"] as const)("%s 提问", (method) => {
 		expect(box().closest("[inert]")).toBeNull();
 		await act(async () => retry());
 		type(`${LONG}改`);
+		// 「重试」发的是上次那份，改写之后不能再给
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		expect(screen.getByTestId("ask-send-status")).toHaveTextContent("改写过");
 		await act(async () => submit());
 		const keys = answer.mock.calls.map((c) => c[2]);
 		expect(keys[1]).toBe(keys[0]);
@@ -159,6 +162,42 @@ describe.each(["input", "editor", "ask"] as const)("%s 提问", (method) => {
 		await act(async () => retry());
 		expect(screen.queryByRole("textbox")).toBeNull();
 		expect(stored()).not.toContain(LONG);
+	});
+
+	it("没送达后改写、再提交被拒：说明先前那份可能已收下，新写的能取回", async () => {
+		const answer = vi.mocked(realtime.answerUi);
+		answer.mockRejectedValue(failed("timeout"));
+		setPending(T, [request(method)]);
+		show(T);
+		type("先前那份");
+		await act(async () => submit());
+		type(LONG);
+		answer.mockRejectedValue(failed("ui_resolved"));
+		await act(async () => submit());
+		expect(answer.mock.calls.map((c) => JSON.stringify(c[1]))[1]).toContain(
+			LONG,
+		);
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).toHaveTextContent("没能确认");
+	});
+
+	it("等回执期间又改过：收下的是先前那份，改过的留着能取回", async () => {
+		let accept = () => {};
+		vi.mocked(realtime.answerUi).mockReturnValue(
+			new Promise((resolve) => {
+				accept = resolve;
+			}),
+		);
+		setPending(T, [request(method)]);
+		show(T);
+		type("先前那份");
+		submit();
+		type(LONG);
+		await act(async () => accept());
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).toHaveTextContent("之后改写的这份没有交上去");
 	});
 
 	it("别处抢先作答：不算交上了，文字能取回", async () => {
@@ -246,24 +285,50 @@ describe("表单提问", () => {
 			`<label>填这里 <input name="x" placeholder="API Key"></label>`,
 		],
 		["字段名是令牌", `<label>填这里 <input name="access_token"></label>`],
-	])("%s：不留草稿、离开先确认、不取回；其余字段照常保留", (_, secret) => {
+	])("%s：换页还在、不写盘，取回时先遮住；其余字段照常保存", (_, secret) => {
 		const name = secret.includes("access_token") ? "access_token" : "x";
 		setPending(T, [formReq(NOTE + secret)]);
 		const view = show(T);
 		write("note", LONG);
 		write(name, "占位值");
-		expect(needsLeaveConfirm()).toBe(true);
+		expect(needsLeaveConfirm()).toBe(false);
 		expect(stored()).toContain(LONG);
 		expect(stored()).not.toContain("占位值");
 		view.unmount();
 		show(T);
 		expect(field("note")).toHaveValue(LONG);
-		expect(field(name)).toHaveValue("");
-		write(name, "占位值");
+		expect(field(name)).toHaveValue("占位值");
 		setPending(T, []);
-		expect(screen.getByTestId("ask-lost-answer")).not.toHaveTextContent(
-			"占位值",
-		);
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).not.toHaveTextContent("占位值");
+		fireEvent.click(screen.getByRole("button", { name: "显示内容" }));
+		expect(lost).toHaveTextContent("占位值");
+	});
+
+	it("没送达后改写：没有「重试」，提交的是新写的", async () => {
+		const answer = vi.mocked(realtime.answerUi);
+		answer.mockRejectedValueOnce(failed("disconnected"));
+		setPending(T, [formReq(NOTE)]);
+		show(T);
+		write("note", "先前那份");
+		await act(async () => submit());
+		write("note", LONG);
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		await act(async () => submit());
+		expect(answer.mock.calls[1]?.[1]).toMatchObject({ data: { note: LONG } });
+	});
+
+	it("标题说明了是银行卡：题干只写「号码」的也不写盘", () => {
+		setPending(T, [
+			{
+				...formReq(""),
+				html: `<form><h3>银行卡信息</h3><p>按卡面填写</p><label>号码 <input name="n"></label><label>备注 <input name="m"></label></form>`,
+			} as ExtensionUiRequest,
+		]);
+		show(T);
+		write("n", "占位值");
+		expect(stored()).not.toContain("占位值");
 	});
 
 	it("题干只是提到密钥：换页还在，但不写进 sessionStorage", () => {
@@ -296,6 +361,50 @@ it("分步提问在别处作答：各题写过的文字按题取回，不替它�
 	expect(stored()).not.toContain(LONG);
 });
 
+it("分步提问没送达后回去改写：没有「重试」，汇总页提交的是新写的", async () => {
+	const answer = vi.mocked(realtime.answerUi);
+	answer.mockRejectedValueOnce(failed("disconnected"));
+	setPending(T, [stepsReq()]);
+	show(T);
+	type("先前那份");
+	fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+	type("发给自己");
+	fireEvent.click(screen.getByRole("button", { name: "检查回答" }));
+	await act(async () => submit());
+	expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: /叫什么名字/ }));
+	type(LONG);
+	expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "回到汇总" }));
+	await act(async () => submit());
+	expect(answer.mock.calls[1]?.[1]).toMatchObject({
+		answers: [{ customInput: LONG }, { customInput: "发给自己" }],
+	});
+});
+
+it("忽略没送达之后才写的：「重试」会再忽略一次，不再给", async () => {
+	vi.mocked(realtime.answerUi).mockRejectedValue(failed("disconnected"));
+	setPending(T, [request("editor")]);
+	show(T);
+	await act(async () =>
+		fireEvent.click(screen.getByRole("button", { name: "忽略" })),
+	);
+	expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+	type(LONG);
+	expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+});
+
+it("只是提到 token 的提问：别处先答了，写的回答还能取回，照原样显示", () => {
+	setPending(T, [request("input", { title: "登录后怎么存放 token？" })]);
+	show(T);
+	type(LONG);
+	expect(stored()).not.toContain(LONG);
+	setPending(T, []);
+	const lost = screen.getByTestId("ask-lost-answer");
+	expect(lost).toHaveTextContent(LONG);
+	expect(screen.queryByRole("button", { name: "放进输入框" })).toBeNull();
+});
+
 describe("要密钥的题带选项，在「其他回答」里填了密钥", () => {
 	const KEY = {
 		id: "k",
@@ -315,25 +424,19 @@ describe("要密钥的题带选项，在「其他回答」里填了密钥", () =
 				<label><input type="radio" name="k" value="skip"> 跳过</label>
 				<label><input type="radio" name="k" value="later"> 以后再说</label></fieldset>`),
 		],
-	])("%s：离开先确认，不留草稿，失效后不显示", (_, make) => {
+	])("%s：换页还在，不写盘；失效后能取回，先遮住", (_, make) => {
 		setPending(T, [make()]);
 		const view = show(T);
 		type("占位密钥");
-		expect(needsLeaveConfirm()).toBe(true);
 		expect(stored()).not.toContain("占位密钥");
 		view.unmount();
 		show(T);
-		expect(box()).toHaveValue("");
-		type("占位密钥");
+		expect(box()).toHaveValue("占位密钥");
 		setPending(T, []);
+		expect(screen.getByTestId("ask-lost-answer")).toBeVisible();
 		expect(screen.queryByText(/占位密钥/)).toBeNull();
-	});
-
-	it("只选了选项也不留，离开先确认", () => {
-		setPending(T, [{ ...request("ask"), questions: [KEY] } as never]);
-		show(T);
-		fireEvent.click(screen.getByRole("radio"));
-		expect(needsLeaveConfirm()).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "显示内容" }));
+		expect(screen.getByText(/占位密钥/)).toBeVisible();
 	});
 });
 
@@ -354,7 +457,7 @@ it("刷新页面：读回这个标签页存下的草稿，形状不对的丢弃"
 	);
 	expect(result.current[0]).toEqual([]);
 	expect(result.current[1]).toEqual([]);
-	expect(result.current[2]?.map(fresh.writtenText)).toEqual([LONG]);
+	expect(result.current[2]?.map((d) => fresh.writtenText(d))).toEqual([LONG]);
 });
 
 it("题干提到密码的回答：不写盘、刷新前询问；提问没了只能复制或丢弃，不能放进会同步的输入框", async () => {
@@ -370,12 +473,16 @@ it("题干提到密码的回答：不写盘、刷新前询问；提问没了只�
 	type("占位密钥");
 	expect(stored()).not.toContain("占位密钥");
 	expect(unload()).toBe(true);
+	expect(needsLeaveConfirm()).toBe(false);
 	const toComposer = () => screen.queryByRole("button", { name: "放进输入框" });
 	await act(async () => submit());
 	expect(screen.getByTestId("ask-send-status")).toBeVisible();
 	expect(toComposer()).toBeNull();
 	setPending(T, []);
-	expect(screen.getByTestId("ask-lost-answer")).toHaveTextContent("占位密钥");
+	expect(screen.getByTestId("ask-lost-answer")).toBeVisible();
+	expect(screen.queryByText("占位密钥")).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "显示内容" }));
+	expect(screen.getByText("占位密钥")).toBeVisible();
 	expect(toComposer()).toBeNull();
 	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
 	expect(screen.queryByText("占位密钥")).toBeNull();
@@ -444,17 +551,39 @@ it("还没收到快照时不说提问没了；预填内容没改过的不提", (
 	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 });
 
-it("密码不留在卡片之外：离开前要确认，回来是空的，也不显示在取回说明里", () => {
+it("Core 标明是密码的：题干看不出来也不写盘；换页回来还在，取回时先遮住", () => {
 	setPending(T, [request("input", { secret: true })]);
 	const view = show(T);
 	const secret = () =>
 		document.querySelector<HTMLInputElement>("input[type=password]");
 	fireEvent.change(secret() as Element, { target: { value: "占位密码" } });
-	expect(needsLeaveConfirm()).toBe(true);
+	expect(stored()).not.toContain("占位密码");
 	view.unmount();
-	expect(needsLeaveConfirm()).toBe(false);
 	show(T);
-	expect(secret()).toHaveValue("");
+	expect(secret()).toHaveValue("占位密码");
 	setPending(T, []);
-	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
+	expect(screen.getByTestId("ask-lost-answer")).not.toHaveTextContent(
+		"占位密码",
+	);
+	expect(screen.getByRole("button", { name: "显示内容" })).toBeVisible();
+});
+
+it("分步提问的第一题要密码：刷新后别的题照常读回", async () => {
+	setPending(T, [
+		{
+			...request("ask"),
+			questions: [{ ...STEPS[0], question: "数据库密码" }, STEPS[1]],
+		} as never,
+	]);
+	show(T);
+	type("占位密码");
+	fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+	type(LONG);
+	expect(stored()).not.toContain("占位密码");
+	vi.resetModules();
+	const fresh = await import("../../state/ask-drafts");
+	const { result } = renderHook(() => fresh.useAskDrafts(T));
+	expect(result.current.flatMap((d) => d.answers.map((a) => a.text))).toEqual([
+		LONG,
+	]);
 });

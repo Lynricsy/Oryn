@@ -261,19 +261,21 @@ func TestCloseSubagentSteer(t *testing.T) {
 			q := newQueueScene(t)
 			refs := `["` + attShot + `","` + attCat + `"]`
 			require.NoError(t, q.st.Q.InsertSubagentSteer(q.ctx, db.InsertSubagentSteerParams{Key: "k", ThreadID: q.th.id, SubagentID: "Scout", Message: "look", Images: 2, Refs: refs, ImageRefs: refs, CreatedAt: 1}))
+			attach := func(a *agentConn) {
+				q.th.mu.Lock()
+				q.th.agent = a
+				q.th.mu.Unlock()
+			}
+			attach(nil) // 登记打码时 agent 不在线，不当场撤回
 			_, werr := q.s.SetWithheld(q.ctx, q.th.id, WithheldInput{Refs: []string{attShot}, Marks: []string{"m1"}, Device: "d"})
 			require.NoError(t, werr)
-			q.th.recallMu.Lock() // 登记打码触发的撤回先做完
-			q.th.recallMu.Unlock()
 			if c.running {
 				q.s.mu.Lock()
 				q.s.subagents[q.th.id] = []rosterEntry{{id: "Scout"}}
 				q.s.mu.Unlock()
 			}
-			if c.status == "" {
-				q.th.mu.Lock()
-				q.th.agent = nil
-				q.th.mu.Unlock()
+			if c.status != "" {
+				attach(q.a)
 			}
 			done := make(chan error, 1)
 			go func() { done <- q.s.CloseSubagentSteer(q.ctx, q.th.id, "Scout", "k", c.restore) }()

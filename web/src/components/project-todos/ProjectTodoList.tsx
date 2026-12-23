@@ -92,7 +92,7 @@ export function ProjectTodoList({
 	const [dragging, setDragging] = useState<string | null>(null);
 	const [showDone, setShowDone] = useState(false);
 	if (query.isPending) return <Spinner />;
-	if (query.error) return <ErrorText error={query.error} />;
+	if (query.isLoadingError) return <ErrorText error={query.error} />;
 	const todos = query.data.todos;
 	const open = todos.filter((x) => !isTodoDone(x));
 	const done = todos.filter(isTodoDone);
@@ -119,6 +119,7 @@ export function ProjectTodoList({
 	const pad = PAD[variant];
 	return (
 		<div data-testid="project-todo-list" className="flex flex-col">
+			<ErrorText error={query.error} />
 			{todos.length === 0 && readOnly && (
 				<p className="text-faint text-sm">{t("projectTodos.empty")}</p>
 			)}

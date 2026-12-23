@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/core"
+	"github.com/Lynricsy/Oryn/core/coretest"
 )
 
 // testdata/rpc-settings-schema.jsonl 是真实 Core（空 HOME）`--mode rpc --no-session` 的输出节选：
@@ -203,17 +203,9 @@ func TestParseSchemaResponse(t *testing.T) {
 	assert.False(t, isSchemaResponse([]byte(`{"type":"response","id":"2"}`)))
 }
 
-// 用仓库里构建好的真实 Core 跑一次：ORYN_REAL_CORE=1 go test -run TestSettingsSchemaRealCore -v ./internal/modelcat/
-func TestSettingsSchemaRealCore(t *testing.T) {
-	if os.Getenv("ORYN_REAL_CORE") != "1" {
-		t.Skip("设置 ORYN_REAL_CORE=1 才运行")
-	}
-	arch := "x64"
-	if runtime.GOARCH == "arm64" {
-		arch = "arm64"
-	}
-	omp, err := filepath.Abs(filepath.Join("..", "..", "build", "core", arch, "omp"))
-	require.NoError(t, err)
+// 用真实 Core 跑一次。
+func TestSettingsSchemaRealOmp(t *testing.T) {
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 	c := New(Config{OmpPath: omp}, newHome(t), nil)
 	start := time.Now()
 	s, err := c.SettingsSchema(t.Context())

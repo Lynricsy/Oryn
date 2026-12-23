@@ -335,7 +335,11 @@ export function RoomRenameDialog({
 	const submit = () => {
 		if (!valid || update.isPending) return;
 		update.mutate(
-			{ name: shownName.trim(), topic: shownTopic.trim() },
+			// null = 没动过，不交：别处刚改的不跟着旧值写回去
+			{
+				...(name !== null ? { name: name.trim() } : {}),
+				...(topic !== null ? { topic: topic.trim() } : {}),
+			},
 			{ onSuccess: close },
 		);
 	};

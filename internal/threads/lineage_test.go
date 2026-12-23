@@ -308,7 +308,7 @@ func TestLineageAcrossComposers(t *testing.T) {
 	assert.Len(t, rec.take(), 2, "两个输入框都收到推送")
 
 	th2 := f.scene()
-	_, _, err = f.s.PutComposerDraft(f.ctx, th2.scope, ComposerDraftInput{State: `{"attachments":[{"key":"k-elsewhere","name":"a.png","size":1}]}`, Device: "d"})
+	_, err = f.s.PutComposerDraft(f.ctx, th2.scope, ComposerDraftInput{State: `{"attachments":[{"key":"k-elsewhere","name":"a.png","size":1}]}`, Device: "d"})
 	require.NoError(t, err)
 	assert.Empty(t, th2.composer(th2.scope).Withheld.Items)
 }
@@ -332,7 +332,7 @@ func (l lineageScene) draft(device string, items ...string) {
 			require.NoError(l.t, l.st.Q.InsertAttachment(l.ctx, db.InsertAttachmentParams{ID: attID(name), ThreadID: &owner, Name: file, Mime: "image/png", CreatedAt: 1}))
 		}
 	}
-	_, _, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: device, State: legacyState(items...), Device: device})
+	_, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: device, State: legacyState(items...), Device: device})
 	require.NoError(l.t, err)
 }
 
@@ -357,7 +357,7 @@ func TestLineageRestoredTogether(t *testing.T) {
 			name, file, _ := strings.Cut(files[n], "=")
 			items[i] = fmt.Sprintf(`{"key":%q,"name":%q,"size":1,"attachment":{"id":%q,"mime":"image/png"}}`, itemKey(device+name), file, attID(name))
 		}
-		_, _, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: device, State: `{"attachments":[` + strings.Join(items, ",") + `],"tokens":[]}`, Device: device})
+		_, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: device, State: `{"attachments":[` + strings.Join(items, ",") + `],"tokens":[]}`, Device: device})
 		require.NoError(t, err)
 		// 同一条消息再放回一次；基于旧版本的保存进冲突副本
 		assert.Equal(t, []string{attID("shot")}, l.withheldAmong(ids...), device)
@@ -565,7 +565,7 @@ func TestLineageUnfinishedRedaction(t *testing.T) {
 	l.mark("lost", "m5")
 	_, err = l.s.RecordDerivation(l.ctx, l.scope, DerivationInput{Child: itemKey("inline"), Parents: l.refs("lost"), Redacted: true, Marks: []string{"m5"}, Name: "a.png", Device: "d"})
 	require.NoError(t, err)
-	_, _, err = l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: "x", State: `{"attachments":[{"key":"k-inline","name":"a.png","size":1,"local":true}]}`, Device: "d"})
+	_, err = l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: "x", State: `{"attachments":[{"key":"k-inline","name":"a.png","size":1,"local":true}]}`, Device: "d"})
 	require.NoError(t, err)
 	requireCode(t, l.abandon("lost", copyMark+itemKey("inline")), CodeInvalidComposerDraft)
 }
@@ -679,7 +679,7 @@ func TestLineageForgedCoverage(t *testing.T) {
 		return fmt.Sprintf(`{"attachments":[{"key":%q,"name":"a.png","size":1,"attachment":{"id":%q}}]}`, key, id)
 	}
 	put := func(key, id string) {
-		_, _, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: key, State: state(key, id), Device: "d"})
+		_, err := l.s.PutComposerDraft(l.ctx, l.scope, ComposerDraftInput{Text: key, State: state(key, id), Device: "d"})
 		require.NoError(t, err)
 	}
 	put(itemKey("x"), attID("o")) // 打码副本的条目指向原图

@@ -6,18 +6,15 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // 模拟长会话：每千条一次模型变更，其余为有父指针的普通消息。建库不计时。
 func BenchmarkHistoryWindow(b *testing.B) {
 	ctx := b.Context()
-	st, err := store.Open(ctx, b.TempDir())
-	if err != nil {
-		b.Fatal(err)
-	}
+	st := storetest.Open(b, ctx, b.TempDir())
 	defer st.Close()
 	s := &Service{st: st}
 	for _, n := range []int{1200, 12000} {

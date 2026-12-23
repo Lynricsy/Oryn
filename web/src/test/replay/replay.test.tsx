@@ -222,9 +222,10 @@ describe("断线后补帧", () => {
 		expect(seqs()).toEqual([1, 2, 3, 4, 5]);
 		expect(shown()).toBe("第一条第二条第三条第四条第五条第六条");
 
+		// 这次补发还差最后一批：先不露出半截，断线前看到的（含流式中的第六条）都还在
 		await r.until("补到一半");
-		expect(seqs()).toEqual([1, 2, 3, 4, 5, 6, 7]);
-		expect(shown()).toBe("第一条第二条第三条第四条第五条第六条第七条");
+		expect(seqs()).toEqual([1, 2, 3, 4, 5]);
+		expect(shown()).toBe("第一条第二条第三条第四条第五条第六条");
 
 		await r.until("补完");
 		expect(seqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);

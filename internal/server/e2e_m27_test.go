@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
@@ -27,16 +28,10 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// TestE2EM27 端到端验证 M27 客户端浏览器中继（含真实 orynd + 真实 orbd + 真实 omp browser-relay 进程，
+// TestE2EM27RealOmp 端到端验证 M27 客户端浏览器中继（含真实 orynd + 真实 orbd + 真实 omp browser-relay 进程，
 // 以及 Rev 1 要求的「第 30s 才批准 createTab」真实链路门禁）。
-func TestE2EM27(t *testing.T) {
-	realOmp, err := filepath.Abs("../../build/core/x64/omp")
-	if err != nil {
-		t.Fatalf("resolve real omp path: %v", err)
-	}
-	if _, statErr := os.Stat(realOmp); statErr != nil {
-		t.Skipf("real Oryn Core binary not present at %s: %v", realOmp, statErr)
-	}
+func TestE2EM27RealOmp(t *testing.T) {
+	realOmp := coretest.SharedNatives(t, coretest.Omp(t, "../.."))
 
 	s := newStack(t, config.Idle{})
 	ctx := context.Background()

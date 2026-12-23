@@ -2,11 +2,23 @@
  * 项目设置「关联项目」（M53）：添加带反向（两端都出现、请求体不带挂载名由服务端算）、改挂载名与另一条换算后
  * 同名时显示冲突。后端是 mock 的关联实现（projects-test-kit 的 `kit.links`），语义同服务端。
  */
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
+import { BrowserRouter, Link, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../api/client";
+import { LeaveGuard } from "../../../components/layout/LeaveGuard";
 import i18n from "../../../i18n";
+import { losesOnUnload } from "../../../lib/leave-page";
+import { answerConfirm } from "../../../test/confirm";
 import { kit, mount, ORYN, resetKit } from "../projects-test-kit";
+import { LinkedTab } from "./LinkedTab";
 
 const CORE_REPO: Project = {
 	id: "prj_core",
@@ -140,5 +152,118 @@ describe("项目设置：关联项目", () => {
 			"oryn-core",
 			"oryn-core-2",
 		]);
+	});
+});
+
+describe("关联项目说明：存成之前离开都先问", () => {
+	const link = `/api/v1/projects/${ORYN.id}/links/${CORE_REPO.id}`;
+	/** 对这条关联的写入：`fail` 回 500；`held` 时等放行才应答 */
+	let fail: boolean;
+	let held: Promise<void> | null;
+	const open = async () => {
+		await fetch(link, { method: "PUT", body: "{}" });
+		const send = globalThis.fetch;
+		vi.stubGlobal("fetch", async (input: Request) => {
+			if (input.method !== "PUT") return send(input);
+			if (fail)
+				return Response.json(
+					{ code: "internal", message: "写入失败" },
+					{ status: 500 },
+				);
+			const res = await send(input);
+			await held;
+			return res;
+		});
+		window.history.pushState(null, "", "/linked");
+		render(
+			<QueryClientProvider
+				client={
+					new QueryClient({ defaultOptions: { queries: { retry: false } } })
+				}
+			>
+				<BrowserRouter>
+					<LeaveGuard>
+						<Link to="/away">去别处</Link>
+						<Routes>
+							<Route path="/linked" element={<LinkedTab project={ORYN} />} />
+							<Route path="*" element={<p>别处的页面</p>} />
+						</Routes>
+					</LeaveGuard>
+				</BrowserRouter>
+			</QueryClientProvider>,
+		);
+		return screen.findByRole("textbox", {
+			name: i18n.t("projectLinks.noteFor", { name: "oryn-core" }),
+		});
+	};
+	beforeEach(() => {
+		fail = false;
+		held = null;
+	});
+
+	it("保存失败：点链接先问，取消后说明还在；刷新也拦；重试存成后直接走", async () => {
+		const note = await open();
+		const text = "这个仓库放共用组件。".repeat(20);
+		fail = true;
+		fireEvent.change(note, { target: { value: text } });
+		fireEvent.blur(note);
+		await screen.findByText(/写入失败/);
+		expect(losesOnUnload()).toBe(true);
+		fireEvent.click(screen.getByText("去别处"));
+		await answerConfirm(false);
+		expect(screen.queryByText("别处的页面")).toBeNull();
+		expect(note).toHaveValue(text);
+
+		// 同一行的别的项存成了，说明仍算没保存
+		fail = false;
+		fireEvent.click(
+			screen.getByRole("switch", { name: i18n.t("projectLinks.autoMount") }),
+		);
+		await waitFor(async () =>
+			expect((await linksOf(ORYN.id)).links[0]?.autoMount).toBe(true),
+		);
+		expect(note).toHaveValue(text);
+		expect(losesOnUnload()).toBe(true);
+
+		fireEvent.blur(note);
+		await waitFor(() => expect(losesOnUnload()).toBe(false));
+		expect(note).toHaveValue(text);
+		fireEvent.click(screen.getByText("去别处"));
+		expect(await screen.findByText("别处的页面")).toBeInTheDocument();
+	});
+
+	it("保存途中又接着写：应答回来后还在，仍算没保存", async () => {
+		const note = await open();
+		let release = () => {};
+		held = new Promise((r) => {
+			release = r;
+		});
+		fireEvent.change(note, { target: { value: "先写一半" } });
+		fireEvent.blur(note);
+		await waitFor(() => expect(losesOnUnload()).toBe(true));
+		fireEvent.change(note, { target: { value: "先写一半，再补一句" } });
+		release();
+		// 等应答与随后的重取落到页面上
+		await new Promise((r) => setTimeout(r, 50));
+		expect(note).toHaveValue("先写一半，再补一句");
+		expect(losesOnUnload()).toBe(true);
+	});
+
+	it("添加关联写了说明：关掉先问", async () => {
+		await open();
+		kit.projects = [ORYN, CORE_REPO, NOTES];
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("projectLinks.add") }),
+		);
+		const dialog = await screen.findByTestId("project-link-add");
+		const note = within(dialog).getByRole("textbox", {
+			name: i18n.t("projectLinks.note"),
+		});
+		fireEvent.change(note, { target: { value: "新关联的说明" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.cancel") }),
+		);
+		await answerConfirm(false);
+		expect(note).toHaveValue("新关联的说明");
 	});
 });

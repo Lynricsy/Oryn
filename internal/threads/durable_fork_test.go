@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // forkCreateOrbs 记录 Create 调用次数（不应发生）。
@@ -28,8 +29,7 @@ func (c *forkCreateOrbs) Create(context.Context, OrbCreate) (db.Orb, error) {
 // fork copy 在「以快照建好 orb、尚未绑定线程」时重启：恢复按快照 id 找回那台 orb 复用，不再建第二台。
 func TestRecoverForkReusesUnboundSnapshotOrb(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 	const src, snap, made = "orb-src", "oryn-snap-fork1", "orb-made"
@@ -43,7 +43,7 @@ func TestRecoverForkReusesUnboundSnapshotOrb(t *testing.T) {
 	const id = "T-fork-copy"
 	require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: id, TitleSource: "auto", State: StateProvisioning, SessionDir: "~/.oryn/threads/" + id}))
 	op := forkOp{Stage: forkStageCreateOrb, Src: "T-src", SrcOrb: src, SnapshotID: snap, Type: "small"}
-	_, err = st.DB.Exec(`UPDATE threads SET fork_op = ? WHERE id = ?`, op.bytes(), id)
+	_, err := st.DB.Exec(`UPDATE threads SET fork_op = ? WHERE id = ?`, op.bytes(), id)
 	require.NoError(t, err)
 
 	orbs := &forkCreateOrbs{}
@@ -103,8 +103,7 @@ func TestRecoverForkSnapshotStageReusesSnapshotID(t *testing.T) {
 	}{{"persisted", "oryn-snap-keep"}, {"legacy", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
-			st, err := store.Open(ctx, t.TempDir())
-			require.NoError(t, err)
+			st := storetest.Open(t, ctx, t.TempDir())
 			t.Cleanup(func() { _ = st.Close() })
 			require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: "prov_1", Name: "local", TokenHash: "h", CreatedAt: 1}))
 			const src, made = "orb-src", "orb-made"
@@ -117,7 +116,7 @@ func TestRecoverForkSnapshotStageReusesSnapshotID(t *testing.T) {
 			const id = "T-fork-snap"
 			require.NoError(t, st.Q.CreateThread(ctx, db.CreateThreadParams{Kind: "work", ID: id, TitleSource: "auto", State: StateProvisioning, SessionDir: "~/.oryn/threads/" + id}))
 			op := forkOp{Stage: forkStageSnapshot, Src: "T-src", SrcOrb: src, SnapshotID: tc.snap, Type: "small"}
-			_, err = st.DB.Exec(`UPDATE threads SET fork_op = ? WHERE id = ?`, op.bytes(), id)
+			_, err := st.DB.Exec(`UPDATE threads SET fork_op = ? WHERE id = ?`, op.bytes(), id)
 			require.NoError(t, err)
 
 			orbs := &forkSnapOrbs{st: st, thread: id, createID: made}
@@ -176,8 +175,7 @@ func TestForkCopyDeletedDuringBackgroundReleasesOrb(t *testing.T) {
 		t.Run(at, func(t *testing.T) {
 			ctx := context.Background()
 			dir := t.TempDir()
-			st, err := store.Open(ctx, dir)
-			require.NoError(t, err)
+			st := storetest.Open(t, ctx, dir)
 			t.Cleanup(func() { _ = st.Close() })
 			base := &stubOrbs{st: st, wakes: make(chan string, 16)}
 			g := &forkGateOrbs{stubOrbs: base, at: at, entered: make(chan struct{}), gate: make(chan struct{})}

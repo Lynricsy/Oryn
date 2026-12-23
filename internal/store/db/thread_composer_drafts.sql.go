@@ -9,6 +9,30 @@ import (
 	"context"
 )
 
+const deleteSupersededThreadComposerConflict = `-- name: DeleteSupersededThreadComposerConflict :exec
+DELETE FROM thread_composer_conflicts WHERE thread_id = ?1 AND device = ?2 AND (id = ?3 OR (text = ?4 AND state = ?5))
+`
+
+type DeleteSupersededThreadComposerConflictParams struct {
+	ThreadID string `json:"threadId"`
+	Device   string `json:"device"`
+	Replaces string `json:"replaces"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+}
+
+// What a rejected save supersedes: the copy it names (the same text, typed on) and an identical one from the same device.
+func (q *Queries) DeleteSupersededThreadComposerConflict(ctx context.Context, arg DeleteSupersededThreadComposerConflictParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSupersededThreadComposerConflict,
+		arg.ThreadID,
+		arg.Device,
+		arg.Replaces,
+		arg.Text,
+		arg.State,
+	)
+	return err
+}
+
 const deleteThreadComposerConflict = `-- name: DeleteThreadComposerConflict :execrows
 DELETE FROM thread_composer_conflicts WHERE thread_id = ?1 AND id = ?2
 `
@@ -65,6 +89,34 @@ func (q *Queries) GetThreadComposerDraft(ctx context.Context, threadID string) (
 	return i, err
 }
 
+const insertThreadComposerConflict = `-- name: InsertThreadComposerConflict :exec
+INSERT INTO thread_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+`
+
+type InsertThreadComposerConflictParams struct {
+	ThreadID  string `json:"threadId"`
+	ID        string `json:"id"`
+	Device    string `json:"device"`
+	Text      string `json:"text"`
+	State     string `json:"state"`
+	BaseRev   int64  `json:"baseRev"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+func (q *Queries) InsertThreadComposerConflict(ctx context.Context, arg InsertThreadComposerConflictParams) error {
+	_, err := q.db.ExecContext(ctx, insertThreadComposerConflict,
+		arg.ThreadID,
+		arg.ID,
+		arg.Device,
+		arg.Text,
+		arg.State,
+		arg.BaseRev,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listThreadComposerConflicts = `-- name: ListThreadComposerConflicts :many
 SELECT thread_id, id, device, text, state, base_rev, created_at FROM thread_composer_conflicts WHERE thread_id = ?1 ORDER BY created_at, id
 `
@@ -116,41 +168,6 @@ type TrimThreadComposerConflictsParams struct {
 // Keep the newest copies only. Withdrawn messages (device recalled-*) exist nowhere else: they stay until the owner decides.
 func (q *Queries) TrimThreadComposerConflicts(ctx context.Context, arg TrimThreadComposerConflictsParams) error {
 	_, err := q.db.ExecContext(ctx, trimThreadComposerConflicts, arg.ThreadID, arg.Keep)
-	return err
-}
-
-const upsertThreadComposerConflict = `-- name: UpsertThreadComposerConflict :exec
-INSERT INTO thread_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-ON CONFLICT (thread_id, device) DO UPDATE SET
-    id = excluded.id,
-    text = excluded.text,
-    state = excluded.state,
-    base_rev = excluded.base_rev,
-    created_at = excluded.created_at
-`
-
-type UpsertThreadComposerConflictParams struct {
-	ThreadID  string `json:"threadId"`
-	ID        string `json:"id"`
-	Device    string `json:"device"`
-	Text      string `json:"text"`
-	State     string `json:"state"`
-	BaseRev   int64  `json:"baseRev"`
-	CreatedAt int64  `json:"createdAt"`
-}
-
-// One copy per device: a newer rejected save from the same device replaces it (with a new id).
-func (q *Queries) UpsertThreadComposerConflict(ctx context.Context, arg UpsertThreadComposerConflictParams) error {
-	_, err := q.db.ExecContext(ctx, upsertThreadComposerConflict,
-		arg.ThreadID,
-		arg.ID,
-		arg.Device,
-		arg.Text,
-		arg.State,
-		arg.BaseRev,
-		arg.CreatedAt,
-	)
 	return err
 }
 

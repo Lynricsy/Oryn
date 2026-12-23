@@ -32,7 +32,7 @@ it("输入法组字中的 Esc 与 ⌘/Ctrl+Enter 归输入法：不关评论框�
 				missing: false,
 			}}
 			at={{ x: 10, y: 10 }}
-			bounds={{ width: 800, height: 600 }}
+			bodyRef={{ current: "" }}
 			onDone={vi.fn()}
 			onCancel={onCancel}
 		/>,
@@ -105,6 +105,7 @@ describe("提交在途", () => {
 			}),
 		);
 		const onDone = vi.fn();
+		const bodyRef = { current: "" };
 		const ui = (at: ArtifactCommentAnchor | null) => (
 			<>
 				{list && <UnsentComments artifactId="A-1" />}
@@ -113,7 +114,7 @@ describe("提交在途", () => {
 						artifactId="A-1"
 						anchor={at}
 						at={{ x: 10, y: 10 }}
-						bounds={{ width: 800, height: 600 }}
+						bodyRef={bodyRef}
 						onDone={onDone}
 						onCancel={vi.fn()}
 					/>
