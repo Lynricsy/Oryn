@@ -13,9 +13,10 @@
  *   之后把基准内容记为空（服务端认领时清空），发送途中输入框仍是发出的那份时不保存（不把发出的内容写回去）。
  *   `endComposerSend` 后按常规对账：失败放回的草稿照常保存（服务端允许发出设备基于发出的版本接着保存）。
  */
+
 import { useEffect } from "react";
 import { createStore, useStore } from "zustand";
-import { ApiError, api, type Schemas, unwrap } from "../api/client";
+import { ApiError, api, rawFetch, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
 import { composerDeviceId, resetComposerDevice } from "../lib/composer-device";
 import {
@@ -31,6 +32,7 @@ import {
 	snapToTokenEdge,
 	type TokenTable,
 } from "../lib/composer-tokens";
+import { holdsOnUnload } from "../lib/leave-page";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import {
 	composerMounted,
@@ -77,6 +79,8 @@ interface Rec {
 	reload: boolean;
 	/** 草稿超过服务端上限：不再同步（本机照常可用）。 */
 	disabled: boolean;
+	/** 最近一次保存没有送到（断线等）。 */
+	failed: boolean;
 }
 
 const recs = new Map<string, Rec>();
@@ -181,6 +185,41 @@ function schedule(threadId: string) {
 	}, SAVE_DEBOUNCE_MS);
 }
 
+/** 页面正在关掉时的保存：`api` 发出前要等中间件，那时脚本已经停了；`rawFetch` 当场就调 `fetch`。 */
+async function putNow(
+	threadId: string,
+	body: Schemas["ComposerDraftInput"],
+): Promise<Schemas["ComposerDraftSaveResult"]> {
+	const json = JSON.stringify(body);
+	const res = await rawFetch(
+		threadId === HOME_COMPOSER
+			? "/api/v1/composer/home-draft"
+			: `/api/v1/threads/${threadId}/composer-draft`,
+		{
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: json,
+			keepalive: new Blob([json]).size < KEEPALIVE_MAX_BYTES,
+		},
+	);
+	return res.json();
+}
+
+/** 有内容存不到服务端（断线、超长、太大赶不及）：刷新、关页面前由浏览器询问。平时 `pagehide` 会存好，不问。 */
+holdsOnUnload(() =>
+	[...recs].some(([threadId, r]) => {
+		const { text, state } = localContent(threadId);
+		const key = contentKey(text, state);
+		if (key === r.baseKey || key === r.sending) return false;
+		return (
+			r.rev === null ||
+			r.failed ||
+			r.disabled ||
+			new Blob([text, state]).size * 1.2 >= KEEPALIVE_MAX_BYTES
+		);
+	}),
+);
+
 /** 立刻保存本机内容（排在在途保存之后）。 */
 function save(threadId: string, keepalive = false): Promise<void> {
 	const r = recs.get(threadId);
@@ -196,19 +235,17 @@ function save(threadId: string, keepalive = false): Promise<void> {
 		if (key === r.baseKey || (r.sending !== null && key === r.sending)) return;
 		const body = { baseRev: r.rev, text, state, device: composerDeviceId() };
 		try {
-			const options = {
-				body,
-				keepalive:
-					keepalive && text.length + state.length < KEEPALIVE_MAX_BYTES,
-			};
-			const res = await unwrap(
-				threadId === HOME_COMPOSER
-					? api.PUT("/api/v1/composer/home-draft", options)
-					: api.PUT("/api/v1/threads/{id}/composer-draft", {
-							...options,
-							params: { path: { id: threadId } },
-						}),
-			);
+			const res = keepalive
+				? await putNow(threadId, body)
+				: await unwrap(
+						threadId === HOME_COMPOSER
+							? api.PUT("/api/v1/composer/home-draft", { body })
+							: api.PUT("/api/v1/threads/{id}/composer-draft", {
+									body,
+									params: { path: { id: threadId } },
+								}),
+					);
+			r.failed = false;
 			if (
 				!res.saved &&
 				remoteKey(res.draft) === EMPTY_CONTENT_KEY &&
@@ -241,10 +278,11 @@ function save(threadId: string, keepalive = false): Promise<void> {
 				});
 			}
 			// 网络错误：下一次改动、重连对账时再保存
+			r.failed = true;
 		}
 	};
-	const prev = r.inflight ?? Promise.resolve();
-	const next = prev.then(run);
+	// 页面正在关掉：没有在途的就当场发出，晚几个微任务都可能不再执行
+	const next = r.inflight ? r.inflight.then(run) : run();
 	r.inflight = next;
 	void next.finally(() => {
 		if (r.inflight === next) r.inflight = null;
@@ -357,6 +395,7 @@ export function ensureComposerSync(threadId: string): void {
 		loading: null,
 		reload: false,
 		disabled: false,
+		failed: false,
 	});
 	void load(threadId);
 }

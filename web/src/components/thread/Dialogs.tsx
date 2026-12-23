@@ -1,4 +1,5 @@
 /** 线程内的模态对话框：会话树、fork、更换 orb（`SwapOrbDialog`）、报告、子 agent、btw、goal、标签、改名、附件（含公开发布）、分享、计划提案、调试、setup 日志。模型选择器锚在输入坞模型按钮上（`ThreadModelPicker`）。 */
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	type ReactNode,
@@ -20,7 +21,7 @@ import {
 } from "../../lib/attachments";
 import { confirmAction } from "../../lib/confirm";
 import { isHiddenMessage } from "../../lib/custom-messages";
-import { useDialogDraft, useSettle } from "../../lib/dialog-draft";
+import { useDialogDraft, useMounted, useSettle } from "../../lib/dialog-draft";
 import {
 	formatBytes,
 	formatCount,
@@ -391,6 +392,7 @@ export function ForkDialog({
 	const [env, setEnv] = useState<"share" | "copy">("share");
 	const orb = useOrbOf(threadId);
 	const shareOnly = orb?.kind === "runner" || orb?.box === true;
+	const open = useMounted();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	return (
@@ -408,6 +410,8 @@ export function ForkDialog({
 							setBusy(true);
 							try {
 								const thread = await forkThread(threadId, env, entryId);
+								// 等的时候关掉了对话框：人已经在做别的，不带走
+								if (!open.current) return;
 								onClose();
 								closeOnCompact();
 								navigate(`/t/${thread.id}`);
@@ -2167,7 +2171,9 @@ export function PlanProposalDialog({
 /** 渲染当前打开的线程对话框。 */
 export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 	const dialog = useUi((s) => s.dialog);
-	const close = useUi((s) => s.close);
+	const close = useCallback(() => {
+		if (dialog) uiStore.getState().closeOnly(dialog);
+	}, [dialog]);
 	if (!dialog) return null;
 	switch (dialog.kind) {
 		case "rewind":
