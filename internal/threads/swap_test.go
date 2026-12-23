@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -97,8 +98,7 @@ func newSwapEnv(t *testing.T, mod func(*threads.Config)) *swapEnv {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, "data"))
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, filepath.Join(dir, "data"))
 	t.Cleanup(func() { _ = st.Close() })
 	o, err := threadstest.NewOrbs(st, swapFakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=1")
 	require.NoError(t, err)

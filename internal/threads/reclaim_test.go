@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 	"github.com/Lynricsy/Oryn/internal/wsarchive"
@@ -92,8 +93,7 @@ func newReclaimThreadsEnv(t *testing.T) *reclaimThreadsEnv {
 	ctx := context.Background()
 	dir := t.TempDir()
 	data := filepath.Join(dir, "data")
-	st, err := store.Open(ctx, data)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, data)
 	t.Cleanup(func() { _ = st.Close() })
 	o, err := threadstest.NewOrbs(st, swapFakeomp(t), filepath.Join(dir, "orbs"), "FAKEOMP_DELAY_MS=1")
 	require.NoError(t, err)
