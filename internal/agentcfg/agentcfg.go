@@ -308,8 +308,6 @@ type Rendered struct {
 	Routes map[string]egress.Route
 	// Env 是环境变量降级时注入 agent 进程的真实密钥。
 	Env map[string]string
-	// EnvProviders 是以环境变量降级下发了密钥的 provider 键（与 Env 一一对应，按出现顺序）。
-	EnvProviders []string
 	// Warnings 是改写过程中的提示。
 	Warnings []string
 }
@@ -332,10 +330,6 @@ type RenderOptions struct {
 	// 没有 baseUrl 的 provider 的 apiKey 换成占位符、不进 Env、不绑定路由——这类 provider 在该宿主上不可用，
 	// 模型目录照常显示。
 	NoEnvFallback bool
-	// EnvConsent 非 nil 时，环境变量降级只对它返回真的 provider 生效（AI 数据同意：降级的密钥让 omp 直连上游，
-	// 出站代理管不到，只能在下发时扣下）；返回假的 provider 按 NoEnvFallback 处理。nil = 不按同意过滤
-	// （渲染结果的 Env 不下发到任何地方的调用方）。
-	EnvConsent func(providerKey string) bool
 	// Builtins 追加到 models.yml 的 providers 下，baseUrl 指向 `http://<EgressAddr>/llm/<Key>`（Antigravity 另加 /v1），
 	// 路由是 egress.Route{Builtin: Key}。主人自己写了同名 provider 时以主人的为准，
 	// 内置的不注入并给一条 Warning。files 里没有 models.yml 时按空文档处理。
@@ -384,7 +378,7 @@ func RenderWith(files map[string][]byte, r Resolver, opts RenderOptions) (Render
 //   - providers 之外的引用换成占位符但不绑定任何路由（egress 拒绝使用）；任何位置都不能引用 git/* 密钥。
 //
 // 不带 Oryn 密钥的 provider（apiKey 是环境变量名、`!命令`，或只写了 baseUrl）上游在公网时同样改写到出站代理：路由不绑定
-// 任何密钥，请求里的凭据原样转发，代理据此执行 AI 数据同意（与 internal/api 的接收方推导同一口径：有 apiKey 或 baseUrl
+// 任何密钥，请求里的凭据原样转发（与 internal/api 的接收方推导同一口径：有 apiKey 或 baseUrl
 // 时含顶层上游，模型条目自带的 baseUrl 总是改写）。上游在本机或内网的维持直连（它们不是第三方，orb 内的本机也不是控制面的本机）。
 func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered) ([]byte, error) {
 	egressAddr := opts.EgressAddr
@@ -427,11 +421,6 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 				ak.Value = Placeholder(id)
 				ak.Style = yaml.DoubleQuotedStyle
 				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，在不下发密钥的宿主上不可用", key))
-			case base == "" && opts.EnvConsent != nil && !opts.EnvConsent(key):
-				// 主人还没同意把数据发给这个 provider：降级的密钥不下发（同意之后的下一次 setup 才注入）
-				ak.Value = Placeholder(id)
-				ak.Style = yaml.DoubleQuotedStyle
-				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 以环境变量降级，主人尚未在「设置 → 隐私与数据」同意把数据发给它，密钥未下发", key))
 			case base == "":
 				// 环境变量降级：omp 先把 apiKey 当环境变量名解析
 				if _, hosts, _ := r.SecretByID(id); len(hosts) > 0 {
@@ -442,7 +431,6 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 				ak.Value = env
 				ak.Style = 0
 				out.Env[env] = value
-				out.EnvProviders = append(out.EnvProviders, key)
 				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，真实密钥以环境变量 %s 进入 orb", key, env))
 			default:
 				local, origin, err := rewriteBase(base, key, egressAddr)
@@ -456,7 +444,7 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 				setBase(prov, bu, local)
 			}
 		} else if hasValue(ak) || hasValue(bu) {
-			// 不带 Oryn 密钥：公网上游经出站代理（AI 数据同意），本机 / 内网上游维持直连
+			// 不带 Oryn 密钥：公网上游同样经出站代理（与带密钥的一致，重定向由 blockRedirect 拦下），本机 / 内网上游维持直连
 			if base := providerBase(key, prov); base != "" && !aiconsent.IsLocalHost(aiconsent.URLHost(base)) {
 				local, origin, err := rewriteBase(base, key, egressAddr)
 				if err != nil {
@@ -513,7 +501,7 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 			}
 		}
 		for rk, origin := range origins {
-			out.Routes[rk] = egress.Route{Origin: origin, Provider: key, SecretIDs: own, HostBoundIDs: bound[rk]}
+			out.Routes[rk] = egress.Route{Origin: origin, SecretIDs: own, HostBoundIDs: bound[rk]}
 		}
 	}
 	// providers 之外的引用：换成占位符但不绑定任何路由（egress 会拒绝使用）
@@ -568,7 +556,7 @@ func injectBuiltins(providers *yaml.Node, opts RenderOptions, out *Rendered) err
 		}
 		appendPair(&n, "baseUrl", base)
 		providers.Content = append(providers.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: b.Key}, &n)
-		out.Routes[b.Key] = egress.Route{Provider: b.Key, Builtin: b.Key}
+		out.Routes[b.Key] = egress.Route{Builtin: b.Key}
 	}
 	return nil
 }

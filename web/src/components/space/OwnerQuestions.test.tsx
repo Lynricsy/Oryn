@@ -156,9 +156,7 @@ describe("OwnerQuestions", () => {
 		fireEvent.change(card.getByRole("textbox"), {
 			target: { value: "写了一半的回答" },
 		});
-		expect(sessionStorage.getItem("oryn.askDrafts")).toContain(
-			"写了一半的回答",
-		);
+		expect(JSON.stringify({ ...sessionStorage })).not.toContain("写了一半");
 		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
 		server.ownerQuestions.open.pop();
 		for (const cb of listeners) cb();
@@ -168,10 +166,9 @@ describe("OwnerQuestions", () => {
 			within(lost).getByRole("button", { name: i18n.t("queue.lostDiscard") }),
 		);
 		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
-		expect(sessionStorage.getItem("oryn.askDrafts")).toBeNull();
 	});
 
-	it("问密码的：翻页留着，但不写盘，取回时不能放进输入框", async () => {
+	it("翻页留着，但不写盘，取回时不能放进输入框", async () => {
 		const last = server.ownerQuestions.open.pop();
 		if (!last) throw new Error("缺少样例");
 		server.ownerQuestions.open.push({
@@ -193,9 +190,7 @@ describe("OwnerQuestions", () => {
 		expect(
 			(await a.shown(free)).getByRole<HTMLInputElement>("textbox").value,
 		).toBe("s3cret");
-		expect(sessionStorage.getItem("oryn.askDrafts") ?? "").not.toContain(
-			"s3cret",
-		);
+		expect(JSON.stringify({ ...sessionStorage })).not.toContain("s3cret");
 		server.ownerQuestions.open.pop();
 		for (const cb of listeners) cb();
 		const lost = await screen.findByTestId("owner-question-lost");

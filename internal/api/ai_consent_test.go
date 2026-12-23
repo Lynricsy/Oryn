@@ -39,7 +39,7 @@ func TestAiDataConsentAPI(t *testing.T) {
 	assert.Equal(t, 401, e.do("GET", aiConsentPath, h2Cred{}, nil).status)
 	assert.Equal(t, 403, e.do("PUT", aiConsentPath, h2Cred{cookie: e.webSession()}, map[string]any{"recipientIds": []string{}}).status)
 
-	// 没有任何接收方：不需要同意
+	// 没有任何接收方
 	r := e.do("GET", aiConsentPath, c, nil)
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.JSONEq(t, `{"recipients":[],"consentedAt":null,"consentedRecipientIds":[],"required":false}`, string(r.body))
@@ -56,7 +56,7 @@ func TestAiDataConsentAPI(t *testing.T) {
 	assert.Equal(t, "Anthropic", st.Recipients[0].Name)
 	assert.Equal(t, "api.anthropic.com", *st.Recipients[0].Host)
 	assert.Equal(t, []string{"chat"}, st.Recipients[0].Purposes)
-	assert.True(t, st.Required)
+	assert.False(t, st.Required, "模型上游是主人配置的，不需要同意")
 	assert.Nil(t, st.ConsentedAt)
 
 	// 尚无所有者：PUT / DELETE 409
@@ -71,9 +71,9 @@ func TestAiDataConsentAPI(t *testing.T) {
 	r = e.do("PUT", aiConsentPath, c, map[string]any{"recipientIds": []string{"model:anthropic@api.anthropic.com", "model:openai@api.openai.com"}})
 	assert.Equal(t, 400, r.status, string(r.body))
 	assert.Equal(t, "invalid_request", r.code(t))
-	assert.True(t, get().Required)
+	assert.Nil(t, get().ConsentedAt)
 
-	// 同意 → 不再需要
+	// 旧网页同意时提交全部接收方的 id：照收
 	r = e.do("PUT", aiConsentPath, c, map[string]any{"recipientIds": []string{"model:anthropic@api.anthropic.com", "model:anthropic@api.anthropic.com"}})
 	require.Equal(t, 200, r.status, string(r.body))
 	var put aiConsentResp
@@ -82,12 +82,11 @@ func TestAiDataConsentAPI(t *testing.T) {
 	assert.Equal(t, []string{"model:anthropic@api.anthropic.com"}, put.ConsentedRecipientIds)
 	require.NotNil(t, put.ConsentedAt)
 	assert.Positive(t, *put.ConsentedAt)
-	assert.False(t, get().Required)
 
-	// 新增 provider → 再次需要；已同意的记录保持
+	// 新增 provider：已同意的记录保持，也不需要再同意
 	putModels("providers:\n  anthropic:\n    apiKey: sk-ant-literal-0123456789abcdef\n  deepseek:\n    apiKey: sk-ds-literal-0123456789abcdef\n")
 	st = get()
-	assert.True(t, st.Required)
+	assert.False(t, st.Required)
 	assert.Equal(t, []string{"model:anthropic@api.anthropic.com"}, st.ConsentedRecipientIds)
 	r = e.do("PUT", aiConsentPath, c, map[string]any{"recipientIds": []string{"model:deepseek@api.deepseek.com", "model:anthropic@api.anthropic.com"}})
 	require.Equal(t, 200, r.status, string(r.body))
@@ -95,10 +94,10 @@ func TestAiDataConsentAPI(t *testing.T) {
 	assert.False(t, st.Required)
 	assert.Equal(t, []string{"model:anthropic@api.anthropic.com", "model:deepseek@api.deepseek.com"}, st.ConsentedRecipientIds)
 
-	// 已同意的 provider 下某个模型单独改指到别的主机 → 那是新的接收方，再次需要
+	// provider 下某个模型单独改指到别的主机 → 清单里多一条接收方，仍不需要同意
 	putModels("providers:\n  anthropic:\n    apiKey: sk-ant-literal-0123456789abcdef\n    models:\n      - { id: relay, baseUrl: https://relay.example.net/v1 }\n  deepseek:\n    apiKey: sk-ds-literal-0123456789abcdef\n")
 	st = get()
-	assert.True(t, st.Required)
+	assert.False(t, st.Required)
 	var ids []string
 	for _, rc := range st.Recipients {
 		ids = append(ids, rc.ID)
@@ -108,11 +107,11 @@ func TestAiDataConsentAPI(t *testing.T) {
 	require.Equal(t, 200, r.status, string(r.body))
 	assert.False(t, get().Required)
 
-	// 撤回 → 清空并再次需要
+	// 撤回 → 清空
 	r = e.do("DELETE", aiConsentPath, c, nil)
 	require.Equal(t, 200, r.status, string(r.body))
 	st = get()
-	assert.True(t, st.Required)
+	assert.False(t, st.Required)
 	assert.Nil(t, st.ConsentedAt)
 	assert.Empty(t, st.ConsentedRecipientIds)
 }

@@ -22,7 +22,6 @@ import {
 import { formatDateTime } from "../../lib/format";
 import {
 	dropAskDraft,
-	holdsSensitive,
 	isOwnerQuestion,
 	useAskDraft,
 	useAskDrafts,
@@ -77,7 +76,6 @@ function LostReplies({
 				<LostText
 					key={d.reqId}
 					testId="owner-question-lost"
-					threadId={threadId}
 					message={t(
 						d.sent?.received
 							? "ui.lostRewritten"
@@ -88,7 +86,6 @@ function LostReplies({
 					)}
 					text={writtenText(d)}
 					masked={writtenText(d, { masked: true })}
-					sensitive={holdsSensitive(d)}
 					onDone={() => dropAskDraft(threadId, d.reqId)}
 				/>
 			))}

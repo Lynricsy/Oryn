@@ -333,5 +333,5 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 	if it.send != nil {
 		typ = it.send.cmdType
 	}
-	t.keys.finish(it.Key, returnedResponse(typ, returnStopped))
+	t.keys.finish(it.Key, returnedResponse(typ, returnStopped), true)
 }

@@ -12,7 +12,7 @@
  * - 被拦截的跳转：运行时的 `blocked`（完整 URL），或父页面上 `frame-src` 的 `securitypolicyviolation`（只有源，之后重载帧）。
  * - 选择与评论（3.1、3.3）：`onLink` 交出向帧发消息的函数（帧每次重建先交 `null` 再交新的），页面的 `select` 经 `onSelect` 报出。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
 	PageMessage,
@@ -24,7 +24,7 @@ import {
 	openArtifactFrame,
 } from "../../api/artifact-queries";
 import { realtime } from "../../realtime/socket";
-import { Spinner } from "../ui/primitives";
+import { Button, Spinner } from "../ui/primitives";
 import { FrameLink } from "./frame-link";
 import { FrameErrorState } from "./viewer-states";
 
@@ -39,6 +39,8 @@ export const SPINNER_DELAY_MS = 200;
 export const REVEAL_AFTER_MS = 3000;
 /** `hello` 之后等运行时 `ready` 的上限；超时视为帧已失效。 */
 export const READY_WAIT_MS = 1000;
+/** 选择模式下帧被挡住（见 `FrameLink`）超过这么久才出现「退出」条。 */
+export const GUARD_HINT_MS = 3000;
 
 /** 向帧里的页面发一条消息（`select-mode`、`select-pins` 等；最近一次的选择状态在帧每次加载后自动重发）。 */
 export type FramePost = (body: ParentMessageBody) => void;
@@ -69,6 +71,8 @@ export interface PageFrameProps {
 	onPageReady?(page: { path?: string; version?: number }): void;
 	/** 查看器的 `anchor-pick` 消息（评论模式下的点选）。 */
 	onAnchorPick?(msg: AnchorPickMessage): void;
+	/** 页面迟迟没有就绪，用户要退出选择 / 评论模式。 */
+	onSelectExit?(): void;
 }
 
 export function PageFrame({
@@ -83,6 +87,7 @@ export function PageFrame({
 	onSelect,
 	onPageReady,
 	onAnchorPick,
+	onSelectExit,
 }: PageFrameProps): ReactNode {
 	// 帧被判定失效时递增，重新申请
 	const [attempt, setAttempt] = useState(0);
@@ -101,6 +106,7 @@ export function PageFrame({
 			onSelect={onSelect}
 			onPageReady={onPageReady}
 			onAnchorPick={onAnchorPick}
+			onSelectExit={onSelectExit}
 			onReady={() => {
 				retried.current = false;
 			}}
@@ -131,6 +137,7 @@ function FrameSession({
 	onSelect,
 	onPageReady,
 	onAnchorPick,
+	onSelectExit,
 	onReady,
 	onStale,
 	onRetry,
@@ -145,6 +152,7 @@ function FrameSession({
 	onSelect?(msg: PageSelectMessage): void;
 	onPageReady?(page: { path?: string; version?: number }): void;
 	onAnchorPick?(msg: AnchorPickMessage): void;
+	onSelectExit?(): void;
 	onReady(): void;
 	onStale(): void;
 	onRetry(): void;
@@ -192,6 +200,7 @@ function FrameSession({
 					onSelect={onSelect}
 					onPageReady={onPageReady}
 					onAnchorPick={onAnchorPick}
+					onSelectExit={onSelectExit}
 					onReady={onReady}
 					onStale={onStale}
 				/>
@@ -229,6 +238,40 @@ function DelayedSpinner(): ReactNode {
 	);
 }
 
+/** 选择模式下页面迟迟没有就绪：说明为什么点不了，并给出退出的办法。 */
+function GuardHint({
+	ref,
+	onExit,
+}: {
+	ref: Ref<HTMLDivElement>;
+	onExit(): void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [shown, setShown] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setShown(true), GUARD_HINT_MS);
+		return () => clearTimeout(timer);
+	}, []);
+	if (!shown) return null;
+	return (
+		<div
+			ref={ref}
+			role="status"
+			className="absolute inset-x-3 bottom-3 mx-auto flex w-fit max-w-full items-center gap-3 rounded-lg border border-border bg-bg py-1.5 pr-1.5 pl-3 text-sm shadow-lg"
+		>
+			<span className="min-w-0">{t("artifacts.comments.notReady")}</span>
+			<Button
+				size="sm"
+				className="shrink-0"
+				data-testid="artifact-select-exit"
+				onClick={onExit}
+			>
+				{t("artifacts.comments.exitMode")}
+			</Button>
+		</div>
+	);
+}
+
 function LiveFrame({
 	artifactId,
 	follow,
@@ -241,6 +284,7 @@ function LiveFrame({
 	onSelect,
 	onPageReady,
 	onAnchorPick,
+	onSelectExit,
 	onReady,
 	onStale,
 }: {
@@ -255,11 +299,14 @@ function LiveFrame({
 	onSelect?(msg: PageSelectMessage): void;
 	onPageReady?(page: { path?: string; version?: number }): void;
 	onAnchorPick?(msg: AnchorPickMessage): void;
+	onSelectExit?(): void;
 	onReady(): void;
 	onStale(): void;
 }): ReactNode {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [visible, setVisible] = useState(false);
+	const [guarded, setGuarded] = useState(false);
+	const hint = useRef<HTMLDivElement>(null);
 	// 帧里已加载（或正在重载到）的版本下限：挂载时取查看器已知的 head，之后随 artifact.version 与 head 前进
 	const shown = useRef(head ?? 0);
 	// 当前帧的「先问滚动位置再重载」入口；帧未挂好时为空操作
@@ -272,6 +319,7 @@ function LiveFrame({
 		onSelect,
 		onPageReady,
 		onAnchorPick,
+		onSelectExit,
 		onReady,
 		onStale,
 	});
@@ -282,6 +330,7 @@ function LiveFrame({
 		onSelect,
 		onPageReady,
 		onAnchorPick,
+		onSelectExit,
 		onReady,
 		onStale,
 	};
@@ -294,7 +343,14 @@ function LiveFrame({
 	useEffect(() => {
 		const el = ref.current;
 		if (!el) return;
-		const link = new FrameLink(el, "*", { restoreSource: false });
+		const link = new FrameLink(el, "*", {
+			restoreSource: false,
+			onGuard: (on) => {
+				setGuarded(on);
+				// 「退出」条随后就消失：焦点在它上面时交给已经放开的帧，不落到空处
+				if (!on && hint.current?.contains(document.activeElement)) el.focus();
+			},
+		});
 		let ready = false;
 		let readyTimer: number | undefined;
 		let scrollTimer: number | undefined;
@@ -415,6 +471,9 @@ function LiveFrame({
 				className={`block h-full w-full border-0 ${visible ? "" : "opacity-0"}`}
 			/>
 			{!visible && <DelayedSpinner />}
+			{guarded && onSelectExit && (
+				<GuardHint ref={hint} onExit={onSelectExit} />
+			)}
 		</>
 	);
 }

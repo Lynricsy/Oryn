@@ -17,8 +17,12 @@ SELECT thread_id FROM thread_sends WHERE frame IS NOT NULL GROUP BY thread_id OR
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
 
 -- name: MarkThreadSendWritten :exec
-UPDATE thread_sends SET state = 'written', proc = @proc, written_at = @written_at, anchor = @anchor, sha = @sha
+UPDATE thread_sends SET state = 'written', proc = @proc, written_at = @written_at, anchor = @anchor, sha = @sha, stopped = 0
 WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
+
+-- A stop is about to be written while the agent may still be preparing this message.
+-- name: MarkThreadSendStopped :exec
+UPDATE thread_sends SET stopped = 1 WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
 
 -- name: SetThreadSendState :exec
 UPDATE thread_sends SET state = @state WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;

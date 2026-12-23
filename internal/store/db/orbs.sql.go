@@ -1165,21 +1165,6 @@ func (q *Queries) SetOrbConfigHash(ctx context.Context, arg SetOrbConfigHashPara
 	return err
 }
 
-const setOrbEnvFallback = `-- name: SetOrbEnvFallback :exec
-UPDATE orbs SET env_fallback = ?1 WHERE id = ?2
-`
-
-type SetOrbEnvFallbackParams struct {
-	EnvFallback *string `json:"envFallback"`
-	ID          string  `json:"id"`
-}
-
-// Env-fallback model providers whose real keys the orb's processes may hold (JSON array; NULL = unknown). See 0075.
-func (q *Queries) SetOrbEnvFallback(ctx context.Context, arg SetOrbEnvFallbackParams) error {
-	_, err := q.db.ExecContext(ctx, setOrbEnvFallback, arg.EnvFallback, arg.ID)
-	return err
-}
-
 const setOrbHello = `-- name: SetOrbHello :exec
 UPDATE orbs SET orbd_version = ?1, agent_version = ?2,
                 workspace_archive_unsupported = ?3

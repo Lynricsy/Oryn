@@ -39,6 +39,7 @@ type steerLLM struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	last  map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
+	side  map[string][]steerSeen // 子 agent → 旁路请求（取标题、预测输入）里的用户消息；它们可能带着更早的上下文、比回合的请求晚到，不算进 last
 	n     map[string]int
 }
 
@@ -78,7 +79,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
 	var msgs []steerSeen
-	name, spawn, toolDone := "", "", false
+	name, spawn, toolDone, side := "", "", false, false
 	for _, m := range body.Messages {
 		if m.Role == "tool" {
 			toolDone = true
@@ -106,6 +107,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if i := strings.Index(one.text, "SPAWN "); i >= 0 {
 			spawn = strings.Fields(one.text[i:])[1]
 		}
+		side = side || strings.Contains(one.text, "Ephemeral side-channel turn")
 		msgs = append(msgs, one)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -130,7 +132,11 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
-		l.last[name] = msgs
+		if side {
+			l.side[name] = append(l.side[name], msgs...)
+		} else {
+			l.last[name] = msgs
+		}
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
@@ -212,16 +218,20 @@ type steerRig struct {
 	att map[string]string
 }
 
-// newSteerRig 默认不让 omp 把图片转成 WebP；给了 webp 就照真实环境转。包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
-func newSteerRig(t *testing.T, subs string, webp ...bool) *steerRig {
+// newSteerRig 默认不让 omp 把图片转成 WebP；给了 wrapped 就照真实环境转，用它启动。包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
+func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	run, env := omp, "export OMP_NO_WEBP=1\n"
+	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
+		run, env = wrapped[0], ""
+	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+map[bool]string{true: "", false: "export OMP_NO_WEBP=1\n"}[len(webp) > 0]+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+env+"exec '"+run+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
