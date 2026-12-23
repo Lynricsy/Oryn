@@ -650,6 +650,7 @@ type EntryCursor struct {
 	File       string `json:"file"`
 	ByteOffset int64  `json:"byteOffset"`
 	State      int64  `json:"state"`
+	Digest     string `json:"digest"`
 }
 
 type EntryEmbed struct {

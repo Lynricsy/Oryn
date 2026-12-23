@@ -35,9 +35,10 @@
 ## 相对计划的补充与偏差
 
 - `entries.append` 定为 **orbd→orynd 请求**（计划表写作通知）：结果 `LinkCtlEntriesAppendResult{accepted, offset}`，`accepted=false` 时 orbd 从 `offset` 重发。这样「`baseOffset` 与游标不符时要求重发」才有应答通道。
-  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，该文件随后的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面隔 2 秒重做收尾。
+  - **文件重写**：`entries.reset` / `entries.reset_done` 是没有应答的通知，控制面写库失败时这样补救，新旧 orbd 都适用：重置没落库时，该文件随后的 `entries.append` 先补做重置，仍失败就回错误，orbd 保持待重置并整个重来，不会从旧游标续传；`reset_done` 没落库时控制面重做收尾，直到成功、文件又被重写或线程被删除：间隔从 2 秒翻倍到 1 分钟，本线程有新内容入库或重连时提前再试。
   - **控制面要求整文件重发**：`entries.cursors` 或 `accepted=false` 的 `offset` 回一个大于文件长度的值，orbd 按「文件变短」走 `reset` → 从 0 重发 → `reset_done`。`entry_cursors.state`（迁移 0170）为 2（重发未完成）时重连即回这个值。
-  - **核对**：`state` 为 1（待核对，只由迁移 0170 给发生过重写的线程标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
+  - **内容校验值**：游标另存已入库前缀的内容校验值（`entry_cursors.digest`，迁移 0171；算法见 `internal/sessiondigest`，标题槽与空白行不计入），随入库逐行累加，经 `entries.cursors` 的 `digest` 下发。orbd 启动后第一次同步某个文件时，用本地文件算同一段来比较，不同即按文件被重写处理。这样能认出 orbd 没在运行时、或重置还没告诉控制面两边就都重启时发生的重写；长度与条目 id 都没变也不例外。旧 orbd 忽略该字段，旧控制面不给该字段时新 orbd 不比较，行为都与此前相同。
+  - **核对**：`state` 为 1（待核对，由迁移 0170、0171 给升级前已有条目的文件标上）的文件，重连时回 `offset=0`，orbd 从头发一遍，控制面只逐条比较 id、正文与先后，不写条目、不推送；一致就清除标记、记下校验值并从原游标续传，不一致才要求整文件重发。每个文件只核对一次。
   - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。

@@ -21573,6 +21573,8 @@ export interface components {
              * @description 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
              */
             offset: number;
+            /** @description `offset` 之前内容的校验值（`internal/sessiondigest`）；省略表示不知道。orbd 启动后第一次同步该文件时用本地文件算同一段，不同即按文件被重写处理。 */
+            digest?: string;
         };
         LinkCtlEntriesCursorsResult: {
             cursors: components["schemas"]["LinkCtlEntryCursor"][];
