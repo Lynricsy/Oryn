@@ -11936,7 +11936,13 @@ type ComposerDraft struct {
 	Device *string `json:"device,omitempty"`
 
 	// Rev 草稿版本，只增不减（清空也 + 1）
-	Rev       int64  `json:"rev"`
+	Rev int64 `json:"rev"`
+
+	// SentDevice 发出它的设备
+	SentDevice *string `json:"sentDevice,omitempty"`
+
+	// SentRev 最近一次随消息发出的版本；没有发出过时省略
+	SentRev   *int64 `json:"sentRev,omitempty"`
 	State     string `json:"state"`
 	Text      string `json:"text"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -11962,6 +11968,9 @@ type ComposerDraftInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Replaces 接着同一份写、又一次基于过期版本保存时，它顶替的那份冲突副本（上一次应答的 `conflictId`）；省略则另存一份
+	Replaces *string `json:"replaces,omitempty"`
+
 	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出附件条目与附件 id 的对应、旧版页面写入的不可发送标记
 	State string `json:"state"`
 
@@ -11971,9 +11980,11 @@ type ComposerDraftInput struct {
 
 // ComposerDraftSaveResult defines model for ComposerDraftSaveResult.
 type ComposerDraftSaveResult struct {
-	Draft ComposerDraft `json:"draft"`
+	// ConflictID 这次存成的冲突副本；`saved` 为真、或这份内容是空的（没有要保护的内容）时省略
+	ConflictID *string       `json:"conflictId,omitempty"`
+	Draft      ComposerDraft `json:"draft"`
 
-	// Saved 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本
+	// Saved 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了冲突副本
 	Saved bool `json:"saved"`
 }
 
@@ -31345,7 +31356,7 @@ type ServerInterface interface {
 	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 	// (GET /api/v1/threads/{id}/composer-draft)
 	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+	// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
 	// (PUT /api/v1/threads/{id}/composer-draft)
 	PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
@@ -34978,7 +34989,7 @@ func (_ Unimplemented) GetComposerDraft(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
 // (PUT /api/v1/threads/{id}/composer-draft)
 func (_ Unimplemented) PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

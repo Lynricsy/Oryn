@@ -36,6 +36,29 @@ func (q *Queries) DeleteHomeComposerConflictsMatching(ctx context.Context, arg D
 	return err
 }
 
+const deleteSupersededHomeComposerConflict = `-- name: DeleteSupersededHomeComposerConflict :exec
+DELETE FROM home_composer_conflicts WHERE thread_id = ?1 AND device = ?2 AND (id = ?3 OR (text = ?4 AND state = ?5))
+`
+
+type DeleteSupersededHomeComposerConflictParams struct {
+	ThreadID string `json:"threadId"`
+	Device   string `json:"device"`
+	Replaces string `json:"replaces"`
+	Text     string `json:"text"`
+	State    string `json:"state"`
+}
+
+func (q *Queries) DeleteSupersededHomeComposerConflict(ctx context.Context, arg DeleteSupersededHomeComposerConflictParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSupersededHomeComposerConflict,
+		arg.ThreadID,
+		arg.Device,
+		arg.Replaces,
+		arg.Text,
+		arg.State,
+	)
+	return err
+}
+
 const getHomeComposerDraft = `-- name: GetHomeComposerDraft :one
 SELECT thread_id, rev, text, state, device, updated_at, sent_rev, sent_device, cleared_rev FROM home_composer_drafts WHERE thread_id = ?1
 `
@@ -55,6 +78,34 @@ func (q *Queries) GetHomeComposerDraft(ctx context.Context, threadID string) (Ho
 		&i.ClearedRev,
 	)
 	return i, err
+}
+
+const insertHomeComposerConflict = `-- name: InsertHomeComposerConflict :exec
+INSERT INTO home_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+`
+
+type InsertHomeComposerConflictParams struct {
+	ThreadID  string `json:"threadId"`
+	ID        string `json:"id"`
+	Device    string `json:"device"`
+	Text      string `json:"text"`
+	State     string `json:"state"`
+	BaseRev   int64  `json:"baseRev"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+func (q *Queries) InsertHomeComposerConflict(ctx context.Context, arg InsertHomeComposerConflictParams) error {
+	_, err := q.db.ExecContext(ctx, insertHomeComposerConflict,
+		arg.ThreadID,
+		arg.ID,
+		arg.Device,
+		arg.Text,
+		arg.State,
+		arg.BaseRev,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const listHomeComposerConflicts = `-- name: ListHomeComposerConflicts :many
@@ -100,40 +151,6 @@ DELETE FROM home_composer_conflicts WHERE home_composer_conflicts.id NOT IN (
 
 func (q *Queries) TrimHomeComposerConflicts(ctx context.Context, keep int64) error {
 	_, err := q.db.ExecContext(ctx, trimHomeComposerConflicts, keep)
-	return err
-}
-
-const upsertHomeComposerConflict = `-- name: UpsertHomeComposerConflict :exec
-INSERT INTO home_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-ON CONFLICT (device) DO UPDATE SET
-    id = excluded.id,
-    text = excluded.text,
-    state = excluded.state,
-    base_rev = excluded.base_rev,
-    created_at = excluded.created_at
-`
-
-type UpsertHomeComposerConflictParams struct {
-	ThreadID  string `json:"threadId"`
-	ID        string `json:"id"`
-	Device    string `json:"device"`
-	Text      string `json:"text"`
-	State     string `json:"state"`
-	BaseRev   int64  `json:"baseRev"`
-	CreatedAt int64  `json:"createdAt"`
-}
-
-func (q *Queries) UpsertHomeComposerConflict(ctx context.Context, arg UpsertHomeComposerConflictParams) error {
-	_, err := q.db.ExecContext(ctx, upsertHomeComposerConflict,
-		arg.ThreadID,
-		arg.ID,
-		arg.Device,
-		arg.Text,
-		arg.State,
-		arg.BaseRev,
-		arg.CreatedAt,
-	)
 	return err
 }
 

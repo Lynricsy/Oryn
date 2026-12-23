@@ -9275,9 +9275,9 @@ export interface paths {
         /** 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空） */
         get: operations["getComposerDraft"];
         /**
-         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
          * @description `baseRev` 等于当前 `rev` → 写入（`rev` + 1）；内容与当前相同 → 视同已保存；最近一次发送清空了草稿、之后没有别的改动时，
-         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成该设备的冲突副本（每设备最新一份，每线程至多 5 份），`saved` 为 false。
+         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成一份冲突副本（每线程至多 20 份，超出删最旧的；`replaces` 点名的那份由它顶替；空内容不存），`saved` 为 false。
          *     写入后与新内容相同的冲突副本随之删除。`device` 不合格式、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
          *     成功后向该线程的订阅者推送 `composer.draft`。
          */
@@ -16897,6 +16897,8 @@ export interface components {
             state: string;
             /** @description 浏览器本地生成的设备 id */
             device: string;
+            /** @description 接着同一份写、又一次基于过期版本保存时，它顶替的那份冲突副本（上一次应答的 `conflictId`）；省略则另存一份 */
+            replaces?: string;
         };
         ComposerConflict: {
             id: string;
@@ -17031,13 +17033,22 @@ export interface components {
             device?: string;
             /** Format: int64 */
             updatedAt: number;
+            /**
+             * Format: int64
+             * @description 最近一次随消息发出的版本；没有发出过时省略
+             */
+            sentRev?: number;
+            /** @description 发出它的设备 */
+            sentDevice?: string;
             /** @description 冲突副本，按时间升序 */
             conflicts: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
-            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本 */
+            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了冲突副本 */
             saved: boolean;
+            /** @description 这次存成的冲突副本；`saved` 为真、或这份内容是空的（没有要保护的内容）时省略 */
+            conflictId?: string;
             draft: components["schemas"]["ComposerDraft"];
         };
         ThreadDraftList: {
