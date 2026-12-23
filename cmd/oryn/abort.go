@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,6 +91,9 @@ func (a *attacher) tellTurn() {
 	if a.turn.cur != nil {
 		a.endLine()
 		fmt.Fprintf(a.o.errw, "刚连上，没有停止。正在运行的是%s，要停止它请再输入 /abort\n", describeTurn(a.turn.cur))
+	} else if len(a.waiting) > 0 {
+		a.endLine()
+		a.listWaiting()
 	}
 }
 
@@ -98,6 +102,9 @@ func (a *attacher) stop(ctx context.Context, conn *wsConn, typ string) error {
 	turn := a.turn.target(time.Now())
 	if turn == nil {
 		a.endLine()
+		if len(a.waiting) > 0 && typ == "abort" {
+			return a.recall(ctx, conn)
+		}
 		if a.state == string(apigen.ThreadStateWorking) {
 			fmt.Fprintln(a.o.errw, "还不知道正在运行的是哪一条，没有停止；稍后再试")
 		} else {
@@ -106,6 +113,83 @@ func (a *attacher) stop(ctx context.Context, conn *wsConn, typ string) error {
 		return nil
 	}
 	return a.cmd(ctx, conn, map[string]any{"type": typ, "orynTurn": turn.ID})
+}
+
+// recall 处理没有回合在跑、但有消息排着时的 /abort：第一次只列出，再输入一次取回列出的那些。
+func (a *attacher) recall(ctx context.Context, conn *wsConn) error {
+	if len(a.listed) == 0 {
+		a.listWaiting()
+		return nil
+	}
+	keys := waitingKeys(a.listed)
+	a.listed = nil
+	a.cmdSeq++
+	a.recallID = "attach-" + strconv.Itoa(a.cmdSeq)
+	return conn.send(ctx, map[string]any{"type": "waiting.return", "threadId": a.o.threadID, "id": a.recallID, "keys": keys})
+}
+
+// recalled 说明取回的结果；m 不是取回请求的应答时返回假。
+func (a *attacher) recalled(m wsEnvelope) bool {
+	if a.recallID == "" || m.ID != a.recallID {
+		return false
+	}
+	a.recallID = ""
+	a.endLine()
+	fmt.Fprintln(a.o.errw, describeRecall(m.Response))
+	return true
+}
+
+func (a *attacher) listWaiting() {
+	a.listed = a.waiting
+	fmt.Fprintf(a.o.errw, "没有停止任何回合。%s\n再输入 /abort 取回它们\n", describeWaiting(a.listed))
+}
+
+func waitingKeys(ms []apigen.WaitingMessage) []string {
+	keys := make([]string, len(ms))
+	for i, m := range ms {
+		keys[i] = m.Key
+	}
+	return keys
+}
+
+// describeWaiting 列出还没送出的消息。
+func describeWaiting(ms []apigen.WaitingMessage) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "有 %d 条消息还没送出：", len(ms))
+	for _, m := range ms {
+		text := m.Text
+		if text == "" {
+			text = "（只有附件）"
+		}
+		b.WriteString("\n  - " + text)
+	}
+	return b.String()
+}
+
+// describeRecall 说明 waiting.return 的结果。
+func describeRecall(resp json.RawMessage) string {
+	var r struct {
+		Data struct {
+			Results []apigen.WaitingResult `json:"results"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(resp, &r)
+	returned, handed := 0, 0
+	for _, x := range r.Data.Results {
+		if x.Status == apigen.Returned {
+			returned++
+		} else {
+			handed++
+		}
+	}
+	out := fmt.Sprintf("已取回 %d 条，不会执行；你写的在网页的输入框上方", returned)
+	if returned == 0 {
+		out = "没有取回"
+	}
+	if handed > 0 {
+		out += fmt.Sprintf("；%d 条已经交给 agent，没有取回", handed)
+	}
+	return out
 }
 
 // stopRefused 说明停止为什么没有生效；code 与停止无关时返回假。
@@ -170,6 +254,28 @@ func threadAbort(ctx context.Context, c *apiClient, id, want string, force bool,
 		return err
 	}
 	s.turn = snap.Agent.Turn
+	if waiting := snap.Agent.Waiting; s.turn == nil && want == "" && len(waiting) > 0 {
+		fmt.Fprintf(p.out, "%s\n", describeWaiting(waiting))
+		if p.in == nil {
+			return errors.New("没有取回；要取回请在终端里运行这条命令并确认，或在网页上取回")
+		}
+		ok, err := p.confirm("取回它们、不再执行？")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("没有取回，会继续发送")
+		}
+		if err := s.conn.send(ctx, map[string]any{"type": "waiting.return", "threadId": id, "id": "recall", "keys": waitingKeys(waiting)}); err != nil {
+			return err
+		}
+		m, err := s.next(ctx, func(m wsEnvelope) bool { return m.Type == "res" && m.ID == "recall" })
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(p.out, describeRecall(m.Response))
+		return nil
+	}
 	for {
 		turn := s.turn
 		switch {

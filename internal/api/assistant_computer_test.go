@@ -23,6 +23,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -57,6 +58,10 @@ func (m *computerMachines) Delete(context.Context, string) error {
 func (m *computerMachines) EnsureUsable(context.Context, string, string, bool, time.Duration) error {
 	return nil
 }
+func (*computerMachines) BeginThreadWrite(_ context.Context, orbID, id string) (db.Thread, func(), error) {
+	return db.Thread{ID: id, OrbID: &orbID}, func() {}, nil
+}
+
 func (m *computerMachines) EnsureUsableForAgent(context.Context, string, string, time.Duration, func() error) error {
 	return nil
 }

@@ -1138,6 +1138,9 @@ type supervisor struct {
 	stopCh   chan struct{}
 	done     chan struct{}
 	lastExit int
+	// model 是各代进程最近一次 get_state 报出的常驻模型与思考级别；崩溃自重启时改写 open_session（见 withModel），
+	// 否则会话中途切换过的模型会退回 agent.start 时的那个。
+	model atomic.Pointer[omprpc.ModelState]
 	// sshKey / sshPub 是监督器创建时生成的线程私钥路径与公钥（spec.sshDir 为空时为空）；创建后不变。
 	sshKey, sshPub string
 }
@@ -1346,6 +1349,7 @@ func (s *supervisor) spawn() (*proc, error) {
 		waiters:    map[string]chan omprpc.Envelope{},
 		stderr:     &lineRing{max: stderrTailLines},
 		cmds:       newCmdQueue(),
+		model:      &s.model,
 	}
 	go t.drainCommands(p, p.cmds)
 	t.proc = p
@@ -1419,13 +1423,36 @@ func (s *supervisor) initialize(p *proc) error {
 	if err := s.call(p, []byte(`{"type":"negotiate_protocol","protocolVersion":2}`), initIDPrefix+"negotiate"); err != nil {
 		return err
 	}
+	model := s.model.Load()
 	for i, f := range s.spec.initFrames {
-		if err := s.call(p, f, fmt.Sprintf("%sinit-%d", initIDPrefix, i)); err != nil {
+		if err := s.call(p, withModel(f, model), fmt.Sprintf("%sinit-%d", initIDPrefix, i)); err != nil {
 			return err
 		}
 	}
 	close(p.readyCh)
 	return nil
+}
+
+// withModel 把 open_session 帧的模型与思考级别换成 m；m 为 nil（还没有报过）或其它帧原样返回。
+// 字段的取舍与控制面 initFrames 一致：没有思考级别时不带 thinkingLevel。
+func withModel(frame []byte, m *omprpc.ModelState) []byte {
+	if m == nil {
+		return frame
+	}
+	var f map[string]any
+	if json.Unmarshal(frame, &f) != nil || f["type"] != "open_session" {
+		return frame
+	}
+	f["provider"], f["modelId"] = m.Provider, m.ModelID
+	delete(f, "thinkingLevel")
+	if m.Thinking != nil && *m.Thinking != "" {
+		f["thinkingLevel"] = *m.Thinking
+	}
+	out, err := json.Marshal(f)
+	if err != nil {
+		return frame
+	}
+	return out
 }
 
 func (s *supervisor) call(p *proc, frame []byte, id string) error {
@@ -1486,6 +1513,8 @@ type proc struct {
 	turnActive atomic.Bool
 	// cmds 是这个进程的普通命令队列（跨 agent 流共用，保证命令按读入顺序写进 stdin）。
 	cmds *cmdQueue
+	// model 指向监督器的 model，readStdout 写入。
+	model *atomic.Pointer[omprpc.ModelState]
 
 	mu      sync.Mutex
 	waiters map[string]chan omprpc.Envelope
@@ -1548,6 +1577,7 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 			if p.ui.awaitingApproval(env.ID) {
 				p.ui.observeOut(frame)
 			}
+			p.observeModel(&env)
 		}
 		p.observeTurn(env.Type, frame)
 		if d := t.r.desk; d != nil {
@@ -1555,6 +1585,23 @@ func (p *proc) readStdout(t *thread, r io.Reader) {
 		}
 		t.out.push(outItem{epoch: p.epoch, data: frame, droppable: isTerminalOutput(frame)})
 		t.wake()
+	}
+}
+
+// observeModel 从 get_state 的应答记下会话的常驻模型：控制面每次收到 model_changed / thinking_level_changed 都会查一次。
+// 计划模式的临时模型不记；还没有模型的会话也不记，重启仍用 agent.start 给的。
+func (p *proc) observeModel(env *omprpc.Envelope) {
+	if env.Command != "get_state" || !env.OK() {
+		return
+	}
+	var r struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(env.Raw, &r) != nil {
+		return
+	}
+	if m, ok := omprpc.ParseModelState(r.Data); ok && !m.PlanMode && m.ModelID != "" {
+		p.model.Store(&m)
 	}
 }
 

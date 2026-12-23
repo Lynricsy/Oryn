@@ -155,7 +155,8 @@ func DialClient(ctx context.Context, url, token string, hc *http.Client) (*Sessi
 	return newSession(ws, true)
 }
 
-// AuthFunc 校验 Bearer 令牌；返回错误即拒绝（401）。
+// AuthFunc 校验 Bearer 令牌；返回错误即拒绝。令牌确实无效须返回 ErrUnauthorized（或包着它的错误），回 401；其余错误
+// 表示暂时查不到，回 503：对端照常退避重连。托管 runner 收到 401 会停掉全部 agent 并退出，不能混用。
 type AuthFunc func(r *http.Request, token string) error
 
 // Accept 由 orynd 的 HTTP 处理器调用：校验令牌与子协议后升级连接，
@@ -168,8 +169,13 @@ func Accept(w http.ResponseWriter, r *http.Request, auth AuthFunc) (*Session, er
 		return nil, ErrUnauthorized
 	}
 	if err := auth(r, token); err != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return nil, fmt.Errorf("%w: %v", ErrUnauthorized, err)
+		if errors.Is(err, ErrUnauthorized) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return nil, err
+		}
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return nil, fmt.Errorf("link: auth: %w", err)
 	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:         []string{Subprotocol},

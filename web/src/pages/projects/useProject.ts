@@ -28,15 +28,10 @@ export function useProject(id: string | undefined): ProjectLookup {
 	});
 	if (!id) return { status: "missing", error: null };
 	if (listed) return { status: "ok", project: listed };
+	const gone = single.error instanceof ApiError && single.error.status === 404;
+	// 重取失败时接着用已有的：页面上可能有写到一半的表单
+	if (single.data && !gone) return { status: "ok", project: single.data };
 	if (list.isError) return { status: "missing", error: list.error };
 	if (!list.isSuccess || single.isPending) return { status: "loading" };
-	if (single.isError)
-		return {
-			status: "missing",
-			error:
-				single.error instanceof ApiError && single.error.status === 404
-					? null
-					: single.error,
-		};
-	return { status: "ok", project: single.data };
+	return { status: "missing", error: gone ? null : single.error };
 }

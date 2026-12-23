@@ -1,5 +1,5 @@
 /**
- * 写到一半的内容不丢：表单类与分步提问换页、后退、刷新后接着填，提问没了能取回；要手动保存的整页表单离开前先确认。
+ * 写到一半的内容不丢：表单类与分步提问换页、后退、旋转后接着填，提问没了能复制；回答只在内存里，刷新前先问；要手动保存的整页表单离开前先确认。
  * 真的浏览器历史与刷新，jsdom 测不出来。
  */
 import { expect, type Page, test } from "@playwright/test";
@@ -34,6 +34,10 @@ const STEPS = {
 interface MockProbe {
 	pendingUi: Map<string, object[]>;
 	broadcast(msg: object, threadId: string): void;
+	onClient(
+		socket: { deliver(msg: object): void },
+		msg: { type: string; id?: string; threadId: string; frame: object },
+	): void;
 }
 
 /** 页内 mock 一建好就挂上这些提问；刷新后页面重新建 mock，照样挂上。 */
@@ -80,9 +84,41 @@ const resolveElsewhere = (page: Page, requestId: string) =>
 const composer = (page: Page) =>
 	page.getByRole("textbox", { name: "消息", exact: true });
 
-test("表单提问：换线程、后退、刷新后接着填；密码不留，写了密码离开先确认", async ({
+/** 记下页面写进本机存储与请求体的每一次内容，不只看最后剩下什么；在 `goto` 之前调。 */
+async function writes(page: Page): Promise<string[]> {
+	const log: string[] = [];
+	await page.exposeFunction("__wrote", (v: string) => void log.push(v));
+	await page.addInitScript(() => {
+		const wrote = (v: unknown) =>
+			Reflect.get(globalThis, "__wrote")(JSON.stringify(v));
+		const set = Storage.prototype.setItem;
+		Storage.prototype.setItem = function (k, v) {
+			wrote([k, v]);
+			set.call(this, k, v);
+		};
+		for (const name of ["put", "add"] as const) {
+			const write = IDBObjectStore.prototype[name];
+			IDBObjectStore.prototype[name] = function (value, key) {
+				wrote(value);
+				return key === undefined
+					? write.call(this, value)
+					: write.call(this, value, key);
+			};
+		}
+		// 页内 mock 接住了接口请求，网络上看不到：在 fetch 这一层记
+		const send = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			wrote(await new Request(input, init).clone().text());
+			return send(input, init);
+		};
+	});
+	return log;
+}
+
+test("表单提问：换线程、后退、旋转后接着填，哪里都不写；刷新前先问", async ({
 	page,
 }) => {
+	const log = await writes(page);
 	await ask(page, FORM);
 	await page.goto(`/t/${T2}`);
 	await composer(page).waitFor();
@@ -97,33 +133,82 @@ test("表单提问：换线程、后退、刷新后接着填；密码不留，�
 	await expect(note).toHaveValue(LONG);
 	await expect(form.locator("input[value=B]")).toBeChecked();
 
-	await page.reload();
-	await expect(note).toHaveValue(LONG);
-	await expect(form.locator("input[value=B]")).toBeChecked();
-
 	await form.locator("input[name=pw]").fill("占位密码");
-	const stored = await page.evaluate(() =>
-		JSON.stringify([{ ...sessionStorage }, { ...localStorage }]),
-	);
-	expect(stored).toContain(LONG);
-	expect(stored).not.toContain("占位密码");
 	await page.goBack();
-	const dialog = page.getByRole("dialog", { name: "离开当前页面？" });
-	await expect(dialog).toBeVisible();
-	await expect(page).toHaveURL(new RegExp(T1));
+	await expect(page).toHaveURL(new RegExp(T2));
+	await goTo(page, `/t/${T1}`);
+	await expect(form.locator("input[name=pw]")).toHaveValue("占位密码");
+
+	const size = page.viewportSize();
+	if (size) {
+		await page.setViewportSize({ width: size.height, height: size.width });
+		await expect(note).toHaveValue(LONG);
+		await expect(form.locator("input[name=pw]")).toHaveValue("占位密码");
+	}
+
+	expect(log.length).toBeGreaterThan(0);
+	expect(log.join("\n")).not.toContain(LONG.slice(0, 4));
+	expect(log.join("\n")).not.toContain("占位密码");
+
+	const asked = page.waitForEvent("dialog");
+	const reloading = page.reload().catch(() => null);
+	const dialog = await asked;
+	expect(dialog.type()).toBe("beforeunload");
+	await dialog.accept();
+	await reloading;
+	await expect(note).toHaveValue("");
 });
 
-test("分步提问：刷新后停在原来那一步，内容还在", async ({ page }) => {
-	await ask(page, STEPS);
+test("回答没送达后改写：交出的是新写的，不是先前那份", async ({ page }) => {
+	await ask(page, FORM);
 	await page.goto(`/t/${T1}`);
-	const card = page.getByTestId("ask-steps");
-	await card.getByRole("button", { name: "下一步" }).click();
-	await card.getByRole("textbox").fill(LONG);
-	await page.reload();
-	await expect(card.getByRole("textbox")).toHaveValue(LONG);
+	const form = page.getByTestId("ask-form");
+	const note = form.locator("textarea[name=note]");
+	await note.fill("先前那份");
+	// 第一次作答服务端没收；之后收下的都记下来
+	await page.evaluate(() => {
+		const { __orynMock: mock } = globalThis as unknown as {
+			__orynMock: MockProbe;
+		};
+		const onClient = mock.onClient.bind(mock);
+		const accepted: object[] = [];
+		Object.assign(globalThis, { __accepted: accepted });
+		let refused = false;
+		mock.onClient = (socket, msg) => {
+			if (msg.type !== "ui.response") return onClient(socket, msg);
+			if (refused) {
+				accepted.push(msg.frame);
+				return onClient(socket, msg);
+			}
+			refused = true;
+			socket.deliver({
+				type: "error",
+				threadId: msg.threadId,
+				id: msg.id,
+				code: "agent_busy",
+				message: "",
+			});
+		};
+	});
+	const submit = form.getByRole("button", { name: "提交" });
+	await submit.click();
+	const status = page.getByTestId("ask-send-status");
+	const retry = status.getByRole("button", { name: "重试" });
+	await expect(retry).toBeVisible();
+	await note.fill(LONG);
+	await ((await retry.isVisible()) ? retry : submit).click();
+	await expect(form).toBeHidden();
+	const accepted = await page.evaluate(() =>
+		JSON.stringify(Reflect.get(globalThis, "__accepted")),
+	);
+	expect(accepted).toContain(LONG);
+	expect(accepted).not.toContain("先前那份");
 });
 
-test("分步提问在别处作答：各题的文字能放进输入框", async ({ page }) => {
+test("分步提问在别处作答：各题的文字只能复制，不能放进输入框", async ({
+	page,
+}) => {
+	const log = await writes(page);
 	await ask(page, STEPS);
 	await page.goto(`/t/${T1}`);
 	const card = page.getByTestId("ask-steps");
@@ -135,12 +220,14 @@ test("分步提问在别处作答：各题的文字能放进输入框", async ({
 	await expect(lost).toContainText("报告叫什么？");
 	await expect(lost).toContainText(LONG);
 	await expect(lost).toContainText("第二题的回答");
-	await lost.getByRole("button", { name: "放进输入框" }).click();
+	await expect(lost.getByRole("button", { name: "复制" })).toBeVisible();
+	await expect(lost.getByRole("button", { name: "放进输入框" })).toHaveCount(0);
+	await lost.getByRole("button", { name: "不要了" }).click();
 	await expect(lost).toBeHidden();
-	await expect(composer(page)).toHaveValue(new RegExp(LONG));
-	expect(
-		await page.evaluate(() => sessionStorage.getItem("oryn.askDrafts")),
-	).toBeNull();
+	await expect(composer(page)).toHaveValue("");
+	expect(log.length).toBeGreaterThan(0);
+	expect(log.join("\n")).not.toContain(LONG.slice(0, 4));
+	expect(log.join("\n")).not.toContain("第二题的回答");
 });
 
 test("Bot 备忘：改过后点链接、后退先确认；取消后内容还在；没改过不问", async ({

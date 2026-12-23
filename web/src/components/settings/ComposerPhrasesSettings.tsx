@@ -64,7 +64,6 @@ function LearningGroup(): ReactNode {
 	const cur = settings.data ?? DEFAULT_COMPOSER_SETTINGS;
 	const ready = settings.data !== undefined;
 	const [cleared, setCleared] = useState(false);
-	const set = (patch: Partial<typeof cur>) => put.mutate({ ...cur, ...patch });
 	const onClear = async () => {
 		if (
 			!(await confirmAction({
@@ -95,7 +94,7 @@ function LearningGroup(): ReactNode {
 							label={t("composerSettings.phrases")}
 							checked={cur.phrases}
 							disabled={!ready}
-							onChange={(on) => set({ phrases: on })}
+							onChange={(on) => put.mutate({ phrases: on })}
 						/>
 					}
 				/>
@@ -109,7 +108,7 @@ function LearningGroup(): ReactNode {
 							label={t("composerSettings.learning")}
 							checked={cur.learning}
 							disabled={!ready}
-							onChange={(on) => set({ learning: on })}
+							onChange={(on) => put.mutate({ learning: on })}
 						/>
 					}
 				/>

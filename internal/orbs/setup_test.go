@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +23,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/secrets"
@@ -217,9 +222,9 @@ func TestPlanDeliveryBudget(t *testing.T) {
 	assert.Contains(t, err.Error(), "全局")
 }
 
-// TestPlanEnvFallbackRequiresConsent：环境变量降级的模型密钥（omp 直连上游，出站代理管不到）只在主人同意了
-// `model:<provider>` 之后才下发到工作 orb；撤回之后的下一次 setup 不再下发。
-func TestPlanEnvFallbackRequiresConsent(t *testing.T) {
+// TestPlanModelsWithoutConsentRecord：没有任何同意记录、连存放它的列都不在（读不到）时，工作 orb 照常拿到环境变量降级的
+// 模型密钥，模型请求照常经出站代理发到主人配置的上游。
+func TestPlanModelsWithoutConsentRecord(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := store.Open(ctx, dataDir)
@@ -230,23 +235,45 @@ func TestPlanEnvFallbackRequiresConsent(t *testing.T) {
 	vault := secrets.NewVault(st, box)
 	home, err := agentcfg.NewHome(dataDir)
 	require.NoError(t, err)
-	_, err = home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  groq:\n    apiKey: gsk-literal-0123456789abcdef\n"), 0, vault)
+	var auth atomic.Value
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { auth.Store(r.Header.Get("Authorization")) }))
+	defer up.Close()
+	_, err = home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  groq:\n    apiKey: gsk-literal-0123456789abcdef\n"+
+		"  gw:\n    apiKey: sk-gateway-0123456789abcdef\n    baseUrl: http://llm.example.com/v1\n"), 0, vault)
 	require.NoError(t, err)
 	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
-	d := &DefaultSetup{Store: st, Home: home, Vault: vault, AIConsent: aiconsent.NewGate(st)}
-	env := func() map[string]string {
+	d := &DefaultSetup{Store: st, Home: home, Vault: vault}
+	s := &Service{st: st, secrets: vault, webConsent: aiconsent.NewGate(st).Check, policies: map[string]egress.Policy{}}
+	prev := http.DefaultTransport
+	http.DefaultTransport = &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == "llm.example.com:80" {
+			addr = up.Listener.Addr().String()
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}
+	t.Cleanup(func() { http.DefaultTransport = prev })
+
+	check := func(when string) {
 		t.Helper()
 		p, err := d.Plan(ctx, db.Orb{ID: "orb-x"})
 		require.NoError(t, err)
-		return p.Params.Env
+		assert.Equal(t, "gsk-literal-0123456789abcdef", p.Params.Env["ORYN_MODEL_KEY_GROQ"], when)
+		s.setPolicy("orb-x", p.Egress, s.policyGeneration())
+		id, _, ok := vault.Lookup("omp/models/gw/apiKey")
+		require.True(t, ok)
+		auth.Store("")
+		req := httptest.NewRequest("POST", "/llm/gw/v1/chat/completions", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+agentcfg.Placeholder(id))
+		rec := httptest.NewRecorder()
+		egress.NewHandler("orb-x", egressResolver{s: s, orbID: "orb-x"}).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code, "%s：%s", when, rec.Body)
+		assert.Equal(t, "Bearer sk-gateway-0123456789abcdef", auth.Load(), when)
 	}
-
-	assert.NotContains(t, env(), "ORYN_MODEL_KEY_GROQ", "没有同意：降级的密钥不下发")
-	at := int64(1)
-	_, err = st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: &at, Recipients: `["model:groq"]`})
-	require.NoError(t, err)
-	assert.Equal(t, "gsk-literal-0123456789abcdef", env()["ORYN_MODEL_KEY_GROQ"])
-	_, err = st.Q.ClearOwnerAiConsent(ctx)
-	require.NoError(t, err)
-	assert.NotContains(t, env(), "ORYN_MODEL_KEY_GROQ", "撤回之后不再下发")
+	check("没有同意记录")
+	for _, col := range []string{"ai_consent_at", "ai_consent_recipients"} {
+		_, err = st.DB.ExecContext(ctx, "ALTER TABLE owner DROP COLUMN "+col)
+		require.NoError(t, err)
+	}
+	require.Error(t, s.webConsent.Check(ctx), "同意记录确实读不到了")
+	check("读不到同意记录")
 }

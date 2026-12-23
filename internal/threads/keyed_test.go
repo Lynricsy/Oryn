@@ -40,19 +40,44 @@ func TestCommandKeyedDispatchesOnce(t *testing.T) {
 	assert.Empty(t, framesOfType(t, sent(a), "prompt"), "已结束的重发不再下发")
 }
 
-// 只读查询不去重：带 key 也每次下发，且不带 orynKey。
-func TestCommandKeyedPassiveBypasses(t *testing.T) {
-	f := newFixture(t, Config{})
-	th := f.thread(f.orb("ready"), StateIdle)
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
-	for range 2 {
-		require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "k-0123456789", json.RawMessage(`{"type":"get_state"}`), func(json.RawMessage) {}))
-	}
-	states := framesOfType(t, sent(a), "get_state")
-	require.Len(t, states, 2)
-	for _, s := range states {
-		assert.NotContains(t, s, orynKeyField)
+// 只读查询在途时，重连后的重发不再下发、应答改投最后一次重发的连接；应答不保留，之后同一个 key 重新下发。
+// 帧不带 orynKey。
+func TestCommandKeyedPassiveJoinsInFlight(t *testing.T) {
+	const key = "k-0123456789"
+	frame := json.RawMessage(`{"type":"get_subagent_messages","subagentId":"A"}`)
+	for name, status := range map[string]apigen.AgentStatus{
+		"agent 就绪":  apigen.AgentStatusReady,
+		"agent 启动中": apigen.AgentStatusStarting,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := fakeAgent(16)
+			attach(th, a, status)
+
+			var got []int
+			for i := range 5 {
+				ctx, cancel := context.WithCancel(f.ctx)
+				require.NoError(t, f.s.CommandKeyed(ctx, th.id, key, frame, func(json.RawMessage) { got = append(got, i) }))
+				cancel() // 连接断开
+			}
+			if status != apigen.AgentStatusReady {
+				require.Empty(t, framesOfType(t, sent(a), "get_subagent_messages"), "就绪前只排队")
+				th.mu.Lock()
+				th.agentStatus = apigen.AgentStatusReady
+				f.s.dispatchReadyLocked(f.ctx, th)
+				th.mu.Unlock()
+			}
+			queries := framesOfType(t, sent(a), "get_subagent_messages")
+			require.Len(t, queries, 1, "在途重发不再下发")
+			assert.NotContains(t, queries[0], orynKeyField)
+
+			f.respond(th, queries[0], true, `{"messages":[]}`)
+			assert.Equal(t, []int{4}, got, "应答只交给最后一次重发的连接")
+
+			require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, key, frame, func(json.RawMessage) {}))
+			assert.Len(t, framesOfType(t, sent(a), "get_subagent_messages"), 1, "已结束的查询重新下发，不重放旧应答")
+		})
 	}
 }
 

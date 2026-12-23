@@ -7,8 +7,9 @@
 import type { TFunction } from "i18next";
 import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { passBackMark } from "./back-guard";
 import { confirmAction, settleConfirm } from "./confirm";
-import { useUnsaved } from "./leave-page";
+import { leaveNow, useUnsaved } from "./leave-page";
 
 export function sameDraft(a: unknown, b: unknown): boolean {
 	return a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -76,15 +77,19 @@ export function useDialogDraft<T>(
 	draft: T,
 	saved: T,
 	onClose: () => void,
-	/** 弹窗开合记在地址里（关闭就是后退）时传 false：不能再压历史记录拦后退 */
-	guardPage = true,
+	/** 弹窗的开合记在查询参数里：`onClose` 就是改地址，要先弹掉拦后退的标记 */
+	inAddress = false,
 ): DialogDraft<T> {
 	const { t } = useTranslation();
 	const dirty = !sameDraft(draft, saved);
-	useUnsaved(guardPage && dirty);
-	const settle = useSettle(draft, onClose);
+	useUnsaved(dirty, inAddress);
 	const live = useRef({ dirty, onClose });
 	live.current = { dirty, onClose };
+	const close = useCallback(() => {
+		if (inAddress) passBackMark(() => leaveNow(live.current.onClose));
+		else live.current.onClose();
+	}, [inAddress]);
+	const settle = useSettle(draft, close);
 	const asking = useRef<symbol | null>(null);
 	useLayoutEffect(
 		() => () => {
@@ -96,7 +101,7 @@ export function useDialogDraft<T>(
 	);
 	const leave = useCallback(() => {
 		if (!live.current.dirty) {
-			live.current.onClose();
+			close();
 			return;
 		}
 		const id = Symbol();
@@ -104,8 +109,8 @@ export function useDialogDraft<T>(
 		void confirmDiscard(t).then((ok) => {
 			if (asking.current !== id) return;
 			asking.current = null;
-			if (ok) live.current.onClose();
+			if (ok) close();
 		});
-	}, [t]);
+	}, [t, close]);
 	return { dirty, leave, settle };
 }

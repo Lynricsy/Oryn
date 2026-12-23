@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -38,6 +39,7 @@ type steerLLM struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	last  map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
+	side  map[string][]steerSeen // 子 agent → 旁路请求（取标题、预测输入）里的用户消息；它们可能带着更早的上下文、比回合的请求晚到，不算进 last
 	n     map[string]int
 }
 
@@ -77,7 +79,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
 	var msgs []steerSeen
-	name, spawn, toolDone := "", "", false
+	name, spawn, toolDone, side := "", "", false, false
 	for _, m := range body.Messages {
 		if m.Role == "tool" {
 			toolDone = true
@@ -105,6 +107,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if i := strings.Index(one.text, "SPAWN "); i >= 0 {
 			spawn = strings.Fields(one.text[i:])[1]
 		}
+		side = side || strings.Contains(one.text, "Ephemeral side-channel turn")
 		msgs = append(msgs, one)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -129,7 +132,11 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
-		l.last[name] = msgs
+		if side {
+			l.side[name] = append(l.side[name], msgs...)
+		} else {
+			l.last[name] = msgs
+		}
 		l.n[name]++
 		l.mu.Unlock()
 		hold := l.gate(name)
@@ -149,14 +156,16 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // swatch 是一张纯色 PNG；hueOf 按像素认回来。
-func swatch(name string) []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 220, 220))
+func swatch(name string) []byte { return swatchOf(name, 220) }
+
+func swatchOf(name string, size int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for i := range img.Pix {
 		img.Pix[i] = 255
 	}
 	c := hues[name]
-	for y := range 220 {
-		for x := range 220 {
+	for y := range size {
+		for x := range size {
 			img.Set(x, y, c)
 		}
 	}
@@ -172,6 +181,13 @@ func hueOf(url string) string {
 	raw, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return "坏的 base64"
+	}
+	if strings.Contains(url[:min(len(url), 40)], "image/webp") { // 标准库解不开
+		cmd := exec.Command("magick", "webp:-", "png:-")
+		cmd.Stdin = bytes.NewReader(raw)
+		if raw, err = cmd.Output(); err != nil {
+			return "解不开 WebP：" + err.Error()
+		}
 	}
 	img, _, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -202,15 +218,20 @@ type steerRig struct {
 	att map[string]string
 }
 
-func newSteerRig(t *testing.T, subs string) *steerRig {
+// newSteerRig 默认不让 omp 把图片转成 WebP；给了 wrapped 就照真实环境转，用它启动。包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
+func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	run, env := omp, "export OMP_NO_WEBP=1\n"
+	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
+		run, env = wrapped[0], ""
+	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+env+"exec '"+run+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
@@ -245,13 +266,21 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	return r
 }
 
-// nativesDir 是这份 omp 共用的原生模块目录：它在每个新的 HOME 里第一次启动都要解压约 160 MB，用例每次都是新的 HOME。
-func nativesDir(omp string) string {
-	fi, err := os.Stat(omp)
-	if err != nil {
-		return ""
+// abortFrame 是此刻点停止发出的命令：带上正在跑的回合。刚受理、还不知道是哪一条时等到知道；没有回合在跑时没有可停的，返回 nil。
+func (r *steerRig) abortFrame() map[string]any {
+	for end := time.Now().Add(60 * time.Second); ; time.Sleep(time.Millisecond) {
+		turn, err := r.srv.Threads.RunningTurn(context.Background(), r.id)
+		if err == nil {
+			if turn == nil {
+				return nil
+			}
+			return map[string]any{"type": "abort", "orynTurn": turn.ID}
+		}
+		if time.Now().After(end) {
+			r.t.Errorf("一直不知道在跑哪个回合：%v", err)
+			return nil
+		}
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("oryn-e2e-natives-%d-%d", fi.Size(), fi.ModTime().UnixNano()))
 }
 
 func (r *steerRig) cmd(frame map[string]any) map[string]any {

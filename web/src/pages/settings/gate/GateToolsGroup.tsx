@@ -59,17 +59,18 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const ruleOf = (surface: Surface, target: string): Choice =>
 		current.toolRules.find((r) => r.surface === surface && r.target === target)
 			?.decision ?? "follow";
-	const setRule = (surface: Surface, target: string, choice: Choice) => {
-		const rest = current.toolRules.filter(
-			(r) => !(r.surface === surface && r.target === target),
-		);
-		save("tools", {
-			toolRules:
-				choice === "follow"
-					? rest
-					: [...rest, { surface, target, decision: choice }],
+	const setRule = (surface: Surface, target: string, choice: Choice) =>
+		save("tools", (latest) => {
+			const rest = latest.toolRules.filter(
+				(r) => !(r.surface === surface && r.target === target),
+			);
+			return {
+				toolRules:
+					choice === "follow"
+						? rest
+						: [...rest, { surface, target, decision: choice }],
+			};
 		});
-	};
 	// toolRules[i] 的字段错误落到这条规则所在的行
 	const ruleError = (surface: Surface, target: string): string | null => {
 		if (fieldError?.field !== "toolRules" || fieldError.index === undefined)
@@ -143,14 +144,14 @@ export function GateToolsGroup({ editor }: { editor: GateEditor }): ReactNode {
 									? t("gateSettings.fieldError", { detail: fieldError.detail })
 									: null
 							}
-							onUntrusted={(on) => {
-								const rest = current.untrustedServers.filter(
-									(n) => n !== s.name,
-								);
-								save("tools", {
-									untrustedServers: on ? [...rest, s.name] : rest,
-								});
-							}}
+							onUntrusted={(on) =>
+								save("tools", (latest) => {
+									const rest = latest.untrustedServers.filter(
+										(n) => n !== s.name,
+									);
+									return { untrustedServers: on ? [...rest, s.name] : rest };
+								})
+							}
 							renderTool={(tool) => {
 								const target = `${s.name}/${tool.name}`;
 								return (

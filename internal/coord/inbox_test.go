@@ -124,7 +124,7 @@ func TestInboxSplitsLargeBatch(t *testing.T) {
 	assert.False(t, fa.fireInbox())
 }
 
-// 宿主不可用时收件留着，Run 循环的重试在恢复后投递；超过 24 小时仍未投递的丢弃。
+// 宿主不可用时收件留着，Run 循环的重试在恢复后投递（超过 24 小时的见 inbox_late_test.go）。
 func TestInboxHostUnavailableKeepsPending(t *testing.T) {
 	e, fa, sent := inboxEnv(t)
 	id := e.workRow()
@@ -142,18 +142,6 @@ func TestInboxHostUnavailableKeepsPending(t *testing.T) {
 	e.c.retryInbox(e.ctx)
 	assert.Len(t, inboxItems(t, <-sent), 1)
 	assert.Zero(t, e.pendingInbox())
-
-	// 超过 24 小时仍未投递的丢弃（重试先清过期的，不再投递）
-	e.c.PostToMain(e.ctx, schedule.HandOff{Kind: "schedule", SourceID: "sch_1", SourceName: "tick", ThreadID: id, Outcome: "completed"})
-	assert.Equal(t, 1, e.pendingInbox())
-	e.clk.Add(inboxMaxAge + time.Minute)
-	e.c.retryInbox(e.ctx)
-	assert.Zero(t, e.pendingInbox())
-	select {
-	case got := <-sent:
-		t.Fatalf("过期的收件不应投递：%s", got)
-	default:
-	}
 }
 
 // tsMsg 是一条带条目时间（毫秒）的消息。

@@ -50,6 +50,7 @@ import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
+import { changedOnly } from "../../lib/patch";
 import { TRIGGER_PRESETS } from "../../lib/trigger-presets";
 
 type TriggerEvent = Schemas["GitHubTriggerEvent"];
@@ -411,7 +412,7 @@ function PresetBar({
 	const [gates, setPresetGates] = useState<GitHubGates | null>(null);
 	const list = presets.data?.presets ?? [];
 	if (presets.isPending) return <Spinner size={12} />;
-	if (presets.isError) return <ErrorText error={presets.error} />;
+	if (presets.isLoadingError) return <ErrorText error={presets.error} />;
 	if (list.length === 0) return null;
 	return (
 		<div className="flex flex-col gap-2" data-testid="trigger-presets">
@@ -492,6 +493,8 @@ export function TriggerDialog({
 	const pending = create.isPending || update.isPending;
 	const save = () => {
 		const body = bodyOf(f, target?.botId);
+		// 编辑只交改过的字段：别处刚改的不跟着打开时的旧值写回去
+		const opened = bodyOf(saved, target?.botId);
 		const done = {
 			onSuccess: (res: GitHubTrigger) => {
 				if (settle(f)) return;
@@ -499,7 +502,8 @@ export function TriggerDialog({
 				setCreated(res);
 			},
 		};
-		if (target) update.mutate({ id: target.id, patch: body }, done);
+		if (target)
+			update.mutate({ id: target.id, patch: changedOnly(body, opened) }, done);
 		else create.mutate(body, done);
 	};
 	return (

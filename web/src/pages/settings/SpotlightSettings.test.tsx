@@ -7,13 +7,7 @@ import { readConfigDoc } from "../../lib/omp-config";
 import { agentFetch, home, resetHome } from "./agent/agent-config-mock";
 import SpotlightSettings from "./SpotlightSettings";
 
-const recipient = "model:stencil@cloud.stencil.so";
-
-function setup(
-	files: Record<string, string>,
-	consented: string[] = [],
-	shadowed = false,
-) {
+function setup(files: Record<string, string>, shadowed = false) {
 	resetHome(files);
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -28,21 +22,6 @@ function setup(
 					: new Request(new URL(String(input), "http://x"), init);
 			const path = new URL(req.url).pathname;
 			if (req.method !== "GET") writes.push(path);
-			if (path === "/api/v1/settings/ai-data-consent") {
-				return Response.json({
-					recipients: [
-						{
-							id: recipient,
-							name: "Stencil",
-							host: "cloud.stencil.so",
-							purposes: ["chat"],
-						},
-					],
-					consentedRecipientIds: consented,
-					consentedAt: consented.length ? 1 : null,
-					required: !consented.includes(recipient),
-				});
-			}
 			if (path === "/api/v1/provider-logins") {
 				return Response.json({
 					providers: [
@@ -164,9 +143,9 @@ describe("Spotlight 实验", () => {
 		expect(home.puts).toEqual([]);
 	});
 
-	it("复用供应商登录，不提供第二套凭据入口或自动同意", async () => {
-		const { writes } = setup({}, ["model:stencil"]);
-		await screen.findByText("等待同意");
+	it("复用供应商登录，不提供第二套凭据入口", async () => {
+		const { writes } = setup({});
+		await screen.findByText("已登录，排名权限以实际请求为准");
 		expect(screen.getByRole("link", { name: "供应商登录" })).toHaveAttribute(
 			"href",
 			"/settings/provider-logins?provider=stencil",
@@ -177,11 +156,7 @@ describe("Spotlight 实验", () => {
 	});
 
 	it("账号被同名配置覆盖时给出提示，不覆盖自定义端点", async () => {
-		setup(
-			{ "config.yml": "spotlight: {url: 'https://elsewhere.test'}" },
-			[recipient],
-			true,
-		);
+		setup({ "config.yml": "spotlight: {url: 'https://elsewhere.test'}" }, true);
 		await screen.findByText(/models.yml.*stencil/);
 		expect(await toggle()).toBeDisabled();
 		expect(screen.getByRole("link", { name: "配置文件" })).toHaveAttribute(

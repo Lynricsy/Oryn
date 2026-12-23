@@ -31,7 +31,7 @@ import (
 // 记忆中转的 Core 网关：钉住的 Core（`omp auth-gateway stdio`）作常驻子进程，按 JSON 行收发 OpenAI chat / Responses /
 // Anthropic messages 请求，经 pi-ai 发给真实上游。请求体里的思考档位（`reasoning_effort` 等）由 Core 按模型换成上游自己的
 // 思考参数，与 orb 里的会话走同一套逻辑。子进程跑在临时 HOME 里，models.yml / config.yml 按控制面 omp-home 渲染，模型
-// baseUrl 指向本机回环上的 egress 代理（密钥注入、AI 数据同意、响应脱敏沿用 egress 的规则，子进程拿不到密钥明文）。
+// baseUrl 指向本机回环上的 egress 代理（密钥注入、响应脱敏沿用 egress 的规则，子进程拿不到密钥明文）。
 // 渲染结果变了（换模型配置、轮换密钥）就换一个新进程；空闲一段时间后退出，下一个请求再起。
 
 const (

@@ -84,6 +84,7 @@ import { confirmAction } from "../../lib/confirm";
 import { clearSent, useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
+import { useDropSavedDraft } from "../../state/kept-drafts";
 import { showToast } from "../../state/toasts";
 import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
@@ -484,13 +485,18 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 	const over = count > NOTES_LIMIT;
 	const dirty = draft !== null && draft !== saved;
 	useUnsaved(dirty);
+	useDropSavedDraft(draft, notes.data?.text, setDraft);
 	return (
 		<Group
 			title={t("mainline.notes.title")}
 			action={
 				<>
 					{(notes.isFetching || put.isPending) && <Spinner />}
-					<NotesHistory botId={botId} onRestored={() => setDraft(null)} />
+					<NotesHistory
+						botId={botId}
+						draft={dirty ? draft : null}
+						onDraft={setDraft}
+					/>
 				</>
 			}
 		>
@@ -501,7 +507,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 					</p>
 					{notes.isPending ? (
 						<Spinner />
-					) : notes.isError ? null : (
+					) : notes.isLoadingError ? null : (
 						<TextArea
 							mono={false}
 							rows={6}
@@ -872,7 +878,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 				</div>
 				<ErrorText error={q.error} />
 			</div>
-			{!q.isError && (
+			{!q.isLoadingError && (
 				<>
 					<BotIdentityCard key={`identity-${botId}`} botId={botId} />
 					<BotSkillsCard key={`skills-${botId}`} botId={botId} />

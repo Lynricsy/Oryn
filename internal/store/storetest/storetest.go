@@ -42,3 +42,15 @@ func Open(t testing.TB, ctx context.Context, dir string) *store.Store {
 	require.NoError(t, err)
 	return st
 }
+
+// Break 让对表 table 的读写都出错（模拟暂时读不到库），返回恢复函数；恢复前测试结束也无妨。
+func Break(t testing.TB, st *store.Store, table string) (restore func()) {
+	t.Helper()
+	rename := func(from, to string) {
+		t.Helper()
+		_, err := st.DB.ExecContext(context.Background(), "ALTER TABLE "+from+" RENAME TO "+to)
+		require.NoError(t, err)
+	}
+	rename(table, table+"_broken")
+	return func() { t.Helper(); rename(table+"_broken", table) }
+}

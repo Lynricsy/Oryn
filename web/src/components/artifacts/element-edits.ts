@@ -1,15 +1,19 @@
 /**
- * 元素直接编辑的保存队列，按 artifact 一份，放在组件外：换元素、关面板、离开页面之后保存照样完成，失败的改动也还在。
+ * 元素直接编辑的内容与保存队列，按 artifact 一份，放在组件外：换元素、关面板、换布局、离开页面之后字还在，保存照样完成。
+ *
+ * 每个元素一条 {@link ElementEdit}，装着主人写过、服务端还没确认收下的全部内容；一个字段只有在「服务端收下的正是现在这份」
+ * 时才从里面拿走。续写、换了表单、重试都以它为准，不论它此刻处在哪一步：
+ * - 刚打的（`typed`）：每次输入立即写进来，停手 {@link EDIT_SAVE_DELAY_MS} 或离开这个元素时才交出去；
+ * - 排队（`queued`）、在途（`sending`）：一个一个发，发的是轮到那一刻的最新内容，在途时又写的留着接着发；
+ * - 没存上（`failed`）：请求失败、冲突（文件在别处改过，定不了位），或超长存不了。列在面板里，可以重试、填到别的元素或放弃；
+ * - 不知道存上没有（`lost`）：应答丢了、当时也查不了。下次发请求前，或有表单在等时再查，查清前不当作失败过时。
  *
  * 元素用「哪个版本的哪个文件里、哪个字节偏移的什么标签」表示（{@link ElementRef}），在选中那一刻就定下来。自己每保存一次，
  * 文件里排在后面的元素都会整体移动 `delta` 字节，所以真正发请求前才按保存过的步骤把偏移换算到最新一步（{@link rebase}），
  * `baseVersion` 取换算到的那个版本。换算不过去（中间有别人的版本）时仍用旧版本发出：文件被改过服务端会回 409，不会写到别的元素上。
  *
- * 失败与冲突的改动进 `unsaved`，不丢：继续改同一个元素时并进下一次保存（后写的已在排队时直接并进它），也可以重试、
- * 填到另一个元素或放弃。所以 `unsaved` 里不会有比已存上的内容更旧的改动，重试不会盖掉后写的字。
- *
- * 新版本的页面可能比保存请求的应答先到：这时认不出新页面里的元素是不是在途改动的那个（{@link awaitsReply}），
- * 编辑表单等应答到了再显示，免得接着旧内容改、盖掉还在排队的字。
+ * 新版本的页面可能比保存请求的应答先到：这时认不出新页面里的元素是不是已经写过字的那个（{@link awaitsReply}），
+ * 编辑表单等应答到了再显示，免得接着旧内容改、盖掉没存上的字。
  */
 
 import { useStore } from "zustand";
@@ -21,12 +25,21 @@ import {
 	fetchArtifactFileBytes,
 } from "../../api/artifact-queries";
 import { ApiError } from "../../api/client";
+import i18n from "../../i18n";
 import {
+	type EditableProp,
 	type EditableStyle,
+	MAX_EDIT_TEXT_RUNES,
 	textElementAt,
+	validEditText,
 } from "../../lib/artifacts/editable";
 import { holdsOnUnload } from "../../lib/leave-page";
+import { showToast } from "../../state/toasts";
+import { describeError } from "../ui/primitives";
 import { landedEdit } from "./edit-landed";
+
+/** 停手多久后保存。 */
+export const EDIT_SAVE_DELAY_MS = 800;
 
 /** 一个版本里的一个元素。 */
 export interface ElementRef {
@@ -42,28 +55,33 @@ export interface ElementChange {
 	text?: string;
 }
 
-export interface UnsavedEdit {
+/** 一个元素上还没确认收下的内容。 */
+export interface ElementEdit {
 	id: number;
 	el: ElementRef;
+	/** 还没停手的输入；组字时先占住，可以是空的。 */
+	typed: ElementChange | null;
+	/** 已经交出去的。 */
 	change: ElementChange;
-	/** 保存失败的错误；`null` = 冲突（文件在别处改过，已定不了位）。 */
-	error: unknown;
+	queued: boolean;
+	/** 在途的那次请求。 */
+	sending: ArtifactElementEdit | null;
+	/** 没存上的原因；`error` 为 `null` = 冲突。 */
+	failed: { error: unknown } | null;
 }
 
-/** 保存结果，交给界面提示。 */
-export type SaveOutcome =
-	| { kind: "saved"; version: number }
-	| { kind: "conflict" }
-	| { kind: "failed"; error: unknown };
-
 export interface ElementEditsState {
-	/** 还没有结果的保存个数。 */
-	saving: number;
+	edits: readonly ElementEdit[];
+	/** 不知道写进去没有的请求。 */
+	lost: readonly LostEdit[];
 	/** 最近一次保存成功的版本；有新的保存开始或失败时清空。 */
 	saved: number | null;
-	unsaved: readonly UnsavedEdit[];
-	/** 编辑表单里有还没交给 {@link saveElement} 的输入。 */
-	typing: boolean;
+}
+
+interface LostEdit {
+	/** 它是哪一条 {@link ElementEdit} 发的。 */
+	id: number;
+	body: ArtifactElementEdit;
 }
 
 /** 一次成功的保存：`base` 到 `version` 之间 `path` 没有别的改动（服务端按文件检查过冲突）。 */
@@ -75,42 +93,39 @@ interface Step {
 	delta: number;
 }
 
-interface Job {
-	el: ElementRef;
-	change: ElementChange;
-}
-
 interface Session {
+	artifactId: string;
 	store: StoreApi<ElementEditsState>;
+	/** 按版本排。 */
 	steps: Step[];
-	jobs: Set<Job>;
+	/** 停手计时，按 {@link ElementEdit} 的 id。 */
+	timers: Map<number, number>;
+	/** 开着的面板数：没有面板列着时，没存上要另外提示。 */
+	panels: number;
 	queue: Promise<void>;
 }
 
-const IDLE: ElementEditsState = {
-	saving: 0,
-	saved: null,
-	unsaved: [],
-	typing: false,
-};
 const sessions = new Map<string, Session>();
 let seq = 0;
 
-// 还没停手、在途与没存上的改动都只在内存里
+// 只在内存里
 holdsOnUnload(() =>
-	[...sessions.values()].some(({ store }) => {
-		const { typing, saving, unsaved } = store.getState();
-		return typing || saving > 0 || unsaved.length > 0;
-	}),
+	[...sessions.values()].some((s) => s.store.getState().edits.length > 0),
 );
 
 function sessionOf(artifactId: string): Session {
 	let s = sessions.get(artifactId);
 	if (!s) {
 		s = {
-			store: createStore<ElementEditsState>(() => IDLE),
+			artifactId,
+			store: createStore<ElementEditsState>(() => ({
+				edits: [],
+				lost: [],
+				saved: null,
+			})),
 			steps: [],
-			jobs: new Set(),
+			timers: new Map(),
+			panels: 0,
 			queue: Promise.resolve(),
 		};
 		sessions.set(artifactId, s);
@@ -174,7 +189,7 @@ export function refOf(sel: PageSelection, shown: number): ElementRef | null {
 }
 
 /** 两次改动合成一次，`b` 优先。 */
-export function mergeChange(a: ElementChange, b: ElementChange): ElementChange {
+function mergeChange(a: ElementChange, b: ElementChange): ElementChange {
 	const style = { ...a.style, ...b.style };
 	const text = b.text ?? a.text;
 	return {
@@ -183,178 +198,337 @@ export function mergeChange(a: ElementChange, b: ElementChange): ElementChange {
 	};
 }
 
-/** 对这个元素还没落成版本的改动（失败的、排队的、在途的），后改的优先；没有时为 `null`。 */
+/** 去掉与 `sent` 一样的字段：之后又改过的留着。 */
+function withoutSent(
+	change: ElementChange,
+	sent: ElementChange,
+): ElementChange {
+	const style = Object.entries(change.style ?? {}).filter(
+		([prop, value]) => sent.style?.[prop as EditableProp] !== value,
+	);
+	return mergeChange(
+		{ style: Object.fromEntries(style) },
+		change.text === sent.text ? {} : { text: change.text },
+	);
+}
+
+const isEmpty = ({ style, text }: ElementChange) =>
+	!style && text === undefined;
+
+/** 存得了的部分：超长的文字除外。 */
+function sendable(change: ElementChange): ElementChange {
+	return change.text === undefined || validEditText(change.text)
+		? change
+		: mergeChange({ style: change.style }, {});
+}
+
+/** 一条里的全部内容，后写的优先。 */
+export const contentOf = (e: ElementEdit): ElementChange =>
+	mergeChange(e.change, e.typed ?? {});
+
+const editsOf = (s: Session) => s.store.getState().edits;
+const byId = (s: Session, id: number) => editsOf(s).find((e) => e.id === id);
+const editAt = (s: Session, el: ElementRef) =>
+	editsOf(s).find((e) => sameIn(s.steps, e.el, el));
+
+function patch(s: Session, id: number, next: Partial<ElementEdit>): void {
+	s.store.setState((st) => ({
+		edits: st.edits.map((e) => (e.id === id ? { ...e, ...next } : e)),
+	}));
+}
+
+function remove(s: Session, id: number): void {
+	clearTimeout(s.timers.get(id));
+	s.timers.delete(id);
+	s.store.setState((st) => ({ edits: st.edits.filter((e) => e.id !== id) }));
+}
+
+/** 这个元素还没确认收下的全部内容；没有时为 `null`。 */
 export function unsavedChange(
 	artifactId: string,
 	el: ElementRef,
 ): ElementChange | null {
-	const s = sessionOf(artifactId);
-	let out: ElementChange | null = null;
-	for (const x of [...s.store.getState().unsaved, ...s.jobs])
-		if (sameIn(s.steps, x.el, el)) out = mergeChange(out ?? {}, x.change);
-	return out;
+	const e = editAt(sessionOf(artifactId), el);
+	return e ? contentOf(e) : null;
 }
 
 /**
- * 选中的元素来自比已知步骤更新的版本，而它可能就是还没存完的某次改动的元素：等在途那次保存的应答到了才认得出。
- * 保存一个一个发，新版本里只可能多了在途那一次：它与它前面的元素起点不动，后面的仍在后面，据此排除不可能的。
+ * 选中的元素来自比已知步骤更新的版本，而它可能就是某个还有内容没确认收下的元素：等新版本是不是自己写的有了结论才认得出。
+ * 保存一个一个发，新版本里只可能多了在途（或没有应答）那一次：它与它前面的元素起点不动，后面的仍在后面，据此排除不可能的。
  * 新版本若是别人写的，这些改动都会冲突，判成哪个都不会写错。
  */
 export function awaitsReply(artifactId: string, el: ElementRef): boolean {
 	const s = sessionOf(artifactId);
+	const { edits, lost } = s.store.getState();
 	const now = rebaseIn(s.steps, el);
-	let sent: ElementRef | undefined;
-	for (const job of s.jobs) {
-		if (job.el.path !== el.path) continue;
-		const at = rebaseIn(s.steps, job.el);
-		sent ??= at;
-		if (at.version >= now.version || at.tag !== el.tag) continue;
-		if (
-			at.offset > sent.offset
-				? now.offset > sent.offset
-				: now.offset === at.offset
-		)
-			return true;
+	const asked = [...edits.map((e) => e.sending), ...lost.map((x) => x.body)];
+	return asked.some(
+		(sent) =>
+			sent?.path === el.path &&
+			sent.baseVersion < now.version &&
+			edits.some((e) => {
+				if (e.el.path !== el.path || e.el.tag !== el.tag) return false;
+				const at = rebaseIn(s.steps, e.el);
+				if (at.version < sent.baseVersion || at.version >= now.version)
+					return false;
+				return at.offset > sent.offset
+					? now.offset > sent.offset
+					: now.offset === at.offset;
+			}),
+	);
+}
+
+/** 主人在表单里改了这个元素：立即留下，停手后保存。`change` 为空 = 正在组字，先占住、不计时。 */
+export function writeElement(
+	artifactId: string,
+	el: ElementRef,
+	change: ElementChange,
+): void {
+	const s = sessionOf(artifactId);
+	let e = editAt(s, el);
+	if (!e) {
+		e = {
+			id: ++seq,
+			el,
+			typed: null,
+			change: {},
+			queued: false,
+			sending: null,
+			failed: null,
+		};
+		const added = e;
+		s.store.setState((st) => ({ edits: [...st.edits, added] }));
 	}
-	return false;
+	const { id } = e;
+	patch(s, id, { typed: mergeChange(e.typed ?? {}, change) });
+	clearTimeout(s.timers.get(id));
+	if (isEmpty(change)) return;
+	s.timers.set(
+		id,
+		window.setTimeout(() => commit(s, id), EDIT_SAVE_DELAY_MS),
+	);
+}
+
+/** 离开这个元素：刚打的字立即交出去保存；超长、存不了的列进没存上的改动里。 */
+export function leaveElement(artifactId: string, el: ElementRef): void {
+	const s = sessionOf(artifactId);
+	const e = editAt(s, el);
+	if (e) commit(s, e.id, true);
+}
+
+/** 刚打的字交出去保存。超长的文字还开着表单时留在 `typed` 里，等主人改短。 */
+function commit(s: Session, id: number, leaving = false): void {
+	clearTimeout(s.timers.get(id));
+	s.timers.delete(id);
+	const e = byId(s, id);
+	if (!e?.typed) return;
+	const given = leaving ? e.typed : sendable(e.typed);
+	const typed = withoutSent(e.typed, given);
+	patch(s, id, {
+		change: mergeChange(e.change, given),
+		typed: isEmpty(typed) ? null : typed,
+	});
+	if (isEmpty(given)) settle(s, id);
+	else enqueue(s, id);
+}
+
+function enqueue(s: Session, id: number): void {
+	const e = byId(s, id);
+	if (!e) return;
+	if (isEmpty(sendable(e.change))) settle(s, id);
+	else if (!e.queued) {
+		patch(s, id, { queued: true, failed: null });
+		s.store.setState({ saved: null });
+		s.queue = s.queue.then(() => send(s, id));
+	}
+}
+
+/** 没有请求可等时定下这一条的去留；还在排队或在途的由那次请求来定。 */
+function settle(s: Session, id: number): void {
+	const e = byId(s, id);
+	if (e && !e.queued && !e.sending) finish(s, id, null);
+}
+
+/** 一次请求有了结果（或用不着发）：没有内容了就撤掉；还有内容又没在排队的就是没存上。 */
+function finish(s: Session, id: number, failed: ElementEdit["failed"]): void {
+	const e = byId(s, id);
+	if (!e) return;
+	if (isEmpty(e.change)) {
+		if (e.typed) patch(s, id, { sending: null, failed: null });
+		else remove(s, id);
+		return;
+	}
+	if (e.queued) {
+		// 后写的已在排队，由它一并存
+		patch(s, id, { sending: null });
+		return;
+	}
+	const tooLong = isEmpty(sendable(e.change));
+	patch(s, id, {
+		sending: null,
+		failed: tooLong
+			? {
+					error: new Error(
+						i18n.t("artifacts.edit.textTooLong", { max: MAX_EDIT_TEXT_RUNES }),
+					),
+				}
+			: (failed ?? e.failed),
+	});
+	if (!failed || s.panels > 0) return;
+	showToast({
+		id: `element-edit:${s.artifactId}`,
+		tone: "err",
+		text:
+			failed.error === null
+				? i18n.t("artifacts.edit.conflict")
+				: i18n.t("artifacts.edit.failedClosed", {
+						reason: describeError(failed.error, i18n.t),
+					}),
+	});
+}
+
+/** 确认收下了：记下这一步，从那一条里拿走已经存上的内容。 */
+function confirm(
+	s: Session,
+	{ id, body }: LostEdit,
+	{ version, delta }: { version: number; delta: number },
+): void {
+	const { path, offset, baseVersion: base } = body;
+	s.steps = [...s.steps, { path, base, version, offset, delta }].toSorted(
+		(a, b) => a.version - b.version,
+	);
+	s.store.setState((st) => ({
+		saved: version,
+		// 同一个底稿上别的请求不可能也写进去了
+		lost: st.lost.filter(
+			(x) => x.body.path !== path || x.body.baseVersion !== base,
+		),
+	}));
+	const e = byId(s, id);
+	if (!e) return;
+	patch(s, id, { change: withoutSent(e.change, body) });
+	settle(s, id);
+}
+
+/** 查一查没有应答的那些请求写进去没有；返回写进去了的。 */
+async function checkLost(s: Session): Promise<ArtifactElementEdit[]> {
+	const landed: ArtifactElementEdit[] = [];
+	for (const x of s.store.getState().lost) {
+		const r = await landedEdit(s.artifactId, x.body);
+		if (r === undefined) continue;
+		s.store.setState((st) => ({ lost: st.lost.filter((y) => y !== x) }));
+		if (!r) continue;
+		confirm(s, x, r);
+		landed.push(x.body);
+	}
+	return landed;
+}
+
+/** 有没有应答的请求就再查一次（排在正在发的后面）。 */
+export function recheckLost(artifactId: string): void {
+	const s = sessionOf(artifactId);
+	if (s.store.getState().lost.length > 0)
+		s.queue = s.queue.then(async () => {
+			await checkLost(s);
+		});
 }
 
 const isRejected = (error: unknown) =>
 	error instanceof ApiError && error.status >= 400 && error.status < 500;
 
-/** 保存一次改动（排队，按发起时的元素）。同一元素之前没存上的改动一并带上。 */
-export function saveElement(
-	artifactId: string,
-	el: ElementRef,
-	change: ElementChange,
-	onDone: (outcome: SaveOutcome) => void,
-): void {
-	const s = sessionOf(artifactId);
-	const job: Job = { el, change };
-	s.jobs.add(job);
-	s.store.setState((st) => {
-		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
-		for (const x of earlier.toReversed())
-			job.change = mergeChange(x.change, job.change);
-		return {
-			saving: st.saving + 1,
-			saved: null,
-			unsaved: earlier.length
-				? st.unsaved.filter((x) => !earlier.includes(x))
-				: st.unsaved,
-		};
-	});
-	s.queue = s.queue.then(async () => {
-		const at = rebaseIn(s.steps, el);
+/** 发一次保存：元素的位置与内容都取这一刻的。 */
+async function send(s: Session, id: number): Promise<void> {
+	await checkLost(s);
+	for (;;) {
+		const e = byId(s, id);
+		if (!e?.queued) return;
+		// 刚查明已经存上了，或只剩存不了的
+		if (isEmpty(sendable(e.change))) {
+			patch(s, id, { queued: false });
+			finish(s, id, null);
+			return;
+		}
+		const at = rebaseIn(s.steps, e.el);
 		const body: ArtifactElementEdit = {
 			path: at.path,
 			offset: at.offset,
 			tag: at.tag,
-			...job.change,
+			...sendable(e.change),
 			baseVersion: at.version,
 		};
-		let outcome: SaveOutcome;
-		let saved: { version: number; delta: number } | null = null;
+		patch(s, id, { queued: false, sending: body });
+		let error: unknown = null;
 		try {
-			const r = await editArtifactElement(artifactId, body);
-			outcome = { kind: "conflict" };
-			if (r.kind === "saved") saved = r;
-		} catch (error) {
-			outcome = { kind: "failed", error };
-		}
-		// 服务端明确拒绝的不用查；其余可能已经写进去、只是应答丢了
-		if (!saved && !(outcome.kind === "failed" && isRejected(outcome.error)))
-			saved = await landedEdit(artifactId, body);
-		if (saved) {
-			s.steps.push({
-				path: at.path,
-				base: at.version,
-				version: saved.version,
-				offset: at.offset,
-				delta: saved.delta,
-			});
-			outcome = { kind: "saved", version: saved.version };
-		}
-		s.jobs.delete(job);
-		if (outcome.kind !== "saved") {
-			// 同一元素后写的还在排队：并进去由它存，单独留一条会在重试时盖掉后写的
-			const later = [...s.jobs].find((x) => sameIn(s.steps, x.el, el));
-			if (later) {
-				later.change = mergeChange(job.change, later.change);
-				s.store.setState((st) => ({ saving: st.saving - 1 }));
+			const r = await editArtifactElement(s.artifactId, body);
+			if (r.kind === "saved") {
+				confirm(s, { id, body }, r);
+				finish(s, id, null);
 				return;
 			}
+		} catch (err) {
+			error = err;
 		}
-		s.store.setState((st) => ({
-			saving: st.saving - 1,
-			saved: outcome.kind === "saved" ? outcome.version : null,
-			unsaved:
-				outcome.kind === "saved"
-					? st.unsaved
-					: [
-							...st.unsaved,
-							{
-								id: ++seq,
-								el,
-								change: job.change,
-								error: outcome.kind === "failed" ? outcome.error : null,
-							},
-						],
-		}));
-		onDone(outcome);
-	});
+		// 服务端明确拒绝的不用查；其余可能已经写进去、只是应答丢了
+		if (!isRejected(error)) {
+			s.store.setState((st) => ({ lost: [...st.lost, { id, body }] }));
+			const landed = await checkLost(s);
+			if (landed.includes(body)) {
+				finish(s, id, null);
+				return;
+			}
+			// 挡住它的是自己先前写进去、没收到应答的那次：换算到新版本再发
+			if (error === null && landed.length > 0) {
+				patch(s, id, { sending: null, queued: true });
+				continue;
+			}
+		}
+		s.store.setState({ saved: null });
+		finish(s, id, { error });
+		return;
+	}
 }
 
-/** 存不了的文字（超长）也留下来：与同一元素之前留下的合成一条，回到这个元素时接着改。 */
-export function keepText(
-	artifactId: string,
-	el: ElementRef,
-	text: string,
-	error: Error,
-): void {
-	// 刚随样式一起交出去的那次保存已经带着它，失败时自会留下
-	if (unsavedChange(artifactId, el)?.text === text) return;
+/** 重试一条没存上的改动，连同之后写的一起。 */
+export function retryEdit(artifactId: string, id: number): void {
 	const s = sessionOf(artifactId);
-	s.store.setState((st) => {
-		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
-		const change = [...earlier.map((x) => x.change), { text }].reduce(
-			mergeChange,
-		);
-		return {
-			unsaved: [
-				...st.unsaved.filter((x) => !earlier.includes(x)),
-				{ id: ++seq, el, change, error },
-			],
-		};
-	});
+	commit(s, id);
+	enqueue(s, id);
 }
 
-/** 从没保存的改动里拿走一条（放弃，或马上用它重新保存）。 */
-export function dropUnsaved(artifactId: string, id: number): void {
-	sessionOf(artifactId).store.setState((st) => ({
-		unsaved: st.unsaved.filter((x) => x.id !== id),
-	}));
+/** 放弃一条没存上的改动；之后又打的字不在其中，照样保存。 */
+export function discardEdit(artifactId: string, id: number): void {
+	const s = sessionOf(artifactId);
+	if (!byId(s, id)?.typed) {
+		remove(s, id);
+		return;
+	}
+	patch(s, id, { change: {}, failed: null });
+	commit(s, id);
 }
 
-/** 这一条还在不在没存上的改动里。 */
-export function isUnsaved(artifactId: string, id: number): boolean {
-	return sessionOf(artifactId)
-		.store.getState()
-		.unsaved.some((x) => x.id === id);
-}
-
-/** 编辑表单里有没有还没交给 {@link saveElement} 的输入。 */
-export function setTyping(artifactId: string, typing: boolean): void {
-	const { store } = sessionOf(artifactId);
-	if (store.getState().typing !== typing) store.setState({ typing });
+/** 把一条没存上的改动改为写到 `el`。 */
+export function moveEdit(artifactId: string, id: number, el: ElementRef): void {
+	const s = sessionOf(artifactId);
+	const e = byId(s, id);
+	if (!e) return;
+	remove(s, id);
+	writeElement(artifactId, el, contentOf(e));
+	leaveElement(artifactId, el);
 }
 
 /** 这个元素有没有还没落成版本的输入。 */
 export function isEditing(artifactId: string, el: ElementRef): boolean {
-	return (
-		sessionOf(artifactId).store.getState().typing ||
-		unsavedChange(artifactId, el) !== null
-	);
+	const s = sessionOf(artifactId);
+	return editsOf(s).some((e) => e.typed) || editAt(s, el) !== undefined;
+}
+
+/** 面板登记自己正列着没存上的改动；返回注销函数。 */
+export function watchElementEdits(artifactId: string): () => void {
+	const s = sessionOf(artifactId);
+	s.panels++;
+	return () => {
+		s.panels--;
+	};
 }
 
 /**
@@ -391,10 +565,14 @@ export function useElementEdits(artifactId: string): ElementEditsState {
 }
 
 export function useHasUnsavedEdits(artifactId: string): boolean {
-	return useStore(sessionOf(artifactId).store, (s) => s.unsaved.length > 0);
+	return useStore(sessionOf(artifactId).store, (s) =>
+		s.edits.some((e) => e.failed),
+	);
 }
 
 export function resetElementEditsForTest(): void {
+	for (const s of sessions.values())
+		for (const id of s.timers.values()) clearTimeout(id);
 	sessions.clear();
 }
 

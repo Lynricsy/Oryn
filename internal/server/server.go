@@ -290,8 +290,6 @@ func (s *Server) init(ctx context.Context) error {
 	// researchToken 是后台研究的 /mcp/ 凭据（M26）：出站代理只放行研究可用的工具，只交给 MCP 运行里的私有研究员。
 	mcpToken := ids.Token("mcp")
 	researchToken := ids.Token("mcr")
-	// AI 数据同意（App Store 5.1.2(i)）：各出站卡点发往第三方 AI 之前现查主人的同意记录（internal/aiconsent）
-	consent := aiconsent.NewGate(s.Store)
 	// 支付（Bots 的支付宝与 Link）：凭据只在控制面。下发与协调服务读装饰过的配置（托管的 Link 作为 botsOnly MCP 补进
 	// mcp.json），文件编辑与变更检测仍读原件。s.Coord 在后面才构造，回调晚绑定；Link 子进程在 init 末尾 pay.Start 才拉起，
 	// 它就绪时的回调不会碰到还没装配完的 s.Coord。
@@ -316,7 +314,6 @@ func (s *Server) init(ctx context.Context) error {
 		CoordinatorSkill: coord.SkillFiles,
 		// M41：主 Bot 自己写的技能（s.Bots 在后面才构造，回调晚绑定）
 		BotSkills: func(ctx context.Context) (map[string][]byte, error) { return s.Bots.SkillFiles(ctx) },
-		AIConsent: consent,
 		// 控制面托管的模型提供商在 orbs 之后构造，回调晚绑定。
 		Builtins: s.modelBuiltins,
 	}
@@ -329,7 +326,7 @@ func (s *Server) init(ctx context.Context) error {
 		Idle: live.Idle, Defaults: cfg.OrbDefaults, PublicURL: cfg.PublicURL, TokenKey: key, EvalInterval: evalInterval,
 		PortalURLTemplate: base.Template(), Snapshots: live.Snapshots, Pool: cfg.Pool, OrbCAPEM: string(s.OrbCAPEM),
 	}, s.Store, s.Jobs, setup, s.Vault)
-	s.Orbs.SetAIConsent(consent)
+	s.Orbs.SetWebConsent(aiconsent.NewGate(s.Store).Check)
 	// M50：Antigravity 网关。状态变化（启用、登录、名单、账号）经全局 omp-home 下发流程刷新各 orb 的 models.yml 与出站路由
 	agyCfg := cfg.Antigravity
 	agyCfg.Dir = cfg.AntigravityDir()
@@ -460,6 +457,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.WorkspaceArchives.SetWorkspace(ops.Current().Workspace)
 	s.WorkspaceArchives.EnableReclaim(s.Orbs, s.Sandboxes)
 	s.Threads.SetReclaimer(s.WorkspaceArchives)
+	s.Orbs.SetReclaimCanceler(s.Threads.CancelReclaim)
 	// M18：SSH 主机与网关。主机变化经 omp 下发链路推到 orb（ssh.json 摘要参与比较，线程据此 reload_plugins）；
 	// 回调在被调用时才取 s.Orbs / s.Hub（s.Hub 在后面才构造）
 	if s.SSH, err = sshgw.New(sshgw.Config{
@@ -585,7 +583,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Artifacts.AttachOrbFS(s.Orbs)
 	// sample 能力（步骤 7.5）：控制面用钉住的 Core（coordinator.omp_path）一次性回答页面的问题，不经过 orb
 	s.Artifacts.AttachSampler(sample.New(sample.Config{
-		OmpPath: cfg.Coordinator.OmpPath, Home: s.Home, Vault: s.Vault, Consent: consent,
+		OmpPath: cfg.Coordinator.OmpPath, Home: s.Home, Vault: s.Vault,
 		Builtins: s.modelBuiltins, Antigravity: s.Antigravity.Handler, ProviderHandler: s.providerHandler,
 	}))
 	// artifact.call（orb / Runner 内 agent 的 artifact 工具）：须在 orb 服务接受 link 之前注册
@@ -625,7 +623,8 @@ func (s *Server) init(ctx context.Context) error {
 	}, s.Store, s.Threads, s.Orbs, s.Notify)
 	s.Coord = coord.New(coord.Config{Now: scheduleNow, AfterFunc: scheduleAfterFunc, Model: cfg.Coordinator.Model, PublicURL: cfg.PublicURL,
 		Watching: s.Notify.Watching, OpenInApp: s.Hub.OpenInApp, SpaceNotesChanged: s.Hub.SpaceNotesChanged,
-		MCPToken: mcpToken, ResearchMCPToken: researchToken, KeepWarm: coord.KeepWarmEvery},
+		PostSystem: s.Notify.PostSystem,
+		MCPToken:   mcpToken, ResearchMCPToken: researchToken, KeepWarm: coord.KeepWarmEvery},
 		s.Store, s.Threads, s.Orbs, s.Host, s.Schedules)
 	s.Coord.SetLibrary(s.Library, s.LibrarySync)
 	s.Coord.SetArtifacts(s.Artifacts)
@@ -691,7 +690,7 @@ func (s *Server) init(ctx context.Context) error {
 	// 探测与转发各自用 context 限时
 	// 模型中转按控制面 models.yml 的出站路由解析模型的协议与上游（密钥注入与脱敏沿用 egress）；记忆的对话请求经钉住的
 	// Core 网关（`omp auth-gateway stdio`）转发，思考档位由 Core 按模型换成上游参数。没配 omp_path 时记忆 LLM 中转 503
-	memRoutes := relayroute.New(s.Home, s.Vault, consent)
+	memRoutes := relayroute.New(s.Home, s.Vault)
 	memRoutes.SetAntigravity(s.modelBuiltins, s.Antigravity.Handler)
 	memRoutes.SetProviderHandler(s.providerHandler)
 	var memGateway func(context.Context, string, []byte) (memory.GatewayReply, error)
@@ -699,8 +698,8 @@ func (s *Server) init(ctx context.Context) error {
 		memGateway = gw.Do
 		s.closers = append(s.closers, gw.Close)
 	}
-	// M42：守门人审查模型由控制面直连（D3）：上游与凭据注入沿用这套模型路由（第三方模型的 AI 数据同意由路由的出站策略按
-	// aiconsent 现查，接收方带上游主机；没同意时审查按失败出卡）；模型按全局 config.yml 的 modelRoles 解析 guard → smol → default。
+	// M42：守门人审查模型由控制面直连（D3）：上游与凭据注入沿用这套模型路由；模型按全局 config.yml 的 modelRoles 解析
+	// guard → smol → default。
 	s.Coord.SetGate(gate.New(gate.Config{
 		Upstream: memRoutes,
 		Models: func(context.Context) ([]gate.ModelRef, error) {
@@ -760,7 +759,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnAttentionChanged(s.Hub.AttentionChanged)
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
-		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart, AIConsent: consent,
+		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart,
 		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -848,7 +847,7 @@ func (s *Server) init(ctx context.Context) error {
 	})
 	s.Artifacts.SetActivityVisitors(frames.ArtifactVisitors)
 	// M17：主人记忆。写入与工具输出先用分享的密钥扫描规则与密钥库值脱敏
-	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText, AIConsent: consent})
+	s.OwnerMemory = ownermem.New(ownermem.Config{Q: s.Store.Q, Box: box, Memory: s.Memory, Redact: s.Share.RedactText})
 	s.Coord.SetOwnerMemory(s.OwnerMemory, s.Memory)
 	// M40：助手宿主工具意图日志的参数摘要同样先脱敏
 	s.Coord.SetRedact(s.Share.RedactText)
@@ -880,6 +879,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)
+	s.Threads.ResumeSends()
 	go s.Research.Run(runCtx)
 	go s.Stats.Run(runCtx)
 	go s.Work.Run(runCtx)

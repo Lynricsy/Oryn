@@ -228,17 +228,20 @@ func HashRelayToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// VerifyRelayToken 判断中转令牌是否为最近一次生成的那一个；未生成或查询出错时一律拒绝。
-func (s *Service) VerifyRelayToken(ctx context.Context, token string) bool {
+// VerifyRelayToken 判断中转令牌是否为最近一次生成的那一个；未生成时一律拒绝；读不到设置时返回错误。
+func (s *Service) VerifyRelayToken(ctx context.Context, token string) (bool, error) {
 	if token == "" {
-		return false
+		return false, nil
 	}
 	st, err := s.loadSettings(ctx)
-	if err != nil || st.RelayTokenHash == nil || *st.RelayTokenHash == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if st.RelayTokenHash == nil || *st.RelayTokenHash == "" {
+		return false, nil
 	}
 	got := HashRelayToken(token)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(*st.RelayTokenHash)) == 1
+	return subtle.ConstantTimeCompare([]byte(got), []byte(*st.RelayTokenHash)) == 1, nil
 }
 
 func randomSecret(prefix string) (string, error) {

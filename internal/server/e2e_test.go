@@ -95,12 +95,18 @@ func serveOn(ln net.Listener, h http.Handler) *httptest.Server {
 }
 
 // restart 模拟 orynd 重启：关闭全部组件后用同一数据目录与地址重新组装。
-func (s *stack) restart() {
+func (s *stack) restart() { s.restartWith(nil) }
+
+// restartWith 同 restart；down 非 nil 时在旧的已关闭、新的还没起来时调用（例如把库改回崩溃那一刻的样子）。
+func (s *stack) restartWith(down func()) {
 	s.t.Helper()
 	addr := s.http.Listener.Addr().String()
 	s.http.CloseClientConnections()
 	s.http.Close()
 	s.srv.Close()
+	if down != nil {
+		down()
+	}
 	srv, err := New(context.Background(), s.cfg)
 	require.NoError(s.t, err)
 	s.srv = srv

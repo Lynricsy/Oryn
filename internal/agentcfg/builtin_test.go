@@ -43,7 +43,7 @@ func TestRenderBuiltins(t *testing.T) {
 			require.Contains(t, p, "antigravity")
 			assert.Equal(t, "http://127.0.0.1:9/llm/antigravity/v1", p["antigravity"]["baseUrl"])
 			assert.Equal(t, "openai-completions", p["antigravity"]["api"])
-			assert.Equal(t, egress.Route{Provider: "antigravity", Builtin: "antigravity"}, out.Routes["antigravity"])
+			assert.Equal(t, egress.Route{Builtin: "antigravity"}, out.Routes["antigravity"])
 			if name == "已有provider" {
 				assert.Contains(t, p, "local")
 			}
@@ -77,7 +77,7 @@ func TestRenderManagedProviders(t *testing.T) {
 	p := renderedProviders(t, out.Files[ModelsFile])
 	for _, b := range opts.Builtins {
 		assert.Equal(t, "http://127.0.0.1:9/llm/"+b.Key, p[b.Key]["baseUrl"], "Core 自己拼 /v1/pi/models")
-		assert.Equal(t, egress.Route{Provider: b.Key, Builtin: b.Key}, out.Routes[b.Key])
+		assert.Equal(t, egress.Route{Builtin: b.Key}, out.Routes[b.Key])
 	}
 	assert.Empty(t, out.Env)
 	assert.Empty(t, ScreenSecrets(out.Files, nil), "runner 也能收到占位配置")
@@ -86,5 +86,5 @@ func TestRenderManagedProviders(t *testing.T) {
 	require.NoError(t, err)
 	p = renderedProviders(t, out.Files[ModelsFile])
 	assert.Equal(t, "CUSTOM_KEY", p["stencil"]["apiKey"])
-	assert.Equal(t, egress.Route{Provider: "stencil", Origin: "https://custom.example"}, out.Routes["stencil"])
+	assert.Equal(t, egress.Route{Origin: "https://custom.example"}, out.Routes["stencil"])
 }

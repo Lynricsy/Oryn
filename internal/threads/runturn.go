@@ -235,7 +235,7 @@ func (s *Service) RunningTurn(ctx context.Context, threadID string) (*apigen.Run
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if turn := t.runningTurn(); turn != nil || !t.stoppableLocked() {
+	if turn := t.runningTurn(); turn != nil || !t.stoppableLocked() || !t.live.working && len(t.waitingLocked()) > 0 {
 		return turn, nil
 	}
 	return nil, errf(CodeAgentUnavailable, "the thread is working, but it is not known yet on which turn; try again in a moment")
@@ -337,6 +337,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		}
 		_ = json.Unmarshal(line, &f)
 		t.turnCore = true
+		t.turnFrames++
 		s.coreTurnLocked(t, derefStr(f.Turn), f.Next)
 		return true
 	case "message_start":

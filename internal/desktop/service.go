@@ -62,6 +62,9 @@ type Orbs interface {
 	// DialDesk 打开对接 screen 这块屏（空 = main）的 desk 流（M45）。
 	DialDesk(ctx context.Context, orbID, screen string) (net.Conn, error)
 	TouchUserCoalesced(ctx context.Context, orbID string)
+	// CancelReclaim 取消 orb 正在进行的闲置回收（主人在用桌面）；BeginWrite 登记一次改动，见 orbs.Service.BeginWrite。
+	CancelReclaim(ctx context.Context, orbID string)
+	BeginWrite(ctx context.Context, orbID string) (done func(), err error)
 	// ApplyDesktopReply 把 orbd 本机 API 回包（顶层字段即 screen 这块屏）写进镜像。
 	ApplyDesktopReply(ctx context.Context, orbID, screen string, st apigen.LinkCtlDesktopStateParams)
 	// RefreshDesktopScreen 推送 orb 更新（EventDesktop 带屏；空 = 不限于一块屏）。

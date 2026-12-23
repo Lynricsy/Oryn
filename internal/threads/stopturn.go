@@ -306,7 +306,7 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams, modesChecked bool)
 	}
 	by := Stopper{Kind: StoppedByCoordinator, Conversation: p.Conversation}
 	cmd := &sentStop{id: s.newCmdID(), typ: cmdAbort, ch: make(chan json.RawMessage, 1)}
-	pending := &pendingCmd{origin: originAuto, internal: cmd.ch}
+	pending := &pendingCmd{origin: originAuto, internal: cmd.ch, stops: true}
 	var msg map[string]any
 	if t.turn.core {
 		// 写出时再核对一次、带上 orynTurn，并记下中止者（没有中止成时撤掉），同主人的停止

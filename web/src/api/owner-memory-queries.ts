@@ -68,11 +68,22 @@ export function useOwnerMemorySettings() {
 	});
 }
 
+/** 改开关或名字：接口两项一起替换，没改的那项用提交前取到的最新值。 */
 export function usePutOwnerMemorySettings() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: Schemas["OwnerMemorySettingsUpdate"]) =>
-			unwrap(api.PUT("/api/v1/owner-memory/settings", { body })),
+		mutationFn: async (
+			patch: Partial<Schemas["OwnerMemorySettingsUpdate"]>,
+		) => {
+			const { enabled, ownerNames } = await unwrap(
+				api.GET("/api/v1/owner-memory/settings"),
+			);
+			return unwrap(
+				api.PUT("/api/v1/owner-memory/settings", {
+					body: { enabled, ownerNames, ...patch },
+				}),
+			);
+		},
 		onSuccess: (data) => {
 			qc.setQueryData(ownerMemoryQk.settings, data);
 			invalidateOwnerMemory(qc);

@@ -74,19 +74,37 @@ func (s *Service) GateSettings(ctx context.Context) (apigen.AssistantGate, error
 // PutGateSettings 整体替换守门人设置（PUT assistant/gate）：先校验（不合法 → invalid_request，消息以字段路径开头），
 // 写入后通知其它客户端刷新，返回写入后的设置。两项总上限（M44）省略时沿用库里的值。
 func (s *Service) PutGateSettings(ctx context.Context, in apigen.AssistantGateSettings) (apigen.AssistantGate, error) {
+	return s.EditGateSettings(ctx, func(set *apigen.AssistantGateSettings) error {
+		*set = in
+		return nil
+	})
+}
+
+// EditGateSettings 在一个事务里读出现值、交给 edit 修改、校验后写回（校验与通知同 PutGateSettings）；别处同时改的其它字段不受影响。
+func (s *Service) EditGateSettings(ctx context.Context, edit func(*apigen.AssistantGateSettings) error) (apigen.AssistantGate, error) {
 	now := s.nowMs()
-	st, err := gateSettingsFromAPI(in, now)
-	if err != nil {
-		return apigen.AssistantGate{}, err
-	}
-	if err := s.st.Q.PutGateSettings(ctx, db.PutGateSettingsParams{
-		Mode: string(st.Mode), ToolRules: jsonText(st.ToolRules), UntrustedServers: jsonText(st.UntrustedServers),
-		QuotaHourly: int64(st.QuotaHourly), QuotaNewRecipientsDaily: int64(st.QuotaNewRecipientsDaily),
-		QuotaPerMessage: int64(st.QuotaPerMessage), BulkDeleteThreshold: int64(st.BulkDeleteThreshold),
-		Identities: jsonText(st.Identities), Environment: st.Environment,
-		AllowInstructions: jsonText(st.AllowInstructions), BlockInstructions: jsonText(st.BlockInstructions),
-		QuotaTotalHourly: positiveOrNil(st.TotalQuotaHourly), QuotaTotalNewRecipientsDaily: positiveOrNil(st.TotalQuotaNewRecipientsDaily),
-		UpdatedAt: now,
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		cur, err := ReadGateSettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		in := gateSettingsAPI(cur)
+		if err := edit(&in); err != nil {
+			return err
+		}
+		st, err := gateSettingsFromAPI(in, now)
+		if err != nil {
+			return err
+		}
+		return q.PutGateSettings(ctx, db.PutGateSettingsParams{
+			Mode: string(st.Mode), ToolRules: jsonText(st.ToolRules), UntrustedServers: jsonText(st.UntrustedServers),
+			QuotaHourly: int64(st.QuotaHourly), QuotaNewRecipientsDaily: int64(st.QuotaNewRecipientsDaily),
+			QuotaPerMessage: int64(st.QuotaPerMessage), BulkDeleteThreshold: int64(st.BulkDeleteThreshold),
+			Identities: jsonText(st.Identities), Environment: st.Environment,
+			AllowInstructions: jsonText(st.AllowInstructions), BlockInstructions: jsonText(st.BlockInstructions),
+			QuotaTotalHourly: positiveOrNil(st.TotalQuotaHourly), QuotaTotalNewRecipientsDaily: positiveOrNil(st.TotalQuotaNewRecipientsDaily),
+			UpdatedAt: now,
+		})
 	}); err != nil {
 		return apigen.AssistantGate{}, err
 	}

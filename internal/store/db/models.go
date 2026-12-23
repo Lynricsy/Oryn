@@ -649,6 +649,7 @@ type EntryCursor struct {
 	ThreadID   string `json:"threadId"`
 	File       string `json:"file"`
 	ByteOffset int64  `json:"byteOffset"`
+	State      int64  `json:"state"`
 }
 
 type EntryEmbed struct {
@@ -1750,6 +1751,7 @@ type RecalledMessage struct {
 	Frame     []byte `json:"frame"`
 	Removed   int64  `json:"removed"`
 	CreatedAt int64  `json:"createdAt"`
+	SendKey   string `json:"sendKey"`
 }
 
 type RecoveryCode struct {
@@ -2056,6 +2058,23 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SentImage struct {
+	Key       string `json:"key"`
+	ThreadID  string `json:"threadId"`
+	Agent     string `json:"agent"`
+	Proc      string `json:"proc"`
+	Message   string `json:"message"`
+	Refs      string `json:"refs"`
+	ImageRefs string `json:"imageRefs"`
+	Origin    int64  `json:"origin"`
+	Source    int64  `json:"source"`
+	QueueID   string `json:"queueId"`
+	Hashes    string `json:"hashes"`
+	Taken     int64  `json:"taken"`
+	Outcome   string `json:"outcome"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type SlashCommandCache struct {
 	ProjectID string `json:"projectId"`
 	ThreadID  string `json:"threadId"`
@@ -2333,6 +2352,26 @@ type ThreadReport struct {
 	Attempts    int64  `json:"attempts"`
 	NextAt      *int64 `json:"nextAt"`
 	SentAt      *int64 `json:"sentAt"`
+}
+
+type ThreadSend struct {
+	ThreadID    string `json:"threadId"`
+	Key         string `json:"key"`
+	Rev         int64  `json:"rev"`
+	Proc        string `json:"proc"`
+	WrittenAt   int64  `json:"writtenAt"`
+	CreatedAt   int64  `json:"createdAt"`
+	Seq         int64  `json:"seq"`
+	State       string `json:"state"`
+	Frame       []byte `json:"frame"`
+	Attachments string `json:"attachments"`
+	Origin      int64  `json:"origin"`
+	Source      int64  `json:"source"`
+	Tag         string `json:"tag"`
+	Resumes     int64  `json:"resumes"`
+	Stopped     int64  `json:"stopped"`
+	Anchor      int64  `json:"anchor"`
+	Sha         string `json:"sha"`
 }
 
 type ThreadShare struct {

@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -155,9 +156,7 @@ describe("OwnerQuestions", () => {
 		fireEvent.change(card.getByRole("textbox"), {
 			target: { value: "写了一半的回答" },
 		});
-		expect(sessionStorage.getItem("oryn.askDrafts")).toContain(
-			"写了一半的回答",
-		);
+		expect(JSON.stringify({ ...sessionStorage })).not.toContain("写了一半");
 		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
 		server.ownerQuestions.open.pop();
 		for (const cb of listeners) cb();
@@ -167,10 +166,9 @@ describe("OwnerQuestions", () => {
 			within(lost).getByRole("button", { name: i18n.t("queue.lostDiscard") }),
 		);
 		expect(screen.queryByTestId("owner-question-lost")).toBeNull();
-		expect(sessionStorage.getItem("oryn.askDrafts")).toBeNull();
 	});
 
-	it("问密码的：翻页留着，但不写盘，取回时不能放进输入框", async () => {
+	it("翻页留着，但不写盘，取回时不能放进输入框", async () => {
 		const last = server.ownerQuestions.open.pop();
 		if (!last) throw new Error("缺少样例");
 		server.ownerQuestions.open.push({
@@ -192,9 +190,7 @@ describe("OwnerQuestions", () => {
 		expect(
 			(await a.shown(free)).getByRole<HTMLInputElement>("textbox").value,
 		).toBe("s3cret");
-		expect(sessionStorage.getItem("oryn.askDrafts") ?? "").not.toContain(
-			"s3cret",
-		);
+		expect(JSON.stringify({ ...sessionStorage })).not.toContain("s3cret");
 		server.ownerQuestions.open.pop();
 		for (const cb of listeners) cb();
 		const lost = await screen.findByTestId("owner-question-lost");
@@ -203,6 +199,38 @@ describe("OwnerQuestions", () => {
 				name: i18n.t("queue.lostToComposer"),
 			}),
 		).toBeNull();
+	});
+
+	it("提交途中翻走再回来：还是同一次提交，不能改也不能再交；没等到应答的，取回时说明可能已收下", async () => {
+		const base = fetch;
+		let lose = () => {};
+		vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+			const res = await base(input);
+			if (!(input instanceof Request) || !input.url.endsWith("/answer"))
+				return res;
+			// 服务端已收下，应答丢在路上
+			await new Promise<void>((resolve) => {
+				lose = resolve;
+			});
+			throw new TypeError("Failed to fetch");
+		});
+		const a = openPage();
+		await a.shown(choice);
+		await a.next();
+		const card = await a.shown(free);
+		fireEvent.change(card.getByRole("textbox"), { target: { value: "v2" } });
+		fireEvent.click(card.getByRole("button", { name: submit() }));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("space.questions.prev") }),
+		);
+		await a.shown(choice);
+		await a.next();
+		expect((await a.shown(free)).getByRole("textbox")).toBeDisabled();
+		await waitFor(() => expect(posts).toHaveLength(1));
+		await act(async () => lose());
+		const lost = await screen.findByTestId("owner-question-lost");
+		expect(lost).toHaveTextContent("v2");
+		expect(lost).toHaveTextContent("没能确认");
 	});
 
 	it("别的页面已经答过：晚到的提交不成功，说明原因并撤掉卡片", async () => {

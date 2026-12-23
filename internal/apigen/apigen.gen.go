@@ -6656,6 +6656,24 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WaitingResultStatus.
+const (
+	HandedOver WaitingResultStatus = "handed_over"
+	Returned   WaitingResultStatus = "returned"
+)
+
+// Valid indicates whether the value is a known member of the WaitingResultStatus enum.
+func (e WaitingResultStatus) Valid() bool {
+	switch e {
+	case HandedOver:
+		return true
+	case Returned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldAttachmentsSource.
 const (
 	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
@@ -6671,6 +6689,27 @@ func (e WithheldAttachmentsSource) Valid() bool {
 	case SourceMatched:
 		return true
 	case SourceUnmatched:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WithheldRecallStatus.
+const (
+	RecallStatusPending WithheldRecallStatus = "pending"
+	RecallStatusRead    WithheldRecallStatus = "read"
+	RecallStatusUnknown WithheldRecallStatus = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the WithheldRecallStatus enum.
+func (e WithheldRecallStatus) Valid() bool {
+	switch e {
+	case RecallStatusPending:
+		return true
+	case RecallStatusRead:
+		return true
+	case RecallStatusUnknown:
 		return true
 	default:
 		return false
@@ -7241,6 +7280,21 @@ func (e WsClientUnsubType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientWaitingReturnType.
+const (
+	WaitingReturn WsClientWaitingReturnType = "waiting.return"
+)
+
+// Valid indicates whether the value is a known member of the WsClientWaitingReturnType enum.
+func (e WsClientWaitingReturnType) Valid() bool {
+	switch e {
+	case WaitingReturn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsPublicEntriesType.
 const (
 	WsPublicEntriesTypeEntries WsPublicEntriesType = "entries"
@@ -7370,6 +7424,21 @@ const (
 func (e WsServerAgentTurnType) Valid() bool {
 	switch e {
 	case WsServerAgentTurnTypeAgentTurn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerAgentWaitingType.
+const (
+	WsServerAgentWaitingTypeAgentWaiting WsServerAgentWaitingType = "agent.waiting"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAgentWaitingType enum.
+func (e WsServerAgentWaitingType) Valid() bool {
+	switch e {
+	case WsServerAgentWaitingTypeAgentWaiting:
 		return true
 	default:
 		return false
@@ -8675,6 +8744,9 @@ type AgentLiveState struct {
 	// 回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
 	Turn *RunningTurn `json:"turn,omitempty"`
 
+	// Waiting 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略
+	Waiting []WaitingMessage `json:"waiting,omitempty"`
+
 	// Working 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state`
 	Working *bool `json:"working,omitempty"`
 }
@@ -8689,7 +8761,7 @@ type AiDataConsent struct {
 	ConsentedRecipientIds []string          `json:"consentedRecipientIds"`
 	Recipients            []AiDataRecipient `json:"recipients"`
 
-	// Required 当前有接收方不在已同意列表里
+	// Required 助手联网开着、`web:public` 不在已同意列表里
 	Required bool `json:"required"`
 }
 
@@ -9890,6 +9962,45 @@ type AssistantGateSettings struct {
 	UntrustedServers []string `json:"untrustedServers"`
 }
 
+// AssistantGateSettingsPatch 守门人设置的部分修改（M42）：没出现的字段不变
+type AssistantGateSettingsPatch struct {
+	AllowInstructions []AssistantGateAllowInstruction `json:"allowInstructions,omitempty"`
+
+	// BlockInstructions 禁止说明：命中即「先问我」，不是硬禁
+	BlockInstructions []string `json:"blockInstructions,omitempty"`
+
+	// BulkDeleteThreshold 批量删除阈值：任一数组参数超过这么多个元素算批量
+	BulkDeleteThreshold *int `json:"bulkDeleteThreshold,omitempty"`
+
+	// Environment 环境描述（常联系的人与组织、可信域名、敏感数据在哪）
+	Environment *string `json:"environment,omitempty"`
+
+	// Identities 我的身份：主人自己的邮箱、`@` 账号、电话与域名
+	Identities []string `json:"identities,omitempty"`
+
+	// Mode 守门人的权限模式（M42）：`ask` 每个受审动作都出卡；`auto` 免审漏斗 + 两阶段审查（缺省）；`allow` 主人亲发的回合放行（自动回合按 `auto`）
+	Mode *AssistantGateMode `json:"mode,omitempty"`
+
+	// QuotaHourly 每个 Bot 每小时对外消息条数上限
+	QuotaHourly *int `json:"quotaHourly,omitempty"`
+
+	// QuotaNewRecipientsDaily 每个 Bot 每天新收件人数上限
+	QuotaNewRecipientsDaily *int `json:"quotaNewRecipientsDaily,omitempty"`
+
+	// QuotaPerMessage 单条对外消息的收件人数上限
+	QuotaPerMessage *int                    `json:"quotaPerMessage,omitempty"`
+	ToolRules       []AssistantGateToolRule `json:"toolRules,omitempty"`
+
+	// TotalQuotaHourly 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值
+	TotalQuotaHourly *int `json:"totalQuotaHourly,omitempty"`
+
+	// TotalQuotaNewRecipientsDaily 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值
+	TotalQuotaNewRecipientsDaily *int `json:"totalQuotaNewRecipientsDaily,omitempty"`
+
+	// UntrustedServers 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审
+	UntrustedServers []string `json:"untrustedServers,omitempty"`
+}
+
 // AssistantGateStatCounts defines model for AssistantGateStatCounts.
 type AssistantGateStatCounts struct {
 	AvgLatencyMs int64 `json:"avgLatencyMs"`
@@ -10092,6 +10203,30 @@ type AssistantSettings struct {
 
 	// WebAccess 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败）
 	WebAccess bool `json:"webAccess"`
+}
+
+// AssistantSettingsPatch 全局助手设置的部分修改：没出现的字段不变
+type AssistantSettingsPatch struct {
+	// Computer 助手的电脑下一次创建时用的 provider 与 orb 类型；省略 = 默认解析
+	Computer *AssistantComputerSettings `json:"computer,omitempty"`
+
+	// DisabledMcpServers 全局 `mcp.json` 里助手不用的服务器名
+	DisabledMcpServers []string `json:"disabledMcpServers,omitempty"`
+
+	// Model 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变
+	Model *ModelRef `json:"model,omitempty"`
+
+	// SystemPrompt 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效
+	SystemPrompt *string `json:"systemPrompt,omitempty"`
+
+	// ThinkingLevel 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+
+	// TurnTitles 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出
+	TurnTitles *bool `json:"turnTitles,omitempty"`
+
+	// WebAccess 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败）
+	WebAccess *bool `json:"webAccess,omitempty"`
 }
 
 // Attachment defines model for Attachment.
@@ -12003,7 +12138,13 @@ type ComposerDraft struct {
 	Device *string `json:"device,omitempty"`
 
 	// Rev 草稿版本，只增不减（清空也 + 1）
-	Rev       int64  `json:"rev"`
+	Rev int64 `json:"rev"`
+
+	// SentDevice 发出它的设备
+	SentDevice *string `json:"sentDevice,omitempty"`
+
+	// SentRev 最近一次随消息发出的版本；没有发出过时省略
+	SentRev   *int64 `json:"sentRev,omitempty"`
 	State     string `json:"state"`
 	Text      string `json:"text"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -12029,6 +12170,9 @@ type ComposerDraftInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Replaces 接着同一份写、又一次基于过期版本保存时，它顶替的那份冲突副本（上一次应答的 `conflictId`）；省略则另存一份
+	Replaces *string `json:"replaces,omitempty"`
+
 	// State Web 以 JSON 编码的占位表与附件（≤ 1 MiB；没有占位与附件时为空串）；服务端只从中取出附件条目与附件 id 的对应、旧版页面写入的不可发送标记
 	State string `json:"state"`
 
@@ -12038,9 +12182,11 @@ type ComposerDraftInput struct {
 
 // ComposerDraftSaveResult defines model for ComposerDraftSaveResult.
 type ComposerDraftSaveResult struct {
-	Draft ComposerDraft `json:"draft"`
+	// ConflictID 这次存成的冲突副本；`saved` 为真、或这份内容是空的（没有要保护的内容）时省略
+	ConflictID *string       `json:"conflictId,omitempty"`
+	Draft      ComposerDraft `json:"draft"`
 
-	// Saved 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本
+	// Saved 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了冲突副本
 	Saved bool `json:"saved"`
 }
 
@@ -12489,7 +12635,7 @@ type Error struct {
 	// Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
 	// M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
 	// `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
-	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令；改动 orb 内容的请求先等搬迁结束，等满 25 秒仍未结束时返回，没有写入）、
 	// `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，控制面尚不支持跨 provider 热换时目标 provider 与来源不同）、`swap_same_type`（400）、
 	// `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
 	// M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
@@ -14059,7 +14205,7 @@ type LinkCtlEntryCursor struct {
 	// File 相对会话目录的路径
 	File string `json:"file"`
 
-	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）
+	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
 	Offset int64 `json:"offset"`
 }
 
@@ -17648,7 +17794,8 @@ type OrbSwap struct {
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
 	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
 	// M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
-	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
+	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
+	// `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳
@@ -18494,6 +18641,21 @@ type ProactiveSettingsEnvelope struct {
 
 	// Usage 过去 24 小时的用量
 	Usage ProactiveUsage `json:"usage"`
+}
+
+// ProactiveSettingsPatch 主动消息设置的部分修改（M55）：没出现的字段不变
+type ProactiveSettingsPatch struct {
+	// FollowupDaily 对话跟进每 24 小时最多几条；0 = 关闭
+	FollowupDaily *int `json:"followupDaily,omitempty"`
+
+	// NormalDaily 普通主动消息每 24 小时最多推送几次
+	NormalDaily *int `json:"normalDaily,omitempty"`
+
+	// Preferences 主动偏好文字
+	Preferences *string `json:"preferences,omitempty"`
+
+	// UrgentDaily 紧急主动消息每 24 小时最多推送几次
+	UrgentDaily *int `json:"urgentDaily,omitempty"`
 }
 
 // ProactiveUsage 过去 24 小时的用量
@@ -20243,6 +20405,39 @@ type ResearchSettingsEnvelope struct {
 
 	// SpentTodayUsd 研究员对话今天的花费
 	SpentTodayUsd float32 `json:"spentTodayUsd"`
+}
+
+// ResearchSettingsPatch 后台研究设置的部分修改（M26）：没出现的字段不变
+type ResearchSettingsPatch struct {
+	// DailyUsd 研究员对话每日花费硬上限（美元，本地时区的自然日）
+	DailyUsd *float32 `json:"dailyUsd,omitempty"`
+
+	// Enabled 总开关（缺省关闭）；关闭时不发起任何研究运行
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Internal 内部数据关联（跨线程的矛盾、重复与卡住）
+	Internal *bool `json:"internal,omitempty"`
+
+	// Mcp 用 `mcpTools` 白名单里的 MCP 工具检查邮件、日历等
+	Mcp *bool `json:"mcp,omitempty"`
+
+	// McpTools 服务器名 → 研究可用的只读工具名；不在其中的服务器后台研究一律不可用
+	McpTools map[string][]string `json:"mcpTools,omitempty"`
+
+	// Mine 从助手对话与主线自动挖掘话题
+	Mine *bool `json:"mine,omitempty"`
+
+	// Model 研究员用的模型；省略 = 与助手相同
+	Model *ModelRef `json:"model,omitempty"`
+
+	// Preferences 主人的研究偏好（自由文本，交给研究员）
+	Preferences *string `json:"preferences,omitempty"`
+
+	// ThinkingLevel 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同
+	ThinkingLevel *string `json:"thinkingLevel,omitempty"`
+
+	// Web 公网话题跟进
+	Web *bool `json:"web,omitempty"`
 }
 
 // ResearchSource defines model for ResearchSource.
@@ -22465,7 +22660,8 @@ type ThreadWorkspace struct {
 	// ErrorCode `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
 	// `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
 	// 线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
-	// 记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+	// 记着浏览器 Profile，拒绝恢复）、`no_provider`（原来的 provider 已停用或删除，也没有可用的默认 provider）；
+	// 客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// ExpiresAt `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删）
@@ -22679,6 +22875,27 @@ type ViewFrameRequest struct {
 	ToolCallID string `json:"toolCallId"`
 }
 
+// WaitingMessage 控制面受理了、还没写给 agent 的一条消息
+type WaitingMessage struct {
+	// Dispatched 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达
+	Dispatched bool   `json:"dispatched"`
+	Key        string `json:"key"`
+
+	// Text 正文的一行摘要（至多 120 字），不含附件；只有附件时为空
+	Text string `json:"text"`
+}
+
+// WaitingResult defines model for WaitingResult.
+type WaitingResult struct {
+	Key string `json:"key"`
+
+	// Status `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+	Status WaitingResultStatus `json:"status"`
+}
+
+// WaitingResultStatus `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+type WaitingResultStatus string
+
 // WebAuthnCeremony defines model for WebAuthnCeremony.
 type WebAuthnCeremony struct {
 	// CeremonyID 本次仪式的服务端会话句柄，finish 时回传
@@ -22711,6 +22928,9 @@ type WithheldAttachment struct {
 // WithheldAttachments 一个输入框的不可发送记录。与草稿的 `rev` 无关
 type WithheldAttachments struct {
 	Items []WithheldAttachment `json:"items"`
+
+	// Recalls agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送
+	Recalls []WithheldRecall `json:"recalls"`
 
 	// Redactions `items` 的标记对应的各次打码（`unsure:` 开头的除外）
 	Redactions []WithheldRedaction `json:"redactions"`
@@ -22754,6 +22974,27 @@ type WithheldChangedError struct {
 	// Withheld 一个输入框的不可发送记录。与草稿的 `rev` 无关
 	Withheld WithheldAttachments `json:"withheld"`
 }
+
+// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息
+type WithheldRecall struct {
+	CreatedAt int64 `json:"createdAt"`
+
+	// Images 没有遮住的图片的文件名
+	Images []string `json:"images"`
+	Key    string   `json:"key"`
+
+	// Message 正文开头，不含附件块
+	Message string `json:"message"`
+
+	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+	Status WithheldRecallStatus `json:"status"`
+
+	// SubagentID 收下它的子 agent；缺省是主 agent
+	SubagentID *string `json:"subagentId,omitempty"`
+}
+
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码
 type WithheldRedaction struct {
@@ -23179,7 +23420,8 @@ type WsClientCmd struct {
 	// ID 客户端侧请求 id（仅在本连接内唯一）
 	ID string `json:"id"`
 
-	// Key 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发
+	// Key 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
+	// 只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
 	Key *string `json:"key,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
@@ -23344,6 +23586,24 @@ type WsClientUnsub struct {
 // WsClientUnsubType defines model for WsClientUnsub.Type.
 type WsClientUnsubType string
 
+// WsClientWaitingReturn 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+// 看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+// `{results: WaitingResult[]}`
+type WsClientWaitingReturn struct {
+	// ID 客户端侧请求 id（仅在本连接内唯一）
+	ID   string   `json:"id"`
+	Keys []string `json:"keys"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                  `json:"threadId"`
+	Type     WsClientWaitingReturnType `json:"type"`
+}
+
+// WsClientWaitingReturnType defines model for WsClientWaitingReturn.Type.
+type WsClientWaitingReturnType string
+
 // WsPublicEntries defines model for WsPublicEntries.
 type WsPublicEntries struct {
 	Entries []Entry `json:"entries"`
@@ -23482,6 +23742,19 @@ type WsServerAgentTurn struct {
 
 // WsServerAgentTurnType defines model for WsServerAgentTurn.Type.
 type WsServerAgentTurnType string
+
+// WsServerAgentWaiting 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）
+type WsServerAgentWaiting struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                 `json:"threadId"`
+	Type     WsServerAgentWaitingType `json:"type"`
+	Waiting  []WaitingMessage         `json:"waiting"`
+}
+
+// WsServerAgentWaitingType defines model for WsServerAgentWaiting.Type.
+type WsServerAgentWaitingType string
 
 // WsServerArtifactActivity 某个 artifact 上的在场信息（观看者、agent 正在做什么）；只发给正在观看它的连接
 type WsServerArtifactActivity struct {
@@ -25910,6 +26183,9 @@ type CreateAssistantConversationJSONRequestBody = CreateAssistantConversationReq
 // PatchAssistantFileJSONRequestBody defines body for PatchAssistantFile for application/json ContentType.
 type PatchAssistantFileJSONRequestBody = AssistantFilePatch
 
+// PatchAssistantGateJSONRequestBody defines body for PatchAssistantGate for application/json ContentType.
+type PatchAssistantGateJSONRequestBody = AssistantGateSettingsPatch
+
 // PutAssistantGateJSONRequestBody defines body for PutAssistantGate for application/json ContentType.
 type PutAssistantGateJSONRequestBody = AssistantGateSettings
 
@@ -25919,8 +26195,14 @@ type PutAssistantNotesJSONRequestBody = AssistantNotes
 // PutMcpServerAccessJSONRequestBody defines body for PutMcpServerAccess for application/json ContentType.
 type PutMcpServerAccessJSONRequestBody = McpServerAccessInput
 
+// PatchProactiveSettingsJSONRequestBody defines body for PatchProactiveSettings for application/json ContentType.
+type PatchProactiveSettingsJSONRequestBody = ProactiveSettingsPatch
+
 // PutProactiveSettingsJSONRequestBody defines body for PutProactiveSettings for application/json ContentType.
 type PutProactiveSettingsJSONRequestBody = ProactiveSettings
+
+// PatchResearchSettingsJSONRequestBody defines body for PatchResearchSettings for application/json ContentType.
+type PatchResearchSettingsJSONRequestBody = ResearchSettingsPatch
 
 // PutResearchSettingsJSONRequestBody defines body for PutResearchSettings for application/json ContentType.
 type PutResearchSettingsJSONRequestBody = ResearchSettings
@@ -26326,6 +26608,9 @@ type PutAiDataConsentJSONRequestBody = AiDataConsentUpdate
 
 // PutArtifactPrefsJSONRequestBody defines body for PutArtifactPrefs for application/json ContentType.
 type PutArtifactPrefsJSONRequestBody = ArtifactPrefs
+
+// PatchAssistantSettingsJSONRequestBody defines body for PatchAssistantSettings for application/json ContentType.
+type PatchAssistantSettingsJSONRequestBody = AssistantSettingsPatch
 
 // PutAssistantSettingsJSONRequestBody defines body for PutAssistantSettings for application/json ContentType.
 type PutAssistantSettingsJSONRequestBody = AssistantSettings
@@ -27272,6 +27557,40 @@ func (t *WsClientMessage) MergeWsClientCmd(v WsClientCmd) error {
 	return err
 }
 
+// AsWsClientWaitingReturn returns the union data inside the WsClientMessage as a WsClientWaitingReturn
+func (t WsClientMessage) AsWsClientWaitingReturn() (WsClientWaitingReturn, error) {
+	var body WsClientWaitingReturn
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientWaitingReturn overwrites any union data inside the WsClientMessage as the provided WsClientWaitingReturn
+func (t *WsClientMessage) FromWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientWaitingReturn performs a merge with any union data inside the WsClientMessage, using the provided WsClientWaitingReturn
+func (t *WsClientMessage) MergeWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientUIResponse returns the union data inside the WsClientMessage as a WsClientUIResponse
 func (t WsClientMessage) AsWsClientUIResponse() (WsClientUIResponse, error) {
 	var body WsClientUIResponse
@@ -27584,6 +27903,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientUIResponse()
 	case "unsub":
 		return t.AsWsClientUnsub()
+	case "waiting.return":
+		return t.AsWsClientWaitingReturn()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -28247,6 +28568,40 @@ func (t *WsServerMessage) MergeWsServerPlanResolved(v WsServerPlanResolved) erro
 		return err
 	}
 	b, err = runtime.JSONMerge(b, []byte(`{"type":"plan.resolved"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerAgentWaiting returns the union data inside the WsServerMessage as a WsServerAgentWaiting
+func (t WsServerMessage) AsWsServerAgentWaiting() (WsServerAgentWaiting, error) {
+	var body WsServerAgentWaiting
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAgentWaiting overwrites any union data inside the WsServerMessage as the provided WsServerAgentWaiting
+func (t *WsServerMessage) FromWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAgentWaiting performs a merge with any union data inside the WsServerMessage, using the provided WsServerAgentWaiting
+func (t *WsServerMessage) MergeWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
 	if err != nil {
 		return err
 	}
@@ -29634,6 +29989,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerAgentStatus()
 	case "agent.turn":
 		return t.AsWsServerAgentTurn()
+	case "agent.waiting":
+		return t.AsWsServerAgentWaiting()
 	case "artifact.activity":
 		return t.AsWsServerArtifactActivity()
 	case "artifact.canvas":
@@ -30067,6 +30424,9 @@ type ServerInterface interface {
 	// GetAssistantGate 守门人设置（M42；含生效中的缺省值与守门人模型的解析结果）
 	// (GET /api/v1/assistant/gate)
 	GetAssistantGate(w http.ResponseWriter, r *http.Request)
+	// PatchAssistantGate 修改守门人设置（只改出现的字段，M42）
+	// (PATCH /api/v1/assistant/gate)
+	PatchAssistantGate(w http.ResponseWriter, r *http.Request)
 	// PutAssistantGate 整体替换守门人设置（M42）
 	// (PUT /api/v1/assistant/gate)
 	PutAssistantGate(w http.ResponseWriter, r *http.Request)
@@ -30103,6 +30463,9 @@ type ServerInterface interface {
 	// GetProactiveSettings 主动消息设置（M55：每日推送上限、对话跟进上限与主动偏好）及过去 24 小时用量
 	// (GET /api/v1/assistant/proactive)
 	GetProactiveSettings(w http.ResponseWriter, r *http.Request)
+	// PatchProactiveSettings 修改主动消息设置（只改出现的字段，M55）
+	// (PATCH /api/v1/assistant/proactive)
+	PatchProactiveSettings(w http.ResponseWriter, r *http.Request)
 	// PutProactiveSettings 改写主动消息设置（整体替换；越界或偏好超过 1500 字 → 400 `invalid_request`）
 	// (PUT /api/v1/assistant/proactive)
 	PutProactiveSettings(w http.ResponseWriter, r *http.Request)
@@ -30115,6 +30478,9 @@ type ServerInterface interface {
 	// GetResearchSettings 后台研究的设置与今天的花费（M26）
 	// (GET /api/v1/assistant/research/settings)
 	GetResearchSettings(w http.ResponseWriter, r *http.Request)
+	// PatchResearchSettings 修改后台研究的设置（只改出现的字段，M26）
+	// (PATCH /api/v1/assistant/research/settings)
+	PatchResearchSettings(w http.ResponseWriter, r *http.Request)
 	// PutResearchSettings 整体改写后台研究的设置（M26；超出取值范围 → 400 `invalid_request`）
 	// (PUT /api/v1/assistant/research/settings)
 	PutResearchSettings(w http.ResponseWriter, r *http.Request)
@@ -31357,7 +31723,7 @@ type ServerInterface interface {
 	// DeleteAiDataConsent 撤回同意
 	// (DELETE /api/v1/settings/ai-data-consent)
 	DeleteAiDataConsent(w http.ResponseWriter, r *http.Request)
-	// GetAiDataConsent AI 数据共享同意状态
+	// GetAiDataConsent 会收到主人数据的第三方与助手联网的同意
 	// (GET /api/v1/settings/ai-data-consent)
 	GetAiDataConsent(w http.ResponseWriter, r *http.Request)
 	// PutAiDataConsent 记录同意（整体替换）
@@ -31372,6 +31738,9 @@ type ServerInterface interface {
 	// GetAssistantSettings 全局助手的设置（M19：联网总开关、关掉的 MCP 服务器、助手的电脑）
 	// (GET /api/v1/settings/assistant)
 	GetAssistantSettings(w http.ResponseWriter, r *http.Request)
+	// PatchAssistantSettings 修改全局助手的设置（只改出现的字段）
+	// (PATCH /api/v1/settings/assistant)
+	PatchAssistantSettings(w http.ResponseWriter, r *http.Request)
 	// PutAssistantSettings 设置全局助手（整体替换）
 	// (PUT /api/v1/settings/assistant)
 	PutAssistantSettings(w http.ResponseWriter, r *http.Request)
@@ -31588,7 +31957,7 @@ type ServerInterface interface {
 	// GetComposerDraft 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空）
 	// (GET /api/v1/threads/{id}/composer-draft)
 	GetComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
-	// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+	// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
 	// (PUT /api/v1/threads/{id}/composer-draft)
 	PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// DeleteComposerConflict 删除一份冲突副本（主人已插入、替换或丢弃；没有 → 404 `composer_conflict_not_found`）
@@ -31597,6 +31966,9 @@ type ServerInterface interface {
 	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 	// (POST /api/v1/threads/{id}/composer-draft/derivations)
 	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
+	// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
+	DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string)
 	// WithholdComposerAttachments 把附件记为不可发送（打码后的原图），直到主人明确恢复
 	// (POST /api/v1/threads/{id}/composer-draft/withheld)
 	WithholdComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -32179,6 +32551,12 @@ func (_ Unimplemented) GetAssistantGate(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PatchAssistantGate 修改守门人设置（只改出现的字段，M42）
+// (PATCH /api/v1/assistant/gate)
+func (_ Unimplemented) PatchAssistantGate(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PutAssistantGate 整体替换守门人设置（M42）
 // (PUT /api/v1/assistant/gate)
 func (_ Unimplemented) PutAssistantGate(w http.ResponseWriter, r *http.Request) {
@@ -32251,6 +32629,12 @@ func (_ Unimplemented) GetProactiveSettings(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// PatchProactiveSettings 修改主动消息设置（只改出现的字段，M55）
+// (PATCH /api/v1/assistant/proactive)
+func (_ Unimplemented) PatchProactiveSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PutProactiveSettings 改写主动消息设置（整体替换；越界或偏好超过 1500 字 → 400 `invalid_request`）
 // (PUT /api/v1/assistant/proactive)
 func (_ Unimplemented) PutProactiveSettings(w http.ResponseWriter, r *http.Request) {
@@ -32272,6 +32656,12 @@ func (_ Unimplemented) ListResearchRuns(w http.ResponseWriter, r *http.Request, 
 // GetResearchSettings 后台研究的设置与今天的花费（M26）
 // (GET /api/v1/assistant/research/settings)
 func (_ Unimplemented) GetResearchSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PatchResearchSettings 修改后台研究的设置（只改出现的字段，M26）
+// (PATCH /api/v1/assistant/research/settings)
+func (_ Unimplemented) PatchResearchSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -34759,7 +35149,7 @@ func (_ Unimplemented) DeleteAiDataConsent(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetAiDataConsent AI 数据共享同意状态
+// GetAiDataConsent 会收到主人数据的第三方与助手联网的同意
 // (GET /api/v1/settings/ai-data-consent)
 func (_ Unimplemented) GetAiDataConsent(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -34786,6 +35176,12 @@ func (_ Unimplemented) PutArtifactPrefs(w http.ResponseWriter, r *http.Request) 
 // GetAssistantSettings 全局助手的设置（M19：联网总开关、关掉的 MCP 服务器、助手的电脑）
 // (GET /api/v1/settings/assistant)
 func (_ Unimplemented) GetAssistantSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PatchAssistantSettings 修改全局助手的设置（只改出现的字段）
+// (PATCH /api/v1/settings/assistant)
+func (_ Unimplemented) PatchAssistantSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -35221,7 +35617,7 @@ func (_ Unimplemented) GetComposerDraft(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+// PutComposerDraft 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
 // (PUT /api/v1/threads/{id}/composer-draft)
 func (_ Unimplemented) PutComposerDraft(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -35236,6 +35632,12 @@ func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Req
 // RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 // (POST /api/v1/threads/{id}/composer-draft/derivations)
 func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
+// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
+func (_ Unimplemented) DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -37691,6 +38093,20 @@ func (siw *ServerInterfaceWrapper) GetAssistantGate(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// PatchAssistantGate operation middleware
+func (siw *ServerInterfaceWrapper) PatchAssistantGate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchAssistantGate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutAssistantGate operation middleware
 func (siw *ServerInterfaceWrapper) PutAssistantGate(w http.ResponseWriter, r *http.Request) {
 
@@ -37966,6 +38382,20 @@ func (siw *ServerInterfaceWrapper) GetProactiveSettings(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// PatchProactiveSettings operation middleware
+func (siw *ServerInterfaceWrapper) PatchProactiveSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchProactiveSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutProactiveSettings operation middleware
 func (siw *ServerInterfaceWrapper) PutProactiveSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -38032,6 +38462,20 @@ func (siw *ServerInterfaceWrapper) GetResearchSettings(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetResearchSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchResearchSettings operation middleware
+func (siw *ServerInterfaceWrapper) PatchResearchSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchResearchSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -50246,6 +50690,20 @@ func (siw *ServerInterfaceWrapper) GetAssistantSettings(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// PatchAssistantSettings operation middleware
+func (siw *ServerInterfaceWrapper) PatchAssistantSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchAssistantSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PutAssistantSettings operation middleware
 func (siw *ServerInterfaceWrapper) PutAssistantSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -52685,6 +53143,41 @@ func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// DismissWithheldRecall operation middleware
+func (siw *ServerInterfaceWrapper) DismissWithheldRecall(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "recallKey" -------------
+	var recallKey string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "recallKey", chi.URLParam(r, "recallKey"), &recallKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "recallKey", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissWithheldRecall(w, r, id, recallKey)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WithholdComposerAttachments operation middleware
 func (siw *ServerInterfaceWrapper) WithholdComposerAttachments(w http.ResponseWriter, r *http.Request) {
 
@@ -54979,6 +55472,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/settings/assistant", wrapper.GetAssistantSettings)
 	})
 	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/settings/assistant", wrapper.PatchAssistantSettings)
+	})
+	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/assistant", wrapper.PutAssistantSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -55366,6 +55862,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/gate", wrapper.GetAssistantGate)
 	})
 	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/assistant/gate", wrapper.PatchAssistantGate)
+	})
+	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/gate", wrapper.PutAssistantGate)
 	})
 	r.Group(func(r chi.Router) {
@@ -55402,6 +55901,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.GetResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.PatchResearchSettings)
+	})
+	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/research/settings", wrapper.PutResearchSettings)
 	})
 	r.Group(func(r chi.Router) {
@@ -55436,6 +55938,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/assistant/proactive", wrapper.GetProactiveSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/api/v1/assistant/proactive", wrapper.PatchProactiveSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/assistant/proactive", wrapper.PutProactiveSettings)
@@ -56015,6 +56520,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/recalls/{recallKey}", wrapper.DismissWithheldRecall)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/conflicts/{conflictId}", wrapper.DeleteComposerConflict)

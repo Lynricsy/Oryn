@@ -9,9 +9,9 @@
  * 7. 守门人模型：`models.chain`（第一个是实际使用的）或解析失败的原因，指向「模型与角色」。
  * 8. 最近审查记录（`GateReviews`）。
  *
- * 保存语义：PUT 是整体替换。单选、开关、下拉、列表增删每次改动单独保存；限额与身份 / 环境是带「保存」的分组，
- * 未保存的编辑是页内草稿：收到 `assistant.gate.changed` 时查询失效重拉，草稿不被覆盖，保存时只把本组的草稿并进最新的
- * 服务端值。400 的字段错误显示在对应控件下方。
+ * 保存语义：只提交改过的字段。单选、开关、下拉、列表增删每次改动单独保存；限额与身份 / 环境是带「保存」的分组，
+ * 未保存的编辑是页内草稿：收到 `assistant.gate.changed` 时查询失效重拉，草稿不被覆盖；重拉失败时表单照旧，错误显示在
+ * 页首。400 的字段错误显示在对应控件下方。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +29,7 @@ import {
 	gateFieldError,
 	useGate,
 	useGateStats,
-	usePutGate,
+	usePatchGate,
 	useRealtimeGateSync,
 } from "../../api/gate-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
@@ -54,6 +54,7 @@ import {
 import { formatCount } from "../../lib/format";
 import { useUnsaved } from "../../lib/leave-page";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
+import { withEdit } from "../../lib/patch";
 import { GateInstructions } from "./gate/GateInstructions";
 import { GateReviews } from "./gate/GateReviews";
 import { GateToolsGroup } from "./gate/GateToolsGroup";
@@ -74,34 +75,34 @@ type LimitKey = (typeof LIMITS)[number];
 export default function GateSettings(): ReactNode {
 	useRealtimeGateSync();
 	const gate = useGate();
-	if (gate.isError) return <ErrorText error={gate.error} />;
-	if (!gate.data) return <Spinner />;
-	return <GateGroups data={gate.data} />;
+	return (
+		<>
+			<ErrorText error={gate.error} />
+			{gate.isPending && <Spinner />}
+			{gate.data && <GateGroups data={gate.data} />}
+		</>
+	);
 }
 
 function GateGroups({ data }: { data: GateData }): ReactNode {
-	const put = usePutGate();
+	const patch = usePatchGate();
 	// 最近一次保存由哪一组发起
 	const [area, setArea] = useState<GateArea>("mode");
-	const current: GateSettingsBody =
-		(put.isPending && put.variables) || data.settings;
-	const fieldError = put.isPending ? null : gateFieldError(put.error);
+	const submitted = withEdit<GateSettingsBody>(data.settings, patch.variables);
+	const fieldError = patch.isPending ? null : gateFieldError(patch.error);
 	const editor: GateEditor = {
-		current,
+		current: patch.isPending ? submitted : data.settings,
 		defaults: data.defaults,
-		busy: put.isPending,
-		save: (at, patch, onSuccess) => {
+		busy: patch.isPending,
+		save: (at, edit, onSuccess) => {
 			setArea(at);
-			put.mutate(
-				{ ...current, ...patch },
-				onSuccess ? { onSuccess } : undefined,
-			);
+			patch.mutate(edit, onSuccess ? { onSuccess } : undefined);
 		},
 		fieldError,
-		submitted: put.variables,
+		submitted,
 		areaError: (at) =>
-			at === area && put.error && !fieldError ? (
-				<ErrorText error={put.error} />
+			at === area && patch.error && !fieldError ? (
+				<ErrorText error={patch.error} />
 			) : null,
 	};
 	return (
@@ -342,7 +343,11 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						onClick={() =>
 							save(
 								"limits",
-								Object.fromEntries(LIMITS.map((k) => [k, Number(value(k))])),
+								Object.fromEntries(
+									LIMITS.filter((k) => Number(value(k)) !== saved(k)).map(
+										(k) => [k, Number(value(k))],
+									),
+								),
 								() => setDraft(null),
 							)
 						}
@@ -382,9 +387,9 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 	const envText = environment ?? current.environment;
 	const envCount = [...envText].length;
 	const envOver = envCount > GATE_ENVIRONMENT_MAX;
-	const dirty =
-		idList.join("\n") !== current.identities.join("\n") ||
-		envText.trim() !== current.environment;
+	const idDirty = idList.join("\n") !== current.identities.join("\n");
+	const envDirty = envText.trim() !== current.environment;
+	const dirty = idDirty || envDirty;
 	useUnsaved(dirty || (busy && (identities !== null || environment !== null)));
 	const idServerError =
 		fieldError?.field === "identities"
@@ -501,7 +506,10 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 						onClick={() =>
 							save(
 								"about",
-								{ identities: idList, environment: envText.trim() },
+								{
+									...(idDirty ? { identities: idList } : {}),
+									...(envDirty ? { environment: envText.trim() } : {}),
+								},
 								() => {
 									setIdentities(null);
 									setEnvironment(null);

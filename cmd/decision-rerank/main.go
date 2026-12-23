@@ -142,8 +142,7 @@ func geminiScores(ctx context.Context, client *http.Client, base, key string, in
 	for i, text := range in.Documents {
 		questions[fmt.Sprintf("f%d", i)] = decision.Question{Instructions: geminiPrefix + text + geminiSuffix, Levels: levels}
 	}
-	// 适配器没有同意来源，不带 Gate：只发一次、不重试（同意由记忆中转在转发这次重排之前判定）
-	res, err := decision.Gemini.Ask(ctx, client, base, key, in.Model, rules+"\n问题：\n"+in.Query, questions, decision.Options{})
+	res, err := decision.Gemini.Ask(ctx, client, base, key, in.Model, rules+"\n问题：\n"+in.Query, questions)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +154,7 @@ func geminiScores(ctx context.Context, client *http.Client, base, key string, in
 }
 
 // jevScores 按候选数与正文字节切块打分：state 分字段放规则与问题，候选原文写在各自题目的 instructions 对象里。
-// 各块立刻同时发出、不排队、不重试：适配器没有同意来源，AI 数据同意由记忆中转在转发这次重排之前判定，适配器的
-// 每次外发都必须落在那次判定之内（撤回之后不能再由排队或重试的请求发出去）。任何一块失败都使整批失败（不拼部分结果）。
+// 各块同时发出，各自按 decision.TypeSafe 的策略重试。任何一块失败都使整批失败（不拼部分结果）。
 func jevScores(ctx context.Context, client *http.Client, base, key string, in rerankRequest) ([]float64, error) {
 	state := map[string]string{"rules": rules, "query": in.Query}
 	scores := make([]float64, len(in.Documents))
@@ -178,7 +176,7 @@ func jevScores(ctx context.Context, client *http.Client, base, key string, in re
 					Levels:       levels,
 				}
 			}
-			res, err := decision.TypeSafe.Ask(ctx, client, base, key, in.Model, state, questions, decision.Options{})
+			res, err := decision.TypeSafe.Ask(ctx, client, base, key, in.Model, state, questions)
 			if err != nil {
 				cancel(err)
 				return

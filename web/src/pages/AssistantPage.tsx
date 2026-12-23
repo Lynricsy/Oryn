@@ -7,7 +7,7 @@
  * 切换对话与 Bot 在侧栏的助手分区里做（M9.6）。协调宿主不可用（`GET coordinator` 的 `available === false`）时不建主线：
  * 页面主体是「全局助手暂不可用」+ 原因 + 指向设置 → 关于；已有对话仍可只读浏览（输入区禁用，托盘里同样提示）。
  * 主线（M19）：页头是 Bot 的头像页头（`BotHeroHeader`：头像 + 名字胶囊，点开是模型、思考档位、查看过程、新对话、Bot 设置；
- * 右侧是「现场」与「文件库」）；订阅只收最近 {@link TAIL_ENTRIES} 条，转录顶部逐页加载更早的，转录用主线模式（消息气泡）。
+ * 右侧是「现场」与「文件库」）；转录用主线模式（消息气泡）。
  * M48 起主线旁是「现场」（`BotSide`：需要你、预定任务、进行中的事项与它做过什么的时间线；有它的电脑与「…」菜单），
  * 备忘 / 提醒 / 跟进都从那里进：expanded 是右侧 320px 纸面（聊天纸面 `edgeRight={false}`，右侧自绘窗口按钮归这一列），
  * 页头的「现场」钮收起 / 展开它（`uiStore.botSideOpen`，视口 ≥1200 才默认展开；收起时聊天是最右侧纸面）；
@@ -64,7 +64,7 @@ import { useIntentKey } from "../lib/intent";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
-import { TAIL_ENTRIES, useIndex, useThread } from "../state/stores";
+import { useIndex, useThread } from "../state/stores";
 import {
 	uiStore,
 	usePageChromeLeft,
@@ -482,7 +482,7 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 		const th = s.threads[threadId];
 		return th ? threadBotId(th) : PRIMARY_BOT_ID;
 	});
-	// 是否主线只看索引：冷直达时索引还没到，先不订阅，免得首条订阅不带 tail 而整条回放主线（M19）
+	// 是否主线只看索引，两种身份的布局不同：冷直达时索引还没到，先不订阅，免得换布局时退订重订、首窗补发两遍
 	const identified = useIndex((s) => s.loaded || threadId in s.threads);
 	const unavailable = status.data?.available === false;
 	const reason = status.data?.reason;
@@ -520,7 +520,6 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 			variant="coordinator"
 			disabled={unavailable}
 			mainline={main}
-			tail={main ? TAIL_ENTRIES : undefined}
 			deferSubscribe={!identified}
 			dockNotice={
 				unavailable ? (

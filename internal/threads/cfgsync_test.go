@@ -14,7 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- M12.2：omfg 应答回写中央配置（契约 C5、C6）----
@@ -94,8 +94,7 @@ func newKindFixture(t *testing.T, kind string) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dir)
 	t.Cleanup(func() { _ = st.Close() })
 	o := &stubOrbs{st: st, wakes: make(chan string, 16)}
 	s := New(Config{DataDir: dir}, st, kindOrbs{stubOrbs: o, kind: kind})
@@ -553,7 +552,9 @@ func TestOmfgChoiceEndsWithCommand(t *testing.T) {
 			case "exit":
 				raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited"})
 				f.s.onAgentStatus(f.ctx, th.orbID, raw)
-			case "gap":
+			case "gap": // 断线重连后在新流上声明丢帧
+				a = fakeAgent(8)
+				attach(th, a, apigen.AgentStatusReady)
 				f.s.onFramesLost(f.ctx, th)
 			}
 			assert.False(t, mustRaw(t, r.next(t), "success")[0] == 't', "命令以合成失败结束")

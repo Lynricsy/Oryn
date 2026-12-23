@@ -48,6 +48,11 @@ const retries = new Map<string, ReturnType<typeof setTimeout>>();
 /** 上一次发布时各次打码的说明，它变了也要重新显示。 */
 const details = new Map<string, string>();
 const records = createStore<Record<string, WithheldRecord>>(() => ({}));
+export type WithheldRecall = Schemas["WithheldRecall"];
+const NO_RECALLS: readonly WithheldRecall[] = [];
+const recallStore = createStore<Record<string, readonly WithheldRecall[]>>(
+	() => ({}),
+);
 
 /** 还没存上的登记；第一次用时接上以前页面留下的（重放是安全的：撤销过的标记在服务端不会复活）。 */
 function pendingList(): Pending[] {
@@ -87,7 +92,16 @@ function publish(scope: string) {
 	for (const p of pendingList())
 		if (p.scope === scope) for (const ref of p.refs) add(ref, p.marks);
 	const cur = records.getState()[scope] ?? EMPTY;
-	const { items = [], redactions = [] } = server.get(scope) ?? {};
+	const {
+		items = [],
+		redactions = [],
+		recalls = NO_RECALLS,
+	} = server.get(scope) ?? {};
+	if (
+		JSON.stringify(recalls) !==
+		JSON.stringify(recallStore.getState()[scope] ?? NO_RECALLS)
+	)
+		recallStore.setState({ [scope]: recalls });
 	const detail = JSON.stringify([items.map((i) => i.redacted), redactions]);
 	const same =
 		details.get(scope) === detail &&
@@ -135,6 +149,31 @@ export function getWithheld(scope: string): WithheldRecord {
 /** 一个输入框的记录；不给 `scope`（不带草稿的输入框）时恒为空。 */
 export function useWithheld(scope: string | undefined): WithheldRecord {
 	return useStore(records, (s) => (scope && s[scope]) || EMPTY);
+}
+
+/** 没有遮住的图已经交给 agent、没能确定撤回的消息。 */
+export function useRecalls(scope: string): readonly WithheldRecall[] {
+	return useStore(recallStore, (s) => s[scope] ?? NO_RECALLS);
+}
+
+/** 主人看过一条撤回结果。 */
+export async function dismissRecall(scope: string, key: string): Promise<void> {
+	try {
+		await unwrap(
+			api.DELETE("/api/v1/threads/{id}/composer-draft/recalls/{recallKey}", {
+				params: { path: { id: scope, recallKey: key } },
+			}),
+		);
+	} catch (e) {
+		if (!(e instanceof ApiError) || e.code !== "recall_not_found") throw e;
+	}
+	const cur = server.get(scope);
+	if (!cur) return;
+	server.set(scope, {
+		...cur,
+		recalls: cur.recalls.filter((r) => r.key !== key),
+	});
+	publish(scope);
 }
 
 /** 服务端无法确认是不是同源（没有来源记录的旧副本）时加的标记的开头。 */
@@ -521,4 +560,5 @@ export function resetWithheld(): void {
 	details.clear();
 	pending = null;
 	records.setState({}, true);
+	recallStore.setState({}, true);
 }

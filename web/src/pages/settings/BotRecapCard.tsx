@@ -114,13 +114,7 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 		r && put.isPending && put.variables ? { ...r, ...put.variables } : r;
 	const save = (patch: Partial<BotRecapInput>) => {
 		if (!shown) return;
-		put.mutate({
-			enabled: shown.enabled,
-			minute: shown.minute,
-			days: shown.days,
-			timezone: shown.timezone,
-			...patch,
-		});
+		put.mutate(patch);
 	};
 	const putCode = put.error instanceof ApiError ? put.error.code : undefined;
 	// 关着且最近一次是自动暂停：写明原因
@@ -137,9 +131,10 @@ export function BotRecapCard({ botId }: { botId: string }): ReactNode {
 				title={t("proactive.recap.title")}
 				action={(q.isFetching || put.isPending || run.isPending) && <Spinner />}
 			>
+				{q.data && <ErrorText error={q.error} />}
 				{q.isPending ? (
 					<Spinner />
-				) : q.isError ? (
+				) : q.isLoadingError ? (
 					<ErrorText error={q.error} />
 				) : (
 					shown && (

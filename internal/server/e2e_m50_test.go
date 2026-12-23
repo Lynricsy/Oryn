@@ -83,7 +83,7 @@ func TestE2EM50(t *testing.T) {
 	}{
 		{"启用与登录", e.stepEnableAndLogin},
 		{"注入到工作orb且凭据不进orb", e.stepInjected},
-		{"没同意时出站代理拒绝", e.stepConsent},
+		{"列在接收方清单里且不需要同意", e.stepRecipients},
 		{"按omp线上形状对话与工具往返", e.stepWire},
 		{"登出撤掉注入", e.stepSignOut},
 	}
@@ -230,14 +230,14 @@ func (e *m50Env) stepInjected(t *testing.T) {
 	assert.Positive(t, envs, "应找到这台 orb 的进程（orbd、agent）")
 }
 
-// 3. AI 数据同意：接收方 model:antigravity@antigravity.google 列在同意接口里；没同意时出站代理回 403 ai_consent_required，同意后放行。
-func (e *m50Env) stepConsent(t *testing.T) {
+// 3. 接收方 model:antigravity@antigravity.google 列在接收方清单里。之后的步骤都在没有任何同意记录的情况下经出站代理对话。
+func (e *m50Env) stepRecipients(t *testing.T) {
 	require.NoError(t, e.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "主人", UserHandle: []byte("m50"), CreatedAt: 1}))
 	var consent struct {
 		Recipients []struct {
 			ID string `json:"id"`
 		} `json:"recipients"`
-		Required bool `json:"required"`
+		ConsentedAt *int64 `json:"consentedAt"`
 	}
 	e.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
 	var ids []string
@@ -245,14 +245,7 @@ func (e *m50Env) stepConsent(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	require.Contains(t, ids, "model:antigravity@antigravity.google")
-	assert.True(t, consent.Required)
-
-	r := e.chat(t, "", m50Req(m50Sys(), m50User("M50-HELLO consent check")))
-	assert.Equal(t, http.StatusForbidden, r.status)
-	assert.Contains(t, r.raw, "ai_consent_required")
-
-	e.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, &consent, 200)
-	assert.False(t, consent.Required)
+	require.Nil(t, consent.ConsentedAt)
 }
 
 // 4. 按 omp 19.4.3 的线上形状：先打 6 个探测 GET；一轮文本（思考、正文、用量），一轮工具调用往返（assistant 的

@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -111,13 +112,26 @@ var (
 	errRecoveryOnly = newErr(http.StatusForbidden, "forbidden", "恢复会话只能重新注册 Passkey 或重设密码登录")
 )
 
+// CodeUnavailable 是鉴权暂时查不到凭据记录时的错误码（503，带 Retry-After）。
+const CodeUnavailable = "temporarily_unavailable"
+
+// Unavailable 把鉴权读库失败转成可重试的 503。请求照样不放行，但不能回 401：App 与托管 runner 收到 401 会当作已吊销，
+// 删除配对、停掉 agent。只有「确实没有这条凭据、已吊销、已过期」才是 401。
+func Unavailable(err error) *Error {
+	if !errors.Is(err, context.Canceled) {
+		slog.Warn("鉴权时读库失败", "err", err)
+	}
+	return &Error{Status: http.StatusServiceUnavailable, Code: CodeUnavailable, Message: "暂时无法验证登录状态，请稍后重试", RetryAfter: 1}
+}
+
 // recoveryAllowed 是恢复会话可经中间件访问的路径（auth/setup/*、auth/password/setup/* 免中间件，由处理器自行校验）。
 var recoveryAllowed = map[string]bool{
 	"/api/v1/me":          true,
 	"/api/v1/auth/logout": true,
 }
 
-// Middleware 校验 Cookie 会话、设备或访问令牌的 Bearer 凭据；失败返回 401 {code:"unauthorized"}。
+// Middleware 校验 Cookie 会话、设备或访问令牌的 Bearer 凭据；凭据无效返回 401 {code:"unauthorized"}，暂时查不到返回
+// 503 {code:"temporarily_unavailable"}。
 // 访问令牌主体再过令牌闸门：白名单外 403 token_forbidden，作用域不够 403 insufficient_scope。
 func Middleware(st *store.Store) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -152,13 +166,17 @@ func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Prin
 			return Principal{}, errUnauthorized
 		}
 		var p Principal
+		var err error
 		switch ids.TokenPrefix(tok) {
 		case "odt":
-			p, ok = DeviceByToken(ctx, st, tok)
+			p, ok, err = DeviceByToken(ctx, st, tok)
 		case AccessTokenPrefix:
-			p, ok = AccessTokenByToken(ctx, st, tok)
+			p, ok, err = AccessTokenByToken(ctx, st, tok)
 		default:
 			ok = false
+		}
+		if err != nil {
+			return Principal{}, Unavailable(err)
 		}
 		if !ok {
 			return Principal{}, errUnauthorized
@@ -167,7 +185,7 @@ func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Prin
 	}
 	ws, cookie, ok, err := sessionFromCookie(ctx, st.Reader(), r)
 	if err != nil {
-		return Principal{}, err
+		return Principal{}, Unavailable(err)
 	}
 	if !ok {
 		return Principal{}, errUnauthorized
@@ -210,29 +228,33 @@ func Authenticate(w http.ResponseWriter, r *http.Request, st *store.Store) (Prin
 }
 
 // DeviceByToken 校验设备令牌 `odt_…`（存在且未吊销），按 deviceTouchEvery 节流更新 last_seen_at。
-// 供 Authenticate 与 portal 主机上的 `Authorization: Bearer odt_…` 共用。
-func DeviceByToken(ctx context.Context, st *store.Store, tok string) (Principal, bool) {
+// 供 Authenticate 与 portal 主机上的 `Authorization: Bearer odt_…` 共用。ok=false 只表示令牌确实无效；读库失败返回错误，
+// 调用方按 Unavailable 应答。
+func DeviceByToken(ctx context.Context, st *store.Store, tok string) (p Principal, ok bool, err error) {
 	if ids.TokenPrefix(tok) != "odt" {
-		return Principal{}, false
+		return Principal{}, false, nil
 	}
 	dev, err := st.Reader().GetDeviceByTokenHash(ctx, ids.Hash(tok))
-	if err != nil || dev.RevokedAt != nil {
-		return Principal{}, false
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && dev.RevokedAt != nil) {
+		return Principal{}, false, nil
+	}
+	if err != nil {
+		return Principal{}, false, err
 	}
 	now := time.Now()
 	if dev.LastSeenAt == nil || now.Sub(time.UnixMilli(*dev.LastSeenAt)) >= deviceTouchEvery {
 		ms := now.UnixMilli()
 		_ = st.Q.TouchDevice(ctx, db.TouchDeviceParams{LastSeenAt: &ms, ID: dev.ID})
 	}
-	return Principal{Kind: KindDevice, ID: dev.ID}, true
+	return Principal{Kind: KindDevice, ID: dev.ID}, true, nil
 }
 
 // GitCredential 校验 /git/ 路径的凭据（M24 阶段 ③）：`Authorization: Basic <任意用户名>:<odt_…>` 或 `Bearer odt_…`，
-// 只认设备令牌（DeviceByToken：存在且未吊销），从不读 Cookie。
-func GitCredential(ctx context.Context, st *store.Store, r *http.Request) (Principal, bool) {
+// 只认设备令牌（DeviceByToken：存在且未吊销），从不读 Cookie。返回值同 DeviceByToken。
+func GitCredential(ctx context.Context, st *store.Store, r *http.Request) (p Principal, ok bool, err error) {
 	tok := GitRequestToken(r)
 	if tok == "" {
-		return Principal{}, false
+		return Principal{}, false, nil
 	}
 	return DeviceByToken(ctx, st, tok)
 }

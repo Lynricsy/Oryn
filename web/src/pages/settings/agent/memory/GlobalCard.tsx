@@ -55,9 +55,10 @@ export function GlobalCard(): ReactNode {
 			}
 		>
 			{adding && <NewGlobal onDone={() => setAdding(false)} />}
+			{q.data && <MemoryError step="loadDocuments" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadDocuments" error={q.error} />
 			) : docs.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.global.empty")}</EmptyPanel>

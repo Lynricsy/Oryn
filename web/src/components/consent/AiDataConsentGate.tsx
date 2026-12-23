@@ -1,27 +1,33 @@
 /**
- * AI 数据共享同意框（App Store 审核指南 5.1.2(i)）：服务端报告 `required`（有接收方还没被同意）时整页拦住，不能用 Esc
- * 或点遮罩关闭。按用途列出每个接收方（名称 + 主机），说明发送什么、为什么，数据从主人的 Oryn 服务器直接发给它们、
- * Oryn 的开发者收不到，并链接隐私政策。「同意」以当前全部接收方 id 记录同意；「不同意」说明 AI 功能用不了，
- * 给出更换服务器（两种壳）或退出登录（浏览器），下次加载再问。新接收方出现时 `required` 重新变真，随即再问。
- * 健康数据（M57）是框里单独的一项，缺省不勾，不勾也能继续；勾了才另记一份同意，在 iPhone 上接着弹系统授权页。
- * 查不到同意状态（请求失败）时同样整页拦住并给出重试，不当作「不需要同意」放行；服务端在同意之前本来就拒绝发往第三方。
+ * 两种询问，都不影响服务端发往主人所配置服务的请求：
+ *
+ * - IosConsentDialog：只在 iOS App 里出现（App Store 审核指南 5.1.2(i)：把个人数据发给第三方 AI 之前要说明去向并征得
+ *   明确同意）。整页拦住，不能用 Esc 或点遮罩关闭；按用途列出每个接收方（名称 + 主机），说明发送什么、为什么，数据从主人的
+ *   Oryn 服务器直接发出、Oryn 的开发者收不到，并链接隐私政策。同意只记在这台设备上，同意一次后不再问（新增服务商也不问）；
+ *   不同意就只能更换服务器。拿不到接收方清单时同样拦住并给出重试。健康数据（M57）是框里单独的一项，缺省不勾，不勾也能
+ *   继续；勾了才另记一份同意，接着弹系统授权页。
+ * - WebAccessDialog：助手联网开着、服务器上还没有同意时，各端都会问（`required`）。目标是任意公网网站，不是主人配置的服务；
+ *   可以先关掉，下次加载再问，期间只有助手联网不可用。
  */
-import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
 import {
+	type AiDataConsent,
 	type AiDataPurpose,
 	type AiDataRecipient,
-	agreeAiDataConsent,
+	agreeWebAccess,
+	earlierConsentAt,
+	inIosApp,
+	saveIosConsent,
 	useAiDataConsent,
 	useAiDataConsentInvalidation,
+	useIosConsentAt,
+	WEB_RECIPIENT_ID,
 } from "../../api/ai-consent-queries";
-import { api, unwrap } from "../../api/client";
 import { setHealthConsent, syncHealthDevice } from "../../api/health-queries";
 import { changeServerFn } from "../../lib/change-server";
 import { privacyPolicyUrl } from "../../lib/privacy";
-import { endAskSession } from "../../state/ask-session";
 import { useAsync } from "../settings/useAsync";
 import { Button, Checkbox, Dialog, ErrorText } from "../ui/primitives";
 
@@ -59,7 +65,7 @@ export function RecipientGroups({
 								>
 									{/* 联网的接收方是公网网站：名字随界面语言；其余用服务端给的名字 */}
 									<span className="text-fg">
-										{r.id === "web:public"
+										{r.id === WEB_RECIPIENT_ID
 											? t("aiConsent.webRecipient")
 											: r.name}
 									</span>
@@ -94,42 +100,83 @@ export function PrivacyPolicyLink(): ReactNode {
 }
 
 export function AiDataConsentGate(): ReactNode {
-	const { t } = useTranslation();
 	const qc = useQueryClient();
-	const navigate = useNavigate();
 	useAiDataConsentInvalidation();
 	const consent = useAiDataConsent();
+	const iosAt = useIosConsentAt();
+	const data = consent.data;
+	const earlier =
+		inIosApp() && iosAt === null && data ? earlierConsentAt(data) : null;
+	useEffect(() => {
+		if (earlier !== null) saveIosConsent(qc, earlier);
+	}, [qc, earlier]);
+
+	if (inIosApp() && iosAt === null && earlier === null)
+		return <IosConsentDialog consent={consent} />;
+	return data?.required ? <WebAccessDialog data={data} /> : null;
+}
+
+/** 助手联网的询问。 */
+function WebAccessDialog({ data }: { data: AiDataConsent }): ReactNode {
+	const { t } = useTranslation();
+	const qc = useQueryClient();
+	const [open, setOpen] = useState(true);
+	const agree = useAsync();
+	return (
+		<Dialog
+			open={open}
+			onClose={() => setOpen(false)}
+			wrapTitle
+			title={t("webConsent.title")}
+			footer={
+				<>
+					<Button onClick={() => setOpen(false)}>
+						{t("webConsent.later")}
+					</Button>
+					<Button
+						variant="primary"
+						disabled={agree.busy}
+						onClick={() => void agree.run(() => agreeWebAccess(qc))}
+					>
+						{t("webConsent.allow")}
+					</Button>
+				</>
+			}
+		>
+			<div className="flex flex-col gap-3 text-sm">
+				<p className="text-muted">{t("webConsent.intro")}</p>
+				<RecipientGroups
+					recipients={data.recipients.filter((r) => r.id === WEB_RECIPIENT_ID)}
+				/>
+				<p>
+					<PrivacyPolicyLink />
+				</p>
+				<ErrorText error={agree.error} />
+			</div>
+		</Dialog>
+	);
+}
+
+/** iOS App 的 AI 数据共享同意框；没有任何接收方时没有可说明的，不出现。 */
+function IosConsentDialog({
+	consent,
+}: {
+	consent: UseQueryResult<AiDataConsent>;
+}): ReactNode {
+	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const [declined, setDeclined] = useState(false);
 	const [health, setHealth] = useState(false);
 	const healthId = useId();
 	const agree = useAsync();
-	const logout = useAsync();
 	const data = consent.data;
-	const changeServer = changeServerFn();
-	// 不同意 / 查不到同意状态时的出路：两种壳里更换服务器，浏览器里退出登录
-	const leave = changeServer ? (
-		<Button variant="danger" onClick={() => changeServer()}>
+	const leave = (
+		<Button variant="danger" onClick={() => changeServerFn()?.()}>
 			{t("account.changeServer")}
-		</Button>
-	) : (
-		<Button
-			variant="danger"
-			disabled={logout.busy}
-			onClick={() =>
-				void logout
-					.run(() => unwrap(api.POST("/api/v1/auth/logout")))
-					.then((ok) => {
-						if (!ok) return;
-						endAskSession();
-						navigate("/login");
-					})
-			}
-		>
-			{t("account.logout")}
 		</Button>
 	);
 
-	// 查询失败（还没有拿到过同意状态）：不能当作「不需要同意」放行，整页拦住并给出重试。加载中不渲染，免得闪一下。
+	// 还没有拿到过接收方清单：说明不了去向，不能当作同意放行。加载中不渲染，免得闪一下。
 	if (!data) {
 		if (!consent.isError) return null;
 		return (
@@ -152,11 +199,10 @@ export function AiDataConsentGate(): ReactNode {
 			>
 				<p className="text-muted text-sm">{t("aiConsent.loadErrorBody")}</p>
 				<ErrorText error={consent.error} />
-				<ErrorText error={logout.error} />
 			</Dialog>
 		);
 	}
-	if (data.required !== true || data.recipients.length === 0) return null;
+	if (data.recipients.length === 0) return null;
 
 	if (declined)
 		return (
@@ -174,7 +220,6 @@ export function AiDataConsentGate(): ReactNode {
 				}
 			>
 				<p className="text-muted text-sm">{t("aiConsent.declinedBody")}</p>
-				<ErrorText error={logout.error} />
 			</Dialog>
 		);
 
@@ -196,12 +241,12 @@ export function AiDataConsentGate(): ReactNode {
 						onClick={() =>
 							void agree
 								.run(async () => {
-									// 先记健康数据的同意：AI 的同意一成功，这个框就关了，失败没有地方显示
+									// 先记健康数据的同意：AI 的同意一记下，这个框就关了，失败没有地方显示
 									if (health) await setHealthConsent(qc, true);
-									await agreeAiDataConsent(
-										qc,
-										data.recipients.map((r) => r.id),
-									);
+									saveIosConsent(qc, Date.now());
+									// 清单里含助手联网时一并同意；没记上时 WebAccessDialog 会接着问
+									if (data.required)
+										await agreeWebAccess(qc).catch(() => undefined);
 								})
 								.then((ok) => {
 									// iPhone 上接着弹系统授权页；失败时在「设置 → 隐私与数据」里能看到并重试

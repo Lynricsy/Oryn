@@ -177,3 +177,62 @@ func TestAttachAbortBinding(t *testing.T) {
 	_, err := r.wait(t)
 	require.NoError(t, err)
 }
+
+func waitingAgent(keys ...string) map[string]any {
+	list := []map[string]any{}
+	for _, k := range keys {
+		list = append(list, map[string]any{"key": k, "text": "排着 " + k, "dispatched": false})
+	}
+	return map[string]any{"waiting": list}
+}
+
+func recallResult(m map[string]any, status map[string]string) map[string]any {
+	results := []map[string]any{}
+	for _, k := range m["keys"].([]any) {
+		results = append(results, map[string]any{"key": k, "status": status[k.(string)]})
+	}
+	return map[string]any{"type": "res", "threadId": attachThread, "id": m["id"],
+		"response": map[string]any{"type": "response", "success": true, "data": map[string]any{"results": results}}}
+}
+
+// 没有回合在跑、有消息排着：先列出，确认后只取回列出的那些，不发停止。
+func TestThreadAbortTakesBackWaiting(t *testing.T) {
+	ws := newFakeWS(t)
+	out := newSyncBuf()
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	done := goErr(func() error {
+		return threadAbort(context.Background(), wsClient(ws), attachThread, "", false, abortPrompt{in: bufio.NewReader(pr), out: out})
+	})
+	c := ws.accept()
+	require.Equal(t, "sub", c.next()["type"])
+	c.send(snapshot("provisioning", 0, map[string]any{"agent": waitingAgent("a", "b")}))
+	out.waitFor(t, "取回它们、不再执行？")
+	_, err := io.WriteString(pw, "y\n")
+	require.NoError(t, err)
+	m := c.next()
+	assert.Equal(t, "waiting.return", m["type"])
+	assert.Equal(t, []any{"a", "b"}, m["keys"])
+	c.send(recallResult(m, map[string]string{"a": "returned", "b": "handed_over"}))
+	require.NoError(t, <-done)
+	out.waitFor(t, "已取回 1 条")
+	out.waitFor(t, "1 条已经交给 agent，没有取回")
+}
+
+// attach：第一次 /abort 只列出，第二次取回当时列出的，之后新排的不算。
+func TestAttachAbortTakesBackWaiting(t *testing.T) {
+	ws := newFakeWS(t)
+	r := startAttach(t, ws, attachOpts{}, true)
+	c := ws.accept()
+	c.expectSub()
+	c.send(snapshot("provisioning", 0, map[string]any{"agent": waitingAgent("a")}))
+	r.line(t, "/abort")
+	r.errb.waitFor(t, "再输入 /abort 取回它们")
+	c.send(map[string]any{"type": "agent.waiting", "threadId": attachThread, "waiting": waitingAgent("a", "b")["waiting"]})
+	r.line(t, "/abort")
+	m := c.next()
+	assert.Equal(t, "waiting.return", m["type"])
+	assert.Equal(t, []any{"a"}, m["keys"])
+	c.send(recallResult(m, map[string]string{"a": "returned"}))
+	r.errb.waitFor(t, "已取回 1 条")
+}

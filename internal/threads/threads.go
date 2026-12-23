@@ -1522,11 +1522,13 @@ type Snapshot struct {
 type AgentSnapshot struct {
 	Status apigen.AgentStatus `json:"status"`
 	// Turn 是当前回合，或排好即将自动开始的下一轮；没有时省略。
-	Turn      *apigen.RunningTurn `json:"turn,omitempty"`
-	Working   bool                `json:"working"`
-	State     json.RawMessage     `json:"state,omitempty"`
-	Queue     json.RawMessage     `json:"queue,omitempty"`
-	PendingUI []json.RawMessage   `json:"pendingUi"`
+	Turn    *apigen.RunningTurn `json:"turn,omitempty"`
+	Working bool                `json:"working"`
+	// Waiting 是受理了、还没写给 agent 的消息；没有时省略。
+	Waiting   []apigen.WaitingMessage `json:"waiting,omitempty"`
+	State     json.RawMessage         `json:"state,omitempty"`
+	Queue     json.RawMessage         `json:"queue,omitempty"`
+	PendingUI []json.RawMessage       `json:"pendingUi"`
 	// AnsweredUI 是最近被受理的作答：重连、刷新后的客户端据此确认自己的作答有没有送达。
 	AnsweredUI   []UIAnswer        `json:"answeredUi,omitempty"`
 	DisplayUI    []json.RawMessage `json:"displayUi"`
@@ -1620,6 +1622,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 			}
 		}
 	}
+	s.syncWaitingLocked(t) // 快照里给出的排队消息算推过：之后写出、清空时才会再推
 	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
 	l := t.live
 	state := l.State
@@ -1628,7 +1631,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		state = nil
 	}
 	snap.Agent = AgentSnapshot{
-		Status: t.agentStatus, Turn: t.runningTurn(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
+		Status: t.agentStatus, Turn: t.runningTurn(), Waiting: t.waitingLocked(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
 		PendingUI:          nonNilFrames(l.PendingUI()), AnsweredUI: slices.Clone(t.answered), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),

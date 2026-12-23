@@ -12,7 +12,7 @@
  * 应答它的探询，它发来的 `oryn.navigate` 与系统通知的点击都走 react-router 跳转；toast 挂在这里。
  * 桌面壳（M6）：挂载时 `host.ready` 握手（壳里待开的路径随返回值交出），壳推来的 `navigate` 走路由跳转；
  * 只有明确的鉴权失效（`me` 401、WS unauthorized、请求钩子的 401 事件）才交给 `host.reauth` 由壳重新换取 App 会话
- * （壳里没有可用的 Passkey，不去 `/login`）；`me` 的网络错误 / 5xx 显示失败与重试，已有身份时保留当前界面；
+ * （壳里没有可用的 Passkey，不去 `/login`），浏览器里则去登录页；`me` 的网络错误 / 5xx 显示失败与重试，已有身份时保留当前界面；
  * 线程索引变化后 300ms 去抖把待处理 / 未读计数交给托盘（`host.setStatus`），界面语言变化同步给壳。
  * 移动壳（M7）：系统栏颜色跟随页面底色（`host.mobile.setChrome`）；系统分享进来的内容（M52）：新壳先发元数据，存入 share-intake
  * 由落点选择页（`IntakePicker`）处理，启动后与回到前台时把落点同步给壳；旧壳（bridge < 15）已上传好的分享仍交给首屏输入框、
@@ -110,6 +110,7 @@ import { Button, Spinner } from "../ui/primitives";
 import { ToastLayer } from "../ui/ToastLayer";
 import { Toasts } from "../ui/Toasts";
 import { Rail } from "./Rail";
+import { ShellDialogs } from "./ShellDialogs";
 import { Sidebar } from "./Sidebar";
 import { SinkLayout } from "./SinkLayout";
 import { UiOpenHost } from "./UiOpenHost";
@@ -537,10 +538,8 @@ function Shell(): ReactNode {
 		return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
 	}, [navigate, location.key, here]);
 
-	// 浏览器：沿用旧判定，`me` 任何失败都回登录页
-	const unauthorized = me.isError || conn === "unauthorized";
-	// 壳里只有明确的鉴权失效才重新换取 App 会话：reauth 会删旧会话、整页导航并计入壳的「60 秒内 3 次」循环保护，
-	// 网络错误 / 5xx 不能触发它（凭据仍然有效，换取只会白白清掉页面状态，持续出错时还会把用户锁在连接页）
+	// 只有明确的鉴权失效才离开当前界面（浏览器去登录页，壳重新换取 App 会话）：网络错误 / 5xx 时凭据仍然有效，
+	// 离开只会白白清掉页面状态；壳里的 reauth 还会删旧会话并计入「60 秒内 3 次」循环保护，持续出错会把用户锁在连接页
 	const authLost =
 		(me.error instanceof ApiError && me.error.status === 401) ||
 		conn === "unauthorized";
@@ -552,7 +551,7 @@ function Shell(): ReactNode {
 	// 启动画面（lib/boot-splash.ts）：身份就绪、或确定显示失败页时交接。首页 / 认证卡片在 layout effect 里先把大品牌标
 	// 接到自己的品牌标上（同一次提交里先于这里），其它页面在这里整体淡出；要跳登录页时留给登录卡片接
 	const booting = me.isPending || (authLost && tauri);
-	const redirecting = unauthorized && !tauri;
+	const redirecting = authLost && !tauri;
 	useEffect(() => {
 		if (!booting && !redirecting) releaseSplash();
 	}, [booting, redirecting]);
@@ -565,8 +564,16 @@ function Shell(): ReactNode {
 			</div>
 		);
 	}
-	// 壳里 `me` 非鉴权失败：首次加载失败显示原因与重试；已有身份时后台重取失败不打断当前界面
-	if (tauri && me.isError && !me.data) {
+	if (redirecting) {
+		return (
+			<Navigate
+				to={`/login?next=${encodeURIComponent(intentDestination(location.key, here))}`}
+				replace
+			/>
+		);
+	}
+	// `me` 非鉴权失败：首次加载失败显示原因与重试；已有身份时后台重取失败不打断当前界面
+	if (me.isError && !me.data) {
 		return (
 			<div className="relative flex h-dvh flex-col items-center justify-center gap-3 p-6">
 				<ChromeBar />
@@ -579,14 +586,6 @@ function Shell(): ReactNode {
 					{t("actionError.retry")}
 				</Button>
 			</div>
-		);
-	}
-	if (redirecting) {
-		return (
-			<Navigate
-				to={`/login?next=${encodeURIComponent(intentDestination(location.key, here))}`}
-				replace
-			/>
 		);
 	}
 
@@ -695,6 +694,7 @@ function Shell(): ReactNode {
 			<UiOpenHost />
 			<PaletteHost />
 			<ThreadRowDialogs />
+			<ShellDialogs />
 			<IntakePicker />
 			<ConsentDialog />
 			<AiDataConsentGate />

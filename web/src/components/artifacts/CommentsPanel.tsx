@@ -56,6 +56,7 @@ import {
 import { restTransport } from "./canvas/use-canvas-doc";
 import { useArtifactActivity } from "./use-activity";
 import { authorName } from "./VersionHistory";
+import { StaleNotice } from "./viewer-states";
 
 type DetailThread = ArtifactDetail["threads"][number];
 
@@ -151,17 +152,26 @@ export function CommentsPanel({
 	const auto = design?.design === true && design.autoNotes;
 	const liveTitle = (id: string) =>
 		threads.find((x) => x.threadId === id)?.title ?? index[id]?.title;
-	const autoBar =
-		design?.design === true ? (
-			<AutoNotesBar artifactId={artifactId} on={design.autoNotes} />
-		) : null;
+	const topBar = (
+		<>
+			{comments.isRefetchError && (
+				<StaleNotice
+					error={comments.error}
+					onRetry={() => void comments.refetch()}
+				/>
+			)}
+			{design?.design === true && (
+				<AutoNotesBar artifactId={artifactId} on={design.autoNotes} />
+			)}
+		</>
+	);
 	if (comments.isPending)
 		return (
 			<div className="flex justify-center py-8 text-faint">
 				<Spinner />
 			</div>
 		);
-	if (comments.isError)
+	if (comments.isLoadingError)
 		return (
 			<div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted text-sm">
 				<span className="break-words">{describeError(comments.error, t)}</span>
@@ -179,7 +189,7 @@ export function CommentsPanel({
 	if (open.length === 0 && resolved.length === 0)
 		return (
 			<div className="flex min-h-full flex-col gap-2 p-2">
-				{autoBar}
+				{topBar}
 				<EmptyState icon="message" title={t("artifacts.comments.empty")}>
 					{canComment ? t("artifacts.comments.emptyHint") : null}
 				</EmptyState>
@@ -190,7 +200,7 @@ export function CommentsPanel({
 			data-testid="comments-panel"
 			className="flex min-h-full flex-col gap-2 p-2"
 		>
-			{autoBar}
+			{topBar}
 			{open.length === 0 && (
 				<p className="px-1 py-2 text-center text-muted text-sm">
 					{t("artifacts.comments.allResolved")}

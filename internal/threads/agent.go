@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -256,6 +257,10 @@ type pendingCmd struct {
 	cmdType string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
+	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
+	stops bool
+	// on 是写给的那条 agent 流：流开头声明丢帧时，只有写在更早的流上的命令才等不到应答（见 failPendingLocked）。
+	on *agentConn
 	// reply 把应答交给发起方（WS 连接）；internal 用于服务内部调用。二者至多其一。
 	reply    func(json.RawMessage)
 	internal chan json.RawMessage
@@ -287,23 +292,23 @@ type pendingCmd struct {
 	drafts []draftMark
 	// composer 是这条消息认领的输入框草稿（orynDraft）；命令在入队前失败时据此还原（见 failCmd）。
 	composer *composerMark
-	// beforeSend 非 nil 时在帧写到 agent 流之前调用（持有线程锁；line 是带 id 的实际帧）：放出的暂持消息据此先持久化
-	// 投递凭据（markSentLocked）。
-	beforeSend func(t *thread, line []byte)
 	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
 	unattended bool
 	// stop 非 nil 时这是人或助手发起的停止，只对它绑定的回合生效（runturn.go）。
 	stop *stopBind
 	// recall 表示它是撤回的一步，不等 t.recalling。
 	recall bool
-	// recallKey 是撤回后重发的那条在 recalled_messages 里的键。
-	recallKey string
 	// proc 非空时只能写给这个 Core 进程：Core 的队列 id 每个进程从头数，换了进程指的就是另一条。
 	proc string
 	// imageRefs 是写出时内联图片的来源（帧上的已经去掉）：没写出去、换一条流重发时据此重新判定。
 	imageRefs []string
+	// send 是这条消息在 thread_sends 里的记录（见 outbox.go）；queueChange 是它对 Core 排队区的改动。
+	send        *outSend
+	queueChange *queueChange
 	// steerKey 是给子 agent 的插话的登记（见 withheld_subagent.go）。
 	steerKey string
+	// sentKey 是带附件的消息写出时的登记（见 withheld_sent.go）。
+	sentKey string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -782,7 +787,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.clearFailedLocked(t)
 		s.onReadyLocked(ctx, t)
 	case "exited":
-		endReason, resume := "agent_exited", (*crashResume)(nil)
+		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
 			endReason, resume = s.onAgentCrashedLocked(t, p, autoResume)
 		} else {
@@ -821,6 +826,14 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 			t.live.RestartExhausted()
 			t.settled, t.unsynced = true, false
 			s.dropPassiveLocked(t, "agent restarts exhausted")
+			if neverReady {
+				// 一直没能就绪：按启动失败报错，页面才有原因与重试；否则全新的线程会一直停在准备中
+				code := "unknown"
+				if p.ExitCode != nil {
+					code = strconv.FormatInt(int64(*p.ExitCode), 10)
+				}
+				s.markFailedLocked(ctx, t, errors.New("agent exited before it was ready (exit code "+code+")"))
+			}
 		}
 		s.notifyReadyWaiters(t, apigen.AgentStatusExited)
 		if p.StderrTail != nil {
@@ -841,6 +854,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 func (s *Service) endProcLocked(t *thread, reason string) {
 	t.procReady = false
 	t.rxProc = ""
+	s.orphanSentLocked(context.Background(), t)
 	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
@@ -979,6 +993,7 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 		// （orbs 在暂停完成后执行）；orb 回到非暂停状态时 handleOrbEvent 下发队列。只有只读查询时不唤醒：
 		// 它们不是用户交互，唤醒会让停机 / 冻结刚完成就被撤销。
 		// 其余「暂停」状态出现在这里只可能是缓存滞后：agent 能上报就绪，说明进程在跑。
+		s.recheckResumedLocked(ctx, t)
 		if t.queueNeedsWake() {
 			s.wake(t.id, t.orbID)
 		}
@@ -1000,10 +1015,13 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
 	q := t.queue
 	t.queue = nil
+	s.rewriteSendsLocked(ctx, t)
+	s.startWaitingSendsLocked(ctx, t)
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
 	s.refreshStateLocked(t)
+	s.watchSendsLocked(t)
 	s.resumeCrashLocked(t, ownerFirst) // 排在 get_state 之后（见 resumeCrashLocked）
 }
 
@@ -1083,9 +1101,27 @@ func (s *Service) notifyReadyWaiters(t *thread, st apigen.AgentStatus) {
 
 // failPendingLocked 以合成的失败应答结束已下发的未决命令（agent 退出或流断开后它们不会再有应答）；
 // all 为真时连同排队中的命令与消息顺序队列里等待的消息一起结束（线程删除；仍在投递的消息由 runDelivery 结束）。
+// 落库的消息不在这里下结论：同一个进程只是丢了应答的，用同一个键再写一次；进程退出的等核对会话记录（见 outbox.go）。
 func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
+	var again []*outSend
 	for id, p := range t.pending {
 		if !p.sent && !all {
+			continue
+		}
+		if reason == framesLostReason && p.on == t.agent {
+			// 就写在眼下这条流上（换流之后、收到丢帧声明之前）：丢的是更早的帧，它的应答还会来
+			continue
+		}
+		if r := p.send; r != nil && !all && r.openIn(t) {
+			r.inFlight = false
+			if reason == framesLostReason {
+				again = append(again, r)
+			}
+			s.failTagged(t.id, p, reason)
+			delete(t.pending, id)
+			if p.onDrop != nil {
+				p.onDrop(t)
+			}
 			continue
 		}
 		resp, _ := json.Marshal(map[string]any{"type": "response", "id": id, "command": p.cmdType, "success": false, "error": reason})
@@ -1106,6 +1142,11 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 	}
 	// 旧进程已发出的切换命令全部终止，不把旧代留下的跳叶记录带给后续新命令。
 	t.ingestedLeafJumps = nil
+	slices.SortFunc(again, func(a, b *outSend) int { return cmp.Compare(a.writtenAt, b.writtenAt) })
+	for _, r := range again {
+		s.resumeSendLocked(context.Background(), t, r, false)
+	}
+	s.watchSendsLocked(t)
 }
 
 // dropPassiveLocked 以 agent_unavailable 结束排队中的只读查询：它们在 provisioning / 恢复途中排队，随后 orb 进入
@@ -1277,6 +1318,9 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 				continue
 			}
 			p.sent = false
+			if p.send != nil {
+				s.unwriteSendLocked(t, p.send)
+			}
 		} else if !sideChannelTypes[typ] {
 			continue
 		}
@@ -1344,6 +1388,10 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.mu.Unlock()
 		return
 	}
+	if env.Type == "extension_ui_request" && s.takeBackDroppedLocked(t, line) {
+		t.mu.Unlock()
+		return
+	}
 	eff := t.live.applyFrame(frame, h)
 	s.turnFrameLocked(t, env.Type, line)
 	switch env.Type {
@@ -1356,14 +1404,20 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		beginRunLocked(t)
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		bindSendsLocked(t, line)
+		s.bindQueuedLocked(ctx, t, line)
 		s.recheckQueueLocked(ctx, t, line)
 	case "message_start":
 		onMessageStartLocked(t, line)
 		noteTurnKeyLocked(t, line)
 		beginInputLocked(t, line)
+		s.noteSendTakenLocked(t, line)
+		s.noteTakenLocked(ctx, t, line)
 	case "session_settled":
 		t.settled = true
-		dropSentLocked(t)
+		if !t.unsynced { // 重启后重放的可能是上一回合的：等 get_state 说现在静止了再结清
+			s.dropSentLocked(ctx, t)
+		}
 		resetSegmentLocked(t)
 		restSourceLocked(t)
 		resetTurnTagLocked(t, true)
@@ -1402,6 +1456,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	case "advisor_yielded", "advisor_cost_changed", "advisor_catchup_start":
 		s.advisorEventLocked(t, env.Type)
 	case "prompt_result":
+		s.voidPromptLocked(t, line)
 		s.onPromptResultLocked(t, line)
 		finishInputLocked(t, line)
 	}
@@ -1468,8 +1523,12 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		s.undoStopLocked(t, p)
 	}
 	if !r.Success {
-		s.dropSteer(p)
+		s.dropSent(p)
 	}
+	if r.Success && p.queueChange != nil {
+		s.applyQueueChangeLocked(t, *p.queueChange)
+	}
+	local := false
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1511,9 +1570,10 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 			AgentInvoked *bool `json:"agentInvoked"`
 		}
 		_ = json.Unmarshal(r.Data, &d)
+		local = d.AgentInvoked != nil && !*d.AgentInvoked
 		if refused {
 			// 换了回合、没有中断也没有发送：现在跑的那个回合不受影响
-		} else if !r.Success || (d.AgentInvoked != nil && !*d.AgentInvoked) {
+		} else if !r.Success || local {
 			t.live.working = false
 			s.abandonTurnLocked(t)
 			dropInputLocked(t, env.ID) // 本地处理（agentInvoked:false）不开回合
@@ -1544,6 +1604,12 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	if p.after != nil {
 		p.after(t, env, r.Data)
 	}
+	if undelivered(env) && s.requeueSendLocked(t, p) {
+		// 进程在它到达之前退出：重启后的进程就绪时再发，结果由重排的那条给出
+		s.recompute(ctx, t)
+		return
+	}
+	s.answerSendLocked(t, p, r.Success, local)
 	s.recompute(ctx, t)
 	s.deliver(p, frame)
 	s.settleResponseLocked(t, p, env, r)
@@ -1598,12 +1664,45 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		frame = checked
 	}
+	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
+		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
+		p := t.pending[h.ID]
+		delete(t.pending, h.ID)
+		if p.onSendFailure != nil {
+			p.onSendFailure(t, err.Error())
+		}
+		s.failCmdWith(t, p, err.Error(), err)
+		return
+	}
+	if p := t.pending[h.ID]; abortCommands[h.Type] || p != nil && p.stops {
+		s.markStoppedLocked(t)
+	}
+	if attachmentCommands[h.Type] {
+		if err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID]); err != nil {
+			if none := (errNotResumed{}); errors.As(err, &none) {
+				r := t.pending[h.ID].send
+				s.withdrawLocked(t, r)
+				s.endResumeLocked(t, r, none.why)
+				return
+			}
+			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
+			if p := t.pending[h.ID]; p != nil {
+				delete(t.pending, h.ID)
+				if p.onSendFailure != nil {
+					p.onSendFailure(t, err.Error())
+				}
+				s.failCmdWith(t, p, err.Error(), err)
+			}
+			return
+		}
+	}
 	if t.sessionStartPending && h.Type != "oryn_mark_session_start" && !passiveCommand(h.Type) {
 		t.sessionStartPending = false
 		s.markSessionStartLocked(t, t.sessionStartExplicit)
 	}
-	if p := t.pending[h.ID]; p != nil && p.beforeSend != nil {
-		p.beforeSend(t, frame)
+	if p := t.pending[h.ID]; p != nil && changesQueue[h.Type] {
+		p.queueChange = &queueChange{}
+		_ = json.Unmarshal(frame, p.queueChange)
 	}
 	frame = withoutImageRefs(frame)
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
@@ -1614,7 +1713,14 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
-			s.dropSteer(p)
+			s.dropSent(p)
+			if t.first != nil && t.first.p == p {
+				s.unwriteFirstLocked(t)
+			}
+			if p.send != nil {
+				s.unwriteSendLocked(t, p.send)
+				s.refuseSendLocked(t, p.send, false)
+			}
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
@@ -1627,7 +1733,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	auto := false
 	p := t.pending[h.ID]
 	if p != nil {
-		p.sent = true
+		p.sent, p.on = true, t.agent
 		auto = p.origin == originAuto
 		if p.origin == originAuto && messageCommands[h.Type] {
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
@@ -1758,7 +1864,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 	if !t.agentReady() {
 		return
 	}
-	frame := []byte(`{"type":"get_state"}`)
+	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
 	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
@@ -1766,7 +1872,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		rs := t.live.SetState(data)
-		defer s.syncTurnLocked(t, data)
+		if t.turnFrames == turns { // Core 先算好状态、晚一步才写出：这期间报过换回合的，以那一帧为准，否则刚开始的回合会被清掉、停不了
+			defer s.syncTurnLocked(t, data)
+		}
 		if rs.IsStreaming != nil && *rs.IsStreaming && t.source == sourceNone && len(t.waiting) == 0 {
 			loseSourceLocked(t) // 正在跑，却没看到是谁开始的
 		}
@@ -1776,7 +1884,9 @@ func (s *Service) refreshStateLocked(t *thread) {
 				t.live.SetWorking(*rs.IsStreaming)
 			}
 			if rs.IsSettled != nil {
-				t.settled = *rs.IsSettled
+				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
+					s.dropSentLocked(context.Background(), t)
+				}
 			}
 			t.unsynced = false
 			// M13 6.3：重新同步前静止状态未知，挂起的 reload_plugins 在这里补发
@@ -1845,35 +1955,19 @@ func (s *Service) syncModelLocked(t *thread, state json.RawMessage) {
 	if t.refresh || t.stopping {
 		return
 	}
-	var st struct {
-		Model *struct {
-			Provider string `json:"provider"`
-			ID       string `json:"id"`
-		} `json:"model"`
-		ThinkingLevel           *string `json:"thinkingLevel"`
-		ThinkingConfigured      *string `json:"thinkingConfigured"`
-		ConfiguredThinkingLevel *string `json:"configuredThinkingLevel"`
-		PlanModeEnabled         bool    `json:"planModeEnabled"`
-	}
-	if json.Unmarshal(state, &st) != nil {
+	st, ok := omprpc.ParseModelState(state)
+	if !ok {
 		return
 	}
-	t.planMode = st.PlanModeEnabled
-	if st.PlanModeEnabled {
+	t.planMode = st.PlanMode
+	if st.PlanMode {
 		return
 	}
 	var model *string
-	if st.Model != nil {
-		model = modelString(&apigen.ModelRef{Provider: st.Model.Provider, ID: st.Model.ID})
+	if st.ModelID != "" {
+		model = modelString(&apigen.ModelRef{Provider: st.Provider, ID: st.ModelID})
 	}
-	// Core 19.2.0 起用户选「自动」时 thinkingLevel 是当轮解析出的具体档位（如 high），配置值在
-	// configuredThinkingLevel / thinkingConfigured（"auto"）；优先落库配置值，避免重启后 open_session 把 auto 覆盖成固定档位。
-	thinking := st.ThinkingLevel
-	if st.ConfiguredThinkingLevel != nil && *st.ConfiguredThinkingLevel != "" {
-		thinking = st.ConfiguredThinkingLevel
-	} else if st.ThinkingConfigured != nil && *st.ThinkingConfigured != "" {
-		thinking = st.ThinkingConfigured
-	}
+	thinking := st.Thinking
 	if eqPtr(model, t.model) && eqPtr(thinking, t.thinking) {
 		return
 	}
@@ -2007,6 +2101,17 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
 		return nil, err
 	}
+	key := ""
+	if attachmentCommands[cmdType] {
+		key = frameKey(frame)
+	}
+	// 控制面重启前就有了结果的消息：按那次的结果答复
+	if resp, done, err := s.settledSend(ctx, threadID, key, cmdType); err != nil || done {
+		if err == nil && reply != nil {
+			reply(resp)
+		}
+		return nil, err
+	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
 		return nil, err
@@ -2039,18 +2144,6 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			}
 		}
 	}
-	var composer *composerMark
-	if claim != nil && messageCommands[cmdType] && origin == originUser {
-		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。命令没能受理时还原（rev 期间没变才还原内容）
-		if composer, err = s.claimComposerDraft(ctx, threadID, *claim); err != nil {
-			return nil, err
-		}
-		defer func() {
-			if err != nil {
-				s.restoreComposerDraft(context.WithoutCancel(ctx), threadID, composer)
-			}
-		}()
-	}
 	if t.kind != KindWork {
 		if !coordinatorAllowed(cmdType) {
 			return nil, errf(CodeCoordinatorRestricted, cmdType+" is not available in coordinator conversations")
@@ -2080,8 +2173,26 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if t.kind == KindWork && sshManageCommand(cmdType, frame) && !s.sshSelfManaged(ctx, t) {
 		return nil, errf(RouteManaged, sshManagedMessage)
 	}
+	if !messageCommands[cmdType] || origin != originUser {
+		claim = nil
+	}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, stop: stop}
+	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: tag}
+	if claim != nil || key != "" {
+		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
+		//（rev 期间没变才还原内容）
+		if p.composer, err = s.claimComposerDraft(ctx, threadID, claim, send); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				s.dropSend(t, p.send, key)
+				s.restoreComposerDraft(context.WithoutCancel(ctx), threadID, p.composer)
+			}
+		}()
+	}
 	if len(ids) > 0 {
-		return nil, s.commandWithAttachments(ctx, t, cmdType, frame, ids, reply, drafts, composer, stop)
+		return nil, s.commandWithAttachments(ctx, t, frame, ids, p, send)
 	}
 	id := s.newCmdID()
 	line, err := omprpc.SetID(frame, id)
@@ -2112,7 +2223,6 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	orbID := t.orbID
 	if hold {
 		// 搬迁 / 恢复期间暂持（见 swaphold.go）：不下发、不唤醒，搬迁结束时按受理顺序放出
-		p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, composer: composer}
 		if err := s.holdLocked(ctx, t, frame, nil, p); err != nil {
 			t.mu.Unlock()
 			return nil, err
@@ -2135,7 +2245,12 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		t.mu.Unlock()
 		return nil, err
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, id: id, origin: origin, tag: tag, drafts: drafts, composer: composer, stop: stop}
+	if cmdType == "queue_clear" && origin == originUser { // 停止只针对它带来的回合；排着的由 ReturnWaiting 取回
+		s.returnResumedLocked(t)
+		s.stopQueuedLocked(ctx, t)
+	}
+	s.startWaitingSendsLocked(ctx, t) // 重启前排着的先于这一条
+	p.id = id
 	if cmdType == "switch_leaf" || cmdType == "navigate_tree" {
 		p.leafBefore, p.revBefore = copyStr(t.leaf), t.transcriptRev
 	}
@@ -2145,6 +2260,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 			return nil, err
 		}
 	}
+	trackSendLocked(t, p, send)
 	if messageCommands[cmdType] && len(t.msgOrder) > 0 {
 		// 前面有仍在投递附件的消息：按受理顺序排在它后面
 		sl, err := s.reserveMsgLocked(t, false)
@@ -2321,7 +2437,8 @@ func asThreadErr(err error) error {
 
 // commandWithAttachments 处理带附件的客户端命令：受理时即在消息顺序队列里占位，记用户交互、必要时唤醒，
 // 等 agent 就绪后投递附件、追加附件块，再按受理顺序入队；投递失败时以合成的失败应答结束该命令，并向线程广播一条 notice。
-func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType string, frame []byte, ids []string, reply func(json.RawMessage), drafts []draftMark, composer *composerMark, stop *stopBind) error {
+func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame []byte, ids []string, p *pendingCmd, send newSend) error {
+	cmdType := p.cmdType
 	if s.attach == nil {
 		return errf("invalid", "attachments are not supported")
 	}
@@ -2331,7 +2448,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		// 没有 orb：同 command，挂在已保存的工作区上时暂持（附件随帧持久化，恢复后再投递）并启动恢复（M39）
 		a, err := s.restoreGateLocked(ctx, t, cmdType)
 		if err == nil {
-			err = s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer})
+			err = s.holdLocked(ctx, t, frame, ids, p)
 		}
 		if err == nil {
 			s.clearUnreadLocked(ctx, t)
@@ -2350,7 +2467,7 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	} else if hold {
-		err := s.holdLocked(ctx, t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer})
+		err := s.holdLocked(ctx, t, frame, ids, p)
 		if err == nil {
 			s.clearUnreadLocked(ctx, t)
 			s.observer().Seen(t.id)
@@ -2358,7 +2475,8 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, cmdType
 		t.mu.Unlock()
 		return err
 	}
-	if err := s.startDeliveryLocked(t, frame, ids, &pendingCmd{cmdType: cmdType, reply: reply, drafts: drafts, composer: composer, stop: stop}, false, false, s.cfg.CallTimeout); err != nil {
+	trackSendLocked(t, p, send)
+	if err := s.startDeliveryLocked(t, frame, ids, p, false, false, s.cfg.CallTimeout); err != nil {
 		t.mu.Unlock()
 		return err
 	}
@@ -2446,7 +2564,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		t.mu.Lock()
 		t.deliveries--
 		t.mu.Unlock()
-		if !fallback {
+		if !fallback && p.send == nil {
 			s.failCmd(t, p, "control plane is shutting down")
 		}
 		return
@@ -2459,6 +2577,11 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 	s.mu.Unlock()
 	if !live {
 		s.failCmd(t, p, "thread deleted")
+		return
+	}
+	if p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall { // 投递附件期间取回了，或不再续投
+		s.readyMsgLocked(t, sl, nil, nil)
+		s.recompute(ctx, t)
 		return
 	}
 	s.warnOwner(t.id, note)
@@ -2488,7 +2611,10 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	if len(p.drafts) > 0 {
 		s.restoreDrafts(context.Background(), t.id, p.drafts)
 	}
-	s.restoreComposerDraft(context.Background(), t.id, p.composer)
+	restored := s.restoreComposerDraft(context.Background(), t.id, p.composer)
+	if p.send != nil {
+		s.refuseSendLocked(t, p.send, restored)
+	}
 	m := map[string]any{"type": "response", "id": s.newCmdID(), "command": p.cmdType, "success": false, "error": reason}
 	var te *Error
 	if errors.As(cause, &te) {

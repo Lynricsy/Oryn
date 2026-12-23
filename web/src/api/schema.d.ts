@@ -3745,7 +3745,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改全局助手的设置（只改出现的字段）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）；`model`、`thinkingLevel`、`systemPrompt` 给 null = 清除。
+         *     校验与保存后的动作同 `putAssistantSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchAssistantSettings"];
         trace?: never;
     };
     "/api/v1/settings/role-identities": {
@@ -4136,16 +4141,17 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * AI 数据共享同意状态
+         * 会收到主人数据的第三方与助手联网的同意
          * @description 按当前配置推导会收到主人个人数据（对话、附件、agent 读到的文件与工具输出、记忆文本、搜索词与网址）的第三方，
-         *     并给出主人的同意记录。`required` = 当前有接收方不在已同意列表里（客户端据此弹出同意框）。
+         *     并给出主人的同意记录。模型与记忆服务是主人自己配置的，清单只供展示，服务端发往它们的请求不查同意记录；
+         *     只有全局助手联网（`web:public`）由服务端按记录判定。`required` = 助手联网开着、还没有同意（客户端据此询问）。
          *     尚未初始化所有者时同意记录为空。
          */
         get: operations["getAiDataConsent"];
         /**
          * 记录同意（整体替换）
-         * @description 以当前时间记录主人同意向 `recipientIds` 列出的接收方发送数据。id 必须都在当前接收方里，否则 400；
-         *     尚未初始化所有者 → 409。
+         * @description 以当前时间记录主人同意向 `recipientIds` 列出的接收方发送数据，只有其中的 `web:public` 有作用；仍接受模型与记忆的 id，
+         *     供升级前就打开着的旧网页使用。id 必须都在当前接收方里，否则 400；尚未初始化所有者 → 409。
          */
         put: operations["putAiDataConsent"];
         post?: never;
@@ -5835,7 +5841,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改守门人设置（只改出现的字段，M42）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）。校验与广播同 `putAssistantGate`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchAssistantGate"];
         trace?: never;
     };
     "/api/v1/assistant/gate/tools": {
@@ -6057,7 +6067,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改后台研究的设置（只改出现的字段，M26）
+         * @description 没出现的字段不变，出现的字段整个替换（对象与列表不逐项合并）；`model`、`thinkingLevel` 给 null = 与助手相同。
+         *     取值范围同 `putResearchSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchResearchSettings"];
         trace?: never;
     };
     "/api/v1/assistant/research/topics": {
@@ -6189,7 +6204,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * 修改主动消息设置（只改出现的字段，M55）
+         * @description 没出现的字段不变。取值范围同 `putProactiveSettings`；未知字段 → 400 `invalid_request`。
+         */
+        patch: operations["patchProactiveSettings"];
         trace?: never;
     };
     "/api/v1/assistant/proactive/versions": {
@@ -9275,9 +9294,9 @@ export interface paths {
         /** 输入框草稿与冲突副本（跨设备同步；没有保存过时 `rev` 为 0、内容为空） */
         get: operations["getComposerDraft"];
         /**
-         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成本设备的冲突副本）
+         * 保存输入框草稿（基于的 `baseRev` 过期且内容不同时不覆盖，存成冲突副本）
          * @description `baseRev` 等于当前 `rev` → 写入（`rev` + 1）；内容与当前相同 → 视同已保存；最近一次发送清空了草稿、之后没有别的改动时，
-         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成该设备的冲突副本（每设备最新一份，每线程至多 5 份），`saved` 为 false。
+         *     发出那条消息的设备基于发出的版本保存也照常写入；其余 → 存成一份冲突副本（每线程至多 20 份，超出删最旧的；`replaces` 点名的那份由它顶替；空内容不存），`saved` 为 false。
          *     写入后与新内容相同的冲突副本随之删除。`device` 不合格式、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
          *     成功后向该线程的订阅者推送 `composer.draft`。
          */
@@ -9357,6 +9376,27 @@ export interface paths {
          */
         post: operations["recordComposerDerivation"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/composer-draft/recalls/{recallKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`） */
+        delete: operations["dismissWithheldRecall"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11032,7 +11072,7 @@ export interface components {
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
              *     `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
-             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令；改动 orb 内容的请求先等搬迁结束，等满 25 秒仍未结束时返回，没有写入）、
              *     `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，控制面尚不支持跨 provider 热换时目标 provider 与来源不同）、`swap_same_type`（400）、
              *     `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
              *     M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
@@ -12614,7 +12654,8 @@ export interface components {
              * @description `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
              *     `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
              *     线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
-             *     记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+             *     记着浏览器 Profile，拒绝恢复）、`no_provider`（原来的 provider 已停用或删除，也没有可用的默认 provider）；
+             *     客户端应容忍未知值
              */
             errorCode?: string;
             /** @description 失败详情 */
@@ -13141,7 +13182,7 @@ export interface components {
              */
             consentedAt: number | null;
             consentedRecipientIds: string[];
-            /** @description 当前有接收方不在已同意列表里 */
+            /** @description 助手联网开着、`web:public` 不在已同意列表里 */
             required: boolean;
         };
         AiDataConsentUpdate: {
@@ -14300,6 +14341,22 @@ export interface components {
             /** @description 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出 */
             turnTitles?: boolean;
         };
+        /** @description 全局助手设置的部分修改：没出现的字段不变 */
+        AssistantSettingsPatch: {
+            /** @description 联网总开关：关闭时协调宿主的正向代理拒绝一切 CONNECT 与转发（`web_search`、读网页随之失败） */
+            webAccess?: boolean;
+            /** @description 全局 `mcp.json` 里助手不用的服务器名 */
+            disabledMcpServers?: string[];
+            computer?: components["schemas"]["AssistantComputerSettings"];
+            /** @description 全局助手的默认模型；省略 = 跟随服务端默认（coordinator.model → config.yml 的 modelRoles.default）。改动同时切换主线对话，已有其他助手对话不变 */
+            model?: components["schemas"]["ModelRef"] | null;
+            /** @description 全局助手的默认思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 跟随默认。改动同时切换主线对话，已有其他助手对话不变 */
+            thinkingLevel?: string | null;
+            /** @description 附加到全局助手系统提示词中的自定义指令（最多 8000 字，不影响内置工具与安全规则，也不影响 Space 协调者）；省略或空串 = 不追加。改动后未归档的助手对话在静止后自动重启生效，新对话立即生效 */
+            systemPrompt?: string | null;
+            /** @description 主线回合标题：每个 Bot 主线回合结束后由控制面用 smol 角色生成标题与一句结果（右栏时间线用，每个 Bot 每天有上限）；省略 = 开。GET 总是给出 */
+            turnTitles?: boolean;
+        };
         /** @description 助手的电脑下一次创建时用的 provider 与 orb 类型；省略 = 默认解析 */
         AssistantComputerSettings: {
             provider?: string;
@@ -14428,6 +14485,32 @@ export interface components {
             allowInstructions: components["schemas"]["AssistantGateAllowInstruction"][];
             /** @description 禁止说明：命中即「先问我」，不是硬禁 */
             blockInstructions: string[];
+        };
+        /** @description 守门人设置的部分修改（M42）：没出现的字段不变 */
+        AssistantGateSettingsPatch: {
+            mode?: components["schemas"]["AssistantGateMode"];
+            toolRules?: components["schemas"]["AssistantGateToolRule"][];
+            /** @description 不信任其工具注解的 MCP 服务器名：声明只读与按名字判读类都不再免审 */
+            untrustedServers?: string[];
+            /** @description 每个 Bot 每小时对外消息条数上限 */
+            quotaHourly?: number;
+            /** @description 每个 Bot 每天新收件人数上限 */
+            quotaNewRecipientsDaily?: number;
+            /** @description 所有 Bot 合计每小时对外消息条数上限（M44，缺省 300）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaHourly?: number;
+            /** @description 所有 Bot 合计每天新收件人数上限（M44，缺省 100）。读出时总带生效值；写入时省略 = 沿用现值 */
+            totalQuotaNewRecipientsDaily?: number;
+            /** @description 单条对外消息的收件人数上限 */
+            quotaPerMessage?: number;
+            /** @description 批量删除阈值：任一数组参数超过这么多个元素算批量 */
+            bulkDeleteThreshold?: number;
+            /** @description 我的身份：主人自己的邮箱、`@` 账号、电话与域名 */
+            identities?: string[];
+            /** @description 环境描述（常联系的人与组织、可信域名、敏感数据在哪） */
+            environment?: string;
+            allowInstructions?: components["schemas"]["AssistantGateAllowInstruction"][];
+            /** @description 禁止说明：命中即「先问我」，不是硬禁 */
+            blockInstructions?: string[];
         };
         AssistantGateDefaults: {
             quotaHourly: number;
@@ -15079,6 +15162,31 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** @description 后台研究设置的部分修改（M26）：没出现的字段不变 */
+        ResearchSettingsPatch: {
+            /** @description 总开关（缺省关闭）；关闭时不发起任何研究运行 */
+            enabled?: boolean;
+            /** @description 公网话题跟进 */
+            web?: boolean;
+            /** @description 从助手对话与主线自动挖掘话题 */
+            mine?: boolean;
+            /** @description 内部数据关联（跨线程的矛盾、重复与卡住） */
+            internal?: boolean;
+            /** @description 用 `mcpTools` 白名单里的 MCP 工具检查邮件、日历等 */
+            mcp?: boolean;
+            /** @description 研究员用的模型；省略 = 与助手相同 */
+            model?: components["schemas"]["ModelRef"] | null;
+            /** @description 研究员的思考档位（off / minimal / low / medium / high / xhigh / max / persistent / auto）；省略 = 与助手相同 */
+            thinkingLevel?: string | null;
+            /** @description 研究员对话每日花费硬上限（美元，本地时区的自然日） */
+            dailyUsd?: number;
+            /** @description 主人的研究偏好（自由文本，交给研究员） */
+            preferences?: string;
+            /** @description 服务器名 → 研究可用的只读工具名；不在其中的服务器后台研究一律不可用 */
+            mcpTools?: {
+                [key: string]: string[];
+            };
+        };
         ResearchSettingsEnvelope: {
             settings: components["schemas"]["ResearchSettings"];
             /** @description 研究员对话今天的花费 */
@@ -15169,6 +15277,17 @@ export interface components {
             followupDaily: number;
             /** @description 主动偏好文字 */
             preferences: string;
+        };
+        /** @description 主动消息设置的部分修改（M55）：没出现的字段不变 */
+        ProactiveSettingsPatch: {
+            /** @description 普通主动消息每 24 小时最多推送几次 */
+            normalDaily?: number;
+            /** @description 紧急主动消息每 24 小时最多推送几次 */
+            urgentDaily?: number;
+            /** @description 对话跟进每 24 小时最多几条；0 = 关闭 */
+            followupDaily?: number;
+            /** @description 主动偏好文字 */
+            preferences?: string;
         };
         /** @description 过去 24 小时的用量 */
         ProactiveUsage: {
@@ -16897,6 +17016,8 @@ export interface components {
             state: string;
             /** @description 浏览器本地生成的设备 id */
             device: string;
+            /** @description 接着同一份写、又一次基于过期版本保存时，它顶替的那份冲突副本（上一次应答的 `conflictId`）；省略则另存一份 */
+            replaces?: string;
         };
         ComposerConflict: {
             id: string;
@@ -16982,6 +17103,8 @@ export interface components {
         };
         /** @description 一个输入框的不可发送记录。与草稿的 `rev` 无关 */
         WithheldAttachments: {
+            /** @description agent 收下过没有遮住的图、还没确定撤回的消息。登记打码的请求最多等 3 秒；已确定撤回的不在里面，它们去掉图后重新发送 */
+            recalls: components["schemas"]["WithheldRecall"][];
             /** @description `items` 的标记对应的各次打码（`unsure:` 开头的除外） */
             redactions: components["schemas"]["WithheldRedaction"][];
             /**
@@ -16997,6 +17120,23 @@ export interface components {
              */
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
+        };
+        /** @description 一条带着没有遮住的图、已经交给 agent 的消息 */
+        WithheldRecall: {
+            key: string;
+            /**
+             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @enum {string}
+             */
+            status: "pending" | "read" | "unknown";
+            /** @description 收下它的子 agent；缺省是主 agent */
+            subagentId?: string;
+            /** @description 正文开头，不含附件块 */
+            message: string;
+            /** @description 没有遮住的图片的文件名 */
+            images: string[];
+            /** Format: int64 */
+            createdAt: number;
         };
         /** @description 主人给子 agent 的一条插话 */
         SubagentSteer: {
@@ -17031,13 +17171,22 @@ export interface components {
             device?: string;
             /** Format: int64 */
             updatedAt: number;
+            /**
+             * Format: int64
+             * @description 最近一次随消息发出的版本；没有发出过时省略
+             */
+            sentRev?: number;
+            /** @description 发出它的设备 */
+            sentDevice?: string;
             /** @description 冲突副本，按时间升序 */
             conflicts: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
-            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了本设备的冲突副本 */
+            /** @description 为真：主草稿已是这份内容；为假：基于的版本已过期，这份内容存成了冲突副本 */
             saved: boolean;
+            /** @description 这次存成的冲突副本；`saved` 为真、或这份内容是空的（没有要保护的内容）时省略 */
+            conflictId?: string;
             draft: components["schemas"]["ComposerDraft"];
         };
         ThreadDraftList: {
@@ -17529,7 +17678,8 @@ export interface components {
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
              *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
              *     M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
-             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
+             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
+             *     `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
              */
             errorCode?: string;
             /** @description 失败详情 */
@@ -20064,7 +20214,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientStopConfirm"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientWaitingReturn"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientStopConfirm"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -20131,7 +20281,10 @@ export interface components {
             id: string;
             /** @description 不带 `id` 的 omp RPC 命令对象 */
             frame: components["schemas"]["OmpFrame"];
-            /** @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发 */
+            /**
+             * @description 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
+             *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
+             */
             key?: string;
         };
         /**
@@ -20149,6 +20302,38 @@ export interface components {
             id: string;
             /** @description 用户确认时看到的回合标识（`RunningTurn.id`） */
             turn: string;
+        };
+        /**
+         * @description 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+         *     看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+         *     `{results: WaitingResult[]}`
+         */
+        WsClientWaitingReturn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "waiting.return";
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 客户端侧请求 id（仅在本连接内唯一） */
+            id: string;
+            keys: string[];
+        };
+        /** @description 控制面受理了、还没写给 agent 的一条消息 */
+        WaitingMessage: {
+            key: string;
+            /** @description 正文的一行摘要（至多 120 字），不含附件；只有附件时为空 */
+            text: string;
+            /** @description 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达 */
+            dispatched: boolean;
+        };
+        WaitingResult: {
+            key: string;
+            /**
+             * @description `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+             * @enum {string}
+             */
+            status: "returned" | "handed_over";
         };
         /**
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
@@ -20228,7 +20413,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -20278,6 +20463,8 @@ export interface components {
             turn?: components["schemas"]["RunningTurn"];
             /** @description 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state` */
             working?: boolean;
+            /** @description 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略 */
+            waiting?: components["schemas"]["WaitingMessage"][];
             /** @description 最近一次 `get_state` 应答的 data */
             state?: components["schemas"]["OmpFrame"];
             /** @description 最新 `queue_update` 帧 */
@@ -20438,6 +20625,16 @@ export interface components {
             id: string;
             ticket: string;
             expiresInMs: number;
+        };
+        /** @description 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换） */
+        WsServerAgentWaiting: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent.waiting";
+            threadId: components["schemas"]["ThreadId"];
+            waiting: components["schemas"]["WaitingMessage"][];
         };
         /**
          * @description 线程 agent 的进程状态变了（快照 `agent.status` 的增量）：启动、就绪、退出时各发一次。客户端收到 `ready` 后自行拉
@@ -21403,7 +21600,7 @@ export interface components {
             file: string;
             /**
              * Format: int64
-             * @description 已入库的字节偏移（下一次 append 的 baseOffset）
+             * @description 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
              */
             offset: number;
         };
@@ -28155,6 +28352,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchAssistantSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listRoleIdentities: {
         parameters: {
             query?: never;
@@ -31267,6 +31489,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchAssistantGate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantGateSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantGate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listAssistantGateTools: {
         parameters: {
             query?: never;
@@ -31570,6 +31817,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    patchResearchSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchSettingsPatch"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listResearchTopics: {
         parameters: {
             query?: {
@@ -31834,6 +32106,31 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProactiveSettings"];
+            };
+        };
+        responses: {
+            /** @description 写入后的设置与用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProactiveSettingsEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchProactiveSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProactiveSettingsPatch"];
             };
         };
         responses: {
@@ -36611,6 +36908,29 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    dismissWithheldRecall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                /** @description 撤回结果的 key */
+                recallKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已收起 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

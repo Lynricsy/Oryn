@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	detectEmbeddedTokens,
 	detectPastedSecrets,
 	isUnsafeSecretName,
 	normalizeSecretId,
@@ -169,6 +170,45 @@ describe("detectPastedSecrets", () => {
 		"把这个函数改成异步的，然后跑一下测试",
 		"token_expiry_seconds = 3600",
 	])("不误报 %s", (text) => {
+		expect(detectPastedSecrets(text)).toEqual([]);
+	});
+});
+
+describe("夹在文字里的密钥", () => {
+	const KEY = "q7Vd2LxP9sKf4TzR8mWb3NcY6hJg1AeU";
+	const GHP = "ghp_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLE0";
+
+	it.each([
+		"把v2接口的超时改成30秒，然后重新部署一次",
+		"帮我看下PR365的改动有没有问题，重点看composer部分",
+		"用python写个脚本，把data目录下2024年的csv合并成一个",
+		"登录页在iPhone15上按钮被挡住了，麻烦修一下",
+		"日本語のテキストにabc123を入れて長い文章にする",
+		"把detectHighEntropyToken(text)改成getUserById2FromCache(id)再跑一遍",
+		"接着T-01a2a24d-ca95-71ef-a9dc-ae950378413a做，待办是ptd_01MAHBWP3CAYXBQJH4AE08R630",
+		"镜像是sha256:4b825dc642cb6eb9a060e54bf8d69288fbee4904，提交0123456789abcdef0123456789abcdef01234567",
+		"看web/src/state/ask-secrecy.ts和https://example.com/docs/setup1?tab=linux2#Install",
+	])("普通句子不算：%s", (text) => {
+		expect(detectPastedSecrets(text)).toEqual([]);
+		expect(detectEmbeddedTokens(text)).toEqual([]);
+	});
+
+	it.each([
+		[`用这个就行：${GHP}，下周我换掉`, GHP],
+		[`用这个${GHP}下周我换掉`, GHP],
+		[`用这个就行：${KEY}，下周我换掉`, KEY],
+		[`用这个${KEY}下周我换掉`, KEY],
+		[`キーは${KEY}です`, KEY],
+		[`配置写token=${KEY}就行`, KEY],
+	])("紧贴着文字也认得出，区间只含密钥：%s", (text, key) => {
+		const spans = detectPastedSecrets(text);
+		expect(spans.map((s) => s.value)).toEqual([key]);
+		expect(text.slice(spans[0]?.start, spans[0]?.end)).toBe(key);
+	});
+
+	it("空格隔开的只在 detectEmbeddedTokens 里认，粘贴大段文字不逐个编号来问", () => {
+		const text = `新的 key 是 ${KEY} 下周换`;
+		expect(detectEmbeddedTokens(text).map((s) => s.value)).toEqual([KEY]);
 		expect(detectPastedSecrets(text)).toEqual([]);
 	});
 });

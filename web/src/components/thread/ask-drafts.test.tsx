@@ -1,14 +1,8 @@
 /**
  * 单条提问写到一半的回答：换页卸载后再回来接着写，只回到自己那条提问；自己提交、忽略后用完；在别处作答或过期时能取回文字，
- * 不带到下一条提问上；密码不留、离开前确认。
+ * 不带到下一条提问上。回答只留在本页内存里，哪里都不写。
  */
-import {
-	act,
-	fireEvent,
-	render,
-	renderHook,
-	screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { needsLeaveConfirm } from "../../lib/leave-page";
 import type { ExtensionUiRequest } from "../../omp/types";
@@ -63,7 +57,15 @@ const show = (threadId: string) =>
 	render(<Dock key={threadId} threadId={threadId} />);
 const box = () => screen.getByRole("textbox");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
-const stored = () => sessionStorage.getItem("oryn.askDrafts") ?? "";
+const stored = () =>
+	JSON.stringify([{ ...sessionStorage }, { ...localStorage }]);
+const toComposer = () => screen.queryByRole("button", { name: "放进输入框" });
+/** 刷新、关页面前浏览器会不会问 */
+const unload = () => {
+	const e = new Event("beforeunload", { cancelable: true });
+	window.dispatchEvent(e);
+	return e.defaultPrevented;
+};
 const submit = () =>
 	fireEvent.click(screen.getByRole("button", { name: "提交" }));
 const retry = () =>
@@ -127,13 +129,12 @@ describe.each(["input", "editor", "ask"] as const)("%s 提问", (method) => {
 		expect(realtime.answerUi).toHaveBeenCalledTimes(1);
 		expect(box()).toHaveValue(LONG);
 		expect(box().closest("[inert]")).not.toBeNull();
-		expect(stored()).toContain(LONG);
 		// 收下的广播比回执先到：不说成「在别处作答」
 		setPending(T, []);
 		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
-		expect(stored()).toContain(LONG);
+		expect(unload()).toBe(true);
 		await act(async () => accept());
-		expect(stored()).not.toContain(LONG);
+		expect(unload()).toBe(false);
 		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 	});
 
@@ -149,16 +150,55 @@ describe.each(["input", "editor", "ask"] as const)("%s 提问", (method) => {
 		expect(box().closest("[inert]")).toBeNull();
 		await act(async () => retry());
 		type(`${LONG}改`);
+		// 「重试」发的是上次那份，改写之后不能再给
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		expect(screen.getByTestId("ask-send-status")).toHaveTextContent("改写过");
 		await act(async () => submit());
 		const keys = answer.mock.calls.map((c) => c[2]);
 		expect(keys[1]).toBe(keys[0]);
 		expect(keys[2]).not.toBe(keys[0]);
-		fireEvent.click(screen.getByRole("button", { name: "放进输入框" }));
-		expect(getComposerDraft(T).insert?.text).toBe(`${LONG}改`);
+		expect(screen.getByRole("button", { name: "复制" })).toBeVisible();
+		expect(toComposer()).toBeNull();
 		answer.mockResolvedValue();
 		await act(async () => retry());
 		expect(screen.queryByRole("textbox")).toBeNull();
-		expect(stored()).not.toContain(LONG);
+		expect(unload()).toBe(false);
+	});
+
+	it("没送达后改写、再提交被拒：说明先前那份可能已收下，新写的能取回", async () => {
+		const answer = vi.mocked(realtime.answerUi);
+		answer.mockRejectedValue(failed("timeout"));
+		setPending(T, [request(method)]);
+		show(T);
+		type("先前那份");
+		await act(async () => submit());
+		type(LONG);
+		answer.mockRejectedValue(failed("ui_resolved"));
+		await act(async () => submit());
+		expect(answer.mock.calls.map((c) => JSON.stringify(c[1]))[1]).toContain(
+			LONG,
+		);
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).toHaveTextContent("没能确认");
+	});
+
+	it("等回执期间又改过：收下的是先前那份，改过的留着能取回", async () => {
+		let accept = () => {};
+		vi.mocked(realtime.answerUi).mockReturnValue(
+			new Promise((resolve) => {
+				accept = resolve;
+			}),
+		);
+		setPending(T, [request(method)]);
+		show(T);
+		type("先前那份");
+		submit();
+		type(LONG);
+		await act(async () => accept());
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).toHaveTextContent("之后改写的这份没有交上去");
 	});
 
 	it("别处抢先作答：不算交上了，文字能取回", async () => {
@@ -231,52 +271,42 @@ describe("表单提问", () => {
 		setPending(T, [formReq(VERSION)]);
 		show(T);
 		fireEvent.click(screen.getByRole("radio", { name: "B" }));
-		expect(stored()).toContain(T);
 		setPending(T, []);
 		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
-		expect(stored()).not.toContain(T);
 	});
 
-	it.each([
-		["密码框", `<label>进门用 <input type="password" name="x"></label>`],
-		["题干要密钥", `<label>API Key： <input name="x"></label>`],
-		["题干在前一段", `<p>请输入部署密码：</p><input name="x">`],
-		[
-			"题干在占位文字",
-			`<label>填这里 <input name="x" placeholder="API Key"></label>`,
-		],
-		["字段名是令牌", `<label>填这里 <input name="access_token"></label>`],
-	])("%s：不留草稿、离开先确认、不取回；其余字段照常保留", (_, secret) => {
-		const name = secret.includes("access_token") ? "access_token" : "x";
+	it("密码框：换页还在，取回时先遮住", () => {
+		const secret = `<label>部署密码 <input name="x" type="password"></label>`;
+		const name = "x";
 		setPending(T, [formReq(NOTE + secret)]);
 		const view = show(T);
 		write("note", LONG);
 		write(name, "占位值");
-		expect(needsLeaveConfirm()).toBe(true);
-		expect(stored()).toContain(LONG);
+		expect(needsLeaveConfirm()).toBe(false);
 		expect(stored()).not.toContain("占位值");
 		view.unmount();
 		show(T);
 		expect(field("note")).toHaveValue(LONG);
-		expect(field(name)).toHaveValue("");
-		write(name, "占位值");
+		expect(field(name)).toHaveValue("占位值");
 		setPending(T, []);
-		expect(screen.getByTestId("ask-lost-answer")).not.toHaveTextContent(
-			"占位值",
-		);
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent(LONG);
+		expect(lost).not.toHaveTextContent("占位值");
+		fireEvent.click(screen.getByRole("button", { name: "显示内容" }));
+		expect(lost).toHaveTextContent("占位值");
 	});
 
-	it("题干只是提到密钥：换页还在，但不写进 sessionStorage", () => {
-		setPending(T, [
-			formReq(`<label>密钥放在哪个文件里？ <input name="x"></label>`),
-		]);
-		const view = show(T);
-		write("x", LONG);
-		expect(needsLeaveConfirm()).toBe(false);
-		expect(stored()).not.toContain(LONG);
-		view.unmount();
+	it("没送达后改写：没有「重试」，提交的是新写的", async () => {
+		const answer = vi.mocked(realtime.answerUi);
+		answer.mockRejectedValueOnce(failed("disconnected"));
+		setPending(T, [formReq(NOTE)]);
 		show(T);
-		expect(field("x")).toHaveValue(LONG);
+		write("note", "先前那份");
+		await act(async () => submit());
+		write("note", LONG);
+		expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+		await act(async () => submit());
+		expect(answer.mock.calls[1]?.[1]).toMatchObject({ data: { note: LONG } });
 	});
 });
 
@@ -293,125 +323,40 @@ it("分步提问在别处作答：各题写过的文字按题取回，不替它�
 	expect(lost).toHaveTextContent("发给谁？ 发给自己");
 	expect(realtime.answerUi).not.toHaveBeenCalled();
 	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
-	expect(stored()).not.toContain(LONG);
+	expect(unload()).toBe(false);
 });
 
-describe("要密钥的题带选项，在「其他回答」里填了密钥", () => {
-	const KEY = {
-		id: "k",
-		question: "请输入 API Key",
-		options: [{ label: "跳过" }],
-	};
-	it.each<[string, () => ExtensionUiRequest]>([
-		["单题", () => ({ ...request("ask"), questions: [KEY] }) as never],
-		[
-			"分步",
-			() => ({ ...request("ask"), questions: [KEY, STEPS[0]] }) as never,
-		],
-		[
-			"表单",
-			() =>
-				formReq(`<fieldset><legend>请输入 API Key</legend>
-				<label><input type="radio" name="k" value="skip"> 跳过</label>
-				<label><input type="radio" name="k" value="later"> 以后再说</label></fieldset>`),
-		],
-	])("%s：离开先确认，不留草稿，失效后不显示", (_, make) => {
-		setPending(T, [make()]);
-		const view = show(T);
-		type("占位密钥");
-		expect(needsLeaveConfirm()).toBe(true);
-		expect(stored()).not.toContain("占位密钥");
-		view.unmount();
-		show(T);
-		expect(box()).toHaveValue("");
-		type("占位密钥");
-		setPending(T, []);
-		expect(screen.queryByText(/占位密钥/)).toBeNull();
-	});
-
-	it("只选了选项也不留，离开先确认", () => {
-		setPending(T, [{ ...request("ask"), questions: [KEY] } as never]);
-		show(T);
-		fireEvent.click(screen.getByRole("radio"));
-		expect(needsLeaveConfirm()).toBe(true);
+it("分步提问没送达后回去改写：没有「重试」，汇总页提交的是新写的", async () => {
+	const answer = vi.mocked(realtime.answerUi);
+	answer.mockRejectedValueOnce(failed("disconnected"));
+	setPending(T, [stepsReq()]);
+	show(T);
+	type("先前那份");
+	fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+	type("发给自己");
+	fireEvent.click(screen.getByRole("button", { name: "检查回答" }));
+	await act(async () => submit());
+	expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: /叫什么名字/ }));
+	type(LONG);
+	expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "回到汇总" }));
+	await act(async () => submit());
+	expect(answer.mock.calls[1]?.[1]).toMatchObject({
+		answers: [{ customInput: LONG }, { customInput: "发给自己" }],
 	});
 });
 
-it("刷新页面：读回这个标签页存下的草稿，形状不对的丢弃", async () => {
+it("忽略没送达之后才写的：「重试」会再忽略一次，不再给", async () => {
+	vi.mocked(realtime.answerUi).mockRejectedValue(failed("disconnected"));
 	setPending(T, [request("editor")]);
 	show(T);
+	await act(async () =>
+		fireEvent.click(screen.getByRole("button", { name: "忽略" })),
+	);
+	expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
 	type(LONG);
-	const saved = JSON.parse(stored());
-	sessionStorage.setItem(
-		"oryn.askDrafts",
-		JSON.stringify({ ...saved, bad: [{ reqId: 1 }], worse: "x" }),
-	);
-	vi.resetModules();
-	// 草稿在模块加载时读回：重新加载一份模块才等于刷新页面，静态导入测不到
-	const fresh = await import("../../state/ask-drafts");
-	const { result } = renderHook(() =>
-		["bad", "worse", T].map((id) => fresh.useAskDrafts(id)),
-	);
-	expect(result.current[0]).toEqual([]);
-	expect(result.current[1]).toEqual([]);
-	expect(result.current[2]?.map(fresh.writtenText)).toEqual([LONG]);
-});
-
-it("题干提到密码的回答：不写盘、刷新前询问；提问没了只能复制或丢弃，不能放进会同步的输入框", async () => {
-	const unload = () => {
-		const e = new Event("beforeunload", { cancelable: true });
-		window.dispatchEvent(e);
-		return e.defaultPrevented;
-	};
-	vi.mocked(realtime.answerUi).mockRejectedValue(failed("timeout"));
-	setPending(T, [request("input", { title: "数据库密码是什么" })]);
-	show(T);
-	expect(unload()).toBe(false);
-	type("占位密钥");
-	expect(stored()).not.toContain("占位密钥");
-	expect(unload()).toBe(true);
-	const toComposer = () => screen.queryByRole("button", { name: "放进输入框" });
-	await act(async () => submit());
-	expect(screen.getByTestId("ask-send-status")).toBeVisible();
-	expect(toComposer()).toBeNull();
-	setPending(T, []);
-	expect(screen.getByTestId("ask-lost-answer")).toHaveTextContent("占位密钥");
-	expect(toComposer()).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "不要了" }));
-	expect(screen.queryByText("占位密钥")).toBeNull();
-	expect(unload()).toBe(false);
-});
-
-/** 刷新：线程状态重来，草稿从 sessionStorage 读回（模块内的副本与它一致）。 */
-it.each([
-	["快照里有这次作答：已收下，不再提示", true],
-	["快照里没有：说明没能确认，文字可取回", false],
-])("提交后、等到回执前刷新。%s", async (_, accepted) => {
-	const answer = vi.mocked(realtime.answerUi);
-	answer.mockRejectedValue(failed("disconnected"));
-	const req = request("editor");
-	setPending(T, [req]);
-	const view = show(T);
-	type(LONG);
-	await act(async () => submit());
-	const key = answer.mock.calls[0]?.[2];
-	view.unmount();
-	resetThreadStores();
-	act(() =>
-		getThreadStore(T).setState({
-			snapshotReceived: true,
-			answeredUi: accepted ? [{ requestId: req.id, key }] : [],
-		}),
-	);
-	show(T);
-	if (accepted) {
-		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
-		expect(stored()).not.toContain(LONG);
-	} else {
-		const lost = screen.getByTestId("ask-lost-answer");
-		expect(lost).toHaveTextContent(LONG);
-		expect(lost).toHaveTextContent("没能确认");
-	}
+	expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
 });
 
 it("提问超时：写的内容留着可取回", async () => {
@@ -444,17 +389,131 @@ it("还没收到快照时不说提问没了；预填内容没改过的不提", (
 	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 });
 
-it("密码不留在卡片之外：离开前要确认，回来是空的，也不显示在取回说明里", () => {
+it("Core 标明是密码的：换页回来还在，取回时先遮住", () => {
 	setPending(T, [request("input", { secret: true })]);
 	const view = show(T);
 	const secret = () =>
 		document.querySelector<HTMLInputElement>("input[type=password]");
 	fireEvent.change(secret() as Element, { target: { value: "占位密码" } });
-	expect(needsLeaveConfirm()).toBe(true);
+	expect(stored()).not.toContain("占位密码");
 	view.unmount();
-	expect(needsLeaveConfirm()).toBe(false);
 	show(T);
-	expect(secret()).toHaveValue("");
+	expect(secret()).toHaveValue("占位密码");
 	setPending(T, []);
-	expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
+	expect(screen.getByTestId("ask-lost-answer")).not.toHaveTextContent(
+		"占位密码",
+	);
+	expect(screen.getByRole("button", { name: "显示内容" })).toBeVisible();
+});
+
+describe("回答只留在内存里", () => {
+	const ANSWER = "482913";
+	const make = {
+		单条: () => request("input"),
+		长文: () => request("editor"),
+		单题: () => request("ask"),
+		分步: () => stepsReq() as ExtensionUiRequest,
+		表单: () => formReq(NOTE),
+	};
+	const fill = () => {
+		for (let i = 1; i <= ANSWER.length; i++) type(ANSWER.slice(0, i));
+	};
+	it.each(Object.entries(make))(
+		"%s：逐字写、提交途中、没送达、别处先答都没写进存储与输入框；只能复制或丢弃",
+		async (name, req) => {
+			const set = vi.spyOn(Storage.prototype, "setItem");
+			let lose = (_: Error) => {};
+			vi.mocked(realtime.answerUi).mockReturnValue(
+				new Promise((_, reject) => {
+					lose = reject;
+				}),
+			);
+			setPending(T, [req()]);
+			show(T);
+			fill();
+			expect(unload()).toBe(true);
+			if (name === "分步") {
+				fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+				type("自己");
+				fireEvent.click(screen.getByRole("button", { name: "检查回答" }));
+			}
+			submit();
+			await act(async () => lose(failed("disconnected")));
+			expect(screen.getByTestId("ask-send-status")).toBeVisible();
+			expect(toComposer()).toBeNull();
+			setPending(T, []);
+			expect(screen.getByTestId("ask-lost-answer")).toHaveTextContent(ANSWER);
+			expect(screen.getByRole("button", { name: "复制" })).toBeVisible();
+			expect(toComposer()).toBeNull();
+			expect(getComposerDraft(T)).toMatchObject({ text: "", insert: null });
+			for (const call of set.mock.calls)
+				expect(call.join(" ")).not.toContain(ANSWER.slice(0, 4));
+			fireEvent.click(screen.getByRole("button", { name: "不要了" }));
+			expect(unload()).toBe(false);
+		},
+	);
+
+	/** 刷新：模块重新加载，只剩 sessionStorage 里的东西。 */
+	async function reload() {
+		vi.resetModules();
+		const drafts = await import("../../state/ask-drafts");
+		const stores = await import("../../state/stores");
+		const { LostAnswers: Lost } = await import("./LostAnswers");
+		const { UiRequestCard: Card } = await import("./UiRequestCard");
+		return { drafts, stores, Lost, Card };
+	}
+	async function submitThenReload() {
+		const req = request("editor");
+		vi.mocked(realtime.answerUi).mockRejectedValue(failed("disconnected"));
+		setPending(T, [req]);
+		const view = show(T);
+		type(ANSWER);
+		await act(async () => submit());
+		const key = vi.mocked(realtime.answerUi).mock.calls[0]?.[2] ?? "";
+		expect(JSON.parse(sessionStorage.getItem("oryn.askSent") ?? "")).toEqual({
+			[T]: { [req.id]: key },
+		});
+		view.unmount();
+		return { req, key, ...(await reload()) };
+	}
+
+	it("提交后没等到回执就刷新、快照里有这次作答：不提示，键也清掉", async () => {
+		const { req, key, stores, Lost } = await submitThenReload();
+		stores.getThreadStore(T).setState({
+			snapshotReceived: true,
+			answeredUi: [{ requestId: req.id, key }],
+		});
+		render(<Lost threadId={T} />);
+		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
+		expect(sessionStorage.getItem("oryn.askSent")).toBeNull();
+	});
+
+	it("快照里没有：说明没能确认，没有内容可复制；看过就清掉", async () => {
+		const { stores, Lost } = await submitThenReload();
+		stores.getThreadStore(T).setState({ snapshotReceived: true });
+		render(<Lost threadId={T} />);
+		const lost = screen.getByTestId("ask-lost-answer");
+		expect(lost).toHaveTextContent("没能确认");
+		expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+		expect(sessionStorage.getItem("oryn.askSent")).toBeNull();
+	});
+
+	it("提问还在：说明那次没送达、要重新填写", async () => {
+		const { req, stores, Card } = await submitThenReload();
+		stores
+			.getThreadStore(T)
+			.setState({ snapshotReceived: true, pendingUi: [req] });
+		render(<Card threadId={T} req={req} queued={0} />);
+		expect(box()).toHaveValue("");
+		expect(screen.getByTestId("ask-send-status")).toHaveTextContent(
+			"请重新填写",
+		);
+	});
+
+	it("以前的版本写在 sessionStorage 里的回答：打开页面就删掉", async () => {
+		sessionStorage.setItem("oryn.askDrafts", `{"T-1":"${ANSWER}"}`);
+		await reload();
+		expect(stored()).not.toContain(ANSWER);
+	});
 });

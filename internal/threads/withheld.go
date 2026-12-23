@@ -96,7 +96,7 @@ func withheldScope(threadID string) *string {
 
 // getWithheld 读一个输入框现有的记录。
 func getWithheld(ctx context.Context, q *db.Queries, threadID string) (apigen.WithheldAttachments, error) {
-	out := apigen.WithheldAttachments{Items: []apigen.WithheldAttachment{}, Redactions: []apigen.WithheldRedaction{}}
+	out := apigen.WithheldAttachments{Items: []apigen.WithheldAttachment{}, Redactions: []apigen.WithheldRedaction{}, Recalls: []apigen.WithheldRecall{}}
 	rows, err := q.ListWithheldMarks(ctx, threadID)
 	if err != nil {
 		return out, err
@@ -107,6 +107,9 @@ func getWithheld(ctx context.Context, q *db.Queries, threadID string) (apigen.Wi
 			continue
 		}
 		out.Items = append(out.Items, apigen.WithheldAttachment{Ref: r.Ref, Marks: []string{r.Mark}})
+	}
+	if out.Recalls, err = listRecalls(ctx, q, threadID); err != nil {
+		return out, err
 	}
 	if out.Rev, err = q.GetWithheldRev(ctx); err != nil || len(out.Items) == 0 {
 		return out, err
@@ -225,6 +228,7 @@ func (s *Service) updateWithheld(ctx context.Context, threadID, device string, f
 		return apigen.WithheldAttachments{}, err
 	}
 	s.notifyWithheld(ctx, &w, device)
+	out.Recalls = s.awaitRecall(ctx, threadID)
 	return out, nil
 }
 

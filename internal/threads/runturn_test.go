@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,6 +187,48 @@ func TestTurnFromCore(t *testing.T) {
 	g.th.mu.Unlock()
 }
 
+// Core 算好状态之后、写出之前，刚受理的输入先报了回合：过时的状态不能把它清掉，否则这一整个回合都停不了。之后没再报过的照常按状态对齐。
+func TestStaleStateKeepsTurn(t *testing.T) {
+	g := newStopFixture(t)
+	g.s.refreshState(g.th)
+	ask := g.next(`"get_state"`)
+	g.owner(`{"type":"prompt","message":"one"}`)
+	g.coreTurn("A")
+	g.respond(g.th, ask, true, `{"isStreaming":false,"isSettled":true,"orynTurn":null}`)
+	assert.Equal(t, &apigen.RunningTurn{ID: "A", Text: "one", Verifiable: true}, g.snapshotTurn())
+	turn, err := g.s.RunningTurn(g.ctx, g.th.id)
+	require.NoError(t, err)
+	assert.Equal(t, "A", turn.ID)
+
+	g.s.refreshState(g.th)
+	g.respond(g.th, g.next(`"get_state"`), true, `{"isStreaming":true,"orynTurn":"B"}`)
+	assert.Equal(t, "B", g.turn())
+}
+
+// 查询途中报过的回合已经结束，或之后的变化没有收到（丢帧）：都不留下旧标识，下一个回合开始后停得住的是它。
+func TestEndedTurnNotKept(t *testing.T) {
+	const idle = `{"isStreaming":false,"isSettled":true,"orynTurn":null}`
+	g := newStopFixture(t)
+	g.s.refreshState(g.th)
+	ask := g.next(`"get_state"`)
+	g.coreTurn("A")
+	g.coreTurn("")
+	g.respond(g.th, ask, true, idle)
+	assert.Nil(t, g.snapshotTurn(), "开始又结束了")
+
+	g.s.refreshState(g.th)
+	ask = g.next(`"get_state"`)
+	g.coreTurn("B")
+	g.s.onFramesLost(g.ctx, g.th) // B 结束的那一帧丢了
+	g.respond(g.th, ask, true, `{"isStreaming":true,"orynTurn":"B"}`)
+	g.respond(g.th, g.next(`"get_state"`), true, idle)
+	assert.Nil(t, g.snapshotTurn(), "以丢帧之后重新问到的为准")
+
+	g.coreTurn("C")
+	assert.Equal(t, CodeTurnChanged, errCode(g.s.Command(g.ctx, g.th.id, []byte(`{"type":"abort","orynTurn":"B"}`), noReply)))
+	assert.Equal(t, "C", g.turn())
+}
+
 // 旧 Core 丢过帧：缺口里可能换过回合，先前的标识作废。
 func TestOldCoreTurnLostOnGap(t *testing.T) {
 	g := newStopFixture(t)
@@ -322,11 +365,47 @@ func TestForcedStopNotResent(t *testing.T) {
 func TestHeldAbortAndPromptBecomesFollowUp(t *testing.T) {
 	g := newStopFixture(t)
 	g.th.mu.Lock()
-	g.s.queueReleasedLocked(g.th, []byte(`{"type":"abort_and_prompt","message":"m","orynHeld":false,"orynHoldId":"hld_1"}`), nil, false)
+	g.th.swapHeld = []*heldCmd{{frame: []byte(`{"type":"abort_and_prompt","message":"m","orynHeld":true,"orynHoldId":"hld_1"}`), p: &pendingCmd{cmdType: "abort_and_prompt"}}}
+	g.s.releaseHeldLocked(g.ctx, g.th)
 	g.th.mu.Unlock()
 	f := recvFrame(t, g.a)
 	assert.Contains(t, f, `"type":"prompt"`)
 	assert.Contains(t, f, `"streamingBehavior":"followUp"`)
+}
+
+// 带回合标识的停止只停那个回合：附件还在投递的那条不受影响，重启后照样送。
+func TestBoundStopLeavesWaiting(t *testing.T) {
+	g := newStopFixture(t)
+	g.s.SetAttachments(&stubAttachments{deliver: func(ctx context.Context, _ []string) ([]DeliveredAttachment, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}})
+	g.coreTurn("A")
+	g.attachment(attPlain, &g.th.id)
+	g.sendKeyed(g.th.id, "bound-key-1", `{"type":"prompt","message":"排着的","streamingBehavior":"followUp","orynAttachments":["`+attPlain+`"]}`, noReply)
+	require.Equal(t, []string{"bound-key-1"}, g.waitingKeys(g.th.id))
+	require.NoError(t, g.s.Command(g.ctx, g.th.id, json.RawMessage(`{"type":"abort","orynTurn":"A"}`), nil))
+	assert.Contains(t, recvFrame(t, g.a), `"abort"`)
+	assert.Equal(t, []string{"bound-key-1"}, g.waitingKeys(g.th.id))
+
+	f2 := g.restart()
+	f2.s.SetAttachments(&stubAttachments{deliver: func(context.Context, []string) ([]DeliveredAttachment, error) {
+		return []DeliveredAttachment{{ID: attPlain, Path: "/tmp/p.png", Mime: "image/png", Size: 1}}, nil
+	}})
+	th2, err := f2.s.get(f2.ctx, g.th.id)
+	require.NoError(t, err)
+	a := onProc(th2, "bootA.1", f2.s)
+	assert.Contains(t, recvUntil(t, a, "排着的"), "/tmp/p.png")
+	assert.Empty(t, f2.copies(g.th.id))
+}
+
+func recvUntil(t *testing.T, a *agentConn, text string) string {
+	t.Helper()
+	for {
+		if f := recvFrame(t, a); strings.Contains(f, text) {
+			return f
+		}
+	}
 }
 
 // 助手的停止同样只对它说的回合生效，并等到 agent 的答复；agent 不能核对时它不能强制。

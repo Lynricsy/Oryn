@@ -72,7 +72,8 @@ func (e *tokenEnv) principal() auth.Principal {
 	_, tok, err := e.auth.CreateAccessToken(e.ctx, auth.AccessTokenInput{Name: "ci",
 		Scopes: auth.ScopeThreadsWrite | auth.ScopeThreadsMetaRead | auth.ScopeThreadsContentsRead, ExpiresIn: auth.AccessTokenDefaultTTL})
 	require.NoError(e.t, err)
-	p, ok := auth.AccessTokenByToken(e.ctx, e.st, tok)
+	p, ok, err := auth.AccessTokenByToken(e.ctx, e.st, tok)
+	require.NoError(e.t, err)
 	require.True(e.t, ok)
 	require.Equal(e.t, auth.KindToken, p.Kind)
 	return p

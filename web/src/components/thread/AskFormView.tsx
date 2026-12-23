@@ -50,12 +50,7 @@ import type {
 	ExtensionUiRequestOf,
 	ExtensionUiResponse,
 } from "../../omp/types";
-import {
-	type AskField,
-	secrecyOf,
-	useAskDraft,
-	withOptions,
-} from "../../state/ask-drafts";
+import { type AskField, useAskDraft } from "../../state/ask-drafts";
 import { indexStore, peekThreadStore, useThread } from "../../state/stores";
 import { ImageViewer } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
@@ -916,35 +911,18 @@ function FormBlockView({
 	}
 }
 
-/** 一个表单字段在草稿里的样子。没有「其他」输入框的选项类字段填不进密钥，至多不写进磁盘。 */
+/** 一个表单字段在草稿里的样子。 */
 function draftFieldOf(
 	doc: AskFormDoc,
 	field: AskFormField,
 	index: number,
 ): AskField {
-	const prompts = fieldPrompts(doc, field);
-	const label = prompts[0] ?? field.name;
-	const secrecy = withOptions(
-		secrecyOf(
-			...prompts,
-			field.name,
-			field.kind === "text" ? field.placeholder : "",
-		),
-		field.kind === "choice"
-			? field.options.map((o) => richNodesToPlainText(o.label))
-			: [],
-	);
 	return {
 		id: field.name,
 		index,
-		label,
+		label: fieldPrompts(doc, field)[0] ?? field.name,
 		from: field.kind === "text" ? field.value : "",
-		secrecy:
-			field.kind === "text" && field.type === "password"
-				? "secret"
-				: field.kind === "choice" && !field.other && secrecy === "secret"
-					? "memory"
-					: secrecy,
+		secret: field.kind === "text" && field.type === "password",
 	};
 }
 
@@ -1039,7 +1017,6 @@ export function AskFormBody({
 			noValidate
 			data-testid="ask-form"
 			data-ask-source={doc.source}
-			// 内容在草稿里；不留草稿的密码、密钥字段另由 `useAskDraft` 登记，离开前会确认
 			data-draft-kept=""
 			className="flex min-h-0 flex-1 flex-col"
 			onKeyDown={(e) => {

@@ -213,7 +213,11 @@ func (s *Service) threadTool(ctx context.Context, c toolCtx) (any, error) {
 			return nil, err
 		}
 		summary = "nothing stopped"
-		return map[string]any{"stopped": false, "running": turn}, nil
+		res := map[string]any{"stopped": false, "running": turn}
+		if turn == nil {
+			s.noteWaiting(ctx, t.ID, res)
+		}
+		return res, nil
 	}
 	if err = s.allowMutate(c); err != nil {
 		return nil, err

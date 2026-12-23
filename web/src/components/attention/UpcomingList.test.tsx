@@ -8,6 +8,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionUpcoming } from "../../lib/attention";
 import { MockServer } from "../../mock/server";
+import { shellDialogStore } from "../../state/shell-dialog";
+import { ShellDialogs } from "../layout/ShellDialogs";
 import { UpcomingList } from "./UpcomingList";
 
 const NOW = new Date(2026, 11, 5, 8, 0).getTime();
@@ -54,7 +56,10 @@ function mount(ui: React.ReactNode) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return render(
 		<QueryClientProvider client={qc}>
-			<MemoryRouter>{ui}</MemoryRouter>
+			<MemoryRouter>
+				{ui}
+				<ShellDialogs />
+			</MemoryRouter>
 		</QueryClientProvider>,
 	);
 }
@@ -74,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.unstubAllGlobals();
+	shellDialogStore.setState({ dialog: null });
 });
 
 const kinds = () =>

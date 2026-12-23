@@ -204,6 +204,14 @@ type orbRequest struct {
 // orbDo 向线程 t 的 orb 发一次 orbd 本机 API 请求：先确认 orb 可用（必要时唤醒，至多 r.wait），Runner 线程带
 // 工作目录头。非 2xx 应答转成 orbd 给的错误码；成功时调用方负责关闭 Body。
 func (s *Service) orbDo(ctx context.Context, m Machines, t db.Thread, r orbRequest) (*http.Response, error) {
+	if r.method != http.MethodGet {
+		cur, done, err := m.BeginThreadWrite(ctx, *t.OrbID, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		t = cur
+	}
 	return s.orbDoAt(ctx, m, *t.OrbID, t.Cwd, r)
 }
 

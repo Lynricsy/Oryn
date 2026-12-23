@@ -27,7 +27,11 @@ func defaultSettings() settingsRow {
 
 // loadSettings 读设置行；没有时返回缺省值。
 func (s *Service) loadSettings(ctx context.Context) (settingsRow, error) {
-	row, err := s.st.Q.GetResearchSettings(ctx)
+	return readSettings(ctx, s.st.Q)
+}
+
+func readSettings(ctx context.Context, q *db.Queries) (settingsRow, error) {
+	row, err := q.GetResearchSettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return defaultSettings(), nil
 	}
@@ -127,25 +131,34 @@ func (s *Service) Settings(ctx context.Context) (apigen.ResearchSettingsEnvelope
 // PutSettings 整体改写设置。总开关由关变开且还没有挖掘起点时，从现在起算（只挖掘之后有新消息的对话）。保存后刷新
 // 出站策略（研究可用的 MCP 工具）、模型或思考档位变化时改研究员的模型与档位，并唤醒引擎。
 func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (apigen.ResearchSettingsEnvelope, error) {
+	return s.EditSettings(ctx, func(set *apigen.ResearchSettings) error {
+		*set = in
+		return nil
+	})
+}
+
+// settingsParams 校验设置并转成写库的参数。
+func settingsParams(in apigen.ResearchSettings, now int64) (db.UpsertResearchSettingsParams, error) {
+	var none db.UpsertResearchSettingsParams
 	if in.DailyUsd < dailyUSDMin || in.DailyUsd > dailyUSDMax {
-		return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("dailyUsd must be between %g and %g", dailyUSDMin, dailyUSDMax))
+		return none, errInvalid(fmt.Sprintf("dailyUsd must be between %g and %g", dailyUSDMin, dailyUSDMax))
 	}
 	if utf8.RuneCountInString(in.Preferences) > prefsMax {
-		return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("preferences must be at most %d characters", prefsMax))
+		return none, errInvalid(fmt.Sprintf("preferences must be at most %d characters", prefsMax))
 	}
 	tools := map[string][]string{}
 	for server, names := range in.McpTools {
 		if strings.TrimSpace(server) == "" {
-			return apigen.ResearchSettingsEnvelope{}, errInvalid("mcpTools server names must not be empty")
+			return none, errInvalid("mcpTools server names must not be empty")
 		}
 		if len(names) > mcpToolsPerServer {
-			return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("at most %d tools per server", mcpToolsPerServer))
+			return none, errInvalid(fmt.Sprintf("at most %d tools per server", mcpToolsPerServer))
 		}
 		seen := map[string]bool{}
 		var keep []string
 		for _, n := range names {
 			if n == "" || utf8.RuneCountInString(n) > mcpToolNameMax {
-				return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("tool names must be 1-%d characters", mcpToolNameMax))
+				return none, errInvalid(fmt.Sprintf("tool names must be 1-%d characters", mcpToolNameMax))
 			}
 			if !seen[n] {
 				seen[n] = true
@@ -158,12 +171,12 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (
 	}
 	toolsJSON, err := json.Marshal(tools)
 	if err != nil {
-		return apigen.ResearchSettingsEnvelope{}, err
+		return none, err
 	}
 	var model *string
 	if in.Model != nil {
 		if in.Model.Provider == "" || in.Model.ID == "" {
-			return apigen.ResearchSettingsEnvelope{}, errInvalid("model must have provider and id")
+			return none, errInvalid("model must have provider and id")
 		}
 		m := in.Model.Provider + "/" + in.Model.ID
 		model = &m
@@ -172,34 +185,49 @@ func (s *Service) PutSettings(ctx context.Context, in apigen.ResearchSettings) (
 	if in.ThinkingLevel != nil {
 		if v := strings.TrimSpace(*in.ThinkingLevel); v != "" {
 			if !agentcfg.ValidThinkingLevel(v) {
-				return apigen.ResearchSettingsEnvelope{}, errInvalid(fmt.Sprintf("invalid thinkingLevel %q", v))
+				return none, errInvalid(fmt.Sprintf("invalid thinkingLevel %q", v))
 			}
 			thinking = &v
 		}
 	}
-	prev, err := s.loadSettings(ctx)
-	if err != nil {
-		return apigen.ResearchSettingsEnvelope{}, err
-	}
-	now := s.now().UnixMilli()
-	err = s.st.Q.UpsertResearchSettings(ctx, db.UpsertResearchSettingsParams{
+	return db.UpsertResearchSettingsParams{
 		Enabled: b2i(in.Enabled), Web: b2i(in.Web), Mine: b2i(in.Mine), Internal: b2i(in.Internal), Mcp: b2i(in.Mcp),
 		Model: model, ThinkingLevel: thinking, DailyUsd: float64(in.DailyUsd), Preferences: in.Preferences,
 		McpTools: string(toolsJSON), UpdatedAt: now,
-	})
-	if err != nil {
-		return apigen.ResearchSettingsEnvelope{}, err
-	}
-	if in.Enabled && prev.Enabled == 0 && prev.MineSince == nil {
-		if err := s.st.Q.SetResearchMineSince(ctx, db.SetResearchMineSinceParams{Since: &now, UpdatedAt: now}); err != nil {
-			return apigen.ResearchSettingsEnvelope{}, err
+	}, nil
+}
+
+// EditSettings 在一个事务里读出现值、交给 edit 修改、校验后写回（后续动作同 PutSettings）；别处同时改的其它字段不受影响。
+func (s *Service) EditSettings(ctx context.Context, edit func(*apigen.ResearchSettings) error) (apigen.ResearchSettingsEnvelope, error) {
+	now := s.now().UnixMilli()
+	var prev settingsRow
+	var next db.UpsertResearchSettingsParams
+	if err := s.st.Tx(ctx, func(q *db.Queries) (err error) {
+		if prev, err = readSettings(ctx, q); err != nil {
+			return err
 		}
+		in := settingsToAPI(prev)
+		if err = edit(&in); err != nil {
+			return err
+		}
+		if next, err = settingsParams(in, now); err != nil {
+			return err
+		}
+		if err = q.UpsertResearchSettings(ctx, next); err != nil {
+			return err
+		}
+		if next.Enabled == 1 && prev.Enabled == 0 && prev.MineSince == nil {
+			return q.SetResearchMineSince(ctx, db.SetResearchMineSinceParams{Since: &now, UpdatedAt: now})
+		}
+		return nil
+	}); err != nil {
+		return apigen.ResearchSettingsEnvelope{}, err
 	}
 	if err := s.cfg.Host.RefreshPolicy(ctx); err != nil {
 		slog.Warn("research: 刷新协调宿主的出站策略失败", "err", err)
 	}
-	if deref(prev.Model) != deref(model) || deref(prev.ThinkingLevel) != deref(thinking) {
-		if err := s.cfg.Host.SetResearcherModel(ctx, deref(model), deref(thinking)); err != nil {
+	if deref(prev.Model) != deref(next.Model) || deref(prev.ThinkingLevel) != deref(next.ThinkingLevel) {
+		if err := s.cfg.Host.SetResearcherModel(ctx, deref(next.Model), deref(next.ThinkingLevel)); err != nil {
 			slog.Warn("research: 改研究员的模型失败", "err", err)
 		}
 	}

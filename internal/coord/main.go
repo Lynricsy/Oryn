@@ -424,7 +424,8 @@ const (
 	inboxBatch = 20
 	// inboxReplyMax 是每项回复的字数上限。
 	inboxReplyMax = 4000
-	// inboxRetryEvery 是 Run 循环重试未投递收件的间隔；inboxMaxAge 之前的未投递收件丢弃，已投递的也在那之后删除。
+	// inboxRetryEvery 是 Run 循环重试未投递收件的间隔；超过 inboxMaxAge 仍未投递的算迟到（见 inbox_late.go），每日回顾的
+	// 过期作废，已投递的在那之后删除。
 	inboxRetryEvery = time.Minute
 	inboxMaxAge     = 24 * time.Hour
 )
@@ -438,6 +439,8 @@ type inboxState struct {
 	stop    func()
 	retry   func()
 	sending map[string]bool
+	// lateSince 是最近一次开始重试迟到收件的时间（botMain.sendMu 保护，见 scanInbox）。
+	lateSince time.Time
 }
 
 // PostToMain 收下一次交给助手的运行结果（定时与 GitHub 触发规则的 HandOff 回调）：写进 assistant_inbox（bot_id = 交给的
@@ -504,6 +507,7 @@ type inboxItem struct {
 	Outcome  string `json:"outcome"`
 	Reply    string `json:"reply,omitempty"`
 	Error    string `json:"error,omitempty"`
+	lateMark
 }
 
 // flushInbox 逐个 Bot 投递待投收件（flushBotInbox）：有待投收件的 Bot，加上内存里有状态的 Bot（复位受限的一段）。
@@ -534,12 +538,12 @@ func (s *Service) inboxBots(ctx context.Context) []string {
 // 标为已投递（inboxAck）；还有剩余就再排一次。第一组受限时只投给受限的主线 agent（sendRestricted），投不出去时跳到其后
 // 第一个不受限的组，不被堵住，但只投给仍在跑的完整 agent（受限切换已开始时，排队的消息会交给随后以受限 Profile 起来的
 // agent）；不受限的组在受限投递在途时等它结束，受限的一段结束后也要等受限 agent 停下。宿主不可用、投递失败或 agent
-// 拒收时收件原样留着，由 Run 循环每分钟重试；已交出、等应答的行跳过。持这个 Bot 的 sendMu（别的 Bot 不受影响），
+// 拒收时收件原样留着，由 Run 循环每分钟重试（迟到的放慢，见 scanInbox）；已交出、等应答的行跳过。持这个 Bot 的 sendMu（别的 Bot 不受影响），
 // 调 s.th.* 时不持 s.mu。
 func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 	bm.sendMu.Lock()
 	defer bm.sendMu.Unlock()
-	rows, err := s.st.Q.ListPendingAssistantInboxForBot(ctx, db.ListPendingAssistantInboxForBotParams{BotID: bm.botID, Lim: inboxScan})
+	rows, err := s.scanInbox(ctx, bm)
 	if err != nil {
 		slog.Warn("coord: 读取主线收件失败", "bot", bm.botID, "err", err)
 		return
@@ -695,7 +699,7 @@ func (s *Service) groupText(ctx context.Context, g *inboxGroup) string {
 	case "research":
 		return s.researchText(ctx, g)
 	case inboxSuggestion:
-		return suggestionText(g.rows[0])
+		return suggestionText(g.rows[0]) + s.lateNote(g.rows[0])
 	case inboxRecap:
 		// 回顾收件的正文就是整条自动消息（PostRecap / PostRecapPaused 拼好），每条单独一组
 		return g.rows[0].Body
@@ -707,7 +711,7 @@ func (s *Service) groupText(ctx context.Context, g *inboxGroup) string {
 func (s *Service) automationText(ctx context.Context, rows []db.AssistantInbox) string {
 	items := make([]inboxItem, 0, len(rows))
 	for _, r := range rows {
-		it := inboxItem{Kind: r.Kind, Name: r.SourceName, ThreadID: r.ThreadID, Outcome: r.Outcome, Reply: r.Body}
+		it := inboxItem{Kind: r.Kind, Name: r.SourceName, ThreadID: r.ThreadID, Outcome: r.Outcome, Reply: r.Body, lateMark: s.lateMark(r)}
 		if r.Error != nil {
 			it.Error = *r.Error
 		}
@@ -747,6 +751,10 @@ func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox,
 			bm.sendMu.Lock()
 			if err == nil {
 				s.markInbox(context.Background(), rows)
+				if slices.ContainsFunc(rows, func(r db.AssistantInbox) bool { return s.isLate(r) }) {
+					// 迟到的送到了：接着送剩下的，不必再等一小时
+					bm.inbox.lateSince = s.cfg.Now()
+				}
 			}
 			bm.markSending(rows, false)
 			bm.sendMu.Unlock()
@@ -761,19 +769,20 @@ func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox,
 	}
 }
 
-// retryInbox 是 Run 循环的收件维护：丢弃超过 inboxMaxAge 仍未投递的（记日志）、删除早已投递的，然后在没有待发的
-// 合并定时器时重试投递。
+// retryInbox 是 Run 循环的收件维护：作废过期的每日回顾、删除早已投递的，有迟到的就提醒主人，然后在没有待发的合并
+// 定时器时重试投递。
 func (s *Service) retryInbox(ctx context.Context) {
 	s.expireRestricted(ctx)
 	s.expireProactive()
 	before := s.cfg.Now().Add(-inboxMaxAge).UnixMilli()
-	stale, err := s.st.Q.DeleteStaleAssistantInbox(ctx, before)
+	stale, err := s.st.Q.DeleteStaleRecapInbox(ctx, before)
 	if err != nil && ctx.Err() == nil {
-		slog.Warn("coord: 清理过期主线收件失败", "err", err)
+		slog.Warn("coord: 清理过期的回顾收件失败", "err", err)
 	}
 	for _, r := range stale {
-		slog.Warn("coord: 主线收件超过 24 小时未能投递，已丢弃", "inbox", r.ID, "kind", r.Kind, "source", r.SourceID, "thread", r.ThreadID)
+		slog.Warn("coord: 每日回顾超过 24 小时未能投递，已作废", "inbox", r.ID, "run", r.SourceID, "thread", r.ThreadID)
 	}
+	s.noticeLate(ctx, before)
 	s.expireRecapRows(ctx, stale)
 	if _, err := s.st.Q.DeleteDeliveredAssistantInbox(ctx, &before); err != nil && ctx.Err() == nil {
 		slog.Warn("coord: 删除已投递的主线收件失败", "err", err)

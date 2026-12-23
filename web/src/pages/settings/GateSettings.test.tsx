@@ -1,5 +1,5 @@
 /**
- * 设置 → 守门人（M42）：加载后各分组都在；改模式整体 PUT；工具覆盖写进 `toolRules`、改回「跟随模式」删掉该条；
+ * 设置 → 守门人（M42）：加载后各分组都在；改模式只提交模式；工具覆盖写进 `toolRules`、改回「跟随模式」删掉该条；
  * 400 字段错误落到对应控件；允许说明的增删；未保存的编辑不被另一端的改动覆盖。走 mock 后端。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -12,30 +12,30 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GateSettings as Body } from "../../api/gate-queries";
+import type { GateSettingsPatch as Body } from "../../api/gate-queries";
 import { gateKeys } from "../../api/gate-queries";
 import { MockServer } from "../../mock/server";
 import GateSettings from "./GateSettings";
 
 let server: MockServer;
-let puts: Body[];
-/** 给了时 PUT 直接回这个 400 消息（模拟服务端的字段校验） */
-let rejectPut: string | null;
+let patches: Body[];
+/** 给了时 PATCH 直接回这个 400 消息（模拟服务端的字段校验） */
+let rejectPatch: string | null;
 
 beforeEach(() => {
 	server = new MockServer();
-	puts = [];
-	rejectPut = null;
+	patches = [];
+	rejectPatch = null;
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			const req = input instanceof Request ? input : new Request(input, init);
 			const u = new URL(req.url);
-			if (req.method === "PUT" && u.pathname === "/api/v1/assistant/gate") {
-				puts.push((await req.clone().json()) as Body);
-				if (rejectPut)
+			if (req.method === "PATCH" && u.pathname === "/api/v1/assistant/gate") {
+				patches.push((await req.clone().json()) as Body);
+				if (rejectPatch)
 					return new Response(
-						JSON.stringify({ code: "invalid_request", message: rejectPut }),
+						JSON.stringify({ code: "invalid_request", message: rejectPatch }),
 						{ status: 400, headers: { "Content-Type": "application/json" } },
 					);
 			}
@@ -174,13 +174,14 @@ describe("设置 → 守门人", () => {
 		expect(row).toHaveTextContent("listing the tools: HTTP 502");
 	});
 
-	it("改模式整体 PUT 当前设置", async () => {
+	it("改模式只提交模式，别的设置不动", async () => {
 		mount();
 		await screen.findByText("list_issues");
 		const before = structuredClone(server.gate.settings);
 		fireEvent.click(within(el('[data-gate-mode="ask"]')).getByRole("radio"));
 		await waitFor(() => expect(server.gate.settings.mode).toBe("ask"));
-		expect(puts).toEqual([{ ...before, mode: "ask" }]);
+		expect(patches).toEqual([{ mode: "ask" }]);
+		expect(server.gate.settings).toEqual({ ...before, mode: "ask" });
 		// 预览随模式重算
 		await waitFor(() =>
 			expect(
@@ -196,8 +197,8 @@ describe("设置 → 守门人", () => {
 			screen.getByRole("combobox", { name: "github/create_issue 的覆盖" }),
 			"禁用",
 		);
-		await waitFor(() => expect(puts).toHaveLength(1));
-		expect(puts[0]?.toolRules).toContainEqual({
+		await waitFor(() => expect(patches).toHaveLength(1));
+		expect(patches[0]?.toolRules).toContainEqual({
 			surface: "mcp",
 			target: "github/create_issue",
 			decision: "deny",
@@ -214,11 +215,13 @@ describe("设置 → 守门人", () => {
 			}),
 			"跟随模式",
 		);
-		await waitFor(() => expect(puts).toHaveLength(2));
+		await waitFor(() => expect(patches).toHaveLength(2));
 		expect(
-			puts[1]?.toolRules.some((r) => r.target === "github/merge_pull_request"),
+			patches[1]?.toolRules?.some(
+				(r) => r.target === "github/merge_pull_request",
+			),
 		).toBe(false);
-		expect(puts[1]?.toolRules).toContainEqual({
+		expect(patches[1]?.toolRules).toContainEqual({
 			surface: "mcp",
 			target: "github/create_issue",
 			decision: "deny",
@@ -234,8 +237,8 @@ describe("设置 → 守门人", () => {
 			screen.getByRole("combobox", { name: "发布 Artifact 的覆盖" }),
 			"每次问",
 		);
-		await waitFor(() => expect(puts).toHaveLength(3));
-		expect(puts[2]?.toolRules).toContainEqual({
+		await waitFor(() => expect(patches).toHaveLength(3));
+		expect(patches[2]?.toolRules).toContainEqual({
 			surface: "oryn",
 			target: "publishArtifact",
 			decision: "ask",
@@ -245,14 +248,12 @@ describe("设置 → 守门人", () => {
 	it("400 字段错误显示在对应控件下方", async () => {
 		mount();
 		await screen.findByText("list_issues");
-		rejectPut = "quotaHourly: must be an integer from 1 to 10000";
+		rejectPatch = "quotaHourly: must be an integer from 1 to 10000";
 		const hourly = el('[data-gate-limit="quotaHourly"]');
 		fireEvent.change(hourly, { target: { value: "200" } });
 		fireEvent.click(el('[data-gate-save="limits"]'));
-		await waitFor(() => expect(puts).toHaveLength(1));
-		expect(puts[0]?.quotaHourly).toBe(200);
-		// 总上限随整份设置一起写回
-		expect(puts[0]?.totalQuotaHourly).toBe(300);
+		await waitFor(() => expect(patches).toHaveLength(1));
+		expect(patches[0]).toEqual({ quotaHourly: 200 });
 		const msg = await within(hourly.parentElement as HTMLElement).findByRole(
 			"alert",
 		);
@@ -264,13 +265,13 @@ describe("设置 → 守门人", () => {
 		expect(hourly).toHaveValue(200);
 
 		// 工具规则的错误落到那一行
-		rejectPut =
+		rejectPatch =
 			'toolRules[2].target: duplicate rule for mcp "github/search_code"';
 		await choose(
 			screen.getByRole("combobox", { name: "github/search_code 的覆盖" }),
 			"每次问",
 		);
-		await waitFor(() => expect(puts).toHaveLength(2));
+		await waitFor(() => expect(patches).toHaveLength(2));
 		await waitFor(() =>
 			expect(
 				within(toolRow("search_code")).getByRole("alert"),
@@ -301,14 +302,14 @@ describe("设置 → 守门人", () => {
 			"7 天",
 		);
 		fireEvent.click(el('[data-gate-add-button="allow"]'));
-		await waitFor(() => expect(puts).toHaveLength(1));
-		const added = puts[0]?.allowInstructions.at(-1);
+		await waitFor(() => expect(patches).toHaveLength(1));
+		const added = patches[0]?.allowInstructions?.at(-1);
 		expect(added).toMatchObject({
 			text: "可以把周报抄送给 lee@partner.example。",
 			createdAt: 0,
 		});
 		expect(added?.expiresAt).toBeGreaterThan(Date.now() + 6 * 86_400_000);
-		expect(puts[0]?.allowInstructions).toHaveLength(3);
+		expect(patches[0]?.allowInstructions).toHaveLength(3);
 		await screen.findByText("可以把周报抄送给 lee@partner.example。");
 		expect(input).toHaveValue("");
 
@@ -317,8 +318,8 @@ describe("设置 → 守门人", () => {
 				name: "删除「每周报告可以发给 partner.example 的地址。」",
 			}),
 		);
-		await waitFor(() => expect(puts).toHaveLength(2));
-		expect(puts[1]?.allowInstructions.map((a) => a.text)).toEqual([
+		await waitFor(() => expect(patches).toHaveLength(2));
+		expect(patches[1]?.allowInstructions?.map((a) => a.text)).toEqual([
 			"早间简报可以在主线之外给我发一封邮件摘要。",
 			"可以把周报抄送给 lee@partner.example。",
 		]);
@@ -330,7 +331,7 @@ describe("设置 → 守门人", () => {
 		expect(server.gate.settings.allowInstructions).toHaveLength(2);
 	});
 
-	it("另一端改了设置：查询失效重拉，未保存的编辑不被覆盖，保存时并进最新值", async () => {
+	it("另一端改了设置：查询失效重拉，未保存的编辑不被覆盖，保存只动这一组", async () => {
 		const qc = mount();
 		await screen.findByText("list_issues");
 		const env = el('[data-gate-field="environment"]');
@@ -345,10 +346,12 @@ describe("设置 → 守门人", () => {
 		);
 		expect(env).toHaveValue("只在工作日处理邮件。");
 		fireEvent.click(el('[data-gate-save="about"]'));
-		await waitFor(() => expect(puts).toHaveLength(1));
-		expect(puts[0]).toMatchObject({
-			mode: "ask",
-			environment: "只在工作日处理邮件。",
-		});
+		await waitFor(() => expect(patches).toHaveLength(1));
+		await waitFor(() =>
+			expect(server.gate.settings).toMatchObject({
+				mode: "ask",
+				environment: "只在工作日处理邮件。",
+			}),
+		);
 	});
 });

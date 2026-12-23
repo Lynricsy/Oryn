@@ -135,8 +135,11 @@ describe("FilesPanel", () => {
 		const other = draftKey(`orb:${ORB}`, `${REPO}/src/main.ts`);
 		act(() => editDraft(other, "y", { text: "x" }));
 		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
+		// 标签是异步加载后才出现的：机器忙时这一刻面板的 effect 可能还没跑，未保存标记会晚一点登记
 		act(() => editDraft(key, "y", { text: "x" }));
-		expect(uiStore.getState().fileDirty["T-dirty"]).toBe(true);
+		await waitFor(() =>
+			expect(uiStore.getState().fileDirty["T-dirty"]).toBe(true),
+		);
 		act(() => discardDraft(key));
 		expect(uiStore.getState().fileDirty["T-dirty"]).toBeUndefined();
 		act(() => editDraft(key, "y", { text: "x" }));

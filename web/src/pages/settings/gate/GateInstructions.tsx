@@ -1,5 +1,5 @@
 /**
- * 守门人设置 → 允许说明 / 禁止说明（M42）。两类都是逐条增删即保存（整体 PUT），每条 ≤500 字、各 ≤50 条。
+ * 守门人设置 → 允许说明 / 禁止说明（M42）。两类都是逐条增删即保存（在服务端最新的列表上增删），每条 ≤500 字、各 ≤50 条。
  * - 允许说明：每条显示添加时间、绑定的定时（经定时查询取名字；只对该定时触发的回合生效）与有效期，可改有效期或删除；
  *   新加的可选有效天数（`expiresAt` = 现在 + N 天，缺省不过期）。
  * - 禁止说明：命中即先问主人，不是硬禁（硬禁用工具表的「禁用」）。
@@ -36,6 +36,10 @@ const DAY = 86_400_000;
 /** 有效期选项：不过期或 N 天。 */
 const EXPIRY = ["never", "1", "7", "30", "90"] as const;
 type Expiry = (typeof EXPIRY)[number];
+
+/** 服务端按「说明 + 绑定的定时」去重，列表在别处变过时据此找到同一条。 */
+const isSame = (a: GateAllowInstruction, b: GateAllowInstruction) =>
+	a.text === b.text && a.scheduleId === b.scheduleId;
 
 /** 选项对应的 `expiresAt`（不过期为 undefined）。 */
 function expiresAtOf(e: Expiry): number | undefined {
@@ -90,43 +94,41 @@ export function GateInstructions({
 			const exp = expiresAtOf(expiry);
 			save(
 				"allow",
-				{
+				(latest) => ({
 					allowInstructions: [
-						...current.allowInstructions,
+						...latest.allowInstructions,
 						{ text: v, createdAt: 0, ...(exp ? { expiresAt: exp } : {}) },
 					],
-				},
+				}),
 				done,
 			);
 		} else {
 			save(
 				"block",
-				{ blockInstructions: [...current.blockInstructions, v] },
+				(latest) => ({ blockInstructions: [...latest.blockInstructions, v] }),
 				done,
 			);
 		}
 	};
-	const remove = (i: number) =>
-		kind === "allow"
-			? save("allow", {
-					allowInstructions: current.allowInstructions.filter(
-						(_, j) => j !== i,
+	const remove = (text: string, item: GateAllowInstruction | undefined) =>
+		item
+			? save("allow", (latest) => ({
+					allowInstructions: latest.allowInstructions.filter(
+						(a) => !isSame(a, item),
 					),
-				})
-			: save("block", {
-					blockInstructions: current.blockInstructions.filter(
-						(_, j) => j !== i,
-					),
-				});
-	const setRowExpiry = (i: number, e: Expiry) => {
+				}))
+			: save("block", (latest) => ({
+					blockInstructions: latest.blockInstructions.filter((v) => v !== text),
+				}));
+	const setRowExpiry = (item: GateAllowInstruction, e: Expiry) => {
 		const exp = expiresAtOf(e);
-		save("allow", {
-			allowInstructions: current.allowInstructions.map((a, j) => {
-				if (j !== i) return a;
+		save("allow", (latest) => ({
+			allowInstructions: latest.allowInstructions.map((a) => {
+				if (!isSame(a, item)) return a;
 				const { expiresAt: _, ...rest } = a;
 				return exp ? { ...rest, expiresAt: exp } : rest;
 			}),
-		});
+		}));
 	};
 
 	const allowMeta = (a: GateAllowInstruction) => {
@@ -198,7 +200,7 @@ export function GateInstructions({
 														})),
 													]}
 													onChange={(e) => {
-														if (e !== "keep") setRowExpiry(i, e);
+														if (e !== "keep") setRowExpiry(a, e);
 													}}
 												/>
 											)}
@@ -208,7 +210,7 @@ export function GateInstructions({
 												size={14}
 												disabled={busy}
 												label={t("gateSettings.removeNamed", { text: v })}
-												onClick={() => remove(i)}
+												onClick={() => remove(v, a)}
 											/>
 										</>
 									}

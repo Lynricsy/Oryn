@@ -138,6 +138,8 @@ type fakeCP struct {
 
 	// extra 先于内置方法处理 orbd 发来的请求（M9 线程 / 定时方法）；ok=false 表示不处理。
 	extra func(method string, params json.RawMessage) (res any, ok bool, err error)
+	// extraNotify 先于内置方法处理 orbd 发来的通知（仍记入 notifs）；返回 false 表示不处理。
+	extraNotify func(method string, params json.RawMessage) bool
 }
 
 func newFakeCP(t *testing.T) *fakeCP { return newFakeCPWith(t, false) }
@@ -196,7 +198,7 @@ func (cp *fakeCP) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	sess, err := link.Accept(w, r, func(_ *http.Request, tok string) error {
 		if want, _ := cp.token.Load().(string); tok != want {
-			return errors.New("bad token")
+			return link.ErrUnauthorized
 		}
 		return nil
 	})
@@ -345,8 +347,13 @@ func (cp *fakeCP) onRequest(_ context.Context, method string, params json.RawMes
 
 func (cp *fakeCP) onNotify(_ context.Context, method string, params json.RawMessage) {
 	cp.mu.Lock()
-	defer cp.mu.Unlock()
 	cp.notifs = append(cp.notifs, notif{method, append(json.RawMessage(nil), params...)})
+	cp.mu.Unlock()
+	if cp.extraNotify != nil && cp.extraNotify(method, params) {
+		return
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
 	switch method {
 	case "hello":
 		cp.hellos++

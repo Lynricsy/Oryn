@@ -1,6 +1,6 @@
 -- name: InsertRecalledMessage :exec
-INSERT INTO recalled_messages (key, thread_id, queue_id, proc, message, frame, created_at)
-VALUES (@key, @thread_id, @queue_id, @proc, @message, @frame, @created_at);
+INSERT INTO recalled_messages (key, thread_id, queue_id, proc, message, frame, send_key, created_at)
+VALUES (@key, @thread_id, @queue_id, @proc, @message, @frame, @send_key, @created_at);
 
 -- name: ListRecalledMessages :many
 SELECT * FROM recalled_messages WHERE thread_id = @thread_id ORDER BY created_at, key;

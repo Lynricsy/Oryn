@@ -144,8 +144,16 @@ func (s *Service) pumpToOrb(c *deskConn, desk net.Conn) {
 		if err != nil {
 			return
 		}
+		done, err := s.o.BeginWrite(c.ctx, c.key.OrbID)
+		if err != nil {
+			// 更换环境：输入没有送达，由客户端重连（换完后连到新 orb）
+			c.closeWith(closeUnavailable, "orb_unavailable")
+			return
+		}
 		s.o.TouchUserCoalesced(c.ctx, c.key.OrbID)
-		if _, err := desk.Write(data); err != nil {
+		_, err = desk.Write(data)
+		done()
+		if err != nil {
 			return
 		}
 	}
