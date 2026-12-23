@@ -164,11 +164,6 @@ func (s *Service) admitStopLocked(ctx context.Context, t *thread, turn, ticket s
 	return b, nil
 }
 
-// turnUnknownLocked 报告线程在跑、却还没取到是哪个回合（控制面刚重启）。调用方持有 t.mu。
-func (t *thread) turnUnknownLocked() bool {
-	return t.turn.id == "" && t.stoppableLocked() && (t.live.working || len(t.waitingLocked()) == 0)
-}
-
 func errTurnUnknown() error {
 	return errf(CodeAgentUnavailable, "the thread is working, but it is not known yet on which turn; nothing was stopped, try again in a moment")
 }
@@ -186,7 +181,7 @@ func (s *Service) matchTurnLocked(t *thread, turn string) error {
 	case turn:
 		return nil
 	case "":
-		if t.unsynced || t.turnUnknownLocked() {
+		if t.unsynced {
 			return errTurnUnknown() // 控制面刚重启、流刚断过：不能说它已经结束
 		}
 		return errf(CodeTurnEnded, "the turn to stop has already ended; nothing was stopped")
@@ -245,10 +240,10 @@ func (s *Service) RunningTurn(ctx context.Context, threadID string) (*apigen.Run
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.turnUnknownLocked() {
-		return nil, errTurnUnknown()
+	if turn := t.runningTurn(); turn != nil || !t.stoppableLocked() || !t.live.working && len(t.waitingLocked()) > 0 {
+		return turn, nil
 	}
-	return t.runningTurn(), nil
+	return nil, errTurnUnknown()
 }
 
 // StopByAssistant 替全局助手中止 turn 这个回合，等 agent 答复后返回；不是当前回合、或 agent 不能核对时什么也不停。

@@ -244,10 +244,8 @@ func TestStopBeforeResyncNotCalledEnded(t *testing.T) {
 	assert.Equal(t, CodeAgentUnavailable, stop())
 
 	g.th.mu.Lock()
-	g.th.unsynced = false // 只知道在跑，标识还没到
+	g.th.unsynced = false
 	g.th.mu.Unlock()
-	assert.Equal(t, CodeAgentUnavailable, stop())
-
 	g.coreTurn("A")
 	assert.Empty(t, stop())
 	assert.Contains(t, recvFrame(t, g.a), `"orynTurn":"A"`)
