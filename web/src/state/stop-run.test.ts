@@ -57,6 +57,16 @@ describe("停止针对哪一个回合", () => {
 		expect(stopTarget(history(...steps), T + 1_700)).toBeDefined();
 	});
 
+	it("刚结束的一瞬间按结束的那条去核对，由 Core 决定后面有没有续跑可取消", () => {
+		const v = history(
+			[T, undefined],
+			[T + 5_000, turn("A")],
+			[T + 5_100, undefined],
+		);
+		expect(stopTarget(v, T + 5_101)?.id).toBe("A");
+		expect(stopTarget(v, T + 5_100 + TURN_GRACE_MS)).toBeNull();
+	});
+
 	it("自动续跑的间隙里没有歧义，不论刚换过几次都取消排好的下一轮", () => {
 		const v = history(
 			[T, turn("A")],
