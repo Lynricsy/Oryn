@@ -65,6 +65,7 @@ import {
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
 import { uiStore, useUi } from "../../state/ui";
+import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
 import { AttachmentPublishButton } from "../share/AttachmentPublish";
 import { ExportDialog } from "../share/ExportDialog";
@@ -408,6 +409,7 @@ export function ForkDialog({
 							try {
 								const thread = await forkThread(threadId, env, entryId);
 								onClose();
+								closeOnCompact();
 								navigate(`/t/${thread.id}`);
 							} catch (e) {
 								setError(e);

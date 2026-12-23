@@ -22,6 +22,7 @@ import { parseTitleCard } from "../../lib/title";
 import { deleteThread, patchThread } from "../../state/actions";
 import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
+import { closeOnCompact } from "../layout/pane-parts";
 import { describeError, type MenuItem } from "../ui/primitives";
 
 // 线程菜单对话框按需加载，不把 ThreadHeader / Dialogs / ArchiveDialog 拉进冷启动入口
@@ -81,7 +82,10 @@ function openItems(o: {
 			key: "open",
 			icon: "message",
 			label: o.t("contextMenu.open"),
-			onSelect: () => o.navigate(o.to),
+			onSelect: () => {
+				closeOnCompact();
+				o.navigate(o.to);
+			},
 		},
 	];
 	// 两种壳里 window.open 都会跳去系统浏览器，只在网页里给

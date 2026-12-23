@@ -18,6 +18,7 @@ import {
 import { useBackGuard } from "../../lib/back-guard";
 import { confirmAction } from "../../lib/confirm";
 import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
+import { closeOnCompact } from "../layout/pane-parts";
 import { Callout } from "../ui/data";
 import {
 	Button,
@@ -99,6 +100,7 @@ export function SpaceDialog({
 				!settle(draft, () => {
 					onClose();
 					if (!created) return;
+					closeOnCompact();
 					navigate(`/space/${created.id}`);
 				})
 			)
@@ -113,6 +115,7 @@ export function SpaceDialog({
 		if (
 			settle(draft, () => {
 				onClose();
+				closeOnCompact();
 				navigate(`/space/${made.id}`);
 			})
 		)
