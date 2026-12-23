@@ -14,13 +14,16 @@ import (
 //
 // 写连接仍有一次 fsync 免不了：WAL 全部写回后，下一次写入从头复用文件，要先同步新的文件头（断电时防止新旧帧混淆）。
 // 所以攒到 checkpointPages 才写回，减少复用次数。
+//
+// 代价：synchronous=NORMAL 下提交不 fsync，WAL 到写回时才同步。掉电或内核崩溃时，上次同步之后已提交的写入可能丢失（库仍然
+// 一致；只是进程崩溃不会丢），checkpointPages 越大，可能丢的越多。
 const (
 	// checkpointEvery 是查看 WAL 长度的间隔。
 	checkpointEvery = time.Second
 	// checkpointPages 是开始写回的 WAL 页数（每页 4 KiB，合 16 MiB）。
 	checkpointPages = 4096
-	// writerCheckpointPages 是写连接自己做 checkpoint 的页数（合 64 MiB，同 journal_size_limit）：只作兜底，后台一直追不上
-	// 写入或没有在跑时，WAL 不会无限增长。
+	// writerCheckpointPages 是写连接开始自己尝试 checkpoint 的页数（合 64 MiB，同 journal_size_limit）：后台没有在跑时的
+	// 兜底，不是 WAL 的上限。这次尝试同样是 PASSIVE：长读事务会挡住写回与复用，后台正在写回时它直接跳过，WAL 会继续变大。
 	writerCheckpointPages = 16384
 	// checkpointSlow 是值得记一条日志的耗时：正常在几十毫秒内，超过说明磁盘在停顿。
 	checkpointSlow = 5 * time.Second
