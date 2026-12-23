@@ -10,6 +10,7 @@ import { assert, type Device, type Scenario } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
+const GREEN = "green.png";
 const HELD = "没有打码，不会发送";
 const PARTIAL = "另一次打码遮住的地方，这份可能没遮";
 const UNFINISHED = "有一次打码没有画完";
@@ -141,6 +142,10 @@ function imagesOf(d: Device, thread: string): Buffer[] {
 	return images;
 }
 
+/** agent 收到过几张这样的图片。 */
+const countOf = async (d: Device, thread: string, kind: Seen) =>
+	(await received(d, thread)).filter((s) => s === kind).length;
+
 /** agent 收到的用户消息里有没有这段文字。 */
 function heard(d: Device, thread: string, text: string): boolean {
 	return filesUnder(join(d.m.home, ".oryn", "threads", thread)).some(
@@ -269,6 +274,22 @@ async function delivered(d: Device, thread: string, text: string) {
 	await choice.waitFor({ timeout: 3_000 }).then(
 		() => choice.click(),
 		() => undefined,
+	);
+}
+
+/** 拦得太宽同样是错：打过码之后，同一线程里无关的图仍能发到 agent。 */
+async function unrelatedStillSends(d: Device, thread: string) {
+	const { id } = await d.api<{ id: string }>(
+		"POST",
+		`/api/v1/attachments?name=${GREEN}&threadId=${thread}`,
+		await draw(d.page, false),
+	);
+	const before = await countOf(d, thread, "plain");
+	const code = await sendIds(d, thread, [id]);
+	assert(code === "", `无关的图被拦了：${code}`);
+	await until(
+		async () => (await countOf(d, thread, "plain")) > before,
+		"agent 没有收到无关的图",
 	);
 }
 
@@ -473,6 +494,7 @@ export function redactionScenarios(): Scenario[] {
 				await expectSpots(a, thread, ["Z"]);
 				for (const id of [x, y])
 					await refused(a, thread, id, "确认一份把别的副本也放行了");
+				await unrelatedStillSends(a, thread);
 			},
 		},
 		{
@@ -554,6 +576,7 @@ export function redactionScenarios(): Scenario[] {
 				await submit(b);
 				await delivered(b, thread, "all-b");
 				await expectSpots(a, thread, [""]);
+				await unrelatedStillSends(a, thread);
 			},
 		},
 		{
@@ -623,6 +646,7 @@ export function redactionScenarios(): Scenario[] {
 				);
 				assert(imagesOf(a, thread).length === 0, "agent 收到了第一份");
 				await refused(a, thread, x, "撤回之后又能直接发第一份");
+				await unrelatedStillSends(a, thread);
 			},
 		},
 		{
@@ -698,6 +722,7 @@ export function redactionScenarios(): Scenario[] {
 				if (before > 0) await expectSpots(a, thread, ["YZ"]);
 				await refused(a, thread, x, "B 打码之后第一份仍能发送");
 				assert(imagesOf(a, thread).length === before, "打码之后又收到了图片");
+				await unrelatedStillSends(a, thread);
 			},
 		},
 		{
@@ -707,7 +732,8 @@ export function redactionScenarios(): Scenario[] {
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);
 				await attach(a);
-				await synced(a, thread, [NAME]);
+				await attach(a, GREEN, false);
+				await synced(a, thread, [NAME, GREEN]);
 				await a.page.reload();
 				await chip(a, NAME).waitFor();
 				const old = (await draft(a, thread)).state;
@@ -723,7 +749,7 @@ export function redactionScenarios(): Scenario[] {
 				await type(a, "redacted-a");
 				await submit(a);
 				await delivered(a, thread, "redacted-a");
-				await expectReceived(a, thread, ["redacted"]);
+				await expectReceived(a, thread, ["redacted", "plain"]);
 
 				// B 联网后直接发：先收到记录就只发出文字，否则被服务端拒绝、标出原图
 				await b.context.setOffline(false);
@@ -734,7 +760,7 @@ export function redactionScenarios(): Scenario[] {
 						(await chip(b, NAME).getByText(HELD).isVisible()),
 					"B 既没有发出文字，也没有标出原图",
 				);
-				await expectReceived(a, thread, ["redacted"]);
+				await expectReceived(a, thread, ["redacted", "plain"]);
 				assert(
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
 					"服务端没有拒绝原图",
@@ -746,10 +772,15 @@ export function redactionScenarios(): Scenario[] {
 				await conflict(a, thread, old);
 				await a.button("替换当前").first().click();
 				await chip(a, NAME).getByText(HELD).waitFor();
+				const plain = await countOf(a, thread, "plain");
 				await type(a, " replaced-a");
 				await submit(a);
 				await delivered(a, thread, "replaced-a");
-				await expectReceived(a, thread, ["redacted"]);
+				await expectReceived(a, thread, ["redacted", "plain"]);
+				assert(
+					(await countOf(a, thread, "plain")) > plain,
+					"一起放回来的无关图没有发出去",
+				);
 			},
 		},
 		{
@@ -799,10 +830,11 @@ export function redactionScenarios(): Scenario[] {
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);
 				await attach(a);
+				await attach(a, GREEN, false);
 				const layers: string[] = [];
 				let name = NAME;
 				for (const op of [crop, arrow, redact]) {
-					await synced(a, thread, [name]);
+					await synced(a, thread, [name, GREEN]);
 					layers.push((await draft(a, thread)).state);
 					// 刷新后条目来自草稿，替换时不会删掉上传，旧版本一直都在
 					await a.page.reload();
@@ -820,7 +852,7 @@ export function redactionScenarios(): Scenario[] {
 						`第 ${i + 1} 层没有被拒：${code || "发出去了"}`,
 					);
 				}
-				await expectReceived(a, thread, ["redacted"]);
+				await expectReceived(a, thread, ["redacted", "plain"]);
 			},
 		},
 		{
@@ -874,6 +906,7 @@ export function redactionScenarios(): Scenario[] {
 				await submit(b);
 				await delivered(b, thread, "restored-b");
 				await expectReceived(a, thread, ["redacted", "secret"]);
+				await unrelatedStillSends(a, thread);
 			},
 		},
 		{
@@ -999,6 +1032,59 @@ export function redactionScenarios(): Scenario[] {
 					(await received(a, thread)).includes("redacted"),
 					"打码副本没有发出去",
 				);
+			},
+		},
+		{
+			name: "打码：一条消息多张图，打码一张后「回到这里编辑」再发",
+			async run(openDevice) {
+				const a = await openDevice();
+				const thread = await a.newThread();
+				await a.goto(`/t/${thread}`);
+				await attach(a);
+				await attach(a, "cat.png", false);
+				await attach(a, "dog.png", false);
+				await synced(a, thread, [NAME, "cat.png", "dog.png"]);
+				await type(a, "several");
+				await submit(a);
+				await delivered(a, thread, "several");
+				await a.button("打开图片 1").first().click();
+				await a.button("标注副本").click();
+				await canvas(a).waitFor();
+				await redact(a);
+				await finish(a);
+				const secret = await countOf(a, thread, "secret");
+				const plain = await countOf(a, thread, "plain");
+
+				const row = a.page
+					.locator('[class*="group/msg"]')
+					.filter({ hasText: "several" })
+					.first();
+				await row.scrollIntoViewIfNeeded();
+				if (!a.touch) await row.hover();
+				await row.getByRole("button", { name: "消息操作" }).first().click();
+				await a.page.getByRole("menuitem", { name: "回到这里编辑" }).click();
+				await chip(a, NAME).getByText(HELD).waitFor();
+				for (const name of ["cat.png", "dog.png"]) {
+					await chip(a, name).waitFor();
+					assert(
+						!(await chip(a, name)
+							.getByText(/不发送|不会发送/)
+							.isVisible()),
+						`无关的 ${name} 被标成不发送`,
+					);
+				}
+				await type(a, " edited");
+				await submit(a);
+				await delivered(a, thread, " edited");
+				assert(
+					(await countOf(a, thread, "secret")) <= secret,
+					"没遮的原图又送到了 agent",
+				);
+				assert(
+					(await countOf(a, thread, "plain")) === plain + 2,
+					"无关的图没有都送到",
+				);
+				assert((await countOf(a, thread, "redacted")) > 0, "打码副本没有送到");
 			},
 		},
 		{
