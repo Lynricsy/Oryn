@@ -61,6 +61,8 @@ type stopBind struct {
 	turn  string
 	force bool
 	until time.Time
+	// by 是下发它的协调者；零值时按命令的来源记。
+	by Stopper
 	// noted 是写出时替它记下的中止者：agent 答复没有中止时撤掉。
 	noted Stopper
 }
