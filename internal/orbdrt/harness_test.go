@@ -446,7 +446,17 @@ func (l *streamListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127,
 
 // ---- orbd 运行时 ----
 
+// startRuntime 起一个已配置过的 orbd：显示栈与 dockerd 不等 setup.run / resume.run。
 func startRuntime(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
+	t.Helper()
+	rt := startQuiet(t, cp, mutate)
+	rt.dockerdOn.open()
+	rt.desktopOn.open()
+	return rt
+}
+
+// startQuiet 起一个刚连上、还没收到 setup.run / resume.run 的 orbd（保存工作区时唤醒的 orb 就是这样）。
+func startQuiet(t *testing.T, cp *fakeCP, mutate func(*Config)) *Runtime {
 	t.Helper()
 	cfg := Config{
 		URL:             cp.srv.URL,

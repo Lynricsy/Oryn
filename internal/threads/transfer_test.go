@@ -41,7 +41,7 @@ func (w *wsEnv) archiveGone(op db.SwapOp) {
 }
 
 // 两 provider 上完成转移：两个线程（一个已归档）一起改绑到 other provider 上的新 orb；导出 / 导入各一次；Profile 与
-// 出口经 HandOver 从旧 orb 移交；新 orb 沿用身份与全自动、不带快照、不认领预热池；中转归档释放；旧 orb 冻结保留供回滚；
+// 出口经 HandOver 从旧 orb 移交；新 orb 沿用身份与全自动、不带快照、不认领预热池；中转归档释放；旧 orb 停机保留供回滚；
 // OrbSwap.archiveId 在导出完成后给出；之后新 orb 上照常继续会话。
 func TestSwapTransferHappyPath(t *testing.T) {
 	w := newWSEnv(t)
@@ -74,9 +74,7 @@ func TestSwapTransferHappyPath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rb, "旧 orb 保留，可回滚")
 	assert.Equal(t, x, rb.FromOrbID)
-	// 冻结换下的 orb 在 done 提交之后（swapRebind 末尾），waitFinished 看到 done 时可能还没发出
-	require.Eventually(t, func() bool { return slices.Contains(w.o.Pauses(), x+" "+orbs.PauseFreeze) },
-		5*time.Second, 10*time.Millisecond, "换下的 orb 被冻结")
+	assert.Equal(t, orbs.StateStopped, w.orb(x).State, "来源保存之后一直停机")
 	w.sourceKept(x)
 
 	cs := w.creates(v.ID)
@@ -181,7 +179,9 @@ func TestSwapTransferFailures(t *testing.T) {
 			if c.name == "quota" {
 				assert.Equal(t, wsarchive.CodeQuotaExceeded, *w.archive(*op.ArchiveID).ErrorCode)
 			}
-			assert.Equal(t, apigen.ThreadStateIdle, w.view(a).State, "线程不进 error")
+			require.Eventually(t, func() bool { return w.orb(x).State == orbs.StateReady }, 10*time.Second, 10*time.Millisecond,
+				"来源重新唤醒，服务照常起来")
+			w.waitIdle(a) // 不进 error
 
 			w.o.FailExport(nil)
 			w.o.FailImport(nil)
@@ -213,6 +213,31 @@ func TestSwapTransferStoppedSource(t *testing.T) {
 	w.archiveGone(done)
 	w.prompt(a, "after the stopped transfer")
 	w.deliveredOnce(a, "after the stopped transfer")
+}
+
+// 来源先停机再唤醒保存，保存期间停在 connecting、不起 agent（服务同样由 ready 之前的 resume 启动）；目标导入完成之前不进
+// ready，之后到改绑为止来源一直停机：两边都没有东西在保存、导入的同时改内容。
+func TestSwapTransferQuiet(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	var atExport, atImport, srcAtImport string
+	w.o.OnWorkspace(func(op, orbID string) {
+		if op == "export" {
+			atExport = w.orb(orbID).State
+			return
+		}
+		atImport, srcAtImport = w.orb(orbID).State, w.orb(x).State
+	})
+	starts := len(w.o.Starts(a))
+	done := w.waitFinished(w.transfer(x).ID)
+	require.Equal(t, threads.SwapStageDone, done.Stage, "error: %v", done.Error)
+	assert.Equal(t, orbs.StateConnecting, atExport)
+	assert.Equal(t, orbs.StateSettingUp, atImport)
+	assert.Equal(t, orbs.StateStopped, srcAtImport)
+	assert.Equal(t, orbs.StateStopped, w.orb(x).State)
+	require.Eventually(t, func() bool { return len(w.o.Starts(a)) > starts }, 10*time.Second, 10*time.Millisecond)
+	assert.Len(t, w.o.Starts(a), starts+1, "agent 只在新 orb 上起了一次")
 }
 
 // 转移中重启控制面（目标 orb 已建、还没就绪）：续作到 done，只导出一次、只建一台目标 orb，暂持的消息不丢不重。
