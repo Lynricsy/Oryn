@@ -71,7 +71,7 @@ func (s *Server) serviceOp(w http.ResponseWriter, r *http.Request, id, name, op 
 	if !validServiceName(w, name) {
 		return
 	}
-	s.proxyOrb(w, r, id, "/services/"+name+"/"+op, orbProxyOpt{timeout: serviceCallTimeout, maxBody: maxOrbJSONBody})
+	s.proxyOrb(w, r, id, "/services/"+name+"/"+op, orbProxyOpt{write: true, timeout: serviceCallTimeout, maxBody: maxOrbJSONBody})
 }
 
 // GetOrbServiceLog 实现 GET /api/v1/orbs/{id}/services/{name}/log（text/plain，tail 为字节数）。

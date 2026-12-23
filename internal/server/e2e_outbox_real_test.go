@@ -209,7 +209,8 @@ func TestE2EOutboxCoordinatorRealOmp(t *testing.T) {
 }
 
 // 带图的消息在 orb 唤醒途中排着，重启前或重启后其中一张被打了码：续投的那条不带它，文字、另一张图与附件照常恰好送达一次。
-// 已经被 agent 收下、没读到就丢了的，还给主人的那份同样不带它。按模型实际收到的像素判定。
+// 已经被 agent 收下、没读到就丢了的，还给主人的那份同样不带它；重启前刚好已经撤走、还没补发的，由新进程收到去图后的那份。按模型实际收到的
+// 像素判定。
 func TestE2EOutboxWithheldRealOmp(t *testing.T) {
 	for _, when := range []string{"不打码", "重启前打码", "重启后打码", "agent 收下后打码、agent 也没了"} {
 		t.Run(when, func(t *testing.T) {
@@ -248,19 +249,11 @@ func TestE2EOutboxWithheldRealOmp(t *testing.T) {
 					mask()
 				}
 				if lost {
-					require.EventuallyWithT(t, func(c *assert.CollectT) { assert.Len(c, copies(t, r.stack, r.id), 1) }, 60*time.Second, 20*time.Millisecond)
-					noOpen(t, r.stack, r.id)
-					d, err := r.srv.Threads.GetComposerDraft(context.Background(), r.id)
-					require.NoError(t, err)
-					require.Len(t, d.Conflicts, 1, "只有一份")
-					assert.Contains(t, d.Conflicts[0].Text, "看这两张")
-					assert.Contains(t, d.Conflicts[0].State, r.att["green"])
-					assert.NotContains(t, d.Conflicts[0].State, r.att["red"])
 					close(r.llm.gate("main")) // 被打断的首回合自动续跑，放行它
 				} else {
 					require.NoError(t, os.Remove(bin+".hold"))
-					noOpen(t, r.stack, r.id)
 				}
+				noOpen(t, r.stack, r.id)
 				r.idle(r.id)
 				var seen []steerSeen
 				r.llm.mu.Lock()
@@ -270,8 +263,13 @@ func TestE2EOutboxWithheldRealOmp(t *testing.T) {
 					}
 				}
 				r.llm.mu.Unlock()
-				if lost {
-					assert.Empty(t, seen, "第 %d 轮", i)
+				if lost && len(seen) == 0 {
+					d, err := r.srv.Threads.GetComposerDraft(context.Background(), r.id)
+					require.NoError(t, err)
+					require.Len(t, d.Conflicts, 1, "第 %d 轮：只有一份", i)
+					assert.Contains(t, d.Conflicts[0].Text, "看这两张")
+					assert.Contains(t, d.Conflicts[0].State, r.att["green"])
+					assert.NotContains(t, d.Conflicts[0].State, r.att["red"])
 				} else if assert.Len(t, seen, 1, "第 %d 轮", i) {
 					want := []string{"green"}
 					if when == "不打码" {

@@ -1790,6 +1790,7 @@
 			"rebind_failed": "switching the threads failed",
 			"quota_exceeded": "workspace backups reached their total limit",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
+			"no_provider": "the target provider was disabled or removed",
 			"unknown": "unknown reason"
 		},
 		"retry": "Try again…",
@@ -4596,6 +4597,7 @@
 			"threads_changed": "the backup's threads changed during the restore",
 			"rebind_failed": "switching the threads failed",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
+			"no_provider": "the provider was disabled or removed and no default provider is available; the backup is kept, so set a default provider and try again",
 			"unknown": "unknown reason"
 		},
 		"failure": {

@@ -1869,7 +1869,7 @@ snapshots:
   - `archiveId`：`transfer` 在 `export` 完成后给出中转归档，`restore` 为被恢复的备份。
   - `fromOrbId`：被换下的 orb（回滚为被回滚掉的那台）；`toOrbId`：目标，快照热换在 `create_orb` 建出之前省略。
   - `threadIds`：受理时一起搬迁的线程；`cancellable` = `stage = quiesce`。
-  - `errorCode`（`stage = failed`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`（`error` 写明线程与原因）、`threads_changed`（改绑时来源上多出受理时没有的线程）、`rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；M39：`export_failed`、`quota_exceeded`（`transfer` 导出）、`import_failed`（`transfer` / `restore` 导入）、`untrusted_profile`（`restore`）。
+  - `errorCode`（`stage = failed`）：`quiesce_timeout`、`snapshot_failed`、`create_failed`（建 orb 失败、目标 failed / 被删、回滚唤醒旧 orb 失败）、`probe_failed`（`error` 写明线程与原因）、`threads_changed`（改绑时来源上多出受理时没有的线程）、`rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；M39：`export_failed`、`quota_exceeded`（`transfer` 导出）、`import_failed`（`transfer` / `restore` 导入）、`untrusted_profile`（`restore`）、`no_provider`（目标 provider 已停用或删除，`restore` 时也没有可用的默认 provider；备份保留）。
   - `retainUntil`：`stage = done` 时旧 orb 保留到此刻；不保留时省略。
 - `Orb.swap?: OrbSwap`：该 orb 作为来源或目标的未结束搬迁；没有时，若该 orb 参与的最近一次搬迁以它为来源、`stage = failed` 且 `finishedAt` 在 1 小时内，也给出（让发起方看到失败原因；之后有更新的搬迁或超过 1 小时即省略）。
 - `Orb.rollback?: OrbRollback{fromOrbId, until}`：该 orb 是一次可回滚热换的目标（条件同上文「回滚」），`until` 是保留期截止。
@@ -2081,6 +2081,8 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
   - 热换导出（`transfer`）期间的失败不带标记，照常报错。
   - agent.start 在 orb 已经停机 / 冻结 / 失败 / 删除时失败（例如维护唤醒以 `orbd_outdated` 失败、随即停机，作废了就绪事件发出的启动）：不记启动失败，下次唤醒照常启动。
 - **用户活动中止**（`AbortReclaim(orb)`）：`threads` 在 `command`（非只读查询）与 `commandWithAttachments` 入队之前、`Wake` 唤醒之前同步调用，`wake()` 的后台任务里再调一次兜住其余入口（`UIResponse`、建线程挂已有 orb 等）；`Deliver` 经 `command`。只认本进程在跑的回收任务（内存查找）：置 `failed(user_activity)`、删文件、取消任务；之后回收方不让 orb 停机，取消成功且 orb 已就绪时补启动 agent。`transfer` 的导出不受影响。
+- **写入与回收互斥**（`orbs` 的写入口，`writegate.go`）：主人改动 orb 内容的请求经 `orbs.BeginWrite(orb)` 登记，从判定可用之前到拿到应答都算在途，登记后随即取消回收（`threads.CancelReclaim` → `AbortReclaim`）。回收有在途写入时不开始；删盘提交前先 `CloseWrites`（有在途写入就不删）并看回收是否已被取消，提交后 `OpenWrites`，关上期间到来的写入随后看到 `deleting` 的 orb（410）。因此返回成功的写入要么还在原 orb 里，要么在归档里；一直不结束的写入只让这一轮不回收。
+  - 登记写入：`PUT fs/file`、`fs/mkdir|rename|delete`、`git/stage|unstage`、`sync/prepare`、服务启停、助手与协调对话往线程 orb 写文件、桌面输入、portal 的非 `GET / HEAD / OPTIONS` 请求（到应用给出响应头为止）。只取消回收：桌面的打开与操作、portal 的其余请求。只读的 fs / git 请求不取消。
 - **删盘窗口**：删盘事务提交到 orb 的 `deleted` 事件之间，线程已挂上 `ready` 归档、内存里仍指着旧 orb。`swapGateLocked` 对非只读命令读线程行，`workspace_archive_id` 非空且库里 `orb_id` 为空或就是内存 orb 时按「已保存」处理：消息类命令暂持进 `startup_frames`，其余回 `workspace_saved`，不下发、不唤醒旧 orb；`deleted` 事件解绑全部线程后对暂持了消息的线程启动恢复。控制面在窗口里重启：加载时带 `workspace_archive_id` 的线程的暂持帧继续暂持。`deleted` 已提交、事件还没处理就重启（`orbs` 启动只扫活着的 orb，不补发事件）：线程服务启动对账（`StartSwaps` 里、续作搬迁之前）对 `ListDeletedOrbsWithThreads` 列出的每台 orb 排入一个按库重读状态的事件，与 `deleted` 事件走同一条 `handleOrbEvent` 路径解绑、启动恢复；普通删除留下的线程同样解绑。
 - **到期与跟随线程**：`archive_retention` 变化（含首次）时 `SetReclaimArchiveExpiry` 按 `ready_at + 新保留期` 重算全部 `ready` 回收归档（0 = `NULL`）；`ListExpiredArchives(now)` → `Release`，之后线程只读、不能恢复。线程删除（`deleteThread` 在删行事务里取 `workspace_archive_id`，提交后）调 `ReleaseIfUnused`：`ready` 回收归档已没有线程引用就释放，不论保留期。
 - **到期提示的数据源**：`Orb.reclaimAt = OrbReclaimAt(orb) + reclaim_after`（`OrbReclaimAt` 同候选口径与排除集，但不要求 `stopped`）；`Orb.reclaimNoticeAt = reclaimAt − reclaim_notice`，`reclaim_notice = 0` 时省略。`getOrb`、`listOrbs` 与实时 `orb` 推送都经 `ApplyReclaim` 填写。
@@ -2108,7 +2110,7 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 恢复启动失败只记日志：消息已持久化，下一条消息或重试接口会再启动。归档不是 `ready`（已过期、被释放）或已没有线程挂在上面 → `no_orb`。
 
 - **受理**（`startRestore(archive, by)`）：事务里先查 `GetActiveSwapOpByOrb(归档的 orb)`（`swap_ops_active_from` 保证一台 orb 只有一次未结束的搬迁）：已有同一归档的 `restore` 就加入，有别的搬迁 → `workspace_restoring`；否则写行（`stage = create_orb`、`archive_id` = 归档、`from_orb_id` = 已删除的来源 orb）与 `swap_op_threads`（`ListThreadsByArchive`：`orb_id` 为空、仍指向归档的线程，含已归档的）。消息或 `Wake` 触发时，行写入后再推送一次线程（`provisioning` + `restoring`）。
-- **`create_orb`**（`workspaceTarget` 的 `restore` 分支）：provider / 类型沿用归档的；provider 已停用、不存在、是 runner / 协调宿主或类型已不在类型表里时留空（`orbs.Create` 按项目默认解析）。`GithubIdentity`、`Automation`、`Untrusted` 取归档行。桌面状态按归档的 `desktop_state` 显式指定：`profileId` 为空 = 显式无 Profile，不调用 `ResolveForNewOrb`；非空且 Profile 仍在 → 以显式指针与原模式解析；已被删除 → 以无 Profile 恢复并推 notice；出口覆盖经 `CreateParams.EgressOverride` 在 `insertOrb` 同一事务写入 `orb_desktops.proxy_override`，指向的代理已被删除时去掉并推 notice。不可信归档记着 Profile → 在建 orb 之前 `untrusted_profile` 失败。从不认领预热池；`Untrusted` 时 `orbs.Create` 不选用项目快照。目标与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。
+- **`create_orb`**（`workspaceTarget` 的 `restore` 分支）：provider / 类型沿用归档的；provider 已停用、不存在、是 runner / 协调宿主或类型已不在类型表里时留空（`orbs.Create` 按项目默认解析，解析不出时失败码为 `no_provider`）。`GithubIdentity`、`Automation`、`Untrusted` 取归档行。桌面状态按归档的 `desktop_state` 显式指定：`profileId` 为空 = 显式无 Profile，不调用 `ResolveForNewOrb`；非空且 Profile 仍在 → 以显式指针与原模式解析；已被删除 → 以无 Profile 恢复并推 notice；出口覆盖经 `CreateParams.EgressOverride` 在 `insertOrb` 同一事务写入 `orb_desktops.proxy_override`，指向的代理已被删除时去掉并推 notice。不可信归档记着 Profile → 在建 orb 之前 `untrusted_profile` 失败。从不认领预热池；`Untrusted` 时 `orbs.Create` 不选用项目快照。目标与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。
 - **`import`**：`wsarchive.Import(archive, to)`（sha256 与解密都在流上校验）；`setupInputsChanged` 为真时推 notice（不重跑 setup）。**`probe`**：同 M37 的 `swap.probe`。
 - **`rebind`**（`restoreRebind`，一个事务）：`CountThreadsByArchive` → `RebindArchivedThreadsCAS`（`UPDATE threads SET orb_id = @to, workspace_archive_id = NULL WHERE orb_id IS NULL AND workspace_archive_id = @archive`），行数必须等于计数，否则 `threads_changed`（并发删除线程会让两者一起变小）→ 软删归档行 → `FinishSwapOp(rebind → done)` → `MarkFromReleased`（来源早已删除，不交给 `retainSweep`）。不调用 `HandOver`。提交后删归档文件，各线程改指新 orb、放出暂持帧并启动 agent。
 - **失败**（`failRestore`）：删除已建的目标 orb，**归档保留**；每个线程 `markFailed`：`state = error`，`ThreadError.code = agent_failed`，`reason = restore_failed: <errorCode>: <详情>`；暂持帧留在 `startup_frames`，下一次恢复成功后恰好下发一次。重试：再发一条消息或 `POST …/workspace/restore`。
@@ -2148,7 +2150,7 @@ manifest.json         WorkspaceArchiveManifest，最后一个条目
 |`invalid_request`|400|orbd：导入的 tar 不合格（截断、路径非法、布局之外、硬链接、缺 manifest、线程不符等）|
 |`protected_path`|403|orbd：导入的工作区根解析到 `$HOME` 本身或 `~/.oryn` 内|
 
-- 搬迁失败码（`OrbSwap.errorCode`、`ThreadWorkspace.errorCode`）新增 `export_failed`、`import_failed`、`quota_exceeded`（`transfer` 导出）、`untrusted_profile`（`restore`）；`restore` 还可能是 `create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`。
+- 搬迁失败码（`OrbSwap.errorCode`、`ThreadWorkspace.errorCode`）新增 `export_failed`、`import_failed`、`quota_exceeded`（`transfer` 导出）、`untrusted_profile`（`restore`）、`no_provider`；`restore` 还可能是 `create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`。
 - 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`（`error` 为 `inspect_mismatch:<字段>[:<路径>]` 或导入 / 比对的错误）、`user_activity`。
 - 线程错误原因前缀 `restore_failed`（`threads.RestoreFailedPrefix`）：`restore_failed: <errorCode>: <详情>`。
 
