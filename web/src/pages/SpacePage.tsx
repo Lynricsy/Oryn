@@ -295,6 +295,9 @@ function SpaceView({
 	useLayoutEffect(() => {
 		if (intentKey) setTab("chat");
 	}, [intentKey]);
+	// 「线程」一侧首次露出后保持挂载，收起只用 hidden：换布局时里面写到一半的内容不丢
+	const [sideMounted, setSideMounted] = useState(false);
+	if (!sideMounted && (expanded || tab !== "chat")) setSideMounted(true);
 	const s = space.data;
 	const header = useMemo(
 		() =>
@@ -322,28 +325,10 @@ function SpaceView({
 				)}
 			</Sheet>
 		);
-	if (expanded)
-		return (
-			<div data-testid="space-page" className="flex h-full min-w-0 flex-1">
-				<ThreadScreen
-					threadId={s.threadId}
-					variant="coordinator"
-					space={s}
-					header={header}
-					edgeRight={false}
-				/>
-				<aside data-testid="space-side" className="ml-2 h-full w-80 shrink-0">
-					<Sheet
-						inset
-						className={`h-full overflow-y-auto p-4 ${DC_SHEET_RIGHT}`}
-					>
-						<SpaceSide space={s} />
-					</Sheet>
-				</aside>
-			</div>
-		);
 	const tabs = <SpaceTabs tab={tab} onTab={setTab} />;
-	const away = tab !== "chat";
+	const away = !expanded && tab !== "chat";
+	const sideShown = expanded || away;
+	// 宽屏并排与窄屏标签共用一棵树：旋转屏幕、调整窗口宽度时，输入框（光标、上传中的附件）与写到一半的回答不重建
 	return (
 		<div
 			data-testid="space-page"
@@ -363,32 +348,48 @@ function SpaceView({
 					variant="coordinator"
 					space={s}
 					header={header}
-					subheader={tabs}
+					subheader={expanded ? undefined : tabs}
+					edgeRight={expanded ? false : undefined}
 					hidden={away}
 				/>
 			</div>
-			{tab === "threads" && (
-				<Sheet inset={false} className="flex h-full min-w-0 flex-1 flex-col">
-					<div className="relative z-10 shrink-0">
-						{header({
-							sidebarToggle: true,
-							veil: HEADER_VEIL + TAB_ROW,
-							chromeLeft,
-							chromeRight: true,
-						})}
-						<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
-							{tabs}
-						</div>
-					</div>
-					<div
-						data-testid="space-side"
-						className="min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-safe sm:px-5"
+			{(sideShown || sideMounted) && (
+				<aside
+					data-testid={expanded ? "space-side" : undefined}
+					hidden={!sideShown}
+					className={`h-full ${expanded ? "ml-2 w-80 shrink-0" : "min-w-0 flex-1"}`}
+				>
+					<Sheet
+						inset={expanded}
+						className={`h-full ${expanded ? `overflow-y-auto p-4 ${DC_SHEET_RIGHT}` : "flex min-w-0 flex-col"}`}
 					>
-						<div className="mx-auto max-w-2xl pb-6">
-							<SpaceSide space={s} />
+						{!expanded && (
+							<div className="relative z-10 shrink-0">
+								{header({
+									sidebarToggle: true,
+									veil: HEADER_VEIL + TAB_ROW,
+									chromeLeft,
+									chromeRight: true,
+								})}
+								<div className="veil-host relative flex h-10 items-center px-2 sm:px-3">
+									{tabs}
+								</div>
+							</div>
+						)}
+						<div
+							data-testid={expanded ? undefined : "space-side"}
+							className={
+								expanded
+									? undefined
+									: "min-h-0 flex-1 overflow-y-auto px-3 pt-2 pb-safe sm:px-5"
+							}
+						>
+							<div className={expanded ? undefined : "mx-auto max-w-2xl pb-6"}>
+								<SpaceSide space={s} />
+							</div>
 						</div>
-					</div>
-				</Sheet>
+					</Sheet>
+				</aside>
 			)}
 		</div>
 	);
