@@ -56,7 +56,7 @@ type ReclaimOrbs interface {
 	// Writing 报告 orb 是否有在途的主人写入；CloseWrites 在没有在途写入时关上写入口（之后的写入等到 OpenWrites）。
 	Writing(orbID string) bool
 	CloseWrites(orbID string) bool
-	OpenWrites(orbID string)
+	OpenWrites(orbID string, moved bool)
 }
 
 // Probes 是删盘前验收用的沙箱（*sandboxes.Service 满足）。
@@ -394,7 +394,7 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		if !j.aborted.Load() {
 			deleted, err = s.ro.DeleteIf(bg, orbID, s.commitCheck(bg, a.ID, orbID, a.StartedAt))
 		}
-		s.ro.OpenWrites(orbID)
+		s.ro.OpenWrites(orbID, false)
 	}
 	if err != nil {
 		fail(CodeVerifyFailed, fmt.Errorf("delete the orb: %w", err))

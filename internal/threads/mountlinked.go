@@ -84,7 +84,18 @@ func (s *Service) MountLinkedRepo(ctx context.Context, threadID string, req Link
 	if r, ok, err := s.orbRepo(ctx, orbID, m.ProjectID); err != nil || ok {
 		return r, false, err
 	}
-	switch err := s.orbs.MountLinked(ctx, orbID, mounts); {
+	// 挂载清单随更换环境复制到新 orb：复制之后才写进旧 orb 的那一行会丢，所以同样经写入口
+	cur, done, err := s.orbs.BeginThreadWrite(ctx, orbID, threadID)
+	if errors.Is(err, orbs.ErrSwapping) {
+		return apigen.LinkedRepo{}, false, errf(CodeOrbSwapping, "this orb is being swapped; mount the repository again once the swap finishes")
+	}
+	if err != nil {
+		return apigen.LinkedRepo{}, false, err
+	}
+	orbID = *cur.OrbID
+	err = s.orbs.MountLinked(ctx, orbID, mounts)
+	done()
+	switch {
 	case errors.Is(err, orbs.ErrMountLimit):
 		return apigen.LinkedRepo{}, false, errf(CodeMountLimit, "this orb already mounts 8 linked repositories")
 	case errors.Is(err, orbs.ErrMountNameTaken):

@@ -65,12 +65,14 @@ export function editDraft(
  * 提交后又有编辑（`rev` 不同）时保留较新的草稿，否则清除。
  */
 export function markSaved(
-	key: string,
+	submittedKey: string,
 	submittedRev: number,
 	savedText: string,
 	etag: string | undefined,
 ): void {
 	setDrafts((d) => {
+		// 保存途中线程换了 orb：草稿已经跟到新 orb 名下
+		const key = movedKeys.get(submittedKey) ?? submittedKey;
 		const cur = d[key];
 		if (!cur) return d;
 		if (cur.rev === submittedRev || cur.text === savedText)
@@ -81,6 +83,31 @@ export function markSaved(
 
 export function discardDraft(key: string): void {
 	setDrafts((d) => without(d, key));
+}
+
+/** 各线程最近一次打开文件面板时所在的 orb，以及因换 orb 改了名的草稿键（保存应答按旧键回来时据此找到草稿）。 */
+const threadOrbs = new Map<string, string>();
+const movedKeys = new Map<string, string>();
+
+/**
+ * 线程现在在 `orbId` 上：与上次不同（更换环境、闲置回收后恢复）时，旧 orb 名下没保存的草稿跟到新 orb，
+ * 否则它们仍挂在一台不再显示的 orb 上，看起来就像丢了。
+ */
+export function followThreadOrb(threadId: string, orbId: string): void {
+	const last = threadOrbs.get(threadId);
+	threadOrbs.set(threadId, orbId);
+	if (last === undefined || last === orbId) return;
+	setDrafts((d) => {
+		let out = d;
+		for (const [key, draft] of Object.entries(d)) {
+			const [sid, path] = splitKey(key);
+			if (sid !== `orb:${last}`) continue;
+			const to = draftKey(`orb:${orbId}`, path);
+			movedKeys.set(key, to);
+			out = { ...without(out, key), [to]: draft };
+		}
+		return out;
+	});
 }
 
 /** 重命名：`from`（文件或目录）下的草稿跟随到 `to`。 */
