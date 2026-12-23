@@ -60,11 +60,12 @@ afterEach(() => {
 
 function mount() {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(
+	const view = render(
 		<QueryClientProvider client={qc}>
 			<SecretsTab project={ORYN} />
 		</QueryClientProvider>,
 	);
+	return { ...view, qc };
 }
 
 function row(name: string): HTMLElement {
@@ -112,6 +113,55 @@ describe("SecretsTab", () => {
 		await waitFor(() =>
 			expect(within(row("FOO")).getByText("bar")).toBeInTheDocument(),
 		);
+		expect(screen.getByLabelText(/^变量名/)).toHaveValue("");
+	});
+
+	it("保存途中填的下一条：应答回来后还在，能接着保存；密钥不进本地存储与查询缓存", async () => {
+		const send = globalThis.fetch;
+		let release = () => {};
+		const held = new Promise<void>((r) => {
+			release = r;
+		});
+		vi.stubGlobal("fetch", async (input: Request) => {
+			const res = await send(input);
+			if (input.method === "PUT" && input.url.endsWith("/FIRST")) await held;
+			return res;
+		});
+		const { qc } = mount();
+		await screen.findAllByTestId("project-secret-row");
+		const fill = (name: string, value: string) => {
+			fireEvent.change(screen.getByLabelText(/^变量名/), {
+				target: { value: name },
+			});
+			fireEvent.change(screen.getByLabelText(/^值/), { target: { value } });
+		};
+		const save = screen.getByRole("button", { name: "保存" });
+		fill("FIRST", "first-value");
+		fireEvent.click(save);
+		await waitFor(() => expect(calls).toHaveLength(1));
+		fill("SECOND", "second-value");
+		release();
+		await waitFor(() => expect(save).toBeEnabled());
+		await waitFor(() => expect(row("FIRST")).toBeInTheDocument());
+		expect(screen.getByLabelText(/^变量名/)).toHaveValue("SECOND");
+		expect(screen.getByLabelText(/^值/)).toHaveValue("second-value");
+		const kept = JSON.stringify([
+			{ ...localStorage },
+			{ ...sessionStorage },
+			qc
+				.getQueryCache()
+				.getAll()
+				.map((q) => q.state.data),
+			qc
+				.getMutationCache()
+				.getAll()
+				.map((m) => m.state),
+		]);
+		expect(kept).not.toContain("first-value");
+		expect(kept).not.toContain("second-value");
+		fireEvent.click(save);
+		await waitFor(() => expect(row("SECOND")).toBeInTheDocument());
+		expect(calls[1]?.path).toBe(`${BASE}/SECOND`);
 		expect(screen.getByLabelText(/^变量名/)).toHaveValue("");
 	});
 

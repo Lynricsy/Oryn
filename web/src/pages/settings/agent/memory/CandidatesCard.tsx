@@ -34,9 +34,10 @@ export function CandidatesCard(): ReactNode {
 			title={t("memoryPage.candidates.title")}
 			meta={q.data ? items.length : undefined}
 		>
+			{q.data && <MemoryError step="loadCandidates" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadCandidates" error={q.error} />
 			) : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.candidates.empty")}</EmptyPanel>

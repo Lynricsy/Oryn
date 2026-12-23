@@ -15,8 +15,7 @@ import {
 import { realtime } from "../../realtime/socket";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { ArtifactViewer } from "./ArtifactViewer";
-import { EDIT_SAVE_DELAY_MS } from "./EditPanel";
-import { resetElementEditsForTest } from "./element-edits";
+import { EDIT_SAVE_DELAY_MS, resetElementEditsForTest } from "./element-edits";
 
 const ID = "art_01JDNAWEB0000000000000000A";
 const FRAME_URL = "https://a-abcdefghijklmnopqrstuvwxyz.example.test/";
@@ -780,6 +779,173 @@ describe("没存上的改动", () => {
 		fireEvent.click(screen.getByRole("button", { name: "重试" }));
 		await tick(1000);
 		expect(source()).toBe(HTML.replace("第一条", "第一条新"));
+	});
+});
+
+describe("没存上之后回到原来的元素续写", () => {
+	it.each([
+		["还在途", 400],
+		["刚落成新版本、页面也重载了", 1600],
+	])(
+		"元素甲没存上，乙的保存%s时点回甲：接着没存上的内容写，前一段不丢",
+		async (_n, ms) => {
+			rtt = 3000;
+			failures = ["network"];
+			const { page } = await open();
+			page.pick("li", 0);
+			await tick(10);
+			type("第一条，前一段");
+			await tick(EDIT_SAVE_DELAY_MS + rtt + 100);
+			expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+				"第一条，前一段",
+			);
+			page.pick("li", 1);
+			await tick(20);
+			type("第二条新");
+			await tick(EDIT_SAVE_DELAY_MS + ms);
+			page.pick("li", 0);
+			await tick(20);
+			await tick(rtt);
+			expect(box().value).toBe("第一条，前一段");
+			type(`${box().value}，后一段`);
+			await tick(10_000);
+			expect(source()).toBe(
+				HTML.replace("第一条", "第一条，前一段，后一段").replace(
+					"第二条",
+					"第二条新",
+				),
+			);
+			expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		},
+	);
+
+	it("甲没存上，乙写进去了但应答丢了、当时也查不了：查清之前不让接着旧内容写，查清后接着没存上的内容写", async () => {
+		rtt = 400;
+		failures = ["network", "lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，前一段");
+		await tick(EDIT_SAVE_DELAY_MS + rtt + 100);
+		page.pick("li", 1);
+		await tick(20);
+		type("第二条新");
+		await tick(EDIT_SAVE_DELAY_MS + 250);
+		offline = true;
+		await tick(1000);
+		page.pick("li", 0);
+		await tick(20);
+		expect(screen.queryByTestId("edit-text")).toBeNull();
+		offline = false;
+		await tick(5000);
+		expect(box().value).toBe("第一条，前一段");
+		type("第一条，前一段，后一段");
+		await tick(5000);
+		expect(source()).toBe(
+			HTML.replace("第一条", "第一条，前一段，后一段").replace(
+				"第二条",
+				"第二条新",
+			),
+		);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("自己那次写进去了但应答丢了、当时也查不了：接着写照样存上，不报冲突", async () => {
+		rtt = 400;
+		failures = ["lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，前一段");
+		await tick(EDIT_SAVE_DELAY_MS + 250);
+		offline = true;
+		await tick(1000);
+		offline = false;
+		type("第一条，前一段，后一段");
+		await tick(5000);
+		expect(source()).toBe(HTML.replace("第一条", "第一条，前一段，后一段"));
+		expect(box().value).toBe("第一条，前一段，后一段");
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("甲没存上之后别人改了文件：甲的字仍列着，能填回去", async () => {
+		rtt = 150;
+		failures = ["network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，前一段");
+		await tick(EDIT_SAVE_DELAY_MS + rtt + 100);
+		const theirs = HTML.replace("<ul>", "<ul>\n<li>别人加的</li>");
+		act(() => push(theirs));
+		await tick(500);
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await tick(1000);
+		page.pick("li", 1);
+		await tick(20);
+		expect(box().value).toBe("第一条");
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"第一条，前一段",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "填到当前元素" }));
+		await tick(2000);
+		expect(source()).toBe(theirs.replace("第一条", "第一条，前一段"));
+	});
+});
+
+describe("打字后马上旋转屏幕", () => {
+	const width = window.innerWidth;
+	const rotate = (w: number) =>
+		act(() => {
+			window.innerWidth = w;
+			window.dispatchEvent(new Event("resize"));
+		});
+	afterEach(() => {
+		window.innerWidth = width;
+	});
+
+	it.each([
+		[1440, 390, 0],
+		[1440, 390, 400],
+		[390, 844, 0],
+		[390, 844, 790],
+	])("%i → %i，打字后 %i 毫秒：字还在，续写后都存上", async (from, to, ms) => {
+		rotate(from);
+		rtt = 400;
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，刚写的");
+		await tick(ms);
+		rotate(to);
+		expect(box().value).toBe("第一条，刚写的");
+		await tick(100);
+		expect(box().value).toBe("第一条，刚写的");
+		type(`${box().value}，再写`);
+		await tick(4000);
+		expect(box().value).toBe("第一条，刚写的，再写");
+		expect(source()).toBe(HTML.replace("第一条", "第一条，刚写的，再写"));
+	});
+
+	it("组字途中旋转：输入框不重建，已上屏的字与组字都在，拼音不落盘", async () => {
+		rotate(1440);
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，上屏了");
+		const field = box();
+		field.focus();
+		fireEvent.compositionStart(field);
+		type("第一条，上屏了ni hao");
+		rotate(390);
+		await tick(3000);
+		expect(box()).toBe(field);
+		expect(document.activeElement).toBe(field);
+		expect(source()).not.toContain("ni hao");
+		type("第一条，上屏了你好");
+		fireEvent.compositionEnd(field);
+		await tick(2000);
+		expect(source()).toBe(HTML.replace("第一条", "第一条，上屏了你好"));
 	});
 });
 

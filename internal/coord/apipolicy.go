@@ -209,13 +209,14 @@ func buildAPIPolicy() map[string]opPolicy {
 		"getResearchTopic", "listResearchRuns", "getProactiveSettings", "listProactivePrefsVersions")
 	set("assistant", opWrite, none, "pauseAssistantComputer", "createResearchTopic",
 		"updateResearchTopic", "deleteResearchTopic", "runResearchTopic")
-	set("assistant", opConfirm, none, "resetAssistantComputer", "deleteAssistantFile", "putAssistantSettings", "putResearchSettings")
+	set("assistant", opConfirm, none, "resetAssistantComputer", "deleteAssistantFile", "putAssistantSettings", "patchAssistantSettings",
+		"putResearchSettings", "patchResearchSettings")
 	set("assistant", opDeny, deny("only the owner starts assistant conversations"), "createAssistantConversation")
 	set("assistant", opDeny, deny(denyNative(ToolUpdateProfile)), "putAssistantIdentity")
 	set("assistant", opRead, opPolicy{Guard: guardPrimaryBot}, "listBotSkills", "getBotSkill")
 	set("assistant", opDeny, deny(denyNative(ToolWriteSkill+" with delete")), "deleteBotSkill")
 	set("assistant", opDeny, deny(denyNative("update_main_notes")), "putAssistantNotes")
-	set("assistant", opDeny, deny(denyNative("update_proactive_prefs")), "putProactiveSettings")
+	set("assistant", opDeny, deny(denyNative("update_proactive_prefs")), "putProactiveSettings", "patchProactiveSettings")
 	set("assistant", opDeny, deny(denyNative("computer_status")), "wakeAssistantComputer")
 	set("assistant", opDeny, deny(denyNative("save_file")), "uploadAssistantFile")
 	set("assistant", opDeny, deny(denyNative("share_file")), "patchAssistantFile")
@@ -226,7 +227,7 @@ func buildAPIPolicy() map[string]opPolicy {
 		"getMcpServerAccess", "putMcpServerAccess")
 	// M42：守门人的设置与审查记录只有主人能看、能改（Bot 改了就能给自己放行）
 	set("assistant", opDeny, deny("only the owner reads the action gate settings"), "getAssistantGate")
-	set("assistant", opDeny, deny("only the owner changes the action gate settings"), "putAssistantGate")
+	set("assistant", opDeny, deny("only the owner changes the action gate settings"), "putAssistantGate", "patchAssistantGate")
 	set("assistant", opDeny, deny("only the owner reviews the action gate's tool table"), "listAssistantGateTools")
 	set("assistant", opDeny, deny("only the owner reads the action gate's review log"), "listAssistantGateReviews")
 	set("assistant", opDeny, deny("only the owner reads the action gate's statistics"), "getAssistantGateStats")

@@ -17,27 +17,27 @@ import { MockServer } from "../../mock/server";
 import McpServersSettings from "./McpServersSettings";
 
 let server: MockServer;
-let puts: unknown[];
-let researchPuts: unknown[];
+let patches: unknown[];
+let researchPatches: unknown[];
 let accessPuts: unknown[];
 
 beforeEach(() => {
 	server = new MockServer();
-	puts = [];
-	researchPuts = [];
+	patches = [];
+	researchPatches = [];
 	accessPuts = [];
 	vi.stubGlobal(
 		"fetch",
 		async (input: RequestInfo | URL, init?: RequestInit) => {
 			const req = input instanceof Request ? input : new Request(input, init);
 			const u = new URL(req.url);
-			if (req.method === "PUT" && u.pathname === "/api/v1/settings/assistant")
-				puts.push(await req.clone().json());
+			if (req.method === "PATCH" && u.pathname === "/api/v1/settings/assistant")
+				patches.push(await req.clone().json());
 			if (
-				req.method === "PUT" &&
+				req.method === "PATCH" &&
 				u.pathname === "/api/v1/assistant/research/settings"
 			)
-				researchPuts.push(await req.clone().json());
+				researchPatches.push(await req.clone().json());
 			if (
 				req.method === "PUT" &&
 				/^\/api\/v1\/assistant\/mcp-servers\/[^/]+\/access$/.test(u.pathname)
@@ -82,7 +82,7 @@ describe("设置 → MCP 服务器", () => {
 		expect(titles).toEqual(["全局 mcp.json", "OAuth 服务器"]);
 	});
 
-	it("Bots 侧总开关逐个关闭与重新打开：整份助手设置 PUT，其余字段不变；关着的行摘要写 Bots 已关、不给研究可用工具", async () => {
+	it("Bots 侧总开关逐个关闭与重新打开：只提交禁用表；关着的行摘要写 Bots 已关、不给研究可用工具", async () => {
 		mount();
 		const github = await screen.findByRole("switch", {
 			name: "Bots 与后台研究使用 github",
@@ -99,12 +99,7 @@ describe("设置 → MCP 服务器", () => {
 		await waitFor(() =>
 			expect(server.assistant.settings.disabledMcpServers).toEqual(["github"]),
 		);
-		expect(puts[0]).toEqual({
-			webAccess: true,
-			disabledMcpServers: ["github"],
-			computer: {},
-			turnTitles: true,
-		});
+		expect(patches[0]).toEqual({ disabledMcpServers: ["github"] });
 		await waitFor(() => expect(github).not.toBeChecked());
 		expect(linear).toBeChecked();
 		await waitFor(() => expect(github).toBeEnabled());
@@ -119,7 +114,7 @@ describe("设置 → MCP 服务器", () => {
 			expect(server.assistant.settings.disabledMcpServers).toEqual([]),
 		);
 		await waitFor(() => expect(github).toBeChecked());
-		expect(puts).toHaveLength(2);
+		expect(patches).toHaveLength(2);
 	});
 
 	it("不可用的服务器显示原因、没有开关", async () => {
@@ -188,7 +183,7 @@ describe("设置 → MCP 服务器", () => {
 		});
 	});
 
-	it("研究可用工具（M26）：列出工具、不预先勾选，勾一个保存后 PUT 只带它", async () => {
+	it("研究可用工具（M26）：列出工具、不预先勾选，勾一个保存后只提交工具表", async () => {
 		mount();
 		await screen.findByRole("switch", { name: "Bots 与后台研究使用 github" });
 		const open = within(row("github")).getByRole("button", {
@@ -217,8 +212,8 @@ describe("设置 → MCP 服务器", () => {
 				github: ["list_issues"],
 			}),
 		);
-		expect(researchPuts).toEqual([
-			expect.objectContaining({ mcpTools: { github: ["list_issues"] } }),
+		expect(researchPatches).toEqual([
+			{ mcpTools: { github: ["list_issues"] } },
 		]);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		await waitFor(() =>

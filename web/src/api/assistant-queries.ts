@@ -6,10 +6,12 @@
  * 全部 Bot 的「能碰到什么」重新拉取。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Edit, resolveEdit } from "../lib/patch";
 import { botKeys } from "./bot-queries";
 import { api, type Schemas, unwrap } from "./client";
 
 export type AssistantSettings = Schemas["AssistantSettings"];
+export type AssistantSettingsPatch = Schemas["AssistantSettingsPatch"];
 export type AssistantMcpServer = Schemas["AssistantMcpServer"];
 export type McpServerAccess = Schemas["McpServerAccess"];
 export type McpServerAccessInput = Schemas["McpServerAccessInput"];
@@ -22,12 +24,14 @@ export const assistantKeys = {
 	mcpAccess: (name: string) => ["assistant", "mcp-access", name] as const,
 };
 
+const fetchSettings = () => unwrap(api.GET("/api/v1/settings/assistant"));
+
 export function useAssistantSettings(enabled = true) {
 	return useQuery({
 		queryKey: assistantKeys.settings,
 		enabled,
 		staleTime: 30_000,
-		queryFn: () => unwrap(api.GET("/api/v1/settings/assistant")),
+		queryFn: fetchSettings,
 	});
 }
 
@@ -39,34 +43,36 @@ export function useAssistantMcpServers() {
 	});
 }
 
+const fetchMcpAccess = (name: string) =>
+	unwrap(
+		api.GET("/api/v1/assistant/mcp-servers/{name}/access", {
+			params: { path: { name } },
+		}),
+	);
+
 /** 一台 MCP 服务器的使用范围。 */
 export function useMcpServerAccess(name: string) {
 	return useQuery({
 		queryKey: assistantKeys.mcpAccess(name),
-		queryFn: () =>
-			unwrap(
-				api.GET("/api/v1/assistant/mcp-servers/{name}/access", {
-					params: { path: { name } },
-				}),
-			),
+		queryFn: () => fetchMcpAccess(name),
 	});
 }
 
-/** 写入一台 MCP 服务器的使用范围（工具规则整体替换）。 */
+/** 写入一台 MCP 服务器的使用范围：接口整体替换名单与规则，`body` 按提交前取到的最新值给出，没改过的照旧。 */
 export function usePutMcpServerAccess() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: ({
+		mutationFn: async ({
 			name,
 			body,
 		}: {
 			name: string;
-			body: McpServerAccessInput;
+			body: (latest: McpServerAccess) => McpServerAccessInput;
 		}) =>
 			unwrap(
 				api.PUT("/api/v1/assistant/mcp-servers/{name}/access", {
 					params: { path: { name } },
-					body,
+					body: body(await fetchMcpAccess(name)),
 				}),
 			),
 		onSuccess: (saved, { name }) => {
@@ -77,12 +83,16 @@ export function usePutMcpServerAccess() {
 	});
 }
 
-/** 整体写入设置（PUT 是全量替换，调用方在当前值上改一处再提交）。 */
-export function usePutAssistantSettings() {
+/** 只改传入的字段（PATCH，见 `lib/patch.ts`）。 */
+export function usePatchAssistantSettings() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: AssistantSettings) =>
-			unwrap(api.PUT("/api/v1/settings/assistant", { body })),
+		mutationFn: async (edit: Edit<AssistantSettings, AssistantSettingsPatch>) =>
+			unwrap(
+				api.PATCH("/api/v1/settings/assistant", {
+					body: await resolveEdit(edit, fetchSettings),
+				}),
+			),
 		onSuccess: (saved) => {
 			qc.setQueryData(assistantKeys.settings, saved);
 			void qc.invalidateQueries({ queryKey: assistantKeys.mcpServers });

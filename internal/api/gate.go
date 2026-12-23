@@ -41,6 +41,24 @@ func (s *Server) PutAssistantGate(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
+// PatchAssistantGate 对应 `PATCH assistant/gate`：只改出现的字段（列表整个替换），校验与广播同 PUT。
+func (s *Server) PatchAssistantGate(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.coordSvc(w)
+	if !ok {
+		return
+	}
+	edit, ok := decodeSettingsPatch[apigen.AssistantGateSettings](w, r)
+	if !ok {
+		return
+	}
+	out, err := svc.EditGateSettings(r.Context(), edit)
+	if err != nil {
+		writeCoordErr(w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
 // ListAssistantGateTools 对应 `GET assistant/gate/tools`：各 MCP 服务器的工具、当前覆盖与判定预览。
 func (s *Server) ListAssistantGateTools(w http.ResponseWriter, r *http.Request) {
 	svc, ok := s.coordSvc(w)

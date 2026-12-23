@@ -81,8 +81,9 @@ function useInvalidateBoth(): (v: LinkTarget) => Promise<unknown> {
 		]);
 }
 
-/** 新建或修改一条关联；错误由调用方就地显示（`linkErrorText`）。 */
+/** 新建或修改一条关联；错误由调用方就地显示（`linkErrorText`）。应答先写回列表：之后的重取失败也不会退回旧值。 */
 export function usePutProjectLink() {
+	const qc = useQueryClient();
 	const invalidate = useInvalidateBoth();
 	return useMutation({
 		mutationFn: (v: LinkTarget & { body: PutProjectLinkRequest }) =>
@@ -94,7 +95,19 @@ export function usePutProjectLink() {
 					body: v.body,
 				}),
 			),
-		onSuccess: (_, v) => invalidate(v),
+		onSuccess: (saved, v) => {
+			qc.setQueryData<Schemas["ProjectLinkList"]>(
+				projectLinkKeys.list(v.projectId),
+				(now) =>
+					now && {
+						...now,
+						links: now.links.map((l) =>
+							l.linkedProjectId === saved.linkedProjectId ? saved : l,
+						),
+					},
+			);
+			return invalidate(v);
+		},
 	});
 }
 

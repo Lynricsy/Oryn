@@ -40,9 +40,10 @@ export function EndpointsCard(): ReactNode {
 	const d = q.data;
 	return (
 		<Group id="memory-endpoints" title={t("memoryPage.endpoints.title")}>
+			{q.data && <MemoryError step="loadEndpoints" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="loadEndpoints" error={q.error} />
 			) : d ? (
 				<>

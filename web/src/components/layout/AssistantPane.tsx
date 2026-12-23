@@ -24,11 +24,9 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
-	lazy,
 	memo,
 	type ReactNode,
 	type RefObject,
-	Suspense,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -72,17 +70,12 @@ import { motionAllowed } from "../../lib/motion";
 import { sectionOf } from "../../lib/sections";
 import { parseTitleCard } from "../../lib/title";
 import { preloadRouteForPath } from "../../routes/preload";
+import { openShellDialog } from "../../state/shell-dialog";
 import { useIndex } from "../../state/stores";
 import { AssistantMark } from "../assistant/AssistantMark";
 import { useBotName } from "../assistant/bot-name";
 import { MemberStack } from "../room/members";
 import { assistantRowGroups } from "../thread/thread-row-menu";
-
-const LazyCreateRoomDialog = lazy(() =>
-	import("../room/RoomDialogs").then((m) => ({
-		default: m.CreateRoomDialog,
-	})),
-);
 
 import { AvatarTile } from "../ui/AvatarTile";
 import { Callout, firstGrapheme } from "../ui/data";
@@ -492,7 +485,6 @@ const RoomsGroup = memo(function RoomsGroup({
 	const { t } = useTranslation();
 	const bots = useBots(false, enabled).data?.bots;
 	const rooms = useRooms(false, enabled).data?.rooms ?? [];
-	const [creating, setCreating] = useState(false);
 	const enough = (bots?.length ?? 0) >= 2;
 	if (!enough && rooms.length === 0) return null;
 	return (
@@ -509,7 +501,7 @@ const RoomsGroup = memo(function RoomsGroup({
 						label={t("rooms.new")}
 						disabled={!enough}
 						title={enough ? t("rooms.new") : t("rooms.tooFewBots")}
-						onClick={() => setCreating(true)}
+						onClick={() => openShellDialog({ kind: "newRoom" })}
 					/>
 				}
 			>
@@ -521,11 +513,6 @@ const RoomsGroup = memo(function RoomsGroup({
 				)}
 				<ArchivedRooms now={now} />
 			</Group>
-			{creating && (
-				<Suspense fallback={null}>
-					<LazyCreateRoomDialog open onClose={() => setCreating(false)} />
-				</Suspense>
-			)}
 		</div>
 	);
 });

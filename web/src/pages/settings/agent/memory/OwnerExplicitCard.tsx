@@ -56,9 +56,10 @@ export function OwnerExplicitCard(): ReactNode {
 			}
 		>
 			{adding && <NewExplicit onDone={() => setAdding(false)} />}
+			{q.data && <MemoryError step="ownerLoadExplicit" error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="ownerLoadExplicit" error={q.error} />
 			) : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.owner.explicit.empty")}</EmptyPanel>

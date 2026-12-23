@@ -1,6 +1,6 @@
 /**
  * 新建评论的浮框（计划 M14 3.3）：评论模式下点页面元素后，在点击处弹出（宽 340）。
- * 定位在调用方的 `relative` 容器里：`at` 是容器坐标，浮框自己夹在 `bounds` 之内（下方放不下就翻到上方）。
+ * 定位在调用方的 `relative` 容器里：`at` 是容器坐标，浮框自己夹在容器之内（下方放不下就翻到上方），容器变了大小跟着挪。
  * `Mod+Enter` 提交，`Esc` 取消；正文超过 4000 字禁用提交。提交成功后由调用方收起；提交在途时又补写了字，框留着，只剩补写的部分。
  * 提交失败时框还在就把原因写在框里；框已经收起或换到别的元素，那条评论留在查看器的「没发出」列表里（`unsent-comments.ts`）。
  */
@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 	type RefObject,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -23,7 +24,7 @@ import { runeCount } from "../../lib/artifacts/editable";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
-import { useUnsaved } from "../../lib/leave-page";
+import { holdsOnUnload } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, describeError } from "../ui/primitives";
@@ -98,39 +99,51 @@ export function CommentBox({
 	artifactId,
 	anchor,
 	at,
-	bounds,
 	onDone,
 	onCancel,
 	bodyRef,
 }: {
-	/** 调用方要在收起时留住没提交的字：这里写当前内容，已在途的那份不算 */
-	bodyRef?: RefObject<string>;
+	/** 打开时框里的字；之后这里写当前内容，已在途的那份不算。调用方据此在收起时留住没提交的字。 */
+	bodyRef: RefObject<string>;
 	artifactId: string;
 	anchor: ArtifactCommentAnchor;
 	/** 点击处（容器坐标）。 */
 	at: { x: number; y: number };
-	/** 容器尺寸。 */
-	bounds: { width: number; height: number };
 	onDone(thread: ArtifactCommentThread): void;
 	onCancel(): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const [body, setBody] = useState("");
+	const [body, setBody] = useState(() => bodyRef.current);
 	const fieldRef = useRef<HTMLTextAreaElement>(null);
 	// 点了元素就是要写评论：弹出即聚焦
 	useEffect(() => fieldRef.current?.focus(), []);
 	const create = useCreateArtifactComment();
 	const ok = commentSubmittable(body) && !create.isPending;
+	const rootRef = useRef<HTMLDivElement>(null);
+	const [bounds, setBounds] = useState({ width: 0, height: 0 });
+	useLayoutEffect(() => {
+		const box = rootRef.current?.parentElement;
+		if (!box) return;
+		const measure = () => {
+			const { width, height } = box.getBoundingClientRect();
+			// 手机上看侧栏时容器是隐藏的
+			if (width > 0) setBounds({ width, height });
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(box);
+		return () => ro.disconnect();
+	}, []);
 	const place = commentBoxPlacement(at, bounds);
 	const label = anchorLabel(anchor, t);
 
 	const live = useRef({ anchor, body });
 	live.current = { anchor, body };
-	if (bodyRef)
-		bodyRef.current =
-			create.isPending && create.variables.anchor === anchor
-				? restOf(body, create.variables.body)
-				: body;
+	bodyRef.current =
+		create.isPending && create.variables.anchor === anchor
+			? restOf(body, create.variables.body)
+			: body;
 	const mounted = useRef(false);
 	useEffect(() => {
 		mounted.current = true;
@@ -148,7 +161,8 @@ export function CommentBox({
 		if (create.isPending) setBody(restOf(body, create.variables.body));
 	}
 
-	useUnsaved(body.trim() !== "");
+	// 换页、收起都由调用方留住；刷新页面留不住
+	useEffect(() => holdsOnUnload(() => live.current.body.trim() !== ""), []);
 	/** 主人要收起评论框：写了字先确认。 */
 	const cancel = () => {
 		if (body.trim() === "") onCancel();
@@ -192,6 +206,7 @@ export function CommentBox({
 
 	return (
 		<div
+			ref={rootRef}
 			role="dialog"
 			aria-label={t("artifacts.comments.new")}
 			data-testid="comment-box"
@@ -207,6 +222,7 @@ export function CommentBox({
 			<textarea
 				ref={fieldRef}
 				rows={3}
+				data-draft-kept=""
 				value={body}
 				aria-label={t("artifacts.comments.new")}
 				placeholder={t("artifacts.comments.placeholder")}
