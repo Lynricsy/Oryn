@@ -11,12 +11,14 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { type Edit, resolveEdit } from "../lib/patch";
 import { type RealtimeClient, realtime } from "../realtime/socket";
 import { ApiError, api, type Schemas, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
 
 export type GateData = Schemas["AssistantGate"];
 export type GateSettings = Schemas["AssistantGateSettings"];
+export type GateSettingsPatch = Schemas["AssistantGateSettingsPatch"];
 export type GateDefaults = Schemas["AssistantGateDefaults"];
 export type GateMode = Schemas["AssistantGateMode"];
 export type GateDecision = Schemas["AssistantGateToolDecision"];
@@ -97,19 +99,28 @@ export function useRealtimeGateSync(
 	);
 }
 
+const fetchGate = () => unwrap(api.GET("/api/v1/assistant/gate"));
+
 export function useGate() {
-	return useQuery({
-		queryKey: gateKeys.settings,
-		queryFn: () => unwrap(api.GET("/api/v1/assistant/gate")),
-	});
+	return useQuery({ queryKey: gateKeys.settings, queryFn: fetchGate });
 }
 
-/** 整体写入设置（PUT 是全量替换，调用方在当前值上改一处再提交）。 */
-export function usePutGate() {
+/**
+ * 只改传入的字段（PATCH，见 `lib/patch.ts`）。改列表时取到的最新值写回缓存：字段错误里的下标指向在它上面改出的列表。
+ */
+export function usePatchGate() {
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: GateSettings) =>
-			unwrap(api.PUT("/api/v1/assistant/gate", { body })),
+		mutationFn: async (edit: Edit<GateSettings, GateSettingsPatch>) =>
+			unwrap(
+				api.PATCH("/api/v1/assistant/gate", {
+					body: await resolveEdit(edit, async () => {
+						const latest = await fetchGate();
+						qc.setQueryData(gateKeys.settings, latest);
+						return latest.settings;
+					}),
+				}),
+			),
 		onSuccess: (saved) => {
 			qc.setQueryData(gateKeys.settings, saved);
 			void qc.invalidateQueries({ queryKey: gateKeys.tools });

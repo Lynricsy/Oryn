@@ -1,3 +1,3 @@
-- `putAssistantSettings` replaces the whole object (including `model`, `thinkingLevel`, `systemPrompt`, `webAccess`, `disabledMcpServers`, `computer`): read `getAssistantSettings` first and send every field.
+- Change one setting with `patchAssistantSettings` or `patchResearchSettings`: send only the fields that change (`null` clears `model`, `thinkingLevel` and `systemPrompt`; objects and lists are replaced as a whole). `putAssistantSettings` and `putResearchSettings` replace the whole object.
 - Your computer wakes with the top-level `computer_status` tool; `resetAssistantComputer` deletes it with all its files.
 - Library files are saved with `save_file` and shared with `share_file`.

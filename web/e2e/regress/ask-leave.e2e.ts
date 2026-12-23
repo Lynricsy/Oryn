@@ -34,6 +34,10 @@ const STEPS = {
 interface MockProbe {
 	pendingUi: Map<string, object[]>;
 	broadcast(msg: object, threadId: string): void;
+	onClient(
+		socket: { deliver(msg: object): void },
+		msg: { type: string; id?: string; threadId: string; frame: object },
+	): void;
 }
 
 /** 页内 mock 一建好就挂上这些提问；刷新后页面重新建 mock，照样挂上。 */
@@ -80,7 +84,7 @@ const resolveElsewhere = (page: Page, requestId: string) =>
 const composer = (page: Page) =>
 	page.getByRole("textbox", { name: "消息", exact: true });
 
-test("表单提问：换线程、后退、刷新后接着填；密码不留，写了密码离开先确认", async ({
+test("表单提问：换线程、后退、刷新后接着填；密码换线程回来还在，但不写进存储", async ({
 	page,
 }) => {
 	await ask(page, FORM);
@@ -108,9 +112,55 @@ test("表单提问：换线程、后退、刷新后接着填；密码不留，�
 	expect(stored).toContain(LONG);
 	expect(stored).not.toContain("占位密码");
 	await page.goBack();
-	const dialog = page.getByRole("dialog", { name: "离开当前页面？" });
-	await expect(dialog).toBeVisible();
-	await expect(page).toHaveURL(new RegExp(T1));
+	await expect(page).toHaveURL(new RegExp(T2));
+	await goTo(page, `/t/${T1}`);
+	await expect(form.locator("input[name=pw]")).toHaveValue("占位密码");
+});
+
+test("回答没送达后改写：交出的是新写的，不是先前那份", async ({ page }) => {
+	await ask(page, FORM);
+	await page.goto(`/t/${T1}`);
+	const form = page.getByTestId("ask-form");
+	const note = form.locator("textarea[name=note]");
+	await note.fill("先前那份");
+	// 第一次作答服务端没收；之后收下的都记下来
+	await page.evaluate(() => {
+		const { __orynMock: mock } = globalThis as unknown as {
+			__orynMock: MockProbe;
+		};
+		const onClient = mock.onClient.bind(mock);
+		const accepted: object[] = [];
+		Object.assign(globalThis, { __accepted: accepted });
+		let refused = false;
+		mock.onClient = (socket, msg) => {
+			if (msg.type !== "ui.response") return onClient(socket, msg);
+			if (refused) {
+				accepted.push(msg.frame);
+				return onClient(socket, msg);
+			}
+			refused = true;
+			socket.deliver({
+				type: "error",
+				threadId: msg.threadId,
+				id: msg.id,
+				code: "agent_busy",
+				message: "",
+			});
+		};
+	});
+	const submit = form.getByRole("button", { name: "提交" });
+	await submit.click();
+	const status = page.getByTestId("ask-send-status");
+	const retry = status.getByRole("button", { name: "重试" });
+	await expect(retry).toBeVisible();
+	await note.fill(LONG);
+	await ((await retry.isVisible()) ? retry : submit).click();
+	await expect(form).toBeHidden();
+	const accepted = await page.evaluate(() =>
+		JSON.stringify(Reflect.get(globalThis, "__accepted")),
+	);
+	expect(accepted).toContain(LONG);
+	expect(accepted).not.toContain("先前那份");
 });
 
 test("分步提问：刷新后停在原来那一步，内容还在", async ({ page }) => {

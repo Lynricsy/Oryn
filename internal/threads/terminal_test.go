@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // termSink 记录终端相关的 Sink 回调与普通帧。
@@ -160,8 +160,7 @@ func (o *countingOrbs) TouchUser(context.Context, string) { o.users.Add(1) }
 // 每次终端按键都是一条 cmd：touchUser 按 orb 节流，避免每键一条 UPDATE。
 func TestTouchUserThrottled(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	o := &countingOrbs{}
 	s := New(Config{DataDir: t.TempDir()}, st, o)

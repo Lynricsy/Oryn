@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- 测试替身 ----
@@ -100,6 +101,8 @@ type stubOrbs struct {
 	// boxStopped 是 BoxStopped 报告的结果（按 orb id）；wakeErr 是 Wake 的返回值。
 	boxStopped map[string]bool
 	wakeErr    error
+	// beforeWakeIf 在 WakeIf 开事务之前调用（用例在这里插入变化）。
+	beforeWakeIf func(orbID string)
 	// mountErr 非 nil 时 MountLinked 返回它（M53，见 linked_test.go）。
 	mountErr error
 }
@@ -128,6 +131,29 @@ func (o *stubOrbs) Wake(_ context.Context, id string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.wakeErr
+}
+
+// WakeIf 同真实服务：改状态、记事件与问 check 在一个写事务里，答应了才算一次唤醒。
+func (o *stubOrbs) WakeIf(ctx context.Context, id string, check func(q *db.Queries) error) error {
+	o.mu.Lock()
+	hook := o.beforeWakeIf
+	o.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
+	err := o.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.SetOrbState(ctx, db.SetOrbStateParams{State: "waking", StateChangedAt: time.Now().UnixMilli(), ID: id}); err != nil {
+			return err
+		}
+		if err := check(q); err != nil {
+			return err
+		}
+		return q.InsertOrbEvent(ctx, db.InsertOrbEventParams{OrbID: id, Ts: time.Now().UnixMilli(), FromState: "stopped", ToState: "waking", Detail: "{}"})
+	})
+	if err != nil {
+		return err
+	}
+	return o.Wake(ctx, id)
 }
 
 // BoxStopped 报告 boxStopped 里登记的结果（M23 box 闸门）。
@@ -185,8 +211,7 @@ func newFixture(t *testing.T, cfg Config) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dir)
 	t.Cleanup(func() { _ = st.Close() })
 	o := &stubOrbs{st: st, wakes: make(chan string, 16)}
 	cfg.DataDir = dir

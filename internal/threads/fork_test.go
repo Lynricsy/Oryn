@@ -9,8 +9,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,10 +18,11 @@ import (
 // nopOrbs 是只用于直接调用入库路径的 Orbs 替身。
 type nopOrbs struct{}
 
-func (nopOrbs) Create(context.Context, OrbCreate) (db.Orb, error) { return db.Orb{}, nil }
-func (nopOrbs) Wake(context.Context, string) error                { return nil }
-func (nopOrbs) Snapshot(context.Context, string, string) error    { return nil }
-func (nopOrbs) Ctl(string) (*link.Ctl, bool)                      { return nil, false }
+func (nopOrbs) Create(context.Context, OrbCreate) (db.Orb, error)             { return db.Orb{}, nil }
+func (nopOrbs) Wake(context.Context, string) error                            { return nil }
+func (nopOrbs) WakeIf(context.Context, string, func(*db.Queries) error) error { return nil }
+func (nopOrbs) Snapshot(context.Context, string, string) error                { return nil }
+func (nopOrbs) Ctl(string) (*link.Ctl, bool)                                  { return nil, false }
 func (nopOrbs) HandleRequest(string, func(context.Context, string, json.RawMessage) (any, error)) {
 }
 func (nopOrbs) HandleNotify(string, func(context.Context, string, json.RawMessage)) {}
@@ -54,8 +55,7 @@ func (nopOrbs) SyncLinked(context.Context, string) error                      { 
 // 同期出现的其它新文件在 fork 结束后补入库。
 func TestForkFromProductNotIngested(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	s := New(Config{DataDir: t.TempDir()}, st, nopOrbs{})
 	t.Cleanup(s.Close)

@@ -1,37 +1,104 @@
 #!/usr/bin/env bash
 # Oryn orb 首次就绪时运行一次：准备 Go 后端与 web 前端的开发依赖（对齐 .github/workflows/ci.yml 的 go / web job）。
 # 幂等：已就绪的步骤直接跳过；不启动常驻进程，不写任何凭据。
+# sqlc 与 web 依赖以下载为主，和吃 CPU 的 Go 编译并行；它们的输出先进临时日志，结束时一并打印。
 set -euo pipefail
+SECONDS=0 # 调用方可能导出了自己的 SECONDS
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-SQLC_VERSION=v1.31.1 # 与 ci.yml「安装 sqlc」一致
+SQLC_VERSION=v1.31.1 # 与 ci.yml「安装 sqlc」一致；升级时同步更新下面两个摘要
+declare -A SQLC_SHA256=(
+	[amd64]=497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354
+	[arm64]=b7cae247740d0c51a1e657479e5b2d21e6fef428f596682a01bc55bf4ab8a23d
+)
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
 step() {
 	printf '\n==> [%3ss] %s\n' "$SECONDS" "$*"
+}
+
+# 用官方预编译包：从源码编译要拉起 cgo 的 pg_query，约 1 分钟。
+install_sqlc() {
+	local gobin arch
+	gobin="$(go env GOPATH)/bin"
+	if [[ -x "$gobin/sqlc" ]] && [[ "$("$gobin/sqlc" version 2>/dev/null)" == "$SQLC_VERSION" ]]; then
+		echo "已安装：$gobin/sqlc ${SQLC_VERSION}"
+	else
+		arch="$(go env GOARCH)"
+		curl -fsSL --retry 3 -o "$tmp/sqlc.tar.gz" \
+			"https://github.com/sqlc-dev/sqlc/releases/download/${SQLC_VERSION}/sqlc_${SQLC_VERSION#v}_linux_${arch}.tar.gz"
+		echo "${SQLC_SHA256[$arch]}  $tmp/sqlc.tar.gz" | sha256sum -c --quiet -
+		tar -xzf "$tmp/sqlc.tar.gz" -C "$tmp" sqlc
+		install -D -m 755 "$tmp/sqlc" "$gobin/sqlc"
+		echo "已下载：$gobin/sqlc ${SQLC_VERSION}"
+	fi
+	echo "用时 ${SECONDS}s"
+}
+
+install_web() {
+	cd web
+	bun install --frozen-lockfile
+	echo "用时 ${SECONDS}s"
+}
+
+# Go 版本与全部 Go 源码（含未提交改动）的指纹。
+go_fingerprint() {
+	{
+		go version
+		git ls-files -s -- '*.go' go.mod go.sum
+		git diff -- '*.go' go.mod go.sum
+	} | sha256sum
+}
+
+# 产物进 GOCACHE、随项目快照分发，agent 首次 go build / go test 不再冷编译。
+# -exec true 只链接不运行，避免各包 TestMain 的副作用；vet 检查随 go test 一并缓存。
+warm_go() {
+	local stamp fingerprint
+	# 放在缓存的分片目录里，go clean -cache 会把它一起删掉，不会留下过期标记。
+	stamp="$(go env GOCACHE)/00/oryn-setup-warm"
+	fingerprint="$(go_fingerprint)"
+	if [[ -f "$stamp" ]] && [[ "$(<"$stamp")" == "$fingerprint" ]]; then
+		echo "Go 源码未变，缓存已预热，跳过"
+		return
+	fi
+	# 每个包一行的 ok / no test files 没有信息量，滤掉以免淹没日志；失败仍会打印并使 setup 失败。
+	go test -exec true -run '^$' ./... | sed -e '/^ok /d' -e '/\[no test files\]$/d'
+	printf '%s\n' "$fingerprint" >"$stamp"
 }
 
 step "检查工具链（Go 版本由 go.mod 决定，GOTOOLCHAIN=auto 时自动补齐）"
 go version
 bun --version
 
+step "后台并行：安装 sqlc ${SQLC_VERSION}（make gen / check-gen 需要）、安装 web 依赖"
+install_sqlc >"$tmp/sqlc.log" 2>&1 &
+sqlc_pid=$!
+install_web >"$tmp/web.log" 2>&1 &
+web_pid=$!
+
+# Go 失败时也先等后台任务结束，不留残余进程，并把所有失败一次报全。
+failed=()
 step "下载 Go 模块（含 go.mod tool 依赖 oapi-codegen）"
-go mod download
-
-step "安装 sqlc ${SQLC_VERSION}（make gen / check-gen 需要）"
-gobin="$(go env GOPATH)/bin"
-if [[ -x "$gobin/sqlc" ]] && [[ "$("$gobin/sqlc" version 2>/dev/null)" == "$SQLC_VERSION" ]]; then
-	echo "已安装：$gobin/sqlc ${SQLC_VERSION}"
-else
-	go install "github.com/sqlc-dev/sqlc/cmd/sqlc@${SQLC_VERSION}"
-fi
-
-step "安装 web 依赖（bun install --frozen-lockfile）"
-(cd web && bun install --frozen-lockfile)
+go mod download || failed+=("go mod download")
 
 step "预热 Go 编译缓存（编译并链接全部包与测试二进制，不执行测试）"
-# 产物进 GOCACHE、随项目快照分发，agent 首次 go build / go test 不再冷编译。
-# -exec true 只链接不运行，避免各包 TestMain 的副作用；vet 检查随 go test 一并缓存。
-go test -exec true -run '^$' ./...
+(warm_go) &
+wait $! || failed+=("预热 Go 编译缓存")
 
+step "sqlc 安装结果"
+wait "$sqlc_pid" || failed+=("安装 sqlc")
+cat "$tmp/sqlc.log"
+
+step "web 依赖安装结果"
+wait "$web_pid" || failed+=("安装 web 依赖")
+cat "$tmp/web.log"
+
+if ((${#failed[@]})); then
+	step "失败（用时 ${SECONDS}s）："
+	printf '  - %s\n' "${failed[@]}"
+	exit 1
+fi
 step "完成，用时 ${SECONDS}s"

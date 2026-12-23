@@ -3,7 +3,7 @@
  * - 默认 Agent 身份（名字 + 头像）→「模型与角色」；
  * - Bot 的身份（名字、头衔、头像、工作内容、persona；主 Bot 的名字与头像留空显示「全局助手」与 sparkle，带底栏预览）→「Bots」里该 Bot 的详情；
  * - 新对话默认对象 →「输入与快捷键」；我的头像 →「账户与设备」。
- * 身份接口是整体替换：每次保存都发完整对象——只改一个字段时其余字段按缓存里的当前值原样带回（见 `useIdentityWriter`），
+ * 身份接口是整体替换：每次保存都发完整对象——只改一个字段时其余字段按服务端此刻的值原样带回（见 `useIdentityWriter`），
  * 否则 Bot 自己写的工作内容与 persona 会被改名字的保存清空。
  */
 
@@ -12,8 +12,8 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
-	botIdentityKey,
-	identityKeys,
+	fetchBot,
+	fetchIdentity,
 	saveBotIdentity,
 	saveComposerPrefs,
 	saveIdentity,
@@ -90,27 +90,28 @@ function identityBody(
 	return out;
 }
 
-/** 身份写到哪里：缓存里的当前值在 `key`，`save` 整体替换并写回缓存。 */
+/** 身份写到哪里：`load` 取服务端的当前值，`save` 整体替换并写回缓存。 */
 interface IdentityTarget {
-	key: readonly unknown[];
+	load: () => Promise<Identity>;
 	save: (qc: QueryClient, body: Identity) => Promise<void>;
 }
 
 const AGENT_TARGET: IdentityTarget = {
-	key: identityKeys.agent,
+	load: () => fetchIdentity("agent"),
 	save: (qc, body) => saveIdentity(qc, "agent", body),
 };
 
 function botTarget(botId: string): IdentityTarget {
 	return {
-		key: botIdentityKey(botId),
+		load: () =>
+			botId === PRIMARY_BOT_ID ? fetchIdentity("assistant") : fetchBot(botId),
 		save: (qc, body) => saveBotIdentity(qc, botId, body),
 	};
 }
 
 /**
- * Agent / Bot 身份的写入。写入串行排队，轮到时才取缓存里的最新身份（前一次成功后已写回缓存）合并本次改动再发，
- * 不复用事件闭包里的旧对象——否则头像 PUT 未完成时提交名字，会把旧头像随整体替换带回去。
+ * Agent / Bot 身份的写入。写入串行排队，轮到时才向服务端取最新身份、合并本次改动再发，
+ * 不用页面上的旧值——否则头像 PUT 未完成、或别的设备刚改过 persona 时提交名字，会把旧值随整体替换带回去。
  * 排队而不锁输入：等待期间各字段的改动都不丢。
  */
 function useIdentityWriter(target: IdentityTarget) {
@@ -119,10 +120,9 @@ function useIdentityWriter(target: IdentityTarget) {
 	const queue = useRef<Promise<unknown>>(Promise.resolve());
 	const write = (patch: IdentityPatch): Promise<boolean> => {
 		const next = queue.current.then(() =>
-			save.run(() => {
-				const cur = qc.getQueryData<Identity>(target.key);
-				return target.save(qc, identityBody(cur, patch));
-			}),
+			save.run(async () =>
+				target.save(qc, identityBody(await target.load(), patch)),
+			),
 		);
 		queue.current = next;
 		return next;
@@ -182,7 +182,7 @@ function LineField({
 		setFollowed(value ?? "");
 		if (draft === followed || draft === committed) setDraft(value ?? "");
 	}
-	const dirty = draft.trim() !== (value ?? "") && draft !== committed;
+	const dirty = draft.trim() !== (value ?? "");
 	useUnsaved(dirty);
 	return (
 		<FormField

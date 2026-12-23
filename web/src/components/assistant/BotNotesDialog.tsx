@@ -1,15 +1,17 @@
 /**
  * Bot 的备忘（右栏页头「…」菜单里打开）：就地编辑 `main_notes`（上限同服务端，超长不能保存），标题旁「历史」打开
  * `NotesHistory`（被覆盖前的旧版，可恢复）。没保存的草稿由调用方持有：关掉对话框再打开、右栏收起再展开都还在，
- * 保存途中又改的也留着。
+ * 保存途中又改的也留着；关掉对话框之后才存成的，草稿照样清掉。
  */
-import { type ReactNode, useRef } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	NOTES_LIMIT,
 	useBotNotes,
 	usePutBotNotes,
 } from "../../api/bot-queries";
+import { clearSent } from "../../lib/dialog-draft";
+import { useDropSavedDraft } from "../../state/kept-drafts";
 import { Button, Dialog, ErrorText, Spinner, TextArea } from "../ui/primitives";
 import { NotesHistory } from "./NotesHistory";
 
@@ -22,14 +24,19 @@ export function BotNotesDialog({
 	botId: string;
 	/** 没保存的草稿；null = 还没改动，显示服务端的版本 */
 	draft: string | null;
-	onDraft: (draft: string | null) => void;
+	onDraft: (next: (now: string | null) => string | null) => void;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const notes = useBotNotes(botId);
 	const put = usePutBotNotes(botId);
-	const latest = useRef(draft);
-	latest.current = draft;
+	useDropSavedDraft(draft, notes.data?.text, onDraft);
+	// 用 mutateAsync：关掉对话框后 `mutate` 的回调不再执行，存成的草稿会留下来盖住 Bot 之后写的
+	const save = (sent: string) =>
+		put.mutateAsync(sent).then(
+			() => onDraft(clearSent<string | null>(sent, null)),
+			() => undefined, // 错误显示在下方，草稿留着
+		);
 	const saved = notes.data?.text ?? "";
 	const text = draft ?? saved;
 	const count = [...text].length;
@@ -46,7 +53,11 @@ export function BotNotesDialog({
 						{t("mainline.notes.title")}
 					</h2>
 					{(notes.isFetching || put.isPending) && <Spinner size={12} />}
-					<NotesHistory botId={botId} onRestored={() => onDraft(null)} />
+					<NotesHistory
+						botId={botId}
+						draft={dirty ? draft : null}
+						onDraft={onDraft}
+					/>
 				</div>
 			}
 			footer={
@@ -66,13 +77,7 @@ export function BotNotesDialog({
 					<Button
 						variant="primary"
 						disabled={!dirty || over || put.isPending}
-						onClick={() =>
-							put.mutate(text, {
-								onSuccess: () => {
-									if (latest.current === text) onDraft(null);
-								},
-							})
-						}
+						onClick={() => void save(text)}
 					>
 						{t("common.save")}
 					</Button>
@@ -85,7 +90,7 @@ export function BotNotesDialog({
 					<div className="flex justify-center py-3 text-muted">
 						<Spinner size={14} />
 					</div>
-				) : notes.isError ? null : (
+				) : notes.isLoadingError ? null : (
 					<TextArea
 						mono={false}
 						rows={12}
@@ -94,10 +99,10 @@ export function BotNotesDialog({
 						aria-invalid={over || undefined}
 						value={text}
 						data-draft-kept=""
-						onChange={(e) =>
-							// 改回原样 = 没写过
-							onDraft(e.target.value === saved ? null : e.target.value)
-						}
+						onChange={(e) => {
+							const next = e.target.value;
+							onDraft(() => next);
+						}}
 					/>
 				)}
 				<ErrorText error={notes.error ?? put.error} />

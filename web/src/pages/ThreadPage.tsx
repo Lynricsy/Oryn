@@ -131,6 +131,7 @@ import { dockPendingUi } from "../state/thread-reducer";
 import { showToast } from "../state/toasts";
 import { buildTranscript, buildTranscriptHistory } from "../state/transcript";
 import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
+import { returnWaiting, useWaiting } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
 const PANEL_ANIM_MS = 260;
@@ -287,9 +288,7 @@ export function ThreadPage(): ReactNode {
 	if (kind === "space") return <SpaceChatRedirect threadId={threadId} />;
 	if (workPath && pathname.replace(/\/$/, "") !== workPath)
 		return <ChatRedirect pathname={workPath} />;
-	return (
-		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
-	);
+	return <ThreadScreen threadId={threadId} variant="thread" />;
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
@@ -314,9 +313,7 @@ function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
-	return (
-		<ThreadScreen threadId={threadId} variant="thread" tail={TAIL_ENTRIES} />
-	);
+	return <ThreadScreen threadId={threadId} variant="thread" />;
 }
 
 /** 线程页最近一次「进入」的线程与当前挂着的线程页数：区分真正切换线程与布局跨断点引起的重新挂载。 */
@@ -336,6 +333,7 @@ const ThreadCommands = memo(function ThreadCommands({
 	const thread = useThread(threadId, (s) => s.thread);
 	const busy = useThread(threadId, isThreadBusy);
 	const autoContinuing = useAutoContinuing(threadId);
+	const canReturn = useWaiting(threadId).length > 0 && !busy && !autoContinuing;
 	// 省略叶子时沿用末条；空串表示明确的空分支，不可分叉。
 	const hasLeaf = useThread(threadId, (s) =>
 		Boolean(s.leafEntryId ?? s.thread?.leafEntryId ?? s.entries.length),
@@ -356,7 +354,9 @@ const ThreadCommands = memo(function ThreadCommands({
 					abortRun:
 						thread.orbId && (busy || autoContinuing)
 							? () => void stopRun(threadId, { type: "abort" })
-							: undefined,
+							: canReturn
+								? () => void returnWaiting(threadId)
+								: undefined,
 					fork:
 						thread.orbId && hasLeaf
 							? () => uiStore.getState().open({ kind: "fork" })
@@ -393,6 +393,7 @@ const AgentViews = memo(function AgentViews({
 	);
 });
 
+/** 线程、协调对话共用的对话页。从头补发时只收最近 {@link TAIL_ENTRIES} 条，更早的在转录顶部逐页加载。 */
 export function ThreadScreen({
 	threadId,
 	variant,
@@ -403,7 +404,6 @@ export function ThreadScreen({
 	disabled = false,
 	dockNotice,
 	mainline = false,
-	tail,
 	deferSubscribe = false,
 	hidden = false,
 	headerVeil: headerVeilOverride,
@@ -424,9 +424,7 @@ export function ThreadScreen({
 	dockNotice?: ReactNode;
 	/** 主线对话（M19）：转录用主线模式（自动来料与沉默的回合折叠、「在新对话中继续」） */
 	mainline?: boolean;
-	/** 尾部订阅（M19）：从头补发时只收最近这么多条，更早的在转录顶部逐页加载 */
-	tail?: number;
-	/** 订阅参数（是否带 `tail`）还定不下来（如主线身份要等索引）：先不订阅，定下后以确定的参数发首条订阅 */
+	/** 外层布局还定不下来（如主线身份要等索引，定下后会重新挂载本组件）：先不订阅，免得首窗补发两遍 */
 	deferSubscribe?: boolean;
 	/** 外层（Space / 助手窄屏切到相邻标签）把当前线程页切到了 inert 隐藏面 */
 	hidden?: boolean;
@@ -502,9 +500,8 @@ export function ThreadScreen({
 	// 活动叶落在尾窗之前（回退到窗口外的条目后重订阅）：向前补页直到窗口包含它；失败时留给「加载更早」
 	const leafBefore = useThread(threadId, leafBeforeWindow);
 	useEffect(() => {
-		if (tail !== undefined && leafBefore)
-			loadEarlierUntilLeaf(threadId).catch(() => {});
-	}, [threadId, tail, leafBefore]);
+		if (leafBefore) loadEarlierUntilLeaf(threadId).catch(() => {});
+	}, [threadId, leafBefore]);
 	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
 		threadId,
@@ -525,17 +522,14 @@ export function ThreadScreen({
 		if (!threadId || deferSubscribe) return;
 		// 先挂终端跟踪再订阅：快照到达时 terminalHub 已就位
 		const detach = terminalHub.attach(threadId);
-		const unsub = realtime.subscribe(
-			threadId,
-			tail !== undefined ? { tail } : undefined,
-		);
+		const unsub = realtime.subscribe(threadId, { tail: TAIL_ENTRIES });
 		realtime.focus(threadId);
 		return () => {
 			detach();
 			unsub();
 			realtime.focus(null);
 		};
-	}, [threadId, tail, deferSubscribe]);
+	}, [threadId, deferSubscribe]);
 
 	// 切换线程（或从别处进入线程）时关闭上一线程的对话框，窄屏回到对话标签。布局跨断点（如手机 ↔ 平板）时外壳换了
 	// 一套结构，线程页会在同一次提交里卸载再挂载：同一线程不算进入，打开的对话框与当前标签保持不变
@@ -567,8 +561,8 @@ export function ThreadScreen({
 		leafEntryId: leaf,
 		active: dialog?.kind === "rewind",
 		startAt: dialog?.kind === "rewind" ? dialog.startAt : undefined,
-		hasEarlier: tail !== undefined ? hasEarlier : false,
-		onLoadEarlier: tail !== undefined ? loadEarlier : undefined,
+		hasEarlier,
+		onLoadEarlier: loadEarlier,
 		onClose: closeDialog,
 	});
 	// 通知可以指向已挂载的同一线程。只消费一次，不因用户后来重开面板或跨断点重挂而再切回。
@@ -978,9 +972,8 @@ export function ThreadScreen({
 													mainline={mainline && !process && !rewind.active}
 													onHiddenReveal={mainline ? showProcess : undefined}
 													rewind={rewind.transcript}
-													{...(tail !== undefined
-														? { windowStart, onLoadEarlier: loadEarlier }
-														: {})}
+													windowStart={windowStart}
+													onLoadEarlier={loadEarlier}
 												/>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>

@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -95,4 +97,28 @@ func (s *Service) forgetScopeNotice(ctx context.Context, thread, conv string) {
 	if err := s.st.Q.DeleteScopeNotice(context.WithoutCancel(ctx), db.DeleteScopeNoticeParams{ThreadID: thread, ConvID: conv}); err != nil {
 		slog.Warn("coord: 清除范围通知记录失败", "thread", thread, "conv", conv, "err", err)
 	}
+}
+
+// MayResume 实现 threads.Coordinator：协调者派发（send_message，tag 是登记的代号）、控制面重启前还没写给 agent 的消息，在派发它的
+// Space 已不管这个线程、或那个协调对话已经不在时不再投递。登记已被替换或不是派发的，照常投递。
+func (s *Service) MayResume(ctx context.Context, threadID, tag string) bool {
+	r, err := s.st.Q.GetThreadReport(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && r.Gen != tag {
+		return true
+	}
+	var to, t db.Thread
+	if err == nil {
+		to, err = s.st.Q.GetThread(ctx, r.ReportTo)
+	}
+	if err == nil {
+		t, err = s.st.Q.GetThread(ctx, threadID)
+	}
+	var covered bool
+	if err == nil {
+		covered, err = s.reportCovered(ctx, to, t)
+	}
+	if err != nil {
+		slog.Warn("coord: 判断重启前派发的消息能否继续投递失败，按不能处理", "thread", threadID, "err", err)
+	}
+	return covered
 }

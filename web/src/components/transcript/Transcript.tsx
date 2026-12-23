@@ -262,19 +262,21 @@ function customMessageOf(entry: object): JsonRecord {
 	return cached;
 }
 
-/** 缓存 start_mode_refused 扫描结果（按 notices 数组引用），避免每次流式 delta 线性扫描 notices。 */
-const startRefusedCache = new WeakMap<readonly unknown[], boolean>();
-function hasStartRefused(notices: readonly { detail?: unknown }[]): boolean {
-	const cached = startRefusedCache.get(notices);
+type FirstUnsent = "start_mode_refused" | "start_returned" | null;
+/** 首条消息没有发出的 notice（按 notices 数组引用缓存，避免每次流式 delta 线性扫描）。 */
+const firstUnsentCache = new WeakMap<readonly unknown[], FirstUnsent>();
+function firstUnsent(notices: readonly { detail?: unknown }[]): FirstUnsent {
+	const cached = firstUnsentCache.get(notices);
 	if (cached !== undefined) return cached;
-	const res = notices.some(
-		(n) =>
-			typeof n.detail === "object" &&
-			n.detail !== null &&
-			"code" in n.detail &&
-			n.detail.code === "start_mode_refused",
-	);
-	startRefusedCache.set(notices, res);
+	let res: FirstUnsent = null;
+	for (const { detail } of notices) {
+		const code =
+			typeof detail === "object" && detail !== null && "code" in detail
+				? detail.code
+				: undefined;
+		if (code === "start_mode_refused" || code === "start_returned") res = code;
+	}
+	firstUnsentCache.set(notices, res);
 	return res;
 }
 
@@ -940,17 +942,19 @@ export const Transcript = memo(function Transcript({
 	}, [pending, pendingPrompts, threadId]);
 	// 开场模式被 Core 拒绝（服务端 notice 的 code = start_mode_refused）：首条任务没有发出，
 	// 收回「发送中」气泡（建线程时记下的那条，afterSeq 为 0），把任务放回输入框
-	const startRefused = useThread(threadId, (s) => hasStartRefused(s.notices));
+	const unsent = useThread(threadId, (s) => firstUnsent(s.notices));
 	useEffect(() => {
-		if (!startRefused || readOnly) return;
+		if (!unsent || readOnly) return;
 		const first = pending.filter((p) => p.afterSeq === 0);
 		if (first.length === 0) return;
 		removePendingPrompts(
 			threadId,
 			first.map((p) => p.id),
 		);
-		setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
-	}, [startRefused, readOnly, pending, threadId]);
+		// 被主人取回的，服务端已把正文放在输入框上方
+		if (unsent === "start_mode_refused")
+			setComposerText(threadId, first.map((p) => p.text).join("\n\n"));
+	}, [unsent, readOnly, pending, threadId]);
 	// 显示行：主线只显示消息（气泡行），其余转录原样
 	const oldestTs = useMemo(() => {
 		for (const it of items)
@@ -1617,7 +1621,9 @@ export const Transcript = memo(function Transcript({
 		restore.current = null;
 		if (fromBottom === null || !el) return;
 		el.scrollTop = el.scrollHeight - fromBottom;
-	}, [windowStart]);
+		// 滚动事件要晚一步才到：先对齐虚拟列表记的偏移，否则随后挂上的行测高时，它按旧偏移加补偿写回，阅读位置就跳了
+		virtualizer.scrollOffset = el.scrollTop;
+	}, [windowStart, virtualizer]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在挂载时定一次起始位置
 	useEffect(() => {

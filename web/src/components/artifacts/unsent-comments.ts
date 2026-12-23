@@ -1,6 +1,7 @@
 /**
- * 提交之后评论框已经收起或换到别的元素、而提交失败的评论，按 artifact 留在这里：由查看器列出来（`UnsentComments.tsx`），
- * 可以重发、复制或放弃。放在组件外，离开查看器再回来还在。
+ * 没发出的评论，按 artifact 留在这里：提交失败时评论框已经收起或换到别的元素的，以及写到一半评论框跟着别的操作收起的
+ * （`use-comment-draft.ts`，能写评论时会重新打开）。由查看器列出来（`UnsentComments.tsx`），可以重发、复制或放弃。
+ * 放在组件外，离开查看器再回来还在。
  */
 
 import { useStore } from "zustand";
@@ -15,6 +16,8 @@ export interface UnsentComment {
 	error: unknown;
 	/** 正在重发。 */
 	sending: boolean;
+	/** 写到一半收起的：评论框原来的位置。 */
+	at?: { x: number; y: number };
 }
 
 const stores = new Map<string, StoreApi<readonly UnsentComment[]>>();
@@ -37,7 +40,7 @@ function storeOf(artifactId: string): StoreApi<readonly UnsentComment[]> {
 /** 留下一条没发出的评论；返回有没有查看器正列着它（没有时调用方另外提示）。 */
 export function keepUnsentComment(
 	artifactId: string,
-	comment: Pick<UnsentComment, "anchor" | "body" | "error">,
+	comment: Omit<UnsentComment, "id" | "sending">,
 ): boolean {
 	const store = storeOf(artifactId);
 	store.setState(
@@ -45,6 +48,18 @@ export function keepUnsentComment(
 		true,
 	);
 	return (viewers.get(artifactId) ?? 0) > 0;
+}
+
+/** 取走最近一条写到一半收起的评论，交给评论框接着写。 */
+export function takeClosedComment(
+	artifactId: string,
+): Pick<Required<UnsentComment>, "anchor" | "body" | "at"> | null {
+	const last = storeOf(artifactId)
+		.getState()
+		.findLast((x) => x.at && !x.sending);
+	if (!last?.at) return null;
+	dropUnsentComment(artifactId, last.id);
+	return { anchor: last.anchor, body: last.body, at: last.at };
 }
 
 export function patchUnsentComment(

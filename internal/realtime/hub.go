@@ -481,9 +481,11 @@ type clientMsg struct {
 	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
 	Key string `json:"key"`
 	// Turn 是 stop.confirm 确认的回合。
-	Turn          string `json:"turn"`
-	AfterSeq      *int64 `json:"afterSeq"`
-	TranscriptRev *int64 `json:"transcriptRev"`
+	Turn string `json:"turn"`
+	// Keys 是 waiting.return 要取回的消息。
+	Keys          []string `json:"keys"`
+	AfterSeq      *int64   `json:"afterSeq"`
+	TranscriptRev *int64   `json:"transcriptRev"`
 	// Tail 是 sub 的补发窗口（M19）：从 seq 0 补发时只补最近 Tail 条，夹到 50–2000。
 	Tail    *int                           `json:"tail"`
 	Frame   json.RawMessage                `json:"frame"`
@@ -625,6 +627,17 @@ func (c *conn) handle(m clientMsg) {
 			return
 		}
 		c.send(apigen.WsServerStopTicket{Type: apigen.StopTicket, ThreadID: tid, ID: m.ID, Ticket: ticket, ExpiresInMs: int(ttl.Milliseconds())})
+	case "waiting.return":
+		if !needThread() {
+			return
+		}
+		results, err := c.h.svc.ReturnWaiting(c.ctx, tid, m.Keys)
+		if err != nil {
+			c.fail(err, m.ThreadID, m.ID)
+			return
+		}
+		c.send(map[string]any{"type": "res", "threadId": tid, "id": m.ID,
+			"response": map[string]any{"type": "response", "command": "waiting.return", "success": true, "data": map[string]any{"results": results}}})
 	case "ui.response":
 		if !needThread() {
 			return
@@ -1028,6 +1041,14 @@ func (h *Hub) TranscriptReset(threadID string, rev int64) {
 		}
 	}
 	h.mu.Unlock()
+}
+
+// Waiting 实现 threads.Sink。只发给登录的订阅者：公开分享的观看者不在 subs 里。
+func (h *Hub) Waiting(threadID string, waiting []apigen.WaitingMessage) {
+	if waiting == nil {
+		waiting = []apigen.WaitingMessage{}
+	}
+	h.toThread(threadID, apigen.WsServerAgentWaiting{Type: apigen.WsServerAgentWaitingTypeAgentWaiting, ThreadID: threadID, Waiting: waiting})
 }
 
 // PlanResolved 实现 threads.Sink。

@@ -27,6 +27,7 @@ import type * as ImagesLib from "../../lib/images";
 import { learnFromDemoMessage } from "../../lib/learn-from-demo";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import { ThreadPage } from "../../pages/ThreadPage";
+import { OmpCommandError } from "../../realtime/socket";
 import {
 	insertIntoComposer,
 	patchComposerDraft,
@@ -84,7 +85,13 @@ vi.mock("../../realtime/socket", () => ({
 		onBrowserRelayState: () => () => undefined,
 		onBrowserRelayClients: () => () => undefined,
 	},
-	OmpCommandError: class extends Error {},
+	OmpCommandError: class extends Error {
+		readonly code: string;
+		constructor(_command: string, code: string, message: string) {
+			super(message);
+			this.code = code;
+		}
+	},
 }));
 
 /** 手动控制的应答（tsconfig 的 lib 不含 Promise.withResolvers）。 */
@@ -961,6 +968,41 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(box().value).toBe(`会失败的消息 ${fileGlyph("a.txt")}\u2009#1 `);
 		expect(strip().getByText("a.txt")).toBeInTheDocument();
 		expect(screen.getByRole("alert")).toHaveTextContent("agent 启动失败");
+	});
+
+	it("无法确认送没送到：正文与附件放回，不盖掉这期间写的新内容，并说明原因", async () => {
+		upload.mockResolvedValue({
+			id: "att_1",
+			name: "a.txt",
+			mime: "text/plain",
+			size: 1,
+			sha256: "0".repeat(64),
+			createdAt: 1,
+		} satisfies Attachment);
+		let reject: (e: unknown) => void = () => undefined;
+		cmd.mockImplementation(
+			() =>
+				new Promise((_, r) => {
+					reject = r;
+				}),
+		);
+		mount();
+		type("重启前发的");
+		await act(async () => {
+			fireEvent.change(screen.getByTestId("attach-file-input"), {
+				target: { files: [new File(["x"], "a.txt", { type: "text/plain" })] },
+			});
+		});
+		act(() => enter());
+		expect(box().value).toBe("");
+		type("正在写的新内容");
+		await act(async () =>
+			reject(new OmpCommandError("prompt", "draft_send_unconfirmed", "raw")),
+		);
+		expect(box().value).toContain("重启前发的");
+		expect(box().value).toContain("正在写的新内容");
+		expect(strip().getByText("a.txt")).toBeInTheDocument();
+		expect(screen.getByRole("alert")).toHaveTextContent("无法确认");
 	});
 
 	it("agent 已就绪：不显示气泡，草稿等应答后才清空", async () => {

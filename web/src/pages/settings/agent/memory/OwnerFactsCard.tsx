@@ -111,11 +111,14 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 					</Button>
 				</div>
 			)}
+			{enabled && q.data && (
+				<MemoryError step="ownerLoadFacts" error={q.error} />
+			)}
 			{!enabled ? (
 				<EmptyPanel>{t("memoryPage.owner.facts.disabled")}</EmptyPanel>
 			) : q.isPending ? (
 				<Spinner />
-			) : q.error ? (
+			) : q.isLoadingError ? (
 				<MemoryError step="ownerLoadFacts" error={q.error} />
 			) : items.length === 0 ? (
 				<EmptyPanel>

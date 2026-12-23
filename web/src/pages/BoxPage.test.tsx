@@ -132,8 +132,9 @@ function NavGrab() {
 	return null;
 }
 
-function mount() {
-	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function mount(
+	qc = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
 	return render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter initialEntries={["/boxes/box_1"]}>
@@ -272,6 +273,30 @@ describe("box 页", () => {
 				),
 			).toBe(true),
 		);
+	});
+
+	it("填密钥时应用从列表里消失：对话框与写到一半的值还在", async () => {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		mount(qc);
+		fireEvent.click(
+			within(await row("bug-tracker")).getByRole("button", {
+				name: i18n.t("boxes.apps.menu", { app: "bug-tracker" }),
+			}),
+		);
+		fireEvent.click(
+			screen.getByRole("menuitem", { name: i18n.t("boxes.apps.secrets") }),
+		);
+		const value = () =>
+			within(screen.getByRole("dialog")).getByLabelText(
+				i18n.t("boxes.secrets.value"),
+			);
+		fireEvent.change(value(), { target: { value: "写到一半的值" } });
+		reply = () => Response.json({ ...BOX, apps: [] });
+		await act(() => qc.invalidateQueries());
+		await waitFor(() => expect(screen.queryByTestId("box-app-row")).toBeNull());
+		expect(value()).toHaveValue("写到一半的值");
 	});
 });
 

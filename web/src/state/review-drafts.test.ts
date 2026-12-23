@@ -1,10 +1,10 @@
 /** 私有评审草稿：存储键隔离、按引用原文重新定位、已看哈希、汇总交给 agent（T04 / T14）。 */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import i18n from "../i18n";
+import { textHash } from "../lib/text-hash";
 import { getComposerDraft, resetComposerDrafts } from "./composer-drafts";
 import {
 	addReviewComment,
-	diffHash,
 	formatHandoff,
 	getReviewDraft,
 	handOffReview,
@@ -376,11 +376,11 @@ describe("已看", () => {
 				fileSeen: {
 					"a.ts": "h1",
 					"b.ts": "h2",
-					"data.bin": diffHash("\0binary"),
-					"huge.log": diffHash("\0large"),
-					"empty.ts": diffHash(""),
+					"data.bin": textHash("\0binary"),
+					"huge.log": textHash("\0large"),
+					"empty.ts": textHash(""),
 					// 已迁移成 { h } 的空 patch 记录同样作废
-					"mode.sh": { h: diffHash("") },
+					"mode.sh": { h: textHash("") },
 				},
 				comments: [],
 			}),

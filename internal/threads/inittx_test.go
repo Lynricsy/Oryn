@@ -12,6 +12,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // startProbeOrbs 在 agent 启动的第一步（startAgent 取 Ctl）回调 onStart；新 orb 直接是 ready（走 scheduleStart）。
@@ -36,8 +37,7 @@ func newStartProbe(t *testing.T) (*Service, *startProbeOrbs, *store.Store, chan 
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dir)
 	t.Cleanup(func() { _ = st.Close() })
 	started := make(chan bool, 4)
 	o := &startProbeOrbs{stubOrbs: &stubOrbs{st: st, wakes: make(chan string, 16)}}

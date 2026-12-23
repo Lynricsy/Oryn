@@ -29,9 +29,10 @@ export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
 			title={t("botAdvisor.title")}
 			action={(q.isFetching || put.isPending) && <Spinner />}
 		>
+			{q.data && <ErrorText error={q.error} />}
 			{q.isPending ? (
 				<Spinner />
-			) : q.isError ? (
+			) : q.isLoadingError ? (
 				<ErrorText error={q.error} />
 			) : (
 				a && (

@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/Lynricsy/Oryn/internal/link"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,14 +35,13 @@ func (k *kickOrbs) list() []string {
 // 否则 orb 每次重连都被踢，永远到不了 ready。真正属于别的 orb 的线程仍关闭 link。
 func TestOwnThreadDeletedIsDroppedNotKicked(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	orbs := &kickOrbs{}
 	s := New(Config{DataDir: t.TempDir()}, st, orbs)
 	t.Cleanup(s.Close)
 
-	_, err = s.ownThread(ctx, "orb-a", "T-deleted")
+	_, err := s.ownThread(ctx, "orb-a", "T-deleted")
 	var ce *link.CtlError
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "foreign_thread", ce.Code)
@@ -70,8 +69,7 @@ func TestOwnThreadDeletedIsDroppedNotKicked(t *testing.T) {
 // 报上 → forbidden 并关闭 link；线程删除后来源 orb 再报 → foreign_thread（原行为）。
 func TestOwnThreadSwappedAwayIsDroppedNotKicked(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	orbs := &kickOrbs{}
 	s := New(Config{DataDir: t.TempDir()}, st, orbs)
@@ -84,7 +82,7 @@ func TestOwnThreadSwappedAwayIsDroppedNotKicked(t *testing.T) {
 	require.NoError(t, st.Q.AddSwapOpThread(ctx, db.AddSwapOpThreadParams{OpID: "swp_1", ThreadID: th}))
 	var ce *link.CtlError
 
-	_, err = s.ownThread(ctx, from, th)
+	_, err := s.ownThread(ctx, from, th)
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, "forbidden", ce.Code, "搬迁未完成：不豁免")
 	assert.Equal(t, []string{from}, orbs.list())

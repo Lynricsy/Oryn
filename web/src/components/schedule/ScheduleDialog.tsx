@@ -636,7 +636,9 @@ function ScheduleForm({
 	const qc = useQueryClient();
 	/** 新建的已经存下而表单又改过：接着改的是它 */
 	const [created, setCreated] = useState<Schedule>();
-	const existing = loaded ?? created;
+	/** 从这里删掉的那条：删除途中又改过时对话框留着，再保存就新建 */
+	const [deletedId, setDeletedId] = useState<string>();
+	const existing = [loaded, created].find((x) => x && x.id !== deletedId);
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
 	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
@@ -775,8 +777,28 @@ function ScheduleForm({
 		if (settle(s)) return;
 		setInitial(s);
 		setBaseRev(saved.rev);
-		if (!loaded) setCreated(saved);
+		if (saved.id !== loaded?.id) setCreated(saved);
 		setSubmitting(false);
+	};
+	const remove = async (id: string) => {
+		if (
+			!(await confirmAction({
+				title: t("schedule.deleteConfirm"),
+				body: t("schedule.deleteConfirmBody"),
+				action: t("common.delete"),
+				danger: true,
+			}))
+		)
+			return;
+		try {
+			await del.mutateAsync(id);
+		} catch {
+			return;
+		}
+		if (settle(s)) return;
+		setDeletedId(id);
+		setInitial(initialState(undefined, target));
+		setBaseRev(named ? undefined : 0);
 	};
 	/** 后退、Esc、右上角关闭与点遮罩：改过就先确认（「取消」直接放弃）。 */
 	const leave = async () => {
@@ -841,20 +863,7 @@ function ScheduleForm({
 							<Button
 								variant="danger"
 								disabled={del.isPending}
-								onClick={async () => {
-									if (
-										!(await confirmAction({
-											title: t("schedule.deleteConfirm"),
-											body: t("schedule.deleteConfirmBody"),
-											action: t("common.delete"),
-											danger: true,
-										}))
-									)
-										return;
-									void del
-										.mutateAsync(existing.id)
-										.then(onClose, () => undefined);
-								}}
+								onClick={() => void remove(existing.id)}
 							>
 								{t("common.delete")}
 							</Button>

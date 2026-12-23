@@ -1,5 +1,5 @@
 /**
- * mock 的守门人（M42，与控制面同形）：`GET / PUT /assistant/gate`、`GET /assistant/gate/tools`、
+ * mock 的守门人（M42，与控制面同形）：`GET / PUT / PATCH /assistant/gate`、`GET /assistant/gate/tools`、
  * `GET /assistant/gate/reviews`（游标分页、按面 / 结果 / 对话筛选）与 `GET /assistant/gate/stats`。
  * - PUT 的校验与规范化同服务端（`gate_settings.go`）：不合法 → 400 `invalid_request`，message 以字段路径开头；
  *   写入后经 `deps.changed` 广播 `assistant.gate.changed`。
@@ -8,6 +8,7 @@
  * - 审查记录与统计是固定的演示数据；确定性路径的理由是控制面的英文原句，判官理由按主人的语言写。
  */
 import type { Schemas } from "../api/client";
+import { mergePatch } from "../lib/patch";
 import { MOCK_MCP_SERVERS } from "./assistant";
 import { M9_IDS } from "./fixtures";
 
@@ -650,8 +651,11 @@ export class MockGate {
 	async handle(req: Request, p: string, m: string): Promise<Response | null> {
 		if (p === "assistant/gate") {
 			if (m === "GET") return json(this.view());
-			if (m !== "PUT") return null;
-			const next = this.normalize((await req.json()) as Settings);
+			if (m !== "PUT" && m !== "PATCH") return null;
+			const body = await req.json();
+			const next = this.normalize(
+				m === "PUT" ? body : mergePatch(this.settings, body),
+			);
 			if (typeof next === "string") return invalid(next);
 			this.settings = next;
 			this.deps.changed();

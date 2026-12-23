@@ -16,10 +16,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import {
-	lazy,
 	memo,
 	type ReactNode,
-	Suspense,
 	useContext,
 	useEffect,
 	useMemo,
@@ -56,14 +54,11 @@ import {
 } from "../../routes/preload";
 import { patchThread } from "../../state/actions";
 import { useNotifications } from "../../state/notifications";
+import { openShellDialog } from "../../state/shell-dialog";
 import { TAIL_ENTRIES } from "../../state/stores";
 import { uiStore, useUi } from "../../state/ui";
 import { Waited } from "../attention/Waited";
 import { threadRowGroups } from "../thread/thread-row-menu";
-
-const LazySpaceDialog = lazy(() =>
-	import("../space/SpaceDialog").then((m) => ({ default: m.SpaceDialog })),
-);
 
 import { AgentAvatar, agentStateLabel } from "../transcript/AgentAvatar";
 import type { AgentVisualState } from "../ui/AgentStatusAvatar";
@@ -861,7 +856,6 @@ function SpacesGroup({
 }) {
 	const { t } = useTranslation();
 	const questions = useOwnerQuestions();
-	const [creating, setCreating] = useState(false);
 	const counts = useMemo(() => {
 		const m = new Map<string, number>();
 		for (const th of values)
@@ -870,41 +864,34 @@ function SpacesGroup({
 		return m;
 	}, [values]);
 	return (
-		<>
-			<Group
-				title={t("sidebar.spaces")}
-				icon={<GroupIcon name="target" />}
-				action={
-					<IconButton
-						icon="plus"
-						box="xs"
-						size={13}
-						label={t("space.new")}
-						onClick={() => setCreating(true)}
-					/>
-				}
-			>
-				{spaces.map((s) => (
-					<SpaceItem
-						key={s.id}
-						space={s}
-						section={groups.bySpace.get(s.id)}
-						childMap={groups.children}
-						byId={threads}
-						projectsById={projectsById}
-						stackNames={stackNames}
-						count={counts.get(s.id) ?? 0}
-						asking={questions.filter((q) => q.spaceId === s.id).length}
-						now={now}
-					/>
-				))}
-			</Group>
-			{creating && (
-				<Suspense fallback={null}>
-					<LazySpaceDialog onClose={() => setCreating(false)} />
-				</Suspense>
-			)}
-		</>
+		<Group
+			title={t("sidebar.spaces")}
+			icon={<GroupIcon name="target" />}
+			action={
+				<IconButton
+					icon="plus"
+					box="xs"
+					size={13}
+					label={t("space.new")}
+					onClick={() => openShellDialog({ kind: "newSpace" })}
+				/>
+			}
+		>
+			{spaces.map((s) => (
+				<SpaceItem
+					key={s.id}
+					space={s}
+					section={groups.bySpace.get(s.id)}
+					childMap={groups.children}
+					byId={threads}
+					projectsById={projectsById}
+					stackNames={stackNames}
+					count={counts.get(s.id) ?? 0}
+					asking={questions.filter((q) => q.spaceId === s.id).length}
+					now={now}
+				/>
+			))}
+		</Group>
 	);
 }
 

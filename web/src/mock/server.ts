@@ -980,6 +980,8 @@ export class MockServer {
 	/** 受管服务日志（服务名 → 文本）。 */
 	readonly serviceLogs = new Map<string, string>(Object.entries(serviceLogs));
 	readonly planProposals = new Map<string, Json>();
+	/** 受理了、还没写给 agent 的消息（按线程）。 */
+	readonly waiting = new Map<string, Schemas["WaitingMessage"][]>();
 	/** 最近一次非空的输入框预测（同控制面缓存，进 `thread.snapshot` 的 `agent.composerPrediction`）。 */
 	readonly predictions = new Map<string, string[]>();
 	/** 快照 `agent.live` 里的在途帧（按线程）。 */
@@ -3640,7 +3642,7 @@ export class MockServer {
 			});
 			if (m === "GET") return json(full(cur));
 			if (m === "PUT") {
-				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成该设备的冲突副本
+				// 同 orynd：基于当前版本才写入；内容相同视同已保存；其余存成冲突副本（空内容不存）
 				const b = (await body()) as Schemas["ComposerDraftInput"];
 				if (b.text === cur.text && b.state === cur.state)
 					return json({ saved: true, draft: full(cur) });
@@ -3659,12 +3661,20 @@ export class MockServer {
 					this.composerDrafts.set(tid, next);
 					return json({ saved: true, draft: full(next) });
 				}
+				if (b.text === "" && b.state === "")
+					return json({ saved: false, draft: full(cur) });
+				const conflictId = `tcc_${++this.idSeq}`;
 				const next = {
 					...cur,
 					conflicts: [
-						...cur.conflicts.filter((c) => c.device !== b.device),
+						...cur.conflicts.filter(
+							(c) =>
+								c.device !== b.device ||
+								(c.id !== b.replaces &&
+									(c.text !== b.text || c.state !== b.state)),
+						),
 						{
-							id: `tcc_${++this.idSeq}`,
+							id: conflictId,
 							device: b.device,
 							text: b.text,
 							state: b.state,
@@ -3674,7 +3684,7 @@ export class MockServer {
 					],
 				};
 				this.composerDrafts.set(tid, next);
-				return json({ saved: false, draft: full(next) });
+				return json({ saved: false, conflictId, draft: full(next) });
 			}
 		}
 		const draftsMatch = /^threads\/([^/]+)\/drafts$/.exec(p);
@@ -5487,6 +5497,10 @@ export class MockServer {
 		}
 	}
 
+	setWaiting(threadId: string, waiting: Schemas["WaitingMessage"][]) {
+		this.waiting.set(threadId, waiting);
+		this.broadcast({ type: "agent.waiting", threadId, waiting }, threadId);
+	}
 	private broadcast(msg: Json, threadId?: string) {
 		for (const s of this.sockets) {
 			if (threadId && !this.subs.get(s)?.has(threadId)) continue;
@@ -5651,6 +5665,7 @@ export class MockServer {
 					thread: t,
 					orb,
 					agent: {
+						waiting: this.waiting.get(threadId),
 						status: orb?.state === "ready" ? "ready" : "starting",
 						turn: this.turnOf(t),
 						state: this.states.get(threadId),
@@ -5732,6 +5747,30 @@ export class MockServer {
 								id: msg.id,
 							},
 				);
+				return;
+			}
+			case "waiting.return": {
+				const keys = msg.keys as string[];
+				const left = this.waiting.get(threadId) ?? [];
+				const results = keys.map((key) => ({
+					key,
+					status: left.some((m) => m.key === key) ? "returned" : "handed_over",
+				}));
+				this.setWaiting(
+					threadId,
+					left.filter((m) => !keys.includes(m.key)),
+				);
+				socket.deliver({
+					type: "res",
+					threadId,
+					id: msg.id,
+					response: {
+						type: "response",
+						command: "waiting.return",
+						success: true,
+						data: { results },
+					},
+				});
 				return;
 			}
 			case "ui.response": {

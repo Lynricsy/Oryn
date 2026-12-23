@@ -342,7 +342,7 @@ func TestAvailable(t *testing.T) {
 
 // 真实 omp、假模型端：问题原样到达模型，回答边生成边交出。
 func TestAskRealOmp(t *testing.T) {
-	omp := coretest.Omp(t, "../../..")
+	omp := coretest.SharedNatives(t, coretest.Omp(t, "../../.."))
 	const question = "Reply with exactly the word: pong"
 	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)

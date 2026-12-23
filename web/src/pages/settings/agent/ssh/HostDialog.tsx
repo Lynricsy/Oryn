@@ -22,6 +22,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { changedOnly } from "../../../../lib/patch";
 import { KeyDialog } from "./KeysCard";
 
 type Compat = "default" | "on" | "off";
@@ -75,12 +76,12 @@ export function HostDialog({
 	);
 	const keyList = keys.data?.keys ?? [];
 
-	const submit = () => {
+	const fields = () => {
 		const tagList = tags
 			.split(/[,，]/)
 			.map((s) => s.trim())
 			.filter(Boolean);
-		const common = {
+		return {
 			name: name.trim(),
 			address: address.trim(),
 			port: Number(port) || 22,
@@ -94,22 +95,24 @@ export function HostDialog({
 			allowAutomation,
 			allowForward,
 		};
+	};
+	const patchFields = () => ({
+		...fields(),
+		jumpHostId: jumpHostId || null,
+		compat: compat === "default" ? null : compat === "on",
+	});
+	// 打开时的值：编辑只交改过的字段，别处刚改的不跟着旧值写回去
+	const [opened] = useState(patchFields);
+	const submit = () => {
 		if (host) {
 			update.mutate(
-				{
-					id: host.id,
-					patch: {
-						...common,
-						jumpHostId: jumpHostId || null,
-						compat: compat === "default" ? null : compat === "on",
-					},
-				},
+				{ id: host.id, patch: changedOnly(patchFields(), opened) },
 				{ onSuccess: (h) => onSaved(h, false) },
 			);
 			return;
 		}
 		const body: SshHostCreate = {
-			...common,
+			...fields(),
 			...(scope ? { projectId: scope } : {}),
 			...(jumpHostId ? { jumpHostId } : {}),
 			...(compat === "default" ? {} : { compat: compat === "on" }),

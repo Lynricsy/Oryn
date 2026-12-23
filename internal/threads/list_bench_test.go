@@ -5,16 +5,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 混合新旧线程，模拟 WS 首屏、未归档列表及按项目筛选。旧线程的归档清单不属于 API 摘要。
 func BenchmarkThreadList(b *testing.B) {
 	ctx := b.Context()
-	st, err := store.Open(ctx, b.TempDir())
-	require.NoError(b, err)
+	st := storetest.Open(b, ctx, b.TempDir())
 	b.Cleanup(func() { _ = st.Close() })
-	_, err = st.DB.ExecContext(ctx, `
+	_, err := st.DB.ExecContext(ctx, `
 		INSERT INTO providers(id,name,token_hash,created_at) VALUES('p','local','p',1);
 		INSERT INTO orbs(id,provider_id,type,cpus,memory_mb,image,state,state_changed_at,token_hash,created_at)
 		VALUES('o','p','m',2,1024,'i','deleted',2,'o',1);

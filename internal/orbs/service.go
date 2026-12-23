@@ -1143,10 +1143,16 @@ func (s *Service) enqueueSpawn(ctx context.Context, orbID, state string) (bool, 
 // 已在运行或正在启动时无操作。
 func (s *Service) Wake(ctx context.Context, orbID string) error { return s.wake(ctx, orbID, nil) }
 
+// WakeIf 同 Wake，但在改状态的那个事务里先问 check，它返回错误就不唤醒并原样返回；q 是那个事务的查询。正在冻结 / 停机时不登记延迟
+// 唤醒、返回 nil，由调用方等暂停结束后再来。
+func (s *Service) WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error {
+	return s.wake(ctx, orbID, func(t *txn) error { return check(t.q) })
+}
+
 // wake 同 Wake；admit 非空时，只在这次调用确实引起唤醒的那一刻调用一次（在状态变化的事务里），返回错误则不唤醒。并发的
 // 唤醒里只有真正改了状态的那个会调它。正在冻结 / 停机时暂停可能失败、orb 回到 ready，还说不上唤醒：带 admit 的调用
 // 不登记延迟唤醒，由调用方等暂停结束后再来（见 wakeUntilUsable）。
-func (s *Service) wake(ctx context.Context, orbID string, admit func() error) error {
+func (s *Service) wake(ctx context.Context, orbID string, admit func(t *txn) error) error {
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
 		return err
@@ -1174,7 +1180,7 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func() error) er
 			if err := s.spawnIn(t); err != nil || admit == nil {
 				return err
 			}
-			return admit()
+			return admit(t)
 		})
 		if err != nil {
 			return err
@@ -1212,8 +1218,17 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func() error) er
 	return nil
 }
 
-// Pause 手动冻结或停机。
+// PauseByOwner 是主人要求的冻结或停机：事件里的 reason 为 manual，控制面重启后不会为了还没送达的消息又把它叫醒。
+func (s *Service) PauseByOwner(ctx context.Context, orbID, mode string) error {
+	return s.pause(ctx, orbID, mode, "manual")
+}
+
+// Pause 冻结或停机，由系统发起（回收、GitHub 任务结束等）。
 func (s *Service) Pause(ctx context.Context, orbID, mode string) error {
+	return s.pause(ctx, orbID, mode, "system")
+}
+
+func (s *Service) pause(ctx context.Context, orbID, mode, reason string) error {
 	if mode != PauseFreeze && mode != PauseStop {
 		return fmt.Errorf("%w: 暂停方式 %q", ErrInvalidState, mode)
 	}
@@ -1236,11 +1251,11 @@ func (s *Service) Pause(ctx context.Context, orbID, mode string) error {
 	case mode == PauseFreeze && orb.State == StateReady:
 		// 冻结前的 Profile 活体保存必须先于 freezeTx（它与 pause 任务同一事务提交）。
 		s.preFreeze(ctx, orbID)
-		ch, err := s.freezeTx(ctx, orbID, "manual", nil)
+		ch, err := s.freezeTx(ctx, orbID, reason, nil)
 		s.publish(ch)
 		return err
 	case mode == PauseStop && (orb.State == StateReady || orb.State == StateFrozen):
-		ch, err := s.stopTx(ctx, orb.ID, orb.State, "manual", nil)
+		ch, err := s.stopTx(ctx, orb.ID, orb.State, reason, nil)
 		s.afterStop(ch)
 		return err
 	}

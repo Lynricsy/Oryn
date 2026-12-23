@@ -67,7 +67,7 @@ func (s *Server) PostThreadMessage(w http.ResponseWriter, r *http.Request, id ap
 	}
 	// 应答由 agent 回给命令本身，HTTP 调用方不等它；重发时 CommandKeyed 会重放已结束的应答，回调须非空。
 	// 受理过程不随客户端断开而中途放弃（绑定文件、入队要么都做完、要么同步报错），客户端结果未知时用同一个 key 重试
-	if err := svc.CommandKeyed(context.WithoutCancel(r.Context()), id, req.Key, raw, func(json.RawMessage) {}); err != nil {
+	if err := svc.CommandKeyed(context.WithoutCancel(r.Context()), id, req.Key, raw, nil); err != nil {
 		writeThreadErr(w, err)
 		return
 	}

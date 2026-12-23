@@ -43,6 +43,7 @@ const FileName = "oryn.db"
 //   - ReadDB / ReadQ：并发只读连接池（query_only=1，4..16 连接），在 WAL 模式下与写连接无锁并行，
 //     且在本地 WAL 共享内存索引上立即可见已提交事务。鉴权、统计汇总、列表与只读查询走 Reader()，
 //     避免被长统计查询或写事务队头阻塞。
+//   - checkpoint 由另一条连接在后台做（见 checkpointer），磁盘停顿时写连接不必等它的 fsync。
 //
 // 约束：在 Tx 回调内必须只使用回调传入的 *db.Queries，不得再调用 s.Q 或 s.DB，否则会因等待唯一写连接而死锁。
 type Store struct {
@@ -53,6 +54,7 @@ type Store struct {
 
 	writeCache *stmtCacheDB
 	readCache  *stmtCacheDB
+	ckpt       *checkpointer
 }
 
 // Reader 返回并发只读查询入口；测试手构造未初始化 ReadQ 的 Store 时安全回退到 Q。
@@ -104,6 +106,13 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		return nil, fmt.Errorf("打开只读数据库连接 %s: %w", path, err)
 	}
 
+	ckpt, err := startCheckpointer(path, checkpointEvery)
+	if err != nil {
+		_ = readConn.Close()
+		_ = conn.Close()
+		return nil, err
+	}
+
 	wc := newStmtCacheDB(conn)
 	rc := newStmtCacheDB(readConn)
 	return &Store{
@@ -113,6 +122,7 @@ func Open(ctx context.Context, dataDir string) (*Store, error) {
 		ReadQ:      db.New(rc),
 		writeCache: wc,
 		readCache:  rc,
+		ckpt:       ckpt,
 	}, nil
 }
 
@@ -130,6 +140,7 @@ func writeDSN(path string) string {
 	q.Add("_pragma", "cache_size(-64000)")
 	q.Add("_pragma", "mmap_size(268435456)")
 	q.Add("_pragma", "journal_size_limit(67108864)")
+	q.Add("_pragma", fmt.Sprintf("wal_autocheckpoint(%d)", writerCheckpointPages))
 	q.Set("_txlock", "immediate")
 	return "file:" + path + "?" + q.Encode()
 }
@@ -200,7 +211,7 @@ func (s *Store) BatchTx(ctx context.Context, rows int, fn func(q *db.Queries) er
 	return tx.Commit()
 }
 
-// Close 关闭数据库（先关闭预编译语句缓存与只读池，再执行 PRAGMA optimize 后关闭写连接）。
+// Close 关闭数据库（先停止后台 checkpoint，关闭预编译语句缓存与只读池，再执行 PRAGMA optimize 后关闭写连接）。
 func (s *Store) Close() error {
 	if s.readCache != nil {
 		s.readCache.Close()
@@ -209,6 +220,11 @@ func (s *Store) Close() error {
 		s.writeCache.Close()
 	}
 	var errs []error
+	if s.ckpt != nil {
+		if err := s.ckpt.close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if s.ReadDB != nil {
 		if err := s.ReadDB.Close(); err != nil {
 			errs = append(errs, err)

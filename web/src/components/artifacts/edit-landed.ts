@@ -73,15 +73,15 @@ function isEditOf(
 	return equal(before.subarray(restBefore), after.subarray(restAfter));
 }
 
-/** 改动已经写进去时，回它落成的版本与文件变长的字节数；没有写进去或查不了时为 `null`。 */
+/** 改动已经写进去时，回它落成的版本与文件变长的字节数；没有写进去为 `null`；还说不准（没有新版本、查不了）为 `undefined`。 */
 export async function landedEdit(
 	artifactId: string,
 	edit: ArtifactElementEdit,
-): Promise<{ version: number; delta: number } | null> {
+): Promise<{ version: number; delta: number } | null | undefined> {
 	const { baseVersion, path } = edit;
 	try {
 		const head = await fetchArtifactVersion(artifactId);
-		if (head <= baseVersion) return null;
+		if (head <= baseVersion) return undefined;
 		const before = await fetchArtifactFileBytes(artifactId, baseVersion, path);
 		const last = Math.min(head, baseVersion + MAX_VERSIONS);
 		for (let version = baseVersion + 1; version <= last; version++) {
@@ -91,8 +91,8 @@ export async function landedEdit(
 				? { version, delta: after.length - before.length }
 				: null;
 		}
+		return null;
 	} catch {
-		// 查不了就按没有保存处理，改动留在列表里
+		return undefined;
 	}
-	return null;
 }

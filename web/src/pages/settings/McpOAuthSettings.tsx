@@ -721,11 +721,12 @@ export function McpOAuthGroup(): ReactNode {
 	const list = useMcpOAuthServers();
 	return (
 		<Group title={t("mcpOAuth.title")}>
+			{list.data && <ErrorText error={list.error} />}
 			{list.isPending ? (
 				<GroupPanel>
 					<Spinner />
 				</GroupPanel>
-			) : list.isError ? (
+			) : list.isLoadingError ? (
 				<GroupPanel>
 					<ErrorText error={list.error} />
 				</GroupPanel>

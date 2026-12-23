@@ -565,6 +565,14 @@ func (o *Orbs) serveLink(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// WakeIf 先在一个写事务里问 check，答应了才 Wake。
+func (o *Orbs) WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error {
+	if err := o.st.Tx(ctx, check); err != nil {
+		return err
+	}
+	return o.Wake(ctx, orbID)
+}
+
 // Wake 让非 ready 的 orb 回到 ready（重建 link）。runner 的 orb 不能被唤醒：stopped 时返回 orbs.ErrRunnerOffline（同真实服务）。
 func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	orb, err := o.st.Q.GetOrb(context.Background(), orbID)

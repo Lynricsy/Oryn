@@ -68,6 +68,15 @@ func TestDockerRealSmoke(t *testing.T) {
 	envOut, err := exec.Command("docker", "container", "inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", orbID).Output()
 	require.NoError(t, err)
 	assert.Contains(t, string(envOut), "ORYN_ORB_TOKEN=oot_smoke")
+	// /tmp 是内存盘，上限为内存（1g）的一半；普通用户可写，并能执行里面的程序
+	inOrb := func(script string) string {
+		t.Helper()
+		out, err := exec.Command("docker", "exec", orbID, "sh", "-c", script).CombinedOutput()
+		require.NoError(t, err, "%s: %s", script, out)
+		return strings.TrimSpace(string(out))
+	}
+	assert.Equal(t, "tmpfs 524288 1777", inOrb(`echo "$(stat -f -c %T /tmp) $(df -k /tmp | awk 'END{print $2}') $(stat -c %a /tmp)"`))
+	assert.Equal(t, "ran", inOrb(`printf '#!/bin/sh\necho ran\n' > /tmp/x && chmod +x /tmp/x && /tmp/x`))
 
 	run(Job{Op: "pause", OrbID: orbID, PauseMode: "freeze"})
 	assert.Equal(t, "paused", status())
@@ -107,6 +116,7 @@ func TestDockerRealSmoke(t *testing.T) {
 	assert.Equal(t, "exited", status())
 	run(spawn) // start
 	assert.Equal(t, "running", status())
+	assert.Equal(t, "tmpfs gone", inOrb(`echo "$(stat -f -c %T /tmp) $([ -e /tmp/x ] && echo kept || echo gone)"`), "停机后 /tmp 清空，仍是内存盘")
 	run(Job{Op: "delete", OrbID: orbID})
 	assert.Equal(t, "missing", status())
 	run(Job{Op: "delete", OrbID: orbID}) // 幂等

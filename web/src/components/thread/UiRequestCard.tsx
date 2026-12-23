@@ -37,7 +37,8 @@ import {
 	ManualCallbackDialog,
 	McpAuthorizeError,
 } from "../../pages/settings/McpOAuthSettings";
-import { secrecyOf, useAskDraft } from "../../state/ask-drafts";
+import { useAskDraft } from "../../state/ask-drafts";
+import { secrecyOf } from "../../state/ask-secrecy";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { uiStore } from "../../state/ui";
 import { Markdown } from "../markdown/Markdown";
