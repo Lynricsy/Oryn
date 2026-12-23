@@ -38,6 +38,7 @@ export const SWAP_FAIL_CODES = [
 	"rebind_failed",
 	"quota_exceeded",
 	"untrusted_profile",
+	"no_provider",
 ] as const;
 export type SwapFailKey = (typeof SWAP_FAIL_CODES)[number] | "unknown";
 

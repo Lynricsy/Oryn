@@ -81,7 +81,7 @@ func TestSwapTransferHappyPath(t *testing.T) {
 
 	cs := w.creates(v.ID)
 	require.Len(t, cs, 1)
-	assert.Equal(t, w.other, cs[0].Provider)
+	assert.Equal(t, w.other, cs[0].ProviderID)
 	assert.Equal(t, "agent", cs[0].GithubIdentity, "契约 10")
 	assert.True(t, cs[0].Automation)
 	assert.False(t, cs[0].Untrusted)
