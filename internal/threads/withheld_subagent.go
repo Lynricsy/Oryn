@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -29,7 +30,7 @@ func (s *Service) noteSteerLocked(ctx context.Context, t *thread, frame []byte, 
 		refs = []string{}
 	}
 	list, _ := json.Marshal(refs)
-	key := s.newCmdID()
+	key := ids.New("ste")
 	if err := s.st.Q.InsertSubagentSteer(ctx, db.InsertSubagentSteerParams{Key: key, ThreadID: t.id, SubagentID: h.SubagentID,
 		Message: frameText(frame), Images: int64(images), Refs: string(list), CreatedAt: s.now()}); err != nil {
 		return err

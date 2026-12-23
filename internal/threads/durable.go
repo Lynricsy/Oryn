@@ -201,6 +201,9 @@ func isModelSyncFrames(frames []json.RawMessage) bool {
 	return true
 }
 
+// agentExitedReason 是 agent 进程退出时还没应答的命令的失败原因：执行没执行过不知道。
+const agentExitedReason = "agent exited"
+
 // undeliveredError 是 orbd 为写进已退出进程的 agent 流的命令合成的失败应答文本（internal/orbdrt）：
 // 命令没有到达 agent，不算 agent 的确认。
 const undeliveredError = "agent process exited before the command was delivered"

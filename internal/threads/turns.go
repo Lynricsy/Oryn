@@ -66,12 +66,12 @@ type yieldInfo struct {
 	quiet             bool
 }
 
-// cmdIDPrefix 是本进程的命令 id 随机段（规则 9）：重启后 orbd 重放的旧应答 / 旧 prompt_result 不会撞上新命令的 id。
-var cmdIDPrefix = func() string {
+// newCmdIDPrefix 是一个 Service 的命令 id 随机段（规则 9）：重启后 orbd 重放的旧应答 / 旧 prompt_result 不会撞上新命令的 id。
+func newCmdIDPrefix() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	return "oryn-" + hex.EncodeToString(b[:]) + "-"
-}()
+}
 
 // takeTag 取出并删除帧上的 orynTag，返回标签与去掉该字段后的帧；没有该字段时原样返回。
 func takeTag(frame json.RawMessage) (string, json.RawMessage) {

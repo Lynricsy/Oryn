@@ -1741,6 +1741,17 @@ type PushSubscription struct {
 	LastError      *string `json:"lastError"`
 }
 
+type RecalledMessage struct {
+	Key       string `json:"key"`
+	ThreadID  string `json:"threadId"`
+	QueueID   string `json:"queueId"`
+	Proc      string `json:"proc"`
+	Message   string `json:"message"`
+	Frame     []byte `json:"frame"`
+	Removed   int64  `json:"removed"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type RecoveryCode struct {
 	CodeHash  string `json:"codeHash"`
 	UsedAt    *int64 `json:"usedAt"`
