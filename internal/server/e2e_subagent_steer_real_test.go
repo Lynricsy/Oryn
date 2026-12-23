@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ import (
 )
 
 // 主人给真实子 agent 发了带图的插话、它还没读到时又打了码（threads/withheld_subagent.go）：真实控制面、orbd 与 omp，模型端是假的。
-// 只按子 agent 的模型请求里实际出现的图片像素与消息条数判定。ORYN_NEXT_OMP 指向还没钉住的 Core 时用它。
+// 只按子 agent 的模型请求里实际出现的图片像素与消息条数判定。
 
 // steerLLM 让主会话派出子 agent，每个子 agent 停在第一次请求里。
 type steerLLM struct {
@@ -288,44 +289,72 @@ type steerRig struct {
 	lose string
 }
 
+// fixedLLM 是听在 127.0.0.1:7811 的假模型端，转给最近建的那套环境：同一个用例里可以先后建几套，后一套的 agent 不能连到前一套去。
+var (
+	fixedLLM  = sync.OnceValue(listenFixed)
+	latestLLM atomic.Pointer[steerLLM]
+)
+
+func listenFixed() *httptest.Server {
+	l, err := net.Listen("tcp", "127.0.0.1:7811")
+	if err != nil {
+		return nil
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if llm := latestLLM.Load(); llm != nil {
+			llm.ServeHTTP(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
+	return srv
+}
+
+// serveLLM 起假模型端。下发的 models.yml 指向固定的 127.0.0.1:7811；那个端口空着时（脚本在单独的网络命名空间里跑）直接听在那里，fixed 为真。
+func serveLLM(t *testing.T, llm *steerLLM) (url string, fixed bool) {
+	if srv := fixedLLM(); srv != nil {
+		latestLLM.Store(llm)
+		t.Cleanup(func() {
+			latestLLM.CompareAndSwap(llm, nil)
+			srv.CloseClientConnections()
+		})
+		return srv.URL, true
+	}
+	srv := httptest.NewServer(llm)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	return srv.URL, false
+}
+
 // newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
 // 默认不让 omp 把图片转成 WebP；给了 wrapped 就用它启动 omp，照真实环境转。
 // 包装脚本把进程号写进 $ORYN_AGENT_BIN.pid，有 .hold 时等着不启动。
 func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
-	omp := os.Getenv("ORYN_NEXT_OMP")
-	if omp == "" {
-		omp = coretest.PinnedOmp(t, "../..")
-	}
+	omp := coretest.PinnedOmp(t, "../..")
 	reapOmp(t)
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	busy := strings.HasSuffix(subs, " BUSY")
 	words := subs
 	subs = strings.TrimSuffix(subs, " BUSY")
 	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
-	// 下发的 models.yml 指向固定的 127.0.0.1:7811。那个端口空着时（脚本在单独的网络命名空间里跑）假模型端直接听在那里
-	srv := httptest.NewUnstartedServer(r.llm)
-	fixed := false
-	if l, err := net.Listen("tcp", "127.0.0.1:7811"); err == nil {
-		srv.Listener.Close()
-		srv.Listener, fixed = l, true
-	}
-	srv.Start()
-	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	url, fixed := serveLLM(t, r.llm)
 	run := "sh -c 'echo $$ > \"$0.pid\"; exec " + omp + " \"$@\"' \"$0\" \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	env := "export OMP_NO_WEBP=1 PI_NATIVES_DIR='" + nativesDir(omp) + "'\n"
 	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
 		run, env = "echo $$ > \"$0.pid\"\nexec '"+wrapped[0]+"' \"$@\"\n", ""
 	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	fix := redirectModels(srv.URL)
+	fix := redirectModels(url)
 	if fixed {
 		fix = ""
 	}
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\n"+fix+env+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
-	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
+	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+url+
 		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\ntask:\n  agentIdleTtlMs: 300\ncompaction:\n  methodOrder: [soft]\n", 200)
 	prompt := "SPAWN " + words
