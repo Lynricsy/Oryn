@@ -712,7 +712,8 @@ func (s *Service) EnsureUserPrefs(ctx context.Context) error {
 }
 
 // AlignModelTriggers 给 bank `oryn` 里已有的 user-preferences 与项目模型补上刷新策略（见 fullRefreshCron）：Core 的种子
-// 只创建、不更新，早先建出的模型缺这几项。已有的全量刷新计划与间隔保留不动，其他 mental model 不碰。Hindsight 按字段合并
+// 只创建、不更新，早先建出的模型缺这几项。已有的全量刷新计划保留不动；最小间隔一律改成 minRefreshSeconds（0 在
+// Hindsight 里表示不限速）。其他 mental model 不碰。Hindsight 按字段合并
 // trigger，PATCH 本身不触发刷新。返回是否已对齐；记忆未启用时返回 false，后台循环之后再试。
 func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 	if !s.Enabled(ctx) {
@@ -753,7 +754,7 @@ func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 		if !trig.ExcludeMentalModels {
 			patch["exclude_mental_models"] = true
 		}
-		if trig.MinRefreshSeconds == nil {
+		if trig.MinRefreshSeconds == nil || *trig.MinRefreshSeconds != minRefreshSeconds {
 			patch["min_refresh_interval_seconds"] = minRefreshSeconds
 		}
 		if len(patch) == 0 {
