@@ -392,6 +392,23 @@ func TestQueuedImageKnownAfterRestart(t *testing.T) {
 	})
 }
 
+// 重启后 orbd 重放上一回合的 session_settled：消息还在 Core 里排着，不能当作已经结清。
+func TestReplayedSettleKeepsQueuedMessage(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		c.admit()
+		c.restart()
+		c.q.th.mu.Lock()
+		c.q.th.unsynced = true // 重启前回合在跑：装载时如此，等 get_state 的应答
+		c.q.th.mu.Unlock()
+		c.frame(map[string]any{"type": "session_settled"})
+		shot, _, _ := c.refs()
+		c.redact(shot, "m1")
+		c.expectClean()
+	})
+}
+
 // 撤回途中主人点了停止：消息没有写进会话就静止了，不知道读没读到，不能说撤回了。
 func TestSentStoppedMeanwhile(t *testing.T) {
 	for _, exited := range []bool{false, true} {
