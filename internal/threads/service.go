@@ -45,6 +45,8 @@ type Sink interface {
 	TranscriptReset(threadID string, transcriptRev int64)
 	// PlanResolved 表示计划提案已被成功处理：所有客户端清除 planProposal。
 	PlanResolved(threadID string)
+	// Waiting 是线程里受理了、还没写给 agent 的消息（快照 agent.waiting 的增量）。
+	Waiting(threadID string, waiting []apigen.WaitingMessage)
 	// AgentStatus 表示线程 agent 的进程状态变了（快照 agent.status 的增量）。
 	AgentStatus(threadID string, status apigen.AgentStatus)
 	Orb(o apigen.Orb)
@@ -241,6 +243,7 @@ func (nopSink) UIResolved(string, string)               {}
 func (nopSink) LiveReset(string, bool)                  {}
 func (nopSink) TranscriptReset(string, int64)           {}
 func (nopSink) PlanResolved(string)                     {}
+func (nopSink) Waiting(string, []apigen.WaitingMessage) {}
 func (nopSink) AgentStatus(string, apigen.AgentStatus)  {}
 func (nopSink) Orb(apigen.Orb)                          {}
 func (nopSink) TermOutput(string, json.RawMessage)      {}
@@ -495,6 +498,10 @@ type thread struct {
 	keys keyedCmds
 	// sends 是正文还留在库里的消息，按受理顺序（见 outbox.go）；watchingSends 为真时有一个后台核对在跑。
 	sends []*outSend
+	// first 是还没有结果的首条消息，firstReturned 为真表示主人已把它取回；waitingSent 是最近推给客户端的未送出消息（waiting.go）。
+	first         *firstInput
+	firstReturned bool
+	waitingSent   []apigen.WaitingMessage
 	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
 	waitingSends  bool
 	watchingSends bool
@@ -958,6 +965,7 @@ func (t *thread) cardsOnlyLocked() bool {
 
 // recompute 重新推导状态；变化时写库、处理未读并推送 index.patch，返回是否变化。调用方持有 t.mu。
 func (s *Service) recompute(ctx context.Context, t *thread) bool {
+	s.syncWaitingLocked(t)
 	st := s.status(t)
 	if st == t.state {
 		return false

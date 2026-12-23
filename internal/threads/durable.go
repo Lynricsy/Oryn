@@ -223,6 +223,7 @@ var startModeOf = func() map[string]string {
 // 开场模式（Create 的 StartMode）：开启命令之后的命令先不排，等 Core 确认开启再排（见 queueStartGateLocked）。
 // 调用方持有 t.mu。
 func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
+	s.trackFirstLocked(t, frames)
 	for i, f := range frames {
 		if typ, _, ok := frameHeader(f); ok && startModeOf[typ] != "" {
 			for _, g := range frames[:i] {
@@ -253,10 +254,21 @@ const startRefusedNotice = "start_mode_refused"
 func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json.RawMessage, hold bool) {
 	typ, _, _ := frameHeader(f)
 	mode := startModeOf[typ]
+	if t.firstReturned { // 重排之前主人取回了首条消息
+		return
+	}
 	p := &pendingCmd{cmdType: typ}
+	if t.first != nil {
+		if opensWithTask(typ) {
+			t.first.p = p
+		} else {
+			t.first.gate = p
+		}
+	}
 	p.onSendFailure = func(t *thread, reason string) { s.refuseStartLocked(t, mode, rest, reason) }
 	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if undelivered(env) {
+			s.unwriteFirstLocked(t)
 			s.queueStartGateLocked(t, f, rest, true)
 			return
 		}
@@ -293,6 +305,7 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
 	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
 	s.clearStartupBatchLocked(t)
+	t.first = nil
 	msg := "Could not start in " + mode + " mode (" + reason + "), so the first task was not sent."
 	for _, g := range rest {
 		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {
@@ -319,6 +332,14 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 	tag, frame := takeTag(f)
 	// 没有发起方等着应答：里面的图之后又打了码时只去掉那张，不能整条不发
 	p := &pendingCmd{cmdType: typ, tag: tag, unattended: true}
+	if typ == "prompt" {
+		if t.firstReturned { // 开场模式确认之前主人取回了它
+			return
+		}
+		if t.first != nil {
+			t.first.p = p
+		}
+	}
 	if typ == "prompt" && mode != "" {
 		// 开场已确认，但密钥注册或首条 prompt 本身仍可能被拒绝。标题已独立排队；标签由投递路径结算。
 		p.onSendFailure = func(t *thread, reason string) { s.refuseStartLocked(t, mode, nil, reason) }
@@ -332,6 +353,9 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 		if undelivered(env) {
 			// 标签随原帧转给重排的命令：这一条不结算
 			p.tag = ""
+			if typ == "prompt" {
+				s.unwriteFirstLocked(t)
+			}
 			s.queueStartupFrameLocked(t, f, true, clears, mode)
 			return
 		}

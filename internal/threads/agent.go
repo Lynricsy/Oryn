@@ -1608,6 +1608,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		frame = checked
 	}
+	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
+		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
+		p := t.pending[h.ID]
+		delete(t.pending, h.ID)
+		if p.onSendFailure != nil {
+			p.onSendFailure(t, err.Error())
+		}
+		s.failCmdWith(t, p, err.Error(), err)
+		return
+	}
 	if attachmentCommands[h.Type] {
 		if err := s.markSendLocked(t, frame, t.pending[h.ID]); err != nil {
 			if none := (errNotResumed{}); errors.As(err, &none) {
@@ -1645,6 +1655,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			s.dropSent(p)
+			if t.first != nil && t.first.p == p {
+				s.unwriteFirstLocked(t)
+			}
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
 				s.refuseSendLocked(t, p.send, false)
@@ -2506,7 +2519,7 @@ func (s *Service) runDelivery(ctx context.Context, t *thread, sl *msgSlot, frame
 		s.failCmd(t, p, "thread deleted")
 		return
 	}
-	if p.send != nil && p.send.resumed && !p.send.openIn(t) { // 投递附件期间不再续投了
+	if p.send != nil && !p.send.openIn(t) || t.firstReturned && p.cmdType == "prompt" && p.send == nil && !p.recall { // 投递附件期间取回了，或不再续投
 		s.readyMsgLocked(t, sl, nil, nil)
 		s.recompute(ctx, t)
 		return

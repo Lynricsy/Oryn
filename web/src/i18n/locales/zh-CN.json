@@ -793,6 +793,24 @@
 			"title": "粘贴了 {{size}}"
 		}
 	},
+	"waiting": {
+		"title_one": "{{count}} 条消息还没送出，会继续发送",
+		"title_other": "{{count}} 条消息还没送出，会继续发送",
+		"dispatched": "[助手派来]",
+		"noText": "（只有附件）",
+		"more_one": "另有 {{count}} 条",
+		"more_other": "另有 {{count}} 条",
+		"return": "取回",
+		"returning": "正在取回",
+		"stop": "取回排队的消息（没有回合在运行）",
+		"returned_one": "已取回 {{count}} 条，内容在输入框上方。",
+		"returned_other": "已取回 {{count}} 条，内容在输入框上方。",
+		"cancelled_one": "助手派来的 {{count}} 条已取消，它会得知没有送达。",
+		"cancelled_other": "助手派来的 {{count}} 条已取消，它会得知没有送达。",
+		"handedOver_one": "{{count}} 条已经交给 agent，没有取回；要停止请用停止按钮，或到排队区移除。",
+		"handedOver_other": "{{count}} 条已经交给 agent，没有取回；要停止请用停止按钮，或到排队区移除。",
+		"failed": "没有确认取回（{{error}}）；还列在输入框上方的会继续发送"
+	},
 	"composer": {
 		"recall": {
 			"main": "agent",

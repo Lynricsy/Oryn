@@ -131,6 +131,12 @@ import type { HeldReason } from "../../state/thread-reducer";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import {
+	isReturning,
+	returnWaiting,
+	useReturning,
+	useWaiting,
+} from "../../state/waiting";
+import {
 	completeCopy,
 	getWithheld,
 	interruptedMarks,
@@ -182,6 +188,7 @@ import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
+import { WaitingBar } from "./WaitingBar";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
 const SHOWN_DELAY_MS = 800;
@@ -245,6 +252,9 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	// 没有回合在跑、但有消息排着没送出：停止就是取回它们
+	const canReturn = useWaiting(threadId).length > 0 && !busy;
+	const returning = useReturning(threadId);
 	const commands = useThread(threadId, (s) => s.commands);
 	const preciseSupported = useThread(
 		threadId,
@@ -1423,7 +1433,14 @@ export const Composer = memo(function Composer({
 					e.code === "send_returned")
 			)
 				refreshComposer(threadId);
-			setError(e);
+			if (
+				!(
+					e instanceof OmpCommandError &&
+					e.code === "send_returned" &&
+					isReturning(threadId)
+				)
+			)
+				setError(e);
 		} finally {
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
@@ -1539,7 +1556,7 @@ export const Composer = memo(function Composer({
 		}
 		const decision = composerKeyAction(
 			e.nativeEvent,
-			busy,
+			busy || (canReturn && e.key === "Escape"),
 			escAt.current,
 			Date.now(),
 			text.trim() === "",
@@ -1548,6 +1565,10 @@ export const Composer = memo(function Composer({
 		switch (decision.action) {
 			case "abort": {
 				e.preventDefault();
+				if (canReturn) {
+					void returnWaiting(threadId);
+					return;
+				}
 				if (hasQueuedMessages(threadId)) {
 					void realtime
 						.cmd(threadId, { type: "abort_and_restore_queue" })
@@ -1639,6 +1660,14 @@ export const Composer = memo(function Composer({
 							.cmd(threadId, { type: "abort" })
 							.catch(() => undefined)
 					}
+				/>
+			)}
+			{canReturn && (
+				<IconButton
+					icon="stop"
+					label={t("waiting.stop")}
+					disabled={returning}
+					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}
 			<button
@@ -1801,6 +1830,7 @@ export const Composer = memo(function Composer({
 			<RoleTrack threadId={threadId} anchorRef={rootRef} />
 			{!expanded && popovers}
 			<RecallNotices threadId={threadId} />
+			<WaitingBar threadId={threadId} />
 			<ComposerConflicts threadId={threadId} inputRef={ref} />
 			{quote && (
 				<QuoteStrip

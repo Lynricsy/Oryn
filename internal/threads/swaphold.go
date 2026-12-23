@@ -296,6 +296,17 @@ func (s *Service) holdLocked(ctx context.Context, t *thread, frame json.RawMessa
 	return nil
 }
 
+// originLocked 是暂持命令的来源；控制面重启过的只能凭投递标签判断。调用方持有 t.mu。
+func (h *heldCmd) originLocked() cmdOrigin {
+	if h.p != nil {
+		return h.p.origin
+	}
+	if tag, _ := takeTag(h.frame); tag != "" {
+		return originAuto
+	}
+	return originUser
+}
+
 // newHoldID 是暂持帧的唯一 id。
 func newHoldID() string { return ids.New("hld") }
 
@@ -337,14 +348,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 			return err
 		}
 		for i, h := range t.swapHeld {
-			origin := originUser
-			if tag, _ := takeTag(h.frame); tag != "" {
-				origin = originAuto
-			}
-			if h.p != nil {
-				origin = h.p.origin
-			}
-			if keys[i], err = s.moveToSends(ctx, q, t.id, h.frame, origin); err != nil {
+			if keys[i], err = s.moveToSends(ctx, q, t.id, h.frame, h.originLocked()); err != nil {
 				return err
 			}
 		}
@@ -359,13 +363,8 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 	t.swapHeld = nil
 	for i, h := range held {
 		typ, _, _ := frameHeader(h.frame)
-		r := &outSend{threadID: t.id, key: keys[i], cmdType: typ, state: sendQueued, p: h.p}
+		r := &outSend{threadID: t.id, key: keys[i], text: excerpt(frameText(h.frame)), cmdType: typ, state: sendQueued, origin: h.originLocked(), p: h.p}
 		r.tag, _ = takeTag(h.frame)
-		if h.p != nil {
-			r.origin = h.p.origin
-		} else if r.tag != "" {
-			r.origin = originAuto
-		}
 		t.sends = append(t.sends, r)
 		if h.p == nil && s.recheckResumeLocked(ctx, t, r, beforeWake) { // 控制面重启过
 			continue
@@ -374,12 +373,17 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 	}
 }
 
+// heldSendKey 是暂持帧在 thread_sends 里的键。
+func heldSendKey(f json.RawMessage) string {
+	if key := frameKey(f); key != "" {
+		return key
+	}
+	return strings.ReplaceAll(metaOf(f).id, ".", "-")
+}
+
 // moveToSends 把 startup_frames 里的一条暂持帧写进 thread_sends，返回它的键（没有键的用暂持 id）。
 func (s *Service) moveToSends(ctx context.Context, q *db.Queries, threadID string, f json.RawMessage, origin cmdOrigin) (string, error) {
-	key := frameKey(f)
-	if key == "" {
-		key = strings.ReplaceAll(metaOf(f).id, ".", "-")
-	}
+	key := heldSendKey(f)
 	tag, frame := takeTag(f)
 	frame, err := setFrameKeys(frame, map[string]any{orynHeldKey: nil, orynHoldIDKey: nil, orynSentKey: nil, orynAckedKey: nil, orynKeyField: key})
 	if err != nil {

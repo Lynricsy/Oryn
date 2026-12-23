@@ -793,6 +793,24 @@
 			"title": "Pasted {{size}}"
 		}
 	},
+	"waiting": {
+		"title_one": "{{count}} message hasn't been sent yet and will still be sent",
+		"title_other": "{{count}} messages haven't been sent yet and will still be sent",
+		"dispatched": "[from the assistant]",
+		"noText": "(attachments only)",
+		"more_one": "and {{count}} more",
+		"more_other": "and {{count}} more",
+		"return": "Take back",
+		"returning": "Taking back",
+		"stop": "Take back queued messages (no turn is running)",
+		"returned_one": "Took back {{count}} message; it's above the message box.",
+		"returned_other": "Took back {{count}} messages; they're above the message box.",
+		"cancelled_one": "Cancelled {{count}} message from the assistant; it will be told it wasn't delivered.",
+		"cancelled_other": "Cancelled {{count}} messages from the assistant; it will be told they weren't delivered.",
+		"handedOver_one": "{{count}} message had already reached the agent and wasn't taken back; use the stop button, or remove it from the queue.",
+		"handedOver_other": "{{count}} messages had already reached the agent and weren't taken back; use the stop button, or remove them from the queue.",
+		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
+	},
 	"composer": {
 		"recall": {
 			"main": "the agent",

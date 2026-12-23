@@ -73,6 +73,7 @@ type newSend struct {
 
 // outSend 是一条正文还留在库里的消息；字段由 t.mu 保护。正文与附件只在库里。
 type outSend struct {
+	text          string // 正文的一行摘要
 	threadID, key string
 	cmdType       string
 	state, proc   string
@@ -137,7 +138,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 	if m.key == "" {
 		return
 	}
-	p.send = &outSend{threadID: t.id, key: m.key, cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true}
+	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true}
 	t.sends = append(t.sends, p.send)
 }
 
@@ -389,7 +390,7 @@ func (s *Service) reviveSendLocked(ctx context.Context, t *thread, rec, key stri
 	if key == "" {
 		key = rec
 	}
-	r := &outSend{threadID: t.id, key: key, cmdType: "prompt", state: sendQueued, origin: p.origin}
+	r := &outSend{threadID: t.id, key: key, text: excerpt(frameText(frame)), cmdType: "prompt", state: sendQueued, origin: p.origin}
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.ReviveThreadSend(ctx, db.ReviveThreadSendParams{ThreadID: t.id, Key: key, Frame: frame, Origin: int64(p.origin), Source: int64(p.source), CreatedAt: s.now()}); err != nil {
 			return err
@@ -436,7 +437,7 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	}
 	for _, m := range rows {
 		typ, _, _ := frameHeader(m.Frame)
-		r := &outSend{threadID: t.id, key: m.Key, cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
+		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
@@ -570,11 +571,18 @@ func (s *Service) recheckResumedLocked(ctx context.Context, t *thread) {
 
 // withdrawLocked 把一条消息的命令撤出控制面的队列；附件还在投递的，投递完时丢弃（runDelivery）。调用方持有 t.mu。
 func (s *Service) withdrawLocked(t *thread, r *outSend) {
-	p := r.p
-	if p == nil {
-		return
+	if r.p != nil {
+		t.withdrawCmdLocked(r.p)
 	}
-	delete(t.pending, p.id)
+}
+
+func (t *thread) withdrawCmdLocked(p *pendingCmd) {
+	for id, q := range t.pending {
+		if q == p {
+			delete(t.pending, id)
+			p.id = id
+		}
+	}
 	t.queue = slices.DeleteFunc(t.queue, func(f []byte) bool {
 		_, id, ok := frameHeader(f)
 		return ok && id == p.id
@@ -980,7 +988,7 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 	if !r.openIn(t) {
 		return
 	}
-	resp, _ := json.Marshal(map[string]any{"type": "response", "id": "", "command": r.cmdType, "success": false, "code": CodeSendReturned, "error": returnError[why]})
+	resp := returnedResponse(r.cmdType, why)
 	if r.tag != "" && r.origin == originAuto {
 		s.closeSendLocked(t, r, sendReturned)
 		if r.p == nil || r.p.tag != "" {
@@ -998,24 +1006,34 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 	})
 }
 
+// returnedResponse 是还给了主人的消息对发送方的应答。
+func returnedResponse(cmdType string, why returnReason) json.RawMessage {
+	resp, _ := json.Marshal(map[string]any{"type": "response", "id": "", "command": cmdType, "success": false, "code": CodeSendReturned, "error": returnError[why]})
+	return resp
+}
+
 func (s *Service) returnSend(ctx context.Context, r *outSend, why returnReason) error {
 	row, err := s.st.Q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: r.threadID, Key: r.key})
 	if err != nil {
 		return err
 	}
+	m := unsentMessage(row, why)
+	m.settle = func(q *db.Queries) error {
+		_, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key})
+		return err
+	}
+	return s.putBack(ctx, r.threadID, m)
+}
+
+// unsentMessage 是要还给主人的一条落库消息。
+func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	var ids []string
 	_ = json.Unmarshal([]byte(row.Attachments), &ids)
 	to := string(why)
-	if r.origin == originAuto {
+	if cmdOrigin(row.Origin) == originAuto {
 		to += "-auto"
 	}
-	return s.putBack(ctx, r.threadID, returned{
-		message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why],
-		settle: func(q *db.Queries) error {
-			_, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key})
-			return err
-		},
-	})
+	return returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
 }
 
 // sentImagesKey 是这条消息在 sent_images 里的键：同一条消息无论写出几次都只登记一次。

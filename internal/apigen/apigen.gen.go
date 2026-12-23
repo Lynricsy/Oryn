@@ -6638,6 +6638,24 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WaitingResultStatus.
+const (
+	HandedOver WaitingResultStatus = "handed_over"
+	Returned   WaitingResultStatus = "returned"
+)
+
+// Valid indicates whether the value is a known member of the WaitingResultStatus enum.
+func (e WaitingResultStatus) Valid() bool {
+	switch e {
+	case HandedOver:
+		return true
+	case Returned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldAttachmentsSource.
 const (
 	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
@@ -7229,6 +7247,21 @@ func (e WsClientUnsubType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientWaitingReturnType.
+const (
+	WaitingReturn WsClientWaitingReturnType = "waiting.return"
+)
+
+// Valid indicates whether the value is a known member of the WsClientWaitingReturnType enum.
+func (e WsClientWaitingReturnType) Valid() bool {
+	switch e {
+	case WaitingReturn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsPublicEntriesType.
 const (
 	WsPublicEntriesTypeEntries WsPublicEntriesType = "entries"
@@ -7343,6 +7376,21 @@ const (
 func (e WsServerAgentStatusType) Valid() bool {
 	switch e {
 	case WsServerAgentStatusTypeAgentStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerAgentWaitingType.
+const (
+	WsServerAgentWaitingTypeAgentWaiting WsServerAgentWaitingType = "agent.waiting"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAgentWaitingType enum.
+func (e WsServerAgentWaitingType) Valid() bool {
+	switch e {
+	case WsServerAgentWaitingTypeAgentWaiting:
 		return true
 	default:
 		return false
@@ -8628,6 +8676,9 @@ type AgentLiveState struct {
 
 	// Subagents 各子 agent 最新的 `subagent_lifecycle` / `subagent_progress` 帧
 	Subagents []OmpFrame `json:"subagents"`
+
+	// Waiting 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略
+	Waiting []WaitingMessage `json:"waiting,omitempty"`
 
 	// Working 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state`
 	Working *bool `json:"working,omitempty"`
@@ -22738,6 +22789,27 @@ type ViewFrameRequest struct {
 	ToolCallID string `json:"toolCallId"`
 }
 
+// WaitingMessage 控制面受理了、还没写给 agent 的一条消息
+type WaitingMessage struct {
+	// Dispatched 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达
+	Dispatched bool   `json:"dispatched"`
+	Key        string `json:"key"`
+
+	// Text 正文的一行摘要（至多 120 字），不含附件；只有附件时为空
+	Text string `json:"text"`
+}
+
+// WaitingResult defines model for WaitingResult.
+type WaitingResult struct {
+	Key string `json:"key"`
+
+	// Status `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+	Status WaitingResultStatus `json:"status"`
+}
+
+// WaitingResultStatus `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+type WaitingResultStatus string
+
 // WebAuthnCeremony defines model for WebAuthnCeremony.
 type WebAuthnCeremony struct {
 	// CeremonyID 本次仪式的服务端会话句柄，finish 时回传
@@ -23408,6 +23480,24 @@ type WsClientUnsub struct {
 // WsClientUnsubType defines model for WsClientUnsub.Type.
 type WsClientUnsubType string
 
+// WsClientWaitingReturn 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+// 看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+// `{results: WaitingResult[]}`
+type WsClientWaitingReturn struct {
+	// ID 客户端侧请求 id（仅在本连接内唯一）
+	ID   string   `json:"id"`
+	Keys []string `json:"keys"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                  `json:"threadId"`
+	Type     WsClientWaitingReturnType `json:"type"`
+}
+
+// WsClientWaitingReturnType defines model for WsClientWaitingReturn.Type.
+type WsClientWaitingReturnType string
+
 // WsPublicEntries defines model for WsPublicEntries.
 type WsPublicEntries struct {
 	Entries []Entry `json:"entries"`
@@ -23530,6 +23620,19 @@ type WsServerAgentStatus struct {
 
 // WsServerAgentStatusType defines model for WsServerAgentStatus.Type.
 type WsServerAgentStatusType string
+
+// WsServerAgentWaiting 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）
+type WsServerAgentWaiting struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                 `json:"threadId"`
+	Type     WsServerAgentWaitingType `json:"type"`
+	Waiting  []WaitingMessage         `json:"waiting"`
+}
+
+// WsServerAgentWaitingType defines model for WsServerAgentWaiting.Type.
+type WsServerAgentWaitingType string
 
 // WsServerArtifactActivity 某个 artifact 上的在场信息（观看者、agent 正在做什么）；只发给正在观看它的连接
 type WsServerArtifactActivity struct {
@@ -27316,6 +27419,40 @@ func (t *WsClientMessage) MergeWsClientCmd(v WsClientCmd) error {
 	return err
 }
 
+// AsWsClientWaitingReturn returns the union data inside the WsClientMessage as a WsClientWaitingReturn
+func (t WsClientMessage) AsWsClientWaitingReturn() (WsClientWaitingReturn, error) {
+	var body WsClientWaitingReturn
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientWaitingReturn overwrites any union data inside the WsClientMessage as the provided WsClientWaitingReturn
+func (t *WsClientMessage) FromWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientWaitingReturn performs a merge with any union data inside the WsClientMessage, using the provided WsClientWaitingReturn
+func (t *WsClientMessage) MergeWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientUIResponse returns the union data inside the WsClientMessage as a WsClientUIResponse
 func (t WsClientMessage) AsWsClientUIResponse() (WsClientUIResponse, error) {
 	var body WsClientUIResponse
@@ -27592,6 +27729,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientUIResponse()
 	case "unsub":
 		return t.AsWsClientUnsub()
+	case "waiting.return":
+		return t.AsWsClientWaitingReturn()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -28255,6 +28394,40 @@ func (t *WsServerMessage) MergeWsServerPlanResolved(v WsServerPlanResolved) erro
 		return err
 	}
 	b, err = runtime.JSONMerge(b, []byte(`{"type":"plan.resolved"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerAgentWaiting returns the union data inside the WsServerMessage as a WsServerAgentWaiting
+func (t WsServerMessage) AsWsServerAgentWaiting() (WsServerAgentWaiting, error) {
+	var body WsServerAgentWaiting
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAgentWaiting overwrites any union data inside the WsServerMessage as the provided WsServerAgentWaiting
+func (t *WsServerMessage) FromWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAgentWaiting performs a merge with any union data inside the WsServerMessage, using the provided WsServerAgentWaiting
+func (t *WsServerMessage) MergeWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
 	if err != nil {
 		return err
 	}
@@ -29572,6 +29745,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 	switch discriminator {
 	case "agent.status":
 		return t.AsWsServerAgentStatus()
+	case "agent.waiting":
+		return t.AsWsServerAgentWaiting()
 	case "artifact.activity":
 		return t.AsWsServerArtifactActivity()
 	case "artifact.canvas":

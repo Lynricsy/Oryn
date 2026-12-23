@@ -26012,6 +26012,7 @@ components:
         - $ref: '#/components/schemas/WsClientSub'
         - $ref: '#/components/schemas/WsClientUnsub'
         - $ref: '#/components/schemas/WsClientCmd'
+        - $ref: '#/components/schemas/WsClientWaitingReturn'
         - $ref: '#/components/schemas/WsClientUiResponse'
         - $ref: '#/components/schemas/WsClientPing'
         - $ref: '#/components/schemas/WsClientTermWatch'
@@ -26027,6 +26028,7 @@ components:
           sub: '#/components/schemas/WsClientSub'
           unsub: '#/components/schemas/WsClientUnsub'
           cmd: '#/components/schemas/WsClientCmd'
+          waiting.return: '#/components/schemas/WsClientWaitingReturn'
           ui.response: '#/components/schemas/WsClientUiResponse'
           ping: '#/components/schemas/WsClientPing'
           term.watch: '#/components/schemas/WsClientTermWatch'
@@ -26103,6 +26105,44 @@ components:
           type: string
           pattern: '^[A-Za-z0-9_-]{8,64}$'
           description: 幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发
+    WsClientWaitingReturn:
+      type: object
+      description: |
+        取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+        看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+        `{results: WaitingResult[]}`
+      required: [type, threadId, id, keys]
+      properties:
+        type: { type: string, enum: [waiting.return] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        id:
+          type: string
+          description: 客户端侧请求 id（仅在本连接内唯一）
+        keys:
+          type: array
+          items: { type: string }
+    WaitingMessage:
+      type: object
+      description: 控制面受理了、还没写给 agent 的一条消息
+      required: [key, text, dispatched]
+      properties:
+        key: { type: string }
+        text:
+          type: string
+          description: 正文的一行摘要（至多 120 字），不含附件；只有附件时为空
+        dispatched:
+          type: boolean
+          description: 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达
+    WaitingResult:
+      type: object
+      required: [key, status]
+      properties:
+        key: { type: string }
+        status:
+          type: string
+          enum: [returned, handed_over]
+          description: |
+            `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
     WsClientUiResponse:
       type: object
       description: |
@@ -26183,6 +26223,7 @@ components:
         - $ref: '#/components/schemas/WsServerLiveReset'
         - $ref: '#/components/schemas/WsServerTranscriptReset'
         - $ref: '#/components/schemas/WsServerPlanResolved'
+        - $ref: '#/components/schemas/WsServerAgentWaiting'
         - $ref: '#/components/schemas/WsServerAgentStatus'
         - $ref: '#/components/schemas/WsServerOrb'
         - $ref: '#/components/schemas/WsServerError'
@@ -26234,6 +26275,7 @@ components:
           live.reset: '#/components/schemas/WsServerLiveReset'
           transcript.reset: '#/components/schemas/WsServerTranscriptReset'
           plan.resolved: '#/components/schemas/WsServerPlanResolved'
+          agent.waiting: '#/components/schemas/WsServerAgentWaiting'
           agent.status: '#/components/schemas/WsServerAgentStatus'
           orb: '#/components/schemas/WsServerOrb'
           error: '#/components/schemas/WsServerError'
@@ -26311,6 +26353,10 @@ components:
         working:
           type: boolean
           description: 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state`
+        waiting:
+          type: array
+          description: 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略
+          items: { $ref: '#/components/schemas/WaitingMessage' }
         state:
           allOf:
             - $ref: '#/components/schemas/OmpFrame'
@@ -26457,6 +26503,16 @@ components:
       properties:
         type: { type: string, enum: [plan.resolved] }
         threadId: { $ref: '#/components/schemas/ThreadId' }
+    WsServerAgentWaiting:
+      type: object
+      description: 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）
+      required: [type, threadId, waiting]
+      properties:
+        type: { type: string, enum: [agent.waiting], x-enum-varnames: [WsServerAgentWaitingTypeAgentWaiting] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        waiting:
+          type: array
+          items: { $ref: '#/components/schemas/WaitingMessage' }
     WsServerAgentStatus:
       type: object
       description: |

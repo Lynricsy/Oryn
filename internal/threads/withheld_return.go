@@ -52,8 +52,9 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 	return err == nil
 }
 
-// putBack 把一条没有送达的消息作为冲突副本放到输入框上方，settle 与它同一事务。调用方不能持有线程锁。
-func (s *Service) putBack(ctx context.Context, threadID string, r returned) error {
+// putBackTx 把一条没有送达的消息作为冲突副本放到输入框上方，返回草稿的版本；提交后由调用方通知。
+func (s *Service) putBackTx(ctx context.Context, w *withheldWriter, threadID string, r returned) (int64, error) {
+	q := w.q
 	text, _, _ := cutAttachmentBlock(r.message)
 	var all []string
 	for _, ref := range slices.Concat(blockRefs(r.message), r.refs) {
@@ -62,65 +63,70 @@ func (s *Service) putBack(ctx context.Context, threadID string, r returned) erro
 		}
 	}
 	id := ids.New("tcc")
+	held, err := q.ListWithheldAmong(ctx, all)
+	if err != nil {
+		return 0, err
+	}
+	items := []any{}
+	for _, ref := range all {
+		if slices.Contains(held, ref) {
+			continue
+		}
+		if a, err := w.access(ctx, ref); err != nil {
+			return 0, err
+		} else if a != refUsable {
+			continue
+		}
+		item := map[string]any{"key": uuid.NewString(), "restoredTag": r.device + id}
+		switch {
+		case isAttachmentRef(ref):
+			a, err := q.GetAttachment(ctx, ref)
+			if err != nil {
+				return 0, err
+			}
+			item["name"], item["size"], item["inline"] = a.Name, a.Size, strings.HasPrefix(a.Mime, "image/")
+			item["attachment"] = apigen.Attachment{ID: a.ID, Name: a.Name, Mime: a.Mime, Size: a.Size, Sha256: a.Sha256, CreatedAt: a.CreatedAt, ThreadID: a.ThreadID}
+		case isLibraryRef(ref):
+			f, err := q.GetAssistantFile(ctx, ref)
+			if err != nil {
+				return 0, err
+			}
+			item["name"], item["size"], item["inline"] = f.Name, f.Size, strings.HasPrefix(f.Mime, "image/")
+			item["libraryFile"] = apigen.AssistantFile{ID: f.ID, Name: f.Name, Mime: f.Mime, Size: f.Size, Sha256: f.Sha256, CreatedAt: f.CreatedAt, ThreadID: f.ThreadID, Scope: apigen.AssistantFileScope(f.Scope)}
+		default: // 没有上传过的内联图没有可以放回的文件
+			continue
+		}
+		items = append(items, item)
+	}
+	state := ""
+	if len(items) > 0 {
+		state = sortedJSON(map[string]any{"attachments": items, "tokens": []any{}})
+	}
+	cur, err := getComposerRow(ctx, q, threadID)
+	if err != nil {
+		return 0, err
+	}
+	if err := q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{
+		ThreadID: threadID, ID: id, Device: r.device + id + "-" + r.to, Text: strings.TrimSpace(text), State: state, BaseRev: cur.Rev, CreatedAt: s.now(),
+	}); err != nil {
+		return 0, err
+	}
+	if r.settle != nil {
+		if err := r.settle(q); err != nil {
+			return 0, err
+		}
+	}
+	return cur.Rev, w.absorbDraft(ctx, state)
+}
+
+// putBack 是单独一个事务的 putBackTx，并告诉主人。调用方不能持有线程锁。
+func (s *Service) putBack(ctx context.Context, threadID string, r returned) error {
 	w := withheldWriter{scope: threadID, now: s.now()}
 	rev := int64(0)
-	err := s.st.Tx(ctx, func(q *db.Queries) error {
+	err := s.st.Tx(ctx, func(q *db.Queries) (err error) {
 		w.q = q
-		held, err := q.ListWithheldAmong(ctx, all)
-		if err != nil {
-			return err
-		}
-		items := []any{}
-		for _, ref := range all {
-			if slices.Contains(held, ref) {
-				continue
-			}
-			if a, err := w.access(ctx, ref); err != nil {
-				return err
-			} else if a != refUsable {
-				continue
-			}
-			item := map[string]any{"key": uuid.NewString(), "restoredTag": r.device + id}
-			switch {
-			case isAttachmentRef(ref):
-				a, err := q.GetAttachment(ctx, ref)
-				if err != nil {
-					return err
-				}
-				item["name"], item["size"], item["inline"] = a.Name, a.Size, strings.HasPrefix(a.Mime, "image/")
-				item["attachment"] = apigen.Attachment{ID: a.ID, Name: a.Name, Mime: a.Mime, Size: a.Size, Sha256: a.Sha256, CreatedAt: a.CreatedAt, ThreadID: a.ThreadID}
-			case isLibraryRef(ref):
-				f, err := q.GetAssistantFile(ctx, ref)
-				if err != nil {
-					return err
-				}
-				item["name"], item["size"], item["inline"] = f.Name, f.Size, strings.HasPrefix(f.Mime, "image/")
-				item["libraryFile"] = apigen.AssistantFile{ID: f.ID, Name: f.Name, Mime: f.Mime, Size: f.Size, Sha256: f.Sha256, CreatedAt: f.CreatedAt, ThreadID: f.ThreadID, Scope: apigen.AssistantFileScope(f.Scope)}
-			default: // 没有上传过的内联图没有可以放回的文件
-				continue
-			}
-			items = append(items, item)
-		}
-		state := ""
-		if len(items) > 0 {
-			state = sortedJSON(map[string]any{"attachments": items, "tokens": []any{}})
-		}
-		cur, err := getComposerRow(ctx, q, threadID)
-		if err != nil {
-			return err
-		}
-		rev = cur.Rev
-		if err := q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{
-			ThreadID: threadID, ID: id, Device: r.device + id + "-" + r.to, Text: strings.TrimSpace(text), State: state, BaseRev: cur.Rev, CreatedAt: s.now(),
-		}); err != nil {
-			return err
-		}
-		if r.settle != nil {
-			if err := r.settle(q); err != nil {
-				return err
-			}
-		}
-		return w.absorbDraft(ctx, state)
+		rev, err = s.putBackTx(ctx, &w, threadID, r)
+		return err
 	})
 	if err != nil {
 		return err
