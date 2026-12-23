@@ -887,6 +887,34 @@ func TestDroppedByCoreGivenBack(t *testing.T) {
 	assert.False(t, editor("被丢掉"), "只还一份")
 }
 
+// 斜杠命令与模板展开后对不上：写出后又停止、之后什么痕迹都没有的，按无法确认还给主人；开始过回合、出现过认不出的输入的当作已经执行。
+func TestVoidedSlashCommand(t *testing.T) {
+	for name, tc := range map[string]struct{ before, want string }{
+		"没有痕迹":   {want: sendReturned},
+		"开始过回合":  {before: `{"type":"agent_start"}`, want: sendAccepted + "+正文"},
+		"模板进了会话": {before: `{"type":"message_start","message":{"role":"user","content":"展开后的正文"}}`, want: sendAccepted + "+正文"},
+		"模板在排队":  {before: `{"type":"queue_update","steering":[{"id":"q1","text":"展开后的正文"}],"followUp":[]}`, want: sendAccepted + "+正文"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			f.sendKeyed(th.id, "slash-key-1", promptText("/review 看看"), noReply)
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+			if tc.before != "" {
+				f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.before))
+			}
+			line := sent(a)[0]
+			f.respond(th, line, true, `{"agentInvoked":true}`)
+			f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted"}`, idOf(t, line)))
+			if tc.want == sendReturned {
+				f.waitCopies(th.id, "/review 看看")
+			}
+			assert.Equal(t, tc.want, f.sendState(th.id, "slash-key-1"))
+		})
+	}
+}
+
 // Core 还在准备时遇到中止而作废的消息：steer / follow_up 照样答成功，prompt 另有一条 aborted 的 prompt_result。都还给主人。
 // 先进了排队区、进了会话，或之后没有中止过的，不还。
 func TestVoidedByAbortGivenBack(t *testing.T) {

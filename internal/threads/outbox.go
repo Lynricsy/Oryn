@@ -89,9 +89,9 @@ type outSend struct {
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
 	p        *pendingCmd
 	inFlight bool
-	// cmdID 与 aborts 是最近一次写出时的命令 id 与 thread.aborts（见 voidedSendLocked）。
-	cmdID  string
-	aborts int
+	// cmdID、aborts、traces 是最近一次写出时的命令 id 与 thread 的同名计数（见 voidedSend）。
+	cmdID          string
+	aborts, traces int
 }
 
 // ---- 受理 ----
@@ -171,7 +171,7 @@ func (s *Service) dropSend(t *thread, r *outSend, key string) {
 // 调用方持有 t.mu。
 func (s *Service) markSendLocked(t *thread, id string, frame []byte, p *pendingCmd) error {
 	if p != nil && p.send != nil {
-		p.send.cmdID, p.send.aborts = id, t.aborts
+		p.send.cmdID, p.send.aborts, p.send.traces = id, t.aborts, t.traces
 	}
 	if p == nil || p.send == nil || p.send.state != sendQueued {
 		return nil // 同一个键再写一次的（resumeSendLocked）保留第一次的记录
@@ -248,17 +248,26 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 			return
 		}
 		r.state = sendAccepted
-		if (p.cmdType == "steer" || p.cmdType == "follow_up") && t.voidedSend(r) {
-			s.giveBackLocked(t, r, returnStopped)
+		if why := t.voidedSend(r); why != "" && (p.cmdType == "steer" || p.cmdType == "follow_up") {
+			s.giveBackLocked(t, r, why)
 		}
 	}
 }
 
-// voidedSend 报告 r 是不是被中止作废了。Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功：steer 与 follow_up
+// voidedSend 在 r 被中止作废时返回还给主人的原因，否则为空。Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功：steer 与 follow_up
 // 没有别的信号，prompt 随后有一条 aborted 的 prompt_result。进了排队区的先有 queue_update，进了会话的先有 message_start，
-// 所以写出它之后又写过中止、到这时两样都没见过的就是作废了。斜杠命令与模板展开后正文不同，认不出来，不在此列。调用方持有 t.mu。
-func (t *thread) voidedSend(r *outSend) bool {
-	return t.aborts > r.aborts && r.queueID == "" && r.proc == t.rxProc && r.openIn(t) && !strings.HasPrefix(r.text, "/")
+// 所以写出它之后又写过中止、到这时两样都没见过的就是作废了。斜杠命令与模板展开后正文不同，对不上：写出之后开始过回合，或出现过
+// 认不出来的输入（thread.traces），当作已经执行；什么都没有的按无法确认处理。调用方持有 t.mu。
+func (t *thread) voidedSend(r *outSend) returnReason {
+	switch {
+	case t.aborts == r.aborts || r.queueID != "" || r.proc != t.rxProc || !r.openIn(t):
+		return ""
+	case !strings.HasPrefix(r.text, "/"):
+		return returnStopped
+	case t.traces == r.traces:
+		return returnUnknown
+	}
+	return ""
 }
 
 // voidPromptLocked 处理 aborted 的 prompt_result：被中止作废的那条还给主人。调用方持有 t.mu。
@@ -271,8 +280,10 @@ func (s *Service) voidPromptLocked(t *thread, line []byte) {
 		return
 	}
 	for _, r := range t.sends {
-		if r.cmdID == f.ID && t.voidedSend(r) {
-			s.giveBackLocked(t, r, returnStopped)
+		if r.cmdID == f.ID {
+			if why := t.voidedSend(r); why != "" {
+				s.giveBackLocked(t, r, why)
+			}
 			return
 		}
 	}
@@ -305,6 +316,9 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 			}
 			return
 		}
+	}
+	if len(shas) > 0 {
+		t.traces++
 	}
 }
 
@@ -355,13 +369,21 @@ func bindSendsLocked(t *thread, frame []byte) {
 			continue
 		}
 		sha := textSha(strings.TrimSpace(e.Text))
-		for _, r := range t.sends {
-			if r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha {
-				r.queueID = e.ID
-				break
-			}
+		i := slices.IndexFunc(t.sends, func(r *outSend) bool {
+			return r.queueID == "" && r.proc == t.rxProc && r.state != sendQueued && r.sha == sha
+		})
+		switch {
+		case i >= 0:
+			t.sends[i].queueID = e.ID
+		case !slices.Contains(t.strays, e.ID):
+			t.strays = append(t.strays, e.ID)
+			t.traces++
 		}
 	}
+	t.strays = slices.DeleteFunc(t.strays, func(id string) bool {
+		same := func(e coreQueued) bool { return e.ID == id }
+		return !slices.ContainsFunc(q.Steering, same) && !slices.ContainsFunc(q.FollowUp, same)
+	})
 }
 
 // queueChange 是主人对 Core 排队区的一次改动（queue_remove / queue_edit / queue_clear / abort_and_restore_queue）。
