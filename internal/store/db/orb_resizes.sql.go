@@ -61,33 +61,6 @@ func (q *Queries) GetAppliedOrbResize(ctx context.Context, orbID string) (OrbRes
 	return i, err
 }
 
-const getCurrentOrbResize = `-- name: GetCurrentOrbResize :one
-SELECT id, orb_id, thread_id, from_type, to_type, reason, state, error, created_at, decided_at, applied_at, finished_at FROM orb_resizes
-WHERE orb_id = ?1 AND state IN ('pending', 'applying', 'applied')
-ORDER BY state = 'applied', created_at DESC LIMIT 1
-`
-
-// The request shown on the orb: one waiting or being applied comes before one already in effect.
-func (q *Queries) GetCurrentOrbResize(ctx context.Context, orbID string) (OrbResize, error) {
-	row := q.db.QueryRowContext(ctx, getCurrentOrbResize, orbID)
-	var i OrbResize
-	err := row.Scan(
-		&i.ID,
-		&i.OrbID,
-		&i.ThreadID,
-		&i.FromType,
-		&i.ToType,
-		&i.Reason,
-		&i.State,
-		&i.Error,
-		&i.CreatedAt,
-		&i.DecidedAt,
-		&i.AppliedAt,
-		&i.FinishedAt,
-	)
-	return i, err
-}
-
 const getOrbResize = `-- name: GetOrbResize :one
 SELECT id, orb_id, thread_id, from_type, to_type, reason, state, error, created_at, decided_at, applied_at, finished_at FROM orb_resizes WHERE id = ?1
 `
@@ -150,6 +123,20 @@ func (q *Queries) ListOrbResizesByState(ctx context.Context, state string) ([]Or
 		return nil, err
 	}
 	return items, nil
+}
+
+const setOrbResizeBase = `-- name: SetOrbResizeBase :exec
+UPDATE orb_resizes SET from_type = ?1 WHERE id = ?2
+`
+
+type SetOrbResizeBaseParams struct {
+	FromType string `json:"fromType"`
+	ID       string `json:"id"`
+}
+
+func (q *Queries) SetOrbResizeBase(ctx context.Context, arg SetOrbResizeBaseParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbResizeBase, arg.FromType, arg.ID)
+	return err
 }
 
 const setOrbResizeError = `-- name: SetOrbResizeError :exec

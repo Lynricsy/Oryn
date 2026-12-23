@@ -86,6 +86,7 @@ func (s *Server) decorateOrb(r *http.Request, v *apigen.Orb, swaps map[string]th
 		if f, ok := s.Orbs.Service.LiveFeatures(v.ID); ok {
 			v.Features = f
 		}
+		v.Pressure = s.Orbs.Service.Pressure(v.ID)
 	}
 	threads.ApplySwapState(v, swaps[v.ID])
 	if a := s.wsArchives(); a != nil {

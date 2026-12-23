@@ -21,6 +21,7 @@ import { reducedMotion } from "../../lib/motion";
 import { isThreadBusy } from "../../state/actions";
 import { useThread } from "../../state/stores";
 import { dockPendingUi } from "../../state/thread-reducer";
+import { usePendingResizeCount } from "../thread/OrbResize";
 import { Ring, thresholdTone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
@@ -90,7 +91,9 @@ export function DockPill({
 }): ReactNode {
 	const { t } = useTranslation();
 	// 视图的阻塞请求（M33）在转录里作答，不算输入坞里「待你处理」的事
-	const pending = useThread(threadId, (s) => dockPendingUi(s).length);
+	const pending =
+		useThread(threadId, (s) => dockPendingUi(s).length) +
+		usePendingResizeCount(threadId);
 	const plan = useThread(threadId, (s) => s.planProposal !== null);
 	const busy = useThread(threadId, isThreadBusy);
 	const notes = useDockNotes(bodyRef);

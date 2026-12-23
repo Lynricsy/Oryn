@@ -51,6 +51,7 @@ import { AskFormBody } from "./AskFormView";
 import { AskSendStatus } from "./AskSendStatus";
 import { ConfirmCardView, useCardExpired } from "./ConfirmCardView";
 import { GateReviewBody } from "./GateReviewCard";
+import { usePendingResizeCount } from "./OrbResize";
 import { RuleCard } from "./RuleCard";
 
 export type Answer = (response: ExtensionUiResponse) => void;
@@ -583,6 +584,8 @@ export function UiRequestCard({
 		"timeout" in req && typeof req.timeout === "number"
 			? req.timeout
 			: undefined;
+	// orb 换配置的确认卡要等提问答完才展开，先计入排队数
+	const waiting = queued + usePendingResizeCount(threadId);
 	const left = useCountdown(timeout, () =>
 		answer({
 			type: "extension_ui_response",
@@ -679,9 +682,9 @@ export function UiRequestCard({
 			}
 			actions={
 				<>
-					{queued > 0 && (
+					{waiting > 0 && (
 						<span className="text-faint text-xs tabular-nums">
-							{t("ui.moreQueued", { count: queued })}
+							{t("ui.moreQueued", { count: waiting })}
 						</span>
 					)}
 					{left !== null && (

@@ -48,6 +48,8 @@ func (nopOrbs) SwapProbe(context.Context, string, []apigen.LinkCtlSwapProbeThrea
 
 func (nopOrbs) MountLinked(context.Context, string, []orbs.LinkedMount) error { return nil }
 func (nopOrbs) CopyLinked(context.Context, string, string) error              { return nil }
+func (nopOrbs) Resize(context.Context, string, string) error                  { return nil }
+func (nopOrbs) Pressure(string) []apigen.OrbPressureKind                      { return nil }
 func (nopOrbs) SyncLinked(context.Context, string) error                      { return nil }
 
 // fork_from 在途时出现的新主会话文件（其产物）不得作为源线程的新会话入库，也不得移动源线程的叶子；

@@ -58,6 +58,7 @@ import {
 	AboveEditorWidgets,
 	BelowEditorWidgets,
 } from "../components/thread/ModeBar";
+import { OrbResizeCard } from "../components/thread/OrbResize";
 import { QueueBar } from "../components/thread/QueueBar";
 import {
 	RewindDockBar,
@@ -1120,6 +1121,12 @@ export function ThreadScreen({
 											key={`live:${threadId}`}
 											threadId={threadId}
 											paused={mini || away}
+										/>
+									)}
+									{!coordinator && (
+										<OrbResizeCard
+											threadId={threadId}
+											held={firstUi !== undefined || Boolean(plan)}
 										/>
 									)}
 									{!coordinator && (

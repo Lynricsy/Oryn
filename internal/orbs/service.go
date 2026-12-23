@@ -1732,6 +1732,10 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 				s.releaseSnapshot(ctx, orb.ProviderID, orbID, *orb.SnapshotOf)
 			}
 		}
+	case jobs.OpResize:
+		if ok {
+			s.resized(ctx, orbID, job)
+		}
 	case jobs.OpSetNetwork:
 		// 沙箱网络按任务结算写回，不依赖发起请求的一方还在等待（调用方取消只移除等待者，任务照常执行）。
 		if !ok {

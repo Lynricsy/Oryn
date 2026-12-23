@@ -1602,6 +1602,7 @@ export class MockServer {
 				});
 			}
 		}
+		this.seedResize();
 		// 预热池 orb（M11a）没有线程，单独加入
 		for (const o of poolOrbs) this.orbs.set(o.id, { ...o });
 		// 任务栏（M25）：有桌面的 orb 带上应用与初始窗口
@@ -3401,6 +3402,20 @@ export class MockServer {
 			if (m === "POST") return this.startSwap(orb, await body());
 			return null;
 		}
+		const resizeMatch =
+			/^orbs\/([^/]+)\/resize\/([^/]+)\/(decision|restore)$/.exec(p);
+		if (resizeMatch && m === "POST") {
+			const orb = this.orbs.get(resizeMatch[1] ?? "");
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			return resizeMatch[3] === "restore"
+				? this.restoreResize(orb, resizeMatch[2] ?? "")
+				: this.decideResize(orb, resizeMatch[2] ?? "", await body());
+		}
+		const orbMatch = /^orbs\/([^/]+)$/.exec(p);
+		if (orbMatch && m === "GET") {
+			const orb = this.orbs.get(orbMatch[1] ?? "");
+			return orb ? json(orb) : json({ code: "not_found", message: "orb" }, 404);
+		}
 		const orbAction = /^orbs\/([^/]+)\/(pause|resume)$/.exec(p);
 		if (orbAction) {
 			const orb = this.orbs.get(orbAction[1] ?? "");
@@ -3955,6 +3970,93 @@ export class MockServer {
 			portals: orb.portals?.map((x) => (x.port === port ? next : x)),
 		});
 		return m === "PUT" ? json(next) : new Response(null, { status: 204 });
+	}
+
+	/**
+	 * agent 换配置的申请与资源压力：`oryn.mock.resize` 决定主线程那台 orb 刷新后的样子——`pending`（就地生效）、
+	 * `swap`（待批准，要换 orb）、`applying`、`applied`、`busy`（已扩容但占用放不下，「现在恢复」回 409）；缺省没有申请。
+	 */
+	private seedResize() {
+		const scene = localStorage.getItem("oryn.mock.resize");
+		const orbId = this.threads.get(MAIN_THREAD)?.orbId;
+		const orb = orbId ? this.orbs.get(orbId) : undefined;
+		if (!scene || !orb) return;
+		const applied = scene === "applied" || scene === "busy";
+		const now = Date.now();
+		const resize: Schemas["OrbResize"] = {
+			id: "rsz_01JD50RESIZE00000000000001",
+			orbId: orb.id,
+			threadId: MAIN_THREAD,
+			fromType: orb.type,
+			toType: "large",
+			reason:
+				"并行编译时 4 个核一直占满，任务在排队；链接阶段内存用到 7.6 GB，已经有一个 rustc 进程因为内存不足被杀。\n换成 large 后可以把 `cargo build -j8` 一次跑完，预计 20 分钟。",
+			state: applied
+				? "applied"
+				: scene === "applying"
+					? "applying"
+					: "pending",
+			mode: scene === "swap" ? "swap" : "live",
+			...(scene === "busy"
+				? { error: "内存占用 9.8 GB，放不进 medium 的 8 GB" }
+				: {}),
+			createdAt: now - 60_000,
+			...(applied ? { appliedAt: now - 30_000 } : {}),
+		};
+		this.orbs.set(orb.id, {
+			...orb,
+			...(applied ? this.typeSpec(orb, resize.toType) : {}),
+			resize,
+			...(scene === "applied"
+				? {}
+				: { pressure: scene === "busy" ? ["tmp", "disk"] : ["cpu", "memory"] }),
+		});
+	}
+
+	private typeSpec(orb: Orb, type: string): Partial<Orb> {
+		const spec = providers
+			.find((x) => x.id === orb.providerId)
+			?.orbTypes.find((x) => x.name === type);
+		return { type, ...(spec && { cpus: spec.cpus, memoryMB: spec.memoryMB }) };
+	}
+
+	/** 批准：`live` 停 `oryn.mock.swap-delay` 毫秒后生效，`swap` 转为一次热换；拒绝：收起申请。 */
+	private decideResize(orb: Orb, id: string, b: Json): Response {
+		const { resize, ...rest } = orb;
+		if (resize?.id !== id || resize.state !== "pending")
+			return json({ code: "resize_not_pending", message: "not pending" }, 409);
+		if (b.decision === "decline") {
+			this.setOrb(rest);
+			return json({ ...resize, state: "declined" });
+		}
+		if (resize.mode === "swap") {
+			const res = this.startSwap(rest, { type: resize.toType });
+			return res.ok ? json({ ...resize, state: "swapped" }) : res;
+		}
+		const applying = { ...resize, state: "applying" as const };
+		this.setOrb({ ...orb, resize: applying });
+		const delay = Number(localStorage.getItem("oryn.mock.swap-delay") ?? 1500);
+		void sleep(delay).then(() => {
+			const cur = this.orbs.get(orb.id);
+			if (cur?.resize?.id !== id) return;
+			const { pressure: _, ...calm } = cur;
+			this.setOrb({
+				...calm,
+				...this.typeSpec(cur, resize.toType),
+				resize: { ...resize, state: "applied", appliedAt: Date.now() },
+			});
+		});
+		return json(applying);
+	}
+
+	private restoreResize(orb: Orb, id: string): Response {
+		const { resize, ...rest } = orb;
+		if (resize?.id !== id || resize.state !== "applied")
+			return json({ code: "resize_not_applied", message: "not applied" }, 409);
+		if (resize.error)
+			return json({ code: "resize_busy", message: "still in use" }, 409);
+		this.setOrb({ ...rest, ...this.typeSpec(orb, resize.fromType) });
+		return json({ ...resize, state: "restored" });
 	}
 
 	/** 热换（M37）的单号 */

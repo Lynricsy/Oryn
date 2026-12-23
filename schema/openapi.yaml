@@ -24015,7 +24015,7 @@ components:
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
             create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo, ask_owner, withdraw_question,
-            answer_question, dismiss_question, update_space_notes, search_history]
+            answer_question, dismiss_question, update_space_notes, search_history, resize_orb]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -24025,7 +24025,7 @@ components:
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
             ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo, ActionAskOwner,
-            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes, ActionSearchHistory]
+            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes, ActionSearchHistory, ActionResizeOrb]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:

@@ -75,6 +75,21 @@ func TestDockerRealResize(t *testing.T) {
 	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
 	assert.Equal(t, large, state(), "停机再启动后仍是调整后的规格")
 
+	// 自动恢复发生在冻结的 orb 上：放不下时拒绝，放得下时改好，解冻后进程接着跑
+	freeze := func() {
+		t.Helper()
+		require.NoError(t, execErr(d, ctx, Job{Op: "pause", OrbID: orbID, PauseMode: "freeze"}, newTailBuffer(1<<16)))
+	}
+	since = started()
+	sh("dd if=/dev/zero of=/dev/shm/big bs=1M count=400 status=none")
+	freeze()
+	assert.ErrorContains(t, resize("small"), ResizeBusy)
+	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
+	assert.Equal(t, large, state())
+	sh("rm /dev/shm/big")
+	freeze()
 	require.NoError(t, resize("small"))
+	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
 	assert.Equal(t, small, state())
+	assert.Equal(t, since, started())
 }

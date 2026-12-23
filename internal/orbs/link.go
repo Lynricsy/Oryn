@@ -25,8 +25,10 @@ import (
 type orbLink struct {
 	orbID string
 	gen   uint64
-	sess  *link.Session
-	ctl   *link.Ctl
+	// pressure 是 orbd 上报的持续紧张的资源（s.mu 保护），随 link 消失。
+	pressure []apigen.OrbPressureKind
+	sess     *link.Session
+	ctl      *link.Ctl
 	// helloCh 在收到 hello 后关闭。
 	helloCh chan struct{}
 	hello   apigen.LinkCtlHelloParams
@@ -472,6 +474,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 		}); err != nil {
 			slog.Warn("写入 orb 采样失败", "orb", l.orbID, "err", err)
 		}
+		s.setPressure(ctx, l, m.Pressure)
 	case string(apigen.MethodSetupLog):
 		s.onSetupLog(l.orbID, params)
 	case string(apigen.MethodSetupResult):

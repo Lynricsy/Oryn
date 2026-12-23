@@ -7178,3 +7178,37 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - 插件命令 `healthState` / `healthEnable` / `healthDisable` / `healthRead` / `healthSynced` / `healthDone`，事件 `{type: "health"}`；宿主命令 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`。
 - 开关按服务器记在本机：没有为当前服务器开启时不读也不传，解除配对时关闭。服务器回 `health_consent_required` 时本机随即关闭。
 - 首次读 90 天，之后每次读 7 天。任一查询出错（如锁屏时数据库不可读）就整次放弃，不把读取失败当成没有数据。
+
+## orb 资源压力与 agent 换配置申请
+
+### 压力（`metrics.sample.pressure`、`Orb.pressure`）
+
+- orbd 每 15 秒采样一次（runner 与沙箱不判定），按任务实际的等待时间判定，不只看用量。数据取 orb 自己的 cgroup v2 PSI；Firecracker guest 取 `/proc/pressure`。
+- 最近 4 次采样（1 分钟）的平均值过线才算紧张，低于一半才解除：
+  - `cpu`：有任务在等 CPU 的时间 ≥ 40%，并且用量 ≥ 配额的 85%。只有前者说明是宿主机忙，加核没有用，不算。
+  - `memory`：有任务在等内存回收的时间 ≥ 10%；或有进程因内存不足被杀（不等满 1 分钟）。
+  - `tmp`：内存盘 `/tmp` 已用 ≥ 85%（不等满 1 分钟）；`/tmp` 不是内存盘时不判定。
+  - `disk`：全部任务都在等磁盘的时间 ≥ 30%。
+- 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
+- `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
+
+### 申请与批准（表 `orb_resizes`）
+
+|方法与路径|operationId|请求|响应|
+|---|---|---|---|
+|`POST /api/v1/orbs/{id}/resize/{resizeId}/decision`|`decideOrbResize`|`OrbResizeDecisionRequest{decision: approve\|decline}`|200 `OrbResize`|
+|`POST /api/v1/orbs/{id}/resize/{resizeId}/restore`|`restoreOrbResize`|—|200 `OrbResize`（`state = restored`）|
+
+- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, resize?}`。省略 `type` 只列配置。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
+- **批准只经上面的接口**，全局助手的策略表里是 deny。orb 里的一切都由 agent 控制，不能在 orb 里弹框确认。
+- **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。
+- **结果**以自动化消息送给申请的线程，正在回合中时为 steer。
+- **自动恢复**：每分钟检查 `applied` 的申请，只在 orb 冻结或停机、并且那次冻结 / 停机晚于生效时刻之后恢复。冻结经静止闸门确认，看的是整台 orb，不是单个线程。占用放不下时保持现在的配置，原因写进 `error`，下一轮再试。连续调整多次时恢复到最初的类型。不会冻结的 orb 由主人用 `restore` 恢复。
+- 控制面重启后续作 `applying` 的申请（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+
+### provider 任务 `resize`
+
+- 参数 `JobResizeParams{type}`；docker 驱动在 Linux 上以 root 运行、且配置了不止一种类型时声明 `capabilities.resize`。其它驱动不声明。
+- 升配：先 `docker update` 放宽，再放大 `/tmp`。降配：先缩小 `/tmp`（已用超过新上限时内核拒绝），再检查不可回收的内存（进程内存、内存盘里的文件、内核结构、已换出的部分）不超过新上限的 70%，最后 `docker update`；任何一步不满足都还原 `/tmp` 并以 `resize_busy: …` 失败。上限低于实际占用时，内核会杀掉容器的主进程，整个容器退出，所以必须先检查。
+- `/tmp` 的上限经 `fspick` / `fsconfig` 直接改，不进容器的命名空间，也不执行容器里的程序。docker 每次启动都按创建时的大小挂 `/tmp`，驱动在启动之后再改回内存的一半。
+- `extra_run_args` 自定义了 `/tmp`，或 orb 是在 `/tmp` 改为内存盘之前建的：只调 CPU 与内存。

@@ -864,6 +864,7 @@ const (
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
 	ActionRemoveTodo          AutomationActionAction = "remove_todo"
 	ActionRepoAdd             AutomationActionAction = "repo_add"
+	ActionResizeOrb           AutomationActionAction = "resize_orb"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
 	ActionSearchHistory       AutomationActionAction = "search_history"
 	ActionSendMessage         AutomationActionAction = "send_message"
@@ -959,6 +960,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionRemoveTodo:
 		return true
 	case ActionRepoAdd:
+		return true
+	case ActionResizeOrb:
 		return true
 	case ActionRevokeShare:
 		return true

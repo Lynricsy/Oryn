@@ -311,6 +311,8 @@ func buildAPIPolicy() map[string]opPolicy {
 		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not."}, "swapOrb")
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
+	// agent 换配置的申请只由主人处理：助手能替线程出面批准的话，就绕过了主人
+	set("orbs", opDeny, deny(denyHuman), "decideOrbResize", "restoreOrbResize")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
 	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner", "ensureDeviceRunner")
 	set("orbs", opDeny, deny("only the desktop app fetches the runner binary"), "getRunnerDist", "downloadRunnerDist")
