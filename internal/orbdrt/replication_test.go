@@ -77,8 +77,13 @@ type replEnv struct {
 
 const replMain = "2026-01-01_main.jsonl"
 
+// replSlots 限制同时运行的环境数：每个都有完整的守护进程、控制面与数据库，全部并行会互相饿到超时。
+var replSlots = make(chan struct{}, 4)
+
 func newReplEnv(t *testing.T) *replEnv {
 	t.Helper()
+	replSlots <- struct{}{}
+	t.Cleanup(func() { <-replSlots })
 	e := &replEnv{t: t, cp: newFakeCP(t), dataDir: t.TempDir(), home: t.TempDir(), calls: map[string]int{}}
 	e.dir = filepath.Join(e.home, ".oryn", "threads", thread1)
 	require.NoError(t, os.MkdirAll(e.dir, 0o755))
@@ -157,6 +162,13 @@ func (e *replEnv) arm(faults ...replFault) {
 	e.callMu.Lock()
 	defer e.callMu.Unlock()
 	e.calls, e.hits, e.faults = map[string]int{}, 0, faults
+}
+
+// faulted 是已触发的故障数。
+func (e *replEnv) faulted() int {
+	e.callMu.Lock()
+	defer e.callMu.Unlock()
+	return e.hits
 }
 
 func (e *replEnv) count(method string) int {
@@ -358,11 +370,7 @@ func TestRewriteSurvivesStoreFailure(t *testing.T) {
 				}
 				e.arm(fs...)
 				e.rewrite(replMain, body...)
-				require.Eventually(t, func() bool {
-					e.callMu.Lock()
-					defer e.callMu.Unlock()
-					return e.calls[done] > 0 && e.hits == len(fs)
-				}, 15*time.Second, 10*time.Millisecond, "故障没有全部触发")
+				require.Eventually(t, func() bool { return e.count(done) > 0 && e.faulted() == len(fs) }, 15*time.Second, 10*time.Millisecond, "故障没有全部触发")
 				e.settled(replMain)
 				// 收敛后照常续传
 				e.append(replMain, replLine("tail", "x", "后续"))
@@ -494,7 +502,7 @@ func TestDamagedTranscriptIsRepaired(t *testing.T) {
 			e.settled(replMain)
 			close(stopWatch)
 			<-watched
-			assert.Equal(t, len(tc.faults), e.hits)
+			assert.Equal(t, len(tc.faults), e.faulted())
 			assert.Equal(t, before, e.rows(subFile))
 			assert.Equal(t, gone, e.rows("gone.jsonl"))
 			e.append(replMain, replLine("tail", "new3", "后续"))
