@@ -154,7 +154,7 @@ func (s *Service) admitStopLocked(ctx context.Context, t *thread, turn, ticket s
 		return nil, err
 	}
 	if !t.turn.core {
-		return nil, errf(CodeStopUnverifiable, "nothing was stopped: this environment cannot check which turn to stop until its agent restarts; confirm to stop whatever is running now")
+		return nil, errf(CodeStopUnverifiable, "nothing was stopped: this environment was created before the upgrade and cannot check which turn to stop; confirm to stop whatever is running now")
 	}
 	return b, nil
 }

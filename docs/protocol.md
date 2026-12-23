@@ -7173,7 +7173,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 |`turn_required`|没带 `orynTurn`（旧网页、旧 CLI、旧 App）。不替它绑定当前回合。另推一条不带 `id` 的 `error`：旧网页不显示停止命令的失败，但会显示这一条|
 |`turn_changed`|那个回合已经结束，现在在跑另一个|
 |`turn_ended`|那个回合已经结束，没有回合在跑|
-|`stop_unverifiable`|agent 是旧 Core，不能核对；要用户当场确认|
+|`stop_unverifiable`|agent 是旧 Core，不能核对；要用户当场确认。重启 agent 或唤醒 orb 不换 Core：新建的线程、闲置回收后在新 orb 上恢复的线程才能核对；runner 升级 `orbd` 后即可|
 |`stop_expired`|强制停止的票不存在、已用过、过期，或不是这条连接的|
 |`agent_unavailable`|强制停止时 agent 连不上（不排队）|
 

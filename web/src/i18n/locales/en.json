@@ -798,7 +798,7 @@
 		"loading": "Getting the latest state; nothing stopped yet…",
 		"unknown": "It is not known yet which turn is running, so nothing was stopped. Try again shortly.",
 		"unverifiableTitle": "This environment can't check which turn to stop right now",
-		"unverifiableBody": "Now running: “{{name}}”. At the exact moment one turn hands over to the next, this may still stop the next one. Stopping works normally again after this thread's agent restarts.",
+		"unverifiableBody": "Now running: “{{name}}”. At the exact moment one turn hands over to the next, this may still stop the next one. This thread runs in an environment created before the upgrade; new threads, and threads restored in a new environment after being reclaimed, stop normally.",
 		"stopAnyway": "Stop what is running anyway",
 		"expired": "The confirmation expired; nothing was stopped. Stop again.",
 		"unavailable": "The agent can't be reached right now; nothing was stopped. Try again later.",
