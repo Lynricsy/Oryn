@@ -266,6 +266,9 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 	for _, r := range t.sends {
 		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
 			s.closeSendLocked(t, r, sendDone)
+			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
+				t.keys.finish(r.key, sendOK(r.cmdType))
+			}
 			return
 		}
 	}

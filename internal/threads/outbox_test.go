@@ -847,3 +847,22 @@ func TestUpgradeResumesNothing(t *testing.T) {
 	f2.s.Close()
 	assert.Empty(t, f2.orbs.wakes)
 }
+
+// 写出了、应答丢了的消息，会话里先出现了它：记录随之结清，等着应答的重发也要得到答复，否则网页一直停在「发送中」。
+func TestTakenAnswersWaitingResend(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "taken-key-1", promptText("读到了"), noReply)
+	require.Equal(t, sendWritten+"+正文", f.sendState(th.id, "taken-key-1"))
+
+	f2 := f.restart()
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	onProc(th2, "bootA.1") // 流先接上，还没走就绪流程
+	reply := make(lateReply, 2)
+	require.NoError(t, f2.s.CommandKeyed(f2.ctx, th.id, "taken-key-1", json.RawMessage(promptText("读到了")), reply.fn))
+	f2.s.onFrame(f2.ctx, th2, th2.orbID, []byte(`{"type":"message_start","message":{"role":"user","content":"读到了"}}`))
+	assert.Equal(t, sendDone, f2.sendState(th.id, "taken-key-1"))
+	assert.Equal(t, "ok", reply.code(t))
+}
