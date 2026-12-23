@@ -21,6 +21,9 @@ it.each([
 	["Card number", "memory"],
 	["cardNumber", "memory"],
 	["userOTP", "secret"],
+	["2FA code", "secret"],
+	["你的 2FA 是多少", "memory"],
+	["cvv2Code", "memory"],
 	["身份证号", "memory"],
 ])("%s → %s", (label, want) => {
 	expect(secrecyOf(label)).toBe(want);

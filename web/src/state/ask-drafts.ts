@@ -23,7 +23,7 @@ const SECRET_WORD = [
 	"pass(?:word|wd|phrase|code)s?|secrets?|credentials?|token(?![a-z])",
 	"(?:api|access|private|auth|ssh|rsa|pgp|gpg|signing|encryption|master|recovery|backup)[\\s_-]*keys?",
 	"(?:api|access|auth|bearer)[\\s_-]*tokens?",
-	"(?:verification|security|authenticat(?:ion|or)|auth|access|log-?in|sign-?in|sms|backup|recovery|one[\\s_-]*time)[\\s_-]*codes?",
+	"(?:verification|security|authenticat(?:ion|or)|auth|access|log-?in|sign-?in|sms|2fa|mfa|otp|backup|recovery|one[\\s_-]*time)[\\s_-]*codes?",
 	"(?<![a-z])(?:t?otp|2fa|mfa|cvv2?|cvc2?)(?![a-z])",
 	"mnemonics?|(?:seed|recovery|backup)[\\s_-]*(?:phrases?|words?)",
 	"密码|密钥|口令|令牌|私钥|凭据|凭证|助记词|恢复短语",
@@ -35,11 +35,11 @@ const SENSITIVE_WORD =
 const MENTIONS_SECRET = new RegExp(`${SECRET_WORD}|${SENSITIVE_WORD}`, "i");
 const ASKS_FOR_SECRET = new RegExp(`(?:${SECRET_WORD})$`, "i");
 
-/** 字段名里的 `cardNumber`、`OTPCode` 拆成词，免得前后的字母挡住判断。 */
+/** 字段名里的 `cardNumber`、`OTPCode`、`cvv2Code` 拆成词，免得前后的字母挡住判断；`2FA` 不拆。 */
 const words = (label: string) =>
 	label
-		.replace(/([a-z\d])([A-Z])/g, "$1 $2")
-		.replace(/([A-Z])([A-Z][a-z])/g, "$1 $2");
+		.replace(/([a-z])([A-Z])/g, "$1 $2")
+		.replace(/([A-Z\d])([A-Z][a-z])/g, "$1 $2");
 
 /**
  * 按题干 / 字段名判断：以密码、密钥一类的词收尾（不计括号里的说明与标点）的当作就是要它；只是提到、或拿不准的当作可能带着。
