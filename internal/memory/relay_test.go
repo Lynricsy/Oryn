@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
-	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/memory/relayroute"
@@ -175,13 +174,12 @@ type relayEnv struct {
 // newRelayEnv 建一个带真实路由解析（models.yml 判定上游协议）的记忆服务，对话请求交给假 Core 网关，并生成 `.env`
 // 取得中转令牌。选定模型：default → oai/gpt-real-1（openai），reflect → claude/claude-real（anthropic），
 // consolidation → gem/gemini-real（gemini）；嵌入与重排指向假上游的 /emb、/rr。
-// 上游都在本机，不经 AI 数据同意判定（判定见 TestRelayEndpointRequiresConsent）。
 func newRelayEnv(t *testing.T) *relayEnv {
-	return newRelayEnvWith(t, nil, nil)
+	return newRelayEnvWith(t, nil)
 }
 
-// newRelayEnvWith 同 newRelayEnv，consent 是 AI 数据同意，client 非 nil 时代替访问嵌入 / 重排接口的客户端。
-func newRelayEnvWith(t *testing.T, consent aiconsent.Checker, client *http.Client) *relayEnv {
+// newRelayEnvWith 同 newRelayEnv，client 非 nil 时代替访问嵌入 / 重排接口的客户端。
+func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	t.Helper()
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir())
@@ -200,12 +198,12 @@ func newRelayEnvWith(t *testing.T, consent aiconsent.Checker, client *http.Clien
 	_, err = home.Put(ctx, agentcfg.ModelsFile, []byte(models), 0, vault)
 	require.NoError(t, err)
 
-	routes := relayroute.New(home, vault, consent)
+	routes := relayroute.New(home, vault)
 	gw := &fakeGateway{}
 	now := time.Unix(1_800_000_000, 0)
 	svc := memory.New(memory.Config{
 		Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return now },
-		Family: routes.Family, Gateway: gw.do, AIConsent: consent, HTTP: client,
+		Family: routes.Family, Gateway: gw.do, HTTP: client,
 	})
 	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw}
 	e.selectModel(t, "default", "oai", "gpt-real-1")
@@ -517,27 +515,8 @@ func TestRelayUsagePerProtocol(t *testing.T) {
 	}, got)
 }
 
-// TestRelayEndpointRequiresConsent：第三方嵌入 / 重排接口须主人已同意；没有同意时 403 ai_consent_required、上游 0 个请求，
-// 撤回后再次拒绝。本机的 decision-rerank 适配器（模型 gemini-decision-*）按 Google 判定。
-func TestRelayEndpointRequiresConsent(t *testing.T) {
-	var mu sync.Mutex
-	granted := map[string]bool{}
-	grant := func(ids ...string) {
-		mu.Lock()
-		defer mu.Unlock()
-		granted = map[string]bool{}
-		for _, id := range ids {
-			granted[id] = true
-		}
-	}
-	consent := aiconsent.CheckerFunc(func(_ context.Context, id string) error {
-		mu.Lock()
-		defer mu.Unlock()
-		if !granted[id] {
-			return &aiconsent.DeniedError{Recipient: id}
-		}
-		return nil
-	})
+// 公网上的嵌入 / 重排接口是主人自己填的：没有任何同意记录也照常转发。
+func TestRelayEndpointWithoutConsentRecord(t *testing.T) {
 	var upAddr string
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr == "embed.example.com:80" || addr == "rerank.example.com:80" {
@@ -545,60 +524,18 @@ func TestRelayEndpointRequiresConsent(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}}
-	e := newRelayEnvWith(t, consent, client)
+	e := newRelayEnvWith(t, client)
 	upAddr = e.up.srv.Listener.Addr().String()
 	e.endpoint(t, apigen.MemoryEndpointEmbed, "http://embed.example.com/emb", "qwen-embed", keyEmbed)
 	e.endpoint(t, apigen.MemoryEndpointRerank, "http://rerank.example.com/rr", "bge-rerank", keyRerank)
-	embed := func() *httptest.ResponseRecorder {
-		return e.post(t, "embed/embeddings", "", e.token, map[string]any{"model": "oryn-embed", "input": []string{"你好"}})
-	}
-	rerank := func() *httptest.ResponseRecorder {
-		return e.post(t, "rerank/v1/rerank", "", e.token, map[string]any{"model": "oryn-rerank", "query": "q", "documents": []string{"a"}})
-	}
-
-	w := embed()
-	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
-	assert.Equal(t, aiconsent.Code, errCode(t, w))
-	assert.Contains(t, w.Body.String(), "memory-embed:embed.example.com")
-	w = rerank()
-	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Zero(t, e.up.count(), "没有同意时上游一个请求也收不到")
-
-	grant("memory-embed:embed.example.com")
-	w = embed()
+	w := e.post(t, "embed/embeddings", "", e.token, map[string]any{"model": "oryn-embed", "input": []string{"你好"}})
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, 1, e.up.count())
-	assert.Equal(t, http.StatusForbidden, rerank().Code, "只同意了嵌入")
-	assert.Equal(t, 1, e.up.count())
-
-	grant()
-	assert.Equal(t, http.StatusForbidden, embed().Code, "撤回之后立即拒绝")
-	assert.Equal(t, 1, e.up.count())
-
-	// 本机的 decision-rerank 适配器：地址在回环上，接收方仍是 Google
-	e.endpoint(t, apigen.MemoryEndpointRerank, e.up.srv.URL+"/rr", "gemini-decision-1", keyRerank)
-	w = rerank()
-	assert.Equal(t, http.StatusForbidden, w.Code)
-	assert.Contains(t, w.Body.String(), "memory-rerank:generativelanguage.googleapis.com")
-	assert.Equal(t, 1, e.up.count())
-	grant("memory-rerank:generativelanguage.googleapis.com")
-	require.Equal(t, http.StatusOK, rerank().Code)
+	w = e.post(t, "rerank/v1/rerank", "", e.token, map[string]any{"model": "oryn-rerank", "query": "q", "documents": []string{"a"}})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, 2, e.up.count())
 }
 
-// 读不到同意记录：嵌入中转回可重试的 503 ai_consent_unavailable，上游 0 个请求。
-func TestRelayEndpointConsentUnavailable(t *testing.T) {
-	e := newRelayEnvWith(t, aiconsent.CheckerFunc(func(_ context.Context, id string) error {
-		return &aiconsent.UnavailableError{Recipient: id, Err: context.DeadlineExceeded}
-	}), http.DefaultClient)
-	e.endpoint(t, apigen.MemoryEndpointEmbed, "http://embed.example.com/emb", "qwen-embed", keyEmbed)
-	w := e.post(t, "embed/embeddings", "", e.token, map[string]any{"model": "oryn-embed", "input": []string{"你好"}})
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
-	assert.Equal(t, aiconsent.CodeUnavailable, errCode(t, w))
-	assert.Zero(t, e.up.count())
-}
-
-// 已同意的嵌入接口 A 返回 307 指向 B：中转不跟随、也不把 3xx 交给 Hindsight（它会自己直连 B），B 收不到记忆文本。
+// 嵌入接口 A 返回 307 指向 B：中转不跟随、也不把 3xx 交给 Hindsight（它会自己直连 B），B 收不到记忆文本。
 func TestRelayEndpointBlocksRedirect(t *testing.T) {
 	var bHits atomic.Int32
 	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { bHits.Add(1) }))
@@ -616,13 +553,7 @@ func TestRelayEndpointBlocksRedirect(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}}}
-	consent := aiconsent.CheckerFunc(func(_ context.Context, id string) error {
-		if id != "memory-embed:embed.example.com" {
-			return &aiconsent.DeniedError{Recipient: id}
-		}
-		return nil
-	})
-	e := newRelayEnvWith(t, consent, client)
+	e := newRelayEnvWith(t, client)
 	e.endpoint(t, apigen.MemoryEndpointEmbed, "http://embed.example.com/emb", "qwen-embed", keyEmbed)
 	w := e.post(t, "embed/embeddings", "", e.token, map[string]any{"model": "oryn-embed", "input": []string{"你好"}})
 	assert.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())

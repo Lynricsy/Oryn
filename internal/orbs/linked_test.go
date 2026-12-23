@@ -232,7 +232,7 @@ func TestEgressResolverLinkedGitToken(t *testing.T) {
 	assert.Equal(t, "<denied>", get("team/core"))
 }
 
-// 写连接被占住（写事务卡在磁盘上）时，出站代理为一次请求做的判定与取凭据照常完成：AI 同意、模型密钥、git 令牌、记忆调用方。
+// 写连接被占住（写事务卡在磁盘上）时，出站代理为一次请求做的判定与取凭据照常完成：联网同意、模型密钥、git 令牌、记忆调用方。
 func TestEgressResolverDuringWriteStall(t *testing.T) {
 	ctx := context.Background()
 	l := newLinkedStore(t)
@@ -243,9 +243,8 @@ func TestEgressResolverDuringWriteStall(t *testing.T) {
 	tid := ids.Thread()
 	require.NoError(t, l.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: tid, ProjectID: &a, OrbID: &o, Title: "t", TitleSource: "auto",
 		State: "idle", SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "work"}))
-	const recipient = "model:gw@a.example.com"
 	require.NoError(t, l.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
-	_, err := l.st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: new(int64(1)), Recipients: `["` + recipient + `"]`})
+	_, err := l.st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: new(int64(1)), Recipients: `["web:public"]`})
 	require.NoError(t, err)
 	box, err := secrets.New(make([]byte, 32))
 	require.NoError(t, err)
@@ -254,7 +253,7 @@ func TestEgressResolverDuringWriteStall(t *testing.T) {
 	require.NoError(t, err)
 	_, err = v.Put(ctx, secrets.GitTokenName("gitlab.com"), secrets.ModeProxy, "gtok", nil)
 	require.NoError(t, err)
-	r := egressResolver{s: &Service{st: l.st, secrets: v, aiConsent: aiconsent.NewGate(l.st)}, orbID: o}
+	r := egressResolver{s: &Service{st: l.st, secrets: v, webConsent: aiconsent.NewGate(l.st).Check}, orbID: o}
 
 	tx, err := l.st.DB.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -263,7 +262,7 @@ func TestEgressResolverDuringWriteStall(t *testing.T) {
 	defer func() { _ = tx.Rollback(); <-done }()
 	go func() {
 		defer close(done)
-		assert.NoError(t, r.AIConsent(recipient))
+		assert.NoError(t, r.WebConsent())
 		val, _, ok := r.SecretByID(key.ID)
 		assert.True(t, ok)
 		assert.Equal(t, "sk-one", val)

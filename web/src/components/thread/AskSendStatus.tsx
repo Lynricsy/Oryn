@@ -1,17 +1,12 @@
 /**
- * 提问卡里这次提交的状况：等得久了说明正在等确认；没送达时写明原因，可以重试，写的文字可以放进输入框或复制。
+ * 提问卡里这次提交的状况：等得久了说明正在等确认；没送达时写明原因，可以重试，写的文字可以复制。
  * 重试发的是上次那份；之后改写过就不再给，由卡片自己的「提交」交出现在这份。
- * 刷新页面后提问还在，说明刷新前提交的没有收下，同样提示一句。
+ * 刷新页面后提问还在，说明刷新前提交的没有收下，同样提示一句；写的内容刷新后没有了，要重新填。
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	holdsSensitive,
-	useAskDrafts,
-	writtenText,
-} from "../../state/ask-drafts";
+import { useAskDrafts, writtenText } from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
-import { insertIntoComposer } from "../../state/composer-drafts";
 import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Button, describeError } from "../ui/primitives";
@@ -61,7 +56,11 @@ export function AskSendStatus({
 								? t(rewritten ? "ui.answerRewritten" : "ui.answerFailed", {
 										reason: describeError(send.error, t),
 									})
-								: t("ui.answerUnsent")}
+								: t(
+										draft?.restored && draft.answers.length === 0
+											? "ui.answerUnsentAfterReload"
+											: "ui.answerUnsent",
+									)}
 					</span>
 					<div className="flex flex-wrap items-center gap-1.5">
 						{send && !sending && !rewritten && (
@@ -73,20 +72,7 @@ export function AskSendStatus({
 								{t("actionError.retry")}
 							</Button>
 						)}
-						{text && (
-							<>
-								{draft && !holdsSensitive(draft) && (
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={() => insertIntoComposer(threadId, text)}
-									>
-										{t("queue.lostToComposer")}
-									</Button>
-								)}
-								<CopyButton text={text} />
-							</>
-						)}
+						{text && <CopyButton text={text} />}
 					</div>
 				</div>
 			</Callout>

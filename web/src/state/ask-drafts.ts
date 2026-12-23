@@ -1,16 +1,16 @@
 /**
- * 提问写到一半的回答：单条（input / editor / 只有一个问题的 ask）、分步与表单共用，按线程 + 请求 id 保存，
- * 切到别的线程再回来、刷新页面之后都能接着填。请求 id 由 Core 生成、不重复，草稿只会回到它自己的那条提问上。
+ * 提问写到一半的回答：单条（input / editor / 只有一个问题的 ask）、分步、表单与 Space 提问共用，按线程 + 请求 id 保存，
+ * 切到别的线程再回来、旋转、没送达、重连之后都能接着填。请求 id 由 Core 生成、不重复，草稿只会回到它自己的那条提问上。
  *
- * 提问在别处作答、被撤回或过期时草稿留着，由 `LostAnswers` 说明并让主人取回文字；自己的提交被服务端收下（`ask-send.ts`）、
- * 忽略或取回后清除。
- * 刷新后仍在靠 sessionStorage（只属于这个标签页，关掉标签页就没了，不上传）。涉及密码、密钥的（{@link AskSecrecy}）
- * 只留在这里的内存里：不写存储、不进输入框，刷新、关页面前由浏览器询问，会话结束即清。
+ * 回答里可能有密码、验证码，内容本身又分不出来，所以一律只留在内存里：不写任何本机存储，也不进会同步到服务端的输入框。
+ * 刷新、关页面前由浏览器询问，会话结束即清。提问在别处作答、被撤回或过期时草稿留着，由 `LostAnswers` 说明并让主人复制或丢弃；
+ * 自己的提交被服务端收下（`ask-send.ts`）、忽略或取回后清除。
+ *
+ * 写进 sessionStorage 的只有「交过、还没确认收下」的提问编号与幂等键：刷新后据此说明那次提交有没有收下。
  */
 import { useCallback } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { type AskSecrecy, secrecyOf } from "./ask-secrecy";
 
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
 export interface AskField {
@@ -21,7 +21,8 @@ export interface AskField {
 	label: string;
 	/** 提问自带的预填内容 */
 	from: string;
-	secrecy: AskSecrecy;
+	/** 提问标明要的是密码：取回时先遮住 */
+	secret: boolean;
 }
 
 export interface AskAnswer {
@@ -49,62 +50,48 @@ export interface AskDraft {
 	 * 最近一次提交的幂等键。`edited`：之后又改过内容；`received`：那次提交已收下，留着草稿是因为改过的部分没有交上去。
 	 */
 	sent?: { key: string; edited?: boolean; received?: boolean };
+	/** 刷新后只剩那次提交的键，写的内容没有了 */
+	restored?: boolean;
 }
 
 type Drafts = Readonly<Record<string, readonly AskDraft[]>>;
 
-const STORAGE_KEY = "oryn.askDrafts";
+/** 形如 `{线程: {请求 id: 幂等键}}` */
+const SENT_KEY = "oryn.askSent";
+/** 以前的版本把回答写在这里 */
+const OLD_KEY = "oryn.askDrafts";
 const NONE: readonly AskDraft[] = [];
 const NO_ANSWERS: readonly AskDraftAnswer[] = [];
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
 
-function isAnswer(v: unknown): v is AskDraftAnswer {
-	return (
-		isObject(v) &&
-		typeof v.id === "string" &&
-		typeof v.index === "number" &&
-		typeof v.label === "string" &&
-		typeof v.from === "string" &&
-		v.secrecy === "keep" &&
-		typeof v.text === "string" &&
-		Array.isArray(v.selected) &&
-		v.selected.every((s) => typeof s === "string")
-	);
-}
-
-function isDraft(v: unknown): v is AskDraft {
-	return (
-		isObject(v) &&
-		typeof v.reqId === "string" &&
-		typeof v.title === "string" &&
-		typeof v.step === "number" &&
-		typeof v.editing === "boolean" &&
-		(v.sent === undefined ||
-			(isObject(v.sent) && typeof v.sent.key === "string")) &&
-		Array.isArray(v.answers) &&
-		v.answers.every(isAnswer)
-	);
-}
-
-/** 读回上次的草稿；形状不对的（旧版本写的、被改过的）丢弃。 */
+/** 读回刷新前交过、没确认收下的提交；形状不对的丢弃。顺带删掉以前的版本写下的回答。 */
 function load(): Drafts {
 	try {
+		globalThis.sessionStorage?.removeItem(OLD_KEY);
 		const raw: unknown = JSON.parse(
-			globalThis.sessionStorage?.getItem(STORAGE_KEY) ?? "{}",
+			globalThis.sessionStorage?.getItem(SENT_KEY) ?? "{}",
 		);
 		if (!isObject(raw)) return {};
 		return Object.fromEntries(
-			Object.entries(raw).map(([threadId, list]) => [
+			Object.entries(raw).map(([threadId, sent]) => [
 				threadId,
-				// 判断规则变严之后，以前存下的也按现在的规则筛一遍。多题的提问标题取自第一题，不拿它判断别的题
-				(Array.isArray(list) ? list.filter(isDraft) : []).map((d) => ({
-					...d,
-					answers: d.answers.filter(
-						(a) => secrecyOf(a.label || d.title, a.id) === "keep",
-					),
-				})),
+				Object.entries(isObject(sent) ? sent : {}).flatMap(([reqId, key]) =>
+					typeof key === "string"
+						? [
+								{
+									reqId,
+									title: "",
+									answers: NO_ANSWERS,
+									step: 0,
+									editing: false,
+									sent: { key },
+									restored: true,
+								},
+							]
+						: [],
+				),
 			]),
 		);
 	} catch {
@@ -112,23 +99,22 @@ function load(): Drafts {
 	}
 }
 
+/** 只写提问编号与幂等键，不写回答、标题，也不写由它们算出的任何东西。 */
 function persist(drafts: Drafts): void {
-	const kept: Record<string, AskDraft[]> = {};
-	for (const [threadId, list] of Object.entries(drafts)) {
-		const safe = list
-			.map((d) => ({
-				...d,
-				answers: d.answers.filter((a) => a.secrecy === "keep"),
-			}))
-			.filter((d) => d.answers.length > 0 || d.step > 0);
-		if (safe.length > 0) kept[threadId] = safe;
-	}
+	const sent: Record<string, Record<string, string>> = {};
+	for (const [threadId, list] of Object.entries(drafts))
+		for (const d of list)
+			if (d.sent && !d.sent.received) {
+				sent[threadId] ??= {};
+				sent[threadId][d.reqId] = d.sent.key;
+			}
+	const text = Object.keys(sent).length > 0 ? JSON.stringify(sent) : null;
 	try {
-		if (Object.keys(kept).length === 0)
-			globalThis.sessionStorage?.removeItem(STORAGE_KEY);
-		else globalThis.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify(kept));
+		if (text === globalThis.sessionStorage?.getItem(SENT_KEY)) return;
+		if (text === null) globalThis.sessionStorage?.removeItem(SENT_KEY);
+		else globalThis.sessionStorage?.setItem(SENT_KEY, text);
 	} catch {
-		// 隐私模式 / 配额满时只留在内存里
+		// 隐私模式 / 配额满：刷新后说明不了那次提交，别的不受影响
 	}
 }
 
@@ -140,9 +126,11 @@ function onBeforeUnload(e: BeforeUnloadEvent): void {
 }
 const isWritten = (a: AskDraftAnswer) =>
 	(a.text.trim() !== "" && a.text !== a.from) || a.selected.length > 0;
-// 只在内存里的回答，刷新或关掉页面就没了：由浏览器先问一句（换页不丢，不问）
+// 刷新或关掉页面就没了：由浏览器先问一句（换页不丢，不问）
 store.subscribe((drafts) => {
-	const held = Object.values(drafts).some((list) => list.some(holdsSensitive));
+	const held = Object.values(drafts).some((list) =>
+		list.some((d) => d.answers.some(isWritten)),
+	);
 	if (held) window.addEventListener("beforeunload", onBeforeUnload);
 	else window.removeEventListener("beforeunload", onBeforeUnload);
 });
@@ -197,12 +185,7 @@ export function clearAskDrafts(): void {
 	store.setState({}, true);
 }
 
-/** 写过的内容里有敏感的：取回时只能复制或丢弃，放进输入框会明文同步到服务端。 */
-export function holdsSensitive(draft: AskDraft): boolean {
-	return draft.answers.some((a) => a.secrecy !== "keep" && isWritten(a));
-}
-
-/** 自己写过、没有提交的文字；没改过的预填内容与只勾了选项的不算。`masked`：要的就是密码一类的题遮住内容，用来显示。 */
+/** 自己写过、没有提交的文字；没改过的预填内容与只勾了选项的不算。`masked`：要密码的题遮住内容，用来显示。 */
 export function writtenText(
 	draft: AskDraft,
 	{ masked = false }: { masked?: boolean } = {},
@@ -210,7 +193,7 @@ export function writtenText(
 	return draft.answers
 		.filter((a) => a.text.trim() !== "" && a.text !== a.from)
 		.map((a) => {
-			const text = masked && a.secrecy === "secret" ? "••••••••" : a.text;
+			const text = masked && a.secret ? "••••••••" : a.text;
 			return a.label ? `${a.label}\n${text}` : text;
 		})
 		.join("\n\n");

@@ -9,7 +9,10 @@
  * - 内容里认出密钥时不写。写不下、存储不可用时返回 false，由调用方在离开前询问。
  */
 import { decodeSyncState } from "../lib/composer-sync-state";
-import { detectPastedSecrets } from "../lib/secret-detect";
+import {
+	detectEmbeddedTokens,
+	detectPastedSecrets,
+} from "../lib/secret-detect";
 
 export interface JournalContent {
 	text: string;
@@ -96,6 +99,8 @@ export function setJournalSession(tag: string | null): void {
 
 /** 正文或折叠的粘贴原文里认出了密钥。保存成密钥的占位只有 id，不算。 */
 const holdsSecret = ({ text, state }: JournalContent) =>
+	// 自己打的字里用空格隔开的也要认；折叠的大段粘贴（日志、代码）里编号很多，只认有把握的
+	detectEmbeddedTokens(text).length > 0 ||
 	[
 		text,
 		...decodeSyncState(state).tokens.map((t) =>

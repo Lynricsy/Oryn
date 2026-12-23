@@ -52,7 +52,7 @@ export function useRefreshProviderLogins() {
 	});
 }
 
-/** 写入后先让当前页面与同意门跟上；Core 网关重建后再强制重读一次中央目录。 */
+/** 写入后先让当前页面与接收方清单跟上；Core 网关重建后再强制重读一次中央目录。 */
 export function providerCredentialsChanged(qc: QueryClient): void {
 	void qc.invalidateQueries({ queryKey: key });
 	void qc.invalidateQueries({ queryKey: aiDataConsentKey });
