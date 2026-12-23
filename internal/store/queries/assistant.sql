@@ -65,6 +65,7 @@ SELECT * FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY created_at, id
 -- name: ListPendingAssistantInboxForBot :many
 SELECT * FROM assistant_inbox
 WHERE delivered_at IS NULL AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(@bot_id AS TEXT)
+  AND assistant_inbox.created_at >= @since AND assistant_inbox.created_at < @until
 ORDER BY created_at, id LIMIT @lim;
 
 -- M44: the bots that have pending rows (NULL bot_id = the primary bot).
@@ -75,8 +76,13 @@ FROM assistant_inbox WHERE delivered_at IS NULL ORDER BY bot;
 -- name: MarkAssistantInboxDelivered :exec
 UPDATE assistant_inbox SET delivered_at = @delivered_at WHERE id = @id;
 
--- name: DeleteStaleAssistantInbox :many
-DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < @before RETURNING *;
+-- Only recap rows expire: their body is an instruction for that day's turn. Everything else waits until it is delivered.
+-- name: DeleteStaleRecapInbox :many
+DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND kind = 'recap' AND created_at < @before RETURNING *;
+
+-- name: CountLateAssistantInbox :many
+SELECT kind, COUNT(*) AS n, CAST(MIN(created_at) AS INTEGER) AS oldest FROM assistant_inbox
+WHERE delivered_at IS NULL AND kind <> 'recap' AND created_at < @before GROUP BY kind ORDER BY kind;
 
 -- name: DeleteDeliveredAssistantInbox :execrows
 DELETE FROM assistant_inbox WHERE delivered_at IS NOT NULL AND delivered_at < @before;

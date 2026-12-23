@@ -2769,6 +2769,13 @@ interface Model<TApi extends Api = Api> {
 	 * from the upstream provider.
 	 */
 	omitMaxOutputTokens?: boolean;
+	/**
+	 * `side-turn-cache` of this model as its gateway, extension, or `models.yml`
+	 * states it, ahead of the rules. Read through `compat/side-turn-cache.ts`.
+	 */
+	sideTurnCache?: "always" | "turn-end" | "never";
+	/** `handoff-session` as the gateway serving this row reports it, ahead of the local rules. */
+	handoffSession?: "fork" | "live";
 	headers?: Record<string, string>;
 	/**
 	 * Materialize config-backed headers immediately before a request. Catalog
@@ -7876,6 +7883,17 @@ type OrynUiParityRpcResponse = {
 	success: true;
 	data: OrynCancelJobResult;
 };
+interface OrynNextTurn {
+	id: string;
+	kind: "goal" | "loop";
+	/** 紧接着哪个回合自动排上的；用户重新排上的没有。 */
+	after?: string;
+}
+interface OrynStopNotice {
+	customType: string;
+	content: string;
+	details?: Record<string, unknown>;
+}
 interface OrynToolDef {
 	name: string;
 	description: string;
@@ -8006,18 +8024,23 @@ export type RpcCommand = {
 } | {
 	id?: string;
 	type: "abort";
+	orynTurn?: string;
+	orynNotice?: OrynStopNotice;
 } | {
 	id?: string;
 	type: "abort_and_prompt";
 	message: string;
+	orynTurn?: string;
 	images?: ImageContent[];
 	audios?: AudioContent[];
 } | {
 	id?: string;
 	type: "abort_and_restore_queue";
+	orynTurn?: string;
 } | {
 	id?: string;
 	type: "abort_and_deliver_queue";
+	orynTurn?: string;
 } | {
 	id?: string;
 	type: "resume";
@@ -8145,6 +8168,8 @@ export type RpcCommand = {
 	subagentId: string;
 	message: string;
 	images?: ImageContent[];
+	orynMessageId?: string;
+	orynInstance?: string;
 } | {
 	id?: string;
 	type: "set_subagent_selection";
@@ -8330,6 +8355,15 @@ export type RpcCommand = {
 	id?: string;
 	type: "queue_clear";
 	lane?: "steering" | "followUp";
+} | {
+	id?: string;
+	type: "get_subagent_queue";
+	subagentId: string;
+} | {
+	id?: string;
+	type: "subagent_queue_remove";
+	subagentId: string;
+	messageId: string;
 } | {
 	id?: string;
 	type: "compact";
@@ -9206,6 +9240,10 @@ export interface RpcSessionState {
 	scheduledPrompts?: readonly ScheduledPrompt[];
 	/** Oryn：支持精准模式的内核即使关闭也返回 false，旧版没有该字段。 */
 	preciseModeEnabled?: boolean;
+	/** Oryn：当前回合的标识，没有回合为 null；旧版没有该字段，也不核对中止命令的 `orynTurn`（见 oryn-turn.ts）。 */
+	orynTurn?: string | null;
+	/** Oryn：没有回合在跑、但已经排好的自动续跑（目标或循环的下一轮）；中止命令带它的 `id` 会取消它。 */
+	orynNext?: OrynNextTurn;
 	/** Deferred cold-resume or model-switch compaction queued for the next user turn, if any. */
 	pendingColdCompaction?: PendingColdCompaction | null;
 	/** Active session model preset status, if this session is bound to a preset. */
@@ -9671,6 +9709,30 @@ export interface RpcGetQueueResult {
 export interface RpcQueueEditResult {
 	updated: true;
 }
+/** Oryn: result of `get_subagent_queue`. `orynMessageId` is the one its `steer_subagent` carried. */
+export interface RpcSubagentQueueResult {
+	steering: (RpcQueuedMessage & {
+		orynMessageId?: string;
+	})[];
+	followUp: (RpcQueuedMessage & {
+		orynMessageId?: string;
+	})[];
+}
+/**
+ * Oryn: result of `subagent_queue_remove`. `removed`: the model will not read it, and repeating the call says so again.
+ * `instance` is the session it was queued in, `currentInstance` the one running under that id now (null: none). `text` and
+ * `images` come only while the two are the same, and are dropped 10 minutes after the withdrawal. `taken`: it already went, or is going, to the model; nothing changed.
+ * `unknown`: no message by that id, or the session that accepted it has ended.
+ */
+export type RpcSubagentQueueRemoveResult = {
+	status: "removed";
+	instance: string;
+	currentInstance: string | null;
+	text?: string;
+	images?: ImageContent[];
+} | {
+	status: "taken" | "unknown";
+};
 /** Result of a `queue_remove` command. Unknown ids produce an error response instead. */
 export interface RpcQueueRemoveResult {
 	removed: true;
@@ -10987,6 +11049,10 @@ export type RpcResponse = {
 	type: "response";
 	command: "abort";
 	success: true;
+	/** Oryn：没有回合在跑，取消的是排好的自动续跑 */
+	data?: {
+		orynCancelled: OrynNextTurn["kind"];
+	};
 } | {
 	id?: string;
 	type: "response";
@@ -11197,6 +11263,18 @@ export type RpcResponse = {
 	data: {
 		cancelled: boolean;
 	};
+} | {
+	id?: string;
+	type: "response";
+	command: "get_subagent_queue";
+	success: true;
+	data: RpcSubagentQueueResult;
+} | {
+	id?: string;
+	type: "response";
+	command: "subagent_queue_remove";
+	success: true;
+	data: RpcSubagentQueueRemoveResult;
 } | {
 	id?: string;
 	type: "response";

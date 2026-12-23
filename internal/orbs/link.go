@@ -189,13 +189,17 @@ func (s *Service) serveLink(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if !orbLinkAcceptable(o) {
-			return fmt.Errorf("orb %s is %s", o.ID, o.State)
+			return fmt.Errorf("%w: orb %s is %s", link.ErrUnauthorized, o.ID, o.State)
 		}
 		orb, token = o, tok
 		return nil
 	})
 	if err != nil {
-		slog.Debug("orb link 拒绝", "err", err)
+		if errors.Is(err, link.ErrUnauthorized) {
+			slog.Debug("orb link 拒绝", "err", err)
+		} else {
+			slog.Warn("orb link 未建立", "err", err)
+		}
 		return
 	}
 	defer sess.Close()
