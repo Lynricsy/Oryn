@@ -18,6 +18,7 @@
  * Office 编辑（M32）：配置了引擎时 Word / Excel / PowerPoint 跟随最新版本时顶栏有「编辑」，帧换成 `OfficeEditor`，
  * 编辑态没有评论模式与图钉；别处有编辑占用（详情的 `editing`）且自己不在编辑时帧上方出提示条。
  */
+
 import {
 	type ReactNode,
 	type RefObject,
@@ -91,6 +92,7 @@ import { PresenceFaces } from "./PresenceFaces";
 import { Presenter } from "./Presenter";
 import { ShareControl } from "./SharePopover";
 import { UnsentComments } from "./UnsentComments";
+import { keepUnsentComment } from "./unsent-comments";
 import { VersionHistory } from "./VersionHistory";
 import {
 	FrameErrorState,
@@ -378,10 +380,25 @@ export function ArtifactViewer({
 		if (typed) post?.({ kind: "anchor-pins", pins: JSON.parse(anchorPinsKey) });
 	}, [post, typed, anchorPinsKey]);
 
+	/** 评论框里还没提交的字（框自己更新）。 */
+	const commentBody = useRef("");
+	/** 切换模式、打开编辑器等连带收起评论框：写了的字转到「没发出的评论」里，不跟着丢。 */
+	const stashDraft = () => {
+		const body = commentBody.current.trim();
+		if (draft && body)
+			keepUnsentComment(artifactId, {
+				anchor: draft.anchor,
+				body,
+				error: new Error(t("artifacts.comments.boxClosed")),
+			});
+		commentBody.current = "";
+		setDraft(null);
+	};
+
 	function toggleMode(m: Exclude<SelectMode, null>) {
 		const entering = activeMode !== m;
 		setMode(entering ? m : null);
-		setDraft(null);
+		stashDraft();
 		setSelection(null);
 		setCanvasSelection(null);
 		if (entering && m === "comment" && commentsTab && !compact) {
@@ -399,7 +416,7 @@ export function ArtifactViewer({
 		}
 		if (activeMode) {
 			setMode(null);
-			setDraft(null);
+			stashDraft();
 			setSelection(null);
 			setCanvasSelection(null);
 			return true;
@@ -601,7 +618,7 @@ export function ArtifactViewer({
 
 	const openEditor = () => {
 		setMode(null);
-		setDraft(null);
+		stashDraft();
 		setPresenting(false);
 		setOfficeOpen(artifactId);
 	};
@@ -1057,6 +1074,7 @@ export function ArtifactViewer({
 								anchor={shownDraft.anchor}
 								at={shownDraft.at}
 								bounds={shownDraft.bounds}
+								bodyRef={commentBody}
 								onDone={() => closeDraft(shownDraft)}
 								onCancel={() => closeDraft(shownDraft)}
 							/>

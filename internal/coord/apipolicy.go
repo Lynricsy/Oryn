@@ -121,7 +121,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
+	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
 		"listNewThreadMentionableThreads")
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")

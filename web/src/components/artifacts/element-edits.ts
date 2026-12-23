@@ -11,6 +11,7 @@
  * 新版本的页面可能比保存请求的应答先到：这时认不出新页面里的元素是不是在途改动的那个（{@link awaitsReply}），
  * 编辑表单等应答到了再显示，免得接着旧内容改、盖掉还在排队的字。
  */
+
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { PageSelection } from "../../../sandbox/runtime/messages";
@@ -24,6 +25,7 @@ import {
 	type EditableStyle,
 	textElementAt,
 } from "../../lib/artifacts/editable";
+import { holdsOnUnload } from "../../lib/leave-page";
 import { landedEdit } from "./edit-landed";
 
 /** 一个版本里的一个元素。 */
@@ -93,6 +95,14 @@ const IDLE: ElementEditsState = {
 };
 const sessions = new Map<string, Session>();
 let seq = 0;
+
+// 还没停手、在途与没存上的改动都只在内存里
+holdsOnUnload(() =>
+	[...sessions.values()].some(({ store }) => {
+		const { typing, saving, unsaved } = store.getState();
+		return typing || saving > 0 || unsaved.length > 0;
+	}),
+);
 
 function sessionOf(artifactId: string): Session {
 	let s = sessions.get(artifactId);
@@ -292,6 +302,30 @@ export function saveElement(
 						],
 		}));
 		onDone(outcome);
+	});
+}
+
+/** 存不了的文字（超长）也留下来：与同一元素之前留下的合成一条，回到这个元素时接着改。 */
+export function keepText(
+	artifactId: string,
+	el: ElementRef,
+	text: string,
+	error: Error,
+): void {
+	// 刚随样式一起交出去的那次保存已经带着它，失败时自会留下
+	if (unsavedChange(artifactId, el)?.text === text) return;
+	const s = sessionOf(artifactId);
+	s.store.setState((st) => {
+		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
+		const change = [...earlier.map((x) => x.change), { text }].reduce(
+			mergeChange,
+		);
+		return {
+			unsaved: [
+				...st.unsaved.filter((x) => !earlier.includes(x)),
+				{ id: ++seq, el, change, error },
+			],
+		};
 	});
 }
 

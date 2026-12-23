@@ -26,7 +26,11 @@ func (l lineageScene) chat(id string, images, files []string) {
 	l.t.Helper()
 	var d []DeliveredAttachment
 	for _, f := range files {
-		d = append(d, DeliveredAttachment{ID: f, Path: "/home/user/.oryn/attachments/T/" + f + "/f.png", Mime: "image/png", Size: 1})
+		path := "/home/user/.oryn/attachments/T/"
+		if isLibraryRef(f) {
+			path = "~/library/threads/T/"
+		}
+		d = append(d, DeliveredAttachment{ID: f, Path: path + f + "/f.png", Mime: "image/png", Size: 1})
 	}
 	content := []map[string]string{{"type": "text", "text": "看图" + attachmentBlock(d)}}
 	for _, data := range images {
@@ -104,6 +108,21 @@ func TestChatImageRedactionAmbiguous(t *testing.T) {
 	_, err = l.s.SetWithheld(l.ctx, l.scope, WithheldInput{Refs: []string{attID("b")}, Marks: []string{unsureMark + copyMark + itemKey("ax")}, SeenRev: again.Rev, Device: "devA", Release: true})
 	require.NoError(t, err)
 	assert.Equal(t, []string{attID("a")}, l.withheldAmong(attID("a"), attID("b")))
+}
+
+// 助手对话的文件在文件库里：同一条消息里的库图片与点开的大图分不清时，同样先不发送、由主人确认。
+func TestChatImageRedactionAmbiguousLibrary(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	for _, id := range []string{aflShot, aflCat} {
+		require.NoError(t, l.st.Q.InsertAssistantFile(l.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 1, Sha256: id, Scope: "conversation", ThreadID: &l.scope, Source: "upload", CreatedAt: 1}))
+	}
+	l.chat("m1", []string{"A"}, []string{aflShot})
+	l.chat("m2", nil, []string{aflCat})
+	out, err := l.fromChat("ax", "A", true)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SourceAmbiguous, *out.Source)
+	assert.Equal(t, []string{aflShot}, l.withheldAmong(aflShot, aflCat), "别的消息里的图不受影响")
+	requireCode(t, l.inline("prompt", "A", ""), CodeAttachmentWithheld)
 }
 
 // 对话记录里还没有这条消息、也没有它的图：客户端给出的候选先不发送；没有候选时如实说没认到。

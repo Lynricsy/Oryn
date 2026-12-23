@@ -201,6 +201,9 @@ func isModelSyncFrames(frames []json.RawMessage) bool {
 	return true
 }
 
+// agentExitedReason 是 agent 进程退出时还没应答的命令的失败原因：执行没执行过不知道。
+const agentExitedReason = "agent exited"
+
 // undeliveredError 是 orbd 为写进已退出进程的 agent 流的命令合成的失败应答文本（internal/orbdrt）：
 // 命令没有到达 agent，不算 agent 的确认。
 const undeliveredError = "agent process exited before the command was delivered"
@@ -338,7 +341,8 @@ func (s *Service) queueStartupFrameLocked(t *thread, f json.RawMessage, hold, cl
 	// Create 把投递标签放在持久化帧的 orynTag 上（契约 C1 规则 1）：取出交给未决命令，omp 看不到它；
 	// 「未送达」重排时从原帧 f 再取一次，交给新的未决命令。
 	tag, frame := takeTag(f)
-	p := &pendingCmd{cmdType: typ, tag: tag}
+	// 没有发起方等着应答：里面的图之后又打了码时只去掉那张，不能整条不发
+	p := &pendingCmd{cmdType: typ, tag: tag, unattended: true}
 	if typ == "prompt" && mode != "" {
 		// 开场已确认，但密钥注册或首条 prompt 本身仍可能被拒绝。标题已独立排队；标签由投递路径结算。
 		p.onSendFailure = func(t *thread, reason string) { s.refuseStartLocked(t, mode, nil, reason) }

@@ -2,9 +2,11 @@
  * 提交之后评论框已经收起或换到别的元素、而提交失败的评论，按 artifact 留在这里：由查看器列出来（`UnsentComments.tsx`），
  * 可以重发、复制或放弃。放在组件外，离开查看器再回来还在。
  */
+
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { ArtifactCommentAnchor } from "../../api/artifact-queries";
+import { holdsOnUnload } from "../../lib/leave-page";
 
 export interface UnsentComment {
 	id: number;
@@ -19,6 +21,9 @@ const stores = new Map<string, StoreApi<readonly UnsentComment[]>>();
 /** 正在列出它们的查看器个数。 */
 const viewers = new Map<string, number>();
 let seq = 0;
+
+// 查看器关掉之后也还留着，但只在内存里
+holdsOnUnload(() => [...stores.values()].some((s) => s.getState().length > 0));
 
 function storeOf(artifactId: string): StoreApi<readonly UnsentComment[]> {
 	let s = stores.get(artifactId);

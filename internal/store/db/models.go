@@ -1741,6 +1741,17 @@ type PushSubscription struct {
 	LastError      *string `json:"lastError"`
 }
 
+type RecalledMessage struct {
+	Key       string `json:"key"`
+	ThreadID  string `json:"threadId"`
+	QueueID   string `json:"queueId"`
+	Proc      string `json:"proc"`
+	Message   string `json:"message"`
+	Frame     []byte `json:"frame"`
+	Removed   int64  `json:"removed"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type RecoveryCode struct {
 	CodeHash  string `json:"codeHash"`
 	UsedAt    *int64 `json:"usedAt"`
@@ -2135,6 +2146,17 @@ type SshKey struct {
 type StatsState struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+}
+
+type SubagentSteer struct {
+	Key        string `json:"key"`
+	ThreadID   string `json:"threadId"`
+	SubagentID string `json:"subagentId"`
+	Message    string `json:"message"`
+	Images     int64  `json:"images"`
+	Refs       string `json:"refs"`
+	Revoked    int64  `json:"revoked"`
+	CreatedAt  int64  `json:"createdAt"`
 }
 
 type SwapOp struct {

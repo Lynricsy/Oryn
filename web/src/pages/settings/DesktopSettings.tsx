@@ -6,6 +6,7 @@
  * 4. 安全：令牌存储位置（存在文件里时给警告）。
  * 更换服务器在「账户与设备」。数据全部来自壳（`host.desktop`）；壳推来 `update` 事件后重新取一次。
  */
+
 import {
 	type FormEvent,
 	type ReactNode,
@@ -32,6 +33,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useMounted } from "../../lib/dialog-draft";
 import {
 	type DesktopInfo,
 	host,
@@ -210,11 +212,12 @@ function ShortcutDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const mounted = useMounted();
 	const [draft, setDraft] = useState(spec.value);
 	const submit = (e: FormEvent) => {
 		e.preventDefault();
 		void spec.onSave(draft.trim()).then((ok) => {
-			if (ok) onClose();
+			if (ok && mounted.current) onClose();
 		});
 	};
 	const formId = useId();

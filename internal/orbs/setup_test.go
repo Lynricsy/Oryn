@@ -233,7 +233,7 @@ func TestPlanEnvFallbackRequiresConsent(t *testing.T) {
 	_, err = home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  groq:\n    apiKey: gsk-literal-0123456789abcdef\n"), 0, vault)
 	require.NoError(t, err)
 	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
-	d := &DefaultSetup{Store: st, Home: home, Vault: vault, AIConsent: aiconsent.NewGate(st.Q)}
+	d := &DefaultSetup{Store: st, Home: home, Vault: vault, AIConsent: aiconsent.NewGate(st)}
 	env := func() map[string]string {
 		t.Helper()
 		p, err := d.Plan(ctx, db.Orb{ID: "orb-x"})

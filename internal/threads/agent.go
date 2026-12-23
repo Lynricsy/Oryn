@@ -292,6 +292,16 @@ type pendingCmd struct {
 	beforeSend func(t *thread, line []byte)
 	// unattended 表示没有发起方可以报错（首条提示词、放出的暂持消息、撤回重排的消息）：重新判定时只去掉不可发送的附件。
 	unattended bool
+	// recall 表示它是撤回的一步，不等 t.recalling。
+	recall bool
+	// recallKey 是撤回后重发的那条在 recalled_messages 里的键。
+	recallKey string
+	// proc 非空时只能写给这个 Core 进程：Core 的队列 id 每个进程从头数，换了进程指的就是另一条。
+	proc string
+	// imageRefs 是写出时内联图片的来源（帧上的已经去掉）：没写出去、换一条流重发时据此重新判定。
+	imageRefs []string
+	// steerKey 是给子 agent 的插话的登记（见 withheld_subagent.go）。
+	steerKey string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }
@@ -828,7 +838,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 func (s *Service) endProcLocked(t *thread, reason string) {
 	t.procReady = false
 	t.rxProc = ""
-	s.failPendingLocked(t, "agent exited", false)
+	s.failPendingLocked(t, agentExitedReason, false)
 	s.endAllTurnsLocked(t, TurnError, reason)
 	t.lastYield = nil
 	s.resetLiveLocked(t)
@@ -855,6 +865,9 @@ func (s *Service) onTerminalGap(ctx context.Context, orbID string, params json.R
 	s.out().TermLagged(t.id)
 }
 
+// framesLostReason 是丢帧时给未决命令合成的失败：命令可能执行过，应答没有回来。
+const framesLostReason = "agent frames lost while disconnected"
+
 // onFramesLost 处理 orbd 在 oryn_link_start 里声明的丢帧（缓冲溢出，或控制面没有这个 orbd 进程的处理位置）：
 // 同一进程的帧不连续，等 get_state 重新同步。
 func (s *Service) onFramesLost(ctx context.Context, t *thread) {
@@ -868,7 +881,7 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	loseSourceLocked(t)
 	// 已下发的带标签消息仍在 agent 里执行：转为等 prompt_result / 重新同步，不按失败结算
 	s.trackLostLocked(t)
-	s.failPendingLocked(t, "agent frames lost while disconnected", false)
+	s.failPendingLocked(t, framesLostReason, false)
 	s.broadcastLiveResetLocked(t, false)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
@@ -893,6 +906,9 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	}
 	if t.forkEntry != "" {
 		s.sendForkLocked(ctx, t)
+		return
+	}
+	if s.recallFirstLocked(ctx, t) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
@@ -1254,7 +1270,7 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 		}
 		kept = append(kept, f)
 	}
-	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID))
+	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.recalling
 	if len(unregister) > 0 {
 		for _, id := range t.chatUnregister {
 			if !slices.Contains(unregister, id) {
@@ -1322,6 +1338,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		beginRunLocked(t)
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		s.recheckQueueLocked(ctx, t, line)
 	case "message_start":
 		onMessageStartLocked(t, line)
 		noteTurnKeyLocked(t, line)
@@ -1428,6 +1445,9 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		dropInputLocked(t, env.ID) // 没被受理：不会作为 user 输入出现
 	}
 	answerInputLocked(t, env.ID, r.Success)
+	if !r.Success {
+		s.dropSteer(p)
+	}
 	switch p.cmdType {
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
@@ -1520,7 +1540,12 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		ID   string `json:"id"`
 	}
 	_ = json.Unmarshal(frame, &h)
-	if p := t.pending[h.ID]; attachmentCommands[h.Type] {
+	if p := t.pending[h.ID]; p != nil && p.proc != "" && p.proc != t.rxProc {
+		delete(t.pending, h.ID)
+		s.failCmdWith(t, p, undeliveredError, nil)
+		return
+	}
+	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
 		// 受理、投递之后又有打码：写进流的这一刻重新判定
 		checked, err := s.recheckLocked(t, h.Type, frame, p)
 		if err != nil {
@@ -1549,6 +1574,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	if fail != "" {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
+			s.dropSteer(p)
 			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
@@ -1605,12 +1631,16 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	}
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
 	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" {
+	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
 		if p != nil {
 			t.pending[h.ID] = p
 		}
 		s.dispatchLocked(t, frame)
 		return nil
+	}
+	if p != nil && p.recall {
+		// 撤回的一步不排队：就绪后要先撤回完才放行队列，排在里面就互相等着。没做完的留有记录，就绪时重新来（recallFirstLocked）
+		return errf("agent_error", undeliveredError)
 	}
 	if len(t.queue) >= queueLimit {
 		return errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
@@ -1669,7 +1699,7 @@ func (s *Service) agentWontStart(t *thread, orbState string) bool {
 	return true
 }
 
-func (s *Service) newCmdID() string { return cmdIDPrefix + strconv.FormatUint(s.nextID.Add(1), 10) }
+func (s *Service) newCmdID() string { return s.cmdIDPrefix + strconv.FormatUint(s.nextID.Add(1), 10) }
 
 // setAgentStatusLocked 改 agent 进程状态，变了就推给已订阅的客户端（快照 agent.status 的增量）：订阅时 agent 还没就绪的
 // 客户端（新线程、orb 冻结或控制面重启后唤醒）靠 ready 去拉 state 与命令表，否则模型一直显示未知，要等下一个回合。
@@ -1929,10 +1959,8 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	if attachmentCommands[cmdType] {
-		if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
-			return nil, err
-		}
+	if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
+		return nil, err
 	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
@@ -2495,6 +2523,10 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 
 // call 向线程 agent 发送一条内部命令并等待应答（必要时唤醒 orb）。
 func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Envelope, json.RawMessage, error) {
+	return s.callWith(ctx, t, frame, &pendingCmd{})
+}
+
+func (s *Service) callWith(ctx context.Context, t *thread, frame []byte, p *pendingCmd) (omprpc.Envelope, json.RawMessage, error) {
 	ch := make(chan json.RawMessage, 1)
 	t.mu.Lock()
 	orbID := t.orbID
@@ -2512,7 +2544,8 @@ func (s *Service) call(ctx context.Context, t *thread, frame []byte) (omprpc.Env
 		t.mu.Unlock()
 		return omprpc.Envelope{}, nil, errf(RouteInvalidFrame, err.Error())
 	}
-	err = s.enqueueLocked(t, line, &pendingCmd{cmdType: typ.Type, internal: ch})
+	p.cmdType, p.internal = typ.Type, ch
+	err = s.enqueueLocked(t, line, p)
 	needWake := !t.agentReady() || s.orbState(orbID) != orbStateReady // 冻结的 orb 上 agent 流仍在，但进程已暂停
 	t.mu.Unlock()
 	if err != nil {

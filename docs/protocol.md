@@ -84,6 +84,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/orbs/{id}/git/unstage`|`unstageOrbGit`|同上|`204`|
 |`POST /api/v1/attachments`|`uploadAttachment`|`name`(必填), `threadId?`；体 `application/octet-stream`|`201 Attachment`|
 |`GET /api/v1/threads/{id}/attachments`|`listThreadAttachments`|—|`AttachmentList{attachments[]}`|
+|`GET /api/v1/threads/{id}/subagents/{subagentId}/steers`|`listSubagentSteers`|主人给这个子 agent 发过的插话；读没读到以它的转录为准|`SubagentSteerList{steers[]{key, message, images, createdAt, redacted}}`|
 |`GET /api/v1/attachments/{id}/content`|`getAttachmentContent`|`inline?`；头 `Range?`|字节|
 |`DELETE /api/v1/attachments/{id}`|`deleteAttachment`|—|`204`|
 
@@ -2944,6 +2945,17 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - 显示规则在 `lib/composer-prediction.ts`，与 omp TUI 编辑器一致：草稿必须是单行、光标在末尾，并且是某条候选的严格前缀（区分大小写），这时取第一条这样的候选，在草稿后面叠一层灰色的剩余部分。以下情况不显示：菜单打开、输入法正在组字、线程忙、正在发送、输入框禁用。
 - Tab 或 →（无修饰键）插入完整候选，不发送；触屏点灰色文字也会插入。有 2 条以上候选时，刚插入的草稿不会再被更长的候选延伸，改为按 Tab 轮换到下一条，页脚显示 `⇥ 序号/总数`。
 
+## 发送前压缩的提示与取消
+
+不需要热缓存的空闲压缩方法（缺省 `spotlight`、`shake`）推迟到下一条用户消息之前执行。Core 用 `get_state.pendingColdCompaction` 预告它，没有时是 `null`，旧 Core 没有这个字段：
+
+- `method` / `methods`：将用的方法与后备顺序；`targetTokens?`：裁剪目标；`contextTokens`、`thresholdTokens`：当前上下文与触发线。
+- `reason`：`expired`、`refresh-missed`、`idle-timeout`（缓存已冷）或 `model-switch`（换了模型）。
+
+`{ type: "cancel_pending_cold_compaction" }` 取消下一条消息的这次压缩，应答 `{ cancelled: boolean }`。它是用户操作：orb 冻结或停机时照常唤醒并排队，先于之后发的消息执行；协调对话也放行。
+
+Core 不推送它的变化。Web 在以下时机重取 `get_state`：`model_changed`、回合结束等原有的帧；提示缓存变冷；orb 恢复；草稿从空变为非空。预告的方法不是 `spotlight` 时 5 秒后再取一次，因为 Core 第一次被问到时才去确认 Spotlight 权限。收到 `agent_start`、`auto_compaction_start` 或 `auto_compaction_end` 时本地先撤下标记。回合进行中只显示 `model-switch`：这一轮的请求发出前缓存仍是冷的，Core 会照旧报缓存类原因，但排队的消息送出时缓存已热。
+
 ## 空闲压缩推迟冻结（Core `oryn-v19.4.3-4`）
 
 omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下文达到 `compaction.idleThresholdTokens`，缺省 200000 时）在会话空闲后排一次压缩；1h 提示缓存还在时排在缓存请求后约 54 分钟（缓存过期前），让压缩请求读热缓存。只有 `compaction.idleMethodOrder` 排在最前的方法需要热缓存（`handoff`、`remote`）时才排这个定时器；Core 19.5 起缺省的 `spotlight`、`shake` 不需要热缓存，改在冷恢复后的下一轮执行，这时没有计划、不推迟冻结。上游只在 TUI 里接入，Oryn Core 把它接进 `--mode rpc-ui`（`docs/rpc.md`「Oryn: idle compaction plan」），只做压缩、不做空闲回顾。orb 冻结后 omp 的定时器不走，所以控制面要在压缩完成前不冻结。
@@ -5558,15 +5570,16 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
 - **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
 - **fork**：附件不复制。标记与来源按附件 id 记，所以在原线程还是分支里打码（以及主人对某一份的确认）、fork 之前还是之后、隔几层，两边都是同一份；图片的内容标识沿用最初那个线程（`threads.image_scope`）。能不能用附件另记（`attachment_grants`）：建 fork 时只登记它继承的用户消息里列着的，这些可以列出、放回输入框、发送；分叉点之后的、草稿、冲突副本与排队消息里的附件，从分支看与不存在的一样，也不出现在标记列表里。缺的那次打码画在另一条线程里、这里看不到副本时，`redactions` 的那一项带 `elsewhere: true`、`name` 为空。复制环境时，agent 启动前删掉随快照带来、分支不能用的附件文件（尽力而为；原线程的会话文件仍在快照里）。原线程删除后附件随之删除，记录留给分支。放回输入框的图，消息里列着的附件都查不到时标 `unsure:source:…`、先不发送。
+- **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列，钉住的 Core 没有查询与撤回它的命令，写出之后又打的码拦不住它。每条受理了的插话登记在 `subagent_steers`；登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`，并删掉 orb 里投递的副本。图片在 fork 的另一边发出的，只在那一边提醒。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。
 - **来源由控制面校验**：`parents` 须是这个输入框能用的附件；一个副本只能登记一次来源，之后不能改写；附件的内容以上传它的条目为准，草稿条目改指别的附件、列出几个说法不一的来源，都只会让包含的打码变少。
 - **确认只对一份、一组标记生效**：`refs` 必须全部是同一份内容（附件 id 与它自己的条目 key），夹带同源的别的版本就以 `invalid_composer_draft` 整个拒绝；控制面在同一事务里核对，这一份现有的标记有不在 `marks` 里的，或确认框打开（`seenRev`）之后有过别的标记（哪怕已作废），就整个拒绝。所以迟到、重放的确认既不会放行后来的打码，被拒绝过的也不会再生效；重放已经生效的确认没有变化。同源的其他版本不动。主人看到确认之后又在它上面标注出来的副本沿用确认（登记时的 `seenRev` 不早于确认时）。
-- **没有来源记录的旧副本**：迁移 0158 补上草稿与冲突副本里条目和附件的对应，以及旧版页面记过的打码副本。其余的在打码时按名字判断：标注副本都叫「原名-annotated.png」，同一输入框（含冲突副本）里主名相同、又无法排除同源的图片加 `unsure:<标记>`，先不发送，由主人确认；主名不同的不受影响。主人确认过的不再问。
+- **没有来源记录的旧副本**：迁移 0158 补上草稿与冲突副本里条目和附件的对应，以及旧版页面记过的打码副本。其余的在打码时、以及补齐升级前的标记时按名字判断：标注副本都叫「原名-annotated.png」，同一输入框（含冲突副本）里主名相同、又无法排除同源的图片加 `unsure:<标记>`，先不发送，由主人确认；主名不同的不受影响。主人确认过的不再问。
 - **升级前的标记**（迁移 0159 标为 `legacy`）：那时没有记下打码副本完成了哪个标记。同一张图只有一个这样的标记、一份打码副本时视为它完成的，照常可以发送；不止一个时分不清，控制面启动时补上记录，先不发送、由主人确认。
 - **放弃**：只能作废没画完的打码；放弃之后那份副本却还是传完了，算一次新的打码。
 - **并发**：写事务彼此串行，打码、确认、登记副本不论谁先到结果相同。撤销过的标记留有墓碑，迟到或重放的登记不会让它复活。`rev` 只增不减，客户端丢弃比手上旧的应答。
-- **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次：附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍然发出，只去掉不可发送的附件与内联图片：无关的附件照常投递，内联图片按 `images[].orynRef`（附件 id、文件库文件 id 或条目 key，交给 agent 前删除）判断，没有这个字段的来源不明、一并去掉；正文里 `[Image #n]`、`[Attachment #n: …]` 的编号对到剩下的附件，附件块之前按主人的界面语言写明去掉了哪些文件、原因与怎样补发，并推一条 `notice`。受理时也查 `orynRef`。
-- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；控制面重启后对不上来源的内联图保守去掉。没有交出去的附件，orb 里的投递副本一并删除。模型已经读到的、以及发给子 agent 的引导收不回来。
+- **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，以及别的带 `images` 的命令（`btw`、`btw_aside`），`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次（助手与 Space 对话相同）：写进 agent 流的那一刻、附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍然发出，只去掉不可发送的附件与内联图片：无关的附件照常投递，内联图片按 `images[].orynRef`（附件 id、文件库文件 id 或条目 key，交给 agent 前删除）判断，没有这个字段的来源不明、一并去掉；正文里 `[Image #n]`、`[Attachment #n: …]` 的编号对到剩下的附件，附件块之前按主人的界面语言写明去掉了哪些文件、原因与怎样补发，并推一条 `notice`。受理时也查 `orynRef`。
+- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；控制面重启后对不上来源的内联图保守去掉。断连、控制面重启期间的打码在 agent 就绪、放行其它命令之前补撤回；Core 排队区变化（`queue_update`）时也重新判定。撤回一条之前先落盘（`recalled_messages`），移走与重发都带幂等键，应答丢失或中途退出后接着做，不丢也不重复。Core 的队列编号每个进程从头数，所以只对原来那个进程撤回和补发；它已经换了的不自动重发：确定移走了的，正文与没被禁的附件作为一份冲突副本放在输入框上方（`device` 为 `recalled-<id>-main`，不计入保留份数），由主人取回、复制或丢弃；无从确认的只说明可能已经读到。没有交出去的附件，orb 里的投递副本一并删除。模型已经读到的、以及发给子 agent 的引导收不回来。
 - **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 5 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
 - **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。

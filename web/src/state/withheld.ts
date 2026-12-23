@@ -15,6 +15,7 @@ import { ApiError, api, type Schemas, unwrap } from "../api/client";
 import i18n from "../i18n";
 import { composerDeviceId } from "../lib/composer-device";
 import { HOME_COMPOSER } from "./composer-drafts";
+import { showToast } from "./toasts";
 
 /** ref → 还有效的标记。 */
 export type WithheldRecord = ReadonlyMap<string, readonly string[]>;
@@ -447,6 +448,14 @@ export async function recordDerivation(
 	try {
 		const rec = (await withoutMissing(origin.refs, send)) ?? (await send([]));
 		applyWithheld(threadId, rec);
+		// 对话里也会写一条；标注的人多半没看着那里
+		if (rec.sentToSubagents?.length)
+			showToast({
+				tone: "err",
+				text: i18n.t("imageAnnotator.sentToSubagents", {
+					names: rec.sentToSubagents.join(", "),
+				}),
+			});
 		return rec.source ?? "source_unmatched";
 	} catch {
 		throw new Error(i18n.t("attachments.withheldUnsaved"));

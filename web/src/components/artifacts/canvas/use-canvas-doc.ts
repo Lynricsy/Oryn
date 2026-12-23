@@ -9,6 +9,7 @@
  *   按返回的 `seq` 重新取状态。
  * - 撤销 / 重做只针对自己的操作，深度 200，逆操作由 `inverseOps` 相对于提交前的本地文档生成。
  */
+
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, type Schemas, unwrap } from "../../../api/client";
 import {
@@ -19,6 +20,7 @@ import {
 	parseCanvasDoc,
 	parseCanvasOps,
 } from "../../../lib/artifacts/canvas-doc";
+import { holdsOnUnload } from "../../../lib/leave-page";
 import { realtime } from "../../../realtime/socket";
 
 export type CanvasMessage = Schemas["WsServerArtifactCanvas"];
@@ -98,6 +100,8 @@ export class CanvasSync {
 	private error: unknown = null;
 	private sending = false;
 	private disposed = false;
+	/** 断线时攒着、还没被服务端收下的改动只在内存里 */
+	private readonly releaseUnload = holdsOnUnload(() => this.pending.length > 0);
 	private timers = new Set<ReturnType<typeof setTimeout>>();
 	private readonly listeners = new Set<() => void>();
 	private snap: CanvasSnapshot = {
@@ -145,6 +149,7 @@ export class CanvasSync {
 
 	dispose(): void {
 		this.disposed = true;
+		this.releaseUnload();
 		for (const t of this.timers) clearTimeout(t);
 		this.timers.clear();
 		this.listeners.clear();
