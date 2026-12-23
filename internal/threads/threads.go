@@ -1622,6 +1622,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 			}
 		}
 	}
+	s.syncWaitingLocked(t) // 快照里给出的排队消息算推过：之后写出、清空时才会再推
 	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
 	l := t.live
 	state := l.State
