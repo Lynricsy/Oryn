@@ -167,10 +167,11 @@ func (s *Service) dropSend(t *thread, r *outSend, key string) {
 
 // ---- 送达 ----
 
-// markSendLocked 在消息写给 agent 之前记下写给了哪个进程；记不下来就不写出，否则重启后会当成从没写出过。调用方持有 t.mu。
-func (s *Service) markSendLocked(t *thread, frame []byte, p *pendingCmd) error {
+// markSendLocked 在消息写给 agent 之前记下写给了哪个进程；记不下来就不写出，否则重启后会当成从没写出过。id 是命令 id。
+// 调用方持有 t.mu。
+func (s *Service) markSendLocked(t *thread, id string, frame []byte, p *pendingCmd) error {
 	if p != nil && p.send != nil {
-		p.send.cmdID, p.send.aborts = p.id, t.aborts
+		p.send.cmdID, p.send.aborts = id, t.aborts
 	}
 	if p == nil || p.send == nil || p.send.state != sendQueued {
 		return nil // 同一个键再写一次的（resumeSendLocked）保留第一次的记录

@@ -1629,7 +1629,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		t.aborts++
 	}
 	if attachmentCommands[h.Type] {
-		if err := s.markSendLocked(t, frame, t.pending[h.ID]); err != nil {
+		if err := s.markSendLocked(t, h.ID, frame, t.pending[h.ID]); err != nil {
 			if none := (errNotResumed{}); errors.As(err, &none) {
 				r := t.pending[h.ID].send
 				s.withdrawLocked(t, r)
