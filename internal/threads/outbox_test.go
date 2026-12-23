@@ -866,3 +866,64 @@ func TestTakenAnswersWaitingResend(t *testing.T) {
 	assert.Equal(t, sendDone, f2.sendState(th.id, "taken-key-1"))
 	assert.Equal(t, "ok", reply.code(t))
 }
+
+// Core 收下之后、还没排进队列就被中止丢掉的消息：正文还给主人，不再把文字另外塞进开着的输入框；扩展自己改编辑器的帧照常转发。
+func TestDroppedByCoreGivenBack(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	f.sendKeyed(th.id, "drop-key-1", promptText("被丢掉"), noReply)
+	f.respond(th, sent(a)[0], true, `{"agentInvoked":true}`)
+	editor := func(text string) bool {
+		th.mu.Lock()
+		defer th.mu.Unlock()
+		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "1", "method": "set_editor_text", "text": text, "prepend": true})
+		return f.s.takeBackDroppedLocked(th, b)
+	}
+	assert.False(t, editor("扩展写的"))
+	assert.True(t, editor("被丢掉"))
+	f.waitCopies(th.id, "被丢掉")
+	assert.Equal(t, sendReturned, f.sendState(th.id, "drop-key-1"))
+	assert.False(t, editor("被丢掉"), "只还一份")
+}
+
+// Core 还在准备时遇到中止而作废的消息：steer / follow_up 照样答成功，prompt 另有一条 aborted 的 prompt_result。都还给主人。
+// 先进了排队区、进了会话，或之后没有中止过的，不还。
+func TestVoidedByAbortGivenBack(t *testing.T) {
+	const text = "作废的"
+	for _, cmd := range []string{"prompt", "steer", "follow_up"} {
+		for name, tc := range map[string]struct {
+			before string
+			abort  bool
+			want   string
+		}{
+			"作废":    {abort: true, want: sendReturned},
+			"没有中止过": {want: sendAccepted + "+正文"},
+			"已进排队区": {before: `{"type":"queue_update","steering":[{"id":"q1","text":"作废的"}],"followUp":[]}`, abort: true, want: sendAccepted + "+正文"},
+			"已进会话":  {before: `{"type":"message_start","message":{"role":"user","content":"作废的"}}`, abort: true, want: sendDone},
+		} {
+			t.Run(cmd+"/"+name, func(t *testing.T) {
+				f := newFixture(t, Config{})
+				th := f.thread(f.orb("ready"), StateIdle)
+				a := onProc(th, "bootA.1")
+				frame := fmt.Sprintf(`{"type":%q,"message":%q}`, cmd, text)
+				f.sendKeyed(th.id, "void-key-1", frame, noReply)
+				if tc.abort {
+					require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+				}
+				if tc.before != "" {
+					f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.before))
+				}
+				line := sent(a)[0]
+				f.respond(th, line, true, `{}`)
+				if cmd == "prompt" {
+					f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted"}`, idOf(t, line)))
+				}
+				if tc.want == sendReturned {
+					f.waitCopies(th.id, text)
+				}
+				assert.Equal(t, tc.want, f.sendState(th.id, "void-key-1"))
+			})
+		}
+	}
+}

@@ -89,6 +89,9 @@ type outSend struct {
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
 	p        *pendingCmd
 	inFlight bool
+	// cmdID 与 aborts 是最近一次写出时的命令 id 与 thread.aborts（见 voidedSendLocked）。
+	cmdID  string
+	aborts int
 }
 
 // ---- 受理 ----
@@ -166,6 +169,9 @@ func (s *Service) dropSend(t *thread, r *outSend, key string) {
 
 // markSendLocked 在消息写给 agent 之前记下写给了哪个进程；记不下来就不写出，否则重启后会当成从没写出过。调用方持有 t.mu。
 func (s *Service) markSendLocked(t *thread, frame []byte, p *pendingCmd) error {
+	if p != nil && p.send != nil {
+		p.send.cmdID, p.send.aborts = p.id, t.aborts
+	}
 	if p == nil || p.send == nil || p.send.state != sendQueued {
 		return nil // 同一个键再写一次的（resumeSendLocked）保留第一次的记录
 	}
@@ -241,6 +247,33 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 			return
 		}
 		r.state = sendAccepted
+		if (p.cmdType == "steer" || p.cmdType == "follow_up") && t.voidedSend(r) {
+			s.giveBackLocked(t, r, returnStopped)
+		}
+	}
+}
+
+// voidedSend 报告 r 是不是被中止作废了。Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功：steer 与 follow_up
+// 没有别的信号，prompt 随后有一条 aborted 的 prompt_result。进了排队区的先有 queue_update，进了会话的先有 message_start，
+// 所以写出它之后又写过中止、到这时两样都没见过的就是作废了。斜杠命令与模板展开后正文不同，认不出来，不在此列。调用方持有 t.mu。
+func (t *thread) voidedSend(r *outSend) bool {
+	return t.aborts > r.aborts && r.queueID == "" && r.proc == t.rxProc && r.openIn(t) && !strings.HasPrefix(r.text, "/")
+}
+
+// voidPromptLocked 处理 aborted 的 prompt_result：被中止作废的那条还给主人。调用方持有 t.mu。
+func (s *Service) voidPromptLocked(t *thread, line []byte) {
+	if len(t.sends) == 0 {
+		return
+	}
+	var f promptResultFrame
+	if json.Unmarshal(line, &f) != nil || f.ID == "" || f.Status != "aborted" {
+		return
+	}
+	for _, r := range t.sends {
+		if r.cmdID == f.ID && t.voidedSend(r) {
+			s.giveBackLocked(t, r, returnStopped)
+			return
+		}
 	}
 }
 
@@ -272,6 +305,27 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 			return
 		}
 	}
+}
+
+// takeBackDroppedLocked 处理作废的另一种信号：Core 用 set_editor_text 把文字交还给开着的编辑器，图片与关着的页面都收不到。
+// line 是这样一帧且对得上一条消息时还给主人并返回真，帧不再转发。
+// 调用方持有 t.mu。
+func (s *Service) takeBackDroppedLocked(t *thread, line []byte) bool {
+	var f struct {
+		Method, Text string
+		Prepend      bool
+	}
+	if len(t.sends) == 0 || json.Unmarshal(line, &f) != nil || f.Method != "set_editor_text" || !f.Prepend {
+		return false
+	}
+	sha := textSha(strings.TrimSpace(f.Text))
+	for _, r := range t.sends {
+		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && r.queueID == "" && r.sha == sha {
+			s.giveBackLocked(t, r, returnStopped)
+			return true
+		}
+	}
+	return false
 }
 
 // settleSendsLocked 在会话静止时结清 agent 收下的消息：它的队列里没有东西了。调用方持有 t.mu，且没有还没应答的消息。
