@@ -2,7 +2,7 @@
  * 项目内容搜索（T27 界面）：在线程的当前工作区（含未提交改动）或项目镜像的某个提交里搜文件内容。
  * - 输入停顿后自动搜，Enter 立即搜；改条件即取消上一个请求（见 `state/content-search`），进行中可手动取消。
  *   再次打开时接着上次的条件重搜，等结果期间上次的结果变淡显示。
- * - 结果按文件分组，点击或 Enter 在右栏（窄屏是 Files 标签）打开到那一行；从终端打开的搜索带上来处，看完能回到日志。
+ * - 结果按文件分组，点击或 Enter 在右栏（窄屏是 Files 标签）打开到那一行，盖着内容的侧栏抽屉随之收起；从终端打开的搜索带上来处，看完能回到日志。
  * - 提交里的结果打开的仍是当前工作区的文件：面板里与打开后的 Files 标签都说明；工作区没就绪时改到仓库页看那个提交的版本。
  * - 工作区没就绪时只提示，不请求、不唤醒 orb。
  */
@@ -39,6 +39,7 @@ import { useThread } from "../../state/stores";
 import { terminalHub } from "../../state/terminals";
 import { uiStore } from "../../state/ui";
 import { shortRef } from "../files/FileOriginBar";
+import { closeOnCompact } from "../layout/pane-parts";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Dialog, describeError, ErrorText } from "../ui/primitives";
 import { SearchFields } from "./SearchFields";
@@ -174,6 +175,7 @@ export default function ContentSearchDialog({
 		if (!ready || !orbId) {
 			if (!commit || !projectId) return;
 			closeContentSearch();
+			closeOnCompact();
 			navigate(repoFileHref(projectId, path, commit));
 			return;
 		}

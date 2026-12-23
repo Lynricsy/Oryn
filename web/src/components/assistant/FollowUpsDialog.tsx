@@ -4,7 +4,7 @@
  * 行内有暂停开关与菜单（立即检查、编辑、删除；删除先确认，再 `DELETE …/topics/{id}`，服务端置为 `dismissed`）。
  * 后台研究总开关关着时顶部提示并链到设置。没有 WS 推送，开着时 30 秒轮询一次列表。
  */
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
@@ -17,6 +17,11 @@ import {
 	useUpdateResearchTopic,
 } from "../../api/research-queries";
 import { confirmAction } from "../../lib/confirm";
+import {
+	confirmDiscard,
+	sameDraft,
+	useDialogDraft,
+} from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { Badge, Callout } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -42,31 +47,62 @@ const REPORT_PREVIEW = 200;
 
 type TopicDraft = Pick<ResearchTopic, "kind" | "title" | "question">;
 
-/** 新建与编辑共用的表单：种类、标题、要查什么。 */
+/**
+ * 新建与编辑共用的表单：种类、标题、要查什么。改过没有由 `onDirty` 告诉对话框（关闭先确认，见 `lib/dialog-draft.ts`）；
+ * 保存途中又改过的留在表单里。
+ */
 function TopicForm({
 	initial,
 	submitLabel,
 	pending,
 	error,
+	onDirty,
 	onSubmit,
-	onCancel,
+	onDone,
 }: {
 	initial: TopicDraft;
 	submitLabel: string;
 	pending: boolean;
 	error: unknown;
-	onSubmit: (draft: TopicDraft, reset: () => void) => void;
-	onCancel?: () => void;
+	onDirty: (dirty: boolean) => void;
+	/** `saved`：存下之后调用；途中又改过、留在表单里时返回 false */
+	onSubmit: (draft: TopicDraft, saved: () => boolean) => void;
+	/** 收起表单（存好或取消）；不给就清空，接着填下一条 */
+	onDone?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initial);
+	const [base, setBase] = useState(initial);
+	const latest = useRef(draft);
+	latest.current = draft;
+	const dirty = !sameDraft(draft, base);
+	useEffect(() => {
+		onDirty(dirty);
+		return () => onDirty(false);
+	}, [dirty, onDirty]);
+	const saved = () => {
+		if (!sameDraft(latest.current, draft)) {
+			setBase(draft);
+			return false;
+		}
+		if (onDone) onDone();
+		else {
+			setDraft(initial);
+			setBase(initial);
+		}
+		return true;
+	};
+	const cancel = async () => {
+		if (dirty && !(await confirmDiscard(t))) return;
+		onDone?.();
+	};
 	const ready = draft.title.trim() !== "" && draft.question.trim() !== "";
 	return (
 		<form
 			className="flex flex-col gap-2"
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (ready && !pending) onSubmit(draft, () => setDraft(initial));
+				if (ready && !pending) onSubmit(draft, saved);
 			}}
 		>
 			<div className="grid gap-2 sm:grid-cols-[10rem_1fr]">
@@ -102,8 +138,8 @@ function TopicForm({
 			</Field>
 			<ErrorText error={error} />
 			<div className="flex justify-end gap-2">
-				{onCancel && (
-					<Button size="sm" onClick={onCancel}>
+				{onDone && (
+					<Button size="sm" onClick={() => void cancel()}>
 						{t("common.cancel")}
 					</Button>
 				)}
@@ -252,9 +288,11 @@ function TopicRow({
 /** 编辑一行：表单就地替换该行，保存后收起。 */
 function TopicEditor({
 	topic,
+	onDirty,
 	onDone,
 }: {
 	topic: ResearchTopic;
+	onDirty: (dirty: boolean) => void;
 	onDone: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -270,8 +308,9 @@ function TopicEditor({
 				submitLabel={t("common.save")}
 				pending={update.isPending}
 				error={update.error}
-				onCancel={onDone}
-				onSubmit={(d) =>
+				onDirty={onDirty}
+				onDone={onDone}
+				onSubmit={(d, saved) =>
 					update.mutate(
 						{
 							id: topic.id,
@@ -281,7 +320,7 @@ function TopicEditor({
 								question: d.question.trim(),
 							},
 						},
-						{ onSuccess: onDone },
+						{ onSuccess: saved },
 					)
 				}
 			/>
@@ -298,15 +337,30 @@ export function FollowUpsDialog({
 	const topics = useResearchTopics(undefined, true);
 	const settings = useResearchSettings();
 	const create = useCreateResearchTopic();
+	const amend = useUpdateResearchTopic();
+	/** 顶部表单里刚建好、表单又改过的那条：接着改的是它 */
+	const [created, setCreated] = useState<string | null>(null);
 	const [editing, setEditing] = useState<string | null>(null);
 	const list = topics.data?.topics ?? [];
+	const [newDirty, setNewDirty] = useState(false);
+	const [editDirty, setEditDirty] = useState(false);
+	const { dirty, leave } = useDialogDraft(
+		newDirty || editDirty,
+		false,
+		onClose,
+	);
+	const edit = async (id: string) => {
+		if (editDirty && !(await confirmDiscard(t))) return;
+		setEditing(id);
+	};
 	return (
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty}
+			onClose={leave}
 			title={t("mainline.followUps.title")}
-			footer={<Button onClick={onClose}>{t("common.close")}</Button>}
+			footer={<Button onClick={leave}>{t("common.close")}</Button>}
 		>
 			<div data-testid="main-follow-ups" className="flex flex-col gap-3">
 				<p className="text-muted text-xs">{t("mainline.followUps.hint")}</p>
@@ -316,7 +370,8 @@ export function FollowUpsDialog({
 						actions={
 							<Link
 								to="/settings/assistant"
-								onClick={onClose}
+								// 有没保存的内容时留给 `LeaveGuard` 问，同意了换页，对话框随页面卸载
+								onClick={dirty ? undefined : onClose}
 								className="font-medium text-accent-ink hover:underline"
 							>
 								{t("mainline.followUps.openSettings")}
@@ -333,18 +388,22 @@ export function FollowUpsDialog({
 					<TopicForm
 						initial={{ kind: "question", title: "", question: "" }}
 						submitLabel={t("mainline.followUps.create")}
-						pending={create.isPending}
-						error={create.error}
-						onSubmit={(d, reset) =>
-							create.mutate(
-								{
-									kind: d.kind,
-									title: d.title.trim(),
-									question: d.question.trim(),
-								},
-								{ onSuccess: reset },
-							)
-						}
+						pending={create.isPending || amend.isPending}
+						error={create.error ?? amend.error}
+						onDirty={setNewDirty}
+						onSubmit={(d, saved) => {
+							const body = {
+								kind: d.kind,
+								title: d.title.trim(),
+								question: d.question.trim(),
+							};
+							const done = {
+								onSuccess: (topic: ResearchTopic) =>
+									setCreated(saved() ? null : topic.id),
+							};
+							if (created) amend.mutate({ id: created, patch: body }, done);
+							else create.mutate(body, done);
+						}}
 					/>
 				</section>
 				{topics.isPending && <Spinner size={14} />}
@@ -359,13 +418,14 @@ export function FollowUpsDialog({
 								<TopicEditor
 									key={topic.id}
 									topic={topic}
+									onDirty={setEditDirty}
 									onDone={() => setEditing(null)}
 								/>
 							) : (
 								<TopicRow
 									key={topic.id}
 									topic={topic}
-									onEdit={() => setEditing(topic.id)}
+									onEdit={() => void edit(topic.id)}
 								/>
 							),
 						)}

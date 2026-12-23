@@ -80,6 +80,15 @@ function threadLayout(): "expanded" | "dual" | "tabs" {
 	return breakpointFor(viewportWidth()) === "expanded" ? "expanded" : "tabs";
 }
 
+/** 侧栏此刻是盖在内容上的抽屉（手机的下沉侧栏、双段视口的悬浮抽屉），而不是占着一列。 */
+export function sidebarCovers(): boolean {
+	const layout = threadLayout();
+	return (
+		layout === "dual" ||
+		(layout === "tabs" && breakpointFor(viewportWidth()) === "compact")
+	);
+}
+
 function loadPanelWidth(): number {
 	let stored = Number.NaN;
 	try {
@@ -348,8 +357,10 @@ export interface RunReviewSel {
 let fileSelSeq = 0;
 
 // 把目标内容、面板和同级标签一起提交，避免订阅者启动错误面板的查询或终端会话。
+// 入口可能在侧栏里（命令面板、内容搜索）：盖在内容上的抽屉随之收起。
 function panelTarget(s: UiState, panelTab: PanelTab) {
 	return {
+		sidebarOpen: s.sidebarOpen && !sidebarCovers(),
 		panelOpen: true,
 		panelTab,
 		threadTab:
