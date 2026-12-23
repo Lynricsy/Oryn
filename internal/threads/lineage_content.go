@@ -3,9 +3,11 @@ package threads
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,7 +23,7 @@ import (
 //   - 个数不等（有的图超了内联预算、只作为文件发出）时分不清是哪一个：打码后它们都标为 unsure、先不发送，由主人确认；
 //   - 不论认没认到，图的内容本身也是关系图上的一个版本（contentRef），同一张图之后再放回输入框时接得上。
 //
-// 内容版本的名字里带着对话，别的对话里字节相同的图互不相干；它只接到第一个认到的附件上：主人重新上传同一张图算新附件，不能因为
+// 内容版本的名字里带着对话（fork 沿用原来那个，两边是同一张图），别的对话里字节相同的图互不相干；它只接到第一个认到的附件上：主人重新上传同一张图算新附件，不能因为
 // 字节相同就与以前的连成一家。
 
 const contentPrefix = "img_"
@@ -33,9 +35,18 @@ var (
 
 func isContentRef(ref string) bool { return strings.HasPrefix(ref, contentPrefix) }
 
-// contentRef 是对话 threadID 里字节的 sha256 为 sum（十六进制）的图片在关系图上的名字。
-func contentRef(threadID, sum string) string {
-	b := sha256.Sum256([]byte(threadID + "\n" + sum))
+// chatImageRef 是对话 threadID 里这张图的内容标识。
+func (s *Service) chatImageRef(ctx context.Context, threadID, sum string) (string, error) {
+	scope, err := s.st.Q.GetImageScope(ctx, threadID)
+	if errors.Is(err, sql.ErrNoRows) { // 首页
+		scope, err = threadID, nil
+	}
+	return contentRef(scope, sum), err
+}
+
+// contentRef 是图片归属 scope（见 GetImageScope）里字节的 sha256 为 sum（十六进制）的图片在关系图上的名字。
+func contentRef(scope, sum string) string {
+	b := sha256.Sum256([]byte(scope + "\n" + sum))
 	return contentPrefix + base64.RawURLEncoding.EncodeToString(b[:])
 }
 
@@ -65,7 +76,10 @@ func (s *Service) chatImage(ctx context.Context, threadID string, in DerivationI
 		o.near = in.Near
 		return o, nil
 	}
-	o.content = contentRef(threadID, in.Image)
+	var err error
+	if o.content, err = s.chatImageRef(ctx, threadID, in.Image); err != nil {
+		return o, err
+	}
 	if o.known {
 		return o, nil
 	}
@@ -75,7 +89,7 @@ func (s *Service) chatImage(ctx context.Context, threadID string, in DerivationI
 		return o, err
 	}
 	// 图就是附件的原始字节（orb 里的投递副本、没有被压缩过的）
-	exact, err := s.st.Reader().ListThreadAttachmentsBySum(ctx, db.ListThreadAttachmentsBySumParams{ThreadID: &threadID, Sha256: in.Image})
+	exact, err := s.st.Reader().ListThreadAttachmentsBySum(ctx, db.ListThreadAttachmentsBySumParams{ThreadID: threadID, Sha256: in.Image})
 	if err != nil {
 		return o, err
 	}
@@ -198,11 +212,20 @@ func (w *withheldWriter) contentParents(ctx context.Context, parents []string, o
 	return parents, w.spread(ctx, []string{o.content})
 }
 
-// identifyImages 给帧里没有写来源的内联图片补上来源（旧版页面、重新生成、别的客户端）：按内容认到附件的写附件 id，自己的内容
+// identifyImages 给帧里没有写来源的内联图片补上来源（旧版页面、重新生成、别的客户端；写的是别的线程的附件时也当作没写，不透露它
+// 有没有打过码）：按内容认到附件的写附件 id，自己的内容
 // 不可发送的写内容。都不是的留空，投递时照旧按来源不明处理。同一条消息里分不清、其中又有不可发送的，也写上那一个。
 // 写了来源的不看内容：主人重新上传同一张图算新附件。
 func (s *Service) identifyImages(ctx context.Context, threadID string, frame json.RawMessage) (json.RawMessage, error) {
 	refs := frameImageRefs(frame)
+	w := withheldWriter{q: s.st.Q, scope: threadID}
+	for i, ref := range refs {
+		if a, err := w.access(ctx, ref); err != nil {
+			return nil, err
+		} else if a == refForeign {
+			refs[i] = ""
+		}
+	}
 	if !slices.Contains(refs, "") {
 		return frame, nil
 	}
@@ -221,7 +244,10 @@ func (s *Service) identifyImages(ctx context.Context, threadID string, frame jso
 		if err != nil {
 			return nil, err
 		}
-		if ref != "" {
+		if _, had := img[imageRefKey]; ref == "" && had {
+			delete(img, imageRefKey)
+			changed = true
+		} else if ref != "" {
 			img[imageRefKey], _ = json.Marshal(ref)
 			changed = true
 		}
@@ -240,7 +266,10 @@ func (s *Service) identifyImage(ctx context.Context, threadID, data string) (str
 	}
 	sum := sha256.Sum256(raw)
 	in := DerivationInput{Image: hex.EncodeToString(sum[:])}
-	content := contentRef(threadID, in.Image)
+	content, err := s.chatImageRef(ctx, threadID, in.Image)
+	if err != nil {
+		return "", err
+	}
 	if held, err := s.st.Q.ListWithheldAmong(ctx, []string{content}); err != nil || len(held) > 0 {
 		return content, err
 	}
@@ -255,7 +284,8 @@ func (s *Service) identifyImage(ctx context.Context, threadID, data string) (str
 	return held[0], nil
 }
 
-// flagNear 处理认不出是哪个附件的图片：打码时可能是它的附件都先不发送；没打码时，其中有不可发送的，副本也先不发送。
+// flagNear 处理认不出是哪个附件的图片：打码时可能是它的附件都先不发送；没打码时，其中有不可发送的，或都已经查不到（删掉了、属于
+// 别的线程，无从知道打没打过码）的，副本先不发送、由主人确认。
 func (w *withheldWriter) flagNear(ctx context.Context, in DerivationInput, o *chatOrigin) error {
 	if o.known {
 		return nil
@@ -282,6 +312,9 @@ func (w *withheldWriter) flagNear(ctx context.Context, in DerivationInput, o *ch
 			}
 		}
 		return nil
+	}
+	if len(near) == 0 && len(o.near) > 0 {
+		return flag(in.Child, "source:"+in.Child)
 	}
 	held, err := w.q.ListWithheldAmong(ctx, near)
 	if err != nil || len(held) == 0 {
