@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
@@ -221,9 +222,9 @@ func TestRunnerLifecycle(t *testing.T) {
 	h.skew.Store(0)
 	h.waitState(r.OrbID, StateReady, time.Second)
 	// resolveProvider：显式指名 runner → ErrNoProvider；「唯一 provider」兜底只看到 local
-	_, err = h.svc.resolveProvider(ctx, "laptop", nil, nil)
+	_, err = h.svc.resolveProvider(ctx, CreateParams{Provider: "laptop"}, nil, nil)
 	assert.ErrorIs(t, err, ErrNoProvider)
-	p, err := h.svc.resolveProvider(ctx, "", nil, nil)
+	p, err := h.svc.resolveProvider(ctx, CreateParams{}, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, h.provID, p.ID)
 
@@ -678,4 +679,28 @@ func TestRunnerLibraryPut(t *testing.T) {
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, CodeRunnerUnsupported, ce.Code)
 	assert.Zero(t, synced.Load(), "library.sync 不触达处理器")
+}
+
+// Provider 只认名字、ProviderID 只认 id：两者混用（恢复曾把 id 当名字传）得到 ErrNoProvider，而不是悄悄换一种查法。
+func TestCreateByProviderID(t *testing.T) {
+	h := newHarness(t, newFakeDriver(), nil, nil)
+	ctx := t.Context()
+	const other = "prov_other"
+	require.NoError(t, h.st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: other, Name: "other", TokenHash: "x", CreatedAt: 1}))
+	_, err := h.st.DB.ExecContext(ctx, `UPDATE providers SET orb_types = (SELECT orb_types FROM providers WHERE id = ?), default_type = (SELECT default_type FROM providers WHERE id = ?) WHERE id = ?`, h.provID, h.provID, other)
+	require.NoError(t, err)
+
+	for _, p := range []CreateParams{{ProviderID: other}, {Provider: "other"}} {
+		o, err := h.svc.Create(ctx, p)
+		require.NoError(t, err)
+		assert.Equal(t, other, o.ProviderID)
+	}
+	for _, p := range []CreateParams{{Provider: other}, {ProviderID: "other"}} {
+		_, err := h.svc.Create(ctx, p)
+		assert.ErrorIs(t, err, ErrNoProvider)
+	}
+	_, err = h.st.DB.ExecContext(ctx, `UPDATE providers SET disabled_at = 1 WHERE id = ?`, other)
+	require.NoError(t, err)
+	_, err = h.svc.Create(ctx, CreateParams{ProviderID: other})
+	assert.ErrorIs(t, err, ErrNoProvider)
 }
