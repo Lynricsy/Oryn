@@ -3,6 +3,9 @@
  * 只看文本本身，不读环境、不改任何存储。识别四类：厂商凭据形状（GitHub / OpenAI / AWS / JWT / PEM 私钥…）、
  * 连接串里的密码（`scheme://user:密码@host`）、`ENV=值` 赋值里名字像密钥的值、整段只有一个高熵 token。
  * UUID、路径、URL、邮箱、十六进制摘要、可读的标识符 / 文件名不算。
+ *
+ * 与 omp 不同的一处：中日韩文字不用空格分词，整句会被当成一个 token。所以先按中日韩文字与全角标点切开，逐段判断，
+ * 紧贴在中文里的密钥照样认得出（{@link detectEmbeddedTokens}）。
  */
 
 /** 密钥 id 的合法形状（与 Core 的 `SECRET_ID_RE` 一致）。 */
@@ -252,10 +255,54 @@ export function detectPastedSecrets(text: string): DetectedSecretSpan[] {
 	}
 	if (spans.length > 1) return deduplicateSpans(spans);
 	if (spans.length === 0) {
-		const token = detectHighEntropyToken(text);
-		if (token) spans.push(token);
+		if (NON_ASCII_BREAK_RE.test(text)) {
+			// 有空白的大段文字（日志、代码）不逐段猜，免得每个编号都来问一遍
+			if (!/\s/.test(text.trim())) return detectEmbeddedTokens(text);
+		} else {
+			const token = detectHighEntropyToken(text);
+			if (token) spans.push(token);
+		}
 	}
 	return spans;
+}
+
+/** 中日韩文字、全角标点与别的非 ASCII 字符：前后是两段。 */
+const NON_ASCII_BREAK_RE = /\P{ASCII}/u;
+/** 夹在文字里的一段：再按空白、括号、引号、逗号分开。 */
+const FRAGMENT_RE = /(?:(?![()[\]{}<>,;"'`|\\])[!-~])+/g;
+/** 线程、待办等对象的 id：短前缀 + UUID / ULID。 */
+const OBJECT_ID_RE =
+	/^(?!(?:sk|pk|rk|key|token|secret)[-_])[a-z]{1,8}[-_](?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|0[0-9A-HJKMNP-TV-Z]{25})$/i;
+const DIGEST_RE = /^(?:sha\d{1,3}|md5)[:-]/i;
+
+/** 夹在一段文字里的高熵 token（空白、中日韩文字、标点都算分隔）。比整段单个 token 更严：名字、代码、编号不能误报。 */
+export function detectEmbeddedTokens(text: string): DetectedSecretSpan[] {
+	const spans: DetectedSecretSpan[] = [];
+	for (const match of text.matchAll(FRAGMENT_RE)) {
+		// `密钥:值`、`token=值` 只看值；句末的标点不算
+		const raw = match[0].replace(/[.:!?]+$/, "");
+		const name = /^[a-z_][\w-]*[:=](?!\/\/)(?=[^=])/i.exec(raw)?.[0] ?? "";
+		const lead =
+			name && !DIGEST_RE.test(raw)
+				? name.length
+				: (/^[.:!?=]+/.exec(raw)?.[0].length ?? 0);
+		const value = raw.slice(lead);
+		if (OBJECT_ID_RE.test(value) || DIGEST_RE.test(value)) continue;
+		if (!isJumbled(value)) continue;
+		const token = detectHighEntropyToken(value);
+		if (!token) continue;
+		const start = match.index + lead;
+		spans.push({ ...token, start, end: start + value.length });
+	}
+	return spans;
+}
+
+/** 随机串的大小写、数字换得勤；`detectHighEntropyToken`、`getUserById2` 这样的名字每个词都有好几个字母。 */
+function isJumbled(value: string): boolean {
+	const runs = value.match(/[A-Z]?[a-z]+|[A-Z]+|\d+/g);
+	if (!runs) return false;
+	const letters = runs.reduce((n, run) => n + run.length, 0);
+	return letters / value.length >= 0.7 && letters / runs.length < 3;
 }
 
 /** 整段（去掉首尾空白）只有一个 token、且足够随机时才认作密钥。 */
