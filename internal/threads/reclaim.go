@@ -53,6 +53,9 @@ func (s *Service) abortReclaim(ctx context.Context, orbID string) {
 	})
 }
 
+// CancelReclaim 在主人经线程以外的入口（文件、改动、服务、桌面、portal）改动 orb 时取消它正在进行的回收，见 abortReclaim。
+func (s *Service) CancelReclaim(ctx context.Context, orbID string) { s.abortReclaim(ctx, orbID) }
+
 // releaseArchive 在线程删除后释放它引用的工作区归档（没有别的线程再引用时；与 releaseOrb 对称）。
 func (s *Service) releaseArchive(ctx context.Context, archiveID *string) {
 	if s.reclaimer == nil || archiveID == nil || *archiveID == "" {
