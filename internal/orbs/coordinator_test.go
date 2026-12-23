@@ -41,19 +41,19 @@ func TestResolveProviderReservesHost(t *testing.T) {
 	b := newBare(t, nil)
 	host := registerHost(t, b.st)
 
-	p, err := b.svc.resolveProvider(ctx, "", nil, nil)
+	p, err := b.svc.resolveProvider(ctx, CreateParams{}, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, b.provID, p.ID, "唯一回退不计入 @host")
 
-	_, err = b.svc.resolveProvider(ctx, HostProviderName, nil, nil)
+	_, err = b.svc.resolveProvider(ctx, CreateParams{Provider: HostProviderName}, nil, nil)
 	require.ErrorIs(t, err, ErrNoProvider)
 	assert.Contains(t, err.Error(), "reserved")
 
 	hostName := HostProviderName
-	_, err = b.svc.resolveProvider(ctx, "", &db.Project{DefaultProvider: &hostName}, nil)
+	_, err = b.svc.resolveProvider(ctx, CreateParams{}, &db.Project{DefaultProvider: &hostName}, nil)
 	require.ErrorIs(t, err, ErrNoProvider, "项目默认也不能是 @host")
 
-	_, err = b.svc.resolveProvider(ctx, "", nil, &db.Orb{ProviderID: host.ID})
+	_, err = b.svc.resolveProvider(ctx, CreateParams{}, nil, &db.Orb{ProviderID: host.ID})
 	require.ErrorIs(t, err, ErrNoProvider, "从协调 orb 派生（fork 连环境）同样拒绝")
 
 	_, err = b.svc.Create(ctx, CreateParams{Provider: HostProviderName})
@@ -74,7 +74,7 @@ func TestResolveProviderReservesHost(t *testing.T) {
 func TestResolveProviderHostAsOrbDefault(t *testing.T) {
 	b := newBare(t, func(c *Config) { c.Defaults.Provider = HostProviderName })
 	registerHost(t, b.st)
-	_, err := b.svc.resolveProvider(context.Background(), "", nil, nil)
+	_, err := b.svc.resolveProvider(context.Background(), CreateParams{}, nil, nil)
 	require.ErrorIs(t, err, ErrNoProvider)
 }
 

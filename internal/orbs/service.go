@@ -131,9 +131,12 @@ type Config struct {
 
 // CreateParams 是新建 orb 的参数。空 Provider / Type 按 C3 规则取默认。
 type CreateParams struct {
-	Provider  string
-	Type      string
-	ProjectID string
+	// Provider 是 provider 的名字（请求与配置里填的）。
+	Provider string
+	// ProviderID 是 provider 的 id（库里的行记着的，如恢复与跨 provider 热换的目标）；非空时只用它，不看 Provider 与默认值。
+	ProviderID string
+	Type       string
+	ProjectID  string
 	// SnapshotOf 是源 orb id（仅记录，并在未给 Provider 时沿用其 provider）。
 	SnapshotOf string
 	// SnapshotID 是用作镜像的快照。
@@ -236,6 +239,11 @@ type Service struct {
 	// mcpAuth 是 M43 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
 	mcpAuth MCPAuth
 	now     func() time.Time
+	// cancelReclaim 取消 orb 正在进行的闲置回收（SetReclaimCanceler；nil = 不回收）。
+	cancelReclaim func(ctx context.Context, orbID string)
+	// gates 是各 orb 的写入口（writegate.go）；没有在途写入、也没有关上的不占条目。
+	gateMu sync.Mutex
+	gates  map[string]*writeGate
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]
@@ -361,7 +369,8 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		cfg.TokenKey = []byte(ids.Token("key"))
 	}
 	s := &Service{
-		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
+		gates: map[string]*writeGate{},
+		cfg:   cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
 		wakeAfter: map[string]bool{}, advancing: map[string]int{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
@@ -829,7 +838,12 @@ func (s *Service) Defaults() config.OrbDefaults { return s.cfg.Defaults }
 // resolveProvider 按「显式 → 源 orb → 项目默认 → orb_defaults → 唯一 provider」确定 provider。
 // 源 orb 先于默认值：快照只在源 provider 上，副本只能在那里起。
 // 内置的 @host 只给协调 orb 用：显式指定它一律拒绝，「唯一 provider」回退也不计入它。
-func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Project, src *db.Orb) (db.Provider, error) {
+func (s *Service) resolveProvider(ctx context.Context, cp CreateParams, prj *db.Project, src *db.Orb) (db.Provider, error) {
+	if cp.ProviderID != "" {
+		p, err := s.st.Q.GetProvider(ctx, cp.ProviderID)
+		return creatableProvider(p, err, cp.ProviderID)
+	}
+	name := cp.Provider
 	if name == "" && src != nil {
 		p, err := s.st.Q.GetProvider(ctx, src.ProviderID)
 		if err == nil && p.Driver == HostDriver {
@@ -851,14 +865,7 @@ func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Proj
 	}
 	if name != "" {
 		p, err := s.st.Q.GetProviderByName(ctx, name)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && p.Driver == DriverRunner) {
-			// runner 的 provider 行不经 provider 进程、不能新建 orb：对外与不存在相同
-			return db.Provider{}, fmt.Errorf("%w: provider %q 不存在", ErrNoProvider, name)
-		}
-		if err == nil && p.DisabledAt != nil {
-			return p, fmt.Errorf("%w: provider %q 已停用", ErrNoProvider, name)
-		}
-		return p, err
+		return creatableProvider(p, err, name)
 	}
 	all, err := s.st.Q.ListProviders(ctx)
 	if err != nil {
@@ -874,6 +881,18 @@ func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Proj
 		return live[0], nil
 	}
 	return db.Provider{}, fmt.Errorf("%w: 未指定 provider 且无法确定默认值（共 %d 个可用）", ErrNoProvider, len(live))
+}
+
+// creatableProvider 核对按 ref（名字或 id）指定、读到 p / err 的 provider 能否新建 orb。
+func creatableProvider(p db.Provider, err error, ref string) (db.Provider, error) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (p.Driver == DriverRunner || p.Driver == HostDriver)) {
+		// runner 与 @host 的 provider 行不经 provider 进程、不能新建 orb：对外与不存在相同
+		return db.Provider{}, fmt.Errorf("%w: provider %q 不存在", ErrNoProvider, ref)
+	}
+	if err == nil && p.DisabledAt != nil {
+		return p, fmt.Errorf("%w: provider %q 已停用", ErrNoProvider, p.Name)
+	}
+	return p, err
 }
 
 // target 是新 orb 的落点：项目、provider、类型与规格（Create 与 ClaimPool 共用）。
@@ -900,7 +919,7 @@ func (s *Service) resolveTarget(ctx context.Context, p CreateParams) (target, er
 			src = &v
 		}
 	}
-	prov, err := s.resolveProvider(ctx, p.Provider, t.prj, src)
+	prov, err := s.resolveProvider(ctx, p, t.prj, src)
 	if err != nil {
 		return t, err
 	}

@@ -154,6 +154,9 @@ type Service struct {
 	wg     sync.WaitGroup
 	// goMu 保护 closing：Close 开始后 go_ 不再登记新任务。否则链路协程收到帧时
 	// 调 wg.Add，会与 Close 里的 wg.Wait 并发（WaitGroup 不允许计数归零后 Add 与 Wait 并发）。
+	// stateRetry 是补写线程状态的间隔（stateRetryEvery；测试调短）。
+	stateRetry time.Duration
+
 	goMu    sync.Mutex
 	closing bool
 
@@ -260,6 +263,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
 		cmdIDPrefix: newCmdIDPrefix(),
 		recallWait:  defaultRecallWait,
+		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
 		orbStates:   map[string]orbCache{},
 		touched:     map[string]time.Time{},
@@ -425,8 +429,10 @@ type thread struct {
 	advisor              advisorTrack
 	state                string
 	unread               bool
-	leaf                 *string
-	lastSeq              int64
+	// stateUnsaved 非零表示 state（及 unread）还没写进库，值是进入该状态的时间（毫秒）；由 retrySaveState 补写。
+	stateUnsaved int64
+	leaf         *string
+	lastSeq      int64
 	// 仅缓存上一次尾窗命中的来源序号（不留消息正文）。主文件条目或叶子变化时在锁内失效。
 	trailUntil int64
 	trailSeqs  []int64
@@ -959,21 +965,17 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	silent := (t.quiet || t.main) && st != StateError
 	markUnread := prev == StateWorking && st != StateWorking && st != StateProvisioning && !t.unread && !focused && !silent
 	now := s.now()
-	var err error
 	if markUnread {
 		t.unread = true
-		// 新状态与未读同一事务落库：分两次写时，读库的 GET / 列表可能读到「已 idle 却未记未读」的中间态
-		err = s.st.Tx(ctx, func(q *db.Queries) error {
-			if err := q.SetThreadState(ctx, db.SetThreadStateParams{State: st, StateChangedAt: now, ID: t.id}); err != nil {
-				return err
-			}
-			return q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: true, ID: t.id})
-		})
-	} else {
-		err = s.st.Q.SetThreadState(ctx, db.SetThreadStateParams{State: st, StateChangedAt: now, ID: t.id})
 	}
-	if err != nil {
-		slog.Warn("threads: 写入线程状态失败", "thread", t.id, "err", err)
+	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
+		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
+		if t.stateUnsaved == 0 {
+			s.retrySaveState(t)
+		}
+		t.stateUnsaved = now
+	} else {
+		t.stateUnsaved = 0
 	}
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
@@ -991,6 +993,52 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 		s.go_(func(ctx context.Context) { s.publishParent(ctx, parent) })
 	}
 	return true
+}
+
+// saveState 把内存里的状态（自 at 起）写进库；unread 为真时连同未读标记同一事务落库：分两次写时，读库的 GET / 列表可能读到
+// 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
+func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
+	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
+	if !unread {
+		return s.st.Q.SetThreadState(ctx, p)
+	}
+	return s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := q.SetThreadState(ctx, p); err != nil {
+			return err
+		}
+		return q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id})
+	})
+}
+
+// stateRetryEvery 是补写线程状态的间隔。
+const stateRetryEvery = 5 * time.Second
+
+// retrySaveState 在后台补写没落库的线程状态，写成（或期间已被后来的状态变化写成）即结束。界面读的是库里的行，而 recompute
+// 只在状态变化时写库：不补写的话，已经跑完的线程会一直显示「运行中」，直到下一条消息。
+func (s *Service) retrySaveState(t *thread) {
+	s.go_(func(ctx context.Context) {
+		tick := time.NewTicker(s.stateRetry)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			t.mu.Lock()
+			pending := t.stateUnsaved != 0
+			if pending && s.saveState(ctx, t, t.stateUnsaved, true) == nil {
+				t.stateUnsaved, pending = 0, false
+				slog.Info("threads: 已补写线程状态", "thread", t.id, "state", t.state)
+				s.publish(ctx, t.id)
+			}
+			t.mu.Unlock()
+			if !pending {
+				s.publishParent(ctx, t.parent)
+				return
+			}
+		}
+	})
 }
 
 // MarkSpoke 记下全局助手在主线里对主人说了话（M41 tell_owner 与送达兜底）：没有客户端正在看时置未读，并推送 index.patch。
