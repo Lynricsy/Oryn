@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- 夹具：真库 + 线程服务（nopOrbs），直接经 onAppend / onReset / onResetDone 入库
@@ -32,8 +33,7 @@ type factsEnv struct {
 func newFactsEnv(t testing.TB) *factsEnv {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	s := New(Config{DataDir: t.TempDir()}, st, nopOrbs{})
 	t.Cleanup(s.Close)

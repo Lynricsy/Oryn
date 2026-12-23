@@ -14,7 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
-	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // ---- M12.2：omfg 应答回写中央配置（契约 C5、C6）----
@@ -94,8 +94,7 @@ func newKindFixture(t *testing.T, kind string) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dir)
 	t.Cleanup(func() { _ = st.Close() })
 	o := &stubOrbs{st: st, wakes: make(chan string, 16)}
 	s := New(Config{DataDir: dir}, st, kindOrbs{stubOrbs: o, kind: kind})

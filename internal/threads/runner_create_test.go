@@ -16,8 +16,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // runnerStubOrbs 在 stubOrbs 之上按库实现 RunnerOrb（与 orbs.Service.RunnerOrb 同义）。
@@ -45,8 +45,7 @@ func newRunnerFixture(t *testing.T) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, dir)
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, dir)
 	t.Cleanup(func() { _ = st.Close() })
 	o := &stubOrbs{st: st, wakes: make(chan string, 16)}
 	s := New(Config{DataDir: dir}, st, runnerStubOrbs{o})
