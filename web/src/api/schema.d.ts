@@ -11513,6 +11513,11 @@ export interface components {
         };
         /** @description 只修改出现的字段；可选字符串字段传空串表示清除 */
         ProjectPatch: {
+            /**
+             * Format: int64
+             * @description 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+             */
+            ifUpdatedAt?: number;
             name?: string;
             /** @description 一行描述（M24，≤200 字符）；空串表示清除 */
             description?: string;

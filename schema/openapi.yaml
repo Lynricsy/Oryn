@@ -14184,6 +14184,10 @@ components:
       type: object
       description: 只修改出现的字段；可选字符串字段传空串表示清除
       properties:
+        ifUpdatedAt:
+          type: integer
+          format: int64
+          description: 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
         name: { type: string, minLength: 1, maxLength: 100 }
         description:
           type: string
