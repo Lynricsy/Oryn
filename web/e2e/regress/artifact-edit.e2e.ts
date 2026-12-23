@@ -1,5 +1,6 @@
 /**
- * 元素直接编辑：保存在途时换到别的元素继续打字（真实 Chromium 的帧重载、焦点与输入法，jsdom 测不出来）。
+ * 元素直接编辑：保存在途时换到别的元素继续打字，没存上之后回来续写，打字后马上旋转屏幕（真实 Chromium 的帧重载、
+ * 焦点、布局与输入法，jsdom 测不出来）。
  */
 import { expect, type Page, test } from "@playwright/test";
 
@@ -13,7 +14,10 @@ const HTML = `<!doctype html>
 </body></html>
 `;
 
-/** 打开一个三条列表的页面并进选择模式；之后每个保存请求往返 `rtt` 毫秒。 */
+/**
+ * 打开一个三条列表的页面并进选择模式；之后每个保存请求往返 `rtt` 毫秒；页面里置了 `failNextSave`
+ * 的那次到不了服务端，设了 `replyAfter` 时写进去之后等它才应答。
+ */
 async function open(page: Page, rtt: number) {
 	await page.goto("/artifacts");
 	// 列表出来了，mock 才算装好
@@ -34,7 +38,16 @@ async function open(page: Page, rtt: number) {
 				const req = input instanceof Request ? input : new Request(input, init);
 				if (!req.url.endsWith("/element")) return next(req);
 				await wait(ms / 2);
+				const w = window as unknown as {
+					failNextSave?: boolean;
+					replyAfter?: Promise<void>;
+				};
+				if (w.failNextSave) {
+					w.failNextSave = false;
+					throw new TypeError("Failed to fetch");
+				}
 				const r = await next(req);
+				await w.replyAfter;
 				await wait(ms / 2);
 				return r;
 			};
@@ -168,3 +181,69 @@ test("应答很慢：页面已是新版本时换走再回来续写，接着最�
 	await expect(field(page)).toHaveValue("第一条甲乙丙");
 	await expect(page.getByTestId("edit-unsaved")).toHaveCount(0);
 });
+
+test("没存上的元素：别的元素保存在途时回来续写，前一段不丢", async ({
+	page,
+}) => {
+	await open(page, 0);
+	await page.evaluate(() => Object.assign(window, { failNextSave: true }));
+	await pick(page, 0, "第一条");
+	await field(page).press("End");
+	await field(page).pressSequentially("前一段");
+	await expect(page.getByTestId("edit-unsaved")).toContainText("第一条前一段");
+	await page.evaluate(() => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		Object.assign(window, { replyAfter: promise, reply: resolve });
+	});
+	await items(page)
+		.first()
+		.evaluate((li) => li.setAttribute("data-old", ""));
+	await pick(page, 1, "第二条");
+	await field(page).press("End");
+	await field(page).pressSequentially("乙");
+	// 第二条已经写进去、页面换成了新版本，应答还没回来
+	await expect(items(page).first()).not.toHaveAttribute("data-old");
+	await expect(items(page).nth(1)).toHaveText("第二条乙");
+	await hit(page, 0);
+	await page.waitForTimeout(300);
+	await page.evaluate(() => (window as unknown as { reply(): void }).reply());
+	await expect(field(page)).toHaveValue("第一条前一段");
+	await field(page).press("End");
+	await field(page).pressSequentially("后一段");
+	await expect
+		.poll(() => source(page))
+		.toBe(
+			HTML.replace("第二条", "第二条乙").replace(
+				"第一条",
+				"第一条前一段后一段",
+			),
+		);
+	await expect(page.getByTestId("edit-unsaved")).toHaveCount(0);
+});
+
+for (const [name, from, to] of [
+	["桌面转手机宽度", [1280, 800], [390, 844]],
+	["手机竖转横", [390, 844], [844, 390]],
+] as const)
+	test(`打字后马上${name}：字、焦点与光标都在，续写后都存上`, async ({
+		page,
+	}) => {
+		const [width, height] = from;
+		await page.setViewportSize({ width, height });
+		await open(page, 400);
+		await pick(page, 0, "第一条");
+		await field(page).press("End");
+		await field(page).pressSequentially("刚写的");
+		await field(page).press("ArrowLeft");
+		await page.setViewportSize({ width: to[0], height: to[1] });
+		await page.waitForFunction((w) => innerWidth === w, to[0]);
+		await page.waitForTimeout(200);
+		await expect(field(page)).toHaveValue("第一条刚写的");
+		await expect(field(page)).toBeFocused();
+		await expect(field(page)).toBeInViewport();
+		await page.keyboard.type("再");
+		await expect(field(page)).toHaveValue("第一条刚写再的");
+		await expect
+			.poll(() => source(page))
+			.toBe(HTML.replace("第一条", "第一条刚写再的"));
+	});

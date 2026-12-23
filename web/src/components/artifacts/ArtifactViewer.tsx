@@ -92,10 +92,11 @@ import { PresenceFaces } from "./PresenceFaces";
 import { Presenter } from "./Presenter";
 import { ShareControl } from "./SharePopover";
 import { UnsentComments } from "./UnsentComments";
-import { keepUnsentComment } from "./unsent-comments";
+import { type CommentDraft, useCommentDraft } from "./use-comment-draft";
 import { VersionHistory } from "./VersionHistory";
 import {
 	FrameErrorState,
+	StaleNotice,
 	ViewerDeleted,
 	ViewerLoading,
 	ViewerNotFound,
@@ -121,13 +122,6 @@ function overlayAccent(): string {
 		.getPropertyValue("--brand")
 		.trim();
 	return v.length <= MAX_ACCENT_CHARS ? v : "";
-}
-
-/** 正在写的新评论：锚点与浮框位置（帧容器坐标）。 */
-interface CommentDraft {
-	anchor: ArtifactCommentAnchor;
-	at: { x: number; y: number };
-	bounds: { width: number; height: number };
 }
 
 export interface ArtifactViewerProps {
@@ -246,7 +240,6 @@ export function ArtifactViewer({
 	const [post, setPost] = useState<FramePost | null>(null);
 	// 页面最近一次报来的路径（帧内跳到别的页面后，整页锚点与图钉跟着它）
 	const [pagePath, setPagePath] = useState(ENTRY_PAGE);
-	const [draft, setDraft] = useState<CommentDraft | null>(null);
 	// 页面最近一次报来的选中元素（选择模式下在侧栏直接编辑它）
 	const [selection, setSelection] = useState<PageSelection | null>(null);
 	const selectionRef = useRef(selection);
@@ -359,7 +352,10 @@ export function ArtifactViewer({
 	const anchorPinsKey = JSON.stringify(
 		pinsShown && canAnchor && entry ? anchorPinsOf(commentThreads, entry) : [],
 	);
-	const shownDraft = activeMode === "comment" || canvasComments ? draft : null;
+	const comment = useCommentDraft(
+		artifactId,
+		activeMode === "comment" || canvasComments,
+	);
 	// 元素直接编辑（3.6）：整页里选择模式下有选中元素、或有没存上的改动时显示
 	const unsavedEdits = useHasUnsavedEdits(artifactId);
 	const editing =
@@ -380,25 +376,9 @@ export function ArtifactViewer({
 		if (typed) post?.({ kind: "anchor-pins", pins: JSON.parse(anchorPinsKey) });
 	}, [post, typed, anchorPinsKey]);
 
-	/** 评论框里还没提交的字（框自己更新）。 */
-	const commentBody = useRef("");
-	/** 切换模式、打开编辑器等连带收起评论框：写了的字转到「没发出的评论」里，不跟着丢。 */
-	const stashDraft = () => {
-		const body = commentBody.current.trim();
-		if (draft && body)
-			keepUnsentComment(artifactId, {
-				anchor: draft.anchor,
-				body,
-				error: new Error(t("artifacts.comments.boxClosed")),
-			});
-		commentBody.current = "";
-		setDraft(null);
-	};
-
 	function toggleMode(m: Exclude<SelectMode, null>) {
 		const entering = activeMode !== m;
 		setMode(entering ? m : null);
-		stashDraft();
 		setSelection(null);
 		setCanvasSelection(null);
 		if (entering && m === "comment" && commentsTab && !compact) {
@@ -416,7 +396,6 @@ export function ArtifactViewer({
 		}
 		if (activeMode) {
 			setMode(null);
-			stashDraft();
 			setSelection(null);
 			setCanvasSelection(null);
 			return true;
@@ -477,10 +456,9 @@ export function ArtifactViewer({
 	) => {
 		const box = frameBoxRef.current?.getBoundingClientRect();
 		if (!box) return;
-		setDraft({
-			anchor,
-			at: { x: client.x - box.left, y: client.y - box.top },
-			bounds: { width: box.width, height: box.height },
+		comment.start(anchor, {
+			x: client.x - box.left,
+			y: client.y - box.top,
 		});
 	};
 
@@ -529,12 +507,9 @@ export function ArtifactViewer({
 		else if (!isEditing(artifactId, el)) setSelection(null);
 	};
 
-	const draftRef = useRef(draft);
-	draftRef.current = draft;
-	/** 收起 `which` 这个评论框；提交返回时用户可能已经在给别的元素写评论，那个不能动。 */
+	const { draft } = comment;
 	const closeDraft = (which: CommentDraft) => {
-		if (draftRef.current !== which) return;
-		setDraft(null);
+		if (!comment.close(which)) return;
 		setSelection(null);
 		// 页面上的选中框随之清掉
 		post?.({ kind: "select-source", src: null });
@@ -592,18 +567,6 @@ export function ArtifactViewer({
 			clearSelection();
 	}, [selectionHeld]);
 
-	const editPanel = () => (
-		<EditPanel
-			artifactId={artifactId}
-			selection={selection}
-			version={head}
-			block={pinnedVersion ? "old-version" : live ? null : "deleted"}
-			post={post}
-			// 没有选中时面板只剩没存上的改动，关掉它就是退出选择模式（改动仍留着）
-			onClose={selection ? clearSelection : () => setMode(null)}
-		/>
-	);
-
 	const openInBrowser = (url?: string) => {
 		setOpenError(null);
 		if (url) {
@@ -618,7 +581,6 @@ export function ArtifactViewer({
 
 	const openEditor = () => {
 		setMode(null);
-		stashDraft();
 		setPresenting(false);
 		setOfficeOpen(artifactId);
 	};
@@ -657,10 +619,9 @@ export function ArtifactViewer({
 
 	let body: ReactNode;
 	if (detail.isPending) body = <ViewerLoading />;
-	else if (detail.isError)
-		body = isNotFound(detail.error) ? (
-			<ViewerNotFound />
-		) : (
+	else if (isNotFound(detail.error)) body = <ViewerNotFound />;
+	else if (detail.isLoadingError)
+		body = (
 			<FrameErrorState
 				error={detail.error}
 				onRetry={() => void detail.refetch()}
@@ -959,6 +920,12 @@ export function ArtifactViewer({
 					</Button>
 				</div>
 			)}
+			{detail.isRefetchError && !isNotFound(detail.error) && (
+				<StaleNotice
+					error={detail.error}
+					onRetry={() => void detail.refetch()}
+				/>
+			)}
 			<UnsentComments artifactId={artifactId} />
 			{showSide && compact && (
 				<div
@@ -1000,7 +967,9 @@ export function ArtifactViewer({
 					})}
 				</div>
 			)}
-			<div className="relative flex min-h-0 flex-1">
+			<div
+				className={`relative flex min-h-0 flex-1 ${compact ? "flex-col" : ""}`}
+			>
 				<div
 					className={`flex min-h-0 min-w-0 flex-1 flex-col ${sideOnly ? "hidden" : ""}`}
 				>
@@ -1068,46 +1037,52 @@ export function ArtifactViewer({
 						}
 					>
 						{body}
-						{shownDraft && (
+						{draft && (
 							<CommentBox
+								key={draft.id}
 								artifactId={artifactId}
-								anchor={shownDraft.anchor}
-								at={shownDraft.at}
-								bounds={shownDraft.bounds}
-								bodyRef={commentBody}
-								onDone={() => closeDraft(shownDraft)}
-								onCancel={() => closeDraft(shownDraft)}
+								anchor={draft.anchor}
+								at={draft.at}
+								bodyRef={comment.bodyRef}
+								onDone={() => closeDraft(draft)}
+								onCancel={() => closeDraft(draft)}
 							/>
 						)}
 					</div>
-					{editing && compact && (
-						// 手机：非模态的底部抽屉（与对话框的抽屉同一套外观），帧留在上方看实时预览
-						<section
-							data-testid="artifact-edit-drawer"
-							aria-label={t("artifacts.edit.title")}
-							className="relative z-10 flex max-h-[55%] min-h-0 shrink-0 flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-xl ring-1 ring-[var(--glass-line)]"
-						>
+				</div>
+				{editing && (
+					// 两种布局是同一个元素：旋转、调窗口宽度时输入框、焦点与组字都不断。手机上是非模态的底部抽屉
+					// （与对话框的抽屉同一套外观），帧留在上方看实时预览
+					<section
+						data-testid={
+							compact ? "artifact-edit-drawer" : "artifact-edit-side"
+						}
+						aria-label={t("artifacts.edit.title")}
+						style={compact ? undefined : { width: SIDE_WIDTH }}
+						className={
+							compact
+								? `relative z-10 max-h-[55%] min-h-0 shrink-0 flex-col overflow-hidden rounded-t-xl bg-panel pb-safe shadow-xl ring-1 ring-[var(--glass-line)] ${sideOnly ? "hidden" : "flex"}`
+								: inline
+									? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
+									: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
+						}
+					>
+						{compact && (
 							<span
 								aria-hidden
 								className="mx-auto mt-1.5 h-1 w-9 shrink-0 rounded-full bg-border-strong"
 							/>
-							{editPanel()}
-						</section>
-					)}
-				</div>
-				{editing && !compact && (
-					<aside
-						data-testid="artifact-edit-side"
-						aria-label={t("artifacts.edit.title")}
-						style={{ width: SIDE_WIDTH }}
-						className={
-							inline
-								? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
-								: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"
-						}
-					>
-						{editPanel()}
-					</aside>
+						)}
+						<EditPanel
+							artifactId={artifactId}
+							selection={selection}
+							version={head}
+							block={pinnedVersion ? "old-version" : live ? null : "deleted"}
+							post={post}
+							// 没有选中时面板只剩没存上的改动，关掉它就是退出选择模式（改动仍留着）
+							onClose={selection ? clearSelection : () => setMode(null)}
+						/>
+					</section>
 				)}
 				{sideVisible && (
 					<aside
@@ -1117,7 +1092,7 @@ export function ArtifactViewer({
 						style={compact ? undefined : { width: SIDE_WIDTH }}
 						className={
 							compact
-								? "flex min-h-0 w-full flex-col bg-panel"
+								? "flex min-h-0 w-full flex-1 flex-col bg-panel"
 								: inline
 									? "flex min-h-0 shrink-0 flex-col border-border border-l bg-panel"
 									: "absolute inset-y-0 right-0 z-10 flex max-w-full min-h-0 flex-col border-border border-l bg-panel shadow-xl"

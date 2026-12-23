@@ -5880,6 +5880,7 @@
 			"deletedDays_one": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"deletedDays_other": "它会在「最近删除」里再保留 {{count}} 天，之后被永久移除。",
 			"restore": "恢复",
+			"stale": "没能刷新，显示的是之前的内容：{{reason}}",
 			"failed": "暂时无法显示这个 artifact",
 			"retry": "重试"
 		},

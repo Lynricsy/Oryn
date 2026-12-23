@@ -5880,6 +5880,7 @@
 			"deletedDays_one": "It stays in Recently deleted for {{count}} more day, then it's removed for good.",
 			"deletedDays_other": "It stays in Recently deleted for {{count}} more days, then it's removed for good.",
 			"restore": "Restore",
+			"stale": "Couldn't refresh; showing earlier content: {{reason}}",
 			"failed": "Can't show this artifact right now",
 			"retry": "Retry"
 		},
