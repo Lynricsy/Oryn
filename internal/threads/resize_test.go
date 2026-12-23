@@ -2,8 +2,6 @@ package threads_test
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -102,7 +100,7 @@ func TestResizeRestoreWaitsUntilUsageFits(t *testing.T) {
 	r := e.request(orb, th, "large")
 	e.approve(orb, r.ID)
 	e.o.OnResize(func(string, string) error {
-		return fmt.Errorf("%w: /tmp 已用的空间超过 4096 MiB", orbs.ErrResizeBusy)
+		return &orbs.ResizeError{Busy: true, Detail: "/tmp 已用的空间超过 4096 MiB"}
 	})
 	e.freeze(orb)
 	e.s.SweepResizes(e.ctx)
@@ -154,13 +152,86 @@ func TestResizeDeclined(t *testing.T) {
 
 func TestResizeFailureLeavesTheOrbAlone(t *testing.T) {
 	e, th, orb := newResizeEnv(t, true)
-	e.o.OnResize(func(string, string) error { return errors.New("docker 出错") })
+	e.o.OnResize(func(string, string) error { return &orbs.ResizeError{Detail: "docker 出错"} })
 	r := e.request(orb, th, "large")
 	_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
 	require.NoError(t, err)
 	e.waitResize(r.ID, apigen.OrbResizeFailed)
 	assert.Equal(t, "medium", e.orb(orb).Type)
 	e.waitText(th, "没有换成")
+}
+
+// 结果没记进库，或不知道 provider 做没做完：不通知也不下结论，下一轮巡检补上，之后照常恢复。
+func TestResizeUnknownOutcomeIsRedoneBySweep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trigger string
+		resize  error
+		final   apigen.OrbResizeState
+	}{
+		"已换好但写库失败":       {trigger: `CREATE TRIGGER boom BEFORE UPDATE OF state ON orb_resizes WHEN NEW.state = 'applied' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`, final: apigen.OrbResizeApplied},
+		"等待 provider 超时": {resize: context.DeadlineExceeded, final: apigen.OrbResizeApplied},
+		"失败结果没写进库":       {trigger: `CREATE TRIGGER boom BEFORE UPDATE OF state ON orb_resizes WHEN NEW.state = 'failed' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`, resize: &orbs.ResizeError{Detail: "docker 出错"}, final: apigen.OrbResizeFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, th, orb := newResizeEnv(t, true)
+			var calls atomic.Int32
+			e.o.OnResize(func(string, string) error { calls.Add(1); return tc.resize })
+			if tc.trigger != "" {
+				_, err := e.st.DB.ExecContext(e.ctx, tc.trigger)
+				require.NoError(t, err)
+			}
+			r := e.request(orb, th, "large")
+			_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { return calls.Load() == 1 }, 10*time.Second, time.Millisecond)
+			// 上一次执行收尾之后，巡检才会重做：第二次调用发生即说明第一次已经结束
+			require.Eventually(t, func() bool { e.s.SweepResizes(e.ctx); return calls.Load() >= 2 }, 10*time.Second, 5*time.Millisecond)
+			state, _ := e.resizeRow(r.ID)
+			assert.Equal(t, string(apigen.OrbResizeApplying), state)
+			assert.Zero(t, e.userMessages(th, "[Oryn] 主人同意"), "结果没有落库之前不通知")
+
+			if tc.trigger != "" {
+				_, err = e.st.DB.ExecContext(e.ctx, `DROP TRIGGER boom`)
+				require.NoError(t, err)
+			} else {
+				e.o.OnResize(nil)
+			}
+			require.Eventually(t, func() bool {
+				e.s.SweepResizes(e.ctx)
+				s, _ := e.resizeRow(r.ID)
+				return s == string(tc.final)
+			}, 10*time.Second, 5*time.Millisecond)
+			e.waitText(th, "[Oryn] 主人同意")
+			e.waitIdle(th)
+			e.s.SweepResizes(e.ctx)
+			assert.Equal(t, 1, e.userMessages(th, "[Oryn] 主人同意"), "只通知一次")
+			if tc.final == apigen.OrbResizeApplied {
+				assert.Equal(t, "large", e.orb(orb).Type)
+				e.freeze(orb)
+				e.s.SweepResizes(e.ctx)
+				assert.Equal(t, "medium", e.orb(orb).Type)
+			}
+		})
+	}
+}
+
+// 正在执行的申请不会被巡检重复执行。
+func TestResizeSweepDoesNotRunTwice(t *testing.T) {
+	e, th, orb := newResizeEnv(t, true)
+	var calls atomic.Int32
+	hold := make(chan struct{})
+	e.o.OnResize(func(string, string) error { calls.Add(1); <-hold; return nil })
+	r := e.request(orb, th, "large")
+	_, err := e.s.DecideResize(e.ctx, orb, r.ID, true)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return calls.Load() == 1 }, 10*time.Second, time.Millisecond)
+	for range 5 {
+		e.s.SweepResizes(e.ctx)
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(hold)
+	e.waitResize(r.ID, apigen.OrbResizeApplied)
+	assert.EqualValues(t, 1, calls.Load())
 }
 
 // 连续扩容两次：恢复时回到最初的类型，不是中间那个。

@@ -32,10 +32,21 @@ func TestResize(t *testing.T) {
 	drv.resizeErr = "docker: resize_busy: /tmp 已用的空间超过 2048 MiB"
 	drv.mu.Unlock()
 	err = h.svc.Resize(ctx, orb.ID, "small")
-	assert.ErrorIs(t, err, ErrResizeBusy)
+	assert.Equal(t, &ResizeError{Busy: true, Detail: "/tmp 已用的空间超过 2048 MiB"}, err)
 	got, err = h.svc.Get(ctx, orb.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "large", got.Type, "失败时规格不变")
+
+	// 已经调整、只是规格没写进库：不能报成功，也不能报成 provider 失败（那表示配置没有变）
+	drv.mu.Lock()
+	drv.resizeErr = ""
+	drv.mu.Unlock()
+	_, err = h.st.DB.ExecContext(ctx, `CREATE TRIGGER fail_spec BEFORE UPDATE OF type ON orbs BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	require.NoError(t, err)
+	err = h.svc.Resize(ctx, orb.ID, "small")
+	require.ErrorContains(t, err, "disk I/O error")
+	var re *ResizeError
+	assert.NotErrorAs(t, err, &re)
 }
 
 func TestCanResizeLive(t *testing.T) {

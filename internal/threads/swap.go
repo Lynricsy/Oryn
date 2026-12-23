@@ -155,7 +155,6 @@ func (s *Service) StartSwaps() {
 		// 已删 orb 的线程会让续作的恢复以 threads_changed 失败；而已删的 orb 是终态，不会有搬迁需要线程继续指着它。
 		s.unbindDeletedOrbs(ctx)
 		s.recoverSwaps(ctx)
-		s.recoverResizes(ctx)
 	})
 	s.go_(s.retainLoop)
 	s.go_(s.resizeLoop)

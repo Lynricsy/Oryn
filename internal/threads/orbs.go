@@ -147,7 +147,7 @@ type OrbEvent struct {
 
 // Orbs 是线程服务依赖的 orb 生命周期接口（契约 §2.1，由 internal/orbs.Service 经薄适配实现）。
 type Orbs interface {
-	// Resize 就地把 orb 改成类型 typ 并等待完成；占用放不下时返回 orbs.ErrResizeBusy。
+	// Resize 就地把 orb 改成类型 typ 并等待完成；provider 报告的失败是 *orbs.ResizeError，其它错误不能说明变没变。
 	Resize(ctx context.Context, orbID, typ string) error
 	// Pressure 返回 orb 现在持续紧张的资源。
 	Pressure(orbID string) []apigen.OrbPressureKind

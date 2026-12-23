@@ -148,26 +148,37 @@ func (s *Service) DecideResize(ctx context.Context, orbID, id string, approve bo
 	return s.resizeByID(ctx, id)
 }
 
-// applyResize 执行已批准的申请；控制面重启后由 recoverResizes 重做（任务幂等）。
+// applyResize 执行已批准的申请。只有 provider 明确报告失败才算失败；结果不明或没记进库时留在 applying、什么都不通知，
+// 由 SweepResizes 重做（任务幂等），控制面重启后也一样。
 func (s *Service) applyResize(ctx context.Context, id string) {
+	if _, running := s.resizing.LoadOrStore(id, struct{}{}); running {
+		return
+	}
+	defer s.resizing.Delete(id)
 	row, err := s.st.Q.GetOrbResize(ctx, id)
 	if err != nil {
 		slog.Warn("threads: 读取换配置申请失败", "resize", id, "err", err)
 		return
 	}
+	if row.State != resizeState(apigen.OrbResizeApplying) {
+		return // 巡检读到的是旧状态，上一次执行刚刚完成
+	}
 	jctx, cancel := context.WithTimeout(ctx, resizeTimeout)
 	err = s.orbs.Resize(jctx, row.OrbID, row.ToType)
 	cancel()
-	if ctx.Err() != nil {
-		return // 控制面在退出：留在 applying，下次启动重做
-	}
 	now := s.now()
-	if err != nil {
-		msg := err.Error()
+	if failed, ok := errors.AsType[*orbs.ResizeError](err); ok {
+		msg := failed.Detail
 		slog.Warn("threads: 换配置失败", "resize", id, "orb", row.OrbID, "err", err)
-		s.setResize(ctx, db.SetOrbResizeStateParams{ID: id, FromState: row.State, State: resizeState(apigen.OrbResizeFailed), Error: &msg, FinishedAt: &now})
+		if !s.setResize(ctx, db.SetOrbResizeStateParams{ID: id, FromState: row.State, State: resizeState(apigen.OrbResizeFailed), Error: &msg, FinishedAt: &now}) {
+			return
+		}
 		s.publishOrbs(ctx, row.OrbID)
 		s.tellResize(ctx, row.ThreadID, "主人同意了换成 "+row.ToType+"，但没有换成，配置没有变："+msg+"。继续使用现在的配置。")
+		return
+	}
+	if err != nil {
+		slog.Warn("threads: 换配置的结果不明，稍后重做", "resize", id, "orb", row.OrbID, "err", err)
 		return
 	}
 	// 接替上一次还没恢复的调整：恢复时回到最初的类型
@@ -191,11 +202,15 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 		if err := q.SetOrbResizeBase(ctx, db.SetOrbResizeBaseParams{FromType: base, ID: id}); err != nil {
 			return err
 		}
-		_, err = q.SetOrbResizeState(ctx, next)
+		n, err := q.SetOrbResizeState(ctx, next)
+		if err == nil && n == 0 { // orb 刚被删除，申请已收掉
+			err = errf(CodeResizeNotPending, "the request is no longer being applied")
+		}
 		return err
 	})
 	if err != nil {
-		slog.Warn("threads: 记录换配置结果失败", "resize", id, "err", err)
+		slog.Warn("threads: 记录换配置结果失败，稍后重做", "resize", id, "orb", row.OrbID, "err", err)
+		return
 	}
 	s.publishOrbs(ctx, row.OrbID)
 	s.tellResize(ctx, row.ThreadID, "主人同意了，这台 orb 已换成 "+row.ToType+"，进程没有重启。继续手头的工作；整台 orb 空闲之后会自动恢复原来的配置，用完及时清理 /tmp 与后台进程。")
@@ -211,8 +226,8 @@ func (s *Service) RestoreResize(ctx context.Context, orbID, id string) (apigen.O
 		return apigen.OrbResize{}, errf(CodeResizeNotApplied, "there is no size change to undo")
 	}
 	if err := s.restoreResize(ctx, row); err != nil {
-		if errors.Is(err, orbs.ErrResizeBusy) {
-			return apigen.OrbResize{}, errf(CodeResizeBusy, err.Error())
+		if failed, ok := errors.AsType[*orbs.ResizeError](err); ok && failed.Busy {
+			return apigen.OrbResize{}, errf(CodeResizeBusy, failed.Detail)
 		}
 		return apigen.OrbResize{}, err
 	}
@@ -223,9 +238,8 @@ func (s *Service) restoreResize(ctx context.Context, row db.OrbResize) error {
 	ctx, cancel := context.WithTimeout(ctx, resizeTimeout)
 	defer cancel()
 	if err := s.orbs.Resize(ctx, row.OrbID, row.FromType); err != nil {
-		msg := strings.TrimPrefix(err.Error(), orbs.ErrResizeBusy.Error()+": ") // 直接显示给主人
-		if row.Error == nil || *row.Error != msg {
-			if err := s.st.Q.SetOrbResizeError(ctx, db.SetOrbResizeErrorParams{Error: &msg, ID: row.ID}); err != nil {
+		if failed, ok := errors.AsType[*orbs.ResizeError](err); ok && (row.Error == nil || *row.Error != failed.Detail) {
+			if err := s.st.Q.SetOrbResizeError(ctx, db.SetOrbResizeErrorParams{Error: &failed.Detail, ID: row.ID}); err != nil {
 				slog.Warn("threads: 记录恢复配置失败的原因出错", "resize", row.ID, "err", err)
 			}
 			s.publishOrbs(ctx, row.OrbID)
@@ -239,12 +253,12 @@ func (s *Service) restoreResize(ctx context.Context, row db.OrbResize) error {
 	return nil
 }
 
-// SweepResizes 恢复可以恢复的配置，并收掉 orb 已经不在的申请。
+// SweepResizes 恢复可以恢复的配置，重做已批准、还没有结果的申请（写库失败、等待超时或控制面重启），并收掉 orb 已经不在的申请。
 //
 // 只在 orb 冻结或停机之后恢复：这两个状态由空闲评估经静止闸门确认，整台 orb 的线程与后台工作都停了，不看单个线程。
 // 冻结发生在扩容之前的不算（主人可以批准一台冻结的 orb 的申请，它随后会被唤醒来用）。占用放不下时 provider 拒绝，下一轮再试。
 func (s *Service) SweepResizes(ctx context.Context) {
-	for _, st := range []apigen.OrbResizeState{apigen.OrbResizePending, apigen.OrbResizeApplied} {
+	for _, st := range []apigen.OrbResizeState{apigen.OrbResizePending, apigen.OrbResizeApplying, apigen.OrbResizeApplied} {
 		rows, err := s.st.Reader().ListOrbResizesByState(ctx, resizeState(st))
 		if err != nil {
 			slog.Warn("threads: 读取换配置申请失败", "err", err)
@@ -261,6 +275,8 @@ func (s *Service) SweepResizes(ctx context.Context) {
 				now := s.now()
 				s.setResize(ctx, db.SetOrbResizeStateParams{ID: row.ID, FromState: row.State, State: resizeState(apigen.OrbResizeCancelled), FinishedAt: &now})
 				s.publishOrbs(ctx, o.ID)
+			case st == apigen.OrbResizeApplying:
+				s.go_(func(ctx context.Context) { s.applyResize(ctx, row.ID) })
 			case st == apigen.OrbResizeApplied && (o.State == orbs.StateFrozen || o.State == orbs.StateStopped) &&
 				row.AppliedAt != nil && o.StateChangedAt > *row.AppliedAt:
 				if err := s.restoreResize(ctx, row); err != nil {
@@ -290,22 +306,14 @@ func (s *Service) resizeLoop(ctx context.Context) {
 	}
 }
 
-// recoverResizes 续作控制面重启前已批准、还没有结果的申请。
-func (s *Service) recoverResizes(ctx context.Context) {
-	rows, err := s.st.Q.ListOrbResizesByState(ctx, resizeState(apigen.OrbResizeApplying))
-	if err != nil {
-		slog.Warn("threads: 读取换配置申请失败", "err", err)
-		return
-	}
-	for _, r := range rows {
-		s.go_(func(ctx context.Context) { s.applyResize(ctx, r.ID) })
-	}
-}
-
-func (s *Service) setResize(ctx context.Context, p db.SetOrbResizeStateParams) {
-	if n, err := s.st.Q.SetOrbResizeState(ctx, p); err != nil || n == 0 {
+// setResize 改申请的状态，报告是否改成了（状态已变或写库失败时为 false）。
+func (s *Service) setResize(ctx context.Context, p db.SetOrbResizeStateParams) bool {
+	n, err := s.st.Q.SetOrbResizeState(ctx, p)
+	if err != nil || n == 0 {
 		slog.Warn("threads: 更新换配置申请失败", "resize", p.ID, "to", p.State, "rows", n, "err", err)
+		return false
 	}
+	return true
 }
 
 // tellResize 把结果告诉申请的线程；线程已归档或删除时没有人要通知。

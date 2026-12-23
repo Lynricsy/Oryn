@@ -3,9 +3,7 @@ package orbs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -20,8 +18,16 @@ import (
 // EventPressure 表示 orb 持续紧张的资源有变化（From == To == 当前状态）。
 const EventPressure = "pressure"
 
-// ErrResizeBusy 表示现在的内存或 /tmp 占用放不进目标类型，规格没有变。
-var ErrResizeBusy = errors.New("resize_busy")
+// ResizeError 是 provider 明确报告的失败：配置没有变。Resize 返回的其它错误（写库失败、等待超时等）都不能说明变没变，
+// 调用方应当重做（任务幂等）。
+type ResizeError struct {
+	// Busy 表示现在的内存或 /tmp 占用放不进目标类型。
+	Busy bool
+	// Detail 是失败原因，直接显示给主人。
+	Detail string
+}
+
+func (e *ResizeError) Error() string { return e.Detail }
 
 // CanResizeLive 报告 orb 能否不重启就改成类型 to：provider 支持，两种类型都有 CPU 与内存上限（docker 改不回「不限」），能力相同。
 func CanResizeLive(prov db.Provider, from, to string) bool {
@@ -42,7 +48,7 @@ func CanResizeLive(prov db.Provider, from, to string) bool {
 	return okA && okB && slices.Equal(slices.Sorted(slices.Values(a.Features)), slices.Sorted(slices.Values(b.Features)))
 }
 
-// Resize 就地把 orb 改成类型 typ 并等待完成。成功时 orbs 行的规格已更新；占用放不下时返回 ErrResizeBusy。
+// Resize 就地把 orb 改成类型 typ 并等待完成。成功时 orbs 行的规格已更新；provider 报告的失败是 *ResizeError。
 func (s *Service) Resize(ctx context.Context, orbID, typ string) error {
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
@@ -62,39 +68,35 @@ func (s *Service) Resize(ctx context.Context, orbID, typ string) error {
 		return err
 	}
 	if done.State == jobs.StateSucceeded {
-		s.resized(ctx, orbID, done) // 等待者可能先于任务结算被唤醒，调用方接着就要用新规格
-		return nil
+		return s.resized(ctx, orbID, done) // 等待者可能先于任务结算被唤醒，调用方接着就要用新规格
 	}
 	msg := "resize failed"
 	if done.Error != nil {
 		msg = *done.Error
 	}
 	if _, detail, ok := strings.Cut(msg, "resize_busy: "); ok {
-		return fmt.Errorf("%w: %s", ErrResizeBusy, detail)
+		return &ResizeError{Busy: true, Detail: detail}
 	}
-	return errors.New(msg)
+	return &ResizeError{Detail: msg}
 }
 
 // resized 在 resize 任务成功后把新规格写回 orbs。任务结算时也调用，不依赖发起方还在等待；只认这台 orb 最近一次 resize，
 // 免得迟到的结算盖掉更新的规格。
-func (s *Service) resized(ctx context.Context, orbID string, job db.Job) {
+func (s *Service) resized(ctx context.Context, orbID string, job db.Job) error {
 	var p apigen.JobResizeParams
 	if err := json.Unmarshal([]byte(job.Params), &p); err != nil {
-		slog.Warn("resize 任务参数无法解析", "orb", orbID, "job", job.ID, "err", err)
-		return
+		return fmt.Errorf("解析 resize 任务参数: %w", err)
 	}
 	latest, err := s.st.Q.LatestOrbJob(ctx, db.LatestOrbJobParams{OrbID: &orbID, Op: jobs.OpResize})
 	if err != nil {
-		slog.Warn("读取 resize 任务失败，orb 规格没有更新", "orb", orbID, "err", err)
-		return
+		return fmt.Errorf("读取最近的 resize 任务: %w", err)
 	}
 	if latest.ID != job.ID {
-		return
+		return nil
 	}
 	prov, err := s.st.Q.GetProvider(ctx, job.ProviderID)
 	if err != nil {
-		slog.Warn("读取 provider 失败，orb 规格没有更新", "orb", orbID, "err", err)
-		return
+		return fmt.Errorf("读取 provider: %w", err)
 	}
 	for _, t := range ProviderTypes(prov) {
 		if t.Name != p.Type {
@@ -105,10 +107,11 @@ func (s *Service) resized(ctx context.Context, orbID string, job db.Job) {
 			cpus = max(1, int64(math.Round(float64(t.Cpus))))
 		}
 		if err := s.st.Q.SetOrbSpec(ctx, db.SetOrbSpecParams{Type: t.Name, Cpus: cpus, MemoryMb: int64(t.MemoryMB), ID: orbID}); err != nil {
-			slog.Warn("更新 orb 规格失败", "orb", orbID, "err", err)
+			return fmt.Errorf("更新 orb 规格: %w", err)
 		}
-		return
+		return nil
 	}
+	return fmt.Errorf("provider 已不再提供类型 %q", p.Type)
 }
 
 // Pressure 返回 orb 现在持续紧张的资源；没有 link 时为空。

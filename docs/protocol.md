@@ -7207,7 +7207,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。
 - **结果**以自动化消息送给申请的线程，正在回合中时为 steer。
 - **自动恢复**：每分钟检查 `applied` 的申请，只在 orb 冻结或停机、并且那次冻结 / 停机晚于生效时刻之后恢复。冻结经静止闸门确认，看的是整台 orb，不是单个线程。占用放不下时保持现在的配置，原因写进 `error`，下一轮再试。连续调整多次时恢复到最初的类型。不会冻结的 orb 由主人用 `restore` 恢复。
-- 控制面重启后续作 `applying` 的申请（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+- 只有 provider 明确报告失败才记 `failed`。结果没写进库、等待超时或控制面重启时，申请留在 `applying`、不通知线程，由每分钟的检查重做（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
 
 ### provider 任务 `resize`
 
