@@ -433,7 +433,7 @@ describe("设置页外框与导航", () => {
 		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
 	});
 
-	it("手机搜索 omp pass 可进入 Spotlight 实验并查看数据共享设置", async () => {
+	it("手机搜索 omp pass 可进入 Spotlight 实验", async () => {
 		window.innerWidth = 390;
 		mountAt("/settings");
 		fireEvent.change(screen.getByRole("searchbox", { name: "搜索设置" }), {
@@ -445,8 +445,6 @@ describe("设置页外框与导航", () => {
 		expect(
 			await screen.findByRole("switch", { name: "启用 Spotlight 实验" }),
 		).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("link", { name: "隐私与数据" }));
-		await waitFor(() => expect(where()).toBe("/settings/privacy"));
 	});
 
 	it("搜索命中具体一行：点结果到所在分区，滚到那一行、移过焦点并短暂高亮", async () => {

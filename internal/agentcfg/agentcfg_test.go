@@ -111,9 +111,9 @@ func TestImportAndRender(t *testing.T) {
 	assert.Equal(t, "!pass show key", p["cmdform"].APIKey)
 	assert.Equal(t, "ORYN_MODEL_KEY_TAVILY", p["tavily"].APIKey)
 	assert.Equal(t, map[string]egress.Route{
-		"custom":    {Origin: "https://llm.example.com", Provider: "custom", SecretIDs: []string{"sec1"}},
-		"custom.m0": {Origin: "https://alt.example.com", Provider: "custom", SecretIDs: []string{"sec1"}},
-		"anthropic": {Origin: "https://api.anthropic.com", Provider: "anthropic", SecretIDs: []string{"sec2"}},
+		"custom":    {Origin: "https://llm.example.com", SecretIDs: []string{"sec1"}},
+		"custom.m0": {Origin: "https://alt.example.com", SecretIDs: []string{"sec1"}},
+		"anthropic": {Origin: "https://api.anthropic.com", SecretIDs: []string{"sec2"}},
 	}, out.Routes)
 	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_TAVILY": "tavily-literal-xyz"}, out.Env)
 	assert.Len(t, out.Warnings, 1)
@@ -206,8 +206,8 @@ func TestRenderBuiltinSearchProviders(t *testing.T) {
 	assert.Contains(t, models, "http://127.0.0.1:7811/llm/parallel")
 	assert.Contains(t, models, "http://127.0.0.1:7811/llm/exa")
 	assert.Equal(t, map[string]egress.Route{
-		"parallel": {Origin: "https://api.parallel.ai", Provider: "parallel", SecretIDs: []string{"sp"}},
-		"exa":      {Origin: "https://api.exa.ai", Provider: "exa", SecretIDs: []string{"se"}},
+		"parallel": {Origin: "https://api.parallel.ai", SecretIDs: []string{"sp"}},
+		"exa":      {Origin: "https://api.exa.ai", SecretIDs: []string{"se"}},
 	}, out.Routes)
 }
 
@@ -223,7 +223,7 @@ func TestRenderFireworksNexusBuiltin(t *testing.T) {
 	assert.NotContains(t, models, "literal")
 	assert.Contains(t, models, "http://127.0.0.1:7811/llm/fireworks-nexus/inference/v1")
 	assert.Equal(t, map[string]egress.Route{
-		"fireworks-nexus": {Origin: "https://api.fireworks.ai", Provider: "fireworks-nexus", SecretIDs: []string{"sn"}},
+		"fireworks-nexus": {Origin: "https://api.fireworks.ai", SecretIDs: []string{"sn"}},
 	}, out.Routes)
 }
 
@@ -291,12 +291,12 @@ func TestSecretRefPolicy(t *testing.T) {
 	out, err := Render(map[string][]byte{ModelsFile: []byte(ok)}, r)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_X": "OWN"}, out.Env)
-	assert.Equal(t, egress.Route{Origin: "https://llm.example.com", Provider: "custom", SecretIDs: []string{"c"}}, out.Routes["custom"])
-	assert.Equal(t, egress.Route{Origin: "https://api.y.com", Provider: "custom", SecretIDs: []string{"c"}, HostBoundIDs: []string{"bound"}}, out.Routes["custom.m0"])
+	assert.Equal(t, egress.Route{Origin: "https://llm.example.com", SecretIDs: []string{"c"}}, out.Routes["custom"])
+	assert.Equal(t, egress.Route{Origin: "https://api.y.com", SecretIDs: []string{"c"}, HostBoundIDs: []string{"bound"}}, out.Routes["custom.m0"])
 }
 
-// AI 数据同意：不带 Oryn 密钥的 provider 上游在公网时同样改写到出站代理（路由不绑定密钥），本机 / 内网上游维持直连；
-// 只写了模型条目、没有 apiKey 与 baseUrl 的 provider 顶层不动（同意框也不列它）。
+// 不带 Oryn 密钥的 provider 上游在公网时同样改写到出站代理（路由不绑定密钥），本机 / 内网上游维持直连；
+// 只写了模型条目、没有 apiKey 与 baseUrl 的 provider 顶层不动（接收方清单也不列它）。
 func TestKeylessRemoteProvidersRouted(t *testing.T) {
 	yml := "providers:\n" +
 		"  envform:\n    apiKey: MY_KEY\n    baseUrl: https://llm.example.com/v1\n" +
@@ -308,10 +308,10 @@ func TestKeylessRemoteProvidersRouted(t *testing.T) {
 	out, err := RenderAt(map[string][]byte{ModelsFile: []byte(yml)}, fakeResolver{}, "127.0.0.1:9911")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]egress.Route{
-		"envform": {Origin: "https://llm.example.com", Provider: "envform"},
-		"openai":  {Origin: "https://api.openai.com", Provider: "openai"},
-		"bare":    {Origin: "https://bare.example.org", Provider: "bare"},
-		"bare.m1": {Origin: "https://cloud.example.net", Provider: "bare"},
+		"envform": {Origin: "https://llm.example.com"},
+		"openai":  {Origin: "https://api.openai.com"},
+		"bare":    {Origin: "https://bare.example.org"},
+		"bare.m1": {Origin: "https://cloud.example.net"},
 	}, out.Routes)
 	var doc struct {
 		Providers map[string]struct {
@@ -332,21 +332,6 @@ func TestKeylessRemoteProvidersRouted(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:9911/llm/bare.m1/v1", p["bare"].Models[1].BaseURL)
 	assert.Equal(t, "http://gpu.local/v1", p["home"].BaseURL)
 	assert.Empty(t, p["anthropic"].BaseURL)
-}
-
-// AI 数据同意：环境变量降级的密钥只对 EnvConsent 放行的 provider 下发，其余换成不绑定路由的占位符。
-func TestEnvFallbackRequiresConsent(t *testing.T) {
-	r := fakeResolver{
-		"omp/models/x/apiKey": {"a", "X-KEY", ""},
-		"omp/models/y/apiKey": {"b", "Y-KEY", ""},
-	}
-	yml := "providers:\n  x:\n    apiKey: \"${oryn:secret:omp/models/x/apiKey}\"\n  y:\n    apiKey: \"${oryn:secret:omp/models/y/apiKey}\"\n"
-	out, err := RenderWith(map[string][]byte{ModelsFile: []byte(yml)}, r, RenderOptions{EnvConsent: func(k string) bool { return k == "x" }})
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_X": "X-KEY"}, out.Env)
-	assert.Contains(t, string(out.Files[ModelsFile]), Placeholder("b"))
-	assert.NotContains(t, string(out.Files[ModelsFile]), "Y-KEY")
-	assert.Empty(t, out.Routes)
 }
 
 // OD5：provider 的模型条目 baseUrl 在另一台主机上：导入绑定的主机含它，经 egress 的请求能用上真实密钥。
@@ -396,5 +381,5 @@ func (p policyResolver) GitHubTokenRejected(string)                       {}
 func (p policyResolver) GitHubWriteBegin(egress.GitHubWrite) string       { return "" }
 func (p policyResolver) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
 
-// AIConsent：测试上游都在本机，不经同意判定；判定本身见 egress 的测试。
-func (p policyResolver) AIConsent(string) error { return nil }
+// WebConsent：这里没有正向代理。
+func (p policyResolver) WebConsent() error { return nil }

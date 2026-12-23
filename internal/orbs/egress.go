@@ -334,13 +334,11 @@ func (r egressResolver) GitHubCIRead(ci egress.CIRead) {
 // SetMemory 设置记忆网关（M16）；须在服务对外可用之前调用。
 func (s *Service) SetMemory(g *memory.Gateway) { s.memory = g }
 
-// SetAIConsent 设置 AI 数据同意（App Store 5.1.2(i)）；须在服务对外可用之前调用。nil = 出站代理一律拒绝第三方 AI 上游。
-func (s *Service) SetAIConsent(c aiconsent.Checker) { s.aiConsent = c }
+// SetWebConsent 设置全局助手联网的同意判定；须在服务对外可用之前调用。nil = 正向代理一律拒绝公网目标。
+func (s *Service) SetWebConsent(c aiconsent.Checker) { s.webConsent = c }
 
-// AIConsent 实现 egress.ConsentLookup：模型路由与协调宿主的正向代理发往第三方之前现查主人的同意。
-func (r egressResolver) AIConsent(recipient string) error {
-	return aiconsent.Check(context.Background(), r.s.aiConsent, recipient)
-}
+// WebConsent 实现 egress.ConsentLookup：协调宿主的正向代理拨公网目标之前现查主人的同意。
+func (r egressResolver) WebConsent() error { return r.s.webConsent.Check(context.Background()) }
 
 // Antigravity 是 M50 内置模型网关（agy.Service 实现）。
 type Antigravity interface {

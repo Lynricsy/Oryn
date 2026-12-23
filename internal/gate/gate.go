@@ -268,8 +268,6 @@ type Config struct {
 	Upstream Upstream
 	// Models 给出守门人模型的回落链（S3：读 config.yml 后调 ResolveModels）；审查失败时换下一个重试一次。
 	Models func(ctx context.Context) ([]ModelRef, error)
-	// Consent 检查 AI 数据同意；nil 表示不查。
-	Consent func(ctx context.Context, provider, modelID string) error
 	// Now 缺省 time.Now（允许说明的有效期）。
 	Now func() time.Time
 }

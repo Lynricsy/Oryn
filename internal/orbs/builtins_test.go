@@ -65,7 +65,7 @@ func TestPlanInjectsBuiltins(t *testing.T) {
 		}
 		return ""
 	}
-	want := egress.Route{Provider: "antigravity", Builtin: "antigravity"}
+	want := egress.Route{Builtin: "antigravity"}
 	for _, tc := range []struct {
 		orb  db.Orb
 		addr string

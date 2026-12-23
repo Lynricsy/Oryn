@@ -658,9 +658,8 @@ func (h *Handler) webConsented(w http.ResponseWriter, pol *WebPolicy, hostport s
 	if webAllowed(pol, host, port) && aiconsent.IsLocalHost(host) {
 		return true
 	}
-	if err := h.R.AIConsent(aiconsent.WebRecipientID); err != nil {
-		status, _ := aiconsent.HTTPStatus(err)
-		http.Error(w, err.Error(), status)
+	if err := h.R.WebConsent(); err != nil {
+		http.Error(w, err.Error(), aiconsent.HTTPStatus(err))
 		return false
 	}
 	return true

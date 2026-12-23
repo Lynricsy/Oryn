@@ -47,6 +47,16 @@ export class FrameLink {
 		ParentMessageBody,
 		{ kind: "select-source" } | { kind: "select-loc" }
 	> | null = null;
+	// 选择模式要等帧加载完才能重发。帧换了页面、还没进入选择模式的这一段，点按和键盘会落到页面自己的按钮上，
+	// 所以给 iframe 加 `inert` 挡住，等页面处理过 `select-mode` 再放开
+	private loaded = false;
+	private guarded = false;
+	private focused = false;
+	private readonly onGuard?: (on: boolean) => void;
+	private readonly srcObserver = new MutationObserver(() => {
+		this.loaded = false;
+		this.guard();
+	});
 	private readonly onMessage = (event: MessageEvent) => {
 		const win = this.frame.contentWindow;
 		if (!win || event.source !== win) return;
@@ -63,36 +73,80 @@ export class FrameLink {
 						? { kind: "select-loc", loc }
 						: null;
 		}
+		// `guard` 发出的 `keep-scroll` 的回复：页面按顺序处理消息，收到它时选择模式已经生效
+		if (msg.kind === "scroll" && this.loaded) this.unguard();
 		for (const cb of [...(this.handlers.get(msg.kind) ?? [])]) cb(msg);
 	};
 
 	private readonly onLoad = () => {
-		this.post({ kind: "hello" });
-		if (this.mode) this.post(this.mode);
-		if (this.pins) this.post(this.pins);
-		if (this.anchorPins) this.post(this.anchorPins);
-		if (this.source && this.restoreSource) this.post(this.source);
+		this.loaded = true;
+		this.send({ kind: "hello" });
+		if (this.mode) this.send(this.mode);
+		if (this.pins) this.send(this.pins);
+		if (this.anchorPins) this.send(this.anchorPins);
+		if (this.source && this.restoreSource) this.send(this.source);
+		if (this.guarded) this.send({ kind: "keep-scroll" });
 		for (const cb of [...this.loadHandlers]) cb();
 	};
 
 	/**
 	 * `targetOrigin`：帧的源；缺省 `*`（不透明源的 artifact 帧）。
 	 * `restoreSource: false`：加载后不重发选中。页面换了版本时原来的偏移可能指向别的元素，由调用方换算后自己恢复。
+	 * `onGuard`：选择模式下帧开始 / 不再被挡住。
 	 */
 	constructor(
 		frame: HTMLIFrameElement,
 		targetOrigin = "*",
-		{ restoreSource = true }: { restoreSource?: boolean } = {},
+		{
+			restoreSource = true,
+			onGuard,
+		}: { restoreSource?: boolean; onGuard?(on: boolean): void } = {},
 	) {
 		this.frame = frame;
 		this.restoreSource = restoreSource;
 		this.targetOrigin = targetOrigin;
+		this.onGuard = onGuard;
+		// 重设同一个地址也算一次重载，同样会通知
+		this.srcObserver.observe(frame, { attributeFilter: ["src"] });
 		window.addEventListener("message", this.onMessage);
 		frame.addEventListener("load", this.onLoad);
 	}
 
 	/** 发给帧里的页面；帧还没有窗口或消息超限时丢弃。最近一次的 `select-mode`、`select-pins`、`anchor-pins`、选中（`select-source` / `select-loc`）在帧每次加载后重发。 */
 	post(body: ParentMessageBody): void {
+		const selecting = !!this.mode?.mode;
+		this.send(body);
+		if (body.kind === "design-reload") {
+			this.loaded = false;
+			this.guard();
+		}
+		if (body.kind !== "select-mode") return;
+		if (body.mode === null) this.unguard();
+		else if (!selecting) {
+			this.guard();
+			if (this.loaded) this.send({ kind: "keep-scroll" });
+		}
+	}
+
+	private guard(): void {
+		if (this.guarded || !this.mode?.mode) return;
+		this.guarded = true;
+		this.focused = document.activeElement === this.frame;
+		this.frame.inert = true;
+		this.onGuard?.(true);
+	}
+
+	private unguard(): void {
+		if (!this.guarded) return;
+		this.guarded = false;
+		this.frame.inert = false;
+		// `inert` 会让帧失去焦点；用户没把焦点移到别处时还给它
+		if (this.focused && document.activeElement === document.body)
+			this.frame.focus();
+		this.onGuard?.(false);
+	}
+
+	private send(body: ParentMessageBody): void {
 		switch (body.kind) {
 			case "select-mode":
 				this.mode = body;
@@ -145,6 +199,8 @@ export class FrameLink {
 	}
 
 	dispose(): void {
+		this.unguard();
+		this.srcObserver.disconnect();
 		window.removeEventListener("message", this.onMessage);
 		this.frame.removeEventListener("load", this.onLoad);
 		this.handlers.clear();

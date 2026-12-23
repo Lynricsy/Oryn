@@ -221,8 +221,8 @@ type Service struct {
 	// hostedGit 在本地服务 orb 所属项目的托管仓库（M24 阶段 ③，SetHostedGit 在服务对外可用之前设置；nil = 没有通道，
 	// 托管路由一律 403）。
 	hostedGit egress.HostedGitServer
-	// aiConsent 是 AI 数据同意（SetAIConsent 在服务对外可用之前设置；nil = 出站代理一律拒绝第三方 AI 上游）。
-	aiConsent aiconsent.Checker
+	// webConsent 是全局助手联网的同意判定（SetWebConsent 在服务对外可用之前设置；nil = 正向代理一律拒绝公网目标）。
+	webConsent aiconsent.Checker
 	// antigravity 是 M50 内置模型网关（SetAntigravity 在服务对外可用之前设置；nil = 内置路由一律 404）。
 	antigravity Antigravity
 	// providerHandler 按托管登录 provider 选择网关，启动时设置。
@@ -1764,10 +1764,8 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 }
 
 // Run 恢复中间状态并运行空闲评估，直到 ctx 结束。任务队列的租约巡检（jobs.Queue.Run）由调用方另行运行。
-// 对账之后收回升级前（或上次运行期间）下发、主人现在没有同意的环境变量降级密钥（见 envwithdraw.go）。
 func (s *Service) Run(ctx context.Context) {
 	s.recover(ctx)
-	s.WithdrawEnvKeys(ctx, "startup")
 	t := time.NewTicker(s.cfg.EvalInterval)
 	defer t.Stop()
 	for {
