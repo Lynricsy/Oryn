@@ -31,6 +31,7 @@ import {
 	useUpdateProjectTodo,
 } from "../../api/project-todos-queries";
 import { confirmAction } from "../../lib/confirm";
+import { clearSent } from "../../lib/dialog-draft";
 import { useImeComposition } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
 import { useProjectThreads } from "../../pages/projects/project-threads";
@@ -665,7 +666,7 @@ function AddRow({
 		() => {
 			const text = draft.trim();
 			if (!text || create.isPending) return;
-			create.mutate(text, { onSuccess: () => setDraft("") });
+			create.mutate(text, { onSuccess: () => setDraft(clearSent(draft, "")) });
 		},
 		() => {
 			setDraft("");

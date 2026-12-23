@@ -81,7 +81,7 @@ import {
 	PRIMARY_BOT_ID,
 } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
-import { useDialogDraft } from "../../lib/dialog-draft";
+import { clearSent, useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
@@ -527,7 +527,10 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 								variant="primary"
 								disabled={!dirty || over || put.isPending}
 								onClick={() =>
-									put.mutate(text, { onSuccess: () => setDraft(null) })
+									put.mutate(text, {
+										onSuccess: () =>
+											setDraft(clearSent<string | null>(text, null)),
+									})
 								}
 							>
 								{t("common.save")}

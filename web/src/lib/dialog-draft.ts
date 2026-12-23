@@ -14,6 +14,13 @@ export function sameDraft(a: unknown, b: unknown): boolean {
 	return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * 提交成功后清空输入框用：`setDraft(clearSent(sent, ""))`。只有草稿仍是提交的那份才清成 `empty`，途中又改过的留着。
+ */
+export function clearSent<T>(sent: T, empty: T): (now: T) => T {
+	return (now) => (sameDraft(now, sent) ? empty : now);
+}
+
 /** 丢掉弹窗里没保存的内容之前问一句；取消为 false。 */
 export function confirmDiscard(t: TFunction): Promise<boolean> {
 	return confirmAction({

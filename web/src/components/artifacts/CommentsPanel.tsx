@@ -29,6 +29,7 @@ import {
 import type { Thread } from "../../api/client";
 import { type CanvasDoc, parseCanvasDoc } from "../../lib/artifacts/canvas-doc";
 import { commentsPrompt } from "../../lib/artifacts/prompt";
+import { clearSent } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { sendGeneratedPrompt } from "../../state/actions";
 import { useKeptDraft } from "../../state/kept-drafts";
@@ -577,7 +578,7 @@ function ReplyBox({
 		if (!ok) return;
 		reply.mutate(
 			{ id: artifactId, threadId, body: body.trim() },
-			{ onSuccess: () => setBody("") },
+			{ onSuccess: () => setBody(clearSent(body, "")) },
 		);
 	};
 	return (
