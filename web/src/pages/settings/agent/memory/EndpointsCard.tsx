@@ -4,7 +4,8 @@
  * 要换须按部署文档执行 reembed。重排可选：未配置 = 不重排，Hindsight 用自带的 rrf；重排接口可删除（两步确认）。
  * 重排模式与 `.env` 里已部署的不同时（`needsRestart`），给出 `.env` 片段、「需要重启 Hindsight」与「我已重启」。
  */
-import { type ReactNode, useEffect, useState } from "react";
+
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type MemoryEndpoint,
@@ -15,6 +16,7 @@ import {
 	useMemoryEndpoints,
 	usePutMemoryEndpoint,
 } from "../../../../api/memory-queries";
+import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import { Badge, Callout } from "../../../../components/ui/data";
@@ -26,6 +28,8 @@ import {
 	TextInput,
 } from "../../../../components/ui/primitives";
 import { Group, GroupPanel } from "../../../../components/ui/workbench";
+import { clearSent } from "../../../../lib/dialog-draft";
+import { useFieldEdits } from "../../../../lib/field-edits";
 import { useUnsaved } from "../../../../lib/leave-page";
 import { MemoryError } from "./errors";
 import { MEMORY_REEMBED_DOC_URL } from "./shared";
@@ -109,6 +113,14 @@ function RerankRestart({
 	);
 }
 
+function endpointForm(e: MemoryEndpoint | undefined) {
+	return {
+		baseUrl: e?.baseUrl ?? "",
+		model: e?.model ?? "",
+		dims: e?.dimensions?.toString() ?? "",
+	};
+}
+
 function EndpointForm({
 	kind,
 	endpoint,
@@ -122,20 +134,11 @@ function EndpointForm({
 	const { t } = useTranslation();
 	const put = usePutMemoryEndpoint();
 	const del = useDeleteMemoryRerank();
-	const [baseUrl, setBaseUrl] = useState(endpoint?.baseUrl ?? "");
-	const [model, setModel] = useState(endpoint?.model ?? "");
-	const [dims, setDims] = useState(endpoint?.dimensions?.toString() ?? "");
+	const form = useFieldEdits(endpointForm(endpoint));
+	const { baseUrl, model, dims } = form.value;
 	const [apiKey, setApiKey] = useState("");
 	const [clearKey, setClearKey] = useState(false);
 	const [reembed, setReembed] = useState(false);
-	useEffect(() => {
-		setBaseUrl(endpoint?.baseUrl ?? "");
-		setModel(endpoint?.model ?? "");
-		setDims(endpoint?.dimensions?.toString() ?? "");
-		setApiKey("");
-		setClearKey(false);
-		setReembed(false);
-	}, [endpoint]);
 	const readOnly = locked && !reembed;
 	const isEmbed = kind === "embed";
 	const dimsNum = dims.trim() === "" ? undefined : Number(dims);
@@ -149,19 +152,34 @@ function EndpointForm({
 		clearKey;
 	useUnsaved(dirty);
 	const canSave =
-		dirty && baseUrl.trim() !== "" && model.trim() !== "" && dimsValid;
+		dirty &&
+		form.conflicts.length === 0 &&
+		baseUrl.trim() !== "" &&
+		model.trim() !== "" &&
+		dimsValid;
 	const save = () =>
-		put.mutate({
-			kind,
-			body: {
-				baseUrl: baseUrl.trim(),
-				model: model.trim(),
-				...(isEmbed && dimsNum !== undefined ? { dimensions: dimsNum } : {}),
-				...(apiKey ? { apiKey } : {}),
-				...(clearKey ? { clearKey: true } : {}),
-				...(locked && reembed ? { reembed: true } : {}),
+		put.mutate(
+			{
+				kind,
+				body: {
+					baseUrl: baseUrl.trim(),
+					model: model.trim(),
+					...(isEmbed && dimsNum !== undefined ? { dimensions: dimsNum } : {}),
+					...(apiKey ? { apiKey } : {}),
+					...(clearKey ? { clearKey: true } : {}),
+					...(locked && reembed ? { reembed: true } : {}),
+				},
 			},
-		});
+			{
+				// 等应答时又改过的字段留着
+				onSuccess: (saved) => {
+					form.settle(form.edits, endpointForm(saved[kind]));
+					setApiKey(clearSent(apiKey, ""));
+					setClearKey(clearSent(clearKey, false));
+					setReembed(clearSent(reembed, false));
+				},
+			},
+		);
 	return (
 		<form
 			className="flex flex-col gap-2.5"
@@ -213,8 +231,8 @@ function EndpointForm({
 							setReembed(e.target.checked);
 							// 取消时丢掉改到一半的模型与维度
 							if (!e.target.checked) {
-								setModel(endpoint?.model ?? "");
-								setDims(endpoint?.dimensions?.toString() ?? "");
+								form.takeTheirs("model");
+								form.takeTheirs("dims");
 							}
 						}}
 					/>
@@ -229,7 +247,7 @@ function EndpointForm({
 			<Field label={t("memoryPage.endpoints.baseUrl")}>
 				<TextInput
 					value={baseUrl}
-					onChange={(e) => setBaseUrl(e.target.value)}
+					onChange={(e) => form.set("baseUrl", e.target.value)}
 					placeholder={t(`memoryPage.endpoints.${kind}.urlPlaceholder`)}
 					inputMode="url"
 					autoComplete="off"
@@ -241,7 +259,7 @@ function EndpointForm({
 				<Field label={t("memoryPage.endpoints.model")}>
 					<TextInput
 						value={model}
-						onChange={(e) => setModel(e.target.value)}
+						onChange={(e) => form.set("model", e.target.value)}
 						readOnly={readOnly}
 						aria-readonly={readOnly}
 						autoComplete="off"
@@ -253,7 +271,7 @@ function EndpointForm({
 					<Field label={t("memoryPage.endpoints.dimensions")}>
 						<TextInput
 							value={dims}
-							onChange={(e) => setDims(e.target.value)}
+							onChange={(e) => form.set("dims", e.target.value)}
 							readOnly={readOnly}
 							aria-readonly={readOnly}
 							inputMode="numeric"
@@ -301,6 +319,20 @@ function EndpointForm({
 				<p className="text-err text-xs">
 					{t("memoryPage.endpoints.dimensionsInvalid")}
 				</p>
+			)}
+			{form.conflicts.length > 0 && (
+				<FieldConflicts
+					form={form}
+					label={(k) =>
+						t(
+							k === "baseUrl"
+								? "memoryPage.endpoints.baseUrl"
+								: k === "model"
+									? "memoryPage.endpoints.model"
+									: "memoryPage.endpoints.dimensions",
+						)
+					}
+				/>
 			)}
 			<div className="flex items-center justify-end gap-2">
 				{kind === "rerank" && endpoint && (

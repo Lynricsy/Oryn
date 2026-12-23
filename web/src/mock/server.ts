@@ -969,6 +969,10 @@ export class MockServer {
 	/** runner（M11b）：列表、新建、删除；它们的常驻 orb 在 `orbs` 里（`kind: "runner"`）。 */
 	readonly runners: Schemas["Runner"][] = fixtureRunners.map((r) => ({ ...r }));
 	readonly pendingUi = new Map<string, Json[]>();
+	readonly answeredUi = new Map<
+		string,
+		{ requestId: string; key?: string }[]
+	>();
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
@@ -5626,6 +5630,7 @@ export class MockServer {
 						status: orb?.state === "ready" ? "ready" : "starting",
 						state: this.states.get(threadId),
 						pendingUi: this.pendingUi.get(threadId) ?? [],
+						answeredUi: this.answeredUi.get(threadId),
 						planProposal: this.planProposals.get(threadId),
 						subagents: [],
 						live: this.liveFrames.get(threadId) ?? [],
@@ -5696,7 +5701,36 @@ export class MockServer {
 				}
 				const reqId = String(frame.id ?? "");
 				const list = this.pendingUi.get(threadId) ?? [];
-				if (!list.some((r) => r.id === reqId)) return; // 已被别人先答
+				const key = typeof msg.key === "string" ? msg.key : undefined;
+				const answered = this.answeredUi.get(threadId) ?? [];
+				const reply = (ok: boolean) => {
+					if (typeof msg.id !== "string") return;
+					socket.deliver(
+						ok
+							? {
+									type: "res",
+									threadId,
+									id: msg.id,
+									response: {
+										type: "response",
+										command: "extension_ui_response",
+										success: true,
+									},
+								}
+							: {
+									type: "error",
+									code: "ui_resolved",
+									message: "ui request already resolved",
+									threadId,
+									id: msg.id,
+								},
+					);
+				};
+				if (!list.some((r) => r.id === reqId)) {
+					reply(answered.some((a) => a.requestId === reqId && a.key === key));
+					return;
+				}
+				this.answeredUi.set(threadId, [...answered, { requestId: reqId, key }]);
 				this.pendingUi.set(
 					threadId,
 					list.filter((r) => r.id !== reqId),
@@ -5708,6 +5742,7 @@ export class MockServer {
 				this.waiters.get(reqId)?.(frame);
 				this.waiters.delete(reqId);
 				this.refreshThreadState(threadId);
+				reply(true);
 				return;
 			}
 			case "term.watch": {

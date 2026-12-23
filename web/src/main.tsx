@@ -7,7 +7,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { App } from "./App";
-import { api, unwrap } from "./api/client";
 import { fetchMe, qk } from "./api/queries";
 import { LeaveGuard } from "./components/layout/LeaveGuard";
 import { ensureInitialLocale } from "./i18n";
@@ -22,6 +21,7 @@ import { installRail } from "./lib/rail";
 import { installSquircle } from "./lib/squircle";
 import { installNoFocusZoom, installViewportTracking } from "./lib/viewport";
 import { preloadRouteForPath } from "./routes/preload";
+import { installAskSessionGuard } from "./state/ask-session";
 import { installTheme } from "./state/theme";
 
 declare global {
@@ -57,14 +57,13 @@ async function boot() {
 		delete window.__ORYN_BOOT_ME__;
 		void queryClient.prefetchQuery({
 			queryKey: qk.me,
-			queryFn: initial
-				? () => unwrap(api.GET("/api/v1/me", { fetch: () => initial }))
-				: fetchMe,
+			queryFn: () => fetchMe(initial),
 			retry: false,
 			staleTime: 60_000,
 		});
 	}
 	installVisibilityTracking();
+	installAskSessionGuard();
 	installViewportTracking();
 	// iOS：聚焦小字号输入框不自动放大整页（放大后常不缩回，页面停在平移状态）
 	installNoFocusZoom();

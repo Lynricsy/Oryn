@@ -5,7 +5,11 @@
  * 文件里排在后面的元素都会整体移动 `delta` 字节，所以真正发请求前才按保存过的步骤把偏移换算到最新一步（{@link rebase}），
  * `baseVersion` 取换算到的那个版本。换算不过去（中间有别人的版本）时仍用旧版本发出：文件被改过服务端会回 409，不会写到别的元素上。
  *
- * 失败与冲突的改动进 `unsaved`，不丢：继续改同一个元素时并进下一次保存，也可以重试、填到另一个元素或放弃。
+ * 失败与冲突的改动进 `unsaved`，不丢：继续改同一个元素时并进下一次保存（后写的已在排队时直接并进它），也可以重试、
+ * 填到另一个元素或放弃。所以 `unsaved` 里不会有比已存上的内容更旧的改动，重试不会盖掉后写的字。
+ *
+ * 新版本的页面可能比保存请求的应答先到：这时认不出新页面里的元素是不是在途改动的那个（{@link awaitsReply}），
+ * 编辑表单等应答到了再显示，免得接着旧内容改、盖掉还在排队的字。
  */
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -15,10 +19,12 @@ import {
 	editArtifactElement,
 	fetchArtifactFileBytes,
 } from "../../api/artifact-queries";
+import { ApiError } from "../../api/client";
 import {
 	type EditableStyle,
 	textElementAt,
 } from "../../lib/artifacts/editable";
+import { landedEdit } from "./edit-landed";
 
 /** 一个版本里的一个元素。 */
 export interface ElementRef {
@@ -54,6 +60,8 @@ export interface ElementEditsState {
 	/** 最近一次保存成功的版本；有新的保存开始或失败时清空。 */
 	saved: number | null;
 	unsaved: readonly UnsavedEdit[];
+	/** 编辑表单里有还没交给 {@link saveElement} 的输入。 */
+	typing: boolean;
 }
 
 /** 一次成功的保存：`base` 到 `version` 之间 `path` 没有别的改动（服务端按文件检查过冲突）。 */
@@ -74,12 +82,15 @@ interface Session {
 	store: StoreApi<ElementEditsState>;
 	steps: Step[];
 	jobs: Set<Job>;
-	/** 表单里有还没到保存时机的输入。 */
-	typing: boolean;
 	queue: Promise<void>;
 }
 
-const IDLE: ElementEditsState = { saving: 0, saved: null, unsaved: [] };
+const IDLE: ElementEditsState = {
+	saving: 0,
+	saved: null,
+	unsaved: [],
+	typing: false,
+};
 const sessions = new Map<string, Session>();
 let seq = 0;
 
@@ -90,7 +101,6 @@ function sessionOf(artifactId: string): Session {
 			store: createStore<ElementEditsState>(() => IDLE),
 			steps: [],
 			jobs: new Set(),
-			typing: false,
 			queue: Promise.resolve(),
 		};
 		sessions.set(artifactId, s);
@@ -175,6 +185,33 @@ export function unsavedChange(
 	return out;
 }
 
+/**
+ * 选中的元素来自比已知步骤更新的版本，而它可能就是还没存完的某次改动的元素：等在途那次保存的应答到了才认得出。
+ * 保存一个一个发，新版本里只可能多了在途那一次：它与它前面的元素起点不动，后面的仍在后面，据此排除不可能的。
+ * 新版本若是别人写的，这些改动都会冲突，判成哪个都不会写错。
+ */
+export function awaitsReply(artifactId: string, el: ElementRef): boolean {
+	const s = sessionOf(artifactId);
+	const now = rebaseIn(s.steps, el);
+	let sent: ElementRef | undefined;
+	for (const job of s.jobs) {
+		if (job.el.path !== el.path) continue;
+		const at = rebaseIn(s.steps, job.el);
+		sent ??= at;
+		if (at.version >= now.version || at.tag !== el.tag) continue;
+		if (
+			at.offset > sent.offset
+				? now.offset > sent.offset
+				: now.offset === at.offset
+		)
+			return true;
+	}
+	return false;
+}
+
+const isRejected = (error: unknown) =>
+	error instanceof ApiError && error.status >= 400 && error.status < 500;
+
 /** 保存一次改动（排队，按发起时的元素）。同一元素之前没存上的改动一并带上。 */
 export function saveElement(
 	artifactId: string,
@@ -184,6 +221,7 @@ export function saveElement(
 ): void {
 	const s = sessionOf(artifactId);
 	const job: Job = { el, change };
+	s.jobs.add(job);
 	s.store.setState((st) => {
 		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
 		for (const x of earlier.toReversed())
@@ -196,34 +234,47 @@ export function saveElement(
 				: st.unsaved,
 		};
 	});
-	s.jobs.add(job);
 	s.queue = s.queue.then(async () => {
 		const at = rebaseIn(s.steps, el);
+		const body: ArtifactElementEdit = {
+			path: at.path,
+			offset: at.offset,
+			tag: at.tag,
+			...job.change,
+			baseVersion: at.version,
+		};
 		let outcome: SaveOutcome;
+		let saved: { version: number; delta: number } | null = null;
 		try {
-			const body: ArtifactElementEdit = {
-				path: at.path,
-				offset: at.offset,
-				tag: at.tag,
-				...job.change,
-				baseVersion: at.version,
-			};
 			const r = await editArtifactElement(artifactId, body);
-			if (r.kind === "conflict") outcome = { kind: "conflict" };
-			else {
-				s.steps.push({
-					path: at.path,
-					base: at.version,
-					version: r.version,
-					offset: at.offset,
-					delta: r.delta,
-				});
-				outcome = { kind: "saved", version: r.version };
-			}
+			outcome = { kind: "conflict" };
+			if (r.kind === "saved") saved = r;
 		} catch (error) {
 			outcome = { kind: "failed", error };
 		}
+		// 服务端明确拒绝的不用查；其余可能已经写进去、只是应答丢了
+		if (!saved && !(outcome.kind === "failed" && isRejected(outcome.error)))
+			saved = await landedEdit(artifactId, body);
+		if (saved) {
+			s.steps.push({
+				path: at.path,
+				base: at.version,
+				version: saved.version,
+				offset: at.offset,
+				delta: saved.delta,
+			});
+			outcome = { kind: "saved", version: saved.version };
+		}
 		s.jobs.delete(job);
+		if (outcome.kind !== "saved") {
+			// 同一元素后写的还在排队：并进去由它存，单独留一条会在重试时盖掉后写的
+			const later = [...s.jobs].find((x) => sameIn(s.steps, x.el, el));
+			if (later) {
+				later.change = mergeChange(job.change, later.change);
+				s.store.setState((st) => ({ saving: st.saving - 1 }));
+				return;
+			}
+		}
 		s.store.setState((st) => ({
 			saving: st.saving - 1,
 			saved: outcome.kind === "saved" ? outcome.version : null,
@@ -251,14 +302,25 @@ export function dropUnsaved(artifactId: string, id: number): void {
 	}));
 }
 
+/** 这一条还在不在没存上的改动里。 */
+export function isUnsaved(artifactId: string, id: number): boolean {
+	return sessionOf(artifactId)
+		.store.getState()
+		.unsaved.some((x) => x.id === id);
+}
+
 /** 编辑表单里有没有还没交给 {@link saveElement} 的输入。 */
 export function setTyping(artifactId: string, typing: boolean): void {
-	sessionOf(artifactId).typing = typing;
+	const { store } = sessionOf(artifactId);
+	if (store.getState().typing !== typing) store.setState({ typing });
 }
 
 /** 这个元素有没有还没落成版本的输入。 */
 export function isEditing(artifactId: string, el: ElementRef): boolean {
-	return sessionOf(artifactId).typing || unsavedChange(artifactId, el) !== null;
+	return (
+		sessionOf(artifactId).store.getState().typing ||
+		unsavedChange(artifactId, el) !== null
+	);
 }
 
 /**

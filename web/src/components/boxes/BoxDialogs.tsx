@@ -13,6 +13,7 @@ import {
 	useRestartBoxApp,
 	useUpdateBox,
 } from "../../api/box-queries";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { Badge } from "../ui/data";
 import {
@@ -194,15 +195,23 @@ export function SecretsDialog({
 	const [name, setName] = useState("");
 	const [value, setValue] = useState("");
 	const [plain, setPlain] = useState(false);
+	const draft = { name, value };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 	const nameOk = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name);
 	const add = () =>
 		put.mutate(
 			{ box: box.id, app: app.name, name, value, secret: !plain },
 			{
 				onSuccess: () => {
-					setName("");
-					setValue("");
-					setPlain(false);
+					const cleared = settle(draft, () => {
+						setName("");
+						setValue("");
+						setPlain(false);
+						setSaved({ name: "", value: "" });
+					});
+					// 途中又改过的留着
+					if (!cleared) setSaved(draft);
 				},
 			},
 		);
@@ -211,7 +220,8 @@ export function SecretsDialog({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("boxes.secrets.title", { app: app.name })}
 			footer={
 				<>

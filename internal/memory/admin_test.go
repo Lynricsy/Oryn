@@ -805,6 +805,32 @@ func TestMemoryAdminSettleSkipsForgottenModels(t *testing.T) {
 	f.with(func(f *admFake) { assert.Empty(t, f.refresh) })
 }
 
+// 已有模型显式设过别的间隔（0 在 Hindsight 里表示不限速）时也改成 30 分钟；已经是 30 分钟的不写。
+func TestMemoryAdminAlignMinRefreshInterval(t *testing.T) {
+	const mm = "project-decisions-prj_a"
+	ctx := context.Background()
+	e := newAdmEnv(t, nil)
+	f := e.withFake(t)
+	for _, tc := range []struct{ have, patches int }{{0, 1}, {600, 1}, {3600, 1}, {1800, 0}} {
+		t.Run(strconv.Itoa(tc.have), func(t *testing.T) {
+			f.addModel(mm, "project:prj_a")
+			f.with(func(f *admFake) {
+				f.patches = nil
+				f.models[mm].Trigger = map[string]any{
+					"full_refresh_cron": "0 3 * * 0", "exclude_mental_models": true, "min_refresh_interval_seconds": tc.have,
+				}
+			})
+			done, err := e.svc.AlignModelTriggers(ctx)
+			require.NoError(t, err)
+			assert.True(t, done)
+			f.with(func(f *admFake) {
+				assert.EqualValues(t, 1800, f.models[mm].Trigger["min_refresh_interval_seconds"])
+				assert.Len(t, f.patches, tc.patches)
+			})
+		})
+	}
+}
+
 // 早先建出的模型没有每周全量刷新和最小间隔，还会读同项目的另一篇摘要：内容只增不减，每次刷新都把它重复计入输入。
 // 启动后补上缺的字段，其余字段、别人建的模型和已有的计划不动；补完再跑一次不再写。
 func TestMemoryAdminAlignModelTriggers(t *testing.T) {

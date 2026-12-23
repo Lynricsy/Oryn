@@ -144,3 +144,27 @@ test("输入法组字中保存返回：组字不断，拼音不落盘", async ({
 		.toBe(HTML.replace("第一条", "短").replace("第二条", "第二条你好"));
 	await expect(field(page)).toHaveValue("第二条你好");
 });
+
+test("应答很慢：页面已是新版本时换走再回来续写，接着最后写的内容改，都存上", async ({
+	page,
+}) => {
+	await open(page, 3000);
+	await pick(page, 0, "第一条");
+	await field(page).press("End");
+	await field(page).pressSequentially("甲");
+	await page.waitForTimeout(1000);
+	await field(page).pressSequentially("乙");
+	// 第一次保存已经写进去、页面换成了新版本，应答还在路上
+	await expect
+		.poll(() => source(page))
+		.toBe(HTML.replace("第一条", "第一条甲"));
+	await pick(page, 1, "第二条");
+	await hit(page, 0);
+	await expect(field(page)).toHaveValue("第一条甲乙");
+	await field(page).press("End");
+	await field(page).pressSequentially("丙");
+	const want = HTML.replace("第一条", "第一条甲乙丙");
+	await expect.poll(() => source(page), { timeout: 20_000 }).toBe(want);
+	await expect(field(page)).toHaveValue("第一条甲乙丙");
+	await expect(page.getByTestId("edit-unsaved")).toHaveCount(0);
+});

@@ -1416,6 +1416,10 @@
 			"hint": "数字键选择，回车继续"
 		},
 		"formTitle": "请填写",
+		"answerSending": "正在等服务端确认收到。连接断了的话，恢复后会自动重发，不会重复提交。",
+		"answerFailed": "回答没有送达：{{reason}}。写的内容都在，可以重试。",
+		"answerUnsent": "上次提交没有送达，写的内容还在，请再提交一次。",
+		"lostUnsure": "「{{title}}」已经结束，没能确认你的回答有没有送达。",
 		"lostAnswer": "「{{title}}」已在别处作答、被撤回或已过期，你写的回答没有提交。",
 		"moreQueued": "另有 {{count}} 个待答",
 		"otherAnswer": "其他回答…",
@@ -6177,6 +6181,9 @@
 			"failedClosed": "对页面元素的改动没有保存：{{reason}}。进入选择模式可以重试。",
 			"pick": "在页面上点选一个元素来编辑",
 			"fill": "填到当前元素",
+			"waiting": "上一次修改还在保存，稍等就能接着改",
+			"fillStale": "选中的元素是旧版本里的。先在页面上重新选中它，再填进去。",
+			"fillUnsaved": "当前元素还有没保存的改动，填进去会盖掉它。先处理完那一份，或选中别的元素。",
 			"retry": "重试",
 			"discard": "放弃",
 			"title": "编辑元素",
@@ -6234,6 +6241,8 @@
 		},
 		"comments": {
 			"failedOther": "评论没有发出：{{reason}}",
+			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
+			"resend": "重发",
 			"copyBody": "复制评论内容",
 			"title": "评论",
 			"tabHistory": "历史",
@@ -11617,7 +11626,10 @@
 		"failed": "没能打开助手请求的对象，请让它再试一次。"
 	},
 	"leaveGuard": {
-		"leave": "离开"
+		"leave": "离开",
+		"dialogTitle": "放弃没保存的内容？",
+		"dialogBody": "这里写下的内容还没有保存，关闭后会丢失。",
+		"dialogDiscard": "放弃并关闭"
 	},
 	"hostOpen": {
 		"stayed": "没有打开新页面，当前页面保持不变。"

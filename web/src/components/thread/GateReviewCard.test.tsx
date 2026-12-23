@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionUiRequest } from "../../omp/types";
-import { answerUi } from "../../state/actions";
+import { sendAskAnswer } from "../../state/ask-send";
 import { UiRequestCard } from "./UiRequestCard";
 
-vi.mock("../../state/actions", async (importOriginal) => ({
+vi.mock("../../state/ask-send", async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	answerUi: vi.fn(),
+	sendAskAnswer: vi.fn(),
 }));
 
 const REMEMBER = "Weekly report emails may go to addresses at partner.example.";
@@ -50,7 +50,7 @@ function optionButtons(container: HTMLElement) {
 }
 
 describe("UiRequestCard：守门人卡（M42）", () => {
-	beforeEach(() => vi.mocked(answerUi).mockClear());
+	beforeEach(() => vi.mocked(sendAskAnswer).mockClear());
 
 	it("once_remember_deny：三个按钮按帧顺序，记住的说明与「只对这个定时生效」可见，作答回传原选项文字", () => {
 		const { container } = card(
@@ -82,13 +82,13 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		expect(screen.queryByRole("button", { name: "忽略" })).toBeNull();
 
 		fireEvent.click(buttons[1] as HTMLButtonElement);
-		expect(answerUi).toHaveBeenLastCalledWith("T-gate", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
 			type: "extension_ui_response",
 			id: "cfm_gate",
 			value: REMEMBER,
 		});
 		fireEvent.click(buttons[2] as HTMLButtonElement);
-		expect(answerUi).toHaveBeenLastCalledWith("T-gate", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
 			type: "extension_ui_response",
 			id: "cfm_gate",
 			value: "Deny",
@@ -119,7 +119,7 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 		expect(buttons.map((b) => b.textContent)).toEqual(["批准一次", "拒绝"]);
 		expect(screen.getByText("底线：付款或签约")).toBeVisible();
 		fireEvent.click(buttons[0] as HTMLButtonElement);
-		expect(answerUi).toHaveBeenLastCalledWith("T-gate", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
 			type: "extension_ui_response",
 			id: "cfm_gate",
 			value: "Approve once",
@@ -145,7 +145,7 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 			'{"to":["a@b.example"],"body":"aaaa',
 		);
 		fireEvent.click(screen.getByRole("button", { name: /拒绝/ }));
-		expect(answerUi).toHaveBeenLastCalledWith("T-gate", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
 			type: "extension_ui_response",
 			id: "cfm_gate",
 			value: "Deny",
@@ -269,7 +269,7 @@ describe("UiRequestCard：守门人卡（M42）", () => {
 			"The bot wants to act outside Oryn: Email the report",
 		);
 		fireEvent.click(screen.getByRole("button", { name: "Approve once" }));
-		expect(answerUi).toHaveBeenLastCalledWith("T-gate", {
+		expect(sendAskAnswer).toHaveBeenLastCalledWith("T-gate", {
 			type: "extension_ui_response",
 			id: "cfm_gate",
 			value: "Approve once",

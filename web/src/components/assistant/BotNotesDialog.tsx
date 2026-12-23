@@ -1,8 +1,9 @@
 /**
  * Bot 的备忘（右栏页头「…」菜单里打开）：就地编辑 `main_notes`（上限同服务端，超长不能保存），标题旁「历史」打开
- * `NotesHistory`（被覆盖前的旧版，可恢复）。没保存的草稿由调用方持有：关掉对话框再打开、右栏收起再展开都还在。
+ * `NotesHistory`（被覆盖前的旧版，可恢复）。没保存的草稿由调用方持有：关掉对话框再打开、右栏收起再展开都还在，
+ * 保存途中又改的也留着。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	NOTES_LIMIT,
@@ -27,6 +28,8 @@ export function BotNotesDialog({
 	const { t } = useTranslation();
 	const notes = useBotNotes(botId);
 	const put = usePutBotNotes(botId);
+	const latest = useRef(draft);
+	latest.current = draft;
 	const saved = notes.data?.text ?? "";
 	const text = draft ?? saved;
 	const count = [...text].length;
@@ -63,7 +66,13 @@ export function BotNotesDialog({
 					<Button
 						variant="primary"
 						disabled={!dirty || over || put.isPending}
-						onClick={() => put.mutate(text, { onSuccess: () => onDraft(null) })}
+						onClick={() =>
+							put.mutate(text, {
+								onSuccess: () => {
+									if (latest.current === text) onDraft(null);
+								},
+							})
+						}
 					>
 						{t("common.save")}
 					</Button>

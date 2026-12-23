@@ -7,6 +7,7 @@
  * 设计画布（M29 I3）顶部多一个「自动投递」开关：开着时未处理的评论标「已排队」，由控制面在创建线程空闲时自动发出；
  * 手动发送仍然可用。
  */
+
 import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -28,6 +29,7 @@ import {
 import type { Thread } from "../../api/client";
 import { type CanvasDoc, parseCanvasDoc } from "../../lib/artifacts/canvas-doc";
 import { commentsPrompt } from "../../lib/artifacts/prompt";
+import { clearSent } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { sendGeneratedPrompt } from "../../state/actions";
 import { useIndex } from "../../state/stores";
@@ -575,7 +577,7 @@ function ReplyBox({
 		if (!ok) return;
 		reply.mutate(
 			{ id: artifactId, threadId, body: body.trim() },
-			{ onSuccess: () => setBody("") },
+			{ onSuccess: () => setBody(clearSent(body, "")) },
 		);
 	};
 	return (
