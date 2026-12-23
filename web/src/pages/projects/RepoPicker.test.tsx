@@ -10,11 +10,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitHubIdentity, GitHubStatus } from "../../api/github-queries";
 import i18n from "../../i18n";
-import {
-	EMPTY_PROJECT,
-	ProjectEditor,
-	type ProjectForm,
-} from "./ProjectEditor";
+import { ProjectEditor } from "./ProjectEditor";
 import type { GitHubRepo } from "./RepoPicker";
 
 const T = (k: string) => i18n.t(k as "common.copy");
@@ -49,7 +45,7 @@ const REPOS: GitHubRepo[] = [
 
 let repoQueries: string[];
 
-function renderEditor(status: GitHubStatus, initial: ProjectForm) {
+function renderEditor(status: GitHubStatus) {
 	repoQueries = [];
 	vi.stubGlobal(
 		"fetch",
@@ -78,7 +74,6 @@ function renderEditor(status: GitHubStatus, initial: ProjectForm) {
 		>
 			<ProjectEditor
 				section="create"
-				initial={initial}
 				onSaved={() => undefined}
 				onCancel={() => undefined}
 			/>
@@ -98,7 +93,7 @@ afterEach(() => {
 
 describe("RepoPicker", () => {
 	it("选中仓库：填入仓库地址与默认分支", async () => {
-		renderEditor(STATUS, EMPTY_PROJECT);
+		renderEditor(STATUS);
 		fireEvent.click(
 			await screen.findByRole("button", {
 				name: T("github.repoPicker.button"),
@@ -114,7 +109,8 @@ describe("RepoPicker", () => {
 	});
 
 	it("已有默认分支时不覆盖", async () => {
-		renderEditor(STATUS, { ...EMPTY_PROJECT, baseBranch: "release" });
+		renderEditor(STATUS);
+		fireEvent.change(branchInput(), { target: { value: "release" } });
 		fireEvent.click(
 			await screen.findByRole("button", {
 				name: T("github.repoPicker.button"),
@@ -126,7 +122,7 @@ describe("RepoPicker", () => {
 	});
 
 	it("搜索词防抖后作为 q 发出，私有仓库带私有徽标", async () => {
-		renderEditor(STATUS, EMPTY_PROJECT);
+		renderEditor(STATUS);
 		fireEvent.click(
 			await screen.findByRole("button", {
 				name: T("github.repoPicker.button"),
@@ -150,7 +146,7 @@ describe("RepoPicker", () => {
 	});
 
 	it("我的账号未连接：没有选择按钮", async () => {
-		renderEditor({ ...STATUS, identities: {} }, EMPTY_PROJECT);
+		renderEditor({ ...STATUS, identities: {} });
 		// 等状态查询落定
 		await act(async () => {
 			await new Promise((r) => setTimeout(r, 50));
@@ -161,15 +157,10 @@ describe("RepoPicker", () => {
 	});
 
 	it("我的账号需要重新授权：同样没有选择按钮", async () => {
-		renderEditor(
-			{
-				...STATUS,
-				identities: {
-					user: { ...OCTO, status: "reauth" },
-				},
-			},
-			EMPTY_PROJECT,
-		);
+		renderEditor({
+			...STATUS,
+			identities: { user: { ...OCTO, status: "reauth" } },
+		});
 		await act(async () => {
 			await new Promise((r) => setTimeout(r, 50));
 		});

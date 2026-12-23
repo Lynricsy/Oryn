@@ -17,7 +17,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { annotateScenarios } from "./web-csp/annotate.ts";
-import { DESKTOP, Device, type Manifest, PHONE } from "./web-csp/device.ts";
+import {
+	DESKTOP,
+	Device,
+	type Manifest,
+	type Open,
+	PHONE,
+} from "./web-csp/device.ts";
 import { featureScenarios } from "./web-csp/features.ts";
 import { redactionScenarios } from "./web-csp/redaction.ts";
 
@@ -83,8 +89,8 @@ try {
 		for (const s of scenarios) {
 			if (only && !`${label} ${s.name}`.includes(only)) continue;
 			const devices: Device[] = [];
-			const open = async () => {
-				const d = await Device.open(browser, m, options);
+			const open: Open = async (deviceOptions) => {
+				const d = await Device.open(browser, m, options, deviceOptions);
 				d.page.setDefaultTimeout(15_000);
 				devices.push(d);
 				return d;

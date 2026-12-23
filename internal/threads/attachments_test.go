@@ -69,13 +69,18 @@ func TestAppendAttachmentBlock(t *testing.T) {
 
 // stubAttachments 的 Deliver 交给 deliver（按附件 id 决定行为）；其余操作恒成功。
 type stubAttachments struct {
+	revoke  func(orbID, threadID string, ids []string)
 	deliver func(ctx context.Context, ids []string) ([]DeliveredAttachment, error)
 }
 
 func (*stubAttachments) Check(context.Context, []string) error                       { return nil }
 func (*stubAttachments) BindTx(context.Context, *db.Queries, string, []string) error { return nil }
-func (*stubAttachments) Revoke(context.Context, string, string, []string)            {}
-func (*stubAttachments) DeleteThread(context.Context, string) error                  { return nil }
+func (a *stubAttachments) Revoke(_ context.Context, orbID, threadID string, ids []string) {
+	if a.revoke != nil {
+		a.revoke(orbID, threadID, ids)
+	}
+}
+func (*stubAttachments) DeleteThread(context.Context, string) error { return nil }
 func (a *stubAttachments) Deliver(ctx context.Context, _, _ string, ids []string) ([]DeliveredAttachment, error) {
 	return a.deliver(ctx, ids)
 }

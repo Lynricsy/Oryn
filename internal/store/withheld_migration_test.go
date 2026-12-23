@@ -104,3 +104,49 @@ func TestAttachmentLineageMigration(t *testing.T) {
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
 	downTo(ctx, t, p, 157)
 }
+
+// 0160：已有的 fork 只补上自己的消息里列着的、来源线程的附件；图片标识沿用最初那个线程。来源线程删掉后标记留给它。
+func TestForkAttachmentsMigration(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t, t.TempDir())
+	p := githubProvider(t, s)
+	downTo(ctx, t, p, 159)
+	exec := func(q string, args ...any) {
+		_, err := s.DB.ExecContext(ctx, q, args...)
+		require.NoError(t, err)
+	}
+	for _, r := range [][]any{{"T-src", nil, nil}, {"T-fork", "T-src", "e"}, {"T-grand", "T-fork", "e"}, {"T-child", "T-src", nil}, {"T-other", nil, nil}} {
+		exec(`INSERT INTO threads (id, title, title_source, state, state_changed_at, parent_thread_id, forked_from_entry_id, session_dir, created_at, updated_at) VALUES (?, '', 'auto', 'idle', 1, ?, ?, 's', 1, 1)`, r...)
+	}
+	for id, owner := range map[string]string{"att_OLD": "T-src", "att_LATE": "T-src", "att_FORK": "T-fork", "att_OTHER": "T-other"} {
+		exec(`INSERT INTO attachments (id, thread_id, name, mime, size, sha256, created_at) VALUES (?, ?, 'n', 'image/png', 1, 'x', 1)`, id, owner)
+	}
+	entry := func(thread, id, role string, atts ...string) {
+		text := "x\\n\\n<oryn-attachments>"
+		for _, a := range atts {
+			text += "\\n- /a/" + a + "/f.png (image/png, 1 bytes)"
+		}
+		exec(`INSERT INTO entries (thread_id, seq, file, entry_id, type, payload) VALUES (?, (SELECT COUNT(*) + 1 FROM entries), 'f', ?, 'message', ?)`,
+			thread, id, []byte(`{"message":{"role":"`+role+`","content":"`+text+`"}}`))
+	}
+	entry("T-fork", "1", "user", "att_OLD", "att_OTHER")
+	entry("T-fork", "2", "assistant", "att_LATE")
+	entry("T-grand", "1", "user", "att_OLD", "att_FORK")
+	entry("T-child", "1", "user", "att_OLD")
+	exec(`INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at) VALUES ('T-src', 'T-src', 'att_OLD', 'm', 0, 1, 1, 1)`)
+	_, err := p.Up(ctx)
+	require.NoError(t, err)
+	text := func(q string) string {
+		var out string
+		require.NoError(t, s.DB.QueryRowContext(ctx, q).Scan(&out))
+		return out
+	}
+	assert.Equal(t, "T-fork att_OLD,T-grand att_FORK,T-grand att_OLD", text(`SELECT group_concat(x, ',') FROM (SELECT thread_id || ' ' || attachment_id AS x FROM attachment_grants ORDER BY 1)`))
+	assert.Equal(t, "T-child -,T-fork T-src,T-grand T-src,T-other -,T-src -", text(`SELECT group_concat(x, ',') FROM (SELECT id || ' ' || COALESCE(image_scope, '-') AS x FROM threads ORDER BY 1)`))
+	exec(`DELETE FROM threads WHERE id = 'T-src'`)
+	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE ref = 'att_OLD' AND thread_id = 'T-fork'`))
+	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachments WHERE id = 'att_OLD'`))
+	exec(`DELETE FROM threads WHERE id IN ('T-fork', 'T-grand')`)
+	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "最后一个 fork 删掉后不留记录")
+	downTo(ctx, t, p, 159)
+}

@@ -496,6 +496,15 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			return
 		}
 		t.mu.Lock()
+		srcOrb := ""
+		if t.forkOp != nil {
+			srcOrb = t.forkOp.SrcOrb
+		}
+		t.mu.Unlock()
+		if srcOrb != orbID { // 与源线程同一台 orb（共用环境的回退路径）时那些文件是源线程自己的
+			s.dropCopiedAttachments(ctx, t.id, copyFrom, srcOrb, orbID)
+		}
+		t.mu.Lock()
 		t.copyFrom = ""
 		// 复制完成才推进持久化阶段：重启在此之前发生时会重新复制（agent 尚未启动，覆盖是安全的）
 		var next *forkOp
@@ -1921,6 +1930,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	if attachmentCommands[cmdType] {
+		if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
+			return nil, err
+		}
+	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
 		return nil, err
@@ -2721,6 +2735,15 @@ var ErrUIResolved = &Error{Code: "ui_resolved", Message: "ui request already res
 // agent 流已建立但仍在启动（未 ready）时直接写入：omp 在初始化期间就接受 UI 应答，扩展的 session_start
 // 可能正等着它才能就绪（OD1）。orb 暂停 / 恢复途中与命令一样排队并唤醒。
 func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error {
+	return s.UIResponseKeyed(ctx, threadID, "", frame)
+}
+
+// UIResponseKeyed 是 WS ui.response 的入口，key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，
+// 请求已被这个键答掉就照样返回 nil，不再下发；被别的作答答掉返回 ErrUIResolved。
+func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) error {
+	if key != "" && !keyPattern.MatchString(key) {
+		return errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
+	}
 	typ, id, ok := RouteSideChannel(frame)
 	if !ok {
 		return errf(RouteInvalidFrame, "frame must be a side-channel response (extension_ui_response, host_tool_result, host_tool_update, host_uri_result) with an id")
@@ -2736,10 +2759,15 @@ func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.Ra
 	t.mu.Lock()
 	isUI := typ == "extension_ui_response"
 	if isUI && !t.live.HasUI(id) {
+		mine := key != "" && t.answered.keyOf(id) == key
 		t.mu.Unlock()
+		if mine {
+			return nil
+		}
 		return ErrUIResolved
 	}
 	if _, ok := t.hostUI[id]; isUI && ok {
+		t.answered.add(id, key)
 		// 控制面发起的请求（M19 确认卡）：应答交给协调层，不写 agent 流，也不需要 orb
 		s.answerHostUILocked(ctx, t, id, frame)
 		t.mu.Unlock()
@@ -2768,6 +2796,7 @@ func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.Ra
 	if isUI {
 		// 先记 omfg 的保存位置选择：要读仍待答的请求帧（标题、选项）
 		noteOmfgChoiceLocked(t, id, frame)
+		t.answered.add(id, key)
 		t.live.ResolveUI(id)
 		s.out().UIResolved(t.id, id)
 		s.observer().InputResolved(t.id, id)

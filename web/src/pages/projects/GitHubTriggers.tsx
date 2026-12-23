@@ -8,6 +8,7 @@
  * 3. 模型：模型池（随机取一个，空 = 项目 / 全局默认）与思考级别；
  * 4. 任务：实现需授权、只发 COMMENT（仅外部 PR）、自动关闭等待时长、任务时限（分钟，存秒）、完成提醒、发布前缀（仅发布哨兵）、
  *    交给助手（M44：有专职 Bot 时勾选后选交给哪个 Bot，只在与现值不同时带 `botId`；列表行标出非主 Bot）。
+ * 对话框的关闭规则见 `lib/dialog-draft.ts`；新建已存下而表单又改过时，接着改的是刚建的这条。
  * 「@Agent 账号」要求 Agent 账号已连接：未连接时对话框里给出警告并禁用保存（服务端同样 409 `github_agent_required`）。
  */
 import { type ReactNode, useId, useState } from "react";
@@ -47,6 +48,7 @@ import {
 } from "../../components/ui/primitives";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
 import { TRIGGER_PRESETS } from "../../lib/trigger-presets";
 
@@ -476,6 +478,11 @@ export function TriggerDialog({
 	const create = useCreateGitHubTrigger(projectId);
 	const update = useUpdateGitHubTrigger(projectId);
 	const [f, setF] = useState<TriggerForm>(() => formOf(trigger));
+	const [saved, setSaved] = useState(f);
+	const { dirty, leave, settle } = useDialogDraft(f, saved, onClose);
+	/** 新建的已经存下而表单又改过：接着改的是它 */
+	const [created, setCreated] = useState<GitHubTrigger>();
+	const target = trigger ?? created;
 	const set = <K extends keyof TriggerForm>(k: K, v: TriggerForm[K]) =>
 		setF((prev) => ({ ...prev, [k]: v }));
 	const agentMissing = f.event === "mention" && !status.data?.identities?.agent;
@@ -484,22 +491,29 @@ export function TriggerDialog({
 	const valid = formValid(f);
 	const pending = create.isPending || update.isPending;
 	const save = () => {
-		const body = bodyOf(f, trigger?.botId);
-		const done = { onSuccess: onClose };
-		if (trigger) update.mutate({ id: trigger.id, patch: body }, done);
+		const body = bodyOf(f, target?.botId);
+		const done = {
+			onSuccess: (res: GitHubTrigger) => {
+				if (settle(f)) return;
+				setSaved(f);
+				setCreated(res);
+			},
+		};
+		if (target) update.mutate({ id: target.id, patch: body }, done);
 		else create.mutate(body, done);
 	};
 	return (
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || pending}
+			onClose={leave}
 			title={
-				trigger ? t("github.triggers.editTitle") : t("github.triggers.newTitle")
+				target ? t("github.triggers.editTitle") : t("github.triggers.newTitle")
 			}
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={!valid || agentMissing || pending}
@@ -519,7 +533,7 @@ export function TriggerDialog({
 					if (valid && !agentMissing && !pending) save();
 				}}
 			>
-				{!trigger && (
+				{!target && (
 					<PresetBar projectId={projectId} onApply={(tr) => setF(formOf(tr))} />
 				)}
 				<Field label={t("github.triggers.name")}>

@@ -10,8 +10,9 @@ import (
 )
 
 const bindAttachment = `-- name: BindAttachment :execrows
-UPDATE attachments SET thread_id = ?1
-WHERE id = ?2 AND (thread_id IS NULL OR thread_id = ?1)
+UPDATE attachments SET thread_id = COALESCE(thread_id, ?1)
+WHERE id = ?2 AND (thread_id IS NULL OR thread_id = ?1
+    OR EXISTS (SELECT 1 FROM attachment_grants AS g WHERE g.attachment_id = attachments.id AND g.thread_id = ?1))
 `
 
 type BindAttachmentParams struct {
@@ -19,7 +20,8 @@ type BindAttachmentParams struct {
 	ID       string  `json:"id"`
 }
 
-// Binds to a thread: 1 row when unbound or already bound to the same thread, else 0.
+// Binds to a thread: 1 row when unbound, already bound to the same thread, or inherited by it from the thread it was forked from
+// (the owner stays), else 0.
 func (q *Queries) BindAttachment(ctx context.Context, arg BindAttachmentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, bindAttachment, arg.ThreadID, arg.ID)
 	if err != nil {
@@ -59,6 +61,36 @@ func (q *Queries) GetAttachment(ctx context.Context, id string) (Attachment, err
 	return i, err
 }
 
+const grantAttachment = `-- name: GrantAttachment :exec
+INSERT INTO attachment_grants (thread_id, attachment_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type GrantAttachmentParams struct {
+	ThreadID     string `json:"threadId"`
+	AttachmentID string `json:"attachmentId"`
+}
+
+func (q *Queries) GrantAttachment(ctx context.Context, arg GrantAttachmentParams) error {
+	_, err := q.db.ExecContext(ctx, grantAttachment, arg.ThreadID, arg.AttachmentID)
+	return err
+}
+
+const hasAttachmentGrant = `-- name: HasAttachmentGrant :one
+SELECT EXISTS (SELECT 1 FROM attachment_grants WHERE thread_id = ?1 AND attachment_id = ?2)
+`
+
+type HasAttachmentGrantParams struct {
+	ThreadID     string `json:"threadId"`
+	AttachmentID string `json:"attachmentId"`
+}
+
+func (q *Queries) HasAttachmentGrant(ctx context.Context, arg HasAttachmentGrantParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasAttachmentGrant, arg.ThreadID, arg.AttachmentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAttachment = `-- name: InsertAttachment :exec
 INSERT INTO attachments (id, thread_id, name, mime, size, sha256, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -85,6 +117,34 @@ func (q *Queries) InsertAttachment(ctx context.Context, arg InsertAttachmentPara
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listAttachmentGrantees = `-- name: ListAttachmentGrantees :many
+SELECT thread_id FROM attachment_grants WHERE attachment_id = ?1 ORDER BY thread_id
+`
+
+// Threads that inherited an attachment.
+func (q *Queries) ListAttachmentGrantees(ctx context.Context, attachmentID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAttachmentGrantees, attachmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAttachmentsByThread = `-- name: ListAttachmentsByThread :many
@@ -122,6 +182,42 @@ func (q *Queries) ListAttachmentsByThread(ctx context.Context, threadID *string)
 	return items, nil
 }
 
+const listThreadAttachmentsBySum = `-- name: ListThreadAttachmentsBySum :many
+SELECT a.id FROM attachments AS a
+WHERE a.sha256 = ?1 AND (a.thread_id = CAST(?2 AS TEXT)
+   OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?2 AS TEXT)))
+ORDER BY a.id
+`
+
+type ListThreadAttachmentsBySumParams struct {
+	Sha256   string `json:"sha256"`
+	ThreadID string `json:"threadId"`
+}
+
+// Attachments of a thread with exactly these bytes.
+func (q *Queries) ListThreadAttachmentsBySum(ctx context.Context, arg ListThreadAttachmentsBySumParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadAttachmentsBySum, arg.Sha256, arg.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnboundAttachmentsBefore = `-- name: ListUnboundAttachmentsBefore :many
 SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHERE thread_id IS NULL AND created_at < ?1 ORDER BY created_at, id
 `
@@ -129,6 +225,88 @@ SELECT id, thread_id, name, mime, size, sha256, created_at FROM attachments WHER
 // Attachments created before @ts that are still unbound (for cleanup).
 func (q *Queries) ListUnboundAttachmentsBefore(ctx context.Context, ts int64) ([]Attachment, error) {
 	rows, err := q.db.QueryContext(ctx, listUnboundAttachmentsBefore, ts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Attachment{}
+	for rows.Next() {
+		var i Attachment
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+			&i.Sha256,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUngrantedOnOrb = `-- name: ListUngrantedOnOrb :many
+SELECT t.id AS thread_id, a.id FROM threads AS t
+JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+WHERE (t.orb_id = CAST(?1 AS TEXT) OR t.id = CAST(?2 AS TEXT)) AND t.id <> CAST(?3 AS TEXT)
+  AND a.id NOT IN (SELECT o.attachment_id FROM attachment_grants AS o WHERE o.thread_id = CAST(?3 AS TEXT))
+ORDER BY t.id, a.id
+`
+
+type ListUngrantedOnOrbParams struct {
+	OrbID    string `json:"orbId"`
+	SourceID string `json:"sourceId"`
+	ForkID   string `json:"forkId"`
+}
+
+type ListUngrantedOnOrbRow struct {
+	ThreadID string `json:"threadId"`
+	ID       string `json:"id"`
+}
+
+// Attachments other threads delivered to an orb that a fork copied from it may not use: their files are in the copied environment.
+func (q *Queries) ListUngrantedOnOrb(ctx context.Context, arg ListUngrantedOnOrbParams) ([]ListUngrantedOnOrbRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUngrantedOnOrb, arg.OrbID, arg.SourceID, arg.ForkID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUngrantedOnOrbRow{}
+	for rows.Next() {
+		var i ListUngrantedOnOrbRow
+		if err := rows.Scan(&i.ThreadID, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsableAttachments = `-- name: ListUsableAttachments :many
+SELECT a.id, a.thread_id, a.name, a.mime, a.size, a.sha256, a.created_at FROM attachments AS a
+WHERE a.thread_id = CAST(?1 AS TEXT)
+   OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?1 AS TEXT))
+ORDER BY a.created_at, a.id
+`
+
+// Attachments a thread can use: its own and those inherited by a fork.
+func (q *Queries) ListUsableAttachments(ctx context.Context, threadID string) ([]Attachment, error) {
+	rows, err := q.db.QueryContext(ctx, listUsableAttachments, threadID)
 	if err != nil {
 		return nil, err
 	}

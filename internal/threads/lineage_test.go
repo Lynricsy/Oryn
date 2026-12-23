@@ -264,7 +264,8 @@ func TestLineageRejectsForgedSources(t *testing.T) {
 
 	for _, in := range []DerivationInput{
 		{Child: itemKey("arrow"), Parents: []string{itemKey("o")}, Redacted: true}, // 改口说是打码副本
-		{Child: itemKey("arrow")}, // 改口说没有来源
+		{Child: itemKey("arrow")},                                                  // 改口说没有来源
+		{Child: itemKey("arrow"), Image: sumOf("Z")},                               // 改口说来自聊天里的另一张图
 		{Child: itemKey("o"), Parents: []string{itemKey("arrow")}, Redacted: true}, // 给已经上传的原图补一个来源
 		{Child: attID("o"), Parents: []string{itemKey("arrow")}},                   // 直接指名附件
 		{Child: "new", Parents: []string{"new"}},

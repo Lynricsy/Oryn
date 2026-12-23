@@ -2,7 +2,7 @@
  * 「连接」分组（R1–R3、R10）：全局总开关、Hindsight 地址、`.env` 的生成与输出语言（只读）。
  * 开关即改即存（沿用已保存的地址）；地址点「保存」才提交。远端地址不是 https 时服务端拒绝（`insecure_url`）。
  */
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type MemorySettings,
@@ -10,6 +10,7 @@ import {
 	usePutMemorySettings,
 } from "../../../../api/memory-queries";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
+import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import {
 	Button,
 	Spinner,
@@ -23,6 +24,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { useFieldEdits } from "../../../../lib/field-edits";
 import { formatRelative } from "../../../../lib/format";
 import { useUnsaved } from "../../../../lib/leave-page";
 import { EnvFileDialog } from "./EnvFileDialog";
@@ -48,17 +50,24 @@ export function ConnectionCard(): ReactNode {
 function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 	const { t } = useTranslation();
 	const put = usePutMemorySettings();
-	const [url, setUrl] = useState(settings.hindsightUrl ?? "");
+	const form = useFieldEdits({ url: settings.hindsightUrl ?? "" });
+	const { url } = form.value;
 	const [envOpen, setEnvOpen] = useState(false);
-	useEffect(() => setUrl(settings.hindsightUrl ?? ""), [settings.hindsightUrl]);
 	const trimmed = url.trim();
 	const dirty = trimmed !== (settings.hindsightUrl ?? "");
 	useUnsaved(dirty);
+	const canSave = dirty && form.conflicts.length === 0 && !put.isPending;
 	const save = () =>
-		put.mutate({
-			enabled: settings.enabled,
-			...(trimmed ? { hindsightUrl: trimmed } : {}),
-		});
+		put.mutate(
+			{
+				enabled: settings.enabled,
+				...(trimmed ? { hindsightUrl: trimmed } : {}),
+			},
+			{
+				onSuccess: (saved) =>
+					form.settle(form.edits, { url: saved.hindsightUrl ?? "" }),
+			},
+		);
 	return (
 		<>
 			<GroupList>
@@ -108,7 +117,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 					data-draft-kept=""
 					onSubmit={(e) => {
 						e.preventDefault();
-						if (dirty) save();
+						if (canSave) save();
 					}}
 				>
 					<FormField
@@ -120,24 +129,26 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 								<TextInput
 									{...p}
 									value={url}
-									onChange={(e) => setUrl(e.target.value)}
+									onChange={(e) => form.set("url", e.target.value)}
 									placeholder="http://127.0.0.1:8888"
 									inputMode="url"
 									autoComplete="off"
 									spellCheck={false}
 									className="min-w-0 flex-1 basis-56 font-mono"
 								/>
-								<Button
-									type="submit"
-									variant="primary"
-									disabled={!dirty || put.isPending}
-								>
+								<Button type="submit" variant="primary" disabled={!canSave}>
 									{t("common.save")}
 								</Button>
 							</div>
 						)}
 					</FormField>
 				</form>
+				{form.conflicts.length > 0 && (
+					<FieldConflicts
+						form={form}
+						label={() => t("memoryPage.connection.url")}
+					/>
+				)}
 			</GroupPanel>
 			<MemoryError step="saveSettings" error={put.error} />
 			<GroupNote>

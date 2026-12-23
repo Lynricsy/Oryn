@@ -10,6 +10,7 @@ import { api, type Project, unwrap } from "../../../api/client";
 import { qk } from "../../../api/queries";
 import { repoKeys } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
+import { FieldConflicts } from "../../../components/settings/FieldConflicts";
 import { useAsync } from "../../../components/settings/useAsync";
 import { Card } from "../../../components/ui/data";
 import {
@@ -19,6 +20,7 @@ import {
 	TextInput,
 } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
+import { useFieldEdits } from "../../../lib/field-edits";
 import { formatRelative } from "../../../lib/format";
 import { useUnsaved } from "../../../lib/leave-page";
 import { shellArg } from "../../../lib/shell-quote";
@@ -45,14 +47,15 @@ function DeliveryLine({
 
 /**
  * 推送后 Webhook：地址与可选签名密钥（已设置时留空 = 不改，「清除密钥」= 发空串）、保存 / 移除（要确认）与最近一次投递。
- * 父组件按服务端的地址与是否有密钥给 key：别处改了就还原表单。
+ * 没保存的地址不被别处的修改盖掉（`lib/field-edits.ts`）。
  */
 function WebhookSection({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const headingId = useId();
 	const hook = project.webhook;
-	const [url, setUrl] = useState(hook?.url ?? "");
+	const form = useFieldEdits({ url: hook?.url ?? "" });
+	const { url } = form.value;
 	const [secret, setSecret] = useState("");
 	const [clearSecret, setClearSecret] = useState(false);
 	const save = useAsync();
@@ -86,7 +89,7 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 						placeholder="https://"
 						className="font-mono"
 						value={url}
-						onChange={(e) => setUrl(e.target.value)}
+						onChange={(e) => form.set("url", e.target.value)}
 					/>
 				</Field>
 				<Field
@@ -107,11 +110,16 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 					/>
 				</Field>
 			</div>
+			{form.conflicts.length > 0 && (
+				<FieldConflicts form={form} label={() => t("hostedRepo.webhook.url")} />
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				<Button
 					size="sm"
 					variant="primary"
-					disabled={!url.trim() || !dirty || save.busy}
+					disabled={
+						!url.trim() || !dirty || form.conflicts.length > 0 || save.busy
+					}
 					onClick={() =>
 						void save.run(async () => {
 							const next = await unwrap(
@@ -120,7 +128,9 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 									body: { url: url.trim(), ...secretBody },
 								}),
 							);
-							setSecret("");
+							form.settle(form.edits, { url: next.webhook?.url ?? "" });
+							// 保存途中又填的密钥留着
+							setSecret((now) => (now === secret ? "" : now));
 							setClearSecret(false);
 							await refresh(next);
 						})
@@ -165,7 +175,10 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 										params: { path: { id: project.id } },
 									}),
 								);
-								setUrl("");
+								form.takeTheirs("url");
+								form.adopt({ url: "" });
+								setSecret("");
+								setClearSecret(false);
 								await refresh();
 							});
 						}}
@@ -282,10 +295,7 @@ export function HostedRepoCard({ project }: { project: Project }): ReactNode {
 						{project.cloneUrl && (
 							<CloneUrlField project={project} cloneUrl={project.cloneUrl} />
 						)}
-						<WebhookSection
-							key={`${project.webhook?.url ?? ""}:${project.webhook?.hasSecret ?? false}`}
-							project={project}
-						/>
+						<WebhookSection project={project} />
 					</div>
 				) : (
 					<CreateHosted project={project} />

@@ -35,7 +35,8 @@ const (
 	userPrefsQuery     = "What does the user prefer in coding style, tooling, communication, and review? Capture only durable preferences expressed across sessions, not one-off requests."
 	userPrefsMaxTokens = 600
 
-	// 下面两项是 bank `oryn` 里每个 mental model 的刷新策略，创建时写入，已有的模型由 AlignModelTriggers 补上：
+	// bank `oryn` 里每个 mental model 的刷新策略，创建时写入，已有的模型由 AlignModelTriggers 补上：
+	//   - min_refresh_interval_seconds：两次自动刷新的最小间隔，见 minRefreshSeconds（refresh.go）；
 	//   - full_refresh_cron：每周日 03:00 UTC 从头重写一次（与 Core 种子一致）。delta 刷新只做增补，内容会一直变长；
 	//     超出 delta 提示的输入上限后，模型只看得到文档开头，更无法去重和精简。
 	//   - exclude_mental_models=true：只从事实与 observation 提炼，不读别的 mental model。否则同项目的另一篇摘要会
@@ -211,7 +212,7 @@ func userPrefsSpec() map[string]any {
 		"name": userPrefsName, "source_query": userPrefsQuery, "tags": []string{GlobalTag}, "max_tokens": userPrefsMaxTokens,
 		"trigger": map[string]any{
 			"mode": "delta", "refresh_after_consolidation": true, "tags_match": "all_strict",
-			"full_refresh_cron": fullRefreshCron, "exclude_mental_models": true,
+			"full_refresh_cron": fullRefreshCron, "exclude_mental_models": true, "min_refresh_interval_seconds": minRefreshSeconds,
 		},
 	}
 }
@@ -711,7 +712,8 @@ func (s *Service) EnsureUserPrefs(ctx context.Context) error {
 }
 
 // AlignModelTriggers 给 bank `oryn` 里已有的 user-preferences 与项目模型补上刷新策略（见 fullRefreshCron）：Core 的种子
-// 只创建、不更新，早先建出的模型缺这两项。已有的全量刷新计划保留不动，其他 mental model 不碰。Hindsight 按字段合并
+// 只创建、不更新，早先建出的模型缺这几项。已有的全量刷新计划保留不动；最小间隔一律改成 minRefreshSeconds（0 在
+// Hindsight 里表示不限速）。其他 mental model 不碰。Hindsight 按字段合并
 // trigger，PATCH 本身不触发刷新。返回是否已对齐；记忆未启用时返回 false，后台循环之后再试。
 func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 	if !s.Enabled(ctx) {
@@ -732,12 +734,13 @@ func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	for _, m := range out.Items {
-		if !managedModel(m) {
+		if !managedModel(m.ID, m.Tags) {
 			continue
 		}
 		var trig struct {
 			FullRefreshCron     *string `json:"full_refresh_cron"`
 			ExcludeMentalModels bool    `json:"exclude_mental_models"`
+			MinRefreshSeconds   *int64  `json:"min_refresh_interval_seconds"`
 		}
 		if len(m.Trigger) > 0 {
 			if err := json.Unmarshal(m.Trigger, &trig); err != nil {
@@ -751,6 +754,9 @@ func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 		if !trig.ExcludeMentalModels {
 			patch["exclude_mental_models"] = true
 		}
+		if trig.MinRefreshSeconds == nil || *trig.MinRefreshSeconds != minRefreshSeconds {
+			patch["min_refresh_interval_seconds"] = minRefreshSeconds
+		}
 		if len(patch) == 0 {
 			continue
 		}
@@ -763,15 +769,15 @@ func (s *Service) AlignModelTriggers(ctx context.Context) (bool, error) {
 }
 
 // managedModel 判断模型是否由 Oryn 创建：全局的 user-preferences，或 id 与唯一标签 `project:<P>` 对应的项目模型。
-func managedModel(m hsMentalModel) bool {
-	if m.ID == UserPrefsModelID {
+func managedModel(id string, tags []string) bool {
+	if id == UserPrefsModelID {
 		return true
 	}
-	if len(m.Tags) != 1 {
+	if len(tags) != 1 {
 		return false
 	}
-	label, ok := strings.CutPrefix(m.Tags[0], "project:")
-	return ok && slices.Contains(ProjectModelIDs(label), m.ID)
+	label, ok := strings.CutPrefix(tags[0], "project:")
+	return ok && slices.Contains(ProjectModelIDs(label), id)
 }
 
 // hsOperation 是 `operations/{id}` 里 orynd 关心的字段。

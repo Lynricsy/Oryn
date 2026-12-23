@@ -97,13 +97,16 @@ interface PendingCmd {
 	reject(err: Error): void;
 	timer: Timer;
 	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
-	threadId: string;
-	frame: object;
-	key: string;
+	msg: {
+		type: "cmd" | "ui.response";
+		threadId: string;
+		frame: object;
+		key: string;
+	};
 }
 
-/** 命令幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
-function commandKey(): string {
+/** 幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
+export function commandKey(): string {
 	const b = crypto.getRandomValues(new Uint8Array(16));
 	let s = "";
 	for (const x of b) s += x.toString(16).padStart(2, "0");
@@ -111,6 +114,10 @@ function commandKey(): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+/** 作答这么久没有回执就探测连接。 */
+const ANSWER_PROBE_MS = 3_000;
+/** 作答等这么久还没有回执就告诉主人没送达，由主人重试。 */
+const ANSWER_TIMEOUT_MS = 20_000;
 
 const TERMINAL_FRAMES: Record<string, true> = {
 	terminal_opened: true,
@@ -1104,14 +1111,7 @@ export class RealtimeClient {
 			for (const [threadId] of this.subs) this.sendSub(threadId);
 			// 断线前没等到应答的命令：用同一个 id 与幂等键重发，服务端挂接在途的或重放已结束的应答
 			if (this.openCount > 1)
-				for (const [id, p] of this.pending)
-					this.send({
-						type: "cmd",
-						threadId: p.threadId,
-						id,
-						key: p.key,
-						frame: p.frame,
-					});
+				for (const [id, p] of this.pending) this.send({ ...p.msg, id });
 			for (const threadId of this.watching)
 				if (this.subs.has(threadId))
 					this.send({ type: "term.watch", threadId, on: true });
@@ -1444,37 +1444,54 @@ export class RealtimeClient {
 		frame: T,
 		timeoutMs = DEFAULT_TIMEOUT_MS,
 	): Promise<ResponseData<T["type"]>> {
+		const msg = { type: "cmd", threadId, key: commandKey(), frame } as const;
+		// 应答 data 的形状由 omp 的命令表决定，按命令类型信任之
+		return this.request(frame.type, msg, timeoutMs) as Promise<
+			ResponseData<T["type"]>
+		>;
+	}
+
+	/** 发出并等回执；断线后留到重连再发（见 `onopen`），超时或主动关闭才算失败。 */
+	private request(
+		command: string,
+		msg: PendingCmd["msg"],
+		timeoutMs: number,
+	): Promise<unknown> {
 		const id = `c${++this.seq}`;
-		const key = commandKey();
 		// 不用 Promise.withResolvers：macOS 13 / 旧 iPadOS 的 WebView 不支持
 		return new Promise((resolve, reject) => {
-			if (!this.send({ type: "cmd", threadId, id, key, frame })) {
-				reject(
-					new OmpCommandError(frame.type, "disconnected", "not connected"),
-				);
+			if (!this.send({ ...msg, id })) {
+				reject(new OmpCommandError(command, "disconnected", "not connected"));
 				return;
 			}
 			const timer = setTimeout(() => {
 				this.pending.delete(id);
-				reject(new OmpCommandError(frame.type, "timeout", "command timed out"));
+				reject(new OmpCommandError(command, "timeout", "command timed out"));
 			}, timeoutMs);
-			// 应答 data 的形状由 omp 的命令表决定，按命令类型信任之
-			const settle = resolve as (data: unknown) => void;
-			this.pending.set(id, {
-				command: frame.type,
-				resolve: settle,
-				reject,
-				timer,
-				threadId,
-				frame,
-				key,
-			});
+			this.pending.set(id, { command, resolve, reject, timer, msg });
 		});
 	}
 
 	/** `extension_ui_response` 等侧通道应答（先到先得）。 */
 	uiResponse(threadId: string, frame: object): boolean {
 		return this.send({ type: "ui.response", threadId, frame });
+	}
+
+	/**
+	 * 作答并等服务端收下。迟迟没有回执时探测连接：已断而没发现的会重连，并用同一个 `key` 重发，不会重复提交。
+	 * 失败抛 OmpCommandError：请求已被别的作答答掉为 `ui_resolved`。
+	 */
+	async answerUi(threadId: string, frame: object, key: string): Promise<void> {
+		const probe = setTimeout(() => this.probeNow(), ANSWER_PROBE_MS);
+		try {
+			await this.request(
+				"extension_ui_response",
+				{ type: "ui.response", threadId, frame, key },
+				ANSWER_TIMEOUT_MS,
+			);
+		} finally {
+			clearTimeout(probe);
+		}
 	}
 
 	private handle(msg: WsServerMessage) {

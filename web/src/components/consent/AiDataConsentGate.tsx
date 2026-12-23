@@ -21,6 +21,7 @@ import { api, unwrap } from "../../api/client";
 import { setHealthConsent, syncHealthDevice } from "../../api/health-queries";
 import { changeServerFn } from "../../lib/change-server";
 import { privacyPolicyUrl } from "../../lib/privacy";
+import { clearAskState } from "../../state/ask-session";
 import { useAsync } from "../settings/useAsync";
 import { Button, Checkbox, Dialog, ErrorText } from "../ui/primitives";
 
@@ -118,7 +119,9 @@ export function AiDataConsentGate(): ReactNode {
 				void logout
 					.run(() => unwrap(api.POST("/api/v1/auth/logout")))
 					.then((ok) => {
-						if (ok) navigate("/login");
+						if (!ok) return;
+						clearAskState();
+						navigate("/login");
 					})
 			}
 		>

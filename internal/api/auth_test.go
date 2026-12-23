@@ -794,18 +794,27 @@ func TestAppSession(t *testing.T) {
 	r = e.do("GET", "/api/v1/me", h2Cred{cookie: app}, nil)
 	require.Equal(t, 200, r.status, string(r.body))
 	var me struct {
-		Auth struct{ Kind, DeviceID string }
+		Auth struct{ Kind, DeviceID, SessionTag string }
 	}
 	r.json(t, &me)
 	assert.Equal(t, "web", me.Auth.Kind)
+	appTag := me.Auth.SessionTag
+	assert.NotEmpty(t, appTag)
 	assert.Equal(t, dev.ID, me.Auth.DeviceID)
 
 	// 普通网页会话不带 deviceId
-	r = e.do("GET", "/api/v1/me", h2Cred{cookie: e.webSession()}, nil)
+	web := h2Cred{cookie: e.webSession()}
+	r = e.do("GET", "/api/v1/me", web, nil)
 	require.Equal(t, 200, r.status)
 	me.Auth.DeviceID = ""
 	r.json(t, &me)
 	assert.Empty(t, me.Auth.DeviceID)
+
+	// 会话标识：同一会话不变，换会话就变
+	webTag := me.Auth.SessionTag
+	assert.NotEqual(t, appTag, webTag)
+	e.do("GET", "/api/v1/me", web, nil).json(t, &me)
+	assert.Equal(t, webTag, me.Auth.SessionTag)
 
 	// 设备换来的会话不能批准配对（设备令牌不能再签发设备），也不能查看待批准请求
 	r = e.do("POST", "/api/v1/devices/pair/approve", h2Cred{cookie: app, csrf: true}, map[string]string{"code": "ABCD-EFGH"})

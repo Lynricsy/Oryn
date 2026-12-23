@@ -2,14 +2,16 @@
  * 推送 / 开 PR 门禁（M15，R19）：两个开关（推送门禁、PR 门禁）、修复 / 检查 / 测试命令、
  * PR 正文必需的二级标题（每行一个）与「须含 Fixes|Closes|Resolves #N」。门禁由出站代理强制执行，
  * 检查由 orb 内的 `github_prepare` 按这里的命令运行。`ProjectGates` 是受控的表单区；`ProjectGatesCard`
- * （M24，项目设置「GitHub」分组）把它放进卡片，改过才能保存，经 `PATCH projects/{id}` 的 `githubGates` 写入。
+ * （M24，项目设置「GitHub」分组）把它放进卡片，改过才能保存，经 `PATCH projects/{id}` 的 `githubGates` 写入；
+ * 服务端整体替换门禁，所以发的是最新的服务端值加上改过的字段。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type Project, unwrap } from "../../api/client";
+import type { Project } from "../../api/client";
 import type { GitHubGates } from "../../api/github-queries";
 import { qk } from "../../api/queries";
+import { FieldConflicts } from "../../components/settings/FieldConflicts";
 import { useAsync } from "../../components/settings/useAsync";
 import { Card } from "../../components/ui/data";
 import {
@@ -19,7 +21,9 @@ import {
 	TextArea,
 	Toggle,
 } from "../../components/ui/primitives";
+import { useFieldEdits } from "../../lib/field-edits";
 import { useUnsaved } from "../../lib/leave-page";
+import { saveProject } from "./save-project";
 
 /** 项目还没配置门禁时的值（默认关闭）。 */
 export const DEFAULT_GATES: GitHubGates = {
@@ -53,11 +57,10 @@ export function ProjectGates({
 	onChange,
 }: {
 	value: GitHubGates;
-	onChange: (next: GitHubGates) => void;
+	onChange: <K extends keyof GitHubGates>(k: K, v: GitHubGates[K]) => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const set = <K extends keyof GitHubGates>(k: K, v: GitHubGates[K]) =>
-		onChange({ ...value, [k]: v });
+	const set = onChange;
 	return (
 		<fieldset
 			data-testid="project-gates"
@@ -138,6 +141,11 @@ export function ProjectGates({
 	);
 }
 
+const gatesOf = (p: Project): GitHubGates => ({
+	...DEFAULT_GATES,
+	...p.githubGates,
+});
+
 /** 门禁卡（M24）：只对绑定了 GitHub 的项目出现；没改过时「保存」不可用，「取消」交给父组件还原。 */
 export function ProjectGatesCard({
 	project,
@@ -149,34 +157,32 @@ export function ProjectGatesCard({
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const save = useAsync();
-	// null = 没改过
-	const [gates, setGates] = useState<GitHubGates | null>(null);
+	const form = useFieldEdits(gatesOf(project));
 	useUnsaved(
-		gates !== null &&
-			JSON.stringify(normalizeGates(gates)) !==
-				JSON.stringify(normalizeGates(project.githubGates ?? DEFAULT_GATES)),
+		JSON.stringify(normalizeGates(form.value)) !==
+			JSON.stringify(normalizeGates(form.server)),
 	);
 	if (!project.github) return null;
 	return (
 		<Card>
 			<div data-draft-kept="" className="flex flex-col gap-3">
-				<ProjectGates
-					value={gates ?? project.githubGates ?? DEFAULT_GATES}
-					onChange={setGates}
-				/>
+				<ProjectGates value={form.value} onChange={form.set} />
+				{form.conflicts.length > 0 && (
+					<FieldConflicts
+						form={form}
+						label={(k) => t(`github.gates.${k}`)}
+						show={(_, v) => (Array.isArray(v) ? v.join("\n") : undefined)}
+					/>
+				)}
 				<div className="flex gap-2">
 					<Button
 						variant="primary"
-						disabled={gates === null || save.busy}
+						disabled={!form.dirty || form.conflicts.length > 0 || save.busy}
 						onClick={() =>
 							void save.run(async () => {
-								if (!gates) return;
-								await unwrap(
-									api.PATCH("/api/v1/projects/{id}", {
-										params: { path: { id: project.id } },
-										body: { githubGates: normalizeGates(gates) },
-									}),
-								);
+								await saveProject(project, form, gatesOf, (gates) => ({
+									githubGates: normalizeGates(gates),
+								}));
 								await qc.invalidateQueries({ queryKey: qk.projects });
 							})
 						}

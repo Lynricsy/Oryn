@@ -389,7 +389,7 @@ Do：
 4. orb 不能直接读、改、删 document（见第 6 条）。按线程遗忘、删除 document 只能从管理页经 orynd 操作（2.6）。
 5. mental model：
    - 列表和单个读取只返回 P 的模型和 `oryn:global` 模型，并把后者的 `tags` 改写为 `[]`。`user-preferences` 必须留在列表里，Core 看到它已存在就不会去创建；
-   - 创建只允许 id 为 `project-conventions-<P>`、`project-decisions-<P>`，且 `tags` 恰为 `[project:P]`；`trigger` 里只采信 `mode` 与 `refresh_after_consolidation`，其余由网关写死：`tags_match=all_strict`、`full_refresh_cron="0 3 * * 0"`、`exclude_mental_models=true`；
+   - 创建只允许 id 为 `project-conventions-<P>`、`project-decisions-<P>`，且 `tags` 恰为 `[project:P]`；`trigger` 里只采信 `mode` 与 `refresh_after_consolidation`，其余由网关写死：`tags_match=all_strict`、`full_refresh_cron="0 3 * * 0"`、`exclude_mental_models=true`、`min_refresh_interval_seconds=1800`；
    - 刷新只允许对 P 的模型操作，DELETE 一律 403，`user-preferences` 只能读（R9）；
    - `detail=full` 降级为 `content`。
 6. 创建 bank 的 `PUT` 请求丢弃 body，直接返回 200 `{}`，不转发。`/documents*` 和 `/memories/list` 一律 403。

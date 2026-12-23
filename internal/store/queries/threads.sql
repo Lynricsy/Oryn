@@ -12,7 +12,7 @@
 INSERT INTO threads (id, project_id, orb_id, title, title_source, state, state_changed_at, parent_thread_id,
                      forked_from_entry_id, session_dir, model, thinking_level, color, created_at, updated_at, short_code,
                      kind, space_id, schedule_id, schedule_run, cwd, worktree, main, hidden, research,
-                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id, bot_only, muted)
+                     agent_role, append_system_prompt, allowed_tools, untrusted, bot_id, origin_bot_id, bot_only, muted, image_scope)
 VALUES (@id, @project_id, @orb_id, @title, @title_source, @state, @state_changed_at, @parent_thread_id,
         @forked_from_entry_id, @session_dir, @model, @thinking_level, @color, @created_at, @updated_at, @short_code,
         @kind, @space_id, @schedule_id, @schedule_run, sqlc.narg(cwd), sqlc.narg(worktree),
@@ -21,7 +21,7 @@ VALUES (@id, @project_id, @orb_id, @title, @title_source, @state, @state_changed
         COALESCE(CAST(sqlc.narg(bot_id) AS TEXT),
                  CASE WHEN @kind = 'assistant' THEN (SELECT b.id FROM bots b WHERE b.is_primary = 1) END),
         sqlc.narg(origin_bot_id), COALESCE(CAST(sqlc.narg(bot_only) AS INTEGER), 0),
-        COALESCE(CAST(sqlc.narg(muted) AS INTEGER), 0));
+        COALESCE(CAST(sqlc.narg(muted) AS INTEGER), 0), sqlc.narg('image_scope'));
 
 -- Oldest spare assistant conversation on the coordinator orb (hidden = 1, see 0052). Researchers are never spares.
 -- name: GetSpareThread :one
@@ -271,3 +271,7 @@ FROM threads WHERE orb_id = CAST(@orb_id AS TEXT);
 -- name: MaxThreadCreatedAtByProject :one
 SELECT CAST(COALESCE(MAX(created_at), 0) AS INTEGER) FROM threads
 WHERE project_id = CAST(@project_id AS TEXT) AND kind = 'work';
+
+-- The thread whose chat images this one shares: the first one in a chain of forks, itself when it is not a fork.
+-- name: GetImageScope :one
+SELECT CAST(COALESCE(image_scope, id) AS TEXT) AS image_scope FROM threads WHERE id = @id;

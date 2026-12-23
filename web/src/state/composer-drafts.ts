@@ -225,6 +225,8 @@ export interface RestoredAttachment {
 	attachment?: Attachment;
 	libraryFile?: AssistantFile;
 	image?: ImageContent;
+	/** 没有附件的图片：可能就是它的附件，放回时登记来源 */
+	near?: readonly string[];
 }
 
 /**

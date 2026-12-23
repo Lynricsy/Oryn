@@ -389,9 +389,13 @@ export function resumeWithheld(scope: string): void {
 	void settlePending(scope)?.catch(() => undefined);
 }
 
-/** 一份图片由哪个版本而来。`refs` 为空：来源是聊天里没有 id 的图片。 */
+/** 一份图片由哪个版本而来。`refs` 为空：来源是聊天里没有 id 的图片，由服务端按 `image` 与 `near` 认。 */
 export interface ImageOrigin {
 	refs: readonly string[];
+	/** 聊天里那张图字节的 sha256 */
+	image?: string;
+	/** 同一条消息里可能就是它的附件 */
+	near?: readonly string[];
 	/** 副本里画了打码 */
 	redacted: boolean;
 	/** 画着的时候登记的标记：画完后作废，由绑定在副本上的标记接替 */
@@ -408,15 +412,18 @@ export function setFileOrigin(file: File, origin: ImageOrigin): void {
 export const fileOrigin = (file: File): ImageOrigin | undefined =>
 	origins.get(file);
 
+/** 来源认到了没有；服务端没说（旧控制面）时按没认到算。 */
+export type SourceMatch = NonNullable<ServerRecord["source"]>;
+
 /**
- * 登记一个标注副本的来源，存好才完成：之后它才能进附件条、上传。存不上时以可读的错误拒绝，副本不要用。
+ * 登记一个标注副本的来源，存好才完成：之后它才能进附件条、上传。存不上时以可读的错误拒绝，副本不要用。返回来源认到了没有。
  * 打码副本让同一张图里不包含这次打码的版本都不可发送；没打码的副本包含的打码与来源相同，应答生效后本机就能看出来。
  */
 export async function recordDerivation(
 	threadId: string,
 	child: { key: string; name: string },
 	origin: ImageOrigin,
-): Promise<void> {
+): Promise<SourceMatch> {
 	await settleWithheld(threadId);
 	const seenRev = server.get(threadId)?.rev ?? 0;
 	const send = (parents: readonly string[]) =>
@@ -427,6 +434,8 @@ export async function recordDerivation(
 					child: child.key,
 					name: child.name,
 					parents: [...parents],
+					image: origin.image,
+					near: origin.near ? [...origin.near] : undefined,
 					redacted: origin.redacted,
 					marks: origin.redacted ? [...(origin.marks ?? [])] : undefined,
 					seenRev,
@@ -436,10 +445,9 @@ export async function recordDerivation(
 			}),
 		);
 	try {
-		applyWithheld(
-			threadId,
-			(await withoutMissing(origin.refs, send)) ?? (await send([])),
-		);
+		const rec = (await withoutMissing(origin.refs, send)) ?? (await send([]));
+		applyWithheld(threadId, rec);
+		return rec.source ?? "source_unmatched";
 	} catch {
 		throw new Error(i18n.t("attachments.withheldUnsaved"));
 	}

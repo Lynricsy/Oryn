@@ -320,6 +320,7 @@ func (s *Server) GetProject(w http.ResponseWriter, r *http.Request, id apigen.Pr
 // UpdateProject 只修改出现的字段；可选字符串传空串清除。githubGates 整体替换（null 同省略），规整后什么都没配置时存 NULL。
 // untrustedCredentials（M38）放宽不可信线程的凭据边界：只接受完整网页会话或全局助手（经确认卡，见 apipolicy）。
 // agentAutoResume（issue #9）：省略 = 不改，null = 改回继承全局。
+// ifUpdatedAt 给出且与当前不同（别处改过）→ 409 project_changed，不写入。
 func (s *Server) UpdateProject(w http.ResponseWriter, r *http.Request, id apigen.ProjectIDPath) {
 	var req struct {
 		apigen.ProjectPatch
@@ -404,6 +405,9 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 		} else if err != nil {
 			return err
 		}
+		if req.IfUpdatedAt != nil && *req.IfUpdatedAt != p.UpdatedAt {
+			return &statusError{http.StatusConflict, "project_changed", "项目刚在别处改过，请重新载入后再保存"}
+		}
 		if err := checkHostedPatch(p, req); err != nil {
 			return err
 		}
@@ -411,7 +415,9 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			Name: p.Name, RepoUrl: p.RepoUrl, BaseBranch: p.BaseBranch, DefaultProvider: p.DefaultProvider,
 			DefaultOrbType: p.DefaultOrbType, SetupScript: p.SetupScript, ResumeScript: p.ResumeScript,
 			ShallowClone: p.ShallowClone, Color: p.Color, Icon: p.Icon, GitAuthorName: p.GitAuthorName,
-			GitAuthorEmail: p.GitAuthorEmail, ArchivedAt: p.ArchivedAt, UpdatedAt: time.Now().UnixMilli(), ID: id,
+			GitAuthorEmail: p.GitAuthorEmail, ArchivedAt: p.ArchivedAt, ID: id,
+			// 每次修改都比上一次大：同一毫秒内的两次修改也能被 ifUpdatedAt 分辨
+			UpdatedAt:               max(time.Now().UnixMilli(), p.UpdatedAt+1),
 			DefaultBrowserProfileID: p.DefaultBrowserProfileID, Description: p.Description,
 		}
 		if req.DefaultBrowserProfileID != nil {
