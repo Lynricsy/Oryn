@@ -332,7 +332,7 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
 			s.closeSendLocked(t, r, sendDone)
 			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
-				t.keys.finish(r.key, sendOK(r.cmdType))
+				t.keys.finish(r.key, sendOK(r.cmdType), true)
 			}
 			return
 		}
@@ -853,7 +853,7 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 		frame = mustSetKeys(frame, map[string]any{"type": typ, "streamingBehavior": behavior})
 	}
 	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, unattended: true, send: r}
-	p.reply = func(resp json.RawMessage) { t.keys.finish(r.key, resp) }
+	p.reply = func(resp json.RawMessage) { t.keys.finish(r.key, resp, true) }
 	if r.p == nil && r.state == sendQueued {
 		r.resumed = true
 	}
@@ -997,7 +997,7 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 		if err := s.st.Q.MarkSentImagesTaken(ctx, sentImagesKey(r)); err != nil {
 			slog.Warn("threads: 记录消息已被读到失败", "thread", t.id, "err", err)
 		}
-		t.keys.finish(r.key, sendOK(r.cmdType))
+		t.keys.finish(r.key, sendOK(r.cmdType), true)
 	}
 	s.judgeSentLocked(ctx, t, false)
 }
@@ -1101,7 +1101,7 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 			slog.Error("threads: 没送达的消息没能还给主人，重启后再试", "thread", r.threadID, "err", err)
 			return
 		}
-		t.keys.finish(r.key, resp)
+		t.keys.finish(r.key, resp, true)
 	})
 }
 

@@ -682,10 +682,41 @@ const GOAL_TONE: Record<string, Tone> = {
 	complete: "ok",
 };
 
+/** 从 agent 拉到的子 agent 转录，与下次续取的位置。 */
+interface SubagentTranscript {
+	sessionFile: string;
+	nextByte: number;
+	messages: ResponseData<"get_subagent_messages">["messages"];
+}
+
+/** 拉取子 agent 转录：有上次的结果时只取其后新增的部分；会话文件换了或变短（`reset`）时整份重来。 */
+async function fetchSubagentTranscript(
+	threadId: string,
+	id: string,
+	prev: SubagentTranscript | undefined,
+): Promise<SubagentTranscript> {
+	const res = await realtime.cmd(threadId, {
+		type: "get_subagent_messages",
+		subagentId: id,
+		...(prev ? { fromByte: prev.nextByte } : {}),
+	});
+	const { sessionFile, nextByte, messages } = res;
+	if (!prev || res.reset) return { sessionFile, nextByte, messages };
+	if (sessionFile !== prev.sessionFile)
+		return fetchSubagentTranscript(threadId, id, undefined);
+	if (nextByte === prev.nextByte) return prev;
+	return {
+		sessionFile,
+		nextByte,
+		messages: messages.length ? [...prev.messages, ...messages] : prev.messages,
+	};
+}
+
 /**
  * 一个子 agent 的会话，对话框与整页（`pages/SubagentPage.tsx`）共用。控制面已入库的子 agent 会话
  * （`<产物目录>/<id>.jsonl` 的条目）优先：有就直接展示、不再向 agent 拉取，orb 挂起时也能看；没有才用
- * `get_subagent_messages`（运行中每 2 秒重取）。`file` 指定存档（列表里的离线行）；只给 id 时取该 id 当前主会话的存档。
+ * `get_subagent_messages`（运行中每 2 秒取新增的部分）。历史补发追上快照之前不算「没有」：大会话的转录一份几十 MB，
+ * 不能因为条目还在路上就去拉。`file` 指定存档（列表里的离线行）；只给 id 时取该 id 当前主会话的存档。
  * 指定的是较早主会话的同名存档时，它与在线的同 id 子 agent 不是同一个：不取实时状态、不发控制命令（`controllable` 为假）。
  */
 export function useSubagentSession(
@@ -715,15 +746,24 @@ export function useSubagentSession(
 		() => (savedFile ? subagentMessages(entries, savedFile) : []),
 		[entries, savedFile],
 	);
+	const caughtUp = useThread(
+		threadId,
+		(s) => s.snapshotReceived && s.lastSeq >= s.snapshotLastSeq,
+	);
+	const client = useQueryClient();
+	const queryKey = ["rpc", threadId, "subagent-messages", id];
 	const msgs = useQuery({
-		queryKey: ["rpc", threadId, "subagent-messages", id],
-		enabled: local.length === 0 && controllable,
+		queryKey,
+		enabled: local.length === 0 && controllable && caughtUp,
 		refetchInterval: sub && sub.status === "started" ? 2000 : false,
 		retry: false,
 		queryFn: () =>
-			realtime.cmd(threadId, { type: "get_subagent_messages", subagentId: id }),
+			fetchSubagentTranscript(
+				threadId,
+				id,
+				client.getQueryData<SubagentTranscript>(queryKey),
+			),
 	});
-	const client = useQueryClient();
 	const [error, setError] = useState<unknown>(null);
 	const remote = msgs.data?.messages;
 	const messages = useMemo(
