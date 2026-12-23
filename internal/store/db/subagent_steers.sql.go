@@ -19,9 +19,21 @@ func (q *Queries) DeleteSubagentSteer(ctx context.Context, key string) error {
 	return err
 }
 
+const hasSubagentSteer = `-- name: HasSubagentSteer :one
+SELECT EXISTS (SELECT 1 FROM subagent_steers WHERE key = ?1)
+`
+
+func (q *Queries) HasSubagentSteer(ctx context.Context, key string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasSubagentSteer, key)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertSubagentSteer = `-- name: InsertSubagentSteer :exec
-INSERT INTO subagent_steers (key, thread_id, subagent_id, message, images, refs, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO subagent_steers (key, thread_id, subagent_id, message, images, refs, image_refs, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+ON CONFLICT (key) DO NOTHING
 `
 
 type InsertSubagentSteerParams struct {
@@ -31,6 +43,7 @@ type InsertSubagentSteerParams struct {
 	Message    string `json:"message"`
 	Images     int64  `json:"images"`
 	Refs       string `json:"refs"`
+	ImageRefs  string `json:"imageRefs"`
 	CreatedAt  int64  `json:"createdAt"`
 }
 
@@ -42,13 +55,54 @@ func (q *Queries) InsertSubagentSteer(ctx context.Context, arg InsertSubagentSte
 		arg.Message,
 		arg.Images,
 		arg.Refs,
+		arg.ImageRefs,
 		arg.CreatedAt,
 	)
 	return err
 }
 
+const listOpenSubagentSteers = `-- name: ListOpenSubagentSteers :many
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND outcome IN ('', 'removed') AND refs <> '[]' ORDER BY created_at, key
+`
+
+// Messages the subagent may still not have read, or whose withdrawal is not finished.
+func (q *Queries) ListOpenSubagentSteers(ctx context.Context, threadID string) ([]SubagentSteer, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenSubagentSteers, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubagentSteer{}
+	for rows.Next() {
+		var i SubagentSteer
+		if err := rows.Scan(
+			&i.Key,
+			&i.ThreadID,
+			&i.SubagentID,
+			&i.Message,
+			&i.Images,
+			&i.Refs,
+			&i.Revoked,
+			&i.CreatedAt,
+			&i.Outcome,
+			&i.ImageRefs,
+			&i.ResendKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubagentSteers = `-- name: ListSubagentSteers :many
-SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at FROM subagent_steers WHERE thread_id = ?1 AND subagent_id = ?2 ORDER BY created_at, key
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND subagent_id = ?2 AND outcome NOT IN ('removed', 'resent', 'returned') ORDER BY created_at, key
 `
 
 type ListSubagentSteersParams struct {
@@ -74,6 +128,9 @@ func (q *Queries) ListSubagentSteers(ctx context.Context, arg ListSubagentSteers
 			&i.Refs,
 			&i.Revoked,
 			&i.CreatedAt,
+			&i.Outcome,
+			&i.ImageRefs,
+			&i.ResendKey,
 		); err != nil {
 			return nil, err
 		}
@@ -91,7 +148,7 @@ func (q *Queries) ListSubagentSteers(ctx context.Context, arg ListSubagentSteers
 const listSubagentsSentMarked = `-- name: ListSubagentsSentMarked :many
 SELECT DISTINCT s.thread_id, s.subagent_id FROM subagent_steers AS s, json_each(s.refs) AS r
 JOIN withheld_attachments AS w ON w.ref = r.value AND w.released = 0
-WHERE w.mark IN (/*SLICE:marks*/?) ORDER BY s.thread_id, s.subagent_id
+WHERE s.outcome NOT IN ('removed', 'resent', 'returned') AND w.mark IN (/*SLICE:marks*/?) ORDER BY s.thread_id, s.subagent_id
 `
 
 type ListSubagentsSentMarkedRow struct {
@@ -134,7 +191,7 @@ func (q *Queries) ListSubagentsSentMarked(ctx context.Context, marks []string) (
 }
 
 const listUnrevokedSubagentSteers = `-- name: ListUnrevokedSubagentSteers :many
-SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at FROM subagent_steers WHERE thread_id = ?1 AND revoked = 0 AND refs <> '[]' ORDER BY created_at, key
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND revoked = 0 AND refs <> '[]' ORDER BY created_at, key
 `
 
 // Messages to subagents that carried images whose copies in the orb may still be there.
@@ -156,6 +213,9 @@ func (q *Queries) ListUnrevokedSubagentSteers(ctx context.Context, threadID stri
 			&i.Refs,
 			&i.Revoked,
 			&i.CreatedAt,
+			&i.Outcome,
+			&i.ImageRefs,
+			&i.ResendKey,
 		); err != nil {
 			return nil, err
 		}
@@ -176,5 +236,20 @@ UPDATE subagent_steers SET revoked = 1 WHERE key = ?1
 
 func (q *Queries) MarkSubagentSteerRevoked(ctx context.Context, key string) error {
 	_, err := q.db.ExecContext(ctx, markSubagentSteerRevoked, key)
+	return err
+}
+
+const setSubagentSteerOutcome = `-- name: SetSubagentSteerOutcome :exec
+UPDATE subagent_steers SET outcome = ?1, resend_key = ?2 WHERE key = ?3
+`
+
+type SetSubagentSteerOutcomeParams struct {
+	Outcome   string `json:"outcome"`
+	ResendKey string `json:"resendKey"`
+	Key       string `json:"key"`
+}
+
+func (q *Queries) SetSubagentSteerOutcome(ctx context.Context, arg SetSubagentSteerOutcomeParams) error {
+	_, err := q.db.ExecContext(ctx, setSubagentSteerOutcome, arg.Outcome, arg.ResendKey, arg.Key)
 	return err
 }

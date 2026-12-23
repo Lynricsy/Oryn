@@ -379,7 +379,7 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	ctx := context.Background()
 	if len(refs) == 0 && len(images) == 0 {
 		if typ == "steer_subagent" {
-			return frame, s.noteSteerLocked(ctx, t, frame, nil, 0, p)
+			return s.noteSteerLocked(ctx, t, frame, nil, nil, p)
 		}
 		return frame, nil
 	}
@@ -405,7 +405,7 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 		p.imageRefs = images
 	}
 	if typ == "steer_subagent" { // 它不进主会话的队列
-		return frame, s.noteSteerLocked(ctx, t, frame, refs, len(images), p)
+		return s.noteSteerLocked(ctx, t, frame, refs, images, p)
 	}
 	if len(refs) > 0 || len(images) > 0 {
 		m := sentMessage{text: strings.TrimSpace(frameText(frame)), imageRefs: images, refs: refs}
@@ -458,15 +458,20 @@ func (s *Service) recallWithheld(threadID string) {
 		return
 	}
 	t.mu.Lock()
-	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady && (!t.settled || len(t.sentRefs) > 0)
+	ready := t.agentReady() && s.orbState(t.orbID) == orbStateReady
+	pending := !t.settled || len(t.sentRefs) > 0
 	t.mu.Unlock()
 	s.go_(func(ctx context.Context) {
 		s.revokeSteered(ctx, t)
+		if !ready { // 就绪时再撤（recallFirstLocked）
+			return
+		}
+		t.recallMu.Lock()
+		defer t.recallMu.Unlock()
 		if pending {
-			t.recallMu.Lock()
-			defer t.recallMu.Unlock()
 			s.recallQueued(ctx, t)
 		}
+		s.recallSteers(ctx, t)
 	})
 }
 
@@ -494,6 +499,7 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 			t.recallMu.Lock()
 			cctx, cancel := context.WithTimeout(ctx, recallFirstTimeout)
 			s.recallQueued(cctx, t)
+			s.recallSteers(cctx, t)
 			cancel()
 			t.recallMu.Unlock()
 			t.mu.Lock()
@@ -681,7 +687,7 @@ func (s *Service) removeQueued(ctx context.Context, t *thread, id, proc, key str
 	if _, err := s.recallAsk(ctx, t, frame, proc); err != nil {
 		return err
 	}
-	if err := s.st.Q.MarkRecalledMessageRemoved(context.WithoutCancel(ctx), key); err != nil {
+	if err := s.st.Q.MarkRecalledMessageRemoved(context.WithoutCancel(ctx), db.MarkRecalledMessageRemovedParams{Key: key, Removed: 1}); err != nil {
 		slog.Warn("threads: 记录消息已移走失败", "thread", t.id, "err", err)
 	}
 	return nil
@@ -711,8 +717,18 @@ func answerLost(err error) bool {
 
 // resendRecalledLocked 重新下发撤回的消息，被受理（或明确被拒绝）后删掉记录。调用方持有 t.mu。
 func (s *Service) resendRecalledLocked(t *thread, frame []byte, p *pendingCmd) {
+	p.beforeSend = func(t *thread, _ []byte) {
+		if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 2}); err != nil {
+			slog.Warn("threads: 记录撤回的消息已补发失败", "thread", t.id, "err", err)
+		}
+	}
 	p.after = func(_ *thread, env omprpc.Envelope, _ json.RawMessage) {
-		if !undelivered(env) && env.ErrorText() != framesLostReason { // 应答没回来的留着：带同一个 key 再发不会重复执行
+		if undelivered(env) { // 确定没有执行过
+			if err := s.st.Q.MarkRecalledMessageRemoved(context.Background(), db.MarkRecalledMessageRemovedParams{Key: p.recallKey, Removed: 1}); err != nil {
+				slog.Warn("threads: 记录撤回的消息没有补发失败", "err", err)
+			}
+		}
+		if !undelivered(env) && !strings.HasSuffix(env.ErrorText(), agentExitedReason) && env.ErrorText() != framesLostReason { // 应答没回来的留着：带同一个 key 再发不会重复执行
 			s.dropRecalled(p.recallKey)
 		}
 	}
@@ -759,7 +775,7 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 		if inFlight {
 			continue
 		}
-		if r.Removed == 0 && r.Proc != proc {
+		if r.Removed != 1 && r.Proc != proc {
 			// 换了 Core 进程：旧队列没有了，那条读没读到无从知道。不重发（会重复），也不能按旧编号去动新队列
 			s.dropRecalled(r.Key)
 			s.warnOwner(t.id, s.recallUnknownNotice(ctx, r.Message))

@@ -2157,6 +2157,9 @@ type SubagentSteer struct {
 	Refs       string `json:"refs"`
 	Revoked    int64  `json:"revoked"`
 	CreatedAt  int64  `json:"createdAt"`
+	Outcome    string `json:"outcome"`
+	ImageRefs  string `json:"imageRefs"`
+	ResendKey  string `json:"resendKey"`
 }
 
 type SwapOp struct {

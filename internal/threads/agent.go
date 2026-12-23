@@ -302,6 +302,8 @@ type pendingCmd struct {
 	imageRefs []string
 	// steerKey 是给子 agent 的插话的登记（见 withheld_subagent.go）。
 	steerKey string
+	// steerResend 是补发撤回的插话时用的标识（见 resendSteer）：重发同一条不重复投递。
+	steerResend string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
 	onSendFailure func(t *thread, reason string)
 }

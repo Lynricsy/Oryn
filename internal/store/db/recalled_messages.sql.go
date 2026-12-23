@@ -83,10 +83,15 @@ func (q *Queries) ListRecalledMessages(ctx context.Context, threadID string) ([]
 }
 
 const markRecalledMessageRemoved = `-- name: MarkRecalledMessageRemoved :exec
-UPDATE recalled_messages SET removed = 1 WHERE key = ?1
+UPDATE recalled_messages SET removed = ?1 WHERE key = ?2
 `
 
-func (q *Queries) MarkRecalledMessageRemoved(ctx context.Context, key string) error {
-	_, err := q.db.ExecContext(ctx, markRecalledMessageRemoved, key)
+type MarkRecalledMessageRemovedParams struct {
+	Removed int64  `json:"removed"`
+	Key     string `json:"key"`
+}
+
+func (q *Queries) MarkRecalledMessageRemoved(ctx context.Context, arg MarkRecalledMessageRemovedParams) error {
+	_, err := q.db.ExecContext(ctx, markRecalledMessageRemoved, arg.Removed, arg.Key)
 	return err
 }

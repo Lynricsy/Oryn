@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,8 +31,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
-// 主人给真实子 agent 发带图的插话、它还没读到时又打了码（threads/withheld_subagent.go）：真实控制面、orbd 与 omp，模型端是假的。
-// 只按子 agent 的模型请求里实际出现的图片像素与消息条数判定。没有钉住的 omp 时跳过（CI 没有）。
+// 主人给真实子 agent 发了带图的插话、它还没读到时又打了码（threads/withheld_subagent.go）：真实控制面、orbd 与 omp，模型端是假的。
+// 只按子 agent 的模型请求里实际出现的图片像素与消息条数判定。ORYN_NEXT_OMP 指向还没钉住的 Core 时用它。
 
 // steerLLM 让主会话派出子 agent，每个子 agent 停在第一次请求里。
 type steerLLM struct {
@@ -77,7 +78,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &body)
 	var msgs []steerSeen
-	name, spawn, toolDone := "", "", false
+	name, spawn, toolDone, wake := "", "", false, false
 	for _, m := range body.Messages {
 		if m.Role == "tool" {
 			toolDone = true
@@ -105,6 +106,7 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if i := strings.Index(one.text, "SPAWN "); i >= 0 {
 			spawn = strings.Fields(one.text[i:])[1]
 		}
+		wake = strings.HasPrefix(one.text, "WAKE ")
 		msgs = append(msgs, one)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -126,7 +128,25 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		return
 	}
+	if wake && name == "" && body.Messages[len(body.Messages)-1].Role != "tool" && len(body.Tools) > 0 { // 主会话给收起了的子 agent 发消息：复活并开始新一轮
+		args, _ := json.Marshal(map[string]any{"path": "agent://Scout", "content": "PAUSE7", "i": "x"})
+		chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_wake", "type": "function",
+			"function": map[string]any{"name": "write", "arguments": string(args)}}}}, nil)
+		chunk(map[string]any{}, "tool_calls")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		return
+	}
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
+	if spawn != "" && name == "" && toolDone && len(body.Tools) > 0 && strings.Contains(string(raw), "BUSY") {
+		l.mu.Lock()
+		l.n["(main)"]++
+		l.mu.Unlock()
+		select { // 主会话也停在半途，好让人去停它
+		case <-l.gate("(main)"):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
 		l.last[name] = msgs
@@ -193,27 +213,37 @@ type steerRig struct {
 	id  string
 	orb string
 	att map[string]string
+	// lose 目录里有哪个命令名的文件，那条命令的应答就丢在半路。
+	lose string
 }
 
+// newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
 func newSteerRig(t *testing.T, subs string) *steerRig {
 	t.Helper()
-	omp := coretest.PinnedOmp(t, "../..")
+	omp := os.Getenv("ORYN_NEXT_OMP")
+	if omp == "" {
+		omp = coretest.PinnedOmp(t, "../..")
+	}
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	busy := strings.HasSuffix(subs, " BUSY")
+	words := subs
+	subs = strings.TrimSuffix(subs, " BUSY")
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
 	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(t.TempDir(), "omp")
+	run := "'" + omp + "' \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	// 下发的 models.yml 指向固定的出站端口：换成假模型端。启动之后还可能再下发一次，所以一直看着
 	fix := "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + srv.URL + "#' \"$f\"; }\n" +
 		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1\n"+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1\n"+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
 		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
-	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\n", 200)
-	prompt := "SPAWN " + subs
-	if subs == "main" { // 不派子 agent，停住主会话
+	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\ntask:\n  agentIdleTtlMs: 300\n", 200)
+	prompt := "SPAWN " + words
+	if subs == "main" {
 		prompt = "ASSIGN-main"
 	}
 	var created struct {
@@ -234,6 +264,9 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 			}
 			return false
 		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
+	}
+	if busy {
+		require.Eventually(t, func() bool { return r.llm.started("(main)") }, 60*time.Second, 10*time.Millisecond, "主会话没有停在半途")
 	}
 	for n := range hues {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID
@@ -271,6 +304,56 @@ func (r *steerRig) steer(sub, text string, imgs ...string) {
 	require.Equal(r.t, true, got["success"], "%v", got)
 }
 
+// outcomes 是带着 red 的插话各自的撤回结果，等到都有结果为止。
+func (r *steerRig) outcomes() (out []string) {
+	r.t.Helper()
+	require.Eventually(r.t, func() bool {
+		rows, err := r.srv.Store.DB.Query("SELECT outcome FROM subagent_steers WHERE instr(refs, ?) > 0 ORDER BY created_at, key", r.att["red"])
+		if err != nil {
+			return false
+		}
+		defer rows.Close()
+		out = nil
+		for rows.Next() {
+			var o string
+			if rows.Scan(&o) != nil || o == "" || o == "removed" {
+				return false
+			}
+			out = append(out, o)
+		}
+		return true
+	}, 90*time.Second, 10*time.Millisecond, "插话没有处理完")
+	return out
+}
+
+func (r *steerRig) redact() {
+	r.t.Helper()
+	r.withhold(r.id, []string{r.att["red"]}, []string{"m1"})
+}
+
+func (r *steerRig) loses(cmd string, on bool) {
+	r.t.Helper()
+	if on {
+		require.NoError(r.t, os.WriteFile(filepath.Join(r.lose, cmd), nil, 0o600))
+	} else {
+		require.NoError(r.t, os.Remove(filepath.Join(r.lose, cmd)))
+	}
+}
+
+// all 是模型全部请求里收到过的、含 text 的消息（逐个子 agent 取最近一次请求，它带着完整的上下文）。
+func (r *steerRig) all(text string) (out []steerSeen) {
+	r.llm.mu.Lock()
+	defer r.llm.mu.Unlock()
+	for _, ms := range r.llm.last {
+		for _, m := range ms {
+			if strings.Contains(m.text, text) {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
 // read 放行子 agent，返回它的模型最后收到的、含 text 的消息。
 func (r *steerRig) read(sub, text, until string) (out []steerSeen) {
 	r.t.Helper()
@@ -296,6 +379,341 @@ func colours(ms []steerSeen) []string {
 		out = append(out, m.images...)
 	}
 	return out
+}
+
+func TestE2ESubagentSteerRecallRealOmp(t *testing.T) {
+	t.Run("三条同文异图只撤中间那条", func(t *testing.T) {
+		r := newSteerRig(t, "Scout")
+		r.steer("Scout", "look", "green")
+		r.steer("Scout", "look", "red")
+		r.steer("Scout", "look", "blue")
+		r.redact()
+		require.Equal(t, []string{"resent"}, r.outcomes())
+		r.steer("Scout", "THE-END")
+		got := r.read("Scout", "look", "THE-END")
+		assert.Len(t, got, 3, "%v", got)
+		assert.ElementsMatch(t, []string{"green", "blue"}, colours(got))
+	})
+	t.Run("两个子 agent 各有一条同文插话", func(t *testing.T) {
+		r := newSteerRig(t, "Alpha,Beta")
+		r.steer("Alpha", "look", "red")
+		r.steer("Beta", "look", "green")
+		r.redact()
+		require.Equal(t, []string{"resent"}, r.outcomes())
+		r.steer("Alpha", "THE-END")
+		r.steer("Beta", "THE-END")
+		a, b := r.read("Alpha", "look", "THE-END"), r.read("Beta", "look", "THE-END")
+		assert.Len(t, a, 1)
+		assert.Empty(t, colours(a))
+		assert.Len(t, b, 1)
+		assert.Equal(t, []string{"green"}, colours(b))
+	})
+	t.Run("撤回时已经读走", func(t *testing.T) {
+		r := newSteerRig(t, "Scout")
+		r.steer("Scout", "look", "red")
+		r.steer("Scout", "PAUSE")
+		require.Len(t, r.read("Scout", "look", "PAUSE"), 1)
+		r.redact()
+		assert.Equal(t, []string{"taken"}, r.outcomes())
+	})
+	for _, lost := range []string{"发出", "撤回", "补发"} {
+		t.Run("丢了应答/"+lost, func(t *testing.T) {
+			r := newSteerRig(t, "Scout")
+			cmd := map[string]string{"发出": "steer_subagent", "撤回": "subagent_queue_remove", "补发": "steer_subagent"}[lost]
+			if lost == "发出" { // 发出方等不到应答：消息其实已经在排队
+				r.loses(cmd, true)
+				b, _ := json.Marshal(map[string]any{"type": "steer_subagent", "subagentId": "Scout", "message": "look",
+					"images": []any{map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch("red")), "orynRef": r.att["red"]}}})
+				require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {}))
+				time.Sleep(time.Second)
+				r.loses(cmd, false)
+			} else {
+				r.steer("Scout", "look", "red")
+				r.loses(cmd, true)
+			}
+			r.redact()
+			if lost != "发出" {
+				time.Sleep(7 * time.Second) // 至少问过两次
+				r.loses(cmd, false)
+			}
+			require.Equal(t, []string{"resent"}, r.outcomes())
+			r.steer("Scout", "THE-END")
+			got := r.read("Scout", "look", "THE-END")
+			assert.Len(t, got, 1, "%v", got)
+			assert.Empty(t, colours(got))
+		})
+	}
+	// 撤回成功、应答丢了，子 agent 随后结束：不补发给之后的会话，放回输入框
+	for _, after := range []string{"结束", "复活", "复活并在跑新一轮"} {
+		t.Run("应答丢了之后"+after, func(t *testing.T) {
+			r := newSteerRig(t, "Scout")
+			r.steer("Scout", "look", "red", "green")
+			r.loses("subagent_queue_remove", true)
+			r.redact()
+			require.Eventually(t, func() bool {
+				q := r.cmd(map[string]any{"type": "get_subagent_queue", "subagentId": "Scout"})["data"].(map[string]any)
+				return len(q["steering"].([]any)) == 0
+			}, 10*time.Second, 10*time.Millisecond, "没有撤回")
+			close(r.llm.gate("Scout"))
+			r.ended("Scout")
+			if after != "结束" {
+				r.revive("Scout")
+			}
+			if after == "复活并在跑新一轮" {
+				r.cmd(map[string]any{"type": "prompt", "message": "WAKE Scout"})
+				require.Eventually(t, func() bool { return len(r.all("PAUSE7")) > 0 }, 30*time.Second, 10*time.Millisecond, "复活的子 agent 没有开始新一轮")
+				r.steer("Scout", "THE-END")
+			}
+			r.loses("subagent_queue_remove", false)
+			require.Equal(t, []string{"returned"}, r.outcomes())
+			r.returned("look", "green")
+			if after == "复活并在跑新一轮" {
+				var key string
+				require.NoError(t, r.srv.Store.DB.QueryRow("SELECT key FROM subagent_steers WHERE outcome = 'returned'").Scan(&key))
+				d := r.cmd(map[string]any{"type": "subagent_queue_remove", "subagentId": "Scout", "messageId": key})["data"].(map[string]any)
+				assert.Equal(t, "removed", d["status"])
+				assert.NotEmpty(t, d["currentInstance"], "复活的会话应当在跑")
+				assert.NotEqual(t, d["instance"], d["currentInstance"])
+				assert.NotContains(t, d, "text")
+				assert.NotContains(t, d, "images")
+				close(r.llm.gate("Scout/PAUSE7"))
+				require.Eventually(t, func() bool { return len(r.all("THE-END")) > 0 }, 30*time.Second, 10*time.Millisecond, "复活的子 agent 没有读到之后的消息")
+			}
+			time.Sleep(500 * time.Millisecond)
+			assert.Empty(t, r.all("look"), "子 agent 收到了")
+		})
+	}
+	t.Run("子 agent 已经结束", func(t *testing.T) {
+		r := newSteerRig(t, "Scout")
+		r.steer("Scout", "look", "red")
+		close(r.llm.gate("Scout"))
+		r.ended("Scout")
+		r.redact()
+		assert.Equal(t, []string{"unknown"}, r.outcomes())
+		r.revive("Scout")
+		assert.Len(t, r.all("look"), 1, "没有重发")
+	})
+	t.Run("命令的应答", func(t *testing.T) {
+		r := newSteerRig(t, "Scout")
+		steer := func(more map[string]any) map[string]any {
+			f := map[string]any{"type": "steer_subagent", "subagentId": "Scout", "message": "look"}
+			for k, v := range more {
+				f[k] = v
+			}
+			return r.cmd(f)
+		}
+		remove := func(id string) map[string]any {
+			return r.cmd(map[string]any{"type": "subagent_queue_remove", "subagentId": "Scout", "messageId": id})["data"].(map[string]any)
+		}
+		r.steer("Scout", "look", "red")
+		r.steer("Scout", "look", "blue")
+		q := r.cmd(map[string]any{"type": "get_subagent_queue", "subagentId": "Scout"})["data"].(map[string]any)["steering"].([]any)
+		id := func(i int) string { return q[i].(map[string]any)["orynMessageId"].(string) }
+		first := remove(id(0))
+		assert.Equal(t, "removed", first["status"])
+		assert.Equal(t, first["instance"], first["currentInstance"])
+		assert.Equal(t, first, remove(id(0)))
+		assert.Equal(t, "unknown", remove("s0")["status"])
+		assert.Equal(t, true, steer(map[string]any{"orynInstance": first["instance"]})["success"])
+		refused := steer(map[string]any{"orynInstance": "another"})
+		assert.Equal(t, false, refused["success"])
+		assert.Equal(t, "subagent_changed", refused["code"])
+		r.steer("Scout", "PAUSE")
+		got := r.read("Scout", "look", "PAUSE")
+		assert.Len(t, got, 2)
+		assert.Equal(t, []string{"blue"}, colours(got))
+		assert.Equal(t, "taken", remove(id(1))["status"])
+		assert.Equal(t, "removed", remove(id(0))["status"])
+		close(r.llm.gate("Scout/PAUSE"))
+	})
+}
+
+// 撤回之后立刻重启控制面，以及应答还没回来就重启：用同一个标识接着问，恰好补发一次。
+func TestE2ESubagentSteerRecallThenRestartRealOmp(t *testing.T) {
+	run := func(t *testing.T, lose bool, delay time.Duration) {
+		r := newSteerRig(t, "Scout")
+		r.steer("Scout", "look", "red", "green")
+		if lose {
+			r.loses("subagent_queue_remove", true)
+		}
+		r.redact()
+		time.Sleep(delay)
+		r.restart()
+		if lose {
+			time.Sleep(3 * time.Second)
+			r.loses("subagent_queue_remove", false)
+		}
+		require.Equal(t, []string{"resent"}, r.outcomes())
+		r.steer("Scout", "THE-END")
+		got := r.read("Scout", "look", "THE-END")
+		assert.Len(t, got, 1, "%v", got)
+		assert.Equal(t, []string{"green"}, colours(got))
+	}
+	for _, d := range []time.Duration{0, time.Millisecond, 3 * time.Millisecond, 6 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond, 50 * time.Millisecond} {
+		t.Run(d.String(), func(t *testing.T) { run(t, false, d) })
+	}
+	t.Run("应答丢了", func(t *testing.T) { run(t, true, time.Second) })
+}
+
+// ended 等子 agent 结束（之后会被收起）。
+func (r *steerRig) ended(sub string) {
+	r.t.Helper()
+	require.Eventually(r.t, func() bool {
+		return r.cmd(map[string]any{"type": "steer_subagent", "subagentId": sub, "message": "ping"})["success"] != true
+	}, 60*time.Second, 200*time.Millisecond, "子 agent 没有结束")
+	time.Sleep(time.Second) // agentIdleTtlMs 之后收起
+}
+
+func (r *steerRig) revive(sub string) {
+	r.t.Helper()
+	got := r.cmd(map[string]any{"type": "revive_subagent", "agentId": sub})
+	require.Equal(r.t, map[string]any{"ok": true}, got["data"], "%v", got)
+}
+
+// returned 核对放回输入框的那一份：有原来的文字与没被禁的附件，没有被禁的图。
+func (r *steerRig) returned(text, keep string) {
+	r.t.Helper()
+	var d apigen.ComposerDraft
+	r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+	require.Len(r.t, d.Conflicts, 1)
+	assert.Equal(r.t, text, d.Conflicts[0].Text)
+	assert.Contains(r.t, d.Conflicts[0].State, r.att[keep])
+	assert.NotContains(r.t, d.Conflicts[0].State, r.att["red"])
+}
+
+// 撤回与停止交错：不误停、不重复投递，说撤回了的模型一定没收到。
+func TestE2ESubagentSteerRecallWhileStoppingRealOmp(t *testing.T) {
+	run := func(t *testing.T, stop func(r *steerRig) map[string]any, before bool, delay time.Duration) {
+		r := newSteerRig(t, "Scout BUSY")
+		r.steer("Scout", "look", "red")
+		r.steer("Scout", "other", "green")
+		done := make(chan map[string]any, 1)
+		if before {
+			done <- stop(r)
+			time.Sleep(delay)
+		} else {
+			go func() { time.Sleep(delay); done <- stop(r) }()
+		}
+		r.redact()
+		outcome := r.outcomes()[0]
+		stopped := <-done
+		recalled := outcome == "resent" || outcome == "returned"
+		time.Sleep(300 * time.Millisecond)
+		alive := r.cmd(map[string]any{"type": "steer_subagent", "subagentId": "Scout", "message": "THE-END"})["success"] == true
+		if alive {
+			r.read("Scout", "look", "THE-END")
+		} else {
+			time.Sleep(time.Second)
+		}
+		r.llm.mu.Lock()
+		defer r.llm.mu.Unlock()
+		looks, reds, greens := 0, 0, 0
+		for _, m := range r.llm.last["Scout"] {
+			if strings.Contains(m.text, "look") {
+				looks++
+			}
+			for _, c := range m.images {
+				if c == "red" {
+					reds++
+				} else {
+					greens++
+				}
+			}
+		}
+		t.Logf("停止应答 success=%v code=%v error=%v；子 agent 还在=%v 结果=%v；look %d 条，红 %d 绿 %d", stopped["success"], stopped["code"], stopped["error"], alive, outcome, looks, reds, greens)
+		assert.LessOrEqual(t, looks, 1, "重复投递")
+		if recalled {
+			assert.Zero(t, reds, "说撤回了，模型却收到了")
+		}
+		if outcome == "returned" {
+			assert.Zero(t, looks, "放回了输入框，却又送到了")
+		}
+		if alive {
+			assert.Equal(t, 1, looks)
+			assert.Equal(t, 1, greens)
+			assert.True(t, recalled, "子 agent 一直没读，应当撤得回")
+		}
+	}
+	turn := func(r *steerRig) any {
+		return r.cmd(map[string]any{"type": "get_state"})["data"].(map[string]any)["orynTurn"]
+	}
+	abort := func(r *steerRig) map[string]any {
+		id := turn(r)
+		assert.NotEmpty(r.t, id, "主会话应当在回合里")
+		return r.cmd(map[string]any{"type": "abort", "orynTurn": id})
+	}
+	for _, d := range []time.Duration{0, 2 * time.Millisecond, 5 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond} {
+		t.Run("同时停主线程/"+d.String(), func(t *testing.T) { run(t, abort, false, d) })
+		t.Run("同时停子 agent/"+d.String(), func(t *testing.T) {
+			run(t, func(r *steerRig) map[string]any {
+				return r.cmd(map[string]any{"type": "cancel_subagent", "subagentId": "Scout"})
+			}, false, d)
+		})
+	}
+	t.Run("先停了主线程", func(t *testing.T) { run(t, abort, true, 500*time.Millisecond) })
+	t.Run("停的是已经过去的回合", func(t *testing.T) {
+		run(t, func(r *steerRig) map[string]any {
+			got := r.cmd(map[string]any{"type": "abort", "orynTurn": "gone"})
+			assert.Equal(r.t, false, got["success"], "%v", got)
+			assert.NotNil(r.t, turn(r), "主会话被误停")
+			return got
+		}, false, 0)
+	})
+}
+
+// 撤回与子 agent 读取同时发生：同文三条，只给中间那张打码。每条恰好收到一次；中间那条要么撤回了（没有图），要么被读走（有图、登记为收不回来）。
+func TestE2ESubagentSteerRecallRacesReadRealOmp(t *testing.T) {
+	r := newSteerRig(t, "Scout")
+	gate := "Scout"
+	read, recalled := 0, 0
+	for i := range 40 {
+		look, pause := fmt.Sprintf("look%d.", i), fmt.Sprintf("PAUSE%d", i)
+		r.att["red"] = r.upload("red.png", r.id, swatch("red")).ID
+		r.steer("Scout", look, "green")
+		r.steer("Scout", look, "red")
+		r.steer("Scout", look, "blue")
+		r.steer("Scout", pause)
+		done := make(chan struct{})
+		go func() {
+			time.Sleep(time.Duration(rand.IntN(12000)) * time.Microsecond)
+			close(r.llm.gate(gate))
+			close(done)
+		}()
+		time.Sleep(time.Duration(rand.IntN(15000)) * time.Microsecond)
+		r.withhold(r.id, []string{r.att["red"]}, []string{fmt.Sprintf("m%d", i)})
+		<-done
+		outcome := r.outcomes()[0]
+		time.Sleep(200 * time.Millisecond)
+		next := pause + "0000"
+		r.steer("Scout", next)
+		close(r.llm.gate("Scout/" + pause))
+		gate = "Scout/" + next
+		var seen []steerSeen
+		require.Eventually(t, func() bool {
+			r.llm.mu.Lock()
+			defer r.llm.mu.Unlock()
+			seen = nil
+			paused := false
+			for _, m := range r.llm.last["Scout"] {
+				paused = paused || strings.Contains(m.text, next)
+				if strings.Contains(m.text, look) {
+					seen = append(seen, m)
+				}
+			}
+			return paused
+		}, 60*time.Second, 5*time.Millisecond, "第 %d 轮没有读到", i)
+		require.Len(t, seen, 3, "第 %d 轮：%v", i, seen)
+		require.Contains(t, []string{"resent", "taken"}, outcome)
+		if outcome == "resent" {
+			recalled++
+			assert.ElementsMatch(t, []string{"green", "blue"}, colours(seen), "第 %d 轮说撤回了", i)
+		} else {
+			read++
+			assert.ElementsMatch(t, []string{"green", "red", "blue"}, colours(seen), "第 %d 轮说收不回来", i)
+		}
+	}
+	t.Logf("被读走 %d 次，撤回 %d 次", read, recalled)
+	close(r.llm.gate(gate))
 }
 
 // 发出之后、读到之前打码：钉住的 Core 收不回来，要如实说出发给了谁，orb 里的副本删掉；读到之前接口列得出这条插话，读到之后转录里的

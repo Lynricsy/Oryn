@@ -6,21 +6,41 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 主人给子 agent 的插话（steer_subagent）进的是子 agent 自己的队列，Core 还没有查询与撤回它的命令（主会话的 get_queue 看不到）：
-// 写出之后又打的码拦不住它。每条插话写出时登记在 subagent_steers，之后据此
+// 主人给子 agent 的插话（steer_subagent）进的是子 agent 自己的队列，主会话的 get_queue 看不到。每条写出时登记在 subagent_steers，
+// 登记的 key 随命令交给 Core（orynMessageId），全局唯一、不复用。之后据此
 //   - 在子 agent 的页面上显示发出了、还没读到的；
-//   - 打码完成时告诉主人哪些子 agent 已经收到没遮的版本，并删掉 orb 里的副本。
+//   - 又有打码时按 key 一步撤回（subagent_queue_remove）：撤回了的去掉不可发送的图，补发给原来那个会话；会话已经不在的放回输入框，
+//     不发给同名的新会话；读到了的、无法确认的、Core 不支持的，如实告诉主人；并删掉 orb 里的副本。
 
-// noteSteerLocked 登记一条正要写出的插话。登记不上就不发：之后打码时会漏掉它。调用方持有 t.mu。
-func (s *Service) noteSteerLocked(ctx context.Context, t *thread, frame []byte, refs []string, images int, p *pendingCmd) error {
-	if p == nil || p.steerKey != "" { // 没写出去、重新下发的已经登记过
-		return nil
+const (
+	steerIDKey       = "orynMessageId"
+	steerInstanceKey = "orynInstance"
+	// steerAskTimeout 是撤回途中问 Core 一次等多久；steerAskFor 是应答一直没回来时总共问多久，之后留到下次就绪。
+	steerAskTimeout = 5 * time.Second
+	steerAskFor     = time.Minute
+
+	steerRemoved     = "removed"
+	steerResent      = "resent"
+	steerReturned    = "returned"
+	steerTaken       = "taken"
+	steerUnknown     = "unknown"
+	steerUnsupported = "unsupported"
+)
+
+// noteSteerLocked 登记一条正要写出的插话，返回带着标识的帧。登记不上就不发：之后打码时会漏掉它。调用方持有 t.mu。
+func (s *Service) noteSteerLocked(ctx context.Context, t *thread, frame []byte, refs, images []string, p *pendingCmd) ([]byte, error) {
+	if p == nil {
+		return frame, nil
+	}
+	if p.steerKey != "" { // 没写出去、重新下发的已经登记过
+		return setFrameKeys(frame, map[string]any{steerIDKey: p.steerKey})
 	}
 	var h struct {
 		SubagentID string `json:"subagentId"`
@@ -29,14 +49,21 @@ func (s *Service) noteSteerLocked(ctx context.Context, t *thread, frame []byte, 
 	if refs == nil {
 		refs = []string{}
 	}
+	if images == nil {
+		images = []string{}
+	}
 	list, _ := json.Marshal(refs)
-	key := ids.New("ste")
+	each, _ := json.Marshal(images)
+	key := p.steerResend
+	if key == "" {
+		key = ids.New("ste")
+	}
 	if err := s.st.Q.InsertSubagentSteer(ctx, db.InsertSubagentSteerParams{Key: key, ThreadID: t.id, SubagentID: h.SubagentID,
-		Message: frameText(frame), Images: int64(images), Refs: string(list), CreatedAt: s.now()}); err != nil {
-		return err
+		Message: frameText(frame), Images: int64(len(images)), Refs: string(list), ImageRefs: string(each), CreatedAt: s.now()}); err != nil {
+		return nil, err
 	}
 	p.steerKey = key
-	return nil
+	return setFrameKeys(frame, map[string]any{steerIDKey: key})
 }
 
 // dropSteer 删掉没被受理的插话的登记：子 agent 不会读到它。
@@ -81,28 +108,200 @@ func steerRefs(r db.SubagentSteer) (refs []string) {
 	return refs
 }
 
-// tellSteered 在副本 child 的打码登记之后，找出已经收到没遮版本的子 agent：返回本线程的，别的线程（fork 的另一边）里的在那边提醒。
+// tellSteered 在副本 child 的打码登记之后，找出收到过没遮版本的子 agent：返回本线程的，由标注的页面当场提示；收不收得回来由
+// recallSteers 在各自的对话里说明，agent 不在线的先说明稍后再试。
 func (s *Service) tellSteered(ctx context.Context, threadID, child string) ([]string, error) {
 	rows, err := s.st.Q.ListSubagentsSentMarked(ctx, []string{copyMark + child, unsureMark + copyMark + child})
 	if err != nil {
 		return nil, err
 	}
-	others := map[string][]string{}
 	var here []string
+	offline := map[string][]string{}
 	for _, r := range rows {
-		others[r.ThreadID] = append(others[r.ThreadID], r.SubagentID)
 		if r.ThreadID == threadID {
 			here = append(here, r.SubagentID)
 		}
+		if !s.agentOnline(r.ThreadID) {
+			offline[r.ThreadID] = append(offline[r.ThreadID], r.SubagentID)
+		}
 	}
-	for id, subs := range others {
-		format := "刚打码的图片，没有遮住的版本之前已随插话发给子 agent：%s。发给子 agent 的收不回来。"
+	for id, subs := range offline {
+		format := "刚打码的图片，没有遮住的版本之前发给了子 agent %s。agent 现在不在线，恢复后会尝试撤回，并在这里说明结果。"
 		if s.ownerLanguage(ctx) == apigen.En {
-			format = "An unredacted version of the image you just redacted was already sent to subagent %s. Messages sent to subagents can't be taken back."
+			format = "An unredacted version of the image you just redacted was sent to subagent %s earlier. The agent is offline; Oryn will try to take it back once it is online again and report the result here."
 		}
 		s.warnOwner(id, fmt.Sprintf(format, strings.Join(subs, ", ")))
 	}
 	return here, nil
+}
+
+func (s *Service) agentOnline(threadID string) bool {
+	s.mu.Lock()
+	t := s.threads[threadID]
+	s.mu.Unlock()
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.agentReady() && s.orbState(t.orbID) == orbStateReady
+}
+
+// recallSteers 撤回子 agent 还没读到、带着不可发送版本的插话，并接着做上次没做完的。调用方持有 t.recallMu，agent 就绪。
+func (s *Service) recallSteers(ctx context.Context, t *thread) {
+	rows, err := s.st.Q.ListOpenSubagentSteers(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取给子 agent 的插话失败", "thread", t.id, "err", err)
+		return
+	}
+	for _, r := range rows {
+		held, err := s.st.Q.ListWithheldAmong(ctx, steerRefs(r))
+		if err != nil {
+			slog.Warn("threads: 重新判定给子 agent 的插话失败", "thread", t.id, "err", err)
+			return
+		}
+		if len(held) == 0 && r.Outcome == "" {
+			continue
+		}
+		if !s.recallSteer(ctx, t, r, held) {
+			return // agent 断开或在退出：其余的也问不到，下次就绪再来
+		}
+	}
+}
+
+// steerRemoval 是 subagent_queue_remove 的应答。
+type steerRemoval struct {
+	Status          string            `json:"status"`
+	Instance        string            `json:"instance"`
+	CurrentInstance string            `json:"currentInstance"`
+	Text            *string           `json:"text"` // 没有：内容已经丢掉，不能补发
+	Images          []json.RawMessage `json:"images"`
+}
+
+// recallSteer 撤回一条插话并处理结果，返回是否有了结果。没有结果的留着登记，之后用同一个标识再问，Core 的回答相同。
+func (s *Service) recallSteer(ctx context.Context, t *thread, r db.SubagentSteer, held []string) bool {
+	frame, _ := json.Marshal(map[string]string{"type": "subagent_queue_remove", "subagentId": r.SubagentID, "messageId": r.Key})
+	data, err := s.askSteer(ctx, t, frame, "")
+	var d steerRemoval
+	switch {
+	case err == nil:
+		_ = json.Unmarshal(data, &d)
+	case answerLost(err) || agentGone(err):
+		slog.Warn("threads: 还不知道给子 agent 的插话撤回了没有", "thread", t.id, "subagent", r.SubagentID, "err", err)
+		return false
+	default: // 旧 Core：Unknown command
+		slog.Info("threads: 给子 agent 的插话不能撤回", "thread", t.id, "subagent", r.SubagentID, "err", err)
+		d.Status = steerUnsupported
+	}
+	if d.Status != steerRemoved {
+		if r.Outcome == steerRemoved { // 上次确实撤回了，Core 重启后不记得：原来的会话也不在了
+			if sent, err := s.st.Q.HasSubagentSteer(ctx, r.ResendKey); err == nil && !sent {
+				return s.returnSteer(ctx, t, r)
+			}
+			// 去掉图的那条已经发出去了，只是没等到应答
+			s.warnOwner(t.id, s.recallUnknownNotice(ctx, r.Message))
+			return s.settleSteer(ctx, t, r, steerResent, r.ResendKey)
+		}
+		if d.Status != steerTaken && d.Status != steerUnsupported {
+			d.Status = steerUnknown
+		}
+		s.warnOwner(t.id, s.steerNotice(ctx, r, d.Status, held))
+		return s.settleSteer(ctx, t, r, d.Status, "")
+	}
+	if r.ResendKey == "" {
+		r.ResendKey = ids.New("ste")
+	}
+	// 先记下已经撤回、补发用哪个标识：中途退出后接着用同一个，不会补发两次
+	if !s.settleSteer(ctx, t, r, steerRemoved, r.ResendKey) {
+		return false
+	}
+	if d.Text == nil || d.CurrentInstance != d.Instance {
+		return s.returnSteer(ctx, t, r)
+	}
+	return s.resendSteer(ctx, t, r, d, held)
+}
+
+// resendSteer 把撤回的插话去掉不可发送的内容，补发给原来那个会话；Core 在交给它之前核对，会话换了即拒收。
+func (s *Service) resendSteer(ctx context.Context, t *thread, r db.SubagentSteer, d steerRemoval, held []string) bool {
+	var refs []string
+	_ = json.Unmarshal([]byte(r.ImageRefs), &refs)
+	unclear := len(d.Images) != len(refs)
+	m := map[string]any{"type": "steer_subagent", "subagentId": r.SubagentID, "message": r.Message, steerInstanceKey: d.Instance}
+	if len(d.Images) > 0 {
+		imgs := make([]map[string]json.RawMessage, len(d.Images))
+		for i, raw := range d.Images {
+			if json.Unmarshal(raw, &imgs[i]) != nil {
+				imgs[i] = map[string]json.RawMessage{}
+			}
+			if !unclear {
+				imgs[i][imageRefKey], _ = json.Marshal(refs[i])
+			}
+		}
+		m["images"] = imgs
+	}
+	frame, _ := json.Marshal(m)
+	out, note := s.stripHeld(ctx, frame, held, unclear)
+	_, err := s.askSteer(ctx, t, out, r.ResendKey)
+	switch {
+	case err == nil:
+		s.warnOwner(t.id, note)
+		return s.settleSteer(ctx, t, r, steerResent, r.ResendKey)
+	case answerLost(err) || agentGone(err):
+		return false
+	}
+	slog.Info("threads: 撤回的插话没有补发", "thread", t.id, "subagent", r.SubagentID, "err", err)
+	return s.returnSteer(ctx, t, r)
+}
+
+// returnSteer 把撤回了、原来的会话已经不在的插话放回输入框。
+func (s *Service) returnSteer(ctx context.Context, t *thread, r db.SubagentSteer) bool {
+	return s.returnToComposer(ctx, t.id, r.Message, steerRefs(r), r.SubagentID) && s.settleSteer(ctx, t, r, steerReturned, "")
+}
+
+func (s *Service) settleSteer(ctx context.Context, t *thread, r db.SubagentSteer, outcome, resend string) bool {
+	err := s.st.Q.SetSubagentSteerOutcome(context.WithoutCancel(ctx), db.SetSubagentSteerOutcomeParams{Key: r.Key, Outcome: outcome, ResendKey: resend})
+	if err != nil {
+		slog.Error("threads: 记录插话的撤回结果失败", "thread", t.id, "err", err)
+	}
+	return err == nil
+}
+
+// askSteer 问 Core 一步，应答丢失时原样再问：按标识撤回、按标识补发重复执行结果相同。每次只等一小会儿，子 agent 随时会读到。
+func (s *Service) askSteer(ctx context.Context, t *thread, frame []byte, resend string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, steerAskFor)
+	defer cancel()
+	t.mu.Lock()
+	proc := t.rxProc
+	t.mu.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		once, stop := context.WithTimeout(ctx, steerAskTimeout)
+		_, data, err := s.callWith(once, t, frame, &pendingCmd{recall: true, unattended: true, proc: proc, steerResend: resend})
+		stop()
+		if err == nil || !answerLost(err) {
+			return data, err
+		}
+	}
+}
+
+// steerNotice 说明一条插话为什么收不回来。
+func (s *Service) steerNotice(ctx context.Context, r db.SubagentSteer, outcome string, held []string) string {
+	names := make([]string, len(held))
+	for i, ref := range held {
+		names[i] = s.heldName(ctx, ref)
+	}
+	en := s.ownerLanguage(ctx) == apigen.En
+	format := map[string][2]string{
+		steerTaken:       {"子 agent %s 已经读到了没有遮住的图片，收不回来：%s", "Subagent %s has already read the unredacted image; it can't be taken back: %s"},
+		steerUnknown:     {"没有遮住的图片之前发给了子 agent %s，它可能已经读到，无法确认撤回：%s", "The unredacted image was sent to subagent %s earlier. It may have been read already; the withdrawal can't be confirmed: %s"},
+		steerUnsupported: {"没有遮住的图片之前发给了子 agent %s，这台 agent 的版本不能撤回：%s", "The unredacted image was sent to subagent %s earlier. This agent version can't take it back: %s"},
+	}[outcome]
+	if en {
+		return fmt.Sprintf(format[1], r.SubagentID, strings.Join(names, ", "))
+	}
+	return fmt.Sprintf(format[0], r.SubagentID, strings.Join(names, "、"))
 }
 
 // SubagentSteers 列出主人给一个子 agent 发过的插话。

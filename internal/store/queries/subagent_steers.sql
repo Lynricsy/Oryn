@@ -1,12 +1,23 @@
 -- name: InsertSubagentSteer :exec
-INSERT INTO subagent_steers (key, thread_id, subagent_id, message, images, refs, created_at)
-VALUES (@key, @thread_id, @subagent_id, @message, @images, @refs, @created_at);
+INSERT INTO subagent_steers (key, thread_id, subagent_id, message, images, refs, image_refs, created_at)
+VALUES (@key, @thread_id, @subagent_id, @message, @images, @refs, @image_refs, @created_at)
+ON CONFLICT (key) DO NOTHING;
+
+-- Messages the subagent may still not have read, or whose withdrawal is not finished.
+-- name: ListOpenSubagentSteers :many
+SELECT * FROM subagent_steers WHERE thread_id = @thread_id AND outcome IN ('', 'removed') AND refs <> '[]' ORDER BY created_at, key;
+
+-- name: HasSubagentSteer :one
+SELECT EXISTS (SELECT 1 FROM subagent_steers WHERE key = @key);
+
+-- name: SetSubagentSteerOutcome :exec
+UPDATE subagent_steers SET outcome = @outcome, resend_key = @resend_key WHERE key = @key;
 
 -- name: DeleteSubagentSteer :exec
 DELETE FROM subagent_steers WHERE key = @key;
 
 -- name: ListSubagentSteers :many
-SELECT * FROM subagent_steers WHERE thread_id = @thread_id AND subagent_id = @subagent_id ORDER BY created_at, key;
+SELECT * FROM subagent_steers WHERE thread_id = @thread_id AND subagent_id = @subagent_id AND outcome NOT IN ('removed', 'resent', 'returned') ORDER BY created_at, key;
 
 -- Messages to subagents that carried images whose copies in the orb may still be there.
 -- name: ListUnrevokedSubagentSteers :many
@@ -19,4 +30,4 @@ UPDATE subagent_steers SET revoked = 1 WHERE key = @key;
 -- name: ListSubagentsSentMarked :many
 SELECT DISTINCT s.thread_id, s.subagent_id FROM subagent_steers AS s, json_each(s.refs) AS r
 JOIN withheld_attachments AS w ON w.ref = r.value AND w.released = 0
-WHERE w.mark IN (sqlc.slice('marks')) ORDER BY s.thread_id, s.subagent_id;
+WHERE s.outcome NOT IN ('removed', 'resent', 'returned') AND w.mark IN (sqlc.slice('marks')) ORDER BY s.thread_id, s.subagent_id;
