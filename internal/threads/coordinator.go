@@ -448,7 +448,7 @@ func (s *Service) RefreshAgentTo(ctx context.Context, threadID, variant string) 
 	s.refreshLocked(t, "agent variant")
 }
 
-// becomingLocked 报告线程在途的启动会用 variant，或最近一次启动已报回 variant 且进程还在启动或已接上流。启动还没取
+// becomingLocked 报告线程在途的启动会用 variant，或最近一次启动已报回 variant 且进程还在启动、流还在路上或已接上。启动还没取
 // AgentProfile 时也算：它随后取到的就是调用方刚设好的变体；恰好在那之前取走旧变体的，应答到达后由下一次重试停掉。
 // 调用方持有 t.mu。
 func (t *thread) becomingLocked(variant string) bool {
@@ -458,8 +458,9 @@ func (t *thread) becomingLocked(variant string) bool {
 	if !t.variantKnown || t.variant != variant {
 		return false
 	}
-	// 已报 ready 却没有流：进程多半已经不在，照常停掉重来
-	return t.agentStatus == apigen.AgentStatusStarting || (t.agentStatus == apigen.AgentStatusReady && t.agent != nil)
+	// ready 之后流断了没再接上：进程多半已经不在，照常停掉重来；从没接上过的是 ready 先到、流还在路上
+	return t.agentStatus == apigen.AgentStatusStarting ||
+		(t.agentStatus == apigen.AgentStatusReady && (t.agent != nil || !t.streamSeen))
 }
 
 // CoordinatorModelUpdate 描述全局助手主线的一次模型或思考档位同步变更。

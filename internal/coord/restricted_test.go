@@ -162,23 +162,50 @@ func TestRestrictedSlowStart(t *testing.T) {
 		return known
 	}, 10*time.Second, 20*time.Millisecond)
 
-	arrived, release := e.orbs.GateCall("agent.start")
+	arrived, release := e.orbs.GateStart(string(apigen.AgentVariantMainRestricted))
 	e.c.PostFinding(e.ctx, restrictedFinding("T1"))
-	require.True(t, fa.fireLast())
-	require.Eventually(t, func() bool { return e.th.AgentCold(e.ctx, main.ID) }, 10*time.Second, 5*time.Millisecond, "完整表的 agent 先停")
-	require.True(t, fa.fireLast(), "重查")
-	<-arrived
+	// 完整表的 agent 停下之后，由重查（或停止期间排进来的命令）拉起受限的；一直重查到启动在途
+	deadline := time.After(15 * time.Second)
+	for waiting := true; waiting; {
+		fa.fireLast()
+		select {
+		case <-arrived:
+			waiting = false
+		case <-deadline:
+			t.Fatal("受限的 agent 没有开始启动")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	before := len(e.orbs.Calls())
 	for range 3 {
 		require.True(t, fa.fireLast(), "启动在途时仍按间隔重查")
 	}
+	// 已报 ready、流还没接上时也一样
+	ready, attach := e.orbs.GateStream()
 	release()
+	select {
+	case <-ready:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("受限的 agent 没有报 ready：%v", e.orbs.Calls())
+	}
+	require.Eventually(t, func() bool {
+		var status apigen.AgentStatus
+		err := e.th.Subscribe(e.ctx, main.ID, func(snap threads.Snapshot) { status = snap.Agent.Status })
+		return err == nil && status == apigen.AgentStatusReady
+	}, 10*time.Second, 5*time.Millisecond)
+	for range 3 {
+		require.True(t, fa.fireLast(), "接流之前仍按间隔重查")
+	}
+	attach()
 	text := waitSent(t, e, fa, sent)
 	assert.True(t, strings.HasPrefix(text, researchHeader), text)
-	assert.Equal(t, 1, countCalls(e.orbs.Calls(), "agent.stop"), "只停过完整表的那个")
+	after := e.orbs.Calls()[before:]
+	assert.Zero(t, countCalls(after, "agent.stop"), "启动中的受限 agent 没有再被停掉：%v", after)
+	assert.Zero(t, countCalls(after, "agent.start"), "也没有重新启动：%v", after)
 	starts := e.orbs.Starts(main.ID)
-	require.Len(t, starts, 2, "受限的 agent 只启动一次")
-	require.NotNil(t, starts[1].Variant)
-	assert.Equal(t, apigen.AgentVariantMainRestricted, *starts[1].Variant)
+	last := starts[len(starts)-1]
+	require.NotNil(t, last.Variant)
+	assert.Equal(t, apigen.AgentVariantMainRestricted, *last.Variant)
 }
 
 func TestRestrictedRejectsWriteTools(t *testing.T) {

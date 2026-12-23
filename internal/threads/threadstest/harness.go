@@ -124,6 +124,37 @@ type callGate struct {
 	once    sync.Once
 }
 
+const streamGate = "agent stream"
+
+// GateStream 让之后的 agent 先报 ready、等 release 才打开流（两者在 link 上各走各的，真实环境里先后不定）；
+// arrived 在 ready 发出后关闭。
+func (o *Orbs) GateStream() (arrived <-chan struct{}, release func()) { return o.GateCall(streamGate) }
+
+// waitGate 在 name 有闸门时执行 before，再等放行；没有闸门时返回假。
+func (d *Orbd) waitGate(name string, before func()) bool {
+	d.o.mu.Lock()
+	g := d.o.gates[name]
+	d.o.mu.Unlock()
+	if g == nil {
+		return false
+	}
+	before()
+	g.once.Do(func() { close(g.arrived) })
+	select {
+	case <-g.release:
+	case <-d.ctx.Done():
+	}
+	return true
+}
+
+// startGate 是只拦某个启动变体的闸门名。
+func startGate(variant string) string { return "agent.start:" + variant }
+
+// GateStart 同 GateCall("agent.start")，但只拦以 variant 新起进程的启动：别的变体、以及打到已在跑的 agent 的幂等启动照常。
+func (o *Orbs) GateStart(variant string) (arrived <-chan struct{}, release func()) {
+	return o.GateCall(startGate(variant))
+}
+
 // GateCall 让 fake orbd 下一次（及之后每次）收到 method 时阻塞到 release 被调用；arrived 在第一次到达时关闭。
 // release 之后闸门移除。
 func (o *Orbs) GateCall(method string) (arrived <-chan struct{}, release func()) {
@@ -1098,6 +1129,19 @@ func (d *Orbd) onRequest(ctx context.Context, method string, params json.RawMess
 	d.requests.Add(1)
 	d.mu.Unlock()
 	defer d.requests.Done()
+	fresh := "" // 这次 agent.start 会新起进程时，它的启动变体闸门名
+	if method == "agent.start" {
+		var p struct {
+			ThreadID string `json:"threadId"`
+			Variant  string `json:"variant"`
+		}
+		_ = json.Unmarshal(params, &p)
+		d.mu.Lock()
+		if d.agents[p.ThreadID] == nil {
+			fresh = startGate(p.Variant)
+		}
+		d.mu.Unlock()
+	}
 	d.o.mu.Lock()
 	d.o.calls = append(d.o.calls, method)
 	if d.o.orbCalls == nil {
@@ -1105,6 +1149,9 @@ func (d *Orbd) onRequest(ctx context.Context, method string, params json.RawMess
 	}
 	d.o.orbCalls[d.orbID] = append(d.o.orbCalls[d.orbID], method)
 	g := d.o.gates[method]
+	if g == nil && fresh != "" {
+		g = d.o.gates[fresh]
+	}
 	d.o.mu.Unlock()
 	if g != nil {
 		g.once.Do(func() { close(g.arrived) })
@@ -1342,11 +1389,17 @@ func (d *Orbd) runAgent(p apigen.LinkCtlAgentStartParams, dir string, a *agentPr
 	d.mu.Lock()
 	proc := agentlink.Proc(d.boot, a.epoch)
 	d.mu.Unlock()
+	ready := func() {
+		_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "ready"})
+	}
+	held := d.waitGate(streamGate, ready)
 	st, err := d.sess.Open(d.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: p.ThreadID, Proc: proc})
 	if err != nil {
 		return
 	}
-	_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "ready"})
+	if !held {
+		ready()
+	}
 	// 两个方向对流的写入（帧、start 与命令确认）共用一把锁，行不会交错
 	var wmu sync.Mutex
 	writeLine := func(b []byte) error {
