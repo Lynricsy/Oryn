@@ -90,6 +90,7 @@ import {
 import { PresenceFaces } from "./PresenceFaces";
 import { Presenter } from "./Presenter";
 import { ShareControl } from "./SharePopover";
+import { UnsentComments } from "./UnsentComments";
 import { VersionHistory } from "./VersionHistory";
 import {
 	FrameErrorState,
@@ -941,6 +942,7 @@ export function ArtifactViewer({
 					</Button>
 				</div>
 			)}
+			<UnsentComments artifactId={artifactId} />
 			{showSide && compact && (
 				<div
 					role="tablist"

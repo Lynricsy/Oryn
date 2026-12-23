@@ -1,0 +1,98 @@
+/**
+ * 保存请求没有得到明确答复（断网、网关超时），或答复是冲突时，查一查那次改动是不是其实已经写进去了：
+ * 请求到了服务端、只丢了应答时，再报「没有保存」就是错的，重试也只会冲突。
+ */
+import {
+	type ArtifactElementEdit,
+	fetchArtifactFileBytes,
+	fetchArtifactVersion,
+} from "../../api/artifact-queries";
+import { startTagAt, textElementAt } from "../../lib/artifacts/editable";
+
+/** 最多往后查这么多个版本；在这之前文件还没变过就当没写进去。 */
+const MAX_VERSIONS = 5;
+
+/** 解码 HTML 实体（原文里已确认没有标签）；DOMParser 生成的文档是惰性的，不执行任何东西。 */
+export function decodeEntities(raw: string): string {
+	if (!raw.includes("&")) return raw;
+	const doc = new DOMParser().parseFromString(
+		`<!doctype html><body><div>${raw}</div>`,
+		"text/html",
+	);
+	return doc.body.textContent ?? raw;
+}
+
+/** 起始标签的 style 里这几项是不是都已是要写的值（按浏览器解析后的写法比较）。 */
+function styleApplied(
+	open: string,
+	style: NonNullable<ArtifactElementEdit["style"]>,
+): boolean {
+	// 放在 template 里解析，td、tr 这类标签才不会被丢掉
+	const doc = new DOMParser().parseFromString(
+		`<!doctype html><body><template>${open}</template>`,
+		"text/html",
+	);
+	const css = doc
+		.querySelector("template")
+		?.content.firstElementChild?.getAttribute("style");
+	const now = doc.createElement("div").style;
+	now.cssText = css ?? "";
+	const want = doc.createElement("div").style;
+	return Object.entries(style).every(([prop, value]) => {
+		want.setProperty(prop, value);
+		return now.getPropertyValue(prop) === want.getPropertyValue(prop);
+	});
+}
+
+function equal(a: Uint8Array, b: Uint8Array): boolean {
+	return a.length === b.length && a.every((x, i) => x === b[i]);
+}
+
+/** `after` 是不是 `before` 只经过这次改动的结果：标签之前、改动范围之后都没动，文字与样式是要写的值。 */
+function isEditOf(
+	before: Uint8Array,
+	after: Uint8Array,
+	{ offset, tag, text, style }: ArtifactElementEdit,
+): boolean {
+	if (!equal(before.subarray(0, offset), after.subarray(0, offset)))
+		return false;
+	const from = startTagAt(before, offset, tag);
+	const to = startTagAt(after, offset, tag);
+	if (from === null || to === null) return false;
+	if (style && !styleApplied(to, style)) return false;
+	const size = (s: string) => new TextEncoder().encode(s).length;
+	let restBefore = offset + size(from);
+	let restAfter = offset + size(to);
+	if (text !== undefined) {
+		const old = textElementAt(before, offset, tag);
+		const now = textElementAt(after, offset, tag);
+		if (!old || !now || decodeEntities(now.text) !== text) return false;
+		restBefore = old.end;
+		restAfter = now.end;
+	}
+	return equal(before.subarray(restBefore), after.subarray(restAfter));
+}
+
+/** 改动已经写进去时，回它落成的版本与文件变长的字节数；没有写进去或查不了时为 `null`。 */
+export async function landedEdit(
+	artifactId: string,
+	edit: ArtifactElementEdit,
+): Promise<{ version: number; delta: number } | null> {
+	const { baseVersion, path } = edit;
+	try {
+		const head = await fetchArtifactVersion(artifactId);
+		if (head <= baseVersion) return null;
+		const before = await fetchArtifactFileBytes(artifactId, baseVersion, path);
+		const last = Math.min(head, baseVersion + MAX_VERSIONS);
+		for (let version = baseVersion + 1; version <= last; version++) {
+			const after = await fetchArtifactFileBytes(artifactId, version, path);
+			if (equal(before, after)) continue;
+			return isEditOf(before, after, edit)
+				? { version, delta: after.length - before.length }
+				: null;
+		}
+	} catch {
+		// 查不了就按没有保存处理，改动留在列表里
+	}
+	return null;
+}
