@@ -19,6 +19,65 @@ func (q *Queries) DeleteSubagentSteer(ctx context.Context, key string) error {
 	return err
 }
 
+const getReplacedSubagentSteer = `-- name: GetReplacedSubagentSteer :one
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND resend_key = ?2 AND outcome = 'resent'
+`
+
+type GetReplacedSubagentSteerParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// The message a resent one stands for, as the owner wrote it.
+func (q *Queries) GetReplacedSubagentSteer(ctx context.Context, arg GetReplacedSubagentSteerParams) (SubagentSteer, error) {
+	row := q.db.QueryRowContext(ctx, getReplacedSubagentSteer, arg.ThreadID, arg.Key)
+	var i SubagentSteer
+	err := row.Scan(
+		&i.Key,
+		&i.ThreadID,
+		&i.SubagentID,
+		&i.Message,
+		&i.Images,
+		&i.Refs,
+		&i.Revoked,
+		&i.CreatedAt,
+		&i.Outcome,
+		&i.ImageRefs,
+		&i.ResendKey,
+	)
+	return i, err
+}
+
+const getSubagentSteer = `-- name: GetSubagentSteer :one
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE key = ?1 AND thread_id = ?2 AND subagent_id = ?3 AND outcome NOT IN ('removed', 'resent', 'returned', 'discarded')
+`
+
+type GetSubagentSteerParams struct {
+	Key        string `json:"key"`
+	ThreadID   string `json:"threadId"`
+	SubagentID string `json:"subagentId"`
+}
+
+// A message the subagent page still lists.
+func (q *Queries) GetSubagentSteer(ctx context.Context, arg GetSubagentSteerParams) (SubagentSteer, error) {
+	row := q.db.QueryRowContext(ctx, getSubagentSteer, arg.Key, arg.ThreadID, arg.SubagentID)
+	var i SubagentSteer
+	err := row.Scan(
+		&i.Key,
+		&i.ThreadID,
+		&i.SubagentID,
+		&i.Message,
+		&i.Images,
+		&i.Refs,
+		&i.Revoked,
+		&i.CreatedAt,
+		&i.Outcome,
+		&i.ImageRefs,
+		&i.ResendKey,
+	)
+	return i, err
+}
+
 const hasSubagentSteer = `-- name: HasSubagentSteer :one
 SELECT EXISTS (SELECT 1 FROM subagent_steers WHERE key = ?1)
 `
@@ -102,7 +161,7 @@ func (q *Queries) ListOpenSubagentSteers(ctx context.Context, threadID string) (
 }
 
 const listSubagentSteers = `-- name: ListSubagentSteers :many
-SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND subagent_id = ?2 AND outcome NOT IN ('removed', 'resent', 'returned') ORDER BY created_at, key
+SELECT "key", thread_id, subagent_id, message, images, refs, revoked, created_at, outcome, image_refs, resend_key FROM subagent_steers WHERE thread_id = ?1 AND subagent_id = ?2 AND outcome NOT IN ('removed', 'resent', 'returned', 'discarded') ORDER BY created_at, key
 `
 
 type ListSubagentSteersParams struct {
@@ -148,7 +207,7 @@ func (q *Queries) ListSubagentSteers(ctx context.Context, arg ListSubagentSteers
 const listSubagentsSentMarked = `-- name: ListSubagentsSentMarked :many
 SELECT DISTINCT s.thread_id, s.subagent_id FROM subagent_steers AS s, json_each(s.refs) AS r
 JOIN withheld_attachments AS w ON w.ref = r.value AND w.released = 0
-WHERE s.outcome NOT IN ('removed', 'resent', 'returned') AND w.mark IN (/*SLICE:marks*/?) ORDER BY s.thread_id, s.subagent_id
+WHERE s.outcome NOT IN ('removed', 'resent', 'returned', 'discarded') AND w.mark IN (/*SLICE:marks*/?) ORDER BY s.thread_id, s.subagent_id
 `
 
 type ListSubagentsSentMarkedRow struct {

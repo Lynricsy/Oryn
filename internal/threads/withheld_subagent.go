@@ -2,9 +2,12 @@ package threads
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +35,11 @@ const (
 	steerTaken       = "taken"
 	steerUnknown     = "unknown"
 	steerUnsupported = "unsupported"
+	steerDiscarded   = "discarded"
+
+	CodeSteerNotFound = "steer_not_found"
+	CodeSteerRead     = "steer_read"
+	CodeSteerPending  = "steer_pending"
 )
 
 // noteSteerLocked 登记一条正要写出的插话，返回带着标识的帧。登记不上就不发：之后打码时会漏掉它。调用方持有 t.mu。
@@ -240,11 +248,11 @@ func (s *Service) resendSteer(ctx context.Context, t *thread, r db.SubagentSteer
 		m["images"] = imgs
 	}
 	frame, _ := json.Marshal(m)
-	out, note := s.stripHeld(ctx, frame, held, unclear)
+	out, _ := s.stripHeld(ctx, frame, held, unclear)
 	_, err := s.askSteer(ctx, t, out, r.ResendKey)
 	switch {
 	case err == nil:
-		s.warnOwner(t.id, note)
+		s.warnOwner(t.id, s.steerRequeuedNotice(ctx, r, held, unclear))
 		return s.settleSteer(ctx, t, r, steerResent, r.ResendKey)
 	case answerLost(err) || agentGone(err):
 		return false
@@ -255,7 +263,11 @@ func (s *Service) resendSteer(ctx context.Context, t *thread, r db.SubagentSteer
 
 // returnSteer 把撤回了、原来的会话已经不在的插话放回输入框。
 func (s *Service) returnSteer(ctx context.Context, t *thread, r db.SubagentSteer) bool {
-	return s.returnToComposer(ctx, t.id, r.Message, steerRefs(r), r.SubagentID) && s.settleSteer(ctx, t, r, steerReturned, "")
+	if !s.returnToComposer(ctx, t.id, r.Message, steerRefs(r), r.SubagentID) {
+		return false
+	}
+	s.tellReturned(ctx, t.id, r.SubagentID)
+	return s.settleSteer(ctx, t, r, steerReturned, "")
 }
 
 func (s *Service) settleSteer(ctx context.Context, t *thread, r db.SubagentSteer, outcome, resend string) bool {
@@ -284,6 +296,94 @@ func (s *Service) askSteer(ctx context.Context, t *thread, frame []byte, resend 
 			return data, err
 		}
 	}
+}
+
+// steerRequeuedNotice 说明一条插话去掉图后重新排了队：排上了不等于读到了。
+func (s *Service) steerRequeuedNotice(ctx context.Context, r db.SubagentSteer, held []string, unclear bool) string {
+	en := s.ownerLanguage(ctx) == apigen.En
+	var lines []string
+	for _, ref := range held {
+		if line := "- " + s.heldName(ctx, ref); !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	if unclear {
+		line := "- 其余内联图片（分不清是不是同一张图）"
+		if en {
+			line = "- the other inline images (could not tell whether they show the same picture)"
+		}
+		lines = append(lines, line)
+	}
+	format := "给子 agent %s 的插话已撤回，去掉下面的图后重新排队。它还没有读到；读没读到以它的页面为准。\n%s"
+	if en {
+		format = "The message to subagent %s was taken back and queued again without the images below. It has not read it yet; its page shows whether it has.\n%s"
+	}
+	return fmt.Sprintf(format, r.SubagentID, strings.Join(lines, "\n"))
+}
+
+// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：restore 为真时正文与没有被禁的附件放回输入框，否则丢弃。
+// 先让 Core 按标识撤掉，它之后就不会再读到；已经读到的（409 steer_read）、还在运行又撤不掉的（409 steer_pending）不动。
+func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, key string, restore bool) error {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	t.recallMu.Lock()
+	defer t.recallMu.Unlock()
+	r, err := s.st.Q.GetSubagentSteer(ctx, db.GetSubagentSteerParams{Key: key, ThreadID: threadID, SubagentID: subagentID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return errf(CodeSteerNotFound, "this message is not listed any more")
+	} else if err != nil {
+		return err
+	}
+	if r.Outcome == steerTaken {
+		return errf(CodeSteerRead, "the subagent has already read this message")
+	}
+	removed := false
+	if r.Outcome == "" && s.agentOnline(threadID) {
+		frame, _ := json.Marshal(map[string]string{"type": "subagent_queue_remove", "subagentId": subagentID, "messageId": key})
+		data, err := s.askSteer(ctx, t, frame, "")
+		var d steerRemoval
+		switch {
+		case err == nil:
+			_ = json.Unmarshal(data, &d)
+		case answerLost(err):
+			return err
+		}
+		if d.Status == steerTaken {
+			s.settleSteer(ctx, t, r, steerTaken, "")
+			return errf(CodeSteerRead, "the subagent has already read this message")
+		}
+		removed = d.Status == steerRemoved
+	}
+	if !removed && s.subagentRunning(threadID, subagentID) {
+		return errf(CodeSteerPending, "the subagent is still running and may read this message")
+	}
+	outcome := steerDiscarded
+	if restore {
+		// 去图补发的那条正文里有写给 agent 的说明：放回主人原来写的
+		own := r
+		for key := r.Key; ; key = own.Key {
+			prev, err := s.st.Q.GetReplacedSubagentSteer(ctx, db.GetReplacedSubagentSteerParams{ThreadID: threadID, Key: key})
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			} else if err != nil {
+				return err
+			}
+			own = prev
+		}
+		if !s.returnToComposer(ctx, threadID, own.Message, steerRefs(own), subagentID) {
+			return errors.New("could not put the message back")
+		}
+		outcome = steerReturned
+	}
+	return s.st.Q.SetSubagentSteerOutcome(context.WithoutCancel(ctx), db.SetSubagentSteerOutcomeParams{Key: key, Outcome: outcome})
+}
+
+func (s *Service) subagentRunning(threadID, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.subagents[threadID], func(e rosterEntry) bool { return e.id == id })
 }
 
 // steerNotice 说明一条插话为什么收不回来。

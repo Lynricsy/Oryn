@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 撤回了却不能补发的消息（T28）：收下它的会话已经不在（Core 进程换了、子 agent 结束或同名重建），自动发给新的会话会把主人没打算给它的
+// 没有送达、又不能补发的消息（T28）：收下它的会话已经不在（Core 进程换了、子 agent 结束或同名重建），自动发给新的会话会把主人没打算给它的
 // 内容送过去。正文与没有被禁的附件作为一份冲突副本放在输入框上方，由主人取回、复制或丢弃。
 
 // returnedDevice 是这种冲突副本的设备 id 前缀，之后是收件人：前端据此说明来由；每条各一份，不受每设备一份、最多几份的限制。
@@ -95,6 +95,11 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 	}
 	s.composerSink(threadID, rev, "", ComposerDraftConflict)
 	s.notifyWithheld(ctx, &w, "")
+	return true
+}
+
+// tellReturned 在对话里说明一条撤回的消息放回了输入框。
+func (s *Service) tellReturned(ctx context.Context, threadID, to string) {
 	who := "agent"
 	if to != returnedMain {
 		who = "子 agent " + to
@@ -107,7 +112,6 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 		note = "A message with a redacted image was withdrawn and not delivered: the session of " + who + " it was sent to has ended, so it was not sent again. Its text and the attachments that may be sent are above the message box."
 	}
 	s.warnOwner(threadID, note)
-	return true
 }
 
 // sortedJSON 与前端的 stableStringify 编码相同：键按字典序，不转义 HTML 字符。

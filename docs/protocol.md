@@ -85,6 +85,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/attachments`|`uploadAttachment`|`name`(必填), `threadId?`；体 `application/octet-stream`|`201 Attachment`|
 |`GET /api/v1/threads/{id}/attachments`|`listThreadAttachments`|—|`AttachmentList{attachments[]}`|
 |`GET /api/v1/threads/{id}/subagents/{subagentId}/steers`|`listSubagentSteers`|主人给这个子 agent 发过的插话；读没读到以它的转录为准|`SubagentSteerList{steers[]{key, message, images, createdAt, redacted}}`|
+|`DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key}?restore=`|`closeSubagentSteer`|子 agent 没读到就结束了的插话：`restore=true` 把正文与没有被禁的附件作为冲突副本放到主对话输入框上方，`false` 丢弃。先按 `key` 让 Core 撤掉。404 `steer_not_found`，409 `steer_read` / `steer_pending`|204|
 |`GET /api/v1/attachments/{id}/content`|`getAttachmentContent`|`inline?`；头 `Range?`|字节|
 |`DELETE /api/v1/attachments/{id}`|`deleteAttachment`|—|`204`|
 

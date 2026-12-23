@@ -820,7 +820,7 @@
 		"sync": {
 			"changed": "The draft changed or is being sent. Check the text before sending again.",
 			"tooLarge": "This draft is too large to sync across devices (it still works here)",
-			"returnedTitle": "Withdrawn message, not delivered",
+			"returnedTitle": "Message that was not delivered",
 			"returnedHint": "The agent session it was sent to has ended, so it wasn't sent again. You decide what to do with it",
 			"returnedHintSubagent": "The session of subagent {{id}} it was sent to has ended, so it wasn't sent again. You decide who gets it",
 			"conflictTitle": "Another device has a different draft",
@@ -2082,7 +2082,13 @@
 		"unread": "Sent, not read yet",
 		"unreadFiles_one": "{{count}} attachment",
 		"unreadFiles_other": "{{count}} attachments",
-		"unreadRedacted": "An image in it was redacted later. This copy isn't redacted and can't be taken back."
+		"unreadRedacted": "An image in it was redacted later. This copy isn't redacted and can't be taken back.",
+		"notRead": "Not read",
+		"notFound": "No record of it being read",
+		"notReadRedacted": "It carries an image that was redacted later. The unredacted version will not be put back.",
+		"steerRestore": "Put back",
+		"steerDiscard": "Discard",
+		"steerRestored": "Put above the message box of the main conversation"
 	},
 	"btw": {
 		"title": "Side questions",

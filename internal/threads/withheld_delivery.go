@@ -813,6 +813,7 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 		}
 		if r.Proc != proc { // 收下它的进程已经不在：不自动发给新的，由主人决定
 			if s.returnToComposer(ctx, t.id, r.Message, frameImageRefs(r.Frame), returnedMain) {
+				s.tellReturned(ctx, t.id, returnedMain)
 				s.dropRecalled(r.Key)
 			}
 			continue

@@ -25666,6 +25666,11 @@ type ListMentionableThreadsParams struct {
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 }
 
+// CloseSubagentSteerParams defines parameters for CloseSubagentSteer.
+type CloseSubagentSteerParams struct {
+	Restore bool `form:"restore" json:"restore"`
+}
+
 // ListMainTurnTitlesParams defines parameters for ListMainTurnTitles.
 type ListMainTurnTitlesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -31429,6 +31434,9 @@ type ServerInterface interface {
 	// ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 	// (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 	ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string)
+	// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+	// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+	CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams)
 	// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
 	// (GET /api/v1/threads/{id}/turn-titles)
 	ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams)
@@ -35143,6 +35151,12 @@ func (_ Unimplemented) ListThreadSSHHosts(w http.ResponseWriter, r *http.Request
 // ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 // (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 func (_ Unimplemented) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+func (_ Unimplemented) CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53452,6 +53466,66 @@ func (siw *ServerInterfaceWrapper) ListSubagentSteers(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CloseSubagentSteer operation middleware
+func (siw *ServerInterfaceWrapper) CloseSubagentSteer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subagentId" -------------
+	var subagentID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagentId", chi.URLParam(r, "subagentId"), &subagentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subagentId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseSubagentSteerParams
+
+	// ------------- Required query parameter "restore" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "restore", r.URL.Query(), &params.Restore, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "restore"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "restore", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseSubagentSteer(w, r, id, subagentID, key, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMainTurnTitles operation middleware
 func (siw *ServerInterfaceWrapper) ListMainTurnTitles(w http.ResponseWriter, r *http.Request) {
 
@@ -54470,6 +54544,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers", wrapper.ListSubagentSteers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}", wrapper.CloseSubagentSteer)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)

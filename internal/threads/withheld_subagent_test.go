@@ -139,7 +139,7 @@ func TestSteerRecallOutcomes(t *testing.T) {
 		outcome string
 		told    string
 	}{
-		{"原来的会话还在", removed("i1", true), false, "resent", "没有随这条消息发送"},
+		{"原来的会话还在", removed("i1", true), false, "resent", "还没有读到"},
 		{"补发途中换了会话", removed("i1", true), true, "returned", "没有送达"},
 		{"同名重建了", removed("i2", false), false, "returned", "没有送达"},
 		{"同名重建了却带回内容", removed("i2", true), false, "returned", "没有送达"},
@@ -238,4 +238,78 @@ func TestSteerRecallAfterBothRestart(t *testing.T) {
 	q.answer(m, map[string]any{"status": "unknown"})
 	assert.Eventually(t, func() bool { return rec.has("没有送达") }, 5*time.Second, 5*time.Millisecond)
 	assert.False(t, rec.has("无法确认"))
+}
+
+// 子 agent 没读到就结束了的插话由主人放回输入框或丢弃：先让 Core 撤掉；读到了的、还在运行又撤不掉的不动，免得同一段话送到两次。
+func TestCloseSubagentSteer(t *testing.T) {
+	const unsupported = "Unknown command: subagent_queue_remove"
+	for name, c := range map[string]struct {
+		status  string // Core 的回答；空 = agent 不在线，不问
+		running bool
+		restore bool
+		code    string
+	}{
+		"结束了放回":      {status: "unknown", restore: true},
+		"结束了丢弃":      {status: "unknown"},
+		"旧 Core 结束了": {status: unsupported, restore: true},
+		"agent 不在线":  {restore: true},
+		"还在运行撤回了":    {status: "removed", running: true, restore: true},
+		"还在运行撤不掉":    {status: unsupported, running: true, restore: true, code: CodeSteerPending},
+		"已经读到":       {status: "taken", restore: true, code: CodeSteerRead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQueueScene(t)
+			refs := `["` + attShot + `","` + attCat + `"]`
+			require.NoError(t, q.st.Q.InsertSubagentSteer(q.ctx, db.InsertSubagentSteerParams{Key: "k", ThreadID: q.th.id, SubagentID: "Scout", Message: "look", Images: 2, Refs: refs, ImageRefs: refs, CreatedAt: 1}))
+			_, werr := q.s.SetWithheld(q.ctx, q.th.id, WithheldInput{Refs: []string{attShot}, Marks: []string{"m1"}, Device: "d"})
+			require.NoError(t, werr)
+			q.th.recallMu.Lock() // 登记打码触发的撤回先做完
+			q.th.recallMu.Unlock()
+			if c.running {
+				q.s.mu.Lock()
+				q.s.subagents[q.th.id] = []rosterEntry{{id: "Scout"}}
+				q.s.mu.Unlock()
+			}
+			if c.status == "" {
+				q.th.mu.Lock()
+				q.th.agent = nil
+				q.th.mu.Unlock()
+			}
+			done := make(chan error, 1)
+			go func() { done <- q.s.CloseSubagentSteer(q.ctx, q.th.id, "Scout", "k", c.restore) }()
+			if c.status != "" {
+				m := q.recv()
+				for ; m.Type != "subagent_queue_remove"; m = q.recv() {
+				}
+				if c.status == unsupported {
+					resp, _ := json.Marshal(map[string]any{"id": m.ID, "type": "response", "command": m.Type, "success": false, "error": unsupported})
+					q.s.onFrame(q.ctx, q.th, q.th.orbID, resp)
+				} else {
+					q.answer(m, map[string]any{"status": c.status, "instance": "i", "currentInstance": "i"})
+				}
+			}
+			err := <-done
+			open, lerr := q.s.SubagentSteers(q.ctx, q.th.id, "Scout")
+			require.NoError(t, lerr)
+			d, derr := q.s.GetComposerDraft(q.ctx, q.th.id)
+			require.NoError(t, derr)
+			if c.code != "" {
+				requireCode(t, err, c.code)
+				assert.Len(t, open, 1, "还列着")
+				assert.Empty(t, d.Conflicts)
+				return
+			}
+			require.NoError(t, err)
+			assert.Empty(t, open)
+			if c.restore {
+				require.Len(t, d.Conflicts, 1)
+				assert.Equal(t, "look", d.Conflicts[0].Text)
+				assert.Contains(t, d.Conflicts[0].State, attCat)
+				assert.NotContains(t, d.Conflicts[0].State, attShot, "被禁的图不放回")
+			} else {
+				assert.Empty(t, d.Conflicts)
+			}
+			requireCode(t, q.s.CloseSubagentSteer(q.ctx, q.th.id, "Scout", "k", c.restore), CodeSteerNotFound)
+		})
+	}
 }

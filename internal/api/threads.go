@@ -67,6 +67,9 @@ var threadErrStatus = map[string]int{
 	// 输入框草稿同步
 	threads.CodeDraftAlreadySent:         http.StatusConflict,
 	threads.CodeAttachmentWithheld:       http.StatusConflict,
+	threads.CodeSteerNotFound:            http.StatusNotFound,
+	threads.CodeSteerRead:                http.StatusConflict,
+	threads.CodeSteerPending:             http.StatusConflict,
 	threads.CodeWithheldChanged:          http.StatusConflict,
 	threads.CodeInvalidComposerDraft:     http.StatusBadRequest,
 	threads.CodeComposerConflictNotFound: http.StatusNotFound,

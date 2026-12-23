@@ -812,7 +812,34 @@ func TestE2ESubagentSteerRecallWhileStoppingRealOmp(t *testing.T) {
 			assert.Equal(t, 1, looks)
 			assert.Equal(t, 1, greens)
 			assert.True(t, recalled, "子 agent 一直没读，应当撤得回")
+			return
 		}
+		// 没读到就结束了：两条都还列着（放回了输入框的除外），主人可以取回自己写的正文，不带被禁的图
+		path := "/api/v1/threads/" + r.id + "/subagents/Scout/steers"
+		var open struct{ Steers []apigen.SubagentSteer }
+		r.rest("GET", path, nil, &open, 200)
+		want := 2
+		if outcome == "returned" {
+			want = 1
+		}
+		assert.Len(t, open.Steers, want, "没读到的插话从页面上消失了")
+		for _, s := range open.Steers {
+			r.rest("DELETE", path+"/"+s.Key+"?restore=true", nil, nil, 204)
+		}
+		r.rest("GET", path, nil, &open, 200)
+		assert.Empty(t, open.Steers)
+		var d apigen.ComposerDraft
+		r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+		texts := []string{}
+		for _, c := range d.Conflicts {
+			texts = append(texts, c.Text)
+			assert.NotContains(t, c.State, r.att["red"])
+			assert.NotContains(t, c.Text, "[Oryn", "带上了写给 agent 的说明")
+			if strings.Contains(c.Text, "other") {
+				assert.Contains(t, c.State, r.att["green"])
+			}
+		}
+		assert.Len(t, texts, 2, "%q", texts)
 	}
 	turn := func(r *steerRig) any {
 		return r.cmd(map[string]any{"type": "get_state"})["data"].(map[string]any)["orynTurn"]

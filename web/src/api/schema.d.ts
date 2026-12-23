@@ -1875,6 +1875,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+         * @description 先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。 已经处理过、不存在 → 404 `steer_not_found`；子 agent 已经读到 → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+         */
+        delete: operations["closeSubagentSteer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/refs/resolve": {
         parameters: {
             query?: never;
@@ -25491,6 +25516,32 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SubagentSteerList"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    closeSubagentSteer: {
+        parameters: {
+            query: {
+                restore: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已处理 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

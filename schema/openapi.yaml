@@ -2293,6 +2293,37 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SubagentSteerList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/subagents/{subagentId}/steers/{key}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: subagentId
+        in: path
+        required: true
+        schema: { type: string, maxLength: 200 }
+      - name: key
+        in: path
+        required: true
+        description: 插话的 `key`
+        schema: { type: string, maxLength: 200 }
+    delete:
+      tags: [threads]
+      operationId: closeSubagentSteer
+      summary: 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+      description: >-
+        先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。
+        已经处理过、不存在 → 404 `steer_not_found`；子 agent 已经读到 → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+      parameters:
+        - name: restore
+          in: query
+          required: true
+          schema: { type: boolean }
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已处理 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/refs/resolve:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }

@@ -820,7 +820,7 @@
 		"sync": {
 			"tooLarge": "这份草稿太大，不再跨设备同步（本机照常可用）",
 			"changed": "草稿已变更或正在发送，请确认内容后再发送",
-			"returnedTitle": "已撤回、没有送达的消息",
+			"returnedTitle": "没有送达的消息",
 			"returnedHint": "收下它的 agent 会话已经结束，没有自动重发。由你决定要不要再发",
 			"returnedHintSubagent": "子 agent {{id}} 原来的会话已经结束，没有自动重发。由你决定发给谁",
 			"conflictTitle": "另一台设备有一份不同的草稿",
@@ -2082,7 +2082,13 @@
 		"unread": "已发出，还没读到",
 		"unreadFiles_one": "{{count}} 个附件",
 		"unreadFiles_other": "{{count}} 个附件",
-		"unreadRedacted": "里面的图片之后打了码，但这一份没有遮住，收不回来。"
+		"unreadRedacted": "里面的图片之后打了码，但这一份没有遮住，收不回来。",
+		"notRead": "没有读到",
+		"notFound": "没有找到读到的记录",
+		"notReadRedacted": "里面有图片之后打了码，没有遮住的那份不会放回。",
+		"steerRestore": "放回输入框",
+		"steerDiscard": "丢弃",
+		"steerRestored": "已放到主对话的输入框上方"
 	},
 	"btw": {
 		"title": "旁路提问",

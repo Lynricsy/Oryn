@@ -30,6 +30,19 @@ func (s *Server) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id a
 	WriteJSON(w, http.StatusOK, apigen.SubagentSteerList{Steers: list})
 }
 
+// CloseSubagentSteer 对应 `DELETE threads/{id}/subagents/{subagentId}/steers/{key}?restore=`。
+func (s *Server) CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, subagentID, key string, params apigen.CloseSubagentSteerParams) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	if err := svc.CloseSubagentSteer(r.Context(), id, subagentID, key, params.Restore); err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // GetHomeComposerDraft 读取首页草稿。
 func (s *Server) GetHomeComposerDraft(w http.ResponseWriter, r *http.Request) {
 	s.getComposerDraft(w, r, threads.HomeComposerID)
