@@ -6,6 +6,7 @@ import { api } from "../api/client";
 import { ConfirmHost } from "../components/ui/ConfirmHost";
 import { Dialog } from "../components/ui/primitives";
 import { clearKeptDrafts, useKeptDraft } from "../state/kept-drafts";
+import { dropQueueEdit, putQueueEdit } from "../state/queue-edits";
 import { installEditTracking, useUnsaved } from "./leave-page";
 
 let off: () => void;
@@ -196,5 +197,21 @@ it("只在内存的草稿：卸载后回来还在，各对象互不相干；有�
 	write("发言", LONG);
 	act(clearKeptDrafts);
 	expect(screen.getByLabelText("发言")).toHaveValue("");
+	expect(asks()).toBe(false);
+});
+
+it("排队消息编辑到一半：改过才问，取消编辑后不问", () => {
+	const edit = {
+		queueId: "q1",
+		base: "原文",
+		from: "原文",
+		text: "原文",
+		saving: false,
+	};
+	putQueueEdit("T-1", edit);
+	expect(asks()).toBe(false);
+	putQueueEdit("T-1", { ...edit, text: LONG });
+	expect(asks()).toBe(true);
+	dropQueueEdit("T-1", edit);
 	expect(asks()).toBe(false);
 });
