@@ -518,7 +518,8 @@ export function redactionScenarios(): Scenario[] {
 				};
 				// B 又从原图的分支上遮了 Z
 				await b.page.reload();
-				await chip(b, COPY).last().waitFor();
+				// 两份依次准备好、才各有标注按钮：只有一份时就点，补的是另一份
+				await b.button(`标注 ${COPY}`).nth(1).waitFor();
 				// 草稿先扣着不存：A 的输入框换成 B 的版本时确认框会随那一份一起关掉
 				const saves = await holdSaves(b, thread);
 				await annotate(b, COPY, cover("Z"));

@@ -42,7 +42,7 @@ SELECT * FROM withheld_attachments WHERE mark = @mark;
 
 -- Marks from before redactions were tied to the copy that completed them, still active.
 -- name: ListLegacyMarks :many
-SELECT DISTINCT scope, ref FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref;
+SELECT scope, ref, mark FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref, mark;
 
 -- Every mark recorded by one composer.
 -- name: ListMarksOfScope :many

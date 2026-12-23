@@ -320,6 +320,32 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		expect(await sentIds()).toEqual([NOTES.id]);
 	});
 
+	it("撤回了没有补发的消息：说清原来发给谁，插入后由主人发出文字与附件", async () => {
+		await mount([NOTE]);
+		server.conflicts = [
+			{ ...conflict([], "看这张"), device: "recalled-tcc_01AB-0-Scout.X" },
+		];
+		await push();
+		const card = screen.getByRole("region", {
+			name: i18n.t("composer.sync.returnedTitle"),
+		});
+		expect(card).toHaveTextContent(
+			i18n.t("composer.sync.returnedHintSubagent", { id: "0-Scout.X" }),
+		);
+		expect(
+			within(card).getByRole("button", { name: i18n.t("common.copy") }),
+		).toBeEnabled();
+		await act(async () => {
+			fireEvent.click(
+				within(card).getByRole("button", {
+					name: i18n.t("composer.sync.insert"),
+				}),
+			);
+		});
+		expect(box().value).toBe("看这张");
+		expect(await sentIds()).toEqual([NOTES.id]);
+	});
+
 	it("打码发出副本后，用更早的冲突副本替换当前：原图仍不发送", async () => {
 		await mount();
 		draw(await annotate());

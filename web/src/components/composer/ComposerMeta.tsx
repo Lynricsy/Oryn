@@ -1,6 +1,7 @@
 /**
  * 输入坞的会话读数：模型与思考级别（ModelChip，在工具行）；页脚行左侧是上下文状态（ContextReadout：提示缓存 PromptCacheReadout、
- * 上下文圆环 ContextRing），右侧是会话累计成本与速度档位、输出速度（SessionReadout）。原线程底部状态栏的内容拆到这里。
+ * 上下文圆环 ContextRing、发送前压缩 PendingCompactionReadout），右侧是会话累计成本与速度档位、输出速度（SessionReadout）。
+ * 原线程底部状态栏的内容拆到这里。
  */
 import { memo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,11 @@ import { Icon } from "../ui/icons";
 import { ModelLogo } from "../ui/ModelLogo";
 import { Menu, type MenuItem } from "../ui/primitives";
 import { ThinkingMenu } from "../ui/ThinkingDial";
-import { PromptCacheReadout } from "./PromptCacheReadout";
+import {
+	PendingCompactionReadout,
+	usePendingCompactionSync,
+} from "./PendingCompaction";
+import { PromptCacheReadout, usePromptCache } from "./PromptCacheReadout";
 import { useThinkingBurst } from "./ThinkingAura";
 import { ThreadModelPicker } from "./ThreadModelPicker";
 
@@ -301,16 +306,22 @@ const SpeedControl = memo(function SpeedControl({
 	);
 });
 
-/** 页脚左侧读数：提示缓存与上下文占用，两者都描述「下一条消息带着的上下文」。 */
+/** 页脚左侧读数：提示缓存、上下文占用与发送前压缩，都描述「下一条消息带着的上下文」。 */
 export const ContextReadout = memo(function ContextReadout({
 	threadId,
+	drafting,
 }: {
 	threadId: string;
+	/** 输入框里有没有草稿：开始写时重新确认发送前会不会压缩 */
+	drafting: boolean;
 }): ReactNode {
+	const cache = usePromptCache(threadId);
+	usePendingCompactionSync(threadId, cache.status, drafting);
 	return (
 		<span className="inline-flex shrink-0 items-center gap-3 font-medium text-muted">
-			<PromptCacheReadout threadId={threadId} />
+			<PromptCacheReadout {...cache} />
 			<ContextRing threadId={threadId} />
+			<PendingCompactionReadout threadId={threadId} />
 		</span>
 	);
 });

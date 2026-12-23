@@ -1360,6 +1360,33 @@
 			"refreshMissed": "续期时缓存已失效"
 		}
 	},
+	"pendingCompaction": {
+		"title": "发送前会先压缩",
+		"label": "发送前会先压缩：{{method}}",
+		"labelTarget": "发送前会先压缩：{{method}}，压到 {{target}}",
+		"cancel": "这次不压缩",
+		"hint": "光标在输入框最前面时按退格也可取消。",
+		"method": {
+			"remote": "远程压缩",
+			"snapcompact": "Snapcompact",
+			"handoff": "交接",
+			"soft": "本地摘要",
+			"spotlight": "Spotlight",
+			"shake": "Shake",
+			"smolscan": "Smolscan"
+		},
+		"reason": {
+			"expired": "提示缓存已过期，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"refresh-missed": "提示缓存续期失败，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"idle-timeout": "会话已空闲一段时间，下一条消息要重新发送整段上下文。omp 会先压缩，再发给模型。",
+			"model-switch": "刚换了模型，新模型没有这段上下文的缓存。omp 会先压缩，再发给模型。"
+		},
+		"rows": {
+			"context": "上下文",
+			"threshold": "触发线",
+			"fallback": "失败时改用"
+		}
+	},
 	"mode": {
 		"compacting": "压缩中…",
 		"goal": "目标",
@@ -6243,6 +6270,7 @@
 			}
 		},
 		"comments": {
+			"boxClosed": "评论框已收起",
 			"failedOther": "评论没有发出：{{reason}}",
 			"failedClosed": "评论没有发出：{{reason}}。回到这个 artifact 可以重发。",
 			"resend": "重发",

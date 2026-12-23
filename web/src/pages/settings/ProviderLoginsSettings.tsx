@@ -1,7 +1,8 @@
 /** 设置 → 供应商登录。切换只把供应商 id 放进地址，Antigravity 沿用独立的风险确认、安装与诊断流程。 */
+
 import { lazy, type ReactNode, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import type { Schemas } from "../../api/client";
 import {
 	useDeleteProviderAccount,
@@ -20,6 +21,7 @@ import {
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatDateTime, formatTokens } from "../../lib/format";
+import { hasRegisteredUnsaved, leaveThen } from "../../lib/leave-page";
 import ProviderLoginActions from "./ProviderLoginActions";
 
 const AntigravitySettings = lazy(() => import("./AntigravitySettings"));
@@ -374,6 +376,7 @@ function ManagedSettings({
 
 export default function ProviderLoginsSettings(): ReactNode {
 	const { t } = useTranslation();
+	const navigate = useNavigate();
 	const [params] = useSearchParams();
 	const selected =
 		providers.find((p) => p.id === params.get("provider")) ?? providers[0];
@@ -388,6 +391,14 @@ export default function ProviderLoginsSettings(): ReactNode {
 						key={id}
 						to={`?provider=${id}`}
 						replace
+						onClick={(e) => {
+							// 只改查询参数，`LeaveGuard` 不拦；换供应商会卸载当前的表单
+							if (selected.id === id || !hasRegisteredUnsaved()) return;
+							e.preventDefault();
+							leaveThen(t, () =>
+								navigate(`?provider=${id}`, { replace: true }),
+							);
+						}}
 						aria-current={selected.id === id ? "page" : undefined}
 						className={`flex min-h-10 items-center justify-center rounded-[11px] px-1 text-center text-[13px] ${selected.id === id ? "bg-panel font-semibold text-fg shadow-sm" : "font-medium text-muted hover:bg-hover"}`}
 					>

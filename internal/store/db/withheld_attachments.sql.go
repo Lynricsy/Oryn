@@ -129,12 +129,13 @@ func (q *Queries) GetWithheldRev(ctx context.Context) (int64, error) {
 }
 
 const listLegacyMarks = `-- name: ListLegacyMarks :many
-SELECT DISTINCT scope, ref FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref
+SELECT scope, ref, mark FROM withheld_attachments WHERE legacy = 1 AND released = 0 ORDER BY scope, ref, mark
 `
 
 type ListLegacyMarksRow struct {
 	Scope string `json:"scope"`
 	Ref   string `json:"ref"`
+	Mark  string `json:"mark"`
 }
 
 // Marks from before redactions were tied to the copy that completed them, still active.
@@ -147,7 +148,7 @@ func (q *Queries) ListLegacyMarks(ctx context.Context) ([]ListLegacyMarksRow, er
 	items := []ListLegacyMarksRow{}
 	for rows.Next() {
 		var i ListLegacyMarksRow
-		if err := rows.Scan(&i.Scope, &i.Ref); err != nil {
+		if err := rows.Scan(&i.Scope, &i.Ref, &i.Mark); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
