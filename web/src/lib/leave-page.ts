@@ -210,22 +210,38 @@ export function losesOnUnload(): boolean {
 	);
 }
 
-/** 登记了「有没保存的改动」的整页表单。 */
-const registered = createStore<ReadonlySet<symbol>>(() => new Set());
+/** 登记了「有没保存的改动」的表单；值为 true 的是开合记在查询参数里的弹窗，换掉查询参数也会丢。 */
+const registered = createStore<ReadonlyMap<symbol, boolean>>(() => new Map());
 
-/** 整页表单登记自己有没保存的改动；卸载时注销。 */
-export function useUnsaved(dirty: boolean): void {
+/** 整页表单登记自己有没保存的改动；卸载时注销。`inAddress`：弹窗的开合记在查询参数里。 */
+export function useUnsaved(dirty: boolean, inAddress = false): void {
 	useLayoutEffect(() => {
 		if (!dirty) return;
 		const id = Symbol();
-		registered.setState((s) => new Set(s).add(id), true);
+		registered.setState((s) => new Map(s).set(id, inAddress), true);
 		return () =>
-			registered.setState((s) => new Set([...s].filter((x) => x !== id)), true);
-	}, [dirty]);
+			registered.setState((s) => {
+				const next = new Map(s);
+				next.delete(id);
+				return next;
+			}, true);
+	}, [dirty, inAddress]);
 }
 
 export function hasRegisteredUnsaved(): boolean {
 	return registered.getState().size > 0;
+}
+
+const inAddress = (s: ReadonlyMap<symbol, boolean>) =>
+	[...s.values()].some(Boolean);
+
+/** 没保存的改动里有开合记在查询参数里的弹窗。 */
+export function hasUnsavedInAddress(): boolean {
+	return inAddress(registered.getState());
+}
+
+export function useHasUnsavedInAddress(): boolean {
+	return useStore(registered, inAddress);
 }
 
 export function useHasRegisteredUnsaved(): boolean {

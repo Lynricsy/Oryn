@@ -837,8 +837,7 @@ export function WorkItemDialog({
 		? `#${item.data.number} ${item.data.title}`
 		: t("workItems.dialogTitle");
 	const [dirty, setDirty] = useState(false);
-	// 开合记在地址里，关闭就是后退
-	const { leave } = useDialogDraft(dirty, false, onClose, false);
+	const { leave } = useDialogDraft(dirty, false, onClose, true);
 	return (
 		<Dialog open wide wrapTitle unsaved={dirty} onClose={leave} title={title}>
 			{item.data ? (
