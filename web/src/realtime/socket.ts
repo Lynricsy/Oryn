@@ -1494,6 +1494,16 @@ export class RealtimeClient {
 		}
 	}
 
+	/** 作废还没等到回执的作答，重新连上后不再补发。 */
+	cancelAnswers(): void {
+		for (const [id, p] of this.pending) {
+			if (p.msg.type !== "ui.response") continue;
+			clearTimeout(p.timer);
+			this.pending.delete(id);
+			p.reject(new OmpCommandError(p.command, "cancelled", "session ended"));
+		}
+	}
+
 	private handle(msg: WsServerMessage) {
 		switch (msg.type) {
 			case "index":

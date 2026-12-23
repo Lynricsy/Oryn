@@ -418,6 +418,22 @@ describe("RealtimeClient", () => {
 		expect(await outcome).toBe("ui_resolved");
 	});
 
+	it("作答：断线期间会话结束，重新连上后不以新会话的身份补发旧回答", async () => {
+		const ws = await connected(client);
+		const frame = { type: "extension_ui_response", id: "u1", value: "旧回答" };
+		const outcome = client.answerUi(TID, frame, "key-0001").then(
+			() => "ok",
+			(e: OmpCommandError) => e.code,
+		);
+		ws.drop();
+		client.cancelAnswers();
+		expect(await outcome).toBe("cancelled");
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2), 5_000);
+		const ws2 = FakeWS.instances[1] as FakeWS;
+		ws2.accept();
+		expect(ws2.sent.filter((m) => m.type === "ui.response")).toEqual([]);
+	});
+
 	it("快照恢复已有队列时拉取可编辑条目（W11）", async () => {
 		const ws = await connected(client);
 		client.subscribe(TID);

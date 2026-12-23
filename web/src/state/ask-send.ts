@@ -43,8 +43,10 @@ export function isAskSending(
 	return send !== undefined && send.error === undefined;
 }
 
+/** 会话结束时调用：在途的也作废，不留到重新连上之后以下一个会话的身份补发。 */
 export function clearAskSends(): void {
 	store.setState({}, true);
+	realtime.cancelAnswers();
 }
 
 export async function sendAskAnswer(
@@ -70,10 +72,14 @@ export async function sendAskAnswer(
 	};
 	store.setState({ [id]: { key, response } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
+	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
+	const ended = () => store.getState()[id]?.key !== key;
 	try {
 		await realtime.answerUi(threadId, response, key);
+		if (ended()) return;
 		if (!timedOut) settleAskDraft(threadId, response.id, key);
 	} catch (e) {
+		if (ended()) return;
 		if (!(e instanceof OmpCommandError && e.code === "ui_resolved")) {
 			settle(timedOut ? undefined : e);
 			return;
