@@ -18,6 +18,14 @@ RETURNING seq;
 -- name: MarkEntriesStale :execrows
 UPDATE entries SET stale = 1 WHERE thread_id = @thread_id AND file = @file;
 
+-- Drop one row so that its re-sent content takes a new seq (rewritten files keep file order).
+-- name: DeleteEntryAt :exec
+DELETE FROM entries WHERE thread_id = @thread_id AND seq = @seq;
+
+-- Rows of one file, not counting the title slot (omp rewrites it in place without re-sending it).
+-- name: CountFileEntries :one
+SELECT count(*) FROM entries WHERE thread_id = @thread_id AND file = @file AND entry_id <> '__title__';
+
 -- entries.reset_done: delete rows still stale.
 -- name: DeleteStaleEntries :execrows
 DELETE FROM entries WHERE thread_id = @thread_id AND file = @file AND stale = 1;
@@ -59,6 +67,14 @@ SELECT * FROM entries WHERE thread_id = @thread_id AND file = @file AND entry_id
 -- name: UpsertEntryCursor :exec
 INSERT INTO entry_cursors (thread_id, file, byte_offset) VALUES (@thread_id, @file, @byte_offset)
 ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset;
+
+-- entries.reset: replicate the file again from the start; state 2 until entries.reset_done commits.
+-- name: RestartEntryCursor :exec
+INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (@thread_id, @file, 0, 2)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2;
+
+-- name: SettleEntryCursor :exec
+UPDATE entry_cursors SET state = 0 WHERE thread_id = @thread_id AND file = @file;
 
 -- name: GetEntryCursor :one
 SELECT * FROM entry_cursors WHERE thread_id = @thread_id AND file = @file;
