@@ -3570,9 +3570,11 @@ export class MockServer {
 			}
 			if (composerMatch[3] === "derivations") {
 				const b = (await body()) as Schemas["ComposerDerivationInput"];
-				return this.changeWithheld(tid, b.device, b.parents, () =>
-					this.withheld.derive(b, tid),
-				);
+				let source: Schemas["WithheldAttachments"]["source"];
+				const res = this.changeWithheld(tid, b.device, b.parents, () => {
+					source = this.withheld.derive(b, tid);
+				});
+				return res.ok ? json({ ...(await res.json()), source }) : res;
 			}
 			if (composerMatch[3]) {
 				const b = (await body()) as Schemas["WithheldAttachmentsInput"];

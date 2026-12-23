@@ -166,10 +166,14 @@ func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request
 	if !decodeThreadBody(w, r, &in) {
 		return
 	}
-	out, err := svc.RecordDerivation(r.Context(), id, threads.DerivationInput{
-		Marks: in.Marks,
+	req := threads.DerivationInput{
+		Marks: in.Marks, Near: in.Near,
 		Child: in.Child, Parents: in.Parents, Redacted: in.Redacted, Name: in.Name, SeenRev: in.SeenRev, Device: in.Device,
-	})
+	}
+	if in.Image != nil {
+		req.Image = *in.Image
+	}
+	out, err := svc.RecordDerivation(r.Context(), id, req)
 	if err != nil {
 		writeThreadErr(w, err)
 		return

@@ -5547,13 +5547,14 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |---|---|---|
 |`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items, redactions}`，应答时已落盘|
 |`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|确认发送 `refs` 这一份：`{refs, marks, seenRev, device}`，只对列出的标记生效；之后又有过打码 → 409 `withheld_changed`（带最新记录），整个不生效。带 `withdraw: true` 时是放弃没有画完的打码，点名的标记从全部同源版本上作废|
-|`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions}`，应答时已落盘|
+|`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
 |`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
 
 - **记录**：每条是（输入框, `ref`, `mark`），表示这个版本缺了这次打码。`ref` 是线程附件 id（`att_…`）、文件库文件 id（`afl_…`）或草稿里附件条目的 key；打码时原图可能还没传完，只有 key，上传完成时按 `itemKey`（旧版页面按草稿里的条目）对应到附件 id。`ref` 还有任何一个没撤销的标记就不可发送。应答里的 `redactions` 说明各次打码：画完没有、什么时候、打码副本是哪个附件。
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
+- **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。
 - **来源由控制面校验**：`parents` 须是这个输入框能用的附件；一个副本只能登记一次来源，之后不能改写；附件的内容以上传它的条目为准，草稿条目改指别的附件、列出几个说法不一的来源，都只会让包含的打码变少。
 - **确认只对一份、一组标记生效**：`refs` 必须全部是同一份内容（附件 id 与它自己的条目 key），夹带同源的别的版本就以 `invalid_composer_draft` 整个拒绝；控制面在同一事务里核对，这一份现有的标记有不在 `marks` 里的，或确认框打开（`seenRev`）之后有过别的标记（哪怕已作废），就整个拒绝。所以迟到、重放的确认既不会放行后来的打码，被拒绝过的也不会再生效；重放已经生效的确认没有变化。同源的其他版本不动。主人看到确认之后又在它上面标注出来的副本沿用确认（登记时的 `seenRev` 不早于确认时）。

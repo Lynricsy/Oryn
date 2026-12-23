@@ -6638,6 +6638,27 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WithheldAttachmentsSource.
+const (
+	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
+	SourceMatched   WithheldAttachmentsSource = "source_matched"
+	SourceUnmatched WithheldAttachmentsSource = "source_unmatched"
+)
+
+// Valid indicates whether the value is a known member of the WithheldAttachmentsSource enum.
+func (e WithheldAttachmentsSource) Valid() bool {
+	switch e {
+	case SourceAmbiguous:
+		return true
+	case SourceMatched:
+		return true
+	case SourceUnmatched:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkItemCreatedBy.
 const (
 	WorkItemCreatedByBot   WorkItemCreatedBy = "bot"
@@ -11881,13 +11902,19 @@ type ComposerDerivationInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Image 来源是聊天里的图片时，它的字节的 sha256。服务端据此在对话记录里找它是哪个附件，并认出之后放回输入框的同一张图
+	Image *string `json:"image,omitempty"`
+
 	// Marks 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替
 	Marks []string `json:"marks,omitempty"`
 
 	// Name 副本的文件名
 	Name string `json:"name"`
 
-	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片
+	// Near 与 `image` 同一条消息、可能就是它的附件或文件库文件 id。对不上是哪一个时，打码后它们都先不发送、由主人确认；不属于这个输入框的忽略
+	Near []string `json:"near,omitempty"`
+
+	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片，由 `image` 认
 	Parents []string `json:"parents"`
 
 	// Redacted 副本里画了打码
@@ -22570,7 +22597,13 @@ type WithheldAttachments struct {
 
 	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
 	Rev int64 `json:"rev"`
+
+	// Source 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+	Source *WithheldAttachmentsSource `json:"source,omitempty"`
 }
+
+// WithheldAttachmentsSource 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+type WithheldAttachmentsSource string
 
 // WithheldAttachmentsInput defines model for WithheldAttachmentsInput.
 type WithheldAttachmentsInput struct {

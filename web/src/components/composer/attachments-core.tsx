@@ -31,6 +31,7 @@ import {
 	uploadAssistantFile,
 	uploadAttachment,
 } from "../../lib/attachments";
+import { imageSum } from "../../lib/chat-image-origin";
 import type { SyncedAttachment } from "../../lib/composer-sync-state";
 import { formatBytes } from "../../lib/format";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
@@ -47,6 +48,7 @@ import type {
 	ComposerRestoreOp,
 	RestoredAttachment,
 } from "../../state/composer-drafts";
+import { showToast } from "../../state/toasts";
 import {
 	fileOrigin,
 	recordDerivation,
@@ -390,7 +392,20 @@ export function useAttachments({
 			const origin = fileOrigin(file);
 			if (origin && threadId) {
 				try {
-					await recordDerivation(threadId, { key, name: file.name }, origin);
+					const source = await recordDerivation(
+						threadId,
+						{ key, name: file.name },
+						origin,
+					);
+					if (origin.redacted && source !== "source_matched")
+						showToast({
+							tone: "err",
+							text: t(
+								source === "source_ambiguous"
+									? "imageAnnotator.sourceAmbiguous"
+									: "imageAnnotator.sourceUnmatched",
+							),
+						});
 				} catch (e) {
 					if (ctl.signal.aborted) return;
 					aborts.current.delete(key);
@@ -595,6 +610,30 @@ export function useAttachments({
 	 * 加入一批别处已上传好的条目（复用 id，不重传；有内联副本的图片照旧随 `images` 发送），返回不被去向挡住的那些。
 	 * 线程附件只能随普通线程发送、库文件只能随助手文件库模式发送：去向不符的标为错误（切回去向时恢复）。
 	 */
+	/** 放回输入框的、没有附件的图片（T28）：登记它就是聊天里的那张图，存好之前不能发送；打过码的图因此照样不发送。 */
+	const traceInline = useCallback(
+		async (key: string, r: RestoredAttachment & { image: ImageContent }) => {
+			const ctl = new AbortController();
+			aborts.current.set(key, ctl);
+			let patch: Partial<AttachmentItem> = { status: "done" };
+			try {
+				const image = await imageSum(
+					`data:${r.image.mimeType};base64,${r.image.data}`,
+				);
+				await recordDerivation(
+					threadId ?? "",
+					{ key, name: r.name },
+					{ refs: [], redacted: false, image, near: r.near },
+				);
+			} catch (e) {
+				patch = { status: "error", error: describeError(e, t) };
+			}
+			if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+			if (!ctl.signal.aborted && !disposed.current) update(key, patch);
+		},
+		[threadId, t, update],
+	);
+
 	const pushReady = useCallback(
 		(list: readonly RestoredAttachment[], tag: string | undefined) => {
 			setError(null);
@@ -620,11 +659,13 @@ export function useAttachments({
 						name: r.name,
 						image: r.image !== undefined || fileImage,
 					});
+				const { image } = r;
+				const trace = !!threadId && !!image && !r.attachment && !r.libraryFile;
 				push({
 					key,
 					name: r.name,
 					size: r.size,
-					status: blocked ? "error" : "done",
+					status: blocked ? "error" : trace ? "preparing" : "done",
 					progress: 1,
 					...(tag !== undefined ? { restoredTag: tag } : {}),
 					...(r.attachment ? { attachment: r.attachment } : {}),
@@ -654,10 +695,11 @@ export function useAttachments({
 							}
 						: {}),
 				});
+				if (trace) void traceInline(key, { ...r, image });
 			}
 			return added;
 		},
-		[push, t],
+		[push, t, threadId, traceInline],
 	);
 
 	/**
