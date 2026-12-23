@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -1019,19 +1020,6 @@ func TestRealOmpTurnInSandboxPortMode(t *testing.T) { realOmpTurn(t, true, 0) }
 // 同上，再把 Landlock 封顶到 ABI 6（Debian 13 默认内核）：AF_UNIX 一律禁止，会话照样持久化。
 func TestRealOmpTurnInSandboxPortModeABI6(t *testing.T) { realOmpTurn(t, true, 6) }
 
-// realOmpPath 是真实 omp 的路径：ORYN_REAL_OMP（测试尚未钉进 build/core 的新构建时用），缺省 build/core/<arch>/omp。
-func realOmpPath(t *testing.T) string {
-	t.Helper()
-	if p := os.Getenv("ORYN_REAL_OMP"); p != "" {
-		abs, err := filepath.Abs(p)
-		require.NoError(t, err)
-		return abs
-	}
-	p, err := filepath.Abs(filepath.Join("..", "..", "build", "core", strings.TrimPrefix(archKey(), "linux-"), "omp"))
-	require.NoError(t, err)
-	return p
-}
-
 // fakeModels 是指向 fakeLLM 的 models.yml。
 func fakeModels(egressPort int) string {
 	return fmt.Sprintf(`providers:
@@ -1050,10 +1038,7 @@ func fakeModels(egressPort int) string {
 }
 
 func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
-	omp := realOmpPath(t)
-	if _, err := os.Stat(omp); err != nil {
-		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
-	}
+	omp := coretest.Omp(t, "../..")
 	if abi, _ := sandbox.Probe(); abi < maxABI {
 		t.Skipf("landlock abi %d < %d", abi, maxABI)
 	}
@@ -1148,10 +1133,7 @@ func realOmpTurn(t *testing.T, portMode bool, maxABI int) {
 // read / write 只得到错误；消息（含线程回报）里的 @路径 不展开。附件经宿主工具给出：一页接近上限的文本原样进模型
 // 上下文（Core 不截断、不落盘），图片作为图片进上下文。
 func TestRealOmpSpaceNoHostFiles(t *testing.T) {
-	omp := realOmpPath(t)
-	if _, err := os.Stat(omp); err != nil {
-		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
-	}
+	omp := coretest.Omp(t, "../..")
 	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
 	e.hello()
@@ -1231,10 +1213,7 @@ func TestRealOmpSpaceNoHostFiles(t *testing.T) {
 // 真 omp 的 Space 协调者：内置工具只有 todo；留着未完成的待办停下来时 Core 不再催它继续；agent 重启后
 // 从会话恢复待办；/clear（clear_context）之后的样子也在这里固定下来，提示词与文档据此说明。
 func TestRealOmpSpaceTodo(t *testing.T) {
-	omp := realOmpPath(t)
-	if _, err := os.Stat(omp); err != nil {
-		t.Skipf("real omp not available at %s (scripts/fetch-core.sh, or set ORYN_REAL_OMP): %v", omp, err)
-	}
+	omp := coretest.Omp(t, "../..")
 	e := newEnv(t, func(c *Config) { c.OmpPath = omp; c.VerifyOmp = true })
 	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
 	e.hello()
