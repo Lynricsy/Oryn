@@ -67,7 +67,8 @@ const orbEventResync = "resync"
 // OrbCreate 是新建 orb 的参数（对应 orbs.CreateParams）；空 Provider / Type 由 orbs 按 C3 规则取默认。
 // 字段须与 orbs.CreateParams 逐一相同（适配器直接做类型转换）。
 type OrbCreate struct {
-	Provider, Type, ProjectID, SnapshotOf, SnapshotID string
+	// Provider 是 provider 的名字；ProviderID 是它的 id，非空时只用它。
+	Provider, ProviderID, Type, ProjectID, SnapshotOf, SnapshotID string
 	// BrowserProfileID 非空时新 orb 选用该浏览器 Profile（M8）；ProfileMode 为 apigen.BrowserProfileMode（空 = exclusive）。
 	BrowserProfileID string
 	ProfileMode      string
