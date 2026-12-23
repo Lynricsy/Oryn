@@ -396,6 +396,61 @@ describe("保存在途时换到别的元素", () => {
 		expect(source()).toBe(HTML.replace("第一条", "第一条新二"));
 	});
 
+	it.each([
+		["已经排队", 900],
+		["还没到保存时机", 0],
+	])(
+		"页面已到新版本、应答还没回来时换走再回来，后写的%s：接着最后写的内容改，都存上",
+		async (_n, settle) => {
+			rtt = 3000;
+			const { page } = await open();
+			page.pick("li", 0);
+			await tick(10);
+			type("甲一");
+			await tick(EDIT_SAVE_DELAY_MS + 100);
+			if (settle === 0) await tick(1600);
+			type("甲一二");
+			await tick(settle);
+			if (settle > 0) await tick(800);
+			// 第一次保存已落成 v2、页面也重载了，应答还要一会儿
+			expect(head()).toBe(2);
+			expect(requests).toHaveLength(1);
+			page.pick("li", 1);
+			await tick(20);
+			page.pick("li", 0);
+			await tick(20);
+			await tick(2000);
+			expect(box().value).toBe("甲一二");
+			type("甲一二三");
+			await tick(15_000);
+			expect(box().value).toBe("甲一二三");
+			expect(source()).toBe(HTML.replace("第一条", "甲一二三"));
+			expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		},
+	);
+
+	it("应答还没回来时在新版本的页面上选别的元素：不用等，马上能改", async () => {
+		rtt = 3000;
+		const { page } = await open();
+		page.pick("li", 1);
+		await tick(10);
+		type("第二条，改长了");
+		await tick(EDIT_SAVE_DELAY_MS + 1700);
+		expect(head()).toBe(2);
+		page.pick("li", 0);
+		await tick(20);
+		expect(box().value).toBe("第一条");
+		page.pick("li", 2);
+		await tick(20);
+		expect(box().value).toBe("第三条");
+		type("第三条新");
+		await tick(10_000);
+		expect(box().value).toBe("第三条新");
+		expect(source()).toBe(
+			HTML.replace("第二条", "第二条，改长了").replace("第三条", "第三条新"),
+		);
+	});
+
 	it("组字期间不保存拼音，保存返回也不动输入框", async () => {
 		rtt = 1500;
 		const { page } = await open();
@@ -444,6 +499,54 @@ describe("没存上的改动", () => {
 		expect(source()).toBe(
 			HTML.replace("第一条", "第一条变长了").replace("第二条", "第二条新"),
 		);
+	});
+
+	it("前一次保存失败时后写的已在排队：没存上的并进后一次，不留下会盖掉新字的「重试」", async () => {
+		rtt = 1500;
+		failures = ["network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		fireEvent.change(screen.getByTestId("edit-color"), {
+			target: { value: "#ff0000" },
+		});
+		type("旧字");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("旧字，新写的");
+		await tick(8000);
+		for (const b of screen.queryAllByRole("button", { name: "重试" }))
+			fireEvent.click(b);
+		await tick(5000);
+		expect(source()).toBe(HTML.replace("第一条", "旧字，新写的"));
+		expect(requests.at(-1)?.body).toMatchObject({
+			text: "旧字，新写的",
+			style: { color: "#ff0000" },
+		});
+		expect(box().value).toBe("旧字，新写的");
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("前后两次都失败：列表里只有一条，重试存上最后写的", async () => {
+		rtt = 1500;
+		failures = ["network", "network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("旧字");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("旧字，新写的");
+		await tick(8000);
+		const retry = screen.getByRole("button", { name: "重试" });
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"旧字，新写的",
+		);
+		// 重试前又写了一点，还没到保存时机
+		type("旧字，新写的，再写");
+		fireEvent.click(retry);
+		await tick(8000);
+		expect(source()).toBe(HTML.replace("第一条", "旧字，新写的，再写"));
+		expect(box().value).toBe("旧字，新写的，再写");
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
 	});
 
 	it("失败后继续改同一个元素：没存上的样式一并带上", async () => {
