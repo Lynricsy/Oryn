@@ -27,6 +27,7 @@ const (
 	OpDelete         = "delete"
 	OpDeleteSnapshot = "delete_snapshot"
 	OpSetNetwork     = "set_network"
+	OpResize         = "resize"
 )
 
 // 任务状态。

@@ -1,0 +1,190 @@
+package providerrt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/config"
+)
+
+const gib = int64(1) << 30
+
+type resizeRig struct {
+	fd   *fakeDockerEnv
+	d    *Docker
+	tmp  []int64 // 依次设过的 /tmp 上限
+	fail map[int64]error
+	cg   string
+}
+
+// newResizeRig 造一台 4g 的 orb：/tmp 是驱动挂的 2g 内存盘，主进程在容器 cgroup 的子目录里（同 sysbox）。
+func newResizeRig(t *testing.T, stat string, edit func(st map[string]any)) *resizeRig {
+	r := &resizeRig{fd: newFakeDocker(t), fail: map[int64]error{}}
+	r.fd.set(t, "running", false)
+	r.d = NewDocker(config.Docker{Image: "oryn-orb:dev", DefaultType: "small", Types: map[string]config.DockerType{
+		"tiny":  {CPUs: 1, Memory: "2g"},
+		"small": {CPUs: 2, Memory: "4g"},
+		"large": {CPUs: 4.5, Memory: "8g"},
+		"free":  {Memory: "0"},
+		"dind":  {CPUs: 4, Memory: "8g", Runtime: config.SysboxRuntime, NestedDocker: true},
+	}})
+	root := t.TempDir()
+	r.d.hookProcRoot, r.d.hookCgroupRoot = filepath.Join(root, "proc"), filepath.Join(root, "cg")
+	r.cg = filepath.Join(root, "cg", "system.slice", "docker-cid1.scope")
+	require.NoError(t, os.MkdirAll(r.cg, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "proc", "42"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "proc", "42", "cgroup"), []byte("0::/system.slice/docker-cid1.scope/init.scope\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(r.cg, "memory.stat"), []byte(stat), 0o644))
+	r.d.hookTmpSize = func(pid int, size int64) error {
+		assert.Equal(t, 42, pid)
+		r.tmp = append(r.tmp, size)
+		return r.fail[size]
+	}
+	st := map[string]any{
+		"ID":         "cid1",
+		"State":      map[string]any{"Status": "running", "Pid": 42},
+		"HostConfig": map[string]any{"Memory": 4 * gib, "Runtime": "runc", "Tmpfs": map[string]string{"/tmp": strings.TrimPrefix(orbTmpfs(4*gib), "/tmp:")}},
+	}
+	if edit != nil {
+		edit(st)
+	}
+	b, err := json.Marshal(st)
+	require.NoError(t, err)
+	r.fd.write(t, "inspect.json", string(b))
+	return r
+}
+
+func (r *resizeRig) run(t *testing.T, typ string) (updates []string, err error) {
+	t.Helper()
+	err = execErr(r.d, context.Background(), Job{Op: "resize", OrbID: "orb-x", ResizeType: typ}, newTailBuffer(1<<16))
+	if _, serr := os.Stat(filepath.Join(r.fd.dir, "log")); os.IsNotExist(serr) {
+		return nil, err // 没调用过 docker
+	}
+	for _, l := range r.fd.log(t) {
+		if strings.HasPrefix(l, "update ") {
+			updates = append(updates, l)
+		}
+	}
+	return updates, err
+}
+
+func memStat(anon, shmem, file int64) string {
+	return fmt.Sprintf("anon %d\nfile %d\nshmem %d\n", anon, file+shmem, shmem)
+}
+
+func TestDockerResize(t *testing.T) {
+	const up = "update --cpus 4.5 --memory 8589934592 --memory-swap 17179869184 orb-x"
+	const down = "update --cpus 1 --memory 2147483648 --memory-swap 4294967296 orb-x"
+	small := memStat(gib/2, gib/4, 0)
+
+	t.Run("升配：先放宽内存再放大 /tmp", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		got, err := r.run(t, "large")
+		require.NoError(t, err)
+		assert.Equal(t, []string{up}, got)
+		assert.Equal(t, []int64{4 * gib}, r.tmp)
+	})
+	t.Run("降配：占用放得下", func(t *testing.T) {
+		// 页缓存能回收，占满也不挡降配
+		r := newResizeRig(t, memStat(gib/2, gib/4, 3*gib), nil)
+		got, err := r.run(t, "tiny")
+		require.NoError(t, err)
+		assert.Equal(t, []string{down}, got)
+		assert.Equal(t, []int64{gib}, r.tmp)
+	})
+	t.Run("降配：进程内存放不下，不动内存并还原 /tmp", func(t *testing.T) {
+		r := newResizeRig(t, memStat(gib*3/2, 0, 0), nil)
+		got, err := r.run(t, "tiny")
+		assert.ErrorContains(t, err, ResizeBusy)
+		assert.Empty(t, got)
+		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+	})
+	t.Run("降配：已换出的内存也算占用", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		require.NoError(t, os.WriteFile(filepath.Join(r.cg, "memory.swap.current"), []byte(fmt.Sprintln(gib)), 0o644))
+		got, err := r.run(t, "tiny")
+		assert.ErrorContains(t, err, ResizeBusy)
+		assert.Empty(t, got)
+	})
+	t.Run("降配：/tmp 放不下", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.fail[gib] = errTmpfsInUse
+		got, err := r.run(t, "tiny")
+		assert.ErrorContains(t, err, ResizeBusy)
+		assert.Empty(t, got)
+		assert.Equal(t, []int64{gib}, r.tmp)
+	})
+	t.Run("降配：读不到占用时不动手", func(t *testing.T) {
+		r := newResizeRig(t, "", nil)
+		got, err := r.run(t, "tiny")
+		require.Error(t, err)
+		assert.Empty(t, got)
+		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+	})
+	t.Run("降配：docker update 失败时还原 /tmp", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.fd.write(t, "fail.update", "")
+		_, err := r.run(t, "tiny")
+		require.Error(t, err)
+		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+	})
+	t.Run("升级前建的 orb 的 /tmp 不是内存盘", func(t *testing.T) {
+		r := newResizeRig(t, small, func(st map[string]any) { st["HostConfig"].(map[string]any)["Tmpfs"] = nil })
+		got, err := r.run(t, "large")
+		require.NoError(t, err)
+		assert.Equal(t, []string{up}, got)
+		assert.Empty(t, r.tmp)
+	})
+	t.Run("extra_run_args 自定义了 /tmp", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.d.Cfg.ExtraRunArgs = []string{"--tmpfs", "/tmp:exec,mode=1777,size=1g"}
+		_, err := r.run(t, "large")
+		require.NoError(t, err)
+		assert.Empty(t, r.tmp)
+	})
+	t.Run("停机的 orb 只改配置", func(t *testing.T) {
+		r := newResizeRig(t, "", func(st map[string]any) { st["State"] = map[string]any{"Status": "exited", "Pid": 0} })
+		got, err := r.run(t, "tiny")
+		require.NoError(t, err)
+		assert.Equal(t, []string{down}, got)
+		assert.Empty(t, r.tmp)
+	})
+	for _, typ := range []string{"free", "dind", "nope"} {
+		t.Run("不能原地改成 "+typ, func(t *testing.T) {
+			r := newResizeRig(t, small, nil)
+			got, err := r.run(t, typ)
+			assert.ErrorContains(t, err, ResizeUnsupported)
+			assert.Empty(t, got)
+			assert.Empty(t, r.tmp)
+		})
+	}
+}
+
+// docker 每次启动都按创建时的大小挂 /tmp：原地调整过的 orb 重新启动后要改回内存的一半，没调整过的不动。
+func TestDockerRestoreTmpSizeOnStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mem  int64
+		want []int64
+	}{"调整过": {8 * gib, []int64{4 * gib}}, "没调整过": {4 * gib, nil}} {
+		t.Run(name, func(t *testing.T) {
+			r := newResizeRig(t, "", func(st map[string]any) { st["HostConfig"].(map[string]any)["Memory"] = tc.mem })
+			r.d.restoreTmpSize(context.Background(), "orb-x", newTailBuffer(1<<16))
+			assert.Equal(t, tc.want, r.tmp)
+		})
+	}
+	t.Run("失败不影响启动", func(t *testing.T) {
+		r := newResizeRig(t, "", func(st map[string]any) { st["HostConfig"].(map[string]any)["Memory"] = 8 * gib })
+		r.fail[4*gib] = errors.New("boom")
+		r.d.restoreTmpSize(context.Background(), "orb-x", newTailBuffer(1<<16))
+		assert.Equal(t, []int64{4 * gib}, r.tmp)
+	})
+}

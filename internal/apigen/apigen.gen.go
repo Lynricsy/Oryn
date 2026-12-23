@@ -2722,6 +2722,7 @@ const (
 	Delete         JobOp = "delete"
 	DeleteSnapshot JobOp = "delete_snapshot"
 	Pause          JobOp = "pause"
+	Resize         JobOp = "resize"
 	SetNetwork     JobOp = "set_network"
 	Snapshot       JobOp = "snapshot"
 	Spawn          JobOp = "spawn"
@@ -2735,6 +2736,8 @@ func (e JobOp) Valid() bool {
 	case DeleteSnapshot:
 		return true
 	case Pause:
+		return true
+	case Resize:
 		return true
 	case SetNetwork:
 		return true
@@ -13621,12 +13624,18 @@ type JobNetworkParams struct {
 	Network SandboxNetwork `json:"network"`
 }
 
-// JobOp `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+// JobOp `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
 type JobOp string
 
 // JobPauseParams defines model for JobPauseParams.
 type JobPauseParams struct {
 	Mode PauseMode `json:"mode"`
+}
+
+// JobResizeParams `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+// 错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+type JobResizeParams struct {
+	Type string `json:"type"`
 }
 
 // JobResult 任务的结构化结果（M11a，随完成上报）
@@ -19370,6 +19379,9 @@ type ProviderCapabilities struct {
 	// OfflineFs 能经 `/provider/v1/fs/*` 只读读取停机 orb 的文件（缺省 false）
 	OfflineFs *bool `json:"offlineFs,omitempty"`
 
+	// Resize 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false）
+	Resize *bool `json:"resize,omitempty"`
+
 	// Sandbox M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false）
 	Sandbox  *bool `json:"sandbox,omitempty"`
 	Snapshot bool  `json:"snapshot"`
@@ -19542,7 +19554,7 @@ type ProviderJob struct {
 	// ID `job_<ulid>`
 	ID JobID `json:"id"`
 
-	// Op `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+	// Op `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
 	Op JobOp `json:"op"`
 
 	// OrbID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）

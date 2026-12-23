@@ -13632,8 +13632,8 @@ components:
       enum: [proxy, env]
     JobOp:
       type: string
-      enum: [spawn, pause, snapshot, delete, delete_snapshot, set_network]
-      description: '`set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`'
+      enum: [spawn, pause, snapshot, delete, delete_snapshot, set_network, resize]
+      description: '`set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`'
     JobState:
       type: string
       enum: [queued, claimed, succeeded, failed]
@@ -20994,6 +20994,9 @@ components:
         sandbox:
           type: boolean
           description: M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false）
+        resize:
+          type: boolean
+          description: 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false）
     Provider:
       type: object
       required: [id, name, online, orbTypes, createdAt]
@@ -27106,6 +27109,14 @@ components:
       required: [network]
       properties:
         network: { $ref: '#/components/schemas/SandboxNetwork' }
+    JobResizeParams:
+      type: object
+      required: [type]
+      description: |
+        `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+        错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+      properties:
+        type: { type: string, minLength: 1 }
     JobPauseParams:
       type: object
       required: [mode]
