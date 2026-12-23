@@ -30,7 +30,7 @@ const contentPrefix = "img_"
 
 var (
 	imageSumRE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	blockFileRE = regexp.MustCompile(`(?m)^- /.*/((?:att|afl)_[0-9A-Z]{26})/[^/\n]+ \(([^,()\n]*), \d+ bytes\)$`)
+	blockFileRE = regexp.MustCompile(`(?m)^- ~?/.*/((?:att|afl)_[0-9A-Z]{26})/[^/\n]+ \(([^,()\n]*), \d+ bytes\)$`)
 )
 
 func isContentRef(ref string) bool { return strings.HasPrefix(ref, contentPrefix) }
