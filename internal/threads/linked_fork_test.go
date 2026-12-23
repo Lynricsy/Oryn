@@ -11,6 +11,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // forkLinkedOrbs 的 Create 建真实的 orb 行，CopyLinked 同 orbs.Service 复制挂载行。
@@ -34,8 +35,7 @@ func (o *forkLinkedOrbs) CopyLinked(ctx context.Context, fromOrb, toOrb string) 
 // M53 S4：fork copy 新建的 orb 在绑定线程之前接替源 orb 的关联仓库挂载（新行 pending）。
 func TestForkCopyCopiesLinkedRepos(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	require.NoError(t, err)
+	st := storetest.Open(t, ctx, t.TempDir())
 	t.Cleanup(func() { _ = st.Close() })
 	src, err := createOrbRow(ctx, st, "ready")
 	require.NoError(t, err)
