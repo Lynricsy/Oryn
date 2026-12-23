@@ -422,6 +422,13 @@ func (o *Orbs) Hold(on bool) {
 	o.mu.Unlock()
 }
 
+// HoldWake 让 orb 被唤醒后停住、不进 ready（保存工作区期间的搁置），直到 Release。
+func (o *Orbs) HoldWake(orbID string) {
+	o.mu.Lock()
+	o.held[orbID] = true
+	o.mu.Unlock()
+}
+
 // Release 放行被 Hold 住的 orb（拉起其 fake orbd）。
 func (o *Orbs) Release(orbID string) {
 	o.mu.Lock()
@@ -780,6 +787,12 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 	case !slices.Contains(from, orb.State):
 		return fmt.Errorf("%w: orb %s is %s", orbs.ErrInvalidState, orbID, orb.State)
 	}
+	// 同真实服务：状态先提交、发出事件，link 随后才断
+	going := orbs.StateFreezing
+	if to == orbs.StateStopped {
+		going = orbs.StateStopping
+	}
+	o.setState(orbID, going)
 	o.mu.Lock()
 	d := o.orbds[orbID]
 	delete(o.orbds, orbID)
