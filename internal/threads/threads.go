@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -1519,13 +1520,15 @@ type Snapshot struct {
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。
 type AgentSnapshot struct {
-	Status       apigen.AgentStatus `json:"status"`
-	Working      bool               `json:"working"`
-	State        json.RawMessage    `json:"state,omitempty"`
-	Queue        json.RawMessage    `json:"queue,omitempty"`
-	PendingUI    []json.RawMessage  `json:"pendingUi"`
-	DisplayUI    []json.RawMessage  `json:"displayUi"`
-	PlanProposal json.RawMessage    `json:"planProposal,omitempty"`
+	Status    apigen.AgentStatus `json:"status"`
+	Working   bool               `json:"working"`
+	State     json.RawMessage    `json:"state,omitempty"`
+	Queue     json.RawMessage    `json:"queue,omitempty"`
+	PendingUI []json.RawMessage  `json:"pendingUi"`
+	// AnsweredUI 是最近被受理的作答：重连、刷新后的客户端据此确认自己的作答有没有送达。
+	AnsweredUI   []UIAnswer        `json:"answeredUi,omitempty"`
+	DisplayUI    []json.RawMessage `json:"displayUi"`
+	PlanProposal json.RawMessage   `json:"planProposal,omitempty"`
 	// ComposerPrediction 为空时省略（规格：没有预测）。
 	ComposerPrediction []string          `json:"composerPrediction,omitempty"`
 	Subagents          []json.RawMessage `json:"subagents"`
@@ -1625,7 +1628,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 	snap.Agent = AgentSnapshot{
 		Status: t.agentStatus, Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
-		PendingUI:          nonNilFrames(l.PendingUI()), DisplayUI: nonNilFrames(l.DisplayUI()),
+		PendingUI:          nonNilFrames(l.PendingUI()), AnsweredUI: slices.Clone(t.answered), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),
 	}
 	return fn(snap, t)

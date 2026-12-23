@@ -8557,6 +8557,9 @@ type AgentIdentity struct {
 
 // AgentLiveState 线程实时缓冲（只含未被条目覆盖的部分）
 type AgentLiveState struct {
+	// AnsweredUI 最近被受理的作答（最多 64 条，旧的在前，控制面重启后为空）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略
+	AnsweredUI []UIAnswerRecord `json:"answeredUi,omitempty"`
+
 	// ComposerPrediction 最近一次 `oryn_composer_prediction` 帧的 `choices`（下一条消息预测，按可能性从高到低）；没有预测、新回合开始（`agent_start`）、agent 重启或 `live.reset` 时省略
 	ComposerPrediction []string `json:"composerPrediction,omitempty"`
 
@@ -22402,6 +22405,13 @@ type TotpEnrollment struct {
 	Secret string `json:"secret"`
 }
 
+// UIAnswerRecord defines model for UiAnswerRecord.
+type UIAnswerRecord struct {
+	// Key 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略
+	Key       *string `json:"key,omitempty"`
+	RequestID string  `json:"requestId"`
+}
+
 // UntrustedCredential 项目允许不可信线程使用的一项主人凭据（M38）
 type UntrustedCredential struct {
 	// Kind `env`：全局 env 模式密钥（name = 变量名）；`project_env`：本项目的环境变量（name = 变量名）；
@@ -23132,9 +23142,17 @@ type WsClientTermWatchType string
 // WsClientUIResponse 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
 // 之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
 // `extension_ui_response` 先到先得：只有对应请求仍待答且应答已成功交给 agent（或在 orb 暂停时入队）才广播 `ui.resolved`。
+// 带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
+// `ui_resolved`）。没等到回执时用同一个 `key` 重发：请求已被这个 key 答掉就再回一次成功，不会重复下发。
 type WsClientUIResponse struct {
 	// Frame omp RPC 的命令、应答或帧，控制面不解释其内容。权威类型见 agent 仓库 `rpc-types.ts`。
 	Frame OmpFrame `json:"frame"`
+
+	// ID 客户端侧请求 id（仅在本连接内唯一）；省略 = 不要回执
+	ID *string `json:"id,omitempty"`
+
+	// Key 这次作答的幂等键
+	Key *string `json:"key,omitempty"`
 
 	// ThreadID `T-<uuidv7>`
 	//
