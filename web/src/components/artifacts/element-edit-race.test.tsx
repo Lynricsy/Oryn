@@ -8,7 +8,10 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ParentMessage } from "../../../sandbox/runtime/messages";
 import type { Schemas } from "../../api/client";
-import { sourceTextAt } from "../../lib/artifacts/editable";
+import {
+	MAX_EDIT_TEXT_RUNES,
+	sourceTextAt,
+} from "../../lib/artifacts/editable";
 import { realtime } from "../../realtime/socket";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { ArtifactViewer } from "./ArtifactViewer";
@@ -35,8 +38,10 @@ function offsetOf(html: string, tag: string, n: number): number {
 /** 假后端：版本从 1 起；保存按真实规则写回，`rtt` 一半用在去程，一半用在回程。 */
 let versions: string[];
 let rtt: number;
-/** 依次给每个保存请求的结果；缺省正常。 */
-let failures: ("network" | undefined)[];
+/** 依次给每个保存请求的结果；缺省正常，`lost` = 写进去了但应答丢了。 */
+let failures: ("network" | "lost" | undefined)[];
+/** 断网：之后的读取都失败。 */
+let offline: boolean;
 let requests: { body: ElementBody; wrote: string | null }[];
 let onVersion: ((msg: { type: string; version: number }) => void)[];
 
@@ -84,6 +89,7 @@ async function editElement(body: ElementBody): Promise<Response> {
 	push(next);
 	const version = head();
 	await wait(rtt / 2);
+	if (failure === "lost") throw new TypeError("Failed to fetch");
 	return Response.json({
 		version,
 		delta: enc.encode(next).length - bytes.length,
@@ -207,6 +213,7 @@ beforeEach(() => {
 	versions = [HTML];
 	rtt = 0;
 	failures = [];
+	offline = false;
 	requests = [];
 	onVersion = [];
 	vi.spyOn(realtime, "onArtifact").mockImplementation((_id, cb) => {
@@ -228,6 +235,7 @@ beforeEach(() => {
 			const at = `/api/v1/artifacts/${ID}`;
 			if (url.pathname === `${at}/element`)
 				return editElement((await req.json()) as ElementBody);
+			if (offline) throw new TypeError("Failed to fetch");
 			if (url.pathname === `${at}/file`)
 				return new Response(
 					enc.encode(versions[Number(url.searchParams.get("version")) - 1]),
@@ -393,6 +401,61 @@ describe("保存在途时换到别的元素", () => {
 		expect(source()).toBe(HTML.replace("第一条", "第一条新二"));
 	});
 
+	it.each([
+		["已经排队", 900],
+		["还没到保存时机", 0],
+	])(
+		"页面已到新版本、应答还没回来时换走再回来，后写的%s：接着最后写的内容改，都存上",
+		async (_n, settle) => {
+			rtt = 3000;
+			const { page } = await open();
+			page.pick("li", 0);
+			await tick(10);
+			type("甲一");
+			await tick(EDIT_SAVE_DELAY_MS + 100);
+			if (settle === 0) await tick(1600);
+			type("甲一二");
+			await tick(settle);
+			if (settle > 0) await tick(800);
+			// 第一次保存已落成 v2、页面也重载了，应答还要一会儿
+			expect(head()).toBe(2);
+			expect(requests).toHaveLength(1);
+			page.pick("li", 1);
+			await tick(20);
+			page.pick("li", 0);
+			await tick(20);
+			await tick(2000);
+			expect(box().value).toBe("甲一二");
+			type("甲一二三");
+			await tick(15_000);
+			expect(box().value).toBe("甲一二三");
+			expect(source()).toBe(HTML.replace("第一条", "甲一二三"));
+			expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		},
+	);
+
+	it("应答还没回来时在新版本的页面上选别的元素：不用等，马上能改", async () => {
+		rtt = 3000;
+		const { page } = await open();
+		page.pick("li", 1);
+		await tick(10);
+		type("第二条，改长了");
+		await tick(EDIT_SAVE_DELAY_MS + 1700);
+		expect(head()).toBe(2);
+		page.pick("li", 0);
+		await tick(20);
+		expect(box().value).toBe("第一条");
+		page.pick("li", 2);
+		await tick(20);
+		expect(box().value).toBe("第三条");
+		type("第三条新");
+		await tick(10_000);
+		expect(box().value).toBe("第三条新");
+		expect(source()).toBe(
+			HTML.replace("第二条", "第二条，改长了").replace("第三条", "第三条新"),
+		);
+	});
+
 	it("组字期间不保存拼音，保存返回也不动输入框", async () => {
 		rtt = 1500;
 		const { page } = await open();
@@ -443,6 +506,98 @@ describe("没存上的改动", () => {
 		);
 	});
 
+	it("前一次保存失败时后写的已在排队：没存上的并进后一次，不留下会盖掉新字的「重试」", async () => {
+		rtt = 1500;
+		failures = ["network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		fireEvent.change(screen.getByTestId("edit-color"), {
+			target: { value: "#ff0000" },
+		});
+		type("旧字");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("旧字，新写的");
+		await tick(8000);
+		for (const b of screen.queryAllByRole("button", { name: "重试" }))
+			fireEvent.click(b);
+		await tick(5000);
+		expect(source()).toBe(HTML.replace("第一条", "旧字，新写的"));
+		expect(requests.at(-1)?.body).toMatchObject({
+			text: "旧字，新写的",
+			style: { color: "#ff0000" },
+		});
+		expect(box().value).toBe("旧字，新写的");
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("写进去了、只是应答丢了：显示已保存，接着改、改别的元素都写对地方", async () => {
+		rtt = 400;
+		failures = ["lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条，改长了");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("第一条，改长了，再写");
+		page.pick("li", 1);
+		await tick(20);
+		type("第二条新");
+		await tick(5000);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		expect(source()).toBe(
+			HTML.replace("第一条", "第一条，改长了，再写").replace(
+				"第二条",
+				"第二条新",
+			),
+		);
+		expect(screen.getByTestId("edit-status").textContent).toBe("已保存为 v4");
+	});
+
+	it("应答丢了、当时也查不了：先列着，重试时认出已经写进去，不报冲突", async () => {
+		rtt = 400;
+		failures = ["lost"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条新");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		offline = true;
+		await tick(1000);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"第一条新",
+		);
+		offline = false;
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await tick(2000);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+		expect(versions).toHaveLength(2);
+		expect(source()).toBe(HTML.replace("第一条", "第一条新"));
+	});
+
+	it("前后两次都失败：列表里只有一条，重试存上最后写的", async () => {
+		rtt = 1500;
+		failures = ["network", "network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("旧字");
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		type("旧字，新写的");
+		await tick(8000);
+		const retry = screen.getByRole("button", { name: "重试" });
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain(
+			"旧字，新写的",
+		);
+		// 重试前又写了一点，还没到保存时机
+		type("旧字，新写的，再写");
+		fireEvent.click(retry);
+		await tick(8000);
+		expect(source()).toBe(HTML.replace("第一条", "旧字，新写的，再写"));
+		expect(box().value).toBe("旧字，新写的，再写");
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
 	it("失败后继续改同一个元素：没存上的样式一并带上", async () => {
 		failures = ["network"];
 		const { page } = await open();
@@ -485,6 +640,123 @@ describe("没存上的改动", () => {
 		await tick(1000);
 		expect(source()).toBe(theirs.replace("第一条", "我的字"));
 		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("两处都没存上、没有重新选中就点「填到当前元素」：不盖掉另一处的字，两份各自填回原处", async () => {
+		rtt = 400;
+		const { page } = await open();
+		const theirs = HTML.replace("<ul>", "<ul>\n<li>别人加的</li>");
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		page.pick("li", 1);
+		await tick(10);
+		type("乙的字");
+		act(() => push(theirs));
+		await tick(4000);
+		const list = () => screen.getByTestId("edit-unsaved").textContent;
+		expect(list()).toContain("甲的字");
+		expect(list()).toContain("乙的字");
+		// 当前元素仍是旧版本里的第二条
+		for (const b of screen.getAllByRole("button", { name: "填到当前元素" })) {
+			fireEvent.click(b);
+			await tick(2000);
+			expect(list()).toContain("甲的字");
+			expect(list()).toContain("乙的字");
+			expect((b as HTMLButtonElement).disabled).toBe(true);
+		}
+		expect(screen.getByTestId("edit-fill-blocked").textContent).toBe(
+			"选中的元素是旧版本里的。先在页面上重新选中它，再填进去。",
+		);
+		expect(box().value).toBe("乙的字");
+		expect(source()).toBe(theirs);
+
+		page.pick("li", 1);
+		await tick(20);
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "填到当前元素" })[0] as HTMLElement,
+		);
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		fireEvent.click(screen.getByRole("button", { name: "填到当前元素" }));
+		await tick(2000);
+		expect(source()).toBe(
+			theirs.replace("第一条", "甲的字").replace("第二条", "乙的字"),
+		);
+		expect(screen.queryByTestId("edit-unsaved")).toBeNull();
+	});
+
+	it("当前元素有刚打的、在途的或没存上的字时不能填；存好之后才能填", async () => {
+		rtt = 400;
+		const { page } = await open();
+		const theirs = HTML.replace("<ul>", "<ul>\n<li>别人加的</li>");
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		act(() => push(theirs));
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		const fill = () =>
+			screen.getByRole("button", { name: "填到当前元素" }) as HTMLButtonElement;
+		expect(fill().disabled).toBe(false);
+
+		failures = ["network"];
+		type("乙的字");
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		expect(fill().disabled).toBe(true);
+		await tick(EDIT_SAVE_DELAY_MS + 100);
+		expect(requests.at(-1)?.body.text).toBe("乙的字");
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		await tick(1000);
+		fireEvent.click(fill());
+		expect(box().value).toBe("乙的字");
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain("乙的字");
+		expect(screen.getByTestId("edit-fill-blocked").textContent).toContain(
+			"当前元素还有没保存的改动",
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		await tick(1000);
+		expect(source()).toBe(theirs.replace("第二条", "乙的字"));
+		expect(fill().disabled).toBe(false);
+		expect(screen.queryByTestId("edit-fill-blocked")).toBeNull();
+	});
+
+	it("当前元素的字超长、存不了：不能填，字还在", async () => {
+		rtt = 150;
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("甲的字");
+		act(() => push(HTML.replace("<ul>", "<ul>\n<li>别人加的</li>")));
+		await tick(2000);
+		page.pick("li", 2);
+		await tick(20);
+		const long = "长".repeat(MAX_EDIT_TEXT_RUNES + 1);
+		type(long);
+		fireEvent.click(screen.getByRole("button", { name: "填到当前元素" }));
+		await tick(2000);
+		expect(box().value).toBe(long);
+		expect(screen.getByTestId("edit-unsaved").textContent).toContain("甲的字");
+	});
+
+	it("放弃没存上的改动时，之后又打的字照样保存、留在框里", async () => {
+		failures = ["network"];
+		const { page } = await open();
+		page.pick("li", 0);
+		await tick(10);
+		type("第一条新");
+		await tick(1000);
+		type("第一条新，又写一段");
+		fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+		expect(box().value).toBe("第一条新，又写一段");
+		await tick(2000);
+		expect(box().value).toBe("第一条新，又写一段");
+		expect(source()).toBe(HTML.replace("第一条", "第一条新，又写一段"));
 	});
 
 	it("关掉面板后才失败：提示，再进选择模式还能重试", async () => {

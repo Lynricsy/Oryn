@@ -5,6 +5,7 @@
  * - 禁止说明：命中即先问主人，不是硬禁（硬禁用工具表的「禁用」）。
  * 400 的字段错误（`allowInstructions[i]` / `blockInstructions[i]`）落到那一条所在的行；新加的那条不在列表里时落到输入框下。
  */
+
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -26,6 +27,7 @@ import {
 	GroupPanel,
 	GroupRow,
 } from "../../../components/ui/workbench";
+import { clearSent } from "../../../lib/dialog-draft";
 import { formatDateTime } from "../../../lib/format";
 import { useUnsaved } from "../../../lib/leave-page";
 import { FieldMessage, type GateEditor } from "./gate-ui";
@@ -81,8 +83,8 @@ export function GateInstructions({
 		const v = text.trim();
 		if (!v) return;
 		const done = () => {
-			setText("");
-			setExpiry("never");
+			setText(clearSent(text, ""));
+			setExpiry(clearSent(expiry, "never"));
 		};
 		if (kind === "allow") {
 			const exp = expiresAtOf(expiry);

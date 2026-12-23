@@ -39,6 +39,7 @@ import {
 	TextInput,
 } from "../../../components/ui/primitives";
 import { confirmAction } from "../../../lib/confirm";
+import { useDialogDraft } from "../../../lib/dialog-draft";
 import { ENV_NAME_RE, parseDotenv } from "../../../lib/dotenv";
 import { formatRelative } from "../../../lib/format";
 import { useUnsaved } from "../../../lib/leave-page";
@@ -236,6 +237,8 @@ function EditDialog({
 	const qc = useQueryClient();
 	const formId = useId();
 	const [draft, setDraft] = useState(() => draftOf(existing));
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 	const save = useAsync();
 	const submit = async (e: FormEvent) => {
 		e.preventDefault();
@@ -246,16 +249,17 @@ function EditDialog({
 		void qc.invalidateQueries({
 			queryKey: projectSecretKeys.list(projectId),
 		});
-		onClose();
+		if (!settle(draft)) setSaved(draft);
 	};
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || save.busy}
+			onClose={leave}
 			title={t("projectSecrets.editTitle", { name: existing.name })}
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						type="submit"
 						form={formId}
@@ -287,6 +291,7 @@ function BulkDialog({
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const [text, setText] = useState("");
+	const { dirty, leave, settle } = useDialogDraft(text, "", onClose);
 	/** 每项的保密位；没记过的按默认勾选 */
 	const [plain, setPlain] = useState<ReadonlySet<string>>(new Set());
 	const [progress, setProgress] = useState<{
@@ -321,7 +326,7 @@ function BulkDialog({
 		void qc.invalidateQueries({
 			queryKey: projectSecretKeys.list(projectId),
 		});
-		if (Object.keys(errs).length === 0) onClose();
+		if (Object.keys(errs).length === 0) settle(text);
 		else setFailed(errs);
 	};
 
@@ -329,12 +334,13 @@ function BulkDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={t("projectSecrets.bulkTitle")}
 			bodyTestId="project-secrets-bulk"
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={busy || items.length === 0}

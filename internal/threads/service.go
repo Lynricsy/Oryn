@@ -485,6 +485,8 @@ type thread struct {
 	stream     *agentConn
 	// keys 是带幂等键的命令（WS cmd 的 key，见 keyed.go）。
 	keys keyedCmds
+	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）。
+	answered uiAnswers
 	// transcriptRev 是转录版本（threads.transcript_rev）。
 	transcriptRev int64
 	// ingestedLeafJumps 记录已被 entries.append 离分支条目（oryn-leaf 等）推进的叶子切换：

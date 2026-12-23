@@ -333,11 +333,21 @@ func TestThreadEndToEnd(t *testing.T) {
 	assert.JSONEq(t, string(reqA.Frame), string(reqB.Frame))
 	e.waitState(th.ID, threads.StateAwaitingInput)
 
-	a.send(map[string]any{"type": "ui.response", "threadId": th.ID, "frame": map[string]any{"type": "extension_ui_response", "id": ui.ID, "value": "beta"}})
+	// 带 id 的作答有回执；没等到时用同一个 key 重发照样算收下，别的连接后答的被拒
+	answer := map[string]any{"type": "ui.response", "threadId": th.ID, "id": "a1", "key": "answer-key-1", "frame": map[string]any{"type": "extension_ui_response", "id": ui.ID, "value": "beta"}}
+	accepted := func(m msg) bool {
+		return m.Type == "res" && m.ID == "a1" && strings.Contains(string(m.Response), `"success":true`)
+	}
+	a.send(answer)
 	assert.Equal(t, ui.ID, a.next(func(m msg) bool { return m.Type == "ui.resolved" }).RequestID)
 	assert.Equal(t, ui.ID, b.next(func(m msg) bool { return m.Type == "ui.resolved" }).RequestID)
-	b.send(map[string]any{"type": "ui.response", "threadId": th.ID, "frame": map[string]any{"type": "extension_ui_response", "id": ui.ID, "value": "gamma"}})
-	assert.Equal(t, "ui_resolved", b.next(func(m msg) bool { return m.Type == "error" }).Code)
+	a.next(accepted)
+	a.send(answer)
+	a.next(accepted)
+	b.send(map[string]any{"type": "ui.response", "threadId": th.ID, "id": "b1", "frame": map[string]any{"type": "extension_ui_response", "id": ui.ID, "value": "gamma"}})
+	refused := b.next(func(m msg) bool { return m.Type == "error" })
+	assert.Equal(t, "ui_resolved", refused.Code)
+	assert.Equal(t, "b1", refused.ID)
 
 	// 等回合结束且条目里出现所选值
 	var lastSeq int64

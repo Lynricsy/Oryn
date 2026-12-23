@@ -7,6 +7,7 @@
  * - 链接：线程链到 `/t/<id>`（标题取索引里的当前标题）；PR 外链到 GitHub，CI 状态写明是缓存；缓存里没有的 PR 如实写「未读取」；
  *   经关联线程现查出来的 PR 标「经 <线程>」。不列 worker。
  * - 事件时间线（从旧到新）与评论框（Ctrl/⌘+Enter 发出）。主人的每次写入服务端都会通知 Bot。
+ * - 有没提交的编辑、理由或评论时关闭先确认（`lib/dialog-draft.ts`）。
  * Bot 写的标题、说明、评论与链接标题都是不可信文本：只按纯文本显示。
  */
 import { type ReactNode, useEffect, useState } from "react";
@@ -26,6 +27,11 @@ import {
 	type WorkItemPatch,
 	type WorkItemStatus,
 } from "../../api/workitem-queries";
+import {
+	confirmDiscard,
+	sameDraft,
+	useDialogDraft,
+} from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import { parseTitleCard } from "../../lib/title";
@@ -63,6 +69,8 @@ interface StatusForm {
 	to: WorkItemStatus;
 	force: boolean;
 	text: string;
+	/** 打开这一步时的文字，据此判断写没写过 */
+	from: string;
 }
 
 /** 改状态按钮的文案键：同一个目标状态从不同的当前状态去，说法不同（重新打开、继续做、改等待说明）。 */
@@ -361,7 +369,14 @@ interface Draft {
 	description: string;
 }
 
-function ItemBody({ item }: { item: WorkItem }): ReactNode {
+function ItemBody({
+	item,
+	onDirty,
+}: {
+	item: WorkItem;
+	/** 有没有没提交的编辑、说明或评论 */
+	onDirty: (dirty: boolean) => void;
+}): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
 	const update = useUpdateWorkItem(item.number);
@@ -372,6 +387,16 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 	const [form, setForm] = useState<StatusForm | null>(null);
 	const [draft, setDraft] = useState<Draft | null>(null);
 	const [text, setText] = useState("");
+	const editing =
+		draft !== null &&
+		(draft.title !== item.title ||
+			draft.doneMeans !== item.doneMeans ||
+			draft.description !== item.description);
+	const dirty =
+		editing || text.trim() !== "" || (form !== null && form.text !== form.from);
+	useEffect(() => {
+		onDirty(dirty);
+	}, [dirty, onDirty]);
 	// 被守卫拦下的关闭（保留到用户改走或成功）
 	const [blocked, setBlocked] = useState<{
 		to: WorkItemStatus;
@@ -409,11 +434,8 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 			},
 		);
 	const move = (to: WorkItemStatus) => {
-		const f = {
-			to,
-			force: false,
-			text: to === "waiting" ? (item.waitNote ?? "") : "",
-		};
+		const from = to === "waiting" ? (item.waitNote ?? "") : "";
+		const f = { to, force: false, text: from, from };
 		if (needsText(f)) setForm(f);
 		else patch({ status: to });
 	};
@@ -448,12 +470,19 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 			setDraft(null);
 			return;
 		}
-		patch(body, () => setDraft(null));
+		// 保存途中又改过的留着
+		patch(body, () => setDraft((cur) => (sameDraft(cur, draft) ? null : cur)));
 	};
 	const sendComment = () => {
 		const v = text.trim();
 		if (!v || comment.isPending) return;
-		comment.mutate(v, { onSuccess: () => setText("") });
+		comment.mutate(v, {
+			onSuccess: () => setText((cur) => (cur === text ? "" : cur)),
+		});
+	};
+	const cancelDraft = async () => {
+		if (editing && !(await confirmDiscard(t))) return;
+		setDraft(null);
 	};
 	const closed = isClosedStatus(item.status);
 	const days = staleDays(item, now);
@@ -570,7 +599,7 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 						/>
 					</Field>
 					<div className="flex justify-end gap-2">
-						<Button size="sm" onClick={() => setDraft(null)}>
+						<Button size="sm" onClick={() => void cancelDraft()}>
 							{t("common.cancel")}
 						</Button>
 						<Button
@@ -652,7 +681,9 @@ function ItemBody({ item }: { item: WorkItem }): ReactNode {
 							size="sm"
 							className="mt-2"
 							data-testid="work-item-force"
-							onClick={() => setForm({ to: blocked.to, force: true, text: "" })}
+							onClick={() =>
+								setForm({ to: blocked.to, force: true, text: "", from: "" })
+							}
 						>
 							{t("workItems.forceClose")}
 						</Button>
@@ -805,10 +836,13 @@ export function WorkItemDialog({
 	const title = item.data
 		? `#${item.data.number} ${item.data.title}`
 		: t("workItems.dialogTitle");
+	const [dirty, setDirty] = useState(false);
+	// 开合记在地址里，关闭就是后退
+	const { leave } = useDialogDraft(dirty, false, onClose, false);
 	return (
-		<Dialog open wide wrapTitle onClose={onClose} title={title}>
+		<Dialog open wide wrapTitle unsaved={dirty} onClose={leave} title={title}>
 			{item.data ? (
-				<ItemBody item={item.data} />
+				<ItemBody item={item.data} onDirty={setDirty} />
 			) : item.isError ? (
 				<ErrorText error={item.error} />
 			) : (

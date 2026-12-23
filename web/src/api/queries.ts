@@ -10,6 +10,7 @@ import {
 import { useMemo } from "react";
 import { fetchHealth } from "../health";
 import { MAIN_SCREEN, screenQuery } from "../lib/desktop-screens";
+import { bindAskSession } from "../state/ask-session";
 import {
 	acceptOrbReply,
 	indexStore,
@@ -67,14 +68,20 @@ export function useHealth() {
 	});
 }
 
-export function fetchMe() {
-	return unwrap(api.GET("/api/v1/me"));
+/** `initial`：启动页脚本抢先发出的那次请求。 */
+export async function fetchMe(initial?: Promise<Response>) {
+	const me = await unwrap(
+		api.GET("/api/v1/me", initial ? { fetch: () => initial } : {}),
+	);
+	// 页面用新身份渲染之前，先丢掉上一个会话留下的草稿
+	bindAskSession(me.auth.sessionTag);
+	return me;
 }
 
 export function useMe() {
 	return useQuery({
 		queryKey: qk.me,
-		queryFn: fetchMe,
+		queryFn: () => fetchMe(),
 		staleTime: 60_000,
 		retry: false,
 	});

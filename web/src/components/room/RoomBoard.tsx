@@ -2,13 +2,13 @@
  * 房间的共享白板（M46）：页头的入口钮（写过时带 `v{n}` 小标记）与白板对话框。
  * - 查看：Markdown 渲染当前版本，标明最近一次是谁、何时改的（恢复的版本注明恢复自哪一版）；空白板给一句引导。
  * - 编辑：整体改写，按字符计数（去首尾空白后至多 4000，超出禁用保存）；保存带上开始编辑时的版本作 `baseVersion`。
- *   ⌘ / Ctrl + Enter 保存，Esc 取消编辑（不关对话框）。
+ *   ⌘ / Ctrl + Enter 保存，Esc 取消编辑（不关对话框）。改过之后取消与关闭都先确认；保存途中又改过就留在编辑。
  * - 冲突（409 `board_conflict`，或编辑中白板已被别人更新）：草稿保留，提示后二选一：「载入最新版」丢掉草稿换成最新正文，
  *   「基于最新版继续」把 `baseVersion` 换成最新、草稿不动。
  * - 历史：保留的版本（至多 20 版）从新到旧，可展开看正文；非当前版本可「恢复这一版」（作为新的一版，`baseVersion` = 当前版本）。
  * - 房间已归档时只读：没有编辑与恢复。
  */
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	isBoardConflict,
@@ -20,6 +20,7 @@ import {
 	useRoomBoard,
 	useRoomBoardVersions,
 } from "../../api/room-queries";
+import { confirmDiscard, useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
@@ -106,6 +107,10 @@ function BoardDialog({
 	const restore = useRestoreRoomBoard(room.id);
 	const [draft, setDraft] = useState("");
 	const [base, setBase] = useState(0);
+	/** 开始编辑（或上次保存、换到最新版）时的正文，据此判断改没改过 */
+	const [baseText, setBaseText] = useState("");
+	const latestDraft = useRef(draft);
+	latestDraft.current = draft;
 	const fieldId = useId();
 	const latest = board.data;
 	const { refetch } = board;
@@ -117,17 +122,24 @@ function BoardDialog({
 	}, [behindRoom, refetch]);
 
 	const editing = mode === "edit" && !archived;
+	const { dirty, leave } = useDialogDraft(
+		editing ? draft : null,
+		editing ? baseText : null,
+		onClose,
+	);
 	const authorOf = (b: RoomBoard) =>
 		b.authorKind === "bot" ? nameOf(b.botId ?? "") : t("rooms.owner");
 
 	const startEdit = () => {
 		if (!latest) return;
 		setDraft(latest.text);
+		setBaseText(latest.text);
 		setBase(latest.version);
 		put.reset();
 		setMode("edit");
 	};
-	const cancelEdit = () => {
+	const cancelEdit = async () => {
+		if (dirty && !(await confirmDiscard(t))) return;
 		put.reset();
 		setMode("view");
 	};
@@ -137,7 +149,17 @@ function BoardDialog({
 		if (over > 0 || put.isPending) return;
 		put.mutate(
 			{ text: draft, baseVersion: base },
-			{ onSuccess: () => setMode("view") },
+			{
+				onSuccess: (saved) => {
+					if (latestDraft.current === draft) {
+						setMode("view");
+						return;
+					}
+					// 保存途中又改过：留在编辑，从刚存下的这一版接着改
+					setBase(saved.version);
+					setBaseText(draft);
+				},
+			},
 		);
 	};
 	// 编辑中白板已被别人更新（推送重拉，或保存撞了 409 之后重拉到的）
@@ -146,6 +168,7 @@ function BoardDialog({
 	const takeLatest = (keepDraft: boolean) => {
 		if (!latest) return;
 		if (!keepDraft) setDraft(latest.text);
+		setBaseText(latest.text);
 		setBase(latest.version);
 		put.reset();
 	};
@@ -157,7 +180,7 @@ function BoardDialog({
 			</Button>
 		) : editing ? (
 			<>
-				<Button onClick={cancelEdit}>{t("common.cancel")}</Button>
+				<Button onClick={() => void cancelEdit()}>{t("common.cancel")}</Button>
 				<Button
 					variant="primary"
 					disabled={over > 0 || put.isPending}
@@ -267,7 +290,7 @@ function BoardDialog({
 							// 只退出编辑，不让对话框收到 Esc
 							e.preventDefault();
 							e.stopPropagation();
-							cancelEdit();
+							void cancelEdit();
 						}
 					}}
 				/>
@@ -324,7 +347,8 @@ function BoardDialog({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("rooms.board.title")}
 			footer={footer}
 		>

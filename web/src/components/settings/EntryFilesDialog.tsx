@@ -3,7 +3,7 @@
  * - 新建：填相对路径（可含子目录，如 `scripts/run.sh`），保存时创建；
  * - 上传：选择文件、选择文件夹或拖入（文件夹保留目录层级）；与已有文件同名时先确认覆盖，整批一次请求；
  * - 删除：单个文件，确认后删除；主文件（SKILL.md、index.ts…）随条目一起删，这里不能单独删；
- * - 切换文件不丢草稿：每个文件的草稿与编辑起点各自保留，保存只写当前文件，带冲突检查。
+ * - 切换文件不丢草稿：每个文件的草稿与编辑起点各自保留，保存只写当前文件，带冲突检查；任何一个文件还有草稿时关闭先确认。
  * 二进制或超过编辑上限的文件只显示大小，不能在这里编辑。
  */
 import { type ReactNode, useMemo, useState } from "react";
@@ -21,6 +21,7 @@ import {
 	filesFromList,
 	toBatchFiles,
 } from "../../lib/agent-bundle";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { MAX_EDIT_BYTES } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
 import { Callout } from "../ui/data";
@@ -92,6 +93,11 @@ export function EntryFilesDialog({
 		const d = drafts[p];
 		return d !== undefined && d.text !== d.base;
 	};
+	const { dirty: unsaved, leave } = useDialogDraft(
+		Object.keys(drafts).some(dirty),
+		false,
+		onClose,
+	);
 
 	const dropDraft = (paths: readonly string[]) =>
 		setDrafts((prev) => {
@@ -115,8 +121,14 @@ export function EntryFilesDialog({
 	const save = () =>
 		void run(async () => {
 			if (!draft || busy) return;
-			await actions.write(selected, draft.text, draft.base);
-			dropDraft([selected]);
+			const { text } = draft;
+			await actions.write(selected, text, draft.base);
+			// 保存途中又改过的留着，从刚存下的内容接着编辑
+			setDrafts(({ [selected]: cur, ...rest }) =>
+				cur === undefined || cur.text === text
+					? rest
+					: { ...rest, [selected]: { base: text, text: cur.text } },
+			);
 			setPending((prev) => prev.filter((p) => p !== selected));
 		});
 
@@ -183,11 +195,12 @@ export function EntryFilesDialog({
 		<Dialog
 			open
 			size="xl"
-			onClose={onClose}
+			unsaved={unsaved || busy}
+			onClose={leave}
 			title={t("agentPages.files.title", { name: title })}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.close")}
 					</Button>
 					<Button

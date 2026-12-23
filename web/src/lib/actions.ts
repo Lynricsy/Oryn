@@ -313,29 +313,53 @@ function validCombo(value: unknown): value is KeyCombo {
 	);
 }
 
+/** 存着的原样内容，含本版本不认识的动作（开着的另一个标签页可能是别的版本）；无法解析的旧数据当作没有。存储不可用时抛出。 */
+function readStored(): Record<string, unknown> {
+	const text = localStorage.getItem(STORAGE_KEY);
+	if (text === null) return {};
+	try {
+		const saved: unknown = JSON.parse(text);
+		return saved && typeof saved === "object" && !Array.isArray(saved)
+			? { ...saved }
+			: {};
+	} catch {
+		return {};
+	}
+}
+
 export function loadKeymap(): Keymap {
 	const map: Keymap = {};
 	try {
-		const saved: unknown = JSON.parse(
-			localStorage.getItem(STORAGE_KEY) ?? "{}",
-		);
-		if (saved && typeof saved === "object") {
-			for (const { id } of ACTIONS) {
-				const value: unknown = Reflect.get(saved, id);
-				if (
-					value === null ||
-					(Array.isArray(value) && value.length && value.every(validCombo))
-				)
-					map[id] = value;
-			}
+		const saved = readStored();
+		for (const { id } of ACTIONS) {
+			const value = saved[id];
+			if (
+				value === null ||
+				(Array.isArray(value) && value.length && value.every(validCombo))
+			)
+				map[id] = value;
 		}
 	} catch {
-		/* 隐私模式或无法解析的旧数据：用默认键。 */
+		/* 隐私模式：用默认键。 */
 	}
 	return map;
 }
 
 const keymap = createStore<Keymap>(loadKeymap);
+/** 上次没能写进存储：改动只在本页，不能再用存储里的旧内容盖掉它 */
+let detached = false;
+
+/** 所有标签页共用一份，改之前与别处改了之后都以存储里的为准。 */
+function syncKeymap(): Keymap {
+	if (!detached) keymap.setState(loadKeymap(), true);
+	return keymap.getState();
+}
+
+if (typeof window !== "undefined")
+	window.addEventListener("storage", (e) => {
+		if (e.key === null || e.key === STORAGE_KEY) syncKeymap();
+	});
+
 export function useKeymap(): Keymap {
 	return useStore(keymap);
 }
@@ -399,19 +423,15 @@ export function displacedDefaults(
 	return map[action.id] === undefined ? defaultsOf(action, map).displaced : [];
 }
 
-function save(map: Keymap) {
-	keymap.setState(map, true);
-	try {
-		if (Object.keys(map).length)
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-		else localStorage.removeItem(STORAGE_KEY);
-	} catch {
-		/* 存储不可写时仍在当前标签生效。 */
-	}
-}
-
+/** 清空所有自定义键，包括别的标签页改的。 */
 export function resetKeymap(): void {
-	save({});
+	keymap.setState({}, true);
+	try {
+		localStorage.removeItem(STORAGE_KEY);
+		detached = false;
+	} catch {
+		detached = true;
+	}
 }
 
 /** 由绑定决定按字符还是按物理键匹配，不能从事件的 DigitN 推断用户要触发数字动作。 */
@@ -434,12 +454,15 @@ function combosClash(a: KeyCombo, b: KeyCombo): boolean {
 	return matchesCombo(a, b) || matchesCombo(b, a);
 }
 
-/** 成功返回 undefined。全局与线程动作会同时生效，改键和恢复均不可占用对方的键。 */
+/**
+ * 成功返回 undefined。全局与线程动作会同时生效，改键和恢复均不可占用对方的键。
+ * 只改存储里这一个动作的值：别的标签页改过的其他动作照样留着，也参与冲突判断。
+ */
 export function setBinding(
 	action: AppAction,
 	value: readonly KeyCombo[] | null | undefined,
 ): AppAction | undefined {
-	const current = keymap.getState();
+	const current = syncKeymap();
 	const combos = value === undefined ? action.combos : (value ?? []);
 	// 对方的键按改动前的键位取：按改动后的取，对方的默认键已经让位，冲突就查不出来
 	const conflict = ACTIONS.find(
@@ -453,7 +476,19 @@ export function setBinding(
 	const map = { ...current };
 	if (value === undefined) delete map[action.id];
 	else map[action.id] = value;
-	save(map);
+	keymap.setState(map, true);
+	try {
+		const stored = detached ? { ...current } : readStored();
+		if (value === undefined) Reflect.deleteProperty(stored, action.id);
+		else Reflect.set(stored, action.id, value);
+		if (Object.keys(stored).length)
+			localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+		else localStorage.removeItem(STORAGE_KEY);
+		detached = false;
+	} catch {
+		// 存储不可写时仍在当前标签生效
+		detached = true;
+	}
 }
 
 function eventCombo(e: KeyboardEvent): KeyCombo | undefined {

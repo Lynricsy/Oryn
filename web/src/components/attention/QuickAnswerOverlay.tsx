@@ -51,6 +51,7 @@ import { overlayRoot, pushModal, trapTab } from "../../lib/modal";
 import { parseTitleCard } from "../../lib/title";
 import { useNotifications } from "../../state/notifications";
 import { indexStore, useIndex } from "../../state/stores";
+import { closeOnCompact } from "../layout/pane-parts";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { QuickAnswerBody, useAnswering, useQuickAnswer } from "./QuickAnswer";
@@ -134,7 +135,11 @@ export function QuickAnswerHost(): ReactNode {
 	useRegisterActions({
 		quickAnswer: queue.length > 0 ? openQuickAnswer : undefined,
 		nextWaitingThread: next
-			? () => leaveThen(t, () => navigate(hrefOf(next)))
+			? () =>
+					leaveThen(t, () => {
+						closeOnCompact();
+						navigate(hrefOf(next));
+					})
 			: undefined,
 	});
 	useWaitingTitle(queue.length);
@@ -366,6 +371,7 @@ export function QuickAnswerOverlay({
 		const to = hrefOf(current);
 		leaveThen(t, () => {
 			onClose();
+			closeOnCompact();
 			navigate(to);
 		});
 	};

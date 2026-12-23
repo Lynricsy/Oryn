@@ -81,6 +81,7 @@ import {
 } from "../../components/ui/workbench";
 import type { ActionStep } from "../../lib/action-error";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
 import {
@@ -484,7 +485,12 @@ function ChannelDialog({
 		locale: channel?.locale ?? (i18n.language === "en" ? "en" : "zh-CN"),
 		values: {},
 	}));
-	const editing = channel !== undefined;
+	const [saved, setSaved] = useState(form);
+	const { dirty, leave, settle } = useDialogDraft(form, saved, onClose);
+	/** 新建的已经存下而表单又改过：接着改的是它 */
+	const [created, setCreated] = useState<NotificationChannel>();
+	const target = channel ?? created;
+	const editing = target !== undefined;
 	const config = buildConfig(kind, form.values);
 	const missing = FIELDS[kind].some(
 		(d) => d.required && !form.values[d.key]?.trim(),
@@ -502,21 +508,20 @@ function ChannelDialog({
 			events: form.events,
 			locale: form.locale,
 		};
-		if (channel) {
-			await update.mutateAsync({
-				id: channel.id,
-				patch: { ...base, ...(config ? { [kind]: config } : {}) },
-			});
-			onClose();
-			return;
-		}
-		const created = await create.mutateAsync({
-			kind,
-			enabled: true,
-			...base,
-			[kind]: config,
-		});
-		onCreated(created);
+		const res = target
+			? await update.mutateAsync({
+					id: target.id,
+					patch: { ...base, ...(config ? { [kind]: config } : {}) },
+				})
+			: await create.mutateAsync({
+					kind,
+					enabled: true,
+					...base,
+					[kind]: config,
+				});
+		if (settle(form, channel ? onClose : () => onCreated(res))) return;
+		setSaved(form);
+		if (!channel) setCreated(res);
 	};
 
 	const toggleEvent = (ev: EventKind, on: boolean) =>
@@ -531,7 +536,8 @@ function ChannelDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={t(
 				editing ? "notifySettings.editTitle" : "notifySettings.addTitle",
 				{
@@ -540,7 +546,7 @@ function ChannelDialog({
 			)}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

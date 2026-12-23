@@ -5,9 +5,9 @@
 import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { composerDeviceId } from "../../lib/composer-device";
-import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { decodeSyncState } from "../../lib/composer-sync-state";
 import { findTokens, tokenLabel } from "../../lib/composer-tokens";
+import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import {
 	type ComposerConflict,
 	dismissComposerConflict,

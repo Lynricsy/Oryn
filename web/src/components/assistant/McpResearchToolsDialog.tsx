@@ -2,7 +2,7 @@
  * 设置 → 全局助手 → MCP 服务器行的「研究可用工具」（M26）：勾选后台研究可以调用的该服务器工具。
  * orynd 现连服务器列出工具：每个一个复选框，服务器自报只读的旁标「自报只读」；不预先勾选任何一项（已保存在白名单里的
  * 显示为已勾，服务器这次没列出的已保存项也列出来，可以取消）。列不出来（SSE 服务器或上游失败）时改为每行一个工具名的
- * 输入框。保存时把该服务器的名单并入 `mcpTools`（名单为空则去掉该服务器）后整体 PUT 研究设置，成功即关闭。
+ * 输入框。保存时把该服务器的名单并入 `mcpTools`（名单为空则去掉该服务器）后整体 PUT 研究设置，成功即关闭（关闭规则见 `lib/dialog-draft.ts`）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,6 +14,7 @@ import {
 	usePutResearchSettings,
 	useResearchSettings,
 } from "../../api/research-queries";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { Badge, Callout } from "../ui/data";
 import {
 	Button,
@@ -60,6 +61,13 @@ export function McpResearchToolsDialog({
 		: [...listed.map((x) => x.name), ...unlisted].filter((n) =>
 				selected.includes(n),
 			);
+	// 勾选的先后不算改动
+	const draft = manualMode ? manualText : selected.toSorted();
+	const { dirty, leave, settle } = useDialogDraft<string | string[]>(
+		draft,
+		manualMode ? saved.join("\n") : saved.toSorted(),
+		onClose,
+	);
 	const tooMany = names.length > MCP_TOOLS_MAX;
 	const tooLong = names.some((n) => [...n].length > MCP_TOOL_NAME_MAX);
 	const save = () => {
@@ -70,7 +78,7 @@ export function McpResearchToolsDialog({
 				...current,
 				mcpTools: names.length ? { ...others, [server]: names } : others,
 			},
-			{ onSuccess: onClose },
+			{ onSuccess: () => settle(draft) },
 		);
 	};
 	const sse =
@@ -80,11 +88,12 @@ export function McpResearchToolsDialog({
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || put.isPending}
+			onClose={leave}
 			title={t("settings.research.mcpTools.title", { name: server })}
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={

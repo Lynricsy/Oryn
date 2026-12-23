@@ -1419,6 +1419,10 @@
 			"hint": "Number keys to choose, Enter to continue"
 		},
 		"formTitle": "Please fill in",
+		"answerSending": "Waiting for the server to confirm. If the connection dropped, this is resent automatically once it is back, never twice.",
+		"answerFailed": "Your answer was not delivered: {{reason}}. Everything you wrote is still here; you can retry.",
+		"answerUnsent": "Your last submission was not delivered. What you wrote is still here; please submit again.",
+		"lostUnsure": "“{{title}}” has ended. We could not confirm whether your answer was delivered.",
 		"lostAnswer": "“{{title}}” was answered elsewhere, withdrawn or expired. Your answer was not submitted.",
 		"moreQueued": "{{count}} more pending",
 		"otherAnswer": "Other answer…",
@@ -6180,6 +6184,9 @@
 			"failedClosed": "Your change to the page element wasn't saved: {{reason}}. Enter select mode to retry.",
 			"pick": "Click an element on the page to edit it",
 			"fill": "Apply to selected element",
+			"waiting": "Your last change is still saving. You can continue in a moment.",
+			"fillStale": "The selected element is from an older version. Select it again on the page before applying.",
+			"fillUnsaved": "The selected element has unsaved changes that this would overwrite. Resolve those first, or select another element.",
 			"retry": "Retry",
 			"discard": "Discard",
 			"title": "Edit element",
@@ -6237,6 +6244,8 @@
 		},
 		"comments": {
 			"failedOther": "The comment wasn't sent: {{reason}}",
+			"failedClosed": "The comment wasn't sent: {{reason}}. Go back to the artifact to resend it.",
+			"resend": "Resend",
 			"copyBody": "Copy comment",
 			"title": "Comments",
 			"tabHistory": "History",
@@ -11620,7 +11629,10 @@
 		"failed": "Couldn't open what the assistant asked for. Ask it to try again."
 	},
 	"leaveGuard": {
-		"leave": "Leave"
+		"leave": "Leave",
+		"dialogTitle": "Discard unsaved changes?",
+		"dialogBody": "What you wrote here hasn't been saved. Closing will lose it.",
+		"dialogDiscard": "Discard and close"
 	},
 	"hostOpen": {
 		"stayed": "Nothing was opened. This page stays as it was."
