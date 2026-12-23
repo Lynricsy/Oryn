@@ -1920,6 +1920,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if err != nil {
 		return nil, err
 	}
+	if attachmentCommands[cmdType] {
+		if frame, err = s.identifyImages(ctx, threadID, frame); err != nil {
+			return nil, err
+		}
+	}
 	// 打过码、还没恢复的原图不受理（先于改稿与草稿认领：被拒时两者都不动）
 	if err := CheckWithheld(ctx, s.st.Q, threadID, slices.Concat(ids, files, known(frameImageRefs(frame)))); err != nil {
 		return nil, err

@@ -966,6 +966,41 @@ export function redactionScenarios(): Scenario[] {
 			},
 		},
 		{
+			name: "打码：从聊天里的大图打码，原图同样不再发送",
+			async run(openDevice) {
+				const a = await openDevice();
+				const thread = await a.newThread();
+				await a.goto(`/t/${thread}`);
+				await attach(a);
+				await attach(a, "cat.png", false);
+				await synced(a, thread, [NAME, "cat.png"]);
+				const [shot = "", cat = ""] = idsOf(lastDraft.get(thread) ?? "");
+				await type(a, "first");
+				await submit(a);
+				await delivered(a, thread, "first");
+				// 消息里的大图（不是下面的附件小图）
+				await a.button("打开图片 1").first().click();
+				await a.button("标注副本").click();
+				await canvas(a).waitFor();
+				await redact(a);
+				await finish(a);
+				await synced(a, thread, ["图片 1-annotated.png"]);
+				assert(
+					(await sendIds(a, thread, [shot])) === "attachment_withheld",
+					"大图打码之后原图还能发送",
+				);
+				assert((await sendIds(a, thread, [cat])) === "", "无关的图被拦了");
+				await delivered(a, thread, "direct");
+				await type(a, "second");
+				await submit(a);
+				await delivered(a, thread, "second");
+				assert(
+					(await received(a, thread)).includes("redacted"),
+					"打码副本没有发出去",
+				);
+			},
+		},
+		{
 			name: "打码：只画箭头、别的线程里的同名图照常发送",
 			async run(openDevice) {
 				const a = await openDevice();

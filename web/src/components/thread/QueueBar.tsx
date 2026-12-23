@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
 import i18n from "../../i18n";
 import { type AssetUrls, useAssetUrls } from "../../lib/asset-urls";
+import { chatImageOrigin } from "../../lib/chat-image-origin";
 import { GLYPH } from "../../lib/composer-glyphs";
 import { formatBytes } from "../../lib/format";
 import { imageSrc, rasterMime } from "../../lib/image-src";
@@ -262,8 +263,11 @@ function Item({
 		.map((img, i) => ({
 			src: imageSrc(img.data, img.mimeType, assets.blob),
 			alt: t("image.alt", { n: i + 1 }),
+			i,
 		}))
-		.filter((x): x is { src: string; alt: string } => x.src !== null);
+		.filter(
+			(x): x is { src: string; alt: string; i: number } => x.src !== null,
+		);
 
 	const rawAttachments: Array<{
 		key: string;
@@ -359,7 +363,11 @@ function Item({
 	if (!inlineCovered) {
 		for (const img of inlineImages) {
 			const idx = gallery.length;
-			gallery.push({ src: img.src, alt: img.alt });
+			gallery.push({
+				src: img.src,
+				alt: img.alt,
+				origin: chatImageOrigin(rawAttachments, rawImageCount, img.i),
+			});
 			extraGalleryItems.push({ src: img.src, alt: img.alt, index: idx });
 		}
 	}

@@ -51,7 +51,7 @@ SELECT CAST(?1 AS TEXT), ?2, CAST(?3 AS TEXT), CAST(?4 AS TEXT), CAST(?5 AS INTE
 WHERE NOT EXISTS (
     SELECT 1 FROM withheld_attachments AS w
     WHERE w.ref = CAST(?3 AS TEXT) AND w.mark = CAST(?4 AS TEXT)
-      AND (w.scope = CAST(?1 AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*'))
+      AND (w.scope = CAST(?1 AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*' OR w.ref GLOB 'img_*'))
 `
 
 type AddWithheldMarkParams struct {
@@ -427,7 +427,7 @@ func (q *Queries) ListWithheldMarks(ctx context.Context, scope string) ([]ListWi
 const releaseWithheldMark = `-- name: ReleaseWithheldMark :execrows
 UPDATE withheld_attachments SET released = 1, rev = ?1, updated_at = ?2
 WHERE ref = ?3 AND mark = ?4 AND released = 0
-  AND (scope = ?5 OR ref GLOB 'att_*' OR ref GLOB 'afl_*')
+  AND (scope = ?5 OR ref GLOB 'att_*' OR ref GLOB 'afl_*' OR ref GLOB 'img_*')
 `
 
 type ReleaseWithheldMarkParams struct {

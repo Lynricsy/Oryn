@@ -20,13 +20,13 @@ SELECT CAST(@scope AS TEXT), sqlc.narg('thread_id'), CAST(@ref AS TEXT), CAST(@m
 WHERE NOT EXISTS (
     SELECT 1 FROM withheld_attachments AS w
     WHERE w.ref = CAST(@ref AS TEXT) AND w.mark = CAST(@mark AS TEXT)
-      AND (w.scope = CAST(@scope AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*'));
+      AND (w.scope = CAST(@scope AS TEXT) OR w.ref GLOB 'att_*' OR w.ref GLOB 'afl_*' OR w.ref GLOB 'img_*'));
 
 -- Releases a mark. File ids are released wherever the mark was recorded, draft item keys only in their own composer.
 -- name: ReleaseWithheldMark :execrows
 UPDATE withheld_attachments SET released = 1, rev = @rev, updated_at = @now
 WHERE ref = @ref AND mark = @mark AND released = 0
-  AND (scope = @scope OR ref GLOB 'att_*' OR ref GLOB 'afl_*');
+  AND (scope = @scope OR ref GLOB 'att_*' OR ref GLOB 'afl_*' OR ref GLOB 'img_*');
 
 -- Every mark ever recorded on a ref (keys: filter by scope), including released ones.
 -- name: ListMarksOfRef :many
