@@ -11,7 +11,7 @@ import (
 
 // 0170：重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
 func TestLibraryMarksMigration(t *testing.T) {
-	for _, from := range []int64{147, 167} { // 线上 v0.3.3 与写这个迁移时的 main
+	for _, from := range []int64{147, 168} { // 线上 v0.3.3 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
 			ctx := t.Context()
 			s := openTemp(t, t.TempDir())
