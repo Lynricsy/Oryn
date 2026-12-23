@@ -21423,6 +21423,7 @@ components:
         at: { type: integer, format: int64, description: 开始画（没画完）或画完的时间，毫秒 }
         name: { type: string, description: 打码副本的文件名；没画完时为空 }
         ref: { type: string, description: 打码副本的附件或文件库文件 id；已删除、不属于这个输入框时省略 }
+        elsewhere: { type: boolean, description: 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空 }
     WithheldChangedError:
       type: object
       description: 确认没有生效（`withheld_changed`）：确认框打开之后这张图又有过打码

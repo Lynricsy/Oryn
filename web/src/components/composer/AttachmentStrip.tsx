@@ -73,7 +73,16 @@ function AttachmentStatus({ it }: { it: AttachmentItem }) {
 	);
 }
 
-function ReviewFigure({ src, label }: { src?: string; label: string }) {
+function ReviewFigure({
+	src,
+	label,
+	note,
+}: {
+	src?: string;
+	label: string;
+	/** 没有图可看时的说明 */
+	note?: string;
+}) {
 	const { t } = useTranslation();
 	const [gone, setGone] = useState(false);
 	return (
@@ -88,7 +97,7 @@ function ReviewFigure({ src, label }: { src?: string; label: string }) {
 				/>
 			) : (
 				<p className="rounded-lg bg-inset px-3 py-6 text-center text-muted text-xs">
-					{t("attachments.review.gone")}
+					{note ?? t("attachments.review.gone")}
 				</p>
 			)}
 		</figure>
@@ -198,6 +207,7 @@ function ReviewDialog({
 							label={t("attachments.review.other", {
 								time: formatDateTime(r.at),
 							})}
+							note={r.elsewhere ? t("attachments.review.elsewhere") : undefined}
 						/>
 					))}
 				</div>

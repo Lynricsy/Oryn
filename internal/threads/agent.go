@@ -495,6 +495,15 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			return
 		}
 		t.mu.Lock()
+		srcOrb := ""
+		if t.forkOp != nil {
+			srcOrb = t.forkOp.SrcOrb
+		}
+		t.mu.Unlock()
+		if srcOrb != orbID { // 与源线程同一台 orb（共用环境的回退路径）时那些文件是源线程自己的
+			s.dropCopiedAttachments(ctx, t.id, copyFrom, srcOrb, orbID)
+		}
+		t.mu.Lock()
 		t.copyFrom = ""
 		// 复制完成才推进持久化阶段：重启在此之前发生时会重新复制（agent 尚未启动，覆盖是安全的）
 		var next *forkOp

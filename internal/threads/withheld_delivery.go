@@ -217,9 +217,6 @@ func (s *Service) heldName(ctx context.Context, ref string) string {
 			if e.Name != "" && (e.Child == ref || e.Kind == lineageSame) {
 				return e.Name
 			}
-			if isContentRef(ref) && e.Child == ref && e.Kind == lineageSame {
-				return s.heldName(ctx, e.Parent)
-			}
 		}
 	}
 	if isContentRef(ref) {
