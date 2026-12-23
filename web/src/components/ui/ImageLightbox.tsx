@@ -23,6 +23,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import type { ChatImageOrigin } from "../../lib/chat-image-origin";
 import {
 	canCopyImage,
 	copyImageToClipboard,
@@ -42,6 +43,8 @@ export interface LightboxImage {
 	/** 下载时建议的文件名 */
 	filename?: string;
 	referrerPolicy?: HTMLAttributeReferrerPolicy;
+	/** 聊天里的图片是哪个附件（标注副本据此登记来源）；地址里带着附件 id 的不用给 */
+	origin?: ChatImageOrigin;
 }
 
 export interface ImageLightboxProps {

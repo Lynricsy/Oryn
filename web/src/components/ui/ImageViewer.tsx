@@ -15,7 +15,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
-import { fileIdOfSrc } from "../../lib/attachments";
+import { knownFileId, originOfChatImage } from "../../lib/chat-image-origin";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
@@ -87,12 +87,22 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 				<ImageAnnotator
 					src={annotating.src}
 					name={name}
-					origin="chat"
+					origin={
+						knownFileId(annotating.src, annotating.origin)
+							? "chat"
+							: "chatUnknown"
+					}
 					// 取消回到查看器
 					onCancel={() => setAnnotating(null)}
-					onDone={(file, redacted) => {
-						const id = fileIdOfSrc(annotating.src);
-						setFileOrigin(file, { refs: id ? [id] : [], redacted });
+					onDone={async (file, redacted) => {
+						setFileOrigin(
+							file,
+							await originOfChatImage(
+								annotating.src,
+								annotating.origin,
+								redacted,
+							),
+						);
 						enqueueComposerFiles(threadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 						showToast({ text: t("imageAnnotator.added") });

@@ -54,6 +54,8 @@ export interface ElementEditsState {
 	/** 最近一次保存成功的版本；有新的保存开始或失败时清空。 */
 	saved: number | null;
 	unsaved: readonly UnsavedEdit[];
+	/** 编辑表单里有还没交给 {@link saveElement} 的输入。 */
+	typing: boolean;
 }
 
 /** 一次成功的保存：`base` 到 `version` 之间 `path` 没有别的改动（服务端按文件检查过冲突）。 */
@@ -74,12 +76,15 @@ interface Session {
 	store: StoreApi<ElementEditsState>;
 	steps: Step[];
 	jobs: Set<Job>;
-	/** 表单里有还没到保存时机的输入。 */
-	typing: boolean;
 	queue: Promise<void>;
 }
 
-const IDLE: ElementEditsState = { saving: 0, saved: null, unsaved: [] };
+const IDLE: ElementEditsState = {
+	saving: 0,
+	saved: null,
+	unsaved: [],
+	typing: false,
+};
 const sessions = new Map<string, Session>();
 let seq = 0;
 
@@ -90,7 +95,6 @@ function sessionOf(artifactId: string): Session {
 			store: createStore<ElementEditsState>(() => IDLE),
 			steps: [],
 			jobs: new Set(),
-			typing: false,
 			queue: Promise.resolve(),
 		};
 		sessions.set(artifactId, s);
@@ -184,6 +188,7 @@ export function saveElement(
 ): void {
 	const s = sessionOf(artifactId);
 	const job: Job = { el, change };
+	s.jobs.add(job);
 	s.store.setState((st) => {
 		const earlier = st.unsaved.filter((x) => sameIn(s.steps, x.el, el));
 		for (const x of earlier.toReversed())
@@ -196,7 +201,6 @@ export function saveElement(
 				: st.unsaved,
 		};
 	});
-	s.jobs.add(job);
 	s.queue = s.queue.then(async () => {
 		const at = rebaseIn(s.steps, el);
 		let outcome: SaveOutcome;
@@ -253,12 +257,16 @@ export function dropUnsaved(artifactId: string, id: number): void {
 
 /** 编辑表单里有没有还没交给 {@link saveElement} 的输入。 */
 export function setTyping(artifactId: string, typing: boolean): void {
-	sessionOf(artifactId).typing = typing;
+	const { store } = sessionOf(artifactId);
+	if (store.getState().typing !== typing) store.setState({ typing });
 }
 
 /** 这个元素有没有还没落成版本的输入。 */
 export function isEditing(artifactId: string, el: ElementRef): boolean {
-	return sessionOf(artifactId).typing || unsavedChange(artifactId, el) !== null;
+	return (
+		sessionOf(artifactId).store.getState().typing ||
+		unsavedChange(artifactId, el) !== null
+	);
 }
 
 /**

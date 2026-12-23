@@ -6,7 +6,7 @@
  * 直接选模型行 = 换模型、不单独指定档位。中转经 Core 网关，档位由 Core 换成上游自己的思考参数，换模型不用重启 Hindsight。
  * 已部署的 `.env` 还是旧版（按模型协议写）时，给出要改进 `.env` 的片段、「需要重启 Hindsight」与「我已重启」。
  */
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	MEMORY_PURPOSES,
@@ -24,6 +24,7 @@ import {
 	type PickerEntry,
 } from "../../../../components/model-picker/ModelPicker";
 import { GroupNote } from "../../../../components/settings/agent-config-ui";
+import { FieldConflicts } from "../../../../components/settings/FieldConflicts";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import { Badge, Callout } from "../../../../components/ui/data";
 import { Icon } from "../../../../components/ui/icons";
@@ -33,6 +34,7 @@ import {
 	Group,
 	GroupPanel,
 } from "../../../../components/ui/workbench";
+import { useFieldEdits } from "../../../../lib/field-edits";
 import { useUnsaved } from "../../../../lib/leave-page";
 import type { PickerModel } from "../../../../lib/model-picker";
 import { MemoryError } from "./errors";
@@ -87,8 +89,8 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 	const put = usePutMemoryModels();
 	const confirm = useConfirmMemoryModelsDeployed();
 	const saved = useMemo(() => draftOf(models), [models]);
-	const [draft, setDraft] = useState<Draft>(saved);
-	useEffect(() => setDraft(saved), [saved]);
+	const form = useFieldEdits(saved);
+	const draft = form.value;
 	// 控制面的候选 → 选择器的模型行。候选来自目录的对话模型，provider/id 本应唯一；万一重复只留第一条，
 	// 免得选择器里出现两行同键的模型
 	const byKey = useMemo(() => {
@@ -111,11 +113,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 		return m;
 	}, [models.options, t]);
 	const pickerModels = useMemo(() => [...byKey.values()], [byKey]);
-	const dirty = MEMORY_PURPOSES.some(
-		(p) =>
-			draft[p].model !== saved[p].model ||
-			draft[p].thinking !== saved[p].thinking,
-	);
+	const { dirty } = form;
 	useUnsaved(dirty);
 	const unavailable = models.options.filter((o) => !o.family).length;
 	const restart = models.items.filter((i) => i.needsRestart);
@@ -125,14 +123,17 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 		: t("memoryPage.models.follow");
 
 	const save = () =>
-		put.mutate({
-			items: MEMORY_PURPOSES.map((purpose) => {
-				const { model, thinking } = draft[purpose];
-				if (!model) return { purpose };
-				const [providerKey, modelId] = JSON.parse(model) as [string, string];
-				return { purpose, providerKey, modelId, thinkingLevel: thinking };
-			}),
-		});
+		put.mutate(
+			{
+				items: MEMORY_PURPOSES.map((purpose) => {
+					const { model, thinking } = draft[purpose];
+					if (!model) return { purpose };
+					const [providerKey, modelId] = JSON.parse(model) as [string, string];
+					return { purpose, providerKey, modelId, thinkingLevel: thinking };
+				}),
+			},
+			{ onSuccess: (next) => form.settle(form.edits, draftOf(next)) },
+		);
 
 	return (
 		<>
@@ -222,16 +223,13 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 														// 已选中模型：就地改档位；别的模型：连同档位换过去并收起
 														onChange: (target, level) => {
 															if (target.kind !== "model") return;
-															setDraft((d) => ({
-																...d,
-																[purpose]: {
-																	model: optionKey(
-																		target.model.provider,
-																		target.model.id,
-																	),
-																	thinking: level,
-																},
-															}));
+															form.set(purpose, {
+																model: optionKey(
+																	target.model.provider,
+																	target.model.id,
+																),
+																thinking: level,
+															});
 															if (modelKey(target.model) !== selected) close();
 														},
 													}}
@@ -247,10 +245,7 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 																	? ""
 																	: undefined;
 														if (next === undefined) return;
-														setDraft((d) => ({
-															...d,
-															[purpose]: { model: next },
-														}));
+														form.set(purpose, { model: next });
 														close();
 													}}
 												/>
@@ -262,15 +257,31 @@ function ModelsForm({ models }: { models: MemoryModels }): ReactNode {
 						);
 					})}
 				</div>
+				{form.conflicts.length > 0 && (
+					<FieldConflicts
+						form={form}
+						label={(k) => t(`memoryPage.purpose.${k}`)}
+						show={(_, v) =>
+							v.model
+								? `${byKey.get(v.model)?.name ?? v.model}${v.thinking ? ` · ${v.thinking}` : ""}`
+								: followName
+						}
+					/>
+				)}
 				<div className="flex flex-wrap items-center justify-end gap-2">
 					{dirty && (
-						<Button variant="ghost" onClick={() => setDraft(saved)}>
+						<Button variant="ghost" onClick={form.reset}>
 							{t("common.cancel")}
 						</Button>
 					)}
 					<Button
 						variant="primary"
-						disabled={!dirty || draft.default.model === "" || put.isPending}
+						disabled={
+							!dirty ||
+							draft.default.model === "" ||
+							form.conflicts.length > 0 ||
+							put.isPending
+						}
 						onClick={save}
 					>
 						{t("common.save")}

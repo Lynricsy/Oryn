@@ -386,17 +386,21 @@ export function BotSide({
 	);
 	return (
 		<>
-			{column ? (
-				<div className="flex h-full min-h-0 flex-col">
-					{header}
-					<div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">{body}</div>
-				</div>
-			) : (
-				<div className="flex flex-col gap-2">
-					{header}
+			{/* 两种布局同一棵树：换布局时里面写到一半的内容不重建 */}
+			<div
+				className={
+					column ? "flex h-full min-h-0 flex-col" : "flex flex-col gap-2"
+				}
+			>
+				{header}
+				<div
+					className={
+						column ? "min-h-0 flex-1 overflow-y-auto px-2 pb-3" : undefined
+					}
+				>
 					{body}
 				</div>
-			)}
+			</div>
 			{dialog === "notes" && (
 				<BotNotesDialog
 					botId={botId}

@@ -6638,6 +6638,27 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WithheldAttachmentsSource.
+const (
+	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
+	SourceMatched   WithheldAttachmentsSource = "source_matched"
+	SourceUnmatched WithheldAttachmentsSource = "source_unmatched"
+)
+
+// Valid indicates whether the value is a known member of the WithheldAttachmentsSource enum.
+func (e WithheldAttachmentsSource) Valid() bool {
+	switch e {
+	case SourceAmbiguous:
+		return true
+	case SourceMatched:
+		return true
+	case SourceUnmatched:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WorkItemCreatedBy.
 const (
 	WorkItemCreatedByBot   WorkItemCreatedBy = "bot"
@@ -11881,13 +11902,19 @@ type ComposerDerivationInput struct {
 	// Device 浏览器本地生成的设备 id
 	Device string `json:"device"`
 
+	// Image 来源是聊天里的图片时，它的字节的 sha256。服务端据此在对话记录里找它是哪个附件，并认出之后放回输入框的同一张图
+	Image *string `json:"image,omitempty"`
+
 	// Marks 只用于打码副本：画着的时候登记的标记。它们作废，由绑定在这份副本上的标记接替
 	Marks []string `json:"marks,omitempty"`
 
 	// Name 副本的文件名
 	Name string `json:"name"`
 
-	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片
+	// Near 与 `image` 同一条消息、可能就是它的附件或文件库文件 id。对不上是哪一个时，打码后它们都先不发送、由主人确认；不属于这个输入框的忽略
+	Near []string `json:"near,omitempty"`
+
+	// Parents 来源条目的 key 与它的附件 id；空 = 来源是聊天里没有 id 的图片，由 `image` 认
 	Parents []string `json:"parents"`
 
 	// Redacted 副本里画了打码
@@ -18625,7 +18652,10 @@ type ProjectPatch struct {
 	GithubListen *GitHubListen `json:"githubListen,omitempty"`
 
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
-	Icon         *string `json:"icon,omitempty"`
+	Icon *string `json:"icon,omitempty"`
+
+	// IfUpdatedAt 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
+	IfUpdatedAt  *int64  `json:"ifUpdatedAt,omitempty"`
 	Name         *string `json:"name,omitempty"`
 	RepoURL      *string `json:"repoUrl,omitempty"`
 	ResumeScript *string `json:"resumeScript,omitempty"`
@@ -22570,7 +22600,13 @@ type WithheldAttachments struct {
 
 	// Rev 记录的版本，只增不减；客户端丢弃比手上旧的
 	Rev int64 `json:"rev"`
+
+	// Source 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+	Source *WithheldAttachmentsSource `json:"source,omitempty"`
 }
+
+// WithheldAttachmentsSource 只在登记来源的应答里：来源认到了附件或条目（`source_matched`）；没认到，可能是它的附件都先不发送（`source_ambiguous`）；没认到，也没有可疑的附件（`source_unmatched`，只拦得住这张图自己）
+type WithheldAttachmentsSource string
 
 // WithheldAttachmentsInput defines model for WithheldAttachmentsInput.
 type WithheldAttachmentsInput struct {
@@ -22605,8 +22641,11 @@ type WithheldRedaction struct {
 	At int64 `json:"at"`
 
 	// Done 画完了、有一份打码副本；否则还没画完，可以放弃
-	Done bool   `json:"done"`
-	Mark string `json:"mark"`
+	Done bool `json:"done"`
+
+	// Elsewhere 在这条线程 fork 自（或 fork 出）的另一条线程里画的，这里看不到那份副本；`name` 为空
+	Elsewhere *bool  `json:"elsewhere,omitempty"`
+	Mark      string `json:"mark"`
 
 	// Name 打码副本的文件名；没画完时为空
 	Name string `json:"name"`

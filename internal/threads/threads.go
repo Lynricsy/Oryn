@@ -1689,6 +1689,10 @@ func (s *Service) Fork(ctx context.Context, srcID string, entryID *string, env s
 	if row.BotOnly == 1 {
 		child.BotOnly = new(int64(1))
 	}
+	child.ImageScope = row.ImageScope
+	if child.ImageScope == nil {
+		child.ImageScope = &row.ID
+	}
 	// 源 orb 读一次（读不到时按普通 orb 处理）：runner 与 box 的线程只能共用 fork
 	o, oerr := s.st.Q.GetOrb(ctx, orbID)
 	switch env {
@@ -1750,13 +1754,13 @@ func (s *Service) forkShare(ctx context.Context, src *thread, child db.CreateThr
 	if moveErr != nil {
 		slog.Warn("threads: fork share 移动会话文件失败，改用目录副本", "thread", src.id, "err", moveErr)
 	}
-	var extra func(q *db.Queries) error
-	if moveErr != nil {
+	extra := func(q *db.Queries) error {
+		if err := inheritImages(ctx, q, src.id, child.ID, entry, false); err != nil || moveErr == nil {
+			return err
+		}
 		// 回退：以源会话目录副本启动再 fork；阶段随线程行落库，重启后照样续作（加载时恢复 copyFrom / forkEntry）
 		op := forkOp{Stage: forkStageCopy, Src: src.id, SrcOrb: orbID, ForkAt: entry}
-		extra = func(q *db.Queries) error {
-			return q.SetThreadForkOp(ctx, db.SetThreadForkOpParams{ForkOp: op.bytes(), ID: child.ID})
-		}
+		return q.SetThreadForkOp(ctx, db.SetThreadForkOpParams{ForkOp: op.bytes(), ID: child.ID})
 	}
 	if err := s.insertThread(ctx, child, nil, nil, extra); err != nil {
 		return apigen.Thread{}, err
@@ -1843,6 +1847,9 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 	if err := s.insertThread(ctx, child, nil, nil, func(q *db.Queries) error {
 		// 与搬迁受理同一把写锁：受理看得到这条 fork_op（swap_fork_pending），这里看得到已受理的搬迁
 		if err := swapActiveTx(ctx, q, orbID); err != nil {
+			return err
+		}
+		if err := inheritImages(ctx, q, src.id, child.ID, *child.ForkedFromEntryID, entry == forkAtWhole); err != nil {
 			return err
 		}
 		return q.SetThreadForkOp(ctx, db.SetThreadForkOpParams{ForkOp: op.bytes(), ID: child.ID})

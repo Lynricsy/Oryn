@@ -219,6 +219,9 @@ func (s *Service) heldName(ctx context.Context, ref string) string {
 			}
 		}
 	}
+	if isContentRef(ref) {
+		return "image"
+	}
 	return ref
 }
 

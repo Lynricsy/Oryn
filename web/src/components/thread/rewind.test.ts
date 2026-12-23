@@ -88,7 +88,9 @@ describe("draftFromLeafSwitch", () => {
 			[],
 		);
 		expect(text).toBe("改一下");
-		expect(items).toEqual([{ name: "image-1.webp", size: 3, image: inline }]);
+		expect(items).toEqual([
+			{ name: "image-1.webp", size: 3, image: inline, near: [] },
+		]);
 	});
 });
 
