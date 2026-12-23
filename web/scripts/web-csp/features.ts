@@ -399,6 +399,32 @@ export const featureScenarios: Scenario[] = [
 		},
 	},
 	{
+		name: "通知横幅：别的线程完成时弹出，可关掉，也会自己消失",
+		async run(open) {
+			const d = await open({ banners: true });
+			await d.goto(`/t/${await d.newThread("banner-host")}`);
+			await d.page.locator("main").first().waitFor();
+			await d.page.waitForLoadState("networkidle");
+			// 已有标题的线程不等自动命名，完成几秒后就通知
+			const finished = async (title: string) => {
+				const id = await d.newThread("banner");
+				await d.api("PATCH", `/api/v1/threads/${id}`, { title });
+				return d.page
+					.locator("#toast-layer-notify")
+					.getByRole("status")
+					.filter({ hasText: title });
+			};
+
+			const closed = await finished("banner-close");
+			await closed.getByRole("button", { name: "关闭" }).click();
+			await closed.waitFor({ state: "detached" });
+
+			const expiring = await finished("banner-expire");
+			await expiring.waitFor();
+			await expiring.waitFor({ state: "detached" });
+		},
+	},
+	{
 		name: "快答浮层",
 		async run(open) {
 			const d = await open();
