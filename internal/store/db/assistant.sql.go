@@ -9,6 +9,40 @@ import (
 	"context"
 )
 
+const countLateAssistantInbox = `-- name: CountLateAssistantInbox :many
+SELECT kind, COUNT(*) AS n, CAST(MIN(created_at) AS INTEGER) AS oldest FROM assistant_inbox
+WHERE delivered_at IS NULL AND kind <> 'recap' AND created_at < ?1 GROUP BY kind ORDER BY kind
+`
+
+type CountLateAssistantInboxRow struct {
+	Kind   string `json:"kind"`
+	N      int64  `json:"n"`
+	Oldest int64  `json:"oldest"`
+}
+
+func (q *Queries) CountLateAssistantInbox(ctx context.Context, before int64) ([]CountLateAssistantInboxRow, error) {
+	rows, err := q.db.QueryContext(ctx, countLateAssistantInbox, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountLateAssistantInboxRow{}
+	for rows.Next() {
+		var i CountLateAssistantInboxRow
+		if err := rows.Scan(&i.Kind, &i.N, &i.Oldest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countPendingAssistantConfirmations = `-- name: CountPendingAssistantConfirmations :one
 SELECT COUNT(*) FROM assistant_confirmations WHERE thread_id = ?1 AND state = 'pending'
 `
@@ -58,12 +92,13 @@ func (q *Queries) DeleteDeliveredAssistantInbox(ctx context.Context, before *int
 	return result.RowsAffected()
 }
 
-const deleteStaleAssistantInbox = `-- name: DeleteStaleAssistantInbox :many
-DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive
+const deleteStaleRecapInbox = `-- name: DeleteStaleRecapInbox :many
+DELETE FROM assistant_inbox WHERE delivered_at IS NULL AND kind = 'recap' AND created_at < ?1 RETURNING id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive
 `
 
-func (q *Queries) DeleteStaleAssistantInbox(ctx context.Context, before int64) ([]AssistantInbox, error) {
-	rows, err := q.db.QueryContext(ctx, deleteStaleAssistantInbox, before)
+// Only recap rows expire: their body is an instruction for that day's turn. Everything else waits until it is delivered.
+func (q *Queries) DeleteStaleRecapInbox(ctx context.Context, before int64) ([]AssistantInbox, error) {
+	rows, err := q.db.QueryContext(ctx, deleteStaleRecapInbox, before)
 	if err != nil {
 		return nil, err
 	}
@@ -700,17 +735,25 @@ func (q *Queries) ListPendingAssistantInboxBots(ctx context.Context) ([]string, 
 const listPendingAssistantInboxForBot = `-- name: ListPendingAssistantInboxForBot :many
 SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive FROM assistant_inbox
 WHERE delivered_at IS NULL AND COALESCE(bot_id, (SELECT b.id FROM bots b WHERE b.is_primary = 1)) = CAST(?1 AS TEXT)
-ORDER BY created_at, id LIMIT ?2
+  AND assistant_inbox.created_at >= ?2 AND assistant_inbox.created_at < ?3
+ORDER BY created_at, id LIMIT ?4
 `
 
 type ListPendingAssistantInboxForBotParams struct {
 	BotID string `json:"botId"`
+	Since int64  `json:"since"`
+	Until int64  `json:"until"`
 	Lim   int64  `json:"lim"`
 }
 
 // M44: one bot's pending rows (NULL bot_id = the primary bot).
 func (q *Queries) ListPendingAssistantInboxForBot(ctx context.Context, arg ListPendingAssistantInboxForBotParams) ([]AssistantInbox, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingAssistantInboxForBot, arg.BotID, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, listPendingAssistantInboxForBot,
+		arg.BotID,
+		arg.Since,
+		arg.Until,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

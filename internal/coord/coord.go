@@ -55,6 +55,8 @@ type Config struct {
 	OpenInApp func(ref, id string) bool
 	// SpaceNotesChanged 在 Space 的任一份笔记写入后调用（推送 space_notes.changed）；可为 nil。
 	SpaceNotesChanged func(spaceID string)
+	// PostSystem 给主人发一条不属于任何线程的通知（notify.PostSystem）；可为 nil。
+	PostSystem func(ctx context.Context, kind, title, body, link string) error
 	// Model 是协调对话的默认模型（coordinator.model，"provider/id"；空 = omp 配置的默认模型）。
 	Model string
 	// PublicURL 用于线程链接（<public_url>/t/<id>）。
@@ -261,6 +263,8 @@ type Service struct {
 	afterStartup func()
 	// afterEpisode（仅测试）在主线一段结束、调用 RefreshAgent 之前调用（reason 为 idle / turns）。
 	afterEpisode func(threadID, reason string)
+	// lateNoticed 表示已提醒过主人有迟到的收件（只由 retryInbox 读写，见 noticeLate）。
+	lateNoticed bool
 	// sentInbox（仅测试）在一条合并的收件消息投递成功、标记已投递之后调用。
 	sentInbox func(mainID, text string)
 	// sentItemMail（仅测试）在一条事项通知被主线接受、记为已投递之后调用。

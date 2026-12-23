@@ -125,6 +125,13 @@ func (f *fixture) waitCopies(threadID string, want ...string) {
 	require.EventuallyWithT(f.t, func(c *assert.CollectT) { assert.ElementsMatch(c, want, f.copies(threadID)) }, 10*time.Second, 5*time.Millisecond)
 }
 
+// abort 停止眼下的回合：先让 agent 报上回合标识，停止带着它。
+func (f *fixture) abort(th *thread) {
+	f.t.Helper()
+	f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"oryn_turn","turn":"A"}`))
+	require.NoError(f.t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort","orynTurn":"A"}`), noReply))
+}
+
 func (f *fixture) sendKeyed(threadID, key, frame string, reply func(json.RawMessage)) {
 	f.t.Helper()
 	require.NoError(f.t, f.s.CommandKeyed(f.ctx, threadID, key, json.RawMessage(frame), reply))
@@ -893,7 +900,7 @@ func TestVoidedSlashCommand(t *testing.T) {
 	const (
 		tplA, tplC = "/review 看看", "/review 再看看"
 		other      = "普通消息"
-		stop       = `{"type":"abort"}`
+		stop       = "stop"
 		start      = `{"type":"agent_start"}`
 		settled    = `{"type":"session_settled"}`
 		// 展开后的正文与自动续跑的输入都对不上任何一条
@@ -952,7 +959,7 @@ func TestVoidedSlashCommand(t *testing.T) {
 							f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":%q}`, idOf(t, lines[w[1]]), w[2]))
 						}
 					case stop:
-						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(stop), noReply))
+						f.abort(th)
 					default:
 						f.s.onFrame(f.ctx, th, th.orbID, []byte(step))
 					}
@@ -970,10 +977,29 @@ func TestVoidedSlashCommand(t *testing.T) {
 	}
 }
 
+// 续投的普通 prompt 前面可能已有别的消息开始了回合：没写忙时怎么办的改成排队，写了的不动。
+func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
+	f, th := startingThread(t)
+	f.sendKeyed(th.id, "many-key-1", promptText("一"), noReply)
+	f.sendKeyed(th.id, "many-key-2", `{"type":"prompt","message":"二","streamingBehavior":"steer"}`, noReply)
+	f2, a := restartReady(t, f, th.id)
+	got := map[string]string{}
+	require.Eventually(t, func() bool {
+		for _, fr := range sent(a) {
+			var m struct{ Type, Message, StreamingBehavior string }
+			if json.Unmarshal([]byte(fr), &m) == nil && m.Message != "" {
+				got[m.Message] = m.Type + "/" + m.StreamingBehavior
+			}
+		}
+		return len(got) == 2
+	}, 10*time.Second, 5*time.Millisecond)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Empty(t, f2.copies(th.id))
+}
+
 // 停止已写给 agent、消息还没有结局时控制面重启：停止可能已把它作废，不再写出，也不当作已经送达。会话里有它的算送达；没有的正文与附件
 // 还给主人。模板在会话里认不出来，Core 其实收下了也多一次提示，但不会执行第二次。
 func TestStoppedSendSurvivesRestart(t *testing.T) {
-	const stopFrame = `{"type":"abort"}`
 	deliver := &stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
 		return []DeliveredAttachment{{ID: ids[0], Path: "/" + ids[0]}}, nil
 	}}
@@ -1005,7 +1031,7 @@ func TestStoppedSendSurvivesRestart(t *testing.T) {
 						require.NoError(t, err)
 						f.sendKeyed(th.id, "stopped-key-1", string(frame), noReply)
 						line := recvFrame(t, a)
-						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(stopFrame), noReply))
+						f.abort(th)
 						require.Contains(t, recvFrame(t, a), `"abort"`)
 						if taken {
 							text := tc.inSession
@@ -1058,7 +1084,7 @@ func TestStoppedSendNotRewrittenAfterLostFrames(t *testing.T) {
 	th := f.thread(f.orb("ready"), StateIdle)
 	onProc(th, "bootA.1")
 	f.sendKeyed(th.id, "stopped-key-1", promptText("停下的"), noReply)
-	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+	f.abort(th)
 	b := onProc(th, "bootA.1")
 	f.s.onFramesLost(f.ctx, th)
 	f.waitCopies(th.id, "停下的")
@@ -1087,7 +1113,7 @@ func TestVoidedByAbortGivenBack(t *testing.T) {
 				frame := fmt.Sprintf(`{"type":%q,"message":%q}`, cmd, text)
 				f.sendKeyed(th.id, "void-key-1", frame, noReply)
 				if tc.abort {
-					require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+					f.abort(th)
 				}
 				if tc.before != "" {
 					f.s.onFrame(f.ctx, th, th.orbID, []byte(tc.before))

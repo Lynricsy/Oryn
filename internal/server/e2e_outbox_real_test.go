@@ -155,7 +155,7 @@ func TestE2EOutboxColdStartRealOmp(t *testing.T) {
 		name := fmt.Sprintf("c%d", i)
 		for j, text := range []string{name + "a", name + "b", name + "b"} {
 			close(r.llm.openGate(text))
-			r.send("follow_up", fmt.Sprintf("cold-key-%s-%d", name, j), "RUN-"+text)
+			r.send([]string{"follow_up", "prompt"}[i%2], fmt.Sprintf("cold-key-%s-%d", name, j), "RUN-"+text)
 		}
 		r.restart()
 		r.restart()
