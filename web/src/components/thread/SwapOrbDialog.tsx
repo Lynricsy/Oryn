@@ -26,6 +26,7 @@ const IMPACT = [
 	{ key: "turn", icon: "clock" },
 	{ key: "services", icon: "restart" },
 	{ key: "browser", icon: "globe" },
+	{ key: "processes", icon: "terminal" },
 	{ key: "rollback", icon: "undo" },
 ] as const satisfies readonly { key: string; icon: IconName }[];
 

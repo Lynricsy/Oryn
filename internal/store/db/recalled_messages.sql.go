@@ -19,8 +19,8 @@ func (q *Queries) DeleteRecalledMessage(ctx context.Context, key string) error {
 }
 
 const insertRecalledMessage = `-- name: InsertRecalledMessage :exec
-INSERT INTO recalled_messages (key, thread_id, queue_id, proc, message, frame, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+INSERT INTO recalled_messages (key, thread_id, queue_id, proc, message, frame, send_key, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
 `
 
 type InsertRecalledMessageParams struct {
@@ -30,6 +30,7 @@ type InsertRecalledMessageParams struct {
 	Proc      string `json:"proc"`
 	Message   string `json:"message"`
 	Frame     []byte `json:"frame"`
+	SendKey   string `json:"sendKey"`
 	CreatedAt int64  `json:"createdAt"`
 }
 
@@ -41,13 +42,14 @@ func (q *Queries) InsertRecalledMessage(ctx context.Context, arg InsertRecalledM
 		arg.Proc,
 		arg.Message,
 		arg.Frame,
+		arg.SendKey,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const listRecalledMessages = `-- name: ListRecalledMessages :many
-SELECT "key", thread_id, queue_id, proc, message, frame, removed, created_at FROM recalled_messages WHERE thread_id = ?1 ORDER BY created_at, key
+SELECT "key", thread_id, queue_id, proc, message, frame, removed, created_at, send_key FROM recalled_messages WHERE thread_id = ?1 ORDER BY created_at, key
 `
 
 func (q *Queries) ListRecalledMessages(ctx context.Context, threadID string) ([]RecalledMessage, error) {
@@ -68,6 +70,7 @@ func (q *Queries) ListRecalledMessages(ctx context.Context, threadID string) ([]
 			&i.Frame,
 			&i.Removed,
 			&i.CreatedAt,
+			&i.SendKey,
 		); err != nil {
 			return nil, err
 		}

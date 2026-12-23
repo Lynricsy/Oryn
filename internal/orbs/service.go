@@ -131,9 +131,12 @@ type Config struct {
 
 // CreateParams 是新建 orb 的参数。空 Provider / Type 按 C3 规则取默认。
 type CreateParams struct {
-	Provider  string
-	Type      string
-	ProjectID string
+	// Provider 是 provider 的名字（请求与配置里填的）。
+	Provider string
+	// ProviderID 是 provider 的 id（库里的行记着的，如恢复与跨 provider 热换的目标）；非空时只用它，不看 Provider 与默认值。
+	ProviderID string
+	Type       string
+	ProjectID  string
 	// SnapshotOf 是源 orb id（仅记录，并在未给 Provider 时沿用其 provider）。
 	SnapshotOf string
 	// SnapshotID 是用作镜像的快照。
@@ -236,6 +239,11 @@ type Service struct {
 	// mcpAuth 是 M43 的 MCP OAuth 令牌（SetMCPAuth 在服务对外可用之前设置；nil = OAuth 路由一律 401）。
 	mcpAuth MCPAuth
 	now     func() time.Time
+	// cancelReclaim 取消 orb 正在进行的闲置回收（SetReclaimCanceler；nil = 不回收）。
+	cancelReclaim func(ctx context.Context, orbID string)
+	// gates 是各 orb 的写入口（writegate.go）；没有在途写入、也没有关上的不占条目。
+	gateMu sync.Mutex
+	gates  map[string]*writeGate
 
 	// idle / snaps 是运行时覆盖的空闲策略与快照配置（SetOps；nil = 用 cfg 里构造时的初值）。
 	idle  atomic.Pointer[config.Idle]
@@ -361,7 +369,8 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 		cfg.TokenKey = []byte(ids.Token("key"))
 	}
 	s := &Service{
-		cfg: cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
+		gates: map[string]*writeGate{},
+		cfg:   cfg, st: st, jobs: q, setup: setup, secrets: secrets, now: time.Now, mcpTools: NewMCPToolCache(),
 		links: map[string]*orbLink{}, linkUps: map[string]uint64{}, timers: map[string]*time.Timer{}, timerSeq: map[string]int64{},
 		wakeAfter: map[string]bool{}, advancing: map[string]int{}, pausing: map[string]bool{}, egress: map[string]*egressServer{}, policies: map[string]egress.Policy{},
 		setupLogs: map[string]*setupLogs{},
@@ -829,7 +838,12 @@ func (s *Service) Defaults() config.OrbDefaults { return s.cfg.Defaults }
 // resolveProvider 按「显式 → 源 orb → 项目默认 → orb_defaults → 唯一 provider」确定 provider。
 // 源 orb 先于默认值：快照只在源 provider 上，副本只能在那里起。
 // 内置的 @host 只给协调 orb 用：显式指定它一律拒绝，「唯一 provider」回退也不计入它。
-func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Project, src *db.Orb) (db.Provider, error) {
+func (s *Service) resolveProvider(ctx context.Context, cp CreateParams, prj *db.Project, src *db.Orb) (db.Provider, error) {
+	if cp.ProviderID != "" {
+		p, err := s.st.Q.GetProvider(ctx, cp.ProviderID)
+		return creatableProvider(p, err, cp.ProviderID)
+	}
+	name := cp.Provider
 	if name == "" && src != nil {
 		p, err := s.st.Q.GetProvider(ctx, src.ProviderID)
 		if err == nil && p.Driver == HostDriver {
@@ -851,14 +865,7 @@ func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Proj
 	}
 	if name != "" {
 		p, err := s.st.Q.GetProviderByName(ctx, name)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && p.Driver == DriverRunner) {
-			// runner 的 provider 行不经 provider 进程、不能新建 orb：对外与不存在相同
-			return db.Provider{}, fmt.Errorf("%w: provider %q 不存在", ErrNoProvider, name)
-		}
-		if err == nil && p.DisabledAt != nil {
-			return p, fmt.Errorf("%w: provider %q 已停用", ErrNoProvider, name)
-		}
-		return p, err
+		return creatableProvider(p, err, name)
 	}
 	all, err := s.st.Q.ListProviders(ctx)
 	if err != nil {
@@ -874,6 +881,18 @@ func (s *Service) resolveProvider(ctx context.Context, name string, prj *db.Proj
 		return live[0], nil
 	}
 	return db.Provider{}, fmt.Errorf("%w: 未指定 provider 且无法确定默认值（共 %d 个可用）", ErrNoProvider, len(live))
+}
+
+// creatableProvider 核对按 ref（名字或 id）指定、读到 p / err 的 provider 能否新建 orb。
+func creatableProvider(p db.Provider, err error, ref string) (db.Provider, error) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (p.Driver == DriverRunner || p.Driver == HostDriver)) {
+		// runner 与 @host 的 provider 行不经 provider 进程、不能新建 orb：对外与不存在相同
+		return db.Provider{}, fmt.Errorf("%w: provider %q 不存在", ErrNoProvider, ref)
+	}
+	if err == nil && p.DisabledAt != nil {
+		return p, fmt.Errorf("%w: provider %q 已停用", ErrNoProvider, p.Name)
+	}
+	return p, err
 }
 
 // target 是新 orb 的落点：项目、provider、类型与规格（Create 与 ClaimPool 共用）。
@@ -900,7 +919,7 @@ func (s *Service) resolveTarget(ctx context.Context, p CreateParams) (target, er
 			src = &v
 		}
 	}
-	prov, err := s.resolveProvider(ctx, p.Provider, t.prj, src)
+	prov, err := s.resolveProvider(ctx, p, t.prj, src)
 	if err != nil {
 		return t, err
 	}
@@ -1202,10 +1221,16 @@ func (s *Service) enqueueSpawn(ctx context.Context, orbID, state string) (bool, 
 // 已在运行或正在启动时无操作。
 func (s *Service) Wake(ctx context.Context, orbID string) error { return s.wake(ctx, orbID, nil) }
 
+// WakeIf 同 Wake，但在改状态的那个事务里先问 check，它返回错误就不唤醒并原样返回；q 是那个事务的查询。正在冻结 / 停机时不登记延迟
+// 唤醒、返回 nil，由调用方等暂停结束后再来。
+func (s *Service) WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error {
+	return s.wake(ctx, orbID, func(t *txn) error { return check(t.q) })
+}
+
 // wake 同 Wake；admit 非空时，只在这次调用确实引起唤醒的那一刻调用一次（在状态变化的事务里），返回错误则不唤醒。并发的
 // 唤醒里只有真正改了状态的那个会调它。正在冻结 / 停机时暂停可能失败、orb 回到 ready，还说不上唤醒：带 admit 的调用
 // 不登记延迟唤醒，由调用方等暂停结束后再来（见 wakeUntilUsable）。
-func (s *Service) wake(ctx context.Context, orbID string, admit func() error) error {
+func (s *Service) wake(ctx context.Context, orbID string, admit func(t *txn) error) error {
 	orb, err := s.Get(ctx, orbID)
 	if err != nil {
 		return err
@@ -1233,7 +1258,7 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func() error) er
 			if err := s.spawnIn(t); err != nil || admit == nil {
 				return err
 			}
-			return admit()
+			return admit(t)
 		})
 		if err != nil {
 			return err
@@ -1271,8 +1296,17 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func() error) er
 	return nil
 }
 
-// Pause 手动冻结或停机。
+// PauseByOwner 是主人要求的冻结或停机：事件里的 reason 为 manual，控制面重启后不会为了还没送达的消息又把它叫醒。
+func (s *Service) PauseByOwner(ctx context.Context, orbID, mode string) error {
+	return s.pause(ctx, orbID, mode, "manual")
+}
+
+// Pause 冻结或停机，由系统发起（回收、GitHub 任务结束等）。
 func (s *Service) Pause(ctx context.Context, orbID, mode string) error {
+	return s.pause(ctx, orbID, mode, "system")
+}
+
+func (s *Service) pause(ctx context.Context, orbID, mode, reason string) error {
 	if mode != PauseFreeze && mode != PauseStop {
 		return fmt.Errorf("%w: 暂停方式 %q", ErrInvalidState, mode)
 	}
@@ -1295,11 +1329,11 @@ func (s *Service) Pause(ctx context.Context, orbID, mode string) error {
 	case mode == PauseFreeze && orb.State == StateReady:
 		// 冻结前的 Profile 活体保存必须先于 freezeTx（它与 pause 任务同一事务提交）。
 		s.preFreeze(ctx, orbID)
-		ch, err := s.freezeTx(ctx, orbID, "manual", nil)
+		ch, err := s.freezeTx(ctx, orbID, reason, nil)
 		s.publish(ch)
 		return err
 	case mode == PauseStop && (orb.State == StateReady || orb.State == StateFrozen):
-		ch, err := s.stopTx(ctx, orb.ID, orb.State, "manual", nil)
+		ch, err := s.stopTx(ctx, orb.ID, orb.State, reason, nil)
 		s.afterStop(ch)
 		return err
 	}

@@ -44,6 +44,8 @@ type target struct {
 	app, preview bool
 	// clientCtx 是原始请求的 context：它已结束 = 客户端断开，ErrorHandler 不再写响应。
 	clientCtx context.Context
+	// settled 非 nil：应用给出响应头即结束这次在途写入的登记（之后的响应体可能是长流）。
+	settled func()
 }
 
 type targetKey struct{}
@@ -176,6 +178,9 @@ func stripCookie(header, name string) string {
 func (s *Service) modifyResponse(res *http.Response) error {
 	h := res.Header
 	t := targetFrom(res.Request)
+	if t != nil && t.settled != nil {
+		t.settled()
+	}
 	site := t != nil && t.app && !t.preview
 	if !site {
 		h.Del("X-Frame-Options")

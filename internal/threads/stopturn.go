@@ -203,7 +203,7 @@ func (s *Service) stopTurnLocked(t *thread, p StopTurnParams) (id string, ch cha
 	ch = make(chan json.RawMessage, 1)
 	// 先记中止者：回合的终态可能先于应答到达；没有中止成时在应答里撤掉
 	added := t.addStopLocked(by)
-	cmd := &pendingCmd{cmdType: cmdToolCall, origin: originAuto, internal: ch, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	cmd := &pendingCmd{cmdType: cmdToolCall, origin: originAuto, internal: ch, stops: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if env.OK() && stopOutcome(data) == "stopped" {
 			t.releaseQueue = true
 			s.releaseQueueLocked(t)

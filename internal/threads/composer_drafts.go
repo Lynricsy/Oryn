@@ -23,7 +23,7 @@ import (
 // cleared_rev；主草稿已被别的设备改过 → 不清空（别人的新输入留着），只记 sent_rev / sent_device。发出的设备重开页面时据此知道那一版送到了没有。命令没能受理（同步出错或 failCmd）时，
 // 只有 rev 仍是本次清空后的值才还原，期间又有新输入的不动。
 //
-// 命令的幂等键与认领同一事务记下（resend.go）：控制面重启后，网页用同一个键重发没等到应答的消息，不当成另一台设备又发了一次。
+// 消息的幂等键与正文同认领一起落库（outbox.go）：控制面重启后，网页用同一个键重发没等到应答的消息，不当成另一台设备又发了一次。
 
 const (
 	// HomeComposerID 是新建线程输入框的同步键，使用独立的首页草稿表，不对应真实线程。
@@ -120,8 +120,6 @@ func (c composerClaim) valid() bool {
 // composerMark 记录一次认领，命令没能受理时据此还原。
 type composerMark struct {
 	claim   composerClaim
-	key     string // 命令的幂等键；没有时为空
-	replay  bool   // 这个键在控制面重启前发过，这次是重发
 	prev    db.ThreadComposerDraft
 	cleared bool
 	// newRev 是清空后的 rev（cleared 时有效）。
@@ -380,15 +378,14 @@ func takeComposerClaim(frame json.RawMessage) (*composerClaim, json.RawMessage, 
 }
 
 // claimComposerDraft 认领随消息发出的那一版草稿（见文件头）并记下幂等键；c 为 nil 表示没有草稿可认领，只记键。返回的标记交给 restoreComposerDraft 在命令没能受理时还原。
-func (s *Service) claimComposerDraft(ctx context.Context, threadID string, c *composerClaim, key string) (*composerMark, error) {
+func (s *Service) claimComposerDraft(ctx context.Context, threadID string, c *composerClaim, m newSend) (*composerMark, error) {
 	var mark *composerMark
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		var err error
 		if c == nil {
-			mark, err = s.recordSendTx(ctx, q, threadID, key)
-			return err
+			return s.recordSendTx(ctx, q, threadID, m, 0)
 		}
-		mark, err = s.claimComposerDraftTx(ctx, q, threadID, *c, key)
+		mark, err = s.claimComposerDraftTx(ctx, q, threadID, *c, m)
 		return err
 	})
 	if err != nil {
@@ -407,7 +404,7 @@ func (s *Service) claimHomeDraftTx(ctx context.Context, q *db.Queries, c *apigen
 	if !claim.valid() {
 		return nil, errf(CodeInvalidComposerDraft, "homeDraft must be {rev, device, edited}")
 	}
-	return s.claimComposerDraftTx(ctx, q, HomeComposerID, claim, "")
+	return s.claimComposerDraftTx(ctx, q, HomeComposerID, claim, newSend{})
 }
 
 func (s *Service) notifyHomeDraft(m *composerMark) {
@@ -420,7 +417,7 @@ func (s *Service) notifyComposerClaim(threadID string, m *composerMark) {
 	}
 }
 
-func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threadID string, c composerClaim, key string) (*composerMark, error) {
+func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threadID string, c composerClaim, m newSend) (*composerMark, error) {
 	cur, err := getComposerRow(ctx, q, threadID)
 	if err != nil {
 		return nil, err
@@ -429,24 +426,21 @@ func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threa
 	if c.Rev > cur.Rev {
 		return nil, errf(CodeInvalidComposerDraft, "draft rev is newer than the current draft")
 	}
-	mark := &composerMark{claim: c, key: key, prev: cur}
-	known, others, err := findSends(ctx, q, threadID, key, c.Rev)
-	if err != nil {
-		return nil, err
-	}
-	if known {
-		// 第一次已认领，草稿不再动
-		mark.replay = true
-		return mark, nil
-	}
+	mark := &composerMark{claim: c, prev: cur}
 	if !c.Edited && c.Rev > 0 && c.Rev <= cur.SentRev {
+		others := false
+		if threadID != HomeComposerID {
+			if others, err = sentBefore(ctx, q, threadID, m.key, c.Rev); err != nil {
+				return nil, err
+			}
+		}
 		// 首页随建线程的事务认领，发出过就一定建成了；线程里要有别的命令的记录，或记着是别的设备，才能说另有一条已发出
 		if threadID == HomeComposerID || others || (c.Rev == cur.SentRev && cur.SentDevice != c.Device) {
 			return nil, errf(CodeDraftAlreadySent, "this draft has already been sent from another device")
 		}
 		return nil, errSendUnconfirmed()
 	}
-	if err := s.insertSend(ctx, q, threadID, key, c.Rev); err != nil {
+	if err := s.recordSendTx(ctx, q, threadID, m, c.Rev); err != nil {
 		return nil, err
 	}
 	next := cur
@@ -469,18 +463,12 @@ func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threa
 
 // restoreComposerDraft 撤销 claimComposerDraft：清空过的只在 rev 仍是清空后的值时还原内容（rev 再 + 1），
 // 期间有新输入的不动；sent_rev 只在仍是本次认领的值时回到原值。失败只记日志。
-func (s *Service) restoreComposerDraft(ctx context.Context, threadID string, m *composerMark) {
+func (s *Service) restoreComposerDraft(ctx context.Context, threadID string, m *composerMark) (restored bool) {
 	if m == nil {
-		return
+		return false
 	}
 	var rev int64
-	restored := false
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		if m.key != "" {
-			if err := q.DeleteThreadSend(ctx, db.DeleteThreadSendParams{ThreadID: threadID, Key: m.key}); err != nil {
-				return err
-			}
-		}
 		cur, err := getComposerRow(ctx, q, threadID)
 		if err != nil {
 			return err
@@ -503,9 +491,10 @@ func (s *Service) restoreComposerDraft(ctx context.Context, threadID string, m *
 	})
 	if err != nil {
 		slog.Warn("threads: 还原输入框草稿失败", "thread", threadID, "err", err)
-		return
+		return false
 	}
 	if restored {
 		s.composerSink(threadID, rev, m.prev.Device, ComposerDraftRestored)
 	}
+	return restored
 }

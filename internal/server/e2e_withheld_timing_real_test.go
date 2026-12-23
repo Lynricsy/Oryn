@@ -143,7 +143,21 @@ func TestE2EWithheldTimingRealOmp(t *testing.T) {
 							}
 						}
 						last := pause
+						back := func() (n int) { // 停止时 Core 还在准备、因此丢掉的：正文还在输入框上方
+							for _, c := range copies(t, r.stack, r.id) {
+								if strings.Contains(c, look) {
+									n++
+								}
+							}
+							return n
+						}
+						returned := 0
 						for turn := 1; len(seen) == 0; turn++ {
+							if when == "同时停止" && turn > 1 {
+								if returned = back(); returned > 0 {
+									break
+								}
+							}
 							if turn > 5 {
 								r.dump(t, look)
 								t.Fatalf("第 %d 遍的消息丢了", i)
@@ -166,6 +180,15 @@ func TestE2EWithheldTimingRealOmp(t *testing.T) {
 							}
 						}
 						gate = "main/" + last
+						if returned > 0 {
+							require.Equal(t, 1, returned, "只还一份")
+							require.Empty(t, seen, "还给主人的又被读到了")
+							t.Logf("%s 第%d遍 停止时还没排进队列，还给了主人", when, i)
+							continue
+						}
+						if when == "同时停止" {
+							require.Zero(t, back(), "读到了还放回输入框")
+						}
 						got := colours(seen)
 						leaked := slices.Contains(got, "red")
 						t.Logf("%s 第%d遍 放行模型 +%.1fms 登记请求 +%.1fms 登记答复 +%.1fms；答复=%q 最终=%q 模型收到 %d 条 %v", when, i,

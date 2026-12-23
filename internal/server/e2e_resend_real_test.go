@@ -46,6 +46,20 @@ func (l *runLLM) gate(name string) chan struct{} {
 	return l.gates[name]
 }
 
+// openGate 同 gate：用例事先放行、不停在模型端的。
+func (l *runLLM) openGate(name string) chan struct{} {
+	g := l.gate(name)
+	select {
+	case <-g:
+		l.mu.Lock()
+		l.gates[name] = nil
+		l.mu.Unlock()
+		return l.gate(name)
+	default:
+		return g
+	}
+}
+
 func (l *runLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Messages []struct {
@@ -187,7 +201,7 @@ func resendRounds() int {
 }
 
 // Core 已经收到并执行了（副作用已发生、回合还没结束），控制面没等到应答就重启，网页连着重发两次：不再执行，应答照样成功。
-// 之后 agent 进程也没了再重发：收没收到无从确认，答 draft_send_unconfirmed，同样不再执行。
+// 之后 agent 进程也没了再重发：会话里有它，同样答成功、不再执行。
 func TestE2EResendReceivedRealOmp(t *testing.T) {
 	r := newResendRig(t)
 	for i := range resendRounds() {
@@ -197,10 +211,9 @@ func TestE2EResendReceivedRealOmp(t *testing.T) {
 		frame, _ := r.send("prompt", key, "RUN-"+name)
 		r.ranAndHeld(name)
 		r.restart()
-		first, second := r.resend(key, frame), r.resend(key, frame)
-		got := r.reply(second)
-		assert.True(t, got.Success, "第 %d 轮：应答改投最后一次重发 %s %s", i, got.Code, got.Error)
-		assert.Empty(t, first)
+		r.resend(key, frame)
+		got := r.reply(r.resend(key, frame))
+		assert.True(t, got.Success, "第 %d 轮：最后一次重发总有应答 %s %s", i, got.Code, got.Error)
 
 		pid, _ := os.ReadFile(r.pid)
 		if i%2 == 1 {
@@ -212,8 +225,7 @@ func TestE2EResendReceivedRealOmp(t *testing.T) {
 			r.idle(r.id)
 			r.restart()
 			got = r.reply(r.resend(key, frame))
-			assert.False(t, got.Success)
-			assert.Equal(t, threads.CodeDraftSendUnconfirmed, got.Code)
+			assert.True(t, got.Success, "第 %d 轮 %s %s", i, got.Code, got.Error)
 		} else {
 			close(r.llm.gate(name))
 		}

@@ -131,6 +131,7 @@ import { dockPendingUi } from "../state/thread-reducer";
 import { showToast } from "../state/toasts";
 import { buildTranscript, buildTranscriptHistory } from "../state/transcript";
 import { PANEL_MIN_WIDTH, uiStore, useSidebarShown, useUi } from "../state/ui";
+import { returnWaiting, useCanReturn } from "../state/waiting";
 
 /** 面板列收起 / 展开的时长，与左栏（AppShell）一致 */
 const PANEL_ANIM_MS = 260;
@@ -331,6 +332,7 @@ const ThreadCommands = memo(function ThreadCommands({
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
 	const busy = useThread(threadId, isThreadBusy);
+	const canReturn = useCanReturn(threadId);
 	// 省略叶子时沿用末条；空串表示明确的空分支，不可分叉。
 	const hasLeaf = useThread(threadId, (s) =>
 		Boolean(s.leafEntryId ?? s.thread?.leafEntryId ?? s.entries.length),
@@ -348,8 +350,9 @@ const ThreadCommands = memo(function ThreadCommands({
 								uiStore.getState().open({ kind: "model" });
 							}
 						: undefined,
-					abortRun:
-						thread.orbId && busy
+					abortRun: canReturn
+						? () => void returnWaiting(threadId)
+						: thread.orbId && busy
 							? () =>
 									void realtime.cmd(threadId, { type: "abort" }).catch(failed)
 							: undefined,

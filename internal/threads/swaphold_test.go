@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,7 +205,7 @@ func TestSwapHoldKeepsReply(t *testing.T) {
 	assert.Contains(t, replies[0], `"success":true`)
 }
 
-// 第 1 条已应答后重启：只下发后 2 条。
+// 三条放出后第一条已应答且入库，第二、三条写给了随后消失的进程：重启后第一条算送达，另两条会话里没有，还给主人，都不自动重发。
 func TestSwapHoldFirstAnsweredThenRestart(t *testing.T) {
 	f := newFixture(t, Config{})
 	orb := f.orb("ready")
@@ -214,8 +215,7 @@ func TestSwapHoldFirstAnsweredThenRestart(t *testing.T) {
 		require.NoError(t, f.s.Command(f.ctx, th.id, prompt(m), nil))
 	}
 	f.endSwap(op)
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
+	a := onProc(th, "bootA.1")
 	th.mu.Lock()
 	f.s.returnHeldLocked(f.ctx, th)
 	th.mu.Unlock()
@@ -224,23 +224,11 @@ func TestSwapHoldFirstAnsweredThenRestart(t *testing.T) {
 	f.userEntry(th.id, "u1", "m1") // m1 的用户消息已入库
 	f.respond(th, out[0], true, `{"agentInvoked":true}`)
 	frames, _ := f.startupRow(th.id)
-	require.Len(t, frames, 3, "m1 记为墓碑：m2、m3 的锚点早于它的条目，暂不移除")
-	assert.True(t, metaOf(frames[0]).acked)
+	assert.Empty(t, frames, "放出后正文不再留在 startup_frames")
 
-	f2 := f.restart()
-	th2, err := f2.s.get(f.ctx, th.id)
-	require.NoError(t, err)
-	a2 := fakeAgent(16)
-	attach(th2, a2, apigen.AgentStatusReady)
-	th2.mu.Lock()
-	require.Len(t, th2.queue, 2)
-	f2.s.onReadyLocked(f.ctx, th2)
-	th2.mu.Unlock()
-	out = afterMark(t, sent(a2))
-	require.GreaterOrEqual(t, len(out), 2, "就绪时另有 get_state")
-	assert.Equal(t, "m2", msgOf(t, out[0]))
-	assert.Equal(t, "m3", msgOf(t, out[1]))
-	assert.NotContains(t, sentTypesOf(out[2:]), "prompt", "m1 不重发")
+	f2, a2 := restartOn(t, f, th.id, "bootA.2")
+	f2.waitCopies(th.id, "m2", "m3")
+	assert.NotContains(t, sentTypesOf(sent(a2)), "prompt")
 }
 
 // 搬迁期间的命令分类：steer、abort、只读查询直达 agent；消息命令（含 follow_up、abort_and_prompt）与自动化投递暂持；
@@ -341,9 +329,11 @@ func TestPendingStartupHeldIgnoresMessageCount(t *testing.T) {
 	assert.Contains(t, string(th3.queue[0]), `"later"`)
 	th3.mu.Unlock()
 	frames, _ := f3.startupRow(th.id)
-	require.Len(t, frames, 1)
-	assert.Equal(t, holdReleased, holdOf(frames[0]))
-	assert.Nil(t, metaOf(frames[0]).sent, "尚未写到 agent 流")
+	assert.Empty(t, frames)
+	open, err := f3.st.Q.ListOpenThreadSends(f3.ctx, th.id)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	assert.Equal(t, sendQueued, open[0].State, "尚未写到 agent 流")
 }
 
 // 回归（S3 丢消息）：A 应答 → A 的条目迟到入库 → B（带附件，仍在上传）未下发 → 重启 → B 恰好下发一次，A 不重发。
@@ -352,8 +342,7 @@ func TestSwapHoldLateIngestPendingAttachment(t *testing.T) {
 	f := newFixture(t, Config{})
 	orb := f.orb("ready")
 	th := f.thread(orb, StateIdle)
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
+	a := onProc(th, "bootA.1")
 	begun := make(chan struct{})
 	f.s.SetAttachments(&stubAttachments{deliver: func(ctx context.Context, _ []string) ([]DeliveredAttachment, error) {
 		close(begun)
@@ -372,22 +361,27 @@ func TestSwapHoldLateIngestPendingAttachment(t *testing.T) {
 	f.userEntry(th.id, "uA", "A") // 应答之后才入库
 
 	f2 := f.restart()
+	f2.s.sendCheck = 5 * time.Millisecond
 	f2.s.SetAttachments(&stubAttachments{deliver: func(_ context.Context, ids []string) ([]DeliveredAttachment, error) {
 		return []DeliveredAttachment{{ID: ids[0], Path: "/" + ids[0]}}, nil
 	}})
 	th2, err := f2.s.get(f.ctx, th.id)
 	require.NoError(t, err)
-	a2 := fakeAgent(16)
-	attach(th2, a2, apigen.AgentStatusReady)
-	got := recvFrame(t, a2)
+	a2 := onProc(th2, "bootA.2", f2.s)
+	var got string
+	for !strings.Contains(got, `"prompt"`) {
+		got = recvFrame(t, a2)
+	}
 	assert.Equal(t, 1, countMsg(t, []string{got}, "B"+attachmentBlock([]DeliveredAttachment{{ID: "att_B", Path: "/att_B"}})))
 	time.Sleep(300 * time.Millisecond)
 	rest := sent(a2)
 	assert.Zero(t, countMsg(t, rest, "A"), "A 不重发")
 	assert.NotContains(t, sentTypesOf(rest), "prompt", "B 只下发一次")
-	frames, _ := f2.startupRow(th.id)
-	require.Len(t, frames, 1, "A 的墓碑已对应上条目并移除，只剩 B")
-	assert.NotNil(t, metaOf(frames[0]).sent, "B 下发前已记凭据")
+	require.Eventually(t, func() bool {
+		open, err := f2.st.Q.ListOpenThreadSends(f2.ctx, th.id)
+		return err == nil && len(open) == 1 && open[0].State == sendWritten
+	}, 10*time.Second, 5*time.Millisecond, "A 在会话里找到，只剩写出、没应答的 B")
+	assert.Empty(t, f2.copies(th.id))
 }
 
 // 同样的时序，B 不带附件、仍排在 t.queue 里（A 已写出，B 还没轮到）：重启后 B 下发一次，A 不重发。
@@ -446,70 +440,67 @@ func TestSwapHoldSentWithEntryNotResent(t *testing.T) {
 	assert.Empty(t, frames)
 }
 
-// B 已写出、应答丢在重启里，会话里没有它的条目（锚点之前那条同内容的不算）：重发。
-func TestSwapHoldSentWithoutEntryResent(t *testing.T) {
+// 放出的消息写给了随后消失的进程，会话里只有更早的一条同文消息：不是它，无法确认，还给主人而不是再发一次。
+func TestSwapHoldSentWithoutEntryReturned(t *testing.T) {
 	f := newFixture(t, Config{})
 	orb := f.orb("ready")
 	th := f.thread(orb, StateIdle)
 	f.userEntry(th.id, "u0", "B")
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
+	th.mu.Lock()
+	th.lastSeq = 1
+	th.mu.Unlock()
+	a := onProc(th, "bootA.1")
 	op := f.startSwap(orb)
 	require.NoError(t, f.s.Command(f.ctx, th.id, prompt("B"), nil))
 	f.releaseNow(th, op)
 	require.Len(t, sent(a), 1)
-	frames, _ := f.startupRow(th.id)
-	require.Len(t, frames, 1)
-	require.NotNil(t, metaOf(frames[0]).sent)
 
-	f2 := f.restart()
-	th2, err := f2.s.get(f.ctx, th.id)
-	require.NoError(t, err)
-	th2.mu.Lock()
-	require.Len(t, th2.queue, 1, "没有证据：重发")
-	assert.Contains(t, string(th2.queue[0]), `"message":"B"`)
-	th2.mu.Unlock()
-	frames, _ = f2.startupRow(th.id)
-	require.Len(t, frames, 1)
-	assert.Nil(t, metaOf(frames[0]).sent, "重发前去掉旧凭据")
+	f2, a2 := restartOn(t, f, th.id, "bootA.2")
+	f2.waitCopies(th.id, "B")
+	assert.NotContains(t, sentTypesOf(sent(a2)), "prompt")
 }
 
-// 两条内容相同的暂持消息都已写出，第一条应答并入库、第二条应答丢在重启里：条目一一对应给第一条，第二条仍会下发。
+// 两条同文消息只有一条进了会话：各算各的，另一条还给主人。
 func TestSwapHoldDuplicateContent(t *testing.T) {
 	f := newFixture(t, Config{})
 	orb := f.orb("ready")
 	th := f.thread(orb, StateIdle)
-	a := fakeAgent(16)
-	attach(th, a, apigen.AgentStatusReady)
+	a := onProc(th, "bootA.1")
 	op := f.startSwap(orb)
 	require.NoError(t, f.s.Command(f.ctx, th.id, prompt("same"), nil))
 	require.NoError(t, f.s.Command(f.ctx, th.id, prompt("same"), nil))
 	f.releaseNow(th, op)
-	out := sent(a)
-	require.Len(t, out, 2)
-	f.respond(th, out[0], true, `{"agentInvoked":true}`)
+	require.Len(t, sent(a), 2)
 	f.userEntry(th.id, "u1", "same")
 
-	f2 := f.restart()
-	th2, err := f2.s.get(f.ctx, th.id)
-	require.NoError(t, err)
-	th2.mu.Lock()
-	require.Len(t, th2.queue, 1, "第二条没有自己的条目：重发")
-	assert.Contains(t, string(th2.queue[0]), `"message":"same"`)
-	th2.mu.Unlock()
+	f2, a2 := restartOn(t, f, th.id, "bootA.2")
+	f2.waitCopies(th.id, "same")
+	assert.NotContains(t, sentTypesOf(sent(a2)), "prompt")
+}
 
-	// 第二条下发并入库后应答：墓碑都对应上，列清空
-	a2 := fakeAgent(16)
-	attach(th2, a2, apigen.AgentStatusReady)
-	th2.mu.Lock()
-	f2.s.onReadyLocked(f.ctx, th2)
-	th2.mu.Unlock()
-	out = afterMark(t, sent(a2))
-	require.Equal(t, 1, countMsg(t, out, "same"))
-	f2.userEntry(th.id, "u2", "same")
-	f2.respond(th2, out[0], true, `{"agentInvoked":true}`)
-	frames, _ := f2.startupRow(th.id)
-	assert.Empty(t, frames)
+// 旧版本留在 startup_frames 里、已放出的帧：没写出过的续投；写出过的按会话记录核对；已应答的不再管。
+func TestImportReleasedFrames(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	mark := func(msg string, extra map[string]any) json.RawMessage {
+		extra[orynHeldKey], extra[orynHoldIDKey] = false, newHoldID()
+		return mustSetKeys(prompt(msg), extra)
+	}
+	blob := startupFrames(
+		mark("应答过", map[string]any{orynSentKey: sentMark{Sha: textSha("应答过")}, orynAckedKey: true}),
+		mark("读到了", map[string]any{orynSentKey: sentMark{Sha: textSha("读到了")}}),
+		mark("不知道", map[string]any{orynSentKey: sentMark{Sha: textSha("不知道")}}),
+		mark("没写出", map[string]any{}))
+	require.NoError(t, f.st.Q.SetThreadStartupHold(f.ctx, db.SetThreadStartupHoldParams{StartupFrames: blob, ID: th.id}))
+	f.userEntry(th.id, "u1", "读到了")
+	f2, a := restartOn(t, f, th.id, "bootA.2")
+	f2.waitCopies(th.id, "不知道", "没写出")
+	frames := sent(a)
+	for _, m := range []string{"应答过", "读到了", "不知道", "没写出"} {
+		assert.Zero(t, countText(frames, m), m)
+	}
+	left, _ := f2.startupRow(th.id)
+	assert.Empty(t, left)
 }
 
 // 首批命令得到确认时只清首批命令，同列里的暂持帧保留。
@@ -521,7 +512,7 @@ func TestPendingStartupCreateBatchKeepsHeld(t *testing.T) {
 		SessionDir: sessionDirOf(id), CreatedAt: 1, UpdatedAt: 1}))
 	f.startSwap(orb)
 	require.NoError(t, f.st.Q.SetThreadStartupHold(f.ctx, db.SetThreadStartupHoldParams{ID: id,
-		StartupFrames: encodeStartup([]json.RawMessage{prompt("first"), withHold(prompt("held"), true)})}))
+		StartupFrames: encodeStartup([]json.RawMessage{prompt("first"), mustSetKeys(prompt("held"), map[string]any{orynHeldKey: true})})}))
 
 	th, err := f.s.get(f.ctx, id)
 	require.NoError(t, err)

@@ -37,6 +37,9 @@ type Orbs interface {
 	DialPortal(ctx context.Context, orbID string, port int) (net.Conn, error)
 	PortalService(ctx context.Context, orbID string, port int) (apigen.OrbService, bool, error)
 	TouchUserCoalesced(ctx context.Context, orbID string)
+	// CancelReclaim 取消 orb 正在进行的闲置回收；BeginWrite 登记一次改动，见 orbs.Service.BeginWrite。
+	CancelReclaim(ctx context.Context, orbID string)
+	BeginWrite(ctx context.Context, orbID string) (done func(), err error)
 	Refresh(ctx context.Context, orbID string)
 	// Subscribe 注册 orb 事件回调（同步调用，不得阻塞）；唤醒等待据此复查可用性，而不是定时轮询。
 	Subscribe(fn func(orbs.Event))
@@ -215,6 +218,17 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, label string) {
 	if !ok {
 		return
 	}
+	// 应用的任何请求都可能改动 orb：都取消闲置回收。会改动内容的方法另登记为在途写入，直到应用给出响应头
+	settled := func() {}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		s.orbs.CancelReclaim(ctx, p.orbID)
+	} else {
+		if settled, err = s.orbs.BeginWrite(ctx, p.orbID); err != nil {
+			s.usableErr(w, p, err)
+			return
+		}
+		defer settled()
+	}
 	// 通过鉴权的请求（所有者与公开访客）都计一次用户交互；交互先于可用性判定
 	s.orbs.TouchUserCoalesced(ctx, p.orbID)
 	if !s.ensureUsable(w, r, p) {
@@ -241,7 +255,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, label string) {
 		return
 	}
 	defer leave()
-	t := &target{orbID: p.orbID, port: p.port, owner: !who.anon, nav: nav, clientCtx: ctx}
+	t := &target{orbID: p.orbID, port: p.port, owner: !who.anon, nav: nav, clientCtx: ctx, settled: settled}
 	s.proxy.ServeHTTP(w, r.WithContext(context.WithValue(pctx, targetKey{}, t)))
 }
 
@@ -466,6 +480,9 @@ func (s *Service) usableErr(w http.ResponseWriter, p *portalReq, err error) {
 		s.fail(w, p.nav, http.StatusGone, "orb_deleted", "orb 已删除")
 	case errors.Is(err, orbs.ErrNotFound):
 		s.fail(w, p.nav, http.StatusNotFound, "portal_not_found", "portal 不存在")
+	case errors.Is(err, orbs.ErrSwapping):
+		w.Header().Set("Retry-After", "3")
+		s.fail(w, p.nav, http.StatusServiceUnavailable, "orb_swapping", "环境正在更换，这次请求没有送达；请稍后重试")
 	case errors.Is(err, orbs.ErrOrbNotReady), errors.Is(err, context.DeadlineExceeded):
 		w.Header().Set("Retry-After", "3")
 		s.fail(w, p.nav, http.StatusServiceUnavailable, "orb_unavailable", "orb 暂不可用，请稍后重试")

@@ -128,7 +128,7 @@ func (s *Server) PauseOrb(w http.ResponseWriter, r *http.Request, id apigen.OrbI
 		WriteError(w, http.StatusBadRequest, "invalid_request", "mode 必须是 freeze 或 stop")
 		return
 	}
-	if err := svc.Pause(r.Context(), id, string(req.Mode)); err != nil {
+	if err := svc.PauseByOwner(r.Context(), id, string(req.Mode)); err != nil {
 		writeOrbErr(w, err)
 		return
 	}

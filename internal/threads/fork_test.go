@@ -18,10 +18,16 @@ import (
 // nopOrbs 是只用于直接调用入库路径的 Orbs 替身。
 type nopOrbs struct{}
 
-func (nopOrbs) Create(context.Context, OrbCreate) (db.Orb, error) { return db.Orb{}, nil }
-func (nopOrbs) Wake(context.Context, string) error                { return nil }
-func (nopOrbs) Snapshot(context.Context, string, string) error    { return nil }
-func (nopOrbs) Ctl(string) (*link.Ctl, bool)                      { return nil, false }
+func (nopOrbs) CloseWrites(string) bool { return true }
+func (nopOrbs) OpenWrites(string, bool) {}
+func (nopOrbs) BeginThreadWrite(_ context.Context, orbID, id string) (db.Thread, func(), error) {
+	return db.Thread{ID: id, OrbID: &orbID}, func() {}, nil
+}
+func (nopOrbs) Create(context.Context, OrbCreate) (db.Orb, error)             { return db.Orb{}, nil }
+func (nopOrbs) Wake(context.Context, string) error                            { return nil }
+func (nopOrbs) WakeIf(context.Context, string, func(*db.Queries) error) error { return nil }
+func (nopOrbs) Snapshot(context.Context, string, string) error                { return nil }
+func (nopOrbs) Ctl(string) (*link.Ctl, bool)                                  { return nil, false }
 func (nopOrbs) HandleRequest(string, func(context.Context, string, json.RawMessage) (any, error)) {
 }
 func (nopOrbs) HandleNotify(string, func(context.Context, string, json.RawMessage)) {}

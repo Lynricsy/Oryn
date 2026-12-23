@@ -11121,7 +11121,7 @@ export interface components {
              *     Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
              *     M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
              *     `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
-             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+             *     M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令；改动 orb 内容的请求先等搬迁结束，等满 25 秒仍未结束时返回，没有写入）、
              *     `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，控制面尚不支持跨 provider 热换时目标 provider 与来源不同）、`swap_same_type`（400）、
              *     `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
              *     M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
@@ -12703,7 +12703,8 @@ export interface components {
              * @description `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
              *     `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
              *     线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
-             *     记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+             *     记着浏览器 Profile，拒绝恢复）、`no_provider`（原来的 provider 已停用或删除，也没有可用的默认 provider）；
+             *     客户端应容忍未知值
              */
             errorCode?: string;
             /** @description 失败详情 */
@@ -17767,7 +17768,8 @@ export interface components {
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
              *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
              *     M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
-             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
+             *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
+             *     `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
              */
             errorCode?: string;
             /** @description 失败详情 */
@@ -20310,7 +20312,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientWaitingReturn"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -20382,6 +20384,38 @@ export interface components {
              *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
              */
             key?: string;
+        };
+        /**
+         * @description 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+         *     看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+         *     `{results: WaitingResult[]}`
+         */
+        WsClientWaitingReturn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "waiting.return";
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 客户端侧请求 id（仅在本连接内唯一） */
+            id: string;
+            keys: string[];
+        };
+        /** @description 控制面受理了、还没写给 agent 的一条消息 */
+        WaitingMessage: {
+            key: string;
+            /** @description 正文的一行摘要（至多 120 字），不含附件；只有附件时为空 */
+            text: string;
+            /** @description 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达 */
+            dispatched: boolean;
+        };
+        WaitingResult: {
+            key: string;
+            /**
+             * @description `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+             * @enum {string}
+             */
+            status: "returned" | "handed_over";
         };
         /**
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
@@ -20461,7 +20495,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -20494,6 +20528,8 @@ export interface components {
             status: components["schemas"]["AgentStatus"];
             /** @description 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state` */
             working?: boolean;
+            /** @description 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略 */
+            waiting?: components["schemas"]["WaitingMessage"][];
             /** @description 最近一次 `get_state` 应答的 data */
             state?: components["schemas"]["OmpFrame"];
             /** @description 最新 `queue_update` 帧 */
@@ -20632,6 +20668,16 @@ export interface components {
              */
             type: "plan.resolved";
             threadId: components["schemas"]["ThreadId"];
+        };
+        /** @description 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换） */
+        WsServerAgentWaiting: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent.waiting";
+            threadId: components["schemas"]["ThreadId"];
+            waiting: components["schemas"]["WaitingMessage"][];
         };
         /**
          * @description 线程 agent 的进程状态变了（快照 `agent.status` 的增量）：启动、就绪、退出时各发一次。客户端收到 `ready` 后自行拉
@@ -21605,7 +21651,7 @@ export interface components {
             file: string;
             /**
              * Format: int64
-             * @description 已入库的字节偏移（下一次 append 的 baseOffset）
+             * @description 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
              */
             offset: number;
         };

@@ -11,6 +11,7 @@ import type {
 	AgentStatus,
 	Entry,
 	Orb,
+	Schemas,
 	Thread,
 	WsEntries,
 	WsThreadSnapshot,
@@ -308,6 +309,8 @@ export interface ThreadViewState {
 		{ lines: string[]; placement: "aboveEditor" | "belowEditor" }
 	>;
 	planProposal: RpcPlanProposalFrame | null;
+	/** 控制面受理了、还没写给 agent 的消息（见 `waiting.ts`） */
+	waiting: readonly Schemas["WaitingMessage"][];
 	subagents: Record<string, SubagentLive>;
 	notices: Notice[];
 	compaction: CompactionStatus | null;
@@ -376,6 +379,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		statuses: {},
 		widgets: {},
 		planProposal: null,
+		waiting: [],
 		subagents: {},
 		notices: [],
 		compaction: null,
@@ -1649,7 +1653,11 @@ export function applySnapshot(
 			optimisticQueue: s.optimisticQueue.filter((o) => !o.settled),
 		};
 	}
-	next = { ...next, answeredUi: snap.agent.answeredUi ?? [] };
+	next = {
+		...next,
+		answeredUi: snap.agent.answeredUi ?? [],
+		waiting: snap.agent.waiting ?? [],
+	};
 	for (const ui of snap.agent.pendingUi) {
 		if (isRecord(ui) && typeof ui.type === "string")
 			next = applyFrame(next, ui as OmpFrame);

@@ -69,7 +69,8 @@ const orbEventResync = "resync"
 // OrbCreate 是新建 orb 的参数（对应 orbs.CreateParams）；空 Provider / Type 由 orbs 按 C3 规则取默认。
 // 字段须与 orbs.CreateParams 逐一相同（适配器直接做类型转换）。
 type OrbCreate struct {
-	Provider, Type, ProjectID, SnapshotOf, SnapshotID string
+	// Provider 是 provider 的名字；ProviderID 是它的 id，非空时只用它。
+	Provider, ProviderID, Type, ProjectID, SnapshotOf, SnapshotID string
 	// BrowserProfileID 非空时新 orb 选用该浏览器 Profile（M8）；ProfileMode 为 apigen.BrowserProfileMode（空 = exclusive）。
 	BrowserProfileID string
 	ProfileMode      string
@@ -153,6 +154,8 @@ type Orbs interface {
 	Pressure(orbID string) []apigen.OrbPressureKind
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
+	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。
+	WakeIf(ctx context.Context, orbID string, check func(q *db.Queries) error) error
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
@@ -160,6 +163,11 @@ type Orbs interface {
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))
 	HandleStream(t string, fn func(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream))
 	Subscribe(fn func(OrbEvent))
+	// CloseWrites / OpenWrites / BeginThreadWrite 是 orb 的写入口（internal/orbs/writegate.go）：更换环境从拍快照之前到
+	// 改绑或失败之后关着它。
+	CloseWrites(orbID string) bool
+	OpenWrites(orbID string, moved bool)
+	BeginThreadWrite(ctx context.Context, orbID, threadID string) (t db.Thread, done func(), err error)
 	TouchUser(ctx context.Context, orbID string)
 	TouchAgent(ctx context.Context, orbID string)
 	// SetQuiescence 注册冻结 / 停机闸门（契约 §1 TryQuiesce）：fn 持有该 orb 全部线程的锁确认静止后调用 commit

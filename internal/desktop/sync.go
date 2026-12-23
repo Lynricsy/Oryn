@@ -79,6 +79,9 @@ func heldByOther(p db.BrowserProfile, k deskKey) bool { return p.HolderOrbID != 
 // usable 确认 orb 可用于 k 这块屏上的 feature（必要时唤醒）：非 main 屏要求 orbd 声明 desktop-screens，否则
 // ErrOrbdOutdated（旧 orbd 不认识 ?screen=，会把请求落到 main 上）。
 func (s *Service) usable(ctx context.Context, k deskKey, feature string, wake bool, wait time.Duration) error {
+	if wake {
+		s.o.CancelReclaim(ctx, k.OrbID)
+	}
 	if !k.main() {
 		if err := s.o.EnsureUsable(ctx, k.OrbID, orbs.FeatureDesktopScreens, wake, wait); err != nil {
 			return err

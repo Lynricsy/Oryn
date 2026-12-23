@@ -34,10 +34,10 @@ DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND id = @id;
 -- name: DeleteThreadComposerConflictsMatching :exec
 DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND text = @text AND state = @state;
 
--- Keep the newest copies only. Withdrawn messages (device recalled-*) exist nowhere else: they stay until the owner decides.
+-- Keep the newest copies only. Withdrawn and undelivered messages (device recalled-*, unsent-*) exist nowhere else: they stay until the owner decides.
 -- name: TrimThreadComposerConflicts :exec
 DELETE FROM thread_composer_conflicts
-WHERE thread_composer_conflicts.thread_id = @thread_id AND thread_composer_conflicts.device NOT LIKE 'recalled-%' AND thread_composer_conflicts.id NOT IN (
-    SELECT c.id FROM thread_composer_conflicts AS c WHERE c.thread_id = @thread_id AND c.device NOT LIKE 'recalled-%'
+WHERE thread_composer_conflicts.thread_id = @thread_id AND thread_composer_conflicts.device NOT LIKE 'recalled-%' AND thread_composer_conflicts.device NOT LIKE 'unsent-%' AND thread_composer_conflicts.id NOT IN (
+    SELECT c.id FROM thread_composer_conflicts AS c WHERE c.thread_id = @thread_id AND c.device NOT LIKE 'recalled-%' AND c.device NOT LIKE 'unsent-%'
     ORDER BY c.created_at DESC, c.id DESC LIMIT @keep
 );

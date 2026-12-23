@@ -6746,6 +6746,24 @@ func (e UsageGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for WaitingResultStatus.
+const (
+	HandedOver WaitingResultStatus = "handed_over"
+	Returned   WaitingResultStatus = "returned"
+)
+
+// Valid indicates whether the value is a known member of the WaitingResultStatus enum.
+func (e WaitingResultStatus) Valid() bool {
+	switch e {
+	case HandedOver:
+		return true
+	case Returned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldAttachmentsSource.
 const (
 	SourceAmbiguous WithheldAttachmentsSource = "source_ambiguous"
@@ -7337,6 +7355,21 @@ func (e WsClientUnsubType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientWaitingReturnType.
+const (
+	WaitingReturn WsClientWaitingReturnType = "waiting.return"
+)
+
+// Valid indicates whether the value is a known member of the WsClientWaitingReturnType enum.
+func (e WsClientWaitingReturnType) Valid() bool {
+	switch e {
+	case WaitingReturn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsPublicEntriesType.
 const (
 	WsPublicEntriesTypeEntries WsPublicEntriesType = "entries"
@@ -7451,6 +7484,21 @@ const (
 func (e WsServerAgentStatusType) Valid() bool {
 	switch e {
 	case WsServerAgentStatusTypeAgentStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerAgentWaitingType.
+const (
+	WsServerAgentWaitingTypeAgentWaiting WsServerAgentWaitingType = "agent.waiting"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAgentWaitingType enum.
+func (e WsServerAgentWaitingType) Valid() bool {
+	switch e {
+	case WsServerAgentWaitingTypeAgentWaiting:
 		return true
 	default:
 		return false
@@ -8736,6 +8784,9 @@ type AgentLiveState struct {
 
 	// Subagents 各子 agent 最新的 `subagent_lifecycle` / `subagent_progress` 帧
 	Subagents []OmpFrame `json:"subagents"`
+
+	// Waiting 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略
+	Waiting []WaitingMessage `json:"waiting,omitempty"`
 
 	// Working 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state`
 	Working *bool `json:"working,omitempty"`
@@ -12625,7 +12676,7 @@ type Error struct {
 	// Git LFS：`lfs_missing`（404）、`lfs_auth_failed`（409）、`lfs_unreachable`（502）、`lfs_corrupt`（502）、`lfs_no_space`（507）。
 	// M24（托管仓库）：`repo_hosted`（409，托管项目上改外部仓库地址或同步）、`repo_exists`（409，项目已有仓库时再创建托管仓库）、
 	// `project_archived`（409，已归档项目上创建托管仓库）、`repo_not_hosted`（409，非托管项目上设置推送后 Webhook）。
-	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令）、
+	// M37（orb 热换）：`orb_swapping`（409，orb 正在搬迁：fork、挂线程、改 Profile、冻结 / 删除 orb，以及搬迁期间除 `steer` / `abort` 以外改变 agent 状态的命令；改动 orb 内容的请求先等搬迁结束，等满 25 秒仍未结束时返回，没有写入）、
 	// `swap_unsupported`（400，特殊 orb、没有线程或有非 work 线程）、`swap_cross_provider`（400，控制面尚不支持跨 provider 热换时目标 provider 与来源不同）、`swap_same_type`（400）、
 	// `swap_fork_pending`（409，有线程的 fork 尚未完成）、`swap_not_cancellable`（409，已过 `quiesce` 阶段）、`swap_no_rollback`（409，没有可回滚的热换）。
 	// M38（访问令牌与对外线程 API）：`token_forbidden`（403，访问令牌调用了对外线程接口以外的操作）、`insufficient_scope`（403，令牌缺少该操作的作用域）、
@@ -14201,7 +14252,7 @@ type LinkCtlEntryCursor struct {
 	// File 相对会话目录的路径
 	File string `json:"file"`
 
-	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）
+	// Offset 已入库的字节偏移（下一次 append 的 baseOffset）；大于文件长度表示要求按文件被重写处理（reset 后从 0 重发）
 	Offset int64 `json:"offset"`
 }
 
@@ -17886,7 +17937,8 @@ type OrbSwap struct {
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
 	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
 	// M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
-	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）。客户端应容忍未知值
+	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
+	// `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳
@@ -22737,7 +22789,8 @@ type ThreadWorkspace struct {
 	// ErrorCode `state = restore_failed` 时的原因，取值是 `OrbSwap.errorCode` 的子集：`create_failed`（新 orb 建立失败）、
 	// `import_failed`（导入工作区失败）、`probe_failed`（会话在新 orb 上续不上）、`threads_changed`（改绑时挂在备份上的
 	// 线程有的已绑定了 orb，与改绑行数不符）、`rebind_failed`（改绑事务的其它失败）、`untrusted_profile`（不可信备份
-	// 记着浏览器 Profile，拒绝恢复）；客户端应容忍未知值
+	// 记着浏览器 Profile，拒绝恢复）、`no_provider`（原来的 provider 已停用或删除，也没有可用的默认 provider）；
+	// 客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
 
 	// ExpiresAt `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删）
@@ -22950,6 +23003,27 @@ type ViewFrameRequest struct {
 	// ToolCallID 转录里 render_html 调用的 toolCall id
 	ToolCallID string `json:"toolCallId"`
 }
+
+// WaitingMessage 控制面受理了、还没写给 agent 的一条消息
+type WaitingMessage struct {
+	// Dispatched 由助手、协调者、定时等派来的，不是主人写的：取回时不放进输入框，派发方会得知没有送达
+	Dispatched bool   `json:"dispatched"`
+	Key        string `json:"key"`
+
+	// Text 正文的一行摘要（至多 120 字），不含附件；只有附件时为空
+	Text string `json:"text"`
+}
+
+// WaitingResult defines model for WaitingResult.
+type WaitingResult struct {
+	Key string `json:"key"`
+
+	// Status `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+	Status WaitingResultStatus `json:"status"`
+}
+
+// WaitingResultStatus `returned` 已取回，不会执行；`handed_over` 没有取回：已经交给 agent（可能在它的队列里、正在执行或已经结束），或已有别的结果
+type WaitingResultStatus string
 
 // WebAuthnCeremony defines model for WebAuthnCeremony.
 type WebAuthnCeremony struct {
@@ -23622,6 +23696,24 @@ type WsClientUnsub struct {
 // WsClientUnsubType defines model for WsClientUnsub.Type.
 type WsClientUnsubType string
 
+// WsClientWaitingReturn 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
+// 看到的那些，只作用于它们，重复发送结果相同。要么全部处理，要么回 `error`、一条不动。以 `res` 应答，`response.data` 是
+// `{results: WaitingResult[]}`
+type WsClientWaitingReturn struct {
+	// ID 客户端侧请求 id（仅在本连接内唯一）
+	ID   string   `json:"id"`
+	Keys []string `json:"keys"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                  `json:"threadId"`
+	Type     WsClientWaitingReturnType `json:"type"`
+}
+
+// WsClientWaitingReturnType defines model for WsClientWaitingReturn.Type.
+type WsClientWaitingReturnType string
+
 // WsPublicEntries defines model for WsPublicEntries.
 type WsPublicEntries struct {
 	Entries []Entry `json:"entries"`
@@ -23744,6 +23836,19 @@ type WsServerAgentStatus struct {
 
 // WsServerAgentStatusType defines model for WsServerAgentStatus.Type.
 type WsServerAgentStatusType string
+
+// WsServerAgentWaiting 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）
+type WsServerAgentWaiting struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID                 `json:"threadId"`
+	Type     WsServerAgentWaitingType `json:"type"`
+	Waiting  []WaitingMessage         `json:"waiting"`
+}
+
+// WsServerAgentWaitingType defines model for WsServerAgentWaiting.Type.
+type WsServerAgentWaitingType string
 
 // WsServerArtifactActivity 某个 artifact 上的在场信息（观看者、agent 正在做什么）；只发给正在观看它的连接
 type WsServerArtifactActivity struct {
@@ -27533,6 +27638,40 @@ func (t *WsClientMessage) MergeWsClientCmd(v WsClientCmd) error {
 	return err
 }
 
+// AsWsClientWaitingReturn returns the union data inside the WsClientMessage as a WsClientWaitingReturn
+func (t WsClientMessage) AsWsClientWaitingReturn() (WsClientWaitingReturn, error) {
+	var body WsClientWaitingReturn
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientWaitingReturn overwrites any union data inside the WsClientMessage as the provided WsClientWaitingReturn
+func (t *WsClientMessage) FromWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientWaitingReturn performs a merge with any union data inside the WsClientMessage, using the provided WsClientWaitingReturn
+func (t *WsClientMessage) MergeWsClientWaitingReturn(v WsClientWaitingReturn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"waiting.return"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientUIResponse returns the union data inside the WsClientMessage as a WsClientUIResponse
 func (t WsClientMessage) AsWsClientUIResponse() (WsClientUIResponse, error) {
 	var body WsClientUIResponse
@@ -27809,6 +27948,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientUIResponse()
 	case "unsub":
 		return t.AsWsClientUnsub()
+	case "waiting.return":
+		return t.AsWsClientWaitingReturn()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -28472,6 +28613,40 @@ func (t *WsServerMessage) MergeWsServerPlanResolved(v WsServerPlanResolved) erro
 		return err
 	}
 	b, err = runtime.JSONMerge(b, []byte(`{"type":"plan.resolved"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerAgentWaiting returns the union data inside the WsServerMessage as a WsServerAgentWaiting
+func (t WsServerMessage) AsWsServerAgentWaiting() (WsServerAgentWaiting, error) {
+	var body WsServerAgentWaiting
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAgentWaiting overwrites any union data inside the WsServerMessage as the provided WsServerAgentWaiting
+func (t *WsServerMessage) FromWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAgentWaiting performs a merge with any union data inside the WsServerMessage, using the provided WsServerAgentWaiting
+func (t *WsServerMessage) MergeWsServerAgentWaiting(v WsServerAgentWaiting) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.waiting"}`))
 	if err != nil {
 		return err
 	}
@@ -29789,6 +29964,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 	switch discriminator {
 	case "agent.status":
 		return t.AsWsServerAgentStatus()
+	case "agent.waiting":
+		return t.AsWsServerAgentWaiting()
 	case "artifact.activity":
 		return t.AsWsServerArtifactActivity()
 	case "artifact.canvas":
