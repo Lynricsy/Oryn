@@ -666,6 +666,9 @@ func (s *serviceSupervisor) reload(startAll bool) map[string]bool {
 			}
 		}
 		if d.err == "" && !stopped {
+			// 登记时就记为 starting：下面释放 mu 之后、launch 之前（可能要等被替换的进程退出，至多 serviceStopGrace）
+			// 上报循环随时会取快照，不能把即将启动的服务报成 stopped 或上一次的 failed。
+			sv.status, sv.pid, sv.exitCode, sv.errMsg = apigen.OrbServiceStatusStarting, 0, nil, ""
 			toStart = append(toStart, sv)
 		} else {
 			emits = append(emits, s.snapshotLocked(sv))
