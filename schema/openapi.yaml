@@ -13592,6 +13592,9 @@ components:
               allOf:
                 - $ref: '#/components/schemas/DeviceId'
               description: 设备令牌鉴权时为该设备；App 会话（`kind = web` 且由设备换取）时同样给出
+            sessionTag:
+              type: string
+              description: 当前登录会话的标识（会话 id 的单向哈希，不能用来登录）；重新登录后会变。客户端据此丢掉上一个会话留在本机的内容
         passkeyCount: { type: integer }
         passwordEnabled: { type: boolean, description: 已启用密码 + TOTP 登录 }
         recoveryCodesRemaining: { type: integer, description: 剩余未使用的恢复码数量（仅网页会话） }

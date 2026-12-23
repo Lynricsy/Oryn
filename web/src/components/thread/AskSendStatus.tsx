@@ -4,7 +4,11 @@
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAskDrafts, writtenText } from "../../state/ask-drafts";
+import {
+	holdsSensitive,
+	useAskDrafts,
+	writtenText,
+} from "../../state/ask-drafts";
 import { sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import { CopyButton } from "../ui/CopyButton";
@@ -62,13 +66,15 @@ export function AskSendStatus({
 						)}
 						{text && (
 							<>
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => insertIntoComposer(threadId, text)}
-								>
-									{t("queue.lostToComposer")}
-								</Button>
+								{draft && !holdsSensitive(draft) && (
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => insertIntoComposer(threadId, text)}
+									>
+										{t("queue.lostToComposer")}
+									</Button>
+								)}
 								<CopyButton text={text} />
 							</>
 						)}

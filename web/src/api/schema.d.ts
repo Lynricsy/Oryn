@@ -11119,6 +11119,8 @@ export interface components {
                 kind: "web" | "device" | "recovery";
                 /** @description 设备令牌鉴权时为该设备；App 会话（`kind = web` 且由设备换取）时同样给出 */
                 deviceId?: components["schemas"]["DeviceId"];
+                /** @description 当前登录会话的标识（会话 id 的单向哈希，不能用来登录）；重新登录后会变。客户端据此丢掉上一个会话留在本机的内容 */
+                sessionTag?: string;
             };
             passkeyCount?: number;
             /** @description 已启用密码 + TOTP 登录 */
