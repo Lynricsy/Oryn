@@ -117,7 +117,7 @@ func newStopRig(t *testing.T) *stopRig {
 	// 图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+
-		"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\nexec '"+omp+"' \"$@\"\n"), 0o755))
+		"export OMP_NO_WEBP=1\nexec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+

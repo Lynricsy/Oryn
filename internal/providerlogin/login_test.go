@@ -88,7 +88,7 @@ func loginFixture(t *testing.T, mode string) (*logins, *atomic.Int32) {
 
 // 真实 Core + 独立的临时 HOME。只验证能生成供远程浏览器使用的授权链接，不打开网页、接触账号或兑换令牌。
 func TestLoginRealOmp(t *testing.T) {
-	h := newHost(t.TempDir(), coretest.Omp(t, "../.."))
+	h := newHost(t.TempDir(), coretest.SharedNatives(t, coretest.Omp(t, "../..")))
 	t.Cleanup(h.close)
 	l := newLogins(h, nil)
 	t.Cleanup(l.close)
