@@ -159,21 +159,28 @@ const seen = (rows: Locator, tail: string) =>
 		return "看得到";
 	}, tail);
 
-/** 在 diff 上横向滚到底：桌面用滚轮，触屏用手指从右往左拖。 */
+/** 在 diff 上横向滚到底才停：桌面用滚轮，触屏用手指从右往左拖。 */
 async function scrollRight(page: Page, rows: Locator) {
 	const cdp = await page.context().newCDPSession(page);
-	for (let i = 0; i < 12; i++) {
-		// 每次重新量：对话里的内容还在按实际高度校正位置
-		const { x, y } = await rows.evaluate((el) => {
+	for (let i = 0; i < 40; i++) {
+		// 每次重新露出来再量：对话里的内容还在按实际高度校正，会把 diff 推到输入区下面
+		const { x, y, atEnd } = await rows.evaluate((el) => {
 			let box = el;
 			while (
 				box.parentElement &&
 				!/auto|scroll/.test(getComputedStyle(box).overflowX)
 			)
 				box = box.parentElement;
-			const r = box.getBoundingClientRect();
-			return { x: Math.min(r.right, innerWidth) - 40, y: r.top + 70 };
+			const atEnd = box.scrollLeft + box.clientWidth >= box.scrollWidth - 1;
+			let r = box.getBoundingClientRect();
+			const x = Math.min(r.right, innerWidth) - 40;
+			if (!box.contains(document.elementFromPoint(x, r.top + 70))) {
+				box.scrollIntoView({ block: "center" });
+				r = box.getBoundingClientRect();
+			}
+			return { x, y: r.top + 70, atEnd };
 		});
+		if (atEnd) return;
 		if (!test.info().project.use.isMobile) {
 			await page.mouse.move(x, y);
 			await page.mouse.wheel(1000, 0);
@@ -202,7 +209,14 @@ for (const [name, enter] of Object.entries(SURFACES)) {
 			expect(await seen(rows, tail)).toContain("在横向视野外");
 		await scrollRight(page, rows);
 		for (const tail of [...LINES, "函数末尾"])
-			await expect.poll(() => seen(rows, tail)).toBe("看得到");
+			await expect
+				.poll(async () => {
+					const got = await seen(rows, tail);
+					if (/纵向视野外|被盖住/.test(got))
+						await rows.evaluate((el) => el.scrollIntoView({ block: "center" }));
+					return got;
+				})
+				.toBe("看得到");
 	});
 }
 
