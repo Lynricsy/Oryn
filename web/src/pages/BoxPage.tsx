@@ -69,7 +69,7 @@ import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 type BoxDialog =
 	| { kind: "rename" }
 	| { kind: "schedule" }
-	| { kind: "secrets"; app: string }
+	| { kind: "secrets"; app: BoxApp }
 	| { kind: "log"; service: string };
 
 /** 确认后把执行位置交给首屏（机器：省略 app）。 */
@@ -178,7 +178,7 @@ function BoxAppItem({
 					key: "secrets",
 					icon: "key",
 					label: t("boxes.apps.secrets"),
-					onSelect: () => onDialog({ kind: "secrets", app: app.name }),
+					onSelect: () => onDialog({ kind: "secrets", app }),
 				},
 				app.services.length > 1
 					? {
@@ -487,9 +487,10 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 	)
 		return <Navigate to="/boxes" replace />;
 	const close = () => setDialog(null);
+	// 应用重新部署或移除时会从列表里消失：写到一半的密钥还在，用打开时的那份顶着
 	const secretsApp =
 		dialog?.kind === "secrets"
-			? box.data?.apps.find((a) => a.name === dialog.app)
+			? (box.data?.apps.find((a) => a.name === dialog.app.name) ?? dialog.app)
 			: undefined;
 	return (
 		<Sheet inset={bp === "expanded"} className="flex h-full min-h-0 flex-col">

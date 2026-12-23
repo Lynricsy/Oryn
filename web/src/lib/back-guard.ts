@@ -1,51 +1,93 @@
 /**
  * 拦下返回手势 / 浏览器后退：`active` 期间压入一条带标记的历史记录，后退弹出它时重新压回并调用 `onBack`，
- * 由调用方决定是否离开（做法同 `SinkLayout` 的侧栏标记）。停用或卸载时标记仍在栈顶就弹掉；已因导航被盖住的不动。
- * 拦的是整页而不是弹窗时，确认后调用返回的函数，真正退回上一页。
+ * 由调用方决定是否离开（做法同 `SinkLayout` 的侧栏标记）。停用或卸载时标记仍在栈顶、又没有别的守卫在用，就弹掉；
+ * 已因导航被盖住的不动。
+ * - 拦的是整页时，确认后调用返回的函数，真正退回上一页；
+ * - 关闭本身就是改地址的弹窗，关闭走 {@link passBackMark}：先弹掉标记，再执行它自己的跳转。
  */
 import { useCallback, useEffect, useRef } from "react";
 
 const BACK_MARK = "orynBackGuard";
 
-function marked(): boolean {
+/** 栈顶标记的编号；栈顶不是标记为 null。 */
+function topMark(): number | null {
 	const st = window.history.state as Record<string, unknown> | null;
-	return !!st && st[BACK_MARK] === true;
+	const id = st?.[BACK_MARK];
+	return typeof id === "number" ? id : null;
 }
 
-function push() {
+function push(id: number) {
 	window.history.pushState(
-		{ ...(window.history.state ?? {}), [BACK_MARK]: true },
+		{ ...(window.history.state ?? {}), [BACK_MARK]: id },
 		"",
 	);
 }
 
-/** `leave` 之后等历史记录退完的上限；前面没有页面可退时，过后恢复拦截。 */
-const LEAVE_MS = 1000;
+/** 各标记此刻有几个守卫在用：同一页上先后拦下的共用一条。 */
+const holders = new Map<number, number>();
 
-export function useBackGuard(active: boolean, onBack: () => void): () => void {
+function hold(id: number, by: 1 | -1) {
+	const n = (holders.get(id) ?? 0) + by;
+	if (n > 0) holders.set(id, n);
+	else holders.delete(id);
+}
+
+/** 同意离开之后等历史记录退完的上限；前面没有页面可退时，过后恢复拦截。 */
+const LEAVE_MS = 1000;
+/** 主人已同意离开、正在退历史：期间的后退谁都不拦。又开始拦新内容时作废。 */
+let leaving: ReturnType<typeof setTimeout> | null = null;
+
+function setLeaving(on: boolean) {
+	if (leaving) clearTimeout(leaving);
+	leaving = on
+		? setTimeout(() => {
+				leaving = null;
+			}, LEAVE_MS)
+		: null;
+}
+
+/** `place`：拦的是哪一处（同一个守卫换到别的历史项上接着拦时要另压标记）。 */
+export function useBackGuard(
+	active: boolean,
+	onBack: () => void,
+	place = "",
+): () => void {
 	const onBackRef = useRef(onBack);
 	onBackRef.current = onBack;
-	const leaving = useRef(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换了地方要重新压标记
 	useEffect(() => {
 		if (!active) return;
-		if (!marked()) push();
+		setLeaving(false);
+		const top = topMark();
+		const id = top ?? Math.random();
+		if (top === null) push(id);
+		hold(id, 1);
 		const onPop = () => {
-			if (marked() || leaving.current) return;
-			push();
+			if (topMark() !== null || leaving) return;
+			push(id);
 			onBackRef.current();
 		};
 		window.addEventListener("popstate", onPop);
 		return () => {
 			window.removeEventListener("popstate", onPop);
-			if (marked()) window.history.back();
+			hold(id, -1);
+			if (topMark() === id && !holders.has(id)) window.history.back();
 		};
-	}, [active]);
+	}, [active, place]);
 	return useCallback(() => {
-		leaving.current = true;
-		setTimeout(() => {
-			leaving.current = false;
-		}, LEAVE_MS);
+		setLeaving(true);
 		// 标记与它下面的本页各一条
 		window.history.go(-2);
 	}, []);
+}
+
+/** 主人已同意离开：栈顶是标记就先弹掉（期间不拦），再执行 `run` 里的跳转。 */
+export function passBackMark(run: () => void): void {
+	if (topMark() === null) {
+		run();
+		return;
+	}
+	setLeaving(true);
+	window.addEventListener("popstate", run, { once: true });
+	window.history.back();
 }
