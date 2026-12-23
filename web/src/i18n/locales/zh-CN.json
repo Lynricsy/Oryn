@@ -11602,7 +11602,10 @@
 		"failed": "没能打开助手请求的对象，请让它再试一次。"
 	},
 	"leaveGuard": {
-		"leave": "离开"
+		"leave": "离开",
+		"dialogTitle": "放弃没保存的内容？",
+		"dialogBody": "这里写下的内容还没有保存，关闭后会丢失。",
+		"dialogDiscard": "放弃并关闭"
 	},
 	"hostOpen": {
 		"stayed": "没有打开新页面，当前页面保持不变。"

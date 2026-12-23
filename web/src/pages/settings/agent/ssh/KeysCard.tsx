@@ -31,6 +31,7 @@ import {
 	Reveal,
 } from "../../../../components/ui/workbench";
 import { confirmAction } from "../../../../lib/confirm";
+import { useDialogDraft } from "../../../../lib/dialog-draft";
 
 export type KeyMode = "generate" | "import";
 
@@ -50,12 +51,18 @@ export function KeyDialog({
 	const [privateKey, setPrivateKey] = useState("");
 	const [passphrase, setPassphrase] = useState("");
 	const created = create.data;
+	const { dirty, leave } = useDialogDraft(
+		created ? null : { name, privateKey, passphrase },
+		created ? null : { name: "", privateKey: "", passphrase: "" },
+		onClose,
+	);
 	const ready =
 		name.trim() !== "" && (mode === "generate" || privateKey.trim() !== "");
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || create.isPending}
+			onClose={leave}
 			title={t(`sshPage.keys.${mode}Title`)}
 			footer={
 				created ? (
@@ -64,7 +71,7 @@ export function KeyDialog({
 					</Button>
 				) : (
 					<>
-						<Button variant="ghost" onClick={onClose}>
+						<Button variant="ghost" onClick={leave}>
 							{t("common.cancel")}
 						</Button>
 						<Button

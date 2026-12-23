@@ -16,6 +16,7 @@ import {
 	useAgentFileActions,
 	useAgentText,
 } from "../../api/agent-config-queries";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
 import { ApplyStatusBanner } from "./ApplyStatusBanner";
 
@@ -208,13 +209,14 @@ export function ConfirmDeleteDialog({
 	const actions = useAgentFileActions();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
+	const { settle } = useDialogDraft(null, null, onClose);
 	const remove = async () => {
 		setBusy(true);
 		setError(null);
 		try {
 			await actions.remove(paths);
 			onDeleted?.();
-			onClose();
+			settle(null);
 		} catch (e) {
 			setError(e);
 			setBusy(false);
@@ -256,7 +258,7 @@ export function ConfirmDeleteDialog({
 /**
  * 整文件编辑：读当前原文（不存在则从空白开始，保存即创建），保存带冲突检查。
  * 开始编辑时冻结基线：之后查询刷新（窗口聚焦、冲突后的重取）不会挪动它，保存只在文件仍是基线时写入。
- * `before` 放在编辑器上方（如 SYSTEM.md 的警示）。
+ * 关闭规则见 `lib/dialog-draft.ts`。`before` 放在编辑器上方（如 SYSTEM.md 的警示）。
  */
 export function TextFileDialog({
 	path,
@@ -279,6 +281,7 @@ export function TextFileDialog({
 	const [error, setError] = useState<unknown>(null);
 	const base = pinned ? pinned.text : q.data;
 	const value = draft ?? base ?? "";
+	const { dirty, leave, settle } = useDialogDraft(value, base ?? "", onClose);
 	const edit = (next: string) => {
 		if (!pinned && base !== undefined) setPinned({ text: base });
 		setDraft(next);
@@ -294,21 +297,25 @@ export function TextFileDialog({
 		setError(null);
 		try {
 			await actions.write(path, value, base);
-			onClose();
 		} catch (e) {
 			setError(e);
 			setBusy(false);
+			return;
 		}
+		if (settle(value)) return;
+		setPinned({ text: value });
+		setBusy(false);
 	};
 	return (
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={title}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

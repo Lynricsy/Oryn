@@ -58,6 +58,7 @@ import { useSshHosts } from "../../api/ssh-queries";
 import { useBackGuard } from "../../lib/back-guard";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
+import { useSettle } from "../../lib/dialog-draft";
 import { formatDateTime } from "../../lib/format";
 import { modelSelector } from "../../lib/model-picker";
 import {
@@ -618,7 +619,7 @@ export function ScheduleDialog({
 function ScheduleForm({
 	target,
 	main,
-	existing,
+	existing: loaded,
 	refreshing,
 	onClose,
 }: {
@@ -633,7 +634,11 @@ function ScheduleForm({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
+	/** 新建的已经存下而表单又改过：接着改的是它 */
+	const [created, setCreated] = useState<Schedule>();
+	const existing = loaded ?? created;
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
+	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
 	const [initial, setInitial] = useState(s);
 	const dirty = JSON.stringify(s) !== JSON.stringify(initial);
@@ -752,10 +757,12 @@ function ScheduleForm({
 			...(ifRev !== undefined ? { ifRev } : {}),
 		};
 		setSubmitting(true);
+		let saved: Schedule;
 		try {
-			if (target.mode === "thread" && !main) await putThread.mutateAsync(body);
-			else if (existing) await putOne.mutateAsync(body);
-			else await create.mutateAsync(body);
+			if (target.mode === "thread" && !main)
+				saved = await putThread.mutateAsync(body);
+			else if (existing) saved = await putOne.mutateAsync(body);
+			else saved = await create.mutateAsync(body);
 		} catch (e) {
 			setSubmitting(false);
 			if (e instanceof ApiError && e.code === "schedule_conflict") {
@@ -765,7 +772,11 @@ function ScheduleForm({
 			}
 			return;
 		}
-		onClose();
+		if (settle(s)) return;
+		setInitial(s);
+		setBaseRev(saved.rev);
+		if (!loaded) setCreated(saved);
+		setSubmitting(false);
 	};
 	/** 后退、Esc、右上角关闭与点遮罩：改过就先确认（「取消」直接放弃）。 */
 	const leave = async () => {

@@ -1,11 +1,17 @@
 /**
  * 主人新建事项（M49）：图标与标题（都必填）、怎样算完成、说明、一开始的状态（计划中 / 在做）。建好后由调用方打开它的对话框；
  * Bot 会收到一条「你建了 #N」的自动消息（服务端发）。图标是引用 chip 与右栏行里事项的 Nerd Font 字形（服务端只收 Nerd 字形），
- * 先预选一个通用的，可换不可清空；Bot 建的事项由 Bot 指定。
+ * 先预选一个通用的，可换不可清空；Bot 建的事项由 Bot 指定。关闭规则见 `lib/dialog-draft.ts`；建好时表单又改过就留着，
+ * 再保存改的是刚建的这一条（图标与状态随新建定下）。
  */
 import { type FormEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useCreateWorkItem, type WorkItem } from "../../api/workitem-queries";
+import {
+	useCreateWorkItem,
+	useUpdateWorkItem,
+	type WorkItem,
+} from "../../api/workitem-queries";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { PROJECT_GLYPHS } from "../../lib/glyphs";
 import {
 	type FeaturedGlyphs,
@@ -48,10 +54,33 @@ export function WorkItemCreateDialog({
 	const [doneMeans, setDoneMeans] = useState("");
 	const [description, setDescription] = useState("");
 	const [status, setStatus] = useState<"planned" | "working">("working");
-	const ready = title.trim() !== "" && !create.isPending;
+	const draft = { title, doneMeans, description };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
+	const [created, setCreated] = useState<WorkItem | null>(null);
+	const update = useUpdateWorkItem(created?.number ?? "");
+	const busy = create.isPending || update.isPending;
+	const ready = title.trim() !== "" && !busy;
 	const submit = (e?: FormEvent) => {
 		e?.preventDefault();
 		if (!ready) return;
+		const onSuccess = (item: WorkItem) => {
+			if (settle(draft, () => onCreated(item))) return;
+			setSaved(draft);
+			setCreated(item);
+		};
+		if (created) {
+			update.mutate(
+				{
+					expectedVersion: created.version,
+					title: title.trim(),
+					doneMeans: doneMeans.trim(),
+					description: description.trim(),
+				},
+				{ onSuccess },
+			);
+			return;
+		}
 		create.mutate(
 			{
 				botId,
@@ -61,24 +90,25 @@ export function WorkItemCreateDialog({
 				...(description.trim() ? { description: description.trim() } : {}),
 				status,
 			},
-			{ onSuccess: onCreated },
+			{ onSuccess },
 		);
 	};
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={t("workItems.create.title")}
 			footer={
 				<>
-					<Button onClick={onClose}>{t("common.cancel")}</Button>
+					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						disabled={!ready}
 						data-testid="work-item-create-submit"
 						onClick={() => submit()}
 					>
-						{t("workItems.create.submit")}
+						{created ? t("common.save") : t("workItems.create.submit")}
 					</Button>
 				</>
 			}
@@ -91,6 +121,7 @@ export function WorkItemCreateDialog({
 							featured={ITEM_FEATURED}
 							tabs={ITEM_TABS}
 							label={t("workItems.field.icon")}
+							disabled={busy || created !== null}
 							onPick={setIcon}
 							triggerClassName="grid h-9 w-9 place-items-center rounded-md border border-border text-base transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover"
 						>
@@ -128,6 +159,7 @@ export function WorkItemCreateDialog({
 				<Field label={t("workItems.field.status")}>
 					<Select
 						value={status}
+						disabled={busy || created !== null}
 						onChange={setStatus}
 						options={[
 							{ value: "working", label: t("workItems.status.working") },
@@ -135,7 +167,7 @@ export function WorkItemCreateDialog({
 						]}
 					/>
 				</Field>
-				<ErrorText error={create.error} />
+				<ErrorText error={create.error ?? update.error} />
 				{/* 回车提交 */}
 				<button type="submit" hidden />
 			</form>

@@ -2,9 +2,16 @@
  * 「主动消息」对话框（M55，从后台研究分组标题行的「⋯」菜单打开，平时不占页面）：
  * - 「过去 24 小时用量」一块托盘：普通推送、紧急推送、对话跟进三行，左边名字与说明，右边是用量（数字 + 细进度条）和上限调节器（− / 数值 / +）；
  * - 「主动偏好」：全局一份的文字（主人与助手都能改，留最近 10 版），标题行右侧「历史」打开版本列表，「恢复这一版」= 用该文字整体 PUT。
- * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限点 − / + 立即保存，或直接输入、在失焦或回车时保存；偏好点保存。
+ * 都整体 PUT 主动设置；请求进行中先显示要改成的值。上限点 − / + 立即保存，或直接输入、在失焦或回车时保存；偏好点保存，
+ * 没保存就关对话框先确认（`lib/dialog-draft.ts`）。
  */
-import { type ReactNode, useId, useState } from "react";
+import {
+	type Dispatch,
+	type ReactNode,
+	type SetStateAction,
+	useId,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import {
@@ -27,6 +34,7 @@ import {
 	Spinner,
 	TextArea,
 } from "../../components/ui/primitives";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 
 /** 三个每日上限，按显示顺序：设置字段、用量字段、上限的最大值。 */
@@ -70,9 +78,23 @@ export function ProactiveDialog({
 	const { t } = useTranslation();
 	const envelope = useProactiveSettings();
 	const [history, setHistory] = useState(false);
+	/** 偏好的草稿；null = 没在编辑 */
+	const [prefs, setPrefs] = useState<string | null>(null);
+	const savedPrefs = envelope.data?.settings.preferences ?? "";
+	const { dirty, leave } = useDialogDraft(
+		prefs ?? savedPrefs,
+		savedPrefs,
+		onClose,
+	);
 	// 只有右上角的关闭：底部不再放一个重复的「关闭」
 	return (
-		<Dialog open wide onClose={onClose} title={t("settings.proactive.title")}>
+		<Dialog
+			open
+			wide
+			unsaved={dirty}
+			onClose={leave}
+			title={t("settings.proactive.title")}
+		>
 			{envelope.isPending ? (
 				<Spinner />
 			) : envelope.isError ? (
@@ -80,6 +102,8 @@ export function ProactiveDialog({
 			) : (
 				<ProactiveBody
 					envelope={envelope.data}
+					prefs={prefs}
+					setPrefs={setPrefs}
 					onHistory={() => setHistory(true)}
 				/>
 			)}
@@ -95,9 +119,14 @@ export function ProactiveDialog({
 
 function ProactiveBody({
 	envelope,
+	prefs,
+	setPrefs,
 	onHistory,
 }: {
 	envelope: ProactiveSettingsEnvelope;
+	/** 偏好的草稿；null = 没在编辑 */
+	prefs: string | null;
+	setPrefs: Dispatch<SetStateAction<string | null>>;
 	onHistory: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -105,9 +134,8 @@ function ProactiveBody({
 	// 请求进行中先显示要改成的值
 	const current: ProactiveSettings =
 		(put.isPending && put.variables) || envelope.settings;
-	// 没在编辑的上限不在表里；偏好 null = 没在编辑
+	// 没在编辑的上限不在表里
 	const [drafts, setDrafts] = useState<Partial<Record<LimitKey, string>>>({});
-	const [prefs, setPrefs] = useState<string | null>(null);
 	const busy = put.isPending;
 	const prefsText = prefs ?? current.preferences;
 	const prefsCount = [...prefsText].length;
@@ -300,7 +328,11 @@ function ProactiveBody({
 							onClick={() =>
 								put.mutate(
 									{ ...current, preferences: prefsText },
-									{ onSuccess: () => setPrefs(null) },
+									{
+										// 保存途中又改过的留着
+										onSuccess: () =>
+											setPrefs((cur) => (cur === prefsText ? null : cur)),
+									},
 								)
 							}
 						>

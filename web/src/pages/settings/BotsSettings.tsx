@@ -17,6 +17,7 @@
  * M54：巡视之后是每日回顾（`BotRecapCard`，开关、时间、哪几天、时区、现在回顾一次与最近的运行）。
  * 每日回顾之后是顾问（`BotAdvisorCard`：按 Bot 开关 omp advisor，默认跟随全局 config.yml）。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useMatch, useNavigate, useParams } from "react-router";
@@ -38,6 +39,7 @@ import {
 	useSetBotArchived,
 } from "../../api/bot-queries";
 import type { Schemas } from "../../api/client";
+import { saveBotIdentity } from "../../api/identity-queries";
 import { useBrowserProfiles, useLiveOrbs } from "../../api/queries";
 import { useBotName } from "../../components/assistant/bot-name";
 import { NotesHistory } from "../../components/assistant/NotesHistory";
@@ -48,6 +50,7 @@ import {
 } from "../../components/desktop/profile-status";
 import { AvatarEditor } from "../../components/settings/AvatarEditor";
 import { GroupNote } from "../../components/settings/agent-config-ui";
+import { useAsync } from "../../components/settings/useAsync";
 import { Badge, Callout } from "../../components/ui/data";
 import { AssistantAvatar } from "../../components/ui/IdentityAvatar";
 import { Icon } from "../../components/ui/icons";
@@ -78,8 +81,9 @@ import {
 	PRIMARY_BOT_ID,
 } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
-import { useUnsaved } from "../../lib/leave-page";
+import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 import { BotAdvisorCard } from "./BotAdvisorCard";
 import { BotExportCard } from "./BotExportCard";
@@ -185,25 +189,32 @@ function BotRow({
 	);
 }
 
-/** 新建专职 Bot：名字必填；头衔、工作内容、persona、头像可选。成功后关闭并进它的主线；响应带 `warning` 时用轻提示显示。 */
+/**
+ * 新建专职 Bot：名字必填；头衔、工作内容、persona、头像可选。成功后关闭并进它的主线；响应带 `warning` 时用轻提示显示。
+ * 建好时表单又改过就留在这里（关闭规则见 `lib/dialog-draft.ts`），再保存改的是刚建的这个 Bot 的身份。
+ */
 function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const qc = useQueryClient();
 	const create = useCreateBot();
+	const update = useAsync();
 	const [name, setName] = useState("");
 	const [title, setTitle] = useState("");
 	const [duties, setDuties] = useState("");
 	const [persona, setPersona] = useState("");
 	const [avatar, setAvatar] = useState<Schemas["AvatarIdentity"]>({});
+	const draft = { name, title, duties, persona, avatar };
+	const [saved, setSaved] = useState(draft);
+	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
+	const [created, setCreated] = useState<string | null>(null);
+	const busy = create.isPending || update.busy;
 	const dutiesTooLong =
 		duties.length > PERSONA_LIMIT && runeCount(duties) > PERSONA_LIMIT;
 	const personaTooLong =
 		persona.length > PERSONA_LIMIT && runeCount(persona) > PERSONA_LIMIT;
 	const ready =
-		name.trim() !== "" &&
-		!dutiesTooLong &&
-		!personaTooLong &&
-		!create.isPending;
+		name.trim() !== "" && !dutiesTooLong && !personaTooLong && !busy;
 	const submit = () => {
 		if (!ready) return;
 		const body: Schemas["BotCreate"] = { name: name.trim() };
@@ -214,11 +225,26 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 		}
 		if (avatar.avatarImage) body.avatarImage = avatar.avatarImage;
 		else if (avatar.avatarIcon) body.avatarIcon = avatar.avatarIcon;
+		const finish = (botId: string) => {
+			const closed = settle(draft, () => {
+				onClose();
+				// 表单里的都已存下
+				leaveNow(() => navigate(botPath(botId)));
+			});
+			if (closed) return;
+			setSaved(draft);
+			setCreated(botId);
+		};
+		if (created) {
+			void update
+				.run(() => saveBotIdentity(qc, created, body))
+				.then((ok) => ok && finish(created));
+			return;
+		}
 		create.mutate(body, {
 			onSuccess: (res) => {
 				if (res.warning) showToast({ text: res.warning });
-				onClose();
-				navigate(botPath(res.bot.id));
+				finish(res.bot.id);
 			},
 		});
 	};
@@ -226,16 +252,17 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 		<Dialog
 			open
 			wide
-			onClose={onClose}
+			unsaved={dirty || busy}
+			onClose={leave}
 			title={t("bots.createTitle")}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button variant="primary" disabled={!ready} onClick={submit}>
-						{create.isPending && <Spinner size={12} />}
-						{t("bots.create")}
+						{busy && <Spinner size={12} />}
+						{created ? t("common.save") : t("bots.create")}
 					</Button>
 				</>
 			}
@@ -334,14 +361,14 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 				</FormField>
 				<AvatarEditor
 					value={avatar}
-					busy={create.isPending}
+					busy={busy}
 					resetLabel={t("appearance.avatarReset")}
 					onChange={(next) => {
 						setAvatar(next);
 						return Promise.resolve(true);
 					}}
 				/>
-				<ErrorText error={create.error} />
+				<ErrorText error={create.error ?? update.error} />
 			</form>
 		</Dialog>
 	);
