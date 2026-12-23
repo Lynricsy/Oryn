@@ -333,27 +333,44 @@ func newSteerRig(t *testing.T, subs string) *steerRig {
 	return r
 }
 
-// reapOmp 在测试栈关掉之后、临时目录删除之前，结束还在用这个目录的进程：omp 在管道里是 orbd 的孙进程，orbd 被杀之后它会再写一会儿
-// 会话文件，目录就删不干净。
+// reapOmp 在测试栈关掉之后、临时目录删除之前，让还在用这个目录的进程退出并等它们退完：omp 在管道里是 orbd 的孙进程，orbd 被杀时
+// 收不到它的父进程死亡信号，会再写一会儿会话文件。只认 HOME 在本用例临时目录里的进程；10 秒没退出算失败。
 func reapOmp(t *testing.T) {
 	t.Helper()
 	root := filepath.Dir(t.TempDir()) + "/"
+	left := func() (pids []int) {
+		envs, _ := filepath.Glob("/proc/[0-9]*/environ")
+		for _, f := range envs {
+			env, err := os.ReadFile(f)
+			if err != nil || !bytes.Contains(env, []byte("HOME="+root)) {
+				continue
+			}
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
 	t.Cleanup(func() {
-		assert.Eventually(t, func() bool {
-			left := false
-			envs, _ := filepath.Glob("/proc/[0-9]*/environ")
-			for _, f := range envs {
-				env, err := os.ReadFile(f)
-				if err != nil || !bytes.Contains(env, []byte("HOME="+root)) {
-					continue
-				}
-				left = true
-				if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
+		told := map[int]bool{}
+		ok := assert.Eventually(t, func() bool {
+			pids := left()
+			for _, pid := range pids {
+				if !told[pid] {
+					told[pid] = true
+					_ = syscall.Kill(pid, syscall.SIGTERM)
 				}
 			}
-			return !left
+			return len(pids) == 0
 		}, 10*time.Second, 20*time.Millisecond, "还有进程在用临时目录")
+		t.Logf("用例体已跑完；收尾时有 %d 个进程要结束，剩 %d 个", len(told), len(left()))
+		if !ok {
+			for _, pid := range left() {
+				cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+				t.Logf("没有退出：%d %s", pid, bytes.ReplaceAll(cmd, []byte{0}, []byte(" ")))
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
 	})
 }
 
