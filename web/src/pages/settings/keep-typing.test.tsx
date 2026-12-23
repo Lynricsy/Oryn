@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from "react";
 import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import i18n from "../../i18n";
 import {
 	hasRegisteredUnsaved,
 	installEditTracking,
@@ -26,6 +27,8 @@ import BotsSettings from "./BotsSettings";
 import GateSettings from "./GateSettings";
 import GitIdentitySettings from "./GitIdentitySettings";
 import { BotIdentityCard } from "./IdentitySettings";
+
+const T = i18n.t;
 
 /** 扣住写请求的应答，直到调用 */
 let release: () => void;
@@ -206,4 +209,20 @@ it("新建项目：等应答时离开，应答回来不再跳转；还在原页�
 		}
 		unmount();
 	}
+});
+
+it("新建全局记忆：存成就收起编辑区，等应答时不能再写", async () => {
+	mount(...setting(<MemoryPage />));
+	fireEvent.click(
+		await screen.findByRole("button", { name: T("memoryPage.global.add") }),
+	);
+	const box = screen.getByRole("textbox", {
+		name: T("memoryPage.global.newLabel"),
+	});
+	fireEvent.change(box, { target: { value: "一条记忆" } });
+	expect(box).not.toHaveAttribute("readonly");
+	fireEvent.click(screen.getByRole("button", { name: T("common.create") }));
+	await waitFor(() => expect(box).toHaveAttribute("readonly"));
+	await act(async () => release());
+	await waitFor(() => expect(box).not.toBeInTheDocument());
 });

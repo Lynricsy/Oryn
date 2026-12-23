@@ -2945,6 +2945,17 @@ omp 的 `composer.predictions`：回合正常结束后用当前模型跑一次�
 - 显示规则在 `lib/composer-prediction.ts`，与 omp TUI 编辑器一致：草稿必须是单行、光标在末尾，并且是某条候选的严格前缀（区分大小写），这时取第一条这样的候选，在草稿后面叠一层灰色的剩余部分。以下情况不显示：菜单打开、输入法正在组字、线程忙、正在发送、输入框禁用。
 - Tab 或 →（无修饰键）插入完整候选，不发送；触屏点灰色文字也会插入。有 2 条以上候选时，刚插入的草稿不会再被更长的候选延伸，改为按 Tab 轮换到下一条，页脚显示 `⇥ 序号/总数`。
 
+## 发送前压缩的提示与取消
+
+不需要热缓存的空闲压缩方法（缺省 `spotlight`、`shake`）推迟到下一条用户消息之前执行。Core 用 `get_state.pendingColdCompaction` 预告它，没有时是 `null`，旧 Core 没有这个字段：
+
+- `method` / `methods`：将用的方法与后备顺序；`targetTokens?`：裁剪目标；`contextTokens`、`thresholdTokens`：当前上下文与触发线。
+- `reason`：`expired`、`refresh-missed`、`idle-timeout`（缓存已冷）或 `model-switch`（换了模型）。
+
+`{ type: "cancel_pending_cold_compaction" }` 取消下一条消息的这次压缩，应答 `{ cancelled: boolean }`。它是用户操作：orb 冻结或停机时照常唤醒并排队，先于之后发的消息执行；协调对话也放行。
+
+Core 不推送它的变化。Web 在以下时机重取 `get_state`：`model_changed`、回合结束等原有的帧；提示缓存变冷；orb 恢复；草稿从空变为非空。预告的方法不是 `spotlight` 时 5 秒后再取一次，因为 Core 第一次被问到时才去确认 Spotlight 权限。收到 `agent_start`、`auto_compaction_start` 或 `auto_compaction_end` 时本地先撤下标记。回合进行中只显示 `model-switch`：这一轮的请求发出前缓存仍是冷的，Core 会照旧报缓存类原因，但排队的消息送出时缓存已热。
+
 ## 空闲压缩推迟冻结（Core `oryn-v19.4.3-4`）
 
 omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下文达到 `compaction.idleThresholdTokens`，缺省 200000 时）在会话空闲后排一次压缩；1h 提示缓存还在时排在缓存请求后约 54 分钟（缓存过期前），让压缩请求读热缓存。只有 `compaction.idleMethodOrder` 排在最前的方法需要热缓存（`handoff`、`remote`）时才排这个定时器；Core 19.5 起缺省的 `spotlight`、`shake` 不需要热缓存，改在冷恢复后的下一轮执行，这时没有计划、不推迟冻结。上游只在 TUI 里接入，Oryn Core 把它接进 `--mode rpc-ui`（`docs/rpc.md`「Oryn: idle compaction plan」），只做压缩、不做空闲回顾。orb 冻结后 omp 的定时器不走，所以控制面要在压缩完成前不冻结。

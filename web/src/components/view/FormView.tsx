@@ -2,6 +2,7 @@
  * 视图的 `form` 块。初值取 `defaultValue`；提交前只校验必填与数值范围；提交后（含在途）锁定并显示提交的值，
  * 提交失败时解锁并显示错误。
  */
+
 import type { TFunction } from "i18next";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +16,7 @@ import {
 	validateForm,
 } from "../../lib/view/form";
 import type { FieldValue, FormBlock, FormField } from "../../lib/view/spec";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -307,12 +309,17 @@ interface Local {
 	values: Record<string, FieldValue>;
 }
 
+const NO_EDITS: FormDraft = {};
+
 export function FormView({ block }: { block: FormBlock }): ReactNode {
 	const { t } = useTranslation();
 	const view = useView();
 	const baseId = useId();
 	// 只记主人改过的字段：流式中后到的字段与默认值仍按规格取
-	const [edits, setEdits] = useState<FormDraft>({});
+	const [edits, setEdits] = useKeptDraft<FormDraft>(
+		view.toolCallId ? `view:${view.toolCallId}:${block.path}` : null,
+		NO_EDITS,
+	);
 	const [errors, setErrors] = useState<Record<string, FieldError>>({});
 	const [local, setLocal] = useState<Local | null>(null);
 	const [failure, setFailure] = useState<unknown>(null);
@@ -346,6 +353,7 @@ export function FormView({ block }: { block: FormBlock }): ReactNode {
 				formatFormAnswer(block, values),
 			);
 			setLocal({ status: "done", values });
+			setEdits(NO_EDITS);
 		} catch (err) {
 			setLocal(null);
 			setFailure(err);
@@ -355,6 +363,7 @@ export function FormView({ block }: { block: FormBlock }): ReactNode {
 	return (
 		<form
 			noValidate
+			data-draft-kept={view.toolCallId ? "" : undefined}
 			onSubmit={submit}
 			aria-label={block.title}
 			className="@container flex min-w-0 flex-col gap-3"

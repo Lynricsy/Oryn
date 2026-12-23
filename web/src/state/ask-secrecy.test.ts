@@ -1,6 +1,6 @@
 /** 提问里的敏感判定：判错的后果是密码、卡号写进 sessionStorage 或随输入框草稿明文同步。拿不准的也不写盘。 */
 import { expect, it } from "vitest";
-import { secrecyOf } from "./ask-drafts";
+import { secrecyOf, withOptions } from "./ask-drafts";
 
 it.each([
 	["请输入 PIN 码", "secret"],
@@ -39,4 +39,10 @@ it.each([
 	"代码放在哪个目录",
 ])("普通问题照常保存：%s", (label) => {
 	expect(secrecyOf(label)).toBe("keep");
+});
+
+it("题干看不出来时看选项：提到密码的只留在内存；普通选项照常保存；不降低题干已判定的", () => {
+	expect(withOptions("keep", ["用密码登录", "用 Passkey"])).toBe("memory");
+	expect(withOptions("keep", ["甲", "乙"])).toBe("keep");
+	expect(withOptions("secret", ["甲"])).toBe("secret");
 });

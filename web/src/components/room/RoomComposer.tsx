@@ -6,6 +6,7 @@
  * - 回复某帖：托盘第一节是引用条（作者 + 摘要 + 移除钮），发送时带 `replyToSeq`（回复某成员的帖即点名它）。
  * - Enter 发送、Shift+Enter 换行；发送成功才清空。归档的房间禁用。
  */
+
 import {
 	type ReactNode,
 	type RefObject,
@@ -21,6 +22,7 @@ import {
 	usePostRoomMessage,
 } from "../../api/room-queries";
 import { useImeComposition } from "../../lib/ime";
+import { useKeptDraft } from "../../state/kept-drafts";
 import { Floating } from "../ui/Floating";
 import { Icon } from "../ui/icons";
 import { describeError } from "../ui/primitives";
@@ -55,7 +57,7 @@ export function RoomComposer({
 	const post = usePostRoomMessage(room.id);
 	const ime = useImeComposition();
 	const ref = useRef<HTMLTextAreaElement>(null);
-	const [text, setText] = useState("");
+	const [text, setText] = useKeptDraft(`room:${room.id}`, "");
 	const [caret, setCaret] = useState(0);
 	// Esc 关掉时记下当时的文本；文本一变就重新允许打开（渲染期派生）
 	const [dismissedAt, setDismissedAt] = useState<string | null>(null);
@@ -228,6 +230,7 @@ export function RoomComposer({
 				<textarea
 					ref={ref}
 					rows={1}
+					data-draft-kept=""
 					value={text}
 					disabled={disabled}
 					aria-label={t("rooms.composerLabel")}

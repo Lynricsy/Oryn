@@ -358,7 +358,8 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	}
 	if id, third := aiconsent.EndpointRecipient(prefix, ep.BaseUrl, ep.Model); third {
 		if err := aiconsent.Check(ctx, h.s.cfg.AIConsent, id); err != nil {
-			WriteError(w, http.StatusForbidden, aiconsent.Code, err.Error())
+			status, code := aiconsent.HTTPStatus(err)
+			WriteError(w, status, code, err.Error())
 			return
 		}
 	}
