@@ -18,7 +18,7 @@ import (
 // 撤回了却不能补发的消息（T28）：收下它的会话已经不在（Core 进程换了、子 agent 结束或同名重建），自动发给新的会话会把主人没打算给它的
 // 内容送过去。正文与没有被禁的附件作为一份冲突副本放在输入框上方，由主人取回、复制或丢弃。
 
-// returnedDevice 是这种冲突副本的设备 id 前缀，之后是收件人：前端据此说明来由；每条各一份，不受每设备一份、最多几份的限制。
+// returnedDevice 是这种冲突副本的设备 id 前缀，之后是收件人：前端据此说明来由；每条各一份，不受最多几份的限制。
 const (
 	returnedDevice = "recalled-"
 	returnedMain   = "main"
@@ -82,7 +82,7 @@ func (s *Service) returnToComposer(ctx context.Context, threadID, message string
 			return err
 		}
 		rev = cur.Rev
-		if err := q.UpsertThreadComposerConflict(ctx, db.UpsertThreadComposerConflictParams{
+		if err := q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{
 			ThreadID: threadID, ID: id, Device: returnedDevice + id + "-" + to, Text: strings.TrimSpace(text), State: state, BaseRev: cur.Rev, CreatedAt: s.now(),
 		}); err != nil {
 			return err

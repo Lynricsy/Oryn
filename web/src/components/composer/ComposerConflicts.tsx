@@ -56,7 +56,10 @@ export function ComposerConflicts({
 			el.setSelectionRange(at, at);
 		});
 	return (
-		<div className="space-y-2 px-3 pt-3" data-testid="composer-conflicts">
+		<div
+			className="max-h-[40dvh] space-y-2 overflow-y-auto overscroll-contain px-3 pt-3"
+			data-testid="composer-conflicts"
+		>
 			{conflicts.map((c) => {
 				const returned = returnedTo(c.device);
 				const title =

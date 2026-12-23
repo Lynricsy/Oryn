@@ -24,6 +24,7 @@ import {
 	type Open,
 	PHONE,
 } from "./web-csp/device.ts";
+import { draftScenarios } from "./web-csp/drafts.ts";
 import { featureScenarios } from "./web-csp/features.ts";
 import { redactionScenarios } from "./web-csp/redaction.ts";
 
@@ -72,6 +73,7 @@ async function waitManifest(): Promise<Manifest> {
 
 const scenarios = [
 	...annotateScenarios,
+	...draftScenarios,
 	...redactionScenarios(),
 	...featureScenarios,
 ];

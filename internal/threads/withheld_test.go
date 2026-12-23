@@ -75,9 +75,9 @@ func TestWithheldSurvivesDraftSaves(t *testing.T) {
 	rec := &composerSinkRec{}
 	f.s.SetSink(rec)
 	put := func(base int64, device, state string) ComposerDraft {
-		_, d, err := f.s.PutComposerDraft(f.ctx, th.id, ComposerDraftInput{BaseRev: base, Text: device, State: state, Device: device})
+		res, err := f.s.PutComposerDraft(f.ctx, th.id, ComposerDraftInput{BaseRev: base, Text: device, State: state, Device: device})
 		require.NoError(t, err)
-		return d
+		return res.Draft
 	}
 	put(0, "devA", shotState(""))
 	assert.Empty(t, f.withheldAmong(attShot), "没打过码的照常")

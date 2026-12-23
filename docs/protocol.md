@@ -5532,12 +5532,12 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
 |`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
-|`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device}` → `{saved, draft}`|
+|`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device, replaces?}` → `{saved, conflictId?, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
 
-- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，按设备存成冲突副本（`thread_composer_conflicts`，每设备最新一份、每线程至多 5 份），`saved` 为 false。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
+- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
-- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`。格式不对 → `invalid_frame`。
+- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
 - **没能受理**：同步出错或之后经 `failCmd` 结束（与写作块改稿的送达标记同一时机）时还原：`rev` 仍是清空后的值才把内容放回（`rev` 再 + 1），期间有新输入的只撤销发送记录，不覆盖新输入。
 - **首页发送**：`POST threads` 和 `POST assistant/conversations` 可带 `homeDraft {rev, device, edited}`。创建事务内认领，成功才清空对应版本，未改动的同一版重复提交返回 409 `draft_already_sent`。创建失败、发送期间有新输入时保留草稿。不带此字段的入口不影响首页。
 - **助手**：经 `oryn` 调这 6 个操作一律被拒（主人还没发出的输入，见「apipolicy」）。
@@ -5547,6 +5547,8 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 **Web**：
 
 - **基准**：每个线程记下本机内容基于的版本与内容键。本机内容变了 → 500 ms 防抖后 `PUT`；`pagehide` 与页面隐藏时立刻发出，带 `keepalive`（请求体不超过 60 000 字节时）。
+- **本机底稿**（`state/composer-journal.ts`）：内容还没有被服务端确认收下时（等着发、在途、失败、应答丢失、在途时又改过），每次改动同步写进 localStorage，对上了才删，所以刷新、崩溃、断网都不丢，也不用先问。重开后取回草稿与不可发送记录，再放回底稿：接得上服务端这一版的进输入框，接不上的、发出之后不知道送到没有的存成冲突副本；随消息发出的那份按 `sentRev` / `sentDevice` 判断送到了没有，送到了就不放回。附件能不能发只看服务端的记录。底稿按页面分开存（活着的页面握着 Web Lock，别的标签页不会接手），只属于当前会话：退出、换会话时所有标签页的都删掉；30 天过期；合计至多 200 万字符。正文或粘贴的原文里认出密钥时不写，和存储不可用、存满一样，刷新前由浏览器询问。
+- **应答丢失**：客户端记着发出过、没等到应答的内容；服务端出现它、且写入的是本设备，就当作自己存下的，在它之上接着保存，不算冲突。
 - **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
 - **冲突**：保存被拒时主草稿已空（别的设备发出或清空了它），输入框照旧、基于新版本重存，不留冲突副本。主草稿有内容且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
 - **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。

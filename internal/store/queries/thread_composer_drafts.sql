@@ -19,16 +19,13 @@ ON CONFLICT (thread_id) DO UPDATE SET
 -- name: ListThreadComposerConflicts :many
 SELECT * FROM thread_composer_conflicts WHERE thread_id = @thread_id ORDER BY created_at, id;
 
--- One copy per device: a newer rejected save from the same device replaces it (with a new id).
--- name: UpsertThreadComposerConflict :exec
+-- name: InsertThreadComposerConflict :exec
 INSERT INTO thread_composer_conflicts (thread_id, id, device, text, state, base_rev, created_at)
-VALUES (@thread_id, @id, @device, @text, @state, @base_rev, @created_at)
-ON CONFLICT (thread_id, device) DO UPDATE SET
-    id = excluded.id,
-    text = excluded.text,
-    state = excluded.state,
-    base_rev = excluded.base_rev,
-    created_at = excluded.created_at;
+VALUES (@thread_id, @id, @device, @text, @state, @base_rev, @created_at);
+
+-- What a rejected save supersedes: the copy it names (the same text, typed on) and an identical one from the same device.
+-- name: DeleteSupersededThreadComposerConflict :exec
+DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND device = @device AND (id = @replaces OR (text = @text AND state = @state));
 
 -- name: DeleteThreadComposerConflict :execrows
 DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND id = @id;

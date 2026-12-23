@@ -22,10 +22,10 @@ import i18n from "../../i18n";
 import { useContextTarget } from "../../lib/context-menu/registry";
 import { anchorOf } from "../../lib/context-menu/selection";
 import type { DomSelection } from "../../lib/context-menu/types";
+import { textHash } from "../../lib/text-hash";
 import { insertIntoComposer } from "../../state/composer-drafts";
 import {
 	contextOfComments,
-	diffHash,
 	type FileFingerprint,
 	quoteAnchor,
 	quoteFence,
@@ -397,7 +397,7 @@ export function fileFingerprint(diff: GitFileDiff): FileFingerprint {
 		v: diff.contentVersion,
 		h:
 			diff.kind === "text" && !diff.truncated && diff.patch !== ""
-				? diffHash(diff.patch)
+				? textHash(diff.patch)
 				: undefined,
 	};
 }

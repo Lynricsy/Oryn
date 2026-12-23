@@ -23,16 +23,14 @@ func TestHomeComposerDraftsMigration(t *testing.T) {
 		VALUES ('T-a', 'auto', 'idle', 0, 'd', 1, 1, 'work')`)
 	require.NoError(t, err)
 	require.NoError(t, s.Q.UpsertThreadComposerDraft(ctx, db.UpsertThreadComposerDraftParams{ThreadID: "T-a", Rev: 3, Text: "旧草稿"}))
-	require.NoError(t, s.Q.UpsertThreadComposerConflict(ctx, db.UpsertThreadComposerConflictParams{ThreadID: "T-a", ID: "c1", Device: "phone", Text: "旧副本"}))
+	require.NoError(t, s.Q.InsertThreadComposerConflict(ctx, db.InsertThreadComposerConflictParams{ThreadID: "T-a", ID: "c1", Device: "phone", Text: "旧副本"}))
 	_, err = p.Up(ctx)
 	require.NoError(t, err)
 
 	draft := db.UpsertHomeComposerDraftParams{ThreadID: "home", Rev: 1, Text: "首页", State: `{ "tokens": [] }`}
 	require.NoError(t, s.Q.UpsertHomeComposerDraft(ctx, draft))
-	conflict := db.UpsertHomeComposerConflictParams{ThreadID: "home", ID: "c1", Device: "phone", Text: "第一份"}
-	require.NoError(t, s.Q.UpsertHomeComposerConflict(ctx, conflict))
-	conflict.ID, conflict.Text = "c2", "最新副本"
-	require.NoError(t, s.Q.UpsertHomeComposerConflict(ctx, conflict))
+	conflict := db.InsertHomeComposerConflictParams{ThreadID: "home", ID: "c1", Device: "phone", Text: "副本"}
+	require.NoError(t, s.Q.InsertHomeComposerConflict(ctx, conflict))
 
 	thread, err := s.Q.GetThreadComposerDraft(ctx, "T-a")
 	require.NoError(t, err)
