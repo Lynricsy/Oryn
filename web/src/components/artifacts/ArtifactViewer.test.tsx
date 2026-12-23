@@ -349,6 +349,17 @@ describe("ArtifactViewer", () => {
 				expect(screen.queryByTestId("comments-unsent")).toBeNull();
 			});
 
+			it("后台重取失败：查看器照常显示，写着的评论不动", async () => {
+				await writing();
+				const box = await field();
+				detail = () => new Response(null, { status: 502 });
+				await act(() => client.invalidateQueries());
+				expect(await screen.findByTestId("artifact-stale")).toBeVisible();
+				expect(await field()).toBe(box);
+				expect(box).toHaveValue("写了一半");
+				expect(screen.getByTestId("artifact-frame")).toBeVisible();
+			});
+
 			it("artifact 在别处被删掉：字还能复制", async () => {
 				await writing();
 				detail = () =>

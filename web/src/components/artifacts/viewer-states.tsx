@@ -94,3 +94,28 @@ export function FrameErrorState({
 		</div>
 	);
 }
+
+/** 重取失败但还有上次的内容：内容照常显示（里面可能正写着字），只在旁边说明。 */
+export function StaleNotice({
+	error,
+	onRetry,
+}: {
+	error: unknown;
+	onRetry(): void;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div
+			role="status"
+			data-testid="artifact-stale"
+			className="flex shrink-0 items-center gap-2 border-border border-b bg-inset px-3 py-1.5 text-sm"
+		>
+			<span className="min-w-0 flex-1 break-words">
+				{t("artifacts.viewer.stale", { reason: describeError(error, t) })}
+			</span>
+			<Button size="sm" onClick={onRetry}>
+				{t("artifacts.viewer.retry")}
+			</Button>
+		</div>
+	);
+}

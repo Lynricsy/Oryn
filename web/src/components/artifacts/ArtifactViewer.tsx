@@ -96,6 +96,7 @@ import { type CommentDraft, useCommentDraft } from "./use-comment-draft";
 import { VersionHistory } from "./VersionHistory";
 import {
 	FrameErrorState,
+	StaleNotice,
 	ViewerDeleted,
 	ViewerLoading,
 	ViewerNotFound,
@@ -618,10 +619,9 @@ export function ArtifactViewer({
 
 	let body: ReactNode;
 	if (detail.isPending) body = <ViewerLoading />;
-	else if (detail.isError)
-		body = isNotFound(detail.error) ? (
-			<ViewerNotFound />
-		) : (
+	else if (isNotFound(detail.error)) body = <ViewerNotFound />;
+	else if (detail.isLoadingError)
+		body = (
 			<FrameErrorState
 				error={detail.error}
 				onRetry={() => void detail.refetch()}
@@ -919,6 +919,12 @@ export function ArtifactViewer({
 						{t("common.close")}
 					</Button>
 				</div>
+			)}
+			{detail.isRefetchError && !isNotFound(detail.error) && (
+				<StaleNotice
+					error={detail.error}
+					onRetry={() => void detail.refetch()}
+				/>
 			)}
 			<UnsentComments artifactId={artifactId} />
 			{showSide && compact && (

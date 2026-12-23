@@ -189,6 +189,28 @@ describe("CommentsPanel", () => {
 		);
 	});
 
+	it("后台重取失败：评论与写到一半的回复照常显示，旁边说明没能刷新", async () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<MemoryRouter>
+					<CommentsPanel artifactId={ID} threads={[]} canComment />
+				</MemoryRouter>
+			</QueryClientProvider>,
+		);
+		const [box] = await screen.findAllByRole("textbox", {
+			name: t("artifacts.comments.reply"),
+		});
+		fireEvent.change(box as HTMLElement, { target: { value: "写了一半" } });
+		vi.stubGlobal("fetch", async () => new Response(null, { status: 502 }));
+		await act(() => client.invalidateQueries());
+		expect(await screen.findByTestId("artifact-stale")).toBeVisible();
+		expect(box).toBeVisible();
+		expect(box).toHaveValue("写了一半");
+	});
+
 	it("回复用 Mod+Enter 提交；标为已解决发 PATCH", async () => {
 		wrap(<CommentsPanel artifactId={ID} threads={[]} canComment />);
 		const [first] = await screen.findAllByTestId("comment-thread");
