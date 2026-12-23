@@ -480,6 +480,42 @@ func TestRestoreFailures(t *testing.T) {
 	})
 }
 
+// 恢复回到归档原来的 provider（不是默认的那个）。
+func TestRestoreKeepsProvider(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	moved := w.waitFinished(w.transfer(w.orbOf(a)).ID)
+	require.Equal(t, threads.SwapStageDone, moved.Stage, "error: %v", moved.Error)
+	arc := w.reclaim(w.orbOf(a))
+	w.prompt(a, "back to the same provider")
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+	require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+	assert.Equal(t, w.other, w.orb(w.orbOf(a)).ProviderID)
+	w.deliveredOnce(a, "back to the same provider")
+}
+
+// 原来的 provider 已停用、也没有别的可用：失败码 no_provider，备份与消息都留着；provider 可用后重试即恢复。
+func TestRestoreProviderUnavailable(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	arc := w.reclaim(w.orbOf(a))
+	setDisabled := func(at any) {
+		_, err := w.st.DB.ExecContext(w.ctx, `UPDATE providers SET disabled_at = ?`, at)
+		require.NoError(t, err)
+	}
+	setDisabled(1)
+	w.prompt(a, "waits for a provider")
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+	w.restoreFailed(a, arc, op, threads.SwapFailNoProvider)
+
+	setDisabled(nil)
+	v, err := w.s.RestoreWorkspace(w.ctx, a, "owner")
+	require.NoError(t, err)
+	done := w.waitFinished(v.ID)
+	require.Equal(t, threads.SwapStageDone, done.Stage, "error: %v", done.Error)
+	w.deliveredOnce(a, "waits for a provider")
+}
+
 // restoreFailed 断言一次失败的恢复：目标 orb 被删、归档仍 ready 且文件在、线程 error 且原因带 restore_failed、
 // Thread.workspace = restore_failed（带原因码）、暂持的消息还在。
 func (w *wsEnv) restoreFailed(thread, archiveID string, op db.SwapOp, code string) {

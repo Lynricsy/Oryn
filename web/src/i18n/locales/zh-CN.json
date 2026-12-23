@@ -1762,6 +1762,7 @@
 			"rebind_failed": "切换线程失败",
 			"quota_exceeded": "工作区备份总量已达上限",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
+			"no_provider": "目标 provider 已停用或删除",
 			"unknown": "未知原因"
 		},
 		"retry": "再试一次…",
@@ -4561,6 +4562,7 @@
 			"threads_changed": "恢复期间备份关联的线程有了变化",
 			"rebind_failed": "切换线程失败",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
+			"no_provider": "原来的 provider 已停用或删除，也没有可用的默认 provider；备份仍在，设好默认 provider 后重试即可",
 			"unknown": "未知原因"
 		},
 		"failure": {
