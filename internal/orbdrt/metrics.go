@@ -53,10 +53,19 @@ func newMetricsReader(cfg Config) *metricsReader {
 func (r *Runtime) metricsLoop(ctx context.Context) {
 	tick := time.NewTicker(r.cfg.MetricsInterval)
 	defer tick.Stop()
+	// runner 是主人自己的机器，沙箱里没有线程：都不判定压力
+	var pressure *pressureTracker
+	if r.cfg.Runner == nil && !r.cfg.Sandbox {
+		pressure = newPressureTracker(r.cfg, time.Now())
+	}
 	for {
 		select {
 		case <-tick.C:
-			s := r.metrics.sample(time.Now())
+			now := time.Now()
+			s := r.metrics.sample(now)
+			if pressure != nil {
+				r.observePressure(pressure, now, &s)
+			}
 			r.notify("metrics.sample", s)
 		case <-ctx.Done():
 			return

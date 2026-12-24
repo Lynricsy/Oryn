@@ -637,7 +637,7 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 			}
 			assert.Zero(t, countText(frames, "派活"))
 			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want}, o.turnEvents()[0])
+			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: !tc.written}, o.turnEvents()[0])
 			assert.Empty(t, f2.copies(th.id), "主人没有写过它")
 		})
 	}

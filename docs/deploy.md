@@ -262,6 +262,16 @@ provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里
 
 Docker orb 的 `/tmp` 是内存盘（`--tmpfs`），上限为该类型 `memory` 的一半（不限内存的类型为宿主内存的一半）；占用计入 orb 的内存，停机后清空，不进快照。需要落盘的临时文件放 `/var/tmp`。只对新建的 orb 生效，沙箱不加。要改上限，在 `docker.extra_run_args` 里再写一次 `--tmpfs /tmp:exec,mode=1777,size=<大小>`，以后写的为准；`extra_run_args` 里已把 `/tmp` 挂成卷（`-v` / `--mount`）的，两者冲突，新建 orb 会报 `Duplicate mount point`，升级前须去掉。
 
+agent 可以申请给 orb 换更大的类型，由主人批准。想让它有合适的档位可选，在默认类型之上留一档有上限的类型，例如 `xlarge: {cpus: 24, memory: "64g"}`：只有前后两种类型都有 CPU 与内存上限时才能不重启就地调整，改成不限资源的类型要换一台 orb。`cpus` 不能超过宿主机的核数；宿主机的核数或可用内存不够时，扩容会被拒绝并写明原因，orb 保持原样继续运行。加了类型要重启 `oryn-provider` 才生效，运行中的 orb 不受影响。就地调整要求 provider 以 root 运行（单元文件默认如此）。
+
+从 `types` 里删掉一个类型之前，先让用着它的 orb 换走。查找（`from_type` 有值的是临时扩容来的，会自动恢复；空的是直接选了这个类型的，要在信息面板用「更换环境」换）：
+
+```bash
+sqlite3 -readonly /var/lib/oryn/oryn.db "SELECT o.id, o.state, (SELECT group_concat(t.id) FROM threads t WHERE t.orb_id = o.id) AS threads, (SELECT r.from_type FROM orb_resizes r WHERE r.orb_id = o.id AND r.state = 'applied') AS from_type FROM orbs o WHERE o.type = 'xlarge' AND o.state NOT IN ('deleted', 'deleting')"
+```
+
+先删了也不会丢数据：已有的 orb 照常运行、停机、唤醒、恢复与更换，规格不变；只是不能再新建或换成这个类型。加回来并重启 `oryn-provider` 即可还原。
+
 provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https://oryn.example.com`），orb 经反代建立 link。
 
 停机 orb 的只读预览：docker 与 firecracker provider 会在 hello 里声明 `offlineFs`，文件面板在 orb 停机时就不再唤醒它，而是由 provider 读取停机 orb 的磁盘：docker 用 `docker cp` 读已退出的容器，firecracker 在用户态解析 VM 的基础盘与可写盘（不挂载）。要用上这个功能，控制面与 provider 都要升级到同一版本；旧版 provider 不声明 `offlineFs`，文件面板会提示「唤醒后可浏览」。provider 回传文件时用的是 `POST /provider/v1/fs/{id}/reply`，请求体可能很大。provider 经反代连控制面时，这个路径不能缓冲请求体，也不能限制请求体大小，第 3 节示例里的 `proxy_request_buffering off` 与 `client_max_body_size 600m` 已满足；超过 600MiB 的文件无法在停机时预览。

@@ -165,7 +165,7 @@ func TestUnexecutedInputNotClaimed(t *testing.T) {
 			ev, ok, err = f.s.RecoveredOutcomeMatch(f.ctx, th.id, "srn_1", never, 0)
 			require.NoError(t, err)
 			assert.True(t, ok)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: tc.want, HasText: true}, ev)
+			assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: tc.want, HasText: true, NotRun: true}, ev)
 		})
 	}
 }
