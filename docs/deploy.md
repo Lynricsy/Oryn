@@ -1385,6 +1385,15 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - `.env` 固定写 `HINDSIGHT_API_REFLECT_LLM_TIMEOUT=120`。Hindsight 默认给 reflect 的单次 LLM 调用只有 30s，主人记忆的主题整理带四五万 token 上下文，收尾调用常超过 30s，重试四次后被 300s 的整体时限截断，整理以 `Reflect operation timed out` 失败。旧 `.env` 没有这一行时同样手动补上并重启 `api`。
 - `.env` 固定写 `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS=384000`（记忆所用 DeepSeek V4.1 Flash 的最大输出）。不写时 Hindsight 给 reflect 循环每一轮的输出只留 1024 token，推理模型的思考也算在里面，约一成调用在写出工具调用之前就被截断（`OutputTooLongError`），心智模型随之暂停自动刷新。1.2.1 会把这个值再压回 1024，所以 Hindsight 至少要 1.2.2。这只是 Hindsight 发出的请求上限：Core 网关转发时取它、所选模型的 `maxTokens` 与协议上限三者的最小值（OpenAI 兼容路由默认 64000，只有 KDL 设了 `clamp-output-to-model-max` 的模型才放到模型上限），所以经 OpenCode Go 调 DeepSeek V4.1 Flash 时实际上限预计是 64000；换成上限更小的模型也不会被拒绝。旧 `.env` 没有这一行时手动补上并重启 `api`；因此暂停的心智模型要在重启后手动刷新一次（`POST /v1/default/banks/<bank>/mental-models/<id>/refresh`）才会恢复自动刷新。
 - 工程记忆的 mental model（每个项目的 `project-conventions`、`project-decisions` 与全局的 `user-preferences`）在 consolidation 之后增量刷新，另有三项由 orynd 强制：同一篇两次自动刷新至少隔 30 分钟（`min_refresh_interval_seconds`，从上一次完成时算起），间隔内的新内容并进下一次；每周日 03:00 UTC 从头重写一次（`full_refresh_cron`），把越积越长的内容收回到 `max_tokens`；刷新时不读别的 mental model（`exclude_mental_models`），免得另一篇摘要在每一轮调用里重复计入输入。管理页的手动刷新不受间隔限制。orynd 另外每 5 分钟检查一次：刷新执行期间到达、Hindsight 没有再排刷新的内容，满 30 分钟后补刷；被间隔挡住的每周重写立即放行。上次刷新失败而暂停的模型不会自动补，需在管理页手动刷新。旧版本建出的模型缺这几项，orynd 启动后约一分钟自动补上；补上后，自上次全量重写以来刷新过的模型会各做一次全量重写。
+- **密钥脱敏**：写进记忆、从记忆读出、以及 Hindsight 发往模型、嵌入、重排供应商的内容，都先按密钥库（现有的与换掉、删除了的旧值）和常见格式遮成 `[REDACTED:credential]`。Hindsight 库里更早存下的原文与排队的任务不改动，但它们每次外发都经 orynd 中转，在那里遮掉。读不到密钥库（例如有一条密钥解不开）时记忆整体暂停收发，状态页说明原因，恢复后自动继续。认不出的是：从没登记过、也不属于常见格式的口令。
+- **总开关**：关掉「启用记忆」后，中转让 Hindsight 把后台任务（抽取、整理、心智模型、嵌入、重排）推迟，对外请求为 0，重启 orynd 或 Hindsight 后也一样；已经发出的那一次收不回来。任务留在 Hindsight 里，不算失败，重新打开后约 15 分钟内陆续继续（同时最多跑 `HINDSIGHT_API_WORKER_MAX_SLOTS` 个）。换嵌入模型（reembed）要经中转，执行期间总开关须打开。
+- **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟。
+- **已放弃的任务**：模型供应商连续出错（包括限流）约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+
+  ```bash
+  curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |
+    while read -r id; do curl -s -X POST -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations/$id/retry"; echo; done
+  ```
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 

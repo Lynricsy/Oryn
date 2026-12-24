@@ -2903,6 +2903,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
     - `detail=full` 降级为 `content`。
   - `/documents*`、`/memories/list`：一律 403，Core 没有调用点。
 - **未启用时**：返回 503，code 为 `memory_disabled`。
+- **脱敏**：请求体与应答体里的密钥（已知密钥集合与常见格式，同公开分享）换成 `[REDACTED:credential]`，全局候选入库前同样处理。读不到密钥库时不转发，返回 503 `memory_redaction_unavailable`；Core 的 outbox 遇到 503 会留着以后重发（4xx 会被它隔离）。
 
 ### 模型中转：`<public_url>/memory-relay/v1/<purpose>/…`
 
@@ -2916,13 +2917,17 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `gemini/v1beta/models/<别名>:…` 只有旧版（按模型协议写的）`.env` 会用到。Core 网关没有 gemini 协议，一律 409 `family_mismatch`，按新 `.env` 重启后消失。
 - **嵌入与重排**：按 `memory_endpoints` 转发。嵌入的成功响应里 `data[].index` 缺失或为 null 时（Gemini 的 OpenAI 兼容接口会把第 0 条的 index 省成 null），中转按数组位置补齐，因为 Hindsight 按 index 排序批量结果。重排可选：没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`，Hindsight 不会调用重排中转；配了写 `cohere`。
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
+- **外发前的关口**（对话、嵌入、重排都经过）：
+  - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：
 
-- 设置与状态：`settings`、`status`、`env-file`
+- 设置与状态：`settings`、`status`、`env-file`。`status.hold` 是外发整体暂停的原因（`disabled`、`secrets`），`pendingTasks`、`failedTasks` 是 bank `oryn` 里排队与已放弃的后台任务数；`owner-memory/status` 有同名的两个计数。
 - 开关：`projects`、`projects/{id}`
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
