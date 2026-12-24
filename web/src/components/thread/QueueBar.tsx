@@ -34,6 +34,7 @@ import {
 	type QueueEdit,
 	useQueueEdits,
 } from "../../state/queue-edits";
+import { type QueuedRef, queuedRef } from "../../state/queued-image";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import type {
 	HeldReason,
@@ -232,6 +233,13 @@ function QueueInlineText({ text }: { text: string }): ReactNode {
 	return <>{nodes}</>;
 }
 
+/** 打开一条排队消息里的第 `index` 张图。 */
+type OnView = (
+	item: DisplayItem,
+	images: readonly LightboxImage[],
+	index: number,
+) => void;
+
 function Item({
 	threadId,
 	item,
@@ -240,6 +248,7 @@ function Item({
 	edit,
 }: {
 	threadId: string;
+	onView: OnView;
 	item: DisplayItem;
 	/** 这条消息正在编辑的草稿 */
 	edit: QueueEdit | undefined;
@@ -541,7 +550,7 @@ function Item({
 									<button
 										key={a.key}
 										type="button"
-										onClick={() => setPreviewIndex(a.galleryIndex ?? 0)}
+										onClick={() => onView(item, gallery, a.galleryIndex ?? 0)}
 										title={`${a.title ?? a.name} · ${t("image.lightbox.fullscreen")}`}
 										className="inline-flex max-w-48 cursor-zoom-in items-center gap-1.5 rounded-md border border-border/80 bg-panel/85 py-0.5 pr-1.5 pl-0.5 text-2xs text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
 									>
@@ -586,7 +595,7 @@ function Item({
 								<button
 									key={img.index}
 									type="button"
-									onClick={() => setPreviewIndex(img.index)}
+									onClick={() => onView(item, gallery, img.index)}
 									aria-label={t("image.open", { n: img.index + 1 })}
 									title={t("image.lightbox.fullscreen")}
 									className="h-5 w-5 shrink-0 cursor-zoom-in overflow-hidden rounded border border-border/80 bg-inset focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
@@ -671,6 +680,43 @@ function Item({
 	);
 }
 export function QueueBar({ threadId }: { threadId: string }): ReactNode {
+	const [viewing, setViewing] = useState<{
+		queued: QueuedRef;
+		images: readonly LightboxImage[];
+		index: number;
+	} | null>(null);
+	return (
+		<>
+			<QueueList
+				threadId={threadId}
+				onView={(item, images, index) =>
+					setViewing({
+						queued: queuedRef(threadId, item.id, item.text),
+						images,
+						index,
+					})
+				}
+			/>
+			{/* 不放在条目里：正看着时那条被读走、移除或换了 id，大图不能跟着消失 */}
+			{viewing && (
+				<ImageViewer
+					images={viewing.images}
+					queued={viewing.queued}
+					initialIndex={viewing.index}
+					onClose={() => setViewing(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+function QueueList({
+	threadId,
+	onView,
+}: {
+	threadId: string;
+	onView: OnView;
+}): ReactNode {
 	const { t } = useTranslation();
 	const queue = useThread(threadId, (s) => s.queue);
 	const items = useThread(threadId, (s) => s.queueItems);

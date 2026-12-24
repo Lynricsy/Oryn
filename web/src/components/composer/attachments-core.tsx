@@ -8,6 +8,7 @@
  * 跨设备同步（`lib/composer-sync-state.ts`）：`syncedAttachments` 取出可同步的条目，`applyRestore({kind:"sync"})`
  * 按 key 对齐；条目 key 带本页随机前缀，跨设备不撞。别的设备上随消息内联的图片按已上传的内容重新压缩内联副本。
  */
+
 import {
 	type ChangeEvent,
 	useCallback,
@@ -18,6 +19,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
+import i18n from "../../i18n";
 import {
 	type AssistantFile,
 	type Attachment,
@@ -51,7 +53,9 @@ import type {
 import { showToast } from "../../state/toasts";
 import {
 	fileOrigin,
+	type ImageOrigin,
 	recordDerivation,
+	registeredKey,
 	useWithheld,
 	type WithheldKind,
 	withheldDetail,
@@ -197,6 +201,24 @@ const KEY_PREFIX = Math.random().toString(36).slice(2, 8);
 const nextKey = () => `att-${KEY_PREFIX}-${++seq}`;
 /** 标注副本的条目 key：副本进附件条之前就要登记它（见输入区的 `finishAnnotation`）。 */
 export const newAttachmentKey = nextKey;
+
+/** 登记一份聊天图片的副本由哪张图而来，存好才完成（存不上时抛出）；打码副本认不准来源时告诉主人哪些还拦不住。 */
+export async function registerCopy(
+	threadId: string,
+	child: { key: string; name: string },
+	origin: ImageOrigin,
+): Promise<void> {
+	const source = await recordDerivation(threadId, child, origin);
+	if (origin.redacted && source !== "source_matched")
+		showToast({
+			tone: "err",
+			text: i18n.t(
+				source === "source_ambiguous"
+					? "imageAnnotator.sourceAmbiguous"
+					: "imageAnnotator.sourceUnmatched",
+			),
+		});
+}
 
 /** 创建本机临时缩略图地址（兼容不含 createObjectURL 的测试环境）。 */
 function makePreviewUrl(file: File): string | undefined {
@@ -389,23 +411,10 @@ export function useAttachments({
 				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
 				return;
 			}
-			const origin = fileOrigin(file);
+			const origin = registeredKey(file) ? undefined : fileOrigin(file);
 			if (origin && threadId) {
 				try {
-					const source = await recordDerivation(
-						threadId,
-						{ key, name: file.name },
-						origin,
-					);
-					if (origin.redacted && source !== "source_matched")
-						showToast({
-							tone: "err",
-							text: t(
-								source === "source_ambiguous"
-									? "imageAnnotator.sourceAmbiguous"
-									: "imageAnnotator.sourceUnmatched",
-							),
-						});
+					await registerCopy(threadId, { key, name: file.name }, origin);
 				} catch (e) {
 					if (ctl.signal.aborted) return;
 					aborts.current.delete(key);
@@ -494,7 +503,7 @@ export function useAttachments({
 			// 先同步把本批合规条目全部推入列表：拖入/选图后 0ms 立即显现卡片与处理/上传动画
 			for (const file of files) {
 				if (disposed.current) return;
-				const key = nextKey();
+				const key = registeredKey(file) ?? nextKey();
 				const live = itemsRef.current.filter((i) => i.status !== "error");
 				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
 					setError(
