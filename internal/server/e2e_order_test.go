@@ -196,7 +196,7 @@ func (r *resendRig) orderHold(name string) {
 func (r *resendRig) ask(frame string) json.RawMessage {
 	r.t.Helper()
 	ch := make(chan json.RawMessage, 1)
-	require.NoError(r.t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(frame), func(b json.RawMessage) { ch <- b }))
+	require.NoError(r.t, r.srv.Threads.Command(threads.WithConn(context.Background(), "page"), r.id, json.RawMessage(frame), func(b json.RawMessage) { ch <- b }))
 	select {
 	case b := <-ch:
 		var m struct {
@@ -246,10 +246,16 @@ func TestE2EOrderStopRealOmp(t *testing.T) {
 			}
 			// 积压的可能已在工具调用之间交给了模型，不再排队
 			require.Eventually(t, func() bool { return r.queued(mark)+len(orderRan(t, r.stack, r.id, mark)) == len(sent) }, 60*time.Second, 50*time.Millisecond, "都交给了 omp")
-			var st struct{ OrynTurn string }
-			require.NoError(t, json.Unmarshal(r.ask(`{"type":"get_state"}`), &st))
-			require.NotEmpty(t, st.OrynTurn)
-			r.ask(`{"type":"abort","orynTurn":"` + st.OrynTurn + `"}`)
+			turn, err := r.srv.Threads.RunningTurn(context.Background(), r.id)
+			require.NoError(t, err)
+			require.NotNil(t, turn)
+			stop := map[string]any{"type": "abort", "orynTurn": turn.ID}
+			if !turn.Verifiable { // 升级前的 omp 不会核对：主人确认「仍然停止」
+				stop["orynForce"], _, err = r.srv.Threads.StopTicket(context.Background(), r.id, "page", turn.ID)
+				require.NoError(t, err)
+			}
+			b, _ := json.Marshal(stop)
+			r.ask(string(b))
 			close(r.llm.gate(hold))
 			back := func() (out []string) {
 				for _, m := range sent {
