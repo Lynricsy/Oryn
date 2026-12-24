@@ -236,6 +236,12 @@ func (t *turn) runDefault(p promptReq) {
 		userEntryID = t.appendEntry(user)
 	}
 	t.s.emitEvent(map[string]any{"type": "agent_start"})
+	if t.s.opts.userFrames && !p.resume {
+		msg := map[string]any{"role": "user", "content": userContent(p.message, p.images), "timestamp": nowMs()}
+		mid := t.nextMessageID()
+		t.s.emitEvent(map[string]any{"type": "message_start", "message": msg, "messageId": mid})
+		t.s.emitEvent(map[string]any{"type": "message_end", "message": msg, "messageId": mid})
+	}
 	if reason := t.failReason(p.message); reason != "" {
 		t.failTurn(reason)
 		return

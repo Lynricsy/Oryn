@@ -1063,7 +1063,13 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
 	q := t.queue
 	t.queue = nil
+	t.rewriting = true
 	s.rewriteSendsLocked(ctx, t)
+	t.rewriting = false
+	if len(q) > 0 {
+		// 重写的比 q 里的早。orb 还记作挂起时它们会先排进队列，不能让 q 越过去
+		q, t.queue = append(t.queue, q...), nil
+	}
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
@@ -1233,6 +1239,22 @@ func (s *Service) deliver(p *pendingCmd, resp json.RawMessage) {
 
 // ---- agent 流 ----
 
+// HookAgentStream 仅供测试：fn 在 link 上打开的 agent 流排队接手之前调用，可以在里面等更新的 link 先接上；nil = 不用。
+func (s *Service) HookAgentStream(fn func(link uint64)) {
+	if fn == nil {
+		s.hookAgentStream.Store(nil)
+		return
+	}
+	s.hookAgentStream.Store(&fn)
+}
+
+// lateStreamLocked 报告 ctx 所属 link 上的 agent 流轮到接手时是否已经过时：线程换了 orb，或 orb 换了新的 link。它不能顶掉
+// 在用的流；没收完的帧由 orbd 在新流上补发。调用方持有 t.mu。
+func (s *Service) lateStreamLocked(ctx context.Context, t *thread, orbID string) bool {
+	gen := orbs.LinkFrom(ctx)
+	return t.orbID != orbID || gen != 0 && gen < s.orbs.LinkGen(orbID)
+}
+
 func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream) {
 	t, err := s.ownThread(ctx, orbID, h.ThreadID)
 	if err != nil {
@@ -1245,8 +1267,19 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		return
 	}
 
+	if fn := s.hookAgentStream.Load(); fn != nil {
+		(*fn)(orbs.LinkFrom(ctx))
+	}
 	// 换流：旧流的写循环与读循环都停下后，命令日志与已处理的帧序号才是确定的。等待期间不持 t.mu（读循环可能正要取它）。
 	t.streamGate.Lock()
+	t.mu.Lock()
+	late := s.lateStreamLocked(ctx, t, orbID)
+	t.mu.Unlock()
+	if late {
+		t.streamGate.Unlock()
+		slog.Info("threads: 忽略迟到的 agent 流", "thread", t.id, "orb", orbID)
+		return
+	}
 	if old := t.stream; old != nil {
 		// close 只半关闭写方向；旧流的读方向可能还开着（orbd 没关它），读超时让读循环处理完已缓冲的帧后立即退出
 		old.close()
@@ -1255,6 +1288,11 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		<-old.readDone
 	}
 	t.mu.Lock()
+	if t.orbID != orbID { // 等旧流停下时线程换了 orb
+		t.mu.Unlock()
+		t.streamGate.Unlock()
+		return
+	}
 	if t.rxBoot != boot {
 		// orbd 换了进程：帧序号从头算，没有可续的位置
 		t.rxBoot = boot
@@ -1265,6 +1303,9 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		// prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
 		s.endProcLocked(t, "agent_exited")
 		t.unsynced = true
+		if t.agentStatus == apigen.AgentStatusReady {
+			s.setAgentStatusLocked(t, apigen.AgentStatusStarting) // 那是旧进程的就绪
+		}
 	} else if t.rxProc != "" && t.rxProc != h.Proc && len(t.live.PendingUIIDs()) > 0 {
 		// 从没就绪过的旧进程也可能有待答请求（扩展的 session_start）：新进程不认识它们
 		s.resetLiveLocked(t)
@@ -1804,14 +1845,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
-				s.refuseSendLocked(t, p.send, false)
 			}
-			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
 			}
-			s.deliver(p, resp)
-			s.failTagged(t.id, p, fail)
+			s.failCmdWith(t, p, fail, nil) // 连同认领的输入框草稿一起还原
 		}
 		return
 	}
@@ -1866,6 +1904,14 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
 		if p != nil {
 			t.pending[h.ID] = p
+		}
+		if p != nil && !p.recall && messageCommands[p.cmdType] && t.queueNeedsWake() {
+			// orb 刚从唤醒中变过来、排着的还没下发：排到它们后面，按就绪流程一起下发
+			t.queue = append(t.queue, frame)
+			if !t.rewriting {
+				s.onReadyLocked(s.ctx, t)
+			}
+			return nil
 		}
 		s.dispatchLocked(t, frame)
 		return nil
@@ -2722,6 +2768,9 @@ func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) { s.failCmdWi
 
 // failCmdWith 同 failCmd；cause 带错误码时应答带上它，附件不可发送（attachment_withheld）时另带附件 id。
 func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause error) {
+	if s.leaveSendLocked(t, p.send) {
+		return
+	}
 	if len(p.drafts) > 0 {
 		s.restoreDrafts(context.Background(), t.id, p.drafts)
 	}
