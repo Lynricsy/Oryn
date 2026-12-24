@@ -646,6 +646,42 @@ func (q *Queries) ListRefsOfMark(ctx context.Context, mark string) ([]WithheldAt
 	return items, nil
 }
 
+const listRestorableOrbCopies = `-- name: ListRestorableOrbCopies :many
+SELECT c.thread_id, c.dir, c.ref FROM orb_attachment_copies AS c JOIN attachments AS a ON a.id = c.ref
+WHERE c.orb_id = ?1 AND c.state = 0 AND NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+ORDER BY c.thread_id, c.dir, c.ref
+`
+
+type ListRestorableOrbCopiesRow struct {
+	ThreadID string `json:"threadId"`
+	Dir      string `json:"dir"`
+	Ref      string `json:"ref"`
+}
+
+// Delivered to an environment that can no longer be reached, still in Oryn and still sendable: put back at the same path in its replacement.
+func (q *Queries) ListRestorableOrbCopies(ctx context.Context, orbID string) ([]ListRestorableOrbCopiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRestorableOrbCopies, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRestorableOrbCopiesRow{}
+	for rows.Next() {
+		var i ListRestorableOrbCopiesRow
+		if err := rows.Scan(&i.ThreadID, &i.Dir, &i.Ref); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWithheldAmong = `-- name: ListWithheldAmong :many
 SELECT DISTINCT ref FROM withheld_attachments WHERE released = 0 AND ref IN (/*SLICE:refs*/?) ORDER BY ref
 `
@@ -827,13 +863,14 @@ func (q *Queries) ListWithheldOrbCopies(ctx context.Context, threadID string) ([
 }
 
 const noteOrbCopy = `-- name: NoteOrbCopy :exec
-INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (?1, ?2, ?1, ?3, 0, ?4)
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (?1, ?2, ?3, ?4, 0, ?5)
 ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0, delivered_at = excluded.delivered_at
 `
 
 type NoteOrbCopyParams struct {
 	ThreadID    string `json:"threadId"`
 	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
 	Ref         string `json:"ref"`
 	DeliveredAt int64  `json:"deliveredAt"`
 }
@@ -843,6 +880,7 @@ func (q *Queries) NoteOrbCopy(ctx context.Context, arg NoteOrbCopyParams) error 
 	_, err := q.db.ExecContext(ctx, noteOrbCopy,
 		arg.ThreadID,
 		arg.OrbID,
+		arg.Dir,
 		arg.Ref,
 		arg.DeliveredAt,
 	)

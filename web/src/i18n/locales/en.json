@@ -1189,6 +1189,10 @@
 			"secretTitle": "Secret: the agent sees only a placeholder; the value is never shown here",
 			"lines_one": "{{count}} line",
 			"lines_other": "{{count}} lines"
+		},
+		"environmentRenewed": {
+			"title": "Continued in a new environment",
+			"body": "The previous environment couldn't be found. The conversation is kept; commits that were not pushed, uncommitted changes and other files are not here."
 		}
 	},
 	"notice": {
@@ -1361,7 +1365,8 @@
 				"moreReviews_one": "{{count}} more unresolved comment is not listed.",
 				"moreReviews_other": "{{count}} more unresolved comments are not listed."
 			}
-		}
+		},
+		"deleteConfirmBodyMissing": "The transcript and the environment only it uses are deleted too. The environment can't be found right now, so there is no way to tell what it still holds. This cannot be undone."
 	},
 	"color": {
 		"none": "None",
@@ -1822,6 +1827,7 @@
 			"quiesce_timeout": "turns didn't finish in time",
 			"snapshot_failed": "the snapshot failed",
 			"incomplete": "some content can't be saved completely; the threads stay on this orb",
+			"renew_outdated": "the environment image is too old to write the conversation back; update the image on the provider first",
 			"orbd_outdated": "this orb or the target provider's image is too old to save and restore everything; the threads stay on this orb",
 			"export_failed": "exporting the workspace failed",
 			"create_failed": "the new orb couldn't be created",
@@ -1835,7 +1841,8 @@
 			"host_inodes_full": "the orb's disk does not have enough free inodes for this many files",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"no_provider": "the target provider was disabled or removed",
-			"unknown": "unknown reason"
+			"unknown": "unknown reason",
+			"found": "the previous environment came back, so the thread stayed there"
 		},
 		"retry": "Try again…",
 		"rollbackFrom": "Changed from {{type}} · roll back before {{time}}",
@@ -1846,7 +1853,9 @@
 			"body": "The threads move back to the orb they were on before. Every change made on the new orb since the swap (files, dependencies, sessions) is lost. If the new orb has already run a new turn, the rollback is refused.",
 			"action": "Roll back"
 		},
-		"held": "Sends after the move"
+		"held": "Sends after the move",
+		"renewProgress": "Moving to a new environment · {{stage}}",
+		"renewFailed": "Couldn't move to a new environment: {{reason}}"
 	},
 	"configCopies": {
 		"title": "Config changed in this orb was saved",
@@ -4708,10 +4717,10 @@
 	},
 	"envBanner": {
 		"lost": "This environment can't be found",
-		"lostHint": "Still here: the conversation, code you pushed, and messages not yet sent. Gone: unpushed commits and changes, and other files in the environment. Oryn won't switch to an empty environment on its own.",
+		"lostHint": "Still here: the conversation, attachments you sent, pushed code and unsent messages. Gone: commits and changes that were not pushed, and all other files in the environment.",
 		"lookAgain": "Look again",
 		"unavailable": "Can't reach this environment right now",
-		"unavailableHint": "Waiting for {{time}} and still retrying automatically. Work continues once it's back, and no messages are lost.",
+		"unavailableHint": "Waiting for {{time}} and still retrying. Work continues once it is reachable; no messages are lost. If it never comes back, you can continue in a new environment.",
 		"retryNow": "Retry now",
 		"rescued": "Environment recovered from a damaged container",
 		"rescuedHint": "Its files were copied to a new container. The original, {{container}}, is kept until {{time}} and then deleted. If a file is missing, copy it out with docker cp on the Docker host before then.",
@@ -4746,7 +4755,15 @@
 		"restoring": "Restoring the workspace…",
 		"restoringHint": "Held messages are sent automatically once the new orb is ready and the workspace is imported.",
 		"restoreFailed": "Couldn't restore the workspace",
-		"restoreFailedHint": "The backup is still there. Retry, or send another message to retry."
+		"restoreFailedHint": "The backup is still there. Retry, or send another message to retry.",
+		"renewHint": "Continue in a new environment: the repository is cloned again, setup runs and the conversation comes along. The previous environment is not deleted.",
+		"renew": "Continue in a new environment",
+		"renewFailed": "The last attempt to move to a new environment failed: {{reason}}. The thread and its messages were not touched; you can try again.",
+		"renewing": "Moving to a new environment · {{stage}}",
+		"renewingHint": "Your waiting messages are sent in order once this finishes.",
+		"found": "The previous environment was found",
+		"foundHint": "The thread keeps running in the new environment. You can view and download files from the previous one and add what you need.",
+		"viewFiles": "View files"
 	},
 	"workspace": {
 		"state": {
@@ -8411,6 +8428,7 @@
 					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
 					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
 					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
+					"renewOrb": "Creates a new environment for the threads of an environment that cannot be found: the conversation is written back and the repository cloned again, but unpushed commits, uncommitted changes and other files stay behind. The old environment is kept until you delete it.",
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
 					"updateBrowserProfile": "Changing “Let agents use it” or the proxy needs your confirmation.",
 					"updateBoxApp": "Making the app public needs your confirmation.",
@@ -12246,5 +12264,21 @@
 		"open": "Expand editor",
 		"collapse": "Collapse",
 		"escHint": "Esc to collapse"
+	},
+	"keptOrb": {
+		"title": "Previous environment",
+		"missing": "Kept, but can't be found right now",
+		"found": "Found",
+		"looking": "Looking…",
+		"size": "Last used about {{size}}",
+		"hint": "This environment couldn't be found when the thread moved on. It may still hold files that were left behind, so it is kept until you delete it.",
+		"lookAgain": "Look again",
+		"files": "View files",
+		"delete": "Delete",
+		"badge": "Kept environment",
+		"filesTitle": "Files in the previous environment",
+		"deleteConfirm": "Delete the previous environment?",
+		"deleteBody": "Its files are deleted with it and cannot be recovered.",
+		"deleteBodyMissing": "This environment can't be found right now, so there is no way to tell what it still holds. Once deleted, its files can't be recovered even if it turns up later."
 	}
 }

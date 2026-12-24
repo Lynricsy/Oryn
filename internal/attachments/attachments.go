@@ -523,6 +523,25 @@ func (s *Service) Deliver(ctx context.Context, orbID, threadID string, list []st
 	return out, nil
 }
 
+// Restore 实现 threads.Attachments：把一个附件放回它以前的路径。
+func (s *Service) Restore(ctx context.Context, orbID, dir, id string) error {
+	a, err := s.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(s.path(id)); errors.Is(err, os.ErrNotExist) {
+		slog.Warn("attachments: 附件的内容不在了，没有放进新环境", "attachment", id)
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, deliverTimeout(a.Size))
+	defer cancel()
+	_, err = s.ensureInOrb(ctx, orbID, dir, a)
+	return err
+}
+
 // deliverTimeout 是投递 total 字节附件的时限。
 func deliverTimeout(total int64) time.Duration {
 	return deliverBase + time.Duration(total/deliverMinRate)*time.Second

@@ -103,6 +103,7 @@ import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
 import { SetupLogDialog } from "./EnvBanner";
 import { JobDialog } from "./JobDialog";
+import { KeptOrbFilesDialog } from "./KeptOrbs";
 import { PlanTierPicker } from "./PlanTierPicker";
 import { JOBS_POLL_MS, JobsReport, jobsRunning } from "./reports/JobsReport";
 import {
@@ -2324,6 +2325,8 @@ export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 			return (
 				<ExportDialog key={threadId} threadId={threadId} onClose={close} />
 			);
+		case "keptOrbFiles":
+			return <KeptOrbFilesDialog orbId={dialog.orbId} onClose={close} />;
 		case "setupLog":
 			return (
 				<SetupLogDialog

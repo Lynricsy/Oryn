@@ -152,7 +152,9 @@ func (q *Queries) CreateOrb(ctx context.Context, arg CreateOrbParams) error {
 
 const deleteOrbSamplesBeforeBatch = `-- name: DeleteOrbSamplesBeforeBatch :execrows
 DELETE FROM orb_samples WHERE rowid IN (
-    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < ?1 ORDER BY s.ts LIMIT ?2
+    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < ?1
+      AND s.orb_id NOT IN (SELECT o.id FROM orbs AS o WHERE o.lost_at IS NOT NULL AND o.deleted_at IS NULL)
+    ORDER BY s.ts LIMIT ?2
 )
 `
 
@@ -162,7 +164,8 @@ type DeleteOrbSamplesBeforeBatchParams struct {
 }
 
 // Retention: delete at most @lim expired samples (range scan on orb_samples_ts); the caller loops until a short batch,
-// releasing the single SQLite connection between batches.
+// releasing the single SQLite connection between batches. Samples of an orb whose machine is gone stay: they are the only record
+// of how much disk it takes.
 func (q *Queries) DeleteOrbSamplesBeforeBatch(ctx context.Context, arg DeleteOrbSamplesBeforeBatchParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, deleteOrbSamplesBeforeBatch, arg.Before, arg.Lim)
 	if err != nil {
@@ -234,6 +237,28 @@ func (q *Queries) GetLatestOrbFailureEvent(ctx context.Context, orbID string) (s
 	var detail string
 	err := row.Scan(&detail)
 	return detail, err
+}
+
+const getLatestOrbSample = `-- name: GetLatestOrbSample :one
+SELECT orb_id, ts, cpu_pct, mem_used_mb, mem_limit_mb, disk_used_mb, net_rx_bytes, net_tx_bytes, cpu_limit_cores, mem_cache_mb FROM orb_samples WHERE orb_id = ?1 ORDER BY ts DESC LIMIT 1
+`
+
+func (q *Queries) GetLatestOrbSample(ctx context.Context, orbID string) (OrbSample, error) {
+	row := q.db.QueryRowContext(ctx, getLatestOrbSample, orbID)
+	var i OrbSample
+	err := row.Scan(
+		&i.OrbID,
+		&i.Ts,
+		&i.CpuPct,
+		&i.MemUsedMb,
+		&i.MemLimitMb,
+		&i.DiskUsedMb,
+		&i.NetRxBytes,
+		&i.NetTxBytes,
+		&i.CpuLimitCores,
+		&i.MemCacheMb,
+	)
+	return i, err
 }
 
 const getLatestOrbStateChange = `-- name: GetLatestOrbStateChange :one

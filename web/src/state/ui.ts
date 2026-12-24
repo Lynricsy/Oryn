@@ -27,6 +27,7 @@ export type DialogState =
 	| { kind: "fork"; entryId?: string }
 	/** 更换 orb 规格（M37 热换）：对象是线程当前的 orb。 */
 	| { kind: "swapOrb" }
+	| { kind: "keptOrbFiles"; orbId: string }
 	| { kind: "report"; report: ReportKind }
 	/** `query`：打开时预填搜索框（`/model <选择器>` 解析不出唯一模型时）。 */
 	| { kind: "model"; query?: string }

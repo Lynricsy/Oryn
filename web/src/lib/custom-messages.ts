@@ -543,6 +543,9 @@ export function parseAgentCrash(message: JsonRecord): ParsedAgentCrash | null {
 // ─── Coordinator Stop ─────────────────────────────────────────────────────────
 
 /** Space 协调者中止本回合的记录（`internal/orbdrt/assets/oryn-orb.ts` 的 `STOP_NOTICE_TYPE`）。 */
+/** 原来的环境找不到、换到新环境继续时 orbd 写进会话的说明（`orbdrt/sessionrestore.go`）。 */
+export const ENVIRONMENT_RENEWED_MESSAGE_TYPE = "oryn-environment-renewed";
+
 export const COORDINATOR_STOP_MESSAGE_TYPE = "oryn-coordinator-stop";
 
 export interface ParsedCoordinatorStop {
