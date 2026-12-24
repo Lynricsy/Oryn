@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -89,9 +90,36 @@ func serve(t *testing.T, h http.Handler, addr string) *httptest.Server {
 
 func serveOn(ln net.Listener, h http.Handler) *httptest.Server {
 	hs := httptest.NewUnstartedServer(h)
-	hs.Listener = ln
+	hs.Listener = &connListener{Listener: ln}
 	hs.Start()
 	return hs
+}
+
+// connListener 记下接受过的连接，供 drop 模拟进程退出：httptest 不管已被接管（Hijack）的连接，恰在关闭途中连上的 orb link 会一直
+// 挂在已关闭的旧控制面上，orbd 不会再连新的。
+type connListener struct {
+	net.Listener
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (l *connListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		l.conns = append(l.conns, c)
+		l.mu.Unlock()
+	}
+	return c, err
+}
+
+func (l *connListener) drop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, c := range l.conns {
+		_ = c.Close()
+	}
+	l.conns = nil
 }
 
 // restart 模拟 orynd 重启：关闭全部组件后用同一数据目录与地址重新组装。
@@ -104,6 +132,7 @@ func (s *stack) restartWith(down func()) {
 	s.http.CloseClientConnections()
 	s.http.Close()
 	s.srv.Close()
+	s.http.Listener.(*connListener).drop()
 	if down != nil {
 		down()
 	}
@@ -204,6 +233,8 @@ type wsMsg struct {
 	Orb       json.RawMessage   `json:"orb"`
 	// ID 是 notifications.read 的通知 id（M10）。
 	ID string `json:"id"`
+	// Response 是 res 消息里 agent 的应答。
+	Response json.RawMessage `json:"response"`
 	// Code 是 error 消息的错误码。
 	Code string `json:"code"`
 	// WindowStart / LastSeq 是 thread.snapshot 的补发窗口起点（M19 tail 订阅）与当前最大 seq。

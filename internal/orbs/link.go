@@ -90,12 +90,12 @@ func (s *Service) HandleStream(t string, fn StreamFunc) {
 
 type linkCtxKey struct{}
 
-// WithLink 给 ctx 记上通知来自哪条 link。
+// WithLink 给 ctx 记上通知或流来自哪条 link。
 func WithLink(ctx context.Context, gen uint64) context.Context {
 	return context.WithValue(ctx, linkCtxKey{}, gen)
 }
 
-// LinkFrom 返回通知处理器的 ctx 所属 link 的代号；0 = 未知。代号全局递增，同一台 orb 上大的更新。
+// LinkFrom 返回通知、流处理器的 ctx 所属 link 的代号；0 = 未知。代号全局递增，同一台 orb 上大的更新。
 func LinkFrom(ctx context.Context) uint64 {
 	gen, _ := ctx.Value(linkCtxKey{}).(uint64)
 	return gen
@@ -339,6 +339,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	s.mu.Lock()
 	s.linkGen++
 	l.gen = s.linkGen
+	l.streamCtx = WithLink(l.streamCtx, l.gen)
 	s.linkUps[orb.ID] = l.gen
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
@@ -875,6 +876,9 @@ func (s *Service) onLinkDown(l *orbLink) {
 	orb, err := s.Get(ctx, l.orbID)
 	if err != nil {
 		return
+	}
+	if fn := s.hookLinkDown.Load(); fn != nil {
+		(*fn)(l.orbID)
 	}
 	s.emitLink(ctx, EventLinkDown, orb, l.gen)
 	if l.runner {
