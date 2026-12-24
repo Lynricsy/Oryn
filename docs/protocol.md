@@ -1336,7 +1336,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0177` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0178` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1355,7 +1355,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0177`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0178`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -7236,6 +7236,55 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - 插件命令 `healthState` / `healthEnable` / `healthDisable` / `healthRead` / `healthSynced` / `healthDone`，事件 `{type: "health"}`；宿主命令 `host_health_state` / `host_health_enable` / `host_health_disable` / `host_health_sync`。
 - 开关按服务器记在本机：没有为当前服务器开启时不读也不传，解除配对时关闭。服务器回 `health_consent_required` 时本机随即关闭。
 - 首次读 90 天，之后每次读 7 天。任一查询出错（如锁屏时数据库不可读）就整次放弃，不把读取失败当成没有数据。
+
+## orb 资源压力与 agent 换配置申请
+
+### 压力（`metrics.sample.pressure`、`Orb.pressure`）
+
+- orbd 每 15 秒采样一次（runner 与沙箱不判定），按任务实际的等待时间判定，不只看用量。数据取 orb 自己的 cgroup v2 PSI；Firecracker guest 取 `/proc/pressure`。
+- 最近 4 次采样（1 分钟）的平均值过线才算紧张，低于一半才解除：
+  - `cpu`：有任务在等 CPU 的时间 ≥ 40%，并且用量 ≥ 配额的 85%。只有前者说明是宿主机忙，加核没有用，不算。
+  - `memory`：有任务在等内存回收的时间 ≥ 10%；或有进程因内存不足被杀（不等满 1 分钟）。
+  - `tmp`：内存盘 `/tmp` 已用 ≥ 85%（不等满 1 分钟）；`/tmp` 不是内存盘时不判定。
+  - `disk`：全部任务都在等磁盘的时间 ≥ 30%。
+- 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
+- `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
+
+### 申请与批准（表 `orb_resizes`）
+
+|方法与路径|operationId|请求|响应|
+|---|---|---|---|
+|`POST /api/v1/orbs/{id}/resize/{resizeId}/decision`|`decideOrbResize`|`OrbResizeDecisionRequest{decision: approve\|decline}`|200 `OrbResize`|
+|`POST /api/v1/orbs/{id}/resize/{resizeId}/restore`|`restoreOrbResize`|—|200 `OrbResize`（`state = restored`）|
+
+- **ctl `orb.resize`**（orbd → orynd，由 agent 工具 `request_orb_resize` 发出）：`LinkCtlOrbResizeParams{threadId, type?, reason?}` → `LinkCtlOrbResizeResult{current, types, resize?}`。省略 `type` 只列配置。全自动与不可信线程 → `forbidden`；这台 orb 已有待批准的申请 → `resize_pending`；每线程 3 条 / 小时 → `rate_limited`。热换不支持的 orb（runner、box、沙箱等）同样不支持。
+- **批准只经上面的接口**，全局助手的策略表里是 deny。orb 里的一切都由 agent 控制，不能在 orb 里弹框确认。
+- **`mode`**：`live` = 就地生效；`swap` = 转为一次 `swapOrb`（申请 `state = swapped`，不自动换回）。能就地调整的条件：provider 声明 `capabilities.resize`，前后两种类型都有 CPU 与内存上限，`features` 相同。`swapOrb` 被拒时申请保持 `pending`。
+- **结果**以自动化消息送给申请的线程，正在回合中时为 steer。
+- **自动恢复**：每分钟检查 `applied` 的申请，只在 orb 冻结或停机、并且那次冻结 / 停机晚于生效时刻之后恢复。冻结经静止闸门确认，看的是整台 orb，不是单个线程。占用放不下时保持现在的配置，原因写进 `error`，下一轮再试。连续调整多次时恢复到最初的类型。规格已经是原类型、申请却还是 `applied` 的（恢复途中控制面重启）直接记为 `restored`。不会冻结的 orb 由主人用 `restore` 恢复。
+- 只有 provider 明确报告失败才记 `failed`。结果没写进库、等待超时或控制面重启时，申请留在 `applying`、不通知线程，由每分钟的检查重做（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+
+### provider 任务 `resize`
+
+- 参数 `JobResizeParams{type}`；docker 驱动在 Linux 上以 root 运行、且配置了不止一种类型时声明 `capabilities.resize`。其它驱动不声明。
+- 升配：先看宿主机给不给得了（总核数、总内存；运行中的 orb 还看可用内存够不够新增的部分），不够时任务失败、错误以 `resize_no_capacity: ` 开头并写明差多少，orb 不变。够则先放大 `/tmp`，再 `docker update`；后一步失败时把 `/tmp` 改回去。
+- 降配不能让内核杀掉 orb 里的程序，任何一步不满足都改回原样并以 `resize_busy: …` 失败：
+  1. 运行中的 orb 先观察 3 秒，占用的最高点要放得下，按现在的涨速一分钟内也不能超过；再回收文件缓存。
+  2. 写容器 cgroup 的 `cgroup.freeze` 冻结，重新读占用、缩小 `/tmp`、写 `memory.max`，然后解冻。这几步只碰内核文件，平时几毫秒，不等 docker 命令；进程 1 秒内停不住就放弃。docker 里的容器状态一直是运行中，控制面的 orb 状态也不变。已经冻结的 orb 不另外冻结，结束后仍冻着。
+  3. 再盯 5 秒：`memory.high` 压在留出的余量之下，占用涨过它时内核先减慢程序，争取时间；涨过它，或按这 5 秒的涨速一分钟内会超过，就放回原上限。
+  4. `docker update` 记进 docker，最后才放开 `memory.high`。
+- 占用只算不可回收的部分：进程内存、内存盘里的文件、内核结构、已换出的部分，不算文件缓存。放得下 = 不超过新上限减去余量；余量是新上限的 1/8、最多 2 GiB，留给 agent 自己（线上 98 个 omp 进程的历史峰值比平时平均高 0.4 GiB、最多高 2.1 GiB，2026-12-24）。
+- 缩完之后程序再涨过新上限，仍会被内核结束，这一点挡不住，界面与给 agent 的消息都写明了。
+- 没走完时（放不下、写失败、provider 中途被杀）回到 docker 记着的样子。原来的上限和是否冻结在动手之前就在 docker 的磁盘记录里，第 4 步才改，不另存一份。顺序：
+  1. 仍冻着时写回 `memory.max`，读回确认；写不成就重试 5 秒（link 每 10 秒一次心跳，5 秒内解冻不断线）。
+  2. 改回 `/tmp`；`docker update` 做到一半被取消时，`cpu.max`、`memory.swap.max` 也可能低于记录，一并改回；放开 `memory.high`。
+  3. 最后解冻；本来就由 docker 冻着的不解冻。
+  - 5 秒后上限仍没放回去：留着 `memory.high` 再解冻，不一直冻着；任务失败、由队列重试，三次都失败后面板写明原因与怎么办，不再自动重试。`memory.high` 只减慢程序，不保证挡住：继续增加内存仍可能碰到低上限而被系统结束。调高上限时内核不检查占用，只有 cgroup 正在删除或 provider 没有权限写时才会失败。
+  - 每一步都能重复执行，还原途中再次被杀时下一次从头再来。
+- provider 被杀后重启，先对全部运行中的 orb 做上面的还原，再连控制面、认领任务；持有实例锁（前任确定已经结束）才这样做，拿不到锁时等控制面接受 `hello` 之后再还原。没做完的任务由 `replacesInstanceIds` 立即重排，前任已经写进 docker 的，重做时只是把同样的值再写一遍。
+- 错误以 `resize_` 开头的失败是明确拒绝，任务队列不自动重试。
+- `/tmp` 的上限经 `fspick` / `fsconfig` 直接改，不进容器的命名空间，也不执行容器里的程序。docker 每次启动都按创建时的大小挂 `/tmp`，驱动在启动之后再改回内存的一半。
+- `extra_run_args` 自定义了 `/tmp`，或 orb 是在 `/tmp` 改为内存盘之前建的：只调 CPU 与内存。
 
 ## 停止绑定回合
 

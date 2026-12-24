@@ -44,6 +44,8 @@ var (
 	todoDoneRules = []rule{{30, 10 * time.Minute}, {100, 24 * time.Hour}}
 	// repoAddRules 覆盖 orb 内的 repo.add（键 `<线程>|repo_add`，M53）。
 	repoAddRules = []rule{{6, time.Hour}}
+	// orbResizeRules 覆盖 orb 内的 orb.resize（键 `<线程>|orb_resize`）：每条都要主人处理。
+	orbResizeRules = []rule{{3, time.Hour}}
 	// itemWriteRules 覆盖 Bot 的 item_add / item_update（键 `<对话>|item`，M49）。
 	itemWriteRules = []rule{{60, 10 * time.Minute}}
 	// suggestRules 覆盖 Bot 的 suggest_action（键 `<对话>|suggest`）：失控保护，业务上限在 patrol.Propose。

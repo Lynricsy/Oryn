@@ -99,6 +99,7 @@ type Orbs struct {
 	orbds    map[string]*Orbd
 	// Calls 记录 fake orbd 收到的 ctl 请求方法（按到达顺序）；orbCalls 按 orb 分开记录同样的内容。
 	calls    []string
+	onResize func(orbID, typ string) error
 	orbCalls map[string][]string
 	// wakes 记录 Wake 调用的 orb（按调用顺序）。
 	wakes []string
@@ -1028,6 +1029,29 @@ func (o *Orbs) RunnerOrb(ctx context.Context, providerID string) (orbs.Runner, e
 	_ = json.Unmarshal([]byte(row.Dirs), &r.Dirs)
 	_ = json.Unmarshal([]byte(row.Features), &r.Features)
 	return r, nil
+}
+
+// Pressure 实现 threads.Orbs：替身没有压力采样。
+func (o *Orbs) Pressure(string) []apigen.OrbPressureKind { return nil }
+
+// OnResize 设置 Resize 的行为（nil = 成功）；fn 在改规格之前调用。
+func (o *Orbs) OnResize(fn func(orbID, typ string) error) {
+	o.mu.Lock()
+	o.onResize = fn
+	o.mu.Unlock()
+}
+
+// Resize 实现 threads.Orbs：按 provider 的类型表改 orbs 行的规格。
+func (o *Orbs) Resize(ctx context.Context, orbID, typ string) error {
+	o.mu.Lock()
+	fn := o.onResize
+	o.mu.Unlock()
+	if fn != nil {
+		if err := fn(orbID, typ); err != nil {
+			return err
+		}
+	}
+	return o.st.Q.SetOrbSpec(ctx, db.SetOrbSpecParams{Type: typ, Cpus: 1, MemoryMb: 1024, ID: orbID})
 }
 
 // Features 实现 threads.Orbs：runner 取 runners.features，普通 orb 为 nil（替身的 hello 不带特性）。

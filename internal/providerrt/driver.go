@@ -5,6 +5,7 @@ package providerrt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -44,6 +45,8 @@ type Job struct {
 	SnapshotID string
 	// Network 仅 op=set_network 时有值（none | egress，M30）。
 	Network string
+	// ResizeType 仅 op=resize 时有值：目标类型名。
+	ResizeType string
 }
 
 // Driver 执行任务。实现必须幂等；out 收集输出（只保留尾部上报）。
@@ -106,6 +109,15 @@ func ParseJob(pj apigen.ProviderJob) (Job, error) {
 			return j, fmt.Errorf("set_network network %q 无效", p.Network)
 		}
 		j.Network = string(p.Network)
+	case apigen.Resize:
+		var p apigen.JobResizeParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return j, fmt.Errorf("resize params: %w", err)
+		}
+		if p.Type == "" {
+			return j, errors.New("resize: type 必填")
+		}
+		j.ResizeType = p.Type
 	case apigen.Delete:
 	default:
 		return j, fmt.Errorf("未知 op %q", pj.Op)

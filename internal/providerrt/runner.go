@@ -125,8 +125,15 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.lock = lock
 		defer r.lock.close()
 	}
+	rec, _ := r.Driver.(Recoverer)
+	if rec != nil && r.lock.f != nil {
+		rec.Recover(ctx) // 不等控制面：它不在线时也不能让 orb 一直冻着
+	}
 	if err := r.helloUntilOK(ctx); err != nil {
 		return err
+	}
+	if rec != nil && r.lock.f == nil {
+		rec.Recover(ctx)
 	}
 	// runCtx 控制认领与心跳：外部退出信号或首个终止性错误都会取消它。
 	runCtx, cancelRun := context.WithCancel(ctx)

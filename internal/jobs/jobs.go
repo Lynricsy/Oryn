@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,7 @@ const (
 	OpDelete         = "delete"
 	OpDeleteSnapshot = "delete_snapshot"
 	OpSetNetwork     = "set_network"
+	OpResize         = "resize"
 )
 
 // 任务状态。
@@ -325,7 +327,9 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 		}
 		errPtr = &msg
 	}
-	if !res.OK && int(job.Attempt) < q.MaxAttempts {
+	// resize_ 开头的是 provider 看过现状后的明确拒绝，什么都没变：马上重试只会得到同样的答案，还反复打扰 orb 里的程序
+	refused := job.Op == OpResize && strings.HasPrefix(res.Error, "resize_")
+	if !res.OK && !refused && int(job.Attempt) < q.MaxAttempts {
 		n, err := q.st.Q.RequeueFailedJob(ctx, db.RequeueFailedJobParams{Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen})
 		if err != nil {
 			return err

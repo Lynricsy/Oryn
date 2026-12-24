@@ -1328,6 +1328,21 @@ type OrbRepo struct {
 	CreatedAt int64   `json:"createdAt"`
 }
 
+type OrbResize struct {
+	ID         string  `json:"id"`
+	OrbID      string  `json:"orbId"`
+	ThreadID   string  `json:"threadId"`
+	FromType   string  `json:"fromType"`
+	ToType     string  `json:"toType"`
+	Reason     string  `json:"reason"`
+	State      string  `json:"state"`
+	Error      *string `json:"error"`
+	CreatedAt  int64   `json:"createdAt"`
+	DecidedAt  *int64  `json:"decidedAt"`
+	AppliedAt  *int64  `json:"appliedAt"`
+	FinishedAt *int64  `json:"finishedAt"`
+}
+
 type OrbSample struct {
 	OrbID         string  `json:"orbId"`
 	Ts            int64   `json:"ts"`

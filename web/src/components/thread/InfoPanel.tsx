@@ -100,6 +100,7 @@ import {
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
 import { LinkedReposSection } from "./LinkedReposSection";
+import { PressureNotice, ResizeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
 import {
 	faultyServices,
@@ -945,6 +946,8 @@ function OrbSection({ threadId }: { threadId: string }) {
 				/>
 				<SwapNotice orb={orb} />
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
+				<PressureNotice orb={orb} />
+				<ResizeNotice key={orb.resize?.id} orb={orb} />
 			</InfoBlock>
 			{orb.state !== "deleted" && (
 				<OrbMetricTiles samples={samples} proc={proc} />

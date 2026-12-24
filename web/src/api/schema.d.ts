@@ -2119,6 +2119,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/resize/{resizeId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准或拒绝 agent 换配置的申请
+         * @description 只有主人能决定，全局助手与 agent 不能。批准后 `mode = live` 的就地生效（`applying` → `applied` / `failed`），进程不重启；
+         *     `mode = swap` 的转为一次热换（`swapped`，进度见 `Orb.swap`）。结果会告诉申请的线程。
+         *     不是待批准的申请 → 409 `resize_not_pending`；orb 正在搬迁等暂时不能换 → 与 `swapOrb` 相同的错误，申请保持待批准。
+         */
+        post: operations["decideOrbResize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/resize/{resizeId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 现在就恢复原来的配置，不等 orb 空闲
+         * @description 等待恢复完成再返回。现在的内存或 `/tmp` 占用放不进原配置 → 409 `resize_busy`，配置不变；
+         *     没有已生效的调整 → 409 `resize_not_applied`。
+         */
+        post: operations["restoreOrbResize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace-archives/usage": {
         parameters: {
             query?: never;
@@ -11147,10 +11196,10 @@ export interface components {
          */
         SecretMode: "proxy" | "env";
         /**
-         * @description `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+         * @description `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
          * @enum {string}
          */
-        JobOp: "spawn" | "pause" | "snapshot" | "delete" | "delete_snapshot" | "set_network";
+        JobOp: "spawn" | "pause" | "snapshot" | "delete" | "delete_snapshot" | "set_network" | "resize";
         /** @enum {string} */
         JobState: "queued" | "claimed" | "succeeded" | "failed";
         /**
@@ -16591,6 +16640,8 @@ export interface components {
             offlineFs?: boolean;
             /** @description M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false） */
             sandbox?: boolean;
+            /** @description 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false） */
+            resize?: boolean;
         };
         Provider: {
             id: components["schemas"]["ProviderId"];
@@ -17659,6 +17710,10 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
+            /** @description agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略 */
+            resize?: components["schemas"]["OrbResize"];
+            /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -17694,6 +17749,41 @@ export interface components {
             lastActiveAt?: components["schemas"]["TimestampMs"];
             /** @description 这块屏的桌面镜像（形态与 `Orb.desktop` 相同，`proxy` 只在 `main` 上给出）；未上报过时省略 */
             desktop?: components["schemas"]["OrbDesktop"];
+        };
+        /** @description `rsz_<ulid>`（agent 换配置的申请） */
+        OrbResizeId: string;
+        /**
+         * @description `pending` 等主人决定；`applying` 已批准、正在调整；`applied` 已生效，整台 orb 空闲且占用放得下时自动恢复。
+         *     终态：`declined`、`cancelled`（orb 已换掉或删除）、`failed`、`restored`、`superseded`（被下一次调整接替，恢复时回到最初的配置）、
+         *     `swapped`（改为热换，不自动恢复）。
+         * @enum {string}
+         */
+        OrbResizeState: "pending" | "applying" | "applied" | "declined" | "cancelled" | "failed" | "restored" | "superseded" | "swapped";
+        OrbResizeDecisionRequest: {
+            /** @enum {string} */
+            decision: "approve" | "decline";
+        };
+        /** @description agent 换配置的一次申请 */
+        OrbResize: {
+            id: components["schemas"]["OrbResizeId"];
+            orbId: components["schemas"]["OrbId"];
+            /** @description 提出申请的线程 */
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 申请前的类型；恢复时回到它 */
+            fromType: string;
+            toType: string;
+            /** @description agent 写的理由，未经核实 */
+            reason: string;
+            state: components["schemas"]["OrbResizeState"];
+            /**
+             * @description `live` = 就地生效，不打断进程；`swap` = 要换一台 orb：等当前回合结束，后台进程会停，`/tmp` 会清空
+             * @enum {string}
+             */
+            mode: "live" | "swap";
+            /** @description `failed` 的原因；`applied` 时为上次没能自动恢复的原因 */
+            error?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            appliedAt?: components["schemas"]["TimestampMs"];
         };
         /** @description `swp_<ulid>`（M37 orb 搬迁） */
         SwapOpId: string;
@@ -18299,7 +18389,15 @@ export interface components {
             netRxBytes: number;
             /** Format: int64 */
             netTxBytes: number;
+            /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
         };
+        /**
+         * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+         *     `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
+         * @enum {string}
+         */
+        OrbPressureKind: "cpu" | "memory" | "tmp" | "disk";
         OrbProcessOwner: {
             /**
              * @description 受管服务、Core 主进程、Core 后台子进程、终端、其他
@@ -18735,7 +18833,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）；`search_history` 是 Space 协调者搜历史消息（M56），`summary` 是脱敏后的查询词
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes" | "search_history";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes" | "search_history" | "resize_orb";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -21357,6 +21455,13 @@ export interface components {
         JobNetworkParams: {
             network: components["schemas"]["SandboxNetwork"];
         };
+        /**
+         * @description `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+         *     错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+         */
+        JobResizeParams: {
+            type: string;
+        };
         JobPauseParams: {
             mode: components["schemas"]["PauseMode"];
         };
@@ -21556,6 +21661,7 @@ export interface components {
          *     `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
          *     `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
          *     控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+         *     `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
          *     `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
          *     转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
          *     结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -21580,7 +21686,7 @@ export interface components {
          *     只在 orbd 内用于经 CDP 填表，不回给 agent。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -21943,6 +22049,22 @@ export interface components {
         };
         LinkCtlFollowAddResult: {
             topicId: string;
+        };
+        /**
+         * @description orbd→orynd：为调用方线程所在的 orb 申请换成类型 `type`，等主人批准。省略 `type` = 只列出可选的配置。
+         *     每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
+         *     每线程 3 条 / 小时，超出 → `rate_limited`。
+         */
+        LinkCtlOrbResizeParams: {
+            threadId: components["schemas"]["ThreadId"];
+            type?: string;
+            reason?: string;
+        };
+        LinkCtlOrbResizeResult: {
+            /** @description 现在的类型 */
+            current: string;
+            types: components["schemas"]["OrbType"][];
+            resize?: components["schemas"]["OrbResize"];
         };
         /** @description orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。 */
         LinkCtlTodoListParams: {
@@ -26183,6 +26305,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideOrbResize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbResizeDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbResize"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreOrbResize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已恢复（`state = restored`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbResize"];
                 };
             };
             default: components["responses"]["Error"];
