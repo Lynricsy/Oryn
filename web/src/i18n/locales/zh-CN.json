@@ -818,6 +818,8 @@
 	"waiting": {
 		"title_one": "{{count}} 条消息还没送出，会继续发送",
 		"title_other": "{{count}} 条消息还没送出，会继续发送",
+		"kept_one": "{{count}} 条消息已保留，点「重试」后继续发送",
+		"kept_other": "{{count}} 条消息已保留，点「重试」后按顺序继续发送",
 		"dispatched": "[助手派来]",
 		"noText": "（只有附件）",
 		"more_one": "另有 {{count}} 条",
@@ -1242,6 +1244,7 @@
 	},
 	"thread": {
 		"agentExited": "agent 已退出，等待重启…",
+		"agentStopped": "agent 已退出。没有自动恢复的话，发送消息会重新启动它。",
 		"archive": "归档",
 		"clickToRename": "点击改名",
 		"color": "颜色",
@@ -4552,6 +4555,7 @@
 		"missingHint": "新 orb 不会自动安装依赖；可以新开一个线程，让 agent 在后台调查仓库并写出 .oryn/setup。",
 		"orbFailed": "orb 启动失败",
 		"agentFailed": "agent 没能启动",
+		"agentFailedHint": "它还没准备好就退出了，或者没能运行起来。可以重试。",
 		"noReason": "未给出原因",
 		"askFix": "新开线程修复",
 		"askOptimize": "新开线程优化",

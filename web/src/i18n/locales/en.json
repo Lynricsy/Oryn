@@ -818,6 +818,8 @@
 	"waiting": {
 		"title_one": "{{count}} message hasn't been sent yet and will still be sent",
 		"title_other": "{{count}} messages haven't been sent yet and will still be sent",
+		"kept_one": "{{count}} message is kept. Press Retry to send it",
+		"kept_other": "{{count}} messages are kept. Press Retry to send them in order",
 		"dispatched": "[from the assistant]",
 		"noText": "(attachments only)",
 		"more_one": "and {{count}} more",
@@ -1242,6 +1244,7 @@
 	},
 	"thread": {
 		"agentExited": "Agent exited, waiting for restart…",
+		"agentStopped": "The agent exited. If it doesn't come back on its own, send a message to start it again.",
 		"archive": "Archive",
 		"clickToRename": "Click to rename",
 		"color": "Color",
@@ -4552,6 +4555,7 @@
 		"missingHint": "New orbs won't install dependencies automatically; a new thread can have the agent inspect the repo and write .oryn/setup in the background.",
 		"orbFailed": "The orb failed to start",
 		"agentFailed": "The agent failed to start",
+		"agentFailedHint": "It quit before it was ready, or couldn't run at all. You can retry.",
 		"noReason": "No reason given",
 		"askFix": "Fix in a new thread",
 		"askOptimize": "Optimize in a new thread",
