@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -87,9 +88,33 @@ func TestDockerRealResize(t *testing.T) {
 	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
 	assert.Equal(t, large, state())
 	sh("rm /dev/shm/big")
+
+	// 程序自己占着内存（tail 把输入都留在内存里等结尾）：放不下时不缩、不杀程序；放得下时缩小，程序与页缓存之外的数据都在
+	hold := func(mib string) (alive func() bool, kill func()) {
+		t.Helper()
+		sh("(sh -c '(head -c " + mib + "m /dev/zero; exec sleep 600) | exec tail -c " + mib + "m >/dev/null' >/dev/null 2>&1 &)")
+		used := func() bool {
+			return sh(`awk '/^anon /{print ($2 > `+mib+`*1048576)}' /sys/fs/cgroup/memory.stat`) == "1"
+		}
+		require.Eventually(t, used, 30*time.Second, 200*time.Millisecond)
+		return used, func() { sh("pkill -x tail; while pgrep -x tail >/dev/null; do sleep 0.1; done") }
+	}
+	alive, kill := hold("400")
+	assert.ErrorContains(t, resize("small"), ResizeBusy, "运行中")
+	freeze()
+	assert.ErrorContains(t, resize("small"), ResizeBusy, "冻结时")
+	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
+	assert.Equal(t, large, state())
+	assert.True(t, alive(), "解冻后程序还在")
+	kill()
+
+	alive, _ = hold("300")
+	sh("dd if=/dev/zero of=/var/tmp/cache bs=1M count=500 status=none") // 页缓存可以回收，不挡缩小
 	freeze()
 	require.NoError(t, resize("small"))
 	require.NoError(t, execErr(d, ctx, spawn, newTailBuffer(1<<16)))
 	assert.Equal(t, small, state())
+	assert.True(t, alive(), "缩小并解冻后程序还在")
 	assert.Equal(t, since, started())
+	assert.Equal(t, "0", sh(`awk '/^oom_kill /{print $2}' /sys/fs/cgroup/memory.events`), "没有程序被杀")
 }

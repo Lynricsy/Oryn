@@ -190,7 +190,7 @@ func (d *Docker) memoryFits(st dockerResizeState, mem int64) error {
 		used += n
 	}
 	if limit := mem / 100 * resizeMemPercent; used > limit {
-		return fmt.Errorf("%s: 不可回收的内存有 %d MiB，超过 %d MiB", ResizeBusy, used>>20, limit>>20)
+		return fmt.Errorf("%s: 程序和内存盘占着 %d MiB 内存，缩到 %d MiB 要先降到 %d MiB 以下", ResizeBusy, used>>20, mem>>20, limit>>20)
 	}
 	return nil
 }

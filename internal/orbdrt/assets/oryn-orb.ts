@@ -2658,7 +2658,7 @@ function registerOrbResize(pi: ExtensionAPI) {
 						const swap = isObject(res.resize) && res.resize.mode === "swap";
 						return textResult(
 							`已向主人申请换成 ${type}，等主人决定，结果会作为消息告诉你。` +
-								(swap ? "这次需要换一台机器：批准后会等当前回合结束，后台进程会停，/tmp 会清空。" : "批准后就地生效，进程不会重启。") +
+								(swap ? "这次需要换一台机器：批准后会等当前回合结束，后台进程会停，/tmp 会清空。" : "批准后就地生效，进程不会重启；这台 orb 冻结或停机后会自动恢复原来的配置。") +
 								"继续手头的工作，不要等待，也不要重复申请。",
 						);
 					}

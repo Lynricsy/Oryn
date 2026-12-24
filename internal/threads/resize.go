@@ -186,9 +186,9 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 		return
 	}
 	// 接替上一次还没恢复的调整：恢复时回到最初的类型
+	base := row.FromType
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		prev, err := q.GetAppliedOrbResize(ctx, row.OrbID)
-		base := row.FromType
 		switch {
 		case err == nil:
 			base = prev.FromType
@@ -217,7 +217,11 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 		return
 	}
 	s.publishOrbs(ctx, row.OrbID)
-	s.tellResize(ctx, row.ThreadID, "主人同意了，这台 orb 已换成 "+row.ToType+"，进程没有重启。继续手头的工作；整台 orb 空闲之后会自动恢复原来的配置，用完及时清理 /tmp 与后台进程。")
+	note := "主人同意了，这台 orb 已换成 " + row.ToType + "，进程没有重启。继续手头的工作"
+	if base != row.ToType {
+		note += "；这台 orb 冻结或停机后会自动恢复成 " + base + "，内存或 /tmp 的占用放不下时不恢复。用完及时清理 /tmp 与后台进程，之后还需要更大的配置就再申请"
+	}
+	s.tellResize(ctx, row.ThreadID, note+"。")
 }
 
 // RestoreResize 立即恢复原来的配置（主人主动要求）。
