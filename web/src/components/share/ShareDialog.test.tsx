@@ -46,6 +46,7 @@ function share(id: string, mode: ThreadShare["mode"]): ThreadShare {
 			recordedFrom: 1_000,
 			oldContent: false,
 			lostKeys: 0,
+			needsConfirm: false,
 		},
 	};
 }
@@ -94,9 +95,14 @@ function setup({
 			if (u.pathname === `/api/v1/threads/${TID}/shares`) {
 				const body = (await input.json()) as Record<string, unknown>;
 				posts.push(body);
-				if (findings && body.acknowledgeFindings !== true)
+				if (findings && body.reveal === true && body.ackToken !== "t2")
 					return Response.json(
-						{ code: "secrets_found", message: "x", scan },
+						{
+							code: "secrets_found",
+							message: "x",
+							scan,
+							ackToken: body.ackToken === "t1" ? "t2" : "t1",
+						},
 						{ status: 409 },
 					);
 				const created = share("bbbb", "snapshot");
@@ -139,6 +145,11 @@ function setup({
 const createButton = () =>
 	screen.getByRole("button", { name: T("share.dialog.create") });
 
+const chooseReveal = () =>
+	fireEvent.click(
+		screen.getByRole("radio", { name: new RegExp(T("share.reveal.on")) }),
+	);
+
 beforeEach(() => {
 	writeText = vi.fn(async (_text: string) => {});
 	Object.defineProperty(navigator, "clipboard", {
@@ -151,14 +162,14 @@ afterEach(() => {
 });
 
 describe("ShareDialog", () => {
-	it("无命中：直接创建，新链接置顶并自动复制", async () => {
-		setup({ findings: false });
+	it("缺省遮住密钥：点一次就建好，新链接置顶并自动复制", async () => {
+		setup({ findings: true });
 		expect(
 			await screen.findByTitle(share("aaaa", "live").url),
 		).toBeInTheDocument();
 		fireEvent.click(createButton());
 		await waitFor(() => expect(posts).toHaveLength(1));
-		expect(posts[0]).toEqual({ mode: "snapshot", acknowledgeFindings: false });
+		expect(posts[0]).toEqual({ mode: "snapshot", reveal: false });
 		const created = share("bbbb", "snapshot").url;
 		await waitFor(() => expect(writeText).toHaveBeenCalledWith(created));
 		const rows = screen
@@ -172,7 +183,9 @@ describe("ShareDialog", () => {
 
 	it("选实时模式时按 live 创建", async () => {
 		setup({ findings: false });
-		fireEvent.click(screen.getByRole("radio", { checked: false }));
+		fireEvent.click(
+			screen.getByRole("radio", { name: new RegExp(T("share.mode.live")) }),
+		);
 		fireEvent.click(createButton());
 		await waitFor(() => expect(posts).toHaveLength(1));
 		expect(posts[0]).toMatchObject({ mode: "live" });
@@ -185,28 +198,42 @@ describe("ShareDialog", () => {
 		);
 	});
 
-	it("有命中：列出命中项，勾选确认后带 acknowledgeFindings 重发", async () => {
+	it("选公开原文：先列清单，带令牌确认；期间出现新的就再列一次", async () => {
 		setup({ findings: true });
+		fireEvent.click(
+			screen.getByRole("radio", { name: new RegExp(T("share.reveal.on")) }),
+		);
 		fireEvent.click(createButton());
 		expect(
-			await screen.findByText(T("share.findings.title", { n: 2 })),
+			await screen.findByText(T("share.reveal.title")),
 		).toBeInTheDocument();
 		expect(screen.getByText(T("share.rule.api_key_sk"))).toBeInTheDocument();
 		expect(screen.getByText("sk-t…23")).toBeInTheDocument();
 		expect(screen.getByText("bash")).toBeInTheDocument();
-		const anyway = screen.getByRole("button", {
-			name: T("share.findings.createAnyway"),
-		});
-		expect(anyway).toBeDisabled();
-		fireEvent.click(screen.getByRole("checkbox"));
-		expect(anyway).toBeEnabled();
-		fireEvent.click(anyway);
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		const confirm = () =>
+			fireEvent.click(
+				screen.getByRole("button", { name: T("share.reveal.confirm") }),
+			);
+		confirm();
 		await waitFor(() => expect(posts).toHaveLength(2));
-		expect(posts[1]).toEqual({ mode: "snapshot", acknowledgeFindings: true });
+		await waitFor(() =>
+			expect(
+				screen.getByRole("button", { name: T("share.reveal.confirm") }),
+			).toBeEnabled(),
+		);
+		expect(writeText).not.toHaveBeenCalled();
+		confirm();
+		await waitFor(() => expect(posts).toHaveLength(3));
+		expect(posts.map((p) => p.ackToken)).toEqual([undefined, "t1", "t2"]);
 		await waitFor(() =>
 			expect(screen.queryByTestId("share-findings")).toBeNull(),
 		);
 		expect(writeText).toHaveBeenCalledWith(share("bbbb", "snapshot").url);
+		// 建好后回到缺省：下一个分享不会沿用公开原文
+		expect(
+			screen.getByRole("radio", { name: new RegExp(T("share.reveal.off")) }),
+		).toBeChecked();
 	});
 
 	it("撤销要点两次", async () => {
@@ -255,6 +282,7 @@ describe("ShareDialog", () => {
 	it("命中项写明所在条目；「定位」找到就关闭对话框，找不到就地说明", async () => {
 		const onClose = vi.fn();
 		setup({ findings: true, onClose });
+		chooseReveal();
 		fireEvent.click(createButton());
 		expect(
 			await screen.findByText(T("share.findings.where", { seq: 3 })),
@@ -283,6 +311,7 @@ describe("ShareDialog", () => {
 		// 线程页只加载了 seq > 5 的条目
 		getThreadStore(TID).setState({ windowStart: 5 });
 		setup({ findings: true, onClose });
+		chooseReveal();
 		fireEvent.click(createButton());
 		const locate = await screen.findByRole("button", {
 			name: T("share.findings.locate"),
@@ -328,6 +357,7 @@ describe("ShareDialog", () => {
 				truncated: false,
 			},
 		});
+		chooseReveal();
 		fireEvent.click(createButton());
 		expect(
 			await screen.findByText(T("share.findings.inTitle")),

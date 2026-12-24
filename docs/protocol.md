@@ -435,7 +435,7 @@ Sec-Fetch-Site 不存在：
 |方法与路径|operationId|参数 / 请求体|响应|
 |---|---|---|---|
 |`GET /api/v1/threads/{id}/shares`|`listThreadShares`|—|`ThreadShareList{shares}`|
-|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, acknowledgeFindings?}`|`201 ThreadShare`；扫描有命中且未确认 → `409 ShareScanConflict{code:"secrets_found", message, scan}`|
+|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, reveal?, ackToken?}`|`201 ThreadShare`；`reveal` 且有值还没看过 → `409 ShareScanConflict{code:"secrets_found", message, scan, ackToken}`|
 |`GET /api/v1/shares`|`listShares`|—|`ShareOverview{shares, files}`|
 |`DELETE /api/v1/shares/{id}`|`revokeShare`|—|`204`|
 |`POST /api/v1/attachments/{id}/publish`|`publishAttachment`|—|`PublishedFile`（幂等：已发布则返回现有）|
@@ -462,7 +462,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 创建时确认过的命中数。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -503,7 +503,10 @@ Sec-Fetch-Site 不存在：
 - 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
 - 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
 - 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
-- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- 缺省一律遮住，创建不需要确认。主人选 `reveal`（按原文公开）时先回 409 清单与 `ackToken`；令牌是列出的值的带密钥摘要加签名，不含原文，绑定线程（新建）或分享（已有）。带回令牌时服务端重新扫描，出现令牌里没有的值就再回 409，只列新值所在的条目。放行的只有看过的值（`thread_share_allowed` 存摘要），包括它们之后再出现的地方；换掉后的新值、之后出现的其他密钥、扫描没有列出的写法仍然遮。只对这一个分享生效；协调者不能选 `reveal`。
+- `POST /api/v1/shares/{id}/reveal` 对已有分享走同样的流程，链接不变；`DELETE` 改回全部遮住，开着的页面立即收到 `transcript.reset`，曾按原文公开的处数计入 `exposed`。
+- `0179` 之前建的分享只记了命中处数，没有记下当时确认的是哪些：升级后全部遮住（`protection.needsConfirm`），通知主人一次，由他重新确认。判断依据是 `protected_from` 晚于 `created_at` 且 `allow_pending` 不是 2。
+- 建分享（两种选择都是）、导出、发布 artifact 之前读不到保存的密钥（含任一条解不开）→ 503 `secrets_unreadable`，`message` 是原因；跟随发布停在旧版本，每分钟再试。
 - `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
 - 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
 
@@ -577,6 +580,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
 |`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
+|`secrets_unreadable`（保存的密钥读不出来，没法检查，先停下）|503|`createThreadShare`、`revealShare`、`exportThread`、`publishArtifact`|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
