@@ -34,6 +34,7 @@ import (
 	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 主人给真实子 agent 发了带图的插话、它还没读到时又打了码（threads/withheld_subagent.go）：真实控制面、orbd 与 omp，模型端是假的。
@@ -482,7 +483,11 @@ func (r *steerRig) cmd(frame map[string]any) map[string]any {
 	r.t.Helper()
 	b, _ := json.Marshal(frame)
 	ch := make(chan json.RawMessage, 1)
-	require.NoError(r.t, r.srv.Threads.Command(context.Background(), r.id, b, func(b json.RawMessage) { ch <- b }))
+	err := r.srv.Threads.Command(context.Background(), r.id, b, func(b json.RawMessage) { ch <- b })
+	if te := (*threads.Error)(nil); errors.As(err, &te) { // 控制面当场拒绝，与 Core 拒绝同样看待
+		return map[string]any{"success": false, "code": te.Code, "error": te.Message}
+	}
+	require.NoError(r.t, err)
 	select {
 	case b := <-ch:
 		var m map[string]any
