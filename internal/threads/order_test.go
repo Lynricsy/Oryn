@@ -11,8 +11,10 @@ import (
 )
 
 // lanes 取走写给 agent 的用户消息，按写出的先后列成「正文 → 方式」。
-func lanes(a *agentConn) (out []string) {
-	for _, fr := range sent(a) {
+func lanes(a *agentConn) []string { return lanesOf(sent(a)) }
+
+func lanesOf(frames []string) (out []string) {
+	for _, fr := range frames {
 		var m struct{ Type, Message, StreamingBehavior string }
 		if json.Unmarshal([]byte(fr), &m) != nil || m.Message == "" {
 			continue
@@ -121,4 +123,65 @@ func TestLaneRedecidedForNextProcess(t *testing.T) {
 	got := lanes(b)
 	require.Len(t, got, 2)
 	assert.Equal(t, []string{"派活一 steer", "派活二 steer"}, got)
+}
+
+// 派来的在等作答时排到了后面，提问答完后主人发的不必跟着它排。
+func TestLaneFollowsOwnSideOnly(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := fakeAgent(64)
+	attach(th, a, apigen.AgentStatusReady)
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, `{"type":"extension_ui_request","id":"ui-1","method":"select","title":"t","options":["a","b"]}`)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "派活", Steer: true, InOrder: true}, nil)
+	require.NoError(t, err)
+	require.NoError(t, f.answer(th, "answer-key-1", `{"type":"extension_ui_response","id":"ui-1","value":"a"}`))
+	th.mu.Lock()
+	require.Empty(t, th.live.PendingUIIDs())
+	th.mu.Unlock()
+	f.sendKeyed(th.id, "side-key-1", promptText("主人"), noReply)
+	assert.Equal(t, []string{"派活 followUp", "主人 steer"}, lanes(a))
+}
+
+// 等作答时排到后面、agent 已经收下的一条，控制面重启后仍不被同一方后来的越过。
+func TestLaneSurvivesRestart(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	a := onProc(th, "bootA.1")
+	msg := func(f *fixture, text string) {
+		_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: text, Steer: true, InOrder: true}, nil)
+		require.NoError(t, err)
+	}
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, `{"type":"extension_ui_request","id":"ui-1","method":"select","title":"t","options":["a","b"]}`)
+	msg(f, "派活一")
+	frames := sent(a)
+	require.Equal(t, []string{"派活一 followUp"}, lanesOf(frames))
+	f.respond(th, frames[len(frames)-1], true, `{"agentInvoked":true}`)
+
+	f2 := f.restart()
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a2 := onProc(th2, "bootA.1", f2.s)
+	f2.frame(th2, `{"type":"agent_start"}`)
+	msg(f2, "派活二")
+	f2.sendKeyed(th.id, "again-key-1", promptText("分享"), noReply)
+	assert.Equal(t, []string{"派活二 followUp", "分享 steer"}, lanes(a2), "主人的不跟着派来的排")
+}
+
+// 控制面重启后提问由 orbd 重放，还没同步到运行中：续投的、新来的都不撤掉它。
+func TestLaneWithReplayedAsk(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateIdle)
+	onProc(th, "bootA.1")
+	f2 := f.restart()
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a2 := onProc(th2, "bootA.1", f2.s)
+	f2.frame(th2, `{"type":"extension_ui_request","id":"ui-1","method":"select","title":"t","options":["a","b"]}`)
+	th2.mu.Lock()
+	require.False(t, th2.live.working)
+	th2.mu.Unlock()
+	f2.sendKeyed(th.id, "replay-key-1", promptText("分享"), noReply)
+	assert.Equal(t, []string{"分享 followUp"}, lanes(a2))
 }

@@ -1741,7 +1741,8 @@ const agentStreamBusy = "agent stream busy"
 // 插进那个回合，与忙时直接发的一样。Core 总是先交插话、再交排队的，这样同一个人连发的几条才在同一条队里、先后不变。空闲时两种写法
 // 都开始新的回合。agent 在等主人作答时插话会撤掉那个提问，改为排在后面；它还没轮到时，同一方后来的也跟着排，不越过它。调用方持有 t.mu。
 func (t *thread) laneLocked(p *pendingCmd) string {
-	tail := t.live.working && slices.ContainsFunc(t.live.PendingUIIDs(), func(id string) bool { return !isHostCard(t.hostUI, id) })
+	// 不看 live.working：控制面重启后提问先由 orbd 重放，过一会儿才同步到运行中
+	tail := slices.ContainsFunc(t.live.PendingUIIDs(), func(id string) bool { return !isHostCard(t.hostUI, id) })
 	if p != nil {
 		tail = tail || t.tailLocked(p.origin)
 		if p.send != nil {

@@ -579,6 +579,13 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
 			replayed: m.Key == firstSendKey && t.first != nil && t.first.written}
+		if m.State == sendAccepted && typ == "prompt" {
+			// 上一个进程把它排在哪条队里没有记下：没写明方式的一律当作排在后面，同一方之后发的跟着排，不会越过它
+			var f struct {
+				StreamingBehavior string `json:"streamingBehavior"`
+			}
+			r.tail = json.Unmarshal(m.Frame, &f) == nil && f.StreamingBehavior == ""
+		}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))

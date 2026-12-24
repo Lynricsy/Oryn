@@ -370,3 +370,27 @@ func TestE2EOrderShareDuringAskRealOmp(t *testing.T) {
 		})
 	}
 }
+
+// 等作答时派来的一条排在后面；控制面重启、主人答完、回合还在跑时又派来一条：不越过先派的。
+func TestE2EOrderAskThenRestartRealOmp(t *testing.T) {
+	r := newResendRig(t)
+	r.llm.script = map[string]runCall{"quiz": {"ask", map[string]any{"i": "x", "html": `<form><fieldset><legend>Q</legend><label><input type="radio" name="a" value="x"> X</label></fieldset></form>`}}}
+	r.create()
+	r.idle(r.id)
+	require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"prompt","message":"RUN-quiz"}`), func(json.RawMessage) {}))
+	r.waitThread(r.id, 60*time.Second, func(v threadView) bool { return v.State == "awaiting_input" })
+	deliver := func(m string, n int) {
+		_, err := r.srv.Threads.Deliver(context.Background(), r.id, threads.AutoMessage{Text: m, Steer: true, InOrder: true}, nil)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return r.queued("ar-") == n }, 60*time.Second, 50*time.Millisecond)
+	}
+	deliver("ar-1", 1)
+	r.restart()
+	ws := r.dialRaw()
+	ws.send(map[string]any{"type": "sub", "threadId": r.id, "afterSeq": 0})
+	ws.answerAsk(r.id)
+	r.ranAndHeld("quiz") // 答完了，回合停在模型端
+	deliver("ar-2", 2)
+	close(r.llm.gate("quiz"))
+	assertOrder(t, r.stack, r.id, "ar-", orderCase{}, []string{"ar-1", "ar-2"})
+}
