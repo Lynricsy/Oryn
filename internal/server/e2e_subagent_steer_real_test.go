@@ -293,7 +293,9 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	words := subs
 	subs = strings.TrimSuffix(subs, " BUSY")
 	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
-	srv := httptest.NewServer(r.llm)
+	sc := &scene{}
+	keepScene(t, s, sc, func() string { return r.id })
+	srv := httptest.NewServer(sc.watch(r.llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	run := "sh -c 'echo $$ > \"$0.pid\"; exec " + omp + " \"$@\"' \"$0\" \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	env := "export OMP_NO_WEBP=1 PI_NATIVES_DIR='" + nativesDir(omp) + "'\n"
@@ -319,13 +321,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	r.id = created.Thread.ID
 	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	for _, n := range strings.Split(subs, ",") {
-		ok := assert.Eventually(t, func() bool { return r.llm.started(n) }, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
-		if !ok {
-			for _, pid := range pidsUnder(filepath.Dir(t.TempDir()) + "/") {
-				t.Log(procState(pid))
-			}
-			t.FailNow()
-		}
+		require.Eventually(t, func() bool { return r.llm.started(n) }, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
 	}
 	if busy {
 		require.Eventually(t, func() bool { return r.llm.started("(main)") }, 60*time.Second, 10*time.Millisecond, "主会话没有停在半途")

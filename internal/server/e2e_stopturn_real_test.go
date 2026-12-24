@@ -112,7 +112,9 @@ func newStopRig(t *testing.T) *stopRig {
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
-	srv := httptest.NewServer(r.llm)
+	sc := &scene{}
+	keepScene(t, s, sc, func() string { return r.id })
+	srv := httptest.NewServer(sc.watch(r.llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	// 图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")

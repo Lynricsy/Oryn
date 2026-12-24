@@ -123,7 +123,9 @@ func newResendRig(t *testing.T) *resendRig {
 	dir := t.TempDir()
 	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"),
 		llm: &runLLM{file: filepath.Join(dir, "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}}
-	srv := httptest.NewServer(r.llm)
+	sc := &scene{}
+	keepScene(t, s, sc, func() string { return r.id })
+	srv := httptest.NewServer(sc.watch(r.llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	wrap := filepath.Join(dir, "omp")
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+
