@@ -445,52 +445,51 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 			<Skipped item={item} />
 			<ErrorText error={restore.error ?? remove.error} />
 			<div className="flex flex-wrap items-center gap-1.5">
-				{waiting(item) && !back && !stuck && (
-					<>
-						{result?.state === "choose" ? (
-							<>
-								{result.inPlace && (
-									<Button
-										size="sm"
-										variant="primary"
-										title={t("keptCode.inPlaceHint")}
-										disabled={busy}
-										onClick={() => restore.mutate("in_place")}
-									>
-										{t("keptCode.inPlace")}
-									</Button>
-								)}
+				{waiting(item) &&
+					!back &&
+					!stuck &&
+					(result?.state === "choose" ? (
+						<>
+							{result.inPlace && (
 								<Button
 									size="sm"
-									variant={result.inPlace ? undefined : "primary"}
-									title={t("keptCode.branchHint")}
+									variant="primary"
+									title={t("keptCode.inPlaceHint")}
 									disabled={busy}
-									onClick={() => restore.mutate("branch")}
+									onClick={() => restore.mutate("in_place")}
 								>
-									{t("keptCode.branch")}
+									{t("keptCode.inPlace")}
 								</Button>
-								{!restore.data?.patch && (
-									<Button
-										size="sm"
-										disabled={busy}
-										onClick={() => restore.mutate("auto")}
-									>
-										{t("keptCode.compare")}
-									</Button>
-								)}
-							</>
-						) : (
+							)}
 							<Button
 								size="sm"
-								variant="primary"
+								variant={result.inPlace ? undefined : "primary"}
+								title={t("keptCode.branchHint")}
 								disabled={busy}
-								onClick={() => restore.mutate("auto")}
+								onClick={() => restore.mutate("branch")}
 							>
-								{t(result ? "keptCode.retry" : "keptCode.putBack")}
+								{t("keptCode.branch")}
 							</Button>
-						)}
-					</>
-				)}
+							{!restore.data?.patch && (
+								<Button
+									size="sm"
+									disabled={busy}
+									onClick={() => restore.mutate("auto")}
+								>
+									{t("keptCode.compare")}
+								</Button>
+							)}
+						</>
+					) : (
+						<Button
+							size="sm"
+							variant="primary"
+							disabled={busy}
+							onClick={() => restore.mutate("auto")}
+						>
+							{t(result ? "keptCode.retry" : "keptCode.putBack")}
+						</Button>
+					))}
 				{restore.isPending && <Spinner size={12} />}
 				<Button
 					size="sm"
