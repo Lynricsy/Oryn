@@ -1898,6 +1898,27 @@ func (e ChatSecretScope) Valid() bool {
 	}
 }
 
+// Defines values for ComposerImageHistoryHistory.
+const (
+	ComposerImageHistoryHistoryMaybe ComposerImageHistoryHistory = "maybe"
+	ComposerImageHistoryHistoryNone  ComposerImageHistoryHistory = "none"
+	ComposerImageHistoryHistorySent  ComposerImageHistoryHistory = "sent"
+)
+
+// Valid indicates whether the value is a known member of the ComposerImageHistoryHistory enum.
+func (e ComposerImageHistoryHistory) Valid() bool {
+	switch e {
+	case ComposerImageHistoryHistoryMaybe:
+		return true
+	case ComposerImageHistoryHistoryNone:
+		return true
+	case ComposerImageHistoryHistorySent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComposerPrefsDefaultTarget.
 const (
 	ComposerPrefsDefaultTargetAssistant ComposerPrefsDefaultTarget = "assistant"
@@ -2714,6 +2735,24 @@ func (e IntakeTargetPool) Valid() bool {
 	case IntakeTargetPoolAttachments:
 		return true
 	case IntakeTargetPoolLibrary:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobErrorCode.
+const (
+	OrbLost        JobErrorCode = "orb_lost"
+	OrbUnavailable JobErrorCode = "orb_unavailable"
+)
+
+// Valid indicates whether the value is a known member of the JobErrorCode enum.
+func (e JobErrorCode) Valid() bool {
+	switch e {
+	case OrbLost:
+		return true
+	case OrbUnavailable:
 		return true
 	default:
 		return false
@@ -4223,6 +4262,24 @@ func (e OrbKind) Valid() bool {
 	case OrbKindOrb:
 		return true
 	case OrbKindRunner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbMissingKind.
+const (
+	OrbMissingKindLost        OrbMissingKind = "lost"
+	OrbMissingKindUnavailable OrbMissingKind = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the OrbMissingKind enum.
+func (e OrbMissingKind) Valid() bool {
+	switch e {
+	case OrbMissingKindLost:
+		return true
+	case OrbMissingKindUnavailable:
 		return true
 	default:
 		return false
@@ -6392,6 +6449,7 @@ const (
 	ImageMissing      ThreadErrorCause = "image_missing"
 	ImagePullDenied   ThreadErrorCause = "image_pull_denied"
 	InvalidParams     ThreadErrorCause = "invalid_params"
+	MachineLost       ThreadErrorCause = "machine_lost"
 	OrbConnectTimeout ThreadErrorCause = "orb_connect_timeout"
 	ProviderCommand   ThreadErrorCause = "provider_command"
 	Unknown           ThreadErrorCause = "unknown"
@@ -6413,6 +6471,8 @@ func (e ThreadErrorCause) Valid() bool {
 	case ImagePullDenied:
 		return true
 	case InvalidParams:
+		return true
+	case MachineLost:
 		return true
 	case OrbConnectTimeout:
 		return true
@@ -9689,8 +9749,12 @@ type ArtifactPublishRequest struct {
 	// AcknowledgeFindings 确认密钥扫描的命中后仍然发布
 	AcknowledgeFindings *bool `json:"acknowledgeFindings,omitempty"`
 
-	// Follow 缺省：新建时为 true，更新时不变
+	// Follow 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变
 	Follow *bool `json:"follow,omitempty"`
+
+	// Revision 给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+	// 取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
+	Revision *string `json:"revision,omitempty"`
 
 	// Version 缺省：新建时为最新版本，更新时不变
 	Version *int `json:"version,omitempty"`
@@ -12267,13 +12331,16 @@ type ComposerDraft struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 type ComposerDraftClaim struct {
 	Device string `json:"device"`
 
 	// Edited 发出前是否有尚未保存的修改
-	Edited bool  `json:"edited"`
-	Rev    int64 `json:"rev"`
+	Edited bool `json:"edited"`
+
+	// Kept 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空
+	Kept *string `json:"kept,omitempty"`
+	Rev  int64   `json:"rev"`
 }
 
 // ComposerDraftInput defines model for ComposerDraftInput.
@@ -12324,6 +12391,18 @@ type ComposerHabit struct {
 	Score float64 `json:"score"`
 	Text  string  `json:"text"`
 }
+
+// ComposerImageHistory defines model for ComposerImageHistory.
+type ComposerImageHistory struct {
+	// FileKept 文件库或环境里还有没遮的原文件，agent 仍可能按路径打开
+	FileKept bool `json:"fileKept"`
+
+	// History `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+	History ComposerImageHistoryHistory `json:"history"`
+}
+
+// ComposerImageHistoryHistory `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+type ComposerImageHistoryHistory string
 
 // ComposerPhrase defines model for ComposerPhrase.
 type ComposerPhrase struct {
@@ -12460,7 +12539,7 @@ type CreateAssistantConversationRequest struct {
 	// Files 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话
 	Files []AssistantFileID `json:"files,omitempty"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft     *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images        []ImageContent      `json:"images,omitempty"`
 	Model         *ModelRef           `json:"model,omitempty"`
@@ -12487,7 +12566,7 @@ type CreateThreadRequest struct {
 	// Executor 线程执行位置（`runner` 为 M11b，`box` 为 M23）
 	Executor ThreadExecutor `json:"executor"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images    []ImageContent      `json:"images,omitempty"`
 	Labels    []string            `json:"labels,omitempty"`
@@ -13844,6 +13923,11 @@ type JobDeleteSnapshotParams struct {
 	SnapshotID SnapshotID `json:"snapshotId"`
 }
 
+// JobErrorCode 任务失败时错误文本的开头（`<code>: <reason>: <说明>`），控制面据此决定下一步：
+// - `orb_unavailable`：暂时查不到这台机器，数据多半还在。不算一次失败，隔一段时间用同一条任务再试；
+// - `orb_lost`：确认机器已经不在，或它的文件取不出来。不再重试，等主人处理。
+type JobErrorCode string
+
 // JobID `job_<ulid>`
 type JobID = string
 
@@ -13861,6 +13945,14 @@ type JobPauseParams struct {
 	Mode PauseMode `json:"mode"`
 }
 
+// JobRescue 这台 orb 是从损坏的容器里救回来的；原容器改名保留，到期由 provider 删除
+type JobRescue struct {
+	Container string `json:"container"`
+
+	// Until UTC 毫秒时间戳
+	Until TimestampMs `json:"until"`
+}
+
 // JobResizeParams `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
 // 错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
 type JobResizeParams struct {
@@ -13869,6 +13961,9 @@ type JobResizeParams struct {
 
 // JobResult 任务的结构化结果（M11a，随完成上报）
 type JobResult struct {
+	// Rescue `spawn` 任务：原容器还保留着时给出
+	Rescue *JobRescue `json:"rescue,omitempty"`
+
 	// SnapshotBytes `snapshot` 任务：这份快照相对基础镜像多占的字节数（≥0）
 	SnapshotBytes *int64 `json:"snapshotBytes,omitempty"`
 
@@ -13896,6 +13991,13 @@ type JobSpawnEnv struct {
 type JobSpawnParams struct {
 	Env   JobSpawnEnv `json:"env"`
 	Image string      `json:"image"`
+
+	// MinFreeBytes provider 的磁盘至少留出的可用空间；抢救损坏的容器时遵守，缺省 2 GiB
+	MinFreeBytes *int64 `json:"minFreeBytes,omitempty"`
+
+	// MustExist 控制面在认领时填写。true = 这台 orb 曾经就绪过，机器必须已经存在：provider 不得新建、删除或覆盖，找不到时按 `JobErrorCode` 报告；
+	// false = 还没就绪过，不存在就新建。缺省 = 旧版控制面：provider 按自己的记录判断，说不准时不新建。
+	MustExist *bool `json:"mustExist,omitempty"`
 
 	// OrbCaPem M11a 审查修复：orb link 的 TLS CA 证书（PEM）。非空时 provider 以环境变量 `ORYN_ORB_CA_PEM` 下发给 orb（走调用方环境，不进 argv），dispatch 脚本也拿到同名环境变量；orbd 拨 `ORYN_URL` 时只信任这张 CA
 	OrbCaPem *string `json:"orbCaPem,omitempty"`
@@ -14462,9 +14564,13 @@ type LinkCtlHelloParams struct {
 	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
 	// 桌面本机 Agent 起：`any-dir`（runner 服务任意绝对目录，而不只是 `--dir` 声明的；只由带 `--any-dir` 的 runner 上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
-	Features    []string `json:"features,omitempty"`
-	OrbdVersion string   `json:"orbdVersion"`
-	Os          string   `json:"os"`
+	Features []string `json:"features,omitempty"`
+
+	// FreshHome true = 这个主目录从来没有作为这台 orb 用过（空的，或来自别的 orb 的快照）。就绪过的 orb 报 true，说明机器被换成了空的：
+	// 控制面把它标成已丢失，不在上面启动 agent。省略 = 用过，或看不出来（旧版 orbd）。
+	FreshHome   *bool  `json:"freshHome,omitempty"`
+	OrbdVersion string `json:"orbdVersion"`
+	Os          string `json:"os"`
 
 	// Runner 只由 runner 形态的 orbd 上报（M11b）
 	Runner  *LinkRunnerInfo      `json:"runner,omitempty"`
@@ -17082,6 +17188,9 @@ type Orb struct {
 	// MemoryMB 内存配额（MiB）；0 = 不限
 	MemoryMB int `json:"memoryMB"`
 
+	// Missing 就绪过的 orb 找不到原来的机器时给出；此时不会自动新建一台空的
+	Missing *OrbMissing `json:"missing,omitempty"`
+
 	// NestedDocker 该 orb 的类型声明了 `docker` 特性（M11a，orb 内可用 Docker）
 	NestedDocker *bool   `json:"nestedDocker,omitempty"`
 	OrbdVersion  *string `json:"orbdVersion,omitempty"`
@@ -17113,6 +17222,9 @@ type Orb struct {
 
 	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
 	ReclaimNoticeAt *TimestampMs `json:"reclaimNoticeAt,omitempty"`
+
+	// Rescue 机器是从损坏的容器里救回来的、原容器还保留着时给出
+	Rescue *JobRescue `json:"rescue,omitempty"`
 
 	// Resize agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略
 	Resize *OrbResize `json:"resize,omitempty"`
@@ -17596,6 +17708,29 @@ type OrbMetrics struct {
 	// Step 实际步长（秒）
 	Step int `json:"step"`
 }
+
+// OrbMissing defines model for OrbMissing.
+type OrbMissing struct {
+	// Detail 说明原文（英文），可能为空
+	Detail string `json:"detail"`
+
+	// Kind - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+	// - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+	Kind OrbMissingKind `json:"kind"`
+
+	// Reason 原因代码，客户端据此显示一句话，不认识的按 `detail` 显示。
+	// 暂时查不到：`runtime_unreachable`、`status_timeout`、`store_mismatch`、`store_unverified`、`not_recorded`、`files_remain`、
+	// `removing`、`rescuing`、`rescue_no_space`、`state_unreadable`、`interrupted`、`provider_outdated`、`provider_offline`；
+	// 不在了：`missing`、`missing_files_unknown`、`dead_empty`、`dead_unreadable`、`disk_only`、`replaced`。
+	Reason string `json:"reason"`
+
+	// Since UTC 毫秒时间戳
+	Since TimestampMs `json:"since"`
+}
+
+// OrbMissingKind - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+// - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+type OrbMissingKind string
 
 // OrbPauseRequest defines model for OrbPauseRequest.
 type OrbPauseRequest struct {
@@ -19732,6 +19867,9 @@ type ProviderByeRequest struct {
 type ProviderCapabilities struct {
 	Freeze bool `json:"freeze"`
 
+	// MustExist 认识 `JobSpawnParams.mustExist`：机器不见了就报告，不新建空的（缺省 false）
+	MustExist *bool `json:"mustExist,omitempty"`
+
 	// OfflineFs 能经 `/provider/v1/fs/*` 只读读取停机 orb 的文件（缺省 false）
 	OfflineFs *bool `json:"offlineFs,omitempty"`
 
@@ -21538,7 +21676,7 @@ type ScheduleRun struct {
 	// DeliveredAt UTC 毫秒时间戳
 	DeliveredAt *TimestampMs `json:"deliveredAt,omitempty"`
 
-	// Error 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因
+	// Error 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`environment_missing`（线程所在环境的机器不见了，不投递也不计失败）、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因
 	Error *string `json:"error,omitempty"`
 
 	// FinishedAt UTC 毫秒时间戳
@@ -22554,7 +22692,7 @@ type ThreadError struct {
 	// Cause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 	// `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
 	// `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-	// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+	// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
 	Cause *ThreadErrorCause `json:"cause,omitempty"`
 
 	// Detail 归类时抽出的参数：`image_*` 为镜像名，`provider_command` 为退出码，`dir_not_served` 为目录；没有时省略
@@ -22566,7 +22704,7 @@ type ThreadError struct {
 // ThreadErrorCause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 // `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
 // `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
 type ThreadErrorCause string
 
 // ThreadErrorKind defines model for ThreadError.Kind.
@@ -26265,6 +26403,18 @@ type ListThreadsParamsKind string
 // CreateThread409JSONResponseBody defines parameters for CreateThread.
 type CreateThread409JSONResponseBody struct {
 	union json.RawMessage
+}
+
+// GetComposerImageHistoryParams defines parameters for GetComposerImageHistory.
+type GetComposerImageHistoryParams struct {
+	// Ref 这张图的附件条目 key、附件 id、文件库文件 id
+	Ref []string `form:"ref" json:"ref"`
+
+	// Image 图片字节的 sha256（十六进制）
+	Image *string `form:"image,omitempty" json:"image,omitempty"`
+
+	// Masked 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
 }
 
 // ListThreadEntriesParams defines parameters for ListThreadEntries.
@@ -31505,7 +31655,7 @@ type ServerInterface interface {
 	// RestoreOrbResize 现在就恢复原来的配置，不等 orb 空闲
 	// (POST /api/v1/orbs/{id}/resize/{resizeId}/restore)
 	RestoreOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID)
-	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
+	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
 	// (POST /api/v1/orbs/{id}/resume)
 	ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// ListOrbServices orb 的受管服务与 portal（读控制面镜像，不唤醒、不计用户交互）
@@ -32255,6 +32405,9 @@ type ServerInterface interface {
 	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 	// (POST /api/v1/threads/{id}/composer-draft/derivations)
 	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetComposerImageHistory 输入框里的一张图以前是不是交给过 agent
+	// (GET /api/v1/threads/{id}/composer-draft/image-history)
+	GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params GetComposerImageHistoryParams)
 	// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
 	// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
 	DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string)
@@ -34439,7 +34592,7 @@ func (_ Unimplemented) RestoreOrbResize(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
+// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
 // (POST /api/v1/orbs/{id}/resume)
 func (_ Unimplemented) ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -35936,6 +36089,12 @@ func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Req
 // RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 // (POST /api/v1/threads/{id}/composer-draft/derivations)
 func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposerImageHistory 输入框里的一张图以前是不是交给过 agent
+// (GET /api/v1/threads/{id}/composer-draft/image-history)
+func (_ Unimplemented) GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params GetComposerImageHistoryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53523,6 +53682,74 @@ func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// GetComposerImageHistory operation middleware
+func (siw *ServerInterfaceWrapper) GetComposerImageHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetComposerImageHistoryParams
+
+	// ------------- Required query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "image" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image", r.URL.Query(), &params.Image, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "image"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "image", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "masked" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "masked", r.URL.Query(), &params.Masked, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "masked"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "masked", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposerImageHistory(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DismissWithheldRecall operation middleware
 func (siw *ServerInterfaceWrapper) DismissWithheldRecall(w http.ResponseWriter, r *http.Request) {
 
@@ -56969,6 +57196,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/composer-draft/image-history", wrapper.GetComposerImageHistory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/recalls/{recallKey}", wrapper.DismissWithheldRecall)

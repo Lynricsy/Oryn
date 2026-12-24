@@ -3598,6 +3598,18 @@ export class MockServer {
 			/^(?:threads\/([^/]+)\/composer-draft|composer\/home-draft)(?:\/conflicts\/([^/]+)|\/(withheld(?:\/release)?|derivations))?$/.exec(
 				p,
 			);
+		const historyMatch =
+			/^threads\/([^/]+)\/composer-draft\/image-history$/.exec(p);
+		if (historyMatch && m === "GET") {
+			// 不翻转录：只看附件块里有没有列着它
+			const refs = url.searchParams.getAll("ref");
+			const log = JSON.stringify(this.entries.get(historyMatch[1] ?? "") ?? []);
+			const files = refs.filter((r) => /^(att|afl)[_-]/.test(r));
+			return json({
+				history: files.some((r) => log.includes(r)) ? "sent" : "none",
+				fileKept: files.some((r) => r.startsWith("afl")),
+			});
+		}
 		if (composerMatch) {
 			const tid = composerMatch[1] ?? "home";
 			if (composerMatch[1] && !this.threads.has(tid))
@@ -4774,17 +4786,15 @@ export class MockServer {
 				};
 	}
 
-	private clearHomeDraft(claim: unknown) {
+	private clearHomeDraft(b: unknown) {
+		const claim = b as Schemas["ComposerDraftClaim"] | undefined;
 		const draft = this.composerDrafts.get("home");
-		if (
-			draft &&
-			draft.rev === (claim as Schemas["ComposerDraftClaim"] | undefined)?.rev
-		)
+		if (draft && draft.rev === claim?.rev)
 			this.composerDrafts.set("home", {
 				...draft,
 				rev: draft.rev + 1,
 				text: "",
-				state: "",
+				state: claim.kept ?? "",
 				updatedAt: Date.now(),
 			});
 	}

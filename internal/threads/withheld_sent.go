@@ -30,6 +30,8 @@ const (
 	recallPending = "pending"
 	recallRead    = "read"
 	recallUnknown = "unknown"
+	// recallSeen 是不必再说的：主人看过了，或主人自己从排队里移走了。
+	recallSeen = "seen"
 	// procGone 是已经退出的 Core 进程。
 	procGone = "-"
 	// defaultRecallWait 是登记打码的请求等撤回结果多久：之后先答复「正在撤回」，有结果再推送。

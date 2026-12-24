@@ -150,7 +150,7 @@ func (s *Server) ResumeOrb(w http.ResponseWriter, r *http.Request, id apigen.Orb
 		return
 	}
 	svc.TouchUser(r.Context(), id)
-	if err := svc.Wake(r.Context(), id); err != nil {
+	if err := svc.Recheck(r.Context(), id); err != nil {
 		writeOrbErr(w, err)
 		return
 	}

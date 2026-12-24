@@ -1715,7 +1715,27 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `ProviderHelloRequest.baseImageId?: string`：驱动当前基础镜像的身份。docker = `docker image inspect --format '{{.Id}}' <image>`（失败给空串）；process = `process`；dispatch = `ref:<镜像引用>`（只跟随标签不跟随内容，靠 `snapshots.max_age` 兜底）。空或缺省 = 未知，控制面对该 provider 不启用项目快照。控制面存进 `providers.base_image_id`，参与项目配置哈希。
 - `OrbType.features?: string[]`：该类型 orb 的可选能力。目前只有 `docker`（`provider.yaml` 里 `nested_docker: true` 的类型）。控制面原样存进 `providers.orb_types`；`Orb.nestedDocker` 由此推出。
 - `JobSpawnParams.snapshotOptional?: boolean`：true = `snapshotId` 对应的快照在 provider 上不存在时退回基础镜像（输出里写一行 `oryn: 快照 <id> 不存在，改用基础镜像`），不算失败；false / 缺省 = 快照必须存在（连环境 fork 的快照保持必需）。dispatch 驱动追加环境变量 `ORB_SNAPSHOT_OPTIONAL=1|0`。
+- `ProviderCapabilities.mustExist?: boolean`、`JobSpawnParams.mustExist?: boolean`、`JobSpawnParams.minFreeBytes?: integer`：见「机器不见了」。
 - `ProviderCompleteRequest.result?: JobResult`；`JobResult{snapshotBytes?: int64}`：`snapshot` 任务上报这份快照相对基础镜像多占的字节数（docker = `max(0, Size(快照) − Size(基础镜像))`；process = 快照目录字节数；dispatch 不报）。控制面存进 `jobs.result`（JSON）。
+
+### 机器不见了
+
+就绪过的 orb 找不到机器时不新建空的。控制面在**交出 `spawn` 任务的那一刻**填 `mustExist`（这台 orb 有没有就绪过），所以升级前就在排队的任务也一样；`minFreeBytes` 是磁盘至少留出的空间（与 `repos.min_free_gb` 同一条线）。
+
+provider 的回答写在任务错误文本里，格式 `<代码>: <原因>: <说明>`：
+
+|代码|含义|控制面|
+|---|---|---|
+|`orb_unavailable`|暂时查不到|同一条任务放回队列，等 2~60 秒再给（等得越久隔得越长），不计失败；orb 停在 `waking`|
+|`orb_lost`|确认不在，或文件取不出来|不再重试；orb 为 `failed`，同一事务记 `orbs.lost_at` / `lost_reason`|
+
+- 就绪过的 orb 的 `spawn` 认领后没有回报（provider 重启、租约到期），按 `orb_unavailable: interrupted` 处理。
+- `Orb.missing{kind, since, reason, detail}` 给出现状：`kind = unavailable | lost`。原因代码见 `schema/openapi.yaml` 的 `OrbMissing.reason`；另有控制面自己给的 `provider_outdated`（provider 没声明 `mustExist`，任务不交给它）、`provider_offline`、`replaced`。变化经 WS `orb` 推送。
+- `lost_at` 非空的 orb 不再自动唤醒：所有入口得到 `orb_lost`（409）。`POST /api/v1/orbs/{id}/resume` 重新查找一次原来的机器，正在等下一次的马上再试。机器真的起来才清除 `lost_at`。
+- 消息留在队列里，控制面重启后也不因为过期而退回；自动投递（协调者、Bot）当场得到 `orb_lost`。定时记一次 `skipped`（`error = environment_missing`）并通知一次，不计失败；`kind = once` 的每 10 分钟再看一次，直到环境回来。定时线程的保留策略不删除已丢失的 orb。
+- hello 的 `freshHome = true` 表示这个主目录没有作为这台 orb 用过。就绪过的 orb 报 `true` 时标成 `lost`（`replaced`），不在上面 resume。
+- `JobResult.rescue{container, until}` → `Orb.rescue`：机器是从损坏（`dead`）的容器里救回来的，原容器改名保留到 `until`。
+- 没有 `mustExist` 字段（旧控制面）时，provider 按自己的记录判断：记过的、有容器的按必须已存在；没有记录、但 orb id 里的时间早于 provider 开始记录的，报 `orb_unavailable: not_recorded`，不新建；其余才是首次创建。
 
 ### orb link（C2）
 
@@ -3189,7 +3209,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?}]`，键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -3782,6 +3802,8 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 ### 策略表
 
 `internal/coord/apipolicy.go` 给规格里的每个 operationId 定级（`TestAPIPolicyComplete` 强制覆盖）：`read` 直接执行，不限速不审计；`write` 计 mutate 限速（分享类另计 share 限速），写审计；`confirm` 挂确认卡，主人批准后执行；`deny` 拒绝。部分 `write` 操作按请求体条件升级为确认（`updateProject` 改 `githubGates`、`updateBoxApp` 设 `public: true`、`publishArtifact` 的 `access` 为 `code` / `public`）。`/api/v1/threads/{id}` 下的写操作要求目标是工作线程，`/api/v1/orbs/{id}` 下的写操作拒绝协调宿主、助手的电脑、box 与预热池 orb（`invalid_target`）。
+
+`publishArtifact` 的确认卡与执行绑定：出卡时控制面把 `version`、`follow` 与当时的发布设置标记 `revision` 写进参数，卡面 `facts` 的 `publish` 由这份参数生成（`fixed` / `fixed_stop` / `follow` / `follow_behind`），批准后执行的也是它。期间设置改过、或卡上没有这份绑定（升级前挂出的）→ 结果记 `failed`、`publication_changed`，什么都不发布，助手要重新请求。同一对话对同一个 artifact 再次请求时，旧卡撤下。
 
 ### 审计与确认卡
 
@@ -5565,7 +5587,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 - **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
-- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
+- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited, kept?}`（发出的是哪一版草稿、发出前有没有未保存的改动、草稿里没有随这条发出的附件，编码同 `state`）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1；`state` 换成 `kept`），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
 - **受理即落库**（`internal/threads/outbox.go`）：消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`）与自动投递（`Deliver`）受理时，正文、附件 id、来源和幂等键写进 `thread_sends`，与草稿认领同一事务。`state`：`queued`（没写给 agent）→ `written`（写出之前记下写给哪个进程 `proc`、当时的会话位置 `anchor` 与正文哈希 `sha`）→ `accepted`（agent 答收下，可能还在它的队列里）→ `done`（会话里出现了这条消息）。到了 `done`、`returned`（还给主人）、`recalled`（由打码撤回接管）就删掉正文，键再留一天。新线程的第一条消息仍走 `threads.startup_frames`。
 - **重启后续投**：控制面启动时加载还有正文的线程，需要时唤醒 orb，不用等网页打开。`queued` 照原来的顺序下发；`written` 且还是同一个 agent 进程 → 用同一个键再写一次，Core 按键去重（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条时这样做）；`written` / `accepted` 而进程已经换了 → 按 `anchor` 之后的顺序和 `sha` 在会话里一一对应，找到的算送达，找不到的**不自动再发**。每次写出都重新判定附件能不能发。原来要打断或插进的回合可能已经结束，续投一律改成 `prompt` + `streamingBehavior`。
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
@@ -5591,19 +5613,24 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
 - **冲突**：保存被拒时主草稿已空（别的设备发出或清空了它），输入框照旧、基于新版本重存，不留冲突副本。主草稿有内容且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
 - **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
-- **发送**：消息帧带上 `orynDraft`，有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
+- **发送**：消息帧带上 `orynDraft`，只摘走随消息发出的附件：标着「先不发送」的、上传失败的留在输入框，并列出哪几张没有发送。有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
 - **首页**：切走再回来保留输入。项目、Box 等入口传来的空文本不清稿，带文字的预填接到已有正文后面。项目、模型、执行位置、Profile 等选择不随草稿同步。
 - **不同步**：错误行、光标、引用与选中的元素。
 
 ### 不可发送的附件（打码后的原图）
 
-主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
+主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。
+
+**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的标注器只有裁剪、箭头和编号（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
+
+记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
 
 |接口|operationId|说明|
 |---|---|---|
 |`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items, redactions, recalls}`，应答时已落盘；已经交给 agent 的最多等 3 秒撤回结果（见「撤回结果」）|
 |`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|确认发送 `refs` 这一份：`{refs, marks, seenRev, device}`，只对列出的标记生效；之后又有过打码 → 409 `withheld_changed`（带最新记录），整个不生效。带 `withdraw: true` 时是放弃没有画完的打码，点名的标记从全部同源版本上作废|
 |`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
+|`GET /api/v1/threads/{id}/composer-draft/image-history`|`getComposerImageHistory`|输入框里的一张图以前是不是交给过 agent：`?ref=…&image=<sha256>&masked=` → `{history, fileKept}`。`sent`：同源或字节相同的图在本对话里已经发出或正在排队；`maybe`：写进过环境、结果不明、别的对话用过、来自文件库或来历查不清（不说明是哪条对话，别的对话的附件与不存在的一样）；`none`：没有依据，不等于从未发出。`masked` 查打好码的副本，只看同源里没遮全的版本。`fileKept`：文件库或环境里的原文件还在|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
 |`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
 
@@ -5611,6 +5638,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
 - **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
+- **标注着排队的图时那条消息去了哪**：排队区里少了一条不等于送达。`queue_remove`、`queue_clear`、`abort_and_restore_queue` 成功后，控制面推送 `queue_removed`（`queueIds`：移走的队列 id，不落库、不重放）；Web 据此分清「已送达」（它作为 user 消息进了会话）、「已移走」和「无法确认」（两样依据都没有）。标注器只属于打开时的那条对话：副本先在那里登记来源，再进那条对话的草稿；离开前先确认，对话已归档、已删除或存不上时标注留着，可以下载或复制。
 - **fork**：附件不复制。标记与来源按附件 id 记，所以在原线程还是分支里打码（以及主人对某一份的确认）、fork 之前还是之后、隔几层，两边都是同一份；图片的内容标识沿用最初那个线程（`threads.image_scope`）。能不能用附件另记（`attachment_grants`）：建 fork 时只登记它继承的用户消息里列着的，这些可以列出、放回输入框、发送；分叉点之后的、草稿、冲突副本与排队消息里的附件，从分支看与不存在的一样，也不出现在标记列表里。缺的那次打码画在另一条线程里、这里看不到副本时，`redactions` 的那一项带 `elsewhere: true`、`name` 为空。复制环境时，agent 启动前删掉随快照带来、分支不能用的附件文件（尽力而为；原线程的会话文件仍在快照里）。原线程删除后附件随之删除，记录留给分支。放回输入框的图，消息里列着的附件都查不到时标 `unsure:source:…`、先不发送。
 - **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列。每条受理了的插话登记在 `subagent_steers`，之后又打码时按它自己的标识在 Core 里一步撤回（`subagent_queue_remove`）：撤回了的去掉不可发送的图、补发给原来那个会话，会话已经不在的放回输入框；已经送达、无法确认、Core 不支持撤回的如实列在 `recalls` 里。登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`。图片在 fork 的另一边发出的，只在那一边提醒。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。
@@ -5627,9 +5655,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（消息已送达，会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的，Core 没有答复已撤回或已被取走）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。三件事互相独立、分开给出：消息（`status`）；原图是随消息直接发给模型的，还是只给了文件路径、无法确认 agent 是否打开过（`inline`）；环境磁盘上的副本（`copy`：`deleted` / `clearing` / `left`）。送达不说明图片被看过，副本删掉了也不说明没有被看过。没有哪条消息可以写上的副本单独列一条 `status: copy`，删掉后自动消失、不能收起。
 - **环境里的副本**：agent 随时能按路径打开投递过去的附件，所以附件变成不可发送之后，不论消息撤回了、送达了还是无法确认，文件都删掉。普通线程投递时登记在 `orb_attachment_copies`（迁移按已有附件补登；复制环境的 fork 连同登记一起带过去；换环境、换回、换到别的 provider、保存后恢复时，登记在改绑的同一事务里转到新环境，全部重新当作还在：搬过去的可能是删掉之前的磁盘；保存着的环境不清登记）。同一环境里各线程的附件彼此都读得到，任一线程就绪时把这台环境里要删的一起删掉，助手与 Space 对话共用协调宿主上的文件库目录，同步成功才在 `host_library_copies` 里记成已删除。删除请求没送到的，agent 就绪后先删掉、再放行排队的命令；连上之后 20 秒内仍删不掉时照常放行、继续重试，一直列着。环境已删除的直接结束。主人确认之后重新投递的不再删。agent 自己另存、截图得到的，以及断线期间它自己从磁盘读到的，管不到。
 - **撤回结果的变化**：结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 6 个操作一律被拒。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 7 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
-- **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
+- **Web**：画出打码当即登记，本机立刻生效。画之前（标注器里）与完成之后（附件条下面，刷新、换设备后仍在）按 `image-history` 写明历史里、文件库或环境里还有没有原图；查不到、断网时按可能发过说。输入框里与它内容完全相同的别的图一起登记（作为副本的来源之一）、先不发送，写明原因，由主人逐张恢复；登记之后再加进来的同一张图仍是新附件。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
 - **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。
 
 ### 回退链

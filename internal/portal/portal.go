@@ -423,7 +423,7 @@ func (s *Service) ensureUsable(w http.ResponseWriter, r *http.Request, p *portal
 	if err == nil {
 		return true
 	}
-	if !errors.Is(err, orbs.ErrOrbNotReady) {
+	if !errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, orbs.ErrOrbLost) {
 		s.usableErr(w, p, err)
 		return false
 	}
@@ -454,7 +454,7 @@ func (s *Service) ensureUsable(w http.ResponseWriter, r *http.Request, p *portal
 	}
 	if p.nav {
 		// 立即返回（已触发唤醒），过渡页每 2 秒自动刷新
-		if err := s.orbs.EnsureUsable(ctx, p.orbID, featurePortal, true, 0); err != nil && !errors.Is(err, orbs.ErrOrbNotReady) {
+		if err := s.orbs.EnsureUsable(ctx, p.orbID, featurePortal, true, 0); err != nil && (!errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, orbs.ErrOrbLost)) {
 			s.usableErr(w, p, err)
 			return false
 		}
@@ -474,6 +474,8 @@ func (s *Service) usableErr(w http.ResponseWriter, p *portalReq, err error) {
 	case errors.Is(err, orbs.ErrBoxStopped):
 		// 开在 box 上的线程自己声明的 portal：唤醒被 box 闸门挡下
 		s.fail(w, p.nav, http.StatusServiceUnavailable, "box_stopped", "这台 box 已停止")
+	case errors.Is(err, orbs.ErrOrbLost):
+		s.fail(w, p.nav, http.StatusServiceUnavailable, "orb_lost", "这台 orb 的机器已经不在，请到线程页处理")
 	case errors.Is(err, orbs.ErrOrbdOutdated):
 		s.fail(w, p.nav, http.StatusConflict, "orbd_outdated", "该 orb 的 orbd 版本过旧，不支持 portal")
 	case errors.Is(err, orbs.ErrOrbGone):

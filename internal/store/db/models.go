@@ -1272,6 +1272,9 @@ type Orb struct {
 	Untrusted                   bool    `json:"untrusted"`
 	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
 	ComputerBotID               *string `json:"computerBotId"`
+	LostAt                      *int64  `json:"lostAt"`
+	LostReason                  *string `json:"lostReason"`
+	Rescue                      *string `json:"rescue"`
 }
 
 type OrbAttachmentCopy struct {

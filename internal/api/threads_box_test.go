@@ -40,6 +40,7 @@ func (o boxOrbs) Get(ctx context.Context, id string) (db.Orb, error) {
 }
 func (boxOrbs) Delete(context.Context, string) error                      { return errBoxOrbs }
 func (boxOrbs) Wake(context.Context, string) error                        { return errBoxOrbs }
+func (boxOrbs) Recheck(context.Context, string) error                     { return errBoxOrbs }
 func (boxOrbs) Pause(context.Context, string, string) error               { return errBoxOrbs }
 func (boxOrbs) Revive(context.Context, string) error                      { return errBoxOrbs }
 func (boxOrbs) Connected(string) bool                                     { return false }

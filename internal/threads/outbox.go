@@ -416,12 +416,27 @@ var changesQueue = map[string]bool{"queue_remove": true, "queue_edit": true, "qu
 
 // applyQueueChangeLocked 在 agent 应答成功后把主人的改动落到记录上：移走的不再续投、不再提示，改过的按新正文。调用方持有 t.mu。
 func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
+	var removed []string
+	if c.Type == "queue_remove" {
+		removed = append(removed, c.QueueID)
+	}
+	defer func() {
+		// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
+		if len(removed) > 0 {
+			frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": removed})
+			s.out().Frame(t.id, frame)
+			s.settleRemovedLocked(t, removed)
+		}
+	}()
 	for _, r := range slices.Clone(t.sends) {
 		if r.state != sendAccepted || r.proc != t.rxProc {
 			continue
 		}
 		switch c.Type {
 		case "queue_clear", "abort_and_restore_queue":
+			if r.queueID != "" {
+				removed = append(removed, r.queueID)
+			}
 			s.closeSendLocked(t, r, sendDone)
 		case "queue_remove":
 			if r.queueID == c.QueueID {
@@ -430,6 +445,24 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
 		case "queue_edit":
 			if r.queueID == c.QueueID {
 				s.editSendLocked(t, r, c.Text)
+			}
+		}
+	}
+}
+
+// settleRemovedLocked 结清移走的消息带过的图：它没有送给模型，之后打码不必再说它的下落；登记留着，正标注着它的图才认得出来源。
+// 调用方持有 t.mu。
+func (s *Service) settleRemovedLocked(t *thread, queueIDs []string) {
+	ctx := context.Background()
+	sent, err := s.sentMessages(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取写给 agent 的消息失败", "thread", t.id, "err", err)
+		return
+	}
+	for _, m := range sent {
+		if m.Agent == "" && m.Proc == t.rxProc && m.Taken == 0 && m.QueueID != "" && slices.Contains(queueIDs, m.QueueID) {
+			if err := s.st.Q.SetSentImagesOutcome(ctx, db.SetSentImagesOutcomeParams{Key: m.Key, Outcome: recallSeen, Message: m.Message}); err != nil {
+				slog.Warn("threads: 结清移走的消息失败", "thread", t.id, "err", err)
 			}
 		}
 	}
@@ -594,6 +627,15 @@ func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, ke
 	if err != nil {
 		return "", err
 	}
+	var orb db.Orb
+	// 机器不见了、还没有结论：消息一直等着，不因为等得久而退回（见 orbs.Missing）
+	missing := false
+	if row.Kind == KindWork && row.OrbID != nil {
+		if orb, err = q.GetOrb(ctx, *row.OrbID); err != nil {
+			return "", err
+		}
+		missing = orb.LostAt != nil || orb.State == "waking"
+	}
 	switch {
 	case row.ArchivedAt != nil:
 		return returnArchived, nil
@@ -601,23 +643,17 @@ func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, ke
 		return returnForbidden, nil
 	case m.Resumes < 0:
 		return returnStopped, nil
-	case stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
+	case !missing && stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
 		return returnExpired, nil
-	case stage == beforeWake && m.Resumes >= maxResumes:
+	case !missing && stage == beforeWake && m.Resumes >= maxResumes:
 		return returnFailed, nil
 	case row.Kind != KindWork:
 		return "", nil // 协调宿主不归主人停，没有时重建
 	case row.OrbID == nil:
 		return returnNoOrb, nil
-	}
-	orb, err := q.GetOrb(ctx, *row.OrbID)
-	if err != nil {
-		return "", err
-	}
-	switch {
 	case orb.State == orbStateDeleted || orb.State == "deleting":
 		return returnNoOrb, nil
-	case orb.State == orbStateFailed && stage == beforeWake:
+	case orb.State == orbStateFailed && !missing && stage == beforeWake:
 		return returnFailed, nil
 	case g.box:
 		return returnStopped, nil
