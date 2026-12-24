@@ -79,6 +79,7 @@ func (s *scan) write(ctx context.Context, w io.Writer) error {
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	man.Digest, man.Files, man.Bytes = &sum, &files, &size
+	man.Entries, man.Allocated = new(int64(len(s.entries))), &s.allocated
 	b, err := json.Marshal(man)
 	if err != nil {
 		return err
@@ -145,6 +146,7 @@ func (s *scan) writeFile(tw *tar.Writer, hdr *tar.Header, rec record, e entry, n
 	if !same() {
 		return rec, changed
 	}
+	s.allocated += allocated(f, e.st.Size)
 	rec.kind, rec.size = tar.TypeReg, e.st.Size
 	hdr.Typeflag = tar.TypeReg
 
@@ -193,6 +195,16 @@ func (s *scan) writeFile(tw *tar.Writer, hdr *tar.Header, rec record, e entry, n
 	}
 	rec.ref = hex.EncodeToString(h.Sum(nil))
 	return rec, nil
+}
+
+// allocated 是恢复 f 要占的字节数：按块取整的大小，稀疏文件则是它实际占用的。
+func allocated(f *os.File, size int64) int64 {
+	full := (size + blockSize - 1) / blockSize * blockSize
+	var st unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &st) == nil && st.Blocks*512 < size && size > 64<<10 { // 小文件可能存在 inode 里，不算稀疏
+		return st.Blocks * 512
+	}
+	return full
 }
 
 // readErr 记下读端的错误，与写端的错误分开。

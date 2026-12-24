@@ -66,6 +66,8 @@ type Probes interface {
 	ProbeAvailable(ctx context.Context) (bool, error)
 	CreateProbe(ctx context.Context, p sandboxes.ProbeParams) (db.Sandbox, error)
 	DestroyProbe(ctx context.Context, id string) error
+	// DestroyProbes 销毁全部还在的验收沙箱：控制面启动时调用，上次进程留下的没有人再用。
+	DestroyProbes(ctx context.Context) error
 }
 
 // reclaimJob 是一次进行中的回收：archive 是它的归档（也是 orb 的维护标记）；aborted 置位后回收方不再碰这台 orb。
@@ -115,6 +117,11 @@ func (s *Service) tick(ctx context.Context) {
 // interrupted 收尾上次进程留下的回收：verifying 的回收归档没有人再推进（exporting 的已由 Recover 处理），置
 // failed(export_interrupted) 并让 orb 回到停机（它是被维护唤醒的，线程服务也不会在它上面拉起 agent）。
 func (s *Service) interrupted(ctx context.Context) {
+	if s.probes != nil {
+		if err := s.probes.DestroyProbes(ctx); err != nil {
+			slog.Warn("销毁上次留下的验收沙箱失败，由硬寿命兜底", "err", err)
+		}
+	}
 	rows, err := s.st.Q.ListArchivesByState(ctx, StateVerifying)
 	if err != nil {
 		slog.Warn("读取验收中的工作区归档失败", "err", err)
@@ -302,7 +309,26 @@ func (s *Service) reclaimNext(ctx context.Context) string {
 	if len(rows) == 0 {
 		return ""
 	}
-	orbID := rows[0].ID
+	// orb 所在的机器已低于留空下限：唤醒、保存、验收都会往那块盘写，先不动它；别的机器上的照常
+	orbID, full := "", ""
+	for _, r := range rows {
+		h, err := s.o.WorkspaceHostDisk(ctx, r.ID)
+		if err != nil {
+			slog.Warn("回收预检读取 provider 可用空间失败", "orb", r.ID, "err", err)
+			return ""
+		}
+		if h.Free < 0 || h.Free >= s.minFree() {
+			orbID = r.ID
+			break
+		}
+		if full == "" {
+			full = r.ID
+			s.skip(full, CodeHostDiskFull, fmt.Sprintf("%v: %d bytes free, %d kept free", orbs.ErrHostDiskFull, h.Free, s.minFree()))
+		}
+	}
+	if orbID == "" {
+		return full
+	}
 	// 预检：总量上限、数据盘与验收沙箱是全局条件，不满足就不唤醒、不写归档（换别的 orb 也一样）
 	if ok, err := s.UnderQuota(ctx); err != nil {
 		slog.Warn("回收预检读取用量失败", "err", err)
@@ -311,16 +337,12 @@ func (s *Service) reclaimNext(ctx context.Context) string {
 		s.skip(orbID, CodeQuotaExceeded, fmt.Sprintf("the workspace archive store is at its %d-byte cap", s.limit()))
 		return orbID
 	}
-	if s.cfg.DiskLeft != nil {
-		left, err := s.cfg.DiskLeft()
-		if err != nil {
-			slog.Warn("回收预检读取数据盘可用空间失败", "err", err)
-			return ""
-		}
-		if left <= 0 {
-			s.skip(orbID, CodeDiskFull, ErrDiskFull.Error())
-			return orbID
-		}
+	if left, err := s.diskLeft(); err != nil {
+		slog.Warn("回收预检读取数据盘可用空间失败", "err", err)
+		return ""
+	} else if left <= 0 {
+		s.skip(orbID, CodeDiskFull, ErrDiskFull.Error())
+		return orbID
 	}
 	if ok, err := s.probes.ProbeAvailable(ctx); err != nil {
 		slog.Warn("回收预检读取沙箱 provider 失败", "err", err)
@@ -478,6 +500,11 @@ func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 func (s *Service) verify(ctx context.Context, archiveID, orbID string) (string, error) {
 	sb, err := s.probes.CreateProbe(ctx, sandboxes.ProbeParams{OwnerOrbID: orbID})
 	if err != nil {
+		if a, gerr := s.Get(ctx, archiveID); gerr == nil {
+			if full := s.diskRoom(a.SizeBytes, 0); errors.Is(full, ErrDiskFull) {
+				err = full // 与数据盘共用一块盘时，建不出沙箱是因为盘满
+			}
+		}
 		return CodeNoSandbox, fmt.Errorf("create the restore-check sandbox: %w", err)
 	}
 	defer func() {
@@ -486,7 +513,7 @@ func (s *Service) verify(ctx context.Context, archiveID, orbID string) (string, 
 			slog.Warn("销毁验收沙箱失败", "sandbox", sb.ID, "err", err)
 		}
 	}()
-	if _, err := s.Import(ctx, archiveID, sb.OrbID); err != nil {
+	if _, err := s.importTo(ctx, archiveID, sb.OrbID, true); err != nil {
 		if errors.Is(err, orbs.ErrOrbdOutdated) {
 			return CodeImageOutdated, errors.New("the provider's image is too old to restore this workspace")
 		}

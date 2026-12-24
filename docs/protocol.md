@@ -2003,10 +2003,10 @@ orbd 对每个线程依次：
 
 |路由|请求 → 响应|语义与错误|
 |---|---|---|
-|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就断开连接，原因用下一条取回|
+|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途时等它最多 15 秒（对端刚放弃的那次正在收尾），仍未结束 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就断开连接，原因用下一条取回|
 |`GET /workspace/export/failure`|— → `200 fsarchive.Failure{message, issue?}`|上一次导出中途失败的原因；没有失败 → 404。原因不放在应答的尾部头里：Go 的 HTTP 客户端要求整个尾部放得进约 4 KB 的读缓冲（0.3 的 `X-Oryn-Archive-Manifest` 就因此在 git 引用多的仓库上报 `suspiciously long trailer`），而路径可以很长|
 |`POST /workspace/export/check`|— → `200 WorkspaceArchiveReport`|重新扫描，与上次导出开始时逐项比较（类型、权限、属主、大小、修改时间、状态变更时间、inode，以及增减），有变化即报 `changed`|
-|`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
+|`PUT /workspace/import?version=<n>&bytes=<n>&entries=<n>&reserve=<n>&check=1`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败；来源里的稀疏文件恢复后仍然稀疏。`bytes` / `entries` 是预计要写的字节数与要建的条目数，`reserve` 是写完后 orb 看到的文件系统仍要留下的可用空间：放不下就不开始，写的途中每 1 MiB 复查，低于 `reserve` 即停 → 507 `disk_full`；inode 不够 → 507 `inodes_full`。`check=1`（删盘前验收）时条目、链接、属主、权限与时间照常落盘并读回，文件内容只在流里核对 sha256，落盘的是同样大小、不占数据块的空洞文件；npm 包临时写出，核对完截空。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
 - **完整性声明**：`WorkspaceArchiveReport{version, issues[], issueCount, bytes}` 与 manifest 的 `version`、`issues` 由 orbd 写出。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；字段缺失、为 `null`、版本不认识一律按不完整处理（`orbs.ReadReport`、`fsarchive.Complete`）。
 - **问题**（`WorkspaceArchiveIssue{path, reason}`，至多列 20 条，`issueCount` 是总数）：`unreadable`、`changed`、`unsupported_type`（设备节点等）、`docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（分不清哪些系统文件是用户的）、`profile_unsaved`（绑定的浏览器 Profile 有没保存回控制面的改动）。
@@ -2040,7 +2040,8 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 - **开始**（`Begin(orb, purpose)`）：写 `exporting` 行，它同时是这台 orb 的「维护中」标记；同一 orb 已有 `exporting / verifying` → `ErrBusy`，orb 不存在或已删除 → `ErrOrbGone`。同一事务记下来源 orb 的 `provider_id / type / github_identity / automation / untrusted / project_id` 与 `desktop_state`（`{profileId, profileMode, egressOverride}`，取自 `orb_desktops`；没有桌面行 = `{"profileId":""}`，显式无 Profile）。
 - **写盘**（`Write`）：`<id>.tmp` 以 `O_EXCL`、`0600` 创建 → `secrets.Box.SealStream(tmp, "workspace-archive/"+id)` → 明文同时进 sha256 与一个并行的 `tar.Reader`（校验流是完整的 tar、`manifest.json` 是最后一个条目）→ manifest 须完整（见上）、线程集合与请求相同 → `Close` → `fsync` → `rename` 到 `<id>.oss` → `fsync` 目录 → 事务里推进行：`reclaim` → `verifying`，`transfer` 先过一次 `export/check` 再 → `ready`。`size_bytes` 是密文字节数，`content_sha256` 是明文 tar 的 sha256。
 - **总量上限**（`workspace.archive_max_total_gb`，0 = 不限，每次判定时读当前值）：`Write` 开始前已用 ≥ 上限 → 不联系 orb，`failed(quota_exceeded)`；`X-Oryn-Archive-Bytes` 已超出剩余额度时不收流；写盘时密文超出剩余额度即中止；提交事务里再算一次「其它归档 + 本次 > 上限」→ `failed(quota_exceeded)` 并删文件。已用 = `exporting / verifying / ready` 行的 `size_bytes` 之和。
-- **数据盘留空**：`Write` 时数据盘可用空间减去 `repos.min_free_gb`（缺省 2 GB）是另一条额度，与总量剩余额度取较小者；因它放不下 → `failed(disk_full)`。
+- **数据盘留空**：`Write` 时数据盘可用空间减去 `repos.min_free_gb`（缺省 2 GB）是另一条额度，与总量剩余额度取较小者；因它放不下 → `failed(disk_full)`。写的途中每 4 MiB、落盘之后各复查一次，别的程序把空间占到留空线就停下，不等写失败。
+- **导入时两边的磁盘**（`watchDisk`）：需要多少按逻辑大小算（归档已加密，压缩不了；稀疏文件按实际占用），剩多少看文件系统的实际可用空间，不判断两边是否共用一块盘。真正展开的导入（热换、恢复）先用目标 provider 心跳里的 `diskAvailableBytes` 预检，再由 orbd 边写边查自己的文件系统，放不下 → `host_disk_full` / `host_inodes_full`；provider 的存储目录在 loop 挂载的镜像文件里时，这个数不超过镜像所在文件系统的可用空间。Firecracker 的 orb 看不到宿主机，途中只有心跳可看。回收与热换期间控制面每 100 ms 看一次数据盘，低于留空线即中止并删掉归档（`disk_full`）。验收也守 provider 磁盘的留空线，但只按元数据算（每个条目 1 KiB）。回收在唤醒之前先看 orb 所在 provider 的心跳，已低于留空线就跳过（`host_disk_full`，不写归档行，下一轮再看），别的 provider 上的照常。
 - **失败与中止**：不完整或保存期间有变化 → `failed(incomplete)`；其余错误（含 ctx 取消）→ `failed(export_failed)`。问题清单、条数与内容大小存进 `workspace_archives.details`（迁移 0174，JSON）。临时文件与归档文件都不留。写盘期间行被别处结束（`Fail` / `Release`）→ 提交时 0 行，删文件。控制面中途放弃导出时，link 层（`link.NewHTTPServerConn`）读到对端 FIN 即让 orbd 处理器的写立即失败，同一 orb 可以马上重试。
 - **读盘**（`Import(archive, orb)`，只接受 `verifying / ready`）：`OpenStream` 解密，边读边算 sha256，到结尾不符就以错误代替 EOF；解密失败（篡改、截断）同样在 orbd 读到结尾前中止请求，返回 `ErrCorrupt`。
 - **释放**（`Release`）：一个事务里软删行（`state = deleted`）并清空引用它的线程的 `workspace_archive_id`（软删不会触发外键的 `ON DELETE SET NULL`），再删文件；重复释放无操作。
@@ -2059,12 +2060,12 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 
   条件：`state = stopped`、未删除；不是 runner、box、助手的电脑、协调宿主、沙箱（`sandbox_network` 非空）、池 / 预构建 orb（`pool_state` 非空）；曾经 `ready` 过；至少有一个线程且全部是 `work` 线程；没有未结束的 `swap_ops`（来源或目标）；没有 `exporting / verifying` 的归档。按 `last_activity` 升序。`last_user_interaction_at`（打开线程、`Wake` 都会写）不参与，打开线程不推迟回收。
 - **旧 orbd** 的 orb 照样是候选，由控制面代为保存（见上）。`orbs.workspace_archive_unsupported`（迁移 0102）不再读写。
-- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）、数据盘可用空间高于 `repos.min_free_gb`、且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `disk_full` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
+- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）、数据盘可用空间高于 `repos.min_free_gb`、且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `disk_full` / `host_disk_full` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
 - **流程**（`reclaim`）：
   1. `Begin(orb, reclaim)` 写维护标记，并在同一把锁下登记回收任务；复核 orb 仍是 `stopped`（被唤醒了就 `Release` 标记，不算失败）。
   2. **维护唤醒**：`orbs.Wake`，等 orb 停在 `connecting` 且 `ReadyForArchive` 通过（至多 10 分钟；旧 orbd 送不进新的 → `failed(orbd_outdated)`）。归档行还在进行时 orb 是搁置的（见下），不进 `ready`。
   3. `Write` → `verifying`。导出期间与之后，orbd 以外的进程一直暂停到停机或删除。
-  4. **删盘前验收**（`verify`）：`CreateProbe` → `Import(archive, probe)`（沙箱里的 orbd 写完后逐项读回核对）→ `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；沙箱的 orbd 太旧 = `image_outdated`；导入出错或核对不一致 = `verify_failed`。随后 `CloseWrites`，再对来源做一次 `export/check`：保存之后又有变化 → `failed(incomplete)`。
+  4. **删盘前验收**（`verify`）：`CreateProbe` → 以 `check=1` 导入（边读边验，不展开内容，见「orbd 路由」）→ `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；沙箱的 orbd 太旧 = `image_outdated`；导入出错或核对不一致 = `verify_failed`。随后 `CloseWrites`，再对来源做一次 `export/check`：保存之后又有变化 → `failed(incomplete)`。
   5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying` 且 manifest 完整（旧格式的归档不能用来删除环境）；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
 
   唤醒、导出、超额、验收或提交出错：归档 `failed`、`Pause(stop)`、这台 orb 24 小时内不再试（按归档行的 `started_at` 判定，控制面重启后照旧；被用户活动取消、被控制面重启打断的不算失败）。原因经 `Orb.reclaimBlocked` 给出（见「模型」），直到主人再次使用这台 orb、有了新的尝试或它被释放。
@@ -2153,7 +2154,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 |`protected_path`|403|orbd：导入的工作区根解析到 `$HOME` 本身或 `~/.oryn` 内|
 
 - 搬迁失败码（`OrbSwap.errorCode`、`ThreadWorkspace.errorCode`）新增 `incomplete`、`orbd_outdated`、`export_failed`、`import_failed`、`quota_exceeded`（`transfer` 导出）、`untrusted_profile`（`restore`）、`no_provider`；`restore` 还可能是 `create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`。
-- 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`disk_full`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`、`user_activity`、`incomplete`、`orbd_outdated`、`image_outdated`。
+- 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`disk_full`、`host_disk_full`、`host_inodes_full`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`、`user_activity`、`incomplete`、`orbd_outdated`、`image_outdated`。
 - 线程错误原因前缀 `restore_failed`（`threads.RestoreFailedPrefix`）：`restore_failed: <errorCode>: <详情>`。
 
 ### 存储
@@ -2726,7 +2727,7 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 
 正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。保存 omp 配置时立即作废已缓存的策略，由下一个请求按新配置重建，不论 orb 是否连着、下发是否成功；已经发出、正在返回的请求不中断。
 
-models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。引用的密钥与地址由控制面检查；结构错误（`api` 拼错、类型写错等）由钉住的 omp 检查（`coordinator.omp_path` 未配置时不查），因为 omp 遇到这类错误会停用整份 models.yml，被点名的 provider 先缩成最小写法再下发。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
+models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。Core 遇到结构错误（`api` 拼错、类型写错、数字没加引号等）会停用整份 models.yml，所以控制面在保存和下发时先按钉住的 Core 的规则（`core/models-schema.json`）逐个检查写法，写错的缩成最小写法再下发。检查在进程内完成，不运行 omp，与 `coordinator.omp_path` 是否配置无关。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
 
 ### 出站代理：GitHub 路由
 
@@ -7291,7 +7292,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ### 当前回合
 
-- `RunningTurn{id, text, verifiable}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。
+- `RunningTurn{id, text, verifiable, first?}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。`first: true` 表示已证实开启它的是线程的首条消息（它开始执行时正文对得上）、之前没有别的回合：刚建好线程的页面据此第一下就停；没有这一项时照常先说明在跑哪一条。
 - 一个回合从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话、后台任务结果都在同一个回合里；排队的后续消息开始执行时换回合。
 - 标识由 Core 发放（`oryn_turn` 帧，不转发给客户端；`get_state.orynTurn`），这时 `verifiable: true`。旧 Core 不发，控制面按同样的规则自己编一个，`verifiable: false`，丢帧、重启后重新编。
 

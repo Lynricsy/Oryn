@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { realtime } from "../realtime/socket";
-import { indexStore } from "../state/stores";
+import { addCreatedThread } from "../state/stores";
 import { ApiError, api, type Schemas, type Thread, unwrap } from "./client";
 import { invalidateRealtime } from "./realtime-sync";
 
@@ -196,6 +196,5 @@ export async function createAssistantConversation(
 	const res = await unwrap(
 		api.POST("/api/v1/assistant/conversations", body ? { body } : {}),
 	);
-	indexStore.getState().upsertThread(res.thread);
-	return res.thread;
+	return addCreatedThread(res.thread);
 }
