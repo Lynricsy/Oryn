@@ -972,6 +972,11 @@ function UserMessage({
 					)}
 					{oryn.automation && <AutomationResults items={oryn.automation} />}
 					{oryn.research && <ResearchFindings items={oryn.research} />}
+					{oryn.header.kind === "messageStatus" && (
+						<p className={`text-muted ${MD_SIZE}`}>
+							{t(`oryn.messageStatusHint.${oryn.header.status}`)}
+						</p>
+					)}
 					{oryn.body && (
 						<Foldable
 							lines={oryn.body.split("\n").length}

@@ -2142,6 +2142,16 @@ describe("Oryn 自动化消息（M9）", () => {
 		expect(container.textContent).not.toContain("authorization");
 	});
 
+	it("发给别的 Space 的请求没有答复时写明状态与接下来会怎样，不显示给模型的说明", () => {
+		const { container } = renderUser(
+			'[Oryn message status · automatic] Space "发布" (T-0193a1b2-0000-7000-8000-00000000b001): read (spm_01MAK64ACGYRZKTS73QS4X5JGF).\nFor the model.',
+		);
+		expect(screen.getByText("空间「发布」已读请求，尚未答复")).toBeTruthy();
+		expect(container).toHaveTextContent("请求仍开着");
+		expect(container).not.toHaveTextContent("For the model");
+		expect(container).not.toHaveTextContent("spm_");
+	});
+
 	it("来源头行渲染成本地化小签（不含原始 id），气泡里只有其余正文", () => {
 		const id = "T-0193a1b2-0000-7000-8000-00000000b001";
 		const { container } = renderUser(
