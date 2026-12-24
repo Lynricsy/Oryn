@@ -20,6 +20,7 @@ new)
 	one restart pass '^TestRCRestart$' A=1
 	one coord pass '^TestRCCoordinators$' A=1
 	one ownbackend pass '^TestRCOwnBackend$' A=1
+	one background pass '^TestRCBackground$' A=1
 	mkdir -p "$O/ui"; export RC_UI=$O/ui/manifest.json
 	go test -count=1 -v -timeout 20m -run '^TestRCUi$' ./$S >"$O/ui-server.log" 2>&1 & srv=$!
 	for _ in $(seq 300); do [[ -f $RC_UI ]] && break; kill -0 $srv 2>/dev/null || break; sleep 1; done
@@ -51,7 +52,16 @@ s=s.replace(a,'''	if p := os.Getenv("HEAVY_ORBD"); p != "" {
 P
 	restart_files
 	one restart-old pass '^TestRCRestart$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
+	one background-old pass '^TestRCBackground$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one ownbackend-old pass '^TestRCOwnBackend$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old ;;
+regress-rest) # 第一次在脚本收尾处失败的十条，加反例
+	mv build/core /tmp/core.off
+	cp "$K/zz_rc_regress_test.go.txt" $S/zz_rc_regress_test.go; sed -i 's/^func newStack(/func rcBaseStack(/' $S/e2e_test.go
+	one rest pass '^(TestE2EConfigCopies|TestE2EM46|TestE2EOutboxResumesOnStart|TestE2EWakeClaimedThenRestart|TestE2EWithheldOutlivesConversation|TestE2EWithheldSurvivesOldDrafts|TestFullStackBacklog|TestFullStackRestartDuringStreaming|TestFullStackRestartKeepsPendingAsk|TestOpsOverrideReachesStatsAndSurvivesRestart)$' ORYN_REQUIRE_SANDBOX=1 ORYN_REQUIRE_GIT=1
+	grep -aE 'RCSTACK|RCCLOSED' "$O/rest.log"
+	RC_ACTIVE=1 go test -count=1 -v -timeout 10m -run '^(TestE2EM9Coordinator|TestE2EM9ProjectSchedule)$' ./$S >"$O/active.log" 2>&1
+	grep -a RCSTACK "$O/active.log"; grep -aqE 'RCSTACK .*收到 [1-9]' "$O/active.log" && echo "== 反例（放开暂停）确实访问了记忆服务" || { echo "== 反例不成立"; bad=1; }
+	git checkout -q $S/e2e_test.go; mv /tmp/core.off build/core ;;
 regress)
 	mv build/core /tmp/core.off # 真实 omp 的用例另跑，这里与 CI 一样跳过
 	git lfs version >/dev/null 2>&1 || true
@@ -66,7 +76,7 @@ regress)
 	for n in $need; do grep -qx "pass $n" "$O/regress.txt" && grep -q "^RCSTACK $n" "$O/stacks.txt" || { echo "没有实际跑通：$n $(grep " $n\$" "$O/regress.txt")"; bad=1; }; done
 	jq -r 'select(.Action=="output" and (.Output|test("Error:|Messages:|zz_rc|panic:")))|"\(.Test) \(.Output)"' "$O/regress.json" | cut -c1-300 | head -60
 	RC_ACTIVE=1 go test -count=1 -v -timeout 10m -run '^(TestE2EM9Coordinator|TestE2EM9ProjectSchedule)$' ./$S >"$O/active.log" 2>&1
-	grep -a RCSTACK "$O/active.log"; grep -aqE 'RCSTACK .* 收到 [1-9]' "$O/active.log" && echo "== 反例（放开暂停）确实访问了记忆服务" || { echo "== 反例不成立"; bad=1; }
+	grep -a RCSTACK "$O/active.log"; grep -aqE 'RCSTACK .*收到 [1-9]' "$O/active.log" && echo "== 反例（放开暂停）确实访问了记忆服务" || { echo "== 反例不成立"; bad=1; }
 	git checkout -q $S/e2e_test.go; mv /tmp/core.off build/core ;;
 esac
 rm -f $S/zz_rc_*_test.go

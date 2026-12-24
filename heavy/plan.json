@@ -1,8 +1,6 @@
 {
   "ref": "31fed4d313b9ba6c3a48d4e31dc9f1798316f31c",
   "shards": [
-    {"name": "memtest-new", "run": "bash $HEAVY/memtest2/run.sh new", "rounds": 1, "web": true, "minutes": 60},
-    {"name": "memtest-old", "run": "bash $HEAVY/memtest2/run.sh old", "rounds": 1, "minutes": 45},
-    {"name": "memtest-regress", "run": "bash $HEAVY/memtest2/run.sh regress", "rounds": 1, "minutes": 90}
+    {"name": "memtest-rest", "run": "bash $HEAVY/memtest2/run.sh regress-rest", "rounds": 1, "minutes": 40}
   ]
 }

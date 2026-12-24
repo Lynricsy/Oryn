@@ -215,24 +215,53 @@ func (e *rcEnv) turn(id, text string) time.Duration {
 	return time.Since(at)
 }
 
-// beat 在环境里起一个后台程序，不断改写文件；alive 报告它是否还在写。
-func (e *rcEnv) beat(id, name string) (alive func() bool) {
+// beat 在环境里起一个不断改写文件的后台程序，alive 报告它是否还在写。how：service 受管服务，setsid 脱离会话，plain 直接放后台。
+func (e *rcEnv) beat(id, name, how string) (alive func() bool) {
 	e.t.Helper()
 	f := filepath.Join(e.t.TempDir(), name)
-	e.llm.get(func() any {
-		e.llm.cmds[name] = fmt.Sprintf(`setsid sh -c 'while :; do date +%%s%%N > %s; sleep 0.2; done' >/dev/null 2>&1 < /dev/null & sleep 1; echo RC-BG`, f)
-		return nil
-	})
-	e.prompt(id, "RC-CMD-"+name)
+	sc := filepath.Join(e.t.TempDir(), name+".sh")
+	require.NoError(e.t, os.WriteFile(sc, []byte("while :; do date +%s%N > "+f+"; sleep 0.2; done\n"), 0o755))
+	cmd := map[string]string{
+		"service": filepath.Join(binDir, "oryn") + " orb service start " + name + " --command '/bin/sh " + sc + "'",
+		"setsid":  "setsid /bin/sh " + sc + " >/dev/null 2>&1 < /dev/null &",
+		"plain":   "/bin/sh " + sc + " >/dev/null 2>&1 &",
+	}[how]
+	e.llm.get(func() any { e.llm.cmds[name] = cmd + "\nsleep 1; echo RC-BG"; return nil })
+	e.say(id, "RC-CMD-"+name)
 	alive = func() bool {
 		a, _ := os.ReadFile(f)
 		time.Sleep(time.Second)
 		b, _ := os.ReadFile(f)
 		return len(b) > 0 && string(a) != string(b)
 	}
-	require.True(e.t, alive(), "没碰到：后台程序没有起来：%s", e.llm.get(func() any { return e.llm.tools[name] }))
-	e.t.Cleanup(func() { _ = os.RemoveAll(f) })
+	e.until(60*time.Second, "没碰到：后台程序没有起来 "+how, func() bool { return alive() })
 	return alive
+}
+
+// asked 数对话里含 text 的主人消息。
+func (e *rcEnv) asked(id, text string) (n int) {
+	e.t.Helper()
+	require.NoError(e.t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND type = 'message' AND json_extract(CAST(payload AS TEXT), '$.message.role') = 'user' AND CAST(payload AS TEXT) LIKE '%' || ? || '%'`, id, text).Scan(&n))
+	return n
+}
+
+// watch 订阅线程，返回的函数给出至今推来的、提到记忆的通知帧。
+func (e *rcEnv) watch(id string) func() []string {
+	ws := e.dial()
+	ws.send(map[string]any{"type": "sub", "threadId": id, "afterSeq": 0})
+	var mu sync.Mutex
+	var out []string
+	go func() {
+		for m := range ws.ch {
+			f := string(m.Frame)
+			if m.ThreadID == id && strings.Contains(f, `"notice"`) && (strings.Contains(f, "emory") || strings.Contains(f, "记忆") || strings.Contains(f, "indsight")) {
+				mu.Lock()
+				out = append(out, f)
+				mu.Unlock()
+			}
+		}
+	}()
+	return func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(out) }
 }
 
 func hasMemory(body string) bool {
@@ -247,7 +276,8 @@ func TestRCRestart(t *testing.T) {
 		return v
 	}
 	idle, busy, waiting, frozen := old("升级前甲"), old("升级前乙"), old("升级前丙"), old("升级前丁")
-	alive := e.beat(idle.ID, "bgidle")
+	alive := e.beat(idle.ID, "bgidle", "service")
+	e.idle(idle.ID)
 	base := []time.Duration{e.turn(idle.ID, "RC-SAY-b1"), e.turn(idle.ID, "RC-SAY-b2"), e.turn(idle.ID, "RC-SAY-b3")}
 	e.freeze(frozen)
 	e.say(busy.ID, "RC-HOLD-run")
@@ -272,6 +302,7 @@ func TestRCRestart(t *testing.T) {
 		e.llm.cmds["keep"] = "retain -j - <<'E_O_F'\n{\"items\":[{\"content\":\"RCOLD 数据库在三号机\"}]}\nE_O_F"
 		return nil
 	})
+	notes := e.watch(idle.ID)
 	after := []time.Duration{e.turn(idle.ID, "RC-SAY-a1"), e.turn(idle.ID, "RC-CMD-keep"), e.turn(idle.ID, "RC-SAY-a2"), e.turn(idle.ID, "RC-SAY-a3")}
 	tool := e.llm.get(func() any { return e.llm.tools["keep"] }).(string)
 	t.Logf("已知问题单独计数：没重启的旧 agent 记一条，工具返回 %.200s", tool)
@@ -282,11 +313,13 @@ func TestRCRestart(t *testing.T) {
 	rows := 0
 	for _, w := range []string{"Memory retention failed", "记忆在这一版暂停", "memory_paused"} {
 		var n int
-		require.NoError(t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND payload LIKE '%' || ? || '%'`, idle.ID, w).Scan(&n))
+		require.NoError(t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND CAST(payload AS TEXT) LIKE '%' || ? || '%'`, idle.ID, w).Scan(&n))
 		t.Logf("对话里出现「%s」%d 条", w, n)
 		rows += n
 	}
-	assert.LessOrEqual(t, rows, 1, "反复提示")
+	seen := notes()
+	t.Logf("推给页面的提示 %d 条：%.600s", len(seen), strings.Join(seen, " ‖ "))
+	assert.LessOrEqual(t, rows+len(seen), 1, "反复提示")
 	logs, _ := filepath.Glob(filepath.Join(e.drv.HomeDir(idle.OrbID), ".omp", "logs", "*.log"))
 	for _, f := range logs {
 		b, _ := os.ReadFile(f)
@@ -337,9 +370,9 @@ func TestRCRestart(t *testing.T) {
 	check(idle, "升级前甲")
 	check(busy, "升级前乙")
 	for _, q := range []string{"RC-SAY-q1", "RC-SAY-q2", "RC-HOLD-run"} {
-		var n int
-		require.NoError(t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND type = 'message' AND json_extract(CAST(payload AS TEXT), '$.message.role') = 'user' AND payload LIKE '%' || ? || '%'`, busy.ID, q).Scan(&n))
-		assert.Equal(t, 1, n, "%s 执行了 %d 次", q, n)
+		n := e.asked(busy.ID, q)
+		assert.Equal(t, 1, n, "%s 在对话里出现 %d 次", q, n)
+		assert.Equal(t, 1, strings.Count(e.llm.body(), q), "%s 在模型收到的对话里不是一次", q)
 	}
 	check(waiting, "升级前丙")
 	assert.True(t, alive(), "新进程起来后后台程序没了")
@@ -358,29 +391,66 @@ func TestRCRestart(t *testing.T) {
 
 // 主人自己配了别的记忆后端：新程序启动的 agent 不该被标，更不该被「重启这些会话」停掉。
 func TestRCOwnBackend(t *testing.T) {
-	e := rcRig(t, "memory:\n  backend: mnemopi\n")
-	first := e.start("升级前")
-	require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
+	for name, extra := range map[string]string{"缺省": "", "工具不收成命令": "tools:\n  commands: false\n"} {
+		t.Run(name, func(t *testing.T) {
+			e := rcRig(t, "memory:\n  backend: mnemopi\n"+extra)
+			first := e.start("升级前")
+			require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
+			memoryActive = false
+			e.restart()
+			e.until(30*time.Second, "没碰到：旧的没有标上", func() bool { return e.marked(first.ID) })
+			v := e.start("升级后新开的")
+			b := e.llm.body()
+			require.Contains(t, b, "local Mnemopi", "没碰到：新 agent 没有用主人自己的后端")
+			require.NotContains(t, b, rcHint)
+			t.Logf("新 agent 的工具表里有 retain：%v", strings.Contains(b, `"name":"retain"`))
+			alive := e.beat(v.ID, "bgown", "setsid")
+			e.idle(v.ID)
+			for i := range 2 {
+				time.Sleep(3 * time.Second)
+				assert.NotContains(t, e.listed(v.ID), "memory", "第 %d 次：新启动的 agent 被标成需重启", i+1)
+				hit := slices.Contains(e.restartSessions(), v.ID)
+				assert.False(t, hit, "第 %d 次：新启动的 agent 被「重启这些会话」停掉", i+1)
+				if hit {
+					e.until(40*time.Second, "没有停", func() bool { return e.listed(v.ID) == nil })
+				}
+				t.Logf("第 %d 次点按钮：停掉=%v，它起的后台程序还在=%v", i+1, hit, alive())
+				q := fmt.Sprintf("RC-SAY-own%d", i)
+				e.prompt(v.ID, q)
+				assert.Equal(t, 1, e.asked(v.ID, q), "消息不丢不重")
+			}
+		})
+	}
+}
+
+// 重启 agent 之后，环境里的后台程序还在不在：受管服务、脱离会话的、直接放后台的各一个线程。
+func TestRCBackground(t *testing.T) {
+	e := rcRig(t, "")
+	type item struct {
+		v     threadView
+		alive func() bool
+	}
+	all := map[string]item{}
+	for _, how := range []string{"service", "setsid", "plain"} {
+		v := e.start("升级前 " + how)
+		all[how] = item{v, e.beat(v.ID, "bg"+how, how)}
+	}
+	time.Sleep(5 * time.Second)
+	for how, x := range all {
+		t.Logf("%s：起好之后线程状态 %s", how, e.state(x.v.ID))
+	}
 	memoryActive = false
 	e.restart()
-	e.until(30*time.Second, "没碰到：旧的没有标上", func() bool { return e.marked(first.ID) })
-	v := e.start("升级后新开的")
-	b := e.llm.body()
-	require.False(t, strings.Contains(b, rcHint), "没碰到：新 agent 用的仍是 Hindsight")
-	t.Logf("新 agent 的请求里有 retain：%v", strings.Contains(b, `"name":"retain"`))
-	alive := e.beat(v.ID, "bgown")
-	for i := range 2 {
-		time.Sleep(3 * time.Second)
-		reasons := e.listed(v.ID)
-		assert.NotContains(t, reasons, "memory", "第 %d 次：新启动的 agent 被标成需重启", i+1)
-		hit := slices.Contains(e.restartSessions(), v.ID)
-		assert.False(t, hit, "第 %d 次：新启动的 agent 被「重启这些会话」停掉", i+1)
-		if hit {
-			e.until(40*time.Second, "没有停", func() bool { return e.listed(v.ID) == nil })
-		}
-		t.Logf("第 %d 次点按钮之后：后台程序还在=%v", i+1, alive())
-		e.prompt(v.ID, fmt.Sprintf("RC-SAY-own%d", i))
-		assert.Equal(t, 1, e.llm.get(func() any { return e.llm.fresh[fmt.Sprintf("own%d", i)] }), "消息不丢不重")
+	for how, x := range all {
+		e.until(30*time.Second, "没碰到：没有标上 "+how, func() bool { return e.marked(x.v.ID) })
+		require.True(t, x.alive(), "控制面重启就没了：%s", how)
+	}
+	e.restartSessions()
+	time.Sleep(20 * time.Second)
+	for how, x := range all {
+		stopped, ok := e.listed(x.v.ID) == nil, x.alive()
+		t.Logf("%s：agent 已停=%v，后台程序还在=%v", how, stopped, ok)
+		assert.True(t, ok, "重启 agent 后后台程序没了：%s", how)
 	}
 }
 
@@ -413,7 +483,7 @@ func TestRCCoordinators(t *testing.T) {
 	ids["Space"] = sp.ThreadID
 	mem := func() (n []string) {
 		for _, x := range []string{"recall_memory", "remember", "recall_engineering"} {
-			if strings.Contains(l.body(), `"name":"`+x+`"`) {
+			if strings.Contains(l.body(), x) { // 分组的工具只在提示词的目录里
 				n = append(n, x)
 			}
 		}

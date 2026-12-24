@@ -14,7 +14,7 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	const d = await Device.open(browser, m, options);
 	const p = d.page;
 	p.setDefaultTimeout(15_000);
-	await d.context.addInitScript((l) => localStorage.setItem("oryn.language", l), lang);
+	await d.api("PUT", "/api/v1/settings/language", { language: lang }); // 界面语言是全局设置
 	// biome-ignore lint/suspicious/noExplicitAny: 复核脚本
 	const L: any = lang === "en" ? en : zh;
 	const M = L.memoryPage;
@@ -35,10 +35,16 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	const row = (id: string) => p.locator(`[data-document="${id}"]`);
 	await cell("暂停说明", async () => {
 		await d.goto("/settings/agent-memory");
-		for (const k of ["title", "body", "agents", "switch", "browse", "owner"]) await see(M.paused[k]);
+		for (const k of ["title", "body", "agents", "switch", "browse"]) await see(M.paused[k]);
 		const body = await p.locator("main").first().innerText();
 		if (/memoryPage\.|agentPages\./.test(body)) throw new Error("有没翻译的键");
 		await fits();
+	});
+	await cell("英文界面没有中文", async () => {
+		if (lang !== "en") return;
+		await see(M.paused.title);
+		const left = (await p.locator("body").innerText()).split("\n").filter((x) => /[\u4e00-\u9fff]/.test(x));
+		if (left.length) throw new Error(`仍有中文：${[...new Set(left)].slice(0, 8).join(" ｜ ")}`);
 	});
 	await cell("开关打不开", async () => {
 		const sw = p.getByRole("switch").first();
@@ -80,6 +86,17 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	await cell("删除项目的提示", async () => {
 		await d.goto(`/projects/${m.project}/settings/overview`);
 		await see(L.projectSettings.deleteHint);
+		await fits();
+	});
+	await cell("待删除的说明", async () => {
+		await d.goto("/settings/agent-memory");
+		await see(M.paused.title);
+		await p.getByText("doc-a", { exact: false }).first().waitFor();
+		if ((await p.locator("body").innerText()).includes(M.status.pendingHint)) throw new Error(`登记下来的写成了「${M.status.pendingHint}」`);
+	});
+	await cell("助手记忆的说明", async () => {
+		await d.goto("/settings/assistant");
+		await see(M.paused.owner);
 		await fits();
 	});
 	await cell("需重启的会话", async () => {
