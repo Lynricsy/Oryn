@@ -17,7 +17,6 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -160,6 +159,9 @@ func (s *Service) ompApplier() *ompApplier {
 
 // ScheduleOmpApply 在防抖时长之后下发一层配置（projectID 空 = 全局 omp-home）；期间再次调用会重新计时。未开启时不做事。
 func (s *Service) ScheduleOmpApply(projectID string) {
+	// 配置一保存，撤掉或改掉的模型服务就停止放行：不等防抖，也不论 orb 是否连着、下发是否成功。下一个出站请求按当前
+	// 配置重建策略
+	s.invalidatePolicies()
 	a := s.ompApplier()
 	if a == nil {
 		return
@@ -289,7 +291,7 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 	if b, ok := files[appliedConfigFile]; ok {
 		rep.ConfigAfter = b
 	}
-	targets, rest, err := s.applyTargets(ctx, projectID)
+	targets, err := s.applyTargets(ctx, projectID)
 	if err != nil {
 		return ApplyReport{}, err
 	}
@@ -297,13 +299,6 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 	var wg sync.WaitGroup
 	for i, orb := range targets {
 		wg.Go(func() { rep.Orbs[i] = s.applyOrb(ctx, orb) })
-	}
-	for _, orb := range rest {
-		wg.Go(func() {
-			if _, err := s.refreshPolicy(ctx, orb); err != nil {
-				slog.Warn("刷新出站策略失败", "orb", orb.ID, "err", err)
-			}
-		})
 	}
 	wg.Wait()
 	// 记录这次下发的内容：个别 orb 失败不影响基线（它们在下次 setup / resume 时拿到最新配置）
@@ -320,46 +315,30 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 }
 
 // applyTargets 返回这一层要下发的 orb：ready、有带 omphome-apply 特性的活动 link（含在线的 runner，M21）；项目层只取
-// 该项目的 orb——runner 的常驻 orb 不属于任何项目，只收全局层。rest 是这一层涉及、但此刻下发不到的 ready orb。
-func (s *Service) applyTargets(ctx context.Context, projectID string) (targets, rest []db.Orb, err error) {
+// 该项目的 orb——runner 的常驻 orb 不属于任何项目，只收全局层。
+func (s *Service) applyTargets(ctx context.Context, projectID string) ([]db.Orb, error) {
 	orbs, err := s.st.Q.ListOrbsByState(ctx, StateReady)
 	if err != nil {
-		return nil, nil, fmt.Errorf("列出 ready 的 orb: %w", err)
+		return nil, fmt.Errorf("列出 ready 的 orb: %w", err)
 	}
+	out := orbs[:0]
 	for _, orb := range orbs {
 		if projectID != "" && (orb.ProjectID == nil || *orb.ProjectID != projectID) {
 			continue
 		}
-		if s.HasFeature(orb.ID, FeatureOmpHomeApply) {
-			targets = append(targets, orb)
-		} else {
-			rest = append(rest, orb)
+		if !s.HasFeature(orb.ID, FeatureOmpHomeApply) {
+			continue
 		}
+		out = append(out, orb)
 	}
-	return targets, rest, nil
+	return out, nil
 }
 
-// refreshPolicy 按当前配置生成 orb 的参数并换上新的出站策略，不等下发成功：撤掉的模型服务要立即停止放行，即使 orb 没连着。
-// 读库失败时作废旧策略，由下一个出站请求重建；配置本身有错时保留旧策略，不让一处写错停掉这台 orb 的全部模型请求。
-func (s *Service) refreshPolicy(ctx context.Context, orb db.Orb) (SetupPlan, error) {
-	gen := s.policyGeneration() // 读配置之前取代际：期间项目门禁被改时不写回旧策略
-	plan, err := s.setup.Plan(ctx, orb)
-	if err != nil {
-		if store.ReadFailed(err) {
-			s.mu.Lock()
-			delete(s.policies, orb.ID)
-			s.mu.Unlock()
-		}
-		return plan, err
-	}
-	s.setPolicy(orb.ID, plan.Egress, gen)
-	return plan, nil
-}
-
-// applyOrb 刷新一台 orb 的出站策略，并向它下发 omphome.apply。
+// applyOrb 向一台 orb 下发 omphome.apply；成功后用同一份 Plan 刷新其 egress 路由。
 func (s *Service) applyOrb(ctx context.Context, orb db.Orb) OrbApply {
 	res := OrbApply{OrbID: orb.ID}
-	plan, err := s.refreshPolicy(ctx, orb)
+	gen := s.policyGeneration() // 读配置之前取代际：期间项目门禁被改时不写回旧策略
+	plan, err := s.setup.Plan(ctx, orb)
 	if err != nil {
 		res.Err = "生成下发参数: " + err.Error()
 		return res
@@ -380,6 +359,7 @@ func (s *Service) applyOrb(ctx context.Context, orb db.Orb) OrbApply {
 		res.Err = err.Error()
 		return res
 	}
+	s.setPolicy(orb.ID, plan.Egress, gen)
 	res.OK = true
 	return res
 }

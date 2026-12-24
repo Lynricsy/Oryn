@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
@@ -23,6 +24,8 @@ type memHome struct {
 	mu    sync.Mutex
 	files map[string][]byte
 }
+
+func (h *memHome) ModelsCheck() agentcfg.ModelsCheck { return nil }
 
 func (h *memHome) LoadAll() (map[string][]byte, error) {
 	h.mu.Lock()
