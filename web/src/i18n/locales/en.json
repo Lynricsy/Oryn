@@ -2627,7 +2627,8 @@
 		"question_dismissed": "This question was already dismissed",
 		"question_withdrawn": "The coordinator withdrew this question",
 		"question_expired": "This question has expired",
-		"question_closed": "This question was closed when its conversation was archived"
+		"question_closed": "This question was closed when its conversation was archived",
+		"secrets_unreadable": "Your saved secrets can't be read right now, so the content can't be checked and nothing was published. Try again once it's fixed; what you entered is kept. Reason: {{reason}}"
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",
@@ -7549,7 +7550,7 @@
 			"newTitle": "New link",
 			"snapshotHint": "Frozen at the current content",
 			"liveHint": "New content will be public too, with known secrets masked",
-			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Saved secrets of 8 or more characters and common credential formats are masked. Text inside images is not checked.",
+			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Saved secrets of 8 or more characters and common credential formats are masked. Text in images, partly shown secrets, and secrets converted to another format may not be masked.",
 			"create": "Create link",
 			"createdCopied": "Created — link copied",
 			"created": "Created"
@@ -7581,7 +7582,6 @@
 			"hint": "These will be public with the link. Continue only if that's fine; otherwise deal with them in the thread and create the link again.",
 			"truncated": "Showing the first 200 only",
 			"ack": "I've checked; share anyway",
-			"createAnyway": "Create anyway",
 			"count": "×{{n}}",
 			"secretName": "Secret {{name}}",
 			"where": "Entry #{{seq}}",
@@ -7620,7 +7620,6 @@
 			"empty": "Nothing is public",
 			"emptyHint": "Create links from a thread's More actions → Share…; publish attachments from the attachments dialog and orb files from the Files panel's context menu.",
 			"createdAt": "Made public {{when}}",
-			"findings": "{{n}} findings acknowledged",
 			"fileThread": "Thread",
 			"noThreads": "No public threads.",
 			"noFiles": "No public files.",
@@ -7630,6 +7629,22 @@
 			"revokeBody": "The link stops working right away; visitors who have it open see no further updates.",
 			"unpublishTitle": "Unpublish the public file “{{name}}”?",
 			"unpublishBody": "The public link stops working right away; the attachment itself stays in the thread."
+		},
+		"reveal": {
+			"label": "Secrets in the content",
+			"off": "Mask secrets",
+			"offHint": "Visitors see a placeholder, also for secrets that appear later",
+			"on": "Publish them in plain text",
+			"onHint": "You review the list first",
+			"title": "Visitors will see these secrets in plain text",
+			"hint": "That includes wherever they appear later. Other secrets that show up later stay masked.",
+			"confirm": "Publish in plain text",
+			"keep": "Keep masked",
+			"active": "Secrets published in plain text: {{n}}. Visitors can see them, including wherever they appear later.",
+			"remask": "Mask again",
+			"oldTitle": "Secrets were masked after the upgrade. The link still works",
+			"old": "The earlier version didn't record which secrets you chose to publish. To publish them again, review the list and confirm.",
+			"review": "Review list"
 		}
 	},
 	"publish": {

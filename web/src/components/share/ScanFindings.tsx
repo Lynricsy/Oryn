@@ -130,13 +130,17 @@ export function ScanFindings({
 	scan,
 	ack,
 	onAck,
+	title,
 	hint,
 	ackLabel,
 }: {
 	source: FindingSource;
 	scan: ShareScan;
-	ack: boolean;
-	onAck: (v: boolean) => void;
+	/** 确认勾选；不给时只列清单，由外面的按钮确认 */
+	ack?: boolean;
+	onAck?: (v: boolean) => void;
+	/** 换掉标题（缺省是「发现 N 处疑似密钥」） */
+	title?: string;
 	/** 换掉提示正文（缺省是线程分享的说法） */
 	hint?: string;
 	/** 换掉确认勾选的文字（缺省是分享的说法） */
@@ -160,7 +164,7 @@ export function ScanFindings({
 			<Callout
 				tone="warn"
 				role="alert"
-				title={t("share.findings.title", { n: total })}
+				title={title ?? t("share.findings.title", { n: total })}
 			>
 				{hint ?? t("share.findings.hint")}
 			</Callout>
@@ -177,11 +181,16 @@ export function ScanFindings({
 			{scan.truncated && (
 				<p className="text-faint text-xs">{t("share.findings.truncated")}</p>
 			)}
-			{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input） */}
-			<label className="flex cursor-pointer items-center gap-2 text-sm">
-				<Checkbox checked={ack} onChange={(e) => onAck(e.target.checked)} />
-				{ackLabel ?? t("share.findings.ack")}
-			</label>
+			{onAck && (
+				// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
+				<label className="flex cursor-pointer items-center gap-2 text-sm">
+					<Checkbox
+						checked={ack ?? false}
+						onChange={(e) => onAck(e.target.checked)}
+					/>
+					{ackLabel ?? t("share.findings.ack")}
+				</label>
+			)}
 		</section>
 	);
 }
