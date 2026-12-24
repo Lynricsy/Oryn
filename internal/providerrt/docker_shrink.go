@@ -30,6 +30,8 @@ const (
 	shrinkReclaim = 15 * time.Second
 	// shrinkWatch 是缩小运行中的 orb 之前观察占用的时长，shrinkGuard 是缩小并解冻之后继续盯着的时长。
 	shrinkWatch, shrinkGuard = 3 * time.Second, 5 * time.Second
+	// shrinkRaise 是放回原上限的重试时限，期间 orb 仍冻着：link 每 10 秒一次心跳，5 秒之内解冻不会断开。
+	shrinkRaise = 5 * time.Second
 	// shrinkHorizon 是按观察到的涨速往后推算的时长。
 	shrinkHorizon      = time.Minute
 	shrinkReclaimChunk = 256 << 20
@@ -60,24 +62,25 @@ func (d *Docker) shrink(ctx context.Context, st dockerResizeState, mem int64, tm
 		}
 		cg.reclaim(ctx, mem, shrinkReclaim)
 	}
-	if err := d.lowerLimits(ctx, st, cg, mem, tmp, running); err != nil {
-		return errors.Join(err, d.settle(st, cg))
+	err = d.lowerLimits(ctx, st, cg, mem, tmp, running)
+	if err == nil && running {
+		err = cg.steady(ctx, mem, d.shrinkTime(shrinkGuard))
 	}
-	if running {
-		err := cg.steady(ctx, mem, d.shrinkTime(shrinkGuard))
-		if err == nil {
-			err = cg.write("memory.high", "max")
-		}
-		if err != nil {
-			return errors.Join(err, d.settle(st, cg))
-		}
+	if err == nil {
+		// 内核已经按新上限执行，docker 这一步不再有竞态，慢一点也没关系。memory.high 留到记录写好之后才放开：
+		// 在那之前 provider 被杀的话，程序只会变慢，等得到重启后放回原上限
+		err = persist()
 	}
-	// 内核已经按新上限执行，docker 这一步不再有竞态，慢一点也没关系
-	if err := persist(); err != nil {
+	if err != nil {
 		if serr := d.settle(st, cg); serr != nil {
-			err = errors.Join(err, serr)
+			return errors.Join(serr, err) // 现状没有完全还原，不能算作 resize_busy 那样的「什么都没变」
 		}
 		return err
+	}
+	if running {
+		if err := cg.write("memory.high", "max"); err != nil {
+			slog.Warn("放开 orb 的 memory.high 失败，provider 下次启动时再试", "orb", st.name(), "err", err)
+		}
 	}
 	return nil
 }
@@ -86,8 +89,8 @@ func (d *Docker) lowerLimits(ctx context.Context, st dockerResizeState, cg conta
 	if freeze {
 		began := time.Now()
 		defer func() {
-			if terr := cg.thaw(); terr != nil {
-				err = errors.Join(err, terr)
+			if err == nil { // 失败时先由 settle 放回上限，再解冻
+				err = cg.thaw()
 			}
 			slog.Info("缩小 orb 的内存时短暂冻结", "orb", st.name(), "took", time.Since(began), "err", err)
 		}()
@@ -124,34 +127,60 @@ func (d *Docker) lowerLimits(ctx context.Context, st dockerResizeState, cg conta
 	return err
 }
 
-// settle 让容器实际的状态与 docker 记着的一致：docker 认为在运行却冻着的解冻，内存上限比记着的低的改回去（/tmp 一起）。
-// 两种情况都只会是 shrink 没走完：写库失败，或 provider 在中途被杀。
+// settle 让容器实际的状态回到 docker 记着的样子：上限比记着的低的放回去，docker 认为在运行却冻着的解冻。只会是 shrink
+// 没走完：放不下、写库失败，或 provider 在中途被杀。shrink 直接改内核文件，最后才改 docker 的记录，所以原来的上限和原来
+// 是否冻结，在动手之前就已经在 docker 的磁盘记录里；没有另存一份，免得两份对不上。每一步都可以重复执行。
+//
+// 顺序不能反：先放回上限并确认生效，再解冻，否则程序会在低上限下继续跑。上限一直放不回去时也不能一直冻着，超过 link 的
+// 心跳时限连接就会断开：那时留着 memory.high 再解冻，程序涨过它只会变慢，仍低于上限时不会被杀，由调用方报告原因。
 func (d *Docker) settle(st dockerResizeState, cg containerCgroup) error {
-	var errs []error
+	host := st.HostConfig
 	frozen := st.State.Status == "running" && cg.read("cgroup.freeze") == "1"
-	want := st.HostConfig.Memory
-	cur, err := strconv.ParseInt(cg.read("memory.max"), 10, 64)
-	low := err == nil && want > 0 && cur+int64(os.Getpagesize()) <= want // 内核按页取整
-	if !frozen && !low {
-		return nil
+	low := cg.below("memory.max", host.Memory)
+	if frozen || low {
+		slog.Info("还原没有完成的内存调整", "orb", st.name(), "frozen", frozen, "low", low)
 	}
-	if want > 0 && d.managesTmp(st) {
-		if err := d.setTmpSize(st.State.Pid, want/2); err != nil {
+	var errs []error
+	if low {
+		if err := cg.raise(host.Memory, d.shrinkTime(shrinkRaise)); err != nil {
+			errs = append(errs, err)
+			if cur, perr := strconv.ParseInt(cg.read("memory.max"), 10, 64); perr == nil {
+				errs = append(errs, cg.write("memory.high", strconv.FormatInt(cur-shrinkRoom(cur), 10)))
+			}
+		}
+	}
+	if (frozen || low) && host.Memory > 0 && d.managesTmp(st) {
+		if err := d.setTmpSize(st.State.Pid, host.Memory/2); err != nil {
 			errs = append(errs, fmt.Errorf("还原 /tmp 上限: %w", err))
 		}
 	}
-	if low {
-		errs = append(errs, cg.write("memory.max", strconv.FormatInt(want, 10)))
+	// docker update 做到一半被取消时，它会把自己的记录改回去，内核里的 CPU 与 swap 可能已经改了
+	if quota, period, ok := strings.Cut(cg.read("cpu.max"), " "); ok && host.NanoCpus > 0 {
+		q, qerr := strconv.ParseInt(quota, 10, 64)
+		us, perr := strconv.ParseInt(period, 10, 64)
+		if want := host.NanoCpus * us / 1e9; qerr == nil && perr == nil && q < want {
+			errs = append(errs, cg.write("cpu.max", fmt.Sprintf("%d %d", want, us)))
+		}
 	}
-	errs = append(errs, cg.write("memory.high", "max"))
+	if swap := host.MemorySwap - host.Memory; host.Memory > 0 && cg.below("memory.swap.max", swap) {
+		errs = append(errs, cg.write("memory.swap.max", strconv.FormatInt(swap, 10)))
+	}
+	if high := cg.read("memory.high"); high != "" && high != "max" && !cg.below("memory.max", host.Memory) {
+		errs = append(errs, cg.write("memory.high", "max"))
+	}
 	if frozen {
 		errs = append(errs, cg.thaw())
 	}
-	slog.Warn("还原没有完成的内存调整", "orb", st.name(), "frozen", frozen, "low", low)
 	return errors.Join(errs...)
 }
 
-// settleAll 在 provider 启动时对全部运行中的 orb 执行 settle。
+// Recover 实现 Recoverer：对全部运行中的 orb 执行 settle。
+func (d *Docker) Recover(ctx context.Context) {
+	if canResize(d.Cfg.Types) {
+		d.settleAll(ctx)
+	}
+}
+
 func (d *Docker) settleAll(ctx context.Context) {
 	var names, buf bytes.Buffer
 	if err := d.exec(ctx, &names, io.Discard, nil, "ps", "--filter", "name=^orb-", "--format", "{{.Names}}"); err != nil {
@@ -238,6 +267,25 @@ func (c containerCgroup) write(name, v string) error {
 	}
 	_, err = f.WriteString(v)
 	return errors.Join(err, f.Close())
+}
+
+// below 报告一个上限文件是否低于 want（内核按页取整）；没有这个文件或没有上限时为 false。
+func (c containerCgroup) below(name string, want int64) bool {
+	cur, err := strconv.ParseInt(c.read(name), 10, 64)
+	return err == nil && cur+int64(os.Getpagesize()) <= want
+}
+
+// raise 把内存上限放回 want，读回来确认生效；不成功时重试到 wait 为止。
+func (c containerCgroup) raise(want int64, wait time.Duration) error {
+	for end := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+		err := c.write("memory.max", strconv.FormatInt(want, 10))
+		if err == nil && !c.below("memory.max", want) {
+			return nil
+		}
+		if errors.Is(err, fs.ErrNotExist) || time.Now().After(end) {
+			return errors.Join(fmt.Errorf("内存上限没能改回 %d MiB，现在是 %s 字节", want>>20, c.read("memory.max")), err)
+		}
+	}
 }
 
 // stat 解析 memory.stat、cgroup.events 这类「名字 数值」逐行的文件；读不到时为空。

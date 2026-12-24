@@ -111,6 +111,13 @@ func (r *resizeRig) limits(t *testing.T) string {
 	return fmt.Sprintf("%dg frozen=%s", n/gib, f)
 }
 
+func (r *resizeRig) get(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.cg, name))
+	require.NoError(t, err)
+	return string(b)
+}
+
 func (r *resizeRig) put(t *testing.T, name, v string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(filepath.Join(r.cg, name), []byte(v), 0o644))
@@ -256,14 +263,67 @@ func TestDockerResize(t *testing.T) {
 		assert.Equal(t, []string{down}, got)
 		assert.Equal(t, "2g frozen=1", r.limits(t))
 	})
-	t.Run("provider 中途被杀：启动时解冻并改回上限", func(t *testing.T) {
+	t.Run("provider 中途被杀：先放回上限，生效之后才解冻", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root 写得了只读文件，造不出写失败")
+		}
+		// docker update 被取消时，它的记录是原来的，内核里的 CPU 与 swap 已经改小
+		r := newResizeRig(t, small, func(st map[string]any) {
+			h := st["HostConfig"].(map[string]any)
+			h["NanoCpus"], h["MemorySwap"] = 2_000_000_000, 8*gib
+		})
+		r.d.hookShrinkTime = 10 * time.Second
+		r.fd.write(t, "ps", "orb-x\n")
+		for name, v := range map[string]string{
+			"cgroup.freeze": "1", "memory.max": fmt.Sprint(2 * gib), "memory.high": fmt.Sprint(gib),
+			"cpu.max": "100000 100000", "memory.swap.max": fmt.Sprint(2 * gib),
+		} {
+			r.put(t, name, v)
+		}
+		limit := filepath.Join(r.cg, "memory.max")
+		require.NoError(t, os.Chmod(limit, 0o444))
+		done := make(chan struct{})
+		go func() { defer close(done); r.d.settleAll(context.Background()) }()
+		assert.Never(t, func() bool {
+			b, _ := os.ReadFile(filepath.Join(r.cg, "cgroup.freeze"))
+			return string(b) != "1"
+		}, 300*time.Millisecond, 5*time.Millisecond, "上限还没放回去就解冻了")
+		require.NoError(t, os.Chmod(limit, 0o644))
+		<-done
+		assert.Equal(t, before, r.limits(t))
+		assert.Equal(t, []int64{2 * gib}, r.tmp)
+		assert.Equal(t, "200000 100000", r.get(t, "cpu.max"))
+		assert.Equal(t, fmt.Sprint(4*gib), r.get(t, "memory.swap.max"))
+	})
+	t.Run("上限一直放不回去：不一直冻着，留着 memory.high 并报告", func(t *testing.T) {
+		if os.Getuid() == 0 {
+			t.Skip("root 写得了只读文件，造不出写失败")
+		}
 		r := newResizeRig(t, small, nil)
+		r.put(t, "cgroup.freeze", "1")
+		r.put(t, "memory.max", fmt.Sprint(2*gib))
+		require.NoError(t, os.Chmod(filepath.Join(r.cg, "memory.max"), 0o444))
+		_, err := r.run(t, "tiny")
+		require.ErrorContains(t, err, "内存上限没能改回 4096 MiB")
+		assert.False(t, strings.HasPrefix(err.Error(), "resize_"), "要让控制面重试")
+		assert.Equal(t, "0", r.get(t, "cgroup.freeze"))
+		assert.Equal(t, fmt.Sprint(2*gib-gib/4), r.get(t, "memory.high"))
+	})
+	t.Run("provider 中途被杀：本来就由 docker 冻着的只放回上限", func(t *testing.T) {
+		r := newResizeRig(t, small, func(st map[string]any) { st["State"] = map[string]any{"Status": "paused", "Pid": 42} })
 		r.put(t, "cgroup.freeze", "1")
 		r.put(t, "memory.max", fmt.Sprint(2*gib))
 		r.fd.write(t, "ps", "orb-x\n")
 		r.d.settleAll(context.Background())
+		assert.Equal(t, "4g frozen=1", r.limits(t))
+	})
+	t.Run("provider 死在记录写好之后：放开 memory.high", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.put(t, "memory.high", fmt.Sprint(3*gib))
+		r.fd.write(t, "ps", "orb-x\n")
+		r.d.settleAll(context.Background())
 		assert.Equal(t, before, r.limits(t))
-		assert.Equal(t, []int64{2 * gib}, r.tmp)
+		assert.Empty(t, r.tmp)
 	})
 	t.Run("降配：docker update 失败时还原内存与 /tmp", func(t *testing.T) {
 		r := newResizeRig(t, small, nil)

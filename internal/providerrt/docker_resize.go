@@ -41,9 +41,11 @@ type dockerResizeState struct {
 		Pid    int
 	}
 	HostConfig struct {
-		Memory  int64
-		Runtime string
-		Tmpfs   map[string]string
+		Memory     int64
+		MemorySwap int64
+		NanoCpus   int64
+		Runtime    string
+		Tmpfs      map[string]string
 	}
 }
 

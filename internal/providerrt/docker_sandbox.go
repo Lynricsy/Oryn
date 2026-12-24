@@ -90,13 +90,10 @@ func (d *Docker) setNetwork(ctx context.Context, j Job, out io.Writer) error {
 	return nil
 }
 
-// Housekeep 实现 Housekeeper：先为在运行的沙箱容器重建中继（provider 重启后恢复 link），还原上次没做完的内存调整，再按 docker.pull_interval
+// Housekeep 实现 Housekeeper：先为在运行的沙箱容器重建中继（provider 重启后恢复 link），再按 docker.pull_interval
 // 定时刷新基础镜像直到 ctx 结束，最后关闭全部中继。
 func (d *Docker) Housekeep(ctx context.Context) {
 	d.restoreRelays(ctx)
-	if canResize(d.Cfg.Types) {
-		d.settleAll(ctx)
-	}
 	d.pullLoop(ctx)
 	d.relays.closeAll()
 }
