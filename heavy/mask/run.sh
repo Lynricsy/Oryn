@@ -17,7 +17,8 @@ SHA=$(git rev-parse --short=8 HEAD); REC=$RV_REC/rounds-$SHA.jsonl; WANT=$RV_REC
 settle() { python3 "$HEAVY/mask/check.py" "$REC" "$WANT" "$1"; }
 pre() { # 设备 类型 遍数 情形
 	local at="$1/$2/$4" n=${RV_TRIAL:-$3}
-	[ "$2/$4" = 普通线程/文件库引用回来 ] || printf 'presend\t%s\t%s\n' "$at" "$n" >>"$WANT"
+	case $2/$4 in 普通线程/文件库引用回来 | Bot主线/文件库引用回来) return ;; esac # 这两种没有对话文件库
+	 printf 'presend\t%s\t%s\n' "$at" "$n" >>"$WANT"
 }
 presend() { QUI_HOW="^($3)$" "$B/presend.sh" "$W" "P-$1-$2" "$4" "$1" "$2"; }
 case $1 in
