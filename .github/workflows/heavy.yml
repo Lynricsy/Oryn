@@ -1,0 +1,78 @@
+# 重测试：在 GitHub 的机器上跑真实 agent 与浏览器用例。只在 heavy/** 分支上，不合进 main，不用任何密钥。用法见 heavy/README.md。
+name: heavy
+on:
+  push:
+    branches: ["heavy/**", "!heavy/base"]
+permissions:
+  contents: read
+concurrency:
+  group: heavy-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+      ref: ${{ steps.p.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: p
+        run: |
+          jq -e '(.ref|length==40) and (.shards|length>0) and all(.shards[]; .name and .run and .rounds>0)' heavy/plan.json
+          jq -e '[.shards[].name]|length==(unique|length)' heavy/plan.json
+          echo "ref=$(jq -r .ref heavy/plan.json)" >>"$GITHUB_OUTPUT"
+          echo "shards=$(jq -c '[.shards[]|{name,run,rounds,web:(.web//false),minutes:(.minutes//60),expectFail:(.expectFail//"")}]' heavy/plan.json)" >>"$GITHUB_OUTPUT"
+  shard:
+    needs: plan
+    name: ${{ matrix.s.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.s.minutes }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        s: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      HEAVY: ${{ github.workspace }}/kit/heavy
+      OUT: /tmp/heavy-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: kit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: src
+          ref: ${{ needs.plan.outputs.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: src/go.mod
+          cache: false # 仓库的缓存额度已满，不去挤掉 PR 检查的
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: src/web/package.json
+      - name: 取 omp${{ matrix.s.web && '、构建网页' || '' }}
+        working-directory: src
+        run: |
+          mkdir -p "$OUT"; scripts/fetch-core.sh
+          if ${{ matrix.s.web }}; then make web && (cd web && bunx playwright install --with-deps chromium); fi
+      - name: 跑
+        working-directory: src
+        env:
+          REF: ${{ needs.plan.outputs.ref }}
+          RUN: ${{ matrix.s.run }}
+          ROUNDS: ${{ matrix.s.rounds }}
+          EXPECT_FAIL: ${{ matrix.s.expectFail }}
+        run: bash "$HEAVY/lib/shard.sh"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.s.name }}
+          path: /tmp/heavy-out
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
