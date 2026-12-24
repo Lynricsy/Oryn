@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -195,6 +196,8 @@ type Orbs interface {
 	BoxStopped(ctx context.Context, orbID string) bool
 	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。
 	Pause(ctx context.Context, orbID, mode string) error
+	// PutBlob 把会话引用的一个附件放进 orb（恢复后补回备份里没有的图片）。
+	PutBlob(ctx context.Context, orbID, sha string, body io.Reader) error
 	// SwapProbe 对 orb 发 ctl swap.probe（M37：改绑前验证线程的会话能在目标 orb 上续上；见 orbs.Service.SwapProbe）。
 	SwapProbe(ctx context.Context, orbID string, threads []apigen.LinkCtlSwapProbeThread, timeout time.Duration) (apigen.LinkCtlSwapProbeResult, error)
 	// MountLinked 给 orb 挂载关联仓库（M53）：写入 orb_repos（pending）并在后台同步；挂载总数超过上限时返回

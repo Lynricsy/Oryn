@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"testing"
 	"time"
 
@@ -49,9 +50,10 @@ func (nopOrbs) ClaimPool(context.Context, OrbCreate) (db.Orb, bool)        { ret
 func (nopOrbs) RunnerOrb(context.Context, string) (orbs.Runner, error) {
 	return orbs.Runner{}, orbs.ErrNotFound
 }
-func (nopOrbs) Features(string) (string, []string)          { return orbs.KindOrb, nil }
-func (nopOrbs) BoxStopped(context.Context, string) bool     { return false }
-func (nopOrbs) Pause(context.Context, string, string) error { return nil }
+func (nopOrbs) Features(string) (string, []string)                       { return orbs.KindOrb, nil }
+func (nopOrbs) BoxStopped(context.Context, string) bool                  { return false }
+func (nopOrbs) Pause(context.Context, string, string) error              { return nil }
+func (nopOrbs) PutBlob(context.Context, string, string, io.Reader) error { return nil }
 func (nopOrbs) SwapProbe(context.Context, string, []apigen.LinkCtlSwapProbeThread, time.Duration) (apigen.LinkCtlSwapProbeResult, error) {
 	return apigen.LinkCtlSwapProbeResult{}, nil
 }
