@@ -46,11 +46,10 @@ func TestToolsRejectRunnerThreads(t *testing.T) {
 			assert.True(t, r.IsError, "%s %s", name, tc.tool)
 			assert.True(t, strings.HasPrefix(r.Text, threads.CodeRunnerUnsupported+":"), "%s %s: %s", name, tc.tool, r.Text)
 		}
-		_, err := e.st.Q.GetThreadReport(e.ctx, id)
-		assert.ErrorIs(t, err, sql.ErrNoRows, "%s：没有登记回报", name)
+		assert.False(t, e.hasReport(id), "%s：没有登记回报", name)
 		row := e.row(id)
 		assert.Nil(t, row.ArchivedAt, name)
-		_, err = e.st.Q.GetScheduleByThread(e.ctx, id)
+		_, err := e.st.Q.GetScheduleByThread(e.ctx, id)
 		assert.ErrorIs(t, err, sql.ErrNoRows, "%s：没有建定时", name)
 
 		// 全局助手：读、定时、归档都照常

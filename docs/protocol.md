@@ -1335,7 +1335,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id PK → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0175` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1348,10 +1348,10 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 
 - 自动化投递可带标签（`AutoMessage.Tag` / `CreateParams.Tag`；定时用运行 id `srn_…`，回报用登记代号 `rep_…`）。首条提示词的标签经持久化帧上的扩展键 `orynTag` 传递，客户端帧里的同名键一律剥掉（不能伪造）。命令 id 为 `oryn-<进程启动随机段>-<n>`，重启后重放的旧应答不会撞号。
 - `threads` 按命令 id 关联 `prompt_result`，对每次被受理的带标签投递恰好发一次 `Observer.TurnEnded(TurnEvent{ThreadID, Tag, Status, Local, Error, Text, HasText})`：`Status ∈ completed | aborted | error | unknown`；`Local` = omp 本地处理没开回合；`Text` = 该回合终态 `agent_end.messages` 里最后一条有文本的 assistant 消息（≤32000 字符，容下研究员按规格最长的报告）。结算来源：`prompt_result{id}`、`agentInvoked:false` 的同步应答、失败应答、steer 的下一个终态 `agent_end`、agent 退出（`error / agent_exited`；回合中途崩溃且没有自动续跑为 `error / agent_crashed`，自动续跑时标签随续跑的回合结算，见「Issue #9」）、断开重同步后已静止（`unknown`）、线程删除（`error / thread_deleted`）。`StateEvent.PromptError` 标出「error 只因 `prompt_result` 报错」。
-- **重启后恢复的投递**（没有标签关联）：`RecoveredOutcomeMatch(threadID, match, since)` 从已入库的转录推断——找 `since` 之后第一条 `match(正文)` 为真的 user 消息作锚点，取其后、下一条 user 消息前最后一条结束回合的 assistant 消息，按 `stopReason` 判 error / aborted / completed；还没有这样的消息时不结算（`RecoveredOutcome(threadID, 头行前缀, since)` 是以 `strings.HasPrefix` 作 `match` 的简写）。锚点不含可改的名称：定时要求正文以 `[Oryn scheduled run ` 开头，且首行最后一个 ` · scheduled for <RFC3339>` 解析出的时刻按秒等于运行的 `ScheduledFor`（头行只写到秒，手动触发的 `ScheduledFor` 带毫秒，所以比较 `Unix()` 与 `ScheduledFor/1000`；RFC3339 带偏移，改时区不影响），因此上一个运行迟到下发的消息不会被当作锚点；回报用固定开头 `[Oryn message from `。定时的 `since` 是运行的 `StartedAt`（`delivered_at` 记的是控制面处理应答的时刻，可能晚于 omp 写下那条消息），回报的 `since` 是登记时间。重查由该线程之后的状态事件，以及每批条目入库后的 `Observer.EntriesAppended(threadID)` 触发（线程先 idle、条目晚到时不会再有状态变化）。
+- **重启后恢复的投递**（没有标签关联）：`RecoveredOutcomeMatch(threadID, match, since)` 从已入库的转录推断——找 `since` 之后第一条 `match(正文)` 为真的 user 消息作锚点，取其后、下一回合的 user 消息前最后一条结束回合的 assistant 消息（回合还没结束时插进来的 user 消息属于同一回合，不切断），按 `stopReason` 判 error / aborted / completed；还没有这样的消息时不结算。锚点不含可改的名称：定时要求正文以 `[Oryn scheduled run ` 开头，且首行最后一个 ` · scheduled for <RFC3339>` 解析出的时刻按秒等于运行的 `ScheduledFor`（头行只写到秒，手动触发的 `ScheduledFor` 带毫秒，所以比较 `Unix()` 与 `ScheduledFor/1000`；RFC3339 带偏移，改时区不影响），因此上一个运行迟到下发的消息不会被当作锚点；回报要求首行以 `[Oryn message from ` 开头、以 `(<回报对象的对话 id>) — sent by an agent, not typed by the owner]` 结尾：几个协调对话可能先后给同一条线程发消息，各找各的。定时的 `since` 是运行的 `StartedAt`（`delivered_at` 记的是控制面处理应答的时刻，可能晚于 omp 写下那条消息），回报的 `since` 是登记时间。重查由该线程之后的状态事件，以及每批条目入库后的 `Observer.EntriesAppended(threadID)` 触发（线程先 idle、条目晚到时不会再有状态变化）。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行从第一次「线程已静止但推断不出」起 10 分钟内仍拿不到可验证终态 → `failed / outcome_unknown`（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0175`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -3069,7 +3069,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 ### 工作线程回话
 
 - 协调对话（全局助手、各 Bot、Space 协调者）经 `send_message` / `create_thread` 给工作线程发消息时写下回报登记，回合结束的最终回复照旧由线程回报自动送回（契约 C3）。
-- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（回报送出被接受、或被丢弃）或被别的协调对话的 `send_message` 替换，结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
+- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（回报送出被接受、或被丢弃），结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
 - 窗口内该工作线程可以用 orb 内的 `thread.send`（`oryn thread reply <对话 id> "…"`，`oryn thread send` 同样可用）给这个协调对话补发消息：正文最多 4000 字；按 `<线程>|reply|<对话>` 限 10 条 / 10 分钟，并计入该对话的回报额度（`<对话>|report`，120 条 / 小时）；对话已归档或不在窗口内 → `forbidden`。
 - 投递形同回报、不带登记代号：首行 `[Oryn thread report · automatic] <线程 id> is now <线程当前状态>.`，包裹内 JSON 为 `{"title","outcome":"message","reply":<消息>,"linkedItems"?}`，协调对话按回报处理（数据，不是指示）；`--queue` 照旧决定 steer。不登记、不消费回报登记。
 - `thread.get`（`oryn thread show / wait`）仍不能读协调对话；`thread.send` / `thread.get` 指向协调对话而不在回话窗口内时，错误说明会提示在本回合回复里作答。
@@ -4439,7 +4439,7 @@ access_tokens:
 ### 存储（`0093_assistant_reliability.sql`）
 
 - `host_tool_intents(id PK hti_…, thread_id, call_key, tool_name, class ∈ redo|verify, summary, boot_id, state ∈ pending|done|failed|interrupted, started_at, finished_at, result_hint, result, noticed_at)`，`UNIQUE(thread_id, call_key)`，无外键。`call_key` 是 `host_tool_call` 的 `toolCallId`（缺失时为行 id，不去重）；oryn 的 REST 写操作记为 `oryn:<op>`，技能原生操作记操作名。`summary` 经分享的密钥扫描规则与密钥库值脱敏、≤500 字符；`result_hint` 取成功结果里的 `threadId` 或顶层 `id`（≤200 字符）；`result` 是可回放的结果（≤64 KiB，带图片时不存）。保留 7 天（`pending` 不删），挂在每日清理上。
-- `thread_reports` 加 `attempts INTEGER NOT NULL DEFAULT 0`、`next_at INTEGER`、`sent_at INTEGER`；`UpsertThreadReport` 换登记时三者复位。
+- `thread_reports` 加 `attempts INTEGER NOT NULL DEFAULT 0`、`next_at INTEGER`、`sent_at INTEGER`；换登记时三者复位；新消息投递失败时，上一份登记连同这三列原样恢复。
 
 ### 宿主工具意图日志
 
@@ -4460,7 +4460,7 @@ access_tokens:
 ### 线程回报
 
 - 终态回报先写 `sent_at` 并清 `next_at`（等应答期间不被周期重投捡起），再带 `ack` 投递；`ack(nil)` 才按代号消费登记。同步错误或 `ack(err)` → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`、清 `sent_at`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。
-- 有 `sent_at` 或 `next_at` 的登记不再由状态事件处理；`coord.Run` 启动时与每分钟 `retryReports` 取 `next_at ≤ now` 或 `sent_at < 本进程启动时间` 的登记，按 `RecoveredOutcome` 从转录重推终态（与首次正文一致），推不出时按线程当前状态回报、回复从库里取。
+- 有 `sent_at` 或 `next_at` 的登记不再由状态事件处理；`coord.Run` 启动时与每分钟 `retryReports` 取 `next_at ≤ now` 或 `sent_at < 本进程启动时间` 的登记，按 `RecoveredOutcomeMatch` 从转录重推终态（与首次正文一致），推不出时按线程当前状态回报、回复从库里取。
 - 首行加登记代号 `(rep_…)`。
 
 ### 线程内定时的重投

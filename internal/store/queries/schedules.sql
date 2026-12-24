@@ -211,15 +211,25 @@ WHERE schedule_runs.schedule_id = CAST(@schedule_id AS TEXT)
   AND schedule_runs.id NOT IN (SELECT r.id FROM schedule_runs r WHERE r.schedule_id = CAST(@schedule_id AS TEXT)
                                ORDER BY r.started_at DESC, r.id DESC LIMIT @keep);
 
--- Thread reports (coordinator waits for a thread to settle). gen tags the registration (rep_<ULID>).
+-- Thread reports (coordinator waits for a thread to settle): one registration per (thread, conversation), each with its
+-- own delivery state. gen tags the registration (rep_<ULID>).
 
+-- Replaces only this conversation's registration on the thread. Delivery state is part of the row, so a replaced
+-- registration can be put back exactly as it was.
 -- name: UpsertThreadReport :exec
-INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (@thread_id, @report_to, @requested_at, @gen)
-ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_at = excluded.requested_at,
-    gen = excluded.gen, attempts = 0, next_at = NULL, sent_at = NULL;
+INSERT INTO thread_reports (thread_id, report_to, requested_at, gen, attempts, next_at, sent_at)
+VALUES (@thread_id, @report_to, @requested_at, @gen, @attempts, @next_at, @sent_at)
+ON CONFLICT (thread_id, report_to) DO UPDATE SET requested_at = excluded.requested_at, gen = excluded.gen,
+    attempts = excluded.attempts, next_at = excluded.next_at, sent_at = excluded.sent_at;
 
 -- name: GetThreadReport :one
-SELECT * FROM thread_reports WHERE thread_id = @thread_id;
+SELECT * FROM thread_reports WHERE thread_id = @thread_id AND report_to = @report_to;
+
+-- name: GetThreadReportGen :one
+SELECT * FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
+
+-- name: ListThreadReports :many
+SELECT * FROM thread_reports WHERE thread_id = @thread_id ORDER BY requested_at, report_to;
 
 -- Reply grants: when a report registration to a coordinator conversation ends (consumed or replaced), the thread may
 -- still message that conversation back for a while after released_at.
@@ -263,7 +273,7 @@ DELETE FROM report_drops WHERE report_to = @report_to RETURNING dropped;
 -- name: ListDueThreadReports :many
 SELECT * FROM thread_reports
 WHERE (next_at IS NOT NULL AND next_at <= @now) OR (sent_at IS NOT NULL AND sent_at < @booted_at)
-ORDER BY thread_id;
+ORDER BY thread_id, report_to;
 
 -- Registrations reporting back to a conversation (M40 promise check and recovery notices).
 -- name: ListThreadReportsTo :many

@@ -100,10 +100,10 @@ func (s *Service) forgetScopeNotice(ctx context.Context, thread, conv string) {
 }
 
 // MayResume 实现 threads.Coordinator：协调者派发（send_message，tag 是登记的代号）、控制面重启前还没写给 agent 的消息，在派发它的
-// Space 已不管这个线程、或那个协调对话已经不在时不再投递。登记已被替换或不是派发的，照常投递。
+// Space 已不管这个线程、或那个协调对话已经不在时不再投递。登记已被它自己的新消息替换，或不是派发的，照常投递。
 func (s *Service) MayResume(ctx context.Context, threadID, tag string) bool {
-	r, err := s.st.Q.GetThreadReport(ctx, threadID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && r.Gen != tag {
+	r, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: threadID, Gen: tag})
+	if errors.Is(err, sql.ErrNoRows) {
 		return true
 	}
 	var to, t db.Thread

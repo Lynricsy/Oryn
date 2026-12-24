@@ -511,11 +511,40 @@ func (q *Queries) GetThreadReplyGrant(ctx context.Context, arg GetThreadReplyGra
 }
 
 const getThreadReport = `-- name: GetThreadReport :one
-SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1 AND report_to = ?2
 `
 
-func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadReport, error) {
-	row := q.db.QueryRowContext(ctx, getThreadReport, threadID)
+type GetThreadReportParams struct {
+	ThreadID string `json:"threadId"`
+	ReportTo string `json:"reportTo"`
+}
+
+func (q *Queries) GetThreadReport(ctx context.Context, arg GetThreadReportParams) (ThreadReport, error) {
+	row := q.db.QueryRowContext(ctx, getThreadReport, arg.ThreadID, arg.ReportTo)
+	var i ThreadReport
+	err := row.Scan(
+		&i.ThreadID,
+		&i.ReportTo,
+		&i.RequestedAt,
+		&i.Gen,
+		&i.Attempts,
+		&i.NextAt,
+		&i.SentAt,
+	)
+	return i, err
+}
+
+const getThreadReportGen = `-- name: GetThreadReportGen :one
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1 AND gen = ?2
+`
+
+type GetThreadReportGenParams struct {
+	ThreadID string `json:"threadId"`
+	Gen      string `json:"gen"`
+}
+
+func (q *Queries) GetThreadReportGen(ctx context.Context, arg GetThreadReportGenParams) (ThreadReport, error) {
+	row := q.db.QueryRowContext(ctx, getThreadReportGen, arg.ThreadID, arg.Gen)
 	var i ThreadReport
 	err := row.Scan(
 		&i.ThreadID,
@@ -772,7 +801,7 @@ func (q *Queries) ListDueSchedules(ctx context.Context, arg ListDueSchedulesPara
 const listDueThreadReports = `-- name: ListDueThreadReports :many
 SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports
 WHERE (next_at IS NOT NULL AND next_at <= ?1) OR (sent_at IS NOT NULL AND sent_at < ?2)
-ORDER BY thread_id
+ORDER BY thread_id, report_to
 `
 
 type ListDueThreadReportsParams struct {
@@ -1135,6 +1164,41 @@ func (q *Queries) ListSchedulesPausedForBot(ctx context.Context, arg ListSchedul
 			&i.SelfInitiated,
 			&i.ShowInThreadList,
 			&i.CoordinatorSpaceID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadReports = `-- name: ListThreadReports :many
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE thread_id = ?1 ORDER BY requested_at, report_to
+`
+
+func (q *Queries) ListThreadReports(ctx context.Context, threadID string) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadReports, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1607,9 +1671,10 @@ func (q *Queries) UpsertScheduleWebhook(ctx context.Context, arg UpsertScheduleW
 
 const upsertThreadReport = `-- name: UpsertThreadReport :exec
 
-INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (?1, ?2, ?3, ?4)
-ON CONFLICT (thread_id) DO UPDATE SET report_to = excluded.report_to, requested_at = excluded.requested_at,
-    gen = excluded.gen, attempts = 0, next_at = NULL, sent_at = NULL
+INSERT INTO thread_reports (thread_id, report_to, requested_at, gen, attempts, next_at, sent_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+ON CONFLICT (thread_id, report_to) DO UPDATE SET requested_at = excluded.requested_at, gen = excluded.gen,
+    attempts = excluded.attempts, next_at = excluded.next_at, sent_at = excluded.sent_at
 `
 
 type UpsertThreadReportParams struct {
@@ -1617,15 +1682,24 @@ type UpsertThreadReportParams struct {
 	ReportTo    string `json:"reportTo"`
 	RequestedAt int64  `json:"requestedAt"`
 	Gen         string `json:"gen"`
+	Attempts    int64  `json:"attempts"`
+	NextAt      *int64 `json:"nextAt"`
+	SentAt      *int64 `json:"sentAt"`
 }
 
-// Thread reports (coordinator waits for a thread to settle). gen tags the registration (rep_<ULID>).
+// Thread reports (coordinator waits for a thread to settle): one registration per (thread, conversation), each with its
+// own delivery state. gen tags the registration (rep_<ULID>).
+// Replaces only this conversation's registration on the thread. Delivery state is part of the row, so a replaced
+// registration can be put back exactly as it was.
 func (q *Queries) UpsertThreadReport(ctx context.Context, arg UpsertThreadReportParams) error {
 	_, err := q.db.ExecContext(ctx, upsertThreadReport,
 		arg.ThreadID,
 		arg.ReportTo,
 		arg.RequestedAt,
 		arg.Gen,
+		arg.Attempts,
+		arg.NextAt,
+		arg.SentAt,
 	)
 	return err
 }

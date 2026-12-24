@@ -25,7 +25,7 @@ type Observer interface {
 	// TurnEnded 在一次带标签的自动化投递（AutoMessage.Tag / CreateParams.Tag）得到终态时调用（契约 C1）。
 	TurnEnded(ev TurnEvent)
 	// EntriesAppended 在一批条目（entries.append，含 fork 后补入的暂存文件、reset_done 的改写）提交入库之后调用，
-	// 每批一次（契约 C1.7）。没有标签关联的投递据此重查 RecoveredOutcome。
+	// 每批一次（契约 C1.7）。没有标签关联的投递据此重查 RecoveredOutcomeMatch。
 	EntriesAppended(threadID string)
 }
 

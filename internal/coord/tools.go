@@ -708,7 +708,7 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 	if uerr := s.st.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: t.ID, ReportTo: c.ThreadID, RequestedAt: requestedAt, Gen: gen}); uerr != nil {
 		slog.Warn("coord: 登记回报失败", "thread", t.ID, "reportTo", c.ThreadID, "err", uerr)
 	} else {
-		s.setArmed(t.ID, armedReport{gen: gen, seq: seq0})
+		s.setArmed(gen, seq0, "")
 	}
 	res := map[string]any{"threadId": t.ID, "url": s.threadURL(t.ID), "threadIds": []string{t.ID}}
 	if !c.inSpace() {
@@ -746,14 +746,20 @@ type sendMessageArgs struct {
 // （经 label 清洗）；助手的名称恒为空串——标题由 agent 控制，不进头行（Web 按 id 取当前标题）。
 func (s *Service) sourceLine(c toolCtx) string {
 	if c.inSpace() {
-		return "[Oryn message from Space \"" + label(c.space.Name) + "\" (" + c.ThreadID + ") — sent by an agent, not typed by the owner]"
+		return sourceLineStart + "Space \"" + label(c.space.Name) + "\" (" + c.ThreadID + ")" + sourceLineEnd
 	}
-	return "[Oryn message from assistant \"\" (" + c.ThreadID + ") — sent by an agent, not typed by the owner]"
+	return sourceLineStart + "assistant \"\" (" + c.ThreadID + ")" + sourceLineEnd
 }
+
+// 来源头行固定的首尾；重启后按它与协调对话的 id 在转录里找这次投递（reports.go 的 sentBy）。
+const (
+	sourceLineStart = "[Oryn message from "
+	sourceLineEnd   = " — sent by an agent, not typed by the owner]"
+)
 
 // threadSourceLine 是 orb 内 agent 发出的消息（thread.send、thread.create 的首条提示词）的来源头行。
 func threadSourceLine(callerID string) string {
-	return "[Oryn message from thread \"\" (" + callerID + ") — sent by an agent, not typed by the owner]"
+	return sourceLineStart + "thread \"\" (" + callerID + ")" + sourceLineEnd
 }
 
 // label 清洗进头行的名称（C9.3）：控制字符与换行换成空格、`"` 换成 `'`、`[` `]` 换成 `(` `)`、截到 100 字符。
@@ -805,12 +811,16 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation)")
 		return nil, err
 	}
-	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复上一份登记
+	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时原样恢复本对话的上一份登记（连同
+	// 投递状态：它可能正在退避重投）。别的协调对话的登记不受影响
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
 	seq0 := s.curSeq()
-	prev, perr := s.st.Q.GetThreadReport(ctx, a.ThreadID)
-	hasPrev := perr == nil
+	prev, err := s.st.Q.GetThreadReport(ctx, db.GetThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	gen, err := s.arm(ctx, a.ThreadID, c.ThreadID, s.nowMs())
 	if err != nil {
 		return nil, err
@@ -818,9 +828,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	text := s.sourceLine(c) + "\n" + a.Message
 	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen}, nil); err != nil {
 		if hasPrev {
-			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{
-				ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen,
-			}); rerr != nil {
+			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams(prev)); rerr != nil {
 				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
 			}
 		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
@@ -828,12 +836,9 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		}
 		return nil, err
 	}
-	s.setArmed(a.ThreadID, armedReport{gen: gen, seq: seq0})
+	s.setArmed(gen, seq0, prev.Gen)
 	if hasPrev && prev.NextAt != nil {
 		s.reportLost(ctx, prev) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
-	}
-	if hasPrev && prev.ReportTo != c.ThreadID {
-		s.releaseReply(ctx, a.ThreadID, prev.ReportTo) // 别的协调对话的登记被替换：它的回话窗口从此刻起算
 	}
 	if s.afterSend != nil {
 		s.afterSend()

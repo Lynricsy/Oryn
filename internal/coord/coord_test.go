@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -242,9 +243,7 @@ func TestToolsActOnWorkThreads(t *testing.T) {
 
 	r := e.call(chat, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"please rebase"}`, false)
 	assert.Equal(t, []any{target.ID}, details(t, r)["threadIds"])
-	rep, err := e.st.Q.GetThreadReport(e.ctx, target.ID)
-	require.NoError(t, err, "send_message 成功后登记回报")
-	assert.Equal(t, chat.ID, rep.ReportTo)
+	assert.Equal(t, chat.ID, e.report(target.ID).ReportTo, "send_message 成功后登记回报")
 
 	r = e.call(asst, ToolArchiveThread, `{"threadId":"`+target.ID+`","outcome":"shipped"}`, false)
 	details(t, r)
@@ -337,9 +336,7 @@ func TestCreateThreadDefaults(t *testing.T) {
 	assert.Equal(t, sp.ID, deref(row.SpaceID))
 	assert.Equal(t, chat.ID, deref(row.ParentThreadID))
 	assert.Equal(t, "X", row.Title)
-	rep, err := e.st.Q.GetThreadReport(e.ctx, id)
-	require.NoError(t, err)
-	assert.Equal(t, chat.ID, rep.ReportTo)
+	assert.Equal(t, chat.ID, e.report(id).ReportTo)
 
 	m = details(t, e.call(chat, ToolCreateThread, `{"prompt":"do y","project":"beta"}`, true))
 	row = e.row(m["threadId"].(string))
@@ -518,22 +515,34 @@ func (e *env) sent() []string {
 	}
 }
 
+// report 是线程唯一的一份登记。
 func (e *env) report(id string) db.ThreadReport {
 	e.t.Helper()
-	r, err := e.st.Q.GetThreadReport(e.ctx, id)
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
 	require.NoError(e.t, err)
-	return r
+	require.Len(e.t, rs, 1)
+	return rs[0]
+}
+
+// reportTo 是线程回报给协调对话 conv 的登记；没有时 ok 为假。
+func (e *env) reportTo(id, conv string) (r db.ThreadReport, ok bool) {
+	e.t.Helper()
+	r, err := e.st.Q.GetThreadReport(e.ctx, db.GetThreadReportParams{ThreadID: id, ReportTo: conv})
+	if !errors.Is(err, sql.ErrNoRows) {
+		require.NoError(e.t, err)
+	}
+	return r, err == nil
 }
 
 func (e *env) hasReport(id string) bool {
-	_, err := e.st.Q.GetThreadReport(e.ctx, id)
-	return err == nil
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	return err == nil && len(rs) > 0
 }
 
-// awaitingAck 报告线程的登记仍在、终态回报已投出等 omp 应答（hold 的环境里协调 orb 不跑，应答不会来）。
+// awaitingAck 报告线程唯一的登记仍在、终态回报已投出等 omp 应答（hold 的环境里协调 orb 不跑，应答不会来）。
 func (e *env) awaitingAck(id string) bool {
-	r, err := e.st.Q.GetThreadReport(e.ctx, id)
-	return err == nil && r.SentAt != nil && r.NextAt == nil
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	return err == nil && len(rs) == 1 && rs[0].SentAt != nil && rs[0].NextAt == nil
 }
 
 // 回报（契约 C3）：本进程写下的登记只由本次投递的终态消费（TurnEnded）；awaiting_input 投递但保留登记；
@@ -876,8 +885,7 @@ func TestCoordinatorPipeline(t *testing.T) {
 		}
 		return false
 	}, 30*time.Second, 50*time.Millisecond)
-	_, err := e.st.Q.GetThreadReport(e.ctx, child.ID)
-	assert.Error(t, err, "回报只投递一次")
+	assert.False(t, e.hasReport(child.ID), "回报只投递一次")
 
 	acts := e.actions()
 	require.NotEmpty(t, acts)

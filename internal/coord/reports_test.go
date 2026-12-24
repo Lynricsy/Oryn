@@ -158,10 +158,10 @@ func TestReportRegistrationRace(t *testing.T) {
 	assert.Equal(t, gen2, e.report(target.ID).Gen)
 	// 登记之前入队的状态事件（seq ≤ 登记时的序号）同样丢弃
 	e.c.mu.Lock()
-	a := e.c.armed[target.ID]
+	seq := e.c.armed[gen2]
 	e.c.mu.Unlock()
 	e.c.repMu.Lock()
-	e.c.handleReport(e.ctx, repEvent{seq: a.seq, state: &threads.StateEvent{ThreadID: target.ID, Prev: threads.StateWorking, State: threads.StateError}})
+	e.c.handleReport(e.ctx, repEvent{seq: seq, state: &threads.StateEvent{ThreadID: target.ID, Prev: threads.StateWorking, State: threads.StateError}})
 	e.c.repMu.Unlock()
 	assert.Empty(t, e.sent())
 	assert.True(t, e.hasReport(target.ID))
@@ -172,7 +172,8 @@ func TestReportRegistrationRace(t *testing.T) {
 	require.True(t, r.IsError, r.Text)
 	assert.Equal(t, gen2, e.report(target.ID).Gen, "恢复上一份登记")
 	e.c.mu.Lock()
-	assert.Equal(t, gen2, e.c.armed[target.ID].gen)
+	assert.Contains(t, e.c.armed, gen2)
+	assert.NotContains(t, e.c.armed, gen1, "被替换的登记不留在内存里")
 	e.c.mu.Unlock()
 	// 没有上一份登记时撤回本次登记
 	fresh := e.work("fresh")
@@ -184,7 +185,7 @@ func TestReportRegistrationRace(t *testing.T) {
 
 // 补充契约 C1.6 / C1.7：重启前写下的登记（非 tagged）。投递 → Space 改名 → 重启 → 线程先 idle、条目晚到：
 // idle 时转录里还没有结束回合的回复（!ok，保留登记），之后只有 EntriesAppended、没有任何状态事件 → 回报送达、登记消费。
-// 锚点只用固定前缀，与（可改的）Space 名无关。
+// 锚点只认首行里的对话 id，与（可改的）Space 名无关。
 func TestReportAfterRestartEntriesLate(t *testing.T) {
 	e := newEnv(t, true)
 	sp := e.space("Alpha", "")
@@ -223,7 +224,7 @@ func TestReportAfterRestartEntriesLate(t *testing.T) {
 	// 非 tagged 登记 + prompt 错误：按转录结算（error）
 	w2 := e.workIn(sp, "w2")
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w2.ID, ReportTo: chat.ID, RequestedAt: at, Gen: "rep_pre"}))
-	u = e.entry(w2.ID, "", "user", "[Oryn message from assistant \"\" (x) — sent by an agent, not typed by the owner]\nrun", "", "", at+10)
+	u = e.entry(w2.ID, "", "user", "[Oryn message from assistant \"\" ("+chat.ID+") — sent by an agent, not typed by the owner]\nrun", "", "", at+10)
 	e.entry(w2.ID, u, "assistant", "", "error", "model does-not-exist", at+11)
 	c2.StateChanged(threads.StateEvent{ThreadID: w2.ID, Prev: threads.StateWorking, State: threads.StateError, PromptError: true})
 	c2.processReports(e.ctx)

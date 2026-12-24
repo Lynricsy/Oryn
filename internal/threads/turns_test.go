@@ -411,7 +411,12 @@ func TestUserMessagesAppended(t *testing.T) {
 	assert.Len(t, o.msgs, 2)
 }
 
-// ---- 补充契约 C1.6：RecoveredOutcome ----
+// ---- 补充契约 C1.6：RecoveredOutcomeMatch ----
+
+// starts 匹配以 prefix 开头的正文。
+func starts(prefix string) func(string) bool {
+	return func(text string) bool { return strings.HasPrefix(text, prefix) }
+}
 
 func userLine(id, parent, text string, ts int64) string {
 	b, _ := json.Marshal(map[string]any{"type": "message", "id": id, "parentId": nilIfEmpty(parent), "timestamp": ts,
@@ -441,7 +446,7 @@ func TestRecoveredOutcome(t *testing.T) {
 	const head = "[Oryn scheduled run · tick #3]"
 	ctx := context.Background()
 
-	_, ok, err := f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	_, ok, err := f.s.RecoveredOutcomeMatch(ctx, th.id, starts(head), 100)
 	require.NoError(t, err)
 	assert.False(t, ok, "没有锚点")
 
@@ -451,7 +456,7 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u1", "a0", head+"\nrun", 200),
 		assistantLine("a1", "u1", "let me check", "toolUse", "", 201),
 	)
-	_, ok, err = f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	_, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, starts(head), 100)
 	require.NoError(t, err)
 	assert.False(t, ok, "锚点之后还没有结束回合的 assistant 消息")
 
@@ -460,7 +465,7 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u2", "a2", "owner follow-up", 300),
 		assistantLine("a3", "u2", "later", "stop", "", 301),
 	)
-	ev, ok, err := f.s.RecoveredOutcome(ctx, th.id, head, 100)
+	ev, ok, err := f.s.RecoveredOutcomeMatch(ctx, th.id, starts(head), 100)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: "upstream 529", Text: "let me check", HasText: true}, ev,
@@ -470,15 +475,33 @@ func TestRecoveredOutcome(t *testing.T) {
 		userLine("u3", "a3", head+"\nnext", 400),
 		assistantLine("a4", "u3", "", "aborted", "", 401),
 	)
-	ev, ok, err = f.s.RecoveredOutcome(ctx, th.id, head, 350)
+	ev, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, starts(head), 350)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, TurnAborted, ev.Status)
-	ev, ok, err = f.s.RecoveredOutcome(ctx, th.id, "[Oryn other", 0)
+	ev, ok, err = f.s.RecoveredOutcomeMatch(ctx, th.id, starts("[Oryn other"), 0)
 	require.NoError(t, err)
 	assert.False(t, ok, "前缀不符")
-	_, _, err = f.s.RecoveredOutcome(ctx, "T-missing", head, 0)
+	_, _, err = f.s.RecoveredOutcomeMatch(ctx, "T-missing", starts(head), 0)
 	assert.ErrorIs(t, err, ErrNotFound)
+
+	// 回合还没结束时插进来的消息属于同一回合：两条都得到它的终态
+	th2, _, _ := readyThread(f)
+	_, end = f.appendLines(th2, th2.orbID, "s.jsonl", 0,
+		userLine("u1", "", "first", 100),
+		assistantLine("a1", "u1", "on it", "toolUse", "", 101),
+		userLine("u2", "a1", "second", 110),
+	)
+	_, ok, err = f.s.RecoveredOutcomeMatch(ctx, th2.id, starts("first"), 100)
+	require.NoError(t, err)
+	assert.False(t, ok, "回合还没结束")
+	f.appendLines(th2, th2.orbID, "s.jsonl", end, assistantLine("a2", "u2", "both done", "stop", "", 111))
+	for _, m := range []string{"first", "second"} {
+		ev, ok, err = f.s.RecoveredOutcomeMatch(ctx, th2.id, starts(m), 100)
+		require.NoError(t, err)
+		require.True(t, ok, m)
+		assert.Equal(t, TurnEvent{ThreadID: th2.id, Status: TurnCompleted, Text: "both done", HasText: true}, ev, m)
+	}
 }
 
 // ---- C4：Space 引用在写引用的事务里复核 ----

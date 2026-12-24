@@ -573,41 +573,41 @@ func TestSpaceReportsRedact(t *testing.T) {
 	asst := e.assistant()
 	target := e.spaceWork(chat)
 	e.c.SetReadSecrets(fakeReadSecrets{thread: target.ID}, fakeReadSecrets{})
+	sender := chat // 最近一次发消息的对话
 	turn := func(ev threads.TurnEvent) string {
 		t.Helper()
-		ev.ThreadID, ev.Tag = target.ID, e.report(target.ID).Gen
+		r, ok := e.reportTo(target.ID, sender.ID)
+		require.True(t, ok)
+		ev.ThreadID, ev.Tag = target.ID, r.Gen
 		e.c.TurnEnded(ev)
 		e.waitReport(target.ID)
 		got := e.sent()
 		require.Len(t, got, 1)
 		return got[0]
 	}
-	send := func(from string) {
+	send := func(from apigen.Thread) {
 		t.Helper()
-		conv := chat
-		if from == "assistant" {
-			conv = asst
-		}
-		details(t, e.call(conv, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
+		sender = from
+		details(t, e.call(from, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"go"}`, true))
 	}
 
-	send("space")
+	send(chat)
 	text := turn(threads.TurnEvent{Status: threads.TurnCompleted, HasText: true, Text: strings.Repeat("字", maxReportRunes-10) + fakeChatSecret})
 	assert.NotContains(t, text, fakeChatSecret[:6], "跨在回报上限上的凭据不留前半段")
 
-	send("space")
+	send(chat)
 	text = turn(threads.TurnEvent{Status: threads.TurnError, Error: "auth failed: " + fakeAll})
 	assertNoSecrets(t, text, "错误")
 	assert.Contains(t, text, "[REDACTED:API_TOKEN]")
 
 	// 工作线程主动回话
-	send("space")
+	send(chat)
 	require.NoError(t, e.c.replyToConversation(e.ctx, e.row(target.ID), db.Thread(e.row(chat.ID)), "note "+fakeAll, true))
 	got := e.sent()
 	require.Len(t, got, 1)
 	assertNoSecrets(t, got[0], "回话")
 
-	send("assistant")
+	send(asst)
 	text = turn(threads.TurnEvent{Status: threads.TurnCompleted, HasText: true, Text: "note " + fakeAll})
 	assert.Contains(t, text, "note "+fakeAll, "全局助手收到原文")
 }

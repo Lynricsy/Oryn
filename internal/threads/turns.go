@@ -376,18 +376,13 @@ func truncText(s string, n int) string {
 	return string(r[:n])
 }
 
-// recoverPage 是 RecoveredOutcome 读条目的分页大小。
+// recoverPage 是 RecoveredOutcomeMatch 读条目的分页大小。
 const recoverPage = 500
 
-// RecoveredOutcome 从已入库的转录推断一次没有标签关联的投递（重启前已下发）的终态（补充契约 C1.6）。
-// anchorPrefix 是该投递首条用户消息正文的开头（来源头行前缀，见 C9.3）；since 是投递时间（毫秒）。
-// 等同于以「正文以 anchorPrefix 开头」为匹配函数调用 RecoveredOutcomeMatch。
-func (s *Service) RecoveredOutcome(ctx context.Context, threadID, anchorPrefix string, since int64) (ev TurnEvent, ok bool, err error) {
-	return s.RecoveredOutcomeMatch(ctx, threadID, func(text string) bool { return strings.HasPrefix(text, anchorPrefix) }, since)
-}
-
-// RecoveredOutcomeMatch 是 RecoveredOutcome 的一般形式：锚点是活动分支上 ts >= since、match(正文) 为真的第一条 user 消息。
-// 取锚点之后、下一条 user 消息之前，最后一条「结束回合」的 assistant 消息（stopReason 不是 toolUse / 空）：
+// RecoveredOutcomeMatch 从已入库的转录推断一次没有标签关联的投递（重启前已下发）的终态（补充契约 C1.6）。锚点是活动分支上
+// ts >= since、match(正文) 为真的第一条 user 消息；since 是投递时间（毫秒）。
+// 取锚点之后、下一回合的 user 消息之前，最后一条「结束回合」的 assistant 消息（stopReason 不是 toolUse / 空）。回合还没结束
+// 时插进来的 user 消息属于同一回合，不切断：
 //
 //	stopReason == "error"   → TurnEvent{Status: TurnError, Error: errorMessage 或 "provider request failed"}
 //	stopReason == "aborted" → TurnEvent{Status: TurnAborted}
@@ -451,7 +446,7 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, ma
 		if !isMsg {
 			continue
 		}
-		if m.Role == "user" {
+		if m.Role == "user" && end != nil {
 			break
 		}
 		if m.Role != "assistant" {
