@@ -1,0 +1,418 @@
+package orbdrt
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/gitdiff"
+)
+
+// 放回之前与续做之前的核对：凡是不能确定来自留存或放回之前的内容，都当成主人或 agent 的，不覆盖。
+
+func removedPaths(list []apigen.KeptChange) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range list {
+		if c.Status == apigen.KeptChangeStatusDeleted {
+			out[c.Path] = true
+		}
+	}
+	return out
+}
+
+// inTheWay 找出挡着新增 path 的东西：同名的文件、装着别的文件的同名目录，或上级路径是文件、符号链接。leaving 是会一起移走的。
+func (p *restorer) inTheWay(path string, leaving map[string]bool) (string, error) {
+	parts := strings.Split(path, "/")
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		st, err := os.Lstat(filepath.Join(p.top, filepath.FromSlash(dir)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fsError(err)
+		}
+		if !st.IsDir() {
+			if leaving[dir] {
+				return "", nil
+			}
+			return dir, nil
+		}
+	}
+	file := filepath.Join(p.top, filepath.FromSlash(path))
+	st, err := os.Lstat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fsError(err)
+	}
+	if !st.IsDir() {
+		return path, nil
+	}
+	found := ""
+	err = filepath.WalkDir(file, func(f string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(p.top, f)
+		if err != nil {
+			return err
+		}
+		if rel = filepath.ToSlash(rel); !leaving[rel] {
+			found = rel
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return "", fsError(err)
+	}
+	return found, nil
+}
+
+// hiddenEdits 是 git status 看不到的改动：标了 assume-unchanged 或 skip-worktree 的文件，内容与暂存区不同。
+func (p *restorer) hiddenEdits(ctx context.Context) ([]string, error) {
+	res, err := p.r.gitLong(ctx, p.top, nil, nil, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, f := range gitdiff.NULFields(res.out) {
+		if len(f) < 3 || f[0] != 'S' && (f[0] < 'a' || f[0] > 'z') {
+			continue
+		}
+		path := f[2:]
+		st, err := os.Lstat(filepath.Join(p.top, filepath.FromSlash(path)))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue // 稀疏检出里没有取出来的
+		}
+		if err != nil {
+			return nil, fsError(err)
+		}
+		if !st.Mode().IsRegular() {
+			out = append(out, path)
+			continue
+		}
+		want, err := p.git(ctx, "rev-parse", ":0:"+path)
+		if err != nil {
+			return nil, err
+		}
+		have, err := p.git(ctx, "hash-object", "--path="+path, "--", filepath.Join(p.top, filepath.FromSlash(path)))
+		if err != nil {
+			return nil, err
+		}
+		if have != want {
+			out = append(out, path)
+		}
+	}
+	return out, nil
+}
+
+// readBefore 记下放回之前的样子，并用 ref 指着原来的提交：放回之后仍然找得到。
+func (p *restorer) readBefore(ctx context.Context) (err error) {
+	b := &p.before
+	if b.HeadRef, err = p.headRef(ctx); err != nil {
+		return err
+	}
+	if b.Head, err = p.rev(ctx, "HEAD^{commit}"); err != nil {
+		return err
+	}
+	if b.From = b.Head; b.From == "" {
+		if b.From, err = p.r.emptyTree(ctx, p.top); err != nil {
+			return err
+		}
+	}
+	if p.k.Branch != nil {
+		if b.Branch, err = p.rev(ctx, "refs/heads/"+*p.k.Branch); err != nil {
+			return err
+		}
+	}
+	for _, sha := range []string{b.Head, b.Branch} {
+		if sha == "" {
+			continue
+		}
+		if _, err := p.git(ctx, "update-ref", "--no-deref", p.ref+"before/"+sha, sha); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *restorer) headRef(ctx context.Context) (string, error) {
+	res, err := p.r.git(ctx, p.top, nil, 4<<10, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if res.code > 1 {
+		return "", gitFailure("symbolic-ref", res)
+	}
+	return strings.TrimSpace(string(res.out)), nil
+}
+
+// untouched 报告从放回开始到现在，仓库里除了放回写下的（可能只写了一半）没有别的变化：HEAD、分支、暂存区与每个文件都只能是
+// 放回之前的样子或留存的样子。
+func (p *restorer) untouched(ctx context.Context) (bool, error) {
+	want := keepWant(p.k)
+	if len(want) == 0 {
+		return true, nil
+	}
+	gitDir, err := p.git(ctx, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false, err
+	}
+	if gitOperation(gitDir) != nil {
+		return false, nil
+	}
+	if ok, err := p.refsUntouched(ctx); err != nil || !ok {
+		return false, err
+	}
+	if ok, err := p.indexUntouched(ctx, want[0]); err != nil || !ok {
+		return false, err
+	}
+	return p.filesUntouched(ctx, want[0])
+}
+
+func (p *restorer) refsUntouched(ctx context.Context) (bool, error) {
+	kept, target := "", ""
+	if p.k.Head != nil {
+		kept = *p.k.Head
+	}
+	ref, err := p.headRef(ctx)
+	if err != nil {
+		return false, err
+	}
+	head, err := p.rev(ctx, "HEAD^{commit}")
+	if err != nil {
+		return false, err
+	}
+	if head != p.before.Head && head != kept {
+		return false, nil
+	}
+	if p.k.Branch != nil {
+		target = "refs/heads/" + *p.k.Branch
+		cur, err := p.rev(ctx, target)
+		if err != nil {
+			return false, err
+		}
+		if cur != p.before.Branch && cur != kept {
+			return false, nil
+		}
+	}
+	return ref == p.before.HeadRef || ref == target, nil
+}
+
+func (p *restorer) indexUntouched(ctx context.Context, want string) (bool, error) {
+	res, err := p.r.git(ctx, p.top, nil, 4<<10, "write-tree")
+	if err != nil {
+		return false, err
+	}
+	if res.code != 0 { // 有没解决的冲突等
+		return false, nil
+	}
+	cur := strings.TrimSpace(string(res.out))
+	empty, err := p.r.emptyTree(ctx, p.top)
+	if err != nil {
+		return false, err
+	}
+	index, err := p.keptIndex(ctx)
+	if err != nil {
+		return false, err
+	}
+	known := []string{p.before.From, want, index}
+	if p.k.Head != nil {
+		known = append(known, *p.k.Head)
+	} else if cur == empty {
+		return true, nil
+	}
+	for _, k := range known {
+		if k == "" {
+			continue
+		}
+		tree, err := p.git(ctx, "rev-parse", k+"^{tree}")
+		if err != nil {
+			return false, err
+		}
+		if tree == cur {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (p *restorer) filesUntouched(ctx context.Context, want string) (bool, error) {
+	list, _, err := p.r.diffNames(ctx, p.top, p.before.From, want)
+	if err != nil {
+		return false, err
+	}
+	fromDiff, err := p.differs(ctx, p.before.From)
+	if err != nil {
+		return false, err
+	}
+	wantDiff, err := p.differs(ctx, want)
+	if err != nil {
+		return false, err
+	}
+	leaving, listed := removedPaths(list), map[string]bool{}
+	for _, c := range list {
+		listed[c.Path] = true
+	}
+	for f := range wantDiff {
+		if !listed[f] { // 留存里没动过的文件，现在不一样了
+			return false, nil
+		}
+	}
+	for _, c := range list {
+		file := filepath.Join(p.top, filepath.FromSlash(c.Path))
+		if c.Status != apigen.KeptChangeStatusDeleted {
+			if !wantDiff[c.Path] {
+				continue
+			}
+			if c.Status == apigen.KeptChangeStatusAdded {
+				in, err := p.inTheWay(c.Path, leaving)
+				if err != nil {
+					return false, err
+				}
+				if in == "" {
+					continue
+				}
+				if in != c.Path {
+					return false, nil
+				}
+			}
+		}
+		st, err := os.Lstat(file)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return false, fsError(err)
+		}
+		if c.Status != apigen.KeptChangeStatusAdded && !fromDiff[c.Path] {
+			continue // 还是放回之前的
+		}
+		if c.Status == apigen.KeptChangeStatusDeleted {
+			if st.IsDir() { // 它的位置上已经是留存里的目录，里面的文件另外核对
+				continue
+			}
+			return false, nil
+		}
+		if half, err := p.halfWritten(ctx, want, c.Path, st); err != nil || !half {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// differs 是工作区里与提交（或树）rev 不同的路径，含不在了的；按内容比，不受 assume-unchanged 之类的标记影响。
+func (p *restorer) differs(ctx context.Context, rev string) (map[string]bool, error) {
+	if err := os.MkdirAll(p.r.tmpDir(), 0o700); err != nil {
+		return nil, fsError(err)
+	}
+	dir, err := os.MkdirTemp(p.r.tmpDir(), "keep-")
+	if err != nil {
+		return nil, fsError(err)
+	}
+	defer os.RemoveAll(dir)
+	env := map[string]string{"GIT_INDEX_FILE": filepath.Join(dir, "index")}
+	if _, err := p.r.gitLong(ctx, p.top, env, nil, "read-tree", rev); err != nil {
+		return nil, err
+	}
+	if _, err := p.r.gitLong(ctx, p.top, env, nil, "update-index", "-q", "--refresh"); err != nil && ctx.Err() != nil {
+		return nil, err // 有不同的文件时以非零退出
+	}
+	res, err := p.r.gitLong(ctx, p.top, env, nil, "diff-files", "--name-only", "-z", "--ignore-submodules=all")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, f := range gitdiff.NULFields(res.out) {
+		out[f] = true
+	}
+	return out, nil
+}
+
+// halfWritten 报告文件是不是留存内容的开头一段：git 写到一半被杀的样子。
+func (p *restorer) halfWritten(ctx context.Context, want, path string, st fs.FileInfo) (bool, error) {
+	if !st.Mode().IsRegular() {
+		return false, nil
+	}
+	f, err := os.Open(filepath.Join(p.top, filepath.FromSlash(path)))
+	if err != nil {
+		return false, fsError(err)
+	}
+	defer f.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := p.r.gitLongCmd(ctx, p.top, nil, "cat-file", "--filters", want+":"+path)
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	same, err := isPrefix(f, out)
+	cancel()
+	_ = cmd.Wait()
+	return same, err
+}
+
+// isPrefix 报告 a 的全部内容是不是 b 的开头一段。
+func isPrefix(a, b io.Reader) (bool, error) {
+	x, y := make([]byte, 32<<10), make([]byte, 32<<10)
+	r := bufio.NewReader(a)
+	for {
+		n, err := io.ReadFull(r, x)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, err
+		}
+		if n == 0 {
+			return true, nil
+		}
+		if _, err := io.ReadFull(b, y[:n]); err != nil || !bytes.Equal(x[:n], y[:n]) {
+			return false, nil
+		}
+	}
+}
+
+// checkedOut 是正被某个工作树使用的分支：挪动它会让那个工作树凭空多出改动。
+func (p *restorer) checkedOut(ctx context.Context) (map[string]bool, error) {
+	res, err := p.r.gitLong(ctx, p.top, nil, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for line := range strings.Lines(string(res.out)) {
+		if ref, ok := strings.CutPrefix(strings.TrimSpace(line), "branch "); ok {
+			out[ref] = true
+		}
+	}
+	return out, nil
+}
+
+// branchPart 把一个目录名变成能用在分支名里的一段。
+func branchPart(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune(`~^:?*[\/`, r) {
+			return '-'
+		}
+		return r
+	}, strings.ToValidUTF8(s, "-"))
+	for _, bad := range []string{"..", "@{"} {
+		s = strings.ReplaceAll(s, bad, "-")
+	}
+	s = strings.TrimSuffix(strings.TrimRight(s, "."), ".lock")
+	if s == "" {
+		return "copy"
+	}
+	return s
+}

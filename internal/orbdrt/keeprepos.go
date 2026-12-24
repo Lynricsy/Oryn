@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -95,6 +96,14 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if top := repoAbove(home, it.dir); (err != nil || loc.top == "") && top != "" {
+			// 仓库还在，git 打不开（文件损坏、没有权限）：照实报出来，上一份留着
+			if !seen[top] {
+				seen[top] = true
+				out = append(out, brokenRepo(home, top, it.sub, "git cannot open this repository"))
+			}
+			continue
+		}
 		if err != nil || loc.top == "" {
 			if it.dir == workdir && !emptyDir(workdir) && len(queue) == 0 && len(out) == 0 {
 				rel, _ := filepath.Rel(home, workdir)
@@ -106,10 +115,18 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 		if err != nil || seen[loc.top] {
 			continue
 		}
-		if linked, err := r.isLinkedWorktree(ctx, loc.top); err != nil || linked {
+		seen[loc.top] = true
+		linked, err := r.isLinkedWorktree(ctx, loc.top)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			out = append(out, brokenRepo(home, loc.top, it.sub, err.Error()))
+			continue
+		}
+		if linked {
 			continue // 另外的工作树随它的主仓库一起存
 		}
-		seen[loc.top] = true
 		repo, nested, err := r.keepRepo(ctx, loc.top)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -130,6 +147,49 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 		}
 	}
 	return out, nil
+}
+
+// repoAbove 是 dir 自己或它在家目录之内的上级里最近的、有 .git 的目录；看不了的也算有。
+func repoAbove(home, dir string) string {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return ""
+	}
+	for d := real; ; d = filepath.Dir(d) {
+		if rel, err := filepath.Rel(home, d); err != nil || !filepath.IsLocal(rel) {
+			return ""
+		}
+		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return d
+		}
+	}
+}
+
+func brokenRepo(home, top string, sub bool, why string) apigen.OrbKeepRepo {
+	rel, _ := filepath.Rel(home, top)
+	k := apigen.OrbKeepRepo{Path: filepath.ToSlash(rel), Problem: new(apigen.OrbKeepRepoProblemFailed), Detail: &why}
+	if sub {
+		k.Submodule = new(true)
+	}
+	return sealKeepRepo(k)
+}
+
+// brokenHead 报告解析不出提交的 HEAD 是不是坏了；刚 init、还没有提交的（或 checkout --orphan）不算。当成没有提交的话，
+// 上一份好的留存会被换成没有历史的一份。
+func (r *Runtime) brokenHead(ctx context.Context, top string, branch *string) (bool, error) {
+	if branch == nil {
+		return true, nil // 游离的 HEAD 指着一个读不出来的提交
+	}
+	for _, name := range []string{"refs/heads/" + *branch, "logs/refs/heads/" + *branch} {
+		out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--path-format=absolute", "--git-path", name)
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Lstat(strings.TrimSpace(string(out))); err == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func emptyDir(dir string) bool {
@@ -198,6 +258,13 @@ func (r *Runtime) keepRepo(ctx context.Context, top string) (k apigen.OrbKeepRep
 		return k, nil, err
 	} else if b := strings.TrimSpace(string(res.out)); res.code == 0 && b != "" {
 		k.Branch = &b
+	}
+	if head == "" {
+		if bad, err := r.brokenHead(ctx, top, k.Branch); err != nil {
+			return k, nil, err
+		} else if bad {
+			return k, nil, errors.New("HEAD does not point at a readable commit")
+		}
 	}
 
 	snap, unreadable, err := r.keepSnapshot(ctx, top, gitDir, head)
@@ -542,6 +609,9 @@ func (r *Runtime) keepRefs(ctx context.Context, top, gitDir string, k *apigen.Or
 	res, err = r.gitLong(ctx, top, nil, nil, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)", "refs/heads", "refs/tags")
 	if err != nil {
 		return err
+	}
+	if strings.Contains(res.stderr, "ignoring broken ref") { // 只有警告：少列一个分支，等于把它从留存里删掉
+		return fmt.Errorf("some branches or tags cannot be read: %s", strings.TrimSpace(res.stderr))
 	}
 	for line := range strings.Lines(string(res.out)) {
 		f := strings.Split(strings.TrimSuffix(line, "\n"), "\x00")

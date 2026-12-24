@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -55,7 +56,7 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 	}
 	r.syncs.mu.Lock()
 	defer r.syncs.mu.Unlock()
-	if err := r.finishKeepRestore(ctx); err != nil {
+	if err := r.finishKeepRestore(ctx, false); err != nil {
 		return res, err
 	}
 	top, err := r.keepTarget(ctx, k)
@@ -110,6 +111,15 @@ type keepJournal struct {
 	Top  string                 `json:"top"`
 	Mode apigen.KeptRestoreMode `json:"mode"`
 	Repo apigen.OrbKeepRepo     `json:"repo"`
+	keepBefore
+}
+
+// keepBefore 是放回之前的样子：续做与写入前据此确认没有别人动过。
+type keepBefore struct {
+	From    string `json:"from,omitempty"`    // HEAD 的提交；还没有提交时是空树
+	HeadRef string `json:"headRef,omitempty"` // HEAD 指着的分支；游离时为空
+	Head    string `json:"head,omitempty"`    // HEAD 的提交；还没有提交时为空
+	Branch  string `json:"branch,omitempty"`  // 要放回的那个分支原来的提交；没有时为空
 }
 
 func (r *Runtime) keepJournalPath() string {
@@ -129,11 +139,13 @@ func keepStep(step string) error {
 // run 记下日志再改动仓库，做完才删。没做完的（被杀、写盘失败）留着日志，下一次接着做。
 func (p *restorer) run(ctx context.Context, mode apigen.KeptRestoreMode) (apigen.KeptRestoreResult, error) {
 	file := p.r.keepJournalPath()
-	b, err := json.Marshal(keepJournal{ID: p.id, Top: p.top, Mode: mode, Repo: p.k})
-	if err != nil {
-		return p.res, err
+	p.begin = func() error {
+		b, err := json.Marshal(keepJournal{ID: p.id, Top: p.top, Mode: mode, Repo: p.k, keepBefore: p.before})
+		if err != nil {
+			return err
+		}
+		return writeFileAtomic(file, b, 0o600)
 	}
-	p.begin = func() error { return writeFileAtomic(file, b, 0o600) }
 	res, err := p.apply(ctx, mode)
 	if err != nil {
 		return res, err
@@ -144,9 +156,10 @@ func (p *restorer) run(ctx context.Context, mode apigen.KeptRestoreMode) (apigen
 	return res, nil
 }
 
-// finishKeepRestore 接着做完上一次没做完的放回。orbd 启动时在 agent 之前调用，所以 agent 不会在放回一半的工作区里干活；
-// 做不完时留着日志，每次放回之前再试。调用方持有 r.syncs.mu 或还没有别的使用者。
-func (r *Runtime) finishKeepRestore(ctx context.Context) error {
+// finishKeepRestore 接着做完上一次没做完的放回。orbd 启动时在 agent 之前调用（boot），所以 agent 不会在放回一半的工作区里干活；
+// 做不完时留着日志，每次放回之前再试。中断之后有人动过这个仓库就不再续做，也不改任何东西：之后按平常的放回处理，工作区已有
+// 改动时由主人选。调用方持有 r.syncs.mu 或还没有别的使用者。
+func (r *Runtime) finishKeepRestore(ctx context.Context, boot bool) error {
 	file := r.keepJournalPath()
 	b, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
@@ -166,9 +179,19 @@ func (r *Runtime) finishKeepRestore(ctx context.Context) error {
 	if _, err := os.Lstat(filepath.Join(j.Top, ".git")); errors.Is(err, os.ErrNotExist) {
 		return os.Remove(file) // 仓库已经被删掉
 	}
-	p := &restorer{r: r, top: j.Top, id: j.ID, k: j.Repo, ref: keptRefs + j.ID + "/", resume: true}
-	if err := p.dropLocks(ctx, st.ModTime()); err != nil {
-		return err
+	p := &restorer{r: r, top: j.Top, id: j.ID, k: j.Repo, ref: keptRefs + j.ID + "/", resume: true, before: j.keepBefore}
+	if boot { // 之后的锁可能是 agent 正在用的
+		if err := p.dropLocks(ctx, st.ModTime()); err != nil {
+			return err
+		}
+	}
+	if j.Mode != apigen.KeptRestoreModeBranch {
+		if ok, err := p.untouched(ctx); err != nil {
+			return fmt.Errorf("check %s before finishing: %w", j.Top, err)
+		} else if !ok {
+			r.log.Info("the repository changed since putting back kept code was interrupted; left as it is", "repo", j.Top)
+			return os.Remove(file)
+		}
 	}
 	if _, err := p.apply(ctx, j.Mode); err != nil {
 		return fmt.Errorf("finish putting back code in %s: %w", j.Top, err)
@@ -337,6 +360,7 @@ type restorer struct {
 	// begin 在第一处改动之前调用（记下日志）；resume 为真表示接着上一次没做完的做：每一步都可以重复。
 	begin  func() error
 	resume bool
+	before keepBefore
 }
 
 func (p *restorer) start() error {
@@ -461,7 +485,16 @@ func (p *restorer) conflict(ctx context.Context) (theirs string, inPlace bool, e
 			p.res.Dirty = append(p.res.Dirty, f[3:])
 		}
 	}
-	if len(p.res.Dirty) > 0 {
+	hidden, err := p.hiddenEdits(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	p.res.Dirty = append(p.res.Dirty, hidden...)
+	gitDir, err := p.git(ctx, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", false, err
+	}
+	if len(p.res.Dirty) > 0 || gitOperation(gitDir) != nil { // 变基、合并做到一半时挪动 HEAD 会弄丢它的进度
 		p.res.Reason = new(apigen.Dirty)
 		return theirs, false, nil
 	}
@@ -603,24 +636,26 @@ func (p *restorer) inPlace(ctx context.Context) error {
 		}
 		return p.head(ctx)
 	}
-	cur, err := p.rev(ctx, "HEAD^{commit}")
-	if err != nil {
+	if err := p.readBefore(ctx); err != nil {
 		return err
 	}
-	from := cur
-	if from == "" {
-		if from, err = p.r.emptyTree(ctx, p.top); err != nil {
-			return err
-		}
-	}
-	// 工作区没有改动，所以将要新增却已经存在的都是被忽略的文件：read-tree 会不声不响地盖掉它们
+	from := p.before.From
+	// 工作区没有改动，所以挡着将要新增的文件的都是被忽略的：read-tree 会不声不响地盖掉它们，挡在上级路径的也一样
 	list, _, err := p.r.diffNames(ctx, p.top, from, want[0])
 	if err != nil {
 		return err
 	}
+	leaving := removedPaths(list)
 	for _, c := range list {
-		if _, err := os.Lstat(filepath.Join(p.top, filepath.FromSlash(c.Path))); err == nil && c.Status == apigen.KeptChangeStatusAdded {
-			p.res.Dirty = append(p.res.Dirty, c.Path)
+		if c.Status != apigen.KeptChangeStatusAdded {
+			continue
+		}
+		in, err := p.inTheWay(c.Path, leaving)
+		if err != nil {
+			return err
+		}
+		if in != "" && !slices.Contains(p.res.Dirty, in) {
+			p.res.Dirty = append(p.res.Dirty, in)
 		}
 	}
 	if len(p.res.Dirty) > 0 {
@@ -632,14 +667,37 @@ func (p *restorer) inPlace(ctx context.Context) error {
 		return err
 	}
 	if _, err := p.git(ctx, "read-tree", "-m", "-u", from, want[0]); err != nil {
-		// 多半是写不下：退回放回之前的样子。原来没有改动，写到一半的都来自留存
-		if _, berr := p.git(ctx, "read-tree", "--reset", "-u", from); berr == nil {
-			berr = os.Remove(p.r.keepJournalPath())
-			return errors.Join(err, berr)
-		}
-		return err
+		return p.undo(ctx, list, err)
 	}
 	return p.head(ctx)
+}
+
+// undo 在写工作区失败后退回放回之前的样子（多半是写不下）。只有确认写到一半的都来自留存才退；有人同时改了文件时 git 会拒绝，
+// 那些改动原样留着。
+func (p *restorer) undo(ctx context.Context, list []apigen.KeptChange, cause error) error {
+	ok, err := p.untouched(ctx)
+	if err != nil {
+		return errors.Join(cause, err) // 留着日志，下次再核对
+	}
+	if !ok {
+		if err := os.Remove(p.r.keepJournalPath()); err != nil {
+			return errors.Join(cause, fsError(err))
+		}
+		return errf(http.StatusConflict, "keep_files_changed", "files in %s changed while the code was being put back; they were left alone: %v", p.top, cause)
+	}
+	for _, c := range list {
+		if c.Status != apigen.KeptChangeStatusAdded {
+			continue
+		}
+		file := filepath.Join(p.top, filepath.FromSlash(c.Path))
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return errors.Join(cause, err)
+		}
+	}
+	if _, err := p.git(ctx, "read-tree", "--reset", "-u", p.before.From); err != nil {
+		return errors.Join(cause, err)
+	}
+	return errors.Join(cause, os.Remove(p.r.keepJournalPath()))
 }
 
 // setChanges 记下放回了哪些文件。
@@ -655,7 +713,7 @@ func (p *restorer) head(ctx context.Context) error {
 	switch {
 	case p.k.Branch != nil:
 		if p.k.Head != nil {
-			if _, err := p.git(ctx, "update-ref", "-m", "oryn: restore", "refs/heads/"+*p.k.Branch, *p.k.Head); err != nil {
+			if err := p.move(ctx, "refs/heads/"+*p.k.Branch, p.before.Branch); err != nil {
 				return err
 			}
 		}
@@ -674,20 +732,27 @@ func (p *restorer) head(ctx context.Context) error {
 	return p.restoreIndex(ctx)
 }
 
+// move 把分支从 old 挪到留存的提交；它已经被挪到别处时失败，不盖掉。
+func (p *restorer) move(ctx context.Context, ref, old string) error {
+	cur, err := p.rev(ctx, ref)
+	if err != nil || cur == *p.k.Head {
+		return err
+	}
+	if old == "" {
+		old = strings.Repeat("0", len(*p.k.Head))
+	}
+	_, err = p.git(ctx, "update-ref", "-m", "oryn: restore", ref, *p.k.Head, old)
+	return err
+}
+
 // restoreIndex 把暂存区换回原来的内容：有暂存的改动时是快照的第二个父提交，否则与 HEAD 相同。
 func (p *restorer) restoreIndex(ctx context.Context) error {
 	if p.k.Snapshot == nil {
 		return nil
 	}
-	parents, err := p.git(ctx, "rev-list", "--parents", "-n", "1", *p.k.Snapshot)
+	index, err := p.keptIndex(ctx)
 	if err != nil {
 		return err
-	}
-	index := ""
-	for _, s := range strings.Fields(parents)[1:] {
-		if p.k.Head == nil || s != *p.k.Head {
-			index = s
-		}
 	}
 	args := []string{"read-tree", "--empty"}
 	if index != "" {
@@ -701,6 +766,23 @@ func (p *restorer) restoreIndex(ctx context.Context) error {
 	// 有改动的文件会让它以非零退出，只是刷新时间戳
 	_, err = p.r.git(ctx, p.top, nil, 64<<10, "-c", "core.hooksPath=/dev/null", "update-index", "-q", "--refresh")
 	return err
+}
+
+// keptIndex 是留存的暂存区；没有单独暂存的改动时为空。
+func (p *restorer) keptIndex(ctx context.Context) (string, error) {
+	if p.k.Snapshot == nil {
+		return "", nil
+	}
+	parents, err := p.git(ctx, "rev-list", "--parents", "-n", "1", *p.k.Snapshot)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range strings.Fields(parents)[1:] {
+		if p.k.Head == nil || s != *p.k.Head {
+			return s, nil
+		}
+	}
+	return "", nil
 }
 
 // track 让分支像原来一样跟着远端同名分支。
@@ -776,6 +858,10 @@ func (p *restorer) otherRefs(ctx context.Context) error {
 		return err
 	}
 	headRef := strings.TrimSpace(string(st.out))
+	inUse, err := p.checkedOut(ctx)
+	if err != nil {
+		return err
+	}
 	have, err := p.stashes(ctx)
 	if err != nil {
 		return err
@@ -790,7 +876,7 @@ func (p *restorer) otherRefs(ctx context.Context) error {
 				return err
 			}
 		case apigen.KeptRefKindWorktree:
-			b, err := p.newBranch(ctx, "restored/worktree-"+f.Name, f.Sha)
+			b, err := p.newBranch(ctx, "restored/worktree-"+branchPart(f.Name), f.Sha)
 			if err != nil {
 				return err
 			}
@@ -808,7 +894,7 @@ func (p *restorer) otherRefs(ctx context.Context) error {
 				continue
 			}
 			if cur == "" {
-				if _, err := p.git(ctx, "update-ref", "-m", "oryn: restore", full, f.Sha); err != nil {
+				if _, err := p.git(ctx, "update-ref", "-m", "oryn: restore", full, f.Sha, strings.Repeat("0", len(f.Sha))); err != nil {
 					return err
 				}
 				if f.Kind == apigen.KeptRefKindBranch {
@@ -826,7 +912,7 @@ func (p *restorer) otherRefs(ctx context.Context) error {
 				}
 				if ff, err := p.contains(ctx, cur, f.Sha); err != nil {
 					return err
-				} else if ff && full != headRef {
+				} else if ff && full != headRef && !inUse[full] {
 					if _, err := p.git(ctx, "update-ref", "-m", "oryn: restore", full, f.Sha, cur); err != nil {
 						return err
 					}
