@@ -615,7 +615,7 @@ func (s *Service) runPhase(l *orbLink) {
 	if err != nil {
 		return
 	}
-	if everReady && l.hello.FreshHome != nil && *l.hello.FreshHome {
+	if everReady && cur.PoolState == nil && l.hello.FreshHome != nil && *l.hello.FreshHome {
 		// 就绪过的 orb 连上来的却是一台没用过的机器（dispatch 脚本新建了一台、有人手工重建了容器）：不在上面启动 agent
 		msg := lostError(missingReplaced, "the machine that connected is a new, empty one")
 		ch, err := s.transitionTx(ctx, l.orbID, StateConnecting, StateFailed, map[string]any{"reason": msg},

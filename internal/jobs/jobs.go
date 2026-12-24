@@ -465,7 +465,7 @@ func (q *Queue) RetryNow(ctx context.Context, providerID, orbID string) error {
 // abandon 结束一次没有回报的认领。就绪过的 orb 的 spawn 只是被打断，数据没有动过：当作暂时查不到，恢复后接着来。
 func (q *Queue) abandon(ctx context.Context, job db.Job, msg string) error {
 	if job.Op == OpSpawn && job.OrbID != nil {
-		ready, err := q.st.Q.OrbEverReady(ctx, *job.OrbID)
+		ready, err := q.st.Q.OrbMustExist(ctx, *job.OrbID)
 		if err != nil {
 			return err
 		}

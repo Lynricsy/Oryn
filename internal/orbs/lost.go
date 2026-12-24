@@ -64,7 +64,7 @@ func Missing(ctx context.Context, q *db.Queries, o db.Orb) (*apigen.OrbMissing, 
 		if j.State != jobs.StateQueued {
 			continue
 		}
-		ready, err := q.OrbEverReady(ctx, o.ID)
+		ready, err := q.OrbMustExist(ctx, o.ID)
 		if err != nil || !ready {
 			return nil, err
 		}

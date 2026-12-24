@@ -227,3 +227,25 @@ func TestProviderOfflineIsShown(t *testing.T) {
 	h.waitMissing(orb.ID, "provider_offline")
 	require.Eventually(t, func() bool { return h.countEvents(orb.ID, EventMissing) == 1 }, 5*time.Second, 10*time.Millisecond, "推送给页面")
 }
+
+// 预热池里还没人用过的 orb 丢了：认领时照旧重建，新线程不会一开场就显示环境丢失。
+func TestPoolOrbIsRecreated(t *testing.T) {
+	e := newPoolEnv(t, nil)
+	ctx := context.Background()
+	prj := e.warmProject("app", 1, nil)
+	p := e.warmOne(prj)
+	require.NoError(t, e.svc.Pause(ctx, p.ID, PauseFreeze))
+	e.waitState(p.ID, StateFrozen, 10*time.Second)
+	_, ok := e.svc.ClaimPool(ctx, CreateParams{ProjectID: prj})
+	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		o := mustOrb(t, e, p.ID)
+		return o.State == StateReady && o.PoolState == nil
+	}, 10*time.Second, 20*time.Millisecond)
+	assert.Equal(t, new(false), e.drv.lastSpawn().MustExist)
+	require.NoError(t, e.svc.Pause(ctx, p.ID, PauseFreeze))
+	e.waitState(p.ID, StateFrozen, 10*time.Second)
+	require.NoError(t, e.svc.Wake(ctx, p.ID))
+	e.waitState(p.ID, StateReady, 10*time.Second)
+	assert.Equal(t, new(true), e.drv.lastSpawn().MustExist, "归了线程之后就必须是原来那台")
+}

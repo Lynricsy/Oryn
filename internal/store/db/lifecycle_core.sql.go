@@ -63,7 +63,8 @@ WHERE id = (
     WHERE j.provider_id = ?4 AND j.state = 'queued'
       AND (j.lease_until IS NULL OR j.lease_until <= ?1)
       AND (j.op <> 'spawn' OR CAST(?5 AS BOOLEAN)
-           OR NOT EXISTS (SELECT 1 FROM orb_events r WHERE r.orb_id = j.orb_id AND r.to_state = 'ready'))
+           OR NOT EXISTS (SELECT 1 FROM orb_events r JOIN orbs o ON o.id = r.orb_id
+                          WHERE r.orb_id = j.orb_id AND r.to_state = 'ready' AND o.pool_state IS NULL))
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
@@ -308,6 +309,20 @@ SELECT CAST(EXISTS (SELECT 1 FROM orb_events WHERE orb_id = ?1 AND to_state = 'r
 
 func (q *Queries) OrbEverReady(ctx context.Context, orbID string) (bool, error) {
 	row := q.db.QueryRowContext(ctx, orbEverReady, orbID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const orbMustExist = `-- name: OrbMustExist :one
+SELECT CAST(EXISTS (SELECT 1 FROM orb_events e JOIN orbs o ON o.id = e.orb_id
+    WHERE e.orb_id = ?1 AND e.to_state = 'ready' AND o.pool_state IS NULL) AS BOOLEAN)
+`
+
+// Whether the machine of an orb must be found rather than created: it has been ready before and someone may have used
+// it. Pool orbs (warming, idle, just claimed) hold nothing of the owner yet, so a missing one is simply created again.
+func (q *Queries) OrbMustExist(ctx context.Context, orbID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, orbMustExist, orbID)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
