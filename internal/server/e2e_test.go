@@ -233,6 +233,8 @@ type wsMsg struct {
 	Orb       json.RawMessage   `json:"orb"`
 	// ID 是 notifications.read 的通知 id（M10）。
 	ID string `json:"id"`
+	// Response 是 res 消息里 agent 的应答。
+	Response json.RawMessage `json:"response"`
 	// Code 是 error 消息的错误码。
 	Code string `json:"code"`
 	// WindowStart / LastSeq 是 thread.snapshot 的补发窗口起点（M19 tail 订阅）与当前最大 seq。
