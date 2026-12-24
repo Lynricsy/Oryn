@@ -1,0 +1,257 @@
+package threads
+
+import (
+	"archive/tar"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math"
+	"path"
+	"slices"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// 在新环境继续（kind = renew）：orb 的机器不见了（orbs.Missing），主人决定不再等它。复用搬迁的状态机（swap.go）：建一台新
+// orb（重新克隆、跑 setup，停在 resume 之前），用控制面的记录写回各线程的会话与图片，真实打开一次确认能续上，再把线程改绑
+// 过去。任何一步失败都删掉新 orb，线程留在原处，可以再试；不会带着空记忆启动 agent。
+//
+// 原来的 orb 可能还有唯一的数据：它按 keptUntilDeleted 保留，自动清理一律跳过，只有主人删除才删。
+
+// keptUntilDeleted 写进 swap_ops.retain_until，表示被换下的 orb 没有保留期限，一直留到主人删除。与改绑同一事务落库。
+const keptUntilDeleted = int64(math.MaxInt64)
+
+// CodeNotMissing：这台 orb 的机器没有不见，不需要换到新环境（409）。
+const CodeNotMissing = "orb_not_missing"
+
+// unreachableHost 是「provider 或它的 Docker 本身有问题」的原因：有别的 provider 时，新环境建在别处。
+var unreachableHost = []string{"provider_offline", "runtime_unreachable", "status_timeout", "state_unreadable"}
+
+// RenewOrb 对应 POST /api/v1/orbs/{id}/renew：在新环境继续。已经在进行时返回那一次。
+func (s *Service) RenewOrb(ctx context.Context, orbID, by string) (OrbSwap, error) {
+	by, err := normRequestedBy(by)
+	if err != nil {
+		return OrbSwap{}, err
+	}
+	id := ids.New("swp")
+	created := false
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if cur, err := q.GetActiveSwapOpByOrb(ctx, orbID); err == nil && cur.Kind == SwapKindRenew && deref(cur.FromOrbID) == orbID {
+			id = cur.ID
+			return nil
+		}
+		o, err := q.GetOrb(ctx, orbID)
+		if err != nil {
+			return errf("not_found", "orb not found")
+		}
+		if !swapSourceOK(o) {
+			return errf(CodeSwapUnsupported, "only orbs that run work threads can be continued in a new environment")
+		}
+		if err := swapActiveTx(ctx, q, orbID); err != nil {
+			return err
+		}
+		m, err := orbs.Missing(ctx, q, o)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return errf(CodeNotMissing, "the environment of this orb is not missing")
+		}
+		rows, err := swapThreadsTx(ctx, q, orbID, CodeSwapUnsupported)
+		if err != nil {
+			return err
+		}
+		prov, typ, err := s.renewTarget(ctx, q, o, m)
+		if err != nil {
+			return err
+		}
+		if err := q.CreateSwapOp(ctx, db.CreateSwapOpParams{ID: id, Kind: SwapKindRenew, Stage: SwapStageCreateOrb, FromOrbID: &o.ID,
+			TargetProvider: prov, TargetType: typ, RequestedBy: by, Now: s.now()}); err != nil {
+			return err
+		}
+		for _, t := range rows {
+			if err := q.AddSwapOpThread(ctx, db.AddSwapOpThreadParams{OpID: id, ThreadID: t.ID}); err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
+		return OrbSwap{}, asThreadErr(err)
+	}
+	if created {
+		slog.Info("threads: 在新环境继续", "op", id, "orb", orbID, "by", by)
+		s.publishOrbs(ctx, orbID)
+	}
+	s.go_(func(ctx context.Context) { s.runSwap(ctx, id) })
+	return s.swapViewByID(ctx, id)
+}
+
+// renewTarget 是新环境的规格：沿用原来的 provider 与类型；原来的 provider 用不了，或它的机器此刻连不上时，换一个在线的。
+func (s *Service) renewTarget(ctx context.Context, q *db.Queries, o db.Orb, m *apigen.OrbMissing) (providerID, typ string, err error) {
+	list, err := q.ListProviders(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var best *db.Provider
+	for i, p := range list {
+		same := p.ID == o.ProviderID
+		online := p.InstanceID != nil && p.LeaseUntil != nil && *p.LeaseUntil > s.now()
+		if !targetProviderOK(p) || !same && !online {
+			continue
+		}
+		if same && online && !slices.Contains(unreachableHost, m.Reason) {
+			best = &list[i]
+			break
+		}
+		if best == nil || best.ID == o.ProviderID {
+			best = &list[i]
+		}
+	}
+	if best == nil {
+		return "", "", nil // orbs.Create 按项目默认解析，没有可用的即 no_provider
+	}
+	if typeOf(*best, o.Type) {
+		typ = o.Type
+	}
+	return best.ID, typ, nil
+}
+
+// renewGiveUp 停止等待原来的 orb：从此它不会自己启动，记录不再变化。
+func (s *Service) renewGiveUp(ctx context.Context, from string) error {
+	switch err := s.orbs.GiveUp(ctx, from); {
+	case errors.Is(err, orbs.ErrNotMissing):
+		return swapFail(SwapFailFound, "%w", err)
+	case err != nil && ctx.Err() != nil:
+		return errSwapStop
+	default:
+		return err
+	}
+}
+
+// renewImport（renew）：把各线程的会话与图片写进新 orb。
+func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
+	to := deref(op.ToOrbID)
+	if err := s.waitSwapTarget(ctx, op, to); err != nil {
+		return err
+	}
+	tids, err := s.st.Q.ListSwapOpThreads(ctx, op.ID)
+	if err != nil {
+		return err
+	}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids)) }()
+	res, err := s.orbs.RestoreSessions(ctx, to, pr)
+	_ = pr.Close()
+	if err != nil {
+		if ctx.Err() != nil {
+			return errSwapStop
+		}
+		code := SwapFailImport
+		switch {
+		case errors.Is(err, orbs.ErrOrbdOutdated):
+			code = SwapFailOrbdOutdated
+		case errors.Is(err, orbs.ErrHostDiskFull):
+			code = SwapFailHostDiskFull
+		}
+		return swapFail(code, "writing the conversation into orb %s failed: %w", to, err)
+	}
+	s.refillBlobs(ctx, to, res.MissingBlobs)
+	return s.advanceSwap(ctx, op, SwapStageProbe)
+}
+
+// writeSessions 把各线程入库的会话文件写成 tar：每行是一条记录的原文。
+func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
+	const page = 200
+	q := s.st.Reader()
+	tw := tar.NewWriter(w)
+	for _, id := range tids {
+		files, err := q.ListSessionFiles(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Join(id, f.File), Mode: 0o644, Size: f.Size}); err != nil {
+				return err
+			}
+			for after := int64(0); ; {
+				rows, err := q.ListFileEntries(ctx, db.ListFileEntriesParams{ThreadID: id, File: f.File, AfterSeq: after, Limit: page})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					if _, err := tw.Write(append(r.Payload, '\n')); err != nil {
+						return fmt.Errorf("%s/%s: %w", id, f.File, err)
+					}
+					after = r.Seq
+				}
+				if len(rows) < page {
+					break
+				}
+			}
+		}
+	}
+	return tw.Close()
+}
+
+// swapCursors 是探测时各会话文件应有的长度：写回的文件只含入库的记录，与原来的游标无关。
+func (s *Service) swapCursors(ctx context.Context, kind, threadID string) ([]apigen.LinkCtlEntryCursor, error) {
+	out := []apigen.LinkCtlEntryCursor{}
+	if kind == SwapKindRenew {
+		files, err := s.st.Q.ListSessionFiles(ctx, threadID)
+		for _, f := range files {
+			out = append(out, apigen.LinkCtlEntryCursor{File: f.File, Offset: f.Size})
+		}
+		return out, err
+	}
+	cs, err := s.st.Q.ListEntryCursors(ctx, threadID)
+	for _, c := range cs {
+		out = append(out, apigen.LinkCtlEntryCursor{File: c.File, Offset: c.ByteOffset})
+	}
+	return out, err
+}
+
+// renewCursorsTx 让新 orb 从写回的内容之后接着同步（那里是 orbd 追加的说明），连上时先逐条核对一次。
+func renewCursorsTx(ctx context.Context, q *db.Queries, rows []db.Thread) error {
+	for _, r := range rows {
+		files, err := q.ListSessionFiles(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if err := q.RenewEntryCursor(ctx, db.RenewEntryCursorParams{ThreadID: r.ID, File: f.File, ByteOffset: f.Size}); err != nil {
+				return err
+			}
+		}
+		if err := q.SettleThreadEntries(ctx, r.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keptView 是保留到主人删除的旧 orb（Orb.kept）：原来在它上面的线程，与最后一次采样的磁盘用量。
+func (s *Service) keptView(ctx context.Context, op db.SwapOp) (*apigen.OrbKept, error) {
+	tids, err := s.st.Reader().ListSwapOpThreads(ctx, op.ID)
+	if err != nil {
+		return nil, err
+	}
+	k := &apigen.OrbKept{ThreadIds: tids, Since: deref(op.FinishedAt)}
+	if k.ThreadIds == nil {
+		k.ThreadIds = []string{}
+	}
+	switch m, err := s.st.Reader().GetLatestOrbSample(ctx, deref(op.FromOrbID)); {
+	case err == nil:
+		k.DiskUsedMB = new(float32(m.DiskUsedMb))
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, err
+	}
+	return k, nil
+}

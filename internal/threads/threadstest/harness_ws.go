@@ -15,10 +15,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录、消息附件、关联仓库与 ~/workspace 的其余部分打成
@@ -294,4 +296,89 @@ func (o *Orbs) Imports() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]string(nil), o.imports...)
+}
+
+// RestoreSessions 同 orbd 的 PUT /workspace/sessions：整个流收完后替换各线程的会话目录，主会话末尾追加一条说明。
+func (o *Orbs) RestoreSessions(_ context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
+	var res apigen.WorkspaceImportResult
+	o.mu.Lock()
+	fail := o.restoreErr
+	o.mu.Unlock()
+	if fail != nil {
+		return res, fail
+	}
+	files := map[string][]byte{}
+	tr := tar.NewReader(body)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return res, err
+		}
+		if files[h.Name], err = io.ReadAll(tr); err != nil {
+			return res, err
+		}
+	}
+	main := map[string]string{}
+	for name := range files {
+		id, rel, _ := strings.Cut(name, "/")
+		if err := os.RemoveAll(filepath.Join(o.Home(orbID), ".oryn", "threads", id)); err != nil {
+			return res, err
+		}
+		if !strings.Contains(rel, "/") {
+			main[id] = max(main[id], name)
+		}
+	}
+	for _, name := range main {
+		files[name] = append(files[name], RenewedLine+"\n"...)
+	}
+	for name, b := range files {
+		p := filepath.Join(o.Home(orbID), ".oryn", "threads", filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return res, err
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// RenewedLine 是写回会话后追加的说明（内容从简）。
+const RenewedLine = `{"type":"custom_message","id":"renewed1","parentId":null,"timestamp":"2026-12-01T00:00:00.000Z","customType":"oryn-environment-renewed","content":"new environment","display":true}`
+
+// FailRestoreSessions 让 RestoreSessions 失败（nil 撤销）。
+func (o *Orbs) FailRestoreSessions(err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.restoreErr = err
+}
+
+// Lose 让 orb 的机器不见：link 断开，failed 且 lost_at 非空。
+func (o *Orbs) Lose(orbID, reason string) {
+	o.unplug(orbID)
+	at := time.Now().UnixMilli()
+	_ = o.st.Q.MarkOrbLost(context.Background(), db.MarkOrbLostParams{LostAt: &at, LostReason: &reason, ID: orbID})
+	o.Fail(orbID)
+}
+
+// GiveUp 同 orbs.Service.GiveUp。
+func (o *Orbs) GiveUp(ctx context.Context, orbID string) error {
+	orb, err := o.st.Q.GetOrb(ctx, orbID)
+	if err != nil {
+		return err
+	}
+	m, err := orbs.Missing(ctx, o.st.Q, orb)
+	if err != nil {
+		return err
+	}
+	if m == nil {
+		return orbs.ErrNotMissing
+	}
+	if orb.State != orbs.StateFailed {
+		o.Lose(orbID, m.Reason+": "+m.Detail)
+	}
+	return nil
 }

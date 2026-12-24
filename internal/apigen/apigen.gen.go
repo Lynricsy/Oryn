@@ -4606,6 +4606,7 @@ func (e OrbState) Valid() bool {
 
 // Defines values for OrbSwapKind.
 const (
+	OrbSwapKindRenew    OrbSwapKind = "renew"
 	OrbSwapKindRestore  OrbSwapKind = "restore"
 	OrbSwapKindRollback OrbSwapKind = "rollback"
 	OrbSwapKindSnapshot OrbSwapKind = "snapshot"
@@ -4615,6 +4616,8 @@ const (
 // Valid indicates whether the value is a known member of the OrbSwapKind enum.
 func (e OrbSwapKind) Valid() bool {
 	switch e {
+	case OrbSwapKindRenew:
+		return true
 	case OrbSwapKindRestore:
 		return true
 	case OrbSwapKindRollback:
@@ -17163,6 +17166,9 @@ type Orb struct {
 	ID    OrbID  `json:"id"`
 	Image string `json:"image"`
 
+	// Kept 线程换走时这台 orb 的机器不见了，里面可能还有唯一的数据：一直保留到主人删除，任何自动清理都跳过；其余 orb 省略
+	Kept *OrbKept `json:"kept,omitempty"`
+
 	// Kind 省略 = `orb`（M11b）
 	Kind *OrbKind `json:"kind,omitempty"`
 
@@ -17656,6 +17662,18 @@ type OrbGroupBy string
 //
 // Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
 type OrbID = string
+
+// OrbKept defines model for OrbKept.
+type OrbKept struct {
+	// DiskUsedMB 最后一次采样的磁盘用量；从未采样过时省略
+	DiskUsedMB *float32 `json:"diskUsedMB,omitempty"`
+
+	// Since UTC 毫秒时间戳
+	Since TimestampMs `json:"since"`
+
+	// ThreadIds 原来在这台 orb 上的线程
+	ThreadIds []ThreadID `json:"threadIds"`
+}
 
 // OrbKind `orb` = provider 创建的 orb；`runner` = runner 的常驻 orb（M11b）
 type OrbKind string
@@ -18182,7 +18200,8 @@ type OrbSwap struct {
 	ID SwapOpID `json:"id"`
 
 	// Kind 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
-	// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
+	// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）；
+	// `renew` = 原来的机器不见了，在新 orb 上继续（`POST orbs/{id}/renew`）。客户端应容忍未知值。
 	Kind OrbSwapKind `json:"kind"`
 
 	// RetainUntil `stage = done` 时旧 orb 保留到此刻（供回滚）；不保留时省略
@@ -18212,7 +18231,8 @@ type OrbSwap struct {
 }
 
 // OrbSwapKind 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
-// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
+// `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）；
+// `renew` = 原来的机器不见了，在新 orb 上继续（`POST orbs/{id}/renew`）。客户端应容忍未知值。
 type OrbSwapKind string
 
 // OrbSwapRequest defines model for OrbSwapRequest.
@@ -31642,6 +31662,9 @@ type ServerInterface interface {
 	// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
 	// (GET /api/v1/orbs/{id}/proc/top)
 	GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams)
+	// RenewOrb 在新环境继续：这台 orb 的机器不见了，把其上全部线程换到一台新 orb
+	// (POST /api/v1/orbs/{id}/renew)
+	RenewOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// DecideOrbResize 批准或拒绝 agent 换配置的申请
 	// (POST /api/v1/orbs/{id}/resize/{resizeId}/decision)
 	DecideOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID)
@@ -34570,6 +34593,12 @@ func (_ Unimplemented) SetOrbPortalShare(w http.ResponseWriter, r *http.Request,
 // GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
 // (GET /api/v1/orbs/{id}/proc/top)
 func (_ Unimplemented) GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RenewOrb 在新环境继续：这台 orb 的机器不见了，把其上全部线程换到一台新 orb
+// (POST /api/v1/orbs/{id}/renew)
+func (_ Unimplemented) RenewOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -46297,6 +46326,32 @@ func (siw *ServerInterfaceWrapper) GetOrbProcTop(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// RenewOrb operation middleware
+func (siw *ServerInterfaceWrapper) RenewOrb(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenewOrb(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DecideOrbResize operation middleware
 func (siw *ServerInterfaceWrapper) DecideOrbResize(w http.ResponseWriter, r *http.Request) {
 
@@ -55905,6 +55960,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/swap/rollback", wrapper.RollbackOrbSwap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/renew", wrapper.RenewOrb)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/resize/{resizeId}/decision", wrapper.DecideOrbResize)

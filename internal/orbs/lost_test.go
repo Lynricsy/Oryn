@@ -2,6 +2,7 @@ package orbs
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -248,4 +249,32 @@ func TestPoolOrbIsRecreated(t *testing.T) {
 	require.NoError(t, e.svc.Wake(ctx, p.ID))
 	e.waitState(p.ID, StateReady, 10*time.Second)
 	assert.Equal(t, new(true), e.drv.lastSpawn().MustExist, "归了线程之后就必须是原来那台")
+}
+
+// 主人决定不再等一台查不到的环境：停止自动重试，机器与记录都不动；之后可以重新查找。供应端在那之后才找到它，就停下它。
+func TestGiveUpMissingOrb(t *testing.T) {
+	b := newBare(t, nil)
+	ctx := context.Background()
+	orb := b.orb(StateReady, 1)
+	require.ErrorIs(t, b.svc.GiveUp(ctx, orb.ID), ErrNotMissing)
+	waiting := b.orb(StateWaking, 1)
+	_, err := b.st.DB.ExecContext(ctx, `INSERT INTO jobs (id, provider_id, orb_id, op, error, created_at) VALUES ('job_wait', ?, ?, 'spawn', 'orb_unavailable: store_mismatch: other disk', 1)`, waiting.ProviderID, waiting.ID)
+	require.NoError(t, err)
+	require.NoError(t, b.svc.GiveUp(ctx, waiting.ID))
+	require.NoError(t, b.svc.GiveUp(ctx, waiting.ID), "可以重来")
+	o, err := b.st.Q.GetOrb(ctx, waiting.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StateFailed, o.State)
+	assert.Equal(t, "store_mismatch: other disk", *o.LostReason)
+	assert.Empty(t, b.pending(waiting.ID), "不再自动重试")
+	require.ErrorIs(t, b.svc.Wake(ctx, waiting.ID), ErrOrbLost)
+
+	b.svc.onJobFinished(ctx, db.Job{ID: "job_late", OrbID: &waiting.ID, Op: jobs.OpSpawn}, true)
+	late := b.pending(waiting.ID)
+	require.Len(t, late, 1)
+	assert.Contains(t, fmt.Sprint(late[0]), "pause")
+	assert.Equal(t, StateFailed, b.state(waiting.ID))
+
+	require.NoError(t, b.svc.Recheck(ctx, waiting.ID))
+	assert.Equal(t, StateWaking, b.state(waiting.ID))
 }

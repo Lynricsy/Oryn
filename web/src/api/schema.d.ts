@@ -2120,6 +2120,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orbs/{id}/renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 在新环境继续：这台 orb 的机器不见了，把其上全部线程换到一台新 orb
+         * @description 只用于 `Orb.missing` 存在的 orb（丢失与暂时查不到都可以）。新建一条 `kind = renew` 的搬迁：停止等待原来的机器 → 建新 orb
+         *     （重新克隆、跑 setup）→ 用控制面的记录写回对话与图片 → 确认会话能打开 → 改绑线程并启动 agent。期间与失败后消息都保留；
+         *     失败时线程留在原来的 orb，可以再试。已经在进行时返回那一次。
+         *     没有推送的提交、未提交的改动与环境里的其它文件不会出现在新 orb 上。原来的 orb 不删除（`Orb.kept`），没有保留期限，
+         *     可用 `POST orbs/{id}/resume` 重新查找。
+         *     错误：机器没有不见 → 409 `orb_not_missing`；特殊 orb、没有线程或有非 work 线程 → 400 `swap_unsupported`；
+         *     有线程的 fork 尚未完成 → 409 `swap_fork_pending`；正在进行别的搬迁 → 409 `orb_swapping`。
+         */
+        post: operations["renewOrb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orbs/{id}/resize/{resizeId}/decision": {
         parameters: {
             query?: never;
@@ -17774,6 +17802,8 @@ export interface components {
             swap?: components["schemas"]["OrbSwap"];
             /** @description M37：这台 orb 是一次已完成热换的目标、旧 orb 仍保留可回滚；没有时省略 */
             rollback?: components["schemas"]["OrbRollback"];
+            /** @description 线程换走时这台 orb 的机器不见了，里面可能还有唯一的数据：一直保留到主人删除，任何自动清理都跳过；其余 orb 省略 */
+            kept?: components["schemas"]["OrbKept"];
             /**
              * @description M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
              *     orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
@@ -17842,10 +17872,11 @@ export interface components {
         SwapOpId: string;
         /**
          * @description 搬迁种类：`snapshot` = 同 provider 快照热换（M37）；`rollback` = 回滚到保留的旧 orb（M37）；
-         *     `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）。客户端应容忍未知值。
+         *     `transfer` = 跨 provider 导出导入（M39）；`restore` = 从闲置回收的备份恢复到新 orb（M39）；
+         *     `renew` = 原来的机器不见了，在新 orb 上继续（`POST orbs/{id}/renew`）。客户端应容忍未知值。
          * @enum {string}
          */
-        OrbSwapKind: "snapshot" | "rollback" | "transfer" | "restore";
+        OrbSwapKind: "snapshot" | "rollback" | "transfer" | "restore" | "renew";
         /**
          * @description 搬迁阶段：`quiesce` 等全部线程当前回合结束（唯一可取消的阶段）→ `snapshot` 拍快照（`rollback` 跳过）或 `export` 导出工作区
          *     （`transfer`）→ `create_orb` 建目标 orb（`rollback` 为唤醒保留的旧 orb）→ `import` 导入工作区（`transfer`、`restore`）→
@@ -21536,6 +21567,13 @@ export interface components {
         JobDeleteParams: Record<string, never>;
         JobDeleteSnapshotParams: {
             snapshotId: components["schemas"]["SnapshotId"];
+        };
+        OrbKept: {
+            /** @description 原来在这台 orb 上的线程 */
+            threadIds: components["schemas"]["ThreadId"][];
+            since: components["schemas"]["TimestampMs"];
+            /** @description 最后一次采样的磁盘用量；从未采样过时省略 */
+            diskUsedMB?: number;
         };
         OrbMissing: {
             /**
@@ -26401,6 +26439,29 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description 已受理（`kind = rollback`、`stage = quiesce`） */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    renewOrb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已受理（`kind = renew`、`stage = create_orb`） */
             202: {
                 headers: {
                     [name: string]: unknown;

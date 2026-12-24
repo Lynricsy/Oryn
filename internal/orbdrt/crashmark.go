@@ -173,8 +173,40 @@ func danglingTools(nodes map[string]*sessionNode, leaf string) []interruptedTool
 }
 
 // markInterrupted 在会话文件 path 末尾追加崩溃收尾条目（见文件头），返回补了结果的工具调用。
-// 文件末尾若有崩溃进程没写完的半行，先截掉它（不完整的 JSON 既读不回，也会和追加的行粘在一起）。
 func markInterrupted(path string, exitCode int, stderrTail string, now time.Time) ([]interruptedTool, error) {
+	tail := strings.TrimSpace(stderrTail)
+	if len(tail) > crashStderrMax {
+		tail = tail[len(tail)-crashStderrMax:]
+	}
+	content := fmt.Sprintf("[Oryn] The agent process exited unexpectedly (exit code %d) in the middle of a turn, so the turn was interrupted. "+
+		"Tool calls that were still running lost their results and may have partially executed.", exitCode)
+	if tail != "" {
+		content += "\n\nLast stderr lines of the crashed process:\n```\n" + tail + "\n```"
+	}
+	return appendNote(path, now, sessionNote{
+		toolText: fmt.Sprintf("The agent process exited unexpectedly (exit code %d) while this tool call was in progress. "+
+			"Its result was lost; the tool may have partially executed.", exitCode),
+		toolDetails: map[string]any{"orynInterrupted": true, "exitCode": exitCode},
+		customType:  crashCustomType,
+		content:     content,
+		details: func(tools []interruptedTool) map[string]any {
+			return map[string]any{"exitCode": exitCode, "stderrTail": tail, "interruptedTools": tools}
+		},
+	})
+}
+
+// sessionNote 是追加到会话末尾的说明：悬挂的工具调用先各补一条出错的结果，再写一条 display 的 custom_message。
+type sessionNote struct {
+	toolText    string
+	toolDetails map[string]any
+	customType  string
+	content     string
+	details     func(tools []interruptedTool) map[string]any
+}
+
+// appendNote 在会话文件 path 末尾追加 note，返回补了结果的工具调用。
+// 文件末尾若有没写完的半行，先截掉它（不完整的 JSON 既读不回，也会和追加的行粘在一起）。
+func appendNote(path string, now time.Time, note sessionNote) ([]interruptedTool, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
@@ -228,36 +260,25 @@ func markInterrupted(path string, exitCode int, stderrTail string, now time.Time
 				"role":       "toolResult",
 				"toolCallId": tc.ToolCallID,
 				"toolName":   tc.ToolName,
-				"content": []map[string]string{{"type": "text", "text": fmt.Sprintf(
-					"The agent process exited unexpectedly (exit code %d) while this tool call was in progress. "+
-						"Its result was lost; the tool may have partially executed.", exitCode)}},
-				"details":   map[string]any{"orynInterrupted": true, "exitCode": exitCode},
-				"isError":   true,
-				"timestamp": now.UnixMilli(),
+				"content":    []map[string]string{{"type": "text", "text": note.toolText}},
+				"details":    note.toolDetails,
+				"isError":    true,
+				"timestamp":  now.UnixMilli(),
 			},
 		})
 		if err != nil {
 			return nil, err
 		}
 	}
-	tail := strings.TrimSpace(stderrTail)
-	if len(tail) > crashStderrMax {
-		tail = tail[len(tail)-crashStderrMax:]
-	}
-	content := fmt.Sprintf("[Oryn] The agent process exited unexpectedly (exit code %d) in the middle of a turn, so the turn was interrupted. "+
-		"Tool calls that were still running lost their results and may have partially executed.", exitCode)
-	if tail != "" {
-		content += "\n\nLast stderr lines of the crashed process:\n```\n" + tail + "\n```"
-	}
 	if tools == nil {
 		tools = []interruptedTool{}
 	}
 	err = appendLine(map[string]any{
 		"type":       "custom_message",
-		"customType": crashCustomType,
-		"content":    content,
+		"customType": note.customType,
+		"content":    note.content,
 		"display":    true,
-		"details":    map[string]any{"exitCode": exitCode, "stderrTail": tail, "interruptedTools": tools},
+		"details":    note.details(tools),
 	})
 	if err != nil {
 		return nil, err

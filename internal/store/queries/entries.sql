@@ -112,3 +112,21 @@ WHERE m.thread_id = CAST(@thread_id AS TEXT) AND m.type = 'message' AND m.stale 
   AND m.file IN (SELECT b.file FROM branch AS b)
   AND (CAST(@whole AS INTEGER) = 1 OR EXISTS (SELECT 1 FROM branch AS b WHERE b.file = m.file AND b.entry_id = m.entry_id))
   AND instr(CAST(m.payload AS TEXT), 'oryn-attachments') > 0;
+
+-- Writing the sessions of a thread back into a new environment (threads/renew.go): one row per file with the size it has when
+-- every row is written as its payload plus a newline.
+-- name: ListSessionFiles :many
+SELECT file, CAST(SUM(octet_length(payload) + 1) AS INTEGER) AS size FROM entries
+WHERE thread_id = @thread_id GROUP BY file ORDER BY file;
+
+-- name: ListFileEntries :many
+SELECT seq, payload FROM entries
+WHERE thread_id = @thread_id AND file = @file AND seq > @after_seq ORDER BY seq LIMIT @limit;
+
+-- The file in the new environment is @byte_offset long and holds exactly the stored rows; compared once on connect (state 1).
+-- name: RenewEntryCursor :exec
+INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (@thread_id, @file, @byte_offset, 1)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset, state = 1, digest = '';
+
+-- name: SettleThreadEntries :exec
+UPDATE entries SET stale = 0 WHERE thread_id = @thread_id AND stale = 1;
