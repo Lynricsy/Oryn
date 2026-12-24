@@ -361,7 +361,7 @@ func (a *answerThreads) Get(context.Context, string) (apigen.Thread, error) {
 	return apigen.Thread{}, nil
 }
 
-func (a *answerThreads) Command(context.Context, string, json.RawMessage, func(json.RawMessage)) error {
+func (a *answerThreads) TelegramCommand(context.Context, string, string, json.RawMessage, func(json.RawMessage)) error {
 	return nil
 }
 

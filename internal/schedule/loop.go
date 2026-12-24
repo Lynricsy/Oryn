@@ -1181,7 +1181,7 @@ func (s *Service) requeue(ctx context.Context, r db.ScheduleRun, now time.Time) 
 		return false
 	}
 	slog.Info("schedule: 重投重启前没投出的运行", "schedule", sc.ID, "run", r.ID)
-	s.start(ctx, fireParams{sc: sc, runID: r.ID, run: sc.RunCount, scheduledFor: r.ScheduledFor, trigger: r.Trigger, missed: r.Missed})
+	s.start(ctx, fireParams{sc: sc, runID: r.ID, run: sc.RunCount, scheduledFor: r.ScheduledFor, trigger: r.Trigger, missed: r.Missed, payload: deref(r.Payload)})
 	return true
 }
 

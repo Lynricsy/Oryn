@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +42,8 @@ const (
 	CodeSendReturned = "send_returned"
 	// sendKeep 是送达之后键的保留时长，远大于网页重发的时限。
 	sendKeep = 24 * time.Hour
+	// telegramKeep 要长于 Telegram 重送没确认的更新的时限（24 小时）。
+	telegramKeep = 48 * time.Hour
 	// resendWithin / resendNewer：写出多久之内、其后又写出不超过多少条时，相信 Core 还记得这个键。
 	resendWithin = 10 * time.Minute
 	resendNewer  = 256
@@ -97,6 +101,10 @@ type outSend struct {
 	stopped, admitted, adrift bool
 	// replayed 为真表示它是控制面重启前写出过的首条消息，等着随首批命令重放（trackFirstLocked）：这里先不管它。
 	replayed bool
+	// restored 为真表示它是控制面重启前受理的，发送方还没有得到过答复（见 deliveredLocked）。
+	restored bool
+	// subagent 是 steer_subagent 的收件人，别的命令为空。
+	subagent string
 }
 
 // ---- 受理 ----
@@ -107,7 +115,7 @@ func (s *Service) recordSendTx(ctx context.Context, q *db.Queries, threadID stri
 		return nil
 	}
 	now := s.now()
-	if err := q.PruneThreadSends(ctx, db.PruneThreadSendsParams{ThreadID: threadID, Before: now - sendKeep.Milliseconds()}); err != nil {
+	if err := q.PruneThreadSends(ctx, db.PruneThreadSendsParams{ThreadID: threadID, Before: now - sendKeep.Milliseconds(), TelegramBefore: now - telegramKeep.Milliseconds()}); err != nil {
 		return err
 	}
 	return q.InsertThreadSend(ctx, db.InsertThreadSendParams{ThreadID: threadID, Key: m.key, Rev: rev, State: sendQueued, Frame: m.frame,
@@ -146,7 +154,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 	if m.key == "" {
 		return
 	}
-	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true}
+	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true, subagent: frameSubagent(m.frame)}
 	t.sends = append(t.sends, p.send)
 }
 
@@ -259,9 +267,17 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 	switch {
 	case !ok:
 		s.refuseSendLocked(t, r, false)
-	case local || r.cmdType == "steer_subagent":
-		// 本地处理完的斜杠命令、交给子 agent 的插话都不会出现在主会话里：受理就是送达
-		s.closeSendLocked(t, r, sendDone)
+	case local:
+		// 本地处理完的斜杠命令不会出现在会话里：受理就是送达
+		s.deliveredLocked(t, r)
+	case r.cmdType == "steer_subagent" && r.state == sendWritten:
+		// 进的是子 agent 自己的队列：另外记着，直到它结束或进程没了（judgeSteeredLocked）
+		if err := s.st.Q.SetThreadSendState(context.Background(), db.SetThreadSendStateParams{State: sendAccepted, ThreadID: t.id, Key: r.key}); err != nil {
+			slog.Warn("threads: 记录 agent 已收下插话失败", "thread", t.id, "err", err)
+		}
+		r.state = sendAccepted
+		untrackSendLocked(t, r)
+		t.steered = append(t.steered, r)
 	case r.state == sendWritten:
 		if err := s.st.Q.SetThreadSendState(context.Background(), db.SetThreadSendStateParams{State: sendAccepted, ThreadID: t.id, Key: r.key}); err != nil {
 			slog.Warn("threads: 记录 agent 已收下消息失败", "thread", t.id, "err", err)
@@ -340,7 +356,7 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 	shas := userTextShas(line)
 	for _, r := range t.sends {
 		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
-			s.closeSendLocked(t, r, sendDone)
+			s.deliveredLocked(t, r)
 			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
 				t.keys.finish(r.key, sendOK(r.cmdType), true)
 			}
@@ -380,8 +396,67 @@ func (s *Service) settleSendsLocked(t *thread) {
 			r.adrift = true
 			continue
 		}
+		s.deliveredLocked(t, r)
+	}
+	t.steered = slices.DeleteFunc(t.steered, func(r *outSend) bool {
+		over := r.proc == t.rxProc && !s.subagentRunning(t.id, r.subagent)
+		if over { // 子 agent 结束了；没读到的列在它的页面上
+			s.closeSendLocked(t, r, sendDone)
+		}
+		return over
+	})
+}
+
+// judgeSteeredLocked 处理收下插话的进程已经不在时，子 agent 还没读到的那些：不重发（同名的可能是另一个），告诉主人到它的页面取回，
+// 正文在 subagent_steers 里。调用方持有 t.mu。
+func (s *Service) judgeSteeredLocked(ctx context.Context, t *thread) {
+	var gone []*outSend
+	for _, r := range t.steered {
+		if t.steerGone(r) {
+			gone = append(gone, r)
+		}
+	}
+	if len(gone) == 0 || s.resendingLocked(t) {
+		return
+	}
+	taken, err := s.matchSends(ctx, t.id, gone)
+	if err != nil {
+		slog.Warn("threads: 读取子 agent 会话以核对插话失败，稍后再试", "thread", t.id, "err", err)
+		return
+	}
+	unread := map[string]int{}
+	for _, r := range gone {
+		if !taken[r] {
+			// 主人已经撤回、放回输入框的不在列
+			rows, err := s.st.Q.ListSubagentSteers(ctx, db.ListSubagentSteersParams{ThreadID: t.id, SubagentID: r.subagent})
+			if err != nil || slices.ContainsFunc(rows, func(row db.SubagentSteer) bool { return textSha(strings.TrimSpace(row.Message)) == r.sha }) {
+				unread[r.subagent]++
+			}
+		}
 		s.closeSendLocked(t, r, sendDone)
 	}
+	t.steered = slices.DeleteFunc(t.steered, func(r *outSend) bool { return slices.Contains(gone, r) })
+	format := "发给子 agent %s 的 %d 条消息没有确认读到：收下它们的 agent 进程退出了。没有重发，可以在这个子 agent 的页面取回或丢弃。"
+	if s.ownerLanguage(ctx) == apigen.En {
+		format = "Subagent %s was not confirmed to have read %d message(s): the agent process that took them exited. They were not sent again; take them back or discard them on that subagent's page."
+	}
+	for id, n := range unread {
+		s.warnOwner(t.id, fmt.Sprintf(format, id, n))
+	}
+}
+
+func (t *thread) steerGone(r *outSend) bool { return t.rxProc == "" || r.proc != t.rxProc }
+
+// frameSubagent 是 steer_subagent 帧的收件人，别的命令为空。
+func frameSubagent(frame []byte) string {
+	var h struct {
+		Type       string `json:"type"`
+		SubagentID string `json:"subagentId"`
+	}
+	if json.Unmarshal(frame, &h) != nil || h.Type != "steer_subagent" {
+		return ""
+	}
+	return h.SubagentID
 }
 
 // bindSendsLocked 从 Core 推送的排队区记下每条消息的队列 id。调用方持有 t.mu。
@@ -576,7 +651,12 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
-			replayed: m.Key == firstSendKey && t.first != nil && t.first.written}
+			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame)}
+		if r.subagent != "" && m.State == sendAccepted {
+			t.steered = append(t.steered, r)
+			t.keys.restore(m.Key, sendOK(typ))
+			continue
+		}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))
@@ -649,6 +729,13 @@ func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, ke
 		return returnForbidden, nil
 	case m.Resumes < 0:
 		return returnStopped, nil
+	case strings.HasPrefix(key, keylessPrefix):
+		return returnUnsure, nil
+	}
+	if why := lostTarget(m.Frame); why != "" {
+		return why, nil
+	}
+	switch {
 	case !missing && stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
 		return returnExpired, nil
 	case !missing && stage == beforeWake && m.Resumes >= maxResumes:
@@ -905,7 +992,12 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 		frame = mustSetKeys(frame, map[string]any{"type": typ, "streamingBehavior": behavior})
 	}
 	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, unattended: true, send: r}
-	p.reply = func(resp json.RawMessage) { t.keys.finish(r.key, resp, true) }
+	p.reply = func(resp json.RawMessage) {
+		if t.keys.listening(r.key) {
+			r.restored = false
+		}
+		t.keys.finish(r.key, resp, true)
+	}
 	if r.p == nil && r.state == sendQueued {
 		r.resumed = true
 	}
@@ -961,6 +1053,12 @@ func (s *Service) requeueSendLocked(t *thread, p *pendingCmd) bool {
 	if r.state != sendQueued {
 		return false
 	}
+	if row, err := s.st.Q.GetOpenThreadSend(context.Background(), db.GetOpenThreadSendParams{ThreadID: t.id, Key: r.key}); err == nil {
+		if why := lostTarget(row.Frame); why != "" {
+			s.giveBackLocked(t, r, why)
+			return true
+		}
+	}
 	s.resumeSendLocked(context.Background(), t, r, true)
 	return true
 }
@@ -986,7 +1084,7 @@ func (t *thread) orphanSend(r *outSend) bool {
 
 // watchSendsLocked 在有这样的消息时，隔一会儿核对一次会话记录，直到都有结论。调用方持有 t.mu。
 func (s *Service) watchSendsLocked(t *thread) {
-	if t.watchingSends || !slices.ContainsFunc(t.sends, t.orphanSend) {
+	if t.watchingSends || !slices.ContainsFunc(t.sends, t.orphanSend) && !slices.ContainsFunc(t.steered, t.steerGone) {
 		return
 	}
 	t.watchingSends = s.go_(func(ctx context.Context) {
@@ -1003,8 +1101,9 @@ func (s *Service) watchSendsLocked(t *thread) {
 			// 连着两次都看到没有进程才算：控制面刚起来时，活着的 agent 要等 orbd 报上来
 			if gone = t.rxProc != "" || s.procGoneLocked(t); gone && (was || t.rxProc != "") {
 				s.judgeSendsLocked(ctx, t)
+				s.judgeSteeredLocked(ctx, t)
 			}
-			t.watchingSends = slices.ContainsFunc(t.sends, t.orphanSend)
+			t.watchingSends = slices.ContainsFunc(t.sends, t.orphanSend) || slices.ContainsFunc(t.steered, t.steerGone)
 			again := t.watchingSends
 			t.mu.Unlock()
 			if !again {
@@ -1075,7 +1174,7 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 			s.giveBackLocked(t, r, returnUnknown)
 			continue
 		}
-		s.closeSendLocked(t, r, sendDone)
+		s.deliveredLocked(t, r)
 		if err := s.st.Q.MarkSentImagesTaken(ctx, sentImagesKey(r)); err != nil {
 			slog.Warn("threads: 记录消息已被读到失败", "thread", t.id, "err", err)
 		}
@@ -1102,11 +1201,15 @@ func (s *Service) matchSends(ctx context.Context, threadID string, rows []*outSe
 		}
 		for _, e := range entries {
 			after = e.Seq
-			if e.Type != "message" || e.Stale || strings.Contains(e.File, "/") {
+			if e.Type != "message" || e.Stale {
 				continue
 			}
+			sub := strings.Contains(e.File, "/")
 			shas := userTextShas(e.Payload)
 			for _, r := range rows {
+				if sub != (r.subagent != "") || sub && path.Base(e.File) != r.subagent+".jsonl" {
+					continue
+				}
 				if !out[r] && e.Seq > r.anchor && slices.Contains(shas, r.sha) {
 					out[r] = true
 					break
@@ -1133,7 +1236,22 @@ const (
 	returnStopped   returnReason = "stopped"   // 送出之前主人停止了线程或它的机器
 	returnExpired   returnReason = "expired"   // 放了太久，或是升级前留下的
 	returnNoOrb     returnReason = "noorb"     // 线程的机器已经删除
+	returnUnsure    returnReason = "unsure"    // 重启前没有向发送方确认过：它多半已经报错，可能会重发
+	returnAborting  returnReason = "aborting"  // 要先停下的那个回合可能已经换了
+	returnSubagent  returnReason = "subagent"  // 收件的子 agent 可能已经结束或换了一个
 )
+
+// lostTarget 是只对当时那个对象有意义的命令换了进程之后不再送的原因：abort_and_prompt 要停的回合、steer_subagent 要给的子 agent
+// 都可能已经换了。其余命令为空。
+func lostTarget(frame []byte) returnReason {
+	switch typ, _, _ := frameHeader(frame); typ {
+	case "abort_and_prompt":
+		return returnAborting
+	case "steer_subagent":
+		return returnSubagent
+	}
+	return ""
+}
 
 var returnError = map[returnReason]string{
 	returnUnknown:   "the agent stopped before confirming this message; it may or may not have been read and was not sent again",
@@ -1143,6 +1261,9 @@ var returnError = map[returnReason]string{
 	returnStopped:   "this message was not delivered: the thread or its machine was stopped first",
 	returnExpired:   "this message was not delivered: Oryn was down and it had waited too long to run on its own",
 	returnNoOrb:     "this message was not delivered: the thread's machine was deleted",
+	returnUnsure:    "this message was not delivered: Oryn restarted before confirming it",
+	returnAborting:  "this message was not delivered and nothing was stopped: Oryn or the agent restarted first",
+	returnSubagent:  "this message was not delivered to the subagent: Oryn or the agent restarted first",
 }
 
 const unsentTail, unsentTailEn = "文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。", " Its text and the attachments that may be sent are above the message box."
@@ -1161,6 +1282,12 @@ var unsentNotes = map[returnReason][2]string{
 		"One queued message was not sent: it had waited too long by the time Oryn restarted, so it did not run on its own." + unsentTailEn},
 	returnNoOrb: {"有一条排队的消息没有发送：这个线程的机器已经删除。" + unsentTail,
 		"One queued message was not sent: this thread's machine was deleted." + unsentTailEn},
+	returnUnsure: {"有一条消息在 Oryn 重启前没有确认送达，没有自动发送。" + unsentTail,
+		"One message was not confirmed as delivered before Oryn restarted, so it was not sent." + unsentTailEn},
+	returnAborting: {"有一条消息原来要停止当时的回合并接着发，重启后没有执行：没有停止任何回合，也没有发送。" + unsentTail,
+		"One message was meant to stop the turn running at the time and then be sent. After the restart neither happened: nothing was stopped and it was not sent." + unsentTailEn},
+	returnSubagent: {"有一条给子 agent 的消息没有送达，没有自动发送。" + unsentTail,
+		"One message to a subagent was not delivered and was not sent again." + unsentTailEn},
 }
 
 // giveBackLocked 结束一条不会再发的消息：带标签的自动投递按失败结算给发起方，其余把正文与附件放到输入框上方。放好之前记录留着，
@@ -1182,6 +1309,9 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		if err := s.returnSend(ctx, r, why); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("threads: 没送达的消息没能还给主人，重启后再试", "thread", r.threadID, "err", err)
 			return
+		}
+		if !t.keys.listening(r.key) { // 还在等应答的由下面的应答告诉它
+			s.noteOutcome(r.threadID, r.key, false)
 		}
 		t.keys.finish(r.key, resp, true)
 	})
@@ -1212,13 +1342,83 @@ func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	_ = json.Unmarshal([]byte(row.Attachments), &ids)
 	to := string(why)
 	if cmdOrigin(row.Origin) == originAuto {
-		to += "-auto"
+		to += autoCopy
 	}
 	m := returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
 	if row.Key == firstSendKey {
 		m.code = startReturnedNotice
 	}
+	if sub := frameSubagent(row.Frame); sub != "" {
+		// 说明原来给哪个子 agent，不论没送达的原因：从输入框再发会交给主会话
+		m.device, m.to = returnedDevice, sub
+		m.note = [2]string{
+			"给子 agent " + sub + " 的一条消息没有确认送达，没有自动重发，也没有交给别的 agent。" + unsentTail,
+			"One message to subagent " + sub + " was not confirmed as delivered. It was not sent again, nor given to any other agent." + unsentTailEn,
+		}
+	}
 	return m
+}
+
+// ---- 告诉不在页面上的发送方 ----
+
+const (
+	// keylessPrefix 是控制面给没带键的消息补的键的前缀（命令行，见 commandKeyed）。发送方没得到应答就已经报错，多半会重发，
+	// 所以重启前没写给 agent 的不续投，还给主人。
+	keylessPrefix = "nokey_"
+	// TelegramKeyPrefix 是从 Telegram 发来的消息的键的前缀，其余部分由 notify 决定。
+	TelegramKeyPrefix = "tg_"
+	// outcomeWait 内的结局合成一次回告：重启后几条消息往往同时有结论。
+	outcomeWait = 2 * time.Second
+)
+
+// SendOutcome 是一条消息的结局，它的发送方不看网页，也已经等不到应答了。
+type SendOutcome struct {
+	ThreadID, Key string
+	// Delivered 为假表示没有送达或无法确认，正文在线程的输入框上方。
+	Delivered bool
+}
+
+// Keyless 报告这条消息来自没有带键的命令行。
+func (o SendOutcome) Keyless() bool { return strings.HasPrefix(o.Key, keylessPrefix) }
+
+// SetSendOutcomes 设置消息结局的去处；在服务对外可用之前调用一次，nil = 不回告。en 为真表示主人的界面语言是英文。回告不落库：
+// 控制面恰好在这时退出就没有了，正文仍在输入框上方。
+func (s *Service) SetSendOutcomes(fn func(ctx context.Context, en bool, batch []SendOutcome)) {
+	s.sendOutcomes = fn
+}
+
+// deliveredLocked 结清一条送达的消息；重启前受理、发送方还没得到过答复的，补告诉它。调用方持有 t.mu。
+func (s *Service) deliveredLocked(t *thread, r *outSend) {
+	s.closeSendLocked(t, r, sendDone)
+	if r.restored && !t.keys.listening(r.key) {
+		s.noteOutcome(r.threadID, r.key, true)
+	}
+}
+
+func (s *Service) noteOutcome(threadID, key string, delivered bool) {
+	telegram := strings.HasPrefix(key, TelegramKeyPrefix)
+	if s.sendOutcomes == nil || !telegram && (delivered || !strings.HasPrefix(key, keylessPrefix)) {
+		return
+	}
+	s.outcomeMu.Lock()
+	s.outcomes = append(s.outcomes, SendOutcome{ThreadID: threadID, Key: key, Delivered: delivered})
+	first := len(s.outcomes) == 1
+	s.outcomeMu.Unlock()
+	if !first {
+		return
+	}
+	s.go_(func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(outcomeWait):
+		}
+		s.outcomeMu.Lock()
+		batch := s.outcomes
+		s.outcomes = nil
+		s.outcomeMu.Unlock()
+		s.sendOutcomes(ctx, s.ownerLanguage(ctx) == apigen.En, batch)
+	})
 }
 
 // sentImagesKey 是这条消息在 sent_images 里的键：同一条消息无论写出几次都只登记一次。

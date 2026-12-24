@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -529,4 +530,62 @@ func TestTelegramBudgetNotification(t *testing.T) {
 	// 有线程的 done 仍提示回复
 	done, _ := telegramText(Message{Kind: KindDone, ThreadID: "T-1", Title: "t", URL: "https://oryn.test/t/T-1", Locale: "zh-CN"})
 	assert.Contains(t, done, text("zh-CN", "replyHint"))
+}
+
+// 处理完一条、还没向 Telegram 确认就退出：同一条再送来时键不变（线程服务据此只执行一次）；正文相同的另一条是另一个键。
+// 键随排着的消息交给页面，不含聊天号与 token；换 token 不变，换机器人就变。
+func TestTelegramUpdateKeys(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.linked(b)
+	id := f.thread("t")
+	f.done(id)
+	require.Equal(t, 1, f.deliverDue())
+	next(t, b, "sendMessage")
+	d := f.deliveries(f.notifications()[0].ID)[0]
+	_, msg, _ := parseRef(*d.ExternalRef)
+	first := b.Push(notifytest.Reply(linkedChat, msg, "继续"))
+	f.push(b, ch.ID, notifytest.Reply(linkedChat, msg, "继续"))
+	_, err := f.s.updateState(f.ctx, ch.ID, func(st *tgState) { st.Offset = first })
+	require.NoError(t, err)
+	f.s = f.newService()
+	require.NoError(t, f.s.pollOnce(f.ctx, ch.ID))
+
+	k := f.th.keys
+	require.Len(t, k, 4)
+	assert.Equal(t, k[:2], k[2:])
+	assert.NotEqual(t, k[0], k[1])
+	assert.True(t, strings.HasPrefix(k[0], threads.TelegramKeyPrefix))
+	assert.LessOrEqual(t, len(k[0]), 64)
+	assert.NotContains(t, k[0], strconv.FormatInt(linkedChat, 10))
+	assert.Equal(t, tgKeyPrefix(tgConfig{BotToken: "1:a"}, 5), tgKeyPrefix(tgConfig{BotToken: "1:b"}, 5))
+	assert.NotEqual(t, tgKeyPrefix(tgConfig{BotToken: "1:a"}, 5), tgKeyPrefix(tgConfig{BotToken: "2:a"}, 5))
+}
+
+// 重启后的结局：Telegram 发来的回到绑定的聊天，别的机器人的不回；命令行发来的每个线程合成一条通知。
+func TestSendOutcomes(t *testing.T) {
+	f := newFixture(t)
+	b := newTestBot(t)
+	ch := f.linked(b)
+	row, err := f.st.Q.GetNotificationChannel(f.ctx, ch.ID)
+	require.NoError(t, err)
+	raw, err := f.s.openConfig(row)
+	require.NoError(t, err)
+	var cfg tgConfig
+	require.NoError(t, json.Unmarshal(raw, &cfg))
+	id := f.thread("t")
+	mine, other := tgKeyPrefix(cfg, linkedChat), tgKeyPrefix(tgConfig{BotToken: "9:x"}, linkedChat)
+	f.s.SendOutcomes(f.ctx, false, []threads.SendOutcome{
+		{ThreadID: id, Key: mine + "1", Delivered: true},
+		{ThreadID: id, Key: mine + "2"}, {ThreadID: id, Key: mine + "3"},
+		{ThreadID: id, Key: other + "1"},
+		{ThreadID: id, Key: "nokey_a"}, {ThreadID: id, Key: "nokey_b"},
+	})
+	assert.Equal(t, text("zh-CN", "sent"), next(t, b, "sendMessage").Str("text"))
+	assert.Equal(t, "(2) "+text("zh-CN", "notSent"), next(t, b, "sendMessage").Str("text"))
+	assert.Empty(t, b.Drain())
+	ns := f.notifications()
+	require.Len(t, ns, 1)
+	assert.Equal(t, KindError, ns[0].Kind)
+	assert.Contains(t, ns[0].Body, "2 条")
 }

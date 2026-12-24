@@ -39,7 +39,7 @@ import (
 // Threads 是通知服务需要的线程能力（threads.Service 实现）。
 type Threads interface {
 	Get(ctx context.Context, id string) (apigen.Thread, error)
-	Command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error
+	TelegramCommand(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error
 	UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error
 }
 

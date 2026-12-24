@@ -5627,7 +5627,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`GET /api/v1/composer/home-draft`|`getHomeComposerDraft`|所有者在首页创建线程时共用一份草稿，独立于各线程|
 |`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
-|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
+|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本、自动发来又没送达的消息（`autoCopies`，只能复制或丢弃）与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device, replaces?}` → `{saved, conflictId?, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey}`|`dismissWithheldRecall`|主人看过一条撤回结果 → 204；没有，或还在撤回 → 404 `recall_not_found`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
@@ -5639,6 +5639,10 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **重启后续投**：控制面启动时加载还有正文的线程，需要时唤醒 orb，不用等网页打开。`queued` 照原来的顺序下发；`written` 且还是同一个 agent 进程 → 用同一个键再写一次，Core 按键去重（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条时这样做）；`written` / `accepted` 而进程已经换了 → 按 `anchor` 之后的顺序和 `sha` 在会话里一一对应，找到的算送达，找不到的**不自动再发**。每次写出都重新判定附件能不能发。原来要打断或插进的回合可能已经结束，续投一律改成 `prompt` + `streamingBehavior`。
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
 - **还给主人**：无法确认、没有送达、线程已归档、发起方已无权联系这个线程的，正文与可以发送的附件存成一份冲突副本（`device` 为 `unsent-<id>-<原因>`，自动投递的原因带 `-auto` 后缀；不受 20 份的上限约束），并发一条提示。带标签的自动投递（协调者派发、定时）不放副本，按失败结算给发起方。
+- **不带键的消息**：命令行（`oryn thread send`、`attach`、`rpc`）发来的消息命令没有键，由控制面补一个（`nokey_` 前缀），照样落库。发送方等不到应答就已经报错，多半会重发，所以控制面重启前没写给 agent 的（含更换环境期间暂持的）**不续投**，直接还给主人（`unsure`），每个线程合成一条 `error` 通知。Telegram 发来的用 `tg_<机器人与聊天的摘要>_<update_id>`：同一条更新再送来时认得出，所以照常续投；重启后有了结局（进了对话，或已还给主人）再回到原来的聊天里说明。这两种前缀由控制面保留，客户端传来的一律拒绝（`invalid`）。结清后键保留 24 小时，Telegram 的 48 小时。
+- **只对当时那个对象有意义的**：`abort_and_prompt`（要停的回合）、`steer_subagent`（收件的子 agent）没写给 agent 就重启，或确定没有送到进程就退出的，不续投，还给主人（`aborting`；子 agent 的 `device` 为 `recalled-<id>-<子 agent>`）：不停任何回合，也不交给同名的另一个子 agent。
+- **子 agent 收下、没读到**：应答过的插话留到子 agent 结束或收下它的进程没了。进程没了时对照它自己的会话文件，没有读到的提示主人是哪个子 agent、几条，到它的页面取回；不重发。
+- **自动消息的副本**：不是主人写的（来源记在 `thread_sends.origin`）在草稿里单列为 `autoCopies`，不进 `conflicts`：只能复制或丢弃，不能放进输入框，否则会作为主人的话发出，绕过对自动消息的限制。不认识这个字段的旧网页看不到它，内容仍留着，刷新后可以复制。
 - **停止时作废的**：Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功。控制面据此认出来：写出它之后又写过中止，而它既没进排队区也没进会话，就把正文与附件还给主人（`stopped`）。斜杠命令与模板展开后对不上，写出后没有开始过回合、也没有认不出的输入的，按无法确认还给主人（`unknown`），不自动重发。
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
 - **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。

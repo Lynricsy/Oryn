@@ -179,8 +179,12 @@ function setRemote(threadId: string, r: Rec, d: ServerComposerDraft) {
 	applyWithheld(threadId, d.withheld);
 	if (r.remote && d.rev < r.remote.rev) return;
 	r.remote = d;
+	const copies = [...d.conflicts, ...(d.autoCopies ?? [])];
 	conflictsStore.setState({
-		[threadId]: d.conflicts.length > 0 ? d.conflicts : NO_CONFLICTS,
+		[threadId]:
+			copies.length > 0
+				? copies.sort((a, b) => a.createdAt - b.createdAt)
+				: NO_CONFLICTS,
 	});
 }
 

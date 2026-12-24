@@ -1,0 +1,311 @@
+package threads
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// outcomeRec 记下回告给不看网页的发送方的结局。
+type outcomeRec struct {
+	mu  sync.Mutex
+	got []SendOutcome
+}
+
+func (r *outcomeRec) add(_ context.Context, _ bool, batch []SendOutcome) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.got = append(r.got, batch...)
+}
+
+func (r *outcomeRec) wait(t *testing.T, want ...bool) {
+	t.Helper()
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		got := []bool{}
+		for _, o := range r.got {
+			got = append(got, o.Delivered)
+		}
+		assert.Equal(c, want, got)
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
+// killed 模拟控制面被强杀后重启：旧服务没有机会收尾。
+func (f *fixture) killed() *fixture {
+	f.t.Helper()
+	s := New(Config{DataDir: f.t.TempDir()}, f.st, f.orbs)
+	f.t.Cleanup(s.Close)
+	return &fixture{t: f.t, ctx: f.ctx, st: f.st, orbs: f.orbs, sink: f.sink, s: s}
+}
+
+// again 重启控制面（kill 为真时是强杀），再接上进程 proc 的 agent。
+func again(t *testing.T, f *fixture, id, proc string, kill bool) (*fixture, *agentConn, *outcomeRec, *noticeRec) {
+	t.Helper()
+	f2 := f.killed
+	if !kill {
+		f2 = f.restart
+	}
+	g := f2()
+	g.s.sendCheck = 5 * time.Millisecond
+	rec, notices := &outcomeRec{}, &noticeRec{}
+	g.s.SetSendOutcomes(rec.add)
+	g.s.SetSink(notices)
+	th, err := g.s.get(g.ctx, id)
+	require.NoError(t, err)
+	return g, onProc(th, proc, g.s), rec, notices
+}
+
+// accept 让 agent 收下 a 上写出的每一条命令（还没读到）。
+func (f *fixture) accept(th *thread, a *agentConn) int {
+	n := 0
+	for _, fr := range sent(a) {
+		if typ, _, _ := frameHeader(json.RawMessage(fr)); messageCommands[typ] || typ == "steer_subagent" {
+			f.respond(th, fr, true, `{"agentInvoked":true}`)
+			n++
+		}
+	}
+	return n
+}
+
+func bothRestarts(t *testing.T, run func(t *testing.T, kill bool)) {
+	for _, kill := range []bool{false, true} {
+		t.Run(map[bool]string{false: "正常重启", true: "强杀"}[kill], func(t *testing.T) { run(t, kill) })
+	}
+}
+
+// 命令行发的消息不带键，在它报错之后控制面才重新起来：重启前没写给 agent 的（含更换环境期间暂持的）、写出或收下之后进程没了的，
+// 都恰好还给主人一份并回告，不执行；读到过的不还。
+func TestKeylessSendReturned(t *testing.T) {
+	for _, stage := range []string{"没写出", "暂持", "写出未应答", "收下未读到", "读到"} {
+		t.Run(stage, func(t *testing.T) {
+			bothRestarts(t, func(t *testing.T, kill bool) {
+				f, th := startingThread(t)
+				var a *agentConn
+				var op string
+				switch stage {
+				case "没写出":
+				case "暂持":
+					op = f.startSwap(th.orbID)
+				default:
+					a = onProc(th, "bootA.1", f.s)
+				}
+				f.sendKeyed(th.id, "", promptText("命令行发的"), noReply)
+				if stage == "收下未读到" || stage == "读到" {
+					require.Equal(t, 1, f.accept(th, a))
+				}
+				if stage == "读到" {
+					f.userEntry(th.id, "e1", "命令行发的")
+				}
+				g, a2, rec, _ := again(t, f, th.id, "bootA.2", kill)
+				if stage == "暂持" {
+					th2, err := g.s.get(g.ctx, th.id)
+					require.NoError(t, err)
+					g.releaseNow(th2, op)
+				}
+				if stage == "读到" {
+					require.Eventually(t, func() bool { return g.openSends(th.id) == 0 }, 10*time.Second, 5*time.Millisecond)
+					assert.Empty(t, g.copies(th.id))
+				} else {
+					g.waitCopies(th.id, "命令行发的")
+					rec.wait(t, false)
+				}
+				assert.Zero(t, countText(sent(a2), "命令行发的"))
+
+				// 再重启一次：不再还一份，也不执行
+				h, a3, rec3, _ := again(t, g, th.id, "bootA.3", kill)
+				assert.Zero(t, countText(sent(a3), "命令行发的"))
+				assert.Len(t, h.copies(th.id), map[bool]int{true: 0, false: 1}[stage == "读到"])
+				assert.Empty(t, rec3.got)
+			})
+		})
+	}
+}
+
+func (f *fixture) openSends(threadID string) int {
+	f.t.Helper()
+	var n int
+	require.NoError(f.t, f.st.DB.QueryRowContext(f.ctx, `SELECT count(*) FROM thread_sends WHERE thread_id = ? AND frame IS NOT NULL`, threadID).Scan(&n))
+	return n
+}
+
+// Telegram 的消息按更新编号去重，重启后续投：同一条再送来只执行一次（送达很久以后也是），正文相同、编号不同的两条各执行一次；
+// 读到之后才回告「已发送」。
+func TestTelegramSendResumes(t *testing.T) {
+	bothRestarts(t, func(t *testing.T, kill bool) {
+		f, th := startingThread(t)
+		send := func(f *fixture, id string) error {
+			return f.s.TelegramCommand(f.ctx, th.id, TelegramKeyPrefix+"bot_"+id, prompt("继续"), noReply)
+		}
+		require.NoError(t, send(f, "1"))
+		require.NoError(t, send(f, "2"))
+		g, a, rec, _ := again(t, f, th.id, "bootA.1", kill)
+		require.NoError(t, send(g, "2")) // 落了库、没来得及向 Telegram 确认
+		th2, err := g.s.get(g.ctx, th.id)
+		require.NoError(t, err)
+		frames := sent(a)
+		require.Equal(t, 2, countText(frames, "继续"))
+		assert.Empty(t, rec.got, "进了对话才算送达")
+		for _, fr := range frames {
+			if countText([]string{fr}, "继续") == 1 {
+				g.respond(th2, fr, true, `{"agentInvoked":true}`)
+				g.s.onFrame(g.ctx, th2, th2.orbID, userStart(t, "继续"))
+			}
+		}
+		rec.wait(t, true) // 第二条的应答由再次送来的那次收下
+
+		// 送达 30 小时之后又受理了别的消息，旧键随之清理；这时再送来的同一条仍认得出，网页的键已经清掉
+		g.sendKeyed(th.id, "web-key-1", promptText("网页发的"), noReply)
+		_, err = g.st.DB.ExecContext(g.ctx, `UPDATE thread_sends SET created_at = created_at - ?, frame = NULL, state = 'done'`, (30 * time.Hour).Milliseconds())
+		require.NoError(t, err)
+		g.sendKeyed(th.id, "web-key-2", promptText("别的"), noReply)
+		assert.Empty(t, g.sendState(th.id, "web-key-1"))
+		g, a, _, _ = again(t, g, th.id, "bootA.1", kill)
+		require.NoError(t, send(g, "1"))
+		assert.Zero(t, countText(sent(a), "继续"))
+		assert.Equal(t, sendDone, g.sendState(th.id, TelegramKeyPrefix+"bot_1"))
+		assert.Empty(t, g.copies(th.id))
+	})
+}
+
+// 已经还给主人的 Telegram 消息又取到一次：得到「没有送达」，不执行、不再还一份。
+func TestTelegramReturnedNotSentAgain(t *testing.T) {
+	f, th := startingThread(t)
+	a := onProc(th, "bootA.1", f.s)
+	key := TelegramKeyPrefix + "bot_1"
+	require.NoError(t, f.s.TelegramCommand(f.ctx, th.id, key, prompt("继续"), noReply))
+	require.Equal(t, 1, countText(sent(a), "继续"))
+	g, a2, rec, _ := again(t, f, th.id, "bootA.2", true)
+	g.waitCopies(th.id, "继续")
+	rec.wait(t, false)
+	reply := make(lateReply, 1)
+	if err := g.s.TelegramCommand(g.ctx, th.id, key, prompt("继续"), reply.fn); err != nil {
+		assert.Equal(t, CodeSendReturned, errCode(err))
+	} else {
+		assert.Equal(t, CodeSendReturned, reply.code(t))
+	}
+	assert.Zero(t, countText(sent(a2), "继续"))
+	assert.Equal(t, []string{"继续"}, g.copies(th.id))
+}
+
+// 网页与接口传来的键不能冒充控制面补的键。
+func TestReservedKeysRejected(t *testing.T) {
+	f, th := startingThread(t)
+	for _, key := range []string{keylessPrefix + "abcdefgh", TelegramKeyPrefix + "abcdefgh"} {
+		assert.Equal(t, "invalid", errCode(f.s.CommandKeyed(f.ctx, th.id, key, prompt("冒充"), noReply)))
+	}
+	assert.Zero(t, f.openSends(th.id))
+}
+
+// 停下当时的回合再发、发给某个子 agent：换了进程或重启之后，那个对象可能已经换了。网页与命令行发的都只还给主人，写明原来要做什么，
+// 正在跑的回合不停，主会话与同名的子 agent 都收不到。
+func TestLostTargetReturned(t *testing.T) {
+	for cmd, tc := range map[string]struct{ frame, note string }{
+		"abort_and_prompt": {`{"type":"abort_and_prompt","message":"改做这个","orynTurn":"A"}`, "没有停止任何回合"},
+		"steer_subagent":   {`{"type":"steer_subagent","subagentId":"Scout","message":"改做这个"}`, "子 agent Scout"},
+	} {
+		for _, key := range []string{"web-key-1", ""} {
+			t.Run(cmd+"/键="+key, func(t *testing.T) {
+				bothRestarts(t, func(t *testing.T, kill bool) {
+					f, th := startingThread(t)
+					op := ""
+					if cmd == "abort_and_prompt" { // 没有在跑的回合时不受理；更换环境期间受理了、还没写给 agent
+						onProc(th, "bootA.1")
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"agent_start"}`))
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"oryn_turn","turn":"A"}`))
+						op = f.startSwap(th.orbID)
+					}
+					f.sendKeyed(th.id, key, tc.frame, noReply)
+					g, a, _, notices := again(t, f, th.id, "bootA.2", kill)
+					th2, err := g.s.get(g.ctx, th.id)
+					require.NoError(t, err)
+					g.s.onFrame(g.ctx, th2, th2.orbID, []byte(`{"type":"oryn_turn","turn":"B"}`))
+					if op != "" {
+						g.releaseNow(th2, op)
+					}
+					g.waitCopies(th.id, "改做这个")
+					for _, fr := range sent(a) {
+						typ, _, _ := frameHeader(json.RawMessage(fr))
+						assert.NotContains(t, []string{"abort", "abort_and_prompt", "steer_subagent", "prompt", "steer", "follow_up"}, typ)
+					}
+					if cmd == "steer_subagent" || key != "" {
+						assert.Eventually(t, func() bool { return notices.has(tc.note) }, 10*time.Second, 5*time.Millisecond)
+					}
+				})
+			})
+		}
+	}
+}
+
+// 子 agent 的插话已经被收下、收下它的进程没了：没读到的告诉主人到它的页面取回，不重发；读到的不提。取回后在主输入框，写明原来给谁。
+func TestSteeredUnreadIsReported(t *testing.T) {
+	bothRestarts(t, func(t *testing.T, kill bool) {
+		f, th := startingThread(t)
+		a := onProc(th, "bootA.1", f.s)
+		for i, m := range []string{"读到的", "没读到的"} {
+			f.sendKeyed(th.id, fmt.Sprintf("web-key-%d", i), `{"type":"steer_subagent","subagentId":"Scout","message":"`+m+`"}`, noReply)
+		}
+		require.Equal(t, 2, f.accept(th, a))
+		for file, text := range map[string]string{"s/Scout.jsonl": "读到的", "s/Scout2.jsonl": "没读到的", "s.jsonl": "没读到的"} {
+			payload, _ := json.Marshal(map[string]any{"type": "message", "id": "e-" + file, "message": map[string]any{"role": "user", "content": text, "timestamp": 1}})
+			_, err := f.st.Q.UpsertEntry(f.ctx, db.UpsertEntryParams{ThreadID: th.id, File: file, EntryID: "e-" + file, Type: "message", Payload: payload})
+			require.NoError(t, err)
+		}
+		g, a2, _, notices := again(t, f, th.id, "bootA.2", kill)
+		require.Eventually(t, func() bool { return notices.has("子 agent Scout", "1 条") }, 10*time.Second, 5*time.Millisecond)
+		for _, fr := range sent(a2) {
+			assert.NotContains(t, fr, "没读到的")
+		}
+		assert.Empty(t, g.copies(th.id))
+
+		steers, err := g.s.SubagentSteers(g.ctx, th.id, "Scout")
+		require.NoError(t, err)
+		require.Len(t, steers, 2, "页面按会话记录分出没读到的")
+		th2, err := g.s.get(g.ctx, th.id)
+		require.NoError(t, err)
+		th2.mu.Lock()
+		th2.agent = nil // 之后 agent 不在线也取得回
+		th2.mu.Unlock()
+		require.NoError(t, g.s.CloseSubagentSteer(g.ctx, th.id, "Scout", steers[1].Key, true))
+		d, err := g.s.GetComposerDraft(g.ctx, th.id)
+		require.NoError(t, err)
+		require.Len(t, d.Conflicts, 1)
+		assert.Equal(t, "没读到的", d.Conflicts[0].Text)
+		assert.True(t, strings.HasSuffix(d.Conflicts[0].Device, "-Scout"))
+		assert.False(t, d.Conflicts[0].Auto(), "主人自己写的")
+
+		_, _, _, later := again(t, g, th.id, "bootA.3", kill)
+		time.Sleep(50 * time.Millisecond)
+		assert.False(t, later.has("子 agent Scout"), "只提一次")
+	})
+}
+
+// 没有送达的消息里，自动发来的与主人写的按库里的来源分开，不看正文写了什么。
+func TestAutoCopiesMarked(t *testing.T) {
+	f, th := startingThread(t)
+	a := onProc(th, "bootA.1", f.s)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "自动发来的"}, nil)
+	require.NoError(t, err)
+	f.sendKeyed(th.id, "web-key-1", promptText("[Oryn message from x] 主人粘贴的"), noReply)
+	f.sendKeyed(th.id, "", promptText("命令行发的"), noReply)
+	require.Equal(t, 3, f.accept(th, a))
+	g, _, _, _ := again(t, f, th.id, "bootA.2", true)
+	g.waitCopies(th.id, "自动发来的", "[Oryn message from x] 主人粘贴的", "命令行发的")
+	d, err := g.s.GetComposerDraft(g.ctx, th.id)
+	require.NoError(t, err)
+	for _, c := range d.Conflicts {
+		assert.Equal(t, c.Text == "自动发来的", c.Auto(), c.Text)
+	}
+	assert.True(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-" + returnedMain + autoCopy}.Auto())
+	assert.False(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-fix" + autoCopy}.Auto(), "子 agent 恰好叫这个名字")
+}

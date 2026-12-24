@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -472,10 +474,86 @@ func (s *Service) pollOnce(ctx context.Context, id string) error {
 	}
 	for _, u := range ups {
 		s.handleUpdate(ctx, id, cfg, ch.Locale, u)
+		// 逐条记下：中途退出时，处理过的不再取一次。正好退出在这一步之前的那条会再来，由键认出（tgKeyPrefix）
+		if _, err = s.updateState(ctx, id, func(st *tgState) { st.Offset = u.UpdateID + 1 }); err != nil {
+			return err
+		}
 	}
-	last := ups[len(ups)-1].UpdateID
-	_, err = s.updateState(ctx, id, func(st *tgState) { st.Offset = last + 1 })
-	return err
+	return nil
+}
+
+// tgKeyPrefix 是一个机器人在一个聊天里收到的消息的幂等键前缀，后面是 update_id。update_id 只在同一个机器人里唯一；机器人 id 是
+// token 冒号之前的部分，换 token 不变。只留摘要：键会随排着的消息交给页面，不带聊天号。
+func tgKeyPrefix(cfg tgConfig, chat int64) string {
+	bot, _, _ := strings.Cut(cfg.BotToken, ":")
+	sum := sha256.Sum256([]byte(bot + "/" + strconv.FormatInt(chat, 10)))
+	return threads.TelegramKeyPrefix + hex.EncodeToString(sum[:12]) + "_"
+}
+
+// SendOutcomes 把消息的结局告诉不看网页的发送方（threads.SetSendOutcomes）：Telegram 发来的回到原来的聊天，渠道已删除、停用或换绑的
+// 不回；命令行发来的每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时没有，正文仍在输入框上方）。
+func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.SendOutcome) {
+	lost := map[string]int{}
+	var telegram []threads.SendOutcome
+	for _, o := range batch {
+		if o.Keyless() {
+			lost[o.ThreadID]++
+		} else {
+			telegram = append(telegram, o)
+		}
+	}
+	for id, n := range lost {
+		body := fmt.Sprintf("从命令行发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方。", n)
+		if en {
+			body = fmt.Sprintf("%d message(s) sent from the command line were not confirmed as delivered and were not sent again. The text is above this thread's message box.", n)
+		}
+		if err := s.PostThread(ctx, id, KindError, body); err != nil {
+			slog.Warn("notify: 发送没送达的通知失败", "thread", id, "err", err)
+		}
+	}
+	if len(telegram) == 0 {
+		return
+	}
+	chs, err := s.st.Q.ListNotificationChannels(ctx)
+	if err != nil {
+		slog.Warn("notify: 读取渠道失败", "err", err)
+		return
+	}
+	for _, ch := range chs {
+		st := parseTgState(ch.State)
+		if ch.Kind != "telegram" || !ch.Enabled || st.ChatID == 0 {
+			continue
+		}
+		raw, err := s.openConfig(ch)
+		var cfg tgConfig
+		if err != nil || json.Unmarshal(raw, &cfg) != nil {
+			continue
+		}
+		prefix := tgKeyPrefix(cfg, st.ChatID)
+		count := map[string]int{}
+		for _, o := range telegram {
+			switch {
+			case !strings.HasPrefix(o.Key, prefix):
+			case o.Delivered:
+				count["sent"]++
+			default:
+				count["notSent"]++
+			}
+		}
+		for _, key := range []string{"sent", "notSent"} {
+			n := count[key]
+			if n == 0 {
+				continue
+			}
+			txt := text(ch.Locale, key)
+			if n > 1 {
+				txt = fmt.Sprintf("(%d) ", n) + txt
+			}
+			if _, err := s.tgSend(ctx, cfg, st.ChatID, txt, nil); err != nil {
+				slog.Warn("notify: 补回 Telegram 消息的结局失败", "channel", ch.ID, "err", err)
+			}
+		}
+	}
 }
 
 // ---- 入站 ----
@@ -597,13 +675,17 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 		var r struct {
 			Success bool   `json:"success"`
 			Error   string `json:"error"`
+			Code    string `json:"code"`
 		}
 		_ = json.Unmarshal(resp, &r)
 		go func() {
 			rctx, cancel := context.WithTimeout(context.Background(), httpTimeout)
 			defer cancel()
 			txt := text(locale, "sent")
-			if !r.Success {
+			switch {
+			case r.Code == threads.CodeSendReturned:
+				txt = text(locale, "notSent")
+			case !r.Success:
 				txt = text(locale, "failed") + ": " + r.Error
 			}
 			if _, err := s.tgSend(rctx, cfg, chat, txt, nil); err != nil {
@@ -611,7 +693,12 @@ func (s *Service) handleUpdate(ctx context.Context, id string, cfg tgConfig, loc
 			}
 		}()
 	}
-	if err := s.th.Command(ctx, threadID, frame, onReply); err != nil {
+	err = s.th.TelegramCommand(ctx, threadID, tgKeyPrefix(cfg, chat)+strconv.FormatInt(u.UpdateID, 10), frame, onReply)
+	var te *threads.Error
+	switch {
+	case errors.As(err, &te) && te.Code == threads.CodeSendReturned: // 同一条又取到一次，而它已经还给主人了
+		reply(chat, "notSent")
+	case err != nil:
 		reply(chat, "failed", err.Error())
 	}
 }
