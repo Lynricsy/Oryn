@@ -29,16 +29,11 @@ describe("聊天里的图片是哪个附件", () => {
 				await originOfChatImage(
 					"/api/v1/attachments/att_0A/content?inline=true",
 					{ id: "att_other" },
-					true,
 				)
 			).refs,
 		).toEqual(["att_0A"]);
 		expect(
-			await originOfChatImage(
-				"https://example.com/a.png",
-				{ near: ["att_a"] },
-				true,
-			),
-		).toEqual({ refs: [], redacted: true, near: ["att_a"] });
+			await originOfChatImage("https://example.com/a.png", { near: ["att_a"] }),
+		).toEqual({ refs: [], redacted: false, near: ["att_a"] });
 	});
 });

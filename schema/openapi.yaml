@@ -11088,6 +11088,41 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/WithheldAttachments' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/composer-draft/image-history:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getComposerImageHistory
+      summary: 输入框里的一张图以前是不是交给过 agent
+      description: |-
+        发送前打码只保证没遮的图不随这一次发送出去；以前发过的仍在对话历史里，之后的请求、换到别的模型时还会带上。
+        按来源关系、字节相同的附件与图片、发送记录与转录查；别的对话用过只算 `maybe`，不说明是哪条。
+        格式不对 → 400 `invalid_composer_draft`；线程不存在 → 404。
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      parameters:
+        - name: ref
+          in: query
+          required: true
+          description: 这张图的附件条目 key、附件 id、文件库文件 id
+          schema: { type: array, minItems: 1, maxItems: 64, items: { type: string } }
+        - name: image
+          in: query
+          description: 图片字节的 sha256（十六进制）
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        - name: masked
+          in: query
+          description: 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 查得到的依据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComposerImageHistory' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/composer-draft/recalls/{recallKey}:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -21757,6 +21792,15 @@ components:
           type: boolean
           description: 只用于恢复：放弃没有画完的打码，点名的标记从全部同源版本上一并作废，别的打码不动。缺省是确认发送 `refs` 这一份
         seenRev: { type: integer, format: int64, minimum: 0, description: 确认发送时必填：主人确认时界面上那份记录的 `rev` }
+    ComposerImageHistory:
+      type: object
+      required: [history, fileKept]
+      properties:
+        history:
+          type: string
+          enum: [sent, maybe, none]
+          description: '`sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出'
+        fileKept: { type: boolean, description: 文件库或环境里还有没遮的原文件，agent 仍可能按路径打开 }
     ComposerDerivationInput:
       type: object
       required: [child, parents, redacted, name, seenRev, device]

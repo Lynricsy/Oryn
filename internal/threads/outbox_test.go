@@ -516,6 +516,8 @@ func TestAcceptedDoneWhenSettled(t *testing.T) {
 func TestOwnerQueueChanges(t *testing.T) {
 	f := newFixture(t, Config{})
 	f.s.sendCheck = 5 * time.Millisecond
+	rec := &noticeRec{}
+	f.s.SetSink(rec)
 	th := f.thread(f.orb("ready"), StateIdle)
 	a := onProc(th, "bootA.1")
 	for i, text := range []string{"不要了", "改之前", "没动"} {
@@ -531,6 +533,7 @@ func TestOwnerQueueChanges(t *testing.T) {
 		f.respond(th, fr, true, `null`)
 	}
 	assert.Equal(t, sendDone, f.sendState(th.id, "queue-key-0"))
+	assert.Equal(t, []string{`{"queueIds":["q1"],"type":"queue_removed"}`}, rec.removed(), "只有移走的才推给页面")
 	f.crashExit(th, 1)
 	f.waitCopies(th.id, "改之后", "没动")
 }

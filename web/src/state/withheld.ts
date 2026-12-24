@@ -253,6 +253,16 @@ export function completeCopy(
 	return whole.length === 1 ? whole[0] : undefined;
 }
 
+/** 这个条目是不是一份打好码的副本。 */
+export function isRedactedCopy(scope: string, item: WithheldTarget): boolean {
+	const refs = withheldRefs(item);
+	return !!server
+		.get(scope)
+		?.redactions.some(
+			(r) => r.mark === `copy:${item.key}` || (!!r.ref && refs.includes(r.ref)),
+		);
+}
+
 const DRAWING_KEY = "oryn.redacting:";
 
 /** 记下（或去掉）这个浏览器正在画的打码：页面关掉、崩溃之后再打开，接着打码时知道哪次没画完的是自己的。 */
@@ -452,6 +462,16 @@ export function setFileOrigin(file: File, origin: ImageOrigin): void {
 export const fileOrigin = (file: File): ImageOrigin | undefined =>
 	origins.get(file);
 
+const registered = new WeakMap<File, string>();
+
+/** 这份副本已经以附件条目 `key` 登记过来源：进附件条时沿用这个 key，不再登记。 */
+export function setRegisteredKey(file: File, key: string): void {
+	registered.set(file, key);
+}
+
+export const registeredKey = (file: File): string | undefined =>
+	registered.get(file);
+
 /** 来源认到了没有；服务端没说（旧控制面）时按没认到算。 */
 export type SourceMatch = NonNullable<ServerRecord["source"]>;
 
@@ -496,8 +516,8 @@ export async function recordDerivation(
 				}),
 			});
 		return rec.source ?? "source_unmatched";
-	} catch {
-		throw new Error(i18n.t("attachments.withheldUnsaved"));
+	} catch (cause) {
+		throw new Error(i18n.t("attachments.withheldUnsaved"), { cause });
 	}
 }
 
