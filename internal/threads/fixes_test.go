@@ -1357,12 +1357,14 @@ func TestUnwrittenAgentFramesRequeuedOnReconnect(t *testing.T) {
 				return
 			}
 			typ, id, ok := frameHeader(json.RawMessage(strings.TrimSuffix(string(line), "\n")))
-			if !ok || (id != bigID && id != lostID) {
+			if !ok || (id != bigID && id != lostID && typ != "get_state") {
 				continue
 			}
-			mu.Lock()
-			seen[id]++
-			mu.Unlock()
+			if typ != "get_state" {
+				mu.Lock()
+				seen[id]++
+				mu.Unlock()
+			}
 			_, _ = st2.Write([]byte(fmt.Sprintf(`{"type":"response","id":%q,"command":%q,"success":true}`+"\n", id, typ)))
 		}
 	}()

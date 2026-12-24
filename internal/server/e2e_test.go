@@ -68,6 +68,8 @@ type stack struct {
 	token  string // 设备令牌
 	cancel context.CancelFunc
 	drv    *providerrt.Process
+	// onStart 非 nil 时在重启后的控制面开始接受连接之前调用
+	onStart func()
 }
 
 // serve 在固定地址上启动 HTTP 服务（addr 为空时随机端口），便于模拟控制面重启。
@@ -139,6 +141,9 @@ func (s *stack) restartWith(down func()) {
 	srv, err := New(context.Background(), s.cfg)
 	require.NoError(s.t, err)
 	s.srv = srv
+	if s.onStart != nil {
+		s.onStart()
+	}
 	s.http = serve(s.t, srv.Handler, addr)
 	s.t.Cleanup(func() { s.http.Close(); srv.Close() })
 }

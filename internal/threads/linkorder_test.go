@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -20,6 +21,7 @@ type linkOrder struct {
 	th    *thread
 	orb   string
 	links map[uint64]*agentLink
+	st    map[uint64]*link.Stream
 	in    map[uint64]<-chan string
 	wrote []string // 写给 agent 的用户消息，按先后
 	n     int
@@ -28,7 +30,7 @@ type linkOrder struct {
 func newLinkOrder(t *testing.T) *linkOrder {
 	f := newFixture(t, Config{})
 	orb := f.orb("ready")
-	return &linkOrder{f: f, orb: orb, th: f.thread(orb, StateIdle), links: map[uint64]*agentLink{}, in: map[uint64]<-chan string{}}
+	return &linkOrder{f: f, orb: orb, th: f.thread(orb, StateIdle), links: map[uint64]*agentLink{}, st: map[uint64]*link.Stream{}, in: map[uint64]<-chan string{}}
 }
 
 func (o *linkOrder) up(gen uint64) {
@@ -57,7 +59,7 @@ func (o *linkOrder) streamProc(gen uint64, proc string, stale bool) {
 	}
 	require.Equal(o.f.t, agentlink.TypeHello, agentlink.ControlType([]byte(nextLine(o.f.t, in))))
 	writeLine(o.f.t, st, string(agentlink.EncodeStart(1, false)))
-	o.links[gen], o.in[gen] = l, in
+	o.links[gen], o.st[gen], o.in[gen] = l, st, in
 }
 
 func (o *linkOrder) status(gen uint64, status string) {
@@ -78,8 +80,11 @@ func (o *linkOrder) send(n int) {
 func (o *linkOrder) read(gen uint64, n int) {
 	o.f.t.Helper()
 	for n > 0 {
-		var f struct{ Type, Message string }
+		var f struct{ ID, Type, Message string }
 		_ = json.Unmarshal([]byte(nextLine(o.f.t, o.in[gen])), &f)
+		if f.Type == "get_state" {
+			writeLine(o.f.t, o.st[gen], fmt.Sprintf(`{"type":"response","command":"get_state","success":true,"id":%q,"data":{}}`, f.ID))
+		}
 		if f.Type == "prompt" {
 			o.wrote = append(o.wrote, f.Message)
 			n--

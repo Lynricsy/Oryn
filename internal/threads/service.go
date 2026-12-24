@@ -503,6 +503,10 @@ type thread struct {
 	copyFrom string
 	// forkEntry 非空时，agent 就绪后向其发送 fork{entryId}（fork copy / 回退路径）。
 	forkEntry string
+	// catchingUp 为真时 agent 流刚接上（或刚声明丢帧），断开期间的帧与重放的提问还没读完，消息先不写出（见 catchup.go）；
+	// catchUp 是这一次的序号，换流、再丢帧后上一次的应答不算数。
+	catchingUp bool
+	catchUp    uint64
 	// forkPending 为真时 fork 已下发、应答未到：其余命令排队，等 fork 成功后再下发（见 sendForkLocked）。
 	forkPending bool
 	// readyWaiters 在 agent 就绪或退出时收到通知（fork share 回退检测用）。

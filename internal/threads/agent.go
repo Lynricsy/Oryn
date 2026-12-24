@@ -938,6 +938,7 @@ const framesLostReason = "agent frames lost while disconnected"
 // 同一进程的帧不连续，等 get_state 重新同步。
 func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	t.mu.Lock()
+	t.beginCatchUpLocked() // 下面会清掉待答的提问、把丢了应答的消息再写一次：等重放完再定方式
 	// 同一进程会在新流上重放仍待答的交互：只挂起、不解决，重新同步后再核对
 	s.suspendLiveLocked(t)
 	// 断连期间的帧（含应答、agent_end / session_settled）可能已丢失：等 get_state 重新同步
@@ -951,8 +952,10 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	s.failPendingLocked(t, framesLostReason, false)
 	s.broadcastLiveResetLocked(t, false)
 	s.recompute(ctx, t)
+	if t.agent != nil {
+		s.checkCaughtUpLocked(t, t.agent)
+	}
 	t.mu.Unlock()
-	s.refreshState(t)
 }
 
 // onReadyLocked 在 agent 可接收命令时下发排队命令并刷新 state。调用方持有 t.mu。
@@ -975,7 +978,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 		s.sendForkLocked(ctx, t)
 		return
 	}
-	if s.recallFirstLocked(ctx, t) {
+	if t.catchingUp || s.recallFirstLocked(ctx, t) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
@@ -1036,6 +1039,9 @@ func (s *Service) sendForkLocked(ctx context.Context, t *thread) {
 // dispatchReadyLocked 是 agent 就绪（且没有待完成的 fork）之后的下发：会话起点记录、挂起的配置帧与排队命令。
 // 调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
+	if t.catchingUp {
+		return
+	}
 	if st := s.orbState(t.orbID); st == "freezing" || st == "stopping" {
 		// 冻结闸门已提交、容器即将暂停：写进流的命令要等解冻才会被处理。排队；队列里有用户命令时请求唤醒
 		// （orbs 在暂停完成后执行）；orb 回到非暂停状态时 handleOrbEvent 下发队列。只有只读查询时不唤醒：
@@ -1318,6 +1324,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
+	t.beginCatchUpLocked()
 	s.watchStartLocked(t)
 	s.flushAnswersLocked(t)
 	s.onReadyLocked(ctx, t)
@@ -1347,6 +1354,10 @@ read:
 			}
 			if m.Lost {
 				s.onFramesLost(ctx, t)
+			} else {
+				t.mu.Lock()
+				s.checkCaughtUpLocked(t, ac)
+				t.mu.Unlock()
 			}
 			t.rxSeq.Store(m.Seq - 1)
 			started = true
@@ -1433,7 +1444,7 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 		kept = append(kept, f)
 	}
 	s.flushAnswersLocked(t)
-	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.recalling
+	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.recalling && !t.catchingUp
 	if len(unregister) > 0 {
 		for _, id := range t.chatUnregister {
 			if !slices.Contains(unregister, id) {
@@ -1929,7 +1940,8 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	}
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
 	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
+	held := t.catchingUp && p != nil && !p.recall && t.heldForCatchUp(p.cmdType)
+	if !held && !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
 		if p != nil {
 			t.pending[h.ID] = p
 		}
@@ -2024,8 +2036,13 @@ func (s *Service) refreshStateLocked(t *thread) {
 	if !t.agentReady() {
 		return
 	}
-	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	_ = s.enqueueLocked(t, []byte(`{"type":"get_state"}`), s.stateQueryLocked(t))
+}
+
+// stateQueryLocked 是控制面自己发的 get_state：应答写入实时缓冲，需要时以它重新同步。调用方持有 t.mu。
+func (s *Service) stateQueryLocked(t *thread) *pendingCmd {
+	turns := t.turnFrames
+	return &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
 		}
@@ -2059,7 +2076,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			}
 		}
 		s.syncModelLocked(t, data)
-	}})
+	}}
 }
 
 // stateRefreshPendingLocked 报告是否有内部刷新 state 的 get_state 在途：期间缓存的 state 已过时（例如 todo 工具刚改了清单），

@@ -396,3 +396,42 @@ func TestE2EOrderAskThenRestartRealOmp(t *testing.T) {
 	close(r.llm.gate("quiz"))
 	assertOrder(t, r.stack, r.id, "ar-", orderCase{}, []string{"ar-1", "ar-2"})
 }
+
+// agent 正等主人作答时控制面重启，重新接上 agent 之前就来了分享、派活与没写明方式的一条：提问还在、答得了，几条排在后面按序执行。
+func TestE2EOrderRestartDuringAskRealOmp(t *testing.T) {
+	r := newResendRig(t)
+	ask := runCall{"ask", map[string]any{"i": "x", "html": `<form><fieldset><legend>Q</legend><label><input type="radio" name="a" value="x"> X</label></fieldset></form>`}}
+	r.llm.script = map[string]runCall{"quiz0": ask, "quiz1": ask}
+	for i, how := range []string{"正常关停", "突然被杀"} {
+		t.Run(how, func(t *testing.T) {
+			name, mark := fmt.Sprintf("quiz%d", i), fmt.Sprintf("rq%d-", i)
+			close(r.llm.gate(name))
+			r.create()
+			r.idle(r.id)
+			require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"prompt","message":"RUN-`+name+`"}`), func(json.RawMessage) {}))
+			asking := func(v threadView) bool { return v.State == "awaiting_input" }
+			r.waitThread(r.id, 60*time.Second, asking)
+
+			release := make(chan struct{})
+			r.onStart = func() { r.srv.Threads.HookAgentStream(func(uint64) { <-release }) }
+			defer func() { r.onStart = nil }()
+			if i == 0 {
+				r.restart()
+			} else {
+				r.kill()
+			}
+			sent := orderSends(t, r.stack, r.id, mark, orderCase{how: "提问", mix: "H A"})
+			sent = append(sent, mark+"3")
+			require.NoError(t, r.srv.Threads.CommandKeyed(context.Background(), r.id, "key-"+r.id+mark, json.RawMessage(`{"type":"prompt","message":"`+mark+`3"}`), func(json.RawMessage) {}))
+			close(release)
+			require.Eventually(t, func() bool { return r.queued(mark) == 3 }, 60*time.Second, 50*time.Millisecond, "三条都排进了 agent")
+			v := r.waitThread(r.id, 10*time.Second, asking)
+			assert.Equal(t, "awaiting_input", string(v.State), "提问还在")
+
+			ws := r.dialRaw()
+			ws.send(map[string]any{"type": "sub", "threadId": r.id, "afterSeq": 0})
+			ws.answerAsk(r.id)
+			assertOrder(t, r.stack, r.id, mark, orderCase{}, sent)
+		})
+	}
+}

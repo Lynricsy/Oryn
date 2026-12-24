@@ -388,8 +388,14 @@ func TestResendBeforeStreamDeclaresLoss(t *testing.T) {
 	assert.Zero(t, countText(sent(a), "写出过"))
 
 	b := onProc(th2, "bootA.1") // 又换了一条流，这回应答真的丢了
+	th2.mu.Lock()
+	th2.catchingUp = false // 这条流已补齐过状态
+	th2.mu.Unlock()
 	f2.s.onFramesLost(f2.ctx, th2)
 	frames := sent(b)
+	require.Zero(t, countText(frames, "写出过"), "先补齐断开期间的状态")
+	f2.respond(th2, frames[len(frames)-1], true, `{"isStreaming":false,"isSettled":true}`)
+	frames = sent(b)
 	require.Equal(t, 1, countText(frames, "写出过"))
 	assert.Empty(t, reply)
 	for _, fr := range frames {
