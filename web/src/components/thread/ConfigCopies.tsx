@@ -87,18 +87,27 @@ function useMarkSeen(threadId: string) {
 
 const MAX_NAMES = 3;
 
-/** 「config.yml、AGENTS.md 等 5 个文件」。 */
+/** 提示里的名字：同一个技能（扩展等）的文件合成它的目录，「skills/x/SKILL.md」与「skills/x/a.png」只写 `skills/x`。 */
+function shortNames(files: readonly { path: string }[]): string[] {
+	return [
+		...new Set(
+			files.map(({ path }) => {
+				const parts = path.split("/");
+				return parts.length > 2 ? parts.slice(0, 2).join("/") : path;
+			}),
+		),
+	];
+}
+
+/** 「config.yml、AGENTS.md 等 5 项」。 */
 function useNames() {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
 	return (files: readonly { path: string }[]) => {
-		const names = [...new Set(files.map((f) => f.path))];
-		const shown = names.slice(0, MAX_NAMES);
+		const names = shortNames(files);
+		const shown = names.slice(0, MAX_NAMES).join(t("configCopies.separator"));
 		return names.length > MAX_NAMES
-			? t("configCopies.andMore", {
-					names: shown.join(t("configCopies.separator")),
-					count: names.length,
-				})
-			: new Intl.ListFormat(i18n.language).format(shown);
+			? t("configCopies.andMore", { names: shown, count: names.length })
+			: shown;
 	};
 }
 

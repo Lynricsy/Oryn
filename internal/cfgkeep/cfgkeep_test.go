@@ -133,7 +133,9 @@ func TestKeepDuringSwap(t *testing.T) {
 		VALUES ('op', 'snapshot', 'target', 'orb-1', 'orb-2', 'local', 'small', 'owner', 1, 1)`)
 	e.exec(`INSERT INTO swap_op_threads (op_id, thread_id) VALUES ('op', ?)`, thrA)
 	e.keep("orb-2", modified("config.yml", "a: 2", "a: 3"))
-	assert.Len(t, e.list(thrA).Copies, 1)
+	got := e.list(thrA).Copies
+	require.Len(t, got, 1)
+	assert.Equal(t, apigen.ConfigCopyArchived, got[0].Outcome, "可能搬不成，不能说现在就换了")
 	assert.Empty(t, e.list(thrB).Copies)
 }
 

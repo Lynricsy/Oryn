@@ -1857,8 +1857,8 @@
 			"heldBack": "{{names}}: could not be saved. The orb now uses the version from Oryn, and your original is in ~/.oryn/config-held on the orb."
 		},
 		"separator": ", ",
-		"andMore_one": "{{names}} and more ({{count}} file)",
-		"andMore_other": "{{names}} and more ({{count}} files)",
+		"andMore_one": "{{names}} and more ({{count}} in total)",
+		"andMore_other": "{{names}} and more ({{count}} in total)",
 		"view": "View",
 		"row": "Config changed in the orb",
 		"count_one": "{{count}} file",

@@ -153,7 +153,7 @@ func (r *copiesRig) original(id, copyID string) string {
 	return string(b)
 }
 
-// 改过的 AGENTS.md 与新建的技能经过停机、冻结、控制面重启、更换环境，real 时再加闲置回收：每次改动都留得住、只提示一次，
+// 改过的 AGENTS.md 与新建的技能经过停机、冻结、控制面重启，假 agent 另有更换环境与闲置回收：每次改动都留得住、只提示一次，
 // orb 里用的始终是 Oryn 里的版本，技能一直在；库、归档、日志、导出里没有手写的与登记过的密钥。
 func configCopiesFlow(t *testing.T, omp string) {
 	r := newCopiesRig(t, omp)
@@ -231,22 +231,27 @@ func configCopiesFlow(t *testing.T, omp string) {
 	list, _ = r.copies(id)
 	assert.Len(t, list.Copies, 4, "重启不会多存一份")
 
-	// 更换环境：新 orb 从快照来，改过的文件也在里面
-	r.edit(id, "AGENTS.md", local("SWAP"))
-	from := r.thread(id).OrbID
-	r.rest("POST", "/api/v1/orbs/"+from+"/swap", map[string]any{"type": "large"}, nil, 202)
-	require.Eventually(t, func() bool { v := r.thread(id); return v.OrbID != from && v.OrbID != "" && r.orbState(id) == "ready" }, 120*time.Second, 100*time.Millisecond)
-	r.say(id)
-	uses("CENTRAL-TWO")
-	latest("replaced", "SWAP")
+	if omp == "" {
+		// 更换环境：新 orb 从快照来，改过的文件也在里面。process 驱动下每台 orb 的 HOME 路径不同，真实 omp 拒绝打开记着别的目录的会话，这里与下面的回收只用假 agent 测
+		r.edit(id, "AGENTS.md", local("SWAP"))
+		from := r.thread(id).OrbID
+		r.rest("POST", "/api/v1/orbs/"+from+"/swap", map[string]any{"type": "large"}, nil, 202)
+		require.Eventually(t, func() bool { v := r.thread(id); return v.OrbID != from && v.OrbID != "" && r.orbState(id) == "ready" }, 120*time.Second, 100*time.Millisecond)
+		r.say(id)
+		uses("CENTRAL-TWO")
+		latest("archived", "SWAP")
+	}
 
-	if omp != "" {
-		// 闲置回收再恢复：改过的下发文件不进归档，靠留底
+	if omp == "" {
+		// 闲置回收再恢复：改过的下发文件不进归档，靠留底。对账一分钟一轮，这里另起一个循环，立刻跑一轮
 		r.edit(id, "AGENTS.md", local("RECLAIM"))
-		from = r.thread(id).OrbID
+		from := r.thread(id).OrbID
 		r.pause(id, "stop", "stopped")
 		r.srv.WorkspaceArchives.SetWorkspace(config.Workspace{ReclaimAfter: config.Duration(time.Second)})
-		require.Eventually(t, func() bool { return r.thread(id).OrbID == "" }, 4*time.Minute, time.Second, "回收")
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(1100*time.Millisecond, func() { r.srv.WorkspaceArchives.Run(ctx) })
+		require.Eventually(t, func() bool { return r.thread(id).OrbID == "" }, time.Minute, 100*time.Millisecond, "回收")
+		cancel()
 		r.srv.WorkspaceArchives.SetWorkspace(config.Workspace{})
 		r.say(id)
 		require.NotEqual(t, from, r.thread(id).OrbID)

@@ -1857,7 +1857,7 @@
 			"heldBack": "{{names}}：没能留底，已换成 Oryn 里的版本，原文还在 orb 的 ~/.oryn/config-held 里。"
 		},
 		"separator": "、",
-		"andMore_other": "{{names}} 等 {{count}} 个文件",
+		"andMore_other": "{{names}} 等 {{count}} 项",
 		"view": "查看",
 		"row": "orb 里改过的配置",
 		"count_other": "{{count}} 个文件",

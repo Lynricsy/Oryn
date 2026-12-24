@@ -149,9 +149,17 @@ func (s *Service) OnKeep(ctx context.Context, orbID string, raw json.RawMessage)
 		}
 		in = append(in, c)
 	}
-	threads, err := s.threadsOf(ctx, orbID)
+	threads, moving, err := s.threadsOf(ctx, orbID)
 	if err == nil && len(threads) == 0 {
 		return apigen.LinkCtlConfigKeepResult{Files: []apigen.LinkCtlConfigKeepOutcome{}, NoThread: new(true)}, nil
+	}
+	if moving {
+		// 还没搬过去，搬不成就留在原来的 orb 上：只能说新 orb 用的是哪一份
+		for i := range in {
+			if in[i].kind == apigen.ConfigCopyModified {
+				in[i].outcome = apigen.ConfigCopyArchived
+			}
+		}
 	}
 	added := 0
 	if err == nil {
@@ -202,21 +210,22 @@ func (s *Service) noteUnsaved(orbID string, p apigen.LinkCtlConfigKeepParams, re
 	return !maps.Equal(before, next)
 }
 
-// threadsOf 返回看得到这台 orb 留底的线程。更换环境时，新 orb 在线程改绑之前就要写配置，这时取更换记录里的线程。
-func (s *Service) threadsOf(ctx context.Context, orbID string) ([]string, error) {
+// threadsOf 返回看得到这台 orb 留底的线程。更换环境时，新 orb 在线程改绑之前就要写配置，这时取更换记录里的线程，moving 为真。
+func (s *Service) threadsOf(ctx context.Context, orbID string) (threads []string, moving bool, err error) {
 	q := s.st.Reader()
 	list, err := q.ListThreadIDsByOrb(ctx, &orbID)
 	if err != nil || len(list) > 0 {
-		return list, err
+		return list, false, err
 	}
 	op, err := q.GetActiveSwapOpByOrb(ctx, orbID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return q.ListSwapOpThreads(ctx, op.ID)
+	threads, err = q.ListSwapOpThreads(ctx, op.ID)
+	return threads, true, err
 }
 
 // save 在一个事务里写入全部留底，再逐份读回解密核对；返回新增了几份。同一个线程已有内容相同的留底时不再存一份，也不再提示：
