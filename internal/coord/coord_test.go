@@ -875,17 +875,19 @@ func TestCoordinatorPipeline(t *testing.T) {
 	assert.Equal(t, alpha, deref(child.ProjectID))
 
 	// 子线程静止 → 回报投递到 Space 聊天（作为一条自动化消息进入 agent，fakeomp 把它写成 user 条目）
-	require.Eventually(t, func() bool {
+	reports := func() (n int) {
 		entries, err := e.st.Q.ListEntriesAfter(e.ctx, db.ListEntriesAfterParams{ThreadID: sp.ThreadID, AfterSeq: 0, Limit: 500})
 		require.NoError(t, err)
 		for _, en := range entries {
-			if strings.Contains(string(en.Payload), "[Oryn thread report · automatic] "+child.ID) {
-				return true
+			if strings.Contains(string(en.Payload), `"role":"user"`) && strings.Contains(string(en.Payload), "[Oryn thread report · automatic] "+child.ID) {
+				n++
 			}
 		}
-		return false
-	}, 30*time.Second, 50*time.Millisecond)
-	assert.False(t, e.hasReport(child.ID), "回报只投递一次")
+		return n
+	}
+	// 会话里出现那条回报才结清登记，所以结清在条目入库之后
+	require.Eventually(t, func() bool { return reports() > 0 && !e.hasReport(child.ID) }, 30*time.Second, 50*time.Millisecond)
+	assert.Equal(t, 1, reports(), "回报只投递一次")
 
 	acts := e.actions()
 	require.NotEmpty(t, acts)
