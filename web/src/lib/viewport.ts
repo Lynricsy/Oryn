@@ -44,10 +44,16 @@ function resizeSnapshot<T>(
 		value = next;
 		for (const cb of listeners) cb();
 	}
+	// 双指放大时 iOS 的 innerWidth 跟着视觉视口变小，不是换了屏幕：放大期间不重读，缩回时会再收到一次
+	function refreshVisual() {
+		if (Math.abs((window.visualViewport?.scale ?? 1) - 1) <= SCALE_EPS)
+			refresh();
+	}
 	function subscribe(cb: () => void) {
 		if (!listeners.size) {
 			window.addEventListener("resize", refresh);
-			if (visual) window.visualViewport?.addEventListener("resize", refresh);
+			if (visual)
+				window.visualViewport?.addEventListener("resize", refreshVisual);
 			if (query) {
 				mq = window.matchMedia?.(query);
 				mq?.addEventListener?.("change", refresh);
@@ -62,7 +68,8 @@ function resizeSnapshot<T>(
 			listeners.delete(cb);
 			if (listeners.size) return;
 			window.removeEventListener("resize", refresh);
-			if (visual) window.visualViewport?.removeEventListener("resize", refresh);
+			if (visual)
+				window.visualViewport?.removeEventListener("resize", refreshVisual);
 			mq?.removeEventListener?.("change", refresh);
 			mq = undefined;
 		};

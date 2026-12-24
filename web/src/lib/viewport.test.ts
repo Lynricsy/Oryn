@@ -2,7 +2,8 @@
  * 视口：双段视口只认「恰好两段、同一行、不重叠」；安装跟踪后根元素带当前断点与段数；
  * `useViewportSegments` 按值缓存，值不变时引用不变（useSyncExternalStore 要求）。
  */
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	installNoFocusZoom,
@@ -23,6 +24,13 @@ function rect(x: number, y: number, width: number, height: number) {
 
 const fakeWindow = (segments?: DOMRectReadOnly[] | null) =>
 	(segments === undefined ? {} : { viewport: { segments } }) as Window;
+
+/** 与页面一样按断点换外框：断点一变，输入框就会重建。 */
+function Page({ onRender }: { onRender: () => void }) {
+	const bp = useBreakpoint();
+	onRender();
+	return createElement("div", { key: bp }, createElement("textarea"));
+}
 
 const initialWidth = window.innerWidth;
 
@@ -217,25 +225,63 @@ it("多个断点订阅者随窗口跨档更新，最后卸载后再挂载不沿�
 	next.unmount();
 });
 
-it("展开折叠屏：window resize 先到而宽度后变，只剩 visualViewport resize 时也换到宽屏布局", () => {
-	const vv = new EventTarget();
-	vi.stubGlobal("visualViewport", vv);
-	try {
+describe("断点随 visualViewport resize 更新", () => {
+	function stubVisual() {
+		const vv = Object.assign(new EventTarget(), { scale: 1, height: 800 });
+		vi.stubGlobal("visualViewport", vv);
+		return (change: { width?: number; scale?: number; height?: number }) =>
+			act(() => {
+				if (change.width !== undefined) window.innerWidth = change.width;
+				vv.scale = change.scale ?? vv.scale;
+				vv.height = change.height ?? vv.height;
+				vv.dispatchEvent(new Event("resize"));
+			});
+	}
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("展开折叠屏：window resize 先到而宽度后变，只剩 visualViewport resize 时也换到宽屏布局", () => {
+		const visual = stubVisual();
 		window.innerWidth = 466;
 		const { result, unmount } = renderHook(useBreakpoint);
 		act(() => {
 			window.dispatchEvent(new Event("resize"));
 		});
 		expect(result.current).toBe("compact");
-		act(() => {
-			window.innerWidth = 951;
-			vv.dispatchEvent(new Event("resize"));
-		});
+		visual({ width: 951 });
 		expect(result.current).toBe("expanded");
 		unmount();
-	} finally {
-		vi.unstubAllGlobals();
-	}
+	});
+
+	it("平板上双指放大（innerWidth 跟着变小）不切到手机布局，缩回后照常", () => {
+		const visual = stubVisual();
+		window.innerWidth = 1024;
+		const { result, unmount } = renderHook(useBreakpoint);
+		visual({ width: 512, scale: 2 });
+		expect(result.current).toBe("expanded");
+		visual({ width: 1024, scale: 1 });
+		expect(result.current).toBe("expanded");
+		visual({ width: 512 });
+		expect(result.current).toBe("compact");
+		unmount();
+	});
+
+	it("软键盘弹出、收起与放大时不重渲染，正在写的输入框不重建、不失焦", () => {
+		const visual = stubVisual();
+		window.innerWidth = 1024;
+		const onRender = vi.fn();
+		const { container, unmount } = render(createElement(Page, { onRender }));
+		const input = container.querySelector("textarea");
+		input?.focus();
+		onRender.mockClear();
+		visual({ height: 450 });
+		visual({ width: 512, scale: 2 });
+		visual({ width: 1024, scale: 1 });
+		visual({ height: 800 });
+		expect(onRender).not.toHaveBeenCalled();
+		expect(container.querySelector("textarea")).toBe(input);
+		expect(document.activeElement).toBe(input);
+		unmount();
+	});
 });
 
 describe("useViewportSegments", () => {
