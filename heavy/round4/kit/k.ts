@@ -43,9 +43,9 @@ export const send = async (p: Page, k: Kind, text: string) => { await box(p).fil
 export const PNG = `${K}/img.png`;
 export const attach = async (p: Page, file = PNG) => { await p.locator("input[type=file]").first().setInputFiles(file); await p.getByText(file.split("/").at(-1)!).first().waitFor(); await until("图传完", () => sendBtn(p).isEnabled().then(async (x) => x || !!(await box(p).inputValue()) === false), 20_000); await sleep(900); };
 /** 页面自己的连接：drop 时两个方向都收不到；eat 里的命令发出后被吞掉 */
-export const net = async (p: Page, lat = 0) => { const n = { drop: false, eat: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
+export const net = async (p: Page, lat = 0) => { const n = { drop: false, /** 页面以为线程空闲：把写明插话的帧换成没写明方式的 */ plain: false, eat: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
 	await p.routeWebSocket(/.*/, (ws) => { n.cur = ws; n.opened++; const s = ws.connectToServer(), go = (f: () => void) => (lat ? void setTimeout(f, lat) : f());
-		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop && !n.eat?.test(x)) go(() => s.send(m)); });
+		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop && !n.eat?.test(x)) go(() => s.send(n.plain && typeof m === "string" ? m.replace('"type":"steer"', '"type":"prompt"') : m)); });
 		s.onMessage((m) => { const x = String(m); if (/"agent\.turn"|stop\.ticket/.test(x)) n.got.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop) go(() => ws.send(m)); }); }); return n; };
 
 // ---- 控制面、环境、假模型 ----

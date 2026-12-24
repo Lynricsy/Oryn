@@ -1,0 +1,2 @@
+m1 askgate desktop 1 restart P FAKE=steer
+m1 askgate touch 1 restart H =>没碰到 FAKE=late
