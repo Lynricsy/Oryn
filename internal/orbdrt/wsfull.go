@@ -104,7 +104,6 @@ func (r *Runtime) wsMarker(screen string) profileMarker {
 func (r *Runtime) wsRequest(op string) fsarchive.Request {
 	return fsarchive.Request{
 		Op: op, Home: r.home, Exclude: r.wsManaged(), System: !r.cfg.HomeOnly,
-		// /tmp 在 orb 里是内存盘：盘满了也写得下，且不在归档范围内
 		State:     filepath.Join(r.home, ".cache", "oryn", "archive.state"),
 		Conflicts: filepath.Join(r.home, ".oryn", "restored-system"),
 		OrbdPID:   os.Getpid(), Freeze: !r.cfg.HomeOnly,
@@ -195,6 +194,11 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 		return
 	}
 	defer r.wsArchiveMu.Unlock()
+	// 扫描之前、由 orbd 自己建：扫描之后才建会改动上级目录，被比对当成有变化；由 root 助手建则属主不对
+	if err := os.MkdirAll(filepath.Dir(req.State), 0o755); err != nil {
+		writeErr(w, err)
+		return
+	}
 	r.wsFrozen.Store(req.Freeze)
 
 	ctx, cancel := context.WithCancel(httpReq.Context())

@@ -385,9 +385,6 @@ func (s *scan) save() error {
 	for i, e := range s.entries {
 		list[i] = seen{Name: e.name, Path: e.path, Target: e.target, St: e.st}
 	}
-	if err := os.MkdirAll(filepath.Dir(s.req.State), 0o700); err != nil {
-		return err
-	}
 	f, err := os.OpenFile(s.req.State, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

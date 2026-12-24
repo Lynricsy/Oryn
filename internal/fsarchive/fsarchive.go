@@ -88,7 +88,7 @@ type Request struct {
 	System   bool   `json:"system,omitempty"`
 	Root     string `json:"root,omitempty"`
 	Baseline string `json:"baseline,omitempty"`
-	// State 是 export 记下扫描结果、check 据此判断有没有变化的文件（在 Home 的排除范围内）。
+	// State 是 export 记下扫描结果、check 据此判断有没有变化的文件（在 Home 的排除范围内，所在目录由调用方事先建好）。
 	State string `json:"state,omitempty"`
 	// Freeze 为真时先暂停 orbd 以外的进程（OrbdPID 及其祖先除外），让内容停在同一时刻；thaw 恢复它们。
 	Freeze  bool `json:"freeze,omitempty"`
