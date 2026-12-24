@@ -1,5 +1,5 @@
 /**
- * 提交提问的回答：服务端收下之后才删草稿、收起卡片，删的只是交上去的那份，途中又改过的留着。
+ * 提交提问的回答：交到 agent 之后（服务端这时才给回执）才删草稿、收起卡片，删的只是交上去的那份，途中又改过的留着。
  * - 没送达（断线、超时、被拒）时卡片与草稿都留着，原因记在这里，由卡片显示并让主人重试；
  * - 同样的内容重试沿用同一个幂等键：上一次其实送到了就不会再交一遍。改过内容则换新键，已被收下的提问会回 `ui_resolved`；
  * - 请求 id 随帧发出，服务端只认这一条提问，不会落到别的提问上。
@@ -7,14 +7,32 @@
  */
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import type { ExtensionUiResponse } from "../omp/types";
-import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
+import type { ExtensionUiRequest, ExtensionUiResponse } from "../omp/types";
+import {
+	commandKey,
+	neverSent,
+	OmpCommandError,
+	realtime,
+} from "../realtime/socket";
 import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 import { getThreadStore } from "./stores";
+
+/** 作答被拒的结论：`resolved` 已由别的作答答掉；`undelivered` 确定没有送达；其余（核对不出结果、断线、提问已结束）无法确认。 */
+export function answerFailure(
+	error: unknown,
+): "resolved" | "undelivered" | "unsure" {
+	const code = error instanceof OmpCommandError ? error.code : undefined;
+	if (code === "ui_resolved") return "resolved";
+	return code === "answer_undelivered" || neverSent(error)
+		? "undelivered"
+		: "unsure";
+}
 
 export interface AskSend {
 	key: string;
 	response: ExtensionUiResponse;
+	/** 提交时的提问：它没了之后用来说明是哪一条 */
+	req?: ExtensionUiRequest;
 	/** 没有 = 还在等服务端确认 */
 	error?: unknown;
 }
@@ -43,6 +61,22 @@ export function isAskSending(
 	return send !== undefined && send.error === undefined;
 }
 
+/** 没送达的那次已由主人处理（作为消息发出、不要了）。 */
+export function dropAskSend(threadId: string, reqId: string): void {
+	const { [idOf(threadId, reqId)]: _, ...rest } = store.getState();
+	store.setState(rest, true);
+}
+
+/** 本线程没送达的提交，按请求 id。 */
+export function failedAskSends(
+	sends: Readonly<Record<string, AskSend>>,
+	threadId: string,
+): { reqId: string; send: AskSend }[] {
+	return Object.entries(sends)
+		.filter(([id, s]) => id.startsWith(idOf(threadId, "")) && s.error)
+		.map(([id, send]) => ({ reqId: id.slice(threadId.length + 1), send }));
+}
+
 /** 会话结束时调用：在途的也作废，不留到重新连上之后以下一个会话的身份补发。 */
 export function clearAskSends(): void {
 	store.setState({}, true);
@@ -58,7 +92,13 @@ export async function sendAskAnswer(
 	if (prev && prev.error === undefined) return;
 	const same =
 		prev && JSON.stringify(prev.response) === JSON.stringify(response);
-	const key = same ? prev.key : commandKey();
+	// 说过没送达的键服务端不再受理；没能确认的沿用原来的键，服务端答复的是第一次的结果
+	const unsure = same && answerFailure(prev.error) === "unsure";
+	const key = unsure ? prev.key : commandKey();
+	const req =
+		getThreadStore(threadId)
+			.getState()
+			.pendingUi.find((r) => r.id === response.id) ?? prev?.req;
 	/** 刷新之前提交过的没有 `prev`，只在草稿里有记录 */
 	const again = prev !== undefined || askSentOf(threadId, response.id);
 	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
@@ -66,11 +106,13 @@ export async function sendAskAnswer(
 	const settle = (error?: unknown) => {
 		const { [id]: _, ...rest } = store.getState();
 		store.setState(
-			error === undefined ? rest : { ...rest, [id]: { key, response, error } },
+			error === undefined
+				? rest
+				: { ...rest, [id]: { key, response, req, error } },
 			true,
 		);
 	};
-	store.setState({ [id]: { key, response } });
+	store.setState({ [id]: { key, response, req } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
@@ -80,8 +122,10 @@ export async function sendAskAnswer(
 		if (!timedOut) settleAskDraft(threadId, response.id, key);
 	} catch (e) {
 		if (ended()) return;
-		if (!(e instanceof OmpCommandError && e.code === "ui_resolved")) {
-			settle(timedOut ? undefined : e);
+		if (answerFailure(e) !== "resolved") {
+			// 重试没有发出去：上一次有没有送达仍然不知道
+			const error = unsure && neverSent(e) ? prev.error : e;
+			settle(timedOut ? undefined : error);
 			return;
 		}
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到

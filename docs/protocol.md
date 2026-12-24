@@ -521,7 +521,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 - 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
 - 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`；不含文字输入、密钥、多选、多题、表单与计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
-- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`（已被别的作答答掉为 `ui_resolved`）；不带 `id` 照旧没有回执。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。
+- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉或被撤下；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}]}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内按原文纯文本显示问题（不解析反引号等标记，审批看到的就是会执行的命令）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
 - 撤回：请求作答或取消（`InputResolved`）时，对**带按钮**且投递状态为 `sent` 的推送订阅尽力发一条 `{"v":1,"kind":"withdraw","id","tag"}`（不重试、不落投递行；Web Push 不设 `Topic`，免得在推送服务里顶掉同线程尚未送达的通知；`Urgency: normal`）。推送刚发出时请求恰好被作答（那时投递还没记成 `sent`）由发送方送达后复查补发。Apple 端点（Safari 不显示按钮、且每条推送都必须弹出通知）不发撤回。没有按钮的推送不撤回。设备只撤 `tag` 上仍显示着同一 `id` 的那一条：Android 直接取消；Service Worker 换成静默的「已在别处作答」（推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」），已作答的替换版不再改动。
@@ -2004,7 +2004,7 @@ orbd 对每个线程依次：
 |---|---|---|
 |`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`，trailer `X-Oryn-Archive-Error`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就结束流并把原因放进 trailer（base64 的 `fsarchive.Failure`）；这样的流没有 `manifest.json`|
 |`POST /workspace/export/check`|— → `200 WorkspaceArchiveReport`|重新扫描，与上次导出开始时逐项比较（类型、权限、属主、大小、修改时间、状态变更时间、inode，以及增减），有变化即报 `changed`|
-|`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
+|`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
 - **完整性声明**：`WorkspaceArchiveReport{version, issues[], issueCount, bytes}` 与 manifest 的 `version`、`issues` 由 orbd 写出。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；字段缺失、为 `null`、版本不认识一律按不完整处理（`orbs.ReadReport`、`fsarchive.Complete`）。
 - **问题**（`WorkspaceArchiveIssue{path, reason}`，至多列 20 条，`issueCount` 是总数）：`unreadable`、`changed`、`unsupported_type`（设备节点等）、`docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（分不清哪些系统文件是用户的）、`profile_unsaved`（绑定的浏览器 Profile 有没保存回控制面的改动）。
@@ -2021,6 +2021,8 @@ orbd 对每个线程依次：
 tar 布局（版本 2）：`home/**`、`system/<绝对路径>`、最后一个条目 `manifest.json`（`WorkspaceArchiveManifest{version: 2, home, threads[], linked[], skipped[], files, bytes, digest, issues: []}`）。
 
 导入：先删掉目标上归档没有的 `$HOME` 条目（排除项、`skipped` 与镜像自带的除外），再写入。系统文件只在目标处没有、相同、或仍是来源镜像的原版时放回；镜像版本不同而两边都变了的保留镜像的，用户的一份放进 `~/.oryn/restored-system/`，计入 `conflicts` 并推 notice。`$HOME` 路径不同时（process 驱动）改写 git 工作树互指的绝对路径。`setupInputsChanged` 同前：导入前后 setup 输入文件摘要不同，控制面据此推 notice，不重跑 setup。
+
+会话图片：orbd 在导入之后（两种版本都做）找出各线程会话文件引用了、`~/.omp/agent/blobs` 里却没有的附件，按线程放进 `missingBlobs`。控制面在 resume 与 agent 启动之前用自己的副本经 `PUT /fs/file` 补回（版本 1 的归档不带这个目录），补不回的只在对应线程推 notice。
 
 **版本 1（M39 的旧格式，只导入不再写出）**：`repo/**`（工作区根的 `.git` 与未被忽略的文件）、`linked/<挂载名>/**`、`threads/<id>/**`、`backup/**`、`manifest.json`。整包先收进 `~/.oryn/tmp/wsimport-*`，校验通过后才动目标。`..`、绝对路径、经过符号链接写入、布局之外的条目 → 400 `invalid_request`。
 

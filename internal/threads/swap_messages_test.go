@@ -1,6 +1,7 @@
 package threads_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,9 +34,39 @@ func (e *swapEnv) restartLinked(orbID string) {
 	e.s.ResumeSends()
 }
 
+// logSends 记下线程、ctl 请求与每条消息停在哪一步：消息没到时据此分清是慢、卡住还是丢了。
+func (e *swapEnv) logSends(id string) {
+	ctx := context.Background()
+	r, err := e.st.Q.GetThread(ctx, id)
+	if err != nil {
+		e.t.Logf("读取线程失败：%v", err)
+		return
+	}
+	e.t.Logf("线程 %s，暂持 %s，agent 启动 %d 次，唤醒 %v，ctl 请求 %v", r.State, r.StartupFrames, len(e.o.Starts(id)), e.o.Wakes(), e.o.Calls())
+	rows, err := e.st.DB.QueryContext(ctx, `SELECT key, state, COALESCE(CAST(frame AS TEXT), '') FROM thread_sends WHERE thread_id = ? ORDER BY seq`, id)
+	if err != nil {
+		e.t.Logf("读取消息失败：%v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, state, frame string
+		if err := rows.Scan(&key, &state, &frame); err != nil {
+			e.t.Logf("读取消息失败：%v", err)
+			return
+		}
+		e.t.Logf("消息 %s：%s %s", key, state, frame)
+	}
+}
+
 // deliveredInOrder 断言每条消息都进了会话，各一次，且顺序与 texts 相同。
 func (e *swapEnv) deliveredInOrder(id string, texts ...string) {
 	e.t.Helper()
+	defer func() {
+		if e.t.Failed() {
+			e.logSends(id)
+		}
+	}()
 	for _, s := range texts {
 		e.waitText(id, s)
 	}

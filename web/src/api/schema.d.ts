@@ -12655,6 +12655,10 @@ export interface components {
              * @description 因目标镜像的同一位置已经换过版本、没有放回原处而存到 `~/.oryn/restored-system/` 的系统文件数
              */
             conflicts?: number;
+            /** @description 线程 id → 它的会话文件引用了、导入后 orb 上却没有的图片等附件（`~/.omp/agent/blobs/<sha256>`）；没有缺的线程不出现 */
+            missingBlobs?: {
+                [key: string]: string[];
+            };
         };
         /** @description `wsa_<ulid>`（M39 工作区归档） */
         WorkspaceArchiveId: string;
@@ -20461,9 +20465,10 @@ export interface components {
         /**
          * @description 侧通道应答；`frame.type` 只能是 `extension_ui_response`、`host_tool_result`、`host_tool_update`、`host_uri_result`
          *     之一且带字符串 `id`（与 omp `dispatchRpcControlFrame` 的判定一致），否则回 `error{code:"invalid_frame"}`。
-         *     `extension_ui_response` 先到先得：只有对应请求仍待答且应答已成功交给 agent（或在 orb 暂停时入队）才广播 `ui.resolved`。
+         *     `extension_ui_response` 先到先得：交到发起请求的 agent 进程之后才广播 `ui.resolved`。
          *     带 `id` 时有回执：受理后回 `res{id, response:{success:true}}`，没有受理回 `error{id, code}`（请求已被别的作答答掉为
-         *     `ui_resolved`）。没等到回执时用同一个 `key` 重发：请求已被这个 key 答掉就再回一次成功，不会重复下发。
+         *     `ui_resolved`，没有送达为 `answer_undelivered`，无法确认为 `answer_unconfirmed`）。没等到回执时用同一个 `key` 重发：
+         *     请求已被这个 key 答掉就再回一次成功，不会重复下发。
          */
         WsClientUiResponse: {
             /**
@@ -20476,6 +20481,11 @@ export interface components {
             id?: string;
             /** @description 这次作答的幂等键 */
             key?: string;
+            /**
+             * @description 只核对 `key` 那次作答的结果、不下发（等回执超时之后用）：受理了回成功，还在途中的等到有结论再回；没收到过回
+             *     `answer_undelivered`，之后迟到的原件也不再受理；提问已经不在、查不出来的回 `answer_unconfirmed`
+             */
+            check?: boolean;
             frame: components["schemas"]["OmpFrame"];
         };
         WsClientPing: {
@@ -20594,7 +20604,7 @@ export interface components {
             queue?: components["schemas"]["OmpFrame"];
             /** @description 未应答的 `extension_ui_request` 帧 */
             pendingUi: components["schemas"]["OmpFrame"][];
-            /** @description 最近被受理的作答（最多 64 条，旧的在前，控制面重启后为空）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略 */
+            /** @description 最近被受理的作答（最多 64 条，旧的在前）。客户端刷新或重连后据此确认自己的作答是否送达；没有时省略 */
             answeredUi?: components["schemas"]["UiAnswerRecord"][];
             /** @description 扩展当前的展示类 UI：`setStatus` / `setWidget` 每个 key 最新的 `extension_ui_request` 帧，按到达顺序（空内容的 key 已移除）；agent 重启或 `live.reset` 时清空 */
             displayUi?: components["schemas"]["OmpFrame"][];

@@ -6,7 +6,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAskDrafts, writtenText } from "../../state/ask-drafts";
-import { sendAskAnswer, useAskSend } from "../../state/ask-send";
+import { answerFailure, sendAskAnswer, useAskSend } from "../../state/ask-send";
 import { CopyButton } from "../ui/CopyButton";
 import { Callout } from "../ui/data";
 import { Button, describeError } from "../ui/primitives";
@@ -53,9 +53,16 @@ export function AskSendStatus({
 						{sending
 							? t("ui.answerSending")
 							: send
-								? t(rewritten ? "ui.answerRewritten" : "ui.answerFailed", {
-										reason: describeError(send.error, t),
-									})
+								? t(
+										answerFailure(send.error) === "undelivered"
+											? rewritten
+												? "ui.answerRewritten"
+												: "ui.answerFailed"
+											: rewritten
+												? "ui.answerRewrittenUnsure"
+												: "ui.answerUnsure",
+										{ reason: describeError(send.error, t) },
+									)
 								: t(
 										draft?.restored && draft.answers.length === 0
 											? "ui.answerUnsentAfterReload"

@@ -49,6 +49,32 @@ func BuildFakeOmp(dir string) (string, error) {
 	return bin, nil
 }
 
+var shared struct {
+	once sync.Once
+	dir  string
+	bin  string
+	err  error
+}
+
+// FakeOmp 返回本测试进程共用的 fakeomp，第一次调用时才编译。用到它的包以 Main 运行测试，结束时删掉它。
+func FakeOmp() (string, error) {
+	shared.once.Do(func() {
+		if shared.dir, shared.err = os.MkdirTemp("", "oryn-fakeomp-"); shared.err == nil {
+			shared.bin, shared.err = BuildFakeOmp(shared.dir)
+		}
+	})
+	return shared.bin, shared.err
+}
+
+// Main 运行测试并删掉 FakeOmp 编译的文件（TestMain：os.Exit(threadstest.Main(m))）。
+func Main(m interface{ Run() int }) int {
+	code := m.Run()
+	if shared.dir != "" {
+		_ = os.RemoveAll(shared.dir)
+	}
+	return code
+}
+
 // Orbs 是 threads.Orbs 的测试实现。
 type Orbs struct {
 	st      *store.Store
@@ -119,6 +145,7 @@ type Orbs struct {
 	// changedErr / readyErr 非 nil 时 WorkspaceUnchanged / ReadyForArchive 返回它；exportVersion 非 0 时是导出的 manifest 版本。
 	changedErr, readyErr error
 	exportVersion        int
+	missingBlobs         map[string][]string
 	setupChanged         bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string
