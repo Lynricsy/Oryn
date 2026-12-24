@@ -74,6 +74,7 @@ export const ARCHIVE_ISSUE_REASONS = [
 	"docker_data",
 	"no_baseline",
 	"profile_unsaved",
+	"config_unsaved",
 ] as const;
 
 export function archiveIssueLabel(

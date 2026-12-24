@@ -258,7 +258,17 @@ echo sys > /etc/installed; echo v2 > /opt/tool; echo w > /data/work; chown 1000:
 	assert.Empty(t, got)
 	assert.Equal(t, "mine", r.sh(`docker exec "$1" cat /home/user/mark`, orb))
 
-	_, err := d.Exec(t.Context(), Job{Op: "delete", OrbID: orb}, io.Discard)
+	// 保留期过了，新容器却不在：原容器不删（在用才删见 TestDropRescuedChecksReplacement）
+	rec, _, err := d.ledger.load(orb)
+	require.NoError(t, err)
+	rec.Rescue.Until = 1
+	require.NoError(t, d.ledger.save(orb, rec))
+	r.sh(`docker rename "$1" elsewhere`, orb)
+	d.dropRescued(t.Context())
+	assert.Equal(t, dead, r.cid(deadName(orb, dead)))
+	r.sh(`docker rename elsewhere "$1"`, orb)
+
+	_, err = d.Exec(t.Context(), Job{Op: "delete", OrbID: orb}, io.Discard)
 	require.NoError(t, err)
 	assert.Empty(t, r.sh(`docker ps -aq`), "删除 orb 时连同保留的原容器")
 }

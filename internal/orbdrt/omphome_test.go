@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"encoding/base64"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,7 +15,7 @@ import (
 
 // 配置中移除的文件（如扩展）在下一次 setup/resume 时从 orb 删除；omp 自己写的文件不受影响。
 func TestWriteOmpHomePrunesRemovedFiles(t *testing.T) {
-	r := &Runtime{home: t.TempDir()}
+	r := &Runtime{home: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 	f := func(p string) apigen.LinkCtlOmpHomeFile {
 		return apigen.LinkCtlOmpHomeFile{Path: p, Mode: 0o644, ContentB64: base64.StdEncoding.EncodeToString([]byte(p))}
 	}
@@ -41,7 +42,7 @@ func TestWriteOmpHomeFileDirSwap(t *testing.T) {
 	}
 
 	t.Run("文件换成目录", func(t *testing.T) {
-		r := &Runtime{home: t.TempDir()}
+		r := &Runtime{home: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 		base := filepath.Join(r.home, ".omp", "agent")
 		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("config.yml"), f("tools/demo")}))
 		next := []apigen.LinkCtlOmpHomeFile{f("config.yml"), f("tools/demo/sub/index.ts")}
@@ -52,7 +53,7 @@ func TestWriteOmpHomeFileDirSwap(t *testing.T) {
 	})
 
 	t.Run("目录换成文件", func(t *testing.T) {
-		r := &Runtime{home: t.TempDir()}
+		r := &Runtime{home: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 		base := filepath.Join(r.home, ".omp", "agent")
 		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo/a/index.ts"), f("tools/demo/b.ts"), f("tools/keep.ts")}))
 		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo"), f("tools/keep.ts")}))
@@ -64,11 +65,20 @@ func TestWriteOmpHomeFileDirSwap(t *testing.T) {
 	})
 
 	t.Run("omp 自己的文件挡路", func(t *testing.T) {
-		r := &Runtime{home: t.TempDir()}
+		r := &Runtime{home: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 		base := filepath.Join(r.home, ".omp", "agent")
 		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo/index.ts")}))
 		require.NoError(t, os.WriteFile(filepath.Join(base, "tools/demo/omp-owned.json"), []byte("x"), 0o644))
-		require.Error(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo")}))
-		assert.FileExists(t, filepath.Join(base, "tools/demo/omp-owned.json"), "不在清单中的文件不删")
+		require.NoError(t, r.writeOmpHome([]apigen.LinkCtlOmpHomeFile{f("tools/demo")}), "不挡住环境启动")
+		st, err := os.Lstat(filepath.Join(base, "tools/demo"))
+		require.NoError(t, err)
+		assert.True(t, st.Mode().IsRegular())
+		held, err := filepath.Glob(filepath.Join(r.home, ".oryn", configHeldDir, "*", "tools/demo/omp-owned.json"))
+		require.NoError(t, err)
+		require.Len(t, held, 1, "挡路的文件挪走，不删")
+		left := r.leftovers()
+		require.Len(t, left, 1, "下一轮给它留底")
+		assert.Equal(t, "tools/demo/omp-owned.json", left[0].path)
+		assert.Equal(t, "x", string(left[0].content))
 	})
 }

@@ -589,6 +589,23 @@ type ComposerPhrase struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+type ConfigCopy struct {
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	Kind       string `json:"kind"`
+	Outcome    string `json:"outcome"`
+	Size       int64  `json:"size"`
+	ContentEnc []byte `json:"contentEnc"`
+	UsedEnc    []byte `json:"usedEnc"`
+	CreatedAt  int64  `json:"createdAt"`
+	SeenAt     *int64 `json:"seenAt"`
+}
+
+type ConfigCopyThread struct {
+	CopyID   string `json:"copyId"`
+	ThreadID string `json:"threadId"`
+}
+
 type ConfigOverride struct {
 	Key       string `json:"key"`
 	Value     string `json:"value"`
