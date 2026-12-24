@@ -18,15 +18,26 @@ type noticeRec struct {
 	nopSink
 	mu   sync.Mutex
 	list []string
+	gone []string // queue_removed 帧
 }
 
 func (n *noticeRec) Frame(threadID string, raw json.RawMessage) {
 	var f struct{ Type, Message string }
-	if json.Unmarshal(raw, &f) == nil && f.Type == "notice" {
-		n.mu.Lock()
+	_ = json.Unmarshal(raw, &f)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch f.Type {
+	case "notice":
 		n.list = append(n.list, threadID+" "+f.Message)
-		n.mu.Unlock()
+	case "queue_removed":
+		n.gone = append(n.gone, string(raw))
 	}
+}
+
+func (n *noticeRec) removed() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.gone)
 }
 
 func (n *noticeRec) has(parts ...string) bool {
