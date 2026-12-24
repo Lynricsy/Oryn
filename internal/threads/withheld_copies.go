@@ -14,6 +14,7 @@ import (
 // 撤回了、已经送达还是无法确认，也不论图片是内联发出的还是只给了路径，文件都要删掉。
 //
 // 投递时登记磁盘上有哪份（orb_attachment_copies），环境答复删掉了才记成已删除：删除请求可能丢在断线里，重连之后文件还在。
+// 环境的磁盘搬到别的环境（换环境、保存后恢复）时登记跟着过去，都重新当作还在：搬过去的可能是删掉之前的磁盘。
 // agent 就绪时先删再放行排队的命令（recallFirstLocked）；没删掉的一直列给主人看。删掉了也不说明 agent 没有打开过它。
 
 const (
@@ -82,7 +83,9 @@ func (s *Service) clearCopies(ctx context.Context, t *thread) (left bool) {
 		return true
 	}
 	began := time.Now()
+	owners := map[string]bool{}
 	for _, r := range rows {
+		owners[r.ThreadID] = true
 		if ctx.Err() != nil {
 			return true
 		}
@@ -94,15 +97,15 @@ func (s *Service) clearCopies(ctx context.Context, t *thread) (left bool) {
 				state = copyFailed
 			}
 		}
-		if err := s.st.Q.SetOrbCopyState(context.WithoutCancel(ctx), db.SetOrbCopyStateParams{State: state, ThreadID: t.id, OrbID: r.OrbID, Dir: r.Dir, Ref: r.Ref, DeliveredAt: r.DeliveredAt}); err != nil {
+		if err := s.st.Q.SetOrbCopyState(context.WithoutCancel(ctx), db.SetOrbCopyStateParams{State: state, ThreadID: r.ThreadID, OrbID: r.OrbID, Dir: r.Dir, Ref: r.Ref, DeliveredAt: r.DeliveredAt}); err != nil {
 			slog.Warn("threads: 记录环境内副本的状态失败", "thread", t.id, "err", err)
 		}
 		if state == copyFailed && time.Since(began) > clearFirstTimeout { // 环境不应答：别占着让后来的干等
 			break
 		}
 	}
-	if len(rows) > 0 {
-		s.notifyRecalls(ctx, t.id)
+	for id := range owners {
+		s.notifyRecalls(ctx, id)
 	}
 	return left
 }

@@ -4,6 +4,8 @@
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { startFailed } from "../../lib/env-banner";
+import { useThread } from "../../state/stores";
 import { returnWaiting, useReturning, useWaiting } from "../../state/waiting";
 import { Icon } from "../ui/icons";
 import { Spinner } from "../ui/primitives";
@@ -14,6 +16,7 @@ export function WaitingBar({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const waiting = useWaiting(threadId);
 	const returning = useReturning(threadId);
+	const failed = useThread(threadId, (s) => startFailed(s.thread));
 	if (waiting.length === 0) return null;
 	return (
 		<div className="px-3 pt-3" data-testid="waiting-bar">
@@ -26,7 +29,9 @@ export function WaitingBar({ threadId }: { threadId: string }): ReactNode {
 				/>
 				<div className="min-w-0 flex-1">
 					<p role="status" className="font-medium text-xs leading-5">
-						{t("waiting.title", { count: waiting.length })}
+						{t(failed ? "waiting.kept" : "waiting.title", {
+							count: waiting.length,
+						})}
 					</p>
 					<ul>
 						{waiting.slice(0, SHOWN).map((m) => (

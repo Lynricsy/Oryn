@@ -399,7 +399,7 @@ func TestCopyWrittenAfterRedactionIsDeleted(t *testing.T) {
 				_, err := fx.setWithheld(th.id, false, []string{attShot}, []string{"m1"})
 				assert.NoError(t, err)
 				assert.Eventually(t, func() bool {
-					return f.count(`SELECT COUNT(*) FROM orb_attachment_copies WHERE ref = '` + attShot + `' AND state = 2`) == 1
+					return f.count(`SELECT COUNT(*) FROM orb_attachment_copies WHERE ref = '`+attShot+`' AND state = 2`) == 1
 				}, 10*time.Second, time.Millisecond, "删除没有先到")
 			})
 			att := &stubAttachments{revoke: disk.revoke, deliver: func(_ context.Context, ids []string) (out []DeliveredAttachment, err error) {

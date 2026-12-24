@@ -126,10 +126,25 @@ SELECT CAST(@fork_id AS TEXT), CAST(@orb_id AS TEXT), d.dir, d.ref, CAST(@delive
     WHERE t.orb_id = CAST(@source_orb AS TEXT) OR t.id = CAST(@source_id AS TEXT)) AS d
 WHERE true ON CONFLICT DO NOTHING;
 
--- Copies that must go: withheld and not deleted yet.
+-- The threads moved to @to_orb, whose disk came from @from_orb and may be older than the last deletion there: every copy counts as present
+-- again. Environments saved before copies were recorded have no rows; there everything attached to the thread does.
+-- name: CarryOrbCopies :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, delivered_at)
+SELECT d.thread_id, CAST(@to_orb AS TEXT), d.dir, d.ref, d.delivered_at FROM (
+    SELECT c.thread_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c WHERE c.orb_id = CAST(@from_orb AS TEXT)
+    UNION SELECT t.id, t.id, a.id, a.created_at * 1000000 FROM threads AS t
+    JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+    WHERE t.orb_id = CAST(@to_orb AS TEXT) AND NOT EXISTS (SELECT 1 FROM orb_attachment_copies AS n WHERE n.orb_id = CAST(@from_orb AS TEXT) AND n.thread_id = t.id)
+    UNION SELECT t.id, a.thread_id, a.id, a.created_at * 1000000 FROM threads AS t
+    JOIN attachment_grants AS g ON g.thread_id = t.id JOIN attachments AS a ON a.id = g.attachment_id AND a.thread_id IS NOT NULL
+    WHERE t.orb_id = CAST(@to_orb AS TEXT) AND NOT EXISTS (SELECT 1 FROM orb_attachment_copies AS n WHERE n.orb_id = CAST(@from_orb AS TEXT) AND n.thread_id = t.id)) AS d
+WHERE true ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0;
+
+-- Copies that must go: withheld and not deleted yet. Threads sharing an environment can read each other's, and the one that owns the copy
+-- may not be running.
 -- name: ListWithheldOrbCopies :many
-SELECT c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
-WHERE c.thread_id = @thread_id AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+SELECT c.thread_id, c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
+WHERE (c.thread_id = @thread_id OR c.orb_id = (SELECT t.orb_id FROM threads AS t WHERE t.id = @thread_id)) AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
 ORDER BY c.delivered_at, c.ref, c.dir;
 
 -- name: SetOrbCopyState :exec
@@ -166,5 +181,7 @@ SELECT ref FROM host_library_copies WHERE orb_id = @orb_id;
 -- name: DeleteHostCopy :exec
 DELETE FROM host_library_copies WHERE orb_id = @orb_id AND ref = @ref;
 
+-- A saved environment still holds its copies: restoring it brings them back.
 -- name: DeleteCopiesOfDeletedOrbs :exec
-DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted');
+DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted'
+    AND NOT EXISTS (SELECT 1 FROM workspace_archives AS w WHERE w.orb_id = o.id AND w.state IN ('exporting', 'verifying', 'ready')));
