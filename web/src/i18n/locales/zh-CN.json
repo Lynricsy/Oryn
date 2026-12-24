@@ -1938,6 +1938,7 @@
 		"restoreBusy": "现在还不能恢复成 {{type}}：{{reason}}",
 		"restoreHint": "恢复之后，内存再涨过 {{type}} 的上限，程序会被系统结束。",
 		"alreadyHandled": "这个申请已经处理过了",
+		"orbReplaced": "环境已更换，请重新申请",
 		"alreadyRestored": "这台 orb 已经不在临时扩容状态",
 		"pressure": {
 			"line": "持续紧张：{{names}}",
