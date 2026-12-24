@@ -77,7 +77,7 @@ func TestRestoreSessions(t *testing.T) {
 	assert.Equal(t, "custom_message", note.Type)
 	assert.Equal(t, renewedCustomType, note.CustomType)
 	assert.True(t, note.Display)
-	assert.Contains(t, note.Content, "were not pushed")
+	assert.Contains(t, note.Content, codeLostText)
 	assert.Contains(t, note.Content, "local:// files and the full text of long tool outputs are gone")
 	assert.NoDirExists(t, filepath.Join(s.rt.tmpDir(), "session-restore"))
 

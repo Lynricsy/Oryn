@@ -29,7 +29,7 @@ func (s *Server) projectJSON(p db.Project, hook *db.GithubHook, wh *db.ProjectWe
 		DefaultProvider: p.DefaultProvider, DefaultOrbType: p.DefaultOrbType,
 		SetupScript: p.SetupScript, ResumeScript: p.ResumeScript, ShallowClone: p.ShallowClone,
 		Color: p.Color, Icon: p.Icon, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt,
-		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, WarmOrbs: int(p.WarmOrbs),
+		DefaultBrowserProfileID: p.DefaultBrowserProfileID, Snapshots: p.Snapshots, KeepUnpushed: p.KeepUnpushed, WarmOrbs: int(p.WarmOrbs),
 		UntrustedCredentials: untrustedCredentialsJSON(p.UntrustedCredentials), AgentAutoResume: p.AgentAutoResume,
 	}
 	if id := gitIdentityJSON(p.GitAuthorName, p.GitAuthorEmail); id != nil {
@@ -472,6 +472,11 @@ func (s *Server) updateProject(ctx context.Context, id string, req apigen.Projec
 			if err := q.SetProjectAgentAutoResume(ctx, db.SetProjectAgentAutoResumeParams{
 				AgentAutoResume: autoResume, UpdatedAt: u.UpdatedAt, ID: id,
 			}); err != nil {
+				return err
+			}
+		}
+		if req.KeepUnpushed != nil {
+			if err := q.SetProjectKeepUnpushed(ctx, db.SetProjectKeepUnpushedParams{KeepUnpushed: *req.KeepUnpushed, UpdatedAt: u.UpdatedAt, ID: id}); err != nil {
 				return err
 			}
 		}

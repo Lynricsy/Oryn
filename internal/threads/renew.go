@@ -147,8 +147,17 @@ func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
 	if err != nil {
 		return err
 	}
+	note := ""
+	if s.sessionFiles != nil {
+		if note, err = s.sessionFiles.CarryCode(ctx, deref(op.FromOrbID), to); err != nil {
+			if ctx.Err() != nil {
+				return errSwapStop
+			}
+			return swapFail(SwapFailImport, "putting code that was not pushed back into orb %s failed: %w", to, err)
+		}
+	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids)) }()
+	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids, note)) }()
 	res, err := s.orbs.RestoreSessions(ctx, to, pr)
 	_ = pr.Close()
 	if err != nil {
@@ -196,8 +205,16 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 }
 
 // writeSessions 把各线程入库的会话文件与留存的附属文件写成 tar；附属文件保留修改时间，放回去之后不会被当成变过再存一遍。
-func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
+func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string, note string) error {
 	tw := tar.NewWriter(w)
+	if note != "" {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: orbs.RenewNoteEntry, Mode: 0o600, Size: int64(len(note))}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, note); err != nil {
+			return err
+		}
+	}
 	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
 		return nopCloser{tw}, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: size})
 	})
@@ -223,8 +240,10 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string)
 	return tw.Close()
 }
 
-// SessionFiles 给出线程留存的附属文件：local://、大输出全文、旁问记录、改动日志（*keep.Service 实现）。path 相对会话目录。
+// SessionFiles 是环境没了之后还在的内容（*keep.Service 实现）：Each 给出线程的附属文件（local://、大输出全文、旁问记录、改动
+// 日志，path 相对会话目录）；CarryCode 把没推送的代码放回新环境，返回写给 agent 的说明。
 type SessionFiles interface {
+	CarryCode(ctx context.Context, fromOrb, toOrb string) (note string, err error)
 	Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error
 }
 

@@ -1043,6 +1043,12 @@ type KeptBlob struct {
 	Sealed []byte `json:"sealed"`
 }
 
+type KeptCodePending struct {
+	OrbID  string `json:"orbId"`
+	Reason string `json:"reason"`
+	Since  int64  `json:"since"`
+}
+
 type KeptFile struct {
 	ThreadID  string `json:"threadId"`
 	Path      string `json:"path"`
@@ -1063,6 +1069,24 @@ type KeptPending struct {
 	ThreadID string `json:"threadId"`
 	Reason   string `json:"reason"`
 	Since    int64  `json:"since"`
+}
+
+type KeptRepo struct {
+	ID         string  `json:"id"`
+	OrbID      string  `json:"orbId"`
+	Path       string  `json:"path"`
+	Tag        string  `json:"tag"`
+	Meta       []byte  `json:"meta"`
+	SavedAt    int64   `json:"savedAt"`
+	RestoredTo *string `json:"restoredTo"`
+	Result     []byte  `json:"result"`
+}
+
+type KeptRepoPack struct {
+	RepoID string  `json:"repoId"`
+	N      int64   `json:"n"`
+	Oid    *string `json:"oid"`
+	BlobID string  `json:"blobId"`
 }
 
 type MainMessage struct {
@@ -1673,6 +1697,7 @@ type Project struct {
 	Hosted                  bool    `json:"hosted"`
 	UntrustedCredentials    string  `json:"untrustedCredentials"`
 	AgentAutoResume         *bool   `json:"agentAutoResume"`
+	KeepUnpushed            bool    `json:"keepUnpushed"`
 }
 
 type ProjectLink struct {

@@ -196,7 +196,11 @@ func (r *Runtime) keepConnected(ctx context.Context, top string, k apigen.OrbKee
 	if err == nil || len(k.Bases) == 0 {
 		return err
 	}
-	if _, ferr := r.gitLong(ctx, top, nil, nil, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin"}, k.Bases...)...); ferr == nil {
+	args := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}
+	if out, _, err := r.gitOK(ctx, top, nil, 4<<10, "rev-parse", "--is-shallow-repository"); err == nil && strings.TrimSpace(string(out)) == "true" {
+		args = append(args, "--depth=1") // 浅克隆：只补这几个提交，不取回全部历史
+	}
+	if _, ferr := r.gitLong(ctx, top, nil, nil, append(append(args, "origin"), k.Bases...)...); ferr == nil {
 		if err = check(); err == nil {
 			return nil
 		}

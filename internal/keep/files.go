@@ -25,15 +25,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// 还没存好的原因（SessionFiles.pending）。
-const (
-	pendingSaving      = "saving"
-	pendingUnreachable = "unreachable"
-	pendingOutdated    = "outdated"
-	pendingDiskFull    = "disk_full"
-	pendingFailed      = "failed"
-)
-
 const (
 	// parallel 是同时同步的线程数：控制面重启后每台 orb 连上时都会各核对一次。
 	parallel = 2
@@ -42,11 +33,10 @@ const (
 	sweepEvery = time.Hour
 )
 
-var errDiskFull = errors.New("keep: the data disk is below its free space floor")
-
 // Orbs 是 orb 本机 API 的调用口（*orbs.Service 实现）。
 type Orbs interface {
 	KeepCall(ctx context.Context, orbID, path string, header http.Header) (*http.Response, error)
+	KeepRepos(ctx context.Context, orbID, method, path string, body io.Reader) (*http.Response, error)
 	Subscribe(fn func(orbs.Event))
 }
 
@@ -64,29 +54,20 @@ type Config struct {
 	Now                        func() time.Time
 }
 
-// Service 留存会话附属文件。
+// Service 留存会话附属文件与没推送的代码。
 type Service struct {
 	cfg   Config
 	st    *store.Store
 	o     Orbs
 	blobs *blobs
-	sem   chan struct{}
+	files *queue // 键是线程
+	code  *queue // 键是 orb
 
-	mu     sync.Mutex
-	ctx    context.Context // Run 之前为 nil：只记下要同步的线程
-	jobs   map[string]*job
-	wg     sync.WaitGroup
-	closed bool
+	tagMu sync.Mutex
+	tags  map[string]fileTag // 线程 -> 上次存好时的清单标识
 }
 
-// job 是一个线程的同步状态。
-type job struct {
-	dirty, running bool
-	fails          int
-	retry          *time.Timer
-	// etag 是上次存好时的清单标识，orbID 是它来自哪台 orb。
-	etag, orbID string
-}
+type fileTag struct{ orbID, etag string }
 
 // New 构造 Service；Run 开始同步。
 func New(cfg Config, st *store.Store, o Orbs) *Service {
@@ -102,8 +83,14 @@ func New(cfg Config, st *store.Store, o Orbs) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	s := &Service{cfg: cfg, st: st, o: o, jobs: map[string]*job{}, sem: make(chan struct{}, parallel)}
-	s.blobs = &blobs{st: st, box: cfg.Box, dir: filepath.Join(cfg.DataDir, DirName)}
+	s := &Service{cfg: cfg, st: st, o: o, tags: map[string]fileTag{}}
+	s.blobs = &blobs{st: st, box: cfg.Box, dir: filepath.Join(cfg.DataDir, DirName), room: s.room}
+	newQueue := func(what string, sync func(context.Context, string) error, report func(context.Context, string, string) error) *queue {
+		return &queue{what: what, sync: sync, report: report, settle: cfg.Settle, retryMin: cfg.RetryMin, retryMax: cfg.RetryMax,
+			sem: make(chan struct{}, parallel), jobs: map[string]*job{}}
+	}
+	s.files = newQueue("session files", s.syncFiles, s.setPending)
+	s.code = newQueue("code", s.syncCode, s.setCodePending)
 	o.Subscribe(s.onOrbEvent)
 	return s
 }
@@ -118,137 +105,37 @@ func (s *Service) onOrbEvent(ev orbs.Event) {
 		slog.Warn("keep: 读取 orb 上的线程失败", "orb", ev.OrbID, "err", err)
 		return
 	}
+	work := false
 	for _, r := range rows {
 		if r.Kind == threads.KindWork {
-			s.Mark(r.ID)
+			work = true
+			s.files.mark(r.ID)
 		}
+	}
+	if work {
+		s.code.mark(ev.OrbID)
 	}
 }
 
 // Run 处理同步直到 ctx 结束。
 func (s *Service) Run(ctx context.Context) {
-	s.mu.Lock()
-	s.ctx = ctx
-	for id, j := range s.jobs {
-		if j.dirty {
-			s.startLocked(id, j)
-		}
-	}
-	s.mu.Unlock()
+	s.files.start(ctx)
+	s.code.start(ctx)
+	defer s.code.stop()
+	defer s.files.stop()
 	tick := time.NewTicker(sweepEvery)
 	defer tick.Stop()
 	for {
-		if err := s.blobs.sweep(ctx, s.cfg.Now()); err != nil && ctx.Err() == nil {
-			slog.Warn("keep: 清理留存目录失败", "err", err)
+		err := s.sweepCode(ctx)
+		if err = errors.Join(err, s.blobs.sweep(ctx, s.cfg.Now())); err != nil && ctx.Err() == nil {
+			slog.Warn("keep: 清理留存失败", "err", err)
 		}
 		select {
 		case <-ctx.Done():
-			s.mu.Lock()
-			s.closed = true
-			for _, j := range s.jobs {
-				if j.retry != nil {
-					j.retry.Stop()
-				}
-			}
-			s.mu.Unlock()
-			s.wg.Wait()
 			return
 		case <-tick.C:
 		}
 	}
-}
-
-// Mark 记下线程的附属文件可能变了，稍后同步。可在持有线程锁时调用。
-func (s *Service) Mark(threadID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return
-	}
-	j := s.jobs[threadID]
-	if j == nil {
-		j = &job{}
-		s.jobs[threadID] = j
-	}
-	j.dirty = true
-	if s.ctx != nil {
-		s.startLocked(threadID, j)
-	}
-}
-
-func (s *Service) startLocked(threadID string, j *job) {
-	if j.running {
-		return
-	}
-	if j.retry != nil {
-		j.retry.Stop()
-		j.retry = nil
-	}
-	j.running = true
-	s.wg.Go(func() { s.work(s.ctx, threadID, j) })
-}
-
-func (s *Service) work(ctx context.Context, threadID string, j *job) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(s.cfg.Settle):
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case s.sem <- struct{}{}:
-		}
-		s.mu.Lock()
-		j.dirty = false
-		s.mu.Unlock()
-		err := s.sync(ctx, threadID, j)
-		<-s.sem
-		if ctx.Err() != nil {
-			return
-		}
-		again := s.finish(ctx, threadID, j, err)
-		if !again {
-			return
-		}
-	}
-}
-
-// finish 记下一次同步的结果；同步期间又有变化时返回 true。
-func (s *Service) finish(ctx context.Context, threadID string, j *job, err error) (again bool) {
-	reason := ""
-	switch {
-	case err == nil:
-	case errors.Is(err, orbs.ErrOrbdOutdated):
-		reason = pendingOutdated
-	case errors.Is(err, orbs.ErrOrbNotReady):
-		reason = pendingUnreachable
-	case errors.Is(err, errDiskFull):
-		reason = pendingDiskFull
-	default:
-		reason = pendingFailed
-		slog.Warn("keep: 留存会话附属文件失败，稍后重试", "thread", threadID, "err", err)
-	}
-	if err := s.setPending(ctx, threadID, reason); err != nil && ctx.Err() == nil {
-		slog.Warn("keep: 记录留存状态失败", "thread", threadID, "err", err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if j.dirty {
-		return true
-	}
-	j.running = false
-	switch reason {
-	case "":
-		j.fails = 0
-	case pendingOutdated, pendingUnreachable: // 连上（或换了新 orbd）时 link_up 会再触发
-	default:
-		wait := min(s.cfg.RetryMin<<min(j.fails, 16), s.cfg.RetryMax)
-		j.fails++
-		j.retry = time.AfterFunc(wait, func() { s.Mark(threadID) })
-	}
-	return false
 }
 
 // setPending 记下（reason 为空时清除）「还没存好」，有变化时推送。
@@ -299,7 +186,7 @@ type change struct {
 	gone bool
 }
 
-func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
+func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 	th, err := s.st.Reader().GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && th.OrbID == nil {
 		return nil
@@ -309,9 +196,11 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	}
 	orbID := *th.OrbID
 	hd := http.Header{}
-	if j.orbID == orbID && j.etag != "" {
-		hd.Set("If-None-Match", j.etag)
+	s.tagMu.Lock()
+	if t := s.tags[threadID]; t.orbID == orbID {
+		hd.Set("If-None-Match", t.etag)
 	}
+	s.tagMu.Unlock()
 	resp, err := s.o.KeepCall(ctx, orbID, "/keep/files?"+url.Values{"thread": {threadID}}.Encode(), hd)
 	if err != nil {
 		var oe *orbs.OrbdError
@@ -391,7 +280,9 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 		s.changed(ctx, threadID)
 	}
 	if failed == nil {
-		j.etag, j.orbID = resp.Header.Get("ETag"), orbID
+		s.tagMu.Lock()
+		s.tags[threadID] = fileTag{orbID: orbID, etag: resp.Header.Get("ETag")}
+		s.tagMu.Unlock()
 	}
 	return failed
 }
@@ -436,9 +327,6 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 		if !errors.Is(err, sql.ErrNoRows) {
 			return change{}, err
 		}
-	}
-	if err := s.room(size - from); err != nil {
-		return change{}, err
 	}
 	h := sha256.New()
 	c.keep = from > 0
@@ -563,12 +451,8 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		out.Pending = new(apigen.SessionFilesPending(row.Reason))
 	case !errors.Is(err, sql.ErrNoRows):
 		return out, err
-	default:
-		s.mu.Lock()
-		if j := s.jobs[threadID]; j != nil && (j.dirty || j.running) {
-			out.Pending = new(apigen.SessionFilesPending(pendingSaving))
-		}
-		s.mu.Unlock()
+	case s.files.busy(threadID):
+		out.Pending = new(apigen.SessionFilesPending(pendingSaving))
 	}
 	return out, nil
 }
@@ -621,12 +505,13 @@ func interrupt(turn map[string]any) {
 // StateChanged 在一轮结束（离开 working）时触发同步。
 func (s *Service) StateChanged(ev threads.StateEvent) {
 	if ev.Prev == threads.StateWorking && ev.State != threads.StateWorking {
-		s.Mark(ev.ThreadID)
+		s.files.mark(ev.ThreadID)
+		s.markCode(ev.ThreadID)
 	}
 }
 
 // SideFilesChanged 在回合之外写了附属文件（旁问）时触发同步。
-func (s *Service) SideFilesChanged(threadID string) { s.Mark(threadID) }
+func (s *Service) SideFilesChanged(threadID string) { s.files.mark(threadID) }
 
 func (*Service) InputRequested(threads.InputEvent) {}
 func (*Service) InputResolved(string, string)      {}

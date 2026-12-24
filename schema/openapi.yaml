@@ -1240,6 +1240,32 @@ paths:
         '304':
           description: 与 `If-None-Match` 相同，未改变
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/projects/{id}/kept-code:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectIdPath' }
+    get:
+      tags: [projects]
+      operationId: getProjectKeptCode
+      summary: 项目里没推送代码的留存用量
+      responses:
+        '200':
+          description: 用量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptCodeUsage' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [projects]
+      operationId: deleteProjectKeptCode
+      summary: 删除项目里全部没推送代码的留存
+      description: 开着 `Project.keepUnpushed` 时，之后的每轮结束仍会重新存。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/projects/{id}/snapshots:
     parameters:
       - { $ref: '#/components/parameters/ProjectIdPath' }
@@ -2405,6 +2431,70 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/KeptBtwHistory' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadKeptCode
+      summary: 没推送的代码的留存
+      description: |
+        每轮结束后控制面存一份各仓库里没推送的提交、stash、暂存与未提交的改动（含未跟踪文件，不含 .gitignore 忽略的），加密，
+        只保留最近一轮的样子，全部推送之后删掉。环境丢失、换到新环境之后，来自原环境的几份一并列出。
+      responses:
+        '200':
+          description: 留存
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptCode' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code/{keptId}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/KeptIdPath' }
+    delete:
+      tags: [threads]
+      operationId: deleteThreadKeptCode
+      summary: 删除一份没推送代码的留存
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/kept-code/{keptId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/KeptIdPath' }
+    post:
+      tags: [threads]
+      operationId: restoreThreadKeptCode
+      summary: 把留存的代码放回线程现在的环境
+      description: |
+        换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent。
+        错误：这一份就来自现在的环境 → 409 `not_restorable`；它依赖的提交在远端已经取不到 → 409 `keep_base_missing`；
+        环境没有就绪 → 503 `orb_unavailable`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: { $ref: '#/components/schemas/KeptRestoreMode' }
+      responses:
+        '200':
+          description: 放回的结果，或需要选择
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptRestoreResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/config-copies:
     parameters:
@@ -13226,6 +13316,11 @@ components:
       required: true
       x-go-type-name: ConfigCopyIDPath
       schema: { type: string }
+    KeptIdPath:
+      name: keptId
+      in: path
+      required: true
+      schema: { type: string, pattern: '^kpr_[0-9A-Z]{26}$' }
     ThreadIdPath:
       name: id
       in: path
@@ -14451,7 +14546,7 @@ components:
     # ============================================================ 项目
     Project:
       type: object
-      required: [id, name, shallowClone, snapshots, warmOrbs, untrustedCredentials, createdAt, updatedAt]
+      required: [id, name, shallowClone, keepUnpushed, snapshots, warmOrbs, untrustedCredentials, createdAt, updatedAt]
       properties:
         id: { $ref: '#/components/schemas/ProjectId' }
         name: { type: string }
@@ -14482,6 +14577,9 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         archivedAt: { $ref: '#/components/schemas/TimestampMs' }
+        keepUnpushed:
+          type: boolean
+          description: 每轮结束后保存没推送的代码（缺省 true）
         snapshots:
           type: boolean
           description: 是否为本项目建立并使用项目快照（M11a；缺省 true）
@@ -14652,6 +14750,9 @@ components:
           type: string
           description: '默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found`'
         archived: { type: boolean }
+        keepUnpushed:
+          type: boolean
+          description: 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除
         snapshots:
           type: boolean
           description: 项目快照开关（M11a）
@@ -28802,6 +28903,32 @@ components:
           description: |
             最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
             `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+    KeptCode:
+      type: object
+      required: [enabled, repos]
+      properties:
+        enabled: { type: boolean, description: '项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除' }
+        repos: { type: array, items: { $ref: '#/components/schemas/KeptCodeRepo' } }
+        pending:
+          type: string
+          enum: [saving, unreachable, outdated, disk_full, failed]
+          description: 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+    KeptCodeRepo:
+      type: object
+      required: [id, current, savedAt, bytes, repo]
+      properties:
+        id: { type: string }
+        current: { type: boolean, description: 来自线程现在的环境；false 是换到新环境时留下的，可以放回 }
+        savedAt: { $ref: '#/components/schemas/TimestampMs' }
+        bytes: { type: integer, format: int64 }
+        repo: { $ref: '#/components/schemas/OrbKeepRepo' }
+        result: { $ref: '#/components/schemas/KeptRestoreResult' }
+    KeptCodeUsage:
+      type: object
+      required: [repos, bytes]
+      properties:
+        repos: { type: integer }
+        bytes: { type: integer, format: int64 }
     KeptBtwHistory:
       type: object
       required: [records]

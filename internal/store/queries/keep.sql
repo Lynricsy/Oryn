@@ -58,3 +58,70 @@ DELETE FROM kept_pending WHERE thread_id = @thread_id;
 
 -- name: GetKeptPending :one
 SELECT * FROM kept_pending WHERE thread_id = @thread_id;
+
+-- Unpushed code, one row per repository of an orb.
+-- name: ListKeptRepos :many
+SELECT * FROM kept_repos WHERE orb_id = @orb_id ORDER BY path;
+
+-- name: GetKeptRepo :one
+SELECT * FROM kept_repos WHERE id = @id;
+
+-- The code of a thread: its orb now, and the orbs it left behind with "continue in a new environment".
+-- name: ListThreadKeptRepos :many
+SELECT r.* FROM kept_repos AS r JOIN threads AS t ON t.id = @thread_id
+WHERE r.orb_id = t.orb_id OR r.orb_id IN (
+    SELECT o.from_orb_id FROM swap_ops AS o JOIN swap_op_threads AS st ON st.op_id = o.id
+    WHERE st.thread_id = @thread_id AND o.kind = 'renew' AND o.stage = 'done')
+ORDER BY r.saved_at DESC, r.path;
+
+-- name: UpsertKeptRepo :exec
+INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) VALUES (@id, @orb_id, @path, @tag, @meta, @saved_at)
+ON CONFLICT (orb_id, path) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL;
+
+-- name: SetKeptRepoRestored :exec
+UPDATE kept_repos SET restored_to = @restored_to, result = @result WHERE id = @id;
+
+-- name: DeleteKeptRepo :exec
+DELETE FROM kept_repos WHERE id = @id;
+
+-- name: ListKeptRepoPacks :many
+SELECT p.n, p.oid, b.id, b.size FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+WHERE p.repo_id = @repo_id ORDER BY p.n;
+
+-- name: AppendKeptRepoPack :exec
+INSERT INTO kept_repo_packs (repo_id, n, oid, blob_id)
+SELECT CAST(@repo_id AS TEXT), COALESCE(MAX(p.n) + 1, 0), sqlc.narg(oid), CAST(@blob_id AS TEXT)
+FROM kept_repo_packs AS p WHERE p.repo_id = @repo_id;
+
+-- name: DeleteKeptRepoPack :exec
+DELETE FROM kept_repo_packs WHERE repo_id = @repo_id AND n = @n;
+
+-- name: SetKeptCodePending :exec
+INSERT INTO kept_code_pending (orb_id, reason, since) VALUES (@orb_id, @reason, @since)
+ON CONFLICT (orb_id) DO UPDATE SET reason = excluded.reason WHERE reason <> excluded.reason;
+
+-- name: ClearKeptCodePending :exec
+DELETE FROM kept_code_pending WHERE orb_id = @orb_id;
+
+-- name: GetKeptCodePending :one
+SELECT * FROM kept_code_pending WHERE orb_id = @orb_id;
+
+-- Whether a project with a thread on this orb turned keeping off.
+-- name: KeepingCodeOff :one
+SELECT EXISTS (SELECT 1 FROM threads AS t JOIN projects AS p ON p.id = t.project_id WHERE t.orb_id = @orb_id AND p.keep_unpushed = 0) AS off;
+
+-- name: SetProjectKeepUnpushed :exec
+UPDATE projects SET keep_unpushed = @keep_unpushed, updated_at = @updated_at WHERE id = @id;
+
+-- name: ListProjectKeptRepos :many
+SELECT r.id, CAST(COALESCE((SELECT SUM(b.size) FROM kept_repo_packs AS k JOIN kept_blobs AS b ON b.id = k.blob_id WHERE k.repo_id = r.id), 0) AS INTEGER) AS bytes
+FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = @project_id;
+
+-- Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
+-- even when the old environment is deleted first.
+-- name: SweepKeptRepos :exec
+DELETE FROM kept_repos WHERE id IN (
+    SELECT r.id FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id
+    WHERE o.state = 'deleted' AND (r.restored_to IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
+        WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));

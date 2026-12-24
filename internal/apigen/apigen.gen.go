@@ -2879,6 +2879,33 @@ func (e KeptChangeStatus) Valid() bool {
 	}
 }
 
+// Defines values for KeptCodePending.
+const (
+	KeptCodePendingDiskFull    KeptCodePending = "disk_full"
+	KeptCodePendingFailed      KeptCodePending = "failed"
+	KeptCodePendingOutdated    KeptCodePending = "outdated"
+	KeptCodePendingSaving      KeptCodePending = "saving"
+	KeptCodePendingUnreachable KeptCodePending = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the KeptCodePending enum.
+func (e KeptCodePending) Valid() bool {
+	switch e {
+	case KeptCodePendingDiskFull:
+		return true
+	case KeptCodePendingFailed:
+		return true
+	case KeptCodePendingOutdated:
+		return true
+	case KeptCodePendingSaving:
+		return true
+	case KeptCodePendingUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for KeptRefKind.
 const (
 	KeptRefKindBranch   KeptRefKind = "branch"
@@ -14372,6 +14399,41 @@ type KeptChange struct {
 // KeptChangeStatus defines model for KeptChange.Status.
 type KeptChangeStatus string
 
+// KeptCode defines model for KeptCode.
+type KeptCode struct {
+	// Enabled 项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除
+	Enabled bool `json:"enabled"`
+
+	// Pending 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+	Pending *KeptCodePending `json:"pending,omitempty"`
+	Repos   []KeptCodeRepo   `json:"repos"`
+}
+
+// KeptCodePending 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+type KeptCodePending string
+
+// KeptCodeRepo defines model for KeptCodeRepo.
+type KeptCodeRepo struct {
+	Bytes int64 `json:"bytes"`
+
+	// Current 来自线程现在的环境；false 是换到新环境时留下的，可以放回
+	Current bool   `json:"current"`
+	ID      string `json:"id"`
+
+	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+	Repo   OrbKeepRepo        `json:"repo"`
+	Result *KeptRestoreResult `json:"result,omitempty"`
+
+	// SavedAt UTC 毫秒时间戳
+	SavedAt TimestampMs `json:"savedAt"`
+}
+
+// KeptCodeUsage defines model for KeptCodeUsage.
+type KeptCodeUsage struct {
+	Bytes int64 `json:"bytes"`
+	Repos int   `json:"repos"`
+}
+
 // KeptCommit defines model for KeptCommit.
 type KeptCommit struct {
 	Sha     string `json:"sha"`
@@ -19695,12 +19757,15 @@ type Project struct {
 	Icon *string `json:"icon,omitempty"`
 
 	// ID `prj_<ulid>`
-	ID           ProjectID `json:"id"`
-	Name         string    `json:"name"`
-	RepoURL      *string   `json:"repoUrl,omitempty"`
-	ResumeScript *string   `json:"resumeScript,omitempty"`
-	SetupScript  *string   `json:"setupScript,omitempty"`
-	ShallowClone bool      `json:"shallowClone"`
+	ID ProjectID `json:"id"`
+
+	// KeepUnpushed 每轮结束后保存没推送的代码（缺省 true）
+	KeepUnpushed bool    `json:"keepUnpushed"`
+	Name         string  `json:"name"`
+	RepoURL      *string `json:"repoUrl,omitempty"`
+	ResumeScript *string `json:"resumeScript,omitempty"`
+	SetupScript  *string `json:"setupScript,omitempty"`
+	ShallowClone bool    `json:"shallowClone"`
 
 	// Snapshots 是否为本项目建立并使用项目快照（M11a；缺省 true）
 	Snapshots bool `json:"snapshots"`
@@ -19859,7 +19924,10 @@ type ProjectPatch struct {
 	Icon *string `json:"icon,omitempty"`
 
 	// IfUpdatedAt 前置条件：项目当前的 `updatedAt` 与它不同（别处已改过）→ 409 `project_changed`，不写入；省略 = 不检查
-	IfUpdatedAt  *int64  `json:"ifUpdatedAt,omitempty"`
+	IfUpdatedAt *int64 `json:"ifUpdatedAt,omitempty"`
+
+	// KeepUnpushed 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除
+	KeepUnpushed *bool   `json:"keepUnpushed,omitempty"`
 	Name         *string `json:"name,omitempty"`
 	RepoURL      *string `json:"repoUrl,omitempty"`
 	ResumeScript *string `json:"resumeScript,omitempty"`
@@ -25613,6 +25681,9 @@ type GitRootQuery = string
 // `uncommitted` HEAD → 工作区；`commit` 单个提交（`<sha>^1` → `<sha>`，须带 `commit`）。
 type GitScopeQuery = GitScope
 
+// KeptIDPath defines model for KeptIdPath.
+type KeptIDPath = string
+
 // MemoryCandidateIDPath defines model for MemoryCandidateIdPath.
 type MemoryCandidateIDPath = string
 
@@ -27173,6 +27244,13 @@ type GetThreadPullJobLogParams struct {
 	Repo *ThreadPullRepoQuery `form:"repo,omitempty" json:"repo,omitempty"`
 }
 
+// RestoreThreadKeptCodeJSONBody defines parameters for RestoreThreadKeptCode.
+type RestoreThreadKeptCodeJSONBody struct {
+	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+	// `branch` 不动现在的工作区，放进新分支。
+	Mode KeptRestoreMode `json:"mode"`
+}
+
 // ListMainMessagesParams defines parameters for ListMainMessages.
 type ListMainMessagesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -27834,6 +27912,9 @@ type ForkThreadJSONRequestBody = ForkThreadRequest
 
 // PutThreadPullJSONRequestBody defines body for PutThreadPull for application/json ContentType.
 type PutThreadPullJSONRequestBody = ThreadPullPatch
+
+// RestoreThreadKeptCodeJSONRequestBody defines body for RestoreThreadKeptCode for application/json ContentType.
+type RestoreThreadKeptCodeJSONRequestBody RestoreThreadKeptCodeJSONBody
 
 // MountThreadLinkedRepoJSONRequestBody defines body for MountThreadLinkedRepo for application/json ContentType.
 type MountThreadLinkedRepoJSONRequestBody = MountLinkedRepoRequest
@@ -32556,6 +32637,12 @@ type ServerInterface interface {
 	// CreateGitHubTrigger 新建触发规则（项目未绑定 → 409 `github_not_bound`；`mention` 规则要求 Agent 已连接 → 409 `github_agent_required`）
 	// (POST /api/v1/projects/{id}/github/triggers)
 	CreateGitHubTrigger(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// DeleteProjectKeptCode 删除项目里全部没推送代码的留存
+	// (DELETE /api/v1/projects/{id}/kept-code)
+	DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
+	// GetProjectKeptCode 项目里没推送代码的留存用量
+	// (GET /api/v1/projects/{id}/kept-code)
+	GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
 	// ListProjectLinks 项目的关联项目（M53）
 	// (GET /api/v1/projects/{id}/links)
 	ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath)
@@ -33165,6 +33252,15 @@ type ServerInterface interface {
 	// GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
 	// (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
 	GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams)
+	// GetThreadKeptCode 没推送的代码的留存
+	// (GET /api/v1/threads/{id}/kept-code)
+	GetThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DeleteThreadKeptCode 删除一份没推送代码的留存
+	// (DELETE /api/v1/threads/{id}/kept-code/{keptId})
+	DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath)
+	// RestoreThreadKeptCode 把留存的代码放回线程现在的环境
+	// (POST /api/v1/threads/{id}/kept-code/{keptId}/restore)
+	RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath)
 	// MountThreadLinkedRepo 给线程的 orb 挂载一个关联项目的仓库（M53）
 	// (POST /api/v1/threads/{id}/linked-repos)
 	MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -35730,6 +35826,18 @@ func (_ Unimplemented) CreateGitHubTrigger(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// DeleteProjectKeptCode 删除项目里全部没推送代码的留存
+// (DELETE /api/v1/projects/{id}/kept-code)
+func (_ Unimplemented) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProjectKeptCode 项目里没推送代码的留存用量
+// (GET /api/v1/projects/{id}/kept-code)
+func (_ Unimplemented) GetProjectKeptCode(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListProjectLinks 项目的关联项目（M53）
 // (GET /api/v1/projects/{id}/links)
 func (_ Unimplemented) ListProjectLinks(w http.ResponseWriter, r *http.Request, id ProjectIDPath) {
@@ -36945,6 +37053,24 @@ func (_ Unimplemented) PutThreadPull(w http.ResponseWriter, r *http.Request, id 
 // GetThreadPullJobLog 关联 PR 头提交上一个 Actions job 的日志末尾（至多 60 行、16 KiB）
 // (GET /api/v1/threads/{id}/github/pulls/{number}/jobs/{jobId}/log)
 func (_ Unimplemented) GetThreadPullJobLog(w http.ResponseWriter, r *http.Request, id ThreadIDPath, number GitHubNumberPath, jobID int64, params GetThreadPullJobLogParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadKeptCode 没推送的代码的留存
+// (GET /api/v1/threads/{id}/kept-code)
+func (_ Unimplemented) GetThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteThreadKeptCode 删除一份没推送代码的留存
+// (DELETE /api/v1/threads/{id}/kept-code/{keptId})
+func (_ Unimplemented) DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreThreadKeptCode 把留存的代码放回线程现在的环境
+// (POST /api/v1/threads/{id}/kept-code/{keptId}/restore)
+func (_ Unimplemented) RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request, id ThreadIDPath, keptID KeptIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -48997,6 +49123,58 @@ func (siw *ServerInterfaceWrapper) CreateGitHubTrigger(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteProjectKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) DeleteProjectKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteProjectKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProjectKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) GetProjectKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ProjectIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProjectKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListProjectLinks operation middleware
 func (siw *ServerInterfaceWrapper) ListProjectLinks(w http.ResponseWriter, r *http.Request) {
 
@@ -55438,6 +55616,102 @@ func (siw *ServerInterfaceWrapper) GetThreadPullJobLog(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadKeptCode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) DeleteThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "keptId" -------------
+	var keptID KeptIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keptId", chi.URLParam(r, "keptId"), &keptID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keptId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteThreadKeptCode(w, r, id, keptID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreThreadKeptCode operation middleware
+func (siw *ServerInterfaceWrapper) RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "keptId" -------------
+	var keptID KeptIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "keptId", chi.URLParam(r, "keptId"), &keptID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keptId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreThreadKeptCode(w, r, id, keptID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // MountThreadLinkedRepo operation middleware
 func (siw *ServerInterfaceWrapper) MountThreadLinkedRepo(w http.ResponseWriter, r *http.Request) {
 
@@ -56828,6 +57102,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/projects/{id}/repo/blob", wrapper.GetProjectRepoBlob)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/projects/{id}/kept-code", wrapper.DeleteProjectKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/projects/{id}/kept-code", wrapper.GetProjectKeptCode)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/projects/{id}/snapshots", wrapper.DeleteProjectSnapshots)
 	})
 	r.Group(func(r chi.Router) {
@@ -56991,6 +57271,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files/btw", wrapper.ListThreadKeptBtw)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/kept-code", wrapper.GetThreadKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/kept-code/{keptId}", wrapper.DeleteThreadKeptCode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/kept-code/{keptId}/restore", wrapper.RestoreThreadKeptCode)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies", wrapper.ListThreadConfigCopies)

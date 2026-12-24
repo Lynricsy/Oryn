@@ -1041,6 +1041,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/kept-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 项目里没推送代码的留存用量 */
+        get: operations["getProjectKeptCode"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除项目里全部没推送代码的留存
+         * @description 开着 `Project.keepUnpushed` 时，之后的每轮结束仍会重新存。
+         */
+        delete: operations["deleteProjectKeptCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/snapshots": {
         parameters: {
             query?: never;
@@ -1986,6 +2009,74 @@ export interface paths {
         get: operations["listThreadKeptBtw"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 没推送的代码的留存
+         * @description 每轮结束后控制面存一份各仓库里没推送的提交、stash、暂存与未提交的改动（含未跟踪文件，不含 .gitignore 忽略的），加密，
+         *     只保留最近一轮的样子，全部推送之后删掉。环境丢失、换到新环境之后，来自原环境的几份一并列出。
+         */
+        get: operations["getThreadKeptCode"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code/{keptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除一份没推送代码的留存 */
+        delete: operations["deleteThreadKeptCode"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/kept-code/{keptId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 把留存的代码放回线程现在的环境
+         * @description 换到新环境时已经用 `auto` 试过一次；有冲突的在这里选。放回之后告诉 agent。
+         *     错误：这一份就来自现在的环境 → 409 `not_restorable`；它依赖的提交在远端已经取不到 → 409 `keep_base_missing`；
+         *     环境没有就绪 → 503 `orb_unavailable`。
+         */
+        post: operations["restoreThreadKeptCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11797,6 +11888,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             updatedAt: components["schemas"]["TimestampMs"];
             archivedAt?: components["schemas"]["TimestampMs"];
+            /** @description 每轮结束后保存没推送的代码（缺省 true） */
+            keepUnpushed: boolean;
             /** @description 是否为本项目建立并使用项目快照（M11a；缺省 true） */
             snapshots: boolean;
             /** @description 预热池里为本项目常备的 orb 数（M11a；缺省 0 = 不预热） */
@@ -11913,6 +12006,8 @@ export interface components {
             /** @description 默认浏览器 Profile（`bpf_…`）；空串表示清除。不存在 → 404 `profile_not_found` */
             defaultBrowserProfileId?: string;
             archived?: boolean;
+            /** @description 每轮结束后保存没推送的代码。关闭后不再新存，已有的保留，用 `DELETE projects/{id}/kept-code` 删除 */
+            keepUnpushed?: boolean;
             /** @description 项目快照开关（M11a） */
             snapshots?: boolean;
             /** @description 预热 orb 数（M11a）；越界 → 400 `invalid_request` */
@@ -22552,6 +22647,31 @@ export interface components {
              */
             pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
         };
+        KeptCode: {
+            /** @description 项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除 */
+            enabled: boolean;
+            repos: components["schemas"]["KeptCodeRepo"][];
+            /**
+             * @description 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
+             * @enum {string}
+             */
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
+        };
+        KeptCodeRepo: {
+            id: string;
+            /** @description 来自线程现在的环境；false 是换到新环境时留下的，可以放回 */
+            current: boolean;
+            savedAt: components["schemas"]["TimestampMs"];
+            /** Format: int64 */
+            bytes: number;
+            repo: components["schemas"]["OrbKeepRepo"];
+            result?: components["schemas"]["KeptRestoreResult"];
+        };
+        KeptCodeUsage: {
+            repos: number;
+            /** Format: int64 */
+            bytes: number;
+        };
         KeptBtwHistory: {
             records: {
                 [key: string]: unknown;
@@ -23712,6 +23832,7 @@ export interface components {
         WorkItemRefPath: string;
         ProviderIdPath: components["schemas"]["ProviderId"];
         ConfigCopyIdPath: string;
+        KeptIdPath: string;
         ThreadIdPath: components["schemas"]["ThreadId"];
         /** @description 写作块所在助手消息的转录条目 id */
         DraftEntryIdPath: string;
@@ -25312,6 +25433,50 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getProjectKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCodeUsage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProjectKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listProjectSnapshots: {
         parameters: {
             query?: never;
@@ -26700,6 +26865,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeptBtwHistory"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 留存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCode"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreThreadKeptCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                keptId: components["parameters"]["KeptIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    mode: components["schemas"]["KeptRestoreMode"];
+                };
+            };
+        };
+        responses: {
+            /** @description 放回的结果，或需要选择 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptRestoreResult"];
                 };
             };
             default: components["responses"]["Error"];

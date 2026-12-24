@@ -48,6 +48,29 @@ type blobs struct {
 	st  *store.Store
 	box Sealer
 	dir string
+	// room 确认再写 n 字节后数据盘仍有留空。
+	room func(n int64) error
+}
+
+// roomEvery 是写大文件途中每隔多少字节再看一次留空：长度事先不一定知道。
+const roomEvery = 64 << 20
+
+type roomReader struct {
+	r    io.Reader
+	room func(n int64) error
+	left int64
+}
+
+func (r *roomReader) Read(b []byte) (int, error) {
+	if r.left <= 0 {
+		if err := r.room(roomEvery); err != nil {
+			return 0, err
+		}
+		r.left = roomEvery
+	}
+	n, err := r.r.Read(b)
+	r.left -= int64(n)
+	return n, err
 }
 
 // blob 是写好、还没登记进库的一块：insert 与引用它的行同一事务。
@@ -98,7 +121,7 @@ func (b *blobs) writeFile(id string, r io.Reader) (n int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	if n, err = io.Copy(w, r); err != nil {
+	if n, err = io.Copy(w, &roomReader{r: r, room: b.room}); err != nil {
 		return 0, err
 	}
 	if err := errors.Join(w.Close(), f.Sync(), f.Close()); err != nil {
