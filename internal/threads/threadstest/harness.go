@@ -1123,6 +1123,11 @@ func (o *Orbs) Commands(threadID string) []string {
 	return append([]string(nil), o.commands[threadID]...)
 }
 
+// LinkDown 只发出一次 link_down 事件，连接与 agent 照旧：旧连接的断开晚于新连接接上才处理时，线程服务看到的就是这样。
+func (o *Orbs) LinkDown(orbID string) {
+	o.emit(threads.OrbEvent{OrbID: orbID, Kind: threads.OrbEventLinkDown})
+}
+
 // Kick 关闭 orb 的 link。
 func (o *Orbs) Kick(orbID, _ string) {
 	o.mu.Lock()
@@ -1509,8 +1514,7 @@ func (d *Orbd) agentStart(p apigen.LinkCtlAgentStartParams) (any, error) {
 	}
 	if a := d.agents[p.ThreadID]; a != nil {
 		d.mu.Unlock()
-		// 幂等：已在运行
-		_ = d.ctl.Notify("agent.status", apigen.LinkCtlAgentStatusParams{ThreadID: p.ThreadID, Status: "ready"})
+		// 幂等：已在运行。与真实 orbd 一样不重报 ready（它每条 agent 流只报一次）
 		return apigen.LinkCtlAgentStartResult{Pid: a.cmd.Process.Pid, Variant: a.variant}, nil
 	}
 	dir := d.resolve(p.SessionDir)

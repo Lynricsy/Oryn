@@ -149,6 +149,8 @@ type OrbEvent struct {
 	// Seq 是该次状态变化写入的 orb_events.id（单调）；非状态事件为当时已知的最大值。
 	// 事件在事务提交后才发出、可能乱序到达：Seq 小于已应用值的状态事件是过时的。
 	Seq int64
+	// Link 是 link_up / link_down 所指连接的代次（见 link.Gen；0 = 没有标明）。
+	Link uint64
 }
 
 // Orbs 是线程服务依赖的 orb 生命周期接口（契约 §2.1，由 internal/orbs.Service 经薄适配实现）。

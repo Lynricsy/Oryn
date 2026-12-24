@@ -21,6 +21,7 @@ import (
 type agentLink struct {
 	f       *fixture
 	orb     string
+	gen     uint64 // 连接的代次；0 = 不标明
 	cp, odd *link.Session
 }
 
@@ -47,7 +48,7 @@ func (l *agentLink) open(th *thread, proc string, cmdRx uint64) (*link.Stream, <
 			return
 		}
 		defer st.Close()
-		l.f.s.onAgentStream(l.f.ctx, l.orb, st.Header, st)
+		l.f.s.onAgentStream(link.WithGen(l.f.ctx, l.gen), l.orb, st.Header, st)
 	}()
 	st, err := l.odd.Open(l.f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id, Proc: proc, CmdRx: cmdRx})
 	require.NoError(l.f.t, err)

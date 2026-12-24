@@ -506,6 +506,10 @@ type thread struct {
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
+	// linkOrb、linkSeen、linkGone：在 linkOrb 这台 orb 上，送来过 agent 流或 agent.status 的最新连接的代次，以及已处理过断开的
+	// 最新连接的代次。各连接的事件由不同的 goroutine 送达，旧连接的可以晚于新连接的到（见 linkStaleLocked）。
+	linkOrb            string
+	linkSeen, linkGone uint64
 	// gapUI 是 agent 流丢帧（onFramesLost）时实时缓冲里仍待答的请求 id（含 PlanRequestID）：gap 只是帧不连续，同一进程会在新流上重放
 	// 仍待答的交互，因此不立即对它们发 InputResolved；gap 之后第一份成功的 get_state 应答到达时（重放帧必然先于它）
 	// 对没有重现的发 InputResolved（reconcileGapUILocked）；实时缓冲真正丢弃（resetLiveLocked）时一并解决。
@@ -1475,7 +1479,12 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 				restore = append(restore, t)
 			}
 		case ev.Kind == OrbEventLinkDown:
-			// agent 仍在 orbd 中运行；重连后 agent.start 会重新上报 ready
+			// agent 仍在 orbd 中运行；orbd 在新连接的 agent 流上重报 ready（每条流一次）。新连接已经接上时，这是旧连接迟到的
+			// 断开：照它改回 starting 就再也等不到 ready
+			if t.linkStaleLocked(ev.OrbID, ev.Link) {
+				break
+			}
+			t.linkGone = max(t.linkGone, ev.Link)
 			if t.agentStatus == apigen.AgentStatusReady {
 				s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 			}

@@ -319,6 +319,7 @@ func (s *Service) attach(orb db.Orb, sess *link.Session, remote string, recheck 
 	s.mu.Lock()
 	s.linkGen++
 	l.gen = s.linkGen
+	l.streamCtx = link.WithGen(l.streamCtx, l.gen)
 	s.linkUps[orb.ID] = l.gen
 	old := s.links[orb.ID]
 	s.links[orb.ID] = l
@@ -470,7 +471,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 	s.hmu.RUnlock()
 	switch {
 	case fn != nil:
-		fn(ctx, l.orbID, params)
+		fn(link.WithGen(ctx, l.gen), l.orbID, params)
 	case method == string(apigen.MethodHello), method == string(apigen.MethodMetricsSample),
 		method == string(apigen.MethodSetupLog), method == string(apigen.MethodSetupResult),
 		method == string(apigen.MethodServicesState), method == string(apigen.MethodDesktopState):
@@ -537,7 +538,7 @@ func (s *Service) onHello(l *orbLink) {
 	if orb.State == StateConnecting {
 		s.runPhase(l)
 	}
-	s.emitInfo(ctx, EventLinkUp, orb)
+	s.emitLink(ctx, EventLinkUp, orb, l.gen)
 }
 
 // unconfiguredReason 是 ready 的 orb 因 orbd 重启过、尚未配置（hello 的 configured = false）而退回 connecting 的事件原因。
@@ -856,7 +857,10 @@ func (s *Service) onLinkDown(l *orbLink) {
 	if err != nil {
 		return
 	}
-	s.emitInfo(ctx, EventLinkDown, orb)
+	if fn := s.hookLinkDown.Load(); fn != nil {
+		(*fn)(l.orbID)
+	}
+	s.emitLink(ctx, EventLinkDown, orb, l.gen)
 	if l.runner {
 		s.armRunnerOffline(l.orbID)
 	}
