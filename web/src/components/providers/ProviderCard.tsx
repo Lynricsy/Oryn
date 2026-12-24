@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { api, type Schemas, unwrap } from "../../api/client";
+import { api, type Orb, type Schemas, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import { lostReasonKey } from "../../lib/env-banner";
@@ -23,6 +23,8 @@ import {
 	formatUptime,
 	withUnlimitedCount,
 } from "../../lib/format";
+import { useIndex } from "../../state/stores";
+import { confirmDeleteKept } from "../thread/kept-orbs";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
@@ -365,8 +367,11 @@ function OrbRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const lostKey = lostReasonKey(orb.failureReason ?? "");
+	const { kept } = orb;
+	const keptTitle = useIndex((s) => s.threads[kept?.threadIds[0] ?? ""]?.title);
 	const primaryTitle =
 		orb.threadTitles[0] ||
+		keptTitle ||
 		orb.projectName ||
 		t("providers.overview.orbs.untitled");
 	const threadId = orb.threadIds[0];
@@ -405,6 +410,16 @@ function OrbRow({
 						</span>
 						<Badge tone={orbStateTone(orb.state)}>{stateLabel}</Badge>
 						{orb.pool && <PoolBadge pool={orb.pool} />}
+						{kept && (
+							<span title={t("keptOrb.hint")}>
+								<Badge>
+									{t("keptOrb.badge")}
+									{kept.diskUsedMB !== undefined &&
+										!sample &&
+										` · ${formatMemoryMB(kept.diskUsedMB)}`}
+								</Badge>
+							</span>
+						)}
 						{orb.box && (
 							<Badge icon="hardDrives">
 								{t("providers.overview.orbs.boxBadge")}
@@ -845,13 +860,25 @@ export function ProviderCard({
 		op: "freeze" | "stop" | "resume" | "delete",
 	) => {
 		if (op === "delete") {
-			const ok = await confirmAction({
-				title: t("providers.overview.orbs.deleteConfirm", {
-					id: shortId(orb.id),
-				}),
-				action: t("common.delete"),
-				danger: true,
-			});
+			let full: Orb;
+			try {
+				full = await unwrap(
+					api.GET("/api/v1/orbs/{id}", { params: { path: { id: orb.id } } }),
+				);
+			} catch (e) {
+				setActionError(e);
+				return;
+			}
+			const ok = full.kept
+				? await confirmDeleteKept(full, t)
+				: await confirmAction({
+						title: t("providers.overview.orbs.deleteConfirm", {
+							id: shortId(orb.id),
+						}),
+						body: full.missing ? t("keptOrb.deleteBodyMissing") : undefined,
+						action: t("common.delete"),
+						danger: true,
+					});
 			if (!ok) return;
 		}
 		setBusyOrbId(orb.id);

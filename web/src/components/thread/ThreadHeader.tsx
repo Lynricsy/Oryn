@@ -21,7 +21,7 @@ import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import { host } from "../../lib/host";
 import { isDark, markHex } from "../../lib/native-header";
 import { openInAppUrl } from "../../lib/open-in-app";
-import { swapBlock } from "../../lib/orb-swap";
+import { swapBlock, threadOrbNow } from "../../lib/orb-swap";
 import { useRail, useRailActions } from "../../lib/rail";
 import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
@@ -546,7 +546,11 @@ export function useThreadActions(threadId: string): {
 				if (
 					!(await confirmAction({
 						title: t("thread.deleteConfirm"),
-						body: t("thread.deleteConfirmBody"),
+						body: t(
+							threadOrbNow(threadId)?.missing
+								? "thread.deleteConfirmBodyMissing"
+								: "thread.deleteConfirmBody",
+						),
 						action: t("common.delete"),
 						danger: true,
 					}))

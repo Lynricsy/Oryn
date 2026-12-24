@@ -323,6 +323,8 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 - **确认不在**：有记录、数据目录就是原来那个、容器和文件都没有。线程显示「这个环境已经找不到了」，不自动新建。provider 没有权限读 Docker 数据目录时，原因里会写明没有检查残留文件；要检查就让它以 root 运行。
 - **容器损坏（`docker ps` 显示 `Dead`）**：先把里面的改动复制到新容器并核对，磁盘至少留出 `repos.min_free_gb`（缺省 2 GB）。放不下就停下等空间，原容器不动；中途重启会接着复制。完成后原容器改名为 `<orb id>-dead-<编号>`，保留 7 天后由 provider 删除，线程页写着名字与期限。需要早点腾出空间时，确认文件齐全后自己 `docker rm`。
 
+**在新环境继续**：丢失或一直查不到时，线程页有「在新环境继续」。它新建一台 orb、重新克隆仓库、跑 setup，并把对话写回去；没推送的提交、未提交的改动和环境里的其它文件不会跟过来。原来的 orb **不会自动删除**，也没有保留期限，因为里面可能有唯一的数据：线程页的信息面板和「环境」页都会列出它、原因和最后占用的大小，确认不要时在那里删除。新环境用的 orb 镜像要和这一版一起升级，旧镜像会报「镜像太旧」。
+
 不要在 orb 还要用的时候清空 Docker 数据目录或 provider 状态目录。换了数据目录之后，把原来的目录挂回去即可恢复。
 
 **从 0.3.x 升级**：先升级所有 provider，再升级 `orynd`。
@@ -605,7 +607,7 @@ coordinator:
 
 `dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/` 下的覆盖层（`overlay-space.yml`、`overlay-web.yml`、受限主线的 `overlay.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、生图结果所在的 `tmp/`）、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
 
-每个协调 orb 有自己的 HOME：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
+每个协调 orb 有自己的 HOME（不见了时，下次拉起会先按数据库里的记录写回各对话的会话与图片，写不成就不启动、稍后重试；HOME 里的其它文件写不回来）：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
 
 ### 专用账号（root 部署）
 

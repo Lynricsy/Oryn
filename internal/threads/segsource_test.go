@@ -266,6 +266,11 @@ func TestStopTurnUnseenInput(t *testing.T) {
 			g.begin(1)
 			g.steer(2)
 		},
+		"没见到输入模型就开始回复": func(g *stopFixture) {
+			g.frame(`{"type":"agent_start"}`)
+			g.frame(`{"type":"message_start","message":{"role":"assistant","content":[],"timestamp":1}}`)
+			g.steer(2)
+		},
 		"库里是静止、agent 其实在跑": func(g *stopFixture) {
 			g.s.refreshState(g.th)
 			g.respond(g.th, g.next(`"get_state"`), true, streaming)

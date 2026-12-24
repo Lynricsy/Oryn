@@ -3,6 +3,7 @@ package orbs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -97,6 +98,9 @@ func (s *Service) Recheck(ctx context.Context, orbID string) error {
 		return err
 	}
 	if orb.State == StateFailed && orb.LostAt != nil {
+		if err := s.notSwapping(ctx, orbID); err != nil {
+			return err
+		}
 		_, _, err := s.transitionThen(ctx, orbID, StateFailed, StateWaking, map[string]any{"reason": "recheck"}, s.spawnIn)
 		return err
 	}
@@ -104,6 +108,42 @@ func (s *Service) Recheck(ctx context.Context, orbID string) error {
 		return s.jobs.RetryNow(ctx, orb.ProviderID, orbID)
 	}
 	return s.Wake(ctx, orbID)
+}
+
+// ErrNotMissing 表示 orb 的机器没有不见：不能放弃它。
+var ErrNotMissing = errors.New("orbs: the machine of this orb is not missing")
+
+// GiveUp 停止等待一台不见了的 orb：主人决定在新环境继续。暂时查不到的也进入 failed 并记下原因，不再自动重试；机器和它的
+// 文件都不动，之后可以重新查找（Recheck）。已经判定不在的不变；机器已经回来时返回 ErrNotMissing。
+func (s *Service) GiveUp(ctx context.Context, orbID string) error {
+	for {
+		orb, err := s.Get(ctx, orbID)
+		if err != nil {
+			return err
+		}
+		m, err := Missing(ctx, s.st.Q, orb)
+		if err != nil {
+			return err
+		}
+		if m == nil {
+			return fmt.Errorf("%w: orb %s is %s", ErrNotMissing, orbID, orb.State)
+		}
+		if orb.State == StateFailed {
+			return nil
+		}
+		msg := m.Reason + ": " + m.Detail
+		ch, err := s.transitionTx(ctx, orbID, orb.State, StateFailed, map[string]any{"reason": jobs.LostPrefix + msg}, transitionOpts{lost: msg,
+			then: func(t *txn) error {
+				return t.q.CancelQueuedSpawns(t.ctx, db.CancelQueuedSpawnsParams{Reason: "the owner continued in a new environment", FinishedAt: &t.now, OrbID: &orbID})
+			}})
+		if err != nil {
+			return err
+		}
+		if ch != nil {
+			s.publish(ch)
+			return nil
+		}
+	}
 }
 
 // lostReason 返回失败的任务里 provider 给出的「机器不在了」的原因；别的失败返回空。

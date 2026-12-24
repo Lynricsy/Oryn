@@ -25,6 +25,7 @@ import (
 //	rollback：quiesce → create_orb（唤醒保留的旧 orb，不新建）→ probe → rebind → done
 //	transfer：quiesce → export → create_orb → import → probe → rebind → done（目标在另一个 provider）
 //	restore： create_orb → import → probe → rebind → done（来源 orb 已被回收删除，线程挂在工作区归档上）
+//	renew：   create_orb → import → probe → rebind → done（来源 orb 的机器不见了，从记录写回会话，见 renew.go）
 //
 // 任何一步失败（failSwap）：删掉新建的目标 orb（回滚则把旧 orb 重新冻结），线程留在来源 orb，暂持的输入放回；来源 orb
 // 任何时候都不删。改绑（rebind）在一个事务里：线程 CAS、公开分享复制、阶段写 done，并经 ProfileHandOver 移交 Profile 租约
@@ -37,6 +38,7 @@ const (
 	SwapKindRollback = "rollback"
 	SwapKindTransfer = "transfer"
 	SwapKindRestore  = "restore"
+	SwapKindRenew    = "renew"
 
 	SwapStageQuiesce   = "quiesce"
 	SwapStageSnapshot  = "snapshot"
@@ -84,6 +86,8 @@ const (
 	SwapFailIncomplete       = "incomplete"    // 来源有内容不能完整保存，或保存期间又有变化
 	SwapFailOrbdOutdated     = "orbd_outdated" // 来源 orb 的 orbd 太旧，也没能由控制面自带的代为保存
 	SwapFailUntrustedProfile = "untrusted_profile"
+	// SwapFailFound：主人选择在新环境继续时，原来的环境恰好回来了，线程留在那里。
+	SwapFailFound = "found"
 	// SwapFailNoProvider：目标 provider 已停用或删除，恢复时也没有可用的默认 provider。
 	SwapFailNoProvider = "no_provider"
 )
@@ -240,6 +244,12 @@ var swapStages = map[string][]string{
 	SwapKindRollback: {SwapStageQuiesce, SwapStageCreateOrb, SwapStageProbe, SwapStageRebind},
 	SwapKindTransfer: {SwapStageQuiesce, SwapStageExport, SwapStageCreateOrb, SwapStageImport, SwapStageProbe, SwapStageRebind},
 	SwapKindRestore:  {SwapStageCreateOrb, SwapStageImport, SwapStageProbe, SwapStageRebind},
+	SwapKindRenew:    {SwapStageCreateOrb, SwapStageImport, SwapStageProbe, SwapStageRebind},
+}
+
+// importsWorkspace 报告这种搬迁的目标是否要在 setup 之后、resume 之前停下来等导入（同 OrbWorkspaceHold 的 target）。
+func importsWorkspace(kind string) bool {
+	return kind == SwapKindTransfer || kind == SwapKindRestore || kind == SwapKindRenew
 }
 
 func knownSwap(kind, stage string) bool { return slices.Contains(swapStages[kind], stage) }
@@ -288,6 +298,8 @@ type OrbSwapState struct {
 	Rollback *OrbRollback
 	// Resize 是 agent 换配置的申请（见 resize.go）
 	Resize *apigen.OrbResize
+	// Kept 非空表示它是换走时机器不见了的旧 orb，保留到主人删除（见 renew.go）
+	Kept *apigen.OrbKept
 }
 
 // SwapStates 批量返回 orbIDs 的 Orb.swap / Orb.rollback 数据源；两者都没有的 orb 不在结果里。
@@ -355,6 +367,15 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 		if want[*op.ToOrbID] {
 			last[*op.ToOrbID] = op
 		}
+		if from := *op.FromOrbID; want[from] && deref(op.RetainUntil) == keptUntilDeleted {
+			kept, err := s.keptView(ctx, op)
+			if err != nil {
+				return nil, err
+			}
+			st := out[from]
+			st.Kept = kept
+			out[from] = st
+		}
 	}
 	for to, op := range last {
 		ok, err := s.rollbackOK(ctx, op)
@@ -408,7 +429,7 @@ func (s *Service) rollbackCandidate(ctx context.Context, orbID string) (db.SwapO
 // rollbackOK 报告目标最近一次完成的搬迁 op（from_released_at 为空）能否回滚：是快照热换或跨 provider 热换、仍在保留期内、
 // 旧 orb 未删除。
 func (s *Service) rollbackOK(ctx context.Context, op db.SwapOp) (bool, error) {
-	if (op.Kind != SwapKindSnapshot && op.Kind != SwapKindTransfer) || op.RetainUntil == nil || *op.RetainUntil <= s.now() {
+	if (op.Kind != SwapKindSnapshot && op.Kind != SwapKindTransfer) || op.RetainUntil == nil || *op.RetainUntil <= s.now() || *op.RetainUntil == keptUntilDeleted {
 		return false, nil
 	}
 	old, err := s.st.Reader().GetOrb(ctx, *op.FromOrbID)
@@ -444,7 +465,7 @@ func SwapToAPI(v OrbSwap) apigen.OrbSwap {
 
 // ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap、rollback 与 resize。
 func ApplySwapState(v *apigen.Orb, st OrbSwapState) {
-	v.Swap, v.Rollback, v.Resize = nil, nil, st.Resize
+	v.Swap, v.Rollback, v.Resize, v.Kept = nil, nil, st.Resize, st.Kept
 	if st.Swap != nil {
 		sw := SwapToAPI(*st.Swap)
 		v.Swap = &sw
@@ -743,6 +764,13 @@ func (s *Service) retainSweep(ctx context.Context) {
 		if slices.Contains(active, from) {
 			continue
 		}
+		// 换过去的 orb 不见了：旧 orb 可能是最后一份，等主人决定（重新查找或在新环境继续）
+		if to, err := s.st.Q.GetOrb(ctx, deref(op.ToOrbID)); err != nil {
+			slog.Warn("threads: 读取换过去的 orb 失败，暂不回收旧 orb", "op", op.ID, "orb", from, "err", err)
+			continue
+		} else if m, err := orbs.Missing(ctx, s.st.Q, to); err != nil || m != nil {
+			continue
+		}
 		if _, err := s.orbs.DeleteUnused(ctx, from, ""); err != nil && !errors.Is(err, orbs.ErrNotFound) {
 			slog.Warn("threads: 回收旧 orb 失败", "op", op.ID, "orb", from, "err", err)
 			continue
@@ -817,7 +845,11 @@ func (s *Service) runSwap(ctx context.Context, id string) {
 		case SwapStageExport:
 			step = s.swapExport(ctx, op)
 		case SwapStageImport:
-			step = s.swapImport(ctx, op)
+			if op.Kind == SwapKindRenew {
+				step = s.renewImport(ctx, op)
+			} else {
+				step = s.swapImport(ctx, op)
+			}
 		case SwapStageCreateOrb:
 			step = s.swapCreateOrb(ctx, op)
 		case SwapStageProbe:
@@ -909,7 +941,12 @@ func (s *Service) swapQuiesce(ctx context.Context, op db.SwapOp) error {
 		if err != nil {
 			return err
 		}
-		if o.State == orbs.StateFrozen || o.State == orbs.StateStopped {
+		missing, err := orbs.Missing(ctx, s.st.Q, o)
+		if err != nil {
+			return err
+		}
+		// 机器不见了的（回滚走它）同样没有东西在跑
+		if o.State == orbs.StateFrozen || o.State == orbs.StateStopped || missing != nil {
 			if commit() {
 				s.publishOrbs(ctx, from, deref(op.ToOrbID))
 				return nil
@@ -957,6 +994,11 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 			slog.Warn("threads: 保存之后让来源 orb 停机失败", "op", op.ID, "orb", from, "err", err)
 		}
 	}
+	if op.Kind == SwapKindRenew {
+		if err := s.renewGiveUp(ctx, from); err != nil {
+			return err
+		}
+	}
 	if to == "" && op.Kind == SwapKindSnapshot {
 		// 升级前的行或没走 CreateParams.SwapOp 的目标：按快照 id 找回未绑定的那台
 		if o, err := s.st.Q.FindUnboundSnapshotOrb(ctx, deref(op.SnapshotID)); err == nil {
@@ -973,6 +1015,13 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 				return err
 			}
 			req, notices = r, n
+		case SwapKindRenew:
+			src, err := s.st.Q.GetOrb(ctx, from)
+			if err != nil {
+				return err
+			}
+			req = OrbCreate{ProviderID: op.TargetProvider, Type: op.TargetType, ProjectID: deref(src.ProjectID),
+				GithubIdentity: src.GithubIdentity, Automation: src.Automation, Untrusted: src.Untrusted, SwapOp: op.ID}
 		default:
 			src, err := s.st.Q.GetOrb(ctx, from)
 			if err != nil {
@@ -1017,7 +1066,7 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 	}
 	op.ToOrbID = &to
 	next := SwapStageProbe
-	if op.Kind == SwapKindTransfer || op.Kind == SwapKindRestore {
+	if importsWorkspace(op.Kind) {
 		next = SwapStageImport
 	}
 	return s.advanceSwap(ctx, op, next)
@@ -1027,7 +1076,7 @@ func (s *Service) swapCreateOrb(ctx context.Context, op db.SwapOp) error {
 // 跨 provider 热换与恢复在导入完成之前，等的是目标跑完 setup、停下来等导入（orbs.AwaitingImport）。
 func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) error {
 	woke := false
-	importing := (op.Kind == SwapKindTransfer || op.Kind == SwapKindRestore) && op.Stage != SwapStageProbe
+	importing := importsWorkspace(op.Kind) && op.Stage != SwapStageProbe
 	for {
 		if importing && s.orbs.AwaitingImport(to) {
 			return nil
@@ -1094,14 +1143,11 @@ func (s *Service) swapProbe(ctx context.Context, op db.SwapOp) error {
 		if err != nil {
 			return err
 		}
-		cs, err := s.st.Q.ListEntryCursors(ctx, id)
+		cs, err := s.swapCursors(ctx, op.Kind, id)
 		if err != nil {
 			return err
 		}
-		pt := apigen.LinkCtlSwapProbeThread{ThreadID: id, SessionDir: row.SessionDir, Cwd: row.Cwd, Cursors: make([]apigen.LinkCtlEntryCursor, 0, len(cs))}
-		for _, c := range cs {
-			pt.Cursors = append(pt.Cursors, apigen.LinkCtlEntryCursor{File: c.File, Offset: c.ByteOffset})
-		}
+		pt := apigen.LinkCtlSwapProbeThread{ThreadID: id, SessionDir: row.SessionDir, Cwd: row.Cwd, Cursors: cs}
 		list = append(list, pt)
 	}
 	if len(list) > 0 {
@@ -1161,6 +1207,15 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 	if op.Kind == SwapKindSnapshot || op.Kind == SwapKindTransfer {
 		retain = now + s.cfg.Swap.RetainOld.Milliseconds()
 	}
+	src, err := s.st.Q.GetOrb(ctx, from)
+	if err != nil {
+		return err
+	}
+	if missing, err := orbs.Missing(ctx, s.st.Q, src); err != nil {
+		return err
+	} else if missing != nil {
+		retain = keptUntilDeleted
+	}
 	var moved []db.Thread
 	inTx := func(q *db.Queries) error {
 		cur, err := q.ListThreadsByOrb(ctx, &from)
@@ -1179,7 +1234,14 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 		if n != int64(len(cur)) {
 			return fmt.Errorf("%w: rebound %d of %d threads", errThreadsChanged, n, len(cur))
 		}
-		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from}); err != nil {
+		if op.Kind == SwapKindRenew { // 放回去的附件已经登记过
+			if err = renewCursorsTx(ctx, q, cur); err == nil {
+				err = q.KeepRetainedFor(ctx, db.KeepRetainedForParams{Keep: &retain, Now: now, ToOrb: from})
+			}
+		} else {
+			err = q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from})
+		}
+		if err != nil {
 			return err
 		}
 		shares, err := q.ListPortalSharesByOrb(ctx, from)
@@ -1241,7 +1303,7 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 	s.rebound(ctx, to, moved)
 	s.orbs.OpenWrites(from, true)
 	s.publishOrbs(ctx, from, to)
-	if op.Kind != SwapKindTransfer { // 跨 provider 的来源保存之后就停机了
+	if retain != keptUntilDeleted && op.Kind != SwapKindTransfer { // 不见了的本就没在跑；跨 provider 的来源保存之后就停机了
 		if err := s.orbs.Pause(ctx, from, orbs.PauseFreeze); err != nil {
 			slog.Info("threads: 冻结被换下的 orb 未执行", "orb", from, "err", err)
 		}
@@ -1316,7 +1378,7 @@ func (s *Service) failSwap(ctx context.Context, op db.SwapOp, code string, cause
 		}
 	}
 	if to != "" {
-		if op.Kind == SwapKindSnapshot || op.Kind == SwapKindTransfer {
+		if op.Kind != SwapKindRollback {
 			if _, err := s.orbs.DeleteUnused(ctx, to, ""); err != nil {
 				slog.Warn("threads: 回收失败搬迁的目标 orb 失败", "op", op.ID, "orb", to, "err", err)
 			}

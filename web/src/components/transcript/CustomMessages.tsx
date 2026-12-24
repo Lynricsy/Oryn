@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import { useAgentFace } from "../../api/identity-queries";
 import {
 	type AdvisorRank,
+	ENVIRONMENT_RENEWED_MESSAGE_TYPE,
 	type ParsedAdvisorMessage,
 	type ParsedAgentCrash,
 	type ParsedCoordinatorStop,
@@ -855,6 +856,34 @@ export function CoordinatorStopLine({
 	);
 }
 
+// ─── EnvironmentRenewedLine ───────────────────────────────────────────────────
+
+/** 换到了新环境：从这里往后，以前的文件不一定还在。 */
+export function EnvironmentRenewedLine(): ReactNode {
+	const { t } = useTranslation();
+	const title = t("transcript.environmentRenewed.title");
+	return (
+		<section
+			data-testid="environment-renewed"
+			aria-label={title}
+			className="flex min-w-0 items-start gap-2 py-0.5 text-xs"
+		>
+			<span
+				aria-hidden
+				className="mt-[3px] inline-grid size-[18px] shrink-0 place-items-center rounded bg-accent/12 text-accent-ink"
+			>
+				<Icon name="box" size={11} weight="bold" />
+			</span>
+			<div className="min-w-0 flex-1 leading-6">
+				<div className="font-medium">{title}</div>
+				<div className="break-words text-muted">
+					{t("transcript.environmentRenewed.body")}
+				</div>
+			</div>
+		</section>
+	);
+}
+
 // ─── Unified Dispatcher ───────────────────────────────────────────────────────
 
 /**
@@ -871,6 +900,9 @@ export function renderKnownCustomMessage(
 
 	const stop = parseCoordinatorStop(message);
 	if (stop) return <CoordinatorStopLine parsed={stop} />;
+
+	if (message.customType === ENVIRONMENT_RENEWED_MESSAGE_TYPE)
+		return <EnvironmentRenewedLine />;
 
 	const advisor = parseAdvisorMessage(message);
 	if (advisor) return <AdvisorCard parsed={advisor} />;
