@@ -1056,6 +1056,31 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			});
 		}
 
+		it("两张一样的图都先不发送、只恢复一张：发文字只带走恢复的，另一张留着并说明，刷新后还在", async () => {
+			cmd.mockImplementation(async (_t: string, f: Frame) => accept(f));
+			const twin = meta("att-twin", "twin.png");
+			await mount([
+				SHOT,
+				{ key: "k-twin", name: twin.name, size: 3, attachment: twin },
+			]);
+			withheld.set([SHOT.key, ORIGINAL.id], ["m-1"]);
+			withheld.set(["k-twin", twin.id], ["m-1"]);
+			await push();
+			restore(twin.name);
+			await waitFor(() => expect(withheld.has(twin.id)).toBe(false));
+			expect(withheld.has(ORIGINAL.id)).toBe(true);
+			type("看文件");
+			expect(await sentIds()).toEqual([twin.id]);
+			await waitFor(() => expect(box().value).toBe(""));
+			expect(strip().getByTitle(ORIGINAL.name)).toBeInTheDocument();
+			expect(strip().queryByTitle(twin.name)).toBeNull();
+			expect(notice(ORIGINAL.name)).toBeInTheDocument();
+			await waitFor(() => expect(serverItems()).toEqual([ORIGINAL.name]));
+			await refresh();
+			expect(strip().getByTitle(ORIGINAL.name)).toBeInTheDocument();
+			expect(strip().queryByTitle(twin.name)).toBeNull();
+		});
+
 		it("只有不能发的图、没有文字：不发空消息，图还在", async () => {
 			await bothRedacted([SHOT]);
 			await pressEnter();

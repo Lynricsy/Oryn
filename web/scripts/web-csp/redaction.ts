@@ -1392,6 +1392,20 @@ export function redactionScenarios(): Scenario[] {
 				await submit(a);
 				await delivered(a, thread, "twins");
 				await expectReceived(a, thread, ["redacted", "plain"]);
+
+				// 没发出的那张留在输入框、刷新后还在；恢复后只再发它，别的不重复
+				await chip(a, "same.png").getByText(HELD).waitFor();
+				assert((await chips(a)) === 1, "应当只留下没发出的那一张");
+				await synced(a, thread, ["same.png"]);
+				await a.page.reload();
+				await chip(a, "same.png").getByText(HELD).waitFor();
+				const dialog = await review(a, "same.png");
+				await dialog.getByRole("button", { name: CONFIRM }).click();
+				await strip(a).getByText(HELD).waitFor({ state: "detached" });
+				await type(a, "twin-left");
+				await submit(a);
+				await delivered(a, thread, "twin-left");
+				await expectReceived(a, thread, ["redacted", "plain", "secret"]);
 			},
 		},
 		{
