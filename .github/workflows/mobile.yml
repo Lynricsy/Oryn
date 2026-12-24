@@ -33,6 +33,10 @@ on:
         description: 产物文件名里的版本标签（tag 去掉 v，预发布带 -rc.N 后缀）
         type: string
         required: true
+      ios_release:
+        description: 签名打包 iOS 并上传 TestFlight；tag 说明带 [skip-ios] 时为 false，模拟器检查不受影响
+        type: boolean
+        required: true
   # 粗筛：web/ 以外的改动都与移动端无关；细分由 prepare 的「检查范围」决定
   pull_request:
     paths:
@@ -43,6 +47,10 @@ on:
     inputs:
       export_ios_project:
         description: 把 tauri ios init 生成的 web/src-tauri/gen/apple 作为产物上传（首次入库用）
+        type: boolean
+        default: false
+      ios_release:
+        description: 给已发布的版本补发 iOS（运行的 ref 必须选 v* tag）：跑模拟器检查、签名并上传 TestFlight，不改动 Release
         type: boolean
         default: false
 
@@ -113,7 +121,7 @@ jobs:
   # 两者只差权限与触发条件——job 级 permissions 不能按表达式切换，所以拆成两个 job。
   android:
     needs: prepare
-    if: needs.prepare.outputs.is_release != 'true' && needs.prepare.outputs.android_dists != '[]'
+    if: needs.prepare.outputs.is_release != 'true' && !inputs.ios_release && needs.prepare.outputs.android_dists != '[]'
     permissions:
       contents: read
     strategy: &android-strategy
@@ -736,7 +744,8 @@ jobs:
   # 上传 TestFlight 不可撤回（草稿 Release 拦不住已上传的构建），所以由下面的 ios-testflight 等 ios-sim 五项模拟器检查全部通过后再上传。
   ios-release:
     needs: prepare
-    if: needs.prepare.outputs.is_release == 'true'
+    # 发版（tag 说明没带 [skip-ios]）或手动补发；PR 没有这个输入。手动运行选错 ref 时由 environment 的部署规则（只放行 v* tag）拒绝
+    if: inputs.ios_release
     environment: mobile-release
     # 与 ios-build 同一镜像：上传的 IPA 必须由 iOS 27 SDK 构建（ITMS-90725），且与 ios-build 同为 27.1+（iPhone Duo 铺满整块屏）
     runs-on: xcode-27
@@ -802,6 +811,7 @@ jobs:
       # build number = (run_number + 1000) × 100 + run_attempt：重跑同一次运行（如 Android 失败后 Re-run）时也换一个新号，
       # 不会因 TestFlight 已收到同号构建而上传失败；单次运行最多重跑 99 次。run_number 是调用方 release.yml 的计数（从 1 起），
       # 加 1000 是为了高过旧 mobile.yml 时期已上传的号（当时 run_number < 1000），TestFlight 要求同一版本的 build number 只增不减。
+      # 手动补发时 run_number 是 mobile.yml 自己的计数（800 以上，远大于 release.yml 的），仍比同一版本发版时的号大。
       # Notification Service Extension 的两个版本号与主包相同（<版本> / <版本>.<构建号>），并以 IOS_NSE_MOBILE_PROVISION 手动签名：
       # ios-nse.sh 装描述文件、写 Signing.xcconfig、把扩展的描述文件并进 ExportOptions.plist（secret 只进这一步）。
       - name: 推送扩展的版本号与签名
@@ -971,8 +981,8 @@ jobs:
   # 上传 TestFlight：等 ios-build（编译、产物与隐私清单断言）、ios-sim 五项模拟器检查与签名构建全部通过。
   # 上传用的 APPLE_API_* 是仓库级 secret，本 job 不声明 environment，拿不到签名证书与描述文件。
   ios-testflight:
+    # ios-release 没跑（PR、[skip-ios]）时随之跳过
     needs: [prepare, ios-sim, ios-release]
-    if: needs.prepare.outputs.is_release == 'true'
     # altool 随 Xcode 提供；与签名构建同一镜像
     runs-on: xcode-27
     timeout-minutes: 30
