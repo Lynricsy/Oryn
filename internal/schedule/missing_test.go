@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -90,14 +91,26 @@ func TestRetainKeepsLostOrb(t *testing.T) {
 	f := newFixture(t)
 	s := f.putNew(Input{Name: "n", Kind: KindEvery, Every: "1h", Prompt: "x", KeepLast: new(1)})
 	var orbs []string
-	for i := range 3 {
+	for i := range 4 {
 		th, orb := f.thread(), f.orb()
 		orbs = append(orbs, orb)
 		f.exec(`UPDATE threads SET orb_id = ?, schedule_id = ?, created_at = ? WHERE id = ?`, orb, s.ID, i+1, th)
 	}
 	f.lose(orbs[0])
+	// 暂时查不到：orb 停在 waking，spawn 任务在等下一次
+	f.exec(`UPDATE orbs SET state = 'waking' WHERE id = ?`, orbs[1])
+	f.exec(`INSERT INTO jobs (id, provider_id, orb_id, op, error, created_at) VALUES ('job_wait', 'prov_t', ?, 'spawn', 'orb_unavailable: runtime_unreachable: x', 1)`, orbs[1])
+	deleted := func() []string {
+		f.orbs.mu.Lock()
+		defer f.orbs.mu.Unlock()
+		return slices.Clone(f.orbs.deleted)
+	}
 	f.s.retain(f.ctx, f.sched(s.ID))
-	f.orbs.mu.Lock()
-	defer f.orbs.mu.Unlock()
-	assert.Equal(t, orbs[1:2], f.orbs.deleted, "最近一个保留；机器不见了的不动；其余照常回收")
+	assert.Equal(t, orbs[2:3], deleted(), "最近一个保留；机器不见了、暂时查不到的不动；其余照常回收")
+
+	// 环境回来之后照常回收
+	f.exec(`UPDATE jobs SET state = 'succeeded', finished_at = 2 WHERE id = 'job_wait'`)
+	f.exec(`UPDATE orbs SET state = 'ready' WHERE id = ?`, orbs[1])
+	f.s.retain(f.ctx, f.sched(s.ID))
+	assert.Equal(t, []string{orbs[2], orbs[1]}, deleted())
 }

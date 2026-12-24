@@ -666,6 +666,15 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 	s.retain(ctx, sc)
 }
 
+func (s *Service) orbMissing(ctx context.Context, orbID string) (bool, error) {
+	o, err := s.st.Q.GetOrb(ctx, orbID)
+	if err != nil {
+		return false, err
+	}
+	m, err := orbs.Missing(ctx, s.st.Q, o)
+	return m != nil, err
+}
+
 // retain 是 new_thread 的保留策略：最近 keep_last 个未归档线程之外，静止（idle / error）且未置顶的自动归档；
 // 只被该运行线程用到的 orb 一并删除，别的线程（哪怕已归档，例如从它「共用 orb」分叉出的线程）还在用就保留。从不删除线程。
 func (s *Service) retain(ctx context.Context, sc db.Schedule) {
@@ -682,15 +691,23 @@ func (s *Service) retain(ctx context.Context, sc db.Schedule) {
 		if r.Pinned || (r.State != string(apigen.ThreadStateIdle) && r.State != string(apigen.ThreadStateError)) {
 			continue
 		}
+		if r.OrbID != nil {
+			// 机器不见了或暂时查不到的 orb 不自动删，线程也留着：找到之后主人还能取回里面的文件，下一轮再照常回收
+			missing, err := s.orbMissing(ctx, *r.OrbID)
+			if err != nil {
+				slog.Warn("schedule: 读取运行线程的 orb 失败", "schedule", sc.ID, "orb", *r.OrbID, "err", err)
+				continue
+			}
+			if missing {
+				continue
+			}
+		}
 		if err := s.th.Archive(ctx, r.ID); err != nil {
 			slog.Warn("schedule: 自动归档失败", "schedule", sc.ID, "thread", r.ID, "err", err)
 			continue
 		}
 		if r.OrbID == nil {
 			continue
-		}
-		if o, err := s.st.Q.GetOrb(ctx, *r.OrbID); err != nil || o.LostAt != nil {
-			continue // 机器不见了的 orb 不自动删：之后找到时，主人还能取回里面的文件
 		}
 		if _, err := s.orbs.DeleteUnused(ctx, *r.OrbID, r.ID); err != nil {
 			slog.Warn("schedule: 删除自动归档线程的 orb 失败", "schedule", sc.ID, "orb", *r.OrbID, "err", err)
