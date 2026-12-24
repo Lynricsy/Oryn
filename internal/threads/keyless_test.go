@@ -568,10 +568,11 @@ func TestAskedAgainWhenAnswerLost(t *testing.T) {
 }
 
 // 主人自己停下的：正文照旧还给他，命令行发来的不再发通知；Telegram 那边仍要一个答复。
+// 写出后停止、进程随后没了的分不清是谁的缘故，停止被拒的更不是停下的，都照样通知。
 func TestOwnerStopNotAnnounced(t *testing.T) {
 	stops := map[string]string{"停止": "", "清空排队": `{"type":"queue_clear"}`}
 	for _, key := range []string{"", TelegramKeyPrefix + "bot_1"} {
-		for _, stage := range []string{"收下后停止", "没写出就停止再重启", "写出后停止再换进程"} {
+		for _, stage := range []string{"收下后停止", "没写出就停止再重启", "写出后停止再换进程", "停止被拒再换进程", "停止后还排着再换进程", "协调者停止再换进程"} {
 			for name, cmd := range stops {
 				if cmd != "" && stage != "没写出就停止再重启" || cmd == "" && stage == "没写出就停止再重启" {
 					continue
@@ -585,13 +586,27 @@ func TestOwnerStopNotAnnounced(t *testing.T) {
 						a = onProc(th, "bootA.1", f.s)
 					}
 					require.NoError(t, f.s.commandKeyed(f.ctx, th.id, key, prompt("改做这个"), noReply, f.s.Command))
-					if stage == "收下后停止" {
+					if stage == "收下后停止" || stage == "停止后还排着再换进程" {
 						require.Equal(t, 1, f.accept(th, a))
 					}
-					if cmd == "" {
+					if stage == "协调者停止再换进程" { // 协调者只停自动的回合，与主人的消息撞上时写出的就是这一帧
+						th.mu.Lock()
+						require.NoError(t, f.s.enqueueLocked(th, []byte(`{"type":"abort"}`), &pendingCmd{cmdType: "abort", origin: originAuto, stops: true}))
+						th.mu.Unlock()
+					} else if cmd == "" {
 						f.abort(th)
+						if stage == "停止被拒再换进程" {
+							for _, fr := range sent(a) {
+								if typ, id, _ := frameHeader(json.RawMessage(fr)); typ == "abort" {
+									f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, `{"type":"response","id":%q,"command":"abort","success":false,"error":"stale","code":%q}`, id, CodeTurnChanged))
+								}
+							}
+						}
 					} else {
 						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(cmd), noReply))
+					}
+					if stage == "停止后还排着再换进程" {
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"queue_update","steering":[],"followUp":[{"id":"q1","text":"改做这个"}]}`))
 					}
 					g := f
 					if stage == "收下后停止" {
@@ -600,7 +615,7 @@ func TestOwnerStopNotAnnounced(t *testing.T) {
 						g, _, rec, _ = again(t, f, th.id, "bootA.2", true)
 					}
 					g.waitCopies(th.id, "改做这个")
-					if key != "" {
+					if key != "" || strings.HasSuffix(stage, "再换进程") {
 						rec.wait(t, false)
 						return
 					}

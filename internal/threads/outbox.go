@@ -1411,14 +1411,13 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		return
 	}
 	untrackSendLocked(t, r)
-	stopped := r.stopped || why == returnStopped
 	s.go_(func(ctx context.Context) {
 		if err := s.returnSend(ctx, r, why); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("threads: 没送达的消息没能还给主人，重启后再试", "thread", r.threadID, "err", err)
 			return
 		}
-		// 还在等应答的由下面的应答告诉它；主人自己停下的不提，只有 Telegram 那边要一个答复
-		if !t.keys.listening(r.key) && (!stopped || strings.HasPrefix(r.key, TelegramKeyPrefix)) {
+		// 还在等应答的由下面的应答告诉它；确定因停止作废的不提，只有 Telegram 那边要一个答复
+		if !t.keys.listening(r.key) && (why != returnStopped || strings.HasPrefix(r.key, TelegramKeyPrefix)) {
 			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto})
 		}
 		t.keys.finish(r.key, resp, true)
