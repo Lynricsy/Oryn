@@ -59,7 +59,7 @@ var (
 const CodeRunnerUnsupported = "runner_unsupported"
 
 // runnerRequests / runnerNotifies 是 runner 的 link 上放行的 orbd→orynd ctl 请求与通知：只有 runner 形态的 orbd
-// 正常流程会发的（转录上报、agent 状态、终端缺口、指标，以及 runner.sock 转来的 artifact.call、library.put 与 refs.list——
+// 正常流程会发的（转录上报、agent 状态、终端缺口、指标，重写配置前的 config.keep，以及 runner.sock 转来的 artifact.call、library.put 与 refs.list——
 // 处理器按线程校验调用方：artifact.call 只看得到自己线程的 artifact，library.put 与 refs.list 的调用方须是本 orb 上未归档的
 // 工作线程，library.put 的字节经同一 link 的 library.fetch 取回，refs.list 只回可引用对象的元数据、密钥永不含值）。
 // thread.* / schedule.* / project.scripts.* 只经 orbd.sock 转发，runner 不监听 orbd.sock；其余文件库方法（library.sync 等）只属于协调宿主；
@@ -74,6 +74,7 @@ var (
 		string(apigen.MethodArtifactCall):   true,
 		string(apigen.MethodLibraryPut):     true,
 		string(apigen.MethodRefsList):       true,
+		string(apigen.MethodConfigKeep):     true,
 	}
 	runnerNotifies = map[string]bool{
 		string(apigen.MethodHello):            true,

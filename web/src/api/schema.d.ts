@@ -1924,6 +1924,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/config-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 在这个线程的 orb 里改过、已留底的全局配置
+         * @description orb 里的全局 omp 配置（`~/.omp/agent`）唤醒时由控制面整份重写。覆盖之前，控制面先把与上次下发不同的文件加密留一份；
+         *     控制面没有的新文件留在原处，同样留一份。这里只列文件名与处理结果，不含内容。按时间倒序。
+         */
+        get: operations["listThreadConfigCopies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 这个线程的留底提示已看过
+         * @description 只标记此刻已有的留底；同一台 orb 的其它线程也不再提示。留底本身不受影响。
+         */
+        post: operations["markThreadConfigCopiesSeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/{copyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 一份留底与当时所用版本的内容（已打码）
+         * @description 两边都遮住 Oryn 认得出的密钥。用户手写、Oryn 不认识的密钥可能认不出来，客户端要如实提示。
+         *     读不到用来打码的密钥时返回 503 `secrets_unavailable`（可重试）或 409 `secret_unreadable`（有密钥解不开），都不给内容。
+         *     留底自己解不开（主密钥丢了或换过）返回 409 `copy_unreadable`。
+         */
+        get: operations["getThreadConfigCopy"];
+        put?: never;
+        post?: never;
+        /**
+         * 删除一份留底
+         * @description 对看得到它的全部线程生效，删除后找不回来。
+         */
+        delete: operations["deleteThreadConfigCopy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/config-copies/{copyId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 下载一份留底
+         * @description 缺省下载打码后的内容；`original=true` 下载原文，可能含密钥，客户端须先让用户确认。
+         */
+        get: operations["downloadThreadConfigCopy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/export": {
         parameters: {
             query?: never;
@@ -3613,6 +3710,25 @@ export interface paths {
         post?: never;
         /** 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭） */
         delete: operations["revokeShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shares/{id}/protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容） */
+        get: operations["getShareProtection"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12629,7 +12745,8 @@ export interface components {
             /**
              * @description `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
              *     `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
-             *     `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+             *     `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）、
+             *     `config_unsaved`（orb 里改过的 omp 配置没能留底）；客户端应容忍未知值
              */
             reason: string;
         };
@@ -19938,6 +20055,56 @@ export interface components {
             untilSeq?: number;
             /** @description 创建时确认过的密钥扫描命中数 */
             findings: number;
+            protection: components["schemas"]["ShareProtection"];
+        };
+        /**
+         * @description 公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+         *     记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+         */
+        ShareProtection: {
+            /** @description 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的） */
+            masked: number;
+            /** @description 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥 */
+            exposed: number;
+            /** @description 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过 */
+            opens: number;
+            lastOpenAt?: components["schemas"]["TimestampMs"];
+            /** @description 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认 */
+            recordedFrom: components["schemas"]["TimestampMs"];
+            /** @description 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过 */
+            oldContent: boolean;
+            /** @description 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来 */
+            lostKeys: number;
+            paused?: components["schemas"]["SharePaused"];
+        };
+        /** @description 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续 */
+        SharePaused: {
+            since: components["schemas"]["TimestampMs"];
+            /** @description 原因（可能含密钥名，不含值） */
+            reason: string;
+        };
+        ShareProtectionItem: {
+            /** Format: int64 */
+            seq: number;
+            /** @description 标题与附件名的写法同 `ShareFinding.entryId` */
+            entryId: string;
+            role?: string;
+            tool?: string;
+            /**
+             * @description `secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据
+             * @enum {string}
+             */
+            kind: "secret" | "retired" | "format";
+            secretName?: string;
+            count: number;
+            /** @description 这处曾能以明文读到 */
+            exposed: boolean;
+        };
+        ShareProtectionReport: {
+            masked: number;
+            exposed: number;
+            items: components["schemas"]["ShareProtectionItem"][];
+            truncated: boolean;
         };
         ThreadShareList: {
             shares: components["schemas"]["ThreadShare"][];
@@ -21788,9 +21955,11 @@ export interface components {
          *     `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
          *     `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
          *     只在 orbd 内用于经 CDP 填表，不回给 agent。
+         *     `config.keep`（orbd→orynd 请求，参数 `LinkCtlConfigKeepParams`，结果 `LinkCtlConfigKeepResult`；重写 omp 文本配置之前，把 orb 里改过的
+         *     文件交给控制面留底。控制面写入并读回核对之后才应答）。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get" | "config.keep";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -22061,6 +22230,87 @@ export interface components {
         LinkCtlSetupScripts: {
             setup?: string;
             resume?: string;
+        };
+        /**
+         * @description orbd→orynd：`~/.omp/agent` 里与上次下发不同的文件（`modified`）与控制面没有下发过的配置文件（`created`）。一轮可以分几次发，
+         *     第一次带 `first`，控制面据此清掉这台 orb 上一轮「没能留底」的记录。
+         */
+        LinkCtlConfigKeepParams: {
+            first?: boolean;
+            /** @description 保存工作区之前的留底：文件随后不会被覆盖，但也不进归档，新 orb 上用控制面的版本 */
+            archiving?: boolean;
+            files: components["schemas"]["LinkCtlConfigKeepFile"][];
+        };
+        LinkCtlConfigKeepFile: {
+            /** @description 相对 `~/.omp/agent/` */
+            path: string;
+            kind: components["schemas"]["ConfigCopyKind"];
+            /** @description 原文；`error` 非空时缺省 */
+            contentB64?: string;
+            /** @description 将要写入的版本；控制面已删除这个文件时缺省 */
+            usedB64?: string;
+            /** @description orbd 读不出或太大而没有发内容的原因（`ConfigUnsaved.reason` 的取值） */
+            error?: string;
+        };
+        LinkCtlConfigKeepResult: {
+            /** @description 这台 orb 没有线程（预热池等），没有留底，也不必留 */
+            noThread?: boolean;
+            /** @description 与参数逐项对应 */
+            files: {
+                /** @description 从库里读回并解密后算出的哈希；与原文一致才算留好 */
+                sha256?: string;
+                /** @description 没能留底的原因 */
+                error?: string;
+            }[];
+        };
+        /**
+         * @description `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
+         * @enum {string}
+         */
+        ConfigCopyKind: "modified" | "created";
+        /**
+         * @description 留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
+         *     `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
+         * @enum {string}
+         */
+        ConfigCopyOutcome: "replaced" | "removed" | "archived" | "kept";
+        ConfigCopy: {
+            id: string;
+            /** @description 相对 `~/.omp/agent/` */
+            path: string;
+            kind: components["schemas"]["ConfigCopyKind"];
+            outcome: components["schemas"]["ConfigCopyOutcome"];
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            createdAt: number;
+            seen: boolean;
+        };
+        /** @description 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上 */
+        ConfigUnsaved: {
+            path: string;
+            /** @description `too_large`、`unreadable`、`disk_full`、`failed`；客户端应容忍未知值 */
+            reason: string;
+            /** @description true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held` */
+            inUse: boolean;
+        };
+        ConfigCopyList: {
+            copies: components["schemas"]["ConfigCopy"][];
+            unsaved: components["schemas"]["ConfigUnsaved"][];
+        };
+        ConfigCopyContent: {
+            copy: components["schemas"]["ConfigCopy"];
+            /** @description 留底内容；`unavailable` 非空时缺省 */
+            text?: string;
+            /**
+             * @description 从当时换成的版本到留底内容的统一 diff（只有 `@@` 分段，没有文件头），`+` 是 orb 里改过的一方；两边遮住之后没有区别时为空串，
+             *     没有换成的版本（文件被删除、是新文件或没有记录）时缺省
+             */
+            patch?: string;
+            /** @description 两边一共遮住了几处 */
+            masked: number;
+            /** @description 不能展示的原因：`binary`、`too_large`；仍可下载原文 */
+            unavailable?: string;
         };
         LinkCtlOmpHomeFile: {
             /** @description 相对所在配置根：`ompHome` 为 `$HOME/.omp/agent/`，`projectConfig.files` 为 `$HOME/.oryn/project-config/.omp/` */
@@ -23198,6 +23448,7 @@ export interface components {
         /** @description 事项 id（`wit_…`）或编号 */
         WorkItemRefPath: string;
         ProviderIdPath: components["schemas"]["ProviderId"];
+        ConfigCopyIdPath: string;
         ThreadIdPath: components["schemas"]["ThreadId"];
         /** @description 写作块所在助手消息的转录条目 id */
         DraftEntryIdPath: string;
@@ -26119,6 +26370,123 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listThreadConfigCopies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 留底清单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigCopyList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    markThreadConfigCopiesSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已标记 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadConfigCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 打码后的内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigCopyContent"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteThreadConfigCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    downloadThreadConfigCopy: {
+        parameters: {
+            query?: {
+                original?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                copyId: components["parameters"]["ConfigCopyIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容 */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     exportThread: {
         parameters: {
             query: {
@@ -28378,6 +28746,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getShareProtection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareProtectionReport"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -39235,7 +39626,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicEntryPage"];
                 };
             };
-            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试 */
+            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到；`share_paused`：暂时读不到已知密钥，内容先不公开。都带 `Retry-After`，稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

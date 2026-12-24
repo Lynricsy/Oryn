@@ -39,18 +39,23 @@ type scope struct {
 	record map[int64][]byte
 	// reads 是分享服务全局的在途正文字节预算（readbudget.go）；nil 表示不限。
 	reads *readBudget
+	// mask 是公开面的密钥遮挡（guard.go）；nil 只用于创建前扫描、后台检查与私有导出。
+	mask *mask
 }
 
-// scopeOf 读取线程行后计算分享的范围；线程已不存在 → ErrNotFound。
+// scopeOf 读取线程行后计算分享的公开范围，内容与标题按当前的已知密钥遮挡；线程已不存在 → ErrNotFound，暂时读不到
+// 密钥 → errPaused。
 func (s *Service) scopeOf(ctx context.Context, sh db.ThreadShare) (*scope, error) {
-	th, err := s.getThread(ctx, sh.ThreadID)
+	m, err := s.maskOf(ctx, sh)
 	if err != nil {
 		return nil, err
 	}
-	if sh.Mode == "snapshot" {
-		return s.frozenScope(ctx, sh, th)
+	sc, err := s.openScope(ctx, sh)
+	if err != nil {
+		return nil, err
 	}
-	return s.branchScope(ctx, sh, th, th.LastSeq, th.LeafEntryID)
+	sc.mask, sc.title = m, m.Text(sc.title)
+	return sc, nil
 }
 
 // cachedIndex 从缓存取索引；同键在算的调用方因自己的 ctx 结束而失败时，本调用方（ctx 仍有效）重来一次。
@@ -135,7 +140,7 @@ func (sc *scope) on(seq int64) bool {
 	return ok
 }
 
-// accept 返回一行在公开面上的视图：须在范围的分支上、（快照）内容未被改写，再经 publicEntry 清洗。
+// accept 返回一行在公开面上的视图：须在范围的分支上、（快照）内容未被改写，再经 publicEntry 清洗与密钥遮挡。
 // 条目分页、`.md`、扫描、图片与附件授权都只经由它判定，因此「公开的」与「扫过的」恒等。
 func (sc *scope) accept(r db.Entry) (transcript.Entry, bool) { return sc.view(r, true) }
 
@@ -155,7 +160,11 @@ func (sc *scope) view(r db.Entry, record bool) (transcript.Entry, bool) {
 			sc.record[r.Seq] = sum[:]
 		}
 	}
-	return publicEntry(sc.keys, fromDB(r))
+	e, ok := publicEntry(sc.keys, fromDB(r))
+	if ok && sc.mask != nil {
+		e.Payload = sc.mask.Raw(e.Payload)
+	}
+	return e, ok
 }
 
 // row 读出单条主会话条目并经 accept 判定（图片与附件授权用）。正文读入前按其长度申请全局读取预算；

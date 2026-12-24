@@ -589,6 +589,23 @@ type ComposerPhrase struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+type ConfigCopy struct {
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	Kind       string `json:"kind"`
+	Outcome    string `json:"outcome"`
+	Size       int64  `json:"size"`
+	ContentEnc []byte `json:"contentEnc"`
+	UsedEnc    []byte `json:"usedEnc"`
+	CreatedAt  int64  `json:"createdAt"`
+	SeenAt     *int64 `json:"seenAt"`
+}
+
+type ConfigCopyThread struct {
+	CopyID   string `json:"copyId"`
+	ThreadID string `json:"threadId"`
+}
+
 type ConfigOverride struct {
 	Key       string `json:"key"`
 	Value     string `json:"value"`
@@ -1882,6 +1899,15 @@ type ResearchTopic struct {
 	UpdatedAt      int64   `json:"updatedAt"`
 }
 
+type RetiredSecretValue struct {
+	ID        int64  `json:"id"`
+	SourceID  string `json:"sourceId"`
+	Aad       string `json:"aad"`
+	ValueEnc  []byte `json:"valueEnc"`
+	KnownFrom int64  `json:"knownFrom"`
+	RetiredAt int64  `json:"retiredAt"`
+}
+
 type RoleAvatar struct {
 	Role        string  `json:"role"`
 	AvatarIcon  *string `json:"avatarIcon"`
@@ -2093,6 +2119,15 @@ type Secret struct {
 	Secret    bool    `json:"secret"`
 }
 
+type SecretFingerprint struct {
+	ID        int64  `json:"id"`
+	ValueMac  []byte `json:"valueMac"`
+	KeyID     []byte `json:"keyId"`
+	Prints    string `json:"prints"`
+	KnownFrom int64  `json:"knownFrom"`
+	RetiredAt int64  `json:"retiredAt"`
+}
+
 type SentImage struct {
 	Key       string `json:"key"`
 	ThreadID  string `json:"threadId"`
@@ -2108,6 +2143,11 @@ type SentImage struct {
 	Taken     int64  `json:"taken"`
 	Outcome   string `json:"outcome"`
 	CreatedAt int64  `json:"createdAt"`
+}
+
+type ShareProtection struct {
+	ID    int64 `json:"id"`
+	Since int64 `json:"since"`
 }
 
 type SlashCommandCache struct {
@@ -2413,16 +2453,29 @@ type ThreadSend struct {
 }
 
 type ThreadShare struct {
-	ID          string  `json:"id"`
-	ThreadID    string  `json:"threadId"`
-	Slug        string  `json:"slug"`
-	Mode        string  `json:"mode"`
-	UntilSeq    *int64  `json:"untilSeq"`
-	LeafEntryID *string `json:"leafEntryId"`
-	Findings    int64   `json:"findings"`
-	CreatedAt   int64   `json:"createdAt"`
-	RevokedAt   *int64  `json:"revokedAt"`
-	Title       *string `json:"title"`
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	Slug          string  `json:"slug"`
+	Mode          string  `json:"mode"`
+	UntilSeq      *int64  `json:"untilSeq"`
+	LeafEntryID   *string `json:"leafEntryId"`
+	Findings      int64   `json:"findings"`
+	CreatedAt     int64   `json:"createdAt"`
+	RevokedAt     *int64  `json:"revokedAt"`
+	Title         *string `json:"title"`
+	ProtectedFrom int64   `json:"protectedFrom"`
+	CheckedSeq    int64   `json:"checkedSeq"`
+	Masked        int64   `json:"masked"`
+	Exposed       int64   `json:"exposed"`
+	Notified      int64   `json:"notified"`
+	Opens         int64   `json:"opens"`
+	LastOpenAt    *int64  `json:"lastOpenAt"`
+	AllowPending  int64   `json:"allowPending"`
+}
+
+type ThreadShareAllowed struct {
+	ShareID string `json:"shareId"`
+	Mac     []byte `json:"mac"`
 }
 
 type ThreadShareEntry struct {

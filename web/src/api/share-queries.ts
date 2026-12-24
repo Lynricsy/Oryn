@@ -12,6 +12,7 @@ import { api, type Schemas, unwrap } from "./client";
 
 export type ShareMode = Schemas["ShareMode"];
 export type ThreadShare = Schemas["ThreadShare"];
+export type ShareProtectionItem = Schemas["ShareProtectionItem"];
 export type ShareScan = Schemas["ShareScan"];
 export type ShareFinding = Schemas["ShareFinding"];
 export type PublishedFile = Schemas["PublishedFile"];
@@ -21,6 +22,7 @@ export const shareQk = {
 	all: ["shares"] as const,
 	thread: (threadId: string) => ["shares", "thread", threadId] as const,
 	overview: ["shares", "overview"] as const,
+	protection: (id: string) => ["shares", "protection", id] as const,
 };
 
 /** 创建分享的结果：建好了，或扫描到疑似密钥（409 `secrets_found`，确认后带 `acknowledgeFindings` 重发）。 */
@@ -85,6 +87,20 @@ export function useRevokeShare() {
 			);
 		},
 		onSuccess: () => invalidateShares(qc),
+	});
+}
+
+/** 逐项列出一个分享里被遮住的密钥（服务端重新检查全部内容，展开时才取）。 */
+export function useShareProtection(id: string, enabled: boolean) {
+	return useQuery({
+		queryKey: shareQk.protection(id),
+		queryFn: () =>
+			unwrap(
+				api.GET("/api/v1/shares/{id}/protection", {
+					params: { path: { id } },
+				}),
+			),
+		enabled,
 	});
 }
 

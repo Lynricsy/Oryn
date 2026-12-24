@@ -40,7 +40,7 @@ func BenchmarkFrameFanout(b *testing.B) {
 			}
 			if tc.public {
 				c := &conn{h: h, public: true}
-				h.pubs = map[string]map[*conn]*pubSub{"T": {c: {}}}
+				h.pubs = map[string]map[*conn]*pubSub{"T": {c: {share: openShare("s")}}}
 				receivers = append(receivers, c)
 			}
 			send := h.Frame
@@ -65,7 +65,7 @@ func BenchmarkFrameFanout(b *testing.B) {
 func TestFrameFanoutDuringReplay(t *testing.T) {
 	h := &Hub{MaxPending: MaxPendingBytes}
 	owner, guest := &conn{h: h}, &conn{h: h, public: true}
-	ps := &pubSub{buffering: true}
+	ps := &pubSub{buffering: true, share: openShare("s")}
 	h.pubs = map[string]map[*conn]*pubSub{"T": {guest: ps}}
 	end := json.RawMessage(`{"type":"agent_end","messages":[{"display":false,"text":"private"}]}`)
 	h.Frame("T", end)
@@ -112,7 +112,7 @@ func TestOpenInAppUnicast(t *testing.T) {
 	phone := &conn{h: h, id: "ws-2", principal: auth.Principal{Kind: auth.KindDevice}, indexReady: true}
 	guest := &conn{h: h, public: true}
 	h.conns = map[*conn]struct{}{web: {}, phone: {}}
-	h.pubs = map[string]map[*conn]*pubSub{"T-1": {guest: {}}}
+	h.pubs = map[string]map[*conn]*pubSub{"T-1": {guest: {share: openShare("s")}}}
 
 	now := time.Now()
 	p := &h.svc.Presence
@@ -151,7 +151,7 @@ func TestHomeComposerDraftPrivateBroadcast(t *testing.T) {
 	h := &Hub{MaxPending: MaxPendingBytes}
 	a, b, guest := &conn{h: h}, &conn{h: h}, &conn{h: h, public: true}
 	h.conns = map[*conn]struct{}{a: {}, b: {}}
-	h.pubs = map[string]map[*conn]*pubSub{"home": {guest: {}}}
+	h.pubs = map[string]map[*conn]*pubSub{"home": {guest: {share: openShare("s")}}}
 	h.ComposerDraft("T-other", 1, "a", "saved")
 	h.ComposerDraft("home", 2, "b", "saved")
 	for _, c := range []*conn{a, b} {

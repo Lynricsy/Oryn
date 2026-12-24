@@ -52,6 +52,7 @@ import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
+import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
 import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
 import {
@@ -978,6 +979,7 @@ export class MockServer {
 	>();
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
+	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
 	readonly serviceLogs = new Map<string, string>(Object.entries(serviceLogs));
@@ -1793,6 +1795,14 @@ export class MockServer {
 			url: `${this.origin()}/s/${slug}`,
 			createdAt,
 			findings: opts.findings ?? 0,
+			protection: {
+				masked: 0,
+				exposed: 0,
+				opens: 0,
+				recordedFrom: createdAt,
+				oldContent: false,
+				lostKeys: 0,
+			},
 			...(mode === "snapshot"
 				? { untilSeq: opts.untilSeq, leafEntryId: opts.leafEntryId }
 				: {}),
@@ -2129,6 +2139,8 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
+		const configCopies = this.configCopies.handle(m, p, url);
+		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
 		if (threadExport && m === "GET") {
 			const tid = threadExport[1] ?? "";
@@ -2238,6 +2250,14 @@ export class MockServer {
 					url: "",
 					createdAt: Date.now(),
 					findings: 0,
+					protection: {
+						masked: 0,
+						exposed: 0,
+						opens: 0,
+						recordedFrom: 0,
+						oldContent: false,
+						lostKeys: 0,
+					},
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
 				};
@@ -2259,6 +2279,16 @@ export class MockServer {
 				});
 				return json(strip(share), 201);
 			}
+		}
+		if (/^shares\/[^/]+\/protection$/.test(p) && m === "GET") {
+			const share = this.shares.get(p.split("/")[1] ?? "");
+			if (!share) return json({ code: "not_found", message: "not found" }, 404);
+			return json({
+				masked: share.protection.masked,
+				exposed: share.protection.exposed,
+				items: [],
+				truncated: false,
+			});
 		}
 		if (p === "shares" && m === "GET")
 			return json({

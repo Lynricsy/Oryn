@@ -318,7 +318,7 @@ describe("InfoPanel orb 唤醒", () => {
 	it("runner 停机（离线）不给唤醒按钮", async () => {
 		vi.spyOn(globalThis, "fetch").mockImplementation(
 			async () =>
-				new Response('{"runners":[]}', {
+				new Response('{"runners":[],"copies":[],"unsaved":[]}', {
 					status: 200,
 					headers: { "Content-Type": "application/json" },
 				}),

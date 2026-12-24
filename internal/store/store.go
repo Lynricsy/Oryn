@@ -21,10 +21,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"modernc.org/sqlite" // 注册 "sqlite" 驱动（纯 Go）
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -53,6 +56,9 @@ type Store struct {
 	Q      *db.Queries
 	ReadQ  *db.Queries
 
+	// SecretsRev 在每次写入密钥值（密钥库、对话密钥、SSH 密码）成功之后加一：公开分享据此立刻换用新的已知密钥集合。
+	SecretsRev atomic.Int64
+
 	writeCache *stmtCacheDB
 	readCache  *stmtCacheDB
 	ckpt       *checkpointer
@@ -72,6 +78,12 @@ func (s *Store) Reader() *db.Queries {
 		return s.ReadQ
 	}
 	return s.Q
+}
+
+// Full 报告 err 是不是数据盘写满（SQLITE_FULL）。
+func Full(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_FULL
 }
 
 // Open 创建 dataDir（0700），打开 <dataDir>/oryn.db 并执行全部未应用的迁移。

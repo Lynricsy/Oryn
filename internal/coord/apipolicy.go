@@ -134,6 +134,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
 	// 对话附件可包含未清洗的原始条目，密钥命中只能由主人确认。
 	set("threads", opDeny, deny(denyClient), "exportThread")
+	// orb 里改过的配置原文可能含用户手写、Oryn 认不出的密钥：只给主人看，助手与协调者读不到，也不能替主人关提示或删除
+	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
+		"deleteThreadConfigCopy")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
@@ -355,7 +358,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opDeny, deny("sandboxes are destroyed by the thread that owns them or by the owner"), "deleteSandbox")
 
 	// shares（全部另计 share 限速；撤回只收窄可见范围，不过守门人）
-	set("shares", opRead, share, "listThreadShares", "listShares")
+	set("shares", opRead, share, "listThreadShares", "listShares", "getShareProtection")
 	set("shares", opWrite, share, "revokeShare", "revokePublishedFile")
 	set("shares", opWrite, opPolicy{Share: true, Guard: guardOrb}, "endOrbPortalShare")
 	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread}, "createThreadShare")

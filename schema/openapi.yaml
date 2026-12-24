@@ -2351,6 +2351,84 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadRefsResolveResult' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listThreadConfigCopies
+      summary: 在这个线程的 orb 里改过、已留底的全局配置
+      description: |
+        orb 里的全局 omp 配置（`~/.omp/agent`）唤醒时由控制面整份重写。覆盖之前，控制面先把与上次下发不同的文件加密留一份；
+        控制面没有的新文件留在原处，同样留一份。这里只列文件名与处理结果，不含内容。按时间倒序。
+      responses:
+        '200':
+          description: 留底清单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigCopyList' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/seen:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    post:
+      tags: [threads]
+      operationId: markThreadConfigCopiesSeen
+      summary: 这个线程的留底提示已看过
+      description: 只标记此刻已有的留底；同一台 orb 的其它线程也不再提示。留底本身不受影响。
+      responses:
+        '204': { description: 已标记 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadConfigCopy
+      summary: 一份留底与当时所用版本的内容（已打码）
+      description: |
+        两边都遮住 Oryn 认得出的密钥。用户手写、Oryn 不认识的密钥可能认不出来，客户端要如实提示。
+        读不到用来打码的密钥时返回 503 `secrets_unavailable`（可重试）或 409 `secret_unreadable`（有密钥解不开），都不给内容。
+        留底自己解不开（主密钥丢了或换过）返回 409 `copy_unreadable`。
+      responses:
+        '200':
+          description: 打码后的内容
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigCopyContent' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [threads]
+      operationId: deleteThreadConfigCopy
+      summary: 删除一份留底
+      description: 对看得到它的全部线程生效，删除后找不回来。
+      responses:
+        '204': { description: 已删除 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}/download:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+    get:
+      tags: [threads]
+      operationId: downloadThreadConfigCopy
+      summary: 下载一份留底
+      description: 缺省下载打码后的内容；`original=true` 下载原文，可能含密钥，客户端须先让用户确认。
+      parameters:
+        - name: original
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: 文件内容
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/export:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -4086,6 +4164,23 @@ paths:
         - deviceBearer: []
       responses:
         '204': { description: 已撤销 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/shares/{id}/protection:
+    parameters:
+      - { $ref: '#/components/parameters/ShareIdPath' }
+    get:
+      tags: [shares]
+      operationId: getShareProtection
+      summary: 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 检查结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareProtectionReport' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/published-files/{id}:
     parameters:
@@ -12579,7 +12674,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PublicEntryPage' }
         '503':
-          description: '`share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试'
+          description: '`share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到；`share_paused`：暂时读不到已知密钥，内容先不公开。都带 `Retry-After`，稍后重试'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -13044,6 +13139,12 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/ProviderId' }
+    ConfigCopyIdPath:
+      name: copyId
+      in: path
+      required: true
+      x-go-type-name: ConfigCopyIDPath
+      schema: { type: string }
     ThreadIdPath:
       name: id
       in: path
@@ -15747,7 +15848,8 @@ components:
           description: |
             `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
             `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
-            `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+            `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）、
+            `config_unsaved`（orb 里改过的 omp 配置没能留底）；客户端应容忍未知值
     WorkspaceArchiveReport:
       type: object
       description: |
@@ -25520,7 +25622,7 @@ components:
       x-enum-varnames: [ShareModeLive, ShareModeSnapshot]
     ThreadShare:
       type: object
-      required: [id, threadId, threadTitle, mode, slug, url, createdAt, findings]
+      required: [id, threadId, threadTitle, mode, slug, url, createdAt, findings, protection]
       properties:
         id: { $ref: '#/components/schemas/ShareId' }
         threadId: { $ref: '#/components/schemas/ThreadId' }
@@ -25538,6 +25640,75 @@ components:
         findings:
           type: integer
           description: 创建时确认过的密钥扫描命中数
+        protection: { $ref: '#/components/schemas/ShareProtection' }
+    ShareProtection:
+      type: object
+      description: |
+        公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+        记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+      required: [masked, exposed, opens, recordedFrom, oldContent, lostKeys]
+      properties:
+        masked:
+          type: integer
+          description: 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的）
+        exposed:
+          type: integer
+          description: 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥
+        opens:
+          type: integer
+          description: 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过
+        lastOpenAt: { $ref: '#/components/schemas/TimestampMs' }
+        recordedFrom:
+          allOf: [{ $ref: '#/components/schemas/TimestampMs' }]
+          description: 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认
+        oldContent:
+          type: boolean
+          description: 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过
+        lostKeys:
+          type: integer
+          description: 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来
+        paused: { $ref: '#/components/schemas/SharePaused' }
+    SharePaused:
+      type: object
+      description: 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续
+      required: [since, reason]
+      properties:
+        since: { $ref: '#/components/schemas/TimestampMs' }
+        reason:
+          type: string
+          description: 原因（可能含密钥名，不含值）
+    ShareProtectionItem:
+      type: object
+      required: [seq, entryId, kind, count, exposed]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        entryId:
+          type: string
+          description: 标题与附件名的写法同 `ShareFinding.entryId`
+        role: { type: string }
+        tool: { type: string }
+        kind:
+          type: string
+          enum: [secret, retired, format]
+          description: '`secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据'
+        secretName: { type: string }
+        count: { type: integer }
+        exposed:
+          type: boolean
+          description: 这处曾能以明文读到
+    ShareProtectionReport:
+      type: object
+      required: [masked, exposed, items, truncated]
+      properties:
+        masked: { type: integer }
+        exposed: { type: integer }
+        items:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/ShareProtectionItem' }
+        truncated: { type: boolean }
     ThreadShareList:
       type: object
       required: [shares]
@@ -27831,6 +28002,8 @@ components:
         `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
         `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
         只在 orbd 内用于经 CDP 填表，不回给 agent。
+        `config.keep`（orbd→orynd 请求，参数 `LinkCtlConfigKeepParams`，结果 `LinkCtlConfigKeepResult`；重写 omp 文本配置之前，把 orb 里改过的
+        文件交给控制面留底。控制面写入并读回核对之后才应答）。
       enum:
         - hello
         - entries.cursors
@@ -27900,6 +28073,7 @@ components:
         - swap.probe
         - login.list
         - login.get
+        - config.keep
       x-enum-varnames:
         - MethodHello
         - MethodEntriesCursors
@@ -27969,6 +28143,7 @@ components:
         - MethodSwapProbe
         - MethodLoginList
         - MethodLoginGet
+        - MethodConfigKeep
     LinkCtlRequest:
       type: object
       required: [id, method, params]
@@ -28310,6 +28485,107 @@ components:
       properties:
         setup: { type: string }
         resume: { type: string }
+    LinkCtlConfigKeepParams:
+      type: object
+      description: |
+        orbd→orynd：`~/.omp/agent` 里与上次下发不同的文件（`modified`）与控制面没有下发过的配置文件（`created`）。一轮可以分几次发，
+        第一次带 `first`，控制面据此清掉这台 orb 上一轮「没能留底」的记录。
+      required: [files]
+      properties:
+        first: { type: boolean }
+        archiving:
+          type: boolean
+          description: 保存工作区之前的留底：文件随后不会被覆盖，但也不进归档，新 orb 上用控制面的版本
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/LinkCtlConfigKeepFile' }
+    LinkCtlConfigKeepFile:
+      type: object
+      required: [path, kind]
+      properties:
+        path: { type: string, description: 相对 `~/.omp/agent/` }
+        kind: { $ref: '#/components/schemas/ConfigCopyKind' }
+        contentB64: { type: string, description: 原文；`error` 非空时缺省 }
+        usedB64: { type: string, description: 将要写入的版本；控制面已删除这个文件时缺省 }
+        error:
+          type: string
+          description: orbd 读不出或太大而没有发内容的原因（`ConfigUnsaved.reason` 的取值）
+    LinkCtlConfigKeepResult:
+      type: object
+      required: [files]
+      properties:
+        noThread:
+          type: boolean
+          description: 这台 orb 没有线程（预热池等），没有留底，也不必留
+        files:
+          type: array
+          description: 与参数逐项对应
+          items:
+            type: object
+            x-go-type-name: LinkCtlConfigKeepOutcome
+            properties:
+              sha256: { type: string, description: 从库里读回并解密后算出的哈希；与原文一致才算留好 }
+              error: { type: string, description: 没能留底的原因 }
+    ConfigCopyKind:
+      type: string
+      description: "`modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件"
+      enum: [modified, created]
+      x-enum-varnames: [ConfigCopyModified, ConfigCopyCreated]
+    ConfigCopyOutcome:
+      type: string
+      description: |
+        留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
+        `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
+      enum: [replaced, removed, archived, kept]
+      x-enum-varnames: [ConfigCopyReplaced, ConfigCopyRemoved, ConfigCopyArchived, ConfigCopyKept]
+    ConfigCopy:
+      type: object
+      required: [id, path, kind, outcome, size, createdAt, seen]
+      properties:
+        id: { type: string }
+        path: { type: string, description: 相对 `~/.omp/agent/` }
+        kind: { $ref: '#/components/schemas/ConfigCopyKind' }
+        outcome: { $ref: '#/components/schemas/ConfigCopyOutcome' }
+        size: { type: integer, format: int64 }
+        createdAt: { type: integer, format: int64 }
+        seen: { type: boolean }
+    ConfigUnsaved:
+      type: object
+      description: 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上
+      required: [path, reason, inUse]
+      properties:
+        path: { type: string }
+        reason:
+          type: string
+          description: "`too_large`、`unreadable`、`disk_full`、`failed`；客户端应容忍未知值"
+        inUse:
+          type: boolean
+          description: true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held`
+    ConfigCopyList:
+      type: object
+      required: [copies, unsaved]
+      properties:
+        copies:
+          type: array
+          items: { $ref: '#/components/schemas/ConfigCopy' }
+        unsaved:
+          type: array
+          items: { $ref: '#/components/schemas/ConfigUnsaved' }
+    ConfigCopyContent:
+      type: object
+      required: [copy, masked]
+      properties:
+        copy: { $ref: '#/components/schemas/ConfigCopy' }
+        text: { type: string, description: 留底内容；`unavailable` 非空时缺省 }
+        patch:
+          type: string
+          description: |
+            从当时换成的版本到留底内容的统一 diff（只有 `@@` 分段，没有文件头），`+` 是 orb 里改过的一方；两边遮住之后没有区别时为空串，
+            没有换成的版本（文件被删除、是新文件或没有记录）时缺省
+        masked: { type: integer, description: 两边一共遮住了几处 }
+        unavailable:
+          type: string
+          description: "不能展示的原因：`binary`、`too_large`；仍可下载原文"
     LinkCtlOmpHomeFile:
       type: object
       required: [path, mode, contentB64]

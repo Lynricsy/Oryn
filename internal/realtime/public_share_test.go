@@ -158,13 +158,13 @@ func TestPublicFramesHideInjectedAndSubagent(t *testing.T) {
 		`{"type":"message_start","messageId":"m2","message":{"role":"hookMessage","display":false,"content":"HIDDEN-2"}}`,
 		`{"type":"message_update","messageId":"m2","message":{"role":"hookMessage"},"assistantMessageEvent":{"type":"text_delta","delta":"HIDDEN-3"}}`,
 		`{"type":"message_start","messageId":"m3","message":{"role":"custom","customType":"x","display":true,"content":"VISIBLE-1"}}`,
-		`{"type":"message_update","messageId":"m4","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","delta":"VISIBLE-2"}}`,
+		`{"type":"message_update","messageId":"m4","message":{"role":"assistant"},"assistantMessageEvent":{"type":"text_delta","delta":"VISIBLE-2 "}}`,
 		`{"type":"agent_end","isTerminal":true,"messages":[{"role":"custom","display":false,"content":"HIDDEN-4"}]}`,
 		`{"type":"subagent_progress","index":0,"progress":{"recentOutput":["HIDDEN-5"]}}`,
 		`{"type":"subagent_lifecycle","index":0,"sessionFile":"/home/user/.oryn/threads/T-x/HIDDEN-6.jsonl"}`,
 		`{"type":"tool_execution_update","toolCallId":"t1","toolName":"task","partialResult":{"details":{"progress":[{"recentOutput":["HIDDEN-7"]}]}}}`,
 		`{"type":"tool_stream_update","toolCallId":"t1","toolName":"task","update":"HIDDEN-8"}`,
-		`{"type":"tool_execution_update","toolCallId":"t2","toolName":"bash","partialResult":{"content":[{"type":"text","text":"VISIBLE-3"}]}}`,
+		`{"type":"tool_execution_update","toolCallId":"t2","toolName":"bash","partialResult":{"content":[{"type":"text","text":"VISIBLE-3\n"}]}}`,
 	}
 	for _, f := range frames {
 		e.hub.Frame(tid, json.RawMessage(f))
