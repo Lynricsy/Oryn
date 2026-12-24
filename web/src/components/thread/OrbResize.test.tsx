@@ -186,6 +186,23 @@ describe("确认卡", () => {
 		]);
 	});
 
+	it("resize_orb_replaced：批准时说明环境已更换，并收起旧卡片", async () => {
+		seed({ resize: resize() });
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+			(input as Request).method === "POST"
+				? reply({ code: "resize_orb_replaced", message: "moved" }, 409)
+				: reply(orbOf()),
+		);
+		mountCard();
+		fireEvent.click(screen.getByRole("button", { name: "批准" }));
+		await waitFor(() =>
+			expect(screen.queryByTestId("orb-resize-card")).toBeNull(),
+		);
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toEqual([
+			"环境已更换，请重新申请",
+		]);
+	});
+
 	it("其它错误留在卡片里，可以再试", async () => {
 		seed({ resize: resize() });
 		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
