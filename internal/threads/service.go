@@ -527,8 +527,10 @@ type thread struct {
 	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
 	waitingSends  bool
 	watchingSends bool
-	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）；answering 是还没有结论的作答（见 uideliver.go）。
+	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）；answering 是还没有结论的作答，voided 是核对时没收到、不再
+	// 受理的键（见 uideliver.go）。
 	answered  uiAnswers
+	voided    uiAnswers
 	answering map[string]*uiDelivery
 	// transcriptRev 是转录版本（threads.transcript_rev）。
 	transcriptRev int64
@@ -699,6 +701,7 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		s.queueStartupLocked(t, startup)
 	}
 	s.loadSendsLocked(ctx, t)
+	s.loadAnswersLocked(ctx, t)
 	for _, f := range held {
 		if key := frameKey(f); key != "" {
 			t.keys.restore(key, nil)

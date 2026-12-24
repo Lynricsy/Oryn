@@ -16,7 +16,10 @@ import (
 //	等着写出超过 answerWait 还没有流：撤回，作答方可以重新提交
 //	进程先结束：没有送达
 //
-// 途中只有内存里的这一份。控制面重启后客户端用同一个键重发；请求还没由 orbd 重放时先等着，重放了再写，核对完仍没有就是已经结束。
+// 途中只有内存里的这一份，受理了的记下键（uianswers.go），重启后仍按第一次的结果答复。控制面重启后客户端用同一个键
+// 重发；请求还没由 orbd 重放时先等着，重放了再写，核对完仍没有就是已经结束：可能已经交到，只说无法确认，不再下发。
+//
+// 客户端等不到回执时不能当作没送达：先用原来的键核对（CheckUIResponse）。没收到过的明确答复，之后迟到的原件也不再受理。
 
 const (
 	// CodeAnswerUndelivered 表示作答没有送达、之后也不会再送：提问若还在，可以重新提交。
@@ -35,6 +38,42 @@ func errAnswerUndelivered() error {
 
 func errAnswerUnconfirmed() error {
 	return errf(CodeAnswerUnconfirmed, "whether the answer was received is unknown")
+}
+
+// goneAnswerLocked 答复提问已经不在时用 key 交来（或核对）的作答：就是答掉它的那次返回 nil，被别的作答答掉的是 ErrUIResolved；
+// 不知道它怎么结束的（进程没了、控制面重启过），也就不知道这次有没有交到。调用方持有 t.mu。
+func (t *thread) goneAnswerLocked(id, key string) error {
+	by, ok := t.answered.by(id)
+	switch {
+	case ok && key != "" && by == key:
+		return nil
+	case ok || key == "":
+		return ErrUIResolved
+	}
+	return errAnswerUnconfirmed()
+}
+
+// CheckUIResponse 核对用 key 交过的作答到了哪一步，不下发：受理了返回 nil，途中的等它的结论；没收到过、提问还在的是
+// answer_undelivered，此后迟到的原件也不再受理；提问已经不在、查不出来的是 answer_unconfirmed。
+func (s *Service) CheckUIResponse(ctx context.Context, threadID, key string, frame json.RawMessage) (wait func(context.Context) error, err error) {
+	typ, id, ok := RouteSideChannel(frame)
+	if !ok || typ != "extension_ui_response" || !keyPattern.MatchString(key) {
+		return nil, errf(RouteInvalidFrame, "check needs an extension_ui_response with an id and a key")
+	}
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if d := t.answering[id]; d != nil && d.key == key {
+		return d.wait, nil
+	}
+	if !t.live.HasUI(id) {
+		return noWait, t.goneAnswerLocked(id, key)
+	}
+	t.voided.add(id, key)
+	return nil, errAnswerUndelivered()
 }
 
 // uiDelivery 是一次还没有结果的作答；字段由 t.mu 保护，err 在 done 关闭之后可读。
@@ -152,7 +191,7 @@ func (s *Service) settleAnswerLocked(t *thread, d *uiDelivery, err error) {
 	if err == nil {
 		// 先记 omfg 的保存位置选择：要读仍待答的请求帧（标题、选项）
 		noteOmfgChoiceLocked(t, d.id, d.frame)
-		t.answered.add(d.id, d.key)
+		s.recordAnswerLocked(t, d.id, d.key)
 		t.live.ResolveUI(d.id)
 		s.out().UIResolved(t.id, d.id)
 		s.observer().InputResolved(t.id, d.id)

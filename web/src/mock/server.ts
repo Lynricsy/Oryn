@@ -5787,7 +5787,7 @@ export class MockServer {
 				const list = this.pendingUi.get(threadId) ?? [];
 				const key = typeof msg.key === "string" ? msg.key : undefined;
 				const answered = this.answeredUi.get(threadId) ?? [];
-				const reply = (ok: boolean) => {
+				const reply = (ok: boolean, code = "ui_resolved") => {
 					if (typeof msg.id !== "string") return;
 					socket.deliver(
 						ok
@@ -5803,8 +5803,8 @@ export class MockServer {
 								}
 							: {
 									type: "error",
-									code: "ui_resolved",
-									message: "ui request already resolved",
+									code,
+									message: "",
 									threadId,
 									id: msg.id,
 								},
@@ -5812,6 +5812,10 @@ export class MockServer {
 				};
 				if (!list.some((r) => r.id === reqId)) {
 					reply(answered.some((a) => a.requestId === reqId && a.key === key));
+					return;
+				}
+				if (msg.check) {
+					reply(false, "answer_undelivered");
 					return;
 				}
 				this.answeredUi.set(threadId, [...answered, { requestId: reqId, key }]);

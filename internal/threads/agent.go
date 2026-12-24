@@ -3028,18 +3028,19 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 			return ErrUIResolved
 		}, nil
 	}
+	if isUI && key != "" && slices.Contains(t.voided, UIAnswer{RequestID: id, Key: key}) { // 客户端核对时说过没收到：迟到的原件不再受理
+		t.mu.Unlock()
+		return nil, errAnswerUndelivered()
+	}
 	if isUI && !t.live.HasUI(id) {
-		if key != "" && t.answered.keyOf(id) == key {
+		if _, answered := t.answered.by(id); answered || t.orbID == "" || !s.awaitingReplay(t) {
+			err := t.goneAnswerLocked(id, key)
 			t.mu.Unlock()
-			return noWait, nil
-		}
-		if t.orbID == "" || !s.awaitingReplay(t) {
-			t.mu.Unlock()
-			return nil, ErrUIResolved
+			return noWait, err
 		}
 	}
 	if _, ok := t.hostUI[id]; isUI && ok {
-		t.answered.add(id, key)
+		s.recordAnswerLocked(t, id, key)
 		// 控制面发起的请求（M19 确认卡）：应答交给协调层，不写 agent 流，也不需要 orb
 		s.answerHostUILocked(ctx, t, id, frame)
 		t.mu.Unlock()

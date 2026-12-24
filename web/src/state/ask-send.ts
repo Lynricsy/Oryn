@@ -8,17 +8,24 @@
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { ExtensionUiRequest, ExtensionUiResponse } from "../omp/types";
-import { commandKey, OmpCommandError, realtime } from "../realtime/socket";
+import {
+	commandKey,
+	neverSent,
+	OmpCommandError,
+	realtime,
+} from "../realtime/socket";
 import { askSentOf, markAskSent, settleAskDraft } from "./ask-drafts";
 import { getThreadStore } from "./stores";
 
-/** 作答被拒的结论：`resolved` 已由别的作答答掉；`undelivered` 确定没有送达；其余（超时、断线、提问已结束）无法确认。 */
+/** 作答被拒的结论：`resolved` 已由别的作答答掉；`undelivered` 确定没有送达；其余（核对不出结果、断线、提问已结束）无法确认。 */
 export function answerFailure(
 	error: unknown,
 ): "resolved" | "undelivered" | "unsure" {
 	const code = error instanceof OmpCommandError ? error.code : undefined;
 	if (code === "ui_resolved") return "resolved";
-	return code === "answer_undelivered" ? "undelivered" : "unsure";
+	return code === "answer_undelivered" || neverSent(error)
+		? "undelivered"
+		: "unsure";
 }
 
 export interface AskSend {
@@ -85,7 +92,9 @@ export async function sendAskAnswer(
 	if (prev && prev.error === undefined) return;
 	const same =
 		prev && JSON.stringify(prev.response) === JSON.stringify(response);
-	const key = same ? prev.key : commandKey();
+	// 说过没送达的键服务端不再受理；没能确认的沿用原来的键，服务端答复的是第一次的结果
+	const unsure = same && answerFailure(prev.error) === "unsure";
+	const key = unsure ? prev.key : commandKey();
 	const req =
 		getThreadStore(threadId)
 			.getState()
@@ -114,7 +123,9 @@ export async function sendAskAnswer(
 	} catch (e) {
 		if (ended()) return;
 		if (answerFailure(e) !== "resolved") {
-			settle(timedOut ? undefined : e);
+			// 重试没有发出去：上一次有没有送达仍然不知道
+			const error = unsure && neverSent(e) ? prev.error : e;
+			settle(timedOut ? undefined : error);
 			return;
 		}
 		// 第一次提交就被拒：确定没有收下。重试才被拒的，可能是上一次已经送到

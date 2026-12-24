@@ -3,6 +3,7 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -272,13 +273,7 @@ func TestAnswerAfterControlPlaneRestart(t *testing.T) {
 			continue
 		}
 		f.agentStatus(th, "ready")
-		for {
-			line := nextLine(t, sc.in)
-			if typ, id, _ := frameHeader(json.RawMessage(line)); typ == "get_state" {
-				writeLine(t, sc.st, `{"type":"response","command":"get_state","success":true,"id":"`+id+`","data":{"isStreaming":false,"isSettled":true}}`)
-				break
-			}
-		}
+		sc.answerState(false)
 		assert.Equal(t, CodeAnswerUnconfirmed, answerCode(t, resent))
 		assertNoAnswerOn(t, sc.in)
 	}
@@ -302,4 +297,106 @@ func TestAnswerWakesFrozenOrb(t *testing.T) {
 	n, _ := sc.readAnswer()
 	writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
 	assert.Empty(t, answerCode(t, answer))
+}
+
+// deliverAnswer 读走一份作答并确认，返回它。
+func (sc *answerScene) deliverAnswer(before uint64) string {
+	sc.t.Helper()
+	n, frame := sc.readAnswer()
+	writeLine(sc.t, sc.st, string(agentlink.EncodeAck(before+n)))
+	return frame
+}
+
+func (f *fixture) checkAnswer(th *thread, key, frame string) string {
+	f.t.Helper()
+	out := make(chan error, 1)
+	wait, err := f.s.CheckUIResponse(f.ctx, th.id, key, json.RawMessage(frame))
+	if err == nil {
+		err = wait(f.ctx)
+	}
+	out <- err
+	return answerCode(f.t, out)
+}
+
+// 已受理而回执丢了：用原来的键核对、重发都答第一次的结果，控制面重启过也一样；agent 只收到一次。
+func TestAnswerReceiptLostIsReplayed(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		sc := newAnswerScene(t)
+		lost := sc.answerAsync(sc.th, "key-first", answerFrame)
+		assert.Equal(t, answerFrame, sc.deliverAnswer(0))
+		assert.Empty(t, answerCode(t, lost)) // 客户端没收到这个回执
+		f, th := sc.fixture, sc.th
+		if restart {
+			f = f.restart()
+			th = f.loaded(th.id)
+		}
+		assert.Empty(t, f.checkAnswer(th, "key-first", answerFrame))
+		assert.Empty(t, answerCode(t, f.answerAsync(th, "key-first", answerFrame)))
+		assert.Equal(t, "ui_resolved", f.checkAnswer(th, "key-other", answerFrame))
+		assertNoAnswerOn(t, sc.in)
+	}
+}
+
+// 途中核对的等同一个结论，不另发一份。
+func TestAnswerCheckJoinsDelivery(t *testing.T) {
+	sc := newAnswerScene(t)
+	sent := sc.answerAsync(sc.th, "key-first", answerFrame)
+	checked := make(chan string, 1)
+	go func() { checked <- sc.checkAnswer(sc.th, "key-first", answerFrame) }()
+	assert.Equal(t, answerFrame, sc.deliverAnswer(0))
+	assert.Empty(t, answerCode(t, sent))
+	assert.Empty(t, <-checked)
+	assertNoAnswerOn(t, sc.in)
+}
+
+// 服务端没收到就断线：核对明确说没有送达、提问还在；断线前写出的原件迟到了也不执行，换个键重新提交只交到一次。
+func TestAnswerNeverReceived(t *testing.T) {
+	sc := newAnswerScene(t)
+	assert.Equal(t, CodeAnswerUndelivered, sc.checkAnswer(sc.th, "key-first", answerFrame))
+	assert.True(t, sc.hasUI(sc.th, "ui-1"))
+	assert.Equal(t, CodeAnswerUndelivered, answerCode(t, sc.answerAsync(sc.th, "key-first", answerFrame)), "迟到的原件")
+	again := sc.answerAsync(sc.th, "key-again", answerFrame)
+	assert.Equal(t, answerFrame, sc.deliverAnswer(0))
+	assert.Empty(t, answerCode(t, again))
+	assertNoAnswerOn(t, sc.in)
+	assert.Equal(t, []string{"ui-1"}, sc.uiResolved())
+}
+
+// 已交给 agent、控制面还没记下结果就被强杀：重启后不再下发，如实说无法确认。
+func TestAnswerHandedOverBeforeCrash(t *testing.T) {
+	sc := newAnswerScene(t)
+	_ = sc.answerAsync(sc.th, "key-first", answerFrame)
+	n, frame := sc.readAnswer()
+	assert.Equal(t, answerFrame, frame)
+
+	f := sc.restart()
+	th := f.loaded(sc.th.id)
+	assert.Equal(t, CodeAnswerUnconfirmed, f.checkAnswer(th, "key-first", answerFrame), "还没重新同步")
+	resent := f.answerAsync(th, "key-first", answerFrame)
+	after := &answerScene{fixture: f, l: newAgentLink(f, sc.l.orb), th: th}
+	after.attach("b.1", n, 2) // orbd 读到过，不再重放这条提问
+	f.agentStatus(th, "ready")
+	after.answerState(false)
+	assert.Equal(t, CodeAnswerUnconfirmed, answerCode(t, resent))
+	assert.Equal(t, CodeAnswerUnconfirmed, f.checkAnswer(th, "key-first", answerFrame))
+	assertNoAnswerOn(t, after.in)
+}
+
+// answerState 应答下一条 get_state。
+func (sc *answerScene) answerState(streaming bool) {
+	sc.t.Helper()
+	for {
+		line := nextLine(sc.t, sc.in)
+		if typ, id, _ := frameHeader(json.RawMessage(line)); typ == "get_state" {
+			writeLine(sc.t, sc.st, fmt.Sprintf(`{"type":"response","command":"get_state","success":true,"id":%q,"data":{"isStreaming":%t,"isSettled":%t}}`, id, streaming, !streaming))
+			return
+		}
+	}
+}
+
+func (f *fixture) loaded(id string) *thread {
+	f.t.Helper()
+	th, err := f.s.get(f.ctx, id)
+	require.NoError(f.t, err)
+	return th
 }

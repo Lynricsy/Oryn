@@ -398,7 +398,12 @@ export async function answerUi(
 		return true;
 	} catch (e) {
 		showToast({
-			text: i18n.t("attention.notSent", { reason: describeError(e, i18n.t) }),
+			text: i18n.t(
+				answerFailure(e) === "undelivered"
+					? "attention.notSent"
+					: "attention.sentUnsure",
+				{ reason: describeError(e, i18n.t) },
+			),
 			tone: "err",
 		});
 		return false;
