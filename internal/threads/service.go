@@ -1471,6 +1471,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		if orbGoingDown(state) && len(t.queue) > 0 {
 			s.dropPassiveLocked(t, "orb "+state)
 		}
+		if state == orbStateReady {
+			s.startAnswerWaitLocked(t)
+		}
 		if !orbSuspended(state) {
 			s.flushAnswersLocked(t)
 		}

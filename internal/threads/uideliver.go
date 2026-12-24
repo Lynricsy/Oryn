@@ -82,9 +82,12 @@ type uiDelivery struct {
 	// frame 原样交给 agent 流，orbd 确认读入时按它的首字节地址对上命令日志里的那一行。
 	frame []byte
 	sent  bool
-	timer *time.Timer
-	done  chan struct{}
-	err   error
+	// waking 表示还没等到环境就绪；deadline 是环境就绪之后等 agent 流的截止时间，从就绪（登记时已就绪则从登记）算起。
+	waking   bool
+	deadline time.Time
+	timer    *time.Timer
+	done     chan struct{}
+	err      error
 }
 
 func (d *uiDelivery) wait(ctx context.Context) error {
@@ -108,23 +111,50 @@ func (s *Service) holdAnswerLocked(t *thread, id, key string, frame json.RawMess
 		t.answering = map[string]*uiDelivery{}
 	}
 	t.answering[id] = d
+	d.waking = s.orbState(t.orbID) != orbStateReady
+	d.deadline = time.Now().Add(s.answerWait)
 	d.timer = time.AfterFunc(s.answerWait, func() { s.expireAnswer(t, d) })
 	s.flushAnswersLocked(t)
 	return d
 }
 
-// expireAnswer 撤回等了 answerWait 还没写出的作答。环境正在恢复的继续等；写出了的不能撤回，等 orbd 确认或进程结束。
+// startAnswerWaitLocked 在环境就绪时给等着它的作答从头计时。调用方持有 t.mu。
+func (s *Service) startAnswerWaitLocked(t *thread) {
+	for _, d := range t.answering {
+		if d.waking {
+			d.startWait(s.answerWait)
+		}
+	}
+}
+
+func (d *uiDelivery) startWait(wait time.Duration) {
+	d.waking = false
+	d.deadline = time.Now().Add(wait)
+	d.timer.Reset(wait)
+}
+
+// expireAnswer 撤回过了截止时间还没写出的作答。环境正在恢复的继续等；写出了的不能撤回，等 orbd 确认或进程结束。
 func (s *Service) expireAnswer(t *thread, d *uiDelivery) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.answering[d.id] != d {
 		return
 	}
-	if st := s.orbState(t.orbID); d.sent || st != orbStateReady && !orbGoingDown(st) {
+	st := s.orbState(t.orbID)
+	left := time.Until(d.deadline)
+	switch {
+	case d.sent:
 		d.timer.Reset(s.answerWait)
-		return
+	case st != orbStateReady && !orbGoingDown(st):
+		d.waking = true
+		d.timer.Reset(s.answerWait)
+	case st == orbStateReady && d.waking: // 状态缓存已是就绪，就绪事件还没轮到这条线程
+		d.startWait(s.answerWait)
+	case st == orbStateReady && left > 0: // 就绪前就到点、刚轮到的那一次
+		d.timer.Reset(left)
+	default:
+		s.settleAnswerLocked(t, d, errAnswerUndelivered())
 	}
-	s.settleAnswerLocked(t, d, errAnswerUndelivered())
 }
 
 // flushAnswersLocked 把等着的作答写给 agent 流，不等它就绪：扩展的 session_start 可能正等着作答才能就绪（OD1）。

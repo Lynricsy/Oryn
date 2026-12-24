@@ -379,6 +379,37 @@ func TestReclaimQuota(t *testing.T) {
 	assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "失败后在 RetryAfter 之内不再尝试")
 }
 
+// 数据盘放不下：不把盘写满（数据库也在上面），orb 保留；腾出空间后照常回收。
+func TestReclaimDiskFull(t *testing.T) {
+	e := newReclaimEnv(t)
+	e.disk.Store(0)
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	wakes, _ := e.life.calls()
+	assert.Empty(t, wakes, "已到留空下限：不唤醒")
+	assert.Empty(t, e.archives(srcOrb))
+	u, err := e.svc.Usage(e.ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, u.LastFailures)
+	assert.Equal(t, CodeDiskFull, u.LastFailures[0].Code)
+
+	// 有余量但放不下这一份（>1 MiB）；总量不限与上限更宽时都按数据盘算
+	for _, limit := range []int64{0, 1 << 40} {
+		e.limit.Store(limit)
+		e.disk.Store(64 << 10)
+		assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+		b := e.blocked()
+		assert.Equal(t, CodeDiskFull, b.ErrorCode)
+		assert.Greater(t, *b.Bytes, int64(1<<20), "说明要保存多少")
+		e.kept(srcOrb)
+		assert.Empty(t, e.dirFiles())
+		e.now.Add((25 * time.Hour).Milliseconds())
+	}
+
+	e.disk.Store(1 << 40)
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+}
+
 // 没有沙箱 provider → no_sandbox，不唤醒。
 func TestReclaimNoSandbox(t *testing.T) {
 	e := newReclaimEnv(t)

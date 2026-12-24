@@ -91,16 +91,18 @@ func (c *Catalog) bundledAgentsKey() string {
 func (c *Catalog) unpackBundledAgents(ctx context.Context, dir string) error {
 	cmd := exec.CommandContext(ctx, c.cfg.OmpPath, "agents", "unpack", "--dir", dir, "--json")
 	cmd.Dir = dir
-	cmd.Env = []string{
+	cmd.Env = append([]string{
 		"HOME=" + dir,
 		"TMPDIR=" + dir,
 		"PATH=/usr/bin:/bin",
 		"LANG=C.UTF-8",
 		"OTEL_SDK_DISABLED=true",
-	}
+	}, c.nativesEnv()...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	c.dropPartialNatives(cmd)
+	if err != nil {
 		detail := strings.TrimSpace(stderr.String())
 		if len(detail) > maxErrDetail {
 			detail = detail[len(detail)-maxErrDetail:]

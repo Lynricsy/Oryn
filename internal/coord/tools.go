@@ -127,6 +127,13 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 			break
 		}
 		v, err = s.toolListModels(ctx, tc)
+	case ToolListSpaces:
+		// 其他 Space 的概要（只给 Space 协调者）
+		if !tc.inSpace() {
+			err = errf("unknown_tool", "no tool named %q", c.Name)
+			break
+		}
+		v, err = s.toolListSpaces(ctx, tc)
 	case ToolAskOwner, ToolWithdrawQuestion:
 		// 提问卡（只给 Space 协调者，questionTool 自己核对）
 		v, err = s.questionTool(ctx, tc)
@@ -251,8 +258,8 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return failResult(err)
 	}
 	switch c.Name {
-	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels, ToolListFiles:
-		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称、文件名：给 Space 协调者的先脱敏
+	case ToolListSchedules, ToolGetStats, ToolListProjects, ToolListModels, ToolListFiles, ToolListSpaces:
+		// 定时的名称与提示词、统计里的线程标题、仓库地址、模型名称、文件名、Space 的名称与目标：给 Space 协调者的先脱敏
 		red, err := s.readRedactor(ctx, tc.reader(), contentThreads(v)...)
 		if err != nil {
 			return failResult(err)
@@ -265,7 +272,7 @@ func (s *Service) runHostTool(ctx context.Context, tc toolCtx) threads.HostToolR
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}
 	switch c.Name {
-	case ToolListThreads, ToolGetThreadStatus, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels, ToolShareThreadFile:
+	case ToolListThreads, ToolGetThreadStatus, ToolListSchedules, ToolGetStats, ToolListFiles, ToolListModels, ToolListSpaces, ToolShareThreadFile:
 		// list_files 的文件名可能来自 orb 内的 agent（oryn library put）；list_models 含模型提供商与名称
 		return threads.HostToolResult{Text: wrapUntrusted("", v), Details: v}
 	}

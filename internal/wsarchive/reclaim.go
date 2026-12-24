@@ -303,13 +303,24 @@ func (s *Service) reclaimNext(ctx context.Context) string {
 		return ""
 	}
 	orbID := rows[0].ID
-	// 预检：总量上限与验收沙箱是全局条件，不满足就不唤醒、不写归档（换别的 orb 也一样）
+	// 预检：总量上限、数据盘与验收沙箱是全局条件，不满足就不唤醒、不写归档（换别的 orb 也一样）
 	if ok, err := s.UnderQuota(ctx); err != nil {
 		slog.Warn("回收预检读取用量失败", "err", err)
 		return ""
 	} else if !ok {
 		s.skip(orbID, CodeQuotaExceeded, fmt.Sprintf("the workspace archive store is at its %d-byte cap", s.limit()))
 		return orbID
+	}
+	if s.cfg.DiskLeft != nil {
+		left, err := s.cfg.DiskLeft()
+		if err != nil {
+			slog.Warn("回收预检读取数据盘可用空间失败", "err", err)
+			return ""
+		}
+		if left <= 0 {
+			s.skip(orbID, CodeDiskFull, ErrDiskFull.Error())
+			return orbID
+		}
 	}
 	if ok, err := s.probes.ProbeAvailable(ctx); err != nil {
 		slog.Warn("回收预检读取沙箱 provider 失败", "err", err)

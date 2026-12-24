@@ -112,6 +112,65 @@ func (q *Queries) GetSpaceByThread(ctx context.Context, threadID string) (Space,
 	return i, err
 }
 
+const listSpaceOverviews = `-- name: ListSpaceOverviews :many
+SELECT s.id, s.name, s.goal, s.project_id, p.name AS project_name, s.thread_id, t.state AS coordinator_state, s.archived_at,
+    (SELECT COUNT(*) FROM threads w WHERE w.space_id = s.id AND w.kind = 'work' AND w.archived_at IS NULL) AS thread_count,
+    (SELECT COUNT(*) FROM threads w WHERE w.space_id = s.id AND w.kind = 'work' AND w.archived_at IS NULL AND w.state = 'working') AS working_count
+FROM spaces s
+JOIN threads t ON t.id = s.thread_id
+LEFT JOIN projects p ON p.id = s.project_id
+ORDER BY s.name
+`
+
+type ListSpaceOverviewsRow struct {
+	ID               string  `json:"id"`
+	Name             string  `json:"name"`
+	Goal             string  `json:"goal"`
+	ProjectID        *string `json:"projectId"`
+	ProjectName      *string `json:"projectName"`
+	ThreadID         string  `json:"threadId"`
+	CoordinatorState string  `json:"coordinatorState"`
+	ArchivedAt       *int64  `json:"archivedAt"`
+	ThreadCount      int64   `json:"threadCount"`
+	WorkingCount     int64   `json:"workingCount"`
+}
+
+// Every space with its project's name, its coordinator chat's state and its number of unarchived work threads; spaces
+// without a project, without threads or whose chat was never used are included.
+func (q *Queries) ListSpaceOverviews(ctx context.Context) ([]ListSpaceOverviewsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSpaceOverviews)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSpaceOverviewsRow{}
+	for rows.Next() {
+		var i ListSpaceOverviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Goal,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.ThreadID,
+			&i.CoordinatorState,
+			&i.ArchivedAt,
+			&i.ThreadCount,
+			&i.WorkingCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSpaces = `-- name: ListSpaces :many
 SELECT id, name, goal, project_id, thread_id, created_at, updated_at, archived_at FROM spaces
 WHERE CAST(?1 AS BOOLEAN) OR archived_at IS NULL

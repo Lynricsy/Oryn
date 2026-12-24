@@ -7,9 +7,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -23,8 +26,15 @@ func (s *Service) claimSpare(ctx context.Context, orbID string, p threads.Coordi
 	if s.cfg.KeepWarm <= 0 {
 		return apigen.Thread{}, false, nil
 	}
+	if s.orbs != nil {
+		s.orbs.FlushOmpApply(ctx) // 刚保存、还没下发的配置也算数
+	}
 	s.spareMu.Lock()
 	defer s.spareMu.Unlock()
+	if s.spareStale.Load() {
+		s.kickSpare()
+		return apigen.Thread{}, false, nil
+	}
 	sp, ok, err := s.th.FindSpare(ctx, orbID)
 	if err != nil {
 		slog.Warn("coord: 读取备用助手对话失败", "err", err)
@@ -49,6 +59,15 @@ func (s *Service) kickSpare() {
 	select {
 	case s.spareKick <- struct{}{}:
 	default:
+	}
+}
+
+// ConfigApplied 处理一次 omp 配置下发（orbs.OnOmpApplied）：agent 只在启动时读模型与默认角色，备用对话要换一个新的。这里只
+// 打标记，由认领与常驻检查处理：备用对话可能正在启动、等着这次下发完成，在回调里删它会互相等待。
+func (s *Service) ConfigApplied(rep orbs.ApplyReport) {
+	if rep.ProjectID == "" && (slices.Contains(rep.Changed, agentcfg.ModelsFile) || slices.Contains(rep.Changed, agentcfg.ConfigFile)) {
+		s.spareStale.Store(true)
+		s.kickSpare()
 	}
 }
 
@@ -88,8 +107,9 @@ func (s *Service) ensureSpare(ctx context.Context) {
 		slog.Warn("coord: 读取备用助手对话失败", "err", err)
 		return
 	}
+	stale := s.spareStale.Swap(false)
 	if ok {
-		if s.nowMs()-sp.CreatedAt < spareMaxAge.Milliseconds() {
+		if !stale && s.nowMs()-sp.CreatedAt < spareMaxAge.Milliseconds() {
 			if err := s.th.KeepWarm(ctx, sp.ID); err != nil && ctx.Err() == nil {
 				slog.Debug("coord: 唤醒备用助手对话失败", "thread", sp.ID, "err", err)
 			}
@@ -97,6 +117,9 @@ func (s *Service) ensureSpare(ctx context.Context) {
 		}
 		if err := s.th.Delete(ctx, sp.ID); err != nil {
 			slog.Warn("coord: 删除过期的备用助手对话失败", "thread", sp.ID, "err", err)
+			if stale {
+				s.spareStale.Store(true)
+			}
 			return
 		}
 	}

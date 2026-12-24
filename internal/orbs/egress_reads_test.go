@@ -1,12 +1,15 @@
 package orbs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +33,9 @@ type modelEnv struct {
 	home  *agentcfg.Home
 	keyID string
 	hits  atomic.Int64
+	// hosts 是各上游主机收到的请求数（主机 → *atomic.Int64）；stream 非空时由它写应答
+	hosts  sync.Map
+	stream func(http.ResponseWriter)
 }
 
 func newModelEnv(t *testing.T) *modelEnv {
@@ -44,8 +50,17 @@ func newModelEnv(t *testing.T) *modelEnv {
 	home, err := agentcfg.NewHome(dir)
 	require.NoError(t, err)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if assert.Equal(t, "Bearer sk-gateway-0123456789abcdef", r.Header.Get("Authorization")) {
+		want := "Bearer sk-gateway-0123456789abcdef"
+		if r.Host != "llm.example.com" {
+			want = "Bearer sk-" + strings.TrimSuffix(strings.TrimSuffix(r.Host, ".example.com"), "2")
+		}
+		if assert.Equal(t, want, r.Header.Get("Authorization")) {
 			e.hits.Add(1)
+		}
+		n, _ := e.hosts.LoadOrStore(r.Host, &atomic.Int64{})
+		n.(*atomic.Int64).Add(1)
+		if e.stream != nil {
+			e.stream(w)
 		}
 	}))
 	t.Cleanup(up.Close)
@@ -151,87 +166,199 @@ func TestModelRequestEachReadFails(t *testing.T) {
 	}
 }
 
-// 没有配置过、已经撤掉（停用）的模型服务：明确回 404（omp 不重试）并提示去设置，不发往上游。撤掉时环境没连着、下发不到，
-// 或者生成参数时读库失败，旧策略都不能继续放行。
-func TestModelRequestWithdrawnProvider(t *testing.T) {
+// saveModels 写入 models.yml 并像保存接口那样安排下发；providers 是 provider 键 → 它的 YAML 内容（空串 = 用自己的密钥与
+// <键>.example.com）。
+func (e *modelEnv) saveModels(s *Service, providers map[string]string) {
+	e.t.Helper()
 	ctx := context.Background()
-	e := newModelEnv(t)
-	id := e.orb(e.project("main", nil))
-	orb, err := e.st.Q.GetOrb(ctx, id)
-	require.NoError(t, err)
-	refused := func(when string, s *Service) {
-		t.Helper()
-		e.hits.Store(0)
-		status, code := e.post(s, id)
-		assert.Equal(t, http.StatusNotFound, status, when)
-		assert.Equal(t, egress.CodeModelMissing, code, when)
-		assert.Zero(t, e.hits.Load(), when)
+	doc := "providers: {}\n"
+	if len(providers) > 0 {
+		doc = "providers:\n"
 	}
-	models := func(key string) {
-		t.Helper()
-		_, err := e.home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  "+key+":\n    apiKey: ${oryn:secret:omp/models/"+key+"/apiKey}\n    baseUrl: http://llm.example.com/v1\n"), 0, e.vault)
-		require.NoError(t, err)
+	for key, body := range providers {
+		if body == "" {
+			_, err := e.vault.Put(ctx, "omp/models/"+key+"/apiKey", secrets.ModeProxy, "sk-"+key, nil)
+			require.NoError(e.t, err)
+			body = "{apiKey: \"${oryn:secret:omp/models/" + key + "/apiKey}\", baseUrl: \"http://" + key + ".example.com/v1\"}"
+		}
+		doc += "  " + key + ": " + body + "\n"
 	}
-	_, err = e.vault.Put(ctx, "omp/models/other/apiKey", secrets.ModeProxy, "sk-other-0123456789abcdef", nil)
-	require.NoError(t, err)
-	warm := func() *Service {
-		t.Helper()
-		models("gw")
-		s := e.cold()
-		require.NoError(t, s.EnableOmpApply(OmpApplyConfig{Home: e.home, Dir: t.TempDir(), Debounce: time.Hour}))
-		status, _ := e.post(s, id)
-		require.Equal(t, http.StatusOK, status)
-		return s
-	}
-
-	s := warm()
-	models("other")
-	refused("撤掉后控制面重启", e.cold())
-	_, err = s.ApplyOmpHome(ctx)
-	require.NoError(t, err)
-	refused("撤掉时环境没连着", s)
-
-	s = warm()
-	models("other")
-	assert.False(t, s.applyOrb(ctx, orb).OK)
-	refused("撤掉后下发失败", s)
-
-	s = warm()
-	models("other")
-	e.reads.Reset(0)
-	assert.False(t, s.applyOrb(ctx, orb).OK)
-	e.reads.Reset(-1)
-	refused("撤掉后生成参数时读库失败", s)
-
-	require.NoError(t, e.home.Delete(agentcfg.ModelsFile))
-	refused("从没配置过模型", e.cold())
+	_, err := e.home.Put(ctx, agentcfg.ModelsFile, []byte(doc), 0, e.vault)
+	require.NoError(e.t, err)
+	s.ScheduleOmpApply("")
 }
 
-// 取密钥的确定结论不当成临时故障：已删除与解不开都回 403（omp 不重试），重新填写后恢复；库本身读不了（sqlite 报错，
-// 而不是超时）仍是 503。策略有无缓存都一样。
-func TestModelRequestSecretVerdicts(t *testing.T) {
+// ask 以 orb 的身份请求 provider key，返回状态码、错误码与说明，以及这次各上游主机收到的请求数。
+func (e *modelEnv) ask(s *Service, orbID, key string) (status int, code, msg string, got map[string]int) {
+	e.t.Helper()
+	id, _, err := e.vault.Lookup("omp/models/" + key + "/apiKey")
+	if err != nil {
+		id = "sec_gone"
+	}
+	e.hosts.Clear()
+	req := httptest.NewRequest("POST", "/llm/"+key+"/v1/chat/completions", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+agentcfg.Placeholder(id))
+	rec := httptest.NewRecorder()
+	egress.NewHandler(orbID, egressResolver{s: s, orbID: orbID}).ServeHTTP(rec, req)
+	var body struct {
+		Error struct{ Code, Message string }
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	got = map[string]int{}
+	e.hosts.Range(func(k, v any) bool { got[k.(string)] = int(v.(*atomic.Int64).Load()); return true })
+	return rec.Code, body.Error.Code, body.Error.Message, got
+}
+
+// kinds 建四种环境各一台，返回种类 → orb id。
+func (e *modelEnv) kinds() map[string]string {
+	e.t.Helper()
+	prj := e.project("kinds", nil)
+	out := map[string]string{}
+	for _, kind := range []string{"work", "untrusted", "coordinator", "runner"} {
+		out[kind] = e.orb(prj)
+	}
+	e.exec(`UPDATE orbs SET untrusted = 1 WHERE id = ?`, out["untrusted"])
+	e.exec(`UPDATE orbs SET coordinator = 1, project_id = NULL WHERE id = ?`, out["coordinator"])
+	e.exec(`UPDATE orbs SET kind = ?, project_id = NULL WHERE id = ?`, KindRunner, out["runner"])
+	return out
+}
+
+// 写错一个模型服务只影响它自己，撤掉与改掉的服务立即停止放行，与别处是否写错、环境是否连着、下发是否成功、控制面有没有
+// 重启都无关。四种环境各走一遍；测试里的环境都没有 link，下发必定失败。
+func TestModelConfigMistakeIsolated(t *testing.T) {
+	ctx := context.Background()
+	e := newModelEnv(t)
+	orbs := e.kinds()
+	mistakes := map[string]struct{ body, code, reason string }{
+		"密钥不存在":  {`{apiKey: "${oryn:secret:omp/models/b/apiKey}", baseUrl: "http://b.example.com/v1"}`, egress.CodeSecretMissing, "没有配置"},
+		"地址无效":   {`{apiKey: "${oryn:secret:omp/models/b/apiKey}", baseUrl: "b.example.com"}`, egress.CodeModelInvalid, "网址"},
+		"请求头密钥":  {`{apiKey: K, baseUrl: "http://b.example.com/v1", headers: {X-Org: "${oryn:secret:NOPE}"}}`, egress.CodeSecretMissing, "没有配置"},
+		"模型条目地址": {`{apiKey: K, baseUrl: "http://b.example.com/v1", models: [{id: m, baseUrl: "::"}]}`, egress.CodeModelInvalid, "网址"},
+		"结构错误":   {`{apiKey: K, baseUrl: "http://b.example.com/v1", api: zz, models: [{id: m}]}`, egress.CodeModelInvalid, "api: must be"},
+	}
+	// Core 对 b 的 api 报错（原文见 modelcat 的用例）
+	e.home.SetModelsCheck(func(models []byte) []string {
+		if bytes.Contains(models, []byte("zz")) {
+			return []string{`providers.b.api: must be "openai-completions" (was "zz")`}
+		}
+		return nil
+	})
+	for name, m := range mistakes {
+		for kind, id := range orbs {
+			when := name + "/" + kind
+			if m.code == egress.CodeModelInvalid {
+				_, err := e.vault.Put(ctx, "omp/models/b/apiKey", secrets.ModeProxy, "sk-b", nil)
+				require.NoError(t, err)
+			}
+			s := e.cold()
+			require.NoError(t, s.EnableOmpApply(OmpApplyConfig{Home: e.home, Dir: t.TempDir(), Debounce: time.Hour}))
+			e.saveModels(s, map[string]string{"a": "", "b": "", "c": ""})
+			for _, key := range []string{"a", "b", "c"} {
+				status, code, _, got := e.ask(s, id, key)
+				require.Equal(t, http.StatusOK, status, "%s：%s %s", when, key, code)
+				require.Equal(t, map[string]int{key + ".example.com": 1}, got, when)
+			}
+
+			// 同一次保存：撤掉 a、写错 b、c 不变
+			if m.code == egress.CodeSecretMissing {
+				_, err := e.vault.Delete(ctx, "omp/models/b/apiKey")
+				require.NoError(t, err)
+			}
+			check := func(when string, s *Service) {
+				t.Helper()
+				status, code, _, got := e.ask(s, id, "a")
+				assert.Equal(t, http.StatusNotFound, status, when)
+				assert.Equal(t, egress.CodeModelMissing, code, when)
+				assert.Empty(t, got, "%s：撤掉的服务收到了请求", when)
+				status, code, msg, got := e.ask(s, id, "b")
+				assert.Equal(t, http.StatusForbidden, status, when)
+				assert.Equal(t, m.code, code, when)
+				assert.Contains(t, msg, m.reason, when)
+				assert.Empty(t, got, "%s：写错的服务收到了请求", when)
+				status, code, _, got = e.ask(s, id, "c")
+				assert.Equal(t, http.StatusOK, status, "%s：%s", when, code)
+				assert.Equal(t, map[string]int{"c.example.com": 1}, got, when)
+			}
+			e.saveModels(s, map[string]string{"b": m.body, "c": ""})
+			check(when+"：没连着", s)
+			orb, err := e.st.Q.GetOrb(ctx, id)
+			require.NoError(t, err)
+			assert.False(t, s.applyOrb(ctx, orb).OK)
+			check(when+"：下发失败", s)
+			check(when+"：保存后重启", e.cold())
+
+			// 改掉 a 的地址，b 仍写错：旧地址收不到
+			e.saveModels(s, map[string]string{"a": "", "b": m.body})
+			_, _, _, _ = e.ask(s, id, "a")
+			e.saveModels(s, map[string]string{"a": `{apiKey: "${oryn:secret:omp/models/a/apiKey}", baseUrl: "http://a2.example.com/v1"}`, "b": m.body})
+			status, code, _, got := e.ask(s, id, "a")
+			assert.Equal(t, http.StatusOK, status, "%s：%s", when, code)
+			assert.Equal(t, map[string]int{"a2.example.com": 1}, got, "%s：改地址", when)
+
+			// 改正 b：不重启就恢复
+			e.saveModels(s, map[string]string{"b": ""})
+			status, code, _, got = e.ask(s, id, "b")
+			assert.Equal(t, http.StatusOK, status, "%s：%s", when, code)
+			assert.Equal(t, map[string]int{"b.example.com": 1}, got, "%s：改正", when)
+		}
+	}
+}
+
+// 没有配置过模型服务：明确拒绝。项目或全局的环境变量密钥解不开时不能下发参数，但模型请求照常。
+func TestModelRequestWithoutProvider(t *testing.T) {
 	ctx := context.Background()
 	e := newModelEnv(t)
 	id := e.orb(e.project("main", nil))
-	warm := e.cold()
-	check := func(when string, status int, code string) {
-		t.Helper()
-		for name, s := range map[string]*Service{"有缓存": warm, "无缓存": e.cold()} {
-			gotStatus, gotCode := e.post(s, id)
-			assert.Equal(t, status, gotStatus, "%s（%s）", when, name)
-			assert.Equal(t, code, gotCode, "%s（%s）", when, name)
-		}
-	}
-	check("正常", http.StatusOK, "")
-	e.exec(`UPDATE secrets SET value_enc = x'00' WHERE id = ?`, e.keyID)
-	check("解不开", http.StatusForbidden, egress.CodeSecretUnreadable)
-	e.putKey()
-	check("重新填写", http.StatusOK, "")
-	restore := storetest.Break(t, e.st, "secrets")
-	check("读不了密钥表", http.StatusServiceUnavailable, egress.CodeStoreBusy)
-	restore()
-	check("读库恢复", http.StatusOK, "")
-	_, err := e.vault.Delete(ctx, "omp/models/gw/apiKey")
+	s := e.cold()
+	e.saveModels(s, map[string]string{"c": ""})
+	m, err := e.vault.Put(ctx, "SOME_ENV", secrets.ModeEnv, "v", nil)
 	require.NoError(t, err)
-	check("已删除", http.StatusForbidden, egress.CodeSecretMissing)
+	e.exec(`UPDATE secrets SET value_enc = x'00' WHERE id = ?`, m.ID)
+	orb, err := e.st.Q.GetOrb(ctx, id)
+	require.NoError(t, err)
+	_, err = e.setup.Plan(ctx, orb)
+	require.ErrorIs(t, err, secrets.ErrUnreadable)
+	status, code, _, _ := e.ask(e.cold(), id, "c")
+	assert.Equal(t, http.StatusOK, status, code)
+
+	require.NoError(t, e.home.Delete(agentcfg.ModelsFile))
+	s.ScheduleOmpApply("")
+	status, code, _, got := e.ask(s, id, "c")
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Equal(t, egress.CodeModelMissing, code)
+	assert.Empty(t, got)
+}
+
+// 应答正在流式返回时撤掉这个模型服务：已经发出的那一次照常收完，之后的请求被拒绝。
+func TestModelWithdrawnMidStream(t *testing.T) {
+	e := newModelEnv(t)
+	id := e.orb(e.project("main", nil))
+	s := e.cold()
+	e.saveModels(s, map[string]string{"a": ""})
+	started, resume := make(chan struct{}), make(chan struct{})
+	e.stream = func(w http.ResponseWriter) {
+		_, _ = io.WriteString(w, "前半")
+		_ = http.NewResponseController(w).Flush()
+		close(started)
+		<-resume
+		_, _ = io.WriteString(w, "后半")
+	}
+	keyID, _, err := e.vault.Lookup("omp/models/a/apiKey")
+	require.NoError(t, err)
+	req := httptest.NewRequest("POST", "/llm/a/v1/chat/completions", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+agentcfg.Placeholder(keyID))
+	rec, done := httptest.NewRecorder(), make(chan struct{})
+	go func() {
+		defer close(done)
+		egress.NewHandler(id, egressResolver{s: s, orbID: id}).ServeHTTP(rec, req)
+	}()
+	<-started
+	e.saveModels(s, nil)
+	status, code, _, got := e.ask(s, id, "a")
+	assert.Equal(t, http.StatusNotFound, status, code)
+	assert.Empty(t, got)
+	close(resume)
+	<-done
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "前半后半", rec.Body.String())
 }

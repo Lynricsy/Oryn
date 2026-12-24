@@ -256,3 +256,17 @@ func TestExplicitWakeRetriesFailures(t *testing.T) {
 		assert.Nil(t, got.Error)
 	})
 }
+
+// 重启用尽、一直没能就绪：Thread.error 归为启动超时，原文带上 orbd 给的原因与退出码供排查。
+func TestStartExhaustedReportsWhy(t *testing.T) {
+	f := newFixture(t, Config{})
+	th := f.thread(f.orb("ready"), StateProvisioning)
+	left, code, tail := 0, 137, "bun: warning\norbd: agent init failed: timed out waiting for ready\n"
+	raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited", ExitCode: &code, RestartsLeft: &left, StderrTail: &tail})
+	f.s.onAgentStatus(f.ctx, th.orbID, raw)
+	got, err := f.s.Get(f.ctx, th.id)
+	require.NoError(t, err)
+	require.NotNil(t, got.Error)
+	assert.Equal(t, "agent exited before it was ready (exit code 137): timed out waiting for ready", got.Error.Reason)
+	assert.Equal(t, apigen.AgentStartTimeout, *got.Error.Cause)
+}
