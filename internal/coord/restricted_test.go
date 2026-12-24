@@ -53,8 +53,9 @@ func waitSent(t *testing.T, e *env, fa *fakeAfter, sent chan string) string {
 		}
 	}
 	v, known := e.th.AgentVariant(e.ctx, main.ID)
-	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、待投 %d、ctl 请求 %v",
-		v, known, e.th.AgentCold(e.ctx, main.ID), e.pendingInbox(), e.orbs.Calls())
+	row, _ := e.th.Get(e.ctx, main.ID)
+	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、状态 %s、待投 %d、ctl 请求 %v",
+		v, known, e.th.AgentCold(e.ctx, main.ID), row.State, e.pendingInbox(), e.orbs.Calls())
 	return ""
 }
 
@@ -94,14 +95,13 @@ func TestRestrictedDeliversOnlyToRestrictedAgent(t *testing.T) {
 	assert.Nil(t, last.McpToken)
 	assert.GreaterOrEqual(t, countCalls(e.orbs.Calls(), "agent.stop"), 1, "完整表的 agent 先停")
 	for _, s := range starts[:len(starts)-1] {
-		assert.Nil(t, s.Variant, "受限变体只在最后一次启动")
+		assert.Nil(t, s.Variant, "受限变体只在最后一次启动；ctl 请求 %v", e.orbs.Calls())
 	}
 	assert.Zero(t, e.pendingInbox())
 
-	stops := countCalls(e.orbs.Calls(), "agent.stop")
 	require.Eventually(t, func() bool {
 		prof, err := e.c.AgentProfile(e.ctx, main.ID)
-		return err == nil && prof.Variant == "" && countCalls(e.orbs.Calls(), "agent.stop") > stops
+		return err == nil && prof.Variant == "" && countCalls(e.orbs.Calls(), "agent.stop") >= len(starts) // 上面记下的每一代都停了
 	}, 15*time.Second, 50*time.Millisecond, "回合结束后恢复完整表，受限的 agent 在静止后停掉")
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
