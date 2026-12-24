@@ -1,8 +1,12 @@
 {
   "ref": "84eaab8e5f964aced7efad68475cf5b4084d9423",
   "shards": [
-    {"name": "r4-new-1", "run": "bash $HEAVY/round4/ci.sh plan-new-1.txt", "rounds": 1, "web": true, "minutes": 75},
-    {"name": "r4-new-2", "run": "bash $HEAVY/round4/ci.sh plan-new-2.txt", "rounds": 1, "web": true, "minutes": 90},
-    {"name": "r4-new-3", "run": "bash $HEAVY/round4/ci.sh plan-new-3.txt", "rounds": 1, "web": true, "minutes": 100}
+    {
+      "name": "r4-new-1",
+      "run": "bash $HEAVY/round4/ci.sh plan-new-1.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 75
+    }
   ]
 }
