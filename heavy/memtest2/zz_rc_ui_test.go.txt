@@ -1,0 +1,90 @@
+package server
+
+// 页面复核：真实控制面（记忆存着「开启」、本版暂停）加一个升级前的真实 omp，留给 rc-ui.ts 用浏览器看。
+// RC_UI 是清单文件，脚本跑完请求 done。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+func TestRCUi(t *testing.T) {
+	out := os.Getenv("RC_UI")
+	require.NotEmpty(t, out)
+	activateMemory(t)
+	s, _ := newM9Stack(t, func(c *config.Orynd) {
+		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
+	})
+	t.Setenv("ORYN_AGENT_BIN", os.Getenv("ORYN_REAL_OMP"))
+	l := newRCLLM()
+	srv := httptest.NewServer(l)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
+	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
+	m.stepConfigure(t)
+	s.rest("PUT", "/api/v1/owner-memory/settings", map[string]any{"enabled": true, "ownerNames": []string{"阿岚"}}, nil, 200)
+	old := e.start("升级前就在跑")
+	require.Contains(t, l.body(), rcHint, "没碰到：升级前的 agent 没有带记忆")
+	require.NoError(t, s.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+	var consent apigen.AiDataConsent
+	s.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+	ids := []string{}
+	for _, r := range consent.Recipients {
+		ids = append(ids, r.ID)
+	}
+	s.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, nil, 200)
+	var prj struct {
+		ID string `json:"id"`
+	}
+	s.rest("POST", "/api/v1/projects", map[string]any{"name": "probe"}, &prj, 201)
+	now := time.Now().Unix()
+	for i := range 4 { // 语言 × 设备，各用各的
+		for _, q := range []string{
+			fmt.Sprintf(`INSERT INTO memory_documents VALUES ('doc-a%d', '%s', 'T-%d', %d, %d)`, i, prj.ID, i, now, now),
+			fmt.Sprintf(`INSERT INTO memory_documents VALUES ('doc-b%d', '%s', 'T-%d', %d, %d)`, i, prj.ID, i, now, now),
+			fmt.Sprintf(`INSERT INTO memory_documents VALUES ('doc-one%d', '%s', 'T-one%d', %d, %d)`, i, prj.ID, i, now, now),
+			fmt.Sprintf(`INSERT INTO memory_documents VALUES ('glob%d', NULL, NULL, %d, %d)`, i, now, now),
+			fmt.Sprintf(`INSERT INTO memory_candidates (id, content, created_at) VALUES ('cand%d', 'RCCAND%d', %d)`, i, i, now),
+		} {
+			_, err := s.srv.Store.DB.Exec(q)
+			require.NoError(t, err)
+		}
+	}
+	memoryActive = false
+	e.restart()
+	e.until(30*time.Second, "没碰到：旧 agent 没有标上", func() bool { return e.marked(old.ID) })
+	session, err := auth.CreateWebSession(context.Background(), s.srv.Store, "rc-ui")
+	require.NoError(t, err)
+	fin := make(chan struct{})
+	ctl := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); close(fin) }), "")
+	defer ctl.Close()
+	b, _ := json.Marshal(map[string]string{"url": s.cfg.PublicURL, "session": session, "project": prj.ID, "thread": old.ID, "done": ctl.URL, "orb": old.OrbID, "space": "", "home": ""})
+	e.hs.take()
+	require.NoError(t, os.WriteFile(out+".tmp", b, 0o600))
+	require.NoError(t, os.Rename(out+".tmp", out))
+	select {
+	case <-fin:
+	case <-time.After(12 * time.Minute):
+		t.Fatal("页面脚本没有跑完")
+	}
+	require.Empty(t, e.hs.take(), "页面操作访问了记忆服务")
+	var n int
+	require.NoError(t, s.srv.Store.DB.QueryRow(`SELECT count(*) FROM memory_tombstones`).Scan(&n))
+	require.Equal(t, 16, n, "登记的删除条数")
+}

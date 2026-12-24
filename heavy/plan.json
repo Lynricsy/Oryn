@@ -1,6 +1,7 @@
 {
   "ref": "31fed4d313b9ba6c3a48d4e31dc9f1798316f31c",
   "shards": [
-    {"name": "memtest-core", "run": "bash $HEAVY/memtest/run.sh off && bash $HEAVY/memtest/run.sh negative", "rounds": 2, "minutes": 60}
+    {"name": "memtest-new2", "run": "bash $HEAVY/memtest2/run.sh new", "rounds": 1, "web": true, "minutes": 60},
+    {"name": "memtest-old2", "run": "bash $HEAVY/memtest2/run.sh old", "rounds": 1, "minutes": 45}
   ]
 }
