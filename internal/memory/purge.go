@@ -137,11 +137,11 @@ func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
 // MarkProjectDeleted 在删除项目的事务里登记它的 mental model：document 有 memory_documents 的行可查，模型没有。之后哪怕还没
 // 走到 PurgeProject 就重启，也查得到这个项目还没清理完，出口不会放行它的内容。
 func (s *Service) MarkProjectDeleted(ctx context.Context, q *db.Queries, projectID string) error {
-	now := s.cfg.Now()
+	now, msg := s.cfg.Now(), errToDelete.Error()
 	for _, id := range ProjectModelIDs(projectID) {
 		if err := q.InsertMemoryTombstone(ctx, db.InsertMemoryTombstoneParams{
 			DocumentID: mentalModelTombstonePrefix + id, ProjectID: &projectID, NextAttemptAt: now.Add(tombstoneInterval).Unix(),
-			CreatedAt: now.Unix(), Bank: BankID,
+			LastError: &msg, CreatedAt: now.Unix(), Bank: BankID,
 		}); err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ func (s *Service) purgeProject(ctx context.Context, projectID string) error {
 		}
 	}
 	for _, id := range models {
-		if err := s.tombstone(ctx, tombstoneTarget{id: mentalModelTombstonePrefix + id, projectID: &pid}, errors.New("待删除")); err != nil {
+		if err := s.tombstone(ctx, tombstoneTarget{id: mentalModelTombstonePrefix + id, projectID: &pid}, errToDelete); err != nil {
 			return err
 		}
 	}
@@ -206,6 +206,9 @@ func (s *Service) purgeProject(ctx context.Context, projectID string) error {
 	}
 	return nil
 }
+
+// errToDelete 是已登记、还没动手删的条目在页面上的原因。
+var errToDelete = errors.New("待删除")
 
 func containsStr(xs []string, x string) bool {
 	for _, v := range xs {
