@@ -8,6 +8,7 @@
  * 跨设备同步（`lib/composer-sync-state.ts`）：`syncedAttachments` 取出可同步的条目，`applyRestore({kind:"sync"})`
  * 按 key 对齐；条目 key 带本页随机前缀，跨设备不撞。别的设备上随消息内联的图片按已上传的内容重新压缩内联副本。
  */
+
 import {
 	type ChangeEvent,
 	useCallback,
@@ -48,10 +49,10 @@ import type {
 	ComposerRestoreOp,
 	RestoredAttachment,
 } from "../../state/composer-drafts";
-import { showToast } from "../../state/toasts";
 import {
 	fileOrigin,
 	recordDerivation,
+	registeredKey,
 	useWithheld,
 	type WithheldKind,
 	withheldDetail,
@@ -92,6 +93,10 @@ export interface AttachmentItem {
 	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
 	 */
 	borrowed?: boolean;
+	/** 发送过、没成功（或不知道成没成）放回来的：内容可能已经交给 agent。 */
+	tried?: boolean;
+	/** 由来历查不清的图打码而来（见 `redaction-history.tsx`）。 */
+	untraced?: boolean;
 	/**
 	 * 同一张图打过的码它没有全部包含（T28）：不随消息发送，直到主人明确确认。由 `state/withheld.ts` 的记录算出，不存在条目上、
 	 * 不随草稿同步。
@@ -389,23 +394,10 @@ export function useAttachments({
 				if (aborts.current.get(key) === ctl) aborts.current.delete(key);
 				return;
 			}
-			const origin = fileOrigin(file);
+			const origin = registeredKey(file) ? undefined : fileOrigin(file);
 			if (origin && threadId) {
 				try {
-					const source = await recordDerivation(
-						threadId,
-						{ key, name: file.name },
-						origin,
-					);
-					if (origin.redacted && source !== "source_matched")
-						showToast({
-							tone: "err",
-							text: t(
-								source === "source_ambiguous"
-									? "imageAnnotator.sourceAmbiguous"
-									: "imageAnnotator.sourceUnmatched",
-							),
-						});
+					await recordDerivation(threadId, { key, name: file.name }, origin);
 				} catch (e) {
 					if (ctl.signal.aborted) return;
 					aborts.current.delete(key);
@@ -494,7 +486,7 @@ export function useAttachments({
 			// 先同步把本批合规条目全部推入列表：拖入/选图后 0ms 立即显现卡片与处理/上传动画
 			for (const file of files) {
 				if (disposed.current) return;
-				const key = nextKey();
+				const key = registeredKey(file) ?? nextKey();
 				const live = itemsRef.current.filter((i) => i.status !== "error");
 				if (live.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
 					setError(
@@ -558,7 +550,7 @@ export function useAttachments({
 			oldKey: string,
 			newKey: string,
 			file: File,
-			{ keepUpload }: { keepUpload: boolean },
+			{ keepUpload, untraced }: { keepUpload: boolean; untraced?: boolean },
 		): { refused?: string; appended?: true } => {
 			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
 			if (disposed.current) return { refused: t("imageAnnotator.gone") };
@@ -594,6 +586,7 @@ export function useAttachments({
 				progress: 0,
 				previewUrl: makePreviewUrl(file),
 				source: file,
+				untraced,
 			};
 			commit((prev) =>
 				old ? prev.map((i) => (i === old ? copy : i)) : [...prev, copy],

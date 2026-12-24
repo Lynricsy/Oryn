@@ -161,7 +161,7 @@ func (s *Service) awaitWake(ctx context.Context, orbID string) error {
 // 判定可用性，至多 s.wakeWait。
 func (s *Service) runWake(ctx context.Context, orbID string, f *wakeFlight) error {
 	err := s.orbs.EnsureUsable(ctx, orbID, featurePortal, true, 0)
-	if !errors.Is(err, orbs.ErrOrbNotReady) {
+	if !errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, orbs.ErrOrbLost) {
 		return err
 	}
 	deadline := time.NewTimer(s.wakeWait)
@@ -183,7 +183,7 @@ func (s *Service) runWake(ctx context.Context, orbID string, f *wakeFlight) erro
 			return fmt.Errorf("%w: orb %s failed", orbs.ErrOrbNotReady, orbID)
 		}
 		err := s.orbs.EnsureUsable(ctx, orbID, featurePortal, false, 0)
-		if !errors.Is(err, orbs.ErrOrbNotReady) {
+		if !errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, orbs.ErrOrbLost) {
 			return err
 		}
 		fallback.Reset(poll)

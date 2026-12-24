@@ -241,9 +241,9 @@ type Service struct {
 	// 回合还没结束的那条，由 repMu 保护。
 	spaceMailDue atomic.Bool
 	spaceSending map[string]string
-	// spaceRetry 是状态通知 → 已失败的次数与下次可投的时间，同样由 repMu 保护。
-	spaceRetry map[string]spaceRetry
-	questions  map[string]string
+	// unread 是有回报等着读的协调对话，catching 是正在等会话记录追平的（reportphase.go）。
+	unread, catching map[string]bool
+	questions        map[string]string
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
 	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
@@ -304,7 +304,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, spaceRetry: map[string]spaceRetry{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{},
+		unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
@@ -612,6 +613,8 @@ func orbErrCode(err error) string {
 		return "runner_offline"
 	case errors.Is(err, orbs.ErrBoxStopped):
 		return threads.CodeBoxStopped
+	case errors.Is(err, orbs.ErrOrbLost):
+		return threads.CodeOrbLost
 	case errors.Is(err, orbs.ErrRunnerUnsupported):
 		return threads.CodeRunnerUnsupported
 	case errors.Is(err, orbs.ErrOrbNotReady):

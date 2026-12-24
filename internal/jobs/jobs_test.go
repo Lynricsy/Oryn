@@ -79,7 +79,7 @@ func (f *fixture) post(t *testing.T, path string, body any, out any) int {
 func hello(instance string) apigen.ProviderHelloRequest {
 	return apigen.ProviderHelloRequest{
 		InstanceID: instance, Driver: apigen.Docker, Version: "test",
-		Capabilities: apigen.ProviderCapabilities{Freeze: true, Snapshot: true},
+		Capabilities: apigen.ProviderCapabilities{Freeze: true, MustExist: new(true), Snapshot: true},
 		Types:        []apigen.OrbType{{Name: "small", Cpus: 2, MemoryMB: 4096}}, DefaultType: "small",
 	}
 }

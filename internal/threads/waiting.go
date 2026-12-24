@@ -108,9 +108,7 @@ func (s *Service) markFirstLocked(t *thread, p *pendingCmd) error {
 	if t.first.written {
 		if i := slices.IndexFunc(t.sends, func(r *outSend) bool { return r.replayed }); i >= 0 {
 			r := t.sends[i]
-			if r.replayed, r.p, r.inFlight, p.send = false, p, true, r; r.proc != t.rxProc {
-				r.state = sendQueued // 写给另一个进程了：重新记下写出
-			}
+			r.replayed, r.p, r.inFlight, p.send = false, p, true, r
 		}
 		return nil
 	}
@@ -133,6 +131,26 @@ func (s *Service) markFirstLocked(t *thread, p *pendingCmd) error {
 	trackSendLocked(t, p, m)
 	t.first.written = true
 	return nil
+}
+
+// firstElsewhereLocked 处理重放的首条消息：它写给过的进程已经不在时，不知道执行过没有，Core 按键去重又只在同一个进程里有效，所以不写给
+// 现在这个进程，由它在 thread_sends 里的记录按会话记录下结论。返回真表示命令 id 就是它，已经拿掉。调用方持有 t.mu。
+func (s *Service) firstElsewhereLocked(t *thread, id string) bool {
+	p := t.pending[id]
+	if t.first == nil || t.first.p != p || p == nil || !t.first.written {
+		return false
+	}
+	i := slices.IndexFunc(t.sends, func(r *outSend) bool { return r.replayed })
+	if i < 0 || t.sends[i].proc == t.rxProc {
+		return false
+	}
+	delete(t.pending, id)
+	t.sends[i].replayed = false
+	s.releaseFirstLocked(t)
+	t.first = nil
+	s.clearStartupBatchLocked(t)
+	s.watchSendsLocked(t)
+	return true
 }
 
 // unwriteFirstLocked 在首条消息确定没有到达 agent 时撤销 markFirstLocked。调用方持有 t.mu。

@@ -2050,8 +2050,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
-         * @description runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
+         * 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
+         * @description 机器不见了（`Orb.missing`）时再找一次原来的机器，从不新建空的。
+         *     runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
          */
         post: operations["resumeOrb"];
         delete?: never;
@@ -9455,6 +9456,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/composer-draft/image-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 输入框里的一张图以前是不是交给过 agent
+         * @description 发送前打码只保证没遮的图不随这一次发送出去；以前发过的仍在对话历史里，之后的请求、换到别的模型时还会带上。
+         *     按来源关系、字节相同的附件与图片、发送记录与转录查；别的对话用过只算 `maybe`，不说明是哪条。
+         *     格式不对 → 400 `invalid_composer_draft`；线程不存在 → 404。
+         */
+        get: operations["getComposerImageHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/composer-draft/recalls/{recallKey}": {
         parameters: {
             query?: never;
@@ -16652,6 +16677,8 @@ export interface components {
             sandbox?: boolean;
             /** @description 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false） */
             resize?: boolean;
+            /** @description 认识 `JobSpawnParams.mustExist`：机器不见了就报告，不新建空的（缺省 false） */
+            mustExist?: boolean;
         };
         Provider: {
             id: components["schemas"]["ProviderId"];
@@ -17163,6 +17190,15 @@ export interface components {
              */
             seenRev?: number;
         };
+        ComposerImageHistory: {
+            /**
+             * @description `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+             * @enum {string}
+             */
+            history: "sent" | "maybe" | "none";
+            /** @description 文件库或环境里还有没遮的原文件，agent 仍可能按路径打开 */
+            fileKept: boolean;
+        };
         ComposerDerivationInput: {
             /** @description 副本的附件条目 key */
             child: string;
@@ -17463,10 +17499,10 @@ export interface components {
              * @description 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
              *     `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
              *     `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-             *     `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+             *     `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
              * @enum {string}
              */
-            cause?: "image_pull_denied" | "image_missing" | "provider_command" | "orb_connect_timeout" | "fork_failed" | "dir_not_served" | "invalid_params" | "agent_start_timeout" | "agent_start_failed" | "unknown";
+            cause?: "image_pull_denied" | "image_missing" | "provider_command" | "orb_connect_timeout" | "fork_failed" | "dir_not_served" | "invalid_params" | "agent_start_timeout" | "agent_start_failed" | "machine_lost" | "unknown";
             /** @description 归类时抽出的参数：`image_*` 为镜像名，`provider_command` 为退出码，`dir_not_served` 为目录；没有时省略 */
             detail?: string;
         };
@@ -17683,6 +17719,10 @@ export interface components {
             threadIds: components["schemas"]["ThreadId"][];
             /** @description `state=failed` 时导致失败的原因 */
             failureReason?: string;
+            /** @description 就绪过的 orb 找不到原来的机器时给出；此时不会自动新建一台空的 */
+            missing?: components["schemas"]["OrbMissing"];
+            /** @description 机器是从损坏的容器里救回来的、原容器还保留着时给出 */
+            rescue?: components["schemas"]["JobRescue"];
             /** @description 最近一次 `phase=setup` 的运行 */
             lastSetup?: components["schemas"]["OrbSetupRun"];
             /** @description 最近一次 `phase=resume` 的运行 */
@@ -18753,7 +18793,7 @@ export interface components {
             deliveredAt?: components["schemas"]["TimestampMs"];
             finishedAt?: components["schemas"]["TimestampMs"];
             status: components["schemas"]["ScheduleRunStatus"];
-            /** @description 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因 */
+            /** @description 如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`environment_missing`（线程所在环境的机器不见了，不投递也不计失败）、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因 */
             error?: string;
             /** @description 仅 `trigger = webhook`：收到的请求（不可信的外部内容） */
             payload?: components["schemas"]["ScheduleWebhookPayload"];
@@ -21457,6 +21497,16 @@ export interface components {
             orbCaPem?: string;
             /** @description M30：非空 = 这台 orb 是 agent 沙箱（精简模式 orbd，link 经 provider 中继） */
             sandbox?: components["schemas"]["JobSpawnSandbox"];
+            /**
+             * @description 控制面在认领时填写。true = 这台 orb 曾经就绪过，机器必须已经存在：provider 不得新建、删除或覆盖，找不到时按 `JobErrorCode` 报告；
+             *     false = 还没就绪过，不存在就新建。缺省 = 旧版控制面：provider 按自己的记录判断，说不准时不新建。
+             */
+            mustExist?: boolean;
+            /**
+             * Format: int64
+             * @description provider 的磁盘至少留出的可用空间；抢救损坏的容器时遵守，缺省 2 GiB
+             */
+            minFreeBytes?: number;
         };
         /**
          * @description `none` = 完全没有网卡；`egress` = 可访问公网
@@ -21487,6 +21537,36 @@ export interface components {
         JobDeleteSnapshotParams: {
             snapshotId: components["schemas"]["SnapshotId"];
         };
+        OrbMissing: {
+            /**
+             * @description - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+             *     - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+             * @enum {string}
+             */
+            kind: "unavailable" | "lost";
+            since: components["schemas"]["TimestampMs"];
+            /**
+             * @description 原因代码，客户端据此显示一句话，不认识的按 `detail` 显示。
+             *     暂时查不到：`runtime_unreachable`、`status_timeout`、`store_mismatch`、`store_unverified`、`not_recorded`、`files_remain`、
+             *     `removing`、`rescuing`、`rescue_no_space`、`state_unreadable`、`interrupted`、`provider_outdated`、`provider_offline`；
+             *     不在了：`missing`、`missing_files_unknown`、`dead_empty`、`dead_unreadable`、`disk_only`、`replaced`。
+             */
+            reason: string;
+            /** @description 说明原文（英文），可能为空 */
+            detail: string;
+        };
+        /**
+         * @description 任务失败时错误文本的开头（`<code>: <reason>: <说明>`），控制面据此决定下一步：
+         *     - `orb_unavailable`：暂时查不到这台机器，数据多半还在。不算一次失败，隔一段时间用同一条任务再试；
+         *     - `orb_lost`：确认机器已经不在，或它的文件取不出来。不再重试，等主人处理。
+         * @enum {string}
+         */
+        JobErrorCode: "orb_unavailable" | "orb_lost";
+        /** @description 这台 orb 是从损坏的容器里救回来的；原容器改名保留，到期由 provider 删除 */
+        JobRescue: {
+            container: string;
+            until: components["schemas"]["TimestampMs"];
+        };
         /** @description 任务的结构化结果（M11a，随完成上报） */
         JobResult: {
             /**
@@ -21499,6 +21579,8 @@ export interface components {
              *     docker 看快照镜像是否存在；process 看快照目录是否存在；dispatch 由脚本在输出里打一行 `ORYN_SNAPSHOT_USED=1|0`，没有这一行即「未知」，不给此字段。
              */
             snapshotUsed?: boolean;
+            /** @description `spawn` 任务：原容器还保留着时给出 */
+            rescue?: components["schemas"]["JobRescue"];
         };
         /** @description yamux 流的第一行（JSON + `\n`）。 */
         LinkStreamHeader: components["schemas"]["LinkStreamCtl"] | components["schemas"]["LinkStreamAgent"] | components["schemas"]["LinkStreamEgress"] | components["schemas"]["LinkStreamBlob"] | components["schemas"]["LinkStreamFs"] | components["schemas"]["LinkStreamPortal"] | components["schemas"]["LinkStreamDesk"] | components["schemas"]["LinkStreamLibrary"] | components["schemas"]["LinkStreamSandbox"] | components["schemas"]["LinkStreamSsh"] | components["schemas"]["LinkStreamBrowserRelay"] | components["schemas"]["LinkStreamBrowserProxy"];
@@ -21653,7 +21735,7 @@ export interface components {
          * @description `ctl` 方法（括号内为方向与形态）：
          *     `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
          *     `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+         *     `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
          *     `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
          *     `terminal.gap`（orbd→orynd 通知，M3）；
          *     `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -21701,7 +21783,7 @@ export interface components {
          *     只在 orbd 内用于经 CDP 填表，不回给 agent。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "entries.flush" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -21768,6 +21850,11 @@ export interface components {
              */
             configured?: boolean;
             /**
+             * @description true = 这个主目录从来没有作为这台 orb 用过（空的，或来自别的 orb 的快照）。就绪过的 orb 报 true，说明机器被换成了空的：
+             *     控制面把它标成已丢失，不在上面启动 agent。省略 = 用过，或看不出来（旧版 orbd）。
+             */
+            freshHome?: boolean;
+            /**
              * @description orbd 支持的可选能力（M3 起）：`fs`（`fs` 流上的文件接口）、`git`（`/git/*`）、`attachments`（`/attachments/*`）；
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
@@ -21801,6 +21888,13 @@ export interface components {
         };
         LinkCtlEntriesCursorsParams: {
             threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushParams: {
+            threadId: components["schemas"]["ThreadId"];
+        };
+        LinkCtlEntriesFlushResult: {
+            /** @description 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程 */
+            current: boolean;
         };
         LinkCtlEntryCursor: {
             /** @description 相对会话目录的路径 */
@@ -37210,6 +37304,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComposerImageHistory: {
+        parameters: {
+            query: {
+                /** @description 这张图的附件条目 key、附件 id、文件库文件 id */
+                ref: string[];
+                /** @description 图片字节的 sha256（十六进制） */
+                image?: string;
+                /** @description 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算 */
+                masked?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查得到的依据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerImageHistory"];
                 };
             };
             default: components["responses"]["Error"];

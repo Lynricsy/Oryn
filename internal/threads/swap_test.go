@@ -623,6 +623,37 @@ func TestSwapRollback(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, rb, "保留期内仍可再试")
 	})
+	t.Run("unreachable", func(t *testing.T) {
+		e := newSwapEnv(t, nil)
+		a := e.thread("")
+		x := e.orbOf(a)
+		first := e.waitFinished(e.swap(x, "large").ID)
+		require.Equal(t, threads.SwapStageDone, first.Stage, "error: %v", first.Error)
+		y := *first.ToOrbID
+		e.waitIdle(a)
+
+		require.Eventually(t, func() bool {
+			o, err := e.st.Q.GetOrb(e.ctx, x)
+			return err == nil && o.State == "frozen"
+		}, 5*time.Second, 10*time.Millisecond, "被换下的 orb 先冻结")
+
+		// 旧 orb 所在的 Docker 一直连不上：唤醒任务反复推迟，不会以失败结束
+		e.o.HoldWake(x)
+		old, err := e.st.Q.GetOrb(e.ctx, x)
+		require.NoError(t, err)
+		e.o.SetState(x, "waking")
+		_, err = e.st.DB.ExecContext(e.ctx, `INSERT INTO jobs (id, provider_id, orb_id, op, error, created_at) VALUES ('job_wait', ?, ?, 'spawn', 'orb_unavailable: runtime_unreachable: down', 1)`, old.ProviderID, x)
+		require.NoError(t, err)
+		v, err := e.s.RollbackSwap(e.ctx, y, "owner")
+		require.NoError(t, err)
+		e.prompt(a, "sent while rolling back")
+		op := e.waitFinished(v.ID)
+		assert.Equal(t, threads.SwapStageFailed, op.Stage)
+		assert.Contains(t, *op.Error, "runtime_unreachable")
+		assert.Equal(t, y, e.orbOf(a), "线程留在新 orb")
+		assert.NotContains(t, e.o.Deletes(), x)
+		e.waitText(a, "sent while rolling back")
+	})
 	t.Run("none", func(t *testing.T) {
 		e := newSwapEnv(t, nil)
 		a := e.thread("")

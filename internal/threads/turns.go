@@ -98,21 +98,30 @@ func (s *Service) endTurn(threadID string, ev TurnEvent) {
 
 // failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的）及其附带标签，并清掉标签保证只结算一次。
 func (s *Service) failTagged(threadID string, p *pendingCmd, msg string) {
-	s.failTaggedAs(threadID, p, msg, false)
+	s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg})
 }
 
 // failTaggedAs 同 failTagged；notRun 见 TurnEvent.NotRun（附带标签是续跑接着的回合，那几次投递执行过）。
 func (s *Service) failTaggedAs(threadID string, p *pendingCmd, msg string, notRun bool) {
+	if p != nil {
+		s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg, NotRun: notRun && len(p.extraTags) == 0})
+	}
+}
+
+// endTagged 同 failTagged，终态由 ev 给出：写给 agent 之后就没有了消息的是 TurnUnknown。
+func (s *Service) endTagged(threadID string, p *pendingCmd, ev TurnEvent) {
 	if p == nil {
 		return
 	}
 	if p.tag != "" {
 		tag := p.tag
 		p.tag = ""
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg, NotRun: notRun && len(p.extraTags) == 0})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	for _, tag := range p.extraTags {
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	p.extraTags = nil
 }
@@ -122,7 +131,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 	switch p.cmdType {
 	case "prompt", "abort_and_prompt":
 		if !r.Success {
-			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
 			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}
@@ -143,11 +152,13 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 		t.steers = append(t.steers, p.extraTags...)
 		p.tag, p.extraTags = "", nil
 	case "steer":
+		if !r.Success {
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
+		}
 		if p.tag == "" {
 			return
 		}
 		if !r.Success {
-			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
 			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}

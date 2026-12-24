@@ -71,7 +71,7 @@ func (e *env) finish(conv apigen.Thread, id, reply string) string {
 func TestReportRetriedUntilAcked(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail", "ack_fail", "ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	id, gen := e.armFinished("all green")
 
 	r := e.report(id)
@@ -107,7 +107,7 @@ func TestReportRetriedUntilAcked(t *testing.T) {
 func TestReportNotResentWhileAwaitingAck(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail", "hold"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	id, _ := e.armFinished("all green")
 	require.NotNil(t, e.report(id).NextAt)
 
@@ -128,7 +128,7 @@ func TestReportNotResentWhileAwaitingAck(t *testing.T) {
 func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"sync_fail"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	id, _ := e.armFinished("done")
 	for i := 1; i < reportMaxAttempts; i++ {
 		require.True(t, e.hasReport(id), "第 %d 次失败后仍保留", i)
@@ -143,15 +143,16 @@ func TestReportDroppedAfterMaxAttempts(t *testing.T) {
 func TestReportResentAfterRestart(t *testing.T) {
 	e := newEnv(t, true)
 	sc := &reportScript{steps: []string{"hold"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	id, _ := e.armFinished("shipped")
 	require.True(t, e.awaitingAck(id))
 
-	// 「重启」：新的协调服务（新的启动时间），内存里没有登记
+	// 「重启」：新的协调服务（新的启动时间），内存里没有登记；发送队列确认它没有送达
+	e.exec(t, `UPDATE thread_sends SET state = 'returned' WHERE key = (SELECT gen FROM thread_reports WHERE thread_id = ?)`, id)
 	e.clk.Add(time.Second)
 	c2 := New(Config{Now: e.clk.Now, PublicURL: "https://oryn.test/"}, e.st, e.th, nil, hostStub{}, e.sched)
 	sc2 := &reportScript{steps: []string{"ack"}}
-	c2.autoDeliver = sc2.deliver
+	c2.autoDeliver = reads(c2, sc2.deliver)
 	c2.retryReports(e.ctx)
 	require.Eventually(t, func() bool { return !e.hasReport(id) }, 5*time.Second, 10*time.Millisecond)
 	require.Len(t, sc2.sentTexts(), 1)
@@ -159,7 +160,7 @@ func TestReportResentAfterRestart(t *testing.T) {
 
 	// 本进程投出、仍在等应答的不重投
 	sc3 := &reportScript{steps: []string{"hold"}}
-	e.c.autoDeliver = sc3.deliver
+	e.c.autoDeliver = reads(e.c, sc3.deliver)
 	id2, _ := e.armFinished("again")
 	e.c.retryReports(e.ctx)
 	assert.Len(t, sc3.sentTexts(), 1)

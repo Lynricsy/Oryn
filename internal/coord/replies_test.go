@@ -11,6 +11,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 回话鉴权与登记的写入 / 回滚 / 消费互斥：send_message 在 repMu 下写了临时登记、投递失败回滚，期间到达的回话不能
@@ -43,20 +44,17 @@ func TestThreadReplyWaitsForRegistrationLock(t *testing.T) {
 	assert.Equal(t, CodeForbidden, ctlCode(t, <-done), "回滚掉的临时登记不算授权")
 	assert.Empty(t, e.sent())
 
-	// 终态回报的应答在别人持锁时到达：放锁之前不消费登记
+	// 别人持锁时终态回报被读到：放锁之前不消费登记
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: w.ID, ReportTo: asst.ID, RequestedAt: e.c.nowMs(), Gen: "rep_live"}))
-	r := e.report(w.ID)
+	require.NoError(t, e.c.markSent(e.ctx, e.report(w.ID), e.c.nowMs(), false))
 	e.c.repMu.Lock()
-	acked := make(chan struct{})
-	go func() {
-		e.c.reportAcked(e.ctx, r, nil)
-		close(acked)
-	}()
+	m := threads.AutoMessage{Text: "report", Key: "rep_live", Peer: w.ID}
+	e.c.sent(e.ctx, asst.ID, m, "written")
+	e.c.read(e.ctx, asst.ID, m.Text)
 	time.Sleep(wait)
 	assert.Equal(t, "rep_live", e.report(w.ID).Gen, "持锁期间不消费登记")
 	e.c.repMu.Unlock()
-	<-acked
-	assert.False(t, e.hasReport(w.ID), "放锁后消费")
+	require.Eventually(t, func() bool { return !e.hasReport(w.ID) }, 5*time.Second, 5*time.Millisecond, "放锁后消费")
 	require.NoError(t, func() error {
 		_, err := e.c.onThreadSend(e.ctx, x, raw(apigen.LinkCtlThreadSendParams{ThreadID: w.ID, Target: asst.ID, Message: "补充"}))
 		return err

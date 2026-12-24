@@ -306,7 +306,7 @@ func TestM9ScheduleQueries(t *testing.T) {
 	require.NoError(t, q.CreateThread(ctx, db.CreateThreadParams{Kind: "assistant", ID: "T-a", TitleSource: "auto", State: "idle", SessionDir: "/a", CreatedAt: 1, UpdatedAt: 1}))
 	require.NoError(t, q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: "T-2", ReportTo: "T-a", RequestedAt: 1, Gen: "rep_1"}))
 	require.NoError(t, q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: "T-2", ReportTo: "T-a", RequestedAt: 2, Gen: "rep_2"}))
-	rep, err := q.GetThreadReport(ctx, db.GetThreadReportParams{ThreadID: "T-2", ReportTo: "T-a"})
+	rep, err := q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: "T-2", ReportTo: "T-a"})
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, rep.RequestedAt)
 	assert.Equal(t, "rep_2", rep.Gen)

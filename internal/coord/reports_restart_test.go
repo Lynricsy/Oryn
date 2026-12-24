@@ -87,43 +87,62 @@ func TestReportKeptWhenLookupFails(t *testing.T) {
 	assertFinal(t, []string{s.one(s.chatA)}, "A-FINAL")
 }
 
-// 重启前投出的回报：对方已经收下的只消费登记，还没有结果的等着，确定没送达的恰好再投一次。
+// 重启前投出的回报：会话里有它的只消费登记，还没有结果的、不确定的都留着，只有确定没送达的恰好再投一次。
 func TestReportRedeliveredOnlyIfNotReceived(t *testing.T) {
-	for _, tc := range []struct {
-		state string
-		sent  int
-		kept  bool
-	}{{"done", 0, false}, {"queued", 0, true}, {"written", 0, true}, {"accepted", 0, true}, {"returned", 1, false}} {
-		t.Run(tc.state, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state  string
+		unsure int
+		read   bool
+		sent   int
+		phase  string // 之后登记的阶段；gone = 已消费
+	}{
+		"读到了":       {state: "accepted", read: true, phase: "gone"},
+		"排着":        {state: "queued", phase: phaseReport},
+		"写出了、没应答":   {state: "written", phase: phaseReport},
+		"应答了、还没读到":  {state: "accepted", phase: phaseReport},
+		"结清了、会话里没有": {state: "done", phase: phaseCheck},
+		"不知道执行没有":   {state: "returned", unsure: 1, phase: phaseCheck},
+		"确定没送达":     {state: "returned", sent: 1, phase: "gone"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			s := newRecoveredTurns(t)
 			s.in.set(s.in.hold, s.chatA.ID, true)
 			text := s.wrote(s.chatA, "rep_a", "go")
 			s.happens(threads.StateIdle, tt.User(text), tt.Reply("A-FINAL", "stop", ""))
-			require.Len(t, s.in.texts(s.chatA.ID), 1)
-			frame := []byte(`{"type":"prompt","message":"report"}`)
-			require.NoError(t, s.st.Q.InsertThreadSend(s.ctx, db.InsertThreadSendParams{ThreadID: s.chatA.ID, Key: "rep_a", State: tc.state, Frame: frame, Attachments: "[]", Peer: s.w.ID, CreatedAt: 1}))
-			if tc.state == "done" || tc.state == "returned" {
-				s.exec(t, `UPDATE thread_sends SET frame = NULL WHERE key = 'rep_a'`)
+			first := s.in.texts(s.chatA.ID)
+			require.Len(t, first, 1)
+			s.exec(t, `UPDATE thread_sends SET state = ?, unsure = ? WHERE key = 'rep_a'`, tc.state, tc.unsure)
+			if tc.read {
+				require.NoError(t, tt.Append(s.ctx, s.st, s.chatA.ID, 1, tt.User(first[0])))
 			}
 			s.in.set(s.in.hold, s.chatA.ID, false)
 
-			s.clk.Add(time.Second)
-			c2 := New(Config{Now: s.clk.Now, PublicURL: "https://oryn.test/"}, s.st, s.th, nil, hostStub{}, s.sched)
-			c2.autoDeliver = s.in.deliver
-			c2.retryReports(s.ctx)
+			c2 := s.restart()
+			for range 3 {
+				c2.retryReports(s.ctx)
+			}
 			assert.Len(t, s.in.texts(s.chatA.ID), tc.sent)
-			if !tc.kept {
+			if tc.phase == "gone" {
 				s.consumed(s.chatA)
 				return
 			}
-			_, ok := s.reportTo(s.w.ID, s.chatA.ID)
-			assert.True(t, ok)
-			s.exec(t, `UPDATE thread_sends SET state = 'done', frame = NULL WHERE key = 'rep_a'`) // 发送队列有了结果
-			c2.retryReports(s.ctx)
+			r, ok := s.reportTo(s.w.ID, s.chatA.ID)
+			require.True(t, ok)
+			assert.Equal(t, tc.phase, r.Phase)
+			c2.read(s.ctx, s.chatA.ID, first[0]) // 它迟早出现在会话里
+			c2.processReports(s.ctx)
 			assert.Empty(t, s.in.texts(s.chatA.ID))
 			s.consumed(s.chatA)
 		})
 	}
+}
+
+// restart 是控制面重启后的协调服务：新的启动时间，内存里没有登记。
+func (s *twoSpaces) restart() *Service {
+	s.clk.Add(time.Second)
+	c := New(Config{Now: s.clk.Now, PublicURL: "https://oryn.test/"}, s.st, s.th, nil, hostStub{}, s.sched)
+	c.autoDeliver = reads(c, s.in.deliver)
+	return c
 }
 
 // A 的投递已经执行完、B 的还排着时重启：A 收到自己的终态，B 不会被当成中断；B 执行完后照常收到。

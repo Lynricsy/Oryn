@@ -36,18 +36,18 @@ func TestDroppedReportsNoted(t *testing.T) {
 	assert.Empty(t, turn("lost 2"), "超过限速")
 	e.clk.Add(2 * time.Hour)
 
-	// 终态回报投不出去、退避中又被新消息顶替
+	// 终态回报投不出去：留着退避重投，之后的新消息不顶掉它，不算丢弃
 	e.c.autoDeliver = func(context.Context, string, threads.AutoMessage, func(error)) (func() bool, error) {
 		return nil, errors.New("down")
 	}
-	assert.Empty(t, turn("lost 3"))
+	assert.Empty(t, turn("delayed"))
 	require.NotNil(t, e.report(target.ID).NextAt)
 	e.c.autoDeliver = nil
 
 	got := turn("arrived")
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], `"reply":"arrived"`)
-	assert.Contains(t, got[0], fmt.Sprintf(note, 3))
+	assert.Contains(t, got[0], fmt.Sprintf(note, 2))
 	got = turn("next")
 	require.Len(t, got, 1)
 	assert.NotContains(t, got[0], "期间丢弃了", "只注明一次")
@@ -74,7 +74,7 @@ func TestNeedsInputReportDropped(t *testing.T) {
 		}, 5*time.Second, 10*time.Millisecond)
 	}
 	e.c.reportDropped(e.ctx, chat.ID, 1)
-	e.c.autoDeliver = (&reportScript{steps: []string{"ack_fail"}}).deliver
+	e.c.autoDeliver = reads(e.c, (&reportScript{steps: []string{"ack_fail"}}).deliver)
 	ask()
 	dropped(2)
 
@@ -92,7 +92,7 @@ func TestWithheldReportDropCounted(t *testing.T) {
 	target := e.spaceWork(chat)
 	src := &fakeReadSecrets{err: fmt.Errorf("解密 x: %w", secrets.ErrUnreadable)}
 	e.c.SetReadSecrets(src, src)
-	e.c.autoDeliver = (&reportScript{steps: []string{"sync_fail"}}).deliver
+	e.c.autoDeliver = reads(e.c, (&reportScript{steps: []string{"sync_fail"}}).deliver)
 	e.finish(chat, target.ID, "REPLY-TEXT")
 	for range reportMaxAttempts - 1 {
 		require.True(t, e.hasReport(target.ID))
@@ -101,7 +101,7 @@ func TestWithheldReportDropCounted(t *testing.T) {
 	}
 	require.False(t, e.hasReport(target.ID))
 	sc := &reportScript{steps: []string{"ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	e.finish(chat, target.ID, "next")
 	require.Len(t, sc.sentTexts(), 1)
 	assert.Contains(t, sc.sentTexts()[0], "期间丢弃了 1 条回报")
@@ -112,7 +112,7 @@ func TestScopeNoticeNotCountedAsDropped(t *testing.T) {
 	d := departures()[0]
 	e, sp, chat, target := leaveEnv(t, d.inSpace)
 	sc := &reportScript{steps: []string{"sync_fail"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	gen := e.askThread(chat, target.ID)
 	d.leave(e, sp, target.ID)
 	e.endTurn(target.ID, gen, "REPLY-TEXT")
@@ -129,7 +129,7 @@ func TestScopeNoticeNotCountedAsDropped(t *testing.T) {
 
 	d.goBack(e, sp, target.ID)
 	sc = &reportScript{steps: []string{"ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	e.endTurn(target.ID, e.askThread(chat, target.ID), "NEXT")
 	require.Len(t, sc.sentTexts(), 1)
 	assert.Contains(t, sc.sentTexts()[0], "NEXT")

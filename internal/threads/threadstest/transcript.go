@@ -83,10 +83,15 @@ func Written(ctx context.Context, st *store.Store, threadID, tag, text string) e
 	if err := st.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM entries WHERE thread_id = ?`, threadID).Scan(&last); err != nil {
 		return err
 	}
-	sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
-	if err := st.Q.InsertTaggedInput(ctx, db.InsertTaggedInputParams{ThreadID: threadID, Tag: tag, Anchor: last, Sha: hex.EncodeToString(sum[:])}); err != nil {
+	if err := st.Q.InsertTaggedInput(ctx, db.InsertTaggedInputParams{ThreadID: threadID, Tag: tag, Anchor: last, Sha: Sha(text)}); err != nil {
 		return err
 	}
 	_, err := st.DB.ExecContext(ctx, `UPDATE thread_sends SET state = 'done' WHERE thread_id = ? AND tag = ?`, threadID, tag)
 	return err
+}
+
+// Sha 是正文的摘要，与 threads 记的一致。
+func Sha(text string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(text)))
+	return hex.EncodeToString(sum[:])
 }

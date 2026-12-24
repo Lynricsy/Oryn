@@ -1,4 +1,4 @@
-/** 图片标注（T28）：各种来源的图片都能打开标注，裁剪、箭头、打码后发出去的就是打过码的那份。 */
+/** 图片标注（T28）：各种来源的图片都能打开标注，输入框里的裁剪、箭头、打码后发出去的就是打过码的那份。 */
 import type { Page } from "playwright-core";
 import {
 	assert,
@@ -20,10 +20,42 @@ export async function dragOn(
 	assert(box, "标注画布没有显示");
 	const at = (p: readonly [number, number]) =>
 		[box.x + p[0] * box.width, box.y + p[1] * box.height] as const;
-	await page.mouse.move(...at(from));
-	await page.mouse.down();
-	await page.mouse.move(...at(to), { steps: 4 });
-	await page.mouse.up();
+	const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+	if (!touch) {
+		await page.mouse.move(...at(from));
+		await page.mouse.down();
+		await page.mouse.move(...at(to), { steps: 4 });
+		await page.mouse.up();
+		return;
+	}
+	const kinds = page.evaluate(
+		() =>
+			new Promise<string>((done) =>
+				addEventListener("pointerdown", (e) => done(e.pointerType), {
+					once: true,
+					capture: true,
+				}),
+			),
+	);
+	const cdp = await page.context().newCDPSession(page);
+	const points = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+		const [x, y] = at([
+			from[0] + (to[0] - from[0]) * f,
+			from[1] + (to[1] - from[1]) * f,
+		]);
+		return { x, y };
+	});
+	for (const [i, p] of points.entries())
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: i === 0 ? "touchStart" : "touchMove",
+			touchPoints: [p],
+		});
+	await cdp.send("Input.dispatchTouchEvent", {
+		type: "touchEnd",
+		touchPoints: [],
+	});
+	await cdp.detach();
+	assert((await kinds) === "touch", "拖画没有走触摸事件");
 }
 
 const NAME = "shot.png";
@@ -51,8 +83,8 @@ async function draftSynced(d: Device, thread: string) {
 	throw new Error("附件没有随草稿同步到服务端");
 }
 
-/** 裁掉四周一成、画箭头、把左上四分之一打码，点「完成」。 */
-async function annotate(d: Device) {
+/** 裁掉四周一成、画箭头、把左上四分之一打码，点「完成」；`masks` 为假时是输入框以外的图，没有打码。 */
+async function annotate(d: Device, masks = true) {
 	const canvas = d.page.getByTestId("annotator-canvas");
 	const alert = d.page.getByRole("dialog").getByRole("alert");
 	await canvas.or(alert).first().waitFor();
@@ -67,8 +99,10 @@ async function annotate(d: Device) {
 	await dragOn(d.page, [0.1, 0.1], [0.9, 0.9]);
 	await tool("箭头");
 	await dragOn(d.page, [0.6, 0.9], [0.9, 0.6]);
-	await tool("打码");
-	await dragOn(d.page, [0, 0], [0.5, 0.5]);
+	if (masks) {
+		await tool("打码");
+		await dragOn(d.page, [0, 0], [0.5, 0.5]);
+	}
 	await d.page
 		.getByRole("dialog")
 		.getByRole("button", { name: "完成" })
@@ -159,7 +193,7 @@ export const annotateScenarios: Scenario[] = [
 
 			await d.page.locator("main img").last().click();
 			await d.button("标注副本").click();
-			await annotate(d);
+			await annotate(d, false);
 			await d
 				.button(`标注 ${NAME.replace(".png", "-annotated-annotated.png")}`)
 				.waitFor();

@@ -159,6 +159,26 @@ func TestRecoveredRunLookupFails(t *testing.T) {
 	r.ended(id, runCompleted, "")
 }
 
+// 到了兜底时限、会话记录还没追平（正在补同步）：继续等，追平后按真正的结局结算。
+func TestRecoveredRunWaitsForSync(t *testing.T) {
+	r := newRecoveredRuns(t)
+	th := r.thread()
+	id, text := r.wrote(r.putThread(th, Input{Kind: KindEvery, Every: "1h", Prompt: "check"}).ID, th, "n")
+	r.restart()
+	r.happens(th, threads.StateIdle, tt.User(text))
+	r.th.behind.Store(true)
+	for _, d := range []time.Duration{recoverSettleTimeout, recoverRetryDelay, recoverRetryDelay} {
+		require.Equal(t, 1, r.timers.Fire(d))
+		r.s.loopMu.Lock()
+		r.s.processEvents(r.ctx)
+		r.s.loopMu.Unlock()
+		require.Equal(t, runRunning, r.run(id).Status)
+	}
+	r.th.behind.Store(false)
+	r.happens(th, threads.StateIdle, tt.Reply("A-FINAL", "stop", ""))
+	r.ended(id, runCompleted, "")
+}
+
 // 回合中有主人插话、或崩溃后被自动续跑接上：仍是这次运行的，取最终结果。
 func TestRecoveredRunSameTurn(t *testing.T) {
 	part := tt.Reply("A-PART", "toolUse", "")

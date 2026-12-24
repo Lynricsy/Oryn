@@ -70,6 +70,8 @@ var ErrNotClaimed = errors.New("jobs: job is not claimed")
 type Hooks struct {
 	// OnClaimed 在任务被 provider 认领后调用（每次尝试一次；应答没有到达、同一次认领再给一遍时也会再调用）。
 	OnClaimed func(ctx context.Context, job db.Job)
+	// OnPutOff 在暂时查不到机器、任务放回去稍后再试时调用。
+	OnPutOff func(ctx context.Context, job db.Job)
 	// OnFinished 在任务进入终态（succeeded / failed）后调用一次。
 	OnFinished func(ctx context.Context, job db.Job, ok bool)
 }
@@ -89,6 +91,9 @@ type Queue struct {
 
 	hooksMu sync.RWMutex
 	hooks   Hooks
+
+	// MinFreeBytes 返回 provider 的磁盘至少留出的空间，随 spawn 任务下发（nil = 由 provider 取缺省值）。
+	MinFreeBytes func() int64
 
 	// hookAfterAuth（仅测试）在 /provider/v1/hello 与 claim 完成鉴权、尚未处理租约时调用。
 	hookAfterAuth func()
@@ -246,7 +251,12 @@ func (q *Queue) claimOne(ctx context.Context, providerID, key string) (db.Job, b
 		job, err = q.st.Q.RepeatClaim(ctx, db.RepeatClaimParams{LeaseUntil: &lease, ProviderID: providerID, ClaimKey: key})
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		job, err = q.st.Q.ClaimNextJobSerial(ctx, db.ClaimNextJobSerialParams{ClaimedAt: &now, LeaseUntil: &lease, ProviderID: providerID, ClaimKey: key})
+		var p db.Provider
+		if p, err = q.st.Q.GetProvider(ctx, providerID); err != nil {
+			return db.Job{}, false, err
+		}
+		job, err = q.st.Q.ClaimNextJobSerial(ctx, db.ClaimNextJobSerialParams{ClaimedAt: &now, LeaseUntil: &lease, ProviderID: providerID, ClaimKey: key,
+			MustExist: ReportsMissing(p)})
 		if err == nil && key != "" {
 			q.Signal(providerID) // 认领到的可能是一条已经断开的旧请求：同一个 key 的新请求正等着，让它立即拿到
 		}
@@ -327,9 +337,15 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 		}
 		errPtr = &msg
 	}
+	if !res.OK && strings.HasPrefix(res.Error, UnavailablePrefix) {
+		if later, err := q.retryLater(ctx, job, out, res.Error); later || err != nil {
+			return err
+		}
+	}
+	lost := strings.HasPrefix(res.Error, LostPrefix)
 	// resize_ 开头的是 provider 看过现状后的明确拒绝，什么都没变：马上重试只会得到同样的答案，还反复打扰 orb 里的程序
 	refused := job.Op == OpResize && strings.HasPrefix(res.Error, "resize_")
-	if !res.OK && !refused && int(job.Attempt) < q.MaxAttempts {
+	if !res.OK && !refused && !lost && int(job.Attempt) < q.MaxAttempts {
 		n, err := q.st.Q.RequeueFailedJob(ctx, db.RequeueFailedJobParams{Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen})
 		if err != nil {
 			return err
@@ -384,6 +400,82 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 	return nil
 }
 
+// provider 报告机器不见了时错误文本的开头（apigen.JobErrorCode）。
+const (
+	UnavailablePrefix = string(apigen.OrbUnavailable) + ": "
+	LostPrefix        = string(apigen.OrbLost) + ": "
+)
+
+// ReportsMissing 报告 provider 找不到机器时会不会报告出来。不会的旧版本找不到就新建一台空的，不能把就绪过的 orb 的 spawn 交给它。
+// dispatch 由用户的脚本决定，新建了空机器由 orbd 的 freshHome 认出来；其余驱动不经外部 provider。
+func ReportsMissing(p db.Provider) bool {
+	switch apigen.ProviderDriver(p.Driver) {
+	case apigen.Docker, apigen.Firecracker, apigen.Process:
+	default:
+		return true
+	}
+	var caps apigen.ProviderCapabilities
+	return json.Unmarshal([]byte(p.Capabilities), &caps) == nil && caps.MustExist != nil && *caps.MustExist
+}
+
+// 暂时查不到机器时，隔多久再试：等得越久隔得越长，恢复之后最多再等 retryMax。
+const (
+	retryMin = 2 * time.Second
+	retryMax = time.Minute
+)
+
+// retryLater 把任务放回队列，过一会儿再认领，不算一次失败。主人已经要删除这台 orb 时不再等（返回 false）：找不到就按失败结束，
+// 让排在后面的删除轮到。
+func (q *Queue) retryLater(ctx context.Context, job db.Job, output, msg string) (bool, error) {
+	if job.OrbID != nil && job.Op != OpDelete {
+		orb, err := q.st.Q.GetOrb(ctx, *job.OrbID)
+		if err != nil {
+			return false, err
+		}
+		if orb.State == "deleting" {
+			return false, nil
+		}
+	}
+	wait := min(max(q.Now().Sub(time.UnixMilli(job.CreatedAt))/4, retryMin), retryMax)
+	at := q.nowMs() + wait.Milliseconds()
+	n, err := q.st.Q.RetryJobLater(ctx, db.RetryJobLaterParams{NotBefore: &at, Output: output, Error: &msg, ID: job.ID, ClaimGen: job.ClaimGen})
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, ErrNotClaimed
+	}
+	slog.Warn("暂时查不到机器，稍后再试", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "wait", wait, "err", msg)
+	time.AfterFunc(wait, func() { q.Signal(job.ProviderID) })
+	if h := q.getHooks().OnPutOff; h != nil {
+		h(ctx, job)
+	}
+	return true, nil
+}
+
+// RetryNow 让 orb 正在等下一次的任务马上再试。
+func (q *Queue) RetryNow(ctx context.Context, providerID, orbID string) error {
+	if _, err := q.st.Q.RetryOrbJobsNow(ctx, &orbID); err != nil {
+		return err
+	}
+	q.Signal(providerID)
+	return nil
+}
+
+// abandon 结束一次没有回报的认领。就绪过的 orb 的 spawn 只是被打断，数据没有动过：当作暂时查不到，恢复后接着来。
+func (q *Queue) abandon(ctx context.Context, job db.Job, msg string) error {
+	if job.Op == OpSpawn && job.OrbID != nil {
+		ready, err := q.st.Q.OrbMustExist(ctx, *job.OrbID)
+		if err != nil {
+			return err
+		}
+		if ready {
+			msg = UnavailablePrefix + "interrupted: " + msg
+		}
+	}
+	return q.finishAttempt(ctx, job, Result{OK: false, Error: msg, Output: job.Output})
+}
+
 // scrubToken 在 spawn 任务终结后从库中抹掉 orb 令牌明文（令牌只在任务在途期间存在于 params 中），返回抹掉之后的 params。
 func (q *Queue) scrubToken(ctx context.Context, job db.Job) string {
 	var p map[string]any
@@ -417,7 +509,7 @@ func (q *Queue) ReleaseClaims(ctx context.Context, providerID, instance string) 
 		return err
 	}
 	for _, job := range lost {
-		err := q.finishAttempt(ctx, job, Result{OK: false, Error: "provider restarted while the job was running", Output: job.Output})
+		err := q.abandon(ctx, job, "provider restarted while the job was running")
 		if err != nil && !errors.Is(err, ErrNotClaimed) {
 			return err
 		}
@@ -437,7 +529,7 @@ func (q *Queue) Sweep(ctx context.Context) error {
 		return err
 	}
 	for _, job := range expired {
-		err := q.finishAttempt(ctx, job, Result{OK: false, Error: "claim lease expired", Output: job.Output})
+		err := q.abandon(ctx, job, "claim lease expired")
 		if err != nil && !errors.Is(err, ErrNotClaimed) {
 			slog.Warn("处理过期任务失败", "job", job.ID, "err", err)
 		}

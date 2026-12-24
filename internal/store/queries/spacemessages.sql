@@ -1,8 +1,8 @@
 -- Messages to Space coordinator conversations, held here until the recipient is between turns.
 
 -- name: CreateSpaceMessage :exec
-INSERT INTO space_messages (id, kind, from_thread, to_thread, text, created_at)
-VALUES (@id, @kind, @from_thread, @to_thread, @text, @created_at);
+INSERT INTO space_messages (id, kind, from_thread, to_thread, reply_to, text, created_at)
+VALUES (@id, @kind, @from_thread, @to_thread, @reply_to, @text, @created_at);
 
 -- name: GetSpaceMessage :one
 SELECT * FROM space_messages WHERE id = @id;
@@ -14,6 +14,10 @@ SELECT * FROM space_messages WHERE sent_at IS NULL AND settled_at IS NULL ORDER 
 -- About to hand it over. 0 rows = the recipient's Space was archived or deleted meanwhile, which already dealt with it.
 -- name: ClaimSpaceMessage :execrows
 UPDATE space_messages SET sent_at = @sent_at WHERE id = @id AND sent_at IS NULL AND settled_at IS NULL;
+
+-- It certainly did not run: hand it over again at next_at.
+-- name: DeferSpaceMessage :exec
+UPDATE space_messages SET sent_at = NULL, attempts = attempts + 1, next_at = @next_at WHERE id = @id AND settled_at IS NULL;
 
 -- It did not get there: hand it over again later.
 -- name: UnsendSpaceMessage :exec
@@ -38,7 +42,16 @@ ORDER BY m.id;
 
 -- 0 rows = already settled.
 -- name: SettleSpaceMessage :execrows
-UPDATE space_messages SET settled_at = @settled_at, text = '' WHERE id = @id AND settled_at IS NULL;
+UPDATE space_messages SET settled_at = @settled_at, unconfirmed = @unconfirmed,
+    text = CASE WHEN kind = 'status' THEN text ELSE '' END
+WHERE id = @id AND settled_at IS NULL;
+
+-- Settled without knowing whether the recipient read them: evidence may still turn up.
+-- name: ListUnconfirmedSpaceMessages :many
+SELECT * FROM space_messages WHERE unconfirmed = 1 ORDER BY id;
+
+-- name: ConfirmSpaceMessage :execrows
+UPDATE space_messages SET unconfirmed = 0 WHERE id = @id AND unconfirmed = 1;
 
 -- name: AnswerSpaceMessage :exec
 UPDATE space_messages SET answered_at = @answered_at WHERE id = @id AND answered_at IS NULL;
@@ -53,12 +66,19 @@ WHERE to_thread = @to_thread AND kind != 'status' AND closed_at IS NULL AND (kin
 ORDER BY from_thread, id;
 
 -- name: CloseSpaceRequests :exec
-UPDATE space_messages SET closed_at = @closed_at, settled_at = COALESCE(settled_at, @closed_at), text = ''
+UPDATE space_messages SET closed_at = @closed_at, settled_at = COALESCE(settled_at, @closed_at), unconfirmed = 0, text = ''
 WHERE to_thread = @to_thread AND kind = 'request' AND closed_at IS NULL;
 
 -- name: DeleteSpaceMessagesTo :exec
 DELETE FROM space_messages WHERE to_thread = @to_thread AND (kind != 'request' OR CAST(@requests AS BOOLEAN));
 
--- The sender's Space is being deleted: nobody is left to answer its requests to.
--- name: DeleteSpaceRequestsFrom :exec
-DELETE FROM space_messages WHERE from_thread = @from_thread AND kind = 'request';
+-- Answers from a Space being deleted that also ask something new and have not been dealt with: the answer still goes out.
+-- name: ListReplyRequestsFrom :many
+SELECT * FROM space_messages WHERE from_thread = @from_thread AND kind = 'request' AND reply_to != '' AND settled_at IS NULL;
+
+-- name: CancelSpaceRequest :exec
+UPDATE space_messages SET kind = 'message', text = @text WHERE id = @id;
+
+-- The sender's Space is being deleted: nobody is left to answer its requests to, or to tell what became of its messages.
+-- name: DeleteSpaceMessagesFrom :exec
+DELETE FROM space_messages WHERE from_thread = @from_thread AND (kind = 'request' OR settled_at IS NOT NULL);

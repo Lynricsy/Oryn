@@ -288,7 +288,7 @@ func computerGone(o apigen.Orb) bool {
 // wakeUnavailable 报告唤醒独立电脑的错误是否说明它不可用（provider 没了、orb 没了、状态不允许）。
 func wakeUnavailable(err error) bool {
 	return errors.Is(err, orbs.ErrNoProvider) || errors.Is(err, orbs.ErrNotFound) || errors.Is(err, orbs.ErrInvalidState) ||
-		errors.Is(err, orbs.ErrOrbGone)
+		errors.Is(err, orbs.ErrOrbGone) || errors.Is(err, orbs.ErrOrbLost)
 }
 
 // leaseName 是 Bot 在 computer_busy 里的称呼。

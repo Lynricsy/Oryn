@@ -33,17 +33,24 @@ type spacePeers struct {
 func newSpacePeers(t *testing.T) *spacePeers {
 	t.Helper()
 	e := newEnv(t, true)
+	e.exec(t, `UPDATE orbs SET state = 'ready'`) // 协调 orb，在 threads 缓存它的状态之前
 	p := &spacePeers{env: e, a: e.space("A", ""), b: e.space("B", ""), c3: e.space("C", ""), got: map[string][]string{}}
 	p.chatA, p.chatB, p.chatC = e.spaceChat(p.a), e.spaceChat(p.b), e.spaceChat(p.c3)
 	e.c.autoDeliver = p.deliver
 	return p
 }
 
-func (p *spacePeers) deliver(_ context.Context, conv string, m threads.AutoMessage, _ func(error)) (func() bool, error) {
+func (p *spacePeers) deliver(ctx context.Context, conv string, m threads.AutoMessage, _ func(error)) (func() bool, error) {
 	p.mu.Lock()
 	p.got[conv] = append(p.got[conv], m.Text)
 	p.mu.Unlock()
+	if m.Key == "" { // 线程回报
+		return func() bool { return false }, nil
+	}
+	p.c.sent(ctx, conv, m, "written")
+	p.c.sent(ctx, conv, m, "accepted")
 	if conv != p.chatB.ID {
+		p.c.read(ctx, conv, m.Text)
 		p.c.TurnEnded(threads.TurnEvent{ThreadID: conv, Tag: m.Tag, Status: threads.TurnCompleted, HasText: true})
 	}
 	return func() bool { return false }, nil
@@ -199,7 +206,7 @@ func TestSpaceRequestStatus(t *testing.T) {
 		{"回合出错", spaceStatusFailed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE", Text: "PRIVATE", HasText: true}, true, "does not resume on its own", "has read"},
 		{"进程退出", spaceStatusFailed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE"}, true, "ended with an error", "has read"},
 		{"被停止", spaceStatusStopped, threads.TurnEvent{Status: threads.TurnAborted, Text: "PRIVATE", HasText: true}, true, "was stopped", "has read"},
-		{"没有送达", spaceStatusUnconfirmed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE"}, false, "do not assume it was read", "resume"},
+		{"不知道送达没有", spaceStatusUnconfirmed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE"}, false, "do not assume it did", "resume"},
 		{"看不到结局", spaceStatusStopped, threads.TurnEvent{Status: threads.TurnUnknown}, true, "cut off by a restart", "has read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -209,8 +216,9 @@ func TestSpaceRequestStatus(t *testing.T) {
 				p.entry(p.chatB.ID, "", "user", text, "", "", p.c.nowMs()+1)
 			}
 			p.ended(id, tc.ev)
-			if tc.ev.Status == threads.TurnUnknown {
-				p.notices(0) // 会话记录里也许还会有它的结局
+			if tc.ev.Status == threads.TurnUnknown || !tc.seen {
+				p.notices(0) // 会话记录里也许还会有它、有它的结局
+				p.unsure(id)
 				p.rested(p.chatB.ID)
 				p.c.settleInterruptedSpaceMessages(p.ctx)
 			}
@@ -228,6 +236,17 @@ func TestSpaceRequestStatus(t *testing.T) {
 	}
 }
 
+// unsure 记下发送队列对消息 id 的结论：收下它的进程没了，不知道执行没有。
+func (p *spacePeers) unsure(id string) {
+	p.exec(p.t, `UPDATE thread_sends SET state = 'returned', unsure = 1 WHERE key = ?`, id)
+}
+
+// rest 推进到收件对话静止一阵之后的那次补扫。
+func (p *spacePeers) rest() {
+	p.rested(p.chatB.ID)
+	p.c.settleInterruptedSpaceMessages(p.ctx)
+}
+
 // 仅告知与答复不带回任何东西；只有确认不了送达时才告诉发件方。
 func TestSpaceNotifyQuiet(t *testing.T) {
 	p := newSpacePeers(t)
@@ -241,12 +260,11 @@ func TestSpaceNotifyQuiet(t *testing.T) {
 	notify(threads.TurnEvent{Status: threads.TurnError, Text: "x", HasText: true})
 	p.notices(0)
 	id := notify(threads.TurnEvent{Status: threads.TurnError, Error: "agent exited"})
+	p.notices(0)
+	p.unsure(id)
+	p.rest()
 	assert.Contains(t, p.notices(1)[0], ": unconfirmed ("+id+").")
-	require.Eventually(t, func() bool {
-		var n int
-		require.NoError(t, p.st.DB.QueryRowContext(p.ctx, `SELECT COUNT(*) FROM space_messages`).Scan(&n))
-		return n == 0
-	}, 5*time.Second, 10*time.Millisecond, "有了结果就不留登记")
+	require.Eventually(t, func() bool { return p.rows(`1`) == 1 }, 5*time.Second, 10*time.Millisecond, "有了结果就不留登记，没法确认的留着找证据")
 }
 
 // 对方忙时留在库里，静止后按先后一条一条投，不论谁发的；中途重启不丢、不重、不乱序。
@@ -291,11 +309,11 @@ func TestSpaceMessageWaitsForOwner(t *testing.T) {
 func TestSpaceMessageLostHandover(t *testing.T) {
 	p := newSpacePeers(t)
 	id, _ := p.request("ready?")
+	p.exec(t, `DELETE FROM thread_sends WHERE key = ?`, id)
 	p.clk.Add(72 * time.Hour) // 停了多久都一样
 	p.restart()
 	assert.Contains(t, p.texts(p.chatB, 1)[0], id, "发送队列没有这条的记录")
-	p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-		VALUES (?1, ?2, 0, '', 0, 1, 1, 'queued', x'7b7d', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
+	p.exec(t, `UPDATE thread_sends SET state = 'queued', created_at = 1 WHERE key = ?`, id)
 	p.restart()
 	p.texts(p.chatB, 0)
 
@@ -305,7 +323,7 @@ func TestSpaceMessageLostHandover(t *testing.T) {
 		require.NoError(t, p.st.Q.PruneThreadSends(p.ctx, db.PruneThreadSendsParams{ThreadID: p.chatB.ID, Before: p.c.nowMs()}))
 		got, err := p.th.SendArrived(p.ctx, p.chatB.ID, id)
 		require.NoError(t, err)
-		return got == threads.SendYes
+		return got != threads.SendNone
 	}
 	assert.True(t, kept())
 	p.ended(id, spaceTurnDone)
@@ -340,8 +358,6 @@ func TestSpaceRequestCutOffByRestart(t *testing.T) {
 		if seen {
 			p.entry(p.chatB.ID, "", "user", text, "", "", p.c.nowMs()+1)
 		}
-		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-			VALUES (?1, ?2, 0, '', 0, 1, 1, 'written', x'7b7d', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
 		// threads 在测试里用真实时钟，这里按协调服务的时钟记下静止的时刻
 		p.exec(t, `UPDATE threads SET state_changed_at = ? WHERE id = ?`, p.c.nowMs(), p.chatB.ID)
 		p.restart()
@@ -352,8 +368,10 @@ func TestSpaceRequestCutOffByRestart(t *testing.T) {
 
 		p.clk.Add(2 * spaceInterruptedAfter)
 		p.c.settleInterruptedSpaceMessages(p.ctx)
-		p.notices(0) // 发送队列还没处理完它
-		p.exec(t, `UPDATE thread_sends SET state = 'done' WHERE tag = ?`, id)
+		if !seen {
+			p.notices(0) // 发送队列还没处理完它
+		}
+		p.exec(t, `UPDATE thread_sends SET state = 'done' WHERE key = ?`, id)
 		p.c.settleInterruptedSpaceMessages(p.ctx)
 		want := spaceStatusUnconfirmed
 		if seen {
@@ -368,7 +386,7 @@ func TestSpaceRequestCutOffByRestart(t *testing.T) {
 	}
 }
 
-// 状态通知确认不了送达时退避后再投，重启也不丢；送到了就只有一次。
+// 状态通知确定没送达时退避后再投；送到了就只有一次。
 func TestSpaceStatusRetries(t *testing.T) {
 	p := newSpacePeers(t)
 	fails := 2
@@ -377,7 +395,7 @@ func TestSpaceStatusRetries(t *testing.T) {
 			return p.deliver(ctx, conv, m, ack)
 		}
 		fails--
-		p.c.TurnEnded(threads.TurnEvent{ThreadID: conv, Tag: m.Tag, Status: threads.TurnError, Error: "agent start failed"})
+		p.c.TurnEnded(threads.TurnEvent{ThreadID: conv, Tag: m.Tag, Status: threads.TurnError, Error: "agent start failed", NotRun: true})
 		return func() bool { return false }, nil
 	}
 	id, _ := p.request("ready?")
@@ -532,9 +550,6 @@ func TestSpaceRequestInterruptedThenOther(t *testing.T) {
 	for _, stop := range []string{"stop", "error"} {
 		p := newSpacePeers(t)
 		id, text := p.request("one")
-		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-			VALUES (?1, ?2, 0, '', 0, 1, 1, 'written', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
-		require.NoError(t, tt.Written(p.ctx, p.st, p.chatB.ID, id, text))
 		p.restart()
 		require.NoError(t, tt.Append(p.ctx, p.st, p.chatB.ID, p.c.nowMs()+1, tt.User(text), tt.Reply("PART", "toolUse", ""), tt.User("owner's own"), tt.Reply("B-TEXT", stop, "B-ERR")))
 		p.c.StateChanged(threads.StateEvent{ThreadID: p.chatB.ID, Prev: threads.StateWorking, State: threads.StateIdle})

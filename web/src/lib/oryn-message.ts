@@ -9,7 +9,7 @@
  *   [Oryn message from Space "<name>" (<threadId>) — sent by an agent, not typed by the owner]
  *   …Space 协调者之间的消息（`internal/coord/spacemsg.go`）首行相同，其后是给模型的说明与带 thread 属性的包裹，里面是
  *   `{"id","space","spaceId","needsReply","inReplyTo"?,"message"}`
- *   [Oryn message status · automatic] Space "<name>" (<threadId>): <read|failed|stopped|unconfirmed|archived|deleted> (<spm_…>).
+ *   [Oryn message status · automatic] Space "<name>" (<threadId>): <read|failed|stopped|unconfirmed|undelivered|delivered|archived|deleted> (<spm_…>).
  *   发给另一个 Space 的消息后来怎样了；archived / deleted 没有消息 id，正文是给模型的说明
  *   [Oryn message from assistant "" (<threadId>) — sent by an agent, not typed by the owner]
  *   [Oryn message from thread "" (<threadId>) — sent by an agent, not typed by the owner]
@@ -122,12 +122,14 @@ export type ConfirmationOutcome =
 	| "expired"
 	| "authorized";
 
-/** 已读未答 / 出错 / 被停止 / 确认不了送达 / 对方已归档 / 对方已删除。 */
+/** 已读未答 / 出错 / 被停止 / 确认不了送达 / 没送到 / 更正为已送达 / 对方已归档 / 对方已删除。 */
 export type SpaceMessageStatus =
 	| "read"
 	| "failed"
 	| "stopped"
 	| "unconfirmed"
+	| "undelivered"
+	| "delivered"
 	| "archived"
 	| "deleted";
 
@@ -214,7 +216,7 @@ const SCHEDULE_RE =
 const MESSAGE_RE =
 	/^\[Oryn message from (Space|assistant|thread) "([^"]*)" \(([^()\s]+)\) — sent by an agent, not typed by the owner\]$/;
 const MESSAGE_STATUS_RE =
-	/^\[Oryn message status · automatic\] Space "([^"]*)" \(([^()\s]+)\): (read|failed|stopped|unconfirmed|archived|deleted)(?: \(spm_[0-9A-Z]+\))?\.$/;
+	/^\[Oryn message status · automatic\] Space "([^"]*)" \(([^()\s]+)\): (read|failed|stopped|unconfirmed|undelivered|delivered|archived|deleted)(?: \(spm_[0-9A-Z]+\))?\.$/;
 /** 标题段可选：新格式没有，旧转录有；登记代号段（M40）新格式有，旧转录没有 */
 const REPORT_RE =
 	/^\[Oryn thread report · automatic\] (\S+)(?: "([^"]*)")? is now ([a-z_]+)(?: \(rep_[0-9A-Za-z]+\))?\.$/;
@@ -631,7 +633,9 @@ export function orynTone(msg: OrynMessage): OrynTone {
 				: "neutral";
 		case "messageStatus":
 			if (h.status === "failed") return "err";
-			return h.status === "read" ? "neutral" : "warn";
+			return h.status === "read" || h.status === "delivered"
+				? "neutral"
+				: "warn";
 		case "confirmation":
 			if (h.outcome === "failed") return "err";
 			if (h.outcome === "expired") return "warn";

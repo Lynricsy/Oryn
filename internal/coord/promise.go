@@ -66,7 +66,7 @@ func (s *Service) scheduleTurnCheck(mainID string) {
 // 发过消息、设过定时。读库失败时按「会」处理（宁可不追问）。
 func (s *Service) willWake(ctx context.Context, mainID string, since int64) bool {
 	reps, err := s.st.Q.ListThreadReportsTo(ctx, mainID)
-	if err != nil || len(reps) > 0 {
+	if err != nil || slices.ContainsFunc(reps, func(r db.ThreadReport) bool { return r.Phase != phaseNoted && r.Phase != phaseLate }) {
 		return true
 	}
 	n, err := s.st.Q.CountEnabledThreadSchedules(ctx, &mainID)

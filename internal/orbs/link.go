@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/runnerpath"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -612,6 +613,17 @@ func (s *Service) runPhase(l *orbLink) {
 	}
 	cur, err := s.Get(ctx, l.orbID)
 	if err != nil {
+		return
+	}
+	if everReady && cur.PoolState == nil && l.hello.FreshHome != nil && *l.hello.FreshHome {
+		// 就绪过的 orb 连上来的却是一台没用过的机器（dispatch 脚本新建了一台、有人手工重建了容器）：不在上面启动 agent
+		msg := lostError(missingReplaced, "the machine that connected is a new, empty one")
+		ch, err := s.transitionTx(ctx, l.orbID, StateConnecting, StateFailed, map[string]any{"reason": msg},
+			transitionOpts{lost: strings.TrimPrefix(msg, jobs.LostPrefix)})
+		if err != nil {
+			slog.Warn("记录 orb 的机器被换成空的失败，由周期对账重来", "orb", l.orbID, "err", err)
+		}
+		s.publish(ch)
 		return
 	}
 	claimed := derefStr(cur.PoolState) == PoolClaimed

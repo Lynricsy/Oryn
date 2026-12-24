@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/sessiondigest"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -43,12 +44,16 @@ func (o *replOrbs) HandleNotify(m string, fn func(context.Context, string, json.
 
 func (o *replOrbs) HandleStream(string, func(context.Context, string, link.StreamHeader, *link.Stream)) {
 }
-func (o *replOrbs) Subscribe(func(threads.OrbEvent))                 {}
-func (o *replOrbs) SetQuiescence(func(string, func() bool) bool)     {}
-func (o *replOrbs) Ctl(string) (*link.Ctl, bool)                     { return nil, false }
-func (o *replOrbs) Kick(string, string)                              {}
-func (o *replOrbs) TouchAgent(context.Context, string)               {}
-func (o *replOrbs) HasFeature(string, string) bool                   { return false }
+func (o *replOrbs) Subscribe(func(threads.OrbEvent))             {}
+func (o *replOrbs) SetQuiescence(func(string, func() bool) bool) {}
+func (o *replOrbs) Ctl(string) (*link.Ctl, bool)                 { return nil, false }
+func (o *replOrbs) Kick(string, string)                          {}
+func (o *replOrbs) TouchAgent(context.Context, string)           {}
+func (o *replOrbs) HasFeature(string, string) bool               { return false }
+func (o *replOrbs) FlushEntries(context.Context, string, string) (bool, error) {
+	return false, orbs.ErrOrbdOutdated
+}
+
 func (o *replOrbs) Features(string) (kind string, features []string) { return "", nil }
 
 // replFault 让某个 ctl 方法的第 nth 次处理期间（以及其后的 hold 时间内）读写不了条目表，之后执行 after（可空）。

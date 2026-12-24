@@ -897,6 +897,11 @@ describe("Space 协调者之间的消息", () => {
 		]);
 		expect(show("stopped")[1]).toBe("warn");
 		expect(show("unconfirmed")[0]).toBe("无法确认空间「发布」是否收到消息");
+		expect(show("undelivered")).toEqual(["消息没有送到空间「发布」", "warn"]);
+		expect(show("delivered")).toEqual([
+			"更正：空间「发布」其实已收到消息",
+			"neutral",
+		]);
 		expect(show("archived", "")).toEqual([
 			"空间「发布」已归档，暂时不会答复",
 			"warn",

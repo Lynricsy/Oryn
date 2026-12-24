@@ -92,7 +92,7 @@ func TestReportOutsideScope(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			sc := &reportScript{steps: []string{"ack"}}
-			e.c.autoDeliver = sc.deliver
+			e.c.autoDeliver = reads(e.c, sc.deliver)
 			consumed := func() {
 				t.Helper()
 				require.Eventually(t, func() bool { return !e.hasReport(target.ID) }, 5*time.Second, 10*time.Millisecond)
@@ -178,7 +178,7 @@ func TestScopeNoticeRetried(t *testing.T) {
 	d := departures()[0]
 	e, sp, chat, target := leaveEnv(t, d.inSpace)
 	sc := &reportScript{steps: []string{"sync_fail", "ack_fail", "ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	gen := e.askThread(chat, target.ID)
 	d.leave(e, sp, target.ID)
 	e.endTurn(target.ID, gen, "REPLY-TEXT")
@@ -204,7 +204,7 @@ func TestReportOutsideScopeWithUnreadableSecret(t *testing.T) {
 			d := departures()[0]
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			sc := &reportScript{steps: []string{"ack"}}
-			e.c.autoDeliver = sc.deliver
+			e.c.autoDeliver = reads(e.c, sc.deliver)
 			src := &fakeReadSecrets{err: readErr}
 			e.c.SetReadSecrets(src, src)
 			gen := e.askThread(chat, target.ID)

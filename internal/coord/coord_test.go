@@ -2,11 +2,11 @@ package coord
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -483,11 +483,16 @@ func TestReadThreadWrapsAndTruncates(t *testing.T) {
 
 func (e *env) waitReport(id string) {
 	e.t.Helper()
-	select {
-	case got := <-e.reports:
-		require.Equal(e.t, id, got)
-	case <-time.After(10 * time.Second):
-		e.t.Fatal("没有等到回报处理")
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case got := <-e.reports:
+			if got == id { // 协调对话读到回报也会报一次
+				return
+			}
+		case <-timeout:
+			e.t.Fatal("没有等到回报处理")
+		}
 	}
 }
 
@@ -504,11 +509,14 @@ func (e *env) sent() []string {
 	}
 }
 
-// report 是线程唯一的一份登记。
+// report 是线程在等终态的那份登记；没有在等的，是唯一在投递的那份。
 func (e *env) report(id string) db.ThreadReport {
 	e.t.Helper()
 	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
 	require.NoError(e.t, err)
+	if waiting := slices.DeleteFunc(slices.Clone(rs), func(r db.ThreadReport) bool { return r.Phase != phaseWaiting }); len(waiting) > 0 {
+		rs = waiting
+	}
 	require.Len(e.t, rs, 1)
 	return rs[0]
 }
@@ -516,11 +524,14 @@ func (e *env) report(id string) db.ThreadReport {
 // reportTo 是线程回报给协调对话 conv 的登记；没有时 ok 为假。
 func (e *env) reportTo(id, conv string) (r db.ThreadReport, ok bool) {
 	e.t.Helper()
-	r, err := e.st.Q.GetThreadReport(e.ctx, db.GetThreadReportParams{ThreadID: id, ReportTo: conv})
-	if !errors.Is(err, sql.ErrNoRows) {
-		require.NoError(e.t, err)
+	rs, err := e.st.Q.ListThreadReports(e.ctx, id)
+	require.NoError(e.t, err)
+	for _, x := range rs { // 在等终态的那份优先，其次最近登记的
+		if x.ReportTo == conv && (!ok || r.Phase != phaseWaiting) {
+			r, ok = x, true
+		}
 	}
-	return r, err == nil
+	return r, ok
 }
 
 func (e *env) hasReport(id string) bool {

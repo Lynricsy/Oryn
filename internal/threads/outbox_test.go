@@ -516,6 +516,8 @@ func TestAcceptedDoneWhenSettled(t *testing.T) {
 func TestOwnerQueueChanges(t *testing.T) {
 	f := newFixture(t, Config{})
 	f.s.sendCheck = 5 * time.Millisecond
+	rec := &noticeRec{}
+	f.s.SetSink(rec)
 	th := f.thread(f.orb("ready"), StateIdle)
 	a := onProc(th, "bootA.1")
 	for i, text := range []string{"不要了", "改之前", "没动"} {
@@ -531,6 +533,7 @@ func TestOwnerQueueChanges(t *testing.T) {
 		f.respond(th, fr, true, `null`)
 	}
 	assert.Equal(t, sendDone, f.sendState(th.id, "queue-key-0"))
+	assert.Equal(t, []string{`{"queueIds":["q1"],"type":"queue_removed"}`}, rec.removed(), "只有移走的才推给页面")
 	f.crashExit(th, 1)
 	f.waitCopies(th.id, "改之后", "没动")
 }
@@ -607,7 +610,7 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		written, allow bool
 		want           string
-	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, returnError[returnUnknown]}} {
+	}{"没写出过": {false, true, ""}, "没有权限了": {false, false, returnError[returnForbidden]}, "写出后换了进程": {true, true, "?"}} {
 		t.Run(name, func(t *testing.T) {
 			f, th := startingThread(t)
 			if tc.written {
@@ -637,7 +640,11 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 			}
 			assert.Zero(t, countText(frames, "派活"))
 			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: !tc.written}, o.turnEvents()[0])
+			want := TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: true}
+			if tc.written { // 不知道执行没有，不算失败
+				want = TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnUnknown}
+			}
+			assert.Equal(t, want, o.turnEvents()[0])
 			assert.Empty(t, f2.copies(th.id), "主人没有写过它")
 		})
 	}

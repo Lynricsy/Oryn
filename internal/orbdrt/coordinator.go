@@ -117,8 +117,8 @@ const researchPrivateMCP = "shared: false, startupTimeoutMs: 0"
 // 包含 blob.fetch：全局助手 / Space 协调者会话里的用户上传图片、生图与工具截图存在 ~/.omp/agent/blobs/<sha256>。
 var coordinatorMethods = map[string]bool{
 	"setup.run": true, "resume.run": true, "agent.start": true, "agent.stop": true, "shutdown": true,
-	string(apigen.MethodOmpHomeApply): true,
-	string(apigen.MethodLibrarySync):  true, string(apigen.MethodLibraryFetch): true,
+	string(apigen.MethodOmpHomeApply): true, string(apigen.MethodEntriesFlush): true,
+	string(apigen.MethodLibrarySync): true, string(apigen.MethodLibraryFetch): true,
 	string(apigen.MethodBlobFetch): true, string(apigen.MethodSpotlightRead): true,
 }
 

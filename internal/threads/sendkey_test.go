@@ -3,11 +3,14 @@ package threads
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
 const keyedText = "[Oryn thread report · automatic] T-1 is now idle (rep_1)."
@@ -40,30 +43,46 @@ func acked(t *testing.T, ack <-chan error) error {
 	}
 }
 
-// 收件方已经收下、发起方还没记下就重启：用同一个 Key 再投，直接得到「已收下」，agent 不会再读到一次。
-func TestKeyedDeliveryOnce(t *testing.T) {
+// agent 应答了只说明它进了队列，会话里出现它才算到了。
+func TestKeyedDeliveryNeedsTranscript(t *testing.T) {
 	f, th := startingThread(t)
 	a := onProc(th, "bootA.1", f.s)
 	ack := f.deliverKeyed(th.id)
-	frames := sentOf(a, "rep_1")
-	require.Len(t, frames, 1)
-	f.respond(th, frames[0], true, "")
+	f.respond(th, sentOf(a, "rep_1")[0], true, "")
 	require.NoError(t, acked(t, ack))
-	f.appendLines(th, th.orbID, "s.jsonl", 0, userLine("u0", "", keyedText, f.s.now()))
+	f.arrived(th.id, SendPending)
+	// 别的消息里写着同一个编号、甚至引用了整条正文，都不是它
+	_, end := f.appendLines(th, th.orbID, "s.jsonl", 0, userLine("u0", "", "rep_1 怎么样了？", 1), userLine("u1", "u0", "> "+keyedText, 2),
+		assistantLine("a0", "u1", keyedText, "stop", "", 3))
+	f.arrived(th.id, SendPending)
+	f.appendLines(th, th.orbID, "s.jsonl", end, userLine("u2", "a0", keyedText, 4))
+	f.arrived(th.id, SendYes)
+}
+
+// 已经执行、记录还没同步回来就重启：没追平时不下结论，追平后认出来，不再送第二次。
+func TestKeyedDeliveryRunBeforeSync(t *testing.T) {
+	f, th := startingThread(t)
+	a := onProc(th, "bootA.1", f.s)
+	f.deliverKeyed(th.id)
+	f.respond(th, sentOf(a, "rep_1")[0], true, "")
 
 	f2 := f.restart()
+	f2.orbs.behind.Store(true)
 	f2.s.sendCheck = 5 * time.Millisecond
 	th2, err := f2.s.get(f2.ctx, th.id)
 	require.NoError(t, err)
 	a2 := onProc(th2, "bootA.2", f2.s)
-	require.NoError(t, acked(t, f2.deliverKeyed(th.id)))
+	time.Sleep(20 * f2.s.sendCheck)
+	f2.arrived(th.id, SendPending)
+	f2.appendLines(th2, th2.orbID, "s.jsonl", 0, userLine("u0", "", keyedText, 1))
 	f2.arrived(th.id, SendYes)
+	f2.orbs.behind.Store(false)
 	require.NoError(t, acked(t, f2.deliverKeyed(th.id)))
 	assert.Empty(t, sentOf(a2, "rep_1"))
 }
 
-// 写给收件方的途中重启、会话里没有它：不能因为记录先写了就当作收下。核对之后可以用同一个 Key 重投，恰好再送一次。
-func TestKeyedDeliveryLostInFlight(t *testing.T) {
+// 收下它的进程没了、会话里没有它：不知道执行没有，不能当作没送达去重投；证据迟到时照样认出来。
+func TestKeyedDeliveryUnsure(t *testing.T) {
 	f, th := startingThread(t)
 	a := onProc(th, "bootA.1", f.s)
 	f.deliverKeyed(th.id)
@@ -75,14 +94,98 @@ func TestKeyedDeliveryLostInFlight(t *testing.T) {
 	th2, err := f2.s.get(f2.ctx, th.id)
 	require.NoError(t, err)
 	a2 := onProc(th2, "bootA.2", f2.s)
-	f2.arrived(th.id, SendNo)
-	assert.Empty(t, sentOf(a2, "rep_1"))
+	f2.arrived(th.id, SendUnsure)
 	assert.Empty(t, f2.copies(th.id), "主人没有写过它，不放到输入框上方")
-	ack := f2.deliverKeyed(th.id)
-	frames := sentOf(a2, "rep_1")
-	require.Len(t, frames, 1)
-	f2.respond(th2, frames[0], true, "")
-	require.NoError(t, acked(t, ack))
+	require.Error(t, acked(t, f2.deliverKeyed(th.id)), "不会用同一个键再送一次")
+	assert.Empty(t, sentOf(a2, "rep_1"))
+	f2.appendLines(th2, th2.orbID, "s.jsonl", 0, userLine("u0", "", keyedText, 1))
+	f2.arrived(th.id, SendYes)
+}
+
+// 之前写出过、结果未知，用同一个键再写时流正满：这次没写成不说明之前没执行。
+func TestRewriteFailureStaysUnsure(t *testing.T) {
+	f, th := startingThread(t)
+	a := onProc(th, "bootA.1", f.s)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "run", Tag: "srn_1"}, nil)
+	require.NoError(t, err)
+	require.Len(t, sentOf(a, "run"), 1)
+
+	f2 := f.restart()
+	o := &recObserver{}
+	f2.s.AddObserver(o)
+	f2.s.sendCheck = 5 * time.Millisecond
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	attach(th2, fakeAgent(0), apigen.AgentStatusReady)
+	th2.mu.Lock()
+	th2.rxProc = "bootA.1"
+	f2.s.onReadyLocked(context.Background(), th2)
+	th2.mu.Unlock()
+	require.Eventually(t, func() bool { return len(o.turnEvents()) > 0 }, 5*time.Second, 5*time.Millisecond)
+	assert.Equal(t, TurnUnknown, o.turnEvents()[0].Status)
+	never := func(string) bool { return false }
+	_, ok, err := f2.s.RecoveredOutcomeMatch(f2.ctx, th.id, "srn_1", never, 0)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	f2.appendLines(th2, th2.orbID, "s.jsonl", 0, userLine("u0", "", "run", 1), assistantLine("a0", "u0", "DONE", "stop", "", 2))
+	ev, ok, err := f2.s.RecoveredOutcomeMatch(f2.ctx, th.id, "srn_1", never, 0)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "DONE", ev.Text)
+}
+
+// 两路各排一条、只清空其中一路：只有被清掉的算没有执行。清空前后有消息轮到自己、离开队列的，条数对不上，就都不下结论。
+func TestQueueClearOnlyItsLane(t *testing.T) {
+	both := `{"type":"queue_update","steering":[{"id":"q1","text":"one"}],"followUp":[{"id":"q2","text":"two"}]}`
+	for name, tc := range map[string]struct {
+		lane, removed string
+		updates       []string
+		failed        []string
+	}{
+		"只清插话":     {"steering", "1", []string{`{"type":"queue_update","steering":[],"followUp":[{"id":"q2","text":"two"}]}`}, []string{"srn_1"}},
+		"只清排队":     {"followUp", "1", []string{`{"type":"queue_update","steering":[{"id":"q1","text":"one"}],"followUp":[]}`}, []string{"srn_2"}},
+		"两路都清":     {"", "2", []string{`{"type":"queue_update","steering":[],"followUp":[]}`}, []string{"srn_1", "srn_2"}},
+		"插话刚好轮到执行": {"", "1", []string{`{"type":"queue_update","steering":[],"followUp":[{"id":"q2","text":"two"}]}`, `{"type":"queue_update","steering":[],"followUp":[]}`}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, th := startingThread(t)
+			a := onProc(th, "bootA.1", f.s)
+			f.respond(th, deliverTagged(t, f, th, a, AutoMessage{Text: "one", Tag: "srn_1"}), true, "")
+			f.respond(th, deliverTagged(t, f, th, a, AutoMessage{Text: "two", Tag: "srn_2"}), true, "")
+			f.frame(th, both)
+			cmd := `{"type":"queue_clear"}`
+			if tc.lane != "" {
+				cmd = `{"type":"queue_clear","lane":"` + tc.lane + `"}`
+			}
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(cmd), nil))
+			for _, u := range tc.updates {
+				f.frame(th, u)
+			}
+			f.respond(th, sentOf(a, "queue_clear")[0], true, `{"removed":`+tc.removed+`}`)
+
+			f2 := f.restart()
+			for _, tag := range []string{"srn_1", "srn_2"} {
+				ev, ok, err := f2.s.RecoveredOutcomeMatch(f2.ctx, th.id, tag, func(string) bool { return false }, 0)
+				require.NoError(t, err)
+				if slices.Contains(tc.failed, tag) {
+					assert.True(t, ok, tag)
+					assert.Equal(t, queueRemovedError, ev.Error, tag)
+				} else {
+					assert.False(t, ok, "%s 没有被移走的证据", tag)
+				}
+			}
+			f2.appendLines(th, th.orbID, "s.jsonl", 0, userLine("u0", "", "one", 1), assistantLine("a0", "u0", "ONE", "stop", "", 2),
+				userLine("u1", "a0", "two", 3), assistantLine("a1", "u1", "TWO", "stop", "", 4))
+			for tag, want := range map[string]string{"srn_1": "ONE", "srn_2": "TWO"} {
+				ev, ok, err := f2.s.RecoveredOutcomeMatch(f2.ctx, th.id, tag, func(string) bool { return false }, 0)
+				require.NoError(t, err)
+				if !slices.Contains(tc.failed, tag) {
+					assert.True(t, ok, tag)
+					assert.Equal(t, want, ev.Text, tag)
+				}
+			}
+		})
+	}
 }
 
 // 还排着就重启：由发送队列续投，这时再投的只等它的结果；另一方已不在范围内的不续投。
@@ -107,6 +210,42 @@ func TestKeyedDeliveryResumed(t *testing.T) {
 		require.Len(t, frames, 1)
 		f2.respond(th2, frames[0], true, "")
 		require.NoError(t, acked(t, ack))
+	}
+}
+
+// 排着的消息停机太久、续投被拒：明确没有执行，同一个键再投时恰好送出一次，不会一直等上一次的结果，后面的也不受影响。
+func TestKeyedDeliveryExpiredThenResent(t *testing.T) {
+	send := func(f *fixture, id, key string) {
+		t.Helper()
+		_, err := f.s.Deliver(f.ctx, id, AutoMessage{Text: "msg " + key, Tag: key, Key: key}, nil)
+		require.NoError(t, err)
+	}
+	f, th := startingThread(t)
+	send(f, th.id, "spm_00000001")
+	_, err := f.st.DB.Exec(`UPDATE thread_sends SET created_at = ?`, f.s.now()-2*resumeAge.Milliseconds())
+	require.NoError(t, err)
+
+	f2 := f.restart()
+	o := &recObserver{}
+	f2.s.AddObserver(o)
+	f2.s.sendCheck = 5 * time.Millisecond
+	f2.s.ResumeSends()
+	require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.True(t, o.turnEvents()[0].NotRun)
+	got, err := f2.s.SendArrived(f2.ctx, th.id, "spm_00000001")
+	require.NoError(t, err)
+	require.Equal(t, SendNo, got)
+
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a := onProc(th2, "bootA.2", f2.s)
+	for _, key := range []string{"spm_00000001", "spm_00000001", "spm_00000002"} {
+		send(f2, th.id, key)
+	}
+	frames := sentOf(a, "msg spm_")
+	require.Len(t, frames, 2)
+	for i, fr := range frames {
+		assert.Contains(t, fr, []string{"spm_00000001", "spm_00000002"}[i])
 	}
 }
 

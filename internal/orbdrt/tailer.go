@@ -126,18 +126,35 @@ func (tl *tailer) kick() {
 	}
 }
 
-// flush 请求一次完整同步并等待其完成（或 ctx 结束）。
-func (tl *tailer) flush(ctx context.Context) {
+// flush 请求一次完整同步并等待其完成；ctx 先结束时返回假。
+func (tl *tailer) flush(ctx context.Context) bool {
 	done := make(chan struct{})
 	select {
 	case tl.flushCh <- done:
 	case <-ctx.Done():
-		return
+		return false
 	}
 	select {
 	case <-done:
+		return true
 	case <-ctx.Done():
+		return false
 	}
+}
+
+// entriesFlushTimeout 是一次 entries.flush 的时限；到时没读完就如实答没追平，控制面之后再问。
+const entriesFlushTimeout = time.Minute
+
+// entriesFlush 把线程的会话文件读到末尾、控制面都收下之后才答追平；这台机器上没有登记这个线程时没有文件在读，等下去也不会有，同样算追平。
+func (r *Runtime) entriesFlush(ctx context.Context, threadID string) apigen.LinkCtlEntriesFlushResult {
+	ctx, cancel := context.WithTimeout(ctx, entriesFlushTimeout)
+	defer cancel()
+	for _, t := range r.threadList() {
+		if t.id == threadID {
+			return apigen.LinkCtlEntriesFlushResult{Current: t.tail.flush(ctx)}
+		}
+	}
+	return apigen.LinkCtlEntriesFlushResult{Current: true}
 }
 
 func (tl *tailer) run(ctx context.Context) {

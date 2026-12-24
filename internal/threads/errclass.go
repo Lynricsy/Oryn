@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/jobs"
 )
 
 // 失败原因原文里能抽出参数的几种形态（docker / provider 的报错、orbd 的 ctl 错误 `code: message`）。
@@ -21,6 +22,8 @@ var (
 // 依据只有原文的前缀与子串：agent_failed 是 orbd 的 ctl 错误 `code: message`，orb_failed 是 provider 的报错原样透传。
 func classifyFailure(kind apigen.ThreadErrorKind, reason string) (apigen.ThreadErrorCause, string) {
 	switch {
+	case strings.HasPrefix(reason, jobs.LostPrefix):
+		return apigen.MachineLost, ""
 	case strings.Contains(reason, "pull access denied"):
 		return apigen.ImagePullDenied, submatch(pullDeniedRe, reason)
 	case noImageRe.MatchString(reason):

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -38,8 +39,10 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 	var ack func(error)
 	if final {
 		now := s.nowMs()
-		if err := s.st.Q.MarkThreadReportSent(ctx, db.MarkThreadReportSentParams{SentAt: &now, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
+		if err := s.markSent(ctx, r, now, false); err != nil {
 			slog.Warn("coord: 记录回报投出时间失败", "thread", r.ThreadID, "err", err)
+			s.deferReport(ctx, r, err)
+			return
 		}
 		ack = func(err error) {
 			go func() {
@@ -54,7 +57,7 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 	// 重启前已投出、没等到应答的（SentAt 非空）再送一次：那条通知可能没有送达
 	key := ""
 	if final {
-		key = r.Gen
+		key = reportKey(r)
 	}
 	sent, err := s.tellOutOfScope(ctx, r.ReportTo, r.ThreadID, r.Gen, key, r.SentAt != nil, ack)
 	switch {
@@ -109,12 +112,12 @@ func (s *Service) forgetScopeNotice(ctx context.Context, thread, conv string) {
 
 // MayResume 实现 threads.Coordinator：控制面重启前受理、还没写给 agent 的消息，在 Space 已不管那条工作线程、或那个协调对话已经不在时不再
 // 投递。threadID 是收件方，peer 是另一方：派发的收件方是工作线程，回报的收件方是协调对话。peer 为空的是升级之前派发的，按登记的代号 tag 找；
-// 登记已经不在（被替换）、或不是派发的，照常投递。
+// 找不到派发者的不投；不是派发的照常投递。
 func (s *Service) MayResume(ctx context.Context, threadID, peer, tag string) bool {
 	if peer == "" {
 		r, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: threadID, Gen: tag})
 		if errors.Is(err, sql.ErrNoRows) {
-			return true
+			return !strings.HasPrefix(tag, reportTagPrefix)
 		}
 		if err != nil {
 			slog.Warn("coord: 读取重启前派发的消息的登记失败，按不能处理", "thread", threadID, "err", err)

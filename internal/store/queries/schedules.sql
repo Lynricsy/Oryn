@@ -211,19 +211,20 @@ WHERE schedule_runs.schedule_id = CAST(@schedule_id AS TEXT)
   AND schedule_runs.id NOT IN (SELECT r.id FROM schedule_runs r WHERE r.schedule_id = CAST(@schedule_id AS TEXT)
                                ORDER BY r.started_at DESC, r.id DESC LIMIT @keep);
 
--- Thread reports (coordinator waits for a thread to settle): one registration per (thread, conversation), each with its
--- own delivery state. gen tags the registration (rep_<ULID>).
+-- Thread reports: one row per dispatch a coordinator conversation wants to hear back about. gen tags it (rep_<ULID>);
+-- phase says how far it got (see migration 0179 and internal/coord/reportphase.go).
 
--- Replaces only this conversation's registration on the thread. Delivery state is part of the row, so a replaced
--- registration can be put back exactly as it was.
+-- Replaces only the registration this conversation is still waiting on; one already being delivered stays.
 -- name: UpsertThreadReport :exec
-INSERT INTO thread_reports (thread_id, report_to, requested_at, gen, attempts, next_at, sent_at)
-VALUES (@thread_id, @report_to, @requested_at, @gen, @attempts, @next_at, @sent_at)
-ON CONFLICT (thread_id, report_to) DO UPDATE SET requested_at = excluded.requested_at, gen = excluded.gen,
-    attempts = excluded.attempts, next_at = excluded.next_at, sent_at = excluded.sent_at;
+INSERT INTO thread_reports (thread_id, report_to, requested_at, gen) VALUES (@thread_id, @report_to, @requested_at, @gen)
+ON CONFLICT (thread_id, report_to) WHERE phase = '' DO UPDATE SET requested_at = excluded.requested_at, gen = excluded.gen;
 
--- name: GetThreadReport :one
-SELECT * FROM thread_reports WHERE thread_id = @thread_id AND report_to = @report_to;
+-- name: GetWaitingThreadReport :one
+SELECT * FROM thread_reports WHERE thread_id = @thread_id AND report_to = @report_to AND phase = '';
+
+-- Registrations that still owe the conversation something: not the ones it was already told are unconfirmed.
+-- name: CountOpenThreadReports :one
+SELECT COUNT(*) FROM thread_reports WHERE thread_id = @thread_id AND report_to = @report_to AND phase NOT IN ('noted', 'late');
 
 -- name: GetThreadReportGen :one
 SELECT * FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen;
@@ -255,14 +256,30 @@ DELETE FROM thread_reports WHERE thread_id = @thread_id AND gen = @gen RETURNING
 -- A final report was handed to Deliver and waits for omp's ack (M40). Clears any backoff: only the ack (or its failure)
 -- decides what happens next, so the periodic retry must not pick it up again.
 -- name: MarkThreadReportSent :exec
-UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL WHERE thread_id = @thread_id AND gen = @gen;
+UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL, phase = @phase, unconfirmed = @unconfirmed,
+    reported_at = CASE WHEN CAST(@phase AS TEXT) = 'report' THEN @sent_at ELSE reported_at END
+WHERE thread_id = @thread_id AND gen = @gen;
+
+-- name: MarkThreadReportNoted :exec
+UPDATE thread_reports SET sent_at = @sent_at, next_at = NULL, phase = 'note', note_key = @note_key WHERE thread_id = @thread_id AND gen = @gen;
+
+-- Moves on to another phase, with a fresh delivery budget.
+-- name: SetThreadReportPhase :exec
+UPDATE thread_reports SET phase = @phase, attempts = 0, next_at = NULL, sent_at = NULL WHERE thread_id = @thread_id AND gen = @gen;
+
+-- The conversation's transcript has caught up: from here on a missing report counts as unconfirmed at @next_at.
+-- name: StartReportChecks :exec
+UPDATE thread_reports SET next_at = @next_at WHERE report_to = @report_to AND phase = 'check' AND next_at IS NULL;
+
+-- The conversation follows up on the thread itself: it no longer needs the ones it was already told are unconfirmed.
+-- name: DropToldThreadReports :exec
+DELETE FROM thread_reports WHERE thread_id = @thread_id AND report_to = @report_to AND phase IN ('noted', 'late');
 
 -- A final report could not be delivered: back off before the next attempt (M40).
 -- name: DeferThreadReport :execrows
-UPDATE thread_reports SET attempts = attempts + 1, next_at = @next_at, sent_at = NULL
+UPDATE thread_reports SET attempts = attempts + 1, next_at = @next_at, sent_at = NULL, phase = CASE phase WHEN '' THEN 'report' ELSE phase END
 WHERE thread_id = @thread_id AND gen = @gen;
 
--- Registrations whose backoff has elapsed, or whose final report was sent by an earlier orynd process and never acked.
 -- name: AddReportDrops :exec
 INSERT INTO report_drops (report_to, dropped) VALUES (@report_to, @n)
 ON CONFLICT (report_to) DO UPDATE SET dropped = dropped + excluded.dropped;
@@ -270,12 +287,11 @@ ON CONFLICT (report_to) DO UPDATE SET dropped = dropped + excluded.dropped;
 -- name: TakeReportDrops :one
 DELETE FROM report_drops WHERE report_to = @report_to RETURNING dropped;
 
+-- Everything past waiting for the turn, except what is backing off.
 -- name: ListDueThreadReports :many
-SELECT * FROM thread_reports
-WHERE (next_at IS NOT NULL AND next_at <= @now) OR (sent_at IS NOT NULL AND sent_at < @booted_at)
-ORDER BY thread_id, report_to;
+SELECT * FROM thread_reports WHERE phase <> '' AND (next_at IS NULL OR next_at <= @now) ORDER BY report_to, requested_at, thread_id;
 
--- Registrations reporting back to a conversation (M40 promise check and recovery notices).
+-- Registrations reporting back to a conversation.
 -- name: ListThreadReportsTo :many
 SELECT * FROM thread_reports WHERE report_to = @report_to ORDER BY requested_at;
 
@@ -327,7 +343,7 @@ SELECT s.id, s.name, s.self_initiated, s.ends_at, r.trigger FROM schedule_runs r
 -- and with nothing left in the send queue.
 -- name: ListRestedThreadReports :many
 SELECT r.* FROM thread_reports r JOIN threads t ON t.id = r.thread_id
-WHERE r.next_at IS NULL AND r.sent_at IS NULL AND r.requested_at < @before
+WHERE r.phase = '' AND r.requested_at < @before
   AND t.state IN ('idle', 'error') AND t.state_changed_at < @before
   AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = r.thread_id AND s.tag = r.gen AND s.state NOT IN ('done', 'returned'))
 ORDER BY r.requested_at, r.thread_id, r.report_to;

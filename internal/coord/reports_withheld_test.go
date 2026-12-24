@@ -26,7 +26,7 @@ func TestWithheldReport(t *testing.T) {
 		src := &fakeReadSecrets{err: readErr}
 		e.c.SetReadSecrets(src, src)
 		sc := &reportScript{steps: []string{"ack"}}
-		e.c.autoDeliver = sc.deliver
+		e.c.autoDeliver = reads(e.c, sc.deliver)
 		return e, src, sc, target.ID, e.finish(chat, target.ID, reply)
 	}
 	// 登记已消费，之后的扫描不再投递

@@ -119,7 +119,7 @@ func (s *Service) TurnEnded(ev threads.TurnEvent) {
 // 才入队重查；O(1)，不读库。
 func (s *Service) EntriesAppended(threadID string) {
 	s.mu.Lock()
-	need := s.recheck[threadID]
+	need := s.recheck[threadID] || s.unread[threadID]
 	s.mu.Unlock()
 	if need {
 		s.push(repEvent{entries: threadID})
@@ -235,6 +235,8 @@ type reportBody struct {
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
 	// Continue 在 Reply 没给全时写明从哪里续读；Notice 写明期间丢弃了几条回报。
 	Continue string `json:"continue,omitempty"`
+	// Corrects 只在更正里有：它更正的是哪一份「结果未确认」的回报。
+	Corrects string `json:"corrects,omitempty"`
 	Notice   string `json:"notice,omitempty"`
 }
 
@@ -244,6 +246,9 @@ const outcomeNeedsInput = "needs_input"
 // handleReport 把一个事件交给目标线程的每一份登记，以及发给它的 Space 消息。调用方持 repMu。
 func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	id := ev.threadID()
+	if ev.entries != "" {
+		s.stepReportsTo(ctx, id)
+	}
 	waiting := s.handleSpaceMessages(ctx, ev)
 	regs, err := s.st.Q.ListThreadReports(ctx, id)
 	if err != nil {
@@ -273,8 +278,11 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 // 是否还要等条目入库后重查。调用方持 repMu。
 func (s *Service) handleRegistration(ctx context.Context, ev repEvent, r db.ThreadReport) (waiting bool) {
 	id := r.ThreadID
-	if r.NextAt != nil || r.SentAt != nil {
-		return false // 终态回报已投出等应答，或在退避中：由应答与 retryReports 处理（M40）
+	if r.Phase == phaseLate {
+		return s.recheckLate(ctx, r)
+	}
+	if r.Phase != phaseWaiting {
+		return false // 已有终态，在投递：由 stepReport 推进
 	}
 	s.mu.Lock()
 	seq, tagged := s.armed[r.Gen]
@@ -410,6 +418,10 @@ func (s *Service) settleRestedReports(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
+		// 会话记录追平之后仍没有，才算没有：正在补同步时继续等
+		if ok, err := s.th.EntriesCurrent(ctx, r.ThreadID); err != nil || !ok {
+			continue
+		}
 		s.repMu.Lock()
 		s.settleRestedReport(ctx, r)
 		s.repMu.Unlock()
@@ -421,7 +433,7 @@ func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
 	_, tagged := s.armed[r.Gen]
 	s.mu.Unlock()
 	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
-	if tagged || err != nil || cur.NextAt != nil || cur.SentAt != nil {
+	if tagged || err != nil || cur.Phase != phaseWaiting {
 		return // 等 TurnEnded，或期间已经结算、被替换
 	}
 	if settled, err := s.th.TurnSettled(ctx, r.ThreadID); err != nil || !settled {
@@ -444,6 +456,9 @@ func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiti
 // finalFromTurn 以回合终态投递终态回报并消费登记（C2：正文只取 TurnEvent.Text，不拿线程最后一条回复代替：那可能是别的回合的）。
 func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) {
 	body := reportBody{Outcome: ev.Status, Error: ev.Error, StoppedBy: stoppedBy(ev, r.ReportTo), Reply: ev.Text}
+	if r.Phase == phaseUpdate {
+		body.Corrects = correctsText(r.Gen)
+	}
 	state := threads.StateIdle
 	switch ev.Status {
 	case threads.TurnError:
@@ -540,8 +555,10 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	}
 	if final {
 		now := s.nowMs()
-		if err := s.st.Q.MarkThreadReportSent(ctx, db.MarkThreadReportSentParams{SentAt: &now, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
+		if err := s.markSent(ctx, r, now, state == threads.TurnUnknown); err != nil {
 			slog.Warn("coord: 记录回报投出时间失败", "thread", t.ID, "err", err)
+			s.deferReport(ctx, r, err) // 记不下来就不投：重启后会当成没投过
+			return
 		}
 		ack = func(err error) {
 			go func() {
@@ -555,7 +572,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	// 回报以 steer 送达：回报对象正在工作时插进当前回合，不排到它整个回合之后
 	m := threads.AutoMessage{Text: text, Steer: true}
 	if final {
-		m.Key, m.Peer = r.Gen, r.ThreadID
+		m.Key, m.Peer = reportKey(r), r.ThreadID
 	}
 	if _, err := s.autoDeliverFn(ctx, r.ReportTo, m, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
@@ -619,17 +636,19 @@ func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.
 	return s.th.Deliver(ctx, threadID, m, ack)
 }
 
-// reportAcked 处理终态回报的应答：接受则消费登记，报错则退避重投。按代号操作：登记已被替换时什么也不改。
-// 在 ack 起的 goroutine 里调用，自己取 repMu（consume 与「登记 + 投递」、回话鉴权互斥）。
+// reportAcked 处理 agent 对终态回报的应答。接受只说明它进了 agent 的队列，还没有读到：登记留着，等会话里出现它（stepReport）；报错的按发送
+// 队列的记录判断是确定没送达还是不确定。在 ack 起的 goroutine 里调用，自己取 repMu（与「登记 + 投递」、回话鉴权互斥）。
 func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, err error) {
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	if err == nil {
-		s.consume(ctx, r.ThreadID, r.Gen)
-		return
+	if err != nil {
+		slog.Warn("coord: 线程回报未被接受", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
 	}
-	slog.Warn("coord: 线程回报未被接受", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
-	s.deferReport(ctx, r, err)
+	cur, gerr := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
+	if gerr != nil {
+		return // 已结清；读不出来的由补扫接着
+	}
+	s.stepReport(ctx, cur, err)
 }
 
 const (
@@ -657,47 +676,7 @@ func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause erro
 	case err != nil:
 		slog.Warn("coord: 记录回报重投时间失败", "thread", r.ThreadID, "err", err)
 	case n == 0:
-		s.reportLost(ctx, r) // 等应答期间登记被新消息顶替：没有可重投的了
-	}
-}
-
-// retryReports 重投到期的终态回报（Run 启动时与每分钟）：退避已到的，以及重启前已投出、没等到应答的。发送队列按登记的代号去重
-// （AutoMessage.Key）：回报对象已收下的只消费登记，还没有结果的等它，确定没送达的才再投。正文从会话记录
-// 重取（与首次相同）；没有定论的按「未确认」回报，不拿线程现在的状态与最后一条回复代替。
-func (s *Service) retryReports(ctx context.Context) {
-	now := s.nowMs()
-	rows, err := s.st.Q.ListDueThreadReports(ctx, db.ListDueThreadReportsParams{Now: &now, BootedAt: &s.bootedAt})
-	if err != nil {
-		if ctx.Err() == nil {
-			slog.Warn("coord: 读取待重投的回报失败", "err", err)
-		}
-		return
-	}
-	for _, r := range rows {
-		s.repMu.Lock()
-		s.redeliverReport(ctx, r)
-		s.repMu.Unlock()
-	}
-}
-
-// redeliverReport 重投一份登记的终态回报。调用方持 repMu。
-func (s *Service) redeliverReport(ctx context.Context, r db.ThreadReport) {
-	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
-	if err != nil {
-		return // 已消费或已被新登记替换；读不出来的下次再说
-	}
-	switch arrived, err := s.th.SendArrived(ctx, cur.ReportTo, cur.Gen); {
-	case err != nil:
-		slog.Warn("coord: 核对回报有没有送达失败，稍后再查", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
-		return
-	case arrived == threads.SendYes:
-		s.consume(ctx, cur.ThreadID, cur.Gen)
-		return
-	case arrived == threads.SendPending:
-		return // 由发送队列续投或核对会话记录，有了结果再说
-	}
-	if out, _, err := s.recovered(ctx, cur); err == nil {
-		s.finalFromTurn(ctx, cur, out)
+		s.reportLost(ctx, r) // 登记已经不在：没有可重投的了
 	}
 }
 

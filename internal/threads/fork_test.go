@@ -50,6 +50,9 @@ func (nopOrbs) ClaimPool(context.Context, OrbCreate) (db.Orb, bool)        { ret
 func (nopOrbs) RunnerOrb(context.Context, string) (orbs.Runner, error) {
 	return orbs.Runner{}, orbs.ErrNotFound
 }
+func (nopOrbs) FlushEntries(context.Context, string, string) (bool, error) {
+	return false, orbs.ErrOrbdOutdated
+}
 func (nopOrbs) Features(string) (string, []string)                       { return orbs.KindOrb, nil }
 func (nopOrbs) BoxStopped(context.Context, string) bool                  { return false }
 func (nopOrbs) Pause(context.Context, string, string) error              { return nil }

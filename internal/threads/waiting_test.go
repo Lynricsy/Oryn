@@ -312,6 +312,7 @@ func TestFirstMessageSettled(t *testing.T) {
 			stop, restart, taken bool
 			end                  string
 			want                 []string
+			proc                 string // 重启后的进程，空 = 同一个
 		}{
 			"停止后作废":      {stop: true, end: voided, want: []string{text}},
 			"文字交还编辑器":    {stop: true, end: `{"type":"extension_ui_request","id":"u1","method":"set_editor_text","text":"首条任务","prepend":true}`, want: []string{text}},
@@ -319,6 +320,8 @@ func TestFirstMessageSettled(t *testing.T) {
 			"停止后应答丢了并重启": {stop: true, restart: true, want: []string{text}},
 			"已进会话后重启":    {stop: true, taken: true, restart: true},
 			"没停过就重启":     {restart: true},
+			"写给的进程没了":    {restart: true, proc: "bootA.2", want: []string{text}},
+			"执行过、进程没了":   {restart: true, proc: "bootA.2", taken: true},
 		} {
 			t.Run(cmp.Or(mode, "无")+"/"+name, func(t *testing.T) {
 				f := newFixture(t, Config{})
@@ -345,13 +348,14 @@ func TestFirstMessageSettled(t *testing.T) {
 					f.s.onFrame(f.ctx, th, th.orbID, []byte(taken))
 				}
 				if tc.restart {
-					f, a = restartReady(t, f, out.ID)
+					f.setOrbState(th.orbID, "ready")
+					f, a = restartOn(t, f, out.ID, cmp.Or(tc.proc, "bootA.1"))
 					again := sent(a)
 					want := 0
-					if !tc.stop {
+					if !tc.stop && tc.proc == "" {
 						want = 1
 					}
-					if mode != "" && !tc.stop { // 开场模式先重新确认，提示词随后
+					if mode != "" && !tc.stop && !tc.taken { // 开场模式先重新确认，提示词随后
 						j := slices.IndexFunc(again, func(l string) bool { return strings.Contains(l, startModeFrame[mode]) })
 						require.GreaterOrEqual(t, j, 0)
 						f.respond(loaded(t, f, out.ID), again[j], true, `{"enabled":true}`)

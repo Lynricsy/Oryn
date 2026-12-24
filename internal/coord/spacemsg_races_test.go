@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,15 +136,21 @@ func TestSpaceReplyOutlivesSender(t *testing.T) {
 	undo := p.busy(p.chatA)
 	p.send(p.chatB, `{"replyTo":"`+id+`","message":"THE-ANSWER"}`)
 	p.send(p.chatB, `{"space":"A","message":"and you?","needsReply":true}`)
+	p.send(p.chatB, `{"replyTo":"`+id+`","message":"MORE-ANSWER","needsReply":true}`)
 	p.notices(0)
 	require.NoError(t, p.c.DeleteSpace(p.ctx, p.b.ID))
 	p.restart()
 	undo()
 	p.c.SessionSettled(p.chatA.ID)
-	got := p.notices(2)
+	got := p.notices(3)
+	_, body := parseSpaceMessage(t, got[1])
+	assert.Equal(t, "MORE-ANSWER", body.MessageText, "答复里又提了新请求的，答复照常送到")
+	assert.False(t, body.NeedsReply, "没有人收答复了")
+	assert.Contains(t, got[1], spaceNoAnswer)
+	assert.NotContains(t, got[1], "It needs an answer")
 	assert.Contains(t, got[0], "THE-ANSWER")
 	assert.Contains(t, got[0], `Space "B" (`+p.chatB.ID+`)`)
-	assert.Contains(t, got[1], "): deleted.")
+	assert.Contains(t, got[2], "): deleted.")
 }
 
 // 收到终态时读库或写库失败：不丢也不堵。恢复后按会话记录结算，后面的消息照常投。
@@ -210,11 +217,100 @@ func TestSpaceMessageResentWhenNotRun(t *testing.T) {
 			p.c.spaceMailDue.Store(true)
 		}
 		if fails == reportMaxAttempts {
-			assert.Contains(t, p.notices(1)[0], ": unconfirmed ("+id+").")
+			assert.Contains(t, p.notices(1)[0], ": undelivered ("+id+").")
 			assert.Contains(t, p.texts(p.chatB, 1)[0], "SECOND")
 			continue
 		}
 		assert.Contains(t, p.texts(p.chatB, 1)[0], "FIRST")
 		p.notices(0)
 	}
+}
+
+// 重启后才知道的「没有执行」同实时的一样退避重投；次数与下次时间在库里，重启多少次都不重来。
+func TestSpaceMessageRetriesSurviveRestart(t *testing.T) {
+	p := newSpacePeers(t)
+	id := p.send(p.chatA, `{"space":"B","message":"FIRST"}`)["messageId"].(string)
+	p.send(p.chatA, `{"space":"B","message":"SECOND"}`)
+	for i := range reportMaxAttempts {
+		require.Contains(t, p.texts(p.chatB, 1)[0], "FIRST", i)
+		p.exec(t, `UPDATE tagged_inputs SET failed = 'agent is busy' WHERE tag = ?`, id)
+		p.exec(t, `UPDATE thread_sends SET state = 'returned' WHERE key = ?`, id)
+		p.restart()
+		p.c.EntriesAppended(p.chatB.ID)
+		p.c.SessionSettled(p.chatB.ID)
+		p.rested(p.chatB.ID)
+		p.c.settleInterruptedSpaceMessages(p.ctx)
+		if i == reportMaxAttempts-1 {
+			break
+		}
+		p.notices(0)
+		m, err := p.st.Q.GetSpaceMessage(p.ctx, id)
+		require.NoError(t, err)
+		require.EqualValues(t, i+1, m.Attempts)
+		p.restart()
+		p.texts(p.chatB, 0) // 还在退避，后面的也不越过它
+		p.clk.Add(reportBackoffMax)
+		p.c.spaceMailDue.Store(true)
+	}
+	assert.Contains(t, p.notices(1)[0], ": undelivered ("+id+").")
+	assert.Contains(t, p.texts(p.chatB, 1)[0], "SECOND")
+}
+
+// 不知道送达没有的不重投，只告诉发件方一次，重启多少次、别的消息引用它的编号都不变；证据迟到时更正一次。
+func TestSpaceMessageUnconfirmed(t *testing.T) {
+	for _, ask := range []bool{true, false} {
+		p := newSpacePeers(t)
+		id := p.send(p.chatA, fmt.Sprintf(`{"space":"B","message":"FIRST","needsReply":%t}`, ask))["messageId"].(string)
+		text := p.texts(p.chatB, 1)[0]
+		p.unsure(id)
+		p.restart()
+
+		p.orbs.SetBehind(true)
+		p.rest()
+		p.notices(0) // 会话记录还没追平
+		p.orbs.SetBehind(false)
+		p.rest()
+		assert.Contains(t, p.notices(1)[0], ": unconfirmed ("+id+").")
+
+		p.c.read(p.ctx, p.chatB.ID, id+" 是什么？")
+		p.c.read(p.ctx, p.chatB.ID, "> "+text)
+		for range 3 {
+			p.restart()
+			p.clk.Add(time.Hour)
+			p.rest()
+		}
+		p.notices(0)
+		p.texts(p.chatB, 0)
+
+		p.c.read(p.ctx, p.chatB.ID, text)
+		p.c.settleInterruptedSpaceMessages(p.ctx)
+		got := p.notices(1)[0]
+		assert.Contains(t, got, ": delivered ("+id+").")
+		assert.Equal(t, ask, strings.Contains(got, "stays open"))
+		p.restart()
+		p.rest()
+		p.notices(0)
+		p.texts(p.chatB, 0)
+	}
+}
+
+// 没能送到发件方的状态通知不无限重发，下一次 list_spaces 交代一次。
+func TestSpaceLostNoticeListed(t *testing.T) {
+	p := newSpacePeers(t)
+	id, _ := p.request("ready?")
+	p.c.repMu.Lock()
+	p.c.autoDeliver = func(ctx context.Context, conv string, m threads.AutoMessage, _ func(error)) (func() bool, error) {
+		p.c.sent(ctx, conv, m, "written")
+		p.exec(t, `UPDATE thread_sends SET state = 'returned', unsure = 1 WHERE key = ?`, m.Key)
+		return func() bool { return false }, nil
+	}
+	p.c.repMu.Unlock()
+	p.ended(id, spaceTurnDone)
+	require.Eventually(t, func() bool { return p.rows(`kind = 'status' AND sent_at IS NOT NULL`) == 1 }, 5*time.Second, 5*time.Millisecond)
+	p.restart()
+	p.rested(p.chatA.ID)
+	p.c.settleInterruptedSpaceMessages(p.ctx)
+	p.notices(0)
+	assert.Contains(t, p.call(p.chatA, ToolListSpaces, `{}`, true).Text, ": read ("+id+").")
+	assert.NotContains(t, p.call(p.chatA, ToolListSpaces, `{}`, true).Text, id)
 }

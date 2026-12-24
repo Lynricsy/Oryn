@@ -417,6 +417,8 @@ type threadItem struct {
 	ScheduleID string                        `json:"scheduleId,omitempty"`
 	UpdatedAt  int64                         `json:"updatedAt"`
 	Detail     *threadDetail                 `json:"detail,omitempty"`
+	// UnconfirmedReport 是发给本对话、没法确认的一份回报（reportphase.go）；证据补上后自动消失。
+	UnconfirmedReport *unconfirmedReport `json:"unconfirmedReport,omitempty"`
 }
 
 func newThreadItem(t apigen.Thread, red *redact.Redactor, projects, schedules map[string]string) threadItem {
@@ -494,6 +496,10 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 	if detail {
 		limit = min(limit, maxDetailThreads)
 	}
+	unconfirmed, err := s.unconfirmedReports(ctx, c.ThreadID)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]threadItem, 0, min(len(list), limit))
 	for _, t := range list {
 		if len(items) >= limit {
@@ -504,6 +510,7 @@ func (s *Service) toolListThreads(ctx context.Context, c toolCtx) (any, error) {
 			return nil, err
 		}
 		it := newThreadItem(t, red, names, schedIDs)
+		it.UnconfirmedReport = unconfirmed[t.ID]
 		if detail {
 			row, err := s.st.Q.GetThread(ctx, t.ID)
 			if err != nil {
@@ -833,12 +840,12 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		err = errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation)")
 		return nil, err
 	}
-	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时原样恢复本对话的上一份登记（连同
-	// 投递状态：它可能正在退避重投）。别的协调对话的登记不受影响
+	// 「登记 + 投递」持 repMu（契约 C3）：登记写在投递之前，代号同时是投递标签；投递失败时恢复本对话还在等终态的上一份。已经在投递的回报、
+	// 别的协调对话的登记都不受影响
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
 	seq0 := s.curSeq()
-	prev, err := s.st.Q.GetThreadReport(ctx, db.GetThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
+	prev, err := s.st.Q.GetWaitingThreadReport(ctx, db.GetWaitingThreadReportParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID})
 	hasPrev := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
@@ -850,7 +857,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	text := s.sourceLine(c) + "\n" + a.Message
 	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen, Peer: c.ThreadID}, nil); err != nil {
 		if hasPrev {
-			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams(prev)); rerr != nil {
+			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen}); rerr != nil {
 				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)
 			}
 		} else if _, derr := s.st.Q.DeleteThreadReportGen(context.WithoutCancel(ctx), db.DeleteThreadReportGenParams{ThreadID: a.ThreadID, Gen: gen}); derr != nil {
@@ -859,8 +866,9 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	s.setArmed(gen, seq0, prev.Gen)
-	if hasPrev && prev.NextAt != nil {
-		s.reportLost(ctx, prev) // 上一份终态回报投递失败、还在等重投：登记被替换，不会再送
+	// 已经告诉过它没法确认的，由它接着处理了；还在投递、还没告诉过的不动
+	if derr := s.st.Q.DropToldThreadReports(context.WithoutCancel(ctx), db.DropToldThreadReportsParams{ThreadID: a.ThreadID, ReportTo: c.ThreadID}); derr != nil {
+		slog.Warn("coord: 结清已通知的回报失败", "thread", a.ThreadID, "err", derr)
 	}
 	if s.afterSend != nil {
 		s.afterSend()

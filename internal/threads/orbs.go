@@ -56,6 +56,8 @@ const (
 	OrbEventPressure = "pressure"
 	// OrbEventDesktop 表示 orb 的桌面镜像或浏览器 Profile 绑定变化（只需推送 orb 更新，与 orbs.EventDesktop 同值）。
 	OrbEventDesktop = "desktop"
+	// OrbEventMissing 表示暂时查不到机器的原因有变化（只需推送 orb 更新，与 orbs.EventMissing 同值）。
+	OrbEventMissing = "missing"
 	// OrbEventPool 表示 orb 的预热池状态或项目快照发布进展变化（只需推送 orb 更新，与 orbs.EventPool 同值；M11a）。
 	OrbEventPool = "pool"
 	// OrbEventLinkedRepos 表示 orb 的关联仓库挂载（orb_repos）有增加或状态变化（M53，与 orbs 的 linked_repos 同值）：
@@ -200,6 +202,8 @@ type Orbs interface {
 	// Features 返回 orb 的种类（orbs.KindOrb / KindRunner）与已知特性（活动 link 的 hello；没有 link 时 runner 取
 	// 最近一次上报的，普通 orb 为 nil）。M11b：runner 未上报 terminal 时不发 terminal_configure。
 	Features(orbID string) (kind string, features []string)
+	// FlushEntries 让 orb 把线程的会话文件读到末尾，返回库里的条目是否追平；没有 link 返回 ErrOrbNotReady，orbd 不认识返回 ErrOrbdOutdated。
+	FlushEntries(ctx context.Context, orbID, threadID string) (current bool, err error)
 	// BoxStopped 报告 orbID 是不是一台被闸门挡住的 box（M23：主人或时段停下了它）；不是 box 时为 false。
 	BoxStopped(ctx context.Context, orbID string) bool
 	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。

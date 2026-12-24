@@ -42,7 +42,8 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 		return <div className="h-4" />;
 	}
 	// 没能启动、不会再自动重启：原因与「重试」在输入框上方的提示条里
-	if (agentStatus === "exited" && failed) return <div className="h-4" />;
+	if (agentStatus === "exited" && (failed || orb?.missing))
+		return <div className="h-4" />;
 	if (agentStatus === "exited") {
 		return (
 			<div className="py-3">

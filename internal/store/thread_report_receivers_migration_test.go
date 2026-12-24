@@ -15,7 +15,7 @@ import (
 
 // 升级前写下的回报登记连同投递状态原样保留；之后每个接收方各一份，线程或接收方删除时只带走自己的。回滚时留最近的一份。
 func TestThreadReportReceiversMigration(t *testing.T) {
-	const version = 178
+	const version = 179
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
 	sub, err := fs.Sub(migrationsFS, "migrations")
@@ -39,10 +39,16 @@ func TestThreadReportReceiversMigration(t *testing.T) {
 	require.NoError(t, err)
 	rows, err := s.Q.ListThreadReports(ctx, "T-1")
 	require.NoError(t, err)
-	assert.Equal(t, []db.ThreadReport{{ThreadID: "T-1", ReportTo: "T-a", RequestedAt: 10, Gen: "rep_1", Attempts: 3, NextAt: new(int64(99))}}, rows)
+	assert.Equal(t, []db.ThreadReport{{ThreadID: "T-1", ReportTo: "T-a", RequestedAt: 10, Gen: "rep_1", Attempts: 3, NextAt: new(int64(99)), Phase: "report"}}, rows)
 	rows, err = s.Q.ListThreadReports(ctx, "T-2")
 	require.NoError(t, err)
-	assert.Equal(t, []db.ThreadReport{{ThreadID: "T-2", ReportTo: "T-b", RequestedAt: 20, Gen: "rep_2", SentAt: new(int64(88))}}, rows)
+	assert.Equal(t, []db.ThreadReport{{ThreadID: "T-2", ReportTo: "T-b", RequestedAt: 20, Gen: "rep_2", SentAt: new(int64(88)), Phase: "report", ReportedAt: new(int64(88))}}, rows)
+
+	sends, err := s.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: "T-b", Key: "rep_2", Rev: -1})
+	require.NoError(t, err)
+	require.Len(t, sends, 1, "投出过、没有结果的：记成不确定，不会重投")
+	assert.Equal(t, int64(1), sends[0].Unsure)
+	assert.Equal(t, "returned", sends[0].State)
 
 	require.NoError(t, s.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: "T-1", ReportTo: "T-b", RequestedAt: 30, Gen: "rep_3"}))
 	require.NoError(t, s.Q.UpsertThreadReport(ctx, db.UpsertThreadReportParams{ThreadID: "T-2", ReportTo: "T-a", RequestedAt: 5, Gen: "rep_4"}))

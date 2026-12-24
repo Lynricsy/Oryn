@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,8 +88,9 @@ func (r *recSink) AgentStatus(id string, st apigen.AgentStatus) {
 // stubOrbs 记录 Wake，Create 直接写一行 requested 的 orb。
 type stubOrbs struct {
 	nopOrbs
-	st    *store.Store
-	wakes chan string
+	behind atomic.Bool // 会话记录还没追平
+	st     *store.Store
+	wakes  chan string
 
 	mu      sync.Mutex
 	creates []OrbCreate
@@ -105,6 +107,13 @@ type stubOrbs struct {
 	beforeWakeIf func(orbID string)
 	// mountErr 非 nil 时 MountLinked 返回它（M53，见 linked_test.go）。
 	mountErr error
+}
+
+func (o *stubOrbs) FlushEntries(context.Context, string, string) (bool, error) {
+	if o.behind.Load() {
+		return false, nil
+	}
+	return false, orbs.ErrOrbdOutdated
 }
 
 func (o *stubOrbs) Features(orbID string) (string, []string) {
@@ -140,6 +149,11 @@ func (o *stubOrbs) WakeIf(ctx context.Context, id string, check func(q *db.Queri
 	o.mu.Unlock()
 	if hook != nil {
 		hook(id)
+	}
+	if row, err := o.st.Q.GetOrb(ctx, id); err != nil {
+		return err
+	} else if row.LostAt != nil {
+		return orbs.ErrOrbLost
 	}
 	err := o.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetOrbState(ctx, db.SetOrbStateParams{State: "waking", StateChangedAt: time.Now().UnixMilli(), ID: id}); err != nil {
