@@ -414,12 +414,26 @@ var changesQueue = map[string]bool{"queue_remove": true, "queue_edit": true, "qu
 
 // applyQueueChangeLocked 在 agent 应答成功后把主人的改动落到记录上：移走的不再续投、不再提示，改过的按新正文。调用方持有 t.mu。
 func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
+	var removed []string
+	if c.Type == "queue_remove" {
+		removed = append(removed, c.QueueID)
+	}
+	defer func() {
+		// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
+		if len(removed) > 0 {
+			frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": removed})
+			s.out().Frame(t.id, frame)
+		}
+	}()
 	for _, r := range slices.Clone(t.sends) {
 		if r.state != sendAccepted || r.proc != t.rxProc {
 			continue
 		}
 		switch c.Type {
 		case "queue_clear", "abort_and_restore_queue":
+			if r.queueID != "" {
+				removed = append(removed, r.queueID)
+			}
 			s.closeSendLocked(t, r, sendDone)
 		case "queue_remove":
 			if r.queueID == c.QueueID {

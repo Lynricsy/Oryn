@@ -7,12 +7,15 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type { ChatImageOrigin } from "../../lib/chat-image-origin";
+import { settleConfirm } from "../../lib/confirm";
 import {
 	resetComposerDrafts,
 	takeComposerFiles,
 } from "../../state/composer-drafts";
-import { fileOrigin } from "../../state/withheld";
+import { resetWithheld } from "../../state/withheld";
+import { FakeWithheld } from "../../test/withheld";
 import type * as AnnotateLib from "../composer/image-annotate";
+import { AnnotatorHost } from "./AnnotatorHost";
 import { ImageViewer } from "./ImageViewer";
 
 const { load } = vi.hoisted(() => ({ load: vi.fn() }));
@@ -63,6 +66,7 @@ function mount(path: string, onClose = vi.fn()) {
 					}
 				/>
 			</Routes>
+			<AnnotatorHost />
 		</MemoryRouter>,
 	);
 	return onClose;
@@ -72,7 +76,11 @@ const annotateBtn = () =>
 	screen.queryByRole("button", { name: i18n.t("imageAnnotator.copy") });
 
 describe("聊天图片查看器的标注副本（T28）", () => {
+	let server: FakeWithheld;
 	beforeEach(() => {
+		resetWithheld();
+		server = new FakeWithheld();
+		server.stub();
 		load.mockReset();
 		load.mockImplementation(() => Promise.resolve(whiteImage()));
 		resetComposerDrafts();
@@ -92,7 +100,10 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
 		);
-		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		await waitFor(() => {
+			settleConfirm(true);
+			expect(onClose).toHaveBeenCalledTimes(1);
+		});
 		const files = takeComposerFiles(A);
 		expect(files.map((f) => [f.name, f.type])).toEqual([
 			["chart-annotated.png", "image/png"],
@@ -106,8 +117,8 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: i18n.t("common.cancel") }),
 		);
+		await waitFor(() => expect(annotateBtn()).not.toBeNull());
 		expect(screen.queryByTestId("annotator-canvas")).toBeNull();
-		expect(annotateBtn()).not.toBeNull();
 		expect(onClose).not.toHaveBeenCalled();
 		expect(takeComposerFiles(A)).toEqual([]);
 	});
@@ -136,6 +147,7 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 							}
 						/>
 					</Routes>
+					<AnnotatorHost />
 				</MemoryRouter>,
 			);
 			fireEvent.click(annotateBtn() as HTMLElement);
@@ -149,19 +161,28 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 			fireEvent.click(
 				screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
 			);
-			let files: File[] = [];
 			await waitFor(() => {
-				files = takeComposerFiles(A);
-				expect(files).toHaveLength(1);
+				settleConfirm(true);
+				expect(takeComposerFiles(A)).toHaveLength(1);
 			});
 			view.unmount();
-			return { note, origin: fileOrigin(files[0] as File) };
+			const sent = server.derived.at(-1);
+			return {
+				note,
+				origin: {
+					refs: sent?.parents,
+					redacted: sent?.redacted,
+					image: sent?.image,
+					near: sent?.near,
+				},
+			};
 		};
 		const known = await annotate({ id: "att_1" });
 		expect(known.origin).toEqual({
 			refs: ["att_1"],
 			redacted: true,
 			image: SUM,
+			near: undefined,
 		});
 		expect(known.note).toContain(i18n.t("imageAnnotator.redactedNote"));
 		const unsure = await annotate({ near: ["att_1", "att_2"] });

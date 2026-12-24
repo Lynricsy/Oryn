@@ -9,13 +9,16 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
+import { settleConfirm } from "../../lib/confirm";
 import { createImageUrl } from "../../lib/image-blob";
 import {
 	resetComposerDrafts,
 	takeComposerFiles,
 } from "../../state/composer-drafts";
-import { fileOrigin } from "../../state/withheld";
+import { resetWithheld } from "../../state/withheld";
+import { FakeWithheld } from "../../test/withheld";
 import type * as AnnotateLib from "../composer/image-annotate";
+import { AnnotatorHost } from "./AnnotatorHost";
 import {
 	type ImageEntry,
 	ImageViewer,
@@ -76,17 +79,21 @@ const ENTRIES: Record<ImageEntry, [Source, Known][] | "own" | "none"> = {
 	embed: [[{ src: "/files/shot.png" }, { image: RAW_SUM }]],
 };
 
+let server: FakeWithheld;
+
 beforeEach(() => {
+	resetWithheld();
+	server = new FakeWithheld();
 	const c = document.createElement("canvas");
 	c.width = 20;
 	c.height = 10;
 	load.mockResolvedValue({ source: c, width: 20, height: 10 });
 	resetComposerDrafts();
 	takeComposerFiles(A);
-	vi.spyOn(globalThis, "fetch").mockImplementation(() =>
-		Promise.resolve(
+	vi.spyOn(globalThis, "fetch").mockImplementation(
+		async (req) =>
+			(req instanceof Request ? await server.handle(req) : null) ??
 			new Response(RAW, { headers: { "content-type": "image/png" } }),
-		),
 	);
 });
 
@@ -114,6 +121,7 @@ async function redact(entry: ImageEntry, source: Source): Promise<void> {
 					}
 				/>
 			</Routes>
+			<AnnotatorHost />
 		</MemoryRouter>,
 	);
 	fireEvent.click(
@@ -132,15 +140,15 @@ async function redact(entry: ImageEntry, source: Source): Promise<void> {
 
 it.each(cases)("%s：打码副本说得出来源", async (_, entry, source, known) => {
 	await redact(entry, source);
-	let files: File[] = [];
+	await waitFor(() => expect(server.derived).toHaveLength(1));
+	const sent = server.derived[0];
+	expect(sent?.redacted).toBe(true);
+	expect(sent?.parents).toEqual(known.refs ?? []);
+	if (known.image) expect(sent?.image).toBe(known.image);
 	await waitFor(() => {
-		files = takeComposerFiles(A);
-		expect(files).toHaveLength(1);
+		settleConfirm(true); // 假控制面认不到来源时会问
+		expect(takeComposerFiles(A)).toHaveLength(1);
 	});
-	const origin = fileOrigin(files[0] as File);
-	expect(origin?.redacted).toBe(true);
-	expect(origin?.refs).toEqual(known.refs ?? []);
-	if (known.image) expect(origin?.image).toBe(known.image);
 });
 
 it("读不到内容、又不知道是哪个附件：不算完成，标注留着", async () => {

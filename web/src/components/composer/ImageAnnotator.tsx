@@ -14,6 +14,14 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useBackGuard } from "../../lib/back-guard";
+import {
+	canCopyImage,
+	copyPng,
+	downloadImage,
+} from "../../lib/context-menu/image-actions";
+import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
+import { useUnsaved } from "../../lib/leave-page";
+import { showToast } from "../../state/toasts";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Dialog, describeError, Spinner } from "../ui/primitives";
 import {
@@ -49,6 +57,8 @@ const TOOLS: readonly { tool: AnnotateTool; icon: IconName }[] = [
 const MIN_DRAG = 4;
 
 export function ImageAnnotator({
+	notice,
+	exportable,
 	src,
 	name,
 	origin,
@@ -71,6 +81,10 @@ export function ImageAnnotator({
 		file: File,
 		redacted: boolean,
 	) => string | undefined | Promise<string | undefined>;
+	/** 要让主人知道的事（那条排队的消息已经送达、被移走……） */
+	notice?: string;
+	/** 聊天里的图：离开页面前先确认，放不回去时可以另存、复制 */
+	exportable?: boolean;
 	/** 有打码时退出的两种去向；不给则照常走 `onCancel`，不询问 */
 	redactedExit?: { onRemove: () => void; onKeep: () => void };
 	/** 当前编辑里有没有打码（撤销掉的不算），随每次变化通知 */
@@ -217,6 +231,14 @@ export function ImageAnnotator({
 		}
 	};
 
+	useUnsaved(!!exportable && history.ops.length > 0);
+	const saveCopy = async () => {
+		if (!image) return;
+		const url = createImageUrl(await exportAnnotatedPng(image, history.ops));
+		downloadImage(url, annotatedName(name));
+		setTimeout(() => revokeImageUrl(url), 60_000);
+	};
+
 	const redacted = [...history.ops, draft].some((o) => o?.kind === "redact");
 	const onRedactedChangeRef = useRef(onRedactedChange);
 	onRedactedChangeRef.current = onRedactedChange;
@@ -268,6 +290,15 @@ export function ImageAnnotator({
 			}
 		>
 			<div className="flex flex-col gap-3">
+				{notice && (
+					<p
+						role="status"
+						data-testid="annotator-notice"
+						className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-xs"
+					>
+						{notice}
+					</p>
+				)}
 				<p
 					data-testid="annotator-origin"
 					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
@@ -367,6 +398,27 @@ export function ImageAnnotator({
 					<p role="alert" className="text-err text-xs">
 						{describeError(saveError, t)}
 					</p>
+				)}
+				{exportable && saveError !== null && (
+					<div className="flex flex-wrap gap-2">
+						<Button size="sm" onClick={() => void saveCopy()}>
+							{t("imageAnnotator.download")}
+						</Button>
+						{canCopyImage() && image && (
+							<Button
+								size="sm"
+								onClick={() =>
+									void copyPng(exportAnnotatedPng(image, history.ops)).then(
+										() => showToast({ text: t("common.copied") }),
+										(e: unknown) =>
+											showToast({ text: describeError(e, t), tone: "err" }),
+									)
+								}
+							>
+								{t("imageAnnotator.copyPng")}
+							</Button>
+						)}
+					</div>
 				)}
 			</div>
 			{exiting && redactedExit && (
