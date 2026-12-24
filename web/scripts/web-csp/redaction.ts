@@ -271,6 +271,19 @@ async function type(d: Device, text: string) {
 async function submit(d: Device) {
 	await d.button(/^发送/).last().click();
 }
+/**
+ * 恢复网络。`connected` 在页面重新连上控制面之后完成，发送之前要等它：浏览器在断网途中可能提前派发 online，真正恢复时就不再
+ * 派发，页面按退避重连，这之前点发送只会提示「未连接到服务器」。
+ */
+async function goOnline(d: Device): Promise<{ connected: Promise<unknown> }> {
+	const connected = d.page
+		.waitForEvent("websocket", { timeout: 20_000 })
+		.then((ws) => ws.waitForEvent("framereceived"));
+	// 没等到时由等它的那一步报出来
+	connected.catch(() => undefined);
+	await d.context.setOffline(false);
+	return { connected };
+}
 async function delivered(d: Device, thread: string, text: string) {
 	await until(() => heard(d, thread, text), `agent 没有收到「${text}」`);
 	const choice = d.button("alpha");
@@ -1071,7 +1084,7 @@ export function redactionScenarios(): Scenario[] {
 				await annotate(b, NAME, arrow);
 				await synced(b, thread, [COPY]);
 				const saves = await holdSaves(a, thread);
-				await a.context.setOffline(false);
+				const net = await goOnline(a);
 				await open(a, NAME);
 				await redact(a);
 				await saves.release("A 没有保存草稿");
@@ -1083,6 +1096,7 @@ export function redactionScenarios(): Scenario[] {
 				assert((await chip(a, COPY).count()) === 2, "输入框里没有打码副本");
 				await chip(a, COPY).first().getByText(HELD).waitFor();
 				await type(a, " final-a");
+				await net.connected;
 				await submit(a);
 				await delivered(a, thread, "final-a");
 				await expectReceived(a, thread, ["redacted"]);
@@ -1151,7 +1165,7 @@ export function redactionScenarios(): Scenario[] {
 				// B 断网点「完成」：停下来说明，联网后再点；副本从一开始就不能发送
 				await done(b);
 				await b.page.getByText("没能保存图片的来源").waitFor();
-				await b.context.setOffline(false);
+				const net = await goOnline(b);
 				await finish(b);
 				await chip(b, COPY).getByText(HELD).waitFor();
 				await synced(b, thread, [COPY]);
@@ -1171,6 +1185,7 @@ export function redactionScenarios(): Scenario[] {
 					"恢复一张把原图也放行了",
 				);
 				await type(b, "restored-b");
+				await net.connected;
 				await submit(b);
 				await delivered(b, thread, "restored-b");
 				await expectReceived(a, thread, ["redacted", "secret"]);
@@ -1252,7 +1267,7 @@ export function redactionScenarios(): Scenario[] {
 				await redact(a);
 				await done(a);
 				await a.page.getByText("没能保存图片的来源").waitFor();
-				await a.context.setOffline(false);
+				const net = await goOnline(a);
 				const derive = "**/composer-draft/derivations";
 				await a.context.route(derive, (r) => r.fulfill({ status: 500 }));
 				await done(a);
@@ -1262,6 +1277,7 @@ export function redactionScenarios(): Scenario[] {
 				await a.context.unroute(derive);
 				await finish(a);
 				await type(a, "after-failure");
+				await net.connected;
 				await submit(a);
 				await delivered(a, thread, "after-failure");
 				await expectReceived(a, thread, ["redacted", "plain"]);
