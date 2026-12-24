@@ -1,0 +1,30 @@
+package memory_test
+
+import "strings"
+
+func rcEnv(content string) (out []string) {
+	for _, l := range strings.Split(content, "\n") {
+		if l != "" && !strings.HasPrefix(l, "#") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func rcEnvValue(env []string, key string) string {
+	for _, l := range env {
+		if v, ok := strings.CutPrefix(l, key+"="); ok {
+			return strings.Trim(v, `"'`)
+		}
+	}
+	return ""
+}
+
+// settings 是主人保存的开关，直接读库：强制暂停不能改掉它们。
+func (r *rcRig) settings() string {
+	return strings.Join([]string{
+		"记忆 " + r.one(`SELECT enabled || ' ' || coalesce(hindsight_url,'') FROM memory_settings`),
+		"助手记忆 " + r.one(`SELECT enabled FROM owner_memory_settings`),
+		"项目 " + r.one(`SELECT coalesce(group_concat(project_id || '=' || enabled), '') FROM memory_projects`),
+	}, "\n")
+}

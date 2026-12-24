@@ -1,0 +1,386 @@
+package memory_test
+
+// 全关复核的测试台：0.3.4 与候选版两个代码树都编译同一份。数据库、会话与请求记录都在 $RC_STATE 里，跨阶段保留。
+// 只连本机：真实 Hindsight 与 Postgres，假的模型、嵌入、重排服务端。
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/ownermem"
+	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// rcMeta 是跨阶段沿用的地址与钥匙。
+type rcMeta struct {
+	PGPort, Relay, HS, Up string
+	Key                   string
+	Env                   []string
+}
+
+// rcHit 是假下游收到的一次请求。
+type rcHit struct {
+	At, Phase, Kind, Body string
+}
+
+type rcRig struct {
+	t     *testing.T
+	dir   string
+	meta  rcMeta
+	st    *store.Store
+	cfg   memory.Config
+	svc   *memory.Service
+	own   *ownermem.Service
+	pg    *exec.Cmd
+	hs    *exec.Cmd
+	relay *http.Server
+
+	mu    sync.Mutex
+	phase string
+	hits  []rcHit
+	front map[string]int // 到达中转的请求：「用途 状态码」→ 次数，用来证明确实碰到了
+	mode  map[string]string // 用途（或 *）→ hang | 500 | 429；空为正常
+	free  chan struct{}
+}
+
+func rcAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer l.Close()
+	return l.Addr().String()
+}
+
+func rcOpen(t *testing.T) *rcRig {
+	t.Helper()
+	dir := os.Getenv("RC_STATE")
+	if dir == "" || os.Getenv("ORYN_REAL_HINDSIGHT") == "" {
+		t.Skip("只由 scripts/recheck-off/run.sh 运行")
+	}
+	r := &rcRig{t: t, dir: dir, front: map[string]int{}, mode: map[string]string{}, free: make(chan struct{}), phase: "start"}
+	raw, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err == nil {
+		require.NoError(t, json.Unmarshal(raw, &r.meta))
+	} else {
+		_, port, _ := net.SplitHostPort(rcAddr(t))
+		r.meta = rcMeta{PGPort: port, Relay: rcAddr(t), HS: rcAddr(t), Up: rcAddr(t)}
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		out, err := exec.Command("initdb", "-D", filepath.Join(dir, "pg"), "-U", "hs", "--auth=trust", "--no-sync").CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	r.pg = exec.Command("postgres", "-D", filepath.Join(dir, "pg"), "-p", r.meta.PGPort, "-k", "/tmp", "-c", "listen_addresses=127.0.0.1", "-c", "fsync=off")
+	r.pg.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGINT}
+	require.NoError(t, r.pg.Start())
+	t.Cleanup(func() { r.kill(); r.dump(); _ = r.pg.Process.Signal(syscall.SIGINT); _ = r.pg.Wait() })
+	require.Eventually(t, func() bool { return exec.Command("psql", r.dsn(), "-c", "select 1").Run() == nil }, 30*time.Second, 200*time.Millisecond)
+	r.sql("CREATE EXTENSION IF NOT EXISTS vector")
+	r.upstream()
+	r.control()
+	return r
+}
+
+func (r *rcRig) dsn() string { return "postgresql://hs@127.0.0.1:" + r.meta.PGPort + "/postgres" }
+
+func (r *rcRig) save() {
+	b, _ := json.Marshal(r.meta)
+	require.NoError(r.t, os.WriteFile(filepath.Join(r.dir, "meta.json"), b, 0o600))
+}
+
+func (r *rcRig) sql(q string) string {
+	r.t.Helper()
+	out, err := exec.Command("psql", r.dsn(), "-XAtc", q).CombinedOutput()
+	require.NoError(r.t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// control 启动（或重启）控制面的记忆部分：重新打开同一个库，等于换程序或重启 orynd。
+func (r *rcRig) control() {
+	r.t.Helper()
+	if r.relay != nil {
+		_ = r.relay.Close()
+	}
+	if r.st != nil {
+		_ = r.st.Close()
+	}
+	st, err := store.Open(context.Background(), filepath.Join(r.dir, "oryn"))
+	require.NoError(r.t, err)
+	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+	require.NoError(r.t, err)
+	r.st = st
+	r.cfg = memory.Config{Q: st.Q, Box: box, PublicURL: "http://" + r.meta.Relay, Gateway: r.llm,
+		Family: func(context.Context, string, string) (apigen.MemoryFamily, error) { return apigen.MemoryFamilyOpenai, nil }}
+	r.svc = memory.New(r.cfg)
+	r.own = ownermem.New(ownermem.Config{Q: st.Q, Box: box, Memory: r.svc})
+	h := r.svc.RelayHandler()
+	var l net.Listener
+	require.Eventually(r.t, func() bool { l, err = net.Listen("tcp", r.meta.Relay); return err == nil }, 10*time.Second, 50*time.Millisecond)
+	r.relay = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		rec := &rcStatus{ResponseWriter: w, code: 200}
+		h.ServeHTTP(rec, q)
+		r.mu.Lock()
+		r.front[strings.Split(strings.TrimPrefix(q.URL.Path, memory.RelayPathPrefix), "/")[0]+" "+fmt.Sprint(rec.code)]++
+		r.mu.Unlock()
+	})}
+	srv := r.relay
+	go func() { _ = srv.Serve(l) }()
+}
+
+type rcStatus struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *rcStatus) WriteHeader(c int) { s.code = c; s.ResponseWriter.WriteHeader(c) }
+
+// boot 启动 Hindsight；kill 等于部署文档里的 stop -t 0。
+func (r *rcRig) boot() {
+	r.t.Helper()
+	log, err := os.OpenFile(filepath.Join(r.dir, "hindsight.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(r.t, err)
+	defer log.Close()
+	_, port, _ := net.SplitHostPort(r.meta.HS)
+	r.hs = exec.Command(os.Getenv("ORYN_REAL_HINDSIGHT"))
+	r.hs.Env = append(append(os.Environ(), r.meta.Env...), "HINDSIGHT_API_DATABASE_URL="+r.dsn(), "HINDSIGHT_API_VECTOR_EXTENSION=pgvector",
+		"HINDSIGHT_API_TEXT_SEARCH_EXTENSION=native", "HINDSIGHT_API_SKIP_LLM_VERIFICATION=true", "HINDSIGHT_API_HOST=127.0.0.1", "HINDSIGHT_API_PORT="+port,
+		"HINDSIGHT_API_WORKER_TASK_RETRY_BACKOFF_SECONDS=2", "HINDSIGHT_API_LLM_MAX_RETRIES=1", "HINDSIGHT_API_BANK_STATS_CACHE_TTL_SECONDS=0")
+	r.hs.Stdout, r.hs.Stderr = log, log
+	r.hs.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	require.NoError(r.t, r.hs.Start())
+	require.Eventually(r.t, func() bool {
+		resp, err := http.Get("http://" + r.meta.HS + "/health/ready")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == 200
+	}, 120*time.Second, 300*time.Millisecond, "作废：Hindsight 没有就绪，见 hindsight.log")
+}
+
+func (r *rcRig) kill() {
+	if r.hs != nil {
+		_ = r.hs.Process.Kill()
+		_ = r.hs.Wait()
+		r.hs = nil
+	}
+}
+
+func (r *rcRig) enter(phase string) { r.mu.Lock(); r.phase = phase; r.mu.Unlock() }
+
+func (r *rcRig) hit(kind string, body []byte) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := rcHit{time.Now().Format(time.RFC3339Nano), r.phase, kind, string(body)}
+	r.hits = append(r.hits, h)
+	f, err := os.OpenFile(filepath.Join(r.dir, "downstream.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		b, _ := json.Marshal(h)
+		_, _ = f.Write(append(b, '\n'))
+		_ = f.Close()
+	}
+	if m := r.mode[kind]; m != "" {
+		return m
+	}
+	return r.mode["*"]
+}
+
+func (r *rcRig) set(mode map[string]string) { r.mu.Lock(); r.mode = mode; r.mu.Unlock() }
+
+// sent 数下游收到的请求：match 为空时数全部，否则只数正文含它的。
+func (r *rcRig) sent(match string) map[string]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]int{}
+	for _, h := range r.hits {
+		if strings.Contains(h.Body, match) {
+			out[h.Phase+"/"+h.Kind]++
+		}
+	}
+	return out
+}
+
+func (r *rcRig) reached() map[string]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]int{}
+	for k, v := range r.front {
+		out[k] = v
+	}
+	return out
+}
+
+func (r *rcRig) dump() {
+	b, _ := json.MarshalIndent(map[string]any{"到达中转": r.reached(), "到达下游": r.sent("")}, "", "  ")
+	_ = os.WriteFile(filepath.Join(r.dir, "counts-"+r.t.Name()+".json"), b, 0o600)
+	if out, err := exec.Command("pg_dump", r.dsn(), "-f", filepath.Join(r.dir, "hindsight.sql")).CombinedOutput(); err != nil {
+		r.t.Log("导出数据库失败：", string(out))
+	}
+}
+
+// llm 是假的 Core 网关：事实里带上原文末段，后续整理、刷新与嵌入都会再用到它。
+func (r *rcRig) llm(ctx context.Context, _ string, body []byte) (memory.GatewayReply, error) {
+	var m struct {
+		Model    string `json:"model"`
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+		ResponseFormat struct {
+			JSONSchema struct {
+				Schema map[string]any `json:"schema"`
+			} `json:"json_schema"`
+		} `json:"response_format"`
+	}
+	_ = json.Unmarshal(body, &m)
+	kind := strings.TrimPrefix(m.Model, "oai/")
+	bad := func(code int) (memory.GatewayReply, error) {
+		return memory.GatewayReply{Status: code, ContentType: "application/json", Body: []byte(`{"error":{"message":"假错误","type":"rate_limit_error"}}`)}, nil
+	}
+	switch r.hit(kind, body) {
+	case "hang":
+		select {
+		case <-ctx.Done():
+			return memory.GatewayReply{}, ctx.Err()
+		case <-r.free:
+		}
+	case "500":
+		return bad(500)
+	case "429":
+		return bad(429)
+	}
+	var last string
+	for _, x := range m.Messages {
+		if x.Role == "user" {
+			_ = json.Unmarshal(x.Content, &last)
+		}
+	}
+	if u := []rune(last); len(u) > 500 {
+		last = string(u[len(u)-500:])
+	}
+	msg := map[string]any{"role": "assistant", "content": "整理结果：" + last}
+	switch {
+	case kind == "retain":
+		b, _ := json.Marshal(map[string]any{"facts": []any{map[string]any{"what": last, "when": "N/A", "where": "N/A", "who": "主人", "why": "N/A",
+			"fact_type": "world", "fact_kind": "conversation", "entities": []any{}}}})
+		msg["content"] = string(b)
+	case kind == "consolidation":
+		msg["content"] = `{"creates":[],"updates":[],"deletes":[]}`
+	}
+	b, _ := json.Marshal(map[string]any{"id": "x", "object": "chat.completion", "created": 1, "model": m.Model,
+		"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": msg}},
+		"usage":   map[string]any{"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
+	return memory.GatewayReply{Status: 200, ContentType: "application/json", Body: b}, nil
+}
+
+// upstream 是假的嵌入、重排与判断模型服务端，地址跨阶段不变。
+func (r *rcRig) upstream() {
+	l, err := net.Listen("tcp", r.meta.Up)
+	require.NoError(r.t, err)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		body, _ := io.ReadAll(q.Body)
+		kind := "decide" // 认不出的都算判断模型：同样是外发
+		switch {
+		case strings.Contains(q.URL.Path, "embeddings"):
+			kind = "embed"
+		case strings.Contains(q.URL.Path, "rerank"):
+			kind = "rerank"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if m := r.hit(kind, body); m == "500" || m == "429" {
+			w.WriteHeader(map[string]int{"500": 500, "429": 429}[m])
+			_, _ = w.Write([]byte(`{"error":{"message":"假错误"}}`))
+			return
+		}
+		var m struct {
+			Input     []string `json:"input"`
+			Documents []any    `json:"documents"`
+		}
+		_ = json.Unmarshal(body, &m)
+		var rows []any
+		for i := range m.Documents {
+			rows = append(rows, map[string]any{"index": i, "relevance_score": 0.5})
+		}
+		for i, s := range m.Input {
+			v := make([]float64, 8)
+			for j, c := range []byte(s) {
+				v[j%8] += float64(c)
+			}
+			v[0]++
+			rows = append(rows, map[string]any{"object": "embedding", "index": i, "embedding": v})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": rows, "results": rows, "model": "m", "usage": map[string]any{"prompt_tokens": 1, "total_tokens": 1}})
+	}))
+	_ = srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
+	r.t.Cleanup(srv.Close)
+}
+
+// direct 直接访问 Hindsight，绕过 orynd。
+func (r *rcRig) direct(method, path string, in any) (int, string) {
+	b, _ := json.Marshal(in)
+	req, _ := http.NewRequest(method, "http://"+r.meta.HS+path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+r.meta.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+// gateway 是某个线程的记忆网关：等于出站代理核对过归属之后交过来的请求。
+func (r *rcRig) gateway(thread, project, method, path string, in any) (int, string) {
+	b, _ := json.Marshal(in)
+	req := httptest.NewRequest(method, "/v1/default/banks/omp"+path, bytes.NewReader(b))
+	w := httptest.NewRecorder()
+	memory.NewGateway(r.svc).ServeHTTP(w, req.WithContext(memory.WithCaller(req.Context(), memory.Caller{OrbID: "o", ThreadID: thread, ProjectID: &project})))
+	return w.Code, w.Body.String()
+}
+
+func rcItem(doc, project, text string) map[string]any {
+	return map[string]any{"document_id": doc, "content": text, "tags": []string{memory.ProjectTag(project)}}
+}
+
+// due 让推迟的任务马上到期，等于等过了重试时间。
+func (r *rcRig) due() {
+	r.sql("update async_operations set next_retry_at = now() where status='pending' and next_retry_at is not null and next_retry_at < now() + interval '1 day'")
+}
+
+func (r *rcRig) ops() string {
+	return r.sql("select coalesce(string_agg(s, ' '), '') from (select status || '=' || count(*) s from async_operations group by status order by status) x")
+}
+
+func (r *rcRig) one(q string) string {
+	var v any
+	require.NoError(r.t, r.st.DB.QueryRow(q).Scan(&v))
+	if b, ok := v.([]byte); ok {
+		return string(b)
+	}
+	return fmt.Sprint(v)
+}
+
+func (r *rcRig) project(id string) {
+	require.NoError(r.t, r.st.Q.CreateProject(context.Background(), db.CreateProjectParams{ID: id, Name: id, CreatedAt: 1, UpdatedAt: 1}))
+}

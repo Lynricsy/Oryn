@@ -1,0 +1,412 @@
+package memory_test
+
+// 全关复核：用 0.3.4 造的现场启动候选版。每格的结果写进 results.jsonl：通过 / 失败 / 没碰到 / 作废，四种分开。
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/ownermem"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+type rcCell struct {
+	t      *testing.T
+	status string
+	notes  []string
+}
+
+// cell 跑一格。缺省是「作废」：中途崩溃或环境出错都不会被当成通过。
+func (r *rcRig) cell(name string, fn func(c *rcCell)) {
+	r.t.Run(name, func(t *testing.T) {
+		c, start := &rcCell{t: t, status: "作废"}, time.Now()
+		old := r.t
+		r.t = t
+		r.enter(name)
+		defer func() {
+			r.t = old
+			b, _ := json.Marshal(map[string]any{"格子": name, "结果": c.status, "说明": c.notes, "秒": int(time.Since(start).Seconds()), "提交": os.Getenv("RC_COMMIT"), "遍": os.Getenv("RC_RUN")})
+			f, err := os.OpenFile(filepath.Join(r.dir, "results.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, _ = f.Write(append(b, '\n'))
+				_ = f.Close()
+			}
+		}()
+		fn(c)
+		if c.status == "作废" {
+			c.status = "通过"
+		}
+	})
+}
+
+func (c *rcCell) note(f string, a ...any) { c.notes = append(c.notes, fmt.Sprintf(f, a...)); c.t.Logf(f, a...) }
+
+// touched 不成立说明没测到要测的地方，不能算通过。
+func (c *rcCell) touched(ok bool, f string, a ...any) {
+	if !ok {
+		c.status = "没碰到"
+		c.note("没碰到："+f, a...)
+		c.t.FailNow()
+	}
+}
+
+func (c *rcCell) want(ok bool, f string, a ...any) {
+	if !ok {
+		c.status = "失败"
+		c.note("失败："+f, a...)
+		c.t.Fail()
+	}
+}
+
+// quiet 断言从启动那一刻起下游一个请求都没有。
+func (c *rcCell) quiet(r *rcRig) {
+	c.want(len(r.sent("")) == 0, "外发 %v", r.sent(""))
+	c.note("到达中转 %v；任务 %s", r.reached(), r.ops())
+}
+
+func rcSum(m map[string]int) (n int) {
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
+func TestRCOff(t *testing.T) {
+	r, ctx := rcOpen(t), context.Background()
+	before, err := os.ReadFile(filepath.Join(r.dir, "ops-before.txt"))
+	require.NoError(t, err, "作废：先跑造数据")
+	saved, err := os.ReadFile(filepath.Join(r.dir, "settings-before.txt"))
+	require.NoError(t, err)
+
+	r.cell("1 启动起外发为零", func(c *rcCell) {
+		c.touched(strings.Contains(string(before), "processing") || strings.Contains(string(before), "pending"), "现场里没有排队或在跑的任务")
+		c.want(!r.svc.Enabled(ctx), "记忆仍算启用")
+		c.want(!r.own.Enabled(ctx), "助手记忆仍算启用")
+		r.boot()
+		require.Eventually(c.t, func() bool { return rcSum(r.reached()) > 0 }, 90*time.Second, 300*time.Millisecond, "没碰到：旧任务没有来到中转")
+		time.Sleep(15 * time.Second)
+		c.quiet(r)
+	})
+	r.cell("2 反复到期与重试失败任务", func(c *rcCell) {
+		n := rcSum(r.reached())
+		for _, id := range strings.Fields(r.sql("select operation_id from async_operations where status='failed'")) {
+			code, body := r.direct("POST", "/v1/default/banks/oryn/operations/"+id+"/retry", nil)
+			c.note("手动重试 %d %.80s", code, body)
+		}
+		for range 3 {
+			r.due()
+			time.Sleep(4 * time.Second)
+		}
+		c.touched(rcSum(r.reached()) > n, "到期后没有新请求来到中转")
+		c.quiet(r)
+	})
+	r.cell("3 各自重启", func(c *rcCell) {
+		for _, what := range []string{"控制面", "记忆服务", "两个一起"} {
+			n := rcSum(r.reached())
+			if what != "控制面" {
+				r.kill()
+			}
+			if what != "记忆服务" {
+				r.control()
+			}
+			if what != "控制面" {
+				r.boot()
+			}
+			r.due()
+			time.Sleep(5 * time.Second)
+			c.touched(rcSum(r.reached()) > n, "重启%s之后没有请求来到中转", what)
+		}
+		c.quiet(r)
+	})
+	r.cell("4 刷新、整理、召回与后台循环", func(c *rcCell) {
+		c.note("手动刷新：%v", r.svc.RefreshMentalModel(ctx, memory.UserPrefsModelID))
+		code, _ := r.direct("POST", "/v1/default/banks/oryn/consolidate", map[string]any{})
+		c.touched(code == 200, "直接提交整理得到 %d", code)
+		code, _ = r.direct("POST", "/v1/default/banks/oryn/memories/recall", map[string]any{"query": "部署在哪"})
+		c.note("直接召回 %d", code)
+		_, err := r.svc.Search(ctx, "部署在哪", nil)
+		c.note("管理页检索：%v", err)
+		_, err = r.own.Recall(ctx, "主人喝什么")
+		c.want(err != nil, "助手召回应说明不可用")
+		_, err = r.own.Curate(ctx)
+		c.note("主题整理：%v", err)
+		_, err = r.own.Scan(ctx)
+		c.note("助手记忆扫描：%v；后台循环：%v", err, r.svc.EnsureUserPrefs(ctx))
+		_, err = r.svc.RetryTombstones(ctx)
+		c.note("重试删除：%v", err)
+		_ = r.svc.SettleRefreshes(ctx)
+		r.due()
+		time.Sleep(6 * time.Second)
+		c.quiet(r)
+	})
+	r.cell("5 旧环境里的 agent 继续写入和召回", func(c *rcCell) {
+		docs := r.sql("select count(*) from documents")
+		for _, x := range []struct {
+			m, p string
+			in   any
+		}{
+			{"PUT", "", map[string]any{}},
+			{"POST", "/memories", map[string]any{"async": true, "items": []any{rcItem("late-1", "prj_a", "RCLATE1")}}},
+			{"POST", "/memories", map[string]any{"async": true, "items": []any{map[string]any{"document_id": "late-g", "content": "RCLATEG"}}}},
+			{"POST", "/memories/recall", map[string]any{"query": "RCLATE 部署在哪"}},
+			{"POST", "/reflect", map[string]any{"query": "RCLATE 部署在哪"}},
+			{"GET", "/mental-models", nil},
+			{"POST", "/mental-models/" + memory.ProjectModelIDs("prj_a")[0] + "/refresh", nil},
+		} {
+			code, body := r.gateway("T-a", "prj_a", x.m, x.p, x.in)
+			c.note("%s %s → %d %.100s", x.m, x.p, code, body)
+			if x.m == "POST" {
+				c.want(code >= 400, "%s 不能当作成功（%d）", x.p, code)
+				c.want(code != 400 && code != 413 && code != 422, "%s 的 %d 会让 Core 把内容当坏数据隔离", x.p, code)
+			}
+		}
+		time.Sleep(3 * time.Second)
+		c.want(r.sql("select count(*) from documents") == docs, "写进了新的 document")
+		c.quiet(r)
+	})
+	r.cell("6 任务不丢、设置没被改", func(c *rcCell) {
+		lost := 0
+		for _, l := range strings.Split(strings.TrimSpace(string(before)), "\n") {
+			f := strings.Split(l, "|")
+			now := r.sql("select status || ' ' || coalesce(retry_count,0) from async_operations where operation_id='" + f[0] + "'")
+			// 手动重试过的失败任务会改回排队；原来在跑的被杀会多记一次重试
+			if now == "" || f[1] != "failed" && !strings.HasPrefix(now, "pending") && !strings.HasPrefix(now, "processing") {
+				lost++
+				c.note("任务 %s：%s → %q", f[0], f[1], now)
+			}
+		}
+		c.want(lost == 0, "%d 个任务丢失或被放弃", lost)
+		c.want(r.settings() == string(saved), "主人保存的设置变了：\n%s\n原来：\n%s", r.settings(), saved)
+	})
+	r.owner(ctx, false)
+	r.cell("8 试着打开开关", func(c *rcCell) {
+		hs := "http://" + r.meta.HS
+		out, err := r.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: true, HindsightURL: &hs})
+		c.note("返回 启用=%v 错误=%v", out.Enabled, err)
+		c.want(!r.svc.Enabled(ctx), "打开之后记忆真的启用了")
+		_, err = r.own.PutSettings(ctx, apigen.OwnerMemorySettingsUpdate{Enabled: true})
+		c.note("助手记忆：%v", err)
+		r.due()
+		time.Sleep(5 * time.Second)
+		c.quiet(r)
+	})
+	r.kill()
+	r.owner(ctx, true)
+}
+
+// owner 逐项做主人的操作。允许两种结果：做到或已记下、并且查得到；或者明确报错、且什么都没变。
+func (r *rcRig) owner(ctx context.Context, stopped bool) {
+	name := "7 主人操作（记忆服务开着）"
+	if stopped {
+		name = "9 主人操作（记忆服务停着）"
+	}
+	r.cell(name, func(c *rcCell) {
+		tomb := func(id string) bool {
+			return r.one(`SELECT count(*) FROM memory_tombstones WHERE document_id = '`+id+`'`) != "0"
+		}
+		has := func(id string) bool {
+			return !stopped && r.sql("select count(*) from documents where id='"+id+"'") != "0"
+		}
+		gone := func(id string) bool { return tomb(id) || !stopped && !has(id) }
+		tag := map[bool]string{false: "a", true: "b"}[stopped]
+		thread, project := "T-forget-"+tag, "prj_del_"+tag
+		r.project(project)
+		for doc, own := range map[string][2]string{"forget-" + tag: {thread, "prj_b"}, "single-" + tag: {"T-single", "prj_b"}, "proj-" + tag: {"T-proj", project}} {
+			p, th := own[1], own[0]
+			require.NoError(c.t, r.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: doc, ProjectID: &p, ThreadID: &th, Now: 1}))
+		}
+		p := "prj_b"
+		require.NoError(c.t, r.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "cand-" + tag, Content: "候选", SourceProjectID: &p, CreatedAt: 1}))
+		explicit := r.one(`SELECT coalesce(min(id), '') FROM owner_memory_explicit WHERE status = 'active'`)
+		c.touched(explicit != "", "没有已生效的明确记忆可删")
+		rows := func(q string) func() string { return func() string { return r.one(q) } }
+		globals := func() string {
+			if stopped {
+				return ""
+			}
+			return r.sql("select count(*) || md5(coalesce(string_agg(id || original_text, ',' order by id), '')) from documents where 'oryn:global' = any(tags)")
+		}
+		global := r.one(`SELECT coalesce(min(document_id), '') FROM memory_documents WHERE project_id IS NULL`)
+		for _, op := range []struct {
+			name  string
+			do    func() error
+			done  func() bool   // 成功时应能查到的证据
+			state func() string // 报错时不应变化的状态
+		}{
+			{"忘掉线程", func() error { _, err := r.svc.ForgetThread(ctx, thread); return err }, func() bool { return gone("forget-" + tag) }, nil},
+			{"删单条", func() error { return r.svc.DeleteDocument(ctx, "single-"+tag) }, func() bool { return gone("single-" + tag) },
+				rows(`SELECT count(*) FROM memory_documents WHERE document_id = 'single-` + tag + `'`)},
+			{"删项目", func() error {
+				if _, err := r.st.DB.Exec(`DELETE FROM projects WHERE id = ?`, project); err != nil {
+					return err
+				}
+				return r.svc.PurgeProject(ctx, project)
+			}, func() bool { return gone("proj-" + tag) }, nil},
+			{"关闭项目", func() error { _, err := r.svc.PutProject(ctx, "prj_b", false); return err },
+				func() bool { return r.one(`SELECT enabled FROM memory_projects WHERE project_id = 'prj_b'`) == "0" }, nil},
+			{"打开项目", func() error { _, err := r.svc.PutProject(ctx, "prj_b", true); return err },
+				func() bool { return r.one(`SELECT enabled FROM memory_projects WHERE project_id = 'prj_b'`) == "1" }, nil},
+			{"新增全局记忆", func() error { _, err := r.svc.CreateGlobal(ctx, "RCNEWGLOBAL"); return err },
+				func() bool { return !stopped && r.sql("select count(*) from memory_units where text like '%RCNEWGLOBAL%'") != "0" }, globals},
+			{"批准候选", func() error { _, err := r.svc.ApproveCandidate(ctx, "cand-"+tag, nil); return err },
+				func() bool { return false }, rows(`SELECT count(*) FROM memory_candidates WHERE id = 'cand-` + tag + `'`)},
+			{"修改全局记忆", func() error { _, err := r.svc.UpdateGlobal(ctx, global, "RCCHANGED"); return err },
+				func() bool { return !stopped && r.sql("select count(*) from memory_units where text like '%RCCHANGED%'") != "0" }, globals},
+			{"明确记住", func() error { _, err := r.own.CreateExplicit(ctx, "RCREMEMBER"); return err },
+				func() bool { return false }, rows(`SELECT count(*) FROM owner_memory_explicit`)},
+			{"写工作日志", func() error { _, err := r.own.WriteBotJournal(ctx, "abcdefgh", "", "RCNEWJOURNAL"); return err },
+				func() bool { return false }, nil},
+			{"删明确记忆", func() error { return r.own.DeleteExplicit(ctx, explicit) },
+				func() bool { return r.one(`SELECT count(*) FROM owner_memory_explicit WHERE id = '`+explicit+`'`) == "0" && (tomb("explicit:"+explicit) || !has("explicit:"+explicit)) },
+				rows(`SELECT count(*) FROM owner_memory_explicit WHERE id = '` + explicit + `'`)},
+		} {
+			was := ""
+			if op.state != nil {
+				was = op.state()
+			}
+			err := op.do()
+			switch {
+			case err == nil:
+				ok := op.done()
+				c.note("%s：成功，证据 %v", op.name, ok)
+				c.want(ok, "%s说成功，却查不到做过或记下", op.name)
+			default:
+				c.note("%s：拒绝「%v」", op.name, err)
+				if op.state != nil {
+					c.want(op.state() == was, "%s报错，状态却变了：%s → %s", op.name, was, op.state())
+				}
+			}
+		}
+		c.quiet(r)
+	})
+}
+
+// rcAgent 用真实 omp 跑一个回合：假模型收到首个请求后先停住，等控制面换好再让它主动记一条。返回工具结果原文、全部输出与本地队列条数。
+func (r *rcRig) rcAgent(t *testing.T, omp, label string, m *apigen.LinkCtlAgentMemory, swap func(), serve http.Handler) (result, output string, queued int) {
+	t.Helper()
+	home, dir := t.TempDir(), t.TempDir()
+	front := httptest.NewServer(serve)
+	defer front.Close()
+	first, once := make(chan struct{}), sync.Once{}
+	var mu sync.Mutex
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		body, _ := io.ReadAll(q.Body)
+		var req struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &req)
+		delta, finish := map[string]any{"role": "assistant", "content": "回合结束"}, "stop"
+		tool := ""
+		for _, x := range req.Messages {
+			if x.Role == "tool" {
+				tool = string(x.Content)
+			}
+		}
+		if tool != "" {
+			mu.Lock()
+			result = tool
+			mu.Unlock()
+		} else if bytes.Contains(body, []byte(`"name":"bash"`)) {
+			once.Do(func() { close(first); swap() })
+			args, _ := json.Marshal(map[string]any{"command": "retain -j - <<'E_O_F'\n{\"items\":[{\"content\":\"RCAGENT 数据库在三号机\"}]}\nE_O_F", "i": "记下"})
+			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "c1", "type": "function", "function": map[string]any{"name": "bash", "arguments": string(args)}}}}, "tool_calls"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, x := range []any{map[string]any{"index": 0, "delta": delta}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
+			b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "fake", "choices": []any{x}})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer model.Close()
+	agent := filepath.Join(home, ".omp", "agent")
+	require.NoError(t, os.MkdirAll(agent, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "models.yml"), fmt.Appendf(nil, "providers:\n  fake:\n    baseUrl: %s/v1\n    apiKey: x\n    api: openai-completions\n    models: [{id: fake, name: Fake, reasoning: false, input: [text], contextWindow: 200000, maxTokens: 1000}]\n", model.URL), 0o600))
+	args := []string{"--model", "fake/fake"}
+	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_NATIVES_DIR=" + filepath.Join(home, "natives")}
+	if m != nil { // 与 orbd 的 applyMemory 相同
+		overlay := filepath.Join(home, "memory.yml")
+		require.NoError(t, os.WriteFile(overlay, []byte("memory: {backend: hindsight}\nhindsight: {globalScope: true}\n"), 0o600))
+		args = append(args, "--config", overlay)
+		env = append(env, "HINDSIGHT_API_URL="+front.URL, "HINDSIGHT_BANK_ID=oryn", "HINDSIGHT_SCOPING=per-project-tagged", "ORYN_HINDSIGHT_PROJECT="+*m.Project)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, omp, append(args, "-p", "把数据库在三号机记下来")...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.CombinedOutput()
+	select {
+	case <-first:
+	default:
+		t.Fatalf("没碰到：agent 没有请求模型：%v %s", err, out)
+	}
+	files, _ := filepath.Glob(filepath.Join(agent, "hindsight-outbox", "*", "omp-retain-*.json"))
+	mu.Lock()
+	defer mu.Unlock()
+	b, _ := json.MarshalIndent(map[string]any{"工具返回": result, "输出": string(out), "本地队列": len(files)}, "", "  ")
+	_ = os.WriteFile(filepath.Join(r.dir, "agent-"+label+".json"), b, 0o600)
+	return result, string(out), len(files)
+}
+
+func TestRCAgent(t *testing.T) {
+	r := rcOpen(t)
+	r.boot()
+	p := "prj_a"
+	label := memory.ProjectLabel(p)
+	r.cell("10 不重启的 0.3.4 agent 主动记一条", func(c *rcCell) {
+		var swapped atomic.Bool
+		gw := http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			if swapped.Load() {
+				memory.NewGateway(r.svc).ServeHTTP(w, q.WithContext(memory.WithCaller(q.Context(), memory.Caller{OrbID: "o", ThreadID: "T-a", ProjectID: &p})))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json") // 换程序之前：记忆照常可用，还没有内容
+			_, _ = io.WriteString(w, `{"items":[],"results":[],"total":0}`)
+		})
+		tool, out, queued := r.rcAgent(c.t, os.Getenv("RC_OMP_OLD"), "old", &apigen.LinkCtlAgentMemory{Project: &label, AutoRetain: true}, func() { swapped.Store(true) }, gw)
+		c.touched(tool != "" && !strings.Contains(tool, "not found"), "retain 没有执行：%.200s", tool)
+		c.note("工具返回 %.300s", tool)
+		c.note("本地队列 %d；输出 %.300s", queued, out)
+		low := strings.ToLower(tool)
+		honest := strings.Contains(tool, "暂停") || strings.Contains(tool, "没有保存") || strings.Contains(low, "not stored") || strings.Contains(low, "paused") || strings.Contains(low, "disabled") || strings.Contains(low, "error")
+		c.want(honest, "工具没有说明没记住，agent 会以为记下了")
+		c.want(queued == 0, "本地队列多了 %d 条", queued)
+		c.quiet(r)
+	})
+	r.cell("11 新 agent 对照", func(c *rcCell) {
+		m, err := r.svc.AgentMemory(context.Background(), "T-new", &p)
+		require.NoError(c.t, err)
+		c.want(m == nil, "新 agent 仍带记忆启动")
+		gw := http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+			memory.NewGateway(r.svc).ServeHTTP(w, q.WithContext(memory.WithCaller(q.Context(), memory.Caller{OrbID: "o", ThreadID: "T-new", ProjectID: &p})))
+		})
+		tool, _, queued := r.rcAgent(c.t, os.Getenv("RC_OMP_NEW"), "new", m, func() {}, gw)
+		c.touched(tool != "", "没有工具结果")
+		c.note("工具返回 %.300s", tool)
+		c.want(!strings.Contains(tool, "queued") && !strings.Contains(tool, "stored."), "没有记忆却说记下了")
+		c.want(queued == 0, "本地队列多了 %d 条", queued)
+		c.quiet(r)
+	})
+}
+
+var _ = ownermem.BankID
