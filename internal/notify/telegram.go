@@ -492,14 +492,14 @@ func tgKeyPrefix(cfg tgConfig, chat int64) string {
 }
 
 // SendOutcomes 把消息的结局告诉不看网页的发送方（threads.SetSendOutcomes）：Telegram 发来的回到原来的聊天，渠道已删除、停用或换绑的
-// 不回；命令行发来的、自动发来的、给子 agent 的，每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时没有，正文仍在输入框上方）。
+// 不回；命令行发来的、自动发来的、给子 agent 的，每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时只进通知列表）。
 func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.SendOutcome) {
 	lost := map[string]map[string]int{} // 线程 → 说明 → 条数
 	var telegram []threads.SendOutcome
 	for _, o := range batch {
-		format := "从命令行发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方。"
+		format := "从命令行发来的 %d 条消息没有确认 agent 读到（当时可能已经显示发送成功），也没有自动重发。内容在这个线程的输入框上方。"
 		if en {
-			format = "%d message(s) sent from the command line were not confirmed as delivered and were not sent again. The text is above this thread's message box."
+			format = "The agent was not confirmed to have read %d message(s) sent from the command line (the command may have reported success). They were not sent again. The text is above this thread's message box."
 		}
 		switch {
 		case o.Keyless():
@@ -528,7 +528,7 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 			lines = append(lines, fmt.Sprintf(format, n))
 		}
 		slices.Sort(lines)
-		if err := s.PostThread(ctx, id, KindError, strings.Join(lines, "\n")); err != nil {
+		if err := s.postThread(ctx, id, KindError, strings.Join(lines, "\n"), true); err != nil {
 			slog.Warn("notify: 发送没送达的通知失败", "thread", id, "err", err)
 		}
 	}

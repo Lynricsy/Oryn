@@ -87,48 +87,57 @@ func bothRestarts(t *testing.T, run func(t *testing.T, kill bool)) {
 // 命令行发的消息不带键，在它报错之后控制面才重新起来：重启前没写给 agent 的（含更换环境期间暂持的）、写出或收下之后进程没了的，
 // 都恰好还给主人一份并回告，不执行；读到过的不还。
 func TestKeylessSendReturned(t *testing.T) {
+	frames := map[string]string{
+		"send 与 attach": `{"type":"prompt","message":"命令行发的","streamingBehavior":"steer"}`,
+		"send --queue":  `{"type":"prompt","message":"命令行发的","streamingBehavior":"followUp"}`,
+		"rpc":           promptText("命令行发的"),
+		"rpc steer":     `{"type":"steer","message":"命令行发的"}`,
+		"follow_up":     `{"type":"follow_up","message":"命令行发的"}`,
+	}
 	for _, stage := range []string{"没写出", "暂持", "写出未应答", "收下未读到", "读到"} {
-		t.Run(stage, func(t *testing.T) {
-			bothRestarts(t, func(t *testing.T, kill bool) {
-				f, th := startingThread(t)
-				var a *agentConn
-				var op string
-				switch stage {
-				case "没写出":
-				case "暂持":
-					op = f.startSwap(th.orbID)
-				default:
-					a = onProc(th, "bootA.1", f.s)
-				}
-				f.sendKeyed(th.id, "", promptText("命令行发的"), noReply)
-				if stage == "收下未读到" || stage == "读到" {
-					require.Equal(t, 1, f.accept(th, a))
-				}
-				if stage == "读到" {
-					f.userEntry(th.id, "e1", "命令行发的")
-				}
-				g, a2, rec, _ := again(t, f, th.id, "bootA.2", kill)
-				if stage == "暂持" {
-					th2, err := g.s.get(g.ctx, th.id)
-					require.NoError(t, err)
-					g.releaseNow(th2, op)
-				}
-				if stage == "读到" {
-					require.Eventually(t, func() bool { return g.openSends(th.id) == 0 }, 10*time.Second, 5*time.Millisecond)
-					assert.Empty(t, g.copies(th.id))
-				} else {
-					g.waitCopies(th.id, "命令行发的")
-					rec.wait(t, false)
-				}
-				assert.Zero(t, countText(sent(a2), "命令行发的"))
+		for name, frame := range frames {
+			t.Run(stage+"/"+name, func(t *testing.T) {
+				bothRestarts(t, func(t *testing.T, kill bool) {
+					f, th := startingThread(t)
+					var a *agentConn
+					var op string
+					switch stage {
+					case "没写出":
+					case "暂持":
+						op = f.startSwap(th.orbID)
+					default:
+						a = onProc(th, "bootA.1", f.s)
+					}
+					f.sendKeyed(th.id, "", frame, noReply)
+					if stage == "收下未读到" || stage == "读到" {
+						require.Equal(t, 1, f.accept(th, a))
+					}
+					if stage == "读到" {
+						f.userEntry(th.id, "e1", "命令行发的")
+					}
+					g, a2, rec, _ := again(t, f, th.id, "bootA.2", kill)
+					if stage == "暂持" {
+						th2, err := g.s.get(g.ctx, th.id)
+						require.NoError(t, err)
+						g.releaseNow(th2, op)
+					}
+					if stage == "读到" {
+						require.Eventually(t, func() bool { return g.openSends(th.id) == 0 }, 10*time.Second, 5*time.Millisecond)
+						assert.Empty(t, g.copies(th.id))
+					} else {
+						g.waitCopies(th.id, "命令行发的")
+						rec.wait(t, false)
+					}
+					assert.Zero(t, countText(sent(a2), "命令行发的"))
 
-				// 再重启一次：不再还一份，也不执行
-				h, a3, rec3, _ := again(t, g, th.id, "bootA.3", kill)
-				assert.Zero(t, countText(sent(a3), "命令行发的"))
-				assert.Len(t, h.copies(th.id), map[bool]int{true: 0, false: 1}[stage == "读到"])
-				assert.Empty(t, rec3.got)
+					// 再重启一次：不再还一份，也不执行
+					h, a3, rec3, _ := again(t, g, th.id, "bootA.3", kill)
+					assert.Zero(t, countText(sent(a3), "命令行发的"))
+					assert.Len(t, h.copies(th.id), map[bool]int{true: 0, false: 1}[stage == "读到"])
+					assert.Empty(t, rec3.got)
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -175,6 +184,25 @@ func TestTelegramSendResumes(t *testing.T) {
 		assert.Zero(t, countText(sent(a), "继续"))
 		assert.Equal(t, sendDone, g.sendState(th.id, TelegramKeyPrefix+"bot_1"))
 		assert.Empty(t, g.copies(th.id))
+	})
+}
+
+// Telegram 已经回过「已发送」（agent 收下了），还没读到进程就没了：不能停在「已发送」，恰好回告一次没有确认，正文还给主人。
+func TestTelegramAcceptedThenLost(t *testing.T) {
+	bothRestarts(t, func(t *testing.T, kill bool) {
+		f, th := startingThread(t)
+		a := onProc(th, "bootA.1", f.s)
+		reply := make(lateReply, 1)
+		require.NoError(t, f.s.TelegramCommand(f.ctx, th.id, TelegramKeyPrefix+"bot_1", prompt("继续"), reply.fn))
+		require.Equal(t, 1, f.accept(th, a))
+		require.Equal(t, "ok", reply.code(t))
+		g, a2, rec, _ := again(t, f, th.id, "bootA.2", kill)
+		g.waitCopies(th.id, "继续")
+		rec.wait(t, false)
+		assert.Zero(t, countText(sent(a2), "继续"))
+		h, _, rec3, _ := again(t, g, th.id, "bootA.3", kill)
+		assert.Equal(t, []string{"继续"}, h.copies(th.id))
+		assert.Empty(t, rec3.got)
 	})
 }
 
@@ -331,6 +359,64 @@ func TestWrittenAskedNotRewritten(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// 问过之后、结论落库之前控制面又被强杀：再问一次命中的是上次查询的记录，不能当成原命令收到过。Core 照 oryn-command-dedupe.ts 只记第一次
+// 执行的应答，重放时换掉 id。断线重连后再问一次也一样。
+func TestAskedAgainAfterKill(t *testing.T) {
+	const frame = `{"type":"abort_and_prompt","message":"改做这个","orynTurn":"A"}`
+	for _, received := range []bool{false, true} {
+		t.Run(fmt.Sprintf("收到过=%t", received), func(t *testing.T) {
+			f, th := startingThread(t)
+			a := onProc(th, "bootA.1", f.s)
+			f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"agent_start"}`))
+			f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"oryn_turn","turn":"A"}`))
+			ran, known := 0, map[string]string{} // Core：执行次数；键 → 第一次执行的应答（不含 id）
+			core := func(frames []string) (asked []string) {
+				for _, fr := range frames {
+					var m struct{ Type, ID, OrynKey string }
+					if json.Unmarshal([]byte(fr), &m) != nil || m.OrynKey == "" {
+						continue
+					}
+					if known[m.OrynKey] == "" {
+						known[m.OrynKey] = `"command":"get_queue","success":true,"data":{"steering":[],"followUp":[]}`
+						if m.Type != "get_queue" {
+							ran++
+							known[m.OrynKey] = `"command":"` + m.Type + `","success":true,"data":{"agentInvoked":true}`
+						}
+					}
+					asked = append(asked, fmt.Sprintf(`{"type":"response","id":%q,%s}`, m.ID, known[m.OrynKey]))
+				}
+				return asked
+			}
+			f.sendKeyed(th.id, "", frame, noReply)
+			if frames := sent(a); received {
+				require.Len(t, core(frames), 1)
+			}
+			g := f
+			var th2 *thread
+			var answers []string
+			for range 3 { // 前两次问完就被强杀，应答没有回来
+				g, a, _, _ = again(t, g, th.id, "bootA.1", true)
+				answers = core(sent(a))
+				require.Len(t, answers, 1)
+				assert.Empty(t, g.copies(th.id))
+			}
+			th2, err := g.s.get(g.ctx, th.id)
+			require.NoError(t, err)
+			g.s.onFrame(g.ctx, th2, th2.orbID, []byte(answers[0]))
+			if received {
+				assert.Equal(t, 1, ran)
+				g.s.onFrame(g.ctx, th2, th2.orbID, userStart(t, "改做这个"))
+				time.Sleep(50 * time.Millisecond)
+				assert.Empty(t, g.copies(th.id))
+			} else {
+				g.waitCopies(th.id, "改做这个")
+				assert.Zero(t, ran)
+			}
+			assert.Zero(t, g.openSends(th.id), "没有卡着等待的")
+		})
 	}
 }
 
