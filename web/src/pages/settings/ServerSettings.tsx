@@ -9,6 +9,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import {
 	type OpsSettings,
 	type OpsSettingsPatch,
@@ -30,6 +31,7 @@ import {
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDateTime, formatRelative } from "../../lib/format";
+import { archiveFailLabel } from "../../lib/workspace-archive";
 
 type GroupId = "idle" | "retention" | "disk" | "workspace";
 type Unit = "minutes" | "hours" | "days" | "gb";
@@ -348,17 +350,6 @@ function NumberRow({
 	);
 }
 
-/** 有文案的备份失败原因（`WorkspaceArchiveFailure.errorCode`）；其它退到通用文案。 */
-const ARCHIVE_FAIL_CODES = [
-	"quota_exceeded",
-	"no_sandbox",
-	"export_failed",
-	"export_interrupted",
-	"verify_failed",
-	"user_activity",
-	"orbd_outdated",
-] as const;
-
 /** 设置页只列最近这么多条失败，其余看服务端日志。 */
 const SHOWN_FAILURES = 3;
 
@@ -421,36 +412,42 @@ function ArchiveUsageRow(): ReactNode {
 				u &&
 				u.lastFailures.length > 0 && (
 					<ul data-testid="archive-failures" className="flex flex-col gap-0.5">
-						{u.lastFailures.slice(0, SHOWN_FAILURES).map((f) => {
-							const key = (ARCHIVE_FAIL_CODES as readonly string[]).includes(
-								f.errorCode,
-							)
-								? (f.errorCode as (typeof ARCHIVE_FAIL_CODES)[number])
-								: "unknown";
-							return (
-								<li
-									key={`${f.orbId}:${f.at}`}
-									title={f.error ?? f.errorCode}
-									className="flex min-w-0 items-center gap-1.5 text-muted text-xs"
+						{u.lastFailures.slice(0, SHOWN_FAILURES).map((f) => (
+							<li
+								key={`${f.orbId}:${f.at}`}
+								title={f.error ?? f.errorCode}
+								className="flex min-w-0 items-center gap-1.5 text-muted text-xs"
+							>
+								<span
+									aria-hidden
+									className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
+								/>
+								<span className="min-w-0 truncate">
+									{f.threadId && (
+										<>
+											<Link
+												to={`/t/${f.threadId}`}
+												className="text-fg hover:underline"
+											>
+												{f.threadTitle || t("orbSwap.untitled")}
+											</Link>
+											{" · "}
+										</>
+									)}
+									{t("serverSettings.usage.failure", {
+										reason: t(archiveFailLabel(f.errorCode)),
+									})}
+									{f.issues?.[0] && ` · ${f.issues[0].path}`}
+									{f.bytes !== undefined && ` · ${formatBytes(f.bytes)}`}
+								</span>
+								<span
+									className="shrink-0 text-faint tabular-nums"
+									title={formatDateTime(f.at)}
 								>
-									<span
-										aria-hidden
-										className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn"
-									/>
-									<span className="min-w-0 truncate">
-										{t("serverSettings.usage.failure", {
-											reason: t(`workspace.failure.${key}`),
-										})}
-									</span>
-									<span
-										className="shrink-0 text-faint tabular-nums"
-										title={formatDateTime(f.at)}
-									>
-										{formatRelative(f.at)}
-									</span>
-								</li>
-							);
-						})}
+									{formatRelative(f.at)}
+								</span>
+							</li>
+						))}
 					</ul>
 				)
 			)}

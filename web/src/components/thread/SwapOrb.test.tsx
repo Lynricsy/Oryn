@@ -247,12 +247,9 @@ describe("SwapOrbDialog", () => {
 		mount(onClose);
 		fireEvent.click(screen.getByRole("radio", { name: /^huge/ }));
 		const lost = screen.getByTestId("swap-lost");
-		expect(lost).toHaveTextContent("被 .gitignore 忽略的文件");
-		expect(lost).toHaveTextContent("系统软件包");
+		expect(lost).toHaveTextContent("缓存");
 		expect(lost).toHaveTextContent("运行中的服务进程");
-		expect(lost).toHaveTextContent("~/workspace 之外的家目录文件");
-		expect(lost).toHaveTextContent("录屏");
-		expect(lost).toHaveTextContent("Profile 归档");
+		expect(lost).toHaveTextContent("登录态会带过去");
 		fireEvent.click(screen.getByRole("button", { name: "开始更换" }));
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 		const req = fetch.mock.calls[0]?.[0] as Request;

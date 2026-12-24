@@ -45,7 +45,7 @@ func (r *recReclaimer) AbortReclaim(ctx context.Context, orbID string) bool {
 	if err != nil || a.Purpose != wsarchive.PurposeReclaim {
 		return false
 	}
-	ok, err := r.Fail(ctx, a.ID, wsarchive.CodeUserActivity, "used")
+	ok, err := r.Fail(ctx, a.ID, wsarchive.CodeUserActivity, errors.New("used"))
 	if err != nil || !ok {
 		return false
 	}
@@ -96,7 +96,7 @@ func newReclaimThreadsEnv(t *testing.T) *reclaimThreadsEnv {
 	e.s = threads.New(cfg, st, o)
 	e.s.SetReclaimer(rec)
 	e.s.SetHandOver(e.ho)
-	e.s.StartSwaps()
+	require.NoError(e.t, e.s.StartSwaps())
 	t.Cleanup(e.s.Close)
 	return e
 }

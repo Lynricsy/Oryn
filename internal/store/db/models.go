@@ -2598,4 +2598,5 @@ type WorkspaceArchive struct {
 	ReadyAt        *int64  `json:"readyAt"`
 	ExpiresAt      *int64  `json:"expiresAt"`
 	DeletedAt      *int64  `json:"deletedAt"`
+	Details        *string `json:"details"`
 }

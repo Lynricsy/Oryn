@@ -16,12 +16,13 @@ export interface TurnView {
 	current: RunningTurn | null | undefined;
 	/** `current` 换成现在这个的时刻 */
 	since: number;
-	/** `current` 之前、显示满 `TURN_GRACE_MS` 的最后一个 */
+	/**
+	 * `current` 之前、显示满 `TURN_GRACE_MS` 的最后一个；空闲之后都没显示满时是其中第一个。null = `current` 是空闲之后的
+	 * 第一个；undefined = 不知道之前跑过什么（刚打开、刚重连）
+	 */
 	prior: RunningTurn | null | undefined;
 	/** 第一次知道状态的时刻：连着很快换了几个回合，也不会一直算「刚打开」 */
 	knownAt?: number;
-	/** 刚结束的回合（只在 `current` 为 null 时有）：它后面可能紧跟着自动续跑，还没报出来 */
-	ended?: RunningTurn;
 	/** 这一轮是自动续跑的：它开始时线程状态要晚一点才变成运行中，停止按钮不能在这中间消失 */
 	continued?: boolean;
 }
@@ -32,10 +33,12 @@ export const UNKNOWN_TURN: TurnView = {
 	prior: undefined,
 };
 
+/** `resync`：来自快照，中间可能有没收到的回合。 */
 export function trackTurn(
 	view: TurnView,
 	turn: RunningTurn | undefined,
 	now: number,
+	resync = false,
 ): TurnView {
 	const current = turn ?? null;
 	if (current && view.current?.id === current.id)
@@ -49,12 +52,12 @@ export function trackTurn(
 	const seen =
 		now - view.since >= TURN_GRACE_MS ||
 		(view.prior === undefined && now - knownAt >= TURN_GRACE_MS);
+	const prior = seen || view.prior === null ? view.current : view.prior;
 	return {
 		current,
 		since: now,
-		prior: seen ? view.current : view.prior,
+		prior: resync && current && prior === null ? undefined : prior,
 		knownAt,
-		ended: current === null ? (view.current ?? undefined) : undefined,
 		continued: current !== null && view.current?.continues !== undefined,
 	};
 }
@@ -68,8 +71,6 @@ export function stopTarget(
 	if (view.current?.continues) return view.current;
 	// 之前空闲：没有别的回合可混淆，刚开始的就是要停的
 	if (now - view.since < TURN_GRACE_MS)
-		return view.prior === null
-			? (view.current ?? view.ended ?? null)
-			: view.prior;
+		return view.prior === null ? view.current : view.prior;
 	return view.current;
 }

@@ -35,7 +35,7 @@ const (
 )
 
 // localHandler 返回本机 API 的路由：文件（fs）、改动（git）、附件（attachments）、受管服务（services）、sync、桌面（desktop）与
-// 工作区归档（workspace，M39）；沙箱（M30 精简模式）只有 /fs/*、/sandbox/* 与 /workspace/import、/workspace/inspect。
+// 工作区归档（workspace，M39）；沙箱（M30 精简模式）只有 /fs/*、/sandbox/* 与 /workspace/import。
 func (r *Runtime) localHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /fs/roots", r.handleFsRoots)
@@ -81,7 +81,11 @@ func (r *Runtime) localHandler() http.Handler {
 		if h := r.cfg.OnLocalRequest; h != nil {
 			h(req)
 		}
-		if r.cfg.Sandbox && !strings.HasPrefix(req.URL.Path, "/fs/") && !strings.HasPrefix(req.URL.Path, "/sandbox/") && !wsSandboxRoute(req.URL.Path) {
+		if r.cfg.Keeper && !strings.HasPrefix(req.URL.Path, "/workspace/") {
+			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available while the workspace is being saved"})
+			return
+		}
+		if r.cfg.Sandbox && !strings.HasPrefix(req.URL.Path, "/fs/") && !strings.HasPrefix(req.URL.Path, "/sandbox/") && req.URL.Path != "/workspace/import" {
 			writeErr(w, &apiError{status: http.StatusNotFound, code: "not_found", msg: "not available in a sandbox"})
 			return
 		}

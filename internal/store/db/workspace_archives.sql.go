@@ -95,19 +95,26 @@ func (q *Queries) CreateWorkspaceArchive(ctx context.Context, arg CreateWorkspac
 }
 
 const failWorkspaceArchive = `-- name: FailWorkspaceArchive :execrows
-UPDATE workspace_archives SET state = 'failed', error_code = CAST(?1 AS TEXT), error = ?2
-WHERE id = ?3 AND state IN ('exporting', 'verifying')
+UPDATE workspace_archives SET state = 'failed', error_code = CAST(?1 AS TEXT), error = ?2,
+       details = ?3
+WHERE id = ?4 AND state IN ('exporting', 'verifying')
 `
 
 type FailWorkspaceArchiveParams struct {
 	ErrorCode string  `json:"errorCode"`
 	Error     *string `json:"error"`
+	Details   *string `json:"details"`
 	ID        string  `json:"id"`
 }
 
 // Fails an archive still in progress, recording why.
 func (q *Queries) FailWorkspaceArchive(ctx context.Context, arg FailWorkspaceArchiveParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, failWorkspaceArchive, arg.ErrorCode, arg.Error, arg.ID)
+	result, err := q.db.ExecContext(ctx, failWorkspaceArchive,
+		arg.ErrorCode,
+		arg.Error,
+		arg.Details,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -115,7 +122,7 @@ func (q *Queries) FailWorkspaceArchive(ctx context.Context, arg FailWorkspaceArc
 }
 
 const getActiveArchiveByOrb = `-- name: GetActiveArchiveByOrb :one
-SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives
 WHERE orb_id = ?1 AND state IN ('exporting', 'verifying')
 ORDER BY started_at DESC LIMIT 1
 `
@@ -145,24 +152,66 @@ func (q *Queries) GetActiveArchiveByOrb(ctx context.Context, orbID string) (Work
 		&i.ReadyAt,
 		&i.ExpiresAt,
 		&i.DeletedAt,
+		&i.Details,
+	)
+	return i, err
+}
+
+const getReclaimBlock = `-- name: GetReclaimBlock :one
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM (
+    SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives WHERE orb_id = CAST(?1 AS TEXT) AND purpose = 'reclaim'
+    ORDER BY started_at DESC, id DESC LIMIT 1
+) WHERE state = 'failed' AND error_code NOT IN ('user_activity', 'export_interrupted')
+`
+
+// Why an orb is still kept: its latest reclaim attempt, if that failed for a reason other than the owner using the orb or
+// the control plane restarting.
+func (q *Queries) GetReclaimBlock(ctx context.Context, orbID string) (WorkspaceArchive, error) {
+	row := q.db.QueryRowContext(ctx, getReclaimBlock, orbID)
+	var i WorkspaceArchive
+	err := row.Scan(
+		&i.ID,
+		&i.OrbID,
+		&i.ProjectID,
+		&i.ProviderID,
+		&i.Type,
+		&i.GithubIdentity,
+		&i.Automation,
+		&i.Untrusted,
+		&i.DesktopState,
+		&i.Purpose,
+		&i.State,
+		&i.SizeBytes,
+		&i.ContentSha256,
+		&i.Manifest,
+		&i.ErrorCode,
+		&i.Error,
+		&i.StartedAt,
+		&i.ReadyAt,
+		&i.ExpiresAt,
+		&i.DeletedAt,
+		&i.Details,
 	)
 	return i, err
 }
 
 const getThreadArchive = `-- name: GetThreadArchive :one
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
+       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
 WHERE id = ?1 AND deleted_at IS NULL
 `
 
 type GetThreadArchiveRow struct {
-	ID        string `json:"id"`
-	OrbID     string `json:"orbId"`
-	State     string `json:"state"`
-	SizeBytes int64  `json:"sizeBytes"`
-	ReadyAt   *int64 `json:"readyAt"`
-	ExpiresAt *int64 `json:"expiresAt"`
+	ID            string `json:"id"`
+	OrbID         string `json:"orbId"`
+	State         string `json:"state"`
+	SizeBytes     int64  `json:"sizeBytes"`
+	ReadyAt       *int64 `json:"readyAt"`
+	ExpiresAt     *int64 `json:"expiresAt"`
+	WorkspaceOnly int64  `json:"workspaceOnly"`
 }
 
+// workspace_only: saved in the old format (manifest version 1), which holds the workspace's repositories and nothing else.
 func (q *Queries) GetThreadArchive(ctx context.Context, id string) (GetThreadArchiveRow, error) {
 	row := q.db.QueryRowContext(ctx, getThreadArchive, id)
 	var i GetThreadArchiveRow
@@ -173,12 +222,13 @@ func (q *Queries) GetThreadArchive(ctx context.Context, id string) (GetThreadArc
 		&i.SizeBytes,
 		&i.ReadyAt,
 		&i.ExpiresAt,
+		&i.WorkspaceOnly,
 	)
 	return i, err
 }
 
 const getWorkspaceArchive = `-- name: GetWorkspaceArchive :one
-SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives WHERE id = ?1
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives WHERE id = ?1
 `
 
 func (q *Queries) GetWorkspaceArchive(ctx context.Context, id string) (WorkspaceArchive, error) {
@@ -205,12 +255,13 @@ func (q *Queries) GetWorkspaceArchive(ctx context.Context, id string) (Workspace
 		&i.ReadyAt,
 		&i.ExpiresAt,
 		&i.DeletedAt,
+		&i.Details,
 	)
 	return i, err
 }
 
 const listArchivesByState = `-- name: ListArchivesByState :many
-SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives WHERE state = ?1 ORDER BY started_at, id
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives WHERE state = ?1 ORDER BY started_at, id
 `
 
 func (q *Queries) ListArchivesByState(ctx context.Context, state string) ([]WorkspaceArchive, error) {
@@ -243,6 +294,7 @@ func (q *Queries) ListArchivesByState(ctx context.Context, state string) ([]Work
 			&i.ReadyAt,
 			&i.ExpiresAt,
 			&i.DeletedAt,
+			&i.Details,
 		); err != nil {
 			return nil, err
 		}
@@ -258,7 +310,7 @@ func (q *Queries) ListArchivesByState(ctx context.Context, state string) ([]Work
 }
 
 const listExpiredArchives = `-- name: ListExpiredArchives :many
-SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives
 WHERE state = 'ready' AND expires_at IS NOT NULL AND expires_at <= CAST(?1 AS INTEGER)
 ORDER BY expires_at, id
 `
@@ -294,6 +346,7 @@ func (q *Queries) ListExpiredArchives(ctx context.Context, now int64) ([]Workspa
 			&i.ReadyAt,
 			&i.ExpiresAt,
 			&i.DeletedAt,
+			&i.Details,
 		); err != nil {
 			return nil, err
 		}
@@ -309,7 +362,7 @@ func (q *Queries) ListExpiredArchives(ctx context.Context, now int64) ([]Workspa
 }
 
 const listRecentArchiveFailures = `-- name: ListRecentArchiveFailures :many
-SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT ?1
+SELECT id, orb_id, project_id, provider_id, type, github_identity, automation, untrusted, desktop_state, purpose, state, size_bytes, content_sha256, manifest, error_code, error, started_at, ready_at, expires_at, deleted_at, details FROM workspace_archives WHERE state = 'failed' ORDER BY started_at DESC, id DESC LIMIT ?1
 `
 
 // The newest failed archives (Usage's lastFailures), newest first.
@@ -343,6 +396,7 @@ func (q *Queries) ListRecentArchiveFailures(ctx context.Context, limit int64) ([
 			&i.ReadyAt,
 			&i.ExpiresAt,
 			&i.DeletedAt,
+			&i.Details,
 		); err != nil {
 			return nil, err
 		}
@@ -365,7 +419,7 @@ SELECT id, last_activity FROM (
     FROM orbs o
     WHERE o.state = 'stopped' AND o.deleted_at IS NULL
       AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-      AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+      AND o.sandbox_network IS NULL AND o.pool_state IS NULL
       AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
       AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
       AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
@@ -382,9 +436,8 @@ type ListReclaimCandidatesRow struct {
 
 // Reclaim candidates: stopped orbs whose last activity (newest message of any of their threads, archived ones included;
 // the orb's last agent activity; its creation) is at or before @before, oldest first. Excluded: runners, boxes, the
-// assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs whose orbd last said hello without the
-// workspace-archive feature, orbs that never reached ready, orbs without threads or with a non-work thread, orbs taking
-// part in an unfinished move and orbs with an archive in progress.
+// assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs that never reached ready, orbs without
+// threads or with a non-work thread, orbs taking part in an unfinished move and orbs with an archive in progress.
 func (q *Queries) ListReclaimCandidates(ctx context.Context, before int64) ([]ListReclaimCandidatesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listReclaimCandidates, before)
 	if err != nil {
@@ -409,17 +462,19 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, before int64) ([]Li
 }
 
 const listThreadArchives = `-- name: ListThreadArchives :many
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
+       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
 WHERE id IN (SELECT value FROM json_each(CAST(?1 AS TEXT))) AND deleted_at IS NULL
 `
 
 type ListThreadArchivesRow struct {
-	ID        string `json:"id"`
-	OrbID     string `json:"orbId"`
-	State     string `json:"state"`
-	SizeBytes int64  `json:"sizeBytes"`
-	ReadyAt   *int64 `json:"readyAt"`
-	ExpiresAt *int64 `json:"expiresAt"`
+	ID            string `json:"id"`
+	OrbID         string `json:"orbId"`
+	State         string `json:"state"`
+	SizeBytes     int64  `json:"sizeBytes"`
+	ReadyAt       *int64 `json:"readyAt"`
+	ExpiresAt     *int64 `json:"expiresAt"`
+	WorkspaceOnly int64  `json:"workspaceOnly"`
 }
 
 func (q *Queries) ListThreadArchives(ctx context.Context, ids string) ([]ListThreadArchivesRow, error) {
@@ -438,6 +493,7 @@ func (q *Queries) ListThreadArchives(ctx context.Context, ids string) ([]ListThr
 			&i.SizeBytes,
 			&i.ReadyAt,
 			&i.ExpiresAt,
+			&i.WorkspaceOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -525,7 +581,7 @@ SELECT CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.o
 FROM orbs o
 WHERE o.id = ?1 AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL
   AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-  AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+  AND o.sandbox_network IS NULL AND o.pool_state IS NULL
   AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
   AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
   AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
@@ -540,6 +596,22 @@ func (q *Queries) OrbReclaimAt(ctx context.Context, orbID string) (int64, error)
 	var last_activity int64
 	err := row.Scan(&last_activity)
 	return last_activity, err
+}
+
+const orbRestoredWorkspaceOnly = `-- name: OrbRestoredWorkspaceOnly :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
+    WHERE s.to_orb_id = CAST(?1 AS TEXT) AND s.kind = 'restore' AND s.stage = 'done'
+      AND COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1
+) AS INTEGER) AS workspace_only
+`
+
+// Whether an orb was restored from an old-format backup (see workspace_only above).
+func (q *Queries) OrbRestoredWorkspaceOnly(ctx context.Context, orbID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, orbRestoredWorkspaceOnly, orbID)
+	var workspace_only int64
+	err := row.Scan(&workspace_only)
+	return workspace_only, err
 }
 
 const orbWorkspaceHold = `-- name: OrbWorkspaceHold :one

@@ -78,6 +78,8 @@ const (
 	SwapFailExport           = "export_failed"
 	SwapFailImport           = "import_failed"
 	SwapFailQuota            = "quota_exceeded"
+	SwapFailIncomplete       = "incomplete"    // 来源有内容不能完整保存，或保存期间又有变化
+	SwapFailOrbdOutdated     = "orbd_outdated" // 来源 orb 的 orbd 太旧，也没能由控制面自带的代为保存
 	SwapFailUntrustedProfile = "untrusted_profile"
 	// SwapFailNoProvider：目标 provider 已停用或删除，恢复时也没有可用的默认 provider。
 	SwapFailNoProvider = "no_provider"
@@ -151,25 +153,28 @@ func (s *Service) SetHandOver(h ProfileHandOver) { s.handOver = h }
 // 未结束的搬迁（recoverSwaps），并开始周期性回收保留期已过的旧 orb（retainSweep）。
 // 须在 SetHandOver、SetWorkspaceArchives、SetReclaimer 之后、服务对外可用之前调用一次：续作可能直接走到改绑，改绑要用到
 // Profile 移交；对账可能为删盘窗口里暂持了消息的线程启动恢复，要用到归档服务。
-func (s *Service) StartSwaps() {
+//
+// 未结束的搬迁只读一次，关写入口与续作用同一批：分两次读时，关写入口那次失败、续作那次成功，已拍过快照的搬迁会在来源仍可写时
+// 继续，之后保存成功的内容就丢了。读不到时什么都不启动并返回错误，由调用方中止启动。
+func (s *Service) StartSwaps() error {
+	rows, err := s.st.Q.ListUnfinishedSwapOps(s.ctx)
+	if err != nil {
+		return fmt.Errorf("threads: 读取未完成的搬迁: %w", err)
+	}
 	// 同步做：服务开始受理请求之前，过了静止闸门的搬迁的来源就不能再写
-	s.holdSwapWrites()
+	s.holdSwapWrites(rows)
 	s.go_(func(ctx context.Context) {
 		// 对账先于续作：恢复的改绑（RebindArchivedThreadsCAS）要求归档上的全部线程都已解绑（orb_id IS NULL），仍指着
 		// 已删 orb 的线程会让续作的恢复以 threads_changed 失败；而已删的 orb 是终态，不会有搬迁需要线程继续指着它。
 		s.unbindDeletedOrbs(ctx)
-		s.recoverSwaps(ctx)
+		s.recoverSwaps(rows)
 	})
 	s.go_(s.retainLoop)
+	return nil
 }
 
 // holdSwapWrites 在启动时关上已过静止闸门、还没结束的搬迁的来源 orb 的写入口（重启前由 swapQuiesce 关上，只在内存里）。
-func (s *Service) holdSwapWrites() {
-	rows, err := s.st.Q.ListUnfinishedSwapOps(s.ctx)
-	if err != nil {
-		slog.Warn("threads: 读取未完成的搬迁失败", "err", err)
-		return
-	}
+func (s *Service) holdSwapWrites(rows []db.SwapOp) {
 	for _, op := range rows {
 		if from := deref(op.FromOrbID); from != "" && op.Kind != SwapKindRestore && op.Stage != SwapStageQuiesce {
 			s.orbs.CloseWrites(from)
@@ -680,12 +685,7 @@ func (s *Service) CancelSwap(ctx context.Context, orbID string) (OrbSwap, error)
 }
 
 // recoverSwaps 在启动时续作未结束的搬迁；不认识的 kind / stage（更新的版本写的）只告警、不改动。
-func (s *Service) recoverSwaps(ctx context.Context) {
-	rows, err := s.st.Q.ListUnfinishedSwapOps(ctx)
-	if err != nil {
-		slog.Warn("threads: 读取未完成的搬迁失败", "err", err)
-		return
-	}
+func (s *Service) recoverSwaps(rows []db.SwapOp) {
 	for _, op := range rows {
 		if !knownSwap(op.Kind, op.Stage) {
 			slog.Warn("threads: 跳过不认识的搬迁", "op", op.ID, "kind", op.Kind, "stage", op.Stage)
@@ -1259,7 +1259,7 @@ func (s *Service) rebound(ctx context.Context, to string, rows []db.Thread) {
 		t.unsynced = false
 		s.resetLiveLocked(t)
 		s.broadcastLiveResetLocked(t, true)
-		s.releaseHeldLocked(ctx, t)
+		_ = s.releaseHeldLocked(ctx, t) // 已记日志，仍暂持
 		if !s.recompute(ctx, t) {
 			s.publish(ctx, t.id)
 		}

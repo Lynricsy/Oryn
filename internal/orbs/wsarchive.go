@@ -1,28 +1,65 @@
 package orbs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 )
 
-// 工作区归档（M39，docs/plan-m39.md 第 4 节）：orbd 本机 API 三条路由的薄封装，经 Do 在 fs 流上流式调用。
+// 工作区归档（docs/protocol.md「工作区归档」）：orbd 本机 API 三条路由的薄封装，经 Do 在 fs 流上流式调用。
 // 只做特性检查、拼请求与解析应答；归档的落盘、加密与状态机在 internal/wsarchive。
 
 const (
-	// FeatureWorkspaceArchive 是 M39 orbd 的 hello 特性：本机 API 有 /workspace/export、/workspace/import、
-	// /workspace/inspect（沙箱只有后两条）。
-	FeatureWorkspaceArchive = "workspace-archive"
-	// WorkspaceManifestTrailer 是 GET /workspace/export 的 HTTP trailer：base64 的 manifest JSON（不含 treeEntries），
-	// 读完响应体后在 resp.Trailer 里；完整的一份是 tar 最后一个条目 manifest.json。
-	WorkspaceManifestTrailer = "X-Oryn-Archive-Manifest"
+	// FeatureWorkspaceArchive 是 orbd 完整保存与恢复工作区的 hello 特性。只含工作区的旧特性 workspace-archive 不算：那样的
+	// orbd 只报得出它收了什么，报不出漏了什么。
+	FeatureWorkspaceArchive = "workspace-archive-2"
+	// FeatureArchiveKeeper：这条 link 的对端是只做保存的临时 orbd（见 keeper.go）。
+	FeatureArchiveKeeper = "archive-keeper"
+	// WorkspaceErrorTrailer 是 GET /workspace/export 的 HTTP trailer：流中途失败的原因（base64 的 fsarchive.Failure）。
+	WorkspaceErrorTrailer = "X-Oryn-Archive-Error"
+	// WorkspaceBytesHeader 是 GET /workspace/export 的应答头：要保存的内容的字节数。
+	WorkspaceBytesHeader = "X-Oryn-Archive-Bytes"
 )
+
+// IncompleteError 表示来源有不能完整保存的内容，或开始保存之后又有变化。
+type IncompleteError struct{ Report apigen.WorkspaceArchiveReport }
+
+func (e *IncompleteError) Error() string {
+	if len(e.Report.Issues) == 0 {
+		return "the orb did not confirm that everything was saved"
+	}
+	is := e.Report.Issues[0]
+	msg := fmt.Sprintf("%s (%s)", is.Path, is.Reason)
+	if n := e.Report.IssueCount; n > 1 {
+		msg += fmt.Sprintf(" and %d more", n-1)
+	}
+	return msg
+}
+
+// ReadReport 解出 orbd 的完整性检查。只认自己支持的版本、且问题清单明确给出：缺字段不等于没有问题。
+func ReadReport(raw []byte) (apigen.WorkspaceArchiveReport, error) {
+	var rep apigen.WorkspaceArchiveReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return rep, fmt.Errorf("workspace report: %w", err)
+	}
+	if rep.Version != fsarchive.Version || rep.Issues == nil {
+		return rep, &IncompleteError{}
+	}
+	if rep.IssueCount > 0 || len(rep.Issues) > 0 {
+		return rep, &IncompleteError{Report: rep}
+	}
+	return rep, nil
+}
 
 // OrbdError 是 orbd 本机 API 的非 2xx 应答（{code, message}；读不出时 Code 为 "failed"）。
 type OrbdError struct {
@@ -58,31 +95,27 @@ func (s *Service) requireFeature(orbID, feature string) error {
 	return nil
 }
 
-func workspaceQuery(threads []string, entries bool) string {
-	q := url.Values{}
-	for _, id := range threads {
-		q.Add("thread", id)
-	}
-	if entries {
-		q.Set("entries", "1")
-	}
-	return q.Encode()
-}
-
 // WorkspaceExport 发 GET /workspace/export?thread=…，返回 200 的流式应答（application/x-tar；调用方读完并关闭响应体，
-// 之后 resp.Trailer 里有 WorkspaceManifestTrailer）。非 2xx 返回 *OrbdError。orbd 打包中途出错时会中止连接，
-// 读响应体得到错误而不是 EOF。
+// 之后 resp.Trailer 里有 WorkspaceErrorTrailer 就是中途失败了）。来源有不能完整保存的内容时返回 *IncompleteError，
+// 其它非 2xx 返回 *OrbdError。
 func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error) {
-	if err := s.requireFeature(orbID, FeatureWorkspaceArchive); err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/workspace/export?"+workspaceQuery(threads, false), nil)
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodGet, "/workspace/export?"+url.Values{"thread": threads}.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.Do(ctx, orbID, req)
-	if err != nil {
-		return nil, err
+	if resp.StatusCode == http.StatusConflict {
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return nil, err
+		}
+		if _, err = ReadReport(raw); err != nil {
+			var inc *IncompleteError
+			if errors.As(err, &inc) && len(inc.Report.Issues) > 0 {
+				return nil, err
+			}
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, orbdStatusError(resp)
@@ -90,20 +123,45 @@ func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []s
 	return resp, nil
 }
 
-// WorkspaceImport 把 tar 流 body 经 PUT /workspace/import 流给 orb（分块传输，长度未知）。body 读出错误时请求中止，
-// orbd 把截断的流当 400 处理、不动目标；此时返回的是传输错误，调用方应以自己记下的读取错误为准。
-func (s *Service) WorkspaceImport(ctx context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
-	var res apigen.WorkspaceImportResult
-	if err := s.requireFeature(orbID, FeatureWorkspaceArchive); err != nil {
-		return res, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "/workspace/import", body)
+// WorkspaceUnchanged 发 POST /workspace/export/check：上次导出开始之后来源没有变化时返回 nil，有变化或不能确认时返回
+// *IncompleteError。
+func (s *Service) WorkspaceUnchanged(ctx context.Context, orbID string) error {
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodPost, "/workspace/export/check", nil)
 	if err != nil {
-		return res, err
+		return err
 	}
-	req.ContentLength = -1
-	req.Header.Set("Content-Type", "application/x-tar")
-	resp, err := s.Do(ctx, orbID, req)
+	if resp.StatusCode/100 != 2 {
+		return orbdStatusError(resp)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	_, err = ReadReport(raw)
+	return err
+}
+
+func (s *Service) workspaceCall(ctx context.Context, orbID, method, path string, body io.Reader) (*http.Response, error) {
+	if err := s.requireFeature(orbID, FeatureWorkspaceArchive); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.ContentLength = -1
+		req.Header.Set("Content-Type", "application/x-tar")
+	}
+	return s.Do(ctx, orbID, req)
+}
+
+// WorkspaceImport 把版本为 version 的归档经 PUT /workspace/import 流给 orb（分块传输，长度未知）。body 读出错误时请求中止，
+// 此时返回的是传输错误，调用方应以自己记下的读取错误为准。目标可能留下写了一半的内容，由调用方删掉那台 orb。
+func (s *Service) WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error) {
+	var res apigen.WorkspaceImportResult
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodPut, "/workspace/import?version="+strconv.Itoa(version), body)
 	if err != nil {
 		return res, err
 	}
@@ -115,28 +173,4 @@ func (s *Service) WorkspaceImport(ctx context.Context, orbID string, body io.Rea
 		return res, fmt.Errorf("workspace/import on orb %s: decode result: %w", orbID, err)
 	}
 	return res, nil
-}
-
-// WorkspaceInspect 发 GET /workspace/inspect?thread=…[&entries=1]：entries 为真时结果带 treeEntries（逐项清单）。
-func (s *Service) WorkspaceInspect(ctx context.Context, orbID string, threads []string, entries bool) (apigen.WorkspaceInspect, error) {
-	var ins apigen.WorkspaceInspect
-	if err := s.requireFeature(orbID, FeatureWorkspaceArchive); err != nil {
-		return ins, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/workspace/inspect?"+workspaceQuery(threads, entries), nil)
-	if err != nil {
-		return ins, err
-	}
-	resp, err := s.Do(ctx, orbID, req)
-	if err != nil {
-		return ins, err
-	}
-	if resp.StatusCode/100 != 2 {
-		return ins, orbdStatusError(resp)
-	}
-	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(&ins); err != nil {
-		return ins, fmt.Errorf("workspace/inspect on orb %s: decode result: %w", orbID, err)
-	}
-	return ins, nil
 }

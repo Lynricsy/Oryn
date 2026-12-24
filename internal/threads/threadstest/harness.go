@@ -115,6 +115,9 @@ type Orbs struct {
 	// importErr / exportErr 非 nil 时 WorkspaceImport / WorkspaceExport 返回它；setupChanged 是导入结果的 setupInputsChanged
 	// （M39，FailImport / FailExport / SetupChanged）。
 	importErr, exportErr error
+	// changedErr / readyErr 非 nil 时 WorkspaceUnchanged / ReadyForArchive 返回它；exportVersion 非 0 时是导出的 manifest 版本。
+	changedErr, readyErr error
+	exportVersion        int
 	setupChanged         bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string

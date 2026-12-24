@@ -13,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 // followUp 发一条消息，不论线程在不在回合里（同网页发送：带幂等键，未送达时能跨控制面重启保留）。
@@ -197,4 +198,65 @@ func TestDeleteWindowKeepsMessages(t *testing.T) {
 	w.deliveredInOrder(a, "msg-one", "msg-two", "msg-three")
 	w.notReturned(a)
 	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 没收到 ctl")
+}
+
+// endingOrbs 在更换失败已落库、暂持的消息还没放出时停住（收尾先开写入口，再放消息）。
+type endingOrbs struct {
+	*threadstest.Orbs
+	reached, resume chan struct{}
+}
+
+func (o *endingOrbs) OpenWrites(orbID string, moved bool) {
+	close(o.reached)
+	<-o.resume
+	o.Orbs.OpenWrites(orbID, moved)
+}
+
+// 更换失败已落库、暂持的消息还没放出时发来的消息：排在暂持的后面，各执行一次。
+func TestSwapFailedNewMessageKeepsOrder(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.s.Close()
+	e.o.Rebind()
+	require.NoError(t, e.o.Relink(x))
+	o := &endingOrbs{Orbs: e.o, reached: make(chan struct{}), resume: make(chan struct{})}
+	e.s = threads.New(e.cfg, e.st, o)
+	e.s.SetHandOver(e.ho)
+	require.NoError(t, e.s.StartSwaps())
+	t.Cleanup(e.s.Close)
+
+	e.o.FailSnapshots(errors.New("no space"))
+	e.o.GateSnapshots(true)
+	e.swap(x, "large")
+	e.snapshotting()
+	e.followUp(a, "msg-one")
+	e.o.GateSnapshots(false)
+	<-o.reached
+	e.followUp(a, "msg-two")
+	close(o.resume)
+	e.deliveredInOrder(a, "msg-one", "msg-two")
+}
+
+// 更换结束时暂持的消息没放出来（写库失败）：写库恢复后，下一条消息先带出它们，不用等控制面重启。
+func TestSwapHeldReleasedByNextMessage(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.o.FailSnapshots(errors.New("no space"))
+	e.o.GateSnapshots(true)
+	v := e.swap(x, "large")
+	e.snapshotting()
+	e.followUp(a, "msg-one")
+	_, err := e.st.DB.ExecContext(e.ctx, `CREATE TRIGGER no_release BEFORE UPDATE OF startup_frames ON threads BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	require.NoError(t, err)
+	e.o.GateSnapshots(false)
+	require.Equal(t, threads.SwapStageFailed, e.waitFinished(v.ID).Stage)
+	f, _ := json.Marshal(map[string]string{"type": "prompt", "message": "refused"})
+	require.Error(t, e.s.CommandKeyed(e.ctx, a, "key-refused", f, nil), "更早的消息放不出来时不受理新的，免得越过它们")
+	_, err = e.st.DB.ExecContext(e.ctx, `DROP TRIGGER no_release`)
+	require.NoError(t, err)
+	e.followUp(a, "msg-two")
+	e.deliveredInOrder(a, "msg-one", "msg-two")
+	assert.Zero(t, e.userMessages(a, "refused"))
 }

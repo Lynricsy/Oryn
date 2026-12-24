@@ -417,6 +417,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						})}
 						{ws.expiresAt !== undefined &&
 							` ${t("envBanner.savedExpires", { time: formatShortDateTime(ws.expiresAt) })}`}
+						{ws.workspaceOnly && ` ${t("envBanner.savedWorkspaceOnly")}`}
 					</span>
 				}
 				actions={restore(t("envBanner.restoreNow"))}
