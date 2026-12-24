@@ -39,7 +39,7 @@ func TestOrbWorkspaceArchiveMigration(t *testing.T) {
 	assert.Equal(t, 1, col())
 	candidates := func() []db.ListReclaimCandidatesRow {
 		t.Helper()
-		rows, err := s.Q.ListReclaimCandidates(ctx, 100)
+		rows, err := s.Q.ListReclaimCandidates(ctx, db.ListReclaimCandidatesParams{Before: 100})
 		require.NoError(t, err)
 		return rows
 	}

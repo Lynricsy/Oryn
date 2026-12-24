@@ -17,7 +17,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -59,6 +58,8 @@ const (
 
 	// CodeQuotaExceeded：备份总量已到上限（导出前），或加上本次导出会超过上限（导出后，文件随即删除）。
 	CodeQuotaExceeded = "quota_exceeded"
+	// CodeDiskFull：存下这份备份，数据盘的可用空间就低于留空下限了（数据库也在这块盘上，写满会让控制面停摆）。
+	CodeDiskFull = "disk_full"
 	// CodeExportFailed：导出流出错、被取消、内容不合格式，或写盘失败。
 	CodeExportFailed = "export_failed"
 	// CodeIncomplete：orb 里有不能完整保存的内容，或开始保存之后又有变化；details 记着哪些、为什么。
@@ -94,6 +95,8 @@ var (
 	ErrState = errors.New("wsarchive: archive is not in a usable state")
 	// ErrQuotaExceeded 表示备份总量上限不允许这次导出（行已置 failed(quota_exceeded)）。
 	ErrQuotaExceeded = errors.New("wsarchive: workspace archive store is over its total cap")
+	// ErrDiskFull 表示数据盘放不下这次导出（行已置 failed(disk_full)）。
+	ErrDiskFull = errors.New("wsarchive: not enough free space on the data disk")
 	// ErrAborted 表示导出期间归档已被别处结束（Fail / Release），这次导出的文件已删除。
 	ErrAborted = errors.New("wsarchive: archive was ended while exporting")
 	// ErrCorrupt 表示归档文件解密失败（被截断、篡改）或明文 sha256 与记录不符；目标 orb 上的导入不可信。
@@ -103,6 +106,7 @@ var (
 // Orbs 是本包需要的 orbd 调用（*orbs.Service，见 internal/orbs/wsarchive.go）。
 type Orbs interface {
 	WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error)
+	WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error)
 	WorkspaceUnchanged(ctx context.Context, orbID string) error
 	WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error)
 }
@@ -118,6 +122,8 @@ type Config struct {
 	// MaxTotalBytes 返回备份总量上限（0 = 不限；nil = 不限）。服务器装配为
 	// opsconf.Conf.Current().Workspace.ArchiveMaxTotalBytes()，每次判定时读取，运维参数改动即时生效。
 	MaxTotalBytes func() int64
+	// DiskLeft 返回数据盘在留空下限之上还能用多少字节（≤ 0 = 不能再写；nil = 不检查）。
+	DiskLeft func() (int64, error)
 	// Tick 是回收对账周期（缺省 60s）；WakeTimeout 是维护唤醒等 orb 可用的上限（缺省 10m）；RetryAfter 是回收失败的 orb
 	// 多久之后再试（缺省 24h）。
 	Tick        time.Duration
@@ -179,11 +185,10 @@ type Service struct {
 	probes    Probes
 	ws        atomic.Pointer[config.Workspace]
 	retention atomic.Int64
-	// rmu 保护进行中的回收（jobs：orb → 任务）、失败后的重试时刻与写行之前的跳过记录。
-	rmu     sync.Mutex
-	jobs    map[string]*reclaimJob
-	retryAt map[string]time.Time
-	skips   []Failure
+	// rmu 保护进行中的回收（jobs：orb → 任务）与写行之前的跳过记录。
+	rmu   sync.Mutex
+	jobs  map[string]*reclaimJob
+	skips []Failure
 }
 
 // New 创建归档服务并确保归档目录存在。启动时先调用 Recover，再接受导出。
@@ -206,7 +211,7 @@ func New(cfg Config, st *store.Store, o Orbs) (*Service, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("wsarchive: %w", err)
 	}
-	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}, retryAt: map[string]time.Time{}}
+	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}}
 	s.retention.Store(-1)
 	return s, nil
 }
@@ -323,7 +328,7 @@ func (s *Service) Begin(ctx context.Context, orbID, purpose string) (db.Workspac
 // fsync → rename 到 <id>.oss → fsync 目录 → 行写大小、sha256 与 manifest 并推进（reclaim → verifying，transfer → ready）。
 //
 // 总量上限（Config.MaxTotalBytes）：开始前已到上限、写盘中超出剩余额度、或提交时加上本次超过上限 → failed(quota_exceeded)、
-// 返回 ErrQuotaExceeded。有内容不能完整保存 → failed(incomplete)、返回 *orbs.IncompleteError。其余失败（含 ctx 取消）→
+// 返回 ErrQuotaExceeded；数据盘放不下 → failed(disk_full)、返回 ErrDiskFull。有内容不能完整保存 → failed(incomplete)、返回 *orbs.IncompleteError。其余失败（含 ctx 取消）→
 // failed(export_failed)。失败与中止都不留临时文件或归档文件。
 // 期间行被别处结束（Fail / Release）→ 删文件、返回 ErrAborted。
 func (s *Service) Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error) {
@@ -424,8 +429,18 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	}
 	defer resp.Body.Close()
 	need, _ := strconv.ParseInt(resp.Header.Get(orbs.WorkspaceBytesHeader), 10, 64)
-	if budget >= 0 && need > budget {
-		return nil, "", 0, &quotaError{need: need, left: budget}
+	over := &quotaError{need: need, left: budget, err: ErrQuotaExceeded}
+	if s.cfg.DiskLeft != nil {
+		left, err := s.cfg.DiskLeft()
+		if err != nil {
+			return nil, "", 0, err
+		}
+		if budget < 0 || left < budget {
+			over = &quotaError{need: need, left: max(left, 0), err: ErrDiskFull}
+		}
+	}
+	if over.left >= 0 && need > over.left {
+		return nil, "", 0, over
 	}
 
 	tmpName := s.tmpPath(a.ID)
@@ -441,7 +456,7 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 			removeQuiet(tmpName)
 		}
 	}()
-	cw := &capWriter{w: tmp, left: budget}
+	cw := &capWriter{w: tmp, left: over.left, err: over}
 	sealer, err := s.cfg.Box.SealStream(cw, aad(a.ID))
 	if err != nil {
 		return nil, "", 0, err
@@ -451,17 +466,20 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	_, err = io.Copy(io.MultiWriter(h, sealer, tp), resp.Body)
 	full, terr := tp.finish(err)
 	if err == nil {
-		// orbd 中途失败时把原因放在 trailer 里；没有原因而流不完整的由 tar 解析发现
-		if err = exportFailure(resp.Trailer.Get(orbs.WorkspaceErrorTrailer)); err == nil {
-			err = terr
-		}
+		err = terr
 	}
 	if err != nil {
 		if cw.over {
-			return nil, "", 0, &quotaError{need: need, left: budget}
+			return nil, "", 0, over
 		}
 		if ctx.Err() != nil {
 			return nil, "", 0, fmt.Errorf("export from orb %s interrupted: %w", a.OrbID, ctx.Err())
+		}
+		// 流断了或不完整：换成 orbd 记下的原因，才说得出是哪个文件。问不到就用读到的错误
+		if failure, ferr := s.o.WorkspaceExportFailure(ctx, a.OrbID); ferr != nil {
+			slog.Warn("读取导出失败的原因失败", "archive", a.ID, "orb", a.OrbID, "err", ferr)
+		} else if failure != nil {
+			err = failure
 		}
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
@@ -471,7 +489,7 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	}
 	if err := sealer.Close(); err != nil {
 		if cw.over {
-			return nil, "", 0, &quotaError{need: need, left: budget}
+			return nil, "", 0, over
 		}
 		return nil, "", 0, err
 	}
@@ -493,34 +511,16 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 }
 
 // quotaError 是放不下的一次保存。
-type quotaError struct{ need, left int64 }
+type quotaError struct {
+	need, left int64
+	err        error // ErrQuotaExceeded 或 ErrDiskFull
+}
 
 func (e *quotaError) Error() string {
-	return fmt.Sprintf("%v: %d bytes to save, %d left", ErrQuotaExceeded, e.need, e.left)
+	return fmt.Sprintf("%v: %d bytes to save, %d left", e.err, e.need, e.left)
 }
 
-func (e *quotaError) Unwrap() error { return ErrQuotaExceeded }
-
-// exportFailure 解出 export 的 trailer：保存途中变化或读不了的内容还原成 *orbs.IncompleteError。
-func exportFailure(trailer string) error {
-	if trailer == "" {
-		return nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(trailer)
-	f := &fsarchive.Failure{}
-	if err == nil {
-		err = json.Unmarshal(raw, f)
-	}
-	if err != nil {
-		return fmt.Errorf("export error trailer: %w", err)
-	}
-	if f.Issue == nil {
-		return f
-	}
-	return &orbs.IncompleteError{Report: apigen.WorkspaceArchiveReport{
-		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
-	}}
-}
+func (e *quotaError) Unwrap() error { return e.err }
 
 // checkManifest 校验 tar 末尾的 manifest.json：它证明内容完整（fsarchive.Complete），线程集合与请求相同。返回要存进行里的 JSON。
 func checkManifest(full []byte, threads []string) ([]byte, error) {
@@ -551,6 +551,8 @@ func failureCode(err error, def string) string {
 	switch {
 	case errors.Is(err, ErrQuotaExceeded):
 		return CodeQuotaExceeded
+	case errors.Is(err, ErrDiskFull):
+		return CodeDiskFull
 	case errors.Is(err, orbs.ErrOrbdOutdated):
 		return CodeOrbdOutdated
 	case errors.As(err, &inc):
@@ -816,13 +818,14 @@ type capWriter struct {
 	w    io.Writer
 	n    int64
 	left int64
+	err  error // 超出时返回的原因
 	over bool
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	if c.left >= 0 && c.n+int64(len(p)) > c.left {
 		c.over = true
-		return 0, ErrQuotaExceeded
+		return 0, c.err
 	}
 	n, err := c.w.Write(p)
 	c.n += int64(n)

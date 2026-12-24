@@ -2293,6 +2293,37 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SubagentSteerList' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/subagents/{subagentId}/steers/{key}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - name: subagentId
+        in: path
+        required: true
+        schema: { type: string, maxLength: 200 }
+      - name: key
+        in: path
+        required: true
+        description: 插话的 `key`
+        schema: { type: string, maxLength: 200 }
+    delete:
+      tags: [threads]
+      operationId: closeSubagentSteer
+      summary: 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+      description: >-
+        先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。
+        已经处理过、不存在 → 404 `steer_not_found`；已经送达子 agent → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+      parameters:
+        - name: restore
+          in: query
+          required: true
+          schema: { type: boolean }
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '204': { description: 已处理 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/refs/resolve:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -15786,12 +15817,12 @@ components:
         archiveId:
           allOf:
             - $ref: '#/components/schemas/WorkspaceArchiveId'
-          description: 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略
+          description: 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`disk_full`、`no_sandbox`）时省略
         purpose: { $ref: '#/components/schemas/WorkspaceArchivePurpose' }
         errorCode:
           type: string
           description: |
-            `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+            `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
             `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
             控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
             `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -21737,18 +21768,26 @@ components:
           items: { $ref: '#/components/schemas/WithheldAttachment' }
     WithheldRecall:
       type: object
-      description: 一条带着没有遮住的图、已经交给 agent 的消息
-      required: [key, status, message, images, createdAt]
+      description: |
+        一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+        消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
+      required: [key, status, message, images, inline, createdAt]
       properties:
         key: { type: string }
         status:
           type: string
-          enum: [pending, read, unknown]
-          x-enum-varnames: [RecallStatusPending, RecallStatusRead, RecallStatusUnknown]
-          description: 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+          enum: [pending, read, unknown, copy]
+          x-enum-varnames: [RecallStatusPending, RecallStatusRead, RecallStatusUnknown, RecallStatusCopy]
+          description: 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
         subagentId: { type: string, description: 收下它的子 agent；缺省是主 agent }
         message: { type: string, description: 正文开头，不含附件块 }
         images: { type: array, items: { type: string }, description: 没有遮住的图片的文件名 }
+        inline: { type: boolean, description: 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图 }
+        copy:
+          type: string
+          enum: [deleted, clearing, left]
+          x-enum-varnames: [RecallCopyDeleted, RecallCopyClearing, RecallCopyLeft]
+          description: 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
         createdAt: { type: integer, format: int64 }
     SubagentSteer:
       type: object
@@ -22522,7 +22561,7 @@ components:
             `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
             `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
             M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-            `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+            `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下，`transfer`）、
             `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
             `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
         error:
@@ -27098,6 +27137,12 @@ components:
         instanceId:
           type: string
           description: 本进程实例的随机 id
+        replacesInstanceIds:
+          type: array
+          items: { type: string }
+          description: |
+            同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+            不能确定时缺省，由任务的认领租约到期后重排。
         driver: { $ref: '#/components/schemas/ProviderDriver' }
         version: { type: string }
         capabilities: { $ref: '#/components/schemas/ProviderCapabilities' }

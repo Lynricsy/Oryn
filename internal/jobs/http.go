@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,14 @@ func (q *Queue) Hello(w http.ResponseWriter, r *http.Request) {
 	now := q.nowMs()
 	lease := now + ProviderLease.Milliseconds()
 	inst := req.InstanceID
+	replaced := slices.DeleteFunc(req.ReplacesInstanceIds, func(id string) bool { return id == "" || id == inst })
+	for i := range replaced {
+		// 这些实例的进程已经结束：不必等它们的 45 秒租约到期
+		if err := q.st.Q.ClearProviderLease(r.Context(), db.ClearProviderLeaseParams{ID: p.ID, InstanceID: &replaced[i]}); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	}
 	// 租约检查与写入是同一条条件 UPDATE：并发的两个 hello 只有一个能拿到租约。
 	n, err := q.st.Q.AcquireProviderHello(r.Context(), db.AcquireProviderHelloParams{
 		Driver: string(req.Driver), Version: req.Version, Capabilities: string(caps), OrbTypes: string(typesJSON),
@@ -83,6 +92,12 @@ func (q *Queue) Hello(w http.ResponseWriter, r *http.Request) {
 	if n == 0 {
 		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
 		return
+	}
+	for _, id := range replaced {
+		if err := q.ReleaseClaims(r.Context(), p.ID, id); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error()) // provider 会带着同样的申报重试
+			return
+		}
 	}
 	slog.Info("provider 上线", "provider", p.Name, "instance", req.InstanceID, "driver", req.Driver, "version", req.Version)
 	writeJSON(w, http.StatusOK, apigen.ProviderHelloResponse{ProviderID: p.ID, LeaseSeconds: int(ProviderLease / time.Second)})
@@ -120,7 +135,11 @@ func (q *Queue) ClaimHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
 		return
 	}
-	job, found, err := q.Claim(r.Context(), p.ID, deref(req.ClaimKey), time.Duration(req.WaitSeconds)*time.Second)
+	key := deref(req.ClaimKey)
+	if key != "" {
+		key = claimKeyOf(req.InstanceID, key)
+	}
+	job, found, err := q.Claim(r.Context(), p.ID, key, time.Duration(req.WaitSeconds)*time.Second)
 	if err != nil {
 		if r.Context().Err() == nil {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())

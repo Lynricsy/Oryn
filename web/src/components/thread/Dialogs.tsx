@@ -116,7 +116,11 @@ import { SessionReport } from "./reports/SessionReport";
 import { ToolsReport } from "./reports/ToolsReport";
 import { UsageReport } from "./reports/UsageReport";
 import { applyLeafSwitchDraft } from "./rewind";
-import { SubagentSteers, subagentSteersKey } from "./SubagentSteers";
+import {
+	type SteersContext,
+	SubagentSteers,
+	subagentSteersKey,
+} from "./SubagentSteers";
 import { SwapOrbDialog } from "./SwapOrbDialog";
 import { useSubagentSnapshots } from "./subagent-snapshots";
 import { useOrbOf } from "./ThreadHeader";
@@ -764,6 +768,14 @@ export function useSubagentSession(
 				client.getQueryData<SubagentTranscript>(queryKey),
 			),
 	});
+	/** 同名的别的存档（较早的一次运行）里的消息：发给这个 id 的插话读没读到要一起看。 */
+	const earlier = useMemo(
+		() =>
+			files
+				.filter((f) => f.id === id && f.file !== savedFile)
+				.flatMap((f) => subagentMessages(entries, f.file)),
+		[entries, files, id, savedFile],
+	);
 	const [error, setError] = useState<unknown>(null);
 	const remote = msgs.data?.messages;
 	const messages = useMemo(
@@ -800,12 +812,22 @@ export function useSubagentSession(
 		: self
 			? subagentVisualState(self.row)
 			: "unknown";
+	const steers = useMemo((): SteersContext | null => {
+		// 转录还没取到、打开的是较早的存档：说不出读没读到
+		if (!current || (local.length === 0 && !msgs.isSuccess)) return null;
+		const running = state === "running" || state === "pending";
+		return {
+			phase: running ? "running" : queryable ? "ended" : "offline",
+			messages: [...earlier, ...messages],
+		};
+	}, [current, local, msgs.isSuccess, state, queryable, earlier, messages]);
 	return {
 		entries,
 		self,
 		parent,
 		children,
 		savedFile,
+		steers,
 		sub,
 		controllable,
 		/** 已入库的消息（有就不向 agent 拉取）。 */
@@ -857,6 +879,7 @@ export function SubagentDialog({
 		state,
 		modelRole,
 		model,
+		steers,
 	} = useSubagentSession(threadId, id, file);
 	const [steer, setSteer] = useState("");
 	const ctx: TranscriptContextValue = useMemo(() => {
@@ -1011,12 +1034,7 @@ export function SubagentDialog({
 			}
 			footer={
 				<div className="flex w-full flex-col gap-2">
-					<SubagentSteers
-						threadId={threadId}
-						id={id}
-						running={controllable && state === "running"}
-						messages={messages}
-					/>
+					<SubagentSteers threadId={threadId} id={id} steers={steers} />
 					<ErrorText error={error} />
 					<div className="flex w-full flex-wrap items-center gap-2">
 						<form

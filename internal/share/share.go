@@ -50,7 +50,7 @@ type Hub interface {
 type Attachments interface {
 	Get(ctx context.Context, id string) (db.Attachment, error)
 	Open(ctx context.Context, id string) (*os.File, db.Attachment, error)
-	Upload(ctx context.Context, name, threadID string, r io.Reader) (db.Attachment, error)
+	UploadCopy(ctx context.Context, name, threadID string, r io.Reader, record func(q *db.Queries, a db.Attachment) error) (db.Attachment, error)
 }
 
 // OrbFiles 是经 orb link 访问 orbd 本机 API 的通道（*orbs.Service 实现）。

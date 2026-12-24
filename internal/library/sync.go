@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 文件库与 orb 之间的字节搬运（M13 计划 4.3 / 4.4 / 4.6）：
@@ -58,6 +59,8 @@ type Syncer struct {
 	hosts map[string]*hostSync
 	// runSync 执行一轮同步（默认 syncOnce，测试可注入）。
 	runSync func(ctx context.Context, orbID string) error
+	// afterManifest 是用例的暂停点：取了清单、还没发给宿主。
+	afterManifest func()
 
 	fmu     sync.Mutex
 	fetches map[string]*fetchWait
@@ -117,14 +120,14 @@ func (y *Syncer) Run(ctx context.Context) {
 
 // manifest 返回助手可读的全部文件：共享文件，以及属于某个对话的文件（含已上传、尚未随消息发送的）；不可发送的（T28）除外，
 // 宿主上已有的副本随这次同步删掉。
-func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
+func (y *Syncer) manifest(ctx context.Context) (files []File, withheld []string, err error) {
 	all, err := y.lib.List(ctx, Filter{IncludeUnbound: true})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	withheld, err := y.lib.st.Q.ListWithheldLibraryFiles(ctx)
+	withheld, err = y.lib.st.Q.ListWithheldLibraryFiles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := all[:0]
 	for _, f := range all {
@@ -132,7 +135,7 @@ func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out, withheld, nil
 }
 
 // hostSync 是一个宿主的同步状态（Syncer.smu 保护）：请求按编号合并，同一时刻只有一轮在跑。
@@ -207,15 +210,56 @@ func (y *Syncer) runHost(orbID string, h *hostSync) {
 	}
 }
 
-// syncOnce 是一轮同步：读取当前清单发给宿主，再推送它回报缺失的文件。
+// syncOnce 是一轮同步：读取当前清单发给宿主，再推送它回报缺失的文件。清单里的文件在途中变成不可发送的，按新清单再来一遍删掉它。
 func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	ctl, ok := y.links.Ctl(orbID)
 	if !ok {
 		return nil
 	}
-	files, err := y.manifest(ctx)
+	for {
+		files, withheld, err := y.manifest(ctx)
+		if err != nil {
+			return err
+		}
+		err = y.syncFiles(ctx, ctl, orbID, files, withheld)
+		now, werr := y.lib.st.Q.ListWithheldLibraryFiles(ctx)
+		if werr != nil {
+			return errors.Join(err, werr)
+		}
+		if ctx.Err() != nil || !slices.ContainsFunc(files, func(f File) bool { return slices.Contains(now, f.ID) }) {
+			return err
+		}
+		if err != nil {
+			slog.Warn("library: 同步途中有文件变成不可发送，重新同步", "orb", orbID, "err", err)
+			if _, ok := y.links.Ctl(orbID); !ok {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(syncDebounce):
+			}
+		}
+	}
+}
+
+// syncFiles 把宿主上的文件变成 files；withheld 是清单以外、不可发送的，宿主答复之后才记成已删除。
+func (y *Syncer) syncFiles(ctx context.Context, ctl *link.Ctl, orbID string, files []File, withheld []string) error {
+	if y.afterManifest != nil {
+		y.afterManifest()
+	}
+	// 这份清单要写回宿主的不再算已删除。按清单而不是此刻的记录判断：取了清单之后又打码的，宿主上可能还有
+	gone, err := y.lib.st.Q.ListHostCopies(ctx, orbID)
 	if err != nil {
 		return err
+	}
+	for _, id := range gone {
+		if slices.Contains(withheld, id) {
+			continue
+		}
+		if err := y.lib.st.Q.DeleteHostCopy(ctx, db.DeleteHostCopyParams{OrbID: orbID, Ref: id}); err != nil {
+			return err
+		}
 	}
 	byPath := make(map[string]File, len(files))
 	params := apigen.LinkCtlLibrarySyncParams{Files: make([]apigen.LinkCtlLibrarySyncFile, 0, len(files))}
@@ -228,10 +272,19 @@ func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	if err := ctl.Call(ctx, string(apigen.MethodLibrarySync), params, &res); err != nil {
 		return fmt.Errorf("library.sync: %w", err)
 	}
+	for _, id := range withheld { // 宿主答复之前已经删掉清单以外的
+		if err := y.lib.st.Q.SetHostCopyState(ctx, db.SetHostCopyStateParams{OrbID: orbID, Ref: id, State: 2}); err != nil {
+			return err
+		}
+	}
 	var errs []error
 	for _, p := range res.Missing {
 		f, ok := byPath[p]
 		if !ok {
+			continue
+		}
+		if held, err := y.lib.st.Q.ListWithheldAmong(ctx, []string{f.ID}); err != nil || len(held) > 0 {
+			errs = append(errs, err) // 取了清单之后又打了码：不再写过去
 			continue
 		}
 		if err := y.push(ctx, orbID, f); err != nil {

@@ -200,6 +200,39 @@ func (e *env) listingExcept(orbID, p string) map[string]string {
 	return out
 }
 
+// 打包到一半文件变了：不删，说得出是哪个文件，路径再长也一样。原因曾放在应答的尾部头里，超过 4 KB 时 Go 的客户端只报
+// 「suspiciously long trailer」。
+func TestReclaimChangedDuringExportKept(t *testing.T) {
+	e := newReclaimEnv(t)
+	data := filepath.Join(e.homes[srcOrb], "workspace", "data")
+	writeFile(t, filepath.Join(data, "a.bin"), strings.Repeat("x", 16<<20), 0o644) // 排在前面，让流停在它里面
+	victim := filepath.Join(data, strings.Repeat(strings.Repeat("d", 200)+"/", 16), "app.db")
+	writeFile(t, victim, "before", 0o644)
+	e.o.wrapExport = func(r io.ReadCloser) io.ReadCloser {
+		return &onFirstRead{ReadCloser: r, fn: func() { writeFile(t, victim, "changed while saving", 0o644) }}
+	}
+	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	e.kept(srcOrb)
+	b := e.blocked()
+	assert.Equal(t, CodeIncomplete, b.ErrorCode)
+	assert.Equal(t, []apigen.WorkspaceArchiveIssue{{Path: victim, Reason: fsarchive.ReasonChanged}}, b.Issues)
+}
+
+// onFirstRead 在第一次读之后调用一次 fn。
+type onFirstRead struct {
+	io.ReadCloser
+	fn func()
+}
+
+func (r *onFirstRead) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if r.fn != nil {
+		r.fn()
+		r.fn = nil
+	}
+	return n, err
+}
+
 // 导出之后、删除之前来源又变了（环境里还有程序在写）：不删，变化还在原 orb 里。
 func TestReclaimChangedAfterExportKept(t *testing.T) {
 	e := newReclaimEnv(t)

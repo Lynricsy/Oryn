@@ -26,7 +26,7 @@
 
 |分区|规格位置|说明|
 |---|---|---|
-|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`|
+|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`。认领带 `claimKey`：没收到应答时用同一个标识再来，拿回同一次认领。`hello` 的 `replacesInstanceIds` 是已确定进程结束的前任实例，控制面立即收回其租约并重排它没做完的任务；迟到的完成回报因 `claimGen` 不符回 409|
 |C2 orb link|`/orb/v1/link`；`LinkStreamHeader`（按 `t` 判别：`ctl / agent / egress / blob / fs / portal / desk / library`；`library` 自 M13，见「M13：全局助手文件库进协调宿主」）；`LinkCtlRequest / LinkCtlResponse / LinkCtlNotification`；`LinkCtlMethod`；`LinkCtl<Method>Params / Result`|`fs.copyTree`、`fs.move`、`shutdown`、`portal.configure` 共用 `LinkCtlOkResult`；`resume.run` 的 params / result 与 `setup.run` 相同|
 |C3 REST|`/api/v1/...` 全部端点|列表统一包一层对象（`{threads}`、`{orbs}`…）|
 |C3 WebSocket|`/api/v1/ws?ticket=`；`WsClientMessage`、`WsServerMessage`（按 `type` 判别）；`AgentLiveState`|Go：`msg.ValueByDiscriminator()` 后类型分派；构造用 `FromWsServerXxx` 自动带 `type`|
@@ -91,6 +91,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`POST /api/v1/attachments`|`uploadAttachment`|`name`(必填), `threadId?`；体 `application/octet-stream`|`201 Attachment`|
 |`GET /api/v1/threads/{id}/attachments`|`listThreadAttachments`|—|`AttachmentList{attachments[]}`|
 |`GET /api/v1/threads/{id}/subagents/{subagentId}/steers`|`listSubagentSteers`|主人给这个子 agent 发过的插话；读没读到以它的转录为准|`SubagentSteerList{steers[]{key, message, images, createdAt, redacted}}`|
+|`DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key}?restore=`|`closeSubagentSteer`|子 agent 没读到就结束了的插话：`restore=true` 把正文与没有被禁的附件作为冲突副本放到主对话输入框上方，`false` 丢弃。先按 `key` 让 Core 撤掉。404 `steer_not_found`，409 `steer_read` / `steer_pending`|204|
 |`GET /api/v1/attachments/{id}/content`|`getAttachmentContent`|`inline?`；头 `Range?`|字节|
 |`DELETE /api/v1/attachments/{id}`|`deleteAttachment`|—|`204`|
 
@@ -2002,7 +2003,8 @@ orbd 对每个线程依次：
 
 |路由|请求 → 响应|语义与错误|
 |---|---|---|
-|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`，trailer `X-Oryn-Archive-Error`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就结束流并把原因放进 trailer（base64 的 `fsarchive.Failure`）；这样的流没有 `manifest.json`|
+|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就断开连接，原因用下一条取回|
+|`GET /workspace/export/failure`|— → `200 fsarchive.Failure{message, issue?}`|上一次导出中途失败的原因；没有失败 → 404。原因不放在应答的尾部头里：Go 的 HTTP 客户端要求整个尾部放得进约 4 KB 的读缓冲（0.3 的 `X-Oryn-Archive-Manifest` 就因此在 git 引用多的仓库上报 `suspiciously long trailer`），而路径可以很长|
 |`POST /workspace/export/check`|— → `200 WorkspaceArchiveReport`|重新扫描，与上次导出开始时逐项比较（类型、权限、属主、大小、修改时间、状态变更时间、inode，以及增减），有变化即报 `changed`|
 |`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
@@ -2038,6 +2040,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 - **开始**（`Begin(orb, purpose)`）：写 `exporting` 行，它同时是这台 orb 的「维护中」标记；同一 orb 已有 `exporting / verifying` → `ErrBusy`，orb 不存在或已删除 → `ErrOrbGone`。同一事务记下来源 orb 的 `provider_id / type / github_identity / automation / untrusted / project_id` 与 `desktop_state`（`{profileId, profileMode, egressOverride}`，取自 `orb_desktops`；没有桌面行 = `{"profileId":""}`，显式无 Profile）。
 - **写盘**（`Write`）：`<id>.tmp` 以 `O_EXCL`、`0600` 创建 → `secrets.Box.SealStream(tmp, "workspace-archive/"+id)` → 明文同时进 sha256 与一个并行的 `tar.Reader`（校验流是完整的 tar、`manifest.json` 是最后一个条目）→ manifest 须完整（见上）、线程集合与请求相同 → `Close` → `fsync` → `rename` 到 `<id>.oss` → `fsync` 目录 → 事务里推进行：`reclaim` → `verifying`，`transfer` 先过一次 `export/check` 再 → `ready`。`size_bytes` 是密文字节数，`content_sha256` 是明文 tar 的 sha256。
 - **总量上限**（`workspace.archive_max_total_gb`，0 = 不限，每次判定时读当前值）：`Write` 开始前已用 ≥ 上限 → 不联系 orb，`failed(quota_exceeded)`；`X-Oryn-Archive-Bytes` 已超出剩余额度时不收流；写盘时密文超出剩余额度即中止；提交事务里再算一次「其它归档 + 本次 > 上限」→ `failed(quota_exceeded)` 并删文件。已用 = `exporting / verifying / ready` 行的 `size_bytes` 之和。
+- **数据盘留空**：`Write` 时数据盘可用空间减去 `repos.min_free_gb`（缺省 2 GB）是另一条额度，与总量剩余额度取较小者；因它放不下 → `failed(disk_full)`。
 - **失败与中止**：不完整或保存期间有变化 → `failed(incomplete)`；其余错误（含 ctx 取消）→ `failed(export_failed)`。问题清单、条数与内容大小存进 `workspace_archives.details`（迁移 0174，JSON）。临时文件与归档文件都不留。写盘期间行被别处结束（`Fail` / `Release`）→ 提交时 0 行，删文件。控制面中途放弃导出时，link 层（`link.NewHTTPServerConn`）读到对端 FIN 即让 orbd 处理器的写立即失败，同一 orb 可以马上重试。
 - **读盘**（`Import(archive, orb)`，只接受 `verifying / ready`）：`OpenStream` 解密，边读边算 sha256，到结尾不符就以错误代替 EOF；解密失败（篡改、截断）同样在 orbd 读到结尾前中止请求，返回 `ErrCorrupt`。
 - **释放**（`Release`）：一个事务里软删行（`state = deleted`）并清空引用它的线程的 `workspace_archive_id`（软删不会触发外键的 `ON DELETE SET NULL`），再删文件；重复释放无操作。
@@ -2056,7 +2059,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 
   条件：`state = stopped`、未删除；不是 runner、box、助手的电脑、协调宿主、沙箱（`sandbox_network` 非空）、池 / 预构建 orb（`pool_state` 非空）；曾经 `ready` 过；至少有一个线程且全部是 `work` 线程；没有未结束的 `swap_ops`（来源或目标）；没有 `exporting / verifying` 的归档。按 `last_activity` 升序。`last_user_interaction_at`（打开线程、`Wake` 都会写）不参与，打开线程不推迟回收。
 - **旧 orbd** 的 orb 照样是候选，由控制面代为保存（见上）。`orbs.workspace_archive_unsupported`（迁移 0102）不再读写。
-- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
+- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）、数据盘可用空间高于 `repos.min_free_gb`、且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `disk_full` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
 - **流程**（`reclaim`）：
   1. `Begin(orb, reclaim)` 写维护标记，并在同一把锁下登记回收任务；复核 orb 仍是 `stopped`（被唤醒了就 `Release` 标记，不算失败）。
   2. **维护唤醒**：`orbs.Wake`，等 orb 停在 `connecting` 且 `ReadyForArchive` 通过（至多 10 分钟；旧 orbd 送不进新的 → `failed(orbd_outdated)`）。归档行还在进行时 orb 是搁置的（见下），不进 `ready`。
@@ -2064,7 +2067,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
   4. **删盘前验收**（`verify`）：`CreateProbe` → `Import(archive, probe)`（沙箱里的 orbd 写完后逐项读回核对）→ `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；沙箱的 orbd 太旧 = `image_outdated`；导入出错或核对不一致 = `verify_failed`。随后 `CloseWrites`，再对来源做一次 `export/check`：保存之后又有变化 → `failed(incomplete)`。
   5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying` 且 manifest 完整（旧格式的归档不能用来删除环境）；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
 
-  唤醒、导出、超额、验收或提交出错：归档 `failed`、`Pause(stop)`、这台 orb 24 小时内不再试（只在内存里）。原因经 `Orb.reclaimBlocked` 给出（见「模型」），直到主人再次使用这台 orb、有了新的尝试或它被释放。
+  唤醒、导出、超额、验收或提交出错：归档 `failed`、`Pause(stop)`、这台 orb 24 小时内不再试（按归档行的 `started_at` 判定，控制面重启后照旧；被用户活动取消、被控制面重启打断的不算失败）。原因经 `Orb.reclaimBlocked` 给出（见「模型」），直到主人再次使用这台 orb、有了新的尝试或它被释放。
   维护期间的失败不让线程进 `error`，失败只记在归档上：
   - orb 在维护期间进入 `failed`（例如连接超时）时，`orbs.transitionTx` 在同一事务里查 `OrbWorkspaceHold`（见下，保存的来源），失败事件的 `detail` 记 `maintenance: true`（`orbs.DetailMaintenance`）。这时 orb 留在 `failed`，`Pause(stop)` 不接受 `failed`。
   - `threads` 的状态缓存随失败事件（按事件 `Seq` 读 `GetOrbEventMaintenance`）或 `GetOrbStateSeq.maintenance` 带上这个标记；带标记时 `orbErrored` 为假，线程不进 `error`、没有 `Thread.error`、不进「需要你」。
@@ -2150,7 +2153,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 |`protected_path`|403|orbd：导入的工作区根解析到 `$HOME` 本身或 `~/.oryn` 内|
 
 - 搬迁失败码（`OrbSwap.errorCode`、`ThreadWorkspace.errorCode`）新增 `incomplete`、`orbd_outdated`、`export_failed`、`import_failed`、`quota_exceeded`（`transfer` 导出）、`untrusted_profile`（`restore`）、`no_provider`；`restore` 还可能是 `create_failed`、`probe_failed`、`threads_changed`、`rebind_failed`。
-- 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`、`user_activity`、`incomplete`、`orbd_outdated`、`image_outdated`。
+- 归档失败码（`workspace_archives.error_code`、`WorkspaceArchiveFailure.errorCode`）：`quota_exceeded`、`disk_full`、`no_sandbox`、`export_failed`、`export_interrupted`、`verify_failed`、`user_activity`、`incomplete`、`orbd_outdated`、`image_outdated`。
 - 线程错误原因前缀 `restore_failed`（`threads.RestoreFailedPrefix`）：`restore_failed: <errorCode>: <详情>`。
 
 ### 存储
@@ -5608,8 +5611,10 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
 - **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
 - **fork**：附件不复制。标记与来源按附件 id 记，所以在原线程还是分支里打码（以及主人对某一份的确认）、fork 之前还是之后、隔几层，两边都是同一份；图片的内容标识沿用最初那个线程（`threads.image_scope`）。能不能用附件另记（`attachment_grants`）：建 fork 时只登记它继承的用户消息里列着的，这些可以列出、放回输入框、发送；分叉点之后的、草稿、冲突副本与排队消息里的附件，从分支看与不存在的一样，也不出现在标记列表里。缺的那次打码画在另一条线程里、这里看不到副本时，`redactions` 的那一项带 `elsewhere: true`、`name` 为空。复制环境时，agent 启动前删掉随快照带来、分支不能用的附件文件（尽力而为；原线程的会话文件仍在快照里）。原线程删除后附件随之删除，记录留给分支。放回输入框的图，消息里列着的附件都查不到时标 `unsure:source:…`、先不发送。
-- **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列，钉住的 Core 没有查询与撤回它的命令，写出之后又打的码拦不住它。每条受理了的插话登记在 `subagent_steers`；登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`，并删掉 orb 里投递的副本。图片在 fork 的另一边发出的，只在那一边提醒。
+- **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列。每条受理了的插话登记在 `subagent_steers`，之后又打码时按它自己的标识在 Core 里一步撤回（`subagent_queue_remove`）：撤回了的去掉不可发送的图、补发给原来那个会话，会话已经不在的放回输入框；已经送达、无法确认、Core 不支持撤回的如实列在 `recalls` 里。登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`。图片在 fork 的另一边发出的，只在那一边提醒。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。
+- **控制面自己复制的文件**：派线程时从文件库复制出去的附件（`create_thread` 的 `files`），以及从线程、协调宿主、电脑取来存进文件库或发布成附件的图片（字节与来源线程的附件、文件库里的文件相同时），都登记为同一份内容，之后任一份打码另一份也算数。agent 重新编码、截图得到的认不出来。主人自己上传的不比对：重新上传同一张图仍是新附件。
+- **对话删除之后**（迁移 0176）：文件库的文件、复制给别的线程的附件还在时，那个输入框的记录与来源关系留下（只有附件 id、条目 key、文件名与标记），中间隔着几个已经删掉的对话与文件也接得上。定期清理按整个同源家族判断：没有一个文件还在、也没有还在的对话或近期的首页草稿用到它，才删除。别的对话里照样看得到原因、可以确认。
 - **来源由控制面校验**：`parents` 须是这个输入框能用的附件；一个副本只能登记一次来源，之后不能改写；附件的内容以上传它的条目为准，草稿条目改指别的附件、列出几个说法不一的来源，都只会让包含的打码变少。
 - **确认只对一份、一组标记生效**：`refs` 必须全部是同一份内容（附件 id 与它自己的条目 key），夹带同源的别的版本就以 `invalid_composer_draft` 整个拒绝；控制面在同一事务里核对，这一份现有的标记有不在 `marks` 里的，或确认框打开（`seenRev`）之后有过别的标记（哪怕已作废），就整个拒绝。所以迟到、重放的确认既不会放行后来的打码，被拒绝过的也不会再生效；重放已经生效的确认没有变化。同源的其他版本不动。主人看到确认之后又在它上面标注出来的副本沿用确认（登记时的 `seenRev` 不早于确认时）。
 - **没有来源记录的旧副本**：迁移 0158 补上草稿与冲突副本里条目和附件的对应，以及旧版页面记过的打码副本。其余的在打码时、以及补齐升级前的标记时按名字判断：标注副本都叫「原名-annotated.png」，同一输入框（含冲突副本）里主名相同、又无法排除同源的图片加 `unsure:<标记>`，先不发送，由主人确认；主名不同的不受影响。主人确认过的不再问。
@@ -5617,8 +5622,10 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **放弃**：只能作废没画完的打码；放弃之后那份副本却还是传完了，算一次新的打码。
 - **并发**：写事务彼此串行，打码、确认、登记副本不论谁先到结果相同。撤销过的标记留有墓碑，迟到或重放的登记不会让它复活。`rev` 只增不减，客户端丢弃比手上旧的应答。
 - **把关**：受理时查一次：WS `cmd` 的 `prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`，以及别的带 `images` 的命令（`btw`、`btw_aside`），`POST threads/{id}/messages`，`POST threads`，`POST assistant/conversations`。真正交出时再查一次（助手与 Space 对话相同）：写进 agent 流的那一刻、附件绑定与每次投递（包括暂持、重启后续作的消息）、文件库文件绑定、文件库同步进协调宿主的清单、协调者工具按 id 取库文件。命中 → 409 `attachment_withheld`，REST 应答体与 WS `error` 都带 `attachmentIds`；草稿、改稿的送达标记都不动。受理之后才登记的，投递时以同一错误码的失败应答结束；没有发起方可报错的（新建线程的首条提示词、暂持后放出的消息）仍然发出，只去掉不可发送的附件与内联图片：无关的附件照常投递，内联图片按 `images[].orynRef`（附件 id、文件库文件 id 或条目 key，交给 agent 前删除）判断，没有这个字段的来源不明、一并去掉；正文里 `[Image #n]`、`[Attachment #n: …]` 的编号对到剩下的附件，附件块之前按主人的界面语言写明去掉了哪些文件、原因与怎样补发，并推一条 `notice`。受理时也查 `orynRef`。
-- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；带附件或内联图的消息写出之前先落盘（`sent_images`：正文、来源、Core 进程；排进队列后再记队列 id 与转码后的字节摘要），撤回与重启后都按它认图；没有记录、内容又认不出的内联图一律去掉并写明是第几张，不按附件顺序猜。断连、控制面重启期间的打码在 agent 就绪、放行其它命令之前补撤回；Core 排队区变化（`queue_update`）时也重新判定。撤回一条之前先落盘（`recalled_messages`），移走与重发都带幂等键，应答丢失或中途退出后接着做，不丢也不重复。Core 的队列编号每个进程从头数，所以只对原来那个进程撤回和补发；它已经换了的不自动重发：确定移走了的，正文与没被禁的附件作为一份冲突副本放在输入框上方（`device` 为 `recalled-<id>-main`，不计入保留份数），由主人取回、复制或丢弃；无从确认的只说明可能已经读到。没有交出去的附件，orb 里的投递副本一并删除。模型已经读到的、以及发给子 agent 的引导收不回来。
-- **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的一律如此）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
+- **排队中的消息重新判定**：控制面队列里的（等前一条投递、等 agent 就绪）在写进 agent 流的那一刻再查一次，规则同投递。已经进了 Core 排队区、模型还没读到的插话与后续消息，在记录变化时经 `get_queue` / `queue_remove` 撤回，去掉不可发送的附件与内联图、写明少了什么，再以 `prompt` + `streamingBehavior` 重新排队（排到同一队的末尾）；带附件或内联图的消息写出之前先落盘（`sent_images`：正文、来源、Core 进程；排进队列后再记队列 id 与转码后的字节摘要），撤回与重启后都按它认图；没有记录、内容又认不出的内联图一律去掉并写明是第几张，不按附件顺序猜。断连、控制面重启期间的打码在 agent 就绪、放行其它命令之前补撤回；Core 排队区变化（`queue_update`）时也重新判定。撤回一条之前先落盘（`recalled_messages`），移走与重发都带幂等键，应答丢失或中途退出后接着做，不丢也不重复。Core 的队列编号每个进程从头数，所以只对原来那个进程撤回和补发；它已经换了的不自动重发：确定移走了的，正文与没被禁的附件作为一份冲突副本放在输入框上方（`device` 为 `recalled-<id>-main`，不计入保留份数），由主人取回、复制或丢弃；无从确认的只说明可能已经送达。已经送达的收不回来。
+- **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（消息已送达，会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的，Core 没有答复已撤回或已被取走）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。三件事互相独立、分开给出：消息（`status`）；原图是随消息直接发给模型的，还是只给了文件路径、无法确认 agent 是否打开过（`inline`）；环境磁盘上的副本（`copy`：`deleted` / `clearing` / `left`）。送达不说明图片被看过，副本删掉了也不说明没有被看过。没有哪条消息可以写上的副本单独列一条 `status: copy`，删掉后自动消失、不能收起。
+- **环境里的副本**：agent 随时能按路径打开投递过去的附件，所以附件变成不可发送之后，不论消息撤回了、送达了还是无法确认，文件都删掉。普通线程投递时登记在 `orb_attachment_copies`（迁移按已有附件补登；复制环境的 fork 连同登记一起带过去），助手与 Space 对话共用协调宿主上的文件库目录，同步成功才在 `host_library_copies` 里记成已删除。删除请求没送到的，agent 就绪后先删掉、再放行排队的命令；连上之后 20 秒内仍删不掉时照常放行、继续重试，一直列着。环境已删除的直接结束。主人确认之后重新投递的不再删。agent 自己另存、截图得到的，以及断线期间它自己从磁盘读到的，管不到。
+- **撤回结果的变化**：结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
 - **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 6 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
 - **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。

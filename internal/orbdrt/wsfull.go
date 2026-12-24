@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,24 +22,23 @@ import (
 	"github.com/Lynricsy/Oryn/internal/fsarchive"
 )
 
-// 工作区的完整保存与恢复（docs/protocol.md「工作区归档」）。三条本机路由：
+// 工作区的完整保存与恢复（docs/protocol.md「工作区归档」）。本机路由：
 //   - GET /workspace/export?thread=<id>…：先暂停 orbd 以外的进程、检查有没有不能完整保存的内容。有就回 409
-//     workspace_incomplete（WorkspaceArchiveReport），否则回 tar 流。流中途出错时正常结束响应，把原因放进 trailer
-//     X-Oryn-Archive-Error（base64 的 fsarchive.Failure）；这样的流没有 manifest.json，不会被当成完整的归档。
+//     workspace_incomplete（WorkspaceArchiveReport），否则回 tar 流。流中途出错时断开连接，不会被当成完整的归档。
+//   - GET /workspace/export/failure → fsarchive.Failure：上一次 export 中途失败的原因。它不放在应答的尾部头里：Go 的客户端要求
+//     整个尾部放得进 4 KB 的读缓冲，而原因里有路径。
 //   - POST /workspace/export/check → WorkspaceArchiveReport：上次 export 开始之后有没有变化，删除来源之前查。
 //   - PUT /workspace/import[?version=2] ← tar 流 → WorkspaceImportResult。写完读回来逐项核对，不一致即失败；缺省版本 1。
 //
 // 收什么、怎么放回去在 internal/fsarchive；这里决定 ~/.oryn 与 ~/.omp 里哪些归 orbd 管、不随归档走。
-// runner 没有这三条路由；沙箱只有 import（删盘前验收在沙箱里完整恢复一遍）。
-
-// wsErrorTrailer 是 export 中途失败的原因。
-const wsErrorTrailer = "X-Oryn-Archive-Error"
+// runner 没有这些路由；沙箱只有 import（删盘前验收在沙箱里完整恢复一遍）。
 
 // wsBytesHeader 是要保存的内容的字节数：放不下时控制面不必先收完。
 const wsBytesHeader = "X-Oryn-Archive-Bytes"
 
 func (r *Runtime) wsArchiveRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /workspace/export", r.handleWorkspaceExport)
+	mux.HandleFunc("GET /workspace/export/failure", r.handleWorkspaceExportFailure)
 	mux.HandleFunc("POST /workspace/export/check", r.handleWorkspaceCheck)
 	mux.HandleFunc("PUT /workspace/import", r.handleWorkspaceImport)
 }
@@ -130,7 +128,7 @@ func (r *Runtime) wsRun(ctx context.Context, req fsarchive.Request, in io.Reader
 		return err
 	}
 	cmd := r.bins.command(ctx, "sudo", "-n", self, fsarchive.Helper)
-	var stderr tailBuffer
+	var stderr bytes.Buffer // 只有助手的一行失败原因，其中的路径可以很长，不能截短
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, out, &stderr
 	// 助手以 root 运行，本进程不能给它发信号：取消时关掉管道，它读写出错自己退出
 	cmd.WaitDelay = 5 * time.Second
@@ -138,14 +136,14 @@ func (r *Runtime) wsRun(ctx context.Context, req fsarchive.Request, in io.Reader
 	if err == nil || ctx.Err() != nil {
 		return errors.Join(err, ctx.Err())
 	}
-	lines := strings.Split(strings.TrimSpace(string(stderr.b)), "\n")
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 	f := &fsarchive.Failure{}
 	if json.Unmarshal([]byte(lines[len(lines)-1]), f) == nil && f.Message != "" {
 		return f
 	}
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(stderr.b) > 0 {
-		return &fsarchive.Failure{Message: err.Error() + ": " + strings.TrimSpace(string(stderr.b))}
+	if errors.As(err, &ee) && stderr.Len() > 0 {
+		return &fsarchive.Failure{Message: err.Error() + ": " + strings.TrimSpace(stderr.String())}
 	}
 	return err
 }
@@ -200,6 +198,7 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 		writeErr(w, err)
 		return
 	}
+	r.wsFailure.Store(nil)
 	r.wsFrozen.Store(req.Freeze)
 
 	ctx, cancel := context.WithCancel(httpReq.Context())
@@ -230,7 +229,6 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-tar")
-	w.Header().Set("Trailer", wsErrorTrailer)
 	w.Header().Set(wsBytesHeader, strconv.FormatInt(rep.Bytes, 10))
 	w.WriteHeader(http.StatusOK)
 	_, err = io.Copy(w, br)
@@ -239,9 +237,19 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 	}
 	if err != nil {
 		r.log.Warn("workspace/export: aborted", "err", err)
-		b, _ := json.Marshal(fsarchive.AsFailure(err))
-		w.Header().Set(wsErrorTrailer, base64.StdEncoding.EncodeToString(b))
+		r.wsFailure.Store(fsarchive.AsFailure(err))
+		panic(http.ErrAbortHandler) // 应答头已发出：断开连接，不让半份归档看起来正常结束
 	}
+}
+
+// handleWorkspaceExportFailure 回答上一次 export 中途失败的原因。
+func (r *Runtime) handleWorkspaceExportFailure(w http.ResponseWriter, _ *http.Request) {
+	f := r.wsFailure.Load()
+	if f == nil {
+		writeErr(w, errf(http.StatusNotFound, "not_found", "the last export did not fail"))
+		return
+	}
+	writeJSON(w, http.StatusOK, f)
 }
 
 func (r *Runtime) handleWorkspaceCheck(w http.ResponseWriter, httpReq *http.Request) {

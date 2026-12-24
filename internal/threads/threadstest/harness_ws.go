@@ -205,6 +205,9 @@ func (o *Orbs) PutBlob(_ context.Context, orbID, sha string, body io.Reader) err
 	return os.WriteFile(dst, b, 0o644)
 }
 
+// WorkspaceExportFailure 实现 wsarchive.Orbs：没有记下失败。
+func (o *Orbs) WorkspaceExportFailure(context.Context, string) (failure, err error) { return nil, nil }
+
 // WorkspaceUnchanged 实现 wsarchive.Orbs；FailUnchanged 设置的错误非 nil 时返回它。
 func (o *Orbs) WorkspaceUnchanged(_ context.Context, orbID string) error {
 	o.mu.Lock()
