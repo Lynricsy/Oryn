@@ -3,8 +3,8 @@ package threadstest
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,13 +17,13 @@ import (
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
-// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录（~/.oryn/threads/<id>）、
-// ~/workspace/linked/<挂载名>（M53 关联仓库）与 ~/workspace 的其余部分打成 S1 布局的 tar（threads/<id>/**、linked/<挂载名>/**、
-// repo/**，末尾 manifest.json，trailer 带去掉 treeEntries 的 manifest），导入把它们解回目标 orb 的 $HOME（关联仓库目录整体
-// 替换）。只为线程服务的恢复与跨 provider 热换测试：不比对 git 状态（inspect 只有 mode/root 与各关联仓库的挂载名）。
+// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录、关联仓库与 ~/workspace 的其余部分打成
+// tar（threads/<id>/**、linked/<挂载名>/**、repo/**，末尾 manifest.json），导入把它们解回目标 orb 的 $HOME（关联仓库目录整体
+// 替换）。只为线程服务的恢复与跨 provider 热换测试；真实的收放在 internal/fsarchive。
 
 // WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）；FailExport
 // 设置的错误非 nil 时返回它。
@@ -33,7 +33,7 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 	}
 	o.mu.Lock()
 	o.exports = append(o.exports, orbID)
-	exportErr, hook := o.exportErr, o.onWorkspace
+	exportErr, version, hook := o.exportErr, cmp.Or(o.exportVersion, fsarchive.Version), o.onWorkspace
 	o.mu.Unlock()
 	if hook != nil {
 		hook("export", orbID)
@@ -67,9 +67,10 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 			return err
 		})
 	}
-	man := apigen.WorkspaceArchiveManifest{Version: 1, Root: "workspace", Mode: "plain", Threads: []apigen.ThreadID{},
-		Inspect: apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{},
-			Linked: fakeLinked(home)}}
+	man := map[string]any{"version": fsarchive.Version, "issues": []string{}, "threads": []string{}}
+	if version != fsarchive.Version { // 旧格式没有 issues
+		man = map[string]any{"version": version}
+	}
 	sorted := append([]string(nil), threads...)
 	sort.Strings(sorted)
 	for _, id := range sorted {
@@ -80,14 +81,11 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 		if err := add(dir, "threads/"+id, ""); err != nil {
 			return nil, err
 		}
-		man.Threads = append(man.Threads, id)
-		man.Inspect.Threads[id] = id
 	}
+	man["threads"] = append([]string{}, sorted...)
 	linkedDir := filepath.Join(home, "workspace", "linked")
-	for m := range man.Inspect.Linked {
-		if err := add(filepath.Join(linkedDir, m), "linked/"+m, ""); err != nil {
-			return nil, err
-		}
+	if err := add(linkedDir, "linked", ""); err != nil {
+		return nil, err
 	}
 	if err := add(filepath.Join(home, "workspace"), "repo", linkedDir); err != nil {
 		return nil, err
@@ -103,14 +101,13 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 		return nil, err
 	}
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/x-tar"}},
-		Body:    io.NopCloser(&buf),
-		Trailer: http.Header{orbs.WorkspaceManifestTrailer: {base64.StdEncoding.EncodeToString(body)}}}
+		Body: io.NopCloser(&buf)}
 	return resp, nil
 }
 
 // WorkspaceImport 实现 wsarchive.Orbs：把 tar 读完后解进目标 orb 的 $HOME（会话目录整体替换）；FailImport 设置的错误非 nil
 // 时读完流再返回它（目标不变）。
-func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
+func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, _ int, body io.Reader) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
 	if _, ok := o.Ctl(orbID); !ok {
 		return res, fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
@@ -182,29 +179,42 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, body io.Reader) 
 	return res, nil
 }
 
-// WorkspaceInspect 实现 wsarchive.Orbs（替身不比对：只有 mode / root 与 ~/workspace/linked 下的挂载名）。
-func (o *Orbs) WorkspaceInspect(_ context.Context, orbID string, _ []string, _ bool) (apigen.WorkspaceInspect, error) {
-	return apigen.WorkspaceInspect{Mode: "plain", Root: "workspace", Refs: []apigen.WorkspaceRef{}, Threads: map[string]string{},
-		Linked: fakeLinked(o.Home(orbID))}, nil
+// WorkspaceUnchanged 实现 wsarchive.Orbs；FailUnchanged 设置的错误非 nil 时返回它。
+func (o *Orbs) WorkspaceUnchanged(_ context.Context, orbID string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.changedErr
 }
 
-// fakeLinked 是替身的关联仓库比对项：~/workspace/linked 下每个目录一项（tree 记挂载名）；没有时为 nil。
-func fakeLinked(home string) map[string]apigen.WorkspaceLinkedInspect {
-	des, err := os.ReadDir(filepath.Join(home, "workspace", "linked"))
-	if err != nil {
-		return nil
+// FailUnchanged 让之后的 WorkspaceUnchanged 返回 err（nil 恢复成功）。
+func (o *Orbs) FailUnchanged(err error) {
+	o.mu.Lock()
+	o.changedErr = err
+	o.mu.Unlock()
+}
+
+// ExportVersion 让之后的导出带这个版本的 manifest（1 = 旧格式）；0 恢复为当前版本。
+func (o *Orbs) ExportVersion(v int) {
+	o.mu.Lock()
+	o.exportVersion = v
+	o.mu.Unlock()
+}
+
+// ReadyForArchive 实现 threads.Orbs 与 wsarchive.ReclaimOrbs；FailReady 设置的错误非 nil 时返回它。
+func (o *Orbs) ReadyForArchive(_ context.Context, orbID string) error {
+	if _, ok := o.Ctl(orbID); !ok {
+		return fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
 	}
-	var out map[string]apigen.WorkspaceLinkedInspect
-	for _, de := range des {
-		if !de.IsDir() {
-			continue
-		}
-		if out == nil {
-			out = map[string]apigen.WorkspaceLinkedInspect{}
-		}
-		out[de.Name()] = apigen.WorkspaceLinkedInspect{Refs: []apigen.WorkspaceRef{}, Tree: de.Name()}
-	}
-	return out
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.readyErr
+}
+
+// FailReady 让之后的 ReadyForArchive 返回 err（nil 恢复成功）。
+func (o *Orbs) FailReady(err error) {
+	o.mu.Lock()
+	o.readyErr = err
+	o.mu.Unlock()
 }
 
 // OnWorkspace 让每次导出 / 导入开始时调用 fn（op 为 export / import）。

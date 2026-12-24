@@ -39,7 +39,7 @@ func TestHoldSourceNoResume(t *testing.T) {
 		require.NoError(t, err)
 		return cur.State
 	}
-	linked := func() bool { _, ok := h.svc.HelloFeatures(o.ID); return ok }
+	linked := func() bool { l := h.svc.currentLink(o.ID); return l != nil && l.helloSeen() }
 	hold()
 	before := len(drv.orbd(o.ID).methods())
 	require.NoError(t, h.svc.Wake(ctx, o.ID))

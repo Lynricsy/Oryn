@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -406,6 +407,30 @@ func TestRestoreMessage(t *testing.T) {
 	n, err := w.st.Q.CountThreadsByArchive(w.ctx, arc)
 	require.NoError(t, err)
 	assert.Zero(t, n)
+}
+
+// 升级之前保存的旧格式备份：照常恢复；恢复前后都标明当时只存了工作区，恢复时另推一条说明。完整的备份没有这些。
+func TestRestoreOldFormat(t *testing.T) {
+	for _, old := range []bool{true, false} {
+		t.Run(fmt.Sprintf("old=%v", old), func(t *testing.T) {
+			w := newWSEnv(t)
+			a := w.newThread("")
+			arc := w.reclaim(w.orbOf(a))
+			if old {
+				_, err := w.st.DB.ExecContext(w.ctx, `UPDATE workspace_archives SET manifest = json_set(CAST(manifest AS TEXT), '$.version', 1) WHERE id = ?`, arc)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, old, w.view(a).Workspace.WorkspaceOnly != nil)
+			w.prompt(a, "after restore")
+			op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+			require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+			w.deliveredOnce(a, "after restore")
+			v := apigen.Orb{ID: *op.ToOrbID}
+			w.wa.ApplyReclaim(w.ctx, &v)
+			assert.Equal(t, old, v.RestoredWorkspaceOnly != nil)
+			assert.Equal(t, old, w.sink.has(a, "saved by an older version"))
+		})
+	}
 }
 
 // 恢复中重启控制面（create_orb、probe 两处）：续作到 done，只建一台目标 orb，消息不丢不重。

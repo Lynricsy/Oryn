@@ -3,12 +3,13 @@ package orbs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,128 +17,165 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
 
-// M39 S3：工作区归档三条路由的薄封装：特性检查先于请求，路径与查询串、分块上传、trailer、{code, message} 错误。
+// 工作区归档的薄封装：特性检查先于请求，路径与查询串、分块上传、{code, message} 错误；完整性检查的结果只认「当前版本且问题
+// 清单明确为空」。
 func TestWorkspaceArchiveCalls(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var seen []string
 	var uploaded string
+	var status int
+	var reply string // 导出（非 200 时）与 check 的应答体
 	drv := newFakeDriver()
 	drv.features = []string{FeatureFS, FeatureWorkspaceArchive}
 	drv.fs = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
+		defer mu.Unlock()
 		seen = append(seen, r.Method+" "+r.URL.RequestURI())
-		mu.Unlock()
 		switch r.URL.Path {
-		case "/workspace/export":
-			w.Header().Set("Trailer", WorkspaceManifestTrailer)
-			_, _ = io.WriteString(w, "tar-bytes")
-			w.Header().Set(WorkspaceManifestTrailer, "bWFuaWZlc3Q=")
+		case "/workspace/export", "/workspace/export/check":
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, reply)
 		case "/workspace/import":
-			b, _ := io.ReadAll(r.Body)
-			mu.Lock()
 			uploaded = string(b)
-			mu.Unlock()
 			if r.ContentLength != -1 || r.Header.Get("Content-Type") != "application/x-tar" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			_ = json.NewEncoder(w).Encode(apigen.WorkspaceImportResult{Files: 3, Bytes: 9, SetupInputsChanged: true})
-		case "/workspace/inspect":
-			if r.URL.Query().Get("thread") == "T-busy" {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = io.WriteString(w, `{"code":"session_missing","message":"no session"}`)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(apigen.WorkspaceInspect{Mode: apigen.WorkspaceArchiveGit, Head: "ref:refs/heads/main"})
 		}
 	})
+	answer := func(code int, body string) {
+		mu.Lock()
+		status, reply = code, body
+		mu.Unlock()
+	}
 	h := newHarness(t, drv, nil, nil)
 	orb, _ := h.readyOrb(drv, "")
 
+	answer(http.StatusOK, "tar-bytes")
 	resp, err := h.svc.WorkspaceExport(ctx, orb.ID, []string{"T-a", "T-b"})
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, "tar-bytes", string(body))
-	assert.Equal(t, "bWFuaWZlc3Q=", resp.Trailer.Get(WorkspaceManifestTrailer))
 
-	res, err := h.svc.WorkspaceImport(ctx, orb.ID, strings.NewReader("archive"))
+	res, err := h.svc.WorkspaceImport(ctx, orb.ID, 2, strings.NewReader("archive"))
 	require.NoError(t, err)
 	assert.Equal(t, apigen.WorkspaceImportResult{Files: 3, Bytes: 9, SetupInputsChanged: true}, res)
 
-	ins, err := h.svc.WorkspaceInspect(ctx, orb.ID, []string{"T-a"}, true)
-	require.NoError(t, err)
-	assert.Equal(t, "ref:refs/heads/main", ins.Head)
-
-	_, err = h.svc.WorkspaceInspect(ctx, orb.ID, []string{"T-busy"}, false)
+	answer(http.StatusConflict, `{"code":"workspace_incomplete","version":2,"issues":[{"path":"/home/user/x","reason":"unreadable"}],"issueCount":1,"bytes":7}`)
+	_, err = h.svc.WorkspaceExport(ctx, orb.ID, nil)
+	var inc *IncompleteError
+	require.ErrorAs(t, err, &inc)
+	assert.Equal(t, []apigen.WorkspaceArchiveIssue{{Path: "/home/user/x", Reason: "unreadable"}}, inc.Report.Issues)
+	assert.EqualValues(t, 7, inc.Report.Bytes)
+	answer(http.StatusConflict, `{"code":"busy","message":"another export"}`)
+	_, err = h.svc.WorkspaceExport(ctx, orb.ID, nil)
 	var oe *OrbdError
 	require.ErrorAs(t, err, &oe)
-	assert.Equal(t, OrbdError{Status: http.StatusBadRequest, Code: "session_missing", Message: "no session"}, *oe)
+	assert.Equal(t, OrbdError{Status: http.StatusConflict, Code: "busy", Message: "another export"}, *oe)
 
 	mu.Lock()
 	assert.Equal(t, []string{
 		"GET /workspace/export?thread=T-a&thread=T-b",
-		"PUT /workspace/import",
-		"GET /workspace/inspect?entries=1&thread=T-a",
-		"GET /workspace/inspect?thread=T-busy",
+		"PUT /workspace/import?version=2",
+		"GET /workspace/export",
+		"GET /workspace/export",
 	}, seen)
 	assert.Equal(t, "archive", uploaded)
+	seen = nil
 	mu.Unlock()
 
-	// 无 link → ErrOrbNotReady；hello 不含 workspace-archive → ErrOrbdOutdated，都不发请求
+	for body, ok := range map[string]bool{
+		`{"version":2,"issues":[],"issueCount":0,"bytes":7}`:                       true,
+		`{"version":2,"issueCount":0,"bytes":7}`:                                   false, // 没说有没有
+		`{"version":2,"issues":null,"issueCount":0,"bytes":7}`:                     false,
+		`{"version":3,"issues":[],"issueCount":0,"bytes":7}`:                       false, // 不认识的检查
+		`{"issues":[],"issueCount":0}`:                                             false,
+		`{"version":2,"issues":[{"path":"/a","reason":"changed"}],"issueCount":1}`: false,
+		`{"version":2,"issues":[],"issueCount":3}`:                                 false, // 清单不全
+		`not json`: false,
+	} {
+		answer(http.StatusOK, body)
+		err := h.svc.WorkspaceUnchanged(ctx, orb.ID)
+		if ok {
+			assert.NoError(t, err, body)
+		} else {
+			assert.Error(t, err, body)
+		}
+	}
+
+	// 无 link → ErrOrbNotReady；旧 orbd（只有旧格式的归档）→ ErrOrbdOutdated，都不发请求
+	mu.Lock()
+	seen = nil
+	mu.Unlock()
 	_, err = h.svc.WorkspaceExport(ctx, "orb-missing", nil)
 	assert.ErrorIs(t, err, ErrOrbNotReady)
 	drv.mu.Lock()
-	drv.features = []string{FeatureFS}
+	drv.features = []string{FeatureFS, "workspace-archive"}
 	drv.mu.Unlock()
 	old, _ := h.readyOrb(drv, "")
 	_, err = h.svc.WorkspaceExport(ctx, old.ID, nil)
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
-	_, err = h.svc.WorkspaceImport(ctx, old.ID, strings.NewReader("x"))
+	_, err = h.svc.WorkspaceImport(ctx, old.ID, 2, strings.NewReader("x"))
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
-	_, err = h.svc.WorkspaceInspect(ctx, old.ID, nil, false)
-	assert.ErrorIs(t, err, ErrOrbdOutdated)
+	assert.ErrorIs(t, h.svc.WorkspaceUnchanged(ctx, old.ID), ErrOrbdOutdated)
 	mu.Lock()
-	assert.Len(t, seen, 4)
+	assert.Empty(t, seen)
 	mu.Unlock()
 }
 
-// hello 时落库「orbd 不支持工作区归档」（闲置回收的候选口径据此跳过旧 orb）：每次 hello 按声明重写，orbd 换成新版后的
-// 第一次 hello 即清除；HelloFeatures 区分「没有已 hello 的 link」与「连上了但没声明」。
-func TestHelloRecordsWorkspaceArchive(t *testing.T) {
+// 旧 orbd：把控制面自带的同平台 orbd 送进去并启动它；送不进去、起不来或没有对应平台的，都是 ErrOrbdOutdated。
+// 接管过程见 internal/orbdrt 的 TestKeeperTakesOverAndSteps。
+func TestReadyForArchiveInstallsKeeper(t *testing.T) {
 	ctx := context.Background()
+	var mu sync.Mutex
+	var calls []string
 	drv := newFakeDriver()
-	drv.features = []string{FeatureFS}
+	drv.features = []string{FeatureFS, FeatureBox, "workspace-archive"}
+	drv.fs = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.URL.Path {
+		case "/fs/file":
+			calls = append(calls, "put "+r.URL.Query().Get("path")+" "+string(b))
+		case "/box/exec":
+			var q apigen.OrbBoxExecRequest
+			_ = json.Unmarshal(b, &q)
+			if strings.HasSuffix(q.Command, " keeper") {
+				calls = append(calls, "start")
+				_, _ = io.WriteString(w, `{"s":"err","d":"cannot execute"}`+"\n")
+				_ = json.NewEncoder(w).Encode(map[string]int{"exit": 126})
+				return
+			}
+			_, _ = io.WriteString(w, `{"exit":0}`+"\n")
+		}
+	})
 	h := newHarness(t, drv, nil, nil)
 	orb, _ := h.readyOrb(drv, "")
-	got, err := h.st.Q.GetOrb(ctx, orb.ID)
-	require.NoError(t, err)
-	assert.True(t, got.WorkspaceArchiveUnsupported, "旧 orbd 的 hello")
-	f, ok := h.svc.HelloFeatures(orb.ID)
-	assert.True(t, ok)
-	assert.Equal(t, []string{FeatureFS}, f)
-	_, ok = h.svc.HelloFeatures("orb-missing")
-	assert.False(t, ok, "没有 link")
 
-	require.NoError(t, h.svc.Pause(ctx, orb.ID, PauseStop))
-	h.waitState(orb.ID, StateStopped, 10*time.Second)
-	got, err = h.st.Q.GetOrb(ctx, orb.ID)
-	require.NoError(t, err)
-	assert.True(t, got.WorkspaceArchiveUnsupported, "停机后标记仍在")
+	err := h.svc.ReadyForArchive(ctx, orb.ID)
+	assert.ErrorIs(t, err, ErrOrbdOutdated, "控制面不带 orbd")
 
-	// orbd 换成新版（如 process 驱动换了宿主机上的 orbd）：下次唤醒的 hello 声明了特性 → 标记清除
-	o := drv.orbd(orb.ID)
-	o.mu.Lock()
-	o.features = []string{FeatureFS, FeatureWorkspaceArchive}
-	o.mu.Unlock()
-	require.NoError(t, h.svc.Wake(ctx, orb.ID))
-	h.waitState(orb.ID, StateReady, 10*time.Second)
-	got, err = h.st.Q.GetOrb(ctx, orb.ID)
-	require.NoError(t, err)
-	assert.False(t, got.WorkspaceArchiveUnsupported)
-	f, ok = h.svc.HelloFeatures(orb.ID)
-	assert.True(t, ok)
-	assert.Contains(t, f, FeatureWorkspaceArchive)
+	var asked []string
+	h.svc.cfg.OrbdDist = func(platform string) (io.ReadCloser, error) {
+		asked = append(asked, platform)
+		if len(asked) == 1 {
+			return nil, errors.New("no such platform")
+		}
+		return io.NopCloser(strings.NewReader("BIN")), nil
+	}
+	assert.ErrorIs(t, h.svc.ReadyForArchive(ctx, orb.ID), ErrOrbdOutdated)
+	err = h.svc.ReadyForArchive(ctx, orb.ID)
+	assert.ErrorIs(t, err, ErrOrbdOutdated)
+	assert.ErrorContains(t, err, "cannot execute")
+	mu.Lock()
+	assert.Equal(t, []string{"put " + keeperPath + " BIN", "start"}, calls)
+	mu.Unlock()
+	assert.Len(t, slices.Compact(asked), 1)
+	assert.ErrorIs(t, h.svc.ReadyForArchive(ctx, "orb-missing"), ErrOrbNotReady)
 }
