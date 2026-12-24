@@ -6146,6 +6146,27 @@ func (e SearchHitRole) Valid() bool {
 	}
 }
 
+// Defines values for SecretMetaSentToOrb.
+const (
+	SecretInOrbNoAddress SecretMetaSentToOrb = "no_address"
+	SecretInOrbSearch    SecretMetaSentToOrb = "search"
+	SecretInOrbSigned    SecretMetaSentToOrb = "signed"
+)
+
+// Valid indicates whether the value is a known member of the SecretMetaSentToOrb enum.
+func (e SecretMetaSentToOrb) Valid() bool {
+	switch e {
+	case SecretInOrbNoAddress:
+		return true
+	case SecretInOrbSearch:
+		return true
+	case SecretInOrbSigned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SecretMode.
 const (
 	SecretModeEnv   SecretMode = "env"
@@ -22086,12 +22107,22 @@ type SecretMeta struct {
 	Mode SecretMode `json:"mode"`
 	Name string     `json:"name"`
 
+	// SentToOrb 按当前 `models.yml`，这把模型密钥会以环境变量进普通 orb，agent 能读到；经出站代理注入时省略。
+	// `no_address` = 没写 `baseUrl`，写上就不再进 orb；`search` = agent 里的搜索地址是固定的，写 `baseUrl` 没有用；
+	// `signed` = agent 要用密钥签名或换取令牌。只在全局列表里给出。客户端应容忍未知值。
+	SentToOrb *SecretMetaSentToOrb `json:"sentToOrb,omitempty"`
+
 	// Unreadable 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因
 	Unreadable *bool `json:"unreadable,omitempty"`
 
 	// UpdatedAt UTC 毫秒时间戳
 	UpdatedAt TimestampMs `json:"updatedAt"`
 }
+
+// SecretMetaSentToOrb 按当前 `models.yml`，这把模型密钥会以环境变量进普通 orb，agent 能读到；经出站代理注入时省略。
+// `no_address` = 没写 `baseUrl`，写上就不再进 orb；`search` = agent 里的搜索地址是固定的，写 `baseUrl` 没有用；
+// `signed` = agent 要用密钥签名或换取令牌。只在全局列表里给出。客户端应容忍未知值。
+type SecretMetaSentToOrb string
 
 // SecretMode `proxy` 经 egress 注入（不进 orb）；`env` 以同名环境变量注入 agent 进程
 type SecretMode string

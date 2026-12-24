@@ -959,6 +959,27 @@ const GLOBAL_SECRETS: Schemas["SecretMeta"][] = [
 		updatedAt: NOW - 86_400_000,
 	},
 	{
+		name: "omp/models/mistral/apiKey",
+		mode: "proxy",
+		sentToOrb: "no_address",
+		createdAt: NOW,
+		updatedAt: NOW - 86_400_000,
+	},
+	{
+		name: "omp/models/tavily/apiKey",
+		mode: "proxy",
+		sentToOrb: "search",
+		createdAt: NOW,
+		updatedAt: NOW - 86_400_000,
+	},
+	{
+		name: "omp/models/amazon-bedrock/apiKey",
+		mode: "proxy",
+		sentToOrb: "signed",
+		createdAt: NOW,
+		updatedAt: NOW - 86_400_000,
+	},
+	{
 		name: "NPM_TOKEN",
 		mode: "env",
 		createdAt: NOW,

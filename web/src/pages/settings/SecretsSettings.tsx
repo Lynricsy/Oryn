@@ -11,6 +11,7 @@ import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useSecrets } from "../../api/queries";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { Badge } from "../../components/ui/data";
+import { Icon } from "../../components/ui/icons";
 import {
 	Button,
 	Dialog,
@@ -186,6 +187,11 @@ function SecretDialog({
 	);
 }
 
+/** 未知原因按「签名」那条说：只讲事实，不给可能没用的办法。 */
+function sentToOrbKey(why: string): "no_address" | "search" | "signed" {
+	return why === "no_address" || why === "search" ? why : "signed";
+}
+
 function SecretRow({
 	secret: s,
 	onUpdate,
@@ -216,6 +222,12 @@ function SecretRow({
 			meta={
 				<>
 					<UnreadableNote show={s.unreadable} />
+					{s.sentToOrb && (
+						<span className="inline-flex items-start gap-1 text-warn">
+							<Icon name="alert" size={14} className="mt-px shrink-0" />
+							{t(`secrets.sentToOrb.${sentToOrbKey(s.sentToOrb)}`)}
+						</span>
+					)}
 					{s.hosts?.map((h) => (
 						<span key={h} className="font-mono text-xs">
 							{h}
