@@ -4146,7 +4146,7 @@
 			"pushFailedHint": "These orbs get the latest config the next time they start or resume; saving again also retries.",
 			"restartTitle_one": "{{count}} session needs a restart to apply changes",
 			"restartTitle_other": "{{count}} sessions need a restart to apply changes",
-			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart; the next message resumes the same session. This restarts every session in the list. You can't pick only some, and it can't be cancelled once you click; busy sessions restart when idle. Background programs they started themselves will be stopped; managed services keep running. Don't click until all of them can be stopped.",
+			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart; the next message resumes the same session. This restarts every session in the list. You can't pick only some, and it can't be cancelled once you click; busy sessions restart when idle. Background programs they started themselves will be stopped; managed services keep running. Don't click until all of them can be stopped. If a repository configures Hindsight itself, the list may include sessions that don't need a restart.",
 			"scheduledHint": "Restart scheduled and can't be cancelled. Each session restarts once idle and resumes with your next message.",
 			"restart": "Restart these sessions",
 			"details": "Sessions and reasons",
