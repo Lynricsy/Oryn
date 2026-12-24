@@ -440,13 +440,39 @@ func (g *Gateway) retain(q *gwReq) {
 			return
 		}
 	}
-	out := map[string]any{"items": forward, "document_tags": []string{q.projTag}}
-	if v, ok := body["async"]; ok {
-		out["async"] = v
+	// 一律异步：同步写入没有任务可查，中转认不出它属于哪个项目。每份 document 单独成一个任务：Hindsight 会并发处理一个任务里的多份，
+	// 其中一份被中转推迟后任务就不算在跑了，其余的还在发，出口认不出它们。
+	var status int
+	var raw []byte
+	for _, group := range byDocument(forward) {
+		out := map[string]any{"items": group, "document_tags": []string{q.projTag}, "async": true}
+		// 任务 id 由内容算出：中途失败时 Core 整批重发，已受理的那几份不会再排一次
+		out["operation_id"] = uuid.NewSHA1(uuid.NameSpaceOID, rawJSON(out)).String()
+		if status, raw, ok = q.forward(http.MethodPost, "/memories", nil, out); !ok {
+			return
+		}
+		if status >= 300 {
+			break
+		}
 	}
-	if status, raw, ok := q.forward(http.MethodPost, "/memories", nil, out); ok {
-		writeRaw(q.w, status, raw)
+	writeRaw(q.w, status, raw)
+}
+
+// byDocument 把写入按 document 分组，组间与组内都保持原来的次序。
+func byDocument(items []map[string]json.RawMessage) [][]map[string]json.RawMessage {
+	var out [][]map[string]json.RawMessage
+	at := map[string]int{}
+	for _, it := range items {
+		id := string(it["document_id"])
+		i, ok := at[id]
+		if !ok {
+			i = len(out)
+			at[id] = i
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], it)
 	}
+	return out
 }
 
 // candidate 把一条写入转成候选。id 由线程与 document_id 派生，Core 重发同一事件时不会重复入队。

@@ -14182,6 +14182,11 @@ export interface components {
              * @description bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
              */
             failedTasks?: number;
+            /**
+             * Format: int64
+             * @description 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+             */
+            heldBatches?: number;
             /** Format: int64 */
             checkedAt: number;
             /** @description 失败时给人看的原因 */

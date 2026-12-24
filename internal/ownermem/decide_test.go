@@ -348,6 +348,7 @@ func TestSwitchHoldsBackground(t *testing.T) {
 		e.mem.RelayHandler().ServeHTTP(w, r)
 		return w.Code == http.StatusTooManyRequests
 	}
+	require.NoError(t, e.mem.SyncProjects(ctx)) // 确认没有旧的多条任务
 	assert.True(t, held(ownermem.BankID))
 	assert.False(t, held(memory.BankID))
 	e.enable(t)

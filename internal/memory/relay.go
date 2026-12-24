@@ -233,7 +233,7 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 		level = *sel.ThinkingLevel
 	}
 	// 紧挨着外发：遮掉密钥并确认开关，两者之间不再有等待
-	body, ok = h.clear(w, r, body)
+	body, ok = h.clear(w, r, string(purpose), body)
 	if !ok {
 		return
 	}
@@ -359,7 +359,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		}
 		key = string(plain)
 	}
-	body, ok := h.clear(w, r, body)
+	body, ok := h.clear(w, r, string(kind), body)
 	if !ok {
 		return
 	}

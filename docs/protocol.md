@@ -2928,6 +2928,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
   - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
   - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
+  - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
 ### REST（tag `memory`）

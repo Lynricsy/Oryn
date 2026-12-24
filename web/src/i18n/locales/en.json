@@ -3476,6 +3476,8 @@
 			"holdSecrets": "Memory is paused",
 			"holdSecretsHint": "The secret store can't be read, so content can't be checked for secrets. Nothing is sent out, stored or recalled until it can. Unfinished tasks are kept and resume within about 15 minutes of recovery. The orynd log has the reason: usually a secret that can't be decrypted and needs to be re-entered or deleted.",
 			"pendingTasks": "Queued background tasks",
+			"heldBatches": "Batch writes held since the upgrade",
+			"heldBatchesHint": "Each task holds several documents. This version neither sends nor deletes them; a later version will resubmit them.",
 			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
 			"failedTasks": "Abandoned background tasks",
 			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",
@@ -3551,7 +3553,7 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off disables memory for its newly started agents; other projects are unaffected. What it already stored is still processed in the background; to stop everything, use the master switch.",
+			"hint": "Turning a project off stops it from writing or recalling memory, and nothing it already stored is sent out; queued tasks are kept. Other projects are unaffected. A request already on its way can't be recalled, and running agents drop memory after a restart. When you turn it back on, work resumes within about 15 minutes, and a thread used while it was off is stored in full, including that period, once it gets a new message.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
@@ -9440,15 +9442,15 @@
 		"archiveHint": "Hide it from the sidebar and stop its GitHub hook, warm orbs, schedules and triggers. Threads are kept; unarchive any time.",
 		"archiveHintHosted": "Hide it from the sidebar, stop its warm orbs, schedules and triggers, and make the hosted repository read-only. Threads are kept; unarchive any time.",
 		"archiveConfirm": "Archive project {{name}}?",
-		"archiveConfirmBody": "Its GitHub hook is released, warm orbs go to zero, and schedules and triggers stop. Threads are untouched and you can still start threads in it.",
-		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched.",
+		"archiveConfirmBody": "Its GitHub hook is released, warm orbs go to zero, and schedules and triggers stop. Threads are untouched and you can still start threads in it. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
+		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
 		"unarchiveHint": "The project returns to the sidebar and its schedules and triggers take effect again.",
 		"delete": "Delete project",
 		"deleteHint": "Threads are kept but leave the project; its schedules, agent config and project memory are deleted for good.",
 		"deleteHintHosted": "Threads are kept but leave the project; the hosted repository (all branches, tags and commits), its webhook, schedules, agent config and project memory are deleted for good.",
 		"memory": {
 			"title": "Project memory",
-			"archived": "Archived projects aren't in memory's project list; unarchive to change this."
+			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch."
 		},
 		"autoResume": {
 			"title": "Auto-resume after an agent crash",

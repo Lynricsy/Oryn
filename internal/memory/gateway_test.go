@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,8 @@ type gwFake struct {
 	models []map[string]any
 	// text 非空时代替召回与反思的结果。
 	text string
+	// failDoc 非空时拒绝写入这份 document。
+	failDoc string
 }
 
 type gwCall struct {
@@ -63,6 +66,10 @@ func (f *gwFake) serve(w http.ResponseWriter, r *http.Request) {
 	case !strings.HasPrefix(r.URL.Path, root+"/"):
 		http.NotFound(w, r)
 	case r.Method == http.MethodPost && rest == "/memories":
+		if raw, _ := json.Marshal(c.body["items"]); f.failDoc != "" && strings.Contains(string(raw), f.failDoc) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		_ = enc.Encode(map[string]any{"success": true, "bank_id": "oryn", "items_count": 1, "async": true, "operation_id": "real-op"})
 	case r.Method == http.MethodPost && rest == "/memories/recall":
 		// 把收到的鉴权头回显进应答，验证网关的脱敏
@@ -172,6 +179,41 @@ func (g *gwEnv) do(t *testing.T, c *memory.Caller, method, target string, body a
 	return rec.Code, out, raw
 }
 
+// 一批写入每份 document 单独成一个任务，次序不变。中途失败时整批算失败；重发时已受理的用同一个任务 id，Hindsight 不会再排一次。
+func TestGatewayRetainSplitsBatch(t *testing.T) {
+	g := newGWEnv(t)
+	a := caller("T-A", new(prjA))
+	tags := []string{memory.ProjectTag(prjA)}
+	send := func(second string) (int, []gwCall) {
+		code, _, _ := g.do(t, &a, http.MethodPost, "/v1/default/banks/omp/memories", map[string]any{"async": true, "items": []map[string]any{
+			{"content": "一", "document_id": "d1", "tags": tags}, {"content": second, "document_id": "d2", "tags": tags},
+			{"content": "一的后续", "document_id": "d1", "tags": tags}, {"content": "三", "document_id": "d3", "tags": tags},
+		}})
+		return code, g.f.take()
+	}
+	docs := func(c gwCall) (out []string) {
+		for _, x := range c.body["items"].([]any) {
+			out = append(out, fmt.Sprint(x.(map[string]any)["document_id"], x.(map[string]any)["content"]))
+		}
+		return out
+	}
+	g.f.failDoc = "d2"
+	code, first := send("二")
+	assert.Equal(t, http.StatusInternalServerError, code, "没写全就不能算成功")
+	require.Len(t, first, 2, "失败之后不再往下发")
+	g.f.failDoc = ""
+	code, again := send("二")
+	assert.Equal(t, http.StatusOK, code)
+	require.Len(t, again, 3)
+	assert.Equal(t, []string{"d1一", "d1一的后续"}, docs(again[0]))
+	assert.Equal(t, []string{"d2二"}, docs(again[1]))
+	assert.Equal(t, []string{"d3三"}, docs(again[2]))
+	assert.Equal(t, first[0].body["operation_id"], again[0].body["operation_id"])
+	assert.NotEqual(t, again[0].body["operation_id"], again[1].body["operation_id"])
+	_, changed := send("二改过")
+	assert.NotEqual(t, again[1].body["operation_id"], changed[1].body["operation_id"], "内容变了是新的写入")
+}
+
 func tagsOf(v any) []string {
 	var out []string
 	for _, x := range v.([]any) {
@@ -241,7 +283,7 @@ func TestGatewayRetainProject(t *testing.T) {
 			"tags": []string{"project:prj_b", memory.GlobalTag}, "update_mode": "replace",
 			"observation_scopes": "all", "entities": []any{map[string]any{"text": "x"}},
 		}},
-		"async": true, "document_tags": []string{"project:prj_b"}, "operation_id": "11111111-1111-1111-1111-111111111111",
+		"async": false, "document_tags": []string{"project:prj_b"}, "operation_id": "11111111-1111-1111-1111-111111111111",
 	})
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "real-op", out["operation_id"])
@@ -251,7 +293,7 @@ func TestGatewayRetainProject(t *testing.T) {
 	assert.Equal(t, "/v1/default/banks/oryn/memories", c.path)
 	assert.Equal(t, []string{"project:prj_a"}, tagsOf(c.body["document_tags"]))
 	assert.Equal(t, true, c.body["async"])
-	assert.NotContains(t, c.body, "operation_id")
+	assert.NotEqual(t, "11111111-1111-1111-1111-111111111111", c.body["operation_id"], "任务 id 由网关定")
 	items := c.body["items"].([]any)
 	require.Len(t, items, 1)
 	it := items[0].(map[string]any)

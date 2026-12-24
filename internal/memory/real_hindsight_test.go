@@ -185,6 +185,9 @@ func (r *realRig) table() string {
 // hangs 让假模型不应答，直到对方超时。
 const hangs = -1
 
+// slow 让假模型过几秒才正常应答：这段时间请求在途中。
+const slow = -2
+
 func (r *realRig) add(kind string, body []byte) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -259,6 +262,10 @@ func (r *realRig) llm(ctx context.Context, path string, body []byte) (memory.Gat
 	if status == hangs {
 		<-ctx.Done()
 		return memory.GatewayReply{}, ctx.Err()
+	}
+	if status == slow {
+		time.Sleep(4 * time.Second)
+		status = 0
 	}
 	if status != 0 {
 		return memory.GatewayReply{Status: status, ContentType: "application/json",
