@@ -22677,16 +22677,17 @@ export interface components {
             bytes: number;
             /** @description 登记还在、内容文件不在了，放不回去；没有时省略 */
             missing?: boolean;
-            /** @description 存下时最近的一条用户消息，说明这是哪一轮之后的样子 */
-            turn?: {
-                threadId: components["schemas"]["ThreadId"];
-                /** Format: int64 */
-                seq: number;
-                /** @description 正文的一行摘要，至多 120 字 */
-                text: string;
-            };
+            turn?: components["schemas"]["KeptTurn"];
             repo: components["schemas"]["OrbKeepRepo"];
             result?: components["schemas"]["KeptRestoreResult"];
+        };
+        /** @description 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子 */
+        KeptTurn: {
+            threadId: components["schemas"]["ThreadId"];
+            /** Format: int64 */
+            seq: number;
+            /** @description 正文的一行摘要，至多 120 字 */
+            text: string;
         };
         KeptCodeUsage: {
             repos: number;

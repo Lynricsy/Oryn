@@ -369,7 +369,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) error {
 	t.swapHeld = nil
 	for i, h := range held {
 		typ, _, _ := frameHeader(h.frame)
-		r := &outSend{threadID: t.id, key: keys[i], text: excerpt(frameText(h.frame)), cmdType: typ, state: sendQueued, origin: h.originLocked(), p: h.p}
+		r := &outSend{threadID: t.id, key: keys[i], text: Excerpt(frameText(h.frame)), cmdType: typ, state: sendQueued, origin: h.originLocked(), p: h.p}
 		r.tag, _ = takeTag(h.frame)
 		t.sends = append(t.sends, r)
 		if h.p == nil && s.recheckResumeLocked(ctx, t, r, beforeWake) { // 控制面重启过

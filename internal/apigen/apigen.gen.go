@@ -14454,18 +14454,8 @@ type KeptCodeRepo struct {
 	// SavedAt UTC 毫秒时间戳
 	SavedAt TimestampMs `json:"savedAt"`
 
-	// Turn 存下时最近的一条用户消息，说明这是哪一轮之后的样子
-	Turn *struct {
-		Seq int64 `json:"seq"`
-
-		// Text 正文的一行摘要，至多 120 字
-		Text string `json:"text"`
-
-		// ThreadID `T-<uuidv7>`
-		//
-		// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
-		ThreadID ThreadID `json:"threadId"`
-	} `json:"turn,omitempty"`
+	// Turn 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+	Turn *KeptTurn `json:"turn,omitempty"`
 }
 
 // KeptCodeUsage defines model for KeptCodeUsage.
@@ -14553,6 +14543,19 @@ type KeptSkip struct {
 
 // KeptSkipReason `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
 type KeptSkipReason string
+
+// KeptTurn 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+type KeptTurn struct {
+	Seq int64 `json:"seq"`
+
+	// Text 正文的一行摘要，至多 120 字
+	Text string `json:"text"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
 
 // LanguageCode 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 type LanguageCode string

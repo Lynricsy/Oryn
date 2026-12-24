@@ -335,9 +335,12 @@ func (s *Service) setResize(ctx context.Context, p db.SetOrbResizeStateParams) b
 }
 
 // tellResize 把结果告诉申请的线程；线程已归档或删除时没有人要通知。
-func (s *Service) tellResize(ctx context.Context, threadID, text string) {
+func (s *Service) tellResize(ctx context.Context, threadID, text string) { s.Tell(ctx, threadID, text) }
+
+// Tell 以「[Oryn] 」开头给线程的 agent 发一条说明；线程已归档或删除时没有人要通知。
+func (s *Service) Tell(ctx context.Context, threadID, text string) {
 	if _, err := s.Deliver(ctx, threadID, AutoMessage{Text: "[Oryn] " + text, Steer: true}, nil); err != nil {
-		slog.Info("threads: 没有把换配置的结果送达线程", "thread", threadID, "err", err)
+		slog.Info("threads: 没有把说明送达线程", "thread", threadID, "err", err)
 	}
 }
 

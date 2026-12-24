@@ -243,6 +243,26 @@ func (q *Queries) KeepingCodeOff(ctx context.Context, orbID *string) (bool, erro
 	return off, err
 }
 
+const lastUserMessage = `-- name: LastUserMessage :one
+SELECT seq, ts, payload FROM entries
+WHERE thread_id = ?1 AND type = 'message' AND stale = 0 AND instr(file, '/') = 0 AND json_extract(payload, '$.message.role') = 'user'
+ORDER BY seq DESC LIMIT 1
+`
+
+type LastUserMessageRow struct {
+	Seq     int64  `json:"seq"`
+	Ts      *int64 `json:"ts"`
+	Payload []byte `json:"payload"`
+}
+
+// The latest message a person or another agent sent to a thread's main session.
+func (q *Queries) LastUserMessage(ctx context.Context, threadID string) (LastUserMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, lastUserMessage, threadID)
+	var i LastUserMessageRow
+	err := row.Scan(&i.Seq, &i.Ts, &i.Payload)
+	return i, err
+}
+
 const listKeptBlobFiles = `-- name: ListKeptBlobFiles :many
 SELECT id FROM kept_blobs WHERE sealed IS NULL
 `
@@ -378,15 +398,16 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 }
 
 const listKeptRepoPacks = `-- name: ListKeptRepoPacks :many
-SELECT p.n, p.oid, b.id, b.size FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+SELECT p.n, p.oid, b.id, b.size, CAST(b.sealed IS NULL AS BOOLEAN) AS on_disk FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
 WHERE p.repo_id = ?1 ORDER BY p.n
 `
 
 type ListKeptRepoPacksRow struct {
-	N    int64   `json:"n"`
-	Oid  *string `json:"oid"`
-	ID   string  `json:"id"`
-	Size int64   `json:"size"`
+	N      int64   `json:"n"`
+	Oid    *string `json:"oid"`
+	ID     string  `json:"id"`
+	Size   int64   `json:"size"`
+	OnDisk bool    `json:"onDisk"`
 }
 
 func (q *Queries) ListKeptRepoPacks(ctx context.Context, repoID string) ([]ListKeptRepoPacksRow, error) {
@@ -403,6 +424,7 @@ func (q *Queries) ListKeptRepoPacks(ctx context.Context, repoID string) ([]ListK
 			&i.Oid,
 			&i.ID,
 			&i.Size,
+			&i.OnDisk,
 		); err != nil {
 			return nil, err
 		}

@@ -175,7 +175,7 @@ func (t *thread) waitingItemsLocked() []waitItem {
 	}
 	if f := t.first; f != nil && !f.written {
 		tag, _ := takeTag(f.frame)
-		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey, Text: excerpt(taskText(f.typ, f.frame))}, first: f}, tag != "", tag)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: firstSendKey, Text: Excerpt(taskText(f.typ, f.frame))}, first: f}, tag != "", tag)
 	}
 	for _, r := range t.sends {
 		if r.state == sendQueued {
@@ -184,7 +184,7 @@ func (t *thread) waitingItemsLocked() []waitItem {
 	}
 	for _, h := range t.swapHeld {
 		tag, _ := takeTag(h.frame)
-		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: heldSendKey(h.frame), Text: excerpt(frameText(h.frame))}, held: h}, h.originLocked() == originAuto, tag)
+		add(waitItem{WaitingMessage: apigen.WaitingMessage{Key: heldSendKey(h.frame), Text: Excerpt(frameText(h.frame))}, held: h}, h.originLocked() == originAuto, tag)
 	}
 	return out
 }
@@ -234,8 +234,8 @@ func taskText(typ string, frame []byte) string {
 // attachmentToken 是网页在正文里给附件留的占位（web 的 lib/tokens），带着文件名。
 var attachmentToken = regexp.MustCompile(`\[(?:Attachment|Image) #\d+[^\]]*\]`)
 
-// excerpt 是正文的一行摘要，不含附件块与附件占位（打过码的图连名字也不露出）。
-func excerpt(text string) string {
+// Excerpt 是正文的一行摘要，不含附件块与附件占位（打过码的图连名字也不露出）。
+func Excerpt(text string) string {
 	text, _, _ = cutAttachmentBlock(text)
 	text = attachmentToken.ReplaceAllString(text, "")
 	r := []rune(strings.Join(strings.Fields(text), " "))

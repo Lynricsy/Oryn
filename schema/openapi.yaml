@@ -28938,16 +28938,17 @@ components:
         savedAt: { $ref: '#/components/schemas/TimestampMs' }
         bytes: { type: integer, format: int64 }
         missing: { type: boolean, description: 登记还在、内容文件不在了，放不回去；没有时省略 }
-        turn:
-          type: object
-          description: 存下时最近的一条用户消息，说明这是哪一轮之后的样子
-          required: [threadId, seq, text]
-          properties:
-            threadId: { $ref: '#/components/schemas/ThreadId' }
-            seq: { type: integer, format: int64 }
-            text: { type: string, description: 正文的一行摘要，至多 120 字 }
+        turn: { $ref: '#/components/schemas/KeptTurn' }
         repo: { $ref: '#/components/schemas/OrbKeepRepo' }
         result: { $ref: '#/components/schemas/KeptRestoreResult' }
+    KeptTurn:
+      type: object
+      description: 存下时这台环境上最近的一条用户消息：说明这是哪一轮之后的样子
+      required: [threadId, seq, text]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        seq: { type: integer, format: int64 }
+        text: { type: string, description: 正文的一行摘要，至多 120 字 }
     KeptCodeUsage:
       type: object
       required: [repos, bytes]

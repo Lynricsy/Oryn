@@ -25,6 +25,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 没推送的代码：每轮结束后按 orb 逐个仓库比对，只取增量的 pack。推送之后没有剩下的就删掉这一行。
@@ -141,7 +142,7 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 			if ok {
 				err, changed = s.st.Q.DeleteKeptRepo(ctx, old.ID), true
 			}
-		case ok && old.Tag == k.Tag:
+		case ok && old.Tag == k.Tag && !s.repoGone(ctx, old):
 		default:
 			var prev *db.KeptRepo
 			if ok {
@@ -195,7 +196,15 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 			return err
 		}
 		if prev, err := s.repoMeta(*old); err == nil {
-			tips = keptTips(prev)
+			tips = keptTips(prev.Repo)
+		}
+		if gone, err := s.packsGone(packs); err != nil {
+			return err
+		} else if gone { // 内容文件不在了：整份重新取
+			tips = nil
+			for i := range packs {
+				packs[i].Oid = nil
+			}
 		}
 	}
 	var base, rest int64
@@ -252,7 +261,7 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		}
 		added = append(added, newPack{oid: &l.Oid, blob: b})
 	}
-	raw, err := json.Marshal(k)
+	raw, err := json.Marshal(keptMeta{Repo: k, Turn: s.lastTurn(ctx, orbID)})
 	if err != nil {
 		return err
 	}
@@ -364,7 +373,94 @@ func (s *Service) fetchLfs(ctx context.Context, orbID, path string, l apigen.Kep
 	return b, nil
 }
 
-func (s *Service) repoMeta(r db.KeptRepo) (k apigen.OrbKeepRepo, err error) {
+// keptMeta 是一份留存的说明，加密存放：里面有提交说明、文件名与用户的话。
+type keptMeta struct {
+	Repo apigen.OrbKeepRepo `json:"repo"`
+	Turn *apigen.KeptTurn   `json:"turn,omitempty"`
+}
+
+// lastTurn 是这台 orb 上最近的一条用户消息；读不到时不影响留存。
+func (s *Service) lastTurn(ctx context.Context, orbID string) *apigen.KeptTurn {
+	ths, err := s.st.Reader().ListThreadsByOrb(ctx, &orbID)
+	if err != nil {
+		slog.Warn("keep: 读取 orb 上的线程失败", "orb", orbID, "err", err)
+		return nil
+	}
+	var out *apigen.KeptTurn
+	var at int64
+	for _, t := range ths {
+		m, err := s.st.Reader().LastUserMessage(ctx, t.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			slog.Warn("keep: 读取最近一条消息失败", "thread", t.ID, "err", err)
+			continue
+		}
+		if ts := derefInt(m.Ts); out == nil || ts > at {
+			out, at = &apigen.KeptTurn{ThreadID: t.ID, Seq: m.Seq, Text: threads.Excerpt(messageText(m.Payload))}, ts
+		}
+	}
+	return out
+}
+
+func derefInt(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// messageText 取一条消息条目的文字。
+func messageText(payload []byte) string {
+	var p struct {
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(p.Message.Content, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(p.Message.Content, &blocks)
+	for _, b := range blocks {
+		if b.Type == "text" {
+			text += b.Text + "\n"
+		}
+	}
+	return text
+}
+
+// packsGone 报告有没有内容文件不在了。
+func (s *Service) packsGone(packs []db.ListKeptRepoPacksRow) (bool, error) {
+	for _, p := range packs {
+		if !p.OnDisk {
+			continue
+		}
+		if gone, err := s.blobs.gone(p.ID); err != nil || gone {
+			return gone, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) repoGone(ctx context.Context, r db.KeptRepo) bool {
+	packs, err := s.st.Reader().ListKeptRepoPacks(ctx, r.ID)
+	if err != nil {
+		return false
+	}
+	gone, err := s.packsGone(packs)
+	return err == nil && gone
+}
+
+func (s *Service) repoMeta(r db.KeptRepo) (k keptMeta, err error) {
 	raw, err := s.cfg.Box.Open(metaAAD(r.ID), r.Meta)
 	if err != nil {
 		return k, err
@@ -392,7 +488,7 @@ func (s *Service) Code(ctx context.Context, th db.Thread) (apigen.KeptCode, erro
 		if err != nil {
 			return out, err
 		}
-		v := apigen.KeptCodeRepo{ID: r.ID, Current: th.OrbID != nil && r.OrbID == *th.OrbID, SavedAt: apigen.TimestampMs(r.SavedAt), Repo: k}
+		v := apigen.KeptCodeRepo{ID: r.ID, Current: th.OrbID != nil && r.OrbID == *th.OrbID, SavedAt: apigen.TimestampMs(r.SavedAt), Repo: k.Repo, Turn: k.Turn}
 		packs, err := q.ListKeptRepoPacks(ctx, r.ID)
 		if err != nil {
 			return out, err
@@ -400,15 +496,17 @@ func (s *Service) Code(ctx context.Context, th db.Thread) (apigen.KeptCode, erro
 		for _, p := range packs {
 			v.Bytes += p.Size
 		}
+		if gone, err := s.packsGone(packs); err != nil {
+			return out, err
+		} else if gone {
+			v.Missing = &gone
+		}
 		if r.Result != nil && !v.Current {
-			raw, err := s.cfg.Box.Open(resultAAD(r.ID), r.Result)
+			res, err := s.result(r)
 			if err != nil {
 				return out, err
 			}
-			v.Result = new(apigen.KeptRestoreResult)
-			if err := json.Unmarshal(raw, v.Result); err != nil {
-				return out, err
-			}
+			v.Result = &res
 		}
 		out.Repos = append(out.Repos, v)
 	}
@@ -470,28 +568,74 @@ func (s *Service) DeleteProjectCode(ctx context.Context, projectID string) error
 	})
 }
 
-// RestoreCode 把一份放回线程现在的环境。
-func (s *Service) RestoreCode(ctx context.Context, th db.Thread, id string, mode apigen.KeptRestoreMode) (apigen.KeptRestoreResult, apigen.OrbKeepRepo, error) {
+// RestoreCode 把一份放回线程现在的环境，note 是写给 agent 的说明（没有放回时为空）。
+func (s *Service) RestoreCode(ctx context.Context, th db.Thread, id string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, note string, err error) {
 	r, err := s.row(ctx, th.ID, id)
 	if err != nil {
-		return apigen.KeptRestoreResult{}, apigen.OrbKeepRepo{}, err
+		return res, "", err
 	}
 	if th.OrbID == nil || r.OrbID == *th.OrbID {
-		return apigen.KeptRestoreResult{}, apigen.OrbKeepRepo{}, ErrNotRestorable
+		return res, "", ErrNotRestorable
 	}
-	return s.restore(ctx, r, *th.OrbID, mode)
+	k, err := s.repoMeta(r)
+	if err != nil {
+		return res, "", err
+	}
+	if res, err = s.restore(ctx, r, k, *th.OrbID, mode); err == nil && res.State == apigen.KeptRestoreResultStateRestored {
+		note = "The user put code that was not pushed back into this environment.\n- " + describe(r, k, res)
+	}
+	return res, note, err
 }
 
-func (s *Service) restore(ctx context.Context, r db.KeptRepo, orbID string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, k apigen.OrbKeepRepo, err error) {
-	if k, err = s.repoMeta(r); err != nil {
-		return res, k, err
+// restore 放回一份并记下结果；失败也记，页面上看得到。已经放回过这台 orb 的直接给出当时的结果。
+func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, err error) {
+	if k.Repo.Problem != nil {
+		return res, ErrNotRestorable
 	}
-	if k.Problem != nil {
-		return res, k, ErrNotRestorable
+	if deref(r.RestoredTo) == orbID && r.Result != nil {
+		return s.result(r)
 	}
+	res, err = s.sendRestore(ctx, r, k.Repo, orbID, mode)
+	if err != nil && ctx.Err() != nil {
+		return res, err
+	}
+	kept := res
+	if err != nil {
+		kept = apigen.KeptRestoreResult{State: apigen.KeptRestoreResultStateFailed, Detail: new(err.Error())}
+	}
+	kept.Patch = nil // 差异在主人打开时重新算
+	raw, merr := json.Marshal(kept)
+	if merr != nil {
+		return res, errors.Join(err, merr)
+	}
+	sealed, merr := s.cfg.Box.Seal(resultAAD(r.ID), raw)
+	if merr != nil {
+		return res, errors.Join(err, merr)
+	}
+	var to *string
+	if kept.State == apigen.KeptRestoreResultStateRestored {
+		to = &orbID
+	}
+	return res, errors.Join(err, s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed}))
+}
+
+func (s *Service) result(r db.KeptRepo) (res apigen.KeptRestoreResult, err error) {
+	raw, err := s.cfg.Box.Open(resultAAD(r.ID), r.Result)
+	if err != nil {
+		return res, err
+	}
+	return res, json.Unmarshal(raw, &res)
+}
+
+func (s *Service) sendRestore(ctx context.Context, r db.KeptRepo, k apigen.OrbKeepRepo, orbID string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, err error) {
 	packs, err := s.st.Reader().ListKeptRepoPacks(ctx, r.ID)
 	if err != nil {
-		return res, k, err
+		return res, err
+	}
+	if gone, err := s.packsGone(packs); err != nil {
+		return res, err
+	} else if gone {
+		return res, ErrMissing
 	}
 	ctx, cancel := context.WithTimeout(ctx, restoreTimeout)
 	defer cancel()
@@ -500,27 +644,10 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, orbID string, mode
 	go func() { pw.CloseWithError(s.writeRestore(ctx, pw, r.ID, k, mode, packs)) }()
 	resp, err := s.o.KeepRepos(ctx, orbID, http.MethodPost, "/keep/repos/restore", pr)
 	if err != nil {
-		return res, k, err
+		return res, err
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
-		return res, k, err
-	}
-	kept := res
-	kept.Patch = nil // 差异在主人打开时重新算
-	raw, err := json.Marshal(kept)
-	if err != nil {
-		return res, k, err
-	}
-	sealed, err := s.cfg.Box.Seal(resultAAD(r.ID), raw)
-	if err != nil {
-		return res, k, err
-	}
-	var to *string
-	if res.State == apigen.KeptRestoreResultStateRestored {
-		to = &orbID
-	}
-	return res, k, s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed})
+	return res, json.NewDecoder(resp.Body).Decode(&res)
 }
 
 func (s *Service) writeRestore(ctx context.Context, w io.Writer, id string, k apigen.OrbKeepRepo, mode apigen.KeptRestoreMode, packs []db.ListKeptRepoPacksRow) error {
@@ -577,20 +704,20 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 		if err != nil {
 			return "", err
 		}
-		if k.Problem != nil {
-			fmt.Fprintf(&b, "\n- ~/%s: not a git repository, so its files were not kept.", k.Path)
+		if k.Repo.Problem != nil {
+			fmt.Fprintf(&b, "\n- ~/%s: not a git repository, so its files were not kept.", k.Repo.Path)
 			continue
 		}
-		res, _, err := s.restore(ctx, r, to, apigen.KeptRestoreModeAuto)
+		res, err := s.restore(ctx, r, k, to, apigen.KeptRestoreModeAuto)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		if err != nil {
 			slog.Warn("keep: 没能把没推送的代码放回新环境，主人可以再试", "orb", to, "repo", r.ID, "err", err)
-			fmt.Fprintf(&b, "\n- ~/%s: could not be put back. The user can try again from the thread page. Do not assume the changes are here.", k.Path)
+			fmt.Fprintf(&b, "\n- ~/%s: could NOT be put back, or only partly. Do not assume the changes are here. The user can try again from the thread page.", k.Repo.Path)
 			continue
 		}
-		b.WriteString("\n- " + Describe(r.ID, k, res))
+		b.WriteString("\n- " + describe(r, k, res))
 	}
 	if pending.Reason != "" {
 		b.WriteString("\nThe last turn before the environment was lost had not been saved, so its changes may be missing.")
@@ -598,23 +725,46 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 	return b.String(), nil
 }
 
-// Describe 是写给 agent 的一行说明：放回了什么、没放回什么。
-func Describe(id string, k apigen.OrbKeepRepo, res apigen.KeptRestoreResult) string {
+// noteFiles 是写给 agent 的说明里至多列几个文件；全部的它自己用 git 看得到。
+const noteFiles = 30
+
+func names[T any](list []T, total int, name func(T) string) string {
+	n := min(len(list), noteFiles)
+	out := make([]string, 0, n)
+	for _, f := range list[:n] {
+		out = append(out, name(f))
+	}
+	s := strings.Join(out, ", ")
+	if total > n {
+		s += fmt.Sprintf(" and %d more", total-n)
+	}
+	return s
+}
+
+// describe 是写给 agent 的一行说明：来自哪一轮，放回了什么、没放回什么。
+func describe(r db.KeptRepo, m keptMeta, res apigen.KeptRestoreResult) string {
 	var b strings.Builder
-	what := fmt.Sprintf("%d unpushed commit(s) and %d uncommitted file(s)", k.CommitCount, k.ChangeCount)
+	k := m.Repo
+	what := fmt.Sprintf("%d unpushed commit(s) and %d uncommitted file(s), saved at %s", k.CommitCount, k.ChangeCount, time.UnixMilli(r.SavedAt).UTC().Format(time.RFC3339))
+	if m.Turn != nil && m.Turn.Text != "" {
+		what += fmt.Sprintf(" after the turn that started with %q", m.Turn.Text)
+	}
 	if res.State == apigen.KeptRestoreResultStateChoose {
 		why := map[apigen.KeptRestoreResultReason]string{
 			apigen.Dirty: "the working tree here already has changes", apigen.RemoteAhead: "the remote branch has new commits",
 			apigen.Diverged: "both sides have new commits", apigen.Collision: "it would overwrite ignored files here",
 		}[*res.Reason]
-		fmt.Fprintf(&b, "~/%s: NOT put back because %s. The copy (%s) is available as the refs refs/oryn/kept/%s/head and refs/oryn/kept/%s/snapshot; the user decides what to do with it.", k.Path, why, what, id, id)
+		fmt.Fprintf(&b, "~/%s: NOT put back because %s. The copy (%s) is available as the refs refs/oryn/kept/%s/head and refs/oryn/kept/%s/snapshot; the user decides what to do with it.", k.Path, why, what, r.ID, r.ID)
 		return b.String()
 	}
-	fmt.Fprintf(&b, "~/%s: %s put back", k.Path, what)
+	fmt.Fprintf(&b, "~/%s: put back %s", k.Path, what)
 	if res.Branch != nil {
-		fmt.Fprintf(&b, " on branch %s", *res.Branch)
+		fmt.Fprintf(&b, ", on branch %s", *res.Branch)
 	}
 	b.WriteString(".")
+	if len(res.Changes) > 0 {
+		b.WriteString(" Files: " + names(res.Changes, max(derefN(res.ChangeCount), len(res.Changes)), func(c apigen.KeptChange) string { return c.Path }) + ".")
+	}
 	if len(res.Created) > 0 {
 		fmt.Fprintf(&b, " Also created: %s.", strings.Join(res.Created, ", "))
 	}
@@ -622,14 +772,14 @@ func Describe(id string, k apigen.OrbKeepRepo, res apigen.KeptRestoreResult) str
 		fmt.Fprintf(&b, " A %s was in progress; its files are back but the %s itself is not.", *k.Operation, *k.Operation)
 	}
 	if k.SkippedCount > 0 {
-		names := make([]string, 0, 10)
-		for _, f := range k.Skipped[:min(len(k.Skipped), 10)] {
-			names = append(names, f.Path)
-		}
-		fmt.Fprintf(&b, " Not kept (ignored or unreadable, %d): %s", k.SkippedCount, strings.Join(names, ", "))
-		if k.SkippedCount > len(names) {
-			b.WriteString(", ...")
-		}
+		b.WriteString(" Not kept (ignored or unreadable): " + names(k.Skipped, k.SkippedCount, func(f apigen.KeptSkip) string { return f.Path }) + ".")
 	}
 	return b.String()
+}
+
+func derefN(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }

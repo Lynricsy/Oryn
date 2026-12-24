@@ -89,7 +89,7 @@ UPDATE kept_repos SET restored_to = @restored_to, result = @result WHERE id = @i
 DELETE FROM kept_repos WHERE id = @id;
 
 -- name: ListKeptRepoPacks :many
-SELECT p.n, p.oid, b.id, b.size FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+SELECT p.n, p.oid, b.id, b.size, CAST(b.sealed IS NULL AS BOOLEAN) AS on_disk FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
 WHERE p.repo_id = @repo_id ORDER BY p.n;
 
 -- name: AppendKeptRepoPack :exec
@@ -129,3 +129,9 @@ DELETE FROM kept_repos WHERE id IN (
     WHERE o.state = 'deleted' AND (r.restored_to IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
         WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')));
+
+-- The latest message a person or another agent sent to a thread's main session.
+-- name: LastUserMessage :one
+SELECT seq, ts, payload FROM entries
+WHERE thread_id = @thread_id AND type = 'message' AND stale = 0 AND instr(file, '/') = 0 AND json_extract(payload, '$.message.role') = 'user'
+ORDER BY seq DESC LIMIT 1;
