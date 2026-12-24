@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -417,6 +420,197 @@ func TestAskedAgainAfterKill(t *testing.T) {
 			}
 			assert.Zero(t, g.openSends(th.id), "没有卡着等待的")
 		})
+	}
+}
+
+// asks 取走写给 agent 的查询的 id；正文一次也不能再写出。
+func asks(t *testing.T, frames []string) (ids []string) {
+	t.Helper()
+	for _, fr := range frames {
+		assert.NotContains(t, fr, "改做这个")
+		var m struct{ Type, ID, OrynKey string }
+		if json.Unmarshal([]byte(fr), &m) == nil && m.OrynKey != "" {
+			assert.Equal(t, "get_queue", m.Type)
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+const emptyQueue = `{"type":"response","id":%q,"command":"get_queue","success":true,"data":{"steering":[],"followUp":[]}}`
+
+// writtenLost 发一条命令行消息、写给进程 proc，没等到应答控制面就被强杀；返回重启后的一份，agent 还没接上。
+func writtenLost(t *testing.T, proc string) (*fixture, *thread) {
+	t.Helper()
+	f, th := startingThread(t)
+	a := onProc(th, proc, f.s)
+	f.sendKeyed(th.id, "", promptText("改做这个"), noReply)
+	require.Equal(t, 1, countText(sent(a), "改做这个"))
+	g := f.killed()
+	g.s.sendCheck = 5 * time.Millisecond
+	th2, err := g.s.get(g.ctx, th.id)
+	require.NoError(t, err)
+	return g, th2
+}
+
+// 写缓冲满了、查询没写进去：隔一会儿再问，直到问到、进程没了或控制面又重启，都只有一个去向。
+func TestAskRetriedWhenStreamFull(t *testing.T) {
+	for _, end := range []string{"问到了", "进程退出", "控制面重启"} {
+		t.Run(end, func(t *testing.T) {
+			g, th := writtenLost(t, "bootA.1")
+			a := onProc(th, "bootA.1")
+			for range cap(a.out) {
+				a.out <- []byte(`{}`)
+			}
+			th.mu.Lock()
+			g.s.onReadyLocked(g.ctx, th)
+			th.mu.Unlock()
+			time.Sleep(50 * time.Millisecond)
+			assert.Empty(t, g.copies(th.id), "没问到，不下结论")
+			switch end {
+			case "进程退出":
+				g.s.onAgentStatus(g.ctx, th.orbID, fmt.Appendf(nil, `{"threadId":%q,"status":"exited"}`, th.id))
+				g.waitCopies(th.id, "改做这个")
+				time.Sleep(50 * time.Millisecond)
+				assert.Empty(t, asks(t, sent(a)), "进程没了就不再问")
+				return
+			case "控制面重启":
+				g, a, _, _ = again(t, g, th.id, "bootA.1", true)
+				var err error
+				th, err = g.s.get(g.ctx, th.id)
+				require.NoError(t, err)
+			}
+			var ids []string
+			require.Eventually(t, func() bool { ids = append(ids, asks(t, sent(a))...); return len(ids) > 0 }, 10*time.Second, 5*time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
+			require.Empty(t, asks(t, sent(a)), "问出去之后不再重复问")
+			g.s.onFrame(g.ctx, th, th.orbID, fmt.Appendf(nil, emptyQueue, ids[0]))
+			g.waitCopies(th.id, "改做这个")
+			assert.Zero(t, g.openSends(th.id))
+		})
+	}
+}
+
+// 流没断而声明丢了帧：应答可能就在里面，用同一个键重问一次。换流时声明的丢帧早于这条流上的查询，不重问；重连、丢帧与稍后再问
+// 碰在一起也只有一个在途。
+func TestAskedAgainWhenAnswerLost(t *testing.T) {
+	g, th := writtenLost(t, "b.1")
+	th.mu.Lock()
+	th.agentStatus = apigen.AgentStatusReady
+	th.mu.Unlock()
+	c1, c2 := net.Pipe()
+	cp, err := link.NewConnSession(c1, false)
+	require.NoError(t, err)
+	orbd, err := link.NewConnSession(c2, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cp.Close(); _ = orbd.Close() })
+	go func() {
+		if st, err := cp.AcceptStream(context.Background()); err == nil {
+			g.s.onAgentStream(g.ctx, th.orbID, st.Header, st)
+		}
+	}()
+	st, err := orbd.Open(g.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id, Proc: "b.1"})
+	require.NoError(t, err)
+	lines := make(chan string, 256)
+	go func() {
+		for {
+			line, err := st.ReadLine(1 << 20)
+			if err != nil {
+				return
+			}
+			lines <- strings.TrimSpace(string(line))
+		}
+	}()
+	write := func(line string) {
+		_, err := st.Write([]byte(line + "\n"))
+		require.NoError(t, err)
+	}
+	ask := func() string {
+		for {
+			select {
+			case l := <-lines:
+				if ids := asks(t, []string{l}); len(ids) == 1 {
+					return ids[0]
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("没有等到查询")
+			}
+		}
+	}
+	quiet := func() {
+		for {
+			select {
+			case l := <-lines:
+				assert.Empty(t, asks(t, []string{l}), "已经有一个在途")
+			case <-time.After(100 * time.Millisecond):
+				return
+			}
+		}
+	}
+	first := ask()
+	write(`{"type":"oryn_link_start","seq":1,"lost":true}`)
+	th.mu.Lock()
+	g.s.onReadyLocked(g.ctx, th)
+	for _, r := range th.sends {
+		g.s.askLaterLocked(th, r)
+	}
+	th.mu.Unlock()
+	quiet()
+	write(`{"type":"oryn_link_start","seq":9,"lost":true}`)
+	second := ask()
+	require.NotEqual(t, first, second)
+	quiet()
+	assert.Empty(t, g.copies(th.id), "没问到，不下结论")
+	write(fmt.Sprintf(emptyQueue, second))
+	g.waitCopies(th.id, "改做这个")
+	assert.Zero(t, g.openSends(th.id))
+	quiet()
+}
+
+// 主人自己停下的：正文照旧还给他，命令行发来的不再发通知；Telegram 那边仍要一个答复。
+func TestOwnerStopNotAnnounced(t *testing.T) {
+	stops := map[string]string{"停止": "", "清空排队": `{"type":"queue_clear"}`}
+	for _, key := range []string{"", TelegramKeyPrefix + "bot_1"} {
+		for _, stage := range []string{"收下后停止", "没写出就停止再重启", "写出后停止再换进程"} {
+			for name, cmd := range stops {
+				if cmd != "" && stage != "没写出就停止再重启" || cmd == "" && stage == "没写出就停止再重启" {
+					continue
+				}
+				t.Run(fmt.Sprintf("键=%s/%s/%s", key, stage, name), func(t *testing.T) {
+					f, th := startingThread(t)
+					rec := &outcomeRec{}
+					f.s.SetSendOutcomes(rec.add)
+					var a *agentConn
+					if cmd == "" {
+						a = onProc(th, "bootA.1", f.s)
+					}
+					require.NoError(t, f.s.commandKeyed(f.ctx, th.id, key, prompt("改做这个"), noReply, f.s.Command))
+					if stage == "收下后停止" {
+						require.Equal(t, 1, f.accept(th, a))
+					}
+					if cmd == "" {
+						f.abort(th)
+					} else {
+						require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(cmd), noReply))
+					}
+					g := f
+					if stage == "收下后停止" {
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"extension_ui_request","id":"u1","method":"set_editor_text","text":"改做这个","prepend":true}`))
+					} else {
+						g, _, rec, _ = again(t, f, th.id, "bootA.2", true)
+					}
+					g.waitCopies(th.id, "改做这个")
+					if key != "" {
+						rec.wait(t, false)
+						return
+					}
+					time.Sleep(outcomeWait + 200*time.Millisecond)
+					rec.mu.Lock()
+					defer rec.mu.Unlock()
+					assert.Empty(t, rec.got)
+				})
+			}
+		}
 	}
 }
 

@@ -105,6 +105,9 @@ type outSend struct {
 	restored bool
 	// subagent 是 steer_subagent 的收件人，别的命令为空。
 	subagent string
+	// ask 是在途的查询，askWait 为真表示已经排了稍后再问（askSendLocked）：一条消息同时至多问一次。
+	ask     *pendingCmd
+	askWait bool
 }
 
 // ---- 受理 ----
@@ -1032,50 +1035,99 @@ func (s *Service) keyForgotten(ctx context.Context, t *thread, r *outSend) bool 
 }
 
 // askSendLocked 问眼下这个进程收没收到过 r，不再写它：用它的键发一条只读查询。Core 按键去重，收到过就重放当时的应答；没收到过才执行
-// 查询，键从此被占住，迟到的原命令也不会再执行，可以放心还给主人。没问成时稍后再问。调用方持有 t.mu 且 agent 就绪。
+// 查询，键从此被占住，迟到的原命令也不会再执行，可以放心还给主人。没问成时稍后再问。调用方持有 t.mu。
 func (s *Service) askSendLocked(t *thread, r *outSend) {
+	if r.stopped { // 停止之后不再问，对照会话记录
+		r.adrift = true
+		s.watchSendsLocked(t)
+		return
+	}
+	for _, p := range t.pending {
+		if p == r.ask {
+			return // 应答还会来
+		}
+	}
 	const query = "get_queue"
 	frame, _ := json.Marshal(map[string]string{"type": query, orynKeyField: r.key})
 	proc := r.proc
-	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: query, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	p := &pendingCmd{cmdType: query}
+	later := func(t *thread) {
+		if r.ask == p {
+			r.ask = nil
+			s.askLaterLocked(t, r)
+		}
+	}
+	p.onSendFailure = func(t *thread, _ string) { later(t) }
+	p.onDrop = later
+	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+		if env.Command == query && !env.OK() {
+			later(t)
+			return
+		}
+		r.ask = nil
 		if !r.openIn(t) || r.state != sendWritten || r.proc != proc || t.rxProc != proc {
 			return // 等的时候在会话里出现了，或进程没了（judgeSendsLocked）
 		}
-		switch {
-		case env.Command != query:
+		if env.Command != query {
 			var d struct{ AgentInvoked *bool }
 			_ = json.Unmarshal(data, &d)
 			s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.OK(), d.AgentInvoked != nil && !*d.AgentInvoked)
 			t.keys.finish(r.key, env.Raw, true)
-		case !env.OK():
-			s.go_(func(ctx context.Context) {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(s.sendCheck):
-				}
-				t.mu.Lock()
-				defer t.mu.Unlock()
-				if t.agentReady() && s.orbState(t.orbID) == orbStateReady && r.openIn(t) && r.state == sendWritten && r.proc == t.rxProc {
-					s.askSendLocked(t, r)
-				}
-			})
-		default:
-			why := returnUnsure
-			if lost := lostTargets[r.cmdType]; lost != "" {
-				why = lost
-			}
-			if s.keyForgotten(context.Background(), t, r) {
-				if bindSendsLocked(t, data); r.queueID != "" { // 还排着
-					s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, true, false)
-					t.keys.finish(r.key, sendOK(r.cmdType), true)
-					return
-				}
-				why = returnUnknown
-			}
-			s.giveBackLocked(t, r, why)
+			return
 		}
-	}})
+		why := returnUnsure
+		if lost := lostTargets[r.cmdType]; lost != "" {
+			why = lost
+		}
+		if s.keyForgotten(context.Background(), t, r) {
+			if bindSendsLocked(t, data); r.queueID != "" { // 还排着
+				s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, true, false)
+				t.keys.finish(r.key, sendOK(r.cmdType), true)
+				return
+			}
+			why = returnUnknown
+		}
+		if r.stopped {
+			why = returnStopped
+		}
+		s.giveBackLocked(t, r, why)
+	}
+	r.ask = p
+	if err := s.enqueueLocked(t, frame, p); err != nil {
+		later(t)
+	}
+}
+
+// askLaterLocked 过一会儿再问；其间接上新流的已经重新问过，进程没了的改为对照会话。调用方持有 t.mu。
+func (s *Service) askLaterLocked(t *thread, r *outSend) {
+	if r.askWait {
+		return
+	}
+	r.askWait = s.go_(func(ctx context.Context) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(s.sendCheck):
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		r.askWait = false
+		if r.openIn(t) && r.state == sendWritten && r.proc == t.rxProc && t.agentReady() {
+			s.askSendLocked(t, r)
+		}
+	})
+}
+
+// reaskSends 在流没断而声明丢了帧时，把写出去的查询重问一遍：应答可能就在丢掉的帧里。
+func (s *Service) reaskSends(t *thread) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for id, p := range t.pending {
+		if i := slices.IndexFunc(t.sends, func(r *outSend) bool { return r.ask == p }); i >= 0 && p.sent {
+			delete(t.pending, id)
+			defer s.askSendLocked(t, t.sends[i])
+		}
+	}
 }
 
 // enqueueMsgLocked 按受理顺序排入一条消息：前面有仍在投递附件的消息时排在它后面；hold 见 resumeSendLocked。调用方持有 t.mu。
@@ -1359,13 +1411,15 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		return
 	}
 	untrackSendLocked(t, r)
+	stopped := r.stopped || why == returnStopped
 	s.go_(func(ctx context.Context) {
 		if err := s.returnSend(ctx, r, why); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("threads: 没送达的消息没能还给主人，重启后再试", "thread", r.threadID, "err", err)
 			return
 		}
-		if !t.keys.listening(r.key) { // 还在等应答的由下面的应答告诉它
-			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto && why != returnStopped})
+		// 还在等应答的由下面的应答告诉它；主人自己停下的不提，只有 Telegram 那边要一个答复
+		if !t.keys.listening(r.key) && (!stopped || strings.HasPrefix(r.key, TelegramKeyPrefix)) {
+			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto})
 		}
 		t.keys.finish(r.key, resp, true)
 	})
