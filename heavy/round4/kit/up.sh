@@ -19,6 +19,8 @@ echo "\$(date +%s%3N) \$*" >> $T/ctl/starts
 export OMP_NO_WEBP=1 PI_NATIVES_DIR=/tmp/rv/natives-$V
 # 排查用：ctl/tee 存在时把写给 agent 的每一行连同时刻记到 ctl/stdin-<进程号>（这时进程号是外壳的，不能拿来停顿或杀 agent）
 [ -f $T/ctl/tee ] && { bun $K/tee.ts $T/ctl/stdin-\$\$ | $OB/omp "\$@"; exit \$?; }
+# hold.ts 用：ctl/shim 存在时经 valve.ts 转发，可以按住状态应答
+[ -f $T/ctl/shim ] && exec $(command -v bun) $K/valve.ts $T/ctl $OB/omp "\$@"
 exec $OB/omp "\$@"
 A
 chmod +x $T/bin/agent

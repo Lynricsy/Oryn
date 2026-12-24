@@ -1,0 +1,7 @@
+m1 askgate desktop 2 now H
+m1 askgate touch 2 now C
+m1 relink desktop 2 crash
+m1 relink touch 2 crashmsg
+m1 relink desktop 2 newfirst
+m1 relink touch 2 model
+m1 relink desktop 2 lateask

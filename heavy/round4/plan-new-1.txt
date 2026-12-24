@@ -1,8 +1,0 @@
-m1 askgate desktop 10 restart H
-m1 askgate touch 10 restart H
-m1 askgate desktop 10 restart C
-m1 askgate touch 10 restart C
-m1 askgate desktop 10 restart P
-m1 askgate touch 10 restart P
-m1 askgate desktop 2 restart T
-m1 askgate touch 2 restart T

@@ -121,7 +121,7 @@ export async function cell(cellName: string, want: number, body: (c: Pass) => Pr
 		try { await body(c); v = c.bads.length ? "失败" : c.reached ? "通过" : "没碰到"; why = c.bads.join("；"); } catch (e) { const m = String((e as Error).message ?? e).slice(0, 400); if (e instanceof Miss) { v = "没碰到"; why = m; } else if (c.reached) { v = "失败"; why = [...c.bads, m].join("；"); } else { v = "作废"; why = m; } }
 		const to = c.to || Date.now(); await maybe(() => existsSync(BEAT) && statSync(BEAT).mtimeMs > to, 60_000); const big = stalls(c.from, to).filter((x) => x.ms >= 1000), wrong = v; if (pointers["touch:mouse"]) { v = "作废"; why = `触屏里出现鼠标按下 ${pointers["touch:mouse"]} 次；${why}`; } else if (big.length && (v === "失败" || (v === "通过" && !c.stallOk))) v = v === "失败" ? "停顿时失败" : "停顿不计";
 		const at = v === "失败" || v === "停顿时失败" || v === "作废" || (once && v === "没碰到") ? await keep(name, c).catch((e) => `留证失败：${e}`) : undefined; for (const f of c.cleanup.reverse()) try { await f(); } catch {}
-		const row = { at: new Date().toISOString().slice(0, 19), cell: name, i, v, why: why || undefined, 原判: wrong === v ? undefined : wrong, 秒: Math.round((Date.now() - c.begin) / 1000), 负载: readFileSync("/proc/loadavg", "utf8").split(" ")[0], 停顿: big.map((x) => x.ms), 指针: { ...pointers }, tid: c.tid, ...c.data, 留证: at }; appendFileSync(`${OUT}/verdict.jsonl`, `${JSON.stringify(row)}\n`); console.log(JSON.stringify(row));
+		const row = { at: new Date().toISOString().slice(0, 19), cell: name, i, v, why: why || undefined, 原判: wrong === v ? undefined : wrong, 秒: Math.round((Date.now() - c.begin) / 1000), 负载: readFileSync("/proc/loadavg", "utf8").split(" ")[0], 停顿: big.map((x) => x.ms), 指针: { ...pointers }, tid: c.tid, 等满时限次数: c.tid ? timedOut(c.tid) : undefined, ...c.data, 留证: at }; appendFileSync(`${OUT}/verdict.jsonl`, `${JSON.stringify(row)}\n`); console.log(JSON.stringify(row));
 		if (v === "失败" && !process.env.CONT) { process.exitCode = 1; break; } }
 	const n: Record<string, number> = {}; for (const r of rows(name)) n[r.v] = (n[r.v] ?? 0) + 1; console.log(`## ${name} 要 ${want} 遍：${JSON.stringify(n)}`); if (!once && ok() < want && !process.exitCode) { console.log(`!! ${name} 有效遍数不够（${ok()}/${want}），不能当作通过`); process.exitCode = 3; }
 }
@@ -130,3 +130,10 @@ export const inBox = async (p: Page, text: string) => { await box(p).fill(text);
 
 /** 连发乱序：不含 #463 的程序上（NO463=1）是已知问题，单独计数；其余一律算失败。只用于「先后」，去向、重复、丢失、作用对象不受影响 */
 export const disorder = (c: Pass, why: string) => { if (process.env.NO463) c.data.已知_连发乱序 = [...(c.data.已知_连发乱序 ?? []), why]; else c.bad(why); };
+
+/** 消息写给 agent 的时刻，减去它之前最近一次「orb link 已连接」；没写出或没有连接记录时为 null */
+export const waited = (orb: string, tid: string, mark: string): number | null => { const w = sql("SELECT written_at w FROM thread_sends WHERE thread_id=? AND instr(frame,?)>0", tid, mark)[0]?.w as number | undefined; if (!w) return null; const at = readFileSync(`${T}/logs/orynd.log`, "utf8").split("\n").filter((l) => l.includes("orb link 已连接") && l.includes(orb)).map((l) => Date.parse(/time=(\S+)/.exec(l)?.[1] ?? "")).filter((x) => x <= w + 1).at(-1); return at ? w - at : null; };
+/** 这条线程等满 5 秒才放行的次数（控制面日志里的告警） */
+export const timedOut = (tid: string) => readFileSync(`${T}/logs/orynd.log`, "utf8").split("\n").filter((l) => l.includes("没等到状态") && l.includes(tid)).length;
+/** 这台环境连上控制面的次数 */
+export const linked = (orb: string) => readFileSync(`${T}/logs/orynd.log`, "utf8").split("\n").filter((l) => l.includes("orb link 已连接") && l.includes(orb)).length;
