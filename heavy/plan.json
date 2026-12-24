@@ -14,55 +14,6 @@
       "rounds": 1,
       "web": true,
       "minutes": 110
-    },
-    {
-      "name": "r4-2",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-2.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-3",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-3.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-4",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-4.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-5",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-5.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-6",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-6.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-7",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-7.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-8",
-      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-r4-8.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
     }
   ]
 }
