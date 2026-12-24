@@ -2493,6 +2493,8 @@
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
 		"draft_send_unconfirmed": "无法确认这条消息有没有送到 agent，内容已放回输入框。再发之前，请先看看对话里有没有它",
+		"send_not_received": "这条消息没有送达，内容都在，可以再发一次",
+		"send_unconfirmed": "没能确认这条消息有没有送达，没有自动重发，内容都在。再发之前，请先看看对话里有没有它",
 		"send_returned": "这条消息没有送达，或无法确认有没有送达。内容在输入框上方，没有自动重发",
 		"answer_undelivered": "线程的环境暂时连不上",
 		"answer_unconfirmed": "无法确认 agent 有没有收到",

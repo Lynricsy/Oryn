@@ -443,27 +443,28 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		f, _ := json.Marshal(sel)
 		frames = append(frames, f)
 	}
+	// 主会话消息入库前控制面若重启，重放仍携带同一个幂等键，Core 不会执行两次。
+	startKey := ids.New("start")
 	switch p.StartMode {
 	case StartModeGoal:
-		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt)})
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "objective": strings.TrimSpace(p.Prompt), orynKeyField: startKey})
 		frames = append(frames, f)
 	case StartModeGuidedGoal:
-		// 主会话消息入库前控制面若重启，重放仍携带同一个幂等键，Core 不会重复开启访谈。
-		cmd := map[string]string{"type": startModeFrame[p.StartMode], orynKeyField: ids.New("start")}
+		cmd := map[string]string{"type": startModeFrame[p.StartMode], orynKeyField: startKey}
 		if initial := strings.TrimSpace(p.Prompt); initial != "" {
 			cmd["initial"] = initial
 		}
 		f, _ := json.Marshal(cmd)
 		frames = append(frames, f)
 	case StartModeLoop:
-		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt)})
+		f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true, "args": strings.TrimSpace(p.Prompt), orynKeyField: startKey})
 		frames = append(frames, f)
 	default:
 		if p.StartMode != "" {
 			f, _ := json.Marshal(map[string]any{"type": startModeFrame[p.StartMode], "enabled": true})
 			frames = append(frames, f)
 		}
-		frames = append(frames, p.startupPrompt())
+		frames = append(frames, p.startupPrompt(startKey))
 	}
 	if title != "" && !p.TitleProvisional {
 		f, _ := json.Marshal(map[string]string{"type": "set_session_name", "name": title})
@@ -541,12 +542,8 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 	return out, nil
 }
 
-func (p *CreateParams) startupPrompt() []byte {
-	prompt := map[string]any{"type": "prompt", "message": p.Prompt}
-	if p.StartMode != "" {
-		// 模式开关可幂等重设，但开场 prompt 不能执行两次。
-		prompt[orynKeyField] = ids.New("start")
-	}
+func (p *CreateParams) startupPrompt(key string) []byte {
+	prompt := map[string]any{"type": "prompt", "message": p.Prompt, orynKeyField: key}
 	if len(p.Images) > 0 {
 		prompt["images"] = p.Images
 	}

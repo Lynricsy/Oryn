@@ -60,7 +60,6 @@ import {
 import {
 	EMPTY_TOKENS,
 	expandTokens,
-	mergeTokenTables,
 	tokensInText,
 } from "../../lib/composer-tokens";
 import { useImeComposition } from "../../lib/ime";
@@ -189,6 +188,7 @@ import {
 import { RecallNotices } from "./RecallNotices";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
+import { forgetPutBack, putBack } from "./restore-draft";
 import { SuggestionStrip } from "./SuggestionStrip";
 import { cardTokens, TokenCards } from "./TokenCards";
 import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
@@ -199,6 +199,8 @@ import { WaitingBar } from "./WaitingBar";
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
 const SHOWN_DELAY_MS = 800;
 const NO_TEXTS: readonly string[] = [];
+/** 发送的先后，见 `putBack`。 */
+let sendOrder = 0;
 
 function hasQueuedMessages(threadId: string): boolean {
 	const ts = getThreadStore(threadId).getState();
@@ -217,15 +219,6 @@ function keptElsewhere(e: unknown): boolean {
 	return (
 		e instanceof OmpCommandError &&
 		(e.code === "draft_already_sent" || e.code === "send_returned")
-	);
-}
-
-/** 暂存消息的命令没等到应答（超时、写出后断线）：服务端已持久化暂存，搬完照样下发，不放回草稿。 */
-function heldByServer(e: unknown): boolean {
-	return (
-		e instanceof OmpCommandError &&
-		(e.code === "timeout" ||
-			(e.code === "disconnected" && e.message !== "not connected"))
 	);
 }
 
@@ -893,16 +886,13 @@ export const Composer = memo(function Composer({
 	};
 
 	/**
-	 * 发送失败：把发出的那份草稿放回输入区（等待期间又写了新草稿的接在后面），引用、选中的元素、附件空着才放回。
+	 * 发送失败：把发出的那份草稿放回输入区（见 `putBack`），引用、选中的元素、附件空着才放回。
 	 * 附件经线程级恢复队列交还：回执可能在本输入区卸载（切线程、跨断点）后才到，由下一次挂上的输入区接管。
 	 */
-	const restoreDraft = (sent: typeof draftRef.current) => {
+	const restoreDraft = (sent: typeof draftRef.current, order: number) => {
 		const now = getComposerDraft(threadId);
-		// 新草稿里与旧草稿撞号的占位（都是 #1…）重新编号，正文跟着改写
-		const merged = mergeTokenTables(sent.tokens, now.tokens, now.text);
 		patchComposerDraft(threadId, {
-			text: merged.text.trim() ? `${sent.text}\n\n${merged.text}` : sent.text,
-			tokens: merged.tokens,
+			...putBack(threadId, now, sent, order),
 			quote: now.quote ?? sent.quote,
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
 		});
@@ -1135,6 +1125,7 @@ export const Composer = memo(function Composer({
 			return;
 		}
 		const sent = draftRef.current;
+		const order = ++sendOrder;
 		// 同一份草稿已在发送中（含重新挂载前由旧输入区发出、尚未应答的）：忽略重复提交
 		const keys = sent.items.map((i) => i.key);
 		// 选中的元素按内容计入（发出的正文里的边界是随机的，不能拿来比）
@@ -1146,6 +1137,7 @@ export const Composer = memo(function Composer({
 		].join("\n");
 		if (isInFlightDraft(getComposerDraft(threadId).inFlight, markerText, keys))
 			return;
+		forgetPutBack(threadId);
 		const parsed = parseComposerInput(sent.text);
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
 		const refs = attachmentRefs(sent.items);
@@ -1222,12 +1214,8 @@ export const Composer = memo(function Composer({
 				// 若发送瞬间 agent 恰好变为空闲并直接消费、不再推送 `queue_update`，兜底清理避免残留
 				setTimeout(() => removeOptimisticQueue(threadId, optId), 1500);
 			} catch (e) {
-				if (held && heldByServer(e)) {
-					settleOptimisticQueue(threadId, optId);
-					return;
-				}
 				removeOptimisticQueue(threadId, optId);
-				if (!keptElsewhere(e)) restoreDraft(sent);
+				if (!keptElsewhere(e)) restoreDraft(sent, order);
 				throw e;
 			}
 		};
@@ -1440,11 +1428,11 @@ export const Composer = memo(function Composer({
 			try {
 				if (!(await deliver(frame, timeout))) {
 					removePendingPrompts(threadId, [bubble]);
-					restoreDraft(sent);
+					restoreDraft(sent, order);
 				}
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
-				if (!keptElsewhere(e)) restoreDraft(sent);
+				if (!keptElsewhere(e)) restoreDraft(sent, order);
 				throw e;
 			}
 		} catch (e) {

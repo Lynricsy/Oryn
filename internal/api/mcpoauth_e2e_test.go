@@ -231,8 +231,10 @@ type e2eResolver struct {
 	publicURL string
 }
 
-func (r e2eResolver) Policy() egress.Policy                          { return r.pol }
-func (e2eResolver) SecretByID(string) (string, []string, bool)       { return "", nil, false }
+func (r e2eResolver) Policy() (egress.Policy, error) { return r.pol, nil }
+func (e2eResolver) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
 func (e2eResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (e2eResolver) GitHubToken() (string, bool)                      { return "", false }
 func (e2eResolver) GitHubTokenRejected(string)                       {}
@@ -422,7 +424,7 @@ func TestMcpOAuthE2E(t *testing.T) {
 	for _, m := range metas {
 		_, v, _ := vault.Lookup(m.Name)
 		assert.NotContains(t, v, e2eSentinel, m.Name)
-		v, _, _ = vault.SecretByID(m.ID)
+		v, _, _ = vault.SecretByID(ctx, m.ID)
 		assert.NotContains(t, v, e2eSentinel, m.ID)
 	}
 

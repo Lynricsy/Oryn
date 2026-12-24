@@ -223,7 +223,7 @@ func TestWebForward(t *testing.T) {
 
 	// origin-form 的模型路由在协调宿主上照常（不受正向代理分支影响）
 	h := NewHandler("orb-x", fakeR{pol: Policy{NoGit: true, Web: &WebPolicy{}, Routes: map[string]Route{"custom": {Origin: up.URL}}}})
-	tg, st := h.resolve(httptest.NewRequest("GET", "/llm/custom/v1/messages", nil))
+	tg, st := h.resolve(httptest.NewRequest("GET", "/llm/custom/v1/messages", nil), policyOf(h))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, up.URL+"/v1/messages", tg.url.String())
 }
@@ -273,7 +273,7 @@ func TestMCPRoute(t *testing.T) {
 
 	// 没有配置头的路由：入站 Authorization 照样丢掉；没有后续路径时上游路径不变
 	gotAuth = "unset"
-	tg, st := h.resolve(withTok(httptest.NewRequest("GET", "/mcp/m1", nil)))
+	tg, st := h.resolve(withTok(httptest.NewRequest("GET", "/mcp/m1", nil)), policyOf(h))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, up.URL+"/plain", tg.url.String())
 	req, _ = http.NewRequest("GET", srv.URL+"/mcp/m1", nil)
@@ -287,7 +287,7 @@ func TestMCPRoute(t *testing.T) {
 	assert.Empty(t, gotAuth)
 
 	// 未知路由键 404；占位符不允许出现在 MCP 路由上
-	_, st = h.resolve(withTok(httptest.NewRequest("GET", "/mcp/m9/x", nil)))
+	_, st = h.resolve(withTok(httptest.NewRequest("GET", "/mcp/m9/x", nil)), policyOf(h))
 	assert.Equal(t, http.StatusNotFound, st)
 	req, _ = http.NewRequest("GET", srv.URL+"/mcp/m1", nil)
 	req.Header.Set("Authorization", "Bearer oryn-ph-s1")

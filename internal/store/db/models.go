@@ -1011,6 +1011,7 @@ type Job struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ClaimGen   int64   `json:"claimGen"`
 	Result     *string `json:"result"`
+	ClaimKey   string  `json:"claimKey"`
 }
 
 type MainMessage struct {

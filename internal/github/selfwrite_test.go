@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -321,10 +323,10 @@ type svcResolver struct {
 	ga    egress.GitHubAccess
 }
 
-func (r svcResolver) Policy() egress.Policy {
+func (r svcResolver) Policy() (egress.Policy, error) {
 	ga := r.ga
 	ga.APIOrigin, ga.GitOrigin = r.e.fake.URL(), r.e.fake.URL()
-	return egress.Policy{GitHub: &ga}
+	return egress.Policy{GitHub: &ga}, nil
 }
 
 // ThreadGates：这些端到端用例的 orb 没有线程限制（线程限制的现查在 orbs 里实现与测试）。
@@ -345,9 +347,11 @@ func (r svcResolver) DefaultBranch(repo string) (string, error) {
 func (r svcResolver) IsOrynHook(repo string, id int64) bool {
 	return r.e.s.IsOrynHook(r.e.ctx, repo, id)
 }
-func (r svcResolver) ReleaseThread() bool                      { return r.e.s.ReleaseThread(r.e.ctx, r.orbID) }
-func (svcResolver) SecretByID(string) (string, []string, bool) { return "", nil, false }
-func (svcResolver) GitToken(string, string) (string, bool)     { return "", false }
+func (r svcResolver) ReleaseThread() bool { return r.e.s.ReleaseThread(r.e.ctx, r.orbID) }
+func (svcResolver) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
+func (svcResolver) GitToken(string, string) (string, bool) { return "", false }
 
 // GitHubToken：tok 为空时每次经 OrbToken 现取（与 orbs 的 egressResolver 一致），否则固定用 tok。
 func (r svcResolver) GitHubToken() (string, bool) {
