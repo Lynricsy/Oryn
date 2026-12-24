@@ -44,14 +44,21 @@ type fakeMemory struct {
 	// own / ownErr 是主人在 omp 配置里自选的记忆后端
 	own    string
 	ownErr error
+	// onOwn 非空时在查主人配置的途中调用一次
+	onOwn func()
 }
 
 func (m *fakeMemory) Suspended(context.Context) bool { return m.suspended }
 
 func (m *fakeMemory) OwnBackend(*string) (string, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.own, m.ownErr
+	own, err, hook := m.own, m.ownErr, m.onOwn
+	m.onOwn = nil
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return own, err
 }
 
 func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string) (*apigen.LinkCtlAgentMemory, error) {
@@ -380,4 +387,40 @@ func TestPausedMemoryOwnHindsight(t *testing.T) {
 	o.mu.Unlock()
 	set("mnemopi", nil)
 	assert.Equal(t, ids, f.s.RestartSessions(f.ctx), "对照：别的后端照常重启")
+}
+
+// 点「重启这些会话」、正在查主人配置时，旧进程退出、换上了不带记忆的新进程：不能拿查之前的结论停掉新的。
+func TestPausedMemoryRestartRace(t *testing.T) {
+	for _, swapped := range []bool{true, false} {
+		mem := &fakeMemory{suspended: true}
+		f := newFixture(t, Config{Memory: mem})
+		o := newCtlOrbs(t, f.orbs)
+		th, a := f.thread(f.orb("ready"), StateIdle), fakeAgent(16)
+		f.s.orbs = &memOrbs{Orbs: o, feats: map[string][]string{th.orbID: {FeatureMemory}}}
+		status := func(st apigen.LinkCtlAgentStatusParamsStatus) {
+			raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: st})
+			f.s.onAgentStatus(f.ctx, th.orbID, raw)
+		}
+		attach(th, a, apigen.AgentStatusReady)
+		f.s.refreshState(th)
+		f.respond(th, sent(a)[0], true, `{"systemPrompt":["This agent has long-term memory."],"isStreaming":false,"isSettled":true}`)
+		require.Len(t, f.s.ApplyStatus(f.ctx).Restart, 1)
+		if swapped {
+			mem.onOwn = func() {
+				status(apigen.LinkCtlAgentStatusParamsStatusExited)
+				o.startHook = func() { status(apigen.LinkCtlAgentStatusParamsStatusStarting) }
+				f.s.startAgent(f.ctx, th.id)
+				attach(th, fakeAgent(16), apigen.AgentStatusReady)
+			}
+			assert.Empty(t, f.s.RestartSessions(f.ctx), "换上来的新进程不停")
+			time.Sleep(50 * time.Millisecond)
+			o.mu.Lock()
+			for _, c := range o.calls {
+				assert.NotEqual(t, "agent.stop", c.method)
+			}
+			o.mu.Unlock()
+		} else {
+			assert.Equal(t, []string{th.id}, f.s.RestartSessions(f.ctx), "对照：没换的照常重启")
+		}
+	}
 }

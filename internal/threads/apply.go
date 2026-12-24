@@ -451,7 +451,8 @@ func (s *Service) RestartSessions(ctx context.Context) []string {
 	for _, t := range s.loadedThreads() {
 		reasons := s.needsRestart(ctx, t)
 		t.mu.Lock()
-		if len(reasons) > 0 {
+		// 查配置时放开过锁：旧进程这期间退出的，标记已清，不能停掉换上来的新进程
+		if len(reasons) > 0 && (t.oldMemory || len(t.restartReasons) > 0) {
 			if s.refreshLocked(t, "omp 配置需重启："+strings.Join(reasons, ", ")) {
 				out = append(out, t.id)
 			} else {
