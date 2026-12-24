@@ -11,15 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [main, before437]
+        name: ["打码：两台设备各自标注", "打码：完成时草稿换成了另一台", "打码：断网与保存失败"]
         load: [0, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - if: matrix.side == 'before437'
-        run: git checkout 90a27862071416b2968cd8b1a33a50dc79b6ce60 -- web/src
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -35,5 +33,5 @@ jobs:
           LOAD: ${{ matrix.load }}
         run: |
           for i in $(seq 1 "$LOAD"); do (while :; do :; done) & done
-          bun run probe:web-csp "触屏 打码：两台设备各自标注" 2>&1 | tee out.log || true
+          bun run probe:web-csp "${{ matrix.name }}" 2>&1 | tee out.log || true
           echo "通过 $(grep -c '^PASS' out.log) 失败 $(grep -c '^FAIL' out.log)"

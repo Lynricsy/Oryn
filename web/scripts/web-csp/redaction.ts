@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
 import { dragOn } from "./annotate.ts";
 import { assert, type Device, type Scenario } from "./device.ts";
-import { frames } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
@@ -271,6 +270,19 @@ async function type(d: Device, text: string) {
 }
 async function submit(d: Device) {
 	await d.button(/^发送/).last().click();
+}
+/**
+ * 恢复网络。`connected` 在页面重新连上控制面之后完成，发送之前要等它：浏览器在断网途中可能提前派发 online，真正恢复时就不再
+ * 派发，页面按退避重连，这之前点发送只会提示「未连接到服务器」。
+ */
+async function goOnline(d: Device): Promise<{ connected: Promise<unknown> }> {
+	const connected = d.page
+		.waitForEvent("websocket", { timeout: 20_000 })
+		.then((ws) => ws.waitForEvent("framereceived"));
+	// 没等到时由等它的那一步报出来
+	connected.catch(() => undefined);
+	await d.context.setOffline(false);
+	return { connected };
 }
 async function delivered(d: Device, thread: string, text: string) {
 	await until(() => heard(d, thread, text), `agent 没有收到「${text}」`);
@@ -1072,7 +1084,7 @@ export function redactionScenarios(): Scenario[] {
 				await annotate(b, NAME, arrow);
 				await synced(b, thread, [COPY]);
 				const saves = await holdSaves(a, thread);
-				await a.context.setOffline(false);
+				const net = await goOnline(a);
 				await open(a, NAME);
 				await redact(a);
 				await saves.release("A 没有保存草稿");
@@ -1084,6 +1096,7 @@ export function redactionScenarios(): Scenario[] {
 				assert((await chip(a, COPY).count()) === 2, "输入框里没有打码副本");
 				await chip(a, COPY).first().getByText(HELD).waitFor();
 				await type(a, " final-a");
+				await net.connected;
 				await submit(a);
 				await delivered(a, thread, "final-a");
 				await expectReceived(a, thread, ["redacted"]);
@@ -1127,106 +1140,54 @@ export function redactionScenarios(): Scenario[] {
 		{
 			name: "打码：两台设备各自标注，先打码后同步，再恢复其中一张",
 			async run(openDevice) {
-				frames.length = 0;
-				const mark = (x: string) => frames.push(`${Date.now() % 1e7} ## ${x}`);
 				const a = await openDevice();
 				const thread = await a.newThread();
-				mark("a.goto(/t/{thread})");
 				await a.goto(`/t/${thread}`);
-				mark("attach(a)");
 				await attach(a);
-				mark("synced(a, thread, [NAME])");
 				await synced(a, thread, [NAME]);
-				mark("a.page.reload()");
 				await a.page.reload();
-				mark("chip(a, NAME).waitFor()");
 				await chip(a, NAME).waitFor();
 				const old = (await draft(a, thread)).state;
 				const b = await openDevice();
-				mark("b.goto(/t/{thread})");
 				await b.goto(`/t/${thread}`);
-				mark("chip(b, NAME).waitFor()");
 				await chip(b, NAME).waitFor();
-				mark("open(b, NAME)");
 				await open(b, NAME);
-				mark("b.context.setOffline(true)");
 				await b.context.setOffline(true);
-				mark("arrow(b)");
 				await arrow(b);
 
 				// A 裁剪出自己的副本，再给它打码、发出；B 什么都没收到
-				mark("annotate(a, NAME, crop)");
 				await annotate(a, NAME, crop);
-				mark("annotate(a, COPY, redact)");
 				await annotate(a, COPY, redact);
-				mark("type(a, first-a)");
 				await type(a, "first-a");
-				mark("submit(a)");
 				await submit(a);
-				mark("delivered(a, thread, first-a)");
 				await delivered(a, thread, "first-a");
 
 				// B 断网点「完成」：停下来说明，联网后再点；副本从一开始就不能发送
-				mark("done(b)");
 				await done(b);
-				mark("b.page.getByText(没能保存图片的来源).waitFor()");
 				await b.page.getByText("没能保存图片的来源").waitFor();
-				mark("b.context.setOffline(false)");
-				await b.context.setOffline(false);
-				mark("finish(b)");
+				const net = await goOnline(b);
 				await finish(b);
-				mark("chip(b, COPY).getByText(HELD).waitFor()");
 				await chip(b, COPY).getByText(HELD).waitFor();
-				mark("synced(b, thread, [COPY])");
 				await synced(b, thread, [COPY]);
 				const late = (await draft(b, thread)).state;
 				assert(
 					(await sendIds(b, thread, idsOf(late))) === "attachment_withheld",
 					"后同步的副本没有被拒",
 				);
-				mark("expectReceived(a, thread, [redacted])");
 				await expectReceived(a, thread, ["redacted"]);
 
 				// 恢复 B 的这一张：先看大图再确认；只有它能发，原图仍不能
 				const dialog = await review(b, COPY);
-				mark("dialog.getByRole(button, { name: CONFIRM }).click()");
 				await dialog.getByRole("button", { name: CONFIRM }).click();
-				mark("strip(b).getByText(HELD).waitFor({ state: detached })");
 				await strip(b).getByText(HELD).waitFor({ state: "detached" });
 				assert(
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
 					"恢复一张把原图也放行了",
 				);
-				mark("type");
 				await type(b, "restored-b");
-				const typed = await box(b).inputValue();
+				await net.connected;
 				await submit(b);
-				mark("submitted");
-				console.log("--- 时间线");
-				for (const f of frames.filter((f) => /##|ws-ticket|composer-draft|withheld/.test(f))) console.log("  ", f.slice(0, 150));
-				await delivered(b, thread, "restored-b").catch(async (e) => {
-					console.log("=== 现场", thread, "点发送前输入框:", JSON.stringify(typed));
-					console.log("输入框:", JSON.stringify(await box(b).inputValue()));
-					console.log(
-						"页面:",
-						await b.page.evaluate(() =>
-							[
-								...document.querySelectorAll(
-									'[role=alert],[role=status],[data-testid=attachment-strip],[role=dialog]',
-								),
-							].map((x) => `${x.getAttribute("role")}|${x.textContent}`),
-						),
-					);
-					console.log(
-						"焦点:",
-						await b.page.evaluate(
-							() => document.activeElement?.outerHTML.slice(0, 200),
-						),
-					);
-					console.log("草稿:", JSON.stringify(await draft(b, thread)).slice(0, 1500));
-					for (const f of frames) console.log("  ", f);
-					throw e;
-				});
+				await delivered(b, thread, "restored-b");
 				await expectReceived(a, thread, ["redacted", "secret"]);
 				await unrelatedStillSends(a, thread);
 			},
@@ -1306,7 +1267,7 @@ export function redactionScenarios(): Scenario[] {
 				await redact(a);
 				await done(a);
 				await a.page.getByText("没能保存图片的来源").waitFor();
-				await a.context.setOffline(false);
+				const net = await goOnline(a);
 				const derive = "**/composer-draft/derivations";
 				await a.context.route(derive, (r) => r.fulfill({ status: 500 }));
 				await done(a);
@@ -1316,6 +1277,7 @@ export function redactionScenarios(): Scenario[] {
 				await a.context.unroute(derive);
 				await finish(a);
 				await type(a, "after-failure");
+				await net.connected;
 				await submit(a);
 				await delivered(a, thread, "after-failure");
 				await expectReceived(a, thread, ["redacted", "plain"]);
