@@ -1,6 +1,7 @@
 /** 转录末尾的工作状态行：环境准备 / 启动 agent、agent 退出、工作中（跃动的三点 + 当前活动）。 */
 import { type ReactNode, useContext } from "react";
 import { useTranslation } from "react-i18next";
+import { startFailed } from "../../lib/env-banner";
 import { useThread } from "../../state/stores";
 import { useOrbOf } from "../thread/ThreadHeader";
 import { Callout } from "../ui/data";
@@ -17,6 +18,7 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 		(s) => s.liveMessage && !s.liveMessage.ended,
 	);
 	const state = useThread(threadId, (s) => s.thread?.state);
+	const failed = useThread(threadId, (s) => startFailed(s.thread));
 	const activity = useThread(threadId, (s) => s.thread?.activity);
 	const agentStatus = useThread(threadId, (s) => s.agentStatus);
 	const orb = useOrbOf(threadId);
@@ -39,10 +41,14 @@ export function WorkingFooter({ threadId }: { threadId: string }): ReactNode {
 	if (!running && (orb?.state === "stopped" || orb?.state === "stopping")) {
 		return <div className="h-4" />;
 	}
+	// 没能启动、不会再自动重启：原因与「重试」在输入框上方的提示条里
+	if (agentStatus === "exited" && failed) return <div className="h-4" />;
 	if (agentStatus === "exited") {
 		return (
 			<div className="py-3">
-				<Callout tone="warn">{t("thread.agentExited")}</Callout>
+				<Callout tone="warn">
+					{t(state === "error" ? "thread.agentStopped" : "thread.agentExited")}
+				</Callout>
 			</div>
 		);
 	}
