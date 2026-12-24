@@ -213,8 +213,8 @@ type server struct {
 	hostWait  map[string]chan json.RawMessage
 	hostCalls map[string]hostInflight
 
-	prompts chan promptReq
-	queue   []promptReq // prompts 里还没开始的消息，由 mu 保护
+	prompts chan promptReq // 每条消息一个；轮到时执行 queue 里该先交的那条（takeNext），不一定是它自己
+	queue   []promptReq    // 还没开始的消息，由 mu 保护
 	terms   *terminals
 	// tools 是在途的 oryn_tool_call（M19，见 toolexec.go）。
 	tools toolExec
@@ -236,10 +236,17 @@ func (s *server) dropQueuedLocked(id string) bool {
 	return true
 }
 
-func (s *server) takeQueued(id string) bool {
+// takeNext 取出下一条要执行的消息：同真实 omp，先交插话、再交排在后面的，各按到达的先后。都被撤回时 ok 为假。
+func (s *server) takeNext() (p promptReq, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.dropQueuedLocked(id)
+	if len(s.queue) == 0 {
+		return p, false
+	}
+	i := max(slices.IndexFunc(s.queue, func(p promptReq) bool { return p.lane == "steering" }), 0)
+	p = s.queue[i]
+	s.queue = slices.Delete(s.queue, i, i+1)
+	return p, true
 }
 
 func (s *server) serve(ctx context.Context, stdin io.Reader, stderr io.Writer) int {
@@ -263,8 +270,11 @@ func (s *server) serve(ctx context.Context, stdin io.Reader, stderr io.Writer) i
 	go func() {
 		defer close(workerDone)
 		for p := range s.prompts {
-			if !p.resume && !s.takeQueued(p.id) {
-				continue // 已被 queue_remove 撤回
+			if !p.resume {
+				var ok bool
+				if p, ok = s.takeNext(); !ok {
+					continue // 已被 queue_remove 撤回
+				}
 			}
 			s.runTurn(turnCtx, p)
 		}
@@ -717,7 +727,6 @@ func (s *server) handle(line []byte) {
 		if env.Type == "steer" || c.StreamingBehavior == "steer" {
 			req.lane = "steering"
 		}
-		s.queue = append(s.queue, req)
 		s.mu.Unlock()
 		// 先应答再入队，保证 response 先于该回合的任何事件帧。
 		if env.Type == "prompt" {
@@ -725,6 +734,9 @@ func (s *server) handle(line []byte) {
 		} else {
 			s.ok(id, env.Type, nil)
 		}
+		s.mu.Lock()
+		s.queue = append(s.queue, req)
+		s.mu.Unlock()
 		s.prompts <- req
 
 	case "get_queue":

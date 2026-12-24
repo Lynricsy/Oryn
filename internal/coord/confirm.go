@@ -274,7 +274,7 @@ func (s *Service) deliverConfirm(ctx context.Context, row db.AssistantConfirmati
 	if note := s.roomCardSettled(ctx, row.ID); note != "" {
 		text += "\n\n" + note
 	}
-	if _, err := s.th.Deliver(context.WithoutCancel(ctx), row.ThreadID, threads.AutoMessage{Text: text}, nil); err != nil {
+	if _, err := s.th.Deliver(context.WithoutCancel(ctx), row.ThreadID, threads.AutoMessage{Text: text, Steer: true, InOrder: true}, nil); err != nil {
 		slog.Warn("coord: 投递确认结果失败", "confirmation", row.ID, "thread", row.ThreadID, "err", err)
 		return
 	}

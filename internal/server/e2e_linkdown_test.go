@@ -75,7 +75,7 @@ func userTexts(t *testing.T, s *stack, threadID, mark string) []string {
 			if json.Unmarshal([]byte(line), &e) != nil || e.Message.Role != "user" {
 				continue
 			}
-			for _, w := range strings.FieldsFunc(string(e.Message.Content), func(r rune) bool { return strings.ContainsRune(`"{}[]:, \n`, r) }) {
+			for _, w := range strings.FieldsFunc(string(e.Message.Content), func(r rune) bool { return strings.ContainsRune("\"{}[]:, \\\n", r) }) {
 				if strings.HasPrefix(w, mark) {
 					out = append(out, w)
 				}

@@ -823,7 +823,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen}, nil); err != nil {
+	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, InOrder: true, Tag: gen}, nil); err != nil {
 		if hasPrev {
 			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams{
 				ThreadID: prev.ThreadID, ReportTo: prev.ReportTo, RequestedAt: prev.RequestedAt, Gen: prev.Gen,

@@ -451,7 +451,7 @@ func (s *Service) onThreadSend(ctx context.Context, orbID string, params json.Ra
 		return nil, err
 	}
 	text := threadSourceLine(c.ID) + "\n" + p.Message
-	if _, derr := s.th.Deliver(ctx, p.Target, threads.AutoMessage{Text: text, Steer: steer}, nil); derr != nil {
+	if _, derr := s.th.Deliver(ctx, p.Target, threads.AutoMessage{Text: text, Steer: steer, InOrder: true}, nil); derr != nil {
 		err = asCtlErr(derr)
 		return nil, err
 	}

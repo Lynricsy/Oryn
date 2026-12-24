@@ -86,6 +86,8 @@ type outSend struct {
 	tag           string
 	// queueID 是它在 Core 排队区里的 id（见 bindSendsLocked）。
 	queueID string
+	// tail 为真表示它没写明方式、写出时被排在当前回合之后（laneLocked）。
+	tail bool
 	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
 	resumed bool
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
@@ -894,15 +896,15 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 	}
 	frame := json.RawMessage(row.Frame)
 	// 当时要打断或插进的那个回合可能已经结束：回合还在跑就插进去，否则开始新的一轮，不去中止现在这一轮
-	// 本来就是 prompt、没写忙时怎么办的，在前面几条开始的回合里排队：Core 忙时会拒收这样的 prompt
-	typ, behavior := r.cmdType, map[string]string{"steer": "steer", "abort_and_prompt": "followUp", "follow_up": "followUp", "prompt": "followUp"}[r.cmdType]
-	var set struct{ StreamingBehavior string }
-	if typ == "prompt" {
-		_ = json.Unmarshal(frame, &set)
-	}
-	if behavior != "" && set.StreamingBehavior == "" {
-		typ = "prompt"
-		frame = mustSetKeys(frame, map[string]any{"type": typ, "streamingBehavior": behavior})
+	// 没写忙时怎么办的到写出时再定（laneLocked），前面几条开始了回合就接着插进去
+	typ := r.cmdType
+	switch typ {
+	case "steer":
+		typ, frame = "prompt", mustSetKeys(frame, map[string]any{"type": "prompt", "streamingBehavior": "steer"})
+	case "follow_up":
+		typ, frame = "prompt", mustSetKeys(frame, map[string]any{"type": "prompt", "streamingBehavior": "followUp"})
+	case "abort_and_prompt":
+		typ, frame = "prompt", mustSetKeys(frame, map[string]any{"type": "prompt"})
 	}
 	p := &pendingCmd{cmdType: typ, origin: r.origin, source: inputSource(row.Source), tag: r.tag, unattended: true, send: r}
 	p.reply = func(resp json.RawMessage) { t.keys.finish(r.key, resp, true) }

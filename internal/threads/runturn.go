@@ -639,7 +639,7 @@ func turnText(s string) string {
 	return s
 }
 
-// asQueuedPrompt 把暂持的「中断并发送」改成普通的后续消息：放出来时原来的回合早已结束，不能再去中断那时正在跑的。
+// asQueuedPrompt 把暂持的「中断并发送」改成普通消息：放出来时原来的回合早已结束，不能再去中断那时正在跑的。忙时怎么办到写出时再定。
 func asQueuedPrompt(frame json.RawMessage) (json.RawMessage, error) {
-	return setFrameKeys(frame, map[string]any{"type": "prompt", "streamingBehavior": "followUp"})
+	return setFrameKeys(frame, map[string]any{"type": "prompt"})
 }

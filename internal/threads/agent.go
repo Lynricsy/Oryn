@@ -1737,6 +1737,27 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 // agentStreamBusy 是命令没能写进 agent 流时合成失败应答的错误文本。
 const agentStreamBusy = "agent stream busy"
 
+// laneLocked 定出没写明忙时怎么办的消息写给 Core 的方式。受理时线程空闲（或 agent 还没起来）、写出时前面的消息可能已经开始了回合：
+// 插进那个回合，与忙时直接发的一样。Core 总是先交插话、再交排队的，这样同一个人连发的几条才在同一条队里、先后不变。空闲时两种写法
+// 都开始新的回合。回合在等主人作答时插话会撤掉那个提问：主人自己发的照旧（页面忙时发的就是插话），别处派来的改为排在后面；它还没轮到时，
+// 后来派的也跟着排，不越过它。调用方持有 t.mu。
+func (t *thread) laneLocked(p *pendingCmd) string {
+	if p == nil || p.origin != originAuto || !t.tailLocked() && (!t.live.working || len(t.live.PendingUIIDs()) == 0) {
+		return "steer"
+	}
+	if p.send != nil {
+		p.send.tail = true
+	}
+	return "followUp"
+}
+
+// tailLocked 报告派来的消息里有没有被 laneLocked 排到后面、还没被 agent 读到的消息。调用方持有 t.mu。
+func (t *thread) tailLocked() bool {
+	return slices.ContainsFunc(t.sends, func(r *outSend) bool {
+		return r.tail && r.proc == t.rxProc && r.state != sendQueued
+	})
+}
+
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
@@ -1746,9 +1767,8 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	_ = json.Unmarshal(frame, &h)
 	if h.Type == "prompt" && h.StreamingBehavior == "" {
-		// 受理时线程空闲，写出时前面可能已有别的消息开始了回合（准备期间连发、两端同时发）：排在它后面。忙不忙由 Core 收到时判断，
-		// 没写忙时怎么办的会被它拒收
-		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
+		h.StreamingBehavior = t.laneLocked(t.pending[h.ID])
+		frame = append([]byte(`{"streamingBehavior":"`+h.StreamingBehavior+`",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
 	}
 	if p := t.pending[h.ID]; p != nil && p.stop != nil {
 		if t.holdStopLocked(p, frame) {
@@ -1863,7 +1883,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			t.autoActive = true
 		}
 	}
-	noteDispatchLocked(t, h.Type, h.ID, frame, p)
+	kind := h.Type
+	if kind == "prompt" && h.StreamingBehavior == "steer" && t.live.working {
+		kind = "steer"
+	}
+	noteDispatchLocked(t, kind, h.ID, frame, p)
 	noteOriginLocked(t, h.Type, p)
 	noteInputLocked(t, h.Type, h.ID, frame, p)
 	if messageCommands[h.Type] {

@@ -1007,8 +1007,8 @@ func TestVoidedSlashCommand(t *testing.T) {
 	}
 }
 
-// 续投的普通 prompt 前面可能已有别的消息开始了回合：没写忙时怎么办的改成排队，写了的不动。
-func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
+// 续投的普通 prompt 前面可能已有别的消息开始了回合：没写忙时怎么办的插进那个回合，与写明插话的同一条队，先后不变。
+func TestResumedPromptsKeepOrder(t *testing.T) {
 	f, th := startingThread(t)
 	f.sendKeyed(th.id, "many-key-1", promptText("一"), noReply)
 	f.sendKeyed(th.id, "many-key-2", `{"type":"prompt","message":"二","streamingBehavior":"steer"}`, noReply)
@@ -1023,7 +1023,7 @@ func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
 		}
 		return len(got) == 2
 	}, 10*time.Second, 5*time.Millisecond)
-	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Equal(t, map[string]string{"一": "prompt/steer", "二": "prompt/steer"}, got)
 	assert.Empty(t, f2.copies(th.id))
 }
 

@@ -1696,8 +1696,8 @@ export interface paths {
         put?: never;
         /**
          * 主人身份向已有线程发一条消息（M52：iOS 分享扩展等不连 WS 的客户端）
-         * @description 等同 WS `cmd` 帧 `{type: "prompt", message, streamingBehavior: "followUp", orynAttachments | orynFiles}` 带幂等键 `key`
-         *     （见 docs/protocol.md「命令幂等键」）：受理即回 202，agent 忙时排队，未读、唤醒、暂持与 WS 相同。同一线程上重发同一个 `key`
+         * @description 等同 WS `cmd` 帧 `{type: "prompt", message, orynAttachments | orynFiles}` 带幂等键 `key`（见 docs/protocol.md「命令幂等键」）：
+         *     受理即回 202；agent 忙时插进当前回合，与主人在页面上接着发的几条保持先后；未读、唤醒、暂持与 WS 相同。同一线程上重发同一个 `key`
          *     只投递一次，客户端结果未知时用同一个 `key` 重试。
          *     线程已归档 → 409 `archived`；`message` 以 `/` 开头 → 400 `invalid_request`（斜杠命令只在 Oryn 的输入框里执行）；
          *     线程不存在 → 404；队列已满 → 429 `queue_full`；工作线程带 `files` → 400 `invalid`，助手、Bot、Space 的对话带 `attachments`

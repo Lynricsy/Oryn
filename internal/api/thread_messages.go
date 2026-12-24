@@ -16,8 +16,8 @@ import (
 // messageKeyPattern 是 postThreadMessage 的幂等键格式（同 WS cmd 的 key）。
 var messageKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
-// PostThreadMessage 对应 `POST threads/{id}/messages`（M52）：主人身份向已有线程发一条消息，等同带幂等键的 WS prompt 帧
-// （streamingBehavior = followUp，agent 忙时排队）。受理即回 202；同一个 key 重发只投递一次。
+// PostThreadMessage 对应 `POST threads/{id}/messages`（M52）：主人身份向已有线程发一条消息，等同带幂等键的 WS prompt 帧，
+// 不写 streamingBehavior：agent 忙时插进当前回合，与主人在页面上接着发的几条保持先后。受理即回 202；同一个 key 重发只投递一次。
 func (s *Server) PostThreadMessage(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	svc, ok := s.threadsSvc(w)
 	if !ok {
@@ -53,7 +53,7 @@ func (s *Server) PostThreadMessage(w http.ResponseWriter, r *http.Request, id ap
 		WriteError(w, http.StatusConflict, "archived", "thread is archived")
 		return
 	}
-	frame := map[string]any{"type": "prompt", "message": req.Message, "streamingBehavior": "followUp"}
+	frame := map[string]any{"type": "prompt", "message": req.Message}
 	if len(req.Attachments) > 0 {
 		frame["orynAttachments"] = req.Attachments
 	}

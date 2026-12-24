@@ -511,7 +511,7 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 		}
 	}
 	bg := context.WithoutCancel(ctx)
-	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message}, func(err error) {
+	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message, Steer: true, InOrder: true}, func(err error) {
 		go s.questionAcked(bg, row, err)
 	}); err != nil {
 		s.questionAcked(bg, row, err)

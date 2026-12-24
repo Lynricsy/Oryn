@@ -400,8 +400,8 @@ func TestForcedStopNotResent(t *testing.T) {
 	assert.Empty(t, sent(g.a))
 }
 
-// 暂持的「中断并发送」放出时原来的回合早已结束：按普通后续消息发，不中断那时在跑的。
-func TestHeldAbortAndPromptBecomesFollowUp(t *testing.T) {
+// 暂持的「中断并发送」放出时原来的回合早已结束：按普通消息发，不中断那时在跑的。
+func TestHeldAbortAndPromptBecomesPrompt(t *testing.T) {
 	g := newStopFixture(t)
 	g.th.mu.Lock()
 	g.th.swapHeld = []*heldCmd{{frame: []byte(`{"type":"abort_and_prompt","message":"m","orynHeld":true,"orynHoldId":"hld_1"}`), p: &pendingCmd{cmdType: "abort_and_prompt"}}}
@@ -409,7 +409,7 @@ func TestHeldAbortAndPromptBecomesFollowUp(t *testing.T) {
 	g.th.mu.Unlock()
 	f := recvFrame(t, g.a)
 	assert.Contains(t, f, `"type":"prompt"`)
-	assert.Contains(t, f, `"streamingBehavior":"followUp"`)
+	assert.Contains(t, f, `"streamingBehavior":"steer"`)
 }
 
 // 带回合标识的停止只停那个回合：附件还在投递的那条不受影响，重启后照样送。

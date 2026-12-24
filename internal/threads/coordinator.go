@@ -47,6 +47,9 @@ type AutoMessage struct {
 	Text string
 	// Steer 为真且线程正在工作时作为 steer 送达；否则排在当前回合之后。
 	Steer bool
+	// InOrder 为真表示发送方直接交代的话（主人的答复、协调者派的活），与主人在页面上按回车同样对待：在跑的回合里插进去，积压时与
+	// 前后几条保持先后。同时设了 Steer = 假的仍排在当前回合之后。
+	InOrder bool
 	// Tag 非空时跟踪这次投递的终态：恰好得到一次 Observer.TurnEnded（契约 C1）；空 = 不跟踪。
 	Tag string
 }
@@ -737,10 +740,16 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	}
 	t.mu.Lock()
 	working := t.state == StateWorking
+	// 前面没有等着写出的，才能直接插话；否则写出时再定（laneLocked），不越过它们
+	direct := t.live.working && len(t.queue) == 0 && len(t.msgOrder) == 0 && !t.tailLocked()
 	t.mu.Unlock()
 	msg := map[string]any{"type": "prompt", "message": m.Text, "streamingBehavior": "followUp"}
-	if m.Steer && working {
+	switch {
+	case !m.Steer:
+	case working && (direct || !m.InOrder):
 		msg = map[string]any{"type": "steer", "message": m.Text}
+	case m.InOrder:
+		delete(msg, "streamingBehavior")
 	}
 	if ack == nil && t.research == "" {
 		// 不等应答的投递由这里保证送达（见 outbox.go）；要应答的由发起方自己记着、重启后重投，研究员的运行随重启作废
