@@ -109,6 +109,8 @@ type Attachments interface {
 	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。实现自行限定时限（随附件总字节伸缩），
 	// 超时视为投递失败，避免线程永远不静止。
 	Deliver(ctx context.Context, orbID, threadID string, ids []string) ([]DeliveredAttachment, error)
+	// Restore 把以前投递到另一台 orb 的附件按原来的路径（dir = 所在的线程目录）放进这台；不绑定，也不看 orb 状态，已删除的跳过。
+	Restore(ctx context.Context, orbID, dir, id string) error
 	// Revoke 删除 orb 内的投递副本（不唤醒），附件本身不动；返回空才算都删掉了。
 	Revoke(ctx context.Context, orbID, threadID string, ids []string) error
 	// DeleteThread 删除线程的全部附件（线程行删除之前调用）。

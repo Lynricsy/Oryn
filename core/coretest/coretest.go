@@ -42,6 +42,12 @@ func Omp(t *testing.T, root string) string {
 		// 目录名随二进制变：换了 omp 就用新目录
 		t.Setenv(nativesEnv, filepath.Join(os.TempDir(), fmt.Sprintf("oryn-e2e-natives-%d-%d", fi.Size(), fi.ModTime().UnixNano())))
 	}
+	// 本机（例如 orb 里）设了这些时，omp 会拿着真密钥连真的服务
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "STENCIL_") {
+			t.Setenv(k, "")
+		}
+	}
 	return p
 }
 

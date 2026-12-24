@@ -57,6 +57,7 @@ var threadErrStatus = map[string]int{
 	// M37：orb 热换（swapOrb / cancelOrbSwap / rollbackOrbSwap 与搬迁期间的互斥）
 	threads.CodeOrbSwapping:       http.StatusConflict,
 	threads.CodeSwapUnsupported:   http.StatusBadRequest,
+	threads.CodeNotMissing:        http.StatusConflict,
 	threads.CodeSwapCrossProvider: http.StatusBadRequest,
 	threads.CodeSwapSameType:      http.StatusBadRequest,
 	threads.CodeSwapForkPending:   http.StatusConflict,

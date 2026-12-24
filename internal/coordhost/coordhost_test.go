@@ -1395,3 +1395,37 @@ func TestSelfTestEgressPortBusy(t *testing.T) {
 	assert.Contains(t, out.String(), want)
 	assert.NotContains(t, out.String(), `"sandbox"`, "没有起沙箱子进程")
 }
+
+// HOME 不见了就先按记录写回会话再拉起；写不成时不带着空会话启动，也不留半份；HOME 还在时不碰它。
+func TestSpawnRebuildsMissingHome(t *testing.T) {
+	requireSandbox(t)
+	e := newEnv(t, nil)
+	var calls int
+	fail := errors.New("disk hiccup")
+	e.h.SetRebuildHome(func(_ context.Context, orbID, home string) error {
+		calls++
+		assert.Equal(t, e.orbID, orbID)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "session"), []byte("x"), 0o600))
+		return fail
+	})
+	j := e.runJob("spawn", map[string]any{})
+	assert.Equal(t, "failed", j.State)
+	assert.Nil(t, e.child())
+	left, err := os.ReadDir(e.h.homesDir())
+	require.NoError(t, err)
+	assert.Empty(t, left)
+
+	fail = nil
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	e.hello()
+	done := calls
+	p := filepath.Join(e.h.homeDir(e.orbID), "session")
+	st, err := os.Stat(p)
+	require.NoError(t, err)
+	hi, err := os.Stat(e.h.homeDir(e.orbID))
+	require.NoError(t, err)
+	assert.Equal(t, hi.Sys().(*syscall.Stat_t).Uid, st.Sys().(*syscall.Stat_t).Uid, "交给沙箱账号")
+	succeeded(t, e.runJob("pause", map[string]string{"mode": "freeze"}), e.h)
+	succeeded(t, e.runJob("spawn", map[string]any{}), e.h)
+	assert.Equal(t, done, calls)
+}

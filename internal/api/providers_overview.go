@@ -137,6 +137,14 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 		orbsByProv[o.ProviderID] = append(orbsByProv[o.ProviderID], o)
 	}
 
+	var kept map[string]*apigen.OrbKept
+	if s.Threads != nil && s.Threads.Service != nil {
+		if kept, err = s.Threads.Service.KeptOrbs(ctx); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+	}
+
 	out := apigen.ProvidersOverview{
 		GeneratedAt: now,
 		Providers:   make([]apigen.ProviderOverviewItem, 0, len(provRows)),
@@ -263,6 +271,7 @@ func (s *Server) GetProvidersOverview(w http.ResponseWriter, r *http.Request) {
 				Pool:           pool,
 				StateChangedAt: o.StateChangedAt,
 				CreatedAt:      o.CreatedAt,
+				Kept:           kept[o.ID],
 			}
 			if o.ProjectID != nil {
 				if name, ok := projectNameByID[*o.ProjectID]; ok {

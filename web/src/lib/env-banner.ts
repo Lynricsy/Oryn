@@ -3,6 +3,7 @@
  * 纯函数，组件只负责渲染与发送。
  */
 import type { Orb, Project, Schemas, Thread } from "../api/client";
+import { swapActive, swapFailed } from "./orb-swap";
 import type { ThreadWorkspace } from "./workspace-archive";
 
 export type SetupRun = Schemas["OrbSetupRun"];
@@ -15,7 +16,15 @@ export const LOG_TAIL_LINES = 80;
 const LOG_TAIL_MAX_CHARS = 16_000;
 
 export type EnvBanner =
-	| { kind: "orb_missing"; key: string; missing: Schemas["OrbMissing"] }
+	| {
+			kind: "orb_missing";
+			key: string;
+			missing: Schemas["OrbMissing"];
+			/** 上一次「在新环境继续」没成功 */
+			failed?: Schemas["OrbSwap"];
+	  }
+	| { kind: "orb_renewing"; key: string; swap: Schemas["OrbSwap"] }
+	| { kind: "orb_found"; key: string; orb: Orb }
 	| ({ kind: "orb_failed" | "agent_failed"; key: string } & FailureReason)
 	| { kind: "restore_failed"; key: string; workspace: ThreadWorkspace }
 	| { kind: "workspace_saved"; key: string; workspace: ThreadWorkspace }
@@ -95,6 +104,7 @@ export function isPersistentBanner(b: EnvBanner): boolean {
 	return (
 		isFailureBanner(b) ||
 		b.kind === "orb_missing" ||
+		b.kind === "orb_renewing" ||
 		b.kind === "restore_failed" ||
 		b.kind === "workspace_saved"
 	);
@@ -108,6 +118,7 @@ export interface EnvBannerInput {
 				| "state"
 				| "failureReason"
 				| "missing"
+				| "swap"
 				| "rescue"
 				| "lastSetup"
 				| "lastResume"
@@ -117,14 +128,16 @@ export interface EnvBannerInput {
 		  >
 		| undefined;
 	project: Pick<Project, "repoUrl" | "hosted"> | undefined;
+	/** 线程换走时找不到、一直保留着的旧环境（`Orb.kept`） */
+	kept?: Orb[];
 	/** 判断到期提示用的当前时刻；缺省取 `Date.now()` */
 	now?: number;
 }
 
 /**
  * 按优先级列出当前适用的提示条（第一条之外的在前者被关闭后才显示）：
- * 工作区恢复失败 → 工作区已保存（含恢复中）→ 环境不见了（暂时查不到或已丢失）→ orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → 从损坏的容器里
- * 恢复过 → 即将释放 → setup 过慢 → 缺少环境配置。
+ * 工作区恢复失败 → 工作区已保存（含恢复中）→ 环境不见了（暂时查不到或已丢失）→ orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → 换走之前的环境找到了 →
+ * 从损坏的容器里恢复过 → 即将释放 → setup 过慢 → 缺少环境配置。
  * - 线程带 `workspace`（orb 已因闲置被保存并释放，M39）时只给出工作区的那一条：orb 已删除，其余提示无从谈起；
  *   恢复失败时线程同时进入 error（`agent_failed`，原因以 `restore_failed:` 开头），以工作区的提示为准，重试走恢复接口。
  * - orb / agent 失败时只给出它本身（线程已进入 error，其余提示没有意义）。
@@ -139,8 +152,18 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 	// `saved`、`restoring` 与以后可能追加的状态都按「已保存」显示，组件按状态换文案
 	if (workspace)
 		return [{ kind: "workspace_saved", key: "workspace_saved", workspace }];
+	const renew = orb?.swap?.kind === "renew" ? orb.swap : undefined;
+	if (renew && swapActive(renew))
+		return [{ kind: "orb_renewing", key: "orb_renewing", swap: renew }];
 	if (orb?.missing)
-		return [{ kind: "orb_missing", key: "orb_missing", missing: orb.missing }];
+		return [
+			{
+				kind: "orb_missing",
+				key: "orb_missing",
+				missing: orb.missing,
+				failed: swapFailed(renew) ? renew : undefined,
+			},
+		];
 	const error = thread?.error;
 	if (error?.kind === "orb_failed" || orb?.state === "failed") {
 		// 线程的 agent_failed 原因说的是 agent，不是 orb：orb 已失败时只取 orb 的原因
@@ -176,6 +199,9 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 		out.push({ kind: "run_failed", key: `failed:${setup.id}`, run: setup });
 	if (resume && !resume.ok)
 		out.push({ kind: "run_failed", key: `failed:${resume.id}`, run: resume });
+	const found = input.kept?.find((k) => !k.missing && k.state !== "failed");
+	if (found)
+		out.push({ kind: "orb_found", key: `found:${found.id}`, orb: found });
 	if (orb.rescue)
 		out.push({
 			kind: "orb_rescued",

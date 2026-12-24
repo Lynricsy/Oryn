@@ -25,9 +25,9 @@ WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
 -- name: RetryOrbJobsNow :execrows
 UPDATE jobs SET lease_until = NULL WHERE orb_id = @orb_id AND state = 'queued' AND lease_until IS NOT NULL;
 
--- The orb is being deleted: spawn jobs that no provider has taken yet are void.
+-- The orb is being deleted or given up: spawn jobs that no provider has taken yet are void.
 -- name: CancelQueuedSpawns :exec
-UPDATE jobs SET state = 'failed', finished_at = @finished_at, lease_until = NULL, error = 'the orb was deleted'
+UPDATE jobs SET state = 'failed', finished_at = @finished_at, lease_until = NULL, error = CAST(@reason AS TEXT)
 WHERE orb_id = @orb_id AND op = 'spawn' AND state = 'queued';
 
 -- name: ListUnfinishedJobsByOrb :many

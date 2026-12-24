@@ -68,6 +68,12 @@ SELECT * FROM swap_ops
 WHERE stage = 'done' AND to_orb_id = CAST(@orb_id AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
 ORDER BY finished_at DESC LIMIT 1;
 
+-- The orb @to_orb was moved onto is gone: whatever older orb is still retained for it may hold the last copy of its files, so it
+-- is kept without a deadline too.
+-- name: KeepRetainedFor :exec
+UPDATE swap_ops SET retain_until = @keep, updated_at = CAST(@now AS INTEGER)
+WHERE stage = 'done' AND to_orb_id = CAST(@to_orb AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL;
+
 -- name: MarkFromReleased :execrows
 UPDATE swap_ops SET from_released_at = CAST(@now AS INTEGER), updated_at = CAST(@now AS INTEGER)
 WHERE id = @id AND from_released_at IS NULL;

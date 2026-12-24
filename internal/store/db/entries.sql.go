@@ -443,6 +443,51 @@ func (q *Queries) ListEntryPageAfter(ctx context.Context, arg ListEntryPageAfter
 	return items, nil
 }
 
+const listFileEntries = `-- name: ListFileEntries :many
+SELECT seq, payload FROM entries
+WHERE thread_id = ?1 AND file = ?2 AND seq > ?3 ORDER BY seq LIMIT ?4
+`
+
+type ListFileEntriesParams struct {
+	ThreadID string `json:"threadId"`
+	File     string `json:"file"`
+	AfterSeq int64  `json:"afterSeq"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListFileEntriesRow struct {
+	Seq     int64  `json:"seq"`
+	Payload []byte `json:"payload"`
+}
+
+func (q *Queries) ListFileEntries(ctx context.Context, arg ListFileEntriesParams) ([]ListFileEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFileEntries,
+		arg.ThreadID,
+		arg.File,
+		arg.AfterSeq,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFileEntriesRow{}
+	for rows.Next() {
+		var i ListFileEntriesRow
+		if err := rows.Scan(&i.Seq, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listForkAttachmentMessages = `-- name: ListForkAttachmentMessages :many
 WITH RECURSIVE branch (file, entry_id, parent_id) AS (
     SELECT e.file, e.entry_id, e.parent_id FROM entries AS e
@@ -489,6 +534,41 @@ func (q *Queries) ListForkAttachmentMessages(ctx context.Context, arg ListForkAt
 	return items, nil
 }
 
+const listSessionFiles = `-- name: ListSessionFiles :many
+SELECT file, CAST(SUM(octet_length(payload) + 1) AS INTEGER) AS size FROM entries
+WHERE thread_id = ?1 GROUP BY file ORDER BY file
+`
+
+type ListSessionFilesRow struct {
+	File string `json:"file"`
+	Size int64  `json:"size"`
+}
+
+// Writing the sessions of a thread back into a new environment (threads/renew.go): one row per file with the size it has when
+// every row is written as its payload plus a newline.
+func (q *Queries) ListSessionFiles(ctx context.Context, threadID string) ([]ListSessionFilesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionFiles, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionFilesRow{}
+	for rows.Next() {
+		var i ListSessionFilesRow
+		if err := rows.Scan(&i.File, &i.Size); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markEntriesStale = `-- name: MarkEntriesStale :execrows
 UPDATE entries SET stale = 1 WHERE thread_id = ?1 AND file = ?2
 `
@@ -505,6 +585,23 @@ func (q *Queries) MarkEntriesStale(ctx context.Context, arg MarkEntriesStalePara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const renewEntryCursor = `-- name: RenewEntryCursor :exec
+INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (?1, ?2, ?3, 1)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset, state = 1, digest = ''
+`
+
+type RenewEntryCursorParams struct {
+	ThreadID   string `json:"threadId"`
+	File       string `json:"file"`
+	ByteOffset int64  `json:"byteOffset"`
+}
+
+// The file in the new environment is @byte_offset long and holds exactly the stored rows; compared once on connect (state 1).
+func (q *Queries) RenewEntryCursor(ctx context.Context, arg RenewEntryCursorParams) error {
+	_, err := q.db.ExecContext(ctx, renewEntryCursor, arg.ThreadID, arg.File, arg.ByteOffset)
+	return err
 }
 
 const restartEntryCursor = `-- name: RestartEntryCursor :exec
@@ -534,6 +631,15 @@ type SettleEntryCursorParams struct {
 
 func (q *Queries) SettleEntryCursor(ctx context.Context, arg SettleEntryCursorParams) error {
 	_, err := q.db.ExecContext(ctx, settleEntryCursor, arg.ThreadID, arg.File)
+	return err
+}
+
+const settleThreadEntries = `-- name: SettleThreadEntries :exec
+UPDATE entries SET stale = 0 WHERE thread_id = ?1 AND stale = 1
+`
+
+func (q *Queries) SettleThreadEntries(ctx context.Context, threadID string) error {
+	_, err := q.db.ExecContext(ctx, settleThreadEntries, threadID)
 	return err
 }
 

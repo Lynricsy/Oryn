@@ -153,11 +153,17 @@ VALUES (@orb_id, @ts, @cpu_pct, @mem_used_mb, @mem_limit_mb, @disk_used_mb, @net
 SELECT * FROM orb_samples WHERE orb_id = @orb_id AND ts >= @from_ts AND ts < @to_ts ORDER BY ts;
 
 -- Retention: delete at most @lim expired samples (range scan on orb_samples_ts); the caller loops until a short batch,
--- releasing the single SQLite connection between batches.
+-- releasing the single SQLite connection between batches. Samples of an orb whose machine is gone stay: they are the only record
+-- of how much disk it takes.
 -- name: DeleteOrbSamplesBeforeBatch :execrows
 DELETE FROM orb_samples WHERE rowid IN (
-    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < @before ORDER BY s.ts LIMIT @lim
+    SELECT s.rowid FROM orb_samples AS s WHERE s.ts < @before
+      AND s.orb_id NOT IN (SELECT o.id FROM orbs AS o WHERE o.lost_at IS NOT NULL AND o.deleted_at IS NULL)
+    ORDER BY s.ts LIMIT @lim
 );
+
+-- name: GetLatestOrbSample :one
+SELECT * FROM orb_samples WHERE orb_id = @orb_id ORDER BY ts DESC LIMIT 1;
 
 -- name: CountLiveOrbsBySnapshot :one
 SELECT COUNT(*) FROM orbs WHERE snapshot_of = @snapshot_of AND state != 'deleted';

@@ -113,8 +113,14 @@ LIMIT 1;
 
 -- A copy is, or is about to be, on the environment's disk. Recorded before and after writing it.
 -- name: NoteOrbCopy :exec
-INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (@thread_id, @orb_id, @thread_id, @ref, 0, @delivered_at)
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (@thread_id, @orb_id, @dir, @ref, 0, @delivered_at)
 ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0, delivered_at = excluded.delivered_at;
+
+-- Delivered to an environment that can no longer be reached, still in Oryn and still sendable: put back at the same path in its replacement.
+-- name: ListRestorableOrbCopies :many
+SELECT c.thread_id, c.dir, c.ref FROM orb_attachment_copies AS c JOIN attachments AS a ON a.id = c.ref
+WHERE c.orb_id = @orb_id AND c.state = 0 AND NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+ORDER BY c.thread_id, c.dir, c.ref;
 
 -- What a copied environment holds: everything delivered in the source environment, also what was deleted there after the snapshot.
 -- name: AddCopiedOrbCopies :exec

@@ -222,6 +222,27 @@ func (s *Service) WorkspaceImport(ctx context.Context, orbID string, opts Import
 	return res, nil
 }
 
+// FeatureSessionRestore 是 orbd 接收写回的会话（PUT /workspace/sessions）的 hello 特性。
+const FeatureSessionRestore = "session-restore"
+
+// RestoreSessions 把 body（tar：`<线程 id>/<会话目录内的相对路径>`）写成 orb 上各线程的会话目录，返回会话引用了、orb 上却没有
+// 的图片。整个流收完才替换，可以重来。
+func (s *Service) RestoreSessions(ctx context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
+	var res apigen.WorkspaceImportResult
+	if err := s.requireFeature(orbID, FeatureSessionRestore); err != nil {
+		return res, err
+	}
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodPut, "/workspace/sessions", body)
+	if err != nil {
+		return res, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return res, ImportError(orbdStatusError(resp))
+	}
+	defer resp.Body.Close()
+	return res, json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&res)
+}
+
 // PutBlob 把会话引用的一个附件放进 orb 的 ~/.omp/agent/blobs（目录由 orbd 在报告缺失时建好）。
 func (s *Service) PutBlob(ctx context.Context, orbID, sha string, body io.Reader) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "/fs/file?"+url.Values{"path": {"~/.omp/agent/blobs/" + sha}}.Encode(), body)
