@@ -1,5 +1,6 @@
 // llm.ts：假模型端（端口 P，缺省 7998）。用户消息里最后一个记号决定怎么答：
 //   HOLD-名字 停到 /release?n=名字   RUN-名字 直接答   ERR-名字 立刻回 400   SLOW-名字 3.5 秒后答完
+//   同一条里写 WAIT-名字：等到 release 才发出那次工具调用
 //   AGAIN-名字 第一次请求直接答，之后的（目标自动续跑）停到 release
 //   CALL{"id","tool","args"}LLAC 让 agent 真的调一次工具，结果记成 toolres；同一条里再写 THEN-名字，拿到结果后停到 release
 // /log?q= 看先后；每条主请求记 start 名字、带着哪些记号（marks，按对话先后）与那条消息的图片数；/imgs?n=名字 取那条消息的图片
@@ -24,7 +25,7 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.P ?? 7998), idleTime
 	if (main) log.push({ t: Date.now(), e: `start ${name}`, imgs, marks, mem: b.tools.map((x: any) => x.function?.name).filter((x: string) => /^(retain|recall|reflect)$/.test(x)) });
 	if (main) for (const m of b.messages) { const id = m.role === "tool" && /^call_(.+)$/.exec(String(m.tool_call_id))?.[1]; if (id && calls.get(id) === id) { calls.set(id, ""); log.push({ t: Date.now(), e: `toolres ${id}`, res: textOf(m.content) }); } } // 线程回报可能插在结果后面，所以按标识找，不看最后一条
 	const cm = main && last?.role === "user" ? /CALL(\{.*?\})LLAC/s.exec(tail) : null;
-	if (cm) { const c = JSON.parse(cm[1]!); if (!calls.has(c.id)) { calls.set(c.id, c.id); const have = b.tools.map((x: any) => x.function?.name); log.push({ t: Date.now(), e: `call ${c.id} ${have.includes(c.tool) ? "" : `没有工具 ${c.tool}：${have.join(",")}`}` });
+	if (cm) { const c = JSON.parse(cm[1]!); if (!calls.has(c.id)) { calls.set(c.id, c.id); const have = b.tools.map((x: any) => x.function?.name); const w = /WAIT-([a-z0-9]+)/.exec(tail); if (w) { log.push({ t: Date.now(), e: `wait ${w[1]}` }); await gate(w[1]!).promise; } log.push({ t: Date.now(), e: `call ${c.id} ${have.includes(c.tool) ? "" : `没有工具 ${c.tool}：${have.join(",")}`}` });
 		return new Response(new ReadableStream({ start(s) { s.enqueue(chunk({ role: "assistant", content: "" }, null)); s.enqueue(chunk({ tool_calls: [{ index: 0, id: `call_${c.id}`, type: "function", function: { name: c.tool, arguments: JSON.stringify(c.args) } }] }, null)); s.enqueue(chunk({}, "tool_calls")); s.enqueue(END); s.close(); } }), SSE); } }
 	if (main && kind === "ERR") { log.push({ t: Date.now(), e: `error ${name}` }); return Response.json({ error: { message: "model not available for this account", type: "invalid_request_error", code: "model_not_found" } }, { status: 400 }); }
 	const wait = !main || !name ? null : kind === "HOLD" || (kind === "AGAIN" && log.filter((x) => x.e === `start ${name}`).length > 1) ? gate(name).promise : kind === "SLOW" ? Bun.sleep(3500) : null;

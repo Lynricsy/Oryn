@@ -1,0 +1,24 @@
+m1 askgate desktop 6 now H
+m1 askgate touch 6 now P
+m1 askgate touch 3 now T
+m1 askgate desktop 3 now C
+m1 askgate desktop 3 freeze H
+m1 askgate touch 2 freeze T
+m1 askgate desktop 3 freezerestart H
+m1 askgate touch 3 freezerestart P
+m1 askgate desktop 2 orbd C
+m1 askgate touch 2 orbd P
+m1 relink desktop 2 crash
+m1 relink touch 2 crashmsg
+m1 relink desktop 2 newfirst
+m1 relink touch 2 forkshare
+m1 relink desktop 2 forkcopy
+m1 relink touch 2 model
+m1 relink desktop 2 abortfreeze
+m1 relink touch 2 lateask
+m1 relink desktop 2 busycut
+u upgrade touch 1 backlog
+u upgrade desktop 1 late
+u upgrade touch 1 again
+u upgrade desktop 1 ask
+u upgrade touch 1 run

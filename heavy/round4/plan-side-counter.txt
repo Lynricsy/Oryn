@@ -1,0 +1,3 @@
+m1 askgate desktop 1 cut P FAKE=steer
+m1 relink desktop 1 model FAKE=manual
+m1 relink touch 1 crash FAKE=lose

@@ -5,6 +5,6 @@ const put = async (n: string, body: string) => { const r = await fetch(`${BASE}/
 // 助手与 Space 用 fakec（orynd.yaml 的 coordinator.model）：它们关在自己的网络命名空间里，只能走出站代理，所以要写成带密钥的（假密钥）
 const p = (n: string, key: string) => `  ${n}:\n    baseUrl: ${LLM}/v1\n    apiKey: ${key}\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n`;
 await put("models.yml", `providers:\n${p("fake", "FAKE_MODEL_KEY")}${p("fakec", "not-a-real-key-0123456789")}`);
-await put("config.yml", "modelRoles:\n  default: fake/fake-model\n");
+await put("config.yml", "modelRoles:\n  default: fake/fake-model\ngoal:\n  continuationModes: [interactive, rpc]\n");
 const c = await api("GET", "/api/v1/settings/ai-data-consent"); await api("PUT", "/api/v1/settings/ai-data-consent", { recipientIds: c.recipients.map((r: any) => r.id) });
 const t = await thread("你好，真实 Core"); console.log("SETUP_OK", t.id); await done();

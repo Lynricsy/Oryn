@@ -43,9 +43,9 @@ export const send = async (p: Page, k: Kind, text: string) => { await box(p).fil
 export const PNG = `${K}/img.png`;
 export const attach = async (p: Page, file = PNG) => { await p.locator("input[type=file]").first().setInputFiles(file); await p.getByText(file.split("/").at(-1)!).first().waitFor(); await until("图传完", () => sendBtn(p).isEnabled().then(async (x) => x || !!(await box(p).inputValue()) === false), 20_000); await sleep(900); };
 /** 页面自己的连接：drop 时两个方向都收不到；eat 里的命令发出后被吞掉 */
-export const net = async (p: Page, lat = 0) => { const n = { drop: false, /** 页面以为线程空闲：把写明插话的帧换成没写明方式的 */ plain: false, eat: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
+export const net = async (p: Page, lat = 0) => { const n = { drop: false, /** 页面以为线程空闲：把写明插话的帧换成没写明方式的 */ plain: false, /** 反例用：强行写明插话 */ steer: false, eat: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
 	await p.routeWebSocket(/.*/, (ws) => { n.cur = ws; n.opened++; const s = ws.connectToServer(), go = (f: () => void) => (lat ? void setTimeout(f, lat) : f());
-		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop && !n.eat?.test(x)) go(() => s.send(n.plain && typeof m === "string" ? m.replace('"type":"steer"', '"type":"prompt"') : m)); });
+		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop && !n.eat?.test(x)) go(() => s.send(typeof m !== "string" ? m : n.steer ? m.replace('"type":"prompt"', '"type":"steer"') : n.plain ? m.replace('"type":"steer"', '"type":"prompt"') : m)); });
 		s.onMessage((m) => { const x = String(m); if (/"agent\.turn"|stop\.ticket/.test(x)) n.got.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop) go(() => ws.send(m)); }); }); return n; };
 
 // ---- 控制面、环境、假模型 ----
@@ -127,3 +127,6 @@ export async function cell(cellName: string, want: number, body: (c: Pass) => Pr
 }
 /** 反例用：往输入框里塞正文 */
 export const inBox = async (p: Page, text: string) => { await box(p).fill(text); await sleep(300); };
+
+/** 连发乱序：不含 #463 的程序上（NO463=1）是已知问题，单独计数；其余一律算失败。只用于「先后」，去向、重复、丢失、作用对象不受影响 */
+export const disorder = (c: Pass, why: string) => { if (process.env.NO463) c.data.已知_连发乱序 = [...(c.data.已知_连发乱序 ?? []), why]; else c.bad(why); };
