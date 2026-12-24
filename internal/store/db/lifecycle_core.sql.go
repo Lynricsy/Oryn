@@ -45,6 +45,9 @@ UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen 
 WHERE id = (
     SELECT j.id FROM jobs j
     WHERE j.provider_id = ?4 AND j.state = 'queued'
+      AND (j.lease_until IS NULL OR j.lease_until <= ?1)
+      AND (j.op <> 'spawn' OR CAST(?5 AS BOOLEAN)
+           OR NOT EXISTS (SELECT 1 FROM orb_events r WHERE r.orb_id = j.orb_id AND r.to_state = 'ready'))
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
@@ -58,16 +61,20 @@ type ClaimNextJobSerialParams struct {
 	LeaseUntil *int64 `json:"leaseUntil"`
 	ClaimKey   string `json:"claimKey"`
 	ProviderID string `json:"providerId"`
+	MustExist  bool   `json:"mustExist"`
 }
 
 // Like ClaimNextJob, but serialized per orb: skips a job while another job of the same orb is
 // claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
+// Skips jobs that are waiting for a later try (RetryJobLater). A provider that does not understand mustExist would
+// replace a missing machine with an empty one, so it is not given spawn jobs of orbs that have been ready before.
 func (q *Queries) ClaimNextJobSerial(ctx context.Context, arg ClaimNextJobSerialParams) (Job, error) {
 	row := q.db.QueryRowContext(ctx, claimNextJobSerial,
 		arg.ClaimedAt,
 		arg.LeaseUntil,
 		arg.ClaimKey,
 		arg.ProviderID,
+		arg.MustExist,
 	)
 	var i Job
 	err := row.Scan(
@@ -145,7 +152,7 @@ func (q *Queries) ListClaimedJobsByKeyPrefix(ctx context.Context, arg ListClaime
 }
 
 const listLiveOrbs = `-- name: ListLiveOrbs :many
-SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id
+SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id, lost_at, lost_reason, rescue FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id
 `
 
 func (q *Queries) ListLiveOrbs(ctx context.Context) ([]Orb, error) {
@@ -191,6 +198,9 @@ func (q *Queries) ListLiveOrbs(ctx context.Context) ([]Orb, error) {
 			&i.Untrusted,
 			&i.WorkspaceArchiveUnsupported,
 			&i.ComputerBotID,
+			&i.LostAt,
+			&i.LostReason,
+			&i.Rescue,
 		); err != nil {
 			return nil, err
 		}
@@ -238,6 +248,54 @@ SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_un
 
 func (q *Queries) ListUnfinishedJobsByOrb(ctx context.Context, orbID *string) ([]Job, error) {
 	rows, err := q.db.QueryContext(ctx, listUnfinishedJobsByOrb, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.OrbID,
+			&i.Op,
+			&i.Params,
+			&i.State,
+			&i.Attempt,
+			&i.ClaimedAt,
+			&i.LeaseUntil,
+			&i.FinishedAt,
+			&i.Output,
+			&i.Error,
+			&i.CreatedAt,
+			&i.ClaimGen,
+			&i.Result,
+			&i.ClaimKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitingSpawnJobs = `-- name: ListWaitingSpawnJobs :many
+SELECT j.id, j.provider_id, j.orb_id, j.op, j.params, j.state, j.attempt, j.claimed_at, j.lease_until, j.finished_at, j.output, j.error, j.created_at, j.claim_gen, j.result, j.claim_key FROM jobs j JOIN orbs o ON o.id = j.orb_id
+WHERE j.state IN ('queued', 'claimed') AND j.op = 'spawn' AND o.state <> 'deleting'
+ORDER BY j.created_at, j.id
+`
+
+// Unfinished spawn jobs of orbs that are not coming up: either the provider said it cannot find the machine for now
+// (error), or the job has not been claimed yet. Served by jobs_active.
+func (q *Queries) ListWaitingSpawnJobs(ctx context.Context) ([]Job, error) {
+	rows, err := q.db.QueryContext(ctx, listWaitingSpawnJobs)
 	if err != nil {
 		return nil, err
 	}
@@ -344,6 +402,47 @@ func (q *Queries) RequeueFailedJob(ctx context.Context, arg RequeueFailedJobPara
 		arg.ID,
 		arg.ClaimGen,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retryJobLater = `-- name: RetryJobLater :execrows
+UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = ?1, output = ?2, error = ?3
+WHERE id = ?4 AND state = 'claimed' AND claim_gen = ?5
+`
+
+type RetryJobLaterParams struct {
+	NotBefore *int64  `json:"notBefore"`
+	Output    string  `json:"output"`
+	Error     *string `json:"error"`
+	ID        string  `json:"id"`
+	ClaimGen  int64   `json:"claimGen"`
+}
+
+// Puts one claim back without counting it as a failure: the machine cannot be found for now, not a fault of the job.
+// lease_until of a queued job is the earliest time it may be claimed again.
+func (q *Queries) RetryJobLater(ctx context.Context, arg RetryJobLaterParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retryJobLater,
+		arg.NotBefore,
+		arg.Output,
+		arg.Error,
+		arg.ID,
+		arg.ClaimGen,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retryOrbJobsNow = `-- name: RetryOrbJobsNow :execrows
+UPDATE jobs SET lease_until = NULL WHERE orb_id = ?1 AND state = 'queued' AND lease_until IS NOT NULL
+`
+
+func (q *Queries) RetryOrbJobsNow(ctx context.Context, orbID *string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retryOrbJobsNow, orbID)
 	if err != nil {
 		return 0, err
 	}

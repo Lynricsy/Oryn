@@ -14503,9 +14503,13 @@ type LinkCtlHelloParams struct {
 	// M47 起：`desktop-demo`（本机路由 `POST /desktop/demo/start|stop|delete`：`start` 代主人接管并开始演示录制，主人持有控制时录，`control` 带 `demo`；只在有 `desktop` 时上报）。
 	// 桌面本机 Agent 起：`any-dir`（runner 服务任意绝对目录，而不只是 `--dir` 声明的；只由带 `--any-dir` 的 runner 上报）。
 	// 缺省 = 旧版 orbd，控制面对其文件 / 改动 / 附件 / 服务 / portal / sync / 桌面请求回 409 `orbd_outdated`。
-	Features    []string `json:"features,omitempty"`
-	OrbdVersion string   `json:"orbdVersion"`
-	Os          string   `json:"os"`
+	Features []string `json:"features,omitempty"`
+
+	// FreshHome true = 这个主目录从来没有作为这台 orb 用过（空的，或来自别的 orb 的快照）。就绪过的 orb 报 true，说明机器被换成了空的：
+	// 控制面把它标成已丢失，不在上面启动 agent。省略 = 用过，或看不出来（旧版 orbd）。
+	FreshHome   *bool  `json:"freshHome,omitempty"`
+	OrbdVersion string `json:"orbdVersion"`
+	Os          string `json:"os"`
 
 	// Runner 只由 runner 形态的 orbd 上报（M11b）
 	Runner  *LinkRunnerInfo      `json:"runner,omitempty"`

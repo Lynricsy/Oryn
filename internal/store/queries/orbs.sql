@@ -58,6 +58,13 @@ SELECT orb_id FROM workspace_archives WHERE state IN ('exporting', 'verifying');
 -- name: SetOrbState :exec
 UPDATE orbs SET state = @state, state_changed_at = @state_changed_at WHERE id = @id;
 
+-- name: MarkOrbLost :exec
+UPDATE orbs SET lost_at = @lost_at, lost_reason = @lost_reason WHERE id = @id;
+
+-- The machine is there: it is no longer lost. rescue = JobRescue JSON while the damaged original is still kept.
+-- name: MarkOrbFound :exec
+UPDATE orbs SET lost_at = NULL, lost_reason = NULL, rescue = sqlc.narg(rescue) WHERE id = @id;
+
 -- Compare-and-set: only moves when current state = from_state; 0 rows = state changed elsewhere.
 -- name: TransitionOrbState :execrows
 UPDATE orbs SET state = @to_state, state_changed_at = @state_changed_at WHERE id = @id AND state = @from_state;

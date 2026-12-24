@@ -16,6 +16,22 @@ UPDATE jobs SET params = @params WHERE id = @id;
 UPDATE jobs SET state = 'queued', claimed_at = NULL, lease_until = NULL, output = @output, error = @error
 WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
 
+-- Puts one claim back without counting it as a failure: the machine cannot be found for now, not a fault of the job.
+-- lease_until of a queued job is the earliest time it may be claimed again.
+-- name: RetryJobLater :execrows
+UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = @not_before, output = @output, error = @error
+WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
+
+-- name: RetryOrbJobsNow :execrows
+UPDATE jobs SET lease_until = NULL WHERE orb_id = @orb_id AND state = 'queued' AND lease_until IS NOT NULL;
+
+-- Unfinished spawn jobs of orbs that are not coming up: either the provider said it cannot find the machine for now
+-- (error), or the job has not been claimed yet. Served by jobs_active.
+-- name: ListWaitingSpawnJobs :many
+SELECT j.* FROM jobs j JOIN orbs o ON o.id = j.orb_id
+WHERE j.state IN ('queued', 'claimed') AND j.op = 'spawn' AND o.state <> 'deleting'
+ORDER BY j.created_at, j.id;
+
 -- name: ListUnfinishedJobsByOrb :many
 SELECT * FROM jobs WHERE orb_id = @orb_id AND state IN ('queued', 'claimed') ORDER BY created_at, id;
 
@@ -30,12 +46,17 @@ SELECT * FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id;
 
 -- Like ClaimNextJob, but serialized per orb: skips a job while another job of the same orb is
 -- claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
+-- Skips jobs that are waiting for a later try (RetryJobLater). A provider that does not understand mustExist would
+-- replace a missing machine with an empty one, so it is not given spawn jobs of orbs that have been ready before.
 -- name: ClaimNextJobSerial :one
 UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen + 1,
     claimed_at = @claimed_at, lease_until = @lease_until, claim_key = @claim_key
 WHERE id = (
     SELECT j.id FROM jobs j
     WHERE j.provider_id = @provider_id AND j.state = 'queued'
+      AND (j.lease_until IS NULL OR j.lease_until <= @claimed_at)
+      AND (j.op <> 'spawn' OR CAST(@must_exist AS BOOLEAN)
+           OR NOT EXISTS (SELECT 1 FROM orb_events r WHERE r.orb_id = j.orb_id AND r.to_state = 'ready'))
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))

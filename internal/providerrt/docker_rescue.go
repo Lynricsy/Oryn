@@ -275,15 +275,19 @@ func (d *Docker) copyDead(ctx context.Context, op *rescueOp, j Job, dead string)
 	if err != nil {
 		return d.rescueReadErr(ctx, j.OrbID, err)
 	}
+	// 就绪过的 orb 一定有 orbd 的状态或 setup 日志目录；都没有就是 Docker 已经删到一半，写过的东西没了
+	_, state := src[path.Join(OrbHome, path.Dir(OrbTokenFile))]
+	_, logs := src[path.Join(OrbHome, ".cache/oryn")]
+	if !state && !logs {
+		return lost(reasonDeadEmpty, "container %s is damaged and everything written to it is already gone", j.OrbID)
+	}
 	name := j.OrbID + rescueSuffix
 	var stdout bytes.Buffer
 	err = d.exec(ctx, &stdout, io.Discard, nil, "container", "inspect", "--format", `{{index .Config.Labels "`+labelRescuedOf+`"}}`, name)
 	if err != nil && !isNoSuch(err) {
 		return err
 	}
-	from := strings.TrimSpace(stdout.String())
-	fresh := err != nil || from != dead
-	if fresh {
+	if from := strings.TrimSpace(stdout.String()); err != nil || from != dead {
 		if err == nil {
 			if err := d.exec(ctx, io.Discard, io.Discard, nil, "rm", "-f", name); err != nil {
 				return err
@@ -319,10 +323,6 @@ func (d *Docker) copyDead(ctx context.Context, op *rescueOp, j Job, dead string)
 			if _, ok := src[p]; !ok {
 				extra = append(extra, p)
 			}
-		}
-		if pass == 0 && fresh && len(todo) == 0 && len(extra) == 0 {
-			// 与镜像一模一样：Docker 删到一半，写过的东西已经没了
-			return lost(reasonDeadEmpty, "container %s is damaged and everything written to it is already gone", j.OrbID)
 		}
 		if len(todo) == 0 {
 			op.purge = topmost(extra)

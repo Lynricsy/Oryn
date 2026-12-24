@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"fmt"
 	"io"
 	"maps"
@@ -123,7 +124,40 @@ func (r *Runtime) runSetup(ctx context.Context, p apigen.LinkCtlSetupRunParams, 
 	r.semHolder = op
 	r.autoMu.Unlock()
 	op.res, op.err = r.runSetupLocked(ctx, p, full, ompSeq)
+	if op.err == nil {
+		r.markHome()
+	}
 	return op.res, op.err
+}
+
+// homeOwnerFile 记着这个主目录属于哪台 orb（相对 $HOME）：控制面据此认出机器被换成了空的，见 homeFresh。
+const homeOwnerFile = ".oryn/orb-id"
+
+func (r *Runtime) markHome() {
+	p := filepath.Join(r.home, homeOwnerFile)
+	if b, err := os.ReadFile(p); err == nil && string(b) == r.cfg.OrbID {
+		return
+	}
+	err := os.MkdirAll(filepath.Dir(p), 0o755)
+	if err == nil {
+		err = os.WriteFile(p, []byte(r.cfg.OrbID), 0o644)
+	}
+	if err != nil {
+		r.log.Warn("record the owner of this home directory", "err", err)
+	}
+}
+
+// homeFresh 报告主目录是不是从来没有作为这台 orb 用过。升级前就在用的没有标记，但有 setup 日志，不算。
+func (r *Runtime) homeFresh() bool {
+	b, err := os.ReadFile(filepath.Join(r.home, homeOwnerFile))
+	if err == nil {
+		return string(b) != r.cfg.OrbID
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(r.home, ".cache", "oryn", "logs"))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // runSetupLocked 是 runSetup 的主体；调用方已持有 setup 互斥。ompSeq 是请求到达时取得的 omp 配置写入编号。

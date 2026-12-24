@@ -146,5 +146,8 @@ func (l orbLedger) mustExist(orbID string, p *apigen.JobSpawnParams) (bool, erro
 		return true, err
 	}
 	id, err := ulid.ParseStrict(strings.ToUpper(strings.TrimPrefix(orbID, "orb-")))
-	return err != nil || ulid.Time(id.Time()).Before(since.Truncate(time.Millisecond)), nil
+	if err != nil {
+		return false, nil // 不是控制面生成的编号，看不出创建时间
+	}
+	return ulid.Time(id.Time()).Before(since.Truncate(time.Millisecond)), nil
 }

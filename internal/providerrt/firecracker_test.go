@@ -328,8 +328,8 @@ func newFCTest(t *testing.T, mut ...func(*config.Firecracker)) *fcTest {
 
 func fcSpawn(orbID string, mut ...func(*apigen.JobSpawnParams)) Job {
 	p := &apigen.JobSpawnParams{
-		Type: "small",
-		Env:  apigen.JobSpawnEnv{OrynURL: "https://172.31.255.1:7643", OrynOrbID: orbID, OrynOrbToken: "oot_secret_" + orbID},
+		Type: "small", MustExist: new(false),
+		Env: apigen.JobSpawnEnv{OrynURL: "https://172.31.255.1:7643", OrynOrbID: orbID, OrynOrbToken: "oot_secret_" + orbID},
 	}
 	for _, m := range mut {
 		m(p)
@@ -1099,7 +1099,7 @@ func TestFCInfo(t *testing.T) {
 	c := newFCTest(t)
 	info := c.d.Info()
 	assert.Equal(t, apigen.Firecracker, info.Driver)
-	assert.Equal(t, apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true)}, info.Capabilities)
+	assert.Equal(t, apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true), MustExist: new(true)}, info.Capabilities)
 	assert.Equal(t, []apigen.OrbType{{Name: "medium", Cpus: 4, MemoryMB: 8192}, {Name: "small", Cpus: 2, MemoryMB: 4096}}, info.Types)
 	assert.Equal(t, "small", info.DefaultType)
 	k := sha256.Sum256([]byte("kernel-v1"))

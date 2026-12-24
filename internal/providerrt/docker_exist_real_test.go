@@ -36,7 +36,7 @@ rm -rf "$1/img"; mkdir -p "$1/img"; cd "$1/img"
 for b in sh sleep mkdir mv cat rm ln chmod xargs id chown pkill; do p=$(command -v $b); mkdir -p usr/bin; cp -L "$p" usr/bin/$b
   ldd "$p" 2>/dev/null | grep -o '/[^ ]*' | while read l; do mkdir -p ".$(dirname $l)"; cp -Ln "$l" ".$l"; done; done
 mkdir -p usr/local/bin home/user/repo tmp etc opt data; ln -s usr/bin bin
-printf '#!/bin/sh\necho boot >> /home/user/boots\nexec sleep 100000\n' > usr/local/bin/orbd; chmod 755 usr/local/bin/orbd
+printf '#!/bin/sh\nmkdir -p /home/user/.oryn; echo boot >> /home/user/.oryn/boots\nexec sleep 100000\n' > usr/local/bin/orbd; chmod 755 usr/local/bin/orbd
 echo a > home/user/repo/keep; echo b > home/user/repo/gone; echo img > opt/tool
 tar -c . | docker import --change 'ENV PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin' --change 'ENV HOME=/home/user' - rig:1`
 
@@ -106,7 +106,7 @@ func spawnJob(orb string, must *bool) Job {
 		MinFreeBytes: new(int64(1 << 20)), Env: apigen.JobSpawnEnv{OrynURL: "http://127.0.0.1:1", OrynOrbID: orb, OrynOrbToken: "tok-" + time.Now().String()}}}
 }
 
-func spawnErr(d *Docker, j Job) (*apigen.JobResult, string) {
+func spawnErr(d Driver, j Job) (*apigen.JobResult, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	res, err := d.Exec(ctx, j, io.Discard)
@@ -259,4 +259,21 @@ echo sys > /etc/installed; echo v2 > /opt/tool; echo w > /data/work; chown 1000:
 	_, err := d.Exec(t.Context(), Job{Op: "delete", OrbID: orb}, io.Discard)
 	require.NoError(t, err)
 	assert.Empty(t, r.sh(`docker ps -aq`), "删除 orb 时连同保留的原容器")
+}
+
+// Docker 自己删到一半：可写层已经清空，只剩一个 dead 的容器。
+func TestRealDockerDeadEmpty(t *testing.T) {
+	r := newDockerdRig(t)
+	d := r.provider()
+	orb := ids.Orb()
+	_, got := spawnErr(d, spawnJob(orb, new(false)))
+	require.Empty(t, got)
+	r.sh(`docker exec "$1" sh -c 'echo mine > /home/user/mark'`, orb)
+	r.markDead(orb)
+	r.down()
+	r.sh(`u=$(find "$1" -path '*/home/user/mark' | head -1); u=${u%/home/user/mark}; test -n "$u"; rm -rf "$u"/*; mount | grep "$1/d1" | cut -d' ' -f3 | sort -r | xargs -r umount 2>/dev/null; true`, r.dir)
+	r.up("d1")
+	_, got = spawnErr(d, spawnJob(orb, new(true)))
+	assert.Equal(t, "orb_lost:dead_empty", got)
+	assert.Equal(t, "dead", r.sh(`docker inspect -f '{{.State.Status}}' "$1"`, orb), "原容器不动")
 }
