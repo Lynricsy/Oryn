@@ -3,7 +3,7 @@
   "shards": [
     {
       "name": "memtest-core",
-      "run": "bash $HEAVY/memtest/run.sh off && bash $HEAVY/memtest/run.sh negative",
+      "run": "bash $HEAVY/memtest/run.sh off; a=$?; bash $HEAVY/memtest/run.sh negative && exit $a",
       "rounds": 2,
       "minutes": 60
     }

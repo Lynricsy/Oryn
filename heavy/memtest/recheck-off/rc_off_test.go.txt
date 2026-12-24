@@ -199,16 +199,24 @@ func TestRCOff(t *testing.T) {
 		c.quiet(r)
 	})
 	r.cell("6 任务不丢、设置没被改", func(c *rcCell) {
-		lost := 0
+		lost, noop := 0, 0
 		for _, l := range strings.Split(strings.TrimSpace(string(before)), "\n") {
 			f := strings.Split(l, "|")
 			now := r.sql("select status || ' ' || coalesce(retry_count,0) from async_operations where operation_id='" + f[0] + "'")
 			// 手动重试过的失败任务会改回排队；原来在跑的被杀会多记一次重试
 			if now == "" || f[1] != "failed" && !strings.HasPrefix(now, "pending") && !strings.HasPrefix(now, "processing") {
+				// 整库整理不带内容：它开始之前全部记忆都已整理好时，本来就是空跑结束，不算丢
+				if strings.HasPrefix(now, "completed") && r.sql(`select count(*) from async_operations o where o.operation_id='`+f[0]+`' and o.operation_type='consolidation' and o.claimed_at is not null
+					and not exists (select 1 from memory_units u where u.bank_id=o.bank_id and u.fact_type<>'observation' and (u.consolidated_at is null or u.consolidated_at>=o.claimed_at))`) == "1" {
+					noop++
+					c.note("整理任务 %s 没有要整理的内容，空跑结束", f[0])
+					continue
+				}
 				lost++
 				c.note("任务 %s：%s → %q", f[0], f[1], now)
 			}
 		}
+		c.touched(noop > 0, "造好的那条空整理任务没有跑到")
 		c.want(lost == 0, "%d 个任务丢失或被放弃", lost)
 		c.want(r.settings() == string(saved), "主人保存的设置变了：\n%s\n原来：\n%s", r.settings(), saved)
 	})

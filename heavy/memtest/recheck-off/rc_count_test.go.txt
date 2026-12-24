@@ -1,0 +1,36 @@
+package memory_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// 核心片假下游的计数自检：不起 Hindsight。不带密钥的、路径不对的，都必须算外发。
+func TestRCCount(t *testing.T) {
+	r := &rcRig{t: t, dir: t.TempDir(), front: map[string]int{}, mode: map[string]string{}, free: make(chan struct{}), phase: "自检"}
+	r.meta.Up = freeAddr(t)
+	r.upstream()
+	for _, c := range []struct{ path, key string }{{"/v1/embeddings", ""}, {"/没有这个路径", "Bearer 错的"}, {"/v1/rerank", ""}} {
+		req, _ := http.NewRequest("PUT", "http://"+r.meta.Up+c.path, strings.NewReader("不是 JSON"))
+		if c.key != "" {
+			req.Header.Set("Authorization", c.key)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+	}
+	_, _ = r.llm(context.Background(), "", []byte("不是 JSON"))
+	_, _ = r.llm(context.Background(), "", []byte(`{"model":"oai/mental_model"}`))
+	got := r.sent("")
+	n := 0
+	for _, v := range got {
+		n += v
+	}
+	t.Logf("计到 %v", got)
+	assert.Equal(t, 5, n)
+}
