@@ -142,7 +142,7 @@ type review struct {
 	scan apigen.ShareScan
 	// macs 是列给主人看过（含 seen 里已经看过）的值的摘要，确认后只有它们按原文公开。
 	macs map[string]struct{}
-	// total 是全部命中项数，含因为看过而没有再列的。
+	// total 是全部命中处数，含因为看过而没有再列的。
 	total int
 }
 
@@ -162,7 +162,9 @@ func (s *Service) scan(ctx context.Context, sc *scope, atts []db.Attachment, see
 		if len(fs) == 0 {
 			return
 		}
-		res.total += len(fs)
+		for _, f := range fs {
+			res.total += f.Count
+		}
 		if res.scan.Truncated {
 			return // 没有列出来的值不算看过
 		}

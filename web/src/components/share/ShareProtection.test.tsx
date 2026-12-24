@@ -162,6 +162,7 @@ it("升级后先遮住了的旧分享：说明原因，看过清单后恢复；�
 	cleanup();
 	view({}, {}, { findings: 2 });
 	expect(screen.getByText(R("active", { n: 2 }))).toBeInTheDocument();
+	expect(screen.queryByText(T("clean"))).toBeNull();
 	click(R("remask"));
 	await waitFor(() => expect(calls[2]?.[0]).toMatch(/^DELETE .*\/reveal$/));
 });

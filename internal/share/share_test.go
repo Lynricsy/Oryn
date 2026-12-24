@@ -373,7 +373,7 @@ func TestCreateScan(t *testing.T) {
 
 	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true, AckToken: &se.Token})
 	require.NoError(t, err)
-	assert.Equal(t, 2, sh.Findings)
+	assert.Equal(t, 3, sh.Findings)
 	assert.Regexp(t, `^[0-9a-f]{32}$`, sh.Slug)
 	assert.Regexp(t, `^shr_[0-9A-Z]{26}$`, sh.ID)
 	assert.Equal(t, "https://oryn.example.com/s/"+sh.Slug, sh.URL)
@@ -384,7 +384,7 @@ func TestCreateScan(t *testing.T) {
 	assert.Equal(t, row.LastSeq, *sh.UntilSeq, "快照的 until_seq 等于创建时的 last_seq")
 	dbRow, err := e.st.Q.GetThreadShare(e.ctx, sh.ID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, dbRow.Findings)
+	assert.EqualValues(t, 3, dbRow.Findings)
 	assert.Equal(t, "a5", *dbRow.LeafEntryID)
 	assert.Equal(t, 1, e.th.publishCount(tid), "创建后推送 index.patch")
 

@@ -7636,7 +7636,7 @@
 			"offHint": "Visitors see a placeholder, also for secrets that appear later",
 			"on": "Publish them in plain text",
 			"onHint": "You review the list first",
-			"title": "Visitors will see these secrets in plain text",
+			"title": "If you confirm, visitors will see these secrets in plain text",
 			"hint": "That includes wherever they appear later. Other secrets that show up later stay masked.",
 			"confirm": "Publish in plain text",
 			"keep": "Keep masked",

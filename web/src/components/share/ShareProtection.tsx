@@ -199,23 +199,25 @@ export function ShareProtection({
 					{t("share.protection.exposed", { n: p.exposed })}
 				</Callout>
 			)}
-			<div className="flex flex-wrap items-center gap-x-2 text-muted">
-				<span>
-					{p.masked > 0
-						? t("share.protection.masked", { n: p.masked })
-						: t("share.protection.clean")}
-				</span>
-				{p.masked > 0 && (
-					<Button
-						size="sm"
-						variant="ghost"
-						aria-expanded={open}
-						onClick={() => setOpen((v) => !v)}
-					>
-						{open ? t("share.protection.hide") : t("share.protection.show")}
-					</Button>
-				)}
-			</div>
+			{(p.masked > 0 || share.findings === 0) && (
+				<div className="flex flex-wrap items-center gap-x-2 text-muted">
+					<span>
+						{p.masked > 0
+							? t("share.protection.masked", { n: p.masked })
+							: t("share.protection.clean")}
+					</span>
+					{p.masked > 0 && (
+						<Button
+							size="sm"
+							variant="ghost"
+							aria-expanded={open}
+							onClick={() => setOpen((v) => !v)}
+						>
+							{open ? t("share.protection.hide") : t("share.protection.show")}
+						</Button>
+					)}
+				</div>
+			)}
 			{open && (
 				<>
 					{report.isPending && <Spinner />}
