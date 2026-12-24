@@ -11,7 +11,7 @@ import { assert, type Device, type Scenario } from "./device.ts";
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
 const GREEN = "green.png";
-const IN_HISTORY = "对话历史里仍有原图";
+const IN_HISTORY = "打码收不回来";
 const HELD = "没有打码，不会发送";
 const PARTIAL = "另一次打码遮住的地方，这份可能没遮";
 const UNFINISHED = "有一次打码没有画完";
@@ -1066,6 +1066,7 @@ export function redactionScenarios(): Scenario[] {
 				await finish(a);
 				const after = a.page.getByTestId("redacted-history");
 				await after.getByText(IN_HISTORY).waitFor();
+				await a.page.getByTestId("redacted-scope").waitFor();
 				await synced(a, thread, ["图片 1-annotated-annotated.png"]);
 				await a.page.reload();
 				await after.getByText(IN_HISTORY).waitFor();

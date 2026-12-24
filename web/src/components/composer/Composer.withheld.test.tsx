@@ -12,8 +12,10 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Thread } from "../../api/client";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
@@ -26,6 +28,7 @@ import { OmpCommandError } from "../../realtime/socket";
 import {
 	enqueueComposerRestore,
 	getComposerDraft,
+	patchComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
 import {
@@ -35,7 +38,11 @@ import {
 	replaceWithComposerConflict,
 	resetComposerSync,
 } from "../../state/composer-sync";
-import { getThreadStore, resetThreadStores } from "../../state/stores";
+import {
+	getThreadStore,
+	indexStore,
+	resetThreadStores,
+} from "../../state/stores";
 import { FakeWithheld } from "../../test/withheld";
 import { Composer } from "./Composer";
 import type * as AnnotateLib from "./image-annotate";
@@ -154,18 +161,25 @@ function conflict(items: SyncedAttachment[], text = "副本"): ComposerConflict 
 	};
 }
 
-async function mount(items: SyncedAttachment[] = [SHOT, NOTE]) {
-	remote(items);
+function composer(props: Partial<ComponentProps<typeof Composer>> = {}) {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	const view = render(
+	return (
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
-				<Composer threadId={A} />
+				<Composer threadId={A} {...props} />
 			</MemoryRouter>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+}
+
+async function mount(
+	items: SyncedAttachment[] = [SHOT, NOTE],
+	props?: Partial<ComponentProps<typeof Composer>>,
+) {
+	remote(items);
+	const view = render(composer(props));
 	await screen.findByTestId("attachment-strip");
 	return view;
 }
@@ -263,6 +277,7 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			}),
 		);
 		resetThreadStores();
+		indexStore.setState({ threads: {} });
 		resetComposerDrafts();
 		resetComposerSync();
 		getThreadStore(A).setState({ agentStatus: "ready" });
@@ -958,5 +973,79 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			strip().queryByText(i18n.t("attachments.withheldUnfinished")),
 		).toBeNull();
 		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
+	});
+
+	describe("打码的边界固定写明", () => {
+		const lib = {
+			key: "lib",
+			name: SHOT.name,
+			size: 3,
+			libraryFile: { id: "afl_1", name: SHOT.name, mime: "image/png", size: 3 },
+		} as unknown as SyncedAttachment;
+		const inline: SyncedAttachment = {
+			key: "inline",
+			name: SHOT.name,
+			size: 3,
+			inline: true,
+			local: true,
+			image: {
+				type: "image",
+				data: "AAAA",
+				mimeType: "image/png",
+			} as unknown as SyncedAttachment["image"],
+		};
+		const KINDS: [
+			string,
+			string | undefined,
+			SyncedAttachment,
+			Partial<ComponentProps<typeof Composer>>,
+		][] = [
+			["线程", undefined, SHOT, {}],
+			["助手", "assistant", lib, { coordinator: true }],
+			["Bot", "assistant", inline, { coordinator: true, mainline: true }],
+			["Space", "space", inline, { coordinator: true }],
+		];
+		for (const [label, kind, item, props] of KINDS)
+			for (const history of ["sent", "maybe", "none"] as const)
+				it(`${label}，${history}：选中打码时和完成后都有，查到依据才另加一句`, async () => {
+					if (kind)
+						indexStore.getState().upsertThread({ id: A, kind } as Thread);
+					// 已上传的图读得到内容
+					const rest = globalThis.fetch as (req: Request) => Promise<Response>;
+					vi.stubGlobal("fetch", (req: Request | string) =>
+						typeof req === "string"
+							? Promise.resolve(new Response("png"))
+							: rest(req),
+					);
+					withheld.history = { history, fileKept: false };
+					patchComposerDraft(A, { attachments: [item] });
+					await mount([item], props);
+					await annotate(item.name);
+					const scope = i18n.t("imageAnnotator.scope");
+					expect(screen.getByTestId("annotator-scope")).toHaveTextContent(
+						scope,
+					);
+					await waitFor(() => expect(withheld.asked).toHaveLength(1));
+					await act(async () => undefined);
+					const extra = screen.queryByTestId("annotator-history");
+					// 只有内联内容、来历不明的，没查到依据也按可能发过说
+					const said = history === "none" && item.image ? "maybe" : history;
+					if (said === "none") expect(extra).toBeNull();
+					else
+						expect(extra).toHaveTextContent(
+							i18n.t(`imageAnnotator.history.${said}`),
+						);
+					// 换成别的工具、又没画过打码：与打码无关，不提
+					click(i18n.t("imageAnnotator.tool.arrow"));
+					expect(screen.queryByTestId("annotator-scope")).toBeNull();
+					click(i18n.t("common.cancel"));
+
+					expect(screen.queryByTestId("redacted-scope")).toBeNull();
+					withheld.set(["original"], [`copy:${item.key}`]);
+					await push();
+					expect(await screen.findByTestId("redacted-scope")).toHaveTextContent(
+						scope,
+					);
+				});
 	});
 });
