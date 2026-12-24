@@ -26144,6 +26144,12 @@ components:
           description: |
             幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
             只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
+        check:
+          type: boolean
+          description: |
+            只核对 `key` 那条消息的结果、不下发（等应答超时之后用；限消息命令与 `steer_subagent`），立即答复：已有应答的重放它，
+            受理了还没有应答的回成功；没有送达、内容已还给主人的回 `error{code:"send_returned"}`；没收到过的回
+            `send_not_received`，之后迟到的原件也不再下发
     WsClientStopConfirm:
       type: object
       description: |
@@ -27127,6 +27133,12 @@ components:
           minimum: 0
           maximum: 60
           example: 30
+        claimKey:
+          type: string
+          maxLength: 64
+          description: |
+            这次认领的标识，拿到任务之前（含断线、超时后重来）不变。应答没有到达时，控制面据此把同一次认领再给一遍，
+            任务不会一直等到认领租约过期
     ProviderJob:
       type: object
       required: [id, op, orbId, params, attempt, claimGen]

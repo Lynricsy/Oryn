@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // 不可信 orb 可被项目显式允许的主人凭据种类（M38 第 3a 节，projects.untrusted_credentials 的 kind）。
@@ -125,9 +126,9 @@ func filterUntrusted(allow []UntrustedCredential, envKind string, env map[string
 	return outEnv, outHosts
 }
 
-// untrustedAllow 生成不可信 orb 出站策略的放行集合：proxy 模式密钥的名字经 lookup 换成密钥 id（查不到的忽略），
+// untrustedAllow 生成不可信 orb 出站策略的放行集合：proxy 模式密钥的名字经 lookup 换成密钥 id（没有的忽略，读不到时返回错误），
 // git 主机转小写；MCP 只给出站路由里已有的键（工作 orb 没有 /mcp/ 路由，恒为空）。
-func untrustedAllow(allow []UntrustedCredential, lookup func(name string) (id string, ok bool)) egress.UntrustedAllow {
+func untrustedAllow(allow []UntrustedCredential, lookup func(name string) (id, value string, err error)) (egress.UntrustedAllow, error) {
 	var out egress.UntrustedAllow
 	for _, c := range allow {
 		switch c.Kind {
@@ -135,8 +136,12 @@ func untrustedAllow(allow []UntrustedCredential, lookup func(name string) (id st
 			if lookup == nil {
 				continue
 			}
-			if id, ok := lookup(c.Name); ok {
+			id, _, err := lookup(c.Name)
+			switch {
+			case err == nil:
 				out.SecretIDs = append(out.SecretIDs, id)
+			case store.ReadFailed(err):
+				return out, fmt.Errorf("读取密钥 %s: %w", c.Name, err)
 			}
 		case UntrustedGitHost:
 			out.GitHosts = append(out.GitHosts, strings.ToLower(c.Name))
@@ -144,7 +149,7 @@ func untrustedAllow(allow []UntrustedCredential, lookup func(name string) (id st
 			out.Memory = true
 		}
 	}
-	return out
+	return out, nil
 }
 
 // errMCPUnreadable 表示 mcp.json 不是可解析的 JSON 对象（不可信 orb 整个文件不下发）。

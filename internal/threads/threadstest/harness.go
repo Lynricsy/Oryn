@@ -49,6 +49,32 @@ func BuildFakeOmp(dir string) (string, error) {
 	return bin, nil
 }
 
+var shared struct {
+	once sync.Once
+	dir  string
+	bin  string
+	err  error
+}
+
+// FakeOmp 返回本测试进程共用的 fakeomp，第一次调用时才编译。用到它的包以 Main 运行测试，结束时删掉它。
+func FakeOmp() (string, error) {
+	shared.once.Do(func() {
+		if shared.dir, shared.err = os.MkdirTemp("", "oryn-fakeomp-"); shared.err == nil {
+			shared.bin, shared.err = BuildFakeOmp(shared.dir)
+		}
+	})
+	return shared.bin, shared.err
+}
+
+// Main 运行测试并删掉 FakeOmp 编译的文件（TestMain：os.Exit(threadstest.Main(m))）。
+func Main(m interface{ Run() int }) int {
+	code := m.Run()
+	if shared.dir != "" {
+		_ = os.RemoveAll(shared.dir)
+	}
+	return code
+}
+
 // Orbs 是 threads.Orbs 的测试实现。
 type Orbs struct {
 	st      *store.Store
@@ -797,14 +823,15 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 		going = orbs.StateStopping
 	}
 	o.setState(orbID, going)
-	o.mu.Lock()
-	d := o.orbds[orbID]
-	delete(o.orbds, orbID)
-	o.mu.Unlock()
-	if d != nil {
-		d.Close()
-	}
 	for {
+		// 正在拉起的 orbd 先连上、后登记，所以每次都重新取
+		o.mu.Lock()
+		d := o.orbds[orbID]
+		delete(o.orbds, orbID)
+		o.mu.Unlock()
+		if d != nil {
+			d.Close()
+		}
 		if _, ok := o.Ctl(orbID); !ok {
 			break
 		}

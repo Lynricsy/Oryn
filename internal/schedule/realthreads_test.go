@@ -32,25 +32,14 @@ const errorTurnScript = `{"entry":{"role":"user","content":[{"type":"text","text
 {"emit":{"type":"session_settled"}}
 `
 
-var (
-	realFakeompOnce sync.Once
-	realFakeompPath string
-	realFakeompErr  error
-)
-
 func realFakeomp(t *testing.T) string {
 	t.Helper()
-	realFakeompOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "oryn-schedule-fakeomp-*")
-		if err != nil {
-			realFakeompErr = err
-			return
-		}
-		realFakeompPath, realFakeompErr = threadstest.BuildFakeOmp(dir)
-	})
-	require.NoError(t, realFakeompErr)
-	return realFakeompPath
+	bin, err := threadstest.FakeOmp()
+	require.NoError(t, err)
+	return bin
 }
+
+func TestMain(m *testing.M) { os.Exit(threadstest.Main(m)) }
 
 // untagged 包一层真实线程服务：投递时去掉标签（模拟重启后命令 id 已丢、threads 不会再为它发 TurnEnded），
 // 并记录 RecoveredOutcomeMatch 的结果。

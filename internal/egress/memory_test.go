@@ -1,7 +1,6 @@
 package egress
 
 import (
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -54,11 +53,11 @@ func (f fakeR) Memory() http.Handler {
 
 func (f fakeR) Caller(threadID string) (memory.Caller, error) {
 	if f.mem == nil {
-		return memory.Caller{}, errors.New("没有记忆通道")
+		return memory.Caller{}, ErrForeignThread
 	}
 	c, ok := f.mem.callers[threadID]
 	if !ok {
-		return memory.Caller{}, errors.New("线程不属于该 orb")
+		return memory.Caller{}, ErrForeignThread
 	}
 	return c, nil
 }

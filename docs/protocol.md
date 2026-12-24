@@ -1335,7 +1335,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0175` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0178` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1354,7 +1354,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0175`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0178`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -2713,6 +2713,18 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`github_ci_wait`|`github.call`（`github_ci_status`）|`number?`、`repo?`、`timeout_minutes?`（1–60，缺省 30）|不在按需加载的组里，开局即激活。先不带 `since` 调一次，之后钉住解析出的 PR，以上次的 `version` 长轮询（`waitSeconds` 45，不超过剩余时间），每轮 `onUpdate` 推一行进度，`details` 为 `CIWaitDetails`（`CIStatusDetails` 加 `phase`、`startedAt`、`elapsedMs`、`headChanged?`）。没有排队或运行中的检查、`activeRuns` 为空且列表完整（`incomplete` 不为真）时，先等 15 秒（不超过剩余时间，可被 signal 中止），再以 `final=true`（带钉住的 `head`）复查一次，复查的 `version` 与首查相同才结束（`phase=done`）；final 时又有检查或运行未结束、列表不完整或 `version` 变了（如旧失败消失、检查变少）则继续等，下一轮再隔一段确认；3 分钟内一个检查都没有时也以 `done` 结束。头提交变化（`headChanged=true`）或 PR 关闭 / 合并时为 `closed`，不调 final；到 `timeout_minutes` 为 `timeout`（有失败时先 final）；signal 中止为 `aborted`（第一次现查返回前就中止时只回一行中止文本，不带 `details`）；控制面回错为 `isError`（`<code>: <message>`）；错误带 `retryAt`（`github_rate_limited`）时不结束，推一条带 `rateLimitedUntil` 的进度，在 orb 里等到那时再继续（可中止，不超过 `timeout_minutes`）。像长时间的 bash 一样可转入后台：前台等待中 `ctx.toolContext.toolCall.steeringSignal` 举起（主人或别的 agent 来了新消息），或带 `detachSignal` 的中断时，等待不停，经 `ctx.startAsyncJob` 转成本会话的后台任务（标签 `Wait for the CI of <repo>#<n>`），工具立即返回转入时的快照（`phase=waiting`）并附 `details.async = {state:"running", jobId, type:"extension"}` 与 `[backgrounded as <jobId> (incoming message) …]`，新消息随即注入；之后的进度帧都带 `details.async`（经 Core 的 `onDetachedToolUpdate` 送达），结束时推一帧终态（`completed` / `failed` / `cancelled`），结果文本作为任务结果交付；转入后台后回合中止不再停下等待，只有取消任务（或会话结束）能停下（以 `aborted` 结束）。宿主没有任务管理器、调用没有 `steeringSignal`，或任务数已满时照旧在前台等完|
 |`github_ci_ack`|`github.call`|`number?`、`repo?`、`ids[]`（1–100）|见上文 `github_ci_ack`；不在按需加载的组里|
 |`github_prepare`|`github.prepare`|`level`（`push` \| `pr`）、`skip_checks?`、`reason?`|见上文 orbd.sock `github.prepare`；结果文本列出每一步，失败时 `isError`|
+
+### 出站代理：取不到策略或密钥
+
+一个请求（`/llm/`、`/mcp/`、`/git/`、`/gh/`、`/memory/`）要先取这台 orb 的出站策略，再取占位符对应的密钥；`/memory/` 另要核对线程归属。取不到时不向上游发送任何字节，按原因回应：
+
+|状态与 `error.code`|原因|agent 的反应|
+|---|---|---|
+|503 `control_plane_busy`|读库失败或超时，或重建策略期间配置一直在变|自动重试|
+|403 `secret_missing`|引用的密钥没有配置或已经删除|不重试，要主人在设置里填写|
+|403 `secret_unreadable`|保存的密钥解不开（损坏或主密钥换过）|不重试，要主人重新填写|
+
+正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。
 
 ### 出站代理：GitHub 路由
 
@@ -6847,6 +6859,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 - WS `cmd` 可带 `key`（`^[A-Za-z0-9_-]{8,64}$`，Web 每条命令随机 32 位十六进制）。同一线程上重发同一个 `key`：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发（`internal/threads/keyed.go`，每线程保留最近 256 个已结束的键，超过 256 KiB 的应答不保留）。只读命令（`get_*`、终端列表 / 快照）只在在途时合并：重连后的重发不再下发、应答改投新连接；应答不保留，结束后同一个 `key` 按新命令下发。同步拒绝的命令不记键。
 - 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时 Core 没有记录：用户消息由控制面按 `thread_sends` 判断，不会写给另一个进程（见「输入框草稿跨设备同步」的重启后重发）；其余命令不去重。
+- **超时后先核对**：消息命令（含 `steer_subagent`）等应答超时后，网页带 `check: true` 用原来的 `key` 问结果，服务端立即答复、不下发：已有应答的重放它，受理了还没有应答的回成功（正文已落库，之后送达或还给主人），没有送达的回 `send_returned`，没收到过的回 `send_not_received` 且此后迟到的原件也不再下发。核对也没有结果的提示无法确认，内容留在输入框，不自动重发。
 - Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发；超时计时器照走。
 
 ### `live.reset` 与活动快照

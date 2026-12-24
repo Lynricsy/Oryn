@@ -363,7 +363,7 @@ func (s *Service) ClaimSpare(ctx context.Context, id string, p CoordinatorParams
 		}
 		frames = append([][]byte(nil), setup...)
 		if first {
-			prompt := map[string]any{"type": "prompt", "message": p.Prompt}
+			prompt := map[string]any{"type": "prompt", "message": p.Prompt, orynKeyField: ids.New("start")}
 			if len(p.Images) > 0 {
 				if err := CheckWithheld(ctx, q, "", imageRefs(p.Images)); err != nil {
 					return err

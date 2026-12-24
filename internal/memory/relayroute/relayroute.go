@@ -270,9 +270,13 @@ func (p policy) Antigravity() http.Handler {
 	return p.agy()
 }
 
-func (p policy) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }
+func (p policy) Policy() (egress.Policy, error) {
+	return egress.Policy{Routes: p.routes, NoGit: true}, nil
+}
 
-func (p policy) SecretByID(id string) (string, []string, bool) { return p.vault.SecretByID(id) }
+func (p policy) SecretByID(ctx context.Context, id string) (string, []string, error) {
+	return p.vault.SecretByID(ctx, id)
+}
 
 func (policy) GitToken(string, string) (string, bool) { return "", false }
 

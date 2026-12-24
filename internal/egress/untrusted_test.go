@@ -112,11 +112,11 @@ func TestUntrustedGitHosts(t *testing.T) {
 	pol := Policy{Untrusted: true, GitRepos: map[string][]string{}, GitHub: &GitHubAccess{APIOrigin: "https://api.github.com"}}
 
 	h := NewHandler("orb-u", fakeR{pol: pol, git: toks})
-	tg, st := h.resolve(req("/git/git.example.com/a/b.git/info/refs?service=git-upload-pack"))
+	tg, st := h.resolve(req("/git/git.example.com/a/b.git/info/refs?service=git-upload-pack"), policyOf(h))
 	assert.Equal(t, http.StatusForbidden, st)
 	assert.NotEmpty(t, tg.untrustedDeny)
 	assert.Empty(t, tg.auth, "不注入令牌")
-	_, st = h.resolve(req("/git/github.com/a/b.git/info/refs?service=git-upload-pack"))
+	_, st = h.resolve(req("/git/github.com/a/b.git/info/refs?service=git-upload-pack"), policyOf(h))
 	assert.Equal(t, http.StatusOK, st, "github.com 走 Agent 槽位")
 	code, body := serve(h, "GET", "/git/git.example.com/a/b.git/info/refs?service=git-upload-pack", nil)
 	assert.Equal(t, http.StatusForbidden, code)
@@ -124,13 +124,13 @@ func TestUntrustedGitHosts(t *testing.T) {
 
 	pol.Allow.GitHosts = []string{"git.example.com"}
 	h = NewHandler("orb-u", fakeR{pol: pol, git: toks})
-	tg, st = h.resolve(req("/git/git.example.com/a/b.git/info/refs?service=git-upload-pack"))
+	tg, st = h.resolve(req("/git/git.example.com/a/b.git/info/refs?service=git-upload-pack"), policyOf(h))
 	assert.Equal(t, http.StatusOK, st)
 	assert.NotEmpty(t, tg.auth)
 
 	// GitHub 集成没开放时 github.com 的 PAT 同样要项目允许
 	pol = Policy{Untrusted: true, GitRepos: map[string][]string{}}
 	h = NewHandler("orb-u", fakeR{pol: pol, git: toks})
-	_, st = h.resolve(req("/git/github.com/a/b.git/info/refs?service=git-upload-pack"))
+	_, st = h.resolve(req("/git/github.com/a/b.git/info/refs?service=git-upload-pack"), policyOf(h))
 	assert.Equal(t, http.StatusForbidden, st)
 }
