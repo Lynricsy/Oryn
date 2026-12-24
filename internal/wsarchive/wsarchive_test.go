@@ -233,6 +233,7 @@ type env struct {
 	homes map[string]string
 	now   atomic.Int64
 	limit atomic.Int64
+	disk  atomic.Int64 // 数据盘在留空下限之上的余量
 }
 
 func gitRun(t *testing.T, dir string, args ...string) {
@@ -306,6 +307,7 @@ func newEnv(t *testing.T) *env {
 		e.o.sess[id] = startOrbd(t, id, home)
 	}
 	buildSource(t, e.homes[srcOrb])
+	e.disk.Store(1 << 40)
 	e.svc = e.newService()
 	require.NoError(t, e.svc.Recover(ctx))
 	return e
@@ -318,6 +320,7 @@ func (e *env) newService() *Service {
 		Dir: e.dir, Box: e.box,
 		Now:           func() time.Time { return time.UnixMilli(e.now.Add(1000)) },
 		MaxTotalBytes: func() int64 { return e.limit.Load() },
+		DiskLeft:      func() (int64, error) { return e.disk.Load(), nil },
 	}, e.st, e.o)
 	require.NoError(e.t, err)
 	return svc

@@ -451,6 +451,10 @@ func (s *Server) init(ctx context.Context) error {
 	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
 		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
 		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
+		DiskLeft: func() (int64, error) {
+			free, err := repos.FreeBytes(cfg.DataDir)
+			return free - int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2))<<30, err // 与仓库镜像同一条留空线
+		},
 	}, s.Store, s.Orbs); err != nil {
 		return err
 	}
