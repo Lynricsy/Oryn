@@ -580,6 +580,7 @@ func TestSendOutcomes(t *testing.T) {
 		{ThreadID: id, Key: mine + "2"}, {ThreadID: id, Key: mine + "3"},
 		{ThreadID: id, Key: other + "1"},
 		{ThreadID: id, Key: "nokey_a"}, {ThreadID: id, Key: "nokey_b"},
+		{ThreadID: id, Key: "snd-1", Auto: true}, {ThreadID: id, Subagent: "Scout"},
 	})
 	assert.Equal(t, text("zh-CN", "sent"), next(t, b, "sendMessage").Str("text"))
 	assert.Equal(t, "(2) "+text("zh-CN", "notSent"), next(t, b, "sendMessage").Str("text"))
@@ -587,5 +588,7 @@ func TestSendOutcomes(t *testing.T) {
 	ns := f.notifications()
 	require.Len(t, ns, 1)
 	assert.Equal(t, KindError, ns[0].Kind)
-	assert.Contains(t, ns[0].Body, "2 条")
+	for _, part := range []string{"命令行发来的 2 条", "自动发来的 1 条", "子 agent Scout 的 1 条"} {
+		assert.Contains(t, ns[0].Body, part)
+	}
 }

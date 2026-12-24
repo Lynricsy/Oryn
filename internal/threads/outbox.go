@@ -431,6 +431,7 @@ func (s *Service) judgeSteeredLocked(ctx context.Context, t *thread) {
 			rows, err := s.st.Q.ListSubagentSteers(ctx, db.ListSubagentSteersParams{ThreadID: t.id, SubagentID: r.subagent})
 			if err != nil || slices.ContainsFunc(rows, func(row db.SubagentSteer) bool { return textSha(strings.TrimSpace(row.Message)) == r.sha }) {
 				unread[r.subagent]++
+				s.noteOutcome(SendOutcome{ThreadID: t.id, Subagent: r.subagent})
 			}
 		}
 		s.closeSendLocked(t, r, sendDone)
@@ -1311,7 +1312,7 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 			return
 		}
 		if !t.keys.listening(r.key) { // 还在等应答的由下面的应答告诉它
-			s.noteOutcome(r.threadID, r.key, false)
+			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto && why != returnStopped})
 		}
 		t.keys.finish(r.key, resp, true)
 	})
@@ -1348,6 +1349,10 @@ func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	if row.Key == firstSendKey {
 		m.code = startReturnedNotice
 	}
+	if cmdOrigin(row.Origin) == originAuto { // 不能取回；还没刷新的旧网页看不到它
+		m.note[0] = strings.Replace(m.note[0], unsentTail, "它是自动发来的，文字在输入框上方，只能复制或丢弃；没看到就刷新页面。", 1)
+		m.note[1] = strings.Replace(m.note[1], unsentTailEn, " It was sent automatically; its text is above the message box, to copy or discard. Refresh the page if you don't see it.", 1)
+	}
 	if sub := frameSubagent(row.Frame); sub != "" {
 		// 说明原来给哪个子 agent，不论没送达的原因：从输入框再发会交给主会话
 		m.device, m.to = returnedDevice, sub
@@ -1376,6 +1381,9 @@ type SendOutcome struct {
 	ThreadID, Key string
 	// Delivered 为假表示没有送达或无法确认，正文在线程的输入框上方。
 	Delivered bool
+	// Auto 报告它是自动发来的，不是主人写的；Subagent 非空时是给这个子 agent 的插话，在它的页面取回。
+	Auto     bool
+	Subagent string
 }
 
 // Keyless 报告这条消息来自没有带键的命令行。
@@ -1391,17 +1399,16 @@ func (s *Service) SetSendOutcomes(fn func(ctx context.Context, en bool, batch []
 func (s *Service) deliveredLocked(t *thread, r *outSend) {
 	s.closeSendLocked(t, r, sendDone)
 	if r.restored && !t.keys.listening(r.key) {
-		s.noteOutcome(r.threadID, r.key, true)
+		s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Delivered: true})
 	}
 }
 
-func (s *Service) noteOutcome(threadID, key string, delivered bool) {
-	telegram := strings.HasPrefix(key, TelegramKeyPrefix)
-	if s.sendOutcomes == nil || !telegram && (delivered || !strings.HasPrefix(key, keylessPrefix)) {
+func (s *Service) noteOutcome(o SendOutcome) {
+	if s.sendOutcomes == nil || !strings.HasPrefix(o.Key, TelegramKeyPrefix) && (o.Delivered || !o.Auto && !o.Keyless() && o.Subagent == "") {
 		return
 	}
 	s.outcomeMu.Lock()
-	s.outcomes = append(s.outcomes, SendOutcome{ThreadID: threadID, Key: key, Delivered: delivered})
+	s.outcomes = append(s.outcomes, o)
 	first := len(s.outcomes) == 1
 	s.outcomeMu.Unlock()
 	if !first {

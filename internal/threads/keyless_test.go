@@ -299,13 +299,37 @@ func TestAutoCopiesMarked(t *testing.T) {
 	f.sendKeyed(th.id, "web-key-1", promptText("[Oryn message from x] 主人粘贴的"), noReply)
 	f.sendKeyed(th.id, "", promptText("命令行发的"), noReply)
 	require.Equal(t, 3, f.accept(th, a))
-	g, _, _, _ := again(t, f, th.id, "bootA.2", true)
+	g, _, rec, notices := again(t, f, th.id, "bootA.2", true)
 	g.waitCopies(th.id, "自动发来的", "[Oryn message from x] 主人粘贴的", "命令行发的")
 	d, err := g.s.GetComposerDraft(g.ctx, th.id)
 	require.NoError(t, err)
 	for _, c := range d.Conflicts {
 		assert.Equal(t, c.Text == "自动发来的", c.Auto(), c.Text)
 	}
+	rec.wait(t, false, false) // 自动发来的与命令行发的；主人在网页上发的由页面说明
+	assert.True(t, notices.has("自动发来的", "只能复制或丢弃", "刷新页面"))
+	assert.False(t, notices.has("自动发来的", "可以取回"))
+
+	// 页面看不到它时照常保存、清空草稿、存过期的副本，都不动它
+	auto := func() (n int) {
+		d, err := g.s.GetComposerDraft(g.ctx, th.id)
+		require.NoError(t, err)
+		for _, c := range d.Conflicts {
+			if c.Auto() {
+				n++
+			}
+		}
+		return n
+	}
+	for i := range 30 { // 超过冲突副本的上限，旧的会被清掉
+		_, err := g.s.PutComposerDraft(g.ctx, th.id, ComposerDraftInput{BaseRev: 0, Text: fmt.Sprint("第", i), Device: fmt.Sprint("dev", i)})
+		require.NoError(t, err)
+	}
+	d, err = g.s.GetComposerDraft(g.ctx, th.id)
+	require.NoError(t, err)
+	_, err = g.s.PutComposerDraft(g.ctx, th.id, ComposerDraftInput{BaseRev: d.Rev, Device: "dev0"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, auto())
 	assert.True(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-" + returnedMain + autoCopy}.Auto())
 	assert.False(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-fix" + autoCopy}.Auto(), "子 agent 恰好叫这个名字")
 }

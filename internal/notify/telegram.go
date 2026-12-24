@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -491,23 +492,43 @@ func tgKeyPrefix(cfg tgConfig, chat int64) string {
 }
 
 // SendOutcomes 把消息的结局告诉不看网页的发送方（threads.SetSendOutcomes）：Telegram 发来的回到原来的聊天，渠道已删除、停用或换绑的
-// 不回；命令行发来的每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时没有，正文仍在输入框上方）。
+// 不回；命令行发来的、自动发来的、给子 agent 的，每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时没有，正文仍在输入框上方）。
 func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.SendOutcome) {
-	lost := map[string]int{}
+	lost := map[string]map[string]int{} // 线程 → 说明 → 条数
 	var telegram []threads.SendOutcome
 	for _, o := range batch {
-		if o.Keyless() {
-			lost[o.ThreadID]++
-		} else {
-			telegram = append(telegram, o)
-		}
-	}
-	for id, n := range lost {
-		body := fmt.Sprintf("从命令行发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方。", n)
+		format := "从命令行发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方。"
 		if en {
-			body = fmt.Sprintf("%d message(s) sent from the command line were not confirmed as delivered and were not sent again. The text is above this thread's message box.", n)
+			format = "%d message(s) sent from the command line were not confirmed as delivered and were not sent again. The text is above this thread's message box."
 		}
-		if err := s.PostThread(ctx, id, KindError, body); err != nil {
+		switch {
+		case o.Keyless():
+		case o.Auto:
+			format = "自动发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方，只能复制或丢弃；没看到就刷新页面。"
+			if en {
+				format = "%d automatic message(s) were not confirmed as delivered and were not sent again. The text is above this thread's message box, to copy or discard; refresh the page if you don't see it."
+			}
+		case o.Subagent != "":
+			format = "发给子 agent " + strings.ReplaceAll(o.Subagent, "%", "%%") + " 的 %d 条消息没有确认读到，没有重发。可以在这个子 agent 的页面取回或丢弃。"
+			if en {
+				format = "%d message(s) to subagent " + strings.ReplaceAll(o.Subagent, "%", "%%") + " were not confirmed as read and were not sent again. Take them back or discard them on that subagent's page."
+			}
+		default:
+			telegram = append(telegram, o)
+			continue
+		}
+		if lost[o.ThreadID] == nil {
+			lost[o.ThreadID] = map[string]int{}
+		}
+		lost[o.ThreadID][format]++
+	}
+	for id, notes := range lost {
+		var lines []string
+		for format, n := range notes {
+			lines = append(lines, fmt.Sprintf(format, n))
+		}
+		slices.Sort(lines)
+		if err := s.PostThread(ctx, id, KindError, strings.Join(lines, "\n")); err != nil {
 			slog.Warn("notify: 发送没送达的通知失败", "thread", id, "err", err)
 		}
 	}
