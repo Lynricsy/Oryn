@@ -1,0 +1,2 @@
+m1 entry desktop 1 share TERM FAKE=lose
+m1 entry touch 1 share KILL FAKE=dup
