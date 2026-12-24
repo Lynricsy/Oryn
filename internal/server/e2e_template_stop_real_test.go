@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,7 +97,11 @@ func TestE2ETemplateStopRealOmp(t *testing.T) {
 			if tc.restart {
 				if m := r.abortFrame(); m != nil {
 					b, _ := json.Marshal(m)
-					require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {}))
+					err := r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {})
+					var e *threads.Error
+					if !errors.As(err, &e) || e.Code != threads.CodeTurnEnded { // 恰好在这一瞬间答完了
+						require.NoError(t, err)
+					}
 				}
 				r.restart()
 			} else {

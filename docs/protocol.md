@@ -7119,8 +7119,9 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 - 返回 `{threadId, stopped}`；没有进行中的回合时 `stopped: false` 带 `note`，不是错误、不占限额。不归档、不删除；排队的消息照常执行：Core 中止后会停住 follow-up 队列，控制面用 `promote_queued_message` 放行第一条。中止可能落在 Core 取走下一条、还没开始执行的时候，那一条随后才退回队列，所以到下一个 `agent_start` 为止，每次 `queue_update` 都再看一次。
 - 错误码：`owner_turn`（从上次静止到现在主人发过消息或推进线程的命令，含还没开始执行的）、`turn_unknown`（分不清主人有没有参与：控制面重启时回合正在跑、丢过帧、有认不出的输入、omp 自己开始的回合）、`turn_changed`（核对后换了回合，没有中止）、`agent_unavailable`、`agent_outdated`（orb 里的扩展还没有下面的工具，agent 用新扩展重启后可用）、`rate_limited`（每对话每小时 5 次，只计真正下发的）。
-- 下发：`oryn_tool_call {toolName: "oryn_stop_turn", arguments: {turn, space, reason}}`。`oryn_stop_turn` 是 `oryn-orb.ts` 的隐藏工具，不进模型的工具表。`turn` 是当前回合最近一条 user / custom 输入的 `timestamp`，控制面与扩展各自从 `message_start` 取；扩展比对一致才中止，结果在 `details.outcome`：`stopped` / `idle` / `changed`。
-- 记录：扩展在中止前写一条 `custom_message {customType: "oryn-coordinator-stop", display: true, excludeFromContext: true, details: {space, reason}}`。公开分享与 `.md` 里去掉 Space 名与原因。
+- 下发：Core 发放回合标识时（见「停止绑定回合」）发 `abort {orynTurn, orynNotice: {customType, content, details}}`，由 Core 在中止的同一刻核对，并写下面的记录；它同时让循环与目标模式停止续跑，所以 `stopped: true` 之后不会自己再开一轮。回合刚结束、目标或循环的下一轮已排好时，取消那一轮，`stopped: true` 带 `note` 说明；线程已经静止、循环即将自己开始下一轮时来源不明，返回 `turn_unknown` 并说明它会自己继续，要请主人停。
+- 旧 Core：先查 `get_loop_mode` 与 `get_goal`，开着且没有暂停时什么也不停，返回 `auto_continues`（不占限额）：扩展里的中止停不住循环模式，要请主人在线程里停。没开时走 `oryn_tool_call {toolName: "oryn_stop_turn", arguments: {turn, space, reason}}`。`oryn_stop_turn` 是 `oryn-orb.ts` 的隐藏工具，不进模型的工具表。`turn` 是当前回合最近一条 user / custom 输入的 `timestamp`，控制面与扩展各自从 `message_start` 取；扩展比对一致才中止，结果在 `details.outcome`：`stopped` / `idle` / `changed`。
+- 记录：Core 或扩展在中止前写一条 `custom_message {customType: "oryn-coordinator-stop", display: true, excludeFromContext: true, details: {space, reason}}`。公开分享与 `.md` 里去掉 Space 名与原因。
 - 操作记录 `abort_thread`，摘要是脱敏后的原因。
 - `TurnEvent.Stop`（`threads.Stopper`）记谁中止了回合：`owner` / `coordinator`（带对话 id）/ `assistant` / `system`（看门狗、任务时限等）。同一段活动里有不同的中止者、控制面重启过或帧有缺口时为空。
 
@@ -7207,7 +7208,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ## 停止绑定回合
 
-人和全局助手发起的停止只对他看到的那个回合生效。上一条刚结束、排队的下一条刚开始时点停止，或请求迟到、断线后补发时，都不会停到别的回合。Space 协调者的 `abort_thread` 仍走上文的 `oryn_stop_turn`；控制面自己的中止（权限收紧、守门人、限额、归档、任务时限）不带标识，行为不变。
+人和全局助手发起的停止只对他看到的那个回合生效。上一条刚结束、排队的下一条刚开始时点停止，或请求迟到、断线后补发时，都不会停到别的回合。Space 协调者的 `abort_thread` 见上文；控制面自己的中止（权限收紧、守门人、限额、归档、任务时限）不带标识，行为不变。
 
 ### 当前回合
 
