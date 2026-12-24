@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,7 +57,10 @@ func (r *rcRig) cell(name string, fn func(c *rcCell)) {
 	})
 }
 
-func (c *rcCell) note(f string, a ...any) { c.notes = append(c.notes, fmt.Sprintf(f, a...)); c.t.Logf(f, a...) }
+func (c *rcCell) note(f string, a ...any) {
+	c.notes = append(c.notes, fmt.Sprintf(f, a...))
+	c.t.Logf(f, a...)
+}
 
 // touched 不成立说明没测到要测的地方，不能算通过。
 func (c *rcCell) touched(ok bool, f string, a ...any) {
@@ -205,9 +209,7 @@ func TestRCOff(t *testing.T) {
 			now := r.sql("select status || ' ' || coalesce(retry_count,0) from async_operations where operation_id='" + f[0] + "'")
 			// 手动重试过的失败任务会改回排队；原来在跑的被杀会多记一次重试
 			if now == "" || f[1] != "failed" && !strings.HasPrefix(now, "pending") && !strings.HasPrefix(now, "processing") {
-				// 整库整理不带内容：它开始之前全部记忆都已整理好时，本来就是空跑结束，不算丢
-				if strings.HasPrefix(now, "completed") && r.sql(`select count(*) from async_operations o where o.operation_id='`+f[0]+`' and o.operation_type='consolidation' and o.claimed_at is not null
-					and not exists (select 1 from memory_units u where u.bank_id=o.bank_id and u.fact_type<>'observation' and (u.consolidated_at is null or u.consolidated_at>=o.claimed_at))`) == "1" {
+				if r.noop(f[0], "select 1") { // 条件见 rcRig.noop
 					noop++
 					c.note("整理任务 %s 没有要整理的内容，空跑结束", f[0])
 					continue
@@ -216,7 +218,44 @@ func TestRCOff(t *testing.T) {
 				c.note("任务 %s：%s → %q", f[0], f[1], now)
 			}
 		}
-		c.touched(noop > 0, "造好的那条空整理任务没有跑到")
+		raw, err := os.ReadFile(filepath.Join(r.dir, "noop-id.txt"))
+		require.NoError(c.t, err)
+		id := string(raw)
+		c.touched(noop > 0 && r.noop(id, "select 1"), "造好的那条空整理任务没有跑到")
+		// 它没有发过请求：整理用途一个都没到过中转；它执行的那段时间里也没有嵌入、重排
+		span := strings.Split(r.sql("select extract(epoch from claimed_at) || '|' || extract(epoch from completed_at) from async_operations where operation_id='"+id+"'"), "|")
+		from, _ := strconv.ParseFloat(span[0], 64)
+		to, _ := strconv.ParseFloat(span[1], 64)
+		c.touched(to >= from && from > 0, "没有取到执行时间")
+		r.mu.Lock()
+		for _, a := range r.arrive {
+			at := float64(a.at.UnixNano()) / 1e9
+			c.want(a.kind != "consolidation", "有整理用途的请求到了中转")
+			c.want((a.kind != "embed" && a.kind != "rerank") || at < from || at > to, "空整理执行期间有 %s 请求", a.kind)
+		}
+		r.mu.Unlock()
+		c.want(len(r.sent("")) == 0, "外发 %v", r.sent(""))
+		was, err := os.ReadFile(filepath.Join(r.dir, "units-before.txt"))
+		require.NoError(c.t, err)
+		now := r.units()
+		c.want(now == string(was), "记忆的条数或内容变了：\n%s\n原来：\n%s", now, was)
+		c.want(strings.Contains(string(was), "oryn 条数=4 待整理=0 "), "开始前待整理数不为 0：%s", was)
+		c.note("空整理任务的终态（查库）：%s", r.sql("select 'status=' || status || ' 开始=' || claimed_at || ' 结束=' || completed_at || ' 重试次数=' || coalesce(retry_count,0) || ' 错误=' || coalesce(error_message,'无') || ' 结果=' || coalesce(result_metadata::text,'无') || ' 提交=' || created_at from async_operations where operation_id='"+id+"'"))
+		c.note("空整理用时 %.3f 秒；记忆前后一致：%s", to-from, strings.ReplaceAll(now, "\n", "；"))
+		// 反例：待整理数不为 0、开始之后才整理好、带内容、不是整理任务，都不能放过
+		for name, change := range map[string]string{
+			"有一条待整理":     "update memory_units set consolidated_at=null where id=(select id from memory_units where bank_id='oryn' and fact_type<>'observation' limit 1)",
+			"有一条开始后才整理好": "update memory_units set consolidated_at=now() where id=(select id from memory_units where bank_id='oryn' and fact_type<>'observation' limit 1)",
+			"载荷带内容":      `update async_operations set task_payload=task_payload::jsonb || '{"contents":[{"content":"x"}]}'::jsonb where operation_id='` + id + `'`,
+			"终态是取消":      "update async_operations set status='cancelled' where operation_id='" + id + "'",
+			"终态是失败":      "update async_operations set status='failed' where operation_id='" + id + "'",
+			"任务被删掉":      "delete from async_operations where operation_id='" + id + "'",
+			"不是整理而是写入任务": "update async_operations set operation_type='retain' where operation_id='" + id + "'",
+		} {
+			c.want(!r.noop(id, change), "反例没有报失败：%s", name)
+		}
+		c.note("七个反例都没有被放过")
+		c.want(r.noop(id, "select 1"), "反例没有回滚干净")
 		c.want(lost == 0, "%d 个任务丢失或被放弃", lost)
 		c.want(r.settings() == string(saved), "主人保存的设置变了：\n%s\n原来：\n%s", r.settings(), saved)
 	})
@@ -289,17 +328,23 @@ func (r *rcRig) owner(ctx context.Context, stopped bool) {
 			{"打开项目", func() error { _, err := r.svc.PutProject(ctx, "prj_b", true); return err },
 				func() bool { return r.one(`SELECT enabled FROM memory_projects WHERE project_id = 'prj_b'`) == "1" }, nil},
 			{"新增全局记忆", func() error { _, err := r.svc.CreateGlobal(ctx, "RCNEWGLOBAL"); return err },
-				func() bool { return !stopped && r.sql("select count(*) from memory_units where text like '%RCNEWGLOBAL%'") != "0" }, globals},
+				func() bool {
+					return !stopped && r.sql("select count(*) from memory_units where text like '%RCNEWGLOBAL%'") != "0"
+				}, globals},
 			{"批准候选", func() error { _, err := r.svc.ApproveCandidate(ctx, "cand-"+tag, nil); return err },
 				func() bool { return false }, rows(`SELECT count(*) FROM memory_candidates WHERE id = 'cand-` + tag + `'`)},
 			{"修改全局记忆", func() error { _, err := r.svc.UpdateGlobal(ctx, global, "RCCHANGED"); return err },
-				func() bool { return !stopped && r.sql("select count(*) from memory_units where text like '%RCCHANGED%'") != "0" }, globals},
+				func() bool {
+					return !stopped && r.sql("select count(*) from memory_units where text like '%RCCHANGED%'") != "0"
+				}, globals},
 			{"明确记住", func() error { _, err := r.own.CreateExplicit(ctx, "RCREMEMBER"); return err },
 				func() bool { return false }, rows(`SELECT count(*) FROM owner_memory_explicit`)},
 			{"写工作日志", func() error { _, err := r.own.WriteBotJournal(ctx, "abcdefgh", "", "RCNEWJOURNAL"); return err },
 				func() bool { return false }, nil},
 			{"删明确记忆", func() error { return r.own.DeleteExplicit(ctx, explicit) },
-				func() bool { return r.one(`SELECT count(*) FROM owner_memory_explicit WHERE id = '`+explicit+`'`) == "0" && (tomb("explicit:"+explicit) || !has("explicit:"+explicit)) },
+				func() bool {
+					return r.one(`SELECT count(*) FROM owner_memory_explicit WHERE id = '`+explicit+`'`) == "0" && (tomb("explicit:"+explicit) || !has("explicit:"+explicit))
+				},
 				rows(`SELECT count(*) FROM owner_memory_explicit WHERE id = '` + explicit + `'`)},
 		} {
 			was := ""

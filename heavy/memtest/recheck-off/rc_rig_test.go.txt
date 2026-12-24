@@ -55,12 +55,13 @@ type rcRig struct {
 	hs    *exec.Cmd
 	relay *http.Server
 
-	mu    sync.Mutex
-	phase string
-	hits  []rcHit
-	front map[string]int // 到达中转的请求：「用途 状态码」→ 次数，用来证明确实碰到了
-	mode  map[string]string // 用途（或 *）→ hang | 500 | 429；空为正常
-	free  chan struct{}
+	mu     sync.Mutex
+	phase  string
+	hits   []rcHit
+	front  map[string]int    // 到达中转的请求：「用途 状态码」→ 次数，用来证明确实碰到了
+	arrive []rcArrive        // 到达中转的每个请求：时刻与用途
+	mode   map[string]string // 用途（或 *）→ hang | 500 | 429；空为正常
+	free   chan struct{}
 }
 
 func rcAddr(t *testing.T) string {
@@ -128,7 +129,9 @@ func (r *rcRig) control() {
 	require.NoError(r.t, err)
 	r.st = st
 	r.cfg = memory.Config{Q: st.Q, Box: box, PublicURL: "http://" + r.meta.Relay, Gateway: r.llm,
-		Family: func(context.Context, string, string) (apigen.MemoryFamily, error) { return apigen.MemoryFamilyOpenai, nil }}
+		Family: func(context.Context, string, string) (apigen.MemoryFamily, error) {
+			return apigen.MemoryFamilyOpenai, nil
+		}}
 	r.svc = memory.New(r.cfg)
 	r.own = ownermem.New(ownermem.Config{Q: st.Q, Box: box, Memory: r.svc})
 	h := r.svc.RelayHandler()
@@ -139,6 +142,7 @@ func (r *rcRig) control() {
 		h.ServeHTTP(rec, q)
 		r.mu.Lock()
 		r.front[strings.Split(strings.TrimPrefix(q.URL.Path, memory.RelayPathPrefix), "/")[0]+" "+fmt.Sprint(rec.code)]++
+		r.arrive = append(r.arrive, rcArrive{time.Now(), strings.Split(strings.TrimPrefix(q.URL.Path, memory.RelayPathPrefix), "/")[0]})
 		r.mu.Unlock()
 	})}
 	srv := r.relay
@@ -383,4 +387,27 @@ func (r *rcRig) one(q string) string {
 
 func (r *rcRig) project(id string) {
 	require.NoError(r.t, r.st.Q.CreateProject(context.Background(), db.CreateProjectParams{ID: id, Name: id, CreatedAt: 1, UpdatedAt: 1}))
+}
+
+type rcArrive struct {
+	at   time.Time
+	kind string
+}
+
+// units 直接查事实表（不经 Hindsight 的接口，那里的待整理数有缓存），给出全部记忆的条数、待整理数与内容摘要（含整理时刻）。
+func (r *rcRig) units() string {
+	r.t.Helper()
+	return r.sql(`select bank_id || ' 条数=' || count(*) || ' 待整理=' || count(*) filter (where fact_type<>'observation' and consolidated_at is null) || ' ' ||
+		md5(string_agg(id::text || '|' || fact_type || '|' || coalesce(document_id,'-') || '|' || text || '|' || coalesce(consolidated_at::text,'-'), chr(10) order by id)) from memory_units group by bank_id order by bank_id`)
+}
+
+// noop 判断一个任务是不是「没有内容可整理、空跑结束」的整库整理。放过的条件写死在这里：类型是整理、载荷里除了标识什么都没有、
+// 这个 bank 的记忆在它开始之前就全部整理好了（待整理数为 0）。change 是反例用的改动，在事务里做完就回滚。
+func (r *rcRig) noop(id, change string) bool {
+	r.t.Helper()
+	out := r.sql(`begin; ` + change + `; select 'noop=' || count(*) from async_operations o where o.operation_id='` + id + `' and o.operation_type='consolidation'
+		and o.status='completed' and o.claimed_at is not null and o.completed_at >= o.claimed_at and o.error_message is null and o.task_payload::jsonb - array['type','bank_id','operation_id','caller_requested'] = '{}'::jsonb
+		and not exists (select 1 from memory_units u where u.bank_id=o.bank_id and u.fact_type<>'observation' and (u.consolidated_at is null or u.consolidated_at>=o.claimed_at)); rollback`)
+	require.Contains(r.t, out, "noop=", "作废：没有查到结果")
+	return strings.Contains(out, "noop=1")
 }

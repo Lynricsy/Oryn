@@ -52,7 +52,9 @@ func TestRCSeed(t *testing.T) {
 	}
 	idle := func() {
 		t.Helper()
-		require.Eventually(t, func() bool { return r.sql("select count(*) from async_operations where status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0" }, 90*time.Second, 500*time.Millisecond, "作废：造数据时任务没停下")
+		require.Eventually(t, func() bool {
+			return r.sql("select count(*) from async_operations where status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0"
+		}, 90*time.Second, 500*time.Millisecond, "作废：造数据时任务没停下")
 	}
 
 	r.enter("0.3.4 正常")
@@ -75,7 +77,9 @@ func TestRCSeed(t *testing.T) {
 	r.set(map[string]string{"retain": "500"})
 	post("T-a", "prj_a", rcItem("fail-1", "prj_a", "RCFAIL1"), rcItem("fail-2", "prj_a", "RCFAIL2")) // 多条任务
 	post("T-a", "prj_a", rcItem("fail-3", "prj_a", "RCFAIL3"))
-	require.Eventually(t, func() bool { return r.sql("select count(*) from async_operations where status='failed' and operation_type='retain'") >= "2" }, 2*time.Minute, time.Second, "作废：没有造出失败的任务")
+	require.Eventually(t, func() bool {
+		return r.sql("select count(*) from async_operations where status='failed' and operation_type='retain'") >= "2"
+	}, 2*time.Minute, time.Second, "作废：没有造出失败的任务")
 
 	r.enter("0.3.4 在跑")
 	r.set(map[string]string{"*": "hang"})
@@ -97,6 +101,10 @@ func TestRCSeed(t *testing.T) {
 	noop, _, _ = strings.Cut(noop, "\n") // 后面是 psql 的 INSERT 0 1
 	require.Equal(t, "1", r.sql("select count(*) from async_operations where status='pending' and operation_id='"+noop+"'"), "作废：没有造出整理任务")
 	t.Log("升级前的任务：", r.ops())
+	require.Nil(t, r.hs, "作废：旧的记忆服务还没停") // 停旧程序之后、换新程序之前查库
+	t.Log("停旧程序后直接查库：", r.sql("select now()"), r.units())
+	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "units-before.txt"), []byte(r.units()), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "noop-id.txt"), []byte(noop), 0o600))
 	rows := r.sql("select operation_id, status, coalesce(retry_count,0) from async_operations where status in ('pending','processing','failed') order by 1")
 	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "ops-before.txt"), []byte(rows), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "settings-before.txt"), []byte(r.settings()), 0o600))
