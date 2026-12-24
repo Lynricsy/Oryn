@@ -3209,7 +3209,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?}]`，键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -3802,6 +3802,8 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 ### 策略表
 
 `internal/coord/apipolicy.go` 给规格里的每个 operationId 定级（`TestAPIPolicyComplete` 强制覆盖）：`read` 直接执行，不限速不审计；`write` 计 mutate 限速（分享类另计 share 限速），写审计；`confirm` 挂确认卡，主人批准后执行；`deny` 拒绝。部分 `write` 操作按请求体条件升级为确认（`updateProject` 改 `githubGates`、`updateBoxApp` 设 `public: true`、`publishArtifact` 的 `access` 为 `code` / `public`）。`/api/v1/threads/{id}` 下的写操作要求目标是工作线程，`/api/v1/orbs/{id}` 下的写操作拒绝协调宿主、助手的电脑、box 与预热池 orb（`invalid_target`）。
+
+`publishArtifact` 的确认卡与执行绑定：出卡时控制面把 `version`、`follow` 与当时的发布设置标记 `revision` 写进参数，卡面 `facts` 的 `publish` 由这份参数生成（`fixed` / `fixed_stop` / `follow` / `follow_behind`），批准后执行的也是它。期间设置改过、或卡上没有这份绑定（升级前挂出的）→ 结果记 `failed`、`publication_changed`，什么都不发布，助手要重新请求。同一对话对同一个 artifact 再次请求时，旧卡撤下。
 
 ### 审计与确认卡
 
@@ -5585,7 +5587,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 - **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
-- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited}`（发出的是哪一版草稿、发出前有没有未保存的改动）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
+- **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited, kept?}`（发出的是哪一版草稿、发出前有没有未保存的改动、草稿里没有随这条发出的附件，编码同 `state`）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1；`state` 换成 `kept`），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
 - **受理即落库**（`internal/threads/outbox.go`）：消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`）与自动投递（`Deliver`）受理时，正文、附件 id、来源和幂等键写进 `thread_sends`，与草稿认领同一事务。`state`：`queued`（没写给 agent）→ `written`（写出之前记下写给哪个进程 `proc`、当时的会话位置 `anchor` 与正文哈希 `sha`）→ `accepted`（agent 答收下，可能还在它的队列里）→ `done`（会话里出现了这条消息）。到了 `done`、`returned`（还给主人）、`recalled`（由打码撤回接管）就删掉正文，键再留一天。新线程的第一条消息仍走 `threads.startup_frames`。
 - **重启后续投**：控制面启动时加载还有正文的线程，需要时唤醒 orb，不用等网页打开。`queued` 照原来的顺序下发；`written` 且还是同一个 agent 进程 → 用同一个键再写一次，Core 按键去重（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条时这样做）；`written` / `accepted` 而进程已经换了 → 按 `anchor` 之后的顺序和 `sha` 在会话里一一对应，找到的算送达，找不到的**不自动再发**。每次写出都重新判定附件能不能发。原来要打断或插进的回合可能已经结束，续投一律改成 `prompt` + `streamingBehavior`。
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
@@ -5611,7 +5613,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **远端更新**：本机没有未保存的改动才把远端内容放进输入框，内容恰好相同只对齐版本；有未保存的改动时不动，下一次保存基于旧版本，成为冲突副本。
 - **冲突**：保存被拒时主草稿已空（别的设备发出或清空了它），输入框照旧、基于新版本重存，不留冲突副本。主草稿有内容且输入框仍是被拒的那份时，输入框换成主草稿，被拒的内容留在冲突副本里。冲突副本显示在输入框上方（`ComposerConflicts`），可以插到光标处、替换当前或丢弃。插入时占位表经 `mergeTokenTables` 合并：撞号的 `#n` 重新编号，正文跟着改写。副本里的附件按 key 并入附件条。
 - **附件**：只同步已上传的引用（线程附件、助手文件库文件）。随消息内联的图片带 `inline`，接收端取已上传的内容重新压缩内联副本；压缩不成时只作为文件发送，同步出去的仍是 `inline`，两端不会来回改写。助手对话里只内联、不上传的图片标 `local`，别的设备显示「只在另一台设备上」，发送时不带。附件条目的 key 带页面随机前缀，跨设备不撞；草稿里的附件摘要也让输入区重新挂载（切线程、跨断点）时放回附件条。回退带回的旧消息附件带上批次标记 `restoredTag` 一起同步；从草稿同步来的条目（重新挂载放回、别的设备、冲突副本）上传不是本页做的，移除时只摘出、不调删除接口，没发出去的上传由服务端 24 小时后清理。
-- **发送**：消息帧带上 `orynDraft`，有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
+- **发送**：消息帧带上 `orynDraft`，只摘走随消息发出的附件：标着「先不发送」的、上传失败的留在输入框，并列出哪几张没有发送。有在途保存时先等它落地，否则发送保持同步。发送途中输入框仍是发出的那份时不保存，不会把发出的内容写回去。`draft_already_sent` 时不放回草稿、清空输入区（等待期间的新输入保留），错误行说明原因。
 - **首页**：切走再回来保留输入。项目、Box 等入口传来的空文本不清稿，带文字的预填接到已有正文后面。项目、模型、执行位置、Profile 等选择不随草稿同步。
 - **不同步**：错误行、光标、引用与选中的元素。
 

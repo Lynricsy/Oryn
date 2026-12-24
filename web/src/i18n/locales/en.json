@@ -6427,6 +6427,8 @@
 			"rotateHint": "The old code stops working right away; people who entered it will have to enter the new one.",
 			"locked": "The access code was entered wrong too many times and is locked. Make a new code to allow entry again.",
 			"published": "Version {{version}}, published {{when}}",
+			"autoUpdates": "Auto-updates",
+			"autoUpdatesHint": "When there is a new version, the published page switches to it automatically",
 			"follow": "Keep up with the latest version",
 			"update": "Update to version {{head}}",
 			"pending": "Version {{version}} may contain secrets, so it wasn't published automatically",
@@ -7291,6 +7293,8 @@
 			"confirm": "Send this version",
 			"changed": "Your confirmation didn't take effect: this image was redacted again. Look at it once more before deciding."
 		},
+		"notSent": "Not sent, still in the message box: {{names}}. See the note on each attachment for why",
+		"notSentHome": "Not sent, still in the message box on the home page: {{names}}. See the note on each attachment for why",
 		"withheldOnly": "Nothing to send: the attached image isn't fully redacted and won't be sent. Finish redacting it, review it, or remove it.",
 		"restoreOriginal": "Review",
 		"sendOriginal": "Review why {{name}} won't be sent",
@@ -8337,6 +8341,8 @@
 			"deadlinePassed": "{{time}} has passed; this card has expired and approving it won't run anything",
 			"details": "Details",
 			"fact": {
+				"publish": "Publishes",
+				"access": "Who can open it",
 				"mode": "Runs",
 				"project": "Project",
 				"status": "Current status",
@@ -8357,6 +8363,16 @@
 				"description": "When to use"
 			},
 			"value": {
+				"publish": {
+					"fixed": "Only version {{version}}. Later versions will not be published automatically.",
+					"fixed_stop": "Only version {{version}}, and automatic updates will be turned off: later versions will not be published automatically.",
+					"follow": "Version {{version}}. Later versions will also be published automatically.",
+					"follow_behind": "Version {{version}}. Version {{head}}, which already exists, and later versions will also be published automatically."
+				},
+				"access": {
+					"code": "Anyone with the access code",
+					"public": "Anyone with the link"
+				},
 				"mode": {
 					"thread": "In this conversation",
 					"new_thread": "In a new thread each time"

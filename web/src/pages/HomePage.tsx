@@ -51,7 +51,9 @@ import { BoxOptions } from "../components/boxes/BoxOptions";
 import { type BoxPick, boxLabel } from "../components/boxes/box-model";
 import {
 	AttachButton,
+	type AttachmentItem,
 	attachmentRefs,
+	syncedAttachments,
 } from "../components/composer/attachments-core";
 import { ComposerConflicts } from "../components/composer/ComposerConflicts";
 import {
@@ -191,6 +193,7 @@ import {
 	useComposerDraft,
 } from "../state/composer-drafts";
 import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
+import { showToast } from "../state/toasts";
 import {
 	uiStore,
 	useSidebarShown,
@@ -198,6 +201,12 @@ import {
 	useUi,
 } from "../state/ui";
 import { settleWithheld } from "../state/withheld";
+
+/** 点发送那一刻的首页草稿：内容的键，与没有随消息发出的附件。 */
+interface HomeDraft {
+	key: string;
+	left: readonly AttachmentItem[];
+}
 
 type Pill = "executor" | "profile" | "project" | "role";
 
@@ -416,7 +425,7 @@ export function HomePage(): ReactNode {
 	const conflictReq = useRef<{
 		body: Schemas["CreateThreadRequest"];
 		text: string;
-		draftKey: string;
+		draft: HomeDraft;
 	} | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const trayRef = useRef<HTMLDivElement>(null);
@@ -826,9 +835,12 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.threadOnlyCommand", { name: slash.name }));
 				return false;
 			}
-			const draftKey = homeDraftKey();
+			const draft: HomeDraft = {
+				key: homeDraftKey(),
+				left: att.items.filter((i) => i.withheld),
+			};
 			if (target.kind === "assistant") {
-				await sendAssistant(text, target, draftKey);
+				await sendAssistant(text, target, draft);
 				return false;
 			}
 			if (boxPick) {
@@ -882,7 +894,7 @@ export function HomePage(): ReactNode {
 						: {}),
 				},
 				text,
-				draftKey,
+				draft,
 			);
 		});
 	};
@@ -890,16 +902,35 @@ export function HomePage(): ReactNode {
 	const submitRef = useRef(submit);
 	submitRef.current = submit;
 
+	/** 用这一版首页草稿新建；没有随它发出的附件留在首页，并说明是哪几张。 */
+	const createFromDraft = async <T,>(
+		{ key, left }: HomeDraft,
+		create: Parameters<typeof createFromHomeDraft<T>>[1],
+	): Promise<T> => {
+		const made = await createFromHomeDraft(
+			key,
+			create,
+			syncedAttachments(left),
+		);
+		if (left.length > 0)
+			showToast({
+				text: t("attachments.notSentHome", {
+					names: left.map((i) => i.name).join(t("attachments.nameSep")),
+				}),
+			});
+		return made;
+	};
+
 	/** 全局助手：新建助手对话，首条消息、库文件、图片、所选模型与思考档位都带上，然后跳过去。 */
 	const sendAssistant = async (
 		text: string,
 		to: Extract<Target, { kind: "assistant" }>,
-		draftKey: string,
+		draft: HomeDraft,
 	) => {
 		setBusy(true);
 		setError(null);
 		try {
-			const thread = await createFromHomeDraft(draftKey, (homeDraft) =>
+			const thread = await createFromDraft(draft, (homeDraft) =>
 				createAssistantConversation({
 					homeDraft,
 					...(text ? { prompt: text } : {}),
@@ -938,7 +969,7 @@ export function HomePage(): ReactNode {
 					profileMode: mode,
 				},
 				req.text,
-				req.draftKey,
+				req.draft,
 				mode,
 			),
 		);
@@ -963,7 +994,7 @@ export function HomePage(): ReactNode {
 							: { ...base, shareDir: true },
 				},
 				req.text,
-				req.draftKey,
+				req.draft,
 				undefined,
 				choice,
 			),
@@ -974,7 +1005,7 @@ export function HomePage(): ReactNode {
 	const send = async (
 		body: Schemas["CreateThreadRequest"],
 		text: string,
-		draftKey: string,
+		draft: HomeDraft,
 		mode?: ConflictChoice,
 		dirChoice?: DirChoice,
 	): Promise<boolean> => {
@@ -989,7 +1020,7 @@ export function HomePage(): ReactNode {
 			setDirError(null);
 		}
 		try {
-			const thread = await createFromHomeDraft(draftKey, (homeDraft) =>
+			const thread = await createFromDraft(draft, (homeDraft) =>
 				createThread({ ...body, homeDraft }),
 			);
 			setConflict(null);
@@ -1027,10 +1058,10 @@ export function HomePage(): ReactNode {
 			if (mode) setConflictError(e);
 			else if (dirChoice) setDirError(e);
 			else if (c) {
-				conflictReq.current = { body, text, draftKey };
+				conflictReq.current = { body, text, draft };
 				setConflict(c);
 			} else if (d) {
-				conflictReq.current = { body, text, draftKey };
+				conflictReq.current = { body, text, draft };
 				setDirConflict(d);
 			} else setError(describeError(e, t));
 			return false;

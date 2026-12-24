@@ -630,7 +630,8 @@ export function settleComposerSave(
 
 /**
  * 发送时认领：返回随消息帧发出的 `orynDraft`（还没同步过时返回 undefined，不认领）。`sent` 是发出的那份草稿
- * （正文、占位表、可同步的附件）。之后基准记为空（服务端认领时清空主草稿），直到 `endComposerSend`。
+ * （正文、占位表、可同步的附件），`kept` 是其中没有随消息发出的附件，服务端认领时留下它们。之后基准记为空，直到 `endComposerSend`：
+ * 留在输入框的 `kept` 仍算没有确认的内容，主草稿已被别的设备改过时存成冲突副本，不会被换掉。
  */
 export function claimComposerSend(
 	threadId: string,
@@ -638,6 +639,7 @@ export function claimComposerSend(
 		text: string;
 		tokens: TokenTable;
 		attachments: readonly SyncedAttachment[];
+		kept: readonly SyncedAttachment[];
 	},
 ): ComposerDraftClaim | undefined {
 	const r = recs.get(threadId);
@@ -646,10 +648,12 @@ export function claimComposerSend(
 	r.timer = null;
 	const state = encodeSyncState(sent.tokens, sent.attachments);
 	const key = contentKey(sent.text, state);
+	const left = encodeSyncState([], sent.kept);
 	const claim = {
 		rev: r.rev,
 		device: composerDeviceId(),
 		edited: !isSaved(r, key),
+		...(left ? { kept: left } : {}),
 	};
 	r.sending = key;
 	r.claimed = {
@@ -680,12 +684,13 @@ export function homeDraftKey(): string {
 }
 
 /**
- * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才清空发出的那份；
+ * 首页创建由 HTTP 应答确认。创建期间只记录推送，提交成功才清空发出的那份，留下没有随它发出的附件 `kept`；
  * 失败时沿用原基准，等待期间有新输入则保留并继续同步。
  */
 export async function createFromHomeDraft<T>(
 	key: string,
 	create: (claim?: ComposerDraftClaim) => Promise<T>,
+	kept: readonly SyncedAttachment[],
 ): Promise<T> {
 	const r = recs.get(HOME_COMPOSER);
 	if (!r) throw new Error(i18n.t("composer.sync.changed"));
@@ -696,9 +701,15 @@ export async function createFromHomeDraft<T>(
 		reconcile(HOME_COMPOSER);
 		throw new Error(i18n.t("composer.sync.changed"));
 	}
+	const left = encodeSyncState([], kept);
 	const claim =
 		r.rev !== null && !r.disabled
-			? { rev: r.rev, device: composerDeviceId(), edited: !isSaved(r, key) }
+			? {
+					rev: r.rev,
+					device: composerDeviceId(),
+					edited: !isSaved(r, key),
+					...(left ? { kept: left } : {}),
+				}
 			: undefined;
 	r.sending = key;
 	if (claim) r.claimed = { rev: claim.rev, ...localContent(HOME_COMPOSER) };
@@ -714,7 +725,7 @@ export async function createFromHomeDraft<T>(
 	} finally {
 		if (sent) {
 			r.baseKey = EMPTY_CONTENT_KEY;
-			if (homeDraftKey() === key) applyContent(HOME_COMPOSER, "", [], []);
+			if (homeDraftKey() === key) applyContent(HOME_COMPOSER, "", [], kept);
 		}
 		r.sending = null;
 		r.claimed = undefined;

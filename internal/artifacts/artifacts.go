@@ -64,6 +64,8 @@ const (
 	CodeUnsupportedFormat = "unsupported_format"
 	CodeBadOffice         = "bad_office"
 	CodeLocked            = "locked"
+	// CodePublicationChanged 表示发布设置已不是 PublishParams.Revision 那一份，什么都没改
+	CodePublicationChanged = "publication_changed"
 )
 
 // State 是冲突时返回给调用方的当前状态。
@@ -89,7 +91,7 @@ func (e *OpError) Status() int {
 		return http.StatusNotFound
 	case CodeDeleted:
 		return http.StatusGone
-	case CodeConflict:
+	case CodeConflict, CodePublicationChanged:
 		return http.StatusConflict
 	case CodeEditNotFound:
 		return http.StatusUnprocessableEntity

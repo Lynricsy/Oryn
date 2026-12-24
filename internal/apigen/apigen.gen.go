@@ -9794,8 +9794,12 @@ type ArtifactPublishRequest struct {
 	// AcknowledgeFindings 确认密钥扫描的命中后仍然发布
 	AcknowledgeFindings *bool `json:"acknowledgeFindings,omitempty"`
 
-	// Follow 缺省：新建时为 true，更新时不变
+	// Follow 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变
 	Follow *bool `json:"follow,omitempty"`
+
+	// Revision 给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+	// 取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
+	Revision *string `json:"revision,omitempty"`
 
 	// Version 缺省：新建时为最新版本，更新时不变
 	Version *int `json:"version,omitempty"`
@@ -12372,13 +12376,16 @@ type ComposerDraft struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 type ComposerDraftClaim struct {
 	Device string `json:"device"`
 
 	// Edited 发出前是否有尚未保存的修改
-	Edited bool  `json:"edited"`
-	Rev    int64 `json:"rev"`
+	Edited bool `json:"edited"`
+
+	// Kept 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空
+	Kept *string `json:"kept,omitempty"`
+	Rev  int64   `json:"rev"`
 }
 
 // ComposerDraftInput defines model for ComposerDraftInput.
@@ -12636,7 +12643,7 @@ type CreateAssistantConversationRequest struct {
 	// Files 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话
 	Files []AssistantFileID `json:"files,omitempty"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft     *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images        []ImageContent      `json:"images,omitempty"`
 	Model         *ModelRef           `json:"model,omitempty"`
@@ -12663,7 +12670,7 @@ type CreateThreadRequest struct {
 	// Executor 线程执行位置（`runner` 为 M11b，`box` 为 M23）
 	Executor ThreadExecutor `json:"executor"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images    []ImageContent      `json:"images,omitempty"`
 	Labels    []string            `json:"labels,omitempty"`
