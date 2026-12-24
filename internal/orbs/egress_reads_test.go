@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,7 @@ type modelEnv struct {
 	reads *storetest.Reads
 	vault *secrets.Vault
 	setup *DefaultSetup
+	home  *agentcfg.Home
 	keyID string
 	hits  atomic.Int64
 }
@@ -59,6 +61,7 @@ func newModelEnv(t *testing.T) *modelEnv {
 	_, err = home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  gw:\n    apiKey: ${oryn:secret:omp/models/gw/apiKey}\n"+
 		"    baseUrl: http://llm.example.com/v1\n    headers:\n      X-Org: ${oryn:secret:PX}\n"), 0, e.vault)
 	require.NoError(t, err)
+	e.home = home
 	e.setup = &DefaultSetup{Store: e.st, Vault: e.vault, Home: home, PublicURL: "https://oryn.example.com"}
 	return e
 }
@@ -88,7 +91,7 @@ func (e *modelEnv) post(s *Service, orbID string) (int, string) {
 	return rec.Code, body.Error.Code
 }
 
-// 模型请求路径上的每一次读库单独超时：都回可重试的 503、不发往上游；下一次请求照常成功，上游只收到一次，出站策略也没有
+// 模型请求路径上的每一次读库单独超时、单独被占用（SQLITE_BUSY）：都回可重试的 503、不发往上游；下一次请求照常成功，上游只收到一次，出站策略也没有
 // 因为那次失败而缺东西。覆盖工作 orb（挂着关联仓库）、不可信 orb、协调宿主与 runner，策略有无缓存。
 func TestModelRequestEachReadFails(t *testing.T) {
 	ctx := context.Background()
@@ -106,7 +109,9 @@ func TestModelRequestEachReadFails(t *testing.T) {
 	e.exec(`UPDATE orbs SET coordinator = 1, project_id = NULL WHERE id = ?`, orbs["coordinator"])
 	e.exec(`UPDATE orbs SET kind = ?, project_id = NULL WHERE id = ?`, KindRunner, orbs["runner"])
 
-	for kind, id := range orbs {
+	run := func(kind, id, fault string) {
+		t.Helper()
+		kind += "/" + fault
 		warm := e.cold()
 		e.reads.Reset(-1)
 		status, code := e.post(warm, id)
@@ -137,6 +142,69 @@ func TestModelRequestEachReadFails(t *testing.T) {
 		}
 		try(warm, 0, "GetSecret")
 	}
+	for kind, id := range orbs {
+		run(kind, id, "超时")
+	}
+	e.reads.Busy(t)
+	for kind, id := range orbs {
+		run(kind, id, "被占用")
+	}
+}
+
+// 没有配置过、已经撤掉（停用）的模型服务：明确回 404（omp 不重试）并提示去设置，不发往上游。撤掉时环境没连着、下发不到，
+// 或者生成参数时读库失败，旧策略都不能继续放行。
+func TestModelRequestWithdrawnProvider(t *testing.T) {
+	ctx := context.Background()
+	e := newModelEnv(t)
+	id := e.orb(e.project("main", nil))
+	orb, err := e.st.Q.GetOrb(ctx, id)
+	require.NoError(t, err)
+	refused := func(when string, s *Service) {
+		t.Helper()
+		e.hits.Store(0)
+		status, code := e.post(s, id)
+		assert.Equal(t, http.StatusNotFound, status, when)
+		assert.Equal(t, egress.CodeModelMissing, code, when)
+		assert.Zero(t, e.hits.Load(), when)
+	}
+	models := func(key string) {
+		t.Helper()
+		_, err := e.home.Put(ctx, agentcfg.ModelsFile, []byte("providers:\n  "+key+":\n    apiKey: ${oryn:secret:omp/models/"+key+"/apiKey}\n    baseUrl: http://llm.example.com/v1\n"), 0, e.vault)
+		require.NoError(t, err)
+	}
+	_, err = e.vault.Put(ctx, "omp/models/other/apiKey", secrets.ModeProxy, "sk-other-0123456789abcdef", nil)
+	require.NoError(t, err)
+	warm := func() *Service {
+		t.Helper()
+		models("gw")
+		s := e.cold()
+		require.NoError(t, s.EnableOmpApply(OmpApplyConfig{Home: e.home, Dir: t.TempDir(), Debounce: time.Hour}))
+		status, _ := e.post(s, id)
+		require.Equal(t, http.StatusOK, status)
+		return s
+	}
+
+	s := warm()
+	models("other")
+	refused("撤掉后控制面重启", e.cold())
+	_, err = s.ApplyOmpHome(ctx)
+	require.NoError(t, err)
+	refused("撤掉时环境没连着", s)
+
+	s = warm()
+	models("other")
+	assert.False(t, s.applyOrb(ctx, orb).OK)
+	refused("撤掉后下发失败", s)
+
+	s = warm()
+	models("other")
+	e.reads.Reset(0)
+	assert.False(t, s.applyOrb(ctx, orb).OK)
+	e.reads.Reset(-1)
+	refused("撤掉后生成参数时读库失败", s)
+
+	require.NoError(t, e.home.Delete(agentcfg.ModelsFile))
+	refused("从没配置过模型", e.cold())
 }
 
 // 取密钥的确定结论不当成临时故障：已删除与解不开都回 403（omp 不重试），重新填写后恢复；库本身读不了（sqlite 报错，

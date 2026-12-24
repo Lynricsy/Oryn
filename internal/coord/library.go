@@ -286,7 +286,7 @@ func (s *Service) threadAttachments(ctx context.Context, c toolCtx, files []stri
 		if err != nil {
 			return nil, err
 		}
-		att, err := s.lib.CopyToAttachment(ctx, f.ID, "")
+		att, err := s.lib.CopyToAttachment(ctx, f.ID, "", c.ThreadID)
 		if err != nil {
 			return nil, libErr(err)
 		}

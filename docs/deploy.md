@@ -47,6 +47,8 @@ sudo install -d -m 0755 /etc/oryn
 
 控制面主机需要 git 2.31 或更高版本（项目仓库镜像与仓库浏览用它，见下文「项目仓库镜像」）。没有 git 或版本过旧时 orynd 照常启动，启动日志记一条「控制面没有可用的 git，仓库浏览停用」，项目页的仓库区块显示原因，其余功能照常；装好后重启 orynd 生效。控制面不需要装 `git-lfs`。
 
+重启 orynd 时要等旧进程完全退出再启动新的（`systemctl restart` 会等）。旧进程退出前要把数据库日志写回磁盘；磁盘停顿时这一步可能要几十秒，此时启动的新进程等 5 秒后以 `database is locked` 退出。数据不会丢：systemd 单元会自动再试，手动启动的等旧进程退出后再启动一次。
+
 ## 2. 控制面配置 `/etc/oryn/orynd.yaml`
 
 ```yaml
@@ -240,6 +242,8 @@ docker:
 sudo install -m 0644 deploy/systemd/oryn-provider.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now oryn-provider
 ```
+
+provider 进程被强行结束（内存不足、宿主重启、`systemctl kill -s KILL`）时，它没做完的任务（新建、唤醒、停机等）由下一次启动的 provider 立即重做。依据是 `/var/lib/oryn-provider`（非 root 时为 `~/.local/state/oryn-provider`，单元文件里写了 `StateDirectory=` 则以它为准）里的实例锁：进程一结束内核就放开锁，拿到锁即说明前一个进程已经不在。目录不可写、随容器重建而丢失，或 provider 换到了另一台机器时，无法确认前一个进程是否还在运行，任务等 6 分钟的认领租约到期后重做。
 
 provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里的 Orb 盘量）。Docker 驱动不调用 `docker ps --size` 这类让 dockerd 计算容器大小的接口（overlay2 不能走原生 diff 时，dockerd 会为每个容器在内存里建出整棵文件树，且客户端断开后照样算完，反复调用能把 dockerd 撑到几十 GB），而是向 dockerd 只要容器的可写层目录，由 provider 自己按已分配块累加；sysbox 容器另计 `/var/lib/sysbox/<kind>/<容器 id>`（内层 Docker 等数据运行时落在这里，停机同步回可写层后原目录仍保留到删除容器）。读这些目录需要 root，单元文件默认以 root 运行；改成非 root 账号时盘量不再上报，日志里有「统计 docker orb 可写层大小失败」。
 

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -249,6 +250,15 @@ func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device 
 				scopes[id] = true
 			}
 		}
+		if isLibraryRef(n.ref) || isAttachmentRef(n.ref) { // 共享的、原对话已删掉的文件，别的对话也可能正发着；环境里也可能有
+			using, err := s.st.Q.ListThreadsSentRef(ctx, n.ref)
+			if err != nil {
+				slog.Warn("threads: 读取发过文件的对话失败", "file", n.ref, "err", err)
+			}
+			for _, id := range using {
+				scopes[id] = true
+			}
+		}
 	}
 	for scope := range scopes {
 		s.recallWithheld(scope)
@@ -262,28 +272,28 @@ func (s *Service) notifyWithheld(ctx context.Context, w *withheldWriter, device 
 			from = device
 		}
 		s.composerSink(scope, row.Rev, from, ComposerDraftWithheld)
-		if w.library {
-			s.syncWithheldLibrary(scope)
-		}
+	}
+	if w.library {
+		s.clearHostSoon()
 	}
 }
 
-// syncWithheldLibrary 在后台把文件库重新同步进协调宿主：上传后、随消息发出前的库文件已经在宿主上，登记后要撤掉。
-// 失败只记录：之后每次带文件的消息与 agent 启动都会再同步。
-func (s *Service) syncWithheldLibrary(threadID string) {
-	if s.lib == nil || threadID == HomeComposerID {
+// clearHostSoon 在后台把不可发送的库文件从协调宿主上删掉，删不掉就隔一会儿再试；宿主不在线时由下一个就绪的对话先删再放行。
+func (s *Service) clearHostSoon() {
+	if s.lib == nil {
 		return
 	}
 	s.go_(func(ctx context.Context) {
-		t, err := s.get(ctx, threadID)
+		orb, err := s.st.Q.GetCoordinatorOrb(ctx)
 		if err != nil {
 			return
 		}
-		t.mu.Lock()
-		orbID := t.orbID
-		t.mu.Unlock()
-		if err := s.lib.SyncHost(ctx, orbID); err != nil {
-			slog.Warn("threads: 同步文件库到协调宿主失败", "thread", threadID, "orb", orbID, "err", err)
+		for wait := time.Second; s.clearHost(ctx, orb.ID, true) && s.orbState(orb.ID) == orbStateReady; wait = min(2*wait, time.Minute) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
 		}
 	})
 }

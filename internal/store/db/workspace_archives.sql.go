@@ -425,9 +425,16 @@ SELECT id, last_activity FROM (
       AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
       AND NOT EXISTS (SELECT 1 FROM swap_ops s WHERE s.finished_at IS NULL AND (s.from_orb_id = o.id OR s.to_orb_id = o.id))
       AND NOT EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = o.id AND a.state IN ('exporting', 'verifying'))
-) WHERE last_activity <= CAST(?1 AS INTEGER)
+      AND NOT EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = o.id AND a.purpose = 'reclaim' AND a.state = 'failed'
+                      AND a.error_code NOT IN ('user_activity', 'export_interrupted') AND a.started_at > CAST(?1 AS INTEGER))
+) WHERE last_activity <= CAST(?2 AS INTEGER)
 ORDER BY last_activity, id
 `
+
+type ListReclaimCandidatesParams struct {
+	RetryBefore int64 `json:"retryBefore"`
+	Before      int64 `json:"before"`
+}
 
 type ListReclaimCandidatesRow struct {
 	ID           string `json:"id"`
@@ -437,9 +444,10 @@ type ListReclaimCandidatesRow struct {
 // Reclaim candidates: stopped orbs whose last activity (newest message of any of their threads, archived ones included;
 // the orb's last agent activity; its creation) is at or before @before, oldest first. Excluded: runners, boxes, the
 // assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs that never reached ready, orbs without
-// threads or with a non-work thread, orbs taking part in an unfinished move and orbs with an archive in progress.
-func (q *Queries) ListReclaimCandidates(ctx context.Context, before int64) ([]ListReclaimCandidatesRow, error) {
-	rows, err := q.db.QueryContext(ctx, listReclaimCandidates, before)
+// threads or with a non-work thread, orbs taking part in an unfinished move, orbs with an archive in progress and
+// orbs whose reclaim failed after @retry_before (one cut short because the orb was used or orynd restarted does not count).
+func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCandidatesParams) ([]ListReclaimCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReclaimCandidates, arg.RetryBefore, arg.Before)
 	if err != nil {
 		return nil, err
 	}

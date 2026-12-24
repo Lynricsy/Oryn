@@ -70,13 +70,16 @@ func TestE2EWithheldCoordinatorRealOmp(t *testing.T) {
 					read := func() bool { // 去图补发的那条可能排在 THE-END 后面
 						r.llm.mu.Lock()
 						defer r.llm.mu.Unlock()
-						seen = nil
+						var got []steerSeen
 						ended := false
 						for _, m := range r.llm.last["main"] {
 							ended = ended || strings.Contains(m.text, "THE-END")
 							if strings.Contains(m.text, "look.") {
-								seen = append(seen, m)
+								got = append(got, m)
 							}
+						}
+						if ended { // 之后标题、预测之类的旁路请求可能不带这些消息，不能让它们盖掉
+							seen = got
 						}
 						return ended && (restart || len(seen) > 0)
 					}
