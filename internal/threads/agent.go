@@ -850,7 +850,11 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 				if p.ExitCode != nil {
 					code = strconv.FormatInt(int64(*p.ExitCode), 10)
 				}
-				s.markFailedLocked(ctx, t, errors.New("agent exited before it was ready (exit code "+code+")"))
+				msg := "agent exited before it was ready (exit code " + code + ")"
+				if why := initFailure(p.StderrTail); why != "" {
+					msg += ": " + why
+				}
+				s.markFailedLocked(ctx, t, errors.New(msg))
 			}
 		}
 		s.notifyReadyWaiters(t, apigen.AgentStatusExited)
@@ -863,6 +867,20 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		}
 	}
 	s.recompute(ctx, t)
+}
+
+// initFailure 从 stderr 末尾取 orbd 写下的初始化失败原因（internal/orbdrt 的监督循环），没有时为空。
+func initFailure(tail *string) string {
+	const mark = "orbd: agent init failed: "
+	if tail == nil {
+		return ""
+	}
+	i := strings.LastIndex(*tail, mark)
+	if i < 0 {
+		return ""
+	}
+	why, _, _ := strings.Cut((*tail)[i+len(mark):], "\n")
+	return why
 }
 
 // endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
