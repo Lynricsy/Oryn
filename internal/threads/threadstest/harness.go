@@ -1775,3 +1775,6 @@ func copyFile(src, dst string) error {
 	}
 	return os.WriteFile(dst, b, 0o644)
 }
+
+// LinkGen 实现 threads.Orbs：夹具不发 link_down。
+func (o *Orbs) LinkGen(string) uint64 { return 0 }

@@ -64,6 +64,7 @@ var threadErrStatus = map[string]int{
 	// agent 换配置的申请
 	threads.CodeResizePending:      http.StatusConflict,
 	threads.CodeResizeNotPending:   http.StatusConflict,
+	threads.CodeResizeOrbReplaced:  http.StatusConflict,
 	threads.CodeResizeNotApplied:   http.StatusConflict,
 	threads.CodeResizeBusy:         http.StatusConflict,
 	threads.CodeSwapNotCancellable: http.StatusConflict,
