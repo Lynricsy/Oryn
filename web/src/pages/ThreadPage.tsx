@@ -47,6 +47,7 @@ import { ThreadFileCommands } from "../components/search/ThreadFileCommands";
 import { OwnerQuestions } from "../components/space/OwnerQuestions";
 import { useArchiveThread } from "../components/thread/ArchiveDialog";
 import { CompactThreadHeader } from "../components/thread/CompactThreadHeader";
+import { ConfigCopiesBanner } from "../components/thread/ConfigCopies";
 import {
 	PlanProposalDialog,
 	ThreadDialogs,
@@ -1135,6 +1136,12 @@ export function ThreadScreen({
 									)}
 									{!coordinator && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									)}
+									{!coordinator && (
+										<ConfigCopiesBanner
+											key={`cfg:${threadId}`}
+											threadId={threadId}
+										/>
 									)}
 									{!coordinator && (
 										<BrowserRelayApprovalBanner

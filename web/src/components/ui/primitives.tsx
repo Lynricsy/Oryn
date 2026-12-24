@@ -1209,6 +1209,10 @@ const FRIENDLY_CODES = [
 	"orbd_outdated",
 	// 浏览器 Profile（M8）
 	"profile_not_found",
+	"copy_unreadable",
+	"copy_not_maskable",
+	"secrets_unavailable",
+	"secret_unreadable",
 	"profile_in_use",
 	"profile_name_taken",
 	"profile_limit",

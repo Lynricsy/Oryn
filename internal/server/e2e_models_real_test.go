@@ -17,13 +17,15 @@ import (
 
 	"github.com/Lynricsy/Oryn/core/coretest"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // 一次保存里撤掉 a、写错 b、保留 c，模型请求经真实的出站代理：c 的新线程照常，撤掉的一次也收不到，写错的只影响自己并说明原因；
-// 改正之后不重启就恢复。控制面自己的 omp 没配、卡死、起不来，或刚保存完就重启，结果都一样。
+// 改正之后不重启就恢复。控制面自己的 omp 没配、卡死、起不来，或刚保存完就重启，结果都一样；orb 里的 models.yml 改过又
+// 留不下底时也一样：旧文件挪开，撤掉的服务不会复活。
 func TestE2EModelConfigRealOmp(t *testing.T) {
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
-	for _, how := range []string{"没配 omp_path", "omp_path 卡死", "omp_path 起不来", "保存后立刻重启"} {
+	for _, how := range []string{"没配 omp_path", "omp_path 卡死", "omp_path 起不来", "保存后立刻重启", "改过的配置存不下来"} {
 		t.Run(how, func(t *testing.T) {
 			var mu sync.Mutex
 			hits := map[string]int{}
@@ -104,6 +106,9 @@ exec '`+omp+`' "$@"
 			settles(old, "idle")
 			require.NotZero(t, took()["模型请求 a"])
 
+			if how == "改过的配置存不下来" {
+				storetest.Break(t, s.srv.Store, "config_copies") // 各 orb 的 models.yml 都被上面的脚本改过
+			}
 			save(prov("b", "openai-complet"), prov("c", api))
 			if how == "保存后立刻重启" {
 				s.restart()
@@ -117,6 +122,19 @@ exec '`+omp+`' "$@"
 			got := took()
 			assert.Zero(t, got["a"], "撤掉的服务一次也收不到")
 			assert.Zero(t, got["b"], "写错的服务一次也收不到")
+			if how == "改过的配置存不下来" {
+				var v threadView
+				s.rest("GET", "/api/v1/threads/"+old, nil, &v, 200)
+				home := filepath.Join(s.drv.Root, "orbs", v.OrbID, "home")
+				now, err := os.ReadFile(filepath.Join(home, ".omp", "agent", "models.yml"))
+				require.NoError(t, err)
+				assert.NotContains(t, string(now), "/llm/a/")
+				held, _ := filepath.Glob(filepath.Join(home, ".oryn", "config-held", "*", "models.yml"))
+				require.NotEmpty(t, held, "改过的原文还在")
+				b, err := os.ReadFile(held[0])
+				require.NoError(t, err)
+				assert.Contains(t, string(b), "/llm/a/")
+			}
 			var page struct {
 				Entries []struct {
 					Payload struct {

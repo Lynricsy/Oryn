@@ -33,6 +33,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/boxes"
 	"github.com/Lynricsy/Oryn/internal/browserproxy"
 	"github.com/Lynricsy/Oryn/internal/browserrelay"
+	"github.com/Lynricsy/Oryn/internal/cfgkeep"
 	"github.com/Lynricsy/Oryn/internal/cfgsync"
 	"github.com/Lynricsy/Oryn/internal/composer"
 	"github.com/Lynricsy/Oryn/internal/config"
@@ -197,6 +198,8 @@ type Server struct {
 	Sandboxes *sandboxes.Service
 	// WorkspaceArchives 是 M39 的工作区归档（导出加密落盘、导入、比对）与闲置回收的对账循环。
 	WorkspaceArchives *wsarchive.Service
+	// ConfigCopies 是 orb 里改过的全局 omp 配置的留底。
+	ConfigCopies *cfgkeep.Service
 	// Todos 是项目待办。
 	Todos *todos.Service
 	// Links 是 M53 的项目关联。
@@ -481,6 +484,9 @@ func (s *Server) init(ctx context.Context) error {
 	secretSrc := shareSecrets{s.Vault, s.SSH}
 	setup.KnownSecrets = secretSrc.All
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
+	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key)), Changed: s.Orbs.ConfigKept}, s.Store)
+	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
 	s.Orbs.HandleStream(link.StreamSSH, s.SSH.ServeStream)
 	// ssh.call：orb 内 agent 的 ssh_exec_many（runner 的 link 不放行，见 orbs.runnerRequests）
 	s.Orbs.HandleRequest(string(apigen.MethodSSHCall), s.SSH.OnCall)
@@ -1020,6 +1026,7 @@ func (s *Server) init(ctx context.Context) error {
 	}
 	s.API.Orbs = &api.OrbsDeps{Service: s.Orbs}
 	s.API.Threads = &api.ThreadsDeps{Service: s.Threads}
+	s.API.ConfigCopies = s.ConfigCopies
 	s.API.Todos = &api.TodosDeps{Service: s.Todos}
 	s.API.Links = &api.LinksDeps{Service: s.Links}
 	// M47：Bot 导入导出。例程建成归 Bot 的定时，记忆写专职 Bot 的私有记忆；导入后广播 bots.changed、刷新相关 Bot 的对话

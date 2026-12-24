@@ -1848,6 +1848,63 @@
 		},
 		"held": "Sends after the move"
 	},
+	"configCopies": {
+		"title": "Config changed in this orb was saved",
+		"unsavedTitle": "Some changed config could not be saved",
+		"line": {
+			"replaced": "{{names}}: the orb now uses the version from Oryn. You can view and recover your changes.",
+			"archived": "{{names}}: the new orb uses the version from Oryn. You can view and recover your changes.",
+			"removed": "{{names}}: deleted in Oryn, so it was removed from the orb too. You can view and recover your changes.",
+			"kept": "{{names}}: exists only in this orb. It was left in place and still works.",
+			"inUse": "{{names}}: could not be saved. The orb still uses your changed version.",
+			"heldBack": "{{names}}: could not be saved. The orb now uses the version from Oryn, and your original is in ~/.oryn/config-held on the orb."
+		},
+		"separator": ", ",
+		"andMore_one": "{{names}} and more ({{count}} in total)",
+		"andMore_other": "{{names}} and more ({{count}} in total)",
+		"view": "View",
+		"row": "Config changed in the orb",
+		"count_one": "{{count}} file",
+		"count_other": "{{count}} files",
+		"rowHint": "When an orb starts, it gets the global config and skills from Oryn. Files changed inside the orb are saved here before they are replaced.",
+		"dialogTitle": "Config changed in the orb",
+		"intro": "These files are in ~/.omp/agent. Each time the orb starts, it gets the version from Oryn. To make a change permanent, add it to the global config in Settings.",
+		"empty": "Nothing saved.",
+		"unsavedInUse": ", so the orb still uses your changed version",
+		"unsavedHeld": ", so the orb uses the version from Oryn and your original is in ~/.oryn/config-held on the orb",
+		"reason": {
+			"too_large": "File too large",
+			"unreadable": "Could not be read",
+			"disk_full": "Oryn is out of disk space",
+			"failed": "Oryn could not store it and will try again at the next start"
+		},
+		"outcome": {
+			"replaced": "The orb now uses the version from Oryn",
+			"removed": "Deleted in Oryn and removed from the orb",
+			"archived": "The new orb uses the version from Oryn",
+			"kept": "Exists only in the orb, still in use"
+		},
+		"legend": "- is the version from Oryn, + is what was changed in the orb.",
+		"onlySecretsDiffer": "With secrets hidden, the two versions are the same.",
+		"tooLarge": "This file is too large to show here. You can download the original.",
+		"binary": "This is not a text file, so it can't be shown here. You can download the original.",
+		"masked_one": "{{count}} secret hidden. ",
+		"masked_other": "{{count}} secrets hidden. ",
+		"maskNote": "Secrets typed into a file by hand, or replaced before this version started remembering old ones, may not be recognized. Check the content before you copy or share it.",
+		"copy": "Copy all",
+		"download": "Download",
+		"downloadOriginal": "Download original…",
+		"originalConfirm": {
+			"title": "Download the original without hiding secrets?",
+			"body": "The original may contain secrets. Keep the file somewhere safe.",
+			"action": "Download original"
+		},
+		"delete": "Delete",
+		"deleteConfirm": {
+			"title": "Delete the saved copy of {{path}}?",
+			"body": "You can't get it back. The file the orb is using is not affected."
+		}
+	},
 	"orbResize": {
 		"title": "Agent asks to switch orb to {{type}}",
 		"change": "Change",
@@ -2534,6 +2591,10 @@
 		"useRecoveryCode": "Use a recovery code"
 	},
 	"errors": {
+		"copy_unreadable": "This copy cannot be decrypted: the server's master key was lost or replaced.",
+		"copy_not_maskable": "Secrets in this file cannot be hidden. You can only download the original.",
+		"secrets_unavailable": "Oryn cannot read its stored secrets right now, so it cannot hide them here. Try again later.",
+		"secret_unreadable": "One of the stored secrets cannot be decrypted, so this content cannot be shown safely. Re-enter or delete that secret.",
 		"project_changed": "The project was just changed elsewhere. Save again",
 		"rate_limited": "Too many attempts — please try again shortly",
 		"rate_limited_after": "Too many attempts — try again in {{s}}s",
@@ -4727,6 +4788,7 @@
 				"unsupported_type": "a device file, can't be backed up",
 				"docker_data": "Docker holds images, containers or volumes, which can't be backed up",
 				"no_baseline": "the image is too old to tell which system files are yours",
+				"config_unsaved": "changed omp config could not be saved",
 				"profile_unsaved": "the browser profile has unsaved changes",
 				"unknown": "can't be saved"
 			}
@@ -8367,6 +8429,7 @@
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
 					"updateBrowserProfile": "Changing “Let agents use it” or the proxy needs your confirmation.",
 					"updateBoxApp": "Making the app public needs your confirmation.",
+					"createThreadShare": "Known secrets in it are masked. Only you can publish them in plain text, in the share dialog.",
 					"publishArtifact": "Publishing with an access code or publicly needs your confirmation.",
 					"deleteArtifact": "This deletes permanently; delete_artifact moves it to Recently deleted instead.",
 					"archive_bot": "Its main conversation is archived and its schedules pause; you can restore it in Settings."
