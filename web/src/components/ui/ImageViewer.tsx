@@ -8,33 +8,25 @@
  */
 import {
 	type HTMLAttributeReferrerPolicy,
-	lazy,
 	type ReactNode,
-	Suspense,
+	useEffect,
+	useRef,
 	useState,
 } from "react";
-import { useTranslation } from "react-i18next";
 import { useParams } from "react-router";
-import { knownFileId, originOfChatImage } from "../../lib/chat-image-origin";
-import { enqueueComposerFiles } from "../../state/composer-drafts";
-import { showToast } from "../../state/toasts";
-import { uiStore } from "../../state/ui";
-import { setFileOrigin } from "../../state/withheld";
+import { annotateImage } from "../../state/annotating";
+import type { QueuedRef } from "../../state/queued-image";
 import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 
 export type { LightboxImage };
 
-// 标注器只在点「标注副本」时才需要：按需加载，不进各处图片预览的首包
-const ImageAnnotator = lazy(() =>
-	import("../composer/ImageAnnotator").then((m) => ({
-		default: m.ImageAnnotator,
-	})),
-);
-
 /** 「标注副本」：函数接管（参数是图片序号），`null` 关掉；省略时在线程页里把副本放进草稿。 */
 type AnnotateProp = ((index: number) => void) | null;
 
-export type ImageViewerProps =
+export type ImageViewerProps = {
+	/** 图在哪条排队消息里：标注时跟着说明它去了哪 */
+	queued?: QueuedRef;
+} & (
 	| {
 			src: string;
 			alt: string;
@@ -58,10 +50,10 @@ export type ImageViewerProps =
 			caption?: undefined;
 			filename?: undefined;
 			referrerPolicy?: undefined;
-	  };
+	  }
+);
 
 export function ImageViewer(props: ImageViewerProps): ReactNode {
-	const { t } = useTranslation();
 	const { threadId } = useParams();
 	const images: readonly LightboxImage[] = props.images ?? [
 		{
@@ -72,47 +64,31 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 			referrerPolicy: props.referrerPolicy,
 		},
 	];
-	const [annotating, setAnnotating] = useState<LightboxImage | null>(null);
+	const [annotating, setAnnotating] = useState(false);
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	const annotate = async (image: LightboxImage | undefined) => {
+		if (!threadId || !image) return;
+		setAnnotating(true);
+		const done = await annotateImage({ threadId, image, queued: props.queued });
+		// 标注器挂在 App 根上：打开它的地方可能已经不在了
+		if (!mounted.current) return;
+		// 取消回到查看器
+		if (done) props.onClose();
+		else setAnnotating(false);
+	};
 	const onAnnotate =
 		props.onAnnotate === undefined
 			? threadId
-				? (index: number) => setAnnotating(images[index] ?? null)
+				? (index: number) => void annotate(images[index])
 				: undefined
 			: (props.onAnnotate ?? undefined);
-	if (annotating && threadId) {
-		const name =
-			annotating.filename || annotating.caption || annotating.alt || "image";
-		return (
-			<Suspense fallback={null}>
-				<ImageAnnotator
-					src={annotating.src}
-					name={name}
-					origin={
-						knownFileId(annotating.src, annotating.origin)
-							? "chat"
-							: "chatUnknown"
-					}
-					// 取消回到查看器
-					onCancel={() => setAnnotating(null)}
-					onDone={async (file, redacted) => {
-						setFileOrigin(
-							file,
-							await originOfChatImage(
-								annotating.src,
-								annotating.origin,
-								redacted,
-							),
-						);
-						enqueueComposerFiles(threadId, [file]);
-						uiStore.getState().setThreadTab("agent");
-						showToast({ text: t("imageAnnotator.added") });
-						props.onClose();
-						return undefined;
-					}}
-				/>
-			</Suspense>
-		);
-	}
+	if (annotating) return null;
 	return (
 		<ImageLightbox
 			images={images}

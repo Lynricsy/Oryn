@@ -12056,6 +12056,20 @@
 		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Messages already delivered can't be taken back.",
 		"sourceAmbiguous": "Couldn't tell which attachment this image is. Every image it might be is held back for now; review and confirm them once they are in the composer",
 		"sourceUnmatched": "Couldn't find the attachment for this image, so only the one you annotated is blocked. If the same image exists elsewhere, redact or remove it there too",
+		"download": "Download copy",
+		"copyPng": "Copy image",
+		"addedElsewhere": "The annotated copy is in the draft of “{{title}}”",
+		"threadGone": "This conversation has been deleted, so the copy has nowhere to go. Download or copy it instead",
+		"threadArchived": "This conversation is archived, so the copy can’t be added. Download or copy it, or unarchive the conversation and press Done again",
+		"fate": {
+			"delivered": "This message has already been delivered and the original image can’t be taken back. Redacting only affects what you send from now on.",
+			"removed": "This message was removed from the queue and was not sent. Your edits are kept; the copy will go into the composer when you finish.",
+			"unknown": "This message is no longer queued, and we can’t confirm whether the original image was sent. Redacting still applies to what you send from now on."
+		},
+		"fateDone": {
+			"delivered": ". The original was already delivered and can’t be taken back",
+			"unknown": ". We can’t confirm whether the original was sent"
+		},
 		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Messages already delivered can't be taken back.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
