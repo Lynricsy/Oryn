@@ -66,7 +66,7 @@ func (q *Queries) DeleteKeptFilePartsBefore(ctx context.Context, arg DeleteKeptF
 }
 
 const findKeptFile = `-- name: FindKeptFile :one
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE sha256 = ?1 AND size = ?2 AND broken IS NULL LIMIT 1
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE sha256 = ?1 AND size = ?2 AND NOT broken LIMIT 1
 `
 
 type FindKeptFileParams struct {
@@ -86,6 +86,7 @@ func (q *Queries) FindKeptFile(ctx context.Context, arg FindKeptFileParams) (Kep
 		&i.Sha256,
 		&i.UpdatedAt,
 		&i.Broken,
+		&i.NotRestored,
 	)
 	return i, err
 }
@@ -102,7 +103,7 @@ func (q *Queries) GetKeptBlob(ctx context.Context, id string) (KeptBlob, error) 
 }
 
 const getKeptFile = `-- name: GetKeptFile :one
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE thread_id = ?1 AND path = ?2
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE thread_id = ?1 AND path = ?2
 `
 
 type GetKeptFileParams struct {
@@ -121,6 +122,7 @@ func (q *Queries) GetKeptFile(ctx context.Context, arg GetKeptFileParams) (KeptF
 		&i.Sha256,
 		&i.UpdatedAt,
 		&i.Broken,
+		&i.NotRestored,
 	)
 	return i, err
 }
@@ -154,7 +156,7 @@ func (q *Queries) InsertKeptBlob(ctx context.Context, arg InsertKeptBlobParams) 
 }
 
 const listBrokenKeptFiles = `-- name: ListBrokenKeptFiles :many
-SELECT path FROM kept_files WHERE thread_id = ?1 AND broken IS NOT NULL
+SELECT path FROM kept_files WHERE thread_id = ?1 AND broken
 `
 
 func (q *Queries) ListBrokenKeptFiles(ctx context.Context, threadID string) ([]string, error) {
@@ -281,7 +283,7 @@ func (q *Queries) ListKeptFileParts(ctx context.Context, arg ListKeptFilePartsPa
 }
 
 const listKeptFiles = `-- name: ListKeptFiles :many
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE thread_id = ?1 ORDER BY path
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE thread_id = ?1 ORDER BY path
 `
 
 func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFile, error) {
@@ -301,6 +303,7 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 			&i.Sha256,
 			&i.UpdatedAt,
 			&i.Broken,
+			&i.NotRestored,
 		); err != nil {
 			return nil, err
 		}
@@ -336,10 +339,10 @@ UPDATE kept_files SET broken = ?1 WHERE thread_id = ?2 AND path = ?3 AND sha256 
 `
 
 type SetKeptFileBrokenParams struct {
-	Broken   *string `json:"broken"`
-	ThreadID string  `json:"threadId"`
-	Path     string  `json:"path"`
-	Sha256   string  `json:"sha256"`
+	Broken   bool   `json:"broken"`
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	Sha256   string `json:"sha256"`
 }
 
 func (q *Queries) SetKeptFileBroken(ctx context.Context, arg SetKeptFileBrokenParams) error {
@@ -349,6 +352,21 @@ func (q *Queries) SetKeptFileBroken(ctx context.Context, arg SetKeptFileBrokenPa
 		arg.Path,
 		arg.Sha256,
 	)
+	return err
+}
+
+const setKeptFileNotRestored = `-- name: SetKeptFileNotRestored :exec
+UPDATE kept_files SET not_restored = TRUE WHERE thread_id = ?1 AND path = ?2 AND sha256 = ?3
+`
+
+type SetKeptFileNotRestoredParams struct {
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	Sha256   string `json:"sha256"`
+}
+
+func (q *Queries) SetKeptFileNotRestored(ctx context.Context, arg SetKeptFileNotRestoredParams) error {
+	_, err := q.db.ExecContext(ctx, setKeptFileNotRestored, arg.ThreadID, arg.Path, arg.Sha256)
 	return err
 }
 
@@ -389,7 +407,7 @@ func (q *Queries) SumKeptFiles(ctx context.Context, threadID string) (SumKeptFil
 const upsertKeptFile = `-- name: UpsertKeptFile :exec
 INSERT INTO kept_files (thread_id, path, size, mtime_ms, sha256, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = NULL
+ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = FALSE, not_restored = FALSE
 `
 
 type UpsertKeptFileParams struct {

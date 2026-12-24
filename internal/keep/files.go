@@ -365,7 +365,7 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	for _, f := range list.Files {
 		old, ok := have[f.Path]
 		delete(have, f.Path)
-		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs && !missing[f.Path] {
+		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs && !missing[f.Path] && !old.NotRestored {
 			continue
 		}
 		var prev *db.KeptFile
@@ -390,8 +390,8 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	}
 	if failed == nil {
 		for p, old := range have {
-			if deref(old.Broken) == brokenNotRestored {
-				continue // 新环境里没有它，是因为没能写回
+			if old.NotRestored {
+				continue // 环境里没有它，是因为没能写回
 			}
 			pending = append(pending, change{row: db.UpsertKeptFileParams{ThreadID: threadID, Path: p}, gone: true})
 		}
@@ -624,12 +624,6 @@ func (s *Service) copyKept(ctx context.Context, w io.Writer, f db.KeptFile) erro
 	return err
 }
 
-// 读不出来的留存（kept_files.broken）。
-const (
-	brokenUnreadable  = "unreadable"
-	brokenNotRestored = "not_restored"
-)
-
 // verify 读完一份留存、核对校验值，并把读不读得出来记在登记上（页面据此列出）。
 func (s *Service) verify(ctx context.Context, f db.KeptFile) error {
 	h := sha256.New()
@@ -638,24 +632,17 @@ func (s *Service) verify(ctx context.Context, f db.KeptFile) error {
 		err = errDamaged
 	}
 	switch {
-	case err == nil && f.Broken != nil:
-		return s.setBroken(ctx, f, nil)
-	case lost(err) && f.Broken == nil:
+	case err == nil && f.Broken:
+		return s.setBroken(ctx, f, false)
+	case lost(err) && !f.Broken:
 		slog.Warn("keep: 留存的内容读不出来", "thread", f.ThreadID, "path", f.Path, "err", err)
-		return errors.Join(err, s.setBroken(ctx, f, new(brokenUnreadable)))
+		return errors.Join(err, s.setBroken(ctx, f, true))
 	}
 	return err
 }
 
-func (s *Service) setBroken(ctx context.Context, f db.KeptFile, why *string) error {
-	return s.st.Q.SetKeptFileBroken(ctx, db.SetKeptFileBrokenParams{Broken: why, ThreadID: f.ThreadID, Path: f.Path, Sha256: f.Sha256})
-}
-
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
+func (s *Service) setBroken(ctx context.Context, f db.KeptFile, broken bool) error {
+	return s.st.Q.SetKeptFileBroken(ctx, db.SetKeptFileBrokenParams{Broken: broken, ThreadID: f.ThreadID, Path: f.Path, Sha256: f.Sha256})
 }
 
 // missing 列出线程里登记还在、内容却读不出来的留存：文件不在了，或读的时候发现损坏。
@@ -707,7 +694,7 @@ func (s *Service) Each(ctx context.Context, threadID string, fn func(path string
 	}
 	for _, f := range rows {
 		if err := s.verify(ctx, f); lost(err) {
-			if err := s.setBroken(ctx, f, new(brokenNotRestored)); err != nil {
+			if err := s.st.Q.SetKeptFileNotRestored(ctx, db.SetKeptFileNotRestoredParams{ThreadID: f.ThreadID, Path: f.Path, Sha256: f.Sha256}); err != nil {
 				return nil, err
 			}
 			skipped = append(skipped, f.Path)

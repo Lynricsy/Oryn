@@ -149,7 +149,9 @@ func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
 		return err
 	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids)) }()
+	// 较早的 orbd 不认识「没能写回的文件」这一项，会拒绝整个写回：它们只在页面上列出
+	listSkipped := s.orbs.HasFeature(to, orbs.FeatureSessionFiles)
+	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids, listSkipped)) }()
 	res, err := s.orbs.RestoreSessions(ctx, to, pr)
 	_ = pr.Close()
 	if err != nil {
@@ -197,7 +199,7 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 }
 
 // writeSessions 把各线程入库的会话文件与留存的附属文件写成 tar；附属文件保留修改时间，放回去之后不会被当成变过再存一遍。
-func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
+func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string, listSkipped bool) error {
 	tw := tar.NewWriter(w)
 	written := map[string]bool{}
 	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
@@ -224,7 +226,7 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string)
 			if err != nil {
 				return err
 			}
-			if len(skipped) > 0 {
+			if listSkipped && len(skipped) > 0 {
 				list, err := json.Marshal(skipped)
 				if err != nil {
 					return err

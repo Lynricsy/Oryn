@@ -1044,13 +1044,14 @@ type KeptBlob struct {
 }
 
 type KeptFile struct {
-	ThreadID  string  `json:"threadId"`
-	Path      string  `json:"path"`
-	Size      int64   `json:"size"`
-	MtimeMs   int64   `json:"mtimeMs"`
-	Sha256    string  `json:"sha256"`
-	UpdatedAt int64   `json:"updatedAt"`
-	Broken    *string `json:"broken"`
+	ThreadID    string `json:"threadId"`
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	MtimeMs     int64  `json:"mtimeMs"`
+	Sha256      string `json:"sha256"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	Broken      bool   `json:"broken"`
+	NotRestored bool   `json:"notRestored"`
 }
 
 type KeptFilePart struct {
