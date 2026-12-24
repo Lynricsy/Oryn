@@ -39,6 +39,22 @@ func (q *Queries) AcquireProviderLease(ctx context.Context, arg AcquireProviderL
 	return result.RowsAffected()
 }
 
+const cancelQueuedSpawns = `-- name: CancelQueuedSpawns :exec
+UPDATE jobs SET state = 'failed', finished_at = ?1, lease_until = NULL, error = 'the orb was deleted'
+WHERE orb_id = ?2 AND op = 'spawn' AND state = 'queued'
+`
+
+type CancelQueuedSpawnsParams struct {
+	FinishedAt *int64  `json:"finishedAt"`
+	OrbID      *string `json:"orbId"`
+}
+
+// The orb is being deleted: spawn jobs that no provider has taken yet are void.
+func (q *Queries) CancelQueuedSpawns(ctx context.Context, arg CancelQueuedSpawnsParams) error {
+	_, err := q.db.ExecContext(ctx, cancelQueuedSpawns, arg.FinishedAt, arg.OrbID)
+	return err
+}
+
 const claimNextJobSerial = `-- name: ClaimNextJobSerial :one
 UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen + 1,
     claimed_at = ?1, lease_until = ?2, claim_key = ?3
@@ -248,54 +264,6 @@ SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_un
 
 func (q *Queries) ListUnfinishedJobsByOrb(ctx context.Context, orbID *string) ([]Job, error) {
 	rows, err := q.db.QueryContext(ctx, listUnfinishedJobsByOrb, orbID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Job{}
-	for rows.Next() {
-		var i Job
-		if err := rows.Scan(
-			&i.ID,
-			&i.ProviderID,
-			&i.OrbID,
-			&i.Op,
-			&i.Params,
-			&i.State,
-			&i.Attempt,
-			&i.ClaimedAt,
-			&i.LeaseUntil,
-			&i.FinishedAt,
-			&i.Output,
-			&i.Error,
-			&i.CreatedAt,
-			&i.ClaimGen,
-			&i.Result,
-			&i.ClaimKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listWaitingSpawnJobs = `-- name: ListWaitingSpawnJobs :many
-SELECT j.id, j.provider_id, j.orb_id, j.op, j.params, j.state, j.attempt, j.claimed_at, j.lease_until, j.finished_at, j.output, j.error, j.created_at, j.claim_gen, j.result, j.claim_key FROM jobs j JOIN orbs o ON o.id = j.orb_id
-WHERE j.state IN ('queued', 'claimed') AND j.op = 'spawn' AND o.state <> 'deleting'
-ORDER BY j.created_at, j.id
-`
-
-// Unfinished spawn jobs of orbs that are not coming up: either the provider said it cannot find the machine for now
-// (error), or the job has not been claimed yet. Served by jobs_active.
-func (q *Queries) ListWaitingSpawnJobs(ctx context.Context) ([]Job, error) {
-	rows, err := q.db.QueryContext(ctx, listWaitingSpawnJobs)
 	if err != nil {
 		return nil, err
 	}

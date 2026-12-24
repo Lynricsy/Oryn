@@ -389,7 +389,7 @@ func New(cfg Config, st *store.Store, q *jobs.Queue, setup SetupSource, secrets 
 	// M15：orb 内 GitHub 工具与 github_prepare 的通过上报（runner 的 link 不放行，见 runnerRequests）
 	s.reqs[string(apigen.MethodGithubCall)] = s.onGithubCall
 	s.reqs[string(apigen.MethodGithubPrepareReport)] = s.onGithubPrepareReport
-	q.SetHooks(jobs.Hooks{OnClaimed: s.onJobClaimed, OnFinished: s.onJobFinished})
+	q.SetHooks(jobs.Hooks{OnClaimed: s.onJobClaimed, OnFinished: s.onJobFinished, OnPutOff: s.onJobPutOff})
 	return s
 }
 
@@ -493,6 +493,8 @@ type transitionOpts struct {
 	// spawnJob 为真时把 then 入队的任务 id 记进这次 orb_events 的 detail.spawnJob：之后结束的任务据此认出
 	// 自己是不是这次变化入队的（stopSpawn），不靠时间先后。
 	spawnJob bool
+	// lost 非空表示进入 failed 是因为机器已经不在（`<原因>: <说明>`）：同一事务记进 orbs.lost_at / lost_reason。
+	lost string
 }
 
 // transitionTx 在一个事务里以比较并交换的方式把 orb 从 from 移到 to、写 orb_events，并执行 opts.then；
@@ -528,7 +530,11 @@ func (s *Service) transitionTx(ctx context.Context, orbID, from, to string, deta
 				return err
 			}
 		}
-		if to == StateFailed {
+		if opts.lost != "" {
+			if err := q.MarkOrbLost(ctx, db.MarkOrbLostParams{LostAt: &now, LostReason: &opts.lost, ID: orbID}); err != nil {
+				return err
+			}
+		} else if to == StateFailed {
 			// 为保存工作区而唤醒的期间失败（闲置回收、跨 provider 更换的来源）：记进失败事件，线程服务据此不把线程标成出错。
 			// 发起保存的一方自己记失败、让 orb 留在原处；之后用户唤醒再失败时保存已结束，照常报错。
 			held, err := q.OrbWorkspaceHold(ctx, orbID)
@@ -1269,6 +1275,9 @@ func (s *Service) wake(ctx context.Context, orbID string, admit func(t *txn) err
 	}
 	switch orb.State {
 	case StateFrozen, StateStopped, StateFailed:
+		if orb.LostAt != nil {
+			return fmt.Errorf("%w: orb %s", ErrOrbLost, orbID)
+		}
 		_, moved, err := s.transitionThen(ctx, orbID, orb.State, StateWaking, nil, func(t *txn) error {
 			if err := s.spawnIn(t); err != nil || admit == nil {
 				return err
@@ -1542,10 +1551,16 @@ func (s *Service) deleteIf(ctx context.Context, orbID string, check func(q *db.Q
 			return false, ErrRunnerUnsupported
 		}
 		frozen := orb.State == StateFrozen || orb.State == StateFreezing
-		opts := transitionOpts{}
-		if frozen {
-			opts.then = func(t *txn) error { return s.enqueueIn(t, jobs.OpDelete, nil) }
-		}
+		opts := transitionOpts{then: func(t *txn) error {
+			// 还没交给 provider 的 spawn 作废：机器查不到时它会一直排在删除任务前面
+			if err := t.q.CancelQueuedSpawns(t.ctx, db.CancelQueuedSpawnsParams{FinishedAt: &t.now, OrbID: &orbID}); err != nil {
+				return err
+			}
+			if !frozen {
+				return nil
+			}
+			return s.enqueueIn(t, jobs.OpDelete, nil)
+		}}
 		declined := false
 		if check != nil {
 			opts.check = func(q *db.Queries) (bool, error) {
@@ -1785,7 +1800,12 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 			//   - 缺省（如 dispatch 脚本没打标记）：来源未知，镜像未被证明缺失，快照不退役；
 			//     在 orb 事件里记下来源未知，afterSetupSnapshot 据此禁止它发布任何新快照。
 			var fellBack string
-			var then func(t *txn) error
+			var opts transitionOpts
+			if ok {
+				opts.then = foundIn(jobs.ResultOf(job).Rescue)
+			} else {
+				opts.lost = lostReason(job)
+			}
 			if r := jobs.ResultOf(job); ok && (r.SnapshotUsed == nil || !*r.SnapshotUsed) &&
 				orb.SnapshotOf != nil && *orb.SnapshotOf != "" && s.isProjectSnapshot(ctx, s.st.Q, *orb.SnapshotOf) &&
 				s.firstSpawn(ctx, orbID) {
@@ -1796,16 +1816,21 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 					fellBack = src
 					detail["snapshotUsed"] = false
 				}
-				then = func(t *txn) error {
+				found := opts.then
+				opts.then = func(t *txn) error {
+					if err := found(t); err != nil {
+						return err
+					}
 					_, err := t.q.ClearOrbSnapshot(t.ctx, db.ClearOrbSnapshotParams{ID: orbID, SnapshotOf: src})
 					return err
 				}
 			}
-			_, moved, err := s.transitionThen(ctx, orbID, orb.State, to, detail, then)
+			ch, err := s.transitionTx(ctx, orbID, orb.State, to, detail, opts)
 			if err != nil {
 				slog.Warn("spawn 已结束，orb 状态更新失败，由周期对账重来", "orb", orbID, "job", job.ID, "err", err)
 			}
-			if moved && ok {
+			s.publish(ch)
+			if ch != nil && ok {
 				if fellBack != "" {
 					s.retireSnapshot(ctx, fellBack, RetireImageMissing)
 				}
@@ -1824,7 +1849,11 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 			if ok {
 				s.shutdownThenPauseStop(orbID, s.cfg.ConnectTimeout/2)
 			} else {
-				_, _ = s.settle(ctx, orbID, StateStopping, StateFailed, detail)
+				ch, err := s.transitionTx(ctx, orbID, StateStopping, StateFailed, detail, transitionOpts{lost: lostReason(job)})
+				if err != nil {
+					slog.Warn("spawn 已失败，orb 状态更新失败，由周期对账重来", "orb", orbID, "job", job.ID, "err", err)
+				}
+				s.publish(ch)
 			}
 		}
 	case jobs.OpPause:
@@ -1904,7 +1933,7 @@ func (s *Service) wakeDeferred(ctx context.Context, orbID string) {
 		return
 	}
 	slog.Warn("延迟唤醒失败", "orb", orbID, "err", err)
-	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidState) || errors.Is(err, ErrBoxStopped) {
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrInvalidState) || errors.Is(err, ErrBoxStopped) || errors.Is(err, ErrOrbLost) {
 		return
 	}
 	s.mu.Lock()

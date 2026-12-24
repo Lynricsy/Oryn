@@ -4247,6 +4247,24 @@ func (e OrbKind) Valid() bool {
 	}
 }
 
+// Defines values for OrbMissingKind.
+const (
+	OrbMissingKindLost        OrbMissingKind = "lost"
+	OrbMissingKindUnavailable OrbMissingKind = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the OrbMissingKind enum.
+func (e OrbMissingKind) Valid() bool {
+	switch e {
+	case OrbMissingKindLost:
+		return true
+	case OrbMissingKindUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbPoolState.
 const (
 	OrbPoolStateClaimed  OrbPoolState = "claimed"
@@ -6410,6 +6428,7 @@ const (
 	ImageMissing      ThreadErrorCause = "image_missing"
 	ImagePullDenied   ThreadErrorCause = "image_pull_denied"
 	InvalidParams     ThreadErrorCause = "invalid_params"
+	MachineLost       ThreadErrorCause = "machine_lost"
 	OrbConnectTimeout ThreadErrorCause = "orb_connect_timeout"
 	ProviderCommand   ThreadErrorCause = "provider_command"
 	Unknown           ThreadErrorCause = "unknown"
@@ -6431,6 +6450,8 @@ func (e ThreadErrorCause) Valid() bool {
 	case ImagePullDenied:
 		return true
 	case InvalidParams:
+		return true
+	case MachineLost:
 		return true
 	case OrbConnectTimeout:
 		return true
@@ -17127,6 +17148,9 @@ type Orb struct {
 	// MemoryMB 内存配额（MiB）；0 = 不限
 	MemoryMB int `json:"memoryMB"`
 
+	// Missing 就绪过的 orb 找不到原来的机器时给出；此时不会自动新建一台空的
+	Missing *OrbMissing `json:"missing,omitempty"`
+
 	// NestedDocker 该 orb 的类型声明了 `docker` 特性（M11a，orb 内可用 Docker）
 	NestedDocker *bool   `json:"nestedDocker,omitempty"`
 	OrbdVersion  *string `json:"orbdVersion,omitempty"`
@@ -17158,6 +17182,9 @@ type Orb struct {
 
 	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
 	ReclaimNoticeAt *TimestampMs `json:"reclaimNoticeAt,omitempty"`
+
+	// Rescue 机器是从损坏的容器里救回来的、原容器还保留着时给出
+	Rescue *JobRescue `json:"rescue,omitempty"`
 
 	// Resize agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略
 	Resize *OrbResize `json:"resize,omitempty"`
@@ -17641,6 +17668,29 @@ type OrbMetrics struct {
 	// Step 实际步长（秒）
 	Step int `json:"step"`
 }
+
+// OrbMissing defines model for OrbMissing.
+type OrbMissing struct {
+	// Detail 说明原文（英文），可能为空
+	Detail string `json:"detail"`
+
+	// Kind - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+	// - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+	Kind OrbMissingKind `json:"kind"`
+
+	// Reason 原因代码，客户端据此显示一句话，不认识的按 `detail` 显示。
+	// 暂时查不到：`runtime_unreachable`、`status_timeout`、`store_mismatch`、`store_unverified`、`not_recorded`、`files_remain`、
+	// `removing`、`rescuing`、`rescue_no_space`、`state_unreadable`、`interrupted`、`provider_outdated`、`provider_offline`；
+	// 不在了：`missing`、`missing_files_unknown`、`dead_empty`、`dead_unreadable`、`disk_only`、`replaced`。
+	Reason string `json:"reason"`
+
+	// Since UTC 毫秒时间戳
+	Since TimestampMs `json:"since"`
+}
+
+// OrbMissingKind - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+// - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+type OrbMissingKind string
 
 // OrbPauseRequest defines model for OrbPauseRequest.
 type OrbPauseRequest struct {
@@ -22599,7 +22649,7 @@ type ThreadError struct {
 	// Cause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 	// `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
 	// `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-	// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+	// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
 	Cause *ThreadErrorCause `json:"cause,omitempty"`
 
 	// Detail 归类时抽出的参数：`image_*` 为镜像名，`provider_command` 为退出码，`dir_not_served` 为目录；没有时省略
@@ -22611,7 +22661,7 @@ type ThreadError struct {
 // ThreadErrorCause 由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
 // `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
 // `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+// `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
 type ThreadErrorCause string
 
 // ThreadErrorKind defines model for ThreadError.Kind.
@@ -31550,7 +31600,7 @@ type ServerInterface interface {
 	// RestoreOrbResize 现在就恢复原来的配置，不等 orb 空闲
 	// (POST /api/v1/orbs/{id}/resize/{resizeId}/restore)
 	RestoreOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID)
-	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
+	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
 	// (POST /api/v1/orbs/{id}/resume)
 	ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
 	// ListOrbServices orb 的受管服务与 portal（读控制面镜像，不唤醒、不计用户交互）
@@ -34484,7 +34534,7 @@ func (_ Unimplemented) RestoreOrbResize(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
+// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
 // (POST /api/v1/orbs/{id}/resume)
 func (_ Unimplemented) ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)

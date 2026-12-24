@@ -156,9 +156,21 @@ func (d *viewData) view(ctx context.Context, q *db.Queries, o db.Orb) (apigen.Or
 			v.FailureReason = &reason
 		}
 	}
+	var err error
+	if v.Missing, err = Missing(ctx, q, o); err != nil {
+		return apigen.Orb{}, err
+	}
+	if o.Rescue != nil && o.State != StateDeleted {
+		var r apigen.JobRescue
+		if err := json.Unmarshal([]byte(*o.Rescue), &r); err != nil {
+			return apigen.Orb{}, err
+		}
+		if r.Until > time.Now().UnixMilli() {
+			v.Rescue = &r
+		}
+	}
 	if o.State != StateDeleted {
 		v.Services, v.Portals = serviceViews(o.ID, d.services, d.shares, time.Now().UnixMilli())
-		var err error
 		if len(d.desktops) > 0 && d.desktops[0].Screen == MainScreen {
 			if v.Desktop, err = desktopView(ctx, q, d.desktops[0]); err != nil {
 				return apigen.Orb{}, err

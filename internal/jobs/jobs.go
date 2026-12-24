@@ -70,6 +70,8 @@ var ErrNotClaimed = errors.New("jobs: job is not claimed")
 type Hooks struct {
 	// OnClaimed 在任务被 provider 认领后调用（每次尝试一次；应答没有到达、同一次认领再给一遍时也会再调用）。
 	OnClaimed func(ctx context.Context, job db.Job)
+	// OnPutOff 在暂时查不到机器、任务放回去稍后再试时调用。
+	OnPutOff func(ctx context.Context, job db.Job)
 	// OnFinished 在任务进入终态（succeeded / failed）后调用一次。
 	OnFinished func(ctx context.Context, job db.Job, ok bool)
 }
@@ -445,6 +447,9 @@ func (q *Queue) retryLater(ctx context.Context, job db.Job, output, msg string) 
 	}
 	slog.Warn("暂时查不到机器，稍后再试", "job", job.ID, "op", job.Op, "orb", deref(job.OrbID), "wait", wait, "err", msg)
 	time.AfterFunc(wait, func() { q.Signal(job.ProviderID) })
+	if h := q.getHooks().OnPutOff; h != nil {
+		h(ctx, job)
+	}
 	return true, nil
 }
 

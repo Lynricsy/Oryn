@@ -591,6 +591,15 @@ func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, ke
 	if err != nil {
 		return "", err
 	}
+	var orb db.Orb
+	// 机器不见了、还没有结论：消息一直等着，不因为等得久而退回（见 orbs.Missing）
+	missing := false
+	if row.Kind == KindWork && row.OrbID != nil {
+		if orb, err = q.GetOrb(ctx, *row.OrbID); err != nil {
+			return "", err
+		}
+		missing = orb.LostAt != nil || orb.State == "waking"
+	}
 	switch {
 	case row.ArchivedAt != nil:
 		return returnArchived, nil
@@ -598,23 +607,17 @@ func (s *Service) resumeVerdict(ctx context.Context, q *db.Queries, threadID, ke
 		return returnForbidden, nil
 	case m.Resumes < 0:
 		return returnStopped, nil
-	case stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
+	case !missing && stage == beforeWake && s.now()-m.CreatedAt > resumeAge.Milliseconds():
 		return returnExpired, nil
-	case stage == beforeWake && m.Resumes >= maxResumes:
+	case !missing && stage == beforeWake && m.Resumes >= maxResumes:
 		return returnFailed, nil
 	case row.Kind != KindWork:
 		return "", nil // 协调宿主不归主人停，没有时重建
 	case row.OrbID == nil:
 		return returnNoOrb, nil
-	}
-	orb, err := q.GetOrb(ctx, *row.OrbID)
-	if err != nil {
-		return "", err
-	}
-	switch {
 	case orb.State == orbStateDeleted || orb.State == "deleting":
 		return returnNoOrb, nil
-	case orb.State == orbStateFailed && stage == beforeWake:
+	case orb.State == orbStateFailed && !missing && stage == beforeWake:
 		return returnFailed, nil
 	case g.box:
 		return returnStopped, nil

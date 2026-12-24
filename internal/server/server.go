@@ -448,11 +448,13 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.HandleStream(link.StreamSandbox, s.Sandboxes.OnStream)
 	// M39：工作区归档。总量上限每次判定时读运维参数的生效值；启动时先把中断的导出置 failed 并清掉残留文件
 	ops := s.Ops
+	minFree := func() int64 { return int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2)) << 30 } // 与仓库镜像同一条留空线
+	s.Jobs.MinFreeBytes = minFree
 	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
 		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
 		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
 		DiskFree:      func() (int64, error) { return repos.FreeBytes(cfg.DataDir) },
-		MinFree:       func() int64 { return int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2)) << 30 }, // 与仓库镜像同一条留空线
+		MinFree:       minFree,
 	}, s.Store, s.Orbs); err != nil {
 		return err
 	}

@@ -31,6 +31,8 @@ const (
 	CodeBoxStopped     = "box_stopped"
 	CodeBoxUnsupported = "box_unsupported"
 	CodeOrbIsBox       = "orb_is_box"
+	// CodeOrbLost 表示 orb 的机器已经不在，等主人处理。
+	CodeOrbLost = "orb_lost"
 )
 
 // worktreeTimeout 是 worktree.add / worktree.remove 的应答上限（orbd 侧 fetch 限 30 秒）。

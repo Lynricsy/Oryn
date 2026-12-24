@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,6 +57,8 @@ type fakeOrbd struct {
 	// configured 进 hello 的 configured（受 mu 保护；nil = 旧版 orbd，不上报）。非 nil 时与真实 orbd 一样，
 	// 应答 setup.run / resume.run 之后变为 true。
 	configured *bool
+	// freshHome 进 hello 的 freshHome（受 mu 保护）。
+	freshHome bool
 
 	mu    sync.Mutex
 	sess  *link.Session
@@ -68,6 +71,10 @@ func (o *fakeOrbd) connect() error {
 	defer cancel()
 	o.mu.Lock()
 	token, configured := o.token, o.configured
+	var freshHome *bool
+	if o.freshHome {
+		freshHome = new(true)
+	}
 	o.mu.Unlock()
 	sess, err := link.Dial(ctx, link.URL(o.url), token)
 	if err != nil {
@@ -147,7 +154,7 @@ func (o *fakeOrbd) connect() error {
 			}
 		}()
 	}
-	if err := ctl.Notify("hello", apigen.LinkCtlHelloParams{OrbdVersion: "fake-1", AgentVersion: "omp/test", Os: "linux", Arch: "amd64", Threads: []apigen.LinkCtlHelloThread{}, Features: o.features, Configured: configured}); err != nil {
+	if err := ctl.Notify("hello", apigen.LinkCtlHelloParams{OrbdVersion: "fake-1", AgentVersion: "omp/test", Os: "linux", Arch: "amd64", Threads: []apigen.LinkCtlHelloThread{}, Features: o.features, Configured: configured, FreshHome: freshHome}); err != nil {
 		return err
 	}
 	return ctl.Notify("metrics.sample", apigen.OrbMetricSample{TS: time.Now().UnixMilli(), CPUPct: 12.5, MemUsedMB: 100, MemLimitMB: 4096, DiskUsedMB: 10, NetRxBytes: 1, NetTxBytes: 2,
@@ -211,6 +218,10 @@ type fakeDriver struct {
 	portal   func(st *link.Stream)
 	desk     func(st *link.Stream)
 	onCall   func(method string)
+	// spawnErr 非空时 spawn 以它失败；rescue 随成功的 spawn 上报；oldProvider 让 Info 不声明 mustExist。
+	spawnErr    string
+	rescue      *apigen.JobRescue
+	oldProvider bool
 	// reportConfigured 让此后新建的假 orbd 像新版 orbd 一样在 hello 里上报 configured（起初为 false）。
 	reportConfigured bool
 	// afterSpawn 非 nil 时在 spawn 成功连上之后、任务返回之前调用（让测试控制「spawn 完成」相对 hello 的先后）。
@@ -261,7 +272,7 @@ func (d *fakeDriver) Info() providerrt.Info {
 		types = []apigen.OrbType{{Name: "small", Cpus: 2, MemoryMB: 4096}}
 	}
 	return providerrt.Info{
-		Driver: apigen.Process, Capabilities: apigen.ProviderCapabilities{Freeze: true, Snapshot: true},
+		Driver: apigen.Process, Capabilities: apigen.ProviderCapabilities{Freeze: true, MustExist: new(!d.oldProvider), Snapshot: true},
 		Types: types, DefaultType: "small", BaseImageID: d.baseImage,
 	}
 }
@@ -292,6 +303,12 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 		return nil, fmt.Errorf("spawn failed")
 	}
 	d.ops = append(d.ops, j.Op+":"+j.PauseMode)
+	if j.Op == "spawn" && d.spawnErr != "" {
+		d.spawns = append(d.spawns, *j.Spawn)
+		d.mu.Unlock()
+		return nil, errors.New(d.spawnErr)
+	}
+	rescue := d.rescue
 	o := d.orbds[j.OrbID]
 	noConnect, drainRedial := d.noConnect, d.drainRedial
 	features, fs, portal, desk, onCall, afterSpawn := d.features, d.fs, d.portal, d.desk, d.onCall, d.afterSpawn
@@ -306,6 +323,9 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 		// 与真实驱动一致：给了快照就上报 snapshotUsed（快照不存在、按 snapshotOptional 退回基础镜像时为 false）。
 		var result *apigen.JobResult
 		var origin machineOrigin
+		if rescue != nil {
+			result = &apigen.JobResult{Rescue: rescue}
+		}
 		if sid := j.Spawn.SnapshotID; sid != nil && *sid != "" {
 			d.mu.Lock()
 			gone := d.missing[*sid]

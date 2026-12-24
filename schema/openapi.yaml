@@ -2540,8 +2540,10 @@ paths:
     post:
       tags: [orbs]
       operationId: resumeOrb
-      summary: 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
-      description: runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
+      summary: 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）；机器不见了时重新查找
+      description: |
+        机器不见了（`Orb.missing`）时再找一次原来的机器，从不新建空的。
+        runner 的 orb（M11b）→ 409 `runner_unsupported`（runner 由用户机器上的 `orbd run --runner` 主动接入）。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -22138,12 +22140,12 @@ components:
         reason: { type: string }
         cause:
           type: string
-          enum: [image_pull_denied, image_missing, provider_command, orb_connect_timeout, fork_failed, dir_not_served, invalid_params, agent_start_timeout, agent_start_failed, unknown]
+          enum: [image_pull_denied, image_missing, provider_command, orb_connect_timeout, fork_failed, dir_not_served, invalid_params, agent_start_timeout, agent_start_failed, machine_lost, unknown]
           description: |
             由 reason 原文归类（转 API 时计算，规则改了历史行也跟着变）：客户端据此显示一句人话，原文仍在 reason。
             `image_pull_denied` 拉取镜像被拒（不存在或无权限）；`image_missing` 找不到镜像或快照；`provider_command` 容器运行时命令非零退出；
             `orb_connect_timeout` orb 启动后没有连上控制面；`fork_failed` fork 复制环境失败；`dir_not_served` 工作目录不在 runner 服务的目录内；
-            `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`unknown` 认不出。
+            `invalid_params` agent 启动参数无效；`agent_start_timeout` agent 启动超时；`agent_start_failed` 其余 agent 启动失败；`machine_lost` orb 的机器已经不在（见 `Orb.missing`）；`unknown` 认不出。
         detail:
           type: string
           description: 归类时抽出的参数：`image_*` 为镜像名，`provider_command` 为退出码，`dir_not_served` 为目录；没有时省略
@@ -22447,6 +22449,14 @@ components:
         failureReason:
           type: string
           description: '`state=failed` 时导致失败的原因'
+        missing:
+          allOf:
+            - $ref: '#/components/schemas/OrbMissing'
+          description: 就绪过的 orb 找不到原来的机器时给出；此时不会自动新建一台空的
+        rescue:
+          allOf:
+            - $ref: '#/components/schemas/JobRescue'
+          description: 机器是从损坏的容器里救回来的、原容器还保留着时给出
         lastSetup:
           allOf:
             - $ref: '#/components/schemas/OrbSetupRun'
@@ -23956,7 +23966,7 @@ components:
         status: { $ref: '#/components/schemas/ScheduleRunStatus' }
         error:
           type: string
-          description: '如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因'
+          description: '如 `gate`（运行前闸门判定本次不必运行）、`overlap`、`overlap_cap`、`thread_archived`、`project_archived`、`environment_missing`（线程所在环境的机器不见了，不投递也不计失败）、`deliver_timeout`、`interrupted`、`stale`、`aborted`（回合被中断）、`agent_exited`（agent 进程退出）、`agent_crashed`（回合中途 agent 崩溃且没有自动续跑，或续跑后又崩溃）、`outcome_unknown`（无法确认回合结果）、`thread_deleted`（线程被删除）、`github_agent_required`（Webhook 运行要求 Agent 账号可用），或创建线程失败、回合出错的原因'
         payload:
           allOf:
             - $ref: '#/components/schemas/ScheduleWebhookPayload'
@@ -27493,6 +27503,28 @@ components:
       required: [snapshotId]
       properties:
         snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+    OrbMissing:
+      type: object
+      required: [kind, since, reason, detail]
+      properties:
+        kind:
+          type: string
+          enum: [unavailable, lost]
+          x-enum-varnames: [OrbMissingKindUnavailable, OrbMissingKindLost]
+          description: |
+            - `unavailable`：暂时查不到（orb 停在 `waking`），每隔 2~60 秒自动再试，恢复后照常接上；`POST orbs/{id}/resume` 马上再试；
+            - `lost`：确认已经不在（orb 为 `failed`），不再自动唤醒；`POST orbs/{id}/resume` 重新查找原来的机器。
+        since: { $ref: '#/components/schemas/TimestampMs' }
+        reason:
+          type: string
+          description: |
+            原因代码，客户端据此显示一句话，不认识的按 `detail` 显示。
+            暂时查不到：`runtime_unreachable`、`status_timeout`、`store_mismatch`、`store_unverified`、`not_recorded`、`files_remain`、
+            `removing`、`rescuing`、`rescue_no_space`、`state_unreadable`、`interrupted`、`provider_outdated`、`provider_offline`；
+            不在了：`missing`、`missing_files_unknown`、`dead_empty`、`dead_unreadable`、`disk_only`、`replaced`。
+        detail:
+          type: string
+          description: 说明原文（英文），可能为空
     JobErrorCode:
       type: string
       description: |

@@ -25,12 +25,10 @@ WHERE id = @id AND state = 'claimed' AND claim_gen = @claim_gen;
 -- name: RetryOrbJobsNow :execrows
 UPDATE jobs SET lease_until = NULL WHERE orb_id = @orb_id AND state = 'queued' AND lease_until IS NOT NULL;
 
--- Unfinished spawn jobs of orbs that are not coming up: either the provider said it cannot find the machine for now
--- (error), or the job has not been claimed yet. Served by jobs_active.
--- name: ListWaitingSpawnJobs :many
-SELECT j.* FROM jobs j JOIN orbs o ON o.id = j.orb_id
-WHERE j.state IN ('queued', 'claimed') AND j.op = 'spawn' AND o.state <> 'deleting'
-ORDER BY j.created_at, j.id;
+-- The orb is being deleted: spawn jobs that no provider has taken yet are void.
+-- name: CancelQueuedSpawns :exec
+UPDATE jobs SET state = 'failed', finished_at = @finished_at, lease_until = NULL, error = 'the orb was deleted'
+WHERE orb_id = @orb_id AND op = 'spawn' AND state = 'queued';
 
 -- name: ListUnfinishedJobsByOrb :many
 SELECT * FROM jobs WHERE orb_id = @orb_id AND state IN ('queued', 'claimed') ORDER BY created_at, id;
