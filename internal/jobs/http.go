@@ -152,6 +152,18 @@ func (q *Queue) ClaimHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	params := map[string]any{}
 	_ = json.Unmarshal([]byte(job.Params), &params)
+	if job.Op == OpSpawn {
+		// 交出去的这一刻才判断：升级前就在排队的、入队之后 orb 才就绪的，都一样准
+		ready, err := q.st.Q.OrbMustExist(r.Context(), deref(job.OrbID))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		params["mustExist"] = ready
+		if q.MinFreeBytes != nil {
+			params["minFreeBytes"] = q.MinFreeBytes()
+		}
+	}
 	writeJSON(w, http.StatusOK, apigen.ProviderClaimResponse{Job: apigen.ProviderJob{
 		ID: job.ID, Op: apigen.JobOp(job.Op), OrbID: deref(job.OrbID), Params: params, Attempt: int(job.Attempt), ClaimGen: job.ClaimGen,
 	}})

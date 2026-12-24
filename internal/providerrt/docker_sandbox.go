@@ -31,15 +31,15 @@ func (d *Docker) sandboxSocketDir() string {
 }
 
 // ensureSandboxRelay 建好 orbID 的中继（<socket_dir>/<orbID>/link.sock，0666；已有转发到同一目标的则沿用），返回目标 host:port。
-func (d *Docker) ensureSandboxRelay(orbID, orynURL string) (string, error) {
+func (d *Docker) ensureSandboxRelay(orbID, orynURL string) error {
 	target, err := relayTarget(orynURL)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if d.relays.has(orbID, target) {
-		return target, nil
+		return nil
 	}
-	return target, d.listenSandbox(orbID, target)
+	return d.listenSandbox(orbID, target)
 }
 
 // listenSandbox 建 <socket_dir>/<orbID>/（0755）与其中的 link.sock（0666，容器内 orbd 用户要能连），登记中继。
@@ -94,6 +94,7 @@ func (d *Docker) setNetwork(ctx context.Context, j Job, out io.Writer) error {
 // 定时刷新基础镜像直到 ctx 结束，最后关闭全部中继。
 func (d *Docker) Housekeep(ctx context.Context) {
 	d.restoreRelays(ctx)
+	go d.ledgerLoop(ctx)
 	d.pullLoop(ctx)
 	d.relays.closeAll()
 }

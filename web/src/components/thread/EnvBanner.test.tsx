@@ -92,6 +92,9 @@ let logBody = LOG;
 /** 新建线程请求的 JSON 正文（「新开线程生成」用例断言） */
 const created: unknown[] = [];
 
+/** 「重新查找」请求的路径 */
+const resumed: string[] = [];
+
 const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 	const url = new URL(urlOf(input), "http://x");
 	if (
@@ -122,6 +125,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 		});
 	if (url.pathname.endsWith("/log"))
 		return new Response(logBody, { headers: { "Content-Type": "text/plain" } });
+	if (url.pathname.endsWith("/resume")) {
+		resumed.push(url.pathname);
+		return Response.json(orb({ state: "ready" }), { status: 202 });
+	}
 	if (url.pathname.endsWith("/wake"))
 		return new Response(null, { status: 202 });
 	return Response.json({ code: "not_found", message: "" }, { status: 404 });
@@ -350,5 +357,69 @@ describe("环境提示条", () => {
 		const [toast] = toastsStore.getState().toasts;
 		expect(toast?.text).toContain("编写环境配置");
 		expect(toast?.action?.label).toBe("打开线程");
+	});
+});
+
+describe("环境不见了", () => {
+	beforeEach(() => {
+		localStorage.clear();
+		resetThreadStores();
+		resumed.length = 0;
+		vi.stubGlobal("fetch", fetchMock);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	it("丢失时说明还剩什么，重新查找只问原来的环境，找到后不再说它丢了", async () => {
+		setup(
+			orb({
+				state: "failed",
+				failureReason: "orb_lost: missing_files_unknown: No such container",
+				missing: {
+					kind: "lost",
+					since: Date.now(),
+					reason: "missing_files_unknown",
+					detail: "No such container",
+				},
+			}),
+			thread({
+				state: "error",
+				error: { kind: "orb_failed", reason: "x", cause: "machine_lost" },
+			}),
+		);
+		const banner = screen.getByTestId("env-banner");
+		expect(banner.dataset.kind).toBe("orb_missing");
+		expect(banner).toHaveTextContent("没有检查残留文件");
+		expect(banner).toHaveTextContent("没推送的提交和改动");
+		expect(banner).toHaveTextContent("No such container");
+		fireEvent.click(screen.getByRole("button", { name: "重新查找" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("env-banner").dataset.kind).toBe("orb_failed"),
+		); // 线程的错误随后由服务端另行清除
+		expect(resumed).toEqual([`/api/v1/orbs/${ORB}/resume`]);
+	});
+
+	it("暂时查不到时按原因说明，不认识的原因显示原文", () => {
+		const missing = {
+			kind: "unavailable" as const,
+			since: Date.now() - 600_000,
+			reason: "provider_outdated",
+			detail: "local",
+		};
+		const { unmount } = setup(orb({ state: "waking", missing }));
+		expect(screen.getByTestId("env-banner")).toHaveTextContent(
+			"供应端 local 的版本太旧",
+		);
+		expect(screen.getByRole("button", { name: "立即重试" })).toBeEnabled();
+		unmount();
+		setup(
+			orb({
+				state: "waking",
+				missing: { ...missing, reason: "someday", detail: "raw text" },
+			}),
+		);
+		expect(screen.getByTestId("env-banner")).toHaveTextContent("raw text");
 	});
 });

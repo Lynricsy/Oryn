@@ -149,6 +149,9 @@ func (s *Service) keepRunning(ctx context.Context, b db.Box, o db.Orb, now time.
 		slog.Info("boxes: 唤醒", "box", b.ID, "name", b.Name, "state", o.State)
 		return s.orbs.Wake(ctx, o.ID)
 	case orbs.StateFailed:
+		if o.LostAt != nil {
+			return nil // 机器已经不在：等主人重新查找（点启动，或 POST orbs/{id}/resume）
+		}
 		s.mu.Lock()
 		last, tried := s.lastWake[b.ID]
 		if tried && now.Sub(last) < failedRetry {

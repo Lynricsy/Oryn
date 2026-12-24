@@ -53,6 +53,7 @@ var threadErrStatus = map[string]int{
 	threads.CodeBoxStopped:     http.StatusConflict,
 	threads.CodeBoxUnsupported: http.StatusConflict,
 	threads.CodeOrbIsBox:       http.StatusConflict,
+	threads.CodeOrbLost:        http.StatusConflict,
 	// M37：orb 热换（swapOrb / cancelOrbSwap / rollbackOrbSwap 与搬迁期间的互斥）
 	threads.CodeOrbSwapping:       http.StatusConflict,
 	threads.CodeSwapUnsupported:   http.StatusBadRequest,

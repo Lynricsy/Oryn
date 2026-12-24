@@ -315,6 +315,25 @@ docker provider 开启沙箱后，`backend: docker` 的沙箱是一个容器：`
 
 开发环境的 `dev/provider.yaml` 已带 `sandbox: { enabled: true, network: "oryn-sbx", dns: ["1.1.1.1"] }`，先跑一次 `sudo deploy/docker/oryn-sbx-net.sh up`。
 
+### 环境丢失与损坏
+
+provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provider`，否则是 `~/.local/state/oryn-provider`；systemd 单元写了 `StateDirectory=` 就用它）里给每台 orb 记一个文件：它在哪个 Docker 数据目录、是哪个容器。找不到容器时：
+
+- **暂时查不到**：Docker 没有应答、查询超时、数据目录不是原来那个（盘没挂上）、文件还在磁盘上、没有记录。线程显示原因和已经等了多久，每隔 2~60 秒自动再试；恢复后接着跑，消息不丢。
+- **确认不在**：有记录、数据目录就是原来那个、容器和文件都没有。线程显示「这个环境已经找不到了」，不自动新建。provider 没有权限读 Docker 数据目录时，原因里会写明没有检查残留文件；要检查就让它以 root 运行。
+- **容器损坏（`docker ps` 显示 `Dead`）**：先把里面的改动复制到新容器并核对，磁盘至少留出 `repos.min_free_gb`（缺省 2 GB）。放不下就停下等空间，原容器不动；中途重启会接着复制。完成后原容器改名为 `<orb id>-dead-<编号>`，保留 7 天后由 provider 删除，线程页写着名字与期限。需要早点腾出空间时，确认文件齐全后自己 `docker rm`。
+
+不要在 orb 还要用的时候清空 Docker 数据目录或 provider 状态目录。换了数据目录之后，把原来的目录挂回去即可恢复。
+
+**从 0.3.x 升级**：先升级所有 provider，再升级 `orynd`。
+
+1. 旧 provider 不认识这套判断：新 `orynd` 不会让它唤醒就绪过的环境，线程页写着「供应端版本太旧」。先升级 provider 就不会碰到。
+2. 升级 provider 前确认 Docker 正常、`docker ps -a --filter label=oryn-orb=1` 里的容器都在。新 provider 第一次启动时会给它们逐个建记录。
+3. 「旧 `orynd` + 新 provider」这段时间：唤醒、首次创建都照常。环境查不到时，旧 `orynd` 会连试 3 次后把线程标成启动失败；再发消息会再试，不会新建空环境。升级 `orynd` 后点一次「重试」即可接上。
+4. 升级 `orynd` 前等线程都空闲：0.3.4 里还没送出的消息只在内存里，重启就没了（这一版起落库，不再丢）。
+5. 升级前就已经丢失的环境，provider 没有记录可以对照，会显示「没有这个环境的记录」。
+6. 用 `dispatch` 脚本的，按下文脚本契约加上 `ORB_MUST_EXIST`。
+
 ### 升级 orb 镜像（orbd）
 
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
@@ -387,7 +406,9 @@ orb 里的 agent 有 root（镜像给 `user` 配了免密 sudo），应把 orb �
 2. 机器已存在（解冻、开机或已在运行）：恢复运行后，以 orbd 的用户原子写入 `$HOME/.oryn/orb-token`（内容 = `ORYN_ORB_TOKEN`，权限 0600，先写临时文件再 `mv`）；解冻或一直在运行的再向 orbd 发 `SIGHUP`，刚开机启动的不发。
 3. 环境变量 `ORYN_ORB_CA_PEM`：orynd 开启 `orb_tls` 时，这里是 link 用的 CA（PEM），没开时为空。新建机器时把它原样传给 orbd 的环境；orbd 只信这一张 CA，不用系统根证书。
 4. 任务带非空的 `ORB_SNAPSHOT_ID` 时，脚本**必须**在输出里单独打一行 `ORYN_SNAPSHOT_USED=1`（机器确实从快照创建）或 `ORYN_SNAPSHOT_USED=0`（退回了基础镜像），以最后一行为准。控制面按这一行判断快照血统，不信 orb 自报。没有这一行就视为来源未知：这台 orb 不继承快照血统，也不发布任何新快照（快照本身不退役）。所以不打标记的脚本，项目快照最多被复用到 `max_age`，期间不会增量刷新。
-5. 脚本退出码 0 = 成功。脚本在独立进程组中运行，任务超时（5 分钟）时整组被 `SIGKILL`；脚本退出后仍有后代进程占着 stdout / stderr 时，provider 至多再等 5 秒就返回（退出码 0 仍算成功），所以后台启动的 orbd 应把输出重定向到日志文件。
+5. 环境变量 `ORB_MUST_EXIST=1` 表示这台机器一定建过：找不到时**不要新建**，单独打一行 `ORYN_ORB_LOST=1`（确认不在了）或 `ORYN_ORB_UNAVAILABLE=1`（暂时查不到，例如云接口超时），并以非零退出码结束。前者停下等主人处理，后者隔一段时间再试。`0` 表示还没就绪过，不存在就新建。
+   没改过的旧脚本照常能唤醒已有的机器。它在找不到时新建了空机器也不会被当成原来的环境用：orbd 会报告主目录没用过，线程页显示「这个环境已经找不到了」。
+6. 脚本退出码 0 = 成功。脚本在独立进程组中运行，任务超时（5 分钟）时整组被 `SIGKILL`；脚本退出后仍有后代进程占着 stdout / stderr 时，provider 至多再等 5 秒就返回（退出码 0 仍算成功），所以后台启动的 orbd 应把输出重定向到日志文件。
 
 ### 容器能力
 
