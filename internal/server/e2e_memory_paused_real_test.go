@@ -32,7 +32,9 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 		r.rest("POST", "/api/v1/threads", map[string]any{"prompt": prompt, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
 		r.id = created.Thread.ID
 		r.idle()
-		require.Contains(t, asked(), hint, "对照：升级前的 agent 带着记忆")
+		body := asked()
+		require.Contains(t, body, prompt, "对照：看到的是这条线程的请求")
+		require.Contains(t, body, hint, "对照：升级前的 agent 带着记忆")
 		r.rest("GET", "/api/v1/threads/"+r.id, nil, &v, 200)
 		return v
 	}
@@ -76,7 +78,8 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 	r.id = idle.ID
 	say(idle.ID, "没重启前照常发")
 
-	restart := func(id string) {
+	// asked 是各线程共用的最近一次请求：每次发的话都不同，并核对接上的是本线程、没有串到 other
+	restart := func(id, own, other, text string) {
 		t.Helper()
 		var out struct {
 			ThreadIDs []string `json:"threadIds"`
@@ -85,18 +88,19 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 		require.Contains(t, out.ThreadIDs, id)
 		until(id, false, "停掉后不再列出")
 		r.id = id
-		say(id, "重启之后的第一条")
+		say(id, text)
 		body := asked()
 		assert.NotContains(t, body, hint, "新进程没有记忆")
 		assert.NotContains(t, body, `"name":"retain"`)
-		assert.Contains(t, body, "升级前说的话", "对话接得上")
-		assert.Equal(t, 1, strings.Count(body, "重启之后的第一条"), "消息不丢不重")
+		assert.Contains(t, body, own, "对话接得上")
+		assert.NotContains(t, body, other, "是另一条线程的请求")
+		assert.Equal(t, 1, strings.Count(body, text), "消息不丢不重")
 		assert.False(t, listed(id))
 	}
-	restart(idle.ID)
+	restart(idle.ID, "升级前说的话甲", "升级前说的话乙", "甲重启之后的第一条")
 	r.wake(frozen)
 	until(frozen.ID, true, "唤醒后列出")
-	restart(frozen.ID)
+	restart(frozen.ID, "升级前说的话乙", "升级前说的话甲", "乙重启之后的第一条")
 	r.restart()
 	r.id = idle.ID
 	say(idle.ID, "再重启控制面")
