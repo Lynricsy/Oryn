@@ -13914,8 +13914,13 @@ export interface components {
             access: components["schemas"]["ArtifactAccess"];
             /** @description 缺省：新建时为最新版本，更新时不变 */
             version?: number;
-            /** @description 缺省：新建时为 true，更新时不变 */
+            /** @description 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变 */
             follow?: boolean;
+            /**
+             * @description 给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+             *     取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
+             */
+            revision?: string;
             /** @description 确认密钥扫描的命中后仍然发布 */
             acknowledgeFindings?: boolean;
         };
@@ -17138,13 +17143,15 @@ export interface components {
              */
             deliveredAt?: number;
         };
-        /** @description 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
+        /** @description 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
         ComposerDraftClaim: {
             /** Format: int64 */
             rev: number;
             device: string;
             /** @description 发出前是否有尚未保存的修改 */
             edited: boolean;
+            /** @description 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空 */
+            kept?: string;
         };
         ComposerDraftInput: {
             /**
@@ -35296,7 +35303,7 @@ export interface operations {
                     "application/json": components["schemas"]["ArtifactPublicationState"];
                 };
             };
-            /** @description `secrets_found`：扫描有命中且未确认 */
+            /** @description `secrets_found`：扫描有命中且未确认；`publication_changed`：带了 `revision` 而发布设置已改过（只有 `code` 与 `message`） */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -427,7 +427,8 @@ func TestFollowCoalescesAndKeepsManualChange(t *testing.T) {
 	writeHTML(t, e, a.ID, 2, "<h1>v3</h1>")
 	writeHTML(t, e, a.ID, 3, "<h1>v4</h1>")
 	four := 4
-	_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessCode, Version: &four})
+	yes := true
+	_, err = e.s.Publish(ctx, a.ID, PublishParams{Access: AccessCode, Version: &four, Follow: &yes})
 	require.NoError(t, err)
 	close(release)
 	e.s.waitFollow()
