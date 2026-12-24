@@ -1238,4 +1238,78 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		).toBeNull();
 		expect(await sentIds()).toEqual([ORIGINAL.id, NOTES.id]);
 	});
+
+	describe("打码的边界固定写明", () => {
+		const lib = {
+			key: "lib",
+			name: SHOT.name,
+			size: 3,
+			libraryFile: { id: "afl_1", name: SHOT.name, mime: "image/png", size: 3 },
+		} as unknown as SyncedAttachment;
+		const inline: SyncedAttachment = {
+			key: "inline",
+			name: SHOT.name,
+			size: 3,
+			inline: true,
+			local: true,
+			image: {
+				type: "image",
+				data: "AAAA",
+				mimeType: "image/png",
+			} as unknown as SyncedAttachment["image"],
+		};
+		const KINDS: [
+			string,
+			string | undefined,
+			SyncedAttachment,
+			Partial<ComponentProps<typeof Composer>>,
+		][] = [
+			["线程", undefined, SHOT, {}],
+			["助手", "assistant", lib, { coordinator: true }],
+			["Bot", "assistant", inline, { coordinator: true, mainline: true }],
+			["Space", "space", inline, { coordinator: true }],
+		];
+		for (const [label, kind, item, props] of KINDS)
+			for (const history of ["sent", "maybe", "none"] as const)
+				it(`${label}，${history}：选中打码时和完成后都有，查到依据才另加一句`, async () => {
+					if (kind)
+						indexStore.getState().upsertThread({ id: A, kind } as Thread);
+					// 已上传的图读得到内容
+					const rest = globalThis.fetch as (req: Request) => Promise<Response>;
+					vi.stubGlobal("fetch", (req: Request | string) =>
+						typeof req === "string"
+							? Promise.resolve(new Response("png"))
+							: rest(req),
+					);
+					withheld.history = { history, fileKept: false };
+					patchComposerDraft(A, { attachments: [item] });
+					await mount([item], props);
+					await annotate(item.name);
+					const scope = i18n.t("imageAnnotator.scope");
+					expect(screen.getByTestId("annotator-scope")).toHaveTextContent(
+						scope,
+					);
+					await waitFor(() => expect(withheld.asked).toHaveLength(1));
+					await act(async () => undefined);
+					const extra = screen.queryByTestId("annotator-history");
+					// 只有内联内容、来历不明的，没查到依据也按可能发过说
+					const said = history === "none" && item.image ? "maybe" : history;
+					if (said === "none") expect(extra).toBeNull();
+					else
+						expect(extra).toHaveTextContent(
+							i18n.t(`imageAnnotator.history.${said}`),
+						);
+					// 换成别的工具、又没画过打码：与打码无关，不提
+					click(i18n.t("imageAnnotator.tool.arrow"));
+					expect(screen.queryByTestId("annotator-scope")).toBeNull();
+					click(i18n.t("common.cancel"));
+
+					expect(screen.queryByTestId("redacted-scope")).toBeNull();
+					withheld.set(["original"], [`copy:${item.key}`]);
+					await push();
+					expect(await screen.findByTestId("redacted-scope")).toHaveTextContent(
+						scope,
+					);
+				});
+	});
 });

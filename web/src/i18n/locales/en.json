@@ -12136,14 +12136,14 @@
 			"removed": "This message was removed from the queue and wasn't sent. Your edits are kept; the copy goes into the composer when you finish.",
 			"unknown": "This message is no longer queued, and we can't tell whether it was sent. The annotated copy goes into the composer."
 		},
-		"redactedNote": "Once redacted, this send carries only the covered copy; the uncovered original doesn't go with it. Conversation history, queued messages, and other copies in the library or environment aren't changed.",
+		"scope": "Redacting only affects this attachment in what you're about to send. It doesn't remove originals already in the conversation history; those images may still be sent with later requests and when you switch models.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
 		"appendedRedacted": "The draft just switched to another device's version, so the redacted copy was added at the end; the unredacted one doesn't go with this send",
 		"noRedact": "This image was already sent, or isn't in what you're about to send. Redacting can't take it back, so it isn't offered here. Redact images in the composer, before you send them.",
 		"history": {
-			"sent": "This image was already sent or is queued: the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
-			"maybe": "This image may have been sent before. If it was, the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
+			"sent": "This image was already sent or is queued. Redacting can't take that one back.",
+			"maybe": "This image may have been sent before. If it was, redacting can't take that one back.",
 			"fileKept": "The original file is still in the library or environment, and the agent may open it by path.",
 			"of": "{{name}}: {{text}}",
 			"sep": " "
