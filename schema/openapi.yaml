@@ -24335,6 +24335,14 @@ components:
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         updatedAt: { $ref: '#/components/schemas/TimestampMs' }
         unreadable: { type: boolean, description: '为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因' }
+        sentToOrb:
+          type: string
+          enum: [no_address, search, signed]
+          x-enum-varnames: [SecretInOrbNoAddress, SecretInOrbSearch, SecretInOrbSigned]
+          description: |
+            按当前 `models.yml`，这把模型密钥会以环境变量进普通 orb，agent 能读到；经出站代理注入时省略。
+            `no_address` = 没写 `baseUrl`，写上就不再进 orb；`search` = agent 里的搜索地址是固定的，写 `baseUrl` 没有用；
+            `signed` = agent 要用密钥签名或换取令牌。只在全局列表里给出。客户端应容忍未知值。
     SecretList:
       type: object
       required: [secrets]
