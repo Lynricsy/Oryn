@@ -13,7 +13,18 @@ one() { # 名称 pass 正则 [环境…]
 	((c == 0)) && echo "== $name 通过" || { echo "== $name 不通过"; bad=1; }
 }
 restart_files() { cp "$K/zz_rc_restart_test.go.txt" $S/zz_rc_restart_test.go; }
+# 计数放到假服务最前面（原来先鉴权后计数，不带密钥的会漏）
+tap() {
+	cp "$K/zz_rc_tap_test.go.txt" $S/zz_rc_tap_test.go
+	sed -i 's/httptest\.NewServer(http\.HandlerFunc(f\.serve))/rcTap(http.HandlerFunc(f.serve))/; s/u\.srv = httptest\.NewServer(/u.srv = rcTap(/' $S/e2e_m16_test.go
+	[[ $(grep -c 'rcTap(' $S/e2e_m16_test.go) == 2 ]] || { echo "作废：假服务没有换成先计数的"; exit 1; }
+	one tap pass '^TestRCTap$' A=1
+}
+tap
 case $1 in
+count) # 受计数影响的几条，加上反例
+	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files
+	one restart pass '^TestRCRestart$' A=1; one coord pass '^TestRCCoordinators$' A=1; one mark pass '^TestRCMark$' A=1 ;;
 new)
 	export ORYN_REAL_OMP=$PWD/build/core/x64/omp
 	restart_files; cp "$K/zz_rc_ui_test.go.txt" $S/zz_rc_ui_test.go; cp "$K/rc-ui.ts" web/scripts/
@@ -51,7 +62,7 @@ s=s.replace(a,'''	if p := os.Getenv("HEAVY_ORBD"); p != "" {
 '''+a); open(p,'w').write(s)
 P
 	restart_files
-	[[ $1 == oldmark ]] && { one mark-old pass '^TestRCMark$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old; echo "bad=$bad"; exit $bad; }
+	[[ $1 == oldmark ]] && { for x in Restart Mark; do one $x-old pass "^TestRC$x\$" ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old; done; echo "bad=$bad"; exit $bad; }
 	one mark-old pass '^TestRCMark$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one restart-old pass '^TestRCRestart$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one background-old pass '^TestRCBackground$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old

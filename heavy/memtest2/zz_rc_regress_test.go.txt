@@ -43,10 +43,12 @@ func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stac
 		if t.Failed() {
 			return
 		}
-		n := len(hs.take())
+		conns, reqs := rcSeen(t, hs.srv.URL)
+		n := len(reqs)
 		fmt.Printf("RCSTACK %s 记忆服务收到 %d 个请求\n", t.Name(), n)
 		if !active {
-			assert.Zero(t, n, "暂停期间访问了记忆服务")
+			assert.Zero(t, n, "暂停期间访问了记忆服务：%v", reqs)
+			assert.Zero(t, conns, "暂停期间连了记忆服务")
 		}
 		// 自己重启过控制面的用例，新的那个此时已经关掉：只核对上面的请求数
 		if resp, err := http.Get(s.http.URL + "/healthz"); err != nil {

@@ -1,0 +1,84 @@
+package server
+
+// 假服务的计数放在最前面：收到连接、收到请求（不看密钥、路径、方法）都记，之后才交给原来的处理。
+// run.sh 把 newFakeHindsight 与 newFakeUpstream 里的 httptest.NewServer 换成 rcTap。
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type rcTapLog struct {
+	mu    sync.Mutex
+	conns int
+	reqs  []string
+}
+
+var rcTaps sync.Map // 地址 -> *rcTapLog
+
+func rcTap(h http.Handler) *httptest.Server {
+	l := &rcTapLog{}
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		l.mu.Lock()
+		l.reqs = append(l.reqs, fmt.Sprintf("%s %s 密钥=%v 正文%d字节", r.Method, r.URL.Path, r.Header.Get("Authorization") != "", len(body)))
+		l.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		h.ServeHTTP(w, r)
+	}))
+	s.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		if st == http.StateNew {
+			l.mu.Lock()
+			l.conns++
+			l.mu.Unlock()
+		}
+	}
+	s.Start()
+	rcTaps.Store(s.URL, l)
+	return s
+}
+
+// rcSeen 取出并清零一个假服务收到的新连接数与请求。
+func rcSeen(t *testing.T, url string) (int, []string) {
+	t.Helper()
+	v, ok := rcTaps.Load(url)
+	require.True(t, ok, "作废：假服务没有换成先计数的")
+	l := v.(*rcTapLog)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n, r := l.conns, l.reqs
+	l.conns, l.reqs = 0, nil
+	return n, r
+}
+
+// 反例：一条不带密钥、一条路径不对，都必须计数。
+func TestRCTap(t *testing.T) {
+	hs, up := newFakeHindsight(t), newFakeUpstream(t)
+	hs.setKey("k")
+	for name, url := range map[string]string{"假 Hindsight": hs.srv.URL, "假上游": up.srv.URL} {
+		for _, c := range []struct{ path, key string }{{"/v1/default/banks/oryn/stats", ""}, {"/没有这个路径", "Bearer k"}} {
+			req, _ := http.NewRequest("POST", url+c.path, strings.NewReader(`{"x":"合成内容"}`))
+			if c.key != "" {
+				req.Header.Set("Authorization", c.key)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+		}
+		n, reqs := rcSeen(t, url)
+		t.Logf("%s：新连接 %d，请求 %v", name, n, reqs)
+		assert.Len(t, reqs, 2, name)
+		assert.NotZero(t, n, name)
+	}
+	t.Logf("原来的写法只数到：假 Hindsight %d，假上游 %d", len(hs.take()), len(up.calls))
+}

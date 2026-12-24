@@ -136,6 +136,27 @@ type rcEnv struct {
 	t   *testing.T
 	llm *rcLLM
 	hs  *fakeHindsight
+	up  *fakeUpstream
+}
+
+// touched 清零升级前的计数，并确认升级前真的访问过记忆服务。
+func (e *rcEnv) touched() {
+	e.t.Helper()
+	n, r := rcSeen(e.t, e.hs.srv.URL)
+	e.t.Logf("升级前：记忆服务收到连接 %d、请求 %d", n, len(r))
+	require.NotEmpty(e.t, r, "没碰到：升级前没有访问记忆服务")
+	rcSeen(e.t, e.up.srv.URL)
+}
+
+// silent 断言清零之后两个假服务一个连接、一个请求都没收到。
+func (e *rcEnv) silent() {
+	e.t.Helper()
+	for name, url := range map[string]string{"记忆服务": e.hs.srv.URL, "记忆用的模型、嵌入、重排": e.up.srv.URL} {
+		n, r := rcSeen(e.t, url)
+		e.t.Logf("升级后：%s收到连接 %d、请求 %d", name, n, len(r))
+		assert.Zero(e.t, n, "升级之后连了%s", name)
+		assert.Empty(e.t, r, "升级之后访问了%s", name)
+	}
 }
 
 // rcRig 起一套记忆开着的控制面，环境里是真实 omp。extra 追加到 omp 的 config.yml。
@@ -149,7 +170,8 @@ func rcRig(t *testing.T, extra string) *rcEnv {
 	srv := httptest.NewServer(l)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
-	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	e.up = newFakeUpstream(t)
+	m := &m16Env{stack: s, hs: e.hs, up: e.up}
 	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n"+extra, 200)
 	m.stepConfigure(t)
@@ -288,7 +310,7 @@ func TestRCRestart(t *testing.T) {
 	e.until(60*time.Second, "没碰到：没有跑起来", func() bool { return e.llm.get(func() any { return e.llm.begun["run"] }).(int) == 1 })
 	e.say(waiting.ID, "RC-ASK-owner")
 	e.until(60*time.Second, "没碰到：没有等主人回答", func() bool { return e.state(waiting.ID) == "awaiting_input" })
-	e.hs.take()
+	e.touched()
 
 	memoryActive = false
 	e.restart() // 升级
@@ -331,7 +353,7 @@ func TestRCRestart(t *testing.T) {
 		t.Logf("agent 日志 %s：提到 Hindsight %d 行，共 %d 字节", filepath.Base(f), n, len(b))
 		assert.Less(t, n, 100, "刷日志")
 	}
-	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+	e.silent()
 
 	// 点「重启这些会话」：正在跑的、等主人回答的不打断；排队的各执行一次
 	e.say(busy.ID, "RC-SAY-q1")
@@ -390,7 +412,7 @@ func TestRCRestart(t *testing.T) {
 	e.restart()
 	e.prompt(idle.ID, "RC-SAY-last")
 	assert.Nil(t, e.listed(idle.ID), "控制面重启后把新进程标上了")
-	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+	e.silent()
 }
 
 // 主人自己配了别的记忆后端：新程序启动的 agent 不该被标，更不该被「重启这些会话」停掉。
@@ -469,7 +491,8 @@ func TestRCCoordinators(t *testing.T) {
 	srv := httptest.NewServer(l)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
-	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	e.up = newFakeUpstream(t)
+	m := &m16Env{stack: s, hs: e.hs, up: e.up}
 	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	m.stepConfigure(t)
@@ -516,14 +539,14 @@ func TestRCCoordinators(t *testing.T) {
 	memoryActive = false
 	e.restart()
 	time.Sleep(3 * time.Second)
-	e.hs.take()
+	e.touched()
 	for _, k := range []string{"助手", "Bot", "Space"} {
 		e.prompt(ids[k], "RC-SAY-after")
 		assert.Empty(t, mem(), "%s 升级后仍有记忆工具", k)
 		assert.Contains(t, l.body(), "升级前"+k, "%s 对话接不上", k)
 		assert.NotContains(t, e.listed(ids[k]), "memory", k)
 	}
-	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+	e.silent()
 }
 
 // ompOf 找这个会话的 omp 进程；没有时返回 0。
@@ -571,7 +594,7 @@ func TestRCMark(t *testing.T) {
 			first, crashed := e.start("升级前一"), e.start("升级前二")
 			require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
 			time.Sleep(3 * time.Second)
-			require.NotEmpty(t, e.hs.take(), "没碰到：升级前没有访问 Oryn 的记忆服务")
+			e.touched()
 			require.Zero(t, ownHits.Load(), "升级前就连了主人自己的服务")
 			memoryActive = false
 			e.restart()
@@ -635,7 +658,7 @@ func TestRCMark(t *testing.T) {
 			if c.has != rcHint {
 				assert.Zero(t, n, "控制面再重启后误标")
 			}
-			assert.Empty(t, e.hs.take(), "升级之后访问了 Oryn 的记忆服务")
+			e.silent()
 		})
 	}
 }
