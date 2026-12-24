@@ -88,6 +88,9 @@ func (s *Service) botBankHandle(ctx context.Context, shortID string) (*memory.Ba
 	if id == "" {
 		return nil, errInvalid("Bot 短 id 不合法：" + shortID)
 	}
+	if err := s.paused(); err != nil {
+		return nil, err
+	}
 	if !s.Available(ctx) {
 		return nil, ErrBotMemoryUnavailable
 	}

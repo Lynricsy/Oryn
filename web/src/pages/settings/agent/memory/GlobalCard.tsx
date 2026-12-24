@@ -9,6 +9,7 @@ import {
 	useCreateGlobalMemory,
 	useDeleteMemoryDocument,
 	useMemoryDocuments,
+	useMemoryPaused,
 	useUpdateGlobalMemory,
 } from "../../../../api/memory-queries";
 import {
@@ -155,6 +156,7 @@ function GlobalRow({ doc }: { doc: MemoryDocument }): ReactNode {
 	const update = useUpdateGlobalMemory();
 	const del = useDeleteMemoryDocument();
 	const [editing, setEditing] = useState(false);
+	const paused = useMemoryPaused();
 	const content = doc.content ?? doc.preview;
 	return (
 		<ItemRow data-document={doc.id}>
@@ -175,18 +177,20 @@ function GlobalRow({ doc }: { doc: MemoryDocument }): ReactNode {
 			) : (
 				<>
 					<p className="whitespace-pre-wrap break-words text-fg text-sm">
-						{content}
+						{paused ? t("memoryPage.paused.noContent") : content}
 					</p>
 					<ItemMeta
 						actions={
 							<>
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => setEditing(true)}
-								>
-									{t("common.edit")}
-								</Button>
+								{!paused && (
+									<Button
+										size="sm"
+										variant="ghost"
+										onClick={() => setEditing(true)}
+									>
+										{t("common.edit")}
+									</Button>
+								)}
 								<ConfirmButton
 									label={t("common.delete")}
 									confirmLabel={t("memoryPage.browse.deleteConfirm")}

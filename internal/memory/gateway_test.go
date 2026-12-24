@@ -50,15 +50,15 @@ func (f *gwFake) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	auth := r.Header.Get("Authorization")
-	if f.key == "" || auth != "Bearer "+f.key {
-		http.Error(w, `{"detail":"Authentication failed: Invalid API key"}`, http.StatusUnauthorized)
-		return
-	}
 	c := gwCall{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, auth: auth}
 	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &c.body)
 	}
 	f.calls = append(f.calls, c)
+	if f.key == "" || auth != "Bearer "+f.key {
+		http.Error(w, `{"detail":"Authentication failed: Invalid API key"}`, http.StatusUnauthorized)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	const root = "/v1/default/banks/oryn"
 	enc := json.NewEncoder(w)

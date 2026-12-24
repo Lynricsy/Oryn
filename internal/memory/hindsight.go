@@ -31,6 +31,8 @@ type Hindsight struct {
 	http *http.Client
 	// scrub 遮掉请求与应答里的密钥（见 scrub.go）；nil 时不处理。
 	scrub func(ctx context.Context, raw []byte) ([]byte, error)
+	// paused 为真时一个请求都不发（见 paused.go）。
+	paused bool
 }
 
 // plain 返回不脱敏的客户端：只用于不含记忆内容的端点（版本、就绪、统计、任务计数），读不到密钥库时状态页仍能用。
@@ -88,8 +90,13 @@ func (h *Hindsight) NewRequest(ctx context.Context, method, path string, body io
 	return req, nil
 }
 
-// Do 发送请求。
-func (h *Hindsight) Do(req *http.Request) (*http.Response, error) { return h.http.Do(req) }
+// Do 发送请求；记忆暂停时返回 ErrPaused。
+func (h *Hindsight) Do(req *http.Request) (*http.Response, error) {
+	if h.paused {
+		return nil, ErrPaused
+	}
+	return h.http.Do(req)
+}
 
 // call 发送 JSON 请求并把 2xx 应答解进 out（out 为 nil 时丢弃）；非 2xx 返回 *HTTPError。
 func (h *Hindsight) call(ctx context.Context, method, path string, in, out any) error {

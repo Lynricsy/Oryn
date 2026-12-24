@@ -116,7 +116,7 @@ func (s *Service) Curate(ctx context.Context) (apigen.OwnerMemoryCuration, error
 	err := s.curate(ctx, now, &cur, &chs)
 	s.record(ctx, actorOf(ctx, ByDaily), chs...)
 	if err != nil {
-		if errors.Is(err, errUnavailable) {
+		if errors.Is(err, errUnavailable) || s.paused() != nil {
 			return cur, err
 		}
 		msg := err.Error()

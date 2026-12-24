@@ -379,6 +379,41 @@ func (q *Queries) ListAllMemoryDocumentIDsByProject(ctx context.Context, project
 	return items, nil
 }
 
+const listAllMemoryTombstones = `-- name: ListAllMemoryTombstones :many
+SELECT document_id, project_id, attempts, next_attempt_at, last_error, created_at, bank FROM memory_tombstones ORDER BY created_at, document_id
+`
+
+func (q *Queries) ListAllMemoryTombstones(ctx context.Context) ([]MemoryTombstone, error) {
+	rows, err := q.db.QueryContext(ctx, listAllMemoryTombstones)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemoryTombstone{}
+	for rows.Next() {
+		var i MemoryTombstone
+		if err := rows.Scan(
+			&i.DocumentID,
+			&i.ProjectID,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.Bank,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDueMemoryStaleModels = `-- name: ListDueMemoryStaleModels :many
 SELECT m.model_id, m.project_id, m.refresh_op, m.attempts, m.next_attempt_at, m.last_error, m.created_at, m.token, m.bank FROM memory_stale_models m
 WHERE m.next_attempt_at <= ?1 AND NOT EXISTS (SELECT 1 FROM memory_stale_holds h WHERE h.model_id = m.model_id)
@@ -470,6 +505,46 @@ type ListGlobalMemoryDocumentsParams struct {
 
 func (q *Queries) ListGlobalMemoryDocuments(ctx context.Context, arg ListGlobalMemoryDocumentsParams) ([]MemoryDocument, error) {
 	rows, err := q.db.QueryContext(ctx, listGlobalMemoryDocuments, arg.Off, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemoryDocument{}
+	for rows.Next() {
+		var i MemoryDocument
+		if err := rows.Scan(
+			&i.DocumentID,
+			&i.ProjectID,
+			&i.ThreadID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLocalMemoryDocuments = `-- name: ListLocalMemoryDocuments :many
+SELECT document_id, project_id, thread_id, created_at, updated_at FROM memory_documents WHERE project_id IS ?1 AND (?1 IS NOT NULL OR thread_id IS NULL)
+ORDER BY updated_at DESC, document_id LIMIT ?3 OFFSET ?2
+`
+
+type ListLocalMemoryDocumentsParams struct {
+	ProjectID *string `json:"projectId"`
+	Off       int64   `json:"off"`
+	Lim       int64   `json:"lim"`
+}
+
+func (q *Queries) ListLocalMemoryDocuments(ctx context.Context, arg ListLocalMemoryDocumentsParams) ([]MemoryDocument, error) {
+	rows, err := q.db.QueryContext(ctx, listLocalMemoryDocuments, arg.ProjectID, arg.Off, arg.Lim)
 	if err != nil {
 		return nil, err
 	}

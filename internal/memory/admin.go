@@ -331,6 +331,9 @@ func (s *Service) ListDocuments(ctx context.Context, projectID *string, global b
 		limit = 30
 	}
 	offset = max(offset, 0)
+	if s.Paused() != nil {
+		return s.listLocalDocuments(ctx, projectID, offset, limit)
+	}
 	c, err := s.admin(ctx)
 	if err != nil {
 		return apigen.MemoryDocumentList{}, err
@@ -382,6 +385,24 @@ func (s *Service) ListDocuments(ctx context.Context, projectID *string, global b
 			item.ThreadTitle = s.threadTitle(ctx, row.ThreadID, titles)
 		}
 		out.Items = append(out.Items, item)
+	}
+	return out, nil
+}
+
+// listLocalDocuments 只按本地登记列出 document，不带内容：记忆暂停时用，主人仍能逐条删除。
+func (s *Service) listLocalDocuments(ctx context.Context, projectID *string, offset, limit int) (apigen.MemoryDocumentList, error) {
+	rows, err := s.cfg.Q.ListLocalMemoryDocuments(ctx, db.ListLocalMemoryDocumentsParams{ProjectID: projectID, Lim: int64(limit + 1), Off: int64(offset)})
+	if err != nil {
+		return apigen.MemoryDocumentList{}, err
+	}
+	out := apigen.MemoryDocumentList{Items: make([]apigen.MemoryDocument, 0, len(rows))}
+	if len(rows) > limit {
+		rows, out.HasMore = rows[:limit], true
+	}
+	titles := map[string]*string{}
+	for _, r := range rows {
+		out.Items = append(out.Items, apigen.MemoryDocument{ID: r.DocumentID, ProjectID: r.ProjectID, ThreadID: r.ThreadID,
+			ThreadTitle: s.threadTitle(ctx, r.ThreadID, titles), CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt})
 	}
 	return out, nil
 }
@@ -440,7 +461,19 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 
 // DeleteDocument 删除一个 document（连同派生记忆），并让它所在范围的 mental model 在全量刷新前对 orb 隐藏（R19）。
 // 归属先查 memory_documents，查不到再看 Hindsight 里的标签；两边都没有时 404。标记失败时不删除。
+// 记忆暂停时只登记，恢复后再删。
 func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
+	if s.Paused() != nil {
+		row, err := s.cfg.Q.GetMemoryDocument(ctx, docID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound("记忆不存在")
+		}
+		if err != nil {
+			return err
+		}
+		_, _, err = s.deleteDocuments(ctx, []tombstoneTarget{{id: docID, projectID: row.ProjectID}}, false)
+		return err
+	}
 	c, err := s.admin(ctx)
 	if err != nil {
 		return err
@@ -955,6 +988,9 @@ func (s *Service) OpenExport(ctx context.Context, id string) (ExportArchive, err
 // （documentId 为 `mental-model-refresh:<模型 id>`）：它们在列表里说明遗忘尚未彻底完成。
 func (s *Service) ListPendingDeletes(ctx context.Context) (apigen.MemoryPendingDeleteList, error) {
 	rows, err := s.cfg.Q.ListMemoryTombstones(ctx, BankID)
+	if s.Paused() != nil { // 助手记忆的也列出来：暂停时只有这里看得到
+		rows, err = s.cfg.Q.ListAllMemoryTombstones(ctx)
+	}
 	if err != nil {
 		return apigen.MemoryPendingDeleteList{}, err
 	}

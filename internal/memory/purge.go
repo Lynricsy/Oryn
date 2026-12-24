@@ -54,6 +54,9 @@ func (t tombstoneTarget) bankID() string {
 
 // tombstone 把条目写进重试队列；已在队列里的只更新原因与下次时间（cause 为 errToDelete 时保持原样）。用不受调用方超时影响的 context 落库。
 func (s *Service) tombstone(ctx context.Context, t tombstoneTarget, cause error) error {
+	if errors.Is(cause, ErrPaused) {
+		cause = errPausedDelete
+	}
 	msg := truncate(cause.Error(), 500)
 	ctx = context.WithoutCancel(ctx)
 	now := s.cfg.Now()
@@ -268,6 +271,9 @@ func (c adminClient) deleteOwnedModel(ctx context.Context, t tombstoneTarget) er
 // mental model 标为待刷新（标记失败时本轮不删），删除成功后提交全量刷新。各 bank 分开处理。未配置时不重试、不计次数。
 // 返回本轮成功的条数。
 func (s *Service) RetryTombstones(ctx context.Context) (int, error) {
+	if s.Paused() != nil { // 恢复后再删，不计次数
+		return 0, nil
+	}
 	if _, err := s.Client(ctx); err != nil {
 		if errors.Is(err, ErrNotConfigured) {
 			return 0, nil

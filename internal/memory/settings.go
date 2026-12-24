@@ -77,7 +77,7 @@ func plainHTTPAllowed(host string) bool {
 
 // Settings 返回连接设置与全局开关。
 func (s *Service) Settings(ctx context.Context) (apigen.MemorySettings, error) {
-	st, err := s.loadSettings(ctx)
+	st, err := s.storedSettings(ctx)
 	if err != nil {
 		return apigen.MemorySettings{}, err
 	}
@@ -124,7 +124,7 @@ func (s *Service) restartIfChanged(ctx context.Context, before, after bool, proj
 
 // ListProjects 返回全部未归档项目的记忆开关；没有单独设置的项目取全局总开关。
 func (s *Service) ListProjects(ctx context.Context) (apigen.MemoryProjectList, error) {
-	st, err := s.loadSettings(ctx)
+	st, err := s.storedSettings(ctx)
 	if err != nil {
 		return apigen.MemoryProjectList{}, err
 	}

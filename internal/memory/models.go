@@ -377,6 +377,9 @@ func (s *Service) checkReembed(ctx context.Context, reembed bool) error {
 	if !reembed {
 		return &Error{Status: http.StatusConflict, Code: "embed_locked", Message: "bank 已有记忆，嵌入模型与维度只读；按 docs/deploy.md「换嵌入模型」停机后带 reembed 修改"}
 	}
+	if err := s.Paused(); err != nil { // 看不出 Hindsight 停没停
+		return err
+	}
 	h, err := s.clientFor(st)
 	if errors.Is(err, ErrNotConfigured) {
 		return nil

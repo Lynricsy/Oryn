@@ -75,28 +75,35 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 	const tone = STATE_TONE[s.state];
 	return (
 		<div data-memory-state={s.state} className="contents">
-			{s.state !== "ok" && (
-				<Callout
-					tone={tone === "ok" ? "neutral" : tone}
-					title={t(`memoryPage.state.${s.state}.title`)}
-				>
-					<p>{t(`memoryPage.state.${s.state}.action`)}</p>
-					{s.error && (
-						<p className="mt-1 break-words">
-							{t("memoryPage.status.detail", { detail: s.error })}
-						</p>
-					)}
-					{s.state === "suspect_empty" && (
-						<a
-							href={MEMORY_DEPLOY_DOC_URL}
-							target="_blank"
-							rel="noopener"
-							className="mt-1 inline-block text-accent-ink underline"
-						>
-							{t("memoryPage.status.deployDoc")}
-						</a>
-					)}
+			{s.hold === "paused" ? (
+				<Callout tone="warn" title={t("memoryPage.paused.title")}>
+					<p>{t("memoryPage.paused.body")}</p>
+					<p className="mt-1">{t("memoryPage.paused.agents")}</p>
 				</Callout>
+			) : (
+				s.state !== "ok" && (
+					<Callout
+						tone={tone === "ok" ? "neutral" : tone}
+						title={t(`memoryPage.state.${s.state}.title`)}
+					>
+						<p>{t(`memoryPage.state.${s.state}.action`)}</p>
+						{s.error && (
+							<p className="mt-1 break-words">
+								{t("memoryPage.status.detail", { detail: s.error })}
+							</p>
+						)}
+						{s.state === "suspect_empty" && (
+							<a
+								href={MEMORY_DEPLOY_DOC_URL}
+								target="_blank"
+								rel="noopener"
+								className="mt-1 inline-block text-accent-ink underline"
+							>
+								{t("memoryPage.status.deployDoc")}
+							</a>
+						)}
+					</Callout>
+				)
 			)}
 			{s.hold === "secrets" && (
 				<Callout tone="err" title={t("memoryPage.status.holdSecrets")}>
@@ -177,17 +184,21 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 					trailing={<Value>{s.candidates}</Value>}
 				/>
 				<GroupRow
-					title={t("memoryPage.status.pendingDeletes")}
+					title={t(
+						s.hold === "paused"
+							? "memoryPage.status.pendingPaused"
+							: "memoryPage.status.pendingDeletes",
+					)}
 					trailing={<Value>{s.pendingDeletes}</Value>}
 				/>
 			</GroupList>
-			{s.pendingDeletes > 0 && <PendingDeletes />}
+			{s.pendingDeletes > 0 && <PendingDeletes paused={s.hold === "paused"} />}
 		</div>
 	);
 }
 
-/** 删除失败、等待重试的 document（项目删除、按线程遗忘、单个删除失败都会进这里）。 */
-function PendingDeletes(): ReactNode {
+/** 删除失败、等待重试的 document（项目删除、按线程遗忘、单个删除失败都会进这里）。记忆暂停时不会重试，只说明恢复后删除。 */
+function PendingDeletes({ paused }: { paused: boolean }): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemoryPendingDeletes(true);
 	if (q.isPending) return <Spinner />;
@@ -196,7 +207,13 @@ function PendingDeletes(): ReactNode {
 	if (items.length === 0) return null;
 	return (
 		<>
-			<GroupNote>{t("memoryPage.status.pendingHint")}</GroupNote>
+			<GroupNote>
+				{t(
+					paused
+						? "memoryPage.status.pendingPausedHint"
+						: "memoryPage.status.pendingHint",
+				)}
+			</GroupNote>
 			<GroupList>
 				{items.map((d) => (
 					<ItemRow key={d.documentId}>
@@ -206,19 +223,21 @@ function PendingDeletes(): ReactNode {
 						>
 							{d.documentId}
 						</code>
-						<ItemMeta>
-							<span>
-								{t("memoryPage.status.pendingMeta", {
-									n: d.attempts,
-									when: formatRelative(secToMs(d.nextAttemptAt)),
-								})}
-							</span>
-							{d.lastError && (
-								<span className="break-words">
-									{t("memoryPage.status.detail", { detail: d.lastError })}
+						{!paused && (
+							<ItemMeta>
+								<span>
+									{t("memoryPage.status.pendingMeta", {
+										n: d.attempts,
+										when: formatRelative(secToMs(d.nextAttemptAt)),
+									})}
 								</span>
-							)}
-						</ItemMeta>
+								{d.lastError && (
+									<span className="break-words">
+										{t("memoryPage.status.detail", { detail: d.lastError })}
+									</span>
+								)}
+							</ItemMeta>
+						)}
 					</ItemRow>
 				))}
 			</GroupList>

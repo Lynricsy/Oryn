@@ -17845,9 +17845,10 @@ components:
           type: string
           description: |
             记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-            （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
-          enum: [disabled, secrets]
-          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets]
+            （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
+            会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+          enum: [disabled, secrets, paused]
+          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets, MemoryHoldPaused]
         pendingTasks: { type: integer, format: int64, description: bank `oryn` 里排队的后台任务数（含暂停期间推迟的） }
         failedTasks: { type: integer, format: int64, description: bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         heldBatches: { type: integer, format: int64, description: 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略 }
