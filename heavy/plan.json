@@ -1,17 +1,18 @@
 {
-  "ref": "e89b70b5cec1f22800b6e9c554ab41804329bdf9",
+  "ref": "8ffbebcb1cf23041b2ddad491d89cf8ba41eb474",
   "shards": [
     {
-      "name": "alone",
-      "run": "bash $HEAVY/order/run.sh gateway",
-      "rounds": 10,
-      "minutes": 60
+      "name": "late-new",
+      "run": "bash $HEAVY/order/run.sh ts-late",
+      "rounds": 5,
+      "minutes": 30
     },
     {
-      "name": "suite",
-      "run": "bash $HEAVY/order/run.sh gateway-suite",
-      "rounds": 1,
-      "minutes": 60
+      "name": "late-old",
+      "run": "bash $HEAVY/order/run.sh ts-late 1",
+      "rounds": 2,
+      "minutes": 30,
+      "expectFail": "Not equal"
     }
   ]
 }
