@@ -33,6 +33,12 @@ const (
 	fcConsoleTailBytes = 4 << 10
 )
 
+// Recoverer 是驱动可选实现的启动还原：收拾上一个 provider 进程中途被杀时留下的状态，在认领任务之前调用一次。
+// 只在前任确定已经结束时调用（持有实例锁，或控制面已接受 hello），否则会打断它正在做的事。
+type Recoverer interface {
+	Recover(ctx context.Context)
+}
+
 // Housekeeper 是驱动可选实现的后台维护：`oryn provider run` 在 provider 运行期间以 goroutine 调用，ctx 结束即返回。
 type Housekeeper interface {
 	Housekeep(ctx context.Context)

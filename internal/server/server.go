@@ -665,6 +665,11 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
 		}
 	})
+	s.Threads.SetResizeNotify(func(ctx context.Context, threadID, body string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindInput, body); err != nil {
+			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
+		}
+	})
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)

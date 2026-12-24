@@ -46,6 +46,7 @@ var sockToCtl = map[string]struct {
 	orbsock.MethodScheduleEnable: {apigen.MethodScheduleEnable, decodeAs[apigen.LinkCtlScheduleEnableParams], 0},
 	orbsock.MethodFollowAdd:      {apigen.MethodFollowAdd, decodeAs[apigen.LinkCtlFollowAddParams], 0},
 	orbsock.MethodTodoList:       {apigen.MethodTodoList, decodeAs[apigen.LinkCtlTodoListParams], 0},
+	orbsock.MethodOrbResize:      {apigen.MethodOrbResize, decodeAs[apigen.LinkCtlOrbResizeParams], 0},
 	orbsock.MethodTodoAdd:        {apigen.MethodTodoAdd, decodeAs[apigen.LinkCtlTodoAddParams], 0},
 	orbsock.MethodTodoEdit:       {apigen.MethodTodoEdit, decodeAs[apigen.LinkCtlTodoEditParams], 0},
 	orbsock.MethodTodoRemove:     {apigen.MethodTodoRemove, decodeAs[apigen.LinkCtlTodoRemoveParams], 0},

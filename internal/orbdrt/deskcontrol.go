@@ -187,7 +187,7 @@ func (d *desktop) takeControl() {
 	}
 	steer := d.takeLocked(time.Now())
 	d.unlockAndEmit()
-	d.steer(steer, steerUserTook)
+	d.r.steer(steer, steerUserTook)
 }
 
 // takeLocked 登记用户接管（已接管时只续期）：刷新续期时间、持有代际与自动交还计时器，返回新接管时要 steer 的线程
@@ -227,7 +227,7 @@ func (d *desktop) releaseControl(auto bool) {
 	if auto {
 		msg = steerAutoReleased
 	}
-	d.steer(steer, msg)
+	d.r.steer(steer, msg)
 }
 
 // releaseLocked 清除用户控制并停掉计时器，返回要 steer 的线程。调用方持有 mu。
@@ -300,7 +300,7 @@ func (d *desktop) controlTimerFired(gen int) {
 	d.log.Info("desktop control released automatically", "viewers", c.viewers)
 	steer := d.releaseLocked()
 	d.unlockAndEmit()
-	d.steer(steer, steerAutoReleased)
+	d.r.steer(steer, steerAutoReleased)
 }
 
 // viewerJoin / viewerLeft 由 desk 流在对接 Xvnc 前后调用。观看者数只在 screens[] 里上报（单屏 orb 的快照不变）。
@@ -582,25 +582,34 @@ func (d *desktop) finishObserveLocked(before apigen.OrbDesktopControl) {
 var steerSeq atomic.Uint64
 
 // steer 向各线程当前的 omp 进程写一条 steer 命令（id 带 orbd 前缀，应答由 readStdout 在本地吞掉）。
-func (d *desktop) steer(threadIDs []string, msg string) {
+func (r *Runtime) steer(threadIDs []string, msg string) {
 	for _, id := range threadIDs {
-		d.r.threadsMu.Lock()
-		t := d.r.threads[id]
-		d.r.threadsMu.Unlock()
-		if t == nil {
-			continue
-		}
-		t.mu.Lock()
-		p := t.proc
-		t.mu.Unlock()
-		if p == nil || !p.isReady() {
+		p := r.readyAgent(id)
+		if p == nil {
 			continue
 		}
 		frame, _ := json.Marshal(map[string]string{
 			"type": "steer", "id": fmt.Sprintf("%sdesk-%d", initIDPrefix, steerSeq.Add(1)), "message": msg,
 		})
 		if err := p.w.WriteRaw(frame); err != nil {
-			d.log.Debug("steer agent failed", "thread", id, "err", err)
+			r.log.Debug("steer agent failed", "thread", id, "err", err)
 		}
 	}
+}
+
+// readyAgent 返回线程当前就绪的 omp 进程；没有时为 nil。
+func (r *Runtime) readyAgent(threadID string) *proc {
+	r.threadsMu.Lock()
+	t := r.threads[threadID]
+	r.threadsMu.Unlock()
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	p := t.proc
+	t.mu.Unlock()
+	if p == nil || !p.isReady() {
+		return nil
+	}
+	return p
 }

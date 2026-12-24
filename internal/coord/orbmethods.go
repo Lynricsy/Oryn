@@ -49,6 +49,7 @@ func (s *Service) registerOrbMethods(handle func(method string, fn orbs.RequestF
 	handle(string(apigen.MethodScheduleEnable), s.onScheduleEnable)
 	handle(string(apigen.MethodLibraryPut), s.onLibraryPut)
 	handle(string(apigen.MethodFollowAdd), s.onFollowAdd)
+	handle(string(apigen.MethodOrbResize), s.onOrbResize)
 	handle(string(apigen.MethodTodoList), s.onTodoList)
 	handle(string(apigen.MethodTodoAdd), s.onTodoAdd)
 	handle(string(apigen.MethodTodoEdit), s.onTodoEdit)
