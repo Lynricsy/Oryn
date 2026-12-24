@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,10 +115,13 @@ func TestFullStackLateLinkDown(t *testing.T) {
 // 怎样重启。真实 Core 与 fakeomp 正忙时都会拒收没写明排在后面的 prompt。
 func backlog(t *testing.T, s *stack, th threadView, template bool, restart string) {
 	pause := func(mode apigen.PauseMode, state apigen.OrbState) {
+		// 上一种情形的几条可能在 orb 还没报完唤醒时就执行完了
+		s.waitOrb(th.OrbID, func(o apigen.Orb) bool { return o.State == apigen.OrbStateReady }, "ready")
 		s.rest("POST", "/api/v1/orbs/"+th.OrbID+"/pause", apigen.OrbPauseRequest{Mode: mode}, nil, 202)
 		s.waitOrb(th.OrbID, func(o apigen.Orb) bool { return o.State == state }, string(state))
 	}
 	var want []string
+	refused := 0 // 明确退回的条数：给了失败应答，没有执行
 	for _, c := range []struct {
 		name string
 		make func()
@@ -151,24 +155,28 @@ func backlog(t *testing.T, s *stack, th threadView, template bool, restart strin
 		case "突然被杀":
 			s.kill()
 		default:
-			for range 4 {
-				select {
-				case got := <-replies:
-					assert.Contains(t, got, `"success":true`)
-				case <-time.After(60 * time.Second):
-					t.Fatal("等不到应答")
+			require.Eventually(t, func() bool { return len(replies) == 4 }, 60*time.Second, 50*time.Millisecond, "等不到应答")
+		}
+		// 连接刚断开、控制面还没收尾的几毫秒里发的会当场拒收（ptd_01MAMQM2AHBS2MGZV02JZSC1KV）：发送方收到了失败应答才算
+		// 明确退回，单独报出来，其余几条仍要按序各执行一次。
+		settle := func() bool {
+			for len(replies) > 0 {
+				if got := <-replies; !strings.Contains(got, `"success":true`) {
+					m, _, _ := strings.Cut(got, " ")
+					want = slices.DeleteFunc(want, func(w string) bool { return w == m })
+					refused++
+					t.Errorf("明确退回，没有执行：%s", got)
 				}
 			}
-		}
-		assert.Eventually(t, func() bool {
 			return len(userTexts(t, s, th.ID, "back-")) >= len(want)
-		}, 60*time.Second, 50*time.Millisecond, "%s：有消息没执行，还给主人的有 %v", c.name, copies(t, s, th.ID))
+		}
+		assert.Eventually(t, settle, 60*time.Second, 50*time.Millisecond, "%s：有消息没执行，也没有退回", c.name)
 		s.waitThread(th.ID, 60*time.Second, func(v threadView) bool { return v.State == "idle" })
 		assert.Equal(t, want, userTexts(t, s, th.ID, "back-"), c.name)
 		assert.Empty(t, copies(t, s, th.ID), "%s：还给主人的", c.name)
 		if t.Failed() {
 			logSends(t, s, th.ID)
-			t.FailNow()
+			t.Fatalf("明确退回 %d 条，还给主人的 %v", refused, copies(t, s, th.ID))
 		}
 	}
 }
