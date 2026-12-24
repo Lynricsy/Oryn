@@ -14,6 +14,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -308,7 +309,7 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 	nowMs := now.UnixMilli()
 	var fp *fireParams
 	var threadID string
-	advanced := false
+	advanced, held, heldName := false, false, ""
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		sc, err := q.GetSchedule(ctx, id)
 		if err != nil {
@@ -338,12 +339,31 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 		if adv.NextRunAt == nil {
 			adv.Enabled, adv.PausedReason = false, new(pausedDone)
 		}
-		status, reason, archived, err := decide(ctx, q, sc)
+		status, reason, archived, err := s.decide(ctx, q, sc)
 		if err != nil {
 			return err
 		}
 		if archived {
 			adv.Enabled, adv.PausedReason, adv.NextRunAt = false, new(pausedArchived), nil
+		}
+		if reason == reasonMissing {
+			last, err := q.ListScheduleRuns(ctx, db.ListScheduleRunsParams{ScheduleID: id, Limit: 1})
+			if err != nil {
+				return err
+			}
+			again := len(last) > 0 && deref(last[0].Error) == reasonMissing
+			if held = !again; held {
+				heldName = sc.Name
+			}
+			if sc.Kind == KindOnce {
+				// 只此一次的不作废，等机器回来
+				adv.Enabled, adv.PausedReason, adv.NextRunAt = true, nil, new(nowMs+missingRetry.Milliseconds())
+				if again {
+					advanced, threadID = true, ""
+					return q.AdvanceSchedule(ctx, db.AdvanceScheduleParams{ID: id, NextRunAt: adv.NextRunAt, LastRunAt: sc.LastRunAt,
+						RunCount: sc.RunCount, Enabled: true, UpdatedAt: nowMs})
+				}
+			}
 		}
 		if err := q.AdvanceSchedule(ctx, adv); err != nil {
 			return err
@@ -368,6 +388,9 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 		s.th.Publish(ctx, threadID)
 	}
 	s.notifyChanged(id)
+	if held {
+		s.post(ctx, threadID, "", fmt.Sprintf("Schedule %q is on hold: the environment of its thread cannot be found", displayName(heldName)))
+	}
 	if fp != nil {
 		s.start(ctx, *fp)
 	}
@@ -375,7 +398,7 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 }
 
 // decide 判定一次运行是投递（pending）还是跳过；archived 为真表示目标已归档、定时应停用。
-func decide(ctx context.Context, q *db.Queries, sc db.Schedule) (status, reason string, archived bool, err error) {
+func (s *Service) decide(ctx context.Context, q *db.Queries, sc db.Schedule) (status, reason string, archived bool, err error) {
 	if sc.Mode == ModeThread {
 		t, err := q.GetThread(ctx, deref(sc.ThreadID))
 		if err != nil {
@@ -383,6 +406,14 @@ func decide(ctx context.Context, q *db.Queries, sc db.Schedule) (status, reason 
 		}
 		if t.ArchivedAt != nil {
 			return runSkipped, "thread_archived", true, nil
+		}
+		m, err := machineMissing(ctx, q, t)
+		if err != nil {
+			return "", "", false, err
+		}
+		// 刚查不到的照常投递、排队等它回来；等过了投递时限仍没有的才跳过
+		if m != nil && (m.Kind == apigen.OrbMissingKindLost || s.cfg.Now().UnixMilli()-m.Since > s.cfg.DeliverTimeout.Milliseconds()) {
+			return runSkipped, reasonMissing, false, nil
 		}
 		n, err := q.CountOpenScheduleRuns(ctx, db.CountOpenScheduleRunsParams{ScheduleID: sc.ID, IncludeNeedsInput: true})
 		if err != nil {
@@ -414,6 +445,23 @@ func decide(ctx context.Context, q *db.Queries, sc db.Schedule) (status, reason 
 		return runSkipped, "overlap", false, nil
 	}
 	return runPending, "", false, nil
+}
+
+// reasonMissing 是线程所在 orb 的机器不见了（orbs.Missing）时跳过的原因：不投递、不计失败，机器回来后照常触发。
+const reasonMissing = "environment_missing"
+
+// missingRetry 是一次性定时因机器不见了没能运行时，隔多久再看一次。
+const missingRetry = 10 * time.Minute
+
+func machineMissing(ctx context.Context, q *db.Queries, t db.Thread) (*apigen.OrbMissing, error) {
+	if t.OrbID == nil {
+		return nil, nil
+	}
+	o, err := q.GetOrb(ctx, *t.OrbID)
+	if err != nil {
+		return nil, err
+	}
+	return orbs.Missing(ctx, q, o)
 }
 
 func insertRun(ctx context.Context, q *db.Queries, sc db.Schedule, trigger string, scheduledFor, missed, nowMs int64, status, reason string, payload *string) (string, error) {
@@ -449,7 +497,7 @@ func (s *Service) RunNow(ctx context.Context, id string) (apigen.ScheduleRun, er
 		if err != nil {
 			return err
 		}
-		status, reason, archived, err := decide(ctx, q, sc)
+		status, reason, archived, err := s.decide(ctx, q, sc)
 		if err != nil {
 			return err
 		}
@@ -458,6 +506,8 @@ func (s *Service) RunNow(ctx context.Context, id string) (apigen.ScheduleRun, er
 			return errf(CodeThreadArchived, "the thread is archived")
 		case archived:
 			return invalid("the project is archived")
+		case reason == reasonMissing:
+			return errf(threads.CodeOrbLost, "the environment of this thread cannot be found")
 		case status != runPending:
 			return errf(CodeScheduleBusy, "the previous run has not finished (%s)", reason)
 		}
@@ -552,6 +602,17 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 // deliveryFailed 记一次投递失败（同步错误 / 应答出错 / 超时 / 未开始就失败的回合）：运行 failed、通知、计入失败次数。
 func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, runID, reason string) {
 	reason = truncate(reason, maxRunError)
+	if s.missing(ctx, sc) {
+		reason = reasonMissing
+		if sc.Kind == KindOnce {
+			// 只此一次的不作废，等机器回来
+			now := s.cfg.Now()
+			if err := s.st.Q.AdvanceSchedule(ctx, db.AdvanceScheduleParams{ID: sc.ID, NextRunAt: new(now.Add(missingRetry).UnixMilli()),
+				LastRunAt: sc.LastRunAt, RunCount: sc.RunCount, Enabled: true, UpdatedAt: now.UnixMilli()}); err != nil {
+				slog.Warn("schedule: 保留一次性定时失败", "schedule", sc.ID, "err", err)
+			}
+		}
+	}
 	s.finishRun(ctx, sc.ID, runID, runFailed, reason)
 	s.post(ctx, threadID, "", fmt.Sprintf("Scheduled run %q could not be delivered: %s", displayName(sc.Name), reason))
 	s.countFailure(ctx, sc.ID)
@@ -605,6 +666,15 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 	s.retain(ctx, sc)
 }
 
+func (s *Service) orbMissing(ctx context.Context, orbID string) (bool, error) {
+	o, err := s.st.Q.GetOrb(ctx, orbID)
+	if err != nil {
+		return false, err
+	}
+	m, err := orbs.Missing(ctx, s.st.Q, o)
+	return m != nil, err
+}
+
 // retain 是 new_thread 的保留策略：最近 keep_last 个未归档线程之外，静止（idle / error）且未置顶的自动归档；
 // 只被该运行线程用到的 orb 一并删除，别的线程（哪怕已归档，例如从它「共用 orb」分叉出的线程）还在用就保留。从不删除线程。
 func (s *Service) retain(ctx context.Context, sc db.Schedule) {
@@ -620,6 +690,17 @@ func (s *Service) retain(ctx context.Context, sc db.Schedule) {
 	for _, r := range rows[keep:] {
 		if r.Pinned || (r.State != string(apigen.ThreadStateIdle) && r.State != string(apigen.ThreadStateError)) {
 			continue
+		}
+		if r.OrbID != nil {
+			// 机器不见了或暂时查不到的 orb 不自动删，线程也留着：找到之后主人还能取回里面的文件，下一轮再照常回收
+			missing, err := s.orbMissing(ctx, *r.OrbID)
+			if err != nil {
+				slog.Warn("schedule: 读取运行线程的 orb 失败", "schedule", sc.ID, "orb", *r.OrbID, "err", err)
+				continue
+			}
+			if missing {
+				continue
+			}
 		}
 		if err := s.th.Archive(ctx, r.ID); err != nil {
 			slog.Warn("schedule: 自动归档失败", "schedule", sc.ID, "thread", r.ID, "err", err)
@@ -974,6 +1055,9 @@ func (s *Service) countFailure(ctx context.Context, scheduleID string) {
 	if err != nil {
 		return
 	}
+	if s.missing(ctx, sc) {
+		return // 不是任务本身的失败：之后的触发由 decide 拦下并通知
+	}
 	failures := sc.Failures + 1
 	if failures < int64(s.cfg.MaxFailures) || !sc.Enabled {
 		if err := s.st.Q.SetScheduleFailures(ctx, db.SetScheduleFailuresParams{ID: scheduleID, Failures: failures}); err != nil {
@@ -995,6 +1079,22 @@ func (s *Service) countFailure(ctx context.Context, scheduleID string) {
 	}
 	s.post(ctx, threadID, title, fmt.Sprintf("Schedule %q was paused after %d consecutive failures", displayName(sc.Name), failures))
 	s.changed(ctx, scheduleID, threadID)
+}
+
+// missing 报告定时所在线程的机器是否不见了。
+func (s *Service) missing(ctx context.Context, sc db.Schedule) bool {
+	if sc.ThreadID == nil {
+		return false
+	}
+	t, err := s.st.Q.GetThread(ctx, *sc.ThreadID)
+	if err != nil {
+		return false
+	}
+	m, err := machineMissing(ctx, s.st.Q, t)
+	if err != nil {
+		slog.Warn("schedule: 读取环境状态失败", "schedule", sc.ID, "err", err)
+	}
+	return m != nil
 }
 
 func (s *Service) post(ctx context.Context, threadID, title, body string) {

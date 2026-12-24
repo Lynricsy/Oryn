@@ -70,11 +70,18 @@ func (d *Dispatch) baseImageID() string {
 
 // Env 返回任务的 dispatch 环境变量（不含进程继承的环境）。
 // ORB_SNAPSHOT_OPTIONAL=1 时，ORB_SNAPSHOT_ID 对应的快照不存在应退回 ORB_IMAGE 启动（不算失败）；0 时应失败。
+// ORB_MUST_EXIST=1 时这台机器一定建过：找不到就不要新建，按 LostMarker / UnavailableMarker 报告（旧控制面下发的任务为空）。
 // ORYN_ORB_CA_PEM 是 orb link 的 TLS CA（PEM，可能为空），脚本须原样作为同名环境变量交给机器内的 orbd。
 func (d *Dispatch) Env(j Job) []string {
 	var image, snap, typ, token, url, caPEM string
-	optional := "0"
+	optional, exists := "0", ""
 	if s := j.Spawn; s != nil {
+		if s.MustExist != nil {
+			exists = "0"
+			if *s.MustExist {
+				exists = "1"
+			}
+		}
 		image, typ, token, url = s.Image, s.Type, s.Env.OrynOrbToken, s.Env.OrynURL
 		if s.SnapshotID != nil {
 			snap = *s.SnapshotID
@@ -98,6 +105,7 @@ func (d *Dispatch) Env(j Job) []string {
 		"ORB_IMAGE=" + image,
 		"ORB_SNAPSHOT_ID=" + snap,
 		"ORB_SNAPSHOT_OPTIONAL=" + optional,
+		"ORB_MUST_EXIST=" + exists,
 		"ORB_TYPE=" + typ,
 		"ORB_PAUSE_MODE=" + j.PauseMode,
 		"ORYN_ORB_TOKEN=" + token,
@@ -110,12 +118,19 @@ func (d *Dispatch) Env(j Job) []string {
 // 整行为 `ORYN_SNAPSHOT_USED=1` 或 `ORYN_SNAPSHOT_USED=0`，多行时以最后一行为准；没有这一行即「未知」，不上报 snapshotUsed。
 const SnapshotUsedMarker = "ORYN_SNAPSHOT_USED="
 
-// markerScanner 把输出原样转给 w，同时逐行找 SnapshotUsedMarker。只缓存当前行的前 maxLine 字节（更长的行不可能是标记）。
+// LostMarker 与 UnavailableMarker 是脚本报告「机器不见了」的整行：确认不在了，或者暂时查不到。脚本以非零退出码结束时才看。
+const (
+	LostMarker        = "ORYN_ORB_LOST=1"
+	UnavailableMarker = "ORYN_ORB_UNAVAILABLE=1"
+)
+
+// markerScanner 把输出原样转给 w，同时逐行找这些标记。只缓存当前行的前 maxLine 字节（更长的行不可能是标记）。
 type markerScanner struct {
 	w       io.Writer
 	line    []byte
 	long    bool
 	used    *bool
+	gone    apigen.JobErrorCode
 	maxLine int
 }
 
@@ -141,6 +156,10 @@ func (m *markerScanner) flush() {
 			m.used = new(true)
 		case SnapshotUsedMarker + "0":
 			m.used = new(false)
+		case LostMarker:
+			m.gone = apigen.OrbLost
+		case UnavailableMarker:
+			m.gone = apigen.OrbUnavailable
 		}
 	}
 	m.line, m.long = m.line[:0], false
@@ -172,6 +191,14 @@ func (d *Dispatch) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobR
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("dispatch %s: %w（%v）", j.Op, ctx.Err(), err)
+		}
+		scan.flush()
+		switch {
+		case j.Op != "spawn":
+		case scan.gone == apigen.OrbLost:
+			return nil, lost(reasonMissing, "the dispatch script reports that %s no longer exists", j.OrbID)
+		case scan.gone == apigen.OrbUnavailable:
+			return nil, unavailable(reasonRuntimeDown, "the dispatch script cannot reach %s for now", j.OrbID)
 		}
 		return nil, fmt.Errorf("dispatch %s: %w", j.Op, err)
 	}

@@ -383,8 +383,12 @@ const RUN_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
  * 有专门文案的运行原因（`ScheduleRun.error` 里的固定码，不是故障）：显示文案、不标红。
  * 其余（创建线程失败、回合出错等）原文显示。键是服务端给的任意串，用 Map 免得撞上对象原型上的名字。
  */
-const RUN_REASON = new Map<string, "schedule.runError.gate">([
+const RUN_REASON = new Map<
+	string,
+	"schedule.runError.gate" | "schedule.runError.environmentMissing"
+>([
 	["gate", "schedule.runError.gate"],
+	["environment_missing", "schedule.runError.environmentMissing"],
 ]);
 
 /** 有专门文案的失败（固定码）：标红显示人话，不显示码本身。同上用 Map。 */

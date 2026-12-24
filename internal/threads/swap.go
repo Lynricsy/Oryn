@@ -94,6 +94,9 @@ var (
 	swapQuiescePoll = 2 * time.Second
 	// swapPoll 是等目标 orb 就绪的复查间隔。
 	swapPoll = time.Second
+	// swapMissingWait 是目标 orb 一直「暂时查不到」时搬迁等多久：够 Docker 重启或磁盘停顿过去；再久就结束搬迁，把暂持的
+	// 输入还给原来的 orb。
+	swapMissingWait = 5 * time.Minute
 	// swapRetainInterval 是 retainSweep 的周期。
 	swapRetainInterval = 30 * time.Second
 )
@@ -1052,6 +1055,14 @@ func (s *Service) waitSwapTarget(ctx context.Context, op db.SwapOp, to string) e
 					return swapFail(SwapFailCreate, "waking orb %s failed: %w", to, err)
 				}
 				woke = true
+			}
+		default:
+			m, err := orbs.Missing(ctx, s.st.Q, o)
+			if err != nil {
+				return err
+			}
+			if m != nil && s.now()-m.Since >= swapMissingWait.Milliseconds() {
+				return swapFail(SwapFailCreate, "the target orb %s could not be reached: %s: %s", to, m.Reason, m.Detail)
 			}
 		}
 		if err := s.swapStillAt(ctx, op.ID, op.Stage); err != nil {

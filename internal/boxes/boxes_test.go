@@ -93,7 +93,8 @@ func (f *fakeOrbs) Delete(ctx context.Context, id string) error {
 	return f.st.Q.SetOrbState(ctx, db.SetOrbStateParams{State: orbs.StateDeleting, StateChangedAt: 2, ID: id})
 }
 
-func (f *fakeOrbs) Wake(_ context.Context, id string) error { f.rec("wake", id); return nil }
+func (f *fakeOrbs) Wake(_ context.Context, id string) error    { f.rec("wake", id); return nil }
+func (f *fakeOrbs) Recheck(_ context.Context, id string) error { f.rec("recheck", id); return nil }
 func (f *fakeOrbs) Pause(_ context.Context, id, mode string) error {
 	f.rec("pause-"+mode, id)
 	return nil

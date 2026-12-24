@@ -325,7 +325,8 @@
 			"dir_not_served": "Directory unavailable: it isn't an absolute path on that machine, or the runner doesn't allow it",
 			"invalid_params": "The agent was started with invalid parameters",
 			"agent_start_timeout": "The agent timed out while starting",
-			"agent_start_failed": "The agent couldn't start"
+			"agent_start_failed": "The agent couldn't start",
+			"machine_lost": "The original environment can't be found"
 		}
 	},
 	"attention": {
@@ -820,6 +821,8 @@
 		"title_other": "{{count}} messages haven't been sent yet and will still be sent",
 		"kept_one": "{{count}} message is kept. Press Retry to send it",
 		"kept_other": "{{count}} messages are kept. Press Retry to send them in order",
+		"lost_one": "{{count}} message is kept and will be sent once the environment is back",
+		"lost_other": "{{count}} messages are kept and will be sent in order once the environment is back",
 		"dispatched": "[from the assistant]",
 		"noText": "(attachments only)",
 		"more_one": "and {{count}} more",
@@ -2586,6 +2589,7 @@
 		"box_exists": "A box with this name already exists. Pick another name.",
 		"box_limit": "You already have 16 boxes. Delete one before creating another.",
 		"box_stopped": "This box is stopped. Start it on the Boxes page first.",
+		"orb_lost": "This environment can't be found. Look for it again on the thread page.",
 		"box_not_ready": "The box isn't ready yet. Wait until it's running, then try again.",
 		"box_unsupported": "This box runs an older orbd without box support. Recreate the box to update it.",
 		"orb_is_box": "This orb is a box. Manage it from the Boxes page.",
@@ -4642,6 +4646,35 @@
 		}
 	},
 	"envBanner": {
+		"lost": "This environment can't be found",
+		"lostHint": "Still here: the conversation, code you pushed, and messages not yet sent. Gone: unpushed commits and changes, and other files in the environment. Oryn won't switch to an empty environment on its own.",
+		"lookAgain": "Look again",
+		"unavailable": "Can't reach this environment right now",
+		"unavailableHint": "Waiting for {{time}} and still retrying automatically. Work continues once it's back, and no messages are lost.",
+		"retryNow": "Retry now",
+		"rescued": "Environment recovered from a damaged container",
+		"rescuedHint": "Its files were copied to a new container. The original, {{container}}, is kept until {{time}} and then deleted. If a file is missing, copy it out with docker cp on the Docker host before then.",
+		"missing": {
+			"runtime_unreachable": "Docker on the environment's host isn't responding.",
+			"status_timeout": "Checking the environment timed out. The host may be busy.",
+			"store_mismatch": "Docker is using a different data directory from the one this environment was in. A disk may not be mounted.",
+			"store_unverified": "Docker doesn't have this environment, but Oryn can't confirm that its data directory is still the same one.",
+			"not_recorded": "This host has no record of the environment. It may have been reinstalled, or its configuration may point elsewhere.",
+			"files_remain": "Docker says the environment doesn't exist, but its files are still on disk.",
+			"removing": "Docker is removing this container.",
+			"rescuing": "The container is damaged. Its files are being copied to a new one.",
+			"rescue_no_space": "The container is damaged and there isn't enough disk space to copy its files. The original is untouched; copying continues once space is freed.",
+			"state_unreadable": "The host's record of this environment can't be read.",
+			"interrupted": "The provider was interrupted while starting the environment.",
+			"provider_outdated": "Provider {{detail}} is too old: it would create an empty environment when it can't find this one, so it wasn't asked to start it. Update the provider first.",
+			"provider_offline": "Provider {{detail}} is offline.",
+			"missing": "Confirmed: neither the container nor its files are on the host.",
+			"missing_files_unknown": "The host has no container for this environment. Leftover files weren't checked because Oryn can't read Docker's data directory.",
+			"dead_empty": "The container is damaged and its files have already been deleted.",
+			"dead_unreadable": "The container is damaged and its files can't be copied out. The original container is kept.",
+			"disk_only": "The disk is still there, but the information needed to start it is missing. The disk is untouched.",
+			"replaced": "The machine that connected is a new, empty one, not the original environment. If you manage environments with a custom script, make sure it doesn't create a machine when ORB_MUST_EXIST=1."
+		},
 		"reclaimSoon": "This environment will be saved and released from {{time}}; send a message to restore it afterwards",
 		"reclaimSoonHint": "Using this thread postpones it. Your home directory and the system software you installed are saved; running programs stop and caches are rebuilt when needed. If something can't be saved, the environment is kept.",
 		"saved": "Environment saved. Send a message to restore it",
@@ -8643,6 +8676,7 @@
 			"skipped": "Skipped"
 		},
 		"runError": {
+			"environmentMissing": "The thread's environment can't be found, so this run was skipped. Runs continue once it's back",
 			"gate": "Gate: nothing to do",
 			"githubAgentRequired": "GitHub Agent account unavailable: webhook-triggered runs use only the Agent account and never fall back to yours. Connect the Agent account and try again."
 		},
