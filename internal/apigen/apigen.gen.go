@@ -1933,28 +1933,28 @@ func (e CoordinatorSandboxNetwork) Valid() bool {
 
 // Defines values for CreateThreadRequestStartMode.
 const (
-	Goal       CreateThreadRequestStartMode = "goal"
-	GuidedGoal CreateThreadRequestStartMode = "guided-goal"
-	Loop       CreateThreadRequestStartMode = "loop"
-	Plan       CreateThreadRequestStartMode = "plan"
-	Precise    CreateThreadRequestStartMode = "precise"
-	Vibe       CreateThreadRequestStartMode = "vibe"
+	CreateThreadRequestStartModeGoal       CreateThreadRequestStartMode = "goal"
+	CreateThreadRequestStartModeGuidedGoal CreateThreadRequestStartMode = "guided-goal"
+	CreateThreadRequestStartModeLoop       CreateThreadRequestStartMode = "loop"
+	CreateThreadRequestStartModePlan       CreateThreadRequestStartMode = "plan"
+	CreateThreadRequestStartModePrecise    CreateThreadRequestStartMode = "precise"
+	CreateThreadRequestStartModeVibe       CreateThreadRequestStartMode = "vibe"
 )
 
 // Valid indicates whether the value is a known member of the CreateThreadRequestStartMode enum.
 func (e CreateThreadRequestStartMode) Valid() bool {
 	switch e {
-	case Goal:
+	case CreateThreadRequestStartModeGoal:
 		return true
-	case GuidedGoal:
+	case CreateThreadRequestStartModeGuidedGoal:
 		return true
-	case Loop:
+	case CreateThreadRequestStartModeLoop:
 		return true
-	case Plan:
+	case CreateThreadRequestStartModePlan:
 		return true
-	case Precise:
+	case CreateThreadRequestStartModePrecise:
 		return true
-	case Vibe:
+	case CreateThreadRequestStartModeVibe:
 		return true
 	default:
 		return false
@@ -5672,6 +5672,24 @@ func (e RoomMessageKind) Valid() bool {
 	}
 }
 
+// Defines values for RunningTurnContinues.
+const (
+	RunningTurnContinuesGoal RunningTurnContinues = "goal"
+	RunningTurnContinuesLoop RunningTurnContinues = "loop"
+)
+
+// Valid indicates whether the value is a known member of the RunningTurnContinues enum.
+func (e RunningTurnContinues) Valid() bool {
+	switch e {
+	case RunningTurnContinuesGoal:
+		return true
+	case RunningTurnContinuesLoop:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SandboxBackend.
 const (
 	SandboxBackendDocker SandboxBackend = "docker"
@@ -7187,6 +7205,21 @@ func (e WsClientRoomWatchType) Valid() bool {
 	}
 }
 
+// Defines values for WsClientStopConfirmType.
+const (
+	StopConfirm WsClientStopConfirmType = "stop.confirm"
+)
+
+// Valid indicates whether the value is a known member of the WsClientStopConfirmType enum.
+func (e WsClientStopConfirmType) Valid() bool {
+	switch e {
+	case StopConfirm:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsClientSubType.
 const (
 	Sub WsClientSubType = "sub"
@@ -7376,6 +7409,21 @@ const (
 func (e WsServerAgentStatusType) Valid() bool {
 	switch e {
 	case WsServerAgentStatusTypeAgentStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WsServerAgentTurnType.
+const (
+	WsServerAgentTurnTypeAgentTurn WsServerAgentTurnType = "agent.turn"
+)
+
+// Valid indicates whether the value is a known member of the WsServerAgentTurnType enum.
+func (e WsServerAgentTurnType) Valid() bool {
+	switch e {
+	case WsServerAgentTurnTypeAgentTurn:
 		return true
 	default:
 		return false
@@ -8045,6 +8093,21 @@ func (e WsServerSSHChangedType) Valid() bool {
 	}
 }
 
+// Defines values for WsServerStopTicketType.
+const (
+	StopTicket WsServerStopTicketType = "stop.ticket"
+)
+
+// Valid indicates whether the value is a known member of the WsServerStopTicketType enum.
+func (e WsServerStopTicketType) Valid() bool {
+	switch e {
+	case StopTicket:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WsServerTermLaggedType.
 const (
 	TermLagged WsServerTermLaggedType = "term.lagged"
@@ -8676,6 +8739,10 @@ type AgentLiveState struct {
 
 	// Subagents 各子 agent 最新的 `subagent_lifecycle` / `subagent_progress` 帧
 	Subagents []OmpFrame `json:"subagents"`
+
+	// Turn 线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
+	// 回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
+	Turn *RunningTurn `json:"turn,omitempty"`
 
 	// Waiting 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略
 	Waiting []WaitingMessage `json:"waiting,omitempty"`
@@ -20845,6 +20912,23 @@ type RunnerList struct {
 	Runners []Runner `json:"runners"`
 }
 
+// RunningTurn 线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
+// 回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
+type RunningTurn struct {
+	// Continues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+	Continues *RunningTurnContinues `json:"continues,omitempty"`
+	ID        string                `json:"id"`
+
+	// Text 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空
+	Text string `json:"text"`
+
+	// Verifiable agent 能否在中止的那一刻核对回合。为假时停止要用户当场确认（`stop.confirm`）
+	Verifiable bool `json:"verifiable"`
+}
+
+// RunningTurnContinues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+type RunningTurnContinues string
+
 // SQLiteColumn defines model for SQLiteColumn.
 type SQLiteColumn struct {
 	Name    string `json:"name"`
@@ -23409,6 +23493,25 @@ type WsClientRoomWatch struct {
 // WsClientRoomWatchType defines model for WsClientRoomWatch.Type.
 type WsClientRoomWatchType string
 
+// WsClientStopConfirm 用户当场确认「仍然停止」一个 agent 不能核对的回合（停止被 `stop_unverifiable` 拒绝之后）。回合没变时回 `stop.ticket`，
+// 随后在同一条连接上发带 `orynForce` 的中止命令；回合已经变了回 `turn_changed` / `turn_ended`，要重新询问用户。
+type WsClientStopConfirm struct {
+	// ID 客户端侧请求 id（仅在本连接内唯一）
+	ID string `json:"id"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// Turn 用户确认时看到的回合标识（`RunningTurn.id`）
+	Turn string                  `json:"turn"`
+	Type WsClientStopConfirmType `json:"type"`
+}
+
+// WsClientStopConfirmType defines model for WsClientStopConfirm.Type.
+type WsClientStopConfirmType string
+
 // WsClientSub defines model for WsClientSub.
 type WsClientSub struct {
 	// AfterSeq 客户端已有条目的可续传游标（最近一条 `entries` 消息的 `lastSeq`）；缺省 0 = 全量
@@ -23626,6 +23729,22 @@ type WsServerAgentStatus struct {
 
 // WsServerAgentStatusType defines model for WsServerAgentStatus.Type.
 type WsServerAgentStatusType string
+
+// WsServerAgentTurn 线程当前的回合变了（快照 `agent.turn` 的增量）；省略 `turn` 表示没有回合在跑
+type WsServerAgentTurn struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+
+	// Turn 线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
+	// 回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
+	Turn *RunningTurn          `json:"turn,omitempty"`
+	Type WsServerAgentTurnType `json:"type"`
+}
+
+// WsServerAgentTurnType defines model for WsServerAgentTurn.Type.
+type WsServerAgentTurnType string
 
 // WsServerAgentWaiting 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）
 type WsServerAgentWaiting struct {
@@ -24134,6 +24253,22 @@ type WsServerSSHChanged struct {
 
 // WsServerSSHChangedType defines model for WsServerSSHChanged.Type.
 type WsServerSSHChangedType string
+
+// WsServerStopTicket 对 `stop.confirm` 的应答。`ticket` 只在这条连接上有效、只能用一次，`expiresInMs` 毫秒后作废
+type WsServerStopTicket struct {
+	ExpiresInMs int    `json:"expiresInMs"`
+	ID          string `json:"id"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID               `json:"threadId"`
+	Ticket   string                 `json:"ticket"`
+	Type     WsServerStopTicketType `json:"type"`
+}
+
+// WsServerStopTicketType defines model for WsServerStopTicket.Type.
+type WsServerStopTicketType string
 
 // WsServerTermLagged 该线程的 `terminal_output` 有丢失（本连接待发超过阈值，或 orbd 帧缓冲溢出后的 `terminal.gap`）：
 // 客户端应以 `terminal_list` + `terminal_snapshot` 重同步，并重新 `term.watch{on:true}`。
@@ -27493,6 +27628,40 @@ func (t *WsClientMessage) MergeWsClientUIResponse(v WsClientUIResponse) error {
 	return err
 }
 
+// AsWsClientStopConfirm returns the union data inside the WsClientMessage as a WsClientStopConfirm
+func (t WsClientMessage) AsWsClientStopConfirm() (WsClientStopConfirm, error) {
+	var body WsClientStopConfirm
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsClientStopConfirm overwrites any union data inside the WsClientMessage as the provided WsClientStopConfirm
+func (t *WsClientMessage) FromWsClientStopConfirm(v WsClientStopConfirm) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"stop.confirm"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsClientStopConfirm performs a merge with any union data inside the WsClientMessage, using the provided WsClientStopConfirm
+func (t *WsClientMessage) MergeWsClientStopConfirm(v WsClientStopConfirm) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"stop.confirm"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsWsClientPing returns the union data inside the WsClientMessage as a WsClientPing
 func (t WsClientMessage) AsWsClientPing() (WsClientPing, error) {
 	var body WsClientPing
@@ -27727,6 +27896,8 @@ func (t WsClientMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsClientRoomUnwatch()
 	case "room.watch":
 		return t.AsWsClientRoomWatch()
+	case "stop.confirm":
+		return t.AsWsClientStopConfirm()
 	case "sub":
 		return t.AsWsClientSub()
 	case "term.watch":
@@ -28468,6 +28639,74 @@ func (t *WsServerMessage) MergeWsServerAgentStatus(v WsServerAgentStatus) error 
 		return err
 	}
 	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.status"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerAgentTurn returns the union data inside the WsServerMessage as a WsServerAgentTurn
+func (t WsServerMessage) AsWsServerAgentTurn() (WsServerAgentTurn, error) {
+	var body WsServerAgentTurn
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerAgentTurn overwrites any union data inside the WsServerMessage as the provided WsServerAgentTurn
+func (t *WsServerMessage) FromWsServerAgentTurn(v WsServerAgentTurn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.turn"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerAgentTurn performs a merge with any union data inside the WsServerMessage, using the provided WsServerAgentTurn
+func (t *WsServerMessage) MergeWsServerAgentTurn(v WsServerAgentTurn) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"agent.turn"}`))
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsWsServerStopTicket returns the union data inside the WsServerMessage as a WsServerStopTicket
+func (t WsServerMessage) AsWsServerStopTicket() (WsServerStopTicket, error) {
+	var body WsServerStopTicket
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromWsServerStopTicket overwrites any union data inside the WsServerMessage as the provided WsServerStopTicket
+func (t *WsServerMessage) FromWsServerStopTicket(v WsServerStopTicket) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"stop.ticket"}`))
+	t.union = b
+	return err
+}
+
+// MergeWsServerStopTicket performs a merge with any union data inside the WsServerMessage, using the provided WsServerStopTicket
+func (t *WsServerMessage) MergeWsServerStopTicket(v WsServerStopTicket) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	b, err = runtime.JSONMerge(b, []byte(`{"type":"stop.ticket"}`))
 	if err != nil {
 		return err
 	}
@@ -29751,6 +29990,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 	switch discriminator {
 	case "agent.status":
 		return t.AsWsServerAgentStatus()
+	case "agent.turn":
+		return t.AsWsServerAgentTurn()
 	case "agent.waiting":
 		return t.AsWsServerAgentWaiting()
 	case "artifact.activity":
@@ -29833,6 +30074,8 @@ func (t WsServerMessage) ValueByDiscriminator() (interface{}, error) {
 		return t.AsWsServerSpaceNotesChanged()
 	case "ssh.changed":
 		return t.AsWsServerSSHChanged()
+	case "stop.ticket":
+		return t.AsWsServerStopTicket()
 	case "term.lagged":
 		return t.AsWsServerTermLagged()
 	case "term.resized":

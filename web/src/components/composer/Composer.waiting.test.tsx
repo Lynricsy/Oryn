@@ -47,14 +47,20 @@ const wait = (...keys: string[]) =>
 			.getState()
 			.patchLocal({ waiting: keys.map((k) => msg(k, k.startsWith("auto"))) });
 	});
-const mount = () =>
-	render(
+const turn = (id: string | null) => {
+	const current = id === null ? null : { id, text: id, verifiable: true };
+	return { turn: { current, since: 0, prior: current } };
+};
+const mount = () => {
+	getThreadStore(A).getState().patchLocal(turn(null));
+	return render(
 		<QueryClientProvider client={new QueryClient()}>
 			<MemoryRouter>
 				<Composer threadId={A} />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
+};
 const stop = () =>
 	screen.findByRole("button", { name: i18n.t("waiting.stop") });
 const toasts = () =>
@@ -122,7 +128,9 @@ it("有回合在跑：停止按钮停回合，排着的单独列出、可以取�
 	mount();
 	wait("a");
 	act(() => {
-		getThreadStore(A).getState().patchLocal({ running: true });
+		getThreadStore(A)
+			.getState()
+			.patchLocal({ running: true, ...turn("T1") });
 	});
 	await screen.findByTestId("waiting-bar");
 	expect(
@@ -134,7 +142,9 @@ it("有回合在跑：停止按钮停回合，排着的单独列出、可以取�
 	expect(cmd).toHaveBeenCalledWith("abort");
 	expect(returnWaiting).not.toHaveBeenCalled();
 	act(() => {
-		getThreadStore(A).getState().patchLocal({ running: false });
+		getThreadStore(A)
+			.getState()
+			.patchLocal({ running: false, ...turn(null) });
 	});
 	await stop();
 	const box = screen.getByRole("textbox", { name: i18n.t("composer.label") });

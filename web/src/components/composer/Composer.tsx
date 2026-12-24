@@ -118,6 +118,12 @@ import {
 } from "../../state/composer-sync";
 import { flushDraftSaves, hasUnsavedDrafts } from "../../state/draft-saves";
 import {
+	stopRun,
+	useAutoContinuing,
+	useContinuesSoon,
+	useStopping,
+} from "../../state/stop-run";
+import {
 	addOptimisticQueue,
 	agentQueryable,
 	getThreadStore,
@@ -252,7 +258,11 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
-	// 没有回合在跑、但有消息排着没送出：停止就是取回它们
+	const stopping = useStopping(threadId);
+	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
+	const continuesSoon = useContinuesSoon(threadId) && !busy;
+	const stoppable = useAutoContinuing(threadId) || busy;
+	// 没有回合在跑、也没有自动续跑，但有消息排着没送出：停止就是取回它们
 	const canReturn = useCanReturn(threadId);
 	const returning = useReturning(threadId);
 	const commands = useThread(threadId, (s) => s.commands);
@@ -1155,7 +1165,22 @@ export const Composer = memo(function Composer({
 		// 引导按普通消息发
 		const restoring =
 			getThreadStore(threadId).getState().thread?.workspace !== undefined;
-		const sendMode: SendMode = restoring && mode === "steer" ? "prompt" : mode;
+		// 「中断并发送」只在有回合可中断时才中断；搬迁、恢复期间与空闲时按普通消息发
+		const sendMode: SendMode =
+			(restoring && mode === "steer") ||
+			(mode === "abort_and_prompt" &&
+				(restoring ||
+					swapping ||
+					!isThreadBusy(getThreadStore(threadId).getState())))
+				? "prompt"
+				: mode;
+		/** 发出普通消息；「中断并发送」没有中断成时返回假（已告诉用户，消息没有发出，留在输入框）。 */
+		const deliver = async (frame: OmpCommand, timeout?: number) => {
+			if (frame.type === "abort_and_prompt")
+				return (await stopRun(threadId, frame, timeout)) !== undefined;
+			await realtime.cmd(threadId, frame, timeout);
+			return true;
+		};
 		// 引导 / 排队 / 暂存：发送后立即在输入框上方排队条中可见、清空输入区；服务端广播权威 `queue_update`（暂存的是
 		// 搬完下发）后自动无缝接管，发送失败则撤回乐观项并放回草稿。
 		const sendQueued = async (
@@ -1244,7 +1269,7 @@ export const Composer = memo(function Composer({
 						!sent.artifactSelection &&
 						hasQueuedMessages(threadId)
 					) {
-						await realtime.cmd(threadId, { type: "abort_and_deliver_queue" });
+						await stopRun(threadId, { type: "abort_and_deliver_queue" });
 					}
 					return;
 				}
@@ -1278,8 +1303,7 @@ export const Composer = memo(function Composer({
 					);
 					return;
 				}
-				await realtime.cmd(threadId, frame, sendTimeout());
-				resetIfUnchanged(sent, true);
+				if (await deliver(frame, sendTimeout())) resetIfUnchanged(sent, true);
 				return;
 			}
 			if (
@@ -1406,8 +1430,7 @@ export const Composer = memo(function Composer({
 			// 在 reset 清空附件之前定下时限。agent 没就绪时消息已由服务端落库、就绪后照样下发，唤醒再慢也不当成失败放回来
 			const timeout = sendTimeout(bubble && SWAP_HOLD_TIMEOUT_MS);
 			if (bubble === undefined) {
-				await realtime.cmd(threadId, frame, timeout);
-				resetIfUnchanged(sent, true);
+				if (await deliver(frame, timeout)) resetIfUnchanged(sent, true);
 				return;
 			}
 			reset(sent);
@@ -1415,7 +1438,10 @@ export const Composer = memo(function Composer({
 			if (getComposerDraft(threadId).inFlight === marker)
 				patchComposerDraft(threadId, { inFlight: null });
 			try {
-				await realtime.cmd(threadId, frame, timeout);
+				if (!(await deliver(frame, timeout))) {
+					removePendingPrompts(threadId, [bubble]);
+					restoreDraft(sent);
+				}
 			} catch (e) {
 				removePendingPrompts(threadId, [bubble]);
 				if (!keptElsewhere(e)) restoreDraft(sent);
@@ -1556,7 +1582,7 @@ export const Composer = memo(function Composer({
 		}
 		const decision = composerKeyAction(
 			e.nativeEvent,
-			busy || (canReturn && e.key === "Escape"),
+			busy || ((stoppable || canReturn) && e.key === "Escape"),
 			escAt.current,
 			Date.now(),
 			text.trim() === "",
@@ -1570,9 +1596,10 @@ export const Composer = memo(function Composer({
 					return;
 				}
 				if (hasQueuedMessages(threadId)) {
-					void realtime
-						.cmd(threadId, { type: "abort_and_restore_queue" })
-						.then(async (res) => {
+					void stopRun(threadId, { type: "abort_and_restore_queue" }).then(
+						async (stopped) => {
+							if (!stopped) return;
+							const res = stopped.data;
 							// 按回退的规则拆：附件块还原成附件，随消息发送的内联图片一并放回
 							const { texts, items } = await splitRestoredDrafts(
 								threadId,
@@ -1587,12 +1614,10 @@ export const Composer = memo(function Composer({
 								setText(cur.trim() ? `${restored}\n${cur}` : restored);
 							}
 							addRestoredAttachments(threadId, items);
-						})
-						.catch(() =>
-							realtime.cmd(threadId, { type: "abort" }).catch(() => undefined),
-						);
+						},
+					);
 				} else {
-					void realtime.cmd(threadId, { type: "abort" }).catch(() => undefined);
+					void stopRun(threadId, { type: "abort" });
 				}
 				return;
 			}
@@ -1651,15 +1676,13 @@ export const Composer = memo(function Composer({
 	);
 	const sendKeys = (
 		<>
-			{busy && !canReturn && (
+			{stoppable && !canReturn && (
 				<IconButton
 					icon="stop"
-					label={t("composer.abort")}
-					onClick={() =>
-						void realtime
-							.cmd(threadId, { type: "abort" })
-							.catch(() => undefined)
-					}
+					label={t(stopping ? "stopRun.stopping" : "composer.abort")}
+					aria-busy={stopping}
+					className={stopping ? "animate-pulse" : undefined}
+					onClick={() => void stopRun(threadId, { type: "abort" })}
 				/>
 			)}
 			{canReturn && (
@@ -1998,6 +2021,12 @@ export const Composer = memo(function Composer({
 						<ContextReadout threadId={threadId} drafting={text !== ""} />
 					)}
 					{!coordinator && <ModeStatus threadId={threadId} />}
+					{/* 放页脚而不放停止旁边：每一轮开始它都会消失，不能让停止按钮跟着移位、点空 */}
+					{continuesSoon && (
+						<span role="status" className="truncate text-muted">
+							{t("stopRun.continuesSoon")}
+						</span>
+					)}
 					<span className="flex-1" />
 					{predicted.cycle && (
 						<span

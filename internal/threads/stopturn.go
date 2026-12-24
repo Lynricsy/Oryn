@@ -71,7 +71,10 @@ func noteOriginLocked(t *thread, typ string, p *pendingCmd) {
 	case originAuto:
 		kind = StoppedBySystem
 	}
-	t.addStopLocked(Stopper{Kind: kind})
+	added := t.addStopLocked(Stopper{Kind: kind})
+	if p != nil && p.stop != nil && added {
+		p.stop.noted = Stopper{Kind: kind}
+	}
 }
 
 // addStopLocked 记下这段活动里的一次中止；同一方已经记过时返回 false。调用方持有 t.mu。

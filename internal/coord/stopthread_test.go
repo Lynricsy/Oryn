@@ -154,18 +154,25 @@ func TestSpaceAbortOwnerTurn(t *testing.T) {
 		b, _ := json.Marshal(frame)
 		require.NoError(t, e.th.Command(e.ctx, id, b, func(json.RawMessage) {}))
 	}
+	stop := func() {
+		t.Helper()
+		turn, err := e.th.RunningTurn(e.ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, turn)
+		owner(map[string]string{"type": "abort", "orynTurn": turn.ID})
+	}
 	owner(map[string]string{"type": "prompt", "message": ownerMark + "\n" + never})
 	r := e.call(chat, ToolAbortThread, abortArgs(id, "r"), true)
 	assert.True(t, strings.HasPrefix(r.Text, threads.CodeOwnerTurn+":"), r.Text)
 	assert.Equal(t, threads.StateWorking, e.row(id).State)
 	e.begun(id, ownerMark)
-	owner(map[string]string{"type": "abort"})
+	stop()
 	e.idle(id)
 
 	m, _ := json.Marshal(map[string]string{"threadId": id, "message": sentMark + "\n" + never})
 	details(t, e.call(chat, ToolSendMessage, string(m), true))
 	e.begun(id, sentMark)
-	owner(map[string]string{"type": "abort"})
+	stop()
 	b := e.reportOf(id)
 	assert.Equal(t, threads.TurnAborted, b.Outcome)
 	assert.Equal(t, "owner", b.StoppedBy)

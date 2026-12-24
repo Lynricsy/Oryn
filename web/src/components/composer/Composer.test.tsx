@@ -33,11 +33,13 @@ import {
 	patchComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
+import { trackTurn } from "../../state/running-turn";
 import {
 	getThreadStore,
 	indexStore,
 	resetThreadStores,
 } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import type { TranscriptItem } from "../../state/transcript";
 import { FakeWithheld } from "../../test/withheld";
 import { QueueBar } from "../thread/QueueBar";
@@ -145,6 +147,13 @@ function Nav() {
 	go = useNavigate();
 	return null;
 }
+
+/** 用户已经看着的回合 t1。 */
+const RUNNING_TURN = {
+	current: { id: "t1", text: "", verifiable: true },
+	since: 0,
+	prior: null,
+};
 
 describe("Composer", () => {
 	beforeEach(() => {
@@ -1248,7 +1257,7 @@ describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_de
 
 	it("忙时且有排队消息时，空输入框按 Enter 发 abort_and_deliver_queue；无排队时不发", async () => {
 		cmd.mockResolvedValue({ aborted: true });
-		getThreadStore(A).setState({ running: true });
+		getThreadStore(A).setState({ running: true, turn: RUNNING_TURN });
 		wrap(<Composer threadId={A} />);
 		await act(async () => {
 			enter();
@@ -1263,8 +1272,86 @@ describe("继续快捷键 '.'（resume）与忙时队列空 Enter（abort_and_de
 			enter();
 		});
 		expect(framesOf("abort_and_deliver_queue")).toEqual([
-			{ type: "abort_and_deliver_queue" },
+			{ type: "abort_and_deliver_queue", orynTurn: "t1" },
 		]);
+	});
+});
+
+describe("忙时「中断并发送」只中断看到的那个回合", () => {
+	beforeEach(() => {
+		cmd.mockReset();
+		resetThreadStores();
+		resetComposerDrafts();
+		getThreadStore(A).setState({
+			agentStatus: "ready",
+			running: true,
+			turn: RUNNING_TURN,
+		});
+	});
+	const send = () =>
+		act(async () => {
+			fireEvent.keyDown(box(), { key: "Enter", altKey: true });
+		});
+
+	it("带上回合标识；原来那条已经结束时没有发出，文字留在输入框", async () => {
+		cmd.mockRejectedValue(Object.assign(new Error(), { code: "turn_changed" }));
+		wrap(<Composer threadId={A} />);
+		type("换个方向");
+		await send();
+		expect(framesOf("abort_and_prompt")).toMatchObject([
+			{ message: "换个方向", orynTurn: "t1" },
+		]);
+		expect(box().value).toBe("换个方向");
+		expect(toastsStore.getState().toasts).toHaveLength(1);
+
+		cmd.mockResolvedValue({});
+		await send();
+		expect(box().value).toBe("");
+	});
+
+	it("停止按钮在应答之前显示正在停止", async () => {
+		let answer: (v?: unknown) => void = () => undefined;
+		const reply = new Promise<unknown>((r) => {
+			answer = r;
+		});
+		cmd.mockReturnValue(reply);
+		wrap(<Composer threadId={A} />);
+		fireEvent.click(screen.getByRole("button", { name: "中断" }));
+		expect(screen.getByRole("button", { name: "正在停止…" })).toHaveAttribute(
+			"aria-busy",
+			"true",
+		);
+		await act(async () => answer(undefined));
+		expect(screen.getByRole("button", { name: "中断" })).toBeInTheDocument();
+	});
+
+	it("没有回合在跑、但即将自动继续时说明并可停止；这一轮刚开始、状态还没变时停止也不消失", async () => {
+		const next = { id: "n1", text: "x", verifiable: true };
+		getThreadStore(A).setState({
+			running: false,
+			turn: {
+				current: { ...next, continues: "loop" },
+				since: 0,
+				prior: null,
+			},
+		});
+		cmd.mockResolvedValue({ orynCancelled: "loop" });
+		wrap(<Composer threadId={A} />);
+		expect(screen.getByText("即将自动继续")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "中断" }));
+		await waitFor(() =>
+			expect(cmd.mock.calls.at(-1)?.[1]).toEqual({
+				type: "abort",
+				orynTurn: "n1",
+			}),
+		);
+		act(() =>
+			getThreadStore(A).setState((s) => ({
+				turn: trackTurn(s.turn, { ...next, id: "B" }, Date.now()),
+			})),
+		);
+		expect(screen.queryByText("即将自动继续")).toBeNull();
+		expect(screen.getByRole("button", { name: "中断" })).toBeInTheDocument();
 	});
 });
 
@@ -1273,7 +1360,11 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 		cmd.mockReset();
 		resetThreadStores();
 		resetComposerDrafts();
-		getThreadStore(A).setState({ agentStatus: "ready", running: true });
+		getThreadStore(A).setState({
+			agentStatus: "ready",
+			running: true,
+			turn: RUNNING_TURN,
+		});
 	});
 
 	it("有排队消息时双击 Esc 发 abort_and_restore_queue 并把撤回的文本放回输入区", async () => {
@@ -1291,7 +1382,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
 		expect(framesOf("abort_and_restore_queue")).toEqual([
-			{ type: "abort_and_restore_queue" },
+			{ type: "abort_and_restore_queue", orynTurn: "t1" },
 		]);
 		expect(framesOf("abort")).toHaveLength(0);
 		expect(box().value).toBe("先查日志\n再补测试");
@@ -1304,7 +1395,7 @@ describe("忙时双击 Esc 撤回排队消息（abort_and_restore_queue）", () 
 			fireEvent.keyDown(box(), { key: "Escape" });
 			fireEvent.keyDown(box(), { key: "Escape" });
 		});
-		expect(framesOf("abort")).toEqual([{ type: "abort" }]);
+		expect(framesOf("abort")).toEqual([{ type: "abort", orynTurn: "t1" }]);
 		expect(framesOf("abort_and_restore_queue")).toHaveLength(0);
 	});
 

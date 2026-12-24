@@ -68,6 +68,7 @@ func TestChatSecretsRegisteredBeforeMessage(t *testing.T) {
 	th := f.thread(f.orb("ready"), StateIdle)
 	a := fakeAgent(16)
 	attach(th, a, apigen.AgentStatusReady)
+	f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"oryn_turn","turn":"A"}`))
 
 	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"plain text, mail a@s:x"}`), noReply))
 	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"get_state"}`), noReply))
@@ -77,6 +78,9 @@ func TestChatSecretsRegisteredBeforeMessage(t *testing.T) {
 	for _, typ := range []string{"prompt", "steer", "follow_up", "abort_and_prompt"} {
 		fake.calls = nil
 		msg := `{"type":"` + typ + `","message":"use @s:e-abc123 and (@s:github-token) twice @s:e-abc123"}`
+		if typ == "abort_and_prompt" {
+			msg = strings.TrimSuffix(msg, "}") + `,"orynTurn":"A"}`
+		}
 		require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(msg), noReply), typ)
 		frames := sent(a)
 		require.Len(t, frames, 3, typ)

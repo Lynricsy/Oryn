@@ -266,13 +266,24 @@ describe("线程动作", () => {
 	it("中止只在回合运行时发给当前线程，回合结束后立即失效", () => {
 		renderPage(700);
 		expect(runAction("abortRun")).toBe(false);
-		act(() => getThreadStore(ID).setState({ running: true }));
+		act(() =>
+			getThreadStore(ID).setState({
+				running: true,
+				turn: {
+					current: { id: "t1", text: "", verifiable: true },
+					since: 0,
+					prior: null,
+				},
+			}),
+		);
 		act(() => {
 			expect(runAction("abortRun")).toBe(true);
 		});
 		act(() => getThreadStore(ID).setState({ running: false }));
 		expect(runAction("abortRun")).toBe(false);
-		expect(realtime.cmd).toHaveBeenCalledExactlyOnceWith(ID, { type: "abort" });
+		expect(
+			vi.mocked(realtime.cmd).mock.calls.map((c) => c.slice(0, 2)),
+		).toEqual([[ID, { type: "abort", orynTurn: "t1" }]]);
 	});
 
 	it("手机切模型先展开输入坞；切到面板后不能把选择器开在隐藏的转录上", () => {

@@ -793,6 +793,27 @@
 			"title": "粘贴了 {{size}}"
 		}
 	},
+	"stopRun": {
+		"stopping": "正在停止…",
+		"untitled": "没有文字的一条",
+		"stopThis": "停止现在这条",
+		"nowRunning": "{{reason}} 现在在运行：「{{name}}」",
+		"nowContinuing": "{{reason}} 即将自动继续：「{{name}}」",
+		"continuationCancelled": "上一轮已经结束；已取消接下来的自动继续。",
+		"continuesSoon": "即将自动继续",
+		"ended": "原来那条已经结束，没有停止。",
+		"justLoaded": "刚连上，没有停止。",
+		"nothingRunning": "现在没有正在运行的回合。",
+		"loading": "正在取最新状态，还没有停止…",
+		"unknown": "还不知道正在运行的是哪一条，没有停止。请稍后再试。",
+		"unverifiableTitle": "这个环境暂时不能核对要停的是哪一条",
+		"unverifiableBody": "现在在运行：「{{name}}」。如果恰好在两条交接的一瞬间，仍可能停到下一条。这条线程用的是升级前的环境；新建的线程，以及闲置回收后换到新环境的线程，可以正常停止。",
+		"stopAnyway": "仍然停止正在运行的",
+		"expired": "确认已过期，没有停止。请再停一次。",
+		"unavailable": "现在连不上 agent，没有停止。请稍后再试。",
+		"noAnswer": "连接断开或没有应答，不确定是否已停止。请看线程现在的状态。",
+		"failed": "停止失败：{{reason}}"
+	},
 	"waiting": {
 		"title_one": "{{count}} 条消息还没送出，会继续发送",
 		"title_other": "{{count}} 条消息还没送出，会继续发送",
