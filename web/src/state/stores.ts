@@ -22,7 +22,7 @@ import {
 	type JsonRecord,
 	startLiveMessage,
 } from "./message-builder";
-import { type RunningTurn, trackTurn } from "./running-turn";
+import { NEW_THREAD_TURN, type RunningTurn, trackTurn } from "./running-turn";
 import {
 	applyAgentStatus,
 	applyEntries,
@@ -320,6 +320,15 @@ function released(threadId: string) {
 	if (!slot || !isIdle(threadId, slot)) return;
 	touch(threadId, slot);
 	trimIdleThreadStores();
+}
+
+/** 登记本页刚建好的线程。 */
+export function addCreatedThread(thread: Thread): Thread {
+	indexStore.getState().upsertThread(thread);
+	const store = getThreadStore(thread.id);
+	if (store.getState().turn.current === undefined)
+		store.setState({ turn: NEW_THREAD_TURN });
+	return thread;
 }
 
 export function getThreadStore(threadId: string): StoreApi<ThreadStore> {

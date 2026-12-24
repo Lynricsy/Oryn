@@ -33,6 +33,9 @@ export const UNKNOWN_TURN: TurnView = {
 	prior: undefined,
 };
 
+/** 本页刚建好的线程，还没收到快照：第一次知道的回合就是它的第一个，不会有没看到的。 */
+export const NEW_THREAD_TURN: TurnView = { ...UNKNOWN_TURN, prior: null };
+
 /** `resync`：来自快照，中间可能有没收到的回合。 */
 export function trackTurn(
 	view: TurnView,
@@ -52,11 +55,13 @@ export function trackTurn(
 	const seen =
 		now - view.since >= TURN_GRACE_MS ||
 		(view.prior === undefined && now - knownAt >= TURN_GRACE_MS);
-	const prior = seen || view.prior === null ? view.current : view.prior;
+	const first = view.current === undefined; // 第一份快照
+	const prior =
+		!first && (seen || view.prior === null) ? view.current : view.prior;
 	return {
 		current,
 		since: now,
-		prior: resync && current && prior === null ? undefined : prior,
+		prior: resync && !first && current && prior === null ? undefined : prior,
 		knownAt,
 		continued: current !== null && view.current?.continues !== undefined,
 	};

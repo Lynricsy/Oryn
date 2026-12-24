@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmStore, settleConfirm } from "../lib/confirm";
 import { OmpCommandError, realtime } from "../realtime/socket";
 import {
+	NEW_THREAD_TURN,
 	type RunningTurn,
 	stopTarget,
 	TURN_GRACE_MS,
@@ -96,6 +97,21 @@ describe("停止针对哪一个回合", () => {
 		expect(
 			stopTarget(trackTurn(a, turn("A"), T + 5_200, true), T + 5_300)?.id,
 		).toBe("A");
+	});
+
+	it("本页刚建的线程：第一次知道的回合就是第一个，马上停得住；之后重连照旧不替用户决定", () => {
+		const running = trackTurn(NEW_THREAD_TURN, turn("A"), T, true);
+		expect(stopTarget(running, T)?.id).toBe("A");
+		// 快照先到、回合后到；临时标识换成 agent 的，仍按看到的那个去核对
+		const idle = trackTurn(NEW_THREAD_TURN, undefined, T, true);
+		const guess = trackTurn(idle, turn("cp-1"), T + 100);
+		expect(stopTarget(guess, T + 100)?.id).toBe("cp-1");
+		expect(stopTarget(trackTurn(guess, turn("A"), T + 150), T + 160)?.id).toBe(
+			"cp-1",
+		);
+		expect(
+			stopTarget(trackTurn(idle, turn("B"), T + 100, true), T + 110),
+		).toBeUndefined();
 	});
 
 	it("刚打开时不替用户决定；同一回合的摘要补上来不算换回合", () => {

@@ -37,6 +37,7 @@ import type {
 import { commandKey, realtime } from "../realtime/socket";
 import { answerFailure } from "./ask-send";
 import {
+	addCreatedThread,
 	dropThreadStore,
 	getThreadStore,
 	indexStore,
@@ -663,6 +664,5 @@ export async function resumeOrb(orbId: string) {
 
 export async function createThread(body: Schemas["CreateThreadRequest"]) {
 	const res = await unwrap(api.POST("/api/v1/threads", { body }));
-	indexStore.getState().upsertThread(res.thread);
-	return res.thread;
+	return addCreatedThread(res.thread);
 }
