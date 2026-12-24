@@ -407,7 +407,7 @@ func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 		code := SwapFailExport
 		if row, gerr := s.wsa.Get(context.WithoutCancel(ctx), a.ID); gerr == nil {
 			switch c := deref(row.ErrorCode); c {
-			case SwapFailQuota, SwapFailIncomplete, SwapFailOrbdOutdated:
+			case SwapFailQuota, SwapFailDiskFull, SwapFailIncomplete, SwapFailOrbdOutdated:
 				code = c
 			}
 		}
