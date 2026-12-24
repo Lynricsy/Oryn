@@ -132,7 +132,11 @@ func (d *Docker) lowerLimits(ctx context.Context, st dockerResizeState, cg conta
 // 是否冻结，在动手之前就已经在 docker 的磁盘记录里；没有另存一份，免得两份对不上。每一步都可以重复执行。
 //
 // 顺序不能反：先放回上限并确认生效，再解冻，否则程序会在低上限下继续跑。上限一直放不回去时也不能一直冻着，超过 link 的
-// 心跳时限连接就会断开：那时留着 memory.high 再解冻，程序涨过它只会变慢，仍低于上限时不会被杀，由调用方报告原因。
+// 心跳时限连接就会断开：那时留着 memory.high 再解冻，由调用方报告原因。
+// memory.high 只是让程序变慢、争取时间，不保证挡住：继续往上占仍可能碰到低上限而被杀。
+//
+// 把上限调高时内核不检查占用，写入只会因为 cgroup 正在删除（orb 已经没了）或 provider 没有权限而失败；docker update 写的是
+// 同一个文件，所以不另设退路。
 func (d *Docker) settle(st dockerResizeState, cg containerCgroup) error {
 	host := st.HostConfig
 	frozen := st.State.Status == "running" && cg.read("cgroup.freeze") == "1"
@@ -176,7 +180,7 @@ func (d *Docker) settle(st dockerResizeState, cg containerCgroup) error {
 
 // Recover 实现 Recoverer：对全部运行中的 orb 执行 settle。
 func (d *Docker) Recover(ctx context.Context) {
-	if canResize(d.Cfg.Types) {
+	if tmpfsResizable && os.Geteuid() == 0 { // 不看还剩几种类型：中断之后配置可能已经改过
 		d.settleAll(ctx)
 	}
 }
@@ -283,7 +287,13 @@ func (c containerCgroup) raise(want int64, wait time.Duration) error {
 			return nil
 		}
 		if errors.Is(err, fs.ErrNotExist) || time.Now().After(end) {
-			return errors.Join(fmt.Errorf("内存上限没能改回 %d MiB，现在是 %s 字节", want>>20, c.read("memory.max")), err)
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err // 主人看得到这句话，不带 cgroup 路径
+			}
+			cur, _ := strconv.ParseInt(c.read("memory.max"), 10, 64)
+			return fmt.Errorf("内存上限没能恢复到 %d MiB，现在仍是 %d MiB：程序会明显变慢，继续增加内存仍可能被系统结束。"+
+				"请先腾出内存，再点一次恢复，或重启 provider（%v）", want>>20, cur>>20, err)
 		}
 	}
 }
@@ -316,7 +326,7 @@ func (c containerCgroup) used() (int64, error) {
 // steady 观察一段时间，确认占用一直放得进 mem，并且按这段时间的涨速不会很快超过它。冻结只能保证缩小的那一刻不出事，
 // 之后程序照样往上涨的话，仍会因为新上限被杀。
 //
-// 缩小前后各看一次。缩小之后这一次，memory.high 压在留出的余量之下：超过它时内核只让分配内存的进程等着，不杀进程，
+// 缩小前后各看一次。缩小之后这一次，memory.high 压在留出的余量之下：超过它时内核让分配内存的进程等着，通常涨不到上限，
 // 调用方有时间把上限放回去。
 func (c containerCgroup) steady(ctx context.Context, mem int64, watch time.Duration) error {
 	first, err := c.used()

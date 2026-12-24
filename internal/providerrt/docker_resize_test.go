@@ -304,7 +304,7 @@ func TestDockerResize(t *testing.T) {
 		r.put(t, "memory.max", fmt.Sprint(2*gib))
 		require.NoError(t, os.Chmod(filepath.Join(r.cg, "memory.max"), 0o444))
 		_, err := r.run(t, "tiny")
-		require.ErrorContains(t, err, "内存上限没能改回 4096 MiB")
+		require.ErrorContains(t, err, "内存上限没能恢复到 4096 MiB，现在仍是 2048 MiB")
 		assert.False(t, strings.HasPrefix(err.Error(), "resize_"), "要让控制面重试")
 		assert.Equal(t, "0", r.get(t, "cgroup.freeze"))
 		assert.Equal(t, fmt.Sprint(2*gib-gib/4), r.get(t, "memory.high"))
