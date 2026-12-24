@@ -210,6 +210,7 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 		Family: routes.Family, Gateway: gw.do, HTTP: client, Secrets: known,
 	}
 	svc := memory.New(cfg)
+	svc.NoOldBatches()
 	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw, cfg: cfg, known: known}
 	e.enable(t, true)
 	e.selectModel(t, "default", "oai", "gpt-real-1")

@@ -1,0 +1,190 @@
+package memory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode"
+)
+
+// 升级前留下的多条写入任务。Hindsight 并发处理一个任务里的多份 document：其中一份的请求被推迟，任务就改回排队，其余几份却还在
+// 陆续发请求，而这时按「正在跑哪些任务」已经认不出它们。所以：
+//   - 网关从此每份 document 提交一个任务（见 gateway.go 的 retain）；
+//   - 旧的多条任务从第一个请求起就拦住，长期推迟，永远走不到抽取之后的嵌入与整理；内容留着，不会丢；
+//   - 还有这样的任务时，抽取请求必须能对上某个正在跑的单份任务的原文才放行，对不上的一律推迟。不靠等待多久来判断。
+
+const (
+	// batchHoldSeconds 是旧的多条任务每次推迟的时长。
+	batchHoldSeconds = 365 * 24 * 3600
+	// extractHead、extractBody 是 Hindsight 抽取请求的开头与原文前的标记（fact_extraction.py `_build_user_message`）。
+	extractHead = "Extract facts from the following chunk."
+	extractBody = "\n\nContent:\n"
+	// extractAfter 是原文之后、下一块片段的开头。
+	extractAfter = "\n\nAFTER THIS CHUNK ("
+)
+
+// extractTails 是原文之后可能出现的固定段落的开头。
+var extractTails = []string{"Extract facts ONLY from what the Content says.", "Extract only what the extraction instructions above ask for.", "Write each fact in ", "Return valid json only."}
+
+// errBatchHeld 表示内容还在一个扣住的旧任务里，那里还有要留的内容，不能整个删掉。
+var errBatchHeld = errors.New("还在升级前扣住的旧任务里：不会发出，也还没删除")
+
+// countBatches 数还有多少旧的多条任务；确认没有之后不再数，出口也不再为它们查 Hindsight。
+func (s *Service) countBatches(ctx context.Context, c adminClient) error {
+	if s.noBatches.Load() {
+		return nil
+	}
+	var n int64
+	for _, status := range []string{"processing", "pending", "failed", "cancelled"} { // 已放弃的也算：主人可以手动重试
+		ops, err := c.listOps(ctx, status)
+		if statusOf(err) == http.StatusNotFound { // 还没有 bank
+			break
+		}
+		if err != nil {
+			return err
+		}
+		for _, o := range ops {
+			if o.Type != "retain" {
+				continue
+			}
+			f, err := s.facts(ctx, c, o)
+			if errors.Is(err, errNoPayload) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if f.batch {
+				n++
+			}
+		}
+	}
+	s.batches.Store(n)
+	s.noBatches.Store(n == 0)
+	return nil
+}
+
+// extracts 报告请求是不是一次抽取。
+func extracts(body []byte) bool {
+	return strings.Contains(userText(body), extractHead)
+}
+
+// fromWrites 报告抽取请求里的原文是否完整来自 ops 里某个任务的内容；认不出格式、读不到任务时都算不是。
+func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, body []byte) bool {
+	parts := extracted(userText(body))
+	if len(parts) == 0 {
+		return false
+	}
+	for _, id := range ops {
+		var op struct {
+			Payload struct {
+				Contents []struct {
+					Content string `json:"content"`
+				} `json:"contents"`
+			} `json:"task_payload"`
+		}
+		if c.plain().call(ctx, http.MethodGet, c.root()+"/operations/"+url.PathEscape(id)+"?include_payload=true", nil, &op) != nil {
+			continue
+		}
+		for _, it := range op.Payload.Contents {
+			text, all := letters(it.Content), true
+			for _, p := range parts {
+				all = all && strings.Contains(text, p)
+			}
+			if all {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// extracted 取出抽取请求里来自 document 的各段文字：这一块，以及前后相邻块的片段。格式不符时返回 nil。
+func extracted(msg string) []string {
+	_, msg, ok := strings.Cut(msg, extractHead)
+	if !ok {
+		return nil
+	}
+	head, chunk, ok := strings.Cut(msg, extractBody)
+	if !ok {
+		return nil
+	}
+	var parts []string
+	near := func(s string) {
+		for {
+			_, rest, ok := strings.Cut(s, "\n<<<\n")
+			if !ok {
+				return
+			}
+			var in string
+			if in, s, ok = strings.Cut(rest, "\n>>>"); !ok {
+				in = rest
+			}
+			if in = letters(in); in != "" {
+				parts = append(parts, in)
+			}
+		}
+	}
+	near(head)
+	// 从后往前去掉固定段落；去不掉的留在原文里，对不上就不放行
+	for fixed := true; fixed; {
+		fixed = false
+		i := strings.LastIndex(chunk, "\n\n")
+		for _, t := range extractTails {
+			if i >= 0 && strings.HasPrefix(chunk[i+2:], t) {
+				chunk, fixed = chunk[:i], true
+				break
+			}
+		}
+	}
+	if i := strings.LastIndex(chunk, extractAfter); i >= 0 && strings.HasSuffix(chunk, "\n>>>") {
+		near(chunk[i:])
+		chunk = chunk[:i]
+	}
+	return append(parts, letters(chunk))
+}
+
+// letters 只留字母与数字：换行、缩进、引号这类变化不影响比对。
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// userText 取对话请求里 user 消息的文字。
+func userText(body []byte) string {
+	var req struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content any    `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, m := range req.Messages {
+		if m.Role != "user" {
+			continue
+		}
+		switch c := m.Content.(type) {
+		case string:
+			b.WriteString(c)
+		case []any:
+			for _, p := range c {
+				if o, ok := p.(map[string]any); ok {
+					if t, ok := o["text"].(string); ok {
+						b.WriteString(t)
+					}
+				}
+			}
+		}
+	}
+	return b.String()
+}

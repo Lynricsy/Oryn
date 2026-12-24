@@ -3476,6 +3476,8 @@
 			"holdSecrets": "Memory is paused",
 			"holdSecretsHint": "The secret store can't be read, so content can't be checked for secrets. Nothing is sent out, stored or recalled until it can. Unfinished tasks are kept and resume within about 15 minutes of recovery. The orynd log has the reason: usually a secret that can't be decrypted and needs to be re-entered or deleted.",
 			"pendingTasks": "Queued background tasks",
+			"heldBatches": "Batch writes held since the upgrade",
+			"heldBatchesHint": "Each task holds several documents. This version neither sends nor deletes them; a later version will resubmit them.",
 			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
 			"failedTasks": "Abandoned background tasks",
 			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",

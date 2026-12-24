@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 按项目停下后台外发。所有项目共用 bank `oryn`，中转收到的请求不带项目，只能从 Hindsight 正在跑哪些任务推断：任务在发出
@@ -43,6 +44,8 @@ type opFacts struct {
 	docs []string
 	// whole 表示不限标签：要么处理整个 bank，要么没有标明。
 	whole bool
+	// batch 表示一个写入任务里有多份 document（见 batch.go）。
+	batch bool
 }
 
 // projectScope 是当前哪些内容可以外发。
@@ -174,10 +177,11 @@ func (s *Service) facts(ctx context.Context, c adminClient, o hsOp) (opFacts, er
 		f.tags = op.Payload.DocumentTags
 		for _, it := range op.Payload.Contents {
 			f.tags = append(f.tags, it.Tags...)
-			if it.Doc != "" {
+			if it.Doc != "" && !slices.Contains(f.docs, it.Doc) {
 				f.docs = append(f.docs, it.Doc)
 			}
 		}
+		f.batch = len(f.docs) > 1
 		if op.Payload.Scopes != nil {
 			f.tags = slices.Concat(*op.Payload.Scopes...)
 		}
@@ -192,34 +196,58 @@ func (s *Service) facts(ctx context.Context, c adminClient, o hsOp) (opFacts, er
 	return f, nil
 }
 
-// projectHeld 报告工程记忆的一个请求是否要推迟，返回原因。没有项目关着、也没有删除在等时不查 Hindsight。
-func (s *Service) projectHeld(ctx context.Context, purpose string) string {
+// projectHeld 报告工程记忆的一个请求是否要推迟，返回原因与时长。没有项目关着、没有删除在等、也没有旧的多条任务时不查 Hindsight。
+func (s *Service) projectHeld(ctx context.Context, purpose string, body []byte) (string, int) {
+	wait := projectHoldSeconds()
 	scope, err := s.projectScope(ctx)
 	if err != nil {
-		return "读不到项目的记忆开关"
+		return "读不到项目的记忆开关", wait
 	}
-	if !scope.off && len(scope.gone) == 0 {
-		return ""
+	closed := scope.off || len(scope.gone) > 0
+	if !closed && s.noBatches.Load() {
+		return "", 0
 	}
 	c, err := s.admin(ctx)
 	if err != nil {
-		return "读不到正在跑的记忆任务"
+		return "读不到正在跑的记忆任务", wait
 	}
 	ops, err := c.listOps(ctx, "processing")
 	if err != nil {
 		slog.Warn("记忆中转：读取正在跑的任务失败", "err", err)
-		return "读不到正在跑的记忆任务"
+		return "读不到正在跑的记忆任务", wait
 	}
+	var writes, batches []string
 	for _, o := range ops {
 		if !o.sends(purpose) {
 			continue
 		}
 		f, err := s.facts(ctx, c, o)
-		if err != nil || scope.blocks(f) {
-			return "有项目的记忆已关闭或正在删除"
+		if f.batch {
+			batches = append(batches, o.ID)
+			continue
+		}
+		if err != nil && (closed || o.Type == "retain") || err == nil && scope.blocks(f) {
+			return "有项目的记忆已关闭或正在删除", wait
+		}
+		if o.Type == "retain" {
+			writes = append(writes, o.ID)
 		}
 	}
-	return ""
+	if purpose != string(apigen.MemoryPurposeRetain) && !extracts(body) {
+		if len(batches) > 0 {
+			return errBatchHeld.Error(), wait
+		}
+		return "", 0
+	}
+	switch {
+	case s.noBatches.Load() || s.fromWrites(ctx, c, writes, body):
+		return "", 0
+	case s.fromWrites(ctx, c, batches, body):
+		return errBatchHeld.Error(), batchHoldSeconds
+	case s.countBatches(ctx, c) == nil && s.noBatches.Load(): // 刚启动，还没数过
+		return "", 0
+	}
+	return "认不出这次抽取属于哪个写入任务", wait
 }
 
 // projectHoldSeconds 是按项目推迟的时长，5–15 分钟里随机取：同时在跑的其他项目的任务也会被推迟，错开后不会次次撞上。
@@ -257,6 +285,9 @@ func (s *Service) SyncProjects(ctx context.Context) error {
 		if err := s.purgeProject(ctx, id); err != nil {
 			return err
 		}
+	}
+	if err := s.countBatches(ctx, c); err != nil {
+		return err
 	}
 	scope, err := s.projectScope(ctx)
 	if err != nil {
@@ -312,6 +343,9 @@ func (s *Service) dropConsolidations(ctx context.Context, c adminClient, scope p
 			continue
 		}
 		f, err := s.facts(ctx, c, o)
+		if errors.Is(err, errNoPayload) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -375,6 +409,9 @@ func (s *Service) consolidating(ctx context.Context, c adminClient, scope projec
 				return true, nil
 			}
 			f, err := s.facts(ctx, c, o)
+			if errors.Is(err, errNoPayload) {
+				continue
+			}
 			if err != nil {
 				return false, err
 			}
@@ -392,10 +429,11 @@ var errNoPayload = errors.New("任务没有载荷")
 // errQueued 表示要删除的 document 还有写入任务没清掉，做完会把它写回来。
 var errQueued = errors.New("还有排队的写入任务，等它停下后再清理")
 
-// dropWrites 清掉只写 docs（和已在重试队列里的 document）的任务，返回仍有任务会写回的 document。
+// dropWrites 清掉只写 docs（和已在重试队列里的 document）的任务，返回还没清掉的 document 与原因：任务还会把它写回来，或者
+// 它和要留的内容在同一个扣住的旧任务里（见 batch.go）。
 // 正在跑的不能取消：取消只改状态，它还会接着发，而出口从此认不出它。所以等出口把它推迟之后再取消；没到重试时间的任务不会被领走，
 // 这时取消没有竞争。已放弃的也要删，否则重试会把内容写回来。
-func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) (map[string]bool, error) {
+func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) (map[string]error, error) {
 	gone := map[string]bool{}
 	for _, d := range docs {
 		gone[d] = true
@@ -407,7 +445,7 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 	for _, t := range tombs {
 		gone[t.DocumentID] = true
 	}
-	queued := map[string]bool{}
+	queued := map[string]error{}
 	for _, status := range []string{"pending", "processing", "failed", "cancelled"} {
 		ops, err := c.listOps(ctx, status)
 		if statusOf(err) == http.StatusNotFound { // 还没有 bank
@@ -441,12 +479,20 @@ func (s *Service) dropWrites(ctx context.Context, c adminClient, docs []string) 
 				case status == "failed" || status == "cancelled":
 					err = c.call(ctx, http.MethodDelete, path+"/delete", nil, nil)
 				}
-			} else if status == "failed" || status == "cancelled" {
-				err = nil // 同一批里还有要留的 document，不能删
+				if err == nil && f.batch {
+					// 之前先删的那几份在等这个任务：现在可以了结了
+					for _, d := range f.docs {
+						if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: s.cfg.Now().Unix(), DocumentID: d}); err != nil {
+							return nil, err
+						}
+					}
+				}
+			} else {
+				err = errBatchHeld // 同一批里还有要留的 document，不能删；这个任务不会再执行
 			}
 			if err != nil {
 				for _, d := range f.docs {
-					queued[d] = true
+					queued[d] = err
 				}
 			}
 		}

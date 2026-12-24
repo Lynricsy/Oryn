@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,8 @@ type opsFake struct {
 	broken  bool // 任务列表读不到
 	noPatch bool // 设置改不了
 	log     []string
+	// onDelete 在删 document 时调用。
+	onDelete func()
 }
 
 func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +95,9 @@ func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(rel, "/mental-models/m-"):
 		writeJSONTo(w, 200, map[string]any{"id": "m", "tags": []string{"project:prj_" + strings.TrimPrefix(rel, "/mental-models/m-")}})
 	case strings.HasPrefix(rel, "/documents/"):
+		if f.onDelete != nil {
+			f.onDelete()
+		}
 		f.log = append(f.log, r.Method+" "+rel)
 		writeJSONTo(w, 200, map[string]any{})
 	default:
@@ -158,6 +164,7 @@ func TestRelayHoldsClosedProjects(t *testing.T) {
 		return e.post(t, path, "", e.token, body).Code
 	}
 	const ok, held = http.StatusOK, http.StatusTooManyRequests
+	require.NoError(t, e.svc.SyncProjects(context.Background())) // 确认没有旧的多条任务
 	scoped := func(tags ...string) map[string]any {
 		s := []any{}
 		for _, x := range tags {
@@ -204,6 +211,49 @@ func TestRelayHoldsClosedProjects(t *testing.T) {
 	_, err := e.svc.PutProject(context.Background(), "prj_off", true)
 	require.NoError(t, err)
 	assert.Equal(t, ok, send(retain), "没有项目关着时不依赖任务列表")
+	_, err = e.st.DB.Exec(`DROP TABLE memory_projects`)
+	require.NoError(t, err)
+	assert.Equal(t, held, send(retain), "读不到项目开关")
+}
+
+// 升级前留下的多条任务从第一个请求起就拦住；它同批的请求晚到、任务已改回排队时，靠原文认出来，不牵连开着的项目。
+func TestRelayHoldsOldBatches(t *testing.T) {
+	e, f := newProjectEnv(t)
+	ctx := context.Background()
+	_, err := e.svc.PutProject(ctx, "prj_off", true) // 没有项目关着也一样拦
+	require.NoError(t, err)
+	with := func(id, status string, texts ...string) map[string]any {
+		items := []any{}
+		for i, x := range texts {
+			items = append(items, map[string]any{"document_id": fmt.Sprint(id, i), "content": x, "tags": []string{"project:prj_on"}})
+		}
+		return op(id, "retain", status, map[string]any{"contents": items})
+	}
+	send := func(text string) *httptest.ResponseRecorder {
+		return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{
+			map[string]any{"role": "user", "content": "Extract facts from the following chunk.\n\nChunk: 1\n\nContent:\n" + text}}})
+	}
+	f.set(with("batch", "processing", "甲说的话", "乙说的话"), with("one", "processing", "开着的项目说的话"))
+	e.svc = memory.New(e.cfg) // 刚启动：还没数过有没有旧的多条任务
+	e.h = e.svc.RelayHandler()
+	f.broken = true
+	assert.Equal(t, http.StatusTooManyRequests, send("开着的项目说的话").Code, "问不到就不放行")
+	f.broken = false
+	assert.Equal(t, http.StatusTooManyRequests, send("乙说的话").Code, "数之前也认得出")
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	w := send("甲说的话")
+	assert.Equal(t, http.StatusTooManyRequests, w.Code)
+	assert.Equal(t, "31536000", w.Header().Get("Retry-After"), "旧的多条任务长期推迟")
+	assert.Equal(t, http.StatusOK, send("开着的项目说的话").Code)
+
+	f.set(with("batch", "pending", "甲说的话", "乙说的话"), with("one", "processing", "开着的项目说的话，好的"))
+	assert.Equal(t, http.StatusTooManyRequests, send("乙说的话").Code, "任务已改回排队，同批的请求才到")
+	assert.Equal(t, http.StatusTooManyRequests, send("好的，乙说的话").Code)
+	assert.Equal(t, http.StatusOK, send("好的").Code, "常见短句不会一直被拒")
+
+	f.set(with("one", "processing", "别的"))
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.Equal(t, http.StatusOK, send("乙说的话").Code, "没有旧的多条任务之后不再比对原文")
 }
 
 // 整理接管：有项目关着时关掉自动整理、只整理开着的；连着开关以最后为准；重新打开先补一次整体整理再恢复。
@@ -274,16 +324,31 @@ func TestDeleteDropsQueuedWrites(t *testing.T) {
 	f.set(retainOp("wait", "prj_on", "pending", "a"), retainOp("dead", "prj_on", "failed", "a"),
 		retainOp("run", "prj_on", "processing", "b"), retainOp("mixed", "prj_on", "failed", "a", "keep"))
 	require.NoError(t, e.svc.DeleteDocument(ctx, "a"))
-	assert.Subset(t, f.take(), []string{"drop wait", "drop dead", "DELETE /documents/a"})
+	log := f.take()
+	assert.Subset(t, log, []string{"drop wait", "drop dead", "DELETE /documents/a"})
+	assert.NotContains(t, log, "drop mixed", "同一批里还有要留的")
+	assert.Equal(t, []string{"a"}, tombs(), "它还在扣住的旧任务里：如实留在列表，之后重新提交时要跳过")
+	rows, err := e.st.Q.ListMemoryTombstones(ctx, memory.BankID)
+	require.NoError(t, err)
+	assert.Contains(t, *rows[0].LastError, "扣住的旧任务")
+	require.NoError(t, e.svc.DeleteDocument(ctx, "keep"))
+	assert.Contains(t, f.take(), "drop mixed", "全都要删时整个删掉")
+	_, err = e.svc.RetryTombstones(ctx)
+	require.NoError(t, err)
 	assert.Empty(t, tombs())
+	f.take()
 
+	var during []string
+	f.onDelete = func() { during = tombs() }
 	require.NoError(t, e.svc.DeleteDocument(ctx, "b"))
+	assert.Equal(t, []string{"b"}, during, "先登记再删")
+	f.onDelete = nil
 	assert.NotContains(t, f.take(), "drop run", "正在跑的不能取消：取消后出口认不出它")
 	assert.Equal(t, []string{"b"}, tombs(), "留在重试队列里")
 	assert.Equal(t, http.StatusTooManyRequests, e.post(t, "retain/chat/completions", "", e.token,
 		map[string]any{"model": "x", "messages": []any{}}).Code, "正在删除的内容不外发")
 
-	_, err := e.svc.PutProject(ctx, "prj_off", true)
+	_, err = e.svc.PutProject(ctx, "prj_off", true)
 	require.NoError(t, err)
 	f.set(op("odd", "retain", "processing", nil))
 	assert.Equal(t, http.StatusTooManyRequests, e.post(t, "retain/chat/completions", "", e.token,
@@ -335,4 +400,42 @@ func TestDeletedProjectModels(t *testing.T) {
 	f.set()
 	require.NoError(t, e.svc.SyncProjects(ctx))
 	assert.True(t, f.auto)
+}
+
+// 按线程忘掉时还有正在跑的写入：留在重试队列里；重试时它仍在跑就接着等，停下之后才了结。
+func TestForgetWaitsForRunningWrites(t *testing.T) {
+	ctx := context.Background()
+	e, f := newProjectEnv(t)
+	p, th := "prj_on", "T-1"
+	require.NoError(t, e.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: "run", ProjectID: &p, ThreadID: &th, Now: 1}))
+	f.set(retainOp("r", "prj_on", "processing", "run"))
+	out, err := e.svc.ForgetThread(ctx, th)
+	require.NoError(t, err)
+	assert.Equal(t, 1, out.Pending)
+	retry := func() int {
+		_, err := e.st.DB.Exec(`UPDATE memory_tombstones SET next_attempt_at = 0`)
+		require.NoError(t, err)
+		n, err := e.svc.RetryTombstones(ctx)
+		require.NoError(t, err)
+		return n
+	}
+	assert.Zero(t, retry(), "仍在跑")
+	f.set()
+	assert.Equal(t, 1, retry())
+}
+
+// 管理页检索关闭的项目时不带它的标签：命中的内容会发给重排模型。
+func TestSearchSkipsClosedProject(t *testing.T) {
+	g := newGWEnv(t)
+	ctx := context.Background()
+	tags := func() []string {
+		g.f.take()
+		_, err := g.svc.Search(ctx, "部署", new(prjA))
+		require.NoError(t, err)
+		return tagsOf(g.f.take()[0].body["tags"])
+	}
+	assert.Contains(t, tags(), memory.ProjectTag(prjA))
+	_, err := g.svc.PutProject(ctx, prjA, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{memory.GlobalTag}, tags())
 }

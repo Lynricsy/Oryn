@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -84,7 +85,10 @@ type Service struct {
 	opsMu sync.Mutex
 	ops   map[string]opFacts
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
-	sync         chan struct{}
+	sync chan struct{}
+	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。
+	noBatches    atomic.Bool
+	batches      atomic.Int64
 	consolidated string
 }
 
@@ -304,5 +308,8 @@ func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemorySta
 		return fail(err, "读取 bank 统计")
 	}
 	out.PendingTasks, out.FailedTasks = h.Tasks(ctx, BankID)
+	if n := s.batches.Load(); n > 0 {
+		out.HeldBatches = &n
+	}
 	return apigen.MemoryStateOk, stats.TotalNodes, nil
 }

@@ -38,7 +38,7 @@ func (s *Service) GateBank(bank string, on func(ctx context.Context) bool) {
 
 // held 报告来自 bank 的请求现在是否不能外发，返回原因（空串表示可以）。bank 为空表示 Hindsight 没有标明（compose.yaml
 // 还是旧的）：有开关关着的 bank 正在跑任务时一并推迟，分不清就不放行。purpose 是请求的用途，seconds 是推迟多久。
-func (s *Service) held(ctx context.Context, bank, purpose string) (reason string, seconds int) {
+func (s *Service) held(ctx context.Context, bank, purpose string, body []byte) (reason string, seconds int) {
 	if !s.Enabled(ctx) {
 		return "记忆总开关已关闭", holdSeconds
 	}
@@ -51,7 +51,7 @@ func (s *Service) held(ctx context.Context, bank, purpose string) (reason string
 		}
 	}
 	if bank == "" || bank == BankID {
-		return s.projectHeld(ctx, purpose), projectHoldSeconds()
+		return s.projectHeld(ctx, purpose, body)
 	}
 	return "", 0
 }
@@ -103,7 +103,7 @@ func (h *relay) clear(w http.ResponseWriter, r *http.Request, purpose string, bo
 		writeHold(w, errScrub.Message, holdSeconds)
 		return nil, false
 	}
-	if reason, seconds := h.s.held(ctx, bank, purpose); reason != "" {
+	if reason, seconds := h.s.held(ctx, bank, purpose, body); reason != "" {
 		writeHold(w, reason, seconds)
 		return nil, false
 	}

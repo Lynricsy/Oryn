@@ -474,23 +474,31 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	}
 	// 删除结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
-	queued, err := s.dropWrites(ctx, c, []string{docID})
-	if err != nil {
-		return errUpstream("清理排队的写入", err)
+	// 先登记再删：删的途中出口就认得出它；中途重启由后台接着删
+	target := tombstoneTarget{id: docID, projectID: row.ProjectID}
+	if err := s.tombstone(ctx, target, errToDelete); err != nil {
+		return err
 	}
-	derr := c.deleteDocument(ctx, docID)
+	queued, err := s.dropWrites(ctx, c, []string{docID})
+	if err == nil {
+		err = c.deleteDocument(ctx, docID)
+	}
 	s.releaseStale(ctx, marks)
-	if derr != nil {
-		return errUpstream("删除记忆", derr)
+	if err != nil {
+		// 如实报失败，不在主人以为没删的时候继续删
+		if derr := s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), docID); derr != nil {
+			return derr
+		}
+		return errUpstream("删除记忆", err)
 	}
 	if _, err := s.cfg.Q.DeleteMemoryDocument(ctx, docID); err != nil {
 		return err
 	}
+	if err := queued[docID]; err != nil { // 还有任务带着它：留在重试队列里
+		return s.tombstone(ctx, target, err)
+	}
 	if err := s.cfg.Q.DeleteMemoryTombstone(ctx, docID); err != nil {
 		return err
-	}
-	if queued[docID] { // 还有正在跑的写入会把它写回来：后台等它停下再删一次
-		return s.tombstone(ctx, tombstoneTarget{id: docID, projectID: row.ProjectID}, errQueued)
 	}
 	s.refreshStale(ctx, c, marks)
 	return nil

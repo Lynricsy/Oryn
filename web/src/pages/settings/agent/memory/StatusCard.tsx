@@ -154,6 +154,13 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 						</Value>
 					}
 				/>
+				{(s.heldBatches ?? 0) > 0 && (
+					<GroupRow
+						title={t("memoryPage.status.heldBatches")}
+						meta={t("memoryPage.status.heldBatchesHint")}
+						trailing={<Value>{formatCount(s.heldBatches ?? 0)}</Value>}
+					/>
+				)}
 				<GroupRow
 					title={t("memoryPage.status.failedTasks")}
 					meta={

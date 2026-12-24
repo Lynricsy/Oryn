@@ -52,14 +52,21 @@ func (t tombstoneTarget) bankID() string {
 	return t.bank
 }
 
-// tombstone 把删除失败的条目写进重试队列（已在队列里的保持原样）。用不受调用方超时影响的 context 落库。
+// tombstone 把条目写进重试队列；已在队列里的只更新原因与下次时间（cause 为 errToDelete 时保持原样）。用不受调用方超时影响的 context 落库。
 func (s *Service) tombstone(ctx context.Context, t tombstoneTarget, cause error) error {
 	msg := truncate(cause.Error(), 500)
+	ctx = context.WithoutCancel(ctx)
 	now := s.cfg.Now()
-	return s.cfg.Q.InsertMemoryTombstone(context.WithoutCancel(ctx), db.InsertMemoryTombstoneParams{
-		DocumentID: t.id, ProjectID: t.projectID, NextAttemptAt: now.Add(tombstoneBackoff(0)).Unix(),
-		LastError: &msg, CreatedAt: now.Unix(), Bank: t.bankID(),
-	})
+	next := now.Add(tombstoneBackoff(0)).Unix()
+	if errors.Is(cause, errBatchHeld) {
+		next = now.Add(batchHoldSeconds * time.Second).Unix()
+	}
+	if err := s.cfg.Q.InsertMemoryTombstone(ctx, db.InsertMemoryTombstoneParams{
+		DocumentID: t.id, ProjectID: t.projectID, NextAttemptAt: next, LastError: &msg, CreatedAt: now.Unix(), Bank: t.bankID(),
+	}); err != nil || errors.Is(cause, errToDelete) {
+		return err
+	}
+	return s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{NextAttemptAt: next, LastError: &msg, DocumentID: t.id})
 }
 
 // deleteDocuments 在 bank `oryn` 里删除 document，见 deleteDocumentsIn。
@@ -68,7 +75,7 @@ func (s *Service) deleteDocuments(ctx context.Context, docs []tombstoneTarget, r
 }
 
 // deleteDocumentsIn 逐个删除 bank 里的 document：成功的删掉 memory_documents 行；失败的（含未配置、Hindsight 不可用）
-// 写进重试队列后也删掉行，由墓碑接管。删除之前先把受影响范围的 mental model 标为待刷新，标记失败时一个都不删（全部进
+// 留在重试队列里、也删掉行，由墓碑接管。动手之前先全部登记：删的途中出口就认得出它们，中途重启也会接着删。删除之前先把受影响范围的 mental model 标为待刷新，标记失败时一个都不删（全部进
 // 重试队列，重试时再标记）。refresh 为真时，有删除成功就立即对标记的模型提交全量刷新。返回删除数与进入队列数。
 func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tombstoneTarget, refresh bool) (int, int, error) {
 	if len(docs) == 0 {
@@ -84,8 +91,13 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 	if cerr == nil {
 		marks, cerr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
+	for _, d := range docs {
+		if err := s.tombstone(ctx, d, errToDelete); err != nil {
+			return 0, 0, err
+		}
+	}
 	// 先看排队的写入、再删内容：看的时候还在跑的留在重试队列里，做完后再删一次
-	var queued map[string]bool
+	var queued map[string]error
 	if cerr == nil {
 		ids := make([]string, len(docs))
 		for i, d := range docs {
@@ -101,16 +113,18 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 		if err == nil {
 			err = c.deleteDocument(hctx, d.id)
 		}
-		if err == nil && queued[d.id] {
-			err = errQueued
+		if err == nil {
+			err = queued[d.id]
 		}
 		if err != nil {
-			if err := s.tombstone(ctx, d, err); err != nil {
-				return deleted, pending, err
-			}
+			err = s.tombstone(ctx, d, err)
 			pending++
 		} else {
+			err = s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), d.id)
 			deleted++
+		}
+		if err != nil {
+			return deleted, pending, err
 		}
 		if bank != BankID {
 			continue
@@ -193,8 +207,15 @@ func (s *Service) purgeProject(ctx context.Context, projectID string) error {
 		return err
 	}
 	for _, id := range models {
-		if cerr != nil || c.deleteMentalModel(hctx, id) != nil {
-			continue // 已登记，后台重试
+		err := cerr
+		if err == nil {
+			err = c.deleteMentalModel(hctx, id)
+		}
+		if err != nil { // 后台重试
+			if err := s.tombstone(ctx, tombstoneTarget{id: mentalModelTombstonePrefix + id, projectID: &pid}, err); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), mentalModelTombstonePrefix+id); err != nil {
 			return err
@@ -296,7 +317,7 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 	if len(docs) > 0 {
 		marks, markErr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
-	var queued map[string]bool
+	var queued map[string]error
 	if len(docs) > 0 && markErr == nil {
 		queued, markErr = s.dropWrites(hctx, c, nil)
 	}
@@ -315,11 +336,8 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 		default:
 			derr = c.deleteDocument(hctx, t.DocumentID)
 		}
-		if derr == nil && queued[t.DocumentID] {
-			msg := errQueued.Error()
-			if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{
-				NextAttemptAt: now.Add(tombstoneInterval).Unix(), LastError: &msg, DocumentID: t.DocumentID,
-			}); err != nil {
+		if derr == nil && queued[t.DocumentID] != nil {
+			if err := s.tombstone(ctx, target, queued[t.DocumentID]); err != nil {
 				return done, err
 			}
 			continue
