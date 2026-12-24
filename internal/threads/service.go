@@ -1035,7 +1035,9 @@ func (s *Service) status(t *thread) string {
 	}
 	orbReady := s.orbState(t.orbID) == orbStateReady && t.agentReady()
 	// 排定了崩溃续跑：重启的间隙里回合仍算在跑（不在中途闪成 idle、也不发完成通知）
-	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil, t.hostUI)
+	// 接上流、等状态补齐时扣着消息也算在跑：不能先闪成 idle，让等「回合结束」的以为做完了
+	held := orbReady && t.catchingUp && queuedMessage(t.queue)
+	return t.live.Status(orbReady, t.deliveries > 0 || t.crashResume != nil || held, t.hostUI)
 }
 
 // cardsOnlyLocked 报告线程处于 awaiting_input 只因控制面确认卡（agent 不在回合里）。调用方持有 t.mu。

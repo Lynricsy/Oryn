@@ -87,6 +87,10 @@ func (s *Service) checkCaughtUpLocked(t *thread, ac *agentConn) {
 // releaseLocked 放行扣住的消息；sure 为假表示没有确认重放的帧都读完了。调用方持有 t.mu。
 func (s *Service) releaseLocked(t *thread, sure bool) {
 	t.catchingUp, t.unsure = false, !sure
+	if orbSuspended(s.orbState(t.orbID)) {
+		s.recompute(s.ctx, t) // 流已随环境冻住：留在队里，解冻的事件会下发
+		return
+	}
 	s.onReadyLocked(s.ctx, t)
 	if t.unsynced && !t.stateRefreshPendingLocked() {
 		s.refreshStateLocked(t) // 撤回、fork 途中或 orb 正在冻结时 onReadyLocked 走不到刷新
