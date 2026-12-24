@@ -124,6 +124,8 @@ type SwapRequest struct {
 	Provider string
 	// RequestedBy 是 owner 或 assistant（空 = owner）。
 	RequestedBy string
+	// decide 在受理的同一事务里、登记热换之前执行，返回错误则不受理（批准换配置的申请转为热换）。
+	decide func(q *db.Queries) error
 }
 
 // OrbSwap 是一次搬迁的对外视图（S7 转成 apigen.OrbSwap）。可选字段：ToOrbID / ErrorCode / Error / ArchiveID 为空串表示没有。
@@ -614,6 +616,11 @@ func (s *Service) SwapOrb(ctx context.Context, r SwapRequest) (OrbSwap, error) {
 		if err != nil {
 			return err
 		}
+		if r.decide != nil {
+			if err := r.decide(q); err != nil {
+				return err
+			}
+		}
 		if err := q.CreateSwapOp(ctx, db.CreateSwapOpParams{ID: id, Kind: kind, Stage: SwapStageQuiesce, FromOrbID: &o.ID,
 			SnapshotID: snap, TargetProvider: target.ID, TargetType: r.Type, RequestedBy: by, Now: s.now()}); err != nil {
 			return err
@@ -945,8 +952,23 @@ func (s *Service) swapQuiesce(ctx context.Context, op db.SwapOp) error {
 		if err != nil {
 			return err
 		}
-		// 机器不见了的（回滚走它）同样没有东西在跑
-		if o.State == orbs.StateFrozen || o.State == orbs.StateStopped || missing != nil {
+		// 受理之前就批准的配置调整、正在做的恢复，等它有了结果再拍快照：否则它会落到换下的那台上，agent 却以为
+		// 新环境换过了。受理之后不会再有新的（swapActiveTx）。机器不见了的不等，它做不成任何调整
+		resizing := false
+		if missing == nil {
+			if resizing, err = s.resizeInFlight(ctx, from); err != nil {
+				return err
+			}
+		}
+		if resizing {
+			if s.now() >= op.CreatedAt+resizeTimeout.Milliseconds() {
+				return swapFail(SwapFailQuiesceTimeout, "a size change (resize) of orb %s still has no result; try again once the provider responds", from)
+			}
+			if fn := s.swapWaitsResize; fn != nil {
+				fn(from)
+			}
+			// 机器不见了的（回滚走它）同样没有东西在跑
+		} else if o.State == orbs.StateFrozen || o.State == orbs.StateStopped || missing != nil {
 			if commit() {
 				s.publishOrbs(ctx, from, deref(op.ToOrbID))
 				return nil
