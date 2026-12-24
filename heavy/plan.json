@@ -1,33 +1,12 @@
 {
-  "ref": "82d487e185269404685df7eab25541b4cd8c01bc",
+  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
   "shards": [
     {
-      "name": "r4-try-a",
-      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-a.txt",
+      "name": "r4-carry",
+      "run": "PAUSED=1 NO463=1 bash $HEAVY/round4/ci.sh plan-carry.txt; mkdir -p $HEAVY_ROUND_DIR/counter; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/counter COUNTER=1 bash $HEAVY/round4/ci.sh plan-carry-c.txt base:82d487e185269404685df7eab25541b4cd8c01bc",
       "rounds": 1,
       "web": true,
-      "minutes": 90
-    },
-    {
-      "name": "r4-try-b",
-      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-b.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
-    },
-    {
-      "name": "r4-try-c",
-      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-c.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
-    },
-    {
-      "name": "r4-try-counter",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-counter.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
+      "minutes": 50
     }
   ]
 }

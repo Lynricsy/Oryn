@@ -1,0 +1,2 @@
+u upgrade touch 1 carry FAKE=paused
+u upgrade desktop 1 carry FAKE=lose
