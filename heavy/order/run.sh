@@ -20,6 +20,25 @@ if 'HEAVY_ORBD' not in s:
 P
 bash "$HEAVY/lib/scene.sh"
 T='go test -count=1 -v -timeout 25m'
+timeline_() {
+	python3 - <<'P'
+p='internal/server/e2e_typesafe_real_test.go'; s=open(p).read()
+if 'TS ' not in s:
+    a='		how := mode\n		mu.Unlock()\n'; assert s.count(a)==1
+    s=s.replace(a,a+"""		began := time.Now()
+		fmt.Printf("TS %s %s 收到 %s 含任务=%v\\n", began.UTC().Format("15:04:05.000"), how, r.URL.Path, strings.Contains(string(body), prompt))
+		defer func() { fmt.Printf("TS %s %s 结束 %s 用了 %v 对方断开=%v\\n", time.Now().UTC().Format("15:04:05.000"), how, r.URL.Path, time.Since(began), r.Context().Err()) }()
+""")
+    a='	s := newStack(t, m9Idle)\n'; assert s.count(a)==1
+    s=s.replace(a,a+'	last := ""\n	keepScene(t, s, &scene{}, func() string { return last })\n')
+    a='		var v threadView\n		start := time.Now()\n'; assert s.count(a)==1
+    s=s.replace(a,a+'		last = out.Thread.ID\n		fmt.Printf("TS %s %s 建线程 %s\\n", start.UTC().Format("15:04:05.000"), how, last)\n')
+    a='		mu.Lock()\n		assert.NotZero(t, judged, how)\n'; assert s.count(a)==1
+    s=s.replace(a,'		fmt.Printf("TS %s %s 空闲\\n", time.Now().UTC().Format("15:04:05.000"), how)\n'+a)
+    open(p,'w').write(s)
+P
+	gofmt -l internal/server
+}
 magick_() { # Ubuntu 只有第 6 版，命令叫 convert
 	command -v magick && return
 	command -v convert || { sudo apt-get update -q; sudo apt-get install -yq imagemagick; }
@@ -27,6 +46,10 @@ magick_() { # Ubuntu 只有第 6 版，命令叫 convert
 }
 case $1 in
 all) magick_; r=0; scripts/real-omp-tests.sh || r=$?; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/"; exit $r ;;
+gateway) # 只跑模型服务转发那条，带请求时间线与现场
+	timeline_; $T -run '^TestE2ETypesafeGatewayRealOmp$' ./internal/server ;;
+gateway-suite) # 按整套原来的次序跑到它为止，看前面用例留下的状态有没有影响
+	timeline_; magick_; r=0; scripts/real-omp-tests.sh || r=$?; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/"; exit $r ;;
 rest) magick_; $T -run '^TestE2E(TypesafeGateway|WithheldTiming)RealOmp$' ./internal/server ;;
 new) $T -run '^TestE2E(Order|Backlog)' ./internal/server ;;
 mutant) # 反例：写出时仍排在后面
