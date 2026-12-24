@@ -66,6 +66,8 @@ func TestRCUi(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
+	time.Sleep(3 * time.Second)
+	e.touched() // 从升级起一直数到页面操作结束
 	memoryActive = false
 	e.restart()
 	e.until(30*time.Second, "没碰到：旧 agent 没有标上", func() bool { return e.marked(old.ID) })
@@ -75,7 +77,6 @@ func TestRCUi(t *testing.T) {
 	ctl := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204); close(fin) }), "")
 	defer ctl.Close()
 	b, _ := json.Marshal(map[string]string{"url": s.cfg.PublicURL, "session": session, "project": prj.ID, "thread": old.ID, "done": ctl.URL, "orb": old.OrbID, "space": "", "home": ""})
-	e.touched()
 	require.NoError(t, os.WriteFile(out+".tmp", b, 0o600))
 	require.NoError(t, os.Rename(out+".tmp", out))
 	select {
