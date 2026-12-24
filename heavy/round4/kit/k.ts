@@ -115,7 +115,7 @@ async function keep(cell: string, c: Pass) { const d = `${OUT}/evidence/${cell.r
 /** 冒烟（RUN 以 smoke 开头）只跑一遍、不补跑。正式跑时把 body 跑到有 want 遍有效（通过 + 失败）为止，最多 3 倍。没碰到、作废、关键时段停顿 ≥1 秒的不计入，但每一遍都落一行。
  *  重跑同一格时接着原来的数。有 /tmp/rv/yield 时跑完当前这遍就停（退出码 75）；有失败就停（退出码 1），CONT=1 时接着跑。 */
 export async function cell(cellName: string, want: number, body: (c: Pass) => Promise<void>) {
-	const name = FAKE ? `反例:${FAKE} ${cellName}` : cellName; let i = rows(name).length; const ok = () => rows(name).filter((r) => r.v === "通过" || r.v === "失败").length; const once = RUN.startsWith("smoke"), cap = i + (once ? 1 : want * 3), id0 = uid(cellName.replace(/[^a-z]/g, "").slice(0, 1) || "c");
+	const base = NAME.startsWith("o") && !cellName.startsWith("1 旧环境") ? `旧环境 ${cellName}` : cellName, name = FAKE ? `反例:${FAKE} ${base}` : base; let i = rows(name).length; const ok = () => rows(name).filter((r) => r.v === "通过" || r.v === "失败").length; const once = RUN.startsWith("smoke") || !!process.env.ONEPASS, cap = i + (once ? 1 : want * 3), id0 = uid(cellName.replace(/[^a-z]/g, "").slice(0, 1) || "c");
 	while ((once || ok() < want) && i < cap) { if (existsSync("/tmp/rv/yield")) { console.log("让出：停在", name, ok(), "/", want); process.exitCode = 75; return; } if (beatAge() > 15_000) throw new Error("磁盘停顿记录器没在跑（bun disk.ts）");
 		const c = new Pass(++i, `${id0}n${i}n`); let v = "", why = ""; for (const k in pointers) delete pointers[k];
 		try { await body(c); v = c.bads.length ? "失败" : c.reached ? "通过" : "没碰到"; why = c.bads.join("；"); } catch (e) { const m = String((e as Error).message ?? e).slice(0, 400); if (e instanceof Miss) { v = "没碰到"; why = m; } else if (c.reached) { v = "失败"; why = [...c.bads, m].join("；"); } else { v = "作废"; why = m; } }

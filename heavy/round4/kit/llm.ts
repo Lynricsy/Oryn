@@ -4,7 +4,7 @@
 //   CALL{"id","tool","args"}LLAC 让 agent 真的调一次工具，结果记成 toolres；同一条里再写 THEN-名字，拿到结果后停到 release
 // /log?q= 看先后；每条主请求记 start 名字、带着哪些记号（marks，按对话先后）与那条消息的图片数；/imgs?n=名字 取那条消息的图片
 const gates = new Map<string, PromiseWithResolvers<void>>(), calls = new Map<string, string>(), pics = new Map<string, string[]>();
-const log: { t: number; e: string; imgs?: number; marks?: string[]; res?: string }[] = [];
+const log: { t: number; e: string; imgs?: number; marks?: string[]; mem?: string[]; res?: string }[] = [];
 const gate = (n: string) => { let g = gates.get(n); if (!g) gates.set(n, (g = Promise.withResolvers<void>())); return g; };
 const textOf = (c: any): string => (Array.isArray(c) ? c.map((p) => p.text ?? "").join("\n") : String(c ?? "")); const RE = /(HOLD|RUN|ERR|SLOW|AGAIN)-([a-z0-9]+)/g;
 const enc = new TextEncoder(), chunk = (d: any, f: any) => enc.encode(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta: d, finish_reason: f }] })}\n\n`), END = enc.encode("data: [DONE]\n\n"), SSE = { headers: { "content-type": "text/event-stream" } };
@@ -21,7 +21,7 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.P ?? 7998), idleTime
 		const all = [...s.matchAll(RE)]; for (const r of all) marks.push(r[2]!); const r = all.at(-1); if (!r) continue;
 		name = r[2]!; kind = r[1]!; const p = Array.isArray(m.content) ? m.content.filter((x: any) => x.type === "image_url") : []; imgs = p.length; if (p.length) pics.set(name, p.map((x: any) => x.image_url.url)); }
 	const last = b.messages.at(-1), tail = textOf(last?.content), main = (b.tools?.length ?? 0) > 4 && !/<title-request>|<composer-prediction>/.test(tail);
-	if (main) log.push({ t: Date.now(), e: `start ${name}`, imgs, marks });
+	if (main) log.push({ t: Date.now(), e: `start ${name}`, imgs, marks, mem: b.tools.map((x: any) => x.function?.name).filter((x: string) => /^(retain|recall|reflect)$/.test(x)) });
 	if (main) for (const m of b.messages) { const id = m.role === "tool" && /^call_(.+)$/.exec(String(m.tool_call_id))?.[1]; if (id && calls.get(id) === id) { calls.set(id, ""); log.push({ t: Date.now(), e: `toolres ${id}`, res: textOf(m.content) }); } } // 线程回报可能插在结果后面，所以按标识找，不看最后一条
 	const cm = main && last?.role === "user" ? /CALL(\{.*?\})LLAC/s.exec(tail) : null;
 	if (cm) { const c = JSON.parse(cm[1]!); if (!calls.has(c.id)) { calls.set(c.id, c.id); const have = b.tools.map((x: any) => x.function?.name); log.push({ t: Date.now(), e: `call ${c.id} ${have.includes(c.tool) ? "" : `没有工具 ${c.tool}：${have.join(",")}`}` });

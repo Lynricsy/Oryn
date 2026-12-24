@@ -1,0 +1,13 @@
+m1 order touch 10 ask P TERM
+m1 order desktop 10 ask P KILL
+m1 order desktop 10 ask P TERM
+m1 order touch 10 ask P KILL
+m1 order desktop 3 ask
+m1 order touch 3 ask
+m1 order desktop 3 tool
+m1 order touch 3 tool
+m1 order desktop 3 tool eval
+m1 order touch 3 tool eval
+o1 order desktop 3 park P,C,I,C,P
+o1 order touch 3 slow P,P,P,P,P
+o1 order desktop 3 ask P TERM
