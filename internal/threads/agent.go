@@ -443,6 +443,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		t.mu.Unlock()
 	}()
 
+	s.orbs.FlushOmpApply(ctx)
 	ctl, ok := s.orbs.Ctl(orbID)
 	if !ok {
 		return
