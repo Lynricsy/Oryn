@@ -15,7 +15,7 @@ import (
 
 // 升级前写下的回报登记连同投递状态原样保留；之后每个接收方各一份，线程或接收方删除时只带走自己的。回滚时留最近的一份。
 func TestThreadReportReceiversMigration(t *testing.T) {
-	const version = 176
+	const version = 177
 	ctx := context.Background()
 	s := openTemp(t, t.TempDir())
 	sub, err := fs.Sub(migrationsFS, "migrations")

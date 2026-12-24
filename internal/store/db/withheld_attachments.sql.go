@@ -10,6 +10,36 @@ import (
 	"strings"
 )
 
+const addCopiedOrbCopies = `-- name: AddCopiedOrbCopies :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, delivered_at)
+SELECT CAST(?1 AS TEXT), CAST(?2 AS TEXT), d.dir, d.ref, CAST(?3 AS INTEGER) FROM (
+    SELECT c.dir, c.ref FROM orb_attachment_copies AS c WHERE c.orb_id = CAST(?4 AS TEXT)
+    UNION SELECT t.id, a.id FROM threads AS t
+    JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+    WHERE t.orb_id = CAST(?4 AS TEXT) OR t.id = CAST(?5 AS TEXT)) AS d
+WHERE true ON CONFLICT DO NOTHING
+`
+
+type AddCopiedOrbCopiesParams struct {
+	ForkID      string `json:"forkId"`
+	OrbID       string `json:"orbId"`
+	DeliveredAt int64  `json:"deliveredAt"`
+	SourceOrb   string `json:"sourceOrb"`
+	SourceID    string `json:"sourceId"`
+}
+
+// What a copied environment holds: everything delivered in the source environment, also what was deleted there after the snapshot.
+func (q *Queries) AddCopiedOrbCopies(ctx context.Context, arg AddCopiedOrbCopiesParams) error {
+	_, err := q.db.ExecContext(ctx, addCopiedOrbCopies,
+		arg.ForkID,
+		arg.OrbID,
+		arg.DeliveredAt,
+		arg.SourceOrb,
+		arg.SourceID,
+	)
+	return err
+}
+
 const addLineage = `-- name: AddLineage :execrows
 INSERT INTO attachment_lineage (scope, thread_id, child, parent, kind, name, created_at, uploaded)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -83,22 +113,55 @@ func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams
 	return result.RowsAffected()
 }
 
-const deleteStaleHomeLineage = `-- name: DeleteStaleHomeLineage :execrows
-DELETE FROM attachment_lineage AS l
-WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < ?1
-  AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = l.parent)
-  AND NOT EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = l.parent)
-  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
-    AND (d.child = l.child OR d.parent IN (l.child, l.parent)))
+const deleteCopiesOfDeletedOrbs = `-- name: DeleteCopiesOfDeletedOrbs :exec
+DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted')
 `
 
-// Home composer entries whose file no longer exists and that no derived image refers to (threads take theirs along).
-func (q *Queries) DeleteStaleHomeLineage(ctx context.Context, before int64) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteStaleHomeLineage, before)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+func (q *Queries) DeleteCopiesOfDeletedOrbs(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteCopiesOfDeletedOrbs)
+	return err
+}
+
+const deleteHostCopy = `-- name: DeleteHostCopy :exec
+DELETE FROM host_library_copies WHERE orb_id = ?1 AND ref = ?2
+`
+
+type DeleteHostCopyParams struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+}
+
+func (q *Queries) DeleteHostCopy(ctx context.Context, arg DeleteHostCopyParams) error {
+	_, err := q.db.ExecContext(ctx, deleteHostCopy, arg.OrbID, arg.Ref)
+	return err
+}
+
+const deleteOrphanLineage = `-- name: DeleteOrphanLineage :exec
+DELETE FROM attachment_lineage WHERE scope = ?1 AND child = ?2 AND thread_id IS NULL
+`
+
+type DeleteOrphanLineageParams struct {
+	Scope string `json:"scope"`
+	Child string `json:"child"`
+}
+
+func (q *Queries) DeleteOrphanLineage(ctx context.Context, arg DeleteOrphanLineageParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOrphanLineage, arg.Scope, arg.Child)
+	return err
+}
+
+const deleteOrphanMarks = `-- name: DeleteOrphanMarks :exec
+DELETE FROM withheld_attachments WHERE scope = ?1 AND ref = ?2 AND thread_id IS NULL
+`
+
+type DeleteOrphanMarksParams struct {
+	Scope string `json:"scope"`
+	Ref   string `json:"ref"`
+}
+
+func (q *Queries) DeleteOrphanMarks(ctx context.Context, arg DeleteOrphanMarksParams) error {
+	_, err := q.db.ExecContext(ctx, deleteOrphanMarks, arg.Scope, arg.Ref)
+	return err
 }
 
 const deleteStaleHomeWithheldMarks = `-- name: DeleteStaleHomeWithheldMarks :execrows
@@ -117,6 +180,57 @@ func (q *Queries) DeleteStaleHomeWithheldMarks(ctx context.Context, before int64
 	return result.RowsAffected()
 }
 
+const findCopySource = `-- name: FindCopySource :many
+SELECT c.id FROM (
+    SELECT a.id, a.created_at, 0 AS far FROM attachments AS a
+    WHERE a.sha256 = CAST(?1 AS TEXT) AND (a.thread_id = CAST(?2 AS TEXT)
+        OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?2 AS TEXT)))
+    UNION ALL
+    SELECT f.id, f.created_at, CASE WHEN f.scope = 'shared' OR f.thread_id = CAST(?3 AS TEXT) THEN 1 ELSE 2 END
+    FROM assistant_files AS f WHERE f.sha256 = CAST(?1 AS TEXT)) AS c
+WHERE c.id <> CAST(?4 AS TEXT)
+ORDER BY c.far, EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.id AND w.released = 0) DESC, c.created_at DESC, c.id DESC
+LIMIT 1
+`
+
+type FindCopySourceParams struct {
+	Sha256         string `json:"sha256"`
+	SourceThreadID string `json:"sourceThreadId"`
+	ThreadID       string `json:"threadId"`
+	ID             string `json:"id"`
+}
+
+// What a file the control plane just stored was copied from: the same bytes among what its source thread can use, else a library file its
+// conversation can see, else any library file (they are also copied into workspaces, put_thread_file). The same picture may have been
+// uploaded more than once: a withheld one first, then the newest.
+func (q *Queries) FindCopySource(ctx context.Context, arg FindCopySourceParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, findCopySource,
+		arg.Sha256,
+		arg.SourceThreadID,
+		arg.ThreadID,
+		arg.ID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getWithheldRev = `-- name: GetWithheldRev :one
 SELECT CAST(COALESCE(MAX(rev), 0) AS INTEGER) AS rev FROM withheld_attachments
 `
@@ -126,6 +240,33 @@ func (q *Queries) GetWithheldRev(ctx context.Context) (int64, error) {
 	var rev int64
 	err := row.Scan(&rev)
 	return rev, err
+}
+
+const listHostCopies = `-- name: ListHostCopies :many
+SELECT ref FROM host_library_copies WHERE orb_id = ?1
+`
+
+func (q *Queries) ListHostCopies(ctx context.Context, orbID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listHostCopies, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		items = append(items, ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listLegacyMarks = `-- name: ListLegacyMarks :many
@@ -149,6 +290,50 @@ func (q *Queries) ListLegacyMarks(ctx context.Context) ([]ListLegacyMarksRow, er
 	for rows.Next() {
 		var i ListLegacyMarksRow
 		if err := rows.Scan(&i.Scope, &i.Ref, &i.Mark); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLineageLinks = `-- name: ListLineageLinks :many
+SELECT scope, child, parent, kind, thread_id, created_at FROM attachment_lineage
+`
+
+type ListLineageLinksRow struct {
+	Scope     string  `json:"scope"`
+	Child     string  `json:"child"`
+	Parent    string  `json:"parent"`
+	Kind      string  `json:"kind"`
+	ThreadID  *string `json:"threadId"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
+// Every edge between images, to find families nothing uses any more.
+func (q *Queries) ListLineageLinks(ctx context.Context) ([]ListLineageLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLineageLinks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLineageLinksRow{}
+	for rows.Next() {
+		var i ListLineageLinksRow
+		if err := rows.Scan(
+			&i.Scope,
+			&i.Child,
+			&i.Parent,
+			&i.Kind,
+			&i.ThreadID,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -186,6 +371,39 @@ func (q *Queries) ListLineageOfRef(ctx context.Context, ref string) ([]Attachmen
 			&i.CreatedAt,
 			&i.Uploaded,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMarkedRefs = `-- name: ListMarkedRefs :many
+SELECT DISTINCT scope, ref, thread_id FROM withheld_attachments
+`
+
+type ListMarkedRefsRow struct {
+	Scope    string  `json:"scope"`
+	Ref      string  `json:"ref"`
+	ThreadID *string `json:"threadId"`
+}
+
+func (q *Queries) ListMarkedRefs(ctx context.Context) ([]ListMarkedRefsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMarkedRefs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMarkedRefsRow{}
+	for rows.Next() {
+		var i ListMarkedRefsRow
+		if err := rows.Scan(&i.Scope, &i.Ref, &i.ThreadID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -272,6 +490,86 @@ func (q *Queries) ListMarksOfScope(ctx context.Context, scope string) ([]ListMar
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrbCopyStates = `-- name: ListOrbCopyStates :many
+SELECT c.ref, c.state, c.delivered_at, CAST(COALESCE(a.name, '') AS TEXT) AS name
+FROM orb_attachment_copies AS c JOIN threads AS t ON t.id = c.thread_id AND t.orb_id = c.orb_id
+LEFT JOIN attachments AS a ON a.id = c.ref
+WHERE c.thread_id = ?1 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+UNION ALL
+SELECT f.id, COALESCE(h.state, 0), f.created_at * 1000000, f.name
+FROM threads AS t JOIN assistant_files AS f ON f.thread_id = t.id
+    OR EXISTS (SELECT 1 FROM sent_images AS s, json_each(s.refs) AS r WHERE s.thread_id = t.id AND r.value = f.id)
+LEFT JOIN host_library_copies AS h ON h.orb_id = t.orb_id AND h.ref = f.id
+WHERE t.id = ?1 AND t.orb_id IS NOT NULL AND t.kind IN ('assistant', 'space')
+AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = f.id AND w.released = 0)
+ORDER BY 3, 1
+`
+
+type ListOrbCopyStatesRow struct {
+	Ref         string `json:"ref"`
+	State       int64  `json:"state"`
+	DeliveredAt int64  `json:"deliveredAt"`
+	Name        string `json:"name"`
+}
+
+// The withheld copies in the environment the conversation runs in, for the owner to see. Library files of other conversations are left out.
+func (q *Queries) ListOrbCopyStates(ctx context.Context, threadID string) ([]ListOrbCopyStatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOrbCopyStates, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOrbCopyStatesRow{}
+	for rows.Next() {
+		var i ListOrbCopyStatesRow
+		if err := rows.Scan(
+			&i.Ref,
+			&i.State,
+			&i.DeliveredAt,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRecordedFiles = `-- name: ListRecordedFiles :many
+SELECT r.ref FROM (SELECT w.ref FROM withheld_attachments AS w UNION SELECT l.child FROM attachment_lineage AS l UNION SELECT p.parent FROM attachment_lineage AS p) AS r
+WHERE EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = r.ref) OR EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = r.ref)
+`
+
+// Images with a record whose file still exists.
+func (q *Queries) ListRecordedFiles(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listRecordedFiles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		items = append(items, ref)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -393,7 +691,7 @@ WHERE w.released = 0
   AND (w.scope = CAST(?1 AS TEXT)
     OR w.ref IN (SELECT a.id FROM attachments AS a WHERE a.thread_id = CAST(?1 AS TEXT))
     OR w.ref IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?1 AS TEXT))
-    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(?1 AS TEXT) OR f.scope = 'shared'))
+    OR w.ref IN (SELECT f.id FROM assistant_files AS f WHERE f.thread_id = CAST(?1 AS TEXT) OR f.thread_id IS NULL OR f.scope = 'shared'))
 ORDER BY w.ref, w.mark
 `
 
@@ -403,7 +701,7 @@ type ListWithheldMarksRow struct {
 }
 
 // Active marks that concern one composer (thread id or 'home'): its own, plus those on files it can use that were
-// recorded elsewhere (attachments uploaded on the home page, shared library files).
+// recorded elsewhere (attachments uploaded on the home page, library files that are shared or whose conversation is gone).
 func (q *Queries) ListWithheldMarks(ctx context.Context, scope string) ([]ListWithheldMarksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWithheldMarks, scope)
 	if err != nil {
@@ -425,6 +723,100 @@ func (q *Queries) ListWithheldMarks(ctx context.Context, scope string) ([]ListWi
 		return nil, err
 	}
 	return items, nil
+}
+
+const listWithheldOnHost = `-- name: ListWithheldOnHost :many
+SELECT DISTINCT w.ref FROM withheld_attachments AS w WHERE w.released = 0 AND w.ref GLOB 'afl_*'
+AND NOT EXISTS (SELECT 1 FROM host_library_copies AS h WHERE h.orb_id = CAST(?1 AS TEXT) AND h.ref = w.ref AND h.state = 2)
+`
+
+// Library files the coordinator host may still hold although they are withheld.
+func (q *Queries) ListWithheldOnHost(ctx context.Context, orbID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWithheldOnHost, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		items = append(items, ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWithheldOrbCopies = `-- name: ListWithheldOrbCopies :many
+SELECT c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
+WHERE c.thread_id = ?1 AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+ORDER BY c.delivered_at, c.ref, c.dir
+`
+
+type ListWithheldOrbCopiesRow struct {
+	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
+	Ref         string `json:"ref"`
+	DeliveredAt int64  `json:"deliveredAt"`
+}
+
+// Copies that must go: withheld and not deleted yet.
+func (q *Queries) ListWithheldOrbCopies(ctx context.Context, threadID string) ([]ListWithheldOrbCopiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listWithheldOrbCopies, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWithheldOrbCopiesRow{}
+	for rows.Next() {
+		var i ListWithheldOrbCopiesRow
+		if err := rows.Scan(
+			&i.OrbID,
+			&i.Dir,
+			&i.Ref,
+			&i.DeliveredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const noteOrbCopy = `-- name: NoteOrbCopy :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (?1, ?2, ?1, ?3, 0, ?4)
+ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0, delivered_at = excluded.delivered_at
+`
+
+type NoteOrbCopyParams struct {
+	ThreadID    string `json:"threadId"`
+	OrbID       string `json:"orbId"`
+	Ref         string `json:"ref"`
+	DeliveredAt int64  `json:"deliveredAt"`
+}
+
+// A copy is, or is about to be, on the environment's disk. Recorded before and after writing it.
+func (q *Queries) NoteOrbCopy(ctx context.Context, arg NoteOrbCopyParams) error {
+	_, err := q.db.ExecContext(ctx, noteOrbCopy,
+		arg.ThreadID,
+		arg.OrbID,
+		arg.Ref,
+		arg.DeliveredAt,
+	)
+	return err
 }
 
 const releaseWithheldMark = `-- name: ReleaseWithheldMark :execrows
@@ -454,6 +846,48 @@ func (q *Queries) ReleaseWithheldMark(ctx context.Context, arg ReleaseWithheldMa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setHostCopyState = `-- name: SetHostCopyState :exec
+INSERT INTO host_library_copies (orb_id, ref, state) VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id, ref) DO UPDATE SET state = excluded.state
+`
+
+type SetHostCopyStateParams struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+	State int64  `json:"state"`
+}
+
+func (q *Queries) SetHostCopyState(ctx context.Context, arg SetHostCopyStateParams) error {
+	_, err := q.db.ExecContext(ctx, setHostCopyState, arg.OrbID, arg.Ref, arg.State)
+	return err
+}
+
+const setOrbCopyState = `-- name: SetOrbCopyState :exec
+UPDATE orb_attachment_copies SET state = ?1
+WHERE thread_id = ?2 AND orb_id = ?3 AND dir = ?4 AND ref = ?5 AND delivered_at = ?6
+`
+
+type SetOrbCopyStateParams struct {
+	State       int64  `json:"state"`
+	ThreadID    string `json:"threadId"`
+	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
+	Ref         string `json:"ref"`
+	DeliveredAt int64  `json:"deliveredAt"`
+}
+
+func (q *Queries) SetOrbCopyState(ctx context.Context, arg SetOrbCopyStateParams) error {
+	_, err := q.db.ExecContext(ctx, setOrbCopyState,
+		arg.State,
+		arg.ThreadID,
+		arg.OrbID,
+		arg.Dir,
+		arg.Ref,
+		arg.DeliveredAt,
+	)
+	return err
 }
 
 const withdrawWithheldMark = `-- name: WithdrawWithheldMark :many

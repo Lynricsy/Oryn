@@ -228,7 +228,7 @@ func TestCopyToAttachment(t *testing.T) {
 	f, err := s.Put(ctx, PutParams{Name: "doc.pdf", ThreadID: "T-1", Source: SourceAssistant, R: bytes.NewReader(content)})
 	require.NoError(t, err)
 
-	attID, err := s.CopyToAttachment(ctx, f.ID, "T-2")
+	attID, err := s.CopyToAttachment(ctx, f.ID, "T-2", "T-1")
 	require.NoError(t, err)
 	assert.True(t, attachments.ValidID(attID), "新 att_ 行")
 	rc, a, err := att.Open(ctx, attID)
@@ -243,7 +243,7 @@ func TestCopyToAttachment(t *testing.T) {
 	assert.Equal(t, f.Name, a.Name)
 	assert.Equal(t, f.Mime, a.Mime)
 
-	second, err := s.CopyToAttachment(ctx, f.ID, "T-2")
+	second, err := s.CopyToAttachment(ctx, f.ID, "T-2", "T-1")
 	require.NoError(t, err)
 	assert.NotEqual(t, attID, second, "每次复制都是新附件")
 
@@ -253,17 +253,17 @@ func TestCopyToAttachment(t *testing.T) {
 
 	g, err := s.Put(ctx, PutParams{Name: "x", Source: SourceOrb, R: strings.NewReader("x")})
 	require.NoError(t, err)
-	_, err = s.CopyToAttachment(ctx, g.ID, "T-404")
+	_, err = s.CopyToAttachment(ctx, g.ID, "T-404", "T-1")
 	require.ErrorIs(t, err, ErrThreadNotFound)
 	// 不给线程：附件尚未绑定，留给随后的建线程绑定（create_thread{files}）
-	unbound, err := s.CopyToAttachment(ctx, g.ID, "")
+	unbound, err := s.CopyToAttachment(ctx, g.ID, "", "T-1")
 	require.NoError(t, err)
 	urc, ua, err := att.Open(ctx, unbound)
 	require.NoError(t, err)
 	_ = urc.Close()
 	assert.Nil(t, ua.ThreadID)
 	assert.Equal(t, g.Sha256, ua.Sha256)
-	_, err = s.CopyToAttachment(ctx, ids.AssistantFile(), "T-2")
+	_, err = s.CopyToAttachment(ctx, ids.AssistantFile(), "T-2", "T-1")
 	require.ErrorIs(t, err, ErrNotFound)
 }
 

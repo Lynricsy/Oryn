@@ -251,10 +251,10 @@ func TestWorkspaceArchivesMigration(t *testing.T) {
 		VALUES ('swp_c', 'snapshot', 'quiesce', 'c-swap', 'prov_1', 'small', 'owner', 1, 1)`))
 	archive("wsa_c", "c-archiving", "reclaim")
 
-	cands, err := s.Q.ListReclaimCandidates(ctx, 500)
+	cands, err := s.Q.ListReclaimCandidates(ctx, db.ListReclaimCandidatesParams{Before: 500})
 	require.NoError(t, err)
 	assert.Equal(t, []db.ListReclaimCandidatesRow{{ID: "c-created", LastActivity: 5}, {ID: "c-ok", LastActivity: 400}}, cands)
-	cands, err = s.Q.ListReclaimCandidates(ctx, 4)
+	cands, err = s.Q.ListReclaimCandidates(ctx, db.ListReclaimCandidatesParams{Before: 4})
 	require.NoError(t, err)
 	assert.Empty(t, cands)
 	last, err := s.Q.OrbReclaimAt(ctx, "c-frozen")

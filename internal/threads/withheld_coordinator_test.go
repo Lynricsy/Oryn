@@ -22,7 +22,25 @@ const (
 )
 
 // pathLibrary 给出与真实文件库相同形式的路径（`~/library/…`）。
-type pathLibrary struct{ fakeLibrary }
+type pathLibrary struct {
+	fakeLibrary
+	q    *db.Queries
+	disk *orbDisk // 协调宿主上的文件库目录
+}
+
+// SyncHost 同 library.Syncer：宿主没连上时什么也不做、不报错；删掉清单以外的之后才记成已删除。
+func (l *pathLibrary) SyncHost(ctx context.Context, orbID string) error {
+	refs, err := l.q.ListWithheldLibraryFiles(ctx)
+	if err != nil || l.disk != nil && l.disk.revoke("", "", refs) != nil {
+		return err
+	}
+	for _, r := range refs {
+		if err := l.q.SetHostCopyState(ctx, db.SetHostCopyStateParams{OrbID: orbID, Ref: r, State: copyDeleted}); err != nil {
+			return err
+		}
+	}
+	return l.fakeLibrary.SyncHost(ctx, orbID)
+}
 
 func (l *pathLibrary) BindTx(_ context.Context, _ *db.Queries, threadID string, ids []string) ([]DeliveredAttachment, error) {
 	var out []DeliveredAttachment
@@ -38,7 +56,7 @@ func TestCoordinatorRechecksAcceptedMessages(t *testing.T) {
 	const byFile, byItem, bare = "文件库文件", "只有内联图", "内联图没写来源"
 	setup := func(t *testing.T, kind string) queueScene {
 		q := newQueueScene(t)
-		q.s.SetLibrary(&pathLibrary{})
+		q.s.SetLibrary(&pathLibrary{q: q.st.Q})
 		q.th.mu.Lock()
 		q.th.kind = kind
 		q.th.settled = false
@@ -167,7 +185,7 @@ func TestCoordinatorRechecksAcceptedMessages(t *testing.T) {
 // 首条消息随建对话落库；控制面重启后从库里装载、agent 就绪时才下发，之前打的码同样生效。
 func TestCoordinatorFirstMessageRechecked(t *testing.T) {
 	f := newFixture(t, Config{})
-	f.s.SetLibrary(&pathLibrary{})
+	f.s.SetLibrary(&pathLibrary{q: f.st.Q})
 	for _, id := range []string{aflShot, aflCat} {
 		require.NoError(t, f.st.Q.InsertAssistantFile(f.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 3, Sha256: id, Scope: "conversation", Source: "upload", CreatedAt: 1}))
 	}

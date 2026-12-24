@@ -456,3 +456,47 @@ func TestClaimOnDeadRequestReachesNewOne(t *testing.T) {
 		}
 	}
 }
+
+// provider 进程没了、新实例能证明这一点时，立即接手它的任务；它迟到的回报（成功或失败）都不算数。证明不了时不动。
+func TestReplacedInstanceReleasesClaims(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		f := newFixture(t)
+		ctx := context.Background()
+		claim := func(inst, key string) (r apigen.ProviderClaimResponse, code int) {
+			code = f.post(t, "/provider/v1/jobs/claim", apigen.ProviderClaimRequest{InstanceID: inst, ClaimKey: &key}, &r)
+			return
+		}
+		require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", hello("a"), nil))
+		j, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDeleteSnapshot, map[string]any{})
+		require.NoError(t, err)
+		first, code := claim("a", "k1")
+		require.Equal(t, http.StatusOK, code)
+
+		// 只是另一个实例，不能证明 a 已经结束
+		assert.Equal(t, http.StatusConflict, f.post(t, "/provider/v1/hello", hello("b"), nil))
+		h := hello("b")
+		h.ReplacesInstanceIds = []string{"", "x"}
+		assert.Equal(t, http.StatusConflict, f.post(t, "/provider/v1/hello", h, nil))
+		row, err := f.st.Q.GetJob(ctx, j.ID)
+		require.NoError(t, err)
+		require.Equal(t, StateClaimed, row.State)
+
+		h.ReplacesInstanceIds = []string{"a"}
+		require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", h, nil))
+		report := func(gen int64, ok bool) int {
+			return f.post(t, "/provider/v1/jobs/"+j.ID+"/complete", apigen.ProviderCompleteRequest{ClaimGen: gen, Ok: ok}, nil)
+		}
+		assert.Equal(t, http.StatusConflict, report(first.Job.ClaimGen, late), "重排之后、再次认领之前")
+		second, code := claim("b", "k2")
+		require.Equal(t, http.StatusOK, code)
+		require.Equal(t, j.ID, second.Job.ID)
+		assert.Equal(t, http.StatusConflict, report(first.Job.ClaimGen, late), "再次认领之后")
+
+		// 续租时重复同样的申报（上一次的应答丢了）不影响自己手里的任务
+		require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", h, nil))
+		assert.Equal(t, http.StatusNoContent, report(second.Job.ClaimGen, true))
+		row, err = f.st.Q.GetJob(ctx, j.ID)
+		require.NoError(t, err)
+		assert.Equal(t, StateSucceeded, row.State)
+	}
+}

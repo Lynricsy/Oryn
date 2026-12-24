@@ -91,6 +91,59 @@ func (q *Queries) ClaimNextJobSerial(ctx context.Context, arg ClaimNextJobSerial
 	return i, err
 }
 
+const listClaimedJobsByKeyPrefix = `-- name: ListClaimedJobsByKeyPrefix :many
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs
+WHERE provider_id = ?1 AND state = 'claimed'
+  AND substr(claim_key, 1, length(CAST(?2 AS TEXT))) = CAST(?2 AS TEXT)
+ORDER BY created_at, id
+`
+
+type ListClaimedJobsByKeyPrefixParams struct {
+	ProviderID string `json:"providerId"`
+	Prefix     string `json:"prefix"`
+}
+
+// Claims whose key starts with @prefix ("<instance>/" = one provider instance; empty = every claim of the provider).
+func (q *Queries) ListClaimedJobsByKeyPrefix(ctx context.Context, arg ListClaimedJobsByKeyPrefixParams) ([]Job, error) {
+	rows, err := q.db.QueryContext(ctx, listClaimedJobsByKeyPrefix, arg.ProviderID, arg.Prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProviderID,
+			&i.OrbID,
+			&i.Op,
+			&i.Params,
+			&i.State,
+			&i.Attempt,
+			&i.ClaimedAt,
+			&i.LeaseUntil,
+			&i.FinishedAt,
+			&i.Output,
+			&i.Error,
+			&i.CreatedAt,
+			&i.ClaimGen,
+			&i.Result,
+			&i.ClaimKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLiveOrbs = `-- name: ListLiveOrbs :many
 SELECT id, provider_id, type, cpus, memory_mb, image, project_id, state, state_changed_at, token_hash, snapshot_of, last_agent_activity_at, last_user_interaction_at, orbd_version, agent_version, created_at, deleted_at, token_gen, coordinator, pool_state, config_hash, claimed_at, base_image_id, kind, github_identity, computer, automation, box, sandbox_network, env_fallback, untrusted, workspace_archive_unsupported, computer_bot_id FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id
 `

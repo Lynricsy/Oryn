@@ -547,14 +547,17 @@ func TestSwitchLeafMovesParent(t *testing.T) {
 
 	r, _ = h.call(map[string]any{"id": "s1", "type": "switch_leaf", "entryId": u1})
 	require.Equal(t, true, r["success"], r)
-	assert.Equal(t, map[string]any{"cancelled": false, "activeLeafId": u1}, r["data"])
+	assert.Equal(t, map[string]any{"cancelled": false, "editorText": "one"}, r["data"], "回到用户消息之前：正文带回去，叶子为空时省略")
+	r, _ = h.call(map[string]any{"id": "s2", "type": "switch_leaf", "entryId": entries[3].ID})
+	require.Equal(t, true, r["success"], r)
+	assert.Equal(t, map[string]any{"cancelled": false, "activeLeafId": entries[3].ID}, r["data"])
 	r, _ = h.call(map[string]any{"id": "p2", "type": "prompt", "message": "two"})
 	require.Equal(t, true, r["success"], r)
 	h.until("session_settled")
 	_, entries = readSession(t, sessionFile)
 	next := entries[6]
 	require.NotNil(t, next.ParentID)
-	assert.Equal(t, u1, *next.ParentID, "切换后的新条目接在 u1 后面")
+	assert.Equal(t, entries[3].ID, *next.ParentID, "切换后的新条目接在选中的条目后面")
 
 	r, _ = h.call(map[string]any{"id": "n1", "type": "navigate_tree", "entryId": entries[3].ID})
 	require.Equal(t, true, r["success"], r)
@@ -563,12 +566,13 @@ func TestSwitchLeafMovesParent(t *testing.T) {
 	require.Equal(t, true, r["success"], r)
 	data := r["data"].(map[string]any)
 	assert.Equal(t, entries[3].ID, data["leafId"])
-	// 树：u1 下分出 a1 与第二轮的 u2 两支
+	// 树：u1 → a1，a1 下分出工具结果与第二轮的 u2 两支
 	tree := data["tree"].([]any)
 	require.Len(t, tree, 1)
 	root := tree[0].(map[string]any)
 	assert.Equal(t, entries[2].ID, root["entry"].(map[string]any)["id"])
-	assert.Len(t, root["children"].([]any), 2)
+	require.Len(t, root["children"].([]any), 1)
+	assert.Len(t, root["children"].([]any)[0].(map[string]any)["children"].([]any), 2)
 	for _, typ := range []string{"switch_leaf", "navigate_tree"} {
 		r, _ = h.call(map[string]any{"id": "x-" + typ, "type": typ, "entryId": "ffffffff"})
 		assert.Equal(t, false, r["success"])

@@ -298,6 +298,46 @@ func (s *sessionFile) note(typ, customType string) {
 	}
 }
 
+// userDraft 返回用户消息 id 的上一条，以及 switch_leaf 带回去的正文与图片；不是用户消息时 ok 为假。
+func (s *sessionFile) userDraft(id string) (parent string, draft map[string]any, ok bool) {
+	data, err := os.ReadFile(s.path)
+	if err != nil {
+		return "", nil, false
+	}
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		var e struct {
+			ID       string  `json:"id"`
+			ParentID *string `json:"parentId"`
+			Message  struct {
+				Role    string            `json:"role"`
+				Content []json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.ID != id || e.Message.Role != "user" {
+			continue
+		}
+		text, images := "", []json.RawMessage{}
+		for _, c := range e.Message.Content {
+			var b struct{ Type, Text string }
+			_ = json.Unmarshal(c, &b)
+			if b.Type == "image" {
+				images = append(images, c)
+			} else {
+				text += b.Text
+			}
+		}
+		draft = map[string]any{"editorText": text}
+		if len(images) > 0 {
+			draft["editorImages"] = images
+		}
+		if e.ParentID != nil {
+			parent = *e.ParentID
+		}
+		return parent, draft, true
+	}
+	return "", nil, false
+}
+
 // appendMessage 追加一条 message 条目并推进叶子，返回条目 id。
 func (s *sessionFile) appendMessage(message map[string]any, now time.Time) (string, error) {
 	return s.appendEntry("message", map[string]any{"message": message}, now)

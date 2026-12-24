@@ -6695,8 +6695,30 @@ func (e WithheldAttachmentsSource) Valid() bool {
 	}
 }
 
+// Defines values for WithheldRecallCopy.
+const (
+	RecallCopyClearing WithheldRecallCopy = "clearing"
+	RecallCopyDeleted  WithheldRecallCopy = "deleted"
+	RecallCopyLeft     WithheldRecallCopy = "left"
+)
+
+// Valid indicates whether the value is a known member of the WithheldRecallCopy enum.
+func (e WithheldRecallCopy) Valid() bool {
+	switch e {
+	case RecallCopyClearing:
+		return true
+	case RecallCopyDeleted:
+		return true
+	case RecallCopyLeft:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldRecallStatus.
 const (
+	RecallStatusCopy    WithheldRecallStatus = "copy"
 	RecallStatusPending WithheldRecallStatus = "pending"
 	RecallStatusRead    WithheldRecallStatus = "read"
 	RecallStatusUnknown WithheldRecallStatus = "unknown"
@@ -6705,6 +6727,8 @@ const (
 // Valid indicates whether the value is a known member of the WithheldRecallStatus enum.
 func (e WithheldRecallStatus) Valid() bool {
 	switch e {
+	case RecallStatusCopy:
+		return true
 	case RecallStatusPending:
 		return true
 	case RecallStatusRead:
@@ -19609,9 +19633,13 @@ type ProviderHelloRequest struct {
 	HostMetrics *ProviderHostMetrics `json:"hostMetrics,omitempty"`
 
 	// InstanceID 本进程实例的随机 id
-	InstanceID string    `json:"instanceId"`
-	Types      []OrbType `json:"types"`
-	Version    string    `json:"version"`
+	InstanceID string `json:"instanceId"`
+
+	// ReplacesInstanceIds 同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+	// 不能确定时缺省，由任务的认领租约到期后重排。
+	ReplacesInstanceIds []string  `json:"replacesInstanceIds,omitempty"`
+	Types               []OrbType `json:"types"`
+	Version             string    `json:"version"`
 }
 
 // ProviderHelloResponse defines model for ProviderHelloResponse.
@@ -22994,25 +23022,34 @@ type WithheldChangedError struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息
+// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+// 消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
 type WithheldRecall struct {
-	CreatedAt int64 `json:"createdAt"`
+	// Copy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+	Copy      *WithheldRecallCopy `json:"copy,omitempty"`
+	CreatedAt int64               `json:"createdAt"`
 
 	// Images 没有遮住的图片的文件名
 	Images []string `json:"images"`
-	Key    string   `json:"key"`
+
+	// Inline 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图
+	Inline bool   `json:"inline"`
+	Key    string `json:"key"`
 
 	// Message 正文开头，不含附件块
 	Message string `json:"message"`
 
-	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+	// Status 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 	Status WithheldRecallStatus `json:"status"`
 
 	// SubagentID 收下它的子 agent；缺省是主 agent
 	SubagentID *string `json:"subagentId,omitempty"`
 }
 
-// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+// WithheldRecallCopy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+type WithheldRecallCopy string
+
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码
@@ -26086,6 +26123,11 @@ type ListMainMessagesParams struct {
 type ListMentionableThreadsParams struct {
 	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// CloseSubagentSteerParams defines parameters for CloseSubagentSteer.
+type CloseSubagentSteerParams struct {
+	Restore bool `form:"restore" json:"restore"`
 }
 
 // ListMainTurnTitlesParams defines parameters for ListMainTurnTitles.
@@ -32058,6 +32100,9 @@ type ServerInterface interface {
 	// ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 	// (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 	ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string)
+	// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+	// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+	CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams)
 	// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
 	// (GET /api/v1/threads/{id}/turn-titles)
 	ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams)
@@ -35802,6 +35847,12 @@ func (_ Unimplemented) ListThreadSSHHosts(w http.ResponseWriter, r *http.Request
 // ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 // (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 func (_ Unimplemented) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+func (_ Unimplemented) CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54202,6 +54253,66 @@ func (siw *ServerInterfaceWrapper) ListSubagentSteers(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CloseSubagentSteer operation middleware
+func (siw *ServerInterfaceWrapper) CloseSubagentSteer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subagentId" -------------
+	var subagentID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagentId", chi.URLParam(r, "subagentId"), &subagentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subagentId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseSubagentSteerParams
+
+	// ------------- Required query parameter "restore" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "restore", r.URL.Query(), &params.Restore, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "restore"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "restore", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseSubagentSteer(w, r, id, subagentID, key, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMainTurnTitles operation middleware
 func (siw *ServerInterfaceWrapper) ListMainTurnTitles(w http.ResponseWriter, r *http.Request) {
 
@@ -55220,6 +55331,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers", wrapper.ListSubagentSteers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}", wrapper.CloseSubagentSteer)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
