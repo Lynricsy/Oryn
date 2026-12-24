@@ -1,0 +1,29 @@
+{
+  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+  "shards": [
+    {
+      "name": "all",
+      "run": "bash $HEAVY/cand/run.sh all",
+      "rounds": 1,
+      "minutes": 75
+    },
+    {
+      "name": "timing",
+      "run": "bash $HEAVY/cand/run.sh timing",
+      "rounds": 4,
+      "minutes": 60
+    },
+    {
+      "name": "withheld",
+      "run": "bash $HEAVY/cand/run.sh withheld",
+      "rounds": 4,
+      "minutes": 75
+    },
+    {
+      "name": "steer",
+      "run": "bash $HEAVY/cand/run.sh steer",
+      "rounds": 4,
+      "minutes": 60
+    }
+  ]
+}
