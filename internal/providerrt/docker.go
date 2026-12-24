@@ -39,6 +39,14 @@ type Docker struct {
 
 	// hookSnapshotStopped（测试用）在 sysbox 快照停机之后、commit 之前调用。
 	hookSnapshotStopped func()
+	// 以下测试用：替换改 /tmp 上限的内核调用，以及 /proc 与 cgroup 的根目录（空 = 真实路径）。
+	hookTmpSize                  func(pid int, size int64) error
+	hookProcRoot, hookCgroupRoot string
+	hookHostMetrics              func() *apigen.ProviderHostMetrics
+	hookShrinkTime               time.Duration
+
+	// orbMu 让同一台 orb 改变运行状态的任务串行：shrink 冻结期间，暂停任务会把它当成已经冻结，唤醒任务会提前解冻。
+	orbMu sync.Map // orbID → *sync.Mutex
 
 	baseMu     sync.Mutex
 	baseID     string
@@ -75,6 +83,9 @@ func (d *Docker) Info() Info {
 	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true)}
 	if d.Cfg.Sandbox.Enabled {
 		caps.Sandbox = new(true)
+	}
+	if canResize(d.Cfg.Types) {
+		caps.Resize = new(true)
 	}
 	return Info{
 		Driver:       apigen.Docker,
@@ -202,8 +213,19 @@ func (d *Docker) Preflight(ctx context.Context) error {
 	return nil
 }
 
+func (d *Docker) lockOrb(orbID string) func() {
+	v, _ := d.orbMu.LoadOrStore(orbID, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // Exec 实现 Driver。
 func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobResult, error) {
+	switch j.Op {
+	case "spawn", "pause", "resize", "delete":
+		defer d.lockOrb(j.OrbID)()
+	}
 	switch j.Op {
 	case "spawn":
 		return d.spawn(ctx, j, out)
@@ -227,6 +249,8 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 		return nil, nil
 	case "set_network":
 		return nil, d.setNetwork(ctx, j, out)
+	case "resize":
+		return nil, d.resize(ctx, j, out)
 	case "delete_snapshot":
 		// 在途快照完成后才会出现镜像：先等它，否则这里删了个空、随后 commit 落下无人回收的镜像。
 		if op := d.snapshotOp(j.SnapshotID); op != nil {
@@ -416,6 +440,8 @@ func (d *Docker) commit(ctx context.Context, orbID, snapshotID string, out io.Wr
 		defer cancel()
 		if serr := d.run(rctx, out, nil, "start", orbID); serr != nil {
 			err = errors.Join(err, fmt.Errorf("快照后重新启动容器: %w", serr))
+		} else {
+			d.restoreTmpSize(rctx, orbID, out)
 		}
 		return err
 	case "paused":
@@ -526,6 +552,9 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 				return nil, err
 			}
 			fresh = true
+			if sb == nil {
+				d.restoreTmpSize(ctx, j.OrbID, out)
+			}
 		case "dead":
 			if err := d.run(ctx, out, nil, "rm", "-f", j.OrbID); err != nil {
 				return nil, err

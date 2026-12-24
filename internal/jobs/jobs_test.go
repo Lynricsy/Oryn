@@ -219,6 +219,24 @@ func TestRetryUntilMaxAttempts(t *testing.T) {
 	assert.False(t, f.oks[0])
 }
 
+// provider 明确拒绝调整配置时不重试；别的失败（例如 docker 出错）照常重试。
+func TestResizeRefusalIsNotRetried(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", hello("a"), nil))
+	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpResize, apigen.JobResizeParams{Type: "small"})
+	require.NoError(t, err)
+	for _, e := range []string{"docker: exit status 1", "resize_busy: 放不下"} {
+		var r apigen.ProviderClaimResponse
+		require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/jobs/claim", apigen.ProviderClaimRequest{InstanceID: "a", WaitSeconds: 1}, &r))
+		require.Equal(t, http.StatusNoContent, f.post(t, "/provider/v1/jobs/"+job.ID+"/complete", apigen.ProviderCompleteRequest{ClaimGen: r.Job.ClaimGen, Ok: false, Error: &e}, nil))
+	}
+	j, err := f.q.Wait(ctx, job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, StateFailed, j.State)
+	assert.EqualValues(t, 2, j.Attempt)
+}
+
 func TestLeaseExpiryRequeue(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
