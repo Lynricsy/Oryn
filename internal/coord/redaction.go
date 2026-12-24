@@ -147,6 +147,11 @@ func contentThreads(v any) []string {
 				out = append(out, g.Key)
 			}
 		}
+	case spaceList:
+		// 名称与目标可能带着那个 Space 的协调对话引用过的密钥
+		for _, it := range t.Spaces {
+			out = append(out, it.threadID)
+		}
 	case fileItem:
 		if t.SourceThreadID != "" {
 			out = append(out, t.SourceThreadID)
