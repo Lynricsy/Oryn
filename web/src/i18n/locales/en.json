@@ -3462,7 +3462,7 @@
 				"next": "Check your network connection and retry."
 			},
 			"memory_paused": {
-				"why": "Memory is paused in this version. Nothing was saved or deleted.",
+				"why": "Oryn's memory is paused in this version. Nothing was saved or deleted.",
 				"next": "Existing memories are kept. Try again in the version that brings memory back."
 			}
 		},
@@ -3488,7 +3488,9 @@
 			"candidates": "Pending approval",
 			"pendingDeletes": "Deletes to retry",
 			"pendingHint": "These documents failed to delete; the control plane retries automatically:",
-			"pendingMeta": "{{n}} attempts · next retry {{when}}"
+			"pendingMeta": "{{n}} attempts · next retry {{when}}",
+			"pendingPaused": "To delete when memory returns",
+			"pendingPausedHint": "Noted. These will be deleted when memory returns:"
 		},
 		"state": {
 			"unconfigured": {
@@ -3969,11 +3971,11 @@
 			}
 		},
 		"paused": {
-			"title": "Memory is paused in this version",
+			"title": "Oryn's memory is paused in this version",
 			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are. Only Oryn's own memory is paused; another memory backend you set up in omp yourself keeps working as before.",
-			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has the memory tools. They are listed at the top of this page once connected; choose \"Restart these sessions\" and each one restarts when idle. The assistant can't search past conversations while memory is paused.",
-			"switch": "Memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
-			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"Deletes to retry\" above for how many are waiting.",
+			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has Oryn's memory tools. They are listed at the top of this page once connected; whether to restart them is up to you. The assistant can't search past conversations while memory is paused.",
+			"switch": "Oryn's memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
+			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"To delete when memory returns\" above for how many are waiting.",
 			"forgotten": "Noted {{n}} memories. They will be deleted when memory returns.",
 			"noContent": "Content is hidden while memory is paused",
 			"owner": "The assistant doesn't use or add memories about you for now. Existing ones are kept. You can't view or delete them here while memory is paused; you can once it returns."
@@ -4144,8 +4146,8 @@
 			"pushFailedHint": "These orbs get the latest config the next time they start or resume; saving again also retries.",
 			"restartTitle_one": "{{count}} session needs a restart to apply changes",
 			"restartTitle_other": "{{count}} sessions need a restart to apply changes",
-			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart. Sessions restart once idle, so running turns aren't interrupted; the next message resumes the same session.",
-			"scheduledHint": "Restart scheduled. Each session restarts once idle and resumes with your next message.",
+			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart; the next message resumes the same session. This restarts every session in the list. You can't pick only some, and it can't be cancelled once you click; busy sessions restart when idle. Background programs they started themselves will be stopped; managed services keep running. Don't click until all of them can be stopped.",
+			"scheduledHint": "Restart scheduled and can't be cancelled. Each session restarts once idle and resumes with your next message.",
 			"restart": "Restart these sessions",
 			"details": "Sessions and reasons",
 			"scheduled": "Scheduled",

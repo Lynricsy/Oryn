@@ -493,13 +493,16 @@ type thread struct {
 	// sshKey（同一代监督器，orbd 不重报状态）时恢复发起前的值。exitSkipped / exitDropped 记下发起 agent.start 之后、
 	// 处理其应答之前到达的终止结束（因它为假而跳过 / 当场注销），应答处理据此不把已结束的一代登记回去。
 	statusSinceStart bool
-	startSeen        bool // 这个控制面进程见过 agent 启动（starting）：在跑的不是升级前启动的（见 markOldMemoryLocked）
-	exitSkipped      bool
-	exitDropped      bool
-	sshKey           string // 最近一次 agent.start 应答的 runner 线程 SSH 公钥：每代监督器一把，用来认出同一代
-	failed           bool
-	model            *string
-	thinking         *string
+	// 记忆暂停时认出升级前启动的 agent（见 markOldMemoryLocked）：bareStart 是在跑的进程由这个控制面进程不带记忆地启动。
+	// 只在应答之前收到过这次的 starting（freshStart；orbd 先报它再应答）时记：「已在运行」的幂等应答不算，crashed 之后
+	// orbd 自己拉起的也不算（它沿用原来的启动参数）。
+	bareStart, freshStart, crashed bool
+	exitSkipped                    bool
+	exitDropped                    bool
+	sshKey                         string // 最近一次 agent.start 应答的 runner 线程 SSH 公钥：每代监督器一把，用来认出同一代
+	failed                         bool
+	model                          *string
+	thinking                       *string
 	// copyFrom 非空时，agent 首次启动前先 fs.copyTree ~/.oryn/threads/<copyFrom> → 本线程会话目录（fork copy）。
 	copyFrom string
 	// forkEntry 非空时，agent 就绪后向其发送 fork{entryId}（fork copy / 回退路径）。

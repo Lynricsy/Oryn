@@ -565,7 +565,7 @@ export class MockMemory {
 			this.flag() === "paused" &&
 			((/^global/.test(sub) && m !== "GET") || /\/approve$/.test(sub))
 		)
-			return err(409, "memory_paused", "记忆在这一版暂停");
+			return err(409, "memory_paused", "Oryn 的记忆在这一版暂停");
 		if (sub === "documents" && m === "GET") {
 			const global = url.searchParams.get("global") === "true";
 			const projectId = url.searchParams.get("projectId");

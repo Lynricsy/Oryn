@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
-import { projects } from "../../../mock/fixtures";
+import { memoryFixtures, projects } from "../../../mock/fixtures";
 import { MockServer } from "../../../mock/server";
 import MemoryPage from "./MemoryPage";
 import { BrowseCard } from "./memory/BrowseCard";
@@ -97,6 +97,24 @@ describe("StatusCard", () => {
 			}),
 		).toBeInTheDocument();
 		expect(box).toHaveValue("主人喜欢喝茶");
+		// 登记的删除：只说恢复后删除，不说失败、重试，也不露出控制面的中文原因
+		expect(
+			await screen.findByText(T("memoryPage.status.pendingPausedHint")),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(T("memoryPage.status.pendingPaused")),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(T("memoryPage.status.pendingDeletes")),
+		).not.toBeInTheDocument();
+		const waiting = memoryFixtures().pendingDeletes;
+		for (const d of waiting) {
+			expect(await screen.findByText(d.documentId)).toBeInTheDocument();
+			if (d.lastError)
+				expect(
+					screen.queryByText(d.lastError, { exact: false }),
+				).not.toBeInTheDocument();
+		}
 	});
 
 	it("读不到密钥库：说明已暂停与排队的任务怎么处理", async () => {

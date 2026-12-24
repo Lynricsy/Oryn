@@ -72,10 +72,10 @@ func (s *Service) agentMemory(ctx context.Context, threadID, orbID string) *apig
 
 // markOldMemoryLocked 在记忆暂停时，把升级前启动、会话里还带着 Oryn 记忆的 agent 标为需重启，由 apply-status 列出；只标，不停它、
 // 也不拦任何命令。两样都满足才标：它在 get_state 里报的系统提示词有 Hindsight 独有的那句（Core 的 hindsight-instructions.md；
-// retain 工具主人自己配的其他记忆后端也有，不能作依据），而且这个控制面进程没见过它启动。没重启过的，控制面再重启仍会标上；
-// 认不出的不标。标记随 agent 退出清掉。调用方持有 t.mu。
+// retain 工具主人自己配的其他记忆后端也有，不能作依据），而且没有「不带记忆地启动过它」的记录（t.bareStart）。不看主人自己的
+// 记忆配置：0.3.x 的覆盖层压过它，那样会漏掉真正的旧进程。认不出的不标。标记随 agent 退出清掉。调用方持有 t.mu。
 func (s *Service) markOldMemoryLocked(t *thread, state []byte) {
-	if s.cfg.Memory == nil || t.kind != KindWork || t.startSeen || slices.Contains(t.restartReasons, restartReasonMemory) ||
+	if s.cfg.Memory == nil || t.kind != KindWork || t.bareStart || slices.Contains(t.restartReasons, restartReasonMemory) ||
 		!bytes.Contains(state, []byte("This agent has long-term memory.")) {
 		return
 	}

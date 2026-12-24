@@ -40,7 +40,7 @@ func (s *Service) GateBank(bank string, on func(ctx context.Context) bool) {
 // 还是旧的）：有开关关着的 bank 正在跑任务时一并推迟，分不清就不放行。purpose 是请求的用途，seconds 是推迟多久。
 func (s *Service) held(ctx context.Context, bank, purpose string, body []byte) (reason string, seconds int) {
 	if s.Paused() != nil {
-		return "记忆在这一版暂停", holdSeconds
+		return "Oryn 的记忆在这一版暂停", holdSeconds
 	}
 	if !s.Enabled(ctx) {
 		return "记忆总开关已关闭", holdSeconds

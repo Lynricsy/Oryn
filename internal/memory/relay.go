@@ -135,7 +135,7 @@ func (h *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.s.Paused() != nil { // 先读完请求体：没读完就应答，对方会当成断线而耗掉一次重试
-		writeHold(w, "记忆在这一版暂停", holdSeconds)
+		writeHold(w, "Oryn 的记忆在这一版暂停", holdSeconds)
 		return
 	}
 	switch segment {

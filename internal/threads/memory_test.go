@@ -233,42 +233,65 @@ func TestMemoryMarkRestart(t *testing.T) {
 	assert.ElementsMatch(t, want, got)
 }
 
-// 记忆暂停后，升级前启动、提示词里有 Oryn 记忆说明的 agent 标为需重启；消息照常发给它，不多停也不多等。
-// 升级后启动的、主人自己配了别的记忆后端的、认不出的、没启用过记忆的都不标。
+// 记忆暂停后，只有带着 Oryn 记忆启动、还没重启的 agent 标为需重启；只标，不停它，也不拦消息。
 func TestPausedMemoryMarksOldAgent(t *testing.T) {
-	const tail = `,"isStreaming":false,"isSettled":true}`
+	const (
+		oryn  = `{"systemPrompt":["# Memory\\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`
+		other = `{"systemPrompt":["This agent has local Mnemopi long-term memory."],"dumpTools":[{"name":"retain"}]`
+	)
+	restarts := 2
+	starting := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusStarting}
+	crash := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusExited, RestartsLeft: &restarts}
+	exited := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusExited}
 	for _, c := range []struct {
-		name, state              string
-		suspended, started, want bool
+		name, state string
+		notStored   bool // 主人没启用过记忆
+		start       bool // 控制面发出 agent.start
+		before      []apigen.LinkCtlAgentStatusParams
+		during      []apigen.LinkCtlAgentStatusParams // orbd 应答之前报的状态；空 = 已在运行的幂等应答
+		after       []apigen.LinkCtlAgentStatusParams
+		want        bool
 	}{
-		{"升级前启动的", `{"systemPrompt":["# Memory\\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`, true, false, true},
-		{"升级后启动、主人自己也配了 Hindsight", `{"systemPrompt":["This agent has long-term memory."]`, true, true, false},
-		{"升级后启动的", `{"systemPrompt":["x"],"dumpTools":[{"name":"read"}]`, true, true, false},
-		{"主人自己配的其他记忆后端", `{"systemPrompt":["This agent has local Mnemopi long-term memory."],"dumpTools":[{"name":"retain"}]`, true, false, false},
-		{"认不出的不标", `{"x":1`, true, false, false},
-		{"没启用过", `{"systemPrompt":["This agent has long-term memory."]`, false, false, false},
+		{name: "升级前启动的", state: oryn, want: true},
+		{name: "升级前启动的，启动应答是已在运行", state: oryn, start: true, want: true},
+		{name: "升级前启动的，崩溃后由 orbd 拉起", state: oryn, start: true, after: []apigen.LinkCtlAgentStatusParams{crash, starting}, want: true},
+		{name: "升级前启动的，等应答时 orbd 正把它拉起", state: oryn, start: true, before: []apigen.LinkCtlAgentStatusParams{crash}, during: []apigen.LinkCtlAgentStatusParams{starting}, want: true},
+		{name: "新启动的，主人自己配了 Hindsight", state: oryn, start: true, during: []apigen.LinkCtlAgentStatusParams{starting}},
+		{name: "新启动的，崩溃后由 orbd 拉起", state: oryn, start: true, during: []apigen.LinkCtlAgentStatusParams{starting}, after: []apigen.LinkCtlAgentStatusParams{crash, starting}},
+		{name: "新启动的，主人自己配了别的后端，控制面又重启过", state: other},
+		{name: "认不出的不标", state: `{"x":1`},
+		{name: "没启用过记忆", state: oryn, notStored: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, Config{Memory: &fakeMemory{suspended: c.suspended}})
+			f := newFixture(t, Config{Memory: &fakeMemory{suspended: !c.notStored}})
 			o := newCtlOrbs(t, f.orbs)
 			f.s.orbs = o
 			th := f.thread(f.orb("ready"), StateIdle)
 			a := fakeAgent(16)
-			status := func(st apigen.LinkCtlAgentStatusParamsStatus) {
-				raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: st})
-				f.s.onAgentStatus(f.ctx, th.orbID, raw)
+			status := func(ps ...apigen.LinkCtlAgentStatusParams) {
+				for _, p := range ps {
+					p.ThreadID = th.id
+					raw, _ := json.Marshal(p)
+					f.s.onAgentStatus(f.ctx, th.orbID, raw)
+				}
 			}
-			if c.started {
-				status(apigen.LinkCtlAgentStatusParamsStatusStarting)
+			status(c.before...)
+			if c.start {
+				o.mu.Lock()
+				o.startHook = func() { status(c.during...) }
+				o.mu.Unlock()
+				f.s.startAgent(f.ctx, th.id)
+				require.Equal(t, "agent.start", o.nextCall(t).method)
 			}
+			status(c.after...)
 			attach(th, a, apigen.AgentStatusReady)
 			f.s.refreshState(th)
 			frames := sent(a)
-			require.Len(t, frames, 1)
+			require.NotEmpty(t, frames)
 			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "照常发出"}, nil)
 			require.NoError(t, err)
 			require.Eventually(t, func() bool { return strings.Contains(strings.Join(sent(a), ""), "照常发出") }, 3*time.Second, time.Millisecond, "不等状态应答")
-			f.respond(th, frames[0], true, c.state+tail)
+			f.respond(th, frames[len(frames)-1], true, c.state+`,"isStreaming":false,"isSettled":true}`)
 			marked := func() bool {
 				for _, n := range f.s.ApplyStatus(f.ctx).Restart {
 					if n.ThreadID == th.id {
@@ -283,7 +306,7 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 				assert.NotEqual(t, "agent.stop", call.method)
 			}
 			o.mu.Unlock()
-			status(apigen.LinkCtlAgentStatusParamsStatusExited)
+			status(exited)
 			assert.False(t, marked(), "旧进程退出后清掉")
 		})
 	}

@@ -21,7 +21,7 @@ import (
 
 // ErrPaused 表示记忆在这一版暂停。
 var ErrPaused = &Error{Status: http.StatusConflict, Code: "memory_paused",
-	Message: "记忆在这一版暂停，这次没有保存，也没有删除。已有的记忆都保留，之后的版本恢复"}
+	Message: "Oryn 的记忆在这一版暂停，这次没有保存，也没有删除。已有的记忆都保留，之后的版本恢复"}
 
 // errPausedDelete 是暂停期间登记的删除在页面上的原因。
 var errPausedDelete = errors.New("记忆暂停中，恢复后删除")
