@@ -25,8 +25,10 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/ogcard"
 	"github.com/Lynricsy/Oryn/internal/realtime"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // MaxSharesPerThread 是每个线程未撤销分享的上限。
@@ -44,6 +46,8 @@ type Threads interface {
 type Hub interface {
 	ServePublic(w http.ResponseWriter, r *http.Request, sub realtime.PublicSub, after int64, rev *int64)
 	ClosePublic(shareID string)
+	// ResetPublic 让该分享开着的页面从头重新拉取内容。
+	ResetPublic(shareID string)
 }
 
 // Attachments 是附件服务（*attachments.Service 实现）。
@@ -75,6 +79,10 @@ type Config struct {
 	// RoleKeySecret 是不透明 role 键的 HMAC 密钥（服务端私有，跨重启不变：快照固化的身份表里存的是键）。
 	// 为空时用进程内随机密钥（仅测试）。
 	RoleKeySecret []byte
+	// Box 解开密钥表里的密文（公开内容按现有密钥遮挡）。
+	Box *secrets.Box
+	// Notify 把新发现的密钥命中告诉主人；nil = 不通知。
+	Notify func(ctx context.Context, n Notice) error
 }
 
 // Service 是公开分享服务。
@@ -94,6 +102,8 @@ type Service struct {
 	reads *readBudget
 	// cards 是预览卡片的渲染与落盘缓存（card.go，UseCards 装配；nil = 一律回品牌图）。
 	cards *ogcard.Cache
+	// guard 是公开内容的密钥遮挡（guard.go）。
+	guard guard
 }
 
 // New 创建分享服务。
@@ -108,7 +118,8 @@ func New(cfg Config, st *store.Store, th Threads, hub Hub, att Attachments, orbs
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
 	return &Service{cfg: cfg, st: st, th: th, hub: hub, att: att, orbs: orbs, sec: sec,
 		branches: newBranchCache(branchCacheMaxSeqs, branchCacheMaxEntries), exports: make(chan struct{}, maxMarkdownExports),
-		reads: newReadBudget(readBudgetBytes, readBudgetWait)}
+		reads: newReadBudget(readBudgetBytes, readBudgetWait),
+		guard: guard{known: secrets.NewKnown(st, cfg.Box, cfg.RoleKeySecret)}}
 }
 
 // DeriveRoleKeySecret 由控制面的持久密钥（orb-token.key）派生不透明 role 键的密钥：HMAC 加用途标签做域分离，
@@ -186,11 +197,19 @@ func (s *Service) activeBySlug(ctx context.Context, slug string) (db.ThreadShare
 	return sh, err
 }
 
-func (s *Service) shareAPI(sh db.ThreadShare, title string) apigen.ThreadShare {
-	return apigen.ThreadShare{
-		ID: sh.ID, ThreadID: sh.ThreadID, ThreadTitle: title, Mode: apigen.ShareMode(sh.Mode), Slug: sh.Slug,
-		URL: s.shareURL(sh.Slug), CreatedAt: sh.CreatedAt, Findings: int(sh.Findings), UntilSeq: sh.UntilSeq,
+func (s *Service) shareAPI(ctx context.Context, sh db.ThreadShare, th *db.Thread) (apigen.ThreadShare, error) {
+	p, err := s.protectionOf(ctx, sh, th)
+	if err != nil {
+		return apigen.ThreadShare{}, err
 	}
+	out := apigen.ThreadShare{
+		ID: sh.ID, ThreadID: sh.ThreadID, Mode: apigen.ShareMode(sh.Mode), Slug: sh.Slug,
+		URL: s.shareURL(sh.Slug), CreatedAt: sh.CreatedAt, Findings: int(sh.Findings), UntilSeq: sh.UntilSeq, Protection: p,
+	}
+	if th != nil {
+		out.ThreadTitle = th.Title
+	}
+	return out, nil
 }
 
 // Create 为线程创建公开分享：先以创建时刻的范围扫描密钥（条目、标题与将要列出的附件名），
@@ -233,6 +252,24 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		return apigen.ThreadShare{}, &ScanError{Scan: scan}
 	}
 	row.Findings = int64(len(scan.Findings))
+	var allowed *allowlist
+	if row.Findings > 0 {
+		set, err := s.current(ctx)
+		if err != nil {
+			return apigen.ThreadShare{}, err
+		}
+		allowed = s.newAllowlist(set, row.CreatedAt)
+		allowed.text(sc.title)
+		for _, a := range atts {
+			allowed.text(a.Name)
+		}
+		if err := sc.eachBranchEntry(ctx, s.st.Reader(), publicPageBytes, func(e transcript.Entry) error {
+			allowed.entry(e)
+			return nil
+		}); err != nil {
+			return apigen.ThreadShare{}, err
+		}
+	}
 	var identity []byte
 	if mode == apigen.ShareModeSnapshot {
 		title := th.Title
@@ -249,6 +286,11 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.InsertThreadShare(ctx, row); err != nil {
 			return err
+		}
+		if allowed != nil {
+			if err := allowed.save(ctx, q, row.ID); err != nil {
+				return err
+			}
 		}
 		if mode != apigen.ShareModeSnapshot {
 			return nil
@@ -274,10 +316,10 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		return apigen.ThreadShare{}, err
 	}
 	s.th.Publish(ctx, threadID)
-	return s.shareAPI(db.ThreadShare{
+	return s.shareAPI(ctx, db.ThreadShare{
 		ID: row.ID, ThreadID: row.ThreadID, Slug: row.Slug, Mode: row.Mode, UntilSeq: row.UntilSeq,
-		LeafEntryID: row.LeafEntryID, Title: row.Title, Findings: row.Findings, CreatedAt: row.CreatedAt,
-	}, th.Title), nil
+		LeafEntryID: row.LeafEntryID, Title: row.Title, Findings: row.Findings, CreatedAt: row.CreatedAt, ProtectedFrom: row.CreatedAt,
+	}, &th)
 }
 
 // Revoke 撤销分享：已连接的匿名 WS 收到 share.revoked 后断开，此后页面、接口、身份、图片一律 404；
@@ -328,17 +370,21 @@ func (s *Service) List(ctx context.Context, threadID string) ([]apigen.ThreadSha
 	if err != nil {
 		return nil, err
 	}
-	titles := map[string]string{}
 	out := make([]apigen.ThreadShare, 0, len(rows))
+	seen := make(map[string]*db.Thread, len(rows))
 	for _, r := range rows {
-		title, ok := titles[r.ThreadID]
+		th, ok := seen[r.ThreadID]
 		if !ok {
 			if t, err := s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
-				title = t.Title
+				th = &t
 			}
-			titles[r.ThreadID] = title
+			seen[r.ThreadID] = th
 		}
-		out = append(out, s.shareAPI(r, title))
+		a, err := s.shareAPI(ctx, r, th)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }

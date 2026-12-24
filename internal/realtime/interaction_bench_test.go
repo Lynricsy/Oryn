@@ -24,7 +24,7 @@ func BenchmarkThreadFanout(b *testing.B) {
 			h.setTermWatch(owner, id, true)
 		}
 		if mode == "public" || mode == "both" {
-			h.pubs = map[string]map[*conn]*pubSub{id: {viewer: {}}}
+			h.pubs = map[string]map[*conn]*pubSub{id: {viewer: {share: openShare("s")}}}
 		}
 		for name, send := range map[string]func(){
 			"delta":    func() { h.Frame(id, delta) },

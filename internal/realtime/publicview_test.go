@@ -25,7 +25,7 @@ func TestFrameKeepsPrivateAndPublicBuffersSeparate(t *testing.T) {
 	const id = `T-"quoted"`
 	h := &Hub{MaxPending: 4096}
 	owner, viewer := &conn{h: h}, &conn{h: h}
-	s, ps := &sub{buffering: true}, &pubSub{buffering: true}
+	s, ps := &sub{buffering: true}, &pubSub{buffering: true, share: openShare("s")}
 	h.subs = map[string]map[*conn]*sub{id: {owner: s}}
 	h.pubs = map[string]map[*conn]*pubSub{id: {viewer: ps}}
 	frame := json.RawMessage(`{"type":"agent_end","messages":["<private>"]}`)

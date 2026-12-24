@@ -46,6 +46,7 @@ type nopShareHub struct{}
 func (nopShareHub) ServePublic(http.ResponseWriter, *http.Request, realtime.PublicSub, int64, *int64) {
 }
 func (nopShareHub) ClosePublic(string) {}
+func (nopShareHub) ResetPublic(string) {}
 
 // F7：公开 blob 与 /f 同一白名单——安全栅格图片内联，其余（探测为 text/html、SVG 等）一律附件下载。
 func TestPublicShareBlobContentType(t *testing.T) {
