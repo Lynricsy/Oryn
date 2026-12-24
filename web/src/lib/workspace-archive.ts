@@ -47,6 +47,8 @@ export const RESTORE_HOLD_TIMEOUT_MS = 3 * 3600_000;
 export const ARCHIVE_FAIL_CODES = [
 	"quota_exceeded",
 	"disk_full",
+	"host_disk_full",
+	"host_inodes_full",
 	"no_sandbox",
 	"incomplete",
 	"export_failed",

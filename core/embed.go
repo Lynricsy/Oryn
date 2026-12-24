@@ -11,6 +11,23 @@ import (
 //go:embed source.json
 var sourceJSON []byte
 
+//go:embed models-schema.json
+var modelsSchemaJSON []byte
+
+// modelsSchema 是 models-schema.json：钉住的 Core 对 models.yml 的结构规则（scripts/gen-models-schema.sh 生成）。
+var modelsSchema = func() (s struct {
+	Tag    string          `json:"tag"`
+	Schema json.RawMessage `json:"schema"`
+}) {
+	if err := json.Unmarshal(modelsSchemaJSON, &s); err != nil {
+		panic("core: models-schema.json 无法解析: " + err.Error())
+	}
+	return s
+}()
+
+// ModelsSchema 返回 models.yml 结构规则的 JSON Schema，只读。
+func ModelsSchema() []byte { return modelsSchema.Schema }
+
 // Release 是 source.json 里下载 Core 所需的来源：GitHub 仓库、Release tag 与各资产的 sha256。
 // SHA256 的平台键为 "<goos>-<arch>"（arch 取 "x64" / "arm64"），对应资产名 "omp-<键>"。
 type Release struct {

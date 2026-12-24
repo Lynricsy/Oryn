@@ -451,10 +451,8 @@ func (s *Server) init(ctx context.Context) error {
 	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
 		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
 		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
-		DiskLeft: func() (int64, error) {
-			free, err := repos.FreeBytes(cfg.DataDir)
-			return free - int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2))<<30, err // 与仓库镜像同一条留空线
-		},
+		DiskFree:      func() (int64, error) { return repos.FreeBytes(cfg.DataDir) },
+		MinFree:       func() int64 { return int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2)) << 30 }, // 与仓库镜像同一条留空线
 	}, s.Store, s.Orbs); err != nil {
 		return err
 	}
@@ -1010,7 +1008,6 @@ func (s *Server) init(ctx context.Context) error {
 			OmpPath: cfg.Coordinator.OmpPath, CacheDir: cfg.ModelCatalogDir(),
 			Builtins: s.modelBuiltins, ProviderHandler: s.providerHandler,
 		}, s.Home, s.Vault)
-		s.Home.SetModelsCheck(s.API.Auth.ModelCatalog.CheckModels)
 		// 6.3：config.yml 的键是否要重启会话按钉住 Core 的设置 schema 判断
 		s.Threads.SetConfigSchema(s.API.Auth.ModelCatalog)
 		// M15 R14：GitHub 的 `/model <别名>` 指令在中央模型目录里查找

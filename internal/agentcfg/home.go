@@ -17,7 +17,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -77,19 +76,6 @@ type Home struct {
 	// removed 由 ProjectHomes.Remove 在写锁下置位：此后 Put / ImportTar / Delete 持锁后一律返回 ErrProjectRemoved，
 	// 不会经 MkdirAll / rename 把已删项目的目录重新建出来。
 	removed bool
-	// check 由 SetModelsCheck 设置；未设置时不校验。
-	check atomic.Pointer[ModelsCheck]
-}
-
-// SetModelsCheck 设置 models.yml 的 Core 校验，保存与下发共用。
-func (h *Home) SetModelsCheck(c ModelsCheck) { h.check.Store(&c) }
-
-// ModelsCheck 返回 SetModelsCheck 设置的校验；没有设置时为 nil。
-func (h *Home) ModelsCheck() ModelsCheck {
-	if c := h.check.Load(); c != nil {
-		return *c
-	}
-	return nil
 }
 
 // NewHome 打开（必要时创建，0700）omp-home 目录。
@@ -358,7 +344,7 @@ func (h *Home) PutIfMatch(ctx context.Context, p string, content []byte, mode fs
 			return WriteResult{}, err
 		}
 	}
-	out, extracted, warns, err := h.importOne(ctx, rel, content, vault)
+	out, extracted, warns, err := importOne(ctx, rel, content, vault)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -538,7 +524,7 @@ func (h *Home) Apply(ctx context.Context, b Batch, vault *secrets.Vault) (BatchR
 	sort.Strings(paths)
 	// 密钥抽取在锁外做（同 Put）：抽取后的正文才是落盘大小，配额与预算按它算
 	for _, p := range paths {
-		out, extracted, warns, err := h.importOne(ctx, p, writes[p].content, vault)
+		out, extracted, warns, err := importOne(ctx, p, writes[p].content, vault)
 		if err != nil {
 			return res, err
 		}
@@ -790,7 +776,7 @@ func (h *Home) ImportTar(ctx context.Context, r io.Reader, vault *secrets.Vault)
 	sort.Strings(paths)
 	outs := map[string][]byte{}
 	for _, p := range paths {
-		out, extracted, warns, err := h.importOne(ctx, p, files[p].content, vault)
+		out, extracted, warns, err := importOne(ctx, p, files[p].content, vault)
 		if err != nil {
 			return res, err
 		}
@@ -879,7 +865,7 @@ func normalizeMode(m fs.FileMode) fs.FileMode {
 }
 
 // importOne 对单个文件执行 Import：models.yml 抽取密钥写入密钥库；其它文件只做形似密钥的扫描。
-func (h *Home) importOne(ctx context.Context, rel string, content []byte, vault *secrets.Vault) ([]byte, []string, []Warning, error) {
+func importOne(ctx context.Context, rel string, content []byte, vault *secrets.Vault) ([]byte, []string, []Warning, error) {
 	ir, err := Import(map[string][]byte{rel: content})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("%w：%v", ErrInvalidContent, err)
@@ -903,18 +889,17 @@ func (h *Home) importOne(ctx context.Context, rel string, content []byte, vault 
 		}
 	}
 	if rel == ModelsFile {
-		// 在写锁之外试渲染：校验要运行一次 omp
-		warns = append(warns, renderWarnings(ir.Files[rel], vault, h.ModelsCheck())...)
+		warns = append(warns, renderWarnings(ir.Files[rel], vault)...)
 	}
 	return ir.Files[rel], names, warns, nil
 }
 
 // renderWarnings 试渲染 models.yml，提前暴露环境变量降级与缺失的密钥引用。
-func renderWarnings(models []byte, vault *secrets.Vault, check ModelsCheck) []Warning {
+func renderWarnings(models []byte, vault *secrets.Vault) []Warning {
 	if vault == nil {
 		return nil
 	}
-	r, err := RenderWith(map[string][]byte{ModelsFile: models}, vault, RenderOptions{Check: check})
+	r, err := Render(map[string][]byte{ModelsFile: models}, vault)
 	if err != nil {
 		return []Warning{{Path: ModelsFile, Kind: WarnMissingSecret, Message: err.Error()}}
 	}

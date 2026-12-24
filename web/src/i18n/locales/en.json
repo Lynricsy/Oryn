@@ -1829,6 +1829,8 @@
 			"rebind_failed": "switching the threads failed",
 			"quota_exceeded": "workspace backups reached their total limit",
 			"disk_full": "the data disk does not have enough free space for the workspace backup",
+			"host_disk_full": "the machine that runs the orb does not have enough free disk space for the workspace",
+			"host_inodes_full": "the orb's disk does not have enough free inodes for this many files",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"no_provider": "the target provider was disabled or removed",
 			"unknown": "unknown reason"
@@ -4699,6 +4701,8 @@
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
 			"disk_full": "not enough free space on the data disk; the orb was kept",
+			"host_disk_full": "not enough free disk space on the machine that runs the orb; the orb was kept",
+			"host_inodes_full": "not enough free inodes on the orb's disk for this many files; the orb was kept",
 			"no_sandbox": "no sandbox was available to verify the backup",
 			"incomplete": "some content can't be saved",
 			"image_outdated": "the provider's orb image is too old to restore new backups; update the image",

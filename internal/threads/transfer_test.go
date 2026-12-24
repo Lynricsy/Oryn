@@ -160,6 +160,9 @@ func TestSwapTransferFailures(t *testing.T) {
 		{"old orbd", threads.SwapFailOrbdOutdated, func(w *wsEnv, _ string) { w.o.FailReady(orbs.ErrOrbdOutdated) }},
 		{"create", threads.SwapFailCreate, func(w *wsEnv, _ string) { w.o.FailCreate(errors.New("no capacity")) }},
 		{"import", threads.SwapFailImport, func(w *wsEnv, _ string) { w.o.FailImport(errors.New("disk full")) }},
+		{"disk", threads.SwapFailDiskFull, func(w *wsEnv, _ string) { w.o.FailImport(wsarchive.ErrDiskFull) }},
+		{"host disk", threads.SwapFailHostDiskFull, func(w *wsEnv, _ string) { w.o.FailImport(orbs.ErrHostDiskFull) }},
+		{"host inodes", threads.SwapFailHostInodesFull, func(w *wsEnv, _ string) { w.o.FailImport(orbs.ErrHostInodesFull) }},
 		{"probe", threads.SwapFailProbe, func(w *wsEnv, a string) { w.o.FailSwapProbe(a, "session_mismatch") }},
 	}
 	for _, c := range cases {
@@ -181,7 +184,7 @@ func TestSwapTransferFailures(t *testing.T) {
 			if c.name == "changed" {
 				assert.Contains(t, *op.Error, "/home/user/app.db", "说得出是哪个文件")
 			}
-			if c.name != "import" && c.name != "probe" {
+			if !slices.Contains([]string{"import", "disk", "host disk", "host inodes", "probe"}, c.name) {
 				assert.Empty(t, w.o.Imports())
 			}
 			w.archiveGone(op)

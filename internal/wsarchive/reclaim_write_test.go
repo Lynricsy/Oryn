@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 主人的写入与回收交错：返回成功的内容要么还在原 orb 里（没有删盘），要么在归档里。写入一律经真实的写入口登记，
@@ -31,7 +33,16 @@ func (e *reclaimEnv) begin() func() {
 	return done
 }
 
-// survives 断言这次回收没有删盘，写入的内容还在；orb 再次闲置后照常回收，归档里（经验收沙箱恢复出来）是写入的内容。
+// restore 把 srcOrb 最近一份就绪的归档真正恢复到 dstOrb（验收只核对、不展开内容）。
+func (e *reclaimEnv) restore() {
+	e.t.Helper()
+	i := slices.IndexFunc(e.archives(srcOrb), func(a db.WorkspaceArchive) bool { return a.State == StateReady })
+	require.GreaterOrEqual(e.t, i, 0, "没有就绪的归档")
+	_, err := e.svc.Import(e.ctx, e.archives(srcOrb)[i].ID, dstOrb)
+	require.NoError(e.t, err)
+}
+
+// survives 断言这次回收没有删盘，写入的内容还在；orb 再次闲置后照常回收，恢复出来的是写入的内容。
 func (e *reclaimEnv) survives(data string) {
 	e.t.Helper()
 	e.kept(srcOrb)
@@ -43,6 +54,7 @@ func (e *reclaimEnv) survives(data string) {
 	e.exec(`UPDATE orbs SET state = 'stopped' WHERE id = ?`, srcOrb)
 	assert.Equal(e.t, srcOrb, e.svc.reclaimNext(e.ctx))
 	require.Equal(e.t, orbs.StateDeleting, e.orbState(srcOrb), "没有人用了：照常回收")
+	e.restore()
 	got, err = os.ReadFile(filepath.Join(e.homes[dstOrb], savedFile))
 	require.NoError(e.t, err)
 	assert.Equal(e.t, data, string(got))

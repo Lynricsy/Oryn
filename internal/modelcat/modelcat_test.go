@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -390,66 +389,18 @@ func TestDiskCacheAndTTL(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 }
 
-// stderr 取自 omp 19.8.11 的 `models --json --kind all` 原文（枚举列表有删减）。
-func TestCheckModels(t *testing.T) {
-	const (
-		one  = "Warning: models.yml validation failed — custom providers disabled\nFailed to load config file models, Schema error: providers.b.api: must be \"openai-completions\" or \"typesafe\" (was \"openai-complet\")\n"
-		many = "Warning: models.yml validation failed — custom providers disabled\nFailed to load config file models, Schema error: \n  - providers.b.models.0.id: must be a string (was missing)\n  - providers.x y: must be an object (was a string)\n"
-		skip = "Warning: Unknown compat key in /tmp/x/models.yml: providers.c.compat.zork (configuration still loaded).\nWarning: models.yml validation failed — the entries named below were skipped\n" +
-			"Failed to load config file models, Validate(models) error: Provider b: \"baseUrl\" is required when defining custom models. Its declared models were skipped.\nProvider c, model m-d: invalid contextWindow The model was skipped.\n"
-	)
-	cases := map[string][]string{
-		"": nil,
-		"注意：provider custom 发现失败\n": nil,
-		one:  {`providers.b.api: must be "openai-completions" or "typesafe" (was "openai-complet")`},
-		many: {"providers.b.models.0.id: must be a string (was missing)", "providers.x y: must be an object (was a string)"},
-		skip: {`Provider b: "baseUrl" is required when defining custom models. Its declared models were skipped.`, "Provider c, model m-d: invalid contextWindow The model was skipped."},
-	}
-	var stderr string
-	var fail error
-	runs := 0
-	c := New(Config{Run: func(_ context.Context, home string) ([]byte, []byte, error) {
-		runs++
-		b, err := os.ReadFile(filepath.Join(AgentDir(home), agentcfg.ModelsFile))
-		if err != nil || len(b) == 0 {
-			return nil, nil, errors.New("没有写入 models.yml")
-		}
-		return []byte(fakeOutput), []byte(stderr), fail
-	}}, newHome(t), nil)
-	i := 0
-	for in, want := range cases {
-		i++
-		body := fmt.Appendf(nil, "providers: {p%d: {}}\n", i)
-		stderr, fail, runs = in, errors.New("boom"), 0
-		assert.Empty(t, c.CheckModels(body), "没跑成：不报错")
-		fail = nil
-		assert.Equal(t, want, c.CheckModels(body), in)
-		assert.Equal(t, want, c.CheckModels(body), in)
-		assert.Equal(t, 2, runs, "没跑成的不缓存，跑成的同一份正文只跑一次")
-	}
-}
-
-// 一项写错不能让目录丢掉其余的模型服务：停用写错的再列一次，原来的报错留作提示。
+// 一项写错不能让目录丢掉其余的模型服务：交给 omp 的配置里它已停用，原因留在提示里。
 func TestCatalogKeepsOtherProviders(t *testing.T) {
 	h := newHome(t)
-	writeFile(t, h, agentcfg.ModelsFile, "providers:\n  b:\n    baseUrl: https://b.example.com/v1\n    api: zz\n    models: [{id: m}]\n  c:\n    baseUrl: https://c.example.com/v1\n    models: [{id: m}]\n")
-	runs := 0
+	writeFile(t, h, agentcfg.ModelsFile, "providers:\n  b:\n    baseUrl: https://b.example.com/v1\n    api: zz\n    models: [{id: m}]\n  c:\n    baseUrl: https://c.example.com/v1\n    api: openai-completions\n    models: [{id: m}]\n")
 	c := New(Config{Run: func(_ context.Context, home string) ([]byte, []byte, error) {
-		runs++
 		b, err := os.ReadFile(filepath.Join(AgentDir(home), agentcfg.ModelsFile))
-		if err != nil {
-			return nil, nil, err
-		}
-		if strings.Contains(string(b), "zz") {
-			return []byte(`{"models":[]}`), []byte("Warning: models.yml validation failed — custom providers disabled\nFailed to load config file models, Schema error: providers.b.api: must be X\n"), nil
-		}
-		return []byte(fakeOutput), nil, nil
+		assert.NotContains(t, string(b), "zz")
+		return []byte(fakeOutput), nil, err
 	}}, h, nil)
 	r, err := c.Get(t.Context(), false)
 	require.NoError(t, err)
-	assert.Equal(t, 2, runs)
-	assert.NotEmpty(t, r.Models)
-	assert.Contains(t, strings.Join(r.Warnings, "\n"), "providers.b.api: must be X")
+	assert.Contains(t, strings.Join(r.Warnings, "\n"), "模型服务 b 不可用：api 只能是")
 }
 
 // 各次运行共用一份原生库；解压到一半被杀的那次只清掉自己的半成品，不动别的进程正在写的。
