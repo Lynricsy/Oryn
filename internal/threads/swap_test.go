@@ -153,9 +153,10 @@ func (e *swapEnv) thread(orbID string) string {
 
 func (e *swapEnv) waitIdle(id string) {
 	e.t.Helper()
-	require.Eventually(e.t, func() bool {
+	require.EventuallyWithT(e.t, func(c *assert.CollectT) { // 失败时说得出停在哪个状态
 		r, err := e.st.Q.GetThread(e.ctx, id)
-		return err == nil && r.State == threads.StateIdle
+		require.NoError(c, err)
+		assert.Equal(c, threads.StateIdle, r.State)
 	}, 10*time.Second, 10*time.Millisecond, "thread %s not idle", id)
 }
 
