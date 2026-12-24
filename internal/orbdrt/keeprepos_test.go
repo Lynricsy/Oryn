@@ -801,3 +801,65 @@ func TestKeepReposDamaged(t *testing.T) {
 		assert.Nil(t, k.Head)
 	})
 }
+
+// 上级路径现在是指向仓库外的链接、放回会把它换成目录：写入失败时不能顺着链接删到外面的同名文件。
+func TestKeepRestoreUndoStaysInside(t *testing.T) {
+	origin := keepOrigin(t)
+	outside := t.TempDir()
+	seed := newCodeEnv(t, origin)
+	require.NoError(t, os.Symlink(outside, filepath.Join(seed.repo, "data")))
+	seed.git("add", "data")
+	seed.git("commit", "-q", "-m", "link")
+	seed.git("push", "-q", "origin", "main")
+	a := newCodeEnv(t, origin)
+	require.NoError(t, os.Remove(filepath.Join(a.repo, "data")))
+	a.write("data/keep.txt", "kept\n")
+	a.write("locked/new.txt", "new\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	writeFile(t, filepath.Join(outside, "keep.txt"), "outside\n")
+	for name, block := range map[string]func(b *codeEnv) (undo func()){
+		"锁被占着": func(b *codeEnv) func() {
+			b.write(".git/index.lock", "")
+			return func() { require.NoError(t, os.Remove(filepath.Join(b.repo, ".git/index.lock"))) }
+		},
+		"写不下": func(b *codeEnv) func() {
+			require.NoError(t, os.Mkdir(filepath.Join(b.repo, "locked"), 0o555))
+			return func() { require.NoError(t, os.Remove(filepath.Join(b.repo, "locked"))) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodeEnv(t, origin)
+			before := b.state()
+			unblock := block(b)
+			code, out := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+			require.NotEqual(t, http.StatusOK, code, string(out))
+			unblock()
+			got, err := os.ReadFile(filepath.Join(outside, "keep.txt"))
+			require.NoError(t, err)
+			assert.Equal(t, "outside\n", string(got))
+			assert.Equal(t, before, b.state())
+			assert.NoFileExists(t, b.rt.keepJournalPath())
+			assert.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+			assert.Equal(t, a.state(), b.state())
+			assert.FileExists(t, filepath.Join(outside, "keep.txt"))
+		})
+	}
+}
+
+// 重新克隆过的仓库里找不到之前存下的提交，还在的仓库里找得到；只问一声不取内容。
+func TestKeepPackAsksOnly(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	sha := a.commit("done.txt", "committed\n")
+	ask := func(e *codeEnv) (int, []byte) {
+		req, _ := json.Marshal(apigen.OrbKeepPackRequest{Path: "workspace/repo", Want: []string{}, Have: []string{sha}})
+		return e.call("POST", "/keep/repos/pack", req)
+	}
+	code, b := ask(a)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Len(t, b, 32, "空的 pack")
+	code, b = ask(newCodeEnv(t, origin))
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Contains(t, string(b), "keep_have_missing")
+}

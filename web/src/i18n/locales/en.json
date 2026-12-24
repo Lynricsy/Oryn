@@ -12385,7 +12385,7 @@
 			"orbd_outdated": "Not put back: the environment's image is too old.",
 			"failed": "Not put back, or only partly. Retrying finishes the job if nothing else changed in the working tree; otherwise it is left alone and you choose."
 		},
-		"fromGone": "No longer in the environment",
+		"fromGone": "The original repository is no longer in the environment (removed or cloned again)",
 		"fromCurrent": "Current environment",
 		"fromOld": "From the previous environment",
 		"savedAt": "saved {{time}}",

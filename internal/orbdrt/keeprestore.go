@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -675,6 +674,10 @@ func (p *restorer) inPlace(ctx context.Context) error {
 // undo 在写工作区失败后退回放回之前的样子（多半是写不下）。只有确认写到一半的都来自留存才退；有人同时改了文件时 git 会拒绝，
 // 那些改动原样留着。
 func (p *restorer) undo(ctx context.Context, list []apigen.KeptChange, cause error) error {
+	var ae *apiError
+	if errors.As(cause, &ae) && ae.code == "git_busy" { // 没拿到锁，一个字也没写
+		return errors.Join(cause, os.Remove(p.r.keepJournalPath()))
+	}
 	ok, err := p.untouched(ctx)
 	if err != nil {
 		return errors.Join(cause, err) // 留着日志，下次再核对
@@ -689,8 +692,13 @@ func (p *restorer) undo(ctx context.Context, list []apigen.KeptChange, cause err
 		if c.Status != apigen.KeptChangeStatusAdded {
 			continue
 		}
-		file := filepath.Join(p.top, filepath.FromSlash(c.Path))
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		// 上级路径可能还是放回之前的符号链接：只删真在这个位置上的文件，不顺着链接删到别处
+		if in, err := p.inTheWay(c.Path, nil); err != nil {
+			return errors.Join(cause, err)
+		} else if in != c.Path {
+			continue
+		}
+		if err := os.Remove(filepath.Join(p.top, filepath.FromSlash(c.Path))); err != nil {
 			return errors.Join(cause, err)
 		}
 	}

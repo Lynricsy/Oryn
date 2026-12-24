@@ -20922,7 +20922,7 @@ export interface components {
         OrbKeepPackRequest: {
             path: string;
             want: string[];
-            /** @description 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing` */
+            /** @description 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在 */
             have: string[];
         };
         /** @description orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>` */
@@ -22748,7 +22748,7 @@ export interface components {
             bytes: number;
             /** @description 登记还在、内容不在了或损坏，放不回去；没有时省略 */
             missing?: boolean;
-            /** @description 环境里已经没有这个仓库（可能是误删），这一份留到主人删除，也可以放回现在的环境；没有时省略 */
+            /** @description 原来的仓库已不在环境里（被删掉或重新克隆过），这一份留到主人删除，也可以放回现在的环境；没有时省略 */
             gone?: boolean;
             turn?: components["schemas"]["KeptTurn"];
             repo: components["schemas"]["OrbKeepRepo"];

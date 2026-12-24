@@ -46,8 +46,10 @@ var ErrBusy = errors.New("keep: an agent is working in this environment")
 
 // errKeepingOff 表示取的途中主人关掉了开关：这一轮不登记。errRepoChanged 表示上一份途中被主人删掉，增量没了底本。
 var (
-	errKeepingOff  = errors.New("keep: keeping unpushed code was turned off")
-	errRepoChanged = errors.New("keep: the previous copy was deleted while this one was being saved")
+	errKeepingOff = errors.New("keep: keeping unpushed code was turned off")
+	// errRepoReplaced 表示这个路径上已经是另一个仓库（删掉后重新克隆的）。
+	errRepoReplaced = errors.New("keep: the repository at this path is not the one that was kept")
+	errRepoChanged  = errors.New("keep: the previous copy was deleted while this one was being saved")
 )
 
 func metaAAD(id string) string   { return "kept-repo/" + id }
@@ -158,7 +160,10 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 		case k.Problem != nil && *k.Problem == apigen.OrbKeepRepoProblemFailed: // 上一份留着
 			err = errors.New(deref(k.Detail))
 		case k.Clean:
-			if ok {
+			if !ok {
+				break
+			}
+			if err = s.sameRepo(ctx, orbID, k.Path, old); err == nil {
 				err, changed = s.st.Q.DeleteKeptRepo(ctx, old.ID), true
 			}
 		case ok && old.Tag == k.Tag && !s.repoGone(ctx, old):
@@ -171,10 +176,17 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 			if errors.Is(err, errRepoChanged) {
 				err = s.keepRepo(ctx, orbID, k, nil)
 			}
-			if errors.Is(err, errKeepingOff) {
-				return nil
-			}
 			changed = changed || err == nil
+		}
+		if errors.Is(err, errRepoReplaced) { // 原来那个仓库已经不在：它的留存另外留着，现在这个从头存
+			if err = s.setGone(ctx, old); err == nil {
+				if changed = true; !k.Clean {
+					err = s.keepRepo(ctx, orbID, k, nil)
+				}
+			}
+		}
+		if errors.Is(err, errKeepingOff) {
+			return nil
 		}
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, errDiskFull) {
@@ -186,7 +198,7 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 	}
 	if failed == nil {
 		for _, r := range have { // 环境里没有这个仓库了：可能是误删的，留着由主人决定
-			if err := s.st.Q.SetKeptRepoGone(ctx, db.SetKeptRepoGoneParams{ID: r.ID, GoneAt: new(s.cfg.Now().UnixMilli())}); err != nil {
+			if err := s.setGone(ctx, r); err != nil {
 				return err
 			}
 			changed = true
@@ -196,6 +208,36 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 		s.cfg.Changed(ctx, orbID)
 	}
 	return failed
+}
+
+func (s *Service) setGone(ctx context.Context, r db.KeptRepo) error {
+	return s.st.Q.SetKeptRepoGone(ctx, db.SetKeptRepoGoneParams{ID: r.ID, GoneAt: new(s.cfg.Now().UnixMilli())})
+}
+
+// sameRepo 确认上一份里的提交还在这个仓库里；不在了（目录删掉又重新克隆过）返回 errRepoReplaced，那一份不能当成推送过或过时的。
+func (s *Service) sameRepo(ctx context.Context, orbID, path string, old db.KeptRepo) error {
+	k, err := s.repoMeta(old)
+	if lost(err) {
+		return nil // 已经解不开，留着也放不回去
+	} else if err != nil {
+		return err
+	}
+	tips := keptTips(k.Repo)
+	if len(tips) == 0 {
+		return nil
+	}
+	b, err := s.fetchPack(ctx, orbID, path, []string{}, tips)
+	s.blobs.drop(b)
+	return replaced(err)
+}
+
+// replaced 把「之前存下的提交不在仓库里」认成 errRepoReplaced。
+func replaced(err error) error {
+	var oe *orbs.OrbdError
+	if errors.As(err, &oe) && oe.Code == "keep_have_missing" {
+		return errRepoReplaced
+	}
+	return err
 }
 
 type newPack struct {
@@ -239,6 +281,11 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		}
 	}
 	full := !hasPack || len(tips) == 0 || rest > max(base, rebaseMin)
+	if full && len(tips) > 0 { // 整份换掉之前同样先确认
+		if err := s.sameRepo(ctx, orbID, k.Path, *old); err != nil {
+			return err
+		}
+	}
 	var added []newPack
 	defer func() {
 		for _, p := range added {
@@ -254,12 +301,8 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		var b blob
 		if !full {
 			b, err = s.fetchPack(ctx, orbID, k.Path, want, tips)
-			var oe *orbs.OrbdError
-			if errors.As(err, &oe) && oe.Code == "keep_have_missing" {
-				full = true
-			}
-		}
-		if full {
+			err = replaced(err)
+		} else {
 			b, err = s.fetchPack(ctx, orbID, k.Path, want, nil)
 		}
 		if err != nil {
@@ -339,7 +382,7 @@ func (s *Service) fetchPack(ctx context.Context, orbID, path string, want, have 
 	}
 	defer resp.Body.Close()
 	pr := &packReader{r: resp.Body, sum: sha1.New()} //nolint:gosec
-	if len(want[0]) == sha256.Size*2 {
+	if len(slices.Concat(want, have)[0]) == sha256.Size*2 {
 		pr.sum = sha256.New()
 	}
 	b, err := s.blobs.put(pr)

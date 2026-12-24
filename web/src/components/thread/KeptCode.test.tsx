@@ -156,7 +156,7 @@ test("环境里已经没有的仓库：不催着处理，写明情况，可以�
 		},
 	);
 	const item = within(await screen.findByTestId("kept-code-repo"));
-	expect(item.getByText(/环境里已经没有这个仓库/)).toBeVisible();
+	expect(item.getByText(/原来的仓库已不在环境里/)).toBeVisible();
 	expect(item.getByRole("button", { name: "放回" })).toBeVisible();
 	expect(screen.queryByTestId("kept-code-banner")).toBeNull();
 });

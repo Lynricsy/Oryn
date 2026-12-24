@@ -14465,7 +14465,7 @@ type KeptCodeRepo struct {
 	// Current 来自线程现在的环境；false 是换到新环境时留下的，可以放回
 	Current bool `json:"current"`
 
-	// Gone 环境里已经没有这个仓库（可能是误删），这一份留到主人删除，也可以放回现在的环境；没有时省略
+	// Gone 原来的仓库已不在环境里（被删掉或重新克隆过），这一份留到主人删除，也可以放回现在的环境；没有时省略
 	Gone *bool  `json:"gone,omitempty"`
 	ID   string `json:"id"`
 
@@ -18309,7 +18309,7 @@ type OrbKeepFileList struct {
 
 // OrbKeepPackRequest defines model for OrbKeepPackRequest.
 type OrbKeepPackRequest struct {
-	// Have 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`
+	// Have 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`。`want` 为空时只确认它们还在
 	Have []string `json:"have"`
 	Path string   `json:"path"`
 	Want []string `json:"want"`

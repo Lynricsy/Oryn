@@ -29,6 +29,8 @@ type fakeCode struct {
 	// onPack 在打包途中运行；half 让 pack 只传一半；big 让 pack 落到文件里。
 	onPack    func()
 	half, big bool
+	// cloned 让仓库变成重新克隆的：之前存下的提交都不在。
+	cloned bool
 
 	restored map[string][]string // 放回请求：路径 -> 收到的条目
 	answer   map[string]apigen.KeptRestoreResult
@@ -48,6 +50,13 @@ func (f *fakeOrb) KeepRepos(_ context.Context, _, _, path string, body io.Reader
 		var req apigen.OrbKeepPackRequest
 		if err := json.NewDecoder(body).Decode(&req); err != nil {
 			return nil, err
+		}
+		if c.cloned && len(req.Have) > 0 {
+			return nil, &orbs.OrbdError{Status: 409, Code: "keep_have_missing"}
+		}
+		if len(req.Want) == 0 { // 只是确认提交还在
+			sum := sha1.Sum([]byte("PACK----head")) //nolint:gosec
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(append([]byte("PACK----head"), sum[:]...)))}, nil
 		}
 		c.packs = append(c.packs, req)
 		if c.onPack != nil {
@@ -407,4 +416,39 @@ func TestCodeNoteQuotesNames(t *testing.T) {
 	for _, r := range []apigen.KeptRestoreResult{res, {State: apigen.KeptRestoreResultStateChoose, Reason: new(apigen.Dirty)}} {
 		assert.NotContains(t, describe(db.KeptRepo{ID: "kpr_1"}, keptMeta{Repo: k, Turn: &apigen.KeptTurn{Text: bad}}, r), "\n")
 	}
+}
+
+// 目录删掉后重新克隆：上一份里没推送过的提交不能当成已经推送而删掉，也不能被新的一份换掉。
+func TestCodeRecloned(t *testing.T) {
+	for name, next := range map[string]apigen.OrbKeepRepo{
+		"干净的": {Path: "work", Tag: "clean", Clean: true}, "又有改动": repo("work", "2", "bbb"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			require.NoError(t, e.syncRepos(repo("work", "1", "aaa")))
+			e.orb.code.cloned = true
+			for range 2 {
+				require.NoError(t, e.syncRepos(next))
+			}
+			th, err := e.st.Q.GetThread(t.Context(), thrA)
+			require.NoError(t, err)
+			c, err := e.Code(t.Context(), th)
+			require.NoError(t, err)
+			var gone, live int
+			for _, r := range c.Repos {
+				if r.Gone != nil {
+					gone++
+					assert.Equal(t, []string{"aaa"}, keptTips(r.Repo))
+				} else {
+					live++
+				}
+			}
+			assert.Equal(t, 1, gone)
+			assert.Equal(t, map[bool]int{true: 0, false: 1}[next.Clean], live)
+		})
+	}
+	e := newEnv(t)
+	require.NoError(t, e.syncRepos(repo("work", "1", "aaa")))
+	require.NoError(t, e.syncRepos(apigen.OrbKeepRepo{Path: "work", Tag: "clean", Clean: true}))
+	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_repos"), "还是原来的仓库、全部推送了：照常删")
 }

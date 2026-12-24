@@ -28,8 +28,8 @@ func removedPaths(list []apigen.KeptChange) map[string]bool {
 	return out
 }
 
-// inTheWay 找出挡着新增 path 的东西：同名的文件、装着别的文件的同名目录，或上级路径是文件、符号链接。leaving 是会一起移走的。
-func (p *restorer) inTheWay(path string, leaving map[string]bool) (string, error) {
+// notDirAbove 是 path 的上级路径里第一个不是目录的（文件或符号链接）；没有时为空。
+func (p *restorer) notDirAbove(path string) (string, error) {
 	parts := strings.Split(path, "/")
 	for i := 1; i < len(parts); i++ {
 		dir := strings.Join(parts[:i], "/")
@@ -41,11 +41,20 @@ func (p *restorer) inTheWay(path string, leaving map[string]bool) (string, error
 			return "", fsError(err)
 		}
 		if !st.IsDir() {
-			if leaving[dir] {
-				return "", nil
-			}
 			return dir, nil
 		}
+	}
+	return "", nil
+}
+
+// inTheWay 找出挡着新增 path 的东西：同名的文件、装着别的文件的同名目录，或上级路径是文件、符号链接。leaving 是会一起移走的。
+func (p *restorer) inTheWay(path string, leaving map[string]bool) (string, error) {
+	if dir, err := p.notDirAbove(path); err != nil {
+		return "", err
+	} else if leaving[dir] {
+		return "", nil
+	} else if dir != "" {
+		return dir, nil
 	}
 	file := filepath.Join(p.top, filepath.FromSlash(path))
 	st, err := os.Lstat(file)
@@ -272,6 +281,14 @@ func (p *restorer) filesUntouched(ctx context.Context, want string) (bool, error
 	}
 	for _, c := range list {
 		file := filepath.Join(p.top, filepath.FromSlash(c.Path))
+		if link, err := p.notDirAbove(c.Path); err != nil {
+			return false, err
+		} else if link != "" { // 上级不是目录：文件不在这里，挡着的那个要么本来就有、要么来自留存（在 list 里，另外核对）
+			if !listed[link] {
+				return false, nil
+			}
+			continue
+		}
 		if c.Status != apigen.KeptChangeStatusDeleted {
 			if !wantDiff[c.Path] {
 				continue

@@ -7440,7 +7440,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 - **开关**：`Project.keepUnpushed`，缺省开。同一台 orb 上只要有一个线程的项目关了就不存；取到一半时关掉的那一份也不登记。已有的保留到主人删除（`GET/DELETE /api/v1/projects/{id}/kept-code`）。没有项目的线程照存。
 - **何时存**：线程离开 `working` 时、orb 连上时，每台 orb 同时只跑一次。存不成不影响回合。
-- **orbd 接口**（hello 特性 `keep-repos`；runner 与协调宿主没有）：`GET /keep/repos` 列出每个仓库没推送的内容与它的标识 `tag`；`POST /keep/repos/pack` 按 `want` / `have` 给一个 git pack，`have` 不在仓库里时回 409 `keep_have_missing`，控制面改取完整的一份；`GET /keep/repos/lfs` 给 LFS 文件的本体；`POST /keep/repos/restore` 放回。
+- **orbd 接口**（hello 特性 `keep-repos`；runner 与协调宿主没有）：`GET /keep/repos` 列出每个仓库没推送的内容与它的标识 `tag`；`POST /keep/repos/pack` 按 `want` / `have` 给一个 git pack，`have` 不在仓库里时回 409 `keep_have_missing`，控制面把上一份标成 `gone`、从头另存一份；`want` 为空时只确认 `have` 还在；`GET /keep/repos/lfs` 给 LFS 文件的本体；`POST /keep/repos/restore` 放回。
 - **不碰用户的东西**：不推到远端，不改分支、暂存区、stash 与工作区，不跑钩子。工作区的样子用另一份暂存区写成快照提交，由 `refs/oryn/keep/snapshot` 保住。
 - **只写变了的**：`tag` 没变就什么也不取、不写。有变化时只取上一份之后的对象；增量累计超过完整的一份（且超过 1 MiB）时重存一份完整的，旧的删掉。全部推送之后删掉整份。
 - **怎么存**：表 `kept_repos`、`kept_repo_packs`，内容与附属文件同放在 `kept_blobs`，同样用主密钥加密；提交说明、文件名也加密。每个仓库只留最近一轮的样子，`turn` 写明是哪条用户消息之后的。pack 自带校验和，传到一半断掉的不会当成完整的；全部收好后在一个事务里换上。
@@ -7450,7 +7450,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **agent 在干活时不放**：环境里任何一个线程不是 `idle` 或 `error` 时回 409 `agent_working`。
 - **放到一半中断**：动工作区之前先写日志 `~/.oryn/orbd/keep-restore.json`；orbd 再启动时，在 agent 之前接着做完。接着做之前逐项核对 HEAD、分支、暂存区与每个文件是不是只有放回之前或留存的内容，有别的改动就放弃续做、什么也不动，之后再试按平常的放回处理。控制面没收到应答就记为失败，再请求一次按同一结果作答，不重复放。
 - **仓库打不开**（HEAD 或引用损坏、对象缺失、没有权限）：清单里回 `problem: failed`，上一份原样留着，页面写明「还没存好」。
-- **仓库不见了**：不删留存，标成 `gone: true` 由主人处理，可以放回现在的环境；换环境时不自动放回。同一路径后来又有了仓库时另存一份。
+- **仓库不见了**：不删留存，标成 `gone: true` 由主人处理，可以放回现在的环境；换环境时不自动放回。同一路径后来又有了仓库时另存一份。删掉后重新克隆的（之前存下的提交不在仓库里，`POST /keep/repos/pack` 带 `have` 问得出来）同样处理，不当成已经推送。
 - **不一致**：登记还在、内容不在或损坏的回 `missing: true`，放回报 410 `kept_content_missing`；原环境还在时，下一轮重新存完整的一份。
 - **何时删**：放回之后随旧环境删除；旧环境被删而代码还没放回的保留。`DELETE /api/v1/threads/{id}/kept-code/{keptId}` 随时可删一份。
 
