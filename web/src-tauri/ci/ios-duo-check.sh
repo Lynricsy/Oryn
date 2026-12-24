@@ -63,6 +63,8 @@ origin="http://localhost:$port"
 thread=T-0193a1b2-0000-7000-8000-00000000a001
 wlog="$out/duo-web.jsonl"
 work=$(mktemp -d)
+started="$work/started"
+touch "$started"
 server=""
 udid=""
 log=""
@@ -97,7 +99,10 @@ capture() {
   { uptime; pg_timeout 30 top -l 2 -s 1 -o cpu -n 12 -stats pid,command,cpu,mem 2>/dev/null | tail -14; } |
     tee "$out/duo-fail-$1-host.txt" || true
   tail -n 400 "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" >"$out/duo-fail-$1-coresimulator.log" 2>/dev/null || true
+  crashes | while read -r f; do cp "$f" "$out/" || true; done
 }
+# crashes：本次检查开始之后 Oryn 留下的崩溃报告（模拟器里的 App 是宿主进程，报告在宿主机上）
+crashes() { find "$HOME/Library/Logs/DiagnosticReports" -name 'Oryn*' -newer "$started" 2>/dev/null || true; }
 fail() {
   capture "$@"
   exit 1
@@ -214,7 +219,11 @@ log="$data/tmp/events.jsonl"
 mkdir -p "$data/tmp"
 rm -f "$log"
 SIMCTL_CHILD_ORYN_E2E_URL="$origin/t/$thread" SIMCTL_CHILD_ORYN_DESKTOP_EVENT_LOG="$log" \
-  sim_run 300 xcrun simctl launch "$udid" "$bundle" >/dev/null || tool_fail launch "simctl launch 没有完成"
+  sim_run 300 xcrun simctl launch "$udid" "$bundle" >/dev/null || {
+    # App 起来过（写了事件日志、进程在、或留下崩溃报告）就要按 App 的状态判定，不能只当成命令失败
+    if [[ -s $log || -n $(app_pid) || -n $(crashes) ]]; then launched=yes; fi
+    tool_fail launch "simctl launch 没有完成"
+  }
 launched=yes
 
 # 谓词

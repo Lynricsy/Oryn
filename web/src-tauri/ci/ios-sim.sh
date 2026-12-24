@@ -216,11 +216,12 @@ app_sample() {
   grep -A40 -m1 "com.apple.main-thread" "$1" 2>/dev/null | head -40 || true
 }
 
-# main_idle <采样文件>：主线程至少一半样本停在等消息（mach_msg2_trap），即 App 没有卡住。没有主线程记录时返回 1
+# main_idle <采样文件>：主线程至少一半样本停在运行循环等事件（__CFRunLoopServiceMachPort），即 App 没有卡住。
+# 不能数栈底的 mach_msg2_trap：主线程卡在同步 IPC 里栈底也是它。没有主线程记录时返回 1
 main_idle() {
   awk '
     /^ +[0-9]+ Thread_/ { main = /com\.apple\.main-thread/; if (main) total = $1; next }
-    main && match($0, /[0-9]+ mach_msg2_trap/) { split(substr($0, RSTART), f, " "); idle += f[1] }
+    main && match($0, /[0-9]+ __CFRunLoopServiceMachPort/) { split(substr($0, RSTART), f, " "); idle += f[1] }
     END { exit !(total > 0 && idle * 2 >= total) }
   ' "$1"
 }
