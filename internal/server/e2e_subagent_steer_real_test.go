@@ -27,7 +27,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/core/coretest"
-	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
@@ -204,15 +203,6 @@ func hueOf(url string) string {
 	return "别的颜色"
 }
 
-// fakeModels 让下发的 models.yml 从一开始就指向 url 的假模型端。用例里 orbd 的出站代理监听随机端口，缺省地址上没有人听，或是本机
-// 另一个 orbd；下发之后再改文件，omp 可能赶在改之前读到。
-func fakeModels(t *testing.T, url string) {
-	t.Helper()
-	addr := agentcfg.EgressAddr
-	agentcfg.EgressAddr = strings.TrimPrefix(url, "http://")
-	t.Cleanup(func() { agentcfg.EgressAddr = addr })
-}
-
 type steerRig struct {
 	*stack
 	llm *steerLLM
@@ -225,12 +215,10 @@ type steerRig struct {
 func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
-	llm := &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}
-	srv := httptest.NewServer(llm)
-	fakeModels(t, srv.URL)
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
+	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
+	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	r := &steerRig{stack: s, llm: llm, att: map[string]string{}}
 	run, env := omp, "export OMP_NO_WEBP=1\n"
 	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
 		run, env = wrapped[0], ""
@@ -239,8 +227,9 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+env+"exec '"+run+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
+	// apiKey 写环境变量名：不带 Oryn 密钥的本机上游不改写到出站代理（agentcfg.renderModels），omp 从一开始就直连假模型端
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
-		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\n", 200)
 	prompt := "SPAWN " + subs
 	if subs == "main" { // 不派子 agent，停住主会话
