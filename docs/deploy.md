@@ -1387,6 +1387,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - 工程记忆的 mental model（每个项目的 `project-conventions`、`project-decisions` 与全局的 `user-preferences`）在 consolidation 之后增量刷新，另有三项由 orynd 强制：同一篇两次自动刷新至少隔 30 分钟（`min_refresh_interval_seconds`，从上一次完成时算起），间隔内的新内容并进下一次；每周日 03:00 UTC 从头重写一次（`full_refresh_cron`），把越积越长的内容收回到 `max_tokens`；刷新时不读别的 mental model（`exclude_mental_models`），免得另一篇摘要在每一轮调用里重复计入输入。管理页的手动刷新不受间隔限制。orynd 另外每 5 分钟检查一次：刷新执行期间到达、Hindsight 没有再排刷新的内容，满 30 分钟后补刷；被间隔挡住的每周重写立即放行。上次刷新失败而暂停的模型不会自动补，需在管理页手动刷新。旧版本建出的模型缺这几项，orynd 启动后约一分钟自动补上；补上后，自上次全量重写以来刷新过的模型会各做一次全量重写。
 - **密钥脱敏**：写进记忆、从记忆读出、以及 Hindsight 发往模型、嵌入、重排供应商的内容，都先按密钥库（现有的与换掉、删除了的旧值）和常见格式遮成 `[REDACTED:credential]`。Hindsight 库里更早存下的原文与排队的任务不改动，但它们每次外发都经 orynd 中转，在那里遮掉。读不到密钥库（例如有一条密钥解不开）时记忆整体暂停收发，状态页说明原因，恢复后自动继续。认不出的是：从没登记过、也不属于常见格式的口令。
 - **总开关**：关掉「启用记忆」后，中转让 Hindsight 把后台任务（抽取、整理、心智模型、嵌入、重排）推迟，对外请求为 0，重启 orynd 或 Hindsight 后也一样；已经发出的那一次收不回来。任务留在 Hindsight 里，不算失败，重新打开后约 15 分钟内陆续继续（同时最多跑 `HINDSIGHT_API_WORKER_MAX_SLOTS` 个）。换嵌入模型（reembed）要经中转，执行期间总开关须打开。
+- **只关某个项目**：该项目排队的写入与心智模型刷新推迟，已存内容不再整理，重新打开后约 15 分钟内陆续继续；其他项目照常，但整理改由 orynd 每分钟提交一次，会晚一两分钟，偶尔与关闭项目的任务同时在跑时推迟 5–15 分钟。做法是把 Hindsight 里 bank `oryn` 的 `enable_auto_consolidation` 设为 false，对开着的项目与全局记忆提交限定标签的整理；全部重新打开后恢复。orynd 每分钟核对一次，不要手动改。设置没改成或读不到任务状态时，宁可一起推迟，也不放行关闭项目的内容。归档不改变开关；删除项目会清掉它排队、已放弃的写入，正在跑的等停下后再清。
 - **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟。
 - **已放弃的任务**：模型供应商连续出错（包括限流）约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
@@ -1420,6 +1421,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 
 - 对话照常。召回、反思和 `retain` 失败，agent 当作没有记忆继续；记忆页显示连不上 Hindsight。
 - 已写入的记忆、排队与已放弃的任务都在 Postgres 里，不会丢，也不会外发。
+- 有项目关着记忆时，Hindsight 里会留着「不自动整理」的设置。0.3.4 不认识它，但 api 停着就没有影响，不用改；再升级后 orynd 自己核对。
 - 助手记忆由 orynd 自己重试，恢复后自动补上。工程记忆停机期间的对话：线程之后又有新消息时随整段对话补写；没有再继续的线程不会自动补，对话本身不受影响。
 
 **以后再升级**：api 保持停着，从第 2 步开始做；启动后排队的任务先脱敏再继续。
