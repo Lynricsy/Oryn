@@ -70,6 +70,10 @@ services:
       # 启动时不做模型自检：自检每次启动发 5 次计费调用，库不可用导致重启循环时会持续扣费
       # （附录 A 第 7 项，实测关闭后启动零调用）。模型配置错误由 orynd 中转的错误与管理页状态暴露。
       HINDSIGHT_API_SKIP_LLM_VERIFICATION: "true"
+      # 在发给 orynd 中转的请求里标明 bank：只关「助手记忆」时，中转据此只停它的后台请求，工程记忆照常。
+      # 中转转发前会去掉这个标记，不会传给模型供应商。
+      HINDSIGHT_API_LLM_SEND_BANK_AS_USER: "true"
+      HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER: "true"
     # 同机部署且 Oryn 的 public_url 指向本机时，容器经 host.docker.internal 访问 orynd 的中转入口。
     extra_hosts:
       - host.docker.internal:host-gateway

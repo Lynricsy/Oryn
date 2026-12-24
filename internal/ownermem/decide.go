@@ -98,6 +98,11 @@ func (s *Service) judge(ctx context.Context, query string, facts []string, now t
 	if !ok {
 		return judgement{}, errDecideUnset
 	}
+	// 判断模型由控制面直接请求，不经记忆中转：候选已在读出时脱敏，问题在这里脱敏
+	query, err := s.scrub(ctx, query)
+	if err != nil {
+		return judgement{}, err
+	}
 	if decision.Of(ep.model) == decision.TypeSafe {
 		return s.judgeJev(ctx, ep, query, facts)
 	}

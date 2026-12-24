@@ -14139,6 +14139,22 @@ export interface components {
             candidates: number;
             /** @description bank 已有记忆，嵌入模型与维度只读 */
             embedLocked: boolean;
+            /**
+             * @description 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+             *     （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+             * @enum {string}
+             */
+            hold?: "disabled" | "secrets";
+            /**
+             * Format: int64
+             * @description bank `oryn` 里排队的后台任务数（含暂停期间推迟的）
+             */
+            pendingTasks?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
+             */
+            failedTasks?: number;
             /** Format: int64 */
             checkedAt: number;
             /** @description 失败时给人看的原因 */
@@ -14382,6 +14398,16 @@ export interface components {
              * @description bank `oryn-owner` 的记忆数
              */
             memoryCount?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发
+             */
+            pendingTasks?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除
+             */
+            failedTasks?: number;
             /** Format: int64 */
             documentCount?: number;
             /**

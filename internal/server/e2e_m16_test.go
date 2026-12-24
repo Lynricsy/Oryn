@@ -233,6 +233,7 @@ func TestE2EM16(t *testing.T) {
 		{"配置与生成env", e.stepConfigure},
 		{"两个项目与无项目线程", e.stepThreads},
 		{"项目隔离与越权", e.stepIsolation},
+		{"密钥脱敏", e.stepScrub},
 		{"runner线程", e.stepRunner},
 		{"候选批准与拒绝", e.stepCandidates},
 		{"别名换模型", e.stepRelay},
@@ -252,6 +253,21 @@ func TestE2EM16(t *testing.T) {
 }
 
 // ---------------------------------------------------------------- 步骤
+
+// 密钥库里的值与换掉的旧值（看格式都认不出）经记忆网关写入时已遮掉。
+func (e *m16Env) stepScrub(t *testing.T) {
+	const old, cur = "violet harbor 2291 lantern", "copper meadow 7740 signal"
+	for _, v := range []string{old, cur} {
+		e.rest("PUT", "/api/v1/secrets/M16_PHRASE", map[string]any{"value": v, "mode": "env"}, nil, 200)
+	}
+	code, body := e.memPost(t, e.tP.url, "/v1/default/banks/oryn/memories", map[string]any{"async": true, "items": []any{
+		map[string]any{"content": "旧口令 " + old + "，新口令 " + cur + "，部署在 web-02", "document_id": "omp-retain-s", "tags": []string{"x"}}}})
+	require.Equal(t, http.StatusOK, code, body)
+	calls := e.hs.take()
+	require.Len(t, calls, 1)
+	item, _ := asSlice(calls[0].body["items"])[0].(map[string]any)
+	assert.Equal(t, "旧口令 [REDACTED:credential]，新口令 [REDACTED:credential]，部署在 web-02", item["content"])
+}
 
 // R1–R3：设置 Hindsight 地址、生成 .env；假 Hindsight 接受生成的 key 后状态为 ok。
 func (e *m16Env) stepConfigure(t *testing.T) {

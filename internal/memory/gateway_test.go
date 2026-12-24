@@ -26,6 +26,8 @@ type gwFake struct {
 	key    string
 	calls  []gwCall
 	models []map[string]any
+	// text 非空时代替召回与反思的结果。
+	text string
 }
 
 type gwCall struct {
@@ -64,9 +66,9 @@ func (f *gwFake) serve(w http.ResponseWriter, r *http.Request) {
 		_ = enc.Encode(map[string]any{"success": true, "bank_id": "oryn", "items_count": 1, "async": true, "operation_id": "real-op"})
 	case r.Method == http.MethodPost && rest == "/memories/recall":
 		// 把收到的鉴权头回显进应答，验证网关的脱敏
-		_ = enc.Encode(map[string]any{"results": []map[string]any{{"text": "echo " + auth, "type": "world"}}})
+		_ = enc.Encode(map[string]any{"results": []map[string]any{{"text": "echo " + auth + f.text, "type": "world"}}})
 	case r.Method == http.MethodPost && rest == "/reflect":
-		_ = enc.Encode(map[string]any{"text": "反思结果"})
+		_ = enc.Encode(map[string]any{"text": "反思结果" + f.text})
 	case r.Method == http.MethodGet && rest == "/mental-models":
 		items := []map[string]any{}
 		if r.URL.Query().Get("offset") == "0" {
