@@ -108,6 +108,8 @@ try {
 			);
 			for (const d of devices) {
 				errors.push(...new Set(d.problems));
+				if (errors.length > 0)
+					errors.push(`第 ${devices.indexOf(d) + 1} 台页面：${await d.seen()}`);
 				if (errors.length > 0 && process.env.WEB_CSP_PROBE_SHOTS)
 					await d.page
 						.screenshot({
