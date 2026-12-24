@@ -1011,7 +1011,7 @@ func (s *Service) Focused(threadID string) bool {
 
 // agentReady 报告 agent 是否可接收命令。调用方持有 t.mu。
 func (t *thread) agentReady() bool {
-	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil
+	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil && !t.agent.closed() // 流已断、收尾还没轮到时也不能再写
 }
 
 // status 推导线程状态：所在 orb 为 failed 时 error（Thread.error 带原因；回收维护唤醒里的失败除外，见 orbErrored），

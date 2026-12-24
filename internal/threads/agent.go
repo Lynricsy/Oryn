@@ -1770,6 +1770,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	accepted := frame
 	if h.Type == "prompt" && h.StreamingBehavior == "" {
 		h.StreamingBehavior = t.laneLocked(t.pending[h.ID])
 		frame = append([]byte(`{"streamingBehavior":"`+h.StreamingBehavior+`",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
@@ -1869,6 +1870,12 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
+			}
+			if p.send != nil && p.onSendFailure == nil && t.agent.closed() {
+				// 流刚断开：排回去等重连后照原来的次序送，不拒收。没写出的更早几条由 requeueUnwrittenLocked 放到它们前面
+				t.pending[h.ID] = p
+				t.queue = append(t.queue, accepted)
+				return
 			}
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)

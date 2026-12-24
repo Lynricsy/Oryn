@@ -2,6 +2,7 @@ package threads
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -184,4 +185,54 @@ func TestLaneWithReplayedAsk(t *testing.T) {
 	th2.mu.Unlock()
 	f2.sendKeyed(th.id, "replay-key-1", promptText("分享"), noReply)
 	assert.Equal(t, []string{"分享 followUp"}, lanes(a2))
+}
+
+// 流刚断开、控制面还没收尾时发出的几条不能被拒收：排着等重连，照发出的先后送，写到一半没出去的排在它们前面。
+func TestSendOnClosingStreamWaits(t *testing.T) {
+	for _, late := range []bool{false, true} { // true：过了就绪检查、写出那一刻才断开
+		t.Run(fmt.Sprintf("写出时才断开=%v", late), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			a.done = make(chan struct{})
+			reply := make(lateReply, 8)
+			f.sendKeyed(th.id, "closing-key-1", promptText("一"), reply.fn)
+			if late {
+				th.mu.Lock()
+				th.agentStatus = apigen.AgentStatusStarting
+				th.mu.Unlock()
+			} else {
+				close(a.done)
+			}
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "二", Steer: true, InOrder: true}, nil)
+			require.NoError(t, err)
+			f.sendKeyed(th.id, "closing-key-3", promptText("三"), reply.fn)
+			f.sendKeyed(th.id, "closing-key-4", promptText("四"), reply.fn)
+			if late {
+				close(a.done)
+				th.mu.Lock()
+				th.agentStatus = apigen.AgentStatusReady
+				f.s.dispatchReadyLocked(f.ctx, th)
+				th.mu.Unlock()
+			}
+			th.mu.Lock()
+			th.agent = nil
+			var unwritten [][]byte
+			for _, l := range sent(a) {
+				unwritten = append(unwritten, []byte(l))
+			}
+			f.s.requeueUnwrittenLocked(th, unwritten)
+			th.mu.Unlock()
+			b := onProc(th, "bootA.1", f.s)
+			var texts []string
+			for _, l := range sent(b) {
+				if s := frameText([]byte(l)); s != "" {
+					texts = append(texts, s)
+				}
+			}
+			assert.Equal(t, []string{"一", "二", "三", "四"}, texts)
+			assert.Empty(t, reply, "没有一条被拒收")
+			assert.Empty(t, f.copies(th.id))
+		})
+	}
 }
