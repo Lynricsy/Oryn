@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -958,6 +959,8 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		elsewhere := t.TempDir()
 		lock := filepath.Join(elsewhere, "main.lock")
 		writeFile(t, lock, "")
+		later := time.Now().Add(time.Second)
+		require.NoError(t, os.Chtimes(lock, later, later), "放回开始之后才有的锁")
 		heads := filepath.Join(b.repo, ".git", "refs", "heads")
 		require.NoError(t, os.Rename(filepath.Join(heads, "main"), filepath.Join(elsewhere, "main")))
 		require.NoError(t, os.Remove(heads))
