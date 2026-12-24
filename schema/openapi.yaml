@@ -21121,6 +21121,9 @@ components:
         resize:
           type: boolean
           description: 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false）
+        mustExist:
+          type: boolean
+          description: 认识 `JobSpawnParams.mustExist`：机器不见了就报告，不新建空的（缺省 false）
     Provider:
       type: object
       required: [id, name, online, orbTypes, createdAt]
@@ -27439,6 +27442,15 @@ components:
           allOf:
             - $ref: '#/components/schemas/JobSpawnSandbox'
           description: M30：非空 = 这台 orb 是 agent 沙箱（精简模式 orbd，link 经 provider 中继）
+        mustExist:
+          type: boolean
+          description: |
+            控制面在认领时填写。true = 这台 orb 曾经就绪过，机器必须已经存在：provider 不得新建、删除或覆盖，找不到时按 `JobErrorCode` 报告；
+            false = 还没就绪过，不存在就新建。缺省 = 旧版控制面：provider 按自己的记录判断，说不准时不新建。
+        minFreeBytes:
+          type: integer
+          format: int64
+          description: provider 的磁盘至少留出的可用空间；抢救损坏的容器时遵守，缺省 2 GiB
     SandboxNetwork:
       type: string
       description: '`none` = 完全没有网卡；`egress` = 可访问公网'
@@ -27481,6 +27493,20 @@ components:
       required: [snapshotId]
       properties:
         snapshotId: { $ref: '#/components/schemas/SnapshotId' }
+    JobErrorCode:
+      type: string
+      description: |
+        任务失败时错误文本的开头（`<code>: <reason>: <说明>`），控制面据此决定下一步：
+        - `orb_unavailable`：暂时查不到这台机器，数据多半还在。不算一次失败，隔一段时间用同一条任务再试；
+        - `orb_lost`：确认机器已经不在，或它的文件取不出来。不再重试，等主人处理。
+      enum: [orb_unavailable, orb_lost]
+    JobRescue:
+      type: object
+      required: [container, until]
+      description: 这台 orb 是从损坏的容器里救回来的；原容器改名保留，到期由 provider 删除
+      properties:
+        container: { type: string }
+        until: { $ref: '#/components/schemas/TimestampMs' }
     JobResult:
       type: object
       description: 任务的结构化结果（M11a，随完成上报）
@@ -27494,6 +27520,10 @@ components:
           description: |
             M11a 审查修复，`spawn` 任务专用：true = 容器 / 目录实际来自 `snapshotId` 的快照，false = 退回了基础镜像。
             docker 看快照镜像是否存在；process 看快照目录是否存在；dispatch 由脚本在输出里打一行 `ORYN_SNAPSHOT_USED=1|0`，没有这一行即「未知」，不给此字段。
+        rescue:
+          allOf:
+            - $ref: '#/components/schemas/JobRescue'
+          description: '`spawn` 任务：原容器还保留着时给出'
 
     # ============================================================ orb link（C2）
     LinkStreamHeader:

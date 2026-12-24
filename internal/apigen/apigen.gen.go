@@ -2720,6 +2720,24 @@ func (e IntakeTargetPool) Valid() bool {
 	}
 }
 
+// Defines values for JobErrorCode.
+const (
+	OrbLost        JobErrorCode = "orb_lost"
+	OrbUnavailable JobErrorCode = "orb_unavailable"
+)
+
+// Valid indicates whether the value is a known member of the JobErrorCode enum.
+func (e JobErrorCode) Valid() bool {
+	switch e {
+	case OrbLost:
+		return true
+	case OrbUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobOp.
 const (
 	Delete         JobOp = "delete"
@@ -13844,6 +13862,11 @@ type JobDeleteSnapshotParams struct {
 	SnapshotID SnapshotID `json:"snapshotId"`
 }
 
+// JobErrorCode 任务失败时错误文本的开头（`<code>: <reason>: <说明>`），控制面据此决定下一步：
+// - `orb_unavailable`：暂时查不到这台机器，数据多半还在。不算一次失败，隔一段时间用同一条任务再试；
+// - `orb_lost`：确认机器已经不在，或它的文件取不出来。不再重试，等主人处理。
+type JobErrorCode string
+
 // JobID `job_<ulid>`
 type JobID = string
 
@@ -13861,6 +13884,14 @@ type JobPauseParams struct {
 	Mode PauseMode `json:"mode"`
 }
 
+// JobRescue 这台 orb 是从损坏的容器里救回来的；原容器改名保留，到期由 provider 删除
+type JobRescue struct {
+	Container string `json:"container"`
+
+	// Until UTC 毫秒时间戳
+	Until TimestampMs `json:"until"`
+}
+
 // JobResizeParams `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
 // 错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
 type JobResizeParams struct {
@@ -13869,6 +13900,9 @@ type JobResizeParams struct {
 
 // JobResult 任务的结构化结果（M11a，随完成上报）
 type JobResult struct {
+	// Rescue `spawn` 任务：原容器还保留着时给出
+	Rescue *JobRescue `json:"rescue,omitempty"`
+
 	// SnapshotBytes `snapshot` 任务：这份快照相对基础镜像多占的字节数（≥0）
 	SnapshotBytes *int64 `json:"snapshotBytes,omitempty"`
 
@@ -13896,6 +13930,13 @@ type JobSpawnEnv struct {
 type JobSpawnParams struct {
 	Env   JobSpawnEnv `json:"env"`
 	Image string      `json:"image"`
+
+	// MinFreeBytes provider 的磁盘至少留出的可用空间；抢救损坏的容器时遵守，缺省 2 GiB
+	MinFreeBytes *int64 `json:"minFreeBytes,omitempty"`
+
+	// MustExist 控制面在认领时填写。true = 这台 orb 曾经就绪过，机器必须已经存在：provider 不得新建、删除或覆盖，找不到时按 `JobErrorCode` 报告；
+	// false = 还没就绪过，不存在就新建。缺省 = 旧版控制面：provider 按自己的记录判断，说不准时不新建。
+	MustExist *bool `json:"mustExist,omitempty"`
 
 	// OrbCaPem M11a 审查修复：orb link 的 TLS CA 证书（PEM）。非空时 provider 以环境变量 `ORYN_ORB_CA_PEM` 下发给 orb（走调用方环境，不进 argv），dispatch 脚本也拿到同名环境变量；orbd 拨 `ORYN_URL` 时只信任这张 CA
 	OrbCaPem *string `json:"orbCaPem,omitempty"`
@@ -19731,6 +19772,9 @@ type ProviderByeRequest struct {
 // ProviderCapabilities defines model for ProviderCapabilities.
 type ProviderCapabilities struct {
 	Freeze bool `json:"freeze"`
+
+	// MustExist 认识 `JobSpawnParams.mustExist`：机器不见了就报告，不新建空的（缺省 false）
+	MustExist *bool `json:"mustExist,omitempty"`
 
 	// OfflineFs 能经 `/provider/v1/fs/*` 只读读取停机 orb 的文件（缺省 false）
 	OfflineFs *bool `json:"offlineFs,omitempty"`
