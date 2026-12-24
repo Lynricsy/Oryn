@@ -1850,6 +1850,63 @@
 		},
 		"held": "搬迁完成后发送"
 	},
+	"configCopies": {
+		"title": "这台 orb 里改过的配置已留底",
+		"unsavedTitle": "有改过的配置没能留底",
+		"line": {
+			"replaced": "{{names}}：现在用的是 Oryn 里的版本，改过的内容可以查看和取回。",
+			"archived": "{{names}}：换新 orb 之后用的是 Oryn 里的版本，改过的内容可以查看和取回。",
+			"removed": "{{names}}：Oryn 里已经删除，orb 里也删掉了，改过的内容可以查看和取回。",
+			"kept": "{{names}}：只在这台 orb 里有，没有动它，照常使用。",
+			"inUse": "{{names}}：没能留底，orb 里仍在用改过的那份。",
+			"heldBack": "{{names}}：没能留底，已换成 Oryn 里的版本，原文还在 orb 的 ~/.oryn/config-held 里。"
+		},
+		"separator": "、",
+		"andMore_one": "{{names}} 等 {{count}} 项",
+		"andMore_other": "{{names}} 等 {{count}} 项",
+		"view": "查看",
+		"row": "orb 里改过的配置",
+		"count_one": "{{count}} 个文件",
+		"count_other": "{{count}} 个文件",
+		"rowHint": "orb 启动时会换上 Oryn 里的全局配置和技能。在 orb 里改过的文件，换之前会先留一份在这里。",
+		"dialogTitle": "orb 里改过的配置",
+		"intro": "这些是 ~/.omp/agent 里的文件。orb 每次启动都换上 Oryn 里的版本；想长期生效，请把内容改到「设置」里的全局配置。",
+		"empty": "没有留底。",
+		"unsavedInUse": "，orb 里仍在用改过的那份",
+		"unsavedHeld": "，已换成 Oryn 里的版本，原文还在 orb 的 ~/.oryn/config-held 里",
+		"reason": {
+			"too_large": "文件太大",
+			"unreadable": "读不了",
+			"disk_full": "Oryn 的磁盘满了",
+			"failed": "Oryn 没能存下来，下次启动时会再试"
+		},
+		"outcome": {
+			"replaced": "现在用的是 Oryn 里的版本",
+			"removed": "Oryn 里已删除，orb 里也删掉了",
+			"archived": "换新 orb 之后用 Oryn 里的版本",
+			"kept": "只在 orb 里有，仍在使用"
+		},
+		"legend": "- 是换上的 Oryn 版本，+ 是 orb 里改过的内容。",
+		"onlySecretsDiffer": "遮住密钥之后，两份内容没有区别。",
+		"tooLarge": "文件太大，不能在这里显示，可以下载原文。",
+		"binary": "不是文本文件，不能在这里显示，可以下载原文。",
+		"masked_one": "已遮住 {{count}} 处密钥。",
+		"masked_other": "已遮住 {{count}} 处密钥。",
+		"maskNote": "手写在文件里的密钥、以及升级到能记住旧密钥的版本之前就换掉的，不一定认得出来。复制或转发之前请自己看一遍。",
+		"copy": "复制全文",
+		"download": "下载",
+		"downloadOriginal": "下载原文…",
+		"originalConfirm": {
+			"title": "下载没有遮挡的原文？",
+			"body": "原文里可能有密钥，下载后请妥善保管。",
+			"action": "下载原文"
+		},
+		"delete": "删除",
+		"deleteConfirm": {
+			"title": "删除 {{path}} 的留底？",
+			"body": "删除后找不回来。orb 里正在用的文件不受影响。"
+		}
+	},
 	"orbResize": {
 		"title": "agent 申请把 orb 换成 {{type}}",
 		"change": "配置",
@@ -2536,6 +2593,10 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"copy_unreadable": "这份留底解不开了：服务器的主密钥丢了或换过。",
+		"copy_not_maskable": "这份内容没法遮住密钥，只能下载原文。",
+		"secrets_unavailable": "暂时读不到密钥库，没法遮住密钥，稍后再试。",
+		"secret_unreadable": "密钥库里有一条密钥解不开，没法遮住内容。请重新填写或删除那条密钥。",
 		"project_changed": "项目刚在别处改过，请再保存一次",
 		"rate_limited": "请求过于频繁，请稍后再试",
 		"rate_limited_after": "请求过于频繁，请 {{s}} 秒后再试",
@@ -4728,6 +4789,7 @@
 				"unsupported_type": "设备文件，不能备份",
 				"docker_data": "Docker 里有镜像、容器或卷，不能备份",
 				"no_baseline": "镜像太旧，分不清哪些系统文件是你的",
+				"config_unsaved": "改过的 omp 配置没能留底",
 				"profile_unsaved": "浏览器 Profile 有改动没保存",
 				"unknown": "不能保存"
 			}

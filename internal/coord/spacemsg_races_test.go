@@ -74,23 +74,26 @@ func TestSpaceGoneWhileSending(t *testing.T) {
 func TestSpaceArchiveAgainstSenders(t *testing.T) {
 	p := newSpacePeers(t)
 	var wg sync.WaitGroup
-	accepted := make(chan string, 40)
+	accepted, first := make(chan string, 40), make(chan struct{})
+	var once sync.Once
 	for i := range 40 {
 		wg.Go(func() {
 			r := p.call(p.chatA, ToolSendMessage, fmt.Sprintf(`{"space":"B","message":"m%d","needsReply":%t}`, i, i%2 == 0), true)
 			if !r.IsError {
 				accepted <- r.Details.(map[string]any)["messageId"].(string)
+				once.Do(func() { close(first) })
 			} else {
 				assert.True(t, strings.HasPrefix(r.Text, codeArchived+":"), r.Text)
 			}
 		})
 		if i == 20 {
-			wg.Go(p.archiveB)
+			wg.Go(func() { <-first; p.archiveB() }) // 至少受理过一条才归档，否则可能全部被拒、什么也没测到
 		}
 	}
 	wg.Wait()
 	close(accepted)
-	told := strings.Join(p.notices(min(1, len(accepted))), "")
+	require.NotEmpty(t, accepted)
+	told := strings.Join(p.notices(1), "")
 	for id := range accepted {
 		assert.Contains(t, told, id)
 	}

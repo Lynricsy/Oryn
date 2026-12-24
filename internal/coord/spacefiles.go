@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/textdiff"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -353,7 +354,7 @@ func (r *spaceReader) read(ctx context.Context, a spaceFileArgs) (viewPage, erro
 	if strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
 		return viewPage{}, errf(CodeNotText, "%s is not a UTF-8 text file and cannot be read here; ask the thread to describe it", a.Path)
 	}
-	return fileView{tool: ToolReadThreadFile, kind: "file", name: r.name(abs), unit: "行", lines: splitLines(r.red.Lines(text))}.page(a)
+	return fileView{tool: ToolReadThreadFile, kind: "file", name: r.name(abs), unit: "行", lines: textdiff.Lines(r.red.Lines(text))}.page(a)
 }
 
 // ---- get_thread_changes ----
@@ -414,7 +415,7 @@ func (r *spaceReader) changes(ctx context.Context, a spaceFileArgs) (viewPage, e
 	case apigen.Large:
 		return viewPage{}, errf(CodeTooLarge, "%s is a new file too large to diff; ask the thread about it", a.Path)
 	}
-	v := fileView{tool: ToolGetThreadChanges, kind: "diff", name: r.name(d.Path), unit: "行", lines: splitLines(r.red.Diff(d.Patch))}
+	v := fileView{tool: ToolGetThreadChanges, kind: "diff", name: r.name(d.Path), unit: "行", lines: textdiff.Lines(r.red.Diff(d.Patch))}
 	if d.Truncated {
 		v.note = "（orb 只给出前 1 MiB，后面还有没取到的，校验值只代表取到的部分）"
 		v.cut = "这份 diff 超过 1 MiB，后面还有多少不详，orb 没有给出；可以用 read_thread_file 读文件现在的内容，或问这条线程"

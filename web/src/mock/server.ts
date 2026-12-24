@@ -52,6 +52,7 @@ import { MockBots, type ReachGlobals } from "./bots";
 import { MockBoxes } from "./boxes";
 import { MockChatSecrets } from "./chat-secrets";
 import { MockComposer } from "./composer";
+import { MockConfigCopies } from "./config-copies";
 import { MockDesktop } from "./desktop";
 import { embedBlobResponse, embedDemoEntries, resolveMockRefs } from "./embeds";
 import {
@@ -978,6 +979,7 @@ export class MockServer {
 	>();
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
+	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
 	readonly serviceLogs = new Map<string, string>(Object.entries(serviceLogs));
@@ -2137,6 +2139,8 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
+		const configCopies = this.configCopies.handle(m, p, url);
+		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
 		if (threadExport && m === "GET") {
 			const tid = threadExport[1] ?? "";

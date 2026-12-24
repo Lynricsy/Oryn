@@ -87,6 +87,7 @@ import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
 import { CapabilitiesRow } from "./CapabilitiesSection";
+import { ConfigCopiesRow } from "./ConfigCopies";
 import { ContextBar, ContextLegend, useContextParts } from "./ContextBreakdown";
 import { openSubagent, useSubagentTree } from "./Dialogs";
 import { EnvRow } from "./EnvBanner";
@@ -964,6 +965,7 @@ function OrbRows({ threadId }: { threadId: string }) {
 		<>
 			<ServicesRow threadId={threadId} orb={orb} />
 			{orb.kind !== "runner" && <EnvRow orb={orb} />}
+			<ConfigCopiesRow threadId={threadId} />
 			<DesktopProfileRow orb={orb} />
 		</>
 	);

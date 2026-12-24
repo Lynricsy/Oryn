@@ -162,6 +162,34 @@ func ScanSecretLike(content []byte) []string {
 	return out
 }
 
+// MaskSecretLike 把 ScanSecretLike 会报的片段换成 placeholder，返回换过的文本与处数。
+func MaskSecretLike(content, placeholder string) (string, int) {
+	n := 0
+	for _, re := range secretLikeRes {
+		var b strings.Builder
+		last := 0
+		for _, m := range re.FindAllStringSubmatchIndex(content, -1) {
+			from, to := m[0], m[1]
+			if len(m) > 2 && m[2] >= 0 {
+				from, to = m[2], m[3]
+			}
+			if re == genericSecretRe && !mixedClasses([]byte(content[from:to])) {
+				continue
+			}
+			b.WriteString(content[last:from])
+			b.WriteString(placeholder)
+			last = to
+			n++
+		}
+		content = b.String() + content[last:]
+	}
+	return content, n
+}
+
+// Enforced 报告全局层的 path 是不是必须立即生效的文件：里面是模型服务与 MCP 服务器的地址和凭据，主人撤掉或换掉之后，
+// orb 里改过的旧版本不能因为没留好底就继续用。
+func Enforced(path string) bool { return path == ModelsFile || path == "mcp.json" }
+
 // ImportResult 是导入结果。
 type ImportResult struct {
 	// Files 是落盘的模板文件（models.yml 已把字面密钥替换为引用）。

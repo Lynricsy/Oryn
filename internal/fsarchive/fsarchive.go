@@ -42,6 +42,8 @@ const (
 	ReasonNoBaseline = "no_baseline"
 	// ReasonProfileUnsaved：绑定的浏览器 Profile 有没保存回控制面的改动（orbd 判定）。
 	ReasonProfileUnsaved = "profile_unsaved"
+	// ReasonConfigUnsaved：改过的 omp 配置由控制面重写、不进归档，而控制面没能留底。由 orbd 给出。
+	ReasonConfigUnsaved = "config_unsaved"
 )
 
 // maxIssues 是一次报告里列出的条数上限；总数另记。
