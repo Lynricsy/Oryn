@@ -39,6 +39,17 @@ if 'TS ' not in s:
 P
 	gofmt -l internal/server
 }
+measure_() { # 每次接上 agent 等了多久（毫秒）
+	python3 - <<'P'
+p='internal/threads/catchup.go'; s=open(p).read()
+def r(a,b):
+    global s
+    assert s.count(a)==1,a; s=s.replace(a,b)
+r('	round, id := t.catchUp, s.newCmdID()\n','	round, id, began := t.catchUp, s.newCmdID(), time.Now()\n')
+r('			case t.catchingUp:\n','			case t.catchingUp:\n				slog.Info("CATCHUP", "us", time.Since(began).Microseconds(), "ready", t.agentReady())\n')
+open(p,'w').write(s)
+P
+}
 magick_() { # Ubuntu 只有第 6 版，命令叫 convert
 	command -v magick && return
 	command -v convert || { sudo apt-get update -q; sudo apt-get install -yq imagemagick; }
@@ -51,14 +62,17 @@ gateway) # 只跑模型服务转发那条，带请求时间线与现场
 gateway-suite) # 按整套原来的次序跑到它为止，看前面用例留下的状态有没有影响
 	timeline_; magick_; r=0; scripts/real-omp-tests.sh || r=$?; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/"; exit $r ;;
 rest) magick_; $T -run '^TestE2E(TypesafeGateway|WithheldTiming)RealOmp$' ./internal/server ;;
-new) $T -run '^TestE2E(Order|Backlog)' ./internal/server ;;
-restart-ask) # 等作答时重启，重新接上之前就来了几条
-	$T -run '^TestE2EOrder(RestartDuringAsk|AskThenRestart|ShareDuringAsk)RealOmp$' ./internal/server ;;
+new) measure_; r=0; $T -run '^TestE2E(Order|Backlog)' ./internal/server || r=$?; git checkout -q internal/threads; exit $r ;;
+backlog) $T -run '^TestE2E(BacklogRealOmp|OrderStopRealOmp)$' ./internal/server ;;
+pausestop) $T -run '^TestE2EOrderRealOmp$/^停机' ./internal/server ;;
+restart-ask) # 等作答时重启、回合中途崩溃
+	$T -run '^TestE2EOrder(RestartDuringAsk|AskThenRestart|ShareDuringAsk|Crash)RealOmp$' ./internal/server ;;
 mutant-catchup) # 反例：接上就写，不等状态补齐
-	sed -i 's/held := t.catchingUp /held := false \&\& t.catchingUp /; s/^\tt.beginCatchUpLocked()$/\t/' internal/threads/agent.go
-	! git diff --quiet internal/threads/agent.go
+	sed -i 's/held := t.catchingUp /held := false \&\& t.catchingUp /' internal/threads/agent.go
+	sed -i 's/^\treturn t.catchingUp$/\treturn false/' internal/threads/catchup.go
+	! git diff --quiet internal/threads/agent.go; ! git diff --quiet internal/threads/catchup.go
 	r=0; $T -run '^TestE2EOrderRestartDuringAskRealOmp$' ./internal/server || r=$?
-	git checkout -q internal/threads/agent.go; exit $r ;;
+	git checkout -q internal/threads; exit $r ;;
 ts-late) # 上一轮的请求固定晚到：每轮换了之后再补发一次上一轮记下的请求。$2 = 1 时把用例改回按同一段文字计数
 	python3 - "${2:-}" <<'P'
 import sys
@@ -85,6 +99,8 @@ refuse) # 反例：断线后第 2 条写不出去，必须报「明确退回」
 	r=0; $T -run '^TestE2EBacklogRealOmp$' ./internal/server || r=$?
 	git checkout -q internal/threads/agent.go; exit $r ;;
 old) # 新控制面配 v0.3.4 的 orbd 与 omp 19.8.6
+	measure_
+	#配 v0.3.4 的 orbd 与 omp 19.8.6
 	O=/tmp/old034
 	if [ ! -x $O/orbd-old ]; then
 		mkdir -p $O; git archive v0.3.4 | tar x -C $O
