@@ -53,8 +53,11 @@ type Runner struct {
 	// OrbDiskInterval 是后台采样 orb 可写盘占用的间隔（默认 60s）。
 	OrbDiskInterval time.Duration
 	HTTP            *http.Client
+	// StateDir 存放实例锁（见 instance.go）；为空时不申报前任实例。
+	StateDir string
 
 	instanceID string
+	lock       instanceLock // 由 helloMu 保护
 	// helloMu 串行化 hello（租约冲突时多个 worker 同时重试）。
 	helloMu     sync.Mutex
 	hostSampler *hostMetricsSampler
@@ -114,6 +117,14 @@ func (r *Runner) InstanceID() string { return r.instanceID }
 // 任一 worker 或心跳遇到不可重试的错误（令牌被吊销）时同样停止全部循环，并返回该错误。
 func (r *Runner) Run(ctx context.Context) error {
 	r.defaults()
+	if r.StateDir != "" {
+		lock, err := openInstanceLock(r.StateDir, r.Token, r.instanceID)
+		if err != nil {
+			slog.Warn("provider 实例锁不可用：若被强行结束，没做完的任务要等认领租约到期才重做", "dir", r.StateDir, "err", err)
+		}
+		r.lock = lock
+		defer r.lock.close()
+	}
 	if err := r.helloUntilOK(ctx); err != nil {
 		return err
 	}
@@ -200,6 +211,7 @@ func (r *Runner) hello(ctx context.Context) error {
 	req := apigen.ProviderHelloRequest{
 		InstanceID: r.instanceID, Driver: info.Driver, Version: r.Version, Capabilities: info.Capabilities,
 		Types: info.Types, DefaultType: info.DefaultType, AllowMultiple: r.AllowMultiple,
+		ReplacesInstanceIds: r.lock.replaces,
 	}
 	if info.BaseImageID != "" {
 		req.BaseImageID = &info.BaseImageID
@@ -216,7 +228,11 @@ func (r *Runner) hello(ctx context.Context) error {
 		req.HostMetrics = hm
 	}
 	var res apigen.ProviderHelloResponse
-	return r.post(ctx, "/provider/v1/hello", req, &res)
+	if err := r.post(ctx, "/provider/v1/hello", req, &res); err != nil {
+		return err
+	}
+	r.lock.settle(r.instanceID)
+	return nil
 }
 
 func (r *Runner) orbDiskMaxStale() time.Duration {
@@ -358,7 +374,7 @@ func (r *Runner) worker(ctx, jobCtx context.Context) error {
 			continue
 		}
 		key = newClaimKey()
-		r.execute(jobCtx, job)
+		r.execute(ctx, jobCtx, job)
 	}
 	return nil
 }
@@ -381,8 +397,9 @@ func (r *Runner) claim(ctx context.Context, key string) (apigen.ProviderJob, boo
 	return res.Job, status == http.StatusOK, nil
 }
 
-// execute 执行一个任务并上报结果（上报失败时重试数次；最终失败由控制面的认领租约兜底重排）。
-func (r *Runner) execute(ctx context.Context, pj apigen.ProviderJob) {
+// execute 执行一个任务并上报结果。连不上控制面时一直重试到认领租约到期（之后控制面会自行重排）；run 结束（正在退出）时
+// 只试 5 次，由下一个实例申报后重排。
+func (r *Runner) execute(run, ctx context.Context, pj apigen.ProviderJob) {
 	start := time.Now()
 	out := newTailBuffer(jobs.MaxOutputBytes)
 	log := slog.With("job", pj.ID, "op", pj.Op, "orb", pj.OrbID, "attempt", pj.Attempt)
@@ -406,7 +423,7 @@ func (r *Runner) execute(ctx context.Context, pj apigen.ProviderJob) {
 		req.Result = res
 		log.Info("任务完成", "durationMs", req.DurationMs)
 	}
-	for i := range 5 {
+	for i := 0; i < 5 || (run.Err() == nil && time.Since(start) < jobs.DefaultClaimLease); i++ {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		_, cerr := r.do(cctx, "/provider/v1/jobs/"+pj.ID+"/complete", req, nil)
 		cancel()
@@ -419,7 +436,7 @@ func (r *Runner) execute(ctx context.Context, pj apigen.ProviderJob) {
 			return
 		}
 		log.Warn("上报任务结果失败", "err", cerr, "try", i+1)
-		time.Sleep(time.Duration(i+1) * time.Second)
+		time.Sleep(time.Duration(min(i+1, 5)) * time.Second)
 	}
 }
 

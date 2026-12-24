@@ -26,7 +26,7 @@
 
 |分区|规格位置|说明|
 |---|---|---|
-|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`|
+|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`。认领带 `claimKey`：没收到应答时用同一个标识再来，拿回同一次认领。`hello` 的 `replacesInstanceIds` 是已确定进程结束的前任实例，控制面立即收回其租约并重排它没做完的任务；迟到的完成回报因 `claimGen` 不符回 409|
 |C2 orb link|`/orb/v1/link`；`LinkStreamHeader`（按 `t` 判别：`ctl / agent / egress / blob / fs / portal / desk / library`；`library` 自 M13，见「M13：全局助手文件库进协调宿主」）；`LinkCtlRequest / LinkCtlResponse / LinkCtlNotification`；`LinkCtlMethod`；`LinkCtl<Method>Params / Result`|`fs.copyTree`、`fs.move`、`shutdown`、`portal.configure` 共用 `LinkCtlOkResult`；`resume.run` 的 params / result 与 `setup.run` 相同|
 |C3 REST|`/api/v1/...` 全部端点|列表统一包一层对象（`{threads}`、`{orbs}`…）|
 |C3 WebSocket|`/api/v1/ws?ticket=`；`WsClientMessage`、`WsServerMessage`（按 `type` 判别）；`AgentLiveState`|Go：`msg.ValueByDiscriminator()` 后类型分派；构造用 `FromWsServerXxx` 自动带 `type`|
@@ -2717,10 +2717,11 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |状态与 `error.code`|原因|agent 的反应|
 |---|---|---|
 |503 `control_plane_busy`|读库失败或超时，或重建策略期间配置一直在变|自动重试|
+|404 `model_provider_missing`|只用于 `/llm/`：模型服务没有配置，或已撤掉、停用、登出|不重试，要主人在设置里检查|
 |403 `secret_missing`|引用的密钥没有配置或已经删除|不重试，要主人在设置里填写|
 |403 `secret_unreadable`|保存的密钥解不开（损坏或主密钥换过）|不重试，要主人重新填写|
 
-正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。
+正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。改了全局或项目的 omp 配置后，涉及的 ready orb 立即换上新策略，不论 orb 是否连着、下发是否成功；换的时候读库失败则作废旧策略，由下一个请求重建。
 
 ### 出站代理：GitHub 路由
 
