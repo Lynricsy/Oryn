@@ -213,12 +213,20 @@ func TestSpaceMessageResentWhenNotRun(t *testing.T) {
 		p.c.repMu.Unlock()
 		id := p.send(p.chatA, `{"space":"B","message":"FIRST"}`)["messageId"].(string)
 		p.send(p.chatA, `{"space":"B","message":"SECOND"}`)
-		for range fails {
-			p.c.flushSpaceMessages(p.ctx)
-			p.c.processReports(p.ctx)
+		// 每次失败由后台循环或这里结算，先后不定：拨钟在前时下次可投的时间也往后挪，所以推到有结果为止，不按固定轮数
+		to := p.chatB.ID
+		if fails == reportMaxAttempts {
+			to = p.chatA.ID
+		}
+		require.Eventually(t, func() bool {
 			p.clk.Add(reportBackoffMax)
 			p.c.spaceMailDue.Store(true)
-		}
+			p.c.flushSpaceMessages(p.ctx)
+			p.c.processReports(p.ctx)
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return len(p.got[to]) > 0
+		}, 10*time.Second, 5*time.Millisecond)
 		if fails == reportMaxAttempts {
 			assert.Contains(t, p.notices(1)[0], ": undelivered ("+id+").")
 			assert.Contains(t, p.texts(p.chatB, 1)[0], "SECOND")
