@@ -113,10 +113,37 @@ func (q *Queries) AddWithheldMark(ctx context.Context, arg AddWithheldMarkParams
 	return result.RowsAffected()
 }
 
-const deleteCopiesOfDeletedOrbs = `-- name: DeleteCopiesOfDeletedOrbs :exec
-DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted')
+const carryOrbCopies = `-- name: CarryOrbCopies :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, delivered_at)
+SELECT d.thread_id, CAST(?1 AS TEXT), d.dir, d.ref, d.delivered_at FROM (
+    SELECT c.thread_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c WHERE c.orb_id = CAST(?2 AS TEXT)
+    UNION SELECT t.id, t.id, a.id, a.created_at * 1000000 FROM threads AS t
+    JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+    WHERE t.orb_id = CAST(?1 AS TEXT) AND NOT EXISTS (SELECT 1 FROM orb_attachment_copies AS n WHERE n.orb_id = CAST(?2 AS TEXT) AND n.thread_id = t.id)
+    UNION SELECT t.id, a.thread_id, a.id, a.created_at * 1000000 FROM threads AS t
+    JOIN attachment_grants AS g ON g.thread_id = t.id JOIN attachments AS a ON a.id = g.attachment_id AND a.thread_id IS NOT NULL
+    WHERE t.orb_id = CAST(?1 AS TEXT) AND NOT EXISTS (SELECT 1 FROM orb_attachment_copies AS n WHERE n.orb_id = CAST(?2 AS TEXT) AND n.thread_id = t.id)) AS d
+WHERE true ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0
 `
 
+type CarryOrbCopiesParams struct {
+	ToOrb   string `json:"toOrb"`
+	FromOrb string `json:"fromOrb"`
+}
+
+// The threads moved to @to_orb, whose disk came from @from_orb and may be older than the last deletion there: every copy counts as present
+// again. Environments saved before copies were recorded have no rows; there everything attached to the thread does.
+func (q *Queries) CarryOrbCopies(ctx context.Context, arg CarryOrbCopiesParams) error {
+	_, err := q.db.ExecContext(ctx, carryOrbCopies, arg.ToOrb, arg.FromOrb)
+	return err
+}
+
+const deleteCopiesOfDeletedOrbs = `-- name: DeleteCopiesOfDeletedOrbs :exec
+DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted'
+    AND NOT EXISTS (SELECT 1 FROM workspace_archives AS w WHERE w.orb_id = o.id AND w.state IN ('exporting', 'verifying', 'ready')))
+`
+
+// A saved environment still holds its copies: restoring it brings them back.
 func (q *Queries) DeleteCopiesOfDeletedOrbs(ctx context.Context) error {
 	_, err := q.db.ExecContext(ctx, deleteCopiesOfDeletedOrbs)
 	return err
@@ -755,19 +782,21 @@ func (q *Queries) ListWithheldOnHost(ctx context.Context, orbID string) ([]strin
 }
 
 const listWithheldOrbCopies = `-- name: ListWithheldOrbCopies :many
-SELECT c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
-WHERE c.thread_id = ?1 AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+SELECT c.thread_id, c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
+WHERE (c.thread_id = ?1 OR c.orb_id = (SELECT t.orb_id FROM threads AS t WHERE t.id = ?1)) AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
 ORDER BY c.delivered_at, c.ref, c.dir
 `
 
 type ListWithheldOrbCopiesRow struct {
+	ThreadID    string `json:"threadId"`
 	OrbID       string `json:"orbId"`
 	Dir         string `json:"dir"`
 	Ref         string `json:"ref"`
 	DeliveredAt int64  `json:"deliveredAt"`
 }
 
-// Copies that must go: withheld and not deleted yet.
+// Copies that must go: withheld and not deleted yet. Threads sharing an environment can read each other's, and the one that owns the copy
+// may not be running.
 func (q *Queries) ListWithheldOrbCopies(ctx context.Context, threadID string) ([]ListWithheldOrbCopiesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listWithheldOrbCopies, threadID)
 	if err != nil {
@@ -778,6 +807,7 @@ func (q *Queries) ListWithheldOrbCopies(ctx context.Context, threadID string) ([
 	for rows.Next() {
 		var i ListWithheldOrbCopiesRow
 		if err := rows.Scan(
+			&i.ThreadID,
 			&i.OrbID,
 			&i.Dir,
 			&i.Ref,
