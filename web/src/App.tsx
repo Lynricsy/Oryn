@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppShell, HostIntents } from "./components/layout/AppShell";
 import { ShareSheetFallback } from "./components/share-sheet/ShareSheetFallback";
 import { PasteConfirmHost } from "./components/terminal/PasteConfirm";
+import { AnnotatorHost } from "./components/ui/AnnotatorHost";
 import { ConfirmHost } from "./components/ui/ConfirmHost";
 import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { botPath, PRIMARY_BOT_ID } from "./lib/bots";
@@ -314,6 +315,7 @@ export function App(): ReactNode {
 				</Routes>
 			</HostIntents>
 			<ContextMenuHost />
+			<AnnotatorHost />
 			<ConfirmHost />
 			<PasteConfirmHost />
 			<ShareSheetFallback />

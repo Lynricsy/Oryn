@@ -86,6 +86,9 @@ export const SESSION_EVENT_TYPES = [
 	"queue_update",
 ] as const;
 
+/** 记住最近这么多个移走的排队消息：只有正开着的标注器要看。 */
+const MAX_QUEUE_REMOVED = 200;
+
 /** 已知但界面不消费的非会话帧（语音、听写、宿主工具等）；记为已识别，不进调试面板。终端帧由 socket 直接交给 `terminalHub`，不经 reducer。 */
 const IGNORED_FRAME_TYPES: Record<string, true> = {
 	ready: true,
@@ -301,6 +304,8 @@ export interface ThreadViewState {
 	queue: QueueSnapshot | null;
 	/** 最近一次 `queue_update`（新版对象格式）或 `get_queue` 结果（带 id，可编辑 / 移动 / 删除）。 */
 	queueItems: RpcGetQueueResult | null;
+	/** 主人（在任何一处）从排队区移走的消息 id：离开了排队区、但不是被 agent 读走的 */
+	queueRemoved: readonly string[];
 	/** 已发出、等待服务端 `queue_update` 接管的本地乐观排队项。 */
 	optimisticQueue: OptimisticQueuedMessage[];
 	pendingUi: ExtensionUiRequest[];
@@ -377,6 +382,7 @@ export function initialThreadState(threadId: string): ThreadViewState {
 		contextBreakdown: null,
 		queue: null,
 		queueItems: null,
+		queueRemoved: [],
 		optimisticQueue: [],
 		answeredUi: [],
 		pendingUi: [],
@@ -1286,6 +1292,16 @@ export function applyFrame(
 					queue,
 					queueItems,
 				),
+			};
+		}
+
+		case "queue_removed": {
+			const ids = Array.isArray(f.queueIds)
+				? f.queueIds.filter((x) => typeof x === "string")
+				: [];
+			return {
+				...s,
+				queueRemoved: [...s.queueRemoved, ...ids].slice(-MAX_QUEUE_REMOVED),
 			};
 		}
 
