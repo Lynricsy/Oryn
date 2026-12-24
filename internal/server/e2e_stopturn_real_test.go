@@ -285,16 +285,20 @@ func TestE2EStopTurnSourceRealOmp(t *testing.T) {
 		r.idle()
 	})
 
-	t.Run("A 控制面重启", func(t *testing.T) {
-		name := r.owner()
-		r.running(name)
-		r.refused(threads.CodeOwnerTurn)
-		r.restart()
-		r.refused(threads.CodeTurnUnknown)
-		name = r.steer(name)
-		r.refused(threads.CodeTurnUnknown)
-		r.finish(name)
-	})
+	// 帧确认之前重启，orbd 会把主人那条输入再送一遍；确认之后（回合已经跑了一阵）重启就看不到是谁开始的了
+	for name, wait := range map[string]time.Duration{"A 控制面重启，输入的帧还没确认": 0, "A 控制面重启，输入的帧已经确认": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			name := r.owner()
+			r.running(name)
+			r.refused(threads.CodeOwnerTurn)
+			time.Sleep(wait)
+			r.restart()
+			r.refused(threads.CodeTurnUnknown)
+			name = r.steer(name)
+			r.refused(threads.CodeTurnUnknown)
+			r.finish(name)
+		})
+	}
 
 	t.Run("B 主人的回合崩溃续跑", func(t *testing.T) {
 		r.running(r.owner())
