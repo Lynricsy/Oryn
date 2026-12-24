@@ -1440,11 +1440,20 @@ deploy/hindsight/check-relay.sh   # 需要 docker compose 与 jq；不启动、�
 
 1. 打开「设置 → Agent → 记忆」。升级前启动、还没重启的 agent 连上之后，会列在页面顶部的「N 个会话需重启后生效」里，原因是 `memory`。两样都满足才列：它报告的系统提示词里有 Oryn 记忆（Hindsight）独有的说明，而且这次启动的 orynd 没见过它启动。orynd 再重启也认得出来。接口是 `GET /api/v1/agent-config/apply-status`。
 2. 点「重启这些会话」（`POST /api/v1/agent-config/restart-sessions`）。它安排的是列表里的全部会话，不能只挑几个；正在跑的、等主人回答的、有消息排队的不会被打断，空闲之后才停。
-3. 会话从列表里消失，只说明旧进程已经退出，记为「已停、待验证」；新进程要到下次发消息时才以原会话拉起，而且不管带不带记忆都不会再列出来，所以不能拿「没列出」当证明。等它正常收到一条消息并答完，在它的环境里看进程的启动参数，没有输出才算确认没有记忆工具（不要为了验证特意给会话发消息）：
+3. 会话从列表里消失，只说明旧进程已经退出，记为「已停、待验证」；新进程要到下次发消息时才以原会话拉起，而且不管带不带记忆都不会再列出来，所以不能拿「没列出」当证明。等它正常收到一条消息并答完，在它的环境里运行下面的命令（只读；不要为了验证特意给会话发消息）。只有「没有带 Oryn 记忆」算通过；「带着」是没换成；「待验证」表示没找到这个会话的 agent、或读不到它的启动参数，不能算通过：
 
    ```bash
-   # 列出仍带着 Oryn 记忆启动的 agent 所属的线程；升级前也可以用它核对名单
-   for p in $(grep -lsa memory-overlay.yml /proc/[0-9]*/cmdline | cut -d/ -f3); do tr '\0' '\n' </proc/$p/environ | sed -n 's/^ORYN_THREAD_ID=//p'; done | sort -u
+   T=<线程 ID>
+   n=0 mem=0 bad=0
+   for d in /proc/[0-9]*; do
+     [ "$(cat "$d/comm" 2>/dev/null)" = omp ] || continue
+     a=$(tr '\0' '\n' 2>/dev/null <"$d/cmdline") && [ -n "$a" ] || { bad=1; continue; }
+     printf '%s\n' "$a" | grep -qx -- --mode && printf '%s\n' "$a" | grep -q "/threads/$T\$" || continue
+     n=$((n+1)); printf '%s\n' "$a" | grep -q '/memory-overlay\.yml$' && mem=1
+   done
+   if [ $mem = 1 ]; then echo "带着 Oryn 记忆：还是旧 agent"
+   elif [ $n = 0 ] || [ $bad = 1 ]; then echo "待验证：没找到这个会话的 agent，或有 omp 进程的参数读不到"
+   else echo "没有带 Oryn 记忆"; fi
    ```
 4. 停止失败时旧 agent 照常工作，排着的消息照常发给它，它仍留在列表里。不要反复重试：隔一会儿再点一次，仍不行就留着，它只是会说「已记住」而不保存。
 5. 不要为此唤醒冻结的环境，也不要停机。它们唤醒并连上后才会出现在列表里。
