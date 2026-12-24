@@ -171,6 +171,7 @@ func (s *Service) StartSwaps() error {
 		s.recoverSwaps(rows)
 	})
 	s.go_(s.retainLoop)
+	s.go_(s.resizeLoop)
 	return nil
 }
 
@@ -280,6 +281,8 @@ const swapFailedVisible = time.Hour
 type OrbSwapState struct {
 	Swap     *OrbSwap
 	Rollback *OrbRollback
+	// Resize 是 agent 换配置的申请（见 resize.go）
+	Resize *apigen.OrbResize
 }
 
 // SwapStates 批量返回 orbIDs 的 Orb.swap / Orb.rollback 数据源；两者都没有的 orb 不在结果里。
@@ -359,6 +362,9 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 			out[to] = st
 		}
 	}
+	if err := s.resizeStates(ctx, want, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -431,9 +437,9 @@ func SwapToAPI(v OrbSwap) apigen.OrbSwap {
 	return out
 }
 
-// ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap 与 rollback。
+// ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap、rollback 与 resize。
 func ApplySwapState(v *apigen.Orb, st OrbSwapState) {
-	v.Swap, v.Rollback = nil, nil
+	v.Swap, v.Rollback, v.Resize = nil, nil, st.Resize
 	if st.Swap != nil {
 		sw := SwapToAPI(*st.Swap)
 		v.Swap = &sw

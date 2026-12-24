@@ -31,7 +31,7 @@ import { setImmediate as nextLoop } from "node:timers/promises";
 
 const GUIDE = `# Oryn orb 环境
 你运行在 Oryn orb 中：一台 Arch Linux 系隔离机器（x64 官方 Arch，ARM64 为 Arch Linux ARM），用户 \`user\`（免密 sudo），仓库默认在 ~/workspace/repo。
-\`/tmp\` 是内存盘：最多用这台 orb 内存的一半，占用计入内存，停机后清空。大文件、不想占内存或停机后还要用的临时文件放 \`/var/tmp\`（落盘）。
+\`/tmp\` 是内存盘：最多用这台 orb 内存的一半，占用计入内存，停机后清空。大文件、不想占内存或停机后还要用的临时文件放 \`/var/tmp\`（落盘）。资源持续紧张时你会收到提醒；确实需要更大的配置时用 \`request_orb_resize\` 向主人申请。
 常见语言、编译工具、对应语言服务器（omp 的 lsp 工具可直接用）、网络诊断、数据处理，以及文档转换 / OCR / 图片 / 音视频 CLI（pandoc、LibreOffice、tesseract、ImageMagick、FFmpeg 等）和 numpy / pandas / matplotlib / python-docx / openpyxl / python-pptx 等 Python 库已预装，先检查现有命令；系统包用 \`sudo pacman -Syu --needed --noconfirm <包名>\`，不要使用 apt 或 \`pacman -Sy\` 部分升级。已启用 BlackArch 源（安全工具，未预装；排在官方源之后，同名包取官方版本），其中的包同样这样安装。包版本清单在 \`/usr/local/share/oryn/packages.txt\`，从上游发行版安装的工具版本在 \`/usr/local/share/oryn/upstream-versions.txt\`。保留标准命令，不配置替换别名。
 orb 的环境由这些生命周期文件配置（仓库内 \`.agents/setup\`、\`.agents/resume\` 作为回退也会被读取）：
 - \`.oryn/setup\`：每台新 orb 首次就绪时运行一次。必须非交互、可重复执行（幂等）、结束时不留常驻进程，且不做任何认证。
@@ -2598,6 +2598,82 @@ function registerRunnerLibrary(pi: ExtensionAPI) {
 	}
 }
 
+// ---- 换配置申请：request_orb_resize 经 orbd.sock 发 orb.resize，控制面登记后由主人在网页上批准 ----
+
+const RESIZE_REASON_MAX = 500;
+
+function formatOrbType(t: unknown): string {
+	if (!isObject(t) || typeof t.name !== "string") {
+		return "";
+	}
+	const cpus = typeof t.cpus === "number" && t.cpus > 0 ? `${t.cpus} 核` : "CPU 不限";
+	const mem = typeof t.memoryMB === "number" && t.memoryMB > 0 ? `${Math.round((t.memoryMB / 1024) * 10) / 10} GB 内存` : "内存不限";
+	return `- ${t.name}：${cpus}，${mem}`;
+}
+
+// registerOrbResize 注册 request_orb_resize；ORYN_ARTIFACT_SOCK 为空时不注册。注册失败只记一行。
+function registerOrbResize(pi: ExtensionAPI) {
+	const sock = process.env.ORYN_ARTIFACT_SOCK ?? "";
+	if (!sock) {
+		return;
+	}
+	try {
+		const z = pi.zod;
+		const name = "request_orb_resize";
+		pi.registerTool({
+			name,
+			label: "申请换 orb 配置",
+			description:
+				"向主人申请给这台 orb 换 CPU / 内存配置。只提交申请、立即返回，主人批准后才生效，结果会作为消息告诉你；等待期间继续工作。" +
+				"只在任务确实需要更多资源、且已经试过降低并行度、清理 /tmp 与不用的进程之后使用；磁盘繁忙时换配置没有用。" +
+				"省略 type 时只列出可选的配置，不提交申请。",
+			parameters: z.object({
+				type: z.string().optional().describe("想要的类型名；省略 = 只列出可选的配置"),
+				reason: z
+					.string()
+					.max(RESIZE_REASON_MAX)
+					.optional()
+					.describe("给主人看的理由：在做什么、缺的是什么、已经试过什么（提交申请时必填）"),
+			}),
+			loadMode: "essential",
+			approval: "read",
+			async execute(_toolCallId, params, signal) {
+				const threadId = process.env.ORYN_THREAD_ID ?? "";
+				const type = params.type?.trim() ?? "";
+				const reason = params.reason?.trim() ?? "";
+				if (type && !reason) {
+					return { ...textResult("reason 不能为空：写清在做什么、缺的是什么、已经试过什么。"), isError: true };
+				}
+				try {
+					const reply = await artifactSockCall(
+						sock,
+						{ method: "orb.resize", params: { threadId, ...(type ? { type, reason } : {}) } },
+						signal,
+					);
+					if (!reply.ok) {
+						return sockError(name, reply.code, reply.message);
+					}
+					const res = isObject(reply.result) ? reply.result : {};
+					if (type) {
+						const swap = isObject(res.resize) && res.resize.mode === "swap";
+						return textResult(
+							`已向主人申请换成 ${type}，等主人决定，结果会作为消息告诉你。` +
+								(swap ? "这次需要换一台机器：批准后会等当前回合结束，后台进程会停，/tmp 会清空。" : "批准后就地生效，进程不会重启；这台 orb 冻结或停机后会自动恢复原来的配置。") +
+								"继续手头的工作，不要等待，也不要重复申请。",
+						);
+					}
+					const types = (Array.isArray(res.types) ? res.types : []).map(formatOrbType).filter(Boolean);
+					return textResult([`现在的配置：${String(res.current ?? "")}`, "可选：", ...types].join("\n"));
+				} catch (err) {
+					return sockError(name, "unavailable", err instanceof Error ? err.message : String(err));
+				}
+			},
+		});
+	} catch (err) {
+		console.error("oryn-orb: register resize tool failed:", err);
+	}
+}
+
 // ---- 可引用的控制面对象（M51）：list_refs 经 ORYN_ARTIFACT_SOCK（orb 上是 orbd.sock，Runner 上是 runner.sock）发 refs.list，
 // orbd 原样转给控制面（coord.onRefsList 按调用方线程的可见性列出，每类至多 100 项，密钥只有 id 与名字）。orb 与 Runner 都注册；
 // orb 里另有 `oryn refs [kind]`（cmd/oryn/refs.go）。
@@ -3706,6 +3782,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	const designLines = registerDesign(pi);
 	registerSsh(pi);
 	const sandboxSock = registerSandbox(pi);
+	registerOrbResize(pi);
 	if (desktopEnabled()) {
 		registerDesktopAsk(pi);
 		registerDesktopRecord(pi);

@@ -665,6 +665,11 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
 		}
 	})
+	s.Threads.SetResizeNotify(func(ctx context.Context, threadID, body string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindInput, body); err != nil {
+			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
+		}
+	})
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)
@@ -1005,6 +1010,7 @@ func (s *Server) init(ctx context.Context) error {
 			OmpPath: cfg.Coordinator.OmpPath, CacheDir: cfg.ModelCatalogDir(),
 			Builtins: s.modelBuiltins, ProviderHandler: s.providerHandler,
 		}, s.Home, s.Vault)
+		s.Home.SetModelsCheck(s.API.Auth.ModelCatalog.CheckModels)
 		// 6.3：config.yml 的键是否要重启会话按钉住 Core 的设置 schema 判断
 		s.Threads.SetConfigSchema(s.API.Auth.ModelCatalog)
 		// M15 R14：GitHub 的 `/model <别名>` 指令在中央模型目录里查找

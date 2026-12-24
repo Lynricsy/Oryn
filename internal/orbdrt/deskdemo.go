@@ -83,7 +83,7 @@ func (rr *deskRecorder) putDemoLocked(rec *recording) {
 // 新接管时 steer 正在工作的线程放在放开 rr.mu 与 d.mu 之后，且只在接管成立时发（被收回的接管线程看不到）。
 func (rr *deskRecorder) startDemo(ctx context.Context) (orbsock.DesktopRecordStartResult, error) {
 	res, steer, err := rr.startDemoLocked(ctx)
-	rr.d.steer(steer, steerUserTook)
+	rr.d.r.steer(steer, steerUserTook)
 	return res, err
 }
 

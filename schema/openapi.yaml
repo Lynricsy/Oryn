@@ -2626,6 +2626,62 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OrbSwap' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/resize/{resizeId}/decision:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - name: resizeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/OrbResizeId' }
+    post:
+      tags: [orbs]
+      operationId: decideOrbResize
+      summary: 批准或拒绝 agent 换配置的申请
+      description: |
+        只有主人能决定，全局助手与 agent 不能。批准后 `mode = live` 的就地生效（`applying` → `applied` / `failed`），进程不重启；
+        `mode = swap` 的转为一次热换（`swapped`，进度见 `Orb.swap`）。结果会告诉申请的线程。
+        不是待批准的申请 → 409 `resize_not_pending`；orb 正在搬迁等暂时不能换 → 与 `swapOrb` 相同的错误，申请保持待批准。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrbResizeDecisionRequest' }
+      responses:
+        '200':
+          description: 已受理
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrbResize' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/orbs/{id}/resize/{resizeId}/restore:
+    parameters:
+      - { $ref: '#/components/parameters/OrbIdPath' }
+      - name: resizeId
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/OrbResizeId' }
+    post:
+      tags: [orbs]
+      operationId: restoreOrbResize
+      summary: 现在就恢复原来的配置，不等 orb 空闲
+      description: |
+        等待恢复完成再返回。现在的内存或 `/tmp` 占用放不进原配置 → 409 `resize_busy`，配置不变；
+        没有已生效的调整 → 409 `resize_not_applied`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 已恢复（`state = restored`）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrbResize' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/workspace-archives/usage:
     get:
       tags: [orbs]
@@ -13664,8 +13720,8 @@ components:
       enum: [proxy, env]
     JobOp:
       type: string
-      enum: [spawn, pause, snapshot, delete, delete_snapshot, set_network]
-      description: '`set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`'
+      enum: [spawn, pause, snapshot, delete, delete_snapshot, set_network, resize]
+      description: '`set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`'
     JobState:
       type: string
       enum: [queued, claimed, succeeded, failed]
@@ -21054,6 +21110,9 @@ components:
         sandbox:
           type: boolean
           description: M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false）
+        resize:
+          type: boolean
+          description: 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false）
     Provider:
       type: object
       required: [id, name, online, orbTypes, createdAt]
@@ -22440,6 +22499,14 @@ components:
         sandbox:
           type: boolean
           description: M30：agent 沙箱（由创建它的线程管理）；为 false 时省略
+        resize:
+          allOf:
+            - $ref: '#/components/schemas/OrbResize'
+          description: agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略
+        pressure:
+          type: array
+          items: { $ref: '#/components/schemas/OrbPressureKind' }
+          description: 现在持续紧张的资源；没有或 orb 不在运行时省略
         swap:
           allOf:
             - $ref: '#/components/schemas/OrbSwap'
@@ -22492,6 +22559,51 @@ components:
           allOf:
             - $ref: '#/components/schemas/OrbDesktop'
           description: 这块屏的桌面镜像（形态与 `Orb.desktop` 相同，`proxy` 只在 `main` 上给出）；未上报过时省略
+    OrbResizeId:
+      type: string
+      pattern: '^rsz_[0-9A-Z]{26}$'
+      description: '`rsz_<ulid>`（agent 换配置的申请）'
+    OrbResizeState:
+      type: string
+      enum: [pending, applying, applied, declined, cancelled, failed, restored, superseded, swapped]
+      x-enum-varnames: [OrbResizePending, OrbResizeApplying, OrbResizeApplied, OrbResizeDeclined, OrbResizeCancelled, OrbResizeFailed, OrbResizeRestored, OrbResizeSuperseded, OrbResizeSwapped]
+      description: |
+        `pending` 等主人决定；`applying` 已批准、正在调整；`applied` 已生效，整台 orb 空闲且占用放得下时自动恢复。
+        终态：`declined`、`cancelled`（orb 已换掉或删除）、`failed`、`restored`、`superseded`（被下一次调整接替，恢复时回到最初的配置）、
+        `swapped`（改为热换，不自动恢复）。
+    OrbResizeDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          type: string
+          enum: [approve, decline]
+          x-enum-varnames: [OrbResizeApprove, OrbResizeDecline]
+    OrbResize:
+      type: object
+      description: agent 换配置的一次申请
+      required: [id, orbId, threadId, fromType, toType, reason, state, mode, createdAt]
+      properties:
+        id: { $ref: '#/components/schemas/OrbResizeId' }
+        orbId: { $ref: '#/components/schemas/OrbId' }
+        threadId:
+          allOf:
+            - $ref: '#/components/schemas/ThreadId'
+          description: 提出申请的线程
+        fromType: { type: string, description: 申请前的类型；恢复时回到它 }
+        toType: { type: string }
+        reason: { type: string, description: agent 写的理由，未经核实 }
+        state: { $ref: '#/components/schemas/OrbResizeState' }
+        mode:
+          type: string
+          enum: [live, swap]
+          x-enum-varnames: [OrbResizeLive, OrbResizeSwap]
+          description: '`live` = 就地生效，不打断进程；`swap` = 要换一台 orb：等当前回合结束，后台进程会停，`/tmp` 会清空'
+        error:
+          type: string
+          description: '`failed` 的原因；`applied` 时为上次没能自动恢复的原因'
+        createdAt: { $ref: '#/components/schemas/TimestampMs' }
+        appliedAt: { $ref: '#/components/schemas/TimestampMs' }
     SwapOpId:
       type: string
       pattern: '^swp_[0-9A-Z]{26}$'
@@ -23364,6 +23476,17 @@ components:
           description: 未计入 memUsedMB 的可回收页缓存（cgroup 为 memory.stat 的 inactive_file，/proc 为 MemAvailable − MemFree）。旧 orbd 不上报
         netRxBytes: { type: integer, format: int64 }
         netTxBytes: { type: integer, format: int64 }
+        pressure:
+          type: array
+          items: { $ref: '#/components/schemas/OrbPressureKind' }
+          description: 持续紧张的资源；没有时省略。旧 orbd 不上报
+    OrbPressureKind:
+      type: string
+      enum: [cpu, memory, tmp, disk]
+      x-enum-varnames: [OrbPressureCPU, OrbPressureMemory, OrbPressureTmp, OrbPressureDisk]
+      description: |
+        按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+        `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
     OrbProcessOwner:
       type: object
       required: [kind]
@@ -23966,7 +24089,7 @@ components:
             share_portal, unshare_portal, publish_artifact, unpublish_artifact, create_box, start_box, stop_box, set_box_schedule,
             set_box_app_visibility, delete_box, api_call, follow_topic, add_todo, update_profile, set_effort, write_skill, gate_review,
             create_bot, archive_bot, add_item, update_item, edit_todo, remove_todo, repo_add, done_todo, ask_owner, withdraw_question,
-            answer_question, dismiss_question, update_space_notes, search_history]
+            answer_question, dismiss_question, update_space_notes, search_history, resize_orb]
           x-enum-varnames: [ActionCreateThread, ActionSendMessage, ActionArchiveThread, ActionSetSchedule, ActionDeleteSchedule,
             ActionUpdateThread, ActionAbortThread, ActionSetThreadModel, ActionForkThread, ActionWakeThread, ActionDeleteThread,
             ActionCreateProject, ActionUpdateProject, ActionDeleteProject, ActionCreateSpace, ActionUpdateSpace, ActionDeleteSpace,
@@ -23976,7 +24099,7 @@ components:
             ActionStopBox, ActionSetBoxSchedule, ActionSetBoxAppVisibility, ActionDeleteBox, ActionAPICall, ActionFollowTopic,
             ActionAddTodo, ActionUpdateProfile, ActionSetEffort, ActionWriteSkill, ActionGateReview, ActionCreateBot, ActionArchiveBot,
             ActionAddItem, ActionUpdateItem, ActionEditTodo, ActionRemoveTodo, ActionRepoAdd, ActionDoneTodo, ActionAskOwner,
-            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes, ActionSearchHistory]
+            ActionWithdrawQuestion, ActionAnswerQuestion, ActionDismissQuestion, ActionUpdateSpaceNotes, ActionSearchHistory, ActionResizeOrb]
         targetThreadId: { $ref: '#/components/schemas/ThreadId' }
         scheduleId: { $ref: '#/components/schemas/ScheduleId' }
         summary:
@@ -24347,7 +24470,7 @@ components:
         line: { type: integer }
         kind:
           type: string
-          description: '`possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）等'
+          description: '`possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）、`invalid_provider`（models.yml 里某个 provider 写错，只有它不可用，`message` 指明是哪一项）等'
         message: { type: string }
     AgentConfigWriteResult:
       type: object
@@ -27324,6 +27447,14 @@ components:
       required: [network]
       properties:
         network: { $ref: '#/components/schemas/SandboxNetwork' }
+    JobResizeParams:
+      type: object
+      required: [type]
+      description: |
+        `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+        错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+      properties:
+        type: { type: string, minLength: 1 }
     JobPauseParams:
       type: object
       required: [mode]
@@ -27554,6 +27685,7 @@ components:
         `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
         `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
         控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+        `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
         `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
         转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
         结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -27631,6 +27763,7 @@ components:
         - box.call
         - follow.add
         - todo.list
+        - orb.resize
         - todo.add
         - todo.edit
         - todo.remove
@@ -27699,6 +27832,7 @@ components:
         - MethodBoxCall
         - MethodFollowAdd
         - MethodTodoList
+        - MethodOrbResize
         - MethodTodoAdd
         - MethodTodoEdit
         - MethodTodoRemove
@@ -28190,6 +28324,26 @@ components:
       required: [topicId]
       properties:
         topicId: { type: string }
+    LinkCtlOrbResizeParams:
+      type: object
+      description: |
+        orbd→orynd：为调用方线程所在的 orb 申请换成类型 `type`，等主人批准。省略 `type` = 只列出可选的配置。
+        每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
+        每线程 3 条 / 小时，超出 → `rate_limited`。
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        type: { type: string }
+        reason: { type: string }
+    LinkCtlOrbResizeResult:
+      type: object
+      required: [current, types]
+      properties:
+        current: { type: string, description: 现在的类型 }
+        types:
+          type: array
+          items: { $ref: '#/components/schemas/OrbType' }
+        resize: { $ref: '#/components/schemas/OrbResize' }
     LinkCtlTodoListParams:
       type: object
       description: orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。

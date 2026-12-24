@@ -64,7 +64,14 @@ type Route struct {
 	HostBoundIDs []string `json:"hostBoundIds,omitempty"`
 	// Builtin 非空时交给控制面进程内的模型网关：没有 Origin，出站代理只去掉 /llm/<键> 前缀。
 	Builtin string `json:"builtin,omitempty"`
+	// Err 非空表示这个 provider 的配置有误（引用的密钥不存在、地址无效等）：请求一律拒绝并说明原因（见 writeResolveError）。
+	Err error `json:"-"`
 }
+
+// ProviderError 表示一个模型 provider 的配置有误；Reason 会显示给主人，不得带密钥值。
+type ProviderError struct{ Reason string }
+
+func (e *ProviderError) Error() string { return e.Reason }
 
 // BuiltinAntigravity 是 Antigravity 订阅网关（M50）的内置路由名，也是它注入 models.yml 的 provider 键。
 const BuiltinAntigravity = "antigravity"
@@ -353,6 +360,8 @@ func NewHandler(orbID string, r Resolver) *Handler {
 func (h *Handler) Close() { h.tunnels.Close() }
 
 type target struct {
+	// err 非空时按 writeResolveError 拒绝。
+	err    error
 	url    *url.URL
 	auth   string   // 非空时覆盖 Authorization（git、gh）
 	redact []string // 要从响应里抹掉的真实值（换成 oryn-redacted）
@@ -416,13 +425,17 @@ const (
 	CodeSecretUnreadable = "secret_unreadable"
 	CodeStoreBusy        = "control_plane_busy"
 	CodeModelMissing     = "model_provider_missing"
+	CodeModelInvalid     = "model_config_invalid"
 )
 
-// writeResolveError 回取策略、密钥或线程归属失败：没有配置、解不开是确定的结论，回 403（omp 不重试，要主人去改设置）；
+// writeResolveError 回取策略、密钥或线程归属失败：没有配置、解不开、配置有误是确定的结论，回 403（omp 不重试，要主人去改设置）；
 // 其余是暂时读不到，回 503，omp 自动重试。两种情况都没有向上游发送任何字节，正文不带密钥信息。
 func (h *Handler) writeResolveError(w http.ResponseWriter, err error) {
 	status, code, msg := http.StatusServiceUnavailable, CodeStoreBusy, "控制面暂时读不到配置，请稍后重试"
+	var pe *ProviderError
 	switch {
+	case errors.As(err, &pe):
+		status, code, msg = http.StatusForbidden, CodeModelInvalid, "这个模型服务的配置有误："+pe.Reason+"。请在设置里修改"
 	case errors.Is(err, secrets.ErrNotFound):
 		status, code, msg = http.StatusForbidden, CodeSecretMissing, "引用的密钥没有配置或已经删除，请在设置里填写"
 	case errors.Is(err, secrets.ErrUnreadable):
@@ -460,6 +473,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	t, status := h.resolve(r, pol)
 	if status != http.StatusOK {
+		if t.err != nil {
+			h.writeResolveError(w, t.err)
+			return
+		}
 		if t.untrustedDeny != "" && !t.lfs {
 			writeUntrustedDenied(w, t.untrustedDeny)
 			return
@@ -766,6 +783,9 @@ func (h *Handler) resolve(r *http.Request, pol Policy) (target, int) {
 		rt, ok := pol.Routes[parts[1]]
 		if !ok {
 			return target{}, http.StatusNotFound
+		}
+		if rt.Err != nil {
+			return target{err: rt.Err}, http.StatusForbidden
 		}
 		if rt.Builtin != "" {
 			if rt.Builtin != BuiltinAntigravity && ProviderHost(rt.Builtin) == "" {

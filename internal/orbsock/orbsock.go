@@ -138,6 +138,10 @@ const (
 	// `oryn://<kind>/<id>` 的对象（密钥只有 id 与名字）。orbd.sock 与 runner.sock 都提供。
 	MethodRefsList = "refs.list"
 
+	// 换配置申请：orb.resize → ctl orb.resize（LinkCtlOrbResizeParams → LinkCtlOrbResizeResult），threadId 恒为调用方线程；
+	// 由 agent 的 request_orb_resize 工具发出，只登记申请，由主人批准。只在 orbd.sock 上，runner.sock 不提供。
+	MethodOrbResize = "orb.resize"
+
 	// 主 agent 的回合屏障：先采集工作树，扩展确认未错过工具边界后才发布为可读快照。
 	MethodSnapshotCapture = "snapshot.capture"
 	MethodSnapshotConfirm = "snapshot.confirm"

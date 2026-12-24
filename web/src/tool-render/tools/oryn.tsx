@@ -1,6 +1,6 @@
 /**
  * Oryn 宿主工具（M9，协调对话里的 `create_thread` / `send_message` / `archive_thread` / `list_threads` /
- * `read_thread` / `set_schedule` / `list_schedules` / `get_stats` / `list_projects`；M19 加上全局助手的
+ * `read_thread` / `set_schedule` / `list_schedules` / `get_stats` / `list_projects` / `list_spaces`；M19 加上全局助手的
  * `update_thread` / `abort_thread` / `set_thread_model` / `fork_thread` / `wake_thread` / `delete_thread` / `list_runners`，
  * 以及按需加载工具组的 `load_tools`，摘要行列出加载的组）。
  * 摘要行只用调用参数，读数是结果里的线程数；输入段是参数的 JSON 树，发出的消息与提示词单独按引文给出全文；
@@ -158,6 +158,9 @@ function Summary({ name, args }: ToolRenderProps): ReactNode {
 				if (str(a[k])) tags.push(str(a[k]) as string);
 			if (a.archived === true) tags.push("archived");
 			return <Badges items={tags} />;
+		case "list_spaces":
+			if (a.includeArchived === true) tags.push("archived");
+			return <Badges items={tags} />;
 		case "get_stats":
 			if (str(a.groupBy)) tags.push(str(a.groupBy) as string);
 			return <Badges items={tags} />;
@@ -266,6 +269,7 @@ export const ORYN_TOOLS = [
 	"list_schedules",
 	"get_stats",
 	"list_projects",
+	"list_spaces",
 	"update_thread",
 	"abort_thread",
 	"set_thread_model",

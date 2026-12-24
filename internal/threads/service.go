@@ -117,11 +117,15 @@ type Attachments interface {
 
 // Service 是线程服务。
 type Service struct {
-	cfg  Config
-	st   *store.Store
-	orbs Orbs
-	sink atomic.Pointer[sinkBox]
-	obs  atomic.Pointer[observerList]
+	// resizeNotify 通知主人有新的换配置申请（SetResizeNotify）。
+	resizeNotify func(ctx context.Context, threadID, body string)
+	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
+	resizing sync.Map
+	cfg      Config
+	st       *store.Store
+	orbs     Orbs
+	sink     atomic.Pointer[sinkBox]
+	obs      atomic.Pointer[observerList]
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -1382,7 +1386,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		return
 	}
-	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool {
+	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool || ev.Kind == OrbEventPressure {
 		// 只有运行记录 / 服务镜像变化：线程状态不受影响。事件里的 orb 行可能早于随后的状态变化，重读一次再推送，
 		// 也不覆盖状态缓存。
 		if o, err := s.st.Q.GetOrb(ctx, ev.OrbID); err == nil {
@@ -1475,6 +1479,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		if orbGoingDown(state) && len(t.queue) > 0 {
 			s.dropPassiveLocked(t, "orb "+state)
+		}
+		if state == orbStateReady {
+			s.startAnswerWaitLocked(t)
 		}
 		if !orbSuspended(state) {
 			s.flushAnswersLocked(t)

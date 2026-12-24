@@ -239,6 +239,9 @@ type fakeDriver struct {
 	// netErr 非空时 set_network 任务以它为错误失败（M30）；networks 记录 set_network 任务的目标网络模式。
 	netErr   string
 	networks []string
+	// resizeErr 非空时 resize 任务以它为错误失败；resizes 记录 resize 任务的目标类型。
+	resizeErr string
+	resizes   []string
 }
 
 type machineOrigin struct {
@@ -356,6 +359,14 @@ func (d *fakeDriver) Exec(_ context.Context, j providerrt.Job, out io.Writer) (*
 			return nil, fmt.Errorf("commit failed")
 		}
 		return &apigen.JobResult{SnapshotBytes: snapBytes}, nil
+	case "resize":
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.resizes = append(d.resizes, j.ResizeType)
+		if d.resizeErr != "" {
+			return nil, fmt.Errorf("%s", d.resizeErr)
+		}
+		return nil, nil
 	case "set_network":
 		d.mu.Lock()
 		defer d.mu.Unlock()

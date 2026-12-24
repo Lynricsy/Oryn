@@ -327,14 +327,19 @@ func TestAnswerWaitsForStreamAfterWake(t *testing.T) {
 		sc.cut()
 		answer := sc.answerAsync(sc.th, "key-first", answerFrame)
 		sc.setOrb("ready")
-		sc.expire()
-		noAnswerYet(t, answer)
 		if !connects {
+			// 时限从就绪起只算一次：第一次到点就下结论，不因为等过唤醒而再加一轮
+			sc.th.mu.Lock()
+			sc.th.answering["ui-1"].deadline = time.Now()
+			sc.th.mu.Unlock()
 			sc.expire()
 			assert.Equal(t, CodeAnswerUndelivered, answerCode(t, answer))
 			assert.True(t, sc.hasUI(sc.th, "ui-1"), "提问留着")
 			continue
 		}
+		// 就绪前就到点、刚轮到的那一次：不撤回
+		sc.expire()
+		noAnswerYet(t, answer)
 		sc.attach("b.1", 0, 2)
 		n, _ := sc.readAnswer()
 		writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
