@@ -1,12 +1,8 @@
 {
-  "ref": "8da3d718f03a18cd9433d801c0bd1b28192cf7fd",
+  "ref": "84eaab8e5f964aced7efad68475cf5b4084d9423",
   "shards": [
-    {
-      "name": "r4-gate-463",
-      "run": "bash $HEAVY/round4/ci.sh plan-gate.txt; a=$?; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/counter COUNTER=1 bash $HEAVY/round4/ci.sh plan-gate-counter.txt && exit $a",
-      "rounds": 1,
-      "web": true,
-      "minutes": 75
-    }
+    {"name": "r4-new-1", "run": "bash $HEAVY/round4/ci.sh plan-new-1.txt", "rounds": 1, "web": true, "minutes": 75},
+    {"name": "r4-new-2", "run": "bash $HEAVY/round4/ci.sh plan-new-2.txt", "rounds": 1, "web": true, "minutes": 90},
+    {"name": "r4-new-3", "run": "bash $HEAVY/round4/ci.sh plan-new-3.txt", "rounds": 1, "web": true, "minutes": 100}
   ]
 }
