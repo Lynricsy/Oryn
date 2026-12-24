@@ -20,6 +20,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts/render"
+	"github.com/Lynricsy/Oryn/internal/share"
 )
 
 // fakeCards 是卡片渲染器的桩：记下调用次数与收到的作业；gate 非 nil 时在 entered 发信号后等 gate 放行；err 非 nil 时失败。
@@ -82,7 +83,7 @@ func TestPagePreviewMeta(t *testing.T) {
 	e.add(tid, "s1.jsonl", "u1", "", "message", msg("user", "secret body text"))
 	e.leaf(tid, "u1")
 	e.agentIdentity(`Fox & "Co"`)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	h := e.svc.PageHandler(spaHTML())
 
@@ -119,7 +120,7 @@ func TestCardRenderedOnceAndCached(t *testing.T) {
 	e.agentIdentity("Fox")
 	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE threads SET color = 'teal' WHERE id = ?`, tid)
 	require.NoError(t, err)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	r := &fakeCards{}
 	dir := filepath.Join(e.dir, "share-cards")
@@ -186,7 +187,7 @@ func TestCardRenderedOnceAndCached(t *testing.T) {
 func TestCardFallback(t *testing.T) {
 	e := newEnv(t)
 	e.thread(tid, "Fix the build", nil)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	card := "/s/" + sh.Slug + "/card.png"
 	brand := func(rec *httptest.ResponseRecorder) {
@@ -236,7 +237,7 @@ func TestCardFallback(t *testing.T) {
 func TestUseCardsPrunes(t *testing.T) {
 	e := newEnv(t)
 	e.thread(tid, "T", nil)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	dir := filepath.Join(e.dir, "share-cards")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -255,7 +256,7 @@ func TestUseCardsPrunes(t *testing.T) {
 func TestCardUsesRoleFace(t *testing.T) {
 	e := newEnv(t)
 	e.roleThread()
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	r := &fakeCards{}
 	require.NoError(t, e.svc.UseCards(e.ctx, r, filepath.Join(e.dir, "share-cards")))

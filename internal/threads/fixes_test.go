@@ -100,6 +100,8 @@ type stubOrbs struct {
 	poolOrb string
 	// feats 是 Features 报告的特性（按 orb id；种类同 nopOrbs 恒为 orb）。
 	feats map[string][]string
+	// linkGen 是 LinkGen 报告的代号。
+	linkGen atomic.Uint64
 	// boxStopped 是 BoxStopped 报告的结果（按 orb id）；wakeErr 是 Wake 的返回值。
 	boxStopped map[string]bool
 	wakeErr    error
@@ -115,6 +117,8 @@ func (o *stubOrbs) FlushEntries(context.Context, string, string) (bool, error) {
 	}
 	return false, orbs.ErrOrbdOutdated
 }
+
+func (o *stubOrbs) LinkGen(string) uint64 { return o.linkGen.Load() }
 
 func (o *stubOrbs) Features(orbID string) (string, []string) {
 	o.mu.Lock()

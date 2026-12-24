@@ -25,10 +25,24 @@ export const shareQk = {
 	protection: (id: string) => ["shares", "protection", id] as const,
 };
 
-/** 创建分享的结果：建好了，或扫描到疑似密钥（409 `secrets_found`，确认后带 `acknowledgeFindings` 重发）。 */
-export type CreateShareResult =
-	| { kind: "created"; share: ThreadShare }
-	| { kind: "findings"; scan: ShareScan };
+/**
+ * 新建分享或改已有分享的结果：成功，或选了按原文公开、有密钥还没给主人看过（409 `secrets_found`）。
+ * 看过清单后带 `ackToken` 重发；期间又出现新的密钥时再回一次，只列新增的。
+ */
+export type ShareResult =
+	| { kind: "done"; share: ThreadShare }
+	| { kind: "findings"; scan: ShareScan; ackToken?: string };
+
+async function shareResult(res: {
+	data?: ThreadShare;
+	error?: unknown;
+	response: Response;
+}): Promise<ShareResult> {
+	const err = res.error as Partial<Schemas["ShareScanConflict"]> | undefined;
+	if (res.response.status === 409 && err?.code === "secrets_found" && err.scan)
+		return { kind: "findings", scan: err.scan, ackToken: err.ackToken };
+	return { kind: "done", share: await unwrap(Promise.resolve(res)) };
+}
 
 function invalidateShares(qc: QueryClient, attachments = false) {
 	void qc.invalidateQueries({ queryKey: shareQk.all });
@@ -52,29 +66,51 @@ export function useCreateShare(threadId: string) {
 	return useMutation({
 		mutationFn: async ({
 			mode,
-			acknowledgeFindings = false,
+			reveal = false,
+			ackToken,
 		}: {
 			mode: ShareMode;
-			acknowledgeFindings?: boolean;
-		}): Promise<CreateShareResult> => {
-			const res = await api.POST("/api/v1/threads/{id}/shares", {
-				params: { path: { id: threadId } },
-				body: { mode, acknowledgeFindings },
-			});
-			const err = res.error as
-				| Partial<Schemas["ShareScanConflict"]>
-				| undefined;
-			if (
-				res.response.status === 409 &&
-				err?.code === "secrets_found" &&
-				err.scan
-			)
-				return { kind: "findings", scan: err.scan };
-			return { kind: "created", share: await unwrap(Promise.resolve(res)) };
-		},
+			reveal?: boolean;
+			ackToken?: string;
+		}) =>
+			shareResult(
+				await api.POST("/api/v1/threads/{id}/shares", {
+					params: { path: { id: threadId } },
+					body: { mode, reveal, ackToken },
+				}),
+			),
 		onSuccess: (r) => {
-			if (r.kind === "created") invalidateShares(qc);
+			if (r.kind === "done") invalidateShares(qc);
 		},
+	});
+}
+
+/** 让已有的分享按原文公开看过清单的密钥（升级后先遮住了的旧分享用），链接不变。 */
+export function useRevealShare(id: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: async (ackToken?: string) =>
+			shareResult(
+				await api.POST("/api/v1/shares/{id}/reveal", {
+					params: { path: { id } },
+					body: { ackToken },
+				}),
+			),
+		onSuccess: (r) => {
+			if (r.kind === "done") invalidateShares(qc);
+		},
+	});
+}
+
+/** 改回遮住全部密钥；开着的分享页随即重新加载。 */
+export function useRemaskShare(id: string) {
+	const qc = useQueryClient();
+	return useMutation({
+		mutationFn: () =>
+			unwrap(
+				api.DELETE("/api/v1/shares/{id}/reveal", { params: { path: { id } } }),
+			),
+		onSuccess: () => invalidateShares(qc),
 	});
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,9 +58,15 @@ func (e *env) say(thread, id, parent, role, text string, at time.Time) int64 {
 	return seq
 }
 
-func (e *env) share(thread string, mode apigen.ShareMode, ack bool) apigen.ThreadShare {
+func (e *env) share(thread string, mode apigen.ShareMode, reveal bool) apigen.ThreadShare {
 	e.t.Helper()
-	sh, err := e.svc.Create(e.ctx, thread, mode, ack)
+	p := share.CreateParams{Mode: mode, Reveal: reveal}
+	sh, err := e.svc.Create(e.ctx, thread, p)
+	var se *share.ScanError
+	if errors.As(err, &se) {
+		p.AckToken = &se.Token
+		sh, err = e.svc.Create(e.ctx, thread, p)
+	}
 	require.NoError(e.t, err)
 	return sh
 }
@@ -255,17 +262,12 @@ func TestAcknowledgedValuesStayPublic(t *testing.T) {
 	e.say("T-1", "e2", "e1", "user", "又是 "+token+" 和 "+keyA, shareTime.Add(time.Minute))
 	got := e.public(sh.Slug)
 	assert.Contains(t, got, "又是 "+token+" 和 [REDACTED:credential]")
-
-	// 升级前确认过的分享没有记下值：按创建时的内容重算出同样的结果
-	_, err := e.st.DB.Exec(`DELETE FROM thread_share_allowed; UPDATE thread_shares SET allow_pending = 1`)
-	require.NoError(t, err)
-	e.reopen()
-	assert.Contains(t, e.public(sh.Slug), "又是 "+token+" 和 [REDACTED:credential]")
 }
 
-// reopen 以同一个数据库重建分享服务（相当于重启控制面）。
+// reopen 以同一个数据库重建分享服务（相当于重启控制面），扫描也改用真实的密钥库。
 func (e *env) reopen() {
-	e.svc = share.New(share.Config{PublicURL: "https://oryn.example.com/", Now: func() time.Time { return e.now }, RoleKeySecret: []byte("server-key"), Box: e.box}, e.st, e.th, e.hub, e.att, e.orbs, fakeSecrets{})
+	e.svc = share.New(share.Config{PublicURL: "https://oryn.example.com/", Now: func() time.Time { return e.now }, RoleKeySecret: []byte("server-key"), Box: e.box,
+		Notify: func(_ context.Context, n share.Notice) error { e.notices = append(e.notices, n); return nil }}, e.st, e.th, e.hub, e.att, e.orbs, e.vault)
 }
 
 // 有一条密钥读不出来：匿名端 503，主人看得到原因；修好之后内容自动恢复，一条不少。
