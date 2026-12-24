@@ -99,6 +99,7 @@ type Orbs interface {
 	Get(ctx context.Context, orbID string) (db.Orb, error)
 	Delete(ctx context.Context, orbID string) error
 	Wake(ctx context.Context, orbID string) error
+	Recheck(ctx context.Context, orbID string) error
 	Pause(ctx context.Context, orbID, mode string) error
 	Revive(ctx context.Context, orbID string) error
 	Connected(orbID string) bool
@@ -510,7 +511,7 @@ func (s *Service) Stop(ctx context.Context, ref string, by Actor) (apigen.Box, e
 }
 
 func (s *Service) setDesired(ctx context.Context, ref, desired string, by Actor) (apigen.Box, error) {
-	b, _, err := s.live(ctx, ref)
+	b, o, err := s.live(ctx, ref)
 	if err != nil {
 		return apigen.Box{}, err
 	}
@@ -535,6 +536,11 @@ func (s *Service) setDesired(ctx context.Context, ref, desired string, by Actor)
 		s.mu.Lock()
 		delete(s.lastWake, b.ID)
 		s.mu.Unlock()
+		if o.LostAt != nil {
+			if err := s.orbs.Recheck(ctx, o.ID); err != nil {
+				return apigen.Box{}, err
+			}
+		}
 	}
 	s.changed()
 	s.kick()

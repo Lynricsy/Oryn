@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -46,6 +47,7 @@ type FirecrackerDriver struct {
 
 	// now 是时钟（nil = time.Now）；startTimeout / shutdownWait / pollEvery 可被测试缩短。
 	now          func() time.Time
+	ledgerOnce   sync.Once
 	startTimeout time.Duration
 	shutdownWait time.Duration
 	pollEvery    time.Duration
@@ -122,7 +124,7 @@ func (d *FirecrackerDriver) Info() Info {
 			limits.MaxMemoryMB = new(d.Cfg.Limits.MaxMemoryMB)
 		}
 	}
-	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true)}
+	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true), MustExist: new(true)}
 	if d.Cfg.Sandbox.Enabled {
 		caps.Sandbox = new(true)
 	}
@@ -203,9 +205,16 @@ func (d *FirecrackerDriver) spawn(ctx context.Context, j Job, out io.Writer) (*a
 	}
 	vm, exists, err := d.paths.loadVM(j.OrbID)
 	if err != nil {
-		return nil, err
+		return nil, unavailable(reasonStateUnreadable, "%v", err)
 	}
 	if !exists {
+		must, err := d.mustExist(j.OrbID, p)
+		if err != nil {
+			return nil, unavailable(reasonStateUnreadable, "%v", err)
+		}
+		if err := d.checkMissing(j.OrbID, must); err != nil {
+			return nil, err
+		}
 		if vm, err = d.create(ctx, j, out); err != nil {
 			return nil, err
 		}
@@ -246,6 +255,59 @@ func (d *FirecrackerDriver) spawn(ctx context.Context, j Job, out io.Writer) (*a
 		return nil, err
 	}
 	return result(vm.Snapshot != "" && vm.Snapshot == snap), nil
+}
+
+// ledger 是这个 state_dir 建成过哪些 VM，与 VM 放在一起：state_dir 换错时记录也跟着不见。
+func (d *FirecrackerDriver) ledger() orbLedger {
+	return orbLedger{dir: filepath.Join(d.paths.root, "known")}
+}
+
+// mustExist 先为现有的 VM 补上记录（每个进程一次），再判断这次能不能新建。
+func (d *FirecrackerDriver) mustExist(orbID string, p *apigen.JobSpawnParams) (bool, error) {
+	d.ledgerOnce.Do(func() {
+		vms, err := d.paths.listVMs()
+		for _, vm := range vms {
+			err = errors.Join(err, d.ledger().save(vm.OrbID, fcRecord(d.paths.root)))
+		}
+		if err == nil {
+			err = d.ledger().begin(d.clock())
+		}
+		if err != nil {
+			slog.Warn("为现有的 VM 补记录失败", "err", err)
+		}
+	})
+	return d.ledger().mustExist(orbID, p)
+}
+
+func fcRecord(root string) orbRecord { return orbRecord{Store: root, Container: "vm"} }
+
+// checkMissing 在一台 VM 没有元数据时判断它是真的不在了，还是看错了地方；must 为假时返回 nil，由 create 新建。
+func (d *FirecrackerDriver) checkMissing(orbID string, must bool) error {
+	if !must {
+		return nil
+	}
+	disk := d.paths.vmDisk(orbID)
+	if _, err := os.Stat(disk); err == nil {
+		return lost(reasonDiskOnly, "the VM's metadata is gone but its disk is still at %s", disk)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return unavailable(reasonStateUnreadable, "%v", err)
+	}
+	_, known, err := d.ledger().load(orbID)
+	if err != nil {
+		return unavailable(reasonStateUnreadable, "%v", err)
+	}
+	// 升级前丢掉的没有记录，但槽位表里还占着它的位置：同样说明 state_dir 没错
+	if err := d.paths.withSlots(func(t slotTable) (bool, error) {
+		_, ok := t[orbID]
+		known = known || ok
+		return false, nil
+	}); err != nil {
+		return unavailable(reasonStateUnreadable, "%v", err)
+	}
+	if known {
+		return lost(reasonMissing, "%s no longer exists", d.paths.vmDir(orbID))
+	}
+	return unavailable(reasonNotRecorded, "%s has no record of %s", d.paths.root, orbID)
 }
 
 // create 新建 VM 的元数据与可写盘：分配槽位，有快照则稀疏复制快照盘（基础盘取快照的），否则建空盘（基础盘取当前 rootfs）。
@@ -357,13 +419,19 @@ func (d *FirecrackerDriver) create(ctx context.Context, j Job, out io.Writer) (v
 		_ = os.Remove(tmp)
 		return vmMeta{}, err
 	}
+	// 已有的盘绝不覆盖：上次建到一半留下的也先挪开，随 VM 目录一起删
+	if fileExists(disk) {
+		if err := os.Rename(disk, disk+".kept-"+strconv.FormatInt(d.clock().UnixMilli(), 10)); err != nil {
+			return vmMeta{}, err
+		}
+	}
 	if err := os.Rename(tmp, disk); err != nil {
 		return vmMeta{}, err
 	}
 	if err := writeJSONFile(d.paths.vmMeta(j.OrbID), vm); err != nil {
 		return vmMeta{}, err
 	}
-	return vm, nil
+	return vm, d.ledger().save(j.OrbID, fcRecord(d.paths.root))
 }
 
 // fcCopyConcurrency 是快照与从快照建盘同时进行的物理复制数上限：不支持 reflink 的状态盘上每份都是整盘读写，
@@ -810,7 +878,7 @@ func (d *FirecrackerDriver) delete(orbID string, out io.Writer) error {
 		return err
 	}
 	d.gcBases(out)
-	return nil
+	return d.ledger().drop(orbID)
 }
 
 // deleteSnapshot 删快照盘与元数据，再回收基础盘。幂等。

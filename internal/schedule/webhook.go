@@ -193,7 +193,7 @@ func (s *Service) TriggerWebhook(ctx context.Context, c WebhookCall) (apigen.Sch
 		if !sc.Enabled {
 			return errf(CodeSchedulePaused, "the schedule is paused")
 		}
-		status, reason, archived, err := decide(ctx, q, sc)
+		status, reason, archived, err := s.decide(ctx, q, sc)
 		if err != nil {
 			return err
 		}

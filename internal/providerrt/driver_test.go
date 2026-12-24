@@ -818,7 +818,7 @@ func TestDispatchEnv(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(dir, "env"))
 	require.NoError(t, err)
 	assert.Equal(t, strings.Join([]string{
-		"ORB_ID=orb-y", "ORB_IMAGE=oryn-orb:dev", "ORB_OPERATION=spawn", "ORB_PAUSE_MODE=", "ORB_SNAPSHOT_ID=oryn-snap-2",
+		"ORB_ID=orb-y", "ORB_IMAGE=oryn-orb:dev", "ORB_MUST_EXIST=", "ORB_OPERATION=spawn", "ORB_PAUSE_MODE=", "ORB_SNAPSHOT_ID=oryn-snap-2",
 		"ORB_SNAPSHOT_OPTIONAL=0", "ORB_TYPE=small", "ORYN_ORB_TOKEN=oot_z", "ORYN_URL=http://u",
 	}, "\n")+"\n", string(b))
 	assert.Equal(t, "ref:oryn-orb:dev", d.Info().BaseImageID)

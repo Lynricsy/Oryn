@@ -1244,6 +1244,7 @@ const FRIENDLY_CODES = [
 	"box_exists",
 	"box_limit",
 	"box_stopped",
+	"orb_lost",
 	"box_not_ready",
 	"box_unsupported",
 	"orb_is_box",

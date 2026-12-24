@@ -56,6 +56,9 @@ var providerRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if d, ok := drv.(*providerrt.Docker); ok {
+			d.SetStateDir(providerStateDir())
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
 		if pf, ok := drv.(providerrt.Preflighter); ok {

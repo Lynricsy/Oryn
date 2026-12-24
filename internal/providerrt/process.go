@@ -72,7 +72,7 @@ func NewProcess(root, orbdBin string, dc config.Docker) *Process {
 func (p *Process) Info() Info {
 	return Info{
 		Driver:       apigen.Process,
-		Capabilities: apigen.ProviderCapabilities{Freeze: true, Snapshot: true, Sandbox: new(true)},
+		Capabilities: apigen.ProviderCapabilities{Freeze: true, Snapshot: true, Sandbox: new(true), MustExist: new(true)},
 		Types:        typeInfos(p.Types),
 		DefaultType:  p.Default,
 		BaseImageID:  "process",
@@ -115,7 +115,10 @@ func (p *Process) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 	case "delete":
 		p.kill(j.OrbID)
 		p.relays.drop(j.OrbID)
-		return nil, os.RemoveAll(p.orbDir(j.OrbID))
+		if err := os.RemoveAll(p.orbDir(j.OrbID)); err != nil {
+			return nil, err
+		}
+		return nil, p.ledger().drop(j.OrbID)
 	case "set_network":
 		return nil, p.setNetwork(j)
 	case "delete_snapshot":
@@ -160,6 +163,28 @@ func (p *Process) snapshotMarker(orbID string) string {
 	return filepath.Join(p.Root, "orbs", orbID, "snapshot")
 }
 
+// ledger 与 orb 的数据放在同一个根目录下：根目录换错时记录也跟着不见，不会误判成丢失。
+func (p *Process) ledger() orbLedger { return orbLedger{dir: filepath.Join(p.Root, "known")} }
+
+// mustExist 同 orbLedger.mustExist；旧控制面没给、又没有记录时照旧新建（这个驱动只用于测试，不补记录）。
+func (p *Process) mustExist(j Job) (bool, error) {
+	if j.Spawn.MustExist != nil {
+		return *j.Spawn.MustExist, nil
+	}
+	_, ok, err := p.ledger().load(j.OrbID)
+	return ok, err
+}
+
+// missing 判断一台 HOME 不在的 orb 是真的不在了，还是根目录不对。
+func (p *Process) missing(orbID string) error {
+	if _, ok, err := p.ledger().load(orbID); err != nil {
+		return unavailable(reasonStateUnreadable, "%v", err)
+	} else if !ok {
+		return unavailable(reasonNotRecorded, "%s has no record of %s", p.Root, orbID)
+	}
+	return lost(reasonMissing, "%s no longer exists", p.HomeDir(orbID))
+}
+
 // spawn 启动或唤醒 orbd。请求了快照时结果带 snapshotUsed（S-P1-1）：首次创建看快照目录是否存在；
 // HOME 已存在时看它当初是否从这个快照复制而来。
 func (p *Process) spawn(j Job, out io.Writer) (*apigen.JobResult, error) {
@@ -198,7 +223,18 @@ func (p *Process) spawn(j Job, out io.Writer) (*apigen.JobResult, error) {
 		}
 		return result(), nil
 	}
-	if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) && snap != "" {
+	_, herr := os.Stat(home)
+	if must, err := p.mustExist(j); err != nil {
+		return nil, unavailable(reasonStateUnreadable, "%v", err)
+	} else if must {
+		if errors.Is(herr, fs.ErrNotExist) {
+			return nil, p.missing(j.OrbID)
+		}
+		if herr != nil {
+			return nil, unavailable(reasonStateUnreadable, "%v", herr)
+		}
+	}
+	if errors.Is(herr, fs.ErrNotExist) && snap != "" {
 		src := p.snapshotDir(snap)
 		_, serr := os.Stat(src)
 		switch {
@@ -218,6 +254,9 @@ func (p *Process) spawn(j Job, out io.Writer) (*apigen.JobResult, error) {
 		}
 	}
 	if err := os.MkdirAll(home, 0o755); err != nil {
+		return nil, err
+	}
+	if err := p.ledger().save(j.OrbID, orbRecord{Store: p.Root, Container: "home"}); err != nil {
 		return nil, err
 	}
 	// orbd 优先读令牌文件：启动前写入（同时覆盖快照里带来的源 orb 令牌）。

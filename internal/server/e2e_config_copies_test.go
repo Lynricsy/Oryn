@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -343,6 +344,83 @@ func (r *copiesRig) noPlaintext(id string) {
 }
 
 func TestE2EConfigCopies(t *testing.T) { configCopiesFlow(t, "") }
+
+// 环境暂时查不到、从损坏的机器里救回来、确认丢失：查不到与丢失时不留底、不提示改过或删过配置；救回来的机器带着原来的
+// 改动，只留一次底，原机器清掉之后内容仍取得回来。
+func TestE2EConfigCopiesMissingOrb(t *testing.T) {
+	r := newCopiesRig(t, "")
+	r.central("CENTRAL-ONE\n")
+	id := r.create()
+	orb := r.thread(id).OrbID
+	home := r.drv.HomeDir(orb)
+	missing := func() string {
+		var o struct {
+			Missing *struct {
+				Kind string `json:"kind"`
+			} `json:"missing"`
+		}
+		r.rest("GET", "/api/v1/orbs/"+orb, nil, &o, 200)
+		if o.Missing == nil {
+			return ""
+		}
+		return o.Missing.Kind
+	}
+	quiet := func(n int) {
+		t.Helper()
+		list, names := r.copies(id)
+		assert.Len(t, list.Copies, n, names)
+		assert.Empty(t, list.Unsaved)
+	}
+	send := func(key string) {
+		r.rest("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"key": key, "message": "再来"}, nil, 202)
+	}
+	idle := func(n int) {
+		t.Helper()
+		require.Eventually(t, func() bool { return r.thread(id).State == "idle" && r.entries(id) >= n }, 90*time.Second, 50*time.Millisecond)
+	}
+
+	r.edit(id, "AGENTS.md", "LOCAL-ONE\n")
+	r.edit(id, "skills/mine/SKILL.md", "mine\n")
+	r.pause(id, "stop", "stopped")
+
+	// 暂时查不到：机器与 provider 的记录都看不到（数据目录没挂上）
+	known := filepath.Join(r.drv.Root, "known")
+	require.NoError(t, os.Rename(home, home+"-away"))
+	require.NoError(t, os.Rename(known, known+"-away"))
+	n := r.entries(id)
+	send("missing-1")
+	require.Eventually(t, func() bool { return missing() == "unavailable" }, 60*time.Second, 50*time.Millisecond)
+	quiet(0)
+
+	// 恢复时是一台把原机器的文件全部复制过来的新机器，原机器还在旁边
+	require.NoError(t, exec.Command("cp", "-a", home+"-away", home).Run())
+	_ = os.RemoveAll(known)
+	require.NoError(t, os.Rename(known+"-away", known))
+	idle(n + 2)
+	assert.Empty(t, missing())
+	b, err := os.ReadFile(filepath.Join(home, ".omp", "agent", "AGENTS.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "CENTRAL-ONE\n", string(b))
+	quiet(2)
+
+	// 原机器过了保留期清掉：留底在控制面，照样取得回来；再唤醒也不重复提示
+	require.NoError(t, os.RemoveAll(home+"-away"))
+	r.pause(id, "stop", "stopped")
+	r.say(id)
+	quiet(2)
+	list, _ := r.copies(id)
+	for _, c := range list.Copies {
+		assert.Equal(t, map[string]string{"AGENTS.md": "LOCAL-ONE\n", "skills/mine/SKILL.md": "mine\n"}[c.Path], r.original(id, c.ID))
+	}
+
+	// 确认丢失：改过的内容跟着没了，但不能说成用户删了配置
+	r.edit(id, "AGENTS.md", "LOCAL-TWO\n")
+	r.pause(id, "stop", "stopped")
+	require.NoError(t, os.RemoveAll(home))
+	send("missing-2")
+	require.Eventually(t, func() bool { return missing() == "lost" }, 60*time.Second, 50*time.Millisecond)
+	quiet(2)
+}
 
 func TestE2EConfigCopiesRealOmp(t *testing.T) {
 	configCopiesFlow(t, coretest.SharedNatives(t, coretest.PinnedOmp(t, "../..")))
