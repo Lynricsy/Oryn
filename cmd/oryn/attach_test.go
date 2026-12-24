@@ -363,9 +363,12 @@ func TestAttachInput(t *testing.T) {
 	assert.Equal(t, map[string]any{"type": "extension_ui_response", "id": "q1", "value": "B"}, resp["frame"])
 
 	c.send(map[string]any{"type": "ui.resolved", "threadId": attachThread, "requestId": "q1"})
+	c.send(agentTurn("A"))
+	c.send(frame(map[string]any{"type": "extension_ui_request", "id": "q2", "method": "select", "title": "Pick two", "options": []any{"A", "B"}}))
+	r.out.waitFor(t, "Pick two") // 前面的 agent.turn 已处理
 	r.line(t, "/abort")
 	abort := c.next()
-	assert.Equal(t, map[string]any{"type": "abort"}, abort["frame"])
+	assert.Equal(t, map[string]any{"type": "abort", "orynTurn": "A"}, abort["frame"])
 	r.line(t, "/quit")
 	code, err := r.wait(t)
 	require.NoError(t, err)
@@ -392,17 +395,17 @@ func TestAttachDesktopAsk(t *testing.T) {
 			}
 			if tc.marker != "" {
 				ask[tc.marker] = "desktop_ask"
-				c.send(snapshot("working", 0, nil))
+				c.send(snapshot("working", 0, map[string]any{"agent": map[string]any{"turn": runningTurn("A", true)}}))
 				c.send(frame(ask))
 			} else {
-				c.send(snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{"pendingUi": []any{ask}}}))
+				c.send(snapshot("awaiting_input", 0, map[string]any{"agent": map[string]any{"pendingUi": []any{ask}, "turn": runningTurn("A", true)}}))
 			}
 			r.out.waitFor(t, "[ask] "+tc.title)
 			r.line(t, "1")
 			r.line(t, "跳过")
 			// 同一输入流的下一条命令应是首个出站帧，前两行既不能作答也不能变成普通消息。
 			r.line(t, "/abort")
-			assert.Equal(t, map[string]any{"type": "abort"}, c.next()["frame"])
+			assert.Equal(t, map[string]any{"type": "abort", "orynTurn": "A"}, c.next()["frame"])
 			r.line(t, "/quit")
 			_, err := r.wait(t)
 			require.NoError(t, err)
@@ -747,13 +750,13 @@ func TestAttachInputShortcuts(t *testing.T) {
 		"threadId": attachThread,
 		"frame":    map[string]any{"type": "queue_update", "steering": []string{"queued-1"}, "followUp": []string{}},
 	})
-	c.send(snapshot("working", 0, nil))
+	c.send(snapshot("working", 0, map[string]any{"agent": map[string]any{"turn": runningTurn("A", true)}}))
 	r.line(t, "sync")
 	assert.Equal(t, map[string]any{"type": "prompt", "message": "sync", "streamingBehavior": "steer"}, c.next()["frame"])
 
 	// 忙时有队列空回车 → abort_and_deliver_queue
 	r.line(t, "")
-	assert.Equal(t, map[string]any{"type": "abort_and_deliver_queue"}, c.next()["frame"])
+	assert.Equal(t, map[string]any{"type": "abort_and_deliver_queue", "orynTurn": "A"}, c.next()["frame"])
 
 	// ! / !! bash
 	r.line(t, "!git status")

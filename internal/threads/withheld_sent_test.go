@@ -532,7 +532,8 @@ func TestRecalledResendVoidedByAbort(t *testing.T) {
 		shot, _, _ := c.refs()
 		c.redact(shot, "m1")
 		c.waitAsked("prompt", 1)
-		require.NoError(t, c.q.s.Command(c.q.ctx, c.q.th.id, json.RawMessage(`{"type":"abort"}`), noReply))
+		c.frame(map[string]any{"type": "oryn_turn", "turn": "A"})
+		require.NoError(t, c.q.s.Command(c.q.ctx, c.q.th.id, json.RawMessage(`{"type":"abort","orynTurn":"A"}`), noReply))
 		c.waitAsked("abort", 1)
 		c.mu.Lock()
 		c.transit = nil // 作废：不进排队区，也不进会话

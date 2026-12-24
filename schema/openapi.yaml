@@ -26048,6 +26048,7 @@ components:
         - $ref: '#/components/schemas/WsClientCmd'
         - $ref: '#/components/schemas/WsClientWaitingReturn'
         - $ref: '#/components/schemas/WsClientUiResponse'
+        - $ref: '#/components/schemas/WsClientStopConfirm'
         - $ref: '#/components/schemas/WsClientPing'
         - $ref: '#/components/schemas/WsClientTermWatch'
         - $ref: '#/components/schemas/WsClientArtifactWatch'
@@ -26064,6 +26065,7 @@ components:
           cmd: '#/components/schemas/WsClientCmd'
           waiting.return: '#/components/schemas/WsClientWaitingReturn'
           ui.response: '#/components/schemas/WsClientUiResponse'
+          stop.confirm: '#/components/schemas/WsClientStopConfirm'
           ping: '#/components/schemas/WsClientPing'
           term.watch: '#/components/schemas/WsClientTermWatch'
           artifact.watch: '#/components/schemas/WsClientArtifactWatch'
@@ -26141,6 +26143,21 @@ components:
           description: |
             幂等键。同一线程上重发同一个 key：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发；
             只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
+    WsClientStopConfirm:
+      type: object
+      description: |
+        用户当场确认「仍然停止」一个 agent 不能核对的回合（停止被 `stop_unverifiable` 拒绝之后）。回合没变时回 `stop.ticket`，
+        随后在同一条连接上发带 `orynForce` 的中止命令；回合已经变了回 `turn_changed` / `turn_ended`，要重新询问用户。
+      required: [type, threadId, id, turn]
+      properties:
+        type: { type: string, enum: [stop.confirm] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        id:
+          type: string
+          description: 客户端侧请求 id（仅在本连接内唯一）
+        turn:
+          type: string
+          description: 用户确认时看到的回合标识（`RunningTurn.id`）
     WsClientWaitingReturn:
       type: object
       description: |
@@ -26261,6 +26278,8 @@ components:
         - $ref: '#/components/schemas/WsServerPlanResolved'
         - $ref: '#/components/schemas/WsServerAgentWaiting'
         - $ref: '#/components/schemas/WsServerAgentStatus'
+        - $ref: '#/components/schemas/WsServerAgentTurn'
+        - $ref: '#/components/schemas/WsServerStopTicket'
         - $ref: '#/components/schemas/WsServerOrb'
         - $ref: '#/components/schemas/WsServerError'
         - $ref: '#/components/schemas/WsServerPong'
@@ -26313,6 +26332,8 @@ components:
           plan.resolved: '#/components/schemas/WsServerPlanResolved'
           agent.waiting: '#/components/schemas/WsServerAgentWaiting'
           agent.status: '#/components/schemas/WsServerAgentStatus'
+          agent.turn: '#/components/schemas/WsServerAgentTurn'
+          stop.ticket: '#/components/schemas/WsServerStopTicket'
           orb: '#/components/schemas/WsServerOrb'
           error: '#/components/schemas/WsServerError'
           pong: '#/components/schemas/WsServerPong'
@@ -26372,6 +26393,25 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ThreadId' }
         rev: { type: integer, format: int64 }
+    RunningTurn:
+      type: object
+      description: |
+        线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
+        回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
+      required: [id, text, verifiable]
+      properties:
+        id: { type: string }
+        text:
+          type: string
+          description: 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空
+        verifiable:
+          type: boolean
+          description: agent 能否在中止的那一刻核对回合。为假时停止要用户当场确认（`stop.confirm`）
+        continues:
+          type: string
+          enum: [goal, loop]
+          description: |
+            有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
     UiAnswerRecord:
       type: object
       required: [requestId]
@@ -26386,6 +26426,7 @@ components:
       required: [status, pendingUi, subagents, live]
       properties:
         status: { $ref: '#/components/schemas/AgentStatus' }
+        turn: { $ref: '#/components/schemas/RunningTurn' }
         working:
           type: boolean
           description: 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state`
@@ -26539,6 +26580,24 @@ components:
       properties:
         type: { type: string, enum: [plan.resolved] }
         threadId: { $ref: '#/components/schemas/ThreadId' }
+    WsServerAgentTurn:
+      type: object
+      description: 线程当前的回合变了（快照 `agent.turn` 的增量）；省略 `turn` 表示没有回合在跑
+      required: [type, threadId]
+      properties:
+        type: { type: string, enum: [agent.turn], x-enum-varnames: [WsServerAgentTurnTypeAgentTurn] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        turn: { $ref: '#/components/schemas/RunningTurn' }
+    WsServerStopTicket:
+      type: object
+      description: 对 `stop.confirm` 的应答。`ticket` 只在这条连接上有效、只能用一次，`expiresInMs` 毫秒后作废
+      required: [type, threadId, id, ticket, expiresInMs]
+      properties:
+        type: { type: string, enum: [stop.ticket] }
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+        id: { type: string }
+        ticket: { type: string }
+        expiresInMs: { type: integer }
     WsServerAgentWaiting:
       type: object
       description: 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换）

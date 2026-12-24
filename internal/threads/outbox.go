@@ -850,7 +850,7 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 	frame := json.RawMessage(row.Frame)
 	// 当时要打断或插进的那个回合可能已经结束：回合还在跑就插进去，否则开始新的一轮，不去中止现在这一轮
 	// 本来就是 prompt、没写忙时怎么办的，在前面几条开始的回合里排队：Core 忙时会拒收这样的 prompt
-	typ, behavior := r.cmdType, map[string]string{"steer": "steer", "abort_and_prompt": "steer", "follow_up": "followUp", "prompt": "followUp"}[r.cmdType]
+	typ, behavior := r.cmdType, map[string]string{"steer": "steer", "abort_and_prompt": "followUp", "follow_up": "followUp", "prompt": "followUp"}[r.cmdType]
 	var set struct{ StreamingBehavior string }
 	if typ == "prompt" {
 		_ = json.Unmarshal(frame, &set)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -677,12 +678,18 @@ func agentRejected(resp json.RawMessage) error {
 	return nil
 }
 
-var threadAbortOpts struct{ timeout time.Duration }
+var threadAbortOpts struct {
+	timeout time.Duration
+	turn    string
+	force   bool
+}
 
 var threadAbortCmd = &cobra.Command{
 	Use:   "abort <id>",
 	Short: "中止线程当前的回合",
-	Args:  cobra.ExactArgs(1),
+	Long: "先显示正在运行的是哪一条，确认后只停止那一条；这时它已经结束、换成了下一条的，什么也不停。\n" +
+		"不在终端里运行时用 --turn 指定要停的回合（不带 --turn 运行会打印它的标识）。",
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if inOrb() {
 			return errUnavailableInOrb("thread abort")
@@ -693,17 +700,12 @@ var threadAbortCmd = &cobra.Command{
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), threadAbortOpts.timeout)
 		defer cancel()
-		return threadAbort(ctx, c, args[0])
+		p := abortPrompt{out: cmd.OutOrStdout()}
+		if isTerminal(os.Stdin) {
+			p.in = bufio.NewReader(os.Stdin)
+		}
+		return threadAbort(ctx, c, args[0], threadAbortOpts.turn, threadAbortOpts.force, p)
 	},
-}
-
-// threadAbort 经 WS 下发 `{type: "abort"}`。
-func threadAbort(ctx context.Context, c *apiClient, id string) error {
-	resp, err := wsCommand(ctx, c, id, map[string]any{"type": "abort"})
-	if err != nil {
-		return err
-	}
-	return agentRejected(resp)
 }
 
 var threadForkOpts struct {
@@ -961,6 +963,8 @@ func init() {
 	threadReplyCmd.Flags().BoolVar(&threadReplyOpts.queue, "queue", false, "排在对方当前回合之后，不插入当前回合")
 	threadSendCmd.Flags().DurationVar(&threadSendOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
 	threadRPCCmd.Flags().DurationVar(&threadRPCOpts.timeout, "timeout", 5*time.Minute, "等待 agent 应答的时长（含唤醒 orb）")
+	threadAbortCmd.Flags().StringVar(&threadAbortOpts.turn, "turn", "", "只停止这个标识的回合，不再询问")
+	threadAbortCmd.Flags().BoolVar(&threadAbortOpts.force, "force", false, "环境不能核对要停的是哪一条时（agent 重启之前），在终端里当场确认后仍然停止正在运行的")
 	threadAbortCmd.Flags().DurationVar(&threadAbortOpts.timeout, "timeout", time.Minute, "等待 agent 应答的时长")
 	threadForkCmd.Flags().StringVar(&threadForkOpts.entry, "entry", "", "从该条目分叉（缺省取当前叶子）")
 	threadForkCmd.Flags().StringVar(&threadForkOpts.env, "env", string(apigen.Share), "share 共用当前 orb；copy 连环境快照出副本 orb")

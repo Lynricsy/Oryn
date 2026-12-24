@@ -20239,7 +20239,7 @@ export interface components {
             expiresIn: number;
         };
         /** @description 客户端 → 服务端 WS 消息 */
-        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientWaitingReturn"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
+        WsClientMessage: components["schemas"]["WsClientFocus"] | components["schemas"]["WsClientPresence"] | components["schemas"]["WsClientSub"] | components["schemas"]["WsClientUnsub"] | components["schemas"]["WsClientCmd"] | components["schemas"]["WsClientWaitingReturn"] | components["schemas"]["WsClientUiResponse"] | components["schemas"]["WsClientStopConfirm"] | components["schemas"]["WsClientPing"] | components["schemas"]["WsClientTermWatch"] | components["schemas"]["WsClientArtifactWatch"] | components["schemas"]["WsClientArtifactUnwatch"] | components["schemas"]["WsClientRoomWatch"] | components["schemas"]["WsClientRoomUnwatch"];
         /** @description 当前正在看的线程（用于未读、通知抑制、唤醒）；记为一次用户交互 */
         WsClientFocus: {
             /**
@@ -20311,6 +20311,22 @@ export interface components {
              *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
              */
             key?: string;
+        };
+        /**
+         * @description 用户当场确认「仍然停止」一个 agent 不能核对的回合（停止被 `stop_unverifiable` 拒绝之后）。回合没变时回 `stop.ticket`，
+         *     随后在同一条连接上发带 `orynForce` 的中止命令；回合已经变了回 `turn_changed` / `turn_ended`，要重新询问用户。
+         */
+        WsClientStopConfirm: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "stop.confirm";
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 客户端侧请求 id（仅在本连接内唯一） */
+            id: string;
+            /** @description 用户确认时看到的回合标识（`RunningTurn.id`） */
+            turn: string;
         };
         /**
          * @description 取回还没写给 agent 的消息（`agent.waiting`）：正文与附件放回输入框上方，不再执行；不向 agent 发任何东西。`keys` 是主人点击时
@@ -20422,7 +20438,7 @@ export interface components {
             roomId: components["schemas"]["RoomId"];
         };
         /** @description 服务端 → 客户端 WS 消息 */
-        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
+        WsServerMessage: components["schemas"]["WsServerIndex"] | components["schemas"]["WsServerIndexPatch"] | components["schemas"]["WsServerThreadSnapshot"] | components["schemas"]["WsServerEntries"] | components["schemas"]["WsServerFrame"] | components["schemas"]["WsServerRes"] | components["schemas"]["WsServerUiResolved"] | components["schemas"]["WsServerLiveReset"] | components["schemas"]["WsServerTranscriptReset"] | components["schemas"]["WsServerPlanResolved"] | components["schemas"]["WsServerAgentWaiting"] | components["schemas"]["WsServerAgentStatus"] | components["schemas"]["WsServerAgentTurn"] | components["schemas"]["WsServerStopTicket"] | components["schemas"]["WsServerOrb"] | components["schemas"]["WsServerError"] | components["schemas"]["WsServerPong"] | components["schemas"]["WsServerTermLagged"] | components["schemas"]["WsServerTermResized"] | components["schemas"]["WsServerUiOpen"] | components["schemas"]["WsServerNotification"] | components["schemas"]["WsServerNotificationsRead"] | components["schemas"]["WsServerNotificationsResolved"] | components["schemas"]["WsServerSchedulesChanged"] | components["schemas"]["WsServerGitHubChanged"] | components["schemas"]["WsServerSshChanged"] | components["schemas"]["WsServerComposerChanged"] | components["schemas"]["WsServerComposerDraft"] | components["schemas"]["WsServerAssistantIdentityChanged"] | components["schemas"]["WsServerAssistantGateChanged"] | components["schemas"]["WsServerBotsChanged"] | components["schemas"]["WsServerAttentionChanged"] | components["schemas"]["WsServerRoomsChanged"] | components["schemas"]["WsServerRoomMessage"] | components["schemas"]["WsServerBoxesChanged"] | components["schemas"]["WsServerSandboxesChanged"] | components["schemas"]["WsServerProjectRepoChanged"] | components["schemas"]["WsServerProjectTodosChanged"] | components["schemas"]["WsServerSpaceNotesChanged"] | components["schemas"]["WsServerOwnerQuestionsChanged"] | components["schemas"]["WsServerProjectLinksChanged"] | components["schemas"]["WsServerWorkItemsChanged"] | components["schemas"]["WsServerMainTurnTitle"] | components["schemas"]["WsServerArtifactsChanged"] | components["schemas"]["WsServerArtifactVersion"] | components["schemas"]["WsServerArtifactActivity"] | components["schemas"]["WsServerArtifactComments"] | components["schemas"]["WsServerArtifactCanvas"] | components["schemas"]["WsServerArtifactConsent"] | components["schemas"]["WsServerBrowserRelayState"] | components["schemas"]["WsServerBrowserRelayClients"];
         /** @description 线程摘要全量（连接建立后首条） */
         WsServerIndex: {
             /**
@@ -20445,6 +20461,22 @@ export interface components {
             /** Format: int64 */
             rev: number;
         };
+        /**
+         * @description 线程当前的回合：从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话都在同一个
+         *     回合里。中止命令必须在 `orynTurn` 上带它的 `id`。
+         */
+        RunningTurn: {
+            id: string;
+            /** @description 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空 */
+            text: string;
+            /** @description agent 能否在中止的那一刻核对回合。为假时停止要用户当场确认（`stop.confirm`） */
+            verifiable: boolean;
+            /**
+             * @description 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+             * @enum {string}
+             */
+            continues?: "goal" | "loop";
+        };
         UiAnswerRecord: {
             requestId: string;
             /** @description 作答所带的幂等键（`WsClientUiResponse.key`）；没有带的作答省略 */
@@ -20453,6 +20485,7 @@ export interface components {
         /** @description 线程实时缓冲（只含未被条目覆盖的部分） */
         AgentLiveState: {
             status: components["schemas"]["AgentStatus"];
+            turn?: components["schemas"]["RunningTurn"];
             /** @description 当前是否有正在进行的回合（控制面实时缓冲 `Live.working`，由 `prompt` / `agent_start` 置真、终结 `agent_end` 或 `live.reset` 清零；不含仅有后台异步任务未静止的情况）。控制面始终显式下发 `true` / `false`，客户端直接采用，仅在旧服务端缺省时回退到 `state` */
             working?: boolean;
             /** @description 控制面受理了、还没写给 agent 的消息，按受理顺序；没有时省略 */
@@ -20595,6 +20628,28 @@ export interface components {
              */
             type: "plan.resolved";
             threadId: components["schemas"]["ThreadId"];
+        };
+        /** @description 线程当前的回合变了（快照 `agent.turn` 的增量）；省略 `turn` 表示没有回合在跑 */
+        WsServerAgentTurn: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "agent.turn";
+            threadId: components["schemas"]["ThreadId"];
+            turn?: components["schemas"]["RunningTurn"];
+        };
+        /** @description 对 `stop.confirm` 的应答。`ticket` 只在这条连接上有效、只能用一次，`expiresInMs` 毫秒后作废 */
+        WsServerStopTicket: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "stop.ticket";
+            threadId: components["schemas"]["ThreadId"];
+            id: string;
+            ticket: string;
+            expiresInMs: number;
         };
         /** @description 还没写给 agent 的消息变了（快照 `agent.waiting` 的增量，整体替换） */
         WsServerAgentWaiting: {

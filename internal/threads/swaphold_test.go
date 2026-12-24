@@ -240,8 +240,9 @@ func TestSwapHoldCommandClasses(t *testing.T) {
 	a := fakeAgent(16)
 	attach(th, a, apigen.AgentStatusReady)
 	f.startSwap(orb)
+	f.s.onFrame(f.ctx, th, orb, []byte(`{"type":"oryn_turn","turn":"A"}`))
 
-	for _, c := range []string{`{"type":"steer","message":"s"}`, `{"type":"abort"}`, `{"type":"get_state"}`} {
+	for _, c := range []string{`{"type":"steer","message":"s"}`, `{"type":"abort","orynTurn":"A"}`, `{"type":"get_state"}`} {
 		require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(c), nil), c)
 	}
 	assert.Equal(t, []string{"steer", "abort", "get_state"}, sentTypes(a), "放行的命令直达 agent")
@@ -252,7 +253,7 @@ func TestSwapHoldCommandClasses(t *testing.T) {
 	assert.Equal(t, CodeOrbSwapping, errCode(err))
 
 	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"follow_up","message":"f"}`), nil))
-	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort_and_prompt","message":"ap"}`), nil))
+	require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"abort_and_prompt","message":"ap","orynTurn":"A"}`), nil))
 	cancel, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "auto", Tag: "rep_1"}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, sent(a), "消息命令与投递暂持")
