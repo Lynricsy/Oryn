@@ -587,6 +587,56 @@ describe("RealtimeClient", () => {
 		expect(await unknown).toBe("timeout");
 	});
 
+	it("消息等应答超时：带原来的键核对；受理了算成功，没收到过才算没送达，核对不出来只说无法确认；其它命令不核对", async () => {
+		const ws = await connected(client);
+		const outcomes: string[] = [];
+		const send = (frame: { type: string }) =>
+			client.cmd(TID, frame as Parameters<typeof client.cmd>[1], 5_000).then(
+				() => outcomes.push("ok"),
+				(e: OmpCommandError) => outcomes.push(e.code),
+			);
+		const last = () => ws.sent.at(-1);
+		const wait = () => vi.advanceTimersByTimeAsync(5_000);
+		const prompt = { type: "prompt", message: "二" };
+
+		void send(prompt);
+		const first = last();
+		await wait();
+		expect(last()).toMatchObject({ key: first?.key, check: true });
+		ws.recv({
+			type: "res",
+			threadId: TID,
+			id: last()?.id,
+			response: { success: true },
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		void send(prompt);
+		await wait();
+		ws.recv({
+			type: "error",
+			threadId: TID,
+			id: last()?.id,
+			code: "send_not_received",
+			message: "",
+		});
+		await vi.advanceTimersByTimeAsync(0);
+
+		void send({ type: "get_state" });
+		await wait();
+		expect(last()).not.toHaveProperty("check");
+
+		void send(prompt);
+		ws.drop();
+		await wait();
+		expect(outcomes).toEqual([
+			"ok",
+			"send_not_received",
+			"timeout",
+			"send_unconfirmed",
+		]);
+	});
+
 	it("作答：断线期间会话结束，重新连上后不以新会话的身份补发旧回答", async () => {
 		const ws = await connected(client);
 		const frame = { type: "extension_ui_response", id: "u1", value: "旧回答" };

@@ -3,6 +3,7 @@ package agentcfg
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"maps"
 	"net/url"
@@ -296,9 +297,9 @@ func isLiteralKey(v string) bool {
 // Resolver 按名称查询密钥库。
 type Resolver interface {
 	// Lookup 返回密钥 id 与明文值。
-	Lookup(name string) (id, value string, ok bool)
+	Lookup(name string) (id, value string, err error)
 	// SecretByID 按 id 返回明文与允许的上游主机（空 = 未绑定主机）。
-	SecretByID(id string) (value string, hosts []string, ok bool)
+	SecretByID(ctx context.Context, id string) (value string, hosts []string, err error)
 }
 
 // Rendered 是下发到 orb 的配置。
@@ -410,9 +411,9 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 		ownKey := ak != nil && ak.Kind == yaml.ScalarNode && ak.Value == SecretRef(ModelKeySecretName(key))
 		if ownKey {
 			secretName := ModelKeySecretName(key)
-			id, value, ok := r.Lookup(secretName)
-			if !ok {
-				return nil, fmt.Errorf("provider %s 引用的密钥 %s 不存在", key, secretName)
+			id, value, err := r.Lookup(secretName)
+			if err != nil {
+				return nil, fmt.Errorf("provider %s 引用的密钥 %s: %w", key, secretName, err)
 			}
 			base := providerBase(key, prov)
 			switch {
@@ -423,7 +424,11 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，在不下发密钥的宿主上不可用", key))
 			case base == "":
 				// 环境变量降级：omp 先把 apiKey 当环境变量名解析
-				if _, hosts, _ := r.SecretByID(id); len(hosts) > 0 {
+				_, hosts, err := r.SecretByID(context.Background(), id)
+				if err != nil {
+					return nil, fmt.Errorf("provider %s 引用的密钥 %s: %w", key, secretName, err)
+				}
+				if len(hosts) > 0 {
 					return nil, fmt.Errorf("provider %s 没有 baseUrl，而密钥 %s 已绑定上游主机（%s），不能以环境变量下发到 orb",
 						key, secretName, strings.Join(hosts, ", "))
 				}
@@ -577,13 +582,17 @@ func replaceRefs(n *yaml.Node, r Resolver) ([]secretUse, error) {
 		}
 		n.Value = refRe.ReplaceAllStringFunc(n.Value, func(s string) string {
 			name := refRe.FindStringSubmatch(s)[1]
-			id, _, ok := r.Lookup(name)
-			if !ok {
-				walkErr = fmt.Errorf("引用的密钥 %s 不存在", name)
+			id, _, err := r.Lookup(name)
+			if err != nil {
+				walkErr = fmt.Errorf("引用的密钥 %s: %w", name, err)
 				return s
 			}
 			if !slices.ContainsFunc(uses, func(u secretUse) bool { return u.id == id }) {
-				_, hosts, _ := r.SecretByID(id)
+				_, hosts, err := r.SecretByID(context.Background(), id)
+				if err != nil {
+					walkErr = fmt.Errorf("引用的密钥 %s: %w", name, err)
+					return s
+				}
 				uses = append(uses, secretUse{name: name, id: id, hosts: hosts})
 			}
 			return Placeholder(id)

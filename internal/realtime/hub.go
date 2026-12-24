@@ -480,7 +480,7 @@ type clientMsg struct {
 	ID       string  `json:"id"`
 	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
 	Key string `json:"key"`
-	// Check 为真的 ui.response 只核对这个键的结果，不下发。
+	// Check 为真的 ui.response 与消息命令只核对这个键的结果，不下发。
 	Check bool `json:"check"`
 	// Turn 是 stop.confirm 确认的回合。
 	Turn string `json:"turn"`
@@ -603,7 +603,11 @@ func (c *conn) handle(m clientMsg) {
 			return
 		}
 		clientID := m.ID
-		err := c.h.svc.CommandKeyed(threads.WithConn(c.ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
+		run := c.h.svc.CommandKeyed
+		if m.Check {
+			run = c.h.svc.CheckCommand
+		}
+		err := run(threads.WithConn(c.ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
 			if clientID != "" {
 				if r, err := omprpc.SetID(resp, clientID); err == nil {
 					resp = r

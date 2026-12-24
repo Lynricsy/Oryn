@@ -631,8 +631,7 @@ func denyWeb(w http.ResponseWriter, who, target string, err error) {
 
 // serveConnect 处理 `CONNECT host:port`（M19 正向代理）：策略没有 Web 时 403；目标不是主人放行的内网服务时须主人
 // 已同意联网（aiconsent.WebRecipientID），否则 403 `ai_consent_required`（读不到同意记录时 503），不拨号。
-func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request) {
-	pol := h.R.Policy().Web
+func (h *Handler) serveConnect(w http.ResponseWriter, r *http.Request, pol *WebPolicy) {
 	if pol != nil && !h.webConsented(w, pol, r.Host) {
 		return
 	}

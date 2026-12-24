@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -93,23 +94,23 @@ func (h coordHome) Modes() (map[string]os.FileMode, error) {
 
 type coordVault struct{}
 
-func (coordVault) Lookup(name string) (string, string, bool) {
+func (coordVault) Lookup(name string) (string, string, error) {
 	switch name {
 	case "omp/models/anthropic/apiKey":
-		return "sec1", "sk-ant-real", true
+		return "sec1", "sk-ant-real", nil
 	case "omp/models/exa/apiKey":
-		return "sec2", "exa-real", true
+		return "sec2", "exa-real", nil
 	}
-	return "", "", false
+	return "", "", secrets.ErrNotFound
 }
-func (coordVault) SecretByID(id string) (string, []string, bool) {
+func (coordVault) SecretByID(_ context.Context, id string) (string, []string, error) {
 	switch id {
 	case "sec1":
-		return "sk-ant-real", []string{"api.anthropic.com"}, true
+		return "sk-ant-real", []string{"api.anthropic.com"}, nil
 	case "sec2":
-		return "exa-real", nil, true
+		return "exa-real", nil, nil
 	}
-	return "", nil, false
+	return "", nil, secrets.ErrNotFound
 }
 func (coordVault) GitToken(string) (string, bool) { return "tok", true }
 func (coordVault) EnvSecrets() (map[string]string, error) {

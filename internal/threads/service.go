@@ -646,6 +646,9 @@ type msgSlot struct {
 	frame []byte
 	p     *pendingCmd
 	ready bool
+	// front 表示它是插到最前面的，order 是受理顺序里的位置（见 reserveMsgLocked）。
+	front bool
+	order int
 }
 
 const queueLimit = 100

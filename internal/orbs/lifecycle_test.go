@@ -27,6 +27,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/jobs"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/providerrt"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -390,11 +391,11 @@ func (f fakeSetup) Plan(context.Context, db.Orb) (SetupPlan, error) {
 
 type fakeSecrets struct{}
 
-func (fakeSecrets) SecretByID(id string) (string, []string, bool) {
+func (fakeSecrets) SecretByID(_ context.Context, id string) (string, []string, error) {
 	if id == "sid1" {
-		return "real-key", nil, true
+		return "real-key", nil, nil
 	}
-	return "", nil, false
+	return "", nil, secrets.ErrNotFound
 }
 func (fakeSecrets) GitToken(string) (string, bool) { return "", false }
 func (fakeSecrets) ProjectGitToken(string, string) (string, bool, error) {

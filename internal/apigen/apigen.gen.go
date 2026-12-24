@@ -23422,6 +23422,11 @@ type WsClientArtifactWatchType string
 
 // WsClientCmd omp RPC 命令；控制面注入唯一 id 后下发，应答以 `res` 回到本连接
 type WsClientCmd struct {
+	// Check 只核对 `key` 那条消息的结果、不下发（等应答超时之后用；限消息命令与 `steer_subagent`），立即答复：已有应答的重放它，
+	// 受理了还没有应答的回成功；没有送达、内容已还给主人的回 `error{code:"send_returned"}`；没收到过的回
+	// `send_not_received`，之后迟到的原件也不再下发
+	Check *bool `json:"check,omitempty"`
+
 	// Frame 不带 `id` 的 omp RPC 命令对象
 	Frame OmpFrame `json:"frame"`
 
