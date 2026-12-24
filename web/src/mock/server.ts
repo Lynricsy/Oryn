@@ -3446,6 +3446,32 @@ export class MockServer {
 			this.broadcast({ type: "orb", orb: next });
 			return json(next, 202);
 		}
+		const renew = /^orbs\/([^/]+)\/renew$/.exec(p);
+		if (renew) {
+			const orb = this.orbs.get(renew[1] ?? "");
+			if (!orb) return json({ code: "not_found", message: "orb" }, 404);
+			if (!orb.missing)
+				return json({ code: "orb_not_missing", message: "orb" }, 409);
+			const now = Date.now();
+			const swap = {
+				id: `swp_mock${now}`,
+				kind: "renew" as const,
+				stage: "create_orb" as const,
+				fromOrbId: orb.id,
+				targetProvider: orb.providerId,
+				targetType: orb.type,
+				threadIds: [...this.threads.values()]
+					.filter((x) => x.orbId === orb.id)
+					.map((x) => x.id),
+				cancellable: false,
+				createdAt: now,
+				updatedAt: now,
+			};
+			const next = { ...orb, swap };
+			this.orbs.set(orb.id, next);
+			this.broadcast({ type: "orb", orb: next });
+			return json(swap, 202);
+		}
 		const svcRes = await this.handleServiceFetch(req, p, m, url);
 		if (svcRes) return svcRes;
 		if (p === "threads" && m === "GET") {

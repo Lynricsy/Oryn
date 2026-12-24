@@ -103,6 +103,7 @@ import { BtwDialog } from "./BtwDialog";
 import { ContextBar, ContextTable, useContextParts } from "./ContextBreakdown";
 import { SetupLogDialog } from "./EnvBanner";
 import { JobDialog } from "./JobDialog";
+import { KeptOrbFilesDialog } from "./KeptOrbs";
 import { PlanTierPicker } from "./PlanTierPicker";
 import { JOBS_POLL_MS, JobsReport, jobsRunning } from "./reports/JobsReport";
 import {
@@ -2323,6 +2324,14 @@ export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 			// 换线程时整个重建：扫描结果与确认指纹只对原线程有效
 			return (
 				<ExportDialog key={threadId} threadId={threadId} onClose={close} />
+			);
+		case "keptOrbFiles":
+			return (
+				<KeptOrbFilesDialog
+					threadId={threadId}
+					orbId={dialog.orbId}
+					onClose={close}
+				/>
 			);
 		case "setupLog":
 			return (

@@ -652,6 +652,21 @@ export async function restoreThreadWorkspace(threadId: string) {
 	return swap;
 }
 
+/** 在新环境继续：原来的机器不见了，线程连同对话换到一台新 orb。进度见 `Orb.swap`。 */
+export async function renewOrb(orbId: string) {
+	const swap = await unwrap(
+		api.POST("/api/v1/orbs/{id}/renew", { params: { path: { id: orbId } } }),
+	);
+	const orb = indexStore.getState().orbs[orbId];
+	if (orb) indexStore.getState().upsertOrb({ ...orb, swap });
+}
+
+export async function deleteOrb(orbId: string) {
+	await unwrap(
+		api.DELETE("/api/v1/orbs/{id}", { params: { path: { id: orbId } } }),
+	);
+}
+
 export async function resumeOrb(orbId: string) {
 	indexStore.getState().upsertOrb(
 		await unwrap(

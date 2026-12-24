@@ -23,6 +23,8 @@ import {
 	formatUptime,
 	withUnlimitedCount,
 } from "../../lib/format";
+import { indexStore, useIndex } from "../../state/stores";
+import { confirmDeleteKept } from "../thread/kept-orbs";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
@@ -365,8 +367,11 @@ function OrbRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const lostKey = lostReasonKey(orb.failureReason ?? "");
+	const kept = useIndex((s) => s.orbs[orb.id]?.kept);
+	const keptTitle = useIndex((s) => s.threads[kept?.threadIds[0] ?? ""]?.title);
 	const primaryTitle =
 		orb.threadTitles[0] ||
+		keptTitle ||
 		orb.projectName ||
 		t("providers.overview.orbs.untitled");
 	const threadId = orb.threadIds[0];
@@ -405,6 +410,16 @@ function OrbRow({
 						</span>
 						<Badge tone={orbStateTone(orb.state)}>{stateLabel}</Badge>
 						{orb.pool && <PoolBadge pool={orb.pool} />}
+						{kept && (
+							<span title={t("keptOrb.hint")}>
+								<Badge>
+									{t("keptOrb.badge")}
+									{kept.diskUsedMB !== undefined &&
+										!sample &&
+										` · ${formatMemoryMB(kept.diskUsedMB)}`}
+								</Badge>
+							</span>
+						)}
 						{orb.box && (
 							<Badge icon="hardDrives">
 								{t("providers.overview.orbs.boxBadge")}
@@ -845,13 +860,17 @@ export function ProviderCard({
 		op: "freeze" | "stop" | "resume" | "delete",
 	) => {
 		if (op === "delete") {
-			const ok = await confirmAction({
-				title: t("providers.overview.orbs.deleteConfirm", {
-					id: shortId(orb.id),
-				}),
-				action: t("common.delete"),
-				danger: true,
-			});
+			const full = indexStore.getState().orbs[orb.id];
+			const ok = full?.kept
+				? await confirmDeleteKept(full, t)
+				: await confirmAction({
+						title: t("providers.overview.orbs.deleteConfirm", {
+							id: shortId(orb.id),
+						}),
+						body: full?.missing ? t("keptOrb.deleteBodyMissing") : undefined,
+						action: t("common.delete"),
+						danger: true,
+					});
 			if (!ok) return;
 		}
 		setBusyOrbId(orb.id);

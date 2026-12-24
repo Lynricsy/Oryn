@@ -99,6 +99,7 @@ import {
 	Spec,
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
+import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
 import { PressureNotice, ResizeNotice } from "./OrbResize";
 import { SandboxSection } from "./SandboxSection";
@@ -558,18 +559,23 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 	const kind: string | undefined = swap?.kind;
 	const isRollback = kind === "rollback";
 	const isRestore = kind === "restore";
+	const isRenew = kind === "renew";
 	const progressKey = isRollback
 		? "orbSwap.rollbackProgress"
-		: isRestore
-			? "orbSwap.restoreProgress"
-			: kind === "transfer"
-				? "orbSwap.transferProgress"
-				: "orbSwap.progress";
+		: isRenew
+			? "orbSwap.renewProgress"
+			: isRestore
+				? "orbSwap.restoreProgress"
+				: kind === "transfer"
+					? "orbSwap.transferProgress"
+					: "orbSwap.progress";
 	const failedKey = isRollback
 		? "orbSwap.rollbackFailed"
-		: isRestore
-			? "orbSwap.restoreFailed"
-			: "orbSwap.failed";
+		: isRenew
+			? "orbSwap.renewFailed"
+			: isRestore
+				? "orbSwap.restoreFailed"
+				: "orbSwap.failed";
 	const active = swapActive(swap);
 	const confirmRollback = async () => {
 		if (
@@ -614,7 +620,7 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 							reason: t(`orbSwap.fail.${swapFailKey(swap.errorCode)}`),
 						})}
 					>
-						{!isRollback && !isRestore && (
+						{!isRollback && !isRestore && !isRenew && (
 							<button
 								type="button"
 								onClick={() => uiStore.getState().open({ kind: "swapOrb" })}
@@ -946,6 +952,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 				/>
 				<SwapNotice orb={orb} />
 				<OrbSpecs threadId={threadId} orb={orb} box={box} />
+				<KeptOrbs threadId={threadId} />
 				<PressureNotice orb={orb} />
 				<ResizeNotice key={orb.resize?.id} orb={orb} />
 			</InfoBlock>

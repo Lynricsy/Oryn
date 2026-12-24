@@ -31,6 +31,7 @@ import {
 	formatShortDateTime,
 	formatUptime,
 } from "../../lib/format";
+import { swapFailKey, swapStageKey } from "../../lib/orb-swap";
 import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
@@ -39,6 +40,7 @@ import { restoreFailLabel } from "../../lib/workspace-archive";
 import {
 	createThread,
 	fetchSetupRunLog,
+	renewOrb,
 	restoreThreadWorkspace,
 	resumeOrb,
 	wakeThread,
@@ -59,6 +61,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { useKeptOrbs } from "./kept-orbs";
 import { useOrbOf } from "./ThreadHeader";
 
 /** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
@@ -310,7 +313,7 @@ function FailureDetail({ reason, cause, detail }: FailureReason) {
 }
 
 /** 环境不见了的原因：认得出的说一句人话，说明原文收在「详细信息」里。 */
-function MissingReason({ missing }: { missing: Schemas["OrbMissing"] }) {
+export function MissingReason({ missing }: { missing: Schemas["OrbMissing"] }) {
 	const { t } = useTranslation();
 	const key = missingReasonKey(missing.reason);
 	if (!key) return missing.detail || missing.reason;
@@ -348,7 +351,8 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 	);
 	const [pending, setPending] = useState<string | null>(null);
 	const [error, setError] = useState<unknown>(null);
-	const banner = selectEnvBanner({ thread, orb, project }, dismissed);
+	const kept = useKeptOrbs(threadId);
+	const banner = selectEnvBanner({ thread, orb, project, kept }, dismissed);
 	const failedRun = banner?.kind === "run_failed" ? banner.run : undefined;
 	const failedLog = useRunLog(orb?.id, failedRun);
 	const diag = useDiagnosisText(failedRun, failedLog.data);
@@ -391,13 +395,34 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 										),
 									})}
 						</div>
+						{lost && <div className="mt-1">{t("envBanner.renewHint")}</div>}
+						{banner.failed && (
+							<div className="mt-1 text-err" title={banner.failed.error}>
+								{t("envBanner.renewFailed", {
+									reason: t(
+										`orbSwap.fail.${swapFailKey(banner.failed.errorCode)}`,
+									),
+								})}
+							</div>
+						)}
 					</>
 				}
 				actions={
 					<>
 						<Button
 							size="sm"
-							variant="primary"
+							variant={lost ? "primary" : undefined}
+							className={lost ? undefined : "order-1"}
+							disabled={pending !== null || !orb}
+							title={t("envBanner.renewHint")}
+							onClick={() => void act("renew", () => renewOrb(orb?.id ?? ""))}
+						>
+							{pending === "renew" ? <Spinner size={12} /> : null}
+							{t("envBanner.renew")}
+						</Button>
+						<Button
+							size="sm"
+							variant={lost ? undefined : "primary"}
 							disabled={pending !== null || !orb}
 							onClick={() =>
 								void act("recheck", () => resumeOrb(orb?.id ?? ""))
@@ -409,6 +434,43 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<ErrorText error={error} />
 					</>
 				}
+			/>
+		);
+	}
+
+	if (banner.kind === "orb_renewing")
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="info"
+				icon={<Spinner size={14} />}
+				title={t("envBanner.renewing", {
+					stage: t(`orbSwap.stage.${swapStageKey(banner.swap.stage)}`),
+				})}
+				detail={t("envBanner.renewingHint")}
+			/>
+		);
+
+	if (banner.kind === "orb_found") {
+		const found = banner.orb;
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="info"
+				title={t("envBanner.found")}
+				detail={t("envBanner.foundHint")}
+				actions={
+					<Button
+						size="sm"
+						variant="primary"
+						onClick={() =>
+							uiStore.getState().open({ kind: "keptOrbFiles", orbId: found.id })
+						}
+					>
+						{t("envBanner.viewFiles")}
+					</Button>
+				}
+				onDismiss={() => dismissBanner(threadId, banner.key)}
 			/>
 		);
 	}

@@ -44,6 +44,7 @@ export const SWAP_FAIL_CODES = [
 	"host_inodes_full",
 	"untrusted_profile",
 	"no_provider",
+	"found",
 ] as const;
 export type SwapFailKey = (typeof SWAP_FAIL_CODES)[number] | "unknown";
 
