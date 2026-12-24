@@ -196,6 +196,28 @@ last_is() {
 }
 # web_ready <最低 bridge>：host_ready 过了远程能力的权限校验才会记 web.ready；bridge 8 = 卡片开合是根滚动、原生按 contentOffset 跟随
 web_ready() { ev web.ready | jq -se --arg o "$origin" --argjson b "$1" 'any(.origin == $o and .bridge >= $b)'; }
+# clear_of_system <header.set|tabbar.set>：最后一次上报的原生控件避开系统区域（壳量到的安全区，rail 事件的 probe）：
+# 页头三件的上沿不高于顶部安全区，底栏的下沿不低于底部安全区。不成立时退出码非 0，输出一句可读的位置对照
+clear_of_system() {
+  jq -se -r --arg e "$1" '
+    (map(select(.event == "rail")) | last | .probe) as $p
+    | (map(select(.event == $e and .on)) | last) as $s
+    | $p.safeArea.top as $top | ($p.bounds.height - $p.safeArea.bottom) as $bottom
+    | (if $e == "header.set" then ([$s.lead, $s.title, $s.trail] | map(select(. != null) | .y) | min) as $y
+        | {ok: ($y >= $top), text: "页头上沿 y = \($y)，状态栏下沿 y = \($top)"}
+       else ($s.frame | .y + .height) as $y
+        | {ok: ($y <= $bottom), text: "底栏下沿 y = \($y)，手势条区上沿 y = \($bottom)"} end)
+    | .text, (if .ok then empty else error("overlap") end)' "$log" 2>/dev/null
+}
+# assert_clear <步骤> <事件>：原生控件压在状态栏 / 手势条上就点不到（安全区晚到而没有重量），等它自己让开，让不开判失败
+assert_clear() {
+  local end=$((SECONDS + 10 * wait_scale)) seen
+  until seen=$(clear_of_system "$2"); do
+    ((SECONDS < end)) || fail "$1" "原生控件压在系统区域上，用户点不到：${seen:-缺少 rail 或 $2 事件}"
+    sleep 0.25
+  done
+  echo "- 避让（${1}）：${seen}" >>"$summary"
+}
 # sink_first <事件>：第一条 sink.set（on）在事件日志里早于第一条该事件——原生底栏 / 页头只在根滚动跟随接管后才 set
 # （旧网页连新壳时非空的 set 在这一步被拒，退回网页页头 / 底栏）
 sink_first() {
@@ -424,6 +446,7 @@ until_ok loaded 60 "sink.set（on：原生跟随根滚动）" last_is sink.set '
 until_ok loaded 60 "tabbar.set（原生底栏接管）" last_is tabbar.set '.on and .frame != null'
 sink_first tabbar.set >/dev/null ||
   fail loaded "sink.set（on）应早于第一条 tabbar.set：$(ev sink.set | head -1) / $(ev tabbar.set | head -1)"
+assert_clear loaded tabbar.set
 frame=$(last tabbar.set | jq -c .frame)
 read -r fx fy fw fh < <(jq -r '[.x, .y, .width, .height] | @tsv' <<<"$frame")
 sink_w=$(awk -v x="$fx" -v w="$fw" 'BEGIN { print 2 * x + w }')
@@ -431,6 +454,7 @@ until_ok loaded 120 "根滚动初始落在关闭位（${sink_w}pt）" initial_cl
 # 首页左上角的侧栏钮由原生页头接管（只有侧栏钮的 spec，key = home）；显示稳了网页钮才对读屏隐藏，测试点到的就是原生钮
 until_ok loaded 30 "header.set（首页原生侧栏钮接管，key = home）" last_is header.set '.on and .key == "home"'
 until_ok loaded 30 "header.show（alpha 1：首页原生侧栏钮显示）" last_is header.show '.alpha == 1'
+assert_clear loaded header.set
 steady_shot closed0
 echo "胶囊：${frame}，侧栏宽 ${sink_w}，缩放 ${scale}"
 ok loaded "{\"frame\":$frame}"
@@ -576,6 +600,7 @@ until_ok h-loaded 60 "web.ready（${origin}，bridge ≥ 8）" web_ready 8
 until_ok h-loaded 30 "sink.set（on：原生跟随根滚动）" last_is sink.set '.on'
 until_ok h-loaded 30 "header.set（原生页头接管 ${thread}）" last_is header.set '.on and .key == $k'
 until_ok h-loaded 30 "header.show（alpha 1：原生页头显示）" last_is header.show '.alpha == 1'
+assert_clear h-loaded header.set
 hset=$(last header.set)
 jq -e '.trail != null' <<<"$hset" >/dev/null || fail h-loaded "线程页没有视图钮（header.set 的 trail 为 null）：${hset}"
 read -r lx _ _ _ < <(jq -r '.lead | [.x, .y, .width, .height] | @tsv' <<<"$hset")

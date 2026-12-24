@@ -1,8 +1,9 @@
 /** 原生页头控制器：spec 合成与截断、菜单项转换、oklch 换算、遮挡探测、接管 / 根滚动门禁 / 让位 / 回来 / 事件 / 回退，以及常量与 CSS 不漂移。 */
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import {
 	afterEach,
 	beforeAll,
+	beforeEach,
 	describe,
 	expect,
 	it,
@@ -1147,6 +1148,73 @@ describe("useSlotFrame", () => {
 		rerender({ on: true });
 		expect(result.current).toBeNull();
 		card.remove();
+	});
+
+	describe("安全区晚到：先按 0 排版，占位随后下移，大小不变", () => {
+		const at = (top: number) =>
+			({ left: 12, top, width: 44, height: 44 }) as DOMRect;
+		let el: HTMLButtonElement;
+		beforeEach(() => {
+			vi.useFakeTimers();
+			el = document.createElement("button");
+			document.body.append(el);
+		});
+		afterEach(() => {
+			el.remove();
+			vi.useRealTimers();
+			vi.unstubAllGlobals();
+		});
+
+		it("安全区变了立即重量；占位自己没有尺寸变化，也没有 window resize", () => {
+			const seen = new Map<Element, () => void>();
+			vi.stubGlobal(
+				"ResizeObserver",
+				class {
+					#cb: () => void;
+					constructor(cb: () => void) {
+						this.#cb = cb;
+					}
+					observe(target: Element) {
+						seen.set(target, this.#cb);
+					}
+					disconnect() {}
+				},
+			);
+			const rect = vi.spyOn(el, "getBoundingClientRect");
+			rect.mockReturnValue(at(9));
+			const ref = { current: el };
+			const { result, unmount } = renderHook(() => useSlotFrame(ref));
+			expect(result.current?.y).toBe(9);
+			rect.mockReturnValue(at(71));
+			const ruler = document.querySelector("[data-safe-ruler]");
+			act(() => ruler && seen.get(ruler)?.());
+			expect(result.current?.y).toBe(71);
+			unmount();
+			expect(document.querySelector("[data-safe-ruler]")).toBeNull();
+		});
+
+		it("一直没有任何通知也能自己恢复；移动途中的位置不上报，停稳才报", () => {
+			const rect = vi.spyOn(el, "getBoundingClientRect");
+			rect.mockReturnValue(at(9));
+			const ref = { current: el };
+			const ys: (number | undefined)[] = [];
+			const { result, unmount } = renderHook(() => {
+				const f = useSlotFrame(ref);
+				ys.push(f?.y);
+				return f;
+			});
+			for (const y of [30, 50, 71]) {
+				rect.mockReturnValue(at(y));
+				act(() => vi.advanceTimersByTime(250));
+			}
+			expect(result.current?.y).toBe(9);
+			act(() => vi.advanceTimersByTime(250));
+			expect(result.current?.y).toBe(71);
+			expect(ys).not.toContain(30);
+			expect(ys).not.toContain(50);
+			unmount();
+			expect(vi.getTimerCount()).toBe(0);
+		});
 	});
 });
 
