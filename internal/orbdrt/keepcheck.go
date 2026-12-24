@@ -64,7 +64,7 @@ func (r *Runtime) gitDirInside(ctx context.Context, top string) error {
 	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
 	slices.Sort(dirs)
 	for _, dir := range slices.Compact(dirs) {
-		for _, name := range []string{"index", "config", "packed-refs"} {
+		for _, name := range []string{"index", "config", "packed-refs", "shallow", "FETCH_HEAD", "modules"} {
 			if link, err := isLink(filepath.Join(dir, name)); err != nil {
 				return err
 			} else if link {

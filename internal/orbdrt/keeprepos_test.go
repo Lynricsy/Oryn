@@ -953,7 +953,7 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		assert.NoFileExists(t, b.rt.keepJournalPath())
 	})
 	// git 自己会顺着 git 目录里的链接写：直接放回时拒绝，中断之后才换成链接的不续做，都不改链接那头
-	for _, name := range []string{"refs/heads", "refs", "logs", "index", "config", "."} {
+	for _, name := range []string{"refs/heads", "refs", "logs", "index", "config", "packed-refs", "shallow", "FETCH_HEAD", "modules", "."} {
 		for _, late := range []bool{false, true} {
 			t.Run(fmt.Sprintf("git 目录里的链接/%s/中断之后=%v", name, late), func(t *testing.T) {
 				b := newCodeEnv(t, origin)
@@ -965,7 +965,11 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 				}
 				elsewhere := filepath.Join(t.TempDir(), "moved")
 				at := filepath.Join(b.repo, ".git", filepath.FromSlash(name))
-				require.NoError(t, os.Rename(at, elsewhere))
+				if err := os.Rename(at, elsewhere); errors.Is(err, fs.ErrNotExist) { // 这个仓库里还没有它
+					writeFile(t, elsewhere, "someone else's\n")
+				} else {
+					require.NoError(t, err)
+				}
 				require.NoError(t, os.Symlink(elsewhere, at))
 				before := snapshotDir(t, elsewhere)
 				if late {

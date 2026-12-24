@@ -310,7 +310,7 @@ func (r *Runtime) keepTarget(ctx context.Context, k apigen.OrbKeepRepo) (string,
 			return "", err
 		}
 		if isRepo() {
-			return dir, nil
+			return dir, r.gitDirInside(ctx, dir)
 		}
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -340,7 +340,7 @@ func (r *Runtime) keepOrigin(ctx context.Context, dir string, k apigen.OrbKeepRe
 		}
 	}
 	if len(k.Bases) > 0 { // 取回失败时由 keepConnected 报出来
-		_, _ = r.gitLong(ctx, dir, nil, nil, "fetch", "--quiet", "origin")
+		_, _ = r.gitLong(ctx, dir, nil, nil, "fetch", "--quiet", "--no-write-fetch-head", "origin")
 	}
 	return nil
 }
