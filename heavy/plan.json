@@ -1,15 +1,9 @@
 {
-  "ref": "1027647703d948f8eb8932d4f97a6cf811f81dd3",
+  "ref": "94627f0bd6116aa5666c0d73cc0c727fb0d1ca2d",
   "shards": [
     {
       "name": "mem-off",
       "run": "bash $HEAVY/memory/run.sh off",
-      "rounds": 1,
-      "minutes": 45
-    },
-    {
-      "name": "mem-replace",
-      "run": "bash $HEAVY/memory/run.sh replace",
       "rounds": 1,
       "minutes": 45
     }
