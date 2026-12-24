@@ -22,15 +22,18 @@ function mount(data: Schemas["SessionFiles"]) {
 	);
 }
 
-afterEach(() => {
-	vi.restoreAllMocks();
-	localStorage.clear(); // 展开状态
-});
+/** 展开状态会记住，别的用例可能已经点开过。 */
+async function expand() {
+	const row = screen.getByRole("button", { name: /对话引用的文件/ });
+	if (row.getAttribute("aria-expanded") !== "true") await userEvent.click(row);
+}
+
+afterEach(() => vi.restoreAllMocks());
 
 test("没存好时写明原因，已存好的部分照样说清楚", async () => {
 	mount({ files: 3, bytes: 2048, pending: "disk_full" });
 	expect(await screen.findByText("还没存好")).toBeVisible();
-	await userEvent.click(screen.getByRole("button", { name: /对话引用的文件/ }));
+	await expand();
 	expect(screen.getByText(/服务器的磁盘快满了/)).toBeVisible();
 	expect(screen.getByText(/之前存好的 3 个文件/)).toBeVisible();
 	const note = screen.getByTestId("note");
@@ -48,7 +51,7 @@ test("都存好时不提没存好；一个文件也没有时不显示", async ()
 test("登记还在、内容找不到时写明个数，不算进能放回的", async () => {
 	mount({ files: 3, bytes: 2048, missing: 1 });
 	expect(await screen.findByText("1 个找不到内容")).toBeVisible();
-	await userEvent.click(screen.getByRole("button", { name: /对话引用的文件/ }));
+	await expand();
 	expect(screen.getByText(/内容在 Oryn 服务器上找不到了/)).toBeVisible();
 	const note = screen.getByTestId("note");
 	expect(note).toHaveTextContent("2 个文件");
