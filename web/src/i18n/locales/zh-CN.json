@@ -1780,14 +1780,11 @@
 			"rollback": "换完后旧 orb 保留一段时间供回滚；回滚会丢掉换之后在新 orb 上的全部改动。"
 		},
 		"lostTitle": "换到其它 provider 会丢的东西",
-		"lostHint": "只搬工作区备份里的内容：仓库的整个 .git 与未被忽略的文件、~/workspace/linked/ 下的关联仓库（规则相同）、各线程的会话、~/orb-backup/。",
+		"lostHint": "家目录（含各仓库、工作树、.env 与数据库）和你装的系统软件都会带过去。有内容保存不了时不会切换，线程留在原 orb。",
 		"lost": {
-			"ignored": "被 .gitignore 忽略的文件（依赖目录、构建产物），由新 orb 的 setup 或项目快照重新提供。",
-			"home": "~/workspace 之外的家目录文件（~/orb-backup/ 除外）。",
-			"packages": "系统软件包与全局安装的工具。",
+			"caches": "构建缓存与下载缓存，需要时重新生成。",
 			"services": "运行中的服务进程与它们的内存状态。",
-			"recordings": "桌面录屏。",
-			"browser": "浏览器只保留 Profile 归档，打开的页面与运行状态不保留。"
+			"browser": "浏览器会关闭，打开着的页面不保留；登录态会带过去。"
 		},
 		"submit": "开始更换",
 		"stage": {
@@ -1811,6 +1808,8 @@
 		"fail": {
 			"quiesce_timeout": "等回合结束超时",
 			"snapshot_failed": "拍快照失败",
+			"incomplete": "有内容不能完整保存，线程仍在原 orb",
+			"orbd_outdated": "原 orb 或目标 provider 的镜像太旧，不能完整保存和恢复；线程仍在原 orb",
 			"export_failed": "导出工作区失败",
 			"create_failed": "新 orb 没能建起来",
 			"import_failed": "导入工作区失败",
@@ -4590,9 +4589,10 @@
 	},
 	"envBanner": {
 		"reclaimSoon": "此环境 {{time}} 起将被保存并释放，保存后发消息即恢复",
-		"reclaimSoonHint": "继续使用这个线程会推迟释放。被 .gitignore 忽略的文件、家目录里工作区以外的文件、系统软件包和运行中的服务不会保存；需要留下的产物放进 ~/orb-backup/。",
-		"saved": "已保存工作区，发消息即恢复",
-		"savedDetail": "orb 闲置后已保存并释放（{{time}}，{{size}}）。恢复到新 orb 后，被忽略的依赖由 setup 重新安装。",
+		"reclaimSoonHint": "继续使用这个线程会推迟释放。家目录与你装的系统软件都会保存；正在运行的程序会停下，缓存会在需要时重建。有内容保存不了时会保留原环境。",
+		"saved": "已保存环境，发消息即恢复",
+		"savedDetail": "orb 闲置后已保存并释放（{{time}}，{{size}}）。",
+		"savedWorkspaceOnly": "这份备份由旧版本保存，只有主仓库里未被忽略的文件、挂载的关联仓库、会话和 ~/orb-backup/；当时的其它仓库、工作树、.env 与家目录里的其它文件没有保存。",
 		"savedExpires": "备份保留到 {{time}}。",
 		"restoreNow": "立即恢复",
 		"restoring": "正在恢复工作区…",
@@ -4610,7 +4610,8 @@
 		"savedAt": "保存于 {{time}}",
 		"expiresAt": "保留到 {{time}}",
 		"followsThread": "跟随线程保留",
-		"hint": "发消息即恢复到一台新 orb；被 .gitignore 忽略的文件与系统软件包不在备份里。",
+		"hint": "发消息即恢复到一台新 orb：文件、仓库和你装的软件都回到原处，程序需要重新启动。",
+		"restoredWorkspaceOnly": "这台环境由旧版本的备份恢复：当时的其它仓库、工作树、.env、家目录里的其它文件与装过的软件没有保存，不在这里。",
 		"reclaimAt": "无活动到 {{time}} 将保存并释放",
 		"reclaimShort": "{{time}} 释放",
 		"held": "恢复后发送",
@@ -4625,14 +4626,33 @@
 			"no_provider": "原来的 provider 已停用或删除，也没有可用的默认 provider；备份仍在，设好默认 provider 后重试即可",
 			"unknown": "未知原因"
 		},
+		"blocked": {
+			"title": "闲置后没能释放，环境原样保留",
+			"titleSize": "闲置后没能释放，环境原样保留（{{size}}）",
+			"why": "{{time}}检查：{{reason}}",
+			"more": "还有 {{count}} 处",
+			"fix": "处理好这些内容就行，下次检查时能完整保存就自动释放。不处理也可以，环境会一直保留。",
+			"kept": "不影响使用，环境会一直保留；之后会自动重试。",
+			"reason": {
+				"unreadable": "读不了",
+				"changed": "保存时仍在变化",
+				"unsupported_type": "设备文件，不能备份",
+				"docker_data": "Docker 里有镜像、容器或卷，不能备份",
+				"no_baseline": "镜像太旧，分不清哪些系统文件是你的",
+				"profile_unsaved": "浏览器 Profile 有改动没保存",
+				"unknown": "不能保存"
+			}
+		},
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",
 			"no_sandbox": "没有可用的沙箱做删盘前验收",
+			"incomplete": "有内容保存不了",
+			"image_outdated": "provider 的 orb 镜像太旧，不能恢复新格式的备份；请更新镜像",
 			"export_failed": "导出工作区失败",
 			"export_interrupted": "导出时控制面重启",
-			"verify_failed": "验收时恢复出的工作区与原来不一致",
+			"verify_failed": "验收时没能恢复出一样的内容",
 			"user_activity": "保存期间有人使用了线程，已取消",
-			"orbd_outdated": "这台 orb 的 orbd 太旧，不支持保存工作区；在它的 orbd 更新之前不再回收",
+			"orbd_outdated": "这台 orb 太旧，没能完整保存",
 			"unknown": "未知原因"
 		}
 	},
@@ -8200,7 +8220,7 @@
 				"note": {
 					"updateProject": "改 GitHub 门禁、不可信线程的凭据边界或崩溃后自动续跑要你确认。",
 					"deleteProject": "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
-					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换 provider 时改为导出导入工作区：仓库与 ~/workspace/linked 下挂载的关联仓库会带过去，.gitignore 忽略的文件（依赖、构建产物）、~/workspace 与 ~/orb-backup 之外的文件和系统软件包不会。",
+					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换 provider 时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
 					"rollbackOrbSwap": "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
 					"updateBrowserProfile": "改「允许 Agent 选用」或代理要你确认。",
 					"updateBoxApp": "把应用设为公开要你确认。",

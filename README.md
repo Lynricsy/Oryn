@@ -130,7 +130,7 @@ Agent 操作浏览器时，你可以在「桌面」里观看。遇到登录或�
 | 换 CPU、内存或 Provider | 从线程菜单选「更换 Orb…」。同一台 orb 上的线程一起搬迁；同一 Provider 用磁盘快照，跨 Provider 只迁移工作区。当前回合结束后才搬，期间发的消息先排队。 |
 | 继续久未使用的线程 | 默认无活动满 7 天且已停机的 orb 可回收。控制面先加密备份，在断网沙箱里校验通过才删盘。只要备份还在，发消息就会在新环境恢复。 |
 
-**跨 Provider 搬迁或回收时，哪些东西会留下？** 主仓库与已挂载的关联仓库保留整个 `.git` 和未被忽略的文件，另保留线程会话和 `~/orb-backup/`。依赖目录等被忽略的文件、系统安装的软件和运行中的进程不会跟过去。不能重建的产物请放进 `~/orb-backup/`。详见[工作区回收](docs/deploy.md#工作区回收m39)和[热换与回滚](docs/deploy.md#orb-热换m37)。
+**跨 Provider 搬迁或回收时，哪些东西会留下？** 整个家目录都会带过去：各仓库、工作树、`.env`、数据库、会话与配置，连同你装的系统软件。可以重新生成的缓存和运行中的进程不带。有内容保存不了时不删除、不切换，原环境保留并说明原因。详见[工作区回收](docs/deploy.md#工作区回收m39)和[热换与回滚](docs/deploy.md#orb-热换m37)。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sandbox-providers-dark.png">

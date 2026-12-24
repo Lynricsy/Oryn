@@ -105,6 +105,8 @@ type Event struct {
 type Config struct {
 	Idle     config.Idle
 	Defaults config.OrbDefaults
+	// OrbdDist 是控制面自带的 orbd，用来保存旧镜像建的 orb（keeper.go）；nil = 没有，这样的 orb 不回收。
+	OrbdDist OrbdDist
 	// PublicURL 作为 spawn 任务的 ORYN_URL（provider 会用自己的 orb_url 覆盖）。
 	PublicURL string
 	// TokenKey 是 orb 令牌派生密钥（LoadOrCreateTokenKey）；为空时用进程内随机密钥（仅测试）。

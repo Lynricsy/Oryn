@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -325,6 +326,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs = orbs.New(orbs.Config{
 		Idle: live.Idle, Defaults: cfg.OrbDefaults, PublicURL: cfg.PublicURL, TokenKey: key, EvalInterval: evalInterval,
 		PortalURLTemplate: base.Template(), Snapshots: live.Snapshots, Pool: cfg.Pool, OrbCAPEM: string(s.OrbCAPEM),
+		OrbdDist: func(platform string) (io.ReadCloser, error) {
+			bin, _, err := runnerdist.Embedded().Open(platform)
+			return bin, err
+		},
 	}, s.Store, s.Jobs, setup, s.Vault)
 	s.Orbs.SetWebConsent(aiconsent.NewGate(s.Store).Check)
 	// M50：Antigravity 网关。状态变化（启用、登录、名单、账号）经全局 omp-home 下发流程刷新各 orb 的 models.yml 与出站路由

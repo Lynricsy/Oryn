@@ -12523,92 +12523,72 @@ export interface components {
          * @enum {string}
          */
         WorkspaceArchiveRoot: "workspace/repo" | "workspace";
-        /** @description `git for-each-ref --format='%(refname) %(objectname)'` 的一行 */
-        WorkspaceRef: {
-            name: string;
-            oid: string;
-        };
-        /** @enum {string} */
-        WorkspaceTreeEntryType: "file" | "symlink";
-        /** @description 字节级清单的一项（M39 已定决策 6 补充）；目录不计 */
-        WorkspaceTreeEntry: {
-            /** @description 相对工作区根的路径（`/` 分隔） */
+        /** @description 一处不能完整保存的内容。有任何一处，orb 就保留原样、不删除 */
+        WorkspaceArchiveIssue: {
+            /** @description orb 里的绝对路径 */
             path: string;
-            type: components["schemas"]["WorkspaceTreeEntryType"];
-            /** @description 权限位（`file` 为 `0..0777`，`symlink` 恒为 0） */
-            mode: number;
+            /**
+             * @description `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
+             *     `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
+             *     `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+             */
+            reason: string;
+        };
+        /**
+         * @description orbd 对一次保存的完整性检查：`GET /workspace/export` 拒绝时（409 `workspace_incomplete`）与 `POST /workspace/export/check` 的
+         *     结果。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；缺字段一律按不完整处理。
+         */
+        WorkspaceArchiveReport: {
+            code?: string;
+            message?: string;
+            /** @description 完整性检查的版本，与 `WorkspaceArchiveManifest.version` 同一编号 */
+            version: number;
+            /** @description 不能完整保存的内容（至多 20 条） */
+            issues: components["schemas"]["WorkspaceArchiveIssue"][];
+            /** @description 总条数；0 = 完整且没有变化 */
+            issueCount: number;
             /**
              * Format: int64
-             * @description `file` 的字节数；`symlink` 为链接目标的字节数
+             * @description 用户内容的总字节数
              */
-            size: number;
-            /** @description `file` 内容的 sha256（hex） */
-            sha256?: string;
-            /** @description `symlink` 的链接目标（原样） */
-            target?: string;
+            bytes: number;
         };
         /**
-         * @description M39：orbd `GET /workspace/inspect` 的结果，也是导出 manifest 里的源端比对项；控制面逐字段比较，全部相等才算恢复一致。
-         *     git 命令一律不读全局 / 系统配置（`GIT_CONFIG_GLOBAL=/dev/null`、`GIT_CONFIG_NOSYSTEM=1`，`core.excludesFile` 与
-         *     `core.attributesFile` 置空）、不取可选锁（`GIT_OPTIONAL_LOCKS=0`），不改写仓库。
-         *     清单摘要：条目按路径字节序排序，每项 `path NUL type NUL mode(八进制) NUL size NUL (sha256|target) NUL` 依次喂入 sha256。
-         */
-        WorkspaceInspect: {
-            mode: components["schemas"]["WorkspaceArchiveMode"];
-            root: components["schemas"]["WorkspaceArchiveRoot"];
-            /** @description `symbolic-ref -q HEAD` 有值记 `ref:<名>`，否则 `sha:<rev-parse HEAD>`；`plain` 为空串 */
-            head: string;
-            /** @description `for-each-ref` 的全部引用（含 `refs/stash`、tag、远端跟踪分支），按引用名排序；`plain` 为空 */
-            refs: components["schemas"]["WorkspaceRef"][];
-            /** @description 暂存区树：在索引副本上 `write-tree --missing-ok`（新对象写进临时对象目录，源仓库不变）；`plain` 为空串 */
-            indexTree: string;
-            /** @description `status --porcelain=v2 -z --branch --untracked-files=all` 输出的 sha256；`plain` 为空串 */
-            status: string;
-            /** @description `.git/shallow` 内容的 sha256；不存在或 `plain` 为空串 */
-            shallow: string;
-            /** @description 线程 id → 会话目录（`~/.oryn/threads/<id>`，含子 agent 产物子目录）的清单摘要 */
-            threads: {
-                [key: string]: string;
-            };
-            /** @description `~/orb-backup/` 的清单摘要；目录不存在为空串 */
-            backup: string;
-            /**
-             * @description 工作区根的清单摘要。`git`：`.git/` 下全部文件与 `ls-files --cached --others --exclude-standard` 列出且存在的文件
-             *     （检出的子模块与嵌套仓库递归同一规则，含它们的 `.git`）；`plain`：`~/workspace` 下全部普通文件与符号链接。目录不计。
-             */
-            tree: string;
-            /** @description `tree` 的逐项清单（排序同摘要）；只在导出 manifest 与 `inspect?entries=1` 中给出，比对失败时据此报出首个差异路径 */
-            treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
-            /**
-             * @description M53：挂载名 → 该关联仓库（`~/workspace/linked/<挂载名>`，归档段 `linked/<挂载名>/`）的比对项，字段含义同顶层同名字段；
-             *     只含 `~/.oryn/linked-repos.json` 里克隆成功且有检出的挂载，没有时省略。差异路径形如 `linked.<挂载名>.head`
-             */
-            linked?: {
-                [key: string]: components["schemas"]["WorkspaceLinkedInspect"];
-            };
-        };
-        /** @description M53：一个关联仓库的比对项（见 `WorkspaceInspect.linked`） */
-        WorkspaceLinkedInspect: {
-            head: string;
-            refs: components["schemas"]["WorkspaceRef"][];
-            indexTree: string;
-            status: string;
-            shallow: string;
-            tree: string;
-            treeEntries?: components["schemas"]["WorkspaceTreeEntry"][];
-        };
-        /**
-         * @description M39：工作区归档的 manifest，即 `GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`（`inspect` 含 `treeEntries`）；
-         *     同一份（去掉 `treeEntries`）以 base64 JSON 放在 HTTP trailer `X-Oryn-Archive-Manifest`。
-         *     `inspect` 与打包同一遍计算，描述的正是归档内容。
+         * @description 工作区归档的 manifest：`GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`。
+         *     版本 2（当前写出的）用 `home` 起的各字段；版本 1（M39，只含工作区，仍可恢复）用 `root`、`mode`、`inspect`。
          */
         WorkspaceArchiveManifest: {
-            /** @description 格式版本，当前为 1 */
+            /** @description 格式版本：2 = 整个 `$HOME` 与镜像以外的系统文件；1 = 只有工作区 */
             version: number;
-            root: components["schemas"]["WorkspaceArchiveRoot"];
-            mode: components["schemas"]["WorkspaceArchiveMode"];
             threads: components["schemas"]["ThreadId"][];
-            inspect: components["schemas"]["WorkspaceInspect"];
+            /** @description 来源 orb 的 `$HOME` 绝对路径 */
+            home?: string;
+            /** @description 关联仓库的挂载名（`~/workspace/linked/<挂载名>`，克隆成功的） */
+            linked?: string[];
+            /** @description 按规则略去的缓存目录（相对 `$HOME`）：带 `CACHEDIR.TAG` 的目录与 Go 编译缓存 */
+            skipped?: string[];
+            /** @description 不能完整保存的内容。版本 2 总是给出且为空（有问题时 orbd 不给出归档）；缺省不等于没有 */
+            issues?: components["schemas"]["WorkspaceArchiveIssue"][];
+            /** @description 逐项清单（路径、类型、权限、属主、大小、修改时间、内容 sha256 或链接目标）的 sha256；导入端算出同一个值才算完整 */
+            digest?: string;
+            /**
+             * Format: int64
+             * @description 普通文件数
+             */
+            files?: number;
+            /**
+             * Format: int64
+             * @description 普通文件字节数
+             */
+            bytes?: number;
+            root?: components["schemas"]["WorkspaceArchiveRoot"];
+            mode?: components["schemas"]["WorkspaceArchiveMode"];
+            /** @description 版本 1 的源端比对项；现在只读其中 `linked` 的键（挂载名） */
+            inspect?: {
+                linked?: {
+                    [key: string]: unknown;
+                };
+            };
         };
         /** @description M39：orbd `PUT /workspace/import` 的结果 */
         WorkspaceImportResult: {
@@ -12621,6 +12601,11 @@ export interface components {
             bytes: number;
             /** @description 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice） */
             setupInputsChanged: boolean;
+            /**
+             * Format: int64
+             * @description 因目标镜像的同一位置已经换过版本、没有放回原处而存到 `~/.oryn/restored-system/` 的系统文件数
+             */
+            conflicts?: number;
         };
         /** @description `wsa_<ulid>`（M39 工作区归档） */
         WorkspaceArchiveId: string;
@@ -12635,8 +12620,8 @@ export interface components {
          */
         ThreadWorkspaceState: "saved" | "restoring" | "restore_failed";
         /**
-         * @description M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是工作区根的整个 `.git` 与未被 `.gitignore` 忽略的文件、
-         *     `~/workspace/linked/<挂载名>` 下各关联仓库（M53，规则同工作区根）、同一 orb 上各线程的会话目录、`~/orb-backup/`；发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
+         * @description M39：线程所在 orb 因闲置被保存并释放后的工作区备份。保存的是整个 `$HOME`（可以重新生成的缓存除外）与镜像之外的系统文件；
+         *     发消息、唤醒线程或 `POST threads/{id}/workspace/restore` 即恢复到一台新 orb。
          */
         ThreadWorkspace: {
             state: components["schemas"]["ThreadWorkspaceState"];
@@ -12648,6 +12633,11 @@ export interface components {
              * @description 备份占用的字节数（加密后，计入 `workspace.archive_max_total_gb`）
              */
             sizeBytes: number;
+            /**
+             * @description true = 旧格式的备份：只有工作区里未被 `.gitignore` 忽略的文件、关联仓库、会话与 `~/orb-backup/`，当时的其它内容（第二个
+             *     仓库、git 工作树、`.env`、家目录里的文件、装过的软件包）没有保存。新备份省略
+             */
+            workspaceOnly?: boolean;
             /** @description `workspace.archive_retention > 0` 时备份到期删除的时刻，之后线程只读、不能恢复；省略 = 跟随线程（同一备份的线程全部删除后才删） */
             expiresAt?: components["schemas"]["TimestampMs"];
             /**
@@ -12670,15 +12660,47 @@ export interface components {
             purpose: components["schemas"]["WorkspaceArchivePurpose"];
             /**
              * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
-             *     `export_failed`、`export_interrupted`（导出时控制面重启）、`verify_failed`（验收沙箱里恢复出的工作区与源端不一致，
-             *     `error` 为 `inspect_mismatch:<字段>[:<首个差异路径>]`）、`user_activity`（保存期间有人使用了线程，回收取消）、
-             *     `orbd_outdated`（维护唤醒后发现这台 orb 的 orbd 太旧、不支持工作区归档；之后不再回收它，直到它的 orbd 换成新版）；客户端应容忍未知值
+             *     `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
+             *     控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
+             *     `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
+             *     代为保存）；客户端应容忍未知值
              */
             errorCode: string;
             /** @description 失败详情 */
             error?: string;
             /** @description 失败或跳过的时刻 */
             at: components["schemas"]["TimestampMs"];
+            /** @description 这台 orb 上的一个线程；orb 或线程已不在时省略 */
+            threadId?: components["schemas"]["ThreadId"];
+            threadTitle?: string;
+            /** @description 不能完整保存的内容（至多 20 条）；只在 `errorCode = incomplete` 时给出 */
+            issues?: components["schemas"]["WorkspaceArchiveIssue"][];
+            /** @description `issues` 的总条数 */
+            issueCount?: number;
+            /**
+             * Format: int64
+             * @description orb 里要保存的内容的字节数；没有算出时省略
+             */
+            bytes?: number;
+        };
+        /**
+         * @description 这台 orb 闲置够久却没有释放的原因：最近一次保存没有成功，内容原样留在 orb 里。原因消除后会自动重试（每 24 小时至多一次）；
+         *     orb 之后又被使用过、或释放成功后不再给出
+         */
+        OrbReclaimBlocked: {
+            /** @description 同 `WorkspaceArchiveFailure.errorCode` */
+            errorCode: string;
+            error?: string;
+            at: components["schemas"]["TimestampMs"];
+            /** @description 不能完整保存的内容（至多 20 条）；只在 `errorCode = incomplete` 时给出 */
+            issues?: components["schemas"]["WorkspaceArchiveIssue"][];
+            /** @description `issues` 的总条数 */
+            issueCount?: number;
+            /**
+             * Format: int64
+             * @description orb 里要保存的内容的字节数；没有算出时省略
+             */
+            bytes?: number;
         };
         /** @description M39：工作区备份的用量（服务器设置页「工作区回收」一组下方显示） */
         WorkspaceArchiveUsage: {
@@ -17608,12 +17630,14 @@ export interface components {
             /**
              * @description M39：预计被保存并释放的时刻 = 最后活动（线程的最后一条消息与 agent 活动，打开线程不算）+ `workspace.reclaim_after`。
              *     orb 符合回收条件时给出（不要求已停机；停机后才真正回收，所以实际可能更晚）；`reclaim_after = 0`、特殊 orb
-             *     （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪、正在搬迁，
-             *     或最近一次连上时 orbd 不支持工作区归档（旧镜像建的 orb）时省略
+             *     （runner、box、助手的电脑、协调宿主、沙箱、预热池）、没有线程、有非 work 线程、从未就绪或正在搬迁时省略
              */
             reclaimAt?: components["schemas"]["TimestampMs"];
             /** @description M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略 */
             reclaimNoticeAt?: components["schemas"]["TimestampMs"];
+            reclaimBlocked?: components["schemas"]["OrbReclaimBlocked"];
+            /** @description true = 这台 orb 由旧格式的备份恢复而来（见 `ThreadWorkspace.workspaceOnly`）：原 orb 里没进备份的内容不在这里 */
+            restoredWorkspaceOnly?: boolean;
         };
         /** @description 屏幕 id（M45）：`main` 是原有的那块屏，共享电脑上专职 Bot 的屏是它的 `short_id` */
         OrbScreenId: string;
@@ -17677,7 +17701,8 @@ export interface components {
              * @description `stage = failed` 时的原因：`quiesce_timeout`（等回合结束超时）、`snapshot_failed`、`create_failed`（目标 orb 建立失败）、
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
              *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
-             *     M39：`export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+             *     M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
+             *     `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
              *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
              *     `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
              */

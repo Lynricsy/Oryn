@@ -162,6 +162,8 @@ type Orbs interface {
 	StopForArchive(ctx context.Context, orbID string) error
 	Resume(orbID string)
 	AwaitingImport(orbID string) bool
+	// ReadyForArchive 让搁置中的来源能完整保存（internal/orbs/keeper.go）；还没连上时返回 orbs.ErrOrbNotReady。
+	ReadyForArchive(ctx context.Context, orbID string) error
 	// CloseWrites / OpenWrites / BeginThreadWrite 是 orb 的写入口（internal/orbs/writegate.go）：更换环境从拍快照之前到
 	// 改绑或失败之后关着它。
 	CloseWrites(orbID string) bool
