@@ -51,9 +51,28 @@ s=s.replace(a,'''	if p := os.Getenv("HEAVY_ORBD"); p != "" {
 '''+a); open(p,'w').write(s)
 P
 	restart_files
+	one mark-old pass '^TestRCMark$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one restart-old pass '^TestRCRestart$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one background-old pass '^TestRCBackground$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one ownbackend-old pass '^TestRCOwnBackend$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old ;;
+mark) # 只看误标的改动：TestRCMark 与原来三条，新旧环境
+	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files
+	one mark pass '^TestRCMark$' A=1; one ownbackend pass '^TestRCOwnBackend$' A=1; one restart pass '^TestRCRestart$' A=1; one background pass '^TestRCBackground$' A=1
+	sed -i 's/ || t.bareStart || / || /' internal/threads/memory.go; git diff --quiet internal/threads/memory.go && { echo "反例没改到代码"; bad=1; }
+	go test -count=1 -v -timeout 10m -run '^TestRCMark$/自配Hindsight' ./$S >"$O/mutant.log" 2>&1; grep -qa '新启动的 agent 被标成需重启' "$O/mutant.log" && echo "== 反例（不看启动记录）如期失败" || { echo "== 反例不成立"; bad=1; }
+	git checkout -q internal/threads/memory.go ;;
+ui) # 只看页面
+	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files; cp "$K/zz_rc_ui_test.go.txt" $S/zz_rc_ui_test.go; cp "$K/rc-ui.ts" web/scripts/
+	mkdir -p "$O/ui"; export RC_UI=$O/ui/manifest.json
+	go test -count=1 -v -timeout 20m -run '^TestRCUi$' ./$S >"$O/ui-server.log" 2>&1 & srv=$!
+	for _ in $(seq 300); do [[ -f $RC_UI ]] && break; kill -0 $srv 2>/dev/null || break; sleep 1; done
+	if [[ -f $RC_UI ]]; then (cd web && timeout 600 bun scripts/rc-ui.ts "$RC_UI" "$O/ui") || bad=1; else echo "作废：页面服务没起来"; bad=1; fi
+	rm -f "$RC_UI" # 里面有会话令牌
+	wait $srv || { echo "== 页面服务端检查不通过"; bad=1; }; grep -aE '^\s*--- |zz_rc_|Error:|Messages:' "$O/ui-server.log" | cut -c1-330
+	;;
+coord)
+	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files
+	for i in 1 2; do one coord-$i pass '^TestRCCoordinators$' A=1; done ;;
 regress-rest) # 第一次在脚本收尾处失败的十条，加反例
 	mv build/core /tmp/core.off
 	cp "$K/zz_rc_regress_test.go.txt" $S/zz_rc_regress_test.go; sed -i 's/^func newStack(/func rcBaseStack(/' $S/e2e_test.go

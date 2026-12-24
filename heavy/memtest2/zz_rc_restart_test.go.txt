@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,7 +59,7 @@ func (l *rcLLM) gate(n string) chan struct{} {
 }
 
 func (l *rcLLM) get(f func() any) any { l.mu.Lock(); defer l.mu.Unlock(); return f() }
-func (l *rcLLM) body() string        { return l.get(func() any { return l.last }).(string) }
+func (l *rcLLM) body() string         { return l.get(func() any { return l.last }).(string) }
 
 func (l *rcLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
@@ -450,7 +453,8 @@ func TestRCBackground(t *testing.T) {
 	for how, x := range all {
 		stopped, ok := e.listed(x.v.ID) == nil, x.alive()
 		t.Logf("%s：agent 已停=%v，后台程序还在=%v", how, stopped, ok)
-		assert.True(t, ok, "重启 agent 后后台程序没了：%s", how)
+		assert.True(t, stopped, "没碰到：agent 没有停 %s", how)
+		assert.Equal(t, how == "service", ok, "与页面写的不一致（受管服务留下，自己起的停掉）：%s", how)
 	}
 }
 
@@ -483,7 +487,19 @@ func TestRCCoordinators(t *testing.T) {
 	ids["Space"] = sp.ThreadID
 	mem := func() (n []string) {
 		for _, x := range []string{"recall_memory", "remember", "recall_engineering"} {
-			if strings.Contains(l.body(), x) { // 分组的工具只在提示词的目录里
+			body := l.body()
+			if x == "remember" { // 也是普通英文词：把每处前后文打出来人工核对，这里只认另外几个工具名
+				for i, from := 0, 0; ; from = i + 1 {
+					j := strings.Index(body[from:], x)
+					if j < 0 {
+						break
+					}
+					i = from + j
+					t.Logf("remember 出现处：…%s…", strings.ToValidUTF8(body[max(0, i-45):min(len(body), i+45)], ""))
+				}
+				continue
+			}
+			if strings.Contains(body, x) { // 分组的工具只在提示词的目录里
 				n = append(n, x)
 			}
 		}
@@ -507,4 +523,110 @@ func TestRCCoordinators(t *testing.T) {
 		assert.NotContains(t, e.listed(ids[k]), "memory", k)
 	}
 	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+}
+
+// ompOf 找这个会话的 omp 进程；没有时返回 0。
+func ompOf(id string) int {
+	ds, _ := filepath.Glob("/proc/[0-9]*")
+	for _, d := range ds {
+		c, _ := os.ReadFile(d + "/comm")
+		a, _ := os.ReadFile(d + "/cmdline")
+		if strings.TrimSpace(string(c)) == "omp" && strings.Contains(string(a), "/threads/"+id+"\x00") && strings.Contains(string(a), "\x00--mode\x00") {
+			n, _ := strconv.Atoi(filepath.Base(d))
+			return n
+		}
+	}
+	return 0
+}
+
+// docCheck 原样跑部署文档里核对新旧进程的命令。
+func docCheck(t *testing.T, id string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../docs/deploy.md")
+	require.NoError(t, err)
+	_, s, ok := strings.Cut(string(b), "T=<线程 ID>\n")
+	require.True(t, ok, "作废：文档里没找到命令")
+	s, _, _ = strings.Cut(s, "```")
+	out, err := exec.Command("bash", "-c", "T="+id+"\n"+s).CombinedOutput()
+	require.NoError(t, err, string(out))
+	return strings.TrimSpace(string(out))
+}
+
+// 主人自己配了后端（别的，或同样是 Hindsight）：升级前启动的必须标，崩溃后由 orbd 拉起仍标；升级后新启动的不标、不被停。
+func TestRCMark(t *testing.T) {
+	own := newFakeHindsight(t)
+	for _, c := range []struct{ name, conf, has string }{
+		{"自配Mnemopi", "memory:\n  backend: mnemopi\ntools:\n  commands: false\n", "local Mnemopi"},
+		{"自配Hindsight", "memory:\n  backend: hindsight\nhindsight:\n  apiUrl: " + own.srv.URL + "\n", rcHint},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := rcRig(t, c.conf)
+			first, crashed := e.start("升级前一"), e.start("升级前二")
+			require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
+			memoryActive = false
+			own.take()
+			e.restart()
+			for _, v := range []threadView{first, crashed} {
+				e.until(30*time.Second, "旧 agent 没有标上", func() bool { return e.marked(v.ID) })
+			}
+			assert.Contains(t, docCheck(t, first.ID), "还是旧 agent")
+
+			// 旧 agent 崩溃，orbd 用原来的参数拉起：仍是旧的
+			pid := ompOf(crashed.ID)
+			require.NotZero(t, pid, "没碰到：找不到旧 agent 进程")
+			require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+			e.until(60*time.Second, "没碰到：崩溃后没有重新拉起", func() bool { n := ompOf(crashed.ID); return n != 0 && n != pid })
+			assert.Eventually(t, func() bool { return e.marked(crashed.ID) }, 30*time.Second, 50*time.Millisecond, "崩溃后拉起的旧 agent 没有标上")
+
+			// 新启动的，多开几条看上报与应答的先后有没有影响
+			var fresh []threadView
+			for i := range 6 {
+				v := e.start(fmt.Sprintf("升级后新开的%d", i))
+				require.Contains(t, e.llm.body(), c.has, "没碰到：新 agent 没有用主人自己的后端")
+				fresh = append(fresh, v)
+			}
+			time.Sleep(3 * time.Second)
+			for _, v := range fresh {
+				assert.NotContains(t, e.listed(v.ID), "memory", "新启动的 agent 被标成需重启")
+			}
+			assert.Contains(t, docCheck(t, fresh[0].ID), "没有带 Oryn 记忆")
+			assert.Contains(t, docCheck(t, "T-00000000-0000-7000-8000-000000000000"), "待验证")
+			t.Logf("主人自己的 Hindsight 收到 %d 个请求（不经 Oryn，本来就拦不住）", len(own.take()))
+
+			// 新的崩溃后拉起，仍不标
+			pid = ompOf(fresh[1].ID)
+			require.NotZero(t, pid)
+			require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+			e.until(60*time.Second, "没碰到：新的崩溃后没有拉起", func() bool { n := ompOf(fresh[1].ID); return n != 0 && n != pid })
+			time.Sleep(4 * time.Second)
+			assert.NotContains(t, e.listed(fresh[1].ID), "memory", "新的崩溃后拉起被标上")
+
+			got := e.restartSessions()
+			for _, v := range fresh {
+				assert.NotContains(t, got, v.ID, "新启动的 agent 被「重启这些会话」停掉")
+			}
+			assert.Contains(t, got, first.ID)
+			e.until(40*time.Second, "旧的没有停", func() bool { return e.listed(first.ID) == nil })
+			e.prompt(first.ID, "RC-SAY-new")
+			time.Sleep(2 * time.Second)
+			assert.NotContains(t, e.listed(first.ID), "memory", "重启后的又被标上")
+			assert.Contains(t, docCheck(t, first.ID), "没有带 Oryn 记忆")
+			assert.Equal(t, 1, e.asked(first.ID, "RC-SAY-new"))
+
+			// 控制面再重启：自配 Hindsight 的会误标，是写明的已知问题，单独计数
+			e.restart()
+			time.Sleep(8 * time.Second)
+			n := 0
+			for _, v := range fresh {
+				if e.marked(v.ID) {
+					n++
+				}
+			}
+			t.Logf("控制面再重启后：新启动的 %d 条里标上 %d 条", len(fresh), n)
+			if c.has != rcHint {
+				assert.Zero(t, n, "控制面再重启后误标")
+			}
+			assert.Empty(t, e.hs.take(), "升级之后访问了 Oryn 的记忆服务")
+		})
+	}
 }

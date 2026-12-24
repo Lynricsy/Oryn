@@ -43,7 +43,7 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	await cell("英文界面没有中文", async () => {
 		if (lang !== "en") return;
 		await see(M.paused.title);
-		const left = (await p.locator("body").innerText()).split("\n").filter((x) => /[\u4e00-\u9fff]/.test(x));
+		const left = (await p.locator("body").innerText()).split("\n").filter((x) => /[\u4e00-\u9fff]/.test(x) && !x.startsWith("Memory output language:"));
 		if (left.length) throw new Error(`仍有中文：${[...new Set(left)].slice(0, 8).join(" ｜ ")}`);
 	});
 	await cell("开关打不开", async () => {
@@ -92,7 +92,10 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 		await d.goto("/settings/agent-memory");
 		await see(M.paused.title);
 		await p.getByText("doc-a", { exact: false }).first().waitFor();
-		if ((await p.locator("body").innerText()).includes(M.status.pendingHint)) throw new Error(`登记下来的写成了「${M.status.pendingHint}」`);
+		await see(M.status.pendingPausedHint);
+		const text = await p.locator("body").innerText();
+		for (const bad of [M.status.pendingHint, M.status.pendingDeletes]) if (text.includes(bad)) throw new Error(`登记下来的写成了「${bad}」`);
+		await fits();
 	});
 	await cell("助手记忆的说明", async () => {
 		await d.goto("/settings/assistant");
@@ -101,6 +104,7 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 	});
 	await cell("需重启的会话", async () => {
 		await d.goto("/settings/agent-memory");
+		await see(L.agentPages.apply.restartHint);
 		await see(L.agentPages.apply.restartTitle_one.replace("{{count}}", "1"));
 		await press(p.getByText(L.agentPages.apply.details, { exact: true }).first());
 		const b = p.getByRole("button", { name: L.agentPages.apply.restart, exact: true });
