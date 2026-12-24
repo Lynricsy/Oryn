@@ -14,7 +14,7 @@ if [ "$WHAT" = nostop ]; then sed -i 's/if t.settled \&\& !t.unsynced \&\& !writ
 make build >/tmp/build.log 2>&1 || { tail -30 /tmp/build.log; exit 1; }
 mkdir -p /tmp/rv/{bin,logs,shots,calls} "$HEAVY_ROUND_DIR/gh" ~/orb-backup/round4/results; cp bin/* /tmp/rv/bin/; cp build/core/x64/omp /tmp/rv/bin/; git rev-parse HEAD | tee /tmp/rv/bin/COMMIT "$HEAVY_ROUND_DIR/COMMIT"
 rm -rf /tmp/rv/kit; cp -r "$ME/kit" /tmp/rv/kit; ln -s "$SRC/web/node_modules" /tmp/rv/kit/node_modules; ln -sfn "$HEAVY_ROUND_DIR/gh" ~/orb-backup/round4/results/gh
-if grep -qE '^o1 |^u upgrade' "$PLAN"; then
+if grep -qE '^[op]1 |^u upgrade' "$PLAN"; then
   curl -sfL --retry 3 -o /tmp/old.tgz https://github.com/Lynricsy/Oryn/releases/download/v0.3.4/oryn-server_0.3.4_linux-x64.tar.gz && curl -sfL --retry 3 https://github.com/Lynricsy/Oryn/releases/download/v0.3.4/oryn-server_0.3.4_SHA256SUMS | grep 'linux-x64.tar.gz' | sed 's# .*#  /tmp/old.tgz#' | sha256sum -c || exit 1
   mkdir -p /tmp/rv/old /tmp/rv/bin-old; tar -xzf /tmp/old.tgz -C /tmp/rv/old; for b in orbd omp oryn orynd; do cp "$(find /tmp/rv/old -type f -name $b | head -1)" /tmp/rv/bin-old/; done; /tmp/rv/bin-old/orbd version; /tmp/rv/bin-old/omp --version
 fi
@@ -23,7 +23,7 @@ cd /tmp/rv/kit; UP=""; fail=0; short=0
 while read -r rv s v n rest <&7; do case "$rv" in ''|\#*) continue;; esac
   # 升级场景自己起停栈（每遍一套全新的旧栈）
   if [ "$s" = upgrade ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=""; [ -n "${ONCE:-}" ] && n=1; echo "## $(date -u +%T) upgrade $v $n $rest"; ./upgrade.sh "$v" "$n" "$rest" || fail=1; continue; fi
-  if [ "$rv" != "$UP" ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=$rv; if [ "$rv" = o1 ]; then ./up.sh o1 7880 old; else ./up.sh "$rv" 7850 new; fi || { echo "起不来 $rv"; tail -30 /var/tmp/oryn-rv-$rv/logs/orynd.log; fail=1; break; }; fi
+  if [ "$rv" != "$UP" ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=$rv; if [ "$rv" = o1 ]; then ./up.sh o1 7880 old; elif [ "$rv" = p1 ]; then ./up.sh p1 7910 oldcp; else ./up.sh "$rv" 7850 new; fi || { echo "起不来 $rv"; tail -30 /var/tmp/oryn-rv-$rv/logs/orynd.log; fail=1; break; }; fi
   [ -n "${ONCE:-}" ] && if [[ $v =~ ^[0-9]+$ ]]; then v=1; else n=1; fi
   echo "## $(date -u +%T) $rv $s $v $n $rest"; f=""; case "$rest" in *FAKE=*) f=${rest##*FAKE=}; rest=${rest%FAKE=*};; esac; want=失败; case "$rest" in *'=>'*) want=${rest##*=>}; want=${want// /}; rest=${rest%%=>*};; esac
   FAKE=$f RV=$rv timeout 2400 bun $s.ts $v $n $rest < /dev/null; c=$?; echo "-- 退出码 $c"

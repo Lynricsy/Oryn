@@ -1,26 +1,19 @@
 {
-  "ref": "136e8a7982acf53391e39a252d93ecb95269104b",
+  "ref": "82d487e185269404685df7eab25541b4cd8c01bc",
   "shards": [
     {
-      "name": "r4-f1",
-      "run": "bash $HEAVY/round4/ci.sh plan-f1.txt",
+      "name": "ask-main",
+      "run": "bash $HEAVY/round4/ci.sh plan-ask-main.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 110
+      "minutes": 60
     },
     {
-      "name": "r4-f2",
-      "run": "bash $HEAVY/round4/ci.sh plan-f2.txt",
+      "name": "ask-034",
+      "run": "bash $HEAVY/round4/ci.sh plan-ask-034.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-f3",
-      "run": "bash $HEAVY/round4/ci.sh plan-f3.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
+      "minutes": 60
     }
   ]
 }

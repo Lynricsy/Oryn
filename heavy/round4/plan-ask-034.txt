@@ -1,0 +1,10 @@
+p1 askcut desktop 2 C 5
+p1 askcut touch 1 C 5
+p1 askcut touch 3 T 5
+p1 askcut desktop 3 H 5
+p1 askcut desktop 3 S 35
+p1 askcut desktop 3 C blip
+p1 askcut touch 3 T blip
+p1 askcut desktop 3 C 35
+p1 askcut desktop 3 C none
+p1 askcut touch 3 T none
