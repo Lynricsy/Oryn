@@ -2160,7 +2160,7 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
-		const configCopies = this.configCopies.handle(m, p, url);
+		const configCopies = await this.configCopies.handle(m, p, url, body);
 		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
 		if (threadExport && m === "GET") {

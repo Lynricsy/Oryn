@@ -1208,6 +1208,8 @@ export function redactionScenarios(): Scenario[] {
 						(await chip(a, COPY).count()) === 1,
 					"没发出去的内容不在输入框里",
 				);
+				// 现在重连后不会自己补发，要主人再点一次。已定以后改成「断网时发的消息，恢复后自动发出」：做的时候这条断言与下面的
+				// 「再点一次」要一起改，仍然只能送到一次
 				assert(
 					!heard(a, thread, "while-offline"),
 					"页面说没连上，消息却发出去了",

@@ -1877,7 +1877,7 @@
 		"count_other": "{{count}} files",
 		"rowHint": "When an orb starts, it gets the global config and skills from Oryn. Files changed inside the orb are saved here before they are replaced.",
 		"dialogTitle": "Config changed in the orb",
-		"intro": "These files are in ~/.omp/agent. Each time the orb starts, it gets the version from Oryn. To make a change permanent, add it to the global config in Settings.",
+		"intro": "These files are in ~/.omp/agent. Each time the orb starts, it gets the version from Oryn. To make a change permanent, open the file and apply the change to all projects or to this project.",
 		"empty": "Nothing saved.",
 		"unsavedInUse": ", so the orb still uses your changed version",
 		"unsavedHeld": ", so the orb uses the version from Oryn and your original is in ~/.oryn/config-held on the orb",
@@ -1911,7 +1911,62 @@
 		"delete": "Delete",
 		"deleteConfirm": {
 			"title": "Delete the saved copy of {{path}}?",
-			"body": "You can't get it back. The file the orb is using is not affected."
+			"body": "You can't get it back. The file the orb is using is not affected.",
+			"bodyApplied": "You can't get it back, and you can no longer undo what you applied from it. Settings you already changed and the file the orb is using are not affected."
+		},
+		"apply": {
+			"toGlobal": "Apply globally…",
+			"toProject": "Apply to this project…",
+			"title": {
+				"global": "Apply globally",
+				"project": "Apply to this project",
+				"undo": "Undo"
+			},
+			"changedSince": "This file was changed again after you applied it, so nothing was undone yet. Choose what to restore. The rest stays as it is now.",
+			"reach": {
+				"project": "Affects only the project “{{names}}”.",
+				"everything": "Affects all conversations.",
+				"global": "Affects all projects ({{names}}) and conversations outside projects.",
+				"globalMore": "Affects all {{total}} projects ({{names}} and more) and conversations outside projects.",
+				"orbs": "Running orbs: {{running}}, updated within seconds. Other orbs: {{later}}, updated at their next start.",
+				"restart": "Extensions, hooks and custom tools take effect after the agent restarts."
+			},
+			"hint": {
+				"lines": "- is the current content, + is from the orb. Anything you leave unchecked stays as it is.",
+				"keys": "Compared setting by setting: - is the current value, + is from the orb. Anything you leave unchecked stays as it is.",
+				"append": "The project's AGENTS.md is used together with the global one, so only text added in the orb is appended. The original global text still applies.",
+				"create": "This file does not exist here yet. It will be created.",
+				"delete": "",
+				"undo": "- is the current content, + is from before you applied it. Anything you leave unchecked stays as it is."
+			},
+			"same": "The content here already matches the change from the orb.",
+			"sameUndo": "The content here is already the same as before you applied it.",
+			"useOrb": "Use the version from the orb",
+			"useBefore": "Restore the earlier version",
+			"useDeletion": "Delete",
+			"conflict": "Also changed here",
+			"conflictUndo": "Changed since",
+			"secret": "Contains a secret, something that looks like one, or a placeholder for a hidden secret, so it can't be applied. If you need it, enter it in Settings.",
+			"deletions_one": "{{count}} deletion made in the orb is not listed. Project config can't remove global content. To delete it, apply globally.",
+			"deletions_other": "{{count}} deletions made in the orb are not listed. Project config can't remove global content. To delete them, apply globally.",
+			"extras": "Added together so nothing is missing: {{names}}",
+			"extrasUndo": "Files added when you applied it will also be deleted: {{names}}",
+			"skipped": "These files can't be included and will be missing: {{names}}. They may contain secrets, or they are not text.",
+			"skippedUndo": "These files were changed since and will be kept: {{names}}",
+			"submit_one": "Apply {{count}} change",
+			"submit_other": "Apply {{count}} changes",
+			"submitUndo_one": "Restore {{count}} change",
+			"submitUndo_other": "Restore {{count}} changes",
+			"doneGlobal": "Applied globally",
+			"doneProject": "Applied to the project “{{name}}”",
+			"undo": "Undo",
+			"unavailable": {
+				"service_config": "This file contains addresses and credentials for model or MCP services. Change it in Settings.",
+				"not_supported": "This file can't be part of the config at this level.",
+				"binary": "This is not a text file, so changes can't be compared. You can download the original and upload it in Settings.",
+				"too_large": "This file is too large to compare. You can download the original and edit it in Settings.",
+				"invalid_yaml": "One of the versions is not valid YAML, so settings can't be compared. Edit it in Settings."
+			}
 		}
 	},
 	"orbResize": {
@@ -2697,7 +2752,10 @@
 		"question_dismissed": "This question was already dismissed",
 		"question_withdrawn": "The coordinator withdrew this question",
 		"question_expired": "This question has expired",
-		"question_closed": "This question was closed when its conversation was archived"
+		"question_closed": "This question was closed when its conversation was archived",
+		"config_changed": "The content just changed again, so nothing was written. The latest differences are shown below. Please choose again.",
+		"config_changed_since": "This was changed again after you applied it, so nothing was undone.",
+		"config_has_secret": "The selected content contains a secret or something that looks like one, so nothing was written."
 	},
 	"pair": {
 		"backToApp": "Back to the Oryn app",

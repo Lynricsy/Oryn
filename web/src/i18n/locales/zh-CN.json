@@ -1877,7 +1877,7 @@
 		"count_other": "{{count}} 个文件",
 		"rowHint": "orb 启动时会换上 Oryn 里的全局配置和技能。在 orb 里改过的文件，换之前会先留一份在这里。",
 		"dialogTitle": "orb 里改过的配置",
-		"intro": "这些是 ~/.omp/agent 里的文件。orb 每次启动都换上 Oryn 里的版本；想长期生效，请把内容改到「设置」里的全局配置。",
+		"intro": "这些是 ~/.omp/agent 里的文件。orb 每次启动都换上 Oryn 里的版本；想长期生效，点开文件，把改动应用到全局或本项目。",
 		"empty": "没有留底。",
 		"unsavedInUse": "，orb 里仍在用改过的那份",
 		"unsavedHeld": "，已换成 Oryn 里的版本，原文还在 orb 的 ~/.oryn/config-held 里",
@@ -1911,7 +1911,62 @@
 		"delete": "删除",
 		"deleteConfirm": {
 			"title": "删除 {{path}} 的留底？",
-			"body": "删除后找不回来。orb 里正在用的文件不受影响。"
+			"body": "删除后找不回来。orb 里正在用的文件不受影响。",
+			"bodyApplied": "删除后找不回来，应用过的也不能再撤回。已经写进设置的内容和 orb 里正在用的文件不受影响。"
+		},
+		"apply": {
+			"toGlobal": "应用到全局…",
+			"toProject": "应用到本项目…",
+			"title": {
+				"global": "应用到全局",
+				"project": "应用到本项目",
+				"undo": "撤回"
+			},
+			"changedSince": "应用之后，这个文件又在别处改过，所以没有直接撤回。请选要恢复哪几处，其余保持现在的内容。",
+			"reach": {
+				"project": "只影响项目「{{names}}」。",
+				"everything": "影响所有对话。",
+				"global": "影响全部项目（{{names}}）和不属于项目的对话。",
+				"globalMore": "影响全部 {{total}} 个项目（{{names}} 等）和不属于项目的对话。",
+				"orbs": "正在运行的 {{running}} 个 orb 几秒内更新，另外 {{later}} 个下次启动时更新。",
+				"restart": "扩展、hook 和自定义工具要等 agent 重启才生效。"
+			},
+			"hint": {
+				"lines": "- 是现在的内容，+ 是 orb 里的。没勾的保持现在的内容。",
+				"keys": "逐项设置比较：- 是现在的值，+ 是 orb 里的。没勾的保持现在的值。",
+				"append": "项目的 AGENTS.md 和全局的同时生效，所以只追加 orb 里新增的内容；全局里原来的句子仍然有效。",
+				"create": "这里还没有这个文件，会新建。",
+				"delete": "",
+				"undo": "- 是现在的内容，+ 是应用之前的。没勾的保持现在的内容。"
+			},
+			"same": "这里的内容已经和 orb 里改过的一样。",
+			"sameUndo": "这里的内容已经和应用之前一样。",
+			"useOrb": "用 orb 里的",
+			"useBefore": "恢复成应用之前的",
+			"useDeletion": "删掉",
+			"conflict": "这里也改过",
+			"conflictUndo": "之后又改过",
+			"secret": "里面有密钥、像密钥的内容，或遮挡用的占位符，不能带过去。需要的话，请在设置里手动填写。",
+			"deletions_one": "orb 里还删掉了 {{count}} 处。项目配置去不掉全局的内容，要删请应用到全局。",
+			"deletions_other": "orb 里还删掉了 {{count}} 处。项目配置去不掉全局的内容，要删请应用到全局。",
+			"extras": "会一起放进去，否则不完整：{{names}}",
+			"extrasUndo": "会一起删掉应用时放进去的文件：{{names}}",
+			"skipped": "这些文件带不过去，应用后会缺少它们：{{names}}。里面可能有密钥，或不是文本。",
+			"skippedUndo": "这些文件之后又改过，会留着：{{names}}",
+			"submit_one": "应用 {{count}} 处",
+			"submit_other": "应用 {{count}} 处",
+			"submitUndo_one": "恢复 {{count}} 处",
+			"submitUndo_other": "恢复 {{count}} 处",
+			"doneGlobal": "已应用到全局",
+			"doneProject": "已应用到项目「{{name}}」",
+			"undo": "撤回",
+			"unavailable": {
+				"service_config": "这个文件里是模型或 MCP 服务的地址和凭据，请到设置里修改。",
+				"not_supported": "这个文件不能放进这一层的配置。",
+				"binary": "不是文本文件，不能逐处比较。可以下载原文，在设置里上传。",
+				"too_large": "文件太大，不能逐处比较。可以下载原文，在设置里修改。",
+				"invalid_yaml": "有一份内容不是有效的 YAML，没法逐项比较。请到设置里修改。"
+			}
 		}
 	},
 	"orbResize": {
@@ -2697,7 +2752,10 @@
 		"question_dismissed": "这个问题已经被忽略",
 		"question_withdrawn": "协调者已经撤回这个问题",
 		"question_expired": "这个问题已过期",
-		"question_closed": "对话已归档，这个问题已关闭"
+		"question_closed": "对话已归档，这个问题已关闭",
+		"config_changed": "内容刚刚又变过，什么都没有写入。下面是最新的差异，请重新选择。",
+		"config_changed_since": "应用之后又有人改过，没有撤回。",
+		"config_has_secret": "选中的内容里有密钥或像密钥的内容，没有写入。"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",

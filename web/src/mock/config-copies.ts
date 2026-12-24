@@ -1,6 +1,7 @@
 /**
  * orb 里改过的全局配置的留底（`GET threads/{id}/config-copies` 等）。
  * `localStorage["oryn.mock.configCopies"]`：缺省没有；`"seen"` 已看过；`"unsaved"` 另有没能留底的；其它非空值为刚换过。
+ * 应用到全局或项目只记下结果，不改 mock 里的设置；`config.yml` 有一处冲突、一处密钥，撤回它时会遇到「之后又改过」。
  */
 import type { Schemas } from "../api/client";
 
@@ -50,6 +51,74 @@ function seed(scene: string | null): Map<string, Content> {
 	return out;
 }
 
+const REACH = {
+	global: { projects: ["Oryn", "docs-site"], running: 2, later: 5 },
+	project: { projects: ["Oryn"], running: 1, later: 2 },
+};
+
+function preview(
+	{ copy, text }: Content,
+	target: Schemas["ConfigApplyTarget"],
+): Schemas["ConfigApplyPreview"] {
+	const out: Schemas["ConfigApplyPreview"] = {
+		mode: "create",
+		changes: [],
+		extras: [],
+		skipped: [],
+		deletions: 0,
+		revision: `${copy.id}-${target}`,
+		reach: REACH[target],
+	};
+	if (text === undefined) return { ...out, unavailable: "binary" };
+	if (copy.path === "config.yml")
+		return {
+			...out,
+			mode: "keys",
+			changes: [
+				{
+					current: "compaction:\n  thresholdPercent: 80",
+					next: "compaction:\n  thresholdPercent: 70",
+					conflict: true,
+					secret: false,
+				},
+				{ next: "search:\n  safe: true", conflict: false, secret: false },
+				{
+					next: "search:\n  apiKey: [REDACTED]",
+					conflict: false,
+					secret: true,
+				},
+			],
+			deletions: target === "project" ? 1 : 0,
+		};
+	return {
+		...out,
+		changes: [{ next: text, conflict: false, secret: false }],
+		skipped: copy.path.startsWith("skills/")
+			? [{ path: "skills/release-notes/assets/cover.png", reason: "binary" }]
+			: [],
+	};
+}
+
+const undoPreview = (
+	applied: Schemas["ConfigApplied"],
+): Schemas["ConfigApplyPreview"] => ({
+	mode: "keys",
+	changes: [
+		{
+			current: "compaction:\n  thresholdPercent: 60",
+			next: "compaction:\n  thresholdPercent: 80",
+			conflict: true,
+			secret: false,
+		},
+		{ current: "search:\n  safe: true", conflict: false, secret: false },
+	],
+	extras: [],
+	skipped: [],
+	deletions: 0,
+	revision: applied.id,
+	reach: REACH[applied.target],
+});
+
 export class MockConfigCopies {
 	private readonly byThread = new Map<string, Map<string, Content>>();
 
@@ -73,7 +142,25 @@ export class MockConfigCopies {
 	}
 
 	/** 认得的路径返回应答；不归这里管时返回 null。 */
-	handle(method: string, path: string, url: URL): Response | null {
+	async handle(
+		method: string,
+		path: string,
+		url: URL,
+		body: () => Promise<unknown>,
+	): Promise<Response | null> {
+		const applying =
+			/^threads\/([^/]+)\/config-copies\/([^/]+)\/apply(?:\/([^/]+))?$/.exec(
+				path,
+			);
+		if (applying) {
+			const content = this.of(applying[1] ?? "").get(applying[2] ?? "");
+			return content
+				? this.apply(method, content, applying[3], url, body)
+				: Response.json(
+						{ code: "not_found", message: "config copy not found" },
+						{ status: 404 },
+					);
+		}
 		const match =
 			/^threads\/([^/]+)\/config-copies(?:\/([^/]+)(\/download)?)?$/.exec(path);
 		if (!match) return null;
@@ -119,5 +206,51 @@ export class MockConfigCopies {
 			return new Response(null, { status: 204 });
 		}
 		return Response.json(content);
+	}
+
+	private async apply(
+		method: string,
+		content: Content,
+		applyId: string | undefined,
+		url: URL,
+		body: () => Promise<unknown>,
+	): Promise<Response> {
+		const { copy } = content;
+		if (!applyId) {
+			if (method === "GET")
+				return Response.json(
+					preview(
+						content,
+						url.searchParams.get("target") === "project" ? "project" : "global",
+					),
+				);
+			const { target } = (await body()) as Schemas["ConfigApplyRequest"];
+			const done: Schemas["ConfigApplied"] = {
+				id: `cfa_${Date.now()}`,
+				target,
+				createdAt: Date.now(),
+				...(target === "project" ? { projectName: "Oryn" } : {}),
+			};
+			copy.applied = [done, ...(copy.applied ?? [])];
+			return Response.json(done);
+		}
+		const applied = copy.applied?.find((a) => a.id === applyId);
+		if (!applied)
+			return Response.json(
+				{ code: "not_found", message: "config copy not found" },
+				{ status: 404 },
+			);
+		if (method === "GET") return Response.json(undoPreview(applied));
+		if (method === "DELETE" && copy.path === "config.yml")
+			return Response.json(
+				{
+					code: "config_changed_since",
+					message:
+						"the file was changed after it was applied; nothing was undone",
+				},
+				{ status: 409 },
+			);
+		copy.applied = copy.applied?.filter((a) => a !== applied);
+		return new Response(null, { status: 204 });
 	}
 }
