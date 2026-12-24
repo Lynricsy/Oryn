@@ -6695,6 +6695,27 @@ func (e WithheldAttachmentsSource) Valid() bool {
 	}
 }
 
+// Defines values for WithheldRecallCopy.
+const (
+	RecallCopyClearing WithheldRecallCopy = "clearing"
+	RecallCopyDeleted  WithheldRecallCopy = "deleted"
+	RecallCopyLeft     WithheldRecallCopy = "left"
+)
+
+// Valid indicates whether the value is a known member of the WithheldRecallCopy enum.
+func (e WithheldRecallCopy) Valid() bool {
+	switch e {
+	case RecallCopyClearing:
+		return true
+	case RecallCopyDeleted:
+		return true
+	case RecallCopyLeft:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldRecallStatus.
 const (
 	RecallStatusCopy    WithheldRecallStatus = "copy"
@@ -22994,25 +23015,34 @@ type WithheldChangedError struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息
+// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+// 消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
 type WithheldRecall struct {
-	CreatedAt int64 `json:"createdAt"`
+	// Copy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+	Copy      *WithheldRecallCopy `json:"copy,omitempty"`
+	CreatedAt int64               `json:"createdAt"`
 
 	// Images 没有遮住的图片的文件名
 	Images []string `json:"images"`
-	Key    string   `json:"key"`
+
+	// Inline 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图
+	Inline bool   `json:"inline"`
+	Key    string `json:"key"`
 
 	// Message 正文开头，不含附件块
 	Message string `json:"message"`
 
-	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
+	// Status 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 	Status WithheldRecallStatus `json:"status"`
 
 	// SubagentID 收下它的子 agent；缺省是主 agent
 	SubagentID *string `json:"subagentId,omitempty"`
 }
 
-// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
+// WithheldRecallCopy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+type WithheldRecallCopy string
+
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码

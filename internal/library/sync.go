@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 文件库与 orb 之间的字节搬运（M13 计划 4.3 / 4.4 / 4.6）：
@@ -117,14 +118,14 @@ func (y *Syncer) Run(ctx context.Context) {
 
 // manifest 返回助手可读的全部文件：共享文件，以及属于某个对话的文件（含已上传、尚未随消息发送的）；不可发送的（T28）除外，
 // 宿主上已有的副本随这次同步删掉。
-func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
+func (y *Syncer) manifest(ctx context.Context) (files []File, withheld []string, err error) {
 	all, err := y.lib.List(ctx, Filter{IncludeUnbound: true})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	withheld, err := y.lib.st.Q.ListWithheldLibraryFiles(ctx)
+	withheld, err = y.lib.st.Q.ListWithheldLibraryFiles(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := all[:0]
 	for _, f := range all {
@@ -132,7 +133,7 @@ func (y *Syncer) manifest(ctx context.Context) ([]File, error) {
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out, withheld, nil
 }
 
 // hostSync 是一个宿主的同步状态（Syncer.smu 保护）：请求按编号合并，同一时刻只有一轮在跑。
@@ -213,8 +214,11 @@ func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	if !ok {
 		return nil
 	}
-	files, err := y.manifest(ctx)
+	files, withheld, err := y.manifest(ctx)
 	if err != nil {
+		return err
+	}
+	if err := y.lib.st.Q.ForgetReleasedHostCopies(ctx, orbID); err != nil { // 可以再发的即将写回去
 		return err
 	}
 	byPath := make(map[string]File, len(files))
@@ -227,6 +231,11 @@ func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	var res apigen.LinkCtlLibrarySyncResult
 	if err := ctl.Call(ctx, string(apigen.MethodLibrarySync), params, &res); err != nil {
 		return fmt.Errorf("library.sync: %w", err)
+	}
+	for _, id := range withheld { // 宿主答复之前已经删掉清单以外的
+		if err := y.lib.st.Q.SetHostCopyState(ctx, db.SetHostCopyStateParams{OrbID: orbID, Ref: id, State: 2}); err != nil {
+			return err
+		}
 	}
 	var errs []error
 	for _, p := range res.Missing {

@@ -84,7 +84,7 @@ func (s *Service) dropSteer(p *pendingCmd) {
 	}
 }
 
-// revokeSteered 删掉随插话投递到 orb、之后又打了码的附件副本。orb 不可用时留到下次。
+// revokeSteered 记下已经按打码判定过的插话：结果收起之后不再重新列出。环境里的副本由 clearCopies 删。
 func (s *Service) revokeSteered(ctx context.Context, t *thread) {
 	rows, err := s.st.Q.ListUnrevokedSubagentSteers(ctx, t.id)
 	if err != nil {
@@ -96,11 +96,8 @@ func (s *Service) revokeSteered(ctx context.Context, t *thread) {
 		if err != nil || len(held) == 0 {
 			continue
 		}
-		t.mu.Lock()
-		s.revokeDelivered(t, held) // 环境不在线也记下，连上再删
-		t.mu.Unlock()
 		if err := s.st.Q.MarkSubagentSteerRevoked(ctx, r.Key); err != nil {
-			slog.Warn("threads: 记录插话的副本已删除失败", "thread", t.id, "err", err)
+			slog.Warn("threads: 记录插话已判定失败", "thread", t.id, "err", err)
 		}
 	}
 }
@@ -342,7 +339,7 @@ func (s *Service) steerRequeuedNotice(ctx context.Context, r db.SubagentSteer, h
 }
 
 // CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：restore 为真时正文与没有被禁的附件放回输入框，否则丢弃。
-// 先让 Core 按标识撤掉，它之后就不会再读到；已经读到的（409 steer_read）、还在运行又撤不掉的（409 steer_pending）不动。
+// 先让 Core 按标识撤掉，它之后就不会再读到；已经送达的（409 steer_read）、还在运行又撤不掉的（409 steer_pending）不动。
 func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, key string, restore bool) error {
 	t, err := s.get(ctx, threadID)
 	if err != nil {
@@ -357,7 +354,7 @@ func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, 
 		return err
 	}
 	if r.Outcome == steerTaken {
-		return errf(CodeSteerRead, "the subagent has already read this message")
+		return errf(CodeSteerRead, "this message was already delivered to the subagent")
 	}
 	removed := false
 	if r.Outcome == "" && s.agentOnline(threadID) {
@@ -372,7 +369,7 @@ func (s *Service) CloseSubagentSteer(ctx context.Context, threadID, subagentID, 
 		}
 		if d.Status == steerTaken {
 			s.settleSteer(ctx, t, r, steerTaken, "")
-			return errf(CodeSteerRead, "the subagent has already read this message")
+			return errf(CodeSteerRead, "this message was already delivered to the subagent")
 		}
 		removed = d.Status == steerRemoved
 	}
@@ -417,8 +414,8 @@ func (s *Service) steerNotice(ctx context.Context, r db.SubagentSteer, outcome s
 	}
 	en := s.ownerLanguage(ctx) == apigen.En
 	format := map[string][2]string{
-		steerTaken:       {"子 agent %s 已经读到了没有遮住的图片，收不回来：%s", "Subagent %s has already read the unredacted image; it can't be taken back: %s"},
-		steerUnknown:     {"没有遮住的图片之前发给了子 agent %s，它可能已经读到，无法确认撤回：%s", "The unredacted image was sent to subagent %s earlier. It may have been read already; the withdrawal can't be confirmed: %s"},
+		steerTaken:       {"带着没有遮住的图片的插话已经送达子 agent %s，收不回来：%s", "The message with the unredacted image was already delivered to subagent %s and can't be taken back: %s"},
+		steerUnknown:     {"没有遮住的图片之前随插话发给了子 agent %s，无法确认是否送达，也无法确认撤回：%s", "The unredacted image was sent to subagent %s earlier. Neither its delivery nor its withdrawal can be confirmed: %s"},
 		steerUnsupported: {"没有遮住的图片之前发给了子 agent %s，这台 agent 的版本不能撤回：%s", "The unredacted image was sent to subagent %s earlier. This agent version can't take it back: %s"},
 	}[outcome]
 	if en {
@@ -454,7 +451,7 @@ func (s *Service) recallUnknownNotice(ctx context.Context, message string) strin
 		text = string(r[:80]) + "…"
 	}
 	if s.ownerLanguage(ctx) == apigen.En {
-		return "The agent restarted while a queued message with a redacted image was being taken back. It may or may not have been read, and was not sent again: " + text
+		return "The agent restarted while a queued message with a redacted image was being taken back. Whether it was delivered can't be confirmed, and it was not sent again: " + text
 	}
-	return "正在撤回一条带着打码图片的排队消息时 agent 重启了，无法确认它有没有被读到，也没有重发：" + text
+	return "正在撤回一条带着打码图片的排队消息时 agent 重启了，无法确认它是否送达，也没有重发：" + text
 }

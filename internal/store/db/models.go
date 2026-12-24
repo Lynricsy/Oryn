@@ -979,6 +979,12 @@ type HomeComposerDraft struct {
 	ClearedRev int64  `json:"clearedRev"`
 }
 
+type HostLibraryCopy struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+	State int64  `json:"state"`
+}
+
 type HostToolIntent struct {
 	ID         string  `json:"id"`
 	ThreadID   string  `json:"threadId"`
@@ -1267,6 +1273,15 @@ type Orb struct {
 	ComputerBotID               *string `json:"computerBotId"`
 }
 
+type OrbAttachmentCopy struct {
+	ThreadID    string `json:"threadId"`
+	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
+	Ref         string `json:"ref"`
+	State       int64  `json:"state"`
+	DeliveredAt int64  `json:"deliveredAt"`
+}
+
 type OrbDesktop struct {
 	OrbID              string  `json:"orbId"`
 	Screen             string  `json:"screen"`
@@ -1350,13 +1365,6 @@ type OrbSetupRun struct {
 	LogTail          []byte  `json:"logTail"`
 	Prepared         bool    `json:"prepared"`
 	BaseCommit       *string `json:"baseCommit"`
-}
-
-type OrbWithheldCopy struct {
-	ThreadID  string `json:"threadId"`
-	OrbID     string `json:"orbId"`
-	Ref       string `json:"ref"`
-	CreatedAt int64  `json:"createdAt"`
 }
 
 type Owner struct {

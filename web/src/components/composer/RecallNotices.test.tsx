@@ -23,6 +23,7 @@ const recall = (
 	subagentId,
 	message: `正文 ${key}`,
 	images: ["shot.png"],
+	inline: true,
 	createdAt: 1,
 });
 const record = (recalls: Schemas["WithheldRecall"][]) => ({
@@ -38,7 +39,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("写明哪条消息、哪张图、谁读到了；结果变化时跟着变，不把没确认的说成已撤回", async () => {
+it("写明哪条消息、哪张图、送达了谁；结果变化时跟着变，不把没确认的说成已撤回", async () => {
 	render(<RecallNotices threadId={T} />);
 	expect(screen.queryByTestId("recall-notices")).toBeNull();
 	act(() =>
@@ -106,4 +107,28 @@ it("环境里的副本还没删掉时一直列着、不能收起，不说成空�
 	expect(screen.queryByRole("button")).toBeNull();
 	act(() => applyWithheld(T, record([])));
 	expect(screen.queryByTestId("recall-notices")).toBeNull();
+});
+
+it("消息、原图、环境里的副本分开写：只给了路径、副本删掉了都不说成看过或没看过", () => {
+	render(<RecallNotices threadId={T} />);
+	const rows = (list: Schemas["WithheldRecall"][]) => {
+		act(() => applyWithheld(T, record(list)));
+		return screen.getAllByRole("listitem");
+	};
+	const text = (k: "sentInline" | "sentPath" | "copyDeleted" | "copyLeft") =>
+		i18n.t(`composer.recall.${k}`);
+	const [inline, path, left] = rows([
+		{ ...recall("a", "read"), copy: "deleted" },
+		{ ...recall("b", "read"), inline: false, copy: "left" },
+		{ ...recall("copies", "copy"), message: "", inline: false, copy: "left" },
+	]);
+	expect(inline).toHaveTextContent(text("sentInline"));
+	expect(inline).toHaveTextContent(text("copyDeleted"));
+	expect(path).toHaveTextContent(text("sentPath"));
+	expect(path).not.toHaveTextContent(text("sentInline"));
+	expect(path).toHaveTextContent(text("copyLeft"));
+	expect(left).toHaveTextContent(i18n.t("composer.recall.copyHint"));
+	expect(left).not.toHaveTextContent(text("sentPath"));
+	// 只剩环境里的副本：删掉后自动消失，不能收起
+	expect(screen.getAllByRole("button")).toHaveLength(2);
 });

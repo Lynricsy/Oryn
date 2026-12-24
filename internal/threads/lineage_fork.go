@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -83,11 +84,17 @@ func blockFiles(text string) []string {
 	return out
 }
 
-// dropCopiedAttachments 在复制环境的 fork 的 agent 启动之前，删掉随快照带过来、这个 fork 不能用的附件文件。
-func (s *Service) dropCopiedAttachments(ctx context.Context, forkID, sourceID, sourceOrb, orbID string) {
+// dropCopiedAttachments 在复制环境的 fork 的 agent 启动之前，删掉随快照带过来、这个 fork 不能用的附件文件，以及没有遮住的图：源环境里
+// 打码时可能正断着、冻结着，还没来得及删。
+func (s *Service) dropCopiedAttachments(ctx context.Context, t *thread, sourceID, sourceOrb, orbID string) {
 	if s.attach == nil {
 		return
 	}
+	forkID := t.id
+	if err := s.st.Q.AddCopiedOrbCopies(ctx, db.AddCopiedOrbCopiesParams{ForkID: forkID, OrbID: orbID, SourceOrb: sourceOrb, SourceID: sourceID, DeliveredAt: time.Now().UnixNano()}); err != nil {
+		slog.Error("threads: 登记随环境复制过来的附件失败", "thread", forkID, "err", err)
+	}
+	s.clearCopiesFirst(ctx, t, true)
 	rows, err := s.st.Q.ListUngrantedOnOrb(ctx, db.ListUngrantedOnOrbParams{OrbID: sourceOrb, SourceID: sourceID, ForkID: forkID})
 	if err != nil {
 		slog.Warn("threads: 列出 fork 环境里多出的附件失败", "thread", forkID, "err", err)

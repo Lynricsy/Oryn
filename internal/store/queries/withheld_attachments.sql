@@ -111,23 +111,59 @@ WHERE c.id <> CAST(@id AS TEXT)
 ORDER BY c.far, EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.id AND w.released = 0) DESC, c.created_at DESC, c.id DESC
 LIMIT 1;
 
--- Unredacted copies that could not be deleted from the environment yet.
--- name: AddOrbWithheldCopy :exec
-INSERT INTO orb_withheld_copies (thread_id, orb_id, ref, created_at) VALUES (@thread_id, @orb_id, @ref, @created_at) ON CONFLICT DO NOTHING;
+-- A copy is, or is about to be, on the environment's disk. Recorded before and after writing it.
+-- name: NoteOrbCopy :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (@thread_id, @orb_id, @thread_id, @ref, 0, @delivered_at)
+ON CONFLICT (thread_id, orb_id, dir, ref) DO UPDATE SET state = 0, delivered_at = excluded.delivered_at;
 
--- name: ListOrbWithheldCopies :many
-SELECT c.orb_id, c.ref, c.created_at, CAST(COALESCE(a.name, '') AS TEXT) AS name,
-    CAST(EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0) AS INTEGER) AS withheld
-FROM orb_withheld_copies AS c LEFT JOIN attachments AS a ON a.id = c.ref
-WHERE c.thread_id = @thread_id ORDER BY c.created_at, c.ref;
+-- What a copied environment holds: everything delivered in the source environment, also what was deleted there after the snapshot.
+-- name: AddCopiedOrbCopies :exec
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, delivered_at)
+SELECT CAST(@fork_id AS TEXT), CAST(@orb_id AS TEXT), d.dir, d.ref, CAST(@delivered_at AS INTEGER) FROM (
+    SELECT c.dir, c.ref FROM orb_attachment_copies AS c WHERE c.orb_id = CAST(@source_orb AS TEXT)
+    UNION SELECT t.id, a.id FROM threads AS t
+    JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+    WHERE t.orb_id = CAST(@source_orb AS TEXT) OR t.id = CAST(@source_id AS TEXT)) AS d
+WHERE true ON CONFLICT DO NOTHING;
 
--- Copies still in the environment the conversation runs in, for the owner to see.
--- name: ListLeftCopies :many
-SELECT c.ref, c.created_at, CAST(COALESCE(a.name, '') AS TEXT) AS name
-FROM orb_withheld_copies AS c JOIN threads AS t ON t.id = c.thread_id AND t.orb_id = c.orb_id
+-- Copies that must go: withheld and not deleted yet.
+-- name: ListWithheldOrbCopies :many
+SELECT c.orb_id, c.dir, c.ref, c.delivered_at FROM orb_attachment_copies AS c
+WHERE c.thread_id = @thread_id AND c.state < 2 AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+ORDER BY c.delivered_at, c.ref, c.dir;
+
+-- name: SetOrbCopyState :exec
+UPDATE orb_attachment_copies SET state = @state
+WHERE thread_id = @thread_id AND orb_id = @orb_id AND dir = @dir AND ref = @ref AND delivered_at = @delivered_at;
+
+-- The withheld copies in the environment the conversation runs in, for the owner to see. Library files of other conversations are left out.
+-- name: ListOrbCopyStates :many
+SELECT c.ref, c.state, c.delivered_at, CAST(COALESCE(a.name, '') AS TEXT) AS name
+FROM orb_attachment_copies AS c JOIN threads AS t ON t.id = c.thread_id AND t.orb_id = c.orb_id
 LEFT JOIN attachments AS a ON a.id = c.ref
 WHERE c.thread_id = @thread_id AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
-ORDER BY c.created_at, c.ref;
+UNION ALL
+SELECT f.id, COALESCE(h.state, 0), f.created_at * 1000000, f.name
+FROM threads AS t JOIN assistant_files AS f ON f.thread_id = t.id
+    OR EXISTS (SELECT 1 FROM sent_images AS s, json_each(s.refs) AS r WHERE s.thread_id = t.id AND r.value = f.id)
+LEFT JOIN host_library_copies AS h ON h.orb_id = t.orb_id AND h.ref = f.id
+WHERE t.id = @thread_id AND t.orb_id IS NOT NULL AND t.kind IN ('assistant', 'space')
+AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = f.id AND w.released = 0)
+ORDER BY 3, 1;
 
--- name: DeleteOrbWithheldCopy :exec
-DELETE FROM orb_withheld_copies WHERE thread_id = @thread_id AND orb_id = @orb_id AND ref = @ref;
+-- Library files the coordinator host may still hold although they are withheld.
+-- name: ListWithheldOnHost :many
+SELECT DISTINCT w.ref FROM withheld_attachments AS w WHERE w.released = 0 AND w.ref GLOB 'afl_*'
+AND NOT EXISTS (SELECT 1 FROM host_library_copies AS h WHERE h.orb_id = CAST(@orb_id AS TEXT) AND h.ref = w.ref AND h.state = 2);
+
+-- name: SetHostCopyState :exec
+INSERT INTO host_library_copies (orb_id, ref, state) VALUES (@orb_id, @ref, @state)
+ON CONFLICT (orb_id, ref) DO UPDATE SET state = excluded.state;
+
+-- Files that may be sent again are about to be written back.
+-- name: ForgetReleasedHostCopies :exec
+DELETE FROM host_library_copies WHERE orb_id = @orb_id
+AND NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = host_library_copies.ref AND w.released = 0);
+
+-- name: DeleteCopiesOfDeletedOrbs :exec
+DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted');

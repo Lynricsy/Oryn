@@ -2311,7 +2311,7 @@ paths:
       summary: 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
       description: >-
         先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。
-        已经处理过、不存在 → 404 `steer_not_found`；子 agent 已经读到 → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+        已经处理过、不存在 → 404 `steer_not_found`；已经送达子 agent → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
       parameters:
         - name: restore
           in: query
@@ -21768,18 +21768,26 @@ components:
           items: { $ref: '#/components/schemas/WithheldAttachment' }
     WithheldRecall:
       type: object
-      description: 一条带着没有遮住的图、已经交给 agent 的消息
-      required: [key, status, message, images, createdAt]
+      description: |
+        一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+        消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
+      required: [key, status, message, images, inline, createdAt]
       properties:
         key: { type: string }
         status:
           type: string
           enum: [pending, read, unknown, copy]
           x-enum-varnames: [RecallStatusPending, RecallStatusRead, RecallStatusUnknown, RecallStatusCopy]
-          description: 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
+          description: 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
         subagentId: { type: string, description: 收下它的子 agent；缺省是主 agent }
         message: { type: string, description: 正文开头，不含附件块 }
         images: { type: array, items: { type: string }, description: 没有遮住的图片的文件名 }
+        inline: { type: boolean, description: 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图 }
+        copy:
+          type: string
+          enum: [deleted, clearing, left]
+          x-enum-varnames: [RecallCopyDeleted, RecallCopyClearing, RecallCopyLeft]
+          description: 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
         createdAt: { type: integer, format: int64 }
     SubagentSteer:
       type: object

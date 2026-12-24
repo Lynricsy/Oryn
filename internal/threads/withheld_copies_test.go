@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // orbDisk 扮演环境的磁盘：down 时删除请求送不到。
@@ -46,16 +48,36 @@ func (d *orbDisk) has(id string) bool {
 	return d.files[id]
 }
 
+// leftCopies 是页面上写着「环境里还没删掉」的图。
 func (q queueScene) leftCopies() []string {
 	q.t.Helper()
 	list, err := listRecalls(q.ctx, q.st.Q, q.th.id)
 	require.NoError(q.t, err)
 	for _, r := range list {
-		if r.Status == apigen.RecallStatusCopy {
+		if r.Copy != nil && *r.Copy != apigen.RecallCopyDeleted {
 			return r.Images
 		}
 	}
 	return nil
+}
+
+// restarted 是控制面重启之后同一个线程；还没连上 agent。
+func (q queueScene) restarted() queueScene {
+	q.t.Helper()
+	f := *q.fixture
+	attach, lib := q.s.attach, q.s.lib
+	q.s.Close()
+	f.s = New(q.s.cfg, q.st, q.orbs)
+	q.t.Cleanup(f.s.Close)
+	f.s.SetSink(f.sink)
+	f.s.recallWait = 0
+	f.s.SetAttachments(attach)
+	if lib != nil {
+		f.s.SetLibrary(lib)
+	}
+	th, err := f.s.get(f.ctx, q.th.id)
+	require.NoError(q.t, err)
+	return queueScene{&f, th, q.a, q.replies}
 }
 
 // steered 发出一条带图的插话，图已经投递到环境里；之后删除请求送不到。
@@ -105,16 +127,7 @@ func TestCopyDeletedBeforeAnythingNewAfterReconnect(t *testing.T) {
 			require.Eventually(t, func() bool { return len(q.leftCopies()) == 1 }, 10*time.Second, 5*time.Millisecond, "副本没删掉，要告诉主人")
 			assert.Equal(t, []string{"shot.png"}, q.leftCopies())
 			if restarted {
-				f := *q.fixture
-				q.s.Close()
-				f.s = New(q.s.cfg, q.st, q.orbs)
-				t.Cleanup(f.s.Close)
-				f.s.SetSink(f.sink)
-				f.s.recallWait = 0
-				f.s.SetAttachments(q.s.attach)
-				th, err := f.s.get(f.ctx, q.th.id)
-				require.NoError(t, err)
-				q = queueScene{&f, th, q.a, q.replies}
+				q = q.restarted()
 			}
 			q = q.reconnect(func() {
 				disk.set(false)
@@ -176,7 +189,7 @@ func TestCopyNoLongerNeedsDeleting(t *testing.T) {
 			assert.Equal(t, seen, disk.asked, "不该再发删除请求")
 			disk.mu.Unlock()
 			assert.True(t, disk.has(attShot))
-			assert.Zero(t, q.count(`SELECT COUNT(*) FROM orb_withheld_copies`))
+			assert.Empty(t, q.leftCopies())
 		})
 	}
 }
@@ -194,4 +207,177 @@ func TestSharedFileSteeredElsewhereIsRechecked(t *testing.T) {
 	using, err = f.st.Q.ListThreadsSentRef(f.ctx, libID("s"))
 	require.NoError(t, err)
 	assert.Empty(t, using)
+}
+
+// 已经送达、只给了文件路径、无法确认是否送达的消息，图之后打了码：环境磁盘上那份都要删掉；断线、控制面重启时先删再放行新内容。普通线程
+// 删投递的副本，助手与 Space 对话删协调宿主上的库文件。没打码的图、agent 自己写的文件不动。消息、原图、副本三件事分开写。
+func TestCopyDeletedWhateverBecameOfTheMessage(t *testing.T) {
+	const read, path, unknown = "已送达", "只给了路径", "无法确认"
+	const made = "agent-made.png"
+	for _, kind := range []string{KindWork, KindAssistant, KindSpace} {
+		for _, fate := range []string{read, path, unknown} {
+			for _, when := range []string{"在线", "断线", "控制面重启"} {
+				t.Run(kind+"/"+fate+"/"+when, func(t *testing.T) {
+					q := newQueueScene(t)
+					shot, cat, key := attShot, attCat, "orynAttachments"
+					if kind != KindWork {
+						shot, cat, key = aflShot, aflCat, "orynFiles"
+					}
+					disk := &orbDisk{files: map[string]bool{shot: true, cat: true, made: true}}
+					q.s.attach.(*stubAttachments).revoke = disk.revoke
+					if kind != KindWork {
+						q.s.SetLibrary(&pathLibrary{q: q.st.Q, disk: disk})
+						q.exec(`UPDATE threads SET kind = ? WHERE id = ?`, kind, q.th.id)
+						for _, id := range []string{aflShot, aflCat} {
+							require.NoError(t, q.st.Q.InsertAssistantFile(q.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 3, Sha256: id, Scope: "conversation", ThreadID: &q.th.id, Source: "upload", CreatedAt: 1}))
+						}
+					}
+					q.th.mu.Lock()
+					q.th.kind = kind
+					q.th.settled = false
+					q.th.turnCore, q.th.turn = true, activeTurn{id: "A", core: true}
+					q.th.mu.Unlock()
+
+					frame := map[string]any{"type": "steer", "message": "look", key: []string{shot, cat}}
+					var images []any
+					if fate != path {
+						images = []any{map[string]string{"type": "image", "mimeType": "image/png", "data": b64("shot"), "orynRef": shot}}
+						frame["images"] = images
+					}
+					b, _ := json.Marshal(frame)
+					require.NoError(t, q.s.Command(q.ctx, q.th.id, b, func(b json.RawMessage) { q.replies <- b }))
+					m := q.recv()
+					q.answer(m, nil)
+					<-q.replies
+					event := func(v any) {
+						b, _ := json.Marshal(v)
+						q.s.onFrame(q.ctx, q.th, q.th.orbID, b)
+					}
+					if fate != unknown {
+						content := append([]any{map[string]any{"type": "text", "text": m.Message}}, images...)
+						event(map[string]any{"type": "message_start", "message": map[string]any{"role": "user", "content": content, "timestamp": 1}})
+					}
+					redact := func() {
+						_, err := q.setWithheld(q.th.id, false, []string{shot}, []string{"m1"})
+						require.NoError(t, err)
+					}
+					if when == "在线" {
+						redact()
+						require.Eventually(t, func() bool { return !disk.has(shot) }, 10*time.Second, time.Millisecond, "没有遮住的图还在环境的磁盘上")
+					} else {
+						disk.set(true)
+						q.th.mu.Lock()
+						q.th.agent = nil
+						q.th.mu.Unlock()
+						redact()
+						require.Eventually(t, func() bool { return len(q.leftCopies()) == 1 }, 10*time.Second, time.Millisecond, "还没删掉，要告诉主人")
+						require.True(t, disk.has(shot))
+						if when == "控制面重启" {
+							q = q.restarted()
+						}
+						q = q.reconnect(func() {
+							disk.set(false)
+							q.th.mu.Lock()
+							defer q.th.mu.Unlock()
+							require.NoError(t, q.s.enqueueLocked(q.th, []byte(`{"type":"abort_retry"}`), &pendingCmd{cmdType: "abort_retry"}))
+						})
+						for m := q.recv(); m.Type != "abort_retry"; m = q.recv() {
+							if m.Type == "get_queue" {
+								q.answer(m, map[string]any{"steering": []any{}, "followUp": []any{}})
+							}
+						}
+						assert.False(t, disk.has(shot), "放行新内容时，没有遮住的图还在环境的磁盘上")
+					}
+					if fate == unknown {
+						event(map[string]any{"type": "session_settled"})
+					}
+					require.Eventually(t, func() bool { return len(q.leftCopies()) == 0 }, 10*time.Second, time.Millisecond)
+					assert.True(t, disk.has(cat) && disk.has(made), "误删了别的文件")
+					list, err := listRecalls(q.ctx, q.st.Q, q.th.id)
+					require.NoError(t, err)
+					require.Len(t, list, 1)
+					assert.Equal(t, map[string]string{read: recallRead, path: recallRead, unknown: recallUnknown}[fate], string(list[0].Status))
+					assert.Equal(t, fate != path, list[0].Inline)
+					require.NotNil(t, list[0].Copy)
+					assert.Equal(t, apigen.RecallCopyDeleted, *list[0].Copy)
+				})
+			}
+		}
+	}
+}
+
+// 副本删掉之后主人确认可以发送：再发时重新投递，不再被删；又打一次码则再删。
+func TestCopyReturnsAfterConfirm(t *testing.T) {
+	q := newQueueScene(t)
+	disk := &orbDisk{files: map[string]bool{}}
+	stub := q.s.attach.(*stubAttachments)
+	stub.revoke = disk.revoke
+	deliver := stub.deliver
+	stub.deliver = func(ctx context.Context, ids []string) ([]DeliveredAttachment, error) {
+		disk.mu.Lock()
+		for _, id := range ids {
+			disk.files[id] = true
+		}
+		disk.mu.Unlock()
+		return deliver(ctx, ids)
+	}
+	frame := func() {
+		b, _ := json.Marshal(map[string]any{"type": "steer", "message": "look", "orynAttachments": []string{attShot}})
+		require.NoError(t, q.s.Command(q.ctx, q.th.id, b, func(b json.RawMessage) { q.replies <- b }))
+		for {
+			m := q.recv()
+			if m.Type == "get_queue" {
+				q.answer(m, map[string]any{"steering": []any{}, "followUp": []any{}})
+				continue
+			}
+			q.answer(m, nil)
+			break
+		}
+		<-q.replies
+	}
+	frame()
+	require.True(t, disk.has(attShot))
+	_, err := q.setWithheld(q.th.id, false, []string{attShot}, []string{"m1"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return !disk.has(attShot) }, 10*time.Second, time.Millisecond)
+	q.exec(`UPDATE withheld_attachments SET released = 1`)
+	frame()
+	assert.False(t, q.s.clearCopies(q.ctx, q.th))
+	assert.True(t, disk.has(attShot), "确认之后重新投递的那份被删了")
+	_, err = q.setWithheld(q.th.id, false, []string{attShot}, []string{"m2"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return !disk.has(attShot) }, 10*time.Second, time.Millisecond, "又打了码，重新投递的那份要再删")
+}
+
+// 助手与 Space 对话共用协调宿主上的同一份库文件：A 里打码时宿主正断着、没删掉，主人随后在 B 里确认可以发送；A 重新就绪时不能再删，
+// B 还要用它。之后又打码才删。
+func TestSharedHostFileKeptOnceConfirmedElsewhere(t *testing.T) {
+	q := newQueueScene(t)
+	disk := &orbDisk{down: true, files: map[string]bool{aflShot: true, aflCat: true}}
+	q.s.SetLibrary(&pathLibrary{q: q.st.Q, disk: disk})
+	a, b := q.coordThread(q.th.orbID, KindAssistant, StateIdle), q.coordThread(q.th.orbID, KindSpace, StateIdle)
+	for _, id := range []string{aflShot, aflCat} {
+		require.NoError(t, q.st.Q.InsertAssistantFile(q.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 3, Sha256: id, Scope: "shared", Source: "upload", CreatedAt: 1}))
+	}
+	mark := func(m string) {
+		_, err := q.setWithheld(a.id, false, []string{aflShot}, []string{m})
+		require.NoError(t, err)
+	}
+	mark("m1")
+	require.True(t, q.s.clearCopies(q.ctx, a))
+	require.True(t, disk.has(aflShot))
+
+	seen := q.composer(b.id).Withheld
+	require.NotEmpty(t, seen.Items, "B 看得到这张图不可发送，才能确认")
+	_, err := q.s.SetWithheld(q.ctx, b.id, WithheldInput{Refs: []string{aflShot}, Marks: []string{"m1"}, SeenRev: seen.Rev, Device: "devB", Release: true})
+	require.NoError(t, err)
+	disk.set(false)
+	for _, th := range []*thread{a, b} {
+		assert.False(t, q.s.clearCopies(q.ctx, th))
+	}
+	assert.True(t, disk.has(aflShot), "B 里已经确认可以发送，不能删")
+
+	mark("m2")
+	require.Eventually(t, func() bool { return !disk.has(aflShot) }, 10*time.Second, time.Millisecond)
+	assert.True(t, disk.has(aflCat))
 }

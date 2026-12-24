@@ -533,7 +533,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		}
 		t.mu.Unlock()
 		if srcOrb != orbID { // 与源线程同一台 orb（共用环境的回退路径）时那些文件是源线程自己的
-			s.dropCopiedAttachments(ctx, t.id, copyFrom, srcOrb, orbID)
+			s.dropCopiedAttachments(ctx, t, copyFrom, srcOrb, orbID)
 		}
 		t.mu.Lock()
 		t.copyFrom = ""
@@ -2677,8 +2677,17 @@ func (s *Service) deliverAttachments(ctx context.Context, t *thread, ids []strin
 	orbID := t.orbID
 	t.mu.Unlock()
 	// 投递时限由实现按附件总字节决定（见 Attachments.Deliver）
+	if err := s.noteCopies(t.id, orbID, ids); err != nil {
+		return "", err
+	}
 	d, err := s.attach.Deliver(ctx, orbID, t.id, ids)
-	if err != nil {
+	if nerr := s.noteCopies(t.id, orbID, ids); nerr != nil {
+		return "", nerr
+	}
+	if err != nil { // 可能写了几个才失败，期间又打了码
+		t.mu.Lock()
+		s.clearCopiesLocked(t)
+		t.mu.Unlock()
 		return "", err
 	}
 	return attachmentBlock(d), nil

@@ -118,7 +118,7 @@ func (q *Queries) InsertSentImages(ctx context.Context, arg InsertSentImagesPara
 }
 
 const listRecallImages = `-- name: ListRecallImages :many
-SELECT s.key, s.agent, s.message, s.outcome, s.created_at, CAST(COALESCE(a.name, f.name, '') AS TEXT) AS name
+SELECT s.key, s.agent, s.message, s.outcome, s.created_at, s.image_refs, CAST(r.value AS TEXT) AS ref, CAST(COALESCE(a.name, f.name, '') AS TEXT) AS name
 FROM sent_images AS s
 JOIN json_each(s.refs) AS r
 LEFT JOIN attachments AS a ON a.id = r.value
@@ -134,6 +134,8 @@ type ListRecallImagesRow struct {
 	Message   string `json:"message"`
 	Outcome   string `json:"outcome"`
 	CreatedAt int64  `json:"createdAt"`
+	ImageRefs string `json:"imageRefs"`
+	Ref       string `json:"ref"`
 	Name      string `json:"name"`
 }
 
@@ -153,6 +155,8 @@ func (q *Queries) ListRecallImages(ctx context.Context, threadID string) ([]List
 			&i.Message,
 			&i.Outcome,
 			&i.CreatedAt,
+			&i.ImageRefs,
+			&i.Ref,
 			&i.Name,
 		); err != nil {
 			return nil, err
@@ -213,6 +217,7 @@ func (q *Queries) ListSentImages(ctx context.Context, threadID string) ([]SentIm
 const listThreadsSentRef = `-- name: ListThreadsSentRef :many
 SELECT i.thread_id FROM sent_images AS i, json_each(i.refs) AS r WHERE r.value = CAST(?1 AS TEXT)
 UNION SELECT s.thread_id FROM subagent_steers AS s, json_each(s.refs) AS q WHERE q.value = CAST(?1 AS TEXT) AND s.outcome IN ('', 'removed')
+UNION SELECT c.thread_id FROM orb_attachment_copies AS c WHERE c.ref = CAST(?1 AS TEXT) AND c.state < 2
 `
 
 // Threads whose agent or subagent took a message with this file and whose outcome is not settled yet (a library file is used by many).

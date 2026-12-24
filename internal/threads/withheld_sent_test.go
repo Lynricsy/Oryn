@@ -44,7 +44,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 func newSim(t *testing.T, kind string) *simCore {
 	q := newQueueScene(t)
 	q.s.recallWait = 50 * time.Millisecond
-	q.s.SetLibrary(&pathLibrary{})
+	q.s.SetLibrary(&pathLibrary{q: q.st.Q})
 	_, err := q.st.DB.Exec("UPDATE threads SET kind = ? WHERE id = ?", kind, q.th.id)
 	require.NoError(t, err)
 	for _, id := range []string{aflShot, aflCat} {
@@ -253,7 +253,7 @@ func (c *simCore) restart() {
 	c.q.t.Cleanup(f.s.Close)
 	f.s.SetSink(f.sink)
 	f.s.recallWait = 50 * time.Millisecond
-	f.s.SetLibrary(&pathLibrary{})
+	f.s.SetLibrary(&pathLibrary{q: f.st.Q})
 	f.s.SetAttachments(old.s.attach)
 	th, err := f.s.get(f.ctx, old.th.id)
 	require.NoError(c.q.t, err)

@@ -307,7 +307,7 @@ func (s *Service) judgeSentLocked(ctx context.Context, t *thread, over bool) {
 	for _, r := range steers { // 给子 agent 的按标识撤回（见 withheld_subagent.go），结果由 settleSteer 更新
 		if refs, next := steerRefs(r), steerRecall(r.Outcome); next != "" && slices.ContainsFunc(refs, isHeld) {
 			n, err := s.st.Q.InsertSentImages(ctx, db.InsertSentImagesParams{Key: r.Key, ThreadID: t.id, Agent: r.SubagentID, Proc: t.rxProc,
-				Message: messagePreview(r.Message), Refs: r.Refs, ImageRefs: "[]", Outcome: next, CreatedAt: r.CreatedAt})
+				Message: messagePreview(r.Message), Refs: r.Refs, ImageRefs: r.ImageRefs, Outcome: next, CreatedAt: r.CreatedAt})
 			if err != nil {
 				slog.Warn("threads: 记录要撤回的插话失败", "thread", t.id, "err", err)
 			}
@@ -378,7 +378,7 @@ func (s *Service) awaitRecall(ctx context.Context, threadID string) []apigen.Wit
 		if err != nil {
 			break
 		}
-		if left, err := s.st.Q.ListLeftCopies(ctx, threadID); err != nil || n == 0 && len(left) == 0 {
+		if left, err := s.st.Q.ListWithheldOrbCopies(ctx, threadID); err != nil || n == 0 && len(left) == 0 {
 			break
 		}
 		s.mu.Lock()
@@ -408,10 +408,18 @@ func (s *Service) awaitRecall(ctx context.Context, threadID string) []apigen.Wit
 	return out
 }
 
-// listRecalls 列出没遮的图正在撤回、已被读到、无法确认的消息。打码撤销或确认之后不再列出。
+// listRecalls 列出没遮的图正在撤回、已经送达、无法确认的消息，以及环境里还没删掉的副本。打码撤销或确认之后不再列出。
 func listRecalls(ctx context.Context, q *db.Queries, threadID string) ([]apigen.WithheldRecall, error) {
 	out := []apigen.WithheldRecall{}
 	rows, err := q.ListRecallImages(ctx, threadID)
+	if err != nil {
+		return out, err
+	}
+	copies, err := q.ListOrbCopyStates(ctx, threadID)
+	if err != nil {
+		return out, err
+	}
+	states, told := copyStates(copies), map[string]bool{}
 	for _, r := range rows {
 		if n := len(out); n == 0 || out[n-1].Key != r.Key {
 			v := apigen.WithheldRecall{Key: r.Key, Status: apigen.WithheldRecallStatus(r.Outcome), Message: messagePreview(r.Message), Images: []string{}, CreatedAt: r.CreatedAt}
@@ -420,18 +428,41 @@ func listRecalls(ctx context.Context, q *db.Queries, threadID string) ([]apigen.
 			}
 			out = append(out, v)
 		}
-		if v := &out[len(out)-1]; r.Name != "" && !slices.Contains(v.Images, r.Name) {
+		v := &out[len(out)-1]
+		if r.Name != "" && !slices.Contains(v.Images, r.Name) {
 			v.Images = append(v.Images, r.Name)
 		}
+		var inline []string
+		_ = json.Unmarshal([]byte(r.ImageRefs), &inline)
+		// 有认不出是哪个附件的内联图时，当作它就是那张
+		v.Inline = v.Inline || slices.Contains(inline, r.Ref) || slices.Contains(inline, "")
+		if c := states[r.Ref]; c != "" {
+			if v.Copy != nil {
+				c = worseCopy(*v.Copy, c)
+			}
+			v.Copy = &c
+			told[r.Ref] = true
+		}
 	}
-	if err != nil {
-		return out, err
+	var rest *apigen.WithheldRecall // 没有哪条消息可以写上的：早就读完了的、主人已经收起的
+	for _, r := range copies {
+		c := states[r.Ref]
+		if told[r.Ref] || c == apigen.RecallCopyDeleted {
+			continue
+		}
+		if rest == nil {
+			rest = &apigen.WithheldRecall{Key: recallCopies, Status: apigen.RecallStatusCopy, Images: []string{}, CreatedAt: r.DeliveredAt / 1e6, Copy: &c}
+		}
+		c = worseCopy(*rest.Copy, c)
+		rest.Copy = &c
+		if r.Name != "" && !slices.Contains(rest.Images, r.Name) {
+			rest.Images = append(rest.Images, r.Name)
+		}
 	}
-	left, err := leftCopies(ctx, q, threadID)
-	if left != nil {
-		out = append(out, *left)
+	if rest != nil {
+		out = append(out, *rest)
 	}
-	return out, err
+	return out, nil
 }
 
 // DismissRecall 收起一条主人已经看过的撤回结果，清掉留着的正文。

@@ -1,7 +1,7 @@
 -- +goose Up
 -- 打码之后撤回子 agent 还没读到的插话（T28）。key 就是交给 Core 的 orynMessageId：全局唯一，不复用。
 -- outcome：空 = 还没问过 Core；removed = 撤回了，还没补发完；resent = 去掉不可发送的图后由 resend_key 那条替代；
--- returned = 原来的会话已经不在，放回了输入框；taken = 模型已经读到；unknown = 可能读到了，无法确认；unsupported = Core 不支持撤回；
+-- returned = 原来的会话已经不在，放回了输入框；taken = 已经送达，收不回来；unknown = 无法确认是否送达；unsupported = Core 不支持撤回；
 -- discarded = 子 agent 没读到就结束了，主人丢弃了它。
 ALTER TABLE subagent_steers ADD COLUMN outcome TEXT NOT NULL DEFAULT '';
 ALTER TABLE subagent_steers ADD COLUMN image_refs TEXT NOT NULL DEFAULT '[]'; -- 内联图片依次的来源
@@ -82,18 +82,36 @@ BEGIN
 END;
 -- +goose StatementEnd
 
--- 环境里还没删掉的、没有遮住的附件副本：断线时删不了，留到连上再删，删成功才去掉这一行。
-CREATE TABLE orb_withheld_copies (
-    thread_id  TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-    orb_id     TEXT    NOT NULL REFERENCES orbs (id) ON DELETE CASCADE,
-    ref        TEXT    NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (thread_id, orb_id, ref)
+-- 投递到环境磁盘上的附件副本。附件变成不可发送之后要删掉，断线时删不了，留到连上再删（threads/withheld_copies.go）。
+CREATE TABLE orb_attachment_copies (
+    thread_id    TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    orb_id       TEXT    NOT NULL REFERENCES orbs (id) ON DELETE CASCADE,
+    dir          TEXT    NOT NULL, -- 在哪个线程的附件目录里；随环境复制过来的在原来那个线程的
+    ref          TEXT    NOT NULL,
+    state        INTEGER NOT NULL DEFAULT 0 CHECK (state IN (0, 1, 2)), -- 0 在磁盘上，1 删过、没删掉，2 已经删掉
+    delivered_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, orb_id, dir, ref)
 );
-CREATE INDEX orb_withheld_copies_orb ON orb_withheld_copies (orb_id);
+-- 协调宿主的文件库目录里不可发送的文件：所有助手与 Space 对话共用一份，同步成功才算删掉
+CREATE INDEX orb_attachment_copies_ref ON orb_attachment_copies (ref);
+CREATE TABLE host_library_copies (
+    orb_id TEXT    NOT NULL REFERENCES orbs (id) ON DELETE CASCADE,
+    ref    TEXT    NOT NULL,
+    state  INTEGER NOT NULL CHECK (state IN (1, 2)),
+    PRIMARY KEY (orb_id, ref)
+);
+CREATE INDEX orb_attachment_copies_orb ON orb_attachment_copies (orb_id);
+-- 升级前投递的没有登记：绑定到线程的附件都当作投递过
+INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, delivered_at)
+SELECT t.id, t.orb_id, t.id, a.id, a.created_at FROM threads AS t JOIN orbs AS o ON o.id = t.orb_id AND o.state <> 'deleted'
+JOIN attachments AS a ON a.thread_id = t.id OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = t.id)
+UNION
+SELECT t.id, t.orb_id, a.thread_id, a.id, a.created_at FROM threads AS t JOIN orbs AS o ON o.id = t.orb_id AND o.state <> 'deleted'
+JOIN attachment_grants AS g ON g.thread_id = t.id JOIN attachments AS a ON a.id = g.attachment_id AND a.thread_id IS NOT NULL;
 
 -- +goose Down
-DROP TABLE orb_withheld_copies;
+DROP TABLE host_library_copies;
+DROP TABLE orb_attachment_copies;
 DROP TRIGGER library_marks_outlive_thread;
 DROP TRIGGER fork_marks_handover;
 

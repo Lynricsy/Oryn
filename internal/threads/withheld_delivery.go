@@ -369,7 +369,7 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	}
 	held, err := s.st.Q.ListWithheldAmong(ctx, refs)
 	if err != nil || len(held) > 0 {
-		s.revokeDelivered(t, held)
+		s.clearCopiesLocked(t) // 附件已经投递过去了
 		if p != nil && !p.unattended {
 			if err == nil {
 				err = attachmentRefsError(CodeAttachmentWithheld, "not sent: an image in this message was redacted before it reached the agent", held)
@@ -406,7 +406,7 @@ func (s *Service) warnOwner(threadID, note string) {
 }
 
 // recallWithheld 在不可发送记录变化之后，撤回线程的 agent 已经收下、模型还没读到的消息：去掉不可发送的附件，其余重新排队。
-// 模型已经读到的收不回来。
+// 已经送达的收不回来。
 func (s *Service) recallWithheld(threadID string) {
 	if threadID == HomeComposerID {
 		return
@@ -420,8 +420,10 @@ func (s *Service) recallWithheld(threadID string) {
 			return
 		}
 		if len(rows) == 0 {
-			if steers, err := s.st.Q.ListUnrevokedSubagentSteers(context.Background(), threadID); err != nil || len(steers) == 0 {
-				return // 没有 agent 或子 agent 收下过的消息
+			steers, serr := s.st.Q.ListUnrevokedSubagentSteers(context.Background(), threadID)
+			copies, cerr := s.st.Q.ListWithheldOrbCopies(context.Background(), threadID)
+			if serr != nil || cerr != nil || len(steers)+len(copies) == 0 {
+				return // 没有 agent 或子 agent 收下过的消息，环境里也没有要删的文件
 			}
 		}
 		if t, err = s.get(context.Background(), threadID); err != nil {
@@ -432,6 +434,7 @@ func (s *Service) recallWithheld(threadID string) {
 	t.mu.Lock()
 	// 登记已经提交、又拿到了 t.mu：更早通过检查的消息都已落盘，之后的都看得到登记
 	s.judgeSentLocked(context.Background(), t, false)
+	s.clearCopiesLocked(t)
 	ready := t.agentReady() && s.orbState(t.orbID) == orbStateReady
 	pending := ready
 	// 给子 agent 的不在主会话的队列里
@@ -466,7 +469,7 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 	if t.recalling {
 		return true // 换了流：正在进行的那次会对着新的再来一遍
 	}
-	if !s.hasRedactions(ctx, t.id) {
+	if !s.hasRedactions(ctx, t.id) && !s.copiesLeft(ctx, t) {
 		return false
 	}
 	t.recalling = s.go_(func(ctx context.Context) {
@@ -481,7 +484,7 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 			s.recallSteers(cctx, t)
 			cancel()
 			t.recallMu.Unlock()
-			s.clearCopiesFirst(ctx, t) // 撤回更急：删得慢时不让模型先读走排着的消息
+			s.clearCopiesFirst(ctx, t, false) // 撤回更急：删得慢时不让模型先读走排着的消息
 			t.mu.Lock()
 			if done = t.agent == agent || !t.agentReady(); done {
 				t.recalling = false
@@ -500,9 +503,6 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 func (s *Service) hasRedactions(ctx context.Context, threadID string) bool {
 	marks, err := s.st.Q.ListWithheldMarks(ctx, threadID)
 	if err != nil || len(marks) > 0 {
-		return true
-	}
-	if copies, err := s.st.Q.ListOrbWithheldCopies(ctx, threadID); err != nil || len(copies) > 0 {
 		return true
 	}
 	rows, err := s.st.Q.ListRecalledMessages(ctx, threadID)
@@ -664,7 +664,6 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s.revokeDelivered(t, mine)
 	s.warnOwner(t.id, note)
 	s.resendRecalledLocked(ctx, t, rec, key, out, p)
 }

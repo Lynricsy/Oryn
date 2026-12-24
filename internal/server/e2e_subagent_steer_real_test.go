@@ -1123,7 +1123,7 @@ func TestE2EWithheldCopyLeftInOrbRealOmp(t *testing.T) {
 				var d apigen.ComposerDraft
 				r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
 				for _, v := range d.Withheld.Recalls {
-					if v.Status == apigen.RecallStatusCopy {
+					if v.Copy != nil && *v.Copy != apigen.RecallCopyDeleted {
 						images = append(images, v.Images...)
 					}
 				}
@@ -1139,5 +1139,45 @@ func TestE2EWithheldCopyLeftInOrbRealOmp(t *testing.T) {
 			assert.True(t, onDisk("green"))
 			assert.Empty(t, left())
 		})
+	}
+}
+
+// 主会话已经读走、或只给了文件路径的消息，图之后打了码：环境里那份删掉，在线与控制面刚重启都一样；agent 按旧路径打不开，回合照常
+// 继续；没打码的图不动。
+func TestE2EWithheldCopyAfterDeliveredRealOmp(t *testing.T) {
+	for _, form := range []string{"内联", "只给路径"} {
+		for _, when := range []string{"在线", "控制面重启"} {
+			t.Run(form+"/"+when, func(t *testing.T) {
+				r := newSteerRig(t, "main")
+				frame := map[string]any{"type": "steer", "message": "look.", "orynAttachments": []string{r.att["red"], r.att["green"]}}
+				if form == "内联" {
+					frame["images"] = []any{map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(swatch("red")), "orynRef": r.att["red"]}}
+				}
+				got := r.cmd(frame)
+				require.Equal(t, true, got["success"], "%v", got)
+				r.read("main", "look.", "look.")
+				onDisk := func(hue string) bool {
+					_, err := os.Stat(filepath.Join(r.drv.HomeDir(r.orb), ".oryn", "attachments", r.id, r.att[hue]))
+					return err == nil
+				}
+				require.True(t, onDisk("red") && onDisk("green"))
+				if when == "控制面重启" {
+					r.restart()
+				}
+				r.redact()
+				require.Eventually(t, func() bool { return !onDisk("red") }, 30*time.Second, 20*time.Millisecond, "没有遮住的图还在环境的磁盘上")
+				assert.True(t, onDisk("green"))
+				got = r.cmd(map[string]any{"type": "steer", "message": "next."})
+				require.Equal(t, true, got["success"], "%v", got)
+				var d apigen.ComposerDraft
+				r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+				for _, v := range d.Withheld.Recalls {
+					assert.Equal(t, form == "内联", v.Inline, "%+v", v)
+					if assert.NotNil(t, v.Copy) {
+						assert.Equal(t, apigen.RecallCopyDeleted, *v.Copy)
+					}
+				}
+			})
+		}
 	}
 }

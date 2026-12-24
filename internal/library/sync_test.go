@@ -22,6 +22,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 const hostOrb = "orb-coord"
@@ -305,4 +306,55 @@ func TestSyncCoalescesPerHost(t *testing.T) {
 	}
 	assert.EqualValues(t, 2, runs.Load(), "第一轮 + 合并后的一轮")
 	assert.EqualValues(t, 1, maxInFlight.Load(), "同一宿主同一时刻只有一轮")
+}
+
+// 不可发送的库文件从宿主上删掉之后才算删掉：宿主没连上时同步不报错，也不能记成已删除；主人确认之后写回去，再打码要再删。
+func TestWithheldFileLeavesHost(t *testing.T) {
+	ctx := context.Background()
+	s, st, _, _ := newSvc(t)
+	mkThread(t, st, "T-1")
+	host, home := startHost(t)
+	y := NewSyncer(s, host)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		_, err := st.DB.Exec(q, args...)
+		require.NoError(t, err)
+	}
+	exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('local', 'local', 'h', 1)`)
+	require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: hostOrb, Type: "small", State: "ready", CreatedAt: 1, ProviderID: "local"}))
+	shot, err := s.Put(ctx, PutParams{Name: "shot.png", ThreadID: "T-1", Source: SourceUpload, R: strings.NewReader("shot")})
+	require.NoError(t, err)
+	cat, err := s.Put(ctx, PutParams{Name: "shot.png", ThreadID: "T-1", Source: SourceUpload, R: strings.NewReader("cat")})
+	require.NoError(t, err)
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	require.Len(t, hostFiles(t, home), 2)
+
+	left := func() []string {
+		refs, err := st.Q.ListWithheldOnHost(ctx, hostOrb)
+		require.NoError(t, err)
+		return refs
+	}
+	exec(`INSERT INTO withheld_attachments (scope, thread_id, ref, mark, rev, created_at, updated_at) VALUES ('T-1', 'T-1', ?, 'm1', 1, 1, 1)`, shot.ID)
+	host.mu.Lock()
+	ctl, feats := host.ctl, host.feats
+	host.ctl, host.feats = nil, nil
+	host.mu.Unlock()
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Equal(t, []string{shot.ID}, left(), "没连上，文件还在宿主上")
+	require.Len(t, hostFiles(t, home), 2)
+
+	host.mu.Lock()
+	host.ctl, host.feats = ctl, feats
+	host.mu.Unlock()
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Empty(t, left())
+	assert.Equal(t, map[string]string{SandboxPath(cat): "cat"}, hostFiles(t, home))
+
+	exec(`UPDATE withheld_attachments SET released = 1`)
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Len(t, hostFiles(t, home), 2, "确认之后写回去")
+	exec(`UPDATE withheld_attachments SET released = 0`)
+	assert.Equal(t, []string{shot.ID}, left(), "上一次的删除不能算数")
+	require.NoError(t, y.Sync(ctx, hostOrb))
+	assert.Equal(t, map[string]string{SandboxPath(cat): "cat"}, hostFiles(t, home))
 }

@@ -1,11 +1,14 @@
 package threads
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
@@ -144,12 +147,61 @@ func TestForkDropsCopiedAttachments(t *testing.T) {
 	elsewhere := src.scene()
 	elsewhere.upload("e", "e.png")
 	fork := src.fork("m1")
+	// a 之后打了码，源环境里那份还没删掉：快照里也有。头一次删除失败，接着重试
+	src.redact("a-hidden", "a", "m1")
+	ft, err := src.s.get(src.ctx, fork.scope)
+	require.NoError(t, err)
+	orb := src.orb("ready")
+	src.exec(`UPDATE threads SET orb_id = ? WHERE id = ?`, orb, fork.scope)
+	ft.mu.Lock()
+	ft.orbID = orb
+	ft.mu.Unlock()
 	got := map[string][]string{}
+	failed := false
 	src.s.SetAttachments(&stubAttachments{revoke: func(orbID, threadID string, ids []string) error {
-		assert.Equal(t, "orb-new", orbID)
-		got[threadID] = ids
+		assert.Equal(t, orb, orbID)
+		if !failed {
+			failed = true
+			return errors.New("link lost")
+		}
+		got[threadID] = append(got[threadID], ids...)
 		return nil
 	}})
-	src.s.dropCopiedAttachments(src.ctx, fork.scope, src.scope, th.orbID, "orb-new")
-	assert.Equal(t, map[string][]string{src.scope: {attID("later")}, neighbour.scope: {attID("n")}}, got)
+	src.s.dropCopiedAttachments(src.ctx, ft, src.scope, th.orbID, orb)
+	assert.Equal(t, []string{attID("n")}, got[neighbour.scope])
+	assert.ElementsMatch(t, []string{attID("a"), attID("later"), attID("a-hidden")}, got[src.scope])
+	assert.Zero(t, src.count(`SELECT COUNT(*) FROM orb_attachment_copies WHERE state = 1`))
+}
+
+// 分支继承来的图可能在两处：分支自己投递的，和随环境复制过来、放在原线程目录里的。打码后两处都删。
+func TestForkRevokesBothCopies(t *testing.T) {
+	src := newFixture(t, Config{}).scene()
+	src.upload("a", "a.png")
+	src.chat("m1", []string{"A"}, []string{attID("a")})
+	fork := src.fork("m1")
+	src.redact("a-hidden", "a", "m1")
+	ft, err := src.s.get(src.ctx, fork.scope)
+	require.NoError(t, err)
+	// 快照带来的在原线程的目录里，自己投递的在自己的目录里
+	require.NoError(t, src.s.noteCopies(src.scope, ft.orbID, []string{attID("a")}))
+	require.NoError(t, src.st.Q.AddCopiedOrbCopies(src.ctx, db.AddCopiedOrbCopiesParams{ForkID: fork.scope, OrbID: ft.orbID, SourceOrb: ft.orbID, SourceID: src.scope, DeliveredAt: 1}))
+	require.NoError(t, src.s.noteCopies(fork.scope, ft.orbID, []string{attID("a")}))
+	got := make(chan string, 4)
+	src.s.SetAttachments(&stubAttachments{revoke: func(_, dir string, ids []string) error {
+		got <- dir + "/" + ids[0]
+		return nil
+	}})
+	ft.mu.Lock()
+	src.s.clearCopiesLocked(ft)
+	ft.mu.Unlock()
+	var dirs []string
+	for range 2 {
+		select {
+		case d := <-got:
+			dirs = append(dirs, d)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("只删了 %v", dirs)
+		}
+	}
+	assert.ElementsMatch(t, []string{src.scope + "/" + attID("a"), fork.scope + "/" + attID("a")}, dirs)
 }

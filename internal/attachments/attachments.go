@@ -613,6 +613,9 @@ func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteStaleHomeWithheldMarks(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收首页的不可发送记录失败", "err", err)
 	}
+	if err := s.st.Q.DeleteCopiesOfDeletedOrbs(ctx); err != nil {
+		slog.Warn("attachments: 清理已删除环境的副本登记失败", "err", err)
+	}
 	if err := threads.DropOrphanMarks(ctx, s.st, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收没有用处的图片来源记录失败", "err", err)
 	}
