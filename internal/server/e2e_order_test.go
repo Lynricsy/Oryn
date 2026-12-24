@@ -418,7 +418,7 @@ func TestE2EOrderRestartDuringAskRealOmp(t *testing.T) {
 			if i == 0 {
 				r.restart()
 			} else {
-				r.kill()
+				r.stack.kill() // r.kill 杀的是 agent
 			}
 			sent := orderSends(t, r.stack, r.id, mark, orderCase{how: "提问", mix: "H A"})
 			sent = append(sent, mark+"3")
@@ -432,6 +432,28 @@ func TestE2EOrderRestartDuringAskRealOmp(t *testing.T) {
 			ws.send(map[string]any{"type": "sub", "threadId": r.id, "afterSeq": 0})
 			ws.answerAsk(r.id)
 			assertOrder(t, r.stack, r.id, mark, orderCase{}, sent)
+		})
+	}
+}
+
+// 回合中途 agent 崩溃：重启后自动续跑一次；崩溃后马上来的几条不丢、不重复、先后不变。
+func TestE2EOrderCrashRealOmp(t *testing.T) {
+	r := newResendRig(t)
+	for i, mix := range []string{"", "P C P"} {
+		t.Run("随后发来="+mix, func(t *testing.T) {
+			name, mark := fmt.Sprintf("crash%d", i), fmt.Sprintf("cr%d-", i)
+			r.create()
+			r.idle(r.id)
+			require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"prompt","message":"RUN-`+name+`"}`), func(json.RawMessage) {}))
+			r.ranAndHeld(name)
+			r.kill()
+			sent := orderSends(t, r.stack, r.id, mark, orderCase{how: "崩溃", mix: mix})
+			close(r.llm.gate(name))
+			if mix == "" {
+				require.Eventually(t, func() bool { return len(userTexts(t, r.stack, r.id, "auto-resume")) == 1 }, 60*time.Second, 50*time.Millisecond, "自动续跑")
+			}
+			assertOrder(t, r.stack, r.id, mark, orderCase{}, sent)
+			assert.LessOrEqual(t, len(userTexts(t, r.stack, r.id, "auto-resume")), 1)
 		})
 	}
 }

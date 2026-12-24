@@ -229,6 +229,7 @@ func TestEndedTurnNotKept(t *testing.T) {
 	g.coreTurn("B")
 	g.s.onFramesLost(g.ctx, g.th) // B 结束的那一帧丢了
 	g.respond(g.th, ask, true, `{"isStreaming":true,"orynTurn":"B"}`)
+	g.caughtUp(g.th, []string{g.next(`"get_state"`)})
 	g.respond(g.th, g.next(`"get_state"`), true, idle)
 	assert.Nil(t, g.snapshotTurn(), "以丢帧之后重新问到的为准")
 

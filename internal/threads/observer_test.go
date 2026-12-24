@@ -276,6 +276,7 @@ func TestObserverAgentGapDefersInputResolution(t *testing.T) {
 	assert.Empty(t, o.snapshot().resolved)
 
 	// gap 后的 state 刷新应答：核对差集
+	f.caughtUp(th, sent(a))
 	var getState string
 	for _, s := range sent(a) {
 		if typ, _, _ := frameHeader(json.RawMessage(s)); typ == "get_state" {

@@ -434,11 +434,19 @@ func TestAnswerHandedOverBeforeCrash(t *testing.T) {
 // answerState 应答下一条 get_state。
 func (sc *answerScene) answerState(streaming bool) {
 	sc.t.Helper()
+	sc.th.mu.Lock()
+	n := 1
+	if sc.th.catchingUp { // 先问一次确认重放的帧读完了，再重新同步
+		n = 2
+	}
+	sc.th.mu.Unlock()
 	for {
 		line := nextLine(sc.t, sc.in)
 		if typ, id, _ := frameHeader(json.RawMessage(line)); typ == "get_state" {
 			writeLine(sc.t, sc.st, fmt.Sprintf(`{"type":"response","command":"get_state","success":true,"id":%q,"data":{"isStreaming":%t,"isSettled":%t}}`, id, streaming, !streaming))
-			return
+			if n--; n == 0 {
+				return
+			}
 		}
 	}
 }

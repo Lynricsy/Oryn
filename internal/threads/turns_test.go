@@ -192,6 +192,7 @@ func TestTurnEndedLifecycle(t *testing.T) {
 	cmd = deliverTagged(t, f, th2, a2, AutoMessage{Text: "go", Tag: "srn_gap"})
 	f.s.onFramesLost(f.ctx, th2)
 	assert.Empty(t, o2.turnEvents(), "gap 只是帧丢失，不按失败结算")
+	f.caughtUp(th2, sent(a2))
 	var getState string
 	for _, s := range sent(a2) {
 		if strings.Contains(s, `"get_state"`) {

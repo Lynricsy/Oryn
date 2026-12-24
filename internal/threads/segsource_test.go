@@ -280,6 +280,7 @@ func TestStopTurnUnseenInput(t *testing.T) {
 			g.auto("a", "rep_1")
 			g.begin(1)
 			g.s.onFramesLost(g.ctx, g.th)
+			g.caughtUp(g.th, []string{g.next(`"get_state"`)})
 			g.respond(g.th, g.next(`"get_state"`), true, streaming)
 			g.steer(2)
 		},

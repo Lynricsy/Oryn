@@ -970,6 +970,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 	// Core 可能刚重启（内存里的注册已丢）：先补注册本线程引用过的对话密钥，再下发任何命令
 	s.registerChatSecretsLocked(t, nil)
 	// fork copy：副本 agent 在 fork 成功之前还开着复制来的源会话（同一个会话 id），任何别的命令都不能先于它执行
+	// （只读查询除外：接上流时的那次状态查询可能更早，应答不写进线程）
 	if t.forkPending || (t.forkEntry != "" && t.failed) {
 		// fork 在途，或上次 fork 失败（线程处于 error，重启 agent 后重试）：其余命令继续排队
 		return
@@ -978,7 +979,7 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 		s.sendForkLocked(ctx, t)
 		return
 	}
-	if t.catchingUp || s.recallFirstLocked(ctx, t) {
+	if s.catchingUpLocked(t) || s.recallFirstLocked(ctx, t) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
@@ -1039,7 +1040,7 @@ func (s *Service) sendForkLocked(ctx context.Context, t *thread) {
 // dispatchReadyLocked 是 agent 就绪（且没有待完成的 fork）之后的下发：会话起点记录、挂起的配置帧与排队命令。
 // 调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
-	if t.catchingUp {
+	if s.catchingUpLocked(t) {
 		return
 	}
 	if st := s.orbState(t.orbID); st == "freezing" || st == "stopping" {
@@ -1752,8 +1753,8 @@ const agentStreamBusy = "agent stream busy"
 // 插进那个回合，与忙时直接发的一样。Core 总是先交插话、再交排队的，这样同一个人连发的几条才在同一条队里、先后不变。空闲时两种写法
 // 都开始新的回合。agent 在等主人作答时插话会撤掉那个提问，改为排在后面；它还没轮到时，同一方后来的也跟着排，不越过它。调用方持有 t.mu。
 func (t *thread) laneLocked(p *pendingCmd) string {
-	// 不看 live.working：控制面重启后提问先由 orbd 重放，过一会儿才同步到运行中
-	tail := slices.ContainsFunc(t.live.PendingUIIDs(), func(id string) bool { return !isHostCard(t.hostUI, id) })
+	// 不看 live.working：控制面重启后提问先由 orbd 重放，过一会儿才同步到运行中。unsure 时分不清有没有提问，按有的办
+	tail := t.unsure || slices.ContainsFunc(t.live.PendingUIIDs(), func(id string) bool { return !isHostCard(t.hostUI, id) })
 	if p != nil {
 		tail = tail || t.tailLocked(p.origin)
 		if p.send != nil {
@@ -2036,15 +2037,13 @@ func (s *Service) refreshStateLocked(t *thread) {
 	if !t.agentReady() {
 		return
 	}
-	_ = s.enqueueLocked(t, []byte(`{"type":"get_state"}`), s.stateQueryLocked(t))
-}
-
-// stateQueryLocked 是控制面自己发的 get_state：应答写入实时缓冲，需要时以它重新同步。调用方持有 t.mu。
-func (s *Service) stateQueryLocked(t *thread) *pendingCmd {
-	turns := t.turnFrames
-	return &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+	frame, turns, round := []byte(`{"type":"get_state"}`), t.turnFrames, t.catchUp
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
 		if !env.OK() || len(data) == 0 {
 			return
+		}
+		if t.catchUp == round { // 在眼下这条流上问的：重放的帧都读过了
+			t.unsure = false
 		}
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
@@ -2076,12 +2075,15 @@ func (s *Service) stateQueryLocked(t *thread) *pendingCmd {
 			}
 		}
 		s.syncModelLocked(t, data)
-	}}
+	}})
 }
 
 // stateRefreshPendingLocked 报告是否有内部刷新 state 的 get_state 在途：期间缓存的 state 已过时（例如 todo 工具刚改了清单），
 // 应答只写缓存、不推送给订阅方，所以这时订阅拿到的快照不能带旧 state。调用方持有 t.mu。
 func (t *thread) stateRefreshPendingLocked() bool {
+	if t.catchingUp { // 放行时会刷新
+		return true
+	}
 	for _, p := range t.pending {
 		if p.refreshesState {
 			return true

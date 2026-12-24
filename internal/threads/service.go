@@ -218,7 +218,9 @@ type Service struct {
 	sendCheck time.Duration
 	// startCheck 见 defaultStartCheck。
 	startCheck time.Duration
-	beforeNote func()
+	// catchUpLimit 见 defaultCatchUpLimit。
+	catchUpLimit time.Duration
+	beforeNote   func()
 
 	events eventQueue
 
@@ -295,24 +297,25 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
-		turnPrefix:  "cp-" + rand.Text()[:8] + "-",
-		cmdIDPrefix: newCmdIDPrefix(),
-		recallWait:  defaultRecallWait,
-		sendCheck:   defaultSendCheck,
-		startCheck:  defaultStartCheck,
-		answerWait:  defaultAnswerWait,
-		stateRetry:  stateRetryEvery,
-		threads:     map[string]*thread{},
-		resetOwed:   map[entryFile]bool{},
-		orbStates:   map[string]orbCache{},
-		touched:     map[string]time.Time{},
-		userTouch:   map[string]time.Time{},
-		blobs:       map[string]*blobFetch{},
-		activity:    map[string]string{},
-		subagents:   map[string][]rosterEntry{},
-		agentFail:   map[string]string{},
-		agentCrash:  map[string]*apigen.ThreadError{},
-		swapRunning: map[string]bool{},
+		turnPrefix:   "cp-" + rand.Text()[:8] + "-",
+		cmdIDPrefix:  newCmdIDPrefix(),
+		recallWait:   defaultRecallWait,
+		sendCheck:    defaultSendCheck,
+		startCheck:   defaultStartCheck,
+		catchUpLimit: defaultCatchUpLimit,
+		answerWait:   defaultAnswerWait,
+		stateRetry:   stateRetryEvery,
+		threads:      map[string]*thread{},
+		resetOwed:    map[entryFile]bool{},
+		orbStates:    map[string]orbCache{},
+		touched:      map[string]time.Time{},
+		userTouch:    map[string]time.Time{},
+		blobs:        map[string]*blobFetch{},
+		activity:     map[string]string{},
+		subagents:    map[string][]rosterEntry{},
+		agentFail:    map[string]string{},
+		agentCrash:   map[string]*apigen.ThreadError{},
+		swapRunning:  map[string]bool{},
 	}
 	s.blobBudget = newByteBudget(maxBlobInflightBytes)
 	s.sink.Store(&sinkBox{nopSink{}})
@@ -504,9 +507,12 @@ type thread struct {
 	// forkEntry 非空时，agent 就绪后向其发送 fork{entryId}（fork copy / 回退路径）。
 	forkEntry string
 	// catchingUp 为真时 agent 流刚接上（或刚声明丢帧），断开期间的帧与重放的提问还没读完，消息先不写出（见 catchup.go）；
-	// catchUp 是这一次的序号，换流、再丢帧后上一次的应答不算数。
-	catchingUp bool
-	catchUp    uint64
+	// catchUp 是这一次的序号，换流、再丢帧后上一次的应答与时限不算数；catchUpTimed 是已开始计时的那一次。
+	catchingUp   bool
+	catchUp      uint64
+	catchUpTimed uint64
+	// unsure 为真时等不到应答、已经放行：没写明方式的消息都排到后面，不插话，直到确认重放的帧读完。
+	unsure bool
 	// forkPending 为真时 fork 已下发、应答未到：其余命令排队，等 fork 成功后再下发（见 sendForkLocked）。
 	forkPending bool
 	// readyWaiters 在 agent 就绪或退出时收到通知（fork share 回退检测用）。
