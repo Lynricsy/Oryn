@@ -8663,7 +8663,7 @@ type AgentConfigRestartThread struct {
 
 // AgentConfigWarning defines model for AgentConfigWarning.
 type AgentConfigWarning struct {
-	// Kind `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）等
+	// Kind `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）、`invalid_provider`（models.yml 里某个 provider 写错，只有它不可用，`message` 指明是哪一项）等
 	Kind    string `json:"kind"`
 	Line    *int   `json:"line,omitempty"`
 	Message string `json:"message"`

@@ -24308,7 +24308,7 @@ components:
         line: { type: integer }
         kind:
           type: string
-          description: '`possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）等'
+          description: '`possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）、`invalid_provider`（models.yml 里某个 provider 写错，只有它不可用，`message` 指明是哪一项）等'
         message: { type: string }
     AgentConfigWriteResult:
       type: object

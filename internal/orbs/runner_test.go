@@ -457,11 +457,11 @@ func TestRunnerConfigApplyBeforeReady(t *testing.T) {
 	}
 
 	// 全局层立即下发的目标含在线 runner；项目层不含（runner 的 orb 不属于任何项目）
-	targets, _, err := h.svc.applyTargets(ctx, "")
+	targets, err := h.svc.applyTargets(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, targets, 1)
 	assert.Equal(t, r.OrbID, targets[0].ID)
-	targets, _, err = h.svc.applyTargets(ctx, "prj_x")
+	targets, err = h.svc.applyTargets(ctx, "prj_x")
 	require.NoError(t, err)
 	assert.Empty(t, targets)
 

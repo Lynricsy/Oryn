@@ -161,6 +161,9 @@ type Catalog struct {
 	agentsMu  sync.Mutex
 	agentsKey string
 	agents    []agentcfg.AgentSpec
+
+	checkMu sync.Mutex
+	checked map[[sha256.Size]byte][]string // models.yml 正文 → CheckModels 的结果
 }
 
 // entry 是一份成功结果及其缓存键。
@@ -372,7 +375,8 @@ func (c *Catalog) fetch(ctx context.Context, files map[string][]byte) (Result, e
 	if err != nil {
 		return Result{}, fmt.Errorf("监听 egress 代理: %w", err)
 	}
-	rendered, err := agentcfg.RenderWith(files, c.res, agentcfg.RenderOptions{EgressAddr: ln.Addr().String(), Builtins: c.builtins()})
+	opts := agentcfg.RenderOptions{EgressAddr: ln.Addr().String(), Builtins: c.builtins()}
+	rendered, err := agentcfg.RenderWith(files, c.res, opts)
 	if err != nil {
 		_ = ln.Close()
 		return Result{}, err
@@ -385,6 +389,20 @@ func (c *Catalog) fetch(ctx context.Context, files map[string][]byte) (Result, e
 		}
 	}
 	stdout, stderr, err := c.cfg.Run(ctx, tmp)
+	if issues := modelIssues(stderr); err == nil && slices.ContainsFunc(issues, func(s string) bool { return strings.HasPrefix(s, "providers.") }) {
+		// 一项结构错误让 omp 停用了全部自定义 provider：同下发一样只停用写错的，再列一次；Warnings 仍是第一次的报错
+		opts.Check = func([]byte) []string { return issues }
+		if rendered, err = agentcfg.RenderWith(files, c.res, opts); err != nil {
+			return Result{}, err
+		}
+		if err := os.WriteFile(filepath.Join(AgentDir(tmp), agentcfg.ModelsFile), rendered.Files[agentcfg.ModelsFile], 0o600); err != nil {
+			return Result{}, err
+		}
+		var again []byte
+		if stdout, again, err = c.cfg.Run(ctx, tmp); err != nil {
+			stderr = again
+		}
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("omp models: %w%s", err, errDetail(stderr))
 	}
@@ -393,6 +411,65 @@ func (c *Catalog) fetch(ctx context.Context, files map[string][]byte) (Result, e
 		return Result{}, fmt.Errorf("解析 omp models 输出: %w%s", err, errDetail(stderr))
 	}
 	return Result{Models: models, FetchedAt: time.Now().UTC(), Warnings: lines(stderr)}, nil
+}
+
+// checkTimeout 是一次 CheckModels 的上限（正常约 1 秒）；checkedMax 是缓存的正文数（同一份配置按 orb 种类有几种渲染结果）。
+const (
+	checkTimeout = 10 * time.Second
+	checkedMax   = 32
+)
+
+// CheckModels 是 agentcfg.ModelsCheck：让钉住的 omp 加载 models（不含凭据的渲染结果），返回它的逐条报错。同一份正文只跑一次；
+// omp 没跑成时返回空、不缓存。
+func (c *Catalog) CheckModels(models []byte) []string {
+	key := sha256.Sum256(models)
+	c.checkMu.Lock()
+	defer c.checkMu.Unlock()
+	if r, ok := c.checked[key]; ok {
+		return r
+	}
+	tmp, err := newTempHome()
+	if err != nil {
+		slog.Warn("校验 models.yml 失败，按原样下发", "err", err)
+		return nil
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	var stderr []byte
+	if err = os.WriteFile(filepath.Join(AgentDir(tmp), agentcfg.ModelsFile), models, 0o600); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+		defer cancel()
+		_, stderr, err = c.cfg.Run(ctx, tmp)
+	}
+	if err != nil {
+		slog.Warn("校验 models.yml 失败，按原样下发", "err", err)
+		return nil
+	}
+	issues := modelIssues(stderr)
+	if c.checked == nil || len(c.checked) >= checkedMax {
+		c.checked = map[[sha256.Size]byte][]string{}
+	}
+	c.checked[key] = issues
+	return issues
+}
+
+// modelIssues 从 `omp models` 的 stderr 取出 models.yml 的逐条报错。Core 先写一行 `Warning: models.yml validation failed …`，
+// 再写 `Failed to load config file models, <阶段> error:`，报错接在同一行或之后逐行列出。
+func modelIssues(stderr []byte) []string {
+	_, rest, ok := strings.Cut(string(stderr), "models.yml validation failed")
+	if !ok {
+		return nil
+	}
+	_, rest, _ = strings.Cut(rest, "\n")
+	if strings.HasPrefix(rest, "Failed to load config file models,") {
+		_, rest, _ = strings.Cut(rest, " error:")
+	}
+	var out []string
+	for l := range strings.Lines(rest) {
+		if l = strings.TrimPrefix(strings.TrimSpace(l), "- "); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // runOmp 是默认的 Config.Run：环境变量从零构造，工作目录为临时 HOME。
