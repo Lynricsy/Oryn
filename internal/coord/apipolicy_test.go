@@ -96,11 +96,7 @@ func TestAPIPolicyComplete(t *testing.T) {
 			t.Errorf("%s: ConfirmWhen 只用于 write 且必须有 ConfirmNote", op)
 		}
 	}
-<<<<<<< HEAD
-	want := map[opClass]int{opRead: 186, opWrite: 96, opConfirm: 83, opDeny: 282}
-=======
-	want := map[opClass]int{opRead: 186, opWrite: 96, opConfirm: 82, opDeny: 287}
->>>>>>> origin/main
+	want := map[opClass]int{opRead: 186, opWrite: 96, opConfirm: 83, opDeny: 287}
 	for c, n := range want {
 		if counts[c] != n {
 			t.Errorf("%s 数量 = %d, want %d", c, counts[c], n)
