@@ -2,7 +2,9 @@ package memory_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -93,8 +95,10 @@ func TestCheckRelayScript(t *testing.T) {
 		assert.NotContains(t, string(b), "omr_")
 		return string(b), err
 	}
-	got, err := run(out.Content)
+	got, err := run(strings.ReplaceAll(out.Content, "://", "://someone:hunter2@"))
 	require.NoError(t, err, got)
+	assert.Contains(t, got, "HINDSIGHT_API_LLM_BASE_URL → "+strings.TrimPrefix(testPublicURL, "https://"), "给出主机名供核对")
+	assert.NotContains(t, got, "hunter2")
 	drop := regexp.MustCompile(`(?m)^HINDSIGHT_API_LLM_BASE_URL=.*\n`).ReplaceAllString(out.Content, "")
 	embed := regexp.MustCompile(`(?m)^HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL=.*$`).ReplaceAllString(out.Content, "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL=https://api.example.com/v1")
 	for name, c := range map[string][2]string{
@@ -102,10 +106,39 @@ func TestCheckRelayScript(t *testing.T) {
 		"嵌入直连":     {embed, "直连"},
 		"单项换了供应商":  {out.Content + "\nHINDSIGHT_API_RERANKER_PROVIDER=siliconflow\n", "直连"},
 		"不认识的供应商项": {out.Content + "\nHINDSIGHT_API_VLM_PROVIDER=openai\n", "无法确认"},
+		"末尾没有换行":   {strings.TrimRight(out.Content, "\n") + "\nHINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL=https://api.example.com/v1", "直连"},
 		"读不到":      {"", "无法确认"},
 	} {
 		got, err := run(c[0])
 		assert.Error(t, err, name)
 		assert.Contains(t, got, c[1], name)
+	}
+}
+
+// 默认用法查 compose 配置与已有容器：Docker 连不上时 config 照样成功，不能当成「没有容器」。
+func TestCheckRelayScriptDocker(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("没有 jq")
+	}
+	const relay, direct = "https://oryn.test/memory-relay/v1/default", "https://api.example.com/v1"
+	for name, c := range map[string]struct{ ps, url, want string }{
+		"没有容器":  {"true", relay, ""},
+		"容器经中转": {"echo c1", relay, ""},
+		"容器直连":  {"echo c1", direct, "直连"},
+		"连不上":   {"exit 1", relay, "无法确认"},
+	} {
+		dir := t.TempDir()
+		fake := "#!/bin/sh\ncase \"$*\" in\n*config*) echo '{\"services\":{\"api\":{\"environment\":{\"HINDSIGHT_API_LLM_BASE_URL\":\"" + relay + "\"}}}}' ;;\n" +
+			"*ps*) " + c.ps + " ;;\ninspect*) echo '[{\"Config\":{\"Env\":[\"HINDSIGHT_API_LLM_BASE_URL=" + c.url + "\"]}}]' ;;\nesac\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(fake), 0o755))
+		cmd := exec.Command("bash", "../../deploy/hindsight/check-relay.sh")
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		b, err := cmd.CombinedOutput()
+		if c.want == "" {
+			assert.NoError(t, err, "%s：%s", name, b)
+			continue
+		}
+		assert.Error(t, err, name)
+		assert.Contains(t, string(b), c.want, name)
 	}
 }

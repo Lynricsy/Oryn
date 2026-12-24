@@ -233,19 +233,20 @@ func TestMemoryMarkRestart(t *testing.T) {
 	assert.ElementsMatch(t, want, got)
 }
 
-// 记忆暂停后，升级前启动的 agent 由它自己报的工具表或系统提示词认出来，标为需重启；消息照常发给它，不多停也不多等。
-// 新进程不会被标上；没启用过记忆的安装一个都不标。
+// 记忆暂停后，升级前启动、提示词里有 Oryn 记忆说明的 agent 标为需重启；消息照常发给它，不多停也不多等。
+// 升级后启动的、主人自己配了别的记忆后端的、认不出的、没启用过记忆的都不标。
 func TestPausedMemoryMarksOldAgent(t *testing.T) {
 	const tail = `,"isStreaming":false,"isSettled":true}`
 	for _, c := range []struct {
-		name, state     string
-		suspended, want bool
+		name, state              string
+		suspended, started, want bool
 	}{
-		{"工具表里有", `{"dumpTools":[{"name":"read"},{"name":"retain"}]`, true, true},
-		{"只在提示词里", `{"systemPrompt":["# Memory\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`, true, true},
-		{"没有工具表", `{"x":1`, true, true},
-		{"新进程", `{"systemPrompt":["x"],"dumpTools":[{"name":"read"}]`, true, false},
-		{"没启用过", `{"dumpTools":[{"name":"retain"}]`, false, false},
+		{"升级前启动的", `{"systemPrompt":["# Memory\\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`, true, false, true},
+		{"升级后启动、主人自己也配了 Hindsight", `{"systemPrompt":["This agent has long-term memory."]`, true, true, false},
+		{"升级后启动的", `{"systemPrompt":["x"],"dumpTools":[{"name":"read"}]`, true, true, false},
+		{"主人自己配的其他记忆后端", `{"systemPrompt":["This agent has local Mnemopi long-term memory."],"dumpTools":[{"name":"retain"}]`, true, false, false},
+		{"认不出的不标", `{"x":1`, true, false, false},
+		{"没启用过", `{"systemPrompt":["This agent has long-term memory."]`, false, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, Config{Memory: &fakeMemory{suspended: c.suspended}})
@@ -253,6 +254,13 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 			f.s.orbs = o
 			th := f.thread(f.orb("ready"), StateIdle)
 			a := fakeAgent(16)
+			status := func(st apigen.LinkCtlAgentStatusParamsStatus) {
+				raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: st})
+				f.s.onAgentStatus(f.ctx, th.orbID, raw)
+			}
+			if c.started {
+				status(apigen.LinkCtlAgentStatusParamsStatusStarting)
+			}
 			attach(th, a, apigen.AgentStatusReady)
 			f.s.refreshState(th)
 			frames := sent(a)
@@ -275,8 +283,7 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 				assert.NotEqual(t, "agent.stop", call.method)
 			}
 			o.mu.Unlock()
-			raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited"})
-			f.s.onAgentStatus(f.ctx, th.orbID, raw)
+			status(apigen.LinkCtlAgentStatusParamsStatusExited)
 			assert.False(t, marked(), "旧进程退出后清掉")
 		})
 	}

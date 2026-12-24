@@ -812,7 +812,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 			t.unsynced = true
 		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
-		t.statusSinceStart = true
+		t.statusSinceStart, t.startSeen = true, true
 	case "ready":
 		t.statusSinceStart = true
 		s.agentUpLocked(ctx, t)

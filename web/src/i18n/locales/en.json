@@ -3970,7 +3970,7 @@
 		},
 		"paused": {
 			"title": "Memory is paused in this version",
-			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are.",
+			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are. Only Oryn's own memory is paused; another memory backend you set up in omp yourself keeps working as before.",
 			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has the memory tools. They are listed at the top of this page once connected; choose \"Restart these sessions\" and each one restarts when idle. The assistant can't search past conversations while memory is paused.",
 			"switch": "Memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
 			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"Deletes to retry\" above for how many are waiting.",

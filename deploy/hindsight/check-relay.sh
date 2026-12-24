@@ -12,13 +12,14 @@ say() { printf '%-10s %s\n' "$1" "$2"; [[ $1 == 经中转 || $1 == 本机 ]] || 
 check() {
 	local -A v=()
 	local k val p base prov
-	while IFS= read -r line; do
+	while IFS= read -r line || [[ -n $line ]]; do # 末尾没有换行时最后一行也要算
 		k=${line%%=*} val=${line#*=}
 		[[ $line == *=* && $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ && -n $val ]] && v[$k]=$val
 	done
 	local n=0
 	for k in "${!v[@]}"; do [[ $k == HINDSIGHT_API_* ]] && n=$((n + 1)); done
 	((n > 0)) || { say 无法确认 "没有读到记忆服务的配置"; return; }
+	at() { local h=${v[$1]#*://}; h=${h%%/*}; echo "$1 → ${h##*@}"; } # 只给主机名，不带地址里的用户名和密码
 	via() { [[ ${v[$1]:-} =~ ^https?://[^/]+/memory-relay/v1/ ]]; }
 	local -A known=([HINDSIGHT_API_DATABASE_URL]=1 [HINDSIGHT_API_TENANT_API_KEY]=1)
 	for p in LLM RETAIN_LLM REFLECT_LLM CONSOLIDATION_LLM MENTAL_MODEL_REFRESH_LLM; do
@@ -34,7 +35,7 @@ check() {
 		elif [[ -n $prov && $prov != openai ]]; then
 			say 无法确认 "${p}_PROVIDER=$prov，不确定它是否使用 $base"
 		else
-			say 经中转 "$base"
+			say 经中转 "$(at "$base")"
 		fi
 	done
 	for k in EMBEDDINGS_PROVIDER EMBEDDINGS_OPENAI_BASE_URL EMBEDDINGS_OPENAI_API_KEY RERANKER_PROVIDER RERANKER_COHERE_BASE_URL RERANKER_COHERE_API_KEY; do known[HINDSIGHT_API_$k]=1; done
@@ -42,7 +43,7 @@ check() {
 		case $2 in
 		"" | local | rrf) say 本机 "$1：${2:-没有设置，缺省 local}" ;;
 		"$3")
-			if via "$4"; then say 经中转 "$4"; elif [[ -z ${v[$4]:-} ]]; then say 直连 "$4 没有设置，会用供应商的默认地址"; else say 直连 "$4 不是 orynd 的中转地址"; fi ;;
+			if via "$4"; then say 经中转 "$(at "$4")"; elif [[ -z ${v[$4]:-} ]]; then say 直连 "$4 没有设置，会用供应商的默认地址"; else say 直连 "$4 不是 orynd 的中转地址"; fi ;;
 		*) say 直连 "$1 的供应商是 $2，不经中转" ;;
 		esac
 	}
@@ -63,11 +64,12 @@ else
 	cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 	echo "== compose 配置"
 	check < <(docker compose -f compose.yaml config --format json 2>/dev/null | jq -r '.services.api.environment | to_entries[] | "\(.key)=\(.value)"' 2>/dev/null)
-	id=$(docker compose -f compose.yaml ps -aq api 2>/dev/null)
-	if [[ -n $id ]]; then
+	if ! id=$(docker compose -f compose.yaml ps -aq api 2>/dev/null); then
+		say 无法确认 "查不到有没有 api 容器（连不上 Docker？）"
+	elif [[ -n $id ]]; then
 		echo "== 已有的 api 容器"
 		check < <(docker inspect "$id" 2>/dev/null | jq -r '.[0].Config.Env[]' 2>/dev/null)
 	fi
 fi
 if ((bad)); then echo "结论：不能确认全部经中转。处理好之前不要启动 api。"; exit 1; fi
-echo "结论：全部经 orynd 中转，或只在本机计算。"
+echo "结论：全部经中转，或只在本机计算。请核对上面的主机名都是你自己的 orynd。"

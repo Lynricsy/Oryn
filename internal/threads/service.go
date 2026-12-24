@@ -493,6 +493,7 @@ type thread struct {
 	// sshKey（同一代监督器，orbd 不重报状态）时恢复发起前的值。exitSkipped / exitDropped 记下发起 agent.start 之后、
 	// 处理其应答之前到达的终止结束（因它为假而跳过 / 当场注销），应答处理据此不把已结束的一代登记回去。
 	statusSinceStart bool
+	startSeen        bool // 这个控制面进程见过 agent 启动（starting）：在跑的不是升级前启动的（见 markOldMemoryLocked）
 	exitSkipped      bool
 	exitDropped      bool
 	sshKey           string // 最近一次 agent.start 应答的 runner 线程 SSH 公钥：每代监督器一把，用来认出同一代

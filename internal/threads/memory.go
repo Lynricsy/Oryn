@@ -70,15 +70,13 @@ func (s *Service) agentMemory(ctx context.Context, threadID, orbID string) *apig
 	return m
 }
 
-// markOldMemoryLocked 在记忆暂停时，把会话里还带着记忆工具的 agent（升级前启动的）标为需重启，由 apply-status 列出；只标，不停它、
-// 也不拦任何命令。依据是进程自己在 get_state 里报的工具表与系统提示词，所以控制面重启后没重启过的仍会标上，新进程不会；
-// 应答里没有工具表、认不出时按带着处理。标记随 agent 退出清掉。调用方持有 t.mu。
+// markOldMemoryLocked 在记忆暂停时，把升级前启动、会话里还带着 Oryn 记忆的 agent 标为需重启，由 apply-status 列出；只标，不停它、
+// 也不拦任何命令。两样都满足才标：它在 get_state 里报的系统提示词有 Hindsight 独有的那句（Core 的 hindsight-instructions.md；
+// retain 工具主人自己配的其他记忆后端也有，不能作依据），而且这个控制面进程没见过它启动。没重启过的，控制面再重启仍会标上；
+// 认不出的不标。标记随 agent 退出清掉。调用方持有 t.mu。
 func (s *Service) markOldMemoryLocked(t *thread, state []byte) {
-	if s.cfg.Memory == nil || t.kind != KindWork || slices.Contains(t.restartReasons, restartReasonMemory) {
-		return
-	}
-	if bytes.Contains(state, []byte(`"dumpTools"`)) && !bytes.Contains(state, []byte(`"name":"retain"`)) &&
-		!bytes.Contains(state, []byte("This agent has long-term memory.")) { // Core 的 hindsight-instructions.md；工具可能收进按需命令
+	if s.cfg.Memory == nil || t.kind != KindWork || t.startSeen || slices.Contains(t.restartReasons, restartReasonMemory) ||
+		!bytes.Contains(state, []byte("This agent has long-term memory.")) {
 		return
 	}
 	if s.cfg.Memory.Suspended(context.Background()) {
