@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,7 +39,11 @@ type fakeMemory struct {
 	mu    sync.Mutex
 	calls []*string
 	err   error
+	// suspended = 主人开着、因这一版暂停
+	suspended bool
 }
+
+func (m *fakeMemory) Suspended(context.Context) bool { return m.suspended }
 
 func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string) (*apigen.LinkCtlAgentMemory, error) {
 	m.mu.Lock()
@@ -224,4 +231,53 @@ func TestMemoryMarkRestart(t *testing.T) {
 	want := []string{inA.id, inB.id, runnerA.id, runnerNone.id}
 	got := f.s.RestartSessions(f.ctx)
 	assert.ElementsMatch(t, want, got)
+}
+
+// 记忆暂停后，升级前启动的 agent 由它自己报的工具表或系统提示词认出来，标为需重启；消息照常发给它，不多停也不多等。
+// 新进程不会被标上；没启用过记忆的安装一个都不标。
+func TestPausedMemoryMarksOldAgent(t *testing.T) {
+	const tail = `,"isStreaming":false,"isSettled":true}`
+	for _, c := range []struct {
+		name, state     string
+		suspended, want bool
+	}{
+		{"工具表里有", `{"dumpTools":[{"name":"read"},{"name":"retain"}]`, true, true},
+		{"只在提示词里", `{"systemPrompt":["# Memory\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`, true, true},
+		{"没有工具表", `{"x":1`, true, true},
+		{"新进程", `{"systemPrompt":["x"],"dumpTools":[{"name":"read"}]`, true, false},
+		{"没启用过", `{"dumpTools":[{"name":"retain"}]`, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, Config{Memory: &fakeMemory{suspended: c.suspended}})
+			o := newCtlOrbs(t, f.orbs)
+			f.s.orbs = o
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := fakeAgent(16)
+			attach(th, a, apigen.AgentStatusReady)
+			f.s.refreshState(th)
+			frames := sent(a)
+			require.Len(t, frames, 1)
+			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "照常发出"}, nil)
+			require.NoError(t, err)
+			require.Eventually(t, func() bool { return strings.Contains(strings.Join(sent(a), ""), "照常发出") }, 3*time.Second, time.Millisecond, "不等状态应答")
+			f.respond(th, frames[0], true, c.state+tail)
+			marked := func() bool {
+				for _, n := range f.s.ApplyStatus(f.ctx).Restart {
+					if n.ThreadID == th.id {
+						return slices.Contains(n.Reasons, "memory")
+					}
+				}
+				return false
+			}
+			assert.Equal(t, c.want, marked())
+			o.mu.Lock()
+			for _, call := range o.calls {
+				assert.NotEqual(t, "agent.stop", call.method)
+			}
+			o.mu.Unlock()
+			raw, _ := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: th.id, Status: "exited"})
+			f.s.onAgentStatus(f.ctx, th.orbID, raw)
+			assert.False(t, marked(), "旧进程退出后清掉")
+		})
+	}
 }

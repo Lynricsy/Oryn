@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"errors"
 	"net/http"
 )
@@ -24,6 +25,15 @@ var ErrPaused = &Error{Status: http.StatusConflict, Code: "memory_paused",
 
 // errPausedDelete 是暂停期间登记的删除在页面上的原因。
 var errPausedDelete = errors.New("记忆暂停中，恢复后删除")
+
+// Suspended 报告记忆是不是主人开着、因这一版暂停而停用；读不到设置时按是。
+func (s *Service) Suspended(ctx context.Context) bool {
+	if s.Paused() == nil {
+		return false
+	}
+	st, err := s.storedSettings(ctx)
+	return err != nil || st.Enabled != 0 && configured(st)
+}
 
 // Paused 在记忆暂停时返回 ErrPaused。
 func (s *Service) Paused() error {

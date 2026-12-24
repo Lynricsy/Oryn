@@ -36,7 +36,8 @@ type holdLLM struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
 	seen  map[string]int // 名字 → 带着它的请求数
-	last  []byte         // 最近一次主会话请求的正文
+	last  []byte         // 最近一次带着名字的主会话请求的正文
+	main  []byte         // 最近一次主会话请求的正文
 }
 
 var holdRe = regexp.MustCompile(`HOLD-([a-z0-9]+)`)
@@ -85,7 +86,12 @@ func (l *holdLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.(http.Flusher).Flush()
 	}
 	chunk(map[string]any{"role": "assistant", "content": "partial "}, nil)
-	if name != "" && len(body.Tools) > 0 { // 没有工具的是起标题等旁路请求
+	if len(body.Tools) > 0 { // 没有工具的是起标题等旁路请求
+		l.mu.Lock()
+		l.main = raw
+		l.mu.Unlock()
+	}
+	if name != "" && len(body.Tools) > 0 {
 		l.mu.Lock()
 		l.last = raw
 		l.seen[name]++

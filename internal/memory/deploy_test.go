@@ -2,6 +2,9 @@ package memory_test
 
 import (
 	"context"
+	"os/exec"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,4 +78,34 @@ func TestMemoryDeploySnippetCoversAllPending(t *testing.T) {
 	eps, err = e.svc.Endpoints(ctx)
 	require.NoError(t, err)
 	assert.False(t, eps.NeedsRestart)
+}
+
+// 部署检查脚本：Oryn 生成的 `.env` 通过；改成直连、漏写地址、用了不认识的设置、读不到配置时都给出结论并以非零退出，不打印密钥。
+func TestCheckRelayScript(t *testing.T) {
+	e := newAdmEnv(t, nil)
+	e.configure(t, "http://127.0.0.1:1")
+	out, err := e.svc.GenerateEnvFile(context.Background())
+	require.NoError(t, err)
+	run := func(env string) (string, error) {
+		cmd := exec.Command("bash", "../../deploy/hindsight/check-relay.sh", "-")
+		cmd.Stdin = strings.NewReader(env)
+		b, err := cmd.CombinedOutput()
+		assert.NotContains(t, string(b), "omr_")
+		return string(b), err
+	}
+	got, err := run(out.Content)
+	require.NoError(t, err, got)
+	drop := regexp.MustCompile(`(?m)^HINDSIGHT_API_LLM_BASE_URL=.*\n`).ReplaceAllString(out.Content, "")
+	embed := regexp.MustCompile(`(?m)^HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL=.*$`).ReplaceAllString(out.Content, "HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL=https://api.example.com/v1")
+	for name, c := range map[string][2]string{
+		"漏写地址":     {drop, "直连"},
+		"嵌入直连":     {embed, "直连"},
+		"单项换了供应商":  {out.Content + "\nHINDSIGHT_API_RERANKER_PROVIDER=siliconflow\n", "直连"},
+		"不认识的供应商项": {out.Content + "\nHINDSIGHT_API_VLM_PROVIDER=openai\n", "无法确认"},
+		"读不到":      {"", "无法确认"},
+	} {
+		got, err := run(c[0])
+		assert.Error(t, err, name)
+		assert.Contains(t, got, c[1], name)
+	}
 }

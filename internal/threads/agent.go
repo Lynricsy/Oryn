@@ -2004,6 +2004,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		s.reconcileAnswersLocked(t)
+		s.markOldMemoryLocked(t, data)
 		rs := t.live.SetState(data)
 		if t.turnFrames == turns { // Core 先算好状态、晚一步才写出：这期间报过换回合的，以那一帧为准，否则刚开始的回合会被清掉、停不了
 			defer s.syncTurnLocked(t, data)

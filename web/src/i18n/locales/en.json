@@ -3971,7 +3971,7 @@
 		"paused": {
 			"title": "Memory is paused in this version",
 			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are.",
-			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has the memory tools.",
+			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has the memory tools. They are listed at the top of this page once connected; choose \"Restart these sessions\" and each one restarts when idle. The assistant can't search past conversations while memory is paused.",
 			"switch": "Memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
 			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"Deletes to retry\" above for how many are waiting.",
 			"forgotten": "Noted {{n}} memories. They will be deleted when memory returns.",
@@ -9460,8 +9460,8 @@
 		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
 		"unarchiveHint": "The project returns to the sidebar and its schedules and triggers take effect again.",
 		"delete": "Delete project",
-		"deleteHint": "Threads are kept but leave the project; its schedules, agent config and project memory are deleted for good.",
-		"deleteHintHosted": "Threads are kept but leave the project; the hosted repository (all branches, tags and commits), its webhook, schedules, agent config and project memory are deleted for good.",
+		"deleteHint": "Threads are kept but leave the project; its schedules and agent config are deleted for good. Its memory is noted for deletion now and deleted when memory returns.",
+		"deleteHintHosted": "Threads are kept but leave the project; the hosted repository (all branches, tags and commits), its webhook, schedules and agent config are deleted for good. Its memory is noted for deletion now and deleted when memory returns.",
 		"memory": {
 			"title": "Project memory",
 			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch."

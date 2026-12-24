@@ -92,6 +92,10 @@ func (m lazyMemory) AgentMemory(ctx context.Context, threadID string, projectID 
 	return m.s.Memory.AgentMemory(ctx, threadID, projectID)
 }
 
+func (m lazyMemory) Suspended(ctx context.Context) bool {
+	return m.s.Memory != nil && m.s.Memory.Suspended(ctx)
+}
+
 // shareSecrets 是分享前密钥扫描的取值来源：密钥库的全部值，加上 SSH 密码登录主机的密码（M18）。M21 起 runner 的
 // 无密钥投递校验（orbs.RunnerScreen）用同一来源。
 type shareSecrets struct {

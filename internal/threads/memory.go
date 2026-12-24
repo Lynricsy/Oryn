@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"slices"
@@ -22,6 +23,8 @@ const restartReasonMemory = "memory"
 // 返回 nil 表示本次不启用。
 type MemoryStarter interface {
 	AgentMemory(ctx context.Context, threadID string, projectID *string) (*apigen.LinkCtlAgentMemory, error)
+	// Suspended 报告记忆是不是主人开着、因这一版暂停而停用（见 markOldMemoryLocked）。
+	Suspended(ctx context.Context) bool
 }
 
 // memoryProject 返回线程在记忆上的归属项目：runner 线程取线程自己的 project_id，普通 orb 取 orb 的 project_id
@@ -65,6 +68,22 @@ func (s *Service) agentMemory(ctx context.Context, threadID, orbID string) *apig
 		return nil
 	}
 	return m
+}
+
+// markOldMemoryLocked 在记忆暂停时，把会话里还带着记忆工具的 agent（升级前启动的）标为需重启，由 apply-status 列出；只标，不停它、
+// 也不拦任何命令。依据是进程自己在 get_state 里报的工具表与系统提示词，所以控制面重启后没重启过的仍会标上，新进程不会；
+// 应答里没有工具表、认不出时按带着处理。标记随 agent 退出清掉。调用方持有 t.mu。
+func (s *Service) markOldMemoryLocked(t *thread, state []byte) {
+	if s.cfg.Memory == nil || t.kind != KindWork || slices.Contains(t.restartReasons, restartReasonMemory) {
+		return
+	}
+	if bytes.Contains(state, []byte(`"dumpTools"`)) && !bytes.Contains(state, []byte(`"name":"retain"`)) &&
+		!bytes.Contains(state, []byte("This agent has long-term memory.")) { // Core 的 hindsight-instructions.md；工具可能收进按需命令
+		return
+	}
+	if s.cfg.Memory.Suspended(context.Background()) {
+		s.applyConfigEffectLocked(t, configEffect{restart: []string{restartReasonMemory}})
+	}
 }
 
 // MarkMemoryRestart 在记忆开关变化时（memory.Config.Restart）把 agent 在跑的工作线程标为需重启，原因为 memory：
