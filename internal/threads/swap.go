@@ -1159,6 +1159,9 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 		if n != int64(len(cur)) {
 			return fmt.Errorf("%w: rebound %d of %d threads", errThreadsChanged, n, len(cur))
 		}
+		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from}); err != nil {
+			return err
+		}
 		shares, err := q.ListPortalSharesByOrb(ctx, from)
 		if err != nil {
 			return err
