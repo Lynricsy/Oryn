@@ -37,6 +37,11 @@ func TestResize(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "large", got.Type, "失败时规格不变")
 
+	drv.mu.Lock()
+	drv.resizeErr = "docker: resize_no_capacity: 宿主机只有 16 核，不够 24 核"
+	drv.mu.Unlock()
+	assert.Equal(t, &ResizeError{Detail: "宿主机只有 16 核，不够 24 核"}, h.svc.Resize(ctx, orb.ID, "small"))
+
 	// 已经调整、只是规格没写进库：不能报成功，也不能报成 provider 失败（那表示配置没有变）
 	drv.mu.Lock()
 	drv.resizeErr = ""

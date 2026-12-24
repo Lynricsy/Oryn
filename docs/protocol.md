@@ -7223,7 +7223,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### provider 任务 `resize`
 
 - 参数 `JobResizeParams{type}`；docker 驱动在 Linux 上以 root 运行、且配置了不止一种类型时声明 `capabilities.resize`。其它驱动不声明。
-- 升配：先 `docker update` 放宽，再放大 `/tmp`。降配：先缩小 `/tmp`（已用超过新上限时内核拒绝），再检查不可回收的内存（进程内存、内存盘里的文件、内核结构、已换出的部分）不超过新上限的 70%，最后 `docker update`；任何一步不满足都还原 `/tmp` 并以 `resize_busy: …` 失败。上限低于实际占用时，内核会杀掉容器的主进程，整个容器退出，所以必须先检查。
+- 升配：先看宿主机给不给得了（总核数、总内存；运行中的 orb 还看可用内存够不够新增的部分），不够时任务失败、错误以 `resize_no_capacity: ` 开头并写明差多少，orb 不变。够则先 `docker update` 放宽，再放大 `/tmp`；后一步失败时把 CPU 与内存改回去。降配：先缩小 `/tmp`（已用超过新上限时内核拒绝），再检查不可回收的内存（进程内存、内存盘里的文件、内核结构、已换出的部分）不超过新上限的 70%，最后 `docker update`；任何一步不满足都还原 `/tmp` 并以 `resize_busy: …` 失败。上限低于实际占用时，内核会杀掉容器的主进程，整个容器退出，所以必须先检查。
 - `/tmp` 的上限经 `fspick` / `fsconfig` 直接改，不进容器的命名空间，也不执行容器里的程序。docker 每次启动都按创建时的大小挂 `/tmp`，驱动在启动之后再改回内存的一半。
 - `extra_run_args` 自定义了 `/tmp`，或 orb 是在 `/tmp` 改为内存盘之前建的：只调 CPU 与内存。
 

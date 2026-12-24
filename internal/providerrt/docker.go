@@ -42,6 +42,7 @@ type Docker struct {
 	// 以下测试用：替换改 /tmp 上限的内核调用，以及 /proc 与 cgroup 的根目录（空 = 真实路径）。
 	hookTmpSize                  func(pid int, size int64) error
 	hookProcRoot, hookCgroupRoot string
+	hookHostMetrics              func() *apigen.ProviderHostMetrics
 
 	baseMu     sync.Mutex
 	baseID     string

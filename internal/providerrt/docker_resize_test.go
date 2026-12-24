@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -49,10 +50,13 @@ func newResizeRig(t *testing.T, stat string, edit func(st map[string]any)) *resi
 		r.tmp = append(r.tmp, size)
 		return r.fail[size]
 	}
+	r.d.hookHostMetrics = func() *apigen.ProviderHostMetrics {
+		return &apigen.ProviderHostMetrics{CPUCores: 8, MemTotalMB: 16 << 10, MemAvailableMB: new(int64(4 << 10))}
+	}
 	st := map[string]any{
 		"ID":         "cid1",
 		"State":      map[string]any{"Status": "running", "Pid": 42},
-		"HostConfig": map[string]any{"Memory": 4 * gib, "Runtime": "runc", "Tmpfs": map[string]string{"/tmp": strings.TrimPrefix(orbTmpfs(4*gib), "/tmp:")}},
+		"HostConfig": map[string]any{"NanoCpus": int64(2e9), "Memory": 4 * gib, "MemorySwap": 8 * gib, "Runtime": "runc", "Tmpfs": map[string]string{"/tmp": strings.TrimPrefix(orbTmpfs(4*gib), "/tmp:")}},
 	}
 	if edit != nil {
 		edit(st)
@@ -93,6 +97,44 @@ func TestDockerResize(t *testing.T) {
 		assert.Equal(t, []string{up}, got)
 		assert.Equal(t, []int64{4 * gib}, r.tmp)
 	})
+	t.Run("升配：/tmp 放大失败时还原 CPU 与内存", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.fail[4*gib] = errors.New("remount failed")
+		got, err := r.run(t, "large")
+		require.ErrorContains(t, err, "remount failed")
+		assert.Equal(t, []string{up, "update --cpus 2 --memory 4294967296 --memory-swap 8589934592 orb-x"}, got)
+	})
+	for name, tc := range map[string]struct {
+		cores        int
+		total, avail int64 // MiB
+		stopped      bool
+		want         string
+	}{
+		"核数不够":       {4, 16 << 10, 8 << 10, false, "宿主机只有 4 核，不够 4.5 核"},
+		"总内存不够":      {8, 6 << 10, 5 << 10, false, "宿主机总共只有 6144 MiB 内存，不够 8192 MiB"},
+		"剩余内存不够":     {8, 16 << 10, 4<<10 - 1, false, "宿主机现在只剩 4095 MiB 可用内存，扩容要再加 4096 MiB"},
+		"停机的不看现在剩多少": {8, 16 << 10, 1 << 10, true, ""},
+	} {
+		t.Run("升配："+name, func(t *testing.T) {
+			r := newResizeRig(t, small, func(st map[string]any) {
+				if tc.stopped {
+					st["State"] = map[string]any{"Status": "exited", "Pid": 0}
+				}
+			})
+			r.d.hookHostMetrics = func() *apigen.ProviderHostMetrics {
+				return &apigen.ProviderHostMetrics{CPUCores: tc.cores, MemTotalMB: tc.total, MemAvailableMB: &tc.avail}
+			}
+			got, err := r.run(t, "large")
+			if tc.want == "" {
+				require.NoError(t, err)
+				assert.Equal(t, []string{up}, got)
+				return
+			}
+			assert.ErrorContains(t, err, ResizeNoCapacity+": "+tc.want)
+			assert.Empty(t, got, "什么都没改")
+			assert.Empty(t, r.tmp)
+		})
+	}
 	t.Run("降配：占用放得下", func(t *testing.T) {
 		// 页缓存能回收，占满也不挡降配
 		r := newResizeRig(t, memStat(gib/2, gib/4, 3*gib), nil)

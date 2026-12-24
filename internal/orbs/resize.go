@@ -77,6 +77,11 @@ func (s *Service) Resize(ctx context.Context, orbID, typ string) error {
 	if _, detail, ok := strings.Cut(msg, "resize_busy: "); ok {
 		return &ResizeError{Busy: true, Detail: detail}
 	}
+	for _, code := range []string{"resize_no_capacity: ", "resize_unsupported: "} {
+		if _, detail, ok := strings.Cut(msg, code); ok {
+			msg = detail
+		}
+	}
 	return &ResizeError{Detail: msg}
 }
 

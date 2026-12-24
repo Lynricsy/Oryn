@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
 
@@ -24,6 +25,8 @@ const (
 	ResizeBusy = "resize_busy"
 	// ResizeUnsupported：目标或来源规格不能原地调整，要换 orb。
 	ResizeUnsupported = "resize_unsupported"
+	// ResizeNoCapacity：宿主机的核数或可用内存不够。
+	ResizeNoCapacity = "resize_no_capacity"
 )
 
 // resizeMemPercent 是降内存时，不可回收的内存最多占新上限的百分比：检查之后占用还会涨，低于实际占用的上限会让内核杀进程，
@@ -41,16 +44,18 @@ type dockerResizeState struct {
 		Pid    int
 	}
 	HostConfig struct {
-		Memory  int64
-		Runtime string
-		Tmpfs   map[string]string
+		NanoCpus   int64
+		Memory     int64
+		MemorySwap int64
+		Runtime    string
+		Tmpfs      map[string]string
 	}
 }
 
 func (s dockerResizeState) live() bool { return s.State.Pid > 0 }
 
 // resize 不重启容器，把 orb 改成类型 j.ResizeType 的 CPU 与内存，/tmp 的上限跟着改成内存的一半。
-// 升配先放宽内存再放大 /tmp；降配反过来，并先确认占用放得下。
+// 升配先确认宿主机给得了，再放宽内存、放大 /tmp；降配反过来，并先确认占用放得下。中途失败时还原已经改了的部分。
 func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 	typ, ok := d.Cfg.Types[j.ResizeType]
 	if !ok {
@@ -71,21 +76,35 @@ func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 	if typ.NestedDocker != isSysboxRuntime(st.HostConfig.Runtime) || typ.Runtime != "" && typ.Runtime != st.HostConfig.Runtime {
 		return fmt.Errorf("%s: 类型 %q 的容器运行时不同", ResizeUnsupported, j.ResizeType)
 	}
-	update := func() error {
-		// 总是连 swap 一起给（同 create 的缺省：内存的两倍），否则新内存超过原来的 memory-swap 时 docker 会拒绝
-		return d.run(ctx, out, nil, "update", "--cpus", strconv.FormatFloat(typ.CPUs, 'f', -1, 64),
-			"--memory", strconv.FormatInt(mem, 10), "--memory-swap", strconv.FormatInt(2*mem, 10), j.OrbID)
+	update := func(ctx context.Context, cpus float64, mem, swap int64) error {
+		// 总是连 swap 一起给，否则新内存超过原来的 memory-swap 时 docker 会拒绝
+		return d.run(ctx, out, nil, "update", "--cpus", strconv.FormatFloat(cpus, 'f', -1, 64),
+			"--memory", strconv.FormatInt(mem, 10), "--memory-swap", strconv.FormatInt(swap, 10), j.OrbID)
 	}
+	raise := func() error { return update(ctx, typ.CPUs, mem, 2*mem) } // swap 同 create 的缺省：内存的两倍
 	lower := st.HostConfig.Memory == 0 || mem < st.HostConfig.Memory
 	tmp := st.live() && d.managesTmp(st)
 	if !lower {
-		if err := update(); err != nil {
+		if err := d.hostHasRoom(typ.CPUs, mem, mem-st.HostConfig.Memory, st.live()); err != nil {
 			return err
 		}
-		if tmp {
-			return d.setTmpSize(st.State.Pid, mem/2)
+		if err := raise(); err != nil {
+			return err
 		}
-		return nil
+		if !tmp {
+			return nil
+		}
+		err := d.setTmpSize(st.State.Pid, mem/2)
+		if err != nil {
+			// 报失败就意味着配置没有变：把刚放宽的 CPU 与内存改回去
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			old := st.HostConfig
+			if rerr := update(rctx, float64(old.NanoCpus)/1e9, old.Memory, old.MemorySwap); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("还原 CPU 与内存: %w", rerr))
+			}
+		}
+		return err
 	}
 	if tmp {
 		if err := d.setTmpSize(st.State.Pid, mem/2); errors.Is(err, errTmpfsInUse) {
@@ -99,7 +118,7 @@ func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 		err = d.memoryFits(st, mem)
 	}
 	if err == nil {
-		err = update()
+		err = raise()
 	}
 	if err != nil && tmp && st.HostConfig.Memory > 0 {
 		if rerr := d.setTmpSize(st.State.Pid, st.HostConfig.Memory/2); rerr != nil {
@@ -107,6 +126,29 @@ func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 		}
 	}
 	return err
+}
+
+// hostHasRoom 检查宿主机给得了目标规格。docker 只拦超过总核数的 CPU；内存上限不是预留，超过宿主机剩余的也照收，
+// 等 orb 真用起来时，被内核杀掉的可能是别的 orb。停机的 orb 现在不占内存，只比总量。
+func (d *Docker) hostHasRoom(cpus float64, mem, more int64, live bool) error {
+	h := d.hostMetrics()
+	if cpus > float64(h.CPUCores) {
+		return fmt.Errorf("%s: 宿主机只有 %d 核，不够 %g 核", ResizeNoCapacity, h.CPUCores, cpus)
+	}
+	if total := h.MemTotalMB; total > 0 && mem>>20 > total {
+		return fmt.Errorf("%s: 宿主机总共只有 %d MiB 内存，不够 %d MiB", ResizeNoCapacity, total, mem>>20)
+	}
+	if avail := h.MemAvailableMB; live && avail != nil && more>>20 > *avail {
+		return fmt.Errorf("%s: 宿主机现在只剩 %d MiB 可用内存，扩容要再加 %d MiB", ResizeNoCapacity, *avail, more>>20)
+	}
+	return nil
+}
+
+func (d *Docker) hostMetrics() *apigen.ProviderHostMetrics {
+	if d.hookHostMetrics != nil {
+		return d.hookHostMetrics()
+	}
+	return newHostMetricsSampler().Sample(time.Now(), "", nil)
 }
 
 func (d *Docker) resizeState(ctx context.Context, orbID string, out io.Writer) (dockerResizeState, error) {

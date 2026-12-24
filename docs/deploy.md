@@ -258,7 +258,7 @@ provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里
 
 Docker orb 的 `/tmp` 是内存盘（`--tmpfs`），上限为该类型 `memory` 的一半（不限内存的类型为宿主内存的一半）；占用计入 orb 的内存，停机后清空，不进快照。需要落盘的临时文件放 `/var/tmp`。只对新建的 orb 生效，沙箱不加。要改上限，在 `docker.extra_run_args` 里再写一次 `--tmpfs /tmp:exec,mode=1777,size=<大小>`，以后写的为准；`extra_run_args` 里已把 `/tmp` 挂成卷（`-v` / `--mount`）的，两者冲突，新建 orb 会报 `Duplicate mount point`，升级前须去掉。
 
-agent 可以申请给 orb 换更大的类型，由主人批准。想让它有合适的档位可选，在默认类型之上留一档有上限的类型，例如 `xlarge: {cpus: 24, memory: "64g"}`：只有前后两种类型都有 CPU 与内存上限时才能不重启就地调整，改成不限资源的类型要换一台 orb。就地调整要求 provider 以 root 运行（单元文件默认如此）。
+agent 可以申请给 orb 换更大的类型，由主人批准。想让它有合适的档位可选，在默认类型之上留一档有上限的类型，例如 `xlarge: {cpus: 24, memory: "64g"}`：只有前后两种类型都有 CPU 与内存上限时才能不重启就地调整，改成不限资源的类型要换一台 orb。`cpus` 不能超过宿主机的核数；宿主机的核数或可用内存不够时，扩容会被拒绝并写明原因，orb 保持原样继续运行。加了类型要重启 `oryn-provider` 才生效，运行中的 orb 不受影响。就地调整要求 provider 以 root 运行（单元文件默认如此）。
 
 provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https://oryn.example.com`），orb 经反代建立 link。
 
