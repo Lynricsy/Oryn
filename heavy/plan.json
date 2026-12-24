@@ -2,22 +2,15 @@
   "ref": "136e8a7982acf53391e39a252d93ecb95269104b",
   "shards": [
     {
-      "name": "r4-f1",
-      "run": "bash $HEAVY/round4/ci.sh plan-f1.txt",
+      "name": "r4-f5",
+      "run": "bash $HEAVY/round4/ci.sh plan-f5.txt",
       "rounds": 1,
       "web": true,
       "minutes": 110
     },
     {
-      "name": "r4-f2",
-      "run": "bash $HEAVY/round4/ci.sh plan-f2.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 110
-    },
-    {
-      "name": "r4-f3",
-      "run": "bash $HEAVY/round4/ci.sh plan-f3.txt",
+      "name": "r4-f6",
+      "run": "bash $HEAVY/round4/ci.sh plan-f6.txt; mkdir -p $HEAVY_ROUND_DIR/counter; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/counter COUNTER=1 bash $HEAVY/round4/ci.sh plan-fc.txt; mkdir -p $HEAVY_ROUND_DIR/prod; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/prod bash $HEAVY/round4/ci.sh plan-fp.txt base:84eaab8e5f964aced7efad68475cf5b4084d9423",
       "rounds": 1,
       "web": true,
       "minutes": 110
