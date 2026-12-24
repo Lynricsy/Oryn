@@ -153,8 +153,20 @@ func TestRealProjectSwitch(t *testing.T) {
 	hits, err := e.svc.Search(ctx, "部署在哪", &p)
 	require.NoError(t, err)
 	assert.Empty(t, hits.Items)
-	got = clean("开着的项目继续用")
-	assert.NotEmpty(t, leaked(got, "ONTEXT4"))
+	// 第二轮：一直有项目关着，开着的照样再整理一遍
+	before := kinds(r.take())
+	assert.NotZero(t, before["consolidation"], "第二轮整理")
+	assert.Equal(t, "0", r.unmerged("prj_on"))
+	write(t, on, "prj_on", "on5", "ONTEXT5 队列在六号机")
+	time.Sleep(2 * time.Second)
+	e.settle(t, 2)
+	ask(t, on, "/reflect", map[string]any{"query": "机器都在哪"})
+	hits, err = e.svc.Search(ctx, "部署在哪", &p)
+	require.NoError(t, err)
+	assert.Empty(t, hits.Items)
+	got = clean("开着的项目继续用，第三轮")
+	assert.NotZero(t, kinds(got)["consolidation"], "第三轮整理")
+	assert.NotEmpty(t, leaked(got, "ONTEXT5"))
 	assert.NotZero(t, kinds(got)["reflect"])
 	assert.NotZero(t, kinds(got)["rerank"])
 	assert.Equal(t, "0", r.unmerged("prj_on"))
@@ -189,8 +201,8 @@ func TestRealProjectSwitch(t *testing.T) {
 	assert.NotEmpty(t, leaked(got, "OFFTEXT3"))
 	assert.True(t, e.auto(t), "恢复自动整理")
 	assert.Equal(t, "0", r.unmerged("prj_off"))
-	assert.Equal(t, "7", r.sql("select count(*) from documents"))
-	assert.Equal(t, "7", r.sql("select count(distinct id) from documents"))
+	assert.Equal(t, "8", r.sql("select count(*) from documents"))
+	assert.Equal(t, "8", r.sql("select count(distinct id) from documents"))
 	assert.Equal(t, "0", r.ops("oryn", "pending", "processing", "failed"))
 }
 
@@ -247,4 +259,70 @@ func TestRealProjectDelete(t *testing.T) {
 	e.sync(t)
 	assert.True(t, e.auto(t))
 	assert.Equal(t, "0", r.unmerged("prj_on"))
+}
+
+// kept 是 prefix 开头的 document 与它们的记忆，逐条带内容。
+func (r *realRig) kept(prefix string) string {
+	r.t.Helper()
+	return r.sql("select id, original_text, tags::text from documents where id like '"+prefix+"%' order by id") + "\n" +
+		r.sql("select document_id, fact_type, text, tags::text, consolidated_at is null from memory_units where document_id like '"+prefix+"%' order by document_id, id::text")
+}
+
+// 删单条、忘掉一个线程、删掉一个项目之后，其他项目与全局记忆一条不少、内容不变，照样召回得到；对话在召回失败时照常。
+func TestRealDeleteKeepsOthers(t *testing.T) {
+	e := newRealEnv(t, "HINDSIGHT_API_LLM_SEND_BANK_AS_USER=true", "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER=true",
+		"HINDSIGHT_API_LLM_MAX_RETRIES=1", "HINDSIGHT_API_BANK_STATS_CACHE_TTL_SECONDS=0")
+	r := e.rig
+	ctx := context.Background()
+	_, err := e.svc.Status(ctx)
+	require.NoError(t, err)
+	on, gone := e.project(t, "prj_on"), e.project(t, "prj_gone")
+	side := e.thread(t, "T-side", "prj_on")
+	write(t, on, "prj_on", "keep-1", "KEEPTEXT1 部署在一号机")
+	write(t, on, "prj_on", "keep-2", "KEEPTEXT2 数据库在二号机")
+	write(t, on, "prj_on", "one", "ONETEXT 单条删除")
+	write(t, side, "prj_on", "side-1", "SIDETEXT1 另一个线程")
+	write(t, side, "prj_on", "side-2", "SIDETEXT2 另一个线程")
+	write(t, gone, "prj_gone", "gone-1", "GONETEXT 要删的项目")
+	global, err := e.svc.CreateGlobal(ctx, "GLOBALTEXT 主人喜欢简短的回答")
+	require.NoError(t, err)
+	time.Sleep(time.Second)
+	r.waitIdle(time.Minute)
+	keep, glob := r.kept("keep-"), r.kept(global.ID)
+	require.Contains(t, keep, "KEEPTEXT1")
+	require.Contains(t, glob, "GLOBALTEXT")
+
+	check := func(what string, left string) {
+		t.Helper()
+		for range 2 {
+			_, err := e.st.DB.Exec(`UPDATE memory_tombstones SET next_attempt_at = 0`)
+			require.NoError(t, err)
+			_, err = e.svc.RetryTombstones(ctx)
+			require.NoError(t, err)
+			e.sync(t)
+			time.Sleep(time.Second)
+		}
+		r.waitIdle(time.Minute)
+		assert.Equal(t, keep, r.kept("keep-"), what+"：开着的项目")
+		assert.Equal(t, glob, r.kept(global.ID), what+"：全局记忆")
+		assert.Equal(t, left, r.sql("select count(*) from documents"), what)
+		hit := ask(t, on, "/memories/recall", map[string]any{"query": "KEEPTEXT1 部署在哪"})
+		assert.Contains(t, hit, "一号机", what)
+		assert.Contains(t, hit, "GLOBALTEXT", what)
+	}
+	require.NoError(t, e.svc.DeleteDocument(ctx, "one"))
+	check("删单条", "6")
+	res, err := e.svc.ForgetThread(ctx, "T-side")
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Deleted)
+	check("忘掉线程", "4")
+	_, err = e.st.DB.Exec(`DELETE FROM projects WHERE id = 'prj_gone'`)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.PurgeProject(ctx, "prj_gone"))
+	check("删项目", "3")
+	assert.True(t, e.auto(t))
+
+	// 召回失败（嵌入被推迟或限流）时对话照常
+	r.failWith(map[string]int{"embed": 429})
+	runOmp(t, on, "prj_on", "记一条", "召回失败时也要回答")
 }

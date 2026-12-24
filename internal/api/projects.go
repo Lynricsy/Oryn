@@ -598,8 +598,13 @@ func (s *Server) deleteProject(ctx context.Context, id string) error {
 				}
 			}
 		}
-		n, err = q.DeleteProject(ctx, id)
-		return err
+		if n, err = q.DeleteProject(ctx, id); err != nil || n == 0 {
+			return err
+		}
+		if s.Memory != nil && s.Memory.Service != nil {
+			return s.Memory.Service.MarkProjectDeleted(ctx, q, id)
+		}
+		return nil
 	})
 	if err != nil {
 		return err

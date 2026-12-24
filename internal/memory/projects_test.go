@@ -82,6 +82,13 @@ func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONTo(w, 200, map[string]any{"operation_id": "x"})
 	case rel == "/mental-models":
 		writeJSONTo(w, 200, map[string]any{"items": []any{}})
+	case strings.HasPrefix(rel, "/mental-models/project-"):
+		f.log = append(f.log, r.Method+" "+rel)
+		if f.broken {
+			http.Error(w, "{}", http.StatusInternalServerError)
+			return
+		}
+		writeJSONTo(w, 200, map[string]any{"tags": []string{"project:prj_gone"}})
 	case strings.HasPrefix(rel, "/mental-models/m-"):
 		writeJSONTo(w, 200, map[string]any{"id": "m", "tags": []string{"project:prj_" + strings.TrimPrefix(rel, "/mental-models/m-")}})
 	case strings.HasPrefix(rel, "/documents/"):
@@ -276,12 +283,56 @@ func TestDeleteDropsQueuedWrites(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, e.post(t, "retain/chat/completions", "", e.token,
 		map[string]any{"model": "x", "messages": []any{}}).Code, "正在删除的内容不外发")
 
+	_, err := e.svc.PutProject(ctx, "prj_off", true)
+	require.NoError(t, err)
+	f.set(op("odd", "retain", "processing", nil))
+	assert.Equal(t, http.StatusTooManyRequests, e.post(t, "retain/chat/completions", "", e.token,
+		map[string]any{"model": "x", "messages": []any{}}).Code, "没有项目关着、只有内容在删时，查不到的任务同样推迟")
+
 	f.set(retainOp("run", "prj_on", "pending", "b"))
-	_, err := e.st.DB.Exec(`UPDATE memory_tombstones SET next_attempt_at = 0`)
+	_, err = e.st.DB.Exec(`UPDATE memory_tombstones SET next_attempt_at = 0`)
 	require.NoError(t, err)
 	n, err := e.svc.RetryTombstones(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Contains(t, f.take(), "drop run")
 	assert.Empty(t, tombs())
+}
+
+// 删掉没有 document 的项目、还没开始清理就重启：后台接着删它的心智模型，清完之前刷新不外发，清完恢复自动整理。
+func TestDeletedProjectModels(t *testing.T) {
+	ctx := context.Background()
+	e, f := newProjectEnv(t)
+	_, err := e.svc.PutProject(ctx, "prj_off", true)
+	require.NoError(t, err)
+	require.NoError(t, e.st.Q.CreateProject(ctx, db.CreateProjectParams{ID: "prj_gone", Name: "g", CreatedAt: 1, UpdatedAt: 1}))
+	require.NoError(t, e.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.DeleteProject(ctx, "prj_gone"); err != nil {
+			return err
+		}
+		return e.svc.MarkProjectDeleted(ctx, q, "prj_gone")
+	}))
+	e.svc = memory.New(e.cfg)
+	e.h = e.svc.RelayHandler()
+	o := op("r", "refresh_mental_model", "processing", nil)
+	o["mental_model_id"] = "project-conventions-prj_gone"
+	f.set(o)
+	send := func() int {
+		return e.post(t, "mental_model/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{}}).Code
+	}
+	assert.Equal(t, http.StatusTooManyRequests, send())
+
+	f.broken = true
+	require.Error(t, e.svc.SyncProjects(ctx))
+	assert.Equal(t, http.StatusTooManyRequests, send(), "没删成时接着拦")
+	f.broken = false
+	f.take()
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.Subset(t, f.take(), []string{"DELETE /mental-models/project-conventions-prj_gone", "DELETE /mental-models/project-decisions-prj_gone"})
+	rows, err := e.st.Q.ListMemoryTombstones(ctx, "oryn")
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	f.set()
+	require.NoError(t, e.svc.SyncProjects(ctx))
+	assert.True(t, f.auto)
 }

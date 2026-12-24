@@ -215,7 +215,7 @@ func (s *Service) projectHeld(ctx context.Context, purpose string) string {
 			continue
 		}
 		f, err := s.facts(ctx, c, o)
-		if err != nil && scope.off || err == nil && scope.blocks(f) {
+		if err != nil || scope.blocks(f) {
 			return "有项目的记忆已关闭或正在删除"
 		}
 	}
@@ -248,18 +248,14 @@ func (s *Service) SyncProjects(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, adminTimeout)
 	defer cancel()
-	// 项目删掉了、记忆还没开始清理（删除中途重启）：补上
+	// 项目删掉了、记忆还没清理完（删除中途重启、当时连不上）：接着清
 	deleted, err := s.cfg.Q.ListMemoryDeletedProjects(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range deleted {
-		if n, err := s.cfg.Q.ListAllMemoryDocumentIDsByProject(ctx, &id); err != nil {
+		if err := s.purgeProject(ctx, id); err != nil {
 			return err
-		} else if len(n) > 0 {
-			if err := s.PurgeProject(ctx, id); err != nil {
-				return err
-			}
 		}
 	}
 	scope, err := s.projectScope(ctx)
