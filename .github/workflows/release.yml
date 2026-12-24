@@ -144,8 +144,8 @@ jobs:
               awk -v n="name = \"${app}\"" 'skip && /^version = /{skip = 0; next} {print; skip = ($0 == n)}'
           }
           # decide <平台> <安装包资产正则> <文件…>：以最近一个带该平台安装包的正式 Release 为基线，
-          # 比对基线到本次提交之间这些文件有没有改动。带 no-ios 标记的 Release 发过安装包（<平台>_base），
-          # 但 iOS 还没发出，不能当比对的基线（<平台>_diff_base）
+          # 比对基线到本次提交之间这些文件有没有改动。带 no-ios 标记的 Release 只发过 Android（<平台>_base），iOS 停在更早的
+          # 版本（<平台>_diff_base）：两者不同时分别比，任一有改动就构建（撤回 Android 已发出的改动时，与更早的版本比是没有差异的）
           decide() {
             local name=$1 re=$2 base="" pkg="" assets t p build=true why changed
             shift 2
@@ -167,13 +167,16 @@ jobs:
             elif [[ -z $base ]]; then
               why="还没有带该平台安装包的正式版"
             else
-              changed=$(git diff --name-only "$base" "$GITHUB_SHA" -- "${globs[@]}")
-              if ! cmp -s <(cargo_sans_version "$base") <(cargo_sans_version "$GITHUB_SHA"); then
-                changed+=$'\n'"web/src-tauri/Cargo.toml|Cargo.lock（版本号以外）"
-              fi
-              changed=$(sed '/^$/d' <<<"$changed")
+              for t in "$base" "$pkg"; do
+                changed=$(git diff --name-only "$t" "$GITHUB_SHA" -- "${globs[@]}")
+                if ! cmp -s <(cargo_sans_version "$t") <(cargo_sans_version "$GITHUB_SHA"); then
+                  changed+=$'\n'"web/src-tauri/Cargo.toml|Cargo.lock（版本号以外）"
+                fi
+                changed=$(sed '/^$/d' <<<"$changed")
+                if [[ -n $changed || $pkg == "$base" ]]; then break; fi
+              done
               if [[ -n $changed ]]; then
-                why="自 ${base} 起客户端文件有改动：$(paste -sd ' ' <<<"$changed" | cut -c1-500)"
+                why="自 ${t} 起客户端文件有改动：$(paste -sd ' ' <<<"$changed" | cut -c1-500)"
               else
                 build=false
                 why="自 ${base} 起客户端文件没有改动"
