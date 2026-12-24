@@ -1,9 +1,15 @@
 {
-  "ref": "94627f0bd6116aa5666c0d73cc0c727fb0d1ca2d",
+  "ref": "31fed4d313b9ba6c3a48d4e31dc9f1798316f31c",
   "shards": [
     {
       "name": "mem-off",
       "run": "bash $HEAVY/memory/run.sh off",
+      "rounds": 1,
+      "minutes": 45
+    },
+    {
+      "name": "mem-negative",
+      "run": "bash $HEAVY/memory/run.sh negative",
       "rounds": 1,
       "minutes": 45
     }
