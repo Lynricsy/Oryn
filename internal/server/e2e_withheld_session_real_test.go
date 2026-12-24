@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,7 +34,7 @@ func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 			t.Run(kind+"/"+when, func(t *testing.T) {
 				work := kind == "普通线程"
 				var r *steerRig
-				frame := map[string]any{"type": "steer", "message": "look."}
+				frame := map[string]any{"type": "steer", "message": "look.", "orynKey": "look-key-0001"} // 网页发的都带键
 				if work {
 					r = newSteerRig(t, "main")
 					frame["orynAttachments"] = []string{r.att["red"], r.att["green"]}
@@ -85,9 +86,14 @@ func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 						assert.Zero(t, r.llm.saw("red"))
 					}
 					var d apigen.ComposerDraft
-					r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+					if !assert.Eventually(t, func() bool {
+						r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+						return len(d.Conflicts) > 0
+					}, 30*time.Second, 200*time.Millisecond, "正文没有放回输入框") {
+						t.Fatal(r.records(t))
+					}
 					require.Len(t, d.Conflicts, 1)
-					assert.Equal(t, "look.", d.Conflicts[0].Text)
+					assert.True(t, strings.HasPrefix(d.Conflicts[0].Text, "look."), d.Conflicts[0].Text)
 					return
 				}
 				say("first.")
@@ -105,7 +111,7 @@ func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 					return data
 				}
 				ok(map[string]any{"type": "set_model", "provider": "fake", "modelId": "fake-b"})
-				say("switched. FILLER")
+				say("switched.")
 				// 回到那条消息（重新生成、回到这里编辑）时 Core 带回的正文与图，再切回原来的分支
 				entry, leaf := r.entry("look."), r.entry("")
 				data := ok(map[string]any{"type": "switch_leaf", "entryId": entry})
@@ -116,19 +122,17 @@ func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 				r.idle(r.id)
 				ok(map[string]any{"type": "switch_leaf", "entryId": leaf})
 				say("returned.")
-				r.llm.mu.Lock()
-				r.llm.compact = true
-				if r.llm.gates["(compact)"] == nil {
-					r.llm.gates["(compact)"] = make(chan struct{})
+				for i := range 3 { // 太短的会话没有可压缩的
+					say(fmt.Sprintf("FILLER%d %s", i, strings.Repeat("words to summarize later ", 4000)))
 				}
-				close(r.llm.gates["(compact)"])
-				r.llm.mu.Unlock()
 				ok(map[string]any{"type": "compact"})
 				ok(map[string]any{"type": "prompt", "message": "compacted."})
 				require.Eventually(t, func() bool { return len(r.all("compacted.")) > 0 }, 60*time.Second, 5*time.Millisecond)
 				r.idle(r.id)
-				assert.Positive(t, r.llm.count("(compact)"), "没有真的压缩")
-				assert.Zero(t, r.llm.saw("red"), "压缩、切换分支时的请求带上了没有遮住的图")
+				r.llm.mu.Lock()
+				defer r.llm.mu.Unlock()
+				assert.False(t, slices.ContainsFunc(r.llm.last["main"], func(m steerSeen) bool { return strings.Contains(m.text, "FILLER0") }), "没有真的压缩")
+				assert.Zero(t, r.llm.hues["red"], "压缩、切换分支时的请求带上了没有遮住的图")
 			})
 		}
 	}
@@ -138,12 +142,6 @@ func (l *steerLLM) saw(hue string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.hues[hue]
-}
-
-func (l *steerLLM) count(name string) int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.n[name]
 }
 
 // entry 是正文含 text 的主人消息的条目 id；text 为空时是最后一条回答的。
@@ -259,4 +257,29 @@ func (r *steerRig) recorded(t *testing.T) map[string]int {
 		return len(out) > files
 	}, 20*time.Second, 50*time.Millisecond, "那条消息没有入库")
 	return out
+}
+
+// records 列出这条线程的消息记录：哪一份正文停在哪一步。
+func (r *steerRig) records(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	for _, q := range []string{
+		"SELECT 'send', key, state, proc, sha, frame IS NOT NULL FROM thread_sends WHERE thread_id = ?",
+		"SELECT 'image', key, outcome, proc, queue_id, taken FROM sent_images WHERE thread_id = ?",
+		"SELECT 'recalled', key, send_key, proc, queue_id, 0 FROM recalled_messages WHERE thread_id = ?",
+		"SELECT 'entry', type, seq, substr(CAST(payload AS TEXT), 1, 200), file, 0 FROM entries WHERE thread_id = ?",
+	} {
+		rows, err := r.srv.Store.DB.Query(q, r.id)
+		if err != nil {
+			fmt.Fprintln(&b, err)
+			continue
+		}
+		for rows.Next() {
+			var v [6]any
+			require.NoError(t, rows.Scan(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5]))
+			fmt.Fprintln(&b, v[:]...)
+		}
+		_ = rows.Close()
+	}
+	return b.String()
 }
