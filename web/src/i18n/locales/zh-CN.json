@@ -1828,6 +1828,8 @@
 			"rebind_failed": "切换线程失败",
 			"quota_exceeded": "工作区备份总量已达上限",
 			"disk_full": "数据盘空间不足，存不下工作区备份",
+			"host_disk_full": "运行环境的机器磁盘空间不足，放不下工作区",
+			"host_inodes_full": "运行环境的磁盘 inode 用尽，建不了这么多文件",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
 			"no_provider": "目标 provider 已停用或删除",
 			"unknown": "未知原因"
@@ -4698,6 +4700,8 @@
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",
 			"disk_full": "数据盘空间不足，保留原 orb",
+			"host_disk_full": "运行环境的机器磁盘空间不足，保留原 orb",
+			"host_inodes_full": "运行环境的磁盘 inode 不够，建不了这么多文件，保留原 orb",
 			"no_sandbox": "没有可用的沙箱做删盘前验收",
 			"incomplete": "有内容保存不了",
 			"image_outdated": "provider 的 orb 镜像太旧，不能恢复新格式的备份；请更新镜像",

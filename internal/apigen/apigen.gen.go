@@ -18039,7 +18039,7 @@ type OrbSwap struct {
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
 	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
 	// M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-	// `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下，`transfer`）、
+	// `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下）、`host_disk_full` / `host_inodes_full`（新 orb 的磁盘空间 / inode 不够）、
 	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
 	// `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
@@ -19876,12 +19876,14 @@ type ProviderHostMetrics struct {
 	CPUCores int     `json:"cpuCores"`
 
 	// CPUPct 宿主机整机 CPU 使用率（0–100）
-	CPUPct             *float32 `json:"cpuPct,omitempty"`
-	DiskAvailableBytes *int64   `json:"diskAvailableBytes,omitempty"`
-	DiskPath           *string  `json:"diskPath,omitempty"`
-	DiskTotalBytes     int64    `json:"diskTotalBytes"`
-	DiskUsedBytes      int64    `json:"diskUsedBytes"`
-	Hostname           *string  `json:"hostname,omitempty"`
+	CPUPct *float32 `json:"cpuPct,omitempty"`
+
+	// DiskAvailableBytes 还能写多少字节；存储目录在 loop 挂载的镜像文件里时，不超过镜像所在文件系统的可用空间
+	DiskAvailableBytes *int64  `json:"diskAvailableBytes,omitempty"`
+	DiskPath           *string `json:"diskPath,omitempty"`
+	DiskTotalBytes     int64   `json:"diskTotalBytes"`
+	DiskUsedBytes      int64   `json:"diskUsedBytes"`
+	Hostname           *string `json:"hostname,omitempty"`
 
 	// Limits provider 配置的显式容量上限（如 Firecracker 的 limits）
 	Limits         *ProviderHostLimits `json:"limits,omitempty"`
@@ -23502,7 +23504,7 @@ type WorkspaceArchiveFailure struct {
 	// Error 失败详情
 	Error *string `json:"error,omitempty"`
 
-	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`host_disk_full` / `host_inodes_full`（验收沙箱的磁盘空间 / inode 不够，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
 	// `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
 	// 控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
 	// `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -23543,11 +23545,17 @@ type WorkspaceArchiveIssue struct {
 // WorkspaceArchiveManifest 工作区归档的 manifest：`GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`。
 // 版本 2（当前写出的）用 `home` 起的各字段；版本 1（M39，只含工作区，仍可恢复）用 `root`、`mode`、`inspect`。
 type WorkspaceArchiveManifest struct {
+	// Allocated 恢复这些文件大约要占的磁盘字节数：按 4 KiB 块取整，稀疏文件只算实际占用
+	Allocated *int64 `json:"allocated,omitempty"`
+
 	// Bytes 普通文件字节数
 	Bytes *int64 `json:"bytes,omitempty"`
 
 	// Digest 逐项清单（路径、类型、权限、属主、大小、修改时间、内容 sha256 或链接目标）的 sha256；导入端算出同一个值才算完整
 	Digest *string `json:"digest,omitempty"`
+
+	// Entries 条目数（含目录与链接）；导入端数出来的不同即失败，也用来检查目标的 inode 够不够
+	Entries *int64 `json:"entries,omitempty"`
 
 	// Files 普通文件数
 	Files *int64 `json:"files,omitempty"`

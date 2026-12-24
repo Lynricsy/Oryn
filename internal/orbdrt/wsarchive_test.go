@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -252,12 +253,19 @@ func TestWorkspaceArchiveLinkedRejects(t *testing.T) {
 // 导出与导入同一时刻只有一个：另一个在途时回 409 busy。
 func TestWorkspaceArchiveBusy(t *testing.T) {
 	s := wsStart(t)
+	defer func(d time.Duration) { wsBusyWait = d }(wsBusyWait)
+	wsBusyWait = 50 * time.Millisecond
 	s.rt.wsArchiveMu.Lock()
 	resp, b := s.o.do(http.MethodPut, "/workspace/import", nil, bytes.NewReader(wsTarBytes(t)), nil)
 	assert.Equal(t, "busy", s.o.errCode(resp, b, http.StatusConflict))
 	resp, b = s.o.do(http.MethodGet, "/workspace/export", nil, nil, nil)
 	assert.Equal(t, "busy", s.o.errCode(resp, b, http.StatusConflict))
-	s.rt.wsArchiveMu.Unlock()
+
+	// 上一次正在收尾：等它放开，不报冲突
+	wsBusyWait = time.Minute
+	time.AfterFunc(100*time.Millisecond, s.rt.wsArchiveMu.Unlock)
+	resp, _ = s.o.do(http.MethodPost, "/workspace/export/check", nil, nil, nil)
+	assert.NotEqual(t, http.StatusConflict, resp.StatusCode)
 }
 
 // runner 没有工作区归档。
