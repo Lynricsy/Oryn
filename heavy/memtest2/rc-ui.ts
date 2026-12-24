@@ -102,18 +102,14 @@ for (const [i, [label, lang, options]] of combos.entries()) {
 		await see(M.paused.owner);
 		await fits();
 	});
-	await cell("需重启的会话", async () => {
+	await cell("没有重启提示", async () => {
 		await d.goto("/settings/agent-memory");
-		await see(L.agentPages.apply.restartHint);
-		await see(L.agentPages.apply.restartTitle_one.replace("{{count}}", "1"));
-		await press(p.getByText(L.agentPages.apply.details, { exact: true }).first());
-		const b = p.getByRole("button", { name: L.agentPages.apply.restart, exact: true });
-		await b.waitFor();
-		await fits();
-		if (i === combos.length - 1) {
-			await press(b);
-			await b.waitFor({ state: "detached" });
-		}
+		await see(M.paused.agents);
+		await p.waitForTimeout(1500);
+		const text = await p.locator("body").innerText();
+		for (const x of [L.agentPages.apply.restartHint, L.agentPages.apply.restartTitle_one.replace("{{count}}", "1")]) if (text.includes(x)) throw new Error(`出现了「${x.slice(0, 20)}」`);
+		const n = await p.getByRole("button", { name: L.agentPages.apply.restart, exact: true }).count();
+		if (n) throw new Error(`有 ${n} 个「重启这些会话」按钮`);
 	});
 	await cell("没有页面异常", async () => { if (d.problems.length) throw new Error(d.problems.join("；")); });
 	await d.context.close();

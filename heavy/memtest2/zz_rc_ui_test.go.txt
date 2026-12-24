@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -70,8 +72,36 @@ func TestRCUi(t *testing.T) {
 	time.Sleep(3 * time.Second)
 	e.touched() // 从升级起一直数到页面操作结束
 	memoryActive = false
-	e.restart()
-	e.until(30*time.Second, "没碰到：旧 agent 没有标上", func() bool { return e.marked(old.ID) })
+	// 升级后、orynd 再重启后：旧 agent 接得上、照常回答，名单为空，点重启一个都不停
+	for i := range 2 {
+		e.restart()
+		q := fmt.Sprintf("RC-SAY-old%d", i)
+		e.prompt(old.ID, q)
+		require.Equal(t, 1, e.asked(old.ID, q), "没碰到：旧 agent 没有接上")
+		require.Contains(t, l.body(), rcHint, "没碰到：回答的不是旧 agent")
+		time.Sleep(3 * time.Second)
+		var st struct {
+			Threads []json.RawMessage `json:"threads"`
+		}
+		s.rest("GET", "/api/v1/agent-config/apply-status", nil, &st, 200)
+		require.Empty(t, st.Threads, "名单不为空")
+		require.Empty(t, e.restartSessions(), "重启了会话")
+	}
+	pid := ompOf(old.ID)
+	require.NotZero(t, pid, "没碰到：找不到旧 agent 进程")
+	fresh := e.start("升级后新开的")
+	require.NotContains(t, l.body(), rcHint, "新 agent 带着记忆")
+	doc, err := os.ReadFile("../../docs/deploy.md") // 原样跑文档里的只读核对命令
+	require.NoError(t, err)
+	at := strings.Index(string(doc), "for d in /proc/[0-9]*")
+	require.Positive(t, at, "作废：文档里没找到命令")
+	from := strings.LastIndex(string(doc[:at]), "```bash\n") + len("```bash\n")
+	script, _, _ := strings.Cut(string(doc[from:]), "```")
+	got, err := exec.Command("bash", "-c", script).CombinedOutput()
+	require.NoError(t, err, string(got))
+	t.Logf("核对命令输出：%s", got)
+	require.Regexp(t, `(?m)^旧 agent .*`+old.ID, string(got))
+	require.Regexp(t, `(?m)^没有带 Oryn 记忆 .*`+fresh.ID, string(got))
 	session, err := auth.CreateWebSession(context.Background(), s.srv.Store, "rc-ui")
 	require.NoError(t, err)
 	fin := make(chan struct{})
@@ -86,7 +116,23 @@ func TestRCUi(t *testing.T) {
 		t.Fatal("页面脚本没有跑完")
 	}
 	e.silent()
+	require.Equal(t, pid, ompOf(old.ID), "旧 agent 被停掉或换过")
 	var n int
 	require.NoError(t, s.srv.Store.DB.QueryRow(`SELECT count(*) FROM memory_tombstones`).Scan(&n))
 	require.Equal(t, 16, n, "登记的删除条数")
+
+	// 页面写的两句：崩溃后自动恢复的仍是旧的；环境停机再启动就没有记忆工具
+	require.NoError(t, syscall.Kill(pid, syscall.SIGKILL))
+	e.until(60*time.Second, "没碰到：崩溃后没有恢复", func() bool { n := ompOf(old.ID); return n != 0 && n != pid })
+	e.prompt(old.ID, "RC-SAY-crashed")
+	require.Contains(t, l.body(), rcHint, "崩溃后恢复的不是旧的")
+	s.rest("POST", "/api/v1/orbs/"+old.OrbID+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+	e.until(60*time.Second, "没碰到：环境没有停机", func() bool { return ompOf(old.ID) == 0 })
+	s.waitOrb(old.OrbID, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+	e.prompt(old.ID, "RC-SAY-stopped")
+	b2 := l.body()
+	require.Contains(t, b2, "RC-SAY-stopped")
+	require.NotContains(t, b2, rcHint, "停机再启动后仍带着记忆")
+	require.Contains(t, b2, "升级前就在跑", "对话接不上")
+	e.silent()
 }
