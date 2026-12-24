@@ -2,9 +2,11 @@
  * 聊天里的图片是哪个附件（T28）。消息里的内联图片只有字节，没有附件 id；标注、引用它时要登记来源，打码才拦得住原图。
  * 本机按消息里的附件配对，配不上的把候选与图片内容的 sha256 交给服务端认（`internal/threads/lineage_content.go`）。
  */
+import i18n from "../i18n";
 import type { ImageOrigin } from "../state/withheld";
 import { fileIdOfSrc } from "./attachments";
 import { readImageBlob } from "./image-blob";
+import { sha256Hex } from "./sha256";
 
 export interface ChatImageOrigin {
 	/** 认定的附件或文件库文件 id */
@@ -47,10 +49,7 @@ export async function imageSum(src: string | Blob): Promise<string> {
 		if (known) return known;
 	}
 	const blob = typeof src === "string" ? await readImageBlob(src) : src;
-	const hash = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-	return [...new Uint8Array(hash)]
-		.map((b) => b.toString(16).padStart(2, "0"))
-		.join("");
+	return sha256Hex(await blob.arrayBuffer());
 }
 
 /** 地址或配对已经说明了是哪个附件。 */
@@ -59,7 +58,7 @@ export const knownFileId = (
 	origin: ChatImageOrigin | undefined,
 ): string | undefined => fileIdOfSrc(src) ?? origin?.id;
 
-/** 从聊天里的图片做出一份副本时要登记的来源。字节读不到时只靠候选，服务端照样能标出来。 */
+/** 从聊天里的图片做出一份副本时要登记的来源。打码时说不出是哪个附件、又读不到内容，就没法拦住原图：抛出可读的错误，不算完成。 */
 export async function originOfChatImage(
 	src: string,
 	origin: ChatImageOrigin | undefined,
@@ -67,6 +66,8 @@ export async function originOfChatImage(
 ): Promise<ImageOrigin> {
 	const id = knownFileId(src, origin);
 	const image = await imageSum(src).catch(() => undefined);
+	if (redacted && !id && !image)
+		throw new Error(i18n.t("imageAnnotator.sourceUnreadable"));
 	return {
 		refs: id ? [id] : [],
 		redacted,

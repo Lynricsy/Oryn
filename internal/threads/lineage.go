@@ -532,6 +532,8 @@ func (in DerivationInput) check() error {
 		return errf(CodeInvalidComposerDraft, "marks must be the marks of the redaction this copy completes")
 	case len(in.Name) > maxLineageName:
 		return errf(CodeInvalidComposerDraft, "name is too long")
+	case in.Redacted && len(in.Parents) == 0 && in.Image == "":
+		return errf(CodeInvalidComposerDraft, "a redacted copy must name its source or the content of the image it was made from")
 	case in.Image != "" && !imageSumRE.MatchString(in.Image):
 		return errf(CodeInvalidComposerDraft, "image must be a hex sha256")
 	case len(in.Near) > maxWithheldRefs || slices.ContainsFunc(in.Near, func(r string) bool { return !isAttachmentRef(r) && !isLibraryRef(r) || !withheldRefRE.MatchString(r) }):
@@ -555,6 +557,12 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 	if err != nil {
 		return apigen.WithheldAttachments{}, err
 	}
+	var twins []string
+	if in.Redacted {
+		if twins, err = s.twins(ctx, threadID, slices.Concat(in.Parents, origin.refs)); err != nil {
+			return apigen.WithheldAttachments{}, err
+		}
+	}
 	out, err := s.updateWithheld(ctx, threadID, in.Device, func(w *withheldWriter) error {
 		if err := w.requireUsable(ctx, in.Parents); err != nil {
 			return err
@@ -570,6 +578,9 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 		if err != nil {
 			return err
 		}
+		if parents, err = w.addTwins(ctx, twins, in.Child, parents); err != nil {
+			return err
+		}
 		if err := w.recordDerivation(ctx, in, parents); err != nil {
 			return err
 		}
@@ -582,6 +593,18 @@ func (s *Service) RecordDerivation(ctx context.Context, threadID string, in Deri
 		}
 	}
 	return out, err
+}
+
+// addTwins 把内容相同的别的图（见 twins）也算作副本 child 的来源；已经登记过的副本以那时登记的为准。
+func (w *withheldWriter) addTwins(ctx context.Context, twins []string, child string, parents []string) ([]string, error) {
+	if len(twins) == 0 {
+		return parents, nil
+	}
+	edges, err := w.q.ListLineageOfRef(ctx, child)
+	if err != nil || slices.ContainsFunc(edges, func(e db.AttachmentLineage) bool { return e.Scope == w.scope && e.Child == child }) {
+		return parents, err
+	}
+	return slices.Concat(parents, twins), nil
 }
 
 // recordDerivation 登记副本 in.Child 由 parents 而来。

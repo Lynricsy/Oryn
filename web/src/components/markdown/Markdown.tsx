@@ -928,6 +928,7 @@ export const Markdown = memo(function Markdown({
 					</RelativeUrlContext.Provider>
 					{lightbox && (
 						<ImageViewer
+							entry="markdown"
 							images={lightbox.images}
 							initialIndex={lightbox.index}
 							onClose={() => setLightbox(null)}

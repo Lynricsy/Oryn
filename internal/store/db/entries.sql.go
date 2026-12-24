@@ -258,6 +258,41 @@ func (q *Queries) ListEntriesBefore(ctx context.Context, arg ListEntriesBeforePa
 	return items, nil
 }
 
+const listEntriesOfToolCall = `-- name: ListEntriesOfToolCall :many
+SELECT payload FROM entries
+WHERE thread_id = ?1 AND instr(CAST(payload AS BLOB), CAST(?2 AS BLOB)) > 0
+ORDER BY seq
+`
+
+type ListEntriesOfToolCallParams struct {
+	ThreadID string `json:"threadId"`
+	Call     []byte `json:"call"`
+}
+
+// Entries of a thread that mention a tool call: the call with its arguments, and its result.
+func (q *Queries) ListEntriesOfToolCall(ctx context.Context, arg ListEntriesOfToolCallParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, listEntriesOfToolCall, arg.ThreadID, arg.Call)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntriesRange = `-- name: ListEntriesRange :many
 SELECT seq, file, entry_id, parent_id, type, ts, payload FROM entries
 WHERE thread_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq LIMIT ?4

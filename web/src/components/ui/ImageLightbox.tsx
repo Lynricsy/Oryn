@@ -52,6 +52,8 @@ export interface ImageLightboxProps {
 	initialIndex?: number;
 	onClose: () => void;
 	onIndexChange?: (index: number) => void;
+	/** 从哪里打开的，见 `ImageViewer` 的 `ImageEntry` */
+	entry?: string;
 	/** 「标注副本」（T28）：给出时顶栏多一个入口，参数是当前图片的序号 */
 	onAnnotate?: (index: number) => void;
 }
@@ -102,6 +104,7 @@ function DockBtn({
 }
 
 export function ImageLightbox({
+	entry,
 	images,
 	initialIndex = 0,
 	onClose,
@@ -612,6 +615,7 @@ export function ImageLightbox({
 			<div
 				ref={dialogRef}
 				role="dialog"
+				data-image-entry={entry}
 				aria-modal="true"
 				aria-label={titleText}
 				tabIndex={-1}

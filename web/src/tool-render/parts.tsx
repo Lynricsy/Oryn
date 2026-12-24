@@ -461,6 +461,7 @@ export function ResultImages({
 			})}
 			{viewing !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="tool"
 					images={gallery}
 					initialIndex={viewing}
 					onClose={() => setViewing(null)}

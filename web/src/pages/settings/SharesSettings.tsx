@@ -206,6 +206,7 @@ function FileRow({ file }: { file: PublishedFile }): ReactNode {
 		>
 			{previewOpen && isImage && (
 				<ImageViewer
+					entry="share"
 					src={file.url}
 					alt={file.name}
 					caption={file.name}

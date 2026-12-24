@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import { chatImageOrigin, originOfChatImage } from "./chat-image-origin";
 
 const png = (id: string) => ({ id, mime: "image/png" });
@@ -23,7 +24,7 @@ describe("聊天里的图片是哪个附件", () => {
 		expect(chatImageOrigin([], 1, 0)).toEqual({ near: [] });
 	});
 
-	it("附件地址自带 id；字节读不到时仍带候选", async () => {
+	it("附件地址自带 id；字节读不到时引用仍带候选，打码不算完成", async () => {
 		expect(
 			(
 				await originOfChatImage(
@@ -33,12 +34,19 @@ describe("聊天里的图片是哪个附件", () => {
 				)
 			).refs,
 		).toEqual(["att_0A"]);
-		expect(
-			await originOfChatImage(
+		const outside = (redacted: boolean) =>
+			originOfChatImage(
 				"https://example.com/a.png",
 				{ near: ["att_a"] },
-				true,
-			),
-		).toEqual({ refs: [], redacted: true, near: ["att_a"] });
+				redacted,
+			);
+		expect(await outside(false)).toEqual({
+			refs: [],
+			redacted: false,
+			near: ["att_a"],
+		});
+		await expect(outside(true)).rejects.toThrow(
+			i18n.t("imageAnnotator.sourceUnreadable"),
+		);
 	});
 });

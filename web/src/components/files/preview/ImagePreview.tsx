@@ -259,6 +259,7 @@ export default function ImagePreview({
 			</div>
 			{lightboxOpen && (
 				<ImageViewer
+					entry="filePreview"
 					src={decoded.url}
 					alt={name}
 					caption={name}

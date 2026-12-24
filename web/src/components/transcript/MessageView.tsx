@@ -299,6 +299,7 @@ function Images({
 			})}
 			{viewingIndex !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="message"
 					images={gallery}
 					initialIndex={viewingIndex}
 					onClose={() => setViewingIndex(null)}
@@ -401,6 +402,7 @@ export function AttachmentChips({
 			</ul>
 			{previewIndex !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="messageAttachment"
 					images={gallery}
 					initialIndex={previewIndex}
 					onClose={() => setPreviewIndex(null)}

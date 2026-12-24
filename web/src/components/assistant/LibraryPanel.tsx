@@ -414,6 +414,7 @@ export function LibraryPanel({ threadId }: { threadId: string }): ReactNode {
 			)}
 			{lightboxIndex !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="library"
 					images={gallery}
 					initialIndex={lightboxIndex}
 					onClose={() => setLightboxIndex(null)}

@@ -389,6 +389,7 @@ export function AttachmentStrip({
 			)}
 			{previewIndex !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="composer"
 					images={gallery}
 					initialIndex={previewIndex}
 					onClose={() => setPreviewIndex(null)}

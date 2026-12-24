@@ -238,8 +238,10 @@ function Item({
 	lane,
 	index,
 	edit,
+	onView,
 }: {
 	threadId: string;
+	onView: (images: readonly LightboxImage[], index: number) => void;
 	item: DisplayItem;
 	/** 这条消息正在编辑的草稿 */
 	edit: QueueEdit | undefined;
@@ -251,7 +253,6 @@ function Item({
 	const editing = edit?.text ?? null;
 	// 只在主人点「编辑」时聚焦：切回线程时挂上的不抢输入框的焦点
 	const [started, setStarted] = useState(false);
-	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	const isSteer = lane === "steering";
 	const parsed = parseQueueMessage(item.text);
 	const sender = useOrynSender(parsed.oryn?.header);
@@ -541,7 +542,7 @@ function Item({
 									<button
 										key={a.key}
 										type="button"
-										onClick={() => setPreviewIndex(a.galleryIndex ?? 0)}
+										onClick={() => onView(gallery, a.galleryIndex ?? 0)}
 										title={`${a.title ?? a.name} · ${t("image.lightbox.fullscreen")}`}
 										className="inline-flex max-w-48 cursor-zoom-in items-center gap-1.5 rounded-md border border-border/80 bg-panel/85 py-0.5 pr-1.5 pl-0.5 text-2xs text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
 									>
@@ -586,7 +587,7 @@ function Item({
 								<button
 									key={img.index}
 									type="button"
-									onClick={() => setPreviewIndex(img.index)}
+									onClick={() => onView(gallery, img.index)}
 									aria-label={t("image.open", { n: img.index + 1 })}
 									title={t("image.lightbox.fullscreen")}
 									className="h-5 w-5 shrink-0 cursor-zoom-in overflow-hidden rounded border border-border/80 bg-inset focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
@@ -660,17 +661,41 @@ function Item({
 					/>
 				</div>
 			)}
-			{previewIndex !== null && gallery.length > 0 && (
-				<ImageViewer
-					images={gallery}
-					initialIndex={previewIndex}
-					onClose={() => setPreviewIndex(null)}
-				/>
-			)}
 		</li>
 	);
 }
+
 export function QueueBar({ threadId }: { threadId: string }): ReactNode {
+	const [viewing, setViewing] = useState<{
+		images: readonly LightboxImage[];
+		index: number;
+	} | null>(null);
+	return (
+		<>
+			<QueueList
+				threadId={threadId}
+				onView={(images, index) => setViewing({ images, index })}
+			/>
+			{/* 不放在条目里：正看着、标注到一半时那条被读走或移除，画到一半的打码不能跟着消失 */}
+			{viewing && (
+				<ImageViewer
+					entry="queue"
+					images={viewing.images}
+					initialIndex={viewing.index}
+					onClose={() => setViewing(null)}
+				/>
+			)}
+		</>
+	);
+}
+
+function QueueList({
+	threadId,
+	onView,
+}: {
+	threadId: string;
+	onView: (images: readonly LightboxImage[], index: number) => void;
+}): ReactNode {
 	const { t } = useTranslation();
 	const queue = useThread(threadId, (s) => s.queue);
 	const items = useThread(threadId, (s) => s.queueItems);
@@ -774,6 +799,7 @@ export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 												lane={lane}
 												index={i}
 												edit={editOf.get(item)}
+												onView={onView}
 											/>
 										))}
 									</ul>

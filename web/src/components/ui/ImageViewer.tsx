@@ -31,10 +31,29 @@ const ImageAnnotator = lazy(() =>
 	})),
 );
 
+/**
+ * 能打开大图、因而可能标注的每个入口。标注出的副本要登记来源，打码才拦得住原图；加一个入口就在这里加一项，
+ * `ImageViewer.entries.test.tsx` 要求每一项都说明来源怎样认到。
+ */
+export type ImageEntry =
+	| "composer"
+	| "queue"
+	| "message"
+	| "messageAttachment"
+	| "markdown"
+	| "tool"
+	| "askForm"
+	| "sessionTree"
+	| "library"
+	| "filePreview"
+	| "notebook"
+	| "embed"
+	| "share";
+
 /** 「标注副本」：函数接管（参数是图片序号），`null` 关掉；省略时在线程页里把副本放进草稿。 */
 type AnnotateProp = ((index: number) => void) | null;
 
-export type ImageViewerProps =
+export type ImageViewerProps = { entry: ImageEntry } & (
 	| {
 			src: string;
 			alt: string;
@@ -58,7 +77,8 @@ export type ImageViewerProps =
 			caption?: undefined;
 			filename?: undefined;
 			referrerPolicy?: undefined;
-	  };
+	  }
+);
 
 export function ImageViewer(props: ImageViewerProps): ReactNode {
 	const { t } = useTranslation();
@@ -115,6 +135,7 @@ export function ImageViewer(props: ImageViewerProps): ReactNode {
 	}
 	return (
 		<ImageLightbox
+			entry={props.entry}
 			images={images}
 			initialIndex={props.initialIndex}
 			onClose={props.onClose}

@@ -62,6 +62,33 @@ describe("QueueBar：引导与排队消息展示", () => {
 		expect(screen.getByRole("button", { name: "提前发送" })).toBeVisible();
 	});
 
+	it("正看着一张图时那条被读走或移除：大图留着，标注到一半不丢", () => {
+		const push = (steering: unknown[]) =>
+			getThreadStore(TID)
+				.getState()
+				.apply([
+					{
+						type: "frame",
+						frame: { type: "queue_update", steering, followUp: [] },
+					},
+				]);
+		push([
+			{
+				id: "s1",
+				text: "看这张",
+				editable: true,
+				timestamp: 1,
+				images: [{ type: "image", mimeType: "image/png", data: "aW1n" }],
+			},
+		]);
+		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });
+		fireEvent.click(screen.getByRole("button", { name: /打开图片 1/ }));
+		const viewer = screen.getByRole("dialog");
+		act(() => push([]));
+		expect(screen.queryByText("看这张")).toBeNull();
+		expect(viewer).toBeInTheDocument();
+	});
+
 	it("发送引导消息时乐观项立即可见，权威 queue_update 到达后无缝接管不重复", () => {
 		const optId = addOptimisticQueue(TID, "steering", "立刻停下来看报错");
 		render(<QueueBar threadId={TID} />, { wrapper: queryWrapper() });

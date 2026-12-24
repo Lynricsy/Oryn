@@ -61,6 +61,7 @@ function RichOutput({
 			</button>
 			{viewingSrc && (
 				<ImageViewer
+					entry="notebook"
 					src={viewingSrc}
 					alt={title}
 					caption={title}

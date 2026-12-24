@@ -97,6 +97,12 @@ WHERE e.thread_id = @thread_id
   AND instr(CAST(e.payload AS BLOB), CAST('blob:sha256:' || CAST(@sha256 AS TEXT) AS BLOB)) > 0
 ORDER BY e.seq;
 
+-- Entries of a thread that mention a tool call: the call with its arguments, and its result.
+-- name: ListEntriesOfToolCall :many
+SELECT payload FROM entries
+WHERE thread_id = @thread_id AND instr(CAST(payload AS BLOB), CAST(@call AS BLOB)) > 0
+ORDER BY seq;
+
 -- Messages with an attachment block that a fork at an entry inherits: those on the path from it back to the start of its branch, or
 -- everything in its session file when the whole session is copied.
 -- name: ListForkAttachmentMessages :many

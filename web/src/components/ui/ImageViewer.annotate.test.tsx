@@ -42,6 +42,7 @@ function mount(path: string, onClose = vi.fn()) {
 					path="*"
 					element={
 						<ImageViewer
+							entry="message"
 							src="/api/v1/threads/x/attachments/y/content"
 							alt="chart"
 							filename="chart.webp"
@@ -53,6 +54,7 @@ function mount(path: string, onClose = vi.fn()) {
 					path="t/:threadId"
 					element={
 						<ImageViewer
+							entry="message"
 							src="/api/v1/threads/x/attachments/y/content"
 							alt="chart"
 							filename="chart.webp"
@@ -125,6 +127,7 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 							path="t/:threadId"
 							element={
 								<ImageViewer
+									entry="message"
 									images={[
 										{ src: `/api/v1/blobs/${SUM}`, alt: "图片 1", origin },
 									]}

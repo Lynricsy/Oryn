@@ -27,7 +27,9 @@ describe("ImageLightbox / ImageViewer", () => {
 		// 适应区域 800×600：2000×1000 的原图适应后为 800×400
 		vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-		render(<ImageViewer src={IMG_A} alt="大图" onClose={() => {}} />);
+		render(
+			<ImageViewer entry="message" src={IMG_A} alt="大图" onClose={() => {}} />,
+		);
 		const img = screen
 			.getByRole("dialog")
 			.querySelector("img") as HTMLImageElement;
@@ -66,6 +68,7 @@ describe("ImageLightbox / ImageViewer", () => {
 		let closed = false;
 		render(
 			<ImageViewer
+				entry="message"
 				src={IMG_A}
 				alt="首页截图"
 				caption="home.png"
@@ -108,6 +111,7 @@ describe("ImageLightbox / ImageViewer", () => {
 		let closed = 0;
 		render(
 			<ImageViewer
+				entry="message"
 				src={IMG_A}
 				alt="首页截图"
 				caption="home.png"

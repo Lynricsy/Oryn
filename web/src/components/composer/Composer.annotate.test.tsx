@@ -17,15 +17,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
+import { confirmStore, settleConfirm } from "../../lib/confirm";
 import { formatBytes } from "../../lib/format";
 import type * as ImagesLib from "../../lib/images";
 import {
+	enqueueComposerFiles,
 	getComposerDraft,
 	resetComposerDrafts,
 } from "../../state/composer-drafts";
 import { resetComposerSync } from "../../state/composer-sync";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
-import { applyWithheld } from "../../state/withheld";
+import { applyWithheld, setFileOrigin } from "../../state/withheld";
 import { FakeWithheld } from "../../test/withheld";
 import { Composer } from "./Composer";
 import type * as AnnotateLib from "./image-annotate";
@@ -206,6 +208,36 @@ describe("附件的标注副本（T28）", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
+
+	it.each([true, false])(
+		"聊天里的图哪儿都认不出来源：主人决定之前副本不上传、不算完成（加入：%s）",
+		async (add) => {
+			mount();
+			const file = new File(["x"], "shot-annotated.png", { type: "image/png" });
+			setFileOrigin(file, {
+				refs: [],
+				redacted: true,
+				image: "ab".repeat(32),
+				near: [],
+			});
+			act(() => enqueueComposerFiles(A, [file]));
+			await waitFor(() =>
+				expect(confirmStore.getState().pending?.title).toBe(
+					i18n.t("imageAnnotator.sourceUnmatched"),
+				),
+			);
+			expect(withheld.derived).toHaveLength(1);
+			expect(upload).not.toHaveBeenCalled();
+			act(() => settleConfirm(add));
+			if (add) await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+			else {
+				await waitFor(() =>
+					expect(screen.queryByTestId("attachment-strip")).toBeNull(),
+				);
+				expect(upload).not.toHaveBeenCalled();
+			}
+		},
+	);
 
 	it("取消：不留下新附件，原图照旧在草稿里、不删除", async () => {
 		mount();

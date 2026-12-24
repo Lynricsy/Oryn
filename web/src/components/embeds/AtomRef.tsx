@@ -195,7 +195,12 @@ function ImageAtom({
 				</span>
 			</button>
 			{open && (
-				<ImageViewer src={src} alt={alt} onClose={() => setOpen(false)} />
+				<ImageViewer
+					entry="embed"
+					src={src}
+					alt={alt}
+					onClose={() => setOpen(false)}
+				/>
 			)}
 		</>
 	);

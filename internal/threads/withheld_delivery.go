@@ -599,6 +599,18 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 		if len(sums) == 0 || slices.Equal(sums, imageSums(e.Images)) {
 			copy(images, from[0].imageRefs)
 		}
+		if len(sums) == 0 { // 没记下 Core 转码之后的样子：打码时按内容认的那张对不到登记上，这里再看一次内容
+			for i, sum := range imageSums(e.Images) {
+				ref, err := s.chatImageRef(ctx, t.id, sum)
+				if err != nil || sum == "" {
+					continue
+				}
+				if more, err := s.st.Q.ListWithheldAmong(ctx, []string{ref}); err != nil || len(more) > 0 {
+					images[i], held = ref, append(slices.Clone(held), ref)
+					refs = append(refs, ref)
+				}
+			}
+		}
 	}
 	for i, raw := range e.Images { // 还不知道是哪个附件的，看内容；不按附件块的顺序猜
 		var img apigen.ImageContent

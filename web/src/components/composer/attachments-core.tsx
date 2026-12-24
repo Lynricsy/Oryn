@@ -33,6 +33,7 @@ import {
 } from "../../lib/attachments";
 import { imageSum } from "../../lib/chat-image-origin";
 import type { SyncedAttachment } from "../../lib/composer-sync-state";
+import { confirmAction } from "../../lib/confirm";
 import { formatBytes } from "../../lib/format";
 import { createImageUrl, revokeImageUrl } from "../../lib/image-blob";
 import { rasterMime } from "../../lib/image-src";
@@ -397,15 +398,27 @@ export function useAttachments({
 						{ key, name: file.name },
 						origin,
 					);
-					if (origin.redacted && source !== "source_matched")
+					if (origin.redacted && source === "source_ambiguous")
 						showToast({
 							tone: "err",
-							text: t(
-								source === "source_ambiguous"
-									? "imageAnnotator.sourceAmbiguous"
-									: "imageAnnotator.sourceUnmatched",
-							),
+							text: t("imageAnnotator.sourceAmbiguous"),
 						});
+					// 哪儿都没有内容相同的图：换过格式、尺寸的同一张图还可能发出去，由主人决定副本要不要
+					if (
+						origin.redacted &&
+						source === "source_unmatched" &&
+						!(await confirmAction({
+							title: t("imageAnnotator.sourceUnmatched"),
+							body: t("imageAnnotator.sourceUnmatchedHint"),
+							action: t("imageAnnotator.addAnyway"),
+						}))
+					) {
+						if (aborts.current.get(key) === ctl) aborts.current.delete(key);
+						revokePreview(itemsRef.current.find((i) => i.key === key));
+						commit((prev) => prev.filter((i) => i.key !== key));
+						return;
+					}
+					if (ctl.signal.aborted) return;
 				} catch (e) {
 					if (ctl.signal.aborted) return;
 					aborts.current.delete(key);
@@ -444,7 +457,7 @@ export function useAttachments({
 			}
 			upload(key, file, hasInline);
 		},
-		[threadId, t, update, upload],
+		[threadId, t, update, upload, commit],
 	);
 
 	// 去向改变（首屏换对象）：本机选的文件取消在途上传、删掉旧上传、按新去向重传；

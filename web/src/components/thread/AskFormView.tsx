@@ -357,6 +357,7 @@ function AskFormImage({
 			)}
 			{zoomOpen && (
 				<ImageViewer
+					entry="askForm"
 					src={imgUrl}
 					alt={alt || src}
 					caption={alt || undefined}

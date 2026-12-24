@@ -182,21 +182,23 @@ func (q *Queries) ListAttachmentsByThread(ctx context.Context, threadID *string)
 	return items, nil
 }
 
-const listThreadAttachmentsBySum = `-- name: ListThreadAttachmentsBySum :many
+const listThreadFilesBySum = `-- name: ListThreadFilesBySum :many
 SELECT a.id FROM attachments AS a
 WHERE a.sha256 = ?1 AND (a.thread_id = CAST(?2 AS TEXT)
    OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(?2 AS TEXT)))
-ORDER BY a.id
+UNION ALL
+SELECT f.id FROM assistant_files AS f
+WHERE f.sha256 = ?1 AND (f.thread_id = CAST(?2 AS TEXT) OR f.thread_id IS NULL OR f.scope = 'shared')
 `
 
-type ListThreadAttachmentsBySumParams struct {
+type ListThreadFilesBySumParams struct {
 	Sha256   string `json:"sha256"`
 	ThreadID string `json:"threadId"`
 }
 
-// Attachments of a thread with exactly these bytes.
-func (q *Queries) ListThreadAttachmentsBySum(ctx context.Context, arg ListThreadAttachmentsBySumParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listThreadAttachmentsBySum, arg.Sha256, arg.ThreadID)
+// Attachments and library files with exactly these bytes that a thread may use.
+func (q *Queries) ListThreadFilesBySum(ctx context.Context, arg ListThreadFilesBySumParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadFilesBySum, arg.Sha256, arg.ThreadID)
 	if err != nil {
 		return nil, err
 	}

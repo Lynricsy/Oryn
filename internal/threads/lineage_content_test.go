@@ -162,17 +162,96 @@ func TestChatImageQuotedAfterRedaction(t *testing.T) {
 	assert.Equal(t, []string{attID("a"), attID("arrow"), itemKey("quoted")}, l.withheldAmong(attID("a"), attID("arrow"), itemKey("quoted"), itemKey("ax")))
 }
 
-// 同一张图发过两次、每次是不同的附件：分不清点的是哪一份，两份都先不发送。
+// 同一张图发过两次、每次是不同的附件：内容相同，不论点的是哪一份都一起不发送。
 func TestChatImageSentTwice(t *testing.T) {
 	l := newFixture(t, Config{}).scene()
-	l.upload("a", "a.png")
-	l.upload("b", "a.png")
+	for _, n := range []string{"a", "b", "c"} {
+		l.upload(n, n+".png")
+	}
 	l.chat("m1", []string{"A"}, []string{attID("a")})
-	l.chat("m2", []string{"A"}, []string{attID("b")})
+	l.chat("m2", []string{"A", "C"}, []string{attID("b"), attID("c")})
 	out, err := l.fromChat("ax", "A", true)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.SourceAmbiguous, *out.Source)
-	assert.Equal(t, []string{attID("a"), attID("b")}, l.withheldAmong(attID("a"), attID("b")))
+	assert.Equal(t, apigen.SourceMatched, *out.Source)
+	assert.Equal(t, []string{attID("a"), attID("b")}, l.withheldAmong(attID("a"), attID("b"), attID("c")))
+}
+
+// 助手在回复里贴出文件库的图（附件清单里有它、没有内联）：页面拿到的是原始字节，按字节在文件库里认。别的对话的文件不受影响、也不透露。
+func TestLibraryImageInReply(t *testing.T) {
+	for _, scope := range []string{"conversation", "shared"} {
+		t.Run(scope, func(t *testing.T) {
+			l := newFixture(t, Config{}).scene()
+			other := l.thread(l.orb("ready"), StateIdle).id
+			const foreign = "afl_000000000000000000000THER1"
+			put := func(id, owner, scope, sum string) {
+				require.NoError(t, l.st.Q.InsertAssistantFile(l.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 1, Sha256: sum, Scope: scope, ThreadID: &owner, Source: "upload", CreatedAt: 1}))
+			}
+			owner := map[string]string{"conversation": l.scope, "shared": other}[scope]
+			put(aflShot, owner, scope, sumOf("RAW"))
+			put(aflCat, l.scope, "conversation", sumOf("CAT"))
+			put(foreign, other, "conversation", sumOf("RAW"))
+			l.chat("m1", nil, []string{aflShot, aflCat})
+			out, err := l.fromChat("x", "RAW", true)
+			require.NoError(t, err)
+			assert.Equal(t, apigen.SourceMatched, *out.Source)
+			assert.Equal(t, []string{aflShot}, l.withheldAmong(aflShot, aflCat, foreign))
+			for _, it := range out.Items {
+				assert.NotEqual(t, foreign, it.Ref)
+			}
+		})
+	}
+}
+
+// agent 用工具读出文件库或附件里的图，结果可能缩放过、字节对不上：按那次调用读的路径认。同一条回答里别的调用读的不算；没读附件的
+// （截图、工作区里的图）就是它自己。
+func TestToolImageFindsFile(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	for _, id := range []string{aflShot, aflCat} {
+		require.NoError(t, l.st.Q.InsertAssistantFile(l.ctx, db.InsertAssistantFileParams{ID: id, Name: "shot.png", Mime: "image/png", Size: 1, Sha256: id, Scope: "conversation", ThreadID: &l.scope, Source: "upload", CreatedAt: 1}))
+	}
+	th, err := l.s.get(l.ctx, l.scope)
+	require.NoError(t, err)
+	call := func(id, path string) map[string]any {
+		return map[string]any{"type": "toolCall", "id": id, "name": "read", "arguments": map[string]string{"path": path}}
+	}
+	entry := func(id string, m map[string]any) string {
+		b, _ := json.Marshal(map[string]any{"type": "message", "id": id, "parentId": nil, "message": m})
+		return string(b)
+	}
+	result := func(id, call, data string) string {
+		return entry(id, map[string]any{"role": "toolResult", "toolCallId": call, "content": []map[string]string{{"type": "image", "data": "blob:sha256:" + sumOf(data)}}})
+	}
+	l.appendLines(th, th.orbID, "s.jsonl", 0,
+		entry("e1", map[string]any{"role": "assistant", "content": []any{call("call_1", "~/library/threads/T/"+aflShot+"/shot.png"), call("call_2", "~/library/threads/T/"+aflCat+"/cat.png"), call("call_3", "out.png")}}),
+		result("e2", "call_1", "SMALL"), result("e3", "call_2", "CAT"), result("e4", "call_3", "PLOT"))
+	out, err := l.fromChat("plot", "PLOT", true)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SourceMatched, *out.Source)
+	assert.Empty(t, l.withheldAmong(aflShot, aflCat))
+	out, err = l.fromChat("x", "SMALL", true)
+	require.NoError(t, err)
+	assert.Equal(t, apigen.SourceMatched, *out.Source)
+	assert.Equal(t, []string{aflShot}, l.withheldAmong(aflShot, aflCat))
+}
+
+// 与来源字节相同、却没有连在一起的另一份：在副本上打码、在草稿里打码，都一起拦住；打码之后主人再加的是新附件。
+func TestSameBytesWithheldTogether(t *testing.T) {
+	l := newFixture(t, Config{}).scene()
+	l.upload("a", "a.png")
+	l.upload("b", "b.png")
+	l.upload("c", "c.png")
+	_, err := l.st.DB.Exec("UPDATE attachments SET sha256 = 'same' WHERE id IN (?, ?)", attID("a"), attID("b"))
+	require.NoError(t, err)
+	l.annotate("arrow", "a", false)
+	assert.Empty(t, l.withheldAmong(attID("a"), attID("b"), attID("c"), attID("arrow")))
+	l.redact("ax", "arrow", "m1")
+	assert.Equal(t, []string{attID("a"), attID("b"), attID("arrow")}, l.withheldAmong(attID("a"), attID("b"), attID("arrow"), attID("c"), attID("ax")))
+	l.upload("d", "d.png")
+	_, err = l.st.DB.Exec("UPDATE attachments SET sha256 = 'same' WHERE id = ?", attID("d"))
+	require.NoError(t, err)
+	assert.Empty(t, l.withheldAmong(attID("d")))
+	l.restore("b")
+	assert.Equal(t, []string{attID("a"), attID("arrow")}, l.withheldAmong(attID("a"), attID("b"), attID("arrow")), "主人可以只恢复其中一份")
 }
 
 // 工作区里的投递副本（字节与附件相同）：预览里打码同样认得出。

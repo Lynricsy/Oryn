@@ -1874,6 +1874,7 @@ function AttachmentsDialog({
 			</Dialog>
 			{previewIndex !== null && gallery.length > 0 && (
 				<ImageViewer
+					entry="sessionTree"
 					images={gallery}
 					initialIndex={previewIndex}
 					onClose={() => setPreviewIndex(null)}

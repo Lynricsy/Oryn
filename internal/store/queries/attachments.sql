@@ -49,9 +49,11 @@ SELECT a.id, a.thread_id, a.name, a.mime, a.size, a.sha256, a.created_at FROM at
     AND NOT EXISTS (SELECT 1 FROM thread_sends AS s, json_each(s.attachments) AS j WHERE s.frame IS NOT NULL AND j.value = a.id)
 ORDER BY a.created_at, a.id;
 
--- Attachments of a thread with exactly these bytes.
--- name: ListThreadAttachmentsBySum :many
+-- Attachments and library files with exactly these bytes that a thread may use.
+-- name: ListThreadFilesBySum :many
 SELECT a.id FROM attachments AS a
 WHERE a.sha256 = @sha256 AND (a.thread_id = CAST(@thread_id AS TEXT)
    OR a.id IN (SELECT g.attachment_id FROM attachment_grants AS g WHERE g.thread_id = CAST(@thread_id AS TEXT)))
-ORDER BY a.id;
+UNION ALL
+SELECT f.id FROM assistant_files AS f
+WHERE f.sha256 = @sha256 AND (f.thread_id = CAST(@thread_id AS TEXT) OR f.thread_id IS NULL OR f.scope = 'shared');
