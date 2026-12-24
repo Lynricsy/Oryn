@@ -41,28 +41,34 @@ func (q *Queries) AcquireProviderLease(ctx context.Context, arg AcquireProviderL
 
 const claimNextJobSerial = `-- name: ClaimNextJobSerial :one
 UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen + 1,
-    claimed_at = ?1, lease_until = ?2
+    claimed_at = ?1, lease_until = ?2, claim_key = ?3
 WHERE id = (
     SELECT j.id FROM jobs j
-    WHERE j.provider_id = ?3 AND j.state = 'queued'
+    WHERE j.provider_id = ?4 AND j.state = 'queued'
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
     ORDER BY j.created_at, j.id LIMIT 1
 )
-RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result
+RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key
 `
 
 type ClaimNextJobSerialParams struct {
 	ClaimedAt  *int64 `json:"claimedAt"`
 	LeaseUntil *int64 `json:"leaseUntil"`
+	ClaimKey   string `json:"claimKey"`
 	ProviderID string `json:"providerId"`
 }
 
 // Like ClaimNextJob, but serialized per orb: skips a job while another job of the same orb is
 // claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
 func (q *Queries) ClaimNextJobSerial(ctx context.Context, arg ClaimNextJobSerialParams) (Job, error) {
-	row := q.db.QueryRowContext(ctx, claimNextJobSerial, arg.ClaimedAt, arg.LeaseUntil, arg.ProviderID)
+	row := q.db.QueryRowContext(ctx, claimNextJobSerial,
+		arg.ClaimedAt,
+		arg.LeaseUntil,
+		arg.ClaimKey,
+		arg.ProviderID,
+	)
 	var i Job
 	err := row.Scan(
 		&i.ID,
@@ -80,6 +86,7 @@ func (q *Queries) ClaimNextJobSerial(ctx context.Context, arg ClaimNextJobSerial
 		&i.CreatedAt,
 		&i.ClaimGen,
 		&i.Result,
+		&i.ClaimKey,
 	)
 	return i, err
 }
@@ -173,7 +180,7 @@ func (q *Queries) ListThreadIDsByOrb(ctx context.Context, orbID *string) ([]stri
 }
 
 const listUnfinishedJobsByOrb = `-- name: ListUnfinishedJobsByOrb :many
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs WHERE orb_id = ?1 AND state IN ('queued', 'claimed') ORDER BY created_at, id
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs WHERE orb_id = ?1 AND state IN ('queued', 'claimed') ORDER BY created_at, id
 `
 
 func (q *Queries) ListUnfinishedJobsByOrb(ctx context.Context, orbID *string) ([]Job, error) {
@@ -201,6 +208,7 @@ func (q *Queries) ListUnfinishedJobsByOrb(ctx context.Context, orbID *string) ([
 			&i.CreatedAt,
 			&i.ClaimGen,
 			&i.Result,
+			&i.ClaimKey,
 		); err != nil {
 			return nil, err
 		}
@@ -224,6 +232,43 @@ func (q *Queries) OrbEverReady(ctx context.Context, orbID string) (bool, error) 
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const repeatClaim = `-- name: RepeatClaim :one
+UPDATE jobs SET lease_until = ?1
+WHERE provider_id = ?2 AND state = 'claimed' AND claim_key = ?3
+RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key
+`
+
+type RepeatClaimParams struct {
+	LeaseUntil *int64 `json:"leaseUntil"`
+	ProviderID string `json:"providerId"`
+	ClaimKey   string `json:"claimKey"`
+}
+
+// The claim whose response never reached the provider: the same request comes again and gets the same claim back.
+func (q *Queries) RepeatClaim(ctx context.Context, arg RepeatClaimParams) (Job, error) {
+	row := q.db.QueryRowContext(ctx, repeatClaim, arg.LeaseUntil, arg.ProviderID, arg.ClaimKey)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.ProviderID,
+		&i.OrbID,
+		&i.Op,
+		&i.Params,
+		&i.State,
+		&i.Attempt,
+		&i.ClaimedAt,
+		&i.LeaseUntil,
+		&i.FinishedAt,
+		&i.Output,
+		&i.Error,
+		&i.CreatedAt,
+		&i.ClaimGen,
+		&i.Result,
+		&i.ClaimKey,
+	)
+	return i, err
 }
 
 const requeueFailedJob = `-- name: RequeueFailedJob :execrows

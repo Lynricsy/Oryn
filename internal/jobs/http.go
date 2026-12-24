@@ -120,7 +120,7 @@ func (q *Queue) ClaimHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "provider_already_connected", "另一个 provider 实例持有未过期的租约")
 		return
 	}
-	job, found, err := q.Claim(r.Context(), p.ID, time.Duration(req.WaitSeconds)*time.Second)
+	job, found, err := q.Claim(r.Context(), p.ID, deref(req.ClaimKey), time.Duration(req.WaitSeconds)*time.Second)
 	if err != nil {
 		if r.Context().Err() == nil {
 			writeError(w, http.StatusInternalServerError, "internal", err.Error())

@@ -85,7 +85,7 @@ func TestNetworkPendingSwitchNotShortCircuited(t *testing.T) {
 
 	// provider 按入队顺序执行两个任务。
 	for _, want := range []string{noneJob, egressJob} {
-		job, ok, err := q.Claim(e.ctx, o.prov, time.Second)
+		job, ok, err := q.Claim(e.ctx, o.prov, "", time.Second)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, want, job.ID)

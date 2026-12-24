@@ -225,7 +225,7 @@ func TestLeaseExpiryRequeue(t *testing.T) {
 	f.q.ClaimLease = 20 * time.Millisecond
 	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpSnapshot, apigen.JobSnapshotParams{SnapshotID: "oryn-snap-x"})
 	require.NoError(t, err)
-	c, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	c, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, job.ID, c.ID)
@@ -238,7 +238,7 @@ func TestLeaseExpiryRequeue(t *testing.T) {
 	assert.ErrorIs(t, f.q.Complete(ctx, f.prov.ID, job.ID, c.ClaimGen, Result{OK: true}), ErrNotClaimed)
 
 	for range 2 {
-		_, ok, err = f.q.Claim(ctx, f.prov.ID, 0)
+		_, ok, err = f.q.Claim(ctx, f.prov.ID, "", 0)
 		require.NoError(t, err)
 		require.True(t, ok)
 		time.Sleep(40 * time.Millisecond)
@@ -272,24 +272,24 @@ func TestPerOrbSerialization(t *testing.T) {
 	b1, err := f.q.Enqueue(ctx, f.prov.ID, "orb-b", OpSpawn, nil)
 	require.NoError(t, err)
 
-	j, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	j, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, a1.ID, j.ID)
 	a1Gen := j.ClaimGen
 	// orb-a 有在途任务：下一条应为 orb-b 的任务，而不是 a2。
-	j, ok, err = f.q.Claim(ctx, f.prov.ID, 0)
+	j, ok, err = f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, b1.ID, j.ID)
-	_, ok, err = f.q.Claim(ctx, f.prov.ID, 0)
+	_, ok, err = f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	assert.False(t, ok, "a2 blocked while a1 is claimed")
 
 	// 长轮询中的认领在 a1 完成后立即拿到 a2。
 	got := make(chan string, 1)
 	go func() {
-		j, ok, err := f.q.Claim(ctx, f.prov.ID, 5*time.Second)
+		j, ok, err := f.q.Claim(ctx, f.prov.ID, "", 5*time.Second)
 		if err == nil && ok {
 			got <- j.ID
 		} else {
@@ -312,7 +312,7 @@ func TestCompleteFencedByClaimGen(t *testing.T) {
 	ctx := context.Background()
 	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDelete, nil)
 	require.NoError(t, err)
-	first, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	first, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.EqualValues(t, 1, first.ClaimGen)
@@ -321,7 +321,7 @@ func TestCompleteFencedByClaimGen(t *testing.T) {
 	f.q.Now = func() time.Time { return time.Now().Add(f.q.ClaimLease + time.Minute) }
 	require.NoError(t, f.q.Sweep(ctx))
 	f.q.Now = time.Now
-	second, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	second, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.EqualValues(t, 2, second.ClaimGen)
@@ -348,7 +348,7 @@ func TestSweepStaleReadDoesNotTouchNewerClaim(t *testing.T) {
 	ctx := context.Background()
 	job, err := f.q.Enqueue(ctx, f.prov.ID, "", OpDelete, nil)
 	require.NoError(t, err)
-	_, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	_, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 	f.q.Now = func() time.Time { return time.Now().Add(f.q.ClaimLease + time.Minute) }
@@ -361,7 +361,7 @@ func TestSweepStaleReadDoesNotTouchNewerClaim(t *testing.T) {
 	// 与巡检竞争：该认领先被（另一轮巡检）重排，再被重新认领。
 	require.NoError(t, f.q.Sweep(ctx))
 	f.q.Now = time.Now
-	newer, ok, err := f.q.Claim(ctx, f.prov.ID, 0)
+	newer, ok, err := f.q.Claim(ctx, f.prov.ID, "", 0)
 	require.NoError(t, err)
 	require.True(t, ok)
 
@@ -394,4 +394,65 @@ func TestHelloLeaseAcquireIsAtomic(t *testing.T) {
 	p, err = f.st.Q.GetProvider(context.Background(), f.prov.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "a", *p.InstanceID)
+}
+
+// 认领已经写库、应答没有到达 provider（控制面被强杀、连接断了）：同一个标识再来，拿回同一次认领，不等租约过期，也不多算一次尝试。
+func TestLostClaimIsRepeated(t *testing.T) {
+	f := newFixture(t)
+	require.Equal(t, http.StatusOK, f.post(t, "/provider/v1/hello", hello("a"), nil))
+	job, err := f.q.Enqueue(t.Context(), f.prov.ID, "", OpDelete, map[string]any{})
+	require.NoError(t, err)
+	claim := func(key string) (int, apigen.ProviderJob) {
+		var r apigen.ProviderClaimResponse
+		code := f.post(t, "/provider/v1/jobs/claim", apigen.ProviderClaimRequest{InstanceID: "a", ClaimKey: &key}, &r)
+		return code, r.Job
+	}
+	code, _ := claim("key-1") // 这份应答没有到达
+	require.Equal(t, http.StatusOK, code)
+
+	f.srv.Close()
+	f.q = New(f.st)
+	f.srv = httptest.NewServer(f.q.Handler())
+	t.Cleanup(f.srv.Close)
+	code, _ = claim("key-2")
+	assert.Equal(t, http.StatusNoContent, code, "别的 worker 拿不到")
+	code, got := claim("key-1")
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, job.ID, got.ID)
+	assert.EqualValues(t, 1, got.ClaimGen)
+	assert.Equal(t, 1, got.Attempt)
+
+	require.NoError(t, f.q.Complete(t.Context(), f.prov.ID, job.ID, got.ClaimGen, Result{OK: true}))
+	code, _ = claim("key-1")
+	assert.Equal(t, http.StatusNoContent, code, "完成之后不再给")
+}
+
+// 断网后 provider 已经重新来认领，控制面还没发现旧连接死了：任务落到旧请求上，新请求也立即拿到。
+func TestClaimOnDeadRequestReachesNewOne(t *testing.T) {
+	f := newFixture(t)
+	type claimed struct {
+		job db.Job
+		ok  bool
+	}
+	got := make(chan claimed, 2)
+	for range 2 {
+		go func() {
+			job, ok, err := f.q.Claim(t.Context(), f.prov.ID, "key-1", 20*time.Second)
+			assert.NoError(t, err)
+			got <- claimed{job, ok}
+		}()
+	}
+	time.Sleep(50 * time.Millisecond) // 让两条都等上；没等上也不影响结论
+	job, err := f.q.Enqueue(t.Context(), f.prov.ID, "", OpDelete, map[string]any{})
+	require.NoError(t, err)
+	for range 2 {
+		select {
+		case c := <-got:
+			assert.True(t, c.ok)
+			assert.Equal(t, job.ID, c.job.ID)
+			assert.EqualValues(t, 1, c.job.ClaimGen)
+		case <-time.After(5 * time.Second):
+			t.Fatal("新请求一直等到长轮询超时")
+		}
+	}
 }
