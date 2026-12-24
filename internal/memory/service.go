@@ -80,6 +80,12 @@ type Service struct {
 	redRev    int64
 	redErr    error
 	redFailed time.Time
+	// opsMu 保护 ops：任务 id → 它涉及的内容（见 projects.go）。
+	opsMu sync.Mutex
+	ops   map[string]opFacts
+	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
+	sync         chan struct{}
+	consolidated string
 }
 
 // New 构造记忆服务。构造时清空上个进程留下的删除 hold（见 RecoverStaleModels），这发生在本进程
@@ -92,7 +98,7 @@ func New(cfg Config) *Service {
 		cfg.Now = time.Now
 	}
 	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
-	s := &Service{cfg: cfg, settled: map[settleKey]time.Time{}}
+	s := &Service{cfg: cfg, settled: map[settleKey]time.Time{}, ops: map[string]opFacts{}, sync: make(chan struct{}, 1)}
 	if cfg.Q != nil {
 		if err := s.RecoverStaleModels(context.Background()); err != nil {
 			slog.Warn("清空上次退出时进行中的记忆删除 hold 失败", "err", err)

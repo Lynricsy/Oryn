@@ -395,7 +395,14 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 	}
 	tags := []string{GlobalTag}
 	if projectID != nil {
-		tags = []string{ProjectTag(*projectID), GlobalTag}
+		on, _, err := s.projectSwitch(ctx, *projectID, true)
+		if err != nil {
+			return apigen.MemorySearchResult{}, err
+		}
+		// 关闭的项目不检索：命中的内容会发给重排模型
+		if on {
+			tags = []string{ProjectTag(*projectID), GlobalTag}
+		}
 	}
 	c, err := s.admin(ctx)
 	if err != nil {
@@ -467,6 +474,10 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	}
 	// 删除结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
+	queued, err := s.dropWrites(ctx, c, []string{docID})
+	if err != nil {
+		return errUpstream("清理排队的写入", err)
+	}
 	derr := c.deleteDocument(ctx, docID)
 	s.releaseStale(ctx, marks)
 	if derr != nil {
@@ -477,6 +488,9 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	}
 	if err := s.cfg.Q.DeleteMemoryTombstone(ctx, docID); err != nil {
 		return err
+	}
+	if queued[docID] { // 还有正在跑的写入会把它写回来：后台等它停下再删一次
+		return s.tombstone(ctx, tombstoneTarget{id: docID, projectID: row.ProjectID}, errQueued)
 	}
 	s.refreshStale(ctx, c, marks)
 	return nil

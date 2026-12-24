@@ -84,6 +84,15 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 	if cerr == nil {
 		marks, cerr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
+	// 先看排队的写入、再删内容：看的时候还在跑的留在重试队列里，做完后再删一次
+	var queued map[string]bool
+	if cerr == nil {
+		ids := make([]string, len(docs))
+		for i, d := range docs {
+			ids[i] = d.id
+		}
+		queued, cerr = s.dropWrites(hctx, c, ids)
+	}
 	// 删除全部结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
 	deleted, pending := 0, 0
@@ -91,6 +100,9 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 		err := cerr
 		if err == nil {
 			err = c.deleteDocument(hctx, d.id)
+		}
+		if err == nil && queued[d.id] {
+			err = errQueued
 		}
 		if err != nil {
 			if err := s.tombstone(ctx, d, err); err != nil {
@@ -118,6 +130,7 @@ func (s *Service) deleteDocumentsIn(ctx context.Context, bank string, docs []tom
 // 以及带 `project:<P>` 标签的 mental model（列不出来时按 Core 的两个固定 id 删除）。
 // 失败的进入重试队列；返回的错误只来自本地数据库，调用方记日志即可，不影响项目删除。
 func (s *Service) PurgeProject(ctx context.Context, projectID string) error {
+	defer s.Sync()
 	ids, err := s.cfg.Q.ListAllMemoryDocumentIDsByProject(ctx, &projectID)
 	if err != nil {
 		return err
@@ -254,6 +267,10 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 	if len(docs) > 0 {
 		marks, markErr = s.markStale(hctx, c, scopesFor(bank, docs))
 	}
+	var queued map[string]bool
+	if len(docs) > 0 && markErr == nil {
+		queued, markErr = s.dropWrites(hctx, c, nil)
+	}
 	// 本轮删除全部结束才释放 hold；defer 兜底
 	defer s.releaseStale(ctx, marks)
 	done, docsDeleted := 0, 0
@@ -268,6 +285,15 @@ func (s *Service) retryTombstonesIn(ctx context.Context, bank string, due []db.M
 			derr = markErr
 		default:
 			derr = c.deleteDocument(hctx, t.DocumentID)
+		}
+		if derr == nil && queued[t.DocumentID] {
+			msg := errQueued.Error()
+			if err := s.cfg.Q.DelayMemoryTombstone(ctx, db.DelayMemoryTombstoneParams{
+				NextAttemptAt: now.Add(tombstoneInterval).Unix(), LastError: &msg, DocumentID: t.DocumentID,
+			}); err != nil {
+				return done, err
+			}
+			continue
 		}
 		if derr != nil {
 			msg := truncate(derr.Error(), 500)
@@ -309,7 +335,16 @@ func (s *Service) RunTombstones(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.sync:
+			if err := s.SyncProjects(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("按项目开关调整记忆整理失败", "err", err)
+			}
+			continue
 		case <-t.C:
+		}
+		if err := s.SyncProjects(ctx); err != nil && ctx.Err() == nil {
+			// Hindsight 停机时每分钟都会失败；没调整成时中转照样拦着
+			slog.Debug("按项目开关调整记忆整理失败", "err", err)
 		}
 		if _, err := s.RetryTombstones(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("重试删除 Hindsight 记忆失败", "err", err)

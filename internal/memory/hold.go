@@ -37,20 +37,23 @@ func (s *Service) GateBank(bank string, on func(ctx context.Context) bool) {
 }
 
 // held 报告来自 bank 的请求现在是否不能外发，返回原因（空串表示可以）。bank 为空表示 Hindsight 没有标明（compose.yaml
-// 还是旧的）：有开关关着的 bank 正在跑任务时一并推迟，分不清就不放行。
-func (s *Service) held(ctx context.Context, bank string) string {
+// 还是旧的）：有开关关着的 bank 正在跑任务时一并推迟，分不清就不放行。purpose 是请求的用途，seconds 是推迟多久。
+func (s *Service) held(ctx context.Context, bank, purpose string) (reason string, seconds int) {
 	if !s.Enabled(ctx) {
-		return "记忆总开关已关闭"
+		return "记忆总开关已关闭", holdSeconds
 	}
 	for _, g := range s.gates {
 		if bank != "" && bank != g.bank || g.on(ctx) {
 			continue
 		}
 		if bank == g.bank || s.bankRunning(ctx, g.bank) {
-			return "bank " + g.bank + " 的记忆已关闭"
+			return "bank " + g.bank + " 的记忆已关闭", holdSeconds
 		}
 	}
-	return ""
+	if bank == "" || bank == BankID {
+		return s.projectHeld(ctx, purpose), projectHoldSeconds()
+	}
+	return "", 0
 }
 
 // bankRunning 报告 Hindsight 是否正在跑 bank 的任务；查不到时按正在跑。
@@ -67,17 +70,17 @@ func (s *Service) bankRunning(ctx context.Context, bank string) bool {
 }
 
 // writeHold 让 Hindsight 把这次的任务推迟。
-func writeHold(w http.ResponseWriter, reason string) {
+func writeHold(w http.ResponseWriter, reason string, seconds int) {
 	b, _ := json.Marshal(map[string]any{"error": map[string]string{"code": holdCode, "type": holdCode, "message": reason}})
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Retry-After", strconv.Itoa(holdSeconds))
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
 	w.Header().Set("X-Should-Retry", "false") // OpenAI SDK 不要自己立即重试
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = w.Write(b)
 }
 
 // clear 是中转外发前的关口：遮掉密钥，再确认开关仍开着。返回可以外发的请求体；ok 为假时已写出应答。
-func (h *relay) clear(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, bool) {
+func (h *relay) clear(w http.ResponseWriter, r *http.Request, purpose string, body []byte) ([]byte, bool) {
 	ctx := r.Context()
 	if opaque(body) {
 		WriteError(w, http.StatusUnprocessableEntity, "unscannable", "请求里有没法检查密钥的内容（图片、音频或文件），已拦下")
@@ -97,11 +100,11 @@ func (h *relay) clear(w http.ResponseWriter, r *http.Request, body []byte) ([]by
 		if !errors.As(err, &me) {
 			slog.Warn("记忆中转：检查请求里的密钥失败", "err", err)
 		}
-		writeHold(w, errScrub.Message)
+		writeHold(w, errScrub.Message, holdSeconds)
 		return nil, false
 	}
-	if reason := h.s.held(ctx, bank); reason != "" {
-		writeHold(w, reason)
+	if reason, seconds := h.s.held(ctx, bank, purpose); reason != "" {
+		writeHold(w, reason, seconds)
 		return nil, false
 	}
 	return out, true

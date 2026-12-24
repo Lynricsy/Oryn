@@ -241,7 +241,7 @@ func TestGatewayRetainProject(t *testing.T) {
 			"tags": []string{"project:prj_b", memory.GlobalTag}, "update_mode": "replace",
 			"observation_scopes": "all", "entities": []any{map[string]any{"text": "x"}},
 		}},
-		"async": true, "document_tags": []string{"project:prj_b"}, "operation_id": "11111111-1111-1111-1111-111111111111",
+		"async": false, "document_tags": []string{"project:prj_b"}, "operation_id": "11111111-1111-1111-1111-111111111111",
 	})
 	require.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "real-op", out["operation_id"])

@@ -57,13 +57,13 @@ func (s *Service) SettleRefreshes(ctx context.Context) error {
 	defer cancel()
 	// 先读在途的操作、再读模型状态，且先 consolidation 后刷新、先 pending 后 processing：期间推进的操作只会被多看到
 	// 一次，不会漏看成「没有在途」。
-	consolidating := false
-	for _, status := range []string{"pending", "processing"} {
-		ops, err := c.operationModels(ctx, "consolidation", status)
-		if err != nil {
-			return err
-		}
-		consolidating = consolidating || len(ops) > 0
+	scope, err := s.projectScope(ctx)
+	if err != nil {
+		return err
+	}
+	consolidating, err := s.consolidating(ctx, c, scope)
+	if err != nil {
+		return err
 	}
 	pending, err := c.operationModels(ctx, "refresh_mental_model", "pending")
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *Service) SettleRefreshes(ctx context.Context) error {
 	now := s.cfg.Now()
 	const gap = minRefreshSeconds * time.Second
 	for _, m := range out.Items {
-		if !managedModel(m.ID, m.Tags) || forgotten[m.ID] || m.LastFailedAt != nil || m.LastRefreshedAt == nil || processing[m.ID] {
+		if !managedModel(m.ID, m.Tags) || scope.blocks(opFacts{tags: m.Tags}) || forgotten[m.ID] || m.LastFailedAt != nil || m.LastRefreshedAt == nil || processing[m.ID] {
 			continue
 		}
 		due := lastFullRefreshDue(now)

@@ -440,10 +440,8 @@ func (g *Gateway) retain(q *gwReq) {
 			return
 		}
 	}
-	out := map[string]any{"items": forward, "document_tags": []string{q.projTag}}
-	if v, ok := body["async"]; ok {
-		out["async"] = v
-	}
+	// 一律异步：同步写入没有任务可查，中转认不出它属于哪个项目
+	out := map[string]any{"items": forward, "document_tags": []string{q.projTag}, "async": true}
 	if status, raw, ok := q.forward(http.MethodPost, "/memories", nil, out); ok {
 		writeRaw(q.w, status, raw)
 	}
