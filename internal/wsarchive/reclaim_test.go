@@ -467,6 +467,7 @@ func TestReclaimDiskShrinks(t *testing.T) {
 			}
 			assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 			assert.Equal(t, CodeDiskFull, e.blocked().ErrorCode)
+			assert.Greater(t, *e.blocked().Bytes, int64(1<<20), "说明要多大")
 			e.kept(srcOrb)
 			assert.Empty(t, e.dirFiles())
 			created, destroyed := e.probes.counts()

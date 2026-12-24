@@ -481,8 +481,10 @@ func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 func (s *Service) verify(ctx context.Context, archiveID, orbID string) (string, error) {
 	sb, err := s.probes.CreateProbe(ctx, sandboxes.ProbeParams{OwnerOrbID: orbID})
 	if err != nil {
-		if full := s.diskRoom(0); errors.Is(full, ErrDiskFull) {
-			err = full // 与数据盘共用一块盘时，建不出沙箱是因为盘满
+		if a, gerr := s.Get(ctx, archiveID); gerr == nil {
+			if full := s.diskRoom(a.SizeBytes, 0); errors.Is(full, ErrDiskFull) {
+				err = full // 与数据盘共用一块盘时，建不出沙箱是因为盘满
+			}
 		}
 		return CodeNoSandbox, fmt.Errorf("create the restore-check sandbox: %w", err)
 	}

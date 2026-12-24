@@ -462,7 +462,7 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 		}
 	}()
 	cw := &capWriter{w: tmp, left: over.left, err: over, room: func(n int64) error {
-		return s.diskRoom(need - n)
+		return s.diskRoom(need, need-n)
 	}}
 	sealer, err := s.cfg.Box.SealStream(cw, aad(a.ID))
 	if err != nil {
@@ -503,7 +503,7 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	if err := tmp.Sync(); err != nil {
 		return nil, "", 0, err
 	}
-	if err := s.diskRoom(0); err != nil { // 有的文件系统到落盘才计入占用
+	if err := s.diskRoom(cw.n, 0); err != nil { // 有的文件系统到落盘才计入占用
 		return nil, "", 0, err
 	}
 	if err := tmp.Close(); err != nil {
@@ -808,14 +808,14 @@ func (s *Service) minFree() int64 {
 	return s.cfg.MinFree()
 }
 
-// diskRoom 确认数据盘再写 need 字节仍在留空下限之上，且此刻没有低于它。
-func (s *Service) diskRoom(need int64) error {
+// diskRoom 确认数据盘没有低于留空下限，再写 need 字节也不会；size 是整份备份的大小，写进错误里给主人看。
+func (s *Service) diskRoom(size, need int64) error {
 	left, err := s.diskLeft()
 	if err != nil {
 		return err
 	}
 	if left <= 0 || need > left {
-		return &quotaError{need: need, left: max(left, 0), err: ErrDiskFull}
+		return &quotaError{need: size, left: max(left, 0), err: ErrDiskFull}
 	}
 	return nil
 }
@@ -859,7 +859,7 @@ func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID st
 	}
 	check := opts.Check
 	if data {
-		if err := s.diskRoom(0); err != nil {
+		if err := s.diskRoom(a.SizeBytes, 0); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -875,7 +875,7 @@ func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID st
 			}
 			var err error
 			if data {
-				err = s.diskRoom(0)
+				err = s.diskRoom(a.SizeBytes, 0)
 			}
 			if err == nil && !check && i%50 == 0 { // 心跳十几秒才更新一次
 				var h orbs.HostDisk
