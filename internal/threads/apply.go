@@ -401,7 +401,7 @@ func (s *Service) reloadPluginsLocked(t *thread) {
 // resetConfigMarksLocked 在 agent 退出时清掉配置标记：下一个进程启动时读的就是新配置。调用方持有 t.mu。
 func resetConfigMarksLocked(t *thread) {
 	t.reloadPending = false
-	t.restartReasons = nil
+	t.restartReasons, t.oldMemory = nil, false
 }
 
 // RestartNeed 是一个需重启才能让配置生效的线程。
@@ -425,8 +425,9 @@ type ConfigApplyStatus struct {
 func (s *Service) ApplyStatus(ctx context.Context) ConfigApplyStatus {
 	out := ConfigApplyStatus{Restart: []RestartNeed{}}
 	for _, t := range s.loadedThreads() {
+		reasons := s.needsRestart(ctx, t)
 		t.mu.Lock()
-		need := RestartNeed{ThreadID: t.id, Kind: t.kind, Reasons: slices.Clone(t.restartReasons), Scheduled: t.refresh || t.stopping}
+		need := RestartNeed{ThreadID: t.id, Kind: t.kind, Reasons: reasons, Scheduled: t.refresh || t.stopping}
 		if t.reloadPending {
 			out.PendingReloads++
 		}
@@ -448,9 +449,10 @@ func (s *Service) ApplyStatus(ctx context.Context) ConfigApplyStatus {
 func (s *Service) RestartSessions(ctx context.Context) []string {
 	out := []string{}
 	for _, t := range s.loadedThreads() {
+		reasons := s.needsRestart(ctx, t)
 		t.mu.Lock()
-		if len(t.restartReasons) > 0 {
-			if s.refreshLocked(t, "omp 配置需重启："+strings.Join(t.restartReasons, ", ")) {
+		if len(reasons) > 0 {
+			if s.refreshLocked(t, "omp 配置需重启："+strings.Join(reasons, ", ")) {
 				out = append(out, t.id)
 			} else {
 				resetConfigMarksLocked(t)

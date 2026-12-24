@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -94,6 +95,19 @@ func (m lazyMemory) AgentMemory(ctx context.Context, threadID string, projectID 
 
 func (m lazyMemory) Suspended(ctx context.Context) bool {
 	return m.s.Memory != nil && m.s.Memory.Suspended(ctx)
+}
+
+func (m lazyMemory) OwnBackend(projectID *string) (string, error) {
+	own, err := m.s.Home.MemoryBackend()
+	if err != nil || projectID == nil {
+		return own, err
+	}
+	h, err := m.s.ProjectHomes.For(*projectID)
+	if err != nil {
+		return "", err
+	}
+	project, err := h.MemoryBackend()
+	return cmp.Or(project, own), err
 }
 
 // shareSecrets 是分享前密钥扫描的取值来源：密钥库的全部值，加上 SSH 密码登录主机的密码（M18）。M21 起 runner 的

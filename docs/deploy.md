@@ -1426,7 +1426,8 @@ deploy/hindsight/check-relay.sh   # 需要 docker compose 与 jq；不启动、�
 **已知问题**
 
 - 升级前就在运行的 agent 说的「已记住」不会保存，包括冻结环境唤醒后的第一条消息：唤醒并连上之后才会标为需重启。
-- 你自己在 omp 里配的记忆后端也是 Hindsight 时，升级后新启动的 agent 平时不会标，但 orynd 重启之后会被标为需重启：两者的提示词一样，orynd 又没有把启动方式存下来。它没有带 Oryn 的记忆，不用重启，可以用下面的命令确认。项目说明等内容里原样写着 “This agent has long-term memory.” 的，也会这样被误标。
+- **你自己在 omp 里配的记忆后端也是 Hindsight 时**（全局或项目的 `memory.backend: hindsight`），新旧 agent 分不清，一个都不会标为需重启；配置读不到、认不出时也不标。这种安装里升级前启动的 agent 仍可能说「已记住」而没有保存，不外发、不丢消息。要知道是哪些，用下面的命令逐个核对。仓库自带的 `.omp/config.yml` 里写的，orynd 看不到，orynd 重启之后新 agent 仍可能被误标。
+- 项目说明等内容里原样写着 “This agent has long-term memory.” 的，orynd 重启之后也会被误标，同样可以用下面的命令确认。
 - 暂停记忆期间，助手不能搜索历史对话（`search_history` 与助手的记忆工具一起停用）。
 - 这一版暂停的只是 Oryn 的记忆，拦不住的见上面。
 
@@ -1440,7 +1441,7 @@ deploy/hindsight/check-relay.sh   # 需要 docker compose 与 jq；不启动、�
 
 **升级前启动、还没重启的 agent**
 
-部署时一个都不重启，只列名单，由主人决定。打开「设置 → Agent → 记忆」，它们连上后会列在页面顶部的「N 个会话需重启后生效」里，原因是 `memory`；接口是 `GET /api/v1/agent-config/apply-status`。两样都满足才列：它报告的系统提示词里有 Hindsight 独有的说明，而且这个 orynd 没有不带记忆地启动过它。冻结的环境唤醒并连上后才会出现，不要为此唤醒或停机。
+部署时一个都不重启，只列名单，由主人决定。打开「设置 → Agent → 记忆」，它们连上后会列在页面顶部的「N 个会话需重启后生效」里，原因是 `memory`；接口是 `GET /api/v1/agent-config/apply-status`。三样都满足才列：它报告的系统提示词里有 Hindsight 独有的说明；这个 orynd 没有不带记忆地启动过它；你自己在 omp 里配的记忆后端不是 Hindsight。改了 omp 配置，名单随之更新。冻结的环境唤醒并连上后才会出现，不要为此唤醒或停机。
 
 不重启也不会外发，只是这些 agent 可能会说「已记住」而没有保存。
 

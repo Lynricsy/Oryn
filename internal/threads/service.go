@@ -497,6 +497,7 @@ type thread struct {
 	// 只在应答之前收到过这次的 starting（freshStart；orbd 先报它再应答）时记：「已在运行」的幂等应答不算，crashed 之后
 	// orbd 自己拉起的也不算（它沿用原来的启动参数）。
 	bareStart, freshStart, crashed bool
+	oldMemory                      bool // 认出是带着 Oryn 记忆的旧进程；列不列还要看主人的配置（needsRestart）
 	exitSkipped                    bool
 	exitDropped                    bool
 	sshKey                         string // 最近一次 agent.start 应答的 runner 线程 SSH 公钥：每代监督器一把，用来认出同一代

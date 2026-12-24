@@ -41,9 +41,18 @@ type fakeMemory struct {
 	err   error
 	// suspended = 主人开着、因这一版暂停
 	suspended bool
+	// own / ownErr 是主人在 omp 配置里自选的记忆后端
+	own    string
+	ownErr error
 }
 
 func (m *fakeMemory) Suspended(context.Context) bool { return m.suspended }
+
+func (m *fakeMemory) OwnBackend(*string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.own, m.ownErr
+}
 
 func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string) (*apigen.LinkCtlAgentMemory, error) {
 	m.mu.Lock()
@@ -51,6 +60,9 @@ func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string)
 	m.mu.Unlock()
 	if m.err != nil {
 		return nil, m.err
+	}
+	if m.suspended {
+		return nil, nil
 	}
 	if projectID == nil {
 		return &apigen.LinkCtlAgentMemory{AutoRetain: false}, nil
@@ -268,8 +280,8 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t, Config{Memory: &fakeMemory{suspended: !c.notStored}})
 			o := newCtlOrbs(t, f.orbs)
-			f.s.orbs = o
 			th := f.thread(f.orb("ready"), StateIdle)
+			f.s.orbs = &memOrbs{Orbs: o, feats: map[string][]string{th.orbID: {FeatureMemory}}}
 			a := fakeAgent(16)
 			status := func(ps ...apigen.LinkCtlAgentStatusParams) {
 				for _, p := range ps {
@@ -313,4 +325,59 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 			assert.False(t, marked(), "旧进程退出后清掉")
 		})
 	}
+}
+
+// 主人自配的记忆后端也是 Hindsight、控制面又重启过：新启动的与旧的分不清，都不列，点「重启这些会话」也不停它们。
+// 自配别的后端时旧的照常列；配置读不到、认不出时不列；中途改配置，名单跟着变。
+func TestPausedMemoryOwnHindsight(t *testing.T) {
+	mem := &fakeMemory{suspended: true}
+	f := newFixture(t, Config{Memory: mem})
+	o := newCtlOrbs(t, f.orbs)
+	mo := &memOrbs{Orbs: o, feats: map[string][]string{}}
+	f.s.orbs = mo
+	ids := []string{}
+	for range 6 {
+		th, a := f.thread(f.orb("ready"), StateIdle), fakeAgent(16)
+		mo.feats[th.orbID] = []string{FeatureMemory}
+		attach(th, a, apigen.AgentStatusReady)
+		f.s.refreshState(th)
+		f.respond(th, sent(a)[0], true, `{"systemPrompt":["This agent has long-term memory."],"isStreaming":false,"isSettled":true}`)
+		ids = append(ids, th.id)
+	}
+	slices.Sort(ids)
+	listed := func() []string {
+		out := []string{}
+		for _, n := range f.s.ApplyStatus(f.ctx).Restart {
+			assert.Equal(t, []string{"memory"}, n.Reasons)
+			out = append(out, n.ThreadID)
+		}
+		return out
+	}
+	set := func(own string, err error) {
+		mem.mu.Lock()
+		defer mem.mu.Unlock()
+		mem.own, mem.ownErr = own, err
+	}
+	for _, c := range []struct {
+		own  string
+		err  error
+		want []string
+	}{
+		{"hindsight", nil, []string{}},
+		{"mnemopi", nil, ids},
+		{"", nil, ids},
+		{"以后的新后端", nil, []string{}},
+		{"", errors.New("读不到"), []string{}},
+		{"hindsight", nil, []string{}},
+	} {
+		set(c.own, c.err)
+		assert.Equal(t, c.want, listed(), "%q %v", c.own, c.err)
+	}
+	assert.Empty(t, f.s.RestartSessions(f.ctx), "点了也不安排重启")
+	time.Sleep(50 * time.Millisecond)
+	o.mu.Lock()
+	assert.Empty(t, o.calls, "没有停任何 agent")
+	o.mu.Unlock()
+	set("mnemopi", nil)
+	assert.Equal(t, ids, f.s.RestartSessions(f.ctx), "对照：别的后端照常重启")
 }

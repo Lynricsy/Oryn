@@ -1,6 +1,7 @@
 package agentcfg
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -136,6 +137,20 @@ func (h *Home) readConfig() ([]byte, error) {
 		return nil, fmt.Errorf("读取 %s: %w", ConfigFile, err)
 	}
 	return b, nil
+}
+
+// MemoryBackend 返回 config.yml 里的 memory.backend（嵌套与点分写法都认），没选时为空。
+func (h *Home) MemoryBackend() (string, error) {
+	b, err := h.readConfig()
+	if err != nil {
+		return "", err
+	}
+	var c struct {
+		Memory struct{ Backend string }
+		Dotted string `yaml:"memory.backend"`
+	}
+	err = yaml.Unmarshal(b, &c)
+	return cmp.Or(c.Dotted, c.Memory.Backend), err
 }
 
 // CycleRoles 读 omp-home 的 config.yml 并解析；文件不存在按缺省配置。
