@@ -1623,7 +1623,7 @@ export function applySnapshot(
 		thread: snap.thread,
 		orb: snap.orb,
 		agentStatus: snap.agent.status,
-		turn: trackTurn(s.turn, snap.agent.turn, Date.now()),
+		turn: trackTurn(s.turn, snap.agent.turn, Date.now(), true),
 		leafEntryId: snap.leafEntryId ?? s.leafEntryId,
 		state: isRecord(snap.agent.state)
 			? (snap.agent.state as unknown as SessionState)

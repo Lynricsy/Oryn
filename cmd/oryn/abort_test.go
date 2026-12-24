@@ -151,6 +151,14 @@ func TestTurnViewTarget(t *testing.T) {
 	v.set(nil, at.Add(time.Hour))
 	v.set(turn("D"), at.Add(2*time.Hour))
 	assert.Equal(t, "D", v.target(at.Add(2*time.Hour)).ID)
+	// D 很快就结束：换到 E、F 之后仍算它，不会停到没看清的新回合；过了那一小段才停当前的
+	at = at.Add(2 * time.Hour)
+	v.set(nil, at.Add(300*time.Millisecond))
+	v.set(turn("E"), at.Add(310*time.Millisecond))
+	assert.Equal(t, "D", v.target(at.Add(400*time.Millisecond)).ID)
+	v.set(turn("F"), at.Add(600*time.Millisecond))
+	assert.Equal(t, "D", v.target(at.Add(700*time.Millisecond)).ID)
+	assert.Equal(t, "F", v.target(at.Add(turnGrace+600*time.Millisecond)).ID)
 }
 
 // attach：快照到来之前的停止不生效，只告诉用户正在运行的是哪一条；停止被拒时说明没有停、现在是哪一条。

@@ -30,7 +30,7 @@ const turnGrace = 2 * time.Second
 type turnView struct {
 	cur   *apigen.RunningTurn
 	since time.Time
-	prior *apigen.RunningTurn // cur 之前，显示满 turnGrace 的最后一个（nil = 空闲）
+	prior *apigen.RunningTurn // cur 之前，显示满 turnGrace 的最后一个，空闲之后都没显示满时是其中第一个；nil = cur 是空闲之后的第一个
 }
 
 func (v *turnView) set(turn *apigen.RunningTurn, now time.Time) {
@@ -38,7 +38,7 @@ func (v *turnView) set(turn *apigen.RunningTurn, now time.Time) {
 		v.cur = turn
 		return
 	}
-	if now.Sub(v.since) >= turnGrace {
+	if v.prior == nil || now.Sub(v.since) >= turnGrace {
 		v.prior = v.cur
 	}
 	v.cur, v.since = turn, now
