@@ -28,6 +28,11 @@ mutant) # 反例：写出时仍排在后面
 	! git diff --quiet internal/threads/agent.go
 	r=0; $T -run '^TestE2EOrderRealOmp$' ./internal/server || r=$?
 	git checkout -q internal/threads/agent.go; exit $r ;;
+refuse) # 反例：断线后第 2 条写不出去，必须报「明确退回」
+	sed -i 's/if fail == "" \&\& !t.agent.send(frame) {/if fail == "" \&\& (bytes.Contains(frame, []byte("drop2")) || !t.agent.send(frame)) {/' internal/threads/agent.go
+	! git diff --quiet internal/threads/agent.go
+	r=0; $T -run '^TestE2EBacklogRealOmp$' ./internal/server || r=$?
+	git checkout -q internal/threads/agent.go; exit $r ;;
 old) # 新控制面配 v0.3.4 的 orbd 与 omp 19.8.6
 	O=/tmp/old034
 	if [ ! -x $O/orbd-old ]; then
