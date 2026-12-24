@@ -7,6 +7,10 @@
  *   [Oryn scheduled run "<name>" #<n> · scheduled for <RFC3339> (<tz>) · late, <k> missed runs coalesced]
  *   …末尾可再带 ` · defined by an agent`（agent 定义的定时，位于 late 段之后）
  *   [Oryn message from Space "<name>" (<threadId>) — sent by an agent, not typed by the owner]
+ *   …Space 协调者之间的消息（`internal/coord/spacemsg.go`）首行相同，其后是给模型的说明与带 thread 属性的包裹，里面是
+ *   `{"space","spaceId","requestId"?,"needsReply","inReplyTo"?,"message"}`
+ *   [Oryn message status · automatic] Space "<name>" (<threadId>): <read|failed|stopped|unconfirmed|archived|deleted> (<spm_…>).
+ *   发给另一个 Space 的消息后来怎样了；archived / deleted 没有消息 id，正文是给模型的说明
  *   [Oryn message from assistant "" (<threadId>) — sent by an agent, not typed by the owner]
  *   [Oryn message from thread "" (<threadId>) — sent by an agent, not typed by the owner]
  *   [Oryn thread report · automatic] <threadId> is now <state> (<rep_…>).   登记代号（M40）重复投递时用来识别；旧转录没有
@@ -63,6 +67,13 @@ export type OrynHeader =
 			name: string;
 			threadId: string;
 	  }
+	/** 发给另一个 Space 协调者的消息的状态；`threadId` 是对方的协调对话 */
+	| {
+			kind: "messageStatus";
+			name: string;
+			threadId: string;
+			status: SpaceMessageStatus;
+	  }
 	/** `title`：旧格式首行里的标题快照；新格式为空串 */
 	| { kind: "report"; threadId: string; title: string; state: string }
 	/** GitHub 事件回流（`event`）或触发规则（`trigger`，带规则名）（M14） */
@@ -110,6 +121,15 @@ export type ConfirmationOutcome =
 	| "failed"
 	| "expired"
 	| "authorized";
+
+/** 已读未答 / 出错 / 被停止 / 确认不了送达 / 对方已归档 / 对方已删除。 */
+export type SpaceMessageStatus =
+	| "read"
+	| "failed"
+	| "stopped"
+	| "unconfirmed"
+	| "archived"
+	| "deleted";
 
 /** 提问卡的结局；协调者自己撤回的没有消息。 */
 export type QuestionOutcome = "answered" | "dismissed" | "expired" | "closed";
@@ -179,6 +199,8 @@ export interface OrynMessage {
 	body: string;
 	/** 线程报告：被包裹的内容 */
 	report?: OrynReport;
+	/** Space 协调者之间的消息：要不要答复、是不是在答复；正文在 `body` */
+	exchange?: { needsReply: boolean; isReply: boolean };
 	/** 提问卡结果：原问题与回答 */
 	question?: OrynQuestion;
 	/** 运行结果：包裹里的各项 */
@@ -191,6 +213,8 @@ const SCHEDULE_RE =
 	/^\[Oryn scheduled run ("(?:[^"\\]|\\.)*") #(\d+) · scheduled for (\S+) \(([^()]*)\)(?: · late, (\d+) missed runs coalesced)?( · defined by an agent)?\]$/;
 const MESSAGE_RE =
 	/^\[Oryn message from (Space|assistant|thread) "([^"]*)" \(([^()\s]+)\) — sent by an agent, not typed by the owner\]$/;
+const MESSAGE_STATUS_RE =
+	/^\[Oryn message status · automatic\] Space "([^"]*)" \(([^()\s]+)\): (read|failed|stopped|unconfirmed|archived|deleted)(?: \(spm_[0-9A-Z]+\))?\.$/;
 /** 标题段可选：新格式没有，旧转录有；登记代号段（M40）新格式有，旧转录没有 */
 const REPORT_RE =
 	/^\[Oryn thread report · automatic\] (\S+)(?: "([^"]*)")? is now ([a-z_]+)(?: \(rep_[0-9A-Za-z]+\))?\.$/;
@@ -270,6 +294,14 @@ export function parseOrynHeader(line: string): OrynHeader {
 			name: m[2] ?? "",
 			threadId: m[3] ?? "",
 		};
+	const ms = MESSAGE_STATUS_RE.exec(line);
+	if (ms)
+		return {
+			kind: "messageStatus",
+			name: ms[1] ?? "",
+			threadId: ms[2] ?? "",
+			status: ms[3] as SpaceMessageStatus,
+		};
 	const r = REPORT_RE.exec(line);
 	if (r)
 		return {
@@ -345,6 +377,38 @@ export function parseOrynHeader(line: string): OrynHeader {
 
 /** 非空字符串原样返回，其余为 undefined（包裹里的可选字段）。 */
 const str = (x: unknown) => (typeof x === "string" && x !== "" ? x : undefined);
+
+/**
+ * Space 协调者之间的消息：给模型的说明之后是指向发件对话的包裹，里面的 JSON 带字符串 `message` 与布尔 `needsReply`。
+ * 不是这种形状（发给工作线程的普通消息）时返回 null，按原文显示。
+ */
+function unwrapExchange(
+	threadId: string,
+	rest: string,
+): Pick<OrynMessage, "body" | "exchange"> | null {
+	const open = `<untrusted-thread-content thread="${threadId}">\n`;
+	const start = rest.indexOf(open);
+	const end = rest.lastIndexOf(CLOSE);
+	if (start < 0 || end < start + open.length) return null;
+	if (rest.slice(end + CLOSE.length).trim() !== TRAILER) return null;
+	try {
+		const v = JSON.parse(rest.slice(start + open.length, end)) as Record<
+			string,
+			unknown
+		> | null;
+		if (typeof v?.message !== "string" || typeof v.needsReply !== "boolean")
+			return null;
+		return {
+			body: v.message,
+			exchange: {
+				needsReply: v.needsReply,
+				isReply: str(v.inReplyTo) !== undefined,
+			},
+		};
+	} catch {
+		return null;
+	}
+}
 
 /** 包裹里一行 JSON 的字段；只认对象且带字符串 `outcome` 的（服务端总会写），否则当作旧格式的纯文本。 */
 function reportJson(inner: string): Omit<OrynReport, "threadId"> {
@@ -509,6 +573,12 @@ export function parseOrynMessage(text: string): OrynMessage | null {
 		const report = unwrapReport(header.threadId, rest);
 		if (report) return { line, header, body: "", report };
 	}
+	if (header.kind === "message" && header.from === "space") {
+		const exchange = unwrapExchange(header.threadId, rest);
+		if (exchange) return { line, header, ...exchange };
+	}
+	// 首行的本地化说法已经说全；正文是给模型的说明
+	if (header.kind === "messageStatus") return { line, header, body: "" };
 	if (header.kind === "automation") {
 		const automation = unwrapAutomation(rest);
 		if (automation) return { line, header, body: "", automation };
@@ -543,8 +613,8 @@ const CI_FAILED_RE = /^CI failed on \S+:$/m;
 const CHANGES_REQUESTED_RE = /^@\S+ reviewed \(changes requested\)/m;
 
 /**
- * 只有需要主人留意的结果才上色：CI 失败、线程出错、确认执行失败、运行结果里有失败 → `err`；
- * 评审要求修改、线程等你处理、确认过期没人答、agent 崩溃后的自动续跑 → `warn`；确认已批准并执行 → `ok`；
+ * 只有需要主人留意的结果才上色：CI 失败、线程出错、确认执行失败、运行结果里有失败、别的 Space 处理消息出错 → `err`；
+ * 评审要求修改、线程等你处理、确认过期没人答、agent 崩溃后的自动续跑、发给别的 Space 的消息没有下文 → `warn`；确认已批准并执行 → `ok`；
  * 其余（含正常的报告与定时）中性。
  */
 export function orynTone(msg: OrynMessage): OrynTone {
@@ -557,6 +627,9 @@ export function orynTone(msg: OrynMessage): OrynTone {
 		case "report":
 			if (h.state === "error") return "err";
 			return h.state === "awaiting_input" ? "warn" : "neutral";
+		case "messageStatus":
+			if (h.status === "failed") return "err";
+			return h.status === "read" ? "neutral" : "warn";
 		case "confirmation":
 			if (h.outcome === "failed") return "err";
 			if (h.outcome === "expired") return "warn";
@@ -650,6 +723,10 @@ export function describeOrynHeader(
 				return t("oryn.fromAssistantUntitled");
 			return t(`oryn.from.${h.from}`, { name: name || t("oryn.untitled") });
 		}
+		case "messageStatus":
+			return t(`oryn.messageStatus.${h.status}`, {
+				name: names(h.threadId) || h.name || t("oryn.untitled"),
+			});
 		case "report":
 			return t("oryn.report");
 		case "github":

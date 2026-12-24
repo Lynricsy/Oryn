@@ -28,7 +28,11 @@ export interface OrynSender {
  */
 export function useOrynSender(header: OrynHeader | undefined): OrynSender {
 	const readOnly = useContext(TranscriptContext)?.readOnly === true;
-	const id = !readOnly && header?.kind === "message" ? header.threadId : "";
+	const id =
+		!readOnly &&
+		(header?.kind === "message" || header?.kind === "messageStatus")
+			? header.threadId
+			: "";
 	const thread = useIndex((s) => (id ? s.threads[id] : undefined));
 	const botId = thread?.kind === "assistant" ? threadBotId(thread) : undefined;
 	const botName = useBotName(botId ?? PRIMARY_BOT_ID, botId !== undefined);

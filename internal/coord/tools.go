@@ -294,8 +294,8 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相发消息、归档、读取——
-// 这是防止协调者互相唤醒成环的结构规则，不是权限。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
+// resolveTarget 是 Space 协调者读写工具的目标校验：线程必须存在、是工作线程，且在 sp 的范围内（getSpaceTarget）。协调对话之间不能互相归档、读取、设定时；
+// 发消息只有 send_message 的 space / replyTo 一条路（spacemsg.go），对方的回合不会自动转回来，免得互相唤醒成环。runner 线程（跑在用户自己的机器上）一律不作目标：协调者读到的
 // orb 内容可能带注入的指令，不能经它转成用户机器上的操作（sec S6）→ runner_unsupported。全局助手走 resolveActTarget。
 func (s *Service) resolveTarget(ctx context.Context, sp *db.Space, threadID string) (db.Thread, error) {
 	if sp == nil {
@@ -742,9 +742,13 @@ func (s *Service) toolCreateThread(ctx context.Context, c toolCtx) (any, error) 
 
 type sendMessageArgs struct {
 	ThreadID string `json:"threadId"`
-	// Space 是 Space 名字（M19，只有全局助手可用；与 threadId 二选一）：消息发给该 Space 的协调对话。
+	// Space 是 Space 名字（与 threadId 二选一）：消息发给该 Space 的协调对话。全局助手的照发给线程的办法投递、收回报（M19）；
+	// Space 协调者的走 spacemsg.go，也接受 id。
 	Space   string `json:"space"`
 	Message string `json:"message"`
+	// NeedsReply 与 ReplyTo 只用于 Space 协调者之间：要不要对方答复、这条是在回答哪条请求。
+	NeedsReply bool   `json:"needsReply"`
+	ReplyTo    string `json:"replyTo"`
 	// Steer 缺省为真：目标正在工作时插进当前回合；显式 false 才排在当前回合之后。
 	Steer *bool `json:"steer"`
 }
@@ -799,6 +803,17 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	if strings.TrimSpace(a.Message) == "" {
 		err = errf(CodeInvalid, "message is required")
 		return nil, err
+	}
+	if c.inSpace() && (a.Space != "" || a.ReplyTo != "") {
+		if a.ThreadID != "" {
+			err = errf(CodeInvalid, "give threadId, or space / replyTo, not both")
+			return nil, err
+		}
+		var res map[string]any
+		if res, a.ThreadID, a.Message, err = s.sendToSpace(ctx, c, a); err != nil {
+			return nil, err
+		}
+		return res, nil
 	}
 	if !c.inSpace() && a.Space != "" {
 		if a.ThreadID != "" {

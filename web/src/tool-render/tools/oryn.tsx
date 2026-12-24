@@ -58,10 +58,11 @@ function Text({
 	return s ? <span>{truncate(s.replace(/\s+/g, " "), max)}</span> : null;
 }
 
-function Summary({ name, args }: ToolRenderProps): ReactNode {
+function Summary({ name, args, result }: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const a = args ?? {};
 	const threadId = str(a.threadId);
+	const to = threadId ?? (result && detailThreadIds(detailsRecord(result))[0]);
 	const tags: string[] = [];
 	switch (name) {
 		case "create_thread":
@@ -75,10 +76,13 @@ function Summary({ name, args }: ToolRenderProps): ReactNode {
 			);
 		case "send_message":
 			if (a.steer === true) tags.push("steer");
+			// 发给另一个 Space 的协调者：结果里有对方的对话，答复时参数里没有收件方
+			if (str(a.replyTo)) tags.push(t("oryn.exchange.reply"));
+			if (a.needsReply === true) tags.push(t("oryn.exchange.needsReply"));
 			return (
 				<>
-					{threadId ? (
-						<ThreadRef id={threadId} />
+					{to ? (
+						<ThreadRef id={to} />
 					) : (
 						str(a.space) && <span className="tv-path">{str(a.space)}</span>
 					)}

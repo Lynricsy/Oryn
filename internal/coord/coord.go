@@ -4,7 +4,7 @@
 //
 // 主人的决定：全局助手可以动任意工作线程；Space 协调者只能动本 Space 与 Space 所属项目的线程（spacescope.go）。
 // 范围之内不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；宿主工具的目标必须是工作线程（协调对话之间不能
-// 互相操作，防止成环），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
+// 互相操作，防止成环；Space 协调者之间只能经 send_message 的 space / replyTo 发消息，见 spacemsg.go），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
 // 只能改自己线程的定时。
 package coord
 
@@ -234,8 +234,10 @@ type Service struct {
 	// armed 是本进程内写下的登记：代号 → 登记前的事件序号（序号不大于它的状态事件属于登记之前）；登记被消费或替换时删除。
 	armed map[string]uint64
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
-	recheck   map[string]bool
-	questions map[string]string
+	recheck map[string]bool
+	// noticesDue 为真时有 Space 状态通知等着投（spacemsg.go）；启动时与每分钟置真。
+	noticesDue atomic.Bool
+	questions  map[string]string
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
 	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
@@ -358,6 +360,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimIntents(ctx)
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
+	s.noticesDue.Store(true)
 	s.questionTick(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
@@ -372,6 +375,7 @@ func (s *Service) Run(ctx context.Context) {
 	defer inbox.Stop()
 	for {
 		s.processReports(ctx)
+		s.flushSpaceNotices(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -388,6 +392,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.noticesDue.Store(true)
 			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)

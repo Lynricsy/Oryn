@@ -2094,6 +2094,17 @@ type Space struct {
 	ArchivedAt *int64  `json:"archivedAt"`
 }
 
+type SpaceMessage struct {
+	ID         string `json:"id"`
+	FromThread string `json:"fromThread"`
+	ToThread   string `json:"toThread"`
+	NeedsReply int64  `json:"needsReply"`
+	CreatedAt  int64  `json:"createdAt"`
+	SettledAt  *int64 `json:"settledAt"`
+	AnsweredAt *int64 `json:"answeredAt"`
+	ClosedAt   *int64 `json:"closedAt"`
+}
+
 type SpaceNote struct {
 	SpaceID        string `json:"spaceId"`
 	OwnerNotes     string `json:"ownerNotes"`
@@ -2102,6 +2113,13 @@ type SpaceNote struct {
 	Notes          string `json:"notes"`
 	NotesRevision  int64  `json:"notesRevision"`
 	NotesUpdatedAt *int64 `json:"notesUpdatedAt"`
+}
+
+type SpaceNotice struct {
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	Text      string `json:"text"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 type SpaceScopeNotice struct {

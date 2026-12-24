@@ -581,6 +581,7 @@ const ORYN_ICON: Record<OrynHeader["kind"], IconName> = {
 	schedule: "clock",
 	report: "list",
 	message: "robot",
+	messageStatus: "chats",
 	github: "github",
 	confirmation: "checkCircle",
 	automation: "bell",
@@ -945,6 +946,17 @@ function UserMessage({
 								<Badge icon="bolt">{t("transcript.synthetic")}</Badge>
 							)}
 							{steer && <Badge icon="send">{t("transcript.steer")}</Badge>}
+							{oryn.exchange?.isReply && (
+								<Badge>{t("oryn.exchange.reply")}</Badge>
+							)}
+							{oryn.exchange?.needsReply && (
+								<Badge tone="accent">{t("oryn.exchange.needsReply")}</Badge>
+							)}
+							{oryn.exchange &&
+								!oryn.exchange.needsReply &&
+								!oryn.exchange.isReply && (
+									<Badge>{t("oryn.exchange.notice")}</Badge>
+								)}
 							{reaction && <ReactionBadge emoji={reaction} />}
 						</>
 					}

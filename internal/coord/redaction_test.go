@@ -118,7 +118,9 @@ var spaceTools = map[string][]toolCase{
 		{args: `{"project":"<E>"}`, code: CodeNotFound, masked: true},
 	},
 	ToolCreateThread: {{args: `{"prompt":"go"}`}, {args: `{"prompt":"go","title":"<V> <E>"}`}, {args: `{"prompt":"go","project":"<E>"}`, code: CodeNotFound, masked: true}},
-	ToolSendMessage:  {{args: `{"threadId":"<T>","message":"go"}`}, {args: `{"threadId":"<E>","message":"go"}`, code: CodeForbidden, masked: true}},
+	ToolSendMessage: {{args: `{"threadId":"<T>","message":"go"}`}, {args: `{"threadId":"<E>","message":"go"}`, code: CodeForbidden, masked: true},
+		{args: `{"space":"other","message":"<E>"}`, secretsFirst: true}, {args: `{"space":"<E>","message":"go"}`, code: CodeSpaceNotFound, masked: true},
+		{args: `{"replyTo":"<E>","message":"go"}`, code: CodeNotFound, masked: true}},
 	ToolArchiveThread: {{args: `{"threadId":"<T>"}`}, {args: `{"threadId":"<T>","outcome":"shipped"}`},
 		{args: `{"threadId":"<E>"}`, code: CodeForbidden, masked: true}},
 	ToolSetSchedule: {
@@ -205,6 +207,7 @@ func newLeakySpace(t *testing.T) *leakySpace {
 	repo := "https://user:" + fakeVaultSecret + "@git.example/x.git"
 	require.NoError(t, l.st.Q.CreateProject(l.ctx, db.CreateProjectParams{ID: l.project, Name: "web " + fakeShared, RepoUrl: &repo, CreatedAt: 1, UpdatedAt: 1}))
 	l.chat = l.spaceChat(l.space("s", l.project))
+	l.space("other", "")
 	l.c.SetMachines(&spaceOrb{rt: handlerRT{leakyOrb{}}})
 	l.lib, _, _ = l.withLibrary()
 	l.c.SetTodos(todos.New(todos.Config{Now: l.clk.Now}, l.st))

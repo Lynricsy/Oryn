@@ -169,7 +169,18 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		}
 	}
 	projectChanged := !eqStr(next.ProjectID, cur.ProjectID)
+	var names map[string]string
+	if archiveChange == 1 {
+		if names, err = s.openRequestNames(ctx, cur); err != nil {
+			return apigen.Space{}, err
+		}
+	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if archiveChange == 1 {
+			if err := s.closeSpaceRequests(ctx, q, cur, spaceStatusArchived, names); err != nil {
+				return err
+			}
+		}
 		if projectChanged {
 			// 引用只记密钥名：不删的话，新项目的同名密钥会未经主人重新引用就注册给协调者
 			if err := q.DropSpaceProjectSecretRefs(ctx, db.DropSpaceProjectSecretRefsParams{SpaceID: id, NextProjectID: next.ProjectID}); err != nil {
@@ -184,6 +195,10 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 			return apigen.Space{}, errf(CodeSpaceNameTaken, "a Space named %q already exists", next.Name)
 		}
 		return apigen.Space{}, err
+	}
+	if len(names) > 0 {
+		s.noticesDue.Store(true)
+		s.kick()
 	}
 	if s.sched != nil && projectChanged {
 		s.sched.ScopeChanged(context.WithoutCancel(ctx))
@@ -211,7 +226,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 }
 
 // DeleteSpace 删 Space（契约 C4）：耗时的 agent.stop 在事务之前；随后在删聊天线程行的同一事务里依次记下 Space 内的
-// 工作线程、把挂在它上面的「新建线程」定时与工作线程移出、删 spaces 行。与「复核 Space + 写引用」的事务串行，
+// 工作线程、告诉还在等答复的协调者不会再有答复、把挂在它上面的「新建线程」定时与工作线程移出、删 spaces 行。与「复核 Space + 写引用」的事务串行，
 // 不会留下指向已删 Space 的引用。提交后推送被移出线程的 index。
 func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	cur, err := s.st.Q.GetSpace(ctx, id)
@@ -221,9 +236,19 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	names, err := s.openRequestNames(ctx, cur)
+	if err != nil {
+		return err
+	}
 	var moved []string
 	inTx := func(q *db.Queries) error {
 		moved = moved[:0]
+		if err := s.closeSpaceRequests(ctx, q, cur, spaceStatusDeleted, names); err != nil {
+			return err
+		}
+		if err := q.DeleteSpaceMessagesTo(ctx, cur.ThreadID); err != nil {
+			return err
+		}
 		rows, err := q.ListThreads(ctx, db.ListThreadsParams{SpaceID: &id})
 		if err != nil {
 			return err
@@ -249,6 +274,10 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if len(names) > 0 {
+		s.noticesDue.Store(true)
+		s.kick()
 	}
 	for _, tid := range moved {
 		s.th.Publish(ctx, tid)

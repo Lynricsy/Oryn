@@ -31,6 +31,8 @@ M19 的 D10 规定“新权限只给全局助手，Space 协调者的现有工�
 
 M19 之前就有的 `create_thread`、`send_message`、`archive_thread`、`set_schedule` 不属于新增能力，照旧可用，同样受上面的范围限制。
 
+协调者之间只能经 `send_message` 的 `space` / `replyTo` 发消息（主人已同意），见 [protocol.md「Space 协调者互发消息」](protocol.md#space-协调者互发消息)。这不扩大可操作范围：看得到有哪些 Space、能给对方的协调者留言，看不到也动不了对方的线程与对话。别的协调者的话是不可信内容，不等于主人的授权。
+
 ## 脱敏
 
 所有把线程内容交给 Space 协调者的出口，都先经 `internal/redact`。顺序固定：

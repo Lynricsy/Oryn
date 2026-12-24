@@ -94,11 +94,11 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.push(repEvent{state: &ev})
 }
 
-// TurnEnded 实现 threads.Observer：回报登记的投递（标签 rep_…）得到终态时入队；受限投递（inr_…）的回合结束时结束
+// TurnEnded 实现 threads.Observer：回报登记的投递（标签 rep_…）与 Space 之间的消息（spm_…）得到终态时入队；受限投递（inr_…）的回合结束时结束
 // 受限的一段（M26）；房间回合（rm_…）入队结算（M46）。
 func (s *Service) TurnEnded(ev threads.TurnEvent) {
 	switch {
-	case strings.HasPrefix(ev.Tag, reportTagPrefix):
+	case strings.HasPrefix(ev.Tag, reportTagPrefix), strings.HasPrefix(ev.Tag, spaceMessageTagPrefix):
 		s.push(repEvent{turn: &ev})
 	case strings.HasPrefix(ev.Tag, inboxTagPrefix):
 		s.restrictedTurnEnded(ev)
@@ -235,15 +235,15 @@ type reportBody struct {
 // 回报的 outcome 取值（TurnEvent.Status 之外）。
 const outcomeNeedsInput = "needs_input"
 
-// handleReport 把一个事件交给目标线程的每一份登记。调用方持 repMu。
+// handleReport 把一个事件交给目标线程的每一份登记，以及发给它的 Space 消息。调用方持 repMu。
 func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	id := ev.threadID()
+	waiting := s.handleSpaceMessages(ctx, ev)
 	regs, err := s.st.Q.ListThreadReports(ctx, id)
 	if err != nil {
 		slog.Warn("coord: 读取回报登记失败", "thread", id, "err", err)
-		return
+		waiting = true
 	}
-	waiting := false
 	for _, r := range regs {
 		if s.handleRegistration(ctx, ev, r) {
 			waiting = true

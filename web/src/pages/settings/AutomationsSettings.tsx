@@ -253,6 +253,17 @@ function Actor({ a }: { a: AutomationAction }): ReactNode {
 function Target({ id }: { id: string }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useIndex((s) => s.threads[id]);
+	const spaces = useSpaces();
+	const space = spaces.data?.spaces?.find((s) => s.threadId === id);
+	if (space)
+		return (
+			<Link
+				to={`/space/${space.id}`}
+				className="min-w-0 truncate text-accent-ink hover:underline"
+			>
+				{t("automation.actor.space", { name: space.name })}
+			</Link>
+		);
 	return (
 		<Link
 			to={`/t/${id}`}
