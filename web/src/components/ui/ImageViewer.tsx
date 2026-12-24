@@ -20,7 +20,6 @@ import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 
 export type { LightboxImage };
 
-
 /** 「标注副本」：函数接管（参数是图片序号），`null` 关掉；省略时在线程页里把副本放进草稿。 */
 type AnnotateProp = ((index: number) => void) | null;
 
@@ -51,7 +50,8 @@ export type ImageViewerProps = {
 			caption?: undefined;
 			filename?: undefined;
 			referrerPolicy?: undefined;
-	  };
+	  }
+);
 
 export function ImageViewer(props: ImageViewerProps): ReactNode {
 	const { threadId } = useParams();

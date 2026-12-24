@@ -423,6 +423,7 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
 		if len(removed) > 0 {
 			frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": removed})
 			s.out().Frame(t.id, frame)
+			s.settleRemovedLocked(t, removed)
 		}
 	}()
 	for _, r := range slices.Clone(t.sends) {
@@ -442,6 +443,24 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
 		case "queue_edit":
 			if r.queueID == c.QueueID {
 				s.editSendLocked(t, r, c.Text)
+			}
+		}
+	}
+}
+
+// settleRemovedLocked 结清移走的消息带过的图：它没有送给模型，之后打码不必再说它的下落；登记留着，正标注着它的图才认得出来源。
+// 调用方持有 t.mu。
+func (s *Service) settleRemovedLocked(t *thread, queueIDs []string) {
+	ctx := context.Background()
+	sent, err := s.sentMessages(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取写给 agent 的消息失败", "thread", t.id, "err", err)
+		return
+	}
+	for _, m := range sent {
+		if m.Agent == "" && m.Proc == t.rxProc && m.Taken == 0 && m.QueueID != "" && slices.Contains(queueIDs, m.QueueID) {
+			if err := s.st.Q.SetSentImagesOutcome(ctx, db.SetSentImagesOutcomeParams{Key: m.Key, Outcome: recallSeen, Message: m.Message}); err != nil {
+				slog.Warn("threads: 结清移走的消息失败", "thread", t.id, "err", err)
 			}
 		}
 	}

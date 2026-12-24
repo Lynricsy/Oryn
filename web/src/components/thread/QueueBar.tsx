@@ -246,6 +246,7 @@ function Item({
 	lane,
 	index,
 	edit,
+	onView,
 }: {
 	threadId: string;
 	onView: OnView;
@@ -260,7 +261,6 @@ function Item({
 	const editing = edit?.text ?? null;
 	// 只在主人点「编辑」时聚焦：切回线程时挂上的不抢输入框的焦点
 	const [started, setStarted] = useState(false);
-	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
 	const isSteer = lane === "steering";
 	const parsed = parseQueueMessage(item.text);
 	const sender = useOrynSender(parsed.oryn?.header);
@@ -669,16 +669,10 @@ function Item({
 					/>
 				</div>
 			)}
-			{previewIndex !== null && gallery.length > 0 && (
-				<ImageViewer
-					images={gallery}
-					initialIndex={previewIndex}
-					onClose={() => setPreviewIndex(null)}
-				/>
-			)}
 		</li>
 	);
 }
+
 export function QueueBar({ threadId }: { threadId: string }): ReactNode {
 	const [viewing, setViewing] = useState<{
 		queued: QueuedRef;
@@ -816,6 +810,7 @@ function QueueList({
 											<Item
 												key={item.id}
 												threadId={threadId}
+												onView={onView}
 												item={item}
 												lane={lane}
 												index={i}
