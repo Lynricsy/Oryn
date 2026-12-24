@@ -191,7 +191,10 @@ func (s *Service) candidates(ctx context.Context) ([]db.ListReclaimCandidatesRow
 	if after <= 0 {
 		return nil, nil
 	}
-	return s.st.Q.ListReclaimCandidates(ctx, s.cfg.Now().Add(-after).UnixMilli())
+	now := s.cfg.Now()
+	return s.st.Q.ListReclaimCandidates(ctx, db.ListReclaimCandidatesParams{
+		Before: now.Add(-after).UnixMilli(), RetryBefore: now.Add(-s.cfg.RetryAfter).UnixMilli(),
+	})
 }
 
 // Reclaimable 返回已到回收时刻、等待回收的 orb 数（getWorkspaceArchiveUsage 的 reclaimable）。
@@ -296,19 +299,10 @@ func (s *Service) reclaimNext(ctx context.Context) string {
 		slog.Warn("读取回收候选失败", "err", err)
 		return ""
 	}
-	now := s.cfg.Now()
-	orbID := ""
-	s.rmu.Lock()
-	for _, r := range rows {
-		if until, ok := s.retryAt[r.ID]; !ok || !now.Before(until) {
-			orbID = r.ID
-			break
-		}
-	}
-	s.rmu.Unlock()
-	if orbID == "" {
+	if len(rows) == 0 {
 		return ""
 	}
+	orbID := rows[0].ID
 	// 预检：总量上限与验收沙箱是全局条件，不满足就不唤醒、不写归档（换别的 orb 也一样）
 	if ok, err := s.UnderQuota(ctx); err != nil {
 		slog.Warn("回收预检读取用量失败", "err", err)
@@ -373,7 +367,6 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		}
 		slog.Warn("回收失败，保留 orb", "orb", orbID, "archive", a.ID, "code", code, "err", err)
 		s.stopOrb(bg, orbID)
-		s.backoff(orbID)
 	}
 
 	// 列候选与写维护标记之间有人唤醒了它，或有写入在登记任务之前就进来了（正等着唤醒；之后的由 AbortReclaim 取消）：
@@ -401,7 +394,6 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		// Write 已把归档置 failed（导出失败、超出总量上限）或归档已被别处结束
 		slog.Warn("回收导出失败，保留 orb", "orb", orbID, "archive", a.ID, "err", err)
 		s.stopOrb(bg, orbID)
-		s.backoff(orbID)
 		return
 	}
 	if code, err := s.verify(jctx, a.ID, orbID); err != nil {
@@ -437,9 +429,6 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		}
 		return
 	}
-	s.rmu.Lock()
-	delete(s.retryAt, orbID)
-	s.rmu.Unlock()
 	slog.Info("闲置 orb 已回收：工作区已保存并通过验收，orb 删除中", "orb", orbID, "archive", a.ID, "threads", len(threads))
 }
 
@@ -561,13 +550,6 @@ func (s *Service) stopOrb(ctx context.Context, orbID string) {
 	if err := s.ro.StopForArchive(ctx, orbID); err != nil {
 		slog.Warn("回收失败后让 orb 停机失败", "orb", orbID, "err", err)
 	}
-}
-
-// backoff 让回收失败的 orb 在 RetryAfter 之内不再尝试（只在内存里：重启后再试一次）。
-func (s *Service) backoff(orbID string) {
-	s.rmu.Lock()
-	s.retryAt[orbID] = s.cfg.Now().Add(s.cfg.RetryAfter)
-	s.rmu.Unlock()
 }
 
 // skip 记一次写归档之前的跳过（quota_exceeded、no_sandbox）：同一 orb 同一原因只留最新一条，新的在前。

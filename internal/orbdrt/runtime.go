@@ -25,6 +25,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/core"
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbsock"
 	"github.com/Lynricsy/Oryn/schema"
@@ -351,7 +352,9 @@ type Runtime struct {
 	swapProbeMu sync.Mutex
 	// wsArchiveMu 让工作区导出与导入同一时刻只有一个在跑（见 wsarchive.go），另一个回 409 busy。
 	// wsFrozen 记着保存工作区时暂停了 orb 里的其它进程（见 wsThaw）。
-	wsFrozen    atomic.Bool
+	wsFrozen atomic.Bool
+	// wsFailure 是上一次导出中途失败的原因（没有失败为 nil）。
+	wsFailure   atomic.Pointer[fsarchive.Failure]
 	wsArchiveMu sync.Mutex
 	// tailScans 是全部线程 tailer 的全量核对并发预算（见 tailer.go），满时排队。
 	tailScans chan struct{}

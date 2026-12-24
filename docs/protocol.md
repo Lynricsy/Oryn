@@ -2002,7 +2002,8 @@ orbd 对每个线程依次：
 
 |路由|请求 → 响应|语义与错误|
 |---|---|---|
-|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`，trailer `X-Oryn-Archive-Error`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就结束流并把原因放进 trailer（base64 的 `fsarchive.Failure`）；这样的流没有 `manifest.json`|
+|`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就断开连接，原因用下一条取回|
+|`GET /workspace/export/failure`|— → `200 fsarchive.Failure{message, issue?}`|上一次导出中途失败的原因；没有失败 → 404。原因不放在应答的尾部头里：Go 的 HTTP 客户端要求整个尾部放得进约 4 KB 的读缓冲（0.3 的 `X-Oryn-Archive-Manifest` 就因此在 git 引用多的仓库上报 `suspiciously long trailer`），而路径可以很长|
 |`POST /workspace/export/check`|— → `200 WorkspaceArchiveReport`|重新扫描，与上次导出开始时逐项比较（类型、权限、属主、大小、修改时间、状态变更时间、inode，以及增减），有变化即报 `changed`|
 |`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
@@ -2064,7 +2065,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
   4. **删盘前验收**（`verify`）：`CreateProbe` → `Import(archive, probe)`（沙箱里的 orbd 写完后逐项读回核对）→ `DestroyProbe`（`defer`，失败只记录，硬寿命兜底）。建不出沙箱 = `no_sandbox`；沙箱的 orbd 太旧 = `image_outdated`；导入出错或核对不一致 = `verify_failed`。随后 `CloseWrites`，再对来源做一次 `export/check`：保存之后又有变化 → `failed(incomplete)`。
   5. **删盘提交**：`orbs.DeleteIf(orb, commitCheck)`，`commitCheck` 在 orb 进入 `deleting` 的同一事务里：归档仍 `verifying` 且 manifest 完整（旧格式的归档不能用来删除环境）；`ListThreadsByOrb(orb)` 与 manifest 的线程集合相同；每个线程 `last_message_at ≤ started_at`、`orbs.last_agent_activity_at ≤ started_at`（`started_at` 是归档行的开始时刻，早于维护唤醒）。全部满足才 `MarkWorkspaceArchiveReady`（`ready_at = now`，保留期 > 0 时 `expires_at = now + 保留期`）+ `AttachArchiveToOrbThreads`；否则什么也不写、归档 `failed(user_activity)`、orb 照常。提交后由既有链路完成删除，`handleOrbEvent` 的 deleted 分支置空线程的 `orb_id`，`workspace_archive_id` 保留。
 
-  唤醒、导出、超额、验收或提交出错：归档 `failed`、`Pause(stop)`、这台 orb 24 小时内不再试（只在内存里）。原因经 `Orb.reclaimBlocked` 给出（见「模型」），直到主人再次使用这台 orb、有了新的尝试或它被释放。
+  唤醒、导出、超额、验收或提交出错：归档 `failed`、`Pause(stop)`、这台 orb 24 小时内不再试（按归档行的 `started_at` 判定，控制面重启后照旧；被用户活动取消、被控制面重启打断的不算失败）。原因经 `Orb.reclaimBlocked` 给出（见「模型」），直到主人再次使用这台 orb、有了新的尝试或它被释放。
   维护期间的失败不让线程进 `error`，失败只记在归档上：
   - orb 在维护期间进入 `failed`（例如连接超时）时，`orbs.transitionTx` 在同一事务里查 `OrbWorkspaceHold`（见下，保存的来源），失败事件的 `detail` 记 `maintenance: true`（`orbs.DetailMaintenance`）。这时 orb 留在 `failed`，`Pause(stop)` 不接受 `failed`。
   - `threads` 的状态缓存随失败事件（按事件 `Seq` 读 `GetOrbEventMaintenance`）或 `GetOrbStateSeq.maintenance` 带上这个标记；带标记时 `orbErrored` 为假，线程不进 `error`、没有 `Thread.error`、不进「需要你」。
