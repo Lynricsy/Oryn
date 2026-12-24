@@ -170,12 +170,11 @@ export class Device {
 		return this.page
 			.evaluate(() => {
 				const notes = [
-					...document.querySelectorAll<HTMLElement>(
-						"[role=alert], [role=status]",
-					),
-				].flatMap((e) =>
-					e.checkVisibility() && e.innerText.trim() ? [e.innerText.trim()] : [],
-				);
+					...document.querySelectorAll("[role=alert], [role=status]"),
+				]
+					.filter((e) => e.checkVisibility())
+					.map((e) => e.textContent.trim())
+					.filter(Boolean);
 				return JSON.stringify({
 					path: location.pathname,
 					input: document.querySelector("textarea")?.value,
