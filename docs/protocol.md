@@ -1351,7 +1351,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0180` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0181` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1370,7 +1370,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0180`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0181`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -2049,7 +2049,7 @@ orbd 对每个线程依次：
 |`PUT /workspace/import?version=<n>&bytes=<n>&entries=<n>&reserve=<n>&check=1`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败；来源里的稀疏文件恢复后仍然稀疏。`bytes` / `entries` 是预计要写的字节数与要建的条目数，`reserve` 是写完后 orb 看到的文件系统仍要留下的可用空间：放不下就不开始，写的途中每 1 MiB 复查，低于 `reserve` 即停 → 507 `disk_full`；inode 不够 → 507 `inodes_full`。`check=1`（删盘前验收）时条目、链接、属主、权限与时间照常落盘并读回，文件内容只在流里核对 sha256，落盘的是同样大小、不占数据块的空洞文件；npm 包临时写出，核对完截空。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
 - **完整性声明**：`WorkspaceArchiveReport{version, issues[], issueCount, bytes}` 与 manifest 的 `version`、`issues` 由 orbd 写出。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；字段缺失、为 `null`、版本不认识一律按不完整处理（`orbs.ReadReport`、`fsarchive.Complete`）。
-- **问题**（`WorkspaceArchiveIssue{path, reason}`，至多列 20 条，`issueCount` 是总数）：`unreadable`、`changed`、`unsupported_type`（设备节点等）、`docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（分不清哪些系统文件是用户的）、`profile_unsaved`（绑定的浏览器 Profile 有没保存回控制面的改动）。
+- **问题**（`WorkspaceArchiveIssue{path, reason}`，至多列 20 条，`issueCount` 是总数）：`unreadable`、`changed`、`unsupported_type`（设备节点等）、`docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（分不清哪些系统文件是用户的）、`profile_unsaved`（绑定的浏览器 Profile 有没保存回控制面的改动）、`config_unsaved`（orb 里改过的 omp 配置没能留底，见「orb 里改过的全局配置」）。
 - **权限**：扫描、打包与写入由 `sudo -n orbd <助手子命令>` 以 root 执行，读得了属主不是 `user` 的文件，也还原属主。process 驱动没有自己的根文件系统（`ORYN_HOME_ONLY=1`），在 orbd 进程内只处理 `$HOME`。
 - **没有条目数或单文件上限**。旧格式的 50 万条上限防的是导入端内存与 256 MiB 的逐项清单；新格式不带逐项清单。总量只受 `workspace.archive_max_total_gb` 约束，超出时保留 orb，不截断。
 
@@ -2230,7 +2230,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
   - `worktree.remove`：`LinkCtlWorktreeRemoveParams{dir}` → `LinkCtlWorktreeRemoveResult{ok, branchKept?}`。`dir` 须在登记里（否则 `not_found`）；`git worktree remove`（不带 `--force`，有未提交改动 → `worktree_dirty`，`message` 为 git 的 stderr）；随后 `git branch -d`（不带 `-D`，失败则 `branchKept: true`）；从登记里删掉。
 - `LinkCtlAgentStartParams.cwd`：runner 形态必填，且须等于或位于某个 `--dir` 或已登记的 worktree 之下（按 `EvalSymlinks` 判断，否则 `dir_not_served`）；`sessionDir`、`fs.copyTree`、`fs.move` 的路径须在 `$HOME/.oryn/threads/` 之下。M21 起：runner 在本进程收到首个 `omphome.apply` 之前对 `agent.start` 回 ctl 错误 `config_pending`（「等待控制面下发 omp 配置」）；agent 以 `PI_CONFIG_DIR=.oryn/omp`、`ORYN_ISOLATE_USER_SOURCES=1` 启动（清除继承的 `PI_CODING_AGENT_DIR` / `PI_PROFILE` / `OMP_PROFILE`）。按线程交付的项目层与 SSH 公钥见 M16、M18 对应小节。
 - runner 形态不处理的方法回 `not_supported`：`setup.run`、`resume.run`、`project.scripts.*`、`snapshot.prepare`、`shutdown`、`portal.configure`、`profile.mode`（以及 `computer.*`）；`omphome.apply` 自 M21 起受理（写 `$HOME/.oryn/omp/agent` 与全局 SSH 配置，忽略 `projectConfig`）。`portal` / `desk` 流直接关闭。
-- runner 的 link 上控制面只受理允许清单（M11 审查修复，M21 扩充）：请求只有 `entries.cursors`、`entries.append`、`artifact.call`（M14：调用方线程按 Runner 范围只看得到自己的 artifact）与 `library.put`（M21：扩展工具 `oryn_library_put` 经只认 `artifact.call` 与 `library.put` 两个方法的 `~/.oryn/orbd/runner.sock` 转来，见 M13 文件库节），其余（`thread.*`、`schedule.*`、`project.scripts.*`、`github.*`、`ssh.call` 等）回 ctl 错误 `runner_unsupported`，不进处理器；通知只有 `hello`、`agent.status`、`terminal.gap`、`entries.reset`、`entries.reset_done`、`metrics.sample`，其余记日志后丢弃。（`agent.gap` 已删除：缓冲溢出改由 agent 流的 `oryn_link_start{lost:true}` 声明，见「可续传 agent 流」一节。）
+- runner 的 link 上控制面只受理允许清单（M11 审查修复，M21 扩充）：请求只有 `entries.cursors`、`entries.append`、`config.keep`（见「orb 里改过的全局配置」）、`artifact.call`（M14：调用方线程按 Runner 范围只看得到自己的 artifact）与 `library.put`（M21：扩展工具 `oryn_library_put` 经只认 `artifact.call` 与 `library.put` 两个方法的 `~/.oryn/orbd/runner.sock` 转来，见 M13 文件库节），其余（`thread.*`、`schedule.*`、`project.scripts.*`、`github.*`、`ssh.call` 等）回 ctl 错误 `runner_unsupported`，不进处理器；通知只有 `hello`、`agent.status`、`terminal.gap`、`entries.reset`、`entries.reset_done`、`metrics.sample`，其余记日志后丢弃。（`agent.gap` 已删除：缓冲溢出改由 agent 流的 `oryn_link_start{lost:true}` 声明，见「可续传 agent 流」一节。）
 - link 鉴权通过后先登记（此后 `Kick` 能找到它），再复核令牌（provider 未停用、哈希未换、orb 未删除且仍接受 link），复核通过才处理 ctl；复核失败的 link 对请求回 `unauthorized` 并关闭。runner 离线定时器与 link 登记在同一把锁下判定，已经开始提交 `stopped` 的定时器会让新 link 等它提交完再处理 hello（随后经 hello 回到 ready）。
 - hello 字段收紧（截断，不拒绝 link）：`features` 保留前 32 个合法项（非空、≤64B、无控制字符）；`runner.dirs` 保留前 64 个合法项（绝对路径、≤4096B、无控制字符），`name` 去控制字符、≤255B；`hostname`、`os`、`arch`、`orbdVersion`、`agentVersion` 去控制字符、按 UTF-8 边界截到 ≤255B。落库、视图与 live features 都用收紧后的值。
 - ctl 错误码新增：`not_supported`、`dir_not_served`、`worktree_dirty`、`runner_unsupported`，以及 M21 的 `config_pending`。
@@ -2426,7 +2426,7 @@ firecracker:
   - `setup.run` 与 `resume.run` 都写（新建、唤醒、预热与认领、`deferResume` 时 setup 与随后的 resume 各写一次）；不进项目快照的配置哈希。旧 orbd 忽略未知字段，不需要特性开关。
 - `LinkCtlOmpHomeFile.path`：相对所在配置根——`ompHome` 为 `$HOME/.omp/agent/`（runner 为 `$HOME/.oryn/omp/agent/`，M21），`projectConfig.files` 为 `<root>/.omp/`。
 - 控制面侧接口（`internal/orbs`）：`type ProjectConfigs interface { Load(projectID string) (map[string][]byte, map[string]os.FileMode, error) }`，`DefaultSetup.Projects ProjectConfigs`（nil = 不下发项目层），实现为 `*agentcfg.ProjectHomes`。
-- 全局 omp-home 的现状（本里程碑不改）：每次 `setup.run` / `resume.run` 把中央已有的文件整份重写，orb 内对这些文件的本地改动（`/settings` 改 `config.yml`、`/mcp add` 改 `mcp.json`）在下次唤醒时被覆盖；只存在于 orb 本地、中央没有的文件不会被删，但也到不了别的 orb，orb 删除即丢失；中央删除的文件靠 `~/.oryn/omp-home.manifest.json` 清掉。例外（M43）：全局与项目层的 `mcp.json` 下发给普通 orb 前，其中的 OAuth 服务器条目被改写成经出站代理的地址，见「M43：控制面统一的 MCP OAuth」。
+- 全局 omp-home：每次 `setup.run` / `resume.run` / `omphome.apply` 把中央已有的文件换成中央的版本。orb 内改过的先留底再换，中央没有的新文件留在原处，见「orb 里改过的全局配置」；中央删除的文件靠 `~/.oryn/omp-home.manifest.json` 清掉。例外（M43）：全局与项目层的 `mcp.json` 下发给普通 orb 前，其中的 OAuth 服务器条目被改写成经出站代理的地址，见「M43：控制面统一的 MCP OAuth」。
 
 ### orb 内路径、环境变量与启动参数（C1）
 
@@ -4523,7 +4523,7 @@ access_tokens:
 
 - **投递的结果分三种**（`internal/coord/reportphase.go`、`internal/threads/arrival.go`）：确定没有执行的（没写进流、agent 拒收、续投被拒）用同一个代号重投；会话里有它的结清登记；不确定的（收下它的进程没了，会话里又没有它）**不重投**，留着登记继续找证据。agent 的入队应答不算送达：排着的消息会随进程一起消失。
 - **证据**只认控制面写下的记录：写给 agent 之前按（收件的对话，这次投递的键）在 `tagged_inputs` 记下位置与整条正文的摘要，之后主会话里归属于它的那条 user 消息才算。首行里的代号只给人看，不参与判断：别的消息引用它、转述它都不改变状态。被主人从排队区移走的按已处理结清。
-- 登记的 `phase`（迁移 `0180`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
+- 登记的 `phase`（迁移 `0181`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
 - **待确认**：收下回报的进程已经不在、或对话已静止，并且那个对话的会话记录已追平（`EntriesCurrent`，见下）之后再过一分钟仍没有证据，才告诉协调对话一次：首行状态 `report_unconfirmed`，包裹里 `outcome` 相同，`error` 逐份写明编号、线程、投出时刻与用 `read_thread` 去看结果；同时到期的合成一条。没追平时一直等，不按时间下结论。它有自己的键（`thread_reports.note_key`），送达与否不影响原回报，也不产生新的登记；它自己不确定时不再发第二条。此后 `list_threads` / `get_thread_status` 里那条线程带 `unconfirmedReport{report, sentAt?, missing: delivery | outcome}`，证据迟到时自动消失，不另发消息。登记随证据、线程或对话的删除结束；协调对话再给该线程发消息时，只结清已经通知过的。
 - **更正**：说过「结果未确认」的回报读到之后，若找到了那个回合的结束记录，用键 `<代号>_update` 补发一条终态，`corrects` 写明更正的是哪一份，只发一次；下一个回合已经开始、不会再有结局的直接结清。
 - **追平**：控制面向 orbd 发 `entries.flush`（`LinkCtlEntriesFlushParams{threadId}` → `LinkCtlEntriesFlushResult{current}`，hello 特性 `entries-flush`，普通 orb、runner 与协调宿主都有）：把会话文件读到末尾、控制面都收下才答真，最多一分钟。机器没在跑时不会再有新条目，算追平；正在启动、link 断开、正在整文件重发时算没追平。不认识它的旧 orbd 按 link 在就算追平。首条消息与排队消息、定时的兜底时限也在追平之后才下结论。
@@ -7374,3 +7374,29 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### 全局助手的 `abort_thread`
 
 `abort_thread {threadId, turn?}`。不带 `turn` 时什么也不停，回 `{stopped: false, running: RunningTurn | null}`；带上 `running.id` 再调一次才停，等 agent 答复后返回。换了回合、agent 不能核对时返回上面的错误码。
+
+## orb 里改过的全局配置
+
+`~/.omp/agent` 由控制面下发，orb 内的改动（`set_setting`、`/mcp add`、直接编辑）在下一次写入时会被换掉。换之前，orbd 把改过的文件交给控制面留底；控制面写入、读回核对之后 orbd 才换。项目层（`~/.oryn/project-config/.omp`）仍是严格镜像，协调宿主不留底。
+
+### 什么算改过
+
+- orbd 在 `~/.oryn/omp-home.state.json` 记下每个文件写进去时的 SHA-256。盘上内容与它不同才算改过，与这次要写的内容无关，所以中央自己的更新和删除不算。写之前先把将要写的哈希记为 `next`，写到一半退出后，已经换好的文件不会被当成改过。
+- 从旧版 orbd 升级上来、还没有哈希时，看修改时间：比清单晚的才算。
+- 中央没有的文件只看 Core 会读的配置（根目录的 `*.md`、`*.yml`、`*.yaml`、`mcp.json` 等，以及 `skills/`、`commands/`、`rules/`、`agents/` 等目录），会话、缓存、数据库不看。setup 脚本生成的登记为已知，不提示。内容没变的不重复上报。
+- 没有清单（第一次下发，或环境丢失后换的新 orb）时没有可比的，一律不算。在 orb 里删掉下发的文件不提示，下一次写入会补回来。
+
+### ctl `config.keep`（orbd→orynd 请求）
+
+参数 `LinkCtlConfigKeepParams{first?, archiving?, files[]}`，结果 `LinkCtlConfigKeepResult{noThread?, files[]}`，与参数逐项对应。`files[].sha256` 是控制面提交后从库里读回、解密再算的，orbd 核对与原文一致才算留好。runner 的 link 也放行。整轮至多 15 秒，超时按没留好处理，不拦着环境启动。没有线程的 orb（预热池等）回 `noThread`，不留底。
+
+- **没留好**：文件留在原处不换，下一次写入时再试。`models.yml` 与 `mcp.json` 例外：照样换成中央的版本，让撤掉的服务与换掉的密钥立即生效，原文挪到 `~/.oryn/config-held/`（随工作区归档保存），之后补留底。
+- **留底期间又被写了**：旧文件先硬链接到 `config-held`，换完再核对一次，内容变了就再留一份。
+- **保存工作区**：下发的文件不进归档。`GET /workspace/export` 在其它进程暂停之后先给改过的留底（`archiving`），留不下来回 409 `workspace_incomplete`（`config_unsaved`），来源 orb 因此保留。
+
+### 保存与展示
+
+- 表 `config_copies` 只存密文（主密钥，AES-256-GCM），`config_copy_threads` 记着看得到它的线程：留底时在这台 orb 上的全部线程，更换环境时是正在搬过去的线程。同一线程、同一路径、内容相同的只存一份，也不重新提示。最后一个线程删除时一并删除。
+- `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：已知密钥集合（`secrets.Known`，与公开分享同一来源：密钥库、对话密钥、SSH 密码，加上换掉或删除了的旧值，旧值显示为 `[REDACTED:retired]`）、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
+- `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
+- 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。

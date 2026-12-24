@@ -1,5 +1,5 @@
 /** 新建 / 编辑 Space：没改过就换页不问；改过、保存进行中、保存失败都仍要问。 */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Space } from "../../api/space-queries";
@@ -58,14 +58,10 @@ it("保存进行中、保存失败之后都仍要问", async () => {
 	show(SPACE);
 	goal("改过的目标");
 	fireEvent.click(screen.getByRole("button", { name: "保存" }));
-	await act(() => new Promise((r) => setTimeout(r, 10)));
+	// 等请求真的发出去、应答真的处理完，不靠固定的毫秒数
+	await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
 	expect(needsLeaveConfirm()).toBe(true);
-	await act(async () => {
-		finish(
-			Response.json({ code: "internal", message: "失败" }, { status: 500 }),
-		);
-		await new Promise((r) => setTimeout(r, 10));
-	});
-	expect(screen.getByText(/失败/)).toBeInTheDocument();
+	finish(Response.json({ code: "internal", message: "失败" }, { status: 500 }));
+	expect(await screen.findByText(/失败/)).toBeInTheDocument();
 	expect(needsLeaveConfirm()).toBe(true);
 });

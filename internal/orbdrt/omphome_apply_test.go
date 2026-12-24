@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"encoding/base64"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,7 +52,7 @@ func TestOmpHomeApply(t *testing.T) {
 
 // 先到达、后写入的 setup（等互斥时 omphome.apply 已写过）跳过 apply 写过的层，其余层照常写入。
 func TestOmpHomeWriteOrder(t *testing.T) {
-	r := &Runtime{home: t.TempDir()}
+	r := &Runtime{home: t.TempDir(), log: slog.New(slog.DiscardHandler)}
 	base := filepath.Join(r.home, ".omp", "agent")
 	proj := filepath.Join(r.home, ".oryn", "project-config", ".omp")
 	setupSeq := r.nextOmpSeq()

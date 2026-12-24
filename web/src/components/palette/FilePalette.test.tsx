@@ -86,7 +86,10 @@ describe("FilePalette", () => {
 					: new Request(new URL(String(input), location.origin), init);
 			if (new URL(req.url).pathname.endsWith("/fs/roots"))
 				return Response.json(ROOTS);
-			return (await handleOrbFetch(req)) ?? Response.json({ artifacts: [] });
+			return (
+				(await handleOrbFetch(req)) ??
+				Response.json({ artifacts: [], copies: [], unsaved: [] })
+			);
 		});
 		uiStore.setState({
 			panelOpen: true,
