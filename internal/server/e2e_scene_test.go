@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -50,6 +51,15 @@ func (c *scene) describe(s *stack, id, root string) string {
 	if id != "" {
 		if row, err := s.srv.Store.Q.GetThread(ctx, id); err == nil {
 			line("线程 %s 状态 %s", id, row.State)
+		}
+		// prompt 在 Core 里另有一道受理闸门：它不应答而 get_state 应答，是卡在受理；两样都不应答，是整条命令队列卡住
+		began, ch := time.Now(), make(chan struct{}, 1)
+		err := s.srv.Threads.Command(ctx, id, json.RawMessage(`{"type":"get_state"}`), func(json.RawMessage) { ch <- struct{}{} })
+		select {
+		case <-ch:
+			line("get_state %s 后应答 err=%v", time.Since(began).Round(time.Millisecond), err)
+		case <-time.After(5 * time.Second):
+			line("get_state 5 秒没有应答 err=%v", err)
 		}
 		rows, err := s.srv.Store.Q.ListOpenThreadSends(ctx, id)
 		line("还没结清的消息 %d 条 err=%v", len(rows), err)
