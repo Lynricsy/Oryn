@@ -45,7 +45,7 @@ func TestRedactionNamesSubagentsAlreadySent(t *testing.T) {
 	q.s.SetSink(rec)
 	revoked := make(chan []string, 8)
 	stub := q.s.attach.(*stubAttachments)
-	stub.revoke = func(_, _ string, ids []string) { revoked <- ids }
+	stub.revoke = func(_, _ string, ids []string) error { revoked <- ids; return nil }
 	steer := func(sub, text string, ok bool, ids ...string) {
 		images := []map[string]string{}
 		for _, id := range ids {

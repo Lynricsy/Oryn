@@ -350,7 +350,9 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	s.removeFile(id)
 	if a.ThreadID != nil {
 		if orbID := s.threadOrb(ctx, *a.ThreadID); orbID != "" {
-			s.deleteInOrb(ctx, orbID, url.Values{"threadId": {*a.ThreadID}, "id": {id}})
+			if err := s.deleteInOrb(ctx, orbID, url.Values{"threadId": {*a.ThreadID}, "id": {id}}); err != nil {
+				slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
+			}
 		}
 	}
 	return nil
@@ -370,7 +372,9 @@ func (s *Service) DeleteThread(ctx context.Context, threadID string) error {
 		s.removeFile(a.ID)
 	}
 	if orbID := s.threadOrb(ctx, threadID); orbID != "" && len(list) > 0 {
-		s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}})
+		if err := s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}}); err != nil {
+			slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
+		}
 	}
 	return nil
 }
@@ -390,27 +394,32 @@ func (s *Service) threadOrb(ctx context.Context, threadID string) string {
 }
 
 // Revoke 实现 threads.Attachments：删掉 orb 内这些附件的投递副本。
-func (s *Service) Revoke(ctx context.Context, orbID, threadID string, ids []string) {
+func (s *Service) Revoke(ctx context.Context, orbID, threadID string, ids []string) error {
+	var errs []error
 	for _, id := range ids {
-		s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}, "id": {id}})
+		errs = append(errs, s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}, "id": {id}}))
 	}
+	return errors.Join(errs...)
 }
 
-// deleteInOrb 尽力删除 orb 内的投递副本：orb 不可用（冻结、旧 orbd、已删除）时直接放弃。
-func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) {
+// deleteInOrb 删除 orb 内的投递副本，返回空才算删掉了：orb 不可用（冻结、断线、旧 orbd、已删除）时不唤醒它。
+func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bestEffortTimeout)
 	defer cancel()
-	if s.orbs.EnsureUsable(ctx, orbID, orbs.FeatureAttachments, false, 0) != nil {
-		return
+	if err := s.orbs.EnsureUsable(ctx, orbID, orbs.FeatureAttachments, false, 0); err != nil {
+		return err
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, "/attachments?"+q.Encode(), nil)
 	resp, err := s.orbs.Do(ctx, orbID, req)
 	if err != nil {
-		slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
-		return
+		return err
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("orb answered %s", resp.Status)
+	}
+	return nil
 }
 
 // CheckUnbound 校验 ids（≤MaxPerMessage、不重复、存在）且每个都未绑定或已绑定到 threadID（空 = 新线程，须未绑定）。
@@ -596,25 +605,6 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// dropOrphanMarks 清掉对话删除后为文件库文件留着、而文件也都已经删掉的不可发送记录与来源关系。
-func (s *Service) dropOrphanMarks(ctx context.Context) error {
-	return s.st.Tx(ctx, func(q *db.Queries) error {
-		scopes, err := q.ListOrphanMarkScopes(ctx)
-		if err != nil {
-			return err
-		}
-		for _, scope := range scopes {
-			if err := q.DeleteOrphanMarks(ctx, scope); err != nil {
-				return err
-			}
-			if err := q.DeleteOrphanLineage(ctx, scope); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 // GC 执行一轮清理。创建超过 24h 仍未被任何线程引用的线程级对话密钥（chat_secrets）也在这里回收：与未绑定附件同一节拍、同一时限。
 func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteUnboundChatSecretsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli()); err != nil {
@@ -623,11 +613,8 @@ func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteStaleHomeWithheldMarks(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收首页的不可发送记录失败", "err", err)
 	}
-	if _, err := s.st.Q.DeleteStaleHomeLineage(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
-		slog.Warn("attachments: 回收首页的图片来源记录失败", "err", err)
-	}
-	if err := s.dropOrphanMarks(ctx); err != nil {
-		slog.Warn("attachments: 回收已删除文件的不可发送记录失败", "err", err)
+	if err := threads.DropOrphanMarks(ctx, s.st, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
+		slog.Warn("attachments: 回收没有用处的图片来源记录失败", "err", err)
 	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {

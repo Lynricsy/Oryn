@@ -375,7 +375,10 @@ func (s *Service) awaitRecall(ctx context.Context, threadID string) []apigen.Wit
 	defer tick.Stop()
 	for wait := true; wait; {
 		n, err := s.st.Q.CountPendingSentImages(ctx, threadID)
-		if err != nil || n == 0 {
+		if err != nil {
+			break
+		}
+		if left, err := s.st.Q.ListLeftCopies(ctx, threadID); err != nil || n == 0 && len(left) == 0 {
 			break
 		}
 		s.mu.Lock()
@@ -420,6 +423,13 @@ func listRecalls(ctx context.Context, q *db.Queries, threadID string) ([]apigen.
 		if v := &out[len(out)-1]; r.Name != "" && !slices.Contains(v.Images, r.Name) {
 			v.Images = append(v.Images, r.Name)
 		}
+	}
+	if err != nil {
+		return out, err
+	}
+	left, err := leftCopies(ctx, q, threadID)
+	if left != nil {
+		out = append(out, *left)
 	}
 	return out, err
 }

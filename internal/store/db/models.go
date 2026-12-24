@@ -1352,6 +1352,13 @@ type OrbSetupRun struct {
 	BaseCommit       *string `json:"baseCommit"`
 }
 
+type OrbWithheldCopy struct {
+	ThreadID  string `json:"threadId"`
+	OrbID     string `json:"orbId"`
+	Ref       string `json:"ref"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 type Owner struct {
 	ID                         int64   `json:"id"`
 	DisplayName                string  `json:"displayName"`

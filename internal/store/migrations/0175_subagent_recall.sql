@@ -70,31 +70,30 @@ BEGIN
 END;
 -- +goose StatementEnd
 
--- 整个输入框的记录一起留下：文件的来源关系要经过它的条目 key 与别的附件才连得起来。派线程时从文件库复制出去的附件归那个线程，同样还在。
--- 还有 fork 时归 fork（上面那个触发器），等最后一个也删掉再留下。文件都没了之后由定期清理删掉（ListOrphanMarkScopes）。
+-- 删对话时整个输入框的记录都先留下（文件的来源关系要经过它的条目 key、派线程时复制出去的附件才连得起来，中间隔着几个已经删掉的对话也一样）。
+-- 还有 fork 时归 fork（上面那个触发器），等最后一个也删掉再留下。同源的文件都没了之后由定期清理删掉（threads.DropOrphanMarks）。
 -- +goose StatementBegin
 CREATE TRIGGER library_marks_outlive_thread BEFORE DELETE ON threads
 WHEN NOT EXISTS (SELECT 1 FROM threads AS t WHERE t.id <> OLD.id
     AND (t.image_scope = COALESCE(OLD.image_scope, OLD.id) OR t.id = OLD.image_scope))
 BEGIN
-    UPDATE attachment_lineage SET thread_id = NULL
-    WHERE thread_id = OLD.id AND scope IN (
-        SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id = OLD.id
-          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id IN (l.child, l.parent))
-            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id IN (l.child, l.parent) AND a.thread_id IS NOT OLD.id))
-        UNION SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id = OLD.id
-          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref)
-            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref AND a.thread_id IS NOT OLD.id)));
-    UPDATE withheld_attachments SET thread_id = NULL
-    WHERE thread_id = OLD.id AND scope IN (
-        SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL
-        UNION SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id = OLD.id
-          AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref)
-            OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref AND a.thread_id IS NOT OLD.id)));
+    UPDATE attachment_lineage SET thread_id = NULL WHERE thread_id = OLD.id;
+    UPDATE withheld_attachments SET thread_id = NULL WHERE thread_id = OLD.id;
 END;
 -- +goose StatementEnd
 
+-- 环境里还没删掉的、没有遮住的附件副本：断线时删不了，留到连上再删，删成功才去掉这一行。
+CREATE TABLE orb_withheld_copies (
+    thread_id  TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    orb_id     TEXT    NOT NULL REFERENCES orbs (id) ON DELETE CASCADE,
+    ref        TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, orb_id, ref)
+);
+CREATE INDEX orb_withheld_copies_orb ON orb_withheld_copies (orb_id);
+
 -- +goose Down
+DROP TABLE orb_withheld_copies;
 DROP TRIGGER library_marks_outlive_thread;
 DROP TRIGGER fork_marks_handover;
 

@@ -6697,6 +6697,7 @@ func (e WithheldAttachmentsSource) Valid() bool {
 
 // Defines values for WithheldRecallStatus.
 const (
+	RecallStatusCopy    WithheldRecallStatus = "copy"
 	RecallStatusPending WithheldRecallStatus = "pending"
 	RecallStatusRead    WithheldRecallStatus = "read"
 	RecallStatusUnknown WithheldRecallStatus = "unknown"
@@ -6705,6 +6706,8 @@ const (
 // Valid indicates whether the value is a known member of the WithheldRecallStatus enum.
 func (e WithheldRecallStatus) Valid() bool {
 	switch e {
+	case RecallStatusCopy:
+		return true
 	case RecallStatusPending:
 		return true
 	case RecallStatusRead:
@@ -23002,14 +23005,14 @@ type WithheldRecall struct {
 	// Message 正文开头，不含附件块
 	Message string `json:"message"`
 
-	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
 	Status WithheldRecallStatus `json:"status"`
 
 	// SubagentID 收下它的子 agent；缺省是主 agent
 	SubagentID *string `json:"subagentId,omitempty"`
 }
 
-// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
 type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码

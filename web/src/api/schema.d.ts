@@ -17176,10 +17176,10 @@ export interface components {
         WithheldRecall: {
             key: string;
             /**
-             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）；没有遮住的文件还在环境的磁盘上、没能删掉（`copy`，不属于哪一条消息，`message` 为空，删掉后自动消失、不能收起）
              * @enum {string}
              */
-            status: "pending" | "read" | "unknown";
+            status: "pending" | "read" | "unknown" | "copy";
             /** @description 收下它的子 agent；缺省是主 agent */
             subagentId?: string;
             /** @description 正文开头，不含附件块 */

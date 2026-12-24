@@ -103,7 +103,9 @@ func (s *Service) dropCopiedAttachments(ctx context.Context, forkID, sourceID, s
 		for i, r := range rows[:n] {
 			ids[i] = r.ID
 		}
-		s.attach.Revoke(ctx, orbID, owner, ids)
+		if err := s.attach.Revoke(ctx, orbID, owner, ids); err != nil {
+			slog.Warn("threads: 删除 fork 环境里多出的附件失败", "thread", forkID, "err", err)
+		}
 		rows = rows[n:]
 	}
 }

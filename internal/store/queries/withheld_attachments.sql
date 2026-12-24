@@ -78,30 +78,23 @@ ON CONFLICT DO NOTHING;
 -- name: ListLineageOfRef :many
 SELECT * FROM attachment_lineage AS l WHERE l.child = @ref OR l.parent = @ref;
 
--- Home composer entries whose file no longer exists and that no derived image refers to (threads take theirs along).
--- name: DeleteStaleHomeLineage :execrows
-DELETE FROM attachment_lineage AS l
-WHERE l.scope = 'home' AND l.kind = 'same' AND l.created_at < @before
-  AND NOT EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = l.parent)
-  AND NOT EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = l.parent)
-  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS d WHERE d.scope = 'home' AND d.kind <> 'same'
-    AND (d.child = l.child OR d.parent IN (l.child, l.parent)));
+-- Every edge between images, to find families nothing uses any more.
+-- name: ListLineageLinks :many
+SELECT scope, child, parent, kind, thread_id, created_at FROM attachment_lineage;
 
--- Records that outlived their conversation because of files used elsewhere (thread_id NULL), once none of those files exists.
--- name: ListOrphanMarkScopes :many
-SELECT r.scope FROM (
-    SELECT w.scope FROM withheld_attachments AS w WHERE w.thread_id IS NULL AND w.scope <> 'home'
-    UNION SELECT l.scope FROM attachment_lineage AS l WHERE l.thread_id IS NULL AND l.scope <> 'home') AS r
-WHERE NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.scope = r.scope
-    AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = w.ref) OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = w.ref)))
-  AND NOT EXISTS (SELECT 1 FROM attachment_lineage AS l WHERE l.scope = r.scope
-    AND (EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id IN (l.child, l.parent)) OR EXISTS (SELECT 1 FROM attachments AS a WHERE a.id IN (l.child, l.parent))));
+-- name: ListMarkedRefs :many
+SELECT DISTINCT scope, ref, thread_id FROM withheld_attachments;
+
+-- Images with a record whose file still exists.
+-- name: ListRecordedFiles :many
+SELECT r.ref FROM (SELECT w.ref FROM withheld_attachments AS w UNION SELECT l.child FROM attachment_lineage AS l UNION SELECT p.parent FROM attachment_lineage AS p) AS r
+WHERE EXISTS (SELECT 1 FROM attachments AS a WHERE a.id = r.ref) OR EXISTS (SELECT 1 FROM assistant_files AS f WHERE f.id = r.ref);
 
 -- name: DeleteOrphanMarks :exec
-DELETE FROM withheld_attachments WHERE scope = @scope AND thread_id IS NULL;
+DELETE FROM withheld_attachments WHERE scope = @scope AND ref = @ref AND thread_id IS NULL;
 
 -- name: DeleteOrphanLineage :exec
-DELETE FROM attachment_lineage WHERE scope = @scope AND thread_id IS NULL;
+DELETE FROM attachment_lineage WHERE scope = @scope AND child = @child AND thread_id IS NULL;
 
 -- What a file the control plane just stored was copied from: the same bytes among what its source thread can use, else a library file its
 -- conversation can see, else any library file (they are also copied into workspaces, put_thread_file). The same picture may have been
@@ -117,3 +110,24 @@ SELECT c.id FROM (
 WHERE c.id <> CAST(@id AS TEXT)
 ORDER BY c.far, EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.id AND w.released = 0) DESC, c.created_at DESC, c.id DESC
 LIMIT 1;
+
+-- Unredacted copies that could not be deleted from the environment yet.
+-- name: AddOrbWithheldCopy :exec
+INSERT INTO orb_withheld_copies (thread_id, orb_id, ref, created_at) VALUES (@thread_id, @orb_id, @ref, @created_at) ON CONFLICT DO NOTHING;
+
+-- name: ListOrbWithheldCopies :many
+SELECT c.orb_id, c.ref, c.created_at, CAST(COALESCE(a.name, '') AS TEXT) AS name,
+    CAST(EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0) AS INTEGER) AS withheld
+FROM orb_withheld_copies AS c LEFT JOIN attachments AS a ON a.id = c.ref
+WHERE c.thread_id = @thread_id ORDER BY c.created_at, c.ref;
+
+-- Copies still in the environment the conversation runs in, for the owner to see.
+-- name: ListLeftCopies :many
+SELECT c.ref, c.created_at, CAST(COALESCE(a.name, '') AS TEXT) AS name
+FROM orb_withheld_copies AS c JOIN threads AS t ON t.id = c.thread_id AND t.orb_id = c.orb_id
+LEFT JOIN attachments AS a ON a.id = c.ref
+WHERE c.thread_id = @thread_id AND EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = c.ref AND w.released = 0)
+ORDER BY c.created_at, c.ref;
+
+-- name: DeleteOrbWithheldCopy :exec
+DELETE FROM orb_withheld_copies WHERE thread_id = @thread_id AND orb_id = @orb_id AND ref = @ref;

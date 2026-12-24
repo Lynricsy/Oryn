@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0175：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
+// 0175：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时记录都先留下。
 func TestLibraryMarksMigration(t *testing.T) {
 	for _, from := range []int64{147, 171, 174} { // 线上 v0.3.3、#401 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
@@ -97,10 +97,10 @@ func TestLibraryMarksMigration(t *testing.T) {
 			exec(`DELETE FROM threads`)
 			left := `SELECT COUNT(*) FROM withheld_attachments WHERE thread_id IS NULL AND scope = '%s'`
 			assert.Equal(t, 2, queryInt(ctx, t, s, fmt.Sprintf(left, "T-lib")))
-			assert.Equal(t, 0, queryInt(ctx, t, s, fmt.Sprintf(left, "T-work")), "附件随线程删除，记录也是")
+			assert.Equal(t, 2, queryInt(ctx, t, s, fmt.Sprintf(left, "T-work")), "用不用得上由定期清理按来源判断（threads.DropOrphanMarks）")
 			assert.Equal(t, 2, queryInt(ctx, t, s, fmt.Sprintf(left, "home")))
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE thread_id IS NULL AND scope IN ('T-lib', 'home')`))
-			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
+			assert.Equal(t, 6, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
 			assert.Empty(t, dump("pragma_foreign_key_check", "1"))
 			downTo(ctx, t, p, 174)
 			assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "退回去只留首页的")

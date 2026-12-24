@@ -97,14 +97,8 @@ func (s *Service) revokeSteered(ctx context.Context, t *thread) {
 			continue
 		}
 		t.mu.Lock()
-		ready := s.orbState(t.orbID) == orbStateReady
-		if ready {
-			s.revokeDelivered(t.id, t.orbID, held)
-		}
+		s.revokeDelivered(t, held) // 环境不在线也记下，连上再删
 		t.mu.Unlock()
-		if !ready {
-			return
-		}
 		if err := s.st.Q.MarkSubagentSteerRevoked(ctx, r.Key); err != nil {
 			slog.Warn("threads: 记录插话的副本已删除失败", "thread", t.id, "err", err)
 		}

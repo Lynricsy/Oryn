@@ -145,9 +145,10 @@ func TestForkDropsCopiedAttachments(t *testing.T) {
 	elsewhere.upload("e", "e.png")
 	fork := src.fork("m1")
 	got := map[string][]string{}
-	src.s.SetAttachments(&stubAttachments{revoke: func(orbID, threadID string, ids []string) {
+	src.s.SetAttachments(&stubAttachments{revoke: func(orbID, threadID string, ids []string) error {
 		assert.Equal(t, "orb-new", orbID)
 		got[threadID] = ids
+		return nil
 	}})
 	src.s.dropCopiedAttachments(src.ctx, fork.scope, src.scope, th.orbID, "orb-new")
 	assert.Equal(t, map[string][]string{src.scope: {attID("later")}, neighbour.scope: {attID("n")}}, got)
