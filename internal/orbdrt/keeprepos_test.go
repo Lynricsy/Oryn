@@ -728,7 +728,7 @@ func TestKeepRestoreOddWorktreeNames(t *testing.T) {
 	b := newCodeEnv(t, origin)
 	res := b.restore(&c, apigen.KeptRestoreModeAuto)
 	require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State)
-	assert.Equal(t, []string{"restored/worktree-a-b", "restored/worktree-end", "restored/worktree-my-tree", "restored/worktree-x-1-----y", "restored/worktree-中文-目录"}, res.Created)
+	assert.Equal(t, []string{"restored/worktree-a-b", "restored/worktree-end", "restored/worktree-my-tree", "restored/worktree-x-1----y", "restored/worktree-中文-目录"}, res.Created)
 }
 
 // 另一个工作树正用着的分支不挪动。
