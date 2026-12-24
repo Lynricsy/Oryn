@@ -50,7 +50,7 @@ func (r *Runtime) wsManaged() []string {
 		".cache/oryn", // 日志与临时程序
 		".themes/Oryn",
 		".omp/natives", ".omp/run",
-		".oryn/tmp", ".oryn/core", ".oryn/orbd", ".oryn/orb-token", ".oryn/omp-home.manifest.json",
+		".oryn/tmp", ".oryn/core", ".oryn/orbd", ".oryn/orb-token", ".oryn/omp-home.manifest.json", ".oryn/omp-home.state.json",
 		".oryn/project-config", ".oryn/gh", ".oryn/ssh", ".oryn/coordinator", ".oryn/memory-overlay.yml",
 		".oryn/linked-repos.json", ".oryn/linked-overlay.yml", ".oryn/linked-seeds.json",
 		".oryn/services-status.json", ".oryn/setup-status.json",
@@ -233,6 +233,12 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 		r.log.Warn("workspace/export failed", "err", err)
 		writeErr(w, errf(http.StatusInternalServerError, "failed", "%v", err))
 		return
+	}
+	if rep.IssueCount == 0 {
+		for _, p := range r.keepBeforeArchive(httpReq.Context()) {
+			rep.Issues = append(rep.Issues, fsarchive.Issue{Path: filepath.Join(r.ompAgentDir(), filepath.FromSlash(p)), Reason: fsarchive.ReasonConfigUnsaved})
+			rep.IssueCount++
+		}
 	}
 	if rep.IssueCount > 0 {
 		out := wsReport(rep)

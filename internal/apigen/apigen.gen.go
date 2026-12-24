@@ -1937,6 +1937,48 @@ func (e ComposerPrefsDefaultTarget) Valid() bool {
 	}
 }
 
+// Defines values for ConfigCopyKind.
+const (
+	ConfigCopyCreated  ConfigCopyKind = "created"
+	ConfigCopyModified ConfigCopyKind = "modified"
+)
+
+// Valid indicates whether the value is a known member of the ConfigCopyKind enum.
+func (e ConfigCopyKind) Valid() bool {
+	switch e {
+	case ConfigCopyCreated:
+		return true
+	case ConfigCopyModified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConfigCopyOutcome.
+const (
+	ConfigCopyArchived ConfigCopyOutcome = "archived"
+	ConfigCopyKept     ConfigCopyOutcome = "kept"
+	ConfigCopyRemoved  ConfigCopyOutcome = "removed"
+	ConfigCopyReplaced ConfigCopyOutcome = "replaced"
+)
+
+// Valid indicates whether the value is a known member of the ConfigCopyOutcome enum.
+func (e ConfigCopyOutcome) Valid() bool {
+	switch e {
+	case ConfigCopyArchived:
+		return true
+	case ConfigCopyKept:
+		return true
+	case ConfigCopyRemoved:
+		return true
+	case ConfigCopyReplaced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CoordinatorSandboxNetwork.
 const (
 	SandboxNetworkNamespace CoordinatorSandboxNetwork = "namespace"
@@ -2958,6 +3000,7 @@ const (
 	MethodComputerStart       LinkCtlMethod = "computer.start"
 	MethodComputerStop        LinkCtlMethod = "computer.stop"
 	MethodComputerUpdate      LinkCtlMethod = "computer.update"
+	MethodConfigKeep          LinkCtlMethod = "config.keep"
 	MethodDesktopProfileList  LinkCtlMethod = "desktop.profile.list"
 	MethodDesktopProfileUse   LinkCtlMethod = "desktop.profile.use"
 	MethodDesktopProxy        LinkCtlMethod = "desktop.proxy"
@@ -3041,6 +3084,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodComputerStop:
 		return true
 	case MethodComputerUpdate:
+		return true
+	case MethodConfigKeep:
 		return true
 	case MethodDesktopProfileList:
 		return true
@@ -12496,6 +12541,65 @@ type ComposerSuggestions struct {
 	Scope *string `json:"scope,omitempty"`
 }
 
+// ConfigCopy defines model for ConfigCopy.
+type ConfigCopy struct {
+	CreatedAt int64  `json:"createdAt"`
+	ID        string `json:"id"`
+
+	// Kind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
+	Kind ConfigCopyKind `json:"kind"`
+
+	// Outcome 留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
+	// `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
+	Outcome ConfigCopyOutcome `json:"outcome"`
+
+	// Path 相对 `~/.omp/agent/`
+	Path string `json:"path"`
+	Seen bool   `json:"seen"`
+	Size int64  `json:"size"`
+}
+
+// ConfigCopyContent defines model for ConfigCopyContent.
+type ConfigCopyContent struct {
+	Copy ConfigCopy `json:"copy"`
+
+	// Masked 两边一共遮住了几处
+	Masked int `json:"masked"`
+
+	// Patch 从当时换成的版本到留底内容的统一 diff（只有 `@@` 分段，没有文件头），`+` 是 orb 里改过的一方；两边遮住之后没有区别时为空串，
+	// 没有换成的版本（文件被删除、是新文件或没有记录）时缺省
+	Patch *string `json:"patch,omitempty"`
+
+	// Text 留底内容；`unavailable` 非空时缺省
+	Text *string `json:"text,omitempty"`
+
+	// Unavailable 不能展示的原因：`binary`、`too_large`；仍可下载原文
+	Unavailable *string `json:"unavailable,omitempty"`
+}
+
+// ConfigCopyKind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
+type ConfigCopyKind string
+
+// ConfigCopyList defines model for ConfigCopyList.
+type ConfigCopyList struct {
+	Copies  []ConfigCopy    `json:"copies"`
+	Unsaved []ConfigUnsaved `json:"unsaved"`
+}
+
+// ConfigCopyOutcome 留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
+// `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
+type ConfigCopyOutcome string
+
+// ConfigUnsaved 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上
+type ConfigUnsaved struct {
+	// InUse true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held`
+	InUse bool   `json:"inUse"`
+	Path  string `json:"path"`
+
+	// Reason `too_large`、`unreadable`、`disk_full`、`failed`；客户端应容忍未知值
+	Reason string `json:"reason"`
+}
+
 // ContentSearchFile defines model for ContentSearchFile.
 type ContentSearchFile struct {
 	Matches []ContentSearchMatch `json:"matches"`
@@ -14317,6 +14421,51 @@ type LinkCtlComputerUpdateParams struct {
 	PartialResult map[string]interface{} `json:"partialResult"`
 }
 
+// LinkCtlConfigKeepFile defines model for LinkCtlConfigKeepFile.
+type LinkCtlConfigKeepFile struct {
+	// ContentB64 原文；`error` 非空时缺省
+	ContentB64 *string `json:"contentB64,omitempty"`
+
+	// Error orbd 读不出或太大而没有发内容的原因（`ConfigUnsaved.reason` 的取值）
+	Error *string `json:"error,omitempty"`
+
+	// Kind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
+	Kind ConfigCopyKind `json:"kind"`
+
+	// Path 相对 `~/.omp/agent/`
+	Path string `json:"path"`
+
+	// UsedB64 将要写入的版本；控制面已删除这个文件时缺省
+	UsedB64 *string `json:"usedB64,omitempty"`
+}
+
+// LinkCtlConfigKeepParams orbd→orynd：`~/.omp/agent` 里与上次下发不同的文件（`modified`）与控制面没有下发过的配置文件（`created`）。一轮可以分几次发，
+// 第一次带 `first`，控制面据此清掉这台 orb 上一轮「没能留底」的记录。
+type LinkCtlConfigKeepParams struct {
+	// Archiving 保存工作区之前的留底：文件随后不会被覆盖，但也不进归档，新 orb 上用控制面的版本
+	Archiving *bool                   `json:"archiving,omitempty"`
+	Files     []LinkCtlConfigKeepFile `json:"files"`
+	First     *bool                   `json:"first,omitempty"`
+}
+
+// LinkCtlConfigKeepResult defines model for LinkCtlConfigKeepResult.
+type LinkCtlConfigKeepResult struct {
+	// Files 与参数逐项对应
+	Files []LinkCtlConfigKeepOutcome `json:"files"`
+
+	// NoThread 这台 orb 没有线程（预热池等），没有留底，也不必留
+	NoThread *bool `json:"noThread,omitempty"`
+}
+
+// LinkCtlConfigKeepOutcome defines model for LinkCtlConfigKeepResult.files.
+type LinkCtlConfigKeepOutcome struct {
+	// Error 没能留底的原因
+	Error *string `json:"error,omitempty"`
+
+	// Sha256 从库里读回并解密后算出的哈希；与原文一致才算留好
+	Sha256 *string `json:"sha256,omitempty"`
+}
+
 // LinkCtlDesktopProxyMode `desktop.proxy` 下发的出口模式：`direct` 由转发器直连目标；`proxy` 经 link 的 `browser_proxy` 流交 orynd 拨所选上游代理
 type LinkCtlDesktopProxyMode string
 
@@ -14810,6 +14959,8 @@ type LinkCtlLoginListResult struct {
 // `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
 // `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
 // 只在 orbd 内用于经 CDP 填表，不回给 agent。
+// `config.keep`（orbd→orynd 请求，参数 `LinkCtlConfigKeepParams`，结果 `LinkCtlConfigKeepResult`；重写 omp 文本配置之前，把 orb 里改过的
+// 文件交给控制面留底。控制面写入并读回核对之后才应答）。
 type LinkCtlMethod string
 
 // LinkCtlMetricsSampleParams defines model for LinkCtlMetricsSampleParams.
@@ -14866,6 +15017,8 @@ type LinkCtlNotification struct {
 	// `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
 	// `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
 	// 只在 orbd 内用于经 CDP 填表，不回给 agent。
+	// `config.keep`（orbd→orynd 请求，参数 `LinkCtlConfigKeepParams`，结果 `LinkCtlConfigKeepResult`；重写 omp 文本配置之前，把 orb 里改过的
+	// 文件交给控制面留底。控制面写入并读回核对之后才应答）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -15207,6 +15360,8 @@ type LinkCtlRequest struct {
 	// `login.list`、`login.get`（orbd→orynd 请求，由 orb 内 agent 的 `browser_login` 工具经 `orbd.sock` 转来，参数 `LinkCtlLoginListParams` /
 	// `LinkCtlLoginGetParams`，结果 `LinkCtlLoginListResult` / `LinkCtlLoginGetResult`；runner 的 link 拒绝）。`login.get` 的结果含明文，
 	// 只在 orbd 内用于经 CDP 填表，不回给 agent。
+	// `config.keep`（orbd→orynd 请求，参数 `LinkCtlConfigKeepParams`，结果 `LinkCtlConfigKeepResult`；重写 omp 文本配置之前，把 orb 里改过的
+	// 文件交给控制面留底。控制面写入并读回核对之后才应答）。
 	Method LinkCtlMethod `json:"method"`
 
 	// Params 见 `LinkCtl<Method>Params`
@@ -23770,7 +23925,8 @@ type WorkspaceArchiveIssue struct {
 
 	// Reason `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
 	// `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
-	// `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+	// `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）、
+	// `config_unsaved`（orb 里改过的 omp 配置没能留底）；客户端应容忍未知值
 	Reason string `json:"reason"`
 }
 
@@ -24953,6 +25109,9 @@ type BrowserProfileIDPath = BrowserProfileID
 
 // BrowserProxyIDPath `bpx_<ulid>`（M36 浏览器出口代理）
 type BrowserProxyIDPath = BrowserProxyID
+
+// ConfigCopyIDPath defines model for ConfigCopyIdPath.
+type ConfigCopyIDPath = string
 
 // ContentSearchCase defines model for ContentSearchCase.
 type ContentSearchCase = bool
@@ -26506,6 +26665,11 @@ type GetComposerImageHistoryParams struct {
 
 	// Masked 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
 	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
+}
+
+// DownloadThreadConfigCopyParams defines parameters for DownloadThreadConfigCopy.
+type DownloadThreadConfigCopyParams struct {
+	Original *bool `form:"original,omitempty" json:"original,omitempty"`
 }
 
 // ListThreadEntriesParams defines parameters for ListThreadEntries.
@@ -32511,6 +32675,21 @@ type ServerInterface interface {
 	// ReleaseComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 	// (POST /api/v1/threads/{id}/composer-draft/withheld/release)
 	ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListThreadConfigCopies 在这个线程的 orb 里改过、已留底的全局配置
+	// (GET /api/v1/threads/{id}/config-copies)
+	ListThreadConfigCopies(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// MarkThreadConfigCopiesSeen 这个线程的留底提示已看过
+	// (POST /api/v1/threads/{id}/config-copies/seen)
+	MarkThreadConfigCopiesSeen(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// DeleteThreadConfigCopy 删除一份留底
+	// (DELETE /api/v1/threads/{id}/config-copies/{copyId})
+	DeleteThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// GetThreadConfigCopy 一份留底与当时所用版本的内容（已打码）
+	// (GET /api/v1/threads/{id}/config-copies/{copyId})
+	GetThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// DownloadThreadConfigCopy 下载一份留底
+	// (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
+	DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams)
 	// ListThreadDrafts 本线程写作块的用户改稿（按 `updatedAt` 升序）
 	// (GET /api/v1/threads/{id}/drafts)
 	ListThreadDrafts(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -36213,6 +36392,36 @@ func (_ Unimplemented) WithholdComposerAttachments(w http.ResponseWriter, r *htt
 // ReleaseComposerAttachments 主人明确要发送这一份（撤销 `marks`），或放弃没画完的打码（`withdraw`）
 // (POST /api/v1/threads/{id}/composer-draft/withheld/release)
 func (_ Unimplemented) ReleaseComposerAttachments(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListThreadConfigCopies 在这个线程的 orb 里改过、已留底的全局配置
+// (GET /api/v1/threads/{id}/config-copies)
+func (_ Unimplemented) ListThreadConfigCopies(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// MarkThreadConfigCopiesSeen 这个线程的留底提示已看过
+// (POST /api/v1/threads/{id}/config-copies/seen)
+func (_ Unimplemented) MarkThreadConfigCopiesSeen(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteThreadConfigCopy 删除一份留底
+// (DELETE /api/v1/threads/{id}/config-copies/{copyId})
+func (_ Unimplemented) DeleteThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadConfigCopy 一份留底与当时所用版本的内容（已打码）
+// (GET /api/v1/threads/{id}/config-copies/{copyId})
+func (_ Unimplemented) GetThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadThreadConfigCopy 下载一份留底
+// (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
+func (_ Unimplemented) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53963,6 +54172,179 @@ func (siw *ServerInterfaceWrapper) ReleaseComposerAttachments(w http.ResponseWri
 	handler.ServeHTTP(w, r)
 }
 
+// ListThreadConfigCopies operation middleware
+func (siw *ServerInterfaceWrapper) ListThreadConfigCopies(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListThreadConfigCopies(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MarkThreadConfigCopiesSeen operation middleware
+func (siw *ServerInterfaceWrapper) MarkThreadConfigCopiesSeen(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MarkThreadConfigCopiesSeen(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteThreadConfigCopy operation middleware
+func (siw *ServerInterfaceWrapper) DeleteThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteThreadConfigCopy(w, r, id, copyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetThreadConfigCopy operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadConfigCopy(w, r, id, copyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadThreadConfigCopy operation middleware
+func (siw *ServerInterfaceWrapper) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadThreadConfigCopyParams
+
+	// ------------- Optional query parameter "original" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "original", r.URL.Query(), &params.Original, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "original"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "original", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadThreadConfigCopy(w, r, id, copyID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListThreadDrafts operation middleware
 func (siw *ServerInterfaceWrapper) ListThreadDrafts(w http.ResponseWriter, r *http.Request) {
 
@@ -56005,6 +56387,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies", wrapper.ListThreadConfigCopies)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/config-copies/seen", wrapper.MarkThreadConfigCopiesSeen)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}", wrapper.DeleteThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}", wrapper.GetThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/download", wrapper.DownloadThreadConfigCopy)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)
