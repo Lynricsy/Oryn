@@ -332,9 +332,11 @@ func TestE2EOrderShareDuringToolRealOmp(t *testing.T) {
 	require.Eventually(t, func() bool { _, err := os.Stat(begun); return err == nil }, 60*time.Second, 20*time.Millisecond, "工具没有开始")
 	c := orderCase{how: "正忙", mix: "H Hi"}
 	sent := orderSends(t, r.stack, r.id, "tl-", c)
-	require.Eventually(t, func() bool { return r.queued("tl-") == len(sent) }, 60*time.Second, 20*time.Millisecond, "工具还在跑时就进了排队区")
-	assert.Zero(t, r.count("slow"))
+	assert.Zero(t, r.count("slow"), "受理时工具还在跑")
+	// 何时读到由 omp 定：有的版本等工具跑完，有的把工具转到后台、立刻就读。两种都不打断工具。
 	assertOrder(t, r.stack, r.id, "tl-", c, sent)
+	require.Eventually(t, func() bool { return r.count("slow") > 0 }, 60*time.Second, 20*time.Millisecond, "工具被打断了")
+	r.idle(r.id)
 	assert.Equal(t, 1, r.count("slow"), "工具完整跑完一次")
 }
 
