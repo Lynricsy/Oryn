@@ -49,14 +49,15 @@ export function useSmoothText(
 	if (!smooth && shown !== text.length) setShown(text.length);
 	const behind = smooth && shown < text.length;
 
-	// 保持单条连续 rAF 循环，不随 text 每次增量到达反复 cancel/restart；追平即停。
-	// 后台没人看：直接显示全文并停下（WebView 未必感知窗口最小化，rAF 可能照常触发，不能空转等回前台）
+	// 保持单条连续 rAF 循环，不随 text 每次增量到达反复 cancel/restart。追平后由这里的清理停下，循环自己不停：
+	// 追平的那次更新可能与新到的文字合在同一次渲染里，`behind` 前后都为真、副作用不重跑，自己停下就再没人启动。
+	// 后台没人看：直接显示全文（WebView 未必感知窗口最小化，rAF 可能照常触发，不能一步步地走）
 	useEffect(() => {
 		if (!behind) return;
 		let raf = 0;
 		let lastCommit = performance.now();
 		const tick = (now: number) => {
-			raf = 0;
+			raf = requestAnimationFrame(tick);
 			const target = textRef.current;
 			if (isPageHidden()) {
 				shownRef.current = target.length;
@@ -67,16 +68,12 @@ export function useSmoothText(
 			const minInterval =
 				target.length > LONG_TEXT_CHARS ? LONG_STEP_MS : MIN_STEP_MS;
 			const elapsed = now - lastCommit;
-			if (elapsed < minInterval - 1) {
-				raf = requestAnimationFrame(tick);
-				return;
-			}
+			if (elapsed < minInterval - 1) return;
 			const dt = Math.min(64, Math.max(0, elapsed));
 			lastCommit = now;
 			const next = nextShown(target, shownRef.current, dt);
 			shownRef.current = next;
 			setShown(next);
-			if (next < target.length) raf = requestAnimationFrame(tick);
 		};
 		raf = requestAnimationFrame(tick);
 		return () => cancelAnimationFrame(raf);

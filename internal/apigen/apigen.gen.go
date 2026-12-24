@@ -23383,6 +23383,9 @@ type WorkspaceImportResult struct {
 	// Files 写入的普通文件数
 	Files int `json:"files"`
 
+	// MissingBlobs 线程 id → 它的会话文件引用了、导入后 orb 上却没有的图片等附件（`~/.omp/agent/blobs/<sha256>`）；没有缺的线程不出现
+	MissingBlobs map[string][]string `json:"missingBlobs,omitempty"`
+
 	// SetupInputsChanged 工作区根的 setup 输入文件（`internal/setupinputs`）在导入前后不同（计划 D2：控制面据此推 notice）
 	SetupInputsChanged bool `json:"setupInputsChanged"`
 }
