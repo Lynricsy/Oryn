@@ -62,7 +62,7 @@ func TestWorkspaceArchiveCalls(t *testing.T) {
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, "tar-bytes", string(body))
 
-	res, err := h.svc.WorkspaceImport(ctx, orb.ID, 2, strings.NewReader("archive"))
+	res, err := h.svc.WorkspaceImport(ctx, orb.ID, ImportOptions{Version: 2, Check: true, Bytes: 7, Entries: 3, Reserve: 5}, strings.NewReader("archive"))
 	require.NoError(t, err)
 	assert.Equal(t, apigen.WorkspaceImportResult{Files: 3, Bytes: 9, SetupInputsChanged: true}, res)
 
@@ -81,7 +81,7 @@ func TestWorkspaceArchiveCalls(t *testing.T) {
 	mu.Lock()
 	assert.Equal(t, []string{
 		"GET /workspace/export?thread=T-a&thread=T-b",
-		"PUT /workspace/import?version=2",
+		"PUT /workspace/import?bytes=7&check=1&entries=3&reserve=5&version=2",
 		"GET /workspace/export",
 		"GET /workspace/export",
 	}, seen)
@@ -120,7 +120,7 @@ func TestWorkspaceArchiveCalls(t *testing.T) {
 	old, _ := h.readyOrb(drv, "")
 	_, err = h.svc.WorkspaceExport(ctx, old.ID, nil)
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
-	_, err = h.svc.WorkspaceImport(ctx, old.ID, 2, strings.NewReader("x"))
+	_, err = h.svc.WorkspaceImport(ctx, old.ID, ImportOptions{Version: 2}, strings.NewReader("x"))
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
 	assert.ErrorIs(t, h.svc.WorkspaceUnchanged(ctx, old.ID), ErrOrbdOutdated)
 	mu.Lock()

@@ -78,6 +78,8 @@ type scan struct {
 	// legacy 在镜像没有基线时非零：状态变更时间晚于它的系统文件都收（见 imageTime）
 	legacy int64
 	root   bool
+	// allocated 是恢复全部内容大约要占的字节数（打包时累计）
+	allocated int64
 }
 
 func newScan(req Request) *scan {

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -148,9 +149,20 @@ func (r *Runtime) wsRun(ctx context.Context, req fsarchive.Request, in io.Reader
 	return err
 }
 
-func (r *Runtime) wsLock(w http.ResponseWriter) bool {
-	if r.wsArchiveMu.TryLock() {
-		return true
+// wsBusyWait 是等上一次导出 / 导入收尾的上限；变量仅为测试可调小。
+var wsBusyWait = 15 * time.Second
+
+// wsLock 取得归档的单飞锁。上一次的对端中途放弃（空间不够、取消、控制面重启）后，orbd 这边停下来要一点时间，期间来的下一次等它，
+// 不当成冲突；等满仍没放开才是真有另一次在跑。
+func (r *Runtime) wsLock(w http.ResponseWriter, req *http.Request) bool {
+	for deadline := time.Now().Add(wsBusyWait); ; {
+		if r.wsArchiveMu.TryLock() {
+			return true
+		}
+		if time.Now().After(deadline) || req.Context().Err() != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	writeErr(w, errf(http.StatusConflict, "busy", "another workspace export or import is in progress"))
 	return false
@@ -189,7 +201,7 @@ func (r *Runtime) handleWorkspaceExport(w http.ResponseWriter, httpReq *http.Req
 			req.Known = append(req.Known, fsarchive.Issue{Path: filepath.Join(r.home, d, "profile"), Reason: fsarchive.ReasonProfileUnsaved})
 		}
 	}
-	if !r.wsLock(w) {
+	if !r.wsLock(w, httpReq) {
 		return
 	}
 	defer r.wsArchiveMu.Unlock()
@@ -253,7 +265,7 @@ func (r *Runtime) handleWorkspaceExportFailure(w http.ResponseWriter, _ *http.Re
 }
 
 func (r *Runtime) handleWorkspaceCheck(w http.ResponseWriter, httpReq *http.Request) {
-	if !r.wsLock(w) {
+	if !r.wsLock(w, httpReq) {
 		return
 	}
 	defer r.wsArchiveMu.Unlock()
@@ -271,26 +283,38 @@ func (r *Runtime) handleWorkspaceCheck(w http.ResponseWriter, httpReq *http.Requ
 }
 
 func (r *Runtime) handleWorkspaceImport(w http.ResponseWriter, httpReq *http.Request) {
-	if !r.wsLock(w) {
+	if !r.wsLock(w, httpReq) {
 		return
 	}
 	defer r.wsArchiveMu.Unlock()
 	var res apigen.WorkspaceImportResult
-	var err error
-	switch v := httpReq.URL.Query().Get("version"); v {
-	case "", "1":
-		res, err = r.wsImportV1(httpReq.Context(), httpReq.Body)
-	case "2":
-		res, err = r.wsImport(httpReq.Context(), httpReq.Body)
-	default:
-		err = badRequest("unsupported archive version %q", v)
+	q := httpReq.URL.Query()
+	var need fsarchive.Need
+	need.Bytes, _ = strconv.ParseInt(q.Get("bytes"), 10, 64)
+	need.Entries, _ = strconv.ParseInt(q.Get("entries"), 10, 64)
+	reserve, _ := strconv.ParseInt(q.Get("reserve"), 10, 64)
+	err := fsarchive.CheckRoom(r.home, need, reserve)
+	if err == nil {
+		switch v := q.Get("version"); v {
+		case "", "1":
+			res, err = r.wsImportV1(httpReq.Context(), httpReq.Body)
+		case "2":
+			res, err = r.wsImport(httpReq.Context(), httpReq.Body, q.Get("check") == "1", reserve)
+		default:
+			err = badRequest("unsupported archive version %q", v)
+		}
 	}
 	if err == nil && !r.cfg.Sandbox {
 		res.MissingBlobs, err = r.wsMissingBlobs()
 	}
 	if err != nil {
 		var f *fsarchive.Failure
-		if errors.As(err, &f) {
+		switch {
+		case errors.As(err, &f) && f.Full == fsarchive.FullInodes:
+			err = errf(http.StatusInsufficientStorage, "inodes_full", "%v", err)
+		case f != nil && f.Full != "", errors.Is(err, syscall.ENOSPC):
+			err = errf(http.StatusInsufficientStorage, "disk_full", "%v", err)
+		case f != nil:
 			err = errf(http.StatusInternalServerError, "failed", "%s", f.Message)
 		}
 		writeErr(w, err)
@@ -299,8 +323,8 @@ func (r *Runtime) handleWorkspaceImport(w http.ResponseWriter, httpReq *http.Req
 	writeJSON(w, http.StatusOK, res)
 }
 
-// wsImport 放回一份完整归档，再把 orbd 自己的状态接上：受管服务的登记、关联仓库的记录与浏览器数据的归属。
-func (r *Runtime) wsImport(ctx context.Context, body io.Reader) (apigen.WorkspaceImportResult, error) {
+// wsImport 放回一份完整归档（check 为真时只验收，见 fsarchive.Request.Check），再把 orbd 自己的状态接上：受管服务的登记、关联仓库的记录与浏览器数据的归属。
+func (r *Runtime) wsImport(ctx context.Context, body io.Reader, check bool, reserve int64) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
 	if !r.cfg.Sandbox { // 沙箱没有 setup 与关联仓库
 		if err := r.acquireSetup(ctx); err != nil {
@@ -317,7 +341,9 @@ func (r *Runtime) wsImport(ctx context.Context, body io.Reader) (apigen.Workspac
 	}
 	before := inputs()
 	var out bytes.Buffer
-	if err := r.wsRun(ctx, r.wsRequest("import"), body, &out); err != nil {
+	req := r.wsRequest("import")
+	req.Check, req.Reserve = check, reserve
+	if err := r.wsRun(ctx, req, body, &out); err != nil {
 		return res, err
 	}
 	var got fsarchive.ImportResult

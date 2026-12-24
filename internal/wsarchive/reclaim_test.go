@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -126,6 +129,8 @@ type fakeProbes struct {
 	available bool
 	created   []string // 建验收沙箱时的 owner orb
 	destroyed []string
+	swept     int // DestroyProbes 的次数
+	onCreate  func()
 }
 
 func (p *fakeProbes) ProbeAvailable(context.Context) (bool, error) {
@@ -135,6 +140,9 @@ func (p *fakeProbes) ProbeAvailable(context.Context) (bool, error) {
 }
 
 func (p *fakeProbes) CreateProbe(_ context.Context, pp sandboxes.ProbeParams) (db.Sandbox, error) {
+	if p.onCreate != nil {
+		p.onCreate()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.created = append(p.created, pp.OwnerOrbID)
@@ -145,6 +153,13 @@ func (p *fakeProbes) DestroyProbe(_ context.Context, id string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.destroyed = append(p.destroyed, id)
+	return nil
+}
+
+func (p *fakeProbes) DestroyProbes(context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.swept++
 	return nil
 }
 
@@ -425,6 +440,137 @@ func TestReclaimNoSandbox(t *testing.T) {
 	assert.Empty(t, u.LastFailures[0].ArchiveID)
 }
 
+// 保存与验收的途中别的程序把数据盘占到留空下限：停下，不等写失败；orb 保留，归档与临时文件不留，腾出空间后按 24 小时规则继续。
+func TestReclaimDiskShrinks(t *testing.T) {
+	for _, stage := range []string{"write", "written", "verify"} {
+		t.Run(stage, func(t *testing.T) {
+			e := newReclaimEnv(t)
+			e.floor.Store(1 << 30)
+			switch stage {
+			case "write": // 预检、开写之前各查一次，之后是写的途中
+				e.onDisk = func(n int64) {
+					if n == 3 {
+						e.disk.Store(-1)
+					}
+				}
+			case "written":
+				e.o.wrapExport = func(r io.ReadCloser) io.ReadCloser { return &onClose{r, func() { e.disk.Store(-1) }} }
+			case "verify":
+				e.o.beforeImport = func(string) error {
+					e.disk.Store(-1)
+					for n := e.looks.Load(); e.looks.Load() == n; { // 等监视看到；它随即取消导入
+						time.Sleep(time.Millisecond)
+					}
+					time.Sleep(50 * time.Millisecond)
+					return nil
+				}
+			}
+			assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+			assert.Equal(t, CodeDiskFull, e.blocked().ErrorCode)
+			e.kept(srcOrb)
+			assert.Empty(t, e.dirFiles())
+			created, destroyed := e.probes.counts()
+			assert.Equal(t, created, destroyed, "验收沙箱不留下")
+
+			e.onDisk, e.o.wrapExport, e.o.beforeImport = nil, nil, nil
+			e.disk.Store(1 << 40)
+			assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "24 小时内不再试")
+			e.now.Add((25 * time.Hour).Milliseconds())
+			assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+			assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+			assert.True(t, e.o.opts[len(e.o.opts)-1].Check, "验收不展开内容")
+		})
+	}
+}
+
+type onClose struct {
+	io.ReadCloser
+	fn func()
+}
+
+func (c *onClose) Close() error { defer c.fn(); return c.ReadCloser.Close() }
+
+// 验收时归档有任何不对都不删：文件被截断、改过、丢失，记录的摘要不同，或传到一半断开。
+func TestReclaimBadArchiveKept(t *testing.T) {
+	for name, damage := range map[string]func(e *reclaimEnv, file string){
+		"truncated": func(e *reclaimEnv, file string) {
+			fi, err := os.Stat(file)
+			require.NoError(e.t, err)
+			require.NoError(e.t, os.Truncate(file, fi.Size()/2))
+		},
+		"flipped": func(e *reclaimEnv, file string) {
+			b, err := os.ReadFile(file)
+			require.NoError(e.t, err)
+			b[len(b)/2] ^= 1
+			require.NoError(e.t, os.WriteFile(file, b, 0o600))
+		},
+		"gone":   func(e *reclaimEnv, file string) { require.NoError(e.t, os.Remove(file)) },
+		"digest": func(e *reclaimEnv, _ string) { e.exec(`UPDATE workspace_archives SET content_sha256 = 'x'`) },
+		"cut off": func(e *reclaimEnv, _ string) {
+			e.o.wrapImport = func(r io.Reader) io.Reader {
+				return io.MultiReader(io.LimitReader(r, 600<<10), iotest.ErrReader(io.ErrUnexpectedEOF))
+			}
+		},
+		"ends early": func(e *reclaimEnv, _ string) {
+			e.o.wrapImport = func(r io.Reader) io.Reader { return io.LimitReader(r, 600<<10) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReclaimEnv(t)
+			e.probes.onCreate = func() { damage(e, e.svc.Path(e.only(srcOrb).ID)) }
+			assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+			assert.Equal(t, CodeVerifyFailed, e.blocked().ErrorCode)
+			e.kept(srcOrb)
+			assert.Empty(t, e.dirFiles())
+			created, destroyed := e.probes.counts()
+			assert.Equal(t, []int{1, 1}, []int{created, destroyed})
+		})
+	}
+}
+
+// 真要展开时（更换、恢复）两边的磁盘都要放得下：provider 上报的、orbd 自己看到的，任何一处不够都不写。
+func TestImportHostDisk(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	a, err := e.svc.Export(ctx, srcOrb, testThreads, PurposeTransfer)
+	require.NoError(t, err)
+	man, err := Manifest(a)
+	require.NoError(t, err)
+	need := *man.Allocated + *man.Entries*inodeBytes
+	host := orbs.HostDisk{SampledAt: *a.ReadyAt + 1}
+	e.o.host = func() orbs.HostDisk { return host }
+	refused := func(want error) {
+		t.Helper()
+		before := len(e.o.opts)
+		_, err := e.svc.Import(ctx, a.ID, dstOrb)
+		require.ErrorIs(t, err, want)
+		assert.Len(t, e.o.opts, before, "没有开始")
+	}
+
+	e.floor.Store(1 << 20)
+	host.Free = need + 1<<20 - 1
+	refused(orbs.ErrHostDiskFull)
+	// 采样早于归档写完：归档可能也在那块盘上
+	host = orbs.HostDisk{Free: need + 1<<20, SampledAt: *a.ReadyAt - 1}
+	refused(orbs.ErrHostDiskFull)
+	// 数据盘已到下限：中转归档不该再留着
+	host = orbs.HostDisk{Free: 1 << 40, SampledAt: *a.ReadyAt + 1}
+	e.disk.Store(0)
+	refused(ErrDiskFull)
+	e.disk.Store(1 << 40)
+
+	// provider 说够、orbd 看到的不够（上报滞后）
+	e.floor.Store(1 << 60)
+	host.Free = 1<<60 + need
+	_, err = e.svc.Import(ctx, a.ID, dstOrb)
+	require.ErrorIs(t, err, orbs.ErrHostDiskFull)
+	// 虚拟机里看不到宿主机：不要求它的虚拟磁盘也留这么多
+	host.VM = true
+	_, err = e.svc.Import(ctx, a.ID, dstOrb)
+	require.NoError(t, err)
+	assert.Zero(t, e.o.opts[len(e.o.opts)-1].Reserve)
+}
+
 // 验收沙箱里恢复不出一样的内容 → 不删盘、orb 回到停机、记下原因；24 小时后再试，恢复正常就照常回收。
 func TestReclaimVerifyFailed(t *testing.T) {
 	e := newReclaimEnv(t)
@@ -615,6 +761,7 @@ func TestReclaimRestartInterrupted(t *testing.T) {
 	require.NoError(t, svc.Recover(e.ctx))
 	svc.EnableReclaim(e.life, e.probes)
 	svc.interrupted(e.ctx)
+	assert.Equal(t, 1, e.probes.swept, "上次留下的验收沙箱不再等硬寿命")
 	got, err := svc.Get(e.ctx, a.ID)
 	require.NoError(t, err)
 	assert.Equal(t, StateFailed, got.State)
