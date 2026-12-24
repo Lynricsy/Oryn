@@ -130,7 +130,7 @@ func (e *swapEnv) start() {
 	if e.reclaimer != nil {
 		e.s.SetReclaimer(e.reclaimer)
 	}
-	e.s.StartSwaps()
+	require.NoError(e.t, e.s.StartSwaps())
 	e.t.Cleanup(e.s.Close)
 }
 
