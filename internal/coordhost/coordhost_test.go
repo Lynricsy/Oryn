@@ -454,6 +454,28 @@ func TestSpawnPauseDelete(t *testing.T) {
 }
 
 // H5：kill -9 子进程 → Pause + Wake 各一次；连续三次后不再 Wake。
+// 上一个控制面进程认领后没做完就没了：新进程启动时立即重做，不等 6 分钟的认领租约。
+func TestRunRedoesJobsOfPreviousProcess(t *testing.T) {
+	var stale db.Job
+	e := newEnv(t, nil, func(h *Host) {
+		ctx := context.Background()
+		p, err := h.st.Q.GetProviderByName(ctx, ProviderName)
+		require.NoError(t, err)
+		orbs, err := h.st.Q.ListOrbs(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, orbs, 1)
+		_, err = h.q.Enqueue(ctx, p.ID, orbs[0].ID, jobs.OpDelete, apigen.JobDeleteParams{})
+		require.NoError(t, err)
+		var ok bool
+		stale, ok, err = h.q.Claim(ctx, p.ID, "", 0)
+		require.NoError(t, err)
+		require.True(t, ok)
+	})
+	done := e.wait(stale)
+	assert.Equal(t, jobs.StateSucceeded, done.State)
+	assert.Equal(t, stale.ClaimGen+1, done.ClaimGen)
+}
+
 func TestCrashRecovery(t *testing.T) {
 	recovered := make(chan bool, 8)
 	e := newEnv(t, nil, func(h *Host) { h.onRecovered = func(_ string, woke bool) { recovered <- woke } })

@@ -26,7 +26,7 @@
 
 |分区|规格位置|说明|
 |---|---|---|
-|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`|
+|C1 provider 协议|`/provider/v1/{hello,jobs/claim,jobs/{id}/complete,bye}`；停机预览的内存中继 `/provider/v1/fs/{claim,{id}/reply}`（见「停机 orb 的只读预览」）；`Provider*Request/Response`、`ProviderJob`、`ProviderFsRequest`、`Job{Spawn,Pause,Snapshot,Delete,DeleteSnapshot}Params`、`JobOp`、`JobState`|`ProviderJob.params` 是任意对象，按 `op` 解析为对应 `Job*Params`。认领带 `claimKey`：没收到应答时用同一个标识再来，拿回同一次认领。`hello` 的 `replacesInstanceIds` 是已确定进程结束的前任实例，控制面立即收回其租约并重排它没做完的任务；迟到的完成回报因 `claimGen` 不符回 409|
 |C2 orb link|`/orb/v1/link`；`LinkStreamHeader`（按 `t` 判别：`ctl / agent / egress / blob / fs / portal / desk / library`；`library` 自 M13，见「M13：全局助手文件库进协调宿主」）；`LinkCtlRequest / LinkCtlResponse / LinkCtlNotification`；`LinkCtlMethod`；`LinkCtl<Method>Params / Result`|`fs.copyTree`、`fs.move`、`shutdown`、`portal.configure` 共用 `LinkCtlOkResult`；`resume.run` 的 params / result 与 `setup.run` 相同|
 |C3 REST|`/api/v1/...` 全部端点|列表统一包一层对象（`{threads}`、`{orbs}`…）|
 |C3 WebSocket|`/api/v1/ws?ticket=`；`WsClientMessage`、`WsServerMessage`（按 `type` 判别）；`AgentLiveState`|Go：`msg.ValueByDiscriminator()` 后类型分派；构造用 `FromWsServerXxx` 自动带 `type`|
