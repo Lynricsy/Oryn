@@ -30,9 +30,11 @@ DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND device = 
 -- name: DeleteThreadComposerConflict :execrows
 DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND id = @id;
 
--- Copies identical to the new main draft are resolved by it.
+-- Copies identical to the new main draft are resolved by it, except messages the owner did not write (ComposerConflict.Auto): the agent
+-- never got them, and clearing the draft would lose them.
 -- name: DeleteThreadComposerConflictsMatching :exec
-DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND text = @text AND state = @state;
+DELETE FROM thread_composer_conflicts WHERE thread_id = @thread_id AND text = @text AND state = @state
+  AND device NOT LIKE 'unsent-%-auto' AND device NOT LIKE 'recalled-%-main-auto';
 
 -- Keep the newest copies only. Withdrawn and undelivered messages (device recalled-*, unsent-*) exist nowhere else: they stay until the owner decides.
 -- name: TrimThreadComposerConflicts :exec

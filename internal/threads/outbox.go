@@ -969,8 +969,11 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 		return
 	}
 	if r.state == sendWritten {
-		newer, err := s.st.Q.CountThreadSendsWrittenAfter(ctx, db.CountThreadSendsWrittenAfterParams{ThreadID: t.id, Proc: r.proc, WrittenAt: r.writtenAt})
-		if err != nil || newer > resendNewer || s.now()-r.writtenAt > resendWithin.Milliseconds() {
+		if lostTargets[r.cmdType] != "" || r.restored && strings.HasPrefix(r.key, keylessPrefix) {
+			s.askSendLocked(t, r)
+			return
+		}
+		if s.keyForgotten(ctx, t, r) {
 			s.giveBackLocked(t, r, returnUnknown)
 			return
 		}
@@ -1020,6 +1023,59 @@ func (s *Service) resumeSendLocked(ctx context.Context, t *thread, r *outSend, h
 		slog.Warn("threads: 没送达的消息没能重新排队", "thread", t.id, "err", err)
 		s.giveBackLocked(t, r, returnFailed)
 	}
+}
+
+// keyForgotten 报告 Core 可能已经不记得 r 的键了：它不认得这个键，不说明没收到过。
+func (s *Service) keyForgotten(ctx context.Context, t *thread, r *outSend) bool {
+	newer, err := s.st.Q.CountThreadSendsWrittenAfter(ctx, db.CountThreadSendsWrittenAfterParams{ThreadID: t.id, Proc: r.proc, WrittenAt: r.writtenAt})
+	return err != nil || newer > resendNewer || s.now()-r.writtenAt > resendWithin.Milliseconds()
+}
+
+// askSendLocked 问眼下这个进程收没收到过 r，不再写它：用它的键发一条只读查询。Core 按键去重，收到过就重放当时的应答；没收到过才执行
+// 查询，键从此被占住，迟到的原命令也不会再执行，可以放心还给主人。没问成时稍后再问。调用方持有 t.mu 且 agent 就绪。
+func (s *Service) askSendLocked(t *thread, r *outSend) {
+	const query = "get_queue"
+	frame, _ := json.Marshal(map[string]string{"type": query, orynKeyField: r.key})
+	proc := r.proc
+	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: query, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+		if !r.openIn(t) || r.state != sendWritten || r.proc != proc || t.rxProc != proc {
+			return // 等的时候在会话里出现了，或进程没了（judgeSendsLocked）
+		}
+		switch {
+		case env.Command != query:
+			var d struct{ AgentInvoked *bool }
+			_ = json.Unmarshal(data, &d)
+			s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, env.OK(), d.AgentInvoked != nil && !*d.AgentInvoked)
+			t.keys.finish(r.key, env.Raw, true)
+		case !env.OK():
+			s.go_(func(ctx context.Context) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(s.sendCheck):
+				}
+				t.mu.Lock()
+				defer t.mu.Unlock()
+				if t.agentReady() && s.orbState(t.orbID) == orbStateReady && r.openIn(t) && r.state == sendWritten && r.proc == t.rxProc {
+					s.askSendLocked(t, r)
+				}
+			})
+		default:
+			why := returnUnsure
+			if lost := lostTargets[r.cmdType]; lost != "" {
+				why = lost
+			}
+			if s.keyForgotten(context.Background(), t, r) {
+				if bindSendsLocked(t, data); r.queueID != "" { // 还排着
+					s.answerSendLocked(t, &pendingCmd{cmdType: r.cmdType, send: r}, true, false)
+					t.keys.finish(r.key, sendOK(r.cmdType), true)
+					return
+				}
+				why = returnUnknown
+			}
+			s.giveBackLocked(t, r, why)
+		}
+	}})
 }
 
 // enqueueMsgLocked 按受理顺序排入一条消息：前面有仍在投递附件的消息时排在它后面；hold 见 resumeSendLocked。调用方持有 t.mu。
@@ -1242,16 +1298,13 @@ const (
 	returnSubagent  returnReason = "subagent"  // 收件的子 agent 可能已经结束或换了一个
 )
 
-// lostTarget 是只对当时那个对象有意义的命令换了进程之后不再送的原因：abort_and_prompt 要停的回合、steer_subagent 要给的子 agent
-// 都可能已经换了。其余命令为空。
+// lostTargets 是只对当时那个对象有意义的命令，与没送到时不再送的原因：abort_and_prompt 要停的回合、steer_subagent 要给的子 agent
+// 都可能已经换了。
+var lostTargets = map[string]returnReason{"abort_and_prompt": returnAborting, "steer_subagent": returnSubagent}
+
 func lostTarget(frame []byte) returnReason {
-	switch typ, _, _ := frameHeader(frame); typ {
-	case "abort_and_prompt":
-		return returnAborting
-	case "steer_subagent":
-		return returnSubagent
-	}
-	return ""
+	typ, _, _ := frameHeader(frame)
+	return lostTargets[typ]
 }
 
 var returnError = map[returnReason]string{
@@ -1270,8 +1323,8 @@ var returnError = map[returnReason]string{
 const unsentTail, unsentTailEn = "文字和可以发送的附件在输入框上方，可以取回、复制或丢弃。", " Its text and the attachments that may be sent are above the message box."
 
 var unsentNotes = map[returnReason][2]string{
-	returnUnknown: {"有一条消息无法确认有没有送达：收下它的 agent 进程退出了，会话里没有它。没有自动重发，免得执行两次。" + unsentTail,
-		"One message may or may not have been read: the agent process that took it exited and it is not in the conversation. It was not sent again, so it cannot run twice." + unsentTailEn},
+	returnUnknown: {"有一条消息无法确认有没有送达：agent 可能已经收到，但会话里没有它。没有自动重发，免得执行两次。" + unsentTail,
+		"One message may or may not have been read: the agent may have received it, but it is not in the conversation. It was not sent again, so it cannot run twice." + unsentTailEn},
 	returnFailed: {"有一条消息没有送达。" + unsentTail, "One message was not delivered." + unsentTailEn},
 	returnArchived: {"这个线程已归档，有一条排队的消息没有发送。" + unsentTail,
 		"This thread is archived, so one queued message was not sent." + unsentTailEn},

@@ -896,7 +896,7 @@
 			"returnedHintSubagent": "这条原来是给子 agent {{id}} 的，没有确认送达，也没有自动重发。放回这里再发，会交给主 agent；要给子 agent，请复制后到它的页面发",
 			"unsentTitle": "没有送达的消息",
 			"unsentTitleUnknown": "无法确认有没有送达的消息",
-			"unsentUnknown": "收下它的 agent 进程退出了，对话里没有它。没有自动重发，免得执行两次。再发之前，请先看看对话",
+			"unsentUnknown": "agent 可能已经收到，但对话里没有它。没有自动重发，免得执行两次。再发之前，请先看看对话",
 			"unsentFailed": "agent 没有收下它",
 			"unsentArchived": "线程归档了，它没有发送",
 			"unsentForbidden": "发起方已不能联系这个线程，它没有发送",

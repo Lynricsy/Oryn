@@ -247,6 +247,122 @@ func TestLostTargetReturned(t *testing.T) {
 	}
 }
 
+// 只重启控制面、agent 进程没换，写出过、没等到应答：不再写出，用同一个键问 Core。没收到过的还给主人一份；收到过的不还，等它读到。
+// Core 的键已经忘了时看排队区，都没有才说无法确认。
+func TestWrittenAskedNotRewritten(t *testing.T) {
+	frames := map[string]string{
+		"prompt":           promptText("改做这个"),
+		"abort_and_prompt": `{"type":"abort_and_prompt","message":"改做这个","orynTurn":"A"}`,
+		"steer_subagent":   `{"type":"steer_subagent","subagentId":"Scout","message":"改做这个"}`,
+	}
+	for cmd, frame := range frames {
+		for _, key := range []string{"", "web-key-1"} {
+			if cmd == "prompt" && key != "" {
+				continue // 网页的普通消息照旧用同一个键再写一次
+			}
+			for _, stage := range []string{"没收到过", "排着", "读到了", "键忘了还排着", "键忘了也没排着", "没问成"} {
+				if cmd == "steer_subagent" && stage == "键忘了还排着" {
+					continue // 子 agent 的排队区不在里面
+				}
+				t.Run(cmd+"/键="+key+"/"+stage, func(t *testing.T) {
+					bothRestarts(t, func(t *testing.T, kill bool) {
+						f, th := startingThread(t)
+						a := onProc(th, "bootA.1", f.s)
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"agent_start"}`))
+						f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"oryn_turn","turn":"A"}`))
+						sent(a)
+						f.sendKeyed(th.id, key, frame, noReply)
+						require.Equal(t, 1, countText(sent(a), "改做这个"))
+						if strings.HasPrefix(stage, "键忘了") {
+							_, err := f.st.DB.ExecContext(f.ctx, `UPDATE thread_sends SET written_at = written_at - ?`, (2 * resendWithin).Milliseconds())
+							require.NoError(t, err)
+						}
+
+						g, a2, _, _ := again(t, f, th.id, "bootA.1", kill)
+						th2, err := g.s.get(g.ctx, th.id)
+						require.NoError(t, err)
+						ask := func() string {
+							var id string
+							require.Eventually(t, func() bool {
+								for _, fr := range sent(a2) {
+									assert.NotContains(t, fr, "改做这个")
+									var m struct{ Type, ID, OrynKey string }
+									if json.Unmarshal([]byte(fr), &m) == nil && m.OrynKey != "" {
+										assert.Equal(t, "get_queue", m.Type)
+										id = m.ID
+									}
+								}
+								return id != ""
+							}, 10*time.Second, 5*time.Millisecond)
+							return id
+						}
+						answer := func(id, command, rest string) {
+							g.s.onFrame(g.ctx, th2, th2.orbID, fmt.Appendf(nil, `{"type":"response","id":%q,"command":%q,%s}`, id, command, rest))
+						}
+						id := ask()
+						assert.Empty(t, g.copies(th.id), "问到之前不下结论")
+						if stage == "没问成" {
+							answer(id, "get_queue", `"success":false,"error":"`+agentStreamBusy+`"`)
+							id = ask()
+						}
+						queued := ""
+						switch stage {
+						case "排着", "读到了":
+							answer(id, cmd, `"success":true,"data":{"agentInvoked":true}`)
+						case "键忘了还排着":
+							queued = `{"id":"q1","text":"改做这个"}`
+							fallthrough
+						default:
+							answer(id, "get_queue", `"success":true,"data":{"steering":[],"followUp":[`+queued+`]}`)
+						}
+						if stage == "读到了" && cmd != "steer_subagent" {
+							g.s.onFrame(g.ctx, th2, th2.orbID, userStart(t, "改做这个"))
+							assert.Zero(t, g.openSends(th.id))
+						}
+						if queued != "" || stage == "排着" || stage == "读到了" {
+							time.Sleep(50 * time.Millisecond)
+							assert.Empty(t, g.copies(th.id))
+						} else {
+							g.waitCopies(th.id, "改做这个")
+							assert.Zero(t, g.openSends(th.id))
+						}
+						assert.Zero(t, countText(sent(a2), "改做这个"))
+					})
+				})
+			}
+		}
+	}
+}
+
+// 网页的普通消息与 Telegram 的照旧：同一个进程上用同一个键再写一次（Core 按键去重），不问、不还。
+func TestStableKeysRewritten(t *testing.T) {
+	for _, key := range []string{"web-key-1", TelegramKeyPrefix + "bot_1"} {
+		t.Run(key, func(t *testing.T) {
+			bothRestarts(t, func(t *testing.T, kill bool) {
+				f, th := startingThread(t)
+				a := onProc(th, "bootA.1", f.s)
+				require.NoError(t, f.s.commandKeyed(f.ctx, th.id, key, prompt("继续"), noReply, f.s.Command))
+				require.Equal(t, 1, countText(sent(a), "继续"))
+				g, a2, _, _ := again(t, f, th.id, "bootA.1", kill)
+				th2, err := g.s.get(g.ctx, th.id)
+				require.NoError(t, err)
+				n := 0
+				for _, fr := range sent(a2) {
+					if countText([]string{fr}, "继续") == 1 {
+						assert.Contains(t, fr, `"orynKey":"`+key+`"`)
+						g.respond(th2, fr, true, `{"agentInvoked":true}`)
+						n++
+					}
+				}
+				assert.Equal(t, 1, n)
+				g.s.onFrame(g.ctx, th2, th2.orbID, userStart(t, "继续"))
+				assert.Zero(t, g.openSends(th.id))
+				assert.Empty(t, g.copies(th.id))
+			})
+		})
+	}
+}
+
 // 子 agent 的插话已经被收下、收下它的进程没了：没读到的告诉主人到它的页面取回，不重发；读到的不提。取回后在主输入框，写明原来给谁。
 func TestSteeredUnreadIsReported(t *testing.T) {
 	bothRestarts(t, func(t *testing.T, kill bool) {
@@ -330,6 +446,24 @@ func TestAutoCopiesMarked(t *testing.T) {
 	_, err = g.s.PutComposerDraft(g.ctx, th.id, ComposerDraftInput{BaseRev: d.Rev, Device: "dev0"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, auto())
+
+	// 草稿恰好与副本一字不差：主人自己的算处理过，自动发来的还在，清空草稿之后也在；丢弃照样能删
+	_, err = g.st.DB.ExecContext(g.ctx, `DELETE FROM thread_composer_conflicts`)
+	require.NoError(t, err)
+	for i, dev := range []string{unsentDevice + "tcc_1-unknown", unsentDevice + "tcc_1-unknown" + autoCopy, returnedDevice + "tcc_1-" + returnedMain + autoCopy, returnedDevice + "tcc_1-" + returnedMain, returnedDevice + "tcc_1-Scout"} {
+		require.NoError(t, g.st.Q.InsertThreadComposerConflict(g.ctx, db.InsertThreadComposerConflictParams{ThreadID: th.id, ID: fmt.Sprint("tcc_", i), Device: dev, Text: "同一段文字"}))
+	}
+	for _, text := range []string{"同一段文字", ""} {
+		d, err = g.s.GetComposerDraft(g.ctx, th.id)
+		require.NoError(t, err)
+		_, err = g.s.PutComposerDraft(g.ctx, th.id, ComposerDraftInput{BaseRev: d.Rev, Text: text, Device: "dev0"})
+		require.NoError(t, err)
+		assert.Equal(t, 2, auto())
+		assert.Len(t, g.copies(th.id), 2)
+	}
+	require.NoError(t, g.s.DeleteComposerConflict(g.ctx, th.id, "tcc_1"))
+	assert.Equal(t, 1, auto())
+
 	assert.True(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-" + returnedMain + autoCopy}.Auto())
 	assert.False(t, ComposerConflict{Device: returnedDevice + ids.New("tcc") + "-fix" + autoCopy}.Auto(), "子 agent 恰好叫这个名字")
 }

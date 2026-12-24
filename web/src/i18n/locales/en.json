@@ -896,7 +896,7 @@
 			"returnedHintSubagent": "This was meant for subagent {{id}}. It wasn't confirmed as delivered and wasn't sent again. Sending it from here gives it to the main agent; to reach the subagent, copy it and send it from the subagent's page",
 			"unsentTitle": "Message not delivered",
 			"unsentTitleUnknown": "Message that may not have been delivered",
-			"unsentUnknown": "The agent process that took it exited and it isn't in the conversation. It wasn't sent again, so it can't run twice. Check the conversation before you resend it",
+			"unsentUnknown": "The agent may have received it, but it isn't in the conversation. It wasn't sent again, so it can't run twice. Check the conversation before you resend it",
 			"unsentFailed": "The agent didn't accept it",
 			"unsentArchived": "The thread was archived, so it wasn't sent",
 			"unsentForbidden": "Its sender can no longer reach this thread, so it wasn't sent",

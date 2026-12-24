@@ -58,7 +58,7 @@ function returnedNote(
 	return {
 		automatic,
 		title: t(
-			known === "unknown"
+			known === "unknown" || known === "unsure"
 				? "composer.sync.unsentTitleUnknown"
 				: "composer.sync.unsentTitle",
 		),
