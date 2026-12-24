@@ -335,3 +335,36 @@ func TestSharedSourceChangesBeforeCommit(t *testing.T) {
 	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
 	assert.Equal(t, "same", e.read(thrB, "b"))
 }
+
+// 只恢复了数据库、内容文件不在：如实说内容不在，不打开错的，也不把坏的共用给别的文件；环境还在时重新取回。
+func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
+	e := newEnv(t)
+	big := strings.Repeat("big ", 40<<10)
+	e.orb.put(thrA, "big", big)
+	e.orb.put(thrA, "small", "small")
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	for _, f := range e.onDisk() {
+		require.NoError(t, os.Remove(filepath.Join(e.dir, DirName, f)))
+	}
+	_, _, err := e.Open(t.Context(), thrA, "big")
+	require.ErrorIs(t, err, ErrMissing)
+	assert.Equal(t, "small", e.read(thrA, "small"))
+	st, err := e.Status(t.Context(), thrA)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.Files)
+	require.NotNil(t, st.Missing)
+	assert.Equal(t, 1, *st.Missing)
+	var back []string
+	require.NoError(t, e.Each(t.Context(), thrA, func(p string, _ int64, _ time.Time, _ io.Reader) error { back = append(back, p); return nil }))
+	assert.Equal(t, []string{"small"}, back)
+
+	e.orb.put(thrB, "copy", big)
+	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	assert.True(t, big == e.read(thrB, "copy"))
+
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	assert.True(t, big == e.read(thrA, "big"))
+	st, err = e.Status(t.Context(), thrA)
+	require.NoError(t, err)
+	assert.Nil(t, st.Missing)
+}

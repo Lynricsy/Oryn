@@ -65,6 +65,11 @@ func (s *Server) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ap
 	WriteJSON(w, http.StatusOK, apigen.KeptBtwHistory{Records: recs})
 }
 
+// writeKeptMissing 答复「登记还在、内容不在」：说清楚是留存丢了，不混同于没存过或环境连不上。
+func writeKeptMissing(w http.ResponseWriter) {
+	WriteError(w, http.StatusGone, "kept_content_missing", "this file was saved, but its content is missing on the server")
+}
+
 // ReadThreadSessionFile 实现 GET /api/v1/threads/{id}/session-files/content。
 func (s *Server) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.ReadThreadSessionFileParams) {
 	svc, ok := s.sessionFiles(w, r, id)
@@ -74,6 +79,10 @@ func (s *Server) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, i
 	f, body, err := svc.Open(r.Context(), id, params.Path)
 	if errors.Is(err, keep.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "not_found", "this file was not saved")
+		return
+	}
+	if errors.Is(err, keep.ErrMissing) {
+		writeKeptMissing(w)
 		return
 	}
 	if err != nil {
@@ -140,6 +149,10 @@ func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPa
 		return false
 	}
 	f, body, err := s.SessionFiles.Open(ctx, m[1], m[2])
+	if errors.Is(err, keep.ErrMissing) {
+		writeKeptMissing(w)
+		return true
+	}
 	if err != nil {
 		return false
 	}

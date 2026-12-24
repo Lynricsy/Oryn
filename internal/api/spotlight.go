@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -155,6 +156,10 @@ func (s *Server) keptSpotlight(w http.ResponseWriter, r *http.Request, th db.Thr
 		}
 	}
 	_, body, err := s.SessionFiles.Open(r.Context(), th.ID, path)
+	if errors.Is(err, keep.ErrMissing) {
+		writeKeptMissing(w)
+		return true
+	}
 	if err != nil {
 		return false
 	}

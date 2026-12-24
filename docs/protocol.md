@@ -7412,8 +7412,9 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **何时存**：线程离开 `working` 时、收到 `btw_record` 时、orb 连上时。存不成不影响回合。
 - **orbd 接口**（hello 特性 `session-files`；runner 与协调宿主没有）：`GET /keep/files?thread=` 列出路径、大小、修改时间，带 `ETag`，没变回 304；会话还没开始回 404。`GET /keep/file?thread=&path=&from=&sum=` 给内容：`from`、`sum` 是控制面已有的长度与 SHA-256，前缀相同时只回其后的部分。应答头 `X-Oryn-Sha256`（整个文件）、`X-Oryn-Part-Sha256`（响应体）、`X-Oryn-From`、`X-Oryn-Size`，控制面收完后核对。
 - **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重传。orb 里删掉的，留存也删。
-- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一个文件的内容与登记同一事务生效，中断时上一份不变；没有登记的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
+- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；没有登记的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
 - **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
+- **登记还在、内容不在**（只恢复了数据库，或 `kept/` 丢了）：`missing` 是个数，读取回 410 `kept_content_missing`。这样的文件不会被别的文件共用，写回新环境时跳过；orb 还在的，连上后整份重新取回。
 - **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存；线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 

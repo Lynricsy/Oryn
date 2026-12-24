@@ -1874,7 +1874,13 @@
 		},
 		"lostKept_one": "{{count}} file used in this chat (local:// files, full outputs, side questions) is also saved and goes back in place in the new environment.",
 		"lostKept_other": "{{count}} files used in this chat (local:// files, full outputs, side questions) are also saved and go back in place in the new environment.",
-		"lostUnsaved": "Files of this kind written in the last turn were not saved in time."
+		"lostUnsaved": "Files of this kind written in the last turn were not saved in time.",
+		"missing_one": "{{count}} file missing",
+		"missing_other": "{{count}} files missing",
+		"missingWhy_one": "{{count}} file was saved, but its content can no longer be found on the Oryn server, usually because only the database was restored from a backup. If the environment still exists, it is saved again automatically.",
+		"missingWhy_other": "{{count}} files were saved, but their content can no longer be found on the Oryn server, usually because only the database was restored from a backup. If the environment still exists, they are saved again automatically.",
+		"lostMissing_one": "{{count}} more saved file can't be put back because its content is missing on the server.",
+		"lostMissing_other": "{{count}} more saved files can't be put back because their content is missing on the server."
 	},
 	"configCopies": {
 		"title": "Config changed in this orb was saved",

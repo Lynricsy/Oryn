@@ -336,6 +336,10 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	for _, r := range rows {
 		have[r.Path] = r
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return err
+	}
 	var pending []change
 	var size int64
 	wrote := false
@@ -356,11 +360,11 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 	for _, f := range list.Files {
 		old, ok := have[f.Path]
 		delete(have, f.Path)
-		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs {
+		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs && !missing[f.Path] {
 			continue
 		}
 		var prev *db.KeptFile
-		if ok {
+		if ok && !missing[f.Path] { // 内容不在了的，整份重新取
 			prev = &old
 		}
 		c, err := s.fetch(ctx, orbID, threadID, f, prev)
@@ -430,10 +434,13 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 	if from == 0 {
 		same, err := s.st.Reader().FindKeptFile(ctx, db.FindKeptFileParams{Sha256: sum, Size: size})
 		if err == nil {
-			c.from = &same
-			return c, nil
+			var lost map[string]bool
+			if lost, err = s.missing(ctx, same.ThreadID); err == nil && !lost[same.Path] {
+				c.from = &same
+				return c, nil
+			}
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return change{}, err
 		}
 	}
@@ -554,8 +561,37 @@ func (s *Service) Open(ctx context.Context, threadID, path string) (db.KeptFile,
 	if err != nil {
 		return f, nil, err
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return f, nil, err
+	}
+	if missing[path] {
+		return f, nil, ErrMissing
+	}
 	r, err := s.read(ctx, f)
 	return f, r, err
+}
+
+// missing 列出线程里登记还在、内容文件却不在了的留存。
+func (s *Service) missing(ctx context.Context, threadID string) (map[string]bool, error) {
+	parts, err := s.st.Reader().ListKeptFileBlobsOnDisk(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, p := range parts {
+		if out[p.Path] {
+			continue
+		}
+		gone, err := s.blobs.gone(p.BlobID)
+		if err != nil {
+			return nil, err
+		}
+		if gone {
+			out[p.Path] = true
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error) {
@@ -570,13 +606,21 @@ func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error
 	return pr, nil
 }
 
-// Each 依次给出一个线程留存的全部文件（写回新环境）。
+// Each 依次给出一个线程留存的全部文件（写回新环境）；内容不在了的跳过，其余照样写回。
 func (s *Service) Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error {
 	rows, err := s.st.Reader().ListKeptFiles(ctx, threadID)
 	if err != nil {
 		return err
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return err
+	}
 	for _, f := range rows {
+		if missing[f.Path] {
+			slog.Warn("keep: 留存的内容不在了，没有写回", "thread", threadID, "path", f.Path)
+			continue
+		}
 		r, err := s.read(ctx, f)
 		if err != nil {
 			return err
@@ -598,6 +642,13 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		return out, err
 	}
 	out.Files, out.Bytes = int(sum.Files), sum.Bytes
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return out, err
+	}
+	if len(missing) > 0 {
+		out.Missing = new(len(missing))
+	}
 	row, err := s.st.Reader().GetKeptPending(ctx, threadID)
 	switch {
 	case err == nil:
