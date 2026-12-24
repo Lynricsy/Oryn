@@ -1,0 +1,39 @@
+name: diag
+on:
+  push:
+    branches: [tern/diag-restored-b]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [main, before437]
+        load: [0, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - if: matrix.side == 'before437'
+        run: git checkout 90a27862071416b2968cd8b1a33a50dc79b6ce60 -- web/src
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+      - run: make web
+      - working-directory: web
+        run: bunx playwright install --with-deps chromium
+      - working-directory: web
+        env:
+          PROBE_REPEAT: "60"
+          LOAD: ${{ matrix.load }}
+        run: |
+          for i in $(seq 1 "$LOAD"); do (while :; do :; done) & done
+          bun run probe:web-csp "触屏 打码：两台设备各自标注" 2>&1 | tee out.log || true
+          echo "通过 $(grep -c '^PASS' out.log) 失败 $(grep -c '^FAIL' out.log)"

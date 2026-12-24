@@ -47,6 +47,9 @@ export interface DeviceOptions {
 	banners?: boolean;
 }
 
+/** 诊断用：收发的帧与写请求。 */
+export const frames: string[] = [];
+
 export type Open = (options?: DeviceOptions) => Promise<Device>;
 
 /** 一台「设备」：独立存储的浏览器上下文。页面上的 CSP 违规与未捕获异常都记进 `problems`。 */
@@ -82,6 +85,27 @@ export class Device {
 		]);
 		const page = await context.newPage();
 		const d = new Device(m, context, page, options.hasTouch === true);
+		page.on("websocket", (ws) => {
+			const keep = (dir: string) => (f: { payload: string | Buffer }) => {
+				const s = String(f.payload);
+				if (/prompt|composer|withheld|"error"|"success":false|"res"/.test(s))
+					frames.push(`${Date.now() % 1e7} ${dir} ${s.slice(0, 420)}`);
+			};
+			ws.on("framesent", keep(">"));
+			ws.on("framereceived", keep("<"));
+		});
+		page.on("request", (r) => {
+			if (r.method() !== "GET" && r.url().includes("/api/v1/"))
+				frames.push(
+					`${Date.now() % 1e7} HTTP ${r.method()} ${new URL(r.url()).pathname} ${(r.postData() ?? "").slice(0, 300)}`,
+				);
+		});
+		page.on("response", (r) => {
+			if (r.request().method() !== "GET" && r.url().includes("/api/v1/"))
+				frames.push(
+					`${Date.now() % 1e7} HTTP ${r.status()} ${new URL(r.url()).pathname}`,
+				);
+		});
 		await context.exposeFunction("__cspViolation", (v: string) =>
 			d.problems.push(`CSP 违规 ${v}`),
 		);

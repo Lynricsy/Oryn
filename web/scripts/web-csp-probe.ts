@@ -91,7 +91,7 @@ try {
 		["桌面", DESKTOP],
 		["触屏", PHONE],
 	] as const)
-		for (const s of scenarios) {
+		for (const s of Array.from({ length: Number(process.env.PROBE_REPEAT ?? 1) }, () => scenarios).flat()) {
 			if (only && !`${label} ${s.name}`.includes(only)) continue;
 			const devices: Device[] = [];
 			const open: Open = async (deviceOptions) => {

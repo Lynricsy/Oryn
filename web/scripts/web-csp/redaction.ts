@@ -7,6 +7,7 @@ import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
 import { dragOn } from "./annotate.ts";
 import { assert, type Device, type Scenario } from "./device.ts";
+import { frames } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
@@ -1170,9 +1171,33 @@ export function redactionScenarios(): Scenario[] {
 					(await sendIds(b, thread, idsOf(old))) === "attachment_withheld",
 					"恢复一张把原图也放行了",
 				);
+				frames.length = 0;
 				await type(b, "restored-b");
+				const typed = await box(b).inputValue();
 				await submit(b);
-				await delivered(b, thread, "restored-b");
+				await delivered(b, thread, "restored-b").catch(async (e) => {
+					console.log("=== 现场", thread, "点发送前输入框:", JSON.stringify(typed));
+					console.log("输入框:", JSON.stringify(await box(b).inputValue()));
+					console.log(
+						"页面:",
+						await b.page.evaluate(() =>
+							[
+								...document.querySelectorAll(
+									'[role=alert],[role=status],[data-testid=attachment-strip],[role=dialog]',
+								),
+							].map((x) => `${x.getAttribute("role")}|${x.textContent}`),
+						),
+					);
+					console.log(
+						"焦点:",
+						await b.page.evaluate(
+							() => document.activeElement?.outerHTML.slice(0, 200),
+						),
+					);
+					console.log("草稿:", JSON.stringify(await draft(b, thread)).slice(0, 1500));
+					for (const f of frames) console.log("  ", f);
+					throw e;
+				});
 				await expectReceived(a, thread, ["redacted", "secret"]);
 				await unrelatedStillSends(a, thread);
 			},
