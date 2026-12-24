@@ -59,6 +59,7 @@ var providerLabels = map[string]string{
 	"opencode-zen":      "OpenCode Zen",
 	"parallel":          "Parallel",
 	"exa":               "Exa",
+	"typesafe":          "TypeSafe",
 	"groq":              "Groq",
 	"cerebras":          "Cerebras",
 	"together":          "Together",

@@ -60,19 +60,7 @@ func TestE2EModelConfigRealOmp(t *testing.T) {
 				require.NoError(t, os.WriteFile(bad, []byte("#!/bin/sh\n"+script+"\n"), 0o755))
 				s, _ = newM9Stack(t, func(c *config.Orynd) { c.Coordinator.OmpPath = bad })
 			}
-			// 测试里各 orb 的出站代理端口是随机的：从 orbd（父进程）监听的端口里认出它，换掉下发配置里固定的那个
-			wrap := filepath.Join(t.TempDir(), "omp")
-			require.NoError(t, os.WriteFile(wrap, []byte(`#!/bin/sh
-f="$HOME/.omp/agent/models.yml"
-for p in $(ss -ltnpH | grep "pid=$PPID," | awk '{print $4}' | sed 's/.*://'); do
-	curl -s -m 2 "http://127.0.0.1:$p/llm/none/v1/models" | grep -q model_provider_missing && port=$p && break
-done
-fix() { [ -f "$f" ] && grep -q 127.0.0.1:7811 "$f" && sed -i "s#127.0.0.1:7811#127.0.0.1:$port#" "$f"; }
-fix
-(while kill -0 $$ 2>/dev/null; do fix; sleep 0.05; done) >/dev/null 2>&1 &
-exec '`+omp+`' "$@"
-`), 0o755))
-			t.Setenv("ORYN_AGENT_BIN", wrap)
+			t.Setenv("ORYN_AGENT_BIN", egressPortOmp(t, omp))
 
 			e := &m16Env{stack: s}
 			prov := func(key, api string) string {
@@ -159,4 +147,23 @@ exec '`+omp+`' "$@"
 			assert.NotZero(t, took()["模型请求 b"], "改正之后不重启就恢复")
 		})
 	}
+}
+
+// egressPortOmp 返回一个先改端口再运行 omp 的脚本：测试里各 orb 的出站代理端口是随机的，从 orbd（父进程）监听的端口里认出它，
+// 换掉下发配置里固定的那个。agent 进程拿到的环境变量记在 $HOME/agent-env。
+func egressPortOmp(t *testing.T, omp string) string {
+	t.Helper()
+	wrap := filepath.Join(t.TempDir(), "omp")
+	require.NoError(t, os.WriteFile(wrap, []byte(`#!/bin/sh
+env > "$HOME/agent-env"
+f="$HOME/.omp/agent/models.yml"
+for p in $(ss -ltnpH | grep "pid=$PPID," | awk '{print $4}' | sed 's/.*://'); do
+	curl -s -m 2 "http://127.0.0.1:$p/llm/none/v1/models" | grep -q model_provider_missing && port=$p && break
+done
+fix() { [ -f "$f" ] && grep -q 127.0.0.1:7811 "$f" && sed -i "s#127.0.0.1:7811#127.0.0.1:$port#" "$f"; }
+fix
+(while kill -0 $$ 2>/dev/null; do fix; sleep 0.05; done) >/dev/null 2>&1 &
+exec '`+omp+`' "$@"
+`), 0o755))
+	return wrap
 }
