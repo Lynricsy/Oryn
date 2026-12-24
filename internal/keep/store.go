@@ -13,9 +13,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -38,6 +41,15 @@ var ErrNotFound = errors.New("keep: not found")
 // ErrMissing 表示登记还在，内容文件不在了：数据库与 data_dir/kept 不是同一时刻的（只恢复了数据库，或目录丢了）。
 var ErrMissing = errors.New("keep: kept content is missing on this server")
 
+// errDamaged 表示内容读得到，却不是存下的那一份。
+var errDamaged = errors.New("keep: kept content does not match its checksum")
+
+// lost 报告 err 说明内容已经读不出来（不在、损坏、磁盘坏道）：重试没有用。读库失败、句柄用完等不算，照常报错。
+func lost(err error) bool {
+	return errors.Is(err, errDamaged) || errors.Is(err, secrets.ErrUnreadable) || errors.Is(err, secrets.ErrStreamCorrupt) ||
+		errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.EIO)
+}
+
 // Sealer 以主密钥加解密（*secrets.Box 实现）。
 type Sealer interface {
 	Seal(name string, plain []byte) ([]byte, error)
@@ -53,6 +65,8 @@ type blobs struct {
 	dir string
 	// room 确认再写 n 字节后数据盘仍有留空。
 	room func(n int64) error
+	// held 是写好、还没有登记也没有放弃的块（id → struct{}）：一批里还有大文件在传时，先写好的可能已经放了很久。
+	held sync.Map
 }
 
 // roomEvery 是写大文件途中每隔多少字节再看一次留空：长度事先不一定知道。
@@ -87,7 +101,7 @@ func aad(id string) string { return "kept/" + id }
 
 func (b *blobs) path(id string) string { return filepath.Join(b.dir, id) }
 
-// put 读完 r 并加密写好。没有随后提交的，由 drop 或 sweep 清掉。
+// put 读完 r 并加密写好。随后要么登记并 settle，要么 drop；进程中途没了的由 sweep 清掉。
 func (b *blobs) put(r io.Reader) (blob, error) {
 	out := blob{id: ids.New(blobPrefix)}
 	head := make([]byte, inlineMax+1)
@@ -101,9 +115,15 @@ func (b *blobs) put(r io.Reader) (blob, error) {
 	case err != nil:
 		return blob{}, err
 	}
-	out.size, err = b.writeFile(out.id, io.MultiReader(bytes.NewReader(head), r))
+	b.held.Store(out.id, struct{}{})
+	if out.size, err = b.writeFile(out.id, io.MultiReader(bytes.NewReader(head), r)); err != nil {
+		b.held.Delete(out.id)
+	}
 	return out, err
 }
+
+// settle 在登记提交之后调用：此后由库里的行保住它。
+func (b *blobs) settle(bl blob) { b.held.Delete(bl.id) }
 
 func (b *blobs) writeFile(id string, r io.Reader) (n int64, err error) {
 	if err := os.MkdirAll(b.dir, 0o700); err != nil {
@@ -152,6 +172,7 @@ func (bl blob) insert(ctx context.Context, q *db.Queries) error {
 func (b *blobs) drop(bl blob) {
 	if bl.id != "" && bl.sealed == nil {
 		_ = os.Remove(b.path(bl.id))
+		b.held.Delete(bl.id)
 	}
 }
 
@@ -201,11 +222,15 @@ func (b *blobs) sweep(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	live := map[string]bool{}
+	b.held.Range(func(id, _ any) bool { // 先记下在途的再查库：其间登记了的两边至少有一边看得到
+		live[id.(string)], live[id.(string)+".tmp"] = true, true
+		return true
+	})
 	rows, err := b.st.Reader().ListKeptBlobFiles(ctx)
 	if err != nil {
 		return err
 	}
-	live := make(map[string]bool, len(rows))
 	for _, id := range rows {
 		live[id] = true
 	}

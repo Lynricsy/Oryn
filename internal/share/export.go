@@ -62,7 +62,10 @@ func (s *Service) Export(ctx context.Context, id string, after int64, p apigen.E
 	} else {
 		doc = transcript.NewExportDocument(&out, th.Title, format == apigen.ThreadExportHTML)
 	}
-	needles := s.vaultNeedles(ctx)
+	needles, err := s.vaultNeedles(ctx)
+	if err != nil {
+		return nil, err
+	}
 	scan := apigen.ShareScan{Findings: []apigen.ShareFinding{}}
 	// 标题与条目里已报告的命中，按值计次。
 	reported := map[matchKey]int{}

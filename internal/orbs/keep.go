@@ -23,8 +23,12 @@ const KeptFileRecord = "ORYN.kept"
 // FeatureKeepRepos 是 orbd 列出、打包与放回没推送代码的 hello 特性（/keep/repos*）。
 const FeatureKeepRepos = "keep-repos"
 
-// RenewNoteEntry 是写回会话的 tar 里给 agent 的说明：没推送的代码各自怎么样了。
-const RenewNoteEntry = ".note"
+// 写回会话的 tar 里另外两种条目：给 agent 的说明（没推送的代码各自怎么样了）；`<目录>/<线程 id>` 是没能写回的附属文件，
+// JSON 字符串数组，相对会话目录。
+const (
+	RenewNoteEntry  = ".note"
+	RenewSkippedDir = ".skipped"
+)
 
 // KeepCall 向 orbd 发一个 /keep/file(s) 读请求：不计用户交互，不唤醒 orb。2xx 与 304 照原样返回，其它返回 *OrbdError。
 func (s *Service) KeepCall(ctx context.Context, orbID, path string, header http.Header) (*http.Response, error) {

@@ -1875,12 +1875,12 @@
 		"lostKept_one": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
 		"lostKept_other": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
 		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。",
-		"missing_one": "{{count}} 个找不到内容",
-		"missing_other": "{{count}} 个找不到内容",
-		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
-		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
-		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。",
-		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。"
+		"missing_one": "{{count}} 个读不出来",
+		"missing_other": "{{count}} 个读不出来",
+		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。",
+		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。"
 	},
 	"configCopies": {
 		"title": "这台 orb 里改过的配置已留底",
@@ -2723,7 +2723,8 @@
 		"question_dismissed": "这个问题已经被忽略",
 		"question_withdrawn": "协调者已经撤回这个问题",
 		"question_expired": "这个问题已过期",
-		"question_closed": "对话已归档，这个问题已关闭"
+		"question_closed": "对话已归档，这个问题已关闭",
+		"secrets_unreadable": "暂时读不出保存的密钥，没法检查内容，所以先停下。恢复后重试即可，填好的内容还在。原因：{{reason}}"
 	},
 	"pair": {
 		"backToApp": "返回 Oryn App",
@@ -3497,6 +3498,12 @@
 			"version": "版本",
 			"tested": "已验证 {{tested}}.x",
 			"memoryCount": "记忆数",
+			"holdSecrets": "记忆已暂停收发",
+			"holdSecretsHint": "读不到密钥库，没法检查内容里有没有密钥，所以先不向外发，也不写入和召回。没做完的任务留着，密钥库恢复后约 15 分钟内自动继续。原因见 orynd 日志：常见的是有密钥解不开，需要重新填写或删除。",
+			"pendingTasks": "排队的后台任务",
+			"pendingTasksHeld": "已暂停，不会外发；恢复后先遮掉密钥再继续。",
+			"failedTasks": "已放弃的后台任务",
+			"failedTasksHint": "多次出错后停下的任务：不会自动重试，也不会删除。手动重试的方法见部署文档。",
 			"candidates": "待批准",
 			"pendingDeletes": "删除待重试",
 			"pendingHint": "这些 document 删除失败，控制面会自动重试：",
@@ -3516,7 +3523,7 @@
 			"disabled": {
 				"label": "已关闭",
 				"title": "记忆总开关已关闭",
-				"action": "新启动的 agent 不带记忆，记忆网关拒绝一切记忆请求。打开总开关后，需要重启的会话会列在页顶。"
+				"action": "新启动的 agent 不带记忆，记忆网关拒绝一切记忆请求，后台任务也不再向外发请求。打开总开关后，需要重启的会话会列在页顶。"
 			},
 			"ok": {
 				"label": "正常",
@@ -3547,6 +3554,7 @@
 		"connection": {
 			"title": "连接",
 			"enabled": "启用记忆（总开关）",
+			"enabledHint": "关闭后，后台的抽取、整理、心智模型、嵌入与重排都不再向模型供应商发请求，助手记忆也一起停。已经发出的那一次收不回来。没做完的任务留着不丢，重新打开后约 15 分钟内继续；发出前会先遮掉密钥。",
 			"url": "Hindsight 地址",
 			"urlHint": "Hindsight API 的根地址。不在本机或内网时必须用 https://。",
 			"language": "记忆输出语言：{{language}}（固定）",
@@ -3568,7 +3576,7 @@
 		"projects": {
 			"title": "项目",
 			"empty": "还没有项目",
-			"hint": "关闭后，该项目新启动的 agent 不再启用记忆，其他项目不受影响。",
+			"hint": "关闭后，该项目新启动的 agent 不再启用记忆，其他项目不受影响。已写进去的内容仍会在后台整理；要全部停下，请关总开关。",
 			"followsGlobal": "跟随总开关",
 			"toggle": "{{name}} 的记忆"
 		},
@@ -3733,7 +3741,7 @@
 			"settings": {
 				"title": "设置",
 				"enabled": "开启助手记忆",
-				"enabledHint": "首次开启时回填最近 30 天的对话；关闭后写入、主题整理、注入与检索全部停止，已有数据保留。",
+				"enabledHint": "首次开启时回填最近 30 天的对话；关闭后写入、主题整理、注入与检索全部停止，它的后台任务也不再向外发请求（已发出的那一次收不回来），已有数据与没做完的任务保留。工程记忆不受影响。",
 				"names": "主人的名字与别名",
 				"namesHint": "写入记忆时这些名字一律归为「主人」。最多 {{max}} 个，每个不超过 {{chars}} 字。",
 				"namePlaceholder": "输入名字或别名，回车添加",
@@ -7659,7 +7667,7 @@
 			"newTitle": "新建链接",
 			"snapshotHint": "冻结在当前内容",
 			"liveHint": "之后的新内容也会公开，其中的已知密钥会被遮住",
-			"scope": "公开内容包括消息、思考、工具调用及其输出、图片与用量；不含子 agent 转录与被回退的分支。密钥表里 8 个字符以上的值和常见凭据格式会被遮住；图片里的文字不检查。",
+			"scope": "公开内容包括消息、思考、工具调用及其输出、图片与用量；不含子 agent 转录与被回退的分支。密钥表里 8 个字符以上的值和常见凭据格式会被遮住；图片里的文字、只露出一部分或转换过格式的密钥可能遮不住。",
 			"create": "创建链接",
 			"createdCopied": "已创建，链接已复制",
 			"created": "已创建"
@@ -7691,7 +7699,6 @@
 			"hint": "这些内容会随链接公开。确认可以公开再继续；否则先在线程里处理，再重新创建。",
 			"truncated": "仅显示前 200 处",
 			"ack": "我已检查，仍然分享",
-			"createAnyway": "仍然创建",
 			"count": "{{n}} 处",
 			"secretName": "密钥 {{name}}",
 			"where": "条目 #{{seq}}",
@@ -7730,7 +7737,6 @@
 			"empty": "没有公开的内容",
 			"emptyHint": "在线程的「更多操作 → 分享…」里创建链接；附件可在附件对话框发布，orb 里的文件可在 Files 面板的右键菜单发布。",
 			"createdAt": "{{when}}公开",
-			"findings": "确认过 {{n}} 处疑似密钥",
 			"fileThread": "所属线程",
 			"noThreads": "没有公开的线程。",
 			"noFiles": "没有公开的文件。",
@@ -7740,6 +7746,22 @@
 			"revokeBody": "链接立即失效，已打开的访客也看不到后续内容。",
 			"unpublishTitle": "撤回公开文件「{{name}}」？",
 			"unpublishBody": "公开链接立即失效，附件本身仍留在线程里。"
+		},
+		"reveal": {
+			"label": "里面的密钥",
+			"off": "遮住后公开",
+			"offHint": "访客看到的是遮挡标记，之后新出现的也遮住",
+			"on": "仍要公开原文",
+			"onHint": "先列出找到的密钥，由你确认",
+			"title": "确认后，访客会看到这些密钥的原文",
+			"hint": "包括它们之后再出现的地方。清单以外新出现的其他密钥仍然遮住。",
+			"confirm": "公开原文",
+			"keep": "保持遮住",
+			"active": "{{n}} 处密钥按原文公开：访客看得到，包括它们之后再出现的地方。",
+			"remask": "改回遮住",
+			"oldTitle": "升级后先遮住了密钥，链接照常可用",
+			"old": "旧版没有记下你当时确认公开的是哪些。要恢复公开原文，看过清单后重新确认。",
+			"review": "查看清单"
 		}
 	},
 	"publish": {
@@ -8463,6 +8485,7 @@
 					"rollbackOrbSwap": "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
 					"updateBrowserProfile": "改「允许 Agent 选用」或代理要你确认。",
 					"updateBoxApp": "把应用设为公开要你确认。",
+					"createThreadShare": "里面已知的密钥会遮住。要公开原文，只能由你在分享对话框里选。",
 					"publishArtifact": "以访问码或公开方式发布要你确认。",
 					"deleteArtifact": "这是永久删除；移到「最近删除」用 delete_artifact。",
 					"archive_bot": "它的主线会归档、定时暂停；可以在设置里恢复。"

@@ -159,6 +159,10 @@ func (s *Server) notifyShares(ctx context.Context, n share.Notice) error {
 	en := err == nil && apigen.LanguageCode(lang) == apigen.En
 	var title, body string
 	switch {
+	case n.Reset && en:
+		title, body = "Secrets in a public share are now masked", "The link still works. Before this upgrade Oryn didn't record which secrets you chose to publish, so all of them are masked. To publish them again, open the share and confirm the list."
+	case n.Reset:
+		title, body = "公开分享里的密钥先遮住了", "链接照常可用。升级前没有记下你当时确认公开的是哪些密钥，所以先全部遮住。要恢复公开，打开这个分享，看过清单后重新确认。"
 	case n.Exposed && en:
 		title, body = "A public share showed a secret in plain text", "It is masked now, but visitors could read it before. Replace these secrets, then decide whether to keep the share."
 	case n.Exposed:

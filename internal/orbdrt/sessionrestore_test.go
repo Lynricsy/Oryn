@@ -89,6 +89,9 @@ func TestRestoreSessions(t *testing.T) {
 	_, _ = tw.Write([]byte(main))
 	require.NoError(t, tw.WriteHeader(&tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: "T-1/2026_a/local/plan.md", Mode: 0o644, Size: 4, ModTime: at, PAXRecords: map[string]string{keptFileRecord: "1"}}))
 	_, _ = tw.Write([]byte("plan"))
+	lost := `["2026_a/local/lost.md"]`
+	require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: ".skipped/T-1", Mode: 0o600, Size: int64(len(lost))}))
+	_, _ = tw.Write([]byte(lost))
 	require.NoError(t, tw.Close())
 	_, err = s.rt.restoreSessions(&b, time.Now())
 	require.NoError(t, err)
@@ -98,5 +101,6 @@ func TestRestoreSessions(t *testing.T) {
 	got, err = os.ReadFile(filepath.Join(threads, "T-1", "2026_a.jsonl"))
 	require.NoError(t, err)
 	assert.Contains(t, string(got), "are back at the same addresses")
-	assert.NotContains(t, string(got), "are gone")
+	assert.NotContains(t, string(got), "tool outputs are gone")
+	assert.Contains(t, string(got), "2026_a/local/lost.md", "写明哪一个没放回来")
 }

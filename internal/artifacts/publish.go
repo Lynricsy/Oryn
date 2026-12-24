@@ -65,7 +65,7 @@ type PublishConfig struct {
 	// GrantKey 是授权令牌的 HMAC 密钥（DeriveGrantKey(orb 令牌主密钥)）。
 	GrantKey []byte
 	// Scan 对一组文件做密钥扫描（share.Service.ScanContent）；nil = 不扫描。
-	Scan func(ctx context.Context, files map[string][]byte) apigen.ShareScan
+	Scan func(ctx context.Context, files map[string][]byte) (apigen.ShareScan, error)
 	// Visitors 返回某个发布页当前的访客数（步骤 8.2 的心跳计数）；nil = 0。
 	Visitors func(slug string) int
 }
@@ -372,7 +372,11 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 		if err != nil {
 			return Publication{}, err
 		}
-		if res := cfg.Scan(ctx, files); len(res.Findings) > 0 {
+		res, err := cfg.Scan(ctx, files)
+		if err != nil {
+			return Publication{}, err
+		}
+		if len(res.Findings) > 0 {
 			s.rejects.set(id, version)
 			return Publication{}, &ScanError{Scan: res}
 		}
@@ -635,6 +639,9 @@ func (s *Service) UnlockCode(ctx context.Context, slug, code string) (string, er
 // followTimeout 是一轮跟随推进（含密钥扫描）的上限。
 const followTimeout = 2 * time.Minute
 
+// followRetry 是跟随推进失败后多久再试。
+const followRetry = time.Minute
+
 // follows 是跟随发布的后台推进状态；零值可用。同一 artifact 至多一个 worker，处理期间到来的新版本
 // 只记一个「再来一轮」，worker 每轮都取当时的最新版本，所以中间的版本自然被跳过。
 type follows struct {
@@ -672,7 +679,9 @@ func (s *Service) followLoop(id string) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), followTimeout)
 		if err := s.advanceFollow(ctx, id); err != nil {
-			slog.Warn("artifacts: 跟随发布推进失败", "artifact", id, "err", err)
+			// 例如密钥暂时读不出来、没法检查：公开的仍是旧版本，过一会儿再试
+			slog.Warn("artifacts: 跟随发布推进失败，稍后重试", "artifact", id, "err", err)
+			time.AfterFunc(followRetry, func() { s.followVersion(id, 0) })
 		}
 		cancel()
 		f.mu.Lock()
@@ -746,7 +755,11 @@ func (s *Service) advanceFollow(ctx context.Context, id string) error {
 				if err != nil {
 					return err
 				}
-				flagged = len(cfg.Scan(ctx, files).Findings) > 0
+				res, err := cfg.Scan(ctx, files)
+				if err != nil {
+					return err
+				}
+				flagged = len(res.Findings) > 0
 			}
 		}
 		if s.follow.afterScan != nil {

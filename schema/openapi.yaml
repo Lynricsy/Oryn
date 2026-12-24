@@ -2655,9 +2655,10 @@ paths:
       operationId: createThreadShare
       summary: 创建公开分享（快照 / 实时）
       description: |
-        创建前对公开面上的全部文本做密钥扫描：线程标题、分享范围（活动分支上的主会话条目经公开过滤之后的内容）、
-        将要列出的附件名（见 `PublicShare.attachments`）。有命中且未给 `acknowledgeFindings: true`
-        → 409 `ShareScanConflict{code:"secrets_found"}`；确认后创建并把命中数记入 `findings`。
+        公开内容里的密钥缺省遮住，直接建好。`reveal: true` 时先扫描公开面上的全部文本：线程标题、分享范围（活动分支上的主会话
+        条目经公开过滤之后的内容）、将要列出的附件名（见 `PublicShare.attachments`）；有主人没看过的值
+        → 409 `ShareScanConflict{code:"secrets_found"}`，带回其中的 `ackToken` 后创建，命中数记入 `findings`。只有看过的值按
+        原文公开，之后新出现的其他密钥仍然遮住。保存的密钥读不出来 → 503 `secrets_unreadable`，`message` 是原因。
         快照在同一事务里固化扫描过的条目集合（按分支顺序，连同每行原始内容的 SHA-256）与当时的标题：
         此后被改写或删除的行不再公开（不回落到别的分支、不出现新内容），标题也不随线程改名变化。
         每线程未撤销分享 ≤20（超出 409 `invalid`）；`mode` 非法 → 400 `invalid`。
@@ -2677,7 +2678,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadShare' }
         '409':
-          description: '`secrets_found`：扫描有命中且未确认（其它 409 为普通 `Error`）'
+          description: '`secrets_found`：选了按原文公开，且有值还没看过（其它 409 为普通 `Error`）'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ShareScanConflict' }
@@ -4335,6 +4336,51 @@ paths:
         - deviceBearer: []
       responses:
         '204': { description: 已撤销 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/shares/{id}/reveal:
+    parameters:
+      - { $ref: '#/components/parameters/ShareIdPath' }
+    post:
+      tags: [shares]
+      operationId: revealShare
+      summary: 让已有的分享按原文公开看过的密钥
+      description: 用于升级后先遮住了的旧分享（`needsConfirm`）。流程同创建时的 `reveal`：先回清单与 `ackToken`，带回后生效；链接不变。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevealShareRequest' }
+      responses:
+        '200':
+          description: 已生效
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadShare' }
+        '409':
+          description: '`secrets_found`：有值还没看过'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareScanConflict' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [shares]
+      operationId: remaskShare
+      summary: 改回遮住全部密钥
+      description: 开着的分享页立即重新拉取。之前按原文公开过的处数计入 `protection.exposed`。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 已遮住
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadShare' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/shares/{id}/protection:
     parameters:
@@ -17951,6 +17997,15 @@ components:
         pendingDeletes: { type: integer, description: 删除失败等待重试的 document 数 }
         candidates: { type: integer, description: 待批准的全局候选数 }
         embedLocked: { type: boolean, description: bank 已有记忆，嵌入模型与维度只读 }
+        hold:
+          type: string
+          description: |
+            记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+            （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+          enum: [disabled, secrets]
+          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets]
+        pendingTasks: { type: integer, format: int64, description: bank `oryn` 里排队的后台任务数（含暂停期间推迟的） }
+        failedTasks: { type: integer, format: int64, description: bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         checkedAt: { type: integer, format: int64 }
         error: { type: string, description: 失败时给人看的原因 }
     MemoryEnvFile:
@@ -18251,6 +18306,8 @@ components:
           enum: [unavailable, disabled, ok, error]
           x-enum-varnames: [OwnerMemoryStateUnavailable, OwnerMemoryStateDisabled, OwnerMemoryStateOk, OwnerMemoryStateError]
         memoryCount: { type: integer, format: int64, description: bank `oryn-owner` 的记忆数 }
+        pendingTasks: { type: integer, format: int64, description: bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发 }
+        failedTasks: { type: integer, format: int64, description: bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         documentCount: { type: integer, format: int64 }
         backfillSince: { type: integer, format: int64, description: 回填起点（Unix 毫秒） }
         backfillTotal: { type: integer }
@@ -25836,18 +25893,18 @@ components:
           description: 仅快照：创建时线程的 `last_seq`
         findings:
           type: integer
-          description: 创建时确认过的密钥扫描命中数
+          description: 主人看过清单、选择按原文公开的命中处数；0 = 密钥全部遮住
         protection: { $ref: '#/components/schemas/ShareProtection' }
     ShareProtection:
       type: object
       description: |
         公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
         记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
-      required: [masked, exposed, opens, recordedFrom, oldContent, lostKeys]
+      required: [masked, exposed, opens, recordedFrom, oldContent, lostKeys, needsConfirm]
       properties:
         masked:
           type: integer
-          description: 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的）
+          description: 匿名端现在看到的内容里被遮住的处数（不含主人选择按原文公开的）
         exposed:
           type: integer
           description: 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥
@@ -25864,6 +25921,11 @@ components:
         lostKeys:
           type: integer
           description: 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来
+        needsConfirm:
+          type: boolean
+          description: |
+            升级前建的分享，当时确认过命中仍然公开，但没有记下是哪些值：现在先全部遮住。要恢复按原文公开，经
+            `POST shares/{id}/reveal` 重新看清单确认
         paused: { $ref: '#/components/schemas/SharePaused' }
     SharePaused:
       type: object
@@ -25918,10 +25980,23 @@ components:
       required: [mode]
       properties:
         mode: { $ref: '#/components/schemas/ShareMode' }
-        acknowledgeFindings:
+        reveal:
           type: boolean
           default: false
-          description: 已检查扫描命中项，仍然分享
+          description: |
+            按原文公开主人看过清单的密钥：访客会看到原文，包括这些值之后再出现的。缺省全部遮住，不需要确认。只能由主人自己选，
+            协调者代建时不接受
+        ackToken:
+          type: string
+          maxLength: 200000
+          description: 上一次 409 返回的 `ackToken`。有清单里没有的值时再回 409，只列新增的
+    RevealShareRequest:
+      type: object
+      properties:
+        ackToken:
+          type: string
+          maxLength: 200000
+          description: 上一次 409 返回的 `ackToken`；缺省先回清单
     ShareFindingRule:
       type: string
       description: 密钥扫描规则名（规则表见 docs/protocol.md M5 节）
@@ -26014,6 +26089,9 @@ components:
         code: { $ref: '#/components/schemas/ShareScanConflictCode' }
         message: { type: string }
         scan: { $ref: '#/components/schemas/ShareScan' }
+        ackToken:
+          type: string
+          description: 仅线程分享：标明这份清单（及之前看过的）里有哪些值，不含密钥原文；确认时带回
     PublishedFile:
       type: object
       required: [id, attachmentId, name, mime, size, url, createdAt]
@@ -28913,7 +28991,11 @@ components:
         bytes: { type: integer, format: int64, description: 已经存好的原文字节数 }
         missing:
           type: integer
-          description: 其中内容文件不在了的个数（只恢复了数据库备份，或 `data_dir/kept` 丢了）；环境还在时会重新取回。没有时省略
+          description: 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略
+        missingPaths:
+          type: array
+          items: { type: string }
+          description: '`missing` 的那些文件，相对会话目录'
         pending:
           type: string
           enum: [saving, unreachable, outdated, disk_full, failed]

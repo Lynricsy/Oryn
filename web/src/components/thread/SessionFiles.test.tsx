@@ -48,11 +48,18 @@ test("都存好时不提没存好；一个文件也没有时不显示", async ()
 	expect(screen.getByTestId("note")).not.toHaveTextContent("没来得及保存");
 });
 
-test("登记还在、内容找不到时写明个数，不算进能放回的", async () => {
-	mount({ files: 3, bytes: 2048, missing: 1 });
-	expect(await screen.findByText("1 个找不到内容")).toBeVisible();
+test("内容读不出来时写明是哪个文件，不算进能放回的", async () => {
+	mount({
+		files: 3,
+		bytes: 2048,
+		missing: 1,
+		missingPaths: ["2026_a/local/plan.md"],
+	});
+	expect(await screen.findByText("1 个读不出来")).toBeVisible();
 	await expand();
-	expect(screen.getByText(/内容在 Oryn 服务器上找不到了/)).toBeVisible();
+	const lost = screen.getByTestId("session-files-missing");
+	expect(lost).toHaveTextContent("丢失或损坏");
+	expect(lost).toHaveTextContent("local://plan.md");
 	const note = screen.getByTestId("note");
 	expect(note).toHaveTextContent("2 个文件");
 	expect(note).toHaveTextContent("另有 1 个存过的文件");

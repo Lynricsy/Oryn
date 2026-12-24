@@ -185,13 +185,6 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 	return failed
 }
 
-func deref(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 type newPack struct {
 	oid  *string
 	blob blob
@@ -235,9 +228,11 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 	full := !hasPack || len(tips) == 0 || rest > max(base, rebaseMin)
 	var added []newPack
 	defer func() {
-		if err != nil {
-			for _, p := range added {
+		for _, p := range added {
+			if err != nil {
 				s.blobs.drop(p.blob)
+			} else {
+				s.blobs.settle(p.blob)
 			}
 		}
 	}()

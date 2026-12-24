@@ -1,6 +1,7 @@
 package keep
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,9 +11,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,9 +240,11 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 			return nil
 		}
 		err := s.commit(ctx, pending)
-		if err != nil {
-			for _, c := range pending {
+		for _, c := range pending {
+			if err != nil {
 				s.blobs.drop(c.blob)
+			} else {
+				s.blobs.settle(c.blob)
 			}
 		}
 		pending, size, wrote = nil, 0, wrote || err == nil
@@ -266,14 +271,17 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 			continue
 		}
 		pending = append(pending, c)
-		if size += int64(len(c.blob.sealed)); size >= batchBytes {
+		if size += c.blob.size; size >= batchBytes {
 			if err := flush(); err != nil {
 				return err
 			}
 		}
 	}
 	if failed == nil {
-		for p := range have {
+		for p, old := range have {
+			if deref(old.Broken) == brokenNotRestored {
+				continue // 新环境里没有它，是因为没能写回
+			}
 			pending = append(pending, change{row: db.UpsertKeptFileParams{ThreadID: threadID, Path: p}, gone: true})
 		}
 	}
@@ -322,32 +330,63 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 	if size == from {
 		return c, nil // 空文件
 	}
-	if from == 0 {
-		same, err := s.st.Reader().FindKeptFile(ctx, db.FindKeptFileParams{Sha256: sum, Size: size})
-		if err == nil {
-			var lost map[string]bool
-			if lost, err = s.missing(ctx, same.ThreadID); err == nil && !lost[same.Path] {
-				c.from = &same
-				return c, nil
-			}
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return change{}, err
-		}
-	}
 	h := sha256.New()
 	if from > 0 {
+		// 整份的校验值也要自己算：只核对新增的一段，等于把环境报的值当真，别的线程会按它来共用
+		if err := s.copyKept(ctx, h, *old); err != nil {
+			if !lost(err) {
+				return change{}, err
+			}
+			return s.fetch(ctx, orbID, threadID, f, nil) // 已存的那段坏了：整份重新取
+		}
 		c.keep = old
 	}
+	if from == 0 {
+		same, err := s.findSame(ctx, sum, size)
+		if err != nil {
+			return change{}, err
+		}
+		if same != nil {
+			// 正文本来就在应答里，读完自己算过才共用：校验值是环境报的，它可以报出别的线程的文件
+			if n, err := io.Copy(h, resp.Body); err != nil {
+				return change{}, err
+			} else if n != size || hex.EncodeToString(h.Sum(nil)) != sum {
+				return change{}, errChanged
+			}
+			c.from = same
+			return c, nil
+		}
+	}
 	c.blob, err = s.blobs.put(io.TeeReader(resp.Body, h))
-	if err == nil && (c.blob.size != size-from || hex.EncodeToString(h.Sum(nil)) != resp.Header.Get(orbs.KeepPartSumHeader)) {
-		err = errors.New("changed while it was read")
+	if err == nil && (c.blob.size != size-from || hex.EncodeToString(h.Sum(nil)) != sum) {
+		err = errChanged
 	}
 	if err != nil {
 		s.blobs.drop(c.blob)
 		return change{}, err
 	}
 	return c, nil
+}
+
+var errChanged = errors.New("changed while it was read")
+
+// findSame 找一份内容相同、读得出来的留存；没有时返回 nil。
+func (s *Service) findSame(ctx context.Context, sum string, size int64) (*db.KeptFile, error) {
+	same, err := s.st.Reader().FindKeptFile(ctx, db.FindKeptFileParams{Sha256: sum, Size: size})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch err := s.verify(ctx, same); {
+	case err == nil:
+		return &same, nil
+	case lost(err):
+		return nil, nil
+	default:
+		return nil, err
+	}
 }
 
 // room 确认写下 n 字节后数据盘仍有留空：数据库也在这块盘上，写满会让控制面停摆。
@@ -449,24 +488,78 @@ func (s *Service) Open(ctx context.Context, threadID, path string) (db.KeptFile,
 	if err != nil {
 		return f, nil, err
 	}
-	missing, err := s.missing(ctx, threadID)
-	if err != nil {
-		return f, nil, err
-	}
-	if missing[path] {
+	// 先整个核对一遍再给：读到一半才发现损坏的话，前半已经发出去了
+	if err := s.verify(ctx, f); lost(err) {
 		return f, nil, ErrMissing
+	} else if err != nil {
+		return f, nil, err
 	}
 	r, err := s.read(ctx, f)
 	return f, r, err
 }
 
-// missing 列出线程里登记还在、内容文件却不在了的留存。
+// copyKept 把一份留存的原文写进 w，并核对长度。
+func (s *Service) copyKept(ctx context.Context, w io.Writer, f db.KeptFile) error {
+	r, err := s.read(ctx, f)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	n, err := io.Copy(w, r)
+	if err == nil && n != f.Size {
+		err = errDamaged
+	}
+	return err
+}
+
+// 读不出来的留存（kept_files.broken）。
+const (
+	brokenUnreadable  = "unreadable"
+	brokenNotRestored = "not_restored"
+)
+
+// verify 读完一份留存、核对校验值，并把读不读得出来记在登记上（页面据此列出）。
+func (s *Service) verify(ctx context.Context, f db.KeptFile) error {
+	h := sha256.New()
+	err := s.copyKept(ctx, h, f)
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != f.Sha256 {
+		err = errDamaged
+	}
+	switch {
+	case err == nil && f.Broken != nil:
+		return s.setBroken(ctx, f, nil)
+	case lost(err) && f.Broken == nil:
+		slog.Warn("keep: 留存的内容读不出来", "thread", f.ThreadID, "path", f.Path, "err", err)
+		return errors.Join(err, s.setBroken(ctx, f, new(brokenUnreadable)))
+	}
+	return err
+}
+
+func (s *Service) setBroken(ctx context.Context, f db.KeptFile, why *string) error {
+	return s.st.Q.SetKeptFileBroken(ctx, db.SetKeptFileBrokenParams{Broken: why, ThreadID: f.ThreadID, Path: f.Path, Sha256: f.Sha256})
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// missing 列出线程里登记还在、内容却读不出来的留存：文件不在了，或读的时候发现损坏。
 func (s *Service) missing(ctx context.Context, threadID string) (map[string]bool, error) {
 	parts, err := s.st.Reader().ListKeptFileBlobsOnDisk(ctx, threadID)
 	if err != nil {
 		return nil, err
 	}
+	broken, err := s.st.Reader().ListBrokenKeptFiles(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]bool{}
+	for _, p := range broken {
+		out[p] = true
+	}
 	for _, p := range parts {
 		if out[p.Path] {
 			continue
@@ -494,32 +587,33 @@ func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error
 	return pr, nil
 }
 
-// Each 依次给出一个线程留存的全部文件（写回新环境）；内容不在了的跳过，其余照样写回。
-func (s *Service) Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error {
+// Each 依次给出一个线程留存的全部文件（写回新环境）。读不出来的不给 fn，记在登记上，路径放进 skipped；其余照样写回。
+func (s *Service) Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) (skipped []string, err error) {
 	rows, err := s.st.Reader().ListKeptFiles(ctx, threadID)
 	if err != nil {
-		return err
-	}
-	missing, err := s.missing(ctx, threadID)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, f := range rows {
-		if missing[f.Path] {
-			slog.Warn("keep: 留存的内容不在了，没有写回", "thread", threadID, "path", f.Path)
+		if err := s.verify(ctx, f); lost(err) {
+			if err := s.setBroken(ctx, f, new(brokenNotRestored)); err != nil {
+				return nil, err
+			}
+			skipped = append(skipped, f.Path)
 			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
 		r, err := s.read(ctx, f)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		err = fn(f.Path, f.Size, time.UnixMilli(f.MtimeMs), r)
 		_ = r.Close()
 		if err != nil {
-			return fmt.Errorf("%s: %w", f.Path, err)
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
 	}
-	return nil
+	return skipped, nil
 }
 
 // Status 是线程附属文件的留存情况。
@@ -535,7 +629,8 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		return out, err
 	}
 	if len(missing) > 0 {
-		out.Missing = new(len(missing))
+		paths := slices.Sorted(maps.Keys(missing))
+		out.Missing, out.MissingPaths = new(len(paths)), paths
 	}
 	row, err := s.st.Reader().GetKeptPending(ctx, threadID)
 	switch {
@@ -562,15 +657,20 @@ func (s *Service) Btw(ctx context.Context, threadID string) ([]map[string]any, e
 		if len(p) != 3 || p[1] != "btw-history" || !strings.HasPrefix(p[2], "entry-") || !strings.HasSuffix(p[2], ".json") {
 			continue
 		}
-		r, err := s.read(ctx, f)
-		if err != nil {
-			return nil, err
+		if err := s.verify(ctx, f); lost(err) {
+			continue // 页面在「对话引用的文件」里列出它
+		} else if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
+		}
+		var raw bytes.Buffer
+		if err := s.copyKept(ctx, &raw, f); err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
 		var rec map[string]any
-		err = json.NewDecoder(r).Decode(&rec)
-		_ = r.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Path, err)
+		if err := json.Unmarshal(raw.Bytes(), &rec); err != nil {
+			// 存下时就不是完整的 JSON（agent 写到一半环境没了）：与 Core 一样跳过这一条
+			slog.Warn("keep: 旁问记录不完整", "thread", threadID, "path", f.Path, "err", err)
+			continue
 		}
 		interrupt(rec)
 		if turns, ok := rec["followUps"].([]any); ok {

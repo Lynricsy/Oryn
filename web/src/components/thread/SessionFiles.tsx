@@ -41,6 +41,14 @@ function useSessionFiles(threadId: string) {
 	}).data;
 }
 
+/** `<会话>/local/a.md` 在对话里写作 `local://a.md`；其余照存下的路径写。 */
+function savedFileName(path: string): string {
+	const local = path.split("/local/");
+	return local.length > 1
+		? `local://${local.slice(1).join("/local/")}`
+		: path.split("/").slice(1).join("/") || path;
+}
+
 export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
 	const { expanded, onToggle } = useExpandedKey("sessionFiles:expanded");
@@ -92,9 +100,16 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 					<p className="m-0 text-warn">{t(`sessionFiles.why.${pending}`)}</p>
 				)}
 				{missing > 0 && (
-					<p className="m-0 text-warn">
+					<div className="text-warn" data-testid="session-files-missing">
 						{t("sessionFiles.missingWhy", { count: missing })}
-					</p>
+						<ul className="m-0 mt-1 max-h-40 list-none overflow-auto p-0">
+							{data.missingPaths?.map((p) => (
+								<li key={p} className="break-all font-mono">
+									{savedFileName(p)}
+								</li>
+							))}
+						</ul>
+					</div>
 				)}
 				<p className="m-0">{t("sessionFiles.hint")}</p>
 				{failed && data.files > 0 && missing === 0 && (

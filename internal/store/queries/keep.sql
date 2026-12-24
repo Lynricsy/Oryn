@@ -19,7 +19,10 @@ SELECT * FROM kept_files WHERE thread_id = @thread_id AND path = @path;
 -- name: UpsertKeptFile :exec
 INSERT INTO kept_files (thread_id, path, size, mtime_ms, sha256, updated_at)
 VALUES (@thread_id, @path, @size, @mtime_ms, @sha256, @updated_at)
-ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at;
+ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = NULL;
+
+-- name: SetKeptFileBroken :exec
+UPDATE kept_files SET broken = @broken WHERE thread_id = @thread_id AND path = @path AND sha256 = @sha256;
 
 -- name: NextKeptFilePart :one
 SELECT CAST(COALESCE(MAX(n) + 1, 0) AS INTEGER) FROM kept_file_parts WHERE thread_id = @thread_id AND path = @path;
@@ -39,12 +42,15 @@ WHERE p.thread_id = @thread_id AND p.path = @path ORDER BY p.n;
 
 -- Kept content with the same bytes (a forked session folder, a renamed file): linked instead of stored again.
 -- name: FindKeptFile :one
-SELECT * FROM kept_files WHERE sha256 = @sha256 AND size = @size LIMIT 1;
+SELECT * FROM kept_files WHERE sha256 = @sha256 AND size = @size AND broken IS NULL LIMIT 1;
 
 -- Parts whose sealed content is a file under data_dir/kept.
 -- name: ListKeptFileBlobsOnDisk :many
 SELECT p.path, p.blob_id FROM kept_file_parts AS p JOIN kept_blobs AS b ON b.id = p.blob_id
 WHERE p.thread_id = @thread_id AND b.sealed IS NULL;
+
+-- name: ListBrokenKeptFiles :many
+SELECT path FROM kept_files WHERE thread_id = @thread_id AND broken IS NOT NULL;
 
 -- name: DeleteKeptFile :exec
 DELETE FROM kept_files WHERE thread_id = @thread_id AND path = @path;

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -215,7 +216,9 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string,
 			return err
 		}
 	}
+	written := map[string]bool{}
 	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
+		written[name] = true
 		return nopCloser{tw}, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: size})
 	})
 	if err != nil {
@@ -223,7 +226,10 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string,
 	}
 	if s.sessionFiles != nil {
 		for _, id := range tids {
-			err := s.sessionFiles.Each(ctx, id, func(p string, size int64, mtime time.Time, r io.Reader) error {
+			skipped, err := s.sessionFiles.Each(ctx, id, func(p string, size int64, mtime time.Time, r io.Reader) error {
+				if written[path.Join(id, p)] {
+					return nil // 列会话文件之后才建的转录也被当成附属文件存了一份：以入库的为准
+				}
 				// 只有明写 PAX 才保留到毫秒
 				h := &tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: path.Join(id, p), Mode: 0o644, Size: size, ModTime: mtime, PAXRecords: map[string]string{orbs.KeptFileRecord: "1"}}
 				if err := tw.WriteHeader(h); err != nil {
@@ -235,16 +241,28 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string,
 			if err != nil {
 				return err
 			}
+			if len(skipped) > 0 {
+				list, err := json.Marshal(skipped)
+				if err != nil {
+					return err
+				}
+				if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Join(orbs.RenewSkippedDir, id), Mode: 0o600, Size: int64(len(list))}); err != nil {
+					return err
+				}
+				if _, err := tw.Write(list); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return tw.Close()
 }
 
 // SessionFiles 是环境没了之后还在的内容（*keep.Service 实现）：Each 给出线程的附属文件（local://、大输出全文、旁问记录、改动
-// 日志，path 相对会话目录）；CarryCode 把没推送的代码放回新环境，返回写给 agent 的说明。
+// 日志，path 相对会话目录），内容读不出来的不给 fn、路径在 skipped 里；CarryCode 把没推送的代码放回新环境，返回写给 agent 的说明。
 type SessionFiles interface {
 	CarryCode(ctx context.Context, fromOrb, toOrb string) (note string, err error)
-	Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error
+	Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) (skipped []string, err error)
 }
 
 // SetSessionFiles 注册附属文件的留存；在接受 link 之前调用一次。

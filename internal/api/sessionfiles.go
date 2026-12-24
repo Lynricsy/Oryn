@@ -67,7 +67,7 @@ func (s *Server) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ap
 
 // writeKeptMissing 答复「登记还在、内容不在」：说清楚是留存丢了，不混同于没存过或环境连不上。
 func writeKeptMissing(w http.ResponseWriter) {
-	WriteError(w, http.StatusGone, "kept_content_missing", "this file was saved, but its content is missing on the server")
+	WriteError(w, http.StatusGone, "kept_content_missing", "this file was saved, but its content on the server is missing or damaged")
 }
 
 // ReadThreadSessionFile 实现 GET /api/v1/threads/{id}/session-files/content。

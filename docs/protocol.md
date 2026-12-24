@@ -435,7 +435,7 @@ Sec-Fetch-Site 不存在：
 |方法与路径|operationId|参数 / 请求体|响应|
 |---|---|---|---|
 |`GET /api/v1/threads/{id}/shares`|`listThreadShares`|—|`ThreadShareList{shares}`|
-|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, acknowledgeFindings?}`|`201 ThreadShare`；扫描有命中且未确认 → `409 ShareScanConflict{code:"secrets_found", message, scan}`|
+|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, reveal?, ackToken?}`|`201 ThreadShare`；`reveal` 且有值还没看过 → `409 ShareScanConflict{code:"secrets_found", message, scan, ackToken}`|
 |`GET /api/v1/shares`|`listShares`|—|`ShareOverview{shares, files}`|
 |`DELETE /api/v1/shares/{id}`|`revokeShare`|—|`204`|
 |`POST /api/v1/attachments/{id}/publish`|`publishAttachment`|—|`PublishedFile`（幂等：已发布则返回现有）|
@@ -462,7 +462,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 创建时确认过的命中数。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -503,7 +503,10 @@ Sec-Fetch-Site 不存在：
 - 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
 - 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
 - 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
-- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- 缺省一律遮住，创建不需要确认。主人选 `reveal`（按原文公开）时先回 409 清单与 `ackToken`；令牌是列出的值的带密钥摘要加签名，不含原文，绑定线程（新建）或分享（已有）。带回令牌时服务端重新扫描，出现令牌里没有的值就再回 409，只列新值所在的条目。放行的只有看过的值（`thread_share_allowed` 存摘要），包括它们之后再出现的地方；换掉后的新值、之后出现的其他密钥、扫描没有列出的写法仍然遮。只对这一个分享生效；协调者不能选 `reveal`。
+- `POST /api/v1/shares/{id}/reveal` 对已有分享走同样的流程，链接不变；`DELETE` 改回全部遮住，开着的页面立即收到 `transcript.reset`，曾按原文公开的处数计入 `exposed`。
+- `0179` 之前建的分享只记了命中处数，没有记下当时确认的是哪些：升级后全部遮住（`protection.needsConfirm`），通知主人一次，由他重新确认。判断依据是 `protected_from` 晚于 `created_at` 且 `allow_pending` 不是 2。
+- 建分享（两种选择都是）、导出、发布 artifact 之前读不到保存的密钥（含任一条解不开）→ 503 `secrets_unreadable`，`message` 是原因；跟随发布停在旧版本，每分钟再试。
 - `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
 - 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
 
@@ -577,6 +580,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
 |`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
+|`secrets_unreadable`（保存的密钥读不出来，没法检查，先停下）|503|`createThreadShare`、`revealShare`、`exportThread`、`publishArtifact`|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
@@ -2906,6 +2910,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
     - `detail=full` 降级为 `content`。
   - `/documents*`、`/memories/list`：一律 403，Core 没有调用点。
 - **未启用时**：返回 503，code 为 `memory_disabled`。
+- **脱敏**：请求体与应答体里的密钥（已知密钥集合与常见格式，同公开分享）换成 `[REDACTED:credential]`，全局候选入库前同样处理。读不到密钥库时不转发，返回 503 `memory_redaction_unavailable`；Core 的 outbox 遇到 503 会留着以后重发（4xx 会被它隔离）。
 
 ### 模型中转：`<public_url>/memory-relay/v1/<purpose>/…`
 
@@ -2919,13 +2924,17 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `gemini/v1beta/models/<别名>:…` 只有旧版（按模型协议写的）`.env` 会用到。Core 网关没有 gemini 协议，一律 409 `family_mismatch`，按新 `.env` 重启后消失。
 - **嵌入与重排**：按 `memory_endpoints` 转发。嵌入的成功响应里 `data[].index` 缺失或为 null 时（Gemini 的 OpenAI 兼容接口会把第 0 条的 index 省成 null），中转按数组位置补齐，因为 Hindsight 按 index 排序批量结果。重排可选：没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`，Hindsight 不会调用重排中转；配了写 `cohere`。
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
+- **外发前的关口**（对话、嵌入、重排都经过）：
+  - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：
 
-- 设置与状态：`settings`、`status`、`env-file`
+- 设置与状态：`settings`、`status`、`env-file`。`status.hold` 是外发整体暂停的原因（`disabled`、`secrets`），`pendingTasks`、`failedTasks` 是 bank `oryn` 里排队与已放弃的后台任务数；`owner-memory/status` 有同名的两个计数。
 - 开关：`projects`、`projects/{id}`
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
@@ -7416,10 +7425,10 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 - **何时存**：线程离开 `working` 时、收到 `btw_record` 时、orb 连上时。存不成不影响回合。
 - **orbd 接口**（hello 特性 `session-files`；runner 与协调宿主没有）：`GET /keep/files?thread=` 列出路径、大小、修改时间，带 `ETag`，没变回 304；会话还没开始回 404。`GET /keep/file?thread=&path=&from=&sum=` 给内容：`from`、`sum` 是控制面已有的长度与 SHA-256，前缀相同时只回其后的部分。应答头 `X-Oryn-Sha256`（整个文件）、`X-Oryn-Part-Sha256`（响应体）、`X-Oryn-From`、`X-Oryn-Size`，控制面收完后核对。
-- **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重传。orb 里删掉的，留存也删。
-- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；没有登记的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
+- **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重存；共用之前控制面自己把正文算一遍校验值，不信 orbd 报的。追加时整份重算，已存的那段读不出来就整份重新取。orb 里删掉的，留存也删。
+- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
 - **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
-- **登记还在、内容不在**（只恢复了数据库，或 `kept/` 丢了）：`missing` 是个数，读取回 410 `kept_content_missing`。这样的文件不会被别的文件共用，写回新环境时跳过；orb 还在的，连上后整份重新取回。
+- **内容读不出来**（只恢复了数据库、`kept/` 丢了，或密文损坏）：`missing` 是个数，`missingPaths` 列出是哪些，读取回 410 `kept_content_missing`；内容整份核对过才给出。这样的文件不会被别的文件共用，写回新环境时跳过，其余照常写回，给 agent 的说明里列出它们（tar 里的 `.skipped/<线程 id>`），登记留着，页面继续列出。环境里还有的，下一轮整份重新取回。旁问记录坏了一条只跳过那一条。
 - **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存；线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 

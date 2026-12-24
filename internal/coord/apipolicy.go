@@ -52,6 +52,7 @@ type opPolicy struct {
 	ConfirmNote string                                           // ConfirmWhen 的文字说明，进操作文档
 	Check       func(path map[string]string) error               // 额外的参数规则
 	BodyDigest  func(body any) any                               // 非 nil 时，请求体进确认卡正文与审计摘要前先经它改写（如文件内容换成字节数）
+	OwnerOnly   []string                                         // 请求体里只有主人自己能选的字段：协调者给了就拒绝
 	PinBot      bool                                             // 请求体的 botId 固定为对话所属 Bot（M44）：给了别的 Bot 拒绝，POST 没给时补上
 	Note        string                                           // 追加到确认卡正文与操作文档
 	Deny        string                                           // opDeny 的原因（英文一句，含替代做法）；空串 = 内部接口，不进文档
@@ -368,9 +369,11 @@ func buildAPIPolicy() map[string]opPolicy {
 
 	// shares（全部另计 share 限速；撤回只收窄可见范围，不过守门人）
 	set("shares", opRead, share, "listThreadShares", "listShares", "getShareProtection")
-	set("shares", opWrite, share, "revokeShare", "revokePublishedFile")
+	set("shares", opWrite, share, "revokeShare", "remaskShare", "revokePublishedFile")
+	set("shares", opDeny, deny("it publishes secrets in plain text; only the owner can confirm that, in the share dialog"), "revealShare")
 	set("shares", opWrite, opPolicy{Share: true, Guard: guardOrb}, "endOrbPortalShare")
-	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread}, "createThreadShare")
+	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread, OwnerOnly: []string{"reveal"},
+		Note: "Known secrets in the shared content are always masked. Only the owner can publish them in plain text, in the share dialog."}, "createThreadShare")
 	set("shares", opConfirm, opPolicy{Share: true, Guard: guardOrb}, "publishOrbFile", "setOrbPortalShare")
 	set("shares", opConfirm, share, "publishAttachment")
 

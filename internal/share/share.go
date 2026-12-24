@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"regexp"
@@ -28,7 +29,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
-	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // MaxSharesPerThread 是每个线程未撤销分享的上限。
@@ -146,11 +146,14 @@ func errf(status int, code, format string, a ...any) *Error {
 // ErrNotFound 表示分享 / 线程 / 文件不存在或已撤销（匿名面一律以它回应，不区分原因）。
 var ErrNotFound = &Error{Status: http.StatusNotFound, Code: "not_found", Message: "not found"}
 
-// ErrSecretsFound 是 Create 在扫描有命中且未确认时返回的错误（errors.Is 判定；具体命中见 *ScanError）。
+// ErrSecretsFound 是主人选了按原文公开、但有值还没给他看过时返回的错误（errors.Is 判定；具体命中见 *ScanError）。
 var ErrSecretsFound = errors.New("share: secrets found")
 
-// ScanError 携带创建分享时的扫描结果。
-type ScanError struct{ Scan apigen.ShareScan }
+// ScanError 携带要给主人看的命中；看过之后带上 Token 再试。
+type ScanError struct {
+	Scan  apigen.ShareScan
+	Token string
+}
 
 func (e *ScanError) Error() string {
 	return fmt.Sprintf("share: %d secret-like findings", len(e.Scan.Findings))
@@ -204,7 +207,10 @@ func (s *Service) shareAPI(ctx context.Context, sh db.ThreadShare, th *db.Thread
 	}
 	out := apigen.ThreadShare{
 		ID: sh.ID, ThreadID: sh.ThreadID, Mode: apigen.ShareMode(sh.Mode), Slug: sh.Slug,
-		URL: s.shareURL(sh.Slug), CreatedAt: sh.CreatedAt, Findings: int(sh.Findings), UntilSeq: sh.UntilSeq, Protection: p,
+		URL: s.shareURL(sh.Slug), CreatedAt: sh.CreatedAt, UntilSeq: sh.UntilSeq, Protection: p,
+	}
+	if revealed(sh) {
+		out.Findings = int(sh.Findings)
 	}
 	if th != nil {
 		out.ThreadTitle = th.Title
@@ -212,11 +218,21 @@ func (s *Service) shareAPI(ctx context.Context, sh db.ThreadShare, th *db.Thread
 	return out, nil
 }
 
-// Create 为线程创建公开分享：先以创建时刻的范围扫描密钥（条目、标题与将要列出的附件名），
-// 有命中且 ack=false 时返回 *ScanError（ErrSecretsFound）。
+// CreateParams 是新建分享的选择。
+type CreateParams struct {
+	Mode apigen.ShareMode
+	// Reveal 为真时按原文公开主人看过清单的密钥；否则公开的内容里密钥一律遮住。
+	Reveal bool
+	// AckToken 是上一次 *ScanError 里的令牌，标明主人看过哪些值。
+	AckToken *string
+}
+
+// Create 为线程创建公开分享。密钥默认遮住，不需要确认；选了按原文公开时，先以创建时刻的范围扫描（条目、标题与将要列出的
+// 附件名），有主人还没看过的值就返回 *ScanError。之后新出现的其他密钥仍然遮住。
 // 快照写入 until_seq / leaf_entry_id / title（= 创建时线程的 last_seq、叶子与标题），并在同一事务里固化扫描过的
 // 条目集合与每行内容摘要（thread_share_entries）以及此刻的身份（thread_share_identities）；实时三者为 NULL、不固化。
-func (s *Service) Create(ctx context.Context, threadID string, mode apigen.ShareMode, ack bool) (apigen.ThreadShare, error) {
+func (s *Service) Create(ctx context.Context, threadID string, p CreateParams) (apigen.ThreadShare, error) {
+	mode := p.Mode
 	if mode != apigen.ShareModeLive && mode != apigen.ShareModeSnapshot {
 		return apigen.ThreadShare{}, errf(http.StatusBadRequest, "invalid", "mode must be live or snapshot")
 	}
@@ -244,31 +260,21 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 	if err != nil {
 		return apigen.ThreadShare{}, err
 	}
-	scan, err := s.scan(ctx, sc, atts)
+	// 不按原文公开时也扫描：快照只固化扫描时读到的行，并且密钥读不出来时先不建
+	var seen map[string]struct{}
+	if p.Reveal {
+		seen = s.openAck(createAck(threadID), p.AckToken)
+	}
+	r, err := s.scan(ctx, sc, atts, seen)
 	if err != nil {
 		return apigen.ThreadShare{}, err
 	}
-	if len(scan.Findings) > 0 && !ack {
-		return apigen.ThreadShare{}, &ScanError{Scan: scan}
-	}
-	row.Findings = int64(len(scan.Findings))
-	var allowed *allowlist
-	if row.Findings > 0 {
-		set, err := s.current(ctx)
-		if err != nil {
-			return apigen.ThreadShare{}, err
+	var allowed map[string]struct{}
+	if p.Reveal {
+		if len(r.scan.Findings) > 0 {
+			return apigen.ThreadShare{}, s.ask(createAck(threadID), seen, r)
 		}
-		allowed = s.newAllowlist(set, row.CreatedAt)
-		allowed.text(sc.title)
-		for _, a := range atts {
-			allowed.text(a.Name)
-		}
-		if err := sc.eachBranchEntry(ctx, s.st.Reader(), publicPageBytes, func(e transcript.Entry) error {
-			allowed.entry(e)
-			return nil
-		}); err != nil {
-			return apigen.ThreadShare{}, err
-		}
+		row.Findings, allowed = int64(r.total), r.macs
 	}
 	var identity []byte
 	if mode == apigen.ShareModeSnapshot {
@@ -287,10 +293,8 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 		if err := q.InsertThreadShare(ctx, row); err != nil {
 			return err
 		}
-		if allowed != nil {
-			if err := allowed.save(ctx, q, row.ID); err != nil {
-				return err
-			}
+		if err := saveAllowed(ctx, q, row.ID, allowed); err != nil {
+			return err
 		}
 		if mode != apigen.ShareModeSnapshot {
 			return nil
@@ -315,11 +319,15 @@ func (s *Service) Create(ctx context.Context, threadID string, mode apigen.Share
 	if err != nil {
 		return apigen.ThreadShare{}, err
 	}
+	if err := s.recount(ctx, row.ID, nil); err != nil {
+		slog.Warn("分享：统计遮挡处数失败，等下次后台检查", "share", row.ID, "err", err)
+	}
 	s.th.Publish(ctx, threadID)
-	return s.shareAPI(ctx, db.ThreadShare{
-		ID: row.ID, ThreadID: row.ThreadID, Slug: row.Slug, Mode: row.Mode, UntilSeq: row.UntilSeq,
-		LeafEntryID: row.LeafEntryID, Title: row.Title, Findings: row.Findings, CreatedAt: row.CreatedAt, ProtectedFrom: row.CreatedAt,
-	}, &th)
+	sh, err := s.st.Q.GetThreadShare(ctx, row.ID)
+	if err != nil {
+		return apigen.ThreadShare{}, err
+	}
+	return s.shareAPI(ctx, sh, &th)
 }
 
 // Revoke 撤销分享：已连接的匿名 WS 收到 share.revoked 后断开，此后页面、接口、身份、图片一律 404；

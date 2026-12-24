@@ -16,6 +16,14 @@ export async function dragOn(
 ) {
 	const canvas = page.getByTestId("annotator-canvas");
 	await canvas.scrollIntoViewIfNeeded();
+	// 标注层打开时有缩放动画：动画停下之前量的位置会偏几个像素，从角上起笔就遮不到边
+	await canvas.evaluate((c) =>
+		Promise.allSettled(
+			(c.closest("[role=dialog]")?.getAnimations() ?? []).map(
+				(a) => a.finished,
+			),
+		),
+	);
 	const box = await canvas.boundingBox();
 	assert(box, "标注画布没有显示");
 	const at = (p: readonly [number, number]) =>

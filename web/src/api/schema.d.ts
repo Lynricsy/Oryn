@@ -2218,9 +2218,10 @@ export interface paths {
         put?: never;
         /**
          * 创建公开分享（快照 / 实时）
-         * @description 创建前对公开面上的全部文本做密钥扫描：线程标题、分享范围（活动分支上的主会话条目经公开过滤之后的内容）、
-         *     将要列出的附件名（见 `PublicShare.attachments`）。有命中且未给 `acknowledgeFindings: true`
-         *     → 409 `ShareScanConflict{code:"secrets_found"}`；确认后创建并把命中数记入 `findings`。
+         * @description 公开内容里的密钥缺省遮住，直接建好。`reveal: true` 时先扫描公开面上的全部文本：线程标题、分享范围（活动分支上的主会话
+         *     条目经公开过滤之后的内容）、将要列出的附件名（见 `PublicShare.attachments`）；有主人没看过的值
+         *     → 409 `ShareScanConflict{code:"secrets_found"}`，带回其中的 `ackToken` 后创建，命中数记入 `findings`。只有看过的值按
+         *     原文公开，之后新出现的其他密钥仍然遮住。保存的密钥读不出来 → 503 `secrets_unreadable`，`message` 是原因。
          *     快照在同一事务里固化扫描过的条目集合（按分支顺序，连同每行原始内容的 SHA-256）与当时的标题：
          *     此后被改写或删除的行不再公开（不回落到别的分支、不出现新内容），标题也不随线程改名变化。
          *     每线程未撤销分享 ≤20（超出 409 `invalid`）；`mode` 非法 → 400 `invalid`。
@@ -3897,6 +3898,32 @@ export interface paths {
         post?: never;
         /** 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭） */
         delete: operations["revokeShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shares/{id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 让已有的分享按原文公开看过的密钥
+         * @description 用于升级后先遮住了的旧分享（`needsConfirm`）。流程同创建时的 `reveal`：先回清单与 `ackToken`，带回后生效；链接不变。
+         */
+        post: operations["revealShare"];
+        /**
+         * 改回遮住全部密钥
+         * @description 开着的分享页立即重新拉取。之前按原文公开过的处数计入 `protection.exposed`。
+         */
+        delete: operations["remaskShare"];
         options?: never;
         head?: never;
         patch?: never;
@@ -14302,6 +14329,22 @@ export interface components {
             candidates: number;
             /** @description bank 已有记忆，嵌入模型与维度只读 */
             embedLocked: boolean;
+            /**
+             * @description 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+             *     （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+             * @enum {string}
+             */
+            hold?: "disabled" | "secrets";
+            /**
+             * Format: int64
+             * @description bank `oryn` 里排队的后台任务数（含暂停期间推迟的）
+             */
+            pendingTasks?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
+             */
+            failedTasks?: number;
             /** Format: int64 */
             checkedAt: number;
             /** @description 失败时给人看的原因 */
@@ -14545,6 +14588,16 @@ export interface components {
              * @description bank `oryn-owner` 的记忆数
              */
             memoryCount?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发
+             */
+            pendingTasks?: number;
+            /**
+             * Format: int64
+             * @description bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除
+             */
+            failedTasks?: number;
             /** Format: int64 */
             documentCount?: number;
             /**
@@ -20255,7 +20308,7 @@ export interface components {
              * @description 仅快照：创建时线程的 `last_seq`
              */
             untilSeq?: number;
-            /** @description 创建时确认过的密钥扫描命中数 */
+            /** @description 主人看过清单、选择按原文公开的命中处数；0 = 密钥全部遮住 */
             findings: number;
             protection: components["schemas"]["ShareProtection"];
         };
@@ -20264,7 +20317,7 @@ export interface components {
          *     记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
          */
         ShareProtection: {
-            /** @description 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的） */
+            /** @description 匿名端现在看到的内容里被遮住的处数（不含主人选择按原文公开的） */
             masked: number;
             /** @description 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥 */
             exposed: number;
@@ -20277,6 +20330,11 @@ export interface components {
             oldContent: boolean;
             /** @description 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来 */
             lostKeys: number;
+            /**
+             * @description 升级前建的分享，当时确认过命中仍然公开，但没有记下是哪些值：现在先全部遮住。要恢复按原文公开，经
+             *     `POST shares/{id}/reveal` 重新看清单确认
+             */
+            needsConfirm: boolean;
             paused?: components["schemas"]["SharePaused"];
         };
         /** @description 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续 */
@@ -20314,10 +20372,17 @@ export interface components {
         CreateThreadShareRequest: {
             mode: components["schemas"]["ShareMode"];
             /**
-             * @description 已检查扫描命中项，仍然分享
+             * @description 按原文公开主人看过清单的密钥：访客会看到原文，包括这些值之后再出现的。缺省全部遮住，不需要确认。只能由主人自己选，
+             *     协调者代建时不接受
              * @default false
              */
-            acknowledgeFindings: boolean;
+            reveal: boolean;
+            /** @description 上一次 409 返回的 `ackToken`。有清单里没有的值时再回 409，只列新增的 */
+            ackToken?: string;
+        };
+        RevealShareRequest: {
+            /** @description 上一次 409 返回的 `ackToken`；缺省先回清单 */
+            ackToken?: string;
         };
         /**
          * @description 密钥扫描规则名（规则表见 docs/protocol.md M5 节）
@@ -20364,6 +20429,8 @@ export interface components {
             code: components["schemas"]["ShareScanConflictCode"];
             message: string;
             scan: components["schemas"]["ShareScan"];
+            /** @description 仅线程分享：标明这份清单（及之前看过的）里有哪些值，不含密钥原文；确认时带回 */
+            ackToken?: string;
         };
         PublishedFile: {
             id: components["schemas"]["PublishedFileId"];
@@ -22651,8 +22718,10 @@ export interface components {
              * @description 已经存好的原文字节数
              */
             bytes: number;
-            /** @description 其中内容文件不在了的个数（只恢复了数据库备份，或 `data_dir/kept` 丢了）；环境还在时会重新取回。没有时省略 */
+            /** @description 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略 */
             missing?: number;
+            /** @description `missing` 的那些文件，相对会话目录 */
+            missingPaths?: string[];
             /**
              * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
              *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
@@ -27181,7 +27250,7 @@ export interface operations {
                     "application/json": components["schemas"]["ThreadShare"];
                 };
             };
-            /** @description `secrets_found`：扫描有命中且未确认（其它 409 为普通 `Error`） */
+            /** @description `secrets_found`：选了按原文公开，且有值还没看过（其它 409 为普通 `Error`） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -29368,6 +29437,65 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    revealShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevealShareRequest"];
+            };
+        };
+        responses: {
+            /** @description 已生效 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadShare"];
+                };
+            };
+            /** @description `secrets_found`：有值还没看过 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareScanConflict"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    remaskShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已遮住 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadShare"];
+                };
             };
             default: components["responses"]["Error"];
         };
