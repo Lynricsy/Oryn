@@ -212,6 +212,11 @@ func (q *gwReq) readBody() (map[string]json.RawMessage, bool) {
 		WriteError(q.w, http.StatusRequestEntityTooLarge, codeInvalid, "请求体过大")
 		return nil, false
 	}
+	// 先对整个请求体脱敏：写入、候选、召回与反思的问题都从这里取字段
+	if raw, err = q.h.clean(q.r.Context(), raw); err != nil {
+		q.writeErr(err)
+		return nil, false
+	}
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
 		WriteError(q.w, http.StatusBadRequest, codeInvalid, "请求体不是 JSON 对象")
@@ -220,7 +225,16 @@ func (q *gwReq) readBody() (map[string]json.RawMessage, bool) {
 	return body, true
 }
 
-// forward 把请求发给 Hindsight 的 bank `oryn`（rel 相对 bank 根），返回状态与脱敏后的应答体。
+// writeErr 写出脱敏失败的应答。
+func (q *gwReq) writeErr(err error) {
+	var e *Error
+	if !errors.As(err, &e) {
+		e = errScrub
+	}
+	WriteError(q.w, e.Status, e.Code, e.Message)
+}
+
+// forward 把请求发给 Hindsight 的 bank `oryn`（rel 相对 bank 根；body 只能来自 readBody，已脱敏），返回状态与脱敏后的应答体。
 // 不带任何客户端请求头；body 为 nil 时不发请求体。上游不可达时已写出 502，ok 为假。
 func (q *gwReq) forward(method, rel string, query url.Values, body any) (int, []byte, bool) {
 	var rd io.Reader
@@ -258,6 +272,11 @@ func (q *gwReq) forward(method, rel string, query url.Values, body any) (int, []
 	}
 	if k := q.h.Key(); k != "" {
 		raw = bytes.ReplaceAll(raw, []byte(k), []byte(redacted))
+	}
+	// 记忆里更早存下的原文会随应答进 agent 的上下文，再发给它的模型
+	if raw, err = q.h.clean(q.r.Context(), raw); err != nil {
+		q.writeErr(err)
+		return 0, nil, false
 	}
 	return resp.StatusCode, raw, true
 }

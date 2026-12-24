@@ -132,6 +132,22 @@ function StatusBody({ status: s }: { status: OwnerMemoryStatus }): ReactNode {
 					trailing={<Value>{s.pendingExplicit}</Value>}
 				/>
 				<GroupRow
+					title={t("memoryPage.status.pendingTasks")}
+					meta={
+						s.state === "disabled" &&
+						(s.pendingTasks ?? 0) > 0 &&
+						t("memoryPage.status.pendingTasksHeld")
+					}
+					trailing={<Value>{count(s.pendingTasks)}</Value>}
+				/>
+				<GroupRow
+					title={t("memoryPage.status.failedTasks")}
+					meta={
+						(s.failedTasks ?? 0) > 0 && t("memoryPage.status.failedTasksHint")
+					}
+					trailing={<Value>{count(s.failedTasks)}</Value>}
+				/>
+				<GroupRow
 					title={t("memoryPage.owner.status.bank")}
 					trailing={
 						<Value>

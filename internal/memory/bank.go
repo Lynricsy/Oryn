@@ -52,6 +52,9 @@ func (b *Bank) Stats(ctx context.Context) (BankStats, error) {
 	return b.c.BankStats(ctx, b.c.bank)
 }
 
+// Tasks 是 bank 里排队与已放弃的后台任务数（见 Hindsight.Tasks）。
+func (b *Bank) Tasks(ctx context.Context) (pending, failed *int64) { return b.c.Tasks(ctx, b.c.bank) }
+
 // DeleteDocuments 删除 document：删除前把 bank 里全部 mental model 标为待刷新（刷新完成前 StaleModelIDs 含它们），
 // 失败的进入重试队列（与工程记忆共用后台循环），有删除成功时立即提交全量刷新。返回删除数与进入队列数；
 // 返回的错误只来自本地数据库。

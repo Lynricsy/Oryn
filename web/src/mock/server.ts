@@ -1824,6 +1824,7 @@ export class MockServer {
 				recordedFrom: createdAt,
 				oldContent: false,
 				lostKeys: 0,
+				needsConfirm: false,
 			},
 			...(mode === "snapshot"
 				? { untilSeq: opts.untilSeq, leafEntryId: opts.leafEntryId }
@@ -2281,26 +2282,29 @@ export class MockServer {
 						recordedFrom: 0,
 						oldContent: false,
 						lostKeys: 0,
+						needsConfirm: false,
 					},
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
 				};
 				const scan = this.scanShare(this.shareScope(draft).entries);
 				const hits = scan.findings.reduce((n, f) => n + f.count, 0);
-				if (hits > 0 && b.acknowledgeFindings !== true)
+				if (hits > 0 && b.reveal === true && b.ackToken !== "seen")
 					return json(
 						{
 							code: "secrets_found",
 							message: `发现 ${hits} 处疑似密钥`,
 							scan,
+							ackToken: "seen",
 						},
 						409,
 					);
 				const share = this.addShare(tid, mode, Date.now(), {
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
-					findings: hits,
+					findings: b.reveal === true ? hits : 0,
 				});
+				if (b.reveal !== true) share.protection.masked = hits;
 				return json(strip(share), 201);
 			}
 		}
@@ -2313,6 +2317,26 @@ export class MockServer {
 				items: [],
 				truncated: false,
 			});
+		}
+		const revealMatch = /^shares\/([^/]+)\/reveal$/.exec(p);
+		if (revealMatch && (m === "POST" || m === "DELETE")) {
+			const share = this.shares.get(revealMatch[1] ?? "");
+			if (!share) return json({ code: "not_found", message: "not found" }, 404);
+			const scan = this.scanShare(this.shareScope(share).entries);
+			const hits = scan.findings.reduce((n, f) => n + f.count, 0);
+			if (m === "POST" && hits > 0 && (await body()).ackToken !== "seen")
+				return json(
+					{ code: "secrets_found", message: "x", scan, ackToken: "seen" },
+					409,
+				);
+			share.findings = m === "POST" ? hits : 0;
+			share.protection = {
+				...share.protection,
+				needsConfirm: false,
+				masked: m === "POST" ? 0 : hits,
+				exposed: Math.max(share.protection.exposed, hits),
+			};
+			return json(strip(share));
 		}
 		if (p === "shares" && m === "GET")
 			return json({

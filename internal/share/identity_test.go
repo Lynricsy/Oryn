@@ -77,9 +77,9 @@ func identityJSON(t *testing.T, id apigen.PublicShareIdentity) string {
 func TestShareIdentitySnapshotAndLive(t *testing.T) {
 	e := newEnv(t)
 	e.roleThread()
-	snap, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	snap, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
-	live, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	live, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	sid, err := e.svc.PublicIdentity(e.ctx, snap.Slug)
@@ -186,7 +186,7 @@ func TestShareIdentityCandidates(t *testing.T) {
 	e.add(tid, "s1.jsonl", "u3", "rn", "message", msg("user", "three"))
 	e.leaf(tid, "u3")
 	e.roleAvatar("Cyrene", "v1")
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	id, err := e.svc.PublicIdentity(e.ctx, sh.Slug)
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestShareIdentityTemporarySwitchKeepsRole(t *testing.T) {
 	e.leaf(tid, "u2")
 	e.roleAvatar("Mare", "v1")
 	e.roleAvatar("Cyrene", "v1")
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	id, err := e.svc.PublicIdentity(e.ctx, sh.Slug)
 	require.NoError(t, err)
@@ -239,7 +239,7 @@ func TestShareIdentityTemporarySwitchKeepsRole(t *testing.T) {
 func TestShareIdentityLegacyAndMarkdown(t *testing.T) {
 	e := newEnv(t)
 	e.roleThread()
-	snap, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	snap, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	md := do(t, e.svc.PageHandler(spa()), http.MethodGet, "/s/"+snap.Slug+".md")
 	require.Equal(t, http.StatusOK, md.Code)

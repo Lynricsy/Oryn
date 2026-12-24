@@ -320,7 +320,8 @@ export class MockOwnerMemory {
 				: { lastCuratedAt: this.lastCuratedAt }),
 		};
 		if (!this.available()) return { ...base, state: "unavailable" };
-		if (!this.enabled) return { ...base, state: "disabled" };
+		if (!this.enabled)
+			return { ...base, state: "disabled", pendingTasks: 3, failedTasks: 0 };
 		if (this.flag() === "error")
 			return {
 				...base,
@@ -331,6 +332,8 @@ export class MockOwnerMemory {
 		return {
 			...base,
 			state: "ok",
+			pendingTasks: 0,
+			failedTasks: 0,
 			memoryCount: this.facts.filter((f) => f.state === "valid").length * 9,
 			documentCount:
 				this.sources.reduce((n, s) => n + s.chunks, 0) +

@@ -512,6 +512,17 @@ func (s *Service) ListCandidates(ctx context.Context) (apigen.MemoryCandidateLis
 	titles := map[string]*string{}
 	out := apigen.MemoryCandidateList{Items: make([]apigen.MemoryCandidate, 0, len(rows))}
 	for _, r := range rows {
+		// 更早入队的候选没有脱敏过；助手也读得到这个列表
+		if r.Content, err = s.ScrubText(ctx, r.Content); err != nil {
+			return apigen.MemoryCandidateList{}, err
+		}
+		if r.Context != nil {
+			c, err := s.ScrubText(ctx, *r.Context)
+			if err != nil {
+				return apigen.MemoryCandidateList{}, err
+			}
+			r.Context = &c
+		}
 		out.Items = append(out.Items, apigen.MemoryCandidate{
 			ID: r.ID, Content: r.Content, Context: r.Context, CreatedAt: r.CreatedAt,
 			SourceThreadID: r.SourceThreadID, SourceProjectID: r.SourceProjectID,
@@ -605,6 +616,10 @@ func (s *Service) writeGlobal(ctx context.Context, docID, content string, contex
 	content = strings.TrimSpace(content)
 	if content == "" || len([]rune(content)) > 4000 {
 		return apigen.MemoryDocument{}, errInvalid("内容须为 1–4000 字")
+	}
+	content, err := s.ScrubText(ctx, content)
+	if err != nil {
+		return apigen.MemoryDocument{}, err
 	}
 	c, err := s.admin(ctx)
 	if err != nil {

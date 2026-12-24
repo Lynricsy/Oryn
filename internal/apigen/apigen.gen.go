@@ -3857,6 +3857,24 @@ func (e MemoryPurpose) Valid() bool {
 	}
 }
 
+// Defines values for MemoryStatusHold.
+const (
+	MemoryHoldDisabled MemoryStatusHold = "disabled"
+	MemoryHoldSecrets  MemoryStatusHold = "secrets"
+)
+
+// Valid indicates whether the value is a known member of the MemoryStatusHold enum.
+func (e MemoryStatusHold) Valid() bool {
+	switch e {
+	case MemoryHoldDisabled:
+		return true
+	case MemoryHoldSecrets:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MemoryStatusState.
 const (
 	MemoryStateDisabled     MemoryStatusState = "disabled"
@@ -12798,11 +12816,15 @@ type CreateThreadRequestStartMode string
 
 // CreateThreadShareRequest defines model for CreateThreadShareRequest.
 type CreateThreadShareRequest struct {
-	// AcknowledgeFindings 已检查扫描命中项，仍然分享
-	AcknowledgeFindings *bool `json:"acknowledgeFindings,omitempty"`
+	// AckToken 上一次 409 返回的 `ackToken`。有清单里没有的值时再回 409，只列新增的
+	AckToken *string `json:"ackToken,omitempty"`
 
 	// Mode `snapshot` 固化创建时刻扫描过的条目集合与标题（`untilSeq` + 当时的叶子）；`live` 持续跟随当前叶子
 	Mode ShareMode `json:"mode"`
+
+	// Reveal 按原文公开主人看过清单的密钥：访客会看到原文，包括这些值之后再出现的。缺省全部遮住，不需要确认。只能由主人自己选，
+	// 协调者代建时不接受
+	Reveal *bool `json:"reveal,omitempty"`
 }
 
 // Device defines model for Device.
@@ -16872,11 +16894,21 @@ type MemoryStatus struct {
 	// Error 失败时给人看的原因
 	Error *string `json:"error,omitempty"`
 
+	// FailedTasks bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
+	FailedTasks *int64 `json:"failedTasks,omitempty"`
+
+	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+	Hold *MemoryStatusHold `json:"hold,omitempty"`
+
 	// MemoryCount bank `oryn` 的记忆数
 	MemoryCount *int64 `json:"memoryCount,omitempty"`
 
 	// PendingDeletes 删除失败等待重试的 document 数
 	PendingDeletes int `json:"pendingDeletes"`
+
+	// PendingTasks bank `oryn` 里排队的后台任务数（含暂停期间推迟的）
+	PendingTasks *int64 `json:"pendingTasks,omitempty"`
 
 	// State `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、
 	// `unreachable`（连不上或超时）、`unauthorized`（API key 不对）、`not_ready`（`/health/ready` 非 200）、
@@ -16892,6 +16924,10 @@ type MemoryStatus struct {
 	// VersionMismatch 服务端小版本与 testedMinor 不同
 	VersionMismatch bool `json:"versionMismatch"`
 }
+
+// MemoryStatusHold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+type MemoryStatusHold string
 
 // MemoryStatusState `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、
 // `unreachable`（连不上或超时）、`unauthorized`（API key 不对）、`not_ready`（`/health/ready` 非 200）、
@@ -18883,6 +18919,9 @@ type OwnerMemoryStatus struct {
 	DocumentCount *int64  `json:"documentCount,omitempty"`
 	Error         *string `json:"error,omitempty"`
 
+	// FailedTasks bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除
+	FailedTasks *int64 `json:"failedTasks,omitempty"`
+
 	// FailingSources 写入失败、等待重试的来源数
 	FailingSources int    `json:"failingSources"`
 	LastCuratedAt  *int64 `json:"lastCuratedAt,omitempty"`
@@ -18892,6 +18931,9 @@ type OwnerMemoryStatus struct {
 
 	// PendingExplicit 待确认的明确记忆数
 	PendingExplicit int `json:"pendingExplicit"`
+
+	// PendingTasks bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发
+	PendingTasks *int64 `json:"pendingTasks,omitempty"`
 
 	// State `unavailable`（M16 记忆未启用或未配置）、`disabled`（助手记忆关闭）、`ok`、`error`（连不上 Hindsight 等，见 error）。
 	State     OwnerMemoryStatusState `json:"state"`
@@ -21193,6 +21235,12 @@ type ResearchTopicPatch struct {
 // ResearchTopicPatchState defines model for ResearchTopicPatch.State.
 type ResearchTopicPatchState string
 
+// RevealShareRequest defines model for RevealShareRequest.
+type RevealShareRequest struct {
+	// AckToken 上一次 409 返回的 `ackToken`；缺省先回清单
+	AckToken *string `json:"ackToken,omitempty"`
+}
+
 // RoleIdentity defines model for RoleIdentity.
 type RoleIdentity struct {
 	AvatarIcon  *string `json:"avatarIcon,omitempty"`
@@ -22246,8 +22294,12 @@ type ShareProtection struct {
 	// LostKeys 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来
 	LostKeys int `json:"lostKeys"`
 
-	// Masked 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的）
+	// Masked 匿名端现在看到的内容里被遮住的处数（不含主人选择按原文公开的）
 	Masked int `json:"masked"`
+
+	// NeedsConfirm 升级前建的分享，当时确认过命中仍然公开，但没有记下是哪些值：现在先全部遮住。要恢复按原文公开，经
+	// `POST shares/{id}/reveal` 重新看清单确认
+	NeedsConfirm bool `json:"needsConfirm"`
 
 	// OldContent 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过
 	OldContent bool `json:"oldContent"`
@@ -22304,9 +22356,11 @@ type ShareScan struct {
 
 // ShareScanConflict 分享、导出或发布时的 409 体：扫描有命中且未确认
 type ShareScanConflict struct {
-	Code    ShareScanConflictCode `json:"code"`
-	Message string                `json:"message"`
-	Scan    ShareScan             `json:"scan"`
+	// AckToken 仅线程分享：标明这份清单（及之前看过的）里有哪些值，不含密钥原文；确认时带回
+	AckToken *string               `json:"ackToken,omitempty"`
+	Code     ShareScanConflictCode `json:"code"`
+	Message  string                `json:"message"`
+	Scan     ShareScan             `json:"scan"`
 }
 
 // ShareScanConflictCode defines model for ShareScanConflictCode.
@@ -23144,9 +23198,11 @@ type ThreadExecutorRunnerWorktree struct {
 
 // ThreadExportConflict defines model for ThreadExportConflict.
 type ThreadExportConflict struct {
-	Code    ShareScanConflictCode `json:"code"`
-	Message string                `json:"message"`
-	Scan    ShareScan             `json:"scan"`
+	// AckToken 仅线程分享：标明这份清单（及之前看过的）里有哪些值，不含密钥原文；确认时带回
+	AckToken *string               `json:"ackToken,omitempty"`
+	Code     ShareScanConflictCode `json:"code"`
+	Message  string                `json:"message"`
+	Scan     ShareScan             `json:"scan"`
 
 	// ScanToken 本次导出的不透明确认指纹，重试时原样传给 ackToken
 	ScanToken string `json:"scanToken"`
@@ -23293,7 +23349,7 @@ type ThreadShare struct {
 	// CreatedAt UTC 毫秒时间戳
 	CreatedAt TimestampMs `json:"createdAt"`
 
-	// Findings 创建时确认过的密钥扫描命中数
+	// Findings 主人看过清单、选择按原文公开的命中处数；0 = 密钥全部遮住
 	Findings int `json:"findings"`
 
 	// ID `shr_<ulid>`
@@ -27462,6 +27518,9 @@ type PutSelectionActionsJSONRequestBody = SelectionActions
 
 // PutUserIdentityJSONRequestBody defines body for PutUserIdentity for application/json ContentType.
 type PutUserIdentityJSONRequestBody = AvatarIdentity
+
+// RevealShareJSONRequestBody defines body for RevealShare for application/json ContentType.
+type RevealShareJSONRequestBody = RevealShareRequest
 
 // CreateSpaceJSONRequestBody defines body for CreateSpace for application/json ContentType.
 type CreateSpaceJSONRequestBody = SpaceCreate
@@ -32643,6 +32702,12 @@ type ServerInterface interface {
 	// GetShareProtection 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
 	// (GET /api/v1/shares/{id}/protection)
 	GetShareProtection(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// RemaskShare 改回遮住全部密钥
+	// (DELETE /api/v1/shares/{id}/reveal)
+	RemaskShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// RevealShare 让已有的分享按原文公开看过的密钥
+	// (POST /api/v1/shares/{id}/reveal)
+	RevealShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
 	// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
 	// (GET /api/v1/slash-commands)
 	ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams)
@@ -36210,6 +36275,18 @@ func (_ Unimplemented) RevokeShare(w http.ResponseWriter, r *http.Request, id Sh
 // GetShareProtection 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
 // (GET /api/v1/shares/{id}/protection)
 func (_ Unimplemented) GetShareProtection(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemaskShare 改回遮住全部密钥
+// (DELETE /api/v1/shares/{id}/reveal)
+func (_ Unimplemented) RemaskShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevealShare 让已有的分享按原文公开看过的密钥
+// (POST /api/v1/shares/{id}/reveal)
+func (_ Unimplemented) RevealShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -52118,6 +52195,58 @@ func (siw *ServerInterfaceWrapper) GetShareProtection(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// RemaskShare operation middleware
+func (siw *ServerInterfaceWrapper) RemaskShare(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ShareIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemaskShare(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevealShare operation middleware
+func (siw *ServerInterfaceWrapper) RevealShare(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ShareIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevealShare(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSlashCommands operation middleware
 func (siw *ServerInterfaceWrapper) ListSlashCommands(w http.ResponseWriter, r *http.Request) {
 
@@ -56922,6 +57051,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/shares/{id}", wrapper.RevokeShare)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/shares/{id}/reveal", wrapper.RemaskShare)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/shares/{id}/reveal", wrapper.RevealShare)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/shares/{id}/protection", wrapper.GetShareProtection)

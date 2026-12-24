@@ -1,6 +1,12 @@
 /** 密钥检查情况：现在遮住的、曾经公开的、访问记录分开写；没有记录与认不出的旧密钥都不说成「没有问题」。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ThreadShare } from "../../api/share-queries";
 import i18n from "../../i18n";
@@ -12,6 +18,7 @@ const T = (k: string, o: Record<string, unknown> = {}) =>
 function view(
 	p: Partial<ThreadShare["protection"]>,
 	props: Partial<Parameters<typeof ShareProtection>[0]> = {},
+	rest: Partial<ThreadShare> = {},
 ) {
 	const share: ThreadShare = {
 		id: "shr_1",
@@ -29,8 +36,10 @@ function view(
 			recordedFrom: 1_000,
 			oldContent: false,
 			lostKeys: 0,
+			needsConfirm: false,
 			...p,
 		},
+		...rest,
 	};
 	render(
 		<QueryClientProvider client={new QueryClient()}>
@@ -105,4 +114,55 @@ it("展开后逐项列出位置与种类，可以定位", async () => {
 		}),
 	);
 	expect(onLocate).toHaveBeenCalledWith(expect.objectContaining({ seq: 7 }));
+});
+
+it("升级后先遮住了的旧分享：说明原因，看过清单后恢复；已公开原文的可以改回遮住", async () => {
+	const calls: [string, unknown][] = [];
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(async (input: Request) => {
+			const body = input.method === "POST" ? await input.json() : null;
+			calls.push([`${input.method} ${new URL(input.url).pathname}`, body]);
+			if (input.method === "POST" && !body.ackToken)
+				return Response.json(
+					{
+						code: "secrets_found",
+						message: "x",
+						ackToken: "t1",
+						scan: {
+							findings: [
+								{
+									rule: "github_token",
+									seq: 2,
+									entryId: "e2",
+									preview: "ghp_…f6",
+									count: 1,
+								},
+							],
+							scanned: 3,
+							truncated: false,
+						},
+					},
+					{ status: 409 },
+				);
+			return Response.json({ id: "shr_1" });
+		}),
+	);
+	const R = (k: string, o = {}) => i18n.t(`share.reveal.${k}` as never, o);
+	const click = (name: string) =>
+		fireEvent.click(screen.getByRole("button", { name }));
+	view({ needsConfirm: true });
+	expect(screen.getByText(R("old"))).toBeInTheDocument();
+	click(R("review"));
+	expect(await screen.findByText("ghp_…f6")).toBeInTheDocument();
+	click(R("confirm"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls.map((c) => c[1])).toEqual([{}, { ackToken: "t1" }]);
+
+	cleanup();
+	view({}, {}, { findings: 2 });
+	expect(screen.getByText(R("active", { n: 2 }))).toBeInTheDocument();
+	expect(screen.queryByText(T("clean"))).toBeNull();
+	click(R("remask"));
+	await waitFor(() => expect(calls[2]?.[0]).toMatch(/^DELETE .*\/reveal$/));
 });

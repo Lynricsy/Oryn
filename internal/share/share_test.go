@@ -290,9 +290,9 @@ func (e *env) branchy() {
 func TestScopeSnapshotAndLive(t *testing.T) {
 	e := newEnv(t)
 	e.branchy()
-	snap, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	snap, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
-	live, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	live, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	want := []string{"u1", "a1", "cm", "hk", "lb", "u3", "a3"}
@@ -343,7 +343,7 @@ func TestCreateScan(t *testing.T) {
 	e.add(tid, "s1.jsonl", "a5", "u5", "message", msg("assistant", "here: sk-test-abcdefghijklmnopqrstuvwx0123 and sk-test-abcdefghijklmnopqrstuvwx9999"))
 	e.leaf(tid, "a5")
 
-	_, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	_, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true})
 	require.ErrorIs(t, err, share.ErrSecretsFound)
 	var se *share.ScanError
 	require.ErrorAs(t, err, &se)
@@ -371,9 +371,9 @@ func TestCreateScan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n)
 
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, true)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true, AckToken: &se.Token})
 	require.NoError(t, err)
-	assert.Equal(t, 2, sh.Findings)
+	assert.Equal(t, 3, sh.Findings)
 	assert.Regexp(t, `^[0-9a-f]{32}$`, sh.Slug)
 	assert.Regexp(t, `^shr_[0-9A-Z]{26}$`, sh.ID)
 	assert.Equal(t, "https://oryn.example.com/s/"+sh.Slug, sh.URL)
@@ -384,11 +384,11 @@ func TestCreateScan(t *testing.T) {
 	assert.Equal(t, row.LastSeq, *sh.UntilSeq, "快照的 until_seq 等于创建时的 last_seq")
 	dbRow, err := e.st.Q.GetThreadShare(e.ctx, sh.ID)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, dbRow.Findings)
+	assert.EqualValues(t, 3, dbRow.Findings)
 	assert.Equal(t, "a5", *dbRow.LeafEntryID)
 	assert.Equal(t, 1, e.th.publishCount(tid), "创建后推送 index.patch")
 
-	lv, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, true)
+	lv, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	assert.Nil(t, lv.UntilSeq)
 	dbLive, err := e.st.Q.GetThreadShare(e.ctx, lv.ID)
@@ -396,11 +396,11 @@ func TestCreateScan(t *testing.T) {
 	assert.Nil(t, dbLive.UntilSeq)
 	assert.Nil(t, dbLive.LeafEntryID)
 
-	_, err = e.svc.Create(e.ctx, tid, "forever", true)
+	_, err = e.svc.Create(e.ctx, tid, share.CreateParams{Mode: "forever"})
 	var shErr *share.Error
 	require.ErrorAs(t, err, &shErr)
 	assert.Equal(t, http.StatusBadRequest, shErr.Status)
-	_, err = e.svc.Create(e.ctx, "T-nope", apigen.ShareModeLive, true)
+	_, err = e.svc.Create(e.ctx, "T-nope", share.CreateParams{Mode: apigen.ShareModeLive})
 	assert.ErrorIs(t, err, share.ErrNotFound)
 }
 
@@ -414,18 +414,29 @@ func TestCreateLimitAndTruncation(t *testing.T) {
 		parent = id
 	}
 	e.leaf(tid, parent)
-	_, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	_, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true})
 	var se *share.ScanError
 	require.ErrorAs(t, err, &se)
 	assert.Len(t, se.Scan.Findings, share.MaxFindings)
 	assert.True(t, se.Scan.Truncated)
 	assert.Equal(t, 210, se.Scan.Scanned)
+	// 没列出来的不算看过：确认后接着列剩下的，全部看完才建
+	_, err = e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true, AckToken: &se.Token})
+	var rest *share.ScanError
+	require.ErrorAs(t, err, &rest)
+	assert.Len(t, rest.Scan.Findings, 10)
+	assert.False(t, rest.Scan.Truncated)
+	full, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true, AckToken: &rest.Token})
+	require.NoError(t, err)
+	assert.Equal(t, 210, full.Findings)
+	require.NoError(t, e.svc.Revoke(e.ctx, full.ID))
+	e.hub.closed = nil
 
 	for range share.MaxSharesPerThread {
-		_, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, true)
+		_, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 		require.NoError(t, err)
 	}
-	_, err = e.svc.Create(e.ctx, tid, apigen.ShareModeLive, true)
+	_, err = e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	var shErr *share.Error
 	require.ErrorAs(t, err, &shErr, "第 21 个被拒")
 	assert.Equal(t, http.StatusConflict, shErr.Status)
@@ -436,7 +447,7 @@ func TestCreateLimitAndTruncation(t *testing.T) {
 	require.Len(t, list, share.MaxSharesPerThread)
 	require.NoError(t, e.svc.Revoke(e.ctx, list[0].ID))
 	assert.Equal(t, []string{list[0].ID}, e.hub.closed)
-	_, err = e.svc.Create(e.ctx, tid, apigen.ShareModeLive, true)
+	_, err = e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err, "撤销后名额释放")
 	assert.ErrorIs(t, e.svc.Revoke(e.ctx, list[0].ID), share.ErrNotFound, "重复撤销 404")
 	assert.ErrorIs(t, e.svc.Revoke(e.ctx, "shr_nope"), share.ErrNotFound)
@@ -470,7 +481,7 @@ func TestPublicSurface(t *testing.T) {
 	att1, err := e.att.Upload(e.ctx, "before.txt", tid, strings.NewReader("before"))
 	require.NoError(t, err)
 	e.now = time.UnixMilli(att1.CreatedAt)
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	att2, err := e.att.Upload(e.ctx, "after.txt", tid, strings.NewReader("after"))
 	require.NoError(t, err)
@@ -524,7 +535,7 @@ func TestPublicSurface(t *testing.T) {
 	assert.ErrorIs(t, err, share.ErrNotFound)
 
 	// 线程删除：分享随外键消失
-	sh2, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh2, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	_, err = e.st.Q.DeleteThread(e.ctx, tid)
 	require.NoError(t, err)
@@ -536,7 +547,7 @@ func TestOverview(t *testing.T) {
 	e := newEnv(t)
 	e.thread(tid, "T", nil)
 	e.add(tid, "s1.jsonl", "u1", "", "message", msg("user", "hi"))
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	a, err := e.att.Upload(e.ctx, "x.txt", tid, strings.NewReader("x"))
 	require.NoError(t, err)
@@ -591,7 +602,7 @@ func TestPages(t *testing.T) {
 		"content": []any{map[string]any{"type": "text", "text": "total 0\n```weird```"}}}})
 	e.add(tid, "s1.jsonl", "a2", "r1", "message", msg("assistant", "All good."))
 	e.leaf(tid, "a2")
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	h := e.svc.PageHandler(spa())
 
@@ -810,7 +821,7 @@ func TestPublicBlobFollowsSanitizedPayload(t *testing.T) {
 		e.blobFile(sha(c))
 	}
 	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
-		sh, err := e.svc.Create(e.ctx, tid, mode, false)
+		sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: mode})
 		require.NoError(t, err)
 		_, f, err := e.svc.PublicBlob(e.ctx, sh.Slug, sha('a'))
 		require.NoError(t, err, "可见条目引用的图片照常放行（%s）", mode)
@@ -842,7 +853,7 @@ func TestScanTitleAndAttachmentNames(t *testing.T) {
 	e.add(tid, "s1.jsonl", "a1", "cm", "message", msg("assistant", "ok"))
 	e.leaf(tid, "a1")
 
-	_, err = e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	_, err = e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true})
 	var se *share.ScanError
 	require.ErrorAs(t, err, &se)
 	type hit struct {
@@ -860,7 +871,7 @@ func TestScanTitleAndAttachmentNames(t *testing.T) {
 	}, got, "标题与被引用的附件名命中；未公开附件的名字不扫也不出")
 	assert.Equal(t, 3, se.Scan.Scanned)
 
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, true)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot, Reveal: true, AckToken: &se.Token})
 	require.NoError(t, err)
 	assert.Equal(t, 2, sh.Findings)
 	ps, err := e.svc.PublicShare(e.ctx, sh.Slug)
@@ -886,7 +897,7 @@ func TestSnapshotFrozenAfterRewrite(t *testing.T) {
 	// 被回退的旁支（创建时不在分支上、没被扫描），在文件里排在最后
 	e.add(tid, "s1.jsonl", "x1", "a1", "message", msg("user", "side sk-sidesidesidesideside1234"))
 	e.leaf(tid, "u2")
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err, "旁支不在扫描范围内")
 	want := []string{"u1", "a1", "u2"}
 	require.Equal(t, want, ids(e.allEntries(sh.Slug, 500)))
@@ -935,7 +946,7 @@ func TestPublicEntriesRedactDraftEdits(t *testing.T) {
 	e.add(tid, "s1.jsonl", "u1", "a0", "message", msg("user", edited))
 	e.leaf(tid, "u1")
 	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
-		sh, err := e.svc.Create(e.ctx, tid, mode, false)
+		sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: mode})
 		require.NoError(t, err)
 		got := e.allEntries(sh.Slug, 500)
 		require.Equal(t, []string{"a0", "u1"}, ids(got))
@@ -966,7 +977,7 @@ func TestPublicEntriesRedactAgentCrashStderr(t *testing.T) {
 	})
 	e.leaf(tid, "c1")
 	for _, mode := range []apigen.ShareMode{apigen.ShareModeSnapshot, apigen.ShareModeLive} {
-		sh, err := e.svc.Create(e.ctx, tid, mode, false)
+		sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: mode})
 		require.NoError(t, err)
 		got := e.allEntries(sh.Slug, 500)
 		require.Equal(t, []string{"u1", "c1"}, ids(got))
@@ -993,7 +1004,7 @@ func TestPublicStopNoticeHidesReason(t *testing.T) {
 	e.add(tid, "s1.jsonl", "u1", "", "message", msg("user", "build it"))
 	e.add(tid, "s1.jsonl", "c1", "u1", "custom_message", notice)
 	e.leaf(tid, "c1")
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	got := e.allEntries(sh.Slug, 500)
 	require.Equal(t, []string{"u1", "c1"}, ids(got))

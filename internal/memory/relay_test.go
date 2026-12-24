@@ -170,6 +170,8 @@ type relayEnv struct {
 	up    *fakeUpstream
 	gw    *fakeGateway
 	token string
+	cfg   memory.Config
+	known *fakeKnown
 }
 
 // newRelayEnv 建一个带真实路由解析（models.yml 判定上游协议）的记忆服务，对话请求交给假 Core 网关，并生成 `.env`
@@ -202,11 +204,14 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	routes := relayroute.New(home, vault)
 	gw := &fakeGateway{}
 	now := time.Unix(1_800_000_000, 0)
-	svc := memory.New(memory.Config{
+	known := newFakeKnown()
+	cfg := memory.Config{
 		Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return now },
-		Family: routes.Family, Gateway: gw.do, HTTP: client,
-	})
-	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw}
+		Family: routes.Family, Gateway: gw.do, HTTP: client, Secrets: known,
+	}
+	svc := memory.New(cfg)
+	e := &relayEnv{st: st, box: box, svc: svc, h: svc.RelayHandler(), up: up, gw: gw, cfg: cfg, known: known}
+	e.enable(t, true)
 	e.selectModel(t, "default", "oai", "gpt-real-1")
 	e.selectModel(t, "reflect", "claude", "claude-real")
 	e.selectModel(t, "consolidation", "gem", "gemini-real")
@@ -220,6 +225,14 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	}
 	e.token = envValue(t, out.Content, "HINDSIGHT_API_LLM_API_KEY")
 	return e
+}
+
+// enable 拨动记忆总开关。
+func (e *relayEnv) enable(t *testing.T, on bool) {
+	t.Helper()
+	u := "http://127.0.0.1:8888"
+	_, err := e.svc.PutSettings(context.Background(), apigen.MemorySettingsUpdate{Enabled: on, HindsightURL: &u})
+	require.NoError(t, err)
 }
 
 func (e *relayEnv) selectModel(t *testing.T, purpose, provider, model string) {
