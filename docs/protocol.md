@@ -1737,6 +1737,20 @@ provider 的回答写在任务错误文本里，格式 `<代码>: <原因>: <说
 - `JobResult.rescue{container, until}` → `Orb.rescue`：机器是从损坏（`dead`）的容器里救回来的，原容器改名保留到 `until`。
 - 没有 `mustExist` 字段（旧控制面）时，provider 按自己的记录判断：记过的、有容器的按必须已存在；没有记录、但 orb id 里的时间早于 provider 开始记录的，报 `orb_unavailable: not_recorded`，不新建；其余才是首次创建。
 
+#### 在新环境继续（`kind = renew`）
+
+`Orb.missing` 存在的 orb（丢失与暂时查不到都可以）可以由主人点一次换到新环境：`POST orbs/{id}/renew`。它是一次搬迁，阶段为 `create_orb → import → probe → rebind → done`，控制面重启后续作；重复请求加入同一次。
+
+1. **停止等待原来的机器**：查不到的 orb 进入 `failed` 并记 `lost_at`，还没交给 provider 的 `spawn` 作废。之后 provider 才找到它的，立即停下，不启动 agent。此刻机器恰好回来了 → 失败码 `found`，线程留在原处。
+2. **建新 orb**：沿用原来的 provider 与类型；原 provider 离线或它的 Docker 连不上时换一个在线的。重新克隆仓库、跑 setup，停在 resume 之前。
+3. **写回对话**：控制面从 `entries` 按文件、按 `seq` 写出每行原文，经 `PUT /workspace/sessions`（hello 特性 `session-restore`，没有 → `orbd_outdated`）交给 orbd；会话引用的图片从控制面的副本补齐。orbd 收完整个流才替换会话目录，并在主会话末尾追加：没有结果的工具调用各一条出错的 `toolResult`，再一条 `custom_message`（`customType = oryn-environment-renewed`），告诉模型以前的文件不在这里。
+4. **探测与改绑**：真实打开一次会话后改绑全部线程；复制游标设为写回的长度并标为待核对，追加的说明随后照常同步，旧记录不重复入库。
+
+任何一步失败都删掉新 orb，线程、对话与等着的消息不动，可以再试；不会带着空记忆启动 agent。
+
+**原来的 orb 一直保留**：改绑的同一事务把 `swap_ops.retain_until` 写成「没有期限」，自动清理一律跳过，只有主人删除才删；`Orb.kept{threadIds, since, diskUsedMB?}` 给出它属于哪些线程、占多大。回滚时换走的那台已经不见了，或被换走的那台身后还留着更早的旧 orb，也按这条保留。可用 `POST orbs/{id}/resume` 重新查找；找到后线程仍在新环境，旧 orb 只用来取文件。
+
+
 ### orb link（C2）
 
 - `LinkCtlSetupRepo.update?: boolean`：工作目录已有检出时 `git fetch [--depth 1] origin <分支或 HEAD>`，HEAD 与 `FETCH_HEAD` 不同则前进（非浅克隆先 `merge --ff-only`，失败或浅克隆 `reset --hard`）、删掉 `setup.done` 标记，于是 setup 脚本增量重跑。fetch 失败只记日志、沿用现有检出，不让 orb 失败。控制面只在 hello 的 `features` 含 `repo-update` 时置位，且只用于 agent 从未运行过的 orb：来自项目快照、尚未 ready 过的新 orb，或刚被认领的预热池 orb。
@@ -1868,6 +1882,7 @@ snapshots:
 |`POST /api/v1/orbs/{id}/swap`|`swapOrb`|`OrbSwapRequest{type, provider?}`|202 `OrbSwap`（`stage = quiesce`）|
 |`DELETE /api/v1/orbs/{id}/swap`|`cancelOrbSwap`|—|200 `OrbSwap`（`stage = cancelled`）|
 |`POST /api/v1/orbs/{id}/swap/rollback`|`rollbackOrbSwap`|—|202 `OrbSwap`（`kind = rollback`、`stage = quiesce`）|
+|`POST /api/v1/orbs/{id}/renew`|`renewOrb`|—|202 `OrbSwap`（`kind = renew`、`stage = create_orb`）；见「在新环境继续」|
 
 - **受理校验**（`swapOrb`）：
   - 来源必须是普通 orb：runner、box、助手的电脑、协调宿主、沙箱、预热池 / 预构建 orb，以及 `requested`、`deleting`、`deleted` 状态 → 400 `swap_unsupported`；没有线程或有非 `work` 线程同样 400 `swap_unsupported`。
