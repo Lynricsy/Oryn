@@ -223,3 +223,86 @@ DELETE FROM memory_stale_models WHERE memory_stale_models.model_id = @model_id A
 -- The model itself was deleted (project purge): regardless of token.
 -- name: DeleteMemoryStaleModel :exec
 DELETE FROM memory_stale_models WHERE model_id = @model_id;
+
+-- ---------- cuts ----------
+
+-- name: GetMemoryCut :one
+SELECT * FROM memory_cuts WHERE thread_id = @thread_id AND scope = @scope;
+
+-- Replaces the thread's earlier cut together with the messages read since it.
+-- name: DeleteMemoryCut :exec
+DELETE FROM memory_cuts WHERE thread_id = @thread_id AND scope = @scope;
+
+-- name: InsertMemoryCut :exec
+INSERT INTO memory_cuts (id, thread_id, scope, held, by, created_at)
+SELECT @id, t.id, @scope,
+    (SELECT json_group_array(s.key) FROM thread_sends s WHERE s.thread_id = t.id AND s.state NOT IN ('done', 'returned')),
+    @by, @created_at
+FROM threads t WHERE t.id = @thread_id;
+
+-- A message reached the agent. Only counts for cuts made before it was accepted.
+-- name: OpenMemoryCuts :exec
+INSERT INTO memory_cut_opens (cut_id, msg_at, anchor)
+SELECT c.id, @msg_at, @anchor FROM memory_cuts c
+WHERE c.thread_id = @thread_id AND NOT EXISTS (
+    SELECT 1 FROM memory_cuts AS x, json_each(x.held) AS v WHERE x.id = c.id AND v.value = CAST(@key AS TEXT))
+ON CONFLICT DO NOTHING;
+
+-- name: ListMemoryCutOpens :many
+SELECT * FROM memory_cut_opens WHERE cut_id = @cut_id ORDER BY seq, msg_at;
+
+-- name: FindMemoryCutEntry :one
+SELECT e.seq, COALESCE(e.ts, 0) AS ts FROM entries e
+WHERE e.thread_id = @thread_id AND e.seq > @anchor AND e.type = 'message' AND instr(e.file, '/') = 0
+  AND json_extract(e.payload, '$.message.role') = 'user' AND json_extract(e.payload, '$.message.timestamp') = CAST(@msg_at AS INTEGER)
+ORDER BY e.seq DESC LIMIT 1;
+
+-- name: ResolveMemoryCutOpen :exec
+UPDATE memory_cut_opens SET seq = @seq, at = @at WHERE cut_id = @cut_id AND msg_at = @msg_at;
+
+-- Accepted after the cut and written to the agent, not known to have been read.
+-- name: MemoryCutPending :one
+SELECT EXISTS (
+    SELECT 1 FROM thread_sends s JOIN memory_cuts c ON c.thread_id = s.thread_id
+    WHERE c.id = @cut_id AND s.state IN ('written', 'accepted') AND NOT EXISTS (
+        SELECT 1 FROM memory_cuts AS x, json_each(x.held) AS v WHERE x.id = c.id AND v.value = s.key)
+);
+
+-- Messages after the cut that call a memory tool. A sub-agent's file is not in order with the main one, so all of it must be newer.
+-- name: ListMemoryToolCalls :many
+SELECT e.payload FROM entries e
+WHERE e.thread_id = @thread_id AND e.seq > @seq AND e.type = 'message'
+  AND (instr(e.payload, 'retain') > 0 OR instr(e.payload, 'learn') > 0)
+  AND (instr(e.file, '/') = 0 OR NOT EXISTS (
+    SELECT 1 FROM entries f WHERE f.thread_id = e.thread_id AND f.file = e.file AND (f.seq < @seq OR f.ts <= @at)))
+ORDER BY e.seq DESC;
+
+-- name: CopyMemoryCut :exec
+INSERT INTO memory_cuts (id, thread_id, scope, held, by, created_at)
+SELECT @id, CAST(@fork AS TEXT), 'agent', '[]', 'fork', c.created_at FROM memory_cuts c WHERE c.thread_id = @source AND c.scope = 'agent';
+
+-- name: CopyMemoryCutOpens :exec
+INSERT INTO memory_cut_opens (cut_id, msg_at, anchor)
+SELECT CAST(@id AS TEXT), o.msg_at, 0 FROM memory_cut_opens o JOIN memory_cuts c ON c.id = o.cut_id
+WHERE c.thread_id = @source AND c.scope = 'agent' AND EXISTS (SELECT 1 FROM memory_cuts n WHERE n.id = @id);
+
+-- Every fork of the thread, forks of forks included, with how many documents it wrote.
+-- name: ListMemoryForks :many
+WITH RECURSIVE f(id) AS (
+    SELECT t.id FROM threads t WHERE t.parent_thread_id = @thread_id AND t.forked_from_entry_id IS NOT NULL
+    UNION SELECT t.id FROM threads t JOIN f ON t.parent_thread_id = f.id WHERE t.forked_from_entry_id IS NOT NULL
+)
+SELECT t.id, t.title, (SELECT COUNT(*) FROM memory_documents d WHERE d.thread_id = t.id) AS docs
+FROM f JOIN threads t ON t.id = f.id ORDER BY t.created_at, t.id;
+
+-- name: DeleteMemoryCandidatesByThread :exec
+DELETE FROM memory_candidates WHERE source_thread_id = @thread_id;
+
+-- name: InsertMemoryDeletedFact :exec
+INSERT INTO memory_deleted_facts (document_id, created_at) VALUES (@document_id, @created_at) ON CONFLICT DO NOTHING;
+
+-- name: IsMemoryFactDeleted :one
+SELECT EXISTS (SELECT 1 FROM memory_deleted_facts WHERE document_id = @document_id);
+
+-- name: MemoryToolCallBefore :one
+SELECT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = @thread_id AND e.seq < @seq AND e.type = 'message' AND instr(e.payload, CAST(@call AS TEXT)) > 0);

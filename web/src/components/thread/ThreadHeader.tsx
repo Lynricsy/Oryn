@@ -48,6 +48,7 @@ import { Icon } from "../ui/icons";
 import { OrbBead } from "../ui/OrbBead";
 import { IconButton, Menu, type MenuItem } from "../ui/primitives";
 import { useArchiveThread } from "./ArchiveDialog";
+import { forgetThreadMemory } from "./forget-memory";
 
 /** 页头背后渐进模糊纱的高度（px）：48px 页头 + 16px 渐隐，模糊在页头下沿之后 16px 内减到 0；转录顶部留白取同一个值。 */
 export const HEADER_VEIL = 64;
@@ -537,6 +538,16 @@ export function useThreadActions(threadId: string): {
 			label: t("thread.debug"),
 			onSelect: () => uiStore.getState().open({ kind: "debug" }),
 		},
+		...(thread && !isCoordinatorThread(thread)
+			? [
+					{
+						key: "forgetMemory",
+						icon: "brain" as const,
+						label: t("thread.forgetMemory.menu"),
+						onSelect: act(() => forgetThreadMemory(threadId)),
+					},
+				]
+			: []),
 		{
 			key: "delete",
 			icon: "trash",

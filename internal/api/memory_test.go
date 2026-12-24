@@ -34,7 +34,7 @@ func newMemoryEnv(t *testing.T) (*h2Env, *[]string) {
 	cfg := config.DefaultOrynd()
 	cfg.PublicURL, cfg.DataDir = h2PublicURL, dir
 	restarts := &[]string{}
-	svc := memory.New(memory.Config{Q: st.Q, Box: box, PublicURL: h2PublicURL, Restart: func(_ context.Context, p *string) {
+	svc := memory.New(memory.Config{Q: st.Q, Tx: st.Tx, Box: box, PublicURL: h2PublicURL, Restart: func(_ context.Context, p *string) {
 		if p == nil {
 			*restarts = append(*restarts, "*")
 			return

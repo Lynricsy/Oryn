@@ -44,6 +44,10 @@ func (s *Service) Sources(ctx context.Context, p apigen.ListOwnerMemorySourcesPa
 // 来源的门内完成：等门的写入拿到门后看到版本已是当前的，就不会把旧内容写回。进度里另记遗忘水位（线程已分配的
 // 最大 seq 之后）：之后有新消息时只写水位之后的条目，遗忘前的原文不会随新消息整条写回。
 func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
+	// 先记下分界：没写过、Hindsight 停着、开关关着时，之后也不会把旧内容写进去
+	if err := s.cfg.Memory.CutOwner(ctx, threadID); err != nil {
+		return apigen.MemoryForgetResult{}, err
+	}
 	src, err := s.cfg.Q.GetOwnerMemorySource(ctx, threadID)
 	if errors.Is(err, errNoRows) {
 		return apigen.MemoryForgetResult{}, errNotFound("这个对话或线程没有写入助手记忆")

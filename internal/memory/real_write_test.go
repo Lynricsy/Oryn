@@ -58,7 +58,7 @@ func chatModel(t *testing.T, fact string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		delta, finish := map[string]any{"role": "assistant", "content": "记下了，PLAINREPLY 服务跑在 web-02。"}, "stop"
-		if bytes.Contains(body, []byte(`"name":"bash"`)) && !bytes.Contains(body, []byte(`"role":"tool"`)) {
+		if bytes.Contains(body, []byte(`"name":"bash"`)) && bytes.LastIndex(body, []byte(`"role":"tool"`)) <= bytes.LastIndex(body, []byte(`"role":"user"`)) {
 			items, _ := json.Marshal(map[string]any{"items": []any{map[string]any{"content": fact}}})
 			args, _ := json.Marshal(map[string]any{"command": "retain -j - <<'E_O_F'\n" + string(items) + "\nE_O_F", "i": "记下"})
 			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "c1", "type": "function",

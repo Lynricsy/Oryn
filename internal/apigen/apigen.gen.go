@@ -16671,6 +16671,22 @@ type MemoryExportState string
 // MemoryFamily 协议类型：上游模型的协议，或 Hindsight .env 里写的 provider（新生成的 `.env` 恒为 `openai` = OpenAI 兼容）
 type MemoryFamily string
 
+// MemoryForgetFork defines model for MemoryForgetFork.
+type MemoryForgetFork struct {
+	Documents int    `json:"documents"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+}
+
+// MemoryForgetPreview defines model for MemoryForgetPreview.
+type MemoryForgetPreview struct {
+	// Documents 该线程写入的 document 数
+	Documents int `json:"documents"`
+
+	// Forks 从它复制出去、已有自己记忆的线程：不会跟着删，要另外忘掉
+	Forks []MemoryForgetFork `json:"forks"`
+}
+
 // MemoryForgetResult defines model for MemoryForgetResult.
 type MemoryForgetResult struct {
 	Deleted int `json:"deleted"`
@@ -31874,7 +31890,10 @@ type ServerInterface interface {
 	// GetMemoryStatus Hindsight 的连接状态、版本与记忆数（实时探测，最多 10 秒）
 	// (GET /api/v1/memory/status)
 	GetMemoryStatus(w http.ResponseWriter, r *http.Request)
-	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+	// GetMemoryForgetPreview 忘掉线程之前看会删多少条、哪些复制出去的线程不会跟着删
+	// (GET /api/v1/memory/threads/{id}/forget)
+	GetMemoryForgetPreview(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document，之后只写忘掉之后的新消息
 	// (POST /api/v1/memory/threads/{id}/forget)
 	ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
@@ -34685,7 +34704,13 @@ func (_ Unimplemented) GetMemoryStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+// GetMemoryForgetPreview 忘掉线程之前看会删多少条、哪些复制出去的线程不会跟着删
+// (GET /api/v1/memory/threads/{id}/forget)
+func (_ Unimplemented) GetMemoryForgetPreview(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document，之后只写忘掉之后的新消息
 // (POST /api/v1/memory/threads/{id}/forget)
 func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -44053,6 +44078,32 @@ func (siw *ServerInterfaceWrapper) GetMemoryStatus(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMemoryStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMemoryForgetPreview operation middleware
+func (siw *ServerInterfaceWrapper) GetMemoryForgetPreview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMemoryForgetPreview(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -57764,6 +57815,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/memory/search", wrapper.SearchMemory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/memory/threads/{id}/forget", wrapper.GetMemoryForgetPreview)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/memory/threads/{id}/forget", wrapper.ForgetMemoryThread)

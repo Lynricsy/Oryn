@@ -340,6 +340,7 @@ func (s *Service) noteSendTakenLocked(t *thread, line []byte) {
 	shas := userTextShas(line)
 	for _, r := range t.sends {
 		if (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc && slices.Contains(shas, r.sha) {
+			s.openMemoryLocked(t, r, line)
 			s.closeSendLocked(t, r, sendDone)
 			if !r.inFlight { // 应答丢了、还没再写一次：不会再有应答，由它答复等着的重发
 				t.keys.finish(r.key, sendOK(r.cmdType), true)
@@ -1051,6 +1052,31 @@ func (s *Service) awaitResent(ctx context.Context, t *thread) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// newWork 是 Oryn 替别人发进线程的新任务或新消息的开头；其余「[Oryn …」是它自己的通知（崩溃续跑、换环境说明等），会插进正在跑的旧回合。
+var newWork = []string{"[Oryn message from ", "[Oryn scheduled run ", "[Oryn API message ", "[Oryn GitHub event ", "[Oryn GitHub trigger ",
+	"[Oryn release sentinel ", "[Oryn thread report", "[Oryn question ", "[Oryn research task ", "[Oryn suggestion "}
+
+// openMemoryLocked 记下忘掉线程之后读到的新消息：从它起的内容才写进记忆（internal/memory/cut.go）。记不下时只会少写。调用方持有 t.mu。
+func (s *Service) openMemoryLocked(t *thread, r *outSend, line []byte) {
+	if r.origin == originAuto && strings.HasPrefix(r.text, "[Oryn") &&
+		!slices.ContainsFunc(newWork, func(p string) bool { return strings.HasPrefix(r.text, p) }) {
+		return
+	}
+	var f struct {
+		Message struct {
+			Timestamp int64 `json:"timestamp"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &f) != nil || f.Message.Timestamp == 0 {
+		return
+	}
+	if err := s.st.Q.OpenMemoryCuts(context.Background(), db.OpenMemoryCutsParams{
+		ThreadID: t.id, Key: r.key, MsgAt: f.Message.Timestamp, Anchor: r.anchor,
+	}); err != nil {
+		slog.Warn("threads: 记录忘掉之后读到的消息失败", "thread", t.id, "err", err)
 	}
 }
 

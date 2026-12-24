@@ -348,7 +348,7 @@ func newAdmEnv(t *testing.T, mod func(*memory.Config)) *admEnv {
 	box, err := secrets.New(bytes.Repeat([]byte{9}, 32))
 	require.NoError(t, err)
 	e := &admEnv{st: st, now: time.Unix(1_800_000_000, 0)}
-	e.cfg = memory.Config{Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return e.now }}
+	e.cfg = memory.Config{Q: st.Q, Tx: st.Tx, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return e.now }}
 	if mod != nil {
 		mod(&e.cfg)
 	}

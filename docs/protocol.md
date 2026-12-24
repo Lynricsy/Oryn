@@ -2940,7 +2940,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
 - 用量：`usage`
-- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`
+- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`（GET 列出从它复制出去、已有自己记忆的线程，POST 忘掉）
 - 候选：`candidates`、`candidates/{candidateId}`、`candidates/{candidateId}/approve`
 - 全局记忆：`global`、`global/{documentId}`
 - mental model：`mental-models`、`mental-models/{modelId}/refresh`
@@ -2949,7 +2949,11 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 
 字段见 OpenAPI。删除项目后，orynd 按 `memory_documents` 逐个删除该项目的 document，并删除它的 mental models；失败的条目进 `memory_tombstones`，后台重试。
 
+**忘掉的分界**：Core 每次自动写入都发整段会话，所以忘掉线程时先在 `memory_cuts` 记下分界，再登记并删除 document。之后网关只转发「分界之后才受理、并且控制面看到 agent 读到的第一条消息」起的内容，document 改名为 `<会话 id>~<分界 id>`，旧的不动。`retain` 事实（`omp-retain-…`）的 id 由工具调用 id 派生，据此判断是不是分界之后写的；供应商重复使用调用 id 时再核对原文。对不上的丢弃并照常返回成功，Core 不再重试；新消息已受理、但还没确认读到时返回 503，由 Core 重试。助手记忆按同一条消息的序号处理。复制线程时沿用原线程的分界；原线程忘掉时，已复制、还没有自己记忆的线程一起设分界。单独删掉的 `retain` 事实记在 `memory_deleted_facts`，重发时不写回来。
+
 ### 存储
+
+`0181_memory_cuts.sql` 新增 `memory_cuts`、`memory_cut_opens`、`memory_deleted_facts`，并给已有对话的线程各设一条分界（只在配置过记忆的安装）。
 
 `0036_memory.sql` 新增以下表：`memory_settings`（单行）、`memory_models`、`memory_endpoints`、`memory_projects`、`memory_candidates`、`memory_documents`、`memory_usage`、`memory_tombstones`。
 

@@ -74,6 +74,38 @@ func (q *Queries) ClearMemoryStaleModel(ctx context.Context, arg ClearMemoryStal
 	return result.RowsAffected()
 }
 
+const copyMemoryCut = `-- name: CopyMemoryCut :exec
+INSERT INTO memory_cuts (id, thread_id, scope, held, by, created_at)
+SELECT ?1, CAST(?2 AS TEXT), 'agent', '[]', 'fork', c.created_at FROM memory_cuts c WHERE c.thread_id = ?3 AND c.scope = 'agent'
+`
+
+type CopyMemoryCutParams struct {
+	ID     string `json:"id"`
+	Fork   string `json:"fork"`
+	Source string `json:"source"`
+}
+
+func (q *Queries) CopyMemoryCut(ctx context.Context, arg CopyMemoryCutParams) error {
+	_, err := q.db.ExecContext(ctx, copyMemoryCut, arg.ID, arg.Fork, arg.Source)
+	return err
+}
+
+const copyMemoryCutOpens = `-- name: CopyMemoryCutOpens :exec
+INSERT INTO memory_cut_opens (cut_id, msg_at, anchor)
+SELECT CAST(?1 AS TEXT), o.msg_at, 0 FROM memory_cut_opens o JOIN memory_cuts c ON c.id = o.cut_id
+WHERE c.thread_id = ?2 AND c.scope = 'agent' AND EXISTS (SELECT 1 FROM memory_cuts n WHERE n.id = ?1)
+`
+
+type CopyMemoryCutOpensParams struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+}
+
+func (q *Queries) CopyMemoryCutOpens(ctx context.Context, arg CopyMemoryCutOpensParams) error {
+	_, err := q.db.ExecContext(ctx, copyMemoryCutOpens, arg.ID, arg.Source)
+	return err
+}
+
 const delayMemoryTombstone = `-- name: DelayMemoryTombstone :exec
 UPDATE memory_tombstones SET next_attempt_at = ?1, last_error = ?2
 WHERE document_id = ?3
@@ -111,6 +143,30 @@ func (q *Queries) DeleteMemoryCandidate(ctx context.Context, id string) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteMemoryCandidatesByThread = `-- name: DeleteMemoryCandidatesByThread :exec
+DELETE FROM memory_candidates WHERE source_thread_id = ?1
+`
+
+func (q *Queries) DeleteMemoryCandidatesByThread(ctx context.Context, threadID *string) error {
+	_, err := q.db.ExecContext(ctx, deleteMemoryCandidatesByThread, threadID)
+	return err
+}
+
+const deleteMemoryCut = `-- name: DeleteMemoryCut :exec
+DELETE FROM memory_cuts WHERE thread_id = ?1 AND scope = ?2
+`
+
+type DeleteMemoryCutParams struct {
+	ThreadID string `json:"threadId"`
+	Scope    string `json:"scope"`
+}
+
+// Replaces the thread's earlier cut together with the messages read since it.
+func (q *Queries) DeleteMemoryCut(ctx context.Context, arg DeleteMemoryCutParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMemoryCut, arg.ThreadID, arg.Scope)
+	return err
 }
 
 const deleteMemoryDocument = `-- name: DeleteMemoryDocument :execrows
@@ -162,6 +218,31 @@ func (q *Queries) DeleteMemoryTombstone(ctx context.Context, documentID string) 
 	return err
 }
 
+const findMemoryCutEntry = `-- name: FindMemoryCutEntry :one
+SELECT e.seq, COALESCE(e.ts, 0) AS ts FROM entries e
+WHERE e.thread_id = ?1 AND e.seq > ?2 AND e.type = 'message' AND instr(e.file, '/') = 0
+  AND json_extract(e.payload, '$.message.role') = 'user' AND json_extract(e.payload, '$.message.timestamp') = CAST(?3 AS INTEGER)
+ORDER BY e.seq DESC LIMIT 1
+`
+
+type FindMemoryCutEntryParams struct {
+	ThreadID string `json:"threadId"`
+	Anchor   int64  `json:"anchor"`
+	MsgAt    int64  `json:"msgAt"`
+}
+
+type FindMemoryCutEntryRow struct {
+	Seq int64 `json:"seq"`
+	Ts  int64 `json:"ts"`
+}
+
+func (q *Queries) FindMemoryCutEntry(ctx context.Context, arg FindMemoryCutEntryParams) (FindMemoryCutEntryRow, error) {
+	row := q.db.QueryRowContext(ctx, findMemoryCutEntry, arg.ThreadID, arg.Anchor, arg.MsgAt)
+	var i FindMemoryCutEntryRow
+	err := row.Scan(&i.Seq, &i.Ts)
+	return i, err
+}
+
 const getMemoryCandidate = `-- name: GetMemoryCandidate :one
 SELECT id, content, context, source_thread_id, source_project_id, created_at FROM memory_candidates WHERE id = ?1
 `
@@ -175,6 +256,31 @@ func (q *Queries) GetMemoryCandidate(ctx context.Context, id string) (MemoryCand
 		&i.Context,
 		&i.SourceThreadID,
 		&i.SourceProjectID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getMemoryCut = `-- name: GetMemoryCut :one
+
+SELECT id, thread_id, scope, held, "by", created_at FROM memory_cuts WHERE thread_id = ?1 AND scope = ?2
+`
+
+type GetMemoryCutParams struct {
+	ThreadID string `json:"threadId"`
+	Scope    string `json:"scope"`
+}
+
+// ---------- cuts ----------
+func (q *Queries) GetMemoryCut(ctx context.Context, arg GetMemoryCutParams) (MemoryCut, error) {
+	row := q.db.QueryRowContext(ctx, getMemoryCut, arg.ThreadID, arg.Scope)
+	var i MemoryCut
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.Scope,
+		&i.Held,
+		&i.By,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -307,6 +413,47 @@ func (q *Queries) InsertMemoryCandidate(ctx context.Context, arg InsertMemoryCan
 	return err
 }
 
+const insertMemoryCut = `-- name: InsertMemoryCut :exec
+INSERT INTO memory_cuts (id, thread_id, scope, held, by, created_at)
+SELECT ?1, t.id, ?2,
+    (SELECT json_group_array(s.key) FROM thread_sends s WHERE s.thread_id = t.id AND s.state NOT IN ('done', 'returned')),
+    ?3, ?4
+FROM threads t WHERE t.id = ?5
+`
+
+type InsertMemoryCutParams struct {
+	ID        string `json:"id"`
+	Scope     string `json:"scope"`
+	By        string `json:"by"`
+	CreatedAt int64  `json:"createdAt"`
+	ThreadID  string `json:"threadId"`
+}
+
+func (q *Queries) InsertMemoryCut(ctx context.Context, arg InsertMemoryCutParams) error {
+	_, err := q.db.ExecContext(ctx, insertMemoryCut,
+		arg.ID,
+		arg.Scope,
+		arg.By,
+		arg.CreatedAt,
+		arg.ThreadID,
+	)
+	return err
+}
+
+const insertMemoryDeletedFact = `-- name: InsertMemoryDeletedFact :exec
+INSERT INTO memory_deleted_facts (document_id, created_at) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type InsertMemoryDeletedFactParams struct {
+	DocumentID string `json:"documentId"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
+func (q *Queries) InsertMemoryDeletedFact(ctx context.Context, arg InsertMemoryDeletedFactParams) error {
+	_, err := q.db.ExecContext(ctx, insertMemoryDeletedFact, arg.DocumentID, arg.CreatedAt)
+	return err
+}
+
 const insertMemoryStaleHold = `-- name: InsertMemoryStaleHold :exec
 INSERT INTO memory_stale_holds (hold_id, model_id, created_at) VALUES (?1, ?2, ?3)
 `
@@ -350,6 +497,17 @@ func (q *Queries) InsertMemoryTombstone(ctx context.Context, arg InsertMemoryTom
 		arg.Bank,
 	)
 	return err
+}
+
+const isMemoryFactDeleted = `-- name: IsMemoryFactDeleted :one
+SELECT EXISTS (SELECT 1 FROM memory_deleted_facts WHERE document_id = ?1)
+`
+
+func (q *Queries) IsMemoryFactDeleted(ctx context.Context, documentID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, isMemoryFactDeleted, documentID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listAllMemoryDocumentIDsByProject = `-- name: ListAllMemoryDocumentIDsByProject :many
@@ -531,6 +689,39 @@ func (q *Queries) ListMemoryCandidates(ctx context.Context) ([]MemoryCandidate, 
 	return items, nil
 }
 
+const listMemoryCutOpens = `-- name: ListMemoryCutOpens :many
+SELECT cut_id, msg_at, anchor, seq, at FROM memory_cut_opens WHERE cut_id = ?1 ORDER BY seq, msg_at
+`
+
+func (q *Queries) ListMemoryCutOpens(ctx context.Context, cutID string) ([]MemoryCutOpen, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryCutOpens, cutID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MemoryCutOpen{}
+	for rows.Next() {
+		var i MemoryCutOpen
+		if err := rows.Scan(
+			&i.CutID,
+			&i.MsgAt,
+			&i.Anchor,
+			&i.Seq,
+			&i.At,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMemoryDeletedProjects = `-- name: ListMemoryDeletedProjects :many
 SELECT CAST(project_id AS TEXT) AS project_id FROM (
     SELECT project_id FROM memory_documents
@@ -657,6 +848,45 @@ func (q *Queries) ListMemoryEndpoints(ctx context.Context) ([]MemoryEndpoint, er
 			&i.ApiKeyEnc,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMemoryForks = `-- name: ListMemoryForks :many
+WITH RECURSIVE f(id) AS (
+    SELECT t.id FROM threads t WHERE t.parent_thread_id = ?1 AND t.forked_from_entry_id IS NOT NULL
+    UNION SELECT t.id FROM threads t JOIN f ON t.parent_thread_id = f.id WHERE t.forked_from_entry_id IS NOT NULL
+)
+SELECT t.id, t.title, (SELECT COUNT(*) FROM memory_documents d WHERE d.thread_id = t.id) AS docs
+FROM f JOIN threads t ON t.id = f.id ORDER BY t.created_at, t.id
+`
+
+type ListMemoryForksRow struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Docs  int64  `json:"docs"`
+}
+
+// Every fork of the thread, forks of forks included, with how many documents it wrote.
+func (q *Queries) ListMemoryForks(ctx context.Context, threadID *string) ([]ListMemoryForksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryForks, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMemoryForksRow{}
+	for rows.Next() {
+		var i ListMemoryForksRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.Docs); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -862,6 +1092,104 @@ func (q *Queries) ListMemoryTombstones(ctx context.Context, bank string) ([]Memo
 	return items, nil
 }
 
+const listMemoryToolCalls = `-- name: ListMemoryToolCalls :many
+SELECT e.payload FROM entries e
+WHERE e.thread_id = ?1 AND e.seq > ?2 AND e.type = 'message'
+  AND (instr(e.payload, 'retain') > 0 OR instr(e.payload, 'learn') > 0)
+  AND (instr(e.file, '/') = 0 OR NOT EXISTS (
+    SELECT 1 FROM entries f WHERE f.thread_id = e.thread_id AND f.file = e.file AND (f.seq < ?2 OR f.ts <= ?3)))
+ORDER BY e.seq DESC
+`
+
+type ListMemoryToolCallsParams struct {
+	ThreadID string `json:"threadId"`
+	Seq      int64  `json:"seq"`
+	At       *int64 `json:"at"`
+}
+
+// Messages after the cut that call a memory tool. A sub-agent's file is not in order with the main one, so all of it must be newer.
+func (q *Queries) ListMemoryToolCalls(ctx context.Context, arg ListMemoryToolCallsParams) ([][]byte, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryToolCalls, arg.ThreadID, arg.Seq, arg.At)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := [][]byte{}
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		items = append(items, payload)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const memoryCutPending = `-- name: MemoryCutPending :one
+SELECT EXISTS (
+    SELECT 1 FROM thread_sends s JOIN memory_cuts c ON c.thread_id = s.thread_id
+    WHERE c.id = ?1 AND s.state IN ('written', 'accepted') AND NOT EXISTS (
+        SELECT 1 FROM memory_cuts AS x, json_each(x.held) AS v WHERE x.id = c.id AND v.value = s.key)
+)
+`
+
+// Accepted after the cut and written to the agent, not known to have been read.
+func (q *Queries) MemoryCutPending(ctx context.Context, cutID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, memoryCutPending, cutID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const memoryToolCallBefore = `-- name: MemoryToolCallBefore :one
+SELECT EXISTS (SELECT 1 FROM entries e WHERE e.thread_id = ?1 AND e.seq < ?2 AND e.type = 'message' AND instr(e.payload, CAST(?3 AS TEXT)) > 0)
+`
+
+type MemoryToolCallBeforeParams struct {
+	ThreadID string `json:"threadId"`
+	Seq      int64  `json:"seq"`
+	Call     string `json:"call"`
+}
+
+func (q *Queries) MemoryToolCallBefore(ctx context.Context, arg MemoryToolCallBeforeParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, memoryToolCallBefore, arg.ThreadID, arg.Seq, arg.Call)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const openMemoryCuts = `-- name: OpenMemoryCuts :exec
+INSERT INTO memory_cut_opens (cut_id, msg_at, anchor)
+SELECT c.id, ?1, ?2 FROM memory_cuts c
+WHERE c.thread_id = ?3 AND NOT EXISTS (
+    SELECT 1 FROM memory_cuts AS x, json_each(x.held) AS v WHERE x.id = c.id AND v.value = CAST(?4 AS TEXT))
+ON CONFLICT DO NOTHING
+`
+
+type OpenMemoryCutsParams struct {
+	MsgAt    int64  `json:"msgAt"`
+	Anchor   int64  `json:"anchor"`
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// A message reached the agent. Only counts for cuts made before it was accepted.
+func (q *Queries) OpenMemoryCuts(ctx context.Context, arg OpenMemoryCutsParams) error {
+	_, err := q.db.ExecContext(ctx, openMemoryCuts,
+		arg.MsgAt,
+		arg.Anchor,
+		arg.ThreadID,
+		arg.Key,
+	)
+	return err
+}
+
 const pruneMemoryUsage = `-- name: PruneMemoryUsage :exec
 DELETE FROM memory_usage WHERE hour < ?1
 `
@@ -878,6 +1206,27 @@ DELETE FROM memory_stale_holds WHERE hold_id = ?1
 // Delete finished (success or failure): release exactly this hold; idempotent.
 func (q *Queries) ReleaseMemoryStaleHold(ctx context.Context, holdID string) error {
 	_, err := q.db.ExecContext(ctx, releaseMemoryStaleHold, holdID)
+	return err
+}
+
+const resolveMemoryCutOpen = `-- name: ResolveMemoryCutOpen :exec
+UPDATE memory_cut_opens SET seq = ?1, at = ?2 WHERE cut_id = ?3 AND msg_at = ?4
+`
+
+type ResolveMemoryCutOpenParams struct {
+	Seq   int64  `json:"seq"`
+	At    int64  `json:"at"`
+	CutID string `json:"cutId"`
+	MsgAt int64  `json:"msgAt"`
+}
+
+func (q *Queries) ResolveMemoryCutOpen(ctx context.Context, arg ResolveMemoryCutOpenParams) error {
+	_, err := q.db.ExecContext(ctx, resolveMemoryCutOpen,
+		arg.Seq,
+		arg.At,
+		arg.CutID,
+		arg.MsgAt,
+	)
 	return err
 }
 

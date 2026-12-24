@@ -51,6 +51,8 @@ type Caller struct {
 type Config struct {
 	Q   *db.Queries
 	Box *secrets.Box
+	// Tx 在一个写事务里执行 fn（store.Tx）：忘掉时分界与要删的内容一起登记。
+	Tx func(ctx context.Context, fn func(q *db.Queries) error) error
 	// HTTP 是访问 Hindsight 的客户端；nil 时用 http.DefaultClient。
 	HTTP *http.Client
 	// Now 是时钟；nil 时用 time.Now。
@@ -84,6 +86,8 @@ type Service struct {
 	// opsMu 保护 ops：任务 id → 它涉及的内容（见 projects.go）。
 	opsMu sync.Mutex
 	ops   map[string]opFacts
+	// threads 让同一线程的写入与忘掉互斥（见 cut.go）。
+	threads threadLocks
 	// sync 唤醒后台循环对齐项目开关；consolidated 是上次为开着的项目提交整理时的状态，只由后台循环读写。
 	sync chan struct{}
 	// noBatches 为真表示确认过没有升级前留下的多条写入任务；batches 是还扣着多少个（见 batch.go）。

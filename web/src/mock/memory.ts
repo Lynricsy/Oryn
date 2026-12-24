@@ -607,6 +607,13 @@ export class MockMemory {
 			return json({ items: hits });
 		}
 		const forget = /^threads\/([^/]+)\/forget$/.exec(sub);
+		if (forget && m === "GET") {
+			const id = decodeURIComponent(forget[1] ?? "");
+			return json({
+				documents: this.data.documents.filter((d) => d.threadId === id).length,
+				forks: [],
+			});
+		}
 		if (forget && m === "POST") {
 			const id = decodeURIComponent(forget[1] ?? "");
 			const before = this.data.documents.length;

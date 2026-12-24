@@ -88,7 +88,7 @@ func newMemoryEgressEnv(t *testing.T) *memoryEgressEnv {
 
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
-	svc := memory.New(memory.Config{Q: st.Q, Box: box, PublicURL: "https://oryn.test"})
+	svc := memory.New(memory.Config{Q: st.Q, Tx: st.Tx, Box: box, PublicURL: "https://oryn.test"})
 	u := hs.URL
 	_, err = svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: true, HindsightURL: &u})
 	require.NoError(t, err)

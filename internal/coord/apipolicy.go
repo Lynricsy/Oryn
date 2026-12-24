@@ -433,7 +433,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// memory
 	set("memory", opRead, none, "getMemorySettings", "getMemoryStatus", "listMemoryProjects", "getMemoryModels", "getMemoryEndpoints",
 		"getMemoryUsage", "listMemoryDocuments", "searchMemory", "listMemoryCandidates", "listMemoryMentalModels",
-		"listMemoryPendingDeletes", "getMemoryExport")
+		"listMemoryPendingDeletes", "getMemoryExport", "getMemoryForgetPreview")
 	set("memory", opWrite, none, "putMemoryProject", "putMemoryModels", "refreshMemoryMentalModel", "createMemoryExport")
 	set("memory", opConfirm, none, "putMemorySettings", "putMemoryEndpoint", "deleteMemoryEndpoint", "deleteMemoryDocument", "forgetMemoryThread")
 	set("memory", opDeny, deny(denyHuman), "confirmMemoryModelsDeployed", "approveMemoryCandidate", "rejectMemoryCandidate",

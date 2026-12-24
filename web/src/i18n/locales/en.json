@@ -1288,6 +1288,16 @@
 		"unpin": "Unpin",
 		"untitled": "Untitled thread",
 		"working": "Working…",
+		"forgetMemory": {
+			"menu": "Forget this thread's memory",
+			"title": "Forget this thread's memory?",
+			"action": "Forget",
+			"separator": ", ",
+			"body": "This deletes what the thread wrote to project memory and assistant memory, and any global memories it proposed that you haven't approved. From then on, only messages you send after forgetting are remembered.\n\nThe current turn and messages already queued count as old and won't be remembered. The conversation itself stays, so if a later reply repeats old content, that reply is remembered as new; start a new thread to avoid that. Anything already sent to a model can't be recalled.",
+			"forks": "Forks that already have their own memories are not affected. Forget them separately in: {{names}}",
+			"done": "Forgotten. Memories deleted: {{n}}",
+			"pending": "Saved: old content won't be remembered again. {{n}} memories are still to be deleted and will be removed once the memory service is available"
+		},
 		"archiveShipped": "Archive as shipped",
 		"schedule": "Schedule…",
 		"scheduleNext": "Schedule: next {{when}}",
@@ -3645,8 +3655,8 @@
 			"thread": "Source thread",
 			"updated": "updated {{when}}",
 			"forget": "Forget thread",
-			"forgetConfirm": "Delete all of this thread's memories",
-			"deleteConfirm": "Confirm delete"
+			"forgetConfirm": "Forget all of this thread's memories and remember only new messages",
+			"deleteConfirm": "Confirm delete. If this is the whole conversation, only new messages in this thread are remembered"
 		},
 		"global": {
 			"title": "Global memories",

@@ -265,6 +265,14 @@ func (s *Server) SearchMemory(w http.ResponseWriter, r *http.Request, params api
 	}
 }
 
+// GetMemoryForgetPreview 对应 `GET /api/v1/memory/threads/{id}/forget`。
+func (s *Server) GetMemoryForgetPreview(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
+	if svc, ok := s.memorySvc(w); ok {
+		out, err := svc.ForgetPreview(r.Context(), id)
+		memoryReply(w, r, http.StatusOK, out, err)
+	}
+}
+
 // ForgetMemoryThread 对应 `POST /api/v1/memory/threads/{id}/forget`。
 func (s *Server) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	if svc, ok := s.memorySvc(w); ok {

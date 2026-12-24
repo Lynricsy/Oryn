@@ -243,6 +243,20 @@ func (s *Service) retainThread(ctx context.Context, b *memory.Bank, threadID str
 	head := headContext(meta, redact)
 	forgot := forgotSeq(src.Progress)
 	start, from := resumeAt(src.Progress, t.TranscriptRev, head, branch, old)
+	cut, err := memory.CutOf(ctx, s.cfg.Q, threadID, memory.CutOwner)
+	if err != nil {
+		return err
+	}
+	if cut != nil {
+		// 忘掉时还没同步过来的旧内容序号在水位之后，所以水位跟到第一条新消息；还没有新消息时什么也不写
+		seq := cut.OpenSeq()
+		if seq == 0 {
+			seq = t.LastSeq + 1
+		}
+		if forgot = max(forgot, seq); start == 0 {
+			from = max(from, forgot)
+		}
+	}
 	chunks, next, err := s.buildTail(ctx, t, meta, branch, start, from, redact)
 	if err != nil {
 		return err

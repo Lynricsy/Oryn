@@ -59,7 +59,7 @@ func (r *realRig) unmerged(project string) string {
 // stagger 让推迟的任务一个接一个到期：实际的推迟时间是随机错开的，不会全部撞在一起。
 func (r *realRig) stagger() {
 	r.sql(`update async_operations a set next_retry_at = now() + b.n * interval '700 ms' from (select operation_id, row_number() over (order by random()) as n
-		from async_operations where status='pending' and next_retry_at is not null) b where a.operation_id = b.operation_id`)
+		from async_operations where status='pending' and next_retry_at < '2099-01-01') b where a.operation_id = b.operation_id`)
 	time.Sleep(4 * time.Second)
 }
 

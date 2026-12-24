@@ -449,6 +449,17 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	defer cancel()
 	scopes := forgetScopes{}
 	row, err := s.cfg.Q.GetMemoryDocument(ctx, docID)
+	if err == nil && row.ThreadID != nil && !strings.HasPrefix(docID, factPrefix) {
+		// 删的是整段会话那份：不设分界的话，下次自动写入会把它原样写回来
+		if err := s.cut(ctx, *row.ThreadID, nil); err != nil {
+			return err
+		}
+	}
+	if strings.HasPrefix(docID, factPrefix) {
+		if err := s.cfg.Q.InsertMemoryDeletedFact(ctx, db.InsertMemoryDeletedFactParams{DocumentID: docID, CreatedAt: s.cfg.Now().Unix()}); err != nil {
+			return err
+		}
+	}
 	switch {
 	case err == nil:
 		scopes.add(row.ProjectID)
@@ -517,8 +528,10 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 
 // ForgetThread 删除该线程写入的全部 document（memory_documents 里记到这个线程的），其它线程的不动（R19）。
 // 删除失败的进入重试队列计入 pending；受影响项目的 mental model 在全量刷新前对 orb 隐藏。
+//
+// 先记下分界、登记要删的 document 再动手删：没有记忆、Hindsight 停着、开关关着都照样记下，之后不会再写回旧内容（见 cut.go）。
 func (s *Service) ForgetThread(ctx context.Context, threadID string) (apigen.MemoryForgetResult, error) {
-	rows, err := s.cfg.Q.ListMemoryDocumentsByThread(ctx, &threadID)
+	rows, err := s.cutThread(ctx, threadID)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
@@ -534,6 +547,25 @@ func (s *Service) ForgetThread(ctx context.Context, threadID string) (apigen.Mem
 		return apigen.MemoryForgetResult{}, err
 	}
 	return apigen.MemoryForgetResult{Deleted: deleted, Pending: pending}, nil
+}
+
+// ForgetPreview 说明忘掉线程会删多少条，以及哪些复制出去的线程已有自己的记忆、不会跟着删。
+func (s *Service) ForgetPreview(ctx context.Context, threadID string) (apigen.MemoryForgetPreview, error) {
+	docs, err := s.cfg.Q.ListMemoryDocumentsByThread(ctx, &threadID)
+	if err != nil {
+		return apigen.MemoryForgetPreview{}, err
+	}
+	forks, err := s.cfg.Q.ListMemoryForks(ctx, &threadID)
+	if err != nil {
+		return apigen.MemoryForgetPreview{}, err
+	}
+	out := apigen.MemoryForgetPreview{Documents: len(docs), Forks: []apigen.MemoryForgetFork{}}
+	for _, f := range forks {
+		if f.Docs > 0 {
+			out.Forks = append(out.Forks, apigen.MemoryForgetFork{ID: f.ID, Title: f.Title, Documents: int(f.Docs)})
+		}
+	}
+	return out, nil
 }
 
 // ListCandidates 列出待批准的全局候选（新的在前）。

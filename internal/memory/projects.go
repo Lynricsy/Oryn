@@ -56,10 +56,12 @@ type projectScope struct {
 	off bool
 	// gone 是正在删除、等着清掉排队写入的 document。
 	gone map[string]bool
+	// purging 是还有内容没删掉的标签（Hindsight 停着时忘掉的）：删完之前整理与刷新会把它们带出去。
+	purging map[string]bool
 }
 
 func (s *Service) projectScope(ctx context.Context) (projectScope, error) {
-	out := projectScope{open: map[string]bool{GlobalTag: true}, gone: map[string]bool{}}
+	out := projectScope{open: map[string]bool{GlobalTag: true}, gone: map[string]bool{}, purging: map[string]bool{}}
 	// 先读关闭与删除、再读开着的：期间被关掉的项目不会漏看
 	rows, err := s.cfg.Q.ListMemoryProjects(ctx)
 	if err != nil {
@@ -79,6 +81,9 @@ func (s *Service) projectScope(ctx context.Context) (projectScope, error) {
 	}
 	for _, t := range tombs {
 		out.gone[t.DocumentID] = true
+		if undeleted(t) {
+			out.purging[tombstoneTag(t)] = true
+		}
 	}
 	ids, err := s.cfg.Q.ListMemoryOpenProjects(ctx)
 	if err != nil {
@@ -95,7 +100,22 @@ func (p projectScope) blocks(f opFacts) bool {
 	if len(f.docs) > 0 && allIn(f.docs, p.gone) {
 		return true
 	}
+	if len(f.docs) == 0 && len(p.purging) > 0 && (f.whole || slices.ContainsFunc(f.tags, func(t string) bool { return p.purging[t] })) {
+		return true
+	}
 	return p.off && (f.whole || !allIn(f.tags, p.open))
+}
+
+// undeleted 报告重试队列里的一条是否还没从 Hindsight 删掉；已删掉、只等排队任务清掉的不算。
+func undeleted(t db.MemoryTombstone) bool {
+	return t.LastError == nil || *t.LastError != errQueued.Error() && *t.LastError != errBatchHeld.Error()
+}
+
+func tombstoneTag(t db.MemoryTombstone) string {
+	if t.ProjectID == nil {
+		return GlobalTag
+	}
+	return ProjectTag(*t.ProjectID)
 }
 
 func allIn(xs []string, set map[string]bool) bool {

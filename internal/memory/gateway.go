@@ -329,6 +329,14 @@ func (g *Gateway) search(q *gwReq, rel string, fields []string) {
 	if !ok {
 		return
 	}
+	tombs, err := g.svc.cfg.Q.ListMemoryTombstones(q.r.Context(), BankID)
+	if err != nil || slices.ContainsFunc(tombs, func(t db.MemoryTombstone) bool {
+		return undeleted(t) && slices.Contains(q.scopeTags(), tombstoneTag(t))
+	}) {
+		// 忘掉的内容还没删完：命中的内容会发给重排与反思模型
+		WriteError(q.w, http.StatusServiceUnavailable, "memory_deleting", "忘掉的内容还没删完，稍后再召回")
+		return
+	}
 	out := pick(body, fields)
 	out["tags"] = rawJSON(q.scopeTags())
 	out["tags_match"] = rawJSON("any_strict")
@@ -383,6 +391,17 @@ func (g *Gateway) retain(q *gwReq) {
 		return
 	}
 	ctx := q.r.Context()
+	lock := g.svc.threads.of(q.caller.ThreadID)
+	lock.RLock()
+	defer lock.RUnlock()
+	sent := len(items)
+	items, err := g.svc.applyCut(ctx, q.caller.ThreadID, items)
+	if err != nil {
+		// 503：Core 留着稍后重试；4xx 会被它当成内容被拒
+		slog.Warn("记忆网关：按忘掉的分界裁剪失败，稍后重试", "thread", q.caller.ThreadID, "err", err)
+		WriteError(q.w, http.StatusServiceUnavailable, "memory_cut_pending", "忘掉这个线程之后的新消息还没同步，稍后重试")
+		return
+	}
 	now := g.svc.cfg.Now().Unix()
 	var forward []map[string]json.RawMessage
 	var candidates []db.InsertMemoryCandidateParams
@@ -422,7 +441,7 @@ func (g *Gateway) retain(q *gwReq) {
 	}
 	if len(forward) == 0 {
 		writeJSON(q.w, http.StatusOK, map[string]any{
-			"success": true, "bank_id": BankID, "items_count": len(candidates), "async": true,
+			"success": true, "bank_id": BankID, "items_count": sent, "async": true,
 			"operation_id": uuid.NewString(), "operation_ids": nil, "usage": nil,
 		})
 		return

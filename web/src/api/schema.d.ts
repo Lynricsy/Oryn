@@ -8643,9 +8643,13 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** 忘掉线程之前看会删多少条、哪些复制出去的线程不会跟着删 */
+        get: operations["getMemoryForgetPreview"];
         put?: never;
-        /** 按线程遗忘：删除该线程写入的全部 document */
+        /**
+         * 按线程遗忘：删除该线程写入的全部 document，之后只写忘掉之后的新消息
+         * @description 没有记忆、Hindsight 停着、开关关着时也有效：先记下分界，删除稍后进行（计入 pending）。
+         */
         post: operations["forgetMemoryThread"];
         delete?: never;
         options?: never;
@@ -14336,6 +14340,17 @@ export interface components {
         };
         MemorySearchResult: {
             items: components["schemas"]["MemorySearchHit"][];
+        };
+        MemoryForgetPreview: {
+            /** @description 该线程写入的 document 数 */
+            documents: number;
+            /** @description 从它复制出去、已有自己记忆的线程：不会跟着删，要另外忘掉 */
+            forks: components["schemas"]["MemoryForgetFork"][];
+        };
+        MemoryForgetFork: {
+            id: string;
+            title: string;
+            documents: number;
         };
         MemoryForgetResult: {
             deleted: number;
@@ -36399,6 +36414,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemorySearchResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMemoryForgetPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 将要删除的数量 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryForgetPreview"];
                 };
             };
             default: components["responses"]["Error"];

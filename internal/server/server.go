@@ -786,7 +786,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart,
 		Secrets: known, // 与公开分享同一套已知密钥：写入、读出与外发都按它脱敏
-		Q:       s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
+		Q:       s.Store.Q, Tx: s.Store.Tx, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,

@@ -1121,6 +1121,28 @@ type MemoryCandidate struct {
 	CreatedAt       int64   `json:"createdAt"`
 }
 
+type MemoryCut struct {
+	ID        string `json:"id"`
+	ThreadID  string `json:"threadId"`
+	Scope     string `json:"scope"`
+	Held      string `json:"held"`
+	By        string `json:"by"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+type MemoryCutOpen struct {
+	CutID  string `json:"cutId"`
+	MsgAt  int64  `json:"msgAt"`
+	Anchor int64  `json:"anchor"`
+	Seq    int64  `json:"seq"`
+	At     int64  `json:"at"`
+}
+
+type MemoryDeletedFact struct {
+	DocumentID string `json:"documentId"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
 type MemoryDocument struct {
 	DocumentID string  `json:"documentId"`
 	ProjectID  *string `json:"projectId"`

@@ -10152,10 +10152,25 @@ paths:
   /api/v1/memory/threads/{id}/forget:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [memory]
+      operationId: getMemoryForgetPreview
+      summary: 忘掉线程之前看会删多少条、哪些复制出去的线程不会跟着删
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 将要删除的数量
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryForgetPreview' }
+        default: { $ref: '#/components/responses/Error' }
     post:
       tags: [memory]
       operationId: forgetMemoryThread
-      summary: 按线程遗忘：删除该线程写入的全部 document
+      summary: 按线程遗忘：删除该线程写入的全部 document，之后只写忘掉之后的新消息
+      description: 没有记忆、Hindsight 停着、开关关着时也有效：先记下分界，删除稍后进行（计入 pending）。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -18027,6 +18042,22 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/MemorySearchHit' }
+    MemoryForgetPreview:
+      type: object
+      required: [documents, forks]
+      properties:
+        documents: { type: integer, description: 该线程写入的 document 数 }
+        forks:
+          type: array
+          description: 从它复制出去、已有自己记忆的线程：不会跟着删，要另外忘掉
+          items: { $ref: '#/components/schemas/MemoryForgetFork' }
+    MemoryForgetFork:
+      type: object
+      required: [id, title, documents]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        documents: { type: integer }
     MemoryForgetResult:
       type: object
       required: [deleted, pending]

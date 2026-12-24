@@ -17,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
@@ -1767,6 +1768,9 @@ func (s *Service) forkShare(ctx context.Context, src *thread, child db.CreateThr
 		slog.Warn("threads: fork share 移动会话文件失败，改用目录副本", "thread", src.id, "err", moveErr)
 	}
 	extra := func(q *db.Queries) error {
+		if err := memory.CopyCut(ctx, q, src.id, child.ID); err != nil {
+			return err
+		}
 		if err := inheritImages(ctx, q, src.id, child.ID, entry, false); err != nil || moveErr == nil {
 			return err
 		}
@@ -1859,6 +1863,9 @@ func (s *Service) forkCopy(ctx context.Context, src *thread, child db.CreateThre
 	if err := s.insertThread(ctx, child, nil, nil, func(q *db.Queries) error {
 		// 与搬迁受理同一把写锁：受理看得到这条 fork_op（swap_fork_pending），这里看得到已受理的搬迁
 		if err := swapActiveTx(ctx, q, orbID); err != nil {
+			return err
+		}
+		if err := memory.CopyCut(ctx, q, src.id, child.ID); err != nil {
 			return err
 		}
 		if err := inheritImages(ctx, q, src.id, child.ID, *child.ForkedFromEntryID, entry == forkAtWhole); err != nil {
