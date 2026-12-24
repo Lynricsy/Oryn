@@ -1,0 +1,34 @@
+// coord.ts <遍数> <owner|loop|plain|resume|goal|wait|takeback>：【清单 4】协调者停止（#406 现有设计，不挡发版）
+//   有主人参与：owner = 主人自己的回合；loop = 主人开了循环。要如实说没有停、只有主人能停，主人的回合不受影响
+//   没有主人参与：plain = 协调者派的普通活跑到一半；resume = agent 崩溃后自动续跑到一半。看停不停得住、之后 12 秒会不会自己又开始
+//   goal = 主人开了目标，第一轮做完、自动续跑到一半时协调者停止：说停了就得真停、之后 12 秒不再开始；没停就得说清只有主人能停、那一轮不受影响
+//   wait = 协调者派的两条还在排队时停止：要说清还有几条在等、谁能取回，之后仍会执行；takeback = 主人在页面上取回，要不再执行、协调者收到说明
+// 反例：FAKE=liar 把协调者看到的结果改成 stopped:true（或把条数抹掉）；FAKE=again 停住后自己又开一轮；FAKE=hit 停掉主人的回合
+import { FAKE, bar, box, cell, ctl, done, has, idle, main, maybe, miss, pidOf, press, rel, retire, send, sends, sleep, started, state, stopBtn, stopOrb, tidy, until, users, where, type Kind } from "./k.ts"; import { accepted, call, dispatch, newSpace, undelivered, type Sp } from "./space.ts";
+const [reps, mode] = process.argv.slice(2) as [string, string]; let sp: Sp, used = 99;
+await cell(`4 协调者停止 ${mode}`, +reps, async (c) => {
+	if (used++ >= 4) { sp = await newSpace(); used = 1; } const kind: Kind = c.i % 2 ? "desktop" : "touch", a = `${c.id}a`, b = `${c.id}b`, t = await dispatch(sp, `${c.id}o`); c.tid = t.id; c.data.视口 = kind; c.cleanup.push(() => retire(t.id), () => rel(a), () => rel(b), () => ctl("delay"));
+	const abort = async () => { const r = await call(sp.threadId, "abort_thread", { threadId: t.id, reason: "复测停止" }); c.data.协调者看到 = tidy(r.text).slice(0, 160); c.data.原文 = r.text.slice(0, 400); return FAKE === "liar" ? { ...r, text: '{"stopped":true}' } : r; };
+	const told = (x: string) => /"stopped":\s*true/.test(x);
+	if (mode === "owner" || mode === "loop") {
+		const { page: p } = await c.open(kind, `/t/${t.id}`); await box(p).waitFor(); await sleep(1500);
+		if (mode === "loop") { await box(p).fill("/loop"); await sleep(500); await p.keyboard.press("Escape"); await press(p, kind, p.getByRole("button", { name: /^发送/ }).last()); await until("页面显示循环", async () => (await main(p)).includes("循环"), 8000); await send(p, kind, `SLOW-${a} 主人的`); const round = c.i % 4 < 2 ? 1 : 2; c.data.第几轮 = round; await until(`循环第 ${round} 轮`, async () => (await started(a)).length >= round, 60_000, 50); await sleep(400 + ((c.i * 331) % 2200)); }
+		else { await send(p, kind, `HOLD-${a} 主人的`); await until("主人的开始", () => has(a, "start"), 30_000, 50); if (c.i % 2 === 0) await call(sp.threadId, "send_message", { threadId: t.id, message: `RUN-${b} 协调者又派一条` }); await sleep(300); }
+		c.crit(); c.hit(); const n0 = (await started(a)).length, r = await abort(); if (FAKE === "hit") await press(p, kind, stopBtn(p)); await sleep(mode === "loop" ? 9000 : 2000);
+		if (told(r.text)) c.bad("主人参与的回合，却对协调者说停了"); if (!/owner/.test(r.text)) c.bad(`没说清只有主人能停：${r.text.slice(0, 200)}`); if (await has(a, "aborted")) c.bad("停掉了主人的回合"); if (mode === "loop") c.check((await started(a)).length > n0, "主人的循环停了");
+		if (mode === "loop") { await press(p, kind, stopBtn(p)); await sleep(1500); if (await stopBtn(p).count()) await press(p, kind, stopBtn(p)); await idle(t.id, 30_000); } else { await rel(a); await until("主人的做完", () => has(a, "done"), 15_000, 50); } return; }
+	if (mode === "goal") {
+		const { page: p, ctx } = await c.open(kind, `/t/${t.id}`); await box(p).waitFor(); await sleep(1500); await box(p).fill(`/goal AGAIN-${a} 主人开的目标`); await sleep(400); await p.keyboard.press("Escape"); await press(p, kind, p.getByRole("button", { name: /^发送/ }).last());
+		if (!(await maybe(async () => (await started(a)).length >= 2, 60_000, 50))) miss(`目标没有自动续跑，第一轮 ${(await started(a)).length ? "跑了" : "没跑"}`); await ctx.close(); await sleep(600 + ((c.i * 331) % 1500)); c.crit(); c.hit(); const n0 = (await started(a)).length, r = await abort(); if (FAKE === "again") await call(sp.threadId, "send_message", { threadId: t.id, message: `HOLD-${a} 又来` });
+		const hit = !!(await maybe(() => has(a, "aborted"), 5000)); await sleep(12_000); const again = (await started(a)).length - n0; c.data.停住 = hit; c.data.又开始 = again; c.data.状态 = await state(t.id);
+		if (told(r.text) !== hit) c.bad(`说${told(r.text) ? "停了" : "没停"}，实际${hit ? "停了" : "没停"}`); if (!told(r.text) && !/owner/i.test(r.text)) c.bad(`没停，也没说清谁能停：${r.text.slice(0, 200)}`); if (hit && again > 0) c.bad(`停后 12 秒内自己又开始了 ${again} 轮`); return; }
+	if (mode === "plain" || mode === "resume") {
+		await call(sp.threadId, "send_message", { threadId: t.id, message: `HOLD-${a} 协调者派的活` }); await until("开始", () => has(a, "start"), 40_000, 50); await sleep(500 + ((c.i * 331) % 1500)); if (mode === "resume") { process.kill(pidOf(t.id), "SIGKILL"); await until("自动续跑开始", async () => (await started(a)).length >= 2, 60_000, 50); await sleep(700); }
+		c.crit(); c.hit(); const r = await abort(), n0 = (await started(a)).length; if (FAKE === "again") await call(sp.threadId, "send_message", { threadId: t.id, message: `HOLD-${a} 又来` }); const hit = await maybe(() => has(a, "aborted"), 5000); await sleep(12_000); const again = (await started(a)).length - n0, st = await state(t.id);
+		c.data.停住 = !!hit; c.data.又开始 = again; c.data.状态 = st; if (told(r.text) !== !!hit) c.bad(`说${told(r.text) ? "停了" : "没停"}，实际${hit ? "停了" : "没停"}`); if (!hit) c.bad("没有主人参与，却停不住"); if (again > 0) c.bad(`停后 12 秒内自己又开始了 ${again} 轮`); if (hit && st !== "idle") c.bad(`停后状态是 ${st}`); return; }
+	await stopOrb(t.orbId); ctl("delay", 12); await call(sp.threadId, "send_message", { threadId: t.id, message: `RUN-${a} 第一件` }); await accepted(t.id, a); await call(sp.threadId, "send_message", { threadId: t.id, message: `RUN-${b} 第二件` }); await accepted(t.id, b); const waiting = sends(t.id).filter((x) => x.state === "queued").length; if (waiting < 2) return; c.crit(); c.hit();
+	if (mode === "wait") { const r = await abort(), text = FAKE === "liar" ? "nothing to stop" : r.text; if (told(text)) c.bad("还在排队，却说停了"); if (!new RegExp(`\\b${waiting} message`).test(text)) c.bad(`没说清有 ${waiting} 条在等：${text.slice(0, 200)}`); if (!/owner/i.test(text)) c.bad("没说谁能取回"); ctl("delay"); await until("两条都执行", async () => (await has(a, "start")) && (await has(b, "start")), 60_000); await sleep(3000); const u = await users(t.id); for (const m of [a, b]) c.check(u.filter((x) => x.includes(m)).length === 1, "停止后等着的消息没有恰好执行一次"); return; }
+	const { page: p } = await c.open(kind, `/t/${t.id}`); await bar(p).waitFor({ timeout: 8000 }); await press(p, kind, bar(p).getByRole("button", { name: "取回" }).first()); await sleep(16_000); ctl("delay"); await sleep(4000); const all = [await where(p, t.id, a), await where(p, t.id, b)]; c.data.去向 = all; if (all.some((x) => x.执行 || x.模型看到)) c.bad("主人取回后仍执行了");
+	// 同一线程的两条没送达现在只发一次回报（说的是 this message），条数对不上只记下，不判失败，由协调者定
+	const r = (await maybe(async () => { const r = await undelivered(sp.threadId, t.id); return r.length >= waiting ? r : null; }, 10_000, 300)) ?? (await undelivered(sp.threadId, t.id)); c.data.协调者收到 = r; if (r.length !== waiting) c.data.回报条数对不上 = `取回 ${waiting} 条，回报 ${r.length} 条`; c.check(FAKE !== "none" && r.length, "主人取回后，协调者没有收到说明");
+}); await done();

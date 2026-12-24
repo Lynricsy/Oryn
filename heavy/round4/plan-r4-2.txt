@@ -1,0 +1,6 @@
+o1 oldstop touch 20 first plain
+o1 oldstop touch 20 old plain
+o1 oldstop touch 2 first restart
+o1 oldstop touch 3 old restart
+o1 oldstop touch 3 first lost
+o1 oldstop touch 2 old lost

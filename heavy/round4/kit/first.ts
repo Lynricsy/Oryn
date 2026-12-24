@@ -1,0 +1,22 @@
+// first.ts <视口> <遍数> <plain|reload|restart|stall>：【清单 3】新环境（新 Core）首页新建线程，第一条正在跑时停止
+//   plain = 直接停；reload / restart = 刷新页面 / 重启控制面后按钮一出现就停；stall = 第一条刚交出去、控制面还没拿到 agent 的回合标识时让 agent 停顿，点「仍然停止」（#435 丢第一条的路）
+// 要求：停得住；没停住时界面不说已停；第一条恰好一个去向，执行过的不能又还给主人；之后下一条照常执行
+// 反例：FAKE=nostop 吞掉停止命令；FAKE=dup 把执行过的正文塞回输入框；FAKE=lose 停顿中先停控制面，再杀掉 agent、删掉第一条的记录（stall 用）
+import { BASE, FAKE, T, box, cell, done, forceBtn, has, idle, inBox, log, main, maybe, miss, net, oneOf, open, pidOf, press, rel, restart, retire, send, sendBtn, sends, sleep, state, stopBtn, tidy, toasts, until, where, type Kind } from "./k.ts"; import { Database } from "bun:sqlite";
+const [kind, reps, mode] = process.argv.slice(2) as [Kind, string, string];
+await cell(`3 第一条被停止 ${mode} ${kind}`, +reps, async (c) => {
+	const a = `${c.id}a`, b = `${c.id}b`; let pid = 0, froze = 0, forced = 0; const thaw = () => { if (pid) { try { process.kill(pid, FAKE === "lose" ? "SIGKILL" : "SIGCONT"); } catch {} pid = 0; } }; c.cleanup.push(() => retire(c.tid), () => rel(a), () => rel(b), thaw);
+	let { page: p, ctx } = await c.open(kind, "/", { before: async (p) => { if (mode !== "stall") { const n = await net(p); if (FAKE === "nostop") n.eat = /"abort"|orynForce/; return; }
+		await p.routeWebSocket(/.*/, (ws) => { const sv = ws.connectToServer(); ws.onMessage((m) => { const x = String(m); if (/orynForce/.test(x)) { forced ||= Date.now(); setTimeout(thaw, 300); } sv.send(m); });
+			sv.onMessage((m) => { const x = String(m); if (!froze && /"agent\.turn"/.test(x) && /"id":"cp-/.test(x) && x.includes(a)) { pid = pidOf(/"threadId":"([^"]+)"/.exec(x)![1]!); if (pid) { process.kill(pid, "SIGSTOP"); froze = Date.now(); setTimeout(thaw, 8000); } } ws.send(m); }); }); } });
+	await box(p).waitFor(); await sleep(800); await send(p, kind, `HOLD-${a} 第一条 尾巴${a}`); await p.waitForURL(/\/t\/T-/, { timeout: 30_000 }); c.tid = p.url().split("/t/")[1]!.split(/[?#]/)[0]!; let clicks = 0;
+	if (mode === "stall") { await stopBtn(p).waitFor({ timeout: 40_000 }); if (!(await maybe(() => froze, 5000, 20))) miss("没赶上控制面占位的回合"); await sleep(900); c.crit(); await press(p, kind, stopBtn(p)); clicks = 1; if (pid) c.hit(); else miss("点停止时 agent 已经恢复"); const asked = await forceBtn(p).waitFor({ timeout: 3000 }).then(() => true, () => false); c.data.弹框 = asked; if (asked) { await sleep(700); await press(p, kind, forceBtn(p)); await until("强停发出", () => forced, 3000, 10); } else if (FAKE !== "lose") thaw(); if (FAKE !== "lose") await sleep(6000); }
+	else { await until("第一条开始", () => has(a, "start"), 60_000, 30); if (mode === "reload") await p.reload(); if (mode === "restart") restart(c.i % 2 ? "TERM" : "KILL"); await stopBtn(p).waitFor({ timeout: 25_000 }); if (mode === "plain") await sleep((c.i * 173) % 1500); c.crit(); c.hit(); const t0 = Date.now(); let hit: any = null;
+		// 刚连上时第一下只说明「没有停止」，再点才停；最多 4 下。界面说正在停止时继续等
+		while (clicks < 4 && !hit) { clicks++; if (await forceBtn(p).count()) { await press(p, kind, p.getByRole("button", { name: "取消" }).last()); await sleep(300); } await press(p, kind, stopBtn(p), { timeout: 3000 }).catch(() => {}); hit = await maybe(() => has(a, "aborted"), 4000, 30); if (!hit && /已中断|已停止/.test(await main(p))) c.bad("还在跑，界面说已停止"); }
+		if (!hit) c.bad(`点了 ${clicks} 下没停住`); else c.data.停住ms = hit.t - t0; await sleep(3000); }
+	c.data.点了几下 = clicks; c.data.提示 = (await toasts(p)).map(tidy); if (FAKE === "dup") await inBox(p, `HOLD-${a} 又回来了`);
+	if (FAKE === "lose") { await ctx.close(); /* 页面开着会自己补发，造不出丢失 */ restart("KILL", "down"); thaw(); /* 控制面在就会重新投递，所以先停它 */ const d = new Database(`${T}/data/oryn.db`); d.run("PRAGMA busy_timeout=5000"); d.run("DELETE FROM thread_sends WHERE thread_id=?", [c.tid]); d.run("UPDATE threads SET startup_frames=NULL WHERE id=?", [c.tid]); for (const t of ["thread_composer_conflicts", "thread_composer_drafts"]) try { d.run(`DELETE FROM ${t} WHERE thread_id=?`, [c.tid]); } catch {} d.close(); restart("TERM", "up"); ({ page: p, ctx } = await c.open(kind, `/t/${c.tid}`)); await box(p).waitFor(); await sleep(3000); }
+	const d = await where(p, c.tid, a), o = oneOf(d); c.data.结局 = o.to; c.data.去向 = d; c.data.库 = sends(c.tid).map((x) => x.state); if (o.bad) c.bad(o.bad); await rel(a); await idle(c.tid, 20_000);
+	await send(p, kind, `HOLD-${b} 下一条`); await until("下一条开始", () => has(b, "start"), 30_000, 50); await rel(b); await until("下一条做完", () => has(b, "done"), 10_000, 50);
+}); await done();

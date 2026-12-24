@@ -1,0 +1,42 @@
+m1 publish desktop 5 fixed
+m1 publish desktop 5 follow
+m1 publish desktop 5 oldfollow
+m1 publish desktop 5 newver
+m1 publish desktop 5 double
+m1 publish desktop 5 restart
+m1 publish desktop 3 changed
+m1 publish touch 5 fixed
+m1 publish touch 5 follow
+m1 publish touch 5 oldfollow
+m1 publish touch 5 newver
+m1 publish touch 5 double
+m1 publish touch 5 restart
+m1 publish touch 3 changed
+m1 resize desktop 3 stale
+m1 resize touch 3 stale
+m1 resize desktop 2 ok
+m1 resize touch 2 ok
+m1 relink desktop 1 crash
+m1 relink touch 1 crash
+m1 relink desktop 2 crashmsg
+m1 relink touch 2 crashmsg
+m1 relink desktop 2 newfirst
+m1 relink touch 2 newfirst
+m1 relink desktop 1 forkshare
+m1 relink touch 1 forkshare
+m1 relink desktop 1 forkcopy
+m1 relink touch 1 forkcopy
+m1 relink desktop 1 model
+m1 relink touch 1 model
+m1 relink desktop 1 abortfreeze
+m1 relink touch 1 abortfreeze
+m1 relink desktop 1 busycut
+m1 relink touch 1 busycut
+m1 relink desktop 2 lateask
+m1 relink touch 2 lateask
+m1 askgate desktop 2 now H
+m1 askgate touch 2 now C
+m1 askgate desktop 2 cut C
+m1 askgate touch 2 cut H
+m1 order desktop 3 tool
+m1 order touch 2 tool eval

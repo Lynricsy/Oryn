@@ -1,0 +1,6 @@
+o1 oldstop desktop 20 first plain
+o1 oldstop desktop 20 old plain
+o1 oldstop desktop 3 first restart
+o1 oldstop desktop 2 old restart
+o1 oldstop desktop 2 first lost
+o1 oldstop desktop 3 old lost

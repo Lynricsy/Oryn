@@ -1,0 +1,35 @@
+m1 coord 5 owner
+m1 coord 5 loop
+m1 coord 5 plain
+m1 coord 5 resume
+m1 coord 5 goal
+m1 coord 5 wait
+m1 coord 5 takeback
+m1 startfail desktop 5 fail
+m1 startfail desktop 2 slow
+m1 startfail touch 5 fail
+m1 startfail touch 2 slow
+m1 frame desktop 3 document typing
+m1 frame desktop 3 document saving
+m1 frame desktop 3 document confirm
+m1 frame desktop 3 slides typing
+m1 frame desktop 3 slides saving
+m1 frame desktop 3 slides confirm
+m1 frame touch 3 document typing
+m1 frame touch 3 document saving
+m1 frame touch 3 document confirm
+m1 frame touch 3 slides typing
+m1 frame touch 3 slides saving
+m1 frame touch 3 slides confirm
+m1 withheld desktop 3 assistant split
+m1 withheld desktop 3 assistant twin
+m1 withheld desktop 3 assistant fail
+m1 withheld desktop 3 space split
+m1 withheld desktop 3 space twin
+m1 withheld desktop 3 space fail
+m1 withheld touch 3 assistant split
+m1 withheld touch 3 assistant twin
+m1 withheld touch 3 assistant fail
+m1 withheld touch 3 space split
+m1 withheld touch 3 space twin
+m1 withheld touch 3 space fail

@@ -1,0 +1,14 @@
+// conv.ts <视口> <遍数> <assistant|space>：【清单 3】助手 / Space 对话里停止。每遍：①回合中途停止要停住，执行过的不还给主人 ②上一条刚结束、排着的下一条刚开始时点停止，不能停掉下一条
+// 反例：FAKE=nostop 吞掉停止命令；FAKE=wrong 交接时用新回合的标识再停一次（等于误停）；FAKE=dup 把正文塞回输入框
+import { FAKE, api, box, cell, done, has, idle, inBox, maybe, miss, net, oneOf, press, pressAt, rel, send, sleep, stopBtn, tidy, toasts, until, where, type Kind } from "./k.ts"; import { newAssistant, newSpace } from "./space.ts";
+const [kind, reps, at] = process.argv.slice(2) as [Kind, string, string]; let conv = "", path = "", n = 0;
+await cell(`3 对话里停止 ${at} ${kind}`, +reps, async (c) => {
+	if (!conv || n++ % 5 === 0) { if (at === "space") { const s = await newSpace(); conv = s.threadId; path = `/space/${s.id}`; } else { conv = await newAssistant(); path = `/assistant/${conv}`; } await idle(conv, 90_000); } c.tid = conv;
+	const [a, x, d] = ["a", "x", "d"].map((k) => c.id + k) as [string, string, string]; for (const m of [a, x, d]) c.cleanup.push(() => rel(m)); let w!: Awaited<ReturnType<typeof net>>; const { page: p } = await c.open(kind, path, { before: async (p) => { w = await net(p); if (FAKE === "nostop") w.eat = /"abort"/; } });
+	if (kind === "touch" && at === "space") { await sleep(1500); if (!(await box(p).isVisible().catch(() => false))) await p.getByRole("tab", { name: "聊天" }).tap(); } await box(p).waitFor(); await sleep(2000);
+	await send(p, kind, `HOLD-${a} 尾巴${a}`); await until("开始", () => has(a, "start"), 60_000, 30); await stopBtn(p).waitFor(); await sleep(1200 + (c.i * 173) % 900); c.crit(); c.hit(); const t0 = Date.now(); await press(p, kind, stopBtn(p)); const hit = await maybe(() => has(a, "aborted"), 15_000, 30); if (hit) c.data.停住ms = hit.t - t0; else c.bad("点停止没停住");
+	await sleep(3000); if (FAKE === "dup") await inBox(p, `HOLD-${a} 又回来了`); const o = oneOf(await where(p, conv, a)); c.data.结局 = o.to; if (o.bad) c.bad(o.bad); if (FAKE === "dup") await box(p).fill(""); await rel(a); await idle(conv, 20_000); await sleep(1500); w.eat = null;
+	await send(p, kind, `HOLD-${x}`); await until("上一条开始", () => has(x, "start"), 30_000, 30); await stopBtn(p).waitFor(); await box(p).fill(`HOLD-${d} 下一条`); await sleep(100); await box(p).press("Control+Enter"); await p.getByText("排队中").first().waitFor(); await sleep(1500);
+	const bb = (await stopBtn(p).boundingBox())!, wait = [0, 60, 200, 400][c.i % 4]!; await rel(x); const st = await until("下一条开始", () => has(d, "start"), 15_000, 10); await sleep(wait); await pressAt(p, kind, bb.x + 8, bb.y + 8); const age = Date.now() - st.t; if (FAKE === "wrong") { await sleep(1200); await press(p, kind, stopBtn(p)); } await sleep(1500);
+	c.data.交接后ms = age; if (await has(d, "aborted")) c.bad(`停掉了刚开始 ${age} 毫秒的下一条`); else { await rel(d); await until("下一条做完", () => has(d, "done"), 10_000, 50); } c.data.提示 = (await toasts(p)).map(tidy).filter((x) => /停/.test(x)); await idle(conv, 20_000);
+}); await done();
