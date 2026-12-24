@@ -239,7 +239,6 @@ func TestE2EResendQueuedRealOmp(t *testing.T) {
 	r := newResendRig(t)
 	for i := range resendRounds() {
 		require.NoError(t, os.WriteFile(r.hld, nil, 0o600))
-		r.srv.Jobs.ClaimLease = 4 * time.Second // 任务刚被认领就重启时要等租约到期才重做，缺省 6 分钟
 		r.create()
 		name, key := fmt.Sprintf("q%d", i), fmt.Sprintf("resend-key-q%d", i)
 		frame, ch := r.send("follow_up", key, "RUN-"+name) // 首条提示词的回合可能还在跑

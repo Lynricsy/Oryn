@@ -59,6 +59,8 @@ type Syncer struct {
 	hosts map[string]*hostSync
 	// runSync 执行一轮同步（默认 syncOnce，测试可注入）。
 	runSync func(ctx context.Context, orbID string) error
+	// afterManifest 是用例的暂停点：取了清单、还没发给宿主。
+	afterManifest func()
 
 	fmu     sync.Mutex
 	fetches map[string]*fetchWait
@@ -208,18 +210,56 @@ func (y *Syncer) runHost(orbID string, h *hostSync) {
 	}
 }
 
-// syncOnce 是一轮同步：读取当前清单发给宿主，再推送它回报缺失的文件。
+// syncOnce 是一轮同步：读取当前清单发给宿主，再推送它回报缺失的文件。清单里的文件在途中变成不可发送的，按新清单再来一遍删掉它。
 func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	ctl, ok := y.links.Ctl(orbID)
 	if !ok {
 		return nil
 	}
-	files, withheld, err := y.manifest(ctx)
+	for {
+		files, withheld, err := y.manifest(ctx)
+		if err != nil {
+			return err
+		}
+		err = y.syncFiles(ctx, ctl, orbID, files, withheld)
+		now, werr := y.lib.st.Q.ListWithheldLibraryFiles(ctx)
+		if werr != nil {
+			return errors.Join(err, werr)
+		}
+		if ctx.Err() != nil || !slices.ContainsFunc(files, func(f File) bool { return slices.Contains(now, f.ID) }) {
+			return err
+		}
+		if err != nil {
+			slog.Warn("library: 同步途中有文件变成不可发送，重新同步", "orb", orbID, "err", err)
+			if _, ok := y.links.Ctl(orbID); !ok {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(syncDebounce):
+			}
+		}
+	}
+}
+
+// syncFiles 把宿主上的文件变成 files；withheld 是清单以外、不可发送的，宿主答复之后才记成已删除。
+func (y *Syncer) syncFiles(ctx context.Context, ctl *link.Ctl, orbID string, files []File, withheld []string) error {
+	if y.afterManifest != nil {
+		y.afterManifest()
+	}
+	// 这份清单要写回宿主的不再算已删除。按清单而不是此刻的记录判断：取了清单之后又打码的，宿主上可能还有
+	gone, err := y.lib.st.Q.ListHostCopies(ctx, orbID)
 	if err != nil {
 		return err
 	}
-	if err := y.lib.st.Q.ForgetReleasedHostCopies(ctx, orbID); err != nil { // 可以再发的即将写回去
-		return err
+	for _, id := range gone {
+		if slices.Contains(withheld, id) {
+			continue
+		}
+		if err := y.lib.st.Q.DeleteHostCopy(ctx, db.DeleteHostCopyParams{OrbID: orbID, Ref: id}); err != nil {
+			return err
+		}
 	}
 	byPath := make(map[string]File, len(files))
 	params := apigen.LinkCtlLibrarySyncParams{Files: make([]apigen.LinkCtlLibrarySyncFile, 0, len(files))}
@@ -241,6 +281,10 @@ func (y *Syncer) syncOnce(ctx context.Context, orbID string) error {
 	for _, p := range res.Missing {
 		f, ok := byPath[p]
 		if !ok {
+			continue
+		}
+		if held, err := y.lib.st.Q.ListWithheldAmong(ctx, []string{f.ID}); err != nil || len(held) > 0 {
+			errs = append(errs, err) // 取了清单之后又打了码：不再写过去
 			continue
 		}
 		if err := y.push(ctx, orbID, f); err != nil {

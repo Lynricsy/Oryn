@@ -122,6 +122,20 @@ func (q *Queries) DeleteCopiesOfDeletedOrbs(ctx context.Context) error {
 	return err
 }
 
+const deleteHostCopy = `-- name: DeleteHostCopy :exec
+DELETE FROM host_library_copies WHERE orb_id = ?1 AND ref = ?2
+`
+
+type DeleteHostCopyParams struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+}
+
+func (q *Queries) DeleteHostCopy(ctx context.Context, arg DeleteHostCopyParams) error {
+	_, err := q.db.ExecContext(ctx, deleteHostCopy, arg.OrbID, arg.Ref)
+	return err
+}
+
 const deleteOrphanLineage = `-- name: DeleteOrphanLineage :exec
 DELETE FROM attachment_lineage WHERE scope = ?1 AND child = ?2 AND thread_id IS NULL
 `
@@ -217,17 +231,6 @@ func (q *Queries) FindCopySource(ctx context.Context, arg FindCopySourceParams) 
 	return items, nil
 }
 
-const forgetReleasedHostCopies = `-- name: ForgetReleasedHostCopies :exec
-DELETE FROM host_library_copies WHERE orb_id = ?1
-AND NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = host_library_copies.ref AND w.released = 0)
-`
-
-// Files that may be sent again are about to be written back.
-func (q *Queries) ForgetReleasedHostCopies(ctx context.Context, orbID string) error {
-	_, err := q.db.ExecContext(ctx, forgetReleasedHostCopies, orbID)
-	return err
-}
-
 const getWithheldRev = `-- name: GetWithheldRev :one
 SELECT CAST(COALESCE(MAX(rev), 0) AS INTEGER) AS rev FROM withheld_attachments
 `
@@ -237,6 +240,33 @@ func (q *Queries) GetWithheldRev(ctx context.Context) (int64, error) {
 	var rev int64
 	err := row.Scan(&rev)
 	return rev, err
+}
+
+const listHostCopies = `-- name: ListHostCopies :many
+SELECT ref FROM host_library_copies WHERE orb_id = ?1
+`
+
+func (q *Queries) ListHostCopies(ctx context.Context, orbID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listHostCopies, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		items = append(items, ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listLegacyMarks = `-- name: ListLegacyMarks :many

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -380,4 +381,79 @@ func TestSharedHostFileKeptOnceConfirmedElsewhere(t *testing.T) {
 	mark("m2")
 	require.Eventually(t, func() bool { return !disk.has(aflShot) }, 10*time.Second, time.Millisecond)
 	assert.True(t, disk.has(aflCat))
+}
+
+// 附件正写进环境时打码，删除先到、文件随后才写完，而这条消息没有发起方（首条提示词、放出的暂持消息、重启后续投）：消息里去掉它，写完的
+// 那份也要补删。
+func TestCopyWrittenAfterRedactionIsDeleted(t *testing.T) {
+	for _, way := range []string{"首条提示词", "放出的暂持消息", "重启后续投"} {
+		t.Run(way, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			for id, name := range map[string]string{attShot: "shot.png", attCat: "cat.png"} {
+				require.NoError(t, f.st.Q.InsertAttachment(f.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &th.id, Name: name, Mime: "image/png", CreatedAt: 1}))
+			}
+			disk := &orbDisk{files: map[string]bool{}}
+			var fx *fixture
+			redact := sync.OnceFunc(func() {
+				_, err := fx.setWithheld(th.id, false, []string{attShot}, []string{"m1"})
+				assert.NoError(t, err)
+				assert.Eventually(t, func() bool {
+					return f.count(`SELECT COUNT(*) FROM orb_attachment_copies WHERE ref = '` + attShot + `' AND state = 2`) == 1
+				}, 10*time.Second, time.Millisecond, "删除没有先到")
+			})
+			att := &stubAttachments{revoke: disk.revoke, deliver: func(_ context.Context, ids []string) (out []DeliveredAttachment, err error) {
+				redact()
+				disk.mu.Lock()
+				defer disk.mu.Unlock()
+				for _, id := range ids {
+					disk.files[id] = true
+					out = append(out, DeliveredAttachment{ID: id, Path: "/att/" + id})
+				}
+				return out, nil
+			}}
+			f.s.SetAttachments(att)
+			frame := `{"type":"prompt","message":"look","orynAttachments":["` + attShot + `","` + attCat + `"]}`
+			fx = f
+			var a *agentConn
+			switch way {
+			case "首条提示词":
+				a = onProc(th, "bootA.1")
+				th.mu.Lock()
+				f.s.queueStartupFrameLocked(th, json.RawMessage(frame), false, true, "")
+				th.mu.Unlock()
+			case "放出的暂持消息":
+				a = onProc(th, "bootA.1")
+				op := f.startSwap(th.orbID)
+				require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(frame), nil))
+				f.endSwap(op)
+				th.mu.Lock()
+				f.s.returnHeldLocked(f.ctx, th)
+				th.mu.Unlock()
+			case "重启后续投":
+				th.mu.Lock()
+				th.agentStatus, th.starting = apigen.AgentStatusStarting, true
+				th.mu.Unlock()
+				f.sendKeyed(th.id, "queued-key-1", frame, noReply)
+				fx = f.restart()
+				fx.s.SetAttachments(att)
+				t2, err := fx.s.get(fx.ctx, th.id)
+				require.NoError(t, err)
+				a = onProc(t2, "bootA.1", fx.s)
+			}
+			var got string
+			require.Eventually(t, func() bool {
+				for _, line := range sent(a) {
+					if strings.Contains(line, `"look`) || strings.Contains(line, "look\\n") {
+						got = line
+					}
+				}
+				return got != ""
+			}, 10*time.Second, time.Millisecond, "消息没有发出")
+			assert.NotContains(t, got, attShot)
+			assert.Contains(t, got, attCat)
+			require.Eventually(t, func() bool { return !disk.has(attShot) }, 10*time.Second, time.Millisecond, "写完的那份没有补删")
+			assert.True(t, disk.has(attCat))
+		})
+	}
 }

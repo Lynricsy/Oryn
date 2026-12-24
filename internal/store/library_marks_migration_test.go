@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0175：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时记录都先留下。
+// 0176：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时记录都先留下。
 func TestLibraryMarksMigration(t *testing.T) {
-	for _, from := range []int64{147, 171, 174} { // 线上 v0.3.3、#401 与写这个迁移时的 main
+	for _, from := range []int64{147, 171, 174, 175} { // 线上 v0.3.3、#401、#405 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
 			ctx := t.Context()
 			s := openTemp(t, t.TempDir())
@@ -53,6 +53,9 @@ func TestLibraryMarksMigration(t *testing.T) {
 			}
 			exec(`INSERT INTO assistant_files (id, name, mime, size, sha256, scope, thread_id, source, bound, created_at) VALUES ('afl_1', 'c', 'image/png', 1, 'x', 'conversation', 'T-lib', 'upload', 1, 1)`)
 			exec(`INSERT INTO attachments (id, thread_id, name, mime, size, sha256, created_at) VALUES ('att_1', 'T-work', 'n', 'image/png', 1, 'x', 1)`)
+			exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('p', 'p', 'h', 1)`)
+			exec(`INSERT INTO orbs (id, provider_id, type, cpus, memory_mb, image, state, state_changed_at, token_hash, created_at) VALUES ('orb-1', 'p', 'small', 1, 1, 'i', 'frozen', 1, 'h', 1)`)
+			exec(`UPDATE threads SET orb_id = 'orb-1' WHERE id = 'T-work'`)
 			mark := func(scope string, thread any, ref string) {
 				exec(`INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at, withdrawn, legacy) VALUES (?, ?, ?, 'm', 0, 5, 6, 7, 0, 1)`, scope, thread, ref)
 				exec(`INSERT INTO withheld_attachments (scope, thread_id, ref, mark, released, rev, created_at, updated_at, withdrawn, legacy) VALUES (?, ?, ?, 'old', 1, 4, 5, 6, 1, 0)`, scope, thread, ref)
@@ -77,7 +80,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 				assert.Equal(t, files, schema())
 				v, err := p.GetDBVersion(ctx)
 				require.NoError(t, err)
-				assert.EqualValues(t, 174, v)
+				assert.EqualValues(t, 175, v)
 				exec(`DROP TABLE attachment_lineage_new`)
 
 				_, err = p.Up(ctx)
@@ -93,6 +96,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 				fill()
 			}
 			assert.Empty(t, dump("pragma_foreign_key_check", "1"))
+			assert.Equal(t, []string{"thread_id=T-work orb_id=orb-1 dir=T-work ref=att_1 state=0 delivered_at=1"}, dump("orb_attachment_copies", "1"), "升级前投递到环境里的也要登记")
 
 			exec(`DELETE FROM threads`)
 			left := `SELECT COUNT(*) FROM withheld_attachments WHERE thread_id IS NULL AND scope = '%s'`
@@ -102,7 +106,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE thread_id IS NULL AND scope IN ('T-lib', 'home')`))
 			assert.Equal(t, 6, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
 			assert.Empty(t, dump("pragma_foreign_key_check", "1"))
-			downTo(ctx, t, p, 174)
+			downTo(ctx, t, p, 175)
 			assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "退回去只留首页的")
 		})
 	}

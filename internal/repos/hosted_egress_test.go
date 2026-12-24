@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/lfs"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
 // hostedEgressResolver 是只有托管仓库通道的出站代理 Resolver：策略把 oryn.test 上的项目仓库交给真 *Service 在本地服务，
@@ -29,8 +30,10 @@ type hostedEgressResolver struct {
 	thread string
 }
 
-func (r hostedEgressResolver) Policy() egress.Policy                          { return r.pol }
-func (hostedEgressResolver) SecretByID(string) (string, []string, bool)       { return "", nil, false }
+func (r hostedEgressResolver) Policy() (egress.Policy, error) { return r.pol, nil }
+func (hostedEgressResolver) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
 func (hostedEgressResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (hostedEgressResolver) GitHubToken() (string, bool)                      { return "", false }
 func (hostedEgressResolver) GitHubTokenRejected(string)                       {}

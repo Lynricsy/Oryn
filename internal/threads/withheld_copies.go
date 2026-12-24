@@ -69,7 +69,7 @@ func (s *Service) clearCopies(ctx context.Context, t *thread) (left bool) {
 	orbID := t.orbID
 	t.mu.Unlock()
 	if s.usesHostLibrary(t) {
-		left = s.clearHost(ctx, orbID)
+		left = s.clearHost(ctx, orbID, false)
 		s.notifyRecalls(ctx, t.id)
 		return left
 	}
@@ -112,9 +112,10 @@ func (s *Service) usesHostLibrary(t *thread) bool {
 	return s.lib != nil && (t.kind == KindAssistant || t.kind == KindSpace)
 }
 
-// clearHost 同步文件库，把不可发送的从协调宿主上删掉，返回是否还有没删掉的。
-func (s *Service) clearHost(ctx context.Context, orbID string) (left bool) {
-	if refs, err := s.st.Q.ListWithheldOnHost(ctx, orbID); orbID == "" || err == nil && len(refs) == 0 {
+// clearHost 同步文件库，把不可发送的从协调宿主上删掉，返回是否还有没删掉的。没有登记着要删的时不同步；fresh 为真是刚打过码：正在写回
+// 宿主的同步可能还没改登记，一律再来一轮。
+func (s *Service) clearHost(ctx context.Context, orbID string, fresh bool) (left bool) {
+	if refs, err := s.st.Q.ListWithheldOnHost(ctx, orbID); orbID == "" || err == nil && len(refs) == 0 && !fresh {
 		return false
 	}
 	if err := s.lib.SyncHost(ctx, orbID); err != nil {

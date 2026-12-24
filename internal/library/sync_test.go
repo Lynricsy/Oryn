@@ -35,6 +35,9 @@ type testHost struct {
 	mu      sync.Mutex
 	feats   []string
 	streams map[string]orbs.StreamFunc
+
+	onOpen   func(path string) // 即将把这个文件写到宿主
+	failOpen string            // 这个文件第一次写失败
 }
 
 func (h *testHost) Ctl(string) (*link.Ctl, bool) {
@@ -51,8 +54,17 @@ func (h *testHost) HasFeature(_, feature string) bool {
 
 func (h *testHost) OpenStream(ctx context.Context, _, _ string, hd link.StreamHeader) (*link.Stream, error) {
 	h.mu.Lock()
-	sess := h.sess
+	sess, onOpen, fail := h.sess, h.onOpen, h.failOpen == hd.Path
+	if fail {
+		h.failOpen = ""
+	}
 	h.mu.Unlock()
+	if onOpen != nil {
+		onOpen(hd.Path)
+	}
+	if fail {
+		return nil, errors.New("host refused")
+	}
 	return sess.Open(ctx, hd)
 }
 
@@ -357,4 +369,66 @@ func TestWithheldFileLeavesHost(t *testing.T) {
 	assert.Equal(t, []string{shot.ID}, left(), "上一次的删除不能算数")
 	require.NoError(t, y.Sync(ctx, hostOrb))
 	assert.Equal(t, map[string]string{SandboxPath(cat): "cat"}, hostFiles(t, home))
+}
+
+// 同步读完清单、还没写到宿主时又打了码：这一轮不能把没遮的图写回去、或留在宿主上还算作已删除。别的文件、已确认的照常同步。
+func TestWithheldAgainWhileSyncing(t *testing.T) {
+	for _, step := range []string{"读完清单", "正在写别的文件", "正在写这一个", "另一个文件写失败"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := context.Background()
+			s, st, _, _ := newSvc(t)
+			mkThread(t, st, "T-1")
+			host, home := startHost(t)
+			y := NewSyncer(s, host)
+			exec := func(q string, args ...any) {
+				_, err := st.DB.Exec(q, args...)
+				assert.NoError(t, err)
+			}
+			exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('local', 'local', 'h', 1)`)
+			require.NoError(t, st.Q.CreateOrb(ctx, db.CreateOrbParams{ID: hostOrb, Type: "small", State: "ready", CreatedAt: 1, ProviderID: "local"}))
+			put := func(name string) File {
+				f, err := s.Put(ctx, PutParams{Name: name, ThreadID: "T-1", Source: SourceUpload, R: strings.NewReader(name)})
+				require.NoError(t, err)
+				return f
+			}
+			shot := put("shot.png")
+			exec(`INSERT INTO withheld_attachments (scope, thread_id, ref, mark, rev, created_at, updated_at) VALUES ('T-1', 'T-1', ?, 'm1', 1, 1, 1)`, shot.ID)
+			require.NoError(t, y.Sync(ctx, hostOrb))
+			require.Empty(t, hostFiles(t, home))
+
+			cat := put("cat.png")
+			exec(`UPDATE withheld_attachments SET released = 1`) // 主人确认：该写回去了
+			again := sync.OnceFunc(func() { exec(`UPDATE withheld_attachments SET released = 0`) })
+			switch step {
+			case "读完清单":
+				y.afterManifest = again
+			case "正在写别的文件":
+				host.onOpen = func(p string) {
+					if p == SandboxPath(cat) {
+						again()
+					}
+				}
+			case "正在写这一个":
+				host.onOpen = func(p string) {
+					if p == SandboxPath(shot) {
+						again()
+					}
+				}
+			case "另一个文件写失败":
+				y.afterManifest = again
+				host.failOpen = SandboxPath(cat)
+			}
+			_ = y.Sync(ctx, hostOrb)
+			left, err := st.Q.ListWithheldOnHost(ctx, hostOrb)
+			require.NoError(t, err)
+			assert.Empty(t, left)
+			assert.NotContains(t, hostFiles(t, home), SandboxPath(shot))
+			require.NoError(t, y.Sync(ctx, hostOrb))
+			assert.Equal(t, map[string]string{SandboxPath(cat): "cat.png"}, hostFiles(t, home))
+
+			exec(`UPDATE withheld_attachments SET released = 1`)
+			require.NoError(t, y.Sync(ctx, hostOrb))
+			assert.Len(t, hostFiles(t, home), 2, "确认之后照常写回")
+		})
+	}
 }

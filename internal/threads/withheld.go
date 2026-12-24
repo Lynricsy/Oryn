@@ -288,7 +288,7 @@ func (s *Service) clearHostSoon() {
 		if err != nil {
 			return
 		}
-		for wait := time.Second; s.clearHost(ctx, orb.ID) && s.orbState(orb.ID) == orbStateReady; wait = min(2*wait, time.Minute) {
+		for wait := time.Second; s.clearHost(ctx, orb.ID, true) && s.orbState(orb.ID) == orbStateReady; wait = min(2*wait, time.Minute) {
 			select {
 			case <-ctx.Done():
 				return

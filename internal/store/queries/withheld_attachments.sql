@@ -160,10 +160,11 @@ AND NOT EXISTS (SELECT 1 FROM host_library_copies AS h WHERE h.orb_id = CAST(@or
 INSERT INTO host_library_copies (orb_id, ref, state) VALUES (@orb_id, @ref, @state)
 ON CONFLICT (orb_id, ref) DO UPDATE SET state = excluded.state;
 
--- Files that may be sent again are about to be written back.
--- name: ForgetReleasedHostCopies :exec
-DELETE FROM host_library_copies WHERE orb_id = @orb_id
-AND NOT EXISTS (SELECT 1 FROM withheld_attachments AS w WHERE w.ref = host_library_copies.ref AND w.released = 0);
+-- name: ListHostCopies :many
+SELECT ref FROM host_library_copies WHERE orb_id = @orb_id;
+
+-- name: DeleteHostCopy :exec
+DELETE FROM host_library_copies WHERE orb_id = @orb_id AND ref = @ref;
 
 -- name: DeleteCopiesOfDeletedOrbs :exec
 DELETE FROM orb_attachment_copies WHERE orb_id IN (SELECT o.id FROM orbs AS o WHERE o.state = 'deleted');

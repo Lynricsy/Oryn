@@ -2505,6 +2505,8 @@
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
 		"draft_send_unconfirmed": "Oryn can't tell whether this message reached the agent. It's back in the input box — check the conversation before sending it again",
+		"send_not_received": "This message was not delivered. Its text is still here; you can send it again",
+		"send_unconfirmed": "Oryn can't tell whether this message was delivered, and it wasn't sent again. Its text is still here; check the conversation before resending",
 		"answer_undelivered": "the thread's environment can't be reached right now",
 		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",

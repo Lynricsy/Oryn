@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,12 +20,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 唤醒 orb 的任务刚被认领、应答还没到 provider，控制面就重启了：任务要等认领租约到期才有人重做。期间消息一直排着、页面看得到，也取得回；
-// 到期后自动唤醒，只送一次，并按那时的情况处理。
+// 唤醒 orb 的任务刚被认领、应答还没到 provider，控制面就重启了：provider 重连后立刻拿回同一次认领；不带认领标识的旧版执行端要等
+// 认领租约到期才有人重做。其间消息一直排着、页面看得到，也取得回；之后自动唤醒，只送一次，并按那时的情况处理。
 func TestE2EWakeClaimedThenRestart(t *testing.T) {
 	const lease = 4 * time.Second
-	for _, during := range []string{"什么都不做", "取回", "打码", "停掉环境"} {
+	const old = "旧版执行端"
+	for _, during := range []string{"什么都不做", "取回", "打码", "停掉环境", old + "/什么都不做", old + "/取回", old + "/打码", old + "/停掉环境"} {
 		t.Run(during, func(t *testing.T) {
+			during, leased := strings.CutPrefix(during, old+"/")
 			s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 			var created struct {
 				Thread threadView `json:"thread"`
@@ -43,12 +46,17 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 			s.srv.Close()
 			srv, err := New(context.Background(), s.cfg)
 			require.NoError(t, err)
-			srv.Jobs.ClaimLease = lease
+			if leased {
+				srv.Jobs.ClaimLease = lease
+			}
 			s.srv = srv
 			s.http = serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/provider/v1/jobs/claim" {
 					srv.Handler.ServeHTTP(w, r)
 					return
+				}
+				if leased {
+					withoutClaimKey(t, r)
 				}
 				rec := httptest.NewRecorder()
 				srv.Handler.ServeHTTP(rec, r)
@@ -70,7 +78,25 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("唤醒任务没有被认领")
 			}
-			s.restart()
+			// 重启后先扣住新的认领，到下面几步做完
+			s.http.CloseClientConnections()
+			s.http.Close()
+			s.srv.Close()
+			release := make(chan struct{})
+			next, err := New(context.Background(), s.cfg)
+			require.NoError(t, err)
+			s.srv = next
+			s.http = serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/provider/v1/jobs/claim" {
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				next.Handler.ServeHTTP(w, r)
+			}), s.http.Listener.Addr().String())
+			t.Cleanup(func() { s.http.Close(); next.Close() })
 
 			keys := s.waitingKeys(id)
 			require.Len(t, keys, 1, "重启后页面仍列出这条消息")
@@ -87,7 +113,8 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 			}
 			row, err := s.srv.Store.Q.LatestOrbJob(context.Background(), db.LatestOrbJobParams{OrbID: &orb, Op: jobs.OpSpawn})
 			require.NoError(t, err)
-			require.Equal(t, "claimed", row.State, "还在等租约")
+			require.Equal(t, "claimed", row.State)
+			close(release)
 
 			// 到期后由每 15 秒一次的巡检重排；除了「什么都不做」，别的不等那一轮
 			expire := func() {
@@ -102,7 +129,7 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 				}
 				return out
 			}
-			if during != "什么都不做" {
+			if leased && during != "什么都不做" {
 				expire()
 			}
 			s.waitOrbState(orb, "ready", 60*time.Second)
@@ -114,7 +141,7 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 				assert.Contains(t, d.Conflicts[0].Text, "看这两张")
 				return
 			}
-			require.Eventually(t, func() bool { return len(texts()) > 0 }, 60*time.Second, 50*time.Millisecond, "租约到期后送达")
+			require.Eventually(t, func() bool { return len(texts()) > 0 }, 60*time.Second, 50*time.Millisecond, "认领回来或租约到期后送达")
 			s.waitThread(id, 60*time.Second, func(v threadView) bool { return v.State == "idle" || v.State == "awaiting_input" }) // 假 agent 见到附件块里的 task 会停下提问
 			got := texts()
 			require.Len(t, got, 1, "只送一次")
@@ -123,6 +150,18 @@ func TestE2EWakeClaimedThenRestart(t *testing.T) {
 			assert.Empty(t, s.waitingKeys(id))
 		})
 	}
+}
+
+// withoutClaimKey 去掉认领请求里的标识，如同旧版执行端。
+func withoutClaimKey(t *testing.T, r *http.Request) {
+	t.Helper()
+	var m map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&m); !assert.NoError(t, err) {
+		return
+	}
+	delete(m, "claimKey")
+	b, _ := json.Marshal(m)
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
 }
 
 // waitingKeys 是刚打开这个线程的页面看到的、还没送出的消息。

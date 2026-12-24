@@ -8,7 +8,9 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // orb 建一台 orb（provider 按需建一次）。
@@ -98,7 +100,7 @@ func TestOrbSetup(t *testing.T) {
 	p := e.boundProject()
 	require.NoError(t, e.connect("agent", "c2", "oryn-bot"))
 
-	gs, ok := e.s.OrbSetup(e.ctx, e.orb(p, "agent", ""))
+	gs, ok, _ := e.s.OrbSetup(e.ctx, e.orb(p, "agent", ""))
 	require.True(t, ok)
 	assert.Equal(t, "oryn-bot", gs.Login)
 	assert.True(t, gs.Agent)
@@ -107,24 +109,35 @@ func TestOrbSetup(t *testing.T) {
 	assert.Equal(t, e.fake.URL(), gs.APIOrigin)
 	assert.Equal(t, e.fake.URL(), gs.GitOrigin)
 
-	gs, ok = e.s.OrbSetup(e.ctx, e.orb(p, "", ""))
+	gs, ok, _ = e.s.OrbSetup(e.ctx, e.orb(p, "", ""))
 	require.True(t, ok)
 	assert.False(t, gs.Agent)
 	assert.Equal(t, "The Owner", gs.GitIdentity.Name)
 	assert.Equal(t, "1+owner@users.noreply.github.com", gs.GitIdentity.Email)
 
 	// 无项目的 orb 按自己的身份槽位下发
-	gs, ok = e.s.OrbSetup(e.ctx, e.orb("", "", ""))
+	gs, ok, _ = e.s.OrbSetup(e.ctx, e.orb("", "", ""))
 	require.True(t, ok)
 	assert.Equal(t, "owner", gs.Login)
-	gs, ok = e.s.OrbSetup(e.ctx, e.orb("", "agent", ""))
+	gs, ok, _ = e.s.OrbSetup(e.ctx, e.orb("", "agent", ""))
 	require.True(t, ok)
 	assert.Equal(t, "oryn-bot", gs.Login)
 
 	coord := e.orb(p, "", "")
 	coord.Coordinator = true
-	_, ok = e.s.OrbSetup(e.ctx, coord)
+	_, ok, _ = e.s.OrbSetup(e.ctx, coord)
 	assert.False(t, ok, "协调宿主不下发 GitHub 凭据")
-	_, ok = e.s.OrbSetup(e.ctx, e.orb("", "", orbs.KindRunner))
+	_, ok, _ = e.s.OrbSetup(e.ctx, e.orb("", "", orbs.KindRunner))
 	assert.False(t, ok, "runner 不下发 GitHub 凭据")
+}
+
+// 读不到身份时报错，不当成「没有 GitHub」：否则出站策略会以没有 GitHub 的样子缓存下来，直到下一次作废。
+func TestOrbSetupReadFailure(t *testing.T) {
+	e := newEnv(t)
+	orb := e.orb("", "", "")
+	defer storetest.Break(t, e.st, "github_identities")()
+	_, ok, err := e.s.OrbSetup(e.ctx, orb)
+	assert.False(t, ok)
+	assert.Error(t, err)
+	assert.True(t, store.ReadFailed(err), "%v", err)
 }

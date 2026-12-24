@@ -19,7 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 文件库的文件不随对话删除。在某个对话里打过码、再把那个对话删掉，别的对话里没遮住的那份仍不可发送（T28，迁移 0175）。
+// 文件库的文件不随对话删除。在某个对话里打过码、再把那个对话删掉，别的对话里没遮住的那份仍不可发送（T28，迁移 0176）。
 
 // doomed 建一个之后要删掉的对话，返回它的 id 与删除它的办法。
 func (s *stack) doomed(kind string) (id string, remove func()) {

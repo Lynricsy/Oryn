@@ -90,7 +90,7 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &env))
 	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
 	require.NoError(t, err)
-	assert.Contains(t, string(row.StartupFrames), `{"objective":"把测试补齐","type":"set_goal"}`)
+	assertFrame(t, row.StartupFrames, map[string]any{"type": "set_goal", "objective": "把测试补齐"})
 	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{
 		"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "goal",
@@ -105,7 +105,7 @@ func TestCreateThreadWithRole(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &env))
 	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
 	require.NoError(t, err)
-	assert.Contains(t, string(row.StartupFrames), `{"args":"5 修好单测","enabled":true,"type":"set_loop_mode"}`)
+	assertFrame(t, row.StartupFrames, map[string]any{"type": "set_loop_mode", "enabled": true, "args": "5 修好单测"})
 	assert.NotContains(t, string(row.StartupFrames), `"prompt"`)
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{
 		"prompt": "5 --until 'make test' 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
@@ -190,4 +190,15 @@ func TestCreateThreadPreciseAndGuidedGoal(t *testing.T) {
 			assert.Equal(t, "目标", cmd["initial"])
 		}
 	}
+}
+
+// assertFrame 断言首批命令只有一条，除幂等键外正是 want。
+func assertFrame(t *testing.T, startup []byte, want map[string]any) {
+	t.Helper()
+	var frames []map[string]any
+	require.NoError(t, json.Unmarshal(startup, &frames))
+	require.Len(t, frames, 1)
+	assert.NotEmpty(t, frames[0]["orynKey"], "重启后重发不能执行两次")
+	delete(frames[0], "orynKey")
+	assert.Equal(t, want, frames[0])
 }

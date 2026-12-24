@@ -31,6 +31,13 @@ func TestEncodeGitHubGatesRoundTrip(t *testing.T) {
 	}
 }
 
+func policyOf(t *testing.T, s *Service, orbID string) egress.Policy {
+	t.Helper()
+	pol, err := s.policyFor(orbID)
+	require.NoError(t, err)
+	return pol
+}
+
 // 安全边界：项目门禁改动后，已 setup 的 orb 缓存的出站策略作废，下一次 policyFor 带上新门禁；其它项目的 orb 不受影响。
 func TestInvalidateProjectPoliciesAppliesGates(t *testing.T) {
 	ctx := context.Background()
@@ -41,7 +48,7 @@ func TestInvalidateProjectPoliciesAppliesGates(t *testing.T) {
 	gh := stubGitHub{ok: true, gs: GitHubSetup{Login: "oryn-bot", APIOrigin: "https://api.github.com", GitOrigin: "https://github.com"}}
 	s := &Service{st: st, setup: &DefaultSetup{Store: st, GitHub: gh}, policies: map[string]egress.Policy{}}
 
-	pol := s.policyFor(orb.ID)
+	pol := policyOf(t, s, orb.ID)
 	require.NotNil(t, pol.GitHub)
 	assert.Nil(t, pol.GitHub.Gates, "尚无门禁")
 	other := egress.Policy{Routes: map[string]egress.Route{"keep": {Origin: "https://keep.example.com"}}}
@@ -50,21 +57,21 @@ func TestInvalidateProjectPoliciesAppliesGates(t *testing.T) {
 	raw, err := EncodeGitHubGates([]byte(`{"push":true,"pr":true,"prHeadings":["Summary"]}`))
 	require.NoError(t, err)
 	require.NoError(t, st.Q.SetProjectGithubGates(ctx, db.SetProjectGithubGatesParams{GithubGates: raw, UpdatedAt: 2, ID: prj}))
-	assert.Nil(t, s.policyFor(orb.ID).GitHub.Gates, "未作废前仍是缓存的旧策略")
+	assert.Nil(t, policyOf(t, s, orb.ID).GitHub.Gates, "未作废前仍是缓存的旧策略")
 
 	s.InvalidateProjectPolicies(ctx, prj)
-	pol = s.policyFor(orb.ID)
+	pol = policyOf(t, s, orb.ID)
 	require.NotNil(t, pol.GitHub)
 	require.NotNil(t, pol.GitHub.Gates)
 	assert.True(t, pol.GitHub.Gates.Push)
 	assert.True(t, pol.GitHub.Gates.PR)
 	assert.Equal(t, []string{"Summary"}, pol.GitHub.Gates.PRHeadings)
-	assert.Equal(t, other, s.policyFor("orb-other"), "其它项目的 orb 保留缓存")
+	assert.Equal(t, other, policyOf(t, s, "orb-other"), "其它项目的 orb 保留缓存")
 
 	// 关掉门禁同样立即生效
 	require.NoError(t, st.Q.SetProjectGithubGates(ctx, db.SetProjectGithubGatesParams{GithubGates: nil, UpdatedAt: 3, ID: prj}))
 	s.InvalidateProjectPolicies(ctx, prj)
-	assert.Nil(t, s.policyFor(orb.ID).GitHub.Gates)
+	assert.Nil(t, policyOf(t, s, orb.ID).GitHub.Gates)
 }
 
 // 安全边界（代际）：policyFor 重建读到旧门禁之后、写缓存之前项目门禁被改并作废，旧策略不写回缓存；重建重来，
@@ -90,7 +97,7 @@ func TestPolicyRebuildRacingInvalidate(t *testing.T) {
 		require.NoError(t, st.Q.SetProjectGithubGates(ctx, db.SetProjectGithubGatesParams{GithubGates: raw, UpdatedAt: 2, ID: prj}))
 		s.InvalidateProjectPolicies(ctx, prj)
 	}
-	pol := s.policyFor(orb.ID)
+	pol := policyOf(t, s, orb.ID)
 	assert.Equal(t, 2, rebuilds, "撞上作废后重建一次")
 	require.NotNil(t, pol.GitHub)
 	require.NotNil(t, pol.GitHub.Gates, "返回新门禁")
@@ -114,7 +121,7 @@ func TestPolicyRebuildRacingInvalidate(t *testing.T) {
 	_, ok = s.policies[orb.ID]
 	s.mu.Unlock()
 	assert.False(t, ok)
-	assert.Nil(t, s.policyFor(orb.ID).GitHub.Gates, "重建得到关闭后的门禁")
+	assert.Nil(t, policyOf(t, s, orb.ID).GitHub.Gates, "重建得到关闭后的门禁")
 
 	// 一直撞上作废：重建次数有上限，用尽后本次请求拿拒绝策略（不放行 GitHub 与 git、不写缓存），而不是最后一次读到的配置
 	s.mu.Lock()
@@ -126,7 +133,8 @@ func TestPolicyRebuildRacingInvalidate(t *testing.T) {
 		rebuilds++
 		s.InvalidateProjectPolicies(ctx, prj)
 	}
-	denied := s.policyFor(orb.ID)
+	denied, err := s.policyFor(orb.ID)
+	require.ErrorIs(t, err, errPolicyChurn)
 	assert.Equal(t, policyRebuildRetries, rebuilds)
 	assert.Nil(t, denied.GitHub, "用尽后不放行 GitHub")
 	assert.True(t, denied.NoGit, "用尽后关闭 git 路由")
