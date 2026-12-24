@@ -29,12 +29,19 @@ import (
 
 var runRe = regexp.MustCompile(`RUN-(\w+)`)
 
+type runCall struct {
+	tool string
+	args map[string]any
+}
+
 // runLLM 对正文带 RUN-<名字> 的消息先调用一次 bash 往 file 追加名字，读到结果后停在 gate，放行才结束回合。
 type runLLM struct {
-	file  string
-	mu    sync.Mutex
-	gates map[string]chan struct{}
-	ran   map[string]bool // 副作用已经发生、停在 gate
+	file string
+	// script 按正文里 RUN- 后的名字换掉缺省的工具调用。
+	script map[string]runCall
+	mu     sync.Mutex
+	gates  map[string]chan struct{}
+	ran    map[string]bool // 副作用已经发生、停在 gate
 }
 
 func (l *runLLM) gate(name string) chan struct{} {
@@ -90,9 +97,13 @@ func (l *runLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { _, _ = io.WriteString(w, "data: [DONE]\n\n") }()
 	if name != "" && len(body.Tools) > 0 {
 		if !ran {
-			args, _ := json.Marshal(map[string]any{"command": "echo " + name + " >> '" + l.file + "'", "i": "x"})
+			call, ok := l.script[name]
+			if !ok {
+				call = runCall{"bash", map[string]any{"command": "echo " + name + " >> '" + l.file + "'", "i": "x"}}
+			}
+			args, _ := json.Marshal(call.args)
 			chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_" + name, "type": "function",
-				"function": map[string]any{"name": "bash", "arguments": string(args)}}}}, nil)
+				"function": map[string]any{"name": call.tool, "arguments": string(args)}}}}, nil)
 			chunk(map[string]any{}, "tool_calls")
 			return
 		}

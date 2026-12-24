@@ -129,6 +129,12 @@ func TestTurnTag(t *testing.T) {
 			g.user(rmText, false)
 			g.accept(g.deliver("[Oryn report · automatic] thread done", "rep_1", true))
 		}, ""},
+		{"回合在跑时下发没写明方式的 prompt：同样会并入，归属不明", func(g *tagFixture) {
+			g.accept(g.deliver(rmText, rmTag, false))
+			g.frame(`{"type":"agent_start"}`)
+			g.user(rmText, false)
+			g.owner("please check")
+		}, ""},
 		{"steer 并入后仍归属不明", func(g *tagFixture) {
 			g.accept(g.deliver(rmText, rmTag, false))
 			g.frame(`{"type":"agent_start"}`)

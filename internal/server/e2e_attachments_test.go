@@ -290,8 +290,13 @@ func (w *rawWS) answerAsk(threadID string) {
 					ID     string `json:"id"`
 					Method string `json:"method"`
 				}
-				if json.Unmarshal(f, &req) == nil && req.Type == "extension_ui_request" && req.Method == "select" {
-					w.send(map[string]any{"type": "ui.response", "threadId": threadID, "frame": map[string]any{"type": "extension_ui_response", "id": req.ID, "value": "alpha"}})
+				if json.Unmarshal(f, &req) == nil && req.Type == "extension_ui_request" && (req.Method == "select" || req.Method == "form") {
+					answer := map[string]any{"type": "extension_ui_response", "id": req.ID, "value": "alpha"}
+					if req.Method == "form" { // 真实 omp 的 ask
+						delete(answer, "value")
+						answer["data"] = map[string]any{"a": "x"}
+					}
+					w.send(map[string]any{"type": "ui.response", "threadId": threadID, "frame": answer})
 					return
 				}
 			}

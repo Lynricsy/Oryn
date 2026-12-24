@@ -741,7 +741,7 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	t.mu.Lock()
 	working := t.state == StateWorking
 	// 前面没有等着写出的，才能直接插话；否则写出时再定（laneLocked），不越过它们
-	direct := t.live.working && len(t.queue) == 0 && len(t.msgOrder) == 0 && !t.tailLocked()
+	direct := t.live.working && len(t.queue) == 0 && len(t.msgOrder) == 0 && !t.tailLocked(originAuto)
 	t.mu.Unlock()
 	msg := map[string]any{"type": "prompt", "message": m.Text, "streamingBehavior": "followUp"}
 	switch {

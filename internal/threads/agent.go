@@ -1739,22 +1739,25 @@ const agentStreamBusy = "agent stream busy"
 
 // laneLocked 定出没写明忙时怎么办的消息写给 Core 的方式。受理时线程空闲（或 agent 还没起来）、写出时前面的消息可能已经开始了回合：
 // 插进那个回合，与忙时直接发的一样。Core 总是先交插话、再交排队的，这样同一个人连发的几条才在同一条队里、先后不变。空闲时两种写法
-// 都开始新的回合。回合在等主人作答时插话会撤掉那个提问：主人自己发的照旧（页面忙时发的就是插话），别处派来的改为排在后面；它还没轮到时，
-// 后来派的也跟着排，不越过它。调用方持有 t.mu。
+// 都开始新的回合。agent 在等主人作答时插话会撤掉那个提问，改为排在后面；它还没轮到时，同一方后来的也跟着排，不越过它。调用方持有 t.mu。
 func (t *thread) laneLocked(p *pendingCmd) string {
-	if p == nil || p.origin != originAuto || !t.tailLocked() && (!t.live.working || len(t.live.PendingUIIDs()) == 0) {
-		return "steer"
+	tail := t.live.working && slices.ContainsFunc(t.live.PendingUIIDs(), func(id string) bool { return !isHostCard(t.hostUI, id) })
+	if p != nil {
+		tail = tail || t.tailLocked(p.origin)
+		if p.send != nil {
+			p.send.tail = tail // 换了进程、重写时重新定
+		}
 	}
-	if p.send != nil {
-		p.send.tail = true
+	if tail {
+		return "followUp"
 	}
-	return "followUp"
+	return "steer"
 }
 
-// tailLocked 报告派来的消息里有没有被 laneLocked 排到后面、还没被 agent 读到的消息。调用方持有 t.mu。
-func (t *thread) tailLocked() bool {
+// tailLocked 报告 origin 一方有没有被 laneLocked 排到后面、还没被 agent 读到的消息。调用方持有 t.mu。
+func (t *thread) tailLocked(origin cmdOrigin) bool {
 	return slices.ContainsFunc(t.sends, func(r *outSend) bool {
-		return r.tail && r.proc == t.rxProc && r.state != sendQueued
+		return r.tail && r.origin == origin && r.proc == t.rxProc && r.state != sendQueued
 	})
 }
 

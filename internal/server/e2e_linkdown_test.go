@@ -133,7 +133,7 @@ func backlog(t *testing.T, s *stack, th threadView, template bool, restart strin
 			m := fmt.Sprintf("back-%s%d", c.name, i+1)
 			want = append(want, m)
 			if i == 2 { // 协调者或别的 agent 派来的：不等应答，由控制面保证送达
-				_, err := s.srv.Threads.Deliver(context.Background(), th.ID, threads.AutoMessage{Text: m}, nil)
+				_, err := s.srv.Threads.Deliver(context.Background(), th.ID, threads.AutoMessage{Text: m, Steer: true, InOrder: true}, nil)
 				require.NoError(t, err)
 				continue
 			}

@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +28,7 @@ import (
 //	H  手机分享（POST messages）                                 A  提问的答复、确认结果
 //	C  协调者或别的线程派来的（缺省插话）                          L  协调者写明 steer = false 的
 //
-// 后缀 i 带一张小图，I 带一张大图。how 是发出时的情形；「慢页面」表示页面看到的线程状态晚一条。order 为空表示应当按发出的先后。
+// 后缀 i 带一张小图，I 带一张大图，t 带一个文本文件。how 是发出时的情形；「慢页面」表示页面看到的线程状态晚一条。order 为空表示应当按发出的先后。
 type orderCase struct {
 	how, mix string
 	order    []int
@@ -41,7 +43,7 @@ var backlogOrders = []orderCase{
 
 var busyOrders = []orderCase{
 	{how: "正忙", mix: "P C Pi C P"}, {how: "正忙", mix: "PI P H Pi C"}, {how: "正忙", mix: "H P"}, {how: "正忙", mix: "P H P"},
-	{how: "正忙", mix: "P Hi P"}, {how: "正忙", mix: "A P"},
+	{how: "正忙", mix: "P Hi P"}, {how: "正忙", mix: "A P"}, {how: "正忙", mix: "Ht P HI P"},
 	{how: "空闲", mix: "P C P C P"}, {how: "空闲", mix: "P C Pi C P"}, {how: "空闲", mix: "PI P P"}, {how: "空闲", mix: "P Hi P"},
 	{how: "慢页面", mix: "P P P P P"}, {how: "慢页面", mix: "P C Pi C P"},
 	// 写明排在后面的仍在插话之后
@@ -68,12 +70,16 @@ func orderSends(t *testing.T, s *stack, id, mark string, c orderCase) (sent []st
 		m := fmt.Sprintf("%s%d", mark, i+1)
 		sent = append(sent, m)
 		var atts []string
-		if n := map[byte]int{'i': 64, 'I': 2600}[k[len(k)-1]]; n > 0 {
+		if n := map[byte]int{'i': 64, 'I': 2600, 't': 1}[k[len(k)-1]]; n > 0 {
 			owner := id
 			if k[0] == 'H' {
 				owner = ""
 			}
-			atts = []string{s.upload("a.png", owner, orderPNG(n)).ID}
+			if n == 1 {
+				atts = []string{s.upload("a.txt", owner, []byte("hello\n")).ID}
+			} else {
+				atts = []string{s.upload("a.png", owner, orderPNG(n)).ID}
+			}
 		}
 		st, err := s.srv.Threads.Get(ctx, id)
 		require.NoError(t, err)
@@ -151,6 +157,7 @@ func orderPark(t *testing.T, s *stack, orb, how string) {
 }
 
 func TestFullStackOrder(t *testing.T) {
+	t.Setenv("FAKEOMP_NO_ASK", "1")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	th := s.newThread(map[string]any{"prompt": "hello", "executor": map[string]any{"kind": "new_orb", "provider": "local"}})
 	th = s.waitThread(th.ID, 60*time.Second, func(v threadView) bool { return v.State == "idle" && v.OrbID != "" })
@@ -309,5 +316,57 @@ func TestE2EOrderTurnEndRealOmp(t *testing.T) {
 		time.Sleep(time.Duration(i*8) * time.Millisecond) // 从结束前到结束后各撞一次
 		c := orderCase{how: "慢页面", mix: "P H P C P"}
 		assertOrder(t, r.stack, r.id, mark, c, orderSends(t, r.stack, r.id, mark, c))
+	}
+}
+
+// 工具正在跑时从手机分享：不打断那个工具，跑完再交给模型。
+func TestE2EOrderShareDuringToolRealOmp(t *testing.T) {
+	r := newResendRig(t)
+	begun := filepath.Join(t.TempDir(), "begun")
+	r.llm.script = map[string]runCall{"slow": {"bash", map[string]any{"i": "x",
+		"command": "touch '" + begun + "'; sleep 3; echo slow >> '" + r.llm.file + "'"}}}
+	close(r.llm.gate("slow"))
+	r.create()
+	r.idle(r.id)
+	require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"prompt","message":"RUN-slow"}`), func(json.RawMessage) {}))
+	require.Eventually(t, func() bool { _, err := os.Stat(begun); return err == nil }, 60*time.Second, 20*time.Millisecond, "工具没有开始")
+	c := orderCase{how: "正忙", mix: "H Hi"}
+	sent := orderSends(t, r.stack, r.id, "tl-", c)
+	require.Eventually(t, func() bool { return r.queued("tl-") == len(sent) }, 60*time.Second, 20*time.Millisecond, "工具还在跑时就进了排队区")
+	assert.Zero(t, r.count("slow"))
+	assertOrder(t, r.stack, r.id, "tl-", c, sent)
+	assert.Equal(t, 1, r.count("slow"), "工具完整跑完一次")
+}
+
+// agent 正等主人作答时从手机分享：不撤掉提问，答完再执行；主人改在页面上接着说（与平时一样会撤掉提问），分享的也不丢。
+func TestE2EOrderShareDuringAskRealOmp(t *testing.T) {
+	r := newResendRig(t)
+	ask := runCall{"ask", map[string]any{"i": "x", "html": `<form><fieldset><legend>Q</legend><label><input type="radio" name="a" value="x"> X</label><label><input type="radio" name="a" value="y"> Y</label></fieldset></form>`}}
+	r.llm.script = map[string]runCall{"quiz0": ask, "quiz1": ask}
+	for i, end := range []string{"作答", "页面接着说"} {
+		t.Run(end, func(t *testing.T) {
+			name, mark := fmt.Sprintf("quiz%d", i), fmt.Sprintf("qz%d-", i)
+			close(r.llm.gate(name))
+			r.create()
+			r.idle(r.id)
+			require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"prompt","message":"RUN-`+name+`"}`), func(json.RawMessage) {}))
+			asking := func(v threadView) bool { return v.State == "awaiting_input" }
+			r.waitThread(r.id, 60*time.Second, asking)
+			sent := orderSends(t, r.stack, r.id, mark, orderCase{how: "提问", mix: "H H"})
+			require.Eventually(t, func() bool { return r.queued(mark) == 2 }, 60*time.Second, 50*time.Millisecond)
+			assert.Never(t, func() bool {
+				st, err := r.srv.Threads.Get(context.Background(), r.id)
+				return err == nil && string(st.State) != "awaiting_input"
+			}, time.Second, 50*time.Millisecond, "提问还在")
+			if end == "作答" {
+				ws := r.dialRaw()
+				ws.send(map[string]any{"type": "sub", "threadId": r.id, "afterSeq": 0})
+				ws.answerAsk(r.id)
+			} else {
+				require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"steer","message":"`+mark+`9"}`), func(json.RawMessage) {}))
+				sent = append([]string{mark + "9"}, sent...)
+			}
+			assertOrder(t, r.stack, r.id, mark, orderCase{}, sent)
+		})
 	}
 }
