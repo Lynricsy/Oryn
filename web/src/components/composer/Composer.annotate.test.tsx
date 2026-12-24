@@ -25,6 +25,7 @@ import {
 } from "../../state/composer-drafts";
 import { resetComposerSync } from "../../state/composer-sync";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { applyWithheld } from "../../state/withheld";
 import { FakeWithheld } from "../../test/withheld";
 import { Composer } from "./Composer";
@@ -180,6 +181,14 @@ function framesOf(t: string): Record<string, unknown>[] {
 		.filter((f) => f.type === t);
 }
 
+/** 按 Enter 发送，返回实际发出的 prompt 帧。 */
+async function send() {
+	await act(async () => {
+		fireEvent.keyDown(box(), { key: "Enter" });
+	});
+	return framesOf("prompt");
+}
+
 describe("附件的标注副本（T28）", () => {
 	beforeEach(() => {
 		cmd.mockReset();
@@ -205,6 +214,87 @@ describe("附件的标注副本（T28）", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
+	});
+
+	it("以前发过的图：打码前后都写明历史里仍有原图，刷新后还在；没有依据的不说从未发出", async () => {
+		withheld.history = { history: "sent", fileKept: true };
+		const view = mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		const canvas = await openAnnotator("shot.png");
+		const before = await screen.findByTestId("annotator-history");
+		expect(before.textContent).toContain(i18n.t("imageAnnotator.history.sent"));
+		expect(before.textContent).toContain(
+			i18n.t("imageAnnotator.history.fileKept"),
+		);
+		expect(withheld.asked[0]?.searchParams.getAll("ref")).toContain(
+			ORIGINAL.id,
+		);
+		redact(canvas);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+		);
+		const after = await screen.findByTestId("redacted-history");
+		expect(after.textContent).toContain("shot-annotated.png");
+		expect(after.textContent).toContain(i18n.t("imageAnnotator.history.sent"));
+		expect(withheld.asked.at(-1)?.searchParams.get("masked")).toBe("true");
+		view.unmount();
+		mount();
+		expect(await screen.findByTestId("redacted-history")).toBeInTheDocument();
+	});
+
+	it("没有依据时不提；查不到时按可能发过说", async () => {
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await openAnnotator("shot.png");
+		await waitFor(() => expect(withheld.asked).toHaveLength(1));
+		await act(async () => undefined);
+		expect(screen.queryByTestId("annotator-history")).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("common.cancel") }),
+		);
+		withheld.offline = true;
+		await openAnnotator("shot.png");
+		expect(
+			(
+				await screen.findByTestId("annotator-history", undefined, {
+					timeout: 4000,
+				})
+			).textContent,
+		).toBe(i18n.t("imageAnnotator.history.maybe"));
+	});
+
+	it("同一条里内容相同的两张只遮一张：另一张也不发，说明原因，可以点开查看", async () => {
+		const files: Record<string, Attachment> = {
+			...UPLOADED,
+			"same.png": meta("att-same", "same.png"),
+			"other.png": meta("att-other", "other.png"),
+		};
+		upload.mockImplementation((file: File, opts: { itemKey: string }) => {
+			const a = files[file.name] as Attachment;
+			withheld.link(opts.itemKey, a.id);
+			return Promise.resolve(a);
+		});
+		mount();
+		await attach(new File(["x"], "shot.png", { type: "image/png" }));
+		await attach(new File(["x"], "same.png", { type: "image/png" }));
+		await attach(new File(["y"], "other.png", { type: "image/png" }));
+		redact(await openAnnotator("shot.png"));
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
+		);
+		await waitFor(() => expect(stripNames()[0]).toBe("shot-annotated.png"));
+		await waitFor(() =>
+			expect(
+				strip().getByRole("button", { name: /same\.png 为什么不发送/ }),
+			).toBeInTheDocument(),
+		);
+		expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
+			i18n.t("imageAnnotator.twins", { names: "same.png" }),
+		);
+		expect((await send()).at(-1)?.orynAttachments).toEqual([
+			COPY.id,
+			"att-other",
+		]);
 	});
 
 	it("取消：不留下新附件，原图照旧在草稿里、不删除", async () => {
@@ -285,13 +375,6 @@ describe("附件的标注副本（T28）", () => {
 		fireEvent.click(screen.getByRole("button", { name }));
 	const exitDialog = () =>
 		screen.queryByRole("dialog", { name: i18n.t("imageAnnotator.exit.title") });
-	/** 按 Enter 发送，返回实际发出的 prompt 帧。 */
-	async function send() {
-		await act(async () => {
-			fireEvent.keyDown(box(), { key: "Enter" });
-		});
-		return framesOf("prompt");
-	}
 	function expectWithoutOriginal(frames: Record<string, unknown>[]) {
 		expect(frames).toHaveLength(1);
 		expect(frames[0]?.orynAttachments).toEqual([NOTES.id]);

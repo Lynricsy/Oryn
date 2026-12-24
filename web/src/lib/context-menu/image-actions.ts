@@ -149,7 +149,7 @@ export function imageGroup(
 							`image-${Date.now()}.${extOf(src, blob.type)}`,
 							{ type: blob.type || "image/png" },
 						);
-						setFileOrigin(file, await originOfChatImage(src, origin, false));
+						setFileOrigin(file, await originOfChatImage(src, origin));
 						enqueueComposerFiles(askThreadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 					},

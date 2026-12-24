@@ -188,6 +188,12 @@ import {
 import { RecallNotices } from "./RecallNotices";
 import { RefHighlight, RefMenu, useRefMenu } from "./RefMenu";
 import { RoleTrack, useRoleActions } from "./RoleTrack";
+import {
+	ImageHistoryNote,
+	RedactedHistoryNotes,
+	sameImages,
+	untraceable,
+} from "./redaction-history";
 import { forgetPutBack, putBack } from "./restore-draft";
 import { SuggestionStrip } from "./SuggestionStrip";
 import { cardTokens, TokenCards } from "./TokenCards";
@@ -314,7 +320,10 @@ export const Composer = memo(function Composer({
 	} | null>(null);
 	/** 这次标注眼下的打码在原图上加的不可发送标记；没有打码（或撤销了）时为空。 */
 	const redactMark = useRef<string | null>(null);
+	/** 与正在打码的图内容相同的别的条目的 key 与附件 id：一起登记为不可发送。 */
+	const twinRefs = useRef<readonly string[]>([]);
 	/** 这次标注的副本的条目 key：登记过来源、还没放进草稿时，重试沿用它。 */
+	const annotateSession = useRef(0);
 	const copyKey = useRef<{ key: string; redacted: boolean } | null>(null);
 	useRoleActions(threadId, !disabled);
 	const kind = useIndex((s) => s.threads[threadId]?.kind);
@@ -742,10 +751,11 @@ export const Composer = memo(function Composer({
 		const src = source.file ?? source.src;
 		if (!src) return;
 		const copy = original ? undefined : completeCopy(threadId, item);
+		const base = copy?.ref ? fileContentUrl(copy.ref) : src;
 		setAnnotating({
 			key,
 			name: item.name,
-			src: copy?.ref ? fileContentUrl(copy.ref) : src,
+			src: base,
 			origin: source.uploaded ? "uploaded" : "local",
 			refs: copy?.ref ? [copy.ref] : withheldRefs(item),
 			base: !!copy?.ref,
@@ -754,10 +764,32 @@ export const Composer = memo(function Composer({
 		});
 		redactMark.current = null;
 		copyKey.current = null;
+		twinRefs.current = [];
+		// 比对内容要读文件：读完时已经画了打码的，这时补登记
+		const session = ++annotateSession.current;
+		void findTwins(key, base).then((twins) => {
+			if (annotateSession.current === session && redactMark.current && twins)
+				withholdAttachments(threadId, twins, [redactMark.current]);
+		});
 	};
 
-	/** 底图的条目 key 与附件 id。 */
-	const annotatedRefs = (): readonly string[] => {
+	/** 找出与底图内容相同的别的条目；没有时返回空。 */
+	const findTwins = async (
+		key: string,
+		src: string | Blob,
+	): Promise<readonly string[] | null> => {
+		const twins = await sameImages(draftRef.current.items, key, src).catch(
+			() => [],
+		);
+		twinRefs.current = twins.flatMap(withheldRefs);
+		return twins.length > 0 ? twinRefs.current : null;
+	};
+
+	/** 底图的条目 key 与附件 id，连同内容相同的别的条目。 */
+	const annotatedRefs = (): readonly string[] => [
+		...new Set([...sourceRefs(), ...twinRefs.current]),
+	];
+	const sourceRefs = (): readonly string[] => {
 		if (annotating?.base) return annotating.refs;
 		const item = draftRef.current.items.find((i) => i.key === annotating?.key);
 		return item ? withheldRefs(item) : (annotating?.refs ?? []);
@@ -813,9 +845,12 @@ export const Composer = memo(function Composer({
 		const cur = annotating;
 		if (!cur) return;
 		// 上一次「完成」登记了来源但没放进草稿（应答丢了、副本超限）：重试时还是同一份副本，不另算一次打码
-		if (copyKey.current?.redacted !== redacted)
+		if (copyKey.current?.redacted !== redacted) {
 			copyKey.current = { key: newAttachmentKey(), redacted };
+			if (redacted) await findTwins(cur.key, cur.src);
+		}
 		const { key } = copyKey.current;
+		const twins = redacted ? twinRefs.current : [];
 		const marks = [
 			...cur.interrupted,
 			...(redactMark.current ? [redactMark.current] : []),
@@ -824,7 +859,7 @@ export const Composer = memo(function Composer({
 			threadId,
 			{ key, name: file.name },
 			{
-				refs: annotatedRefs(),
+				refs: redacted ? annotatedRefs() : sourceRefs(),
 				redacted,
 				marks,
 			},
@@ -835,8 +870,10 @@ export const Composer = memo(function Composer({
 		flushSync(() => undefined);
 		const inFlight =
 			getComposerDraft(threadId).inFlight?.keys.includes(cur.key) === true;
+		const source = draftRef.current.items.find((i) => i.key === cur.key);
 		const { refused, appended } = att.replace(cur.key, key, file, {
 			keepUpload: inFlight,
+			untraced: source && untraceable(source),
 		});
 		if (refused !== undefined) {
 			setAnnotating({ ...cur, refused: true });
@@ -856,6 +893,15 @@ export const Composer = memo(function Composer({
 						? "imageAnnotator.appendedRedacted"
 						: "imageAnnotator.appended",
 				),
+			});
+		const names = draftRef.current.items
+			.filter((i) => twins.includes(i.key))
+			.map((i) => i.name);
+		if (names.length > 0)
+			showToast({
+				text: t("imageAnnotator.twins", {
+					names: names.join(t("attachments.nameSep")),
+				}),
 			});
 		const unsure = [...unsureImages(threadId)].filter(
 			([k]) => !cur.unsure.has(k),
@@ -897,7 +943,10 @@ export const Composer = memo(function Composer({
 			artifactSelection: now.artifactSelection ?? sent.artifactSelection,
 		});
 		if (sent.items.length > 0)
-			enqueueComposerRestore(threadId, { kind: "unsent", items: sent.items });
+			enqueueComposerRestore(threadId, {
+				kind: "unsent",
+				items: sent.items.map((i) => ({ ...i, tried: true })),
+			});
 	};
 
 	/** 命令没有带走附件：只清掉命令文本，附件留在输入区。 */
@@ -1876,6 +1925,7 @@ export const Composer = memo(function Composer({
 					) : undefined
 				}
 			/>
+			<RedactedHistoryNotes threadId={threadId} items={att.items} />
 			<SuggestionStrip items={strip} onPick={pickSuggestion} inputRef={ref} />
 			<div
 				data-testid={mainline ? "composer-row" : undefined}
@@ -1912,6 +1962,15 @@ export const Composer = memo(function Composer({
 					key={annotating.base ? "copy" : "item"}
 					src={annotating.src}
 					name={annotating.name}
+					canRedact
+					notice={
+						<ImageHistoryNote
+							threadId={threadId}
+							refs={annotating.refs}
+							src={annotating.src}
+							item={att.items.find((i) => i.key === annotating.key)}
+						/>
+					}
 					origin={annotating.origin}
 					resumes={annotating.interrupted.length > 0}
 					onUseOriginal={
