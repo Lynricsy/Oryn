@@ -411,6 +411,13 @@ func TestReclaimVerifyFailed(t *testing.T) {
 	assert.Equal(t, 1, destroyed, "失败也销毁验收沙箱")
 	e.kept(srcOrb)
 	assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "失败后在 RetryAfter 之内不再尝试")
+	e.svc = e.newService()
+	e.svc.EnableReclaim(e.life, e.probes)
+	e.svc.SetWorkspace(*e.reclaimConfig())
+	assert.Equal(t, "", e.svc.reclaimNext(e.ctx), "控制面重启后也不提前再试")
+	n, err := e.svc.Reclaimable(e.ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n, "暂时不试的不算在等待释放里")
 
 	// 供应端的镜像太旧，沙箱不认识新格式
 	e.now.Add((25 * time.Hour).Milliseconds())

@@ -17,7 +17,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -103,6 +102,7 @@ var (
 // Orbs 是本包需要的 orbd 调用（*orbs.Service，见 internal/orbs/wsarchive.go）。
 type Orbs interface {
 	WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error)
+	WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error)
 	WorkspaceUnchanged(ctx context.Context, orbID string) error
 	WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error)
 }
@@ -179,11 +179,10 @@ type Service struct {
 	probes    Probes
 	ws        atomic.Pointer[config.Workspace]
 	retention atomic.Int64
-	// rmu 保护进行中的回收（jobs：orb → 任务）、失败后的重试时刻与写行之前的跳过记录。
-	rmu     sync.Mutex
-	jobs    map[string]*reclaimJob
-	retryAt map[string]time.Time
-	skips   []Failure
+	// rmu 保护进行中的回收（jobs：orb → 任务）与写行之前的跳过记录。
+	rmu   sync.Mutex
+	jobs  map[string]*reclaimJob
+	skips []Failure
 }
 
 // New 创建归档服务并确保归档目录存在。启动时先调用 Recover，再接受导出。
@@ -206,7 +205,7 @@ func New(cfg Config, st *store.Store, o Orbs) (*Service, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("wsarchive: %w", err)
 	}
-	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}, retryAt: map[string]time.Time{}}
+	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}}
 	s.retention.Store(-1)
 	return s, nil
 }
@@ -451,10 +450,7 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	_, err = io.Copy(io.MultiWriter(h, sealer, tp), resp.Body)
 	full, terr := tp.finish(err)
 	if err == nil {
-		// orbd 中途失败时把原因放在 trailer 里；没有原因而流不完整的由 tar 解析发现
-		if err = exportFailure(resp.Trailer.Get(orbs.WorkspaceErrorTrailer)); err == nil {
-			err = terr
-		}
+		err = terr
 	}
 	if err != nil {
 		if cw.over {
@@ -462,6 +458,12 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 		}
 		if ctx.Err() != nil {
 			return nil, "", 0, fmt.Errorf("export from orb %s interrupted: %w", a.OrbID, ctx.Err())
+		}
+		// 流断了或不完整：换成 orbd 记下的原因，才说得出是哪个文件。问不到就用读到的错误
+		if failure, ferr := s.o.WorkspaceExportFailure(ctx, a.OrbID); ferr != nil {
+			slog.Warn("读取导出失败的原因失败", "archive", a.ID, "orb", a.OrbID, "err", ferr)
+		} else if failure != nil {
+			err = failure
 		}
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
@@ -500,27 +502,6 @@ func (e *quotaError) Error() string {
 }
 
 func (e *quotaError) Unwrap() error { return ErrQuotaExceeded }
-
-// exportFailure 解出 export 的 trailer：保存途中变化或读不了的内容还原成 *orbs.IncompleteError。
-func exportFailure(trailer string) error {
-	if trailer == "" {
-		return nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(trailer)
-	f := &fsarchive.Failure{}
-	if err == nil {
-		err = json.Unmarshal(raw, f)
-	}
-	if err != nil {
-		return fmt.Errorf("export error trailer: %w", err)
-	}
-	if f.Issue == nil {
-		return f
-	}
-	return &orbs.IncompleteError{Report: apigen.WorkspaceArchiveReport{
-		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
-	}}
-}
 
 // checkManifest 校验 tar 末尾的 manifest.json：它证明内容完整（fsarchive.Complete），线程集合与请求相同。返回要存进行里的 JSON。
 func checkManifest(full []byte, threads []string) ([]byte, error) {
