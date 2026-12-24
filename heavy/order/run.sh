@@ -20,13 +20,24 @@ if 'HEAVY_ORBD' not in s:
 P
 bash "$HEAVY/lib/scene.sh"
 T='go test -count=1 -v -timeout 25m'
+magick_() { # Ubuntu 只有第 6 版，命令叫 convert
+	command -v magick && return
+	command -v convert || sudo apt-get install -y imagemagick
+	printf '#!/bin/sh\nexec convert "$@"\n' | sudo tee /usr/local/bin/magick >/dev/null; sudo chmod +x /usr/local/bin/magick
+}
 case $1 in
-all) scripts/real-omp-tests.sh; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/" ;;
+all) magick_; r=0; scripts/real-omp-tests.sh || r=$?; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/"; exit $r ;;
+rest) magick_; $T -run '^TestE2E(TypesafeGateway|WithheldTiming)RealOmp$' ./internal/server ;;
 new) $T -run '^TestE2E(Order|Backlog)' ./internal/server ;;
 mutant) # 反例：写出时仍排在后面
 	sed -i 's/h.StreamingBehavior = t.laneLocked(t.pending\[h.ID\])/h.StreamingBehavior = "followUp"/' internal/threads/agent.go
 	! git diff --quiet internal/threads/agent.go
 	r=0; $T -run '^TestE2EOrderRealOmp$' ./internal/server || r=$?
+	git checkout -q internal/threads/agent.go; exit $r ;;
+refuse) # 反例：断线后第 2 条写不出去，必须报「明确退回」
+	sed -i 's/if fail == "" \&\& !t.agent.send(frame) {/if fail == "" \&\& (bytes.Contains(frame, []byte("drop2")) || !t.agent.send(frame)) {/' internal/threads/agent.go
+	! git diff --quiet internal/threads/agent.go
+	r=0; $T -run '^TestE2EBacklogRealOmp$' ./internal/server || r=$?
 	git checkout -q internal/threads/agent.go; exit $r ;;
 old) # 新控制面配 v0.3.4 的 orbd 与 omp 19.8.6
 	O=/tmp/old034

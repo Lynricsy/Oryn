@@ -1,11 +1,11 @@
 {
-  "ref": "39925dbbf648af086adea27e5244a8d059a59ee6",
+  "ref": "8da3d718f03a18cd9433d801c0bd1b28192cf7fd",
   "shards": [
-    {"name": "counterexample-raw", "run": "bash $HEAVY/order/run.sh mutant", "rounds": 1, "minutes": 40},
-    {"name": "order-new", "run": "bash $HEAVY/order/run.sh new", "rounds": 2, "minutes": 40},
-    {"name": "order-old-env", "run": "bash $HEAVY/order/run.sh old", "rounds": 2, "minutes": 40},
-    {"name": "page-desktop", "run": "bash $HEAVY/order/run.sh page desktop", "rounds": 2, "web": true, "minutes": 45},
-    {"name": "page-touch", "run": "bash $HEAVY/order/run.sh page touch", "rounds": 2, "web": true, "minutes": 45},
-    {"name": "all-real-omp", "run": "bash $HEAVY/order/run.sh all", "rounds": 1, "minutes": 60}
+    {
+      "name": "rest",
+      "run": "bash $HEAVY/order/run.sh rest",
+      "rounds": 3,
+      "minutes": 60
+    }
   ]
 }
