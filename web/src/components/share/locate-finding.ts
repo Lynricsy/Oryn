@@ -8,7 +8,7 @@ import { revealEntry, revealWhenReady } from "../transcript/reveal";
  */
 export function locateFinding(
 	threadId: string,
-	f: ShareFinding,
+	f: Pick<ShareFinding, "entryId" | "seq">,
 	onFound: () => void,
 ): boolean | Promise<boolean> {
 	const target = { entryId: f.entryId, seq: f.seq };
