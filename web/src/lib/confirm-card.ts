@@ -12,6 +12,8 @@ export interface ConfirmCardFact {
 	value: string;
 	/** 值的代码：语言包 `assistant.card.value.<key>.<code>` 有译文时显示译文（`value` 是英文原文或占位） */
 	code?: string;
+	/** 译文里要填的数 */
+	nums?: Record<string, number>;
 }
 
 export interface ConfirmCardDiff {
@@ -80,7 +82,23 @@ export function parseConfirmCard(req: ExtensionUiRequest): ConfirmCard | null {
 				const key = str(f.key);
 				const value = str(f.value);
 				const code = str(f.code);
-				return key && value ? [{ key, value, ...(code ? { code } : {}) }] : [];
+				const nums = isObj(f.nums)
+					? Object.fromEntries(
+							Object.entries(f.nums).filter(
+								(e): e is [string, number] => typeof e[1] === "number",
+							),
+						)
+					: undefined;
+				return key && value
+					? [
+							{
+								key,
+								value,
+								...(code ? { code } : {}),
+								...(nums ? { nums } : {}),
+							},
+						]
+					: [];
 			})
 		: [];
 	return {
@@ -112,7 +130,10 @@ export function describeFact(
 ): { label: string; value: string } {
 	const base = VALUE_KEYS[f.key];
 	const value = f.code
-		? t(`assistant.card.value.${f.key}.${f.code}`, { defaultValue: f.value })
+		? t(`assistant.card.value.${f.key}.${f.code}`, {
+				...f.nums,
+				defaultValue: f.value,
+			})
 		: base
 			? t(`${base}.${f.value}`, { defaultValue: f.value })
 			: f.value;
