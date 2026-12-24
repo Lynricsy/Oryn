@@ -3258,6 +3258,11 @@
 		"noSchedules": "这个项目还没有定时任务。"
 	},
 	"secrets": {
+		"sentToOrb": {
+			"no_address": "这个服务没有填接口地址，它的密钥会直接放进 orb，里面的 agent 能读到。在 models.yml 里填上 baseUrl 后，密钥只留在 Oryn。",
+			"search": "这把密钥会直接放进 orb，里面的 agent 能读到。这个服务的搜索地址固定在 agent 里，填 baseUrl 没有用，还会让搜索失败。",
+			"signed": "这把密钥会直接放进 orb，里面的 agent 能读到：agent 要用它签名或换取令牌，目前没有别的办法。"
+		},
 		"deleteConfirm": "删除密钥 {{name}}？",
 		"empty": "还没有密钥。",
 		"envNameHint": "env 模式的名称须为合法环境变量名（A-Z、0-9、_）",

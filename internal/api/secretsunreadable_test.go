@@ -64,3 +64,29 @@ func TestSecretListsFlagUnreadable(t *testing.T) {
 		assert.Equal(t, [2]int{2, 3}, [2]int{bad, all}, path)
 	}
 }
+
+// 会以环境变量进 orb 的模型密钥在列表里标出原因；写上 baseUrl 或限定了主机就不再标。
+func TestSecretListMarksKeysInOrb(t *testing.T) {
+	e := newH2Env(t)
+	c := h2DeviceToken(t, e)
+	put := func(models string) map[string]string {
+		t.Helper()
+		r := e.do("PUT", "/api/v1/agent-config/files/models.yml", c, []byte(models))
+		require.Equal(t, 200, r.status, string(r.body))
+		r = e.do("GET", "/api/v1/secrets", c, nil)
+		require.Equal(t, 200, r.status, string(r.body))
+		var out struct {
+			Secrets []struct{ Name, SentToOrb string }
+		}
+		r.json(t, &out)
+		got := map[string]string{}
+		for _, s := range out.Secrets {
+			got[s.Name] = s.SentToOrb
+		}
+		return got
+	}
+	got := put("providers:\n  mistral:\n    apiKey: literal-m-0123\n  tavily:\n    apiKey: literal-t-0123\n  typesafe:\n    apiKey: literal-s-0123\n")
+	assert.Equal(t, map[string]string{"omp/models/mistral/apiKey": "no_address", "omp/models/tavily/apiKey": "search", "omp/models/typesafe/apiKey": ""}, got)
+	got = put("providers:\n  mistral:\n    baseUrl: https://api.mistral.ai/v1\n    apiKey: literal-m-0123\n")
+	assert.Empty(t, got["omp/models/mistral/apiKey"])
+}

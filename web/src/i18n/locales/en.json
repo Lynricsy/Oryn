@@ -3258,6 +3258,11 @@
 		"noSchedules": "This project has no schedules yet."
 	},
 	"secrets": {
+		"sentToOrb": {
+			"no_address": "This service has no API address set, so its key goes straight into orbs, where agents can read it. Set baseUrl in models.yml to keep the key in Oryn.",
+			"search": "This key goes straight into orbs, where agents can read it. The agent uses a fixed search address for this service, so setting baseUrl does not help and breaks search.",
+			"signed": "This key goes straight into orbs, where agents can read it. The agent needs it to sign requests or get tokens, and there is no other way for now."
+		},
 		"deleteConfirm": "Delete secret {{name}}?",
 		"empty": "No secrets yet.",
 		"envNameHint": "Env-mode names must be valid environment variable names (A-Z, 0-9, _)",
