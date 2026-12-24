@@ -1,6 +1,7 @@
 #!/bin/bash
 # ci.sh <计划文件> [new|base:<完整提交号>]：在 GitHub 的机器上起一套真实栈，逐行跑「<栈> <脚本> <视口或遍数> …」
 #   base:<提交号> 先换成那个提交重编（反例：没有修复的程序）。ONCE=1 每格只跑 1 遍。结果直接写进 $HEAVY_ROUND_DIR，中途被取消也留得下
+#   COUNTER=1 每行都是反例：行里写 =>没碰到 的应报没碰到，其余应报失败，对不上就算失败
 # 退出码：有失败 1；没失败但有效遍数不够 3；都够 0
 set -uo pipefail
 PLAN=$HEAVY/round4/$1; WHAT=${2:-new}; ME=$HEAVY/round4; SRC=$PWD; export RUN=gh CONT=1
@@ -20,8 +21,10 @@ cd /tmp/rv/kit; UP=""; fail=0; short=0
 while read -r rv s v n rest <&7; do case "$rv" in ''|\#*) continue;; esac
   if [ "$rv" != "$UP" ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=$rv; if [ "$rv" = o1 ]; then ./up.sh o1 7880 old; else ./up.sh "$rv" 7850 new; fi || { echo "起不来 $rv"; tail -30 /var/tmp/oryn-rv-$rv/logs/orynd.log; fail=1; break; }; fi
   [ -n "${ONCE:-}" ] && if [[ $v =~ ^[0-9]+$ ]]; then v=1; else n=1; fi
-  echo "## $(date -u +%T) $rv $s $v $n $rest"; f=""; case "$rest" in *FAKE=*) f=${rest##*FAKE=}; rest=${rest%FAKE=*};; esac
-  FAKE=$f RV=$rv timeout 2400 bun $s.ts $v $n $rest < /dev/null; c=$?; echo "-- 退出码 $c"; case $c in 0) ;; 3) short=1;; *) fail=1;; esac
+  echo "## $(date -u +%T) $rv $s $v $n $rest"; f=""; case "$rest" in *FAKE=*) f=${rest##*FAKE=}; rest=${rest%FAKE=*};; esac; want=失败; case "$rest" in *'=>'*) want=${rest##*=>}; want=${want// /}; rest=${rest%%=>*};; esac
+  FAKE=$f RV=$rv timeout 2400 bun $s.ts $v $n $rest < /dev/null; c=$?; echo "-- 退出码 $c"
+  if [ -n "${COUNTER:-}" ]; then got=$(tail -1 "$HEAVY_ROUND_DIR/gh/verdict.jsonl" | jq -r '.v+"："+(.why//"")'); case $got in *失败：*) g=失败;; *) g=${got%%：*};; esac; [ "$g" = "$want" ] && echo "反例对：$s $v $f $got" || { echo "反例不对：$s $v $n $rest $f 应为$want，实为 $got"; fail=1; }; continue; fi
+  case $c in 0) ;; 3) short=1;; *) fail=1;; esac
 done 7< "$PLAN"
 [ -n "$UP" ] && ./down.sh "$UP"; pkill -f 'bun (llm|disk).ts'
 echo "==== 汇总"; jq -rs 'group_by(.cell)[]|"\(.[0].cell)\t\([.[].v]|group_by(.)|map("\(.[0]) \(length)")|join("，"))\t已知：\([.[]|to_entries[]|select(.key|startswith("已知"))|.key]|group_by(.)|map("\(.[0]) \(length)")|join("，"))"' "$HEAVY_ROUND_DIR/gh/verdict.jsonl"
