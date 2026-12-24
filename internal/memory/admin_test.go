@@ -315,7 +315,7 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 	case rel == "/operations" && r.Method == http.MethodGet:
 		ops := []map[string]any{}
 		for _, op := range f.ops {
-			if op["operation_type"] == q.Get("type") && op["status"] == q.Get("status") {
+			if (q.Get("type") == "" || op["operation_type"] == q.Get("type")) && op["status"] == q.Get("status") {
 				ops = append(ops, op)
 			}
 		}
@@ -725,7 +725,7 @@ func TestMemoryAdminSettleRefreshes(t *testing.T) {
 	ago := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
 	fullAt := func(s string) string { return "2027-01-" + s + "+00:00" }
 	op := func(typ, status string) map[string]any {
-		return map[string]any{"operation_type": typ, "status": status, "mental_model_id": mm}
+		return map[string]any{"operation_type": typ, "task_type": typ, "status": status, "mental_model_id": mm}
 	}
 	cases := []struct {
 		name string

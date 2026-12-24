@@ -395,7 +395,14 @@ func (s *Service) Search(ctx context.Context, q string, projectID *string) (apig
 	}
 	tags := []string{GlobalTag}
 	if projectID != nil {
-		tags = []string{ProjectTag(*projectID), GlobalTag}
+		on, _, err := s.projectSwitch(ctx, *projectID, true)
+		if err != nil {
+			return apigen.MemorySearchResult{}, err
+		}
+		// 关闭的项目不检索：命中的内容会发给重排模型
+		if on {
+			tags = []string{ProjectTag(*projectID), GlobalTag}
+		}
 	}
 	c, err := s.admin(ctx)
 	if err != nil {
@@ -467,13 +474,39 @@ func (s *Service) DeleteDocument(ctx context.Context, docID string) error {
 	}
 	// 删除结束（成功或失败）才释放 hold；defer 兜底，任何返回路径都释放
 	defer s.releaseStale(ctx, marks)
-	derr := c.deleteDocument(ctx, docID)
+	// 先登记再删：删的途中出口就认得出它；中途重启由后台接着删
+	target := tombstoneTarget{id: docID, projectID: row.ProjectID}
+	tombs, err := s.cfg.Q.ListMemoryTombstones(ctx, BankID)
+	if err != nil {
+		return err
+	}
+	already := slices.ContainsFunc(tombs, func(t db.MemoryTombstone) bool { return t.DocumentID == docID })
+	if err := s.tombstone(ctx, target, errToDelete); err != nil {
+		return err
+	}
+	queued, err := s.dropWrites(ctx, c, []string{docID})
+	if err == nil {
+		err = c.deleteDocument(ctx, docID)
+	}
 	s.releaseStale(ctx, marks)
-	if derr != nil {
-		return errUpstream("删除记忆", derr)
+	if err != nil {
+		// 如实报失败，不在主人以为没删的时候继续删；之前就答应会删的（忘掉线程等）留着接着删
+		var terr error
+		if already {
+			terr = s.tombstone(ctx, target, err)
+		} else {
+			terr = s.cfg.Q.DeleteMemoryTombstone(context.WithoutCancel(ctx), docID)
+		}
+		if terr != nil {
+			return terr
+		}
+		return errUpstream("删除记忆", err)
 	}
 	if _, err := s.cfg.Q.DeleteMemoryDocument(ctx, docID); err != nil {
 		return err
+	}
+	if err := queued[docID]; err != nil { // 还有任务带着它：留在重试队列里
+		return s.tombstone(ctx, target, err)
 	}
 	if err := s.cfg.Q.DeleteMemoryTombstone(ctx, docID); err != nil {
 		return err
