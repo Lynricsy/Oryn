@@ -2,7 +2,7 @@
  * 标注聊天里的一张图（T28）：副本先登记来源、再放进打开时那条对话的草稿，和「当前正在看哪条」无关。登记在这里就做完，
  * 不等那条对话的输入区挂上：人可能已经切走，而原图要立刻拦住。放不回去时（对话已归档或删除、断网）标注留着，可以另存、复制。
  */
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 import { ApiError } from "../../api/client";
@@ -34,10 +34,10 @@ export function AnnotateChatImage({
 	}, [here, settle]);
 
 	const fate = useQueuedFate(threadId, queued);
-	const fateRef = useRef(fate);
-	fateRef.current = fate;
+	/** 点了完成：登记之后那条会被控制面撤回、去图重排，它的结局由输入框上方的撤回结果说明 */
+	const [finished, setFinished] = useState(false);
 
-	const onDone = async (file: File, redacted: boolean): Promise<undefined> => {
+	const finish = async (file: File, redacted: boolean): Promise<undefined> => {
 		const origin = await originOfChatImage(image.src, image.origin, redacted);
 		const key = newAttachmentKey();
 		const child = { key, name: file.name };
@@ -62,9 +62,8 @@ export function AnnotateChatImage({
 					title: indexStore.getState().threads[threadId]?.title ?? "",
 				});
 		const after =
-			redacted &&
-			(fateRef.current === "delivered" || fateRef.current === "unknown")
-				? t(`imageAnnotator.fateDone.${fateRef.current}`)
+			redacted && (fate === "delivered" || fate === "unknown")
+				? t(`imageAnnotator.fateDone.${fate}`)
 				: "";
 		showToast({
 			text: after ? `${added}${after}` : added,
@@ -74,13 +73,25 @@ export function AnnotateChatImage({
 		return undefined;
 	};
 
+	const onDone = async (file: File, redacted: boolean): Promise<undefined> => {
+		setFinished(true);
+		try {
+			return await finish(file, redacted);
+		} catch (e) {
+			setFinished(false);
+			throw e;
+		}
+	};
+
 	return (
 		<ImageAnnotator
 			src={image.src}
 			name={image.filename || image.caption || image.alt || "image"}
 			origin={knownFileId(image.src, image.origin) ? "chat" : "chatUnknown"}
 			notice={
-				fate && fate !== "queued" ? t(`imageAnnotator.fate.${fate}`) : undefined
+				fate && fate !== "queued" && !finished
+					? t(`imageAnnotator.fate.${fate}`)
+					: undefined
 			}
 			exportable
 			onCancel={() => settle(false)}
