@@ -37,7 +37,7 @@ func classifyFailure(kind apigen.ThreadErrorKind, reason string) (apigen.ThreadE
 		return apigen.InvalidParams, ""
 	}
 	if kind == apigen.AgentFailed {
-		if strings.Contains(reason, "deadline exceeded") {
+		if strings.Contains(reason, "deadline exceeded") || strings.HasSuffix(reason, "timed out") || strings.HasSuffix(reason, "timed out waiting for ready") {
 			return apigen.AgentStartTimeout, ""
 		}
 		return apigen.AgentStartFailed, ""
