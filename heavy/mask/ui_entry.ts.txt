@@ -204,7 +204,7 @@ const library: Open = async (d, _w, name) => {
 	const btn = page.getByRole("button", { name: "文件库" }).first();
 	if (await btn.isVisible().catch(() => false)) await btn.click();
 	else {
-		await page.getByRole("button", { name: /done|partial|新对话/ }).first().click();
+		await page.getByRole("button", { name: /done|partial|新对话/ }).filter({ hasText: "全局助手" }).first().click(); // 页头的标题卡；抽屉里的对话名也叫这个，要避开
 		await page.locator('[role="menuitem"], [role="dialog"] button').filter({ hasText: "文件库" }).first().click();
 	}
 	await page.getByRole("dialog", { name: "文件库" }).getByRole("button", { name }).first().click();
@@ -255,12 +255,12 @@ const entries: [string, "排队" | "读走" | "没发" | "收回" | "回退" | "
 		else { await views.click(); await page.getByRole("menuitemradio", { name: "文件", exact: true }).click(); }
 		const refresh = page.getByRole("button", { name: /刷新/ }).first();
 		if (await refresh.isVisible().catch(() => false)) await refresh.click();
-		await page.getByText(file, { exact: true }).last().click();
+		await page.getByText(file, { exact: true }).and(page.locator(":not([inert] *)")).filter({ visible: true }).last().click();
 		await Bun.sleep(1500);
 		await page.screenshot({ path: `${DIR}/文件预览.png` });
-		const big = page.getByRole("button", { name: /全屏|放大|打开图片|查看/ }).last();
+		const big = page.getByRole("button", { name: /全屏|放大|打开图片|查看/ }).and(page.locator(":not([inert] *)")).filter({ visible: true }).last();
 		if (await big.isVisible().catch(() => false)) await big.click();
-		else await page.locator(`img[alt*="${file}"]`).last().click();
+		else await page.locator(`img[alt*="${file}"]`).and(page.locator(":not([inert] *)")).filter({ visible: true }).last().click();
 	}],
 ];
 const onlyEntry = process.argv[5];
@@ -506,7 +506,7 @@ for (const [label, opt] of [["桌面", DESKTOP], ["触屏", PHONE]] as const) {
 						continue;
 					}
 					await shot("1-已发");
-					try { await open(d, words, nameRe); } catch (e) { throw new Error(`点不开：${(e as Error).message.split("\n")[0]}`); }
+					try { await open(d, words, nameRe); } catch (e) { console.log((e as Error).message.slice(0, 1500)); throw new Error(`点不开：${(e as Error).message.split("\n")[0]}`); }
 					const ann = page.getByRole("button", { name: /标注/ }).last();
 					if (!(await ann.waitFor({ timeout: 4000 }).then(() => true, () => false))) {
 						note(`${at} 大图没有标注入口`);
