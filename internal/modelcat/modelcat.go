@@ -113,7 +113,7 @@ type Result struct {
 type Config struct {
 	// OmpPath 是宿主上的 omp 二进制（coordinator.omp_path）。
 	OmpPath string
-	// CacheDir 保存最近一份成功结果，重启后立即可用；空 = 不落盘。
+	// CacheDir 保存最近一份成功结果，重启后立即可用；另放各次运行共用的 omp 原生库。空 = 不落盘。
 	CacheDir string
 	// TTL 为 0 时取 DefaultTTL。
 	TTL time.Duration
@@ -360,8 +360,29 @@ func newTempHome() (string, error) {
 }
 
 // ompEnv 是一次性运行 omp 的环境变量，从零构造。
-func ompEnv(home string) []string {
-	return []string{"HOME=" + home, "PI_CODING_AGENT_DIR=" + AgentDir(home), "PATH=/usr/bin:/bin"}
+func (c *Catalog) ompEnv(home string) []string {
+	return append([]string{"HOME=" + home, "PI_CODING_AGENT_DIR=" + AgentDir(home), "PATH=/usr/bin:/bin"}, c.nativesEnv()...)
+}
+
+// nativesEnv 让各次运行共用 CacheDir 下的一份原生库：omp 缺省解压到 HOME（约 160 MB），而每次运行的 HOME 都是新的。
+// 目录由 omp 按内容哈希维护，换版本时它自己清理旧的。
+func (c *Catalog) nativesEnv() []string {
+	if c.cfg.CacheDir == "" {
+		return nil
+	}
+	return []string{"PI_NATIVES_DIR=" + filepath.Join(c.cfg.CacheDir, "natives")}
+}
+
+// dropPartialNatives 删掉 cmd 解压到一半的原生库（`<文件>.tmp.<pid>.<时间>`）。omp 写完才改名到正式路径，半成品不会被
+// 别的进程用到；但磁盘卡住、运行超时被杀时它会留在共用目录里，一份约 160 MB。须在进程退出后调用，只认它自己的 pid。
+func (c *Catalog) dropPartialNatives(cmd *exec.Cmd) {
+	if c.cfg.CacheDir == "" || cmd.Process == nil {
+		return
+	}
+	left, _ := filepath.Glob(filepath.Join(c.cfg.CacheDir, "natives", "*", "*", fmt.Sprintf("*.tmp.%d.*", cmd.Process.Pid)))
+	for _, p := range left {
+		_ = os.Remove(p)
+	}
 }
 
 // fetch 渲染配置到临时 HOME（0700，结束即删），起本机回环 egress 代理，运行 omp 并解析输出。
@@ -476,11 +497,12 @@ func modelIssues(stderr []byte) []string {
 func (c *Catalog) runOmp(ctx context.Context, home string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, c.cfg.OmpPath, "models", "--json", "--kind", "all")
 	cmd.Dir = home
-	cmd.Env = ompEnv(home)
+	cmd.Env = c.ompEnv(home)
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
+	c.dropPartialNatives(cmd)
 	return stdout.Bytes(), stderr.Bytes(), err
 }
 

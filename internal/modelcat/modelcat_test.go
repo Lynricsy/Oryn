@@ -451,3 +451,34 @@ func TestCatalogKeepsOtherProviders(t *testing.T) {
 	assert.NotEmpty(t, r.Models)
 	assert.Contains(t, strings.Join(r.Warnings, "\n"), "providers.b.api: must be X")
 }
+
+// 各次运行共用一份原生库；解压到一半被杀的那次只清掉自己的半成品，不动别的进程正在写的。
+func TestNativesSharedAcrossRuns(t *testing.T) {
+	cache, bin := t.TempDir(), filepath.Join(t.TempDir(), "omp")
+	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
+d="$PI_NATIVES_DIR/1.0/embedded-ab"
+mkdir -p "$d"
+[ -e "$d/n.node" ] && { echo '{"models":[]}'; exit 0; }
+: > "$d/n.node.tmp.$$.1"
+: > "$d/n.node.tmp.999999999.1"
+exec sleep 30
+`), 0o755))
+	c := New(Config{OmpPath: bin, CacheDir: cache}, newHome(t), nil)
+	run := func(d time.Duration) error {
+		home, err := newTempHome()
+		require.NoError(t, err)
+		defer func() { _ = os.RemoveAll(home) }()
+		ctx, cancel := context.WithTimeout(t.Context(), d)
+		defer cancel()
+		_, _, err = c.runOmp(ctx, home)
+		return err
+	}
+	dir := filepath.Join(cache, "natives", "1.0", "embedded-ab")
+	require.Error(t, run(500*time.Millisecond))
+	left, err := filepath.Glob(filepath.Join(dir, "*"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(dir, "n.node.tmp.999999999.1")}, left)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "n.node"), nil, 0o600))
+	assert.NoError(t, run(10*time.Second), "HOME 不同也用已有的那份")
+}
