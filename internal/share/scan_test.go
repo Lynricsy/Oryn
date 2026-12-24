@@ -94,7 +94,7 @@ func TestScanEscapedNewline(t *testing.T) {
 
 // TestScanVaultSecret：密钥库的值（原文与 JSON 转义形态）命中并带名称；短值不参与。
 func TestScanVaultSecret(t *testing.T) {
-	needles := []vaultNeedle{{name: "db/password", raw: []byte(`pa"ss\word-123`), escaped: jsonEscape(`pa"ss\word-123`), preview: redact(`pa"ss\word-123`)}}
+	needles := []vaultNeedle{{name: "db/password", raw: []byte(`pa"ss\word-123`), escaped: jsonEscape(`pa"ss\word-123`), preview: previewOf(`pa"ss\word-123`)}}
 	got := scanEntry(textEntry(t, `the password is pa"ss\word-123 ok`), needles, nil)
 	require.Len(t, got, 1)
 	assert.Equal(t, apigen.ShareFindingRuleVaultSecret, got[0].Rule)
@@ -105,10 +105,10 @@ func TestScanVaultSecret(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
-	assert.Equal(t, "sk-t…23", redact("sk-test-abcdefghijklmnopqrstuvwx0123"))
-	assert.Equal(t, "ab…", redact("abcdefghijk"))
-	assert.Equal(t, "密钥是一…示例", redact("密钥是一段很长的中文示例"))
-	assert.Equal(t, "a…", redact("a"))
+	assert.Equal(t, "sk-t…23", previewOf("sk-test-abcdefghijklmnopqrstuvwx0123"))
+	assert.Equal(t, "ab…", previewOf("abcdefghijk"))
+	assert.Equal(t, "密钥是一…示例", previewOf("密钥是一段很长的中文示例"))
+	assert.Equal(t, "a…", previewOf("a"))
 }
 
 func TestEncodeURIComponent(t *testing.T) {

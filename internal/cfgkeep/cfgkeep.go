@@ -26,7 +26,6 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
-	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -55,9 +54,10 @@ var (
 	ErrSecretsUnavailable = errors.New("cfgkeep: stored secrets could not be loaded")
 )
 
-// SecretSource 给出打码用的全部已知密钥（名称 → 明文）；任一条解不开就返回错误。
+// SecretSource 给出打码用的已知密钥集合，含换掉与删除了的旧值（*secrets.Known 实现，与公开分享同一来源）；任一条解不开就
+// 返回错误。
 type SecretSource interface {
-	AllStrict(ctx context.Context) (map[string]string, error)
+	Load(ctx context.Context) (*secrets.KnownSet, error)
 }
 
 // Sealer 以主密钥加解密，name 作为附加数据绑定（*secrets.Box 实现）。
@@ -434,18 +434,14 @@ func hidden(parts ...[]byte) string {
 }
 
 func (s *Service) masker(ctx context.Context) (*masker, error) {
-	all, err := s.cfg.Secrets.AllStrict(ctx)
-	if errors.Is(err, secrets.ErrUnreadable) {
-		return nil, err
-	}
+	set, err := s.cfg.Secrets.Load(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSecretsUnavailable, err)
+		if store.ReadFailed(err) {
+			return nil, fmt.Errorf("%w: %w", ErrSecretsUnavailable, err)
+		}
+		return nil, fmt.Errorf("%w: %w", secrets.ErrUnreadable, err)
 	}
-	vals := make([]redact.Value, 0, len(all))
-	for _, n := range slices.Sorted(maps.Keys(all)) {
-		vals = append(vals, redact.Value{ID: n, Secret: all[n]})
-	}
-	return &masker{red: redact.New(vals)}, nil
+	return &masker{set: set}, nil
 }
 
 // validPath 只接受相对路径：它只用来显示与下载命名，不会据此写盘。

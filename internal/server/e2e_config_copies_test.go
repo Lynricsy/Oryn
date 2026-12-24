@@ -277,6 +277,10 @@ func configCopiesFlow(t *testing.T, omp string) {
 	assert.Len(t, must(r.copies(id)).Copies, n)
 
 	r.noPlaintext(id)
+	// 登记过的密钥换掉之后，差异、下载与分享里仍不露出旧值
+	_, err := r.srv.Vault.Put(t.Context(), "COPIES_TOKEN", "env", "sk-replacement-9876543210zyxwvut", nil)
+	require.NoError(t, err)
+	r.noPlaintext(id)
 }
 
 func must(l apigen.ConfigCopyList, _ []string) apigen.ConfigCopyList { return l }

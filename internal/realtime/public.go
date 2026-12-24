@@ -50,11 +50,13 @@ var publicFrameTypes = map[string]bool{
 }
 
 // PublicSub 描述一条匿名连接要看的分享。Backfill 打开公开范围内 after < seq ≤ upTo 的补发游标（范围在打开时固定），
-// Filter 是对实时到达条目的同一过滤（返回 false 即不发）。
+// Filter 是对实时到达条目的同一过滤（返回 false 即不发）。Mask 返回当前的密钥遮挡规则，全部匿名内容都经过它；返回错误表示
+// 暂时没法确认，内容先不公开。
 type PublicSub struct {
 	ShareID, ThreadID string
 	Backfill          func(ctx context.Context, after, upTo int64) (BackfillCursor, error)
-	Filter            func(threads.Entry) (threads.Entry, bool)
+	Mask              func() (PublicMask, error)
+	Filter            func(PublicMask, threads.Entry) (threads.Entry, bool)
 }
 
 // BackfillCursor 按 seq 升序返回下一页（至多 maxEntries 条、payload 合计约 maxBytes，至少一条）；返回空页表示读完。
@@ -64,7 +66,7 @@ type BackfillCursor func(ctx context.Context, maxEntries, maxBytes int) (es []th
 // pubSub 是匿名连接对线程的订阅；由 Hub.mu 保护。补发期间实时事件先进 buf，分支事件先进 pending。
 type pubSub struct {
 	shareID   string
-	filter    func(threads.Entry) (threads.Entry, bool)
+	share     *pubShare
 	buffering bool
 	buf       [][]byte
 	lastState string
@@ -187,10 +189,19 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 			after = 0
 		}
 		snap = s
-		title := publicTitle(s.Thread.Title)
+		view := &pubShare{id: sub.ShareID, mask: sub.Mask, filter: sub.Filter}
+		m, err := sub.Mask()
+		var live []json.RawMessage
+		if err == nil {
+			live, view, err = view.live(s.Agent.Live)
+		}
+		if err != nil {
+			c.finish(liveResetMsg, websocket.StatusTryAgainLater, "paused")
+			return
+		}
+		title := publicTitle(m.Text(s.Thread.Title))
 		state := string(s.Thread.State)
-		mine = &pubSub{shareID: sub.ShareID, filter: sub.Filter, buffering: true, lastState: state, lastTitle: title, rev: s.TranscriptRev}
-		live := publicLive(s.Agent.Live)
+		mine = &pubSub{shareID: sub.ShareID, share: view, buffering: true, lastState: state, lastTitle: title, rev: s.TranscriptRev}
 		h.mu.Lock()
 		if h.revokedShares[sub.ShareID] {
 			// 撤销发生在占名额之后、登记之前：不登记，直接以撤销收尾
@@ -199,12 +210,15 @@ func (h *Hub) ServePublic(w http.ResponseWriter, r *http.Request, sub PublicSub,
 			c.finish(revokedMsg, closeRevoked, "revoked")
 			return
 		}
-		m := h.pubs[sub.ThreadID]
-		if m == nil {
-			m = map[*conn]*pubSub{}
-			h.pubs[sub.ThreadID] = m
+		if shared := h.shareOfLocked(sub.ThreadID, sub.ShareID); shared != nil {
+			mine.share = shared
 		}
-		m[c] = mine
+		subs := h.pubs[sub.ThreadID]
+		if subs == nil {
+			subs = map[*conn]*pubSub{}
+			h.pubs[sub.ThreadID] = subs
+		}
+		subs[c] = mine
 		h.mu.Unlock()
 		// 子 agent 的进度不公开（F3）：subagents 恒为空；快照不计入积压预算，由 replayPublic 的窗口等它写出
 		c.sendReplay(publicSnapshot{
@@ -432,63 +446,72 @@ func (h *Hub) toPublicLocked(threadID string, b []byte) {
 	}
 }
 
-// publicEntriesLocked 把新条目逐条过各连接的过滤后发 entries（不带 threadId），再把这批条目交给分支跟踪。
-// RT1-07：同一 shareID 的多观众共享一次过滤与 JSON 序列化结果，避免在 h.mu 下重复编码。调用方持有 h.mu。
-func (h *Hub) publicEntriesLocked(threadID string, es []threads.Entry, leaf *string, lastSeq int64) {
+// publicEntries 把新条目按各分享过滤、遮挡后发 entries（不带 threadId），再把这批条目交给分支跟踪。同一分享的多个观众
+// 共用一次过滤与编码（RT1-07）；这些都在 h.mu 之外做（见 sharesOf）。
+func (h *Hub) publicEntries(threadID string, es []threads.Entry, leaf *string, lastSeq int64) {
+	encoded := map[*pubShare][]byte{}
+	for _, share := range h.sharesOf(threadID) {
+		m, err := share.mask()
+		if err != nil {
+			h.pausePublic(threadID, share)
+			continue
+		}
+		out := make([]threads.Entry, 0, len(es))
+		for _, e := range es {
+			if pe, ok := share.filter(m, e); ok {
+				out = append(out, pe)
+			}
+		}
+		encoded[share] = nil
+		if len(out) > 0 {
+			encoded[share] = marshal(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: out, LeafEntryID: leaf, LastSeq: lastSeq})
+		}
+	}
 	ev := branchEvent{entries: true, links: linksOf(es), leaf: deref(leaf)}
-	var encoded map[string][]byte
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for c, ps := range h.pubs[threadID] {
-		if ps.filter != nil {
-			var b []byte
-			var hit bool
-			if encoded != nil {
-				b, hit = encoded[ps.shareID]
-			}
-			if !hit {
-				out := make([]threads.Entry, 0, len(es))
-				for _, e := range es {
-					if pe, ok := ps.filter(e); ok {
-						out = append(out, pe)
-					}
-				}
-				if len(out) > 0 {
-					b = marshal(publicEntries{Type: string(apigen.WsPublicEntriesTypeEntries), Entries: out, LeafEntryID: leaf, LastSeq: lastSeq})
-				}
-				if ps.shareID != "" {
-					if encoded == nil {
-						encoded = make(map[string][]byte, 2)
-					}
-					encoded[ps.shareID] = b
-				}
-			}
-			if b != nil {
-				if ps.buffering {
-					ps.stash(c, b)
-				} else {
-					c.enqueue(b)
-				}
-			}
+		b, ok := encoded[ps.share]
+		switch {
+		case !ok:
+			// 处理期间才加入的分享没有这批内容：让它从头拉取
+			h.resetViewLocked(c, ps)
+			continue
+		case b == nil:
+		case ps.buffering:
+			ps.stash(c, b)
+		default:
+			c.enqueue(b)
 		}
 		h.branchLocked(c, ps, ev)
 	}
 }
 
-// publicStateLocked 在线程状态或标题变化时发 share.state；叶子变化交给分支跟踪（切分支不产生新条目，
-// 只经 index.patch 体现，B7）。调用方持有 h.mu。
-func (h *Hub) publicStateLocked(t apigen.Thread) {
-	m := h.pubs[t.ID]
-	if len(m) == 0 {
-		return
+// publicState 在线程状态或标题变化时发 share.state；叶子变化交给分支跟踪（切分支不产生新条目，
+// 只经 index.patch 体现，B7）。
+func (h *Hub) publicState(t apigen.Thread) {
+	titles := map[*pubShare]string{}
+	for _, share := range h.sharesOf(t.ID) {
+		m, err := share.mask()
+		if err != nil {
+			h.pausePublic(t.ID, share)
+			continue
+		}
+		titles[share] = publicTitle(m.Text(t.Title))
 	}
-	state, title := string(t.State), publicTitle(t.Title)
+	state := string(t.State)
 	ev := branchEvent{leaf: deref(t.LeafEntryID)}
-	var b []byte
-	for c, ps := range m {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c, ps := range h.pubs[t.ID] {
+		title, ok := titles[ps.share]
+		if !ok {
+			// 上面没见过的分享：索引更新不在线程锁内广播，期间可能有新连接；它的快照已带着标题与状态
+			title = ps.lastTitle
+		}
 		if ps.lastState != state || ps.lastTitle != title {
 			ps.lastState, ps.lastTitle = state, title
-			if b == nil {
-				b = marshal(apigen.WsPublicState{Type: apigen.ShareState, State: t.State, Title: title})
-			}
+			b := marshal(apigen.WsPublicState{Type: apigen.ShareState, State: t.State, Title: title})
 			if ps.buffering {
 				ps.stash(c, b)
 			} else {

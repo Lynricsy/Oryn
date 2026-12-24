@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -54,6 +55,9 @@ type Store struct {
 	ReadDB *sql.DB
 	Q      *db.Queries
 	ReadQ  *db.Queries
+
+	// SecretsRev 在每次写入密钥值（密钥库、对话密钥、SSH 密码）成功之后加一：公开分享据此立刻换用新的已知密钥集合。
+	SecretsRev atomic.Int64
 
 	writeCache *stmtCacheDB
 	readCache  *stmtCacheDB

@@ -71,6 +71,20 @@ func (s *Server) ListThreadShares(w http.ResponseWriter, r *http.Request, id api
 	WriteJSON(w, http.StatusOK, apigen.ThreadShareList{Shares: list})
 }
 
+// GetShareProtection 对应 `GET shares/{id}/protection`。
+func (s *Server) GetShareProtection(w http.ResponseWriter, r *http.Request, id apigen.ShareIDPath) {
+	svc, ok := s.shareSvc(w)
+	if !ok {
+		return
+	}
+	rep, err := svc.Protection(r.Context(), id)
+	if err != nil {
+		writeThreadShareErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, rep)
+}
+
 // CreateThreadShare 对应 `POST threads/{id}/shares`：扫描有命中且未确认 → 409 ShareScanConflict。
 func (s *Server) CreateThreadShare(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	svc, ok := s.shareSvc(w)

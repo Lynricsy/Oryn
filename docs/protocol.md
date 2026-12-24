@@ -494,6 +494,18 @@ Sec-Fetch-Site 不存在：
 |`share.revoked`|`WsPublicRevoked`|撤销或线程删除；随后以 4001 关闭|
 |`pong`|`WsServerPong`|客户端只许发 `WsClientPing`，其它消息以 1008 关闭|
 
+**密钥遮挡**（`internal/share/guard.go`）。全部匿名内容在写出之前按已知密钥与凭据格式遮挡，命中处写成 `[REDACTED:credential]`（不带密钥名），其余内容、顺序不变；创建分享时的扫描（确认才能建）照旧。
+
+- 覆盖：条目分页、WS 补发与实时条目、`frame`、标题、附件名、`.md`、`/s/<slug>` 的 meta 与预览卡、视图帧的工具参数。文本类 blob（SVG 等）命中时整个 404。
+- 已知密钥 = 密钥库的保密条目、对话密钥、SSH 密码中不短于 8 个字符的值，加上换掉或删除了的旧值。原文、JSON 转义、百分号编码、base64（三种对齐、两种字母表）都认；后面跟着截断标记的开头、截断标记之后的结尾（不短于 8 个字符）也认。
+- 旧值：三张表的触发器（`0179`）把旧密文放进 `retired_secret_values`，后台随即换成 `secret_fingerprints` 里带服务器密钥的摘要并删掉密文；重启后接着处理，解不开的直接删掉并计入 `lostKeys`。服务器密钥更换后旧摘要失效，同样计入。
+- 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
+- 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
+- 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
+- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
+- 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
+
 匿名连接不算 focus、不记用户交互、不唤醒 orb；沿用 8MiB 积压预算（超出断开，客户端重连补拉；`share.snapshot` 与补发页同样不计入，按写出进度流控）。
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
@@ -563,6 +575,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`invalid`（`mode` 非法 / 未绑定线程的附件 / 分享数已满）|400 / 409|控制面|
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
+|`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
@@ -586,6 +599,8 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 - `published_files(id, attachment_id → attachments ON DELETE CASCADE, slug UNIQUE, created_at, revoked_at?)`，部分唯一索引 `(attachment_id) WHERE revoked_at IS NULL`（同一附件至多一条未撤回发布）。
 
 `0012_share_snapshot.sql`：`thread_shares` 增列 `title?`（快照创建时的标题）；`thread_share_entries(share_id → thread_shares ON DELETE CASCADE, pos, seq, payload_sha256, PK(share_id, pos))` 固化快照扫描过的条目集合（`pos` = 分支顺序，`payload_sha256` = 创建时原始 payload 的 SHA-256）。迁移撤销此前创建的快照分享（没有固化集合，无法保证内容不变）。
+
+`0179_share_protection.sql`：`thread_shares` 增列 `protected_from`、`checked_seq`、`masked`、`exposed`、`notified`、`opens`、`last_open_at?`、`allow_pending`；`thread_share_allowed(share_id, mac)`；`retired_secret_values`、`secret_fingerprints`；`share_protection(since)` 记开始保留旧密钥指纹的时刻。
 - `notification_channels(id, kind, name, enabled, events JSON, locale, config_enc, state JSON, last_error?, created_at, updated_at)`：`config_enc = secrets.Box.Seal("notify/" || id, 配置 JSON)`（不进 `secrets` 表）；`state` 为非机密运行状态。
 - `push_subscriptions(id, kind, endpoint UNIQUE, p256dh, auth, web_session_hash → web_sessions ON DELETE CASCADE, device_id → devices ON DELETE CASCADE, user_agent, created_at, last_success_at?, last_error?)`。
 - `notifications(id, thread_id → threads ON DELETE CASCADE, kind, title, body, request_id?, request?, created_at, read_at?, resolved_at?)`，索引 `created_at`、`(thread_id, read_at)`，部分唯一索引 `(thread_id, request_id) WHERE request_id IS NOT NULL AND resolved_at IS NULL`（`InsertNotification` 用 `ON CONFLICT DO NOTHING`，影响 0 行 = 已通知过）。
@@ -7371,6 +7386,6 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### 保存与展示
 
 - 表 `config_copies` 只存密文（主密钥，AES-256-GCM），`config_copy_threads` 记着看得到它的线程：留底时在这台 orb 上的全部线程，更换环境时是正在搬过去的线程。同一线程、同一路径、内容相同的只存一份，也不重新提示。最后一个线程删除时一并删除。
-- `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：密钥库里登记的值、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
+- `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：已知密钥集合（`secrets.Known`，与公开分享同一来源：密钥库、对话密钥、SSH 密码，加上换掉或删除了的旧值，旧值显示为 `[REDACTED:retired]`）、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。

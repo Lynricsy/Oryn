@@ -28,27 +28,38 @@ const (
 	handwritten1 = "my own passphrase 42"  // 用户手写、Oryn 不认识的
 )
 
+// fakeSecrets 是真的密钥集合，可以让它读失败。
 type fakeSecrets struct {
-	vals map[string]string
-	err  error
+	*secrets.Known
+	err error
 }
 
-func (f *fakeSecrets) AllStrict(context.Context) (map[string]string, error) { return f.vals, f.err }
+func (f *fakeSecrets) Load(ctx context.Context) (*secrets.KnownSet, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.Known.Load(ctx)
+}
 
 type env struct {
 	*Service
 	t       *testing.T
 	dir     string
 	secrets *fakeSecrets
+	vault   *secrets.Vault
 	changed int
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, dir: t.TempDir(), secrets: &fakeSecrets{vals: map[string]string{"model/a": known}}}
+	e := &env{t: t, dir: t.TempDir(), secrets: &fakeSecrets{}}
 	st := storetest.Open(t, t.Context(), e.dir)
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+	require.NoError(t, err)
+	master := bytes.Repeat([]byte{8}, 32)
+	e.secrets.Known, e.vault = secrets.NewKnown(st, box, master), secrets.NewVault(st, box)
+	_, err = e.vault.Put(t.Context(), "model/a", "proxy", known, nil)
 	require.NoError(t, err)
 	e.Service = New(Config{Box: box, Secrets: e.secrets, Changed: func(context.Context, string) { e.changed++ }}, st)
 	e.exec(`INSERT INTO providers (id, name, token_hash, created_at) VALUES ('local', 'local', 'h', 1)`)
@@ -189,7 +200,7 @@ func TestSecretsNeverInPlaintext(t *testing.T) {
 	_, _, err = e.File(t.Context(), thrA, ids["skills/x.bin"], false)
 	var he *HiddenError
 	require.ErrorAs(t, err, &he)
-	e.secrets.err = errors.New("busy")
+	e.secrets.err = context.DeadlineExceeded
 	_, err = e.Content(t.Context(), thrA, ids["models.yml"])
 	require.ErrorIs(t, err, ErrSecretsUnavailable)
 	e.secrets.err = secrets.ErrUnreadable
@@ -201,6 +212,38 @@ func TestSecretsNeverInPlaintext(t *testing.T) {
 	_, err = e.Content(t.Context(), thrB, ids["models.yml"])
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, e.Delete(t.Context(), thrB, ids["models.yml"]), ErrNotFound)
+}
+
+// 换掉、删掉的旧密钥在内容、差异与下载里照样遮住，不管旧值有没有来得及换成指纹。
+func TestRetiredSecretsStayMasked(t *testing.T) {
+	const second = "second-registered-9876543210zyxw"
+	e := newEnv(t)
+	put := func(v string) {
+		t.Helper()
+		_, err := e.vault.Put(t.Context(), "model/a", "proxy", v, nil)
+		require.NoError(t, err)
+	}
+	put(second) // known 换掉了
+	require.NoError(t, e.secrets.Drain(t.Context()))
+	put("third-registered-55555555555555")
+	e.exec(`DELETE FROM secrets WHERE name = 'model/a'`) // 后两个还没换成指纹
+	e.keep("orb-1", modified("AGENTS.md", "用 "+known+" 登录\n也可以用 "+second+"\n", "旧的 "+known+"\n"))
+	id := e.list(thrA).Copies[0].ID
+	check := func() {
+		t.Helper()
+		c, err := e.Content(t.Context(), thrA, id)
+		require.NoError(t, err)
+		assert.Equal(t, "用 [REDACTED:retired] 登录\n也可以用 [REDACTED:retired]\n", *c.Text)
+		_, file, err := e.File(t.Context(), thrA, id, false)
+		require.NoError(t, err)
+		for _, s := range []string{*c.Text, *c.Patch, string(file)} {
+			assert.NotContains(t, s, known)
+			assert.NotContains(t, s, second)
+		}
+	}
+	check()
+	require.NoError(t, e.secrets.Drain(t.Context()))
+	check()
 }
 
 // 数据盘写满、写库失败、加密失败、读回来对不上：都不报成已留好，并列在「没能留底」里；恢复后同样的内容只存一份。
@@ -281,7 +324,7 @@ func (brokenBox) Seal(string, []byte) ([]byte, error) { return nil, errors.New("
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestMask(t *testing.T) {
-	m, err := New(Config{Secrets: &fakeSecrets{}}, nil).masker(t.Context())
+	m, err := newEnv(t).masker(t.Context())
 	require.NoError(t, err)
 	for in, want := range map[string]string{
 		`{"headers":{"Authorization":"Bearer abc def"},"x":1}`: `{"headers":{"Authorization":"[REDACTED]"},"x":1}`,
