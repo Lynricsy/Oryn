@@ -2,11 +2,11 @@
  * 打码保护（T28）在真实控制面上的双设备用例，由 `web-csp-probe.ts` 跑。原图左上角有一块品红色当作要遮住的内容；
  * 判断只看 agent 实际收到的图片像素——会话文件里的内联图片，加上投递到 orb 磁盘上的附件——不看附件 id，也不看界面。
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
 import { dragOn } from "./annotate.ts";
-import { assert, type Device, type Scenario } from "./device.ts";
+import { assert, type Device, frames, type Scenario } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
@@ -388,12 +388,16 @@ export function redactionScenarios(): Scenario[] {
 	};
 	const expectReceived = async (d: Device, thread: string, allowed: Seen[]) => {
 		const got = await received(d, thread);
-		assert(
-			got.every((s) => allowed.includes(s)) &&
-				allowed.every((s) => got.includes(s)),
-			`agent 收到的图片是 [${got.join(", ")}]，应当只有 [${allowed.join(", ")}]`,
-		);
+		const ok = got.every((x) => allowed.includes(x)) && allowed.every((x) => got.includes(x));
+		if (!ok) {
+			console.log("=== 收图不符", got.join(), "期望", allowed.join());
+			for (const f of frames) console.log("  ", f);
+			for (const [k, b] of imagesOf(d, thread).entries())
+				writeFileSync(`/tmp/shots/${thread}-${k}.png`, b);
+		}
+		assert(ok, `agent 收到的图片是 [${got.join(", ")}]，应当只有 [${allowed.join(", ")}]`);
 	};
+
 	/** 以另一台设备的身份留下一份内容不同的旧草稿：成为冲突副本。 */
 	const conflict = (d: Device, thread: string, state: string) =>
 		d.api("PUT", draftUrl(thread), {
@@ -1140,6 +1144,7 @@ export function redactionScenarios(): Scenario[] {
 		{
 			name: "打码：两台设备各自标注，先打码后同步，再恢复其中一张",
 			async run(openDevice) {
+				frames.length = 0;
 				const a = await openDevice();
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);

@@ -186,6 +186,7 @@ export function ImageAnnotator({
 			return;
 		}
 		dragFrom.current = p;
+		{ const q = e.currentTarget.getBoundingClientRect(); console.log(`ZZ down tool=${tool} c=${e.clientX},${e.clientY} rect=${q.left},${q.top},${q.width},${q.height} view=${JSON.stringify(view)} p=${JSON.stringify(p)}`); }
 		setDraft(null);
 	};
 
@@ -208,6 +209,7 @@ export function ImageAnnotator({
 			op.kind === "arrow"
 				? Math.hypot(op.to.x - op.from.x, op.to.y - op.from.y) >= MIN_DRAG
 				: "rect" in op && op.rect.w >= MIN_DRAG && op.rect.h >= MIN_DRAG;
+		{ const q = e.currentTarget.getBoundingClientRect(); console.log(`ZZ up tool=${tool} c=${e.clientX},${e.clientY} rect=${q.left},${q.top},${q.width},${q.height} big=${big} op=${JSON.stringify(op)}`); }
 		if (big) setHistory((h) => pushOp(h, op));
 	};
 
@@ -223,6 +225,7 @@ export function ImageAnnotator({
 		setRefusal(null);
 		try {
 			const blob = await exportAnnotatedPng(image, history.ops);
+			console.log(`ZZ export ${name} ${image.width}x${image.height} ops=${JSON.stringify(history.ops)}`);
 			const refused = await onDone(
 				new File([blob], annotatedName(name), { type: "image/png" }),
 				history.ops.some((o) => o.kind === "redact"),

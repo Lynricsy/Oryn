@@ -11,8 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: ["打码：两台设备各自标注", "打码：完成时草稿换成了另一台", "打码：断网与保存失败"]
-        load: [0, 6]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
+        load: [6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,9 +29,16 @@ jobs:
         run: bunx playwright install --with-deps chromium
       - working-directory: web
         env:
-          PROBE_REPEAT: "20"
+          PROBE_REPEAT: "40"
           LOAD: ${{ matrix.load }}
         run: |
+          mkdir -p /tmp/shots
           for i in $(seq 1 "$LOAD"); do (while :; do :; done) & done
-          bun run probe:web-csp "${{ matrix.name }}" 2>&1 | tee out.log || true
+          bun run probe:web-csp "桌面 打码：两台设备各自标注" 2>&1 | tee out.log || true
           echo "通过 $(grep -c '^PASS' out.log) 失败 $(grep -c '^FAIL' out.log)"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.n }}
+          path: /tmp/shots
+          if-no-files-found: ignore
