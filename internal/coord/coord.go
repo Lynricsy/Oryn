@@ -388,6 +388,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.settleRestedReports(ctx)
 			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)

@@ -183,6 +183,7 @@
 		"awaiting_input": "Awaiting input",
 		"working": "Working",
 		"error": "Error",
+		"unknown": "Unconfirmed",
 		"idle": "Idle",
 		"agentCrashed": "Last turn ended abnormally"
 	},
@@ -8756,7 +8757,7 @@
 			"error": "Error",
 			"aborted": "Aborted",
 			"needs_input": "Needs you",
-			"unknown": "Unknown"
+			"unknown": "Unconfirmed"
 		}
 	},
 	"mainline": {

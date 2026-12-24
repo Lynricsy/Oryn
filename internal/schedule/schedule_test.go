@@ -144,7 +144,7 @@ type fakeThreads struct {
 }
 
 // RecoveredOutcomeMatch 按 threads 的规则在假转录上找锚点：ts >= since、match(正文) 为真的第一条用户消息。
-func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
+func (f *fakeThreads) RecoveredOutcomeMatch(_ context.Context, threadID, _ string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	turns := f.transcript[threadID]

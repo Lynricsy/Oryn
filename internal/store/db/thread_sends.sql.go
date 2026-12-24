@@ -36,6 +36,23 @@ func (q *Queries) CountThreadSendsWrittenAfter(ctx context.Context, arg CountThr
 	return count, err
 }
 
+const countWaitingTaggedSends = `-- name: CountWaitingTaggedSends :one
+SELECT COUNT(*) FROM thread_sends WHERE thread_id = ?1 AND tag = ?2 AND state IN ('queued', 'held')
+`
+
+type CountWaitingTaggedSendsParams struct {
+	ThreadID string `json:"threadId"`
+	Tag      string `json:"tag"`
+}
+
+// Accepted but not written to the agent yet.
+func (q *Queries) CountWaitingTaggedSends(ctx context.Context, arg CountWaitingTaggedSendsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countWaitingTaggedSends, arg.ThreadID, arg.Tag)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteThreadSend = `-- name: DeleteThreadSend :exec
 DELETE FROM thread_sends WHERE thread_id = ?1 AND key = ?2
 `

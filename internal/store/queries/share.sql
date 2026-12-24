@@ -84,6 +84,11 @@ SELECT * FROM entries
 WHERE thread_id = @thread_id AND instr(file, '/') = 0 AND seq IN (sqlc.slice('seqs'))
 ORDER BY seq;
 
+-- The customType of these custom / custom_message entries, without loading their payloads.
+-- name: ListEntryCustomTypes :many
+SELECT seq, CAST(COALESCE(CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.customType') END, '') AS TEXT) AS custom_type
+FROM entries WHERE thread_id = @thread_id AND seq IN (sqlc.slice('seqs'));
+
 -- Main-session entries (seq <= until_seq) whose raw payload contains needle (e.g. "blob:sha256:<hex>").
 -- name: ListEntrySeqsContaining :many
 SELECT seq FROM entries

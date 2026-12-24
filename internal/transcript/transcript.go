@@ -149,6 +149,8 @@ type Message struct {
 	ToolCalls  []ToolCall
 	Images     int
 	IsError    bool
+	// Steering 为真表示这条 user 消息是插话，Synthetic 是 omp 自己注入的：执行时有回合在跑就并进去，不另开回合。
+	Steering, Synthetic bool
 }
 
 // rawMessage 是 payload.message 中本包关心的字段。
@@ -159,6 +161,8 @@ type rawMessage struct {
 	Content    json.RawMessage `json:"content"`
 	IsError    bool            `json:"isError"`
 	Display    *bool           `json:"display"`
+	Steering   bool            `json:"steering"`
+	Synthetic  bool            `json:"synthetic"`
 }
 
 // block 是消息 content 数组的一个元素。
@@ -205,7 +209,7 @@ func ParseMessage(e Entry) (Message, bool) {
 	if !ok {
 		return Message{}, false
 	}
-	m := Message{Role: r.Role, ToolName: r.ToolName, ToolCallID: r.ToolCallID, IsError: r.IsError}
+	m := Message{Role: r.Role, ToolName: r.ToolName, ToolCallID: r.ToolCallID, IsError: r.IsError, Steering: r.Steering, Synthetic: r.Synthetic}
 	var text, thinking []string
 	for _, b := range blocks(r.Content) {
 		switch b.Type {

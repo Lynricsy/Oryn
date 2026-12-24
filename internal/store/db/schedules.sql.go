@@ -925,6 +925,47 @@ func (q *Queries) ListOpenScheduleRunsInThread(ctx context.Context, threadID *st
 	return items, nil
 }
 
+const listRestedThreadReports = `-- name: ListRestedThreadReports :many
+SELECT r.thread_id, r.report_to, r.requested_at, r.gen, r.attempts, r.next_at, r.sent_at FROM thread_reports r JOIN threads t ON t.id = r.thread_id
+WHERE r.next_at IS NULL AND r.sent_at IS NULL AND r.requested_at < ?1
+  AND t.state IN ('idle', 'error') AND t.state_changed_at < ?1
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = r.thread_id AND s.tag = r.gen AND s.state NOT IN ('done', 'returned'))
+ORDER BY r.requested_at, r.thread_id, r.report_to
+`
+
+// Registrations made before @before whose turn has no outcome yet, on a thread that has been at rest since then
+// and with nothing left in the send queue.
+func (q *Queries) ListRestedThreadReports(ctx context.Context, before int64) ([]ThreadReport, error) {
+	rows, err := q.db.QueryContext(ctx, listRestedThreadReports, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ThreadReport{}
+	for rows.Next() {
+		var i ThreadReport
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.ReportTo,
+			&i.RequestedAt,
+			&i.Gen,
+			&i.Attempts,
+			&i.NextAt,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listScheduleRuns = `-- name: ListScheduleRuns :many
 SELECT id, schedule_id, thread_id, "trigger", scheduled_for, missed, started_at, delivered_at, finished_at, status, error, payload FROM schedule_runs WHERE schedule_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?2
 `

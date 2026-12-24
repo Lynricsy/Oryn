@@ -77,7 +77,7 @@ type Threads interface {
 	Archive(ctx context.Context, id string) error
 	// RecoveredOutcomeMatch 从已入库的转录推断一次重启前已下发的投递的终态（补充契约 C1.6）：
 	// 锚点是 ts >= since、match(正文) 为真的第一条 user 消息。
-	RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
+	RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(text string) bool, since int64) (threads.TurnEvent, bool, error)
 }
 
 // Orbs 是保留策略回收独占 orb 用的能力（*orbs.Service 实现）。

@@ -65,8 +65,8 @@ func (u *untagged) Deliver(ctx context.Context, threadID string, m threads.AutoM
 	return u.Service.Deliver(ctx, threadID, m, ack)
 }
 
-func (u *untagged) RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
-	ev, ok, err := u.Service.RecoveredOutcomeMatch(ctx, threadID, match, since)
+func (u *untagged) RecoveredOutcomeMatch(ctx context.Context, threadID, tag string, match func(string) bool, since int64) (threads.TurnEvent, bool, error) {
+	ev, ok, err := u.Service.RecoveredOutcomeMatch(ctx, threadID, tag, match, since)
 	u.mu.Lock()
 	u.outcomes = append(u.outcomes, ok)
 	u.mu.Unlock()

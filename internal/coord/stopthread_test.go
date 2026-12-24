@@ -235,7 +235,7 @@ func TestStoppedBySurvivesWithheldReport(t *testing.T) {
 	id := details(t, e.call(chat, ToolCreateThread, `{"prompt":"w"}`, true))["threadId"].(string)
 	e.c.SetReadSecrets(fakeReadSecrets{err: secrets.ErrUnreadable}, fakeReadSecrets{})
 	e.c.deliverReport(e.ctx, db.ThreadReport{ThreadID: id, ReportTo: chat.ID, Gen: "rep_x"}, threads.StateIdle,
-		reportBody{Outcome: threads.TurnAborted, Reply: "body", StoppedBy: "owner"}, false, true)
+		reportBody{Outcome: threads.TurnAborted, Reply: "body", StoppedBy: "owner"}, true)
 	b := e.reportOf(id)
 	assert.Equal(t, "owner", b.StoppedBy)
 	assert.Empty(t, b.Reply)

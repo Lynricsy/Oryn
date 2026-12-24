@@ -183,6 +183,7 @@
 		"awaiting_input": "等待输入",
 		"working": "工作中",
 		"error": "出错",
+		"unknown": "结果未确认",
 		"idle": "空闲",
 		"agentCrashed": "上一轮异常结束"
 	},
@@ -8756,7 +8757,7 @@
 			"error": "出错",
 			"aborted": "已中止",
 			"needs_input": "等你处理",
-			"unknown": "未知"
+			"unknown": "结果未确认"
 		}
 	},
 	"mainline": {

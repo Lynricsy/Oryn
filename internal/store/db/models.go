@@ -2204,6 +2204,15 @@ type SwapOpThread struct {
 	ThreadID string `json:"threadId"`
 }
 
+type TaggedInput struct {
+	ID        int64  `json:"id"`
+	ThreadID  string `json:"threadId"`
+	Tag       string `json:"tag"`
+	Anchor    int64  `json:"anchor"`
+	Sha       string `json:"sha"`
+	WrittenAt int64  `json:"writtenAt"`
+}
+
 type Thread struct {
 	ID                 string  `json:"id"`
 	ProjectID          *string `json:"projectId"`

@@ -641,6 +641,56 @@ func (q *Queries) ListEntriesBySeqs(ctx context.Context, arg ListEntriesBySeqsPa
 	return items, nil
 }
 
+const listEntryCustomTypes = `-- name: ListEntryCustomTypes :many
+SELECT seq, CAST(COALESCE(CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.customType') END, '') AS TEXT) AS custom_type
+FROM entries WHERE thread_id = ?1 AND seq IN (/*SLICE:seqs*/?)
+`
+
+type ListEntryCustomTypesParams struct {
+	ThreadID string  `json:"threadId"`
+	Seqs     []int64 `json:"seqs"`
+}
+
+type ListEntryCustomTypesRow struct {
+	Seq        int64  `json:"seq"`
+	CustomType string `json:"customType"`
+}
+
+// The customType of these custom / custom_message entries, without loading their payloads.
+func (q *Queries) ListEntryCustomTypes(ctx context.Context, arg ListEntryCustomTypesParams) ([]ListEntryCustomTypesRow, error) {
+	query := listEntryCustomTypes
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.ThreadID)
+	if len(arg.Seqs) > 0 {
+		for _, v := range arg.Seqs {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:seqs*/?", strings.Repeat(",?", len(arg.Seqs))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:seqs*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntryCustomTypesRow{}
+	for rows.Next() {
+		var i ListEntryCustomTypesRow
+		if err := rows.Scan(&i.Seq, &i.CustomType); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntrySeqsContaining = `-- name: ListEntrySeqsContaining :many
 SELECT seq FROM entries
 WHERE thread_id = ?1 AND seq <= ?2 AND instr(file, '/') = 0
