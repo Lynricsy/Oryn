@@ -303,6 +303,20 @@ func (s *Service) DestroyProbe(ctx context.Context, id string) error {
 	return s.destroy(ctx, sb, ReasonProbeDone)
 }
 
+// DestroyProbes 销毁全部还在的验收沙箱，包括还没就绪的。只在控制面启动、没有回收在跑时调用。
+func (s *Service) DestroyProbes(ctx context.Context) error {
+	rows, err := s.st.Q.ListLiveSandboxes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sb := range rows {
+		if sb.Purpose == PurposeRestoreCheck {
+			err = errors.Join(err, s.destroy(ctx, sb, ReasonProbeDone))
+		}
+	}
+	return err
+}
+
 // ProbeAvailable 报告此刻能否建验收沙箱：沙箱已启用，且至少一个在线的 provider 提供沙箱能力（任一后端）。M39 回收的
 // 预检用它：建不出验收沙箱就不唤醒、不导出（no_sandbox）。配额不在这里看，满了由 CreateProbe 报错。
 func (s *Service) ProbeAvailable(ctx context.Context) (bool, error) {

@@ -63,7 +63,6 @@ type Vault interface {
 type Home interface {
 	LoadAll() (map[string][]byte, error)
 	Modes() (map[string]os.FileMode, error)
-	ModelsCheck() agentcfg.ModelsCheck
 }
 
 // ProjectConfigs 是项目级 omp 配置存储（*agentcfg.ProjectHomes 实现，M12.2）。
@@ -171,7 +170,7 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 	if addr == "" {
 		addr = agentcfg.EgressAddr
 	}
-	rendered, err := agentcfg.RenderWith(kept, resolver, agentcfg.RenderOptions{EgressAddr: addr, Builtins: d.builtins(), Check: d.Home.ModelsCheck()})
+	rendered, err := agentcfg.RenderWith(kept, resolver, agentcfg.RenderOptions{EgressAddr: addr, Builtins: d.builtins()})
 	if err != nil {
 		return plan, fmt.Errorf("变换 omp-home: %w", err)
 	}
@@ -774,7 +773,7 @@ func (d *DefaultSetup) renderHome(resolver agentcfg.Resolver, opts agentcfg.Rend
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("读取 omp-home 权限: %w", err)
 	}
-	opts.Builtins, opts.Check = d.builtins(), d.Home.ModelsCheck()
+	opts.Builtins = d.builtins()
 	rendered, err := agentcfg.RenderWith(files, resolver, opts)
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("变换 omp-home: %w", err)

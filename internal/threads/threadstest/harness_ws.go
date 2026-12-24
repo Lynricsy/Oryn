@@ -110,7 +110,11 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 
 // WorkspaceImport 实现 wsarchive.Orbs：把 tar 读完后解进目标 orb 的 $HOME（会话目录整体替换）；FailImport 设置的错误非 nil
 // 时读完流再返回它（目标不变）。
-func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, _ int, body io.Reader) (apigen.WorkspaceImportResult, error) {
+func (o *Orbs) WorkspaceHostDisk(context.Context, string) (orbs.HostDisk, error) {
+	return orbs.HostDisk{Free: -1}, nil
+}
+
+func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, _ orbs.ImportOptions, body io.Reader) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
 	if _, ok := o.Ctl(orbID); !ok {
 		return res, fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)

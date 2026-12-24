@@ -1,7 +1,6 @@
 package orbs
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -234,15 +233,8 @@ func TestModelConfigMistakeIsolated(t *testing.T) {
 		"地址无效":   {`{apiKey: "${oryn:secret:omp/models/b/apiKey}", baseUrl: "b.example.com"}`, egress.CodeModelInvalid, "网址"},
 		"请求头密钥":  {`{apiKey: K, baseUrl: "http://b.example.com/v1", headers: {X-Org: "${oryn:secret:NOPE}"}}`, egress.CodeSecretMissing, "没有配置"},
 		"模型条目地址": {`{apiKey: K, baseUrl: "http://b.example.com/v1", models: [{id: m, baseUrl: "::"}]}`, egress.CodeModelInvalid, "网址"},
-		"结构错误":   {`{apiKey: K, baseUrl: "http://b.example.com/v1", api: zz, models: [{id: m}]}`, egress.CodeModelInvalid, "api: must be"},
+		"结构错误":   {`{apiKey: K, baseUrl: "http://b.example.com/v1", api: zz, models: [{id: m}]}`, egress.CodeModelInvalid, "api 只能是"},
 	}
-	// Core 对 b 的 api 报错（原文见 modelcat 的用例）
-	e.home.SetModelsCheck(func(models []byte) []string {
-		if bytes.Contains(models, []byte("zz")) {
-			return []string{`providers.b.api: must be "openai-completions" (was "zz")`}
-		}
-		return nil
-	})
 	for name, m := range mistakes {
 		for kind, id := range orbs {
 			when := name + "/" + kind
