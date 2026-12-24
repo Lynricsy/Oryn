@@ -437,7 +437,7 @@ func TestReadHostedLFS(t *testing.T) {
 	miss, err := e.svc.Tree(ctx, pid, "", "a.bin", false)
 	require.NoError(t, err)
 	require.NotNil(t, miss.Self.Lfs.Error)
-	assert.Equal(t, apigen.LfsMissing, *miss.Self.Lfs.Error)
+	assert.Equal(t, apigen.ProjectRepoLfsErrorLfsMissing, *miss.Self.Lfs.Error)
 }
 
 func TestReadBadInput(t *testing.T) {
