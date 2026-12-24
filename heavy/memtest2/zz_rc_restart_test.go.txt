@@ -1,0 +1,440 @@
+package server
+
+// 独立复核 #467：真实控制面、orbd 与真实 omp，假模型。只测「标为需重启」与「重启这些会话」，以及没重启的旧 agent。
+// ORYN_REAL_OMP 指定环境里的 omp；HEAVY_ORBD 指定环境里的 orbd（旧环境用 0.3.4 的）。
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
+)
+
+const rcHint = "This agent has long-term memory."
+
+// rcLLM 按最后一条主人消息里的记号行事：RC-HOLD-x 停住等放行，RC-CMD-x 调 bash 跑登记的命令，RC-ASK 向主人提问，其余直接答完。
+type rcLLM struct {
+	mu    sync.Mutex
+	last  string            // 最近一次主会话请求
+	cmds  map[string]string // RC-CMD 的命令
+	tools map[string]string // RC-CMD 的工具结果
+	gates map[string]chan struct{}
+	begun map[string]int
+	cut   map[string]int // 停住期间连接被断开
+	fresh map[string]int // 记号作为最后一条主人消息来请求的次数
+}
+
+var rcMark = regexp.MustCompile(`RC-(HOLD|CMD|ASK|SAY)-(\w+)`)
+
+func newRCLLM() *rcLLM {
+	return &rcLLM{cmds: map[string]string{}, tools: map[string]string{}, gates: map[string]chan struct{}{}, begun: map[string]int{}, cut: map[string]int{}, fresh: map[string]int{}}
+}
+
+func (l *rcLLM) gate(n string) chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gates[n] == nil {
+		l.gates[n] = make(chan struct{})
+	}
+	return l.gates[n]
+}
+
+func (l *rcLLM) get(f func() any) any { l.mu.Lock(); defer l.mu.Unlock(); return f() }
+func (l *rcLLM) body() string        { return l.get(func() any { return l.last }).(string) }
+
+func (l *rcLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var body struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		Tools []json.RawMessage
+	}
+	_ = json.Unmarshal(raw, &body)
+	w.Header().Set("Content-Type", "text/event-stream")
+	chunk := func(delta map[string]any, finish any) {
+		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": finish}}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		w.(http.Flusher).Flush()
+	}
+	end := func(reason string) { chunk(map[string]any{}, reason); _, _ = io.WriteString(w, "data: [DONE]\n\n") }
+	call := func(name string, args map[string]any) {
+		b, _ := json.Marshal(args)
+		chunk(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "c" + fmt.Sprint(time.Now().UnixNano()), "type": "function", "function": map[string]any{"name": name, "arguments": string(b)}}}}, nil)
+		end("tool_calls")
+	}
+	if len(body.Tools) == 0 || len(body.Messages) == 0 { // 起标题等旁路请求
+		chunk(map[string]any{"role": "assistant", "content": "标题"}, nil)
+		end("stop")
+		return
+	}
+	kind, name := "", ""
+	for _, m := range body.Messages {
+		if x := rcMark.FindAllStringSubmatch(string(m.Content), -1); m.Role == "user" && x != nil {
+			kind, name = x[len(x)-1][1], x[len(x)-1][2]
+		}
+	}
+	final := body.Messages[len(body.Messages)-1]
+	l.mu.Lock()
+	l.last = string(raw)
+	if final.Role == "tool" {
+		l.tools[name] = string(final.Content)
+		kind = ""
+	} else {
+		l.fresh[name]++
+	}
+	cmd := l.cmds[name]
+	l.mu.Unlock()
+	switch kind {
+	case "CMD":
+		call("bash", map[string]any{"command": cmd, "i": "复核"})
+		return
+	case "ASK":
+		call("ask", map[string]any{"html": `<form><fieldset><legend>选一个</legend><label><input type="radio" name="a" value="x" checked> 甲</label><label><input type="radio" name="a" value="y"> 乙</label></fieldset></form>`, "i": "复核"})
+		return
+	case "HOLD":
+		chunk(map[string]any{"role": "assistant", "content": "进行中 "}, nil)
+		l.mu.Lock()
+		l.begun[name]++
+		l.mu.Unlock()
+		select {
+		case <-l.gate(name):
+		case <-r.Context().Done():
+			l.mu.Lock()
+			l.cut[name]++
+			l.mu.Unlock()
+			return
+		}
+	}
+	chunk(map[string]any{"role": "assistant", "content": fmt.Sprintf("答完 %s %d", name, time.Now().UnixNano())}, nil)
+	end("stop")
+}
+
+type rcEnv struct {
+	*stack
+	t   *testing.T
+	llm *rcLLM
+	hs  *fakeHindsight
+}
+
+// rcRig 起一套记忆开着的控制面，环境里是真实 omp。extra 追加到 omp 的 config.yml。
+func rcRig(t *testing.T, extra string) *rcEnv {
+	omp := os.Getenv("ORYN_REAL_OMP")
+	require.NotEmpty(t, omp, "作废：没有指定真实 omp")
+	activateMemory(t)
+	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
+	t.Setenv("ORYN_AGENT_BIN", omp) // orbd 建线程时才启动，此时继承
+	l := newRCLLM()
+	srv := httptest.NewServer(l)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
+	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n"+extra, 200)
+	m.stepConfigure(t)
+	return e
+}
+
+func (e *rcEnv) start(prompt string) (v threadView) {
+	e.t.Helper()
+	var c struct {
+		Thread threadView `json:"thread"`
+	}
+	e.rest("POST", "/api/v1/threads", map[string]any{"prompt": prompt, "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &c, 201)
+	e.idle(c.Thread.ID)
+	e.rest("GET", "/api/v1/threads/"+c.Thread.ID, nil, &v, 200)
+	return v
+}
+
+// say 发一条消息，不等结果。
+func (e *rcEnv) say(id, text string) {
+	e.t.Helper()
+	b, _ := json.Marshal(map[string]string{"type": "prompt", "message": text, "streamingBehavior": "followUp"})
+	require.NoError(e.t, e.srv.Threads.Command(context.Background(), id, b, func(json.RawMessage) {}))
+}
+
+func (e *rcEnv) state(id string) string {
+	var v threadView
+	e.rest("GET", "/api/v1/threads/"+id, nil, &v, 200)
+	return v.State
+}
+
+// listed 返回线程在「需重启」列表里的原因；不在列表里为 nil。
+func (e *rcEnv) listed(id string) []string {
+	var st struct {
+		Threads []struct {
+			ThreadID string   `json:"threadId"`
+			Reasons  []string `json:"reasons"`
+		} `json:"threads"`
+	}
+	e.rest("GET", "/api/v1/agent-config/apply-status", nil, &st, 200)
+	for _, x := range st.Threads {
+		if x.ThreadID == id {
+			return x.Reasons
+		}
+	}
+	return nil
+}
+
+func (e *rcEnv) until(d time.Duration, msg string, fn func() bool) {
+	e.t.Helper()
+	require.Eventually(e.t, fn, d, 50*time.Millisecond, msg)
+}
+
+func (e *rcEnv) marked(id string) bool { return slices.Contains(e.listed(id), "memory") }
+
+func (e *rcEnv) restartSessions() []string {
+	var out struct {
+		ThreadIDs []string `json:"threadIds"`
+	}
+	e.rest("POST", "/api/v1/agent-config/restart-sessions", nil, &out, 200)
+	return out.ThreadIDs
+}
+
+func (e *rcEnv) turn(id, text string) time.Duration {
+	e.t.Helper()
+	at := time.Now()
+	e.prompt(id, text)
+	return time.Since(at)
+}
+
+// beat 在环境里起一个后台程序，不断改写文件；alive 报告它是否还在写。
+func (e *rcEnv) beat(id, name string) (alive func() bool) {
+	e.t.Helper()
+	f := filepath.Join(e.t.TempDir(), name)
+	e.llm.get(func() any {
+		e.llm.cmds[name] = fmt.Sprintf(`setsid sh -c 'while :; do date +%%s%%N > %s; sleep 0.2; done' >/dev/null 2>&1 < /dev/null & sleep 1; echo RC-BG`, f)
+		return nil
+	})
+	e.prompt(id, "RC-CMD-"+name)
+	alive = func() bool {
+		a, _ := os.ReadFile(f)
+		time.Sleep(time.Second)
+		b, _ := os.ReadFile(f)
+		return len(b) > 0 && string(a) != string(b)
+	}
+	require.True(e.t, alive(), "没碰到：后台程序没有起来：%s", e.llm.get(func() any { return e.llm.tools[name] }))
+	e.t.Cleanup(func() { _ = os.RemoveAll(f) })
+	return alive
+}
+
+func hasMemory(body string) bool {
+	return strings.Contains(body, rcHint) || strings.Contains(body, `"name":"retain"`)
+}
+
+func TestRCRestart(t *testing.T) {
+	e := rcRig(t, "")
+	old := func(p string) threadView {
+		v := e.start(p)
+		require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前的 agent 没有带记忆")
+		return v
+	}
+	idle, busy, waiting, frozen := old("升级前甲"), old("升级前乙"), old("升级前丙"), old("升级前丁")
+	alive := e.beat(idle.ID, "bgidle")
+	base := []time.Duration{e.turn(idle.ID, "RC-SAY-b1"), e.turn(idle.ID, "RC-SAY-b2"), e.turn(idle.ID, "RC-SAY-b3")}
+	e.freeze(frozen)
+	e.say(busy.ID, "RC-HOLD-run")
+	e.until(60*time.Second, "没碰到：没有跑起来", func() bool { return e.llm.get(func() any { return e.llm.begun["run"] }).(int) == 1 })
+	e.say(waiting.ID, "RC-ASK-owner")
+	e.until(60*time.Second, "没碰到：没有等主人回答", func() bool { return e.state(waiting.ID) == "awaiting_input" })
+	e.hs.take()
+
+	memoryActive = false
+	e.restart() // 升级
+	for _, v := range []threadView{idle, busy, waiting} {
+		e.until(30*time.Second, "升级后没有标上 "+v.ID, func() bool { return e.marked(v.ID) })
+	}
+	assert.Nil(t, e.listed(frozen.ID), "冻结的不该先列出")
+	e.restart() // 控制面再重启
+	for _, v := range []threadView{idle, busy, waiting} {
+		e.until(30*time.Second, "控制面再重启后没有标上 "+v.ID, func() bool { return e.marked(v.ID) })
+	}
+
+	// 没重启的旧 agent：误报单独计数；外发为 0，不变慢，不反复提示
+	e.llm.get(func() any {
+		e.llm.cmds["keep"] = "retain -j - <<'E_O_F'\n{\"items\":[{\"content\":\"RCOLD 数据库在三号机\"}]}\nE_O_F"
+		return nil
+	})
+	after := []time.Duration{e.turn(idle.ID, "RC-SAY-a1"), e.turn(idle.ID, "RC-CMD-keep"), e.turn(idle.ID, "RC-SAY-a2"), e.turn(idle.ID, "RC-SAY-a3")}
+	tool := e.llm.get(func() any { return e.llm.tools["keep"] }).(string)
+	t.Logf("已知问题单独计数：没重启的旧 agent 记一条，工具返回 %.200s", tool)
+	t.Logf("回合用时：升级前 %v；升级后 %v", base, after)
+	assert.Less(t, slices.Max(after), slices.Max(base)+3*time.Second, "对话变慢")
+	require.Contains(t, tool, "queued", "没碰到：旧 agent 的 retain 没有执行")
+	time.Sleep(45 * time.Second) // 让退避重试多走几轮
+	rows := 0
+	for _, w := range []string{"Memory retention failed", "记忆在这一版暂停", "memory_paused"} {
+		var n int
+		require.NoError(t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND payload LIKE '%' || ? || '%'`, idle.ID, w).Scan(&n))
+		t.Logf("对话里出现「%s」%d 条", w, n)
+		rows += n
+	}
+	assert.LessOrEqual(t, rows, 1, "反复提示")
+	logs, _ := filepath.Glob(filepath.Join(e.drv.HomeDir(idle.OrbID), ".omp", "logs", "*.log"))
+	for _, f := range logs {
+		b, _ := os.ReadFile(f)
+		n := strings.Count(string(b), "indsight")
+		t.Logf("agent 日志 %s：提到 Hindsight %d 行，共 %d 字节", filepath.Base(f), n, len(b))
+		assert.Less(t, n, 100, "刷日志")
+	}
+	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+
+	// 点「重启这些会话」：正在跑的、等主人回答的不打断；排队的各执行一次
+	e.say(busy.ID, "RC-SAY-q1")
+	e.say(busy.ID, "RC-SAY-q2")
+	got := e.restartSessions()
+	for _, v := range []threadView{idle, busy, waiting} {
+		assert.Contains(t, got, v.ID)
+	}
+	e.until(40*time.Second, "空闲的没有停", func() bool { return e.listed(idle.ID) == nil })
+	time.Sleep(5 * time.Second)
+	assert.Equal(t, "working", e.state(busy.ID), "正在跑的被打断")
+	assert.Zero(t, e.llm.get(func() any { return e.llm.cut["run"] }), "正在跑的请求被断开")
+	assert.Equal(t, "awaiting_input", e.state(waiting.ID), "等主人回答的被打断")
+	assert.True(t, alive(), "环境里的后台程序没了")
+	close(e.llm.gate("run"))
+	e.until(90*time.Second, "排队的消息没有执行", func() bool {
+		return e.llm.get(func() any { return e.llm.fresh["q2"] }).(int) > 0 && e.state(busy.ID) == "idle"
+	})
+	pend := (&m42Env{stack: e.stack}).pendingUI(t, waiting.ID)
+	require.Len(t, pend, 1, "提问没了")
+	var ask struct{ ID, Method string }
+	require.NoError(t, json.Unmarshal(pend[0], &ask))
+	frame, _ := json.Marshal(map[string]any{"type": "extension_ui_response", "id": ask.ID, "cancelled": true})
+	require.NoError(t, e.srv.Threads.UIResponse(context.Background(), waiting.ID, frame))
+	e.until(60*time.Second, "回答之后没有结束", func() bool { return e.state(waiting.ID) == "idle" })
+	for _, v := range []threadView{busy, waiting} {
+		e.until(60*time.Second, "静止之后没有停 "+v.ID, func() bool { return e.listed(v.ID) == nil })
+	}
+
+	// 下一条由新进程回答：没有记忆，接得上，不再标
+	check := func(v threadView, before string) {
+		t.Helper()
+		e.prompt(v.ID, "RC-SAY-new")
+		b := e.llm.body()
+		assert.False(t, hasMemory(b), "新进程仍带着记忆")
+		assert.Contains(t, b, before, "对话接不上")
+		time.Sleep(2 * time.Second)
+		assert.Nil(t, e.listed(v.ID), "新进程又被标上")
+	}
+	check(idle, "升级前甲")
+	check(busy, "升级前乙")
+	for _, q := range []string{"RC-SAY-q1", "RC-SAY-q2", "RC-HOLD-run"} {
+		var n int
+		require.NoError(t, e.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND type = 'message' AND json_extract(CAST(payload AS TEXT), '$.message.role') = 'user' AND payload LIKE '%' || ? || '%'`, busy.ID, q).Scan(&n))
+		assert.Equal(t, 1, n, "%s 执行了 %d 次", q, n)
+	}
+	check(waiting, "升级前丙")
+	assert.True(t, alive(), "新进程起来后后台程序没了")
+
+	e.wake(frozen)
+	e.until(30*time.Second, "冻结的唤醒后没有标上", func() bool { return e.marked(frozen.ID) })
+	assert.Contains(t, e.restartSessions(), frozen.ID)
+	e.until(40*time.Second, "唤醒的没有停", func() bool { return e.listed(frozen.ID) == nil })
+	check(frozen, "升级前丁")
+
+	e.restart()
+	e.prompt(idle.ID, "RC-SAY-last")
+	assert.Nil(t, e.listed(idle.ID), "控制面重启后把新进程标上了")
+	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+}
+
+// 主人自己配了别的记忆后端：新程序启动的 agent 不该被标，更不该被「重启这些会话」停掉。
+func TestRCOwnBackend(t *testing.T) {
+	e := rcRig(t, "memory:\n  backend: mnemopi\n")
+	first := e.start("升级前")
+	require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
+	memoryActive = false
+	e.restart()
+	e.until(30*time.Second, "没碰到：旧的没有标上", func() bool { return e.marked(first.ID) })
+	v := e.start("升级后新开的")
+	b := e.llm.body()
+	require.False(t, strings.Contains(b, rcHint), "没碰到：新 agent 用的仍是 Hindsight")
+	t.Logf("新 agent 的请求里有 retain：%v", strings.Contains(b, `"name":"retain"`))
+	alive := e.beat(v.ID, "bgown")
+	for i := range 2 {
+		time.Sleep(3 * time.Second)
+		reasons := e.listed(v.ID)
+		assert.NotContains(t, reasons, "memory", "第 %d 次：新启动的 agent 被标成需重启", i+1)
+		hit := slices.Contains(e.restartSessions(), v.ID)
+		assert.False(t, hit, "第 %d 次：新启动的 agent 被「重启这些会话」停掉", i+1)
+		if hit {
+			e.until(40*time.Second, "没有停", func() bool { return e.listed(v.ID) == nil })
+		}
+		t.Logf("第 %d 次点按钮之后：后台程序还在=%v", i+1, alive())
+		e.prompt(v.ID, fmt.Sprintf("RC-SAY-own%d", i))
+		assert.Equal(t, 1, e.llm.get(func() any { return e.llm.fresh[fmt.Sprintf("own%d", i)] }), "消息不丢不重")
+	}
+}
+
+// 助手、Bot、Space 协调者随控制面重启：升级后的回合没有记忆工具，对话照常，不列进「需重启」。
+func TestRCCoordinators(t *testing.T) {
+	omp := os.Getenv("ORYN_REAL_OMP")
+	require.NotEmpty(t, omp, "作废：没有指定真实 omp")
+	activateMemory(t)
+	s, _ := newM9Stack(t, func(c *config.Orynd) { c.Coordinator.OmpPath = omp })
+	l := newRCLLM()
+	srv := httptest.NewServer(l)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
+	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
+	m.stepConfigure(t)
+	s.rest("PUT", "/api/v1/owner-memory/settings", map[string]any{"enabled": true, "ownerNames": []string{"阿岚"}}, nil, 200)
+	ids := map[string]string{}
+	var env apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", nil, &env, 201)
+	ids["助手"] = env.Thread.ID
+	var bot apigen.BotCreated
+	s.rest("POST", "/api/v1/bots", map[string]any{"name": "侦察兵", "title": "调研员", "persona": "只做调研。"}, &bot, 201)
+	var bm apigen.ThreadEnvelope
+	s.rest("GET", "/api/v1/bots/"+bot.Bot.ID+"/main", nil, &bm, 200)
+	ids["Bot"] = bm.Thread.ID
+	var sp apigen.Space
+	s.rest("POST", "/api/v1/spaces", map[string]any{"name": "Probe", "goal": "x"}, &sp, 201)
+	ids["Space"] = sp.ThreadID
+	mem := func() (n []string) {
+		for _, x := range []string{"recall_memory", "remember", "recall_engineering"} {
+			if strings.Contains(l.body(), `"name":"`+x+`"`) {
+				n = append(n, x)
+			}
+		}
+		return n
+	}
+	for _, k := range []string{"助手", "Bot", "Space"} {
+		e.prompt(ids[k], "RC-SAY-before 升级前"+k)
+		if n := mem(); k != "Space" {
+			require.NotEmpty(t, n, "没碰到：%s 升级前没有记忆工具", k)
+		}
+	}
+	time.Sleep(3 * time.Second)
+	memoryActive = false
+	e.restart()
+	time.Sleep(3 * time.Second)
+	e.hs.take()
+	for _, k := range []string{"助手", "Bot", "Space"} {
+		e.prompt(ids[k], "RC-SAY-after")
+		assert.Empty(t, mem(), "%s 升级后仍有记忆工具", k)
+		assert.Contains(t, l.body(), "升级前"+k, "%s 对话接不上", k)
+		assert.NotContains(t, e.listed(ids[k]), "memory", k)
+	}
+	assert.Empty(t, e.hs.take(), "升级之后访问了记忆服务")
+}

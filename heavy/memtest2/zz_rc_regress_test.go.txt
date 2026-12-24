@@ -1,0 +1,83 @@
+package server
+
+// 「对话、助手、Bot、定时任务照常」：跑整套端到端用例，但每套控制面都配置过记忆、主人存着「开启」。由 run.sh 把原来的 newStack
+// 改名为 rcBaseStack 后与本文件一起编译。RC_ACTIVE=1 是反例：放开暂停，假记忆服务必须收到请求。
+
+import (
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
+)
+
+func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stack {
+	t.Helper()
+	active := os.Getenv("RC_ACTIVE") == "1"
+	if active {
+		memoryActive = true
+		t.Cleanup(func() { memoryActive = false })
+	}
+	s := rcBaseStack(t, idle, opts...)
+	hs := newFakeHindsight(t)
+	s.rest("PUT", "/api/v1/memory/settings", map[string]any{"enabled": true, "hindsightUrl": hs.srv.URL}, nil, 200)
+	var env struct {
+		Content string `json:"content"`
+	}
+	s.rest("POST", "/api/v1/memory/env-file", nil, &env, 200)
+	key := ""
+	for _, line := range splitLines(env.Content) {
+		if v, ok := cutKey(line, "HINDSIGHT_API_TENANT_API_KEY="); ok {
+			key = v
+		}
+	}
+	require.NotEmpty(t, key, "作废：没有取到记忆密钥")
+	hs.setKey(key)
+	s.rest("PUT", "/api/v1/owner-memory/settings", map[string]any{"enabled": true, "ownerNames": []string{"阿岚"}}, nil, 200)
+	t.Cleanup(func() { // 先于控制面关闭执行
+		if t.Failed() {
+			return
+		}
+		var set apigen.MemorySettings
+		s.rest("GET", "/api/v1/memory/settings", nil, &set, 200)
+		assert.True(t, set.Enabled, "主人存的「开启」被改了")
+		var st apigen.MemoryStatus
+		s.rest("GET", "/api/v1/memory/status", nil, &st, 200)
+		n := len(hs.take())
+		fmt.Printf("RCSTACK %s 记忆服务收到 %d 个请求\n", t.Name(), n)
+		if active {
+			return
+		}
+		if assert.NotNil(t, st.Hold) {
+			assert.Equal(t, apigen.MemoryHoldPaused, *st.Hold)
+		}
+		assert.Zero(t, n, "暂停期间访问了记忆服务")
+	})
+	return s
+}
+
+func splitLines(s string) (out []string) {
+	for len(s) > 0 {
+		i := 0
+		for i < len(s) && s[i] != '\n' {
+			i++
+		}
+		out = append(out, s[:i])
+		if i == len(s) {
+			break
+		}
+		s = s[i+1:]
+	}
+	return out
+}
+
+func cutKey(line, prefix string) (string, bool) {
+	if len(line) > len(prefix) && line[:len(prefix)] == prefix {
+		return line[len(prefix):], true
+	}
+	return "", false
+}
