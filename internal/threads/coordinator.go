@@ -49,7 +49,16 @@ type AutoMessage struct {
 	Steer bool
 	// Tag 非空时跟踪这次投递的终态：恰好得到一次 Observer.TurnEnded（契约 C1）；空 = 不跟踪。
 	Tag string
+	// Peer 是这次投递涉及的另一方：派发它的协调对话，或回报说的是哪条线程。控制面重启后续投前按它重新核对范围（Coordinator.MayResume）；
+	// 空 = 不涉及。
+	Peer string
+	// Key 非空时按它去重（须带 Tag 或 Peer）：消息落库，同一个线程对同一个 Key 只收一次，控制面重启后也一样；再投一次得到第一次的结果，还没有结果
+	// 的等它的结果。确定没有送达的可以用同一个 Key 重投。没有送达时只答复发起方，不放到输入框上方。
+	Key string
 }
+
+// autoInfo 是自动投递随命令记下的事（AutoMessage 的 Tag 与 Peer）；主人的命令为零值。
+type autoInfo struct{ tag, peer string }
 
 // HostToolCall 是协调线程里 omp 发来的一次宿主工具调用。
 type HostToolCall struct {
@@ -112,8 +121,9 @@ type AgentProfile struct {
 
 // Coordinator 由 internal/coord 实现。
 type Coordinator interface {
-	// MayResume 报告控制面重启前以 tag 投递、还没写给 agent 的消息现在还能不能投给 threadID（发起方可能已无权联系它）。
-	MayResume(ctx context.Context, threadID, tag string) bool
+	// MayResume 报告控制面重启前投递、还没写给 agent 的消息现在还能不能投给 threadID（一方可能已不在另一方的范围内）。peer 见 AutoMessage.Peer，
+	// 空的是升级之前受理的，只有 tag。
+	MayResume(ctx context.Context, threadID, peer, tag string) bool
 	// EnsureOrb 返回（必要时创建）协调 orb。
 	EnsureOrb(ctx context.Context) (orbID string, err error)
 	AgentProfile(ctx context.Context, threadID string) (AgentProfile, error)
@@ -543,7 +553,7 @@ func (s *Service) SyncCoordinatorModel(ctx context.Context, threadID string, u C
 			_ = s.st.Q.SetThreadStartupFrames(ctx, db.SetThreadStartupFramesParams{StartupFrames: nil, ID: t.id})
 		}
 		for _, f := range frames {
-			if _, err := s.command(ctx, threadID, f, nil, originAuto, ""); err != nil {
+			if _, err := s.command(ctx, threadID, f, nil, originAuto, autoInfo{}); err != nil {
 				return err
 			}
 		}
@@ -708,7 +718,7 @@ func (s *Service) Archive(ctx context.Context, id string) error {
 }
 
 // Deliver 以自动化身份向线程追加一条消息：不清未读、不通知 Seen、不记用户交互（记 agent 活动），需要时唤醒 orb。
-// ack 在 omp 应答该命令时调用一次（nil = 已被 agent 接受）。cancel 在消息仍在控制面排队时撤回它并返回 true
+// ack 在 omp 应答该命令时调用一次（nil = 已被 agent 接受）；带 Key 的消息上次就送达了的也是 nil。cancel 在消息仍在控制面排队时撤回它并返回 true
 // （撤回后 ack 不会被调用）。ack 为 nil 时消息落库，控制面重启后继续投递；没能送达的，带 Tag 的按失败结算，其余放到那个线程的输入框上方。同步错误码：not_found、archived、no_orb、queue_full。
 // m.Tag 非空时，返回 nil 错误的投递恰好得到一次 Observer.TurnEnded（被 cancel 撤回、orynd 重启除外；契约 C1）。
 func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, ack func(err error)) (cancel func() bool, err error) {
@@ -756,7 +766,17 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 			}
 		})
 	}
-	p, err := s.command(ctx, threadID, frame, reply, originAuto, m.Tag)
+	var p *pendingCmd
+	dispatch := func(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) (err error) {
+		p, err = s.command(ctx, threadID, frame, reply, originAuto, autoInfo{tag: m.Tag, peer: m.Peer})
+		return err
+	}
+	if m.Key == "" {
+		err = dispatch(ctx, threadID, frame, reply)
+	} else if err = s.forgetReturned(ctx, t, m.Key); err == nil {
+		// 等应答的不随发起它的请求结束
+		err = s.commandKeyed(context.WithoutCancel(ctx), threadID, m.Key, frame, reply, dispatch)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -100,6 +100,10 @@ func (s *Service) spaceMessageTarget(ctx context.Context, c toolCtx, a sendMessa
 	return sp, nil
 }
 
+func errSpaceArchived() error {
+	return errf(codeArchived, "that Space is archived: nothing was sent or queued, and it will not be restored on its own. Tell the owner if you still need it")
+}
+
 // sendToSpace 把给另一个 Space 的协调对话的消息记下来，由 flushSpaceMessages 投出。返回收件的协调对话与（脱敏后的）正文，供审计；没走到那一步时为空。
 func (s *Service) sendToSpace(ctx context.Context, c toolCtx, a sendMessageArgs) (res map[string]any, target, sent string, err error) {
 	sp, err := s.spaceMessageTarget(ctx, c, a)
@@ -111,7 +115,7 @@ func (s *Service) sendToSpace(ctx context.Context, c toolCtx, a sendMessageArgs)
 	}
 	target = sp.ThreadID
 	if sp.ArchivedAt != nil {
-		return nil, target, "", errf(codeArchived, "that Space is archived: nothing was sent or queued, and it will not be restored on its own. Tell the owner if you still need it")
+		return nil, target, "", errSpaceArchived()
 	}
 	if !s.lim.allow(c.ThreadID+"|send_message", s.cfg.Now(), sendMessageRules) {
 		return nil, target, "", errf(CodeRateLimited, "send_message limit reached (60 per 10 minutes per conversation, threads and Spaces together). "+
@@ -142,6 +146,16 @@ func (s *Service) sendToSpace(ctx context.Context, c toolCtx, a sendMessageArgs)
 	defer s.repMu.Unlock()
 	now := s.nowMs()
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		// 上面核对之后对方可能刚被归档或删除：与那边的事务串行，要么这里看得见，要么那边看得见这条消息
+		cur, err := q.GetSpace(ctx, sp.ID)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return errf(CodeSpaceNotFound, "that Space was just deleted: nothing was sent")
+		case err != nil:
+			return err
+		case cur.ArchivedAt != nil:
+			return errSpaceArchived()
+		}
 		if a.ReplyTo != "" {
 			if err := q.AnswerSpaceMessage(ctx, db.AnswerSpaceMessageParams{AnsweredAt: &now, ID: a.ReplyTo}); err != nil {
 				return err
@@ -171,25 +185,31 @@ func (s *Service) handleSpaceMessages(ctx context.Context, ev repEvent) (waiting
 			delete(s.spaceSending, ev.threadID())
 			s.spaceMailDue.Store(true)
 		}
+		// 终态只来这一次。没看到回合怎么结束（与 agent 重新同步过）、或下面没能结算的，同重启前投的一样从会话记录里找
+		s.disarm(ev.turn.Tag)
 		if ev.turn.Status != threads.TurnUnknown {
 			m, err := s.st.Q.GetSpaceMessage(ctx, ev.turn.Tag)
-			if err == nil {
-				s.settleSpaceMessage(ctx, m, *ev.turn)
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				slog.Warn("coord: 读取 Space 消息登记失败", "message", ev.turn.Tag, "err", err)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return false
+			case err != nil:
+			case ev.turn.NotRun:
+				err = s.retrySpaceMessage(ctx, m)
+			default:
+				err = s.settleSpaceMessage(ctx, m, *ev.turn)
 			}
-			return false
+			if err == nil {
+				return false
+			}
+			slog.Warn("coord: 结算 Space 消息失败，稍后从会话记录里找", "message", ev.turn.Tag, "err", err)
+			return true
 		}
-		// 与 agent 重新同步过，没看到回合怎么结束：同重启前投的一样从会话记录里找
-		s.mu.Lock()
-		delete(s.armed, ev.turn.Tag)
-		s.mu.Unlock()
 	}
 	// 本进程投递的等 TurnEnded（恰好一次）；重启前投递、没有标签关联的从转录推断
 	list, err := s.st.Q.ListUnsettledSpaceMessages(ctx, ev.threadID())
 	if err != nil {
 		slog.Warn("coord: 读取 Space 消息登记失败", "thread", ev.threadID(), "err", err)
-		return false
+		return true
 	}
 	for _, m := range list {
 		s.mu.Lock()
@@ -199,12 +219,13 @@ func (s *Service) handleSpaceMessages(ctx context.Context, ev repEvent) (waiting
 			continue
 		}
 		out, ok, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, m.ID, isSpaceMessage(m), m.CreatedAt)
-		if err != nil {
-			slog.Warn("coord: 推断 Space 消息的回合终态失败", "message", m.ID, "err", err)
+		if err == nil && ok {
+			err = s.settleSpaceMessage(ctx, m, out)
 		}
-		if ok {
-			s.settleSpaceMessage(ctx, m, out)
-		} else {
+		if err != nil {
+			slog.Warn("coord: 结算 Space 消息失败，稍后再试", "message", m.ID, "err", err)
+		}
+		if err != nil || !ok {
 			waiting = true
 		}
 	}
@@ -221,13 +242,21 @@ func isSpaceMessage(m db.SpaceMessage) func(text string) bool {
 	return func(text string) bool { return from(text) && strings.Contains(text, `"id":"`+m.ID+`"`) }
 }
 
-// settleSpaceMessage 记下收件方处理 m 的回合结局，需要时给发件方写一条状态通知。每条消息只结算一次。调用方持 repMu。
-func (s *Service) settleSpaceMessage(ctx context.Context, m db.SpaceMessage, ev threads.TurnEvent) {
+// settleSpaceMessage 记下收件方处理 m 的回合结局，需要时给发件方写一条状态通知。每条消息只结算一次；返回错误时
+// 什么也没有记下，消息还是没有结算，由条目入库与每分钟的 settleInterruptedSpaceMessages 再来。调用方持 repMu。
+func (s *Service) settleSpaceMessage(ctx context.Context, m db.SpaceMessage, ev threads.TurnEvent) error {
 	ctx = context.WithoutCancel(ctx)
 	status := spaceStatusRead
 	if ev.Status != threads.TurnCompleted {
+		seen := !ev.NotRun
+		if seen && (!ev.HasText || ev.Status == threads.TurnUnknown) {
+			var err error
+			if seen, err = s.spaceMessageSeen(ctx, m); err != nil {
+				return err
+			}
+		}
 		switch {
-		case (!ev.HasText || ev.Status == threads.TurnUnknown) && !s.spaceMessageSeen(ctx, m):
+		case !seen:
 			status = spaceStatusUnconfirmed
 		case ev.Status == threads.TurnAborted || ev.Status == threads.TurnUnknown: // 没有结束记录的是中断了
 			status = spaceStatusStopped
@@ -235,15 +264,17 @@ func (s *Service) settleSpaceMessage(ctx context.Context, m db.SpaceMessage, ev 
 			status = spaceStatusFailed
 		}
 	}
-	if m.Kind == spaceKindStatus && status == spaceStatusUnconfirmed {
-		s.retrySpaceStatus(ctx, m)
-		return
+	if m.Kind == spaceKindStatus && status == spaceStatusUnconfirmed && !ev.NotRun {
+		return s.retrySpaceMessage(ctx, m) // 没有别人可以告诉，多说一遍也无害
 	}
 	// 仅告知与答复送到了就没有下文，已经答过的请求也不再说
 	tell := m.Kind != spaceKindStatus && (status == spaceStatusUnconfirmed || m.Kind == spaceKindRequest && m.AnsweredAt == nil)
 	var name string
 	if tell {
-		name = s.spaceNoticeName(ctx, m)
+		var err error
+		if name, err = s.spaceNoticeName(ctx, m); err != nil {
+			return err
+		}
 	}
 	now := s.nowMs()
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
@@ -262,14 +293,12 @@ func (s *Service) settleSpaceMessage(ctx context.Context, m db.SpaceMessage, ev 
 		return q.CreateSpaceMessage(ctx, spaceStatusRow(derefStr(m.FromThread), spaceStatusText(name, m, status), now))
 	})
 	if err != nil {
-		slog.Warn("coord: 结算 Space 消息失败", "message", m.ID, "err", err)
-		return
+		return err
 	}
-	s.mu.Lock()
-	delete(s.armed, m.ID)
-	s.mu.Unlock()
+	s.disarm(m.ID)
 	delete(s.spaceRetry, m.ID)
 	s.spaceMailDue.Store(true)
+	return nil
 }
 
 // spaceRetry 见 Service.spaceRetry。
@@ -278,23 +307,22 @@ type spaceRetry struct {
 	next time.Time
 }
 
-// retrySpaceStatus 让确认不了送达的状态通知退避后再投（没有别人可以告诉，多说一遍也无害），次数与间隔同回报；一直不行就放弃。
-func (s *Service) retrySpaceStatus(ctx context.Context, m db.SpaceMessage) {
+// retrySpaceMessage 让没有送达的 m 退避后按原来的先后再投（同一个键，见 deliverSpaceMessage），次数与间隔同回报。一直不行就放弃：状态通知
+// 丢弃，其余告诉发件方没有送达。
+func (s *Service) retrySpaceMessage(ctx context.Context, m db.SpaceMessage) error {
+	ctx = context.WithoutCancel(ctx)
 	r := s.spaceRetry[m.ID]
 	r.n++
-	var err error
 	if r.n >= reportMaxAttempts {
-		slog.Info("coord: 放弃 Space 状态通知", "message", m.ID, "thread", m.ToThread)
-		delete(s.spaceRetry, m.ID)
-		err = s.st.Q.DeleteSpaceMessage(ctx, m.ID)
-	} else {
-		r.next = s.cfg.Now().Add(min(reportBackoffMax, reportBackoffBase<<(r.n-1)))
-		s.spaceRetry[m.ID] = r
-		err = s.st.Q.SetSpaceMessageSent(ctx, db.SetSpaceMessageSentParams{ID: m.ID})
+		slog.Info("coord: 放弃投递 Space 消息", "message", m.ID, "thread", m.ToThread)
+		return s.settleSpaceMessage(ctx, m, threads.TurnEvent{Status: threads.TurnError, NotRun: true})
 	}
-	if err != nil {
-		slog.Warn("coord: 重投 Space 状态通知失败", "message", m.ID, "err", err)
+	if err := s.st.Q.UnsendSpaceMessage(ctx, m.ID); err != nil {
+		return err
 	}
+	r.next = s.cfg.Now().Add(min(reportBackoffMax, reportBackoffBase<<(r.n-1)))
+	s.spaceRetry[m.ID] = r
+	return nil
 }
 
 // spaceStatusRow 是给协调对话 conv 的一条状态通知。
@@ -303,7 +331,7 @@ func spaceStatusRow(conv, text string, now int64) db.CreateSpaceMessageParams {
 }
 
 // spaceMessageSeen 报告消息是否已经进了收件方的转录（agent 收到了它）。
-func (s *Service) spaceMessageSeen(ctx context.Context, m db.SpaceMessage) bool {
+func (s *Service) spaceMessageSeen(ctx context.Context, m db.SpaceMessage) (bool, error) {
 	match, seen := isSpaceMessage(m), false
 	branch, err := s.th.MessageBranch(ctx, m.ToThread)
 	if err == nil {
@@ -316,19 +344,22 @@ func (s *Service) spaceMessageSeen(ctx context.Context, m db.SpaceMessage) bool 
 			return !seen
 		})
 	}
-	if err != nil {
-		slog.Warn("coord: 核对 Space 消息是否送达失败", "message", m.ID, "err", err)
+	if errors.Is(err, threads.ErrNotFound) {
+		return false, nil
 	}
-	return seen
+	return seen, err
 }
 
 // spaceNoticeName 是状态通知首行里收件方 Space 的名称：按发件方脱敏，密钥读不出来时只给 id。
-func (s *Service) spaceNoticeName(ctx context.Context, m db.SpaceMessage) string {
+func (s *Service) spaceNoticeName(ctx context.Context, m db.SpaceMessage) (string, error) {
 	sp, err := s.st.Q.GetSpaceByThread(ctx, m.ToThread)
-	if err != nil {
-		return ""
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
 	}
-	return s.spaceNameFor(ctx, sp, derefStr(m.FromThread))
+	if err != nil {
+		return "", err
+	}
+	return s.spaceNameFor(ctx, sp, derefStr(m.FromThread)), nil
 }
 
 // spaceNameFor 是给协调对话 reader 看的 Space 名称。
@@ -370,9 +401,9 @@ func spaceStatusText(name string, m db.SpaceMessage, status string) string {
 	return spaceStatusLine(name, m.ToThread, status, m.ID) + "\n" + why
 }
 
-// closeSpaceMessages 在归档或删除 sp 的事务里给每个还有请求开着、或有消息没送到的发件方写一条通知：不会再有答复。没答过的
-// 请求与没送到的消息逐条列出；答过的请求只给个数（可能只答了「在查」）。names 是事先按发件方取好的名称。没投出的不再投，
-// Space 之后恢复也一样。
+// closeSpaceMessages 在归档或删除 sp 的事务里给每个还有请求开着、或有消息没处理完的发件方写一条通知。没答过的请求、没送到的与正在
+// 交过去的消息逐条列出；答过的请求只给个数（可能只答了「在查」）。names 是事先按发件方取好的名称。没投出的不再投，Space 之后恢复
+// 也一样；已经送到的请求在恢复后仍可以回答。sp 自己发出的：删除时去掉它的请求（没有人收答复了），已受理的答复与告知照常送达。
 func (s *Service) closeSpaceMessages(ctx context.Context, q *db.Queries, sp db.Space, status string, names map[string]string) error {
 	list, err := q.ListOpenSpaceMessages(ctx, sp.ThreadID)
 	if err != nil {
@@ -381,34 +412,40 @@ func (s *Service) closeSpaceMessages(ctx context.Context, q *db.Queries, sp db.S
 	now := s.nowMs()
 	for len(list) > 0 {
 		from := derefStr(list[0].FromThread)
-		var open, unsent []string
+		var open, unsent, moving []string
 		answered := 0
 		for ; len(list) > 0 && derefStr(list[0].FromThread) == from; list = list[1:] {
 			switch m := list[0]; {
 			case m.Kind == spaceKindRequest && m.AnsweredAt != nil:
 				answered++
+			case m.SentAt == nil && m.SettledAt == nil:
+				unsent = append(unsent, m.ID)
 			case m.Kind == spaceKindRequest:
 				open = append(open, m.ID)
-			case m.SentAt == nil:
-				unsent = append(unsent, m.ID)
+			default:
+				moving = append(moving, m.ID)
 			}
-		}
-		if len(open)+len(unsent)+answered == 0 {
-			continue
 		}
 		name, ok := names[from]
 		if !ok {
 			name = sp.ID // 取名之后才来的
 		}
-		text := spaceStatusLine(name, sp.ThreadID, status, "") + "\nThe owner " + status + " that Space, so its coordinator will not answer any more."
+		text := spaceStatusLine(name, sp.ThreadID, status, "") + "\nThe owner deleted that Space, so its coordinator will not answer any more."
+		if status == spaceStatusArchived {
+			text = spaceStatusLine(name, sp.ThreadID, status, "") + "\nThe owner archived that Space: its coordinator handles nothing while it is archived. " +
+				"If the owner restores it, it can still answer the requests that reached it; messages that did not reach it are not sent again."
+		}
 		if len(open) > 0 {
 			text += " Your requests it never answered: " + strings.Join(open, ", ") + "."
 		}
 		if len(unsent) > 0 {
 			text += " Your messages that never reached it: " + strings.Join(unsent, ", ") + "."
 		}
+		if len(moving) > 0 {
+			text += " Your messages that were just being handed to it, so it may not have read them: " + strings.Join(moving, ", ") + "."
+		}
 		if answered > 0 {
-			text += fmt.Sprintf(" It had answered %d of your requests at least once; if you were waiting for more on any of them, that will not come.", answered)
+			text += fmt.Sprintf(" It had answered %d of your requests at least once; do not wait for more on any of them.", answered)
 		}
 		if err := q.CreateSpaceMessage(ctx, spaceStatusRow(from, text, now)); err != nil {
 			return err
@@ -416,6 +453,11 @@ func (s *Service) closeSpaceMessages(ctx context.Context, q *db.Queries, sp db.S
 	}
 	if err := q.CloseSpaceRequests(ctx, db.CloseSpaceRequestsParams{ClosedAt: &now, ToThread: sp.ThreadID}); err != nil {
 		return err
+	}
+	if status == spaceStatusDeleted {
+		if err := q.DeleteSpaceRequestsFrom(ctx, &sp.ThreadID); err != nil {
+			return err
+		}
 	}
 	// 归档的留着请求：Space 恢复后仍可以回答
 	return q.DeleteSpaceMessagesTo(ctx, db.DeleteSpaceMessagesToParams{ToThread: sp.ThreadID, Requests: status == spaceStatusDeleted})
@@ -436,10 +478,10 @@ func (s *Service) openSenderNames(ctx context.Context, sp db.Space) (map[string]
 	return names, nil
 }
 
-// resumeSpaceMessages 在启动时把「记了已投、发送队列却没有」的放回待投：上一个进程停在两次写入之间。
+// resumeSpaceMessages 在启动时把「记了已投、发送队列却没有」的放回待投：上一个进程停在两次写入之间。发送队列以消息 id 为键，
+// 没结算的消息的记录一直留着，所以停了多久都看得准。
 func (s *Service) resumeSpaceMessages(ctx context.Context) {
-	since := s.cfg.Now().Add(-spaceResetWithin).UnixMilli()
-	if err := s.st.Q.ResetLostSpaceMessages(ctx, &since); err != nil && ctx.Err() == nil {
+	if err := s.st.Q.ResetLostSpaceMessages(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("coord: 核对待投的 Space 消息失败", "err", err)
 	}
 	s.spaceMailDue.Store(true)
@@ -488,12 +530,11 @@ func (s *Service) settleInterruptedSpaceMessages(ctx context.Context) {
 			slog.Warn("coord: 查找 Space 消息的回合终态失败", "message", m.ID, "err", err)
 			continue
 		}
-		s.settleSpaceMessage(ctx, m, out)
+		if err := s.settleSpaceMessage(ctx, m, out); err != nil {
+			slog.Warn("coord: 结算 Space 消息失败，稍后再试", "message", m.ID, "err", err)
+		}
 	}
 }
-
-// spaceResetWithin 小于发送队列保留送达记录的时长（24 小时）：更早的查不到记录不代表没投过。
-const spaceResetWithin = 12 * time.Hour
 
 // flushSpaceMessages 给每个已静止的收件对话投出最早的一条，等它的回合结束再投下一条。对方在回合里、还有没处理完的消息时
 // 留着，由它静止的事件或下一分钟再来。
@@ -522,16 +563,15 @@ func (s *Service) flushSpaceMessages(ctx context.Context) {
 	}
 }
 
-// deliverSpaceMessage 在收件对话静止时投出 m；不静止时什么也不做。先记已投再交给发送队列：中间停机由 resumeSpaceMessages 补，
-// 反过来会投两次。调用方持 repMu。
+// deliverSpaceMessage 在收件对话静止时投出 m；不静止时什么也不做。先记已投再交给发送队列：中间停机由 resumeSpaceMessages 补；
+// 发送队列按消息 id 去重，同一条不会投两次。调用方持 repMu。
 func (s *Service) deliverSpaceMessage(ctx context.Context, m db.SpaceMessage) error {
 	if s.cfg.Now().Before(s.spaceRetry[m.ID].next) {
 		return nil
 	}
 	settled, err := s.th.TurnSettled(ctx, m.ToThread)
 	if errCode(err) == CodeNotFound {
-		s.dropSpaceMessage(ctx, m)
-		return nil
+		return s.dropSpaceMessage(ctx, m)
 	}
 	if err != nil || !settled {
 		return err
@@ -541,16 +581,16 @@ func (s *Service) deliverSpaceMessage(ctx context.Context, m db.SpaceMessage) er
 		return err
 	}
 	now, seq := s.nowMs(), s.curSeq()
-	if err := s.st.Q.SetSpaceMessageSent(ctx, db.SetSpaceMessageSentParams{SentAt: &now, ID: m.ID}); err != nil {
+	// 读出 m 之后 Space 可能已归档或删除，那边已经处理了它
+	if n, err := s.st.Q.ClaimSpaceMessage(ctx, db.ClaimSpaceMessageParams{SentAt: &now, ID: m.ID}); err != nil || n == 0 {
 		return err
 	}
-	_, err = s.autoDeliverFn(ctx, m.ToThread, threads.AutoMessage{Text: m.Text, Tag: m.ID}, nil)
+	_, err = s.autoDeliverFn(ctx, m.ToThread, threads.AutoMessage{Text: m.Text, Tag: m.ID, Key: m.ID}, nil)
 	if code := errCode(err); code == codeArchived || code == CodeNotFound {
-		s.dropSpaceMessage(ctx, m)
-		return nil
+		return s.dropSpaceMessage(ctx, m)
 	}
 	if err != nil {
-		return errors.Join(err, s.st.Q.SetSpaceMessageSent(context.WithoutCancel(ctx), db.SetSpaceMessageSentParams{ID: m.ID}))
+		return errors.Join(err, s.st.Q.UnsendSpaceMessage(context.WithoutCancel(ctx), m.ID))
 	}
 	s.spaceSending[m.ToThread] = m.ID
 	s.setArmed(m.ID, seq, "")
@@ -558,12 +598,6 @@ func (s *Service) deliverSpaceMessage(ctx context.Context, m db.SpaceMessage) er
 }
 
 // dropSpaceMessage 结掉收件对话已归档或不在的 m：消息告诉发件方没有送达，状态通知直接丢弃。
-func (s *Service) dropSpaceMessage(ctx context.Context, m db.SpaceMessage) {
-	if m.Kind != spaceKindStatus {
-		s.settleSpaceMessage(ctx, m, threads.TurnEvent{Status: threads.TurnError})
-		return
-	}
-	if err := s.st.Q.DeleteSpaceMessage(context.WithoutCancel(ctx), m.ID); err != nil {
-		slog.Warn("coord: 删除 Space 状态通知失败", "message", m.ID, "err", err)
-	}
+func (s *Service) dropSpaceMessage(ctx context.Context, m db.SpaceMessage) error {
+	return s.settleSpaceMessage(ctx, m, threads.TurnEvent{Status: threads.TurnError, NotRun: true})
 }

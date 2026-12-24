@@ -2,9 +2,9 @@
 SELECT * FROM thread_sends WHERE thread_id = @thread_id AND (key = @key OR rev = @rev);
 
 -- name: InsertThreadSend :exec
-INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, created_at)
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, peer, created_at)
 VALUES (@thread_id, @key, @rev, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = @thread_id),
-    @state, @frame, @attachments, @origin, @source, @tag, @created_at);
+    @state, @frame, @attachments, @origin, @source, @tag, @peer, @created_at);
 
 -- Messages whose text is still kept: not known to have reached the agent. In acceptance order.
 -- name: ListOpenThreadSends :many
@@ -78,8 +78,15 @@ DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key;
 -- name: ListReadAnswers :many
 SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT @limit;
 
+-- A thread report or a message between Spaces is kept until it is settled: the key is what keeps it from being delivered twice.
 -- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_id = @thread_id AND created_at < @before AND frame IS NULL AND state <> 'held';
+DELETE FROM thread_sends WHERE thread_sends.thread_id = @thread_id AND thread_sends.created_at < @before AND frame IS NULL AND state <> 'held'
+  AND key NOT IN (SELECT r.gen FROM thread_reports AS r WHERE r.report_to = @thread_id)
+  AND key NOT IN (SELECT m.id FROM space_messages AS m WHERE m.to_thread = @thread_id AND m.settled_at IS NULL);
+
+-- Not delivered last time: its sender delivers it again under the same key.
+-- name: DeleteReturnedThreadSend :execrows
+DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND state = 'returned';
 
 -- Accepted but not written to the agent yet.
 -- name: CountWaitingTaggedSends :one

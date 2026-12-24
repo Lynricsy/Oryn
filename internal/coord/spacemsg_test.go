@@ -15,6 +15,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	tt "github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
@@ -290,12 +291,25 @@ func TestSpaceMessageWaitsForOwner(t *testing.T) {
 func TestSpaceMessageLostHandover(t *testing.T) {
 	p := newSpacePeers(t)
 	id, _ := p.request("ready?")
+	p.clk.Add(72 * time.Hour) // 停了多久都一样
 	p.restart()
 	assert.Contains(t, p.texts(p.chatB, 1)[0], id, "发送队列没有这条的记录")
 	p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-		VALUES (?, 'k', 0, '', 0, 1, 1, 'queued', x'7b7d', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
+		VALUES (?1, ?2, 0, '', 0, 1, 1, 'queued', x'7b7d', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
 	p.restart()
 	p.texts(p.chatB, 0)
+
+	// 没结算之前，对方再收多少别的消息都不清理这条记录：它是「投过没有」的依据
+	p.exec(t, `UPDATE thread_sends SET state = 'done', frame = NULL WHERE key = ?`, id)
+	kept := func() bool {
+		require.NoError(t, p.st.Q.PruneThreadSends(p.ctx, db.PruneThreadSendsParams{ThreadID: p.chatB.ID, Before: p.c.nowMs()}))
+		got, err := p.th.SendArrived(p.ctx, p.chatB.ID, id)
+		require.NoError(t, err)
+		return got == threads.SendYes
+	}
+	assert.True(t, kept())
+	p.ended(id, spaceTurnDone)
+	assert.False(t, kept())
 }
 
 // 重启前对方已经收下、没有标签关联的请求：从转录看出回合的结局，仍只通知一次。
@@ -327,7 +341,7 @@ func TestSpaceRequestCutOffByRestart(t *testing.T) {
 			p.entry(p.chatB.ID, "", "user", text, "", "", p.c.nowMs()+1)
 		}
 		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-			VALUES (?, 'k', 0, '', 0, 1, 1, 'written', x'7b7d', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
+			VALUES (?1, ?2, 0, '', 0, 1, 1, 'written', x'7b7d', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
 		// threads 在测试里用真实时钟，这里按协调服务的时钟记下静止的时刻
 		p.exec(t, `UPDATE threads SET state_changed_at = ? WHERE id = ?`, p.c.nowMs(), p.chatB.ID)
 		p.restart()
@@ -391,6 +405,7 @@ func TestSpaceGoneTellsAskers(t *testing.T) {
 		open, _ := p.request("two")
 		waiting := p.send(p.chatA, `{"space":"B","message":"fyi"}`)["messageId"].(string)
 		p.send(p.chatC, `{"space":"B","message":"three","needsReply":true}`)
+		p.send(p.chatC, `{"space":"B","message":"unasked"}`)
 
 		status, code := spaceStatusArchived, codeArchived
 		if del {
@@ -518,7 +533,7 @@ func TestSpaceRequestInterruptedThenOther(t *testing.T) {
 		p := newSpacePeers(t)
 		id, text := p.request("one")
 		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-			VALUES (?, 'k', 0, '', 0, 1, 1, 'written', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
+			VALUES (?1, ?2, 0, '', 0, 1, 1, 'written', '[]', 1, 0, ?2, 0, 0, 0, '')`, p.chatB.ID, id)
 		require.NoError(t, tt.Written(p.ctx, p.st, p.chatB.ID, id, text))
 		p.restart()
 		require.NoError(t, tt.Append(p.ctx, p.st, p.chatB.ID, p.c.nowMs()+1, tt.User(text), tt.Reply("PART", "toolUse", ""), tt.User("owner's own"), tt.Reply("B-TEXT", stop, "B-ERR")))

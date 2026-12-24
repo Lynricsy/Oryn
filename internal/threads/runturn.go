@@ -253,7 +253,7 @@ func (s *Service) RunningTurn(ctx context.Context, threadID string) (*apigen.Run
 func (s *Service) StopByAssistant(ctx context.Context, threadID, turn string) (cancelled string, err error) {
 	frame, _ := json.Marshal(map[string]string{"type": "abort", orynTurnKey: turn})
 	ch := make(chan json.RawMessage, 1)
-	if _, err := s.command(ctx, threadID, frame, func(resp json.RawMessage) { ch <- resp }, originAssistant, ""); err != nil {
+	if _, err := s.command(ctx, threadID, frame, func(resp json.RawMessage) { ch <- resp }, originAssistant, autoInfo{}); err != nil {
 		return "", err
 	}
 	wait := time.NewTimer(s.cfg.CallTimeout)

@@ -819,6 +819,8 @@
 	"waiting": {
 		"title_one": "{{count}} 条消息还没送出，会继续发送",
 		"title_other": "{{count}} 条消息还没送出，会继续发送",
+		"kept_one": "{{count}} 条消息已保留，点「重试」后继续发送",
+		"kept_other": "{{count}} 条消息已保留，点「重试」后按顺序继续发送",
 		"dispatched": "[助手派来]",
 		"noText": "（只有附件）",
 		"more_one": "另有 {{count}} 条",
@@ -1243,6 +1245,7 @@
 	},
 	"thread": {
 		"agentExited": "agent 已退出，等待重启…",
+		"agentStopped": "agent 已退出。没有自动恢复的话，发送消息会重新启动它。",
 		"archive": "归档",
 		"clickToRename": "点击改名",
 		"color": "颜色",
@@ -1825,6 +1828,7 @@
 			"threads_changed": "搬迁期间这台 orb 挂上了新线程",
 			"rebind_failed": "切换线程失败",
 			"quota_exceeded": "工作区备份总量已达上限",
+			"disk_full": "数据盘空间不足，存不下工作区备份",
 			"untrusted_profile": "不可信的备份记着浏览器 Profile，拒绝恢复",
 			"no_provider": "目标 provider 已停用或删除",
 			"unknown": "未知原因"
@@ -4552,6 +4556,7 @@
 		"missingHint": "新 orb 不会自动安装依赖；可以新开一个线程，让 agent 在后台调查仓库并写出 .oryn/setup。",
 		"orbFailed": "orb 启动失败",
 		"agentFailed": "agent 没能启动",
+		"agentFailedHint": "它还没准备好就退出了，或者没能运行起来。可以重试。",
 		"noReason": "未给出原因",
 		"askFix": "新开线程修复",
 		"askOptimize": "新开线程优化",
@@ -4661,6 +4666,7 @@
 		},
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",
+			"disk_full": "数据盘空间不足，保留原 orb",
 			"no_sandbox": "没有可用的沙箱做删盘前验收",
 			"incomplete": "有内容保存不了",
 			"image_outdated": "provider 的 orb 镜像太旧，不能恢复新格式的备份；请更新镜像",
@@ -8602,6 +8608,7 @@
 		},
 		"runError": {
 			"gate": "闸门判定无需运行",
+			"outcomeUnknown": "结果未确认：这次运行所在的回合中断了，没有留下结束记录，不能当作已完成。可以打开它的线程看做到了哪里；不影响下一次运行。",
 			"githubAgentRequired": "GitHub Agent 账号不可用：Webhook 触发的运行只用 Agent 账号，不会改用你的账号。连接好 Agent 账号后再试。"
 		},
 		"trigger": {
@@ -8736,7 +8743,7 @@
 			"failed": "对方不会自己接着处理。请求仍开着；还需要答复时可以再发一次。",
 			"stopped": "对方不会自己接着处理。请求仍开着；还需要答复时可以再发一次。",
 			"unconfirmed": "这条消息没有自动重发，还需要时可以再发一次。",
-			"archived": "没答复的请求与没送到的消息都不会再处理。",
+			"archived": "归档期间不会处理。恢复后仍可以答复已经送到的请求，没送到的消息不会再送。",
 			"deleted": "没答复的请求与没送到的消息都不会再处理。"
 		},
 		"messageStatus": {
@@ -8744,7 +8751,7 @@
 			"failed": "空间「{{name}}」处理请求时出错，尚未答复",
 			"stopped": "空间「{{name}}」处理请求时被中断，尚未答复",
 			"unconfirmed": "无法确认空间「{{name}}」是否收到消息",
-			"archived": "空间「{{name}}」已归档，不会再有答复",
+			"archived": "空间「{{name}}」已归档，暂时不会答复",
 			"deleted": "空间「{{name}}」已删除，不会再有答复"
 		},
 		"report": "线程报告 · 自动",

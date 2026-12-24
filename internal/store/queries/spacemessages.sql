@@ -11,14 +11,20 @@ SELECT * FROM space_messages WHERE id = @id;
 -- name: ListUnsentSpaceMessages :many
 SELECT * FROM space_messages WHERE sent_at IS NULL AND settled_at IS NULL ORDER BY id;
 
--- name: SetSpaceMessageSent :exec
-UPDATE space_messages SET sent_at = @sent_at WHERE id = @id;
+-- About to hand it over. 0 rows = the recipient's Space was archived or deleted meanwhile, which already dealt with it.
+-- name: ClaimSpaceMessage :execrows
+UPDATE space_messages SET sent_at = @sent_at WHERE id = @id AND sent_at IS NULL AND settled_at IS NULL;
 
--- Handed over according to this table, but the process stopped before the send queue recorded it: hand it over again.
--- @since keeps rows whose send records have been pruned out of this.
+-- It did not get there: hand it over again later.
+-- name: UnsendSpaceMessage :exec
+UPDATE space_messages SET sent_at = NULL WHERE id = @id AND settled_at IS NULL;
+
+-- Handed over according to this table, but the process stopped before the send queue recorded it (its key is the message
+-- id, and the record is kept until the message is settled): hand it over again.
 -- name: ResetLostSpaceMessages :exec
 UPDATE space_messages SET sent_at = NULL
-WHERE settled_at IS NULL AND sent_at > @since AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.tag = space_messages.id);
+WHERE settled_at IS NULL AND sent_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = space_messages.to_thread AND s.key = space_messages.id);
 
 -- Handed over to this conversation, with no outcome of its turn yet.
 -- name: ListUnsettledSpaceMessages :many
@@ -52,3 +58,7 @@ WHERE to_thread = @to_thread AND kind = 'request' AND closed_at IS NULL;
 
 -- name: DeleteSpaceMessagesTo :exec
 DELETE FROM space_messages WHERE to_thread = @to_thread AND (kind != 'request' OR CAST(@requests AS BOOLEAN));
+
+-- The sender's Space is being deleted: nobody is left to answer its requests to.
+-- name: DeleteSpaceRequestsFrom :exec
+DELETE FROM space_messages WHERE from_thread = @from_thread AND kind = 'request';

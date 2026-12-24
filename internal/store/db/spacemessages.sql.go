@@ -23,6 +23,24 @@ func (q *Queries) AnswerSpaceMessage(ctx context.Context, arg AnswerSpaceMessage
 	return err
 }
 
+const claimSpaceMessage = `-- name: ClaimSpaceMessage :execrows
+UPDATE space_messages SET sent_at = ?1 WHERE id = ?2 AND sent_at IS NULL AND settled_at IS NULL
+`
+
+type ClaimSpaceMessageParams struct {
+	SentAt *int64 `json:"sentAt"`
+	ID     string `json:"id"`
+}
+
+// About to hand it over. 0 rows = the recipient's Space was archived or deleted meanwhile, which already dealt with it.
+func (q *Queries) ClaimSpaceMessage(ctx context.Context, arg ClaimSpaceMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, claimSpaceMessage, arg.SentAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const closeSpaceRequests = `-- name: CloseSpaceRequests :exec
 UPDATE space_messages SET closed_at = ?1, settled_at = COALESCE(settled_at, ?1), text = ''
 WHERE to_thread = ?2 AND kind = 'request' AND closed_at IS NULL
@@ -86,6 +104,16 @@ type DeleteSpaceMessagesToParams struct {
 
 func (q *Queries) DeleteSpaceMessagesTo(ctx context.Context, arg DeleteSpaceMessagesToParams) error {
 	_, err := q.db.ExecContext(ctx, deleteSpaceMessagesTo, arg.ToThread, arg.Requests)
+	return err
+}
+
+const deleteSpaceRequestsFrom = `-- name: DeleteSpaceRequestsFrom :exec
+DELETE FROM space_messages WHERE from_thread = ?1 AND kind = 'request'
+`
+
+// The sender's Space is being deleted: nobody is left to answer its requests to.
+func (q *Queries) DeleteSpaceRequestsFrom(ctx context.Context, fromThread *string) error {
+	_, err := q.db.ExecContext(ctx, deleteSpaceRequestsFrom, fromThread)
 	return err
 }
 
@@ -273,27 +301,14 @@ func (q *Queries) ListUnsettledSpaceMessages(ctx context.Context, toThread strin
 
 const resetLostSpaceMessages = `-- name: ResetLostSpaceMessages :exec
 UPDATE space_messages SET sent_at = NULL
-WHERE settled_at IS NULL AND sent_at > ?1 AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.tag = space_messages.id)
+WHERE settled_at IS NULL AND sent_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = space_messages.to_thread AND s.key = space_messages.id)
 `
 
-// Handed over according to this table, but the process stopped before the send queue recorded it: hand it over again.
-// @since keeps rows whose send records have been pruned out of this.
-func (q *Queries) ResetLostSpaceMessages(ctx context.Context, since *int64) error {
-	_, err := q.db.ExecContext(ctx, resetLostSpaceMessages, since)
-	return err
-}
-
-const setSpaceMessageSent = `-- name: SetSpaceMessageSent :exec
-UPDATE space_messages SET sent_at = ?1 WHERE id = ?2
-`
-
-type SetSpaceMessageSentParams struct {
-	SentAt *int64 `json:"sentAt"`
-	ID     string `json:"id"`
-}
-
-func (q *Queries) SetSpaceMessageSent(ctx context.Context, arg SetSpaceMessageSentParams) error {
-	_, err := q.db.ExecContext(ctx, setSpaceMessageSent, arg.SentAt, arg.ID)
+// Handed over according to this table, but the process stopped before the send queue recorded it (its key is the message
+// id, and the record is kept until the message is settled): hand it over again.
+func (q *Queries) ResetLostSpaceMessages(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, resetLostSpaceMessages)
 	return err
 }
 
@@ -313,4 +328,14 @@ func (q *Queries) SettleSpaceMessage(ctx context.Context, arg SettleSpaceMessage
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const unsendSpaceMessage = `-- name: UnsendSpaceMessage :exec
+UPDATE space_messages SET sent_at = NULL WHERE id = ?1 AND settled_at IS NULL
+`
+
+// It did not get there: hand it over again later.
+func (q *Queries) UnsendSpaceMessage(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, unsendSpaceMessage, id)
+	return err
 }

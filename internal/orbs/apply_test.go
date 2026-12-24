@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
@@ -23,6 +24,8 @@ type memHome struct {
 	mu    sync.Mutex
 	files map[string][]byte
 }
+
+func (h *memHome) ModelsCheck() agentcfg.ModelsCheck { return nil }
 
 func (h *memHome) LoadAll() (map[string][]byte, error) {
 	h.mu.Lock()
@@ -184,4 +187,25 @@ func TestChangedPaths(t *testing.T) {
 		map[string]string{"a": "1", "b": "2", "d": "4"},
 		map[string]string{"a": "1", "b": "3", "c": "5"},
 	))
+}
+
+// 起 agent 前把还在防抖的配置发完：返回时订阅方已处理完；没有待下发的不做任何事。
+func TestFlushOmpApply(t *testing.T) {
+	home := &memHome{files: map[string][]byte{"config.yml": []byte("a: 1\n")}}
+	h := newHarness(t, newFakeDriver(), &DefaultSetup{Home: home, Vault: modelVault{}}, nil)
+	h.svc.FlushOmpApply(t.Context()) // 未开启立即下发
+	require.NoError(t, h.svc.EnableOmpApply(OmpApplyConfig{Home: home, Dir: t.TempDir(), Debounce: time.Hour}))
+	var got []ApplyReport
+	h.svc.OnOmpApplied(func(r ApplyReport) { got = append(got, r) })
+	h.svc.FlushOmpApply(t.Context())
+	assert.Empty(t, got)
+
+	home.put("config.yml", "a: 2\n")
+	h.svc.ScheduleOmpApply("")
+	h.svc.FlushOmpApply(t.Context())
+	require.Len(t, got, 1)
+	assert.Equal(t, "a: 2\n", string(got[0].ConfigAfter))
+	assert.False(t, h.svc.OmpApplyState("").Pending)
+	h.svc.FlushOmpApply(t.Context())
+	assert.Len(t, got, 1)
 }

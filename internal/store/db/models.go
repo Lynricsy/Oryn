@@ -2237,12 +2237,12 @@ type SwapOpThread struct {
 }
 
 type TaggedInput struct {
-	ID        int64  `json:"id"`
-	ThreadID  string `json:"threadId"`
-	Tag       string `json:"tag"`
-	Anchor    int64  `json:"anchor"`
-	Sha       string `json:"sha"`
-	WrittenAt int64  `json:"writtenAt"`
+	ThreadID  string  `json:"threadId"`
+	Tag       string  `json:"tag"`
+	Anchor    int64   `json:"anchor"`
+	Sha       string  `json:"sha"`
+	WrittenAt int64   `json:"writtenAt"`
+	Failed    *string `json:"failed"`
 }
 
 type Thread struct {
@@ -2414,6 +2414,7 @@ type ThreadSend struct {
 	Stopped     int64  `json:"stopped"`
 	Anchor      int64  `json:"anchor"`
 	Sha         string `json:"sha"`
+	Peer        string `json:"peer"`
 }
 
 type ThreadShare struct {

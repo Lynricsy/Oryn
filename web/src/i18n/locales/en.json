@@ -819,6 +819,8 @@
 	"waiting": {
 		"title_one": "{{count}} message hasn't been sent yet and will still be sent",
 		"title_other": "{{count}} messages haven't been sent yet and will still be sent",
+		"kept_one": "{{count}} message is kept. Press Retry to send it",
+		"kept_other": "{{count}} messages are kept. Press Retry to send them in order",
 		"dispatched": "[from the assistant]",
 		"noText": "(attachments only)",
 		"more_one": "and {{count}} more",
@@ -1243,6 +1245,7 @@
 	},
 	"thread": {
 		"agentExited": "Agent exited, waiting for restart…",
+		"agentStopped": "The agent exited. If it doesn't come back on its own, send a message to start it again.",
 		"archive": "Archive",
 		"clickToRename": "Click to rename",
 		"color": "Color",
@@ -1825,6 +1828,7 @@
 			"threads_changed": "a new thread joined the orb during the move",
 			"rebind_failed": "switching the threads failed",
 			"quota_exceeded": "workspace backups reached their total limit",
+			"disk_full": "the data disk does not have enough free space for the workspace backup",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"no_provider": "the target provider was disabled or removed",
 			"unknown": "unknown reason"
@@ -4552,6 +4556,7 @@
 		"missingHint": "New orbs won't install dependencies automatically; a new thread can have the agent inspect the repo and write .oryn/setup in the background.",
 		"orbFailed": "The orb failed to start",
 		"agentFailed": "The agent failed to start",
+		"agentFailedHint": "It quit before it was ready, or couldn't run at all. You can retry.",
 		"noReason": "No reason given",
 		"askFix": "Fix in a new thread",
 		"askOptimize": "Optimize in a new thread",
@@ -4661,6 +4666,7 @@
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
+			"disk_full": "not enough free space on the data disk; the orb was kept",
 			"no_sandbox": "no sandbox was available to verify the backup",
 			"incomplete": "some content can't be saved",
 			"image_outdated": "the provider's orb image is too old to restore new backups; update the image",
@@ -8602,6 +8608,7 @@
 		},
 		"runError": {
 			"gate": "Gate: nothing to do",
+			"outcomeUnknown": "Result unconfirmed: the turn this run was in was cut off and left no record of how it ended, so it cannot be counted as done. Open its thread to see how far it got; the next run is not affected.",
 			"githubAgentRequired": "GitHub Agent account unavailable: webhook-triggered runs use only the Agent account and never fall back to yours. Connect the Agent account and try again."
 		},
 		"trigger": {
@@ -8736,7 +8743,7 @@
 			"failed": "It will not resume on its own. The request stays open; send it again if a reply is still needed.",
 			"stopped": "It will not resume on its own. The request stays open; send it again if a reply is still needed.",
 			"unconfirmed": "It was not sent again automatically; send it again if it still matters.",
-			"archived": "Unanswered requests and undelivered messages will not be handled.",
+			"archived": "It handles nothing while archived. Once restored it can still answer requests that reached it; undelivered messages are not sent again.",
 			"deleted": "Unanswered requests and undelivered messages will not be handled."
 		},
 		"messageStatus": {
@@ -8744,7 +8751,7 @@
 			"failed": "Space “{{name}}” hit an error on the request and has not replied",
 			"stopped": "Space “{{name}}” was interrupted before replying to the request",
 			"unconfirmed": "Could not confirm that space “{{name}}” received the message",
-			"archived": "Space “{{name}}” was archived; no more replies will come",
+			"archived": "Space “{{name}}” was archived and will not reply for now",
 			"deleted": "Space “{{name}}” was deleted; no more replies will come"
 		},
 		"report": "Thread report · automatic",

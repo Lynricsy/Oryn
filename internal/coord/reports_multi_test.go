@@ -192,6 +192,7 @@ func (s *twoSpaces) turnRecorded(gen, reply string) {
 	u := s.entry(s.w.ID, "", "user", line("A", s.chatA), "", "", at+10)
 	s.entry(s.w.ID, u, "assistant", "working", "toolUse", "", at+11)
 	require.NoError(s.t, tt.Append(s.ctx, s.st, s.w.ID, at+12, tt.Steer(line("B", s.chatB)), tt.Reply(reply, "stop", "")))
+	s.arrived(s.w.ID, line("B", s.chatB))
 }
 
 // 一方正在重试、另一方还没得到终态时控制面重启：两边最终各一次。两条消息进了同一个回合，先发的不能因为后面跟着别人的消息就
@@ -315,8 +316,8 @@ func TestMayResumePerReceiver(t *testing.T) {
 	genA, genB := s.ask(s.chatA), s.ask(s.chatB)
 	_, err := s.th.Patch(s.ctx, s.w.ID, apigen.ThreadPatch{SpaceID: new("")})
 	require.NoError(t, err)
-	assert.False(t, s.c.MayResume(s.ctx, s.w.ID, genA))
-	assert.True(t, s.c.MayResume(s.ctx, s.w.ID, genB))
+	assert.False(t, s.c.MayResume(s.ctx, s.w.ID, "", genA))
+	assert.True(t, s.c.MayResume(s.ctx, s.w.ID, "", genB))
 }
 
 // 新消息投递失败时，正在退避重投的上一份回报原样恢复，仍会送到；别的协调对话的登记不动。

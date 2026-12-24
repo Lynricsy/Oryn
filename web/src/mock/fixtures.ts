@@ -1675,6 +1675,13 @@ export const scheduleRuns: Record<string, Schemas["ScheduleRun"][]> = {
 			error: "gate",
 			deliveredAt: undefined,
 		}),
+		// 控制面重启时回合被打断、没有留下结束记录
+		run(M9_IDS.threadSchedule, 4, {
+			scheduledFor: NOW - 58 * HOUR,
+			threadId: M9_IDS.scheduledThread,
+			status: "failed",
+			error: "outcome_unknown",
+		}),
 	],
 	[M9_IDS.failingSchedule]: [1, 2, 3].map((n) =>
 		run(M9_IDS.failingSchedule, 4 - n, {

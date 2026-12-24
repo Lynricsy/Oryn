@@ -641,24 +641,30 @@ func (q *Queries) ListEntriesBySeqs(ctx context.Context, arg ListEntriesBySeqsPa
 	return items, nil
 }
 
-const listEntryCustomTypes = `-- name: ListEntryCustomTypes :many
-SELECT seq, CAST(COALESCE(CASE WHEN json_valid(CAST(payload AS TEXT)) THEN json_extract(CAST(payload AS TEXT), '$.customType') END, '') AS TEXT) AS custom_type
-FROM entries WHERE thread_id = ?1 AND seq IN (/*SLICE:seqs*/?)
+const listEntryCustoms = `-- name: ListEntryCustoms :many
+SELECT seq, CAST(COALESCE(json_extract(body, '$.customType'), '') AS TEXT) AS custom_type,
+    CAST(COALESCE(json_extract(body, '$.attribution') = 'user', 0) AS INTEGER) AS from_user,
+    CAST(COALESCE(json_extract(body, '$.details.steering'), 0) AS INTEGER) AS steering
+FROM (SELECT seq, CASE WHEN json_valid(CAST(payload AS TEXT)) THEN CAST(payload AS TEXT) ELSE '{}' END AS body
+    FROM entries WHERE thread_id = ?1 AND seq IN (/*SLICE:seqs*/?))
 `
 
-type ListEntryCustomTypesParams struct {
+type ListEntryCustomsParams struct {
 	ThreadID string  `json:"threadId"`
 	Seqs     []int64 `json:"seqs"`
 }
 
-type ListEntryCustomTypesRow struct {
+type ListEntryCustomsRow struct {
 	Seq        int64  `json:"seq"`
 	CustomType string `json:"customType"`
+	FromUser   int64  `json:"fromUser"`
+	Steering   int64  `json:"steering"`
 }
 
-// The customType of these custom / custom_message entries, without loading their payloads.
-func (q *Queries) ListEntryCustomTypes(ctx context.Context, arg ListEntryCustomTypesParams) ([]ListEntryCustomTypesRow, error) {
-	query := listEntryCustomTypes
+// What these custom / custom_message entries are, without loading their payloads: the owner's own input (a skill) or not,
+// and whether it was put into the running turn.
+func (q *Queries) ListEntryCustoms(ctx context.Context, arg ListEntryCustomsParams) ([]ListEntryCustomsRow, error) {
+	query := listEntryCustoms
 	var queryParams []interface{}
 	queryParams = append(queryParams, arg.ThreadID)
 	if len(arg.Seqs) > 0 {
@@ -674,10 +680,15 @@ func (q *Queries) ListEntryCustomTypes(ctx context.Context, arg ListEntryCustomT
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListEntryCustomTypesRow{}
+	items := []ListEntryCustomsRow{}
 	for rows.Next() {
-		var i ListEntryCustomTypesRow
-		if err := rows.Scan(&i.Seq, &i.CustomType); err != nil {
+		var i ListEntryCustomsRow
+		if err := rows.Scan(
+			&i.Seq,
+			&i.CustomType,
+			&i.FromUser,
+			&i.Steering,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

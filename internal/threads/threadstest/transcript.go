@@ -36,6 +36,15 @@ func Reply(text, stop, errMsg string) Step {
 	return message(m)
 }
 
+// Skill 是主人运行的技能：没有 user 条目，只有归属为 user 的 custom_message；steer 为真的插进正在跑的回合。
+func Skill(steer bool) Step {
+	s := Step{"type": "custom_message", "customType": "skill-prompt", "attribution": "user", "content": "SKILL", "display": true}
+	if steer {
+		s["details"] = map[string]any{"steering": true}
+	}
+	return s
+}
+
 // Custom 是 omp 的 custom 条目（session_exit、session_activation）。
 func Custom(kind string) Step { return Step{"type": "custom", "customType": kind} }
 

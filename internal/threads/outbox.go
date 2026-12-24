@@ -70,7 +70,7 @@ type newSend struct {
 	attachments []string
 	origin      cmdOrigin
 	source      inputSource
-	tag         string
+	tag, peer   string
 }
 
 // outSend 是一条正文还留在库里的消息；字段由 t.mu 保护。正文与附件只在库里。
@@ -83,7 +83,7 @@ type outSend struct {
 	anchor        int64
 	sha           string
 	origin        cmdOrigin
-	tag           string
+	tag, peer     string
 	// queueID 是它在 Core 排队区里的 id（见 bindSendsLocked）。
 	queueID string
 	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
@@ -109,7 +109,7 @@ func (s *Service) recordSendTx(ctx context.Context, q *db.Queries, threadID stri
 		return err
 	}
 	return q.InsertThreadSend(ctx, db.InsertThreadSendParams{ThreadID: threadID, Key: m.key, Rev: rev, State: sendQueued, Frame: m.frame,
-		Attachments: jsonList(m.attachments), Origin: int64(m.origin), Source: int64(m.source), Tag: m.tag, CreatedAt: now})
+		Attachments: jsonList(m.attachments), Origin: int64(m.origin), Source: int64(m.source), Tag: m.tag, Peer: m.peer, CreatedAt: now})
 }
 
 // sentBefore 报告草稿的第 rev 版有没有随别的命令发出过。
@@ -144,7 +144,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 	if m.key == "" {
 		return
 	}
-	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true}
+	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, peer: m.peer, p: p, inFlight: true}
 	t.sends = append(t.sends, p.send)
 }
 
@@ -244,6 +244,39 @@ func (s *Service) closeSendLocked(t *thread, r *outSend, state string) {
 	}
 }
 
+// bySender 报告没有送达时由发起方自己处理：带标签的自动投递、按 Key 去重的（见 AutoMessage）。正文不放到输入框上方。
+func (r *outSend) bySender() bool { return r.origin == originAuto && (r.tag != "" || r.peer != "") }
+
+// forgetReturned 去掉上次没有送达的 key，让发起方用它重新投递。
+func (s *Service) forgetReturned(ctx context.Context, t *thread, key string) error {
+	n, err := s.st.Q.DeleteReturnedThreadSend(ctx, db.DeleteReturnedThreadSendParams{ThreadID: t.id, Key: key})
+	if n > 0 {
+		t.keys.forget(key)
+	}
+	return err
+}
+
+// SendArrival 是一条按 Key 去重的投递到了没有。
+type SendArrival int
+
+const (
+	SendNo      SendArrival = iota // 没有投过，或确定没有送达
+	SendPending                    // 受理了，还不知道结果
+	SendYes
+)
+
+// SendArrived 报告 threadID 收到 AutoMessage.Key 为 key 的投递没有；控制面重启后也一样。
+func (s *Service) SendArrived(ctx context.Context, threadID, key string) (SendArrival, error) {
+	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
+	if err != nil || len(rows) == 0 || rows[0].State == sendReturned {
+		return SendNo, err
+	}
+	if rows[0].State == sendDone {
+		return SendYes, nil
+	}
+	return SendPending, nil
+}
+
 // openIn 报告这条消息的正文还留着。
 func (r *outSend) openIn(t *thread) bool { return slices.Contains(t.sends, r) }
 
@@ -317,7 +350,7 @@ func (s *Service) refuseSendLocked(t *thread, r *outSend, restored bool) {
 	r.inFlight = false
 	switch {
 	case !r.openIn(t):
-	case restored || t.keys.listening(r.key) || r.origin == originAuto && r.tag != "":
+	case restored || t.keys.listening(r.key) || r.bySender():
 		s.closeSendLocked(t, r, sendReturned)
 	default:
 		s.giveBackLocked(t, r, returnFailed)
@@ -409,6 +442,9 @@ type queueChange struct {
 	Text    string `json:"text"`
 }
 
+// queueRemovedError 是投递还在排队时被主人移走的原因。
+const queueRemovedError = "removed from the queue before it ran"
+
 // changesQueue 是会让排着的消息不再执行、或换掉正文的命令。
 var changesQueue = map[string]bool{"queue_remove": true, "queue_edit": true, "queue_clear": true, "abort_and_restore_queue": true}
 
@@ -421,9 +457,11 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
 		switch c.Type {
 		case "queue_clear", "abort_and_restore_queue":
 			s.closeSendLocked(t, r, sendDone)
+			s.failTaggedInput(t.id, r.tag, r.sha, queueRemovedError)
 		case "queue_remove":
 			if r.queueID == c.QueueID {
 				s.closeSendLocked(t, r, sendDone)
+				s.failTaggedInput(t.id, r.tag, r.sha, queueRemovedError)
 			}
 		case "queue_edit":
 			if r.queueID == c.QueueID {
@@ -444,6 +482,11 @@ func (s *Service) editSendLocked(t *thread, r *outSend, text string) {
 		return
 	}
 	r.sha = sha
+	if r.tag != "" { // 改过正文的还是那次投递
+		if err := s.st.Q.EditTaggedInput(ctx, db.EditTaggedInputParams{Sha: sha, ThreadID: t.id, Tag: r.tag}); err != nil {
+			slog.Warn("threads: 记录改过的投递失败", "thread", t.id, "err", err)
+		}
+	}
 }
 
 // takeOverSend 记下要撤回的消息，同一事务里结清它原来的记录：确认移走之前由撤回负责，主人不会看到两份。返回原来那条的键。
@@ -534,7 +577,7 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	for _, m := range rows {
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
-			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0}
+			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, peer: m.Peer, stopped: m.Stopped != 0, adrift: m.Stopped != 0}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))
@@ -823,7 +866,7 @@ func (s *Service) resumeThread(ctx context.Context, id string) {
 }
 
 func (s *Service) mayResume(ctx context.Context, r *outSend) bool {
-	return s.coord == nil || r.origin != originAuto || r.tag == "" || s.coord.MayResume(ctx, r.threadID, r.tag)
+	return s.coord == nil || !r.bySender() || s.coord.MayResume(ctx, r.threadID, r.peer, r.tag)
 }
 
 // resumeSendLocked 重新下发一条消息：没写出过的照原来的顺序；写给了眼下这个进程、应答丢了的用同一个键再写一次。
@@ -1115,17 +1158,22 @@ var unsentNotes = map[returnReason][2]string{
 		"One queued message was not sent: this thread's machine was deleted." + unsentTailEn},
 }
 
-// giveBackLocked 结束一条不会再发的消息：带标签的自动投递按失败结算给发起方，其余把正文与附件放到输入框上方。放好之前记录留着，
+// giveBackLocked 结束一条不会再发的消息：发起方自己处理的（bySender）按失败答复或结算，其余把正文与附件放到输入框上方。放好之前记录留着，
 // 中途退出的话重启后再来。调用方持有 t.mu。
 func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 	if !r.openIn(t) {
 		return
 	}
 	resp := returnedResponse(r.cmdType, why)
-	if r.tag != "" && r.origin == originAuto {
+	if r.bySender() {
 		s.closeSendLocked(t, r, sendReturned)
-		if r.p == nil || r.p.tag != "" {
-			s.endTurn(t.id, TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why]})
+		if why != returnUnknown {
+			s.failTaggedInput(t.id, r.tag, r.sha, returnError[why])
+		}
+		if r.tag == "" {
+			t.keys.finish(r.key, resp, true)
+		} else if r.p == nil || r.p.tag != "" {
+			s.endTurn(t.id, TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why], NotRun: why != returnUnknown && why != returnStopped})
 		}
 		return
 	}

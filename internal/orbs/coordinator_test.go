@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -87,6 +88,7 @@ func TestCreateCoordinatorWithoutHost(t *testing.T) {
 
 type coordHome map[string][]byte
 
+func (h coordHome) ModelsCheck() agentcfg.ModelsCheck   { return nil }
 func (h coordHome) LoadAll() (map[string][]byte, error) { return h, nil }
 func (h coordHome) Modes() (map[string]os.FileMode, error) {
 	return map[string]os.FileMode{"models.yml": 0o600}, nil

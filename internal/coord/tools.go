@@ -848,7 +848,7 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 		return nil, err
 	}
 	text := s.sourceLine(c) + "\n" + a.Message
-	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen}, nil); err != nil {
+	if _, err = s.th.Deliver(ctx, a.ThreadID, threads.AutoMessage{Text: text, Steer: a.Steer == nil || *a.Steer, Tag: gen, Peer: c.ThreadID}, nil); err != nil {
 		if hasPrev {
 			if rerr := s.st.Q.UpsertThreadReport(context.WithoutCancel(ctx), db.UpsertThreadReportParams(prev)); rerr != nil {
 				slog.Warn("coord: 恢复回报登记失败", "thread", a.ThreadID, "err", rerr)

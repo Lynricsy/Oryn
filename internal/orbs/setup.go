@@ -63,6 +63,7 @@ type Vault interface {
 type Home interface {
 	LoadAll() (map[string][]byte, error)
 	Modes() (map[string]os.FileMode, error)
+	ModelsCheck() agentcfg.ModelsCheck
 }
 
 // ProjectConfigs 是项目级 omp 配置存储（*agentcfg.ProjectHomes 实现，M12.2）。
@@ -170,7 +171,7 @@ func (d *DefaultSetup) planCoordinator(ctx context.Context, orb db.Orb) (SetupPl
 	if addr == "" {
 		addr = agentcfg.EgressAddr
 	}
-	rendered, err := agentcfg.RenderWith(kept, resolver, agentcfg.RenderOptions{EgressAddr: addr, Builtins: d.builtins()})
+	rendered, err := agentcfg.RenderWith(kept, resolver, agentcfg.RenderOptions{EgressAddr: addr, Builtins: d.builtins(), Check: d.Home.ModelsCheck()})
 	if err != nil {
 		return plan, fmt.Errorf("变换 omp-home: %w", err)
 	}
@@ -507,12 +508,13 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 			return plan, err
 		}
 	}
+	undeliverable := &undeliverableError{}
 	var resolver agentcfg.Resolver = emptyResolver{}
 	var hosts []string
 	if d.Vault != nil {
 		resolver = d.Vault
 		env, err := d.Vault.EnvSecrets()
-		if err != nil {
+		if err := undeliverable.note(err); err != nil {
 			return plan, fmt.Errorf("读取 env 密钥: %w", err)
 		}
 		hosts, err = d.Vault.GitHosts()
@@ -522,7 +524,8 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 		// 项目级条目（M24 阶段 ④）：只给本项目的 orb；env 条目覆盖同名的全局 env 密钥，项目 git 主机并入全局主机。
 		var penv map[string]string
 		if prj != nil {
-			if penv, err = d.Vault.ProjectEnv(prj.ID); err != nil {
+			penv, err = d.Vault.ProjectEnv(prj.ID)
+			if err := undeliverable.note(err); err != nil {
 				return plan, fmt.Errorf("读取项目环境变量: %w", err)
 			}
 			phosts, err := d.Vault.ProjectGitHosts(prj.ID)
@@ -629,10 +632,35 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 		}
 		p.SSH = cfg
 	}
-	if err := checkDeliverable(p); err != nil {
-		return plan, err
+	if undeliverable.err == nil {
+		undeliverable.err = checkDeliverable(p)
 	}
-	return plan, nil
+	return plan, undeliverable.orNil()
+}
+
+// undeliverableError 表示下发参数不完整（env 密钥解不开、两层配置合计过大）、不能下发，但出站策略已完整生成：它不需要
+// 这些内容，照常使用，免得一处写错停掉这台 orb 的全部模型请求。
+type undeliverableError struct{ err error }
+
+func (e *undeliverableError) Error() string { return e.err.Error() }
+func (e *undeliverableError) Unwrap() error { return e.err }
+
+// note 记下密钥解不开（第一次）并返回 nil；其余错误原样返回。
+func (e *undeliverableError) note(err error) error {
+	if !errors.Is(err, secrets.ErrUnreadable) {
+		return err
+	}
+	if e.err == nil {
+		e.err = err
+	}
+	return nil
+}
+
+func (e *undeliverableError) orNil() error {
+	if e.err == nil {
+		return nil
+	}
+	return e
 }
 
 // rewriteOrbMCP 改写下发清单 files 里的 mcp.json（M43，agentcfg.RewriteMCP，base 为 orb 内出站代理地址）并把其中的
@@ -746,7 +774,7 @@ func (d *DefaultSetup) renderHome(resolver agentcfg.Resolver, opts agentcfg.Rend
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("读取 omp-home 权限: %w", err)
 	}
-	opts.Builtins = d.builtins()
+	opts.Builtins, opts.Check = d.builtins(), d.Home.ModelsCheck()
 	rendered, err := agentcfg.RenderWith(files, resolver, opts)
 	if err != nil {
 		return nil, agentcfg.Rendered{}, nil, fmt.Errorf("变换 omp-home: %w", err)

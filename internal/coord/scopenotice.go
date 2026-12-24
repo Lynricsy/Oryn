@@ -52,7 +52,11 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 		}
 	}
 	// 重启前已投出、没等到应答的（SentAt 非空）再送一次：那条通知可能没有送达
-	sent, err := s.tellOutOfScope(ctx, r.ReportTo, r.ThreadID, r.Gen, r.SentAt != nil, ack)
+	key := ""
+	if final {
+		key = r.Gen
+	}
+	sent, err := s.tellOutOfScope(ctx, r.ReportTo, r.ThreadID, r.Gen, key, r.SentAt != nil, ack)
 	switch {
 	case err != nil:
 		slog.Warn("coord: 投递范围通知失败", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
@@ -65,8 +69,8 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 }
 
 // tellOutOfScope 告诉 Space 协调对话 conv：线程 thread 已不在它的范围内。这次离开已经说过（again 为真时不看）或超过回报
-// 限速时不送，返回 false。调用方持 repMu。
-func (s *Service) tellOutOfScope(ctx context.Context, conv, thread, gen string, again bool, ack func(error)) (bool, error) {
+// 限速时不送，返回 false。key 是终态回报的去重键（AutoMessage.Key）。调用方持 repMu。
+func (s *Service) tellOutOfScope(ctx context.Context, conv, thread, gen, key string, again bool, ack func(error)) (bool, error) {
 	n, err := s.st.Q.InsertScopeNotice(ctx, db.InsertScopeNoticeParams{ThreadID: thread, ConvID: conv, CreatedAt: s.nowMs()})
 	if err != nil {
 		return false, err
@@ -82,7 +86,11 @@ func (s *Service) tellOutOfScope(ctx context.Context, conv, thread, gen string, 
 		Error: thread + " is no longer within the scope you can access: it left this Space or the Space's project. " +
 			"Nothing it says is delivered to you while that lasts, and this is said only once. Schedules you set on it are paused and never resume on their own; " +
 			"set_schedule can still pause or delete them by threadId, and can resume them once the thread is back within scope."})
-	if _, err := s.autoDeliverFn(ctx, conv, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
+	m := threads.AutoMessage{Text: text, Steer: true}
+	if key != "" {
+		m.Key, m.Peer = key, thread
+	}
+	if _, err := s.autoDeliverFn(ctx, conv, m, ack); err != nil {
 		s.forgetScopeNotice(ctx, thread, conv)
 		return false, err
 	}
@@ -99,25 +107,34 @@ func (s *Service) forgetScopeNotice(ctx context.Context, thread, conv string) {
 	}
 }
 
-// MayResume 实现 threads.Coordinator：协调者派发（send_message，tag 是登记的代号）、控制面重启前还没写给 agent 的消息，在派发它的
-// Space 已不管这个线程、或那个协调对话已经不在时不再投递。登记已被它自己的新消息替换，或不是派发的，照常投递。
-func (s *Service) MayResume(ctx context.Context, threadID, tag string) bool {
-	r, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: threadID, Gen: tag})
-	if errors.Is(err, sql.ErrNoRows) {
-		return true
+// MayResume 实现 threads.Coordinator：控制面重启前受理、还没写给 agent 的消息，在 Space 已不管那条工作线程、或那个协调对话已经不在时不再
+// 投递。threadID 是收件方，peer 是另一方：派发的收件方是工作线程，回报的收件方是协调对话。peer 为空的是升级之前派发的，按登记的代号 tag 找；
+// 登记已经不在（被替换）、或不是派发的，照常投递。
+func (s *Service) MayResume(ctx context.Context, threadID, peer, tag string) bool {
+	if peer == "" {
+		r, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: threadID, Gen: tag})
+		if errors.Is(err, sql.ErrNoRows) {
+			return true
+		}
+		if err != nil {
+			slog.Warn("coord: 读取重启前派发的消息的登记失败，按不能处理", "thread", threadID, "err", err)
+			return false
+		}
+		peer = r.ReportTo
 	}
-	var to, t db.Thread
-	if err == nil {
-		to, err = s.st.Q.GetThread(ctx, r.ReportTo)
-	}
+	conv, err := s.st.Q.GetThread(ctx, peer)
+	var t db.Thread
 	if err == nil {
 		t, err = s.st.Q.GetThread(ctx, threadID)
 	}
+	if err == nil && conv.Kind == threads.KindWork {
+		conv, t = t, conv
+	}
 	var covered bool
 	if err == nil {
-		covered, err = s.reportCovered(ctx, to, t)
+		covered, err = s.reportCovered(ctx, conv, t)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Warn("coord: 判断重启前派发的消息能否继续投递失败，按不能处理", "thread", threadID, "err", err)
 	}
 	return covered

@@ -268,6 +268,8 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
+	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
+	taggedSha string
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
 	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
@@ -443,6 +445,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		t.mu.Unlock()
 	}()
 
+	s.orbs.FlushOmpApply(ctx)
 	ctl, ok := s.orbs.Ctl(orbID)
 	if !ok {
 		return
@@ -849,7 +852,11 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 				if p.ExitCode != nil {
 					code = strconv.FormatInt(int64(*p.ExitCode), 10)
 				}
-				s.markFailedLocked(ctx, t, errors.New("agent exited before it was ready (exit code "+code+")"))
+				msg := "agent exited before it was ready (exit code " + code + ")"
+				if why := initFailure(p.StderrTail); why != "" {
+					msg += ": " + why
+				}
+				s.markFailedLocked(ctx, t, errors.New(msg))
 			}
 		}
 		s.notifyReadyWaiters(t, apigen.AgentStatusExited)
@@ -862,6 +869,20 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		}
 	}
 	s.recompute(ctx, t)
+}
+
+// initFailure 从 stderr 末尾取 orbd 写下的初始化失败原因（internal/orbdrt 的监督循环），没有时为空。
+func initFailure(tail *string) string {
+	const mark = "orbd: agent init failed: "
+	if tail == nil {
+		return ""
+	}
+	i := strings.LastIndex(*tail, mark)
+	if i < 0 {
+		return ""
+	}
+	why, _, _ := strings.Cut((*tail)[i+len(mark):], "\n")
+	return why
 }
 
 // endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
@@ -1776,7 +1797,8 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 				p.onSendFailure(t, fail)
 			}
 			s.deliver(p, resp)
-			s.failTagged(t.id, p, fail)
+			s.failTaggedInput(t.id, p.tag, p.taggedSha, fail)
+			s.failTaggedAs(t.id, p, fail, true)
 		}
 		return
 	}
@@ -2041,7 +2063,7 @@ func eqPtr(a, b *string) bool {
 // 不算用户交互：从不唤醒 orb，orb 挂起时直接拒绝（见 passiveLocked）。协调线程只接受白名单内的命令。
 // reply 收到 omp 应答（id 仍为注入值，由调用方换回客户端 id）。
 func (s *Service) Command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage)) error {
-	_, err := s.command(ctx, threadID, frame, reply, originUser, "")
+	_, err := s.command(ctx, threadID, frame, reply, originUser, autoInfo{})
 	return err
 }
 
@@ -2059,7 +2081,7 @@ func (s *Service) SetModel(ctx context.Context, threadID string, m apigen.ModelR
 		frames = append(frames, f)
 	}
 	for _, f := range frames {
-		if _, err := s.command(ctx, threadID, f, nil, originAuto, ""); err != nil {
+		if _, err := s.command(ctx, threadID, f, nil, originAuto, autoInfo{}); err != nil {
 			return err
 		}
 	}
@@ -2079,7 +2101,7 @@ func (s *Service) Abort(ctx context.Context, threadID string) error {
 	if !working {
 		return nil
 	}
-	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, "")
+	_, err = s.command(ctx, threadID, json.RawMessage(`{"type":"abort"}`), nil, originAuto, autoInfo{})
 	return err
 }
 
@@ -2111,10 +2133,10 @@ func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 }
 
 // command 是 Command 与 Deliver 的共同主体。originAuto（自动化投递）不清未读、不通知 Seen、不记用户交互
-// （记 agent 活动），唤醒逻辑相同。tag 是带标签投递的标签（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
+// （记 agent 活动），唤醒逻辑相同。auto 是自动投递记下的标签与另一方（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
 // 返回已登记的未决命令（只读查询与带附件的命令返回 nil）。用户发出的消息命令会带上尚未交给 agent 的写作块改稿
 // （见 takePendingDrafts）；命令未被受理时撤销送达标记。
-func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (_ *pendingCmd, err error) {
+func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, auto autoInfo) (_ *pendingCmd, err error) {
 	route, cmdType := RouteCommand(frame)
 	switch route {
 	case RouteInvalidFrame:
@@ -2228,8 +2250,8 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if !messageCommands[cmdType] || origin != originUser {
 		claim = nil
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, stop: stop}
-	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: tag}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: auto.tag, drafts: drafts, stop: stop}
+	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: auto.tag, peer: auto.peer}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销
 		//（rev 期间没变才还原内容）
@@ -2704,7 +2726,7 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	}
 	resp, _ := json.Marshal(m)
 	s.deliver(p, resp)
-	s.failTagged(t.id, p, reason)
+	s.failTaggedAs(t.id, p, reason, true)
 }
 
 // deliverAttachments 等 agent 与 orb 就绪后把附件投递到 orb，返回要追加到消息末尾的附件块。
