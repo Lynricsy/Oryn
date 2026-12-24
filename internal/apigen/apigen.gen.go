@@ -1898,6 +1898,27 @@ func (e ChatSecretScope) Valid() bool {
 	}
 }
 
+// Defines values for ComposerImageHistoryHistory.
+const (
+	ComposerImageHistoryHistoryMaybe ComposerImageHistoryHistory = "maybe"
+	ComposerImageHistoryHistoryNone  ComposerImageHistoryHistory = "none"
+	ComposerImageHistoryHistorySent  ComposerImageHistoryHistory = "sent"
+)
+
+// Valid indicates whether the value is a known member of the ComposerImageHistoryHistory enum.
+func (e ComposerImageHistoryHistory) Valid() bool {
+	switch e {
+	case ComposerImageHistoryHistoryMaybe:
+		return true
+	case ComposerImageHistoryHistoryNone:
+		return true
+	case ComposerImageHistoryHistorySent:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ComposerPrefsDefaultTarget.
 const (
 	ComposerPrefsDefaultTargetAssistant ComposerPrefsDefaultTarget = "assistant"
@@ -12327,6 +12348,18 @@ type ComposerHabit struct {
 	Score float64 `json:"score"`
 	Text  string  `json:"text"`
 }
+
+// ComposerImageHistory defines model for ComposerImageHistory.
+type ComposerImageHistory struct {
+	// FileKept 文件库或环境里还有没遮的原文件，agent 仍可能按路径打开
+	FileKept bool `json:"fileKept"`
+
+	// History `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+	History ComposerImageHistoryHistory `json:"history"`
+}
+
+// ComposerImageHistoryHistory `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+type ComposerImageHistoryHistory string
 
 // ComposerPhrase defines model for ComposerPhrase.
 type ComposerPhrase struct {
@@ -26270,6 +26303,18 @@ type CreateThread409JSONResponseBody struct {
 	union json.RawMessage
 }
 
+// GetComposerImageHistoryParams defines parameters for GetComposerImageHistory.
+type GetComposerImageHistoryParams struct {
+	// Ref 这张图的附件条目 key、附件 id、文件库文件 id
+	Ref []string `form:"ref" json:"ref"`
+
+	// Image 图片字节的 sha256（十六进制）
+	Image *string `form:"image,omitempty" json:"image,omitempty"`
+
+	// Masked 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算
+	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
+}
+
 // ListThreadEntriesParams defines parameters for ListThreadEntries.
 type ListThreadEntriesParams struct {
 	// After 只返回 `seq > after` 的条目
@@ -32258,6 +32303,9 @@ type ServerInterface interface {
 	// RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 	// (POST /api/v1/threads/{id}/composer-draft/derivations)
 	RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetComposerImageHistory 输入框里的一张图以前是不是交给过 agent
+	// (GET /api/v1/threads/{id}/composer-draft/image-history)
+	GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params GetComposerImageHistoryParams)
 	// DismissWithheldRecall 收起一条看过的撤回结果并清掉留着的正文（没有，或还在撤回 → 404 `recall_not_found`）
 	// (DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey})
 	DismissWithheldRecall(w http.ResponseWriter, r *http.Request, id ThreadIDPath, recallKey string)
@@ -35939,6 +35987,12 @@ func (_ Unimplemented) DeleteComposerConflict(w http.ResponseWriter, r *http.Req
 // RecordComposerDerivation 登记一个标注副本由哪个附件条目而来
 // (POST /api/v1/threads/{id}/composer-draft/derivations)
 func (_ Unimplemented) RecordComposerDerivation(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetComposerImageHistory 输入框里的一张图以前是不是交给过 agent
+// (GET /api/v1/threads/{id}/composer-draft/image-history)
+func (_ Unimplemented) GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params GetComposerImageHistoryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -53526,6 +53580,74 @@ func (siw *ServerInterfaceWrapper) RecordComposerDerivation(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// GetComposerImageHistory operation middleware
+func (siw *ServerInterfaceWrapper) GetComposerImageHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetComposerImageHistoryParams
+
+	// ------------- Required query parameter "ref" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ref", r.URL.Query(), &params.Ref, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ref"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ref", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "image" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "image", r.URL.Query(), &params.Image, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "image"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "image", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "masked" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "masked", r.URL.Query(), &params.Masked, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "masked"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "masked", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetComposerImageHistory(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DismissWithheldRecall operation middleware
 func (siw *ServerInterfaceWrapper) DismissWithheldRecall(w http.ResponseWriter, r *http.Request) {
 
@@ -56972,6 +57094,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/composer-draft/derivations", wrapper.RecordComposerDerivation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/composer-draft/image-history", wrapper.GetComposerImageHistory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/composer-draft/recalls/{recallKey}", wrapper.DismissWithheldRecall)

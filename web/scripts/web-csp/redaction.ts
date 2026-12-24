@@ -11,6 +11,7 @@ import { assert, type Device, type Scenario } from "./device.ts";
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
 const GREEN = "green.png";
+const IN_HISTORY = "对话历史里仍有原图";
 const HELD = "没有打码，不会发送";
 const PARTIAL = "另一次打码遮住的地方，这份可能没遮";
 const UNFINISHED = "有一次打码没有画完";
@@ -1267,15 +1268,13 @@ export function redactionScenarios(): Scenario[] {
 			},
 		},
 		{
-			name: "打码：从聊天里的大图打码，原图同样不再发送",
+			name: "打码：发出去的图不能再打码；箭头副本放进输入框后，打码前后说明历史里仍有原图",
 			async run(openDevice) {
 				const a = await openDevice();
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);
 				await attach(a);
-				await attach(a, "cat.png", false);
-				await synced(a, thread, [NAME, "cat.png"]);
-				const [shot = "", cat = ""] = idsOf(lastDraft.get(thread) ?? "");
+				await synced(a, thread, [NAME]);
 				await type(a, "first");
 				await submit(a);
 				await delivered(a, thread, "first");
@@ -1283,26 +1282,47 @@ export function redactionScenarios(): Scenario[] {
 				await a.button("打开图片 1").first().click();
 				await a.button("标注副本").click();
 				await canvas(a).waitFor();
+				await a.page.getByTestId("annotator-no-redact").waitFor();
+				assert(
+					(await a.page
+						.getByRole("toolbar", { name: "标注工具" })
+						.getByRole("button", { name: "打码" })
+						.count()) === 0,
+					"已经发出的图上还有「打码」",
+				);
+				await arrow(a);
+				await finish(a);
+				const copy = "图片 1-annotated.png";
+				await synced(a, thread, [copy]);
+				const secret = await countOf(a, thread, "secret");
+
+				await open(a, copy);
+				await a.page
+					.getByTestId("annotator-history")
+					.getByText(IN_HISTORY)
+					.waitFor();
 				await redact(a);
 				await finish(a);
-				await synced(a, thread, ["图片 1-annotated.png"]);
-				assert(
-					(await sendIds(a, thread, [shot])) === "attachment_withheld",
-					"大图打码之后原图还能发送",
-				);
-				assert((await sendIds(a, thread, [cat])) === "", "无关的图被拦了");
-				await delivered(a, thread, "direct");
+				const after = a.page.getByTestId("redacted-history");
+				await after.getByText(IN_HISTORY).waitFor();
+				await synced(a, thread, ["图片 1-annotated-annotated.png"]);
+				await a.page.reload();
+				await after.getByText(IN_HISTORY).waitFor();
 				await type(a, "second");
 				await submit(a);
 				await delivered(a, thread, "second");
 				assert(
-					(await received(a, thread)).includes("redacted"),
+					(await countOf(a, thread, "secret")) <= secret,
+					"没遮的图又送到了 agent",
+				);
+				assert(
+					(await countOf(a, thread, "redacted")) > 0,
 					"打码副本没有发出去",
 				);
 			},
 		},
 		{
-			name: "打码：一条消息多张图，打码一张后「回到这里编辑」再发",
+			name: "打码：一条消息多张图，「回到这里编辑」后打码一张再发",
 			async run(openDevice) {
 				const a = await openDevice();
 				const thread = await a.newThread();
@@ -1314,11 +1334,6 @@ export function redactionScenarios(): Scenario[] {
 				await type(a, "several");
 				await submit(a);
 				await delivered(a, thread, "several");
-				await a.button("打开图片 1").first().click();
-				await a.button("标注副本").click();
-				await canvas(a).waitFor();
-				await redact(a);
-				await finish(a);
 				const secret = await countOf(a, thread, "secret");
 				const plain = await countOf(a, thread, "plain");
 
@@ -1330,20 +1345,21 @@ export function redactionScenarios(): Scenario[] {
 				if (!a.touch) await row.hover();
 				await row.getByRole("button", { name: "消息操作" }).first().click();
 				await a.page.getByRole("menuitem", { name: "回到这里编辑" }).click();
-				// 哪几张不能发由服务端在保存草稿时算：存好之后刷新，看到的才是定论
-				const names = ["图片 1-annotated.png", NAME, "cat.png", "dog.png"];
-				await synced(a, thread, names);
+				await synced(a, thread, [NAME, "cat.png", "dog.png"]);
+				await open(a, NAME);
+				await a.page
+					.getByTestId("annotator-history")
+					.getByText(IN_HISTORY)
+					.waitFor();
+				await redact(a);
+				await finish(a);
+				await synced(a, thread, [COPY, "cat.png", "dog.png"]);
 				await a.page.reload();
-				await chip(a, NAME).getByText(HELD).waitFor();
-				for (const name of ["cat.png", "dog.png"]) {
-					await chip(a, name).waitFor();
-					assert(
-						!(await chip(a, name)
-							.getByText(/不发送|不会发送/)
-							.isVisible()),
-						`无关的 ${name} 被标成不发送`,
-					);
-				}
+				await chip(a, COPY).waitFor();
+				await a.page
+					.getByTestId("redacted-history")
+					.getByText(IN_HISTORY)
+					.waitFor();
 				await type(a, " edited");
 				await submit(a);
 				await delivered(a, thread, " edited");
@@ -1356,6 +1372,26 @@ export function redactionScenarios(): Scenario[] {
 					"无关的图没有都送到",
 				);
 				assert((await countOf(a, thread, "redacted")) > 0, "打码副本没有送到");
+			},
+		},
+		{
+			name: "打码：同一条里两张一样的图只遮一张，另一张也不发，看过后可以恢复",
+			async run(openDevice) {
+				const a = await openDevice();
+				const thread = await a.newThread();
+				await a.goto(`/t/${thread}`);
+				await attach(a);
+				await attach(a, "same.png");
+				await attach(a, "cat.png", false);
+				await annotate(a, NAME, redact);
+				await synced(a, thread, [COPY, "same.png", "cat.png"]);
+				const [, same = ""] = idsOf(lastDraft.get(thread) ?? "");
+				await chip(a, "same.png").getByText(HELD).waitFor();
+				await refused(a, thread, same, "内容相同的那张还能发送");
+				await type(a, "twins");
+				await submit(a);
+				await delivered(a, thread, "twins");
+				await expectReceived(a, thread, ["redacted", "plain"]);
 			},
 		},
 		{

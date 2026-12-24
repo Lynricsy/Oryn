@@ -1,5 +1,6 @@
 /**
  * 图片标注副本（T28）：在原图上裁剪、画箭头、放编号标记、打码（实色块），可撤销 / 重做，完成时扁平化成一份 PNG 副本交给调用方。
+ * 打码只在 `canRedact` 时提供（输入框里、发送之前）：别处的图已经发出或不在待发内容里，遮不住，缺省没有。
  * 原图不被修改；取消不产生任何文件。指针事件统一处理鼠标与触屏（画布 `touch-action: none`，拖动不滚动页面）。
  * `origin` 决定对话框里关于原图去向的说明：草稿里已上传的原图会被副本替换、不随消息发送；聊天里的图片只加一份副本。
  * 给了 `redactedExit`（原图在草稿里）时，画着打码的任何退出方式（取消、Esc、点遮罩、返回手势）都先询问原图怎么办。
@@ -43,8 +44,8 @@ import {
 	undoOp,
 } from "./image-annotate";
 
-/** 原图从哪来：草稿里已上传的、只在本机的，或聊天消息里的（`chatUnknown`：还不知道是哪个附件，完成时由服务端认）。 */
-export type AnnotateOrigin = "uploaded" | "local" | "chat" | "chatUnknown";
+/** 原图从哪来：草稿里已上传的、只在本机的，或聊天消息里的。 */
+export type AnnotateOrigin = "uploaded" | "local" | "chat";
 
 const TOOLS: readonly { tool: AnnotateTool; icon: IconName }[] = [
 	{ tool: "crop", icon: "frameCorners" },
@@ -57,6 +58,7 @@ const TOOLS: readonly { tool: AnnotateTool; icon: IconName }[] = [
 const MIN_DRAG = 4;
 
 export function ImageAnnotator({
+	canRedact = false,
 	notice,
 	exportable,
 	src,
@@ -81,8 +83,10 @@ export function ImageAnnotator({
 		file: File,
 		redacted: boolean,
 	) => string | undefined | Promise<string | undefined>;
-	/** 要让主人知道的事（那条排队的消息已经送达、被移走……） */
-	notice?: string;
+	/** 能打码：只有输入框里要随这次发送的图 */
+	canRedact?: boolean;
+	/** 要让主人知道的事（那条排队的消息已经送达、被移走；这张图以前发过……） */
+	notice?: ReactNode;
 	/** 聊天里的图：离开页面前先确认，放不回去时可以另存、复制 */
 	exportable?: boolean;
 	/** 有打码时退出的两种去向；不给则照常走 `onCancel`，不询问 */
@@ -97,7 +101,9 @@ export function ImageAnnotator({
 	const { t } = useTranslation();
 	const [image, setImage] = useState<LoadedImage | null>(null);
 	const [loadError, setLoadError] = useState<unknown>(null);
-	const [tool, setTool] = useState<AnnotateTool>("redact");
+	const [tool, setTool] = useState<AnnotateTool>(
+		canRedact ? "redact" : "arrow",
+	);
 	const [history, setHistory] = useState<AnnotateHistory>(EMPTY_HISTORY);
 	const [draft, setDraft] = useState<AnnotateOp | null>(null);
 	const [saving, setSaving] = useState(false);
@@ -290,7 +296,9 @@ export function ImageAnnotator({
 			}
 		>
 			<div className="flex flex-col gap-3">
-				{notice && (
+				{typeof notice !== "string" ? (
+					notice
+				) : (
 					<p
 						role="status"
 						data-testid="annotator-notice"
@@ -303,14 +311,17 @@ export function ImageAnnotator({
 					data-testid="annotator-origin"
 					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
 				>
-					{t(
-						origin === "chatUnknown"
-							? "imageAnnotator.origin.chat"
-							: `imageAnnotator.origin.${origin}`,
-					)}
-					{redacted &&
-						` ${t(origin === "chatUnknown" ? "imageAnnotator.redactedUnknownNote" : "imageAnnotator.redactedNote")}`}
+					{t(`imageAnnotator.origin.${origin}`)}
+					{redacted && ` ${t("imageAnnotator.redactedNote")}`}
 				</p>
+				{!canRedact && (
+					<p
+						data-testid="annotator-no-redact"
+						className="rounded-lg bg-inset px-3 py-2 text-fg text-xs"
+					>
+						{t("imageAnnotator.noRedact")}
+					</p>
+				)}
 				{resumes && (
 					<p className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-xs">
 						{t("imageAnnotator.resumes")}
@@ -332,18 +343,20 @@ export function ImageAnnotator({
 					aria-label={t("imageAnnotator.tools")}
 					className="flex flex-wrap items-center gap-1"
 				>
-					{TOOLS.map(({ tool: id, icon }) => (
-						<button
-							key={id}
-							type="button"
-							aria-pressed={tool === id}
-							onClick={() => setTool(id)}
-							className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors duration-150 ${tool === id ? "bg-accent text-accent-fg" : "bg-inset text-fg hover:bg-hover"}`}
-						>
-							<Icon name={icon} size={15} />
-							{t(`imageAnnotator.tool.${id}`)}
-						</button>
-					))}
+					{TOOLS.filter((x) => canRedact || x.tool !== "redact").map(
+						({ tool: id, icon }) => (
+							<button
+								key={id}
+								type="button"
+								aria-pressed={tool === id}
+								onClick={() => setTool(id)}
+								className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors duration-150 ${tool === id ? "bg-accent text-accent-fg" : "bg-inset text-fg hover:bg-hover"}`}
+							>
+								<Icon name={icon} size={15} />
+								{t(`imageAnnotator.tool.${id}`)}
+							</button>
+						),
+					)}
 				</div>
 				{/* 提示与撤销 / 重做同一行：手机宽度下工具条不折行 */}
 				<div className="flex items-center gap-1">

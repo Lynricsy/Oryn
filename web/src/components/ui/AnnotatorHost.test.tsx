@@ -94,7 +94,7 @@ function Nav() {
 	return null;
 }
 
-/** 在 A 的排队条里点开图、画一处打码。 */
+/** 在 A 的排队条里点开图、画一处箭头。 */
 async function draw() {
 	queue("s1");
 	render(
@@ -132,7 +132,7 @@ const toasts = () =>
 		.toasts.map((x) => x.text)
 		.join("|");
 
-it("画到一半被读走：画的内容还在，写明已经送达；完成后副本进草稿，提示也不说拦住了", async () => {
+it("画到一半被读走：画的内容还在，写明已经送达；完成后副本进草稿", async () => {
 	const canvas = await draw();
 	queue();
 	expect(notice()).toBe(i18n.t("imageAnnotator.fate.unknown"));
@@ -148,7 +148,8 @@ it("画到一半被读走：画的内容还在，写明已经送达；完成后�
 		expect(takeComposerFiles(A)).toHaveLength(1);
 	});
 	expect(server.derived).toHaveLength(1);
-	expect(toasts()).toContain(i18n.t("imageAnnotator.fateDone.delivered"));
+	expect(server.derived[0]?.redacted).toBe(false);
+	expect(toasts()).toContain(i18n.t("imageAnnotator.added"));
 });
 
 it("在别处移走、换了 id：画的内容还在，说法跟着变", async () => {

@@ -126,7 +126,7 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 		expect(annotateBtn()).toBeNull();
 	});
 
-	it("聊天大图：副本带着它是哪个附件；分不清时带候选与图的内容，说明不许诺全部拦住", async () => {
+	it("聊天大图：副本带着它是哪个附件；分不清时带候选与图的内容", async () => {
 		const SUM = "ab".repeat(32);
 		const annotate = async (origin: ChatImageOrigin) => {
 			const view = render(
@@ -154,7 +154,6 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 			);
 			fireEvent.pointerDown(canvas, { button: 0, clientX: 1, clientY: 1 });
 			fireEvent.pointerUp(canvas, { button: 0, clientX: 15, clientY: 8 });
-			const note = screen.getByTestId("annotator-origin").textContent;
 			fireEvent.click(
 				screen.getByRole("button", { name: i18n.t("imageAnnotator.done") }),
 			);
@@ -165,7 +164,6 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 			view.unmount();
 			const sent = server.derived.at(-1);
 			return {
-				note,
 				origin: {
 					refs: sent?.parents,
 					redacted: sent?.redacted,
@@ -177,19 +175,16 @@ describe("聊天图片查看器的标注副本（T28）", () => {
 		const known = await annotate({ id: "att_1" });
 		expect(known.origin).toEqual({
 			refs: ["att_1"],
-			redacted: true,
+			redacted: false,
 			image: SUM,
 			near: undefined,
 		});
-		expect(known.note).toContain(i18n.t("imageAnnotator.redactedNote"));
 		const unsure = await annotate({ near: ["att_1", "att_2"] });
 		expect(unsure.origin).toEqual({
 			refs: [],
-			redacted: true,
+			redacted: false,
 			image: SUM,
 			near: ["att_1", "att_2"],
 		});
-		expect(unsure.note).toContain(i18n.t("imageAnnotator.redactedUnknownNote"));
-		expect(unsure.note).not.toContain(i18n.t("imageAnnotator.redactedNote"));
 	});
 });

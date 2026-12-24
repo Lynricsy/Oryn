@@ -19,7 +19,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantFileContentUrl } from "../../api/library-queries";
-import i18n from "../../i18n";
 import {
 	type AssistantFile,
 	type Attachment,
@@ -50,10 +49,8 @@ import type {
 	ComposerRestoreOp,
 	RestoredAttachment,
 } from "../../state/composer-drafts";
-import { showToast } from "../../state/toasts";
 import {
 	fileOrigin,
-	type ImageOrigin,
 	recordDerivation,
 	registeredKey,
 	useWithheld,
@@ -96,6 +93,10 @@ export interface AttachmentItem {
 	 * 移除时只摘出、不删除（没发出去的上传服务端 24 小时后清理）。不同步出去。
 	 */
 	borrowed?: boolean;
+	/** 发送过、没成功（或不知道成没成）放回来的：内容可能已经交给 agent。 */
+	tried?: boolean;
+	/** 由来历查不清的图打码而来（见 `redaction-history.tsx`）。 */
+	untraced?: boolean;
 	/**
 	 * 同一张图打过的码它没有全部包含（T28）：不随消息发送，直到主人明确确认。由 `state/withheld.ts` 的记录算出，不存在条目上、
 	 * 不随草稿同步。
@@ -201,24 +202,6 @@ const KEY_PREFIX = Math.random().toString(36).slice(2, 8);
 const nextKey = () => `att-${KEY_PREFIX}-${++seq}`;
 /** 标注副本的条目 key：副本进附件条之前就要登记它（见输入区的 `finishAnnotation`）。 */
 export const newAttachmentKey = nextKey;
-
-/** 登记一份聊天图片的副本由哪张图而来，存好才完成（存不上时抛出）；打码副本认不准来源时告诉主人哪些还拦不住。 */
-export async function registerCopy(
-	threadId: string,
-	child: { key: string; name: string },
-	origin: ImageOrigin,
-): Promise<void> {
-	const source = await recordDerivation(threadId, child, origin);
-	if (origin.redacted && source !== "source_matched")
-		showToast({
-			tone: "err",
-			text: i18n.t(
-				source === "source_ambiguous"
-					? "imageAnnotator.sourceAmbiguous"
-					: "imageAnnotator.sourceUnmatched",
-			),
-		});
-}
 
 /** 创建本机临时缩略图地址（兼容不含 createObjectURL 的测试环境）。 */
 function makePreviewUrl(file: File): string | undefined {
@@ -414,7 +397,7 @@ export function useAttachments({
 			const origin = registeredKey(file) ? undefined : fileOrigin(file);
 			if (origin && threadId) {
 				try {
-					await registerCopy(threadId, { key, name: file.name }, origin);
+					await recordDerivation(threadId, { key, name: file.name }, origin);
 				} catch (e) {
 					if (ctl.signal.aborted) return;
 					aborts.current.delete(key);
@@ -567,7 +550,7 @@ export function useAttachments({
 			oldKey: string,
 			newKey: string,
 			file: File,
-			{ keepUpload }: { keepUpload: boolean },
+			{ keepUpload, untraced }: { keepUpload: boolean; untraced?: boolean },
 		): { refused?: string; appended?: true } => {
 			// 导出途中输入区已卸载：副本没有地方上传，原条目留在草稿里
 			if (disposed.current) return { refused: t("imageAnnotator.gone") };
@@ -603,6 +586,7 @@ export function useAttachments({
 				progress: 0,
 				previewUrl: makePreviewUrl(file),
 				source: file,
+				untraced,
 			};
 			commit((prev) =>
 				old ? prev.map((i) => (i === old ? copy : i)) : [...prev, copy],
