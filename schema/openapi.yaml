@@ -26487,6 +26487,116 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
+    KeptCommit:
+      type: object
+      required: [sha, subject]
+      properties:
+        sha: { type: string }
+        subject: { type: string }
+    KeptChange:
+      type: object
+      required: [path, status]
+      properties:
+        path: { type: string }
+        status: { type: string, enum: [added, modified, deleted] }
+        both: { type: boolean, description: 新环境里的版本也改过这个文件 }
+    KeptSkip:
+      type: object
+      required: [path, reason]
+      properties:
+        path: { type: string, description: 以 `/` 结尾的是整个目录 }
+        reason:
+          type: string
+          enum: [ignored, unreadable, lfs_missing]
+          description: '`ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针'
+    KeptRef:
+      type: object
+      required: [kind, name, sha]
+      properties:
+        kind: { type: string, enum: [branch, tag, stash, worktree] }
+        name: { type: string, description: 分支或标签的短名、stash 的说明、另一个工作树的目录名 }
+        sha: { type: string }
+    KeptLfs:
+      type: object
+      required: [oid, size]
+      properties:
+        oid: { type: string }
+        size: { type: integer, format: int64 }
+    OrbKeepRepo:
+      type: object
+      description: orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+      required: [path, tag, clean, commits, commitCount, changes, changeCount, skipped, skippedCount, refs, bases, lfs]
+      properties:
+        path: { type: string, description: 相对家目录 }
+        tag: { type: string, description: 这份内容的标识，没变化时相同 }
+        clean: { type: boolean, description: 没有需要存的内容 }
+        problem:
+          type: string
+          enum: [not_git, failed]
+          description: '`not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`'
+        detail: { type: string }
+        operation:
+          type: string
+          enum: [merge, rebase, cherry_pick, revert, am, bisect]
+          description: 进行到一半的操作。文件和提交都存，操作本身的进度不存
+        head: { type: string, description: 还没有提交时省略 }
+        branch: { type: string, description: 游离 HEAD 时省略 }
+        snapshot: { type: string, description: 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区 }
+        commits: { type: array, items: { $ref: '#/components/schemas/KeptCommit' }, description: 没推送的提交，新的在前，至多 50 条 }
+        commitCount: { type: integer }
+        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 没提交的改动，至多 200 条 }
+        changeCount: { type: integer }
+        skipped: { type: array, items: { $ref: '#/components/schemas/KeptSkip' }, description: 没有存的文件，至多 200 条 }
+        skippedCount: { type: integer }
+        refs: { type: array, items: { $ref: '#/components/schemas/KeptRef' } }
+        bases: { type: array, items: { type: string }, description: 远端已有、这份内容依赖的提交 }
+        remote: { type: string, description: origin 的地址，不含凭据 }
+        submodule: { type: boolean }
+        lfs: { type: array, items: { $ref: '#/components/schemas/KeptLfs' } }
+    OrbKeepRepoList:
+      type: object
+      required: [repos]
+      properties:
+        repos: { type: array, items: { $ref: '#/components/schemas/OrbKeepRepo' } }
+    OrbKeepPackRequest:
+      type: object
+      required: [path, want, have]
+      properties:
+        path: { type: string }
+        want: { type: array, items: { type: string } }
+        have: { type: array, items: { type: string }, description: 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing` }
+    OrbKeepRestoreMeta:
+      type: object
+      description: 'orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>`'
+      required: [id, mode, repo]
+      properties:
+        id: { type: string }
+        mode: { $ref: '#/components/schemas/KeptRestoreMode' }
+        repo: { $ref: '#/components/schemas/OrbKeepRepo' }
+    KeptRestoreMode:
+      type: string
+      enum: [auto, in_place, branch]
+      description: |
+        `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+        `branch` 不动现在的工作区，放进新分支。
+    KeptRestoreResult:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [restored, choose], description: '`choose` 时什么也没改' }
+        branch: { type: string, description: 放回之后所在的分支，或新建的分支 }
+        created: { type: array, items: { type: string }, description: 因为同名分支有别的内容而另建的分支 }
+        reason:
+          type: string
+          enum: [dirty, remote_ahead, diverged, collision]
+          description: |
+            `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+            `collision` 会盖掉没有跟踪的文件
+        inPlace: { type: boolean, description: 可以选 `in_place`：不会丢掉新环境里的内容 }
+        theirs: { type: array, items: { $ref: '#/components/schemas/KeptCommit' }, description: 新环境的分支上多出来的提交 }
+        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 存下的内容相对共同起点改了哪些文件 }
+        dirty: { type: array, items: { type: string }, description: 新环境里已有改动的文件 }
+        patch: { type: string, description: 存下的内容相对共同起点的差异；太大时省略 }
     OrbKeepFile:
       type: object
       required: [path, size, mtimeMs]

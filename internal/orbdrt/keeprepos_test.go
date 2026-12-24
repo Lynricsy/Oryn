@@ -1,0 +1,489 @@
+package orbdrt
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+// codeEnv 是一台环境：自己的家目录与 ~/workspace/repo。
+type codeEnv struct {
+	t    *testing.T
+	rt   *Runtime
+	repo string
+}
+
+func newCodeEnv(t *testing.T, origin string) *codeEnv {
+	rt := startRuntime(t, newFakeCP(t), nil)
+	home, err := filepath.EvalSymlinks(rt.home)
+	require.NoError(t, err)
+	e := &codeEnv{t: t, rt: rt, repo: filepath.Join(home, "workspace", "repo")}
+	require.NoError(t, os.MkdirAll(filepath.Dir(e.repo), 0o755))
+	if origin != "" {
+		gitIn(t, home, filepath.Dir(e.repo), "clone", "-q", origin, e.repo)
+	}
+	setWorkdir(rt, e.repo)
+	return e
+}
+
+func (e *codeEnv) git(args ...string) string { e.t.Helper(); return gitIn(e.t, e.rt.home, e.repo, args...) }
+
+func (e *codeEnv) write(rel, s string) { e.t.Helper(); writeFile(e.t, filepath.Join(e.repo, rel), s) }
+
+func (e *codeEnv) commit(rel, s string) string {
+	e.t.Helper()
+	e.write(rel, s)
+	e.git("add", "--", rel)
+	e.git("commit", "-q", "-m", "edit "+rel)
+	return e.git("rev-parse", "HEAD")
+}
+
+func (e *codeEnv) call(method, path string, body []byte) (int, []byte) {
+	e.t.Helper()
+	w := httptest.NewRecorder()
+	e.rt.localHandler().ServeHTTP(w, httptest.NewRequest(method, path, bytes.NewReader(body)))
+	return w.Code, w.Body.Bytes()
+}
+
+func (e *codeEnv) list() map[string]apigen.OrbKeepRepo {
+	e.t.Helper()
+	code, b := e.call("GET", "/keep/repos", nil)
+	require.Equal(e.t, 200, code, string(b))
+	var l apigen.OrbKeepRepoList
+	require.NoError(e.t, json.Unmarshal(b, &l))
+	out := map[string]apigen.OrbKeepRepo{}
+	for _, r := range l.Repos {
+		out[r.Path] = r
+	}
+	return out
+}
+
+// copyOf 取回一个仓库要留存的全部内容；chain 是已有的 pack 与它们的终点。
+type keptCopy struct {
+	repo  apigen.OrbKeepRepo
+	packs [][]byte
+	lfs   map[string][]byte
+}
+
+func (e *codeEnv) keep(c *keptCopy, path string) {
+	e.t.Helper()
+	k, ok := e.list()[path]
+	require.True(e.t, ok, path)
+	require.Nil(e.t, k.Problem, "%v", k.Detail)
+	have := []string{}
+	if len(c.packs) > 0 {
+		have = keepWant(c.repo)
+	}
+	req, _ := json.Marshal(apigen.OrbKeepPackRequest{Path: path, Want: keepWant(k), Have: have})
+	code, b := e.call("POST", "/keep/repos/pack", req)
+	require.Equal(e.t, 200, code, string(b))
+	c.repo, c.packs = k, append(c.packs, b)
+	for _, l := range k.Lfs {
+		code, b := e.call("GET", "/keep/repos/lfs?"+url.Values{"path": {path}, "oid": {l.Oid}}.Encode(), nil)
+		require.Equal(e.t, 200, code, string(b))
+		if c.lfs == nil {
+			c.lfs = map[string][]byte{}
+		}
+		c.lfs[l.Oid] = b
+	}
+}
+
+func (e *codeEnv) restoreCode(c *keptCopy, mode apigen.KeptRestoreMode) (int, []byte) {
+	e.t.Helper()
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	add := func(name string, data []byte) {
+		require.NoError(e.t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o600, Size: int64(len(data))}))
+		_, err := tw.Write(data)
+		require.NoError(e.t, err)
+	}
+	meta, _ := json.Marshal(apigen.OrbKeepRestoreMeta{ID: "kpr_1", Mode: mode, Repo: c.repo})
+	add("meta.json", meta)
+	for i, p := range c.packs {
+		add("pack/"+strconv.Itoa(i), p)
+	}
+	for oid, data := range c.lfs {
+		add("lfs/"+oid, data)
+	}
+	require.NoError(e.t, tw.Close())
+	return e.call("POST", "/keep/repos/restore", b.Bytes())
+}
+
+func (e *codeEnv) restore(c *keptCopy, mode apigen.KeptRestoreMode) apigen.KeptRestoreResult {
+	e.t.Helper()
+	code, b := e.restoreCode(c, mode)
+	require.Equal(e.t, http.StatusOK, code, string(b))
+	var res apigen.KeptRestoreResult
+	require.NoError(e.t, json.Unmarshal(b, &res))
+	return res
+}
+
+// state 是用户看得到的仓库状态。
+func (e *codeEnv) state() map[string]string {
+	e.t.Helper()
+	return map[string]string{
+		"status":   e.git("status", "--porcelain", "-b", "--untracked-files=all"),
+		"head":     e.git("log", "--format=%H %s", "-5"),
+		"staged":   e.git("diff", "--cached"),
+		"unstaged": e.git("diff"),
+		"branches": e.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags"),
+		"stash":    e.git("stash", "list", "--format=%H %gs"),
+	}
+}
+
+func keepOrigin(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	origin := filepath.Join(dir, "origin.git")
+	gitIn(t, dir, dir, "init", "-q", "--bare", "-b", "main", origin)
+	seed := filepath.Join(dir, "seed")
+	gitIn(t, dir, dir, "clone", "-q", origin, seed)
+	gitIn(t, dir, seed, "checkout", "-q", "-B", "main")
+	for f, s := range map[string]string{"a.txt": "a\n", "b.txt": "b\n", "gone.txt": "bye\n", ".gitignore": ".env\nnode_modules/\n"} {
+		writeFile(t, filepath.Join(seed, f), s)
+	}
+	gitIn(t, dir, seed, "add", ".")
+	gitIn(t, dir, seed, "commit", "-q", "-m", "seed")
+	gitIn(t, dir, seed, "push", "-q", "origin", "main")
+	return origin
+}
+
+// 提交、暂存、改动、未跟踪、删除、stash、另外的分支与标签、另一个工作树，分几轮增量取走，在新克隆里原样放回；取的时候原仓库
+// 一点不变，也不跑钩子。
+func TestKeepReposRoundTrip(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	k := a.list()["workspace/repo"]
+	assert.True(t, k.Clean, "刚克隆的没有要存的：%+v", k)
+
+	a.git("checkout", "-q", "-b", "feat")
+	a.commit("a.txt", "a1\n")
+	a.write("b.txt", "stash me\n")
+	a.git("stash", "push", "-q", "-m", "first")
+	a.write("b.txt", "stash me too\n")
+	a.git("stash", "push", "-q", "-m", "second")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	assert.Equal(t, 1, c.repo.CommitCount)
+
+	a.git("branch", "side", "main")
+	a.git("checkout", "-q", "side")
+	a.commit("side.txt", "side\n")
+	a.git("tag", "v-local")
+	a.git("checkout", "-q", "feat")
+	a.commit("a.txt", "a2\n")
+	a.write("b.txt", "staged\n")
+	a.git("add", "b.txt")
+	a.write("b.txt", "staged then edited\n")
+	a.write("新文件 1.txt", "untracked\n")
+	a.write(".env", "SECRET=1\n")
+	a.write("node_modules/x/index.js", "x")
+	require.NoError(t, os.Remove(filepath.Join(a.repo, "gone.txt")))
+	tree := filepath.Join(filepath.Dir(a.repo), "other-tree")
+	a.git("worktree", "add", "-q", "--detach", tree, "main")
+	writeFile(t, filepath.Join(tree, "wt.txt"), "in worktree\n")
+
+	ran := filepath.Join(a.rt.home, "hook-ran")
+	for _, h := range []string{"post-index-change", "reference-transaction", "pre-commit", "post-commit", "post-checkout"} {
+		p := filepath.Join(a.repo, ".git", "hooks", h)
+		writeFile(t, p, "#!/bin/sh\necho "+h+" >> "+ran+"\n")
+		require.NoError(t, os.Chmod(p, 0o755))
+	}
+	index, err := os.ReadFile(filepath.Join(a.repo, ".git", "index"))
+	require.NoError(t, err)
+	first := c.packs[0]
+	a.keep(&c, "workspace/repo")
+	assert.NoFileExists(t, ran)
+	after, err := os.ReadFile(filepath.Join(a.repo, ".git", "index"))
+	require.NoError(t, err)
+	assert.Equal(t, index, after, "暂存区没动")
+	assert.NotEqual(t, first, c.packs[1])
+	assert.Equal(t, c.repo.Tag, a.list()["workspace/repo"].Tag, "没变化时标识相同")
+	assert.Contains(t, c.repo.Skipped, apigen.KeptSkip{Path: ".env", Reason: apigen.KeptSkipReasonIgnored})
+	assert.Contains(t, c.repo.Skipped, apigen.KeptSkip{Path: "node_modules/", Reason: apigen.KeptSkipReasonIgnored})
+	for _, h := range []string{"post-index-change", "reference-transaction"} {
+		require.NoError(t, os.Remove(filepath.Join(a.repo, ".git", "hooks", h)))
+	}
+
+	b := newCodeEnv(t, origin)
+	res := b.restore(&c, apigen.KeptRestoreModeAuto)
+	require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State, "%+v", res)
+	assert.Equal(t, "feat", *res.Branch)
+	assert.Equal(t, []string{"restored/worktree-other-tree"}, res.Created)
+	assert.Equal(t, "in worktree", b.git("show", "restored/worktree-other-tree:wt.txt"))
+	b.git("branch", "-D", "restored/worktree-other-tree")
+	assert.Equal(t, a.state(), b.state())
+	assert.NoFileExists(t, filepath.Join(b.repo, ".env"))
+
+	// 应答没送到、再来一次：不重复放回
+	b.write("a.txt", "agent went on\n")
+	res = b.restore(&c, apigen.KeptRestoreModeAuto)
+	assert.Equal(t, apigen.KeptRestoreResultStateRestored, res.State)
+	got, err := os.ReadFile(filepath.Join(b.repo, "a.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "agent went on\n", string(got))
+}
+
+// 远端有新提交、或新环境里已有改动：什么也不改，说明两边差异；主人可以照原样放回，或放进新分支。
+func TestKeepRestoreConflicts(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	head := a.git("rev-parse", "HEAD")
+	a.write("a.txt", "mine\n")
+	a.write("new.txt", "new\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+
+	other := newCodeEnv(t, origin)
+	other.commit("a.txt", "theirs\n")
+	other.git("push", "-q", "origin", "main")
+
+	t.Run("远端有新提交", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		before := b.state()
+		res := b.restore(&c, apigen.KeptRestoreModeAuto)
+		require.Equal(t, apigen.KeptRestoreResultStateChoose, res.State)
+		assert.Equal(t, apigen.RemoteAhead, *res.Reason)
+		assert.True(t, *res.InPlace)
+		require.Len(t, res.Theirs, 1)
+		assert.Equal(t, "edit a.txt", res.Theirs[0].Subject)
+		assert.Equal(t, []apigen.KeptChange{
+			{Path: "a.txt", Status: apigen.KeptChangeStatusModified, Both: new(true)},
+			{Path: "new.txt", Status: apigen.KeptChangeStatusAdded},
+		}, res.Changes)
+		assert.Contains(t, *res.Patch, "+mine")
+		assert.Equal(t, before, b.state())
+
+		res = b.restore(&c, apigen.KeptRestoreModeInPlace)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State)
+		assert.Equal(t, head, b.git("rev-parse", "HEAD"))
+		assert.Equal(t, "## main...origin/main [behind 1]\n M a.txt\n?? new.txt", b.git("status", "--porcelain", "-b"))
+	})
+	t.Run("放进新分支", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		b.write("a.txt", "agent is editing\n")
+		before := b.git("status", "--porcelain", "-b")
+		res := b.restore(&c, apigen.KeptRestoreModeAuto)
+		assert.Equal(t, apigen.Dirty, *res.Reason)
+		assert.Equal(t, []string{"a.txt"}, res.Dirty)
+		assert.False(t, *res.InPlace)
+		res = b.restore(&c, apigen.KeptRestoreModeInPlace)
+		assert.Equal(t, apigen.KeptRestoreResultStateChoose, res.State, "不能盖掉新环境里的改动")
+		res = b.restore(&c, apigen.KeptRestoreModeBranch)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State)
+		assert.Equal(t, "restored/main", *res.Branch)
+		assert.Equal(t, before, b.git("status", "--porcelain", "-b"))
+		assert.Equal(t, "mine", b.git("show", "restored/main:a.txt"))
+		assert.Equal(t, "new", b.git("show", "restored/main:new.txt"))
+	})
+	t.Run("会盖掉忽略的文件", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		b.git("reset", "-q", "--hard", head)
+		writeFile(t, filepath.Join(b.repo, ".git", "info", "exclude"), "new.txt\n")
+		b.write("new.txt", "setup made this\n")
+		res := b.restore(&c, apigen.KeptRestoreModeAuto)
+		require.Equal(t, apigen.KeptRestoreResultStateChoose, res.State, "%+v", res)
+		assert.Equal(t, apigen.Collision, *res.Reason)
+		got, _ := os.ReadFile(filepath.Join(b.repo, "new.txt"))
+		assert.Equal(t, "setup made this\n", string(got))
+		assert.Equal(t, "a", b.git("show", "HEAD:a.txt"))
+		assert.Empty(t, b.git("status", "--porcelain"))
+	})
+}
+
+// 空仓库、没有远端、游离 HEAD、合并到一半、读不了的文件、不是 git 仓库。
+func TestKeepReposUnusual(t *testing.T) {
+	t.Run("空仓库", func(t *testing.T) {
+		dir := t.TempDir()
+		origin := filepath.Join(dir, "o.git")
+		gitIn(t, dir, dir, "init", "-q", "--bare", "-b", "main", origin)
+		a := newCodeEnv(t, origin)
+		assert.True(t, a.list()["workspace/repo"].Clean)
+		a.write("first.txt", "1\n")
+		a.git("add", "first.txt")
+		a.write("second.txt", "2\n")
+		var c keptCopy
+		a.keep(&c, "workspace/repo")
+		b := newCodeEnv(t, origin)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+		assert.Equal(t, a.git("status", "--porcelain"), b.git("status", "--porcelain"))
+	})
+	t.Run("没有远端", func(t *testing.T) {
+		a := newCodeEnv(t, "")
+		require.NoError(t, os.MkdirAll(a.repo, 0o755))
+		a.git("init", "-q", "-b", "main")
+		a.commit("a.txt", "only here\n")
+		a.write("wip.txt", "wip\n")
+		var c keptCopy
+		a.keep(&c, "workspace/repo")
+		b := newCodeEnv(t, "")
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+		assert.Equal(t, a.state(), b.state())
+	})
+	t.Run("游离 HEAD", func(t *testing.T) {
+		origin := keepOrigin(t)
+		a := newCodeEnv(t, origin)
+		a.git("checkout", "-q", "--detach")
+		sha := a.commit("a.txt", "detached\n")
+		var c keptCopy
+		a.keep(&c, "workspace/repo")
+		b := newCodeEnv(t, origin)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+		assert.Equal(t, sha, b.git("rev-parse", "HEAD"))
+		assert.Equal(t, "HEAD", b.git("rev-parse", "--abbrev-ref", "HEAD"))
+	})
+	t.Run("合并到一半", func(t *testing.T) {
+		origin := keepOrigin(t)
+		a := newCodeEnv(t, origin)
+		a.git("checkout", "-q", "-b", "x")
+		a.commit("a.txt", "x\n")
+		a.git("checkout", "-q", "main")
+		a.commit("a.txt", "y\n")
+		cmd := exec.Command("git", "-C", a.repo, "merge", "x")
+		cmd.Env = append(os.Environ(), "HOME="+a.rt.home, "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@e", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@e")
+		require.Error(t, cmd.Run())
+		var c keptCopy
+		a.keep(&c, "workspace/repo")
+		require.NotNil(t, c.repo.Operation)
+		assert.Equal(t, apigen.Merge, *c.repo.Operation)
+		b := newCodeEnv(t, origin)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+		got, _ := os.ReadFile(filepath.Join(b.repo, "a.txt"))
+		assert.Contains(t, string(got), "<<<<<<<")
+		assert.Equal(t, a.git("rev-parse", "x"), b.git("rev-parse", "x"))
+	})
+	t.Run("读不了的文件", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root 什么都读得了")
+		}
+		a := newCodeEnv(t, keepOrigin(t))
+		a.write("locked.txt", "x")
+		a.write("fine.txt", "y")
+		a.git("init", "-q", "empty-nested")
+		require.NoError(t, os.Chmod(filepath.Join(a.repo, "locked.txt"), 0))
+		k := a.list()["workspace/repo"]
+		require.Nil(t, k.Problem, "%v", k.Detail)
+		assert.Contains(t, k.Skipped, apigen.KeptSkip{Path: "locked.txt", Reason: apigen.KeptSkipReasonUnreadable})
+		assert.Equal(t, []apigen.KeptChange{{Path: "fine.txt", Status: apigen.KeptChangeStatusAdded}}, k.Changes)
+	})
+	t.Run("不是 git 仓库", func(t *testing.T) {
+		a := newCodeEnv(t, "")
+		a.write("notes.txt", "x")
+		l := a.list()
+		require.NotNil(t, l["workspace/repo"].Problem)
+		assert.Equal(t, apigen.OrbKeepRepoProblemNotGit, *l["workspace/repo"].Problem)
+	})
+}
+
+// 子模块与没登记的嵌套仓库各自存、各自放回。
+func TestKeepReposNested(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "protocol.file.allow")
+	t.Setenv("GIT_CONFIG_VALUE_0", "always")
+	lib, origin := keepOrigin(t), keepOrigin(t)
+	seed := newCodeEnv(t, origin)
+	seed.git("submodule", "--quiet", "add", lib, "lib")
+	seed.git("commit", "-q", "-m", "add lib")
+	seed.git("push", "-q", "origin", "main")
+
+	a := newCodeEnv(t, origin)
+	a.git("submodule", "--quiet", "update", "--init")
+	sub := &codeEnv{t: t, rt: a.rt, repo: filepath.Join(a.repo, "lib")}
+	sub.git("checkout", "-q", "main")
+	sha := sub.commit("a.txt", "in submodule\n")
+	nested := &codeEnv{t: t, rt: a.rt, repo: filepath.Join(a.repo, "vendor", "tool")}
+	require.NoError(t, os.MkdirAll(nested.repo, 0o755))
+	nested.git("init", "-q", "-b", "main")
+	nested.commit("tool.txt", "nested\n")
+	l := a.list()
+	require.Len(t, l, 3)
+	assert.True(t, *l["workspace/repo/lib"].Submodule)
+	assert.Nil(t, l["workspace/repo/vendor/tool"].Submodule)
+
+	b := newCodeEnv(t, origin)
+	for _, p := range []string{"workspace/repo", "workspace/repo/lib", "workspace/repo/vendor/tool"} {
+		var c keptCopy
+		a.keep(&c, p)
+		if p == "workspace/repo/lib" { // runtime 的 git 不带测试进程的协议放行
+			gitIn(t, b.rt.home, b.repo, "submodule", "--quiet", "update", "--init")
+		}
+		res := b.restore(&c, apigen.KeptRestoreModeAuto)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State, "%s: %+v", p, res)
+	}
+	assert.Equal(t, sha, gitIn(t, b.rt.home, filepath.Join(b.repo, "lib"), "rev-parse", "HEAD"))
+	got, err := os.ReadFile(filepath.Join(b.repo, "vendor", "tool", "tool.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "nested\n", string(got))
+}
+
+// LFS 文件的本体不在 git 对象里：另外存，放回之后是原来的内容而不是指针。
+func TestKeepReposLfs(t *testing.T) {
+	if exec.Command("git", "lfs", "version").Run() != nil {
+		t.Skip("没有 git-lfs")
+	}
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	b := newCodeEnv(t, origin)
+	for _, e := range []*codeEnv{a, b} {
+		e.git("lfs", "install", "--local", "--skip-repo")
+	}
+	body := strings.Repeat("big ", 50<<10)
+	a.write(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n")
+	a.git("add", ".gitattributes")
+	a.commit("model.bin", body)
+	a.write("wip.bin", body+"wip")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	require.Len(t, c.lfs, 2)
+	assert.Less(t, len(c.packs[0]), 4<<10)
+	require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+	for f, want := range map[string]string{"model.bin": body, "wip.bin": body + "wip"} {
+		got, err := os.ReadFile(filepath.Join(b.repo, f))
+		require.NoError(t, err)
+		assert.True(t, string(got) == want, f)
+	}
+}
+
+// 远端改写了历史、留存依赖的提交已经取不到：明说，不留半个仓库。
+func TestKeepRestoreBaseMissing(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	a.write("a.txt", "mine\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	b := newCodeEnv(t, keepOriginWith(t, "unrelated"))
+	before := b.state()
+	code, body := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Contains(t, string(body), "keep_base_missing")
+	assert.Equal(t, before, b.state())
+}
+
+func keepOriginWith(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	origin := filepath.Join(dir, "o.git")
+	gitIn(t, dir, dir, "init", "-q", "--bare", "-b", "main", origin)
+	seed := filepath.Join(dir, "seed")
+	gitIn(t, dir, dir, "clone", "-q", origin, seed)
+	gitIn(t, dir, seed, "checkout", "-q", "-B", "main")
+	writeFile(t, filepath.Join(seed, "z.txt"), content)
+	gitIn(t, dir, seed, "add", ".")
+	gitIn(t, dir, seed, "commit", "-q", "-m", content)
+	gitIn(t, dir, seed, "push", "-q", "origin", "main")
+	return origin
+}

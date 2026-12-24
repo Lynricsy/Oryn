@@ -69,7 +69,8 @@ var syncCommitEnv = map[string]string{
 
 // gitLongCmd 构造 sync 用的 git 命令：独立进程组（取消时连同 pack-objects 等后代一起杀）、追加环境变量。
 func (r *Runtime) gitLongCmd(ctx context.Context, dir string, env map[string]string, args ...string) *exec.Cmd {
-	full := append([]string{"-C", dir, "-c", "core.quotepath=off", "-c", "color.ui=false"}, args...)
+	full := append([]string{"-C", dir, "-c", "core.quotepath=off", "-c", "color.ui=false",
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.splitIndex=false"}, args...)
 	cmd := r.bins.groupCommand(ctx, gitWaitDelay, "git", full...)
 	e := r.baseEnv()
 	e["GIT_OPTIONAL_LOCKS"] = "0"

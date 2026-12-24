@@ -2858,6 +2858,135 @@ func (e JobState) Valid() bool {
 	}
 }
 
+// Defines values for KeptChangeStatus.
+const (
+	KeptChangeStatusAdded    KeptChangeStatus = "added"
+	KeptChangeStatusDeleted  KeptChangeStatus = "deleted"
+	KeptChangeStatusModified KeptChangeStatus = "modified"
+)
+
+// Valid indicates whether the value is a known member of the KeptChangeStatus enum.
+func (e KeptChangeStatus) Valid() bool {
+	switch e {
+	case KeptChangeStatusAdded:
+		return true
+	case KeptChangeStatusDeleted:
+		return true
+	case KeptChangeStatusModified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRefKind.
+const (
+	KeptRefKindBranch   KeptRefKind = "branch"
+	KeptRefKindStash    KeptRefKind = "stash"
+	KeptRefKindTag      KeptRefKind = "tag"
+	KeptRefKindWorktree KeptRefKind = "worktree"
+)
+
+// Valid indicates whether the value is a known member of the KeptRefKind enum.
+func (e KeptRefKind) Valid() bool {
+	switch e {
+	case KeptRefKindBranch:
+		return true
+	case KeptRefKindStash:
+		return true
+	case KeptRefKindTag:
+		return true
+	case KeptRefKindWorktree:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreMode.
+const (
+	KeptRestoreModeAuto    KeptRestoreMode = "auto"
+	KeptRestoreModeBranch  KeptRestoreMode = "branch"
+	KeptRestoreModeInPlace KeptRestoreMode = "in_place"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreMode enum.
+func (e KeptRestoreMode) Valid() bool {
+	switch e {
+	case KeptRestoreModeAuto:
+		return true
+	case KeptRestoreModeBranch:
+		return true
+	case KeptRestoreModeInPlace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreResultReason.
+const (
+	Collision   KeptRestoreResultReason = "collision"
+	Dirty       KeptRestoreResultReason = "dirty"
+	Diverged    KeptRestoreResultReason = "diverged"
+	RemoteAhead KeptRestoreResultReason = "remote_ahead"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreResultReason enum.
+func (e KeptRestoreResultReason) Valid() bool {
+	switch e {
+	case Collision:
+		return true
+	case Dirty:
+		return true
+	case Diverged:
+		return true
+	case RemoteAhead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptRestoreResultState.
+const (
+	KeptRestoreResultStateChoose   KeptRestoreResultState = "choose"
+	KeptRestoreResultStateRestored KeptRestoreResultState = "restored"
+)
+
+// Valid indicates whether the value is a known member of the KeptRestoreResultState enum.
+func (e KeptRestoreResultState) Valid() bool {
+	switch e {
+	case KeptRestoreResultStateChoose:
+		return true
+	case KeptRestoreResultStateRestored:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeptSkipReason.
+const (
+	KeptSkipReasonIgnored    KeptSkipReason = "ignored"
+	KeptSkipReasonLfsMissing KeptSkipReason = "lfs_missing"
+	KeptSkipReasonUnreadable KeptSkipReason = "unreadable"
+)
+
+// Valid indicates whether the value is a known member of the KeptSkipReason enum.
+func (e KeptSkipReason) Valid() bool {
+	switch e {
+	case KeptSkipReasonIgnored:
+		return true
+	case KeptSkipReasonLfsMissing:
+		return true
+	case KeptSkipReasonUnreadable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LanguageCode.
 const (
 	En   LanguageCode = "en"
@@ -4295,6 +4424,54 @@ func (e OrbGroupBy) Valid() bool {
 	}
 }
 
+// Defines values for OrbKeepRepoOperation.
+const (
+	Am         OrbKeepRepoOperation = "am"
+	Bisect     OrbKeepRepoOperation = "bisect"
+	CherryPick OrbKeepRepoOperation = "cherry_pick"
+	Merge      OrbKeepRepoOperation = "merge"
+	Rebase     OrbKeepRepoOperation = "rebase"
+	Revert     OrbKeepRepoOperation = "revert"
+)
+
+// Valid indicates whether the value is a known member of the OrbKeepRepoOperation enum.
+func (e OrbKeepRepoOperation) Valid() bool {
+	switch e {
+	case Am:
+		return true
+	case Bisect:
+		return true
+	case CherryPick:
+		return true
+	case Merge:
+		return true
+	case Rebase:
+		return true
+	case Revert:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbKeepRepoProblem.
+const (
+	OrbKeepRepoProblemFailed OrbKeepRepoProblem = "failed"
+	OrbKeepRepoProblemNotGit OrbKeepRepoProblem = "not_git"
+)
+
+// Valid indicates whether the value is a known member of the OrbKeepRepoProblem enum.
+func (e OrbKeepRepoProblem) Valid() bool {
+	switch e {
+	case OrbKeepRepoProblemFailed:
+		return true
+	case OrbKeepRepoProblemNotGit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbKind.
 const (
 	OrbKindOrb    OrbKind = "orb"
@@ -5230,25 +5407,25 @@ func (e ProjectRepoErrorCode) Valid() bool {
 
 // Defines values for ProjectRepoLfsError.
 const (
-	LfsAuthFailed  ProjectRepoLfsError = "lfs_auth_failed"
-	LfsCorrupt     ProjectRepoLfsError = "lfs_corrupt"
-	LfsMissing     ProjectRepoLfsError = "lfs_missing"
-	LfsNoSpace     ProjectRepoLfsError = "lfs_no_space"
-	LfsUnreachable ProjectRepoLfsError = "lfs_unreachable"
+	ProjectRepoLfsErrorLfsAuthFailed  ProjectRepoLfsError = "lfs_auth_failed"
+	ProjectRepoLfsErrorLfsCorrupt     ProjectRepoLfsError = "lfs_corrupt"
+	ProjectRepoLfsErrorLfsMissing     ProjectRepoLfsError = "lfs_missing"
+	ProjectRepoLfsErrorLfsNoSpace     ProjectRepoLfsError = "lfs_no_space"
+	ProjectRepoLfsErrorLfsUnreachable ProjectRepoLfsError = "lfs_unreachable"
 )
 
 // Valid indicates whether the value is a known member of the ProjectRepoLfsError enum.
 func (e ProjectRepoLfsError) Valid() bool {
 	switch e {
-	case LfsAuthFailed:
+	case ProjectRepoLfsErrorLfsAuthFailed:
 		return true
-	case LfsCorrupt:
+	case ProjectRepoLfsErrorLfsCorrupt:
 		return true
-	case LfsMissing:
+	case ProjectRepoLfsErrorLfsMissing:
 		return true
-	case LfsNoSpace:
+	case ProjectRepoLfsErrorLfsNoSpace:
 		return true
-	case LfsUnreachable:
+	case ProjectRepoLfsErrorLfsUnreachable:
 		return true
 	default:
 		return false
@@ -14184,6 +14361,95 @@ type KeptBtwHistory struct {
 	Records []map[string]interface{} `json:"records"`
 }
 
+// KeptChange defines model for KeptChange.
+type KeptChange struct {
+	// Both 新环境里的版本也改过这个文件
+	Both   *bool            `json:"both,omitempty"`
+	Path   string           `json:"path"`
+	Status KeptChangeStatus `json:"status"`
+}
+
+// KeptChangeStatus defines model for KeptChange.Status.
+type KeptChangeStatus string
+
+// KeptCommit defines model for KeptCommit.
+type KeptCommit struct {
+	Sha     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// KeptLfs defines model for KeptLfs.
+type KeptLfs struct {
+	Oid  string `json:"oid"`
+	Size int64  `json:"size"`
+}
+
+// KeptRef defines model for KeptRef.
+type KeptRef struct {
+	Kind KeptRefKind `json:"kind"`
+
+	// Name 分支或标签的短名、stash 的说明、另一个工作树的目录名
+	Name string `json:"name"`
+	Sha  string `json:"sha"`
+}
+
+// KeptRefKind defines model for KeptRef.Kind.
+type KeptRefKind string
+
+// KeptRestoreMode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+// `branch` 不动现在的工作区，放进新分支。
+type KeptRestoreMode string
+
+// KeptRestoreResult defines model for KeptRestoreResult.
+type KeptRestoreResult struct {
+	// Branch 放回之后所在的分支，或新建的分支
+	Branch *string `json:"branch,omitempty"`
+
+	// Changes 存下的内容相对共同起点改了哪些文件
+	Changes []KeptChange `json:"changes,omitempty"`
+
+	// Created 因为同名分支有别的内容而另建的分支
+	Created []string `json:"created,omitempty"`
+
+	// Dirty 新环境里已有改动的文件
+	Dirty []string `json:"dirty,omitempty"`
+
+	// InPlace 可以选 `in_place`：不会丢掉新环境里的内容
+	InPlace *bool `json:"inPlace,omitempty"`
+
+	// Patch 存下的内容相对共同起点的差异；太大时省略
+	Patch *string `json:"patch,omitempty"`
+
+	// Reason `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+	// `collision` 会盖掉没有跟踪的文件
+	Reason *KeptRestoreResultReason `json:"reason,omitempty"`
+
+	// State `choose` 时什么也没改
+	State KeptRestoreResultState `json:"state"`
+
+	// Theirs 新环境的分支上多出来的提交
+	Theirs []KeptCommit `json:"theirs,omitempty"`
+}
+
+// KeptRestoreResultReason `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+// `collision` 会盖掉没有跟踪的文件
+type KeptRestoreResultReason string
+
+// KeptRestoreResultState `choose` 时什么也没改
+type KeptRestoreResultState string
+
+// KeptSkip defines model for KeptSkip.
+type KeptSkip struct {
+	// Path 以 `/` 结尾的是整个目录
+	Path string `json:"path"`
+
+	// Reason `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+	Reason KeptSkipReason `json:"reason"`
+}
+
+// KeptSkipReason `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+type KeptSkipReason string
+
 // LanguageCode 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 type LanguageCode string
 
@@ -17890,6 +18156,86 @@ type OrbKeepFile struct {
 // OrbKeepFileList orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`）
 type OrbKeepFileList struct {
 	Files []OrbKeepFile `json:"files"`
+}
+
+// OrbKeepPackRequest defines model for OrbKeepPackRequest.
+type OrbKeepPackRequest struct {
+	// Have 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing`
+	Have []string `json:"have"`
+	Path string   `json:"path"`
+	Want []string `json:"want"`
+}
+
+// OrbKeepRepo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+type OrbKeepRepo struct {
+	// Bases 远端已有、这份内容依赖的提交
+	Bases []string `json:"bases"`
+
+	// Branch 游离 HEAD 时省略
+	Branch      *string `json:"branch,omitempty"`
+	ChangeCount int     `json:"changeCount"`
+
+	// Changes 没提交的改动，至多 200 条
+	Changes []KeptChange `json:"changes"`
+
+	// Clean 没有需要存的内容
+	Clean       bool `json:"clean"`
+	CommitCount int  `json:"commitCount"`
+
+	// Commits 没推送的提交，新的在前，至多 50 条
+	Commits []KeptCommit `json:"commits"`
+	Detail  *string      `json:"detail,omitempty"`
+
+	// Head 还没有提交时省略
+	Head *string   `json:"head,omitempty"`
+	Lfs  []KeptLfs `json:"lfs"`
+
+	// Operation 进行到一半的操作。文件和提交都存，操作本身的进度不存
+	Operation *OrbKeepRepoOperation `json:"operation,omitempty"`
+
+	// Path 相对家目录
+	Path string `json:"path"`
+
+	// Problem `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+	Problem *OrbKeepRepoProblem `json:"problem,omitempty"`
+	Refs    []KeptRef           `json:"refs"`
+
+	// Remote origin 的地址，不含凭据
+	Remote *string `json:"remote,omitempty"`
+
+	// Skipped 没有存的文件，至多 200 条
+	Skipped      []KeptSkip `json:"skipped"`
+	SkippedCount int        `json:"skippedCount"`
+
+	// Snapshot 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区
+	Snapshot  *string `json:"snapshot,omitempty"`
+	Submodule *bool   `json:"submodule,omitempty"`
+
+	// Tag 这份内容的标识，没变化时相同
+	Tag string `json:"tag"`
+}
+
+// OrbKeepRepoOperation 进行到一半的操作。文件和提交都存，操作本身的进度不存
+type OrbKeepRepoOperation string
+
+// OrbKeepRepoProblem `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+type OrbKeepRepoProblem string
+
+// OrbKeepRepoList defines model for OrbKeepRepoList.
+type OrbKeepRepoList struct {
+	Repos []OrbKeepRepo `json:"repos"`
+}
+
+// OrbKeepRestoreMeta orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>`
+type OrbKeepRestoreMeta struct {
+	ID string `json:"id"`
+
+	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+	// `branch` 不动现在的工作区，放进新分支。
+	Mode KeptRestoreMode `json:"mode"`
+
+	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
+	Repo OrbKeepRepo `json:"repo"`
 }
 
 // OrbKept defines model for OrbKept.

@@ -20673,6 +20673,128 @@ export interface components {
              */
             force: boolean;
         };
+        KeptCommit: {
+            sha: string;
+            subject: string;
+        };
+        KeptChange: {
+            path: string;
+            /** @enum {string} */
+            status: "added" | "modified" | "deleted";
+            /** @description 新环境里的版本也改过这个文件 */
+            both?: boolean;
+        };
+        KeptSkip: {
+            /** @description 以 `/` 结尾的是整个目录 */
+            path: string;
+            /**
+             * @description `ignored` 按 .gitignore 不存；`unreadable` 没有权限读；`lfs_missing` 本机没有这个 LFS 文件的内容，只存了指针
+             * @enum {string}
+             */
+            reason: "ignored" | "unreadable" | "lfs_missing";
+        };
+        KeptRef: {
+            /** @enum {string} */
+            kind: "branch" | "tag" | "stash" | "worktree";
+            /** @description 分支或标签的短名、stash 的说明、另一个工作树的目录名 */
+            name: string;
+            sha: string;
+        };
+        KeptLfs: {
+            oid: string;
+            /** Format: int64 */
+            size: number;
+        };
+        /** @description orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`） */
+        OrbKeepRepo: {
+            /** @description 相对家目录 */
+            path: string;
+            /** @description 这份内容的标识，没变化时相同 */
+            tag: string;
+            /** @description 没有需要存的内容 */
+            clean: boolean;
+            /**
+             * @description `not_git` 工作目录不是 git 仓库，里面的文件没有存；`failed` 读取失败，见 `detail`
+             * @enum {string}
+             */
+            problem?: "not_git" | "failed";
+            detail?: string;
+            /**
+             * @description 进行到一半的操作。文件和提交都存，操作本身的进度不存
+             * @enum {string}
+             */
+            operation?: "merge" | "rebase" | "cherry_pick" | "revert" | "am" | "bisect";
+            /** @description 还没有提交时省略 */
+            head?: string;
+            /** @description 游离 HEAD 时省略 */
+            branch?: string;
+            /** @description 工作区内容的提交：第一个父提交是 HEAD，第二个是暂存区 */
+            snapshot?: string;
+            /** @description 没推送的提交，新的在前，至多 50 条 */
+            commits: components["schemas"]["KeptCommit"][];
+            commitCount: number;
+            /** @description 没提交的改动，至多 200 条 */
+            changes: components["schemas"]["KeptChange"][];
+            changeCount: number;
+            /** @description 没有存的文件，至多 200 条 */
+            skipped: components["schemas"]["KeptSkip"][];
+            skippedCount: number;
+            refs: components["schemas"]["KeptRef"][];
+            /** @description 远端已有、这份内容依赖的提交 */
+            bases: string[];
+            /** @description origin 的地址，不含凭据 */
+            remote?: string;
+            submodule?: boolean;
+            lfs: components["schemas"]["KeptLfs"][];
+        };
+        OrbKeepRepoList: {
+            repos: components["schemas"]["OrbKeepRepo"][];
+        };
+        OrbKeepPackRequest: {
+            path: string;
+            want: string[];
+            /** @description 控制面已经存下的提交；不在仓库里时回 409 `keep_have_missing` */
+            have: string[];
+        };
+        /** @description orbd `POST /keep/repos/restore` 请求体（tar）的第一项 `meta.json`；其后是 `pack/<n>` 与 `lfs/<oid>` */
+        OrbKeepRestoreMeta: {
+            id: string;
+            mode: components["schemas"]["KeptRestoreMode"];
+            repo: components["schemas"]["OrbKeepRepo"];
+        };
+        /**
+         * @description `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
+         *     `branch` 不动现在的工作区，放进新分支。
+         * @enum {string}
+         */
+        KeptRestoreMode: "auto" | "in_place" | "branch";
+        KeptRestoreResult: {
+            /**
+             * @description `choose` 时什么也没改
+             * @enum {string}
+             */
+            state: "restored" | "choose";
+            /** @description 放回之后所在的分支，或新建的分支 */
+            branch?: string;
+            /** @description 因为同名分支有别的内容而另建的分支 */
+            created?: string[];
+            /**
+             * @description `dirty` 新环境的工作区已有改动；`remote_ahead` 这个分支在远端有新提交；`diverged` 两边都有新提交；
+             *     `collision` 会盖掉没有跟踪的文件
+             * @enum {string}
+             */
+            reason?: "dirty" | "remote_ahead" | "diverged" | "collision";
+            /** @description 可以选 `in_place`：不会丢掉新环境里的内容 */
+            inPlace?: boolean;
+            /** @description 新环境的分支上多出来的提交 */
+            theirs?: components["schemas"]["KeptCommit"][];
+            /** @description 存下的内容相对共同起点改了哪些文件 */
+            changes?: components["schemas"]["KeptChange"][];
+            /** @description 新环境里已有改动的文件 */
+            dirty?: string[];
+            /** @description 存下的内容相对共同起点的差异；太大时省略 */
+            patch?: string;
+        };
         OrbKeepFile: {
             /** @description 相对线程会话目录 */
             path: string;
