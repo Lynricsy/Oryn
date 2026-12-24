@@ -15,14 +15,28 @@ export const LOG_TAIL_LINES = 80;
 const LOG_TAIL_MAX_CHARS = 16_000;
 
 export type EnvBanner =
-	| { kind: "orb_failed"; key: string; reason: string }
-	| { kind: "agent_failed"; key: string; reason: string }
+	| ({ kind: "orb_failed" | "agent_failed"; key: string } & FailureReason)
 	| { kind: "restore_failed"; key: string; workspace: ThreadWorkspace }
 	| { kind: "workspace_saved"; key: string; workspace: ThreadWorkspace }
 	| { kind: "run_failed"; key: string; run: SetupRun }
 	| { kind: "reclaim_soon"; key: string; reclaimAt: number }
 	| { kind: "slow_setup"; key: string; run: SetupRun }
 	| { kind: "missing_config"; key: string; run: SetupRun };
+
+/** 失败原因：原文，以及后端认得出时的归类与抽出的参数（镜像名、目录、退出码）。 */
+export interface FailureReason {
+	reason: string;
+	cause?: Schemas["ThreadError"]["cause"];
+	detail?: string;
+}
+
+/** orb 或 agent 没能启动：不会自己恢复，要点提示条里的「重试」。 */
+export function startFailed(
+	thread: Pick<Thread, "error"> | null | undefined,
+): boolean {
+	const kind = thread?.error?.kind;
+	return kind === "orb_failed" || kind === "agent_failed";
+}
 
 /** 线程级失败（orb 或 agent 没能启动）：带原因与重试，不可关闭。 */
 export type FailureBanner = Extract<
@@ -89,13 +103,26 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 	const error = thread?.error;
 	if (error?.kind === "orb_failed" || orb?.state === "failed") {
 		// 线程的 agent_failed 原因说的是 agent，不是 orb：orb 已失败时只取 orb 的原因
-		const threadReason = error?.kind === "orb_failed" ? error.reason : "";
-		const reason = threadReason || orb?.failureReason || "";
-		return [{ kind: "orb_failed", key: "orb_failed", reason }];
+		const own = error?.kind === "orb_failed" && error.reason ? error : null;
+		return [
+			{
+				kind: "orb_failed",
+				key: "orb_failed",
+				reason: own?.reason ?? orb?.failureReason ?? "",
+				cause: own?.cause,
+				detail: own?.detail,
+			},
+		];
 	}
 	if (error?.kind === "agent_failed")
 		return [
-			{ kind: "agent_failed", key: "agent_failed", reason: error.reason },
+			{
+				kind: "agent_failed",
+				key: "agent_failed",
+				reason: error.reason,
+				cause: error.cause,
+				detail: error.detail,
+			},
 		];
 	// `agent_crashed`（回合被 agent 崩溃打断，issue #9）不是环境问题：agent 已重启或下一条消息会拉起它，提示与「继续」
 	// 在转录里的崩溃提示上，这里不弹「重试 / 唤醒」的失败条，照常给出环境提示
