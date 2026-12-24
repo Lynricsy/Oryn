@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -296,6 +297,8 @@ type pendingCmd struct {
 	unattended bool
 	// stop 非 nil 时这是人或助手发起的停止，只对它绑定的回合生效（runturn.go）。
 	stop *stopBind
+	// requeued 表示它是没到达上一个进程、放回队首重发的（requeueFrontLocked）。
+	requeued bool
 	// recall 表示它是撤回的一步，不等 t.recalling。
 	recall bool
 	// proc 非空时只能写给这个 Core 进程：Core 的队列 id 每个进程从头数，换了进程指的就是另一条。
@@ -1016,10 +1019,10 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	q := t.queue
 	t.queue = nil
 	s.rewriteSendsLocked(ctx, t)
-	s.startWaitingSendsLocked(ctx, t)
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
+	s.startWaitingSendsLocked(ctx, t) // 首条消息在 q 里，先于重启前排着的；重启后受理的命令会先触发它（command）
 	s.refreshStateLocked(t)
 	s.watchSendsLocked(t)
 	s.resumeCrashLocked(t, ownerFirst) // 排在 get_state 之后（见 resumeCrashLocked）
@@ -1628,10 +1631,16 @@ const agentStreamBusy = "agent stream busy"
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
+		Type              string `json:"type"`
+		ID                string `json:"id"`
+		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	if h.Type == "prompt" && h.StreamingBehavior == "" {
+		// 受理时线程空闲，写出时前面可能已有别的消息开始了回合（准备期间连发、两端同时发）：排在它后面。忙不忙由 Core 收到时判断，
+		// 没写忙时怎么办的会被它拒收
+		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
+	}
 	if p := t.pending[h.ID]; p != nil && p.stop != nil {
 		err := s.checkStopLocked(t, p.stop)
 		if err == nil && !p.stop.force {
@@ -2492,15 +2501,32 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 	return nil
 }
 
-// reserveMsgLocked 在消息顺序队列里占一个位置（front 时插到最前：重排的首条提示词先于其后受理的消息）。
+// requeueFrontLocked 把没到达 agent、要重发的命令放回队首，排在先放回的后面：它们按写出的顺序逐条退回。调用方持有 t.mu。
+func (t *thread) requeueFrontLocked(id string, line []byte, p *pendingCmd) {
+	p.requeued = true
+	i := 0
+	for ; i < len(t.queue); i++ {
+		if _, prev, _ := frameHeader(t.queue[i]); t.pending[prev] == nil || !t.pending[prev].requeued {
+			break
+		}
+	}
+	t.pending[id] = p
+	t.queue = slices.Insert(t.queue, i, line)
+}
+
+// reserveMsgLocked 在消息顺序队列里占一个位置（front 时插到最前、排在先插的后面：重排的提示词先于其后受理的消息）。
 // 调用方持有 t.mu。
 func (s *Service) reserveMsgLocked(t *thread, front bool) (*msgSlot, error) {
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	sl := &msgSlot{}
+	sl := &msgSlot{front: front}
 	if front {
-		t.msgOrder = append([]*msgSlot{sl}, t.msgOrder...)
+		i := 0
+		for i < len(t.msgOrder) && t.msgOrder[i].front {
+			i++
+		}
+		t.msgOrder = slices.Insert(t.msgOrder, i, sl)
 	} else {
 		t.msgOrder = append(t.msgOrder, sl)
 	}

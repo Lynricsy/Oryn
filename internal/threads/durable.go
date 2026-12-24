@@ -264,6 +264,14 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 		} else {
 			t.first.gate = p
 		}
+		if t.first.slot == nil {
+			// 首条消息要等开场命令有结果才写出（目标等模式由它开始首轮）：先占住位置，准备期间接着发的排在后面
+			t.first.slot, _ = s.reserveMsgLocked(t, true)
+			t.first.slot.p = &pendingCmd{cmdType: "prompt"}
+			if tag, _ := takeTag(t.first.frame); tag != "" {
+				t.first.slot.p.origin = originAuto
+			}
+		}
 	}
 	p.onSendFailure = func(t *thread, reason string) { s.refuseStartLocked(t, mode, rest, reason) }
 	p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
@@ -292,6 +300,7 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 					kind, _, _ := frameHeader(g)
 					s.queueStartupFrameLocked(t, g, false, kind == "prompt", mode)
 				}
+				s.releaseFirstLocked(t)
 				return
 			}
 			reason = mode + " mode stayed off"
@@ -305,7 +314,10 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
 	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
 	s.clearStartupBatchLocked(t)
-	t.first = nil
+	defer func() { // 之后接着发的照常送
+		s.releaseFirstLocked(t)
+		t.first = nil
+	}()
 	msg := "Could not start in " + mode + " mode (" + reason + "), so the first task was not sent."
 	for _, g := range rest {
 		if typ, _, ok := frameHeader(g); ok && typ == "prompt" {
@@ -389,9 +401,8 @@ func (s *Service) queueStartupCmdLocked(t *thread, frame json.RawMessage, p *pen
 			return
 		}
 		_, id, _ := frameHeader(line)
-		t.pending[id] = p
 		// 不清 settled：排队的命令由 len(t.queue) 阻止静止，prompt 下发时（dispatchLocked）才清
-		t.queue = append([][]byte{line}, t.queue...)
+		t.requeueFrontLocked(id, line, p)
 		return
 	}
 	if err := s.enqueueLocked(t, append([]byte(nil), frame...), p); err != nil {
