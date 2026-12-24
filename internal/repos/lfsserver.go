@@ -305,9 +305,10 @@ func (s *Service) lfsReceiveObject(w http.ResponseWriter, r *http.Request, prj d
 	sum := sha256.New()
 	fw := &freeWatchWriter{w: f, s: s, total: n}
 	// 请求体 stdinIdle 没有新数据就中止（同 receive-pack）；读到的任何错误都表现为 EOF，由字节数校验兜住
-	pump := startStdinPump(io.LimitReader(r.Body, n+1), http.NewResponseController(w), stdinIdle, newProgress())
+	body := &clientBody{src: r.Body, rc: http.NewResponseController(w), idle: stdinIdle}
+	pump := startStdinPump(io.LimitReader(body, n+1), body, newProgress())
 	written, err := io.Copy(io.MultiWriter(fw, sum), pump)
-	_ = pump.Close()
+	pump.stop()
 	if err != nil { // 读侧只会给 EOF，这里只剩写盘错误
 		s.lfsPutFailed(w, oid, "写对象", err)
 		return
