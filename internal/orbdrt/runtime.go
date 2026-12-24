@@ -805,6 +805,10 @@ func (r *Runtime) Run(ctx context.Context) error {
 	ctx = r.ctx
 	// 上次运行遗留的同步 bundle（含打包半成品）一律作废
 	r.sweepSyncBundles(true)
+	// 上次放回没推送的代码时被杀：在 agent 起来之前做完
+	if err := r.finishKeepRestore(ctx); err != nil {
+		r.log.Warn("could not finish putting back kept code; it is retried on the next restore", "err", err)
+	}
 	for id, dir := range r.reg.list() {
 		if r.cfg.Keeper {
 			break // 会话由原来的 orbd 复制，这里只保存

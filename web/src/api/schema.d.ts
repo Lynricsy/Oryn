@@ -20872,10 +20872,11 @@ export interface components {
         KeptRestoreMode: "auto" | "in_place" | "branch";
         KeptRestoreResult: {
             /**
-             * @description `choose` 时什么也没改
+             * @description `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
              * @enum {string}
              */
-            state: "restored" | "choose";
+            state: "restored" | "choose" | "failed";
+            detail?: string;
             /** @description 放回之后所在的分支，或新建的分支 */
             branch?: string;
             /** @description 因为同名分支有别的内容而另建的分支 */
@@ -20890,8 +20891,9 @@ export interface components {
             inPlace?: boolean;
             /** @description 新环境的分支上多出来的提交 */
             theirs?: components["schemas"]["KeptCommit"][];
-            /** @description 存下的内容相对共同起点改了哪些文件 */
+            /** @description 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条 */
             changes?: components["schemas"]["KeptChange"][];
+            changeCount?: number;
             /** @description 新环境里已有改动的文件 */
             dirty?: string[];
             /** @description 存下的内容相对共同起点的差异；太大时省略 */
@@ -22673,6 +22675,16 @@ export interface components {
             savedAt: components["schemas"]["TimestampMs"];
             /** Format: int64 */
             bytes: number;
+            /** @description 登记还在、内容文件不在了，放不回去；没有时省略 */
+            missing?: boolean;
+            /** @description 存下时最近的一条用户消息，说明这是哪一轮之后的样子 */
+            turn?: {
+                threadId: components["schemas"]["ThreadId"];
+                /** Format: int64 */
+                seq: number;
+                /** @description 正文的一行摘要，至多 120 字 */
+                text: string;
+            };
             repo: components["schemas"]["OrbKeepRepo"];
             result?: components["schemas"]["KeptRestoreResult"];
         };

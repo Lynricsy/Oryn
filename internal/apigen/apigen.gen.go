@@ -2978,6 +2978,7 @@ func (e KeptRestoreResultReason) Valid() bool {
 // Defines values for KeptRestoreResultState.
 const (
 	KeptRestoreResultStateChoose   KeptRestoreResultState = "choose"
+	KeptRestoreResultStateFailed   KeptRestoreResultState = "failed"
 	KeptRestoreResultStateRestored KeptRestoreResultState = "restored"
 )
 
@@ -2985,6 +2986,8 @@ const (
 func (e KeptRestoreResultState) Valid() bool {
 	switch e {
 	case KeptRestoreResultStateChoose:
+		return true
+	case KeptRestoreResultStateFailed:
 		return true
 	case KeptRestoreResultStateRestored:
 		return true
@@ -14441,12 +14444,28 @@ type KeptCodeRepo struct {
 	Current bool   `json:"current"`
 	ID      string `json:"id"`
 
+	// Missing 登记还在、内容文件不在了，放不回去；没有时省略
+	Missing *bool `json:"missing,omitempty"`
+
 	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
 	Repo   OrbKeepRepo        `json:"repo"`
 	Result *KeptRestoreResult `json:"result,omitempty"`
 
 	// SavedAt UTC 毫秒时间戳
 	SavedAt TimestampMs `json:"savedAt"`
+
+	// Turn 存下时最近的一条用户消息，说明这是哪一轮之后的样子
+	Turn *struct {
+		Seq int64 `json:"seq"`
+
+		// Text 正文的一行摘要，至多 120 字
+		Text string `json:"text"`
+
+		// ThreadID `T-<uuidv7>`
+		//
+		// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+		ThreadID ThreadID `json:"threadId"`
+	} `json:"turn,omitempty"`
 }
 
 // KeptCodeUsage defines model for KeptCodeUsage.
@@ -14486,13 +14505,15 @@ type KeptRestoreMode string
 // KeptRestoreResult defines model for KeptRestoreResult.
 type KeptRestoreResult struct {
 	// Branch 放回之后所在的分支，或新建的分支
-	Branch *string `json:"branch,omitempty"`
+	Branch      *string `json:"branch,omitempty"`
+	ChangeCount *int    `json:"changeCount,omitempty"`
 
-	// Changes 存下的内容相对共同起点改了哪些文件
+	// Changes 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条
 	Changes []KeptChange `json:"changes,omitempty"`
 
 	// Created 因为同名分支有别的内容而另建的分支
 	Created []string `json:"created,omitempty"`
+	Detail  *string  `json:"detail,omitempty"`
 
 	// Dirty 新环境里已有改动的文件
 	Dirty []string `json:"dirty,omitempty"`
@@ -14507,7 +14528,7 @@ type KeptRestoreResult struct {
 	// `collision` 会盖掉没有跟踪的文件
 	Reason *KeptRestoreResultReason `json:"reason,omitempty"`
 
-	// State `choose` 时什么也没改
+	// State `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
 	State KeptRestoreResultState `json:"state"`
 
 	// Theirs 新环境的分支上多出来的提交
@@ -14518,7 +14539,7 @@ type KeptRestoreResult struct {
 // `collision` 会盖掉没有跟踪的文件
 type KeptRestoreResultReason string
 
-// KeptRestoreResultState `choose` 时什么也没改
+// KeptRestoreResultState `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
 type KeptRestoreResultState string
 
 // KeptSkip defines model for KeptSkip.

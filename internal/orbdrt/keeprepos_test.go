@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -40,7 +41,10 @@ func newCodeEnv(t *testing.T, origin string) *codeEnv {
 	return e
 }
 
-func (e *codeEnv) git(args ...string) string { e.t.Helper(); return gitIn(e.t, e.rt.home, e.repo, args...) }
+func (e *codeEnv) git(args ...string) string {
+	e.t.Helper()
+	return gitIn(e.t, e.rt.home, e.repo, args...)
+}
 
 func (e *codeEnv) write(rel, s string) { e.t.Helper(); writeFile(e.t, filepath.Join(e.repo, rel), s) }
 
@@ -486,4 +490,80 @@ func keepOriginWith(t *testing.T, content string) string {
 	gitIn(t, dir, seed, "commit", "-q", "-m", content)
 	gitIn(t, dir, seed, "push", "-q", "origin", "main")
 	return origin
+}
+
+// 放回途中 orbd 被杀：控制面得到失败而不是成功；orbd 再启动时（agent 之前）接着做完，结果与一次做完的完全一样，再请求一次才算
+// 已放回。工作区写到一半、锁文件没删时也一样。
+func TestKeepRestoreKilledHalfway(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	a.commit("done.txt", "committed\n")
+	a.write("a.txt", "mine\n")
+	a.write("dir/new.txt", "new\n")
+	a.write("staged.txt", "staged\n")
+	a.git("add", "staged.txt")
+	a.git("branch", "side")
+	a.commit("later.txt", "later\n")
+	a.write("staged.txt", "staged, then edited\n")
+	require.NoError(t, os.Remove(filepath.Join(a.repo, "b.txt")))
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	t.Cleanup(func() { testHookKeepRestore = nil })
+	for _, mode := range []apigen.KeptRestoreMode{apigen.KeptRestoreModeAuto, apigen.KeptRestoreModeBranch} {
+		whole := newCodeEnv(t, origin)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, whole.restore(&c, mode).State)
+		for _, step := range []string{"begin", "half", "head", "refs", "mark"} {
+			if mode == apigen.KeptRestoreModeBranch && (step == "half" || step == "head") {
+				continue
+			}
+			t.Run(string(mode)+"/"+step, func(t *testing.T) {
+				b := newCodeEnv(t, origin)
+				killed := step
+				if step == "half" {
+					killed = "begin"
+				}
+				testHookKeepRestore = func(s string) error {
+					if s == killed {
+						return errors.New("killed")
+					}
+					return nil
+				}
+				code, _ := b.restoreCode(&c, mode)
+				assert.NotEqual(t, http.StatusOK, code)
+				testHookKeepRestore = nil
+				if step == "half" { // git 写到一半被杀的样子
+					b.write("a.txt", "mi")
+					b.write("dir/new.txt", "")
+					require.NoError(t, os.Remove(filepath.Join(b.repo, "b.txt")))
+					b.write(".git/index.lock", "partial")
+				}
+				require.FileExists(t, b.rt.keepJournalPath())
+				require.NoError(t, b.rt.finishKeepRestore(t.Context()))
+				assert.NoFileExists(t, b.rt.keepJournalPath())
+				assert.Equal(t, whole.state(), b.state())
+				assert.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, mode).State)
+				assert.Equal(t, whole.state(), b.state(), "再请求一次不重复放回")
+			})
+		}
+	}
+}
+
+// 写不下：退回放回之前的样子，报失败，腾出空间后可以重来。
+func TestKeepRestoreWriteFailure(t *testing.T) {
+	origin := keepOrigin(t)
+	a := newCodeEnv(t, origin)
+	a.write("a.txt", "mine\n")
+	a.write("locked/new.txt", "new\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	b := newCodeEnv(t, origin)
+	before := b.state()
+	require.NoError(t, os.Mkdir(filepath.Join(b.repo, "locked"), 0o555))
+	code, _ := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+	assert.NotEqual(t, http.StatusOK, code)
+	require.NoError(t, os.Remove(filepath.Join(b.repo, "locked")))
+	assert.Equal(t, before, b.state())
+	assert.NoFileExists(t, b.rt.keepJournalPath())
+	assert.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+	assert.Equal(t, a.state(), b.state())
 }

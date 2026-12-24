@@ -26692,7 +26692,11 @@ components:
       type: object
       required: [state]
       properties:
-        state: { type: string, enum: [restored, choose], description: '`choose` 时什么也没改' }
+        state:
+          type: string
+          enum: [restored, choose, failed]
+          description: '`choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）'
+        detail: { type: string }
         branch: { type: string, description: 放回之后所在的分支，或新建的分支 }
         created: { type: array, items: { type: string }, description: 因为同名分支有别的内容而另建的分支 }
         reason:
@@ -26703,7 +26707,8 @@ components:
             `collision` 会盖掉没有跟踪的文件
         inPlace: { type: boolean, description: 可以选 `in_place`：不会丢掉新环境里的内容 }
         theirs: { type: array, items: { $ref: '#/components/schemas/KeptCommit' }, description: 新环境的分支上多出来的提交 }
-        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 存下的内容相对共同起点改了哪些文件 }
+        changes: { type: array, items: { $ref: '#/components/schemas/KeptChange' }, description: 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条 }
+        changeCount: { type: integer }
         dirty: { type: array, items: { type: string }, description: 新环境里已有改动的文件 }
         patch: { type: string, description: 存下的内容相对共同起点的差异；太大时省略 }
     OrbKeepFile:
@@ -28932,6 +28937,15 @@ components:
         current: { type: boolean, description: 来自线程现在的环境；false 是换到新环境时留下的，可以放回 }
         savedAt: { $ref: '#/components/schemas/TimestampMs' }
         bytes: { type: integer, format: int64 }
+        missing: { type: boolean, description: 登记还在、内容文件不在了，放不回去；没有时省略 }
+        turn:
+          type: object
+          description: 存下时最近的一条用户消息，说明这是哪一轮之后的样子
+          required: [threadId, seq, text]
+          properties:
+            threadId: { $ref: '#/components/schemas/ThreadId' }
+            seq: { type: integer, format: int64 }
+            text: { type: string, description: 正文的一行摘要，至多 120 字 }
         repo: { $ref: '#/components/schemas/OrbKeepRepo' }
         result: { $ref: '#/components/schemas/KeptRestoreResult' }
     KeptCodeUsage:
