@@ -521,7 +521,7 @@ Web 端由 `components/layout/UiOpenHost.tsx` 处理：先按主 Bot 主线再�
 - 桌面操作请求（`desktop_ask_user`）必须打开对应线程或 Bot 电脑页处理。`kind` 或 `source` 为 `desktop_ask`，或问题和选项符合「桌面控制状态」约定时，Web Push / Android 推送不带 `actions`，站内通知不带 `quickAnswer`。旧通知点「完成」或「跳过」调用 `POST /api/v1/notifications/{id}/answer` 返回 `422 not_answerable`，不向线程发送作答，待答状态不变。Web Push 撤掉旧按钮并提示打开线程。
 
 - 可一触作答的 `input`（`uiprompt.SingleChoice`：单选 `select`、`confirm`、单个单选题的 `ask` / `askDialog`；不含文字输入、密钥、多选、多题、表单与计划审批），选项 2–3 个、每个是不超过 24 字符的单行文字，且**完整问题**（`select` 的多行标题原样保留，工具审批即含 `Allow tool: …` 与命令；`confirm` 为标题 + 说明）不超过 300 字符时，Web Push / 网关载荷带 `actions: [{i, label, role?}]`，`body` 换成完整问题。问题会被截断时不带按钮，只发普通通知（点按打开线程）：按钮只与完整说明一起出现。`role` 只在 `confirm` 上，为 `yes` / `no`，客户端按界面语言显示「是 / 否」；其余按钮显示 `label` 原文。载荷超过上限时先去掉按钮（`body` 回到普通摘要）再去掉正文。投递时请求已解决的通知不带按钮。iOS 本轮不显示按钮。
-- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`（已被别的作答答掉为 `ui_resolved`）；不带 `id` 照旧没有回执。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。
+- **作答回执**：`ui.response` 带 `id` 时，受理后回 `res{id, response:{success:true}}`，没受理回 `error{id, code}`；不带 `id` 照旧没有成功的回执。受理 = orbd 确认已把作答读给发起提问的 agent 进程，之后才移除请求、广播 `ui.resolved`；在那之前请求保持待答，途中的作答只在控制面内存里。错误码：`ui_resolved` 已被别的作答答掉或被撤下；`answer_undelivered` 没有送达、之后也不会再送（15 秒内没有 agent 流，或发起提问的进程已经结束），提问还在的话可以重新提交；`answer_unconfirmed` 已写给 agent 而进程在确认之前结束，或控制面重启、重新同步后提问没有重现，无法确认有没有收下。环境正在唤醒时一直等到它恢复。等回执超时的客户端带 `check: true` 用原来的 `key` 核对，不重新下发：受理了照回成功（控制面重启后仍记得，`thread_sends` 里只留键），途中的等到有结论，没收到过的回 `answer_undelivered` 且之后迟到的原件也不再受理。两端同时作答只采用先到的一份，另一份等到结果后才回 `ui_resolved`。`key` 是这次作答的幂等键：没等到回执时用同一个 `key` 重发会并入同一次，不会重复下发。快照的 `agent.answeredUi: {requestId, key?}[]`（最近 64 条，只在内存里）让刷新后的客户端确认刷新前的作答是否送达。Web 端收到回执后才删草稿（`state/ask-send.ts`）。没送达而提问已随进程结束的，选的与写的内容留在输入框上方，可以作为普通消息发出（`LostAnswers.tsx`）。
 - 设备点按钮 → `POST /api/v1/notifications/{id}/answer {option}`；与 `ui.response` 同一条先到先得路径（`threads.UIResponse`）。不在载荷里放任何凭据：Web 用会话 Cookie，Android 用设备令牌。
 - 站内作答：`GET notifications` 与 WS `notification` 里，可一触作答且未解决的 `input` 带 `quickAnswer: {question, options: [{i, label, role?}]}`（判定同上，但不受 300 字符上限约束：站内显示完整问题），收件箱在「等你处理」的行内按原文纯文本显示问题（不解析反引号等标记，审批看到的就是会执行的命令）与选项按钮，同样调 `POST …/answer`。收件箱取线程最新一条未解决的 input 通知；解决状态由 WS `notifications.resolved` 与本页作答结果维护（成功或 409 `input_resolved` 都记为已解决，409 另弹「已在别处作答」），同一线程还有更早的未决提问时行内换成它。不拿线程的 `stateChangedAt` 比较：agent 断线重放同一请求时状态时间会变，而通知按 `(thread_id, request_id)` 去重、发出时间不变。
 - 撤回：请求作答或取消（`InputResolved`）时，对**带按钮**且投递状态为 `sent` 的推送订阅尽力发一条 `{"v":1,"kind":"withdraw","id","tag"}`（不重试、不落投递行；Web Push 不设 `Topic`，免得在推送服务里顶掉同线程尚未送达的通知；`Urgency: normal`）。推送刚发出时请求恰好被作答（那时投递还没记成 `sent`）由发送方送达后复查补发。Apple 端点（Safari 不显示按钮、且每条推送都必须弹出通知）不发撤回。没有按钮的推送不撤回。设备只撤 `tag` 上仍显示着同一 `id` 的那一条：Android 直接取消；Service Worker 换成静默的「已在别处作答」（推送事件结束时必须留有可见通知，否则 Chrome 会弹「此网站已在后台更新」），已作答的替换版不再改动。
@@ -7119,8 +7119,9 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 - 返回 `{threadId, stopped}`；没有进行中的回合时 `stopped: false` 带 `note`，不是错误、不占限额。不归档、不删除；排队的消息照常执行：Core 中止后会停住 follow-up 队列，控制面用 `promote_queued_message` 放行第一条。中止可能落在 Core 取走下一条、还没开始执行的时候，那一条随后才退回队列，所以到下一个 `agent_start` 为止，每次 `queue_update` 都再看一次。
 - 错误码：`owner_turn`（从上次静止到现在主人发过消息或推进线程的命令，含还没开始执行的）、`turn_unknown`（分不清主人有没有参与：控制面重启时回合正在跑、丢过帧、有认不出的输入、omp 自己开始的回合）、`turn_changed`（核对后换了回合，没有中止）、`agent_unavailable`、`agent_outdated`（orb 里的扩展还没有下面的工具，agent 用新扩展重启后可用）、`rate_limited`（每对话每小时 5 次，只计真正下发的）。
-- 下发：`oryn_tool_call {toolName: "oryn_stop_turn", arguments: {turn, space, reason}}`。`oryn_stop_turn` 是 `oryn-orb.ts` 的隐藏工具，不进模型的工具表。`turn` 是当前回合最近一条 user / custom 输入的 `timestamp`，控制面与扩展各自从 `message_start` 取；扩展比对一致才中止，结果在 `details.outcome`：`stopped` / `idle` / `changed`。
-- 记录：扩展在中止前写一条 `custom_message {customType: "oryn-coordinator-stop", display: true, excludeFromContext: true, details: {space, reason}}`。公开分享与 `.md` 里去掉 Space 名与原因。
+- 下发：Core 发放回合标识时（见「停止绑定回合」）发 `abort {orynTurn, orynNotice: {customType, content, details}}`，由 Core 在中止的同一刻核对，并写下面的记录；它同时让循环与目标模式停止续跑，所以 `stopped: true` 之后不会自己再开一轮。回合刚结束、目标或循环的下一轮已排好时，取消那一轮，`stopped: true` 带 `note` 说明；线程已经静止、循环即将自己开始下一轮时来源不明，返回 `turn_unknown` 并说明它会自己继续，要请主人停。
+- 旧 Core：先查 `get_loop_mode` 与 `get_goal`，开着且没有暂停时什么也不停，返回 `auto_continues`（不占限额）：扩展里的中止停不住循环模式，要请主人在线程里停。没开时走 `oryn_tool_call {toolName: "oryn_stop_turn", arguments: {turn, space, reason}}`。`oryn_stop_turn` 是 `oryn-orb.ts` 的隐藏工具，不进模型的工具表。`turn` 是当前回合最近一条 user / custom 输入的 `timestamp`，控制面与扩展各自从 `message_start` 取；扩展比对一致才中止，结果在 `details.outcome`：`stopped` / `idle` / `changed`。
+- 记录：Core 或扩展在中止前写一条 `custom_message {customType: "oryn-coordinator-stop", display: true, excludeFromContext: true, details: {space, reason}}`。公开分享与 `.md` 里去掉 Space 名与原因。
 - 操作记录 `abort_thread`，摘要是脱敏后的原因。
 - `TurnEvent.Stop`（`threads.Stopper`）记谁中止了回合：`owner` / `coordinator`（带对话 id）/ `assistant` / `system`（看门狗、任务时限等）。同一段活动里有不同的中止者、控制面重启过或帧有缺口时为空。
 
@@ -7207,7 +7208,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ## 停止绑定回合
 
-人和全局助手发起的停止只对他看到的那个回合生效。上一条刚结束、排队的下一条刚开始时点停止，或请求迟到、断线后补发时，都不会停到别的回合。Space 协调者的 `abort_thread` 仍走上文的 `oryn_stop_turn`；控制面自己的中止（权限收紧、守门人、限额、归档、任务时限）不带标识，行为不变。
+人和全局助手发起的停止只对他看到的那个回合生效。上一条刚结束、排队的下一条刚开始时点停止，或请求迟到、断线后补发时，都不会停到别的回合。Space 协调者的 `abort_thread` 见上文；控制面自己的中止（权限收紧、守门人、限额、归档、任务时限）不带标识，行为不变。
 
 ### 当前回合
 

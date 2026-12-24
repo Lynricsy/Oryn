@@ -433,13 +433,13 @@ func TestUIResponseKeyedReplay(t *testing.T) {
 	resp := json.RawMessage(`{"type":"extension_ui_response","id":"ui-1","value":"a"}`)
 	other := json.RawMessage(`{"type":"extension_ui_response","id":"ui-2","value":"a"}`)
 
-	require.NoError(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-mine", resp))
-	require.NoError(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-mine", resp), "重发")
-	require.ErrorIs(t, f.s.UIResponseKeyed(f.ctx, th.id, "key-other", resp), ErrUIResolved)
+	require.NoError(t, f.answer(th, "key-mine", string(resp)))
+	require.NoError(t, f.answer(th, "key-mine", string(resp)), "重发")
+	require.ErrorIs(t, f.answer(th, "key-other", string(resp)), ErrUIResolved)
 	require.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, resp), ErrUIResolved)
 	require.NoError(t, f.s.UIResponse(f.ctx, th.id, other))
 	require.ErrorIs(t, f.s.UIResponse(f.ctx, th.id, other), ErrUIResolved, "没带键的重发照旧被拒")
-	require.Error(t, f.s.UIResponseKeyed(f.ctx, th.id, "short", resp))
+	require.Error(t, f.answer(th, "short", string(resp)))
 	assert.Equal(t, []string{string(resp), string(other)}, sent(a), "只下发一次")
 	require.NoError(t, f.s.Subscribe(f.ctx, th.id, func(s Snapshot) {
 		assert.Equal(t, []UIAnswer{{RequestID: "ui-1", Key: "key-mine"}, {RequestID: "ui-2"}}, s.Agent.AnsweredUI)

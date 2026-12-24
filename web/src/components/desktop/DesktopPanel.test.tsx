@@ -29,7 +29,7 @@ import DesktopPanel, { OrbDesktop, RETRY_MS } from "./DesktopPanel";
 import { AWAY_MS } from "./page-away";
 import type { DesktopHandlers } from "./session";
 
-const answerUi = vi.hoisted(() => vi.fn(() => true));
+const answerUi = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../state/actions", async (orig) => ({
 	...(await orig<object>()),
 	answerUi,

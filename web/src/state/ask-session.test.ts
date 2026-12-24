@@ -2,9 +2,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { UNAUTHORIZED_EVENT } from "../api/client";
-import { realtime } from "../realtime/socket";
+import { OmpCommandError, realtime } from "../realtime/socket";
 import { useAskDraft } from "./ask-drafts";
-import { sendAskAnswer, useAskSend } from "./ask-send";
+import { answerFailure, sendAskAnswer, useAskSend } from "./ask-send";
 import {
 	bindAskSession,
 	clearAskState,
@@ -125,4 +125,28 @@ it("会话结束时还在等回执的提交：不留下可以重试的旧内容"
 		await done;
 	});
 	expect(result.current).toBeUndefined();
+});
+
+it("重试没能确认的提交沿用原来的键，断网时重试不改口说没送达；确定没送达的换新键", async () => {
+	const response = {
+		type: "extension_ui_response",
+		id: "r9",
+		value: "甲",
+	} as const;
+	const { result } = renderHook(() => useAskSend("T-1", "r9"));
+	const answer = vi.spyOn(realtime, "answerUi");
+	const submit = async (code: string, message = "") => {
+		answer.mockRejectedValueOnce(
+			new OmpCommandError("extension_ui_response", code, message),
+		);
+		await act(() => sendAskAnswer("T-1", response));
+		return answer.mock.lastCall?.[2];
+	};
+	const first = await submit("timeout");
+	expect(await submit("disconnected", "not connected")).toBe(first);
+	expect(answerFailure(result.current?.error)).toBe("unsure");
+	expect(await submit("answer_undelivered")).toBe(first);
+	expect(answerFailure(result.current?.error)).toBe("undelivered");
+	expect(await submit("timeout")).not.toBe(first);
+	answer.mockRestore();
 });

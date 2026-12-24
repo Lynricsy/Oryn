@@ -1,18 +1,93 @@
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { sendGeneratedPrompt } from "../../state/actions";
 import {
+	type AskDraft,
+	answeredText,
 	dropAskDraft,
 	isOwnerQuestion,
 	useAskDrafts,
 	writtenText,
 } from "../../state/ask-drafts";
-import { isAskSending, useAskSends } from "../../state/ask-send";
+import {
+	type AskSend,
+	answerFailure,
+	dropAskSend,
+	failedAskSends,
+	isAskSending,
+	useAskSends,
+} from "../../state/ask-send";
 import { useThread } from "../../state/stores";
+import { showToast } from "../../state/toasts";
+import { describeError } from "../ui/primitives";
 import { LostText } from "./LostText";
+import { requestHeading } from "./UiRequestCard";
+
+/**
+ * 交过而没送达（或无法确认）、提问也随 agent 进程结束了的回答：选的、写的都留在这里，可以作为普通消息再发给 agent。
+ * 提交之后又改写过的按草稿处理；要密码的不作为消息发，免得写进对话。
+ */
+function UndeliveredAnswer({
+	threadId,
+	reqId,
+	send,
+	draft,
+}: {
+	threadId: string;
+	reqId: string;
+	send: AskSend;
+	draft: AskDraft | undefined;
+}): ReactNode {
+	const { t } = useTranslation();
+	const { response, req } = send;
+	const title = draft?.title || (req ? requestHeading(req, t).head : "");
+	const text = draft
+		? answeredText(draft)
+		: "value" in response
+			? response.value
+			: "confirmed" in response
+				? t(response.confirmed ? "common.yes" : "common.no")
+				: "";
+	const secret = draft?.answers.some((a) => a.secret) ?? false;
+	const done = () => {
+		dropAskDraft(threadId, reqId);
+		dropAskSend(threadId, reqId);
+	};
+	return (
+		<LostText
+			testId="ask-undelivered"
+			message={t(
+				answerFailure(send.error) === "undelivered"
+					? "ui.lostUndelivered"
+					: "ui.lostUnconfirmed",
+				{ title },
+			)}
+			text={text}
+			masked={draft ? answeredText(draft, { masked: true }) : text}
+			onSend={
+				text && !secret
+					? async () => {
+							try {
+								await sendGeneratedPrompt(
+									threadId,
+									t("ui.lostAsMessage", { title, text }),
+								);
+								done();
+							} catch (e) {
+								showToast({ text: describeError(e, t), tone: "err" });
+							}
+						}
+					: undefined
+			}
+			onDone={done}
+		/>
+	);
+}
 
 /**
  * 提问在作答前已在别处作答、被撤回或过期：说明情况，写了一半的文字可以复制，不会带到别的提问上。
- * 自己提交的正在等确认时不显示；刷新前提交的，快照里有它的幂等键就是收下了，否则说明没能确认（内容刷新后已经没有了）。
+ * 自己提交的正在等确认时不显示，没送达的见 `UndeliveredAnswer`；刷新前提交的，快照里有它的幂等键就是收下了，
+ * 否则说明没能确认（内容刷新后已经没有了）。
  */
 export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -22,12 +97,28 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 	const answered = useThread(threadId, (s) => s.answeredUi);
 	const drafts = useAskDrafts(threadId);
 	const sends = useAskSends();
+	const undelivered = synced
+		? failedAskSends(sends, threadId)
+				.filter(
+					({ reqId, send }) =>
+						!("cancelled" in send.response) &&
+						!pending.some((r) => r.id === reqId) &&
+						!answered.some((a) => a.key === send.key),
+				)
+				.map(({ reqId, send }) => ({
+					reqId,
+					send,
+					draft: drafts.find((d) => d.reqId === reqId),
+				}))
+				.filter(({ draft }) => !draft?.sent?.edited)
+		: [];
 	const ended = synced
 		? drafts
 				.filter(
 					(d) =>
 						!isOwnerQuestion(d.reqId) &&
 						!pending.some((r) => r.id === d.reqId) &&
+						!undelivered.some((u) => u.reqId === d.reqId) &&
 						!isAskSending(sends, threadId, d.reqId),
 				)
 				.map((d) => {
@@ -52,9 +143,12 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 		if (empty)
 			for (const reqId of empty.split("\n")) dropAskDraft(threadId, reqId);
 	}, [threadId, empty]);
-	if (lost.length === 0) return null;
+	if (lost.length === 0 && undelivered.length === 0) return null;
 	return (
 		<div className="px-3.5 pt-2.5">
+			{undelivered.map((u) => (
+				<UndeliveredAnswer key={u.reqId} threadId={threadId} {...u} />
+			))}
 			{lost.map((d) => (
 				<LostText
 					key={d.reqId}
@@ -71,7 +165,10 @@ export function LostAnswers({ threadId }: { threadId: string }): ReactNode {
 					)}
 					text={d.text}
 					masked={writtenText(d, { masked: true })}
-					onDone={() => dropAskDraft(threadId, d.reqId)}
+					onDone={() => {
+						dropAskDraft(threadId, d.reqId);
+						dropAskSend(threadId, d.reqId);
+					}}
 				/>
 			))}
 		</div>

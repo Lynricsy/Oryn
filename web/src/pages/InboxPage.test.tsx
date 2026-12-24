@@ -462,8 +462,8 @@ describe("收件箱页", () => {
 		expect(
 			desk?.querySelector("[data-attention-link]")?.getAttribute("href"),
 		).toBe("/assistant/computer");
-		// 确认卡就地作答：经 ui.response 送出后先行离场
-		const send = vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
+		// 确认卡就地作答：送达后先行离场
+		const send = vi.spyOn(realtime, "answerUi").mockResolvedValue();
 		const confirms = () =>
 			document.querySelectorAll('[data-attention-kind="confirm"]').length;
 		const before = confirms();
@@ -474,6 +474,7 @@ describe("收件箱页", () => {
 		expect(send).toHaveBeenCalledWith(
 			expect.any(String),
 			expect.objectContaining({ confirmed: true }),
+			expect.any(String),
 		);
 		await waitFor(() => expect(confirms()).toBe(before - 1));
 		send.mockRestore();

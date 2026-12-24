@@ -4,6 +4,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	fireEvent,
 	render,
 	screen,
@@ -15,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionWaiting } from "../../lib/attention";
 import { resetNotifyMock } from "../../mock/notify";
 import { MockServer } from "../../mock/server";
-import { realtime } from "../../realtime/socket";
+import { OmpCommandError, realtime } from "../../realtime/socket";
 import { toastsStore } from "../../state/toasts";
 import { WaitingCard, WaitingList } from "./WaitingCard";
 
@@ -86,23 +87,39 @@ describe("WaitingCard", () => {
 		expect(screen.getByRole("article")).not.toHaveTextContent("全局助手");
 	});
 
-	it("select 就地作答：经 ui.response 送出；没连上时提示、不算已答", () => {
+	it("select 就地作答：送达才算已答；等待时不能再点，没送达说明原因、卡留着", async () => {
 		const onAnswered = vi.fn();
-		const send = vi.spyOn(realtime, "uiResponse").mockReturnValue(false);
+		let fail = (_: Error) => {};
+		const send = vi.spyOn(realtime, "answerUi").mockReturnValueOnce(
+			new Promise((_, reject) => {
+				fail = reject;
+			}),
+		);
 		mount(<WaitingCard item={select} now={NOW} onAnswered={onAnswered} />);
 		fireEvent.click(screen.getByRole("button", { name: "只看托管版" }));
-		expect(send).toHaveBeenCalledWith("A-1", {
-			type: "extension_ui_response",
-			id: "ui-1",
-			value: "只看托管版",
-		});
+		expect(send).toHaveBeenCalledWith(
+			"A-1",
+			{
+				type: "extension_ui_response",
+				id: "ui-1",
+				value: "只看托管版",
+			},
+			expect.any(String),
+		);
+		const button = () => screen.getByRole("button", { name: "只看托管版" });
+		expect(button().closest("[inert]")).not.toBeNull();
+		expect(onAnswered).not.toHaveBeenCalled();
+		await act(async () =>
+			fail(new OmpCommandError("ui", "answer_undelivered", "x")),
+		);
+		expect(button().closest("[inert]")).toBeNull();
 		expect(onAnswered).not.toHaveBeenCalled();
 		expect(toastsStore.getState().toasts.map((x) => x.text)).toContain(
-			"没有连上服务器，回答没有发出去；连上后再试一次。",
+			"回答没有送达：线程的环境暂时连不上。可以再试一次。",
 		);
-		send.mockReturnValue(true);
+		send.mockResolvedValue();
 		fireEvent.click(screen.getByRole("button", { name: "连自托管一起算" }));
-		expect(onAnswered).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
 	});
 
 	it("只有一触作答：复用收件箱的一触作答，走 notifications/{id}/answer", async () => {
@@ -166,12 +183,14 @@ describe("WaitingCard", () => {
 
 describe("WaitingList", () => {
 	it("作答后先行离场（不等服务端刷新）；服务端不再列出后本地记录清掉", async () => {
-		vi.spyOn(realtime, "uiResponse").mockReturnValue(true);
+		vi.spyOn(realtime, "answerUi").mockResolvedValue();
 		const other = w({ requestId: "ui-2", title: "另一张" });
 		const { rerender } = mount(
 			<WaitingList items={[select, other]} now={NOW} />,
 		);
-		fireEvent.click(screen.getByRole("button", { name: "只看托管版" }));
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "只看托管版" })),
+		);
 		await waitFor(() =>
 			expect(document.querySelectorAll("[data-attention-card]")).toHaveLength(
 				1,

@@ -187,7 +187,7 @@ func (r *stopRig) stop() string {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	ok, err := r.srv.Threads.StopTurn(ctx, r.id, threads.StopTurnParams{Conversation: "T-c", SpaceName: "S", Reason: "r", Admit: func() error { return nil }})
+	ok, _, err := r.srv.Threads.StopTurn(ctx, r.id, threads.StopTurnParams{Conversation: "T-c", SpaceName: "S", Reason: "r", Admit: func() error { return nil }})
 	var e *threads.Error
 	switch {
 	case errors.As(err, &e):

@@ -103,11 +103,23 @@ interface PendingCmd {
 				threadId: string;
 				frame: object;
 				key: string;
+				check?: true;
 		  }
 		| { type: "stop.confirm"; threadId: string; turn: string }
 		| { type: "waiting.return"; threadId: string; keys: string[] };
 	/** 只在当前连接上有效：断线就按失败结束，不补发 */
 	once: boolean;
+}
+
+const NOT_CONNECTED = "not connected";
+
+/** 当时没有连接，这一次根本没有写出去；不说明用同一个键的上一次。 */
+export function neverSent(e: unknown): boolean {
+	return (
+		e instanceof OmpCommandError &&
+		e.code === "disconnected" &&
+		e.message === NOT_CONNECTED
+	);
 }
 
 /** 幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
@@ -122,7 +134,7 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const STOP_CONFIRM_TIMEOUT_MS = 10_000;
 /** 作答这么久没有回执就探测连接。 */
 const ANSWER_PROBE_MS = 3_000;
-/** 作答等这么久还没有回执就告诉主人没送达，由主人重试。 */
+/** 作答等这么久还没有回执就向服务端核对，核对同样只等这么久，之后告诉主人无法确认。 */
 const ANSWER_TIMEOUT_MS = 20_000;
 
 const TERMINAL_FRAMES: Record<string, true> = {
@@ -1497,7 +1509,7 @@ export class RealtimeClient {
 		// 不用 Promise.withResolvers：macOS 13 / 旧 iPadOS 的 WebView 不支持
 		return new Promise((resolve, reject) => {
 			if (!this.send({ ...msg, id })) {
-				reject(new OmpCommandError(command, "disconnected", "not connected"));
+				reject(new OmpCommandError(command, "disconnected", NOT_CONNECTED));
 				return;
 			}
 			const timer = setTimeout(() => {
@@ -1515,16 +1527,24 @@ export class RealtimeClient {
 
 	/**
 	 * 作答并等服务端收下。迟迟没有回执时探测连接：已断而没发现的会重连，并用同一个 `key` 重发，不会重复提交。
-	 * 失败抛 OmpCommandError：请求已被别的作答答掉为 `ui_resolved`。
+	 * 超时不等于没送达：再用这个键核对第一次的结果，核对不会下发。
+	 * 失败抛 OmpCommandError：请求已被别的作答答掉为 `ui_resolved`；`timeout` 是核对不出结果。
 	 */
 	async answerUi(threadId: string, frame: object, key: string): Promise<void> {
+		const command = "extension_ui_response";
+		const msg = { type: "ui.response", threadId, frame, key } as const;
 		const probe = setTimeout(() => this.probeNow(), ANSWER_PROBE_MS);
 		try {
+			await this.request(command, msg, ANSWER_TIMEOUT_MS);
+		} catch (e) {
+			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
 			await this.request(
-				"extension_ui_response",
-				{ type: "ui.response", threadId, frame, key },
+				command,
+				{ ...msg, check: true },
 				ANSWER_TIMEOUT_MS,
-			);
+			).catch((checked) => {
+				throw neverSent(checked) ? e : checked;
+			});
 		} finally {
 			clearTimeout(probe);
 		}
