@@ -37,8 +37,9 @@ func (s *Service) countBatches(ctx context.Context, c adminClient) error {
 	if s.noBatches.Load() {
 		return nil
 	}
-	var n int64
-	for _, status := range []string{"processing", "pending", "failed", "cancelled"} { // 已放弃的也算：主人可以手动重试
+	found := map[string]bool{}
+	// 排队的看两遍：任务会在两种状态之间来回，只看一遍可能两边都看不到。已放弃的也算：主人可以手动重试
+	for _, status := range []string{"pending", "processing", "pending", "failed", "cancelled"} {
 		ops, err := c.listOps(ctx, status)
 		if statusOf(err) == http.StatusNotFound { // 还没有 bank
 			break
@@ -58,12 +59,12 @@ func (s *Service) countBatches(ctx context.Context, c adminClient) error {
 				return err
 			}
 			if f.batch {
-				n++
+				found[o.ID] = true
 			}
 		}
 	}
-	s.batches.Store(n)
-	s.noBatches.Store(n == 0)
+	s.batches.Store(int64(len(found)))
+	s.noBatches.Store(len(found) == 0)
 	return nil
 }
 

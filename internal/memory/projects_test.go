@@ -254,6 +254,12 @@ func TestRelayHoldsOldBatches(t *testing.T) {
 	f.set(with("one", "processing", "别的"))
 	require.NoError(t, e.svc.SyncProjects(ctx))
 	assert.Equal(t, http.StatusOK, send("乙说的话").Code, "没有旧的多条任务之后不再比对原文")
+
+	// 数的时候漏掉的，见到就重新拦
+	_, err = e.svc.PutProject(ctx, "prj_off", false)
+	require.NoError(t, err)
+	f.set(with("late", "processing", "甲说的话", "乙说的话"))
+	assert.Equal(t, http.StatusTooManyRequests, send("甲说的话").Code)
 }
 
 // 整理接管：有项目关着时关掉自动整理、只整理开着的；连着开关以最后为准；重新打开先补一次整体整理再恢复。
@@ -422,6 +428,25 @@ func TestForgetWaitsForRunningWrites(t *testing.T) {
 	assert.Zero(t, retry(), "仍在跑")
 	f.set()
 	assert.Equal(t, 1, retry())
+}
+
+// 单条删除失败：这次新加的登记撤掉，之前忘掉线程时答应会删的留着。
+func TestDeleteFailureKeepsEarlierTombstone(t *testing.T) {
+	ctx := context.Background()
+	e, f := newProjectEnv(t)
+	p := "prj_on"
+	left := func() int {
+		rows, err := e.st.Q.ListMemoryTombstones(ctx, memory.BankID)
+		require.NoError(t, err)
+		return len(rows)
+	}
+	require.NoError(t, e.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: "d", ProjectID: &p, Now: 1}))
+	f.broken = true
+	require.Error(t, e.svc.DeleteDocument(ctx, "d"))
+	assert.Zero(t, left())
+	require.NoError(t, e.st.Q.InsertMemoryTombstone(ctx, db.InsertMemoryTombstoneParams{DocumentID: "d", ProjectID: &p, NextAttemptAt: 1, CreatedAt: 1, Bank: memory.BankID}))
+	require.Error(t, e.svc.DeleteDocument(ctx, "d"))
+	assert.Equal(t, 1, left())
 }
 
 // 管理页检索关闭的项目时不带它的标签：命中的内容会发给重排模型。

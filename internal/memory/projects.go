@@ -224,6 +224,7 @@ func (s *Service) projectHeld(ctx context.Context, purpose string, body []byte) 
 		f, err := s.facts(ctx, c, o)
 		if f.batch {
 			batches = append(batches, o.ID)
+			s.noBatches.Store(false) // 之前数漏了（数的时候正好换了状态）
 			continue
 		}
 		if err != nil && (closed || o.Type == "retain") || err == nil && scope.blocks(f) {
