@@ -158,6 +158,11 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 	if err != nil {
 		return failResult(err)
 	}
+	for _, f := range pol.OwnerOnly {
+		if v, ok := req.bodyObj[f]; ok && v != false && v != nil {
+			return failResult(errf(CodeInvalid, "%s can only be chosen by the owner", f))
+		}
+	}
 	class := pol.Class
 	if class == opWrite && pol.ConfirmWhen != nil && pol.ConfirmWhen(req.bodyObj, req.query) {
 		class = opConfirm

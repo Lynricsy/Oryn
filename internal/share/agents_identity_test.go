@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/share"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -37,9 +38,9 @@ func TestShareIdentityAgents(t *testing.T) {
 	e.agentAvatar("task", "data:image/png;base64,TASK-v1")
 	e.agentAvatar("sonic", "data:image/png;base64,SONIC-v1")
 
-	snap, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	snap, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
-	live, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	live, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	sid, err := e.svc.PublicIdentity(e.ctx, snap.Slug)
@@ -83,7 +84,7 @@ func TestShareIdentityUserAndAdvisor(t *testing.T) {
 	e.userAvatar("data:image/png;base64,USER-v1")
 	e.agentAvatar("advisor", "data:image/png;base64,ADVISOR-v1")
 
-	snap, err := e.svc.Create(e.ctx, tid, apigen.ShareModeSnapshot, false)
+	snap, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeSnapshot})
 	require.NoError(t, err)
 	sid, err := e.svc.PublicIdentity(e.ctx, snap.Slug)
 	require.NoError(t, err)
@@ -125,7 +126,7 @@ func TestShareIdentityUserAndAdvisor(t *testing.T) {
 		"customType": "other", "display": true, "content": "x", "details": map[string]any{"customType": "advisor"},
 	})
 	e.leaf("T-plain", "c2")
-	plain, err := e.svc.Create(e.ctx, "T-plain", apigen.ShareModeLive, false)
+	plain, err := e.svc.Create(e.ctx, "T-plain", share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	pid, err := e.svc.PublicIdentity(e.ctx, plain.Slug)
 	require.NoError(t, err)

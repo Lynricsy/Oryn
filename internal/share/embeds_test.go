@@ -42,7 +42,7 @@ func TestPublicEmbedSnapshots(t *testing.T) {
 		require.NoError(t, os.WriteFile(p, []byte("blob"), 0o600))
 		e.th.blobs[sha(c)] = p
 	}
-	sh, err := e.svc.Create(e.ctx, tid, apigen.ShareModeLive, false)
+	sh, err := e.svc.Create(e.ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	_, f, err := e.svc.PublicBlob(e.ctx, sh.Slug, sha('1'))

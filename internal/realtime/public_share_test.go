@@ -97,7 +97,7 @@ func TestPublicLeafSwitchRebuildsBranch(t *testing.T) {
 		require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: tid}))
 	}
 	setLeaf("a1")
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
@@ -276,7 +276,7 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 	branchA := append(append(append([]string{}, startup...), order[:4]...), order[4:8]...)
 	branchB := append(append(append([]string{}, startup...), order[:4]...), order[8:12]...)
 
-	sh, err := svc.Create(ctx, th.ID, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, th.ID, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
 	require.NoError(t, err)
@@ -313,7 +313,7 @@ func TestPublicOffBranchLeafMarker(t *testing.T) {
 		require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: tid}))
 	}
 	setLeaf("a1")
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
@@ -387,7 +387,7 @@ func TestPublicReconnectAfterOffBranchMarkerCrash(t *testing.T) {
 		msg("b2", "b1", "branch B2"),
 	})
 
-	sh, err := svc.Create(ctx, th.ID, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, th.ID, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
 	require.NoError(t, err)
