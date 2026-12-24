@@ -19822,9 +19822,13 @@ type ProviderHelloRequest struct {
 	HostMetrics *ProviderHostMetrics `json:"hostMetrics,omitempty"`
 
 	// InstanceID 本进程实例的随机 id
-	InstanceID string    `json:"instanceId"`
-	Types      []OrbType `json:"types"`
-	Version    string    `json:"version"`
+	InstanceID string `json:"instanceId"`
+
+	// ReplacesInstanceIds 同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+	// 不能确定时缺省，由任务的认领租约到期后重排。
+	ReplacesInstanceIds []string  `json:"replacesInstanceIds,omitempty"`
+	Types               []OrbType `json:"types"`
+	Version             string    `json:"version"`
 }
 
 // ProviderHelloResponse defines model for ProviderHelloResponse.

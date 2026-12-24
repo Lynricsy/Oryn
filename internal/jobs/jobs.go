@@ -405,6 +405,29 @@ func (q *Queue) scrubToken(ctx context.Context, job db.Job) string {
 	return string(b)
 }
 
+// ReleaseClaims 立即重排（或判失败）认领者确定已经不在的任务，不等认领租约到期。instance 为空时是该 provider 的全部认领。
+// 调用方须能证明认领者的进程已经结束；此后它的迟到回报因 claim_gen 或状态不符被拒绝。
+func (q *Queue) ReleaseClaims(ctx context.Context, providerID, instance string) error {
+	prefix := ""
+	if instance != "" {
+		prefix = claimKeyOf(instance, "")
+	}
+	lost, err := q.st.Q.ListClaimedJobsByKeyPrefix(ctx, db.ListClaimedJobsByKeyPrefixParams{ProviderID: providerID, Prefix: prefix})
+	if err != nil {
+		return err
+	}
+	for _, job := range lost {
+		err := q.finishAttempt(ctx, job, Result{OK: false, Error: "provider restarted while the job was running", Output: job.Output})
+		if err != nil && !errors.Is(err, ErrNotClaimed) {
+			return err
+		}
+	}
+	return nil
+}
+
+// claimKeyOf 把 provider 给的认领标识与它的实例连在一起存：实例没了时按前缀找出它手里的任务。
+func claimKeyOf(instance, key string) string { return instance + "/" + key }
+
 // Sweep 处理认领租约已过期的任务（视为一次失败尝试）。每条按读到的 claim_gen 比较并交换：
 // 读取之后该认领已完成、已重排或已被新认领取代时什么也不做。
 func (q *Queue) Sweep(ctx context.Context) error {

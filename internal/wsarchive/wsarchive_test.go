@@ -168,6 +168,20 @@ func (f *fakeOrbs) WorkspaceExport(ctx context.Context, orbID string, threads []
 	return resp, err
 }
 
+func (f *fakeOrbs) WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error) {
+	req, _ := http.NewRequest(http.MethodGet, "http://orbd/workspace/export/failure", nil)
+	resp, err := f.do(ctx, orbID, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode == http.StatusNotFound {
+		return nil, err
+	}
+	return orbs.ReadFailure(b)
+}
+
 func (f *fakeOrbs) WorkspaceUnchanged(ctx context.Context, orbID string) error {
 	req, _ := http.NewRequest(http.MethodPost, "http://orbd/workspace/export/check", nil)
 	resp, err := f.do(ctx, orbID, req)

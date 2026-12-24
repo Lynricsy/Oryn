@@ -16,7 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/fsarchive"
 )
 
-// 工作区归档（docs/protocol.md「工作区归档」）：orbd 本机 API 三条路由的薄封装，经 Do 在 fs 流上流式调用。
+// 工作区归档（docs/protocol.md「工作区归档」）：orbd 本机 API 的薄封装，经 Do 在 fs 流上流式调用。
 // 只做特性检查、拼请求与解析应答；归档的落盘、加密与状态机在 internal/wsarchive。
 
 const (
@@ -25,8 +25,6 @@ const (
 	FeatureWorkspaceArchive = "workspace-archive-2"
 	// FeatureArchiveKeeper：这条 link 的对端是只做保存的临时 orbd（见 keeper.go）。
 	FeatureArchiveKeeper = "archive-keeper"
-	// WorkspaceErrorTrailer 是 GET /workspace/export 的 HTTP trailer：流中途失败的原因（base64 的 fsarchive.Failure）。
-	WorkspaceErrorTrailer = "X-Oryn-Archive-Error"
 	// WorkspaceBytesHeader 是 GET /workspace/export 的应答头：要保存的内容的字节数。
 	WorkspaceBytesHeader = "X-Oryn-Archive-Bytes"
 )
@@ -96,7 +94,7 @@ func (s *Service) requireFeature(orbID, feature string) error {
 }
 
 // WorkspaceExport 发 GET /workspace/export?thread=…，返回 200 的流式应答（application/x-tar；调用方读完并关闭响应体，
-// 之后 resp.Trailer 里有 WorkspaceErrorTrailer 就是中途失败了）。来源有不能完整保存的内容时返回 *IncompleteError，
+// 读到错误就是中途失败了，原因由 WorkspaceExportFailure 取回）。来源有不能完整保存的内容时返回 *IncompleteError，
 // 其它非 2xx 返回 *OrbdError。
 func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error) {
 	resp, err := s.workspaceCall(ctx, orbID, http.MethodGet, "/workspace/export?"+url.Values{"thread": threads}.Encode(), nil)
@@ -121,6 +119,40 @@ func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []s
 		return nil, orbdStatusError(resp)
 	}
 	return resp, nil
+}
+
+// WorkspaceExportFailure 取回上一次导出中途失败的原因（failure，见 ReadFailure）；orbd 没有记下失败时为 nil。
+func (s *Service) WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error) {
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodGet, "/workspace/export/failure", nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, resp.Body.Close()
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, orbdStatusError(resp)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	return ReadFailure(raw)
+}
+
+// ReadFailure 解出 orbd 记下的失败原因：保存途中有变化或读不了的内容还原成 *IncompleteError，其余是 *fsarchive.Failure。
+func ReadFailure(raw []byte) (failure, err error) {
+	f := &fsarchive.Failure{}
+	if err := json.Unmarshal(raw, f); err != nil {
+		return nil, fmt.Errorf("workspace export failure: %w", err)
+	}
+	if f.Issue == nil {
+		return f, nil
+	}
+	return &IncompleteError{Report: apigen.WorkspaceArchiveReport{
+		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
+	}}, nil
 }
 
 // WorkspaceUnchanged 发 POST /workspace/export/check：上次导出开始之后来源没有变化时返回 nil，有变化或不能确认时返回

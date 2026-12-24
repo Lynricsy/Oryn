@@ -48,3 +48,10 @@ RETURNING *;
 UPDATE jobs SET lease_until = @lease_until
 WHERE provider_id = @provider_id AND state = 'claimed' AND claim_key = @claim_key
 RETURNING *;
+
+-- Claims whose key starts with @prefix ("<instance>/" = one provider instance; empty = every claim of the provider).
+-- name: ListClaimedJobsByKeyPrefix :many
+SELECT * FROM jobs
+WHERE provider_id = @provider_id AND state = 'claimed'
+  AND substr(claim_key, 1, length(CAST(@prefix AS TEXT))) = CAST(@prefix AS TEXT)
+ORDER BY created_at, id;
