@@ -1,0 +1,6 @@
+m1 keyless desktop 5 stopq:cli TERM
+m1 keyless touch 5 stopq:cli KILL
+m1 keyless desktop 5 stopq:rpc TERM
+m1 keyless touch 5 stopq:rpc KILL
+m1 keyless desktop 5 stopq:tg TERM
+m1 keyless touch 5 stopq:tg KILL

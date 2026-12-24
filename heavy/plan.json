@@ -1,12 +1,47 @@
 {
-  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+  "ref": "59057f50d797ca4e02edfc9c9c19942c8a56adc0",
   "shards": [
     {
-      "name": "r4-entry",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-entry-c.txt; mkdir -p $HEAVY_ROUND_DIR/run; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/run NO463=1 bash $HEAVY/round4/ci.sh plan-entry.txt",
+      "name": "f-busy",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-busy.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 90
+      "minutes": 110
+    },
+    {
+      "name": "f-alive1",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-alive1.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
+    },
+    {
+      "name": "f-alive2",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-alive2.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
+    },
+    {
+      "name": "f-ask1",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-ask1.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
+    },
+    {
+      "name": "f-ask2",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-ask2.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
+    },
+    {
+      "name": "f-entry",
+      "run": "bash $HEAVY/round4/ci.sh plan-f-entry.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
     }
   ]
 }

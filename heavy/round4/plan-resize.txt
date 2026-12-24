@@ -1,0 +1,4 @@
+m1 resize desktop 3 stale
+m1 resize touch 3 stale
+m1 resize desktop 2 ok
+m1 resize touch 2 ok
