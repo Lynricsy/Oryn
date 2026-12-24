@@ -6,7 +6,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
 import { dragOn } from "./annotate.ts";
-import { assert, type Device, frames, type Scenario } from "./device.ts";
+import { assert, type Device, type Scenario } from "./device.ts";
 
 const NAME = "shot.png";
 const COPY = "shot-annotated.png";
@@ -386,18 +386,53 @@ export function redactionScenarios(): Scenario[] {
 		for (const op of ops) await op(d);
 		await finish(d);
 	};
+	/** 图片（data URL）解码后的像素摘要，带尺寸。 */
+	const pixels = (page: Page, src: string): Promise<string> =>
+		page.evaluate(async (url) => {
+			const img = new Image();
+			img.src = url;
+			await img.decode();
+			const c = document.createElement("canvas");
+			c.width = img.naturalWidth;
+			c.height = img.naturalHeight;
+			const x = c.getContext("2d");
+			if (!x) throw new Error("no 2d canvas");
+			x.drawImage(img, 0, 0);
+			const sum = await crypto.subtle.digest(
+				"SHA-256",
+				x.getImageData(0, 0, c.width, c.height).data,
+			);
+			return `${c.width}x${c.height} ${[...new Uint8Array(sum)].join()}`;
+		}, src);
+	/** 标注层屏幕上此刻画着的样子。 */
+	const onScreen = async (d: Device) =>
+		pixels(
+			d.page,
+			await canvas(d).evaluate((c) => (c as HTMLCanvasElement).toDataURL()),
+		);
+	/** agent 收到的原图与点「完成」前屏幕上画着的逐像素相同：没有发旧的版本，也没有少一笔。 */
+	const expectAsDrawn = async (d: Device, thread: string, drawn: string) => {
+		const got: string[] = [];
+		for (const b of imagesOf(d, thread))
+			if (b.subarray(1, 4).toString() === "PNG")
+				got.push(
+					await pixels(d.page, `data:image/png;base64,${b.toString("base64")}`),
+				);
+		if (!got.every((x) => x === drawn)) for (const [k, b] of imagesOf(d, thread).entries()) writeFileSync(`/tmp/shots/${thread}-${k}.png`, b);
+		assert(
+			got.length > 0 && got.every((x) => x === drawn),
+			"agent 收到的图和屏幕上画的不一样",
+		);
+	};
 	const expectReceived = async (d: Device, thread: string, allowed: Seen[]) => {
 		const got = await received(d, thread);
-		const ok = got.every((x) => allowed.includes(x)) && allowed.every((x) => got.includes(x));
-		if (!ok) {
-			console.log("=== 收图不符", got.join(), "期望", allowed.join());
-			for (const f of frames) console.log("  ", f);
-			for (const [k, b] of imagesOf(d, thread).entries())
-				writeFileSync(`/tmp/shots/${thread}-${k}.png`, b);
-		}
-		assert(ok, `agent 收到的图片是 [${got.join(", ")}]，应当只有 [${allowed.join(", ")}]`);
+		if (!got.every((x) => allowed.includes(x))) for (const [k, b] of imagesOf(d, thread).entries()) writeFileSync(`/tmp/shots/${thread}-${k}.png`, b);
+		assert(
+			got.every((s) => allowed.includes(s)) &&
+				allowed.every((s) => got.includes(s)),
+			`agent 收到的图片是 [${got.join(", ")}]，应当只有 [${allowed.join(", ")}]`,
+		);
 	};
-
 	/** 以另一台设备的身份留下一份内容不同的旧草稿：成为冲突副本。 */
 	const conflict = (d: Device, thread: string, state: string) =>
 		d.api("PUT", draftUrl(thread), {
@@ -1144,7 +1179,6 @@ export function redactionScenarios(): Scenario[] {
 		{
 			name: "打码：两台设备各自标注，先打码后同步，再恢复其中一张",
 			async run(openDevice) {
-				frames.length = 0;
 				const a = await openDevice();
 				const thread = await a.newThread();
 				await a.goto(`/t/${thread}`);
@@ -1162,7 +1196,10 @@ export function redactionScenarios(): Scenario[] {
 
 				// A 裁剪出自己的副本，再给它打码、发出；B 什么都没收到
 				await annotate(a, NAME, crop);
-				await annotate(a, COPY, redact);
+				await open(a, COPY);
+				await redact(a);
+				const drawn = await onScreen(a);
+				await finish(a);
 				await type(a, "first-a");
 				await submit(a);
 				await delivered(a, thread, "first-a");
@@ -1180,6 +1217,7 @@ export function redactionScenarios(): Scenario[] {
 					"后同步的副本没有被拒",
 				);
 				await expectReceived(a, thread, ["redacted"]);
+				await expectAsDrawn(a, thread, drawn);
 
 				// 恢复 B 的这一张：先看大图再确认；只有它能发，原图仍不能
 				const dialog = await review(b, COPY);

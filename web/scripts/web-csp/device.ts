@@ -47,9 +47,6 @@ export interface DeviceOptions {
 	banners?: boolean;
 }
 
-export const frames: string[] = [];
-let opened = 0;
-
 export type Open = (options?: DeviceOptions) => Promise<Device>;
 
 /** 一台「设备」：独立存储的浏览器上下文。页面上的 CSP 违规与未捕获异常都记进 `problems`。 */
@@ -85,20 +82,6 @@ export class Device {
 		]);
 		const page = await context.newPage();
 		const d = new Device(m, context, page, options.hasTouch === true);
-		const no = ++opened;
-		page.on("console", (x) => {
-			if (x.text().startsWith("ZZ")) frames.push(`${Date.now() % 1e7} D${no} ${x.text()}`);
-		});
-		page.on("websocket", (ws) =>
-			ws.on("framesent", (f) => {
-				const t = String(f.payload);
-				if (t.includes('"prompt"')) frames.push(`${Date.now() % 1e7} D${no} > ${t.slice(0, 700)}`);
-			}),
-		);
-		page.on("requestfinished", (q) => {
-			if (q.method() !== "GET" && q.url().includes("/api/v1/") && !q.url().includes("ws-ticket"))
-				frames.push(`${Date.now() % 1e7} D${no} ${q.method()} ${new URL(q.url()).pathname.split("/").slice(3).join("/")}${new URL(q.url()).search.slice(0, 80)} ${q.url().includes("attachments?") ? "" : (q.postData() ?? "").slice(0, 600)}`);
-		});
 		await context.exposeFunction("__cspViolation", (v: string) =>
 			d.problems.push(`CSP 违规 ${v}`),
 		);
