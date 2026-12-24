@@ -1,0 +1,97 @@
+package memory_test
+
+// 用真正的 0.3.4 代码造升级前的现场：正常写完的、排队的、正在跑的、失败的，工程记忆与助手记忆都有。然后立即杀掉记忆服务。
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+func TestRCSeed(t *testing.T) {
+	r, ctx := rcOpen(t), context.Background()
+	for _, p := range memory.Purposes {
+		require.NoError(t, r.st.Q.UpsertMemoryModel(ctx, db.UpsertMemoryModelParams{Purpose: string(p), ProviderKey: "oai", ModelID: string(p), UpdatedAt: 1}))
+	}
+	dims := int64(8)
+	for _, k := range []apigen.MemoryEndpointKind{apigen.MemoryEndpointEmbed, apigen.MemoryEndpointRerank} {
+		require.NoError(t, r.st.Q.UpsertMemoryEndpoint(ctx, db.UpsertMemoryEndpointParams{Kind: string(k), BaseUrl: "http://" + r.meta.Up, Model: "m", Dimensions: &dims, UpdatedAt: 1}))
+	}
+	hs := "http://" + r.meta.HS
+	_, err := r.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: true, HindsightURL: &hs})
+	require.NoError(t, err)
+	env, err := r.svc.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	r.meta.Env = rcEnv(env.Content)
+	r.meta.Key = rcEnvValue(r.meta.Env, "HINDSIGHT_API_TENANT_API_KEY")
+	r.save()
+	r.boot()
+	_, err = r.svc.Status(ctx) // 建 bank
+	require.NoError(t, err)
+	_, err = r.own.PutSettings(ctx, apigen.OwnerMemorySettingsUpdate{Enabled: true})
+	require.NoError(t, err)
+	key := "x"
+	_, err = r.own.PutDecideEndpoint(ctx, apigen.OwnerMemoryDecideUpdate{BaseURL: "http://" + r.meta.Up, Model: "gemini-decision-1", APIKey: &key})
+	require.NoError(t, err)
+	for _, p := range []string{"prj_a", "prj_b", "prj_gone"} {
+		r.project(p)
+	}
+	post := func(thread, project string, items ...any) {
+		t.Helper()
+		code, body := r.gateway(thread, project, "POST", "/memories", map[string]any{"async": true, "items": items})
+		require.Equal(t, 200, code, body)
+	}
+	idle := func() {
+		t.Helper()
+		require.Eventually(t, func() bool { return r.sql("select count(*) from async_operations where status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0" }, 90*time.Second, 500*time.Millisecond, "作废：造数据时任务没停下")
+	}
+
+	r.enter("0.3.4 正常")
+	post("T-a", "prj_a", rcItem("done-a", "prj_a", "RCDONEA 部署在一号机"))
+	post("T-b", "prj_b", rcItem("done-b", "prj_b", "RCDONEB 部署在二号机"))
+	post("T-gone", "prj_gone", rcItem("done-gone", "prj_gone", "RCDONEG 部署在三号机"))
+	_, err = r.own.CreateExplicit(ctx, "RCOWNER 主人喝茶")
+	require.NoError(t, err)
+	_, err = r.own.WriteBotJournal(ctx, "abcdefgh", "", "RCJOURNAL 今天发了周报")
+	require.NoError(t, err)
+	_, err = r.svc.CreateGlobal(ctx, "RCGLOBAL 回答要简短")
+	require.NoError(t, err)
+	time.Sleep(time.Second)
+	idle()
+	require.NotEmpty(t, r.sent("RCDONEA"), "没碰到：正常写入没有到下游")
+	require.NotEmpty(t, r.sent("RCOWNER"), "没碰到：助手记忆没有到下游")
+	require.NotEqual(t, "0", r.sql("select count(*) from memory_units where text like '%RCDONEA%'"), "没碰到：正常写入没有入库")
+
+	r.enter("0.3.4 失败")
+	r.set(map[string]string{"retain": "500"})
+	post("T-a", "prj_a", rcItem("fail-1", "prj_a", "RCFAIL1"), rcItem("fail-2", "prj_a", "RCFAIL2")) // 多条任务
+	post("T-a", "prj_a", rcItem("fail-3", "prj_a", "RCFAIL3"))
+	require.Eventually(t, func() bool { return r.sql("select count(*) from async_operations where status='failed' and operation_type='retain'") >= "2" }, 2*time.Minute, time.Second, "作废：没有造出失败的任务")
+
+	r.enter("0.3.4 在跑")
+	r.set(map[string]string{"*": "hang"})
+	for i := range 14 { // 同时最多跑 10 个，其余排队
+		id := string(rune('a' + i))
+		post("T-a", "prj_a", rcItem("run-"+id, "prj_a", "RCRUN"+id))
+	}
+	_, err = r.own.CreateExplicit(ctx, "RCOWNERRUN 主人搬家了")
+	require.NoError(t, err)
+	r.direct("POST", "/v1/default/banks/oryn/consolidate", map[string]any{})
+	r.direct("POST", "/v1/default/banks/oryn/mental-models/user-preferences/refresh", map[string]any{"mode": "full"})
+	require.Eventually(t, func() bool {
+		return r.sql("select count(*) from async_operations where status='processing'") != "0" && r.sql("select count(*) from async_operations where status='pending'") != "0"
+	}, 30*time.Second, 200*time.Millisecond, "作废：没有造出同时在跑与排队的任务")
+	r.kill() // 等于 stop -t 0
+	t.Log("升级前的任务：", r.ops())
+	rows := r.sql("select operation_id, status, coalesce(retry_count,0) from async_operations where status in ('pending','processing','failed') order by 1")
+	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "ops-before.txt"), []byte(rows), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(r.dir, "settings-before.txt"), []byte(r.settings()), 0o600))
+}

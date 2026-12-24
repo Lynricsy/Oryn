@@ -1,0 +1,7 @@
+{
+  "ref": "1027647703d948f8eb8932d4f97a6cf811f81dd3",
+  "shards": [
+    {"name": "memtest-off", "run": "bash $HEAVY/memtest/run.sh off", "rounds": 1, "minutes": 45},
+    {"name": "memtest-negative", "run": "bash $HEAVY/memtest/run.sh negative", "rounds": 1, "minutes": 45}
+  ]
+}
