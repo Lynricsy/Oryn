@@ -672,6 +672,13 @@ func TestFirstTurnMarked(t *testing.T) {
 			_, ok := first(g)
 			assert.False(t, ok, "中间跑过别的，正文相同也不算")
 		})
+		t.Run(fmt.Sprintf("Core 已知=%v/Core 先开了别的回合", known), func(t *testing.T) {
+			g := start(t, known)
+			g.coreTurn("X")
+			g.frame(ended, "user", "from elsewhere")
+			_, ok := first(g)
+			assert.False(t, ok)
+		})
 		t.Run(fmt.Sprintf("Core 已知=%v/丢过帧", known), func(t *testing.T) {
 			g := start(t, known)
 			g.s.onFramesLost(g.ctx, g.th)
