@@ -33,6 +33,7 @@ const SHARE: ThreadShare = {
 		recordedFrom: 0,
 		oldContent: false,
 		lostKeys: 0,
+		needsConfirm: false,
 	},
 };
 const FILE: PublishedFile = {

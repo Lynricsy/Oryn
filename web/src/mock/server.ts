@@ -1800,6 +1800,7 @@ export class MockServer {
 				recordedFrom: createdAt,
 				oldContent: false,
 				lostKeys: 0,
+				needsConfirm: false,
 			},
 			...(mode === "snapshot"
 				? { untilSeq: opts.untilSeq, leafEntryId: opts.leafEntryId }
@@ -2253,6 +2254,7 @@ export class MockServer {
 						recordedFrom: 0,
 						oldContent: false,
 						lostKeys: 0,
+						needsConfirm: false,
 					},
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
