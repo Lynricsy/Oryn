@@ -2626,6 +2626,7 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"kept_content_missing": "这个文件存过，但服务器上的内容丢失或损坏了，打不开。",
 		"copy_unreadable": "这份留底解不开了：服务器的主密钥丢了或换过。",
 		"copy_not_maskable": "这份内容没法遮住密钥，只能下载原文。",
 		"secrets_unavailable": "暂时读不到密钥库，没法遮住密钥，稍后再试。",
