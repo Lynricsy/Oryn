@@ -282,3 +282,56 @@ func TestPendingUntilSaved(t *testing.T) {
 		})
 	}
 }
+
+// 同一轮里来源也在变：互换内容、来源同时被改写或删掉，每个文件都要读回自己的内容。大小两种内容分别放在库里与文件里。
+func TestSharedSourceChangesInSameRound(t *testing.T) {
+	for size, n := range map[string]int{"库里": 1, "文件里": 40 << 10} {
+		one, two, three := strings.Repeat("one ", n), strings.Repeat("two ", n), strings.Repeat("three ", n)
+		for name, next := range map[string]map[string]string{
+			"互换":      {"a": two, "b": one},
+			"来源被改写":   {"a": two, "b": three},
+			"来源被删掉":   {"a": two},
+			"两份都来自一份": {"a": two, "b": three, "c": two},
+			"轮换":      {"a": two, "b": three, "c": one},
+		} {
+			t.Run(size+name, func(t *testing.T) {
+				e := newEnv(t)
+				e.orb.put(thrA, "a", one)
+				e.orb.put(thrA, "b", two)
+				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				e.orb.files[thrA] = map[string]string{}
+				for p, c := range next {
+					e.orb.put(thrA, p, c)
+				}
+				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				rows, err := e.st.Reader().ListKeptFiles(t.Context(), thrA)
+				require.NoError(t, err)
+				require.Len(t, rows, len(next))
+				for _, r := range rows {
+					got := e.read(thrA, r.Path)
+					assert.True(t, next[r.Path] == got, "%s 读回了别的内容", r.Path)
+					assert.Equal(t, r.Sha256, sumOf(got), r.Path)
+				}
+				assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_blobs WHERE id NOT IN (SELECT blob_id FROM kept_file_parts)"), "没有多余的块")
+			})
+		}
+	}
+}
+
+// 取文件与提交之间，另一条线程的来源被改写：不接错的内容，这一轮算没存好，下一轮重新取。
+func TestSharedSourceChangesBeforeCommit(t *testing.T) {
+	e := newEnv(t)
+	e.orb.put(thrA, "a", "same")
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	f := apigen.OrbKeepFile{Path: "b", Size: 4, MtimeMs: 1}
+	e.orb.put(thrB, "b", "same")
+	c, err := e.fetch(t.Context(), "orb-1", thrB, f, nil)
+	require.NoError(t, err)
+	require.NotNil(t, c.from)
+	e.orb.put(thrA, "a", "else")
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.Error(t, e.commit(t.Context(), []change{c}))
+	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_files WHERE thread_id = 'T-b'"))
+	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	assert.Equal(t, "same", e.read(thrB, "b"))
+}

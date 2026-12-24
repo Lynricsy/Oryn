@@ -49,17 +49,19 @@ func (q *Queries) DeleteKeptFile(ctx context.Context, arg DeleteKeptFileParams) 
 	return err
 }
 
-const deleteKeptFileParts = `-- name: DeleteKeptFileParts :exec
-DELETE FROM kept_file_parts WHERE thread_id = ?1 AND path = ?2
+const deleteKeptFilePartsBefore = `-- name: DeleteKeptFilePartsBefore :exec
+DELETE FROM kept_file_parts WHERE thread_id = ?1 AND path = ?2 AND n < ?3
 `
 
-type DeleteKeptFilePartsParams struct {
+type DeleteKeptFilePartsBeforeParams struct {
 	ThreadID string `json:"threadId"`
 	Path     string `json:"path"`
+	Before   int64  `json:"before"`
 }
 
-func (q *Queries) DeleteKeptFileParts(ctx context.Context, arg DeleteKeptFilePartsParams) error {
-	_, err := q.db.ExecContext(ctx, deleteKeptFileParts, arg.ThreadID, arg.Path)
+// The parts a file had before its new ones were added at @before and up.
+func (q *Queries) DeleteKeptFilePartsBefore(ctx context.Context, arg DeleteKeptFilePartsBeforeParams) error {
+	_, err := q.db.ExecContext(ctx, deleteKeptFilePartsBefore, arg.ThreadID, arg.Path, arg.Before)
 	return err
 }
 
@@ -149,29 +151,6 @@ func (q *Queries) InsertKeptBlob(ctx context.Context, arg InsertKeptBlobParams) 
 	return err
 }
 
-const linkKeptFileParts = `-- name: LinkKeptFileParts :exec
-INSERT INTO kept_file_parts (thread_id, path, n, blob_id)
-SELECT CAST(?1 AS TEXT), CAST(?2 AS TEXT), p.n, p.blob_id FROM kept_file_parts AS p
-WHERE p.thread_id = ?3 AND p.path = ?4
-`
-
-type LinkKeptFilePartsParams struct {
-	ToThread   string `json:"toThread"`
-	ToPath     string `json:"toPath"`
-	FromThread string `json:"fromThread"`
-	FromPath   string `json:"fromPath"`
-}
-
-func (q *Queries) LinkKeptFileParts(ctx context.Context, arg LinkKeptFilePartsParams) error {
-	_, err := q.db.ExecContext(ctx, linkKeptFileParts,
-		arg.ToThread,
-		arg.ToPath,
-		arg.FromThread,
-		arg.FromPath,
-	)
-	return err
-}
-
 const listKeptBlobFiles = `-- name: ListKeptBlobFiles :many
 SELECT id FROM kept_blobs WHERE sealed IS NULL
 `
@@ -190,6 +169,40 @@ func (q *Queries) ListKeptBlobFiles(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeptFileBlobsOnDisk = `-- name: ListKeptFileBlobsOnDisk :many
+SELECT p.path, p.blob_id FROM kept_file_parts AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+WHERE p.thread_id = ?1 AND b.sealed IS NULL
+`
+
+type ListKeptFileBlobsOnDiskRow struct {
+	Path   string `json:"path"`
+	BlobID string `json:"blobId"`
+}
+
+// Parts whose sealed content is a file under data_dir/kept.
+func (q *Queries) ListKeptFileBlobsOnDisk(ctx context.Context, threadID string) ([]ListKeptFileBlobsOnDiskRow, error) {
+	rows, err := q.db.QueryContext(ctx, listKeptFileBlobsOnDisk, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeptFileBlobsOnDiskRow{}
+	for rows.Next() {
+		var i ListKeptFileBlobsOnDiskRow
+		if err := rows.Scan(&i.Path, &i.BlobID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -270,6 +283,22 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 		return nil, err
 	}
 	return items, nil
+}
+
+const nextKeptFilePart = `-- name: NextKeptFilePart :one
+SELECT CAST(COALESCE(MAX(n) + 1, 0) AS INTEGER) FROM kept_file_parts WHERE thread_id = ?1 AND path = ?2
+`
+
+type NextKeptFilePartParams struct {
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+}
+
+func (q *Queries) NextKeptFilePart(ctx context.Context, arg NextKeptFilePartParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, nextKeptFilePart, arg.ThreadID, arg.Path)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const setKeptPending = `-- name: SetKeptPending :exec
