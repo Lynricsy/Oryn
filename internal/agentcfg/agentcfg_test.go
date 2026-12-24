@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -468,3 +469,34 @@ func (p policyResolver) GitHubWriteEnd(egress.GitHubWrite, int, []string) {}
 
 // WebConsent：这里没有正向代理。
 func (p policyResolver) WebConsent() error { return nil }
+
+// 「会进 orb」的提示与真正的降级一致：列出的恰好是 Render 放进环境变量的那些；原因按能不能靠填地址解决来分。
+func TestKeysInOrbMatchesRender(t *testing.T) {
+	ref := func(k string) string { return "    apiKey: " + SecretRef(ModelKeySecretName(k)) + "\n" }
+	models := "providers:\n"
+	r := fakeResolver{}
+	for i, k := range []string{"mistral", "tavily", "amazon-bedrock", "typesafe", "exa", "anthropic"} {
+		models += "  " + k + ":\n" + ref(k)
+		r[ModelKeySecretName(k)] = [3]string{"sec" + strconv.Itoa(i), "literal-" + k, ""}
+	}
+	models += "  written:\n    baseUrl: https://w.example.com/v1\n" + ref("written") + "  broken:\n    api: nope\n" + ref("broken") + "  own-env:\n    apiKey: MY_KEY\n"
+	r[ModelKeySecretName("written")] = [3]string{"sw", "literal-w", ""}
+	r[ModelKeySecretName("broken")] = [3]string{"sb", "literal-b", ""}
+
+	got, err := KeysInOrb([]byte(models))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		ModelKeySecretName("mistral"): InOrbNoAddress, ModelKeySecretName("tavily"): InOrbSearch, ModelKeySecretName("amazon-bedrock"): InOrbSigned,
+	}, got)
+	out, err := Render(map[string][]byte{ModelsFile: []byte(models)}, r)
+	require.NoError(t, err)
+	assert.Len(t, out.Env, len(got))
+	for name := range got {
+		assert.Contains(t, out.Env, EnvFallbackName(strings.Split(name, "/")[2]))
+	}
+	assert.Equal(t, "https://api.typesafe.ai", out.Routes["typesafe"].Origin)
+
+	got, err = KeysInOrb(nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}

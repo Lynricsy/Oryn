@@ -3,6 +3,7 @@ package agentcfg
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -43,6 +44,46 @@ var BuiltinBaseURLs = map[string]string{
 	// 有了上游就经出站代理注入 key，全局助手（不下发降级密钥）也能用
 	"parallel": "https://api.parallel.ai",
 	"exa":      "https://api.exa.ai",
+	// 判断模型（TypeSafe System One）：Core 接 /v1/systemone 与 /v1/models，见 https://docs.typesafe.ai/api/regional-endpoints
+	"typesafe": "https://api.typesafe.ai",
+}
+
+// 密钥只能以环境变量进 orb 的原因（SecretMeta.sentToOrb）。
+const (
+	InOrbNoAddress = "no_address" // 没写 baseUrl，写上就能走出站代理
+	InOrbSearch    = "search"     // Core 把搜索地址写死，写了 baseUrl 搜索也不走它，反而拿到占位符而失败
+	InOrbSigned    = "signed"     // agent 要用密钥签名或换取令牌
+)
+
+// inOrbAlways 是写 baseUrl 也解决不了的 provider。升级 Core 时对照 web/search/providers 与 compat/rules/auth 核对。
+var inOrbAlways = map[string]string{
+	"brave": InOrbSearch, "firecrawl": InOrbSearch, "jina": InOrbSearch, "kagi": InOrbSearch, "keenable": InOrbSearch,
+	"kimi-code": InOrbSearch, "kimi-code-global": InOrbSearch, "ollama-cloud": InOrbSearch, "perplexity": InOrbSearch,
+	"sofya": InOrbSearch, "synthetic": InOrbSearch, "tavily": InOrbSearch, "tinyfish": InOrbSearch, "zai": InOrbSearch,
+	"amazon-bedrock": InOrbSigned, "bedrock-mantle": InOrbSigned, "google-vertex": InOrbSigned,
+	"github-copilot": InOrbSigned, "snowflake": InOrbSigned,
+}
+
+// KeysInOrb 返回按 models.yml 的写法会以环境变量进 orb 的模型密钥（密钥名 → 原因），判断与 renderProvider 的降级一致。
+func KeysInOrb(models []byte) (map[string]string, error) {
+	doc, providers, err := parseModels(models)
+	if err != nil || providers == nil {
+		return nil, err
+	}
+	if err := expandAliases(doc); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, kv := range mapPairs(providers) {
+		key, prov := kv[0].Value, kv[1]
+		name := ModelKeySecretName(key)
+		ak := mapGet(prov, "apiKey")
+		if ak == nil || ak.Value != SecretRef(name) || providerBase(key, prov) != "" || checkProvider(prov) != nil {
+			continue
+		}
+		out[name] = cmp.Or(inOrbAlways[key], InOrbNoAddress)
+	}
+	return out, nil
 }
 
 var (
