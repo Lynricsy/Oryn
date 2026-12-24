@@ -48,20 +48,32 @@ const enter = async (p: Page, m: Record<string, string>) => {
 await phase("act", async (p, m) => {
 	await enter(p, m);
 	say("小节标题", JSON.stringify((await p.locator("body").innerText()).match(/Orb 明细[^\n]*/g)));
-	await show(p, "2-停机前");
-	if (act !== "stop") return;
-	const btn = row(p).first().getByRole("button", { name: "停机", exact: true });
-	const box = await btn.boundingBox();
-	say("停机按钮大小", JSON.stringify(box));
-	const t0 = Date.now();
-	if (touch) await btn.tap(); else await btn.click();
-	await p.waitForTimeout(700);
-	say("点停机后的对话框数", await p.locator("[role=dialog],[role=alertdialog]").count());
-	await show(p, "3-刚点停机");
-	await p.waitForFunction((t) => [...document.querySelectorAll("li")].some((x) => x.textContent?.includes(t) && x.querySelector('[aria-label="唤醒"]')), REVIEW, { timeout: 90_000 });
-	say("停好用了", Date.now() - t0, "毫秒");
-	await show(p, "4-已停机");
+	await show(p, "2-操作前");
+	const btn = (n: string) => row(p).first().getByRole("button", { name: n, exact: true });
+	const press = async (n: string) => {
+		say(`「${n}」按钮大小`, JSON.stringify(await btn(n).boundingBox()));
+		if (touch) await btn(n).tap(); else await btn(n).click();
+		await p.waitForTimeout(700);
+		say(`点「${n}」后的对话框`, JSON.stringify(await p.locator("[role=dialog],[role=alertdialog]").allInnerTexts()).slice(0, 300));
+	};
+	const settle = async (n: string, label: string) => {
+		const t0 = Date.now();
+		await p.waitForFunction(([t, n]) => [...document.querySelectorAll("li")].some((x) => x.textContent?.includes(t as string) && x.querySelector(`[aria-label="${n}"]:not([disabled])`)), [REVIEW, n], { timeout: 90_000 });
+		say(label, Date.now() - t0, "毫秒");
+	};
+	if (act === "R-stop") { await press("停机"); await show(p, "3-刚点停机"); await settle("唤醒", "停好又用了"); await show(p, "4-停好"); }
+	if (act === "R-freeze") { await press("冻结"); await settle("唤醒", "冻好又用了"); await show(p, "4-冻好"); }
+	if (act === "F-wake") { await press("唤醒"); await settle("停机", "醒来又用了"); await show(p, "4-醒来"); }
+	if (act.endsWith("-none")) {
+		await btn("删除 Orb").click(); await p.waitForTimeout(700);
+		say("点「删除 Orb」后的对话框", JSON.stringify(await p.locator("[role=dialog],[role=alertdialog]").allInnerTexts()).slice(0, 300));
+		await p.screenshot({ path: `${out}/${act}-${dev}-3-删除确认.png` });
+		await p.getByRole("button", { name: "取消", exact: true }).last().click(); await p.waitForTimeout(500);
+		await row(p).first().locator("button").first().click(); await p.waitForTimeout(2500);
+		await p.screenshot({ path: `${out}/${act}-${dev}-4-曲线与时间线.png` });
+	}
+	if (act === "F-thread") { await row(p).first().getByRole("link").first().click(); await p.waitForTimeout(10_000); say("到了", p.url()); await p.screenshot({ path: `${out}/${act}-${dev}-3-线程页.png` }); }
 });
 await phase("list", async (p, m) => { await p.goto(`${m.url}/providers`); await row(p).first().waitFor({ timeout: 20_000 }); await show(p, "5-再打开"); });
-if (act === "stop") await phase("thread", async (p, m) => { await p.goto(`${m.url}/t/${m.thread}`); await p.waitForTimeout(8000); say("线程页文字", JSON.stringify((await p.locator("body").innerText()).slice(0, 700))); await p.screenshot({ path: `${out}/${act}-${dev}-6-误开线程页.png` }); });
+if (act === "R-stop" || act === "F-none") await phase("thread", async (p, m) => { await p.goto(`${m.url}/t/${m.thread}`); await p.waitForTimeout(8000); say("线程页文字", JSON.stringify((await p.locator("body").innerText()).slice(0, 700))); await p.screenshot({ path: `${out}/${act}-${dev}-6-误开线程页.png` }); });
 await b.close();

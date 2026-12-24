@@ -13,14 +13,20 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
-// tmpStopUI：压 4 条派来的消息 → 归档 → 页面上停机（STUCK_ACT=nostop 时不停，作反例；frozen 时先冻结，只看页面）→ 断开全部连接再恢复。
+// tmpStopUI：压 4 条派来的消息 → 归档 → 按 STUCK_ACT 操作 → 断开全部连接再恢复 → 重启控制面。
+// STUCK_ACT 以 R 开头从「就绪」起，以 F 开头先冻结再起。
 func tmpStopUI(t *testing.T, s *stack, llm *tmpLLM, id, orb, p string, say func(string, ...any)) {
 	ctx, act := context.Background(), os.Getenv("STUCK_ACT")
-	seen := func() string { llm.mu.Lock(); defer llm.mu.Unlock(); return strings.Join(strings.Fields(strings.Join(llm.last, " ")), " ") }
+	seen := func() string {
+		llm.mu.Lock()
+		defer llm.mu.Unlock()
+		return strings.Join(strings.Fields(strings.Join(llm.last, " ")), " ")
+	}
 	state := func() string {
 		o, err := s.srv.Orbs.Get(ctx, orb)
 		require.NoError(t, err)
@@ -43,7 +49,7 @@ func tmpStopUI(t *testing.T, s *stack, llm *tmpLLM, id, orb, p string, say func(
 	s.srv.Orbs.EvaluateIdle(ctx)
 	time.Sleep(3 * time.Second)
 	say("归档并过一次空闲检查后 %s", state())
-	if act == "frozen" {
+	if act[0] == 'F' {
 		s.rest("POST", "/api/v1/orbs/"+orb+"/pause", map[string]any{"mode": "freeze"}, nil, 202)
 		time.Sleep(5 * time.Second)
 		say("冻结后 %s", state())
@@ -63,30 +69,42 @@ func tmpStopUI(t *testing.T, s *stack, llm *tmpLLM, id, orb, p string, say func(
 		require.NoError(t, os.WriteFile(p+"."+phase, b, 0o600))
 		require.Eventually(t, func() bool { _, err := os.Stat(p + "." + phase + ".done"); return err == nil }, 3*time.Minute, 200*time.Millisecond, "页面 %s 没跑完", phase)
 	}
-	page("act")
-	time.Sleep(5 * time.Second)
-	say("页面操作后 %s", state())
-	for i := range 2 { // 断开所有长连接，再让它们自己恢复
-		s.srv.Orbs.Kick(orb, "实测")
-		s.srv.Orbs.Kick(other.Thread.OrbID, "实测")
-		s.http.CloseClientConnections()
-		time.Sleep(20 * time.Second)
-		say("第 %d 次断开并恢复后 %s", i+1, state())
+	if act != "R-restart" {
+		page("act")
 	}
-	s.srv.Orbs.EvaluateIdle(ctx)
-	page("list")
-	say("再打开环境列表后 %s", state())
-	got, stopped := seen(), strings.Contains(state(), "环境=stopped")
-	switch act {
-	case "stop":
-		require.True(t, stopped, "没有停机")
-		require.Empty(t, got, "积压放出来了")
-	case "nostop":
-		require.Contains(t, got, "STUCK-", "反例：不停机时积压应当放出来")
-	}
-	if act == "stop" { // 停好之后误开线程页
-		page("thread")
+	if act == "F-autostop" { // 冻结满时限后系统自己停机
+		s.srv.Orbs.SetOps(config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(time.Second)}, s.cfg.Snapshots)
+		s.srv.Orbs.EvaluateIdle(ctx)
 		time.Sleep(15 * time.Second)
+	}
+	time.Sleep(8 * time.Second)
+	say("操作后 %s", state())
+	if act != "R-restart" {
+		for i := range 2 { // 断开所有长连接，再让它们自己恢复
+			s.srv.Orbs.Kick(orb, "实测")
+			s.srv.Orbs.Kick(other.Thread.OrbID, "实测")
+			s.http.CloseClientConnections()
+			time.Sleep(20 * time.Second)
+			say("第 %d 次断开并恢复后 %s", i+1, state())
+		}
+		s.srv.Orbs.EvaluateIdle(ctx)
+		time.Sleep(3 * time.Second)
+		page("list")
+		say("再打开环境列表后 %s", state())
+	}
+	before := seen()
+	s.restart()
+	time.Sleep(25 * time.Second)
+	say("控制面重启后 %s", state())
+	if act == "R-stop" || act == "F-none" { // 误开线程页
+		page("thread")
+		time.Sleep(20 * time.Second)
 		say("误开线程页后 %s", state())
+	}
+	switch act {
+	case "R-stop", "F-none":
+		require.Empty(t, before, "积压放出来了")
+	case "R-none", "F-wake":
+		require.Contains(t, before, "STUCK-", "反例：积压应当放出来")
 	}
 }

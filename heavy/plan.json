@@ -2,32 +2,18 @@
   "ref": "6eb6d0b1755359010808a96aab8588a693e7ff05",
   "shards": [
     {
-      "name": "stop-desktop",
-      "run": "bash $HEAVY/stop034/run.sh stop desktop",
+      "name": "ready",
+      "run": "bash $HEAVY/stop034/run.sh R-stop:desktop R-stop:touch R-none:desktop R-freeze:desktop R-restart:desktop",
       "rounds": 1,
       "web": true,
-      "minutes": 35
-    },
-    {
-      "name": "stop-touch",
-      "run": "bash $HEAVY/stop034/run.sh stop touch",
-      "rounds": 1,
-      "web": true,
-      "minutes": 35
-    },
-    {
-      "name": "nostop",
-      "run": "bash $HEAVY/stop034/run.sh nostop desktop",
-      "rounds": 1,
-      "web": true,
-      "minutes": 35
+      "minutes": 55
     },
     {
       "name": "frozen",
-      "run": "bash $HEAVY/stop034/run.sh frozen desktop",
+      "run": "bash $HEAVY/stop034/run.sh F-none:desktop F-wake:desktop F-thread:desktop F-autostop:desktop F-none:touch",
       "rounds": 1,
       "web": true,
-      "minutes": 35
+      "minutes": 55
     }
   ]
 }
