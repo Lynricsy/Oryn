@@ -494,6 +494,18 @@ Sec-Fetch-Site 不存在：
 |`share.revoked`|`WsPublicRevoked`|撤销或线程删除；随后以 4001 关闭|
 |`pong`|`WsServerPong`|客户端只许发 `WsClientPing`，其它消息以 1008 关闭|
 
+**密钥遮挡**（`internal/share/guard.go`）。全部匿名内容在写出之前按已知密钥与凭据格式遮挡，命中处写成 `[REDACTED:credential]`（不带密钥名），其余内容、顺序不变；创建分享时的扫描（确认才能建）照旧。
+
+- 覆盖：条目分页、WS 补发与实时条目、`frame`、标题、附件名、`.md`、`/s/<slug>` 的 meta 与预览卡、视图帧的工具参数。文本类 blob（SVG 等）命中时整个 404。
+- 已知密钥 = 密钥库的保密条目、对话密钥、SSH 密码中不短于 8 个字符的值，加上换掉或删除了的旧值。原文、JSON 转义、百分号编码、base64（三种对齐、两种字母表）都认；后面跟着截断标记的开头、截断标记之后的结尾（不短于 8 个字符）也认。
+- 旧值：三张表的触发器（`0179`）把旧密文放进 `retired_secret_values`，后台随即换成 `secret_fingerprints` 里带服务器密钥的摘要并删掉密文；重启后接着处理，解不开的直接删掉并计入 `lostKeys`。服务器密钥更换后旧摘要失效，同样计入。
+- 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
+- 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
+- 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
+- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
+- 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
+
 匿名连接不算 focus、不记用户交互、不唤醒 orb；沿用 8MiB 积压预算（超出断开，客户端重连补拉；`share.snapshot` 与补发页同样不计入，按写出进度流控）。
 
 私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
@@ -563,6 +575,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`invalid`（`mode` 非法 / 未绑定线程的附件 / 分享数已满）|400 / 409|控制面|
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
+|`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
@@ -586,6 +599,8 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 - `published_files(id, attachment_id → attachments ON DELETE CASCADE, slug UNIQUE, created_at, revoked_at?)`，部分唯一索引 `(attachment_id) WHERE revoked_at IS NULL`（同一附件至多一条未撤回发布）。
 
 `0012_share_snapshot.sql`：`thread_shares` 增列 `title?`（快照创建时的标题）；`thread_share_entries(share_id → thread_shares ON DELETE CASCADE, pos, seq, payload_sha256, PK(share_id, pos))` 固化快照扫描过的条目集合（`pos` = 分支顺序，`payload_sha256` = 创建时原始 payload 的 SHA-256）。迁移撤销此前创建的快照分享（没有固化集合，无法保证内容不变）。
+
+`0179_share_protection.sql`：`thread_shares` 增列 `protected_from`、`checked_seq`、`masked`、`exposed`、`notified`、`opens`、`last_open_at?`、`allow_pending`；`thread_share_allowed(share_id, mac)`；`retired_secret_values`、`secret_fingerprints`；`share_protection(since)` 记开始保留旧密钥指纹的时刻。
 - `notification_channels(id, kind, name, enabled, events JSON, locale, config_enc, state JSON, last_error?, created_at, updated_at)`：`config_enc = secrets.Box.Seal("notify/" || id, 配置 JSON)`（不进 `secrets` 表）；`state` 为非机密运行状态。
 - `push_subscriptions(id, kind, endpoint UNIQUE, p256dh, auth, web_session_hash → web_sessions ON DELETE CASCADE, device_id → devices ON DELETE CASCADE, user_agent, created_at, last_success_at?, last_error?)`。
 - `notifications(id, thread_id → threads ON DELETE CASCADE, kind, title, body, request_id?, request?, created_at, read_at?, resolved_at?)`，索引 `created_at`、`(thread_id, read_at)`，部分唯一索引 `(thread_id, request_id) WHERE request_id IS NOT NULL AND resolved_at IS NULL`（`InsertNotification` 用 `ON CONFLICT DO NOTHING`，影响 0 行 = 已通知过）。
@@ -1336,7 +1351,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0179` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0180` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1355,7 +1370,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0179`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0180`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -4508,7 +4523,7 @@ access_tokens:
 
 - **投递的结果分三种**（`internal/coord/reportphase.go`、`internal/threads/arrival.go`）：确定没有执行的（没写进流、agent 拒收、续投被拒）用同一个代号重投；会话里有它的结清登记；不确定的（收下它的进程没了，会话里又没有它）**不重投**，留着登记继续找证据。agent 的入队应答不算送达：排着的消息会随进程一起消失。
 - **证据**只认控制面写下的记录：写给 agent 之前按（收件的对话，这次投递的键）在 `tagged_inputs` 记下位置与整条正文的摘要，之后主会话里归属于它的那条 user 消息才算。首行里的代号只给人看，不参与判断：别的消息引用它、转述它都不改变状态。被主人从排队区移走的按已处理结清。
-- 登记的 `phase`（迁移 `0179`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
+- 登记的 `phase`（迁移 `0180`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
 - **待确认**：收下回报的进程已经不在、或对话已静止，并且那个对话的会话记录已追平（`EntriesCurrent`，见下）之后再过一分钟仍没有证据，才告诉协调对话一次：首行状态 `report_unconfirmed`，包裹里 `outcome` 相同，`error` 逐份写明编号、线程、投出时刻与用 `read_thread` 去看结果；同时到期的合成一条。没追平时一直等，不按时间下结论。它有自己的键（`thread_reports.note_key`），送达与否不影响原回报，也不产生新的登记；它自己不确定时不再发第二条。此后 `list_threads` / `get_thread_status` 里那条线程带 `unconfirmedReport{report, sentAt?, missing: delivery | outcome}`，证据迟到时自动消失，不另发消息。登记随证据、线程或对话的删除结束；协调对话再给该线程发消息时，只结清已经通知过的。
 - **更正**：说过「结果未确认」的回报读到之后，若找到了那个回合的结束记录，用键 `<代号>_update` 补发一条终态，`corrects` 写明更正的是哪一份，只发一次；下一个回合已经开始、不会再有结局的直接结清。
 - **追平**：控制面向 orbd 发 `entries.flush`（`LinkCtlEntriesFlushParams{threadId}` → `LinkCtlEntriesFlushResult{current}`，hello 特性 `entries-flush`，普通 orb、runner 与协调宿主都有）：把会话文件读到末尾、控制面都收下才答真，最多一分钟。机器没在跑时不会再有新条目，算追平；正在启动、link 断开、正在整文件重发时算没追平。不认识它的旧 orbd 按 link 在就算追平。首条消息与排队消息、定时的兜底时限也在追平之后才下结论。

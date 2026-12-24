@@ -83,7 +83,7 @@ func (r *Redactor) hunk(lines []string, parents int) {
 	}
 	for i, h := range hits {
 		if len(h) > 0 {
-			lines[i] = lines[i][:parents] + mask(lines[i][parents:], merge(h), false)
+			lines[i] = lines[i][:parents] + r.mask(lines[i][parents:], merge(h), false)
 		}
 	}
 }

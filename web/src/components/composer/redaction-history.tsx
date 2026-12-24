@@ -1,6 +1,7 @@
 /**
  * 发送前打码的边界（T28）：只保证没遮的图不随这一次发送出去。这张图以前发过的话，对话历史里仍有原图，之后的请求和换模型时
  * 还会带上；文件库、环境里的原文件也还在。画之前（标注器里）和完成之后（附件条下面）都写明，查不清的按可能发过说。
+ * 助手会给图转码，再选同一张时认不出来：所以这条边界本身固定显示（`imageAnnotator.scope`），查到依据时才另加一句。
  */
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -105,7 +106,7 @@ export function ImageHistoryNote({
 	);
 }
 
-/** 附件条下面：打好码的副本，它没遮的原图还在哪里。刷新、换设备后仍然显示。 */
+/** 附件条下面：有打好码的副本时固定写明打码的边界，再逐张说它没遮的原图还在哪里。刷新、换设备后仍然显示。 */
 export function RedactedHistoryNotes({
 	threadId,
 	items,
@@ -113,11 +114,24 @@ export function RedactedHistoryNotes({
 	threadId: string;
 	items: readonly AttachmentItem[];
 }): ReactNode {
+	const { t } = useTranslation();
 	const record = useWithheld(threadId);
-	if (record.size === 0) return null;
-	return items
-		.filter((it) => isRedactedCopy(threadId, it))
-		.map((it) => <RedactedNote key={it.key} threadId={threadId} it={it} />);
+	const copies =
+		record.size === 0 ? [] : items.filter((it) => isRedactedCopy(threadId, it));
+	if (copies.length === 0) return null;
+	return (
+		<>
+			<p
+				data-testid="redacted-scope"
+				className="px-5 pt-2 text-warn-ink text-xs"
+			>
+				{t("imageAnnotator.scope")}
+			</p>
+			{copies.map((it) => (
+				<RedactedNote key={it.key} threadId={threadId} it={it} />
+			))}
+		</>
+	);
 }
 
 function RedactedNote({
