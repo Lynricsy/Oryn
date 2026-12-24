@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
 )
@@ -203,11 +204,13 @@ func hueOf(url string) string {
 	return "别的颜色"
 }
 
-// redirectModels 是 omp 包装脚本的开头：下发的 models.yml 指向固定的出站端口，把它换成 url 处的假模型端。启动之后还可能
-// 再下发一次，所以一直看着。
-func redirectModels(url string) string {
-	return "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + url + "#' \"$f\"; }\n" +
-		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
+// fakeModels 让下发的 models.yml 从一开始就指向 url 的假模型端。用例里 orbd 的出站代理监听随机端口，缺省地址上没有人听，或是本机
+// 另一个 orbd；下发之后再改文件，omp 可能赶在改之前读到。
+func fakeModels(t *testing.T, url string) {
+	t.Helper()
+	addr := agentcfg.EgressAddr
+	agentcfg.EgressAddr = strings.TrimPrefix(url, "http://")
+	t.Cleanup(func() { agentcfg.EgressAddr = addr })
 }
 
 type steerRig struct {
@@ -222,16 +225,18 @@ type steerRig struct {
 func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	t.Helper()
 	omp := coretest.PinnedOmp(t, "../..")
+	llm := &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}
+	srv := httptest.NewServer(llm)
+	fakeModels(t, srv.URL)
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}}
-	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	r := &steerRig{stack: s, llm: llm, att: map[string]string{}}
 	run, env := omp, "export OMP_NO_WEBP=1\n"
 	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
 		run, env = wrapped[0], ""
 	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+redirectModels(srv.URL)+env+"exec '"+run+"' \"$@\"\n"), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\necho $$ > \"$0.pid\"\n"+env+"exec '"+run+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
@@ -248,17 +253,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	r.id = created.Thread.ID
 	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	for _, n := range strings.Split(subs, ",") {
-		asked := time.Now()
-		require.Eventually(t, func() bool {
-			if r.llm.started(n) {
-				return true
-			}
-			if time.Since(asked) > 10*time.Second { // 那次请求赶在换地址之前：再说一遍
-				asked = time.Now()
-				r.cmd(map[string]any{"type": "prompt", "message": prompt})
-			}
-			return false
-		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
+		require.Eventually(t, func() bool { return r.llm.started(n) }, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
 	}
 	for n := range hues {
 		r.att[n] = s.upload(n+".png", r.id, swatch(n)).ID

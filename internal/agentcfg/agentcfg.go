@@ -22,8 +22,8 @@ import (
 // ModelsFile 是需要做密钥抽取与改写的文件。
 const ModelsFile = "models.yml"
 
-// EgressAddr 是 orb 内 orbd 出站代理的监听地址。
-const EgressAddr = "127.0.0.1:7811"
+// EgressAddr 是 orb 内 orbd 出站代理的监听地址。只有测试会改它：真实 omp 的用例让下发的模型地址直接指向假模型端。
+var EgressAddr = "127.0.0.1:7811"
 
 // BuiltinBaseURLs 是 models.yml 未写 baseUrl 时可走代理的内置 provider 上游。
 var BuiltinBaseURLs = map[string]string{

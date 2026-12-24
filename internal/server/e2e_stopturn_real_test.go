@@ -110,13 +110,15 @@ type stopRig struct {
 
 func newStopRig(t *testing.T) *stopRig {
 	omp := coretest.PinnedOmp(t, "../..")
+	llm := &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}
+	srv := httptest.NewServer(llm)
+	fakeModels(t, srv.URL)
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
-	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
-	srv := httptest.NewServer(r.llm)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	r := &stopRig{stack: s, omp: omp, llm: llm}
 	// 图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+
 		"export OMP_NO_WEBP=1\nexec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	e := &m16Env{stack: s}

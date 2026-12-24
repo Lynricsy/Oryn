@@ -119,14 +119,15 @@ type resendRig struct {
 func newResendRig(t *testing.T) *resendRig {
 	t.Helper()
 	omp := coretest.SharedNatives(t, coretest.PinnedOmp(t, "../.."))
-	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	dir := t.TempDir()
-	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"),
-		llm: &runLLM{file: filepath.Join(dir, "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}}
-	srv := httptest.NewServer(r.llm)
+	llm := &runLLM{file: filepath.Join(dir, "ran"), gates: map[string]chan struct{}{}, ran: map[string]bool{}}
+	srv := httptest.NewServer(llm)
+	fakeModels(t, srv.URL)
+	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	r := &resendRig{stack: s, pid: filepath.Join(dir, "pid"), hld: filepath.Join(dir, "hold"), llm: llm}
 	wrap := filepath.Join(dir, "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+redirectModels(srv.URL)+
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f '"+r.hld+"' ]; do sleep 0.02; done\necho $$ > '"+r.pid+"'\n"+
 		"exec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
