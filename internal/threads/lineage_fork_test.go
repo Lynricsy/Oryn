@@ -176,6 +176,11 @@ func TestForkDropsCopiedAttachments(t *testing.T) {
 // 分支继承来的图可能在两处：分支自己投递的，和随环境复制过来、放在原线程目录里的。打码后两处都删。
 func TestForkRevokesBothCopies(t *testing.T) {
 	src := newFixture(t, Config{}).scene()
+	got := make(chan string, 4)
+	src.s.SetAttachments(&stubAttachments{revoke: func(_, dir string, ids []string) error {
+		got <- dir + "/" + ids[0]
+		return nil
+	}})
 	src.upload("a", "a.png")
 	src.chat("m1", []string{"A"}, []string{attID("a")})
 	fork := src.fork("m1")
@@ -186,11 +191,6 @@ func TestForkRevokesBothCopies(t *testing.T) {
 	require.NoError(t, src.s.noteCopies(src.scope, ft.orbID, []string{attID("a")}))
 	require.NoError(t, src.st.Q.AddCopiedOrbCopies(src.ctx, db.AddCopiedOrbCopiesParams{ForkID: fork.scope, OrbID: ft.orbID, SourceOrb: ft.orbID, SourceID: src.scope, DeliveredAt: 1}))
 	require.NoError(t, src.s.noteCopies(fork.scope, ft.orbID, []string{attID("a")}))
-	got := make(chan string, 4)
-	src.s.SetAttachments(&stubAttachments{revoke: func(_, dir string, ids []string) error {
-		got <- dir + "/" + ids[0]
-		return nil
-	}})
 	ft.mu.Lock()
 	src.s.clearCopiesLocked(ft)
 	ft.mu.Unlock()
