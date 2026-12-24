@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,6 +98,27 @@ func wsV1(t *testing.T) []byte {
 	return b
 }
 
+// 会话引用了、盘上却没有的图片按线程列出（含子 agent 的会话），目录建好等控制面写入；正文里提到引用文字的不算。
+func TestWorkspaceMissingBlobs(t *testing.T) {
+	s := wsStart(t)
+	sha := func(c string) string { return strings.Repeat(c, 64) }
+	img := func(c string) string { return `{"type":"image","data":"blob:sha256:` + sha(c) + `"}` }
+	dir := filepath.Join(s.rt.home, ".oryn", "threads")
+	blobs := filepath.Join(s.rt.ompAgentDir(), "blobs")
+	wsWrite(t, filepath.Join(dir, "thr_a", "main.jsonl"), strings.Repeat("x", 1<<16-1)+img("a")+"\n"+strings.Repeat("y", 200000)+img("b")+img("a")+"\n", 0o644)
+	wsWrite(t, filepath.Join(dir, "thr_a", "main", "task-1.jsonl"), img("c"), 0o644)
+	wsWrite(t, filepath.Join(dir, "thr_b", "main.jsonl"), `{"text":"see \"blob:sha256:`+sha("d")+`\" and blob:sha256:`+sha("e")+`"}`, 0o644)
+	got, err := s.rt.wsMissingBlobs()
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"thr_a": {sha("a"), sha("b"), sha("c")}}, got)
+	for _, c := range []string{"a", "b", "c"} {
+		require.NoError(t, os.WriteFile(filepath.Join(blobs, sha(c)), nil, 0o644))
+	}
+	got, err = s.rt.wsMissingBlobs()
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 // 升级之前保存的旧格式备份仍能恢复。
 func TestWorkspaceImportV1(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -106,8 +128,29 @@ func TestWorkspaceImportV1(t *testing.T) {
 	home := s.rt.home
 	repo := filepath.Join(home, "workspace", "repo")
 	wsWrite(t, filepath.Join(repo, "node_modules", "dep.js"), "from setup\n", 0o644)
+	// 0.3.3 的归档不带会话图片：给其中一个会话加一条图片引用
+	img := strings.Repeat("a", 64)
+	var v1 bytes.Buffer
+	tw := tar.NewWriter(&v1)
+	for tr := tar.NewReader(bytes.NewReader(wsV1(t))); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		require.NoError(t, err)
+		body, err := io.ReadAll(tr)
+		require.NoError(t, err)
+		if h.Name == "threads/thr_a/2026-01-01T00-00-00_main.jsonl" {
+			body = append(body, `{"type":"image","data":"blob:sha256:`+img+`"}`+"\n"...)
+			h.Size = int64(len(body))
+		}
+		require.NoError(t, tw.WriteHeader(h))
+		_, err = tw.Write(body)
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
 	var res apigen.WorkspaceImportResult
-	resp, b := s.o.do(http.MethodPut, "/workspace/import", nil, bytes.NewReader(wsV1(t)), nil)
+	resp, b := s.o.do(http.MethodPut, "/workspace/import", nil, &v1, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
 	require.NoError(t, json.Unmarshal(b, &res))
 	assert.True(t, res.SetupInputsChanged)
@@ -123,6 +166,7 @@ func TestWorkspaceImportV1(t *testing.T) {
 	assert.Equal(t, "unpushed", gitOut(t, core, "log", "-1", "--format=%s"))
 	assert.Equal(t, "dirty\n", readFile(t, filepath.Join(core, "core.txt")))
 	assert.Contains(t, readFile(t, filepath.Join(home, ".oryn", "linked-repos.json")), `"core"`)
+	assert.Equal(t, map[string][]string{"thr_a": {img}}, res.MissingBlobs)
 
 	// 截断的归档不动目标
 	resp, b = s.o.do(http.MethodPut, "/workspace/import", nil, bytes.NewReader(wsV1(t)[:20000]), nil)

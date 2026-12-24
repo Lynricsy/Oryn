@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/fsarchive"
@@ -597,6 +598,7 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 	if n := deref(res.Conflicts); n > 0 {
 		s.swapNotice(ctx, op.ID, fmt.Sprintf("%d system files from the previous orb also differ in this orb's image; the image's versions were kept and the previous ones are in ~/.oryn/restored-system/.", n))
 	}
+	s.refillBlobs(ctx, to, res.MissingBlobs)
 	if res.SetupInputsChanged {
 		from := "restored from its backup"
 		if op.Kind == SwapKindTransfer {
@@ -716,6 +718,47 @@ func (s *Service) dropArchive(ctx context.Context, id string) {
 	}
 }
 
+// refillBlobs 把导入后缺的会话图片从控制面的副本补进 orb（在它起 agent 之前）；补不回的在对应线程里说明，否则对话里图还
+// 显示着，模型却看不到，也没有任何提示。
+func (s *Service) refillBlobs(ctx context.Context, orbID string, missing map[string][]string) {
+	lost := map[string]bool{}
+	for _, shas := range missing {
+		for _, sha := range shas {
+			if _, tried := lost[sha]; tried {
+				continue
+			}
+			err := s.refillBlob(ctx, orbID, sha)
+			lost[sha] = err != nil
+			if err != nil {
+				slog.Warn("threads: 补回会话图片失败", "orb", orbID, "sha256", sha, "err", err)
+			}
+		}
+	}
+	for id, shas := range missing {
+		n := 0
+		for _, sha := range shas {
+			if lost[sha] {
+				n++
+			}
+		}
+		if n > 0 {
+			s.notice(fmt.Sprintf("Some images in this conversation could not be restored (%d). They are still shown here, but the model no longer sees them; send them again if they are needed.", n), id)
+		}
+	}
+}
+
+func (s *Service) refillBlob(ctx context.Context, orbID, sha string) error {
+	if _, err := s.st.Reader().GetBlob(ctx, sha); err != nil {
+		return err
+	}
+	f, err := os.Open(s.BlobPath(sha))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return s.orbs.PutBlob(ctx, orbID, sha, f)
+}
+
 // swapNotice 给搬迁的每个线程推一条 notice（实时帧，不入库）。
 func (s *Service) swapNotice(ctx context.Context, opID string, msgs ...string) {
 	if len(msgs) == 0 {
@@ -726,10 +769,14 @@ func (s *Service) swapNotice(ctx context.Context, opID string, msgs ...string) {
 		return
 	}
 	for _, m := range msgs {
-		frame, _ := json.Marshal(map[string]string{"type": "notice", "level": "warning", "message": m, "source": "oryn"})
-		for _, id := range tids {
-			s.out().Frame(id, frame)
-		}
+		s.notice(m, tids...)
+	}
+}
+
+func (s *Service) notice(msg string, tids ...string) {
+	frame, _ := json.Marshal(map[string]string{"type": "notice", "level": "warning", "message": msg, "source": "oryn"})
+	for _, id := range tids {
+		s.out().Frame(id, frame)
 	}
 }
 

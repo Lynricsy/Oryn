@@ -2,10 +2,12 @@ package threads_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -431,6 +433,38 @@ func TestRestoreOldFormat(t *testing.T) {
 			assert.Equal(t, old, w.sink.has(a, "saved by an older version"))
 		})
 	}
+}
+
+// 备份里没有的会话图片：控制面有副本的在 agent 启动之前补回；补不回的只在引用它的线程里说明。
+func TestRestoreRefillsImages(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	b := w.newThread(x)
+	png := []byte("\x89PNG\r\n\x1a\nimage")
+	have, gone := fmt.Sprintf("%x", sha256.Sum256(png)), strings.Repeat("0", 64)
+	require.NoError(t, os.MkdirAll(filepath.Dir(w.s.BlobPath(have)), 0o700))
+	require.NoError(t, os.WriteFile(w.s.BlobPath(have), png, 0o600))
+	require.NoError(t, w.st.Q.InsertBlob(w.ctx, db.InsertBlobParams{Sha256: have, Size: int64(len(png)), Mime: "image/png", CreatedAt: 1}))
+	arc := w.reclaim(x)
+	w.o.MissingBlobs(map[string][]string{a: {have}, b: {gone, have}})
+	started, release := w.o.GateCall("agent.start")
+	release = sync.OnceFunc(release)
+	defer release()
+	w.prompt(a, "after restore")
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("没有启动 agent")
+	}
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.ToOrbID != nil })
+	got, err := os.ReadFile(filepath.Join(w.o.Home(*op.ToOrbID), ".omp", "agent", "blobs", have))
+	require.NoError(t, err, "agent 启动时图片已在")
+	assert.Equal(t, png, got)
+	assert.False(t, w.sink.has(a, "could not be restored"))
+	assert.True(t, w.sink.has(b, "could not be restored (1)"))
+	release()
+	w.deliveredOnce(a, "after restore")
 }
 
 // 恢复中重启控制面（create_orb、probe 两处）：续作到 done，只建一台目标 orb，消息不丢不重。

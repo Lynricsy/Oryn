@@ -176,7 +176,33 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, _ int, body io.R
 		res.Bytes += int64(len(b))
 	}
 	res.SetupInputsChanged = changed
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	res.MissingBlobs = o.missingBlobs
 	return res, nil
+}
+
+// MissingBlobs 让之后的导入报告这些会话图片不在 orb 上（线程 id → sha256）。
+func (o *Orbs) MissingBlobs(m map[string][]string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.missingBlobs = m
+}
+
+// PutBlob 实现 threads.Orbs：写进 orb 的 ~/.omp/agent/blobs。
+func (o *Orbs) PutBlob(_ context.Context, orbID, sha string, body io.Reader) error {
+	if _, ok := o.Ctl(orbID); !ok {
+		return fmt.Errorf("%w: orb %s has no link", orbs.ErrOrbNotReady, orbID)
+	}
+	b, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(o.Home(orbID), ".omp", "agent", "blobs", sha)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, b, 0o644)
 }
 
 // WorkspaceUnchanged 实现 wsarchive.Orbs；FailUnchanged 设置的错误非 nil 时返回它。

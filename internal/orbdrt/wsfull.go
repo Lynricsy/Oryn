@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -276,6 +277,9 @@ func (r *Runtime) handleWorkspaceImport(w http.ResponseWriter, httpReq *http.Req
 	default:
 		err = badRequest("unsupported archive version %q", v)
 	}
+	if err == nil && !r.cfg.Sandbox {
+		res.MissingBlobs, err = r.wsMissingBlobs()
+	}
 	if err != nil {
 		var f *fsarchive.Failure
 		if errors.As(err, &f) {
@@ -328,6 +332,78 @@ func (r *Runtime) wsImport(ctx context.Context, body io.Reader) (apigen.Workspac
 	r.svc.loadState()
 	r.svc.mu.Unlock()
 	return res, r.wsAdoptProfiles()
+}
+
+// wsMissingBlobs 找出各线程的会话文件引用了、blobs 目录里却没有的附件：旧格式的归档不带 blobs，Core 遇到缺的只跳过，
+// 模型从此看不到那张图。有缺的时建好目录，等控制面把自己的副本写进来。
+func (r *Runtime) wsMissingBlobs() (map[string][]string, error) {
+	dir := filepath.Join(r.ompAgentDir(), "blobs")
+	out := map[string][]string{}
+	des, err := os.ReadDir(r.threadsDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, de := range des {
+		refs := map[string]bool{}
+		err := filepath.WalkDir(filepath.Join(r.threadsDir(), de.Name()), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() || filepath.Ext(p) != ".jsonl" {
+				return err
+			}
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return blobRefs(f, refs)
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, sha := range slices.Sorted(maps.Keys(refs)) {
+			if _, err := os.Stat(filepath.Join(dir, sha)); errors.Is(err, fs.ErrNotExist) {
+				out[de.Name()] = append(out[de.Name()], sha)
+			} else if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, os.MkdirAll(dir, 0o755)
+}
+
+// blobRefs 收集会话文件里的附件引用：整个 JSON 字符串恰为 blob:sha256:<hex>。正文里提到同样文字的（引号被转义，或前后
+// 还有别的字）不算。
+func blobRefs(f io.Reader, out map[string]bool) error {
+	const prefix = "blob:sha256:"
+	br := bufio.NewReaderSize(f, 1<<16)
+	var prev byte
+	for {
+		s, err := br.ReadSlice('"')
+		if n := len(s); n > 1 {
+			prev = s[n-2]
+		}
+		escaped := prev == '\\'
+		if len(s) > 0 {
+			prev = s[len(s)-1]
+		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return err
+		}
+		ref, _ := br.Peek(len(prefix) + 65)
+		if escaped || len(ref) < len(prefix)+65 || !bytes.HasPrefix(ref, []byte(prefix)) || ref[len(ref)-1] != '"' {
+			continue
+		}
+		if sha := string(ref[len(prefix) : len(ref)-1]); sha256Re.MatchString(sha) {
+			out[sha] = true
+		}
+	}
 }
 
 // wsAdoptProfiles 把导入的浏览器数据记为这台 orb 的（无 Profile）：标记里是别的 orb 的数据会被当成残留删掉。
