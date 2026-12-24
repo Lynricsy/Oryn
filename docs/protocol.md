@@ -3209,7 +3209,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 |`at`|动作涉及的时刻（UTC 毫秒），如一次性定时的触发时间；客户端按本机时区显示|
 |`repeat`、`tz`|重复定时的规则（cron 或间隔）与时区|
 |`reason`|出卡原因码，语言包 `assistant.card.reason.<reason>`：`unattended`（不是主人发起的回合）、`deletion`、`force_close`、`cancel_owner_item`、`reopen_owner_canceled`、`payment`、`api_sensitive`（策略表定为 confirm）、`api_condition`（请求体命中 ConfirmWhen）、`agent_config`、`room`、`demonstration`|
-|`facts`|`[{key, value, code?}]`，键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
+|`facts`|`[{key, value, code?, nums?}]`（`nums` 是译文里要填的数），键名语言包 `assistant.card.fact.<key>`；带 `code` 时值取 `assistant.card.value.<key>.<code>`（策略表的英文说明以 operationId 作代码，归档 Bot 的说明是 `archive_bot`，头像是 `image` / `cleared`），没有译文时显示 `value`；`status` / `newStatus` / `mode` / `createdBy` 的值是枚举，按语言包翻译|
 |`params`|参数、提示词或技能全文（打码后；≤8000 字，演示学来的技能不截断）；空时没有「详情」|
 |`deadline`|批准截止（UTC 毫秒），见下|
 |`diff`|改全局 Agent 配置单个文件（`putAgentConfigFile` / `deleteAgentConfigFile`）时的前后对比：`{path, unified, created?, deleted?, omitted?, beforeBytes, afterBytes}`。`unified` 是带 `@@` 分段头、3 行上下文的统一 diff；JSON 文件逐键、其余文本按「键: 值」行把键名含 token / secret / password / authorization / cookie / credential / 以 key 结尾的值换成 `***`，改动前后同一位置的值变了时写 `*** (changed)`，变量引用（`${NAME}`）原样；行内 `Bearer` / `Basic` 凭据抹掉。单个文件超过 256 KiB 或不是 UTF-8 时 `omitted`，只给字节数|
@@ -3802,6 +3802,8 @@ orynd 在 `<data_dir>/repos/<projectId>.git` 为每个有 `https://` 仓库地�
 ### 策略表
 
 `internal/coord/apipolicy.go` 给规格里的每个 operationId 定级（`TestAPIPolicyComplete` 强制覆盖）：`read` 直接执行，不限速不审计；`write` 计 mutate 限速（分享类另计 share 限速），写审计；`confirm` 挂确认卡，主人批准后执行；`deny` 拒绝。部分 `write` 操作按请求体条件升级为确认（`updateProject` 改 `githubGates`、`updateBoxApp` 设 `public: true`、`publishArtifact` 的 `access` 为 `code` / `public`）。`/api/v1/threads/{id}` 下的写操作要求目标是工作线程，`/api/v1/orbs/{id}` 下的写操作拒绝协调宿主、助手的电脑、box 与预热池 orb（`invalid_target`）。
+
+`publishArtifact` 的确认卡与执行绑定：出卡时控制面把 `version`、`follow` 与当时的发布设置标记 `revision` 写进参数，卡面 `facts` 的 `publish` 由这份参数生成（`fixed` / `fixed_stop` / `follow` / `follow_behind`），批准后执行的也是它。期间设置改过、或卡上没有这份绑定（升级前挂出的）→ 结果记 `failed`、`publication_changed`，什么都不发布，助手要重新请求。同一对话对同一个 artifact 再次请求时，旧卡撤下。
 
 ### 审计与确认卡
 

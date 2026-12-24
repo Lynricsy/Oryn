@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -185,7 +186,21 @@ func (s *Service) apiOp(ctx context.Context, c toolCtx, op string, args json.Raw
 		return failResult(err)
 	}
 	if class == opConfirm {
-		v, err := s.requestConfirm(ctx, c, s.apiConfirmReq(ctx, op, rt, pol, req, args, auditThread))
+		var facts []confirmFact
+		if op == opPublishArtifact {
+			if args, facts, err = s.pinPublish(ctx, req, args); err == nil {
+				req, err = buildAPIRequest(rt, pol, args)
+			}
+		}
+		var v any
+		if err == nil {
+			cr := s.apiConfirmReq(ctx, op, rt, pol, req, args, auditThread)
+			cr.addFacts(facts)
+			if op == opPublishArtifact {
+				s.supersedePublish(ctx, c.ThreadID, cr.Target)
+			}
+			v, err = s.requestConfirm(ctx, c, cr)
+		}
 		if err != nil {
 			s.audit(ctx, threads.KindAssistant, c.ThreadID, c.OwnerTurn, actionAPICall, auditThread, "", summary, err)
 			return failResult(err)
@@ -351,6 +366,9 @@ func apiError(r apiResponse) error {
 	if json.Unmarshal(r.out, &e) == nil && e.Code != "" {
 		if e.Code == CodeSecretsFound {
 			return errf(e.Code, "%d secret-like string(s) found; nothing was shared or published. Tell the owner; retry with acknowledgeFindings only if the owner says so.", len(e.Scan.Findings))
+		}
+		if e.Code == artifacts.CodePublicationChanged {
+			return errf(e.Code, "%s", publishCardStale)
 		}
 		return errf(e.Code, "%s", e.Message)
 	}
@@ -844,6 +862,9 @@ func (s *Service) replayAPICall(ctx context.Context, threadID string, raw json.R
 	req, err := buildAPIRequest(rt, pol, a.Args)
 	if err != nil {
 		return "", err
+	}
+	if a.Op == opPublishArtifact && pol.ConfirmWhen(req.bodyObj, req.query) && !publishPinned(req) {
+		return "", errf(artifacts.CodePublicationChanged, "%s", publishCardStale)
 	}
 	c := toolCtx{HostToolCall: threads.HostToolCall{ThreadID: threadID, Kind: threads.KindAssistant}}
 	if err := s.checkAPITarget(ctx, c, pol, req); err != nil {

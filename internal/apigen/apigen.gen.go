@@ -9749,8 +9749,12 @@ type ArtifactPublishRequest struct {
 	// AcknowledgeFindings 确认密钥扫描的命中后仍然发布
 	AcknowledgeFindings *bool `json:"acknowledgeFindings,omitempty"`
 
-	// Follow 缺省：新建时为 true，更新时不变
+	// Follow 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变
 	Follow *bool `json:"follow,omitempty"`
+
+	// Revision 给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+	// 取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
+	Revision *string `json:"revision,omitempty"`
 
 	// Version 缺省：新建时为最新版本，更新时不变
 	Version *int `json:"version,omitempty"`
