@@ -1,10 +1,11 @@
 // upgrade.ts <视口> <场景>：【升级后带积压重启】0.3.4 的守护进程和 omp 19.8.6，控制面换成新程序，再用现有的「重启会话」（改配置后 restart-sessions）。由 upgrade.sh 调，一次升级测完一个场景
 //   backlog / late / again：三条线程，旧 agent 分别空闲、停着、冻结，各来 5 条「页面 1、分享 2、派来 3、页面带图 4、派来 5」。backlog = 旧环境还没重连时新控制面全部受理，一重连就重启会话；late = 重连后先安排重启，5 条在重启途中到；again = 同 backlog，途中控制面被强杀再起、链路再断一次
-//   carry = 旧 agent 不重启（它带着记忆工具），新控制面受理的 5 条在重连后由它做；PAUSED=1（候选含「暂停记忆」）时，升级后记忆服务不能再收到请求
+//   carry = 旧 agent 带着记忆工具、升级后不重启：新控制面受理的 5 条在重连后由它做；之后控制面再重启一次。#467 最后的行为：不辨认、不标记、不重启旧 agent，重启名单为空，页面没有提示和按钮
+//     另核对：空闲、冻结的旧 agent 还是原来那个进程；记忆服务收不到请求（PAUSED=1）；旧 agent 仍会说「已记住」，只计数。反例：FAKE=killed 升级后杀掉空闲的旧 agent（要报被重启）
 //   ask = agent 正等主人答题时升级；run = 正在跑回合时升级并安排重启，途中又来 5 条，这一轮结束才切换
 // 核对：新控制面受理的每条恰好一个去向、同一发送方先后不变；提问还在、能答；线程不卡住（最后再发一条能执行）。0.3.4 控制面内存里的积压不在这里测
 import { readFileSync } from "node:fs";
-import { FAKE, NAME, T, api, attach, auth, BASE, box, cell, cards, ctl, done, has, link, maybe, miss, net, oneOf, post, press, rel, restart, send, sendBtn, sends, sleep, state, until, users, where, type Kind, type Page } from "./k.ts"; import { accepted, call, callText, dispatch, newSpace, result, type Sp } from "./space.ts"; import { ranOrder, say } from "./mix.ts"; import { disorder } from "./k.ts";
+import { FAKE, NAME, T, api, attach, auth, BASE, box, cell, cards, ctl, done, has, link, maybe, miss, net, oneOf, pidOf, post, press, rel, restart, send, sendBtn, sends, sleep, state, until, users, where, type Kind, type Page } from "./k.ts"; import { accepted, call, callText, dispatch, newSpace, result, type Sp } from "./space.ts"; import { ranOrder, say } from "./mix.ts"; import { disorder } from "./k.ts";
 const HS = "http://127.0.0.1:7996", hsCalls = async (from: number) => (await (await fetch(`${HS}/__calls?from=${from}`)).json()) as { t: number; m: string; p: string }[];
 const [kind, scene] = process.argv.slice(2) as [Kind, string], KS = ["空闲", "停着", "冻结"] as const;
 const starts = (id: string, from: number) => readFileSync(`${T}/ctl/starts`, "utf8").trim().split("\n").filter((l: string) => l.includes(id) && +l.split(" ")[0]! >= from).map((l: string) => +l.split(" ")[0]!) as number[];
@@ -37,5 +38,10 @@ await cell(`升级后重启 ${scene} ${kind}`, 1, async (c) => {
 		if (back.length) c.data.已知_明确退回 = (c.data.已知_明确退回 ?? 0) + back.length;
 		const z = `${c.id}z${ts.indexOf(t)}`; await p.reload(); await box(p).waitFor(); await sleep(1500); await send(p, kind, `RUN-${z} 最后再发一条`); const ok = await maybe(() => has(z, "done"), 60_000, 200), st = await state(t.id); if (!ok) c.bad(w(`最后再发的一条没有执行，线程停在 ${st}`));
 		out[t.st] = { 去向: to.join(), 先后: say(ran), 受理距升级ms: t.at.map((x) => x - up), 新进程距升级ms: first ? first - up : null, 状态: st, 卡片: await cards(p).count() }; }
-	if (scene === "carry") { const r = await recall(ts[0]!.id); c.data.升级后再查记忆 = r.text.replace(/\s+/g, " ").slice(0, 160); const after = await hsCalls(up + 1000); c.data.升级后到记忆服务的请求 = after.length; if ((process.env.PAUSED || FAKE === "paused") && after.length) c.bad(`升级后仍有 ${after.length} 个请求到了记忆服务：${after[0]!.m} ${after[0]!.p}`); c.data.旧agent没重启 = ts.map((t) => `${t.st}${starts(t.id, up).length}`).join(); }
+	if (scene === "carry") { const kept = ts.filter((t) => t.st !== "停着"), same = () => { for (const t of kept) if (starts(t.id, up).length) c.bad(`${t.st}：旧 agent 被重启了`); };
+		if (FAKE === "killed") { process.kill(pidOf(ts[0]!.id), "SIGKILL"); await sleep(4000); } same(); const names = async () => (await api("GET", "/api/v1/agent-config/apply-status")).threads.length as number; c.data.重启名单 = await names(); if (c.data.重启名单) c.bad(`重启名单里有 ${c.data.重启名单} 条`);
+		for (const path of ["/settings/agent-memory", "/settings/agent-config"]) { const { page: s } = await c.open(kind, path); await sleep(3500); const m = await s.locator("body").innerText(); await s.screenshot({ path: `/tmp/rv/logs/carry-${c.id}${path.replaceAll("/", "_")}.png` }).catch(() => {}); if (path.endsWith("memory") && !/记忆/.test(m)) c.bad("记忆页没打开，没法核对提示"); if (/重启这些会话|个会话需重启后生效/.test(m)) c.bad(`${path} 上有重启提示或按钮`); }
+		const said = await call(ts[0]!.id, "bash", { command: `retain -j '{"items":[{"content":"复测${c.id}"}]}'`, i: "复测" }); c.data.旧agent说 = said.text.replace(/\s+/g, " ").slice(0, 160); if (/queued|stored|saved|retain/i.test(said.text) && !/error|fail|usage/i.test(said.text)) c.data.已知_旧agent误说已记住 = 1; c.data.升级后再查记忆 = (await recall(ts[0]!.id)).text.replace(/\s+/g, " ").slice(0, 160);
+		restart("TERM"); await sleep(10_000); if (FAKE !== "killed") same(); if (await names()) c.bad("再重启控制面后，重启名单不为空"); const y = `${c.id}y`; await post(ts[0]!.id, `RUN-${y} 再重启之后`); if (!(await maybe(() => has(y, "done"), 45_000, 200))) c.bad("再重启控制面后，空闲那条线程不执行了");
+		const after = await hsCalls(up); c.data.升级后到记忆服务的请求 = after.length; if ((process.env.PAUSED || FAKE === "paused") && after.length) c.bad(`升级后仍有 ${after.length} 个请求到了记忆服务：${after[0]!.m} ${after[0]!.p}`); }
 }); await done();

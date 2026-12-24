@@ -51,3 +51,4 @@ m1 askgate desktop 1 cut P FAKE=steer
 m1 resize desktop 1 stale FAKE=hit
 m1 resize touch 1 ok FAKE=lose
 u upgrade desktop 1 backlog FAKE=lose
+u upgrade touch 1 carry FAKE=killed
