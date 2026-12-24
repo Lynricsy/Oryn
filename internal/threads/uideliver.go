@@ -82,9 +82,11 @@ type uiDelivery struct {
 	// frame 原样交给 agent 流，orbd 确认读入时按它的首字节地址对上命令日志里的那一行。
 	frame []byte
 	sent  bool
-	timer *time.Timer
-	done  chan struct{}
-	err   error
+	// waking 表示登记时或上次到时限时环境还没就绪：就绪之后要重新给足 answerWait，不能沿用等环境时剩下的那一点。
+	waking bool
+	timer  *time.Timer
+	done   chan struct{}
+	err    error
 }
 
 func (d *uiDelivery) wait(ctx context.Context) error {
@@ -108,19 +110,24 @@ func (s *Service) holdAnswerLocked(t *thread, id, key string, frame json.RawMess
 		t.answering = map[string]*uiDelivery{}
 	}
 	t.answering[id] = d
+	d.waking = s.orbState(t.orbID) != orbStateReady
 	d.timer = time.AfterFunc(s.answerWait, func() { s.expireAnswer(t, d) })
 	s.flushAnswersLocked(t)
 	return d
 }
 
-// expireAnswer 撤回等了 answerWait 还没写出的作答。环境正在恢复的继续等；写出了的不能撤回，等 orbd 确认或进程结束。
+// expireAnswer 撤回等了 answerWait 还没写出的作答。环境正在恢复的继续等，刚恢复的从头再等一次：状态先变成就绪，
+// agent 流随后才接上、作答才放行。写出了的不能撤回，等 orbd 确认或进程结束。
 func (s *Service) expireAnswer(t *thread, d *uiDelivery) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.answering[d.id] != d {
 		return
 	}
-	if st := s.orbState(t.orbID); d.sent || st != orbStateReady && !orbGoingDown(st) {
+	st := s.orbState(t.orbID)
+	recovering := st != orbStateReady && !orbGoingDown(st)
+	if d.sent || recovering || d.waking && st == orbStateReady {
+		d.waking = recovering
 		d.timer.Reset(s.answerWait)
 		return
 	}
