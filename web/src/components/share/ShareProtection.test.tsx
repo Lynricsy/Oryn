@@ -54,7 +54,12 @@ it("没有访问记录写无法确认；升级前的分享说明之前没有记�
 	const box = screen.getByTestId("share-protection");
 	expect(box).toHaveTextContent(T("noOpens"));
 	expect(box).toHaveTextContent(
-		T("before", { when: new Date(5_000).toLocaleString() }),
+		T("before", {
+			when: new Date(5_000).toLocaleString([], {
+				dateStyle: "medium",
+				timeStyle: "short",
+			}),
+		}),
 	);
 });
 
