@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0172：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
+// 0175：记下插话的撤回结果，并重建两张记录表，行、外键与索引原样；中途失败整体回滚。之后删对话时，文件库文件的记录留下，别的照旧随对话删除。
 func TestLibraryMarksMigration(t *testing.T) {
-	for _, from := range []int64{147, 171} { // 线上 v0.3.3 与写这个迁移时的 main
+	for _, from := range []int64{147, 171, 174} { // 线上 v0.3.3、#401 与写这个迁移时的 main
 		t.Run(fmt.Sprint(from), func(t *testing.T) {
 			ctx := t.Context()
 			s := openTemp(t, t.TempDir())
@@ -77,7 +77,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 				assert.Equal(t, files, schema())
 				v, err := p.GetDBVersion(ctx)
 				require.NoError(t, err)
-				assert.EqualValues(t, 171, v)
+				assert.EqualValues(t, 174, v)
 				exec(`DROP TABLE attachment_lineage_new`)
 
 				_, err = p.Up(ctx)
@@ -102,7 +102,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage WHERE thread_id IS NULL AND scope IN ('T-lib', 'home')`))
 			assert.Equal(t, 4, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachment_lineage`))
 			assert.Empty(t, dump("pragma_foreign_key_check", "1"))
-			downTo(ctx, t, p, 171)
+			downTo(ctx, t, p, 174)
 			assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "退回去只留首页的")
 		})
 	}
