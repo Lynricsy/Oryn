@@ -1,0 +1,25 @@
+// linkproxy.ts <监听端口> <控制面端口>：orbd 到控制面的链路。GET 控制端口（监听端口 +1）上的：
+//   /cut?linger=ms   掐断现有连接：orbd 那头立刻断，控制面那头过 linger 毫秒才看到（旧连接的断开比新连接就绪更晚到，#455 的先后）
+//   /arm?after=ms&linger=ms   下一条新连接建立后 after 毫秒掐断它，只一次（唤醒那一刻断线）
+//   /block、/open    不许新连接、恢复   /stat 连接数与累计
+import * as net from "node:net";
+const [lp, up] = process.argv.slice(2).map(Number) as [number, number];
+type P = { c: net.Socket; s: net.Socket; at: number; cut: boolean }; const live = new Set<P>(); let blocked = false, arm: { after: number; linger: number } | null = null, total = 0; const ev: { t: number; e: string }[] = [];
+const note = (e: string) => { ev.push({ t: Date.now(), e }); if (ev.length > 2000) ev.shift(); };
+const cut = (p: P, linger: number) => { if (p.cut) return; p.cut = true; note(`cut linger=${linger}`); p.c.destroy(); const end = () => { p.s.destroy(); live.delete(p); note("控制面看到断开"); }; linger ? setTimeout(end, linger) : end(); };
+net.createServer((c) => {
+	if (blocked) return void c.destroy();
+	const p: P = { c, s: net.connect(up, "127.0.0.1"), at: Date.now(), cut: false }; live.add(p); total++; let first = true;
+	c.on("data", (d) => { if (first) { first = false; if (/upgrade: *websocket/i.test(d.toString("latin1"))) { note("link 建立"); if (arm) { const a = arm; arm = null; setTimeout(() => cut(p, a.linger), a.after); } } } p.s.write(d); });
+	p.s.on("data", (d) => { if (!p.cut) c.write(d); });
+	c.on("close", () => { if (!p.cut) { p.s.end(); live.delete(p); } }); p.s.on("close", () => { c.destroy(); live.delete(p); }); c.on("error", () => {}); p.s.on("error", () => {});
+}).listen(lp, "127.0.0.1");
+Bun.serve({ hostname: "127.0.0.1", port: lp + 1, fetch(req) {
+	const u = new URL(req.url), q = (k: string) => +(u.searchParams.get(k) ?? 0);
+	if (u.pathname === "/cut") { const n = [...live].filter((p) => !p.cut); for (const p of n) cut(p, q("linger")); return Response.json({ cut: n.length }); }
+	if (u.pathname === "/arm") { arm = { after: q("after"), linger: q("linger") }; return Response.json(arm); }
+	if (u.pathname === "/disarm") { const was = arm; arm = null; return Response.json({ unused: !!was }); }
+	if (u.pathname === "/block") { blocked = true; for (const p of [...live]) cut(p, 0); return Response.json({ blocked }); }
+	if (u.pathname === "/open") { blocked = false; return Response.json({ blocked }); }
+	return Response.json({ live: live.size, total, blocked, armed: !!arm, ev: ev.filter((x) => x.t >= q("from")) });
+} });

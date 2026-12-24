@@ -1,0 +1,1 @@
+{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "target": "esnext", "lib": ["esnext", "dom", "dom.iterable"], "strict": true, "noEmit": true, "allowImportingTsExtensions": true, "skipLibCheck": true, "noImplicitAny": false, "typeRoots": ["./node_modules/@types"], "types": [] }, "include": ["*.ts"] }

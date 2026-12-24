@@ -1,0 +1,7 @@
+{
+  "ref": "8da3d718f03a18cd9433d801c0bd1b28192cf7fd",
+  "shards": [
+    {"name": "r4-463-once", "run": "ONCE=1 bash $HEAVY/round4/ci.sh plan-463.txt", "rounds": 1, "web": true, "minutes": 75},
+    {"name": "r4-463-counter", "run": "bash $HEAVY/round4/ci.sh plan-463-base.txt base:e89b70b5cec1f22800b6e9c554ab41804329bdf9", "rounds": 1, "web": true, "minutes": 45, "expectFail": "主人发的先后乱了"}
+  ]
+}
