@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -51,6 +52,13 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 	for _, s := range append(keepWant(k), k.Bases...) {
 		if !shaRE.MatchString(s) {
 			return res, badRequest("invalid object id")
+		}
+	}
+	if k.Branch != nil { // 之后会拿它拼文件路径（dropLocks）
+		if res2, err := r.git(ctx, r.home, nil, 4<<10, "check-ref-format", "refs/heads/"+*k.Branch); err != nil {
+			return res, err
+		} else if res2.code != 0 {
+			return res, badRequest("invalid branch name")
 		}
 	}
 	r.syncs.mu.Lock()
@@ -209,18 +217,29 @@ func (p *restorer) dropLocks(ctx context.Context, since time.Time) error {
 	if err != nil {
 		return err
 	}
-	locks := []string{filepath.Join(gitDir, "index.lock"), filepath.Join(gitDir, "HEAD.lock"), filepath.Join(common, "config.lock"), filepath.Join(common, "packed-refs.lock")}
-	if p.k.Branch != nil {
-		locks = append(locks, filepath.Join(common, "refs", "heads", filepath.FromSlash(*p.k.Branch)+".lock"))
-	}
-	for _, l := range locks {
-		if st, err := os.Lstat(l); err == nil && !st.ModTime().Before(since) {
-			if err := os.Remove(l); err != nil {
-				return fsError(err)
+	drop := func(dir string, names ...string) error { // os.Root：不顺着链接走到 git 目录外面
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return fsError(err)
+		}
+		defer root.Close()
+		for _, n := range names {
+			if st, err := root.Lstat(n); err == nil && !st.ModTime().Before(since) {
+				if err := root.Remove(n); err != nil {
+					return fsError(err)
+				}
 			}
 		}
+		return nil
 	}
-	return nil
+	if err := drop(gitDir, "index.lock", "HEAD.lock"); err != nil {
+		return err
+	}
+	shared := []string{"config.lock", "packed-refs.lock"}
+	if p.k.Branch != nil {
+		shared = append(shared, filepath.Join("refs", "heads", filepath.FromSlash(*p.k.Branch)+".lock"))
+	}
+	return drop(common, shared...)
 }
 
 func writeLfsObject(dst string, src io.Reader) error {
@@ -251,6 +270,13 @@ func (r *Runtime) keepTarget(ctx context.Context, k apigen.OrbKeepRepo) (string,
 		return "", err
 	}
 	dir := filepath.Join(home, filepath.FromSlash(k.Path))
+	for d := dir; d != home; d = filepath.Dir(d) { // 路径上有链接时，放回会落到链接那头的目录里
+		if st, err := os.Lstat(d); err == nil && !st.IsDir() {
+			return "", errf(http.StatusConflict, "keep_path_blocked", "%s is not a directory here", d)
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", fsError(err)
+		}
+	}
 	isRepo := func() bool { _, err := os.Lstat(filepath.Join(dir, ".git")); return err == nil }
 	if isRepo() {
 		return dir, r.keepOrigin(ctx, dir, k)

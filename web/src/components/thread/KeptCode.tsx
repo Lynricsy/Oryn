@@ -256,6 +256,7 @@ export function KeptCodeBanner({ threadId }: { threadId: string }): ReactNode {
 const FAIL_CODES = [
 	"keep_base_missing",
 	"keep_files_changed",
+	"keep_path_blocked",
 	"kept_content_missing",
 	"orb_unavailable",
 	"orbd_outdated",

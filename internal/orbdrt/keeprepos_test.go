@@ -863,3 +863,106 @@ func TestKeepPackAsksOnly(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, code)
 	assert.Contains(t, string(b), "keep_have_missing")
 }
+
+// 放回只动这个仓库：成功、中断后接着做、目标路径上有链接、分支名带 ..，都不碰外面的文件。
+func TestKeepRestoreStaysInside(t *testing.T) {
+	origin := keepOrigin(t)
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "keep.txt"), "outside\n")
+	seed := newCodeEnv(t, origin)
+	require.NoError(t, os.Symlink(outside, filepath.Join(seed.repo, "data")))
+	seed.git("add", "data")
+	seed.git("commit", "-q", "-m", "link")
+	seed.git("push", "-q", "origin", "main")
+	a := newCodeEnv(t, origin)
+	require.NoError(t, os.Remove(filepath.Join(a.repo, "data")))
+	a.write("data/keep.txt", "kept\n")
+	a.commit("done.txt", "committed\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+	t.Cleanup(func() { testHookKeepRestore = nil })
+	untouched := func(t *testing.T) {
+		t.Helper()
+		ents, err := os.ReadDir(outside)
+		require.NoError(t, err)
+		require.Len(t, ents, 1)
+		got, err := os.ReadFile(filepath.Join(outside, "keep.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "outside\n", string(got))
+	}
+	t.Run("链接换成目录", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		require.Equal(t, apigen.KeptRestoreResultStateRestored, b.restore(&c, apigen.KeptRestoreModeAuto).State)
+		assert.Equal(t, a.state(), b.state())
+		untouched(t)
+	})
+	t.Run("中断后接着做", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		testHookKeepRestore = func(string) error { return errors.New("killed") }
+		_, _ = b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+		testHookKeepRestore = nil
+		require.NoError(t, b.rt.finishKeepRestore(t.Context(), true))
+		assert.Equal(t, a.state(), b.state())
+		untouched(t)
+	})
+	t.Run("目录换成链接", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		b.git("rm", "-q", "data")
+		b.write("data/keep.txt", "dir\n")
+		b.git("add", "data")
+		b.git("commit", "-q", "-m", "dir")
+		b.git("push", "-q", "origin", "main")
+		link := newCodeEnv(t, origin)
+		link.git("rm", "-q", "-r", "data")
+		require.NoError(t, os.Symlink(outside, filepath.Join(link.repo, "data")))
+		var lc keptCopy
+		link.keep(&lc, "workspace/repo")
+		to := newCodeEnv(t, origin)
+		testHookKeepRestore = func(s string) error {
+			if s == "head" {
+				return errors.New("killed")
+			}
+			return nil
+		}
+		_, _ = to.restoreCode(&lc, apigen.KeptRestoreModeAuto)
+		testHookKeepRestore = nil
+		require.NoError(t, to.rt.finishKeepRestore(t.Context(), true))
+		assert.Equal(t, link.state(), to.state())
+		untouched(t)
+	})
+	for name, rel := range map[string]string{"目标是链接": "workspace/repo", "上级是链接": "workspace"} {
+		t.Run(name, func(t *testing.T) {
+			b := newCodeEnv(t, origin)
+			at := filepath.Join(filepath.Dir(filepath.Dir(b.repo)), rel)
+			require.NoError(t, os.RemoveAll(at))
+			require.NoError(t, os.Symlink(outside, at))
+			code, out := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+			assert.Equal(t, http.StatusConflict, code, string(out))
+			assert.Contains(t, string(out), "keep_path_blocked")
+			untouched(t)
+		})
+	}
+	t.Run("分支名带上级路径", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		bad := c
+		bad.repo.Branch = new("../../../../victim")
+		code, _ := b.restoreCode(&bad, apigen.KeptRestoreModeAuto)
+		assert.Equal(t, http.StatusBadRequest, code)
+		assert.NoFileExists(t, b.rt.keepJournalPath())
+	})
+	t.Run("引用目录是链接", func(t *testing.T) {
+		b := newCodeEnv(t, origin)
+		testHookKeepRestore = func(string) error { return errors.New("killed") }
+		_, _ = b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+		testHookKeepRestore = nil
+		elsewhere := t.TempDir()
+		lock := filepath.Join(elsewhere, "main.lock")
+		writeFile(t, lock, "")
+		heads := filepath.Join(b.repo, ".git", "refs", "heads")
+		require.NoError(t, os.Rename(filepath.Join(heads, "main"), filepath.Join(elsewhere, "main")))
+		require.NoError(t, os.Remove(heads))
+		require.NoError(t, os.Symlink(elsewhere, heads))
+		_ = b.rt.finishKeepRestore(t.Context(), true)
+		assert.FileExists(t, lock)
+	})
+}

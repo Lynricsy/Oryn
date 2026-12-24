@@ -1213,6 +1213,7 @@ const FRIENDLY_CODES = [
 	"kept_content_missing",
 	"agent_working",
 	"keep_files_changed",
+	"keep_path_blocked",
 	"copy_not_maskable",
 	"secrets_unavailable",
 	"secret_unreadable",
