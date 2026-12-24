@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -53,6 +55,14 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 		t.Helper()
 		require.Eventually(t, func() bool { return listed(id) == want }, 30*time.Second, 20*time.Millisecond, msg)
 	}
+	// 假模型每次的回复都一样，不能用 r.prompt（它等一条不同的回复）
+	say := func(id, text string) {
+		t.Helper()
+		frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": text})
+		require.NoError(t, r.srv.Threads.Command(context.Background(), id, frame, func(json.RawMessage) {}))
+		require.Eventually(t, func() bool { return strings.Contains(asked(), text) }, 60*time.Second, 20*time.Millisecond, "模型没有收到：%s", text)
+		r.idle()
+	}
 	idle, frozen := start("升级前说的话甲"), start("升级前说的话乙")
 	r.freeze(frozen)
 	e.hs.take()
@@ -64,9 +74,7 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 	until(idle.ID, true, "控制面再重启一次仍列着")
 	assert.False(t, listed(frozen.ID), "冻结的还没连上")
 	r.id = idle.ID
-	r.prompt(idle.ID, "没重启前照常发")
-	assert.Contains(t, asked(), "没重启前照常发")
-	r.idle()
+	say(idle.ID, "没重启前照常发")
 
 	restart := func(id string) {
 		t.Helper()
@@ -77,8 +85,7 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 		require.Contains(t, out.ThreadIDs, id)
 		until(id, false, "停掉后不再列出")
 		r.id = id
-		r.prompt(id, "重启之后的第一条")
-		r.idle()
+		say(id, "重启之后的第一条")
 		body := asked()
 		assert.NotContains(t, body, hint, "新进程没有记忆")
 		assert.NotContains(t, body, `"name":"retain"`)
@@ -91,7 +98,8 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 	until(frozen.ID, true, "唤醒后列出")
 	restart(frozen.ID)
 	r.restart()
-	r.prompt(idle.ID, "再重启控制面")
+	r.id = idle.ID
+	say(idle.ID, "再重启控制面")
 	assert.False(t, listed(idle.ID), "新进程不会被标上")
 	assert.Empty(t, e.hs.take(), "升级之后没有访问记忆服务")
 }
