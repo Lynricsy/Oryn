@@ -20,6 +20,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/store/storetest"
 )
 
 // memoryEgressEnv 是出站代理 → 记忆网关 → 假 Hindsight 的端到端环境：项目 A / B 各一台 orb，一台 runner 上跑着
@@ -161,9 +162,16 @@ func TestMemoryEgressCallerScopes(t *testing.T) {
 	require.NotNil(t, c.ProjectID)
 	assert.Equal(t, e.prjB, *c.ProjectID)
 
+	// 读不到线程归属：可重试的 503，不转发，也不当成「不属于这台 orb」
+	restore := storetest.Break(t, e.s.st, "threads")
+	code, tags := e.recall(t, e.orbA, e.tA)
+	assert.Equal(t, http.StatusServiceUnavailable, code)
+	assert.Nil(t, tags)
+	restore()
+
 	// 没有设置记忆网关：/memory/ 一律 403
 	e.s.SetMemory(nil)
-	code, _ := e.recall(t, e.orbA, e.tA)
+	code, _ = e.recall(t, e.orbA, e.tA)
 	assert.Equal(t, http.StatusForbidden, code)
 }
 

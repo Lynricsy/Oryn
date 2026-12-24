@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,17 +37,17 @@ type fakeR struct {
 	NoMCPAuth // MCP OAuth 路由的用例另包一层（mcp_oauth_test.go）
 }
 
-func (f fakeR) Policy() Policy { return f.pol }
-func (f fakeR) SecretByID(id string) (string, []string, bool) {
+func (f fakeR) Policy() (Policy, error) { return f.pol, nil }
+func (f fakeR) SecretByID(_ context.Context, id string) (string, []string, error) {
 	v, ok := f.secrets[id]
 	if !ok {
-		return "", nil, false
+		return "", nil, secrets.ErrNotFound
 	}
 	var hosts []string
 	if v[1] != "" {
 		hosts = strings.Split(v[1], ",")
 	}
-	return v[0], hosts, true
+	return v[0], hosts, nil
 }
 func (f fakeR) GitToken(h, repo string) (string, bool) {
 	if v, ok := f.gitRepo[h+"/"+repo]; ok {
@@ -180,13 +182,18 @@ func TestProxyInjectsSecretAndStreams(t *testing.T) {
 	}
 }
 
+func policyOf(h *Handler) Policy {
+	pol, _ := h.R.Policy()
+	return pol
+}
+
 func TestGitRoute(t *testing.T) {
 	req := func(path string) *http.Request { return httptest.NewRequest("GET", path, nil) }
 	toks := map[string]string{"github.com": "tok", "gitlab.com": "t2"}
 
 	// 有项目仓库：只放行该仓库（读写），同主机其它仓库与其它主机一律拒绝。
 	proj := NewHandler("orb-x", fakeR{git: toks, pol: Policy{GitRepos: map[string][]string{"github.com": {"Owner/Repo.git"}}}})
-	tg, st := proj.resolve(req("/git/github.com/owner/repo.git/info/refs?service=git-upload-pack"))
+	tg, st := proj.resolve(req("/git/github.com/owner/repo.git/info/refs?service=git-upload-pack"), policyOf(proj))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, "https://github.com/owner/repo.git/info/refs", tg.url.String())
 	assert.Equal(t, "Basic eC1hY2Nlc3MtdG9rZW46dG9r", tg.auth)
@@ -200,7 +207,7 @@ func TestGitRoute(t *testing.T) {
 		"/git/github.com/owner/repo/settings":                               404,
 		"/git/github.com/owner/repo/info/refs":                              404,
 	} {
-		_, st := proj.resolve(req(path))
+		_, st := proj.resolve(req(path), policyOf(proj))
 		assert.Equal(t, want, st, path)
 	}
 
@@ -213,7 +220,7 @@ func TestGitRoute(t *testing.T) {
 		"/git/github.com/a/b/info/refs?service=git-receive-pack": 403,
 		"/git/bitbucket.org/x/y/git-upload-pack":                 404,
 	} {
-		_, st := ro.resolve(req(path))
+		_, st := ro.resolve(req(path), policyOf(ro))
 		assert.Equal(t, want, st, path)
 	}
 
@@ -231,7 +238,7 @@ func TestGitRouteProxyForm(t *testing.T) {
 	toks := map[string]string{"github.com": "tok", "gitlab.com": "t2"}
 
 	proj := NewHandler("orb-x", fakeR{git: toks, pol: Policy{GitRepos: map[string][]string{"github.com": {"Owner/Repo.git"}}}})
-	tg, st := proj.resolve(req("http://GitHub.com/owner/repo.git/info/refs?service=git-upload-pack"))
+	tg, st := proj.resolve(req("http://GitHub.com/owner/repo.git/info/refs?service=git-upload-pack"), policyOf(proj))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, "https://github.com/owner/repo.git/info/refs", tg.url.String())
 	assert.Equal(t, "Basic eC1hY2Nlc3MtdG9rZW46dG9r", tg.auth)
@@ -252,7 +259,7 @@ func TestGitRouteProxyForm(t *testing.T) {
 		"http://x/llm/custom/v1/messages":                             403,
 		"http://github.com/gh/api.github.com/user":                    403,
 	} {
-		_, st := proj.resolve(req(target))
+		_, st := proj.resolve(req(target), policyOf(proj))
 		assert.Equal(t, want, st, target)
 	}
 
@@ -263,17 +270,17 @@ func TestGitRouteProxyForm(t *testing.T) {
 		"http://github.com/a/b/info/refs?service=git-receive-pack": 403,
 		"http://bitbucket.org/x/y/git-upload-pack":                 404,
 	} {
-		_, st := ro.resolve(req(target))
+		_, st := ro.resolve(req(target), policyOf(ro))
 		assert.Equal(t, want, st, target)
 	}
 	// 带端口的 PAT 主机：端口是主机键的一部分，上游保留端口。
 	ported := NewHandler("orb-x", fakeR{git: map[string]string{"git.corp.example:8443": "t3"}})
-	tg, st = ported.resolve(req("http://git.corp.example:8443/a/b/git-upload-pack"))
+	tg, st = ported.resolve(req("http://git.corp.example:8443/a/b/git-upload-pack"), policyOf(ported))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, "https://git.corp.example:8443/a/b/git-upload-pack", tg.url.String())
 
 	noGit := NewHandler("orb-x", fakeR{git: toks, pol: Policy{NoGit: true}})
-	_, st = noGit.resolve(req("http://github.com/a/b/git-upload-pack"))
+	_, st = noGit.resolve(req("http://github.com/a/b/git-upload-pack"), policyOf(noGit))
 	assert.Equal(t, http.StatusForbidden, st)
 
 	// 端到端：真实的代理形式请求行转发到上游时换成 https 与注入的令牌；点段照样 400；owner 叫 memory 的仓库走 git；
@@ -340,10 +347,10 @@ func TestNoGitPolicy(t *testing.T) {
 		"/git/github.com/a/b/git-upload-pack",
 		"/git/gitlab.com/x/y/git-upload-pack",
 	} {
-		_, st := h.resolve(req(p))
+		_, st := h.resolve(req(p), policyOf(h))
 		assert.Equal(t, http.StatusForbidden, st, p)
 	}
-	tg, st := h.resolve(req("/llm/anthropic/v1/messages"))
+	tg, st := h.resolve(req("/llm/anthropic/v1/messages"), policyOf(h))
 	require.Equal(t, http.StatusOK, st)
 	assert.Equal(t, "https://api.anthropic.com/v1/messages", tg.url.String())
 }
@@ -969,7 +976,7 @@ func TestGitTokenPerRepo(t *testing.T) {
 		"/git/gitlab.com/team/app.git/git-upload-pack":  "main",
 		"/git/gitlab.com/Team/Core.git/git-upload-pack": "linked",
 	} {
-		tg, st := h.resolve(httptest.NewRequest("POST", path, nil))
+		tg, st := h.resolve(httptest.NewRequest("POST", path, nil), policyOf(h))
 		require.Equal(t, http.StatusOK, st, path)
 		assert.Equal(t, gitBasicAuth(tok), tg.auth, path)
 	}

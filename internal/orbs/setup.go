@@ -23,6 +23,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -47,7 +48,6 @@ type SetupSource interface {
 // Vault 是 DefaultSetup 需要的密钥库能力（*secrets.Vault 实现）。
 type Vault interface {
 	agentcfg.Resolver
-	SecretByID(id string) (value string, hosts []string, ok bool)
 	GitToken(host string) (string, bool)
 	// EnvSecrets 返回 mode=env 的密钥（变量名 = 密钥名）。
 	EnvSecrets() (map[string]string, error)
@@ -412,7 +412,7 @@ func (d *DefaultSetup) Plan(ctx context.Context, orb db.Orb) (SetupPlan, error) 
 		}
 		return plan, nil
 	}
-	return SetupPlan{}, errors.New("生成 setup 参数期间密钥反复变化")
+	return SetupPlan{}, fmt.Errorf("生成 setup 参数期间密钥反复变化: %w", errPolicyChurn)
 }
 
 // plan 由给定的项目行（可为 nil）、orb、项目的种子与当前密钥生成参数。
@@ -498,14 +498,14 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 			allow = ParseUntrustedCredentials(prj.UntrustedCredentials)
 		}
 		plan.Egress.Untrusted = true
-		var lookup func(string) (string, bool)
+		var lookup func(string) (string, string, error)
 		if d.Vault != nil {
-			lookup = func(name string) (string, bool) {
-				id, _, ok := d.Vault.Lookup(name)
-				return id, ok
-			}
+			lookup = d.Vault.Lookup
 		}
-		plan.Egress.Allow = untrustedAllow(allow, lookup)
+		var err error
+		if plan.Egress.Allow, err = untrustedAllow(allow, lookup); err != nil {
+			return plan, err
+		}
 	}
 	var resolver agentcfg.Resolver = emptyResolver{}
 	var hosts []string
@@ -552,7 +552,11 @@ func (d *DefaultSetup) plan(ctx context.Context, prj *db.Project, orb db.Orb, se
 	// insteadOf，有没有项目、项目在哪个主机都一样；git 与 gh 都经出站代理注入 OAuth 令牌，不需要 PAT。runner（planRunner）
 	// 与协调宿主不下发。agent 身份的提交作者固定为 Agent 账号，user 身份只在项目与所有者都没设时用 GitHub 账号推出的身份。
 	if d.GitHub != nil {
-		if gs, ok := d.GitHub.OrbSetup(ctx, orb); ok {
+		gs, ok, err := d.GitHub.OrbSetup(ctx, orb)
+		if err != nil {
+			return plan, err
+		}
+		if ok {
 			uploads := true
 			p.Gh = &apigen.LinkCtlSetupGh{Login: gs.Login, Uploads: &uploads}
 			plan.Egress.GitHub = &egress.GitHubAccess{APIOrigin: gs.APIOrigin, GitOrigin: gs.GitOrigin, Gates: gateConfig(projectGates), RepoGates: linkedGates}
@@ -974,8 +978,10 @@ var gitHostKeyRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(
 
 type emptyResolver struct{}
 
-func (emptyResolver) Lookup(string) (string, string, bool)       { return "", "", false }
-func (emptyResolver) SecretByID(string) (string, []string, bool) { return "", nil, false }
+func (emptyResolver) Lookup(string) (string, string, error) { return "", "", secrets.ErrNotFound }
+func (emptyResolver) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
 
 // gitIdentity 在名字与邮箱都非空时返回身份，否则 nil（半套覆盖不生效）。
 func gitIdentity(name, email *string) *apigen.GitIdentity {

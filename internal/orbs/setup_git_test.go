@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -26,11 +27,13 @@ type gitVault struct {
 	projectErr error
 }
 
-func (gitVault) Lookup(string) (string, string, bool)       { return "", "", false }
-func (gitVault) SecretByID(string) (string, []string, bool) { return "", nil, false }
-func (gitVault) GitToken(string) (string, bool)             { return "tok", true }
-func (gitVault) EnvSecrets() (map[string]string, error)     { return map[string]string{}, nil }
-func (v gitVault) GitHosts() ([]string, error)              { return v.hosts, nil }
+func (gitVault) Lookup(string) (string, string, error) { return "", "", secrets.ErrNotFound }
+func (gitVault) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
+func (gitVault) GitToken(string) (string, bool)         { return "tok", true }
+func (gitVault) EnvSecrets() (map[string]string, error) { return map[string]string{}, nil }
+func (v gitVault) GitHosts() ([]string, error)          { return v.hosts, nil }
 func (gitVault) ProjectEnv(string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
@@ -89,8 +92,8 @@ type stubGitHub struct {
 	state GitHubTokenState
 }
 
-func (s stubGitHub) OrbSetup(context.Context, db.Orb) (GitHubSetup, bool) {
-	return s.gs, s.ok
+func (s stubGitHub) OrbSetup(context.Context, db.Orb) (GitHubSetup, bool, error) {
+	return s.gs, s.ok, nil
 }
 func (s stubGitHub) OrbToken(context.Context, string) (string, GitHubTokenState) {
 	return s.tok, s.state

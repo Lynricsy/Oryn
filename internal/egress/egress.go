@@ -51,6 +51,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/lfs"
 	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/nettunnel"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
 // Route 是一条模型路由：上游前缀与允许在该路由上使用的密钥 id。
@@ -179,12 +180,16 @@ const CodeUntrustedDenied = "untrusted_credential_denied"
 // writeUntrustedDenied 回不可信 orb 的凭据拒绝：403 JSON，同时带 Anthropic（type / error.type）与 OpenAI（error.code）
 // 认得的字段，agent 能把原因原样转述。
 func writeUntrustedDenied(w http.ResponseWriter, msg string) {
+	writeJSONError(w, http.StatusForbidden, CodeUntrustedDenied, msg)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, code, msg string) {
 	body, _ := json.Marshal(map[string]any{
 		"type":  "error",
-		"error": map[string]string{"type": CodeUntrustedDenied, "code": CodeUntrustedDenied, "message": "oryn: " + msg},
+		"error": map[string]string{"type": code, "code": code, "message": "oryn: " + msg},
 	})
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 
@@ -244,10 +249,11 @@ type GitHubWrite struct {
 
 // Resolver 提供策略与密钥查询。
 type Resolver interface {
-	// Policy 返回该 orb 当前的出站策略。
-	Policy() Policy
-	// SecretByID 按密钥 id 返回明文与允许的上游主机列表（空 = 未绑定主机）。
-	SecretByID(id string) (value string, hosts []string, ok bool)
+	// Policy 返回该 orb 当前的出站策略；错误的含义同 SecretByID（策略要读配置与密钥才能生成）。
+	Policy() (Policy, error)
+	// SecretByID 按密钥 id 返回明文与允许的上游主机列表（空 = 未绑定主机）。secrets.ErrNotFound 与 secrets.ErrUnreadable
+	// 明确拒绝，其余错误是暂时读不到，回可重试的 503（见 writeResolveError）。
+	SecretByID(ctx context.Context, id string) (value string, hosts []string, err error)
 	// GitToken 返回 git 主机的访问令牌（密钥 git/<host>/token）。repo 是请求的仓库（NormalizeRepo 形式，取不到为空），
 	// 用来选该仓库所属项目的令牌（M53 关联仓库）。
 	GitToken(host, repo string) (token string, ok bool)
@@ -286,11 +292,15 @@ type NoWebConsent struct{}
 
 func (NoWebConsent) WebConsent() error { return &aiconsent.DeniedError{} }
 
+// ErrForeignThread 表示记忆请求路径里的线程不属于发出请求的 orb（R14）。
+var ErrForeignThread = errors.New("egress: 线程不属于这台 orb")
+
 // MemoryLookup 提供 `/memory/t/<threadId>/…` 的处理器与可信调用方身份（M16）。
 type MemoryLookup interface {
 	// Memory 返回记忆网关；nil 表示这个 Resolver 没有记忆通道（/memory/ 一律 403）。
 	Memory() http.Handler
-	// Caller 按路径里的线程号解析调用方身份：线程必须属于这台 orb（runner 同理），否则返回错误（代理回 403，R14）。
+	// Caller 按路径里的线程号解析调用方身份：线程必须属于这台 orb（runner 同理），否则返回 ErrForeignThread（代理回 403，R14）；
+	// 其余错误是暂时读不到，回 503。
 	Caller(threadID string) (memory.Caller, error)
 }
 
@@ -400,25 +410,49 @@ type target struct {
 	untrustedDeny string
 }
 
+// 取策略或密钥失败时的错误码。
+const (
+	CodeSecretMissing    = "secret_missing"
+	CodeSecretUnreadable = "secret_unreadable"
+	CodeStoreBusy        = "control_plane_busy"
+)
+
+// writeResolveError 回取策略、密钥或线程归属失败：没有配置、解不开是确定的结论，回 403（omp 不重试，要主人去改设置）；
+// 其余是暂时读不到，回 503，omp 自动重试。两种情况都没有向上游发送任何字节，正文不带密钥信息。
+func (h *Handler) writeResolveError(w http.ResponseWriter, err error) {
+	status, code, msg := http.StatusServiceUnavailable, CodeStoreBusy, "控制面暂时读不到配置，请稍后重试"
+	switch {
+	case errors.Is(err, secrets.ErrNotFound):
+		status, code, msg = http.StatusForbidden, CodeSecretMissing, "引用的密钥没有配置或已经删除，请在设置里填写"
+	case errors.Is(err, secrets.ErrUnreadable):
+		status, code, msg = http.StatusForbidden, CodeSecretUnreadable, "保存的密钥解不开，请在设置里重新填写"
+	}
+	slog.Warn("egress：取不到策略或密钥", "orb", h.OrbID, "status", status, "err", err)
+	writeJSONError(w, status, code, msg)
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	pol, err := h.R.Policy()
+	if err != nil {
+		h.writeResolveError(w, err)
+		return
+	}
 	// 按请求形式分开路由：absolute-form（代理形式，r.URL.Host 非空）在普通 orb 上只走 git 路由（resolve），在协调宿主（NoGit）上
 	// 是正向代理（serveForward）；记忆、模型、/gh/ 与 /mcp/ 都只认 origin-form。同一个路径不会按两种语义解析，owner 叫 memory 的
 	// 仓库也能经代理形式访问。CONNECT 的 r.URL.Host 也非空，先于 absolute-form 分流。
 	if r.URL.Host == "" && strings.HasPrefix(r.URL.Path, "/memory/") {
-		h.serveMemory(w, r)
+		h.serveMemory(w, r, pol)
 		return
 	}
 	if r.Method == http.MethodConnect {
-		h.serveConnect(w, r)
+		h.serveConnect(w, r, pol.Web)
 		return
 	}
-	if r.URL.Host != "" {
-		if pol := h.R.Policy(); pol.NoGit {
-			h.serveForward(w, r, pol.Web)
-			return
-		}
+	if r.URL.Host != "" && pol.NoGit {
+		h.serveForward(w, r, pol.Web)
+		return
 	}
-	t, status := h.resolve(r)
+	t, status := h.resolve(r, pol)
 	if status != http.StatusOK {
 		if t.untrustedDeny != "" && !t.lfs {
 			writeUntrustedDenied(w, t.untrustedDeny)
@@ -470,7 +504,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if t.mcpKey != "" && !parsed && mcpPaymentFilter(w, r) {
 		return
 	}
-	used, ok, untrustedDenied := h.substitute(r, t)
+	used, ok, untrustedDenied, err := h.substitute(r, t)
+	if err != nil {
+		h.writeResolveError(w, err)
+		return
+	}
 	if untrustedDenied {
 		writeUntrustedDenied(w, "这台 orb 不可信，项目没有允许它使用这个密钥（项目设置 → 外部触发线程可用的凭据）")
 		return
@@ -628,8 +666,8 @@ func blockRedirect(resp *http.Response, host string) {
 // serveMemory 处理 `/memory/t/<threadId>/<Hindsight 路径>`（M16）：线程号只从路径取，经 Resolver.Caller 校验归属
 // 并解析出项目后，把剩余路径与调用方身份交给记忆网关。不做占位符替换：网关自己注入 Hindsight key，
 // 客户端的 Authorization 不会被转发。不可信 orb（M38）只在项目允许了记忆时放行。
-func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
-	if pol := h.R.Policy(); pol.Untrusted && !pol.Allow.Memory {
+func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request, pol Policy) {
+	if pol.Untrusted && !pol.Allow.Memory {
 		memory.WriteError(w, http.StatusForbidden, CodeUntrustedDenied, "oryn: 这台 orb 不可信，项目没有允许它使用主人的记忆")
 		return
 	}
@@ -649,6 +687,10 @@ func (h *Handler) serveMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := h.R.Caller(tid)
+	if err != nil && !errors.Is(err, ErrForeignThread) {
+		h.writeResolveError(w, err)
+		return
+	}
 	if err != nil {
 		slog.Info("记忆请求被拒绝", "orb", h.OrbID, "thread", tid, "err", err)
 		memory.WriteError(w, http.StatusForbidden, "memory_forbidden", "线程不属于发出请求的 orb")
@@ -680,7 +722,7 @@ func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target)
 		http.Error(w, "oryn egress: 未知或不允许的路由", http.StatusNotFound)
 		return
 	}
-	c := LLMCaller{OrbID: h.OrbID, Untrusted: h.R.Policy().Untrusted}
+	c := LLMCaller{OrbID: h.OrbID, Untrusted: t.untrusted != nil}
 	r2 := r.Clone(WithLLMCaller(r.Context(), c))
 	r2.URL.Path, r2.URL.RawPath = t.builtinPath, ""
 	r2.Header.Del("Authorization")
@@ -693,8 +735,7 @@ func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target)
 // 代理形式的请求（`GET http://<host>/<owner>/<repo>/… HTTP/1.1`，orb 内 git 经 `http.<url>.proxy` 发来）只走 git 路由，
 // 等同于 /git/<host>/<owner>/<repo>/…：不是 http 绝对地址或路径不规范回 400，不是 git 端点（smart-HTTP、Git LFS）又没有
 // 有效 LFS 门票的回 403。
-func (h *Handler) resolve(r *http.Request) (target, int) {
-	pol := h.R.Policy()
+func (h *Handler) resolve(r *http.Request, pol Policy) (target, int) {
 	if r.URL.Host != "" {
 		host, ok := proxyGitHost(r)
 		if !ok || !canonicalPath(r.URL.Path) {
@@ -720,7 +761,11 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 			if rt.Builtin != BuiltinAntigravity && ProviderHost(rt.Builtin) == "" {
 				return target{}, http.StatusNotFound
 			}
-			return target{builtin: rt.Builtin, builtinPath: rest, model: true}, http.StatusOK
+			t := target{builtin: rt.Builtin, builtinPath: rest, model: true}
+			if pol.Untrusted {
+				t.untrusted = &pol.Allow
+			}
+			return t, http.StatusOK
 		}
 		u, err := url.Parse(rt.Origin)
 		if err != nil || u.Host == "" {
@@ -996,7 +1041,8 @@ func NormalizeRepo(r string) string {
 // substitute 把凭据位置上的占位符替换为真实值；返回用到的 id → 值。
 // 任一占位符出现在非凭据位置、不属于该路由或主机不被允许，ok 为假。不可信 orb（t.untrusted 非 nil，M38）上的 host-bound
 // 占位符不在项目允许的密钥之列时原样不替换，untrustedDenied 与 ok 同时给出（调用方回 403 CodeUntrustedDenied，不转发）。
-func (h *Handler) substitute(r *http.Request, t target) (used map[string]string, ok, untrustedDenied bool) {
+// err 是取密钥的错误（见 Resolver.SecretByID）。
+func (h *Handler) substitute(r *http.Request, t target) (used map[string]string, ok, untrustedDenied bool, err error) {
 	used = map[string]string{}
 	valid := true
 	host := t.url.Hostname()
@@ -1012,9 +1058,13 @@ func (h *Handler) substitute(r *http.Request, t target) (used map[string]string,
 				valid, untrustedDenied = false, true
 				return m
 			}
-			v, hosts, ok := h.R.SecretByID(id)
+			v, hosts, serr := h.R.SecretByID(r.Context(), id)
+			if serr != nil {
+				err = serr
+				return m
+			}
 			// hosts 为空的密钥只能用作它自己 provider 路由的 apiKey；其它引用必须绑定了匹配的主机。
-			if !ok || (len(hosts) == 0 && !own) || (len(hosts) > 0 && !hostAllowed(hosts, host)) {
+			if (len(hosts) == 0 && !own) || (len(hosts) > 0 && !hostAllowed(hosts, host)) {
 				valid = false
 				return m
 			}
@@ -1023,26 +1073,26 @@ func (h *Handler) substitute(r *http.Request, t target) (used map[string]string,
 		})
 	}
 	if strings.Contains(r.URL.Path, "oryn-ph-") || strings.Contains(r.URL.RawPath, "oryn-ph-") {
-		return nil, false, false
+		return nil, false, false, nil
 	}
 	for k, vs := range r.Header {
 		if strings.Contains(k, "oryn-ph-") {
-			return nil, false, false
+			return nil, false, false, nil
 		}
 		for i, v := range vs {
 			if !strings.Contains(v, "oryn-ph-") {
 				continue
 			}
 			if !credentialHeaders[http.CanonicalHeaderKey(k)] {
-				return nil, false, false
+				return nil, false, false, nil
 			}
 			r.Header[k][i] = repl(v)
 		}
 	}
 	if strings.Contains(r.URL.RawQuery, "oryn-ph-") {
-		vals, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil {
-			return nil, false, false
+		vals, perr := url.ParseQuery(r.URL.RawQuery)
+		if perr != nil {
+			return nil, false, false, nil
 		}
 		for k, vs := range vals {
 			for i, v := range vs {
@@ -1050,14 +1100,14 @@ func (h *Handler) substitute(r *http.Request, t target) (used map[string]string,
 					continue
 				}
 				if k != credentialQuery {
-					return nil, false, false
+					return nil, false, false, nil
 				}
 				vals[k][i] = repl(v)
 			}
 		}
 		r.URL.RawQuery = vals.Encode()
 	}
-	return used, valid, untrustedDenied
+	return used, valid, untrustedDenied, err
 }
 
 // HostAllowed 报告 host 是否在 hosts 之列（支持 `*.example.com` 通配）；hosts 为空时为 false。

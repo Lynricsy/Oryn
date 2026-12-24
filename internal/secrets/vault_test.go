@@ -48,13 +48,13 @@ func TestVaultCRUD(t *testing.T) {
 	assert.Equal(t, m.ID, m2.ID)
 	assert.Equal(t, []string{"api.openai.com"}, m2.Hosts, "hosts=nil 保留原有 hosts")
 
-	id, val, ok := v.Lookup("omp/models/openai/apiKey")
-	require.True(t, ok)
+	id, val, err := v.Lookup("omp/models/openai/apiKey")
+	require.NoError(t, err)
 	assert.Equal(t, m.ID, id)
 	assert.Equal(t, "sk-two", val)
 
-	val, hosts, ok := v.SecretByID(m.ID)
-	require.True(t, ok)
+	val, hosts, err := v.SecretByID(ctx, m.ID)
+	require.NoError(t, err)
 	assert.Equal(t, "sk-two", val)
 	assert.Equal(t, []string{"api.openai.com"}, hosts)
 
@@ -63,10 +63,10 @@ func TestVaultCRUD(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, m3.Hosts)
 
-	_, _, ok = v.SecretByID("sec_missing")
-	assert.False(t, ok)
-	_, _, ok = v.Lookup("nope")
-	assert.False(t, ok)
+	_, _, err = v.SecretByID(ctx, "sec_missing")
+	assert.ErrorIs(t, err, secrets.ErrNotFound)
+	_, _, err = v.Lookup("nope")
+	assert.ErrorIs(t, err, secrets.ErrNotFound)
 
 	list, err := v.List(ctx)
 	require.NoError(t, err)
@@ -142,10 +142,10 @@ func TestVaultProjectScope(t *testing.T) {
 	global, err := v.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, global)
-	_, _, ok := v.Lookup("FOO")
-	assert.False(t, ok, "Lookup 只解析全局行")
-	_, _, ok = v.SecretByID(m.ID)
-	assert.False(t, ok, "占位符只解析全局行")
+	_, _, err = v.Lookup("FOO")
+	assert.ErrorIs(t, err, secrets.ErrNotFound, "Lookup 只解析全局行")
+	_, _, err = v.SecretByID(ctx, m.ID)
+	assert.ErrorIs(t, err, secrets.ErrNotFound, "占位符只解析全局行")
 
 	// 覆盖保留 id；保密条目不给值
 	m2, err := v.PutProject(ctx, "prj_A", "FOO", secrets.ModeEnv, "baz", true)
@@ -169,7 +169,7 @@ func TestVaultProjectScope(t *testing.T) {
 	_, found, err = v.ProjectGitToken("prj_B", "gitlab.com")
 	require.NoError(t, err)
 	assert.False(t, found)
-	_, ok = v.GitToken("gitlab.com")
+	_, ok := v.GitToken("gitlab.com")
 	assert.False(t, ok, "全局 GitToken 看不到项目令牌")
 	hosts, err := v.ProjectGitHosts("prj_A")
 	require.NoError(t, err)
