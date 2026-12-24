@@ -1397,6 +1397,33 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 
+### 升级到 0.4.0 与回退（记忆服务）
+
+0.3.4 及更早的 orynd 不检查记忆服务发出的内容，也不看总开关；0.4.0 起才在中转里遮掉密钥、关掉开关就停。所以**旧版 orynd 运行时，记忆服务的 api 容器必须是停着的**，否则排队的旧任务会带着明文继续外发。
+
+1. 先停 api，再动 orynd：`docker compose -f deploy/hindsight/compose.yaml stop -t 0 api`。`-t 0` 是立即停：正常停止会给正在跑的任务几十秒收尾，那段时间仍经旧版外发。被打断的任务下次启动时重新排队，耗掉一次重试次数。Postgres（`db`）不用停。
+2. 换新版 orynd 并启动，确认 `healthz` 是新版本号。
+3. 更新 `compose.yaml`（或在 `api` 的 `environment` 里手动加两行）：
+   ```yaml
+   HINDSIGHT_API_LLM_SEND_BANK_AS_USER: "true"
+   HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER: "true"
+   ```
+   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发。
+4. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
+5. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
+   ```bash
+   K=$(sed -n 's/^HINDSIGHT_API_TENANT_API_KEY=//p' .env)
+   curl -fsS -H "Authorization: Bearer $K" 'http://127.0.0.1:8888/v1/default/banks/oryn/operations?status=pending&exclude_parents=true&limit=1' | jq .total
+   ```
+
+**回退到 0.3.4**：换回旧版之前先执行第 1 步，之后只要在跑的是 0.3.4，api 容器就一直停着。不要执行 `docker compose up -d`，它会把 api 也启动；宿主机重启不会启动手动停掉的容器。两个环境变量不用去掉。停着期间：
+
+- 对话照常。召回、反思和 `retain` 失败，agent 当作没有记忆继续；记忆页显示连不上 Hindsight。
+- 已写入的记忆、排队与已放弃的任务都在 Postgres 里，不会丢，也不会外发。
+- 助手记忆由 orynd 自己重试，恢复后自动补上。工程记忆停机期间的对话：线程之后又有新消息时随整段对话补写；没有再继续的线程不会自动补，对话本身不受影响。
+
+**以后再升级**：api 保持停着，从第 2 步开始做；启动后排队的任务先脱敏再继续。
+
 ### 备份
 
 `hindsight-admin backup` 在一个 `REPEATABLE READ` 事务里导出整个库（bank、document、事实、实体、mental model），得到一个 zip。备份和恢复都只对 `public` schema 生效，这也是 Oryn 所用租户扩展的默认 schema。cron 示例（每天 3:30，保留 14 份）：
