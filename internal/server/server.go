@@ -485,7 +485,8 @@ func (s *Server) init(ctx context.Context) error {
 	setup.KnownSecrets = secretSrc.All
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
 	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
-	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key)), Changed: s.Orbs.ConfigKept}, s.Store)
+	known := secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key))
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: known, Changed: s.Orbs.ConfigKept}, s.Store)
 	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
 	s.Orbs.HandleStream(link.StreamSSH, s.SSH.ServeStream)
 	// ssh.call：orb 内 agent 的 ssh_exec_many（runner 的 link 不放行，见 orbs.runnerRequests）
@@ -784,7 +785,8 @@ func (s *Server) init(ctx context.Context) error {
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
 		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart,
-		Q: s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
+		Secrets: known, // 与公开分享同一套已知密钥：写入、读出与外发都按它脱敏
+		Q:       s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,

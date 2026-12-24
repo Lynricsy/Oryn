@@ -3857,6 +3857,24 @@ func (e MemoryPurpose) Valid() bool {
 	}
 }
 
+// Defines values for MemoryStatusHold.
+const (
+	MemoryHoldDisabled MemoryStatusHold = "disabled"
+	MemoryHoldSecrets  MemoryStatusHold = "secrets"
+)
+
+// Valid indicates whether the value is a known member of the MemoryStatusHold enum.
+func (e MemoryStatusHold) Valid() bool {
+	switch e {
+	case MemoryHoldDisabled:
+		return true
+	case MemoryHoldSecrets:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MemoryStatusState.
 const (
 	MemoryStateDisabled     MemoryStatusState = "disabled"
@@ -16844,11 +16862,21 @@ type MemoryStatus struct {
 	// Error 失败时给人看的原因
 	Error *string `json:"error,omitempty"`
 
+	// FailedTasks bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
+	FailedTasks *int64 `json:"failedTasks,omitempty"`
+
+	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+	Hold *MemoryStatusHold `json:"hold,omitempty"`
+
 	// MemoryCount bank `oryn` 的记忆数
 	MemoryCount *int64 `json:"memoryCount,omitempty"`
 
 	// PendingDeletes 删除失败等待重试的 document 数
 	PendingDeletes int `json:"pendingDeletes"`
+
+	// PendingTasks bank `oryn` 里排队的后台任务数（含暂停期间推迟的）
+	PendingTasks *int64 `json:"pendingTasks,omitempty"`
 
 	// State `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、
 	// `unreachable`（连不上或超时）、`unauthorized`（API key 不对）、`not_ready`（`/health/ready` 非 200）、
@@ -16864,6 +16892,10 @@ type MemoryStatus struct {
 	// VersionMismatch 服务端小版本与 testedMinor 不同
 	VersionMismatch bool `json:"versionMismatch"`
 }
+
+// MemoryStatusHold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+type MemoryStatusHold string
 
 // MemoryStatusState `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、
 // `unreachable`（连不上或超时）、`unauthorized`（API key 不对）、`not_ready`（`/health/ready` 非 200）、
@@ -18841,6 +18873,9 @@ type OwnerMemoryStatus struct {
 	DocumentCount *int64  `json:"documentCount,omitempty"`
 	Error         *string `json:"error,omitempty"`
 
+	// FailedTasks bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除
+	FailedTasks *int64 `json:"failedTasks,omitempty"`
+
 	// FailingSources 写入失败、等待重试的来源数
 	FailingSources int    `json:"failingSources"`
 	LastCuratedAt  *int64 `json:"lastCuratedAt,omitempty"`
@@ -18850,6 +18885,9 @@ type OwnerMemoryStatus struct {
 
 	// PendingExplicit 待确认的明确记忆数
 	PendingExplicit int `json:"pendingExplicit"`
+
+	// PendingTasks bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发
+	PendingTasks *int64 `json:"pendingTasks,omitempty"`
 
 	// State `unavailable`（M16 记忆未启用或未配置）、`disabled`（助手记忆关闭）、`ok`、`error`（连不上 Hindsight 等，见 error）。
 	State     OwnerMemoryStatusState `json:"state"`

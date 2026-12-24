@@ -17841,6 +17841,15 @@ components:
         pendingDeletes: { type: integer, description: 删除失败等待重试的 document 数 }
         candidates: { type: integer, description: 待批准的全局候选数 }
         embedLocked: { type: boolean, description: bank 已有记忆，嵌入模型与维度只读 }
+        hold:
+          type: string
+          description: |
+            记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
+            （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+          enum: [disabled, secrets]
+          x-enum-varnames: [MemoryHoldDisabled, MemoryHoldSecrets]
+        pendingTasks: { type: integer, format: int64, description: bank `oryn` 里排队的后台任务数（含暂停期间推迟的） }
+        failedTasks: { type: integer, format: int64, description: bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         checkedAt: { type: integer, format: int64 }
         error: { type: string, description: 失败时给人看的原因 }
     MemoryEnvFile:
@@ -18141,6 +18150,8 @@ components:
           enum: [unavailable, disabled, ok, error]
           x-enum-varnames: [OwnerMemoryStateUnavailable, OwnerMemoryStateDisabled, OwnerMemoryStateOk, OwnerMemoryStateError]
         memoryCount: { type: integer, format: int64, description: bank `oryn-owner` 的记忆数 }
+        pendingTasks: { type: integer, format: int64, description: bank `oryn-owner` 里排队的后台任务数；助手记忆关闭时它们留着不外发 }
+        failedTasks: { type: integer, format: int64, description: bank `oryn-owner` 里已放弃的后台任务数：不会自动重试，也不会删除 }
         documentCount: { type: integer, format: int64 }
         backfillSince: { type: integer, format: int64, description: 回填起点（Unix 毫秒） }
         backfillTotal: { type: integer }

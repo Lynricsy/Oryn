@@ -98,6 +98,11 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 					)}
 				</Callout>
 			)}
+			{s.hold === "secrets" && (
+				<Callout tone="err" title={t("memoryPage.status.holdSecrets")}>
+					{t("memoryPage.status.holdSecretsHint")}
+				</Callout>
+			)}
 			{s.versionMismatch && (
 				<Callout tone="warn" title={t("memoryPage.status.versionMismatch")}>
 					{t("memoryPage.status.versionMismatchHint", {
@@ -133,6 +138,30 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 					trailing={
 						<Value>
 							{s.memoryCount === undefined ? "—" : formatCount(s.memoryCount)}
+						</Value>
+					}
+				/>
+				<GroupRow
+					title={t("memoryPage.status.pendingTasks")}
+					meta={
+						s.hold !== undefined &&
+						(s.pendingTasks ?? 0) > 0 &&
+						t("memoryPage.status.pendingTasksHeld")
+					}
+					trailing={
+						<Value>
+							{s.pendingTasks === undefined ? "—" : formatCount(s.pendingTasks)}
+						</Value>
+					}
+				/>
+				<GroupRow
+					title={t("memoryPage.status.failedTasks")}
+					meta={
+						(s.failedTasks ?? 0) > 0 && t("memoryPage.status.failedTasksHint")
+					}
+					trailing={
+						<Value>
+							{s.failedTasks === undefined ? "—" : formatCount(s.failedTasks)}
 						</Value>
 					}
 				/>

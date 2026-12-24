@@ -85,6 +85,7 @@ func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 type env struct {
 	st       *store.Store
 	svc      *memory.Service
+	cfg      memory.Config
 	now      time.Time
 	restarts []string
 }
@@ -98,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
 	e := &env{st: st, now: time.Unix(1_800_000_000, 0)}
-	e.svc = memory.New(memory.Config{
+	e.cfg = memory.Config{
 		Q: st.Q, Box: box, PublicURL: testPublicURL + "/", Now: func() time.Time { return e.now },
 		Restart: func(_ context.Context, projectID *string) {
 			if projectID == nil {
@@ -107,7 +108,8 @@ func newEnv(t *testing.T) *env {
 				e.restarts = append(e.restarts, *projectID)
 			}
 		},
-	})
+	}
+	e.svc = memory.New(e.cfg)
 	return e
 }
 
