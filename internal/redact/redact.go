@@ -5,6 +5,7 @@ package redact
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"maps"
 	"net/url"
@@ -30,48 +31,103 @@ const (
 	formatLabel = "credential"
 )
 
-// pattern 的第 1 个捕获组是凭据本身。前缀除词边界外还认 JSON 转义的换行与制表（`\n`、`\r`、`\t`）：文本里可能嵌着
-// 未解码的 JSON 字符串，这时转义字母与凭据之间没有词边界。
-func pattern(expr string) *regexp.Regexp {
-	return regexp.MustCompile(`(?:\b|\\[nrt])(` + expr + `)`)
+// format 是一种凭据格式：lits 是它的开头，re 从开头处锚定匹配，第 1 个捕获组是凭据本身。先找开头再在那里试正则，
+// 长文本里不必逐字节跑正则。
+type format struct {
+	re   *regexp.Regexp
+	lits []string
+	// before 报告 s[at:] 的开头之前是否允许出现这种凭据。
+	before func(s string, at int) bool
+}
+
+// find 返回全部命中的凭据位置 [from, to)，按位置升序、互不重叠。
+func (f format) find(s string) [][2]int {
+	var out [][2]int
+	for _, l := range f.lits {
+		for i := 0; ; {
+			j := strings.Index(s[i:], l)
+			if j < 0 {
+				break
+			}
+			at := i + j
+			i = at + len(l)
+			if !f.before(s, at) {
+				continue
+			}
+			if m := f.re.FindStringSubmatchIndex(s[at:]); m != nil {
+				out = append(out, [2]int{at + m[2], at + m[3]})
+				i = max(i, at+m[1])
+			}
+		}
+	}
+	if len(f.lits) > 1 {
+		slices.SortFunc(out, func(a, b [2]int) int { return a[0] - b[0] })
+	}
+	return out
+}
+
+func pattern(expr string, lits ...string) format {
+	return format{regexp.MustCompile(`^(` + expr + `)`), lits, wordStart}
+}
+
+// wordStart 除词边界外还认 JSON 转义的换行与制表（`\n`、`\r`、`\t`）：文本里可能嵌着未解码的 JSON 字符串，这时转义
+// 字母与凭据之间没有词边界。
+func wordStart(s string, at int) bool {
+	return at == 0 || !isWord(s[at-1]) || escapedSpace(s[:at])
+}
+
+// afterScheme 报告 at 之前是 URL 的协议名（2 到 16 个字符，以字母开头）。
+func afterScheme(s string, at int) bool {
+	for n := 1; n <= 16 && at-n >= 0; n++ {
+		c := s[at-n]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if letter && n >= 2 {
+			return true
+		}
+		if !letter && (c < '0' || c > '9') && c != '+' && c != '.' && c != '-' {
+			return false
+		}
+	}
+	return false
 }
 
 // patterns 是 10 种疑似密钥（与 RokBot 迁移的口径一致）：私钥块、OpenAI / xAI 风格、Anthropic、apikey_、GitHub、
 // Slack、AWS Access Key、Google API Key、JWT、Bearer 令牌。
-var patterns = []*regexp.Regexp{
-	regexp.MustCompile(`(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$))`),
-	pattern(`(?:sk|xai|rk|pk)-[A-Za-z0-9_-]{20,}\b`),
-	pattern(`sk-ant-[A-Za-z0-9_-]{20,}\b`),
-	pattern(`apikey_[a-f0-9_]{40,}\b`),
-	pattern(`gh[pousr]_[A-Za-z0-9]{24,}\b`),
-	pattern(`xox[abprs]-[A-Za-z0-9-]{10,}\b`),
-	pattern(`AKIA[0-9A-Z]{16}\b`),
-	pattern(`AIza[0-9A-Za-z_-]{35}\b`),
-	pattern(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`),
-	pattern(`[Bb]earer\s+[A-Za-z0-9._~+/-]{24,}=*`),
+var patterns = []format{
+	{regexp.MustCompile(`^(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$))`), []string{"-----BEGIN "},
+		func(string, int) bool { return true }},
+	pattern(`(?:sk|xai|rk|pk)-[A-Za-z0-9_-]{20,}\b`, "sk-", "xai-", "rk-", "pk-"),
+	pattern(`sk-ant-[A-Za-z0-9_-]{20,}\b`, "sk-ant-"),
+	pattern(`apikey_[a-f0-9_]{40,}\b`, "apikey_"),
+	pattern(`gh[pousr]_[A-Za-z0-9]{24,}\b`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+	pattern(`xox[abprs]-[A-Za-z0-9-]{10,}\b`, "xox"),
+	pattern(`AKIA[0-9A-Z]{16}\b`, "AKIA"),
+	pattern(`AIza[0-9A-Za-z_-]{35}\b`, "AIza"),
+	pattern(`eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`, "eyJ"),
+	pattern(`[Bb]earer\s+[A-Za-z0-9._~+/-]{24,}=*`, "Bearer", "bearer"),
 }
 
 // threadPatterns 是读线程内容时追加的格式（分享前扫描也认这几种）：GitHub 细粒度令牌、Oryn 自己的令牌、URL 里的密码。
-var threadPatterns = []*regexp.Regexp{
-	pattern(`github_pat_[A-Za-z0-9_]{22,}`),
-	pattern(`(?:opv|oot|odt|ost|ows|owt)_[A-Za-z0-9_-]{43}`),
-	regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]{1,15}://[^/\s:@"]*:([^/\s:@"]{4,})@`),
+var threadPatterns = []format{
+	pattern(`github_pat_[A-Za-z0-9_]{22,}`, "github_pat_"),
+	pattern(`(?:opv|oot|odt|ost|ows|owt)_[A-Za-z0-9_-]{43}`, "opv_", "oot_", "odt_", "ost_", "ows_", "owt_"),
+	{regexp.MustCompile(`^://[^/\s:@"]*:([^/\s:@"]{4,})@`), []string{"://"}, afterScheme},
 }
 
 // Secrets 把疑似密钥（只按格式）替换成 placeholder，返回替换后的文本与替换处数。
 func Secrets(s, placeholder string) (string, int) {
 	n := 0
-	for _, re := range patterns {
-		ms := re.FindAllStringSubmatchIndex(s, -1)
+	for _, p := range patterns {
+		ms := p.find(s)
 		if len(ms) == 0 {
 			continue
 		}
 		var b strings.Builder
 		last := 0
 		for _, m := range ms {
-			b.WriteString(s[last:m[2]])
+			b.WriteString(s[last:m[0]])
 			b.WriteString(placeholder)
-			last = m[3]
+			last = m[1]
 		}
 		b.WriteString(s[last:])
 		s = b.String()
@@ -93,6 +149,8 @@ type needle struct {
 	id, text string
 	// word 为真时只在独立成词处匹配（两侧不是 ASCII 字母、数字或下划线）。
 	word bool
+	// base 为真表示这是值的原文（不是它的某种编码）。
+	base bool
 	// rest 非空时 text 是多行值的首行，rest 是其余各行（去掉首尾空白），须依次接在后面。
 	rest []string
 }
@@ -102,6 +160,14 @@ type Redactor struct {
 	needles []needle
 	// multi 是多行值的各行（去掉首尾空白），Diff 用它认出被 hunk 边界切断的值。
 	multi []multiline
+	// index 一趟匹配全部长值与旧值的指纹；needles 里只剩短值与逐行匹配的多行值要各自查找。
+	index *index
+	// wide 是含空白或非 ASCII 字符的值，hold 是这类旧值的最大长度：流式输出时要多扣住一段（见 Stream）。
+	wide []string
+	hold int
+	// label 与 keep 见 With。
+	label string
+	keep  func(id, text string) bool
 }
 
 type multiline struct {
@@ -109,15 +175,18 @@ type multiline struct {
 	lines []string
 }
 
-// New 建一个 Redactor。每个值除原文外还匹配它的 JSON 转义与百分号编码形态（各种等价写法由 Text 解码后匹配），多行值另
-// 按行匹配：整段（各行可以带行号、换了缩进或换行符），以及够长的单独一行。
+// New 建一个 Redactor。每个值除原文外还匹配它的 JSON 转义、百分号编码（各种等价写法由 Text 解码后匹配）与 base64 形态，
+// 多行值另按行匹配：整段（各行可以带行号、换了缩进或换行符），以及够长的单独一行。
 func New(vals []Value) *Redactor {
-	r := &Redactor{}
+	r := &Redactor{index: newIndex(nil)}
 	seen := map[string]bool{}
-	add := func(id, text string, word bool) {
+	add := func(id, text string, word, base bool) {
 		if !seen[text] {
 			seen[text] = true
-			r.needles = append(r.needles, needle{id: id, text: text, word: word})
+			r.needles = append(r.needles, needle{id: id, text: text, word: word, base: base})
+			if wide(text) {
+				r.wide = append(r.wide, text)
+			}
 		}
 	}
 	for _, v := range vals {
@@ -128,22 +197,28 @@ func New(vals []Value) *Redactor {
 		}
 		word := n < minAnywhere
 		for _, form := range []string{s, jsonEscape(s), url.QueryEscape(s), url.PathEscape(s)} {
-			add(v.ID, form, word)
+			add(v.ID, form, word, form == s)
 		}
 		// 查询串里空格写成 +，其余字符的百分号编码由 Text 解掉
-		add(v.ID, strings.ReplaceAll(s, " ", "+"), word)
+		add(v.ID, strings.ReplaceAll(s, " ", "+"), word, false)
+		if !word {
+			for _, form := range base64Forms(s) {
+				add(v.ID, form, false, false)
+			}
+		}
 		if strings.Contains(s, "\n") {
 			lines := strings.Split(s, "\n")
 			for i, line := range lines {
 				lines[i] = strings.TrimSpace(line)
 				if standaloneLine(lines[i]) {
-					add(v.ID, lines[i], false)
+					add(v.ID, lines[i], false, true)
 				}
 			}
 			r.needles = append(r.needles, needle{id: v.ID, text: lines[0], rest: lines[1:]})
 			r.multi = append(r.multi, multiline{v.ID, lines})
 		}
 	}
+	r.fill()
 	return r
 }
 
@@ -322,7 +397,11 @@ func unescapePercent(s string) (string, int) {
 // find 在 v 里找各个密钥，把命中位置换算到原文后追加到 spans。
 func (r *Redactor) find(v view, spans []span) []span {
 	s := v.text
+	spans = r.lookup(v, spans)
 	for _, n := range r.needles {
+		if !n.word && n.rest == nil {
+			continue
+		}
 		for i := 0; i < len(s); {
 			j := strings.Index(s[i:], n.text)
 			if j < 0 {
@@ -355,7 +434,7 @@ func (r *Redactor) Text(s string) string {
 	if r == nil || s == "" {
 		return s
 	}
-	return mask(s, merge(r.spans(s)), false)
+	return r.mask(s, merge(r.spans(s)), false)
 }
 
 // Lines 同 Text，但行数不变：跨行的命中在每一行各留一个占位符，脱敏之后再按行号选行不会错位。
@@ -363,13 +442,13 @@ func (r *Redactor) Lines(s string) string {
 	if r == nil || s == "" {
 		return s
 	}
-	return mask(s, merge(r.spans(s)), true)
+	return r.mask(s, merge(r.spans(s)), true)
 }
 
 // spans 找出 s 里的全部命中（未排序，可能重叠）。
 func (r *Redactor) spans(s string) []span {
 	var spans []span
-	if len(r.needles) > 0 {
+	if len(r.needles) > 0 || len(r.index.prints) > 0 {
 		spans = r.find(view{text: s}, spans)
 		if v, ok := decode(s, '\\', unescapeJSON); ok {
 			spans = r.find(v, spans)
@@ -378,12 +457,15 @@ func (r *Redactor) spans(s string) []span {
 			spans = r.find(v, spans)
 		}
 	}
-	for _, res := range [][]*regexp.Regexp{patterns, threadPatterns} {
-		for _, re := range res {
-			for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
-				spans = append(spans, span{from: m[2], to: m[3]})
+	for _, fs := range [][]format{patterns, threadPatterns} {
+		for _, f := range fs {
+			for _, m := range f.find(s) {
+				spans = append(spans, span{from: m[0], to: m[1]})
 			}
 		}
+	}
+	if r.keep != nil {
+		spans = slices.DeleteFunc(spans, func(sp span) bool { return r.keep(sp.id, s[sp.from:sp.to]) })
 	}
 	return spans
 }
@@ -409,14 +491,14 @@ func merge(spans []span) []span {
 }
 
 // mask 把 s 里的命中（已合并）换成占位符；keepLines 时跨行的命中保留换行，每个非空行各写一个占位符。
-func mask(s string, spans []span, keepLines bool) string {
+func (r *Redactor) mask(s string, spans []span, keepLines bool) string {
 	if len(spans) == 0 {
 		return s
 	}
 	var b strings.Builder
 	last := 0
 	for _, sp := range spans {
-		label := "[REDACTED:" + sp.id + "]"
+		label := "[REDACTED:" + cmp.Or(r.label, sp.id) + "]"
 		b.WriteString(s[last:sp.from])
 		b.WriteString(label)
 		if keepLines {
@@ -462,6 +544,8 @@ func (r *Redactor) JSON(v any) (any, error) {
 	return r.walk(out), nil
 }
 
+var nested = regexp.MustCompile(`\\[\\u/]`)
+
 // decodeJSON 解码 JSON，数字保持原文。
 func decodeJSON(b []byte) (v any, err error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
@@ -478,6 +562,10 @@ func (r *Redactor) RawJSON(raw json.RawMessage) (json.RawMessage, bool) {
 	}
 	text := json.RawMessage(r.Text(string(raw)))
 	if !json.Valid(raw) {
+		return text, !bytes.Equal(text, raw)
+	}
+	// 没有嵌套的、也没有写成 \u 或 \/ 的转义时，原文与解掉一层转义的文本已经覆盖了每个字符串值，不必逐个值再查
+	if !nested.Match(raw) && json.Valid(text) {
 		return text, !bytes.Equal(text, raw)
 	}
 	src := text

@@ -6218,6 +6218,27 @@ func (e ShareMode) Valid() bool {
 	}
 }
 
+// Defines values for ShareProtectionItemKind.
+const (
+	ShareProtectionItemKindFormat  ShareProtectionItemKind = "format"
+	ShareProtectionItemKindRetired ShareProtectionItemKind = "retired"
+	ShareProtectionItemKindSecret  ShareProtectionItemKind = "secret"
+)
+
+// Valid indicates whether the value is a known member of the ShareProtectionItemKind enum.
+func (e ShareProtectionItemKind) Valid() bool {
+	switch e {
+	case ShareProtectionItemKindFormat:
+		return true
+	case ShareProtectionItemKindRetired:
+		return true
+	case ShareProtectionItemKindSecret:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ShareScanConflictCode.
 const (
 	ShareScanConflictCodeSecretsFound ShareScanConflictCode = "secrets_found"
@@ -14562,13 +14583,13 @@ type LinkCtlHelloParams struct {
 	// M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
 	// M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
 	// M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+	// `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
 	// M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
 	// `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
 	// M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
 	// `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
 	// M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+	// `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
 	// M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
 	// M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
 	// M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -21945,6 +21966,72 @@ type ShareOverview struct {
 	Shares []ThreadShare   `json:"shares"`
 }
 
+// SharePaused 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续
+type SharePaused struct {
+	// Reason 原因（可能含密钥名，不含值）
+	Reason string `json:"reason"`
+
+	// Since UTC 毫秒时间戳
+	Since TimestampMs `json:"since"`
+}
+
+// ShareProtection 公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+// 记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+type ShareProtection struct {
+	// Exposed 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥
+	Exposed int `json:"exposed"`
+
+	// LastOpenAt UTC 毫秒时间戳
+	LastOpenAt *TimestampMs `json:"lastOpenAt,omitempty"`
+
+	// LostKeys 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来
+	LostKeys int `json:"lostKeys"`
+
+	// Masked 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的）
+	Masked int `json:"masked"`
+
+	// OldContent 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过
+	OldContent bool `json:"oldContent"`
+
+	// Opens 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过
+	Opens int `json:"opens"`
+
+	// Paused 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续
+	Paused *SharePaused `json:"paused,omitempty"`
+
+	// RecordedFrom 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认
+	RecordedFrom TimestampMs `json:"recordedFrom"`
+}
+
+// ShareProtectionItem defines model for ShareProtectionItem.
+type ShareProtectionItem struct {
+	Count int `json:"count"`
+
+	// EntryID 标题与附件名的写法同 `ShareFinding.entryId`
+	EntryID string `json:"entryId"`
+
+	// Exposed 这处曾能以明文读到
+	Exposed bool `json:"exposed"`
+
+	// Kind `secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据
+	Kind       ShareProtectionItemKind `json:"kind"`
+	Role       *string                 `json:"role,omitempty"`
+	SecretName *string                 `json:"secretName,omitempty"`
+	Seq        int64                   `json:"seq"`
+	Tool       *string                 `json:"tool,omitempty"`
+}
+
+// ShareProtectionItemKind `secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据
+type ShareProtectionItemKind string
+
+// ShareProtectionReport defines model for ShareProtectionReport.
+type ShareProtectionReport struct {
+	Exposed   int                   `json:"exposed"`
+	Items     []ShareProtectionItem `json:"items"`
+	Masked    int                   `json:"masked"`
+	Truncated bool                  `json:"truncated"`
+}
+
 // ShareScan defines model for ShareScan.
 type ShareScan struct {
 	Findings []ShareFinding `json:"findings"`
@@ -22955,6 +23042,10 @@ type ThreadShare struct {
 
 	// Mode `snapshot` 固化创建时刻扫描过的条目集合与标题（`untilSeq` + 当时的叶子）；`live` 持续跟随当前叶子
 	Mode ShareMode `json:"mode"`
+
+	// Protection 公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+	// 记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+	Protection ShareProtection `json:"protection"`
 
 	// Slug 公开分享 / 发布文件的能力令牌（16 字节随机的小写十六进制，明文存储）
 	Slug ShareSlug `json:"slug"`
@@ -32269,6 +32360,9 @@ type ServerInterface interface {
 	// RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 	// (DELETE /api/v1/shares/{id})
 	RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath)
+	// GetShareProtection 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
+	// (GET /api/v1/shares/{id}/protection)
+	GetShareProtection(w http.ResponseWriter, r *http.Request, id ShareIDPath)
 	// ListSlashCommands 新建线程输入框的斜杠命令补全（不唤醒任何 orb）
 	// (GET /api/v1/slash-commands)
 	ListSlashCommands(w http.ResponseWriter, r *http.Request, params ListSlashCommandsParams)
@@ -35800,6 +35894,12 @@ func (_ Unimplemented) ListShares(w http.ResponseWriter, r *http.Request) {
 // RevokeShare 撤销线程分享（页面、接口、图片立即 404，已连接的匿名 WebSocket 收到 `share.revoked` 后以 4001 关闭）
 // (DELETE /api/v1/shares/{id})
 func (_ Unimplemented) RevokeShare(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetShareProtection 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
+// (GET /api/v1/shares/{id}/protection)
+func (_ Unimplemented) GetShareProtection(w http.ResponseWriter, r *http.Request, id ShareIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -51608,6 +51708,32 @@ func (siw *ServerInterfaceWrapper) RevokeShare(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// GetShareProtection operation middleware
+func (siw *ServerInterfaceWrapper) GetShareProtection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ShareIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetShareProtection(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSlashCommands operation middleware
 func (siw *ServerInterfaceWrapper) ListSlashCommands(w http.ResponseWriter, r *http.Request) {
 
@@ -56118,6 +56244,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/shares/{id}", wrapper.RevokeShare)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/shares/{id}/protection", wrapper.GetShareProtection)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/published-files/{id}", wrapper.RevokePublishedFile)

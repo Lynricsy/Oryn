@@ -89,7 +89,7 @@ func (q *Queries) GetActivePublishedFileBySlug(ctx context.Context, slug string)
 }
 
 const getActiveThreadShareBySlug = `-- name: GetActiveThreadShareBySlug :one
-SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title FROM thread_shares WHERE slug = ?1 AND revoked_at IS NULL
+SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title, protected_from, checked_seq, masked, exposed, notified, opens, last_open_at, allow_pending FROM thread_shares WHERE slug = ?1 AND revoked_at IS NULL
 `
 
 func (q *Queries) GetActiveThreadShareBySlug(ctx context.Context, slug string) (ThreadShare, error) {
@@ -106,12 +106,20 @@ func (q *Queries) GetActiveThreadShareBySlug(ctx context.Context, slug string) (
 		&i.CreatedAt,
 		&i.RevokedAt,
 		&i.Title,
+		&i.ProtectedFrom,
+		&i.CheckedSeq,
+		&i.Masked,
+		&i.Exposed,
+		&i.Notified,
+		&i.Opens,
+		&i.LastOpenAt,
+		&i.AllowPending,
 	)
 	return i, err
 }
 
 const getThreadShare = `-- name: GetThreadShare :one
-SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title FROM thread_shares WHERE id = ?1
+SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title, protected_from, checked_seq, masked, exposed, notified, opens, last_open_at, allow_pending FROM thread_shares WHERE id = ?1
 `
 
 func (q *Queries) GetThreadShare(ctx context.Context, id string) (ThreadShare, error) {
@@ -128,6 +136,14 @@ func (q *Queries) GetThreadShare(ctx context.Context, id string) (ThreadShare, e
 		&i.CreatedAt,
 		&i.RevokedAt,
 		&i.Title,
+		&i.ProtectedFrom,
+		&i.CheckedSeq,
+		&i.Masked,
+		&i.Exposed,
+		&i.Notified,
+		&i.Opens,
+		&i.LastOpenAt,
+		&i.AllowPending,
 	)
 	return i, err
 }
@@ -167,8 +183,8 @@ func (q *Queries) InsertPublishedFile(ctx context.Context, arg InsertPublishedFi
 
 const insertThreadShare = `-- name: InsertThreadShare :exec
 
-INSERT INTO thread_shares (id, thread_id, slug, mode, until_seq, leaf_entry_id, title, findings, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+INSERT INTO thread_shares (id, thread_id, slug, mode, until_seq, leaf_entry_id, title, findings, created_at, protected_from)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)
 `
 
 type InsertThreadShareParams struct {
@@ -411,7 +427,7 @@ func (q *Queries) ListActiveThreadShareCounts(ctx context.Context) ([]ListActive
 }
 
 const listActiveThreadShares = `-- name: ListActiveThreadShares :many
-SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title FROM thread_shares WHERE revoked_at IS NULL ORDER BY created_at DESC, id DESC
+SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title, protected_from, checked_seq, masked, exposed, notified, opens, last_open_at, allow_pending FROM thread_shares WHERE revoked_at IS NULL ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListActiveThreadShares(ctx context.Context) ([]ThreadShare, error) {
@@ -434,6 +450,14 @@ func (q *Queries) ListActiveThreadShares(ctx context.Context) ([]ThreadShare, er
 			&i.CreatedAt,
 			&i.RevokedAt,
 			&i.Title,
+			&i.ProtectedFrom,
+			&i.CheckedSeq,
+			&i.Masked,
+			&i.Exposed,
+			&i.Notified,
+			&i.Opens,
+			&i.LastOpenAt,
+			&i.AllowPending,
 		); err != nil {
 			return nil, err
 		}
@@ -449,7 +473,7 @@ func (q *Queries) ListActiveThreadShares(ctx context.Context) ([]ThreadShare, er
 }
 
 const listActiveThreadSharesByThread = `-- name: ListActiveThreadSharesByThread :many
-SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title FROM thread_shares WHERE thread_id = ?1 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC
+SELECT id, thread_id, slug, mode, until_seq, leaf_entry_id, findings, created_at, revoked_at, title, protected_from, checked_seq, masked, exposed, notified, opens, last_open_at, allow_pending FROM thread_shares WHERE thread_id = ?1 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListActiveThreadSharesByThread(ctx context.Context, threadID string) ([]ThreadShare, error) {
@@ -472,6 +496,14 @@ func (q *Queries) ListActiveThreadSharesByThread(ctx context.Context, threadID s
 			&i.CreatedAt,
 			&i.RevokedAt,
 			&i.Title,
+			&i.ProtectedFrom,
+			&i.CheckedSeq,
+			&i.Masked,
+			&i.Exposed,
+			&i.Notified,
+			&i.Opens,
+			&i.LastOpenAt,
+			&i.AllowPending,
 		); err != nil {
 			return nil, err
 		}

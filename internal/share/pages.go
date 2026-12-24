@@ -180,6 +180,12 @@ const markdownPageBytes = 1 << 20
 func (s *Service) serveMarkdown(w http.ResponseWriter, r *http.Request, sh db.ThreadShare) {
 	ctx := r.Context()
 	sc, err := s.scopeOf(ctx, sh)
+	if errors.Is(err, errPaused) {
+		setPublicHeaders(w.Header())
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, errPaused.Message, http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		writeNotFoundPage(w, r)
 		return
@@ -204,6 +210,7 @@ func (s *Service) serveMarkdown(w http.ResponseWriter, r *http.Request, sh db.Th
 		http.Error(w, "too many exports in progress", http.StatusServiceUnavailable)
 		return
 	}
+	s.opened(sh.ID)
 	w.WriteHeader(http.StatusOK)
 	bw := bufio.NewWriterSize(w, 32<<10)
 	meta := transcript.MarkdownMeta{Title: title, Mode: sh.Mode, SharedAt: time.UnixMilli(sh.CreatedAt).UTC()}

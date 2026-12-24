@@ -3618,6 +3618,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/shares/{id}/protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容） */
+        get: operations["getShareProtection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/published-files/{id}": {
         parameters: {
             query?: never;
@@ -19938,6 +19957,56 @@ export interface components {
             untilSeq?: number;
             /** @description 创建时确认过的密钥扫描命中数 */
             findings: number;
+            protection: components["schemas"]["ShareProtection"];
+        };
+        /**
+         * @description 公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+         *     记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+         */
+        ShareProtection: {
+            /** @description 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的） */
+            masked: number;
+            /** @description 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥 */
+            exposed: number;
+            /** @description 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过 */
+            opens: number;
+            lastOpenAt?: components["schemas"]["TimestampMs"];
+            /** @description 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认 */
+            recordedFrom: components["schemas"]["TimestampMs"];
+            /** @description 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过 */
+            oldContent: boolean;
+            /** @description 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来 */
+            lostKeys: number;
+            paused?: components["schemas"]["SharePaused"];
+        };
+        /** @description 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续 */
+        SharePaused: {
+            since: components["schemas"]["TimestampMs"];
+            /** @description 原因（可能含密钥名，不含值） */
+            reason: string;
+        };
+        ShareProtectionItem: {
+            /** Format: int64 */
+            seq: number;
+            /** @description 标题与附件名的写法同 `ShareFinding.entryId` */
+            entryId: string;
+            role?: string;
+            tool?: string;
+            /**
+             * @description `secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据
+             * @enum {string}
+             */
+            kind: "secret" | "retired" | "format";
+            secretName?: string;
+            count: number;
+            /** @description 这处曾能以明文读到 */
+            exposed: boolean;
+        };
+        ShareProtectionReport: {
+            masked: number;
+            exposed: number;
+            items: components["schemas"]["ShareProtectionItem"][];
+            truncated: boolean;
         };
         ThreadShareList: {
             shares: components["schemas"]["ThreadShare"][];
@@ -21866,13 +21935,13 @@ export interface components {
              *     M4 起：`services`（`services.state` 通知与 `/services/*`）、`portal`（`portal` 流与 `portal.configure`）；M5 起：`sync`（`/sync/*`）；
              *     M8 起：`desktop`（`desk` 流、`desktop.state` 通知、`profile.mode` 请求与 `/desktop/*`）。
              *     M9 起：`threads`（orb 内线程与定时方法 `thread.*` / `schedule.*`，普通 orbd 上报）；
-             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `coordinator`（认识 `agent.start` 的 `profile = coordinator`，**只由** `orynd coordinator-host` 上报，且此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M11a 起：`repo-update`（认识 `setup.run` 的 `repo.update`）、`docker`（orb 内 dockerd 由 orbd 监督，认识 `snapshot.prepare` 的停容器语义）、
              *     `setup-defer-resume`（认识 `setup.run` 的 `deferResume`，结果带 `setupChanged`）。
              *     M11b 起：`terminal`（终端面板可用；runner 只在带 `--terminal` 时上报，未上报时控制面不发 `terminal_configure`）、
              *     `metrics`（上报 `metrics.sample`）。runner 形态上报 `fs`、`attachments`、`metrics`，`git` 在 PATH 里时加 `git`。
              *     M13 起：`omphome-apply`（认识 `omphome.apply`；普通 orbd 与协调宿主上报，runner 不上报）、
-             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library"]`）。
+             *     `library`（认识 `library.sync`、`library.fetch` 与同步用的 `library` 流；只由协调宿主上报，此时特性表恰为 `["coordinator", "omphome-apply", "library", "entries-flush"]`）。
              *     M16 起：`memory`（认识 `agent.start` 的 `memory`，并为记忆开出站通道 `/memory/`；普通 orbd 与 runner 上报，协调宿主不上报）。
              *     M18 起：`ssh`（orbd 监听本机 SSH 网关端口并认识 `setup.run` / `omphome.apply` 的 `ssh`；runner 与协调宿主不上报）。
              *     M19 起：`computer`（认识 `computer.*`：惰性拉起不调模型的 omp 当工具执行器；只由普通 orbd 上报）。
@@ -28385,6 +28454,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getShareProtection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareProtectionReport"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -39242,7 +39334,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicEntryPage"];
                 };
             };
-            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试 */
+            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到；`share_paused`：暂时读不到已知密钥，内容先不公开。都带 `Retry-After`，稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

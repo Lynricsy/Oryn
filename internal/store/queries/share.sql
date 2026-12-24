@@ -1,8 +1,8 @@
 -- M5: public thread shares, scope reads over entries, published attachments.
 
 -- name: InsertThreadShare :exec
-INSERT INTO thread_shares (id, thread_id, slug, mode, until_seq, leaf_entry_id, title, findings, created_at)
-VALUES (@id, @thread_id, @slug, @mode, @until_seq, @leaf_entry_id, @title, @findings, @created_at);
+INSERT INTO thread_shares (id, thread_id, slug, mode, until_seq, leaf_entry_id, title, findings, created_at, protected_from)
+VALUES (@id, @thread_id, @slug, @mode, @until_seq, @leaf_entry_id, @title, @findings, @created_at, @created_at);
 
 -- Frozen public scope of a snapshot share (branch order + SHA-256 of the raw payload at creation).
 -- name: InsertThreadShareEntry :exec

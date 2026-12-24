@@ -17,19 +17,32 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/realtime"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // publicFilter 同 share 服务：子 agent 文件与合成行（标题槽、会话头）不发，隐藏类型清空内容。
-func publicFilter(e threads.Entry) (threads.Entry, bool) {
+func publicFilter(_ realtime.PublicMask, e threads.Entry) (threads.Entry, bool) {
 	if strings.HasPrefix(e.EntryID, "__") {
 		return threads.Entry{}, false
 	}
 	pe, ok := transcript.Public(transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.TS, Payload: e.Payload})
 	return threads.Entry{Seq: pe.Seq, File: pe.File, EntryID: pe.EntryID, ParentID: pe.ParentID, Type: pe.Type, TS: pe.TS, Payload: pe.Payload}, ok
 }
+
+type testMask struct{ *redact.Redactor }
+
+func (m testMask) Raw(b json.RawMessage) json.RawMessage {
+	out, _ := m.RawJSON(b)
+	return out
+}
+
+// mask 是没有已知密钥的遮挡规则。
+func (e *env) mask() (realtime.PublicMask, error) { return testMask{noSecrets}, nil }
+
+var noSecrets = redact.New(nil)
 
 // pubServer 起一个把 `?share=&thread=&after=&rev=` 交给 hub.ServePublic 的服务（share 服务的 WSHandler 的替身）。
 func (e *env) pubServer() *httptest.Server { return e.pubServerWith(nil) }
@@ -47,7 +60,7 @@ func (e *env) pubServerWith(wrap func(realtime.BackfillCursor) realtime.Backfill
 			rev = &n
 		}
 		e.hub.ServePublic(w, r, realtime.PublicSub{
-			ShareID: q.Get("share"), ThreadID: tid, Filter: publicFilter,
+			ShareID: q.Get("share"), ThreadID: tid, Filter: publicFilter, Mask: e.mask,
 			Backfill: func(_ context.Context, after, upTo int64) (realtime.BackfillCursor, error) {
 				var cur realtime.BackfillCursor = func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
 					var out []threads.Entry
@@ -62,7 +75,7 @@ func (e *env) pubServerWith(wrap func(realtime.BackfillCursor) realtime.Backfill
 						}
 						for _, en := range es {
 							after = en.Seq
-							if pe, ok := publicFilter(en); ok {
+							if pe, ok := publicFilter(nil, en); ok {
 								out = append(out, pe)
 								size += len(pe.Payload)
 							}

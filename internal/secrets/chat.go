@@ -329,6 +329,7 @@ func (c *ChatSecrets) Create(ctx context.Context, req ChatCreate) (ChatMeta, boo
 		}
 		return nil
 	})
+	c.st.SecretsRev.Add(1)
 	if err != nil {
 		return ChatMeta{}, false, err
 	}

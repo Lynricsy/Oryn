@@ -76,7 +76,7 @@ func (s *Service) vaultNeedles(ctx context.Context) []vaultNeedle {
 		if utf8.RuneCountInString(v) < minVaultSecret {
 			continue
 		}
-		nd := vaultNeedle{name: n, raw: []byte(v), preview: redact(v)}
+		nd := vaultNeedle{name: n, raw: []byte(v), preview: previewOf(v)}
 		if esc := jsonEscape(v); !bytes.Equal(esc, nd.raw) {
 			nd.escaped = esc
 		}
@@ -95,8 +95,8 @@ func jsonEscape(v string) []byte {
 	return b[1 : len(b)-1]
 }
 
-// redact 返回脱敏预览：前 4 字符 + … + 后 2 字符；短于 12 字符时只留前 2 字符 + …。
-func redact(s string) string {
+// previewOf 返回脱敏预览：前 4 字符 + … + 后 2 字符；短于 12 字符时只留前 2 字符 + …。
+func previewOf(s string) string {
 	r := []rune(s)
 	if len(r) < 12 {
 		return string(r[:min(2, len(r))]) + "…"
@@ -227,7 +227,7 @@ func countMatches(p []byte, needles []vaultNeedle, visit func(k matchKey, previe
 	for _, r := range scanRules {
 		for _, m := range r.re.FindAllSubmatchIndex(p, -1) {
 			v := string(p[m[2*r.group]:m[2*r.group+1]])
-			visit(matchKey{rule: r.name, value: v}, redact(v), 1)
+			visit(matchKey{rule: r.name, value: v}, previewOf(v), 1)
 		}
 	}
 }

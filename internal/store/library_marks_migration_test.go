@@ -46,7 +46,7 @@ func TestLibraryMarksMigration(t *testing.T) {
 			}
 			schema := func() []string {
 				t.Helper()
-				return dump("(SELECT type, name FROM sqlite_master WHERE tbl_name IN ('withheld_attachments', 'attachment_lineage') OR type = 'trigger')", "1, 2")
+				return dump("(SELECT type, name FROM sqlite_master WHERE tbl_name IN ('withheld_attachments', 'attachment_lineage') OR type = 'trigger' AND tbl_name = 'threads')", "1, 2")
 			}
 			for _, id := range []string{"T-lib", "T-work"} {
 				exec(`INSERT INTO threads (id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind) VALUES (?, 'auto', 'idle', 0, 'd', 1, 1, 'work')`, id)

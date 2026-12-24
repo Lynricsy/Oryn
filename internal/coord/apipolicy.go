@@ -355,7 +355,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opDeny, deny("sandboxes are destroyed by the thread that owns them or by the owner"), "deleteSandbox")
 
 	// shares（全部另计 share 限速；撤回只收窄可见范围，不过守门人）
-	set("shares", opRead, share, "listThreadShares", "listShares")
+	set("shares", opRead, share, "listThreadShares", "listShares", "getShareProtection")
 	set("shares", opWrite, share, "revokeShare", "revokePublishedFile")
 	set("shares", opWrite, opPolicy{Share: true, Guard: guardOrb}, "endOrbPortalShare")
 	set("shares", opConfirm, opPolicy{Share: true, Guard: guardThread}, "createThreadShare")
