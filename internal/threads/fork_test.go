@@ -19,6 +19,7 @@ import (
 // nopOrbs 是只用于直接调用入库路径的 Orbs 替身。
 type nopOrbs struct{}
 
+func (nopOrbs) LinkGen(string) uint64                         { return 0 }
 func (nopOrbs) CloseWrites(string) bool                       { return true }
 func (nopOrbs) OpenWrites(string, bool)                       {}
 func (nopOrbs) StopForArchive(context.Context, string) error  { return nil }

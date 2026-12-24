@@ -88,6 +88,26 @@ func (s *Service) HandleStream(t string, fn StreamFunc) {
 	s.hmu.Unlock()
 }
 
+type linkCtxKey struct{}
+
+// WithLink 给 ctx 记上通知来自哪条 link。
+func WithLink(ctx context.Context, gen uint64) context.Context {
+	return context.WithValue(ctx, linkCtxKey{}, gen)
+}
+
+// LinkFrom 返回通知处理器的 ctx 所属 link 的代号；0 = 未知。代号全局递增，同一台 orb 上大的更新。
+func LinkFrom(ctx context.Context) uint64 {
+	gen, _ := ctx.Value(linkCtxKey{}).(uint64)
+	return gen
+}
+
+// LinkGen 返回 orb 最近一条发布的 link 的代号，它可能已经断开；0 = 本进程里还没连上过。
+func (s *Service) LinkGen(orbID string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.linkUps[orbID]
+}
+
 // Ctl 返回 orb 当前活动 link 的 ctl。
 func (s *Service) Ctl(orbID string) (*link.Ctl, bool) {
 	s.mu.Lock()
@@ -470,7 +490,7 @@ func (s *Service) onNotify(ctx context.Context, l *orbLink, method string, param
 	s.hmu.RUnlock()
 	switch {
 	case fn != nil:
-		fn(ctx, l.orbID, params)
+		fn(WithLink(ctx, l.gen), l.orbID, params)
 	case method == string(apigen.MethodHello), method == string(apigen.MethodMetricsSample),
 		method == string(apigen.MethodSetupLog), method == string(apigen.MethodSetupResult),
 		method == string(apigen.MethodServicesState), method == string(apigen.MethodDesktopState):
@@ -537,7 +557,7 @@ func (s *Service) onHello(l *orbLink) {
 	if orb.State == StateConnecting {
 		s.runPhase(l)
 	}
-	s.emitInfo(ctx, EventLinkUp, orb)
+	s.emitLink(ctx, EventLinkUp, orb, l.gen)
 }
 
 // unconfiguredReason 是 ready 的 orb 因 orbd 重启过、尚未配置（hello 的 configured = false）而退回 connecting 的事件原因。
@@ -856,7 +876,7 @@ func (s *Service) onLinkDown(l *orbLink) {
 	if err != nil {
 		return
 	}
-	s.emitInfo(ctx, EventLinkDown, orb)
+	s.emitLink(ctx, EventLinkDown, orb, l.gen)
 	if l.runner {
 		s.armRunnerOffline(l.orbID)
 	}
