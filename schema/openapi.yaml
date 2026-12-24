@@ -26598,6 +26598,9 @@ components:
           enum: [goal, loop]
           description: |
             有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
+        first:
+          type: boolean
+          description: 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了
     UiAnswerRecord:
       type: object
       required: [requestId]

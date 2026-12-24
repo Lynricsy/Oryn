@@ -397,11 +397,18 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	return frame, s.noteSentLocked(ctx, t, frame, images, refs, p)
 }
 
-func (s *Service) warnOwner(threadID, note string) {
+func (s *Service) warnOwner(threadID, note string) { s.warnOwnerCode(threadID, note, "") }
+
+// warnOwnerCode 同 warnOwner，code 供客户端辨认。
+func (s *Service) warnOwnerCode(threadID, note, code string) {
 	if note == "" {
 		return
 	}
-	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "warning", "message": note, "source": "oryn"})
+	f := map[string]string{"type": "notice", "level": "warning", "message": note, "source": "oryn"}
+	if code != "" {
+		f["code"] = code
+	}
+	notice, _ := json.Marshal(f)
 	s.out().Frame(threadID, notice)
 }
 
