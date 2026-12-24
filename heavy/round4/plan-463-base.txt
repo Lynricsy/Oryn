@@ -1,4 +1,0 @@
-m1 order desktop 2 slow P,P,P,P,P
-m1 order touch 2 park P,C,I,C,P
-m1 order desktop 1 idle P,C,P FAKE=twice
-m1 order desktop 1 ask FAKE=cancel

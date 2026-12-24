@@ -2,18 +2,32 @@
   "ref": "82d487e185269404685df7eab25541b4cd8c01bc",
   "shards": [
     {
-      "name": "ask-main",
-      "run": "bash $HEAVY/round4/ci.sh plan-ask-main.txt",
+      "name": "r4-try-a",
+      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-a.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 60
+      "minutes": 90
     },
     {
-      "name": "ask-034",
-      "run": "bash $HEAVY/round4/ci.sh plan-ask-034.txt",
+      "name": "r4-try-b",
+      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-b.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 60
+      "minutes": 90
+    },
+    {
+      "name": "r4-try-c",
+      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-c.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 90
+    },
+    {
+      "name": "r4-try-counter",
+      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-counter.txt",
+      "rounds": 1,
+      "web": true,
+      "minutes": 90
     }
   ]
 }

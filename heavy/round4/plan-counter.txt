@@ -1,0 +1,52 @@
+m1 publish desktop 1 fixed FAKE=follow
+m1 publish touch 1 follow FAKE=pin
+m1 publish touch 1 fixed FAKE=ver
+m1 publish desktop 1 fixed FAKE=text
+m1 first touch 1 reload FAKE=nostop
+m1 first desktop 1 stall FAKE=dup
+m1 first touch 1 stall FAKE=lose
+m1 conv touch 1 space FAKE=wrong
+m1 conv desktop 1 space FAKE=nostop
+m1 conv desktop 1 assistant FAKE=dup
+m1 recon touch 1 still FAKE=nostop
+m1 recon touch 1 switched 200 FAKE=wrong
+m1 recon desktop 1 still =>没碰到 FAKE=online
+m1 honest touch 1 卡住 FAKE=liar
+m1 honest desktop 1 没了 FAKE=dup
+m1 short desktop 1 400 FAKE=wrong
+m1 attach 1 - FAKE=wrong
+m1 coord 1 wait FAKE=liar
+m1 coord 1 plain FAKE=again
+m1 coord 1 owner FAKE=hit
+m1 coord 1 takeback FAKE=none
+m1 backlog desktop 1 wake TERM close noimg FAKE=swap
+m1 backlog touch 1 busy none open noimg FAKE=view
+m1 backlog touch 1 link none reload noimg FAKE=dup
+m1 backlog desktop 1 wake TERM close noimg FAKE=lose
+m1 backlog desktop 1 wake none open noimg =>没碰到 FAKE=nodelay
+m1 which desktop 1 stop noimg FAKE=other
+m1 which touch 1 takeback noimg FAKE=back
+m1 which touch 1 remove noimg FAKE=wrong
+m1 ret desktop 1 wake bar FAKE=run
+m1 ret touch 1 wake bar =>没碰到 FAKE=late
+m1 noauto touch 1 old FAKE=run
+m1 noauto desktop 1 old FAKE=lose
+m1 noauto touch 1 paused FAKE=noreason
+m1 startfail touch 1 fail FAKE=dup
+m1 startfail desktop 1 slow FAKE=fail
+m1 frame desktop 1 slides confirm FAKE=drop
+m1 frame touch 1 slides saving FAKE=over
+m1 frame touch 1 document typing =>没碰到 FAKE=none
+m1 withheld desktop 1 assistant split FAKE=drop
+m1 withheld touch 1 thread split FAKE=leak
+m1 withheld desktop 1 space fail FAKE=losetext
+m1 flap desktop 1 wake FAKE=stuck
+m1 flap desktop 1 cut =>没碰到 FAKE=nocut
+o1 oldstop touch 1 old lost FAKE=lose
+o1 oldstop desktop 1 first plain FAKE=dup
+o1 oldstop touch 1 first plain FAKE=sending
+m1 relink desktop 1 crash FAKE=lose
+m1 relink touch 1 model FAKE=manual
+m1 askgate desktop 1 cut P FAKE=steer
+u upgrade desktop 1 carry FAKE=lose
+u upgrade touch 1 carry FAKE=paused

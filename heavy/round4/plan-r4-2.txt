@@ -1,0 +1,35 @@
+m1 backlog touch 2 wake TERM close img
+m1 backlog touch 2 link TERM open img
+m1 backlog touch 2 link KILL reload img
+m1 backlog touch 3 busy none open noimg
+m1 startfail touch 5 fail
+m1 first touch 5 reload
+m1 publish touch 5 fixed
+m1 ret desktop 2 new bar
+m1 ret touch 2 new stop
+m1 relink desktop 2 crashmsg
+m1 publish touch 5 newver
+m1 publish desktop 5 oldfollow
+m1 withheld desktop 3 space split
+m1 honest touch 3 卡住
+m1 withheld touch 3 assistant twin
+m1 honest touch 3 没了
+m1 askgate desktop 2 now H
+m1 frame desktop 3 document typing
+m1 frame desktop 3 slides saving
+m1 frame touch 3 slides typing
+m1 short touch 3 400
+m1 relink touch 1 forkcopy
+m1 relink touch 1 forkshare
+u upgrade desktop 3 carry
+u upgrade touch 2 carry
+u upgrade desktop 2 backlog
+u upgrade touch 1 backlog
+u upgrade desktop 1 late
+u upgrade touch 1 late
+u upgrade desktop 1 again
+u upgrade touch 1 again
+u upgrade desktop 1 ask
+u upgrade touch 1 ask
+u upgrade desktop 1 run
+u upgrade touch 1 run

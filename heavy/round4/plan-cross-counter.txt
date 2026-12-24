@@ -1,2 +1,0 @@
-u upgrade desktop 2 backlog
-u upgrade touch 1 late
