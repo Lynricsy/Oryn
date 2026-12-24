@@ -258,8 +258,15 @@ func (s *Service) create(ctx context.Context, row db.InsertAssistantFileParams, 
 	}
 	keep = true
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertAssistantFile(ctx, row); err != nil || itemKey == "" {
+		if err := q.InsertAssistantFile(ctx, row); err != nil {
 			return err
+		}
+		if row.Source != SourceUpload {
+			return threads.RecordStored(ctx, q, threads.StoredCopy{ID: row.ID, SHA256: row.Sha256, Mime: row.Mime,
+				ThreadID: deref(row.ThreadID), SourceThreadID: deref(row.SourceThreadID), Now: row.CreatedAt})
+		}
+		if itemKey == "" {
+			return nil
 		}
 		return threads.RecordUpload(ctx, q, deref(row.ThreadID), itemKey, row.ID, row.Name, row.CreatedAt)
 	}); err != nil {
@@ -465,14 +472,16 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 
 // CopyToAttachment 把文件复制成一个新附件（att_ 行与独立的字节），返回附件 id。threadID 非空时附件绑定到该线程；
 // 为空时附件尚未绑定，由随后的建线程（threads.CreateParams.Attachments）绑定。
-// 是否允许调用方引用该文件（所属对话 / 共享）由调用方判断。
-func (s *Service) CopyToAttachment(ctx context.Context, id, threadID string) (string, error) {
+// 是否允许调用方引用该文件（所属对话 / 共享）由调用方判断；by 是要求复制的对话，图片的打码对两份都算数（threads.RecordCopy）。
+func (s *Service) CopyToAttachment(ctx context.Context, id, threadID, by string) (string, error) {
 	rc, f, err := s.Open(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	defer rc.Close()
-	a, err := s.att.Upload(ctx, f.Name, threadID, rc)
+	a, err := s.att.UploadCopy(ctx, f.Name, threadID, rc, func(q *db.Queries, a db.Attachment) error {
+		return threads.RecordCopy(ctx, q, by, a.ID, f.ID, a.CreatedAt)
+	})
 	if err != nil {
 		var ae *attachments.Error
 		if errors.As(err, &ae) && ae.Code == attachments.CodeThreadNotFound {

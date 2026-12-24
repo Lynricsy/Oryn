@@ -15,7 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// 撤回了却不能补发的消息（T28）：收下它的会话已经不在（Core 进程换了、子 agent 结束或同名重建），自动发给新的会话会把主人没打算给它的
+// 没有送达、又不能补发的消息（T28）：收下它的会话已经不在（Core 进程换了、子 agent 结束或同名重建），自动发给新的会话会把主人没打算给它的
 // 内容送过去。正文与没有被禁的附件作为一份冲突副本放在输入框上方，由主人取回、复制或丢弃。
 
 // returnedDevice 是这种冲突副本的设备 id 前缀，之后是收件人：前端据此说明来由；每条各一份，不受最多几份的限制。
@@ -133,6 +133,9 @@ func (s *Service) putBack(ctx context.Context, threadID string, r returned) erro
 	}
 	s.composerSink(threadID, rev, "", ComposerDraftConflict)
 	s.notifyWithheld(ctx, &w, "")
+	if r.note[0] == "" { // 主人自己取回的，不用再提示
+		return nil
+	}
 	note := r.note[0]
 	if s.ownerLanguage(ctx) == apigen.En {
 		note = r.note[1]

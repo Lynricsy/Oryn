@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -764,16 +765,29 @@ func (s *server) handle(line []byte) {
 		}
 		s.mu.Lock()
 		known := c.EntryID != "" && s.sess.ids[c.EntryID]
+		var draft map[string]any
 		if known {
 			s.sess.leaf = c.EntryID
+			// 与 omp 一致：目标是用户消息时叶子移到它之前，正文与图片带回去放进输入框
+			if env.Type == "switch_leaf" {
+				if parent, d, ok := s.sess.userDraft(c.EntryID); ok {
+					s.sess.leaf, draft = parent, d
+				}
+			}
 		}
+		leaf := s.sess.leaf
 		s.mu.Unlock()
 		if !known {
 			s.failCode(id, env.Type, "entry_not_found", "Entry not found: "+c.EntryID)
 			return
 		}
 		if env.Type == "switch_leaf" {
-			s.ok(id, env.Type, map[string]any{"cancelled": false, "activeLeafId": c.EntryID})
+			out := map[string]any{"cancelled": false}
+			if leaf != "" {
+				out["activeLeafId"] = leaf
+			}
+			maps.Copy(out, draft)
+			s.ok(id, env.Type, out)
 		} else {
 			// 与 omp 的 RpcNavigateTreeResult 一致：不带新叶子，调用方经 get_tree 查询
 			s.ok(id, env.Type, map[string]any{"cancelled": false})

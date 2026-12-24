@@ -3,7 +3,14 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Entry, Thread } from "../api/client";
@@ -363,5 +370,54 @@ describe("SubagentPage", () => {
 		expect(rows[0]).toHaveTextContent(i18n.t("subagent.unreadRedacted"));
 		expect(rows[1]).not.toHaveTextContent(i18n.t("subagent.unreadRedacted"));
 		expect(within(list).queryByText("子 agent 的任务")).toBeNull();
+	});
+
+	it("没读到就结束了的插话不会悄悄消失：说明没有读到，可以放回输入框或丢弃", async () => {
+		const calls: string[] = [];
+		let open = ["看这张图", "/review 一下"];
+		vi.spyOn(globalThis, "fetch").mockImplementation(async (req) => {
+			const r = req as Request;
+			if (r.method === "DELETE") {
+				calls.push(r.url.split("/steers/")[1] ?? "");
+				open = open.slice(1);
+				return new Response(null, { status: 204 });
+			}
+			return r.url.endsWith("/subagents/0-Scout/steers")
+				? Response.json({
+						steers: ["子 agent 的任务", ...open].map((message) => ({
+							key: `k-${message.length}`,
+							message,
+							images: 0,
+							createdAt: 1,
+							redacted: message === "看这张图",
+						})),
+					})
+				: Response.json({}, { status: 404 });
+		});
+		setup({
+			agentStatus: "ready",
+			entries: ENTRIES,
+			subagents: { "0-Scout": { id: "0-Scout", status: "aborted" } as never },
+		});
+		const list = await screen.findByTestId("subagent-steers");
+		const rows = within(list).getAllByRole("listitem");
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toHaveTextContent(i18n.t("subagent.notRead"));
+		expect(rows[0]).toHaveTextContent(i18n.t("subagent.notReadRedacted"));
+		// 命令展开之后才进转录，对不上原文，不能断言没读到
+		expect(rows[1]).toHaveTextContent(i18n.t("subagent.notFound"));
+		const press = async (name: string) =>
+			fireEvent.click(
+				(await screen.findAllByRole("button", { name }))[0] as HTMLElement,
+			);
+		await press(i18n.t("subagent.steerRestore"));
+		await waitFor(() =>
+			expect(within(list).getAllByRole("listitem")).toHaveLength(1),
+		);
+		await press(i18n.t("subagent.steerDiscard"));
+		await waitFor(() =>
+			expect(screen.queryByTestId("subagent-steers")).toBeNull(),
+		);
+		expect(calls).toEqual(["k-4?restore=true", "k-10?restore=false"]);
 	});
 });

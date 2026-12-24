@@ -45,6 +45,8 @@ const (
 	resendNewer  = 256
 	// defaultSendCheck 是核对「收下它的进程已经不在」的消息的间隔：退出前写下的会话记录可能还在路上，隔这么久再下结论。
 	defaultSendCheck = 5 * time.Second
+	// resentWait 是核对撤回到一半的消息之前，等会话记录整文件重发完的上限：它挡着这个线程的投递，不能一直等。
+	resentWait = 30 * time.Second
 )
 
 // thread_sends.state。
@@ -979,6 +981,31 @@ func (s *Service) procGoneLocked(t *thread) bool {
 	return false
 }
 
+// resendingLocked 报告主会话正在整文件重发（entries.go）：库里的条目还不全，找不到一条消息不说明它没送达。orb 不在了就不会再发完，
+// 不等。调用方持有 t.mu。
+func (s *Service) resendingLocked(t *thread) bool {
+	for file := range t.resetting {
+		if isMainFile(file) {
+			return s.orbState(t.orbID) == orbStateReady
+		}
+	}
+	return false
+}
+
+// awaitResent 等主会话的整文件重发完成，最多 resentWait。
+func (s *Service) awaitResent(ctx context.Context, t *thread) {
+	deadline := time.Now().Add(resentWait)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		t.mu.Lock()
+		busy := s.resendingLocked(t)
+		t.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // judgeSendsLocked 给等不到应答与结局的消息（orphanSend）下结论：会话里有它就是送达了，否则无法确认。调用方持有 t.mu。
 func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 	var rows []*outSend
@@ -986,6 +1013,9 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 		if t.orphanSend(r) {
 			rows = append(rows, r)
 		}
+	}
+	if s.resendingLocked(t) {
+		return // 下一次核对再说
 	}
 	taken, err := s.matchSends(ctx, t.id, rows)
 	if err != nil {

@@ -401,8 +401,7 @@ function SubagentScreen({
 								<SubagentSteers
 									threadId={threadId}
 									id={id}
-									running={running}
-									messages={session.messages}
+									steers={session.steers}
 								/>
 								<SubagentStrip
 									state={session.state}

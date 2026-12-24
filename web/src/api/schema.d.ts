@@ -1875,6 +1875,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+         * @description 先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。 已经处理过、不存在 → 404 `steer_not_found`；已经送达子 agent → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+         */
+        delete: operations["closeSubagentSteer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/refs/resolve": {
         parameters: {
             query?: never;
@@ -17147,20 +17172,30 @@ export interface components {
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
         };
-        /** @description 一条带着没有遮住的图、已经交给 agent 的消息 */
+        /**
+         * @description 一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+         *     消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
+         */
         WithheldRecall: {
             key: string;
             /**
-             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @description 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
              * @enum {string}
              */
-            status: "pending" | "read" | "unknown";
+            status: "pending" | "read" | "unknown" | "copy";
             /** @description 收下它的子 agent；缺省是主 agent */
             subagentId?: string;
             /** @description 正文开头，不含附件块 */
             message: string;
             /** @description 没有遮住的图片的文件名 */
             images: string[];
+            /** @description 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图 */
+            inline: boolean;
+            /**
+             * @description 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+             * @enum {string}
+             */
+            copy?: "deleted" | "clearing" | "left";
             /** Format: int64 */
             createdAt: number;
         };
@@ -25796,6 +25831,32 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SubagentSteerList"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    closeSubagentSteer: {
+        parameters: {
+            query: {
+                restore: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已处理 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
