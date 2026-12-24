@@ -2262,7 +2262,7 @@ export interface paths {
          * 批准或拒绝 agent 换配置的申请
          * @description 只有主人能决定，全局助手与 agent 不能。批准后 `mode = live` 的就地生效（`applying` → `applied` / `failed`），进程不重启；
          *     `mode = swap` 的转为一次热换（`swapped`，进度见 `Orb.swap`）。结果会告诉申请的线程。
-         *     不是待批准的申请 → 409 `resize_not_pending`；orb 正在搬迁等暂时不能换 → 与 `swapOrb` 相同的错误，申请保持待批准。
+         *     不是待批准的申请 → 409 `resize_not_pending`；线程已经换到别的 orb → 409 `resize_orb_replaced`，申请记为 `cancelled`、什么都不调整；orb 正在搬迁等暂时不能换 → 与 `swapOrb` 相同的错误，申请保持待批准。
          */
         post: operations["decideOrbResize"];
         delete?: never;
@@ -2286,7 +2286,7 @@ export interface paths {
         /**
          * 现在就恢复原来的配置，不等 orb 空闲
          * @description 等待恢复完成再返回。现在的内存或 `/tmp` 占用放不进原配置 → 409 `resize_busy`，配置不变；
-         *     没有已生效的调整 → 409 `resize_not_applied`。
+         *     没有已生效的调整 → 409 `resize_not_applied`；线程已经换到别的 orb → 409 `resize_orb_replaced`；正在搬迁 → 409 `orb_swapping`。
          */
         post: operations["restoreOrbResize"];
         delete?: never;
@@ -19111,6 +19111,13 @@ export interface components {
             updatedAt: components["schemas"]["TimestampMs"];
             /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
             unreadable?: boolean;
+            /**
+             * @description 按当前 `models.yml`，这把模型密钥会以环境变量进普通 orb，agent 能读到；经出站代理注入时省略。
+             *     `no_address` = 没写 `baseUrl`，写上就不再进 orb；`search` = agent 里的搜索地址是固定的，写 `baseUrl` 没有用；
+             *     `signed` = agent 要用密钥签名或换取令牌。只在全局列表里给出。客户端应容忍未知值。
+             * @enum {string}
+             */
+            sentToOrb?: "no_address" | "search" | "signed";
         };
         SecretList: {
             secrets: components["schemas"]["SecretMeta"][];

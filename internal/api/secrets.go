@@ -1,8 +1,12 @@
 package api
 
 import (
+	"errors"
+	"io/fs"
+	"log/slog"
 	"net/http"
 
+	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 )
@@ -30,10 +34,34 @@ func (s *Server) ListSecrets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := apigen.SecretList{Secrets: make([]apigen.SecretMeta, 0, len(ms))}
+	inOrb := s.modelKeysInOrb()
 	for _, m := range ms {
-		out.Secrets = append(out.Secrets, secretJSON(m))
+		j := secretJSON(m)
+		if why := inOrb[m.Name]; why != "" && len(m.Hosts) == 0 { // 限定了主机的不会降级
+			j.SentToOrb = new(apigen.SecretMetaSentToOrb(why))
+		}
+		out.Secrets = append(out.Secrets, j)
 	}
 	WriteJSON(w, http.StatusOK, out)
+}
+
+// modelKeysInOrb 返回会以环境变量进 orb 的模型密钥；读不了 models.yml 时只记日志，列表照常给。
+func (s *Server) modelKeysInOrb() map[string]string {
+	if s.Auth.Home == nil {
+		return nil
+	}
+	b, _, err := s.Auth.Home.Get(agentcfg.ModelsFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var out map[string]string
+	if err == nil {
+		out, err = agentcfg.KeysInOrb(b)
+	}
+	if err != nil {
+		slog.Warn("判断模型密钥是否进 orb 失败", "err", err)
+	}
+	return out
 }
 
 // PutSecret 写入或覆盖密钥。
