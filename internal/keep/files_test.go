@@ -45,6 +45,7 @@ type fakeOrb struct {
 	cut, swap bool
 	sent      int
 	event     func(orbs.Event)
+	code      fakeCode
 }
 
 func (f *fakeOrb) Subscribe(fn func(orbs.Event)) { f.event = fn }
@@ -183,7 +184,7 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 	e := newEnv(t)
 	first, second := strings.Repeat("first ", 40<<10), strings.Repeat("second ", 40<<10)
 	e.orb.put(thrA, "s/local/a.md", first)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	kept := e.onDisk()
 	require.Len(t, kept, 1)
 	e.orb.put(thrA, "s/local/a.md", second)
@@ -193,12 +194,12 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 		"磁盘满": func(on bool) { e.free = map[bool]int64{true: 1 << 30, false: 1 << 40}[on] },
 	} {
 		set(true)
-		require.Error(t, e.sync(t.Context(), thrA, &job{}), name)
+		require.Error(t, e.syncFiles(t.Context(), thrA), name)
 		set(false)
 		assert.Equal(t, first, e.read(thrA, "s/local/a.md"), name)
 		assert.Equal(t, kept, e.onDisk(), name)
 	}
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.Equal(t, second, e.read(thrA, "s/local/a.md"))
 }
 
@@ -206,9 +207,9 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 func TestSweepRemovesUnregistered(t *testing.T) {
 	e := newEnv(t)
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("old ", 40<<10))
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("new ", 40<<10))
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	_, err := e.blobs.put(strings.NewReader(strings.Repeat("x", inlineMax+1)))
 	require.NoError(t, err)
 	require.Len(t, e.onDisk(), 3)
@@ -224,10 +225,10 @@ func TestSameContentIsShared(t *testing.T) {
 	e := newEnv(t)
 	body := strings.Repeat("plan ", 100)
 	e.orb.put(thrA, "s1/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	sent := e.orb.sent
 	e.orb.put(thrB, "s2/local/a.md", body)
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.Equal(t, sent, e.orb.sent)
 	assert.Equal(t, 1, e.count("SELECT COUNT(*) FROM kept_blobs"))
 	e.exec("DELETE FROM threads WHERE id = ?", thrA)
@@ -258,7 +259,7 @@ func TestPendingUntilSaved(t *testing.T) {
 				e.orb.mu.Lock()
 				e.orb.err = c.err
 				e.orb.mu.Unlock()
-				e.Mark(thrA)
+				e.files.mark(thrA)
 				time.Sleep(2 * time.Second)
 				synctest.Wait()
 				got, err := e.Status(ctx, thrA)
@@ -298,12 +299,12 @@ func TestSharedSourceChangesInSameRound(t *testing.T) {
 				e := newEnv(t)
 				e.orb.put(thrA, "a", one)
 				e.orb.put(thrA, "b", two)
-				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				require.NoError(t, e.syncFiles(t.Context(), thrA))
 				e.orb.files[thrA] = map[string]string{}
 				for p, c := range next {
 					e.orb.put(thrA, p, c)
 				}
-				require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+				require.NoError(t, e.syncFiles(t.Context(), thrA))
 				rows, err := e.st.Reader().ListKeptFiles(t.Context(), thrA)
 				require.NoError(t, err)
 				require.Len(t, rows, len(next))
@@ -322,17 +323,17 @@ func TestSharedSourceChangesInSameRound(t *testing.T) {
 func TestSharedSourceChangesBeforeCommit(t *testing.T) {
 	e := newEnv(t)
 	e.orb.put(thrA, "a", "same")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	f := apigen.OrbKeepFile{Path: "b", Size: 4, MtimeMs: 1}
 	e.orb.put(thrB, "b", "same")
 	c, err := e.fetch(t.Context(), "orb-1", thrB, f, nil)
 	require.NoError(t, err)
 	require.NotNil(t, c.from)
 	e.orb.put(thrA, "a", "else")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	require.Error(t, e.commit(t.Context(), []change{c}))
 	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_files WHERE thread_id = 'T-b'"))
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.Equal(t, "same", e.read(thrB, "b"))
 }
 
@@ -342,7 +343,7 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	big := strings.Repeat("big ", 40<<10)
 	e.orb.put(thrA, "big", big)
 	e.orb.put(thrA, "small", "small")
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	for _, f := range e.onDisk() {
 		require.NoError(t, os.Remove(filepath.Join(e.dir, DirName, f)))
 	}
@@ -359,10 +360,10 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	assert.Equal(t, []string{"small"}, back)
 
 	e.orb.put(thrB, "copy", big)
-	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrB))
 	assert.True(t, big == e.read(thrB, "copy"))
 
-	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	assert.True(t, big == e.read(thrA, "big"))
 	st, err = e.Status(t.Context(), thrA)
 	require.NoError(t, err)

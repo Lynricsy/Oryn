@@ -41,6 +41,12 @@ const (
 // ErrNotRestorable 表示这一份就来自线程现在的环境，没有可放回的地方。
 var ErrNotRestorable = errors.New("keep: this copy comes from the environment the thread is using")
 
+// errKeepingOff 表示取的途中主人关掉了开关：这一轮不登记。errRepoChanged 表示上一份途中被主人删掉，增量没了底本。
+var (
+	errKeepingOff  = errors.New("keep: keeping unpushed code was turned off")
+	errRepoChanged = errors.New("keep: the previous copy was deleted while this one was being saved")
+)
+
 func metaAAD(id string) string   { return "kept-repo/" + id }
 func resultAAD(id string) string { return "kept-repo-result/" + id }
 
@@ -149,6 +155,12 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 				prev = &old
 			}
 			err = s.keepRepo(ctx, orbID, k, prev)
+			if errors.Is(err, errRepoChanged) {
+				err = s.keepRepo(ctx, orbID, k, nil)
+			}
+			if errors.Is(err, errKeepingOff) {
+				return nil
+			}
 			changed = changed || err == nil
 		}
 		if err != nil {
@@ -270,6 +282,18 @@ func (s *Service) keepRepo(ctx context.Context, orbID string, k apigen.OrbKeepRe
 		return err
 	}
 	return s.st.Tx(ctx, func(q *db.Queries) error {
+		if off, err := q.KeepingCodeOff(ctx, &orbID); err != nil {
+			return err
+		} else if off {
+			return errKeepingOff
+		}
+		if old != nil {
+			if _, err := q.GetKeptRepo(ctx, id); errors.Is(err, sql.ErrNoRows) {
+				return errRepoChanged
+			} else if err != nil {
+				return err
+			}
+		}
 		if err := q.UpsertKeptRepo(ctx, db.UpsertKeptRepoParams{ID: id, OrbID: orbID, Path: k.Path, Tag: k.Tag, Meta: meta, SavedAt: s.cfg.Now().UnixMilli()}); err != nil {
 			return err
 		}
@@ -568,7 +592,7 @@ func (s *Service) DeleteProjectCode(ctx context.Context, projectID string) error
 	})
 }
 
-// RestoreCode 把一份放回线程现在的环境，note 是写给 agent 的说明（没有放回时为空）。
+// RestoreCode 把一份放回线程现在的环境，note 是写给 agent 的说明（没有放回、或之前已经放回过时为空）。
 func (s *Service) RestoreCode(ctx context.Context, th db.Thread, id string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, note string, err error) {
 	r, err := s.row(ctx, th.ID, id)
 	if err != nil {
@@ -581,23 +605,25 @@ func (s *Service) RestoreCode(ctx context.Context, th db.Thread, id string, mode
 	if err != nil {
 		return res, "", err
 	}
-	if res, err = s.restore(ctx, r, k, *th.OrbID, mode); err == nil && res.State == apigen.KeptRestoreResultStateRestored {
+	res, first, err := s.restore(ctx, r, k, *th.OrbID, mode)
+	if err == nil && first {
 		note = "The user put code that was not pushed back into this environment.\n- " + describe(r, k, res)
 	}
 	return res, note, err
 }
 
-// restore 放回一份并记下结果；失败也记，页面上看得到。已经放回过这台 orb 的直接给出当时的结果。
-func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, err error) {
+// restore 放回一份并记下结果；失败也记，页面上看得到。已经放回过这台 orb 的直接给出当时的结果；first 表示这一次放回的。
+func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID string, mode apigen.KeptRestoreMode) (res apigen.KeptRestoreResult, first bool, err error) {
 	if k.Repo.Problem != nil {
-		return res, ErrNotRestorable
+		return res, false, ErrNotRestorable
 	}
 	if deref(r.RestoredTo) == orbID && r.Result != nil {
-		return s.result(r)
+		res, err = s.result(r)
+		return res, false, err
 	}
 	res, err = s.sendRestore(ctx, r, k.Repo, orbID, mode)
 	if err != nil && ctx.Err() != nil {
-		return res, err
+		return res, false, err
 	}
 	kept := res
 	if err != nil {
@@ -606,17 +632,18 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID 
 	kept.Patch = nil // 差异在主人打开时重新算
 	raw, merr := json.Marshal(kept)
 	if merr != nil {
-		return res, errors.Join(err, merr)
+		return res, false, errors.Join(err, merr)
 	}
 	sealed, merr := s.cfg.Box.Seal(resultAAD(r.ID), raw)
 	if merr != nil {
-		return res, errors.Join(err, merr)
+		return res, false, errors.Join(err, merr)
 	}
 	var to *string
 	if kept.State == apigen.KeptRestoreResultStateRestored {
 		to = &orbID
 	}
-	return res, errors.Join(err, s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed}))
+	n, derr := s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed})
+	return res, to != nil && n > 0, errors.Join(err, derr)
 }
 
 func (s *Service) result(r db.KeptRepo) (res apigen.KeptRestoreResult, err error) {
@@ -708,7 +735,7 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 			fmt.Fprintf(&b, "\n- ~/%s: not a git repository, so its files were not kept.", k.Repo.Path)
 			continue
 		}
-		res, err := s.restore(ctx, r, k, to, apigen.KeptRestoreModeAuto)
+		res, _, err := s.restore(ctx, r, k, to, apigen.KeptRestoreModeAuto)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}

@@ -598,8 +598,9 @@ func (q *Queries) SetKeptPending(ctx context.Context, arg SetKeptPendingParams) 
 	return err
 }
 
-const setKeptRepoRestored = `-- name: SetKeptRepoRestored :exec
-UPDATE kept_repos SET restored_to = ?1, result = ?2 WHERE id = ?3
+const setKeptRepoRestored = `-- name: SetKeptRepoRestored :execrows
+UPDATE kept_repos SET restored_to = ?1, result = ?2
+WHERE id = ?3 AND (?1 IS NULL OR restored_to IS NOT ?1)
 `
 
 type SetKeptRepoRestoredParams struct {
@@ -608,9 +609,13 @@ type SetKeptRepoRestoredParams struct {
 	ID         string  `json:"id"`
 }
 
-func (q *Queries) SetKeptRepoRestored(ctx context.Context, arg SetKeptRepoRestoredParams) error {
-	_, err := q.db.ExecContext(ctx, setKeptRepoRestored, arg.RestoredTo, arg.Result, arg.ID)
-	return err
+// Changes no row when the code was already recorded as back in that orb: of two concurrent requests one is the first.
+func (q *Queries) SetKeptRepoRestored(ctx context.Context, arg SetKeptRepoRestoredParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setKeptRepoRestored, arg.RestoredTo, arg.Result, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectKeepUnpushed = `-- name: SetProjectKeepUnpushed :exec

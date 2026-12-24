@@ -82,8 +82,10 @@ ORDER BY r.saved_at DESC, r.path;
 INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) VALUES (@id, @orb_id, @path, @tag, @meta, @saved_at)
 ON CONFLICT (orb_id, path) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL;
 
--- name: SetKeptRepoRestored :exec
-UPDATE kept_repos SET restored_to = @restored_to, result = @result WHERE id = @id;
+-- Changes no row when the code was already recorded as back in that orb: of two concurrent requests one is the first.
+-- name: SetKeptRepoRestored :execrows
+UPDATE kept_repos SET restored_to = @restored_to, result = @result
+WHERE id = @id AND (@restored_to IS NULL OR restored_to IS NOT @restored_to);
 
 -- name: DeleteKeptRepo :exec
 DELETE FROM kept_repos WHERE id = @id;

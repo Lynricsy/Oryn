@@ -139,6 +139,8 @@ func buildAPIPolicy() map[string]opPolicy {
 		"deleteThreadConfigCopy")
 	// 会话附属文件的原文与旁问记录同样可能含密钥
 	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
+	// 没推送代码的留存含差异原文；放回与删除只由主人决定
+	set("threads", opDeny, deny(denyHuman), "getThreadKeptCode", "deleteThreadKeptCode", "restoreThreadKeptCode")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")
@@ -194,6 +196,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("projects", opConfirm, opPolicy{Note: "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently."}, "deleteProject")
 	set("projects", opConfirm, none, "putProjectWebhook", "deleteProjectWebhook", "putProjectSecret", "deleteProjectSecret",
 		"deleteProjectTodo", "clearDoneProjectTodos", "deleteProjectLink")
+	set("projects", opRead, none, "getProjectKeptCode")
+	set("projects", opDeny, deny(denyHuman), "deleteProjectKeptCode")
 	set("projects", opDeny, deny(denyBinary("write a whole entry with applyProjectAgentConfigBatch")), "importProjectAgentConfig")
 	// Space 协调者对待办的改动记录只给主人看；助手对待办的权限不随 M56 变化
 	set("projects", opDeny, deny("the owner reviews the Space coordinator's changes in the web UI"), "listProjectTodoSpaceEdits")
