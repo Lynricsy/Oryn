@@ -157,20 +157,20 @@ type cmdTx struct {
 	log  []cmdLine // 未确认的行，序号连续递增
 }
 
-// rebind 在新流挂上时调用：proc 与上一条流相同时丢弃 orbd 已读入（seq <= cmdRx）的行、返回其余待重发；
+// rebind 在新流挂上时调用：proc 与上一条流相同时丢弃 orbd 已读入（seq <= cmdRx）的行（read）、返回其余待重发；
 // 不同时清空，序号从 cmdRx 续起。
-func (x *cmdTx) rebind(proc string, cmdRx uint64) (resend [][]byte) {
+func (x *cmdTx) rebind(proc string, cmdRx uint64) (resend, read [][]byte) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if proc != x.proc {
 		x.proc, x.seq, x.log = proc, cmdRx, nil
-		return nil
+		return nil, nil
 	}
-	x.ackLocked(cmdRx)
+	read = x.ackLocked(cmdRx)
 	for _, c := range x.log {
 		resend = append(resend, c.line)
 	}
-	return resend
+	return resend, read
 }
 
 // begin 在写帧体之前分配序号并记入日志。
@@ -193,22 +193,24 @@ func (x *cmdTx) abort(seq uint64) {
 	}
 }
 
-// ack 丢弃 orbd 已读入（seq <= cmdRx）的行。
-func (x *cmdTx) ack(cmdRx uint64) {
+// ack 丢弃并返回 orbd 已读入（seq <= cmdRx）的行。
+func (x *cmdTx) ack(cmdRx uint64) [][]byte {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.ackLocked(cmdRx)
+	return x.ackLocked(cmdRx)
 }
 
-func (x *cmdTx) ackLocked(cmdRx uint64) {
+func (x *cmdTx) ackLocked(cmdRx uint64) (read [][]byte) {
 	n := 0
 	for n < len(x.log) && x.log[n].seq <= cmdRx {
+		read = append(read, x.log[n].line)
 		n++
 	}
 	if n > 0 {
 		clear(x.log[:n])
 		x.log = x.log[n:]
 	}
+	return read
 }
 
 // unwritten 关闭流、等写循环退出，按原顺序返回确定没有写出的帧（写到一半的那帧与仍在 out 里的帧）。
@@ -239,6 +241,16 @@ func (a *agentConn) send(line []byte) bool {
 	}
 	select {
 	case a.out <- line:
+		return true
+	default:
+		return false
+	}
+}
+
+// closed 报告流已经关闭：写进去的不会再写出。
+func (a *agentConn) closed() bool {
+	select {
+	case <-a.done:
 		return true
 	default:
 		return false
@@ -1217,13 +1229,19 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		// prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
 		s.endProcLocked(t, "agent_exited")
 		t.unsynced = true
+	} else if t.rxProc != "" && t.rxProc != h.Proc && len(t.live.PendingUIIDs()) > 0 {
+		// 从没就绪过的旧进程也可能有待答请求（扩展的 session_start）：新进程不认识它们
+		s.resetLiveLocked(t)
+		s.broadcastLiveResetLocked(t, true)
 	}
 	t.rxProc = h.Proc
-	resend := t.tx.rebind(h.Proc, h.CmdRx)
+	resend, read := t.tx.rebind(h.Proc, h.CmdRx)
+	s.answersReadLocked(t, read)
 	expireForcedLocked(t, resend)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
+	s.flushAnswersLocked(t)
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
 	t.mu.Unlock()
@@ -1257,7 +1275,11 @@ read:
 			continue
 		case agentlink.TypeAck:
 			if m, err := agentlink.Decode[agentlink.Ack](line); err == nil {
-				t.tx.ack(m.Rx)
+				if read := t.tx.ack(m.Rx); len(read) > 0 {
+					t.mu.Lock()
+					s.answersReadLocked(t, read)
+					t.mu.Unlock()
+				}
 			}
 			continue
 		default:
@@ -1291,7 +1313,7 @@ read:
 
 // requeueUnwrittenLocked 放回流结束时确定没写出的帧：命令改回未下发，可用的流已就绪（重连先于旧流收尾）时立即下发，
 // 否则按原顺序排在队首，等就绪由 onReadyLocked 下发。已结束的命令（未决表里已没有它，如放弃等待的内部调用、
-// 进程退出时已按失败结束的命令）不再重发；侧通道应答本无未决项，照样放回。
+// 进程退出时已按失败结束的命令）不再重发；侧通道应答本无未决项，照样放回，其中提问的作答由 t.answering 保管（uideliver.go）。
 // 没写出的 oryn_unregister_secret 记回 t.chatUnregister（排在原有待发项之前）：它不带 id、也不在客户端可发的侧通道里，
 // 丢掉的话存活的 Core 重连后仍持有已删除的值；就绪时（或此刻已就绪则立即）先注销、再补注册线程引用。
 // 没写出的 oryn_register_secret 照常丢弃：补注册会按线程引用重新写出。返回是否放回了帧。调用方持有 t.mu。
@@ -1301,6 +1323,12 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 	for _, f := range frames {
 		typ, id, ok := frameHeader(f)
 		if !ok {
+			continue
+		}
+		if typ == "extension_ui_response" {
+			if d := t.answerOf(f); d != nil {
+				d.sent = false
+			}
 			continue
 		}
 		if typ == "oryn_unregister_secret" {
@@ -1326,6 +1354,7 @@ func (s *Service) requeueUnwrittenLocked(t *thread, frames [][]byte) bool {
 		}
 		kept = append(kept, f)
 	}
+	s.flushAnswersLocked(t)
 	ready := !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.recalling
 	if len(unregister) > 0 {
 		for _, id := range t.chatUnregister {
@@ -1464,9 +1493,14 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	if eff.UIResolved != "" {
 		s.out().UIResolved(t.id, eff.UIResolved)
 		s.observer().InputResolved(t.id, eff.UIResolved)
+		if d := t.answering[eff.UIResolved]; d != nil {
+			// agent 先撤下了请求：途中的作答用不上了
+			s.settleAnswerLocked(t, d, ErrUIResolved)
+		}
 	}
 	if eff.UIRequested != "" {
 		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: eff.UIRequested, Frame: frame})
+		s.flushAnswersLocked(t)
 	}
 	if eff.PlanProposed {
 		s.observer().InputRequested(InputEvent{ThreadID: t.id, RequestID: PlanRequestID, Frame: frame, Plan: true})
@@ -1871,6 +1905,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 		}
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
+		s.reconcileAnswersLocked(t)
 		rs := t.live.SetState(data)
 		if t.turnFrames == turns { // Core 先算好状态、晚一步才写出：这期间报过换回合的，以那一帧为准，否则刚开始的回合会被清掉、停不了
 			defer s.syncTurnLocked(t, data)
@@ -2944,77 +2979,99 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 // ErrUIResolved 表示 UI 请求已被其它客户端作答（先到先得）。
 var ErrUIResolved = &Error{Code: "ui_resolved", Message: "ui request already resolved"}
 
-// UIResponse 处理客户端 `ui.response`：只接受侧通道应答（RouteSideChannel），普通命令必须走 Command 的路由检查。
-// extension_ui_response 先到先得：请求仍待答、且应答已成功写入 agent 流或排队之后才移除请求并广播 ui.resolved。
-// agent 流已建立但仍在启动（未 ready）时直接写入：omp 在初始化期间就接受 UI 应答，扩展的 session_start
-// 可能正等着它才能就绪（OD1）。orb 暂停 / 恢复途中与命令一样排队并唤醒。
+// UIResponse 提交一次作答并等到有结论（见 UIResponseKeyed），最多等 answerReplyWait。
 func (s *Service) UIResponse(ctx context.Context, threadID string, frame json.RawMessage) error {
-	return s.UIResponseKeyed(ctx, threadID, "", frame)
-}
-
-// UIResponseKeyed 是 WS ui.response 的入口，key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，
-// 请求已被这个键答掉就照样返回 nil，不再下发；被别的作答答掉返回 ErrUIResolved。
-func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) error {
-	if key != "" && !keyPattern.MatchString(key) {
-		return errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
-	}
-	typ, id, ok := RouteSideChannel(frame)
-	if !ok {
-		return errf(RouteInvalidFrame, "frame must be a side-channel response (extension_ui_response, host_tool_result, host_tool_update, host_uri_result) with an id")
-	}
-	t, err := s.get(ctx, threadID)
+	wait, err := s.UIResponseKeyed(ctx, threadID, "", frame)
 	if err != nil {
 		return err
 	}
+	wctx, cancel := context.WithTimeout(ctx, answerReplyWait)
+	defer cancel()
+	if err = wait(wctx); err != nil && wctx.Err() != nil && ctx.Err() == nil {
+		return errAnswerUnconfirmed()
+	}
+	return err
+}
+
+func noWait(context.Context) error { return nil }
+
+// UIResponseKeyed 处理客户端 `ui.response`：只接受侧通道应答（RouteSideChannel），普通命令必须走 Command 的路由检查。
+// 登记之后立即返回，wait 等到结论：nil = 受理。extension_ui_response 先到先得，交到发起请求的 agent 进程之后才算受理，
+// 才移除请求并广播 ui.resolved；交不到时请求仍待答，可以重新提交（uideliver.go）。orb 暂停 / 恢复途中先唤醒、等它回来。
+// key 是这次作答的幂等键（可为空）：客户端没等到回执时用同一个键重发，途中的并入同一次，已受理的照样返回 nil，不再下发；
+// 被别的作答答掉返回 ErrUIResolved。
+func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, frame json.RawMessage) (wait func(context.Context) error, err error) {
+	if key != "" && !keyPattern.MatchString(key) {
+		return nil, errf("invalid", "key must be 8-64 characters of [A-Za-z0-9_-]")
+	}
+	typ, id, ok := RouteSideChannel(frame)
+	if !ok {
+		return nil, errf(RouteInvalidFrame, "frame must be a side-channel response (extension_ui_response, host_tool_result, host_tool_update, host_uri_result) with an id")
+	}
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
 	if t.kind != KindWork && typ != "extension_ui_response" {
 		// 宿主工具的结果只由控制面写回；客户端不能冒充
-		return errf(CodeCoordinatorRestricted, typ+" is not accepted in coordinator conversations")
+		return nil, errf(CodeCoordinatorRestricted, typ+" is not accepted in coordinator conversations")
 	}
 	t.mu.Lock()
 	isUI := typ == "extension_ui_response"
-	if isUI && !t.live.HasUI(id) {
-		mine := key != "" && t.answered.keyOf(id) == key
+	if d := t.answering[id]; isUI && d != nil {
+		mine := d.same(key, frame)
 		t.mu.Unlock()
-		if mine {
-			return nil
+		return func(ctx context.Context) error {
+			if err := d.wait(ctx); err != nil || mine {
+				return err
+			}
+			return ErrUIResolved
+		}, nil
+	}
+	if isUI && !t.live.HasUI(id) {
+		if key != "" && t.answered.keyOf(id) == key {
+			t.mu.Unlock()
+			return noWait, nil
 		}
-		return ErrUIResolved
+		if t.orbID == "" || !s.awaitingReplay(t) {
+			t.mu.Unlock()
+			return nil, ErrUIResolved
+		}
 	}
 	if _, ok := t.hostUI[id]; isUI && ok {
 		t.answered.add(id, key)
 		// 控制面发起的请求（M19 确认卡）：应答交给协调层，不写 agent 流，也不需要 orb
 		s.answerHostUILocked(ctx, t, id, frame)
 		t.mu.Unlock()
-		return nil
+		return noWait, nil
 	}
 	orbID := t.orbID
 	if orbID == "" {
 		t.mu.Unlock()
-		return s.noOrbErr(ctx, t.id)
+		return nil, s.noOrbErr(ctx, t.id)
 	}
 	orbState := s.orbState(orbID)
-	needWake := false
+	live := t.agent != nil && !orbSuspended(orbState)
+	wait = noWait
 	switch {
-	case t.agent != nil && !orbSuspended(orbState):
+	case isUI:
+		d := s.holdAnswerLocked(t, id, key, frame)
+		if live && !d.sent && t.live.HasUI(id) && !t.agent.closed() {
+			s.settleAnswerLocked(t, d, errf("agent_busy", "agent stream busy"))
+		}
+		wait = d.wait
+	case live:
 		if !t.agent.send(append([]byte(nil), frame...)) {
 			t.mu.Unlock()
-			return errf("agent_busy", "agent stream busy")
+			return nil, errf("agent_busy", "agent stream busy")
 		}
 	case len(t.queue) >= queueLimit:
 		t.mu.Unlock()
-		return errf("queue_full", "thread command queue is full")
+		return nil, errf("queue_full", "thread command queue is full")
 	default:
 		t.queue = append(t.queue, append([]byte(nil), frame...))
-		needWake = !t.agentReady() || orbState != orbStateReady
 	}
-	if isUI {
-		// 先记 omfg 的保存位置选择：要读仍待答的请求帧（标题、选项）
-		noteOmfgChoiceLocked(t, id, frame)
-		t.answered.add(id, key)
-		t.live.ResolveUI(id)
-		s.out().UIResolved(t.id, id)
-		s.observer().InputResolved(t.id, id)
-	}
+	needWake := !live && (!t.agentReady() || orbState != orbStateReady)
 	s.clearUnreadLocked(ctx, t)
 	s.recompute(ctx, t)
 	s.observer().Seen(t.id)
@@ -3023,7 +3080,7 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 	if needWake {
 		s.wake(threadID, orbID)
 	}
-	return nil
+	return wait, nil
 }
 
 // KeepWarm 让线程的 agent 处于能立即应答的状态（全局助手主线常驻用；orb 就绪后由 handleOrbEvent 启动的线程才适用）：

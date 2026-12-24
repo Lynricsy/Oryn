@@ -199,6 +199,21 @@ export function writtenText(
 		.join("\n\n");
 }
 
+/** 提交的回答：选中的与写下的，多题时各带题干。`masked` 同 `writtenText`。 */
+export function answeredText(
+	draft: AskDraft,
+	{ masked = false }: { masked?: boolean } = {},
+): string {
+	return draft.answers
+		.flatMap((a) => {
+			const text = masked && a.secret && a.text ? "••••••••" : a.text;
+			const answer = [...a.selected, text].filter((x) => x.trim()).join("\n");
+			if (!answer) return [];
+			return [a.label ? `${a.label}\n${answer}` : answer];
+		})
+		.join("\n\n");
+}
+
 function put(
 	answers: readonly AskDraftAnswer[],
 	next: AskDraftAnswer,

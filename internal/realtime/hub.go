@@ -642,12 +642,22 @@ func (c *conn) handle(m clientMsg) {
 		if !needThread() {
 			return
 		}
-		if err := c.h.svc.UIResponseKeyed(c.ctx, tid, m.Key, m.Frame); err != nil {
+		wait, err := c.h.svc.UIResponseKeyed(c.ctx, tid, m.Key, m.Frame)
+		if err != nil {
 			c.fail(err, m.ThreadID, m.ID)
-		} else if m.ID != "" {
-			c.send(map[string]any{"type": "res", "threadId": tid, "id": m.ID,
-				"response": map[string]any{"type": "response", "command": "extension_ui_response", "success": true}})
+			return
 		}
+		threadID, id := m.ThreadID, m.ID
+		go func() { // 送达可能要等环境恢复，不挡住这条连接后面的消息
+			if err := wait(c.ctx); err != nil {
+				if c.ctx.Err() == nil {
+					c.fail(err, threadID, id)
+				}
+			} else if id != "" {
+				c.send(map[string]any{"type": "res", "threadId": tid, "id": id,
+					"response": map[string]any{"type": "response", "command": "extension_ui_response", "success": true}})
+			}
+		}()
 	case "term.watch":
 		if !needThread() {
 			return

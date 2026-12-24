@@ -1,0 +1,168 @@
+package threads
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+// 提问的作答只有交到发起它的 agent 进程才算受理：orbd 确认读入那一行之前请求保持待答，不广播 ui.resolved，也不给作答方成功的回执。
+// 环境突然死掉后 orb 还会显示就绪一阵子，这时写给它（或排着等它）的作答随进程一起作废：新进程不认识旧的请求 id。
+//
+//	等着写出 → 写给了眼下的 agent 流 → orbd 确认读入：受理
+//	等着写出超过 answerWait 还没有流：撤回，作答方可以重新提交
+//	进程先结束：没有送达
+//
+// 途中只有内存里的这一份。控制面重启后客户端用同一个键重发；请求还没由 orbd 重放时先等着，重放了再写，核对完仍没有就是已经结束。
+
+const (
+	// CodeAnswerUndelivered 表示作答没有送达、之后也不会再送：提问若还在，可以重新提交。
+	CodeAnswerUndelivered = "answer_undelivered"
+	// CodeAnswerUnconfirmed 表示无法确认这次作答有没有被收下：提问已经结束，或到时限仍没有确认。
+	CodeAnswerUnconfirmed = "answer_unconfirmed"
+	// defaultAnswerWait 是作答等 agent 流的时限，短于客户端等回执的 20 秒：客户端总能先拿到明确的结果。
+	defaultAnswerWait = 15 * time.Second
+	// answerReplyWait 是没有实时连接可以补发结果的入口（通知、Telegram）等回执的上限。
+	answerReplyWait = 20 * time.Second
+)
+
+func errAnswerUndelivered() error {
+	return errf(CodeAnswerUndelivered, "the answer was not delivered: the thread's agent could not be reached")
+}
+
+func errAnswerUnconfirmed() error {
+	return errf(CodeAnswerUnconfirmed, "whether the answer was received is unknown")
+}
+
+// uiDelivery 是一次还没有结果的作答；字段由 t.mu 保护，err 在 done 关闭之后可读。
+type uiDelivery struct {
+	id, key string
+	// frame 原样交给 agent 流，orbd 确认读入时按它的首字节地址对上命令日志里的那一行。
+	frame []byte
+	sent  bool
+	timer *time.Timer
+	done  chan struct{}
+	err   error
+}
+
+func (d *uiDelivery) wait(ctx context.Context) error {
+	select {
+	case <-d.done:
+		return d.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// same 报告这是不是同一次作答：键相同，或（没带键的重发）内容一字不差。
+func (d *uiDelivery) same(key string, frame []byte) bool {
+	return key != "" && d.key == key || bytes.Equal(d.frame, frame)
+}
+
+// holdAnswerLocked 登记一次作答并立即尝试写出。调用方持有 t.mu。
+func (s *Service) holdAnswerLocked(t *thread, id, key string, frame json.RawMessage) *uiDelivery {
+	d := &uiDelivery{id: id, key: key, frame: bytes.Clone(frame), done: make(chan struct{})}
+	if t.answering == nil {
+		t.answering = map[string]*uiDelivery{}
+	}
+	t.answering[id] = d
+	d.timer = time.AfterFunc(s.answerWait, func() { s.expireAnswer(t, d) })
+	s.flushAnswersLocked(t)
+	return d
+}
+
+// expireAnswer 撤回等了 answerWait 还没写出的作答。环境正在恢复的继续等；写出了的不能撤回，等 orbd 确认或进程结束。
+func (s *Service) expireAnswer(t *thread, d *uiDelivery) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.answering[d.id] != d {
+		return
+	}
+	if st := s.orbState(t.orbID); d.sent || st != orbStateReady && !orbGoingDown(st) {
+		d.timer.Reset(s.answerWait)
+		return
+	}
+	s.settleAnswerLocked(t, d, errAnswerUndelivered())
+}
+
+// flushAnswersLocked 把等着的作答写给 agent 流，不等它就绪：扩展的 session_start 可能正等着作答才能就绪（OD1）。
+// 请求还没重放的留着等。调用方持有 t.mu。
+func (s *Service) flushAnswersLocked(t *thread) {
+	if len(t.answering) == 0 || t.agent == nil || orbSuspended(s.orbState(t.orbID)) {
+		return
+	}
+	for _, d := range t.answering {
+		if d.sent || !t.live.HasUI(d.id) || !t.agent.send(d.frame) {
+			continue
+		}
+		d.sent = true
+		if t.agent.tx == nil { // 不编号的流没有确认
+			s.settleAnswerLocked(t, d, nil)
+		}
+	}
+}
+
+// answersReadLocked 受理 orbd 确认读入的作答；lines 是刚从命令日志里去掉的行。调用方持有 t.mu。
+func (s *Service) answersReadLocked(t *thread, lines [][]byte) {
+	for _, line := range lines {
+		if d := t.answerOf(line); d != nil {
+			s.settleAnswerLocked(t, d, nil)
+		}
+	}
+}
+
+// answerOf 返回以 line 这一行写出的作答，没有时为 nil。调用方持有 t.mu。
+func (t *thread) answerOf(line []byte) *uiDelivery {
+	for _, d := range t.answering {
+		if &d.frame[0] == &line[0] {
+			return d
+		}
+	}
+	return nil
+}
+
+// failAnswersLocked 在进程结束时结束写给它、或等着写给它的作答：写出了而没等到确认的，不知道它结束前有没有收到。调用方持有 t.mu。
+func (s *Service) failAnswersLocked(t *thread) {
+	for _, d := range t.answering {
+		if d.sent {
+			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
+		} else {
+			s.settleAnswerLocked(t, d, errAnswerUndelivered())
+		}
+	}
+}
+
+// reconcileAnswersLocked 在重新同步之后结束请求没有重现的作答：可能是断开前已经交到的这一份，也可能是在别处答掉的。
+// 调用方持有 t.mu。
+func (s *Service) reconcileAnswersLocked(t *thread) {
+	for _, d := range t.answering {
+		if !t.live.HasUI(d.id) {
+			s.settleAnswerLocked(t, d, errAnswerUnconfirmed())
+		}
+	}
+}
+
+// settleAnswerLocked 给一次作答下结论；err 为 nil 时受理：移除请求并广播。调用方持有 t.mu。
+func (s *Service) settleAnswerLocked(t *thread, d *uiDelivery, err error) {
+	delete(t.answering, d.id)
+	d.timer.Stop()
+	if err == nil {
+		// 先记 omfg 的保存位置选择：要读仍待答的请求帧（标题、选项）
+		noteOmfgChoiceLocked(t, d.id, d.frame)
+		t.answered.add(d.id, d.key)
+		t.live.ResolveUI(d.id)
+		s.out().UIResolved(t.id, d.id)
+		s.observer().InputResolved(t.id, d.id)
+		s.recompute(s.ctx, t)
+	}
+	d.err = err
+	close(d.done)
+}
+
+// awaitingReplay 报告 orbd 还可能重放这条线程的待答请求：重新同步没有完成，而进程没有确定不在。调用方持有 t.mu。
+func (s *Service) awaitingReplay(t *thread) bool {
+	return t.unsynced && t.agentStatus != apigen.AgentStatusExited && !orbGoingDown(s.orbState(t.orbID))
+}

@@ -198,6 +198,8 @@ type Service struct {
 	cmdIDPrefix string
 	// recallWait 见 defaultRecallWait；beforeNote 是用例的暂停点：消息通过了最后一次检查、还没落盘写出（持有 t.mu）。
 	recallWait time.Duration
+	// answerWait 见 defaultAnswerWait。
+	answerWait time.Duration
 	// sendCheck 见 defaultSendCheck。
 	sendCheck  time.Duration
 	beforeNote func()
@@ -281,6 +283,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		cmdIDPrefix: newCmdIDPrefix(),
 		recallWait:  defaultRecallWait,
 		sendCheck:   defaultSendCheck,
+		answerWait:  defaultAnswerWait,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
 		resetOwed:   map[entryFile]bool{},
@@ -524,8 +527,9 @@ type thread struct {
 	// waitingSends 为真表示有重启前没写出过的消息还没开始续投（见 startWaitingSendsLocked）。
 	waitingSends  bool
 	watchingSends bool
-	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）。
-	answered uiAnswers
+	// answered 是最近作答过的 UI 请求与作答所带的键（见 uianswers.go）；answering 是还没有结论的作答（见 uideliver.go）。
+	answered  uiAnswers
+	answering map[string]*uiDelivery
 	// transcriptRev 是转录版本（threads.transcript_rev）。
 	transcriptRev int64
 	// ingestedLeafJumps 记录已被 entries.append 离分支条目（oryn-leaf 等）推进的叶子切换：
@@ -1457,6 +1461,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		if orbGoingDown(state) && len(t.queue) > 0 {
 			s.dropPassiveLocked(t, "orb "+state)
+		}
+		if !orbSuspended(state) {
+			s.flushAnswersLocked(t)
 		}
 		if !orbSuspended(state) && t.agentReady() {
 			if len(t.queue) > 0 {
