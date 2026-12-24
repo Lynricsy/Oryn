@@ -141,6 +141,11 @@ func (o *stubOrbs) WakeIf(ctx context.Context, id string, check func(q *db.Queri
 	if hook != nil {
 		hook(id)
 	}
+	if row, err := o.st.Q.GetOrb(ctx, id); err != nil {
+		return err
+	} else if row.LostAt != nil {
+		return orbs.ErrOrbLost
+	}
 	err := o.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetOrbState(ctx, db.SetOrbStateParams{State: "waking", StateChangedAt: time.Now().UnixMilli(), ID: id}); err != nil {
 			return err

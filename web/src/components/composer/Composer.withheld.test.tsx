@@ -6,6 +6,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -16,10 +17,12 @@ import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
+import type { AssistantFile } from "../../api/library-queries";
 import i18n from "../../i18n";
 import type * as AttachmentsLib from "../../lib/attachments";
 import type { Attachment } from "../../lib/attachments";
 import {
+	decodeSyncState,
 	encodeSyncState,
 	type SyncedAttachment,
 } from "../../lib/composer-sync-state";
@@ -125,6 +128,8 @@ const server = {
 	state: "",
 	conflicts: [] as ComposerConflict[],
 	puts: 0,
+	sentRev: 0,
+	sentDevice: "",
 };
 const serverDraft = () => ({
 	...server,
@@ -242,6 +247,8 @@ describe("不可发送标记跨设备保留（T28）", () => {
 			state: "",
 			conflicts: [],
 			puts: 0,
+			sentRev: 0,
+			sentDevice: "",
 		});
 		vi.stubGlobal(
 			"fetch",
@@ -261,8 +268,11 @@ describe("不可发送标记跨设备保留（T28）", () => {
 					state: string;
 					device: string;
 				};
-				const ok = b.baseRev === server.rev;
-				if (ok) {
+				const same = b.text === server.text && b.state === server.state;
+				const ok = same || b.baseRev === server.rev;
+				if (same) {
+					// 内容相同：视同已保存，版本不动
+				} else if (ok) {
 					server.rev += 1;
 					server.text = b.text;
 					server.state = b.state;
@@ -276,8 +286,8 @@ describe("不可发送标记跨设备保留（T28）", () => {
 				return Response.json({ saved: ok, draft: serverDraft() });
 			}),
 		);
-		resetThreadStores();
 		indexStore.setState({ threads: {} });
+		resetThreadStores();
 		resetComposerDrafts();
 		resetComposerSync();
 		getThreadStore(A).setState({ agentStatus: "ready" });
@@ -881,6 +891,260 @@ describe("不可发送标记跨设备保留（T28）", () => {
 		redactOnB("from-b", "att-from-b");
 		await push();
 		expect(await sentIds()).toEqual([NOTES.id]);
+	});
+
+	describe("没有随消息发出的图留在输入框", () => {
+		type Frame = {
+			type: string;
+			message?: string;
+			orynAttachments?: string[];
+			images?: unknown[];
+			orynDraft?: { rev: number; device: string; kept?: string };
+		};
+		let sent = { rev: -1, cleared: -1 };
+		beforeEach(() => {
+			sent = { rev: -1, cleared: -1 };
+		});
+		/** 控制面受理：认领这一版草稿，只留下没有随消息发出的。 */
+		const accept = (frame: Frame) => {
+			const claim = frame.orynDraft;
+			if (!claim) return;
+			const continues = claim.rev === sent.rev && server.rev === sent.cleared;
+			if (claim.rev !== server.rev && !continues) return;
+			server.rev += 1;
+			sent = { rev: claim.rev, cleared: server.rev };
+			server.text = "";
+			server.state = claim.kept ?? "";
+			server.sentRev = claim.rev;
+			server.sentDevice = claim.device;
+		};
+		const type = (text: string) =>
+			fireEvent.change(box(), { target: { value: text } });
+		const serverItems = () =>
+			decodeSyncState(server.state).attachments.map((a) => a.name);
+		const notice = (name: string) =>
+			screen.getByText(i18n.t("attachments.notSent", { names: name }));
+		/** 两台设备各遮一处：本机的副本先不发送。 */
+		const bothRedacted = async (items?: SyncedAttachment[]) => {
+			await mount(items);
+			draw(await annotate());
+			await finish();
+			redactOnB("from-b", "att-from-b");
+			await push();
+			expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+		};
+
+		for (const status of ["ready", "starting"] as const) {
+			it(`agent ${status}：发文字只摘走发出的，说明留下的是哪张；服务端草稿同样留着，刷新后还在`, async () => {
+				getThreadStore(A).setState({ agentStatus: status });
+				cmd.mockImplementation(async (_t: string, f: Frame) => accept(f));
+				await bothRedacted();
+				type("看文件");
+				expect(await sentIds()).toEqual([NOTES.id]);
+				await waitFor(() => expect(box().value).toBe(""));
+				expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+				expect(strip().queryByTitle(NOTES.name)).toBeNull();
+				expect(notice(COPY.name)).toBeInTheDocument();
+				await waitFor(() => expect(serverItems()).toEqual([COPY.name]));
+				// 刷新：本机内存没了，从服务端取回
+				await refresh();
+				expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+				expect(strip().queryByTitle(NOTES.name)).toBeNull();
+				expect(box().value).toBe("");
+			});
+
+			it(`agent ${status}：没有送出时整份还在，留下的不会多出一份`, async () => {
+				getThreadStore(A).setState({ agentStatus: status });
+				let fail: (e: Error) => void = () => undefined;
+				cmd.mockImplementation(
+					() =>
+						new Promise((_, reject) => {
+							fail = reject;
+						}),
+				);
+				await bothRedacted();
+				type("看文件");
+				await sentIds();
+				await act(async () => fail(new Error("断线")));
+				await waitFor(() => expect(box().value).toBe("看文件"));
+				expect(strip().getAllByTitle(COPY.name)).toHaveLength(1);
+				expect(strip().getAllByTitle(NOTES.name)).toHaveLength(1);
+				expect(
+					screen.queryByText(
+						i18n.t("attachments.notSent", { names: COPY.name }),
+					),
+				).toBeNull();
+			});
+		}
+
+		const refresh = async () => {
+			cleanup();
+			resetComposerDrafts();
+			resetComposerSync();
+			render(composer());
+			await screen.findByTestId("attachment-strip");
+		};
+
+		it("已经受理、应答还没到就刷新：留下的图还在，发出的不回来", async () => {
+			cmd.mockImplementation((_t: string, f: Frame) => {
+				accept(f);
+				return new Promise(() => undefined);
+			});
+			await bothRedacted();
+			type("看文件");
+			await sentIds();
+			await refresh();
+			expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+			expect(strip().queryByTitle(NOTES.name)).toBeNull();
+			expect(box().value).toBe("");
+			expect(server.conflicts).toEqual([]);
+		});
+
+		for (const kind of ["assistant", "space"] as const) {
+			it(`${kind} 对话：内联的副本与文件库里的图同样留着`, async () => {
+				indexStore.getState().upsertThread({ id: A, kind } as Thread);
+				cmd.mockImplementation(async (_t: string, f: Frame) => accept(f));
+				const file = (id: string, name: string, mime: string) =>
+					({ id, name, mime, size: 3 }) as unknown as AssistantFile;
+				const items: SyncedAttachment[] = [
+					// 内联副本只在本机内存里
+					{
+						key: "inline",
+						name: "inline.png",
+						size: 3,
+						inline: true,
+						local: true,
+						image: {
+							type: "image",
+							data: "AAAA",
+							mimeType: "image/png",
+						} as unknown as SyncedAttachment["image"],
+					},
+					{
+						key: "lib",
+						name: "lib.png",
+						size: 3,
+						libraryFile: file("afl_1", "lib.png", "image/png"),
+					},
+					{
+						key: "doc",
+						name: "doc.txt",
+						size: 3,
+						libraryFile: file("afl_2", "doc.txt", "text/plain"),
+					},
+				];
+				patchComposerDraft(A, { attachments: items });
+				await mount(items, { coordinator: true });
+				withheld.set(["inline"], ["m-1"]);
+				withheld.set(["lib", "afl_1"], ["m-2"]);
+				await push();
+				type("看文件");
+				await sentIds();
+				const frame = cmd.mock.lastCall?.[1] as Frame & {
+					orynFiles?: string[];
+				};
+				expect(frame.orynFiles).toEqual(["afl_2"]);
+				expect(frame.images ?? []).toEqual([]);
+				await waitFor(() => expect(box().value).toBe(""));
+				expect(strip().getByTitle("inline.png")).toBeInTheDocument();
+				expect(strip().getByTitle("lib.png")).toBeInTheDocument();
+				expect(strip().queryByTitle("doc.txt")).toBeNull();
+				expect(
+					getComposerDraft(A).attachments.find((x) => x.key === "inline")?.image
+						?.data,
+				).toBe("AAAA");
+			});
+		}
+
+		it("两张一样的图都先不发送、只恢复一张：发文字只带走恢复的，另一张留着并说明，刷新后还在", async () => {
+			cmd.mockImplementation(async (_t: string, f: Frame) => accept(f));
+			const twin = meta("att-twin", "twin.png");
+			await mount([
+				SHOT,
+				{ key: "k-twin", name: twin.name, size: 3, attachment: twin },
+			]);
+			withheld.set([SHOT.key, ORIGINAL.id], ["m-1"]);
+			withheld.set(["k-twin", twin.id], ["m-1"]);
+			await push();
+			restore(twin.name);
+			await waitFor(() => expect(withheld.has(twin.id)).toBe(false));
+			expect(withheld.has(ORIGINAL.id)).toBe(true);
+			type("看文件");
+			expect(await sentIds()).toEqual([twin.id]);
+			await waitFor(() => expect(box().value).toBe(""));
+			expect(strip().getByTitle(ORIGINAL.name)).toBeInTheDocument();
+			expect(strip().queryByTitle(twin.name)).toBeNull();
+			expect(notice(ORIGINAL.name)).toBeInTheDocument();
+			await waitFor(() => expect(serverItems()).toEqual([ORIGINAL.name]));
+			await refresh();
+			expect(strip().getByTitle(ORIGINAL.name)).toBeInTheDocument();
+			expect(strip().queryByTitle(twin.name)).toBeNull();
+		});
+
+		it("只有不能发的图、没有文字：不发空消息，图还在", async () => {
+			await bothRedacted([SHOT]);
+			await pressEnter();
+			expect(cmd).not.toHaveBeenCalled();
+			expect(
+				screen.getByText(i18n.t("attachments.withheldOnly")),
+			).toBeInTheDocument();
+			expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+		});
+
+		it("发送途中又写了字：新写的字和留下的图都在", async () => {
+			let done: () => void = () => undefined;
+			cmd.mockImplementation(
+				(_t: string, f: Frame) =>
+					new Promise<void>((resolve) => {
+						done = () => {
+							accept(f);
+							resolve();
+						};
+					}),
+			);
+			await bothRedacted();
+			type("看文件");
+			await sentIds();
+			type("再补一句");
+			await act(async () => done());
+			await waitFor(() => expect(strip().queryByTitle(NOTES.name)).toBeNull());
+			expect(box().value).toBe("再补一句");
+			expect(strip().getByTitle(COPY.name)).toBeInTheDocument();
+		});
+
+		it("处理好后再发：只带上留下的那张，不重复带已发出的", async () => {
+			cmd.mockImplementation(async (_t: string, f: Frame) => accept(f));
+			await bothRedacted();
+			type("看文件");
+			expect(await sentIds()).toEqual([NOTES.id]);
+			await waitFor(() => expect(box().value).toBe(""));
+			fireEvent.click(confirmButton(review(COPY.name)));
+			await waitFor(() => expect(withheld.has(COPY.id)).toBe(false));
+			expect(await sentIds()).toEqual([COPY.id]);
+			await waitFor(() =>
+				expect(screen.queryByTestId("attachment-strip")).toBeNull(),
+			);
+			await waitFor(() => expect(server.state).toBe(""));
+		});
+
+		it("发送时别的设备已改过草稿：留下的存成冲突副本，不被换掉", async () => {
+			cmd.mockImplementation(async (_t: string, f: Frame) => {
+				remote([], "别的设备的新输入");
+				accept(f);
+			});
+			await bothRedacted();
+			type("看文件");
+			await sentIds();
+			await push();
+			await waitFor(() =>
+				expect(
+					server.conflicts.flatMap((c) =>
+						decodeSyncState(c.state).attachments.map((a) => a.name),
+					),
+				).toEqual([COPY.name]),
+			);
+			await waitFor(() => expect(box().value).toBe("别的设备的新输入"));
+		});
 	});
 
 	it("再次标注已有完整打码副本的图：默认在那份副本上继续，也可以改用点的这份", async () => {

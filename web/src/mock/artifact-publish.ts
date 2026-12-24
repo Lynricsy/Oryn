@@ -118,7 +118,10 @@ export class MockArtifactPublish {
 				return error(400, "invalid", `没有版本 ${body.version}`);
 			version = body.version;
 		}
-		const follow = body.follow ?? cur?.follow ?? true;
+		// 写了版本就固定在那一版；确认 pendingVersion 时不变
+		const pinned =
+			body.version !== undefined && body.version !== cur?.pendingVersion;
+		const follow = body.follow ?? (pinned ? false : (cur?.follow ?? true));
 		const exposed =
 			body.access !== "private" &&
 			(!cur || cur.version !== version || cur.access === "private");

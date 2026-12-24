@@ -10,6 +10,7 @@ import { Link } from "react-router";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
+import { lostReasonKey } from "../../lib/env-banner";
 import {
 	cpuShare,
 	formatBytes,
@@ -363,6 +364,7 @@ function OrbRow({
 	) => void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const lostKey = lostReasonKey(orb.failureReason ?? "");
 	const primaryTitle =
 		orb.threadTitles[0] ||
 		orb.projectName ||
@@ -439,7 +441,9 @@ function OrbRow({
 						{orb.failureReason && (
 							<>
 								<span aria-hidden>·</span>
-								<span className="truncate text-err">{orb.failureReason}</span>
+								<span className="truncate text-err" title={orb.failureReason}>
+									{lostKey ? t(lostKey, { detail: "" }) : orb.failureReason}
+								</span>
 							</>
 						)}
 					</span>

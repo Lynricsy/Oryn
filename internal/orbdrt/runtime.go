@@ -1220,11 +1220,14 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	}
 	// configured：只由普通 orbd 上报。工作目录、setup 环境等只存在进程内，orbd 进程重启（如宿主重启后容器被手动拉起）
 	// 就没了；控制面据此把仍是 ready 的 orb 退回 connecting 重跑 resume.run。runner、协调宿主与沙箱有各自的接入流程，省略。
-	var configured *bool
+	var configured, freshHome *bool
 	if !r.cfg.Coordinator && !r.cfg.Sandbox && r.runner == nil {
 		r.envMu.Lock()
 		configured = new(r.haveParams)
 		r.envMu.Unlock()
+		if r.homeFresh() {
+			freshHome = new(true)
+		}
 	}
 	return apigen.LinkCtlHelloParams{
 		OrbdVersion:  r.cfg.Version,
@@ -1235,6 +1238,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		Features:     features,
 		Runner:       runnerInfo,
 		Configured:   configured,
+		FreshHome:    freshHome,
 	}
 }
 

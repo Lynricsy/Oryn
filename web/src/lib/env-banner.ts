@@ -15,10 +15,12 @@ export const LOG_TAIL_LINES = 80;
 const LOG_TAIL_MAX_CHARS = 16_000;
 
 export type EnvBanner =
+	| { kind: "orb_missing"; key: string; missing: Schemas["OrbMissing"] }
 	| ({ kind: "orb_failed" | "agent_failed"; key: string } & FailureReason)
 	| { kind: "restore_failed"; key: string; workspace: ThreadWorkspace }
 	| { kind: "workspace_saved"; key: string; workspace: ThreadWorkspace }
 	| { kind: "run_failed"; key: string; run: SetupRun }
+	| { kind: "orb_rescued"; key: string; rescue: Schemas["JobRescue"] }
 	| { kind: "reclaim_soon"; key: string; reclaimAt: number }
 	| { kind: "slow_setup"; key: string; run: SetupRun }
 	| { kind: "missing_config"; key: string; run: SetupRun };
@@ -38,6 +40,40 @@ export function startFailed(
 	return kind === "orb_failed" || kind === "agent_failed";
 }
 
+const MISSING_REASONS = [
+	"runtime_unreachable",
+	"status_timeout",
+	"store_mismatch",
+	"store_unverified",
+	"not_recorded",
+	"files_remain",
+	"removing",
+	"rescuing",
+	"rescue_no_space",
+	"state_unreadable",
+	"interrupted",
+	"provider_outdated",
+	"provider_offline",
+	"missing",
+	"missing_files_unknown",
+	"dead_empty",
+	"dead_unreadable",
+	"disk_only",
+	"replaced",
+] as const;
+
+/** `Orb.missing.reason` 的文案键；以后新增、这里还不认识的返回 null，由界面显示原文。 */
+export function missingReasonKey(reason: string) {
+	const known = MISSING_REASONS.find((r) => r === reason);
+	return known ? (`envBanner.missing.${known}` as const) : null;
+}
+
+/** 只有失败原文（`Orb.failureReason`）的地方：环境丢失的给出文案键，其余返回 null。 */
+export function lostReasonKey(failureReason: string) {
+	const [code, reason] = failureReason.split(": ", 2);
+	return code === "orb_lost" && reason ? missingReasonKey(reason) : null;
+}
+
 /** 线程级失败（orb 或 agent 没能启动）：带原因与重试，不可关闭。 */
 export type FailureBanner = Extract<
 	EnvBanner,
@@ -54,10 +90,11 @@ export function isFailureBanner(b: EnvBanner): b is FailureBanner {
 	return b.kind === "orb_failed" || b.kind === "agent_failed";
 }
 
-/** 不可关闭：线程级失败要用户处理，工作区已保存是线程当前的状态（发消息即恢复），不是一次性的提醒。 */
+/** 不可关闭：线程级失败与环境不见了要用户处理，工作区已保存是线程当前的状态（发消息即恢复），不是一次性的提醒。 */
 export function isPersistentBanner(b: EnvBanner): boolean {
 	return (
 		isFailureBanner(b) ||
+		b.kind === "orb_missing" ||
 		b.kind === "restore_failed" ||
 		b.kind === "workspace_saved"
 	);
@@ -70,6 +107,8 @@ export interface EnvBannerInput {
 				Orb,
 				| "state"
 				| "failureReason"
+				| "missing"
+				| "rescue"
 				| "lastSetup"
 				| "lastResume"
 				| "reclaimAt"
@@ -84,8 +123,8 @@ export interface EnvBannerInput {
 
 /**
  * 按优先级列出当前适用的提示条（第一条之外的在前者被关闭后才显示）：
- * 工作区恢复失败 → 工作区已保存（含恢复中）→ orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → 即将释放
- * → setup 过慢 → 缺少环境配置。
+ * 工作区恢复失败 → 工作区已保存（含恢复中）→ 环境不见了（暂时查不到或已丢失）→ orb 失败 → agent 没能启动 → setup 失败 → resume 失败 → 从损坏的容器里
+ * 恢复过 → 即将释放 → setup 过慢 → 缺少环境配置。
  * - 线程带 `workspace`（orb 已因闲置被保存并释放，M39）时只给出工作区的那一条：orb 已删除，其余提示无从谈起；
  *   恢复失败时线程同时进入 error（`agent_failed`，原因以 `restore_failed:` 开头），以工作区的提示为准，重试走恢复接口。
  * - orb / agent 失败时只给出它本身（线程已进入 error，其余提示没有意义）。
@@ -100,6 +139,8 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 	// `saved`、`restoring` 与以后可能追加的状态都按「已保存」显示，组件按状态换文案
 	if (workspace)
 		return [{ kind: "workspace_saved", key: "workspace_saved", workspace }];
+	if (orb?.missing)
+		return [{ kind: "orb_missing", key: "orb_missing", missing: orb.missing }];
 	const error = thread?.error;
 	if (error?.kind === "orb_failed" || orb?.state === "failed") {
 		// 线程的 agent_failed 原因说的是 agent，不是 orb：orb 已失败时只取 orb 的原因
@@ -135,6 +176,12 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 		out.push({ kind: "run_failed", key: `failed:${setup.id}`, run: setup });
 	if (resume && !resume.ok)
 		out.push({ kind: "run_failed", key: `failed:${resume.id}`, run: resume });
+	if (orb.rescue)
+		out.push({
+			kind: "orb_rescued",
+			key: `rescued:${orb.rescue.container}`,
+			rescue: orb.rescue,
+		});
 	if (
 		orb.reclaimAt !== undefined &&
 		!orb.reclaimBlocked && // 没能释放：信息面板写着原因，不再预告时刻

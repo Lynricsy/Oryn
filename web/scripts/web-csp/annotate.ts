@@ -20,10 +20,42 @@ export async function dragOn(
 	assert(box, "标注画布没有显示");
 	const at = (p: readonly [number, number]) =>
 		[box.x + p[0] * box.width, box.y + p[1] * box.height] as const;
-	await page.mouse.move(...at(from));
-	await page.mouse.down();
-	await page.mouse.move(...at(to), { steps: 4 });
-	await page.mouse.up();
+	const touch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+	if (!touch) {
+		await page.mouse.move(...at(from));
+		await page.mouse.down();
+		await page.mouse.move(...at(to), { steps: 4 });
+		await page.mouse.up();
+		return;
+	}
+	const kinds = page.evaluate(
+		() =>
+			new Promise<string>((done) =>
+				addEventListener("pointerdown", (e) => done(e.pointerType), {
+					once: true,
+					capture: true,
+				}),
+			),
+	);
+	const cdp = await page.context().newCDPSession(page);
+	const points = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+		const [x, y] = at([
+			from[0] + (to[0] - from[0]) * f,
+			from[1] + (to[1] - from[1]) * f,
+		]);
+		return { x, y };
+	});
+	for (const [i, p] of points.entries())
+		await cdp.send("Input.dispatchTouchEvent", {
+			type: i === 0 ? "touchStart" : "touchMove",
+			touchPoints: [p],
+		});
+	await cdp.send("Input.dispatchTouchEvent", {
+		type: "touchEnd",
+		touchPoints: [],
+	});
+	await cdp.detach();
+	assert((await kinds) === "touch", "拖画没有走触摸事件");
 }
 
 const NAME = "shot.png";
