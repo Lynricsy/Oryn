@@ -32,8 +32,15 @@ export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 // 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。
 function resizeSnapshot<T>(
 	read: () => T,
-	query?: string,
-	also?: (cb: () => void) => () => void,
+	{
+		query,
+		visual,
+		also,
+	}: {
+		query?: string;
+		visual?: boolean;
+		also?: (cb: () => void) => () => void;
+	} = {},
 ) {
 	const listeners = new Set<() => void>();
 	let value: T;
@@ -46,9 +53,16 @@ function resizeSnapshot<T>(
 		value = next;
 		for (const cb of listeners) cb();
 	}
+	// 双指放大时 iOS 的 innerWidth 跟着视觉视口变小，不是换了屏幕：放大期间不重读，缩回时会再收到一次
+	function refreshVisual() {
+		if (Math.abs((window.visualViewport?.scale ?? 1) - 1) <= SCALE_EPS)
+			refresh();
+	}
 	function subscribe(cb: () => void) {
 		if (!listeners.size) {
 			window.addEventListener("resize", refresh);
+			if (visual)
+				window.visualViewport?.addEventListener("resize", refreshVisual);
 			if (query) {
 				mq = window.matchMedia?.(query);
 				mq?.addEventListener?.("change", refresh);
@@ -64,6 +78,8 @@ function resizeSnapshot<T>(
 			listeners.delete(cb);
 			if (listeners.size) return;
 			window.removeEventListener("resize", refresh);
+			if (visual)
+				window.visualViewport?.removeEventListener("resize", refreshVisual);
 			mq?.removeEventListener?.("change", refresh);
 			mq = undefined;
 			off?.();
@@ -72,7 +88,11 @@ function resizeSnapshot<T>(
 	return { subscribe, get: () => (listeners.size ? value : read()), refresh };
 }
 
-const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth));
+// 展开 iPhone Duo 时 WKWebView 的宽度会在两块屏之间来回跳（466 → 951 → 466 → 951），最后一次的 window `resize`
+// 可能先于 innerWidth 变化派发，真正变宽时只有 visualViewport 的 `resize`：只听前者会停在手机布局。
+const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth), {
+	visual: true,
+});
 
 export function useBreakpoint(): Breakpoint {
 	return useSyncExternalStore(
@@ -162,7 +182,7 @@ export function followPlacement(el: Element, measure: () => void): () => void {
 
 // 顶部安全区（状态栏 / 灵动岛）的 px：env() 与 --safe-top 只能在 CSS 里取，用一个隐藏探针读计算值。
 let safeTopProbe: HTMLDivElement | null = null;
-const safeTop = resizeSnapshot(readSafeTop, undefined, onSafeAreaChange);
+const safeTop = resizeSnapshot(readSafeTop, { also: onSafeAreaChange });
 
 /** 移动壳更新 `--host-safe-*` 后通知安全区订阅者重读计算值（避免未触发 window resize 时页头停留在 0）。 */
 export function notifySafeAreaChange(): void {
@@ -209,7 +229,7 @@ export function readSegments(win: Window): DualSegments | null {
 const SEGMENTS_QUERY = "(horizontal-viewport-segments: 2)";
 
 // 所有页面共享事件监听；没有等到 resize 的新订阅者也要能直接读到最新折叠姿态。
-const segments = resizeSnapshot(segmentsSnapshot, SEGMENTS_QUERY);
+const segments = resizeSnapshot(segmentsSnapshot, { query: SEGMENTS_QUERY });
 
 // useSyncExternalStore 要求快照引用稳定：值不变时返回同一个对象
 let lastSegments: DualSegments | null = null;
