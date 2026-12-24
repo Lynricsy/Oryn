@@ -260,6 +260,8 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 		{name: "新启动的，崩溃后由 orbd 拉起", state: oryn, start: true, during: []apigen.LinkCtlAgentStatusParams{starting}, after: []apigen.LinkCtlAgentStatusParams{crash, starting}},
 		{name: "新启动的，主人自己配了别的后端，控制面又重启过", state: other},
 		{name: "认不出的不标", state: `{"x":1`},
+		{name: "只有工具说明里有那句，没有系统提示词", state: `{"dumpTools":[{"name":"x","description":"This agent has long-term memory."}]`},
+		{name: "只有工具说明里有那句，系统提示词没有", state: `{"systemPrompt":["x"],"dumpTools":[{"name":"x","description":"This agent has long-term memory."}]`},
 		{name: "没启用过记忆", state: oryn, notStored: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

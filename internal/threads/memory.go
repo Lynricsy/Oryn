@@ -3,8 +3,10 @@ package threads
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -70,14 +72,23 @@ func (s *Service) agentMemory(ctx context.Context, threadID, orbID string) *apig
 	return m
 }
 
+// hindsightHint 是 Core 的 hindsight-instructions.md 里的一句，只有接入 Hindsight 的会话的系统提示词里有。
+const hindsightHint = "This agent has long-term memory."
+
 // markOldMemoryLocked 在记忆暂停时，把升级前启动、会话里还带着 Oryn 记忆的 agent 标为需重启，由 apply-status 列出；只标，不停它、
 // 也不拦任何命令。两样都满足才标：它在 get_state 里报的系统提示词有 Hindsight 独有的那句（Core 的 hindsight-instructions.md；
 // retain 工具主人自己配的其他记忆后端也有，不能作依据），而且没有「不带记忆地启动过它」的记录（t.bareStart）。不看主人自己的
 // 记忆配置：0.3.x 的覆盖层压过它，那样会漏掉真正的旧进程。认不出的不标。标记随 agent 退出清掉。调用方持有 t.mu。
 func (s *Service) markOldMemoryLocked(t *thread, state []byte) {
 	if s.cfg.Memory == nil || t.kind != KindWork || t.bareStart || slices.Contains(t.restartReasons, restartReasonMemory) ||
-		!bytes.Contains(state, []byte("This agent has long-term memory.")) {
+		!bytes.Contains(state, []byte(hindsightHint)) { // 多数状态没有这句，不必解析
 		return
+	}
+	var st struct {
+		SystemPrompt []string `json:"systemPrompt"`
+	}
+	if json.Unmarshal(state, &st) != nil || !slices.ContainsFunc(st.SystemPrompt, func(p string) bool { return strings.Contains(p, hindsightHint) }) {
+		return // 只在工具说明等别处出现的不算
 	}
 	if s.cfg.Memory.Suspended(context.Background()) {
 		s.applyConfigEffectLocked(t, configEffect{restart: []string{restartReasonMemory}})
