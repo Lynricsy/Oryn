@@ -589,6 +589,14 @@ type ComposerPhrase struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
+type ConfigApply struct {
+	ID        string  `json:"id"`
+	CopyID    string  `json:"copyId"`
+	ProjectID *string `json:"projectId"`
+	UndoEnc   []byte  `json:"undoEnc"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
 type ConfigCopy struct {
 	ID         string `json:"id"`
 	Path       string `json:"path"`

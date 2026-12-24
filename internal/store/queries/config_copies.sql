@@ -35,3 +35,19 @@ WHERE seen_at IS NULL AND id IN (SELECT copy_id FROM config_copy_threads WHERE t
 -- name: DeleteThreadConfigCopy :execrows
 DELETE FROM config_copies
 WHERE id = @id AND id IN (SELECT copy_id FROM config_copy_threads WHERE thread_id = @thread_id);
+
+-- name: InsertConfigApply :exec
+INSERT INTO config_applies (id, copy_id, project_id, undo_enc, created_at)
+VALUES (@id, @copy_id, @project_id, @undo_enc, @created_at);
+
+-- name: DeleteConfigApply :exec
+DELETE FROM config_applies WHERE id = @id;
+
+-- name: GetThreadConfigApply :one
+SELECT a.* FROM config_applies a JOIN config_copy_threads t ON t.copy_id = a.copy_id
+WHERE t.thread_id = @thread_id AND a.copy_id = @copy_id AND a.id = @id;
+
+-- name: ListThreadConfigApplies :many
+SELECT a.id, a.copy_id, a.project_id, p.name AS project_name, a.created_at
+FROM config_applies a JOIN config_copy_threads t ON t.copy_id = a.copy_id LEFT JOIN projects p ON p.id = a.project_id
+WHERE t.thread_id = @thread_id ORDER BY a.created_at DESC, a.id DESC;

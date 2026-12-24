@@ -1937,6 +1937,48 @@ func (e ComposerPrefsDefaultTarget) Valid() bool {
 	}
 }
 
+// Defines values for ConfigApplyPreviewMode.
+const (
+	ConfigApplyAppend ConfigApplyPreviewMode = "append"
+	ConfigApplyCreate ConfigApplyPreviewMode = "create"
+	ConfigApplyKeys   ConfigApplyPreviewMode = "keys"
+	ConfigApplyLines  ConfigApplyPreviewMode = "lines"
+)
+
+// Valid indicates whether the value is a known member of the ConfigApplyPreviewMode enum.
+func (e ConfigApplyPreviewMode) Valid() bool {
+	switch e {
+	case ConfigApplyAppend:
+		return true
+	case ConfigApplyCreate:
+		return true
+	case ConfigApplyKeys:
+		return true
+	case ConfigApplyLines:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConfigApplyTarget.
+const (
+	ConfigApplyGlobal  ConfigApplyTarget = "global"
+	ConfigApplyProject ConfigApplyTarget = "project"
+)
+
+// Valid indicates whether the value is a known member of the ConfigApplyTarget enum.
+func (e ConfigApplyTarget) Valid() bool {
+	switch e {
+	case ConfigApplyGlobal:
+		return true
+	case ConfigApplyProject:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConfigCopyKind.
 const (
 	ConfigCopyCreated  ConfigCopyKind = "created"
@@ -12565,10 +12607,88 @@ type ComposerSuggestions struct {
 	Scope *string `json:"scope,omitempty"`
 }
 
+// ConfigApplied defines model for ConfigApplied.
+type ConfigApplied struct {
+	CreatedAt   int64   `json:"createdAt"`
+	ID          string  `json:"id"`
+	ProjectName *string `json:"projectName,omitempty"`
+
+	// Target `global` = 全局配置；`project` = 这个线程所属项目的配置
+	Target ConfigApplyTarget `json:"target"`
+}
+
+// ConfigApplyChange defines model for ConfigApplyChange.
+type ConfigApplyChange struct {
+	// Conflict 目标里的这一处也改过，或无法判断谁改的
+	Conflict bool `json:"conflict"`
+
+	// Current 目标里现在的内容（已打码）；没有时缺省
+	Current *string `json:"current,omitempty"`
+
+	// Line 在目标文件里从第几行起（`lines`）
+	Line *int `json:"line,omitempty"`
+
+	// Orb orb 里的内容（已打码）；orb 里删掉了时缺省
+	Orb *string `json:"orb,omitempty"`
+
+	// Secret 含密钥或疑似密钥，不能选
+	Secret bool `json:"secret"`
+}
+
+// ConfigApplyPreview defines model for ConfigApplyPreview.
+type ConfigApplyPreview struct {
+	// Changes 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样
+	Changes []ConfigApplyChange `json:"changes"`
+
+	// Deletions orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容）
+	Deletions int `json:"deletions"`
+
+	// Extras 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整
+	Extras []string `json:"extras"`
+
+	// Mode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
+	Mode ConfigApplyPreviewMode `json:"mode"`
+
+	// Revision 应用时原样带回；目标变过就对不上
+	Revision string `json:"revision"`
+
+	// Skipped 同一目录里带不过去的文件
+	Skipped []ConfigApplySkipped `json:"skipped"`
+
+	// Unavailable 整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值
+	Unavailable *string `json:"unavailable,omitempty"`
+}
+
+// ConfigApplyPreviewMode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
+type ConfigApplyPreviewMode string
+
+// ConfigApplyRequest defines model for ConfigApplyRequest.
+type ConfigApplyRequest struct {
+	// Accept 采用 orb 那一份的改动，`changes` 里的下标
+	Accept   []int  `json:"accept"`
+	Revision string `json:"revision"`
+
+	// Target `global` = 全局配置；`project` = 这个线程所属项目的配置
+	Target ConfigApplyTarget `json:"target"`
+}
+
+// ConfigApplySkipped defines model for ConfigApplySkipped.
+type ConfigApplySkipped struct {
+	Path string `json:"path"`
+
+	// Reason `secret`、`binary`、`too_large`
+	Reason string `json:"reason"`
+}
+
+// ConfigApplyTarget `global` = 全局配置；`project` = 这个线程所属项目的配置
+type ConfigApplyTarget string
+
 // ConfigCopy defines model for ConfigCopy.
 type ConfigCopy struct {
-	CreatedAt int64  `json:"createdAt"`
-	ID        string `json:"id"`
+	// Applied 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出
+	Applied   []ConfigApplied `json:"applied,omitempty"`
+	CreatedAt int64           `json:"createdAt"`
+	ID        string          `json:"id"`
 
 	// Kind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
 	Kind ConfigCopyKind `json:"kind"`
@@ -26722,6 +26842,11 @@ type GetComposerImageHistoryParams struct {
 	Masked *bool `form:"masked,omitempty" json:"masked,omitempty"`
 }
 
+// PreviewThreadConfigCopyApplyParams defines parameters for PreviewThreadConfigCopyApply.
+type PreviewThreadConfigCopyApplyParams struct {
+	Target ConfigApplyTarget `form:"target" json:"target"`
+}
+
 // DownloadThreadConfigCopyParams defines parameters for DownloadThreadConfigCopy.
 type DownloadThreadConfigCopyParams struct {
 	Original *bool `form:"original,omitempty" json:"original,omitempty"`
@@ -27441,6 +27566,9 @@ type WithholdComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
 
 // ReleaseComposerAttachmentsJSONRequestBody defines body for ReleaseComposerAttachments for application/json ContentType.
 type ReleaseComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
+
+// ApplyThreadConfigCopyJSONRequestBody defines body for ApplyThreadConfigCopy for application/json ContentType.
+type ApplyThreadConfigCopyJSONRequestBody = ConfigApplyRequest
 
 // PutThreadDraftJSONRequestBody defines body for PutThreadDraft for application/json ContentType.
 type PutThreadDraftJSONRequestBody = ThreadDraftInput
@@ -32745,6 +32873,15 @@ type ServerInterface interface {
 	// GetThreadConfigCopy 一份留底与当时所用版本的内容（已打码）
 	// (GET /api/v1/threads/{id}/config-copies/{copyId})
 	GetThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// PreviewThreadConfigCopyApply 把一份留底应用到全局或项目之前的差异
+	// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply)
+	PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params PreviewThreadConfigCopyApplyParams)
+	// ApplyThreadConfigCopy 把一份留底里选中的改动写进全局或项目配置
+	// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply)
+	ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
+	// UndoThreadConfigCopyApply 撤回一次应用
+	// (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
 	// DownloadThreadConfigCopy 下载一份留底
 	// (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
 	DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams)
@@ -36480,6 +36617,24 @@ func (_ Unimplemented) DeleteThreadConfigCopy(w http.ResponseWriter, r *http.Req
 // GetThreadConfigCopy 一份留底与当时所用版本的内容（已打码）
 // (GET /api/v1/threads/{id}/config-copies/{copyId})
 func (_ Unimplemented) GetThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewThreadConfigCopyApply 把一份留底应用到全局或项目之前的差异
+// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply)
+func (_ Unimplemented) PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params PreviewThreadConfigCopyApplyParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ApplyThreadConfigCopy 把一份留底里选中的改动写进全局或项目配置
+// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply)
+func (_ Unimplemented) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoThreadConfigCopyApply 撤回一次应用
+// (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54384,6 +54539,136 @@ func (siw *ServerInterfaceWrapper) GetThreadConfigCopy(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewThreadConfigCopyApplyParams
+
+	// ------------- Required query parameter "target" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "target", r.URL.Query(), &params.Target, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "target"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "target", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewThreadConfigCopyApply(w, r, id, copyID, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApplyThreadConfigCopy operation middleware
+func (siw *ServerInterfaceWrapper) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApplyThreadConfigCopy(w, r, id, copyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoThreadConfigCopyApply(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DownloadThreadConfigCopy operation middleware
 func (siw *ServerInterfaceWrapper) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
 
@@ -56492,6 +56777,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/download", wrapper.DownloadThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply", wrapper.PreviewThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply", wrapper.ApplyThreadConfigCopy)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.UndoThreadConfigCopyApply)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)

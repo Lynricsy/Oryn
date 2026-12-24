@@ -24,6 +24,15 @@ func (q *Queries) AddConfigCopyThread(ctx context.Context, arg AddConfigCopyThre
 	return err
 }
 
+const deleteConfigApply = `-- name: DeleteConfigApply :exec
+DELETE FROM config_applies WHERE id = ?1
+`
+
+func (q *Queries) DeleteConfigApply(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteConfigApply, id)
+	return err
+}
+
 const deleteThreadConfigCopy = `-- name: DeleteThreadConfigCopy :execrows
 DELETE FROM config_copies
 WHERE id = ?1 AND id IN (SELECT copy_id FROM config_copy_threads WHERE thread_id = ?2)
@@ -63,6 +72,30 @@ func (q *Queries) GetConfigCopy(ctx context.Context, id string) (ConfigCopy, err
 	return i, err
 }
 
+const getThreadConfigApply = `-- name: GetThreadConfigApply :one
+SELECT a.id, a.copy_id, a.project_id, a.undo_enc, a.created_at FROM config_applies a JOIN config_copy_threads t ON t.copy_id = a.copy_id
+WHERE t.thread_id = ?1 AND a.copy_id = ?2 AND a.id = ?3
+`
+
+type GetThreadConfigApplyParams struct {
+	ThreadID string `json:"threadId"`
+	CopyID   string `json:"copyId"`
+	ID       string `json:"id"`
+}
+
+func (q *Queries) GetThreadConfigApply(ctx context.Context, arg GetThreadConfigApplyParams) (ConfigApply, error) {
+	row := q.db.QueryRowContext(ctx, getThreadConfigApply, arg.ThreadID, arg.CopyID, arg.ID)
+	var i ConfigApply
+	err := row.Scan(
+		&i.ID,
+		&i.CopyID,
+		&i.ProjectID,
+		&i.UndoEnc,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getThreadConfigCopy = `-- name: GetThreadConfigCopy :one
 SELECT c.id, c.path, c.kind, c.outcome, c.size, c.content_enc, c.used_enc, c.created_at, c.seen_at FROM config_copies c JOIN config_copy_threads t ON t.copy_id = c.id
 WHERE t.thread_id = ?1 AND c.id = ?2
@@ -88,6 +121,30 @@ func (q *Queries) GetThreadConfigCopy(ctx context.Context, arg GetThreadConfigCo
 		&i.SeenAt,
 	)
 	return i, err
+}
+
+const insertConfigApply = `-- name: InsertConfigApply :exec
+INSERT INTO config_applies (id, copy_id, project_id, undo_enc, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5)
+`
+
+type InsertConfigApplyParams struct {
+	ID        string  `json:"id"`
+	CopyID    string  `json:"copyId"`
+	ProjectID *string `json:"projectId"`
+	UndoEnc   []byte  `json:"undoEnc"`
+	CreatedAt int64   `json:"createdAt"`
+}
+
+func (q *Queries) InsertConfigApply(ctx context.Context, arg InsertConfigApplyParams) error {
+	_, err := q.db.ExecContext(ctx, insertConfigApply,
+		arg.ID,
+		arg.CopyID,
+		arg.ProjectID,
+		arg.UndoEnc,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const insertConfigCopy = `-- name: InsertConfigCopy :exec
@@ -162,6 +219,49 @@ func (q *Queries) ListSameSizeConfigCopies(ctx context.Context, arg ListSameSize
 	for rows.Next() {
 		var i ListSameSizeConfigCopiesRow
 		if err := rows.Scan(&i.ID, &i.ContentEnc); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadConfigApplies = `-- name: ListThreadConfigApplies :many
+SELECT a.id, a.copy_id, a.project_id, p.name AS project_name, a.created_at
+FROM config_applies a JOIN config_copy_threads t ON t.copy_id = a.copy_id LEFT JOIN projects p ON p.id = a.project_id
+WHERE t.thread_id = ?1 ORDER BY a.created_at DESC, a.id DESC
+`
+
+type ListThreadConfigAppliesRow struct {
+	ID          string  `json:"id"`
+	CopyID      string  `json:"copyId"`
+	ProjectID   *string `json:"projectId"`
+	ProjectName *string `json:"projectName"`
+	CreatedAt   int64   `json:"createdAt"`
+}
+
+func (q *Queries) ListThreadConfigApplies(ctx context.Context, threadID string) ([]ListThreadConfigAppliesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadConfigApplies, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadConfigAppliesRow{}
+	for rows.Next() {
+		var i ListThreadConfigAppliesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CopyID,
+			&i.ProjectID,
+			&i.ProjectName,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

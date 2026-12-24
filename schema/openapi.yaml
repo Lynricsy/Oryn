@@ -2429,6 +2429,64 @@ paths:
             application/octet-stream:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}/apply:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+    get:
+      tags: [threads]
+      operationId: previewThreadConfigCopyApply
+      summary: 把一份留底应用到全局或项目之前的差异
+      description: |
+        逐处列出 orb 里的改动与目标里现在的内容（都已打码）。以当时下发的版本为共同祖先：目标里没人动过的地方直接可用，
+        两边都改过的标 `conflict`，由主人选一份。`config.yml` 按键比较；项目的 `AGENTS.md` 与全局并存，只追加 orb 里新增的内容。
+      parameters:
+        - name: target
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/ConfigApplyTarget' }
+      responses:
+        '200':
+          description: 差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplyPreview' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: applyThreadConfigCopy
+      summary: 把一份留底里选中的改动写进全局或项目配置
+      description: |
+        只写 `accept` 列出的几处，其余保持目标现在的内容。预览之后目标又变过 → 409 `config_changed`，什么都不写，客户端重新预览。
+        含密钥或疑似密钥的改动不能带过去 → 409 `config_has_secret`。写入后与在设置里保存一样下发。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigApplyRequest' }
+      responses:
+        '200':
+          description: 已写入；`id` 用来撤回
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplied' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+      - { $ref: '#/components/parameters/ConfigCopyIdPath' }
+      - name: applyId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [threads]
+      operationId: undoThreadConfigCopyApply
+      summary: 撤回一次应用
+      description: 把写过的文件恢复成应用前的内容，应用时新建的文件删掉。之后又有人改过其中任何一个 → 409 `config_changed_since`，什么都不改。
+      responses:
+        '204': { description: 已撤回 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/export:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -28606,6 +28664,78 @@ components:
         size: { type: integer, format: int64 }
         createdAt: { type: integer, format: int64 }
         seen: { type: boolean }
+        applied:
+          type: array
+          description: 应用到全局或项目、还没撤回的记录，新的在前；没有时缺省。只在清单里给出
+          items: { $ref: '#/components/schemas/ConfigApplied' }
+    ConfigApplyTarget:
+      type: string
+      description: "`global` = 全局配置；`project` = 这个线程所属项目的配置"
+      enum: [global, project]
+      x-enum-varnames: [ConfigApplyGlobal, ConfigApplyProject]
+    ConfigApplied:
+      type: object
+      required: [id, target, createdAt]
+      properties:
+        id: { type: string }
+        target: { $ref: '#/components/schemas/ConfigApplyTarget' }
+        projectName: { type: string }
+        createdAt: { type: integer, format: int64 }
+    ConfigApplyPreview:
+      type: object
+      required: [mode, changes, extras, skipped, deletions, revision]
+      properties:
+        mode:
+          type: string
+          description: |
+            `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
+          enum: [lines, keys, append, create]
+          x-enum-varnames: [ConfigApplyLines, ConfigApplyKeys, ConfigApplyAppend, ConfigApplyCreate]
+        changes:
+          type: array
+          description: 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样
+          items: { $ref: '#/components/schemas/ConfigApplyChange' }
+        extras:
+          type: array
+          description: 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整
+          items: { type: string }
+        skipped:
+          type: array
+          description: 同一目录里带不过去的文件
+          items: { $ref: '#/components/schemas/ConfigApplySkipped' }
+        deletions:
+          type: integer
+          description: orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容）
+        revision: { type: string, description: 应用时原样带回；目标变过就对不上 }
+        unavailable:
+          type: string
+          description: "整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值"
+    ConfigApplyChange:
+      type: object
+      required: [conflict, secret]
+      properties:
+        line: { type: integer, description: 在目标文件里从第几行起（`lines`） }
+        current: { type: string, description: 目标里现在的内容（已打码）；没有时缺省 }
+        orb: { type: string, description: orb 里的内容（已打码）；orb 里删掉了时缺省 }
+        conflict: { type: boolean, description: 目标里的这一处也改过，或无法判断谁改的 }
+        secret: { type: boolean, description: 含密钥或疑似密钥，不能选 }
+    ConfigApplySkipped:
+      type: object
+      required: [path, reason]
+      properties:
+        path: { type: string }
+        reason: { type: string, description: "`secret`、`binary`、`too_large`" }
+    ConfigApplyRequest:
+      type: object
+      required: [target, revision, accept]
+      properties:
+        target: { $ref: '#/components/schemas/ConfigApplyTarget' }
+        revision: { type: string }
+        accept:
+          type: array
+          minItems: 1
+          description: 采用 orb 那一份的改动，`changes` 里的下标
+          items: { type: integer }
     ConfigUnsaved:
       type: object
       description: 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上

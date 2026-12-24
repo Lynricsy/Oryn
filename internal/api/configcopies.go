@@ -42,6 +42,16 @@ func writeConfigCopyErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusConflict, "copy_unreadable", "this copy cannot be decrypted: the server's master key was lost or replaced")
 	case errors.Is(err, secrets.ErrUnreadable):
 		WriteError(w, http.StatusConflict, "secret_unreadable", "a stored secret cannot be decrypted, so the content cannot be masked; re-enter or delete that secret")
+	case errors.Is(err, cfgkeep.ErrNoProject):
+		WriteError(w, http.StatusConflict, "no_project", "this thread does not belong to a project")
+	case errors.Is(err, cfgkeep.ErrChanged):
+		WriteError(w, http.StatusConflict, "config_changed", "the target changed after the preview; nothing was written")
+	case errors.Is(err, cfgkeep.ErrChangedSince):
+		WriteError(w, http.StatusConflict, "config_changed_since", "the file was changed after it was applied; nothing was undone")
+	case errors.Is(err, cfgkeep.ErrHasSecret):
+		WriteError(w, http.StatusConflict, "config_has_secret", "the selected change contains a secret or something that looks like one; nothing was written")
+	case errors.Is(err, cfgkeep.ErrBadChoice):
+		WriteError(w, http.StatusBadRequest, "invalid_request", "the selection does not match the preview")
 	case errors.As(err, &he):
 		WriteError(w, http.StatusConflict, "copy_not_maskable", "the content cannot be masked: "+he.Reason)
 	default:
@@ -122,4 +132,53 @@ func (s *Server) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request
 	h.Set("Content-Disposition", attachments.Disposition(attachments.SafeName(name)))
 	h.Set("Content-Length", strconv.Itoa(len(data)))
 	_, _ = w.Write(data)
+}
+
+// PreviewThreadConfigCopyApply 实现 GET /api/v1/threads/{id}/config-copies/{copyId}/apply。
+func (s *Server) PreviewThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, params apigen.PreviewThreadConfigCopyApplyParams) {
+	svc, th, ok := s.configCopies(w, r, id)
+	if !ok {
+		return
+	}
+	out, err := svc.Preview(r.Context(), th, copyID, params.Target)
+	if err != nil {
+		writeConfigCopyErr(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// ApplyThreadConfigCopy 实现 POST /api/v1/threads/{id}/config-copies/{copyId}/apply。
+func (s *Server) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath) {
+	var req apigen.ConfigApplyRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	svc, th, ok := s.configCopies(w, r, id)
+	if !ok {
+		return
+	}
+	out, projectID, err := svc.Apply(r.Context(), th, copyID, req)
+	if err != nil {
+		writeConfigCopyErr(w, r, err)
+		return
+	}
+	s.ompConfigChanged(projectID)
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// UndoThreadConfigCopyApply 实现 DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}。
+func (s *Server) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, applyID string) {
+	svc, th, ok := s.configCopies(w, r, id)
+	if !ok {
+		return
+	}
+	projectID, err := svc.Undo(r.Context(), th.ID, copyID, applyID)
+	if err != nil {
+		writeConfigCopyErr(w, r, err)
+		return
+	}
+	s.ompConfigChanged(projectID)
+	w.WriteHeader(http.StatusNoContent)
 }

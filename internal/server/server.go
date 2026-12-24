@@ -485,7 +485,7 @@ func (s *Server) init(ctx context.Context) error {
 	setup.KnownSecrets = secretSrc.All
 	s.Threads.SetRunnerAgent(runnerAgent{Service: s.SSH, orbs: s.Orbs, secrets: secretSrc})
 	// config.keep：重写 orb 的 omp 配置之前给改过的文件留底
-	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key)), Changed: s.Orbs.ConfigKept}, s.Store)
+	s.ConfigCopies = cfgkeep.New(cfgkeep.Config{Box: box, Secrets: secrets.NewKnown(s.Store, box, share.DeriveRoleKeySecret(key)), Global: s.Home, Projects: s.ProjectHomes, Changed: s.Orbs.ConfigKept}, s.Store)
 	s.Orbs.HandleRequest(string(apigen.MethodConfigKeep), s.ConfigCopies.OnKeep)
 	s.Orbs.HandleStream(link.StreamSSH, s.SSH.ServeStream)
 	// ssh.call：orb 内 agent 的 ssh_exec_many（runner 的 link 不放行，见 orbs.runnerRequests）

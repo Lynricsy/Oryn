@@ -456,6 +456,8 @@ type Batch struct {
 	Delete        []string
 	Files         []BatchFile
 	RequireAbsent []string
+	// Expect 是前置条件：路径 → 执行时应有的 SHA-256（空串 = 不存在），任一不符时整批以 ErrModified 拒绝。
+	Expect map[string]string
 }
 
 // BatchResult 是批量变更结果：Files 为本批写入的文件（按路径排序），Deleted 为被删除且未被本批重新写入的文件（排序）。
@@ -549,6 +551,12 @@ func (h *Home) Apply(ctx context.Context, b Batch, vault *secrets.Vault) (BatchR
 			if f.Path == a || strings.HasPrefix(f.Path, a+"/") {
 				return res, fmt.Errorf("%w：%s", ErrExists, a)
 			}
+		}
+	}
+	for p, want := range b.Expect {
+		i := slices.IndexFunc(list, func(f FileInfo) bool { return f.Path == p })
+		if have := i >= 0; have != (want != "") || have && list[i].SHA256 != want {
+			return res, fmt.Errorf("%w：%s", ErrModified, p)
 		}
 	}
 	// 变更后的最终文件集合（相对路径 → 大小）

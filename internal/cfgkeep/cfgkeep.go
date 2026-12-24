@@ -70,6 +70,9 @@ type Sealer interface {
 type Config struct {
 	Box     Sealer
 	Secrets SecretSource
+	// Global 与 Projects 是「应用到全局 / 本项目」写入的配置根。
+	Global   *agentcfg.Home
+	Projects *agentcfg.ProjectHomes
 	// Changed 在 orb 的留底有变化后调用（推送给客户端）。
 	Changed func(ctx context.Context, orbID string)
 }
@@ -318,10 +321,14 @@ func (s *Service) List(ctx context.Context, thread db.Thread) (apigen.ConfigCopy
 	if err != nil {
 		return out, err
 	}
+	applied, err := s.applied(ctx, thread.ID)
+	if err != nil {
+		return out, err
+	}
 	for _, r := range rows {
 		out.Copies = append(out.Copies, apigen.ConfigCopy{
 			ID: r.ID, Path: r.Path, Kind: apigen.ConfigCopyKind(r.Kind), Outcome: apigen.ConfigCopyOutcome(r.Outcome),
-			Size: r.Size, CreatedAt: r.CreatedAt, Seen: r.SeenAt != nil,
+			Size: r.Size, CreatedAt: r.CreatedAt, Seen: r.SeenAt != nil, Applied: applied[r.ID],
 		})
 	}
 	if thread.OrbID == nil {
