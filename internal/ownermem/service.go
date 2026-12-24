@@ -66,7 +66,12 @@ func New(cfg Config) *Service {
 	if cfg.HTTP == nil {
 		cfg.HTTP = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &Service{cfg: cfg}
+	s := &Service{cfg: cfg}
+	if cfg.Memory != nil {
+		// 关掉助手记忆后，Hindsight 里这个 bank 还没做完的任务也不再外发
+		cfg.Memory.GateBank(BankID, s.Enabled)
+	}
+	return s
 }
 
 // Error 是带 HTTP 状态与码的领域错误（与 memory.Error 同形，API 层按它写响应）。
@@ -174,6 +179,14 @@ func upstream(what string, err error) error {
 		return err
 	}
 	return &Error{Status: http.StatusBadGateway, Code: "memory_upstream", Message: what + "失败：" + err.Error()}
+}
+
+// scrub 遮掉要交给模型的一段文本里的密钥；读不到密钥库时返回错误，调用方不得改用原文。
+func (s *Service) scrub(ctx context.Context, text string) (string, error) {
+	if s.cfg.Memory == nil {
+		return text, nil
+	}
+	return s.cfg.Memory.ScrubText(ctx, text)
 }
 
 // redact 按配置脱敏。

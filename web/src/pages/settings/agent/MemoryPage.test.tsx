@@ -67,6 +67,20 @@ function mount(node: ReactNode) {
 }
 
 describe("StatusCard", () => {
+	it("读不到密钥库：说明已暂停与排队的任务怎么处理", async () => {
+		localStorage.setItem(MOCK_KEY, "secrets");
+		mount(<StatusCard />);
+		expect(
+			await screen.findByText(T("memoryPage.status.holdSecrets")),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(T("memoryPage.status.pendingTasksHeld")),
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(T("memoryPage.status.failedTasksHint")),
+		).toBeInTheDocument();
+	});
+
 	it("正常：徽标、版本、记忆数与计数，不出失败提示", async () => {
 		mount(<StatusCard />);
 		expect(

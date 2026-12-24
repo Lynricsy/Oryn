@@ -97,7 +97,7 @@ func TestPublicLeafSwitchRebuildsBranch(t *testing.T) {
 		require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: tid}))
 	}
 	setLeaf("a1")
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
@@ -206,7 +206,8 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 	// order 只收消息条目；新会话的启动来源记录（oryn-model-source，M9.6）在第一条消息之前，记在 startup 里——它是两条分支共同的根
 	var order, startup []string
 	seen := map[string]bool{}
-	take := func(n int) {
+	// 条目可能先于命令的应答到达：等哪种消息都要记下路过的条目，丢掉的不会再推
+	next := func(pred func(m msg) bool) {
 		t.Helper()
 		a.next(func(m msg) bool {
 			if m.Type == "entries" && m.ThreadID == th.ID {
@@ -221,8 +222,14 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 					}
 				}
 			}
-			return len(order) >= n
+			return pred(m)
 		})
+	}
+	take := func(n int) {
+		t.Helper()
+		if len(order) < n {
+			next(func(msg) bool { return len(order) >= n })
+		}
 	}
 	n := 0
 	// cmd 发命令并收集到其应答为止的全部消息（transcript.reset 在应答之前广播）
@@ -231,7 +238,12 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 		n++
 		id := "c" + strconv.Itoa(n)
 		a.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": id, "frame": frame})
-		return a.collect(func(m msg) bool { return m.Type == "res" && m.ID == id })
+		var out []msg
+		next(func(m msg) bool {
+			out = append(out, m)
+			return m.Type == "res" && m.ID == id
+		})
+		return out
 	}
 	ok := func(ms []msg) []msg {
 		t.Helper()
@@ -250,7 +262,7 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 		id := "c" + strconv.Itoa(n)
 		a.send(map[string]any{"type": "cmd", "threadId": th.ID, "id": id, "frame": map[string]any{"type": switchCmd, "entryId": entry}})
 		var res, reset *msg
-		a.next(func(m msg) bool {
+		next(func(m msg) bool {
 			switch {
 			case m.Type == "res" && m.ID == id:
 				res = &m
@@ -276,7 +288,7 @@ func testPublicReconnectAfterLeafSwitch(t *testing.T, switchCmd string) {
 	branchA := append(append(append([]string{}, startup...), order[:4]...), order[4:8]...)
 	branchB := append(append(append([]string{}, startup...), order[:4]...), order[8:12]...)
 
-	sh, err := svc.Create(ctx, th.ID, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, th.ID, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
 	require.NoError(t, err)
@@ -313,7 +325,7 @@ func TestPublicOffBranchLeafMarker(t *testing.T) {
 		require.NoError(t, e.st.Q.SetThreadLeaf(ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: tid}))
 	}
 	setLeaf("a1")
-	sh, err := svc.Create(ctx, tid, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, tid, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
@@ -387,7 +399,7 @@ func TestPublicReconnectAfterOffBranchMarkerCrash(t *testing.T) {
 		msg("b2", "b1", "branch B2"),
 	})
 
-	sh, err := svc.Create(ctx, th.ID, apigen.ShareModeLive, true)
+	sh, err := svc.Create(ctx, th.ID, share.CreateParams{Mode: apigen.ShareModeLive})
 	require.NoError(t, err)
 	p, _, err := dialPublic(t, srv, "slug="+sh.Slug+"&after=0")
 	require.NoError(t, err)

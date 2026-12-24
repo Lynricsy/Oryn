@@ -873,7 +873,12 @@ func (s *Service) toolSendMessage(ctx context.Context, c toolCtx) (any, error) {
 	if s.afterSend != nil {
 		s.afterSend()
 	}
-	return map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}, nil
+	res := map[string]any{"ok": true, "threadIds": []string{a.ThreadID}}
+	if n, werr := s.th.WaitingCount(ctx, a.ThreadID); werr == nil && n > 0 {
+		res["waiting"] = n
+		res["note"] = fmt.Sprintf("accepted but not handed to the agent yet: %d message(s) are waiting in this thread, usually while its environment wakes up or the agent starts. They are kept and delivered in order; do not send this message again.", n)
+	}
+	return res, nil
 }
 
 // ---- archive_thread ----

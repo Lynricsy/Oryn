@@ -343,6 +343,12 @@ func (s *Service) voidPromptLocked(t *thread, line []byte) {
 	}
 }
 
+// leaveSendLocked 报告是否该把一条还没写出的消息原样留在库里、不下结论也不应答：控制面正在退出，写出前的步骤（读密钥、附件）是
+// 因此才失败的，等着应答的页面也正在断开。新进程启动后照常续投。调用方持有 t.mu。
+func (s *Service) leaveSendLocked(t *thread, r *outSend) bool {
+	return r != nil && r.state == sendQueued && s.ctx.Err() != nil && r.openIn(t)
+}
+
 // refuseSendLocked 结清一条确定没有执行的消息：还有人等着应答（网页会把内容放回输入框），或服务端已还原了草稿时只记下结果，
 // 否则把正文还给主人。调用方持有 t.mu。
 func (s *Service) refuseSendLocked(t *thread, r *outSend, restored bool) {
@@ -1042,6 +1048,9 @@ func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 	for _, r := range slices.Clone(t.sends) {
 		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight && !r.replayed {
 			s.resumeSendLocked(ctx, t, r, false)
+			if s.rewrote != nil {
+				s.rewrote(r.key)
+			}
 		}
 	}
 }

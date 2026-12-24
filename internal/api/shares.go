@@ -36,7 +36,7 @@ func writeThreadShareErr(w http.ResponseWriter, err error) {
 	var scanErr *share.ScanError
 	if errors.As(err, &scanErr) {
 		WriteJSON(w, http.StatusConflict, apigen.ShareScanConflict{
-			Code: apigen.ShareScanConflictCodeSecretsFound, Message: "transcript contains secret-like strings", Scan: scanErr.Scan,
+			Code: apigen.ShareScanConflictCodeSecretsFound, Message: "transcript contains secret-like strings", Scan: scanErr.Scan, AckToken: &scanErr.Token,
 		})
 		return
 	}
@@ -85,14 +85,14 @@ func (s *Server) GetShareProtection(w http.ResponseWriter, r *http.Request, id a
 	WriteJSON(w, http.StatusOK, rep)
 }
 
-// CreateThreadShare 对应 `POST threads/{id}/shares`：扫描有命中且未确认 → 409 ShareScanConflict。
+// CreateThreadShare 对应 `POST threads/{id}/shares`：密钥默认遮住；选了按原文公开且有值还没给主人看过 → 409 ShareScanConflict。
 func (s *Server) CreateThreadShare(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {
 	svc, ok := s.shareSvc(w)
 	if !ok {
 		return
 	}
 	var req apigen.CreateThreadShareRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxShareBody)).Decode(&req); err != nil {
 		WriteError(w, http.StatusBadRequest, "invalid", "invalid request body: "+err.Error())
 		return
 	}
@@ -100,13 +100,48 @@ func (s *Server) CreateThreadShare(w http.ResponseWriter, r *http.Request, id ap
 		WriteError(w, http.StatusBadRequest, threads.CodeCoordinatorRestricted, "coordinator conversations cannot be shared")
 		return
 	}
-	ack := req.AcknowledgeFindings != nil && *req.AcknowledgeFindings
-	sh, err := svc.Create(r.Context(), id, req.Mode, ack)
+	sh, err := svc.Create(r.Context(), id, share.CreateParams{Mode: req.Mode, Reveal: req.Reveal != nil && *req.Reveal, AckToken: req.AckToken})
 	if err != nil {
 		writeThreadShareErr(w, err)
 		return
 	}
 	WriteJSON(w, http.StatusCreated, sh)
+}
+
+// maxShareBody 放得下列满 200 项命中的确认令牌。
+const maxShareBody = 256 << 10
+
+// RevealShare 对应 `POST shares/{id}/reveal`：主人看过清单后，让已有的分享按原文公开这些密钥。
+func (s *Server) RevealShare(w http.ResponseWriter, r *http.Request, id apigen.ShareIDPath) {
+	svc, ok := s.shareSvc(w)
+	if !ok {
+		return
+	}
+	var req apigen.RevealShareRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxShareBody)).Decode(&req); err != nil {
+		WriteError(w, http.StatusBadRequest, "invalid", "invalid request body: "+err.Error())
+		return
+	}
+	sh, err := svc.Reveal(r.Context(), id, req.AckToken)
+	if err != nil {
+		writeThreadShareErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, sh)
+}
+
+// RemaskShare 对应 `DELETE shares/{id}/reveal`：改回遮住全部密钥。
+func (s *Server) RemaskShare(w http.ResponseWriter, r *http.Request, id apigen.ShareIDPath) {
+	svc, ok := s.shareSvc(w)
+	if !ok {
+		return
+	}
+	sh, err := svc.Remask(r.Context(), id)
+	if err != nil {
+		writeThreadShareErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, sh)
 }
 
 // ListShares 对应 `GET shares`。

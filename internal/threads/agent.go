@@ -427,19 +427,26 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	}
 	t.mu.Lock()
 	if t.starting || t.stopping || t.orbID == "" {
+		t.startAgain = t.starting
 		t.mu.Unlock()
 		return
 	}
-	t.starting = true
+	t.starting, t.startAgain = true, false
 	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 	}
+	s.watchStartLocked(t)
+	linkGen := s.orbs.LinkGen(orbID)
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
 		t.starting = false
+		// 这次启动发给了已经断开的 link，新 link 就绪时的启动又因它还没收尾而让开了：补上
+		if t.startAgain && t.orbID == orbID && s.orbs.LinkGen(orbID) != linkGen {
+			s.go_(func(ctx context.Context) { s.startAgent(ctx, threadID) })
+		}
 		if t.wakeAfterStart {
 			t.wakeAfterStart = false
 			s.wakeAfterRefreshLocked(t)
@@ -792,6 +799,14 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// 两条 link 的通知各自处理，旧 link 上最后几条可能排在新 link 的后面：新 link 连上时 orbd 已重报当前状态，旧的作废
+	if at := (statusLink{orbID, orbs.LinkFrom(ctx)}); at.gen != 0 {
+		if at.orb == t.statusLink.orb && at.gen < t.statusLink.gen {
+			slog.Info("threads: 忽略旧 link 上迟到的 agent 状态", "thread", t.id, "orb", orbID, "status", p.Status)
+			return
+		}
+		t.statusLink = at
+	}
 	switch p.Status {
 	case "starting":
 		if t.procReady {
@@ -803,11 +818,8 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
 	case "ready":
-		s.setAgentStatusLocked(t, apigen.AgentStatusReady)
 		t.statusSinceStart = true
-		t.procReady = true
-		s.clearFailedLocked(t)
-		s.onReadyLocked(ctx, t)
+		s.agentUpLocked(ctx, t)
 	case "exited":
 		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
@@ -1055,7 +1067,13 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
 	q := t.queue
 	t.queue = nil
+	t.rewriting = true
 	s.rewriteSendsLocked(ctx, t)
+	t.rewriting = false
+	if len(q) > 0 {
+		// 重写的比 q 里的早。orb 还记作挂起时它们会先排进队列，不能让 q 越过去
+		q, t.queue = append(t.queue, q...), nil
+	}
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
@@ -1225,6 +1243,22 @@ func (s *Service) deliver(p *pendingCmd, resp json.RawMessage) {
 
 // ---- agent 流 ----
 
+// HookAgentStream 仅供测试：fn 在 link 上打开的 agent 流排队接手之前调用，可以在里面等更新的 link 先接上；nil = 不用。
+func (s *Service) HookAgentStream(fn func(link uint64)) {
+	if fn == nil {
+		s.hookAgentStream.Store(nil)
+		return
+	}
+	s.hookAgentStream.Store(&fn)
+}
+
+// lateStreamLocked 报告 ctx 所属 link 上的 agent 流轮到接手时是否已经过时：线程换了 orb，或 orb 换了新的 link。它不能顶掉
+// 在用的流；没收完的帧由 orbd 在新流上补发。调用方持有 t.mu。
+func (s *Service) lateStreamLocked(ctx context.Context, t *thread, orbID string) bool {
+	gen := orbs.LinkFrom(ctx)
+	return t.orbID != orbID || gen != 0 && gen < s.orbs.LinkGen(orbID)
+}
+
 func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream) {
 	t, err := s.ownThread(ctx, orbID, h.ThreadID)
 	if err != nil {
@@ -1237,8 +1271,19 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		return
 	}
 
+	if fn := s.hookAgentStream.Load(); fn != nil {
+		(*fn)(orbs.LinkFrom(ctx))
+	}
 	// 换流：旧流的写循环与读循环都停下后，命令日志与已处理的帧序号才是确定的。等待期间不持 t.mu（读循环可能正要取它）。
 	t.streamGate.Lock()
+	t.mu.Lock()
+	late := s.lateStreamLocked(ctx, t, orbID)
+	t.mu.Unlock()
+	if late {
+		t.streamGate.Unlock()
+		slog.Info("threads: 忽略迟到的 agent 流", "thread", t.id, "orb", orbID)
+		return
+	}
 	if old := t.stream; old != nil {
 		// close 只半关闭写方向；旧流的读方向可能还开着（orbd 没关它），读超时让读循环处理完已缓冲的帧后立即退出
 		old.close()
@@ -1247,6 +1292,11 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		<-old.readDone
 	}
 	t.mu.Lock()
+	if t.orbID != orbID { // 等旧流停下时线程换了 orb
+		t.mu.Unlock()
+		t.streamGate.Unlock()
+		return
+	}
 	if t.rxBoot != boot {
 		// orbd 换了进程：帧序号从头算，没有可续的位置
 		t.rxBoot = boot
@@ -1257,6 +1307,9 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		// prompt_result 不会再来，按退出结算一次；新进程就绪后的 get_state 给出权威的运行 / 静止状态
 		s.endProcLocked(t, "agent_exited")
 		t.unsynced = true
+		if t.agentStatus == apigen.AgentStatusReady {
+			s.setAgentStatusLocked(t, apigen.AgentStatusStarting) // 那是旧进程的就绪
+		}
 	} else if t.rxProc != "" && t.rxProc != h.Proc && len(t.live.PendingUIIDs()) > 0 {
 		// 从没就绪过的旧进程也可能有待答请求（扩展的 session_start）：新进程不认识它们
 		s.resetLiveLocked(t)
@@ -1269,6 +1322,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
+	s.watchStartLocked(t)
 	s.flushAnswersLocked(t)
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
@@ -1811,15 +1865,15 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
-				s.refuseSendLocked(t, p.send, false)
 			}
-			resp, _ := json.Marshal(map[string]any{"type": "response", "id": h.ID, "command": h.Type, "success": false, "error": fail})
 			if p.onSendFailure != nil {
 				p.onSendFailure(t, fail)
 			}
-			s.deliver(p, resp)
-			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, fail)
-			s.failTaggedAs(t.id, p, fail, true)
+			left := s.leaveSendLocked(t, p.send)
+			s.failCmdWith(t, p, fail, nil) // 连同认领的输入框草稿一起还原
+			if !left {
+				s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, fail)
+			}
 		}
 		return
 	}
@@ -1874,6 +1928,14 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
 		if p != nil {
 			t.pending[h.ID] = p
+		}
+		if p != nil && !p.recall && messageCommands[p.cmdType] && t.queueNeedsWake() {
+			// orb 刚从唤醒中变过来、排着的还没下发：排到它们后面，按就绪流程一起下发
+			t.queue = append(t.queue, frame)
+			if !t.rewriting {
+				s.onReadyLocked(s.ctx, t)
+			}
+			return nil
 		}
 		s.dispatchLocked(t, frame)
 		return nil
@@ -1950,6 +2012,7 @@ func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
 	}
 	t.agentStatus = st
 	s.out().AgentStatus(t.id, st)
+	s.watchStartLocked(t)
 }
 
 // refreshStateLocked 向 agent 发 get_state 并把结果写入实时缓冲。调用方持有 t.mu。
@@ -2730,7 +2793,7 @@ func (s *Service) failCmd(t *thread, p *pendingCmd, reason string) { s.failCmdWi
 
 // failCmdWith 同 failCmd；cause 带错误码时应答带上它，附件不可发送（attachment_withheld）时另带附件 id。
 func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause error) {
-	if s.driftSendLocked(t, p) {
+	if s.driftSendLocked(t, p) || s.leaveSendLocked(t, p.send) {
 		return
 	}
 	if len(p.drafts) > 0 {

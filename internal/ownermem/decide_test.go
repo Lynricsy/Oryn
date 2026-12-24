@@ -14,7 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/ownermem"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // fakeDecide 是假判断模型服务（Gemini Decisions 与 TypeSafe Jev 两种协议）：按候选文本给分，记录请求。
@@ -295,4 +297,59 @@ func TestRecallTiersAndSources(t *testing.T) {
 	assert.Contains(t, res.Note, "未经重排")
 	require.Len(t, res.Results, 4)
 	assert.Equal(t, "来源未确认", res.Results[3].Source)
+}
+
+// TestScrubBeforeModels：判断模型与助手提示词由控制面直接给出，不经记忆中转；更早没脱敏就存下的内容也不带明文。
+func TestScrubBeforeModels(t *testing.T) {
+	const mark = "sk-FAKEFAKEFAKEFAKEFAKE0123456789"
+	ctx := context.Background()
+	for _, model := range []string{"gemini-decision-1", "jev-1"} {
+		e, d := decideEnvModel(t, model)
+		e.enable(t)
+		e.setFake(func(f *fakeHS) {
+			f.recallHits = []map[string]any{{"id": "a", "text": "部署口令 " + mark, "type": "world"}}
+		})
+		res, err := e.svc.Recall(ctx, "口令是不是 "+mark)
+		require.NoError(t, err)
+		require.NotEmpty(t, d.bodies)
+		b, err := json.Marshal([]any{d.bodies, res})
+		require.NoError(t, err)
+		assert.NotContains(t, string(b), mark)
+		assert.Contains(t, string(b), "[REDACTED:credential]")
+
+		_, err = e.svc.WriteBotJournal(ctx, "abcdefgh", "", "日志 "+mark)
+		require.NoError(t, err)
+		assert.Contains(t, e.hs.botState("oryn-bot-abcdefgh").docs[0].text, "日志 [REDACTED:credential]", "写进 Hindsight 的内容已脱敏")
+
+		e.thread(t, "c1", "assistant", "idle", 0, time.Minute)
+		require.NoError(t, e.st.Q.UpsertOwnerMemorySnapshot(ctx, db.UpsertOwnerMemorySnapshotParams{ThreadID: "c1", Content: "旧快照 " + mark, GeneratedAt: e.now.UnixMilli()}))
+		assert.Equal(t, "旧快照 [REDACTED:credential]", e.brief(t, "c1"))
+		id := "c1"
+		pre, err := e.svc.Preview(ctx, &id)
+		require.NoError(t, err)
+		assert.Equal(t, "旧快照 [REDACTED:credential]", pre.Content)
+	}
+}
+
+// TestSwitchHoldsBackground：关掉助手记忆后，Hindsight 为它的 bank 发来的模型请求被推迟，工程记忆的照常。
+func TestSwitchHoldsBackground(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	require.NoError(t, e.st.Q.UpsertMemoryEndpoint(ctx, db.UpsertMemoryEndpointParams{Kind: "embed", BaseUrl: "http://127.0.0.1:1", Model: "m", UpdatedAt: 1}))
+	env, err := e.mem.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	_, token, ok := strings.Cut(env.Content, "HINDSIGHT_API_LLM_API_KEY=")
+	require.True(t, ok)
+	token, _, _ = strings.Cut(token, "\n")
+	held := func(bank string) bool {
+		r := httptest.NewRequest(http.MethodPost, memory.RelayPathPrefix+"embed/embeddings", strings.NewReader(`{"input":["x"],"user":"`+bank+`"}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		e.mem.RelayHandler().ServeHTTP(w, r)
+		return w.Code == http.StatusTooManyRequests
+	}
+	assert.True(t, held(ownermem.BankID))
+	assert.False(t, held(memory.BankID))
+	e.enable(t)
+	assert.False(t, held(ownermem.BankID))
 }

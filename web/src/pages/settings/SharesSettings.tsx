@@ -17,7 +17,6 @@ import {
 import { ShareProtection } from "../../components/share/ShareProtection";
 import { ShareModeBadge } from "../../components/share/share-url";
 import { CopyButton } from "../../components/ui/CopyButton";
-import { Badge } from "../../components/ui/data";
 import { ImageViewer } from "../../components/ui/ImageViewer";
 import {
 	ErrorText,
@@ -78,11 +77,6 @@ function ShareRow({ share }: { share: ThreadShare }): ReactNode {
 							when: formatRelative(share.createdAt),
 						})}
 					</span>
-					{share.findings > 0 && (
-						<Badge tone="warn" icon="alert">
-							{t("share.settings.findings", { n: share.findings })}
-						</Badge>
-					)}
 				</>
 			}
 			trailing={

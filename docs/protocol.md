@@ -42,6 +42,7 @@
   - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
+- **agent 状态与 link 的先后**：控制面给每条 link 一个递增的代号。唤醒时控制面先关旧 link、orbd 随即重连，旧 link 的断开可能晚于新 link 上的 `ready` 才处理：`link_down` 事件带代号，已有更新的 link 时不再把 agent 退回 `starting`；旧 link 上迟到的 `agent.status` 同样作废。线程停在 `starting` 时控制面每 10 秒自行核对（`internal/threads/startwatch.go`）：有 agent 流就在上面发一次 `get_state`，orbd 把它留到进程完成初始化之后才交出去，所以答得出就按就绪处理、放出积压的消息，慢启动只是晚一点答；没有流而有消息等着时补发幂等的 `agent.start`。两者都不会重启在跑的 agent。
 - WebAuthn 仪式：`begin` 返回 `{ceremonyId, options}`，`finish` 回传 `ceremonyId` 与浏览器凭据 JSON。恢复：`auth/recovery` 发放一次性会话后，以该会话调用 `auth/setup/*`（省略 `token`）重新注册 Passkey，或调用 `auth/password/setup/*` 重设密码 + TOTP。
 - 密码 + TOTP（不用 Passkey 的登录方式）：密码（Argon2id）与 TOTP（RFC 6238，SHA1、6 位、30 秒，前后容忍一步）总是一起启用、替换、关闭。登记无状态：`begin` 返回 `TotpEnrollment{enrollmentId, secret, otpauthUri}`（`enrollmentId` 同仪式句柄，5 分钟有效），`finish` 回传 `enrollmentId`、密码与用该密钥算出的验证码；初始化 / 恢复走 `auth/password/setup/*`（入口规则同 `auth/setup/*`），设置页走 `auth/password/begin|finish`（要求 5 分钟内验证过）。`auth/password/login` 与 `auth/password/reauth` 两项都校验完再判定，不区分是哪一项错：登录失败为 401「密码或验证码错误」，复核失败为 403 `reauth_failed`（会话仍有效，不能用 401，否则客户端会当成登录失效踢回登录页）；Passkey 复核 `auth/reauth/finish` 同理，断言不对为 403 `passkey_reauth_failed`，签名计数回退为 403 `passkey_cloned`。被接受的时间步记在 `owner.totp_last_step`，且必须仍是校验时那一版 TOTP 密文，同一验证码不能再用，校验后被重设或关闭的旧凭据也签不出会话。恢复会话由 `ConsumeRecoverySession` 恰好消耗一次。由密码登录的会话记 `web_sessions.via_password = 1`，重设或关闭密码登录时吊销其它这类会话。Passkey 与密码登录至少保留一种（`last_passkey` / `last_login_method`）。这些端点不限流。
 - `ThreadPatch` / `ProjectPatch`：只改出现的字段；可选字符串传空串清除，`snoozedUntil` 传 0 清除（不使用 nullable 包装类型）。
@@ -434,7 +435,7 @@ Sec-Fetch-Site 不存在：
 |方法与路径|operationId|参数 / 请求体|响应|
 |---|---|---|---|
 |`GET /api/v1/threads/{id}/shares`|`listThreadShares`|—|`ThreadShareList{shares}`|
-|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, acknowledgeFindings?}`|`201 ThreadShare`；扫描有命中且未确认 → `409 ShareScanConflict{code:"secrets_found", message, scan}`|
+|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, reveal?, ackToken?}`|`201 ThreadShare`；`reveal` 且有值还没看过 → `409 ShareScanConflict{code:"secrets_found", message, scan, ackToken}`|
 |`GET /api/v1/shares`|`listShares`|—|`ShareOverview{shares, files}`|
 |`DELETE /api/v1/shares/{id}`|`revokeShare`|—|`204`|
 |`POST /api/v1/attachments/{id}/publish`|`publishAttachment`|—|`PublishedFile`（幂等：已发布则返回现有）|
@@ -461,7 +462,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 创建时确认过的命中数。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -502,7 +503,10 @@ Sec-Fetch-Site 不存在：
 - 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
 - 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
 - 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
-- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- 缺省一律遮住，创建不需要确认。主人选 `reveal`（按原文公开）时先回 409 清单与 `ackToken`；令牌是列出的值的带密钥摘要加签名，不含原文，绑定线程（新建）或分享（已有）。带回令牌时服务端重新扫描，出现令牌里没有的值就再回 409，只列新值所在的条目。放行的只有看过的值（`thread_share_allowed` 存摘要），包括它们之后再出现的地方；换掉后的新值、之后出现的其他密钥、扫描没有列出的写法仍然遮。只对这一个分享生效；协调者不能选 `reveal`。
+- `POST /api/v1/shares/{id}/reveal` 对已有分享走同样的流程，链接不变；`DELETE` 改回全部遮住，开着的页面立即收到 `transcript.reset`，曾按原文公开的处数计入 `exposed`。
+- `0179` 之前建的分享只记了命中处数，没有记下当时确认的是哪些：升级后全部遮住（`protection.needsConfirm`），通知主人一次，由他重新确认。判断依据是 `protected_from` 晚于 `created_at` 且 `allow_pending` 不是 2。
+- 建分享（两种选择都是）、导出、发布 artifact 之前读不到保存的密钥（含任一条解不开）→ 503 `secrets_unreadable`，`message` 是原因；跟随发布停在旧版本，每分钟再试。
 - `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
 - 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
 
@@ -576,6 +580,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
 |`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
+|`secrets_unreadable`（保存的密钥读不出来，没法检查，先停下）|503|`createThreadShare`、`revealShare`、`exportThread`、`publishArtifact`|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
@@ -1369,6 +1374,8 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **回合到哪里为止**：不带 `steering` / `synthetic` 的 user 消息，以及主人运行的技能（`attribution: "user"` 的 `custom_message`，没有 user 条目；插进回合里的带 `details.steering`）开始下一个回合，与 Core 的 `oryn-turn.ts` 同一组字段。带 `steering` 的只在回合还没结束、中间没有换过进程（`session_exit` / `session_activation`）时并进来：Core 空闲时到达的插话也带这个字段，却是新回合。崩溃提示（`oryn-agent-crash`）之后的续跑消息接着同一个回合，取续跑后的结局。
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
+
+**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0181`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
@@ -2908,6 +2915,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
     - `detail=full` 降级为 `content`。
   - `/documents*`、`/memories/list`：一律 403，Core 没有调用点。
 - **未启用时**：返回 503，code 为 `memory_disabled`。
+- **脱敏**：请求体与应答体里的密钥（已知密钥集合与常见格式，同公开分享）换成 `[REDACTED:credential]`，全局候选入库前同样处理。读不到密钥库时不转发，返回 503 `memory_redaction_unavailable`；Core 的 outbox 遇到 503 会留着以后重发（4xx 会被它隔离）。
 
 ### 模型中转：`<public_url>/memory-relay/v1/<purpose>/…`
 
@@ -2921,13 +2929,17 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `gemini/v1beta/models/<别名>:…` 只有旧版（按模型协议写的）`.env` 会用到。Core 网关没有 gemini 协议，一律 409 `family_mismatch`，按新 `.env` 重启后消失。
 - **嵌入与重排**：按 `memory_endpoints` 转发。嵌入的成功响应里 `data[].index` 缺失或为 null 时（Gemini 的 OpenAI 兼容接口会把第 0 条的 index 省成 null），中转按数组位置补齐，因为 Hindsight 按 index 排序批量结果。重排可选：没配重排接口时 `.env` 写 `HINDSIGHT_API_RERANKER_PROVIDER=rrf`，Hindsight 不会调用重排中转；配了写 `cohere`。
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
+- **外发前的关口**（对话、嵌入、重排都经过）：
+  - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：
 
-- 设置与状态：`settings`、`status`、`env-file`
+- 设置与状态：`settings`、`status`、`env-file`。`status.hold` 是外发整体暂停的原因（`disabled`、`secrets`），`pendingTasks`、`failedTasks` 是 bank `oryn` 里排队与已放弃的后台任务数；`owner-memory/status` 有同名的两个计数。
 - 开关：`projects`、`projects/{id}`
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。

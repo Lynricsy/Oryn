@@ -368,7 +368,14 @@ func TestAbortThreadReportsWaiting(t *testing.T) {
 		assert.EqualValues(t, 1, res["waiting"], who)
 		assert.Contains(t, res["note"], "Only the owner can take them back", who)
 	}
+	// 这时再发一条：受理了，但还没交给 agent
+	res := details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+id+`","message":"补充一句"}`, true))
+	assert.Equal(t, true, res["ok"])
+	assert.EqualValues(t, 2, res["waiting"])
+	assert.Contains(t, res["note"], "do not send this message again")
 	e.orbs.Hold(false)
 	e.orbs.Release(*e.row(id).OrbID)
 	require.Eventually(t, func() bool { r := e.row(id); return r.State == threads.StateIdle && r.LeafEntryID != nil }, 30*time.Second, 20*time.Millisecond)
+	res = details(t, e.call(chat, ToolSendMessage, `{"threadId":"`+id+`","message":"再来一条"}`, true))
+	assert.NotContains(t, res, "waiting", "已经交给 agent")
 }

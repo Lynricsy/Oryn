@@ -10,9 +10,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -61,6 +63,8 @@ type Config struct {
 	// Gateway 把一个对话请求交给 Core 网关（`omp auth-gateway stdio`，见 relay.go）：path 是网关路由，body 里的
 	// model 是 `provider/id`；nil 时 LLM 中转返回 503。
 	Gateway func(ctx context.Context, path string, body []byte) (GatewayReply, error)
+	// Secrets 是脱敏用的已知密钥集合（见 scrub.go）；nil 时只按格式认（测试）。
+	Secrets KnownSecrets
 }
 
 // Service 是记忆服务。
@@ -68,6 +72,14 @@ type Service struct {
 	cfg Config
 	// settled 记着每个 mental model 上次补交刷新的时间，只由后台循环读写（见 SettleRefreshes）
 	settled map[settleKey]time.Time
+	// gates 是单独关得掉的 bank（见 GateBank）。
+	gates []bankGate
+	// redMu 保护按密钥库缓存的脱敏器与最近一次读取失败（见 redactor）。
+	redMu     sync.Mutex
+	red       *redact.Redactor
+	redRev    int64
+	redErr    error
+	redFailed time.Time
 }
 
 // New 构造记忆服务。构造时清空上个进程留下的删除 hold（见 RecoverStaleModels），这发生在本进程
@@ -184,7 +196,9 @@ func (s *Service) clientFor(st db.MemorySetting) (*Hindsight, error) {
 	if err != nil {
 		return nil, fmt.Errorf("解密 Hindsight API key：%w", err)
 	}
-	return NewHindsight(*st.HindsightUrl, string(key), s.cfg.HTTP), nil
+	h := NewHindsight(*st.HindsightUrl, string(key), s.cfg.HTTP)
+	h.scrub = s.scrubJSON
+	return h, nil
 }
 
 // Status 实时探测 Hindsight（总时限 10 秒）：`/version`、`/health/ready`、bank `oryn` 的记忆数。
@@ -217,6 +231,9 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 	case !configured(st):
 		out.State = apigen.MemoryStateNoKeys
 		return out, nil
+	}
+	if hold := s.hold(ctx); hold != "" {
+		out.Hold = &hold
 	}
 	h, err := s.clientFor(st)
 	if err != nil {
@@ -280,5 +297,6 @@ func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemorySta
 	if err != nil {
 		return fail(err, "读取 bank 统计")
 	}
+	out.PendingTasks, out.FailedTasks = h.Tasks(ctx, BankID)
 	return apigen.MemoryStateOk, stats.TotalNodes, nil
 }
