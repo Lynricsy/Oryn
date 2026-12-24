@@ -44,6 +44,18 @@ type firstInput struct {
 	// gate 是它前面的开场命令（计划模式等），p 是它自己在途的命令；还没排入时为 nil。
 	gate, p *pendingCmd
 	written bool
+	// slot 是开场命令有结果之前，它在消息顺序队列里占的位置。
+	slot *msgSlot
+}
+
+// releaseFirstLocked 让出首条消息占的位置：它已经写出，或不再写出。调用方持有 t.mu。
+func (s *Service) releaseFirstLocked(t *thread) {
+	if t.first == nil || t.first.slot == nil {
+		return
+	}
+	sl := t.first.slot
+	t.first.slot = nil
+	s.readyMsgLocked(t, sl, nil, nil)
 }
 
 // opensWithTask 报告开场命令本身是不是就带着首条任务（目标、访谈、循环）。
@@ -304,7 +316,11 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 	case it.first != nil:
 		tag, _ = takeTag(it.first.frame)
 		ps = []*pendingCmd{it.first.gate, it.first.p}
-		t.first, t.firstReturned = nil, true
+		defer func() {
+			s.releaseFirstLocked(t)
+			t.first = nil
+		}()
+		t.firstReturned = true
 		text := "首条消息已取回，没有发送；内容在输入框上方。"
 		if s.ownerLanguage(context.Background()) == apigen.En {
 			text = "The first message was taken back and not sent; it is above the message box."

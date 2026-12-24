@@ -635,7 +635,7 @@ func (h *Host) Run(ctx context.Context) {
 	h.recover(ctx)
 	h.markRecovered()
 	for ctx.Err() == nil {
-		job, ok, err := h.q.Claim(ctx, pid, claimWait)
+		job, ok, err := h.q.Claim(ctx, pid, "", claimWait)
 		if err != nil {
 			if ctx.Err() != nil {
 				return

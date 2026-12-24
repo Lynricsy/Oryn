@@ -263,8 +263,8 @@ func TestEgressResolverDuringWriteStall(t *testing.T) {
 	go func() {
 		defer close(done)
 		assert.NoError(t, r.WebConsent())
-		val, _, ok := r.SecretByID(key.ID)
-		assert.True(t, ok)
+		val, _, err := r.SecretByID(context.Background(), key.ID)
+		assert.NoError(t, err)
 		assert.Equal(t, "sk-one", val)
 		tok, ok := r.GitToken("gitlab.com", "team/core")
 		assert.True(t, ok)

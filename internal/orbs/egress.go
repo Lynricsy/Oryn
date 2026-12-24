@@ -20,11 +20,13 @@ import (
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/mcpprobe"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // EgressSecrets 是 egress 代理需要的密钥查询（*secrets.Vault 实现）。
 type EgressSecrets interface {
-	SecretByID(id string) (value string, hosts []string, ok bool)
+	SecretByID(ctx context.Context, id string) (value string, hosts []string, err error)
 	GitToken(host string) (string, bool)
 	// ProjectGitToken 返回项目的 git/<host>/token（M24 阶段 ④）：不存在为 found=false；读库或解密失败返回 err（调用方拒绝）。
 	ProjectGitToken(projectID, host string) (tok string, found bool, err error)
@@ -112,13 +114,13 @@ type egressResolver struct {
 	orbID string
 }
 
-func (r egressResolver) Policy() egress.Policy { return r.s.policyFor(r.orbID) }
+func (r egressResolver) Policy() (egress.Policy, error) { return r.s.policyFor(r.orbID) }
 
-func (r egressResolver) SecretByID(id string) (string, []string, bool) {
+func (r egressResolver) SecretByID(ctx context.Context, id string) (string, []string, error) {
 	if r.s.secrets == nil {
-		return "", nil, false
+		return "", nil, secrets.ErrNotFound
 	}
-	return r.s.secrets.SecretByID(id)
+	return r.s.secrets.SecretByID(ctx, id)
 }
 
 // MCPAuth 是控制面的 MCP OAuth 令牌（M43，*mcpauth.Service 实现）。
@@ -385,15 +387,13 @@ func (r egressResolver) Memory() http.Handler {
 // MCPAnnotations 返回本 orb 出站策略里 MCP 路由 key（`/mcp/<key>/…`）上工具 tool 自报的注解（M42 守门人）；路由不存在、
 // 清单取不到或没有这个工具时 ok 为假（按缺注解处理）。经 Service.MCPTools 的缓存。
 func (r egressResolver) MCPAnnotations(ctx context.Context, key, tool string) (*mcpprobe.Annotations, bool) {
-	rt, ok := r.s.policyFor(r.orbID).MCP[key]
-	if !ok || r.s.mcpTools == nil {
+	pol, err := r.s.policyFor(r.orbID)
+	rt, ok := pol.MCP[key]
+	if err != nil || !ok || r.s.mcpTools == nil {
 		return nil, false
 	}
 	return r.s.mcpTools.Annotations(ctx, rt, tool)
 }
-
-// errForeignThread 表示记忆请求路径里的线程不属于发出请求的 orb（R14）。
-var errForeignThread = errors.New("orbs: 线程不属于这台 orb")
 
 // Caller 实现 egress.MemoryLookup：按路径里的线程号解析记忆请求的调用方身份。
 func (r egressResolver) Caller(threadID string) (memory.Caller, error) {
@@ -402,26 +402,29 @@ func (r egressResolver) Caller(threadID string) (memory.Caller, error) {
 	return r.s.memoryCaller(ctx, r.orbID, threadID)
 }
 
-// memoryCaller 校验 threads.orb_id 等于这台 orb（否则 errForeignThread），再确定项目：
+// memoryCaller 校验 threads.orb_id 等于这台 orb（否则 egress.ErrForeignThread），再确定项目：
 // 普通 orb 取 orb 的项目，runner 按线程区分项目，取 threads.project_id。已删除的 orb 与全局助手不接入记忆。
-// 读库失败返回错误（出站代理按拒绝处理）。
+// 读库失败返回其它错误（出站代理回 503）。
 func (s *Service) memoryCaller(ctx context.Context, orbID, threadID string) (memory.Caller, error) {
 	th, err := s.st.Reader().GetThread(ctx, threadID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return memory.Caller{}, errForeignThread
+		return memory.Caller{}, egress.ErrForeignThread
 	}
 	if err != nil {
 		return memory.Caller{}, fmt.Errorf("读取线程 %s：%w", threadID, err)
 	}
 	if th.OrbID == nil || *th.OrbID != orbID {
-		return memory.Caller{}, errForeignThread
+		return memory.Caller{}, egress.ErrForeignThread
 	}
 	orb, err := s.st.Reader().GetOrb(ctx, orbID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return memory.Caller{}, egress.ErrForeignThread
+	}
 	if err != nil {
 		return memory.Caller{}, fmt.Errorf("读取 orb %s：%w", orbID, err)
 	}
 	if orb.DeletedAt != nil || orb.Coordinator {
-		return memory.Caller{}, errForeignThread
+		return memory.Caller{}, egress.ErrForeignThread
 	}
 	c := memory.Caller{OrbID: orbID, ThreadID: threadID, Runner: IsRunner(orb), ProjectID: orb.ProjectID}
 	if c.Runner {
@@ -637,47 +640,58 @@ func (r egressResolver) ReleaseThread() bool {
 	return r.s.github.ReleaseThread(ctx, r.orbID)
 }
 
-// policyRebuildRetries 是 policyFor 重建期间撞上门禁作废时的重建次数上限；用尽后本次请求拿拒绝策略（denyPolicy）、
+// policyRebuildRetries 是 policyFor 重建期间撞上门禁作废时的重建次数上限；用尽后本次请求拿 errPolicyChurn、
 // 不写缓存：每次读到的配置都可能已被之后提交的改动取代，不能拿它放行（下一次请求重新重建）。
 const policyRebuildRetries = 3
 
-// denyPolicy 是策略拿不到（orb 读不到、生成失败、重建次数用尽）时用的失败关闭策略：没有模型路由、没有 GitHub 访问，
+// denyPolicy 是策略拿不到（orb 不存在、配置本身无效）时用的失败关闭策略：没有模型路由、没有 GitHub 访问，
 // 且关闭 git 路由。零值 Policy 不够：git 路由在没有项目仓库时仍放行只读，并会注入主机令牌。
 var denyPolicy = egress.Policy{NoGit: true}
+
+// errPolicyChurn 表示重建策略期间配置一直在变；和读库失败一样，下一次请求会重新重建。
+var errPolicyChurn = errors.New("orbs: 重建出站策略期间配置反复变化")
 
 // policyFor 返回 orb 的出站策略；缓存缺失（如 orynd 重启、门禁作废后）时按当前配置重新生成。
 // 重建读配置之前记下策略代际，写缓存时代际已变（期间有 InvalidateProjectPolicies）就丢弃重来：否则读到的旧门禁
 // 会在作废之后写回缓存、一直留到下一次作废。
-func (s *Service) policyFor(orbID string) egress.Policy {
+//
+// 返回错误时策略是 denyPolicy、不写缓存：暂时读不到（store.ReadFailed）、配置反复变化，或引用的密钥不存在、解不开，
+// 由出站代理按错误回应（egress.Resolver.Policy）。
+func (s *Service) policyFor(orbID string) (egress.Policy, error) {
 	s.mu.Lock()
 	pol, ok := s.policies[orbID]
 	s.mu.Unlock()
 	if ok {
-		return pol
+		return pol, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for range policyRebuildRetries {
 		gen := s.policyGeneration()
 		orb, err := s.st.Reader().GetOrb(ctx, orbID)
-		if err != nil || s.setup == nil {
-			return denyPolicy
+		if errors.Is(err, sql.ErrNoRows) || s.setup == nil {
+			return denyPolicy, nil
+		}
+		if err != nil {
+			return denyPolicy, fmt.Errorf("读取 orb %s: %w", orbID, err)
 		}
 		plan, err := s.setup.Plan(ctx, orb)
 		if err != nil {
 			slog.Warn("重建 egress 策略失败", "orb", orbID, "err", err)
-			return denyPolicy
+			if store.ReadFailed(err) || errors.Is(err, errPolicyChurn) || errors.Is(err, secrets.ErrNotFound) || errors.Is(err, secrets.ErrUnreadable) {
+				return denyPolicy, err
+			}
+			return denyPolicy, nil
 		}
 		if s.hookPolicyRebuilt != nil {
 			s.hookPolicyRebuilt(orbID)
 		}
 		pol = plan.Egress
 		if s.setPolicy(orbID, pol, gen) {
-			return pol
+			return pol, nil
 		}
 	}
-	slog.Warn("重建 egress 策略时门禁反复作废，本次请求按拒绝处理", "orb", orbID, "retries", policyRebuildRetries)
-	return denyPolicy
+	return denyPolicy, errPolicyChurn
 }
 
 // policyGeneration 返回出站策略的当前代际：生成策略的一方在读配置之前取一次，交给 setPolicy。

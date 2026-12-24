@@ -330,8 +330,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 
 func (r *Runner) worker(ctx, jobCtx context.Context) error {
 	backoff := time.Second
+	key := newClaimKey() // 拿到任务之前不换：没收到的应答里可能有已经认领的任务
 	for ctx.Err() == nil {
-		job, ok, err := r.claim(ctx)
+		job, ok, err := r.claim(ctx, key)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -356,14 +357,21 @@ func (r *Runner) worker(ctx, jobCtx context.Context) error {
 		if !ok {
 			continue
 		}
+		key = newClaimKey()
 		r.execute(jobCtx, job)
 	}
 	return nil
 }
 
-func (r *Runner) claim(ctx context.Context) (apigen.ProviderJob, bool, error) {
+func newClaimKey() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (r *Runner) claim(ctx context.Context, key string) (apigen.ProviderJob, bool, error) {
 	var res apigen.ProviderClaimResponse
-	req := apigen.ProviderClaimRequest{InstanceID: r.instanceID, WaitSeconds: int(r.ClaimWait / time.Second)}
+	req := apigen.ProviderClaimRequest{InstanceID: r.instanceID, WaitSeconds: int(r.ClaimWait / time.Second), ClaimKey: &key}
 	c, cancel := context.WithTimeout(ctx, r.ClaimWait+15*time.Second)
 	defer cancel()
 	status, err := r.do(c, "/provider/v1/jobs/claim", req, &res)

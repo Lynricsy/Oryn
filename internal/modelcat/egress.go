@@ -1,6 +1,7 @@
 package modelcat
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -18,18 +19,18 @@ const egressID = "model-catalog"
 // vaultResolver 把可为 nil 的密钥库适配为 agentcfg.Resolver：nil 时任何密钥都查不到。
 type vaultResolver struct{ v *secrets.Vault }
 
-func (r vaultResolver) Lookup(name string) (string, string, bool) {
+func (r vaultResolver) Lookup(name string) (id, value string, err error) {
 	if r.v == nil {
-		return "", "", false
+		return "", "", secrets.ErrNotFound
 	}
 	return r.v.Lookup(name)
 }
 
-func (r vaultResolver) SecretByID(id string) (string, []string, bool) {
+func (r vaultResolver) SecretByID(ctx context.Context, id string) (string, []string, error) {
 	if r.v == nil {
-		return "", nil, false
+		return "", nil, secrets.ErrNotFound
 	}
-	return r.v.SecretByID(id)
+	return r.v.SecretByID(ctx, id)
 }
 
 // policyResolver 是一次目录运行的 egress.Resolver：只放行本次渲染出的模型路由，没有任何 git 访问。
@@ -44,7 +45,9 @@ type policyResolver struct {
 	routes map[string]egress.Route
 }
 
-func (p policyResolver) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }
+func (p policyResolver) Policy() (egress.Policy, error) {
+	return egress.Policy{Routes: p.routes, NoGit: true}, nil
+}
 
 func (policyResolver) GitToken(string, string) (string, bool) { return "", false }
 

@@ -87,7 +87,7 @@ func (b *bare) finishedJob(orbID, op string, params any, ok bool) db.Job {
 	defer b.q.SetHooks(jobs.Hooks{OnClaimed: b.svc.onJobClaimed, OnFinished: b.svc.onJobFinished})
 	job, err := b.q.Enqueue(ctx, b.provID, orbID, op, params)
 	require.NoError(b.t, err)
-	c, claimed, err := b.q.Claim(ctx, b.provID, 0)
+	c, claimed, err := b.q.Claim(ctx, b.provID, "", 0)
 	require.NoError(b.t, err)
 	require.True(b.t, claimed)
 	require.Equal(b.t, job.ID, c.ID)

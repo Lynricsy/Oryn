@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -396,3 +397,51 @@ func TestRunnerStopsWhenTokenRevoked(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// loseClaims 吞掉前 n 份带任务的认领应答：控制面已经记下认领，provider 只看到连接断了。
+type loseClaims struct{ n atomic.Int32 }
+
+func (l *loseClaims) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil && strings.HasSuffix(req.URL.Path, "/jobs/claim") && resp.StatusCode == http.StatusOK && l.n.Add(-1) >= 0 {
+		_ = resp.Body.Close()
+		return nil, io.ErrUnexpectedEOF
+	}
+	return resp, err
+}
+
+// 认领的应答丢了：重连之后拿回同一次认领，任务只执行一次，不用等 6 分钟的认领租约。
+func TestRunnerRecoversLostClaim(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	q := jobs.New(st)
+	tok := ids.Token("opv")
+	provID := ids.New("prov")
+	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: provID, Name: "p", TokenHash: ids.Hash(tok), CreatedAt: 1}))
+	srv := httptest.NewServer(q.Handler())
+	t.Cleanup(srv.Close)
+
+	lose := &loseClaims{}
+	lose.n.Store(1)
+	drv := &recDriver{}
+	r := &Runner{URL: srv.URL, Token: tok, Driver: drv, Version: "t", ClaimWait: time.Second, HTTP: &http.Client{Transport: lose}}
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+
+	job, err := q.Enqueue(ctx, provID, "", jobs.OpDeleteSnapshot, apigen.JobDeleteSnapshotParams{SnapshotID: "oryn-snap-a"})
+	require.NoError(t, err)
+	wctx, wcancel := context.WithTimeout(ctx, 20*time.Second)
+	defer wcancel()
+	j, err := q.Wait(wctx, job.ID)
+	require.NoError(t, err)
+	assert.Equal(t, jobs.StateSucceeded, j.State)
+	assert.EqualValues(t, 1, j.Attempt)
+	assert.Negative(t, lose.n.Load(), "确实丢过一份应答")
+	cancel()
+	require.NoError(t, <-done)
+	drv.mu.Lock()
+	defer drv.mu.Unlock()
+	assert.Len(t, drv.jobs, 1)
+}

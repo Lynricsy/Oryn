@@ -131,7 +131,11 @@ func (s *Service) coordMCPRoute(ctx context.Context, server string) (egress.MCPR
 	if err != nil {
 		return egress.MCPRoute{}, fmt.Errorf("读取协调 orb: %w", err)
 	}
-	for _, rt := range s.policyFor(o.ID).MCP {
+	pol, err := s.policyFor(o.ID)
+	if err != nil {
+		return egress.MCPRoute{}, err
+	}
+	for _, rt := range pol.MCP {
 		if rt.Name == server {
 			return rt, nil
 		}

@@ -2709,6 +2709,18 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`github_ci_ack`|`github.call`|`number?`、`repo?`、`ids[]`（1–100）|见上文 `github_ci_ack`；不在按需加载的组里|
 |`github_prepare`|`github.prepare`|`level`（`push` \| `pr`）、`skip_checks?`、`reason?`|见上文 orbd.sock `github.prepare`；结果文本列出每一步，失败时 `isError`|
 
+### 出站代理：取不到策略或密钥
+
+一个请求（`/llm/`、`/mcp/`、`/git/`、`/gh/`、`/memory/`）要先取这台 orb 的出站策略，再取占位符对应的密钥；`/memory/` 另要核对线程归属。取不到时不向上游发送任何字节，按原因回应：
+
+|状态与 `error.code`|原因|agent 的反应|
+|---|---|---|
+|503 `control_plane_busy`|读库失败或超时，或重建策略期间配置一直在变|自动重试|
+|403 `secret_missing`|引用的密钥没有配置或已经删除|不重试，要主人在设置里填写|
+|403 `secret_unreadable`|保存的密钥解不开（损坏或主密钥换过）|不重试，要主人重新填写|
+
+正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。
+
 ### 出站代理：GitHub 路由
 
 - **`/gh/api.github.com/…`、`/gh/uploads.github.com/…`**：只在 `Policy.GitHub` 非 nil 时放行，否则 403；其它主机 404；拿不到令牌 502。保留原始转义（`RawPath`），注入 `Bearer <OAuth 用户令牌>`，删除客户端的 `Accept-Encoding`（让 Transport 协商并解压，脱敏与识别读到明文），响应里的令牌换成 `oryn-redacted`。不做路径白名单，也不按仓库拦截。上传主机的请求体（二进制附件）不读，只按路径识别。
@@ -6842,6 +6854,7 @@ orbd ↔ 控制面的 agent 流仍是每行一个 JSON，帧与命令带序号�
 
 - WS `cmd` 可带 `key`（`^[A-Za-z0-9_-]{8,64}$`，Web 每条命令随机 32 位十六进制）。同一线程上重发同一个 `key`：命令仍在途时把应答改投本连接，已结束时重放原应答，都不再下发（`internal/threads/keyed.go`，每线程保留最近 256 个已结束的键，超过 256 KiB 的应答不保留）。只读命令（`get_*`、终端列表 / 快照）只在在途时合并：重连后的重发不再下发、应答改投新连接；应答不保留，结束后同一个 `key` 按新命令下发。同步拒绝的命令不记键。
 - 下发给 Core 的帧带 `orynKey`（客户端自带的一律删除）；Core（`oryn-v19.4.3-5` 起，`modes/rpc/oryn-command-dedupe.ts`）按它去重，控制面重启后浏览器重发也不会执行两次。Core 进程与控制面同时重启时 Core 没有记录：用户消息由控制面按 `thread_sends` 判断，不会写给另一个进程（见「输入框草稿跨设备同步」的重启后重发）；其余命令不去重。
+- **超时后先核对**：消息命令（含 `steer_subagent`）等应答超时后，网页带 `check: true` 用原来的 `key` 问结果，服务端立即答复、不下发：已有应答的重放它，受理了还没有应答的回成功（正文已落库，之后送达或还给主人），没有送达的回 `send_returned`，没收到过的回 `send_not_received` 且此后迟到的原件也不再下发。核对也没有结果的提示无法确认，内容留在输入框，不自动重发。
 - Web 断线时不再立即拒绝在途命令（用户主动关闭除外），重连后在 `sub` 之后用同一个 `id` 与 `key` 重发；超时计时器照走。
 
 ### `live.reset` 与活动快照

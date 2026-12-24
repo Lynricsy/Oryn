@@ -824,14 +824,15 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 		going = orbs.StateStopping
 	}
 	o.setState(orbID, going)
-	o.mu.Lock()
-	d := o.orbds[orbID]
-	delete(o.orbds, orbID)
-	o.mu.Unlock()
-	if d != nil {
-		d.Close()
-	}
 	for {
+		// 正在拉起的 orbd 先连上、后登记，所以每次都重新取
+		o.mu.Lock()
+		d := o.orbds[orbID]
+		delete(o.orbds, orbID)
+		o.mu.Unlock()
+		if d != nil {
+			d.Close()
+		}
 		if _, ok := o.Ctl(orbID); !ok {
 			break
 		}

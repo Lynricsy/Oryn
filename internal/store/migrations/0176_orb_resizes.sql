@@ -2,10 +2,10 @@
 -- provider 任务增加 resize（不重启 orb，改它的 CPU 与内存）。SQLite 改不了 CHECK，照 0065 重建；索引取 0081 之后的全部。
 CREATE TABLE jobs_keep (
     id TEXT, provider_id TEXT, orb_id TEXT, op TEXT, params TEXT, state TEXT, attempt INTEGER, claimed_at INTEGER,
-    lease_until INTEGER, finished_at INTEGER, output TEXT, error TEXT, created_at INTEGER, claim_gen INTEGER, result TEXT
+    lease_until INTEGER, finished_at INTEGER, output TEXT, error TEXT, created_at INTEGER, claim_gen INTEGER, result TEXT, claim_key TEXT
 );
 INSERT INTO jobs_keep SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at,
-    output, error, created_at, claim_gen, result FROM jobs;
+    output, error, created_at, claim_gen, result, claim_key FROM jobs;
 DROP TABLE jobs;
 CREATE TABLE jobs (
     id          TEXT    PRIMARY KEY,
@@ -22,7 +22,8 @@ CREATE TABLE jobs (
     error       TEXT,
     created_at  INTEGER NOT NULL,
     claim_gen   INTEGER NOT NULL DEFAULT 0,
-    result      TEXT
+    result      TEXT,
+    claim_key   TEXT    NOT NULL DEFAULT ''
 );
 INSERT INTO jobs SELECT * FROM jobs_keep;
 DROP TABLE jobs_keep;
@@ -58,10 +59,10 @@ DROP TABLE orb_resizes;
 DELETE FROM jobs WHERE op = 'resize';
 CREATE TABLE jobs_keep (
     id TEXT, provider_id TEXT, orb_id TEXT, op TEXT, params TEXT, state TEXT, attempt INTEGER, claimed_at INTEGER,
-    lease_until INTEGER, finished_at INTEGER, output TEXT, error TEXT, created_at INTEGER, claim_gen INTEGER, result TEXT
+    lease_until INTEGER, finished_at INTEGER, output TEXT, error TEXT, created_at INTEGER, claim_gen INTEGER, result TEXT, claim_key TEXT
 );
 INSERT INTO jobs_keep SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at,
-    output, error, created_at, claim_gen, result FROM jobs;
+    output, error, created_at, claim_gen, result, claim_key FROM jobs;
 DROP TABLE jobs;
 CREATE TABLE jobs (
     id          TEXT    PRIMARY KEY,
@@ -78,7 +79,8 @@ CREATE TABLE jobs (
     error       TEXT,
     created_at  INTEGER NOT NULL,
     claim_gen   INTEGER NOT NULL DEFAULT 0,
-    result      TEXT
+    result      TEXT,
+    claim_key   TEXT    NOT NULL DEFAULT ''
 );
 INSERT INTO jobs SELECT * FROM jobs_keep;
 DROP TABLE jobs_keep;

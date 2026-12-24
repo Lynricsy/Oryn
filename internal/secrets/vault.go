@@ -15,6 +15,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
+// ErrNotFound 表示没有这个密钥。它与 ErrUnreadable 是取密钥时确定的失败；其余错误是读库失败，稍后重试可能成功。
+var ErrNotFound = errors.New("密钥不存在")
+
+// secretReadTimeout 是为一次请求读密钥的上限：读库卡住时及时交给调用方重试。
+const secretReadTimeout = 5 * time.Second
+
 // Meta 是密钥元数据（不含值）。
 type Meta struct {
 	ID   string
@@ -223,37 +229,44 @@ func (v *Vault) Delete(ctx context.Context, name string) (bool, error) {
 	return n > 0, err
 }
 
-// Lookup 实现 agentcfg.Resolver：按名称返回 id 与明文。
-func (v *Vault) Lookup(name string) (string, string, bool) {
+// Lookup 实现 agentcfg.Resolver：按名称返回 id 与明文；没有时为 ErrNotFound，解不开为 ErrUnreadable，其余错误是读库失败。
+func (v *Vault) Lookup(name string) (id, value string, err error) {
 	val, m, ok, err := v.Get(context.Background(), name)
 	if err != nil {
-		slog.Warn("读取密钥失败", "name", name, "err", err)
-		return "", "", false
+		return "", "", err
 	}
-	return m.ID, val, ok
+	if !ok {
+		return "", "", ErrNotFound
+	}
+	return m.ID, val, nil
 }
 
-// SecretByID 实现 egress.Resolver：按 id 返回明文与允许的上游主机。每个经出站代理的模型请求都会调用，走只读连接。
-func (v *Vault) SecretByID(id string) (string, []string, bool) {
-	row, err := v.st.Reader().GetSecret(context.Background(), id)
+// SecretByID 实现 egress.Resolver：按 id 返回明文与允许的上游主机，错误同 Lookup。每个经出站代理的模型请求都会调用，
+// 走只读连接池，不排在写事务后面。
+func (v *Vault) SecretByID(ctx context.Context, id string) (string, []string, error) {
+	ctx, cancel := context.WithTimeout(ctx, secretReadTimeout)
+	defer cancel()
+	row, err := v.st.Reader().GetSecret(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, ErrNotFound
+	}
 	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("读取密钥失败", "id", id, "err", err)
-		}
-		return "", nil, false
+		return "", nil, fmt.Errorf("读取密钥 %s: %w", id, err)
 	}
 	val, err := v.open(row)
 	if err != nil {
-		slog.Warn("解密密钥失败", "id", id, "err", err)
-		return "", nil, false
+		return "", nil, err
 	}
-	return val, decodeHosts(row.Hosts), true
+	return val, decodeHosts(row.Hosts), nil
 }
 
 // GitToken 实现 egress.Resolver：返回密钥 git/<host>/token。
 func (v *Vault) GitToken(host string) (string, bool) {
-	_, val, ok := v.Lookup(GitTokenName(host))
-	return val, ok
+	_, val, err := v.Lookup(GitTokenName(host))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		slog.Warn("读取 git 令牌失败", "host", host, "err", err)
+	}
+	return val, err == nil
 }
 
 // gitHostOf 从密钥名 git/<host>/token 取出主机。

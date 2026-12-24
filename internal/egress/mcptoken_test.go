@@ -86,7 +86,7 @@ func TestMCPTokenResolve(t *testing.T) {
 	resolve := func(path, tok string) (target, int) {
 		r := httptest.NewRequest(http.MethodPost, path, nil)
 		r.Header.Set(MCPTokenHeader, tok)
-		return h.resolve(r)
+		return h.resolve(r, policyOf(h))
 	}
 	signed := SignMCPToken(assistantTok, "T-1")
 	for _, key := range []string{"m0", "m1"} {
