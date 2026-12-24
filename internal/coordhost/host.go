@@ -692,6 +692,10 @@ func (h *Host) register(ctx context.Context) (string, error) {
 	h.mu.Lock()
 	h.providerID = p.ID
 	h.mu.Unlock()
+	// 只有本进程认领这些任务：刚启动时还挂着的，认领者已随上一个控制面进程结束
+	if err := h.q.ReleaseClaims(ctx, p.ID, ""); err != nil {
+		return "", err
+	}
 	h.renew(ctx, p.ID)
 	return p.ID, nil
 }

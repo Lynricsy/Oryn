@@ -27098,6 +27098,12 @@ components:
         instanceId:
           type: string
           description: 本进程实例的随机 id
+        replacesInstanceIds:
+          type: array
+          items: { type: string }
+          description: |
+            同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+            不能确定时缺省，由任务的认领租约到期后重排。
         driver: { $ref: '#/components/schemas/ProviderDriver' }
         version: { type: string }
         capabilities: { $ref: '#/components/schemas/ProviderCapabilities' }
