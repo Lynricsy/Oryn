@@ -27,25 +27,14 @@ import (
 	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
-var (
-	fakeompOnce sync.Once
-	fakeompPath string
-	fakeompErr  error
-)
-
 func fakeomp(t *testing.T) string {
 	t.Helper()
-	fakeompOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "oryn-coord-fakeomp-*")
-		if err != nil {
-			fakeompErr = err
-			return
-		}
-		fakeompPath, fakeompErr = threadstest.BuildFakeOmp(dir)
-	})
-	require.NoError(t, fakeompErr)
-	return fakeompPath
+	bin, err := threadstest.FakeOmp()
+	require.NoError(t, err)
+	return bin
 }
+
+func TestMain(m *testing.M) { os.Exit(threadstest.Main(m)) }
 
 // clock 是可拨动的假时钟。
 type clock struct {
