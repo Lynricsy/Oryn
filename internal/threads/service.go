@@ -711,7 +711,7 @@ func (s *Service) get(ctx context.Context, id string) (*thread, error) {
 		if active, err := s.orbSwapping(ctx, t.orbID); err != nil {
 			slog.Warn("threads: 读取搬迁状态失败，暂持输入保持暂持", "thread", id, "err", err)
 		} else if !active {
-			s.releaseHeldLocked(ctx, t)
+			_ = s.releaseHeldLocked(ctx, t) // 已记日志，仍暂持
 		}
 	}
 	s.mu.Lock()
