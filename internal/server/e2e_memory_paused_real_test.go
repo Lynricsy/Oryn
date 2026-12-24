@@ -65,7 +65,7 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 	}
 	idle, frozen := start("升级前说的话甲"), start("升级前说的话乙")
 	r.freeze(frozen)
-	e.hs.take()
+	e.hs.visits()
 
 	memoryActive = false
 	r.restart()
@@ -101,5 +101,5 @@ func TestMemoryPausedRestartOldAgentRealOmp(t *testing.T) {
 	r.id = idle.ID
 	say(idle.ID, "再重启控制面")
 	assert.False(t, listed(idle.ID), "新进程不会被标上")
-	assert.Empty(t, e.hs.take(), "升级之后没有访问记忆服务")
+	assert.Zero(t, e.hs.visits(), "升级之后没有访问记忆服务")
 }

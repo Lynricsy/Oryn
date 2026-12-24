@@ -41,7 +41,8 @@ type fakeHindsight struct {
 
 	mu    sync.Mutex
 	key   string
-	calls []hsCall
+	calls []hsCall // 不含版本与就绪检查
+	hits  int      // 收到的全部请求，不论路径与密钥
 	docs  map[string][]string
 }
 
@@ -56,6 +57,7 @@ func newFakeHindsight(t *testing.T) *fakeHindsight {
 func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.hits++
 	w.Header().Set("Content-Type", "application/json")
 	if r.URL.Path == "/version" {
 		_, _ = io.WriteString(w, `{"api_version":"1.3.2"}`)
@@ -65,16 +67,16 @@ func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"status":"ready"}`)
 		return
 	}
-	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = io.WriteString(w, `{"detail":"Authentication failed: Invalid API key"}`)
-		return
-	}
 	c := hsCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
 	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
 		_ = json.Unmarshal(raw, &c.body)
 	}
 	f.calls = append(f.calls, c)
+	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"detail":"Authentication failed: Invalid API key"}`)
+		return
+	}
 	const bank = "/v1/default/banks/oryn"
 	rest := strings.TrimPrefix(r.URL.Path, bank)
 	switch {
@@ -113,6 +115,15 @@ func (f *fakeHindsight) setKey(k string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.key = k
+}
+
+// visits 返回上次调用以来收到的请求数，含版本与就绪检查、密钥不对的。证明「没有访问」要用它，不用 take。
+func (f *fakeHindsight) visits() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := f.hits
+	f.hits = 0
+	return n
 }
 
 // take 取走并清空已记录的调用。
@@ -748,5 +759,5 @@ func TestMemoryPaused(t *testing.T) {
 	s.rest("GET", "/api/v1/memory/settings", nil, &set, 200)
 	assert.True(t, set.Enabled, "主人保存的值不动")
 	assert.Empty(t, e.up.calls)
-	assert.Empty(t, hs.calls)
+	assert.Zero(t, hs.visits(), "没有访问记忆服务")
 }

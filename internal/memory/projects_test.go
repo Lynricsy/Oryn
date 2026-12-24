@@ -29,11 +29,13 @@ type opsFake struct {
 	log     []string
 	// onDelete 在删 document 时调用。
 	onDelete func()
+	hits     int // 收到的全部请求，不论路径与密钥
 }
 
 func (f *opsFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.hits++
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	rel, _ := strings.CutPrefix(r.URL.Path, "/v1/default/banks/oryn")
@@ -109,6 +111,15 @@ func (f *opsFake) set(ops ...map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ops = ops
+}
+
+// visits 返回上次调用以来收到的请求数。take 只有删除类动作，证明「没有访问」要用它。
+func (f *opsFake) visits() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := f.hits
+	f.hits = 0
+	return n
 }
 
 func (f *opsFake) take() []string {

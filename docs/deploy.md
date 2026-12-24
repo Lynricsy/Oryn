@@ -1426,7 +1426,7 @@ deploy/hindsight/check-relay.sh   # 需要 docker compose 与 jq；不启动、�
 **已知问题**
 
 - 升级前就在运行的 agent 说的「已记住」不会保存，包括冻结环境唤醒后的第一条消息：唤醒并连上之后才会标为需重启。
-- 你自己在 omp 里配的记忆后端也是 Hindsight 时，升级后新启动的 agent 平时不会标，但 orynd 重启之后会被标为需重启：两者的提示词一样，orynd 又没有把启动方式存下来。它没有带 Oryn 的记忆，不用重启，可以用下面的命令确认。
+- 你自己在 omp 里配的记忆后端也是 Hindsight 时，升级后新启动的 agent 平时不会标，但 orynd 重启之后会被标为需重启：两者的提示词一样，orynd 又没有把启动方式存下来。它没有带 Oryn 的记忆，不用重启，可以用下面的命令确认。项目说明等内容里原样写着 “This agent has long-term memory.” 的，也会这样被误标。
 - 暂停记忆期间，助手不能搜索历史对话（`search_history` 与助手的记忆工具一起停用）。
 - 这一版暂停的只是 Oryn 的记忆，拦不住的见上面。
 

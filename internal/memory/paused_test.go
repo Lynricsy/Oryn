@@ -40,7 +40,7 @@ func TestPausedRelay(t *testing.T) {
 	before := seen()
 	e.pause()
 	f.set(retainOp("a", "prj_on", "processing", "a"), retainOp("old", "prj_on", "failed", "b", "c"))
-	f.take()
+	f.visits()
 	for _, c := range send() {
 		assert.Equal(t, http.StatusTooManyRequests, c)
 	}
@@ -52,7 +52,7 @@ func TestPausedRelay(t *testing.T) {
 		assert.Equal(t, http.StatusTooManyRequests, c, "没选模型、没配接口也是推迟，不算失败")
 	}
 	assert.Equal(t, before, seen())
-	assert.Empty(t, f.take(), "也不去问 Hindsight")
+	assert.Zero(t, f.visits(), "也不去问 Hindsight")
 }
 
 // 主人保存的开关原样保留、也能照常改别的设置；生效值一律是关。
@@ -90,6 +90,7 @@ func TestPausedKeepsSettings(t *testing.T) {
 func TestPausedGateway(t *testing.T) {
 	e, f := newProjectEnv(t)
 	e.pause()
+	f.visits()
 	p := "prj_on"
 	for _, path := range []string{"/memories", "/memories/recall", "/reflect"} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/default/banks/oryn"+path, nil)
@@ -98,7 +99,7 @@ func TestPausedGateway(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 		assert.Contains(t, w.Body.String(), "memory_paused")
 	}
-	assert.Empty(t, f.take())
+	assert.Zero(t, f.visits())
 }
 
 // 暂停时的删除只登记：重启、反复重试都不丢，不计次数；恢复后真的删掉。新增、修改、批准如实报没有执行，候选留着。
@@ -113,6 +114,7 @@ func TestPausedDeletesAreKept(t *testing.T) {
 	require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "c1", Content: "候选", SourceThreadID: &th, CreatedAt: 1}))
 	e.pause()
 	f.take()
+	f.visits()
 	ids := func(project *string) (out []string) {
 		l, err := e.svc.ListDocuments(ctx, project, project == nil, 0, 0)
 		require.NoError(t, err)
@@ -160,7 +162,7 @@ func TestPausedDeletesAreKept(t *testing.T) {
 	for _, it := range pending.Items {
 		assert.Zero(t, it.Attempts)
 	}
-	assert.Empty(t, f.take(), "暂停期间一个请求都没有发给 Hindsight")
+	assert.Zero(t, f.visits(), "暂停期间一个请求都没有发给 Hindsight")
 
 	e.svc = memory.New(e.cfg) // 恢复
 	n, err = e.svc.RetryTombstones(ctx)
