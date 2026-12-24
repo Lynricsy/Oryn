@@ -415,6 +415,7 @@ const (
 	CodeSecretMissing    = "secret_missing"
 	CodeSecretUnreadable = "secret_unreadable"
 	CodeStoreBusy        = "control_plane_busy"
+	CodeModelMissing     = "model_provider_missing"
 )
 
 // writeResolveError 回取策略、密钥或线程归属失败：没有配置、解不开是确定的结论，回 403（omp 不重试，要主人去改设置）；
@@ -429,6 +430,11 @@ func (h *Handler) writeResolveError(w http.ResponseWriter, err error) {
 	}
 	slog.Warn("egress：取不到策略或密钥", "orb", h.OrbID, "status", status, "err", err)
 	writeJSONError(w, status, code, msg)
+}
+
+// WriteModelMissing 回模型服务没有配置、已撤掉（停用）或已登出：404，omp 不重试。
+func WriteModelMissing(w http.ResponseWriter) {
+	writeJSONError(w, http.StatusNotFound, CodeModelMissing, "这个模型服务没有配置，或已停用、登出，请在设置里检查模型配置")
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -456,6 +462,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if status != http.StatusOK {
 		if t.untrustedDeny != "" && !t.lfs {
 			writeUntrustedDenied(w, t.untrustedDeny)
+			return
+		}
+		if status == http.StatusNotFound && r.URL.Host == "" && strings.HasPrefix(r.URL.Path, "/llm/") {
+			WriteModelMissing(w)
 			return
 		}
 		msg := "oryn egress: 未知或不允许的路由"
@@ -719,7 +729,7 @@ func (h *Handler) serveBuiltin(w http.ResponseWriter, r *http.Request, t target)
 		gw = l.ProviderHandler(t.builtin)
 	}
 	if gw == nil {
-		http.Error(w, "oryn egress: 未知或不允许的路由", http.StatusNotFound)
+		WriteModelMissing(w)
 		return
 	}
 	c := LLMCaller{OrbID: h.OrbID, Untrusted: t.untrusted != nil}
