@@ -409,6 +409,8 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 			return content, nil
 		}
 	}
+	// 逐个 provider 分开保留，Core 校验之后再合并：停用一个时整份换掉，不会漏下它的路由与环境变量，也碰不到别人的
+	parts := map[string]Rendered{}
 	for _, kv := range mapPairs(providers) {
 		key, prov := kv[0].Value, kv[1]
 		if prov.Kind != yaml.MappingNode {
@@ -421,10 +423,7 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 			}
 			one = disableProvider(key, prov, egressAddr, err)
 		}
-		maps.Copy(out.Routes, one.Routes)
-		maps.Copy(out.Env, one.Env)
-		out.Warnings = append(out.Warnings, one.Warnings...)
-		out.Invalid = append(out.Invalid, one.Invalid...)
+		parts[key] = one
 	}
 	// providers 之外的引用：换成占位符但不绑定任何路由（egress 会拒绝使用）；取不到的同样不影响各 provider
 	if _, err := replaceRefs(doc, r); err != nil {
@@ -438,20 +437,31 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 		return nil, err
 	}
 	b, err := encode(doc)
-	if err != nil || opts.Check == nil {
-		return b, err
+	if err != nil {
+		return nil, err
 	}
 	// 校验时把代理地址换成必然拒绝连接的本机端口：Core 的模型发现不该打到这台机器上恰好在听的服务
-	issues := opts.Check(bytes.ReplaceAll(b, []byte("http://"+egressAddr+"/"), []byte("http://127.0.0.1:1/")))
-	if !disableRejected(providers, issues, egressAddr, out) {
-		return b, nil
+	if opts.Check != nil {
+		issues := opts.Check(bytes.ReplaceAll(b, []byte("http://"+egressAddr+"/"), []byte("http://127.0.0.1:1/")))
+		if disableRejected(providers, issues, egressAddr, parts, out) {
+			if b, err = encode(doc); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return encode(doc)
+	for _, kv := range mapPairs(providers) {
+		one := parts[kv[0].Value]
+		maps.Copy(out.Routes, one.Routes)
+		maps.Copy(out.Env, one.Env)
+		out.Warnings = append(out.Warnings, one.Warnings...)
+		out.Invalid = append(out.Invalid, one.Invalid...)
+	}
+	return b, nil
 }
 
-// disableRejected 停用 Core 报错点名的 provider，返回是否改动了 providers。对不上 provider 的报错（Core 自己会跳过那一项，
+// disableRejected 停用 Core 报错点名的 provider（改写 providers、换掉它在 parts 里的结果），返回是否有改动。对不上 provider 的报错（Core 自己会跳过那一项，
 // 或与 providers 无关）只记进 out.Invalid。
-func disableRejected(providers *yaml.Node, issues []string, egressAddr string, out *Rendered) bool {
+func disableRejected(providers *yaml.Node, issues []string, egressAddr string, parts map[string]Rendered, out *Rendered) bool {
 	bad := map[string][]string{}
 	for _, is := range issues {
 		var hit string
@@ -476,14 +486,10 @@ func disableRejected(providers *yaml.Node, issues []string, egressAddr string, o
 		if msgs == nil {
 			continue
 		}
-		delete(bad, key)
-		maps.DeleteFunc(out.Routes, func(rk string, _ egress.Route) bool { return rk == key || strings.HasPrefix(rk, key+".m") })
 		minimalProvider(prov)
-		one := disableProvider(key, prov, egressAddr, &egress.ProviderError{Reason: strings.Join(msgs, "；")})
-		maps.Copy(out.Routes, one.Routes)
-		out.Invalid = append(out.Invalid, one.Invalid...)
+		parts[key] = disableProvider(key, prov, egressAddr, &egress.ProviderError{Reason: strings.Join(msgs, "；")})
 	}
-	return len(issues) > 0
+	return len(bad) > 0
 }
 
 // minimalProvider 把结构有误的 provider 缩成 Core 一定接受的最小写法：只留模型 id，请求才能走到出站代理并得到原因。

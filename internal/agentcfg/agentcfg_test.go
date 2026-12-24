@@ -187,6 +187,47 @@ func TestRenderDisablesRejectedProviders(t *testing.T) {
 	}, out.Invalid)
 }
 
+// 停用一个 provider 不牵连键名相近的（b.main 不是 b 的条目路由）；它原来降级到环境变量的真实密钥也不再下发。
+func TestRenderDisableKeepsSimilarKeys(t *testing.T) {
+	const yml = `providers:
+  b:
+    baseUrl: https://b.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b/apiKey}"
+    api: zz
+    models: [{id: m1, baseUrl: "https://b-alt.example.com/v1"}]
+  b.main:
+    baseUrl: https://main.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b.main/apiKey}"
+    models: [{id: m2, baseUrl: "https://main-alt.example.com/v1"}]
+  tavily:
+    apiKey: "${oryn:secret:omp/models/tavily/apiKey}"
+    api: zz
+  other:
+    apiKey: "${oryn:secret:omp/models/other/apiKey}"
+`
+	r := fakeResolver{
+		"omp/models/b/apiKey": {"sb", "SB", ""}, "omp/models/b.main/apiKey": {"sm", "SM", ""},
+		"omp/models/tavily/apiKey": {"st", "ST", ""}, "omp/models/other/apiKey": {"so", "SO", ""},
+	}
+	files := map[string][]byte{ModelsFile: []byte(yml)}
+	before, err := Render(files, r)
+	require.NoError(t, err)
+	require.Contains(t, before.Env, "ORYN_MODEL_KEY_TAVILY")
+	out, err := RenderWith(files, r, RenderOptions{Check: func([]byte) []string {
+		return []string{"providers.b.api: must be X", "providers.tavily.api: must be X"}
+	}})
+	require.NoError(t, err)
+	for _, k := range []string{"b.main", "b.main.m0"} {
+		require.Contains(t, before.Routes, k)
+		assert.Equal(t, before.Routes[k], out.Routes[k], k)
+	}
+	for _, k := range []string{"b", "b.m0", "tavily"} {
+		assert.Error(t, out.Routes[k].Err, k)
+		assert.Empty(t, out.Routes[k].Origin, k)
+	}
+	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_OTHER": "SO"}, out.Env)
+}
+
 // M9：RenderAt 把模型地址改写到给定代理地址（协调宿主的端口），Render 等价于 RenderAt(EgressAddr)。
 func TestRenderAtEgressAddr(t *testing.T) {
 	res, err := Import(map[string][]byte{"models.yml": []byte(sampleModels)})
