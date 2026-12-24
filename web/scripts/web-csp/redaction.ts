@@ -386,6 +386,43 @@ export function redactionScenarios(): Scenario[] {
 		for (const op of ops) await op(d);
 		await finish(d);
 	};
+	/** 图片（data URL）解码后的像素摘要，带尺寸。 */
+	const pixels = (page: Page, src: string): Promise<string> =>
+		page.evaluate(async (url) => {
+			const img = new Image();
+			img.src = url;
+			await img.decode();
+			const c = document.createElement("canvas");
+			c.width = img.naturalWidth;
+			c.height = img.naturalHeight;
+			const x = c.getContext("2d");
+			if (!x) throw new Error("no 2d canvas");
+			x.drawImage(img, 0, 0);
+			const sum = await crypto.subtle.digest(
+				"SHA-256",
+				x.getImageData(0, 0, c.width, c.height).data,
+			);
+			return `${c.width}x${c.height} ${[...new Uint8Array(sum)].join()}`;
+		}, src);
+	/** 标注层屏幕上此刻画着的样子。 */
+	const onScreen = async (d: Device) =>
+		pixels(
+			d.page,
+			await canvas(d).evaluate((c) => (c as HTMLCanvasElement).toDataURL()),
+		);
+	/** agent 收到的原图与点「完成」前屏幕上画着的逐像素相同：没有发旧的版本，也没有少一笔。 */
+	const expectAsDrawn = async (d: Device, thread: string, drawn: string) => {
+		const got: string[] = [];
+		for (const b of imagesOf(d, thread))
+			if (b.subarray(1, 4).toString() === "PNG")
+				got.push(
+					await pixels(d.page, `data:image/png;base64,${b.toString("base64")}`),
+				);
+		assert(
+			got.length > 0 && got.every((x) => x === drawn),
+			"agent 收到的图和屏幕上画的不一样",
+		);
+	};
 	const expectReceived = async (d: Device, thread: string, allowed: Seen[]) => {
 		const got = await received(d, thread);
 		assert(
@@ -1157,7 +1194,10 @@ export function redactionScenarios(): Scenario[] {
 
 				// A 裁剪出自己的副本，再给它打码、发出；B 什么都没收到
 				await annotate(a, NAME, crop);
-				await annotate(a, COPY, redact);
+				await open(a, COPY);
+				await redact(a);
+				const drawn = await onScreen(a);
+				await finish(a);
 				await type(a, "first-a");
 				await submit(a);
 				await delivered(a, thread, "first-a");
@@ -1175,6 +1215,7 @@ export function redactionScenarios(): Scenario[] {
 					"后同步的副本没有被拒",
 				);
 				await expectReceived(a, thread, ["redacted"]);
+				await expectAsDrawn(a, thread, drawn);
 
 				// 恢复 B 的这一张：先看大图再确认；只有它能发，原图仍不能
 				const dialog = await review(b, COPY);
