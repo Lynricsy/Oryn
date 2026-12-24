@@ -170,3 +170,30 @@ func TestPausedDeletesAreKept(t *testing.T) {
 	assert.Equal(t, 5, n)
 	assert.Subset(t, f.take(), []string{"DELETE /documents/one", "DELETE /documents/t1", "DELETE /documents/g"})
 }
+
+// 暂停期间改记忆设置、开关项目、重新生成 .env，都不会让会话列进「需重启」（恢复前没有要生效的东西）。
+func TestPausedNeverAsksRestart(t *testing.T) {
+	change := func(e *relayEnv) {
+		ctx := context.Background()
+		cur, err := e.svc.Settings(ctx)
+		require.NoError(t, err)
+		for _, on := range []bool{false, true} {
+			_, err := e.svc.PutProject(ctx, "prj_on", on)
+			require.NoError(t, err)
+			_, err = e.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: on, HindsightURL: cur.HindsightURL})
+			require.NoError(t, err)
+		}
+		_, err = e.svc.GenerateEnvFile(ctx)
+		require.NoError(t, err)
+	}
+	e, _ := newProjectEnv(t)
+	n := 0
+	e.cfg.Restart = func(context.Context, *string) { n++ }
+	e.svc = memory.New(e.cfg)
+	change(e)
+	require.NotZero(t, n, "对照：没有暂停时会列出")
+	e.pause()
+	n = 0
+	change(e)
+	assert.Zero(t, n)
+}

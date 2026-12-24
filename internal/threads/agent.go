@@ -569,7 +569,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	}
 	// 此后到达的 starting / ready 才属于这次 agent.start 的监督器（见 onAgentStatus）；应答表明仍是原监督器时恢复
 	prevSince := t.statusSinceStart
-	t.statusSinceStart, t.exitSkipped, t.exitDropped, t.freshStart = false, false, false, false
+	t.statusSinceStart, t.exitSkipped, t.exitDropped = false, false, false
 	t.mu.Unlock()
 	var res apigen.LinkCtlAgentStartResult
 	if err := ctl.Call(cctx, "agent.start", params, &res); err != nil {
@@ -593,9 +593,6 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		}
 		scancel()
 		return
-	}
-	if t.freshStart {
-		t.bareStart = params.Memory == nil
 	}
 	// M26：协调宿主报回在跑的 agent 实际使用的变体（幂等应答时是已有监督器的那个）
 	t.variant, t.variantKnown = "", true
@@ -815,12 +812,11 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 			t.unsynced = true
 		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
-		t.statusSinceStart, t.freshStart, t.crashed = true, !t.crashed, false
+		t.statusSinceStart = true
 	case "ready":
 		t.statusSinceStart = true
 		s.agentUpLocked(ctx, t)
 	case "exited":
-		t.crashed = p.RestartsLeft != nil && *p.RestartsLeft > 0
 		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
 			endReason, resume = s.onAgentCrashedLocked(t, p, autoResume)
@@ -2008,7 +2004,6 @@ func (s *Service) refreshStateLocked(t *thread) {
 		// 真实应答（不是 gap / 退出时合成的失败）：gap 后重放的交互必然先于它到达
 		s.reconcileGapUILocked(t)
 		s.reconcileAnswersLocked(t)
-		s.markOldMemoryLocked(t, data)
 		rs := t.live.SetState(data)
 		if t.turnFrames == turns { // Core 先算好状态、晚一步才写出：这期间报过换回合的，以那一帧为准，否则刚开始的回合会被清掉、停不了
 			defer s.syncTurnLocked(t, data)

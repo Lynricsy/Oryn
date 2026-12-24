@@ -3973,7 +3973,7 @@
 		"paused": {
 			"title": "Oryn's memory is paused in this version",
 			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are. Only Oryn's own memory is paused; another memory backend you set up in omp yourself keeps working as before.",
-			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has Oryn's memory tools. They are listed at the top of this page once connected; whether to restart them is up to you. The assistant can't search past conversations while memory is paused.",
+			"agents": "Agents that were already running before the update still have the memory tools. They may say something was remembered, but it isn't saved, and nothing is sent out through Oryn's memory service. The tools are gone once the agent's process starts again. The assistant can't search past conversations while memory is paused.",
 			"switch": "Oryn's memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
 			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"To delete when memory returns\" above for how many are waiting.",
 			"forgotten": "Noted {{n}} memories. They will be deleted when memory returns.",
@@ -4146,7 +4146,7 @@
 			"pushFailedHint": "These orbs get the latest config the next time they start or resume; saving again also retries.",
 			"restartTitle_one": "{{count}} session needs a restart to apply changes",
 			"restartTitle_other": "{{count}} sessions need a restart to apply changes",
-			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart; the next message resumes the same session. This restarts every session in the list. You can't pick only some, and it can't be cancelled once you click; busy sessions restart when idle. Background programs they started themselves will be stopped; managed services keep running. Don't click until all of them can be stopped. If a repository configures Hindsight itself, the list may include sessions that don't need a restart.",
+			"restartHint": "Hooks, extension modules, custom tools, SYSTEM.md and similar changes only apply after a restart; the next message resumes the same session. This restarts every session in the list. You can't pick only some, and it can't be cancelled once you click; busy sessions restart when idle. Background programs they started themselves will be stopped; managed services keep running. Don't click until all of them can be stopped.",
 			"scheduledHint": "Restart scheduled and can't be cancelled. Each session restarts once idle and resumes with your next message.",
 			"restart": "Restart these sessions",
 			"details": "Sessions and reasons",

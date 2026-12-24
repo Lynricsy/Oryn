@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,19 +38,6 @@ type fakeMemory struct {
 	mu    sync.Mutex
 	calls []*string
 	err   error
-	// suspended = 主人开着、因这一版暂停
-	suspended bool
-	// own / ownErr 是主人在 omp 配置里自选的记忆后端
-	own    string
-	ownErr error
-}
-
-func (m *fakeMemory) Suspended(context.Context) bool { return m.suspended }
-
-func (m *fakeMemory) OwnBackend(*string) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.own, m.ownErr
 }
 
 func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string) (*apigen.LinkCtlAgentMemory, error) {
@@ -60,9 +46,6 @@ func (m *fakeMemory) AgentMemory(_ context.Context, _ string, projectID *string)
 	m.mu.Unlock()
 	if m.err != nil {
 		return nil, m.err
-	}
-	if m.suspended {
-		return nil, nil
 	}
 	if projectID == nil {
 		return &apigen.LinkCtlAgentMemory{AutoRetain: false}, nil
@@ -245,139 +228,27 @@ func TestMemoryMarkRestart(t *testing.T) {
 	assert.ElementsMatch(t, want, got)
 }
 
-// 记忆暂停后，只有带着 Oryn 记忆启动、还没重启的 agent 标为需重启；只标，不停它，也不拦消息。
-func TestPausedMemoryMarksOldAgent(t *testing.T) {
-	const (
-		oryn  = `{"systemPrompt":["# Memory\\nThis agent has long-term memory."],"dumpTools":[{"name":"read"}]`
-		other = `{"systemPrompt":["This agent has local Mnemopi long-term memory."],"dumpTools":[{"name":"retain"}]`
-	)
-	restarts := 2
-	starting := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusStarting}
-	crash := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusExited, RestartsLeft: &restarts}
-	exited := apigen.LinkCtlAgentStatusParams{Status: apigen.LinkCtlAgentStatusParamsStatusExited}
-	for _, c := range []struct {
-		name, state string
-		notStored   bool // 主人没启用过记忆
-		start       bool // 控制面发出 agent.start
-		before      []apigen.LinkCtlAgentStatusParams
-		during      []apigen.LinkCtlAgentStatusParams // orbd 应答之前报的状态；空 = 已在运行的幂等应答
-		after       []apigen.LinkCtlAgentStatusParams
-		want        bool
-	}{
-		{name: "升级前启动的", state: oryn, want: true},
-		{name: "升级前启动的，那句在系统提示词第二段", state: `{"systemPrompt":["x","# Memory\nThis agent has long-term memory."]`, want: true},
-		{name: "升级前启动的，启动应答是已在运行", state: oryn, start: true, want: true},
-		{name: "升级前启动的，崩溃后由 orbd 拉起", state: oryn, start: true, after: []apigen.LinkCtlAgentStatusParams{crash, starting}, want: true},
-		{name: "升级前启动的，等应答时 orbd 正把它拉起", state: oryn, start: true, before: []apigen.LinkCtlAgentStatusParams{crash}, during: []apigen.LinkCtlAgentStatusParams{starting}, want: true},
-		{name: "新启动的，主人自己配了 Hindsight", state: oryn, start: true, during: []apigen.LinkCtlAgentStatusParams{starting}},
-		{name: "新启动的，崩溃后由 orbd 拉起", state: oryn, start: true, during: []apigen.LinkCtlAgentStatusParams{starting}, after: []apigen.LinkCtlAgentStatusParams{crash, starting}},
-		{name: "新启动的，主人自己配了别的后端，控制面又重启过", state: other},
-		{name: "认不出的不标", state: `{"x":1`},
-		{name: "只有工具说明里有那句，没有系统提示词", state: `{"dumpTools":[{"name":"x","description":"This agent has long-term memory."}]`},
-		{name: "只有工具说明里有那句，系统提示词没有", state: `{"systemPrompt":["x"],"dumpTools":[{"name":"x","description":"This agent has long-term memory."}]`},
-		{name: "没启用过记忆", state: oryn, notStored: true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFixture(t, Config{Memory: &fakeMemory{suspended: !c.notStored}})
-			o := newCtlOrbs(t, f.orbs)
-			th := f.thread(f.orb("ready"), StateIdle)
-			f.s.orbs = &memOrbs{Orbs: o, feats: map[string][]string{th.orbID: {FeatureMemory}}}
-			a := fakeAgent(16)
-			status := func(ps ...apigen.LinkCtlAgentStatusParams) {
-				for _, p := range ps {
-					p.ThreadID = th.id
-					raw, _ := json.Marshal(p)
-					f.s.onAgentStatus(f.ctx, th.orbID, raw)
-				}
-			}
-			status(c.before...)
-			if c.start {
-				o.mu.Lock()
-				o.startHook = func() { status(c.during...) }
-				o.mu.Unlock()
-				f.s.startAgent(f.ctx, th.id)
-				require.Equal(t, "agent.start", o.nextCall(t).method)
-			}
-			status(c.after...)
-			attach(th, a, apigen.AgentStatusReady)
-			f.s.refreshState(th)
-			frames := sent(a)
-			require.NotEmpty(t, frames)
-			_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "照常发出"}, nil)
-			require.NoError(t, err)
-			require.Eventually(t, func() bool { return strings.Contains(strings.Join(sent(a), ""), "照常发出") }, 3*time.Second, time.Millisecond, "不等状态应答")
-			f.respond(th, frames[len(frames)-1], true, c.state+`,"isStreaming":false,"isSettled":true}`)
-			marked := func() bool {
-				for _, n := range f.s.ApplyStatus(f.ctx).Restart {
-					if n.ThreadID == th.id {
-						return slices.Contains(n.Reasons, "memory")
-					}
-				}
-				return false
-			}
-			assert.Equal(t, c.want, marked())
-			o.mu.Lock()
-			for _, call := range o.calls {
-				assert.NotEqual(t, "agent.stop", call.method)
-			}
-			o.mu.Unlock()
-			status(exited)
-			assert.False(t, marked(), "旧进程退出后清掉")
-		})
-	}
-}
-
-// 主人自配的记忆后端也是 Hindsight、控制面又重启过：新启动的与旧的分不清，都不列，点「重启这些会话」也不停它们。
-// 自配别的后端时旧的照常列；配置读不到、认不出时不列；中途改配置，名单跟着变。
-func TestPausedMemoryOwnHindsight(t *testing.T) {
-	mem := &fakeMemory{suspended: true}
-	f := newFixture(t, Config{Memory: mem})
+// 0.4.0 暂停记忆后不辨认升级前启动的 agent：控制面（重）启动后接上仍带着记忆工具的进程，不列为需重启，点「重启这些会话」
+// 一个都不停，消息照常。名单只在内存里，升级后与之后每次重启都是这个状态。
+func TestOldMemoryAgentNotListed(t *testing.T) {
+	f := newFixture(t, Config{Memory: &fakeMemory{}})
 	o := newCtlOrbs(t, f.orbs)
-	mo := &memOrbs{Orbs: o, feats: map[string][]string{}}
-	f.s.orbs = mo
-	ids := []string{}
-	for range 6 {
+	for range 3 {
 		th, a := f.thread(f.orb("ready"), StateIdle), fakeAgent(16)
-		mo.feats[th.orbID] = []string{FeatureMemory}
+		f.s.orbs = o
 		attach(th, a, apigen.AgentStatusReady)
 		f.s.refreshState(th)
-		f.respond(th, sent(a)[0], true, `{"systemPrompt":["This agent has long-term memory."],"isStreaming":false,"isSettled":true}`)
-		ids = append(ids, th.id)
+		f.respond(th, sent(a)[0], true, `{"systemPrompt":["This agent has long-term memory."],"dumpTools":[{"name":"retain"}],"isStreaming":false,"isSettled":true}`)
+		_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: "照常发出"}, nil)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return strings.Contains(strings.Join(sent(a), ""), "照常发出") }, 3*time.Second, time.Millisecond)
 	}
-	slices.Sort(ids)
-	listed := func() []string {
-		out := []string{}
-		for _, n := range f.s.ApplyStatus(f.ctx).Restart {
-			assert.Equal(t, []string{"memory"}, n.Reasons)
-			out = append(out, n.ThreadID)
-		}
-		return out
-	}
-	set := func(own string, err error) {
-		mem.mu.Lock()
-		defer mem.mu.Unlock()
-		mem.own, mem.ownErr = own, err
-	}
-	for _, c := range []struct {
-		own  string
-		err  error
-		want []string
-	}{
-		{"hindsight", nil, []string{}},
-		{"mnemopi", nil, ids},
-		{"", nil, ids},
-		{"以后的新后端", nil, []string{}},
-		{"", errors.New("读不到"), []string{}},
-		{"hindsight", nil, []string{}},
-	} {
-		set(c.own, c.err)
-		assert.Equal(t, c.want, listed(), "%q %v", c.own, c.err)
-	}
-	assert.Empty(t, f.s.RestartSessions(f.ctx), "点了也不安排重启")
+	assert.Empty(t, f.s.ApplyStatus(f.ctx).Restart)
+	assert.Empty(t, f.s.RestartSessions(f.ctx))
 	time.Sleep(50 * time.Millisecond)
 	o.mu.Lock()
-	assert.Empty(t, o.calls, "没有停任何 agent")
-	o.mu.Unlock()
-	set("mnemopi", nil)
-	assert.Equal(t, ids, f.s.RestartSessions(f.ctx), "对照：别的后端照常重启")
+	defer o.mu.Unlock()
+	for _, c := range o.calls {
+		assert.NotEqual(t, "agent.stop", c.method)
+	}
 }
