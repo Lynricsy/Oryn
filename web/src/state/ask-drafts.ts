@@ -199,7 +199,7 @@ export function writtenText(
 		.join("\n\n");
 }
 
-/** 提交的回答：选中的与写下的，多题时各带题干。`masked` 同 `writtenText`。 */
+/** 提交的回答：选中的与写下的，多题时各带题干（与标题相同的不重复）。`masked` 同 `writtenText`。 */
 export function answeredText(
 	draft: AskDraft,
 	{ masked = false }: { masked?: boolean } = {},
@@ -209,7 +209,9 @@ export function answeredText(
 			const text = masked && a.secret && a.text ? "••••••••" : a.text;
 			const answer = [...a.selected, text].filter((x) => x.trim()).join("\n");
 			if (!answer) return [];
-			return [a.label ? `${a.label}\n${answer}` : answer];
+			return [
+				a.label && a.label !== draft.title ? `${a.label}\n${answer}` : answer,
+			];
 		})
 		.join("\n\n");
 }
