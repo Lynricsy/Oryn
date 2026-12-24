@@ -112,16 +112,19 @@ func newStopRig(t *testing.T) *stopRig {
 	omp := coretest.PinnedOmp(t, "../..")
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	r := &stopRig{stack: s, omp: omp, llm: &holdLLM{gates: map[string]chan struct{}{}, seen: map[string]int{}}}
-	srv := httptest.NewServer(r.llm)
+	sc := &scene{}
+	keepScene(t, s, sc, func() string { return r.id })
+	srv := httptest.NewServer(sc.watch(r.llm))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	// 图片不转 WebP，用例才解得开
 	wrap := filepath.Join(t.TempDir(), "omp")
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+
 		"export OMP_NO_WEBP=1\nexec '"+omp+"' \"$@\"\n"), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap) // orbd 在建线程时才启动，此时继承
 	e := &m16Env{stack: s}
+	// apiKey 写环境变量名：不带 Oryn 密钥的本机上游不改写到出站代理（agentcfg.renderModels），omp 从一开始就直连假模型端
 	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
-		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	var created struct {
 		Thread threadView `json:"thread"`
@@ -132,23 +135,33 @@ func newStopRig(t *testing.T) *stopRig {
 	return r
 }
 
-// idle 等线程真正静止：状态先变成 idle，Core 的 session_settled 随后才到。
+// idle 等线程真正静止，并且控制面已经知道：Core 报告静止之后才写出 session_settled，这中间发出的消息会与上一段并成一段活动，
+// 沿用上一段的来源。
 func (r *stopRig) idle() {
 	r.t.Helper()
 	r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.State == "idle" })
 	require.Eventually(r.t, func() bool {
-		ch := make(chan json.RawMessage, 1)
-		if err := r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"get_state"}`), func(b json.RawMessage) { ch <- b }); err != nil {
+		if !r.coreSettled() {
 			return false
 		}
-		var resp struct{ Data struct{ IsSettled bool } }
-		select {
-		case b := <-ch:
-			return json.Unmarshal(b, &resp) == nil && resp.Data.IsSettled
-		case <-time.After(5 * time.Second):
-			return false
-		}
+		settled, err := r.srv.Threads.TurnSettled(context.Background(), r.id)
+		return err == nil && settled
 	}, 30*time.Second, 10*time.Millisecond, "没有静止")
+}
+
+// coreSettled 问 Core 是否静止。应答与事件走同一条流，收到时控制面已经处理完 Core 在它之前写出的帧。
+func (r *stopRig) coreSettled() bool {
+	ch := make(chan json.RawMessage, 1)
+	if err := r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"get_state"}`), func(b json.RawMessage) { ch <- b }); err != nil {
+		return false
+	}
+	var resp struct{ Data struct{ IsSettled bool } }
+	select {
+	case b := <-ch:
+		return json.Unmarshal(b, &resp) == nil && resp.Data.IsSettled
+	case <-time.After(5 * time.Second):
+		return false
+	}
 }
 
 // hold 给出一条会停在半途的正文与它的名字。
@@ -158,11 +171,12 @@ func (r *stopRig) hold() (text, name string) {
 	return "HOLD-" + name, name
 }
 
-// running 等模型端收到带 name 的请求：那条输入已经开始执行。
+// running 等模型端收到带 name 的请求：那条输入已经开始执行；再等控制面处理完它开始执行的帧。
 func (r *stopRig) running(name string) {
 	r.t.Helper()
 	require.Eventually(r.t, func() bool { r.llm.mu.Lock(); defer r.llm.mu.Unlock(); return r.llm.seen[name] > 0 },
 		60*time.Second, time.Millisecond, "%s 没有开始执行", name)
+	r.coreSettled()
 }
 
 // auto 是协调者发的一条消息。
@@ -273,16 +287,20 @@ func TestE2EStopTurnSourceRealOmp(t *testing.T) {
 		r.idle()
 	})
 
-	t.Run("A 控制面重启", func(t *testing.T) {
-		name := r.owner()
-		r.running(name)
-		r.refused(threads.CodeOwnerTurn)
-		r.restart()
-		r.refused(threads.CodeTurnUnknown)
-		name = r.steer(name)
-		r.refused(threads.CodeTurnUnknown)
-		r.finish(name)
-	})
+	// 帧确认之前重启，orbd 会把主人那条输入再送一遍；确认之后（回合已经跑了一阵）重启就看不到是谁开始的了
+	for name, wait := range map[string]time.Duration{"A 控制面重启，输入的帧还没确认": 0, "A 控制面重启，输入的帧已经确认": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			name := r.owner()
+			r.running(name)
+			r.refused(threads.CodeOwnerTurn)
+			time.Sleep(wait)
+			r.restart()
+			r.refused(threads.CodeTurnUnknown)
+			name = r.steer(name)
+			r.refused(threads.CodeTurnUnknown)
+			r.finish(name)
+		})
+	}
 
 	t.Run("B 主人的回合崩溃续跑", func(t *testing.T) {
 		r.running(r.owner())
