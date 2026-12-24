@@ -20,6 +20,17 @@ SELECT * FROM spaces
 WHERE CAST(@include_archived AS BOOLEAN) OR archived_at IS NULL
 ORDER BY name;
 
+-- Every space with its project's name, its coordinator chat's state and its number of unarchived work threads; spaces
+-- without a project, without threads or whose chat was never used are included.
+-- name: ListSpaceOverviews :many
+SELECT s.id, s.name, s.goal, s.project_id, p.name AS project_name, s.thread_id, t.state AS coordinator_state, s.archived_at,
+    (SELECT COUNT(*) FROM threads w WHERE w.space_id = s.id AND w.kind = 'work' AND w.archived_at IS NULL) AS thread_count,
+    (SELECT COUNT(*) FROM threads w WHERE w.space_id = s.id AND w.kind = 'work' AND w.archived_at IS NULL AND w.state = 'working') AS working_count
+FROM spaces s
+JOIN threads t ON t.id = s.thread_id
+LEFT JOIN projects p ON p.id = s.project_id
+ORDER BY s.name;
+
 -- Full write-back (the service reads, merges, writes).
 -- name: UpdateSpace :execrows
 UPDATE spaces SET name = @name, goal = @goal, project_id = @project_id, archived_at = @archived_at,
