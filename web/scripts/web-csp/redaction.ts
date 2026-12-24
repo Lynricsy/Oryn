@@ -447,6 +447,110 @@ export function redactionScenarios(): Scenario[] {
 	};
 	const BOTH = COPY.replace(".png", "-annotated.png");
 
+	/** 三处内容的图放进协调对话的草稿：协调对话走助手文件库。 */
+	const seedLibrary = async (d: Device, thread: string) => {
+		const file = await d.api<{ id: string }>(
+			"POST",
+			`/api/v1/assistant/files?name=${NAME}&threadId=${thread}`,
+			Buffer.from(await drawSpots(d.page), "base64"),
+		);
+		const { rev } = await draft(d, thread);
+		await d.api("PUT", draftUrl(thread), {
+			baseRev: rev,
+			device: "csp-probe",
+			text: "",
+			state: JSON.stringify({
+				attachments: [
+					{ key: `lib-${rev}`, name: NAME, size: 1, libraryFile: file },
+				],
+				tokens: [],
+			}),
+		});
+	};
+	/** A、B 各遮一处，两台的输入框里都标着「先不发送」。返回 B 上标着的张数。 */
+	const heldOnBoth = async (
+		openDevice: () => Promise<Device>,
+		path: string,
+	) => {
+		const a = await openDevice();
+		await a.goto(path);
+		await chip(a, NAME).waitFor();
+		const b = await openDevice();
+		await b.goto(path);
+		await chip(b, NAME).waitFor();
+		await open(b, NAME);
+		await annotate(a, NAME, cover("X"));
+		await chip(a, COPY).first().waitFor();
+		await cover("Y")(b);
+		await finish(b);
+		await until(
+			async () => (await strip(b).getByText(PARTIAL).count()) > 0,
+			"本机的副本没有标出缺了另一次打码",
+		);
+		// 另一台的副本随草稿过来之后再数
+		await b.page.waitForTimeout(1_500);
+		return { a, b, held: await strip(b).locator("li").count() };
+	};
+	const chips = (d: Device) => strip(d).locator("li").count();
+	/** 发文字：没有发出的都留着、说明了，刷新与另一台设备上同样看得到；没送出去时整份还在。 */
+	const keepsUnsent = async (
+		{ a, b, held }: { a: Device; b: Device; held: number },
+		path: string,
+	) => {
+		await b.page.routeWebSocket(/./, (ws) => {
+			const server = ws.connectToServer();
+			ws.onMessage((raw) => {
+				const m = typeof raw === "string" ? JSON.parse(raw) : {};
+				if (m.type === "cmd" && m.frame?.message?.startsWith("lost-"))
+					ws.send(
+						JSON.stringify({
+							type: "res",
+							threadId: m.threadId,
+							id: m.id,
+							response: {
+								type: "response",
+								id: m.id,
+								command: m.frame.type,
+								success: false,
+								error: "probe",
+							},
+						}),
+					);
+				else server.send(raw);
+			});
+		});
+		await b.page.reload();
+		await strip(b).waitFor();
+		await until(async () => (await chips(b)) === held, "刷新后少了图");
+		await type(b, "lost-b");
+		await submit(b);
+		await b.page.getByRole("alert").first().waitFor();
+		assert((await box(b).inputValue()) === "lost-b", "没送出去，文字不见了");
+		assert((await chips(b)) === held, "没送出去，图变了");
+		await box(b).fill("");
+		await type(b, "words-b");
+		await submit(b);
+		const left = b.page.getByRole("status").getByText("没有随消息发送");
+		await left.waitFor();
+		assert((await left.textContent())?.includes(COPY), "没有说明是哪张");
+		await b.page.getByText("words-b").first().waitFor();
+		await until(async () => (await box(b).inputValue()) === "", "文字没有清掉");
+		assert((await chips(b)) === held, "发出文字后，没发出的图少了或多了");
+		await submit(b).catch(() => undefined);
+		await b.page.reload();
+		await strip(b).waitFor();
+		await until(async () => (await chips(b)) === held, "发完刷新后图不对");
+		assert((await box(b).inputValue()) === "", "发出的文字又回来了");
+		await until(
+			async () =>
+				(await chips(a)) === held && (await box(a).inputValue()) === "",
+			"另一台设备上的草稿不对",
+		);
+		await a.goto(path);
+		await strip(a).waitFor();
+		await until(async () => (await chips(a)) === held, "另一台重开后图不对");
+	};
+
 	return [
 		{
 			name: "打码：没存上的草稿刷新后放回，里面的原图仍不可发送",
@@ -520,6 +624,68 @@ export function redactionScenarios(): Scenario[] {
 				for (const id of [x, y])
 					await refused(a, thread, id, "确认一份把别的副本也放行了");
 				await unrelatedStillSends(a, thread);
+			},
+		},
+		{
+			name: "打码：先不发送的图，发文字后留在输入框（线程）",
+			async run(openDevice) {
+				const seed = await openDevice();
+				const thread = await seed.newThread();
+				await seed.goto(`/t/${thread}`);
+				await attachSpots(seed);
+				await synced(seed, thread, [NAME]);
+				const path = `/t/${thread}`;
+				const s = await heldOnBoth(openDevice, path);
+				await keepsUnsent(s, path);
+				await delivered(s.b, thread, "words-b");
+				await expectSpots(s.b, thread, []);
+			},
+		},
+		{
+			name: "打码：先不发送的图，新建线程后留在首页",
+			async run(openDevice) {
+				const seed = await openDevice();
+				await seed.goto("/");
+				await attachSpots(seed);
+				await seed.page.waitForTimeout(1_500); // 草稿存上
+				const { a, b, held } = await heldOnBoth(openDevice, "/");
+				await type(b, "home-b");
+				await submit(b);
+				await b.page.waitForURL(/\/t\//);
+				await b.page.getByText("没有随消息发送").waitFor();
+				for (const d of [b, a]) {
+					await d.goto("/");
+					await strip(d).waitFor();
+					await until(async () => (await chips(d)) === held, "首页的图不对");
+					assert((await box(d).inputValue()) === "", "发出的文字还在首页");
+				}
+				// 不留给后面的场景
+				for (let n = await chips(a); n > 0; n--) {
+					await strip(a).getByRole("button", { name: /^移除/ }).first().click();
+					await until(
+						async () => (await chips(a).catch(() => 0)) < n,
+						"移除不掉",
+					);
+				}
+				await a.page.waitForTimeout(1_000);
+			},
+		},
+		{
+			name: "打码：先不发送的图，发文字后留在输入框（助手与 Space）",
+			async run(openDevice, m) {
+				const seed = await openDevice();
+				const { thread } = await seed.api<{ thread: { id: string } }>(
+					"POST",
+					"/api/v1/assistant/conversations",
+					{ prompt: "probe" },
+				);
+				for (const id of [thread.id, m.space]) {
+					await seedLibrary(seed, id);
+					await keepsUnsent(
+						await heldOnBoth(openDevice, `/t/${id}`),
+						`/t/${id}`,
+					);
+				}
 			},
 		},
 		{
