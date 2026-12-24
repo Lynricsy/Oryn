@@ -3551,7 +3551,7 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off stops it from writing or recalling memory, and nothing it already stored is sent out; queued tasks are kept. Other projects are unaffected. A request already on its way can't be recalled, and running agents drop memory after a restart. When you turn it back on, work resumes within about 15 minutes.",
+			"hint": "Turning a project off stops it from writing or recalling memory, and nothing it already stored is sent out; queued tasks are kept. Other projects are unaffected. A request already on its way can't be recalled, and running agents drop memory after a restart. When you turn it back on, work resumes within about 15 minutes, and a thread used while it was off is stored in full, including that period, once it gets a new message.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
