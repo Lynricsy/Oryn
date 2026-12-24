@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
@@ -82,7 +83,7 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 	}
 	for _, e := range ents {
 		dir := filepath.Join(home, "workspace", e.Name())
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		if hasGit(dir) {
 			queue = append(queue, item{dir: dir})
 		}
 	}
@@ -141,7 +142,7 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 		out = append(out, sealKeepRepo(repo))
 		for _, n := range nested {
 			dir := filepath.Join(loc.top, filepath.FromSlash(n.path))
-			if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			if hasGit(dir) {
 				queue = append(queue, item{dir: dir, sub: n.module})
 			}
 		}
@@ -149,7 +150,13 @@ func (r *Runtime) keepRepos(ctx context.Context) ([]apigen.OrbKeepRepo, error) {
 	return out, nil
 }
 
-// repoAbove 是 dir 自己或它在家目录之内的上级里最近的、有 .git 的目录；看不了的也算有。
+// hasGit 报告目录里有没有 .git；没有权限看的也算有，由后面的步骤报出来。
+func hasGit(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".git"))
+	return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR)
+}
+
+// repoAbove 是 dir 自己或它在家目录之内的上级里最近的、有 .git 的目录。
 func repoAbove(home, dir string) string {
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -159,7 +166,7 @@ func repoAbove(home, dir string) string {
 		if rel, err := filepath.Rel(home, d); err != nil || !filepath.IsLocal(rel) {
 			return ""
 		}
-		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		if hasGit(d) {
 			return d
 		}
 	}

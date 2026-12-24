@@ -2626,6 +2626,9 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"agent_working": "这个环境里有 agent 正在干活，等它停下再放回。",
+		"keep_files_changed": "没有放回：放的时候文件正被修改，那些改动原样留着。稍后再试。",
+		"kept_content_missing": "这个文件存过，但服务器上的内容丢失或损坏了，打不开。",
 		"copy_unreadable": "这份留底解不开了：服务器的主密钥丢了或换过。",
 		"copy_not_maskable": "这份内容没法遮住密钥，只能下载原文。",
 		"secrets_unavailable": "暂时读不到密钥库，没法遮住密钥，稍后再试。",
@@ -12375,12 +12378,14 @@
 			"collision": "放回会盖掉新环境里没有跟踪的文件，没有动它们。"
 		},
 		"fail": {
+			"keep_files_changed": "没有放回：放的时候文件正被修改，那些改动原样留着。稍后再试。",
 			"keep_base_missing": "放不回去：它依赖的提交在远端已经取不到。",
 			"kept_content_missing": "放不回去：存过的内容在 Oryn 服务器上找不到了。",
 			"orb_unavailable": "没能放回：环境没有连上。",
 			"orbd_outdated": "没能放回：环境的镜像太旧。",
-			"failed": "没能放回，或只放回了一部分。重试会接着做完。"
+			"failed": "没能放回，或只放回了一部分。重试时，工作区没有别的改动就接着做完，有的话不动它，由你选。"
 		},
+		"fromGone": "环境里已经没有这个仓库",
 		"fromCurrent": "现在的环境",
 		"fromOld": "来自原来的环境",
 		"savedAt": "{{time}} 保存",

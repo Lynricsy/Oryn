@@ -41,6 +41,9 @@ const (
 // ErrNotRestorable 表示这一份就来自线程现在的环境，没有可放回的地方。
 var ErrNotRestorable = errors.New("keep: this copy comes from the environment the thread is using")
 
+// ErrBusy 表示环境里有 agent 在干活，这时放回会和它抢同一批文件。
+var ErrBusy = errors.New("keep: an agent is working in this environment")
+
 // errKeepingOff 表示取的途中主人关掉了开关：这一轮不登记。errRepoChanged 表示上一份途中被主人删掉，增量没了底本。
 var (
 	errKeepingOff  = errors.New("keep: keeping unpushed code was turned off")
@@ -131,14 +134,24 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 	if err != nil {
 		return err
 	}
-	have := map[string]db.KeptRepo{}
+	have, gone := map[string]db.KeptRepo{}, map[string]db.KeptRepo{}
 	for _, r := range rows {
-		have[r.Path] = r
+		if r.GoneAt == nil {
+			have[r.Path] = r
+		} else {
+			gone[r.Path+"\x00"+r.Tag] = r
+		}
 	}
 	changed := false
 	var failed error
 	for _, k := range list.Repos {
 		old, ok := have[k.Path]
+		if back, was := gone[k.Path+"\x00"+k.Tag]; !ok && was { // 只是一时没看到
+			if err := s.st.Q.SetKeptRepoGone(ctx, db.SetKeptRepoGoneParams{ID: back.ID}); err != nil {
+				return err
+			}
+			old, ok, changed = back, true, true
+		}
 		delete(have, k.Path)
 		var err error
 		switch {
@@ -172,8 +185,8 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 		}
 	}
 	if failed == nil {
-		for _, r := range have { // 仓库已经不在
-			if err := s.st.Q.DeleteKeptRepo(ctx, r.ID); err != nil {
+		for _, r := range have { // 环境里没有这个仓库了：可能是误删的，留着由主人决定
+			if err := s.st.Q.SetKeptRepoGone(ctx, db.SetKeptRepoGoneParams{ID: r.ID, GoneAt: new(s.cfg.Now().UnixMilli())}); err != nil {
 				return err
 			}
 			changed = true
@@ -487,6 +500,11 @@ func (s *Service) repoMeta(r db.KeptRepo) (k keptMeta, err error) {
 	return k, json.Unmarshal(raw, &k)
 }
 
+// live 报告一份是不是跟着线程现在的环境走的：每轮更新，没有可放回的地方。
+func (s *Service) live(th db.Thread, r db.KeptRepo) bool {
+	return th.OrbID != nil && r.OrbID == *th.OrbID && r.GoneAt == nil
+}
+
 // Code 是线程没推送的代码：现在这台环境的，与换到新环境时留下的。
 func (s *Service) Code(ctx context.Context, th db.Thread) (apigen.KeptCode, error) {
 	out := apigen.KeptCode{Enabled: true, Repos: []apigen.KeptCodeRepo{}}
@@ -504,10 +522,16 @@ func (s *Service) Code(ctx context.Context, th db.Thread) (apigen.KeptCode, erro
 	}
 	for _, r := range rows {
 		k, err := s.repoMeta(r)
-		if err != nil {
+		damaged := lost(err)
+		if damaged { // 一份解不开不挡住其它的
+			k.Repo = apigen.OrbKeepRepo{Path: r.Path, Commits: []apigen.KeptCommit{}, Changes: []apigen.KeptChange{}, Skipped: []apigen.KeptSkip{}, Refs: []apigen.KeptRef{}, Bases: []string{}, Lfs: []apigen.KeptLfs{}}
+		} else if err != nil {
 			return out, err
 		}
-		v := apigen.KeptCodeRepo{ID: r.ID, Current: th.OrbID != nil && r.OrbID == *th.OrbID, SavedAt: apigen.TimestampMs(r.SavedAt), Repo: k.Repo, Turn: k.Turn}
+		v := apigen.KeptCodeRepo{ID: r.ID, Current: s.live(th, r), SavedAt: apigen.TimestampMs(r.SavedAt), Repo: k.Repo, Turn: k.Turn}
+		if r.GoneAt != nil {
+			v.Gone = new(true)
+		}
 		packs, err := q.ListKeptRepoPacks(ctx, r.ID)
 		if err != nil {
 			return out, err
@@ -517,15 +541,16 @@ func (s *Service) Code(ctx context.Context, th db.Thread) (apigen.KeptCode, erro
 		}
 		if gone, err := s.packsGone(packs); err != nil {
 			return out, err
-		} else if gone {
-			v.Missing = &gone
+		} else if gone || damaged {
+			v.Missing = new(true)
 		}
 		if r.Result != nil && !v.Current {
 			res, err := s.result(r)
-			if err != nil {
+			if err == nil {
+				v.Result = &res
+			} else if !lost(err) {
 				return out, err
 			}
-			v.Result = &res
 		}
 		out.Repos = append(out.Repos, v)
 	}
@@ -593,11 +618,22 @@ func (s *Service) RestoreCode(ctx context.Context, th db.Thread, id string, mode
 	if err != nil {
 		return res, "", err
 	}
-	if th.OrbID == nil || r.OrbID == *th.OrbID {
+	if th.OrbID == nil || s.live(th, r) {
 		return res, "", ErrNotRestorable
 	}
-	k, err := s.repoMeta(r)
+	ths, err := s.st.Reader().ListThreadsByOrb(ctx, th.OrbID)
 	if err != nil {
+		return res, "", err
+	}
+	for _, t := range ths { // 环境里任何一个 agent 在干活都不放：它可能正读写同一批文件
+		if t.State != threads.StateIdle && t.State != threads.StateError {
+			return res, "", ErrBusy
+		}
+	}
+	k, err := s.repoMeta(r)
+	if lost(err) {
+		return res, "", ErrMissing
+	} else if err != nil {
 		return res, "", err
 	}
 	res, first, err := s.restore(ctx, r, k, *th.OrbID, mode)
@@ -637,7 +673,10 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID 
 	if kept.State == apigen.KeptRestoreResultStateRestored {
 		to = &orbID
 	}
-	n, derr := s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed})
+	n, derr := s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, OrbID: &orbID, RestoredTo: to, Result: sealed})
+	if to != nil {
+		s.code.mark(orbID) // 尽早给新环境存一份，不等下一轮
+	}
 	return res, to != nil && n > 0, errors.Join(err, derr)
 }
 
@@ -679,9 +718,18 @@ func (s *Service) sendRestore(ctx context.Context, r db.KeptRepo, k apigen.OrbKe
 	defer cancel()
 	pr, pw := io.Pipe()
 	defer pr.Close()
-	go func() { pw.CloseWithError(s.writeRestore(ctx, pw, r.ID, k, mode, packs)) }()
+	werr := make(chan error, 1)
+	go func() {
+		err := s.writeRestore(ctx, pw, r.ID, k, mode, packs)
+		werr <- err
+		pw.CloseWithError(err)
+	}()
 	resp, err := s.o.KeepRepos(ctx, orbID, http.MethodPost, "/keep/repos/restore", pr)
 	if err != nil {
+		_ = pr.Close()
+		if lost(<-werr) { // 送到一半发现存的那份坏了
+			return res, ErrMissing
+		}
 		return res, err
 	}
 	defer resp.Body.Close()
@@ -738,12 +786,20 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 	var b strings.Builder
 	b.WriteString("Oryn kept a copy of the code that was not pushed. What happened to it here:")
 	for _, r := range rows {
+		if r.GoneAt != nil {
+			fmt.Fprintf(&b, "\n- %q: was already removed from the previous environment, so it was not put back. The user can put it back from the thread page.", "~/"+r.Path)
+			continue
+		}
 		k, err := s.repoMeta(r)
-		if err != nil {
+		if lost(err) {
+			slog.Warn("keep: 没推送代码的说明解不开", "repo", r.ID, "err", err)
+			fmt.Fprintf(&b, "\n- %q: the saved copy is damaged and could NOT be put back.", "~/"+r.Path)
+			continue
+		} else if err != nil {
 			return "", err
 		}
 		if k.Repo.Problem != nil {
-			fmt.Fprintf(&b, "\n- ~/%s: not a git repository, so its files were not kept.", k.Repo.Path)
+			fmt.Fprintf(&b, "\n- %q: not a git repository, so its files were not kept.", "~/"+k.Repo.Path)
 			continue
 		}
 		res, _, err := s.restore(ctx, r, k, to, apigen.KeptRestoreModeAuto)
@@ -752,7 +808,7 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 		}
 		if err != nil {
 			slog.Warn("keep: 没能把没推送的代码放回新环境，主人可以再试", "orb", to, "repo", r.ID, "err", err)
-			fmt.Fprintf(&b, "\n- ~/%s: could NOT be put back, or only partly. Do not assume the changes are here. The user can try again from the thread page.", k.Repo.Path)
+			fmt.Fprintf(&b, "\n- %q: could NOT be put back, or only partly. Do not assume the changes are here. The user can try again from the thread page.", "~/"+k.Repo.Path)
 			continue
 		}
 		b.WriteString("\n- " + describe(r, k, res))
@@ -763,6 +819,8 @@ func (s *Service) CarryCode(ctx context.Context, from, to string) (string, error
 	return b.String(), nil
 }
 
+// 说明里的路径、分支与文件名都来自仓库，一律加引号转义：git 允许文件名带换行，不能让它在 [Oryn] 说明里另起一行。
+
 // noteFiles 是写给 agent 的说明里至多列几个文件；全部的它自己用 git 看得到。
 const noteFiles = 30
 
@@ -770,7 +828,7 @@ func names[T any](list []T, total int, name func(T) string) string {
 	n := min(len(list), noteFiles)
 	out := make([]string, 0, n)
 	for _, f := range list[:n] {
-		out = append(out, name(f))
+		out = append(out, strconv.Quote(name(f)))
 	}
 	s := strings.Join(out, ", ")
 	if total > n {
@@ -792,19 +850,19 @@ func describe(r db.KeptRepo, m keptMeta, res apigen.KeptRestoreResult) string {
 			apigen.Dirty: "the working tree here already has changes", apigen.RemoteAhead: "the remote branch has new commits",
 			apigen.Diverged: "both sides have new commits", apigen.Collision: "it would overwrite ignored files here",
 		}[*res.Reason]
-		fmt.Fprintf(&b, "~/%s: NOT put back because %s. The copy (%s) is available as the refs refs/oryn/kept/%s/head and refs/oryn/kept/%s/snapshot; the user decides what to do with it.", k.Path, why, what, r.ID, r.ID)
+		fmt.Fprintf(&b, "%q: NOT put back because %s. The copy (%s) is available as the refs refs/oryn/kept/%s/head and refs/oryn/kept/%s/snapshot; the user decides what to do with it.", "~/"+k.Path, why, what, r.ID, r.ID)
 		return b.String()
 	}
-	fmt.Fprintf(&b, "~/%s: put back %s", k.Path, what)
+	fmt.Fprintf(&b, "%q: put back %s", "~/"+k.Path, what)
 	if res.Branch != nil {
-		fmt.Fprintf(&b, ", on branch %s", *res.Branch)
+		fmt.Fprintf(&b, ", on branch %q", *res.Branch)
 	}
 	b.WriteString(".")
 	if len(res.Changes) > 0 {
 		b.WriteString(" Files: " + names(res.Changes, max(derefN(res.ChangeCount), len(res.Changes)), func(c apigen.KeptChange) string { return c.Path }) + ".")
 	}
 	if len(res.Created) > 0 {
-		fmt.Fprintf(&b, " Also created: %s.", strings.Join(res.Created, ", "))
+		b.WriteString(" Also created: " + names(res.Created, len(res.Created), func(s string) string { return s }) + ".")
 	}
 	if k.Operation != nil {
 		fmt.Fprintf(&b, " A %s was in progress; its files are back but the %s itself is not.", *k.Operation, *k.Operation)
@@ -818,6 +876,13 @@ func describe(r db.KeptRepo, m keptMeta, res apigen.KeptRestoreResult) string {
 func derefN(p *int) int {
 	if p == nil {
 		return 0
+	}
+	return *p
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
 	}
 	return *p
 }

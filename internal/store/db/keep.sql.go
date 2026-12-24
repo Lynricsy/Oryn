@@ -115,7 +115,7 @@ func (q *Queries) DeleteKeptRepoPack(ctx context.Context, arg DeleteKeptRepoPack
 }
 
 const findKeptFile = `-- name: FindKeptFile :one
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE sha256 = ?1 AND size = ?2 AND broken IS NULL LIMIT 1
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE sha256 = ?1 AND size = ?2 AND NOT broken LIMIT 1
 `
 
 type FindKeptFileParams struct {
@@ -135,6 +135,7 @@ func (q *Queries) FindKeptFile(ctx context.Context, arg FindKeptFileParams) (Kep
 		&i.Sha256,
 		&i.UpdatedAt,
 		&i.Broken,
+		&i.NotRestored,
 	)
 	return i, err
 }
@@ -162,7 +163,7 @@ func (q *Queries) GetKeptCodePending(ctx context.Context, orbID string) (KeptCod
 }
 
 const getKeptFile = `-- name: GetKeptFile :one
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE thread_id = ?1 AND path = ?2
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE thread_id = ?1 AND path = ?2
 `
 
 type GetKeptFileParams struct {
@@ -181,6 +182,7 @@ func (q *Queries) GetKeptFile(ctx context.Context, arg GetKeptFileParams) (KeptF
 		&i.Sha256,
 		&i.UpdatedAt,
 		&i.Broken,
+		&i.NotRestored,
 	)
 	return i, err
 }
@@ -197,7 +199,7 @@ func (q *Queries) GetKeptPending(ctx context.Context, threadID string) (KeptPend
 }
 
 const getKeptRepo = `-- name: GetKeptRepo :one
-SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result FROM kept_repos WHERE id = ?1
+SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result, gone_at FROM kept_repos WHERE id = ?1
 `
 
 func (q *Queries) GetKeptRepo(ctx context.Context, id string) (KeptRepo, error) {
@@ -212,6 +214,7 @@ func (q *Queries) GetKeptRepo(ctx context.Context, id string) (KeptRepo, error) 
 		&i.SavedAt,
 		&i.RestoredTo,
 		&i.Result,
+		&i.GoneAt,
 	)
 	return i, err
 }
@@ -266,7 +269,7 @@ func (q *Queries) LastUserMessage(ctx context.Context, threadID string) (LastUse
 }
 
 const listBrokenKeptFiles = `-- name: ListBrokenKeptFiles :many
-SELECT path FROM kept_files WHERE thread_id = ?1 AND broken IS NOT NULL
+SELECT path FROM kept_files WHERE thread_id = ?1 AND broken
 `
 
 func (q *Queries) ListBrokenKeptFiles(ctx context.Context, threadID string) ([]string, error) {
@@ -393,7 +396,7 @@ func (q *Queries) ListKeptFileParts(ctx context.Context, arg ListKeptFilePartsPa
 }
 
 const listKeptFiles = `-- name: ListKeptFiles :many
-SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken FROM kept_files WHERE thread_id = ?1 ORDER BY path
+SELECT thread_id, path, size, mtime_ms, sha256, updated_at, broken, not_restored FROM kept_files WHERE thread_id = ?1 ORDER BY path
 `
 
 func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFile, error) {
@@ -413,6 +416,7 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 			&i.Sha256,
 			&i.UpdatedAt,
 			&i.Broken,
+			&i.NotRestored,
 		); err != nil {
 			return nil, err
 		}
@@ -470,7 +474,7 @@ func (q *Queries) ListKeptRepoPacks(ctx context.Context, repoID string) ([]ListK
 }
 
 const listKeptRepos = `-- name: ListKeptRepos :many
-SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result FROM kept_repos WHERE orb_id = ?1 ORDER BY path
+SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result, gone_at FROM kept_repos WHERE orb_id = ?1 ORDER BY path
 `
 
 // Unpushed code, one row per repository of an orb.
@@ -492,6 +496,7 @@ func (q *Queries) ListKeptRepos(ctx context.Context, orbID string) ([]KeptRepo, 
 			&i.SavedAt,
 			&i.RestoredTo,
 			&i.Result,
+			&i.GoneAt,
 		); err != nil {
 			return nil, err
 		}
@@ -540,7 +545,7 @@ func (q *Queries) ListProjectKeptRepos(ctx context.Context, projectID *string) (
 }
 
 const listThreadKeptRepos = `-- name: ListThreadKeptRepos :many
-SELECT r.id, r.orb_id, r.path, r.tag, r.meta, r.saved_at, r.restored_to, r.result FROM kept_repos AS r JOIN threads AS t ON t.id = ?1
+SELECT r.id, r.orb_id, r.path, r.tag, r.meta, r.saved_at, r.restored_to, r.result, r.gone_at FROM kept_repos AS r JOIN threads AS t ON t.id = ?1
 WHERE r.orb_id = t.orb_id OR r.orb_id IN (
     SELECT o.from_orb_id FROM swap_ops AS o JOIN swap_op_threads AS st ON st.op_id = o.id
     WHERE st.thread_id = ?1 AND o.kind = 'renew' AND o.stage = 'done')
@@ -566,6 +571,7 @@ func (q *Queries) ListThreadKeptRepos(ctx context.Context, threadID string) ([]K
 			&i.SavedAt,
 			&i.RestoredTo,
 			&i.Result,
+			&i.GoneAt,
 		); err != nil {
 			return nil, err
 		}
@@ -617,10 +623,10 @@ UPDATE kept_files SET broken = ?1 WHERE thread_id = ?2 AND path = ?3 AND sha256 
 `
 
 type SetKeptFileBrokenParams struct {
-	Broken   *string `json:"broken"`
-	ThreadID string  `json:"threadId"`
-	Path     string  `json:"path"`
-	Sha256   string  `json:"sha256"`
+	Broken   bool   `json:"broken"`
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	Sha256   string `json:"sha256"`
 }
 
 func (q *Queries) SetKeptFileBroken(ctx context.Context, arg SetKeptFileBrokenParams) error {
@@ -630,6 +636,21 @@ func (q *Queries) SetKeptFileBroken(ctx context.Context, arg SetKeptFileBrokenPa
 		arg.Path,
 		arg.Sha256,
 	)
+	return err
+}
+
+const setKeptFileNotRestored = `-- name: SetKeptFileNotRestored :exec
+UPDATE kept_files SET not_restored = TRUE WHERE thread_id = ?1 AND path = ?2 AND sha256 = ?3
+`
+
+type SetKeptFileNotRestoredParams struct {
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	Sha256   string `json:"sha256"`
+}
+
+func (q *Queries) SetKeptFileNotRestored(ctx context.Context, arg SetKeptFileNotRestoredParams) error {
+	_, err := q.db.ExecContext(ctx, setKeptFileNotRestored, arg.ThreadID, arg.Path, arg.Sha256)
 	return err
 }
 
@@ -649,20 +670,42 @@ func (q *Queries) SetKeptPending(ctx context.Context, arg SetKeptPendingParams) 
 	return err
 }
 
+const setKeptRepoGone = `-- name: SetKeptRepoGone :exec
+UPDATE kept_repos SET gone_at = ?1 WHERE id = ?2
+`
+
+type SetKeptRepoGoneParams struct {
+	GoneAt *int64 `json:"goneAt"`
+	ID     string `json:"id"`
+}
+
+// A repository that is no longer in its orb: the copy stays until the owner deletes it.
+func (q *Queries) SetKeptRepoGone(ctx context.Context, arg SetKeptRepoGoneParams) error {
+	_, err := q.db.ExecContext(ctx, setKeptRepoGone, arg.GoneAt, arg.ID)
+	return err
+}
+
 const setKeptRepoRestored = `-- name: SetKeptRepoRestored :execrows
 UPDATE kept_repos SET restored_to = ?1, result = ?2
-WHERE id = ?3 AND (?1 IS NULL OR restored_to IS NOT ?1)
+WHERE id = ?3 AND restored_to IS NOT ?4
 `
 
 type SetKeptRepoRestoredParams struct {
 	RestoredTo *string `json:"restoredTo"`
 	Result     []byte  `json:"result"`
 	ID         string  `json:"id"`
+	OrbID      *string `json:"orbId"`
 }
 
-// Changes no row when the code was already recorded as back in that orb: of two concurrent requests one is the first.
+// Changes no row when the code was already recorded as back in @orb_id: of two concurrent requests one is the first, and a
+// late failure does not replace a success.
 func (q *Queries) SetKeptRepoRestored(ctx context.Context, arg SetKeptRepoRestoredParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setKeptRepoRestored, arg.RestoredTo, arg.Result, arg.ID)
+	result, err := q.db.ExecContext(ctx, setKeptRepoRestored,
+		arg.RestoredTo,
+		arg.Result,
+		arg.ID,
+		arg.OrbID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -720,7 +763,7 @@ func (q *Queries) SweepKeptRepos(ctx context.Context) error {
 const upsertKeptFile = `-- name: UpsertKeptFile :exec
 INSERT INTO kept_files (thread_id, path, size, mtime_ms, sha256, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = NULL
+ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = FALSE, not_restored = FALSE
 `
 
 type UpsertKeptFileParams struct {
@@ -746,7 +789,7 @@ func (q *Queries) UpsertKeptFile(ctx context.Context, arg UpsertKeptFileParams) 
 
 const upsertKeptRepo = `-- name: UpsertKeptRepo :exec
 INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT (orb_id, path) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL
+ON CONFLICT (id) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL
 `
 
 type UpsertKeptRepoParams struct {

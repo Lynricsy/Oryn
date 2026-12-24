@@ -158,7 +158,12 @@ func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
 		}
 	}
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids, note)) }()
+	// 较早的 orbd 遇到不认识的条目会拒绝整个写回：没能写回的文件与代码的说明只写给认识它们的
+	listSkipped := s.orbs.HasFeature(to, orbs.FeatureSessionFiles)
+	if !s.orbs.HasFeature(to, orbs.FeatureKeepRepos) {
+		note = ""
+	}
+	go func() { pw.CloseWithError(s.writeSessions(ctx, pw, tids, listSkipped, note)) }()
 	res, err := s.orbs.RestoreSessions(ctx, to, pr)
 	_ = pr.Close()
 	if err != nil {
@@ -206,7 +211,7 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 }
 
 // writeSessions 把各线程入库的会话文件与留存的附属文件写成 tar；附属文件保留修改时间，放回去之后不会被当成变过再存一遍。
-func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string, note string) error {
+func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string, listSkipped bool, note string) error {
 	tw := tar.NewWriter(w)
 	if note != "" {
 		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: orbs.RenewNoteEntry, Mode: 0o600, Size: int64(len(note))}); err != nil {
@@ -241,7 +246,7 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string,
 			if err != nil {
 				return err
 			}
-			if len(skipped) > 0 {
+			if listSkipped && len(skipped) > 0 {
 				list, err := json.Marshal(skipped)
 				if err != nil {
 					return err

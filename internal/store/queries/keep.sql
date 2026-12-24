@@ -19,10 +19,13 @@ SELECT * FROM kept_files WHERE thread_id = @thread_id AND path = @path;
 -- name: UpsertKeptFile :exec
 INSERT INTO kept_files (thread_id, path, size, mtime_ms, sha256, updated_at)
 VALUES (@thread_id, @path, @size, @mtime_ms, @sha256, @updated_at)
-ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = NULL;
+ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at, broken = FALSE, not_restored = FALSE;
 
 -- name: SetKeptFileBroken :exec
 UPDATE kept_files SET broken = @broken WHERE thread_id = @thread_id AND path = @path AND sha256 = @sha256;
+
+-- name: SetKeptFileNotRestored :exec
+UPDATE kept_files SET not_restored = TRUE WHERE thread_id = @thread_id AND path = @path AND sha256 = @sha256;
 
 -- name: NextKeptFilePart :one
 SELECT CAST(COALESCE(MAX(n) + 1, 0) AS INTEGER) FROM kept_file_parts WHERE thread_id = @thread_id AND path = @path;
@@ -42,7 +45,7 @@ WHERE p.thread_id = @thread_id AND p.path = @path ORDER BY p.n;
 
 -- Kept content with the same bytes (a forked session folder, a renamed file): linked instead of stored again.
 -- name: FindKeptFile :one
-SELECT * FROM kept_files WHERE sha256 = @sha256 AND size = @size AND broken IS NULL LIMIT 1;
+SELECT * FROM kept_files WHERE sha256 = @sha256 AND size = @size AND NOT broken LIMIT 1;
 
 -- Parts whose sealed content is a file under data_dir/kept.
 -- name: ListKeptFileBlobsOnDisk :many
@@ -50,7 +53,7 @@ SELECT p.path, p.blob_id FROM kept_file_parts AS p JOIN kept_blobs AS b ON b.id 
 WHERE p.thread_id = @thread_id AND b.sealed IS NULL;
 
 -- name: ListBrokenKeptFiles :many
-SELECT path FROM kept_files WHERE thread_id = @thread_id AND broken IS NOT NULL;
+SELECT path FROM kept_files WHERE thread_id = @thread_id AND broken;
 
 -- name: DeleteKeptFile :exec
 DELETE FROM kept_files WHERE thread_id = @thread_id AND path = @path;
@@ -86,12 +89,17 @@ ORDER BY r.saved_at DESC, r.path;
 
 -- name: UpsertKeptRepo :exec
 INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) VALUES (@id, @orb_id, @path, @tag, @meta, @saved_at)
-ON CONFLICT (orb_id, path) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL;
+ON CONFLICT (id) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL;
 
--- Changes no row when the code was already recorded as back in that orb: of two concurrent requests one is the first.
+-- A repository that is no longer in its orb: the copy stays until the owner deletes it.
+-- name: SetKeptRepoGone :exec
+UPDATE kept_repos SET gone_at = @gone_at WHERE id = @id;
+
+-- Changes no row when the code was already recorded as back in @orb_id: of two concurrent requests one is the first, and a
+-- late failure does not replace a success.
 -- name: SetKeptRepoRestored :execrows
 UPDATE kept_repos SET restored_to = @restored_to, result = @result
-WHERE id = @id AND (@restored_to IS NULL OR restored_to IS NOT @restored_to);
+WHERE id = @id AND restored_to IS NOT @orb_id;
 
 -- name: DeleteKeptRepo :exec
 DELETE FROM kept_repos WHERE id = @id;

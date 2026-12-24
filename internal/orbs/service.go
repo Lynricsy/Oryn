@@ -305,6 +305,8 @@ type Service struct {
 	bg sync.WaitGroup
 
 	// 测试钩子（生产为 nil）：hookWakeDeferred 在 Wake 读到 freezing / stopping 之后、登记延迟唤醒之前调用；
+	// hookLinkDown 见 HookLinkDown。
+	hookLinkDown atomic.Pointer[func(orbID string)]
 	// hookLinkPublished 在新 link 发布到 links 之后、开始处理其 ctl 消息之前调用；hookHelloStart 在 onHello
 	// 开头（portal.configure 之前）调用；hookAwaitPrepared 在 runPhase 发现 link 尚未准备完成、开始等待时调用；
 	// hookTouchWrite 在 TouchUserCoalesced 登记在途写入之后、写库之前调用；hookTouchWait 在调用方开始等
@@ -448,6 +450,15 @@ func (s *Service) emit(ev Event) {
 // emitInfo 发出非状态事件（link_up / link_down / setup），Seq 取该 orb 当前已提交的最大事件序号。
 func (s *Service) emitInfo(ctx context.Context, kind string, orb db.Orb) {
 	s.emitLink(ctx, kind, orb, 0)
+}
+
+// HookLinkDown 仅供测试：fn 在 link 已从 links 撤下、发出 EventLinkDown 之前调用，可以在里面等新连接先接上；nil = 不用。
+func (s *Service) HookLinkDown(fn func(orbID string)) {
+	if fn == nil {
+		s.hookLinkDown.Store(nil)
+		return
+	}
+	s.hookLinkDown.Store(&fn)
 }
 
 func (s *Service) emitLink(ctx context.Context, kind string, orb db.Orb, link uint64) {

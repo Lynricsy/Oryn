@@ -22746,8 +22746,10 @@ export interface components {
             savedAt: components["schemas"]["TimestampMs"];
             /** Format: int64 */
             bytes: number;
-            /** @description 登记还在、内容文件不在了，放不回去；没有时省略 */
+            /** @description 登记还在、内容不在了或损坏，放不回去；没有时省略 */
             missing?: boolean;
+            /** @description 环境里已经没有这个仓库（可能是误删），这一份留到主人删除，也可以放回现在的环境；没有时省略 */
+            gone?: boolean;
             turn?: components["schemas"]["KeptTurn"];
             repo: components["schemas"]["OrbKeepRepo"];
             result?: components["schemas"]["KeptRestoreResult"];

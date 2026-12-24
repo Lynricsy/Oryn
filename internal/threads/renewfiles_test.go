@@ -37,13 +37,27 @@ func TestWriteSessionsKeepsTranscripts(t *testing.T) {
 	_, err := f.st.DB.ExecContext(f.ctx, `INSERT INTO entries (thread_id, seq, file, entry_id, type, payload) VALUES (?, 1, 'a/sub.jsonl', 'e1', 'message', '{"id":"e1"}')`, th.id)
 	require.NoError(t, err)
 	f.s.SetSessionFiles(savedFiles{files: map[string]string{"a/sub.jsonl": "stale", "a/local/n.md": "note"}, skipped: []string{"a/local/x.md"}})
-	var out bytes.Buffer
-	require.NoError(t, f.s.writeSessions(f.ctx, &out, []string{th.id}, ""))
+	for _, listSkipped := range []bool{true, false} { // 较早的 orbd 遇到不认识的条目会拒绝整个写回
+		var out bytes.Buffer
+		require.NoError(t, f.s.writeSessions(f.ctx, &out, []string{th.id}, listSkipped, ""))
+		want := map[string]string{
+			th.id + "/a/sub.jsonl":  "{\"id\":\"e1\"}\n",
+			th.id + "/a/local/n.md": "note",
+		}
+		if listSkipped {
+			want[".skipped/"+th.id] = `["a/local/x.md"]`
+		}
+		assert.Equal(t, want, tarFiles(t, &out))
+	}
+}
+
+func tarFiles(t *testing.T, r io.Reader) map[string]string {
+	t.Helper()
 	got := map[string]string{}
-	for tr := tar.NewReader(&out); ; {
+	for tr := tar.NewReader(r); ; {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			break
+			return got
 		}
 		require.NoError(t, err)
 		b, err := io.ReadAll(tr)
@@ -51,9 +65,4 @@ func TestWriteSessionsKeepsTranscripts(t *testing.T) {
 		require.NotContains(t, got, h.Name)
 		got[h.Name] = string(b)
 	}
-	assert.Equal(t, map[string]string{
-		th.id + "/a/sub.jsonl":  "{\"id\":\"e1\"}\n",
-		th.id + "/a/local/n.md": "note",
-		".skipped/" + th.id:     `["a/local/x.md"]`,
-	}, got)
 }

@@ -92,7 +92,7 @@ export function KeptCodeRow({ threadId }: { threadId: string }): ReactNode {
 	if (!data || (data.repos.length === 0 && !data.pending)) return null;
 	const { pending } = data;
 	const failed = pending !== undefined && pending !== "saving";
-	const left = data.repos.some(waiting);
+	const left = data.repos.some((r) => waiting(r) && !r.gone);
 	const own = data.repos.filter((r) => r.current && hasContent(r));
 	return (
 		<InfoRow
@@ -193,7 +193,7 @@ export function KeptCodeBanner({ threadId }: { threadId: string }): ReactNode {
 		<KeptCodeDialog threadId={threadId} onClose={() => setOpen(false)} />
 	);
 	// 正在换环境（旧环境的结果还没定）时线程仍在旧环境上，这些都算现在的，不会出现在这里
-	const old = data?.repos.filter((r) => !r.current && hasContent(r)) ?? [];
+	const old = data?.repos.filter((r) => !r.current && !r.gone && hasContent(r)) ?? [];
 	if (old.length === 0 || dismissed.has(bannerKey(old))) return dialog;
 	const left = old.filter(waiting);
 	const back = old.filter((r) => !waiting(r));
@@ -254,6 +254,7 @@ export function KeptCodeBanner({ threadId }: { threadId: string }): ReactNode {
 
 const FAIL_CODES = [
 	"keep_base_missing",
+	"keep_files_changed",
 	"kept_content_missing",
 	"orb_unavailable",
 	"orbd_outdated",
@@ -357,7 +358,13 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 					~/{repo.path}
 				</div>
 				<div className="text-muted text-xs">
-					{t(item.current ? "keptCode.fromCurrent" : "keptCode.fromOld")}
+					{t(
+						item.gone
+							? "keptCode.fromGone"
+							: item.current
+								? "keptCode.fromCurrent"
+								: "keptCode.fromOld",
+					)}
 					{" · "}
 					{t("keptCode.savedAt", { time: formatDateTime(item.savedAt) })}
 					{hasContent(item) && <> · {formatBytes(item.bytes)}</>}

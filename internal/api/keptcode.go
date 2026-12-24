@@ -18,6 +18,8 @@ func writeKeptCodeErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusNotFound, "not_found", "no such copy")
 	case errors.Is(err, keep.ErrNotRestorable):
 		WriteError(w, http.StatusConflict, "not_restorable", "there is nothing to put back: this copy comes from the environment the thread is using, or its files were not kept")
+	case errors.Is(err, keep.ErrBusy):
+		WriteError(w, http.StatusConflict, "agent_working", "an agent is working in this environment; try again when it is done")
 	case errors.Is(err, keep.ErrMissing):
 		WriteError(w, http.StatusGone, "kept_content_missing", "this copy was saved, but its content is missing on the server")
 	case errors.Is(err, orbs.ErrOrbdOutdated):

@@ -2626,6 +2626,9 @@
 		"useRecoveryCode": "Use a recovery code"
 	},
 	"errors": {
+		"agent_working": "An agent is working in this environment. Try again when it is done.",
+		"keep_files_changed": "Not put back: files were being changed at the same time, and those changes were left alone. Try again later.",
+		"kept_content_missing": "This file was saved, but its content on the server is missing or damaged, so it can't be opened.",
 		"copy_unreadable": "This copy cannot be decrypted: the server's master key was lost or replaced.",
 		"copy_not_maskable": "Secrets in this file cannot be hidden. You can only download the original.",
 		"secrets_unavailable": "Oryn cannot read its stored secrets right now, so it cannot hide them here. Try again later.",
@@ -12375,12 +12378,14 @@
 			"collision": "It would overwrite untracked files in the new environment, so nothing was touched."
 		},
 		"fail": {
+			"keep_files_changed": "Not put back: files were being changed at the same time, and those changes were left alone. Try again later.",
 			"keep_base_missing": "Can't be put back: commits it builds on are no longer available from the remote.",
 			"kept_content_missing": "Can't be put back: the saved content is missing on the Oryn server.",
 			"orb_unavailable": "Not put back: the environment is not connected.",
 			"orbd_outdated": "Not put back: the environment's image is too old.",
-			"failed": "Not put back, or only partly. Retrying finishes the job."
+			"failed": "Not put back, or only partly. Retrying finishes the job if nothing else changed in the working tree; otherwise it is left alone and you choose."
 		},
+		"fromGone": "No longer in the environment",
 		"fromCurrent": "Current environment",
 		"fromOld": "From the previous environment",
 		"savedAt": "saved {{time}}",

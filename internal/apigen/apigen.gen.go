@@ -14463,10 +14463,13 @@ type KeptCodeRepo struct {
 	Bytes int64 `json:"bytes"`
 
 	// Current 来自线程现在的环境；false 是换到新环境时留下的，可以放回
-	Current bool   `json:"current"`
-	ID      string `json:"id"`
+	Current bool `json:"current"`
 
-	// Missing 登记还在、内容文件不在了，放不回去；没有时省略
+	// Gone 环境里已经没有这个仓库（可能是误删），这一份留到主人删除，也可以放回现在的环境；没有时省略
+	Gone *bool  `json:"gone,omitempty"`
+	ID   string `json:"id"`
+
+	// Missing 登记还在、内容不在了或损坏，放不回去；没有时省略
 	Missing *bool `json:"missing,omitempty"`
 
 	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）

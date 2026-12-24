@@ -533,3 +533,32 @@ func TestBtwSkipsBrokenRecord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"s/btw-history/entry-1.json"}, st.MissingPaths)
 }
+
+// 只恢复了数据库就换新环境，之后补回 kept/：在页面上打开过也不会丢登记。环境里又出现这个文件之后，才按环境里的增删走。
+func TestRecoveredCopyIsNotDeleted(t *testing.T) {
+	e := newEnv(t)
+	body := strings.Repeat("big ", 40<<10)
+	e.orb.put(thrA, "s/local/a.md", body)
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	dir := filepath.Join(e.dir, DirName)
+	require.NoError(t, os.Rename(dir, dir+".bak"))
+	_, skipped := e.each(thrA)
+	require.Equal(t, []string{"s/local/a.md"}, skipped)
+	e.orb.files[thrA] = map[string]string{"s/local/b.md": "new env"}
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	require.NoError(t, os.RemoveAll(dir))
+	require.NoError(t, os.Rename(dir+".bak", dir))
+	for range 2 {
+		assert.True(t, body == e.read(thrA, "s/local/a.md"))
+		st, err := e.Status(t.Context(), thrA)
+		require.NoError(t, err)
+		assert.Empty(t, st.MissingPaths, "读得出来就不再列")
+		require.NoError(t, e.syncFiles(t.Context(), thrA))
+	}
+	e.orb.put(thrA, "s/local/a.md", body)
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	delete(e.orb.files[thrA], "s/local/a.md")
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	_, _, err := e.Open(t.Context(), thrA, "s/local/a.md")
+	require.ErrorIs(t, err, ErrNotFound)
+}

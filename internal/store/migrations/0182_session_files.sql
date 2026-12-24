@@ -14,8 +14,10 @@ CREATE TABLE kept_files (
     mtime_ms   INTEGER NOT NULL,
     sha256     TEXT    NOT NULL,
     updated_at INTEGER NOT NULL,
-    -- 内容读不出来：unreadable = 损坏；not_restored = 换新环境时没能写回，新环境里没有它也不删登记，页面照样列出。读得出来时为 NULL
-    broken     TEXT,
+    -- 内容读不出来（丢失或损坏）；之后又读得出来就清掉
+    broken       BOOLEAN NOT NULL DEFAULT FALSE,
+    -- 换新环境时没能写回：环境里没有它不等于被删掉，登记留到环境里又出现这个文件或线程删除
+    not_restored BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (thread_id, path)
 ) WITHOUT ROWID;
 -- 内容按 n 的顺序相接：追加写的文件每轮只多一段。内容相同的文件（例如分叉出来的线程）共用同一份 blob。

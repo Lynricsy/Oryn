@@ -58,4 +58,9 @@ describe("describeError", () => {
 		).toBe(i18n.t("errors.timeout"));
 		expect(describeError(new Error("boom"), t)).toBe("boom");
 	});
+
+	it("留存的内容丢失或损坏：说明打不开，不露出服务端英文", () => {
+		const e = new ApiError(410, "kept_content_missing", "missing or damaged");
+		expect(describeError(e, t)).toMatch(/丢失或损坏/);
+	});
 });
