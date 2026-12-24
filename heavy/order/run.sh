@@ -52,6 +52,28 @@ gateway-suite) # 按整套原来的次序跑到它为止，看前面用例留下
 	timeline_; magick_; r=0; scripts/real-omp-tests.sh || r=$?; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/"; exit $r ;;
 rest) magick_; $T -run '^TestE2E(TypesafeGateway|WithheldTiming)RealOmp$' ./internal/server ;;
 new) $T -run '^TestE2E(Order|Backlog)' ./internal/server ;;
+restart-ask) # 等作答时重启，重新接上之前就来了几条
+	$T -run '^TestE2EOrder(RestartDuringAsk|AskThenRestart|ShareDuringAsk)RealOmp$' ./internal/server ;;
+mutant-catchup) # 反例：接上就写，不等状态补齐
+	sed -i 's/held := t.catchingUp /held := false \&\& t.catchingUp /; s/^\tt.beginCatchUpLocked()$/\t/' internal/threads/agent.go
+	! git diff --quiet internal/threads/agent.go
+	r=0; $T -run '^TestE2EOrderRestartDuringAskRealOmp$' ./internal/server || r=$?
+	git checkout -q internal/threads/agent.go; exit $r ;;
+ts-late) # 上一轮的请求固定晚到：每轮换了之后再补发一次上一轮记下的请求。$2 = 1 时把用例改回按同一段文字计数
+	python3 - "${2:-}" <<'P'
+import sys
+p='internal/server/e2e_typesafe_real_test.go'; s=open(p).read()
+def r(a,b):
+    global s
+    assert s.count(a)==1,(s.count(a),a); s=s.replace(a,b)
+r('				efforts = append(efforts, req.Effort)\n','				efforts = append(efforts, req.Effort)\n				late = body\n')
+r('	hang := make(chan struct{})\n','	hang := make(chan struct{})\n	var late []byte\n')
+r('		var out struct {\n','		if late != nil {\n			resp, err := http.Post(up.URL+"/c/v1/chat/completions", "application/json", strings.NewReader(string(late)))\n			require.NoError(t, err)\n			_ = resp.Body.Close()\n		}\n		var out struct {\n')
+if sys.argv[1]: s=s.replace('return prompt + "（" + how + "）"','return prompt')
+open(p,'w').write(s)
+P
+	r=0; $T -run '^TestE2ETypesafeGatewayRealOmp$' ./internal/server || r=$?
+	git checkout -q internal/server; exit $r ;;
 mutant) # 反例：写出时仍排在后面
 	sed -i 's/h.StreamingBehavior = t.laneLocked(t.pending\[h.ID\])/h.StreamingBehavior = "followUp"/' internal/threads/agent.go
 	! git diff --quiet internal/threads/agent.go
