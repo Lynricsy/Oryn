@@ -99,6 +99,8 @@ duo_setup() {
 # pg_timeout <秒> <命令…>：在独立进程组里跑命令，超时先 TERM 再 KILL 整个进程组，返回 124；否则返回命令的退出码。
 # 只杀父进程不够：duoctl 是 Python，阻塞点常在它 subprocess.run 起的 xcrun simctl spawn，子进程留下来会继续卡住、
 # 或攥着继承来的输出管道让调用方的 $(…) / 管道一直等。
+# PG_DUMP 设为目录时，超时后、终止前先把这个进程组的 ps 与每个进程的 1 秒采样存进去：看得出是卡在 duoctl、
+# simctl 还是模拟器里的辅助程序（终止之后就看不到了）
 pg_timeout() {
   perl -e '
     my $secs = shift;
@@ -106,6 +108,12 @@ pg_timeout() {
     if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec: $!"; }
     setpgrp($pid, $pid);
     $SIG{ALRM} = sub {
+      system("/bin/sh", "-c", q{
+        d="$PG_DUMP/hang-$(date +%H%M%S)-$1"
+        ps -axo pid,pgid,stat,%cpu,etime,command | awk -v g="$1" "NR == 1 || \$2 == g" >"$d-ps.txt"
+        for p in $(awk "NR > 1 { print \$1 }" "$d-ps.txt"); do sample "$p" 1 -file "$d-$p.txt" >/dev/null 2>&1 & done
+        sleep 6
+      }, "pg_dump", $pid) if $ENV{PG_DUMP};
       kill "TERM", -$pid; sleep 2; kill "KILL", -$pid;
       waitpid($pid, 0);
       exit 124;
@@ -206,6 +214,16 @@ app_sample() {
   rm -f "$err"
   echo "--- Oryn（pid ${pid}）主线程采样，全文在 $(basename "$1")"
   grep -A40 -m1 "com.apple.main-thread" "$1" 2>/dev/null | head -40 || true
+}
+
+# main_idle <采样文件>：主线程至少一半样本停在运行循环等事件（__CFRunLoopServiceMachPort），即 App 没有卡住。
+# 不能数栈底的 mach_msg2_trap：主线程卡在同步 IPC 里栈底也是它。没有主线程记录时返回 1
+main_idle() {
+  awk '
+    /^ +[0-9]+ Thread_/ { main = /com\.apple\.main-thread/; if (main) total = $1; next }
+    main && match($0, /[0-9]+ __CFRunLoopServiceMachPort/) { split(substr($0, RSTART), f, " "); idle += f[1] }
+    END { exit !(total > 0 && idle * 2 >= total) }
+  ' "$1"
 }
 
 # run <名字> <等待的事件> [要传给 App 的 SIMCTL_CHILD_* 赋值…]

@@ -9,11 +9,14 @@ function watchSink() {
 	const card = () => document.querySelector('[data-testid="sink-card"]');
 	const label = (node) => node?.getAttribute?.("data-testid") ?? node?.localName;
 	// Beacon 到达顺序不保证与调用顺序一致；同一页按 seq 回放，与 Swift 事件按 ts 对齐。
+	// 页面标识只取一次：模拟器里 WebKit 的 timeOrigin 会随校时漂移（同一页见过差 1～100 多毫秒），每条现取会让
+	// 按 (nav, seq) 排序的脚本把旧记录当成最后一条（run 50716833047：竖栏早已由原生接管，仍判成没接管）
+	const nav = performance.timeOrigin;
 	let seq = 0;
 	const line = (event, info) => {
 		const payload = {
 			ts: Date.now(),
-			nav: performance.timeOrigin,
+			nav,
 			seq: ++seq,
 			event,
 			open: card()?.hasAttribute("data-open"),
@@ -203,6 +206,20 @@ function watchSink() {
 	new MutationObserver(transcriptSoon).observe(document.documentElement, { subtree: true, childList: true });
 	// 转录容器自己滚动，scroll 不冒泡：在捕获阶段收
 	document.addEventListener("scroll", transcriptSoon, { capture: true, passive: true });
+	// 每 5 秒记一次「请求动画帧到真正执行」的毫秒数：等不到布局变化时，分清页面脚本停了（没有 beat）、
+	// 模拟器不出帧（beat 的 ms 很大或只有 pending）还是页面自己没变
+	let asked = 0;
+	setInterval(() => {
+		if (asked) {
+			line("beat", { pending: Math.round(performance.now() - asked) });
+			return;
+		}
+		asked = performance.now();
+		requestAnimationFrame(() => {
+			line("beat", { ms: Math.round(performance.now() - asked) });
+			asked = 0;
+		});
+	}, 5000);
 	line("ready");
 }
 
@@ -235,7 +252,8 @@ await preview({
 					let text = "";
 					for await (const chunk of req) {
 						text += chunk;
-						if (text.length > 4096) {
+						// scrollTo 记录带调用栈，4 KiB 不够
+						if (text.length > 16384) {
 							res.statusCode = 413;
 							res.end();
 							return;
