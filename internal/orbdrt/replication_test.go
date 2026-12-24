@@ -45,6 +45,7 @@ func (o *replOrbs) HandleStream(string, func(context.Context, string, link.Strea
 }
 func (o *replOrbs) Subscribe(func(threads.OrbEvent))                 {}
 func (o *replOrbs) SetQuiescence(func(string, func() bool) bool)     {}
+func (o *replOrbs) LinkGen(string) uint64                            { return 0 }
 func (o *replOrbs) Ctl(string) (*link.Ctl, bool)                     { return nil, false }
 func (o *replOrbs) Kick(string, string)                              {}
 func (o *replOrbs) TouchAgent(context.Context, string)               {}

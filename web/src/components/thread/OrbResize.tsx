@@ -37,8 +37,15 @@ type OrbResize = Schemas["OrbResize"];
 function alreadyHandled(error: unknown): boolean {
 	return (
 		error instanceof ApiError &&
-		(error.code === "resize_not_pending" || error.code === "resize_not_applied")
+		(error.code === "resize_not_pending" ||
+			error.code === "resize_not_applied" ||
+			orbReplaced(error))
 	);
+}
+
+/** 线程已经换到别的 orb：这张卡片说的是换下的那台，什么都没有调整。 */
+function orbReplaced(error: unknown): boolean {
+	return error instanceof ApiError && error.code === "resize_orb_replaced";
 }
 
 /** 线程所在 orb 上等主人批准的申请数（0 或 1）：并进输入坞的「另有 N 个待答」与胶囊的「N 项待你处理」。 */
@@ -98,7 +105,11 @@ function PendingCard({ orb, resize }: { orb: Orb; resize: OrbResize }) {
 		} catch (e) {
 			// 卡片会随刷新消失，结果用轻提示说明；其它错误留在卡片里
 			if (!alreadyHandled(e)) return;
-			showToast({ text: t("orbResize.alreadyHandled") });
+			showToast({
+				text: t(
+					orbReplaced(e) ? "orbResize.orbReplaced" : "orbResize.alreadyHandled",
+				),
+			});
 			void refreshOrb(orb.id).catch(() => undefined);
 		}
 	};
@@ -251,7 +262,13 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 			await restore.mutateAsync({ orb, resize });
 		} catch (e) {
 			if (!alreadyHandled(e)) return;
-			showToast({ text: t("orbResize.alreadyRestored") });
+			showToast({
+				text: t(
+					orbReplaced(e)
+						? "orbResize.orbReplaced"
+						: "orbResize.alreadyRestored",
+				),
+			});
 			void refreshOrb(orb.id).catch(() => undefined);
 		}
 	};

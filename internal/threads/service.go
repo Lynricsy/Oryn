@@ -123,11 +123,15 @@ type Service struct {
 	resizeNotify func(ctx context.Context, threadID, body string)
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
 	resizing sync.Map
-	cfg      Config
-	st       *store.Store
-	orbs     Orbs
-	sink     atomic.Pointer[sinkBox]
-	obs      atomic.Pointer[observerList]
+	// restoring 是本进程正在恢复原配置的 orb（id → struct{}），热换要等它。
+	restoring sync.Map
+	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
+	swapWaitsResize func(orbID string)
+	cfg             Config
+	st              *store.Store
+	orbs            Orbs
+	sink            atomic.Pointer[sinkBox]
+	obs             atomic.Pointer[observerList]
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -209,7 +213,9 @@ type Service struct {
 	// answerWait 见 defaultAnswerWait。
 	answerWait time.Duration
 	// sendCheck 见 defaultSendCheck。
-	sendCheck  time.Duration
+	sendCheck time.Duration
+	// startCheck 见 defaultStartCheck。
+	startCheck time.Duration
 	beforeNote func()
 
 	events eventQueue
@@ -291,6 +297,7 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 		cmdIDPrefix: newCmdIDPrefix(),
 		recallWait:  defaultRecallWait,
 		sendCheck:   defaultSendCheck,
+		startCheck:  defaultStartCheck,
 		answerWait:  defaultAnswerWait,
 		stateRetry:  stateRetryEvery,
 		threads:     map[string]*thread{},
@@ -508,6 +515,12 @@ type thread struct {
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
+	// startAgain：这次 agent.start 还没收尾时又要求启动过；statusLink 是最近一次 agent.status 来自哪条 link；watchingStart /
+	// startProbe 见 startwatch.go。
+	startAgain    bool
+	statusLink    statusLink
+	watchingStart bool
+	startProbe    *agentConn
 	// gapUI 是 agent 流丢帧（onFramesLost）时实时缓冲里仍待答的请求 id（含 PlanRequestID）：gap 只是帧不连续，同一进程会在新流上重放
 	// 仍待答的交互，因此不立即对它们发 InputResolved；gap 之后第一份成功的 get_state 应答到达时（重放帧必然先于它）
 	// 对没有重现的发 InputResolved（reconcileGapUILocked）；实时缓冲真正丢弃（resetLiveLocked）时一并解决。
@@ -1457,6 +1470,11 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 			continue
 		}
 		t.mu.Lock()
+		if t.orbID != ev.OrbID {
+			// 查库之后线程换了 orb：旧 orb 的事件与它无关；反过来，新 orb 的由 rebound 接着启动
+			t.mu.Unlock()
+			continue
+		}
 		if orbGoingDown(state) && state != orbStateFailed && state != orbStateDeleted {
 			s.recheckResumedLocked(ctx, t)
 		}
@@ -1477,8 +1495,10 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 				restore = append(restore, t)
 			}
 		case ev.Kind == OrbEventLinkDown:
-			// agent 仍在 orbd 中运行；重连后 agent.start 会重新上报 ready
-			if t.agentStatus == apigen.AgentStatusReady {
+			// agent 仍在 orbd 中运行；重连后它会重新上报 ready。这条 link 的断开可能晚于新 link 上的 ready 才送达
+			// （唤醒时控制面先关旧 link、orbd 随即重连），那时不能再退回 starting：ready 每条流只报一次。
+			// 在 t.mu 里比较：新 link 的 ready 要拿到 t.mu 才生效，此刻没有更新的 link，它就一定在这之后
+			if t.agentStatus == apigen.AgentStatusReady && s.orbs.LinkGen(ev.OrbID) <= ev.Link {
 				s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 			}
 		}

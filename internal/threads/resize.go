@@ -24,6 +24,9 @@ import (
 //
 // 批准只经主人的接口：orb 里的一切都由 agent 控制，在那里弹确认框等于让它自己批准自己。
 // 不能就地调整的转为一次热换（swapped），不自动换回。
+//
+// 只调整线程现在所在的 orb：批准与恢复都先确认线程还在这台上。与更换环境互斥：热换受理之后不再开始新的调整
+// （swapActiveTx），受理之前已经批准或正在恢复的，热换等它有了结果再拍快照（resizeInFlight、swapQuiesce）。
 
 const (
 	// CodeResizePending：这台 orb 已有一条待批准或正在生效的申请。
@@ -34,6 +37,9 @@ const (
 	CodeResizeNotApplied = "resize_not_applied"
 	// CodeResizeBusy：现在的占用放不进原来的配置（409）。
 	CodeResizeBusy = "resize_busy"
+
+	// CodeResizeOrbReplaced：线程已经换到别的 orb，这条申请针对的是换下的那台（409）。
+	CodeResizeOrbReplaced = "resize_orb_replaced"
 
 	// ResizeReasonMax 是申请理由的字数上限。
 	ResizeReasonMax = 500
@@ -105,14 +111,49 @@ func (s *Service) RequestResize(ctx context.Context, orbID, threadID, typ, reaso
 	return s.resizeByID(ctx, id)
 }
 
+func errOrbReplaced() error {
+	return errf(CodeResizeOrbReplaced, "this thread has moved to another orb since the request was made; ask the agent to request again")
+}
+
+func isOrbReplaced(err error) bool {
+	te, ok := errors.AsType[*Error](err)
+	return ok && te.Code == CodeResizeOrbReplaced
+}
+
+// onOrbTx 确认申请的线程还在这台 orb 上，不在时返回 CodeResizeOrbReplaced。线程已删除时看 orb 上还有没有别的线程。
+func onOrbTx(ctx context.Context, q *db.Queries, row db.OrbResize) error {
+	t, err := q.GetThread(ctx, row.ThreadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		ids, err := q.ListThreadIDsByOrb(ctx, &row.OrbID)
+		if err == nil && len(ids) == 0 {
+			err = errOrbReplaced()
+		}
+		return err
+	}
+	if err == nil && deref(t.OrbID) != row.OrbID {
+		err = errOrbReplaced()
+	}
+	return err
+}
+
+// cancelReplaced 收掉针对旧 orb 的申请，报告是不是这一次收掉的。
+func (s *Service) cancelReplaced(ctx context.Context, row db.OrbResize) bool {
+	switch apigen.OrbResizeState(row.State) {
+	case apigen.OrbResizePending, apigen.OrbResizeApplying, apigen.OrbResizeApplied:
+	default:
+		return false
+	}
+	now := s.now()
+	ok := s.setResize(ctx, db.SetOrbResizeStateParams{ID: row.ID, FromState: row.State, State: resizeState(apigen.OrbResizeCancelled), FinishedAt: &now})
+	s.publishOrbs(ctx, row.OrbID)
+	return ok
+}
+
 // DecideResize 执行主人对申请的决定。
 func (s *Service) DecideResize(ctx context.Context, orbID, id string, approve bool) (apigen.OrbResize, error) {
 	row, prov, err := s.resizeRow(ctx, orbID, id)
 	if err != nil {
 		return apigen.OrbResize{}, err
-	}
-	if row.State != resizeState(apigen.OrbResizePending) {
-		return apigen.OrbResize{}, errf(CodeResizeNotPending, "this request has already been decided")
 	}
 	now := s.now()
 	to, note := apigen.OrbResizeDeclined, "主人没有同意把这台 orb 换成 "+row.ToType+"。继续使用现在的配置：降低并行度、减少占用，不要重复申请。"
@@ -120,27 +161,46 @@ func (s *Service) DecideResize(ctx context.Context, orbID, id string, approve bo
 	live := orbs.CanResizeLive(prov, row.FromType, row.ToType)
 	switch {
 	case approve && live:
-		// 正在搬迁：扩的会是马上换下的这台。与转热换时一样拒绝，申请留在待批准
-		if err := swapActiveTx(ctx, s.st.Q, orbID); err != nil {
-			return apigen.OrbResize{}, err
-		}
 		to, note = apigen.OrbResizeApplying, ""
 		params.FinishedAt = nil
 	case approve:
-		// 先受理热换：它可能因搬迁、fork 等原因被拒，此时申请留在待批准，主人可以再试
-		if _, err := s.SwapOrb(ctx, SwapRequest{OrbID: orbID, Type: row.ToType}); err != nil {
-			return apigen.OrbResize{}, err
-		}
 		to, note = apigen.OrbResizeSwapped, "主人同意把这台 orb 换成 "+row.ToType+"。这需要换一台机器：当前回合结束后开始，后台进程会停，/tmp 会清空，工作区与家目录保留。"+
 			"先把手头的步骤收尾并结束回合；之后用 nproc 与 free -g 确认配置再继续。"
 	}
 	params.State = resizeState(to)
-	n, err := s.st.Q.SetOrbResizeState(ctx, params)
-	if err != nil {
-		return apigen.OrbResize{}, err
+	// 确认 orb、确认没有别的设备先处理、记下决定，在同一个事务里
+	decide := func(q *db.Queries) error {
+		if err := onOrbTx(ctx, q, row); err != nil {
+			return err
+		}
+		if to == apigen.OrbResizeApplying { // 正在搬迁：扩的会是马上换下的这台。申请留在待批准
+			if err := swapActiveTx(ctx, q, orbID); err != nil {
+				return err
+			}
+		}
+		n, err := q.SetOrbResizeState(ctx, params)
+		if err == nil && n == 0 {
+			err = errf(CodeResizeNotPending, "this request has already been decided")
+		}
+		return err
 	}
-	if n == 0 {
-		return apigen.OrbResize{}, errf(CodeResizeNotPending, "this request has already been decided")
+	// 旧 orb 可能已经删除，热换会先报别的错误
+	err = onOrbTx(ctx, s.st.Q, row)
+	switch {
+	case err != nil:
+	case row.State != resizeState(apigen.OrbResizePending):
+		err = errf(CodeResizeNotPending, "this request has already been decided")
+	case to == apigen.OrbResizeSwapped:
+		// 受理热换可能因搬迁、fork 等原因被拒，此时申请留在待批准，主人可以再试
+		_, err = s.SwapOrb(ctx, SwapRequest{OrbID: orbID, Type: row.ToType, decide: decide})
+	default:
+		err = s.st.Tx(ctx, decide)
+	}
+	if isOrbReplaced(err) && s.cancelReplaced(ctx, row) && approve {
+		s.tellResize(ctx, row.ThreadID, "环境已经更换，主人对换成 "+row.ToType+" 的批准没有生效，没有调整任何配置。仍然需要更大的配置时重新申请。")
+	}
+	if err != nil {
+		return apigen.OrbResize{}, asThreadErr(err)
 	}
 	slog.Info("threads: 主人处理了换配置申请", "resize", id, "orb", orbID, "to", row.ToType, "state", params.State)
 	s.publishOrbs(ctx, orbID)
@@ -167,6 +227,15 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 	if row.State != resizeState(apigen.OrbResizeApplying) {
 		return // 巡检读到的是旧状态，上一次执行刚刚完成
 	}
+	// 热换会等 applying 有结果，走到这里 orb 却已换走的，只有来源机器不见了（热换不等它）
+	if err := onOrbTx(ctx, s.st.Q, row); err != nil {
+		if isOrbReplaced(err) {
+			s.cancelReplaced(ctx, row)
+		} else {
+			slog.Warn("threads: 确认申请所在的 orb 失败，稍后重做", "resize", id, "err", err)
+		}
+		return
+	}
 	jctx, cancel := context.WithTimeout(ctx, resizeTimeout)
 	err = s.orbs.Resize(jctx, row.OrbID, row.ToType)
 	cancel()
@@ -186,8 +255,14 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 		return
 	}
 	// 接替上一次还没恢复的调整：恢复时回到最初的类型
-	base := row.FromType
+	base, swapping := row.FromType, false
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		if err := swapActiveTx(ctx, q, row.OrbID); err != nil {
+			if _, ok := errors.AsType[*Error](err); !ok {
+				return err
+			}
+			swapping = true
+		}
 		prev, err := q.GetAppliedOrbResize(ctx, row.OrbID)
 		switch {
 		case err == nil:
@@ -217,10 +292,15 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 		return
 	}
 	s.publishOrbs(ctx, row.OrbID)
+	if swapping { // 消息要等换完或取消才送达，两种结局都要说得对
+		s.tellResize(ctx, row.ThreadID, "主人同意了换成 "+row.ToType+"，已在换环境之前的 orb 上生效。主人同时在更换环境：换成之后这次调整不随线程过来，没有换成则仍然有效。用 nproc 与 free -g 确认现在的配置再继续。")
+		return
+	}
 	note := "主人同意了，这台 orb 已换成 " + row.ToType + "，进程没有重启。继续手头的工作"
 	if base != row.ToType {
 		note += "；这台 orb 冻结或停机后会自动恢复成 " + base + "，内存或 /tmp 的占用放不下时不恢复；恢复之后内存再涨过原来的上限，程序会被系统结束。用完及时清理 /tmp 与后台进程，之后还需要更大的配置就再申请"
 	}
+	note += "。如果读到这条时已经换过环境，以 nproc 与 free -g 的结果为准"
 	s.tellResize(ctx, row.ThreadID, note+"。")
 }
 
@@ -228,6 +308,12 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 func (s *Service) RestoreResize(ctx context.Context, orbID, id string) (apigen.OrbResize, error) {
 	row, _, err := s.resizeRow(ctx, orbID, id)
 	if err != nil {
+		return apigen.OrbResize{}, err
+	}
+	if err := onOrbTx(ctx, s.st.Q, row); err != nil {
+		if isOrbReplaced(err) {
+			s.cancelReplaced(ctx, row)
+		}
 		return apigen.OrbResize{}, err
 	}
 	if row.State != resizeState(apigen.OrbResizeApplied) {
@@ -245,6 +331,17 @@ func (s *Service) RestoreResize(ctx context.Context, orbID, id string) (apigen.O
 func (s *Service) restoreResize(ctx context.Context, row db.OrbResize) error {
 	ctx, cancel := context.WithTimeout(ctx, resizeTimeout)
 	defer cancel()
+	// 先登记再看有没有热换；热换先落库再看有没有登记（resizeInFlight）。两边至少有一边看得到对方
+	if _, running := s.restoring.LoadOrStore(row.OrbID, struct{}{}); running {
+		return errf(CodeResizeBusy, "the orb is already being restored")
+	}
+	defer s.restoring.Delete(row.OrbID)
+	if err := swapActiveTx(ctx, s.st.Q, row.OrbID); err != nil {
+		return err
+	}
+	if err := onOrbTx(ctx, s.st.Q, row); err != nil {
+		return err
+	}
 	if err := s.orbs.Resize(ctx, row.OrbID, row.FromType); err != nil {
 		if failed, ok := errors.AsType[*orbs.ResizeError](err); ok && (row.Error == nil || *row.Error != failed.Detail) {
 			if err := s.st.Q.SetOrbResizeError(ctx, db.SetOrbResizeErrorParams{Error: &failed.Detail, ID: row.ID}); err != nil {
@@ -279,14 +376,15 @@ func (s *Service) SweepResizes(ctx context.Context) {
 				slog.Warn("threads: 读取 orb 失败", "orb", row.OrbID, "err", err)
 				continue
 			}
+			restored := st == apigen.OrbResizeApplied && o.Type == row.FromType
 			switch {
-			case o.State == orbs.StateDeleted || o.State == orbs.StateDeleting || s.swappedAway(ctx, o.ID):
+			case !restored && (o.State == orbs.StateDeleted || o.State == orbs.StateDeleting || s.swappedAway(ctx, o.ID)):
 				now := s.now()
 				s.setResize(ctx, db.SetOrbResizeStateParams{ID: row.ID, FromState: row.State, State: resizeState(apigen.OrbResizeCancelled), FinishedAt: &now})
 				s.publishOrbs(ctx, o.ID)
 			case st == apigen.OrbResizeApplying:
 				s.go_(func(ctx context.Context) { s.applyResize(ctx, row.ID) })
-			case st == apigen.OrbResizeApplied && o.Type == row.FromType:
+			case restored:
 				// 恢复任务已经成功，等它的一方（控制面重启、请求断开）没来得及收尾
 				now := s.now()
 				n, err := s.st.Q.SettleRestoredOrbResize(ctx, db.SettleRestoredOrbResizeParams{ID: row.ID, FinishedAt: &now})
@@ -303,6 +401,14 @@ func (s *Service) SweepResizes(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// resizeInFlight 报告 orb 有没有还没结果的调整：已批准还没记下结果，或正在恢复。
+func (s *Service) resizeInFlight(ctx context.Context, orbID string) (bool, error) {
+	if _, restoring := s.restoring.Load(orbID); restoring {
+		return true, nil
+	}
+	return s.st.Q.OrbResizeInFlight(ctx, orbID)
 }
 
 // swappedAway 报告 orb 是否已被热换换下（线程都不在它上面了）。
