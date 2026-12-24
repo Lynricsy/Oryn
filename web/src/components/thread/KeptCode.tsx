@@ -193,7 +193,8 @@ export function KeptCodeBanner({ threadId }: { threadId: string }): ReactNode {
 		<KeptCodeDialog threadId={threadId} onClose={() => setOpen(false)} />
 	);
 	// 正在换环境（旧环境的结果还没定）时线程仍在旧环境上，这些都算现在的，不会出现在这里
-	const old = data?.repos.filter((r) => !r.current && !r.gone && hasContent(r)) ?? [];
+	const old =
+		data?.repos.filter((r) => !r.current && !r.gone && hasContent(r)) ?? [];
 	if (old.length === 0 || dismissed.has(bannerKey(old))) return dialog;
 	const left = old.filter(waiting);
 	const back = old.filter((r) => !waiting(r));

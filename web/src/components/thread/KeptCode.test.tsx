@@ -5,7 +5,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Schemas } from "../../api/client";
 import "../../i18n";
 import { MockKeptCode } from "../../mock/kept-code";
-import { KeptCodeBanner, KeptCodeNote, KeptCodeRow } from "./KeptCode";
+import {
+	KeptCodeBanner,
+	KeptCodeDialog,
+	KeptCodeNote,
+	KeptCodeRow,
+} from "./KeptCode";
 
 const T = "T-kept-code";
 let calls: string[] = [];
@@ -134,4 +139,24 @@ test("环境丢失时：存过代码就不说没推送的代码没了", async ()
 		d.repos = [];
 	});
 	expect(await screen.findByText(/没推送的提交和改动、/)).toBeVisible();
+});
+
+test("环境里已经没有的仓库：不催着处理，写明情况，可以放回", async () => {
+	mount(
+		"failed",
+		<>
+			<KeptCodeBanner threadId={T} />
+			<KeptCodeDialog threadId={T} onClose={() => {}} />
+		</>,
+		(d) => {
+			for (const r of d.repos) {
+				r.gone = true;
+				r.result = undefined;
+			}
+		},
+	);
+	const item = within(await screen.findByTestId("kept-code-repo"));
+	expect(item.getByText(/环境里已经没有这个仓库/)).toBeVisible();
+	expect(item.getByRole("button", { name: "放回" })).toBeVisible();
+	expect(screen.queryByTestId("kept-code-banner")).toBeNull();
 });
