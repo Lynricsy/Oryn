@@ -34,7 +34,8 @@ func TestRCUi(t *testing.T) {
 	srv := httptest.NewServer(l)
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	e := &rcEnv{stack: s, t: t, llm: l, hs: newFakeHindsight(t)}
-	m := &m16Env{stack: s, hs: e.hs, up: newFakeUpstream(t)}
+	e.up = newFakeUpstream(t)
+	m := &m16Env{stack: s, hs: e.hs, up: e.up}
 	m.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	m.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
 	m.stepConfigure(t)
