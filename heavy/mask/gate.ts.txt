@@ -1,0 +1,65 @@
+// 逐遍闸门：每遍开始前查「让出」，上一遍立刻落盘，已有结论的遍跳过（轮次编号不变），失败马上打印并把现场拷走。
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { open } from "node:fs/promises";
+const B = `${process.env.HOME}/orb-backup/rv-redact`;
+const SHA = process.env.RV_SHA as string;
+/** 记录与现场放哪：在 GitHub 上由 RV_REC 指到要上传的目录。 */
+const OUT = process.env.RV_REC ?? B;
+const LOG = `${OUT}/rounds-${SHA}.jsonl`;
+const YIELD = `${B}/让出`;
+type Rec = { suite: string; at: string; n: number; result: string };
+export class Gate {
+	#done = new Set<string>();
+	#cur: { at: string; n: number; t: number; bad: number; ok: number; notes: number } | undefined;
+	#slow = 0;
+	#stop = false;
+	constructor(readonly suite: string, readonly dir: string, readonly bad: string[], readonly tally: Record<string, number>, readonly notes: Record<string, number>, readonly close: () => Promise<void>) {
+		if (!SHA) throw new Error("缺 RV_SHA");
+		if (existsSync(LOG)) for (const l of readFileSync(LOG, "utf8").split("\n").filter(Boolean)) {
+			const r = JSON.parse(l) as Rec;
+			if (r.suite === suite && (r.result === "通过" || r.result === "失败")) this.#done.add(`${r.at}#${r.n}`);
+		}
+		void this.#probe();
+	}
+	/** 每半秒落盘 4 KB，记下最慢的一次；正卡着的也算。 */
+	async #probe() {
+		const f = await open(`${process.env.HOME}/.rv-fsync`, "w");
+		while (!this.#stop) {
+			const t = performance.now();
+			const tick = setInterval(() => { this.#slow = Math.max(this.#slow, performance.now() - t); }, 100);
+			await f.write(Buffer.alloc(4096, 1), 0, 4096, 0);
+			await f.sync();
+			clearInterval(tick);
+			this.#slow = Math.max(this.#slow, performance.now() - t);
+			await Bun.sleep(500);
+		}
+		await f.close();
+	}
+	#sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
+	#flush() {
+		const c = this.#cur;
+		if (!c) return;
+		this.#cur = undefined;
+		const errs = this.bad.slice(c.bad);
+		const verdict = errs.length ? "失败" : this.#sum(this.tally) > c.ok ? "通过" : "未判定";
+		const result = this.#slow >= 1000 ? "作废" : verdict;
+		const at = new Date().toISOString();
+		appendFileSync(LOG, `${JSON.stringify({ time: at, suite: this.suite, at: c.at, n: c.n, result, outcome: verdict, ms: Date.now() - c.t, slowMs: Math.round(this.#slow), errs })}\n`);
+		console.log(`${result} ${at.slice(11, 19)} ${c.at} 第 ${c.n} 遍 ${((Date.now() - c.t) / 1000).toFixed(1)}秒 落盘最慢${Math.round(this.#slow)}ms ${errs.join(" ; ")}`);
+		if (errs.length || result !== "通过") {
+			const to = `${OUT}/scene/${SHA}-${this.suite}-${c.at.replaceAll("/", "-")}-${c.n}-${c.t.toString(36)}`;
+			mkdirSync(to, { recursive: true });
+			for (const f of readdirSync(this.dir)) if (/\.(png|json|jsonl)$|^req-/.test(f) && statSync(`${this.dir}/${f}`).isFile() && statSync(`${this.dir}/${f}`).mtimeMs >= c.t) copyFileSync(`${this.dir}/${f}`, `${to}/${f}`);
+		}
+	}
+	/** 该跳过这一遍时返回 true；要让出时收尾并退出（码 75）。 */
+	async skip(at: string, n: number): Promise<boolean> {
+		this.#flush();
+		if (existsSync(YIELD)) { console.log(`已让出，停在 ${at} 第 ${n} 遍之前`); await this.close(); process.exit(75); }
+		if (this.#done.has(`${at}#${n}`)) return true;
+		this.#slow = 0;
+		this.#cur = { at, n, t: Date.now(), bad: this.bad.length, ok: this.#sum(this.tally), notes: this.#sum(this.notes) };
+		return false;
+	}
+	end() { this.#flush(); this.#stop = true; }
+}

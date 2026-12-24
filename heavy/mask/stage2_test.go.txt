@@ -1,0 +1,725 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"io/fs"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+// 三块高对比图案 X（红）Y（绿）Z（蓝）；遮住的涂黑。宽高比 11:4 是认它的记号。
+var rvZone = []color.RGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}}
+
+func rvPic(open string, uniq int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 660, 240))
+	for y := range 240 {
+		for x := range 660 {
+			c := color.RGBA{255, 255, 255, 255}
+			if z, in := x/220, x%220 > 30 && x%220 < 190 && y > 40 && y < 200; in {
+				c = color.RGBA{0, 0, 0, 255}
+				if strings.Contains(open, "XYZ"[z:z+1]) {
+					c = rvZone[z]
+				}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	for b := range 24 { // 每张图字节都不同
+		if uniq>>b&1 == 1 {
+			img.Set(b, 0, color.RGBA{200, 200, 200, 255})
+		}
+	}
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+}
+
+// rvZones 由脚本插进 hueOf：返回露出的字母，全遮住为 "none"。
+func rvZones(img image.Image) string {
+	out := ""
+	for z := range 3 {
+		r, g, b, _ := img.At(img.Bounds().Dx()*(2*z+1)/6, img.Bounds().Dy()/2).RGBA()
+		c := [3]bool{r>>8 > 150, g>>8 > 150, b>>8 > 150}
+		dark := r>>8 < 90 && g>>8 < 90 && b>>8 < 90
+		switch {
+		case dark: // 涂黑
+		case c == [3]bool{z == 0, z == 1, z == 2}:
+			out += "XYZ"[z : z+1]
+		default: // 不是测试图（例如压缩把历史画成的图片）
+			return "别的图"
+		}
+	}
+	if out == "" {
+		return "none"
+	}
+	return out
+}
+
+type rvRun struct {
+	*steerRig
+	kind, who, gate string
+	i               int
+	bad             []string
+	tally           map[string]int
+}
+
+type rvFile struct{ key, id, name string }
+
+var rvSeq int
+
+func (v *rvRun) coord() bool { return v.kind == "助手" || v.kind == "Space" }
+func (v *rvRun) fail(f string, a ...any) {
+	v.bad = append(v.bad, fmt.Sprintf(f, a...))
+	v.t.Errorf(f, a...)
+}
+func (v *rvRun) key() string { rvSeq++; return fmt.Sprintf("rvk-%d-%d", os.Getpid(), rvSeq) }
+
+func (v *rvRun) up(name, key string, data []byte) rvFile {
+	v.t.Helper()
+	if key == "" {
+		key = v.key()
+	}
+	p := "/api/v1/attachments?"
+	if v.coord() {
+		p = "/api/v1/assistant/files?"
+	}
+	resp := v.orbReq("POST", p+url.Values{"name": {name}, "threadId": {v.id}, "itemKey": {key}}.Encode(), bytes.NewReader(data), map[string]string{"Content-Type": "application/octet-stream"})
+	b := readAll(v.t, resp)
+	require.Equal(v.t, http.StatusCreated, resp.StatusCode, "%s", b)
+	var f struct{ ID string }
+	require.NoError(v.t, json.Unmarshal(b, &f))
+	return rvFile{key, f.ID, name}
+}
+
+func (v *rvRun) post(path string, body any) (int, []byte) {
+	b, _ := json.Marshal(body)
+	resp := v.orbReq("POST", "/api/v1/threads/"+v.id+"/composer-draft/"+path, bytes.NewReader(b), map[string]string{"Content-Type": "application/json"})
+	out, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	return resp.StatusCode, out
+}
+
+func (v *rvRun) marks(ref string) []string {
+	rows, err := v.srv.Store.Q.ListMarksOfRef(context.Background(), ref)
+	require.NoError(v.t, err)
+	var out []string
+	for _, r := range rows {
+		if r.Released == 0 && !slices.Contains(out, r.Mark) {
+			out = append(out, r.Mark)
+		}
+	}
+	return out
+}
+func (v *rvRun) held(f rvFile) bool { return len(v.marks(f.id)) > 0 }
+
+func (v *rvRun) rev() int64 {
+	r, err := v.srv.Store.Q.GetWithheldRev(context.Background())
+	require.NoError(v.t, err)
+	return r
+}
+
+// derive 照网页的次序：先登记来源，再上传副本。
+func (v *rvRun) derive(from rvFile, redacted bool, data []byte, dev string) (rvFile, apigen.WithheldAttachments) {
+	key := v.key()
+	code, out := v.post("derivations", map[string]any{"child": key, "parents": []string{from.key, from.id}, "redacted": redacted, "name": "shot-annotated.png", "seenRev": v.rev(), "device": dev})
+	var w apigen.WithheldAttachments
+	if code != 200 {
+		v.fail("登记来源 %d %s", code, out)
+		return rvFile{}, w
+	}
+	_ = json.Unmarshal(out, &w)
+	return v.up("shot-annotated.png", key, data), w
+}
+
+type rvImg struct {
+	f    rvFile
+	data []byte
+	bare bool // 不写来源
+}
+
+func (v *rvRun) frame(text string, imgs []rvImg, files ...rvFile) map[string]any {
+	ids, list := []string{}, []any{}
+	for _, m := range imgs {
+		ids = append(ids, m.f.id)
+		one := map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(m.data)}
+		if !m.bare {
+			one["orynRef"] = m.f.id
+		}
+		list = append(list, one)
+	}
+	for _, f := range files {
+		ids = append(ids, f.id)
+	}
+	m := map[string]any{"type": "steer", "message": text}
+	if v.kind == "子 agent" {
+		m["type"], m["subagentId"] = "steer_subagent", "Scout"
+	}
+	if len(list) > 0 {
+		m["images"] = list
+	}
+	if len(ids) > 0 {
+		m[map[bool]string{true: "orynFiles", false: "orynAttachments"}[v.coord()]] = ids
+	}
+	return m
+}
+
+func (v *rvRun) send(text string, imgs []rvImg, files ...rvFile) string {
+	got := v.cmd(v.frame(text, imgs, files...))
+	if got["success"] == true {
+		return ""
+	}
+	return fmt.Sprint(got["code"], " ", got["error"])
+}
+
+func (v *rvRun) refused(what string, m rvImg) {
+	v.t.Helper()
+	if e := v.send("BAD-"+v.key(), []rvImg{m}); !strings.Contains(e, "attachment_withheld") {
+		v.fail("%s 第 %d 遍：应拒绝，实际 %q", what, v.i, e)
+	}
+}
+
+func (v *rvRun) recall(look string) (st string, imgs []string) {
+	var d apigen.ComposerDraft
+	v.rest("GET", "/api/v1/threads/"+v.id+"/composer-draft", nil, &d, 200)
+	for _, x := range d.Withheld.Recalls {
+		if strings.Contains(x.Message, look) {
+			st, imgs = string(x.Status), x.Images
+		}
+	}
+	return
+}
+
+func (v *rvRun) settle(look string) string {
+	st := ""
+	end := time.Now().Add(60 * time.Second)
+	for {
+		if st, _ = v.recall(look); st != "pending" || time.Now().After(end) {
+			return st
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (v *rvRun) scan(text string) (seen []steerSeen) {
+	v.llm.mu.Lock()
+	defer v.llm.mu.Unlock()
+	for _, m := range v.llm.last[v.who] {
+		if strings.Contains(m.text, text) {
+			seen = append(seen, m)
+		}
+	}
+	return
+}
+
+// next 放行模型走一步，再停在新的闸门上。
+func (v *rvRun) next() {
+	v.i++
+	p := fmt.Sprintf("PAUSE%d%04d", os.Getpid()%9+1, v.i)
+	if e := v.send(p, nil); e != "" {
+		v.t.Fatalf("放行用的消息没有受理：%s", e)
+	}
+	close(v.llm.gate(v.gate))
+	require.Eventually(v.t, func() bool { return len(v.scan(p)) > 0 }, 60*time.Second, 5*time.Millisecond, "模型没有继续")
+	v.gate = v.who + "/" + p
+}
+
+// read 走到读到 want 条含 text 的消息为止（最多 5 步）。
+func (v *rvRun) read(text string, want int) []steerSeen {
+	for range 5 {
+		v.next()
+		if got := v.scan(text); len(got) >= want {
+			return got
+		}
+	}
+	return v.scan(text)
+}
+
+func (v *rvRun) returned(text string) (n int) {
+	d, err := v.srv.Threads.GetComposerDraft(context.Background(), v.id)
+	require.NoError(v.t, err)
+	for _, c := range d.Conflicts {
+		if strings.Contains(c.Text, text) {
+			n++
+		}
+	}
+	return
+}
+
+func rvN() int {
+	if n, _ := strconv.Atoi(os.Getenv("RV_N")); n > 0 {
+		return n
+	}
+	return 10
+}
+
+func rvStart(t *testing.T, kind string) *rvRun {
+	v := &rvRun{kind: kind, who: "main", tally: map[string]int{}}
+	switch kind {
+	case "助手", "Space":
+		v.steerRig = newCoordRig(t, coretest.PinnedOmp(t, "../.."), kind)
+	case "子 agent":
+		v.steerRig, v.who = newSteerRig(t, "Scout"), "Scout"
+	default:
+		v.steerRig = newSteerRig(t, "main")
+	}
+	v.t, v.gate = t, v.who
+	return v
+}
+
+func (v *rvRun) done(looks []string) {
+	for _, l := range looks { // 整段会话里每条恰好一次
+		if n := len(v.scan(l)); n != 1 {
+			v.fail("收尾：%s 在会话里出现 %d 次", l, n)
+		}
+	}
+	for _, m := range v.scan("BAD-") {
+		v.fail("被拒绝的消息送达了：%v", m)
+	}
+	v.t.Logf("RV-SUM %s 不符 %d，%v", v.kind, len(v.bad), v.tally)
+	close(v.llm.gate(v.gate))
+}
+
+var rvKinds = []string{"普通线程", "助手", "Space", "子 agent"}
+
+func rvOnly(kind string) bool {
+	k := os.Getenv("RV_KIND")
+	return k != "" && !slices.Contains(strings.Split(k, ","), kind)
+}
+
+// 排队中打码、不误伤、分两次打码、箭头副本、已读走、两台各遮一处、确认途中又新增。
+func TestRvRulesRealOmp(t *testing.T) {
+	for _, kind := range rvKinds {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			var looks []string
+			for n := range rvN() {
+				rvSeq++
+				u := rvSeq
+				look := fmt.Sprintf("LOOK-%d-%d.", os.Getpid(), n)
+				raw := rvPic("XYZ", u)
+				p := v.up("shot.png", "", raw)
+				arrowRaw := rvPic("XYZ", u+1<<20)
+				arrow, _ := v.derive(p, false, arrowRaw, "a")
+				same, cat := v.up("shot.png", "", swatchOf("green", 200+n)), v.up("cat.png", "", swatchOf("cyan", 200+n))
+				note := v.up("notes.txt", "", []byte("notes "+strconv.Itoa(n)))
+				if e := v.send("看 "+look+" [Image #1] [Image #2] [Image #3]", []rvImg{{f: p, data: raw}, {f: same, data: swatchOf("green", 200+n)}, {f: cat, data: swatchOf("cyan", 200+n)}}, note); e != "" {
+					v.fail("第 %d 遍正常消息被拒：%s", n, e)
+					continue
+				}
+				looks = append(looks, look)
+				d1 := rvPic("YZ", u)
+				p1, _ := v.derive(p, true, d1, "a")
+				if st := v.settle(look); st != "" {
+					v.fail("第 %d 遍排队中打码，结果=%s", n, st)
+				}
+				got := v.read(look, 1)
+				switch {
+				case len(got) != 1:
+					v.fail("第 %d 遍排队中打码：读到 %d 条", n, len(got))
+				case !slices.Equal(got[0].images, []string{"green", "cyan"}):
+					v.fail("第 %d 遍排队中打码：图片 %v", n, got[0].images)
+				case strings.Contains(got[0].text, p.id) || !strings.Contains(got[0].text, same.id) || !strings.Contains(got[0].text, cat.id) || !strings.Contains(got[0].text, note.id) || !strings.Contains(got[0].text, "[Oryn: "):
+					v.fail("第 %d 遍排队中打码：正文 %s", n, got[0].text)
+				default:
+					v.tally["排队中去图送达一次、其余都在"]++
+				}
+				v.refused("原图", rvImg{f: p, data: raw})
+				v.refused("打码前的箭头副本", rvImg{f: arrow, data: arrowRaw})
+				v.refused("原图不写来源", rvImg{f: p, data: raw, bare: true})
+
+				// P1 可发；读走之后又遮 Y：如实说读过，P1 不再可发，P2 可发
+				l1 := fmt.Sprintf("ONE-%d-%d.", os.Getpid(), n)
+				if e := v.send(l1, []rvImg{{f: p1, data: d1}}); e != "" {
+					v.fail("第 %d 遍打码副本被拒：%s", n, e)
+					continue
+				}
+				looks = append(looks, l1)
+				if got := v.read(l1, 1); len(got) != 1 || !slices.Equal(got[0].images, []string{"YZ"}) {
+					v.fail("第 %d 遍打码副本送达 %v", n, got)
+				}
+				d2 := rvPic("Z", u)
+				p2, w := v.derive(p1, true, d2, "a")
+				st := v.settle(l1)
+				st2, names := v.recall(l1)
+				told := slices.ContainsFunc(w.SentToSubagents, func(s string) bool { return s == "Scout" })
+				if st != "read" || st2 != "read" || len(names) != 1 || !strings.Contains(names[0], "shot-annotated") || kind == "子 agent" && !told {
+					v.fail("第 %d 遍读走后打码：结果=%q 图=%v 子agent=%v", n, st, names, w.SentToSubagents)
+				} else {
+					v.tally["读走后如实提示"]++
+				}
+				v.refused("只遮了 X 的 P1", rvImg{f: p1, data: d1})
+				l2 := fmt.Sprintf("TWO-%d-%d.", os.Getpid(), n)
+				if e := v.send(l2, []rvImg{{f: p2, data: d2}}); e != "" {
+					v.fail("第 %d 遍补遮副本被拒：%s", n, e)
+				} else {
+					looks = append(looks, l2)
+					if got := v.read(l2, 1); len(got) != 1 || !slices.Equal(got[0].images, []string{"Z"}) {
+						v.fail("第 %d 遍补遮副本送达 %v", n, got)
+					} else {
+						v.tally["补遮副本只露 Z"]++
+					}
+				}
+			}
+			v.done(looks)
+		})
+	}
+}
+
+// 两台设备各遮一处（并发），确认只放行点名的一份；确认框打开期间另一台又遮 Z，旧确认与重放都不生效。
+func TestRvConfirmRacesRealOmp(t *testing.T) {
+	for _, kind := range rvKinds[:3] {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			var looks []string
+			for n := range 2 * rvN() {
+				rvSeq++
+				u := rvSeq
+				p := v.up("shot.png", "", rvPic("XYZ", u))
+				da, db := rvPic("YZ", u), rvPic("XZ", u)
+				var a, b rvFile
+				var wg sync.WaitGroup
+				wg.Go(func() { a, _ = v.derive(p, true, da, "devA") })
+				wg.Go(func() { time.Sleep(time.Duration(rand.IntN(4000)) * time.Microsecond); b, _ = v.derive(p, true, db, "devB") })
+				wg.Wait()
+				v.refused("并发：A 只遮 X", rvImg{f: a, data: da})
+				v.refused("并发：B 只遮 Y", rvImg{f: b, data: db})
+				shown := v.marks(a.id)
+				old := map[string]any{"refs": []string{a.key, a.id}, "marks": shown, "seenRev": v.rev(), "device": "devA"}
+				race := n%2 == 0
+				if race { // 确认与新增同时到
+					wg.Go(func() { time.Sleep(time.Duration(rand.IntN(5000)) * time.Microsecond); v.derive(p, true, rvPic("XY", u), "devB") })
+					wg.Go(func() {
+						time.Sleep(time.Duration(rand.IntN(5000)) * time.Microsecond)
+						c, _ := v.post("withheld/release", old)
+						v.tally[fmt.Sprintf("同时到：确认 %d", c)]++
+					})
+					wg.Wait()
+				} else {
+					v.derive(p, true, rvPic("XY", u), "devB")
+					if c, out := v.post("withheld/release", old); c != 409 {
+						v.fail("第 %d 遍旧确认返回 %d %s", n, c, out)
+					}
+				}
+				if !v.held(a) {
+					v.fail("第 %d 遍新增 Z 之后 A 可发了（同时=%v）", n, race)
+				}
+				v.post("withheld/release", old) // 重放
+				if !v.held(a) || !v.held(b) || !v.held(p) {
+					v.fail("第 %d 遍重放后放行了", n)
+				}
+				v.refused("旧确认后的 A", rvImg{f: a, data: da})
+				// 看着最新的一组确认：只有 A 可发
+				if c, out := v.post("withheld/release", map[string]any{"refs": []string{a.key, a.id}, "marks": v.marks(a.id), "seenRev": v.rev(), "device": "devA"}); c != 200 {
+					v.fail("第 %d 遍最新确认返回 %d %s", n, c, out)
+					continue
+				}
+				if v.held(a) || !v.held(b) || !v.held(p) {
+					v.fail("第 %d 遍确认范围不对 a=%v b=%v p=%v", n, v.held(a), v.held(b), v.held(p))
+				}
+				if n%5 == 0 {
+					l := fmt.Sprintf("OK-%d-%d.", os.Getpid(), n)
+					if e := v.send(l, []rvImg{{f: a, data: da}}); e != "" {
+						v.fail("第 %d 遍确认后仍被拒 %s", n, e)
+					} else if looks = append(looks, l); true {
+						if got := v.read(l, 1); len(got) != 1 || !slices.Equal(got[0].images, []string{"YZ"}) {
+							v.fail("第 %d 遍确认后送达 %v", n, got)
+						}
+					}
+				}
+				v.tally["轮"]++
+			}
+			v.done(looks)
+		})
+	}
+}
+
+// 消息正在交给 agent 时打码。模型一直停着，所以原图无论先后都不该被读到：要么当场拒绝，要么去图后恰好送达一次。
+func TestRvHandoverRacesRealOmp(t *testing.T) {
+	for _, kind := range rvKinds {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			var looks []string
+			for n := range 2 * rvN() {
+				rvSeq++
+				u := rvSeq
+				look := fmt.Sprintf("HAND-%d-%d.", os.Getpid(), n)
+				raw := rvPic("XYZ", u)
+				p, cat := v.up("shot.png", "", raw), v.up("cat.png", "", swatchOf("cyan", 200+n))
+				b, _ := json.Marshal(v.frame(look, []rvImg{{f: p, data: raw}, {f: cat, data: swatchOf("cyan", 200+n)}}))
+				reply := make(chan string, 1)
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					time.Sleep(time.Duration(rand.IntN(30000)) * time.Microsecond)
+					err := v.srv.Threads.CommandKeyed(context.Background(), v.id, rvCmdKey(), b, func(b json.RawMessage) { reply <- string(b) })
+					if te := (*threads.Error)(nil); errors.As(err, &te) {
+						reply <- te.Code
+					}
+				})
+				wg.Go(func() { time.Sleep(time.Duration(rand.IntN(map[bool]int{true: 30000, false: 250000}[v.coord()])) * time.Microsecond); v.derive(p, true, rvPic("YZ", u), "a") })
+				wg.Wait()
+				res := ""
+				select {
+				case res = <-reply:
+				case <-time.After(60 * time.Second):
+					t.Fatal("没有应答")
+				}
+				if !strings.Contains(res, `"success":true`) {
+					if !strings.Contains(res, "attachment_withheld") {
+						v.fail("第 %d 遍意外应答 %s", n, res)
+					}
+					v.next()
+					if got := v.scan(look); len(got) != 0 {
+						v.fail("第 %d 遍拒绝了却送达 %v", n, got)
+					}
+					v.tally["当场拒绝"]++
+					continue
+				}
+				looks = append(looks, look)
+				st := v.settle(look)
+				got := v.read(look, 1)
+				if len(got) != 1 || !slices.Equal(got[0].images, []string{"cyan"}) || st != "" {
+					v.fail("第 %d 遍受理后：%d 条 %v 结果=%q", n, len(got), colours(got), st)
+				} else {
+					v.tally["受理后去图送达一次"]++
+				}
+			}
+			v.done(looks)
+		})
+	}
+}
+
+// 2–4 条正文相同、图不同的排队消息，随机给其中几张打码；一部分内联图不写来源。
+func TestRvSameTextRealOmp(t *testing.T) {
+	for _, kind := range rvKinds {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			for n := range 2 * rvN() {
+				look := fmt.Sprintf("SAME-%d-%d.", os.Getpid(), n)
+				letters := []string{"X", "Y", "Z", "XZ"}[:2+rand.IntN(3)]
+				rand.Shuffle(len(letters), func(i, j int) { letters[i], letters[j] = letters[j], letters[i] })
+				bare := n%4 == 3
+				var fs []rvFile
+				for _, l := range letters {
+					rvSeq++
+					raw := rvPic(l, rvSeq)
+					f := v.up("shot.png", "", raw)
+					fs = append(fs, f)
+					if e := v.send(look, []rvImg{{f: f, data: raw, bare: bare}}); e != "" {
+						v.fail("第 %d 遍被拒 %s", n, e)
+					}
+				}
+				hide := map[int]bool{rand.IntN(len(fs)): true}
+				if rand.IntN(2) == 0 {
+					hide[rand.IntN(len(fs))] = true
+				}
+				for i := range hide {
+					rvSeq++
+					v.derive(fs[i], true, rvPic("none", rvSeq), "a")
+				}
+				st := v.settle(look)
+				got := v.read(look, len(fs))
+				if len(got) != len(fs) {
+					back := v.returned(look)
+					v.fail("第 %d 遍发 %d 条读到 %d 条，放回 %d，结果=%q", n, len(fs), len(got), back, st)
+				}
+				have := colours(got)
+				lost := 0
+				for i, l := range letters {
+					in := slices.Contains(have, l)
+					if hide[i] && in {
+						v.fail("第 %d 遍 泄露：%s 打了码仍送达，全部 %v，遮 %v，不写来源=%v", n, l, have, hide, bare)
+					}
+					if !hide[i] && !in {
+						lost++
+					}
+				}
+				noted := 0
+				for _, m := range got {
+					if strings.Contains(m.text, "[Oryn: ") {
+						noted++
+					}
+				}
+				if len(got) == len(fs) && noted != len(hide)+lost {
+					v.fail("第 %d 遍 少了图却没说明：说明 %d 条，遮 %d，连带少 %d", n, noted, len(hide), lost)
+				}
+				v.tally["轮"]++
+				v.tally["连带少掉的无关内联图"] += lost
+			}
+			v.done(nil)
+		})
+	}
+}
+
+// 控制面重启前后：排队时打码、打码后立刻重启、重启后打码；记录仍有效，原图不送达，文字恰好一份。
+func TestRvRestartRealOmp(t *testing.T) {
+	for _, kind := range []string{"普通线程", "子 agent"} {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			for n := range rvN() {
+				rvSeq++
+				u := rvSeq
+				look := fmt.Sprintf("BOOT-%d-%d.", os.Getpid(), n)
+				raw := rvPic("XYZ", u)
+				p := v.up("shot.png", "", raw)
+				if e := v.send(look, []rvImg{{f: p, data: raw}}); e != "" {
+					v.fail("第 %d 遍被拒 %s", n, e)
+					continue
+				}
+				how := []string{"打码后立刻重启", "重启后打码", "重启途中打码"}[n%3]
+				switch how {
+				case "打码后立刻重启":
+					go func() { _ = recover() }()
+					v.derive(p, true, rvPic("YZ", u), "a")
+					v.restart()
+				case "重启后打码":
+					v.restart()
+					v.derive(p, true, rvPic("YZ", u), "a")
+				case "重启途中打码": // 起来之后、agent 连上之前
+					v.restart()
+					time.Sleep(time.Duration(rand.IntN(400)) * time.Millisecond)
+					v.derive(p, true, rvPic("YZ", u), "a")
+				}
+				require.Eventually(t, func() bool {
+					b, _ := json.Marshal(v.frame("x", nil))
+					_ = b
+					v.srv.Threads.RunningTurn(context.Background(), v.id)
+					_, on := v.srv.Orbs.Ctl(v.orb)
+					return on
+				}, 60*time.Second, 20*time.Millisecond)
+				st := v.settle(look)
+				got := v.read(look, 1)
+				if slices.Contains(colours(got), "XYZ") {
+					v.fail("第 %d 遍 %s：泄露，结果=%q", n, how, st)
+				}
+				if k := len(got) + v.returned(look); k != 1 {
+					v.fail("第 %d 遍 %s：读到 %d、放回 %d，结果=%q", n, how, len(got), v.returned(look), st)
+				}
+				v.refused("重启后原图", rvImg{f: p, data: raw})
+				v.tally[how]++
+			}
+			v.done(nil)
+		})
+	}
+}
+
+// 磁盘上的原图副本：消息已读走 / 还排着，打码时环境在线 / 刚重启 / 停着；之后模型再开口时原图不该还在 agent 读得到的地方。
+func TestRvCopiesRealOmp(t *testing.T) {
+	for _, kind := range rvKinds {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			for _, how := range []string{"还排着/在线", "已读走/在线", "还排着/刚重启", "已读走/刚重启", "已读走只带文件/在线"} {
+				t.Run(how, func(t *testing.T) {
+					v := rvStart(t, kind)
+					for n := range rvN() {
+						rvSeq++
+						u := rvSeq
+						look := fmt.Sprintf("DISK-%d-%d.", os.Getpid(), n)
+						raw := rvPic("XYZ", u)
+						p := v.up("shot.png", "", raw)
+						e := ""
+						if strings.Contains(how, "只带文件") { // 超出内联预算的图：模型只看到路径
+							e = v.send(look, nil, p)
+						} else {
+							e = v.send(look, []rvImg{{f: p, data: raw}})
+						}
+						if e != "" {
+							v.fail("第 %d 遍被拒 %s", n, e)
+							continue
+						}
+						file := v.srvHome() + "/.oryn/attachments/" + v.id + "/" + p.id
+						if v.coord() {
+							rvHostTop = v.cfg.Coordinator.Dir
+							require.Eventually(t, func() bool { file = rvHostDir(t, p.id); return file != "" }, 20*time.Second, 50*time.Millisecond, "协调宿主上没有这个库文件")
+							if strings.HasSuffix(how, "刚重启") { // 协调宿主随控制面退出，会话不接着跑
+								v.t.Skip("协调宿主随控制面重启")
+							}
+						}
+						there := func() bool { l, err := os.ReadDir(file); return err == nil && len(l) > 0 }
+						require.Eventually(t, there, 20*time.Second, 10*time.Millisecond, "副本没有投递")
+						if strings.HasPrefix(how, "已读走") {
+							v.read(look, 1)
+						}
+						if strings.HasSuffix(how, "刚重启") {
+							v.restart()
+						}
+						v.derive(p, true, rvPic("YZ", u), "a")
+						st := v.settle(look)
+						if strings.HasSuffix(how, "在线") {
+							for end := time.Now().Add(10 * time.Second); there() && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+							}
+						}
+						v.next() // 模型再开口：此刻副本应已不在
+						if there() {
+							time.Sleep(5 * time.Second)
+							v.fail("第 %d 遍 %s：模型再开口时原图副本还在磁盘上（再等 5 秒后仍在=%v），给主人的结果=%q", n, how, there(), st)
+						} else {
+							v.tally["副本已删"]++
+						}
+					}
+					v.done(nil)
+				})
+			}
+		})
+	}
+}
+
+// rvHostDir 在本用例的临时目录里找协调宿主文件库中 id 那个目录。
+var rvHostTop string
+
+func rvHostDir(t *testing.T, id string) (at string) {
+	top := rvHostTop
+	_ = filepath.WalkDir(top, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && d.Name() == id && strings.Contains(p, "/library/threads/") {
+			at = p
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return at
+}
+
+func (v *rvRun) srvHome() string { return v.drv.HomeDir(v.orb) }

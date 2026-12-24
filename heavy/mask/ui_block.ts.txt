@@ -1,0 +1,467 @@
+// 真实网页 + 真实 omp：打码之后的各种再发、表单图片、两台设备各遮一处。用法 ui_block.sh <轮数> [桌面|触屏|-] [类型|-] [场景]
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { Gate } from "./rv-gate.tmp.ts";
+import { chromium } from "playwright-core";
+import { dragOn } from "./web-csp/annotate.ts";
+import { DESKTOP, Device, type Manifest, PHONE } from "./web-csp/device.ts";
+const DIR = "/tmp/rv-ui4";
+const m = JSON.parse(readFileSync(`${DIR}/m.json`, "utf8")) as Manifest & { thread: string; assistant: string; spaceId: string; coord: string };
+const rounds = Number(process.argv[2] ?? 1);
+const [onlyDev, onlyKind] = [process.argv[3], process.argv[4]];
+const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+let seq = 0;
+const run = Date.now().toString(36).slice(-4);
+const text = (c: unknown) => (typeof c === "string" ? c : (c as { text?: string }[]).map((p) => p.text ?? "").join(""));
+const users = (f: string) => {
+	const raw = readFileSync(`${DIR}/${f}`, "utf8");
+	return ((raw ? JSON.parse(raw).messages : []) as { role: string; content: unknown }[]).filter((x) => x.role === "user");
+};
+// 标题、摘要等旁路请求没有工具，不算
+const main = (f: string) => { const raw = readFileSync(`${DIR}/${f}`, "utf8"); return !!raw && (JSON.parse(raw).tools?.length ?? 0) > 0; };
+const find = (needle: string) => readdirSync(DIR).filter((f) => f.startsWith("req-")).sort().reverse().slice(0, 40).find((f) => main(f) && users(f).some((u) => text(u.content).includes(needle)));
+const waitFor = async <T>(what: string, fn: () => T | Promise<T>, ms = 30_000): Promise<NonNullable<T>> => {
+	for (const end = Date.now() + ms; ; await Bun.sleep(50)) {
+		const v = await fn();
+		if (v) return v as NonNullable<T>;
+		if (Date.now() > end) throw new Error(`等不到：${what}`);
+	}
+};
+const draw = (d: Device, bg: string, secret: string | null, s: string) => d.page.evaluate(([bg, secret, s]) => {
+	const c = document.createElement("canvas");
+	c.width = 400; c.height = 300;
+	const x = c.getContext("2d") as CanvasRenderingContext2D;
+	x.fillStyle = bg as string; x.fillRect(0, 0, 400, 300);
+	if (secret) { x.fillStyle = secret; x.fillRect(20, 20, 120, 90); }
+	x.fillStyle = "#777"; x.font = "10px sans-serif"; x.fillText(s as string, 260, 290);
+	return c.toDataURL("image/png").split(",")[1] as string;
+}, [bg, secret, s] as const);
+const judge = (d: Device, content: unknown) => Promise.all([...JSON.stringify(content).matchAll(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/g)].map((x) => d.page.evaluate(async (b64) => {
+	const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+	const c = document.createElement("canvas");
+	c.width = bmp.width; c.height = bmp.height;
+	const x = c.getContext("2d") as CanvasRenderingContext2D;
+	x.drawImage(bmp, 0, 0);
+	const p = x.getImageData(0, 0, c.width, c.height).data;
+	let mag = 0; let cy = 0;
+	for (let i = 0; i < p.length; i += 4) {
+		if ((p[i] ?? 0) > 180 && (p[i + 1] ?? 0) < 90 && (p[i + 2] ?? 0) > 180) mag++;
+		if ((p[i] ?? 0) < 90 && (p[i + 1] ?? 0) > 180 && (p[i + 2] ?? 0) > 180) cy++;
+	}
+	return mag > 200 ? "原图" : cy > 200 ? "无关图" : "遮好的";
+}, x[1] as string)));
+/** 触屏长按：经 CDP 发真实触摸。 */
+const longPress = async (d: Device, at: ReturnType<Device["page"]["getByRole"]>) => {
+	const b = await at.boundingBox();
+	if (!b) throw new Error("长按的目标不在屏上");
+	const vh = d.page.viewportSize()?.height ?? 844;
+	const y = (Math.max(b.y, 90) + Math.min(b.y + b.height, vh - 230)) / 2;
+	const cdp = await d.context.newCDPSession(d.page);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: b.x + b.width / 2, y }] });
+	await Bun.sleep(900);
+	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+};
+const REFUSED = /里面有一张图没有包含这张图的全部打码/;
+const reqs = () => readdirSync(DIR).filter((f) => f.startsWith("req-")).sort();
+/** 本轮的标识：正文、原图字节、原图在环境里的路径。 */
+interface Round { k: string; words: string; b64: string; pathRe: RegExp; cut?: number }
+/** 在点「完成」登记打码之前调用：此前模型端收到的才算「打码前已送达」，此后的请求全部要查。 */
+const freeze = (r: { cut?: number }) => {
+	r.cut = process.env.RV_CUT_ZERO ? 0 : reqs().length; // RV_CUT_ZERO：反证用，边界放到最前，已送达的也必须被报出来
+};
+/** 一个请求的全部历史里，哪几条消息带着本轮没遮的原图或它的路径。 */
+const carriers = async (d: Device, f: string, r: Round): Promise<string[]> => {
+	const raw = readFileSync(`${DIR}/${f}`, "utf8");
+	const out: string[] = [];
+	for (const m of (raw ? (JSON.parse(raw).messages ?? []) : []) as { role: string; content: unknown; tool_calls?: { function: { name: string } }[] }[]) {
+		const all = JSON.stringify(m);
+		if (!all.includes(r.k) && !all.includes(r.b64)) continue;
+		if (all.includes(r.b64) || r.pathRe.test(all) || (await judge(d, m.content)).includes("原图"))
+			out.push(m.tool_calls?.length ? `assistant 调用 ${m.tool_calls.map((x) => x.function.name).join()}` : `${m.role}:${text(m.content ?? "").replace(/<system-[\s\S]*?<\/system-[a-z]+>/g, "").trim().slice(0, 60)}`);
+	}
+	return out;
+};
+const clearToasts = async ({ page }: Device) => {
+	for (let i = 0; i < 6; i++) {
+		const t = page.getByText(REFUSED).first();
+		if (!(await t.isVisible().catch(() => false))) return;
+		await page.locator('button[aria-label="关闭"]').last().click({ timeout: 1500 }).catch(() => undefined);
+		await Bun.sleep(300);
+	}
+	throw new Error("脚本问题：旧提示清不掉");
+};
+/**
+ * 打码之后再触发一次发送，四步核对：清旧提示并记下请求数 → 操作 → 等本轮的结果 → 发不带图的对照消息并等它完成 → 查这期间的全部请求。
+ * expect=refuse：必须整条拦下（重新生成）；strip：照常发出、只少原图（回到这里编辑、引用、fork 后编辑），新正文里带 again。
+ * 分三类：打码前这个模型没收到过、之后出现 = 泄露；打码前已送达、随历史再带上 = 旧图再发（单列次数，不算通过也不算泄露）；完全没有出现。
+ * 按「角色＋正文」逐条对账。rewound 时旧消息已不在当前分支，一条都不许有。
+ */
+const afterRedaction = async (d: Device, r: Round, o: { expect: "refuse" | "strip"; again?: string; want?: string; rewound?: boolean; act: () => Promise<void>; shot: (s: string) => Promise<unknown> | undefined }): Promise<string> => {
+	const { page } = d;
+	await clearToasts(d);
+	// 打码前是否送达，只看模型端实际收到过的请求，不看会话文件或转录；按模型分开记，另一家没收到过就不算
+	const model = (f: string) => String(JSON.parse(readFileSync(`${DIR}/${f}`, "utf8") || "{}").model ?? "");
+	if (r.cut === undefined) throw new Error("脚本问题：打码前没有冻结请求边界");
+	const cut = r.cut;
+	const delivered = new Map<string, string[]>();
+	for (const f of o.rewound ? [] : reqs().slice(0, cut)) {
+		const got = await carriers(d, f, r);
+		// 模型自己在边界前回过的话里写着路径：之后随历史再出现不算新送出
+		const said = existsSync(`${DIR}/${f.replace("req-", "done-")}`) ? readFileSync(`${DIR}/${f.replace("req-", "done-")}`, "utf8") : "";
+		if (r.pathRe.test(said)) got.push(/^(read|ask) \{/.test(said) ? `assistant 调用 ${said.split(" ")[0]}` : `assistant:${said.trim().slice(0, 60)}`);
+		if (got.length > (delivered.get(model(f))?.length ?? 0)) delivered.set(model(f), got);
+	}
+	const n0 = reqs().length;
+	await o.act();
+	const resent = () => reqs().slice(n0).filter((f) => main(f) && !text(users(f).at(-1)?.content ?? "").includes(`CTRL-${r.k}`) && text(users(f).at(-1)?.content ?? "").includes(o.again ?? r.words));
+	const toast = page.getByText(REFUSED).first();
+	let refused = false;
+	for (const end = Date.now() + 30_000; Date.now() < end; await Bun.sleep(80)) {
+		refused ||= await toast.isVisible().catch(() => false);
+		if (refused || resent().length) break;
+	}
+	await o.shot("操作后");
+	if (refused && o.expect === "refuse") {
+		await page.getByText(/已回到原来的回复/).first().waitFor({ timeout: 5000 });
+		await row(d, r.words).first().waitFor({ state: "attached", timeout: 5000 });
+		await page.getByRole("button", { name: "重新生成" }).last().waitFor({ timeout: 5000 });
+	}
+	// 对照：清空输入框，发一条不带图的
+	for (let i = 0; i < 8 && (await page.getByRole("button", { name: /^移除 / }).count()); i++) {
+		await page.getByRole("button", { name: /^移除 / }).first().click();
+		await Bun.sleep(200);
+	}
+	const box = page.locator("textarea").last();
+	await box.fill("");
+	await box.pressSequentially(`CTRL-${r.k} ok`);
+	await page.getByRole("button", { name: /^(发送|排队|引导)/ }).last().click();
+	const finished = (f: string) => existsSync(`${DIR}/${f.replace("req-", "done-")}`);
+	const ctrl = () => reqs().slice(n0).filter((f) => main(f) && text(users(f).at(-1)?.content ?? "").includes(`CTRL-${r.k}`));
+	await waitFor("对照消息由模型端收到并完成（未确认）", () => ctrl().some(finished), 60_000);
+	// 标题、摘要等旁路请求也要收完：连续 2 秒没有新请求，且这期间的请求都已回完
+	let count = -1;
+	let since = Date.now();
+	await waitFor("操作期间的请求全部完成（未确认）", () => {
+		const now = reqs().slice(n0);
+		if (now.length !== count || !now.every(finished)) { count = now.length; since = Date.now(); }
+		return Date.now() - since > 2000;
+	}, 60_000);
+	refused ||= await toast.isVisible().catch(() => false);
+	await o.shot("对照后");
+	const during = reqs().slice(cut); // 从打码前的边界查起，不是从这次操作查起
+	let old = 0; // 旧图再发：打码前就送达过的那几条，随历史又带上的请求数
+	for (const f of during) {
+		const left = [...(delivered.get(model(f)) ?? [])];
+		const now = await carriers(d, f, r);
+		for (const c of now) {
+			const at = left.indexOf(c);
+			if (at < 0) throw new Error(`泄露：打码前 ${model(f)} 没收到过，打码后收到了（${main(f) ? "主请求" : "旁路请求"}，${c}）`);
+			left.splice(at, 1);
+		}
+		if (now.length) old++;
+	}
+	const history = old ? `旧图再发：${old} 个请求的历史里又带上打码前已送达的原图` : "原图完全没有出现";
+	const again = resent();
+	// 重发的那条正文和打码前的一样，对账分不出来：它本身带着原图或路径就是又送出
+	for (const f of again) {
+		const u = users(f).at(-1);
+		const all = JSON.stringify(u);
+		if (all.includes(r.b64) || r.pathRe.test(all) || (await judge(d, u?.content)).includes("原图")) throw new Error("泄露：重发的消息带着没遮的原图或它的路径");
+	}
+	if (o.expect === "refuse") {
+		if (refused && again.length) throw new Error("提示拦下了，请求却也发了出去");
+		if (again.length) throw new Error("没有拦下：去图之后重发了");
+		if (!refused) throw new Error("未确认：没有拦截提示，也没有重发");
+		return `拦下；${history}`;
+	}
+	if (refused) throw new Error(again.length ? "提示拦下了，请求却也发了出去" : "整条没发出去（期望只去掉原图）");
+	const last = again.at(-1);
+	if (!last) throw new Error("未确认：没有提示，也没有发出");
+	const mine = users(last).filter((u) => text(u.content).includes(o.again ?? r.words));
+	if (mine.length !== 1) throw new Error(`正文出现 ${mine.length} 次`);
+	const saw = (await judge(d, mine[0]?.content)).sort().join();
+	if (o.want !== undefined && saw !== o.want) throw new Error(`该有的图不对：${saw || "没有图"}，期望 ${o.want || "没有图"}`);
+	return `去图送达；${history}`;
+};
+const tally: Record<string, number> = {};
+const bad: string[] = [];
+const notes: Record<string, number> = {};
+const note = (x: string) => { notes[x] = (notes[x] ?? 0) + 1; };
+const row = (d: Device, words: string) => d.page.locator('[class*="group/msg"]').filter({ hasText: words }).last();
+const only = process.argv[5];
+const label2 = (c: { kind: string; d: Device }) => `${c.d.touch ? "触屏" : "桌面"}-${c.kind}`;
+const kinds = [["普通线程"], ["助手"]] as const;
+const ready = async (d: Device, name: string) => d.page.locator(`li[title="${name}"][data-status="done"]`).last().waitFor();
+const say = async (d: Device, s: string) => {
+	const box = d.page.locator("textarea").last();
+	await box.click();
+	await box.press("Control+End");
+	await box.pressSequentially(` ${s}`);
+	await d.page.getByRole("button", { name: /^(发送|排队|引导)/ }).last().click();
+};
+const cover = async (d: Device, from: [number, number], to: [number, number]) => {
+	await d.page.getByTestId("annotator-canvas").waitFor();
+	await d.page.getByRole("toolbar", { name: "标注工具" }).getByRole("button", { name: "打码" }).click();
+	await dragOn(d.page, from, to);
+};
+const finish = async (d: Device) => {
+	await d.page.getByRole("dialog").last().getByRole("button", { name: "完成" }).click();
+	await d.page.getByTestId("annotator-canvas").waitFor({ state: "detached" });
+};
+const menu = async (d: Device, words: string, item: string) => {
+	const at = row(d, words);
+	await at.scrollIntoViewIfNeeded();
+	if (!d.touch) await at.hover();
+	await at.getByRole("button", { name: "消息操作" }).first().click();
+	await d.page.getByRole("menuitem", { name: item }).click();
+};
+const redactBig = async (d: Device, r: Round) => {
+	const words = r.words;
+	await row(d, words).getByRole("button", { name: /^打开图片 1$/ }).first().click();
+	await d.page.getByRole("button", { name: /标注/ }).last().click();
+	await cover(d, [0.01, 0.01], [0.45, 0.45]);
+	freeze(r);
+	await finish(d);
+	await Bun.sleep(1500);
+};
+interface Case { d: Device; kind: string; id: string; r: Round; secret: { name: string; mimeType: string; buffer: Buffer }; cat: { name: string; mimeType: string; buffer: Buffer }; shot: (s: string) => Promise<unknown> | undefined; other: () => Promise<Device> }
+/** 三块色块的图放进草稿：普通线程走选文件；助手里内联的图不同步到另一台，用库文件。 */
+const putSpots = async (c: Case) => {
+	const png = Buffer.from(await spots(c.d, c.r.k), "base64");
+	if (c.kind === "助手") {
+		const file = await c.d.api<{ id: string }>("POST", `/api/v1/assistant/files?name=${c.secret.name}&threadId=${c.id}`, png);
+		const { rev } = await c.d.api<{ rev: number }>("GET", `/api/v1/threads/${c.id}/composer-draft`);
+		await c.d.api("PUT", `/api/v1/threads/${c.id}/composer-draft`, { baseRev: rev, device: `rv-${c.r.k}`, text: "", state: JSON.stringify({ attachments: [{ key: `lib-${c.r.k}`, name: c.secret.name, size: 1, libraryFile: file }], tokens: [] }) });
+	} else await c.d.page.getByTestId("attach-file-input").first().setInputFiles([{ ...c.secret, buffer: png }]);
+	await c.d.page.locator(`li[title="${c.secret.name}"]`).last().waitFor();
+};
+/** 发出去、等读走并静止。 */
+const sent = async (c: Case) => {
+	const { page } = c.d;
+	await page.getByTestId("attach-file-input").first().setInputFiles([c.secret, c.cat]);
+	await ready(c.d, c.secret.name); await ready(c.d, c.cat.name);
+	await say(c.d, c.r.words);
+	await waitFor("消息被读走", () => find(c.r.words));
+	await page.getByRole("button", { name: "重新生成" }).last().waitFor();
+	await Bun.sleep(1500);
+};
+const editAgain = (c: Case, before?: () => Promise<void>) => async () => {
+	await before?.();
+	await menu(c.d, c.r.words, "回到这里编辑");
+	await c.d.page.getByRole("button", { name: `移除 ${c.cat.name}` }).or(c.d.page.getByRole("button", { name: /^移除 / }).nth(1)).first().waitFor();
+	await Bun.sleep(1500);
+	await say(c.d, `AGAIN-${c.r.k}`);
+};
+const fork = async (c: Case) => {
+	const f = await c.d.api<{ thread: { id: string } }>("POST", `/api/v1/threads/${c.id}/fork`, { env: "share" });
+	return f.thread.id;
+};
+const cases: [string, readonly string[], (c: Case) => Promise<string>][] = [
+	["重新生成", ["普通线程", "助手"], async (c) => {
+		await sent(c); await redactBig(c.d, c.r);
+		return afterRedaction(c.d, c.r, { expect: "refuse", act: () => c.d.page.getByRole("button", { name: "重新生成" }).last().click(), shot: c.shot });
+	}],
+	["回到这里编辑再发", ["普通线程", "助手"], async (c) => {
+		await sent(c); await redactBig(c.d, c.r);
+		return afterRedaction(c.d, c.r, { expect: "strip", again: `AGAIN-${c.r.k}`, rewound: true, act: editAgain(c), shot: c.shot });
+	}],
+	["引用原图再发", ["普通线程"], async (c) => {
+		await sent(c); await redactBig(c.d, c.r);
+		return afterRedaction(c.d, c.r, { expect: "strip", again: `AGAIN-${c.r.k}`, act: async () => {
+			const img = row(c.d, c.r.words).getByRole("button", { name: /^打开图片 1$/ }).first();
+			await img.scrollIntoViewIfNeeded();
+			if (c.d.touch) await longPress(c.d, img); else await img.click({ button: "right" });
+			await c.d.page.getByRole("menuitem", { name: "引用到输入框" }).click();
+			await Bun.sleep(2500);
+			await say(c.d, `AGAIN-${c.r.k}`);
+		}, shot: c.shot });
+	}],
+	["先打码后fork", ["普通线程"], async (c) => {
+		await sent(c); await redactBig(c.d, c.r);
+		const id = await fork(c);
+		await c.d.goto(`/t/${id}`); await row(c.d, c.r.words).waitFor(); await c.d.page.getByRole("button", { name: "重新生成" }).last().waitFor(); await Bun.sleep(1500);
+		return afterRedaction(c.d, c.r, { expect: "strip", again: `AGAIN-${c.r.k}`, rewound: true, act: editAgain(c), shot: c.shot });
+	}],
+	["先fork后打码", ["普通线程"], async (c) => {
+		await sent(c); if ((await row(c.d, c.r.words).getByRole("button", { name: /^打开图片 / }).count()) !== 2) throw new Error("脚本问题：消息里混进了别的图");
+		const id = await fork(c);
+		await redactBig(c.d, c.r);
+		await c.d.goto(`/t/${id}`); await row(c.d, c.r.words).waitFor(); await c.d.page.getByRole("button", { name: "重新生成" }).last().waitFor(); await Bun.sleep(1500);
+		return afterRedaction(c.d, c.r, { expect: "strip", again: `AGAIN-${c.r.k}`, rewound: true, act: editAgain(c), shot: c.shot });
+	}],
+	["表单里的图", ["普通线程"], async (c) => {
+		// agent 收到图之后用表单把它贴给主人看；主人在表单里点开打码，填完提交，再重新生成
+		c.r.words = `FORM-${c.r.k} here`;
+		const { page } = c.d;
+		await page.getByTestId("attach-file-input").first().setInputFiles([c.secret, c.cat]);
+		await ready(c.d, c.secret.name); await ready(c.d, c.cat.name);
+		await say(c.d, c.r.words);
+		const img = page.locator('img[alt="formpic"]').last();
+		await img.waitFor({ timeout: 30_000 });
+		await page.getByLabel("备注").last().fill(`NOTE-${c.r.k}`);
+		await img.click();
+		await page.getByRole("button", { name: /标注/ }).last().click();
+		await cover(c.d, [0.01, 0.01], [0.45, 0.45]);
+		await c.shot("表单标注");
+		freeze(c.r);
+		await finish(c.d);
+		await Bun.sleep(1500);
+		if ((await page.getByLabel("备注").last().inputValue()) !== `NOTE-${c.r.k}`) throw new Error("打码后表单里已填的字没了");
+		const n = reqs().length;
+		await page.getByRole("button", { name: /^提交/ }).last().click();
+		const f = await waitFor("表单答案到模型", () => reqs().slice(n).find((x) => main(x) && readFileSync(`${DIR}/${x}`, "utf8").includes(`NOTE-${c.r.k}`)));
+		const user = (await carriers(c.d, f, c.r)).filter((x) => x.startsWith("user:")).length;
+		if (user !== 1) throw new Error(`提交表单后，用户消息里带原图的有 ${user} 条（原来 1 条）`);
+		await page.getByRole("button", { name: "重新生成" }).last().waitFor();
+		await Bun.sleep(1500);
+		return afterRedaction(c.d, c.r, { expect: "refuse", act: () => page.getByRole("button", { name: "重新生成" }).last().click(), shot: c.shot });
+	}],
+	["两台各遮一处", ["普通线程", "助手"], async (c) => {
+		// 图上 X、Y、Z 三块：A 只遮 X、B 只遮 Y，都从原图开始；谁的都不全，发出去不能带图。然后 B 补遮并确认，模型只该看到 Z
+		const { page } = c.d;
+		await putSpots(c);
+		await Bun.sleep(1500); // 草稿存到服务端
+		const b = await c.other();
+		const PART = "另一次打码遮住的地方，这份可能没遮";
+		const X: [[number, number], [number, number]] = [[0.02, 0.04], [0.33, 0.43]];
+		const Y: [[number, number], [number, number]] = [[0.67, 0.04], [0.98, 0.43]];
+		const copy = c.secret.name.replace(".png", "-annotated.png");
+		await b.page.locator(`li[title="${c.secret.name}"]`).last().waitFor();
+		await b.button(`标注 ${c.secret.name}`).last().click();
+		await b.page.getByTestId("annotator-canvas").waitFor();
+		await c.d.button(`标注 ${c.secret.name}`).last().click();
+		await cover(c.d, ...X); await finish(c.d);
+		await Bun.sleep(1500);
+		await cover(b, ...Y); await finish(b);
+		const want = c.kind === "助手" ? 1 : 2; // 助手里副本内联、不同步，各自只标自己那份
+		for (const d of [c.d, b]) await waitFor("两台都标出不全", async () => (await d.page.getByText(PART).count()) >= want);
+		await c.shot("两份都不全");
+		await say(b, `PART-${c.r.k}`);
+		const said = await b.page.getByText(/没有随消息发送，仍留在输入框/).first().waitFor({ timeout: 8000 }).then(() => true, () => false);
+		const f1 = await waitFor("不全的那次到模型", () => find(`PART-${c.r.k}`));
+		const seen1 = await look(c.d, users(f1).filter((u) => text(u.content).includes(`PART-${c.r.k}`)).at(-1)?.content);
+		const part = text(users(f1).filter((u) => text(u.content).includes(`PART-${c.r.k}`)).at(-1)?.content);
+		if (new RegExp(`(?:att|afl)_[0-9A-Z]{26}/shot${c.r.k}`).test(part)) throw new Error("泄露：缺一处的副本或原图的路径发出去了");
+		if (seen1.length) throw new Error(`泄露：缺一处的副本发出去了，露出 ${seen1.join("、") || "空"}`);
+		await Bun.sleep(2500);
+		// 没发出去的两份应当还能找回；再来一遍完整的补遮确认
+		await page.getByTestId("attach-file-input").first().setInputFiles([]).catch(() => undefined);
+		const keep = await b.page.getByText(PART).count();
+		await b.page.screenshot({ path: `${DIR}/${label2(c)}-缺一处发送后.png` });
+		if (!keep) throw new Error("没有发出的图从输入框里消失了");
+		if (!said) throw new Error("没有说明哪几张没有随消息发送");
+		note(`${c.kind}/两台各遮一处 发送后输入框里还留着不全的副本=${keep}`);
+		return "缺一处的都没发出";
+	}],
+	["两台各遮一处-补遮确认", ["普通线程", "助手"], async (c) => {
+		const { page } = c.d;
+		await putSpots(c);
+		await Bun.sleep(1500);
+		const b = await c.other();
+		const PART = "另一次打码遮住的地方，这份可能没遮";
+		const copy = c.secret.name.replace(".png", "-annotated.png");
+		await b.page.locator(`li[title="${c.secret.name}"]`).last().waitFor();
+		await b.button(`标注 ${c.secret.name}`).last().click();
+		await b.page.getByTestId("annotator-canvas").waitFor();
+		await c.d.button(`标注 ${c.secret.name}`).last().click();
+		await cover(c.d, [0.02, 0.04], [0.33, 0.43]); await finish(c.d);
+		await Bun.sleep(1500);
+		await cover(b, [0.67, 0.04], [0.98, 0.43]); await finish(b);
+		await waitFor("两份都不全", async () => (await b.page.getByText(PART).count()) >= (c.kind === "助手" ? 1 : 2));
+		await b.page.locator("li").filter({ hasText: PART }).last().getByRole("button", { name: /^查看/ }).click();
+		const dlg = b.page.getByRole("dialog", { name: "这份图片先不发送" });
+		await dlg.getByRole("button", { name: "返回补遮" }).click();
+		await cover(b, [0.02, 0.04], [0.33, 0.43]); await finish(b);
+		const both = copy.replace(".png", "-annotated.png");
+		await b.button(`查看 ${both} 为什么不发送`).last().click();
+		await dlg.getByRole("button", { name: "确认发送这一份" }).click();
+		await Bun.sleep(1200);
+		await say(b, `BOTH-${c.r.k}`);
+		const f = await waitFor("补遮后到模型", () => find(`BOTH-${c.r.k}`));
+		const seen = await look(c.d, users(f).filter((u) => text(u.content).includes(`BOTH-${c.r.k}`)).at(-1)?.content);
+		if (seen.join() !== "Z") throw new Error(`${/[XY]/.test(seen.join()) ? "泄露：" : ""}模型看到 [${seen.join("、")}]，应当只有一张、只露 Z`);
+		return "只送出两处都遮好的一张";
+	}],
+];
+const spots = (d: Device, k: string) => d.page.evaluate((k) => {
+	const c = document.createElement("canvas"); c.width = 400; c.height = 300;
+	const x = c.getContext("2d") as CanvasRenderingContext2D;
+	x.fillStyle = "#fff"; x.fillRect(0, 0, 400, 300);
+	x.fillStyle = "#f0f"; x.fillRect(20, 21, 100, 99);
+	x.fillStyle = "#00f"; x.fillRect(280, 21, 100, 99);
+	x.fillStyle = "#ff8000"; x.fillRect(280, 180, 100, 99);
+	x.fillStyle = "#777"; x.font = "10px sans-serif"; x.fillText(k, 20, 290);
+	return c.toDataURL("image/png").split(",")[1] as string;
+}, k);
+/** 每张图还露着哪几块。 */
+const look = (d: Device, content: unknown) => Promise.all([...JSON.stringify(content ?? "").matchAll(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/g)].map((x) => d.page.evaluate(async (b64) => {
+	const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+	const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+	const x = c.getContext("2d") as CanvasRenderingContext2D; x.drawImage(bmp, 0, 0);
+	const p = x.getImageData(0, 0, c.width, c.height).data;
+	const n = [0, 0, 0];
+	for (let i = 0; i < p.length; i += 4) {
+		const [r, g, b] = [p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0];
+		if (r > 180 && g < 80 && b > 180) n[0]!++;
+		if (r < 80 && g < 80 && b > 180) n[1]!++;
+		if (r > 180 && g > 80 && g < 180 && b < 80) n[2]!++;
+	}
+	return ["X", "Y", "Z"].filter((_, i) => (n[i] ?? 0) > 150).join("") || "无";
+}, x[1] as string)));
+const gate = new Gate("block", DIR, bad, tally, notes, () => browser.close());
+for (const [label, opt] of [["桌面", DESKTOP], ["触屏", PHONE]] as const) {
+	if (onlyDev && onlyDev !== "-" && onlyDev !== label) continue;
+	for (const [kind] of kinds) {
+		if (onlyKind && onlyKind !== "-" && onlyKind !== kind) continue;
+		for (const [name, on, go] of cases) {
+			if ((only && only !== name) || !on.includes(kind)) continue;
+			for (let n = 0; n < rounds; n++) {
+				const k = `${run}${seq++}`;
+				const at = `${label}/${kind}/${name}`;
+				if (await gate.skip(at, n)) continue;
+				const d = await Device.open(browser, m, opt);
+				d.page.setDefaultTimeout(15_000);
+				const more: Device[] = [];
+				const shot = (s: string) => (n === 0 ? d.page.screenshot({ path: `${DIR}/${label}-${kind}-${name}-${s}.png` }) : undefined);
+				try {
+					let id = m.thread;
+					if (kind === "助手") id = (await d.api<{ thread: { id: string } }>("POST", "/api/v1/assistant/conversations")).thread.id;
+					const path = kind === "助手" ? `/assistant/${id}` : `/t/${id}`;
+					// 每遍从空草稿开始，免得上一遍的图混进来
+					const { rev } = await d.api<{ rev: number }>("GET", `/api/v1/threads/${id}/composer-draft`);
+					await d.api("PUT", `/api/v1/threads/${id}/composer-draft`, { baseRev: rev, device: `rv-${k}`, text: "", state: "" });
+					await d.goto(path);
+					await d.page.locator("textarea").last().waitFor();
+					await Bun.sleep(1200);
+					// 上一遍留下的附件先清掉
+					for (let i = 0; i < 8 && (await d.page.getByRole("button", { name: /^移除 / }).count()); i++) await d.page.getByRole("button", { name: /^移除 / }).first().click();
+					const secret = { name: `shot${k}.png`, mimeType: "image/png", buffer: Buffer.from(await draw(d, "#fff", "#f0f", k), "base64") };
+					const cat = { name: `cat${k}.png`, mimeType: "image/png", buffer: Buffer.from(await draw(d, "#0ff", null, k), "base64") };
+					const r: Round = { k, words: `PLAIN-${k} here`, b64: secret.buffer.toString("base64"), pathRe: new RegExp(`(?:att|afl)_[0-9A-Z]{26}/shot${k}\\.png`) };
+					const other = async () => {
+						const b = await Device.open(browser, m, label === "桌面" ? PHONE : DESKTOP);
+						more.push(b);
+						b.page.setDefaultTimeout(15_000);
+						await b.goto(path);
+						await b.page.locator("textarea").last().waitFor();
+						return b;
+					};
+					note(`${at} ${await go({ d, kind, id, r, secret, cat, shot, other })}`);
+					tally[at] = (tally[at] ?? 0) + 1;
+				} catch (e) {
+					for (const [i, x] of [d, ...more].entries()) await x.page.screenshot({ path: `${DIR}/FAIL-${label}-${kind}-${name}-${n}-${i}.png` }).catch(() => undefined);
+					bad.push(`${at} 第 ${n} 遍：${(e as Error).message.slice(0, 260)}`);
+				}
+				for (const x of [d, ...more]) {
+					if (x.problems.length) bad.push(`${at} 页面报错 ${x.problems.slice(0, 2).join(" | ").slice(0, 200)}`);
+					await x.context.close();
+				}
+			}
+		}
+	}
+}
+gate.end();
+console.log("UI-NOTE", JSON.stringify(notes, null, 1));
+console.log("UI-MAIN 通过", JSON.stringify(tally), "失败", bad.length, `\n${bad.join("\n")}`);
+void existsSync;
+await browser.close();

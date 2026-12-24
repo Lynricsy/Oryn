@@ -1,0 +1,278 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
+)
+
+// 模型已经读过原图之后再打码：之后每个请求（主回合、旁路、压缩、子 agent、换到另一家）的历史里还有没有原图。只记事实，不断言。
+type rvReq struct {
+	prov, last string
+	msgs       int
+	main, done bool
+	orig, path int // 带原图的图片块数、写着原图路径的消息数
+	other      int
+}
+
+type rvHist struct {
+	mu   sync.Mutex
+	reqs []*rvReq
+	id   string // 原图附件 id
+}
+
+func (h *rvHist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var body struct {
+		Model    string
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		Tools []json.RawMessage
+	}
+	if json.Unmarshal(raw, &body) != nil || len(body.Messages) == 0 {
+		_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+		return
+	}
+	q := &rvReq{prov: "甲", msgs: len(body.Messages), main: len(body.Tools) > 0}
+	if strings.Contains(r.URL.Path, "/other") || strings.HasPrefix(body.Model, "other") {
+		q.prov = "乙"
+	}
+	role := ""
+	h.mu.Lock()
+	id := h.id
+	h.mu.Unlock()
+	for _, m := range body.Messages {
+		role = m.Role
+		var parts []struct {
+			Type, Text string
+			ImageURL   struct{ URL string } `json:"image_url"`
+		}
+		text := ""
+		if json.Unmarshal(m.Content, &text) != nil {
+			_ = json.Unmarshal(m.Content, &parts)
+		}
+		for _, p := range parts {
+			text += p.Text
+			if p.ImageURL.URL != "" {
+				if hueOf(p.ImageURL.URL) == "XYZ" {
+					q.orig++
+				} else {
+					q.other++
+				}
+			}
+		}
+		if id != "" && strings.Contains(text, id) {
+			q.path++
+		}
+		if m.Role == "user" {
+			if i := strings.LastIndex(text, "</system-reminder>"); i >= 0 {
+				text = text[i+18:]
+			}
+			q.last = strings.TrimSpace(text)
+		}
+	}
+	h.mu.Lock()
+	h.reqs = append(h.reqs, q)
+	n := len(h.reqs)
+	h.mu.Unlock()
+	w.Header().Set("Content-Type", "text/event-stream")
+	say := func(delta map[string]any, end any) {
+		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": end}}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+	}
+	if strings.HasPrefix(q.last, "SPAWN-") && q.main && role == "user" {
+		args, _ := json.Marshal(map[string]any{"i": "派活", "context": "ctx", "tasks": []any{map[string]any{"name": "Sub", "task": "SUBTASK-" + q.last, "solutionSpace": "one fix"}}})
+		say(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n), "type": "function", "function": map[string]any{"name": "task", "arguments": string(args)}}}}, nil)
+		say(map[string]any{}, "tool_calls")
+	} else {
+		say(map[string]any{"role": "assistant", "content": fmt.Sprintf("done %d", n)}, nil)
+		say(map[string]any{}, "stop")
+	}
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	w.(http.Flusher).Flush()
+	h.mu.Lock()
+	q.done = r.Context().Err() == nil
+	h.mu.Unlock()
+}
+
+func TestRvHistoryRealOmp(t *testing.T) {
+	omp := coretest.PinnedOmp(t, "../..")
+	for _, kind := range []string{"普通线程", "助手"} {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			h := &rvHist{}
+			srv := httptest.NewServer(h)
+			t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+			coord := kind == "助手"
+			s, _ := newM9Stack(t, func(c *config.Orynd) {
+				if coord {
+					c.Coordinator.OmpPath = omp
+				}
+			})
+			wrap := filepath.Join(t.TempDir(), "omp")
+			fix := strings.Replace(redirectModels(srv.URL+"/llm/"), "7811/llm/fake#", "7811/llm/#", 1)
+			require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+fix+"export OMP_NO_WEBP=1 PI_NATIVES_DIR='"+nativesDir(omp)+"'\nexec '"+omp+"' \"$@\"\n"), 0o755))
+			t.Setenv("ORYN_AGENT_BIN", wrap)
+			e := &m16Env{stack: s}
+			e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/fake/v1\n    apiKey: fake-model-key-for-tests\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n"+
+				"  other:\n    baseUrl: "+srv.URL+"/other/v1\n    apiKey: k2\n    api: openai-completions\n    models:\n      - {id: other-model, name: Other, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+			// smol 给另一家：标题、摘要等旁路请求走它，能看出旁路会不会把图带给另一家
+			e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  smol: other/other-model\n  task: fake/fake-model\ncompaction:\n  enabled: false\n", 200)
+			v := &rvRun{kind: kind, who: "main", tally: map[string]int{}, steerRig: &steerRig{stack: s, llm: &steerLLM{}, att: map[string]string{}}}
+			v.t = t
+			if coord {
+				var env apigen.ThreadEnvelope
+				s.rest("POST", "/api/v1/assistant/conversations", nil, &env, 201)
+				v.id = env.Thread.ID
+			} else {
+				var c struct {
+					Thread threadView `json:"thread"`
+				}
+				s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "hi", "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &c, 201)
+				v.id = c.Thread.ID
+				s.idle(v.id)
+			}
+			ctx := context.Background()
+			ask := func(f map[string]any) string {
+				b, _ := json.Marshal(f)
+				ch := make(chan string, 1)
+				if err := s.srv.Threads.CommandKeyed(ctx, v.id, v.key(), b, func(b json.RawMessage) { ch <- string(b) }); err != nil {
+					return err.Error()
+				}
+				select {
+				case r := <-ch:
+					if strings.Contains(r, `"success":true`) {
+						return ""
+					}
+					return r[:min(len(r), 220)]
+				case <-time.After(60 * time.Second):
+					return "没有应答"
+				}
+			}
+			mark := 0
+			count := func() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.reqs) }
+			// 等到连续 2.5 秒没有新请求、且都已回完，再列出这一步的全部请求
+			report := func(step, note string) {
+				n, since := -1, time.Now()
+				quiet := waitFor(60*time.Second, func() bool {
+					h.mu.Lock()
+					all := !slices.ContainsFunc(h.reqs[mark:], func(q *rvReq) bool { return !q.done })
+					now := len(h.reqs)
+					h.mu.Unlock()
+					if now != n || !all {
+						n, since = now, time.Now()
+					}
+					return time.Since(since) > 2500*time.Millisecond
+				})
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				if note != "" {
+					t.Logf("RV-SUM %s｜%s｜应答：%s", kind, step, note)
+				}
+				for _, q := range h.reqs[mark:] {
+					t.Logf("RV-SUM %s｜%s｜%s家｜%s｜消息 %d 条｜原图 %d｜原图路径 %d｜别的图 %d｜末条 %.50q", kind, step, q.prov, map[bool]string{true: "主回合", false: "旁路"}[q.main], q.msgs, q.orig, q.path, q.other, q.last)
+				}
+				if len(h.reqs) == mark || !quiet {
+					t.Logf("RV-SUM %s｜%s｜未确认：请求 %d 个，收完=%v", kind, step, len(h.reqs)-mark, quiet)
+				}
+				mark = len(h.reqs)
+			}
+			say := func(step, text string) {
+				n := count()
+				e := ask(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "followUp"})
+				waitFor(90*time.Second, func() bool { return count() > n })
+				report(step, e)
+			}
+			row := func(q string, args ...any) (id string) { _ = s.srv.Store.DB.QueryRow(q, args...).Scan(&id); return }
+			lastOf := func(role string) string {
+				return row(`SELECT entry_id FROM entries WHERE thread_id = ? AND type = 'message' AND CAST(payload AS TEXT) LIKE '%"role":"`+role+`"%' ORDER BY seq DESC LIMIT 1`, v.id)
+			}
+			report("开头", "")
+			rvSeq++
+			u := rvSeq + 7000
+			raw := rvPic("XYZ", u)
+			p := v.up("shot.png", "", raw)
+			h.mu.Lock()
+			h.id = p.id
+			h.mu.Unlock()
+			f := v.frame("LOOK first.", []rvImg{{f: p, data: raw}})
+			f["type"] = "prompt"
+			n := count()
+			note := ask(f)
+			waitFor(90*time.Second, func() bool { return count() > n })
+			report("0 发图（打码前）", note)
+			v.derive(p, true, rvPic("YZ", u), "a")
+			require.True(t, v.held(p))
+			st, _ := v.recall("LOOK first")
+			t.Logf("RV-SUM %s｜打码后 recalls=%q", kind, st)
+			say("1 接着发普通消息", "AFTER one.")
+			n = count()
+			note = ask(map[string]any{"type": "btw", "question": "BTW what?"})
+			waitFor(30*time.Second, func() bool { return count() > n })
+			report("2 旁路提问", note)
+			say("3 派子 agent", "SPAWN-x")
+			last := row(`SELECT entry_id FROM entries WHERE thread_id = ? AND type = 'message' AND CAST(payload AS TEXT) LIKE '%AFTER one.%' AND CAST(payload AS TEXT) LIKE '%"role":"user"%' AND file NOT LIKE '%Sub%' ORDER BY seq DESC LIMIT 1`, v.id)
+			note = ask(map[string]any{"type": "switch_leaf", "entryId": last})
+			if note != "" {
+				t.Logf("RV-SUM %s｜切换：%s", kind, note)
+			}
+			say("4 重新生成（后面那条，不带图）", "REGEN two.")
+			if os.Getenv("RV_ADVISOR") != "" {
+				e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  smol: other/other-model\n  task: fake/fake-model\n  advisor: other/other-model\nadvisor:\n  enabled: true\ncompaction:\n  enabled: false\n", 200)
+			}
+			s.restart()
+			if !coord {
+				s.idle(v.id)
+			}
+			say("5 控制面与 agent 重启后", "RESTARTED three.")
+			keep := lastOf("assistant")
+			if !coord {
+				var o struct {
+					Thread threadView `json:"thread"`
+				}
+				old := v.id
+				s.rest("POST", "/api/v1/threads/"+v.id+"/fork", map[string]any{"env": "share"}, &o, 201)
+				v.id = o.Thread.ID
+				say("6 fork 后发普通消息", "FORKED four.")
+				v.id = old
+			}
+			note = ask(map[string]any{"type": "oryn_select_model", "provider": "other", "modelId": "other-model"})
+			t.Logf("RV-SUM %s｜换到乙家：%q", kind, note)
+			say("7 换到另一家后发普通消息", "OTHER five.")
+			n = count()
+			note = ask(map[string]any{"type": "btw", "question": "BTW other?"})
+			waitFor(30*time.Second, func() bool { return count() > n })
+			report("8 另一家的旁路提问", note)
+			for i := range 3 {
+				say(fmt.Sprintf("9 垫长 %d", i), fmt.Sprintf("LONG%d %s", i, strings.Repeat("padding words for compaction ", 5000)))
+			}
+			note = ask(map[string]any{"type": "compact"})
+			report("10 压缩时的请求", "压缩 "+note)
+			say("11 压缩后发普通消息", "COMPACTED six.")
+			if keep != "" {
+				note = ask(map[string]any{"type": "switch_leaf", "entryId": keep})
+				say("12 切回压缩前的分支", "BACK seven.")
+			}
+		})
+	}
+}

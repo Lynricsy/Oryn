@@ -1,0 +1,56 @@
+package server
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+// redirectModels 是 omp 包装脚本的开头：下发的 models.yml 指向固定的出站端口，把它换成 url 处的假模型端。启动之后还可能
+// 再下发一次，所以一直看着。
+func redirectModels(url string) string {
+	return "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + url + "#' \"$f\"; }\n" +
+		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
+}
+
+// fixedLLM 是听在 127.0.0.1:7811 的假模型端，转给最近建的那套环境：同一个用例里可以先后建几套，后一套的 agent 不能连到前一套去。
+var (
+	fixedLLM  = sync.OnceValue(listenFixed)
+	latestLLM atomic.Pointer[steerLLM]
+)
+
+func listenFixed() *httptest.Server {
+	l, err := net.Listen("tcp", "127.0.0.1:7811")
+	if err != nil {
+		return nil
+	}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if llm := latestLLM.Load(); llm != nil {
+			llm.ServeHTTP(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	srv.Listener.Close()
+	srv.Listener = l
+	srv.Start()
+	return srv
+}
+
+// serveLLM 起假模型端。下发的 models.yml 指向固定的 127.0.0.1:7811；那个端口空着时（脚本在单独的网络命名空间里跑）直接听在那里，fixed 为真。
+func serveLLM(t *testing.T, llm *steerLLM) (url string, fixed bool) {
+	if srv := fixedLLM(); srv != nil {
+		latestLLM.Store(llm)
+		t.Cleanup(func() {
+			latestLLM.CompareAndSwap(llm, nil)
+			srv.CloseClientConnections()
+		})
+		return srv.URL, true
+	}
+	srv := httptest.NewServer(llm)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	return srv.URL, false
+}

@@ -1,0 +1,229 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+// 复审：复制、更换、换回、恢复环境后，正文、附件与无关文件都在（不打码）。
+func TestRvEnvKeepsRealOmp(t *testing.T) {
+	for _, how := range []string{"连环境fork", "换环境", "换回", "保存后恢复"} {
+		t.Run(how, func(t *testing.T) {
+			for n := range rvN() {
+				rvRound(t, n, func(t *testing.T) { rvEnv(t, how, n) })
+			}
+		})
+	}
+}
+
+func rvTree(root string) map[string]string {
+	out := map[string]string{}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return nil
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			to, _ := os.Readlink(p)
+			out[rel] = "-> " + to
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		s := sha256.Sum256(b)
+		out[rel] = fmt.Sprintf("%v %d %s", fi.Mode().Perm(), len(b), hex.EncodeToString(s[:8]))
+		return nil
+	})
+	return out
+}
+
+func rvEnv(t *testing.T, how string, n int) {
+	r := newSteerRig(t, "main")
+	sameHome(t)
+	source, first := r.id, r.orb
+	look := fmt.Sprintf("看这两张图，正文第 %d 遍：第一行\n第二行 “引号” <尖括号> & 末尾。", n)
+	got := r.cmd(map[string]any{"type": "steer", "message": look, "images": []any{r.redImage(r.att["red"])},
+		"orynAttachments": []string{r.att["red"], r.att["green"]}})
+	require.Equal(t, true, got["success"], "%v", got)
+	r.read("main", "正文第", "正文第")
+	r.idle(r.id)
+
+	work := func(orb string) string { return filepath.Join(r.drv.HomeDir(orb), "workspace") }
+	backup := func(orb string) string { return filepath.Join(r.drv.HomeDir(orb), "orb-backup") }
+	atts := func(orb string) string { return filepath.Join(r.drv.HomeDir(orb), ".oryn", "attachments", source) }
+	big := make([]byte, 2<<20)
+	for i := range big {
+		big[i] = byte(rand.IntN(256))
+	}
+	write := func(p string, b []byte, mode os.FileMode) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, b, mode))
+		require.NoError(t, os.Chmod(p, mode))
+	}
+	write(filepath.Join(work(first), "报告 final.md"), []byte("无关文件\n"), 0o644)
+	write(filepath.Join(work(first), "目录/深/一层/data.bin"), big, 0o600)
+	write(filepath.Join(work(first), "run.sh"), []byte("#!/bin/sh\n"), 0o755)
+	write(filepath.Join(work(first), "empty"), nil, 0o644)
+	write(filepath.Join(work(first), ".hidden/red.png"), swatch("red"), 0o644) // 主人自己放的同一张图：不归 Oryn 管
+	require.NoError(t, os.Symlink("报告 final.md", filepath.Join(work(first), "link")))
+	write(filepath.Join(backup(first), "keep/证据.txt"), []byte("backup\n"), 0o644)
+	wWork, wBackup, wAtts := rvTree(work(first)), rvTree(backup(first)), rvTree(atts(first))
+	require.GreaterOrEqual(t, len(wAtts), 2, "%v", wAtts)
+
+	extra := r.upload("draft.png", r.id, swatch("blue")).ID
+	draft := fmt.Sprintf("没发的草稿 %d", n)
+	state := `{"attachments":[{"key":"k-x","name":"draft.png","attachment":{"id":"` + extra + `","mime":"image/png"}}],"tokens":[]}`
+	r.rest("PUT", "/api/v1/threads/"+source+"/composer-draft", map[string]any{"baseRev": 0, "text": draft, "state": state, "device": "rv-dev"}, nil, 200)
+	entries := func(id string) (c int) {
+		require.NoError(t, r.srv.Store.DB.QueryRow(`SELECT count(*) FROM entries WHERE thread_id = ? AND type = 'message'`, id).Scan(&c))
+		return
+	}
+	had := entries(source)
+
+	wait := 150 * time.Second
+	moved := func() {
+		t.Helper()
+		from := r.orb
+		r.orb = r.waitThread(r.id, wait, func(v threadView) bool { return v.OrbID != "" && v.OrbID != from }).OrbID
+	}
+	switch how {
+	case "连环境fork":
+		var out struct {
+			Thread threadView `json:"thread"`
+		}
+		r.rest("POST", "/api/v1/threads/"+r.id+"/fork", map[string]any{"env": "copy"}, &out, 201)
+		r.id = out.Thread.ID
+		r.orb = r.waitThread(r.id, 150*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
+		require.NotEqual(t, first, r.orb)
+	case "换环境", "换回":
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/swap", map[string]any{"type": "medium"}, nil, 202)
+		moved()
+		if how == "换回" {
+			require.Eventually(t, func() bool {
+				var o apigen.Orb
+				r.rest("GET", "/api/v1/orbs/"+r.orb, nil, &o, 200)
+				return o.Rollback != nil
+			}, 60*time.Second, 50*time.Millisecond, "没有可换回的环境")
+			if dump := os.Getenv("RV_DUMP"); dump != "" { // 换回前两边的会话文件与控制面的读取位置
+				if w := os.Getenv("RV_WAIT"); w != "" {
+					d, _ := time.ParseDuration(w)
+					time.Sleep(d)
+				}
+				wait = 40 * time.Second
+				from := r.orb
+				t.Cleanup(func() {
+				for side, orb := range map[string]string{"旧": first, "新": from} {
+					_ = filepath.WalkDir(filepath.Join(r.drv.HomeDir(orb), ".oryn"), func(p string, d fs.DirEntry, err error) error {
+						if err == nil && strings.HasSuffix(p, ".jsonl") && strings.Contains(p, source) {
+							b, _ := os.ReadFile(p)
+							_ = os.WriteFile(filepath.Join(dump, fmt.Sprintf("%d-%s-%s", n, side, filepath.Base(p))), b, 0o600)
+						}
+						return nil
+					})
+				}
+				})
+			}
+			r.rest("POST", "/api/v1/orbs/"+r.orb+"/swap/rollback", nil, nil, 202)
+			if os.Getenv("RV_REFUSED") != "" { // 换回被拒之后：线程留在新环境，照常可用
+				stay := r.orb
+				time.Sleep(8 * time.Second)
+				require.Equal(t, stay, r.waitThread(r.id, wait, func(v threadView) bool { return v.State == "idle" }).OrbID)
+				var o, old apigen.Orb
+				r.rest("GET", "/api/v1/orbs/"+stay, nil, &o, 200)
+				r.rest("GET", "/api/v1/orbs/"+first, nil, &old, 200)
+				procs := func() (out []string) { // 旧环境家目录里的进程
+					for _, pid := range pidsUnder(r.drv.HomeDir(first)) {
+						c, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+						out = append(out, strings.ReplaceAll(string(c[:min(len(c), 90)]), "\x00", " "))
+					}
+					return
+				}
+				t.Logf("RV-SUM 被拒后旧环境里的进程 %q", procs())
+				before := rvTree(filepath.Join(r.drv.HomeDir(first), ".oryn", "threads"))
+				defer func() { // 新环境跑过一回合之后：旧环境没有 omp、会话文件没变
+					after := rvTree(filepath.Join(r.drv.HomeDir(first), ".oryn", "threads"))
+					same := len(before) == len(after)
+					for k, v := range before {
+						same = same && after[k] == v
+					}
+					t.Logf("RV-SUM 新环境回合之后，旧环境里的进程 %q，会话文件 %d 个没变=%v", procs(), len(before), same)
+				}()
+				b, _ := json.Marshal(o.Swap)
+				t.Logf("RV-SUM 被拒后：旧环境 %s，还能再点换回=%v，swap=%s", old.State, o.Rollback != nil, b)
+			} else {
+				moved()
+				require.Equal(t, first, r.orb)
+			}
+		}
+	case "保存后恢复":
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+		r.waitOrb(r.orb, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+		require.Eventually(t, func() bool { return len(pidsUnder(r.drv.HomeDir(first))) == 0 }, 90*time.Second, 20*time.Millisecond)
+		r.reclaim()
+		require.NoError(t, r.srv.Store.Q.DeleteCopiesOfDeletedOrbs(context.Background()))
+		r.rest("POST", "/api/v1/threads/"+r.id+"/workspace/restore", nil, nil, http.StatusAccepted)
+		r.orb = ""
+		moved()
+	}
+	r.idle(r.id)
+
+	if os.Getenv("RV_BREAK") != "" { // 反证：弄丢一个文件、改坏一份附件，下面必须报出来
+		_ = os.Remove(filepath.Join(work(r.orb), "empty"))
+		for k := range wAtts {
+			_ = os.WriteFile(filepath.Join(atts(r.orb), k), []byte("x"), 0o600)
+			break
+		}
+	}
+	diff := func(what string, want, have map[string]string) {
+		for k, v := range want {
+			if have[k] != v {
+				t.Errorf("丢失或变了：%s %s 原 %q 现 %q", what, k, v, have[k])
+			}
+		}
+	}
+	check := func(orb, id, say string) {
+		got := r.cmd(map[string]any{"type": "prompt", "message": say})
+		require.Equal(t, true, got["success"], "%v", got)
+		require.Eventually(t, func() bool { return len(r.all(say)) > 0 }, 90*time.Second, 5*time.Millisecond, "模型没有收到新消息")
+		time.Sleep(time.Second)
+		diff("工作区", wWork, rvTree(work(orb)))
+		diff("orb-backup", wBackup, rvTree(backup(orb)))
+		diff("附件", wAtts, rvTree(atts(orb)))
+		old := r.all("正文第")
+		if len(r.all(say)) != 1 || len(old) != 1 || !strings.Contains(old[0].text, look) || strings.Join(old[0].images, ",") != "red" {
+			t.Errorf("历史不对：新消息 %d 份、旧正文 %d 份 %+v", len(r.all(say)), len(old), old)
+		}
+		if c := entries(id); c < had {
+			t.Errorf("对话记录少了：%d → %d", had, c)
+		}
+	}
+	check(r.orb, r.id, "after-move.")
+	d, err := r.srv.Threads.GetComposerDraft(context.Background(), source)
+	require.NoError(t, err)
+	if d.Text != draft || !strings.Contains(d.State, extra) {
+		t.Errorf("草稿变了：%q %s", d.Text, d.State)
+	}
+	if how == "连环境fork" {
+		r.id = source
+		check(first, source, "after-source.")
+	}
+	t.Logf("RV-SUM 环境/%s 第 %d 遍 核对：工作区 %d、备份 %d、附件 %d 个文件，消息 %d 条", how, n, len(wWork), len(wBackup), len(wAtts), had)
+}

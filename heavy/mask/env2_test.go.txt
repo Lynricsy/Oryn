@@ -1,0 +1,551 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/providerrt"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+// 复审：搬环境期间正好有消息在排队。每条恰好一份（模型收到一次，或完整退回），顺序不乱，图和附件都在。
+func TestRvEnvQueueRealOmp(t *testing.T) {
+	for _, how := range []string{"换环境", "保存后恢复"} {
+		t.Run(how, func(t *testing.T) {
+			for n := range rvN() {
+				rvRound(t, n, func(t *testing.T) { rvQueue(t, how, n) })
+			}
+		})
+	}
+}
+
+func rvQueue(t *testing.T, how string, n int) {
+	rvRawMu.Lock()
+	since := len(rvRawSeen)
+	rvRawMu.Unlock()
+	r := newSteerRig(t, "main")
+	sameHome(t)
+	first := r.orb
+	var mu sync.Mutex
+	refused := map[int]string{} // 当场拒绝的：页面开着，正文由页面留着
+	phase := map[int]string{}
+	k := 0
+	own, bytesOf := map[int]string{}, map[int][]byte{} // 每条带图的用自己的一份附件，退回时才分得清是谁的
+	for i := 1; i <= 15; i += 2 {
+		bytesOf[i] = swatchOf("red", 200+i)
+		own[i] = r.upload(fmt.Sprintf("q%02d.png", i), r.id, bytesOf[i]).ID
+	}
+	keyOf := func(i int) string { return fmt.Sprintf("rvq-%d-%d-%d", os.Getpid(), n, i) }
+	send := func(at string) { // 奇数条带图（内联加附件），偶数条只有文字
+		k++
+		i := k
+		phase[i] = at
+		f := map[string]any{"type": "follow_up", "message": fmt.Sprintf("Q%02d. 第 %d 条", i, i)}
+		if i%2 == 1 {
+			f["images"] = []any{map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(bytesOf[i]), "orynRef": own[i]}}
+			f["orynAttachments"] = []string{own[i]}
+		}
+		b, _ := json.Marshal(f)
+		err := r.srv.Threads.CommandKeyed(context.Background(), r.id, keyOf(i), b, func(b json.RawMessage) {
+			if !strings.Contains(string(b), `"success":true`) {
+				mu.Lock()
+				refused[i] = string(b)
+				mu.Unlock()
+			}
+		})
+		if err != nil {
+			mu.Lock()
+			refused[i] = err.Error()
+			mu.Unlock()
+			require.NotNil(t, new(threads.Error))
+		}
+	}
+	moved := func(from string) bool {
+		var v struct {
+			Thread threadView `json:"thread"`
+		}
+		var raw json.RawMessage
+		r.rest("GET", "/api/v1/threads/"+r.id, nil, &raw, 200)
+		_ = json.Unmarshal(raw, &v)
+		if v.Thread.OrbID == "" {
+			_ = json.Unmarshal(raw, &v.Thread)
+		}
+		return v.Thread.OrbID != "" && v.Thread.OrbID != from
+	}
+	keep := func(at, from string) { // 搬的整个过程里一直有消息进来
+		for end := time.Now().Add(150 * time.Second); !moved(from); time.Sleep(400 * time.Millisecond) {
+			if k < 12 {
+				send(at)
+			}
+			require.True(t, time.Now().Before(end), "没有搬过去")
+		}
+	}
+	switch how {
+	case "换环境":
+		send("agent 队列里") // 回合停在半途，这两条在 agent 的队列里
+		send("agent 队列里")
+		time.Sleep(500 * time.Millisecond)
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/swap", map[string]any{"type": "medium"}, nil, 202)
+		send("等回合结束")
+		send("等回合结束")
+		close(r.llm.gate("main"))
+		keep("正在搬", first)
+	case "保存后恢复":
+		close(r.llm.gate("main"))
+		r.idle(r.id)
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+		r.waitOrb(r.orb, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+		require.Eventually(t, func() bool { return len(pidsUnder(r.drv.HomeDir(first))) == 0 }, 90*time.Second, 20*time.Millisecond)
+		r.reclaim()
+		for range 4 {
+			send("已保存、还没恢复")
+		}
+		if os.Getenv("RV_RETURN") != "" { // 走一遍真实的「取回」：前两条退回，一条带图、一条只有文字
+			res, err := r.srv.Threads.ReturnWaiting(context.Background(), r.id, []string{keyOf(1), keyOf(2)})
+			require.NoError(t, err)
+			t.Logf("RV-SUM 取回=%+v", res)
+		}
+		var th map[string]any
+		r.rest("GET", "/api/v1/threads/"+r.id, nil, &th, 200)
+		if !moved(first) && strings.Contains(fmt.Sprint(th), "workspace") { // 发消息可能已经触发恢复；没有就点恢复
+			b, _ := json.Marshal(map[string]any{})
+			req, _ := http.NewRequest("POST", r.http.URL+"/api/v1/threads/"+r.id+"/workspace/restore", strings.NewReader(string(b)))
+			req.Header.Set("Authorization", "Bearer "+r.token)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			t.Logf("RV-SUM 点恢复=%d", resp.StatusCode)
+			_ = resp.Body.Close()
+		}
+		keep("正在恢复", first)
+	}
+	r.orb = r.waitThread(r.id, 150*time.Second, func(v threadView) bool { return v.OrbID != "" && v.OrbID != first }).OrbID
+	send("刚搬完")
+	send("刚搬完")
+	r.idle(r.id)
+	time.Sleep(3 * time.Second)
+	r.idle(r.id)
+	got := r.cmd(map[string]any{"type": "prompt", "message": "LAST."})
+	require.Equal(t, true, got["success"], "%v", got)
+	require.Eventually(t, func() bool { return len(r.all("LAST.")) > 0 }, 90*time.Second, 5*time.Millisecond)
+	r.llm.mu.Lock()
+	hist := slices.Clone(r.llm.last["main"])
+	r.llm.mu.Unlock()
+	d, err := r.srv.Threads.GetComposerDraft(context.Background(), r.id)
+	require.NoError(t, err)
+	at := map[int][]int{}
+	pic := map[int]string{}
+	re := regexp.MustCompile(`Q(\d\d)\. `)
+	pos := 0
+	var order []int
+	for _, m := range hist {
+		ids := re.FindAllStringSubmatch(m.text, -1)
+		for _, x := range ids {
+			var i int
+			_, _ = fmt.Sscan(strings.TrimLeft(x[1], "0"), &i)
+			pos++
+			at[i] = append(at[i], pos)
+			order = append(order, i)
+			if i%2 == 1 && !strings.Contains(m.text, own[i]) {
+				t.Errorf("第 %d 条的附件没有列出来", i)
+			}
+		}
+	}
+	// omp 会裁掉历史里较早的图：每条以它第一次出现在请求里时为准
+	rvRawMu.Lock()
+	raws := slices.Clone(rvRawSeen[since:])
+	rvRawMu.Unlock()
+	seenAt := map[int]bool{}
+	for _, raw := range raws {
+		var body struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+			Tools []json.RawMessage
+		}
+		if json.Unmarshal(raw, &body) != nil || len(body.Tools) == 0 {
+			continue
+		}
+		for _, m := range body.Messages {
+			var parts []struct {
+				Type, Text string
+				ImageURL   struct{ URL string } `json:"image_url"`
+			}
+			if m.Role != "user" || json.Unmarshal(m.Content, &parts) != nil {
+				continue
+			}
+			var text string
+			var imgs []string
+			for _, p := range parts {
+				text += p.Text
+				if p.ImageURL.URL != "" {
+					imgs = append(imgs, hueOf(p.ImageURL.URL))
+				}
+			}
+			for _, x := range re.FindAllStringSubmatch(text, -1) {
+				var i int
+				_, _ = fmt.Sscan(strings.TrimLeft(x[1], "0"), &i)
+				if !seenAt[i] {
+					seenAt[i], pic[i] = true, strings.Join(imgs, ",")
+				}
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if os.Getenv("RV_BREAK") == "丢图" { // 反证：退回的只剩文字
+		for i := range d.Conflicts {
+			d.Conflicts[i].State = ""
+		}
+	}
+	// 完整退回 = 正文原样在输入框上方的副本里，关联着这条自己的附件，内容取得到且一字不差
+	whole := func(i int, c threads.ComposerConflict) string {
+		if !strings.Contains(c.Text, fmt.Sprintf("Q%02d. 第 %d 条", i, i)) {
+			return "正文不完整"
+		}
+		if i%2 == 0 {
+			return ""
+		}
+		var st struct {
+			Attachments []struct {
+				Attachment struct{ ID string }
+			}
+		}
+		if c.State == "" || json.Unmarshal([]byte(c.State), &st) != nil {
+			return "只有文字，没有附件"
+		}
+		for _, a := range st.Attachments {
+			if a.Attachment.ID != own[i] {
+				continue
+			}
+			req, _ := http.NewRequest("GET", r.http.URL+"/api/v1/attachments/"+own[i]+"/content", nil)
+			req.Header.Set("Authorization", "Bearer "+r.token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return "附件取不到：" + err.Error()
+			}
+			got, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != 200 || !bytes.Equal(got, bytesOf[i]) {
+				return fmt.Sprintf("附件内容不对：%d，%d 字节", resp.StatusCode, len(got))
+			}
+			return ""
+		}
+		return "没有关联它自己的附件"
+	}
+	back, rejected := 0, []int{}
+	for i := 1; i <= k; i++ {
+		returned := 0
+		for _, c := range d.Conflicts {
+			m := strings.Count(c.Text, fmt.Sprintf("Q%02d. ", i))
+			if m == 0 {
+				continue
+			}
+			returned += m
+			if why := whole(i, c); why != "" {
+				t.Errorf("第 %d 条（%s）退回得不完整：%s", i, phase[i], why)
+			}
+		}
+		back += returned
+		if len(at[i])+returned == 0 && refused[i] != "" { // 这里没有页面替它留着，不能算完整退回
+			rejected = append(rejected, i)
+			t.Errorf("第 %d 条（%s）只被当场拒绝，没有执行也没有退回，未确认：%s", i, phase[i], refused[i])
+			continue
+		}
+		if len(at[i])+returned != 1 {
+			t.Errorf("第 %d 条（%s）不是恰好一份：模型 %d、退回 %d、拒绝 %q", i, phase[i], len(at[i]), returned, refused[i])
+		}
+		if want := map[bool]string{true: "red", false: ""}[i%2 == 1]; len(at[i]) == 1 && pic[i] != want {
+			t.Errorf("第 %d 条（%s）的图不对：%q", i, phase[i], pic[i])
+		}
+		if i%2 == 1 && len(at[i]) == 1 {
+			b, err := os.ReadFile(filepath.Join(r.drv.HomeDir(r.orb), ".oryn", "attachments", r.id, own[i], fmt.Sprintf("q%02d.png", i)))
+			if err != nil || !bytes.Equal(b, bytesOf[i]) {
+				t.Errorf("第 %d 条的附件文件不在新环境或内容不对：%v", i, err)
+			}
+		}
+	}
+	if !slices.IsSorted(order) {
+		t.Errorf("顺序乱了：%v %v", order, phase)
+	}
+	t.Logf("RV-SUM 排队/%s 第 %d 遍：发 %d 条，模型收到 %d、完整退回 %d、只被拒绝 %v，顺序 %v", how, n, k, len(order), back, rejected, order)
+}
+
+// 复审：绑定仓库的线程搬环境后，没提交、没推送、被忽略的内容都在。
+func TestRvEnvRepoRealOmp(t *testing.T) {
+	for _, how := range []string{"换环境", "保存后恢复", "换provider"} {
+		t.Run(how, func(t *testing.T) {
+			for n := range rvN() {
+				rvRound(t, n, func(t *testing.T) { rvRepo(t, how, n) })
+			}
+		})
+	}
+}
+
+func rvGit(dir string, args ...string) string {
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	c.Env = append(append(os.Environ(), gitEnvE2E...), "GIT_OPTIONAL_LOCKS=0")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("出错 %v：%s", err, out)
+	}
+	return string(out)
+}
+
+func rvRepoState(dir, home string) map[string]string {
+	out := map[string]string{}
+	for _, q := range []string{"rev-parse HEAD", "for-each-ref --format=%(refname) %(objectname) refs/heads refs/stash", "status --porcelain=v1 --ignored -uall --branch", "diff --binary", "diff --cached --binary", "stash list", "stash show -p", "log --oneline --branches --not --remotes", "worktree list --porcelain", "fsck --connectivity-only", "remote -v"} {
+		args := strings.Fields(q)
+		if strings.HasPrefix(q, "for-each-ref") {
+			args = []string{"for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/stash"}
+		}
+		out[q] = strings.ReplaceAll(rvGit(dir, args...), home, "$HOME")
+	}
+	for k, v := range rvTree(dir) { // 工作区文件逐个比（.git 里只比配置与钩子）
+		if !strings.HasPrefix(k, ".git/") || k == ".git/config" || strings.HasPrefix(k, ".git/hooks/pre-") {
+			if k != ".git" {
+				out["文件 "+k] = v
+			}
+		}
+	}
+	return out
+}
+
+func rvRepo(t *testing.T, how string, n int) {
+	r := newSteerRig(t, "main")
+	close(r.llm.gate("main"))
+	r.idle(r.id)
+	tmp := t.TempDir()
+	bare := func(name string) string {
+		o, seed := filepath.Join(tmp, name+".git"), filepath.Join(tmp, name+"-seed")
+		gitE2E(t, tmp, "init", "-q", "--bare", "-b", "main", o)
+		gitE2E(t, tmp, "init", "-q", "-b", "main", seed)
+		require.NoError(t, os.WriteFile(filepath.Join(seed, "README.md"), []byte("base "+name+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(seed, ".gitignore"), []byte(".env\nnode_modules/\n"), 0o644))
+		gitE2E(t, seed, "add", "-A")
+		gitE2E(t, seed, "commit", "-q", "-m", "base")
+		gitE2E(t, seed, "push", "-q", o, "main")
+		return "file://" + o
+	}
+	var p1, p2 apigen.Project
+	r.rest("POST", "/api/v1/projects", map[string]any{"name": "rv-main", "repoUrl": bare("alpha")}, &p1, 201)
+	r.rest("POST", "/api/v1/projects", map[string]any{"name": "rv-lib", "repoUrl": bare("beta")}, &p2, 201)
+	r.rest("PUT", "/api/v1/projects/"+p1.ID+"/links/"+p2.ID, map[string]any{"mountName": "lib"}, nil, 200)
+	third := strings.TrimPrefix(bare("gamma"), "file://")
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	r.rest("POST", "/api/v1/threads", map[string]any{"prompt": "ASSIGN-repo go", "projectId": p1.ID, "linkedProjects": []string{p2.ID},
+		"executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
+	r.id = created.Thread.ID
+	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
+	require.Eventually(t, func() bool { return r.llm.started("repo") }, 90*time.Second, 10*time.Millisecond, "没有开始")
+	close(r.llm.gate("repo"))
+	r.idle(r.id)
+	rvSameHome(t)
+	home := r.drv.HomeDir(r.orb)
+	first := r.orb
+	main, lib, other := filepath.Join(home, "workspace/repo"), filepath.Join(home, "workspace/linked/lib"), filepath.Join(home, "workspace/other")
+	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(lib, "README.md")); return err == nil }, 60*time.Second, 50*time.Millisecond, "关联仓库没有挂上")
+	gitE2E(t, tmp, "clone", "-q", third, other)
+	time.Sleep(time.Second)
+	put := func(p, s string, mode os.FileMode) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(s), mode))
+		require.NoError(t, os.Chmod(p, mode))
+	}
+	for _, d := range []string{main, lib, other} {
+		put(filepath.Join(d, "stashed.txt"), "stash\n", 0o644)
+		gitE2E(t, d, "stash", "-q", "-u")
+		put(filepath.Join(d, "feature.txt"), "未推送的提交\n", 0o644)
+		gitE2E(t, d, "add", "-A")
+		gitE2E(t, d, "commit", "-q", "-m", "local only")
+		put(filepath.Join(d, "README.md"), "改了没提交\n", 0o644)
+		put(filepath.Join(d, "staged.sh"), "#!/bin/sh\n", 0o755)
+		gitE2E(t, d, "add", "staged.sh")
+		put(filepath.Join(d, "未跟踪/笔记.txt"), "x\n", 0o644)
+		put(filepath.Join(d, ".env"), "PLACEHOLDER=1\n", 0o600)
+		put(filepath.Join(d, "node_modules/a/index.js"), "1\n", 0o644)
+		put(filepath.Join(d, ".git/hooks/pre-commit"), "#!/bin/sh\nexit 0\n", 0o755)
+	}
+	gitE2E(t, main, "branch", "side")
+	wt := filepath.Join(home, "workspace/wt-side")
+	gitE2E(t, main, "worktree", "add", "-q", wt, "side")
+	put(filepath.Join(wt, "wt-only.txt"), "工作树里没提交\n", 0o644)
+	put(filepath.Join(wt, ".env"), "PLACEHOLDER=2\n", 0o600)
+	gitE2E(t, wt, "add", "wt-only.txt")
+	put(filepath.Join(home, "outside/家目录别处.txt"), "x\n", 0o644)
+
+	dirs := []string{"workspace/repo", "workspace/linked/lib", "workspace/other", "workspace/wt-side"}
+	want := map[string]map[string]string{}
+	for _, d := range dirs {
+		want[d] = rvRepoState(filepath.Join(home, d), home)
+		for q, v := range want[d] {
+			require.False(t, strings.HasPrefix(v, "出错") && !strings.HasPrefix(q, "stash"), "%s %s %s", d, q, v)
+		}
+	}
+	homeOf := r.drv.HomeDir
+	origin := map[string]map[string]string{} // 搬之前的样子，供原样核对
+	for _, d := range dirs {
+		origin[d] = map[string]string{}
+		for _, q := range []string{"rev-parse HEAD", "rev-parse --abbrev-ref HEAD", "status --porcelain=v1 --ignored -uall --branch", "worktree list --porcelain", "stash list", "log --oneline --branches --not --remotes"} {
+			origin[d][q] = strings.ReplaceAll(rvGit(filepath.Join(home, d), strings.Fields(q)...), home, "$HOME")
+		}
+	}
+
+	switch how {
+	case "换provider":
+		homeOf = rvSecondProvider(r.stack).HomeDir
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/swap", map[string]any{"type": "small", "provider": "second"}, nil, 202)
+	case "换环境":
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/swap", map[string]any{"type": "medium"}, nil, 202)
+	case "保存后恢复":
+		r.rest("POST", "/api/v1/orbs/"+r.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+		r.waitOrb(r.orb, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+		require.Eventually(t, func() bool { return len(pidsUnder(home)) == 0 }, 90*time.Second, 20*time.Millisecond)
+		r.reclaim()
+		r.rest("POST", "/api/v1/threads/"+r.id+"/workspace/restore", nil, nil, http.StatusAccepted)
+	}
+	r.orb = r.waitThread(r.id, 150*time.Second, func(v threadView) bool { return v.OrbID != "" && v.OrbID != first }).OrbID
+	r.idle(r.id)
+	now := homeOf(r.orb)
+	require.NotEqual(t, home, now)
+	// 一、不做任何修补，原样记录
+	raw := func(d string) (bad []string) {
+		dir := filepath.Join(now, d)
+		for _, q := range []string{"rev-parse HEAD", "rev-parse --abbrev-ref HEAD", "status --porcelain=v1 --ignored -uall --branch", "worktree list --porcelain", "stash list", "log --oneline --branches --not --remotes"} {
+			got := strings.ReplaceAll(rvGit(dir, strings.Fields(q)...), now, "$HOME")
+			if got != origin[d][q] {
+				bad = append(bad, fmt.Sprintf("%s：原 %q 现 %q", q, origin[d][q], got))
+			}
+		}
+		return
+	}
+	for _, d := range dirs {
+		bad := raw(d)
+		t.Logf("RV-SUM 原样/%s 第 %d 遍 %s：不一致 %d 项 %s", how, n, d, len(bad), strings.Join(bad, " ｜ "))
+	}
+	agentCommit := func(label string) (string, bool) {
+		tag := fmt.Sprintf("%s-%d", label, time.Now().UnixNano()) // 请求记录是整个进程共用的，每次调用都要认得出自己的输出 // agent 在工作树里改文件并提交；看提交落在哪台环境
+		wtNow := filepath.Join(now, "workspace/wt-side")
+		cmd := fmt.Sprintf("cd %s && echo %s >> agent.txt && git add agent.txt && git -c user.name=rv -c user.email=rv@example.invalid commit -q -m %s; echo exit=$?", wtNow, tag, tag)
+		say := "RVBASH:" + base64.StdEncoding.EncodeToString([]byte(cmd)) + ": " + tag
+		got := r.cmd(map[string]any{"type": "prompt", "message": say})
+		require.Equal(t, true, got["success"], "%v", got)
+		out := ""
+		require.Eventually(t, func() bool { out = rvBashOut(tag); return out != "" }, 60*time.Second, 20*time.Millisecond, "agent 没有执行命令")
+		r.idle(r.id)
+		// 按提交说明认这一次，不只看分支动没动
+		moved := strings.Contains(out, "exit=0") && strings.TrimSpace(rvGit(filepath.Join(now, "workspace/repo"), "log", "-1", "--format=%s", "side")) == tag
+		movedOld := strings.TrimSpace(rvGit(filepath.Join(home, "workspace/repo"), "log", "-1", "--format=%s", "side")) == tag
+		return fmt.Sprintf("新环境有这次提交=%v 写到了旧环境=%v 命令输出 %.200q", moved, movedOld, out), moved
+	}
+	pointer, _ := os.ReadFile(filepath.Join(now, "workspace/wt-side/.git")) // 工作树记着的仓库位置
+	if os.Getenv("RV_BREAK") == "原样提交" {                                    // 反证：提交因别的原因失败，必须报错
+		_ = os.WriteFile(filepath.Join(now, "workspace/repo/.git/hooks/pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	}
+	res, ok := agentCommit("raw-commit")
+	if old := strings.Contains(string(pointer), home); !ok && !old { // 不能让后面归一化后的成功盖过去
+		t.Errorf("原样提交失败，工作树记的又不是旧家目录，不能算测试环境造成的：指针 %q，%s", pointer, res)
+	} else if !ok {
+		t.Logf("RV-SUM 原样/%s 第 %d 遍 提交失败，归因：工作树仍记着旧家目录 %q", how, n, strings.TrimSpace(string(pointer)))
+	}
+	t.Logf("RV-SUM 原样/%s 第 %d 遍 agent 在工作树里提交：%s", how, n, res)
+	if os.Getenv("RV_BREAK") == "原样提交" && ok {
+		t.Error("反证没有生效：本应提交失败")
+	}
+	_ = os.Remove(filepath.Join(now, "workspace/wt-side/agent.txt")) // 复原，下面再比对
+	if ok {
+		rvGit(filepath.Join(now, "workspace/wt-side"), "reset", "-q", "--soft", "HEAD~1")
+		rvGit(filepath.Join(now, "workspace/wt-side"), "reset", "-q", "--", "agent.txt")
+	}
+	// 二、真实环境里家目录总是同一个路径；这里每台不同，把工作树的绝对路径换过来（一样长）再比一次
+	fixed := 0
+	for _, f := range append([]string{filepath.Join(now, "workspace/wt-side/.git")}, func() []string {
+		g, _ := filepath.Glob(filepath.Join(now, "workspace/repo/.git/worktrees/*/gitdir"))
+		return g
+	}()...) {
+		if b, err := os.ReadFile(f); err == nil {
+			fixed++
+			require.NoError(t, os.WriteFile(f, []byte(strings.ReplaceAll(string(b), home, now)), 0o644))
+		}
+	}
+	for _, d := range dirs { // 只换了路径就吻合，才能说原样的不一致是家目录路径不同造成的
+		if bad := raw(d); len(bad) > 0 {
+			t.Errorf("换过路径仍不一致，不是家目录路径造成的：%s %s", d, strings.Join(bad, " ｜ "))
+		}
+	}
+	defer func() {
+		res, ok := agentCommit("fixed-commit")
+		t.Logf("RV-SUM 归一化后/%s 第 %d 遍 agent 在工作树里提交：%s", how, n, res)
+		if !ok {
+			t.Errorf("路径归一化之后 agent 仍不能提交：%s", res)
+		}
+	}()
+	got := r.cmd(map[string]any{"type": "prompt", "message": "after-repo."})
+	require.Equal(t, true, got["success"], "%v", got)
+	require.Eventually(t, func() bool { return len(r.all("after-repo.")) > 0 }, 90*time.Second, 5*time.Millisecond)
+	if os.Getenv("RV_BREAK") != "" { // 反证
+		_ = os.Remove(filepath.Join(now, "workspace/linked/lib/.env"))
+		_ = os.Remove(filepath.Join(now, "workspace/wt-side/wt-only.txt"))
+	}
+	items := 0
+	for _, d := range dirs {
+		have := rvRepoState(filepath.Join(now, d), now)
+		for q, v := range want[d] {
+			items++
+			if have[q] != v {
+				t.Errorf("丢失或变了：%s %s\n原 %.300q\n现 %.300q", d, q, v, have[q])
+			}
+		}
+	}
+	_, err := os.Stat(filepath.Join(now, "outside/家目录别处.txt"))
+	t.Logf("RV-SUM 归一化后/%s 第 %d 遍：%d 个目录 %d 项一致，工作树指针 %d 处，家目录别处的文件在=%v", how, n, len(dirs), items, fixed, err == nil)
+}
+
+// rvSecondProvider 接入第二个 provider，和夹具里的 local 一样用本机进程。
+func rvSecondProvider(s *stack) *providerrt.Process {
+	s.t.Helper()
+	var prov struct {
+		Token string `json:"token"`
+	}
+	s.rest("POST", "/api/v1/providers", map[string]string{"name": "second"}, &prov, 201)
+	drv := providerrt.NewProcess(s.t.TempDir(), filepath.Join(binDir, "orbd"), config.Docker{Types: config.DefaultDockerTypes(), DefaultType: "small"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	r := &providerrt.Runner{URL: s.http.URL, OrbURL: s.http.URL, Token: prov.Token, Driver: drv, ClaimWait: time.Second, Version: "e2e"}
+	go func() { defer close(done); _ = r.Run(ctx) }()
+	s.t.Cleanup(func() { cancel(); <-done })
+	time.Sleep(2 * time.Second)
+	return drv
+}
+
+// rvSameHome 同 sameHome，但连临时目录前缀一起换（两个 provider 的前缀不同，一样长）。
+func rvSameHome(t *testing.T) {
+	t.Helper()
+	wrap := os.Getenv("ORYN_AGENT_BIN")
+	b, err := os.ReadFile(wrap)
+	require.NoError(t, err)
+	const fix = `find "$HOME/.oryn" -name '*.jsonl' -print0 2>/dev/null | xargs -0r perl -0777 -i -pe 's{/tmp/[^"\\\s]*?/orbs/orb-\w+/home}{length($&) == length($ENV{HOME}) ? $ENV{HOME} : $&}ge'` + "\n"
+	shebang, rest, _ := strings.Cut(string(b), "\n")
+	require.NoError(t, os.WriteFile(wrap, []byte(shebang+"\n"+fix+rest), 0o755))
+}

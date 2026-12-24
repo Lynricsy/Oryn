@@ -1,0 +1,280 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/auth"
+)
+
+var rvLLMMu sync.Mutex
+
+var rvKeySeq atomic.Int64
+
+// rvCmdKey 是一次发送的幂等键：网页发消息一律带，服务端据此落库追踪。
+func rvCmdKey() string { return fmt.Sprintf("rvc-%d-%d", os.Getpid(), rvKeySeq.Add(1)) }
+
+var rvB64 = regexp.MustCompile(`data:image/[a-z]+;base64,[A-Za-z0-9+/=]+`)
+
+// rvPics 是每次模型请求（含旁路）里全部图片的判色，按到达先后。
+var rvPics struct {
+	sync.Mutex
+	list  [][]string
+	cache map[string]string
+}
+
+var rvImgURL = regexp.MustCompile(`data:image/[a-z]+;base64,[A-Za-z0-9+/=]+`)
+
+func rvNotePics(raw []byte) {
+	rvPics.Lock()
+	defer rvPics.Unlock()
+	if rvPics.cache == nil {
+		rvPics.cache = map[string]string{}
+	}
+	seen := []string{}
+	for _, u := range rvImgURL.FindAll(raw, -1) {
+		k := string(u)
+		if _, ok := rvPics.cache[k]; !ok {
+			rvPics.cache[k] = hueOf(k)
+		}
+		seen = append(seen, rvPics.cache[k])
+	}
+	rvPics.list = append(rvPics.list, seen)
+}
+
+// rvPicsSince 返回第 from 次请求起出现过的图（去重）与现在的请求数。
+func rvPicsSince(from int) (out []string, now int) {
+	rvPics.Lock()
+	defer rvPics.Unlock()
+	for _, l := range rvPics.list[min(from, len(rvPics.list)):] {
+		out = append(out, l...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), len(rvPics.list)
+}
+
+// rvRawSeen 是模型端收到过的全部请求（按先后），供用例逐个请求判定。
+var (
+	rvRawMu   sync.Mutex
+	rvRawSeen [][]byte
+)
+
+func rvLLMTap(raw []byte) {
+	rvRawMu.Lock()
+	rvRawSeen = append(rvRawSeen, append([]byte(nil), raw...))
+	rvRawMu.Unlock()
+	rvNotePics(raw)
+	rvLLMMu.Lock()
+	defer rvLLMMu.Unlock()
+	if f, err := os.OpenFile(os.Getenv("RV_TAP")+".llm", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		var body struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		_ = json.Unmarshal(raw, &body)
+		var us []string
+		for _, m := range body.Messages {
+			if m.Role == "user" {
+				c := rvB64.ReplaceAll(m.Content, []byte("<图>"))
+				if len(c) > 160 {
+					c = append(c[:60:60], c[len(c)-100:]...)
+				}
+				us = append(us, fmt.Sprintf("[%d图 %s]", bytes.Count(m.Content, []byte("data:image")), c))
+			}
+		}
+		if len(us) > 6 {
+			us = us[len(us)-6:]
+		}
+		fmt.Fprintf(f, "%s len=%d msgs=%d %s\n", time.Now().Format("15:04:05.000"), len(raw), len(body.Messages), strings.Join(us, " "))
+		_ = f.Close()
+	}
+}
+
+// rvStuck 保留「omp 起来却不应答」的现场：不杀、不重试，采两次、等三分钟、再补发一条，最后留住控制面。
+func rvStuck(r *steerRig, why string) {
+	dir := filepath.Join(os.Getenv("RV_OUT"), "stuck-"+time.Now().Format("0102-150405"))
+	_ = os.MkdirAll(dir, 0o700)
+	put := func(name string, b []byte) { _ = os.WriteFile(filepath.Join(dir, name), b, 0o600) }
+	run := func(name string, args ...string) {
+		ctx, stop := context.WithTimeout(context.Background(), 40*time.Second)
+		defer stop()
+		b, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+		put(name, append(b, []byte(fmt.Sprint("\nerr=", err))...))
+	}
+	top := filepath.Dir(r.t.TempDir()) + "/"
+	grab := func(tag string) {
+		var b strings.Builder
+		for _, f := range []string{"/proc/loadavg", "/proc/locks", "/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory", "/proc/diskstats"} {
+			c, _ := os.ReadFile(f)
+			fmt.Fprintf(&b, "== %s\n%s", f, c)
+		}
+		t0 := time.Now() // 同一块盘上写一次并落盘的耗时
+		if f, err := os.Create(filepath.Join(os.TempDir(), "rv-fsync")); err == nil {
+			_, _ = f.Write(make([]byte, 4096))
+			_ = f.Sync()
+			_ = f.Close()
+		}
+		fmt.Fprintf(&b, "fsync 4KB %s\n", time.Since(t0))
+		put(tag+"-load.txt", []byte(b.String()))
+		pids := pidsUnder(top)
+		if r.cfg.Coordinator.Dir != "" {
+			pids = append(pids, pidsUnder(r.cfg.Coordinator.Dir)...)
+		}
+		for _, pid := range pids {
+			put(fmt.Sprintf("%s-proc-%d.txt", tag, pid), []byte(procState(pid)))
+			cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+			if strings.Contains(string(cmd), "omp") {
+				run(fmt.Sprintf("%s-fd-%d.txt", tag, pid), "ls", "-lL", "-i", "--time-style=full-iso", fmt.Sprintf("/proc/%d/fd", pid))
+				run(fmt.Sprintf("%s-fdname-%d.txt", tag, pid), "ls", "-l", fmt.Sprintf("/proc/%d/fd", pid))
+				req := fmt.Sprintf("/tmp/RV-GRAB/%d", pid)
+				_ = os.Remove(req + ".done")
+				_ = os.WriteFile(req+".tmp", []byte(filepath.Join(dir, tag)), 0o600)
+				_ = os.Rename(req+".tmp", req+".req")
+				waitFor(45*time.Second, func() bool { _, err := os.Stat(req + ".done"); return err == nil })
+			}
+		}
+		run(tag+"-dbs.txt", "find", top, r.cfg.Coordinator.Dir+"/", "-name", "*.db*", "-printf", "%i %s %T+ %p\n")
+		run(tag+"-ss.txt", "ss", "-tanp")
+		run(tag+"-unix.txt", "ss", "-xanp")
+		run(tag+"-ps.txt", "ps", "-eo", "pid,ppid,stat,etimes,pcpu,rss,args", "--forest")
+		_, err := r.srv.Store.DB.Exec(`VACUUM INTO ?`, filepath.Join(dir, tag+".db"))
+		if err != nil {
+			put(tag+"-db-err.txt", []byte(err.Error()))
+		}
+		for _, ext := range []string{"", ".llm"} {
+			run(tag+"-tap"+ext+".log", "tail", "-n", "400", os.Getenv("RV_TAP")+ext)
+		}
+		for _, p := range []string{"/api/v1/threads/" + r.id, "/api/v1/threads/" + r.id + "/composer-draft"} {
+			resp := r.orbReq("GET", p, nil, nil)
+			c, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			put(tag+"-api"+strings.ReplaceAll(strings.TrimPrefix(p, "/api/v1/threads/"+r.id), "/", "-")+".json", c)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "RV-STUCK %s 现场在 %s\n", why, dir)
+	put("why.txt", []byte(fmt.Sprintf("%s\n线程 %s 时间 %s\n", why, r.id, time.Now().Format(time.RFC3339))))
+	session, _ := auth.CreateWebSession(context.Background(), r.srv.Store, "rv-stuck")
+	mark := filepath.Join(os.TempDir(), "RV-STUCK.json")
+	b, _ := json.Marshal(map[string]any{"url": r.cfg.PublicURL, "session": session, "thread": r.id, "dir": dir})
+	_ = os.WriteFile(mark, b, 0o600)
+	grab("a")
+	size := func() int64 {
+		fi, err := os.Stat(os.Getenv("RV_TAP"))
+		if err != nil {
+			return 0
+		}
+		return fi.Size()
+	}
+	was := size()
+	var log strings.Builder
+	for i := range 18 { // 三分钟，每 10 秒看一次有没有新的帧
+		time.Sleep(10 * time.Second)
+		fmt.Fprintf(&log, "%ds 收发记录增长 %d\n", (i+1)*10, size()-was)
+	}
+	grab("b")
+	f, _ := json.Marshal(map[string]any{"type": "prompt", "message": "SECOND-after-stuck"})
+	ch := make(chan string, 1)
+	err := r.srv.Threads.Command(context.Background(), r.id, f, func(b json.RawMessage) { ch <- string(b) })
+	select {
+	case s := <-ch:
+		fmt.Fprintf(&log, "补发应答 %s\n", s)
+	case <-time.After(90 * time.Second):
+		fmt.Fprintf(&log, "补发 90 秒没有应答 err=%v\n", err)
+	}
+	time.Sleep(10 * time.Second)
+	grab("c")
+	put("wait.txt", []byte(log.String()))
+	for range 45 * 60 { // 留住，供看页面；删掉标记文件即放行
+		if _, err := os.Stat(mark); err != nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+var rvBashRE = regexp.MustCompile(`RVBASH:([A-Za-z0-9+/=]+): (\S+)`)
+
+// rvBashOut 是 agent 执行那条命令的结果（工具消息原文）；还没有时为空。
+func rvBashOut(tag string) string {
+	rvRawMu.Lock()
+	defer rvRawMu.Unlock()
+	for i := len(rvRawSeen) - 1; i >= 0; i-- {
+		if out, got := rvBashState(rvRawSeen[i]); got == tag && out != "" {
+			return out
+		}
+	}
+	return ""
+}
+
+func rvBashState(raw []byte) (out, tag string) {
+	var body struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+	}
+	_ = json.Unmarshal(raw, &body)
+	for _, m := range body.Messages {
+		if x := rvBashRE.FindSubmatch(m.Content); m.Role == "user" && x != nil {
+			out, tag = "", strings.TrimRight(string(x[2]), "\"}]")
+		} else if m.Role == "tool" && tag != "" {
+			out = string(m.Content)
+		}
+	}
+	return
+}
+
+// rvBash 在最后一条用户消息要求时让模型调用 bash，一次。
+func rvBash(w http.ResponseWriter, raw []byte) bool {
+	var body struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		Tools []json.RawMessage
+	}
+	if json.Unmarshal(raw, &body) != nil || len(body.Tools) < 5 || len(body.Messages) == 0 {
+		return false
+	}
+	last := body.Messages[len(body.Messages)-1]
+	x := rvBashRE.FindSubmatch(last.Content)
+	if last.Role != "user" || x == nil {
+		return false
+	}
+	cmd, err := base64.StdEncoding.DecodeString(string(x[1]))
+	if err != nil {
+		return false
+	}
+	tool := "bash"
+	args, _ := json.Marshal(map[string]any{"command": string(cmd), "i": "x"})
+	if rest, ok := strings.CutPrefix(string(cmd), "TOOL "); ok { // TOOL 工具名 参数：直接让模型调用别的工具
+		name, arg, _ := strings.Cut(rest, " ")
+		tool, args = name, []byte(arg)
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, c := range []map[string]any{
+		{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "call_rv", "type": "function", "function": map[string]any{"name": tool, "arguments": string(args)}}}}, "finish_reason": nil},
+		{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"},
+	} {
+		b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": []any{c}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+	}
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	return true
+}

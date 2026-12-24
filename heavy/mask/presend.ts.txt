@@ -1,0 +1,347 @@
+// 真实网页 + 真实 omp：普通线程 / 助手 / Space 主会话。用法 bun rv-main.tmp.ts <轮数> [桌面|触屏] [类型]
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { Gate } from "./rv-gate.tmp.ts";
+import { chromium } from "playwright-core";
+import { dragOn } from "./web-csp/annotate.ts";
+import { DESKTOP, Device, type Manifest, PHONE } from "./web-csp/device.ts";
+const DIR = "/tmp/qui";
+const m = JSON.parse(readFileSync(`${DIR}/m.json`, "utf8")) as Manifest & { thread: string; assistant: string; spaceId: string; coord: string; space: string };
+const rounds = Number(process.argv[2] ?? 1);
+const [onlyDev, onlyKind] = [process.argv[3], process.argv[4]];
+const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+let seq = 0;
+const run = Date.now().toString(36).slice(-4);
+const text = (c: unknown) => (typeof c === "string" ? c : (c as { text?: string }[]).map((p) => p.text ?? "").join(""));
+const users = (f: string) => {
+	const raw = readFileSync(`${DIR}/${f}`, "utf8");
+	if (raw && (JSON.parse(raw).tools?.length ?? 0) < 5) return []; // 起标题等不带工具的请求只有文字
+	return ((raw ? JSON.parse(raw).messages : []) as { role: string; content: unknown }[]).filter((x) => x.role === "user");
+};
+const find = (needle: string) => readdirSync(DIR).filter((f) => f.startsWith("req-")).sort().reverse().slice(0, 60).find((f) => users(f).some((u) => text(u.content).includes(needle)));
+const waitFor = async <T>(what: string, fn: () => T | Promise<T>, ms = 30_000): Promise<NonNullable<T>> => {
+	for (const end = Date.now() + ms; ; await Bun.sleep(50)) {
+		const v = await fn();
+		if (v) return v as NonNullable<T>;
+		if (Date.now() > end) throw new Error(`等不到：${what}`);
+	}
+};
+const draw = (d: Device, bg: string, secret: string | null, s: string, big = false) => d.page.evaluate(([bg, secret, s, big]) => {
+	const c = document.createElement("canvas");
+	const z = big ? 8 : 1; c.width = 400 * z; c.height = 300 * z;
+	const x = c.getContext("2d") as CanvasRenderingContext2D; x.scale(z, z);
+	x.fillStyle = bg as string; x.fillRect(0, 0, 400, 300);
+	if (secret) { x.fillStyle = secret; x.fillRect(20, 20, 120, 90); }
+	x.fillStyle = "#777"; x.font = "10px sans-serif"; x.fillText(s as string, 260, 290);
+	if (big) { const p = x.getImageData(0, 1600, 3200, 700); for (let i = 0; i < p.data.length; i += 4) { const v = 90 + Math.random() * 80; p.data[i] = p.data[i + 1] = p.data[i + 2] = v; } x.putImageData(p, 0, 1600); }
+	return c.toDataURL("image/png").split(",")[1] as string;
+}, [bg, secret, s, big] as const);
+const judge = (d: Device, content: unknown) => Promise.all([...JSON.stringify(content).matchAll(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/g)].map((x) => d.page.evaluate(async (b64) => {
+	const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]));
+	const c = document.createElement("canvas");
+	c.width = bmp.width; c.height = bmp.height;
+	const x = c.getContext("2d") as CanvasRenderingContext2D;
+	x.drawImage(bmp, 0, 0);
+	const p = x.getImageData(0, 0, c.width, c.height).data;
+	let mag = 0; let cy = 0;
+	for (let i = 0; i < p.length; i += 4) {
+		if ((p[i] ?? 0) > 180 && (p[i + 1] ?? 0) < 90 && (p[i + 2] ?? 0) > 180) mag++;
+		if ((p[i] ?? 0) < 90 && (p[i + 1] ?? 0) > 180 && (p[i + 2] ?? 0) > 180) cy++;
+	}
+	return mag > 200 ? "原图" : cy > 200 ? "无关图" : "遮好的";
+}, x[1] as string)));
+
+const ids: Record<string, string> = { [`/assistant/${m.assistant}`]: m.assistant, [`/space/${m.spaceId}`]: m.space };
+const note2 = (x: string) => console.log(`记录 ${x}`);
+const tally: Record<string, number> = {};
+const bad: string[] = [];
+const kinds = [["普通线程", `/t/${m.thread}`], ["助手", `/assistant/${m.assistant}`], ["Bot主线", "/assistant"], ["Space", `/space/${m.spaceId}`]] as const;
+type File = [string, string, string | null];
+type Ctx = { d: Device; k: string; words: string; path: string; send: (d: Device, s: string) => Promise<void>; add: (d: Device, files: File[]) => Promise<void>; mask: (d: Device, name?: string) => Promise<void>; other: () => Promise<Device> };
+const PINK = "#f0f"; const CY = "#0ff";
+const SHOT: File = ["shot.png", "#fff", PINK]; const CAT: File = ["cat.png", CY, null];
+const SCOPE = "打码只处理这次要发送的这份附件，不会去掉对话历史里已有的原图；以后的请求和换用其他模型时，历史里的图仍可能发送。";
+const scoped = async (d: Device, id: string) => { const got = (await d.page.getByTestId(id).first().innerText({ timeout: 5000 }).catch(() => "")).trim(); if (got !== SCOPE) throw new Error(`打码的固定说明不对（${id}）：「${got}」`); };
+const strip = (d: Device) => d.page.getByTestId("attachment-strip");
+const inHistory = async (d: Device, id: string) => { await d.page.getByTestId(id).filter({ hasText: "打码收不回来" }).first().waitFor(); };
+/** 助手的内联图不上传，只留在本页：刷新、换设备后不会跟过去，也就没有图。 */
+const kept = (d: Device) => strip(d).locator('li[title$="-annotated.png"][data-status="done"]').count();
+const hows: Record<string, (c: Ctx) => Promise<{ from: Device; saw: string[]; at?: string; loose?: boolean; has?: string[]; hasNot?: string[] }>> = {
+	"直接发": async ({ d, words, send, add, mask }) => {
+		await add(d, [SHOT, CAT]);
+		await mask(d);
+		if (await d.page.getByTestId("redacted-history").count()) throw new Error("从没发过的图说它发过");
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
+	"刷新后": async ({ d, words, path, send, add, mask }) => {
+		await add(d, [SHOT, CAT]);
+		await mask(d);
+		await d.page.waitForTimeout(1500);
+		await d.goto(path);
+		await d.page.locator("textarea").last().waitFor();
+		await d.page.waitForTimeout(1500);
+		const n = await kept(d);
+		await send(d, words);
+		return { from: d, saw: n ? ["遮好的", "无关图"] : [] };
+	},
+	"另一台设备": async ({ d, words, send, add, mask, other }) => {
+		await add(d, [SHOT, CAT]);
+		const e = await other(); // 打码之前就开着，手上是旧草稿
+		await e.page.waitForTimeout(800);
+		await mask(d);
+		await e.page.waitForTimeout(2500);
+		const n = await kept(e);
+		await send(e, words);
+		return { from: e, saw: n ? ["遮好的", "无关图"] : [] };
+	},
+	"发送失败重试": async ({ d, words, send, add, mask }) => {
+		await add(d, [SHOT, CAT]);
+		await mask(d);
+		reject.add(d);
+		await send(d, words);
+		await d.page.getByText("故意拒绝").first().waitFor();
+		reject.delete(d);
+		await strip(d).locator('li[title$="-annotated.png"]').waitFor();
+		await d.page.getByRole("button", { name: /^(发送|排队|引导)/ }).last().click();
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
+	"文件库引用回来": async ({ d, k, words, path, send, add, mask }) => {
+		const id = ids[path] ?? "";
+		if (!id) throw new Error("脚本问题：没有对话 id");
+		await add(d, [CAT]);
+		await d.page.waitForTimeout(1500);
+		const file = await d.api<{ id: string }>("POST", `/api/v1/assistant/files?name=shot.png&threadId=${id}`, Buffer.from(await draw(d, "#fff", PINK, k), "base64"));
+		const cur = await d.api<{ rev: number; text: string; state: string }>("GET", `/api/v1/threads/${id}/composer-draft`);
+		const st = JSON.parse(cur.state || '{"attachments":[],"tokens":[]}');
+		st.attachments = [{ key: `lib-${k}`, name: "shot.png", size: 1, libraryFile: file }, ...st.attachments];
+		await d.api("PUT", `/api/v1/threads/${id}/composer-draft`, { baseRev: cur.rev, device: `rv-${k}`, text: cur.text, state: JSON.stringify(st) });
+		await strip(d).locator('li[title="shot.png"]').first().waitFor();
+		await d.page.waitForTimeout(800);
+		await mask(d);
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"], loose: true };
+	},
+	"发过的图画箭头再打码": async ({ d, k, words, send, add, mask }) => {
+		await add(d, [SHOT, CAT]);
+		await send(d, `first-${k} here`);
+		await waitFor("原图那条到模型", () => find(`first-${k} here`));
+		await d.page.waitForTimeout(1500);
+		await d.page.locator('[class*="group/msg"]').filter({ hasText: `first-${k}` }).first().getByRole("button", { name: /^打开图片 1$/ }).first().click();
+		await d.page.getByRole("button", { name: /标注/ }).last().click();
+		const canvas = d.page.getByTestId("annotator-canvas");
+		await canvas.waitFor();
+		await d.page.getByRole("toolbar", { name: "标注工具" }).getByRole("button", { name: "箭头" }).click();
+		await dragOn(d.page, [0.6, 0.2], [0.85, 0.6]);
+		await d.page.getByRole("dialog").last().getByRole("button", { name: "完成" }).click();
+		await canvas.waitFor({ state: "detached" });
+		if (d.touch) await d.page.keyboard.press("Escape");
+		await waitFor("箭头副本就绪", async () => (await kept(d)) === 1);
+		noted = true;
+		const strips = strip(d);
+		await strips.getByRole("button", { name: /^标注 / }).first().click();
+		await canvas.waitFor();
+		await inHistory(d, "annotator-history").finally(() => { noted = false; });
+		await d.page.getByRole("toolbar", { name: "标注工具" }).getByRole("button", { name: "打码" }).click();
+		await dragOn(d.page, [0.01, 0.01], [0.45, 0.45]);
+		await d.page.getByRole("dialog").last().getByRole("button", { name: "完成" }).click();
+		await canvas.waitFor({ state: "detached" });
+		await inHistory(d, "redacted-history");
+		await waitFor("遮好的那份就绪", async () => (await kept(d)) >= 1);
+		await d.page.waitForTimeout(800);
+		await send(d, words);
+		void mask;
+		return { from: d, saw: ["遮好的"] };
+	},
+	"上传失败的留着": async ({ d, k, words, send }) => {
+		const up = /\/api\/v1\/(attachments|assistant\/files)\?/;
+		await d.page.route(up, (r) => (r.request().method() === "POST" && r.request().url().includes("bad") ? r.abort() : r.fallback()));
+		await d.page.getByTestId("attach-file-input").first().setInputFiles([
+			{ name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from(`bad ${k}`) },
+			{ name: "good.txt", mimeType: "text/plain", buffer: Buffer.from(`good ${k}`) },
+		]);
+		await strip(d).locator('li[title="good.txt"][data-status="done"]').waitFor();
+		await strip(d).locator('li[data-status="error"]').filter({ hasText: "bad.txt" }).waitFor();
+		await send(d, words);
+		await d.page.getByText(/没有随消息发送，仍留在输入框：.*bad\.txt/).first().waitFor({ timeout: 8000 }).catch(() => { throw new Error("没有说明 bad.txt 没发出"); });
+		if ((await strip(d).locator("li").filter({ hasText: "bad.txt" }).count()) !== 1) throw new Error("没发出的附件从输入框里消失了");
+		if (await strip(d).locator('li[title="good.txt"]').count()) throw new Error("已发出的附件还留在输入框里");
+		await d.page.screenshot({ path: `${DIR}/V4-${d.touch ? "触屏" : "桌面"}.png` });
+		return { from: d, saw: [], has: ["good.txt"], hasNot: ["bad.txt"] };
+	},
+	"没传完就刷新": async ({ d, k, words, path, send }) => {
+		const up = /\/api\/v1\/(attachments|assistant\/files)\?/;
+		await d.page.route(up, async (r) => { if (r.request().method() === "POST") await Bun.sleep(60_000); await r.abort().catch(() => undefined); }); // 一直传不完
+		await d.page.getByTestId("attach-file-input").first().setInputFiles([{ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from(`slow ${k}`) }, { name: "shot.png", mimeType: "image/png", buffer: Buffer.from(await draw(d, "#fff", PINK, k), "base64") }]);
+		await strip(d).locator('li[title="slow.txt"]').waitFor();
+		await d.page.waitForTimeout(1500); // 草稿已存
+		await d.goto(path);
+		await d.page.locator("textarea").last().waitFor();
+		await d.page.waitForTimeout(2000);
+		const left = await strip(d).locator("li").evaluateAll((es) => es.map((e) => `${e.getAttribute("title")}【${e.getAttribute("data-status")}】${(e as HTMLElement).innerText.replace(/\s+/g, " ")}`)).catch(() => []);
+		console.log(`刷新后 ${d.touch ? "触屏" : "桌面"} ${path.split("/")[1]}：${left.join(" ｜ ") || "附件条是空的"}`);
+		await d.page.screenshot({ path: `${DIR}/V5-${d.touch ? "触屏" : "桌面"}-${path.split("/")[1]}.png` });
+		const inBox = (await d.page.locator("textarea").last().inputValue()).trim();
+		await send(d, words);
+		const said = await d.page.getByText(/没有随消息发送，仍留在输入框/).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
+		const f = await waitFor("刷新后那条到模型", () => find(words));
+		const sent = text(users(f).filter((u) => text(u.content).includes(words)).at(-1)?.content);
+		const both = ["slow.txt", "shot.png"].filter((x) => left.some((y) => y.includes(x)));
+		note2(`没传完就刷新 ${d.touch ? "触屏" : "桌面"}/${path.split("/")[1]}：附件条还列着「${both.join("、") || "无"}」，正文里还有占位=${/\[(Image|Attachment) #/.test(inBox)}，发送后有说明=${said}，agent 收到的正文「${sent.slice(0, 160).replace(/\n/g, "⏎")}」`);
+		if (!both.length && /\[(Image|Attachment) #/.test(sent)) throw new Error("附件刷新后没了，占位还在，照样发给了 agent，没有说明");
+		return { from: d, saw: [] };
+	},
+	"大图转码": async ({ d, words, send, add, mask }) => {
+		big = true;
+		await add(d, [SHOT, CAT]).finally(() => { big = false; });
+		await mask(d);
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
+	"两张一样": async ({ d, words, send, add, mask }) => {
+		await add(d, [SHOT, ["same.png", "#fff", PINK], CAT]);
+		await mask(d);
+		await strip(d).getByRole("button", { name: /same\.png 为什么不发送/ }).waitFor();
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
+	"发过再编辑": async ({ d, k, words, send, add, mask }) => {
+		await add(d, [SHOT, CAT]);
+		await send(d, `first-${k} here`);
+		await waitFor("原图那条到模型", () => find(`first-${k} here`));
+		const row = d.page.locator('[class*="group/msg"]').filter({ hasText: `first-${k}` }).first();
+		await d.page.getByRole("button", { name: /^发送/ }).last().waitFor();
+		await d.page.waitForTimeout(800);
+		await row.scrollIntoViewIfNeeded();
+		if (!d.touch) await row.hover();
+		await row.getByRole("button", { name: "消息操作" }).first().click();
+		await d.page.getByRole("menuitem", { name: "回到这里编辑" }).click();
+		await strip(d).locator('li[data-status="done"]').nth(1).waitFor();
+		await d.page.waitForTimeout(800);
+		noted = true;
+		await mask(d).finally(() => { noted = false; });
+		await inHistory(d, "redacted-history");
+		await d.page.screenshot({ path: `${DIR}/V2-${d.touch ? "触屏" : "桌面"}.png` });
+		if (process.env.QUI_CHAT) { await d.page.locator("main img").first().click(); await d.page.getByRole("button", { name: "标注副本" }).click(); await d.page.getByTestId("annotator-canvas").waitFor(); await d.page.screenshot({ path: `${DIR}/V3-${d.touch ? "触屏" : "桌面"}.png` }); await d.page.getByRole("dialog").last().getByRole("button", { name: "取消" }).click(); await d.page.keyboard.press("Escape"); }
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
+};
+const reject = new Set<Device>();
+let big = false; let noted = false;
+const onlyHow = process.env.QUI_HOW ? new RegExp(process.env.QUI_HOW) : undefined;
+const gate = new Gate("presend", DIR, bad, tally, {}, () => browser.close());
+for (const [label, opt] of [["桌面", DESKTOP], ["触屏", PHONE]] as const) {
+	if (onlyDev && onlyDev !== label) continue;
+	for (const [kind, path] of kinds) {
+		if (onlyKind && !new RegExp(`^(${onlyKind})$`).test(kind)) continue;
+		for (const [how, go] of Object.entries(hows)) {
+			if (onlyHow && !onlyHow.test(how)) continue;
+			if (how === "文件库引用回来" && !ids[path]) continue; // 普通线程没有文件库
+			for (let n = 0; n < rounds; n++) {
+				const k = `${run}${seq++}`;
+				const at = `${label}/${kind}/${how}`;
+				if (await gate.skip(at, n)) continue;
+				const words = `look-${k} here`;
+				const open: Device[] = [];
+				const device = async () => {
+					const d = await Device.open(browser, m, opt);
+					d.page.setDefaultTimeout(15_000);
+					open.push(d);
+					await d.page.routeWebSocket(/.*/, (ws) => {
+						const up = ws.connectToServer();
+						ws.onMessage((raw) => {
+							const s = String(raw);
+							const c = reject.has(d) && s.includes('"cmd"') ? JSON.parse(s) : null;
+							if (c?.type === "cmd" && ["prompt", "steer", "follow_up"].includes(c.frame?.type))
+								ws.send(JSON.stringify({ type: "res", id: c.id, response: { type: "response", command: c.frame.type, success: false, error: "故意拒绝" } }));
+							else up.send(raw);
+						});
+						up.onMessage((raw) => ws.send(raw));
+					});
+					await d.goto(path);
+					await d.page.locator("textarea").last().waitFor();
+					return d;
+				};
+				const send = async ({ page }: Device, s: string) => {
+					const box = page.locator("textarea").last();
+					await box.click();
+					await box.press("Control+End");
+					await box.pressSequentially(` ${s}`);
+					await page.getByRole("button", { name: /^(发送|排队|引导)/ }).last().click();
+				};
+				const add = async (d: Device, files: File[]) => {
+					await d.page.getByTestId("attach-file-input").first().setInputFiles(await Promise.all(files.map(async ([name, bg, secret], i) => ({ name, mimeType: "image/png", buffer: Buffer.from(await draw(d, bg, secret, secret ? k : `${k}${i}`, big), "base64") }))));
+					for (const [f] of files) await d.page.locator(`li[title="${f}"][data-status="done"]`).first().waitFor({ timeout: 40_000 });
+				};
+				const mask = async (d: Device) => {
+					const { page } = d;
+					const old = await kept(d);
+					await strip(d).getByRole("button", { name: /^标注 (shot\.png|图片 1)/ }).first().click();
+					const canvas = page.getByTestId("annotator-canvas");
+					await canvas.waitFor();
+					if (noted) { await inHistory(d, "annotator-history"); await page.screenshot({ path: `${DIR}/V1-${d.touch ? "触屏" : "桌面"}.png` }); }
+					await page.getByRole("toolbar", { name: "标注工具" }).getByRole("button", { name: "打码" }).click();
+					await scoped(d, "annotator-scope");
+					await dragOn(page, [0.01, 0.01], [0.45, 0.45]);
+					await page.getByRole("dialog").last().getByRole("button", { name: "完成" }).click();
+					await canvas.waitFor({ state: "detached", timeout: 40_000 });
+					await waitFor("遮好的那份就绪", async () => (await kept(d)) > old, 40_000);
+					await scoped(d, "redacted-scope");
+				};
+				try {
+					const d = await device();
+					await d.page.waitForTimeout(800);
+					if (await strip(d).locator("li").count()) throw new Error("脚本问题：开始时附件条不是空的");
+					const want = await go({ d, k, words, path, send, add, mask, other: device });
+					const f = await waitFor("到模型", () => find(words), 60_000);
+					const mine = users(f).filter((u) => text(u.content).includes(words));
+					if (mine.length !== 1) throw new Error(`读到 ${mine.length} 条`);
+					const saw = await judge(want.from, mine[0]?.content);
+					if (n === 0) await want.from.page.screenshot({ path: `${DIR}/${label}-${kind}-${how}.png` });
+					for (const x of want.has ?? []) if (!text(mine[0]?.content).includes(x)) throw new Error(`消息里没有 ${x}`);
+					for (const x of want.hasNot ?? []) if (text(mine[0]?.content).includes(x)) throw new Error(`消息里带着没发出的 ${x}`);
+					if (/(?:att|afl)_[0-9A-Z]{26}\/(?:shot|same)\.png/.test(text(mine[0]?.content))) { // 留证据：这条消息、当时的草稿与不可发送记录
+						writeFileSync(`${DIR}/LEAK-${k}.json`, readFileSync(`${DIR}/${f}`));
+						console.log(`证据 ${at} ${f}：${text(mine[0]?.content).slice(-1300)}`);
+					}
+					if (/(?:att|afl)_[0-9A-Z]{26}\/(?:shot|same)\.png/.test(text(mine[0]?.content))) throw new Error("泄露：这次发送的消息里写着没遮的原图的路径");
+					if (saw.includes("原图")) throw new Error(`泄露：这次发送的消息里有没遮的原图（${saw}）`);
+					// 历史里的旧图单列，不算这次发送
+					const older = (await Promise.all(users(f).filter((u) => !text(u.content).includes(words)).map((u) => judge(want.from, u.content)))).flat().filter((x) => x === "原图").length;
+					if (older) tally[`${at}（历史里另有旧原图）`] = (tally[`${at}（历史里另有旧原图）`] ?? 0) + 1;
+					if (want.loose) { want.saw.sort(); saw.sort(); }
+					if (JSON.stringify(saw) !== JSON.stringify(want.saw)) throw new Error(`模型收到「${saw}」，应为「${want.saw}」`);
+					tally[at] = (tally[at] ?? 0) + 1;
+					if (want.saw.length === 0) tally[`${at}（内联图没跟过去）`] = (tally[`${at}（内联图没跟过去）`] ?? 0) + 1;
+				} catch (e) {
+					console.log(`失败 ${at} ${n}`, (e as Error).message.slice(0, 400));
+					bad.push(`${at} 第 ${n} 遍：${(e as Error).message.slice(0, 300)}`);
+					for (const [i, x] of open.entries()) await x.page.screenshot({ path: `${DIR}/FAIL-${label}-${kind}-${how}-${n}-${i}.png` }).catch(() => undefined);
+				}
+				reject.clear();
+				for (const x of open) await x.context.close();
+				await cleanup(path, opt);
+			}
+		}
+	}
+}
+async function cleanup(path: string, opt: typeof DESKTOP): Promise<void> {
+	const d = await Device.open(browser, m, opt);
+	await d.goto(path);
+	await d.page.locator("textarea").last().waitFor();
+	await d.page.waitForTimeout(2000); // 等草稿取回来：#437 之后没发出的图会留着
+	for (let i = 0; i < 12; i++) {
+		const x = strip(d).locator('button[aria-label^="移除"]').first();
+		if (!(await x.isVisible().catch(() => false))) break;
+		await x.click();
+		await d.page.waitForTimeout(150);
+	}
+	if (await strip(d).locator("li").count()) throw new Error("脚本问题：附件条没有清空");
+	await d.page.locator("textarea").last().fill("");
+	await d.page.waitForTimeout(900);
+		await d.context.close();
+}
+gate.end();
+console.log("通过", JSON.stringify(tally, null, 1), "失败", bad.length, `\n${bad.join("\n")}`);
+await browser.close();

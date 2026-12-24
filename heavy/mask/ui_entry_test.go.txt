@@ -1,0 +1,158 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+type rvBody struct {
+	Messages []struct {
+		Role    string
+		Content json.RawMessage
+	}
+	Tools []json.RawMessage
+}
+
+// last 是最后一条消息的角色。
+func (b rvBody) last() string {
+	if len(b.Messages) == 0 {
+		return ""
+	}
+	return b.Messages[len(b.Messages)-1].Role
+}
+
+// 网页走查用：真实控制面 + 协调宿主 + omp；普通线程、助手、Space 各一个，模型请求落到 /tmp/rv-ui3。
+func TestRvUIEntryRealOmp(t *testing.T) {
+	const dir = "/tmp/rv-ui3"
+	omp := coretest.PinnedOmp(t, "../..")
+	var seq atomic.Int64
+	filePath := regexp.MustCompile(`(?:~|/)[^\s"\\]*(?:att|afl)_[0-9A-Z]{26}/shot[a-z0-9]*\.png`)
+	hold := regexp.MustCompile(`HOLD-([a-z0-9]+)`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		n := seq.Add(1)
+		_ = os.WriteFile(fmt.Sprintf("%s/tmp-%05d", dir, n), raw, 0o600)
+		_ = os.Rename(fmt.Sprintf("%s/tmp-%05d", dir, n), fmt.Sprintf("%s/req-%05d", dir, n))
+		said := "" // 回了什么：正文，或「工具名 参数」
+		// 回包写完、客户端没有中途断开，才算这个请求完成
+		defer func() {
+			if r.Context().Err() == nil {
+				w.(http.Flusher).Flush()
+				_ = os.WriteFile(fmt.Sprintf("%s/done-%05d", dir, n), []byte(said), 0o600)
+			}
+		}()
+		var body rvBody
+		_ = json.Unmarshal(raw, &body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		say := func(delta map[string]any, end any) {
+			b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "m", "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": end}}})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+			w.(http.Flusher).Flush()
+		}
+		last := ""
+		for _, m := range body.Messages {
+			if m.Role == "user" {
+				last = string(m.Content)
+			}
+		}
+		if g := hold.FindStringSubmatch(last); g != nil && len(body.Tools) > 0 {
+			say(map[string]any{"role": "assistant", "content": "partial "}, nil)
+			for {
+				if _, err := os.Stat(dir + "/gate-" + g[1]); err == nil {
+					break
+				}
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(30 * time.Millisecond):
+				}
+			}
+		}
+		answer, final := "done", string(body.last())
+		if at := filePath.FindString(last); at != "" && len(body.Tools) > 0 {
+			switch {
+			case strings.Contains(last, "TOOL-") && final != "tool":
+				args, _ := json.Marshal(map[string]string{"path": at, "i": "看图"})
+				said = "read " + string(args)
+				say(map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprintf("call_%d", n), "type": "function", "function": map[string]any{"name": "read", "arguments": string(args)}}}}, nil)
+				say(map[string]any{}, "tool_calls")
+				_, _ = io.WriteString(w, "data: [DONE]\n\n")
+				return
+			case strings.Contains(last, "SHOW-"):
+				answer = "图在这里：\n\n![shotpic](" + at + ")\n\n[openfile](" + at + ")\n\n见 $$IMG1$$ 这张。"
+			}
+		} else if strings.Contains(last, "SHOW-") {
+			answer = "见 $$IMG1$$ 这张。"
+		}
+		if strings.Contains(last, "LONG-") && len(body.Tools) > 0 { // 约 15 秒的长回复
+			say(map[string]any{"role": "assistant", "content": "开始。\n\n"}, nil)
+			time.Sleep(6 * time.Second)
+			for i := range 150 {
+				say(map[string]any{"role": "assistant", "content": fmt.Sprintf("第 %d 段：正在处理。\n\n", i)}, nil)
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+		said = answer
+		say(map[string]any{"role": "assistant", "content": answer}, nil)
+		say(map[string]any{}, "stop")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	s, _ := newM9Stack(t, func(c *config.Orynd) {
+		c.Coordinator.OmpPath = omp
+		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
+		c.PortalDomain = "localhost"
+	})
+	wrap := filepath.Join(t.TempDir(), "omp")
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\n"+redirectModels(srv.URL)+"export PI_NATIVES_DIR='"+nativesDir(omp)+"'\n"+map[bool]string{false: "export OMP_NO_WEBP=1\n"}[os.Getenv("RV_WEBP") != ""]+"exec '"+omp+"' \"$@\"\n"), 0o755))
+	t.Setenv("ORYN_AGENT_BIN", wrap)
+	e := &m16Env{stack: s}
+	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+"/v1\n    apiKey: fake-model-key-for-tests\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\ncompaction:\n  enabled: false\n", 200)
+	require.NoError(t, s.srv.Store.Q.CreateOwner(t.Context(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+	var consent apigen.AiDataConsent
+	s.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+	rec := []string{}
+	for _, x := range consent.Recipients {
+		rec = append(rec, x.ID)
+	}
+	s.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": rec}, nil, 200)
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "hi", "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &created, 201)
+	th := s.idle(created.Thread.ID)
+	var env apigen.ThreadEnvelope
+	s.rest("POST", "/api/v1/assistant/conversations", nil, &env, 201)
+	var sp apigen.Space
+	s.rest("POST", "/api/v1/spaces", map[string]any{"name": "Probe", "goal": "x"}, &sp, 201)
+	session, err := auth.CreateWebSession(t.Context(), s.srv.Store, "rv")
+	require.NoError(t, err)
+	b, _ := json.Marshal(map[string]any{"url": s.cfg.PublicURL, "session": session, "orb": th.OrbID, "space": sp.ThreadID, "home": s.drv.HomeDir(th.OrbID),
+		"thread": th.ID, "assistant": env.Thread.ID, "spaceId": sp.ID, "coord": s.cfg.Coordinator.Dir})
+	require.NoError(t, os.WriteFile(dir+"/m.json", b, 0o600))
+	for {
+		if _, err := os.Stat(dir + "/stop"); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}

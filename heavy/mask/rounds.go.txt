@@ -1,0 +1,81 @@
+package server
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// rvRound 跑一格的第 n 遍：先查「让出」，已有结论的跳过（轮次不变），跑完立刻落盘、失败马上打印。目录由 RV_REC 指定。
+func rvRound(t *testing.T, n int, fn func(t *testing.T)) {
+	dir := os.Getenv("RV_REC")
+	log, sha := filepath.Join(dir, "rounds-"+os.Getenv("RV_SHA")+".jsonl"), os.Getenv("RV_SHA")
+	if dir == "" || sha == "" {
+		t.Fatal("缺 RV_REC 或 RV_SHA")
+	}
+	type rec struct {
+		Time   string `json:"time"`
+		Suite  string `json:"suite"`
+		At     string `json:"at"`
+		N      int    `json:"n"`
+		Result string `json:"result"`
+		Out    string `json:"outcome"`
+		Ms     int64  `json:"ms"`
+		SlowMs int64  `json:"slowMs"`
+	}
+	if f, err := os.Open(log); err == nil {
+		for s := bufio.NewScanner(f); s.Scan(); {
+			var r rec
+			if json.Unmarshal(s.Bytes(), &r) == nil && r.Suite == "go" && r.At == t.Name() && r.N == n && (r.Result == "通过" || r.Result == "失败") {
+				f.Close()
+				return
+			}
+		}
+		f.Close()
+	}
+	if _, err := os.Stat(filepath.Join(dir, "让出")); err == nil {
+		fmt.Printf("RV-SUM 已让出，停在 %s 第 %d 遍之前\n", t.Name(), n)
+		return
+	}
+	stop, slow := make(chan struct{}), make(chan int64, 1)
+	go func() {
+		var max int64
+		f, err := os.Create(filepath.Join(dir, ".fsync"))
+		if err == nil {
+			defer f.Close()
+		}
+		for {
+			select {
+			case <-stop:
+				slow <- max
+				return
+			case <-time.After(500 * time.Millisecond):
+				at := time.Now()
+				if err == nil {
+					_, _ = f.WriteAt(make([]byte, 4096), 0)
+					_ = f.Sync()
+				}
+				if d := time.Since(at).Milliseconds(); d > max {
+					max = d
+				}
+			}
+		}
+	}()
+	began := time.Now()
+	ok := t.Run(fmt.Sprint(n), fn)
+	close(stop)
+	r := rec{Time: time.Now().UTC().Format(time.RFC3339), Suite: "go", At: t.Name(), N: n, Out: map[bool]string{true: "通过", false: "失败"}[ok], Ms: time.Since(began).Milliseconds(), SlowMs: <-slow}
+	if r.Result = r.Out; r.SlowMs >= 1000 {
+		r.Result = "作废"
+	}
+	b, _ := json.Marshal(r)
+	if f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		_, _ = f.Write(append(b, '\n'))
+		_ = f.Close()
+	}
+	fmt.Printf("RV-SUM %s %s 第 %d 遍 %dms 落盘最慢%dms\n", r.Result, r.At, n, r.Ms, r.SlowMs)
+}

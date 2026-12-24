@@ -1,0 +1,99 @@
+package server
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+func TestRvForkRedactInSourceRealOmp(t *testing.T) {
+	for n := range rvN() {
+		rvRound(t, n, func(t *testing.T) {
+			r := newSteerRig(t, "main")
+			sameHome(t)
+			close(r.llm.gate("main"))
+			r.idle(r.id)
+			src, first := r.id, r.orb
+			got := r.cmd(map[string]any{"type": "prompt", "message": "look.", "orynAttachments": []string{r.att["red"], r.att["green"]}})
+			require.Equal(t, true, got["success"], "%v", got)
+			require.Eventually(t, func() bool { return len(r.all("look.")) > 0 }, 60*time.Second, 5*time.Millisecond)
+			r.idle(r.id)
+			has := func(orb, hue string) bool {
+				m, _ := filepath.Glob(filepath.Join(r.drv.HomeDir(orb), ".oryn", "attachments", "*", r.att[hue]))
+				for _, d := range m {
+					if e, _ := os.ReadDir(d); len(e) > 0 {
+						return true
+					}
+				}
+				return false
+			}
+			require.True(t, has(first, "red") && has(first, "green"))
+			var out struct {
+				Thread threadView `json:"thread"`
+			}
+			r.rest("POST", "/api/v1/threads/"+src+"/fork", map[string]any{"env": "copy"}, &out, http.StatusCreated)
+			orb := r.waitThread(out.Thread.ID, 120*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
+			r.idle(out.Thread.ID)
+			require.True(t, has(orb, "red"), "图随快照过来了")
+			r.redact() // r.id 仍是源线程
+			for _, o := range []string{first, orb} {
+				assert.Eventually(t, func() bool { return !has(o, "red") }, 60*time.Second, 50*time.Millisecond, "没遮的原图还在")
+				assert.True(t, has(o, "green"))
+			}
+			t.Logf("RV-SUM fork 后在源线程打码：源=%v fork=%v（true=原图还在）", has(first, "red"), has(orb, "red"))
+		})
+	}
+}
+
+// 换到另一个 provider：搬之前（环境停着、删不到）或搬之后打码，新消息交给 agent 时新环境里都没有没遮的原图。
+func TestRvProviderMaskRealOmp(t *testing.T) {
+	for _, when := range []string{"搬之前打码", "搬之后打码"} {
+		t.Run(when, func(t *testing.T) {
+			for n := range rvN() {
+				rvRound(t, n, func(t *testing.T) {
+					r := newSteerRig(t, "main")
+					sameHome(t)
+					source, first := r.id, r.orb
+					got := r.cmd(map[string]any{"type": "steer", "message": "look.", "orynAttachments": []string{r.att["red"], r.att["green"]}})
+					require.Equal(t, true, got["success"], "%v", got)
+					r.read("main", "look.", "look.")
+					r.idle(r.id)
+					homeOf := r.drv.HomeDir
+					onDisk := func(orb, hue string) bool {
+						_, err := os.Stat(filepath.Join(homeOf(orb), ".oryn", "attachments", source, r.att[hue]))
+						return err == nil
+					}
+					require.True(t, onDisk(first, "red") && onDisk(first, "green"))
+					if when == "搬之前打码" {
+						r.rest("POST", "/api/v1/orbs/"+first+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+						r.waitOrb(first, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
+						require.Eventually(t, func() bool { return len(pidsUnder(r.drv.HomeDir(first))) == 0 }, 90*time.Second, 20*time.Millisecond, "omp 没有退出")
+						r.redact()
+						require.True(t, onDisk(first, "red"), "环境停着，删不到")
+					}
+					homeOf = rvSecondProvider(r.stack).HomeDir
+					r.rest("POST", "/api/v1/orbs/"+first+"/swap", map[string]any{"type": "small", "provider": "second"}, nil, 202)
+					r.orb = r.waitThread(r.id, 150*time.Second, func(v threadView) bool { return v.OrbID != "" && v.OrbID != first }).OrbID
+					r.idle(r.id)
+					if when == "搬之后打码" {
+						require.True(t, onDisk(r.orb, "red"), "图随磁盘过来了")
+						r.redact()
+						require.Eventually(t, func() bool { return !onDisk(r.orb, "red") }, 30*time.Second, 20*time.Millisecond, "没遮的原图还在")
+					}
+					got = r.cmd(map[string]any{"type": "prompt", "message": "after."})
+					require.Equal(t, true, got["success"], "%v", got)
+					require.Eventually(t, func() bool { return len(r.all("after.")) > 0 }, 60*time.Second, 5*time.Millisecond, "模型没有收到新消息")
+					assert.False(t, onDisk(r.orb, "red"), "新消息交给 agent 时没遮的原图还在磁盘上")
+					assert.True(t, onDisk(r.orb, "green"), "没打码的图不动")
+				})
+			}
+		})
+	}
+}

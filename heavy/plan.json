@@ -1,0 +1,61 @@
+{
+ "ref": "e89b70b5cec1f22800b6e9c554ab41804329bdf9",
+ "shards": [
+  {
+   "name": "mask-desktop-thread-assistant",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh pre 桌面 普通线程,助手 5 直接发,刷新后,另一台设备,发送失败重试,发过再编辑 2 文件库引用回来,发过的图画箭头再打码,大图转码,两张一样",
+   "rounds": 1,
+   "web": true,
+   "minutes": 60
+  },
+  {
+   "name": "mask-desktop-bot-space",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh pre 桌面 Bot主线,Space 5 直接发,刷新后,另一台设备,发送失败重试,发过再编辑 2 文件库引用回来,发过的图画箭头再打码,大图转码,两张一样",
+   "rounds": 1,
+   "web": true,
+   "minutes": 60
+  },
+  {
+   "name": "mask-touch-thread-assistant",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh pre 触屏 普通线程,助手 5 直接发,刷新后,另一台设备,发送失败重试,发过再编辑 2 文件库引用回来,发过的图画箭头再打码,大图转码,两张一样",
+   "rounds": 1,
+   "web": true,
+   "minutes": 60
+  },
+  {
+   "name": "mask-touch-bot-space",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh pre 触屏 Bot主线,Space 5 直接发,刷新后,另一台设备,发送失败重试,发过再编辑 2 文件库引用回来,发过的图画箭头再打码,大图转码,两张一样",
+   "rounds": 1,
+   "web": true,
+   "minutes": 60
+  },
+  {
+   "name": "mask-misc",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh misc",
+   "rounds": 1,
+   "web": true,
+   "minutes": 60
+  },
+  {
+   "name": "mask-env",
+   "run": "RV_TRIAL=1 bash $HEAVY/mask/run.sh env",
+   "rounds": 1,
+   "minutes": 60
+  },
+  {
+   "name": "mask-counter-page",
+   "run": "bash $HEAVY/mask/run.sh mutant-page",
+   "rounds": 1,
+   "web": true,
+   "minutes": 30,
+   "expectFail": "泄露：这次发送的消息里有没遮的原图"
+  },
+  {
+   "name": "mask-counter-env",
+   "run": "bash $HEAVY/mask/run.sh mutant-env",
+   "rounds": 1,
+   "minutes": 30,
+   "expectFail": "没遮的原图还在"
+  }
+ ]
+}

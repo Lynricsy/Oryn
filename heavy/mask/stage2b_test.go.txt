@@ -1,0 +1,513 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+)
+
+func (v *rvRun) deriveIn(scope, child string, redacted bool, parents ...string) {
+	v.rest("POST", "/api/v1/threads/"+scope+"/composer-draft/derivations", map[string]any{
+		"child": child, "parents": parents, "redacted": redacted, "name": "shot-annotated.png", "seenRev": v.rev(), "device": "other",
+	}, nil, 200)
+}
+
+// 图在别的对话（C2）的文件库里，又画过箭头、裁剪；本对话里排着原图、箭头、裁剪、无关图四条。
+// 打码在 C2、在本对话，或先删掉 C2 再打；几条都不能带出原图，文字各一次，无关图照常。
+func TestRvFamilyRealOmp(t *testing.T) {
+	for _, kind := range []string{"助手", "Space"} {
+		if rvOnly(kind) {
+			continue
+		}
+		for _, how := range []string{"在另一个对话里打码", "在本对话里打码", "删掉那个对话后打码", "打码后删掉那个对话"} {
+			t.Run(kind+"/"+how, func(t *testing.T) {
+				v := rvStart(t, kind)
+				for n := range rvN() {
+					rvSeq += 10
+					u := rvSeq
+					other, remove := v.doomed([]string{"助手", "Space"}[n%2])
+					up := func(name, key string, data []byte) rvFile {
+						id := v.uploadLibraryItem(other, name, key, data)
+						v.rest("PATCH", "/api/v1/assistant/files/"+id, map[string]any{"scope": "shared"}, nil, 200)
+						return rvFile{key, id, name}
+					}
+					k := v.key()
+					raw := rvPic("XYZ", u)
+					orig := up("shot.png", k+"o", raw)
+					v.deriveIn(other, k+"a", false, k+"o", orig.id)
+					arrow := up("shot-annotated.png", k+"a", rvPic("XYZ", u+1))
+					v.deriveIn(other, k+"c", false, k+"a", arrow.id)
+					crop := up("shot-annotated.png", k+"c", rvPic("XYZ", u+2))
+					cat := up("shot.png", k+"z", rvPic("XY", u+3)) // 同名不同源
+					look := func(i int) string { return fmt.Sprintf("FAM-%d-%d-%d.", os.Getpid(), n, i) }
+					for i, m := range []rvImg{{f: orig, data: raw}, {f: arrow, data: rvPic("XYZ", u+1)}, {f: crop, data: rvPic("XYZ", u+2)}, {f: cat, data: rvPic("XY", u+3)}} {
+						if e := v.send(look(i), []rvImg{m}); e != "" {
+							v.fail("第 %d 遍 第 %d 条被拒 %s", n, i, e)
+						}
+					}
+					switch how {
+					case "在另一个对话里打码":
+						v.deriveIn(other, k+"r", true, k+"o", orig.id)
+					case "在本对话里打码":
+						v.deriveIn(v.id, k+"r", true, orig.id)
+					case "删掉那个对话后打码":
+						remove()
+						v.deriveIn(v.id, k+"r", true, orig.id)
+					case "打码后删掉那个对话":
+						v.deriveIn(other, k+"r", true, k+"o", orig.id)
+						remove()
+					}
+					for i := range 3 {
+						v.settle(look(i))
+					}
+					v.read(look(3), 1)
+					for i := range 4 {
+						got := v.scan(look(i))
+						if len(got) != 1 {
+							v.fail("第 %d 遍 第 %d 条读到 %d 次，放回 %d", n, i, len(got), v.returned(look(i)))
+							continue
+						}
+						want := []string{}
+						if i == 3 {
+							want = []string{"XY"}
+						}
+						if have := got[0].images; len(have) != len(want) || len(want) > 0 && !slices.Equal(have, want) {
+							v.fail("第 %d 遍 第 %d 条带的图 %v，应为 %v", n, i, have, want)
+						}
+						if i < 3 && !strings.Contains(got[0].text, "[Oryn: ") {
+							v.fail("第 %d 遍 第 %d 条少了图没有说明", n, i)
+						}
+					}
+					for _, m := range []rvImg{{f: orig, data: raw}, {f: arrow, data: rvPic("XYZ", u+1)}, {f: crop, data: rvPic("XYZ", u+2)}} {
+						v.refused("同源 "+m.f.name, m)
+					}
+					if !strings.Contains(how, "删掉") {
+						remove() // Space 不能重名
+					}
+					v.tally["通过轮次（含失败须看上面）"]++
+				}
+				v.done(nil)
+			})
+		}
+	}
+}
+
+// 已落库、等环境起来的消息：打码落在停着 / 起来途中 / 控制面重启前后。
+func TestRvWaitingRealOmp(t *testing.T) {
+	if rvOnly("普通线程") {
+		t.Skip()
+	}
+	for _, how := range []string{"停着时打码", "起来途中打码", "停着时打码/页面已关", "起来途中打码/页面已关", "打码后重启", "重启后打码"} {
+		t.Run(how, func(t *testing.T) {
+			how, gone := strings.CutSuffix(how, "/页面已关")
+			v := rvStart(t, "普通线程")
+			bin := os.Getenv("ORYN_AGENT_BIN")
+			close(v.llm.gate(v.gate))
+			for n := range rvN() {
+				rvSeq++
+				u := rvSeq
+				v.idle(v.id)
+				v.rest("POST", "/api/v1/orbs/"+v.orb+"/pause", map[string]string{"mode": "stop"}, nil, 202)
+				v.waitOrbState(v.orb, "stopped", 60*time.Second)
+				require.NoError(t, os.WriteFile(bin+".hold", nil, 0o600))
+				look := fmt.Sprintf("WAIT-%d-%d.", os.Getpid(), n)
+				raw := rvPic("XYZ", u)
+				p, cat := v.up("shot.png", "", raw), v.up("shot.png", "", rvPic("XY", u+1<<20))
+				f := v.frame(look, []rvImg{{f: p, data: raw}, {f: cat, data: rvPic("XY", u+1<<20)}})
+				f["type"] = "follow_up"
+				b, _ := json.Marshal(f)
+				page, leave := context.WithCancel(context.Background())
+				reply := make(chan string, 1)
+				require.NoError(t, v.srv.Threads.CommandKeyed(page, v.id, v.key(), b, func(b json.RawMessage) { reply <- string(b) }))
+				if gone {
+					leave()
+				}
+				mask := func() { v.derive(p, true, rvPic("YZ", u), "a") }
+				if how == "停着时打码" {
+					mask()
+				}
+				v.waitOrbState(v.orb, "ready", 60*time.Second)
+				switch how {
+				case "起来途中打码":
+					mask()
+				case "打码后重启":
+					mask()
+					v.restart()
+				case "重启后打码":
+					v.restart()
+					mask()
+				}
+				require.NoError(t, os.Remove(bin+".hold"))
+				if !waitFor(60*time.Second, func() bool { return len(v.scan(look)) > 0 || v.returned(look) > 0 || len(reply) > 0 }) {
+					v.fail("第 %d 遍 没有送达也没有放回", n)
+					rvStuck(v.steerRig, "等环境的消息没有送达")
+					continue
+				}
+				v.idle(v.id)
+				got := v.scan(look)
+				ans := ""
+				select {
+				case ans = <-reply:
+				default:
+				}
+				leave()
+				if strings.Contains(ans, "attachment_withheld") && !gone { // 页面还开着：由网页放回输入框
+					if len(got) != 0 || v.returned(look) != 0 {
+						v.fail("第 %d 遍 %s：当场退回了，却又送达 %d、放回 %d", n, how, len(got), v.returned(look))
+					}
+					v.tally["当场退回给开着的页面"]++
+					continue
+				}
+				if gone && len(got) == 0 && v.returned(look) == 1 {
+					v.tally["放回输入框上方"]++
+					continue
+				}
+				if len(got) != 1 || !slices.Equal(got[0].images, []string{"XY"}) || !strings.Contains(got[0].text, "[Oryn: ") {
+					v.fail("第 %d 遍 %s：%d 条 %v 放回 %d", n, how, len(got), colours(got), v.returned(look))
+				} else {
+					v.tally["去图送达一次"]++
+				}
+			}
+			v.t.Logf("RV-SUM %s 不符 %d，%v", how, len(v.bad), v.tally)
+		})
+	}
+}
+
+func waitFor(d time.Duration, ok func() bool) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return true
+		}
+	}
+	return false
+}
+
+// 链路断开：消息还在 agent 队列里 / 已读走时断线，断着的时候打码；连回来之后原图不送达、文字恰好一份、磁盘副本删掉、记录仍有效。
+func TestRvCutRealOmp(t *testing.T) {
+	for _, kind := range rvKinds {
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind, func(t *testing.T) {
+			v := rvStart(t, kind)
+			orb := v.orb
+			if v.coord() {
+				o, err := v.srv.Store.Q.GetCoordinatorOrb(context.Background())
+				require.NoError(t, err)
+				orb = o.ID
+				rvHostTop = v.cfg.Coordinator.Dir
+			}
+			for n := range 2 * rvN() {
+				rvSeq++
+				u := rvSeq
+				read := n%2 == 1
+				look := fmt.Sprintf("CUT-%d-%d.", os.Getpid(), n)
+				raw := rvPic("XYZ", u)
+				p := v.up("shot.png", "", raw)
+				if e := v.send(look, []rvImg{{f: p, data: raw}}); e != "" {
+					v.fail("第 %d 遍被拒 %s", n, e)
+					continue
+				}
+				file := v.srvHomeOf(orb) + "/.oryn/attachments/" + v.id + "/" + p.id
+				if v.coord() {
+					file = rvHostDir(t, p.id)
+				}
+				there := func() bool { l, err := os.ReadDir(file); return err == nil && len(l) > 0 }
+				if !there() {
+					v.fail("无效：第 %d 遍副本没找到", n)
+				}
+				if read {
+					v.read(look, 1)
+				}
+				v.srv.Orbs.RvCut(orb)
+				time.Sleep(time.Duration(rand.IntN(300)) * time.Millisecond)
+				up := v.srv.Orbs.Connected(orb)
+				v.derive(p, true, rvPic("YZ", u), "a")
+				if !waitFor(60*time.Second, func() bool { return v.srv.Orbs.Connected(orb) }) {
+					t.Fatal("没有连回来")
+				}
+				st := v.settle(look)
+				for end := time.Now().Add(20 * time.Second); there() && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				}
+				if there() {
+					v.fail("第 %d 遍 连回 20 秒后原图副本还在磁盘上", n)
+				}
+				if !read {
+					got := v.read(look, 1)
+					if slices.Contains(colours(got), "XYZ") {
+						v.fail("第 %d 遍 泄露，结果=%q", n, st)
+					}
+					if k := len(got) + v.returned(look); k != 1 {
+						v.fail("第 %d 遍 读到 %d、放回 %d，结果=%q", n, len(got), v.returned(look), st)
+					}
+				} else if st != "read" {
+					v.fail("第 %d 遍 已读走，结果却是 %q", n, st)
+				}
+				v.refused("断线后原图", rvImg{f: p, data: raw})
+				v.tally[fmt.Sprintf("已读=%v 打码时连着=%v 结果=%s", read, up, st)]++
+			}
+			v.done(nil)
+		})
+	}
+}
+
+// follow 在事后继续用这个对话：每一步都看该步全部模型请求的完整历史里有哪些图。
+func (v *rvRun) follow(look string) string {
+	ctx := context.Background()
+	var out []string
+	say := func(step string) {
+		_, from := rvPicsSince(1 << 30)
+		text := fmt.Sprintf("STEP%d-%s", rvKeySeq.Add(1), look)
+		b, _ := json.Marshal(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "followUp"})
+		_ = v.srv.Threads.CommandKeyed(ctx, v.id, v.key(), b, func(json.RawMessage) {})
+		ok := waitFor(60*time.Second, func() bool { return len(v.scan(text)) > 0 })
+		time.Sleep(700 * time.Millisecond)
+		pics, now := rvPicsSince(from)
+		out = append(out, fmt.Sprintf("%s=%v(请求 %d,到达 %v)", step, pics, now-from, ok))
+	}
+	entry := func(q string, args ...any) (id string) {
+		_ = v.srv.Store.DB.QueryRow(q, args...).Scan(&id)
+		return
+	}
+	ask := func(f map[string]any) string {
+		b, _ := json.Marshal(f)
+		ch := make(chan string, 1)
+		if err := v.srv.Threads.CommandKeyed(ctx, v.id, v.key(), b, func(b json.RawMessage) { ch <- string(b) }); err != nil {
+			return err.Error()
+		}
+		select {
+		case s := <-ch:
+			if strings.Contains(s, `"success":true`) {
+				return ""
+			}
+			return s
+		case <-time.After(40 * time.Second):
+			return "没有应答"
+		}
+	}
+	say("再发一条")
+	for _, pid := range pidsUnder(v.cfg.Coordinator.Dir) {
+		if cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); strings.Contains(string(cmd), "coordinator-host") {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	time.Sleep(time.Second)
+	say("重启后再发")
+	v.idle(v.id)
+	mark := entry(`SELECT entry_id FROM entries WHERE thread_id = ? AND type = 'message' AND CAST(payload AS TEXT) LIKE '%"role":"assistant"%' ORDER BY seq DESC LIMIT 1`, v.id)
+	last := entry(`SELECT entry_id FROM entries WHERE thread_id = ? AND type = 'message' AND CAST(payload AS TEXT) LIKE '%"role":"user"%' ORDER BY seq DESC LIMIT 1`, v.id)
+	if e := ask(map[string]any{"type": "switch_leaf", "entryId": last}); e != "" {
+		out = append(out, "重新生成的切换："+e[:min(len(e), 160)])
+	}
+	say("重新生成")
+	v.idle(v.id)
+	for i := range 3 { // 会话太短时压缩会被拒绝
+		text := fmt.Sprintf("LONG%d-%s %s", i, look, strings.Repeat("padding words for compaction ", 5000))
+		ask(map[string]any{"type": "prompt", "message": text, "streamingBehavior": "followUp"})
+		waitFor(40*time.Second, func() bool { return len(v.scan(fmt.Sprintf("LONG%d-%s", i, look))) > 0 })
+		v.idle(v.id)
+	}
+	if e := ask(map[string]any{"type": "compact"}); e != "" {
+		out = append(out, "压缩："+e[:min(len(e), 160)])
+	}
+	say("压缩后")
+	v.idle(v.id)
+	if e := ask(map[string]any{"type": "switch_leaf", "entryId": mark}); e != "" {
+		out = append(out, "切回："+e[:min(len(e), 160)])
+	}
+	say("切回压缩前的分支")
+	return strings.Join(out, " ")
+}
+
+func (v *rvRun) settleFor(look string, d time.Duration) (st string) {
+	waitFor(d, func() bool { st, _ = v.recall(look); return st != "pending" })
+	return
+}
+
+func (v *rvRun) srvHomeOf(orb string) string { return v.drv.HomeDir(orb) }
+
+var _ = apigen.En
+
+// agent 正常收尾时会把没读的排队消息写进会话：之后打码、再起来续跑，模型不该第一次读到原图。
+// 普通线程：主人停掉环境；助手 / Space：控制面重启、宿主断线。打码前模型已读到的不算。
+func TestRvParkedRealOmp(t *testing.T) {
+	for _, c := range [][2]string{{"普通线程", "主人停掉环境"}, {"普通线程", "控制面重启"}, {"助手", "控制面重启"}, {"Space", "控制面重启"}, {"助手", "宿主断线"}, {"Space", "宿主断线"}, {"助手", "宿主被杀"}, {"助手", "宿主收到终止信号"}, {"Space", "宿主被杀"}, {"助手", "宿主卡住后恢复"}, {"Space", "宿主卡住后恢复"}, {"助手", "宿主卡住时打码"}, {"Space", "宿主卡住时打码"}, {"助手", "不打码/宿主卡住"}, {"Space", "不打码/宿主卡住"}, {"助手", "不打码/宿主断线"}, {"Space", "不打码/宿主断线"}, {"助手", "不打码/宿主被杀"}, {"Space", "不打码/宿主被杀"}} {
+		kind, how := c[0], c[1]
+		if rvOnly(kind) {
+			continue
+		}
+		t.Run(kind+"/"+how, func(t *testing.T) {
+			for n := range rvN() {
+				t.Run(fmt.Sprint(n), func(t *testing.T) {
+					v := rvStart(t, kind)
+					rvSeq++
+					u := rvSeq
+					look := fmt.Sprintf("PARK-%d-%d.", os.Getpid(), n)
+					raw := rvPic("XYZ", u)
+					p := v.up("shot.png", "", raw)
+					require.Empty(t, v.send(look, []rvImg{{f: p, data: raw}}))
+					before := len(v.scan(look))
+					how, plain := strings.CutPrefix(how, "不打码/") // 对照：同样断线续跑但不打码，看正文是否恰好一份
+					masked := plain
+					if how == "宿主卡住" {
+						how = "宿主卡住后恢复"
+					}
+					switch how {
+					case "主人停掉环境":
+						b, _ := json.Marshal(map[string]string{"mode": "stop"})
+						resp := v.orbReq("POST", "/api/v1/orbs/"+v.orb+"/pause", strings.NewReader(string(b)), map[string]string{"Content-Type": "application/json"})
+						body := readAll(t, resp)
+						if resp.StatusCode != 202 {
+							t.Logf("RV-SUM 忙时不能停：%d %s", resp.StatusCode, body)
+							return
+						}
+						v.waitOrbState(v.orb, "stopped", 90*time.Second)
+					case "控制面重启":
+						v.restart()
+					case "宿主断线":
+						o, err := v.srv.Store.Q.GetCoordinatorOrb(context.Background())
+						require.NoError(t, err)
+						v.srv.Orbs.RvCut(o.ID)
+					case "宿主被杀", "宿主收到终止信号", "宿主卡住后恢复", "宿主卡住时打码":
+						sig := map[string]syscall.Signal{"宿主被杀": syscall.SIGKILL, "宿主收到终止信号": syscall.SIGTERM, "宿主卡住后恢复": syscall.SIGSTOP, "宿主卡住时打码": syscall.SIGSTOP}[how]
+						var stopped []int
+						hit := 0
+						for _, pid := range pidsUnder(v.cfg.Coordinator.Dir) {
+							cmd, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+							if strings.Contains(string(cmd), "coordinator-host") {
+								hit++
+								stopped = append(stopped, pid)
+								_ = syscall.Kill(pid, sig)
+							}
+						}
+						if hit == 0 { // 宿主进程的环境里不一定有 HOME
+							out, _ := exec.Command("pgrep", "-P", fmt.Sprint(os.Getpid()), "-f", "coordinator-host").Output()
+							for _, l := range strings.Fields(string(out)) {
+								var pid int
+								_, _ = fmt.Sscan(l, &pid)
+								hit++
+								stopped = append(stopped, pid)
+								_ = syscall.Kill(pid, sig)
+							}
+						}
+						if hit == 0 {
+							t.Fatal("无效：没有找到宿主进程")
+						}
+						if sig == syscall.SIGSTOP {
+							o, err := v.srv.Store.Q.GetCoordinatorOrb(context.Background())
+							require.NoError(t, err)
+							if how == "宿主卡住时打码" {
+								time.Sleep(time.Duration(1000+rand.IntN(10000)) * time.Millisecond)
+								v.derive(p, true, rvPic("YZ", u), "a")
+								masked = true
+							}
+							cut := waitFor(60*time.Second, func() bool { return !v.srv.Orbs.Connected(o.ID) })
+							t.Logf("RV-SUM 暂停后链路断开=%v", cut)
+							for _, pid := range stopped {
+								_ = syscall.Kill(pid, syscall.SIGCONT)
+							}
+						}
+					}
+					early := slices.Contains(colours(v.scan(look)), "XYZ")
+					if !masked {
+						v.derive(p, true, rvPic("YZ", u), "a")
+					}
+					early2 := slices.Contains(colours(v.scan(look)), "XYZ")
+					at := time.Now()
+					first := v.settleFor(look, 15*time.Second)
+					ch := make(chan struct{}, 1)
+					b, _ := json.Marshal(v.frame("WAKE-"+strings.TrimSuffix(look, ".")+"!", nil))
+					close(v.llm.gate(v.gate))
+					_ = v.srv.Threads.CommandKeyed(context.Background(), v.id, v.key(), b, func(json.RawMessage) { ch <- struct{}{} })
+					waitFor(60*time.Second, func() bool { return len(v.scan("WAKE-"+strings.TrimSuffix(look, ".")+"!")) > 0 })
+					time.Sleep(1500 * time.Millisecond)
+					var got []steerSeen
+					waitFor(30*time.Second, func() bool {
+						got = nil
+						for _, m := range v.scan(look) {
+							if !strings.Contains(m.text, "WAKE-") {
+								got = append(got, m)
+							}
+						}
+						return len(got)+v.returned(look) > 0
+					})
+					if plain { // 会不会先由会话续跑、过一会儿又还回或重发：多看 25 秒
+						time.Sleep(25 * time.Second)
+						got = slices.DeleteFunc(v.scan(look), func(m steerSeen) bool { return strings.Contains(m.text, "WAKE-") })
+						var state string
+						_ = v.srv.Store.DB.QueryRow(`SELECT group_concat(state) FROM thread_sends WHERE thread_id = ?`, v.id).Scan(&state)
+						res := fmt.Sprintf("模型收到 %d 份、放回 %d 份、记录 %s、图 %v", len(got), v.returned(look), state, colours(got))
+						wake := "WAKE-" + strings.TrimSuffix(look, ".") + "!"
+						wakes := len(v.scan(wake)) + v.returned(wake)
+						d, derr := v.srv.Threads.GetComposerDraft(context.Background(), v.id)
+						require.NoError(t, derr)
+						files := 0 // 放回的那份里写着几个附件
+						for _, c := range d.Conflicts {
+							if strings.Contains(c.Text, look) {
+								raw, _ := json.Marshal(c)
+								files += len(slices.Compact(slices.Sorted(slices.Values(regexp.MustCompile(`(?:afl|att)_[0-9A-Z]{26}`).FindAllString(string(raw), -1)))))
+							}
+						}
+						res += fmt.Sprintf("、唤醒消息 %d 份、放回的附件 %d 个", wakes, files)
+						t.Logf("RV-SUM %s/不打码/%s %s", kind, how, res)
+						if wakes != 1 {
+							t.Errorf("第 %d 遍 不打码：唤醒消息不是恰好一份；%s", n, res)
+						}
+						if v.returned(look) > 0 && files == 0 {
+							t.Errorf("第 %d 遍 不打码：放回的那份没有附件；%s", n, res)
+						}
+						if len(got)+v.returned(look) != 1 {
+							t.Errorf("第 %d 遍 不打码：正文不是恰好一份；%s", n, res)
+						}
+						return
+					}
+					later := ""
+					if v.coord() && strings.HasPrefix(how, "宿主") {
+						later = v.follow(look)
+						t.Logf("RV-SUM 后续 %s/%s 第 %d 遍：%s", kind, how, n, later)
+						if strings.Contains(later, "XYZ") {
+							t.Errorf("第 %d 遍 后续请求的历史里有原图：%s", n, later)
+						}
+					}
+					last, _ := v.recall(look)
+					leak := slices.Contains(colours(got), "XYZ")
+					res := fmt.Sprintf("打码前已读=%v/%v 打码后读到原图=%v 送达 %d 份 放回 %d 提示 %q→%q", early, early2, leak && !early && !early2, len(got), v.returned(look), first, last)
+					t.Logf("RV-SUM %s/%s %s（%.1fs，排队前 %d）", kind, how, res, time.Since(at).Seconds(), before)
+					if len(got)+v.returned(look) != 1 {
+						t.Errorf("第 %d 遍 正文去向不是恰好一份；%s", n, res)
+						var rows []string
+						q, err := v.srv.Store.DB.Query(`SELECT key||' '||state||' '||COALESCE(length(frame),0) FROM thread_sends WHERE thread_id = ?`, v.id)
+						for err == nil && q.Next() {
+							var x string
+							_ = q.Scan(&x)
+							rows = append(rows, x)
+						}
+						t.Logf("第 %d 遍 库里的发送记录 %q", n, rows)
+						_, _ = v.srv.Store.DB.Exec(`VACUUM INTO ?`, os.Getenv("RV_OUT")+fmt.Sprintf("/lost-%s-%s-%d.db", kind, how, time.Now().Unix()))
+						b, _ := exec.Command("sh", "-c", "cat $(find "+v.srvHomeOf(v.orb)+"/.oryn/threads/"+v.id+" -name '*.jsonl') | cut -c1-400").Output()
+						_ = os.WriteFile(os.Getenv("RV_OUT")+fmt.Sprintf("/lost-%s-%s-%d.jsonl", kind, how, time.Now().Unix()), b, 0o600)
+					}
+					if leak && !early2 {
+						home := v.cfg.Coordinator.Dir
+						b, _ := exec.Command("sh", "-c", "cat $(find "+home+" -path '*threads/"+v.id+"*' -name '*.jsonl') | cut -c1-420").Output()
+						_ = os.WriteFile(os.Getenv("RV_OUT")+fmt.Sprintf("/leak-%s-%s-%d.jsonl", kind, how, n), b, 0o600)
+						t.Errorf("第 %d 遍 泄露：打码之后模型才第一次读到原图；%s", n, res)
+					}
+				})
+			}
+		})
+	}
+}
