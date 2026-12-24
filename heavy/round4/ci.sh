@@ -22,11 +22,10 @@ setsid bash /tmp/rv/kit/daemons.sh >/tmp/rv/logs/daemons.log 2>&1 < /dev/null & 
 cd /tmp/rv/kit; UP=""; fail=0; short=0
 while read -r rv s v n rest <&7; do case "$rv" in ''|\#*) continue;; esac
   # 升级场景自己起停栈（每遍一套全新的旧栈）
-  if [ "$s" = upgrade ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=""; [ -n "${ONCE:-}" ] && n=1; echo "## $(date -u +%T) upgrade $v $n $rest"; ./upgrade.sh "$v" "$n" "$rest" || fail=1; continue; fi
-  if [ "$rv" != "$UP" ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=$rv; if [ "$rv" = o1 ]; then ./up.sh o1 7880 old; elif [ "$rv" = p1 ]; then ./up.sh p1 7910 oldcp; else ./up.sh "$rv" 7850 new; fi || { echo "起不来 $rv"; tail -30 /var/tmp/oryn-rv-$rv/logs/orynd.log; fail=1; break; }; fi
+  if [ "$s" = upgrade ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=""; elif [ "$rv" != "$UP" ]; then [ -n "$UP" ] && ./down.sh "$UP"; UP=$rv; if [ "$rv" = o1 ]; then ./up.sh o1 7880 old; elif [ "$rv" = p1 ]; then ./up.sh p1 7910 oldcp; else ./up.sh "$rv" 7850 new; fi || { echo "起不来 $rv"; tail -30 /var/tmp/oryn-rv-$rv/logs/orynd.log; fail=1; break; }; fi
   [ -n "${ONCE:-}" ] && if [[ $v =~ ^[0-9]+$ ]]; then v=1; else n=1; fi
   echo "## $(date -u +%T) $rv $s $v $n $rest"; f=""; case "$rest" in *FAKE=*) f=${rest##*FAKE=}; rest=${rest%FAKE=*};; esac; want=失败; case "$rest" in *'=>'*) want=${rest##*=>}; want=${want// /}; rest=${rest%%=>*};; esac
-  FAKE=$f RV=$rv timeout 2400 bun $s.ts $v $n $rest < /dev/null; c=$?; echo "-- 退出码 $c"
+  if [ "$s" = upgrade ]; then FAKE=$f ./upgrade.sh "$v" "$n" "$rest"; c=$?; else FAKE=$f RV=$rv timeout 2400 bun $s.ts $v $n $rest < /dev/null; c=$?; fi; echo "-- 退出码 $c"
   if [ -n "${COUNTER:-}" ]; then got=$(tail -1 "$HEAVY_ROUND_DIR/gh/verdict.jsonl" | jq -r '.v+"："+(.why//"")'); case $got in *失败：*) g=失败;; *) g=${got%%：*};; esac; [ "$g" = "$want" ] && echo "反例对：$s $v $f $got" || { echo "反例不对：$s $v $n $rest $f 应为$want，实为 $got"; fail=1; }; continue; fi
   case $c in 0) ;; 3) short=1;; *) fail=1;; esac
 done 7< "$PLAN"

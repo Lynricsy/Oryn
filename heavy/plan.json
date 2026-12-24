@@ -2,18 +2,11 @@
   "ref": "82d487e185269404685df7eab25541b4cd8c01bc",
   "shards": [
     {
-      "name": "ask-main",
-      "run": "bash $HEAVY/round4/ci.sh plan-ask-main.txt",
+      "name": "ask-more",
+      "run": "bash $HEAVY/round4/ci.sh plan-ask-more.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 60
-    },
-    {
-      "name": "ask-034",
-      "run": "bash $HEAVY/round4/ci.sh plan-ask-034.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 60
+      "minutes": 50
     }
   ]
 }
