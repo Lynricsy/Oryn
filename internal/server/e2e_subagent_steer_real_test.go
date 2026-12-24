@@ -46,6 +46,7 @@ type steerLLM struct {
 	gates   map[string]chan struct{}
 	last    map[string][]steerSeen // 子 agent → 最近一次请求里的用户消息
 	n       map[string]int
+	hues    map[string]int         // 每种颜色的图在全部请求（含旁路）里出现过几次
 	usage   int                    // 这次起的回答报告这么多输入 token
 	compact bool                   // 停住压缩用的请求
 	btw     []steerSeen            // 旁路提问的请求里收到的
@@ -126,6 +127,16 @@ func (l *steerLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		side = side || strings.Contains(one.text, "Ephemeral side-channel turn")
 		msgs = append(msgs, one)
 	}
+	l.mu.Lock()
+	for _, m := range msgs {
+		for _, h := range m.images {
+			if l.hues == nil {
+				l.hues = map[string]int{}
+			}
+			l.hues[h]++
+		}
+	}
+	l.mu.Unlock()
 	if os.Getenv("STEER_TRACE") != "" {
 		last := ""
 		if len(msgs) > 0 {
