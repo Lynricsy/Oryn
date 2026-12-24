@@ -101,6 +101,7 @@ import {
 	Spec,
 } from "./info-parts";
 import { JobsSection } from "./JobsSection";
+import { KeptCodeRow } from "./KeptCode";
 import { KeptOrbs } from "./KeptOrbs";
 import { LinkedReposSection } from "./LinkedReposSection";
 import { PressureNotice, ResizeNotice } from "./OrbResize";
@@ -976,6 +977,7 @@ function OrbRows({ threadId }: { threadId: string }) {
 		<>
 			<ServicesRow threadId={threadId} orb={orb} />
 			{orb.kind !== "runner" && <EnvRow orb={orb} />}
+			{orb.kind !== "runner" && <KeptCodeRow threadId={threadId} />}
 			{orb.kind !== "runner" && <SessionFilesRow threadId={threadId} />}
 			<ConfigCopiesRow threadId={threadId} />
 			<DesktopProfileRow orb={orb} />

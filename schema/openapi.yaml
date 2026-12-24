@@ -26696,6 +26696,7 @@ components:
           type: string
           enum: [restored, choose, failed]
           description: '`choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）'
+        code: { type: string, description: '`failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail`' }
         detail: { type: string }
         branch: { type: string, description: 放回之后所在的分支，或新建的分支 }
         created: { type: array, items: { type: string }, description: 因为同名分支有别的内容而另建的分支 }

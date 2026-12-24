@@ -54,6 +54,7 @@ import {
 } from "../components/thread/Dialogs";
 import { EnvBanner } from "../components/thread/EnvBanner";
 import { useThreadFleet } from "../components/thread/fleet-hooks";
+import { KeptCodeBanner } from "../components/thread/KeptCode";
 import { LostAnswers } from "../components/thread/LostAnswers";
 import {
 	AboveEditorWidgets,
@@ -1136,6 +1137,12 @@ export function ThreadScreen({
 									)}
 									{!coordinator && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
+									)}
+									{!coordinator && (
+										<KeptCodeBanner
+											key={`kept-code:${threadId}`}
+											threadId={threadId}
+										/>
 									)}
 									{!coordinator && (
 										<ConfigCopiesBanner

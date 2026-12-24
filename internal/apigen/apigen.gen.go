@@ -14501,6 +14501,9 @@ type KeptRestoreResult struct {
 	// Changes 放回了哪些文件；`choose` 时是存下的内容相对共同起点改了哪些文件。至多 200 条
 	Changes []KeptChange `json:"changes,omitempty"`
 
+	// Code `failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail`
+	Code *string `json:"code,omitempty"`
+
 	// Created 因为同名分支有别的内容而另建的分支
 	Created []string `json:"created,omitempty"`
 	Detail  *string  `json:"detail,omitempty"`

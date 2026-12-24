@@ -61,6 +61,7 @@ import {
 	Spinner,
 } from "../ui/primitives";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
+import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
 import { SessionFilesNote } from "./SessionFiles";
 import { useOrbOf } from "./ThreadHeader";
@@ -386,16 +387,15 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<div>
 							<MissingReason missing={missing} />
 						</div>
-						<div className="mt-1" title={formatDateTime(missing.since)}>
-							{lost
-								? t("envBanner.lostHint")
-								: t("envBanner.unavailableHint", {
-										time: formatUptime(
-											Date.now() - missing.since,
-											i18n.language,
-										),
-									})}
-						</div>
+						{lost ? (
+							<KeptCodeNote threadId={threadId} />
+						) : (
+							<div className="mt-1" title={formatDateTime(missing.since)}>
+								{t("envBanner.unavailableHint", {
+									time: formatUptime(Date.now() - missing.since, i18n.language),
+								})}
+							</div>
+						)}
 						<SessionFilesNote threadId={threadId} />
 						{lost && <div className="mt-1">{t("envBanner.renewHint")}</div>}
 						{banner.failed && (

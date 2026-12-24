@@ -627,7 +627,7 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID 
 	}
 	kept := res
 	if err != nil {
-		kept = apigen.KeptRestoreResult{State: apigen.KeptRestoreResultStateFailed, Detail: new(err.Error())}
+		kept = apigen.KeptRestoreResult{State: apigen.KeptRestoreResultStateFailed, Code: new(restoreCode(err)), Detail: new(err.Error())}
 	}
 	kept.Patch = nil // 差异在主人打开时重新算
 	raw, merr := json.Marshal(kept)
@@ -644,6 +644,22 @@ func (s *Service) restore(ctx context.Context, r db.KeptRepo, k keptMeta, orbID 
 	}
 	n, derr := s.st.Q.SetKeptRepoRestored(context.WithoutCancel(ctx), db.SetKeptRepoRestoredParams{ID: r.ID, RestoredTo: to, Result: sealed})
 	return res, to != nil && n > 0, errors.Join(err, derr)
+}
+
+func restoreCode(err error) string {
+	var oe *orbs.OrbdError
+	switch {
+	case errors.Is(err, ErrMissing):
+		return "kept_content_missing"
+	case errors.Is(err, orbs.ErrOrbdOutdated):
+		return "orbd_outdated"
+	case errors.Is(err, orbs.ErrOrbNotReady):
+		return "orb_unavailable"
+	case errors.As(err, &oe):
+		return oe.Code
+	default:
+		return "failed"
+	}
 }
 
 func (s *Service) result(r db.KeptRepo) (res apigen.KeptRestoreResult, err error) {

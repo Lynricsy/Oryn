@@ -20876,6 +20876,8 @@ export interface components {
              * @enum {string}
              */
             state: "restored" | "choose" | "failed";
+            /** @description `failed` 的原因：`keep_base_missing` 它依赖的提交在远端已经取不到；`kept_content_missing` 留存的内容在服务器上不见了；`orb_unavailable` 环境没有连上；`orbd_outdated` 环境镜像太旧；其余见 `detail` */
+            code?: string;
             detail?: string;
             /** @description 放回之后所在的分支，或新建的分支 */
             branch?: string;
