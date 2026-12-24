@@ -1936,6 +1936,7 @@
 		"restoreBusy": "Can't go back to {{type}} yet: {{reason}}",
 		"restoreHint": "After restoring, programs that grow past the {{type}} memory limit are killed by the system.",
 		"alreadyHandled": "This request was already handled",
+		"orbReplaced": "The environment has changed. Ask the agent to request again.",
 		"alreadyRestored": "This orb is no longer temporarily resized",
 		"pressure": {
 			"line": "Running short: {{names}}",

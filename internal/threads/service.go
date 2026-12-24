@@ -123,11 +123,15 @@ type Service struct {
 	resizeNotify func(ctx context.Context, threadID, body string)
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
 	resizing sync.Map
-	cfg      Config
-	st       *store.Store
-	orbs     Orbs
-	sink     atomic.Pointer[sinkBox]
-	obs      atomic.Pointer[observerList]
+	// restoring 是本进程正在恢复原配置的 orb（id → struct{}），热换要等它。
+	restoring sync.Map
+	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
+	swapWaitsResize func(orbID string)
+	cfg             Config
+	st              *store.Store
+	orbs            Orbs
+	sink            atomic.Pointer[sinkBox]
+	obs             atomic.Pointer[observerList]
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
