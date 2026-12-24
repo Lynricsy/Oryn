@@ -1,15 +1,15 @@
 {
-  "ref": "31fed4d313b9ba6c3a48d4e31dc9f1798316f31c",
+  "ref": "3f96ac64c7670b142b4e687158617cb26a4270e3",
   "shards": [
     {
-      "name": "mem-off",
-      "run": "bash $HEAVY/memory/run.sh off",
+      "name": "mem-agent",
+      "run": "bash $HEAVY/memory/run.sh agent",
       "rounds": 1,
       "minutes": 45
     },
     {
-      "name": "mem-negative",
-      "run": "bash $HEAVY/memory/run.sh negative",
+      "name": "mem-restart",
+      "run": "bash $HEAVY/memory/run.sh restart",
       "rounds": 1,
       "minutes": 45
     }
