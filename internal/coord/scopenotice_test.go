@@ -161,7 +161,7 @@ func TestQuestionOutsideScope(t *testing.T) {
 	d.leave(e, sp, target.ID)
 	for range 2 {
 		e.c.repMu.Lock()
-		e.c.deliverReport(e.ctx, e.report(target.ID), threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: "QUESTION-TEXT"}, false, false)
+		e.c.deliverReport(e.ctx, e.report(target.ID), threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: "QUESTION-TEXT"}, false)
 		e.c.repMu.Unlock()
 	}
 	require.Len(t, sc.sentTexts(), 1)

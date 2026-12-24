@@ -41,7 +41,7 @@ func (schedThreads) Create(context.Context, threads.CreateParams) (apigen.Thread
 	return apigen.Thread{}, errors.New("not used")
 }
 func (schedThreads) Archive(context.Context, string) error { return nil }
-func (schedThreads) RecoveredOutcomeMatch(context.Context, string, func(string) bool, int64) (threads.TurnEvent, bool, error) {
+func (schedThreads) RecoveredOutcomeMatch(context.Context, string, string, func(string) bool, int64) (threads.TurnEvent, bool, error) {
 	return threads.TurnEvent{}, false, nil
 }
 

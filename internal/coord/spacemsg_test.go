@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	tt "github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 // spacePeers 是互相发消息的 Space。投递由 deliver 收下：B 的回合由测试自己结束（ended），别的对话收到就处理完。
@@ -198,7 +199,7 @@ func TestSpaceRequestStatus(t *testing.T) {
 		{"进程退出", spaceStatusFailed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE"}, true, "ended with an error", "has read"},
 		{"被停止", spaceStatusStopped, threads.TurnEvent{Status: threads.TurnAborted, Text: "PRIVATE", HasText: true}, true, "was stopped", "has read"},
 		{"没有送达", spaceStatusUnconfirmed, threads.TurnEvent{Status: threads.TurnError, Error: "PRIVATE"}, false, "do not assume it was read", "resume"},
-		{"看不到结局", spaceStatusRead, threads.TurnEvent{Status: threads.TurnUnknown}, true, "has not answered yet", "error"},
+		{"看不到结局", spaceStatusStopped, threads.TurnEvent{Status: threads.TurnUnknown}, true, "cut off by a restart", "has read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newSpacePeers(t)
@@ -207,6 +208,11 @@ func TestSpaceRequestStatus(t *testing.T) {
 				p.entry(p.chatB.ID, "", "user", text, "", "", p.c.nowMs()+1)
 			}
 			p.ended(id, tc.ev)
+			if tc.ev.Status == threads.TurnUnknown {
+				p.notices(0) // 会话记录里也许还会有它的结局
+				p.rested(p.chatB.ID)
+				p.c.settleInterruptedSpaceMessages(p.ctx)
+			}
 			got := p.notices(1)[0]
 			assert.True(t, strings.HasPrefix(got, `[Oryn message status · automatic] Space "B" (`+p.chatB.ID+`): `+tc.status+` (`+id+`).`+"\n"), got)
 			assert.Contains(t, got, tc.want)
@@ -317,11 +323,11 @@ func TestSpaceRequestCutOffByRestart(t *testing.T) {
 		p := newSpacePeers(t)
 		id, text := p.request("one")
 		next := p.send(p.chatA, `{"space":"B","message":"two"}`)["messageId"].(string)
-		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
-			VALUES (?, 'k', 0, '', 0, 1, 1, 'written', x'7b7d', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
 		if seen {
 			p.entry(p.chatB.ID, "", "user", text, "", "", p.c.nowMs()+1)
 		}
+		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha)
+			VALUES (?, 'k', 0, '', 0, 1, 1, 'written', x'7b7d', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
 		// threads 在测试里用真实时钟，这里按协调服务的时钟记下静止的时刻
 		p.exec(t, `UPDATE threads SET state_changed_at = ? WHERE id = ?`, p.c.nowMs(), p.chatB.ID)
 		p.restart()
@@ -504,4 +510,22 @@ func TestSpaceMessageDeliverRetries(t *testing.T) {
 	p.c.repMu.Unlock()
 	p.c.spaceMailDue.Store(true)
 	assert.Contains(t, p.texts(p.chatB, 1)[0], id)
+}
+
+// 对方处理请求的回合中断、没有结束记录，重启后它又跑完了无关的回合：发起方得到的是「被中断」，不是「已读」，也不带那个回合的内容。
+func TestSpaceRequestInterruptedThenOther(t *testing.T) {
+	for _, stop := range []string{"stop", "error"} {
+		p := newSpacePeers(t)
+		id, text := p.request("one")
+		p.exec(t, `INSERT INTO thread_sends (thread_id, key, rev, proc, written_at, created_at, seq, state, attachments, origin, source, tag, resumes, stopped, anchor, sha)
+			VALUES (?, 'k', 0, '', 0, 1, 1, 'written', '[]', 1, 0, ?, 0, 0, 0, '')`, p.chatB.ID, id)
+		require.NoError(t, tt.Written(p.ctx, p.st, p.chatB.ID, id, text))
+		p.restart()
+		require.NoError(t, tt.Append(p.ctx, p.st, p.chatB.ID, p.c.nowMs()+1, tt.User(text), tt.Reply("PART", "toolUse", ""), tt.User("owner's own"), tt.Reply("B-TEXT", stop, "B-ERR")))
+		p.c.StateChanged(threads.StateEvent{ThreadID: p.chatB.ID, Prev: threads.StateWorking, State: threads.StateIdle})
+		got := p.notices(1)[0]
+		assert.Contains(t, got, ": stopped ("+id+").")
+		assert.NotContains(t, got, "B-TEXT")
+		assert.NotContains(t, got, "B-ERR")
+	}
 }

@@ -80,3 +80,7 @@ SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answe
 
 -- name: PruneThreadSends :exec
 DELETE FROM thread_sends WHERE thread_id = @thread_id AND created_at < @before AND frame IS NULL AND state <> 'held';
+
+-- Accepted but not written to the agent yet.
+-- name: CountWaitingTaggedSends :one
+SELECT COUNT(*) FROM thread_sends WHERE thread_id = @thread_id AND tag = @tag AND state IN ('queued', 'held');

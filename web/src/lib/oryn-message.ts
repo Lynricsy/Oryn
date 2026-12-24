@@ -626,7 +626,9 @@ export function orynTone(msg: OrynMessage): OrynTone {
 			return CHANGES_REQUESTED_RE.test(msg.body) ? "warn" : "neutral";
 		case "report":
 			if (h.state === "error") return "err";
-			return h.state === "awaiting_input" ? "warn" : "neutral";
+			return h.state === "awaiting_input" || h.state === "unknown"
+				? "warn"
+				: "neutral";
 		case "messageStatus":
 			if (h.status === "failed") return "err";
 			return h.status === "read" ? "neutral" : "warn";

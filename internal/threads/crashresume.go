@@ -27,10 +27,13 @@ type crashResume struct {
 	source   inputSource // 被打断回合的来源（segsource.go）
 }
 
+// crashResumeHead 是续跑消息的开头。
+const crashResumeHead = "[Oryn auto-resume · automatic]"
+
 // crashResumeMessage 是自动续跑投递给 agent 的消息；首行是 Oryn 自动消息的固定格式（前端据此渲染成事件卡）。
 // 它是一条普通 user 消息，公开分享原样可见：只用固定文案与退出码，不带 stderr（stderr 只在私有视图的崩溃提示里）。
 func crashResumeMessage(exitCode int) string {
-	return fmt.Sprintf("[Oryn auto-resume · automatic] The agent process crashed (exit code %d) and was restarted; resuming the interrupted turn.\n\n", exitCode) +
+	return fmt.Sprintf(crashResumeHead+" The agent process crashed (exit code %d) and was restarted; resuming the interrupted turn.\n\n", exitCode) +
 		"The previous turn was cut short when the agent process exited unexpectedly. Tool calls that were still running " +
 		"lost their results and may have partially executed; the crash notice above has the details. Before continuing, check " +
 		"the actual state the interrupted step left behind (background jobs, leftover processes, half-written files), then carry " +

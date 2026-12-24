@@ -322,3 +322,12 @@ SELECT COUNT(*) FROM schedules WHERE thread_id = @thread_id AND mode = 'thread' 
 -- The schedule a run belongs to (tagged deliveries use the run id as the tag).
 -- name: GetScheduleOfRun :one
 SELECT s.id, s.name, s.self_initiated, s.ends_at, r.trigger FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = @id;
+
+-- Registrations made before @before whose turn has no outcome yet, on a thread that has been at rest since then
+-- and with nothing left in the send queue.
+-- name: ListRestedThreadReports :many
+SELECT r.* FROM thread_reports r JOIN threads t ON t.id = r.thread_id
+WHERE r.next_at IS NULL AND r.sent_at IS NULL AND r.requested_at < @before
+  AND t.state IN ('idle', 'error') AND t.state_changed_at < @before
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = r.thread_id AND s.tag = r.gen AND s.state NOT IN ('done', 'returned'))
+ORDER BY r.requested_at, r.thread_id, r.report_to;

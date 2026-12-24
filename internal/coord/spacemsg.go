@@ -171,13 +171,19 @@ func (s *Service) handleSpaceMessages(ctx context.Context, ev repEvent) (waiting
 			delete(s.spaceSending, ev.threadID())
 			s.spaceMailDue.Store(true)
 		}
-		m, err := s.st.Q.GetSpaceMessage(ctx, ev.turn.Tag)
-		if err == nil {
-			s.settleSpaceMessage(ctx, m, *ev.turn)
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			slog.Warn("coord: 读取 Space 消息登记失败", "message", ev.turn.Tag, "err", err)
+		if ev.turn.Status != threads.TurnUnknown {
+			m, err := s.st.Q.GetSpaceMessage(ctx, ev.turn.Tag)
+			if err == nil {
+				s.settleSpaceMessage(ctx, m, *ev.turn)
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				slog.Warn("coord: 读取 Space 消息登记失败", "message", ev.turn.Tag, "err", err)
+			}
+			return false
 		}
-		return false
+		// 与 agent 重新同步过，没看到回合怎么结束：同重启前投的一样从会话记录里找
+		s.mu.Lock()
+		delete(s.armed, ev.turn.Tag)
+		s.mu.Unlock()
 	}
 	// 本进程投递的等 TurnEnded（恰好一次）；重启前投递、没有标签关联的从转录推断
 	list, err := s.st.Q.ListUnsettledSpaceMessages(ctx, ev.threadID())
@@ -192,7 +198,7 @@ func (s *Service) handleSpaceMessages(ctx context.Context, ev repEvent) (waiting
 		if tagged {
 			continue
 		}
-		out, ok, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, isSpaceMessage(m), m.CreatedAt)
+		out, ok, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, m.ID, isSpaceMessage(m), m.CreatedAt)
 		if err != nil {
 			slog.Warn("coord: 推断 Space 消息的回合终态失败", "message", m.ID, "err", err)
 		}
@@ -218,18 +224,12 @@ func isSpaceMessage(m db.SpaceMessage) func(text string) bool {
 // settleSpaceMessage 记下收件方处理 m 的回合结局，需要时给发件方写一条状态通知。每条消息只结算一次。调用方持 repMu。
 func (s *Service) settleSpaceMessage(ctx context.Context, m db.SpaceMessage, ev threads.TurnEvent) {
 	ctx = context.WithoutCancel(ctx)
-	if ev.Status == threads.TurnUnknown { // 与 agent 重新同步，没看到回合怎么结束：转录里也许有
-		if out, ok, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, isSpaceMessage(m), m.CreatedAt); err == nil && ok {
-			ev = out
-		}
-	}
 	status := spaceStatusRead
 	if ev.Status != threads.TurnCompleted {
 		switch {
-		case !ev.HasText && !s.spaceMessageSeen(ctx, m):
+		case (!ev.HasText || ev.Status == threads.TurnUnknown) && !s.spaceMessageSeen(ctx, m):
 			status = spaceStatusUnconfirmed
-		case ev.Status == threads.TurnUnknown: // 收到了，只是不知道回合怎么结束的
-		case ev.Status == threads.TurnAborted:
+		case ev.Status == threads.TurnAborted || ev.Status == threads.TurnUnknown: // 没有结束记录的是中断了
 			status = spaceStatusStopped
 		default:
 			status = spaceStatusFailed
@@ -483,13 +483,10 @@ func (s *Service) settleInterruptedSpaceMessages(ctx context.Context) {
 		if !settled {
 			continue
 		}
-		out, ok, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, isSpaceMessage(m), m.CreatedAt)
+		out, _, err := s.th.RecoveredOutcomeMatch(ctx, m.ToThread, m.ID, isSpaceMessage(m), m.CreatedAt)
 		if err != nil {
-			slog.Warn("coord: 推断 Space 消息的回合终态失败", "message", m.ID, "err", err)
+			slog.Warn("coord: 查找 Space 消息的回合终态失败", "message", m.ID, "err", err)
 			continue
-		}
-		if !ok {
-			out = threads.TurnEvent{Status: threads.TurnAborted}
 		}
 		s.settleSpaceMessage(ctx, m, out)
 	}

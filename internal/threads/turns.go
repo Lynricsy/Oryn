@@ -1,17 +1,12 @@
 package threads
 
 import (
-	"context"
 	"crypto/rand"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"math"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/omprpc"
-	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
@@ -374,103 +369,6 @@ func truncText(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
-}
-
-// recoverPage 是 RecoveredOutcomeMatch 读条目的分页大小。
-const recoverPage = 500
-
-// RecoveredOutcomeMatch 从已入库的转录推断一次没有标签关联的投递（重启前已下发）的终态（补充契约 C1.6）。锚点是活动分支上
-// ts >= since、match(正文) 为真的第一条 user 消息；since 是投递时间（毫秒）。
-// 取锚点之后、下一回合的 user 消息之前，最后一条「结束回合」的 assistant 消息（stopReason 不是 toolUse / 空）。回合还没结束
-// 时插进来的 user 消息属于同一回合，不切断：
-//
-//	stopReason == "error"   → TurnEvent{Status: TurnError, Error: errorMessage 或 "provider request failed"}
-//	stopReason == "aborted" → TurnEvent{Status: TurnAborted}
-//	其它                     → TurnEvent{Status: TurnCompleted}
-//
-// Text / HasText 取锚点之后到该消息为止最后一条有文本的 assistant 消息（同 C1 规则 4）。
-// ok=false：锚点不存在，或锚点之后还没有结束回合的 assistant 消息（转录复制尚未赶上，或回合未结束）。
-func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID string, match func(text string) bool, since int64) (ev TurnEvent, ok bool, err error) {
-	rq := s.st.Reader()
-	row, err := rq.GetThread(ctx, threadID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return TurnEvent{}, false, ErrNotFound
-	}
-	if err != nil {
-		return TurnEvent{}, false, err
-	}
-	// TH1-09：只按链路定出活动分支后，再按 seq 仅拉取 message 条目（跳过子 agent、废弃分支及非 message 正文）。
-	links, err := s.st.MainBranchLinks(ctx, threadID, math.MaxInt64)
-	if err != nil {
-		return TurnEvent{}, false, err
-	}
-	msgSeqs := transcript.BranchSeqs(links, row.LeafEntryID, func(e *transcript.Entry) bool { return e.Type == "message" })
-	if len(msgSeqs) == 0 {
-		return TurnEvent{}, false, nil
-	}
-	bySeq := make(map[int64]transcript.Entry, len(msgSeqs))
-	for i := 0; i < len(msgSeqs); i += recoverPage {
-		end := min(i+recoverPage, len(msgSeqs))
-		rows, err := rq.ListEntriesBySeqs(ctx, db.ListEntriesBySeqsParams{ThreadID: threadID, Seqs: msgSeqs[i:end]})
-		if err != nil {
-			return TurnEvent{}, false, err
-		}
-		for _, e := range rows {
-			bySeq[e.Seq] = transcript.Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
-		}
-	}
-	branch := make([]transcript.Entry, 0, len(msgSeqs))
-	for _, seq := range msgSeqs {
-		if e, ok := bySeq[seq]; ok {
-			branch = append(branch, e)
-		}
-	}
-	anchor := -1
-	for i, e := range branch {
-		m, isMsg := transcript.ParseMessage(e)
-		if isMsg && m.Role == "user" && entryTime(e) >= since && match(m.Text) {
-			anchor = i
-			break
-		}
-	}
-	if anchor < 0 {
-		return TurnEvent{}, false, nil
-	}
-	var (
-		end      *yieldInfo
-		lastText string
-		hasText  bool
-	)
-	for _, e := range branch[anchor+1:] {
-		m, isMsg := transcript.ParseMessage(e)
-		if !isMsg {
-			continue
-		}
-		if m.Role == "user" && end != nil {
-			break
-		}
-		if m.Role != "assistant" {
-			continue
-		}
-		if strings.TrimSpace(m.Text) != "" {
-			lastText, hasText = m.Text, true
-		}
-		var p struct {
-			Message assistantHead `json:"message"`
-		}
-		if json.Unmarshal(e.Payload, &p) != nil || p.Message.StopReason == "" || p.Message.StopReason == "toolUse" {
-			continue
-		}
-		y := assistantOutcome(p.Message)
-		if hasText {
-			y.text = truncText(lastText, MaxTurnTextRunes)
-		}
-		end = &y
-	}
-	if end == nil {
-		return TurnEvent{}, false, nil
-	}
-	return TurnEvent{ThreadID: threadID, Status: end.status, Error: end.err, Text: end.text, HasText: true}, true, nil
 }
 
 // entryTime 是条目的时间（毫秒）：取条目的 timestamp，缺失时取 message.timestamp。

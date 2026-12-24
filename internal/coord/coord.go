@@ -396,6 +396,7 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
+			s.settleRestedReports(ctx)
 			s.settleInterruptedSpaceMessages(ctx)
 			s.spaceMailDue.Store(true)
 			s.questionTick(ctx)

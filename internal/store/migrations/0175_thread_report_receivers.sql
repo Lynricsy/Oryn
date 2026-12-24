@@ -17,7 +17,19 @@ DROP TABLE thread_reports;
 ALTER TABLE thread_reports_new RENAME TO thread_reports;
 CREATE INDEX thread_reports_report_to ON thread_reports (report_to);
 
+-- 带标签的投递写给 agent 之前记一行：控制面重启后凭标签找到会话里的那一条消息，再看它所在的回合怎么结束的。
+CREATE TABLE tagged_inputs (
+    id         INTEGER PRIMARY KEY,   -- 写出的先后
+    thread_id  TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+    tag        TEXT    NOT NULL,      -- 投递标签（回报登记的代号、定时运行的 id …）
+    anchor     INTEGER NOT NULL,      -- 写出时线程最后一条条目的 seq：消息只会出现在它之后
+    sha        TEXT    NOT NULL,      -- 正文的摘要
+    written_at INTEGER NOT NULL,
+    UNIQUE (thread_id, tag)
+);
+
 -- +goose Down
+DROP TABLE tagged_inputs;
 -- 旧结构每条线程只放得下一份：留最近登记的那份。
 CREATE TABLE thread_reports_old (
     thread_id    TEXT    PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,

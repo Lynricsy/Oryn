@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	tt "github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 // inboxes 按接收的协调对话分别处理投递：fail 里的对话应答报错（可改），其余受理并接受。
@@ -189,9 +190,8 @@ func (s *twoSpaces) turnRecorded(gen, reply string) {
 	}
 	at := r.RequestedAt
 	u := s.entry(s.w.ID, "", "user", line("A", s.chatA), "", "", at+10)
-	x := s.entry(s.w.ID, u, "assistant", "working", "toolUse", "", at+11)
-	y := s.entry(s.w.ID, x, "user", line("B", s.chatB), "", "", at+12)
-	s.entry(s.w.ID, y, "assistant", reply, "stop", "", at+13)
+	s.entry(s.w.ID, u, "assistant", "working", "toolUse", "", at+11)
+	require.NoError(s.t, tt.Append(s.ctx, s.st, s.w.ID, at+12, tt.Steer(line("B", s.chatB)), tt.Reply(reply, "stop", "")))
 }
 
 // 一方正在重试、另一方还没得到终态时控制面重启：两边最终各一次。两条消息进了同一个回合，先发的不能因为后面跟着别人的消息就

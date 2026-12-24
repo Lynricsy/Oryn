@@ -723,6 +723,8 @@ func (s *Service) applyState(ctx context.Context, run db.ScheduleRun, threadID, 
 			// 只是 prompt_result 报错：同一回合的 TurnEnded 会带上原因
 		case promptError && rr != nil:
 			s.tryRecovered(ctx, run, rr)
+		case rr != nil && s.settleRecovered(ctx, run, rr):
+			// 出错的是后面的回合，这次运行自己有结局
 		default:
 			s.dropOpen(threadID, run.ID)
 			s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, "thread_error")
@@ -821,17 +823,24 @@ func (s *Service) handOff(ctx context.Context, run db.ScheduleRun, threadID, out
 	s.cfg.HandOff(ctx, h)
 }
 
-// tryRecovered 用转录推断恢复运行的终态（补充契约 C1.6）：推断得出就结算；推断不出（转录复制没赶上、回合未结束）
-// 就保持未结束，置 waiting 等下一批条目入库或下一次状态事件，并在第一次推断不出时上兜底超时。调用方持有 loopMu。
-func (s *Service) tryRecovered(ctx context.Context, run db.ScheduleRun, rr *recoveredRun) {
-	ev, ok, err := s.th.RecoveredOutcomeMatch(ctx, rr.threadID, rr.match, rr.since)
+// settleRecovered 从会话记录里找恢复运行的终态（补充契约 C1.6），有定论就结算并返回真。调用方持有 loopMu。
+func (s *Service) settleRecovered(ctx context.Context, run db.ScheduleRun, rr *recoveredRun) bool {
+	ev, ok, err := s.th.RecoveredOutcomeMatch(ctx, rr.threadID, run.ID, rr.match, rr.since)
 	if err != nil {
-		slog.Warn("schedule: 推断恢复运行的终态失败", "run", run.ID, "err", err)
-		ok = false
+		slog.Warn("schedule: 查找恢复运行的终态失败", "run", run.ID, "err", err)
+		return false
 	}
 	if ok {
 		ev.ThreadID = rr.threadID
 		s.settle(ctx, run, rr.threadID, ev)
+	}
+	return ok
+}
+
+// tryRecovered 结算恢复运行；还没有定论（条目没入库、回合未结束）就保持未结束，置 waiting 等下一批条目入库或下一次状态事件，
+// 并在第一次没有定论时上兜底超时。调用方持有 loopMu。
+func (s *Service) tryRecovered(ctx context.Context, run db.ScheduleRun, rr *recoveredRun) {
+	if s.settleRecovered(ctx, run, rr) {
 		return
 	}
 	s.mu.Lock()
@@ -870,7 +879,7 @@ func (s *Service) onRecheck(ctx context.Context, threadID string) {
 	}
 }
 
-// onSettleTimeout 是恢复运行的兜底：最后再推断一次，仍推断不出就记 outcome_unknown（不计连续失败）。
+// onSettleTimeout 是恢复运行的兜底：最后再查一次，仍没有定论就按没有结束记录结算：outcome_unknown（不计连续失败），或崩溃后没有续跑。
 func (s *Service) onSettleTimeout(ctx context.Context, runID string) {
 	s.mu.Lock()
 	rr := s.recovered[runID]
@@ -887,14 +896,12 @@ func (s *Service) onSettleTimeout(ctx context.Context, runID string) {
 	if run.Status != runRunning && run.Status != runNeedsInput {
 		return
 	}
-	ev, ok, err := s.th.RecoveredOutcomeMatch(ctx, rr.threadID, rr.match, rr.since)
-	if err == nil && ok {
-		ev.ThreadID = rr.threadID
-		s.settle(ctx, run, rr.threadID, ev)
-		return
+	ev, _, err := s.th.RecoveredOutcomeMatch(ctx, rr.threadID, run.ID, rr.match, rr.since)
+	if err != nil {
+		slog.Warn("schedule: 查找恢复运行的终态失败", "run", run.ID, "err", err)
+		ev = threads.TurnEvent{Status: threads.TurnUnknown}
 	}
-	s.dropOpen(rr.threadID, runID)
-	s.finishRun(ctx, run.ScheduleID, runID, runFailed, "outcome_unknown")
+	s.settle(ctx, run, rr.threadID, ev)
 }
 
 func (s *Service) dropOpen(threadID, runID string) {
@@ -1043,24 +1050,13 @@ func (s *Service) recover(ctx context.Context) {
 		// 在 since 之后先于本运行的消息出现时，它的 scheduled for 不同，不会被当作锚点。
 		// since 取运行开始时刻：投递的应答（delivered_at）可能晚于 omp 写下该用户消息的时间戳，开始时刻一定不晚于它。
 		// 同一线程可同时有多个未结束运行（主线的多条提醒）：每个各自登记、各自推断与兜底。
-		// 残余：同一线程上两个运行的 ScheduledFor 落在同一秒内（如主线两条提醒都定在 09:00）时两者的锚点相同，都按
-		// since 之后第一条匹配的消息推断，各自仍会结算，但结局可能取自另一条提醒的回合。
+		// 只用于升级之前写出的投递：之后的按运行 id（= 投递标签）认。同一秒的两次运行头行相同，分不清时记 outcome_unknown。
 		rr := &recoveredRun{scheduleID: r.ScheduleID, threadID: threadID, match: runAnchor(r.ScheduledFor), since: r.StartedAt}
 		s.mu.Lock()
 		s.addOpenLocked(threadID, r.ID)
 		s.recovered[r.ID] = rr
 		s.mu.Unlock()
-		if apigen.ThreadState(t.State) != apigen.ThreadStateError {
-			s.applyState(ctx, r, threadID, string(t.State), false)
-			continue
-		}
-		// 重启时看不出 error 是否只是 prompt 报错：转录推断得出终态就按它结算，否则按线程出错计
-		ev, ok, err := s.th.RecoveredOutcomeMatch(ctx, threadID, rr.match, rr.since)
-		if err == nil && ok {
-			ev.ThreadID = threadID
-			s.settle(ctx, r, threadID, ev)
-			continue
-		}
+		// 看不出 error 是哪个回合的：会话记录里有这次运行的结局就按它结算，否则按线程出错计（applyState）
 		s.applyState(ctx, r, threadID, string(t.State), false)
 	}
 }

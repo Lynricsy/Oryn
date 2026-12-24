@@ -40,7 +40,26 @@ func (e *env) entry(threadID, parent, role, text, stop, errMsg string, ts int64)
 	_, err := e.st.Q.UpsertEntry(e.ctx, db.UpsertEntryParams{ThreadID: threadID, File: "s.jsonl", EntryID: id, ParentID: pp, Type: "message", Ts: &ts, Payload: b})
 	require.NoError(e.t, err)
 	require.NoError(e.t, e.st.Q.SetThreadLeaf(e.ctx, db.SetThreadLeafParams{LeafEntryID: &id, ID: threadID}))
+	if role == "user" { // 会话里出现了：发送队列里的那条送达了
+		_, err := e.st.DB.ExecContext(e.ctx, `UPDATE thread_sends SET state = 'done', frame = NULL WHERE thread_id = ?`, threadID)
+		require.NoError(e.t, err)
+	}
 	return id
+}
+
+// rested 按协调服务的时钟让线程静止了两分钟。
+func (e *env) rested(threadID string) {
+	e.t.Helper()
+	e.exec(e.t, `UPDATE threads SET state_changed_at = ? WHERE id = ?`, e.c.nowMs(), threadID)
+	e.clk.Add(2 * reportRestedAfter)
+}
+
+// workRowThread 是一条没有 orb、没有待发消息的空闲工作线程。
+func (e *env) workRowThread() apigen.Thread {
+	e.t.Helper()
+	th, err := e.th.Get(e.ctx, e.workRow())
+	require.NoError(e.t, err)
+	return th
 }
 
 // rewrite 把条目 id（seq 1、无父条目的 assistant 消息）的正文改写成 text，seq 不变。
@@ -75,15 +94,21 @@ func TestReportUsesTurnText(t *testing.T) {
 	e.waitReport(target.ID)
 	assert.Empty(t, e.sent(), "终态回报已投出、等应答：不产生第二条回报")
 
-	// HasText 为假（unknown）才读库
-	details(t, e.call(asst, ToolSendMessage, `{"threadId":"`+target.ID+`","message":"again"}`, true))
-	gen = e.report(target.ID).Gen
+	// 没看到回合怎么结束的，会话记录里也没有它的结局：静止一阵后回报未确认，不拿库里最后一条回复与线程的状态代替
+	target, gen = e.workRowThread(), "rep_gap"
+	e.entry(target.ID, "", "assistant", "NEW reply", "stop", "", 2)
+	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{ThreadID: target.ID, ReportTo: asst.ID, RequestedAt: e.c.nowMs(), Gen: gen}))
+	e.c.setArmed(gen, 0, "")
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: gen, Status: threads.TurnUnknown})
 	e.waitReport(target.ID)
+	assert.Empty(t, e.sent())
+	e.rested(target.ID)
+	e.c.settleRestedReports(e.ctx)
 	got = e.sent()
 	require.Len(t, got, 1)
-	assert.Contains(t, got[0], " is now idle ("+gen+").\n")
-	assert.Contains(t, got[0], `"outcome":"unknown","reply":"NEW reply"`)
+	assert.Contains(t, got[0], " is now unknown ("+gen+").\n")
+	assert.Contains(t, got[0], `"outcome":"unknown","error":"结果未确认`)
+	assert.NotContains(t, got[0], "NEW reply")
 }
 
 // F5：登记存在时，任意前态进入 error（非 prompt 错误）都得一条 error 回报并消费登记；provisioning→idle 不回报；
