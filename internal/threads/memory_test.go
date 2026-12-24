@@ -253,6 +253,7 @@ func TestPausedMemoryMarksOldAgent(t *testing.T) {
 		want        bool
 	}{
 		{name: "升级前启动的", state: oryn, want: true},
+		{name: "升级前启动的，那句在系统提示词第二段", state: `{"systemPrompt":["x","# Memory\nThis agent has long-term memory."]`, want: true},
 		{name: "升级前启动的，启动应答是已在运行", state: oryn, start: true, want: true},
 		{name: "升级前启动的，崩溃后由 orbd 拉起", state: oryn, start: true, after: []apigen.LinkCtlAgentStatusParams{crash, starting}, want: true},
 		{name: "升级前启动的，等应答时 orbd 正把它拉起", state: oryn, start: true, before: []apigen.LinkCtlAgentStatusParams{crash}, during: []apigen.LinkCtlAgentStatusParams{starting}, want: true},
