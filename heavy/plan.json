@@ -1,12 +1,19 @@
 {
-  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+  "ref": "6ecad91c08dab372d7114ab8ea9d3f910d6e67e8",
   "shards": [
     {
-      "name": "r4-entry",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-entry-c.txt; mkdir -p $HEAVY_ROUND_DIR/run; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/run NO463=1 bash $HEAVY/round4/ci.sh plan-entry.txt",
+      "name": "k-try",
+      "run": "bash $HEAVY/round4/ci.sh plan-k-try.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 90
+      "minutes": 110
+    },
+    {
+      "name": "k-old",
+      "run": "bash $HEAVY/round4/ci.sh plan-k-old.txt base:3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+      "rounds": 1,
+      "web": true,
+      "minutes": 110
     }
   ]
 }
