@@ -119,6 +119,7 @@ func (v *Vault) Put(ctx context.Context, name, mode, value string, hosts []strin
 		row, err = q.GetSecretByName(ctx, name)
 		return err
 	})
+	v.st.SecretsRev.Add(1)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -360,6 +361,7 @@ func (v *Vault) PutProject(ctx context.Context, projectID, name, mode, value str
 		row, err = q.GetProjectSecret(ctx, key)
 		return err
 	})
+	v.st.SecretsRev.Add(1)
 	if err != nil {
 		return Meta{}, err
 	}

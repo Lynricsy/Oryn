@@ -1,6 +1,7 @@
 package share_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -23,6 +24,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/attachments"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/realtime"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/share"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -50,7 +52,11 @@ func (f *fakeThreads) Blob(_ context.Context, sha string) (db.Blob, string, erro
 	if !ok {
 		return db.Blob{}, "", threads.ErrNotFound
 	}
-	return db.Blob{Sha256: sha, Mime: "image/png", CreatedAt: 1}, p, nil
+	mime := "image/png"
+	if b, err := os.ReadFile(p); err == nil && bytes.HasPrefix(b, []byte("<svg")) {
+		mime = "text/xml; charset=utf-8"
+	}
+	return db.Blob{Sha256: sha, Mime: mime, CreatedAt: 1}, p, nil
 }
 
 func (f *fakeThreads) publishCount(id string) int {
@@ -68,9 +74,14 @@ func (f *fakeThreads) publishCount(id string) int {
 type fakeHub struct {
 	mu     sync.Mutex
 	closed []string
+	reset  []string
+	sub    realtime.PublicSub
 }
 
-func (h *fakeHub) ServePublic(w http.ResponseWriter, _ *http.Request, _ realtime.PublicSub, _ int64, _ *int64) {
+func (h *fakeHub) ServePublic(w http.ResponseWriter, _ *http.Request, sub realtime.PublicSub, _ int64, _ *int64) {
+	h.mu.Lock()
+	h.sub = sub
+	h.mu.Unlock()
 	w.WriteHeader(http.StatusTeapot)
 }
 
@@ -78,6 +89,12 @@ func (h *fakeHub) ClosePublic(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = append(h.closed, id)
+}
+
+func (h *fakeHub) ResetPublic(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reset = append(h.reset, id)
 }
 
 // fakeOrbs 模拟 orbd 本机 API 的 /fs/stat 与 /fs/file。
@@ -141,6 +158,10 @@ type env struct {
 	now  time.Time
 	// roleNames 是 Config.RoleNames 返回的表（身份用例设置）。
 	roleNames map[string]string
+	// box 与 vault 是真实的密钥库（遮挡用例写入假密钥）；notices 是发给主人的通知。
+	box     *secrets.Box
+	vault   *secrets.Vault
+	notices []share.Notice
 }
 
 func newEnv(t *testing.T) *env {
@@ -154,9 +175,14 @@ func newEnv(t *testing.T) *env {
 	att, err := attachments.New(st, filepath.Join(dir, "data"), orbs, 1<<30)
 	require.NoError(t, err)
 	e := &env{t: t, ctx: ctx, st: st, th: &fakeThreads{blobs: map[string]string{}}, hub: &fakeHub{}, att: att, orbs: orbs, dir: dir, now: shareTime}
+	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+	require.NoError(t, err)
+	e.box, e.vault = box, secrets.NewVault(st, box)
 	secs := fakeSecrets{"db/password": "correct-horse-battery", "short": "abc"}
 	e.svc = share.New(share.Config{PublicURL: "https://oryn.example.com/", Now: func() time.Time { return e.now },
-		RoleNames: func() map[string]string { return e.roleNames }}, st, e.th, e.hub, att, orbs, secs)
+		RoleNames:     func() map[string]string { return e.roleNames },
+		RoleKeySecret: []byte("server-key"), Box: box,
+		Notify: func(_ context.Context, n share.Notice) error { e.notices = append(e.notices, n); return nil }}, st, e.th, e.hub, att, orbs, secs)
 	return e
 }
 

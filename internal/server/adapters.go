@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/Lynricsy/Oryn/internal/agentcfg"
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -10,9 +11,11 @@ import (
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/coord"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/notify"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/realtime"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/share"
 	"github.com/Lynricsy/Oryn/internal/sshgw"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -148,4 +151,30 @@ func mcpGateExec(o *orbs.Service) coord.GateExec {
 		text, err := o.ReplayMCP(ctx, json.RawMessage(rv.Request))
 		return text, coord.MCPGateError(err)
 	}
+}
+
+// notifyShares 把公开分享里新发现的密钥命中写成一条系统通知：一轮发现多个分享也只发一条。正文不含密钥名与内容。
+func (s *Server) notifyShares(ctx context.Context, n share.Notice) error {
+	lang, err := s.Store.Q.GetOwnerLanguage(ctx)
+	en := err == nil && apigen.LanguageCode(lang) == apigen.En
+	var title, body string
+	switch {
+	case n.Exposed && en:
+		title, body = "A public share showed a secret in plain text", "It is masked now, but visitors could read it before. Replace these secrets, then decide whether to keep the share."
+	case n.Exposed:
+		title, body = "公开分享曾以明文露出密钥", "现在已经遮住，但之前能被访客读到。请更换这些密钥，再决定是否保留分享。"
+	case en:
+		title, body = "Secrets masked in a public share", "New content contains saved secrets. Visitors only see the masked version."
+	default:
+		title, body = "公开分享里的密钥已遮住", "新内容里出现了已知密钥，访客看到的是遮挡后的内容。"
+	}
+	link := "/t/" + n.Shares[0].ThreadID
+	if len(n.Shares) > 1 {
+		many := "%s（%d 个分享）"
+		if en {
+			many = "%s (%d shares)"
+		}
+		title, link = fmt.Sprintf(many, title, len(n.Shares)), "/settings/sharing"
+	}
+	return s.Notify.PostSystem(ctx, notify.KindError, title, body, link)
 }

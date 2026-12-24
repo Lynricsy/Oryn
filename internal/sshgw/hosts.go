@@ -112,6 +112,7 @@ func (s *Service) CreateHost(ctx context.Context, in apigen.SSHHostCreate) (apig
 		Description: h.Description, Tags: h.Tags, Enabled: h.Enabled, AllowAutomation: h.AllowAutomation,
 		AllowForward: h.AllowForward, Compat: h.Compat, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
 	})
+	s.st.SecretsRev.Add(1)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return apigen.SSHHost{}, conflict("同名主机已存在")
@@ -189,6 +190,7 @@ func (s *Service) UpdateHost(ctx context.Context, id string, p HostPatch) (apige
 		Enabled: h.Enabled, AllowAutomation: h.AllowAutomation, AllowForward: h.AllowForward, Compat: h.Compat,
 		UpdatedAt: h.UpdatedAt, ID: h.ID,
 	})
+	s.st.SecretsRev.Add(1)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return apigen.SSHHost{}, conflict("同名主机已存在")

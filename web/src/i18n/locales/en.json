@@ -7548,11 +7548,33 @@
 			"revokeConfirm": "Confirm revoke",
 			"newTitle": "New link",
 			"snapshotHint": "Frozen at the current content",
-			"liveHint": "New content will be public too",
-			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Image content is not scanned.",
+			"liveHint": "New content will be public too, with known secrets masked",
+			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Saved secrets of 8 or more characters and common credential formats are masked. Text inside images is not checked.",
 			"create": "Create link",
 			"createdCopied": "Created — link copied",
 			"created": "Created"
+		},
+		"protection": {
+			"label": "Secret check",
+			"paused": "Your saved secrets can't be read right now, so visitors can't see the content. It resumes automatically. Reason: {{reason}}",
+			"masked": "Secrets masked in the current content: {{n}}",
+			"clean": "No known secrets in the current content",
+			"exposed": "{{n}} could be read in plain text earlier. Masking them now doesn't undo that, so replace these secrets.",
+			"opens": "Opened {{n}} times (including by you), last {{when}}",
+			"noOpens": "No visits recorded, so it can't be confirmed whether anyone saw it",
+			"before": "Visits before {{when}} weren't recorded and can't be confirmed",
+			"oldContent": "This was only checked against your current secrets. Secrets replaced or deleted earlier may not be masked.",
+			"lostKeys": "{{n}} old secrets can't be recognized and may not be masked.",
+			"useSnapshot": "Use a snapshot instead",
+			"show": "Show where",
+			"hide": "Hide",
+			"kind": {
+				"secret": "Current secret",
+				"retired": "Old secret",
+				"format": "Possible credential"
+			},
+			"itemExposed": "Was public in plain text",
+			"truncated": "Showing the first 200 only"
 		},
 		"findings": {
 			"title": "Possible secrets found: {{n}}",
