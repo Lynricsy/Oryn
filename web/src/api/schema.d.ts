@@ -20315,6 +20315,12 @@ export interface components {
              *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
              */
             key?: string;
+            /**
+             * @description 只核对 `key` 那条消息的结果、不下发（等应答超时之后用；限消息命令与 `steer_subagent`），立即答复：已有应答的重放它，
+             *     受理了还没有应答的回成功；没有送达、内容已还给主人的回 `error{code:"send_returned"}`；没收到过的回
+             *     `send_not_received`，之后迟到的原件也不再下发
+             */
+            check?: boolean;
         };
         /**
          * @description 用户当场确认「仍然停止」一个 agent 不能核对的回合（停止被 `stop_unverifiable` 拒绝之后）。回合没变时回 `stop.ticket`，

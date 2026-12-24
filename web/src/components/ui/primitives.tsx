@@ -1191,6 +1191,8 @@ const FRIENDLY_CODES = [
 	"draft_send_unconfirmed",
 	// 没有送达或无法确认：内容在输入框上方
 	"send_returned",
+	"send_not_received",
+	"send_unconfirmed",
 	// 提问的作答没有交到 agent
 	"answer_undelivered",
 	"answer_unconfirmed",
