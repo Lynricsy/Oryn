@@ -3,7 +3,7 @@
 #   run.sh pre <桌面|触屏> <类型,类型> <遍数> <情形,情形>…   输入框里打码后发送；可接多组「遍数 情形」
 #   run.sh misc                                              没发出的图、两台各遮一处、画着时被读走
 #   run.sh env                                               搬环境、fork、换 provider，再跑 TestWithheldCopyFollowsDisk 所在整包
-#   run.sh mutant-page | mutant-env                          反例：去掉保护，应当报「泄露」或「没遮的原图还在」
+#   run.sh mutant-page | mutant-env                          反例：去掉保护，每格都必须因模型收到没遮的原图而失败
 # RV_TRIAL=1：每格 1 遍，只看能不能跑起来。每遍的结果在 rounds-<提交>.jsonl，失败的现场在 scene/。
 set -uo pipefail
 export RV_REC=$HEAVY_ROUND_DIR
@@ -34,7 +34,7 @@ pre)
 	for _ in 1 2; do # 补没有结论的
 		settle pending | while IFS=$'\t' read -r _ at n; do IFS=/ read -r d k h <<<"$at"; presend "$d" "$k" "$h" "$n" </dev/null; done
 	done
-	settle failed | while IFS=$'\t' read -r _ at _; do IFS=/ read -r d k h <<<"$at"; presend "$d" "$k" "$h" 10 </dev/null; done
+	[ -n "${RV_TRIAL:-}" ] || settle failed | while IFS=$'\t' read -r _ at _; do IFS=/ read -r d k h <<<"$at"; presend "$d" "$k" "$h" 10 </dev/null; done
 	;;
 misc)
 	for d in 桌面 触屏; do for k in 普通线程 助手; do
@@ -73,7 +73,7 @@ mutant-page) # 打码那一笔不画：副本里仍露出内容，按收到的�
 	python3 - <<'P'
 p='web/src/components/composer/image-annotate.ts'; s=open(p).read()
 a='\tctx.fillStyle = REDACT_COLOR;\n\tctx.fillRect(rect.x, rect.y, rect.w, rect.h);\n'; assert s.count(a)==1
-open(p,'w').write(s.replace(a,'\tctx.fillStyle = REDACT_COLOR;\n'))
+open(p,'w').write(s.replace(a,'\tctx.fillStyle = REDACT_COLOR;\n\tctx.fillRect(rect.x, rect.y, 0, 0);\n'))
 P
 	make web >"$RV_REC/web.log" 2>&1 || { tail -5 "$RV_REC/web.log"; echo 构建失败; exit 1; }
 	for k in 普通线程 助手; do pre 桌面 $k 1 直接发; presend 桌面 $k 直接发 1; done
@@ -91,4 +91,5 @@ P
 esac
 mkdir -p "$RV_REC/shots"; find "$HEAVY/mask/" -maxdepth 2 -name '*.png' -path '*shots*' -exec cp {} "$RV_REC/shots/" \; 2>/dev/null
 cp "$B"/*.log "$RV_REC/" 2>/dev/null
+case $1 in mutant-*) settle report; settle mutant; exit 1 ;; esac
 settle report && [ -z "${bad:-}" ]

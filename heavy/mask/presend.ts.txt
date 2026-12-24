@@ -153,6 +153,24 @@ const hows: Record<string, (c: Ctx) => Promise<{ from: Device; saw: string[]; at
 		void mask;
 		return { from: d, saw: ["遮好的"] };
 	},
+	"先画箭头再打码": async ({ d, words, send, add }) => { // 输入框里连着标注两次；没有大图标注入口的 Bot 主线、Space 用这条
+		await add(d, [SHOT, CAT]);
+		const canvas = d.page.getByTestId("annotator-canvas");
+		const item = strip(d).getByRole("button", { name: /^标注 shot/ }).first();
+		for (const [tool, from, to] of [["箭头", [0.6, 0.2], [0.85, 0.6]], ["打码", [0.01, 0.01], [0.45, 0.45]]] as const) {
+			await item.click();
+			await canvas.waitFor();
+			await d.page.getByRole("toolbar", { name: "标注工具" }).getByRole("button", { name: tool }).click();
+			await dragOn(d.page, [...from], [...to]);
+			await d.page.getByRole("dialog").last().getByRole("button", { name: "完成" }).click();
+			await canvas.waitFor({ state: "detached", timeout: 40_000 });
+			await waitFor(`${tool}副本就绪`, async () => (await kept(d)) === 1, 40_000);
+			await d.page.waitForTimeout(800);
+		}
+		await scoped(d, "redacted-scope");
+		await send(d, words);
+		return { from: d, saw: ["遮好的", "无关图"] };
+	},
 	"上传失败的留着": async ({ d, k, words, send }) => {
 		const up = /\/api\/v1\/(attachments|assistant\/files)\?/;
 		await d.page.route(up, (r) => (r.request().method() === "POST" && r.request().url().includes("bad") ? r.abort() : r.fallback()));
@@ -277,7 +295,7 @@ for (const [label, opt] of [["桌面", DESKTOP], ["触屏", PHONE]] as const) {
 				const mask = async (d: Device) => {
 					const { page } = d;
 					const old = await kept(d);
-					await strip(d).getByRole("button", { name: /^标注 (shot\.png|图片 1)/ }).first().click();
+					await strip(d).getByRole("button", { name: /^标注 (shot\.png|图片 1|image-1\.)/ }).first().click();
 					const canvas = page.getByTestId("annotator-canvas");
 					await canvas.waitFor();
 					if (noted) { await inHistory(d, "annotator-history"); await page.screenshot({ path: `${DIR}/V1-${d.touch ? "触屏" : "桌面"}.png` }); }

@@ -311,6 +311,20 @@ func rvGit(dir string, args ...string) string {
 	return string(out)
 }
 
+// rvSameRepo 比对一项仓库状态。fsck 会列出悬空对象，保存工作区与查看状态时都会添新的：原有的不能少，也不能出现损坏或缺失，多出来的不算。
+func rvSameRepo(q, was, now string) bool {
+	if !strings.HasPrefix(q, "fsck") {
+		return was == now
+	}
+	lines := strings.Split(strings.TrimSpace(now), "\n")
+	for _, l := range strings.Split(strings.TrimSpace(was), "\n") {
+		if !slices.Contains(lines, l) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(lines, func(l string) bool { return l != "" && !strings.HasPrefix(l, "dangling ") })
+}
+
 func rvRepoState(dir, home string) map[string]string {
 	out := map[string]string{}
 	for _, q := range []string{"rev-parse HEAD", "for-each-ref --format=%(refname) %(objectname) refs/heads refs/stash", "status --porcelain=v1 --ignored -uall --branch", "diff --binary", "diff --cached --binary", "stash list", "stash show -p", "log --oneline --branches --not --remotes", "worktree list --porcelain", "fsck --connectivity-only", "remote -v"} {
@@ -513,7 +527,7 @@ func rvRepo(t *testing.T, how string, n int) {
 		have := rvRepoState(filepath.Join(now, d), now)
 		for q, v := range want[d] {
 			items++
-			if have[q] != v {
+			if !rvSameRepo(q, v, have[q]) {
 				t.Errorf("丢失或变了：%s %s\n原 %.300q\n现 %.300q", d, q, v, have[q])
 			}
 		}

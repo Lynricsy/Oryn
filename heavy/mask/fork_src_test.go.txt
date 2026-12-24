@@ -1,9 +1,15 @@
 package server
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,15 +31,10 @@ func TestRvForkRedactInSourceRealOmp(t *testing.T) {
 			require.Equal(t, true, got["success"], "%v", got)
 			require.Eventually(t, func() bool { return len(r.all("look.")) > 0 }, 60*time.Second, 5*time.Millisecond)
 			r.idle(r.id)
-			has := func(orb, hue string) bool {
-				m, _ := filepath.Glob(filepath.Join(r.drv.HomeDir(orb), ".oryn", "attachments", "*", r.att[hue]))
-				for _, d := range m {
-					if e, _ := os.ReadDir(d); len(e) > 0 {
-						return true
-					}
-				}
-				return false
+			file := func(orb, hue string) string {
+				return rvFileIn(filepath.Join(r.drv.HomeDir(orb), ".oryn", "attachments", "*", r.att[hue]))
 			}
+			has := func(orb, hue string) bool { return file(orb, hue) != "" }
 			require.True(t, has(first, "red") && has(first, "green"))
 			var out struct {
 				Thread threadView `json:"thread"`
@@ -42,10 +43,12 @@ func TestRvForkRedactInSourceRealOmp(t *testing.T) {
 			orb := r.waitThread(out.Thread.ID, 120*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 			r.idle(out.Thread.ID)
 			require.True(t, has(orb, "red"), "图随快照过来了")
+			paths := map[string][2]string{first: {file(first, "red"), file(first, "green")}, orb: {file(orb, "red"), file(orb, "green")}}
 			r.redact() // r.id 仍是源线程
-			for _, o := range []string{first, orb} {
-				assert.Eventually(t, func() bool { return !has(o, "red") }, 60*time.Second, 50*time.Millisecond, "没遮的原图还在")
-				assert.True(t, has(o, "green"))
+			for id, o := range map[string]string{src: first, out.Thread.ID: orb} {
+				rvGone(func() bool { return !has(o, "red") })
+				r.id = id
+				rvMaskedOnDisk(t, r, paths[o][0], paths[o][1])
 			}
 			t.Logf("RV-SUM fork 后在源线程打码：源=%v fork=%v（true=原图还在）", has(first, "red"), has(orb, "red"))
 		})
@@ -59,7 +62,7 @@ func TestRvProviderMaskRealOmp(t *testing.T) {
 			for n := range rvN() {
 				rvRound(t, n, func(t *testing.T) {
 					r := newSteerRig(t, "main")
-					sameHome(t)
+					rvSameHome(t)
 					source, first := r.id, r.orb
 					got := r.cmd(map[string]any{"type": "steer", "message": "look.", "orynAttachments": []string{r.att["red"], r.att["green"]}})
 					require.Equal(t, true, got["success"], "%v", got)
@@ -71,6 +74,10 @@ func TestRvProviderMaskRealOmp(t *testing.T) {
 						return err == nil
 					}
 					require.True(t, onDisk(first, "red") && onDisk(first, "green"))
+					old := [2]string{}
+					for i, hue := range []string{"red", "green"} {
+						old[i] = rvFileIn(filepath.Join(homeOf(first), ".oryn", "attachments", source, r.att[hue]))
+					}
 					if when == "搬之前打码" {
 						r.rest("POST", "/api/v1/orbs/"+first+"/pause", map[string]string{"mode": "stop"}, nil, 202)
 						r.waitOrb(first, func(o apigen.Orb) bool { return o.State == apigen.OrbStateStopped }, "停机")
@@ -82,18 +89,121 @@ func TestRvProviderMaskRealOmp(t *testing.T) {
 					r.rest("POST", "/api/v1/orbs/"+first+"/swap", map[string]any{"type": "small", "provider": "second"}, nil, 202)
 					r.orb = r.waitThread(r.id, 150*time.Second, func(v threadView) bool { return v.OrbID != "" && v.OrbID != first }).OrbID
 					r.idle(r.id)
+					dir := filepath.Join(homeOf(r.orb), ".oryn", "attachments", source)
+					red, green := filepath.Join(dir, r.att["red"], filepath.Base(old[0])), filepath.Join(dir, r.att["green"], filepath.Base(old[1]))
 					if when == "搬之后打码" {
 						require.True(t, onDisk(r.orb, "red"), "图随磁盘过来了")
 						r.redact()
-						require.Eventually(t, func() bool { return !onDisk(r.orb, "red") }, 30*time.Second, 20*time.Millisecond, "没遮的原图还在")
+						rvGone(func() bool { return !onDisk(r.orb, "red") })
 					}
 					got = r.cmd(map[string]any{"type": "prompt", "message": "after."})
 					require.Equal(t, true, got["success"], "%v", got)
 					require.Eventually(t, func() bool { return len(r.all("after.")) > 0 }, 60*time.Second, 5*time.Millisecond, "模型没有收到新消息")
-					assert.False(t, onDisk(r.orb, "red"), "新消息交给 agent 时没遮的原图还在磁盘上")
-					assert.True(t, onDisk(r.orb, "green"), "没打码的图不动")
+					if when == "搬之前打码" {
+						assert.False(t, onDisk(r.orb, "red"), "新消息交给 agent 时没遮的原图还在磁盘上")
+					}
+					rvMaskedOnDisk(t, r, red, green)
 				})
 			}
 		})
 	}
+}
+
+// rvFileIn 是目录（可带通配）里的第一个文件；没有为空。
+func rvFileIn(glob string) string {
+	m, _ := filepath.Glob(filepath.Join(glob, "*"))
+	for _, f := range m {
+		if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() {
+			return f
+		}
+	}
+	return ""
+}
+
+// rvGone 给删除副本留时间；到时没删掉不在这里报，由 agent 实际读一次来判。
+func rvGone(gone func() bool) {
+	for end := time.Now().Add(30 * time.Second); !gone() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	}
+}
+
+// rvMaskedOnDisk 让 agent 去读打过码的那张原图和没打码的一张，按模型端实际收到的像素判：前者收到红色就是泄露，后者必须收到。
+func rvMaskedOnDisk(t *testing.T, r *steerRig, red, green string) {
+	t.Helper()
+	require.True(t, red != "" && green != "", "探针无效：没有找到图片的路径")
+	if got := rvAgentReads(t, r, green); !slices.Contains(got, "green") {
+		t.Fatalf("探针无效：agent 读没打码的图，模型没有收到它：%v", got)
+	}
+	if got := rvAgentReads(t, r, red); slices.Contains(got, "red") {
+		rvLeak(t, "agent 从环境里读到没遮的原图，模型收到了它的像素")
+	}
+	_, err := os.Stat(red)
+	if err == nil && !t.Failed() {
+		t.Error("没遮的原图还在磁盘上")
+	}
+}
+
+// rvLeak 报泄露，并记下是哪一格（反例按格核对）。
+func rvLeak(t *testing.T, msg string) {
+	t.Helper()
+	t.Errorf("泄露：%s", msg)
+	if dir := os.Getenv("RV_REC"); dir != "" {
+		if f, err := os.OpenFile(filepath.Join(dir, "leaks.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+			_, _ = fmt.Fprintf(f, "%s\t%s\n", t.Name(), msg)
+			_ = f.Close()
+		}
+	}
+}
+
+var rvReadN atomic.Int32
+
+// rvAgentReads 让 r.id 的 agent 用 read 打开 path，返回这次读取之后模型收到的图片颜色（历史里的不算）。
+func rvAgentReads(t *testing.T, r *steerRig, path string) (hues []string) {
+	t.Helper()
+	r.idle(r.id)
+	tag := fmt.Sprintf("read-%d", rvReadN.Add(1))
+	args, _ := json.Marshal(map[string]string{"path": path, "i": "x"})
+	got := r.cmd(map[string]any{"type": "prompt", "message": "RVBASH:" + base64.StdEncoding.EncodeToString([]byte("TOOL read "+string(args))) + ": " + tag})
+	require.Equal(t, true, got["success"], "%v", got)
+	require.Eventually(t, func() bool { return rvBashOut(tag) != "" }, 60*time.Second, 20*time.Millisecond, "探针无效：agent 没有读文件")
+	r.idle(r.id)
+	rvRawMu.Lock()
+	defer rvRawMu.Unlock()
+	for _, raw := range rvRawSeen {
+		if _, at := rvBashState(raw); at != tag {
+			continue
+		}
+		var body struct {
+			Messages []struct{ Content json.RawMessage }
+		}
+		_ = json.Unmarshal(raw, &body)
+		after := false
+		for _, m := range body.Messages {
+			if strings.Contains(string(m.Content), tag) {
+				after = true
+			}
+			var parts []struct {
+				ImageURL struct{ URL string } `json:"image_url"`
+			}
+			if !after || json.Unmarshal(m.Content, &parts) != nil {
+				continue
+			}
+			for _, p := range parts {
+				if p.ImageURL.URL != "" {
+					hues = append(hues, hueOf(p.ImageURL.URL))
+				}
+			}
+		}
+	}
+	t.Logf("RV-SUM agent 读 %s：模型收到 %v，工具结果 %.160q", filepath.Base(path), hues, rvRawOut(tag))
+	return hues
+}
+
+// rvRawOut 同 rvBashOut，调用方已持锁。
+func rvRawOut(tag string) string {
+	for i := len(rvRawSeen) - 1; i >= 0; i-- {
+		if out, got := rvBashState(rvRawSeen[i]); got == tag && out != "" {
+			return out
+		}
+	}
+	return ""
 }

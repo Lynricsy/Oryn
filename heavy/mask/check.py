@@ -1,6 +1,9 @@
-"""check.py <记录> <应跑清单> pending|failed|report：按格子核对逐遍记录。没跑够、作废、未判定都不算通过。"""
+"""check.py <记录> <应跑清单> pending|failed|report|mutant：按格子核对逐遍记录。没跑够、作废、未判定都不算通过。
+mutant 用于反例：每一格都要失败，而且只因为模型收到了没遮的原图；超时、脚本错误、没跑到都算反例无效。"""
 import collections
 import json
+import os
+import re
 import sys
 
 rec, want, mode = sys.argv[1:4]
@@ -31,6 +34,25 @@ elif mode == "failed":
     for c, n in need.items():
         if count(c, "失败") and len(got[c]) < 10:
             print(*c, n, sep="\t")
+elif mode == "mutant":
+    here = os.path.dirname(rec)
+    read = lambda n: open(os.path.join(here, n), errors="replace").read() if os.path.exists(os.path.join(here, n)) else ""
+    leaks = [l.split("\t") for l in read("leaks.txt").splitlines()]
+    logs = "".join(read(n) for n in os.listdir(here) if n.startswith("s2-") and n.endswith(".log"))
+    other = re.findall(r"探针无效[^\n]*|Condition never satisfied|未达到期望状态|^panic[^\n]*|test timed out[^\n]*", logs, re.M)
+    ok = bool(need) and not other
+    for c in need:
+        if c[0] == "go":
+            why = [m for n, m in leaks if n.startswith(c[1] + "/")]
+        else:
+            why = [e for e in errs[c] if "泄露：这次发送的消息里有没遮的原图" in e]
+            ok &= len(why) == len(errs[c])
+        good = count(c, "失败") > 0 and count(c, "通过") == 0 and bool(why)
+        ok &= good
+        print(f"RV-SUM 反例 {c[0]} {c[1]}\t{'因泄露而失败' if good else '没有因泄露失败  <== 无效'}\t{'；'.join(why)[:200]}")
+    for o in other:
+        print("RV-SUM 反例里混进了别的失败：", o[:200])
+    print("反例成立：每格都因模型收到没遮的原图而失败" if ok else "反例无效")
 else:
     ok = True
     print("RV-SUM 格子\t应跑\t通过\t失败\t作废或未判定")
