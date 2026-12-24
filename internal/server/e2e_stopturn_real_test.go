@@ -134,23 +134,33 @@ func newStopRig(t *testing.T) *stopRig {
 	return r
 }
 
-// idle 等线程真正静止：状态先变成 idle，Core 的 session_settled 随后才到。
+// idle 等线程真正静止，并且控制面已经知道：Core 报告静止之后才写出 session_settled，这中间发出的消息会与上一段并成一段活动，
+// 沿用上一段的来源。
 func (r *stopRig) idle() {
 	r.t.Helper()
 	r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.State == "idle" })
 	require.Eventually(r.t, func() bool {
-		ch := make(chan json.RawMessage, 1)
-		if err := r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"get_state"}`), func(b json.RawMessage) { ch <- b }); err != nil {
+		if !r.coreSettled() {
 			return false
 		}
-		var resp struct{ Data struct{ IsSettled bool } }
-		select {
-		case b := <-ch:
-			return json.Unmarshal(b, &resp) == nil && resp.Data.IsSettled
-		case <-time.After(5 * time.Second):
-			return false
-		}
+		settled, err := r.srv.Threads.TurnSettled(context.Background(), r.id)
+		return err == nil && settled
 	}, 30*time.Second, 10*time.Millisecond, "没有静止")
+}
+
+// coreSettled 问 Core 是否静止。应答与事件走同一条流，收到时控制面已经处理完 Core 在它之前写出的帧。
+func (r *stopRig) coreSettled() bool {
+	ch := make(chan json.RawMessage, 1)
+	if err := r.srv.Threads.Command(context.Background(), r.id, json.RawMessage(`{"type":"get_state"}`), func(b json.RawMessage) { ch <- b }); err != nil {
+		return false
+	}
+	var resp struct{ Data struct{ IsSettled bool } }
+	select {
+	case b := <-ch:
+		return json.Unmarshal(b, &resp) == nil && resp.Data.IsSettled
+	case <-time.After(5 * time.Second):
+		return false
+	}
 }
 
 // hold 给出一条会停在半途的正文与它的名字。
@@ -160,11 +170,12 @@ func (r *stopRig) hold() (text, name string) {
 	return "HOLD-" + name, name
 }
 
-// running 等模型端收到带 name 的请求：那条输入已经开始执行。
+// running 等模型端收到带 name 的请求：那条输入已经开始执行；再等控制面处理完它开始执行的帧。
 func (r *stopRig) running(name string) {
 	r.t.Helper()
 	require.Eventually(r.t, func() bool { r.llm.mu.Lock(); defer r.llm.mu.Unlock(); return r.llm.seen[name] > 0 },
 		60*time.Second, time.Millisecond, "%s 没有开始执行", name)
+	r.coreSettled()
 }
 
 // auto 是协调者发的一条消息。
