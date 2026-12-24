@@ -8608,6 +8608,7 @@
 		},
 		"runError": {
 			"gate": "闸门判定无需运行",
+			"outcomeUnknown": "结果未确认：这次运行所在的回合中断了，没有留下结束记录，不能当作已完成。可以打开它的线程看做到了哪里；不影响下一次运行。",
 			"githubAgentRequired": "GitHub Agent 账号不可用：Webhook 触发的运行只用 Agent 账号，不会改用你的账号。连接好 Agent 账号后再试。"
 		},
 		"trigger": {

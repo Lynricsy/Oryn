@@ -107,8 +107,8 @@ func TestReportOutsideScope(t *testing.T) {
 
 			// 同一次离开里的第二份回报：不再通知，登记照样消费
 			require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{
-				ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_two"}))
-			e.endTurn(target.ID, "rep_two", "REPLY-TWO")
+				ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_two_0000"}))
+			e.endTurn(target.ID, "rep_two_0000", "REPLY-TWO")
 			consumed()
 			assert.Len(t, sc.sentTexts(), 1)
 
@@ -136,12 +136,12 @@ func TestMayResumeOutsideScope(t *testing.T) {
 		t.Run(d.name, func(t *testing.T) {
 			e, sp, chat, target := leaveEnv(t, d.inSpace)
 			gen := e.askThread(chat, target.ID)
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", gen))
 			d.leave(e, sp, target.ID)
-			assert.False(t, e.c.MayResume(e.ctx, target.ID, gen))
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, "wdg_other"), "不是这次派发的")
+			assert.False(t, e.c.MayResume(e.ctx, target.ID, "", gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", "wdg_other"), "不是这次派发的")
 			d.goBack(e, sp, target.ID)
-			assert.True(t, e.c.MayResume(e.ctx, target.ID, gen))
+			assert.True(t, e.c.MayResume(e.ctx, target.ID, "", gen))
 		})
 	}
 }

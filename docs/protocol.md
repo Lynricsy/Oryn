@@ -1350,9 +1350,9 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - 自动化投递可带标签（`AutoMessage.Tag` / `CreateParams.Tag`；定时用运行 id `srn_…`，回报用登记代号 `rep_…`）。首条提示词的标签经持久化帧上的扩展键 `orynTag` 传递，客户端帧里的同名键一律剥掉（不能伪造）。命令 id 为 `oryn-<进程启动随机段>-<n>`，重启后重放的旧应答不会撞号。
 - `threads` 按命令 id 关联 `prompt_result`，对每次被受理的带标签投递恰好发一次 `Observer.TurnEnded(TurnEvent{ThreadID, Tag, Status, Local, Error, Text, HasText})`：`Status ∈ completed | aborted | error | unknown`；`Local` = omp 本地处理没开回合；`Text` = 该回合终态 `agent_end.messages` 里最后一条有文本的 assistant 消息（≤32000 字符，容下研究员按规格最长的报告）。结算来源：`prompt_result{id}`、`agentInvoked:false` 的同步应答、失败应答、steer 的下一个终态 `agent_end`、agent 退出（`error / agent_exited`；回合中途崩溃且没有自动续跑为 `error / agent_crashed`，自动续跑时标签随续跑的回合结算，见「Issue #9」）、断开重同步后已静止（`unknown`）、线程删除（`error / thread_deleted`）。`StateEvent.PromptError` 标出「error 只因 `prompt_result` 报错」。
 - **重启后恢复的投递**（没有标签关联）：`RecoveredOutcomeMatch(threadID, tag, match, since)` 从会话记录里找它所在回合的结局，回报与定时共用。只认落盘的记录：
-  - **哪条消息**：带标签的投递写给 agent 之前，按（线程，标签）在 `tagged_inputs` 记下写出时线程最后一条条目的 seq 与正文摘要；重启后取该 seq 之后正文相同的 user 条目，几次正文相同的投递按写出先后各认一条。升级之前写出的没有这份记录，退回 `match(正文)`（定时认头行里的计划时刻，回报认首行里的对话 id）且时间不早于 `since` 的 user 消息，恰有一条才算，有几条就分不清、按未确认处理。
-  - **回合到哪里为止**：不带 `steering` / `synthetic` 的 user 消息开始下一个回合（与 Core 的 `oryn-turn.ts` 同一组字段）。带 `steering` 的只在回合还没结束、中间没有换过进程（`session_exit` / `session_activation`）时并进来：Core 空闲时到达的插话也带这个字段，却是新回合。崩溃提示（`oryn-agent-crash`）之后的续跑消息接着同一个回合，取续跑后的结局。
-  - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。任何情况下都不带别的回合的正文与状态。
+  - **哪条消息**：带标签的投递写给 agent 之前，按（线程，标签）在 `tagged_inputs` 记下写出时线程最后一条条目的 seq 与正文摘要；重启后在该 seq 之后正文相同的 user 条目里找。确定没有执行的投递（没写进流、agent 拒收、排队时被移走或停止作废）记下原因（`failed`），直接按 `error` 给出结局，也不与别的投递争条目。会话条目里没有投递的标识，所以几次正文相同的投递只在位置能唯一确定归属时才认，确定不了按未确认处理，不按写出先后分。升级之前写出的没有这份记录，退回 `match(正文)`（定时认头行里的计划时刻，回报认首行里的对话 id）且时间不早于 `since` 的 user 消息，恰有一条才算，有几条就分不清、按未确认处理。
+  - **回合到哪里为止**：不带 `steering` / `synthetic` 的 user 消息，以及主人运行的技能（`attribution: "user"` 的 `custom_message`，没有 user 条目；插进回合里的带 `details.steering`）开始下一个回合，与 Core 的 `oryn-turn.ts` 同一组字段。带 `steering` 的只在回合还没结束、中间没有换过进程（`session_exit` / `session_activation`）时并进来：Core 空闲时到达的插话也带这个字段，却是新回合。崩溃提示（`oryn-agent-crash`）之后的续跑消息接着同一个回合，取续跑后的结局。
+  - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
 **协调回报**。登记按（线程，回报对象）各一份（迁移 `0177`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
@@ -4485,6 +4485,8 @@ access_tokens:
 
 - 终态回报先写 `sent_at` 并清 `next_at`（等应答期间不被周期重投捡起），再带 `ack` 投递；`ack(nil)` 才按代号消费登记。同步错误或 `ack(err)` → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`、清 `sent_at`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。
 - 有 `sent_at` 或 `next_at` 的登记不再由状态事件处理；`coord.Run` 启动时与每分钟 `retryReports` 取 `next_at ≤ now` 或 `sent_at < 本进程启动时间` 的登记，按 `RecoveredOutcomeMatch` 从会话记录重取终态（与首次正文一致），没有定论的按未确认回报。
+- **不重复**：终态回报以登记代号为 `AutoMessage.Key` 投递，落在收件对话的发送队列（`thread_sends`，主键为对话与键）里。重投前先看那一行：已送达的只消费登记；还没有结果的等它（没写出的由发送队列续投，写出了的按会话记录核对）；确定没送达的才用同一个代号再投。所以对方已收下、登记还没消费时重启不会收到第二份，写给对方的途中重启也不会因为先落了库而漏掉。登记还在时那一行不清理。对方已经读到、处理它的回合却被重启打断的，不会再送一次。
+- **续投前的范围**：派发的消息与回报都随发送记录存下另一方（`thread_sends.peer`），控制面重启后写给 agent 之前按双方现在的归属重新核对；登记已被替换、派发它的对话已删除时也一样。
 - 首行加登记代号 `(rep_…)`。
 
 ### 线程内定时的重投

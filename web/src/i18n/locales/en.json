@@ -8608,6 +8608,7 @@
 		},
 		"runError": {
 			"gate": "Gate: nothing to do",
+			"outcomeUnknown": "Result unconfirmed: the turn this run was in was cut off and left no record of how it ended, so it cannot be counted as done. Open its thread to see how far it got; the next run is not affected.",
 			"githubAgentRequired": "GitHub Agent account unavailable: webhook-triggered runs use only the Agent account and never fall back to yours. Connect the Agent account and try again."
 		},
 		"trigger": {

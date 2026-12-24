@@ -9,10 +9,49 @@ import (
 	"context"
 )
 
+const editTaggedInput = `-- name: EditTaggedInput :exec
+UPDATE tagged_inputs SET sha = ?1 WHERE thread_id = ?2 AND tag = ?3
+`
+
+type EditTaggedInputParams struct {
+	Sha      string `json:"sha"`
+	ThreadID string `json:"threadId"`
+	Tag      string `json:"tag"`
+}
+
+// The owner edited it while it waited in the agent's queue.
+func (q *Queries) EditTaggedInput(ctx context.Context, arg EditTaggedInputParams) error {
+	_, err := q.db.ExecContext(ctx, editTaggedInput, arg.Sha, arg.ThreadID, arg.Tag)
+	return err
+}
+
+const failTaggedInput = `-- name: FailTaggedInput :exec
+UPDATE tagged_inputs SET failed = ?1 WHERE thread_id = ?2 AND tag = ?3 AND sha = ?4
+`
+
+type FailTaggedInputParams struct {
+	Failed   *string `json:"failed"`
+	ThreadID string  `json:"threadId"`
+	Tag      string  `json:"tag"`
+	Sha      string  `json:"sha"`
+}
+
+// It certainly never ran. sha guards against the auto-resume, whose text differs from the delivery it carries on.
+func (q *Queries) FailTaggedInput(ctx context.Context, arg FailTaggedInputParams) error {
+	_, err := q.db.ExecContext(ctx, failTaggedInput,
+		arg.Failed,
+		arg.ThreadID,
+		arg.Tag,
+		arg.Sha,
+	)
+	return err
+}
+
 const insertTaggedInput = `-- name: InsertTaggedInput :exec
 
 INSERT INTO tagged_inputs (thread_id, tag, anchor, sha, written_at) VALUES (?1, ?2, ?3, ?4, ?5)
-ON CONFLICT (thread_id, tag) DO NOTHING
+ON CONFLICT (thread_id, tag) DO UPDATE SET anchor = excluded.anchor, sha = excluded.sha, written_at = excluded.written_at, failed = NULL
+WHERE tagged_inputs.failed IS NOT NULL
 `
 
 type InsertTaggedInputParams struct {
@@ -25,6 +64,7 @@ type InsertTaggedInputParams struct {
 
 // Tagged deliveries as they were written to the agent: which transcript message is this delivery's.
 // The first write counts: a rewrite of the same delivery, or the auto-resume that carries on its tag, keeps that row.
+// A delivery that never ran may be delivered again under its tag.
 func (q *Queries) InsertTaggedInput(ctx context.Context, arg InsertTaggedInputParams) error {
 	_, err := q.db.ExecContext(ctx, insertTaggedInput,
 		arg.ThreadID,
@@ -37,8 +77,8 @@ func (q *Queries) InsertTaggedInput(ctx context.Context, arg InsertTaggedInputPa
 }
 
 const listTaggedInputs = `-- name: ListTaggedInputs :many
-SELECT i.id, i.thread_id, i.tag, i.anchor, i.sha, i.written_at FROM tagged_inputs AS t JOIN tagged_inputs AS i ON i.thread_id = t.thread_id AND i.sha = t.sha
-WHERE t.thread_id = ?1 AND t.tag = ?2 ORDER BY i.id
+SELECT i.thread_id, i.tag, i.anchor, i.sha, i.written_at, i.failed FROM tagged_inputs AS t JOIN tagged_inputs AS i ON i.thread_id = t.thread_id AND i.sha = t.sha
+WHERE t.thread_id = ?1 AND t.tag = ?2 AND (i.tag = t.tag OR i.failed IS NULL) ORDER BY i.anchor, i.tag
 `
 
 type ListTaggedInputsParams struct {
@@ -46,7 +86,7 @@ type ListTaggedInputsParams struct {
 	Tag      string `json:"tag"`
 }
 
-// The deliveries whose text equals this one's, in the order they were written (this one included).
+// This delivery and the others with the same text that may have run.
 func (q *Queries) ListTaggedInputs(ctx context.Context, arg ListTaggedInputsParams) ([]TaggedInput, error) {
 	rows, err := q.db.QueryContext(ctx, listTaggedInputs, arg.ThreadID, arg.Tag)
 	if err != nil {
@@ -57,12 +97,12 @@ func (q *Queries) ListTaggedInputs(ctx context.Context, arg ListTaggedInputsPara
 	for rows.Next() {
 		var i TaggedInput
 		if err := rows.Scan(
-			&i.ID,
 			&i.ThreadID,
 			&i.Tag,
 			&i.Anchor,
 			&i.Sha,
 			&i.WrittenAt,
+			&i.Failed,
 		); err != nil {
 			return nil, err
 		}

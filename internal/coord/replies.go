@@ -96,7 +96,7 @@ func (s *Service) replyToConversation(ctx context.Context, c, to db.Thread, mess
 	}
 	if !covered {
 		s.repMu.Lock()
-		_, err := s.tellOutOfScope(ctx, to.ID, c.ID, "", false, nil)
+		_, err := s.tellOutOfScope(ctx, to.ID, c.ID, "", "", false, nil)
 		s.repMu.Unlock()
 		if err != nil {
 			return asCtlErr(err)

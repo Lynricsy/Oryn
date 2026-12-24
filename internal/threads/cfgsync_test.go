@@ -387,7 +387,7 @@ func TestOmfgNotUserInitiated(t *testing.T) {
 
 	// 自动化投递
 	r := make(replies, 1)
-	_, err := f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"omfg","text":"x"}`), r.fn(), originAuto, "")
+	_, err := f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"omfg","text":"x"}`), r.fn(), originAuto, autoInfo{})
 	require.NoError(t, err)
 	cmd := sent(a)[0]
 	choose(t, f, th, a, "u1", globalLabel)
@@ -524,7 +524,7 @@ func TestOmfgSingleInFlight(t *testing.T) {
 	assert.Equal(t, CodeOmfgInProgress, te.Code)
 	assert.Empty(t, sent(a), "被拒的 omfg 不写进 agent 流")
 	// 自动化投递同样受限
-	_, err = f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"omfg","text":"auto"}`), noReply, originAuto, "")
+	_, err = f.s.command(f.ctx, th.id, json.RawMessage(`{"type":"omfg","text":"auto"}`), noReply, originAuto, autoInfo{})
 	require.ErrorAs(t, err, &te)
 	assert.Equal(t, CodeOmfgInProgress, te.Code)
 

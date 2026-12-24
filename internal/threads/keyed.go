@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sync"
 )
 
@@ -164,6 +165,16 @@ func (k *keyedCmds) drop(key string) {
 		if !e.accepted {
 			close(e.settled)
 		}
+	}
+}
+
+// forget 去掉已结束的 key 的应答：同一个 key 之后按新命令下发。
+func (k *keyedCmds) forget(key string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.entries[key]; e != nil && e.done {
+		delete(k.entries, key)
+		k.order = slices.DeleteFunc(k.order, func(o string) bool { return o == key })
 	}
 }
 

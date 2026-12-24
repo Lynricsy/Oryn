@@ -241,6 +241,9 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 	regs, err := s.st.Q.ListThreadReports(ctx, id)
 	if err != nil {
 		slog.Warn("coord: 读取回报登记失败", "thread", id, "err", err)
+		if ev.turn != nil {
+			s.disarm(ev.turn.Tag) // 这个终态不会再来一次：改从会话记录里找
+		}
 		return
 	}
 	waiting := false
@@ -290,7 +293,11 @@ func (s *Service) handleRegistration(ctx context.Context, ev repEvent, r db.Thre
 			s.deliverReport(ctx, r, threads.StateAwaitingInput, reportBody{Outcome: outcomeNeedsInput, Question: q}, false)
 		case st.State == threads.StateError && !st.PromptError:
 			if !tagged { // 出错的可能是后面的回合
-				if out, ok := s.recovered(ctx, r); ok {
+				out, ok, err := s.recovered(ctx, r)
+				if err != nil {
+					return true
+				}
+				if ok {
 					s.finalFromTurn(ctx, r, out)
 					return false
 				}
@@ -346,27 +353,37 @@ func (s *Service) takeDropped(ctx context.Context, reportTo string) int64 {
 	return n
 }
 
-// recovered 从会话记录里找登记的那次投递的终态（补充契约 C1.6）；ok 为假时还没有定论，out 是一直没有新条目时该给出的结局。
-func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (out threads.TurnEvent, ok bool) {
-	out, ok, err := s.th.RecoveredOutcomeMatch(ctx, r.ThreadID, r.Gen, sentBy(r.ReportTo), r.RequestedAt)
+// recovered 从会话记录里找登记的那次投递的终态（补充契约 C1.6）；ok 为假时还没有定论，out 是一直没有新条目时该给出的结局。err 不为空表示
+// 没查成：什么也没说明，登记要留着以后再查，不能当作没有结束记录。
+func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (out threads.TurnEvent, ok bool, err error) {
+	out, ok, err = s.th.RecoveredOutcomeMatch(ctx, r.ThreadID, r.Gen, sentBy(r.ReportTo), r.RequestedAt)
 	if err != nil {
-		slog.Warn("coord: 查找回合终态失败", "thread", r.ThreadID, "err", err)
-		return threads.TurnEvent{Status: threads.TurnUnknown}, false
+		slog.Warn("coord: 查找回合终态失败，稍后再查", "thread", r.ThreadID, "err", err)
 	}
-	return out, ok
+	return out, ok, err
+}
+
+// disarm 让登记不再等 TurnEnded，改从会话记录里找结局（EntriesAppended 与 settleRestedReports）。
+func (s *Service) disarm(gen string) {
+	s.mu.Lock()
+	delete(s.armed, gen)
+	s.mu.Unlock()
 }
 
 // settleTurn 处理登记的那次投递的 TurnEnded。没看到回合怎么结束的（与 agent 重新同步过）改从会话记录里找，返回是否还要等条目入库；
 // 结束了但没看到正文的，正文也只取会话记录里它自己的。
 func (s *Service) settleTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) (waiting bool) {
 	if ev.Status == threads.TurnUnknown {
-		s.mu.Lock()
-		delete(s.armed, r.Gen)
-		s.mu.Unlock()
+		s.disarm(r.Gen)
 		return s.recheckUntagged(ctx, r)
 	}
 	if !ev.HasText && !ev.Local {
-		if out, ok := s.recovered(ctx, r); ok {
+		out, ok, err := s.recovered(ctx, r)
+		if err != nil {
+			s.disarm(r.Gen)
+			return true
+		}
+		if ok {
 			ev.Text = out.Text
 		}
 	}
@@ -404,13 +421,14 @@ func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
 	if settled, err := s.th.TurnSettled(ctx, r.ThreadID); err != nil || !settled {
 		return
 	}
-	out, _ := s.recovered(ctx, cur)
-	s.finalFromTurn(ctx, cur, out)
+	if out, _, err := s.recovered(ctx, cur); err == nil {
+		s.finalFromTurn(ctx, cur, out)
+	}
 }
 
 // recheckUntagged 对非 tagged 登记查一次转录：有终态则回报并消费，否则保留登记、返回 true（等条目入库后再查，C1.7）。
 func (s *Service) recheckUntagged(ctx context.Context, r db.ThreadReport) (waiting bool) {
-	out, ok := s.recovered(ctx, r)
+	out, ok, _ := s.recovered(ctx, r)
 	if ok {
 		s.finalFromTurn(ctx, r, out)
 	}
@@ -447,13 +465,22 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		s.consume(ctx, r.ThreadID, r.Gen)
 	}
 	to, err := s.st.Q.GetThread(ctx, r.ReportTo)
-	if err != nil || to.ArchivedAt != nil {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && to.ArchivedAt != nil {
 		drop("report target archived or gone")
 		return
 	}
-	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
+	var t db.Thread
+	if err == nil {
+		if t, err = s.st.Q.GetThread(ctx, r.ThreadID); errors.Is(err, sql.ErrNoRows) {
+			drop("thread gone")
+			return
+		}
+	}
 	if err != nil {
-		drop("thread gone")
+		slog.Warn("coord: 读取回报的线程失败", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
+		if final {
+			s.deferReport(ctx, r, err)
+		}
 		return
 	}
 	// 先判断范围，再取正文与脱敏：线程可能在登记之后离开了 Space
@@ -520,7 +547,11 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		}
 	}
 	// 回报以 steer 送达：回报对象正在工作时插进当前回合，不排到它整个回合之后
-	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
+	m := threads.AutoMessage{Text: text, Steer: true}
+	if final {
+		m.Key, m.Peer = r.Gen, r.ThreadID
+	}
+	if _, err := s.autoDeliverFn(ctx, r.ReportTo, m, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
 		if final {
 			if dropped > 0 {
@@ -624,7 +655,8 @@ func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause erro
 	}
 }
 
-// retryReports 重投到期的终态回报（Run 启动时与每分钟）：退避已到的，以及重启前已投出、没等到应答的。正文从会话记录
+// retryReports 重投到期的终态回报（Run 启动时与每分钟）：退避已到的，以及重启前已投出、没等到应答的。发送队列按登记的代号去重
+// （AutoMessage.Key）：回报对象已收下的只消费登记，还没有结果的等它，确定没送达的才再投。正文从会话记录
 // 重取（与首次相同）；没有定论的按「未确认」回报，不拿线程现在的状态与最后一条回复代替。
 func (s *Service) retryReports(ctx context.Context) {
 	now := s.nowMs()
@@ -646,10 +678,21 @@ func (s *Service) retryReports(ctx context.Context) {
 func (s *Service) redeliverReport(ctx context.Context, r db.ThreadReport) {
 	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
 	if err != nil {
-		return // 已消费或已被新登记替换
+		return // 已消费或已被新登记替换；读不出来的下次再说
 	}
-	out, _ := s.recovered(ctx, cur)
-	s.finalFromTurn(ctx, cur, out)
+	switch arrived, err := s.th.SendArrived(ctx, cur.ReportTo, cur.Gen); {
+	case err != nil:
+		slog.Warn("coord: 核对回报有没有送达失败，稍后再查", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
+		return
+	case arrived == threads.SendYes:
+		s.consume(ctx, cur.ThreadID, cur.Gen)
+		return
+	case arrived == threads.SendPending:
+		return // 由发送队列续投或核对会话记录，有了结果再说
+	}
+	if out, _, err := s.recovered(ctx, cur); err == nil {
+		s.finalFromTurn(ctx, cur, out)
+	}
 }
 
 // linkedItems 是链接了线程的事项编号（M49）；读库失败时为空。

@@ -53,6 +53,24 @@ func (q *Queries) CountWaitingTaggedSends(ctx context.Context, arg CountWaitingT
 	return count, err
 }
 
+const deleteReturnedThreadSend = `-- name: DeleteReturnedThreadSend :execrows
+DELETE FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND state = 'returned'
+`
+
+type DeleteReturnedThreadSendParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// Not delivered last time: its sender delivers it again under the same key.
+func (q *Queries) DeleteReturnedThreadSend(ctx context.Context, arg DeleteReturnedThreadSendParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReturnedThreadSend, arg.ThreadID, arg.Key)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteThreadSend = `-- name: DeleteThreadSend :exec
 DELETE FROM thread_sends WHERE thread_id = ?1 AND key = ?2
 `
@@ -105,7 +123,7 @@ func (q *Queries) ExpireThreadSend(ctx context.Context, arg ExpireThreadSendPara
 }
 
 const getOpenThreadSend = `-- name: GetOpenThreadSend :one
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, peer FROM thread_sends WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
 `
 
 type GetOpenThreadSendParams struct {
@@ -134,14 +152,15 @@ func (q *Queries) GetOpenThreadSend(ctx context.Context, arg GetOpenThreadSendPa
 		&i.Stopped,
 		&i.Anchor,
 		&i.Sha,
+		&i.Peer,
 	)
 	return i, err
 }
 
 const insertThreadSend = `-- name: InsertThreadSend :exec
-INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, created_at)
+INSERT INTO thread_sends (thread_id, key, rev, seq, state, frame, attachments, origin, source, tag, peer, created_at)
 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = ?1),
-    ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+    ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
 `
 
 type InsertThreadSendParams struct {
@@ -154,6 +173,7 @@ type InsertThreadSendParams struct {
 	Origin      int64  `json:"origin"`
 	Source      int64  `json:"source"`
 	Tag         string `json:"tag"`
+	Peer        string `json:"peer"`
 	CreatedAt   int64  `json:"createdAt"`
 }
 
@@ -168,13 +188,14 @@ func (q *Queries) InsertThreadSend(ctx context.Context, arg InsertThreadSendPara
 		arg.Origin,
 		arg.Source,
 		arg.Tag,
+		arg.Peer,
 		arg.CreatedAt,
 	)
 	return err
 }
 
 const listOpenThreadSends = `-- name: ListOpenThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, peer FROM thread_sends WHERE thread_id = ?1 AND frame IS NOT NULL ORDER BY seq
 `
 
 // Messages whose text is still kept: not known to have reached the agent. In acceptance order.
@@ -205,6 +226,7 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
+			&i.Peer,
 		); err != nil {
 			return nil, err
 		}
@@ -258,7 +280,7 @@ func (q *Queries) ListReadAnswers(ctx context.Context, arg ListReadAnswersParams
 }
 
 const listThreadSends = `-- name: ListThreadSends :many
-SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
+SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha, peer FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
 
 type ListThreadSendsParams struct {
@@ -294,6 +316,7 @@ func (q *Queries) ListThreadSends(ctx context.Context, arg ListThreadSendsParams
 			&i.Stopped,
 			&i.Anchor,
 			&i.Sha,
+			&i.Peer,
 		); err != nil {
 			return nil, err
 		}
@@ -398,7 +421,8 @@ func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwne
 }
 
 const pruneThreadSends = `-- name: PruneThreadSends :exec
-DELETE FROM thread_sends WHERE thread_id = ?1 AND created_at < ?2 AND frame IS NULL AND state <> 'held'
+DELETE FROM thread_sends WHERE thread_sends.thread_id = ?1 AND created_at < ?2 AND frame IS NULL AND state <> 'held'
+  AND key NOT IN (SELECT r.gen FROM thread_reports AS r WHERE r.report_to = ?1)
 `
 
 type PruneThreadSendsParams struct {
@@ -406,6 +430,7 @@ type PruneThreadSendsParams struct {
 	Before   int64  `json:"before"`
 }
 
+// A thread report is kept until its registration is settled: the key is what keeps it from being delivered twice.
 func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsParams) error {
 	_, err := q.db.ExecContext(ctx, pruneThreadSends, arg.ThreadID, arg.Before)
 	return err

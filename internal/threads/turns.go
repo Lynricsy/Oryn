@@ -115,6 +115,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 	switch p.cmdType {
 	case "prompt", "abort_and_prompt":
 		if !r.Success {
+			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
 			s.failTagged(t.id, p, env.ErrorText())
 			return
 		}
@@ -139,6 +140,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 			return
 		}
 		if !r.Success {
+			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
 			s.failTagged(t.id, p, env.ErrorText())
 			return
 		}

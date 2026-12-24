@@ -167,7 +167,9 @@ const (
 	agentCronSamples = 7
 	// recoverSettleTimeout 是恢复运行从第一次「线程已静止但转录里还推断不出终态」起等可验证终态的上限，
 	// 超时记 outcome_unknown（不计连续失败；补充契约 C1.6）。
-	recoverSettleTimeout  = 10 * time.Minute
+	recoverSettleTimeout = 10 * time.Minute
+	// recoverRetryDelay 是到了 recoverSettleTimeout 却没查成会话记录时，隔多久再查。
+	recoverRetryDelay     = time.Minute
 	keepRuns              = 200
 	defaultDeliverTimeout = 10 * time.Minute
 	defaultMaxFailures    = 3

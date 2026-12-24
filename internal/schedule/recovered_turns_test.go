@@ -122,6 +122,43 @@ func TestRecoveredRunInterrupted(t *testing.T) {
 	r.ended(id, runFailed, "outcome_unknown")
 }
 
+// 之后是主人运行的技能，成功或失败：同样不取它的结果。
+func TestRecoveredRunInterruptedBySkill(t *testing.T) {
+	for state, reply := range map[string]tt.Step{
+		threads.StateIdle:  tt.Reply("B-TEXT", "stop", ""),
+		threads.StateError: tt.Reply("B-TEXT", "error", "B-ERR"),
+	} {
+		r := newRecoveredRuns(t)
+		th := r.thread()
+		id, text := r.wrote(r.putThread(th, Input{Kind: KindEvery, Every: "1h", Prompt: "check"}).ID, th, "n")
+		r.restart()
+		r.happens(th, state, tt.User(text), tt.Reply("A-PART", "toolUse", ""), tt.Skill(false), reply)
+		r.ended(id, runFailed, "outcome_unknown")
+	}
+}
+
+// 到了兜底时限却读库失败：不当作没有结束记录，过一会儿再查，按真正的结局结算。
+func TestRecoveredRunLookupFails(t *testing.T) {
+	r := newRecoveredRuns(t)
+	th := r.thread()
+	id, text := r.wrote(r.putThread(th, Input{Kind: KindEvery, Every: "1h", Prompt: "check"}).ID, th, "n")
+	r.restart()
+	timeout := func(d time.Duration) {
+		t.Helper()
+		require.Equal(t, 1, r.timers.Fire(d))
+		r.s.loopMu.Lock()
+		r.s.processEvents(r.ctx)
+		r.s.loopMu.Unlock()
+	}
+	r.exec(`ALTER TABLE tagged_inputs RENAME TO tagged_inputs_gone`)
+	r.happens(th, threads.StateIdle, tt.User(text), tt.Reply("A-FINAL", "stop", ""))
+	timeout(recoverSettleTimeout)
+	assert.Equal(t, runRunning, r.run(id).Status)
+	r.exec(`ALTER TABLE tagged_inputs_gone RENAME TO tagged_inputs`)
+	timeout(recoverRetryDelay)
+	r.ended(id, runCompleted, "")
+}
+
 // 回合中有主人插话、或崩溃后被自动续跑接上：仍是这次运行的，取最终结果。
 func TestRecoveredRunSameTurn(t *testing.T) {
 	part := tt.Reply("A-PART", "toolUse", "")

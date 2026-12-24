@@ -388,8 +388,12 @@ const RUN_REASON = new Map<string, "schedule.runError.gate">([
 ]);
 
 /** 有专门文案的失败（固定码）：标红显示人话，不显示码本身。同上用 Map。 */
-const RUN_FAILURE = new Map<string, "schedule.runError.githubAgentRequired">([
+const RUN_FAILURE = new Map<
+	string,
+	"schedule.runError.githubAgentRequired" | "schedule.runError.outcomeUnknown"
+>([
 	["github_agent_required", "schedule.runError.githubAgentRequired"],
+	["outcome_unknown", "schedule.runError.outcomeUnknown"],
 ]);
 
 function RunRow({

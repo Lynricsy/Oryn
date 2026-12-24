@@ -850,11 +850,7 @@ func (s *Service) tryRecovered(ctx context.Context, run db.ScheduleRun, rr *reco
 	if !first {
 		return
 	}
-	runID := run.ID
-	stop := s.cfg.AfterFunc(recoverSettleTimeout, func() { s.enqueue(event{kind: evSettleTimeout, runID: runID}) })
-	s.mu.Lock()
-	rr.stop = stop
-	s.mu.Unlock()
+	s.settleLater(rr, run.ID, recoverSettleTimeout)
 }
 
 // onRecheck 在恢复运行所在线程有新条目入库后，重查该线程上每个等可验证终态的恢复运行（补充契约 C1.7）。
@@ -867,12 +863,11 @@ func (s *Service) onRecheck(ctx context.Context, threadID string) {
 			continue
 		}
 		run, err := s.st.Q.GetScheduleRun(ctx, runID)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			s.dropOpen(threadID, runID)
 			s.forgetRun(runID)
-			continue
 		}
-		if run.Status != runRunning && run.Status != runNeedsInput {
+		if err != nil || run.Status != runRunning && run.Status != runNeedsInput {
 			continue
 		}
 		s.tryRecovered(ctx, run, rr)
@@ -888,20 +883,35 @@ func (s *Service) onSettleTimeout(ctx context.Context, runID string) {
 		return
 	}
 	run, err := s.st.Q.GetScheduleRun(ctx, runID)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		s.dropOpen(rr.threadID, runID)
 		s.forgetRun(runID)
 		return
 	}
-	if run.Status != runRunning && run.Status != runNeedsInput {
+	if err == nil && run.Status != runRunning && run.Status != runNeedsInput {
 		return
 	}
-	ev, _, err := s.th.RecoveredOutcomeMatch(ctx, rr.threadID, run.ID, rr.match, rr.since)
-	if err != nil {
-		slog.Warn("schedule: 查找恢复运行的终态失败", "run", run.ID, "err", err)
-		ev = threads.TurnEvent{Status: threads.TurnUnknown}
+	var ev threads.TurnEvent
+	if err == nil {
+		ev, _, err = s.th.RecoveredOutcomeMatch(ctx, rr.threadID, run.ID, rr.match, rr.since)
 	}
-	s.settle(ctx, run, rr.threadID, ev)
+	switch {
+	case err == nil:
+		s.settle(ctx, run, rr.threadID, ev)
+	case errors.Is(err, threads.ErrNotFound):
+		s.settle(ctx, run, rr.threadID, threads.TurnEvent{Status: threads.TurnUnknown})
+	default: // 没查成不说明那个回合怎么了：过一会儿再查，不当作没有结束记录
+		slog.Warn("schedule: 查找恢复运行的终态失败，稍后再查", "run", runID, "err", err)
+		s.settleLater(rr, runID, recoverRetryDelay)
+	}
+}
+
+// settleLater 在 d 之后对恢复运行做一次 onSettleTimeout。
+func (s *Service) settleLater(rr *recoveredRun, runID string, d time.Duration) {
+	stop := s.cfg.AfterFunc(d, func() { s.enqueue(event{kind: evSettleTimeout, runID: runID}) })
+	s.mu.Lock()
+	rr.stop = stop
+	s.mu.Unlock()
 }
 
 func (s *Service) dropOpen(threadID, runID string) {

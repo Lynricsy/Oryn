@@ -599,7 +599,7 @@ type gateCoordinator struct {
 	allow bool
 }
 
-func (g gateCoordinator) MayResume(context.Context, string, string) bool { return g.allow }
+func (g gateCoordinator) MayResume(context.Context, string, string, string) bool { return g.allow }
 
 // 协调者派发的消息：重启后续投并照常结算；送不到（发起方没有权限了、无法确认）时按失败结算，协调者不会一直等。
 // 自己等应答的发起方（收件箱、定时、GitHub）重启后会自己重投，这里不再存一份。
