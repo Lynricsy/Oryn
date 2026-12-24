@@ -7,27 +7,6 @@
       "rounds": 1,
       "web": true,
       "minutes": 90
-    },
-    {
-      "name": "r4-try-b",
-      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-b.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
-    },
-    {
-      "name": "r4-try-c",
-      "run": "NO463=1 ONCE=1 bash $HEAVY/round4/ci.sh plan-try-c.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
-    },
-    {
-      "name": "r4-try-counter",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-counter.txt",
-      "rounds": 1,
-      "web": true,
-      "minutes": 90
     }
   ]
 }
