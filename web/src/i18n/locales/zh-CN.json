@@ -1874,7 +1874,13 @@
 		},
 		"lostKept_one": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
 		"lostKept_other": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
-		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。"
+		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。",
+		"missing_one": "{{count}} 个找不到内容",
+		"missing_other": "{{count}} 个找不到内容",
+		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
+		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
+		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。",
+		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。"
 	},
 	"configCopies": {
 		"title": "这台 orb 里改过的配置已留底",
@@ -3277,6 +3283,11 @@
 		"noSchedules": "这个项目还没有定时任务。"
 	},
 	"secrets": {
+		"sentToOrb": {
+			"no_address": "这个服务没有填接口地址，它的密钥会直接放进 orb，里面的 agent 能读到。在 models.yml 里填上 baseUrl 后，密钥只留在 Oryn。",
+			"search": "这把密钥会直接放进 orb，里面的 agent 能读到。这个服务的搜索地址固定在 agent 里，填 baseUrl 没有用，还会让搜索失败。",
+			"signed": "这把密钥会直接放进 orb，里面的 agent 能读到：agent 要用它签名或换取令牌，目前没有别的办法。"
+		},
 		"deleteConfirm": "删除密钥 {{name}}？",
 		"empty": "还没有密钥。",
 		"envNameHint": "env 模式的名称须为合法环境变量名（A-Z、0-9、_）",

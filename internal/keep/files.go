@@ -180,9 +180,9 @@ func (s *Service) changed(ctx context.Context, threadID string) {
 // change 是一个文件待提交的改动。
 type change struct {
 	row  db.UpsertKeptFileParams
-	keep bool // 沿用已有的块（只差修改时间，或在末尾接上 blob）
-	blob blob // id 为空 = 没有新内容
-	from *db.KeptFile
+	keep *db.KeptFile // 沿用它已有的块（只差修改时间，或在末尾接上 blob）
+	blob blob         // id 为空 = 没有新内容
+	from *db.KeptFile // 与这份留存内容相同，共用它的块
 	gone bool
 }
 
@@ -225,6 +225,10 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 	for _, r := range rows {
 		have[r.Path] = r
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return err
+	}
 	var pending []change
 	var size int64
 	wrote := false
@@ -245,11 +249,11 @@ func (s *Service) syncFiles(ctx context.Context, threadID string) error {
 	for _, f := range list.Files {
 		old, ok := have[f.Path]
 		delete(have, f.Path)
-		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs {
+		if ok && old.Size == f.Size && old.MtimeMs == f.MtimeMs && !missing[f.Path] {
 			continue
 		}
 		var prev *db.KeptFile
-		if ok {
+		if ok && !missing[f.Path] { // 内容不在了的，整份重新取
 			prev = &old
 		}
 		c, err := s.fetch(ctx, orbID, threadID, f, prev)
@@ -312,7 +316,7 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 	// 清单里的修改时间早于这次读取：列出之后又写过的，下一轮按大小或时间不同再取
 	c := change{row: db.UpsertKeptFileParams{ThreadID: threadID, Path: f.Path, Size: size, MtimeMs: f.MtimeMs, Sha256: sum, UpdatedAt: s.cfg.Now().UnixMilli()}}
 	if old != nil && old.Size == size && old.Sha256 == sum {
-		c.keep, c.row.UpdatedAt = true, old.UpdatedAt
+		c.keep, c.row.UpdatedAt = old, old.UpdatedAt
 		return c, nil
 	}
 	if size == from {
@@ -321,15 +325,20 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 	if from == 0 {
 		same, err := s.st.Reader().FindKeptFile(ctx, db.FindKeptFileParams{Sha256: sum, Size: size})
 		if err == nil {
-			c.from = &same
-			return c, nil
+			var lost map[string]bool
+			if lost, err = s.missing(ctx, same.ThreadID); err == nil && !lost[same.Path] {
+				c.from = &same
+				return c, nil
+			}
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return change{}, err
 		}
 	}
 	h := sha256.New()
-	c.keep = from > 0
+	if from > 0 {
+		c.keep = old
+	}
 	c.blob, err = s.blobs.put(io.TeeReader(resp.Body, h))
 	if err == nil && (c.blob.size != size-from || hex.EncodeToString(h.Sum(nil)) != resp.Header.Get(orbs.KeepPartSumHeader)) {
 		err = errors.New("changed while it was read")
@@ -356,26 +365,53 @@ func (s *Service) room(n int64) error {
 	return nil
 }
 
+// errMoved 表示取文件与提交之间，要共用或接续的那份留存变了：这一轮不提交，下一轮重新取。
+var errMoved = errors.New("kept copy changed before it was saved")
+
+// commit 在一个事务里提交一批改动。同一批里一个文件的旧内容可能正是另一个的新内容（互换、改名），而块在失去最后一个引用时就
+// 被删掉：先按提交前的样子核对并记下要共用的块，再全部接上新的，最后才去掉旧的。
 func (s *Service) commit(ctx context.Context, list []change) error {
 	return s.st.Tx(ctx, func(q *db.Queries) error {
-		for _, c := range list {
-			id, p := c.row.ThreadID, c.row.Path
-			if c.gone {
-				if err := q.DeleteKeptFile(ctx, db.DeleteKeptFileParams{ThreadID: id, Path: p}); err != nil {
+		same := func(f *db.KeptFile) error {
+			now, err := q.GetKeptFile(ctx, db.GetKeptFileParams{ThreadID: f.ThreadID, Path: f.Path})
+			if errors.Is(err, sql.ErrNoRows) || err == nil && (now.Sha256 != f.Sha256 || now.Size != f.Size) {
+				return errMoved
+			}
+			return err
+		}
+		shared := make([][]db.ListKeptFilePartsRow, len(list))
+		first := make([]int64, len(list)) // 新的块从第几段接起
+		for i, c := range list {
+			var err error
+			if c.keep != nil {
+				if err = same(c.keep); err != nil {
 					return err
 				}
+			}
+			if c.from != nil {
+				if err = same(c.from); err != nil {
+					return err
+				}
+				if shared[i], err = q.ListKeptFileParts(ctx, db.ListKeptFilePartsParams{ThreadID: c.from.ThreadID, Path: c.from.Path}); err != nil {
+					return err
+				}
+			}
+			if first[i], err = q.NextKeptFilePart(ctx, db.NextKeptFilePartParams{ThreadID: c.row.ThreadID, Path: c.row.Path}); err != nil {
+				return err
+			}
+		}
+		for i, c := range list {
+			if c.gone {
 				continue
 			}
 			if err := q.UpsertKeptFile(ctx, c.row); err != nil {
 				return err
 			}
-			if !c.keep {
-				if err := q.DeleteKeptFileParts(ctx, db.DeleteKeptFilePartsParams{ThreadID: id, Path: p}); err != nil {
-					return err
-				}
+			add := func(blobID string) error {
+				return q.AppendKeptFilePart(ctx, db.AppendKeptFilePartParams{ThreadID: c.row.ThreadID, Path: c.row.Path, BlobID: blobID})
 			}
-			if c.from != nil {
-				if err := q.LinkKeptFileParts(ctx, db.LinkKeptFilePartsParams{ToThread: id, ToPath: p, FromThread: c.from.ThreadID, FromPath: c.from.Path}); err != nil {
+			for _, p := range shared[i] {
+				if err := add(p.ID); err != nil {
 					return err
 				}
 			}
@@ -383,9 +419,21 @@ func (s *Service) commit(ctx context.Context, list []change) error {
 				if err := c.blob.insert(ctx, q); err != nil {
 					return err
 				}
-				if err := q.AppendKeptFilePart(ctx, db.AppendKeptFilePartParams{ThreadID: id, Path: p, BlobID: c.blob.id}); err != nil {
+				if err := add(c.blob.id); err != nil {
 					return err
 				}
+			}
+		}
+		for i, c := range list {
+			var err error
+			switch {
+			case c.gone:
+				err = q.DeleteKeptFile(ctx, db.DeleteKeptFileParams{ThreadID: c.row.ThreadID, Path: c.row.Path})
+			case c.keep == nil:
+				err = q.DeleteKeptFilePartsBefore(ctx, db.DeleteKeptFilePartsBeforeParams{ThreadID: c.row.ThreadID, Path: c.row.Path, Before: first[i]})
+			}
+			if err != nil {
+				return err
 			}
 		}
 		return nil
@@ -401,8 +449,37 @@ func (s *Service) Open(ctx context.Context, threadID, path string) (db.KeptFile,
 	if err != nil {
 		return f, nil, err
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return f, nil, err
+	}
+	if missing[path] {
+		return f, nil, ErrMissing
+	}
 	r, err := s.read(ctx, f)
 	return f, r, err
+}
+
+// missing 列出线程里登记还在、内容文件却不在了的留存。
+func (s *Service) missing(ctx context.Context, threadID string) (map[string]bool, error) {
+	parts, err := s.st.Reader().ListKeptFileBlobsOnDisk(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, p := range parts {
+		if out[p.Path] {
+			continue
+		}
+		gone, err := s.blobs.gone(p.BlobID)
+		if err != nil {
+			return nil, err
+		}
+		if gone {
+			out[p.Path] = true
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error) {
@@ -417,13 +494,21 @@ func (s *Service) read(ctx context.Context, f db.KeptFile) (io.ReadCloser, error
 	return pr, nil
 }
 
-// Each 依次给出一个线程留存的全部文件（写回新环境）。
+// Each 依次给出一个线程留存的全部文件（写回新环境）；内容不在了的跳过，其余照样写回。
 func (s *Service) Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error {
 	rows, err := s.st.Reader().ListKeptFiles(ctx, threadID)
 	if err != nil {
 		return err
 	}
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return err
+	}
 	for _, f := range rows {
+		if missing[f.Path] {
+			slog.Warn("keep: 留存的内容不在了，没有写回", "thread", threadID, "path", f.Path)
+			continue
+		}
 		r, err := s.read(ctx, f)
 		if err != nil {
 			return err
@@ -445,6 +530,13 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		return out, err
 	}
 	out.Files, out.Bytes = int(sum.Files), sum.Bytes
+	missing, err := s.missing(ctx, threadID)
+	if err != nil {
+		return out, err
+	}
+	if len(missing) > 0 {
+		out.Missing = new(len(missing))
+	}
 	row, err := s.st.Reader().GetKeptPending(ctx, threadID)
 	switch {
 	case err == nil:

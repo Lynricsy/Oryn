@@ -21,8 +21,12 @@ INSERT INTO kept_files (thread_id, path, size, mtime_ms, sha256, updated_at)
 VALUES (@thread_id, @path, @size, @mtime_ms, @sha256, @updated_at)
 ON CONFLICT (thread_id, path) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms, sha256 = excluded.sha256, updated_at = excluded.updated_at;
 
--- name: DeleteKeptFileParts :exec
-DELETE FROM kept_file_parts WHERE thread_id = @thread_id AND path = @path;
+-- name: NextKeptFilePart :one
+SELECT CAST(COALESCE(MAX(n) + 1, 0) AS INTEGER) FROM kept_file_parts WHERE thread_id = @thread_id AND path = @path;
+
+-- The parts a file had before its new ones were added at @before and up.
+-- name: DeleteKeptFilePartsBefore :exec
+DELETE FROM kept_file_parts WHERE thread_id = @thread_id AND path = @path AND n < @before;
 
 -- name: AppendKeptFilePart :exec
 INSERT INTO kept_file_parts (thread_id, path, n, blob_id)
@@ -37,10 +41,10 @@ WHERE p.thread_id = @thread_id AND p.path = @path ORDER BY p.n;
 -- name: FindKeptFile :one
 SELECT * FROM kept_files WHERE sha256 = @sha256 AND size = @size LIMIT 1;
 
--- name: LinkKeptFileParts :exec
-INSERT INTO kept_file_parts (thread_id, path, n, blob_id)
-SELECT CAST(@to_thread AS TEXT), CAST(@to_path AS TEXT), p.n, p.blob_id FROM kept_file_parts AS p
-WHERE p.thread_id = @from_thread AND p.path = @from_path;
+-- Parts whose sealed content is a file under data_dir/kept.
+-- name: ListKeptFileBlobsOnDisk :many
+SELECT p.path, p.blob_id FROM kept_file_parts AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+WHERE p.thread_id = @thread_id AND b.sealed IS NULL;
 
 -- name: DeleteKeptFile :exec
 DELETE FROM kept_files WHERE thread_id = @thread_id AND path = @path;

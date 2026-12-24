@@ -35,6 +35,9 @@ const (
 // ErrNotFound 表示没有这份留存。
 var ErrNotFound = errors.New("keep: not found")
 
+// ErrMissing 表示登记还在，内容文件不在了：数据库与 data_dir/kept 不是同一时刻的（只恢复了数据库，或目录丢了）。
+var ErrMissing = errors.New("keep: kept content is missing on this server")
+
 // Sealer 以主密钥加解密（*secrets.Box 实现）。
 type Sealer interface {
 	Seal(name string, plain []byte) ([]byte, error)
@@ -150,6 +153,15 @@ func (b *blobs) drop(bl blob) {
 	if bl.id != "" && bl.sealed == nil {
 		_ = os.Remove(b.path(bl.id))
 	}
+}
+
+// gone 报告文件里的一块是不是不在了；别的读取错误照样返回，不当成不在。
+func (b *blobs) gone(id string) (bool, error) {
+	_, err := os.Stat(b.path(id))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
 }
 
 // open 返回解密后的内容；读到 io.EOF 才算完整。

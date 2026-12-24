@@ -48,6 +48,7 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 	if (!data || (data.files === 0 && !data.pending)) return null;
 	const { pending } = data;
 	const failed = pending !== undefined && pending !== "saving";
+	const missing = data.missing ?? 0;
 	return (
 		<InfoRow
 			icon="fileText"
@@ -68,12 +69,16 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 									})
 					}
 					tags={
-						failed
+						failed || missing > 0
 							? [
 									{
 										key: "pending",
 										node: (
-											<InfoTag tone="warn">{t("sessionFiles.unsaved")}</InfoTag>
+											<InfoTag tone="warn">
+												{failed
+													? t("sessionFiles.unsaved")
+													: t("sessionFiles.missing", { count: missing })}
+											</InfoTag>
 										),
 									},
 								]
@@ -86,8 +91,13 @@ export function SessionFilesRow({ threadId }: { threadId: string }): ReactNode {
 				{failed && (
 					<p className="m-0 text-warn">{t(`sessionFiles.why.${pending}`)}</p>
 				)}
+				{missing > 0 && (
+					<p className="m-0 text-warn">
+						{t("sessionFiles.missingWhy", { count: missing })}
+					</p>
+				)}
 				<p className="m-0">{t("sessionFiles.hint")}</p>
-				{failed && data.files > 0 && (
+				{failed && data.files > 0 && missing === 0 && (
 					<p className="m-0">
 						{t("sessionFiles.already", {
 							count: data.files,
@@ -108,9 +118,12 @@ export function SessionFilesNote({
 	const { t } = useTranslation();
 	const data = useSessionFiles(threadId);
 	if (!data || (data.files === 0 && !data.pending)) return null;
+	const missing = data.missing ?? 0;
 	return (
 		<div className="mt-1">
-			{data.files > 0 && t("sessionFiles.lostKept", { count: data.files })}
+			{data.files > missing &&
+				t("sessionFiles.lostKept", { count: data.files - missing })}
+			{missing > 0 && <> {t("sessionFiles.lostMissing", { count: missing })}</>}
 			{data.pending && data.pending !== "saving" && (
 				<> {t("sessionFiles.lostUnsaved")}</>
 			)}

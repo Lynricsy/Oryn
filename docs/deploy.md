@@ -80,7 +80,12 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
 
-`data_dir/kept/` 不是缓存：它存着对话引用的较大文件（`local://`、大输出全文等，加密），环境没了之后只剩这一份，与 `oryn.db` 同一时刻备份。
+`data_dir/kept/` 不是缓存：它存着对话引用的较大文件（`local://`、大输出全文等，加密），环境没了之后只剩这一份。小的内容在 `oryn.db` 里，两处合起来才完整：
+
+- **备份**：先备份 `oryn.db`（在线备份），再复制 `data_dir/kept/`，连同 `master.key`。这个次序下，库里登记过的文件都会在副本里；目录里多出来的没有影响。
+- **恢复**：停下 `orynd`，把同一次备份的 `oryn.db`、`kept/`、`master.key` 一起放回再启动。没有登记的文件在一小时后自动清理，所以不要先只放回旧的数据库、过后再换回新的，那样中间存下的内容会被清掉。
+- **只恢复了数据库**：有的文件登记还在、内容不在。信息面板会写明有几个找不到内容，打开时报 `kept_content_missing`，不会打开成别的内容；环境还在的，连上后自动重新保存。
+- **退回旧版 `orynd`**：旧版不认识这些表，不读也不删；`kept/` 留在原处即可。
 
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
@@ -560,7 +565,9 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 ### 模型密钥绑定
 
-`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级；它若已绑定上游主机（`hosts` 非空），就不允许降级。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
+`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级（没写 `baseUrl`，也不在内置表里时）；它若已绑定上游主机（`hosts` 非空），就不允许降级。降级的密钥在「设置 → 密钥」里标出「会直接放进 orb」，并说明填 `baseUrl` 有没有用：带搜索的服务（`tavily`、`brave`、`perplexity`、`zai` 等）搜索地址固定在 omp 里，填了反而搜不了；`amazon-bedrock`、`google-vertex` 等要在 orb 里签名或换令牌。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
+
+**升级到 0.4.0：`typesafe` 的密钥不再进 orb**。升级后新启动的 orb 直接走出站代理。已有的 orb 要到下次停机或冻结后唤醒才换上新配置；在那之前启动的 agent 和后台进程，环境变量里仍有旧密钥，直到它们退出。要立刻清掉，把这些 orb 停机再唤醒。agent 可能已经读到或写进过文件，所以升级后请在 [TypeSafe 控制台](https://console.typesafe.ai/) 换一把密钥，再到「设置 → 密钥」更新。TypeSafe 不可用时，自动思考档退回默认档，回合照常完成；omp 最多等它 4 秒。
 
 **Fireworks Nexus**：在 `models.yml` 的 `providers` 下写 `fireworks-nexus`，只需 `apiKey`，不用写 `baseUrl`。密钥请在 Nexus 设置里手动创建（`fw_…`）；`omp` 或 Nexus CLI 浏览器登录得到的密钥 7 天过期且不能续期，不适合后台任务，「供应商登录」因此不含 Nexus。可用模型由套餐决定：Pro 与 Team 只有自动路由 `auto`，Enterprise 另可直接选开源模型。
 
@@ -1656,7 +1663,7 @@ curl --fail https://oryn.ling.plus/healthz
 
 生产配置导入了宿主的模型凭据与角色，不导入仅适用于宿主路径的扩展、技能仓库或 MCP 配置。CodeHub 补齐模型后，`google/gemini-4-hydrogen` 的真实请求已返回成功；生产的 `tiny`、`memory` 角色与 Hindsight 默认用途恢复为 Hydrogen，经控制面代理走 CodeHub，不把新的 Google 官方密钥用于普通对话模型。其他命名角色保持宿主配置，可在管理页调整。
 
-`exa`、`typesafe` 沿用宿主没有 `baseUrl` 的配置，导入时会产生 `env_fallback` 提示：这两个 provider 的真实密钥按现有实现以环境变量下发到 Orb，而不是由模型代理注入。不要把带这些凭据的 Orb 交给不可信用户。
+`exa`、`typesafe` 沿用宿主没有 `baseUrl` 的配置。两者的官方地址都在内置表里（`exa` 从 0.3.0 起，`typesafe` 从 0.4.0 起），密钥由出站代理注入，不进 Orb。更早的版本把密钥以环境变量下发过，见「模型密钥绑定」的升级说明。
 
 记忆服务使用独立 Compose 项目 `oryn-prod-hindsight`：Hindsight 1.2.1 与 pgroonga / pgvector PostgreSQL。工程记忆 bank `oryn`、助手主人记忆 bank `oryn-owner` 共用 `gemini-embedding-2`，通过 Google 官方 OpenAI 兼容接口 `/v1beta/openai` 调用，固定 1536 维。切换时已停记忆 API、备份并执行全 schema `reembed`；即使事实表为空，也要迁移 mental model 等其它向量列。旧本地 Qwen 嵌入服务不再运行。助手记忆的全局开关保持原值，不因换模型自动开启。
 

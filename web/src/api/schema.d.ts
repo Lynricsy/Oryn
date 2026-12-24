@@ -19247,6 +19247,13 @@ export interface components {
             updatedAt: components["schemas"]["TimestampMs"];
             /** @description 为真表示保存的密文解不开（损坏，或主密钥换过）：值用不了，要重新填写或删除；能读时省略。不含原因 */
             unreadable?: boolean;
+            /**
+             * @description 按当前 `models.yml`，这把模型密钥会以环境变量进普通 orb，agent 能读到；经出站代理注入时省略。
+             *     `no_address` = 没写 `baseUrl`，写上就不再进 orb；`search` = agent 里的搜索地址是固定的，写 `baseUrl` 没有用；
+             *     `signed` = agent 要用密钥签名或换取令牌。只在全局列表里给出。客户端应容忍未知值。
+             * @enum {string}
+             */
+            sentToOrb?: "no_address" | "search" | "signed";
         };
         SecretList: {
             secrets: components["schemas"]["SecretMeta"][];
@@ -22640,6 +22647,8 @@ export interface components {
              * @description 已经存好的原文字节数
              */
             bytes: number;
+            /** @description 其中内容文件不在了的个数（只恢复了数据库备份，或 `data_dir/kept` 丢了）；环境还在时会重新取回。没有时省略 */
+            missing?: number;
             /**
              * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
              *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
