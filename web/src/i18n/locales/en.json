@@ -844,9 +844,9 @@
 			"pending": "Taking it back, not confirmed yet",
 			"pendingHint": "The message had already been handed to the agent when you redacted it, so it may not be stopped. This updates when the result is known.",
 			"read": "The message with the unredacted image was delivered to {{agent}}",
-			"readHint": "It had been delivered by the time you redacted it and can't be taken back; whether the image was looked at isn't known. Unredacted versions won't be sent again.",
+			"readHint": "The message had already been delivered when you redacted, so it can't be taken back; we can't tell whether the image was looked at. An original sent with the message or opened by the agent stays in the conversation history and goes out again with later requests and when you switch models.",
 			"unknown": "Couldn't confirm whether the message was delivered to {{agent}}",
-			"unknownHint": "No confirmation came back, and it was not sent again automatically. Unredacted versions won't be sent again.",
+			"unknownHint": "No confirmation that it was withdrawn, so nothing was resent. If it was delivered, the original stays in the conversation history and goes out again with later requests and when you switch models.",
 			"copy": "An unredacted copy is still in the environment",
 			"copyHint": "The file couldn't be deleted from the environment's disk yet, so the agent may be able to read it. Deletion is tried first once the environment is connected; if it keeps failing, new messages are still sent as usual and deletion is retried. This notice goes away once the file is deleted.",
 			"sentInline": "The original image was sent with the message",
@@ -7173,12 +7173,12 @@
 		"notForAssistant": "Shared-in attachments can only go to a regular thread",
 		"notForThread": "Files from the assistant library can only go to the assistant, a Bot or a Space",
 		"onOtherDevice": "This image is only on another device (it wasn't uploaded), so it won't be sent from here",
-		"withheld": "Not redacted, won't be sent: this image was redacted. Remove it, redact it, or review it",
+		"withheld": "Not redacted, won't be sent: the same image (or an identical one) has been redacted. Remove it, redact it, or review it",
 		"withheldPartial": "Not sent for now: it may show what another redaction hides. Redact that too, then confirm",
 		"withheldUnfinished": "Not sent for now: a redaction wasn't finished. Finish it or discard it",
 		"review": {
 			"title": "This image won't be sent yet",
-			"plain": "“{{name}}” isn't redacted, but the same image was. If you confirm, only the version labelled “This version” below is sent, exactly as shown.",
+			"plain": "“{{name}}” isn't redacted, but the same image, or one with identical content, has been. If you confirm, only the version labelled “This version” below is sent, exactly as shown.",
 			"partial": "“{{name}}” is redacted, but the same image was also redacted elsewhere. Compare what each version hides: this one may still show what the other hides.",
 			"unfinished": "A redaction of this image wasn't finished, so it's unknown what it was meant to hide. Finish it, or discard that redaction.",
 			"unsure": "“{{name}}” may be the same picture as one you redacted, but there is no reliable record of where it came from. Make sure nothing below needs hiding.",
@@ -9832,7 +9832,11 @@
 	},
 	"stats": {
 		"title": "Statistics",
-		"tabs": { "usage": "Usage", "orbs": "Orbs", "output": "Output" },
+		"tabs": {
+			"usage": "Usage",
+			"orbs": "Orbs",
+			"output": "Output"
+		},
 		"range": {
 			"label": "Range",
 			"today": "Today",
@@ -9966,7 +9970,10 @@
 				"noRuns": "No setup runs",
 				"noSamples": "No resource samples in this period",
 				"expired": "Samples are past retention: older CPU and memory samples have been removed.",
-				"phase": { "setup": "setup", "resume": "resume" }
+				"phase": {
+					"setup": "setup",
+					"resume": "resume"
+				}
 			}
 		},
 		"budget": {
@@ -9978,7 +9985,11 @@
 			"spent": "{{spent}} / {{limit}}",
 			"noLimit": "No limit",
 			"disabled": "Alerts off",
-			"level": { "none": "", "warn": "Near limit", "over": "Over limit" }
+			"level": {
+				"none": "",
+				"warn": "Near limit",
+				"over": "Over limit"
+			}
 		}
 	},
 	"accel": {
@@ -10472,10 +10483,22 @@
 				"deny": "Disabled"
 			},
 			"annotation": {
-				"readOnlyHint": { "yes": "read-only", "no": "writes" },
-				"destructiveHint": { "yes": "destructive", "no": "non-destructive" },
-				"idempotentHint": { "yes": "idempotent", "no": "not idempotent" },
-				"openWorldHint": { "yes": "open world", "no": "closed world" }
+				"readOnlyHint": {
+					"yes": "read-only",
+					"no": "writes"
+				},
+				"destructiveHint": {
+					"yes": "destructive",
+					"no": "non-destructive"
+				},
+				"idempotentHint": {
+					"yes": "idempotent",
+					"no": "not idempotent"
+				},
+				"openWorldHint": {
+					"yes": "open world",
+					"no": "closed world"
+				}
 			}
 		},
 		"oryn": {
@@ -12041,7 +12064,7 @@
 		},
 		"added": "Annotated copy added to the draft",
 		"origin": {
-			"uploaded": "The original is already uploaded to Oryn, but it won't be sent with the message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
+			"uploaded": "The original is already uploaded to Oryn, but it won't go with this message: when you finish, the draft's original is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
 			"local": "The original only lives in this draft on this device and was not uploaded: when you finish, it is replaced by this annotated copy (the exported PNG drops EXIF and other metadata).",
 			"chat": "The annotated copy is added to this thread's draft as a new attachment; the original stays unchanged (the exported PNG drops EXIF and other metadata)."
 		},
@@ -12049,27 +12072,29 @@
 		"useOriginal": "Use the one I picked",
 		"partial": "{{name}} was added to the draft, but it doesn't include every redaction of this image, so it won't be sent yet. Choose Review on the attachment strip",
 		"resumes": "The last redaction of this image wasn't finished and what you drew wasn't kept. Cover everything you meant to hide; finishing now completes it.",
-		"redactedUnknownNote": "Once you redact it, this image is no longer sent. When you finish, Oryn checks which attachment it is and tells you if other copies can't be blocked. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Messages already delivered can't be taken back.",
-		"sourceAmbiguous": "Couldn't tell which attachment this image is. Every image it might be is held back for now; review and confirm them once they are in the composer",
-		"sourceUnmatched": "Couldn't find the attachment for this image, so only the one you annotated is blocked. If the same image exists elsewhere, redact or remove it there too",
 		"download": "Download copy",
 		"copyPng": "Copy image",
 		"addedElsewhere": "The annotated copy is in the draft of “{{title}}”",
 		"threadGone": "This conversation has been deleted, so the copy has nowhere to go. Download or copy it instead",
 		"threadArchived": "This conversation is archived, so the copy can’t be added. Download or copy it, or unarchive the conversation and press Done again",
 		"fate": {
-			"delivered": "This message has already been delivered and the original image can’t be taken back. Redacting only affects what you send from now on.",
-			"removed": "This message was removed from the queue and was not sent. Your edits are kept; the copy will go into the composer when you finish.",
-			"unknown": "This message is no longer queued, and we can’t confirm whether the original image was sent. Redacting still applies to what you send from now on."
+			"delivered": "This message has been delivered; the image in it won't change. The annotated copy goes into the composer.",
+			"removed": "This message was removed from the queue and wasn't sent. Your edits are kept; the copy goes into the composer when you finish.",
+			"unknown": "This message is no longer queued, and we can't tell whether it was sent. The annotated copy goes into the composer."
 		},
-		"fateDone": {
-			"delivered": ". The original was already delivered and can’t be taken back",
-			"unknown": ". We can’t confirm whether the original was sent"
-		},
-		"redactedNote": "Once you redact it, unredacted versions of this image are no longer sent. Oryn tries to take back messages already handed to the agent or a subagent, but may not stop them in time. Messages already delivered can't be taken back.",
+		"redactedNote": "Once redacted, this send carries only the covered copy; the uncovered original doesn't go with it. Conversation history, queued messages, and other copies in the library or environment aren't changed.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
-		"appendedRedacted": "The draft just switched to the other device's version. The redacted copy was added at the end, and unredacted versions of this image won't be sent"
+		"appendedRedacted": "The draft just switched to another device's version, so the redacted copy was added at the end; the unredacted one doesn't go with this send",
+		"noRedact": "This image was already sent, or isn't in what you're about to send. Redacting can't take it back, so it isn't offered here. Redact images in the composer, before you send them.",
+		"history": {
+			"sent": "This image was already sent or is queued: the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
+			"maybe": "This image may have been sent before. If it was, the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
+			"fileKept": "The original file is still in the library or environment, and the agent may open it by path.",
+			"of": "{{name}}: {{text}}",
+			"sep": " "
+		},
+		"twins": "{{names}} is identical to the image you just redacted, so it won't be sent either. To send it as is, choose Review on the attachment"
 	},
 	"imageRead": {
 		"gone": "the image is no longer available, please reopen it",

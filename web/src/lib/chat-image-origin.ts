@@ -54,7 +54,7 @@ export async function imageSum(src: string | Blob): Promise<string> {
 }
 
 /** 地址或配对已经说明了是哪个附件。 */
-export const knownFileId = (
+const knownFileId = (
 	src: string,
 	origin: ChatImageOrigin | undefined,
 ): string | undefined => fileIdOfSrc(src) ?? origin?.id;
@@ -63,13 +63,12 @@ export const knownFileId = (
 export async function originOfChatImage(
 	src: string,
 	origin: ChatImageOrigin | undefined,
-	redacted: boolean,
 ): Promise<ImageOrigin> {
 	const id = knownFileId(src, origin);
 	const image = await imageSum(src).catch(() => undefined);
 	return {
 		refs: id ? [id] : [],
-		redacted,
+		redacted: false,
 		...(image ? { image } : {}),
 		...(id ? {} : { near: origin?.near ?? [] }),
 	};

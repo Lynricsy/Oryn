@@ -253,6 +253,16 @@ export function completeCopy(
 	return whole.length === 1 ? whole[0] : undefined;
 }
 
+/** 这个条目是不是一份打好码的副本。 */
+export function isRedactedCopy(scope: string, item: WithheldTarget): boolean {
+	const refs = withheldRefs(item);
+	return !!server
+		.get(scope)
+		?.redactions.some(
+			(r) => r.mark === `copy:${item.key}` || (!!r.ref && refs.includes(r.ref)),
+		);
+}
+
 const DRAWING_KEY = "oryn.redacting:";
 
 /** 记下（或去掉）这个浏览器正在画的打码：页面关掉、崩溃之后再打开，接着打码时知道哪次没画完的是自己的。 */
