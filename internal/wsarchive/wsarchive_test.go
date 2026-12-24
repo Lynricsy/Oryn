@@ -128,9 +128,12 @@ type fakeOrbs struct {
 	mu           sync.Mutex
 	sess         map[string]*link.Session
 	wrapExport   func(io.ReadCloser) io.ReadCloser
+	wrapImport   func(io.Reader) io.Reader
 	beforeImport func(orbID string) error
 	afterImport  func(orbID string)
 	exports      atomic.Int32
+	host         func() orbs.HostDisk // nil = provider 没有上报
+	opts         []orbs.ImportOptions // 各次导入的参数
 }
 
 func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error) {
@@ -153,7 +156,11 @@ func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*ht
 		if _, err := orbs.ReadReport(b); resp.StatusCode == http.StatusConflict && err != nil && bytes.Contains(b, []byte(`"issues"`)) {
 			return nil, err
 		}
-		return nil, &orbs.OrbdError{Status: resp.StatusCode, Code: "failed", Message: string(b)}
+		var e apigen.Error
+		if json.Unmarshal(b, &e) != nil || e.Code == "" {
+			e = apigen.Error{Code: "failed", Message: string(b)}
+		}
+		return nil, orbs.ImportError(&orbs.OrbdError{Status: resp.StatusCode, Code: e.Code, Message: e.Message})
 	}
 	return resp, nil
 }
@@ -166,6 +173,20 @@ func (f *fakeOrbs) WorkspaceExport(ctx context.Context, orbID string, threads []
 		resp.Body = f.wrapExport(resp.Body)
 	}
 	return resp, err
+}
+
+func (f *fakeOrbs) WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error) {
+	req, _ := http.NewRequest(http.MethodGet, "http://orbd/workspace/export/failure", nil)
+	resp, err := f.do(ctx, orbID, req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode == http.StatusNotFound {
+		return nil, err
+	}
+	return orbs.ReadFailure(b)
 }
 
 func (f *fakeOrbs) WorkspaceUnchanged(ctx context.Context, orbID string) error {
@@ -183,15 +204,28 @@ func (f *fakeOrbs) WorkspaceUnchanged(ctx context.Context, orbID string) error {
 	return err
 }
 
-func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error) {
+func (f *fakeOrbs) WorkspaceHostDisk(context.Context, string) (orbs.HostDisk, error) {
+	if f.host == nil {
+		return orbs.HostDisk{Free: -1}, nil
+	}
+	return f.host(), nil
+}
+
+func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, opts orbs.ImportOptions, body io.Reader) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
+	f.mu.Lock()
+	f.opts = append(f.opts, opts)
+	f.mu.Unlock()
 	if f.beforeImport != nil {
 		if err := f.beforeImport(orbID); err != nil {
 			_, _ = io.Copy(io.Discard, body)
 			return res, err
 		}
 	}
-	req, _ := http.NewRequest(http.MethodPut, "http://orbd/workspace/import?version="+strconv.Itoa(version), body)
+	if f.wrapImport != nil {
+		body = f.wrapImport(body)
+	}
+	req, _ := http.NewRequest(http.MethodPut, "http://orbd/workspace/import?"+opts.Query(), body)
 	req.ContentLength = -1
 	resp, err := f.do(ctx, orbID, req)
 	if err != nil {
@@ -210,15 +244,19 @@ func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, version in
 // ---- 夹具 ----
 
 type env struct {
-	t     *testing.T
-	st    *store.Store
-	box   *secrets.Box
-	dir   string
-	o     *fakeOrbs
-	svc   *Service
-	homes map[string]string
-	now   atomic.Int64
-	limit atomic.Int64
+	t      *testing.T
+	st     *store.Store
+	box    *secrets.Box
+	dir    string
+	o      *fakeOrbs
+	svc    *Service
+	homes  map[string]string
+	now    atomic.Int64
+	limit  atomic.Int64
+	disk   atomic.Int64  // 数据盘在留空下限之上的余量
+	looks  atomic.Int64  // 数据盘被查过几次
+	floor  atomic.Int64  // 留空下限
+	onDisk func(n int64) // 每次查数据盘时调用（第 n 次）
 }
 
 func gitRun(t *testing.T, dir string, args ...string) {
@@ -292,6 +330,7 @@ func newEnv(t *testing.T) *env {
 		e.o.sess[id] = startOrbd(t, id, home)
 	}
 	buildSource(t, e.homes[srcOrb])
+	e.disk.Store(1 << 40)
 	e.svc = e.newService()
 	require.NoError(t, e.svc.Recover(ctx))
 	return e
@@ -304,6 +343,13 @@ func (e *env) newService() *Service {
 		Dir: e.dir, Box: e.box,
 		Now:           func() time.Time { return time.UnixMilli(e.now.Add(1000)) },
 		MaxTotalBytes: func() int64 { return e.limit.Load() },
+		DiskFree: func() (int64, error) {
+			if n := e.looks.Add(1); e.onDisk != nil {
+				e.onDisk(n)
+			}
+			return e.disk.Load() + e.floor.Load(), nil
+		},
+		MinFree: e.floor.Load,
 	}, e.st, e.o)
 	require.NoError(e.t, err)
 	return svc
@@ -317,7 +363,7 @@ func (e *env) waitIdle(orbID string) { e.t.Helper(); e.waitIdleWithin(orbID, 10*
 func (e *env) waitIdleWithin(orbID string, d time.Duration) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool {
-		_, err := e.o.WorkspaceImport(context.Background(), orbID, 1, strings.NewReader(""))
+		_, err := e.o.WorkspaceImport(context.Background(), orbID, orbs.ImportOptions{Version: 1}, strings.NewReader(""))
 		var oe *orbs.OrbdError
 		return errors.As(err, &oe) && oe.Status != http.StatusConflict
 	}, d, 20*time.Millisecond)

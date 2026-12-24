@@ -35,6 +35,7 @@ case "$1 $2" in
   if [ "$st" = missing ]; then echo "Error: No such container: $5" >&2; exit 1; fi
   case "$4" in
   *oryn-sandbox*) cat "$FAKE_DOCKER_DIR/sandbox-inspect";;
+  "{{json .}}") cat "$FAKE_DOCKER_DIR/inspect.json" 2>/dev/null || echo '{}';;
   *Runtime*) echo "$(cat "$FAKE_DOCKER_DIR/runtime" 2>/dev/null || echo runc) $st";;
   *Config.Image*) cat "$FAKE_DOCKER_DIR/config.image";;
   *) echo "$st";;
@@ -146,6 +147,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		return Job{ID: "job_1", Op: "spawn", OrbID: "orb-x", Spawn: p}
 	}
 	inspect := "container inspect --format {{.State.Status}} orb-x"
+	stateInspect := "container inspect --format {{json .}} orb-x" // 启动后恢复 /tmp 上限前读容器状态
 	createArgs := func(image, cpus, mem, tmp string) string {
 		return "create --init --name orb-x --hostname orb-x --label oryn-orb=1 --cpus " + cpus + " --memory " + mem +
 			" --shm-size 1g --tmpfs /tmp:exec,mode=1777,size=" + tmp + " --add-host host.docker.internal:host-gateway --cap-drop NET_RAW --cap-drop NET_ADMIN" +
@@ -168,7 +170,7 @@ func TestDockerDriverCommands(t *testing.T) {
 			return j
 		}(), []string{inspect, "image inspect --format {{.Id}} oryn-snap-1", createArgs("oryn-snap-1", "4.5", "8589934592", "4294967296"), "ENV http://172.17.0.1:7600 orb-x oot_tok", cpFrom, "start orb-x"}},
 		{"spawn paused", "paused", false, spawn(""), []string{inspect, "unpause orb-x", writeToken, hup}},
-		{"spawn exited", "exited", false, spawn(""), []string{inspect, "start orb-x", writeToken}},
+		{"spawn exited", "exited", false, spawn(""), []string{inspect, "start orb-x", stateInspect, writeToken}},
 		{"spawn running", "running", false, spawn(""), []string{inspect, writeToken, hup}},
 		{"pause freeze", "running", false, Job{Op: "pause", OrbID: "orb-x", PauseMode: "freeze"}, []string{inspect, "pause orb-x"}},
 		{"pause freeze already paused", "paused", false, Job{Op: "pause", OrbID: "orb-x", PauseMode: "freeze"}, []string{inspect}},
@@ -197,7 +199,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		fd.set(t, "running", false)
 		fd.write(t, "runtime", "sysbox-runc")
 		require.NoError(t, execErr(d, context.Background(), Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16)))
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x",
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x", stateInspect,
 			"image inspect --format {{.Size}} oryn-snap-1", "image inspect --format {{.Size}} oryn-orb:dev"}, fd.log(t))
 	})
 
@@ -210,7 +212,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		err := execErr(d, ctx, Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "injected commit failure")
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x"}, fd.log(t))
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x", stateInspect}, fd.log(t))
 	})
 
 	t.Run("sysbox snapshot restarts the container when stop fails, without committing", func(t *testing.T) {
@@ -218,7 +220,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		fd.write(t, "runtime", "sysbox-runc")
 		fd.write(t, "fail.stop", "")
 		require.Error(t, execErr(d, context.Background(), Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16)))
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x"}, fd.log(t))
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", "start orb-x", stateInspect}, fd.log(t))
 	})
 
 	t.Run("sysbox snapshot keeps going after the job context is cancelled", func(t *testing.T) {
@@ -233,7 +235,7 @@ func TestDockerDriverCommands(t *testing.T) {
 		err := execErr(hd, ctx, Job{Op: "snapshot", OrbID: "orb-x", SnapshotID: "oryn-snap-1"}, newTailBuffer(1<<16))
 		require.ErrorIs(t, err, context.Canceled)
 		eventually(t, func() bool { return hd.snapshotOp("oryn-snap-1") == nil }, "后台快照流程应完成")
-		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x"}, fd.log(t))
+		assert.Equal(t, []string{"image inspect --format {{.Id}} oryn-snap-1", runtimeInspect, "stop -t 10 orb-x", commitLine, "start orb-x", stateInspect}, fd.log(t))
 	})
 
 	t.Run("snapshot retries join the in-flight commit instead of committing again", func(t *testing.T) {

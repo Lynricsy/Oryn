@@ -44,6 +44,18 @@ type firstInput struct {
 	// gate 是它前面的开场命令（计划模式等），p 是它自己在途的命令；还没排入时为 nil。
 	gate, p *pendingCmd
 	written bool
+	// slot 是开场命令有结果之前，它在消息顺序队列里占的位置。
+	slot *msgSlot
+}
+
+// releaseFirstLocked 让出首条消息占的位置：它已经写出，或不再写出。调用方持有 t.mu。
+func (s *Service) releaseFirstLocked(t *thread) {
+	if t.first == nil || t.first.slot == nil {
+		return
+	}
+	sl := t.first.slot
+	t.first.slot = nil
+	s.readyMsgLocked(t, sl, nil, nil)
 }
 
 // opensWithTask 报告开场命令本身是不是就带着首条任务（目标、访谈、循环）。
@@ -55,9 +67,10 @@ func opensWithTask(typ string) bool {
 	return false
 }
 
-// trackFirstLocked 记下首批命令里的首条消息。调用方持有 t.mu。
-func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) {
-	for _, f := range frames {
+// trackFirstLocked 记下首批命令里的首条消息，返回还要排入的命令。控制面重启前写出过、还没有结局的照样用同一个键重放；写出之后又停止过
+// 的可能已随停止作废，不能重放，由它在 thread_sends 里的记录下结论（见 outbox.go）。调用方持有 t.mu。
+func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) []json.RawMessage {
+	for i, f := range frames {
 		typ, _, ok := frameHeader(f)
 		if !ok || typ != "prompt" && !opensWithTask(typ) {
 			continue
@@ -68,18 +81,56 @@ func (s *Service) trackFirstLocked(t *thread, frames []json.RawMessage) {
 			slog.Warn("threads: 读取首条消息的记录失败", "thread", t.id, "err", err)
 		}
 		t.first.written = err != nil || len(rows) > 0
-		return
+		if err != nil || len(rows) == 0 || typ != "prompt" || rows[0].State == sendDone && rows[0].Sha == "" { // 旧版只记下写出过，没有正文
+			return frames
+		}
+		if rows[0].State == sendQueued { // 记下之后、写出之前控制面就退出了
+			s.unwriteFirstLocked(t)
+			return frames
+		}
+		if rows[0].Stopped == 0 && rows[0].Frame != nil {
+			return frames
+		}
+		t.first = nil
+		return slices.DeleteFunc(slices.Delete(slices.Clone(frames), i, i+1), func(f json.RawMessage) bool {
+			typ, _, _ := frameHeader(f)
+			return startModeOf[typ] != "" // 提示词写出过，开场模式已经确认开启
+		})
 	}
+	return frames
 }
 
 // markFirstLocked 在首条消息写给 agent 之前记下来：控制面重启后不能再当它没送出过。调用方持有 t.mu。
 func (s *Service) markFirstLocked(t *thread, p *pendingCmd) error {
-	if t.first == nil || t.first.p != p || p == nil || t.first.written {
+	if t.first == nil || t.first.p != p || p == nil {
 		return nil
 	}
-	if err := s.st.Q.InsertThreadSend(context.Background(), db.InsertThreadSendParams{ThreadID: t.id, Key: firstSendKey, State: sendDone, Attachments: "[]", CreatedAt: s.now()}); err != nil {
+	if t.first.written {
+		if i := slices.IndexFunc(t.sends, func(r *outSend) bool { return r.replayed }); i >= 0 {
+			r := t.sends[i]
+			if r.replayed, r.p, r.inFlight, p.send = false, p, true, r; r.proc != t.rxProc {
+				r.state = sendQueued // 写给另一个进程了：重新记下写出
+			}
+		}
+		return nil
+	}
+	if t.first.typ != "prompt" { // 目标、访谈与循环的开场命令不是一条消息：任务留在各自的模式里
+		if err := s.st.Q.InsertThreadSend(context.Background(), db.InsertThreadSendParams{ThreadID: t.id, Key: firstSendKey, State: sendDone, Attachments: "[]", CreatedAt: s.now()}); err != nil {
+			return err
+		}
+		t.first.written = true
+		return nil
+	}
+	tag, frame := takeTag(t.first.frame)
+	ids, frame, err := takeAttachments("prompt", frame)
+	if err != nil {
 		return err
 	}
+	m := newSend{key: firstSendKey, frame: frame, attachments: ids, origin: p.origin, source: p.source, tag: tag}
+	if err := s.recordSendTx(context.Background(), s.st.Q, t.id, m, 0); err != nil {
+		return err
+	}
+	trackSendLocked(t, p, m)
 	t.first.written = true
 	return nil
 }
@@ -94,6 +145,14 @@ func (s *Service) unwriteFirstLocked(t *thread) {
 		return
 	}
 	t.first.written = false
+	t.sends = slices.DeleteFunc(t.sends, func(r *outSend) bool { return r.key == firstSendKey })
+}
+
+// unwriteFirstCmdLocked 同 unwriteFirstLocked，p 不是首条消息的命令时什么也不做。调用方持有 t.mu。
+func (s *Service) unwriteFirstCmdLocked(t *thread, p *pendingCmd) {
+	if t.first != nil && p != nil && t.first.p == p {
+		s.unwriteFirstLocked(t)
+	}
 }
 
 // waitItem 是一条还没写给 agent 的消息；first / send / held 恰有一个。
@@ -304,7 +363,11 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 	case it.first != nil:
 		tag, _ = takeTag(it.first.frame)
 		ps = []*pendingCmd{it.first.gate, it.first.p}
-		t.first, t.firstReturned = nil, true
+		defer func() {
+			s.releaseFirstLocked(t)
+			t.first = nil
+		}()
+		t.firstReturned = true
 		text := "首条消息已取回，没有发送；内容在输入框上方。"
 		if s.ownerLanguage(context.Background()) == apigen.En {
 			text = "The first message was taken back and not sent; it is above the message box."

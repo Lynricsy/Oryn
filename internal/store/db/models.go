@@ -979,6 +979,12 @@ type HomeComposerDraft struct {
 	ClearedRev int64  `json:"clearedRev"`
 }
 
+type HostLibraryCopy struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+	State int64  `json:"state"`
+}
+
 type HostToolIntent struct {
 	ID         string  `json:"id"`
 	ThreadID   string  `json:"threadId"`
@@ -1011,6 +1017,7 @@ type Job struct {
 	CreatedAt  int64   `json:"createdAt"`
 	ClaimGen   int64   `json:"claimGen"`
 	Result     *string `json:"result"`
+	ClaimKey   string  `json:"claimKey"`
 }
 
 type MainMessage struct {
@@ -1267,6 +1274,15 @@ type Orb struct {
 	ComputerBotID               *string `json:"computerBotId"`
 }
 
+type OrbAttachmentCopy struct {
+	ThreadID    string `json:"threadId"`
+	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
+	Ref         string `json:"ref"`
+	State       int64  `json:"state"`
+	DeliveredAt int64  `json:"deliveredAt"`
+}
+
 type OrbDesktop struct {
 	OrbID              string  `json:"orbId"`
 	Screen             string  `json:"screen"`
@@ -1310,6 +1326,21 @@ type OrbRepo struct {
 	State     string  `json:"state"`
 	Error     *string `json:"error"`
 	CreatedAt int64   `json:"createdAt"`
+}
+
+type OrbResize struct {
+	ID         string  `json:"id"`
+	OrbID      string  `json:"orbId"`
+	ThreadID   string  `json:"threadId"`
+	FromType   string  `json:"fromType"`
+	ToType     string  `json:"toType"`
+	Reason     string  `json:"reason"`
+	State      string  `json:"state"`
+	Error      *string `json:"error"`
+	CreatedAt  int64   `json:"createdAt"`
+	DecidedAt  *int64  `json:"decidedAt"`
+	AppliedAt  *int64  `json:"appliedAt"`
+	FinishedAt *int64  `json:"finishedAt"`
 }
 
 type OrbSample struct {
@@ -2177,6 +2208,9 @@ type SubagentSteer struct {
 	Refs       string `json:"refs"`
 	Revoked    int64  `json:"revoked"`
 	CreatedAt  int64  `json:"createdAt"`
+	Outcome    string `json:"outcome"`
+	ImageRefs  string `json:"imageRefs"`
+	ResendKey  string `json:"resendKey"`
 }
 
 type SwapOp struct {

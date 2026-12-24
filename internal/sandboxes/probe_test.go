@@ -57,6 +57,13 @@ func TestProbeCreate(t *testing.T) {
 	assert.Contains(t, e.orbs.took(), "delete:"+sb.OrbID)
 	require.NoError(t, e.s.DestroyProbe(e.ctx, sb.ID), "已在销毁：直接成功")
 
+	// 控制面启动时销毁上次留下的，不碰 agent 的
+	left, err := e.s.CreateProbe(e.ctx, ProbeParams{OwnerOrbID: e.owner})
+	require.NoError(t, err)
+	require.NoError(t, e.s.DestroyProbes(e.ctx))
+	assert.Equal(t, stateDestroying, e.row(left.ID).State)
+	assert.Equal(t, stateReady, e.row(agent.ID).State)
+
 	// 硬寿命不超过 sandbox.max_lifetime
 	e2 := newEnv(t, func(c *Config) { c.Sandbox.MaxLifetime = config.Duration(time.Hour) })
 	sb2, err := e2.s.CreateProbe(e2.ctx, ProbeParams{OwnerOrbID: e2.owner, Backend: "docker"})

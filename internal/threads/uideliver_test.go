@@ -108,6 +108,24 @@ func (sc *answerScene) attach(proc string, cmdRx, seq uint64) {
 	writeLine(sc.t, sc.st, string(agentlink.EncodeStart(seq, false)))
 }
 
+// setOrb 把 orb 改成 state 并送达状态事件。
+func (sc *answerScene) setOrb(state string) {
+	sc.t.Helper()
+	_, err := sc.fixture.st.DB.ExecContext(sc.ctx, `UPDATE orbs SET state = ? WHERE id = ?`, state, sc.l.orb)
+	require.NoError(sc.t, err)
+	sc.s.handleOrbEvent(sc.ctx, OrbEvent{OrbID: sc.l.orb, Kind: orbEventResync})
+}
+
+// expire 让途中作答的时限现在就到。
+func (sc *answerScene) expire() {
+	sc.t.Helper()
+	sc.th.mu.Lock()
+	d := sc.th.answering["ui-1"]
+	sc.th.mu.Unlock()
+	require.NotNil(sc.t, d, "作答已经有了结论")
+	sc.s.expireAnswer(sc.th, d)
+}
+
 // readAnswers 读走流上的行，返回到第一份作答为止读到的命令行数。
 func (sc *answerScene) readAnswer() (n uint64, frame string) {
 	sc.t.Helper()
@@ -282,21 +300,52 @@ func TestAnswerAfterControlPlaneRestart(t *testing.T) {
 // orb 冻结时作答：唤醒后交给原来的进程，送达之前不宣布已作答。
 func TestAnswerWakesFrozenOrb(t *testing.T) {
 	sc := newAnswerScene(t)
-	sc.s.answerWait = 50 * time.Millisecond
-	setOrb := func(state string) {
-		_, err := sc.fixture.st.DB.ExecContext(sc.ctx, `UPDATE orbs SET state = ? WHERE id = ?`, state, sc.l.orb)
-		require.NoError(t, err)
-		sc.s.handleOrbEvent(sc.ctx, OrbEvent{OrbID: sc.l.orb, Kind: orbEventResync})
-	}
-	setOrb("waking")
+	sc.setOrb("waking")
 	answer := sc.answerAsync(sc.th, "key-first", answerFrame)
-	time.Sleep(4 * sc.s.answerWait)
+	for range 3 {
+		sc.expire()
+	}
 	noAnswerYet(t, answer)
 	assert.Empty(t, sc.uiResolved())
-	setOrb("ready")
+
+	// 环境刚就绪、作答还没放行时恰好到时限：不撤回
+	sc.s.applyOrbState(sc.l.orb, orbStateReady, 1, false)
+	sc.expire()
+	sc.setOrb("ready")
 	n, _ := sc.readAnswer()
 	writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
 	assert.Empty(t, answerCode(t, answer))
+	assert.Equal(t, []string{"ui-1"}, sc.uiResolved())
+	assertNoAnswerOn(t, sc.in)
+}
+
+// 环境就绪之后 agent 流才接上：时限从就绪算起，等环境用掉的时间不算；就绪后一直没有流，照样报没有送达。
+func TestAnswerWaitsForStreamAfterWake(t *testing.T) {
+	for _, connects := range []bool{true, false} {
+		sc := newAnswerScene(t)
+		sc.setOrb("waking")
+		sc.cut()
+		answer := sc.answerAsync(sc.th, "key-first", answerFrame)
+		sc.setOrb("ready")
+		if !connects {
+			// 时限从就绪起只算一次：第一次到点就下结论，不因为等过唤醒而再加一轮
+			sc.th.mu.Lock()
+			sc.th.answering["ui-1"].deadline = time.Now()
+			sc.th.mu.Unlock()
+			sc.expire()
+			assert.Equal(t, CodeAnswerUndelivered, answerCode(t, answer))
+			assert.True(t, sc.hasUI(sc.th, "ui-1"), "提问留着")
+			continue
+		}
+		// 就绪前就到点、刚轮到的那一次：不撤回
+		sc.expire()
+		noAnswerYet(t, answer)
+		sc.attach("b.1", 0, 2)
+		n, _ := sc.readAnswer()
+		writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
+		assert.Empty(t, answerCode(t, answer))
+		assertNoAnswerOn(t, sc.in)
+	}
 }
 
 // deliverAnswer 读走一份作答并确认，返回它。

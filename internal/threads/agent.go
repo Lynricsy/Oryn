@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -308,6 +309,8 @@ type pendingCmd struct {
 	unattended bool
 	// stop 非 nil 时这是人或助手发起的停止，只对它绑定的回合生效（runturn.go）。
 	stop *stopBind
+	// requeued 表示它是没到达上一个进程、放回队首重发的（requeueFrontLocked）。
+	requeued bool
 	// recall 表示它是撤回的一步，不等 t.recalling。
 	recall bool
 	// proc 非空时只能写给这个 Core 进程：Core 的队列 id 每个进程从头数，换了进程指的就是另一条。
@@ -319,6 +322,8 @@ type pendingCmd struct {
 	queueChange *queueChange
 	// steerKey 是给子 agent 的插话的登记（见 withheld_subagent.go）。
 	steerKey string
+	// steerResend 是补发撤回的插话时用的标识（见 resendSteer）：重发同一条不重复投递。
+	steerResend string
 	// sentKey 是带附件的消息写出时的登记（见 withheld_sent.go）。
 	sentKey string
 	// onSendFailure 只在命令确定没有写入 agent 流时调用；已经下发但应答丢失不能判为拒绝。
@@ -438,6 +443,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		t.mu.Unlock()
 	}()
 
+	s.orbs.FlushOmpApply(ctx)
 	ctl, ok := s.orbs.Ctl(orbID)
 	if !ok {
 		return
@@ -531,7 +537,7 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		}
 		t.mu.Unlock()
 		if srcOrb != orbID { // 与源线程同一台 orb（共用环境的回退路径）时那些文件是源线程自己的
-			s.dropCopiedAttachments(ctx, t.id, copyFrom, srcOrb, orbID)
+			s.dropCopiedAttachments(ctx, t, copyFrom, srcOrb, orbID)
 		}
 		t.mu.Lock()
 		t.copyFrom = ""
@@ -844,7 +850,11 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 				if p.ExitCode != nil {
 					code = strconv.FormatInt(int64(*p.ExitCode), 10)
 				}
-				s.markFailedLocked(ctx, t, errors.New("agent exited before it was ready (exit code "+code+")"))
+				msg := "agent exited before it was ready (exit code " + code + ")"
+				if why := initFailure(p.StderrTail); why != "" {
+					msg += ": " + why
+				}
+				s.markFailedLocked(ctx, t, errors.New(msg))
 			}
 		}
 		s.notifyReadyWaiters(t, apigen.AgentStatusExited)
@@ -857,6 +867,20 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		}
 	}
 	s.recompute(ctx, t)
+}
+
+// initFailure 从 stderr 末尾取 orbd 写下的初始化失败原因（internal/orbdrt 的监督循环），没有时为空。
+func initFailure(tail *string) string {
+	const mark = "orbd: agent init failed: "
+	if tail == nil {
+		return ""
+	}
+	i := strings.LastIndex(*tail, mark)
+	if i < 0 {
+		return ""
+	}
+	why, _, _ := strings.Cut((*tail)[i+len(mark):], "\n")
+	return why
 }
 
 // endProcLocked 结算已结束的 agent 进程留下的一切：已下发未应答的命令按失败结束，仍在跟踪的回合不会再有
@@ -1028,10 +1052,10 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	q := t.queue
 	t.queue = nil
 	s.rewriteSendsLocked(ctx, t)
-	s.startWaitingSendsLocked(ctx, t)
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
+	s.startWaitingSendsLocked(ctx, t) // 首条消息在 q 里，先于重启前排着的；重启后受理的命令会先触发它（command）
 	s.refreshStateLocked(t)
 	s.watchSendsLocked(t)
 	s.resumeCrashLocked(t, ownerFirst) // 排在 get_state 之后（见 resumeCrashLocked）
@@ -1662,14 +1686,27 @@ const agentStreamBusy = "agent stream busy"
 // dispatchLocked 把已注入 id 的命令写到 agent 流。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	var h struct {
-		Type string `json:"type"`
-		ID   string `json:"id"`
+		Type              string `json:"type"`
+		ID                string `json:"id"`
+		StreamingBehavior string `json:"streamingBehavior"`
 	}
 	_ = json.Unmarshal(frame, &h)
+	if h.Type == "prompt" && h.StreamingBehavior == "" {
+		// 受理时线程空闲，写出时前面可能已有别的消息开始了回合（准备期间连发、两端同时发）：排在它后面。忙不忙由 Core 收到时判断，
+		// 没写忙时怎么办的会被它拒收
+		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
+	}
 	if p := t.pending[h.ID]; p != nil && p.stop != nil {
+		if t.holdStopLocked(p, frame) {
+			return
+		}
 		err := s.checkStopLocked(t, p.stop)
 		if err == nil && !p.stop.force {
-			frame, err = withTurn(frame, p.stop.turn)
+			turn := p.stop.turn
+			if turn == t.turn.was {
+				turn = t.turn.id
+			}
+			frame, err = withTurn(frame, turn)
 		}
 		if err != nil {
 			delete(t.pending, h.ID)
@@ -1685,19 +1722,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
-	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
-		// 受理、投递之后又有打码：写进流的这一刻重新判定
-		checked, err := s.recheckLocked(t, h.Type, frame, p)
-		if err != nil {
-			delete(t.pending, h.ID)
-			if p.onSendFailure != nil {
-				p.onSendFailure(t, err.Error())
-			}
-			s.failCmdWith(t, p, err.Error(), err)
-			return
-		}
-		frame = checked
-	}
+	first := t.first != nil && t.first.p != nil && t.first.p == t.pending[h.ID] && !t.first.written
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
 		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
 		p := t.pending[h.ID]
@@ -1707,6 +1732,20 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		s.failCmdWith(t, p, err.Error(), err)
 		return
+	}
+	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
+		// 受理、投递之后又有打码：写进流的这一刻重新判定
+		checked, err := s.recheckLocked(t, h.Type, frame, p)
+		if err != nil {
+			delete(t.pending, h.ID)
+			s.unwriteFirstCmdLocked(t, p)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
+		frame = checked
 	}
 	if p := t.pending[h.ID]; abortCommands[h.Type] || p != nil && p.stops {
 		s.markStoppedLocked(t)
@@ -1722,6 +1761,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
 			if p := t.pending[h.ID]; p != nil {
 				delete(t.pending, h.ID)
+				s.unwriteFirstCmdLocked(t, p)
 				if p.onSendFailure != nil {
 					p.onSendFailure(t, err.Error())
 				}
@@ -1748,9 +1788,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			s.dropSent(p)
-			if t.first != nil && t.first.p == p {
-				s.unwriteFirstLocked(t)
-			}
+			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
 				s.refuseSendLocked(t, p.send, false)
@@ -1788,7 +1826,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
-		s.beginTurnLocked(t, frame)
+		s.beginTurnLocked(t, frame, first)
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
 		t.live.working = true
 		t.settled = false
@@ -2298,7 +2336,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	trackSendLocked(t, p, send)
 	if messageCommands[cmdType] && len(t.msgOrder) > 0 {
 		// 前面有仍在投递附件的消息：按受理顺序排在它后面
-		sl, err := s.reserveMsgLocked(t, false)
+		sl, err := s.reserveMsgLocked(t, p, false)
 		if err != nil {
 			t.mu.Unlock()
 			return nil, err
@@ -2527,15 +2565,42 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 	return nil
 }
 
-// reserveMsgLocked 在消息顺序队列里占一个位置（front 时插到最前：重排的首条提示词先于其后受理的消息）。
+// requeueFrontLocked 把没到达 agent、要重发的命令放回队首。「未送达」不一定按写出的顺序到，彼此之间仍按受理顺序排。
 // 调用方持有 t.mu。
-func (s *Service) reserveMsgLocked(t *thread, front bool) (*msgSlot, error) {
+func (t *thread) requeueFrontLocked(id string, line []byte, p *pendingCmd) {
+	p.requeued = true
+	order, i := t.sendOrder(p), 0
+	for ; i < len(t.queue); i++ {
+		_, prev, _ := frameHeader(t.queue[i])
+		if q := t.pending[prev]; q == nil || !q.requeued || t.sendOrder(q) > order {
+			break
+		}
+	}
+	t.pending[id] = p
+	t.queue = slices.Insert(t.queue, i, line)
+}
+
+// sendOrder 返回命令在受理顺序里的位置；首批命令先于所有消息，为 -1。调用方持有 t.mu。
+func (t *thread) sendOrder(p *pendingCmd) int {
+	if p == nil || p.send == nil {
+		return -1
+	}
+	return slices.Index(t.sends, p.send)
+}
+
+// reserveMsgLocked 给 p 在消息顺序队列里占一个位置（front 时插到最前：重排的先于其后受理的消息，彼此之间按受理顺序）。
+// 调用方持有 t.mu。
+func (s *Service) reserveMsgLocked(t *thread, p *pendingCmd, front bool) (*msgSlot, error) {
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	sl := &msgSlot{}
+	sl := &msgSlot{front: front, order: t.sendOrder(p)}
 	if front {
-		t.msgOrder = append([]*msgSlot{sl}, t.msgOrder...)
+		i := 0
+		for i < len(t.msgOrder) && t.msgOrder[i].front && t.msgOrder[i].order <= sl.order {
+			i++
+		}
+		t.msgOrder = slices.Insert(t.msgOrder, i, sl)
 	} else {
 		t.msgOrder = append(t.msgOrder, sl)
 	}
@@ -2567,7 +2632,7 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 // 只去掉不可发送的附件（见 deliverRemaining）。调用方持有 t.mu。
 // 不在这里清 settled：在途投递由 deliveries 阻止静止，命令入队 / 下发时各自维护 settled。
 func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback, front bool, wait time.Duration) error {
-	sl, err := s.reserveMsgLocked(t, front)
+	sl, err := s.reserveMsgLocked(t, p, front)
 	if err != nil {
 		return err
 	}
@@ -2675,7 +2740,17 @@ func (s *Service) deliverAttachments(ctx context.Context, t *thread, ids []strin
 	orbID := t.orbID
 	t.mu.Unlock()
 	// 投递时限由实现按附件总字节决定（见 Attachments.Deliver）
+	if err := s.noteCopies(t.id, orbID, ids); err != nil {
+		return "", err
+	}
 	d, err := s.attach.Deliver(ctx, orbID, t.id, ids)
+	if nerr := s.noteCopies(t.id, orbID, ids); err == nil {
+		err = nerr
+	}
+	// 写的途中又打了码：那次删除可能先于写完。失败的也可能已经写了几个
+	t.mu.Lock()
+	s.clearCopiesLocked(t)
+	t.mu.Unlock()
 	if err != nil {
 		return "", err
 	}

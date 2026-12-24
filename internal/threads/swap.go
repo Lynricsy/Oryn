@@ -78,6 +78,9 @@ const (
 	SwapFailExport           = "export_failed"
 	SwapFailImport           = "import_failed"
 	SwapFailQuota            = "quota_exceeded"
+	SwapFailDiskFull         = "disk_full"      // 控制面的数据盘放不下
+	SwapFailHostDiskFull     = "host_disk_full" // 新 orb 所在的机器放不下
+	SwapFailHostInodesFull   = "host_inodes_full"
 	SwapFailIncomplete       = "incomplete"    // 来源有内容不能完整保存，或保存期间又有变化
 	SwapFailOrbdOutdated     = "orbd_outdated" // 来源 orb 的 orbd 太旧，也没能由控制面自带的代为保存
 	SwapFailUntrustedProfile = "untrusted_profile"
@@ -170,6 +173,7 @@ func (s *Service) StartSwaps() error {
 		s.recoverSwaps(rows)
 	})
 	s.go_(s.retainLoop)
+	s.go_(s.resizeLoop)
 	return nil
 }
 
@@ -279,6 +283,8 @@ const swapFailedVisible = time.Hour
 type OrbSwapState struct {
 	Swap     *OrbSwap
 	Rollback *OrbRollback
+	// Resize 是 agent 换配置的申请（见 resize.go）
+	Resize *apigen.OrbResize
 }
 
 // SwapStates 批量返回 orbIDs 的 Orb.swap / Orb.rollback 数据源；两者都没有的 orb 不在结果里。
@@ -358,6 +364,9 @@ func (s *Service) SwapStates(ctx context.Context, orbIDs ...string) (map[string]
 			out[to] = st
 		}
 	}
+	if err := s.resizeStates(ctx, want, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -430,9 +439,9 @@ func SwapToAPI(v OrbSwap) apigen.OrbSwap {
 	return out
 }
 
-// ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap 与 rollback。
+// ApplySwapState 把 SwapStates 的一项填进 Orb 视图的 swap、rollback 与 resize。
 func ApplySwapState(v *apigen.Orb, st OrbSwapState) {
-	v.Swap, v.Rollback = nil, nil
+	v.Swap, v.Rollback, v.Resize = nil, nil, st.Resize
 	if st.Swap != nil {
 		sw := SwapToAPI(*st.Swap)
 		v.Swap = &sw
@@ -1158,6 +1167,9 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 		}
 		if n != int64(len(cur)) {
 			return fmt.Errorf("%w: rebound %d of %d threads", errThreadsChanged, n, len(cur))
+		}
+		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: from}); err != nil {
+			return err
 		}
 		shares, err := q.ListPortalSharesByOrb(ctx, from)
 		if err != nil {

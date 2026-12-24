@@ -1875,6 +1875,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+         * @description 先让 agent 撤掉它，之后不会再读到。`restore` 为真时，正文与没有被禁的附件作为一份冲突副本放到主对话的输入框上方，不自动发送。 已经处理过、不存在 → 404 `steer_not_found`；已经送达子 agent → 409 `steer_read`；子 agent 还在运行、又撤不掉 → 409 `steer_pending`。
+         */
+        delete: operations["closeSubagentSteer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/refs/resolve": {
         parameters: {
             query?: never;
@@ -2088,6 +2113,55 @@ export interface paths {
          *     没有可回滚的热换（旧 orb 已回收或保留期已过）→ 409 `swap_no_rollback`；这台 orb 已在搬迁 → 409 `orb_swapping`。
          */
         post: operations["rollbackOrbSwap"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/resize/{resizeId}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 批准或拒绝 agent 换配置的申请
+         * @description 只有主人能决定，全局助手与 agent 不能。批准后 `mode = live` 的就地生效（`applying` → `applied` / `failed`），进程不重启；
+         *     `mode = swap` 的转为一次热换（`swapped`，进度见 `Orb.swap`）。结果会告诉申请的线程。
+         *     不是待批准的申请 → 409 `resize_not_pending`；orb 正在搬迁等暂时不能换 → 与 `swapOrb` 相同的错误，申请保持待批准。
+         */
+        post: operations["decideOrbResize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orbs/{id}/resize/{resizeId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 现在就恢复原来的配置，不等 orb 空闲
+         * @description 等待恢复完成再返回。现在的内存或 `/tmp` 占用放不进原配置 → 409 `resize_busy`，配置不变；
+         *     没有已生效的调整 → 409 `resize_not_applied`。
+         */
+        post: operations["restoreOrbResize"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11122,10 +11196,10 @@ export interface components {
          */
         SecretMode: "proxy" | "env";
         /**
-         * @description `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+         * @description `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
          * @enum {string}
          */
-        JobOp: "spawn" | "pause" | "snapshot" | "delete" | "delete_snapshot" | "set_network";
+        JobOp: "spawn" | "pause" | "snapshot" | "delete" | "delete_snapshot" | "set_network" | "resize";
         /** @enum {string} */
         JobState: "queued" | "claimed" | "succeeded" | "failed";
         /**
@@ -12581,6 +12655,16 @@ export interface components {
              * @description 普通文件字节数
              */
             bytes?: number;
+            /**
+             * Format: int64
+             * @description 条目数（含目录与链接）；导入端数出来的不同即失败，也用来检查目标的 inode 够不够
+             */
+            entries?: number;
+            /**
+             * Format: int64
+             * @description 恢复这些文件大约要占的磁盘字节数：按 4 KiB 块取整，稀疏文件只算实际占用
+             */
+            allocated?: number;
             root?: components["schemas"]["WorkspaceArchiveRoot"];
             mode?: components["schemas"]["WorkspaceArchiveMode"];
             /** @description 版本 1 的源端比对项；现在只读其中 `linked` 的键（挂载名） */
@@ -12659,11 +12743,11 @@ export interface components {
         WorkspaceArchiveFailure: {
             /** @description 来源 orb */
             orbId: components["schemas"]["OrbId"];
-            /** @description 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略 */
+            /** @description 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`disk_full`、`no_sandbox`）时省略 */
             archiveId?: components["schemas"]["WorkspaceArchiveId"];
             purpose: components["schemas"]["WorkspaceArchivePurpose"];
             /**
-             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`host_disk_full` / `host_inodes_full`（验收沙箱的磁盘空间 / inode 不够，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
              *     `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
              *     控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
              *     `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -16566,6 +16650,8 @@ export interface components {
             offlineFs?: boolean;
             /** @description M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false） */
             sandbox?: boolean;
+            /** @description 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false） */
+            resize?: boolean;
         };
         Provider: {
             id: components["schemas"]["ProviderId"];
@@ -16627,7 +16713,10 @@ export interface components {
             diskTotalBytes: number;
             /** Format: int64 */
             diskUsedBytes: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 还能写多少字节；存储目录在 loop 挂载的镜像文件里时，不超过镜像所在文件系统的可用空间
+             */
             diskAvailableBytes?: number;
             diskPath?: string;
             /**
@@ -17147,20 +17236,30 @@ export interface components {
             rev: number;
             items: components["schemas"]["WithheldAttachment"][];
         };
-        /** @description 一条带着没有遮住的图、已经交给 agent 的消息 */
+        /**
+         * @description 一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+         *     消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
+         */
         WithheldRecall: {
             key: string;
             /**
-             * @description 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+             * @description 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
              * @enum {string}
              */
-            status: "pending" | "read" | "unknown";
+            status: "pending" | "read" | "unknown" | "copy";
             /** @description 收下它的子 agent；缺省是主 agent */
             subagentId?: string;
             /** @description 正文开头，不含附件块 */
             message: string;
             /** @description 没有遮住的图片的文件名 */
             images: string[];
+            /** @description 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图 */
+            inline: boolean;
+            /**
+             * @description 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+             * @enum {string}
+             */
+            copy?: "deleted" | "clearing" | "left";
             /** Format: int64 */
             createdAt: number;
         };
@@ -17624,6 +17723,10 @@ export interface components {
             box?: boolean;
             /** @description M30：agent 沙箱（由创建它的线程管理）；为 false 时省略 */
             sandbox?: boolean;
+            /** @description agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略 */
+            resize?: components["schemas"]["OrbResize"];
+            /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -17659,6 +17762,41 @@ export interface components {
             lastActiveAt?: components["schemas"]["TimestampMs"];
             /** @description 这块屏的桌面镜像（形态与 `Orb.desktop` 相同，`proxy` 只在 `main` 上给出）；未上报过时省略 */
             desktop?: components["schemas"]["OrbDesktop"];
+        };
+        /** @description `rsz_<ulid>`（agent 换配置的申请） */
+        OrbResizeId: string;
+        /**
+         * @description `pending` 等主人决定；`applying` 已批准、正在调整；`applied` 已生效，整台 orb 空闲且占用放得下时自动恢复。
+         *     终态：`declined`、`cancelled`（orb 已换掉或删除）、`failed`、`restored`、`superseded`（被下一次调整接替，恢复时回到最初的配置）、
+         *     `swapped`（改为热换，不自动恢复）。
+         * @enum {string}
+         */
+        OrbResizeState: "pending" | "applying" | "applied" | "declined" | "cancelled" | "failed" | "restored" | "superseded" | "swapped";
+        OrbResizeDecisionRequest: {
+            /** @enum {string} */
+            decision: "approve" | "decline";
+        };
+        /** @description agent 换配置的一次申请 */
+        OrbResize: {
+            id: components["schemas"]["OrbResizeId"];
+            orbId: components["schemas"]["OrbId"];
+            /** @description 提出申请的线程 */
+            threadId: components["schemas"]["ThreadId"];
+            /** @description 申请前的类型；恢复时回到它 */
+            fromType: string;
+            toType: string;
+            /** @description agent 写的理由，未经核实 */
+            reason: string;
+            state: components["schemas"]["OrbResizeState"];
+            /**
+             * @description `live` = 就地生效，不打断进程；`swap` = 要换一台 orb：等当前回合结束，后台进程会停，`/tmp` 会清空
+             * @enum {string}
+             */
+            mode: "live" | "swap";
+            /** @description `failed` 的原因；`applied` 时为上次没能自动恢复的原因 */
+            error?: string;
+            createdAt: components["schemas"]["TimestampMs"];
+            appliedAt?: components["schemas"]["TimestampMs"];
         };
         /** @description `swp_<ulid>`（M37 orb 搬迁） */
         SwapOpId: string;
@@ -17706,7 +17844,7 @@ export interface components {
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
              *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
              *     M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-             *     `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+             *     `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下）、`host_disk_full` / `host_inodes_full`（新 orb 的磁盘空间 / inode 不够）、
              *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
              *     `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
              */
@@ -18264,7 +18402,15 @@ export interface components {
             netRxBytes: number;
             /** Format: int64 */
             netTxBytes: number;
+            /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
+            pressure?: components["schemas"]["OrbPressureKind"][];
         };
+        /**
+         * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+         *     `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
+         * @enum {string}
+         */
+        OrbPressureKind: "cpu" | "memory" | "tmp" | "disk";
         OrbProcessOwner: {
             /**
              * @description 受管服务、Core 主进程、Core 后台子进程、终端、其他
@@ -18700,7 +18846,7 @@ export interface components {
              * @description 工具名（M19 起全局助手有更多写类工具；经确认卡执行的记 `origin = owner`）。`api_call` 是全局助手经 `oryn` 工具执行的 REST 操作，`summary` 以 operationId 开头；`update_profile` / `set_effort` / `write_skill` 是 Bot 改自己（M41；M44 起作用于对话所属的 Bot）；`create_bot` / `archive_bot` 是 Bot 建专职 Bot、归档自己建的 Bot（M44）；`gate_review` 是守门人的拦下、出卡、主人作答与熔断（M42）；`search_history` 是 Space 协调者搜历史消息（M56），`summary` 是脱敏后的查询词
              * @enum {string}
              */
-            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes" | "search_history";
+            action: "create_thread" | "send_message" | "archive_thread" | "set_schedule" | "delete_schedule" | "update_thread" | "abort_thread" | "set_thread_model" | "fork_thread" | "wake_thread" | "delete_thread" | "create_project" | "update_project" | "delete_project" | "create_space" | "update_space" | "delete_space" | "set_trigger" | "delete_trigger" | "pause_orb" | "wake_orb" | "delete_orb" | "write_thread_file" | "put_thread_file" | "write_project_config" | "delete_project_config" | "share_thread" | "revoke_share" | "share_portal" | "unshare_portal" | "publish_artifact" | "unpublish_artifact" | "create_box" | "start_box" | "stop_box" | "set_box_schedule" | "set_box_app_visibility" | "delete_box" | "api_call" | "follow_topic" | "add_todo" | "update_profile" | "set_effort" | "write_skill" | "gate_review" | "create_bot" | "archive_bot" | "add_item" | "update_item" | "edit_todo" | "remove_todo" | "repo_add" | "done_todo" | "ask_owner" | "withdraw_question" | "answer_question" | "dismiss_question" | "update_space_notes" | "search_history" | "resize_orb";
             targetThreadId?: components["schemas"]["ThreadId"];
             scheduleId?: components["schemas"]["ScheduleId"];
             /** @description 消息 / 提示词的前 200 字符；定时为 `<name> · <kind> <spec> · <mode>` */
@@ -18970,7 +19116,7 @@ export interface components {
         AgentConfigWarning: {
             path: string;
             line?: number;
-            /** @description `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）等 */
+            /** @description `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）、`invalid_provider`（models.yml 里某个 provider 写错，只有它不可用，`message` 指明是哪一项）等 */
             kind: string;
             message: string;
         };
@@ -20315,6 +20461,12 @@ export interface components {
              *     只读命令（`get_*`、终端列表 / 快照）的应答不保留，结束后重发按新命令下发
              */
             key?: string;
+            /**
+             * @description 只核对 `key` 那条消息的结果、不下发（等应答超时之后用；限消息命令与 `steer_subagent`），立即答复：已有应答的重放它，
+             *     受理了还没有应答的回成功；没有送达、内容已还给主人的回 `error{code:"send_returned"}`；没收到过的回
+             *     `send_not_received`，之后迟到的原件也不再下发
+             */
+            check?: boolean;
         };
         /**
          * @description 用户当场确认「仍然停止」一个 agent 不能核对的回合（停止被 `stop_unverifiable` 拒绝之后）。回合没变时回 `stop.ticket`，
@@ -20486,6 +20638,8 @@ export interface components {
              * @enum {string}
              */
             continues?: "goal" | "loop";
+            /** @description 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了 */
+            first?: boolean;
         };
         UiAnswerRecord: {
             requestId: string;
@@ -21188,6 +21342,11 @@ export interface components {
         ProviderHelloRequest: {
             /** @description 本进程实例的随机 id */
             instanceId: string;
+            /**
+             * @description 同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+             *     不能确定时缺省，由任务的认领租约到期后重排。
+             */
+            replacesInstanceIds?: string[];
             driver: components["schemas"]["ProviderDriver"];
             version: string;
             capabilities: components["schemas"]["ProviderCapabilities"];
@@ -21211,6 +21370,11 @@ export interface components {
             instanceId: string;
             /** @example 30 */
             waitSeconds: number;
+            /**
+             * @description 这次认领的标识，拿到任务之前（含断线、超时后重来）不变。应答没有到达时，控制面据此把同一次认领再给一遍，
+             *     任务不会一直等到认领租约过期
+             */
+            claimKey?: string;
         };
         ProviderJob: {
             id: components["schemas"]["JobId"];
@@ -21305,6 +21469,13 @@ export interface components {
         /** @description `set_network` 任务参数（M30）；创建时为 `none` 的沙箱不能切到 `egress`（错误文本以 `network_unavailable:` 开头） */
         JobNetworkParams: {
             network: components["schemas"]["SandboxNetwork"];
+        };
+        /**
+         * @description `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+         *     错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+         */
+        JobResizeParams: {
+            type: string;
         };
         JobPauseParams: {
             mode: components["schemas"]["PauseMode"];
@@ -21505,6 +21676,7 @@ export interface components {
          *     `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
          *     `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
          *     控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+         *     `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
          *     `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
          *     转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
          *     结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -21529,7 +21701,7 @@ export interface components {
          *     只在 orbd 内用于经 CDP 填表，不回给 agent。
          * @enum {string}
          */
-        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
+        LinkCtlMethod: "hello" | "entries.cursors" | "entries.append" | "entries.reset" | "entries.reset_done" | "agent.status" | "setup.log" | "metrics.sample" | "setup.run" | "resume.run" | "agent.start" | "agent.stop" | "blob.fetch" | "spotlight.read" | "fs.copyTree" | "fs.move" | "shutdown" | "setup.result" | "project.scripts.get" | "project.scripts.set" | "terminal.gap" | "services.state" | "portal.configure" | "desktop.state" | "profile.mode" | "thread.create" | "thread.send" | "thread.get" | "thread.pull" | "thread.list" | "refs.list" | "schedule.get" | "schedule.put" | "schedule.delete" | "schedule.enable" | "snapshot.prepare" | "worktree.add" | "worktree.remove" | "omphome.apply" | "library.sync" | "library.fetch" | "library.put" | "artifact.call" | "github.call" | "github.prepare.report" | "ssh.call" | "computer.start" | "computer.call" | "computer.cancel" | "computer.stop" | "computer.update" | "box.call" | "follow.add" | "todo.list" | "orb.resize" | "todo.add" | "todo.edit" | "todo.remove" | "todo.done" | "linked.apply" | "repo.list" | "repo.add" | "desktop.proxy" | "desktop.profile.list" | "desktop.profile.use" | "swap.probe" | "login.list" | "login.get";
         LinkCtlRequest: {
             /**
              * Format: int64
@@ -21892,6 +22064,22 @@ export interface components {
         };
         LinkCtlFollowAddResult: {
             topicId: string;
+        };
+        /**
+         * @description orbd→orynd：为调用方线程所在的 orb 申请换成类型 `type`，等主人批准。省略 `type` = 只列出可选的配置。
+         *     每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
+         *     每线程 3 条 / 小时，超出 → `rate_limited`。
+         */
+        LinkCtlOrbResizeParams: {
+            threadId: components["schemas"]["ThreadId"];
+            type?: string;
+            reason?: string;
+        };
+        LinkCtlOrbResizeResult: {
+            /** @description 现在的类型 */
+            current: string;
+            types: components["schemas"]["OrbType"][];
+            resize?: components["schemas"]["OrbResize"];
         };
         /** @description orbd→orynd：列出调用方线程所属项目的全部待办（含已完成）。全自动入口建立的 orb → `forbidden`；线程不属于项目 → `invalid_request`。 */
         LinkCtlTodoListParams: {
@@ -25784,6 +25972,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    closeSubagentSteer: {
+        parameters: {
+            query: {
+                restore: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+                subagentId: string;
+                /** @description 插话的 `key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已处理 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     resolveThreadRefs: {
         parameters: {
             query?: never;
@@ -26106,6 +26320,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrbSwap"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideOrbResize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrbResizeDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbResize"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    restoreOrbResize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["OrbIdPath"];
+                resizeId: components["schemas"]["OrbResizeId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已恢复（`state = restored`） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrbResize"];
                 };
             };
             default: components["responses"]["Error"];

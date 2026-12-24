@@ -84,6 +84,7 @@ type Orbs struct {
 	env     []string
 	provID  string
 	gate    *orbs.Service // 只用它的写入口
+	flush   func()        // OnFlush
 	closeCh chan struct{}
 
 	// starting 在 mu 下登记；Close 先禁止新启动，再等已登记的启动结束。
@@ -98,6 +99,7 @@ type Orbs struct {
 	orbds    map[string]*Orbd
 	// Calls 记录 fake orbd 收到的 ctl 请求方法（按到达顺序）；orbCalls 按 orb 分开记录同样的内容。
 	calls    []string
+	onResize func(orbID, typ string) error
 	orbCalls map[string][]string
 	// wakes 记录 Wake 调用的 orb（按调用顺序）。
 	wakes []string
@@ -823,14 +825,15 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 		going = orbs.StateStopping
 	}
 	o.setState(orbID, going)
-	o.mu.Lock()
-	d := o.orbds[orbID]
-	delete(o.orbds, orbID)
-	o.mu.Unlock()
-	if d != nil {
-		d.Close()
-	}
 	for {
+		// 正在拉起的 orbd 先连上、后登记，所以每次都重新取
+		o.mu.Lock()
+		d := o.orbds[orbID]
+		delete(o.orbds, orbID)
+		o.mu.Unlock()
+		if d != nil {
+			d.Close()
+		}
 		if _, ok := o.Ctl(orbID); !ok {
 			break
 		}
@@ -857,6 +860,23 @@ func (o *Orbs) SwapProbe(ctx context.Context, orbID string, threads []apigen.Lin
 	var res apigen.LinkCtlSwapProbeResult
 	err := ctl.Call(ctx, string(apigen.MethodSwapProbe), apigen.LinkCtlSwapProbeParams{Threads: threads, TimeoutSeconds: &secs}, &res)
 	return res, err
+}
+
+// OnFlush 设置 FlushOmpApply 的替身；缺省什么也不做（没有待下发的配置）。
+func (o *Orbs) OnFlush(fn func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.flush = fn
+}
+
+// FlushOmpApply 实现 threads.Orbs。
+func (o *Orbs) FlushOmpApply(context.Context) {
+	o.mu.Lock()
+	fn := o.flush
+	o.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // Ctl 实现 threads.Orbs。
@@ -1009,6 +1029,29 @@ func (o *Orbs) RunnerOrb(ctx context.Context, providerID string) (orbs.Runner, e
 	_ = json.Unmarshal([]byte(row.Dirs), &r.Dirs)
 	_ = json.Unmarshal([]byte(row.Features), &r.Features)
 	return r, nil
+}
+
+// Pressure 实现 threads.Orbs：替身没有压力采样。
+func (o *Orbs) Pressure(string) []apigen.OrbPressureKind { return nil }
+
+// OnResize 设置 Resize 的行为（nil = 成功）；fn 在改规格之前调用。
+func (o *Orbs) OnResize(fn func(orbID, typ string) error) {
+	o.mu.Lock()
+	o.onResize = fn
+	o.mu.Unlock()
+}
+
+// Resize 实现 threads.Orbs：按 provider 的类型表改 orbs 行的规格。
+func (o *Orbs) Resize(ctx context.Context, orbID, typ string) error {
+	o.mu.Lock()
+	fn := o.onResize
+	o.mu.Unlock()
+	if fn != nil {
+		if err := fn(orbID, typ); err != nil {
+			return err
+		}
+	}
+	return o.st.Q.SetOrbSpec(ctx, db.SetOrbSpecParams{Type: typ, Cpus: 1, MemoryMb: 1024, ID: orbID})
 }
 
 // Features 实现 threads.Orbs：runner 取 runners.features，普通 orb 为 nil（替身的 hello 不带特性）。

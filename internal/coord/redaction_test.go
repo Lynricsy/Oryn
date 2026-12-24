@@ -136,6 +136,7 @@ var spaceTools = map[string][]toolCase{
 	ToolAbortThread: {{args: `{"threadId":"<T>","reason":"<V> <E>"}`}, {args: `{"threadId":"<T>"}`, code: CodeInvalid},
 		{args: `{"threadId":"<E>","reason":"r"}`, code: CodeForbidden, masked: true}},
 	ToolListProjects: {{args: `{}`, masked: true}},
+	ToolListSpaces:   {{args: `{}`, masked: true}, {args: `{"includeArchived":true}`, masked: true}, {args: `{"offset":-1}`, code: CodeInvalid}},
 	ToolListTodos:    {{args: `{}`, masked: true}, {args: `{"state":"all"}`, masked: true}, {args: `{"state":"<E>"}`, code: CodeInvalid}},
 	ToolAddTodo:      {{args: `{"text":"<V> <E>"}`}, {args: `{"text":" "}`, code: CodeInvalid}},
 	ToolUpdateTodo: {{args: `{"todoId":"<C>","baseRevision":0,"text":"<V> <E>","basis":"<E>"}`},

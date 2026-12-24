@@ -44,7 +44,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 func newSim(t *testing.T, kind string) *simCore {
 	q := newQueueScene(t)
 	q.s.recallWait = 50 * time.Millisecond
-	q.s.SetLibrary(&pathLibrary{})
+	q.s.SetLibrary(&pathLibrary{q: q.st.Q})
 	_, err := q.st.DB.Exec("UPDATE threads SET kind = ? WHERE id = ?", kind, q.th.id)
 	require.NoError(t, err)
 	for _, id := range []string{aflShot, aflCat} {
@@ -253,7 +253,7 @@ func (c *simCore) restart() {
 	c.q.t.Cleanup(f.s.Close)
 	f.s.SetSink(f.sink)
 	f.s.recallWait = 50 * time.Millisecond
-	f.s.SetLibrary(&pathLibrary{})
+	f.s.SetLibrary(&pathLibrary{q: f.st.Q})
 	f.s.SetAttachments(old.s.attach)
 	th, err := f.s.get(f.ctx, old.th.id)
 	require.NoError(c.q.t, err)
@@ -400,6 +400,9 @@ func TestReplayedSettleKeepsQueuedMessage(t *testing.T) {
 		c.send(typ, "look")
 		c.waitAsked(typ, 1)
 		c.admit()
+		c.mu.Lock()
+		c.mute["get_state"] = true // 重放的帧排在它的应答前面
+		c.mu.Unlock()
 		c.restart()
 		c.q.th.mu.Lock()
 		c.q.th.unsynced = true // 重启前回合在跑：装载时如此，等 get_state 的应答
@@ -544,5 +547,98 @@ func TestRecalledResendVoidedByAbort(t *testing.T) {
 		back := c.q.copies(c.q.th.id)[0]
 		assert.Contains(t, back, "look")
 		assert.NotContains(t, back, shot)
+	})
+}
+
+// settle 等发出的命令都有了应答，会话再静止。
+func (c *simCore) settle() {
+	c.q.t.Helper()
+	require.Eventually(c.q.t, func() bool {
+		c.q.th.mu.Lock()
+		defer c.q.th.mu.Unlock()
+		for _, p := range c.q.th.pending {
+			if messageCommands[p.cmdType] {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, time.Millisecond)
+	c.frame(map[string]any{"type": "session_settled"})
+}
+
+// resendFile 模拟会话文件整个重发（守护进程重启后发现内容对不上）：entries.reset → 从 0 重发 → entries.reset_done。
+func (c *simCore) resendFile(entries ...simEntry) {
+	c.q.t.Helper()
+	p := apigen.LinkCtlEntriesAppendParams{ThreadID: c.q.th.id, File: "s.jsonl"}
+	for i, e := range entries {
+		content := []any{map[string]any{"type": "text", "text": e.text}}
+		for _, img := range e.images {
+			content = append(content, img)
+		}
+		b, _ := json.Marshal(map[string]any{"type": "message", "id": fmt.Sprintf("u%d", i), "parentId": nil, "timestamp": "2026-12-23T00:00:00Z",
+			"message": map[string]any{"role": "user", "content": content, "timestamp": 1}})
+		p.Lines, p.EndOffset = append(p.Lines, string(b)), p.EndOffset+int64(len(b))+1
+	}
+	raw, _ := json.Marshal(apigen.LinkCtlEntriesResetParams{ThreadID: c.q.th.id, File: p.File})
+	c.q.s.onReset(c.q.ctx, c.q.th.orbID, raw)
+	b, _ := json.Marshal(p)
+	res, err := c.q.s.onAppend(c.q.ctx, c.q.th.orbID, b)
+	require.NoError(c.q.t, err)
+	require.True(c.q.t, res.(apigen.LinkCtlEntriesAppendResult).Accepted)
+	c.q.s.onResetDone(c.q.ctx, c.q.th.orbID, raw)
+}
+
+// 会话记录整个重发一遍，不是模型又读了一遍：撤回的结果不变，不多出、不丢掉提示，打过码的原图仍不可发送。
+func TestResentFileKeepsRecalls(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		shot, cat, _ := c.refs()
+		// 以前发过、已经读完的同一句话同一组图
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		c.admit()
+		c.take()
+		c.settle()
+		old := slices.Clone(c.read)
+
+		c.send(typ, "look")
+		c.waitAsked(typ, 2)
+		require.Equal(t, recallPending, status(t, c.redact(shot, "m1")))
+		c.resendFile(old...)
+		assert.Equal(t, recallPending, status(t, c.recalls()), "重发的是旧的那条，不是这条被读到了")
+		c.admit()
+		c.waitAsked("queue_remove", 1)
+		require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return len(c.transit) == 1 }, 10*time.Second, time.Millisecond, "没有去图补发")
+		require.Eventually(t, func() bool { return len(c.recalls()) == 0 }, 10*time.Second, time.Millisecond)
+		c.admit()
+		c.take()
+		c.resendFile(c.read...)
+		assert.Empty(t, c.recalls(), "撤回了的不再提示")
+		n, images := c.got("look")
+		assert.Equal(t, 2, n, "重发不会再送一次")
+		assert.Equal(t, []string{"shot", "cat", "cat"}, images)
+		require.Error(t, CheckWithheld(c.q.ctx, c.q.st.Q, c.q.th.id, []string{shot}))
+		require.NoError(t, CheckWithheld(c.q.ctx, c.q.st.Q, c.q.th.id, []string{cat}))
+	})
+}
+
+// 已经被读到的提示：重发前后都是同一条，看过收起的不会回来。
+func TestResentFileKeepsReadNotice(t *testing.T) {
+	forEachWay(t, func(t *testing.T, c *simCore, typ string) {
+		shot, _, _ := c.refs()
+		c.send(typ, "look")
+		c.waitAsked(typ, 1)
+		require.Equal(t, recallPending, status(t, c.redact(shot, "m1")))
+		c.mu.Lock()
+		taken := c.transit
+		c.transit, c.read = nil, append(c.read, taken...)
+		c.mu.Unlock()
+		c.announce(taken)
+		before := c.recalls()
+		require.Equal(t, recallRead, status(t, before))
+		c.resendFile(taken...)
+		assert.Equal(t, before, c.recalls())
+		require.NoError(t, c.q.s.DismissRecall(c.q.ctx, c.q.th.id, before[0].Key))
+		c.resendFile(taken...)
+		assert.Empty(t, c.recalls())
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,7 @@ const (
 	OpDelete         = "delete"
 	OpDeleteSnapshot = "delete_snapshot"
 	OpSetNetwork     = "set_network"
+	OpResize         = "resize"
 )
 
 // 任务状态。
@@ -66,7 +68,7 @@ var ErrNotClaimed = errors.New("jobs: job is not claimed")
 
 // Hooks 是任务生命周期回调。均在状态写库成功后同步调用，实现方应尽快返回。
 type Hooks struct {
-	// OnClaimed 在任务被 provider 认领后调用（每次尝试一次）。
+	// OnClaimed 在任务被 provider 认领后调用（每次尝试一次；应答没有到达、同一次认领再给一遍时也会再调用）。
 	OnClaimed func(ctx context.Context, job db.Job)
 	// OnFinished 在任务进入终态（succeeded / failed）后调用一次。
 	OnFinished func(ctx context.Context, job db.Job, ok bool)
@@ -235,10 +237,20 @@ func (q *Queue) signalChan(providerID string) <-chan struct{} {
 }
 
 // claimOne 认领该 provider 最早的可执行任务（同一 orb 的任务串行、按入队顺序）；没有时返回 (_, false, nil)。
-func (q *Queue) claimOne(ctx context.Context, providerID string) (db.Job, bool, error) {
+// 带 key 的请求先看这个 key 是否已经认领过：应答没有到达 provider（控制面中途退出、连接断了），把同一次认领再给它一遍。
+func (q *Queue) claimOne(ctx context.Context, providerID, key string) (db.Job, bool, error) {
 	now := q.nowMs()
 	lease := now + q.ClaimLease.Milliseconds()
-	job, err := q.st.Q.ClaimNextJobSerial(ctx, db.ClaimNextJobSerialParams{ClaimedAt: &now, LeaseUntil: &lease, ProviderID: providerID})
+	job, err := db.Job{}, sql.ErrNoRows
+	if key != "" {
+		job, err = q.st.Q.RepeatClaim(ctx, db.RepeatClaimParams{LeaseUntil: &lease, ProviderID: providerID, ClaimKey: key})
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		job, err = q.st.Q.ClaimNextJobSerial(ctx, db.ClaimNextJobSerialParams{ClaimedAt: &now, LeaseUntil: &lease, ProviderID: providerID, ClaimKey: key})
+		if err == nil && key != "" {
+			q.Signal(providerID) // 认领到的可能是一条已经断开的旧请求：同一个 key 的新请求正等着，让它立即拿到
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Job{}, false, nil
 	}
@@ -252,8 +264,8 @@ func (q *Queue) claimOne(ctx context.Context, providerID string) (db.Job, bool, 
 	return job, true, nil
 }
 
-// Claim 长轮询认领：最多等待 wait（上限 MaxClaimWait）；超时返回 (_, false, nil)。
-func (q *Queue) Claim(ctx context.Context, providerID string, wait time.Duration) (db.Job, bool, error) {
+// Claim 长轮询认领：最多等待 wait（上限 MaxClaimWait）；超时返回 (_, false, nil)。key 是这次请求的标识（见 claimOne），可为空。
+func (q *Queue) Claim(ctx context.Context, providerID, key string, wait time.Duration) (db.Job, bool, error) {
 	if wait > MaxClaimWait {
 		wait = MaxClaimWait
 	}
@@ -264,7 +276,7 @@ func (q *Queue) Claim(ctx context.Context, providerID string, wait time.Duration
 	defer timer.Stop()
 	for {
 		ch := q.signalChan(providerID)
-		job, ok, err := q.claimOne(ctx, providerID)
+		job, ok, err := q.claimOne(ctx, providerID, key)
 		if err != nil || ok {
 			return job, ok, err
 		}
@@ -315,7 +327,9 @@ func (q *Queue) finishAttempt(ctx context.Context, job db.Job, res Result) error
 		}
 		errPtr = &msg
 	}
-	if !res.OK && int(job.Attempt) < q.MaxAttempts {
+	// resize_ 开头的是 provider 看过现状后的明确拒绝，什么都没变：马上重试只会得到同样的答案，还反复打扰 orb 里的程序
+	refused := job.Op == OpResize && strings.HasPrefix(res.Error, "resize_")
+	if !res.OK && !refused && int(job.Attempt) < q.MaxAttempts {
 		n, err := q.st.Q.RequeueFailedJob(ctx, db.RequeueFailedJobParams{Output: out, Error: errPtr, ID: job.ID, ClaimGen: job.ClaimGen})
 		if err != nil {
 			return err
@@ -390,6 +404,29 @@ func (q *Queue) scrubToken(ctx context.Context, job db.Job) string {
 	}
 	return string(b)
 }
+
+// ReleaseClaims 立即重排（或判失败）认领者确定已经不在的任务，不等认领租约到期。instance 为空时是该 provider 的全部认领。
+// 调用方须能证明认领者的进程已经结束；此后它的迟到回报因 claim_gen 或状态不符被拒绝。
+func (q *Queue) ReleaseClaims(ctx context.Context, providerID, instance string) error {
+	prefix := ""
+	if instance != "" {
+		prefix = claimKeyOf(instance, "")
+	}
+	lost, err := q.st.Q.ListClaimedJobsByKeyPrefix(ctx, db.ListClaimedJobsByKeyPrefixParams{ProviderID: providerID, Prefix: prefix})
+	if err != nil {
+		return err
+	}
+	for _, job := range lost {
+		err := q.finishAttempt(ctx, job, Result{OK: false, Error: "provider restarted while the job was running", Output: job.Output})
+		if err != nil && !errors.Is(err, ErrNotClaimed) {
+			return err
+		}
+	}
+	return nil
+}
+
+// claimKeyOf 把 provider 给的认领标识与它的实例连在一起存：实例没了时按前缀找出它手里的任务。
+func claimKeyOf(instance, key string) string { return instance + "/" + key }
 
 // Sweep 处理认领租约已过期的任务（视为一次失败尝试）。每条按读到的 claim_gen 比较并交换：
 // 读取之后该认领已完成、已重排或已被新认领取代时什么也不做。

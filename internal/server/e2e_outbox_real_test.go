@@ -235,6 +235,9 @@ func TestE2EOutboxWithheldRealOmp(t *testing.T) {
 				require.NoError(t, r.srv.Threads.CommandKeyed(context.Background(), r.id, "withheld-key", frame, func(b json.RawMessage) { reply <- b }))
 				if lost {
 					require.Contains(t, string(<-reply), `"success":true`)
+				} else {
+					// 等 orb 醒来再重启：唤醒任务刚被认领时控制面就没了，要等 6 分钟的认领租约到期才重来。agent 还扣着，消息仍排着
+					r.waitOrbState(r.orb, "ready", 60*time.Second)
 				}
 				mask := func() { r.withhold(r.id, []string{r.att["red"]}, []string{"m1"}) }
 				if when == "重启前打码" || lost {

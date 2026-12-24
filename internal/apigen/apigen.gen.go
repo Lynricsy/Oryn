@@ -864,6 +864,7 @@ const (
 	ActionPutThreadFile       AutomationActionAction = "put_thread_file"
 	ActionRemoveTodo          AutomationActionAction = "remove_todo"
 	ActionRepoAdd             AutomationActionAction = "repo_add"
+	ActionResizeOrb           AutomationActionAction = "resize_orb"
 	ActionRevokeShare         AutomationActionAction = "revoke_share"
 	ActionSearchHistory       AutomationActionAction = "search_history"
 	ActionSendMessage         AutomationActionAction = "send_message"
@@ -959,6 +960,8 @@ func (e AutomationActionAction) Valid() bool {
 	case ActionRemoveTodo:
 		return true
 	case ActionRepoAdd:
+		return true
+	case ActionResizeOrb:
 		return true
 	case ActionRevokeShare:
 		return true
@@ -2722,6 +2725,7 @@ const (
 	Delete         JobOp = "delete"
 	DeleteSnapshot JobOp = "delete_snapshot"
 	Pause          JobOp = "pause"
+	Resize         JobOp = "resize"
 	SetNetwork     JobOp = "set_network"
 	Snapshot       JobOp = "snapshot"
 	Spawn          JobOp = "spawn"
@@ -2735,6 +2739,8 @@ func (e JobOp) Valid() bool {
 	case DeleteSnapshot:
 		return true
 	case Pause:
+		return true
+	case Resize:
 		return true
 	case SetNetwork:
 		return true
@@ -2935,6 +2941,7 @@ const (
 	MethodLoginList           LinkCtlMethod = "login.list"
 	MethodMetricsSample       LinkCtlMethod = "metrics.sample"
 	MethodOmpHomeApply        LinkCtlMethod = "omphome.apply"
+	MethodOrbResize           LinkCtlMethod = "orb.resize"
 	MethodPortalConfigure     LinkCtlMethod = "portal.configure"
 	MethodProfileMode         LinkCtlMethod = "profile.mode"
 	MethodProjectScriptsGet   LinkCtlMethod = "project.scripts.get"
@@ -3039,6 +3046,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodMetricsSample:
 		return true
 	case MethodOmpHomeApply:
+		return true
+	case MethodOrbResize:
 		return true
 	case MethodPortalConfigure:
 		return true
@@ -4244,6 +4253,30 @@ func (e OrbPoolState) Valid() bool {
 	}
 }
 
+// Defines values for OrbPressureKind.
+const (
+	OrbPressureCPU    OrbPressureKind = "cpu"
+	OrbPressureDisk   OrbPressureKind = "disk"
+	OrbPressureMemory OrbPressureKind = "memory"
+	OrbPressureTmp    OrbPressureKind = "tmp"
+)
+
+// Valid indicates whether the value is a known member of the OrbPressureKind enum.
+func (e OrbPressureKind) Valid() bool {
+	switch e {
+	case OrbPressureCPU:
+		return true
+	case OrbPressureDisk:
+		return true
+	case OrbPressureMemory:
+		return true
+	case OrbPressureTmp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrbProcessOwnerKind.
 const (
 	OrbProcAgent      OrbProcessOwnerKind = "agent"
@@ -4265,6 +4298,81 @@ func (e OrbProcessOwnerKind) Valid() bool {
 	case OrbProcService:
 		return true
 	case OrbProcTerminal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbResizeMode.
+const (
+	OrbResizeLive OrbResizeMode = "live"
+	OrbResizeSwap OrbResizeMode = "swap"
+)
+
+// Valid indicates whether the value is a known member of the OrbResizeMode enum.
+func (e OrbResizeMode) Valid() bool {
+	switch e {
+	case OrbResizeLive:
+		return true
+	case OrbResizeSwap:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbResizeDecisionRequestDecision.
+const (
+	OrbResizeApprove OrbResizeDecisionRequestDecision = "approve"
+	OrbResizeDecline OrbResizeDecisionRequestDecision = "decline"
+)
+
+// Valid indicates whether the value is a known member of the OrbResizeDecisionRequestDecision enum.
+func (e OrbResizeDecisionRequestDecision) Valid() bool {
+	switch e {
+	case OrbResizeApprove:
+		return true
+	case OrbResizeDecline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OrbResizeState.
+const (
+	OrbResizeApplied    OrbResizeState = "applied"
+	OrbResizeApplying   OrbResizeState = "applying"
+	OrbResizeCancelled  OrbResizeState = "cancelled"
+	OrbResizeDeclined   OrbResizeState = "declined"
+	OrbResizeFailed     OrbResizeState = "failed"
+	OrbResizePending    OrbResizeState = "pending"
+	OrbResizeRestored   OrbResizeState = "restored"
+	OrbResizeSuperseded OrbResizeState = "superseded"
+	OrbResizeSwapped    OrbResizeState = "swapped"
+)
+
+// Valid indicates whether the value is a known member of the OrbResizeState enum.
+func (e OrbResizeState) Valid() bool {
+	switch e {
+	case OrbResizeApplied:
+		return true
+	case OrbResizeApplying:
+		return true
+	case OrbResizeCancelled:
+		return true
+	case OrbResizeDeclined:
+		return true
+	case OrbResizeFailed:
+		return true
+	case OrbResizePending:
+		return true
+	case OrbResizeRestored:
+		return true
+	case OrbResizeSuperseded:
+		return true
+	case OrbResizeSwapped:
 		return true
 	default:
 		return false
@@ -6695,8 +6803,30 @@ func (e WithheldAttachmentsSource) Valid() bool {
 	}
 }
 
+// Defines values for WithheldRecallCopy.
+const (
+	RecallCopyClearing WithheldRecallCopy = "clearing"
+	RecallCopyDeleted  WithheldRecallCopy = "deleted"
+	RecallCopyLeft     WithheldRecallCopy = "left"
+)
+
+// Valid indicates whether the value is a known member of the WithheldRecallCopy enum.
+func (e WithheldRecallCopy) Valid() bool {
+	switch e {
+	case RecallCopyClearing:
+		return true
+	case RecallCopyDeleted:
+		return true
+	case RecallCopyLeft:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for WithheldRecallStatus.
 const (
+	RecallStatusCopy    WithheldRecallStatus = "copy"
 	RecallStatusPending WithheldRecallStatus = "pending"
 	RecallStatusRead    WithheldRecallStatus = "read"
 	RecallStatusUnknown WithheldRecallStatus = "unknown"
@@ -6705,6 +6835,8 @@ const (
 // Valid indicates whether the value is a known member of the WithheldRecallStatus enum.
 func (e WithheldRecallStatus) Valid() bool {
 	switch e {
+	case RecallStatusCopy:
+		return true
 	case RecallStatusPending:
 		return true
 	case RecallStatusRead:
@@ -8663,7 +8795,7 @@ type AgentConfigRestartThread struct {
 
 // AgentConfigWarning defines model for AgentConfigWarning.
 type AgentConfigWarning struct {
-	// Kind `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）等
+	// Kind `possible_secret`（非 models.yml 文件中形似密钥的串）、`env_fallback`（provider 走环境变量降级）、`invalid_provider`（models.yml 里某个 provider 写错，只有它不可用，`message` 指明是哪一项）等
 	Kind    string `json:"kind"`
 	Line    *int   `json:"line,omitempty"`
 	Message string `json:"message"`
@@ -13721,12 +13853,18 @@ type JobNetworkParams struct {
 	Network SandboxNetwork `json:"network"`
 }
 
-// JobOp `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+// JobOp `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
 type JobOp string
 
 // JobPauseParams defines model for JobPauseParams.
 type JobPauseParams struct {
 	Mode PauseMode `json:"mode"`
+}
+
+// JobResizeParams `resize` 任务参数。类型 `type` 的 CPU 与内存就地生效，进程不重启，`/tmp` 的上限改为内存的一半。
+// 错误文本以 `resize_busy` 开头 = 现在的占用放不进目标规格，规格没有变；以 `resize_unsupported` 开头 = 这台 orb 不能就地改成这个类型。
+type JobResizeParams struct {
+	Type string `json:"type"`
 }
 
 // JobResult 任务的结构化结果（M11a，随完成上报）
@@ -14522,6 +14660,7 @@ type LinkCtlLoginListResult struct {
 // `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 // `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 // 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+// `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
 // `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
 // 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
 // 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -14577,6 +14716,7 @@ type LinkCtlNotification struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+	// `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
 	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
 	// 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
 	// 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -14633,6 +14773,29 @@ type LinkCtlOmpHomeFile struct {
 
 	// Path 相对所在配置根：`ompHome` 为 `$HOME/.omp/agent/`，`projectConfig.files` 为 `$HOME/.oryn/project-config/.omp/`
 	Path string `json:"path"`
+}
+
+// LinkCtlOrbResizeParams orbd→orynd：为调用方线程所在的 orb 申请换成类型 `type`，等主人批准。省略 `type` = 只列出可选的配置。
+// 每台 orb 同时至多一条待批准的申请（已有 → `resize_pending`）；与现在相同 → `invalid_request`；全自动线程、沙箱等不能申请 → `forbidden`；
+// 每线程 3 条 / 小时，超出 → `rate_limited`。
+type LinkCtlOrbResizeParams struct {
+	Reason *string `json:"reason,omitempty"`
+
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+	Type     *string  `json:"type,omitempty"`
+}
+
+// LinkCtlOrbResizeResult defines model for LinkCtlOrbResizeResult.
+type LinkCtlOrbResizeResult struct {
+	// Current 现在的类型
+	Current string `json:"current"`
+
+	// Resize agent 换配置的一次申请
+	Resize *OrbResize `json:"resize,omitempty"`
+	Types  []OrbType  `json:"types"`
 }
 
 // LinkCtlPortalConfigureParams hello 之后由 orynd 下发（仅对 `features` 含 `portal` 的 orbd）；结果为 `LinkCtlOkResult`
@@ -14894,6 +15057,7 @@ type LinkCtlRequest struct {
 	// `box.call`（orbd→orynd 请求，M23，由 orb 内 `oryn boxes …` 经 `orbd.sock` 转来，参数 `LinkCtlBoxCallParams`，结果 `LinkCtlBoxCallResult`；runner 的 link 拒绝）。
 	// `follow.add`（orbd→orynd 请求，M26，由 orb 内 `oryn follow add` 经 `orbd.sock` 转来，参数 `LinkCtlFollowAddParams`，结果 `LinkCtlFollowAddResult`；
 	// 控制面核对 `quote` 逐字出现在该线程某条主人消息里，runner 的 link 拒绝）。
+	// `orb.resize`（orbd→orynd 请求，由 agent 的 `request_orb_resize` 工具发出，参数 `LinkCtlOrbResizeParams`，结果 `LinkCtlOrbResizeResult`）；
 	// `todo.list`、`todo.add`、`todo.edit`、`todo.remove`、`todo.done`（orbd→orynd 请求，由 orb 内 `oryn todo ls|add|edit|rm|done` 经 `orbd.sock`
 	// 转来，参数 `LinkCtlTodoListParams` / `LinkCtlTodoAddParams` / `LinkCtlTodoEditParams` / `LinkCtlTodoRemoveParams` / `LinkCtlTodoDoneParams`，
 	// 结果 `LinkCtlTodoListResult` / `LinkCtlTodoAddResult` / `LinkCtlTodoEditResult` / `LinkCtlOkResult` / `LinkCtlTodoDoneResult`；
@@ -16928,6 +17092,9 @@ type Orb struct {
 	// Portals 有 portal 的服务端口（M4）；orb 已删除时省略
 	Portals []OrbPortal `json:"portals,omitempty"`
 
+	// Pressure 现在持续紧张的资源；没有或 orb 不在运行时省略
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
 	// ProjectID `prj_<ulid>`
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
@@ -16946,6 +17113,9 @@ type Orb struct {
 
 	// ReclaimNoticeAt M39：`reclaimAt − workspace.reclaim_notice`，客户端在此刻之后显示到期提示；`reclaimAt` 省略或 `reclaim_notice = 0` 时省略
 	ReclaimNoticeAt *TimestampMs `json:"reclaimNoticeAt,omitempty"`
+
+	// Resize agent 换配置的申请：待批准、正在调整或已生效（待恢复）的；没有时省略
+	Resize *OrbResize `json:"resize,omitempty"`
 
 	// RestoredWorkspaceOnly true = 这台 orb 由旧格式的备份恢复而来（见 `ThreadWorkspace.workspaceOnly`）：原 orb 里没进备份的内容不在这里
 	RestoredWorkspaceOnly *bool `json:"restoredWorkspaceOnly,omitempty"`
@@ -17408,6 +17578,9 @@ type OrbMetricSample struct {
 	NetRxBytes int64   `json:"netRxBytes"`
 	NetTxBytes int64   `json:"netTxBytes"`
 
+	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
+	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
 }
@@ -17459,6 +17632,10 @@ type OrbPortalPublic struct {
 	// ExpiresAt UTC 毫秒时间戳
 	ExpiresAt TimestampMs `json:"expiresAt"`
 }
+
+// OrbPressureKind 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
+// `tmp` = 内存盘 `/tmp` 快满；`disk` = 任务大多在等磁盘（换更大的配置没有用）。
+type OrbPressureKind string
 
 // OrbProcTop defines model for OrbProcTop.
 type OrbProcTop struct {
@@ -17516,6 +17693,63 @@ type OrbReclaimBlocked struct {
 	// Issues 不能完整保存的内容（至多 20 条）；只在 `errorCode = incomplete` 时给出
 	Issues []WorkspaceArchiveIssue `json:"issues,omitempty"`
 }
+
+// OrbResize agent 换配置的一次申请
+type OrbResize struct {
+	// AppliedAt UTC 毫秒时间戳
+	AppliedAt *TimestampMs `json:"appliedAt,omitempty"`
+
+	// CreatedAt UTC 毫秒时间戳
+	CreatedAt TimestampMs `json:"createdAt"`
+
+	// Error `failed` 的原因；`applied` 时为上次没能自动恢复的原因
+	Error *string `json:"error,omitempty"`
+
+	// FromType 申请前的类型；恢复时回到它
+	FromType string `json:"fromType"`
+
+	// ID `rsz_<ulid>`（agent 换配置的申请）
+	ID OrbResizeID `json:"id"`
+
+	// Mode `live` = 就地生效，不打断进程；`swap` = 要换一台 orb：等当前回合结束，后台进程会停，`/tmp` 会清空
+	Mode OrbResizeMode `json:"mode"`
+
+	// OrbID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
+	//
+	// Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
+	OrbID OrbID `json:"orbId"`
+
+	// Reason agent 写的理由，未经核实
+	Reason string `json:"reason"`
+
+	// State `pending` 等主人决定；`applying` 已批准、正在调整；`applied` 已生效，整台 orb 空闲且占用放得下时自动恢复。
+	// 终态：`declined`、`cancelled`（orb 已换掉或删除）、`failed`、`restored`、`superseded`（被下一次调整接替，恢复时回到最初的配置）、
+	// `swapped`（改为热换，不自动恢复）。
+	State OrbResizeState `json:"state"`
+
+	// ThreadID 提出申请的线程
+	ThreadID ThreadID `json:"threadId"`
+	ToType   string   `json:"toType"`
+}
+
+// OrbResizeMode `live` = 就地生效，不打断进程；`swap` = 要换一台 orb：等当前回合结束，后台进程会停，`/tmp` 会清空
+type OrbResizeMode string
+
+// OrbResizeDecisionRequest defines model for OrbResizeDecisionRequest.
+type OrbResizeDecisionRequest struct {
+	Decision OrbResizeDecisionRequestDecision `json:"decision"`
+}
+
+// OrbResizeDecisionRequestDecision defines model for OrbResizeDecisionRequest.Decision.
+type OrbResizeDecisionRequestDecision string
+
+// OrbResizeID `rsz_<ulid>`（agent 换配置的申请）
+type OrbResizeID = string
+
+// OrbResizeState `pending` 等主人决定；`applying` 已批准、正在调整；`applied` 已生效，整台 orb 空闲且占用放得下时自动恢复。
+// 终态：`declined`、`cancelled`（orb 已换掉或删除）、`failed`、`restored`、`superseded`（被下一次调整接替，恢复时回到最初的配置）、
+// `swapped`（改为热换，不自动恢复）。
+type OrbResizeState string
 
 // OrbRollback 可回滚的已完成热换（M37）
 type OrbRollback struct {
@@ -17805,7 +18039,7 @@ type OrbSwap struct {
 	// `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
 	// `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
 	// M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-	// `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+	// `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下）、`host_disk_full` / `host_inodes_full`（新 orb 的磁盘空间 / inode 不够）、
 	// `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
 	// `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
 	ErrorCode *string `json:"errorCode,omitempty"`
@@ -19501,6 +19735,9 @@ type ProviderCapabilities struct {
 	// OfflineFs 能经 `/provider/v1/fs/*` 只读读取停机 orb 的文件（缺省 false）
 	OfflineFs *bool `json:"offlineFs,omitempty"`
 
+	// Resize 认识 `resize`，能不重启 orb 就改它的 CPU 与内存（缺省 false）
+	Resize *bool `json:"resize,omitempty"`
+
 	// Sandbox M30：provider 开启了沙箱，认识 `JobSpawnParams.sandbox` 与 `set_network`（缺省 false）
 	Sandbox  *bool `json:"sandbox,omitempty"`
 	Snapshot bool  `json:"snapshot"`
@@ -19508,7 +19745,10 @@ type ProviderCapabilities struct {
 
 // ProviderClaimRequest defines model for ProviderClaimRequest.
 type ProviderClaimRequest struct {
-	InstanceID string `json:"instanceId"`
+	// ClaimKey 这次认领的标识，拿到任务之前（含断线、超时后重来）不变。应答没有到达时，控制面据此把同一次认领再给一遍，
+	// 任务不会一直等到认领租约过期
+	ClaimKey   *string `json:"claimKey,omitempty"`
+	InstanceID string  `json:"instanceId"`
 
 	// WaitSeconds Example: 30
 	WaitSeconds int `json:"waitSeconds"`
@@ -19606,9 +19846,13 @@ type ProviderHelloRequest struct {
 	HostMetrics *ProviderHostMetrics `json:"hostMetrics,omitempty"`
 
 	// InstanceID 本进程实例的随机 id
-	InstanceID string    `json:"instanceId"`
-	Types      []OrbType `json:"types"`
-	Version    string    `json:"version"`
+	InstanceID string `json:"instanceId"`
+
+	// ReplacesInstanceIds 同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+	// 不能确定时缺省，由任务的认领租约到期后重排。
+	ReplacesInstanceIds []string  `json:"replacesInstanceIds,omitempty"`
+	Types               []OrbType `json:"types"`
+	Version             string    `json:"version"`
 }
 
 // ProviderHelloResponse defines model for ProviderHelloResponse.
@@ -19632,12 +19876,14 @@ type ProviderHostMetrics struct {
 	CPUCores int     `json:"cpuCores"`
 
 	// CPUPct 宿主机整机 CPU 使用率（0–100）
-	CPUPct             *float32 `json:"cpuPct,omitempty"`
-	DiskAvailableBytes *int64   `json:"diskAvailableBytes,omitempty"`
-	DiskPath           *string  `json:"diskPath,omitempty"`
-	DiskTotalBytes     int64    `json:"diskTotalBytes"`
-	DiskUsedBytes      int64    `json:"diskUsedBytes"`
-	Hostname           *string  `json:"hostname,omitempty"`
+	CPUPct *float32 `json:"cpuPct,omitempty"`
+
+	// DiskAvailableBytes 还能写多少字节；存储目录在 loop 挂载的镜像文件里时，不超过镜像所在文件系统的可用空间
+	DiskAvailableBytes *int64  `json:"diskAvailableBytes,omitempty"`
+	DiskPath           *string `json:"diskPath,omitempty"`
+	DiskTotalBytes     int64   `json:"diskTotalBytes"`
+	DiskUsedBytes      int64   `json:"diskUsedBytes"`
+	Hostname           *string `json:"hostname,omitempty"`
 
 	// Limits provider 配置的显式容量上限（如 Firecracker 的 limits）
 	Limits         *ProviderHostLimits `json:"limits,omitempty"`
@@ -19673,7 +19919,7 @@ type ProviderJob struct {
 	// ID `job_<ulid>`
 	ID JobID `json:"id"`
 
-	// Op `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`
+	// Op `set_network`（M30）= 切换沙箱 orb 的网络模式，参数 `JobNetworkParams`；`resize` = 不重启 orb，改成另一种类型的 CPU 与内存，参数 `JobResizeParams`
 	Op JobOp `json:"op"`
 
 	// OrbID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
@@ -20926,7 +21172,10 @@ type RunnerList struct {
 type RunningTurn struct {
 	// Continues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
 	Continues *RunningTurnContinues `json:"continues,omitempty"`
-	ID        string                `json:"id"`
+
+	// First 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了
+	First *bool  `json:"first,omitempty"`
+	ID    string `json:"id"`
 
 	// Text 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空
 	Text string `json:"text"`
@@ -22991,25 +23240,34 @@ type WithheldChangedError struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息
+// WithheldRecall 一条带着没有遮住的图、已经交给 agent 的消息。消息（`status`）、原图（`inline`）、环境里的副本（`copy`）是三件互相独立的事：
+// 消息送达不说明图片被看过，副本删掉了也不说明没有被看过。
 type WithheldRecall struct {
-	CreatedAt int64 `json:"createdAt"`
+	// Copy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+	Copy      *WithheldRecallCopy `json:"copy,omitempty"`
+	CreatedAt int64               `json:"createdAt"`
 
 	// Images 没有遮住的图片的文件名
 	Images []string `json:"images"`
-	Key    string   `json:"key"`
+
+	// Inline 真表示原图随消息直接发给模型；假表示消息里只有文件路径，无法确认 agent 是否打开过原图
+	Inline bool   `json:"inline"`
+	Key    string `json:"key"`
 
 	// Message 正文开头，不含附件块
 	Message string `json:"message"`
 
-	// Status 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+	// Status 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 	Status WithheldRecallStatus `json:"status"`
 
 	// SubagentID 收下它的子 agent；缺省是主 agent
 	SubagentID *string `json:"subagentId,omitempty"`
 }
 
-// WithheldRecallStatus 正在撤回、还没确认（`pending`）；已经被读到，收不回来（`read`）；没有确认，可能已被读到（`unknown`）
+// WithheldRecallCopy 环境磁盘上的原图：已经删掉（`deleted`）；正在清理（`clearing`）；还没清掉、重连后重试（`left`）。没有投递过文件时缺省
+type WithheldRecallCopy string
+
+// WithheldRecallStatus 正在撤回、还没确认（`pending`）；消息已经送达，收不回来（`read`）；无法确认消息是否送达（`unknown`）；不属于哪一条消息，只是环境里还有没删掉的副本（`copy`，`message` 为空，删掉后自动消失、不能收起）
 type WithheldRecallStatus string
 
 // WithheldRedaction 一次打码
@@ -23237,7 +23495,7 @@ type WorkItemWaitingOnKind string
 
 // WorkspaceArchiveFailure 一次失败或被跳过的工作区保存（M39）
 type WorkspaceArchiveFailure struct {
-	// ArchiveID 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略
+	// ArchiveID 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`disk_full`、`no_sandbox`）时省略
 	ArchiveID *WorkspaceArchiveID `json:"archiveId,omitempty"`
 
 	// At 失败或跳过的时刻
@@ -23249,7 +23507,7 @@ type WorkspaceArchiveFailure struct {
 	// Error 失败详情
 	Error *string `json:"error,omitempty"`
 
-	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+	// ErrorCode `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`host_disk_full` / `host_inodes_full`（验收沙箱的磁盘空间 / inode 不够，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
 	// `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
 	// 控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
 	// `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -23290,11 +23548,17 @@ type WorkspaceArchiveIssue struct {
 // WorkspaceArchiveManifest 工作区归档的 manifest：`GET /workspace/export` 的 tar 流最后一个条目 `manifest.json`。
 // 版本 2（当前写出的）用 `home` 起的各字段；版本 1（M39，只含工作区，仍可恢复）用 `root`、`mode`、`inspect`。
 type WorkspaceArchiveManifest struct {
+	// Allocated 恢复这些文件大约要占的磁盘字节数：按 4 KiB 块取整，稀疏文件只算实际占用
+	Allocated *int64 `json:"allocated,omitempty"`
+
 	// Bytes 普通文件字节数
 	Bytes *int64 `json:"bytes,omitempty"`
 
 	// Digest 逐项清单（路径、类型、权限、属主、大小、修改时间、内容 sha256 或链接目标）的 sha256；导入端算出同一个值才算完整
 	Digest *string `json:"digest,omitempty"`
+
+	// Entries 条目数（含目录与链接）；导入端数出来的不同即失败，也用来检查目标的 inode 够不够
+	Entries *int64 `json:"entries,omitempty"`
 
 	// Files 普通文件数
 	Files *int64 `json:"files,omitempty"`
@@ -23415,6 +23679,11 @@ type WsClientArtifactWatchType string
 
 // WsClientCmd omp RPC 命令；控制面注入唯一 id 后下发，应答以 `res` 回到本连接
 type WsClientCmd struct {
+	// Check 只核对 `key` 那条消息的结果、不下发（等应答超时之后用；限消息命令与 `steer_subagent`），立即答复：已有应答的重放它，
+	// 受理了还没有应答的回成功；没有送达、内容已还给主人的回 `error{code:"send_returned"}`；没收到过的回
+	// `send_not_received`，之后迟到的原件也不再下发
+	Check *bool `json:"check,omitempty"`
+
 	// Frame 不带 `id` 的 omp RPC 命令对象
 	Frame OmpFrame `json:"frame"`
 
@@ -26080,6 +26349,11 @@ type ListMentionableThreadsParams struct {
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 }
 
+// CloseSubagentSteerParams defines parameters for CloseSubagentSteer.
+type CloseSubagentSteerParams struct {
+	Restore bool `form:"restore" json:"restore"`
+}
+
 // ListMainTurnTitlesParams defines parameters for ListMainTurnTitles.
 type ListMainTurnTitlesParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -26464,6 +26738,9 @@ type PauseOrbJSONRequestBody = OrbPauseRequest
 
 // SetOrbPortalShareJSONRequestBody defines body for SetOrbPortalShare for application/json ContentType.
 type SetOrbPortalShareJSONRequestBody = PortalShareRequest
+
+// DecideOrbResizeJSONRequestBody defines body for DecideOrbResize for application/json ContentType.
+type DecideOrbResizeJSONRequestBody = OrbResizeDecisionRequest
 
 // SwapOrbJSONRequestBody defines body for SwapOrb for application/json ContentType.
 type SwapOrbJSONRequestBody = OrbSwapRequest
@@ -31222,6 +31499,12 @@ type ServerInterface interface {
 	// GetOrbProcTop 按需采样 orb 进程占用与归属（约 1 秒，不唤醒）
 	// (GET /api/v1/orbs/{id}/proc/top)
 	GetOrbProcTop(w http.ResponseWriter, r *http.Request, id OrbIDPath, params GetOrbProcTopParams)
+	// DecideOrbResize 批准或拒绝 agent 换配置的申请
+	// (POST /api/v1/orbs/{id}/resize/{resizeId}/decision)
+	DecideOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID)
+	// RestoreOrbResize 现在就恢复原来的配置，不等 orb 空闲
+	// (POST /api/v1/orbs/{id}/resize/{resizeId}/restore)
+	RestoreOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID)
 	// ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
 	// (POST /api/v1/orbs/{id}/resume)
 	ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath)
@@ -32050,6 +32333,9 @@ type ServerInterface interface {
 	// ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 	// (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 	ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string)
+	// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+	// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+	CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams)
 	// ListMainTurnTitles 主线各回合的标题与一句结果（从新到旧）
 	// (GET /api/v1/threads/{id}/turn-titles)
 	ListMainTurnTitles(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ListMainTurnTitlesParams)
@@ -34141,6 +34427,18 @@ func (_ Unimplemented) GetOrbProcTop(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// DecideOrbResize 批准或拒绝 agent 换配置的申请
+// (POST /api/v1/orbs/{id}/resize/{resizeId}/decision)
+func (_ Unimplemented) DecideOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreOrbResize 现在就恢复原来的配置，不等 orb 空闲
+// (POST /api/v1/orbs/{id}/resize/{resizeId}/restore)
+func (_ Unimplemented) RestoreOrbResize(w http.ResponseWriter, r *http.Request, id OrbIDPath, resizeID OrbResizeID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ResumeOrb 唤醒 orb（`frozen` / `stopped` / `failed` → `waking`）
 // (POST /api/v1/orbs/{id}/resume)
 func (_ Unimplemented) ResumeOrb(w http.ResponseWriter, r *http.Request, id OrbIDPath) {
@@ -35794,6 +36092,12 @@ func (_ Unimplemented) ListThreadSSHHosts(w http.ResponseWriter, r *http.Request
 // ListSubagentSteers 主人给一个子 agent 发过的插话（按发出时间）
 // (GET /api/v1/threads/{id}/subagents/{subagentId}/steers)
 func (_ Unimplemented) ListSubagentSteers(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CloseSubagentSteer 处理一条子 agent 没读到就结束了的插话：放回输入框或丢弃
+// (DELETE /api/v1/threads/{id}/subagents/{subagentId}/steers/{key})
+func (_ Unimplemented) CloseSubagentSteer(w http.ResponseWriter, r *http.Request, id ThreadIDPath, subagentID string, key string, params CloseSubagentSteerParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -45841,6 +46145,76 @@ func (siw *ServerInterfaceWrapper) GetOrbProcTop(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// DecideOrbResize operation middleware
+func (siw *ServerInterfaceWrapper) DecideOrbResize(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "resizeId" -------------
+	var resizeID OrbResizeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resizeId", chi.URLParam(r, "resizeId"), &resizeID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resizeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideOrbResize(w, r, id, resizeID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreOrbResize operation middleware
+func (siw *ServerInterfaceWrapper) RestoreOrbResize(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id OrbIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "resizeId" -------------
+	var resizeID OrbResizeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resizeId", chi.URLParam(r, "resizeId"), &resizeID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resizeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreOrbResize(w, r, id, resizeID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResumeOrb operation middleware
 func (siw *ServerInterfaceWrapper) ResumeOrb(w http.ResponseWriter, r *http.Request) {
 
@@ -54194,6 +54568,66 @@ func (siw *ServerInterfaceWrapper) ListSubagentSteers(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// CloseSubagentSteer operation middleware
+func (siw *ServerInterfaceWrapper) CloseSubagentSteer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "subagentId" -------------
+	var subagentID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subagentId", chi.URLParam(r, "subagentId"), &subagentID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subagentId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "key" -------------
+	var key string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key", chi.URLParam(r, "key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseSubagentSteerParams
+
+	// ------------- Required query parameter "restore" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "restore", r.URL.Query(), &params.Restore, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "restore"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "restore", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseSubagentSteer(w, r, id, subagentID, key, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMainTurnTitles operation middleware
 func (siw *ServerInterfaceWrapper) ListMainTurnTitles(w http.ResponseWriter, r *http.Request) {
 
@@ -55214,6 +55648,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers", wrapper.ListSubagentSteers)
 	})
 	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/threads/{id}/subagents/{subagentId}/steers/{key}", wrapper.CloseSubagentSteer)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
 	})
 	r.Group(func(r chi.Router) {
@@ -55248,6 +55685,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/orbs/{id}/swap/rollback", wrapper.RollbackOrbSwap)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/resize/{resizeId}/decision", wrapper.DecideOrbResize)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orbs/{id}/resize/{resizeId}/restore", wrapper.RestoreOrbResize)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/workspace-archives/usage", wrapper.GetWorkspaceArchiveUsage)

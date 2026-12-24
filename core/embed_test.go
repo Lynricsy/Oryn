@@ -36,3 +36,10 @@ func TestSource(t *testing.T) {
 	r.SHA256["linux-x64"] = "x"
 	assert.NotEqual(t, "x", Source().SHA256["linux-x64"])
 }
+
+// 升级 Core 后要重新导出 models.yml 的规则，否则控制面会按旧版本判断写法。
+func TestModelsSchemaMatchesPin(t *testing.T) {
+	if modelsSchema.Tag != src.Tag {
+		t.Fatalf("models-schema.json 来自 %s，钉住的 Core 是 %s：运行 scripts/fetch-core.sh 与 scripts/gen-models-schema.sh", modelsSchema.Tag, src.Tag)
+	}
+}

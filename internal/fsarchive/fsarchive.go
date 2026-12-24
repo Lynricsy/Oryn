@@ -100,7 +100,15 @@ type Request struct {
 	Linked  []string `json:"linked,omitempty"`
 	// Conflicts 是导入时放不回原处的系统文件的副本目录（$HOME 下）。
 	Conflicts string `json:"conflicts,omitempty"`
+	// Check 为真时 import 只验收（目标是用完即弃的沙箱）：目录、链接、属主、权限与时间照常落盘并读回，文件内容只在流里核对
+	// sha256，落盘的是同样大小、不占数据块的空洞文件。
+	Check bool `json:"check,omitempty"`
+	// Reserve 是 import 期间 Home 所在文件系统要留下的可用空间；低于它就停。
+	Reserve int64 `json:"reserve,omitempty"`
 }
+
+// Need 是导入要占用的：数据字节数与 inode 数（每个条目至多一个）。
+type Need struct{ Bytes, Entries int64 }
 
 // ImportResult 是 import 的结果。
 type ImportResult struct {
@@ -112,10 +120,18 @@ type ImportResult struct {
 	Linked []string `json:"linked,omitempty"`
 }
 
+// 磁盘放不下的两种情形：空间不够，或 inode 用尽（大量小文件时空间还有，也建不了新文件）。
+const (
+	FullSpace  = "space"
+	FullInodes = "inodes"
+)
+
 // Failure 是一次失败的 JSON 形式（助手进程写到 stderr 的最后一行）。
 type Failure struct {
 	Message string `json:"message"`
 	Issue   *Issue `json:"issue,omitempty"`
+	// Full 非空表示目标的磁盘放不下：FullSpace 或 FullInodes。
+	Full string `json:"full,omitempty"`
 }
 
 func (f *Failure) Error() string { return f.Message }

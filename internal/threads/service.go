@@ -109,19 +109,23 @@ type Attachments interface {
 	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。实现自行限定时限（随附件总字节伸缩），
 	// 超时视为投递失败，避免线程永远不静止。
 	Deliver(ctx context.Context, orbID, threadID string, ids []string) ([]DeliveredAttachment, error)
-	// Revoke 尽力删除 orb 内的投递副本（不唤醒），附件本身不动。
-	Revoke(ctx context.Context, orbID, threadID string, ids []string)
+	// Revoke 删除 orb 内的投递副本（不唤醒），附件本身不动；返回空才算都删掉了。
+	Revoke(ctx context.Context, orbID, threadID string, ids []string) error
 	// DeleteThread 删除线程的全部附件（线程行删除之前调用）。
 	DeleteThread(ctx context.Context, threadID string) error
 }
 
 // Service 是线程服务。
 type Service struct {
-	cfg  Config
-	st   *store.Store
-	orbs Orbs
-	sink atomic.Pointer[sinkBox]
-	obs  atomic.Pointer[observerList]
+	// resizeNotify 通知主人有新的换配置申请（SetResizeNotify）。
+	resizeNotify func(ctx context.Context, threadID, body string)
+	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
+	resizing sync.Map
+	cfg      Config
+	st       *store.Store
+	orbs     Orbs
+	sink     atomic.Pointer[sinkBox]
+	obs      atomic.Pointer[observerList]
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -606,8 +610,13 @@ type thread struct {
 	restartReasons []string
 	// turn 是当前回合（runturn.go）；turnCore 为真表示在跑的 Core 自己发放并核对回合标识。stopTicket / stopTicketID 是
 	// 最近签发、还没用掉的强制停止票。
-	turn         activeTurn
-	turnCore     bool
+	turn     activeTurn
+	turnCore bool
+	// turnKnown 为真表示已经知道这个进程的 Core 发不发回合标识；turnGuess 见 runturn.go。
+	turnKnown bool
+	turnGuess *turnGuess
+	// firstSha 是首条消息第一次写出时的正文，等它开始执行时认出首个回合（activeTurn.first）。
+	firstSha     string
 	turnFrames   int // 收到过几帧 oryn_turn，见 refreshStateLocked
 	stopTicket   *stopTicket
 	stopTicketID string
@@ -631,6 +640,9 @@ type thread struct {
 	pendingModelSync []json.RawMessage
 	// recallMu 让撤回逐次进行；先于 mu 取得。
 	recallMu sync.Mutex
+	// copyMu 让删除环境内的副本逐次进行（withheld_copies.go），先于 mu 取得；copyRun 是最近一轮后台重试的编号，由 mu 保护。
+	copyMu  sync.Mutex
+	copyRun int
 	// recalling 为真时 agent 刚就绪、正在撤回断连期间打了码的排队消息：其余命令排队，撤回完再下发（见 recallFirstLocked）。
 	recalling bool
 	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
@@ -646,6 +658,9 @@ type msgSlot struct {
 	frame []byte
 	p     *pendingCmd
 	ready bool
+	// front 表示它是插到最前面的，order 是受理顺序里的位置（见 reserveMsgLocked）。
+	front bool
+	order int
 }
 
 const queueLimit = 100
@@ -1371,7 +1386,7 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		return
 	}
-	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool {
+	if ev.Kind == OrbEventSetup || ev.Kind == OrbEventServices || ev.Kind == OrbEventDesktop || ev.Kind == OrbEventPool || ev.Kind == OrbEventPressure {
 		// 只有运行记录 / 服务镜像变化：线程状态不受影响。事件里的 orb 行可能早于随后的状态变化，重读一次再推送，
 		// 也不覆盖状态缓存。
 		if o, err := s.st.Q.GetOrb(ctx, ev.OrbID); err == nil {
@@ -1464,6 +1479,9 @@ func (s *Service) handleOrbEvent(ctx context.Context, ev OrbEvent) {
 		}
 		if orbGoingDown(state) && len(t.queue) > 0 {
 			s.dropPassiveLocked(t, "orb "+state)
+		}
+		if state == orbStateReady {
+			s.startAnswerWaitLocked(t)
 		}
 		if !orbSuspended(state) {
 			s.flushAnswersLocked(t)

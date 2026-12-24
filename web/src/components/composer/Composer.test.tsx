@@ -970,6 +970,24 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(screen.getByRole("alert")).toHaveTextContent("agent 启动失败");
 	});
 
+	it("准备期间连发的几条都没送达：不论结果谁先回来，按发送先后放回，排在新写的前面", async () => {
+		const rejects: ((e: unknown) => void)[] = [];
+		cmd.mockImplementation(() => new Promise((_, r) => rejects.push(r)));
+		mount();
+		for (const text of ["一", "二", "三"]) {
+			type(text);
+			act(() => enter());
+		}
+		type("新写的");
+		expect(rejects).toHaveLength(3);
+		for (const i of [2, 0, 1])
+			await act(async () =>
+				rejects[i]?.(new OmpCommandError("prompt", "send_not_received", "raw")),
+			);
+		expect(box().value).toBe("一\n\n二\n\n三\n\n新写的");
+		expect(screen.getByRole("alert")).toHaveTextContent("没有送达");
+	});
+
 	it("无法确认送没送到：正文与附件放回，不盖掉这期间写的新内容，并说明原因", async () => {
 		upload.mockResolvedValue({
 			id: "att_1",

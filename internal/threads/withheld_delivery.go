@@ -363,13 +363,13 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 	ctx := context.Background()
 	if len(refs) == 0 && len(images) == 0 {
 		if typ == "steer_subagent" {
-			return frame, s.noteSteerLocked(ctx, t, frame, nil, 0, p)
+			return s.noteSteerLocked(ctx, t, frame, nil, nil, p)
 		}
 		return frame, nil
 	}
 	held, err := s.st.Q.ListWithheldAmong(ctx, refs)
 	if err != nil || len(held) > 0 {
-		s.revokeDelivered(t.id, t.orbID, held)
+		s.clearCopiesLocked(t) // 附件已经投递过去了
 		if p != nil && !p.unattended {
 			if err == nil {
 				err = attachmentRefsError(CodeAttachmentWithheld, "not sent: an image in this message was redacted before it reached the agent", held)
@@ -392,30 +392,28 @@ func (s *Service) recheckLocked(t *thread, typ string, frame []byte, p *pendingC
 		s.beforeNote()
 	}
 	if typ == "steer_subagent" { // 它不进主会话的队列
-		return frame, s.noteSteerLocked(ctx, t, frame, refs, len(images), p)
+		return s.noteSteerLocked(ctx, t, frame, refs, images, p)
 	}
 	return frame, s.noteSentLocked(ctx, t, frame, images, refs, p)
 }
 
-func (s *Service) warnOwner(threadID, note string) {
+func (s *Service) warnOwner(threadID, note string) { s.warnOwnerCode(threadID, note, "") }
+
+// warnOwnerCode 同 warnOwner，code 供客户端辨认。
+func (s *Service) warnOwnerCode(threadID, note, code string) {
 	if note == "" {
 		return
 	}
-	notice, _ := json.Marshal(map[string]string{"type": "notice", "level": "warning", "message": note, "source": "oryn"})
+	f := map[string]string{"type": "notice", "level": "warning", "message": note, "source": "oryn"}
+	if code != "" {
+		f["code"] = code
+	}
+	notice, _ := json.Marshal(f)
 	s.out().Frame(threadID, notice)
 }
 
-// revokeDelivered 删掉已经投递到 orb、但没有随消息交出去的副本：不留在 agent 读得到的地方。之后主人确认再发时会重新投递。
-func (s *Service) revokeDelivered(threadID, orbID string, held []string) {
-	ids := slices.DeleteFunc(slices.Clone(held), func(r string) bool { return !isAttachmentRef(r) })
-	if s.attach == nil || orbID == "" || len(ids) == 0 {
-		return
-	}
-	s.go_(func(ctx context.Context) { s.attach.Revoke(ctx, orbID, threadID, ids) })
-}
-
 // recallWithheld 在不可发送记录变化之后，撤回线程的 agent 已经收下、模型还没读到的消息：去掉不可发送的附件，其余重新排队。
-// 模型已经读到的收不回来。
+// 已经送达的收不回来。
 func (s *Service) recallWithheld(threadID string) {
 	if threadID == HomeComposerID {
 		return
@@ -424,10 +422,17 @@ func (s *Service) recallWithheld(threadID string) {
 	t := s.threads[threadID]
 	s.mu.Unlock()
 	if t == nil {
-		if rows, err := s.st.Q.ListSentImages(context.Background(), threadID); err != nil || len(rows) == 0 {
-			return // 没有 agent 收下过的消息
+		rows, err := s.st.Q.ListSentImages(context.Background(), threadID)
+		if err != nil {
+			return
 		}
-		var err error
+		if len(rows) == 0 {
+			steers, serr := s.st.Q.ListUnrevokedSubagentSteers(context.Background(), threadID)
+			copies, cerr := s.st.Q.ListWithheldOrbCopies(context.Background(), threadID)
+			if serr != nil || cerr != nil || len(steers)+len(copies) == 0 {
+				return // 没有 agent 或子 agent 收下过的消息，环境里也没有要删的文件
+			}
+		}
 		if t, err = s.get(context.Background(), threadID); err != nil {
 			slog.Warn("threads: 读取要撤回消息的线程失败", "thread", threadID, "err", err)
 			return
@@ -436,18 +441,26 @@ func (s *Service) recallWithheld(threadID string) {
 	t.mu.Lock()
 	// 登记已经提交、又拿到了 t.mu：更早通过检查的消息都已落盘，之后的都看得到登记
 	s.judgeSentLocked(context.Background(), t, false)
-	pending := t.agentReady() && s.orbState(t.orbID) == orbStateReady
-	if n, err := s.st.Q.CountPendingSentImages(context.Background(), t.id); err == nil && n == 0 && t.settled {
+	s.clearCopiesLocked(t)
+	ready := t.agentReady() && s.orbState(t.orbID) == orbStateReady
+	pending := ready
+	// 给子 agent 的不在主会话的队列里
+	if sent, err := s.sentMessages(context.Background(), t.id); err == nil && t.settled &&
+		!slices.ContainsFunc(sent, func(m sentMessage) bool { return m.Agent == "" && m.Outcome == recallPending }) {
 		pending = false
 	}
 	t.mu.Unlock()
 	s.go_(func(ctx context.Context) {
 		s.revokeSteered(ctx, t)
+		if !ready { // 就绪时再撤（recallFirstLocked）
+			return
+		}
+		t.recallMu.Lock()
+		defer t.recallMu.Unlock()
 		if pending {
-			t.recallMu.Lock()
-			defer t.recallMu.Unlock()
 			s.recallQueued(ctx, t)
 		}
+		s.recallSteers(ctx, t)
 	})
 }
 
@@ -463,7 +476,7 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 	if t.recalling {
 		return true // 换了流：正在进行的那次会对着新的再来一遍
 	}
-	if !s.hasRedactions(ctx, t.id) {
+	if !s.hasRedactions(ctx, t.id) && !s.copiesLeft(ctx, t) {
 		return false
 	}
 	t.recalling = s.go_(func(ctx context.Context) {
@@ -475,11 +488,14 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 			t.recallMu.Lock()
 			cctx, cancel := context.WithTimeout(ctx, recallFirstTimeout)
 			s.recallQueued(cctx, t)
+			s.recallSteers(cctx, t)
 			cancel()
 			t.recallMu.Unlock()
+			s.clearCopiesFirst(ctx, t, false) // 撤回更急：删得慢时不让模型先读走排着的消息
 			t.mu.Lock()
 			if done = t.agent == agent || !t.agentReady(); done {
 				t.recalling = false
+				s.clearCopiesLocked(t) // 上面没删完的接着试
 				if t.agentReady() && !t.stopping {
 					s.dispatchReadyLocked(ctx, t)
 				}
@@ -655,7 +671,6 @@ func (s *Service) recallOne(ctx context.Context, t *thread, behavior, proc strin
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s.revokeDelivered(t.id, t.orbID, mine)
 	s.warnOwner(t.id, note)
 	s.resendRecalledLocked(ctx, t, rec, key, out, p)
 }
@@ -731,6 +746,7 @@ func (s *Service) resumeRecalled(ctx context.Context, t *thread, proc string) (s
 	for _, r := range rows {
 		if r.Removed != 1 && r.Proc != proc {
 			// 换了 Core 进程：旧队列没有了，不能按旧编号去动新队列。会话里有它就是读到了，否则无从知道：不重发（会重复），还给主人
+			s.awaitResent(ctx, t)
 			read, err := s.readBeforeRecall(ctx, r)
 			if err != nil {
 				slog.Warn("threads: 核对撤回到一半的消息失败，下次就绪时再试", "thread", t.id, "err", err)

@@ -39,6 +39,9 @@ export const SWAP_FAIL_CODES = [
 	"threads_changed",
 	"rebind_failed",
 	"quota_exceeded",
+	"disk_full",
+	"host_disk_full",
+	"host_inodes_full",
 	"untrusted_profile",
 	"no_provider",
 ] as const;

@@ -140,7 +140,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyBinary("use read_thread_file on the copy in the thread's orb")), "getAttachmentContent")
 	set("threads", opDeny, deny("draft edits are the owner's own edits; write a new writing block instead"), "putThreadDraft", "deleteThreadDraft")
 	// 输入框草稿：主人还没发出的输入，助手不读也不写
-	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall",
+	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall", "closeSubagentSteer",
 		"getHomeComposerDraft", "putHomeComposerDraft", "deleteHomeComposerConflict")
 	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation",
 		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments")
@@ -310,6 +310,8 @@ func buildAPIPolicy() map[string]opPolicy {
 		"are carried over, caches and running programs are not, and nothing is switched if some content cannot be saved."}, "swapOrb")
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
+	// agent 换配置的申请只由主人处理：助手能替线程出面批准的话，就绕过了主人
+	set("orbs", opDeny, deny(denyHuman), "decideOrbResize", "restoreOrbResize")
 	set("orbs", opConfirm, none, "deleteProvider", "deleteRunner")
 	set("orbs", opDeny, deny(denyCredential), "createProvider", "createRunner", "ensureDeviceRunner")
 	set("orbs", opDeny, deny("only the desktop app fetches the runner binary"), "getRunnerDist", "downloadRunnerDist")

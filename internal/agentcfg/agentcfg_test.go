@@ -1,6 +1,7 @@
 package agentcfg
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -37,22 +39,25 @@ providers:
 // fakeResolver：密钥名 → {id, 明文, 逗号分隔的 hosts}。
 type fakeResolver map[string][3]string
 
-func (f fakeResolver) Lookup(name string) (string, string, bool) {
+func (f fakeResolver) Lookup(name string) (string, string, error) {
 	v, ok := f[name]
-	return v[0], v[1], ok
+	if !ok {
+		return "", "", secrets.ErrNotFound
+	}
+	return v[0], v[1], nil
 }
 
-func (f fakeResolver) SecretByID(id string) (string, []string, bool) {
+func (f fakeResolver) SecretByID(_ context.Context, id string) (string, []string, error) {
 	for _, v := range f {
 		if v[0] == id {
 			var hosts []string
 			if v[2] != "" {
 				hosts = strings.Split(v[2], ",")
 			}
-			return v[1], hosts, true
+			return v[1], hosts, nil
 		}
 	}
-	return "", nil, false
+	return "", nil, secrets.ErrNotFound
 }
 
 func TestImportAndRender(t *testing.T) {
@@ -120,8 +125,78 @@ func TestImportAndRender(t *testing.T) {
 	assert.NotContains(t, string(out.Files["models.yml"]), "sk-literal")
 	assert.NotContains(t, string(out.Files["models.yml"]), "sk-ant-literal")
 
-	_, err = Render(res.Files, fakeResolver{})
-	assert.Error(t, err, "缺失密钥应报错")
+	// 缺失密钥：各 provider 单独停用，都不放行
+	out, err = Render(res.Files, fakeResolver{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, out.Invalid)
+	for k, rt := range out.Routes {
+		assert.Error(t, rt.Err, k)
+	}
+}
+
+// Core 遇到结构错误会停用整个 models.yml：写错的 provider 缩成最小写法、路由带原因，不下发它的密钥；其余原样下发，键名相近的
+// 也不受牵连。
+func TestRenderDisablesMalformedProviders(t *testing.T) {
+	const yml = `providerIcons: {b: 5}
+fallbackImageCountBudget: 3
+shared: &shared {Accept: text}
+providers:
+  b: &b
+    baseUrl: https://b.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b/apiKey}"
+    api: zz
+    headers: &h {X-A: a}
+    models: [{id: m1, baseUrl: "https://b-alt.example.com/v1", contextWindow: 200k}, {name: 没有 id}]
+  b.main:
+    baseUrl: https://main.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b.main/apiKey}"
+    headers: *h
+    models: [{id: m2, baseUrl: "https://main-alt.example.com/v1", contextWindow: 200000}]
+  tavily:
+    apiKey: "${oryn:secret:omp/models/tavily/apiKey}"
+    authHeader: 是
+  other:
+    apiKey: "${oryn:secret:omp/models/other/apiKey}"
+    headers: *shared
+  s: hello
+  n:
+`
+	r := fakeResolver{
+		"omp/models/b/apiKey": {"sb", "SB", ""}, "omp/models/b.main/apiKey": {"sm", "SM", ""},
+		"omp/models/tavily/apiKey": {"st", "ST", ""}, "omp/models/other/apiKey": {"so", "SO", ""},
+	}
+	out, err := RenderWith(map[string][]byte{ModelsFile: []byte(yml)}, r, RenderOptions{EgressAddr: "127.0.0.1:9911"})
+	require.NoError(t, err)
+	doc, providers, err := parseModels(out.Files[ModelsFile])
+	require.NoError(t, err)
+	assert.Empty(t, dropBadTopLevel(doc.Content[0]), "下发的整份内容 Core 都接受")
+	for _, kv := range mapPairs(providers) {
+		assert.NoError(t, checkProvider(kv[1]), kv[0].Value)
+	}
+	get := func(key string) map[string]any { return coreValue(mapGet(providers, key)).(map[string]any) }
+	assert.Equal(t, map[string]any{
+		"api": "openai-completions", "apiKey": invalidKey, "baseUrl": "http://127.0.0.1:9911/llm/b",
+		"models": []any{map[string]any{"id": "m1"}},
+	}, get("b"))
+	main := get("b.main")
+	assert.Equal(t, "oryn-ph-sm", main["apiKey"])
+	assert.Equal(t, map[string]any{"X-A": "a"}, main["headers"], "引用了写错的那项里的内容也完整")
+	assert.Equal(t, map[string]any{"Accept": "text"}, get("other")["headers"])
+
+	assert.Equal(t, egress.Route{Origin: "https://main.example.com", SecretIDs: []string{"sm"}}, out.Routes["b.main"])
+	assert.Equal(t, egress.Route{Origin: "https://main-alt.example.com", SecretIDs: []string{"sm"}}, out.Routes["b.main.m0"])
+	for _, k := range []string{"b", "b.m0", "b.m1", "tavily", "s", "n"} {
+		assert.Error(t, out.Routes[k].Err, k)
+		assert.Empty(t, out.Routes[k].SecretIDs, k)
+	}
+	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_OTHER": "SO"}, out.Env, "停用的不下发真实密钥")
+	require.Len(t, out.Invalid, 5)
+	assert.Contains(t, out.Invalid[0], "模型服务 b 不可用：api 只能是 openai-completions、")
+	assert.Contains(t, out.Invalid[0], "models[0].contextWindow 应为 数字；models[1] 缺少 id")
+	assert.Equal(t, "模型服务 tavily 不可用：authHeader 应为 true 或 false", out.Invalid[1])
+	assert.Equal(t, "模型服务 s 不可用：整项 应为 映射", out.Invalid[2])
+	assert.Equal(t, "providerIcons 写错，已忽略：b 应为 文字（数字要加引号）", out.Invalid[4])
+	assert.NotContains(t, strings.Join(out.Invalid, ""), "zz", "提示里不带主人写的值")
 }
 
 // M9：RenderAt 把模型地址改写到给定代理地址（协调宿主的端口），Render 等价于 RenderAt(EgressAddr)。
@@ -177,8 +252,10 @@ func TestRenderNoEnvFallback(t *testing.T) {
 
 	// 绑定了主机的密钥：Render 报错（不能以环境变量下发），NoEnvFallback 时只换成占位符
 	r["omp/models/tavily/apiKey"] = [3]string{"sec3", "tavily-literal-xyz", "api.tavily.ai"}
-	_, err = Render(res.Files, r)
-	require.Error(t, err)
+	out, err = Render(res.Files, r)
+	require.NoError(t, err)
+	assert.NotContains(t, out.Env, "ORYN_MODEL_KEY_TAVILY")
+	require.Error(t, out.Routes["tavily"].Err)
 	out, err = RenderWith(res.Files, r, RenderOptions{NoEnvFallback: true})
 	require.NoError(t, err)
 	assert.Contains(t, string(out.Files["models.yml"]), `apiKey: "oryn-ph-sec3"`)
@@ -276,8 +353,16 @@ func TestSecretRefPolicy(t *testing.T) {
 		"绑定主机的密钥不能环境变量降级":          "providers:\n  y:\n    apiKey: \"${oryn:secret:omp/models/y/apiKey}\"\n",
 	}
 	for name, yml := range bad {
-		_, err := Render(map[string][]byte{ModelsFile: []byte(yml)}, r)
-		assert.Error(t, err, name)
+		out, err := Render(map[string][]byte{ModelsFile: []byte(yml)}, r)
+		if err != nil {
+			continue
+		}
+		assert.NotEmpty(t, out.Invalid, name)
+		assert.Empty(t, out.Env, name)
+		for k, rt := range out.Routes {
+			assert.Error(t, rt.Err, "%s：%s", name, k)
+			assert.Empty(t, rt.SecretIDs, "%s：%s", name, k)
+		}
 	}
 	_, err := Import(map[string][]byte{ModelsFile: []byte(bad["apiKey 引用别的 provider 的密钥"])})
 	assert.Error(t, err, "导入（PUT）时同样拒绝")
@@ -374,7 +459,7 @@ type policyResolver struct {
 	pol egress.Policy
 }
 
-func (p policyResolver) Policy() egress.Policy                            { return p.pol }
+func (p policyResolver) Policy() (egress.Policy, error)                   { return p.pol, nil }
 func (p policyResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (p policyResolver) GitHubToken() (string, bool)                      { return "", false }
 func (p policyResolver) GitHubTokenRejected(string)                       {}

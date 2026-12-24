@@ -3,6 +3,7 @@ package agentcfg
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"maps"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/aiconsent"
 	"github.com/Lynricsy/Oryn/internal/egress"
 	"github.com/Lynricsy/Oryn/internal/secrets"
+	"github.com/Lynricsy/Oryn/internal/store"
 )
 
 // ModelsFile 是需要做密钥抽取与改写的文件。
@@ -296,9 +298,9 @@ func isLiteralKey(v string) bool {
 // Resolver 按名称查询密钥库。
 type Resolver interface {
 	// Lookup 返回密钥 id 与明文值。
-	Lookup(name string) (id, value string, ok bool)
+	Lookup(name string) (id, value string, err error)
 	// SecretByID 按 id 返回明文与允许的上游主机（空 = 未绑定主机）。
-	SecretByID(id string) (value string, hosts []string, ok bool)
+	SecretByID(ctx context.Context, id string) (value string, hosts []string, err error)
 }
 
 // Rendered 是下发到 orb 的配置。
@@ -310,6 +312,8 @@ type Rendered struct {
 	Env map[string]string
 	// Warnings 是改写过程中的提示。
 	Warnings []string
+	// Invalid 逐条说明哪个 provider 因配置有误而不可用（它的路由带 Err）；其余 provider 照常可用。
+	Invalid []string
 }
 
 // Render 为一台 orb 生成 omp-home 文件（模型代理地址为 orb 内的 EgressAddr）。
@@ -389,6 +393,10 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 	if err := checkRefs(doc, providers); err != nil {
 		return nil, err
 	}
+	// 下面会整个替换写错的 provider：先展开别名，别处引用它的内容时才不会落空
+	if err := expandAliases(doc); err != nil {
+		return nil, err
+	}
 	if providers == nil {
 		if len(opts.Builtins) == 0 {
 			return content, nil
@@ -400,118 +408,203 @@ func renderModels(content []byte, r Resolver, opts RenderOptions, out *Rendered)
 	}
 	for _, kv := range mapPairs(providers) {
 		key, prov := kv[0].Value, kv[1]
-		if prov.Kind != yaml.MappingNode {
-			continue
+		one := Rendered{Routes: map[string]egress.Route{}, Env: map[string]string{}}
+		if err := checkProvider(prov); err != nil {
+			one = disableProvider(key, prov, egressAddr, err)
+		} else if err := renderProvider(key, prov, r, opts, &one); err != nil {
+			if store.ReadFailed(err) {
+				return nil, fmt.Errorf("provider %s：%w", key, err)
+			}
+			one = disableProvider(key, prov, egressAddr, err)
+		} else {
+			one.Invalid = skippedNotes(key, prov)
 		}
-		origins := map[string]string{} // 本 provider 产生的路由键 → 上游前缀
-		var own []string               // 本 provider 自己的 apiKey 密钥 id
-		ak := mapGet(prov, "apiKey")
-		bu := mapGet(prov, "baseUrl")
-		ownKey := ak != nil && ak.Kind == yaml.ScalarNode && ak.Value == SecretRef(ModelKeySecretName(key))
-		if ownKey {
-			secretName := ModelKeySecretName(key)
-			id, value, ok := r.Lookup(secretName)
-			if !ok {
-				return nil, fmt.Errorf("provider %s 引用的密钥 %s 不存在", key, secretName)
-			}
-			base := providerBase(key, prov)
-			switch {
-			case base == "" && opts.NoEnvFallback:
-				// 不降级：占位符既不是环境变量名也不绑定路由，真实密钥不离开控制面
-				ak.Value = Placeholder(id)
-				ak.Style = yaml.DoubleQuotedStyle
-				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，在不下发密钥的宿主上不可用", key))
-			case base == "":
-				// 环境变量降级：omp 先把 apiKey 当环境变量名解析
-				if _, hosts, _ := r.SecretByID(id); len(hosts) > 0 {
-					return nil, fmt.Errorf("provider %s 没有 baseUrl，而密钥 %s 已绑定上游主机（%s），不能以环境变量下发到 orb",
-						key, secretName, strings.Join(hosts, ", "))
-				}
-				env := EnvFallbackName(key)
-				ak.Value = env
-				ak.Style = 0
-				out.Env[env] = value
-				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，真实密钥以环境变量 %s 进入 orb", key, env))
-			default:
-				local, origin, err := rewriteBase(base, key, egressAddr)
-				if err != nil {
-					return nil, fmt.Errorf("provider %s baseUrl: %w", key, err)
-				}
-				ak.Value = Placeholder(id)
-				ak.Style = yaml.DoubleQuotedStyle
-				own = append(own, id)
-				origins[key] = origin
-				setBase(prov, bu, local)
-			}
-		} else if hasValue(ak) || hasValue(bu) {
-			// 不带 Oryn 密钥：公网上游同样经出站代理（与带密钥的一致，重定向由 blockRedirect 拦下），本机 / 内网上游维持直连
-			if base := providerBase(key, prov); base != "" && !aiconsent.IsLocalHost(aiconsent.URLHost(base)) {
-				local, origin, err := rewriteBase(base, key, egressAddr)
-				if err != nil {
-					return nil, fmt.Errorf("provider %s baseUrl: %w", key, err)
-				}
-				origins[key] = origin
-				setBase(prov, bu, local)
-			}
-		}
-		// 自定义模型条目自带的 baseUrl（不带 Oryn 密钥时只改写公网上游）
-		if models := mapGet(prov, "models"); models != nil && models.Kind == yaml.SequenceNode {
-			for i, m := range models.Content {
-				if m.Kind != yaml.MappingNode {
-					continue
-				}
-				mb := mapGet(m, "baseUrl")
-				if mb == nil || mb.Kind != yaml.ScalarNode || mb.Value == "" {
-					continue
-				}
-				if !ownKey && aiconsent.IsLocalHost(aiconsent.URLHost(mb.Value)) {
-					continue
-				}
-				rk := fmt.Sprintf("%s.m%d", key, i)
-				local, origin, err := rewriteBase(mb.Value, rk, egressAddr)
-				if err != nil {
-					return nil, fmt.Errorf("provider %s models[%d].baseUrl: %w", key, i, err)
-				}
-				mb.Value = local
-				origins[rk] = origin
-			}
-		}
-		// provider 子树内其余密钥引用（如自定义请求头）：只绑定到主机匹配的路由
-		refs, err := replaceRefs(prov, r)
-		if err != nil {
+		maps.Copy(out.Routes, one.Routes)
+		maps.Copy(out.Env, one.Env)
+		out.Warnings = append(out.Warnings, one.Warnings...)
+		out.Invalid = append(out.Invalid, one.Invalid...)
+	}
+	out.Invalid = append(out.Invalid, dropBadTopLevel(doc.Content[0])...)
+	// providers 之外的引用：换成占位符但不绑定任何路由（egress 会拒绝使用）；取不到的同样不影响各 provider
+	if _, err := replaceRefs(doc, r); err != nil {
+		if store.ReadFailed(err) {
 			return nil, err
 		}
-		bound := map[string][]string{}
-		for _, ref := range refs {
-			if len(ref.hosts) == 0 {
-				return nil, fmt.Errorf("provider %s 引用的密钥 %s 没有绑定上游主机（hosts），不能在 models.yml 中使用", key, ref.name)
-			}
-			matched := false
-			for rk, origin := range origins {
-				if u, err := url.Parse(origin); err == nil && egress.HostAllowed(ref.hosts, u.Hostname()) {
-					if !slices.Contains(bound[rk], ref.id) {
-						bound[rk] = append(bound[rk], ref.id)
-					}
-					matched = true
-				}
-			}
-			if !matched {
-				out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 引用的密钥 %s 绑定的主机（%s）与该 provider 的上游都不匹配，不会被注入",
-					key, ref.name, strings.Join(ref.hosts, ", ")))
-			}
-		}
-		for rk, origin := range origins {
-			out.Routes[rk] = egress.Route{Origin: origin, SecretIDs: own, HostBoundIDs: bound[rk]}
-		}
-	}
-	// providers 之外的引用：换成占位符但不绑定任何路由（egress 会拒绝使用）
-	if _, err := replaceRefs(doc, r); err != nil {
-		return nil, err
+		blankRefs(doc)
+		out.Invalid = append(out.Invalid, err.Error())
 	}
 	if err := injectBuiltins(providers, opts, out); err != nil {
 		return nil, err
 	}
 	return encode(doc)
+}
+
+// minimalProvider 把结构有误的 provider 缩成 Core 一定接受的最小写法：只留模型 id，请求才能走到出站代理并得到原因。
+func minimalProvider(prov *yaml.Node) {
+	models := &yaml.Node{Kind: yaml.SequenceNode}
+	if ms := mapGet(prov, "models"); ms != nil && ms.Kind == yaml.SequenceNode {
+		for _, m := range ms.Content {
+			if id := mapGet(m, "id"); id != nil && id.Kind == yaml.ScalarNode && id.Value != "" {
+				one := &yaml.Node{Kind: yaml.MappingNode}
+				appendPair(one, "id", id.Value)
+				models.Content = append(models.Content, one)
+			}
+		}
+	}
+	*prov = yaml.Node{Kind: yaml.MappingNode}
+	if len(models.Content) > 0 {
+		appendPair(prov, "api", "openai-completions")
+		prov.Content = append(prov.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "models"}, models)
+	}
+}
+
+// renderProvider 改写一个 provider 并把它的路由、降级的环境变量写进 out。出错时 prov 可能已改了一部分：读库失败要整体
+// 重来，其余是这个 provider 自己的配置有误，由 disableProvider 收尾。
+func renderProvider(key string, prov *yaml.Node, r Resolver, opts RenderOptions, out *Rendered) error {
+	egressAddr := opts.EgressAddr
+	origins := map[string]string{} // 本 provider 产生的路由键 → 上游前缀
+	var own []string               // 本 provider 自己的 apiKey 密钥 id
+	ak := mapGet(prov, "apiKey")
+	bu := mapGet(prov, "baseUrl")
+	ownKey := ak != nil && ak.Kind == yaml.ScalarNode && ak.Value == SecretRef(ModelKeySecretName(key))
+	if ownKey {
+		secretName := ModelKeySecretName(key)
+		id, value, err := r.Lookup(secretName)
+		if err != nil {
+			return fmt.Errorf("引用的密钥 %s：%w", secretName, err)
+		}
+		base := providerBase(key, prov)
+		switch {
+		case base == "" && opts.NoEnvFallback:
+			// 不降级：占位符既不是环境变量名也不绑定路由，真实密钥不离开控制面
+			ak.Value = Placeholder(id)
+			ak.Style = yaml.DoubleQuotedStyle
+			out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，在不下发密钥的宿主上不可用", key))
+		case base == "":
+			// 环境变量降级：omp 先把 apiKey 当环境变量名解析
+			_, hosts, err := r.SecretByID(context.Background(), id)
+			if err != nil {
+				return fmt.Errorf("引用的密钥 %s：%w", secretName, err)
+			}
+			if len(hosts) > 0 {
+				return &egress.ProviderError{Reason: fmt.Sprintf("没有填写 baseUrl，而它的密钥限定了上游主机（%s）", strings.Join(hosts, ", "))}
+			}
+			env := EnvFallbackName(key)
+			ak.Value = env
+			ak.Style = 0
+			out.Env[env] = value
+			out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 没有 baseUrl 且不在内置表中，真实密钥以环境变量 %s 进入 orb", key, env))
+		default:
+			local, origin, err := rewriteBase(base, key, egressAddr)
+			if err != nil {
+				return err
+			}
+			ak.Value = Placeholder(id)
+			ak.Style = yaml.DoubleQuotedStyle
+			own = append(own, id)
+			origins[key] = origin
+			setBase(prov, bu, local)
+		}
+	} else if hasValue(ak) || hasValue(bu) {
+		// 不带 Oryn 密钥：公网上游同样经出站代理（与带密钥的一致，重定向由 blockRedirect 拦下），本机 / 内网上游维持直连
+		if base := providerBase(key, prov); base != "" && !aiconsent.IsLocalHost(aiconsent.URLHost(base)) {
+			local, origin, err := rewriteBase(base, key, egressAddr)
+			if err != nil {
+				return err
+			}
+			origins[key] = origin
+			setBase(prov, bu, local)
+		}
+	}
+	// 自定义模型条目自带的 baseUrl（不带 Oryn 密钥时只改写公网上游）
+	if models := mapGet(prov, "models"); models != nil && models.Kind == yaml.SequenceNode {
+		for i, m := range models.Content {
+			if m.Kind != yaml.MappingNode {
+				continue
+			}
+			mb := mapGet(m, "baseUrl")
+			if mb == nil || mb.Kind != yaml.ScalarNode || mb.Value == "" {
+				continue
+			}
+			if !ownKey && aiconsent.IsLocalHost(aiconsent.URLHost(mb.Value)) {
+				continue
+			}
+			rk := fmt.Sprintf("%s.m%d", key, i)
+			local, origin, err := rewriteBase(mb.Value, rk, egressAddr)
+			if err != nil {
+				return fmt.Errorf("models[%d]：%w", i, err)
+			}
+			mb.Value = local
+			origins[rk] = origin
+		}
+	}
+	// provider 子树内其余密钥引用（如自定义请求头）：只绑定到主机匹配的路由
+	refs, err := replaceRefs(prov, r)
+	if err != nil {
+		return err
+	}
+	bound := map[string][]string{}
+	for _, ref := range refs {
+		if len(ref.hosts) == 0 {
+			return &egress.ProviderError{Reason: fmt.Sprintf("引用的密钥 %s 没有限定上游主机（hosts），不能在 models.yml 中使用", ref.name)}
+		}
+		matched := false
+		for rk, origin := range origins {
+			if u, err := url.Parse(origin); err == nil && egress.HostAllowed(ref.hosts, u.Hostname()) {
+				if !slices.Contains(bound[rk], ref.id) {
+					bound[rk] = append(bound[rk], ref.id)
+				}
+				matched = true
+			}
+		}
+		if !matched {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("provider %s 引用的密钥 %s 绑定的主机（%s）与该 provider 的上游都不匹配，不会被注入",
+				key, ref.name, strings.Join(ref.hosts, ", ")))
+		}
+	}
+	for rk, origin := range origins {
+		out.Routes[rk] = egress.Route{Origin: origin, SecretIDs: own, HostBoundIDs: bound[rk]}
+	}
+	return nil
+}
+
+// invalidKey 填在写错的 provider 里原本放密钥的位置：不含任何凭据，请求到出站代理就被拒绝。
+const invalidKey = "oryn-invalid-provider"
+
+// disableProvider 收尾一个配置有误的 provider：它仍留在 models.yml 里，但全部地址都指向出站代理上一条带 Err 的路由，
+// 请求得到明确的拒绝与原因，而不是用旧地址、旧密钥发出去；其它 provider 不受影响。
+func disableProvider(key string, prov *yaml.Node, egressAddr string, cause error) Rendered {
+	out := Rendered{
+		Routes:  map[string]egress.Route{key: {Err: cause}},
+		Invalid: []string{fmt.Sprintf("模型服务 %s 不可用：%v", key, cause)},
+	}
+	if models := mapGet(prov, "models"); models != nil && models.Kind == yaml.SequenceNode {
+		for i, m := range models.Content {
+			// 还没换上新配置的 agent 仍会请求条目自己的路由
+			out.Routes[fmt.Sprintf("%s.m%d", key, i)] = egress.Route{Err: cause}
+			if m.Kind == yaml.MappingNode {
+				mapDelete(m, "baseUrl")
+			}
+		}
+	}
+	if checkProvider(prov) != nil {
+		minimalProvider(prov)
+	}
+	blankRefs(prov)
+	mapDelete(prov, "apiKey")
+	mapDelete(prov, "baseUrl")
+	appendPair(prov, "apiKey", invalidKey)
+	appendPair(prov, "baseUrl", "http://"+egressAddr+"/llm/"+key)
+	return out
+}
+
+// blankRefs 把子树里剩下的密钥引用换成 invalidKey。
+func blankRefs(n *yaml.Node) {
+	walk(n, func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			n.Value = refRe.ReplaceAllString(n.Value, invalidKey)
+		}
+	})
 }
 
 // ensureProviders 在没有 providers 映射的文档里建一个并返回它；顶层不是映射（也不是空）时返回 nil。
@@ -571,19 +664,28 @@ type secretUse struct {
 func replaceRefs(n *yaml.Node, r Resolver) ([]secretUse, error) {
 	var uses []secretUse
 	var walkErr error
+	fail := func(name string, err error) {
+		if walkErr == nil || store.ReadFailed(err) {
+			walkErr = fmt.Errorf("引用的密钥 %s：%w", name, err)
+		}
+	}
 	walk(n, func(n *yaml.Node) {
 		if n.Kind != yaml.ScalarNode || !refRe.MatchString(n.Value) {
 			return
 		}
 		n.Value = refRe.ReplaceAllStringFunc(n.Value, func(s string) string {
 			name := refRe.FindStringSubmatch(s)[1]
-			id, _, ok := r.Lookup(name)
-			if !ok {
-				walkErr = fmt.Errorf("引用的密钥 %s 不存在", name)
+			id, _, err := r.Lookup(name)
+			if err != nil {
+				fail(name, err)
 				return s
 			}
 			if !slices.ContainsFunc(uses, func(u secretUse) bool { return u.id == id }) {
-				_, hosts, _ := r.SecretByID(id)
+				_, hosts, err := r.SecretByID(context.Background(), id)
+				if err != nil {
+					fail(name, err)
+					return s
+				}
 				uses = append(uses, secretUse{name: name, id: id, hosts: hosts})
 			}
 			return Placeholder(id)
@@ -618,7 +720,7 @@ func setBase(prov, bu *yaml.Node, local string) {
 func rewriteBase(base, routeKey, egressAddr string) (local, origin string, err error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", "", fmt.Errorf("无效 URL %q", base)
+		return "", "", &egress.ProviderError{Reason: "baseUrl 不是有效的网址"}
 	}
 	origin = u.Scheme + "://" + u.Host
 	local = "http://" + egressAddr + "/llm/" + routeKey + strings.TrimSuffix(u.EscapedPath(), "/")
@@ -663,6 +765,15 @@ func mapGet(m *yaml.Node, key string) *yaml.Node {
 		}
 	}
 	return nil
+}
+
+func mapDelete(m *yaml.Node, key string) {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			m.Content = slices.Delete(m.Content, i, i+2)
+			return
+		}
+	}
 }
 
 func mapPairs(m *yaml.Node) [][2]*yaml.Node {

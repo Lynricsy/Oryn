@@ -16,7 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/fsarchive"
 )
 
-// 工作区归档（docs/protocol.md「工作区归档」）：orbd 本机 API 三条路由的薄封装，经 Do 在 fs 流上流式调用。
+// 工作区归档（docs/protocol.md「工作区归档」）：orbd 本机 API 的薄封装，经 Do 在 fs 流上流式调用。
 // 只做特性检查、拼请求与解析应答；归档的落盘、加密与状态机在 internal/wsarchive。
 
 const (
@@ -25,8 +25,6 @@ const (
 	FeatureWorkspaceArchive = "workspace-archive-2"
 	// FeatureArchiveKeeper：这条 link 的对端是只做保存的临时 orbd（见 keeper.go）。
 	FeatureArchiveKeeper = "archive-keeper"
-	// WorkspaceErrorTrailer 是 GET /workspace/export 的 HTTP trailer：流中途失败的原因（base64 的 fsarchive.Failure）。
-	WorkspaceErrorTrailer = "X-Oryn-Archive-Error"
 	// WorkspaceBytesHeader 是 GET /workspace/export 的应答头：要保存的内容的字节数。
 	WorkspaceBytesHeader = "X-Oryn-Archive-Bytes"
 )
@@ -96,7 +94,7 @@ func (s *Service) requireFeature(orbID, feature string) error {
 }
 
 // WorkspaceExport 发 GET /workspace/export?thread=…，返回 200 的流式应答（application/x-tar；调用方读完并关闭响应体，
-// 之后 resp.Trailer 里有 WorkspaceErrorTrailer 就是中途失败了）。来源有不能完整保存的内容时返回 *IncompleteError，
+// 读到错误就是中途失败了，原因由 WorkspaceExportFailure 取回）。来源有不能完整保存的内容时返回 *IncompleteError，
 // 其它非 2xx 返回 *OrbdError。
 func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error) {
 	resp, err := s.workspaceCall(ctx, orbID, http.MethodGet, "/workspace/export?"+url.Values{"thread": threads}.Encode(), nil)
@@ -121,6 +119,40 @@ func (s *Service) WorkspaceExport(ctx context.Context, orbID string, threads []s
 		return nil, orbdStatusError(resp)
 	}
 	return resp, nil
+}
+
+// WorkspaceExportFailure 取回上一次导出中途失败的原因（failure，见 ReadFailure）；orbd 没有记下失败时为 nil。
+func (s *Service) WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error) {
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodGet, "/workspace/export/failure", nil)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, resp.Body.Close()
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, orbdStatusError(resp)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	return ReadFailure(raw)
+}
+
+// ReadFailure 解出 orbd 记下的失败原因：保存途中有变化或读不了的内容还原成 *IncompleteError，其余是 *fsarchive.Failure。
+func ReadFailure(raw []byte) (failure, err error) {
+	f := &fsarchive.Failure{}
+	if err := json.Unmarshal(raw, f); err != nil {
+		return nil, fmt.Errorf("workspace export failure: %w", err)
+	}
+	if f.Issue == nil {
+		return f, nil
+	}
+	return &IncompleteError{Report: apigen.WorkspaceArchiveReport{
+		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
+	}}, nil
 }
 
 // WorkspaceUnchanged 发 POST /workspace/export/check：上次导出开始之后来源没有变化时返回 nil，有变化或不能确认时返回
@@ -157,16 +189,31 @@ func (s *Service) workspaceCall(ctx context.Context, orbID, method, path string,
 	return s.Do(ctx, orbID, req)
 }
 
-// WorkspaceImport 把版本为 version 的归档经 PUT /workspace/import 流给 orb（分块传输，长度未知）。body 读出错误时请求中止，
-// 此时返回的是传输错误，调用方应以自己记下的读取错误为准。目标可能留下写了一半的内容，由调用方删掉那台 orb。
-func (s *Service) WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error) {
+// ErrHostDiskFull 表示 orb 所在机器的磁盘（有自己虚拟磁盘的 orb 则还包括那块虚拟磁盘）放不下要导入的内容。
+var ErrHostDiskFull = errors.New("orbs: not enough free space where the orb runs")
+
+// ErrHostInodesFull 表示 orb 的文件系统 inode 不够，建不了这么多文件。
+var ErrHostInodesFull = errors.New("orbs: not enough free inodes where the orb runs")
+
+// ImportOptions 是一次导入的参数。
+type ImportOptions struct {
+	Version int  // 归档格式版本
+	Check   bool // 只验收，文件内容不落盘（fsarchive.Request.Check）
+	// Bytes 是预计要写出的字节数，Reserve 是写完后 orb 看到的文件系统仍要留下的可用空间：放不下就不开始，写的途中低于 Reserve 即停
+	Bytes, Reserve int64
+	Entries        int64 // 要建的文件与目录数，orb 的文件系统 inode 不够时不开始
+}
+
+// WorkspaceImport 把归档经 PUT /workspace/import 流给 orb（分块传输，长度未知）。body 读出错误时请求中止，此时返回的是传输错误，
+// 调用方应以自己记下的读取错误为准。目标可能留下写了一半的内容，由调用方删掉那台 orb。磁盘放不下时返回 ErrHostDiskFull。
+func (s *Service) WorkspaceImport(ctx context.Context, orbID string, opts ImportOptions, body io.Reader) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
-	resp, err := s.workspaceCall(ctx, orbID, http.MethodPut, "/workspace/import?version="+strconv.Itoa(version), body)
+	resp, err := s.workspaceCall(ctx, orbID, http.MethodPut, "/workspace/import?"+opts.Query(), body)
 	if err != nil {
 		return res, err
 	}
 	if resp.StatusCode/100 != 2 {
-		return res, orbdStatusError(resp)
+		return res, ImportError(orbdStatusError(resp))
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&res); err != nil {
@@ -189,4 +236,55 @@ func (s *Service) PutBlob(ctx context.Context, orbID, sha string, body io.Reader
 		return orbdStatusError(resp)
 	}
 	return resp.Body.Close()
+}
+
+// Query 是 opts 对应的请求参数。
+func (o ImportOptions) Query() string {
+	q := url.Values{"version": {strconv.Itoa(o.Version)}, "bytes": {strconv.FormatInt(o.Bytes, 10)}, "entries": {strconv.FormatInt(o.Entries, 10)}, "reserve": {strconv.FormatInt(o.Reserve, 10)}}
+	if o.Check {
+		q.Set("check", "1")
+	}
+	return q.Encode()
+}
+
+// ImportError 把 orbd 报的磁盘不足换成 ErrHostDiskFull，其它错误原样返回。
+func ImportError(err error) error {
+	var oe *OrbdError
+	if !errors.As(err, &oe) {
+		return err
+	}
+	switch oe.Code {
+	case "disk_full":
+		return fmt.Errorf("%w: %s", ErrHostDiskFull, oe.Message)
+	case "inodes_full":
+		return fmt.Errorf("%w: %s", ErrHostInodesFull, oe.Message)
+	}
+	return err
+}
+
+// HostDisk 是 orb 所在机器的磁盘。
+type HostDisk struct {
+	// VM 为真时 orb 是虚拟机（firecracker），用自己的虚拟磁盘，从里面看不到宿主机的可用空间。
+	VM bool
+	// Free 是 provider 在 SampledAt（毫秒）上报的可用字节数，已计入镜像文件所在的外层文件系统；没有上报时为 -1。
+	Free, SampledAt int64
+}
+
+// WorkspaceHostDisk 返回 orb 所在机器的磁盘。
+func (s *Service) WorkspaceHostDisk(ctx context.Context, orbID string) (HostDisk, error) {
+	d := HostDisk{Free: -1}
+	o, err := s.st.Q.GetOrb(ctx, orbID)
+	if err != nil {
+		return d, err
+	}
+	p, err := s.st.Q.GetProvider(ctx, o.ProviderID)
+	if err != nil {
+		return d, err
+	}
+	d.VM = p.Driver == "firecracker"
+	var m apigen.ProviderHostMetrics
+	if json.Unmarshal([]byte(p.HostMetrics), &m) == nil && m.DiskAvailableBytes != nil {
+		d.Free, d.SampledAt = *m.DiskAvailableBytes, m.SampledAt
+	}
+	return d, nil
 }

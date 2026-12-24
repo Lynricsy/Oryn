@@ -451,6 +451,8 @@ func (s *Server) init(ctx context.Context) error {
 	if s.WorkspaceArchives, err = wsarchive.New(wsarchive.Config{
 		Dir: filepath.Join(cfg.DataDir, wsarchive.DirName), Box: box,
 		MaxTotalBytes: func() int64 { return ops.Current().Workspace.ArchiveMaxTotalBytes() },
+		DiskFree:      func() (int64, error) { return repos.FreeBytes(cfg.DataDir) },
+		MinFree:       func() int64 { return int64(cmp.Or(ops.Current().Repos.MinFreeGB, 2)) << 30 }, // 与仓库镜像同一条留空线
 	}, s.Store, s.Orbs); err != nil {
 		return err
 	}
@@ -640,6 +642,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetReadSecrets(s.ChatSecrets, secretSrc)
 	s.Coord.SetGateSealer(box)
 	s.Coord.SetAlipay(pay.Alipay)
+	s.Orbs.OnOmpApplied(s.Coord.ConfigApplied)
 	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
 		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.MCPFile) {
 			pay.Refresh()
@@ -658,6 +661,11 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {
 		if err := s.Notify.PostThread(ctx, threadID, notify.KindDone, text); err != nil {
 			slog.Warn("推送主线消息失败", "thread", threadID, "err", err)
+		}
+	})
+	s.Threads.SetResizeNotify(func(ctx context.Context, threadID, body string) {
+		if err := s.Notify.PostThread(ctx, threadID, notify.KindInput, body); err != nil {
+			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})
 	s.Threads.SetCoordinator(s.Coord)

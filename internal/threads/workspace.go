@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
 // M39 工作区归档上的两种搬迁（docs/plan-m39.md 第 7、8 节），状态机本体在 swap.go：
@@ -407,7 +408,7 @@ func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 		code := SwapFailExport
 		if row, gerr := s.wsa.Get(context.WithoutCancel(ctx), a.ID); gerr == nil {
 			switch c := deref(row.ErrorCode); c {
-			case SwapFailQuota, SwapFailIncomplete, SwapFailOrbdOutdated:
+			case SwapFailQuota, SwapFailDiskFull, SwapFailIncomplete, SwapFailOrbdOutdated:
 				code = c
 			}
 		}
@@ -590,7 +591,16 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 		if ctx.Err() != nil {
 			return errSwapStop
 		}
-		return swapFail(SwapFailImport, "importing the workspace into orb %s failed: %w", to, err)
+		code := SwapFailImport
+		switch {
+		case errors.Is(err, wsarchive.ErrDiskFull):
+			code = SwapFailDiskFull
+		case errors.Is(err, orbs.ErrHostDiskFull):
+			code = SwapFailHostDiskFull
+		case errors.Is(err, orbs.ErrHostInodesFull):
+			code = SwapFailHostInodesFull
+		}
+		return swapFail(code, "importing the workspace into orb %s failed: %w", to, err)
 	}
 	if full != nil {
 		s.swapNotice(ctx, op.ID, "This workspace was saved by an older version, which kept only the main repository without its git-ignored files, linked repositories, sessions and ~/orb-backup/. Other repositories, git worktrees, .env files, the rest of the home directory and installed packages from the previous orb were not saved.")
@@ -631,6 +641,13 @@ func (s *Service) restoreRebind(ctx context.Context, op db.SwapOp) error {
 		}
 		if n != want {
 			return fmt.Errorf("%w: rebound %d of %d threads on archive %s", errThreadsChanged, n, want, archive)
+		}
+		arc, err := q.GetWorkspaceArchive(ctx, archive)
+		if err != nil {
+			return err
+		}
+		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: arc.OrbID}); err != nil {
+			return err
 		}
 		if _, err := q.SetWorkspaceArchiveDeleted(ctx, db.SetWorkspaceArchiveDeletedParams{Now: now, ID: archive}); err != nil {
 			return err

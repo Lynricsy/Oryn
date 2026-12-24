@@ -47,6 +47,8 @@ sudo install -d -m 0755 /etc/oryn
 
 控制面主机需要 git 2.31 或更高版本（项目仓库镜像与仓库浏览用它，见下文「项目仓库镜像」）。没有 git 或版本过旧时 orynd 照常启动，启动日志记一条「控制面没有可用的 git，仓库浏览停用」，项目页的仓库区块显示原因，其余功能照常；装好后重启 orynd 生效。控制面不需要装 `git-lfs`。
 
+重启 orynd 时要等旧进程完全退出再启动新的（`systemctl restart` 会等）。旧进程退出前要把数据库日志写回磁盘；磁盘停顿时这一步可能要几十秒，此时启动的新进程等 5 秒后以 `database is locked` 退出。数据不会丢：systemd 单元会自动再试，手动启动的等旧进程退出后再启动一次。
+
 ## 2. 控制面配置 `/etc/oryn/orynd.yaml`
 
 ```yaml
@@ -241,6 +243,8 @@ sudo install -m 0644 deploy/systemd/oryn-provider.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now oryn-provider
 ```
 
+provider 进程被强行结束（内存不足、宿主重启、`systemctl kill -s KILL`）时，它没做完的任务（新建、唤醒、停机等）由下一次启动的 provider 立即重做。依据是 `/var/lib/oryn-provider`（非 root 时为 `~/.local/state/oryn-provider`，单元文件里写了 `StateDirectory=` 则以它为准）里的实例锁：进程一结束内核就放开锁，拿到锁即说明前一个进程已经不在。目录不可写、随容器重建而丢失，或 provider 换到了另一台机器时，无法确认前一个进程是否还在运行，任务等 6 分钟的认领租约到期后重做。
+
 provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里的 Orb 盘量）。Docker 驱动不调用 `docker ps --size` 这类让 dockerd 计算容器大小的接口（overlay2 不能走原生 diff 时，dockerd 会为每个容器在内存里建出整棵文件树，且客户端断开后照样算完，反复调用能把 dockerd 撑到几十 GB），而是向 dockerd 只要容器的可写层目录，由 provider 自己按已分配块累加；sysbox 容器另计 `/var/lib/sysbox/<kind>/<容器 id>`（内层 Docker 等数据运行时落在这里，停机同步回可写层后原目录仍保留到删除容器）。读这些目录需要 root，单元文件默认以 root 运行；改成非 root 账号时盘量不再上报，日志里有「统计 docker orb 可写层大小失败」。
 
 `types` 里的 `cpus` / `memory` 对应 `docker run --cpus` / `--memory`（`memory` 的写法同 docker：`512m`、`4g`、`1.5g`、`4GiB`，provider 解析成整数字节数再传给 docker；非零值至少 `6m`，`0.5`、`1k` 这类过小的值和 docker 不认的写法在 provider 启动时就报错）。`cpus: 0` 表示不限 CPU，`memory: "0"`（或省略）表示不限内存，只有数值恰为 0 才算不限；此时 provider 不传对应参数，容器可用满宿主机的 CPU 与内存；界面上显示为「CPU 不限」「内存不限」，Provider 总览的配额读数另行标出运行中不限资源的 orb 台数。写了 `types` 就会整个替换默认的 `small` / `medium` / `large`，`default_type` 必须是表里的类型，例如在默认三档之外加一档：
@@ -257,6 +261,16 @@ provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里
 不限资源的 orb 会与宿主机上的其他 orb、orynd 争抢 CPU 与内存，只建议在独占或可信的宿主上使用。进程数由全 provider 的 `docker.pids_limit` 另行限制（缺省 4096，`0` = 不限）；`--shm-size` 固定为 1g。firecracker 类型必须给定 vCPU 数与内存，不支持不限。
 
 Docker orb 的 `/tmp` 是内存盘（`--tmpfs`），上限为该类型 `memory` 的一半（不限内存的类型为宿主内存的一半）；占用计入 orb 的内存，停机后清空，不进快照。需要落盘的临时文件放 `/var/tmp`。只对新建的 orb 生效，沙箱不加。要改上限，在 `docker.extra_run_args` 里再写一次 `--tmpfs /tmp:exec,mode=1777,size=<大小>`，以后写的为准；`extra_run_args` 里已把 `/tmp` 挂成卷（`-v` / `--mount`）的，两者冲突，新建 orb 会报 `Duplicate mount point`，升级前须去掉。
+
+agent 可以申请给 orb 换更大的类型，由主人批准。想让它有合适的档位可选，在默认类型之上留一档有上限的类型，例如 `xlarge: {cpus: 24, memory: "64g"}`：只有前后两种类型都有 CPU 与内存上限时才能不重启就地调整，改成不限资源的类型要换一台 orb。`cpus` 不能超过宿主机的核数；宿主机的核数或可用内存不够时，扩容会被拒绝并写明原因，orb 保持原样继续运行。加了类型要重启 `oryn-provider` 才生效，运行中的 orb 不受影响。就地调整要求 provider 以 root 运行（单元文件默认如此）。
+
+从 `types` 里删掉一个类型之前，先让用着它的 orb 换走。查找（`from_type` 有值的是临时扩容来的，会自动恢复；空的是直接选了这个类型的，要在信息面板用「更换环境」换）：
+
+```bash
+sqlite3 -readonly /var/lib/oryn/oryn.db "SELECT o.id, o.state, (SELECT group_concat(t.id) FROM threads t WHERE t.orb_id = o.id) AS threads, (SELECT r.from_type FROM orb_resizes r WHERE r.orb_id = o.id AND r.state = 'applied') AS from_type FROM orbs o WHERE o.type = 'xlarge' AND o.state NOT IN ('deleted', 'deleting')"
+```
+
+先删了也不会丢数据：已有的 orb 照常运行、停机、唤醒、恢复与更换，规格不变；只是不能再新建或换成这个类型。加回来并重启 `oryn-provider` 即可还原。
 
 provider 放在另一台主机时，`url` 与 `orb_url` 都写主域名（`https://oryn.example.com`），orb 经反代建立 link。
 
@@ -544,6 +558,8 @@ Space 协调者与全局助手的 agent 不跑在 orb 里，而是跑在控制�
 ### 安装 omp
 
 协调宿主用的 omp 与 orb 镜像里的是同一份产物，版本钉在 `core/source.json`。Release 的 Linux 包里已附带（第 1 节解出的 `omp`）；从源码构建时用 `scripts/fetch-core.sh` 下载，它按 `core/source.json` 校验后放在 `build/core/<arch>/omp`：
+
+改 `core/source.json` 升级 Core 时，还要运行一次 `scripts/gen-models-schema.sh`，重新导出 models.yml 的规则并一起提交；忘了的话 CI 会失败。
 
 ```bash
 sudo install -D -m 0755 oryn-server_<版本>_linux-x64/omp /usr/local/lib/oryn/omp   # 从源码构建时为 build/core/x64/omp
@@ -873,14 +889,14 @@ workspace: { reclaim_after: "168h", reclaim_notice: "72h", archive_retention: "0
 
 校验失败时 orynd 拒绝启动，错误以 `workspace.` 开头。四项都可以在「设置 → 控制面」覆盖，不用重启，下一轮对账（每 60 秒）生效；同一组下方的「备份用量」行（`GET /api/v1/workspace-archives/usage`）显示已用 / 上限、份数、等待回收的 orb 数与最近至多 10 条失败。
 
-- **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `no_sandbox`）；再维护唤醒这台 orb（只连上，不跑 resume、不起服务与 agent；至多等 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 再检查一遍原 orb 有没有变化 → 在一个事务里复核期间没人用过并删盘。有任何用户内容没能保存（`incomplete`）或任何一步失败，都保留 orb、让它重新停机，这台 orb 24 小时内不再试（只记在内存里，重启后会再试一次）。原因、路径与占用大小显示在线程的信息面板，保留下来的 orb 不会被自动删除。
-- **删盘前验收需要沙箱后端**：验收在一台 `purpose = restore_check` 的沙箱里恢复备份、写完后逐项读回核对，全部一致才删盘。所以必须 `sandbox.enabled: true`（默认），且至少一个在线 provider 在 `provider.yaml` 里开启了沙箱（docker 见第 5 节、Firecracker 见第 12 节的「Agent 沙箱（M30）」）；provider 默认不提供沙箱，**不配置就永远不回收**，用量行一直显示「没有可用的沙箱做删盘前验收」。验收沙箱零凭据、`network = none`，计入 `sandbox.max_total`、不计 `max_per_orb`，硬寿命取 `min(sandbox.max_lifetime, 2h)`，用完即销毁（`destroy_reason = restore_check_done`）；它是控制面内部资源，orb 里的 agent 与主人都看不到（`oryn sandbox ls` 不列出，`oryn sandbox rm` 回「不存在」），所以回收进行时全局在用的沙箱数可能比列表多一台，`max_total` 设得太紧会让 agent 建沙箱偶尔撞上 `quota_total`。
-- **验收沙箱的磁盘**：备份要在沙箱里完整导入一次。Firecracker 沙箱盘就是 provider 级的 `disk_gb`（默认 40），内容比它大时验收失败（`verify_failed`），表现为这台 orb 永不回收，而不是丢数据。
+- **回收怎么走**：每 60 秒一轮，全局一次只处理一台（最久没活动的在前）。先预检总量上限、数据盘余量与验收沙箱，不满足就跳过、不唤醒（用量行记 `quota_exceeded` / `disk_full` / `host_disk_full` / `no_sandbox`）；再维护唤醒这台 orb（只连上，不跑 resume、不起服务与 agent；至多等 10 分钟）→ 导出并加密落盘 → 删盘前验收 → 再检查一遍原 orb 有没有变化 → 在一个事务里复核期间没人用过并删盘。有任何用户内容没能保存（`incomplete`）或任何一步失败，都保留 orb、让它重新停机，这台 orb 24 小时内不再试（按归档记录算，重启后仍然有效）。原因、路径与占用大小显示在线程的信息面板，保留下来的 orb 不会被自动删除。
+- **删盘前验收需要沙箱后端**：验收在一台 `purpose = restore_check` 的沙箱里进行：把备份整个读一遍，逐个文件核对内容的 sha256，目录、文件名、链接、属主与权限真正建出来再读回，全部一致才删盘。所以必须 `sandbox.enabled: true`（默认），且至少一个在线 provider 在 `provider.yaml` 里开启了沙箱（docker 见第 5 节、Firecracker 见第 12 节的「Agent 沙箱（M30）」）；provider 默认不提供沙箱，**不配置就永远不回收**，用量行一直显示「没有可用的沙箱做删盘前验收」。验收沙箱零凭据、`network = none`，计入 `sandbox.max_total`、不计 `max_per_orb`，硬寿命取 `min(sandbox.max_lifetime, 2h)`，用完即销毁（`destroy_reason = restore_check_done`）；它是控制面内部资源，orb 里的 agent 与主人都看不到（`oryn sandbox ls` 不列出，`oryn sandbox rm` 回「不存在」），所以回收进行时全局在用的沙箱数可能比列表多一台，`max_total` 设得太紧会让 agent 建沙箱偶尔撞上 `quota_total`。
+- **验收沙箱的磁盘**：文件内容不写进沙箱，只占 inode、目录和元数据，以及核对 npm 包时逐个临时写出的包。沙箱的 inode 或空间不够时不回收，记 `host_inodes_full` / `host_disk_full`。
 - **升级时 provider 镜像也要换**：完整保存与恢复需要 orbd 的 `workspace-archive-2` 特性。验收沙箱与恢复出的新 orb 用的是 provider 当前的镜像，镜像还是旧的就不回收，记「provider 的 orb 镜像太旧」（`image_outdated`）；跨 provider 热换要求目标的镜像是新的。换法见第 5 节「升级 orb 镜像」。
 - **镜像基线**：镜像构建的最后一步运行 `orbd workspace-baseline`，记下镜像自带的系统文件。自己派生镜像时，改完文件后要以 root 再运行一次，否则派生层的文件会被当成用户装的一起备份。
 - **已有的旧 orb**：Docker 与 Firecracker 的 orb 一直用建它时的 orbd，它不会完整保存。升级后不用逐台处理：回收或跨 provider 热换要保存它时，控制面经旧 orbd 把自带的同版本 orbd 送进去临时代劳，保存完成并验收后才删；旧 orbd 与 omp 都不替换，保存没成功时 orb 与原来一样。做不到的会一直保留并说明原因（`orbd_outdated`）：v0.2 之前镜像建的 orb，以及 `orynd` 没有带该平台 orbd 的情况（发布包自带 Linux x64 与 arm64；自行编译时先 `make runner-dist`，只含本机平台）。这类 orb 要换新，先把需要的文件推送或下载出来，再新开线程。旧镜像没有基线，系统文件按状态变更时间判断，早于镜像落盘的都算镜像自带。
 - **退回旧版 `orynd`**：旧控制面不认识新的保存方式，用新镜像建的 orb 不会被它回收，新方式存下的备份它也恢复不了（恢复失败、备份保留，换回新版即可恢复）；旧镜像建的 orb 会恢复成旧的、不完整的回收方式，退回前先把 `reclaim_after` 设为 `0`。
-- **容量规划**：备份文件在 `<data_dir>/workspace-archives/`（`0700`），每份一个 `wsa_<ULID>.oss`（写盘时先写 `.tmp`，`0600`）。tar 不压缩，大小约等于家目录加上装过的系统软件，不含可重新生成的缓存。依赖目录多数判断不了，会一起保存，所以比 v0.3 大得多，常见的开发环境从几百 MB 到几 GB。它与 `oryn.db`、`repos/`、`browser-profiles/` 共用数据盘，没有别的配额，`archive_max_total_gb` 是唯一闸门：按「预计被回收的 orb 数 × 典型大小」设定，并给数据盘留出余量（数据盘写满会让整个控制面停摆）。跨 provider 热换的中转归档也临时计入，完成或失败后即删。导出与导入都经控制面流式中转，耗时与工作区体积成正比。
+- **容量规划**：备份文件在 `<data_dir>/workspace-archives/`（`0700`），每份一个 `wsa_<ULID>.oss`（写盘时先写 `.tmp`，`0600`）。tar 不压缩，大小约等于家目录加上装过的系统软件，不含可重新生成的缓存。依赖目录多数判断不了，会一起保存，所以比 v0.3 大得多，常见的开发环境从几百 MB 到几 GB。它与 `oryn.db`、`repos/`、`browser-profiles/` 共用数据盘，存下一份备份会让数据盘可用空间低于 `repos.min_free_gb`（缺省 2 GB）时不保存、保留原 orb（`disk_full`）。总量由 `archive_max_total_gb` 限制：按「预计被回收的 orb 数 × 典型大小」设定，并给数据盘留出余量（数据盘写满会让整个控制面停摆）。写备份、验收与跨 provider 热换的途中都看着数据盘，别的程序把它占到留空线时停下、删掉这份备份、保留原 orb。orb 所在 provider 的盘同样要留出 `min_free_gb`：低于它时那台 provider 上的 orb 不回收，热换和恢复放不下时不开始（`host_disk_full`）；provider 的存储目录是数据盘上的镜像文件时，按镜像与外层文件系统中可用较少的算。跨 provider 热换的中转归档也临时计入，完成或失败后即删。导出与导入都经控制面流式中转，耗时与工作区体积成正比。
 - **备份与主密钥**：备份里有 `.env`、浏览器登录态等敏感内容；界面与日志只写路径。每份备份用 `master.key` 派生的密钥流式加密（AES-256-GCM，关联数据 `workspace-archive/<id>`）。**丢了 `master.key`，全部工作区备份不可恢复**（同浏览器 Profile 归档）。备份 `data_dir` 时，`workspace-archives/` 必须与 `oryn.db`、`master.key` 取自同一时间点：库里的行记着文件的 sha256，文件缺失或对不上时恢复失败（`import_failed`）、线程停在「工作区恢复失败」；orynd 启动时会删掉库里没有 `verifying` / `ready` 行对应的 `.oss` 文件与全部 `.tmp`，所以把旧库配新目录恢复，较新的备份文件会被清掉。
 
 ### orb link 的 TLS

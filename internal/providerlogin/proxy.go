@@ -23,7 +23,7 @@ func (s *Service) Handler(key string) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(s.Active(), key) {
-			http.NotFound(w, r)
+			egress.WriteModelMissing(w)
 			return
 		}
 		rt, err := s.host.get(r.Context())

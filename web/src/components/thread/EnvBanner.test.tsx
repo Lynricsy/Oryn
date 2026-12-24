@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -303,6 +304,25 @@ describe("环境提示条", () => {
 				),
 			).toBe(true),
 		);
+	});
+
+	it("认得出的原因说人话，原文收在详情里；认不出的直接显示原文", () => {
+		const reason =
+			"agent exited before it was ready (exit code 137): timed out waiting for ready";
+		const failed = (cause: "agent_start_timeout" | "unknown") =>
+			thread({
+				state: "error",
+				error: { kind: "agent_failed", reason, cause },
+			});
+		setup(orb(), failed("agent_start_timeout"));
+		expect(screen.getByText("agent 启动超时")).toBeVisible();
+		expect(screen.getByText(reason)).not.toBeVisible();
+		fireEvent.click(screen.getByText("详细信息"));
+		expect(screen.getByText(reason)).toBeVisible();
+		cleanup();
+		setup(orb(), failed("unknown"));
+		expect(screen.getByText(reason)).toBeVisible();
+		expect(screen.queryByText("详细信息")).toBeNull();
 	});
 
 	it("缺少配置：需要项目信息加载后才出现，「新开线程生成」在新 orb 上建线程、留在当前线程并收起提示条", async () => {

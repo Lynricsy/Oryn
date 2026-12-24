@@ -110,6 +110,13 @@ func TestReclaimKeepsEverything(t *testing.T) {
 	src, dst := e.homes[srcOrb], e.homes[dstOrb]
 	buildUserContent(t, src)
 	crashedDB(t, filepath.Join(src, "workspace", "data"))
+	extra := filepath.Join(src, "workspace", "样本 одно")
+	writeFile(t, filepath.Join(extra, "空.txt"), "", 0o640)
+	writeFile(t, filepath.Join(extra, strings.Repeat("很长的目录名/", 60)+strings.Repeat("n", 250)), "deep", 0o600)
+	writeFile(t, filepath.Join(extra, "one"), "linked", 0o604)
+	require.NoError(t, os.Link(filepath.Join(extra, "one"), filepath.Join(extra, "two")))
+	writeFile(t, filepath.Join(extra, "sparse.img"), "head", 0o600)
+	require.NoError(t, os.Truncate(filepath.Join(extra, "sparse.img"), 32<<20))
 	want := e.listing(srcOrb)
 	repo := filepath.Join("workspace", "repo")
 	trees := []string{repo, "workspace/wt-plain", "workspace/wt-locked", "wt-detached", "workspace/second", "workspace/second/lib"}
@@ -133,6 +140,7 @@ func TestReclaimKeepsEverything(t *testing.T) {
 	require.Equal(t, StateReady, e.only(srcOrb).State, failMsg(e.only(srcOrb)))
 	require.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
 
+	e.restore()
 	assert.Equal(t, want, e.listing(dstOrb), "每个文件的路径、类型、权限、时间、内容与链接目标都一致")
 	assert.Equal(t, wantState, state(dst))
 	assert.NotContains(t, wantState["worktrees"], "prunable")
@@ -188,6 +196,7 @@ func TestReclaimUnreadableKept(t *testing.T) {
 	e.now.Add((25 * time.Hour).Milliseconds())
 	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+	e.restore()
 	assert.FileExists(t, filepath.Join(e.homes[dstOrb], "workspace", "data", "locked.bin"))
 }
 
@@ -198,6 +207,39 @@ func (e *env) listingExcept(orbID, p string) map[string]string {
 	require.NoError(e.t, os.Chmod(p, 0))
 	delete(out, rel)
 	return out
+}
+
+// 打包到一半文件变了：不删，说得出是哪个文件，路径再长也一样。原因曾放在应答的尾部头里，超过 4 KB 时 Go 的客户端只报
+// 「suspiciously long trailer」。
+func TestReclaimChangedDuringExportKept(t *testing.T) {
+	e := newReclaimEnv(t)
+	data := filepath.Join(e.homes[srcOrb], "workspace", "data")
+	writeFile(t, filepath.Join(data, "a.bin"), strings.Repeat("x", 16<<20), 0o644) // 排在前面，让流停在它里面
+	victim := filepath.Join(data, strings.Repeat(strings.Repeat("d", 200)+"/", 16), "app.db")
+	writeFile(t, victim, "before", 0o644)
+	e.o.wrapExport = func(r io.ReadCloser) io.ReadCloser {
+		return &onFirstRead{ReadCloser: r, fn: func() { writeFile(t, victim, "changed while saving", 0o644) }}
+	}
+	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	e.kept(srcOrb)
+	b := e.blocked()
+	assert.Equal(t, CodeIncomplete, b.ErrorCode)
+	assert.Equal(t, []apigen.WorkspaceArchiveIssue{{Path: victim, Reason: fsarchive.ReasonChanged}}, b.Issues)
+}
+
+// onFirstRead 在第一次读之后调用一次 fn。
+type onFirstRead struct {
+	io.ReadCloser
+	fn func()
+}
+
+func (r *onFirstRead) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if r.fn != nil {
+		r.fn()
+		r.fn = nil
+	}
+	return n, err
 }
 
 // 导出之后、删除之前来源又变了（环境里还有程序在写）：不删，变化还在原 orb 里。
@@ -316,5 +358,6 @@ func TestReclaimAcrossUpgrade(t *testing.T) {
 	e.svc.SetWorkspace(*e.reclaimConfig())
 	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+	e.restore()
 	assert.FileExists(t, filepath.Join(e.homes[dstOrb], "workspace", "second", "only-copy.txt"))
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/jobs"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -26,10 +27,12 @@ type hookVault struct {
 	hook  func(n int)
 }
 
-func (v *hookVault) Lookup(string) (string, string, bool)       { return "", "", false }
-func (v *hookVault) SecretByID(string) (string, []string, bool) { return "", nil, false }
-func (v *hookVault) GitToken(string) (string, bool)             { return "", false }
-func (v *hookVault) GitHosts() ([]string, error)                { return nil, nil }
+func (v *hookVault) Lookup(string) (string, string, error) { return "", "", secrets.ErrNotFound }
+func (v *hookVault) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
+func (v *hookVault) GitToken(string) (string, bool) { return "", false }
+func (v *hookVault) GitHosts() ([]string, error)    { return nil, nil }
 func (v *hookVault) ProjectEnv(string) (map[string]string, error) {
 	return map[string]string{}, nil
 }

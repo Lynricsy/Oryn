@@ -46,6 +46,9 @@ export const RESTORE_HOLD_TIMEOUT_MS = 3 * 3600_000;
 /** 有文案的保存失败原因（`WorkspaceArchiveFailure.errorCode`，也用于 `Orb.reclaimBlocked`）；其它退到通用文案。 */
 export const ARCHIVE_FAIL_CODES = [
 	"quota_exceeded",
+	"disk_full",
+	"host_disk_full",
+	"host_inodes_full",
 	"no_sandbox",
 	"incomplete",
 	"export_failed",

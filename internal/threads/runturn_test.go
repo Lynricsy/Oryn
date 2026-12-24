@@ -19,6 +19,13 @@ func (g *stopFixture) command(ctx context.Context, frame string) (<-chan json.Ra
 	return ch, g.s.Command(ctx, g.th.id, []byte(frame), func(r json.RawMessage) { ch <- r })
 }
 
+// oldCore 让控制面从 get_state 得知这个 Core 不发回合标识。
+func (g *stopFixture) oldCore() {
+	g.th.mu.Lock()
+	defer g.th.mu.Unlock()
+	g.s.syncTurnLocked(g.th, []byte(`{"isStreaming":false}`))
+}
+
 func (g *stopFixture) snapshotTurn() *apigen.RunningTurn {
 	g.t.Helper()
 	var turn *apigen.RunningTurn
@@ -134,6 +141,7 @@ func TestStopRefusedByCore(t *testing.T) {
 // 旧 Core 不报回合：控制面按同样的规则自己编标识。插话、系统注入、后台结果、自动重试留在同一个回合；下一条输入换回合。
 func TestTurnBoundariesOnOldCore(t *testing.T) {
 	g := newStopFixture(t)
+	g.oldCore()
 	g.owner(`{"type":"prompt","message":"first line\n\nmore <oryn-attachments>x</oryn-attachments>"}`)
 	first := g.turn()
 	require.NotEmpty(t, first, "还没 agent_start（准备、压缩）时已经知道在跑哪一条")
@@ -259,6 +267,7 @@ func TestStopBeforeResyncNotCalledEnded(t *testing.T) {
 // 旧 Core 丢过帧：缺口里可能换过回合，先前的标识作废。
 func TestOldCoreTurnLostOnGap(t *testing.T) {
 	g := newStopFixture(t)
+	g.oldCore()
 	g.begin(1)
 	old := g.turn()
 	g.th.mu.Lock()
@@ -281,6 +290,7 @@ func forced(turn, ticket string) string {
 // 旧 Core 不能核对：默认不停；用户当场确认后停得住，发出去的是旧 Core 认识的命令。票只能用一次。
 func TestForcedStop(t *testing.T) {
 	g := newStopFixture(t)
+	g.oldCore()
 	g.begin(1)
 	a := g.turn()
 	ctx := WithConn(g.ctx, "c1")
@@ -305,6 +315,7 @@ func TestForcedStop(t *testing.T) {
 func TestForcedStopRefused(t *testing.T) {
 	setup := func(t *testing.T) (*stopFixture, string, string) {
 		g := newStopFixture(t)
+		g.oldCore()
 		g.begin(1)
 		a := g.turn()
 		tk, err := g.ticket("c1", a)
@@ -361,6 +372,7 @@ func TestForcedStopRefused(t *testing.T) {
 // 强制停止写出后断线：没写出去的作废，写出去但没确认收到的重连时不补发；普通停止带着标识，照常补发。
 func TestForcedStopNotResent(t *testing.T) {
 	g := newStopFixture(t)
+	g.oldCore()
 	g.begin(1)
 	a := g.turn()
 	ctx := WithConn(g.ctx, "c1")
@@ -438,6 +450,7 @@ func recvUntil(t *testing.T, a *agentConn, text string) string {
 // 助手的停止同样只对它说的回合生效，并等到 agent 的答复；agent 不能核对时它不能强制。
 func TestStopByAssistant(t *testing.T) {
 	g := newStopFixture(t)
+	g.oldCore()
 	g.begin(1)
 	assert.Equal(t, CodeStopUnverifiable, stopCode(byAssistant(g, g.turn())))
 	assert.Equal(t, CodeTurnRequired, stopCode(byAssistant(g, "")))
@@ -497,4 +510,182 @@ func TestStopScheduledContinuation(t *testing.T) {
 	assert.Nil(t, run.Continues)
 	assert.Equal(t, "ship it", run.Text)
 	assert.Equal(t, CodeTurnChanged, stopCode(byAssistant(g, "A")))
+}
+
+// 新进程的第一条写出时还不知道它的 Core 发不发标识：这期间点的停止先不写给 agent，那条开始执行、对上了才带着 Core 的标识停它。
+func TestStopFirstTurnOfProcess(t *testing.T) {
+	const ended = `{"type":"message_end","message":{"role":%q,"content":%q,"timestamp":1}}`
+	setup := func(t *testing.T) (*stopFixture, string, <-chan json.RawMessage) {
+		g := newStopFixture(t)
+		g.owner(`{"type":"prompt","message":"one"}`)
+		turn := g.snapshotTurn()
+		require.NotNil(t, turn)
+		assert.True(t, turn.Verifiable, "新环境不能说成不能核对")
+		_, err := g.ticket("c1", turn.ID)
+		assert.Equal(t, "invalid", stopCode(err), "用不着强制")
+		ch, err := g.command(g.ctx, `{"type":"abort","orynTurn":"`+turn.ID+`"}`)
+		require.NoError(t, err)
+		assert.Empty(t, sent(g.a))
+		return g, turn.ID, ch
+	}
+	refused := func(t *testing.T, g *stopFixture, ch <-chan json.RawMessage, code string) {
+		t.Helper()
+		assert.Equal(t, code, codeOf(t, <-ch))
+		assert.NotContains(t, strings.Join(sent(g.a), "\n"), `"abort"`)
+	}
+	t.Run("对上了就停它", func(t *testing.T) {
+		g, cp, _ := setup(t)
+		g.coreTurn("A")
+		assert.Empty(t, sent(g.a), "还没证实是同一条")
+		g.frame(ended, "user", "one")
+		assert.Contains(t, recvFrame(t, g.a), `"orynTurn":"A"`)
+		_, err := g.command(g.ctx, `{"type":"abort","orynTurn":"`+cp+`"}`)
+		require.NoError(t, err)
+		assert.Contains(t, recvFrame(t, g.a), `"orynTurn":"A"`, "页面还没换上新标识时再点一次")
+		g.coreTurn("B")
+		_, err = g.command(g.ctx, `{"type":"abort","orynTurn":"`+cp+`"}`)
+		assert.Equal(t, CodeTurnChanged, stopCode(err))
+	})
+	t.Run("Core 先自己开了别的回合", func(t *testing.T) {
+		g, _, ch := setup(t)
+		g.coreTurn("X")
+		g.frame(ended, "custom", "background result")
+		refused(t, g, ch, CodeTurnChanged)
+	})
+	t.Run("那个回合结束了也没对上", func(t *testing.T) {
+		g, _, ch := setup(t)
+		g.coreTurn("X")
+		g.coreTurn("")
+		refused(t, g, ch, CodeTurnEnded)
+	})
+	t.Run("状态比它早", func(t *testing.T) {
+		g, cp, _ := setup(t)
+		g.th.mu.Lock()
+		g.s.syncTurnLocked(g.th, []byte(`{"isStreaming":false,"orynTurn":null}`))
+		g.th.mu.Unlock()
+		assert.Equal(t, cp, g.turn())
+		g.coreTurn("A")
+		g.frame(ended, "user", "one")
+		assert.Contains(t, recvFrame(t, g.a), `"orynTurn":"A"`)
+	})
+	t.Run("旧 Core 照旧要确认", func(t *testing.T) {
+		g, cp, ch := setup(t)
+		g.th.mu.Lock()
+		g.s.syncTurnLocked(g.th, []byte(`{"isStreaming":true}`))
+		g.th.mu.Unlock()
+		refused(t, g, ch, CodeStopUnverifiable)
+		assert.Equal(t, &apigen.RunningTurn{ID: cp, Text: "one"}, g.snapshotTurn())
+	})
+	t.Run("没有引起执行", func(t *testing.T) {
+		g, _, ch := setup(t)
+		g.th.mu.Lock()
+		g.s.abandonTurnLocked(g.th)
+		g.th.mu.Unlock()
+		refused(t, g, ch, CodeTurnEnded)
+	})
+	t.Run("丢过帧", func(t *testing.T) {
+		g, _, ch := setup(t)
+		g.s.onFramesLost(g.ctx, g.th)
+		refused(t, g, ch, CodeAgentUnavailable)
+	})
+}
+
+func codeOf(t *testing.T, resp json.RawMessage) string {
+	t.Helper()
+	var r struct {
+		Success bool
+		Code    string
+	}
+	require.NoError(t, json.Unmarshal(resp, &r))
+	assert.False(t, r.Success)
+	return r.Code
+}
+
+// 刚建好线程的页面第一下点停止就停，凭的是「已证实开启这个回合的是首条消息」：首条很快结束、别的回合已经开始时不能这样标，不论它是谁开的。
+func TestFirstTurnMarked(t *testing.T) {
+	const ended = `{"type":"message_end","message":{"role":%q,"content":%q,"timestamp":1}}`
+	first := func(g *stopFixture) (string, bool) {
+		run := g.snapshotTurn()
+		if run == nil {
+			return "", false
+		}
+		return run.ID, run.First != nil && *run.First
+	}
+	start := func(t *testing.T, known bool) *stopFixture {
+		f := newFixture(t, Config{})
+		out, err := f.s.Create(f.ctx, CreateParams{Prompt: "one"})
+		require.NoError(t, err)
+		th, err := f.s.get(f.ctx, out.ID)
+		require.NoError(t, err)
+		g := &stopFixture{fixture: f, th: th, a: fakeAgent(16)}
+		attach(th, g.a, apigen.AgentStatusReady)
+		if known { // 首条写出之前 Core 已经报过标识
+			th.mu.Lock()
+			f.s.syncTurnLocked(th, []byte(`{"isStreaming":false,"orynTurn":null}`))
+			th.mu.Unlock()
+		}
+		th.mu.Lock()
+		f.s.onReadyLocked(f.ctx, th)
+		th.mu.Unlock()
+		sent(g.a)
+		return g
+	}
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprintf("Core 已知=%v", known), func(t *testing.T) {
+			g := start(t, known)
+			if !known {
+				_, ok := first(g)
+				assert.True(t, ok, "临时标识就是给它编的")
+			}
+			g.coreTurn("A")
+			id, ok := first(g)
+			assert.Equal(t, "A", id)
+			assert.False(t, ok, "还没证实")
+			g.frame(ended, "user", "one")
+			_, ok = first(g)
+			assert.True(t, ok)
+		})
+		for name, next := range map[string]func(g *stopFixture){
+			"主人排的":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "user", "two") },
+			"自动续跑":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "custom", "keep going") },
+			"正文相同":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "user", "one") },
+			"还没看到输入": func(g *stopFixture) { g.coreTurn("B") },
+		} {
+			t.Run(fmt.Sprintf("Core 已知=%v/换成%s", known, name), func(t *testing.T) {
+				g := start(t, known)
+				g.coreTurn("A")
+				g.frame(ended, "user", "one")
+				g.coreTurn("")
+				next(g)
+				id, ok := first(g)
+				assert.Equal(t, "B", id)
+				assert.False(t, ok)
+			})
+		}
+		t.Run(fmt.Sprintf("Core 已知=%v/首条没开始执行就停了", known), func(t *testing.T) {
+			g := start(t, known)
+			g.coreTurn("A")
+			g.coreTurn("C")
+			g.frame(ended, "user", "three")
+			g.coreTurn("B")
+			g.frame(ended, "user", "one")
+			_, ok := first(g)
+			assert.False(t, ok, "中间跑过别的，正文相同也不算")
+		})
+		t.Run(fmt.Sprintf("Core 已知=%v/Core 先开了别的回合", known), func(t *testing.T) {
+			g := start(t, known)
+			g.coreTurn("X")
+			g.frame(ended, "user", "from elsewhere")
+			_, ok := first(g)
+			assert.False(t, ok)
+		})
+		t.Run(fmt.Sprintf("Core 已知=%v/丢过帧", known), func(t *testing.T) {
+			g := start(t, known)
+			g.s.onFramesLost(g.ctx, g.th)
+			g.coreTurn("B")
+			g.frame(ended, "user", "one")
+			_, ok := first(g)
+			assert.False(t, ok, "中间可能换过回合，证实不了")
+		})
+	}
 }

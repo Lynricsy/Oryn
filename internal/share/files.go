@@ -19,6 +19,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 const (
@@ -148,7 +149,9 @@ func (s *Service) PublishOrbFile(ctx context.Context, orbID, threadID, p string)
 	if name == "." || name == "/" || name == "" {
 		name = path.Base(p)
 	}
-	a, err := s.att.Upload(ctx, name, threadID, resp.Body)
+	a, err := s.att.UploadCopy(ctx, name, threadID, resp.Body, func(q *db.Queries, a db.Attachment) error {
+		return threads.RecordStored(ctx, q, threads.StoredCopy{ID: a.ID, SHA256: a.Sha256, Mime: a.Mime, SourceThreadID: threadID, Now: a.CreatedAt})
+	})
 	if err != nil {
 		return apigen.PublishedFile{}, err
 	}

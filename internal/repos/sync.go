@@ -209,7 +209,7 @@ func (s *Service) syncOnce(ctx context.Context, projectID string) {
 		s.fail(ctx, prj, row, rm, err)
 		return
 	}
-	if free, err := freeBytes(s.cfg.Dir); err == nil && free < s.minFreeBytes() {
+	if free, err := FreeBytes(s.cfg.Dir); err == nil && free < s.minFreeBytes() {
 		s.fail(ctx, prj, row, rm, errSyncNoSpace)
 		return
 	}
@@ -405,7 +405,7 @@ func (s *Service) watch(ctx context.Context, cancel context.CancelCauseFunc, dir
 				return
 			case <-t.C:
 			}
-			if free, err := freeBytes(s.cfg.Dir); err == nil && free < s.minFreeBytes() {
+			if free, err := FreeBytes(s.cfg.Dir); err == nil && free < s.minFreeBytes() {
 				cancel(errSyncNoSpace)
 				return
 			}
@@ -553,8 +553,8 @@ func dirSize(ctx context.Context, dir string, limit int64) (int64, error) {
 	return n, nil
 }
 
-// freeBytes 是 dir 所在文件系统对非特权用户的可用空间。
-func freeBytes(dir string) (int64, error) {
+// FreeBytes 是 dir 所在文件系统对非特权用户的可用空间。
+func FreeBytes(dir string) (int64, error) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(dir, &st); err != nil {
 		return 0, err

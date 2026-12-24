@@ -326,29 +326,29 @@ func TestLFSClassify(t *testing.T) {
 		{req("POST", "/git/git.example/a/b.git/info/lfs/objects/batch", `{"operation":"download","objects":[]}`), 200},
 		{req("GET", "/git/git.example/a/b.git/info/lfs/objects/batch", ""), 404},
 	} {
-		tg, st := ro.resolve(c.r)
+		tg, st := ro.resolve(c.r, policyOf(ro))
 		assert.Equal(t, c.want, st, "%s %s", c.r.Method, c.r.URL)
 		if st != 200 && st != 404 && c.r.URL.Host != "" && strings.Contains(c.r.URL.Path, "/info/lfs/") {
 			assert.True(t, tg.lfs || tg.deny == denyProxyNotGit, "%s %s", c.r.Method, c.r.URL)
 		}
 	}
-	tg, st := ro.resolve(req("GET", base+"objects/batch", ""))
+	tg, st := ro.resolve(req("GET", base+"objects/batch", ""), policyOf(ro))
 	require.Equal(t, http.StatusForbidden, st)
 	assert.Equal(t, denyProxyNotGit, tg.deny)
-	tg, st = ro.resolve(req("POST", base+"objects/batch", `{"operation":"upload","objects":[]}`))
+	tg, st = ro.resolve(req("POST", base+"objects/batch", `{"operation":"upload","objects":[]}`), policyOf(ro))
 	require.Equal(t, http.StatusForbidden, st)
 	assert.True(t, tg.lfs)
 	assert.Equal(t, denyGitReadOnly, tg.deny)
-	tg, st = ro.resolve(req("POST", base+"objects/batch", `{"operation":"download","objects":[]}`))
+	tg, st = ro.resolve(req("POST", base+"objects/batch", `{"operation":"download","objects":[]}`), policyOf(ro))
 	require.Equal(t, http.StatusOK, st)
 	assert.True(t, tg.lfs && tg.lfsBatch && tg.stripEncoding)
 	assert.Equal(t, "https://git.example/a/b.git/info/lfs/objects/batch", tg.url.String())
 
 	// 有项目仓库：只放行项目仓库（读写）。
 	proj := NewHandler("orb-x", fakeR{git: map[string]string{"git.example": "t"}, pol: Policy{GitRepos: map[string][]string{"git.example": {"a/b"}}}})
-	_, st = proj.resolve(req("POST", "http://git.example/c/d.git/info/lfs/objects/batch", `{"operation":"download","objects":[]}`))
+	_, st = proj.resolve(req("POST", "http://git.example/c/d.git/info/lfs/objects/batch", `{"operation":"download","objects":[]}`), policyOf(proj))
 	assert.Equal(t, http.StatusForbidden, st)
-	_, st = proj.resolve(req("POST", base+"objects/batch", `{"operation":"upload","objects":[]}`))
+	_, st = proj.resolve(req("POST", base+"objects/batch", `{"operation":"upload","objects":[]}`), policyOf(proj))
 	assert.Equal(t, http.StatusOK, st)
 
 	// 门票不遮蔽已识别的端点：同形的推送路径照普通推送判定（不是项目仓库 → 403），而不是凭门票放行。
@@ -356,7 +356,7 @@ func TestLFSClassify(t *testing.T) {
 	proj.lfsTickets = map[string]lfsTicket{"POST http://git.example/other/repo.git/git-receive-pack": {
 		upstream: upstream, host: "git.example", repo: "a/b", write: true, expires: time.Now().Add(time.Hour),
 	}}
-	tg, st = proj.resolve(req("POST", "http://git.example/other/repo.git/git-receive-pack", ""))
+	tg, st = proj.resolve(req("POST", "http://git.example/other/repo.git/git-receive-pack", ""), policyOf(proj))
 	assert.Equal(t, http.StatusForbidden, st)
 	assert.Equal(t, denyGitOtherRepo, tg.deny)
 	assert.Nil(t, tg.url)

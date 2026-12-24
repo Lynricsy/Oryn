@@ -41,7 +41,9 @@ const (
 	WarnPossibleSecret = "possible_secret"
 	WarnEnvFallback    = "env_fallback"
 	WarnMissingSecret  = "missing_secret"
-	WarnSkipped        = "skipped"
+	// WarnInvalidProvider：某个 provider 配置有误，只有它不可用。
+	WarnInvalidProvider = "invalid_provider"
+	WarnSkipped         = "skipped"
 )
 
 var (
@@ -377,9 +379,6 @@ func (h *Home) PutIfMatch(ctx context.Context, p string, content []byte, mode fs
 	if err != nil {
 		return WriteResult{}, err
 	}
-	if rel == ModelsFile {
-		warns = append(warns, renderWarnings(out, vault)...)
-	}
 	return WriteResult{File: fi, ExtractedSecrets: extracted, Warnings: warns}, nil
 }
 
@@ -609,9 +608,6 @@ func (h *Home) Apply(ctx context.Context, b Batch, vault *secrets.Vault) (BatchR
 		}
 		res.Files = append(res.Files, fi)
 	}
-	if e, ok := writes[ModelsFile]; ok {
-		res.Warnings = append(res.Warnings, renderWarnings(e.content, vault)...)
-	}
 	return res, nil
 }
 
@@ -822,9 +818,6 @@ func (h *Home) ImportTar(ctx context.Context, r io.Reader, vault *secrets.Vault)
 		return res, err
 	}
 	_ = os.RemoveAll(old)
-	if b, ok := outs[ModelsFile]; ok {
-		res.Warnings = append(res.Warnings, renderWarnings(b, vault)...)
-	}
 	res.Files, err = h.listLocked()
 	return res, err
 }
@@ -895,6 +888,9 @@ func importOne(ctx context.Context, rel string, content []byte, vault *secrets.V
 			return nil, nil, nil, fmt.Errorf("保存密钥 %s: %w", name, err)
 		}
 	}
+	if rel == ModelsFile {
+		warns = append(warns, renderWarnings(ir.Files[rel], vault)...)
+	}
 	return ir.Files[rel], names, warns, nil
 }
 
@@ -908,6 +904,9 @@ func renderWarnings(models []byte, vault *secrets.Vault) []Warning {
 		return []Warning{{Path: ModelsFile, Kind: WarnMissingSecret, Message: err.Error()}}
 	}
 	var out []Warning
+	for _, w := range r.Invalid {
+		out = append(out, Warning{Path: ModelsFile, Kind: WarnInvalidProvider, Message: w})
+	}
 	for _, w := range r.Warnings {
 		out = append(out, Warning{Path: ModelsFile, Kind: WarnEnvFallback, Message: w})
 	}

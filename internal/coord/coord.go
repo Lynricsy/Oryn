@@ -222,6 +222,8 @@ type Service struct {
 	// spareMu 串行化备用助手对话的认领与补充（spare.go）；spareKick 让常驻检查在认领后立即补一个新的。
 	spareMu   sync.Mutex
 	spareKick chan struct{}
+	// spareStale 为真表示备用对话的 agent 起来之后模型配置又变了：不再认领，换一个新的。
+	spareStale atomic.Bool
 	// createMu 串行化 orb 内 thread.create 的「计数 + Create」（契约 C6.1）：并发请求不能都通过额度检查。
 	createMu sync.Mutex
 	// repMu 让「登记 + 投递」与回报处理互斥（契约 C3）；锁顺序 repMu → 线程锁。Observer 回调只取 mu。

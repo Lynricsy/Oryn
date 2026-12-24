@@ -17,7 +17,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,6 +25,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,6 +59,12 @@ const (
 
 	// CodeQuotaExceeded：备份总量已到上限（导出前），或加上本次导出会超过上限（导出后，文件随即删除）。
 	CodeQuotaExceeded = "quota_exceeded"
+	// CodeDiskFull：存下这份备份，数据盘的可用空间就低于留空下限了（数据库也在这块盘上，写满会让控制面停摆）。
+	CodeDiskFull = "disk_full"
+	// CodeHostDiskFull：要展开内容的机器（目标 orb 的 provider）放不下。
+	CodeHostDiskFull = "host_disk_full"
+	// CodeHostInodesFull：同上，不够的是 inode（大量小文件）。
+	CodeHostInodesFull = "host_inodes_full"
 	// CodeExportFailed：导出流出错、被取消、内容不合格式，或写盘失败。
 	CodeExportFailed = "export_failed"
 	// CodeIncomplete：orb 里有不能完整保存的内容，或开始保存之后又有变化；details 记着哪些、为什么。
@@ -94,6 +100,8 @@ var (
 	ErrState = errors.New("wsarchive: archive is not in a usable state")
 	// ErrQuotaExceeded 表示备份总量上限不允许这次导出（行已置 failed(quota_exceeded)）。
 	ErrQuotaExceeded = errors.New("wsarchive: workspace archive store is over its total cap")
+	// ErrDiskFull 表示数据盘放不下这次导出（行已置 failed(disk_full)）。
+	ErrDiskFull = errors.New("wsarchive: not enough free space on the data disk")
 	// ErrAborted 表示导出期间归档已被别处结束（Fail / Release），这次导出的文件已删除。
 	ErrAborted = errors.New("wsarchive: archive was ended while exporting")
 	// ErrCorrupt 表示归档文件解密失败（被截断、篡改）或明文 sha256 与记录不符；目标 orb 上的导入不可信。
@@ -103,8 +111,10 @@ var (
 // Orbs 是本包需要的 orbd 调用（*orbs.Service，见 internal/orbs/wsarchive.go）。
 type Orbs interface {
 	WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error)
+	WorkspaceExportFailure(ctx context.Context, orbID string) (failure, err error)
 	WorkspaceUnchanged(ctx context.Context, orbID string) error
-	WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error)
+	WorkspaceImport(ctx context.Context, orbID string, opts orbs.ImportOptions, body io.Reader) (apigen.WorkspaceImportResult, error)
+	WorkspaceHostDisk(ctx context.Context, orbID string) (orbs.HostDisk, error)
 }
 
 // Config 配置归档服务。
@@ -118,6 +128,9 @@ type Config struct {
 	// MaxTotalBytes 返回备份总量上限（0 = 不限；nil = 不限）。服务器装配为
 	// opsconf.Conf.Current().Workspace.ArchiveMaxTotalBytes()，每次判定时读取，运维参数改动即时生效。
 	MaxTotalBytes func() int64
+	// DiskFree 返回数据盘的可用字节数（nil = 不检查）；MinFree 是数据盘与 provider 的磁盘都要留下的可用空间。
+	DiskFree func() (int64, error)
+	MinFree  func() int64
 	// Tick 是回收对账周期（缺省 60s）；WakeTimeout 是维护唤醒等 orb 可用的上限（缺省 10m）；RetryAfter 是回收失败的 orb
 	// 多久之后再试（缺省 24h）。
 	Tick        time.Duration
@@ -179,11 +192,10 @@ type Service struct {
 	probes    Probes
 	ws        atomic.Pointer[config.Workspace]
 	retention atomic.Int64
-	// rmu 保护进行中的回收（jobs：orb → 任务）、失败后的重试时刻与写行之前的跳过记录。
-	rmu     sync.Mutex
-	jobs    map[string]*reclaimJob
-	retryAt map[string]time.Time
-	skips   []Failure
+	// rmu 保护进行中的回收（jobs：orb → 任务）与写行之前的跳过记录。
+	rmu   sync.Mutex
+	jobs  map[string]*reclaimJob
+	skips []Failure
 }
 
 // New 创建归档服务并确保归档目录存在。启动时先调用 Recover，再接受导出。
@@ -206,7 +218,7 @@ func New(cfg Config, st *store.Store, o Orbs) (*Service, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("wsarchive: %w", err)
 	}
-	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}, retryAt: map[string]time.Time{}}
+	s := &Service{cfg: cfg, st: st, o: o, writing: map[string]bool{}, jobs: map[string]*reclaimJob{}}
 	s.retention.Store(-1)
 	return s, nil
 }
@@ -323,7 +335,7 @@ func (s *Service) Begin(ctx context.Context, orbID, purpose string) (db.Workspac
 // fsync → rename 到 <id>.oss → fsync 目录 → 行写大小、sha256 与 manifest 并推进（reclaim → verifying，transfer → ready）。
 //
 // 总量上限（Config.MaxTotalBytes）：开始前已到上限、写盘中超出剩余额度、或提交时加上本次超过上限 → failed(quota_exceeded)、
-// 返回 ErrQuotaExceeded。有内容不能完整保存 → failed(incomplete)、返回 *orbs.IncompleteError。其余失败（含 ctx 取消）→
+// 返回 ErrQuotaExceeded；数据盘放不下 → failed(disk_full)、返回 ErrDiskFull。有内容不能完整保存 → failed(incomplete)、返回 *orbs.IncompleteError。其余失败（含 ctx 取消）→
 // failed(export_failed)。失败与中止都不留临时文件或归档文件。
 // 期间行被别处结束（Fail / Release）→ 删文件、返回 ErrAborted。
 func (s *Service) Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error) {
@@ -424,8 +436,16 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	}
 	defer resp.Body.Close()
 	need, _ := strconv.ParseInt(resp.Header.Get(orbs.WorkspaceBytesHeader), 10, 64)
-	if budget >= 0 && need > budget {
-		return nil, "", 0, &quotaError{need: need, left: budget}
+	over := &quotaError{need: need, left: budget, err: ErrQuotaExceeded}
+	left, err := s.diskLeft()
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if budget < 0 || left < budget {
+		over = &quotaError{need: need, left: max(left, 0), err: ErrDiskFull}
+	}
+	if over.left >= 0 && need > over.left {
+		return nil, "", 0, over
 	}
 
 	tmpName := s.tmpPath(a.ID)
@@ -441,7 +461,9 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 			removeQuiet(tmpName)
 		}
 	}()
-	cw := &capWriter{w: tmp, left: budget}
+	cw := &capWriter{w: tmp, left: over.left, err: over, room: func(n int64) error {
+		return s.diskRoom(need, need-n)
+	}}
 	sealer, err := s.cfg.Box.SealStream(cw, aad(a.ID))
 	if err != nil {
 		return nil, "", 0, err
@@ -451,17 +473,20 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	_, err = io.Copy(io.MultiWriter(h, sealer, tp), resp.Body)
 	full, terr := tp.finish(err)
 	if err == nil {
-		// orbd 中途失败时把原因放在 trailer 里；没有原因而流不完整的由 tar 解析发现
-		if err = exportFailure(resp.Trailer.Get(orbs.WorkspaceErrorTrailer)); err == nil {
-			err = terr
-		}
+		err = terr
 	}
 	if err != nil {
 		if cw.over {
-			return nil, "", 0, &quotaError{need: need, left: budget}
+			return nil, "", 0, cw.err
 		}
 		if ctx.Err() != nil {
 			return nil, "", 0, fmt.Errorf("export from orb %s interrupted: %w", a.OrbID, ctx.Err())
+		}
+		// 流断了或不完整：换成 orbd 记下的原因，才说得出是哪个文件。问不到就用读到的错误
+		if failure, ferr := s.o.WorkspaceExportFailure(ctx, a.OrbID); ferr != nil {
+			slog.Warn("读取导出失败的原因失败", "archive", a.ID, "orb", a.OrbID, "err", ferr)
+		} else if failure != nil {
+			err = failure
 		}
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
@@ -471,11 +496,14 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	}
 	if err := sealer.Close(); err != nil {
 		if cw.over {
-			return nil, "", 0, &quotaError{need: need, left: budget}
+			return nil, "", 0, cw.err
 		}
 		return nil, "", 0, err
 	}
 	if err := tmp.Sync(); err != nil {
+		return nil, "", 0, err
+	}
+	if err := s.diskRoom(cw.n, 0); err != nil { // 有的文件系统到落盘才计入占用
 		return nil, "", 0, err
 	}
 	if err := tmp.Close(); err != nil {
@@ -493,34 +521,16 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 }
 
 // quotaError 是放不下的一次保存。
-type quotaError struct{ need, left int64 }
+type quotaError struct {
+	need, left int64
+	err        error // ErrQuotaExceeded 或 ErrDiskFull
+}
 
 func (e *quotaError) Error() string {
-	return fmt.Sprintf("%v: %d bytes to save, %d left", ErrQuotaExceeded, e.need, e.left)
+	return fmt.Sprintf("%v: %d bytes to save, %d left", e.err, e.need, e.left)
 }
 
-func (e *quotaError) Unwrap() error { return ErrQuotaExceeded }
-
-// exportFailure 解出 export 的 trailer：保存途中变化或读不了的内容还原成 *orbs.IncompleteError。
-func exportFailure(trailer string) error {
-	if trailer == "" {
-		return nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(trailer)
-	f := &fsarchive.Failure{}
-	if err == nil {
-		err = json.Unmarshal(raw, f)
-	}
-	if err != nil {
-		return fmt.Errorf("export error trailer: %w", err)
-	}
-	if f.Issue == nil {
-		return f
-	}
-	return &orbs.IncompleteError{Report: apigen.WorkspaceArchiveReport{
-		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
-	}}
-}
+func (e *quotaError) Unwrap() error { return e.err }
 
 // checkManifest 校验 tar 末尾的 manifest.json：它证明内容完整（fsarchive.Complete），线程集合与请求相同。返回要存进行里的 JSON。
 func checkManifest(full []byte, threads []string) ([]byte, error) {
@@ -551,6 +561,12 @@ func failureCode(err error, def string) string {
 	switch {
 	case errors.Is(err, ErrQuotaExceeded):
 		return CodeQuotaExceeded
+	case errors.Is(err, ErrDiskFull):
+		return CodeDiskFull
+	case errors.Is(err, orbs.ErrHostDiskFull):
+		return CodeHostDiskFull
+	case errors.Is(err, orbs.ErrHostInodesFull):
+		return CodeHostInodesFull
 	case errors.Is(err, orbs.ErrOrbdOutdated):
 		return CodeOrbdOutdated
 	case errors.As(err, &inc):
@@ -609,8 +625,13 @@ func (s *Service) Fail(ctx context.Context, id, code string, cause error) (bool,
 
 // Import 把 verifying / ready 的归档解密后经 PUT /workspace/import 流给 orb，边读边算明文 sha256：解密失败（截断、篡改）
 // 或 sha256 与记录不符时请求在 orbd 读到结尾之前中止（orbd 先把整包收进暂存目录，不动目标），返回 ErrCorrupt。
-// 其它失败原样返回；落盘中途失败的 orbd 可能留下半导入的目标，由调用方删除该 orb 或重试（重试会重新清理）。
+// 磁盘放不下时返回 ErrDiskFull 或 orbs.ErrHostDiskFull（见 watchDisk）；其它失败原样返回；落盘中途失败的 orbd 可能留下半导入的目标，由调用方删除该 orb 或重试（重试会重新清理）。
 func (s *Service) Import(ctx context.Context, archiveID, orbID string) (apigen.WorkspaceImportResult, error) {
+	return s.importTo(ctx, archiveID, orbID, false)
+}
+
+// importTo 是 Import；check 为真时目标是验收沙箱，文件内容只核对、不落盘（orbs.ImportOptions.Check）。
+func (s *Service) importTo(ctx context.Context, archiveID, orbID string, check bool) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
 	a, err := s.Get(ctx, archiveID)
 	if err != nil {
@@ -632,8 +653,26 @@ func (s *Service) Import(ctx context.Context, archiveID, orbID string) (apigen.W
 	if err != nil {
 		return res, err
 	}
+	opts := orbs.ImportOptions{Version: man.Version, Check: check}
+	if man.Entries != nil && man.Allocated != nil {
+		opts.Entries = *man.Entries
+		opts.Bytes = *man.Entries * inodeBytes
+		if !check {
+			opts.Bytes += *man.Allocated
+		}
+	} else if !check {
+		opts.Bytes = a.SizeBytes // 旧格式没有记
+	}
+	wctx, stop, err := s.watchDisk(ctx, a, orbID, &opts)
+	if err != nil {
+		return res, fmt.Errorf("archive %s → orb %s: %w", a.ID, orbID, err)
+	}
+	defer stop()
 	vr := &verifyReader{r: plain, h: sha256.New(), want: *a.ContentSha256}
-	res, err = s.o.WorkspaceImport(ctx, orbID, man.Version, vr)
+	res, err = s.o.WorkspaceImport(wctx, orbID, opts, vr)
+	if err != nil && ctx.Err() == nil && wctx.Err() != nil {
+		return res, fmt.Errorf("archive %s → orb %s: %w", a.ID, orbID, context.Cause(wctx))
+	}
 	if vr.err != nil {
 		return res, fmt.Errorf("archive %s → orb %s: %w", a.ID, orbID, vr.err)
 	}
@@ -747,6 +786,125 @@ func (s *Service) Recover(ctx context.Context) error {
 	return nil
 }
 
+// inodeBytes 估一个文件或目录的元数据（inode 与目录项）占多少。
+const inodeBytes = 1024
+
+// diskWatchEvery 是导入期间复查磁盘的间隔；变量仅为测试可调小。
+var diskWatchEvery = 100 * time.Millisecond
+
+// diskLeft 是数据盘在留空下限之上还能用的字节数；不检查时为最大值。
+func (s *Service) diskLeft() (int64, error) {
+	if s.cfg.DiskFree == nil {
+		return math.MaxInt64, nil
+	}
+	free, err := s.cfg.DiskFree()
+	return free - s.minFree(), err
+}
+
+func (s *Service) minFree() int64 {
+	if s.cfg.MinFree == nil {
+		return 0
+	}
+	return s.cfg.MinFree()
+}
+
+// diskRoom 确认数据盘没有低于留空下限，再写 need 字节也不会；size 是整份备份的大小，写进错误里给主人看。
+func (s *Service) diskRoom(size, need int64) error {
+	left, err := s.diskLeft()
+	if err != nil {
+		return err
+	}
+	if left <= 0 || need > left {
+		return &quotaError{need: size, left: max(left, 0), err: ErrDiskFull}
+	}
+	return nil
+}
+
+// hostSampleWait 是等 provider 下一次心跳的上限（心跳每 15 秒一次）；变量仅为测试可调小。
+var hostSampleWait = 40 * time.Second
+
+// freshHostDisk 取目标 provider 的磁盘。采样早于归档写完时，归档可能也落在那块盘上而没有算进去：扣掉归档仍放得下 need 就不用等，
+// 否则等下一次心跳给出准数。
+func (s *Service) freshHostDisk(ctx context.Context, a db.WorkspaceArchive, orbID string, need int64) (orbs.HostDisk, error) {
+	for deadline := time.Now().Add(hostSampleWait); ; {
+		h, err := s.o.WorkspaceHostDisk(ctx, orbID)
+		if err != nil || h.Free < 0 || a.Purpose != PurposeTransfer || a.ReadyAt == nil || h.SampledAt >= *a.ReadyAt ||
+			h.Free-a.SizeBytes-need >= s.minFree() || time.Now().After(deadline) {
+			return h, err
+		}
+		select {
+		case <-ctx.Done():
+			return h, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// watchDisk 守住导入期间两边磁盘的留空下限：放不下就不开始，途中低于下限即取消返回的 ctx（原因见 context.Cause）。需要多少按
+// 逻辑大小算（文件系统压缩后只会更少），剩多少看文件系统的实际可用空间。两边是否共用一块盘不必判断，也判断不准（虚拟机的盘可能是
+// 数据盘上的镜像文件）：各看各的，共用时两边都会看到对方与别的程序的占用。
+//
+//   - 目标的磁盘：先按 provider 上报的可用空间预检，再由 orbd 边写边查自己的文件系统（opts.Reserve）；虚拟机里看不到宿主机，途中
+//     只有 provider 的心跳可看。验收不写文件内容，opts.Bytes 只算元数据，但同样守这条线。
+//   - 数据盘：归档只为这次回收 / 更换而存在时一直看着，低于下限就放弃、删掉归档。从已有的备份恢复不往数据盘写，只在目标是虚拟机时
+//     才看，免得它的盘就在数据盘上。
+func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID string, opts *orbs.ImportOptions) (context.Context, func(), error) {
+	data := a.State == StateVerifying || a.Purpose == PurposeTransfer
+	// host 看目标 provider 的磁盘再写 need 字节放不放得下
+	host := func(h orbs.HostDisk, need int64) error {
+		if h.Free < 0 {
+			return nil
+		}
+		if h.Free-need < s.minFree() {
+			return fmt.Errorf("%w: %d bytes to write, %d free", orbs.ErrHostDiskFull, need, h.Free)
+		}
+		return nil
+	}
+	h, err := s.freshHostDisk(ctx, a, orbID, opts.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	if h.VM {
+		data = true
+	} else {
+		opts.Reserve = s.minFree()
+	}
+	if err := host(h, opts.Bytes); err != nil {
+		return nil, nil, err
+	}
+	if data {
+		if err := s.diskRoom(a.SizeBytes, 0); err != nil {
+			return nil, nil, err
+		}
+	}
+	wctx, cancel := context.WithCancelCause(ctx)
+	go func() {
+		t := time.NewTicker(diskWatchEvery)
+		defer t.Stop()
+		for i := 1; ; i++ {
+			select {
+			case <-wctx.Done():
+				return
+			case <-t.C:
+			}
+			var err error
+			if data {
+				err = s.diskRoom(a.SizeBytes, 0)
+			}
+			if err == nil && i%50 == 0 { // 心跳十几秒才更新一次
+				var h orbs.HostDisk
+				if h, err = s.o.WorkspaceHostDisk(ctx, orbID); err == nil {
+					err = host(h, 0)
+				}
+			}
+			if err != nil && ctx.Err() == nil {
+				cancel(err)
+			}
+		}
+	}()
+	return wctx, func() { cancel(nil) }, nil
+}
+
 // UnderQuota 报告总量上限是否允许再开始一次导出（不限，或已用 < 上限）。S5 回收的预检用它（超限不唤醒）。
 func (s *Service) UnderQuota(ctx context.Context) (bool, error) {
 	lim := s.limit()
@@ -811,18 +969,32 @@ func failureOf(a db.WorkspaceArchive) Failure {
 
 // ---- 小工具 ----
 
-// capWriter 计数写入的密文字节；left ≥ 0 时超过即报错（总量上限的剩余额度）。
+// roomEvery 是写归档时每写这么多字节复查一次数据盘。
+const roomEvery = 4 << 20
+
+// capWriter 计数写入的密文字节；left ≥ 0 时超过即报错（总量上限或数据盘的剩余额度）。别的程序也会占用数据盘，写的途中按 room
+// 复查（参数是已写字节数）。
 type capWriter struct {
 	w    io.Writer
 	n    int64
 	left int64
+	err  error // 超出时返回的原因
 	over bool
+	room func(written int64) error
+	next int64 // 写到多少字节时再复查
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	if c.left >= 0 && c.n+int64(len(p)) > c.left {
 		c.over = true
-		return 0, ErrQuotaExceeded
+		return 0, c.err
+	}
+	if c.n >= c.next {
+		c.next = c.n + roomEvery
+		if err := c.room(c.n); err != nil {
+			c.over, c.err = true, err
+			return 0, err
+		}
 	}
 	n, err := c.w.Write(p)
 	c.n += int64(n)

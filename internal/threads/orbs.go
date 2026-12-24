@@ -52,6 +52,8 @@ const (
 	OrbEventSetup = "setup"
 	// OrbEventServices 表示 orb 的服务镜像、portal 或公开分享变化（只需推送 orb 更新，与 orbs.EventServices 同值）。
 	OrbEventServices = "services"
+	// OrbEventPressure 表示 orb 持续紧张的资源有变化（只需推送 orb 更新，与 orbs.EventPressure 同值）。
+	OrbEventPressure = "pressure"
 	// OrbEventDesktop 表示 orb 的桌面镜像或浏览器 Profile 绑定变化（只需推送 orb 更新，与 orbs.EventDesktop 同值）。
 	OrbEventDesktop = "desktop"
 	// OrbEventPool 表示 orb 的预热池状态或项目快照发布进展变化（只需推送 orb 更新，与 orbs.EventPool 同值；M11a）。
@@ -147,6 +149,10 @@ type OrbEvent struct {
 
 // Orbs 是线程服务依赖的 orb 生命周期接口（契约 §2.1，由 internal/orbs.Service 经薄适配实现）。
 type Orbs interface {
+	// Resize 就地把 orb 改成类型 typ 并等待完成；provider 报告的失败是 *orbs.ResizeError，其它错误不能说明变没变。
+	Resize(ctx context.Context, orbID, typ string) error
+	// Pressure 返回 orb 现在持续紧张的资源。
+	Pressure(orbID string) []apigen.OrbPressureKind
 	Create(ctx context.Context, p OrbCreate) (db.Orb, error)
 	Wake(ctx context.Context, orbID string) error
 	// WakeIf 同 Wake，但在改状态的那个事务里先问 check（只能用传入的 q），它返回错误就不唤醒并原样返回；orb 正在暂停时什么也不做。
@@ -154,6 +160,8 @@ type Orbs interface {
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
+	// FlushOmpApply 在起 agent 之前把已保存、还没下发的 omp 配置发完；没有待下发的立即返回（internal/orbs/apply.go）。
+	FlushOmpApply(ctx context.Context)
 	HandleRequest(method string, fn func(ctx context.Context, orbID string, params json.RawMessage) (any, error))
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))
 	HandleStream(t string, fn func(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream))

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
 // memHome 是内存里的 omp-home（实现 Home）。
@@ -44,16 +45,18 @@ func (h *memHome) put(p, content string) {
 // modelVault 对任意 omp/models/<key>/apiKey 都返回一个密钥（实现 Vault）。
 type modelVault struct{}
 
-func (modelVault) Lookup(name string) (string, string, bool) {
+func (modelVault) Lookup(name string) (string, string, error) {
 	if strings.HasPrefix(name, "omp/models/") {
-		return "sid-" + strings.Split(name, "/")[2], "real-key", true
+		return "sid-" + strings.Split(name, "/")[2], "real-key", nil
 	}
-	return "", "", false
+	return "", "", secrets.ErrNotFound
 }
-func (modelVault) SecretByID(string) (string, []string, bool) { return "real-key", nil, true }
-func (modelVault) GitToken(string) (string, bool)             { return "", false }
-func (modelVault) EnvSecrets() (map[string]string, error)     { return map[string]string{}, nil }
-func (modelVault) GitHosts() ([]string, error)                { return nil, nil }
+func (modelVault) SecretByID(context.Context, string) (string, []string, error) {
+	return "real-key", nil, nil
+}
+func (modelVault) GitToken(string) (string, bool)         { return "", false }
+func (modelVault) EnvSecrets() (map[string]string, error) { return map[string]string{}, nil }
+func (modelVault) GitHosts() ([]string, error)            { return nil, nil }
 func (modelVault) ProjectEnv(string) (map[string]string, error) {
 	return map[string]string{}, nil
 }
@@ -128,7 +131,7 @@ func TestApplyOmpHomeRefreshesEgress(t *testing.T) {
 	orb, err := h.svc.Create(ctx, CreateParams{})
 	require.NoError(t, err)
 	h.waitState(orb.ID, StateReady, 10*time.Second)
-	pol := h.svc.policyFor(orb.ID)
+	pol := policyOf(t, h.svc, orb.ID)
 	require.Contains(t, pol.Routes, "p1")
 	assert.Equal(t, "https://a.example.com", pol.Routes["p1"].Origin)
 
@@ -157,7 +160,7 @@ func TestApplyOmpHomeRefreshesEgress(t *testing.T) {
 	require.Len(t, rep.Orbs, 1)
 	assert.True(t, rep.Orbs[0].OK, rep.Orbs[0].Err)
 
-	pol = h.svc.policyFor(orb.ID)
+	pol = policyOf(t, h.svc, orb.ID)
 	assert.NotContains(t, pol.Routes, "p1")
 	require.Contains(t, pol.Routes, "p2")
 	assert.Equal(t, "https://b.example.com", pol.Routes["p2"].Origin)
@@ -181,4 +184,25 @@ func TestChangedPaths(t *testing.T) {
 		map[string]string{"a": "1", "b": "2", "d": "4"},
 		map[string]string{"a": "1", "b": "3", "c": "5"},
 	))
+}
+
+// 起 agent 前把还在防抖的配置发完：返回时订阅方已处理完；没有待下发的不做任何事。
+func TestFlushOmpApply(t *testing.T) {
+	home := &memHome{files: map[string][]byte{"config.yml": []byte("a: 1\n")}}
+	h := newHarness(t, newFakeDriver(), &DefaultSetup{Home: home, Vault: modelVault{}}, nil)
+	h.svc.FlushOmpApply(t.Context()) // 未开启立即下发
+	require.NoError(t, h.svc.EnableOmpApply(OmpApplyConfig{Home: home, Dir: t.TempDir(), Debounce: time.Hour}))
+	var got []ApplyReport
+	h.svc.OnOmpApplied(func(r ApplyReport) { got = append(got, r) })
+	h.svc.FlushOmpApply(t.Context())
+	assert.Empty(t, got)
+
+	home.put("config.yml", "a: 2\n")
+	h.svc.ScheduleOmpApply("")
+	h.svc.FlushOmpApply(t.Context())
+	require.Len(t, got, 1)
+	assert.Equal(t, "a: 2\n", string(got[0].ConfigAfter))
+	assert.False(t, h.svc.OmpApplyState("").Pending)
+	h.svc.FlushOmpApply(t.Context())
+	assert.Len(t, got, 1)
 }
