@@ -69,13 +69,14 @@ func (r *recHandOver) Calls() []string {
 }
 
 type swapEnv struct {
-	t   *testing.T
-	ctx context.Context
-	st  *store.Store
-	o   *threadstest.Orbs
-	s   *threads.Service
-	cfg threads.Config
-	ho  *recHandOver
+	waitsResize func(orbID string) // 热换在等配置调整做完
+	t           *testing.T
+	ctx         context.Context
+	st          *store.Store
+	o           *threadstest.Orbs
+	s           *threads.Service
+	cfg         threads.Config
+	ho          *recHandOver
 	// M39：wsa 非 nil 时装配给线程服务（恢复与跨 provider 热换）；profiles、reclaimer 非 nil 时同样装配；hand 非 nil 时代替 ho。
 	wsa       threads.WorkspaceArchives
 	profiles  threads.Profiles
@@ -118,6 +119,9 @@ func (e *swapEnv) start() {
 	}
 	if e.reclaimer != nil {
 		e.s.SetReclaimer(e.reclaimer)
+	}
+	if e.waitsResize != nil {
+		e.s.OnSwapWaitsResizeForTest(e.waitsResize)
 	}
 	require.NoError(e.t, e.s.StartSwaps())
 	e.t.Cleanup(e.s.Close)
