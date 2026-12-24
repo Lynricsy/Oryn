@@ -10,11 +10,23 @@ export class FakeWithheld extends WithheldModel {
 	gate: Promise<void> | null = null;
 	/** 已删除的附件 id */
 	gone: string[] = [];
+	/** 图片以前发过没有的答复 */
+	history: Schemas["ComposerImageHistory"] = {
+		history: "none",
+		fileKept: false,
+	};
+	/** 收到的历史查询 */
+	asked: URL[] = [];
 	/** 登记过来源的标注副本 */
 	derived: Schemas["ComposerDerivationInput"][] = [];
 
 	/** 是登记、恢复或登记来源的请求时给出应答，否则 null。 */
 	async handle(req: Request): Promise<Response | null> {
+		if (req.method === "GET" && req.url.includes("/image-history")) {
+			this.asked.push(new URL(req.url));
+			if (this.offline) throw new TypeError("Failed to fetch");
+			return Response.json(this.history);
+		}
 		const m = /\/(?:withheld(\/release)?|(derivations))$/.exec(
 			new URL(req.url).pathname,
 		);

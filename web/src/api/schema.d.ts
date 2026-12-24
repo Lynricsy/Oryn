@@ -9455,6 +9455,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/composer-draft/image-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 输入框里的一张图以前是不是交给过 agent
+         * @description 发送前打码只保证没遮的图不随这一次发送出去；以前发过的仍在对话历史里，之后的请求、换到别的模型时还会带上。
+         *     按来源关系、字节相同的附件与图片、发送记录与转录查；别的对话用过只算 `maybe`，不说明是哪条。
+         *     格式不对 → 400 `invalid_composer_draft`；线程不存在 → 404。
+         */
+        get: operations["getComposerImageHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/composer-draft/recalls/{recallKey}": {
         parameters: {
             query?: never;
@@ -17162,6 +17186,15 @@ export interface components {
              * @description 确认发送时必填：主人确认时界面上那份记录的 `rev`
              */
             seenRev?: number;
+        };
+        ComposerImageHistory: {
+            /**
+             * @description `sent` 这条对话里已经发出或正在排队；`maybe` 可能发过；`none` 没有查到依据，不等于从未发出
+             * @enum {string}
+             */
+            history: "sent" | "maybe" | "none";
+            /** @description 文件库或环境里还有没遮的原文件，agent 仍可能按路径打开 */
+            fileKept: boolean;
         };
         ComposerDerivationInput: {
             /** @description 副本的附件条目 key */
@@ -37210,6 +37243,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WithheldAttachments"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComposerImageHistory: {
+        parameters: {
+            query: {
+                /** @description 这张图的附件条目 key、附件 id、文件库文件 id */
+                ref: string[];
+                /** @description 图片字节的 sha256（十六进制） */
+                image?: string;
+                /** @description 它是打好码的副本：只看同源里没有遮全的版本；省略时这一份自己发过也算 */
+                masked?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查得到的依据 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComposerImageHistory"];
                 };
             };
             default: components["responses"]["Error"];
