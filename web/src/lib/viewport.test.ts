@@ -217,6 +217,27 @@ it("多个断点订阅者随窗口跨档更新，最后卸载后再挂载不沿�
 	next.unmount();
 });
 
+it("展开折叠屏：window resize 先到而宽度后变，只剩 visualViewport resize 时也换到宽屏布局", () => {
+	const vv = new EventTarget();
+	vi.stubGlobal("visualViewport", vv);
+	try {
+		window.innerWidth = 466;
+		const { result, unmount } = renderHook(useBreakpoint);
+		act(() => {
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(result.current).toBe("compact");
+		act(() => {
+			window.innerWidth = 951;
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(result.current).toBe("expanded");
+		unmount();
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
+
 describe("useViewportSegments", () => {
 	it("值不变时返回同一个对象，段变化或消失时跟着变", () => {
 		window.viewport = {

@@ -30,7 +30,10 @@ export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 
 // React 会在提交 DOM 后再次核对外部快照。此时读 innerWidth / 计算样式会强制布局；
 // 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。
-function resizeSnapshot<T>(read: () => T, query?: string) {
+function resizeSnapshot<T>(
+	read: () => T,
+	{ query, visual }: { query?: string; visual?: boolean } = {},
+) {
 	const listeners = new Set<() => void>();
 	let value: T;
 	let mq: MediaQueryList | undefined;
@@ -44,6 +47,7 @@ function resizeSnapshot<T>(read: () => T, query?: string) {
 	function subscribe(cb: () => void) {
 		if (!listeners.size) {
 			window.addEventListener("resize", refresh);
+			if (visual) window.visualViewport?.addEventListener("resize", refresh);
 			if (query) {
 				mq = window.matchMedia?.(query);
 				mq?.addEventListener?.("change", refresh);
@@ -58,6 +62,7 @@ function resizeSnapshot<T>(read: () => T, query?: string) {
 			listeners.delete(cb);
 			if (listeners.size) return;
 			window.removeEventListener("resize", refresh);
+			if (visual) window.visualViewport?.removeEventListener("resize", refresh);
 			mq?.removeEventListener?.("change", refresh);
 			mq = undefined;
 		};
@@ -65,7 +70,11 @@ function resizeSnapshot<T>(read: () => T, query?: string) {
 	return { subscribe, get: () => (listeners.size ? value : read()), refresh };
 }
 
-const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth));
+// 展开 iPhone Duo 时 WKWebView 的宽度会在两块屏之间来回跳（466 → 951 → 466 → 951），最后一次的 window `resize`
+// 可能先于 innerWidth 变化派发，真正变宽时只有 visualViewport 的 `resize`：只听前者会停在手机布局。
+const breakpoint = resizeSnapshot(() => breakpointFor(window.innerWidth), {
+	visual: true,
+});
 
 export function useBreakpoint(): Breakpoint {
 	return useSyncExternalStore(
@@ -124,7 +133,7 @@ export function readSegments(win: Window): DualSegments | null {
 const SEGMENTS_QUERY = "(horizontal-viewport-segments: 2)";
 
 // 所有页面共享事件监听；没有等到 resize 的新订阅者也要能直接读到最新折叠姿态。
-const segments = resizeSnapshot(segmentsSnapshot, SEGMENTS_QUERY);
+const segments = resizeSnapshot(segmentsSnapshot, { query: SEGMENTS_QUERY });
 
 // useSyncExternalStore 要求快照引用稳定：值不变时返回同一个对象
 let lastSegments: DualSegments | null = null;
