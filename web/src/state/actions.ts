@@ -11,6 +11,7 @@ import {
 	type Thread,
 	unwrap,
 } from "../api/client";
+import { describeError } from "../components/ui/primitives";
 import i18n from "../i18n";
 import type { ComposerAction } from "../lib/composer";
 import { formatCount, formatDuration } from "../lib/format";
@@ -33,7 +34,8 @@ import type {
 	RpcLoopModeState,
 	SessionState,
 } from "../omp/types";
-import { realtime } from "../realtime/socket";
+import { commandKey, realtime } from "../realtime/socket";
+import { answerFailure } from "./ask-send";
 import {
 	dropThreadStore,
 	getThreadStore,
@@ -41,6 +43,7 @@ import {
 	type ThreadStore,
 } from "./stores";
 import { viewAwaitCallIdOf, viewAwaitOf } from "./thread-reducer";
+import { showToast } from "./toasts";
 import { clearViewInFlight, markViewInFlight } from "./view-inflight";
 
 /** agent 是否忙：忙时新消息按 steer / 排队处理，而不是直接 prompt。 */
@@ -366,17 +369,45 @@ export function pushLocalNotice(
 		]);
 }
 
-/** 应答一个 extension UI 请求：发给控制面（先到先得），本地立即关闭对话框。 */
-export function answerUi(
+function closeUi(threadId: string, requestId: string): void {
+	getThreadStore(threadId)
+		.getState()
+		.apply([{ type: "ui.resolved", requestId }]);
+}
+
+/** 应答一个 extension UI 请求并等它送达（先到先得，已在别处答掉也算结束）；没送达时抛出，请求留着。 */
+async function deliverUi(
 	threadId: string,
 	response: ExtensionUiResponse,
-): boolean {
-	const ok = realtime.uiResponse(threadId, response);
-	if (ok)
-		getThreadStore(threadId)
-			.getState()
-			.apply([{ type: "ui.resolved", requestId: response.id }]);
-	return ok;
+): Promise<void> {
+	try {
+		await realtime.answerUi(threadId, response, commandKey());
+	} catch (e) {
+		if (answerFailure(e) !== "resolved") throw e;
+	}
+	closeUi(threadId, response.id);
+}
+
+/** 线程页以外（收件箱、电脑面板）的作答：没送达时提示原因并返回 false，卡片留着可以再点。 */
+export async function answerUi(
+	threadId: string,
+	response: ExtensionUiResponse,
+): Promise<boolean> {
+	try {
+		await deliverUi(threadId, response);
+		return true;
+	} catch (e) {
+		showToast({
+			text: i18n.t(
+				answerFailure(e) === "undelivered"
+					? "attention.notSent"
+					: "attention.sentUnsure",
+				{ reason: describeError(e, i18n.t) },
+			),
+			tone: "err",
+		});
+		return false;
+	}
 }
 
 /**
@@ -394,12 +425,11 @@ export async function submitViewAnswer(
 	markViewInFlight(threadId, toolCallId, answer, req !== undefined);
 	try {
 		if (req) {
-			const ok = answerUi(threadId, {
+			await deliverUi(threadId, {
 				type: "extension_ui_response",
 				id: req.id,
 				value: encodeAwaitValue(answer, text),
 			});
-			if (!ok) throw new Error(i18n.t("view.state.offline"));
 			return;
 		}
 		await sendGeneratedPrompt(
@@ -415,12 +445,13 @@ export async function submitViewAnswer(
 /** 主人改为直接打字：先撤销本线程所有挂起的视图请求，那些调用以「改用文字回复」结束（C5）。 */
 export function dismissViewAwaits(threadId: string): void {
 	for (const req of getThreadStore(threadId).getState().pendingUi) {
-		if (viewAwaitCallIdOf(req) !== null)
-			answerUi(threadId, {
-				type: "extension_ui_response",
-				id: req.id,
-				cancelled: true,
-			});
+		if (viewAwaitCallIdOf(req) === null) continue;
+		const sent = realtime.uiResponse(threadId, {
+			type: "extension_ui_response",
+			id: req.id,
+			cancelled: true,
+		});
+		if (sent) closeUi(threadId, req.id);
 	}
 }
 

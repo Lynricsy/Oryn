@@ -65,6 +65,7 @@ func (s *Service) WithdrawUI(ctx context.Context, threadID, id string) bool {
 		return false
 	}
 	delete(t.hostUI, id)
+	t.answered.add(id, "") // 之后到的作答明确没有收下
 	t.live.ResolveUI(id)
 	s.out().UIResolved(t.id, id)
 	s.observer().InputResolved(t.id, id)

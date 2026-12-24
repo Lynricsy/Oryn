@@ -10,6 +10,7 @@ export function LostText({
 	message,
 	text,
 	masked = text,
+	onSend,
 	onDone,
 	testId,
 }: {
@@ -20,12 +21,15 @@ export function LostText({
 	text: string;
 	/** 先显示的样子：密码一类的遮住，主人点了才显示 */
 	masked?: string;
+	/** 给了才能作为普通消息发给这个线程；失败由调用方提示 */
+	onSend?: () => Promise<void>;
 	/** 已放进输入框或不要了 */
 	onDone: () => void;
 	testId: string;
 }): ReactNode {
 	const { t } = useTranslation();
 	const [revealed, setRevealed] = useState(false);
+	const [sending, setSending] = useState(false);
 	return (
 		<div
 			role="status"
@@ -48,6 +52,18 @@ export function LostText({
 						}}
 					>
 						{t("queue.lostToComposer")}
+					</Button>
+				)}
+				{onSend && (
+					<Button
+						size="sm"
+						disabled={sending}
+						onClick={() => {
+							setSending(true);
+							void onSend().finally(() => setSending(false));
+						}}
+					>
+						{t("ui.lostSend")}
 					</Button>
 				)}
 				{masked !== text && (

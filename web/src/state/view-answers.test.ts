@@ -13,8 +13,11 @@ import { buildTranscript } from "./transcript";
 import { partitionViewInFlight, viewInFlightStore } from "./view-inflight";
 
 vi.mock("../realtime/socket", () => ({
+	commandKey: () => "key-0001",
+	OmpCommandError: class extends Error {},
 	realtime: {
 		uiResponse: vi.fn(() => true),
+		answerUi: vi.fn(async () => {}),
 		cmd: vi.fn(async () => ({})),
 	},
 }));
@@ -172,18 +175,22 @@ describe("提交与撤销", () => {
 		resetThreadStores();
 		viewInFlightStore.setState({ pending: {} });
 		vi.mocked(realtime.uiResponse).mockClear();
-		vi.mocked(realtime.uiResponse).mockReturnValue(true);
+		vi.mocked(realtime.answerUi).mockReset();
 		vi.mocked(realtime.cmd).mockReset();
 	});
 
 	it("挂起时作为工具结果应答，并在途锁定", async () => {
 		pushFrames(viewReq("v1", "c1"));
 		await submitViewAnswer(TID, "c1", pick, "选 A");
-		expect(realtime.uiResponse).toHaveBeenCalledWith(TID, {
-			type: "extension_ui_response",
-			id: "v1",
-			value: JSON.stringify({ v: 1, answer: pick, text: "选 A" }),
-		});
+		expect(realtime.answerUi).toHaveBeenCalledWith(
+			TID,
+			{
+				type: "extension_ui_response",
+				id: "v1",
+				value: JSON.stringify({ v: 1, answer: pick, text: "选 A" }),
+			},
+			expect.any(String),
+		);
 		expect(realtime.cmd).not.toHaveBeenCalled();
 		expect(getThreadStore(TID).getState().pendingUi).toEqual([]);
 		expect(viewInFlightStore.getState().pending[`${TID}:c1`]).toEqual({
@@ -194,7 +201,7 @@ describe("提交与撤销", () => {
 	it("没有挂起时作为下一条消息（回执）发出", async () => {
 		vi.mocked(realtime.cmd).mockResolvedValue({});
 		await submitViewAnswer(TID, "c2", pick, "选 A");
-		expect(realtime.uiResponse).not.toHaveBeenCalled();
+		expect(realtime.answerUi).not.toHaveBeenCalled();
 		const frame = vi.mocked(realtime.cmd).mock.calls[0]?.[1] as {
 			type: string;
 			message: string;
@@ -210,8 +217,9 @@ describe("提交与撤销", () => {
 		);
 		expect(viewInFlightStore.getState().pending[`${TID}:c3`]).toBeUndefined();
 		pushFrames(viewReq("v3", "c3"));
-		vi.mocked(realtime.uiResponse).mockReturnValue(false);
+		vi.mocked(realtime.answerUi).mockRejectedValue(new Error("没送达"));
 		await expect(submitViewAnswer(TID, "c3", pick, "A")).rejects.toThrow();
+		expect(viewAwaitOf(getThreadStore(TID).getState(), "c3")?.id).toBe("v3");
 		expect(viewInFlightStore.getState().pending[`${TID}:c3`]).toBeUndefined();
 	});
 

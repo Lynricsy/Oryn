@@ -26,25 +26,14 @@ import (
 
 // M37 S6：热换状态机（swap.go）在 threadstest harness 上的端到端测试——真实 link、真实 fakeomp 进程与 tailer。
 
-var (
-	swapFakeompOnce sync.Once
-	swapFakeompPath string
-	swapFakeompErr  error
-)
-
 func swapFakeomp(t *testing.T) string {
 	t.Helper()
-	swapFakeompOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "fakeomp-swap-")
-		if err != nil {
-			swapFakeompErr = err
-			return
-		}
-		swapFakeompPath, swapFakeompErr = threadstest.BuildFakeOmp(dir)
-	})
-	require.NoError(t, swapFakeompErr)
-	return swapFakeompPath
+	bin, err := threadstest.FakeOmp()
+	require.NoError(t, err)
+	return bin
 }
+
+func TestMain(m *testing.M) { os.Exit(threadstest.Main(m)) }
 
 // swapTypes 是测试 provider 的类型表（harness 建的 orb 都是 medium）。
 const swapTypes = `[{"name":"medium","cpus":4,"memoryMB":8192},{"name":"large","cpus":8,"memoryMB":16384}]`
@@ -153,9 +142,10 @@ func (e *swapEnv) thread(orbID string) string {
 
 func (e *swapEnv) waitIdle(id string) {
 	e.t.Helper()
-	require.Eventually(e.t, func() bool {
+	require.EventuallyWithT(e.t, func(c *assert.CollectT) { // 失败时说得出停在哪个状态
 		r, err := e.st.Q.GetThread(e.ctx, id)
-		return err == nil && r.State == threads.StateIdle
+		require.NoError(c, err)
+		assert.Equal(c, threads.StateIdle, r.State)
 	}, 10*time.Second, 10*time.Millisecond, "thread %s not idle", id)
 }
 

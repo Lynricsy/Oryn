@@ -3,9 +3,10 @@
  * 宽度从右栏的 288px 到收件箱 `max-w-3xl` 的一列都能放下。
  * - 卡面：Bot 头像 + 名字（`showBot`）+ 卡的动作、已等多久（`Waited`：越久越接近 warn 色）；标题与摘要。
  * - 作答区（`lib/attention.ts` 的 `waitingAnswerOf`）：帧原文是 confirm / select / 守门人卡时复用输入坞卡片的 body，
- *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程）；只有一触作答时复用收件箱的一触作答；
+ *   作答走 `answerUi(threadId, response)`（WS `ui.response`，不要求已订阅该线程），送达之前卡留着、不能再点；
+ *   只有一触作答时复用收件箱的一触作答；
  *   其余给「去处理」深链（对话 / 电脑页 / 线程页）。
- * - 作答发出后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
+ * - 作答送达后卡先行离场（`WaitingList` 记在本地），不等 `attention.changed` 回来；服务端过一会儿仍列着（作答没生效）就重新显示。
  * - `WaitingList` 的进出沿用收件箱的写法（`useListPresence`：新到淡入、离开收起）。
  */
 import type { TFunction } from "i18next";
@@ -26,7 +27,6 @@ import { parseTitleCard } from "../../lib/title";
 import type { ExtensionUiResponse } from "../../omp/types";
 import { answerUi } from "../../state/actions";
 import { useIndex } from "../../state/stores";
-import { showToast } from "../../state/toasts";
 import { useBotName } from "../assistant/bot-name";
 import { GateReviewBody } from "../thread/GateReviewCard";
 import {
@@ -48,7 +48,7 @@ export interface WaitingCardProps {
 	now: number;
 	/** 卡头显示 Bot 头像与名字（跨 Bot 列表要；单个 Bot 的右栏可关），默认显示 */
 	showBot?: boolean;
-	/** 作答已发出（`ui.response` 送出或一触作答成功 / 已在别处作答） */
+	/** 作答已送达（或已在别处作答） */
 	onAnswered?: () => void;
 }
 
@@ -109,9 +109,11 @@ export function WaitingCard({
 	const thread = useIndex((s) => s.threads[item.threadId]);
 	const botName = useBotName(item.botId, showBot);
 	const mode = useMemo(() => waitingAnswerOf(item), [item]);
-	const answer = (response: ExtensionUiResponse) => {
-		if (answerUi(item.threadId, response)) onAnswered?.();
-		else showToast({ text: t("attention.notSent"), tone: "err" });
+	const [sending, setSending] = useState(false);
+	const answer = async (response: ExtensionUiResponse) => {
+		setSending(true);
+		if (await answerUi(item.threadId, response)) onAnswered?.();
+		setSending(false);
 	};
 	const heading = waitingHeading(item, mode, t);
 	const mcp = mode.kind === "confirm" ? mcpAuthorizationOf(mode.req) : null;
@@ -162,7 +164,10 @@ export function WaitingCard({
 			)}
 			{mode.kind === "gate" ? (
 				// 守门人卡自己排正文（可滚）与选项（固定在底）：限高，长参数不把卡撑满一屏
-				<div className="mt-1.5 flex max-h-[28rem] min-h-0 flex-col">
+				<div
+					inert={sending}
+					className={`mt-1.5 flex max-h-[28rem] min-h-0 flex-col ${sending ? "opacity-60" : ""}`}
+				>
 					<GateReviewBody
 						req={mode.req}
 						card={mode.card}
@@ -172,7 +177,10 @@ export function WaitingCard({
 					/>
 				</div>
 			) : mode.kind === "confirm" || mode.kind === "select" ? (
-				<div className="flex min-w-0 flex-col px-3.5 pt-2 pb-3">
+				<div
+					inert={sending}
+					className={`flex min-w-0 flex-col px-3.5 pt-2 pb-3 ${sending ? "opacity-60" : ""}`}
+				>
 					{heading.detail && (
 						<TitleDetail head={heading.head} text={heading.detail} />
 					)}

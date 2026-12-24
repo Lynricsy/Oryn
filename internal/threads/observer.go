@@ -210,6 +210,7 @@ func (s *Service) Publish(ctx context.Context, threadID string) {
 // get_state 快照（Live.ProcessEnded），并对随之消失的待答请求与计划提案（含 gap 后尚未核对的）逐个发 InputResolved。
 // 控制面发起的待答请求（hostUI）不随之消失：立即放回实时缓冲，不发 InputResolved。调用方持有 t.mu。
 func (s *Service) resetLiveLocked(t *thread) {
+	s.failAnswersLocked(t)
 	ids := t.live.PendingUIIDs()
 	if t.live.PlanProposal != nil {
 		ids = append(ids, PlanRequestID)

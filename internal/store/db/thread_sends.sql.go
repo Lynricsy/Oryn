@@ -202,6 +202,44 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 	return items, nil
 }
 
+const listReadAnswers = `-- name: ListReadAnswers :many
+SELECT key, tag FROM thread_sends WHERE thread_id = ?1 AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT ?2
+`
+
+type ListReadAnswersParams struct {
+	ThreadID string `json:"threadId"`
+	Limit    int64  `json:"limit"`
+}
+
+type ListReadAnswersRow struct {
+	Key string `json:"key"`
+	Tag string `json:"tag"`
+}
+
+// Answers the agent has read, newest first; tag is the id of the request.
+func (q *Queries) ListReadAnswers(ctx context.Context, arg ListReadAnswersParams) ([]ListReadAnswersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadAnswers, arg.ThreadID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReadAnswersRow{}
+	for rows.Next() {
+		var i ListReadAnswersRow
+		if err := rows.Scan(&i.Key, &i.Tag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadSends = `-- name: ListThreadSends :many
 SELECT thread_id, "key", rev, proc, written_at, created_at, seq, state, frame, attachments, origin, source, tag, resumes, stopped, anchor, sha FROM thread_sends WHERE thread_id = ?1 AND (key = ?2 OR rev = ?3)
 `
