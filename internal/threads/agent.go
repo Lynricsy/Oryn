@@ -1090,8 +1090,10 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	q := t.queue
 	t.queue = nil
 	s.rewriteSendsLocked(ctx, t)
-	// 重写的比 q 里的早。orb 还没回到就绪时它们会先排进队列，不能让 q 越过去
-	q, t.queue = append(t.queue, q...), nil
+	if len(q) > 0 {
+		// 重写的比 q 里的早。orb 还记作挂起时它们会先排进队列，不能让 q 越过去
+		q, t.queue = append(t.queue, q...), nil
+	}
 	for _, f := range q {
 		s.dispatchLocked(t, f)
 	}
