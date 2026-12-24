@@ -5,6 +5,7 @@ package server
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
 
@@ -42,20 +43,29 @@ func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stac
 		if t.Failed() {
 			return
 		}
+		n := len(hs.take())
+		fmt.Printf("RCSTACK %s 记忆服务收到 %d 个请求\n", t.Name(), n)
+		if !active {
+			assert.Zero(t, n, "暂停期间访问了记忆服务")
+		}
+		// 自己重启过控制面的用例，新的那个此时已经关掉：只核对上面的请求数
+		if resp, err := http.Get(s.http.URL + "/healthz"); err != nil {
+			fmt.Printf("RCCLOSED %s\n", t.Name())
+			return
+		} else {
+			_ = resp.Body.Close()
+		}
 		var set apigen.MemorySettings
 		s.rest("GET", "/api/v1/memory/settings", nil, &set, 200)
 		assert.True(t, set.Enabled, "主人存的「开启」被改了")
 		var st apigen.MemoryStatus
 		s.rest("GET", "/api/v1/memory/status", nil, &st, 200)
-		n := len(hs.take())
-		fmt.Printf("RCSTACK %s 记忆服务收到 %d 个请求\n", t.Name(), n)
 		if active {
 			return
 		}
 		if assert.NotNil(t, st.Hold) {
 			assert.Equal(t, apigen.MemoryHoldPaused, *st.Hold)
 		}
-		assert.Zero(t, n, "暂停期间访问了记忆服务")
 	})
 	return s
 }

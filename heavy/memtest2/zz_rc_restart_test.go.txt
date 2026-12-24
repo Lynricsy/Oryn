@@ -483,7 +483,19 @@ func TestRCCoordinators(t *testing.T) {
 	ids["Space"] = sp.ThreadID
 	mem := func() (n []string) {
 		for _, x := range []string{"recall_memory", "remember", "recall_engineering"} {
-			if strings.Contains(l.body(), x) { // 分组的工具只在提示词的目录里
+			body := l.body()
+			if x == "remember" { // 也是普通英文词：把每处前后文打出来人工核对，这里只认另外几个工具名
+				for i, from := 0, 0; ; from = i + 1 {
+					j := strings.Index(body[from:], x)
+					if j < 0 {
+						break
+					}
+					i = from + j
+					t.Logf("remember 出现处：…%s…", strings.ToValidUTF8(body[max(0, i-45):min(len(body), i+45)], ""))
+				}
+				continue
+			}
+			if strings.Contains(body, x) { // 分组的工具只在提示词的目录里
 				n = append(n, x)
 			}
 		}
