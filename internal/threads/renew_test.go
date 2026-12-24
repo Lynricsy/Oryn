@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -293,4 +294,66 @@ func TestRetainSweepWithLostTarget(t *testing.T) {
 		assert.NotContains(t, e.o.Deletes(), y, "回滚时已经不见的那台不自动删")
 		assert.Equal(t, []string{a}, e.kept(y))
 	})
+}
+
+// putBack 记下放进新环境的附件；只为 Restore 使用，其余方法不会被调用。
+type putBack struct {
+	threads.Attachments
+	mu  sync.Mutex
+	err error
+	got []string
+}
+
+func (p *putBack) Restore(_ context.Context, orbID, dir, id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
+	p.got = append(p.got, orbID+"/"+dir+"/"+id)
+	return nil
+}
+
+func (p *putBack) Revoke(context.Context, string, string, []string) error { return nil }
+
+// 对话里只写着附件的路径：主人发过的附件按原路径放回新环境，不可发送的、已经从环境里删掉的不放。放不回去就停下，可以再试。
+func TestRenewRestoresAttachments(t *testing.T) {
+	att := func(n string) string { return "att_" + strings.Repeat("0", 26-len(n)) + n }
+	sent, red, wiped, forked := att("SENT"), att("RED"), att("GNE"), att("FRK")
+	e := newSwapEnv(t, nil)
+	p := &putBack{err: errors.New("disk hiccup")}
+	e.s.SetAttachments(p)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.waitIdle(a)
+	for id, c := range map[string]struct {
+		dir   string
+		state int
+	}{sent: {a, 0}, red: {a, 0}, wiped: {a, 2}, forked: {"T-source", 0}} {
+		require.NoError(t, e.st.Q.InsertAttachment(e.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &a, Name: "f.png", Mime: "image/png", CreatedAt: 1}))
+		_, err := e.st.DB.ExecContext(e.ctx, `INSERT INTO orb_attachment_copies (thread_id, orb_id, dir, ref, state, delivered_at) VALUES (?, ?, ?, ?, ?, 1)`, a, x, c.dir, id, c.state)
+		require.NoError(t, err)
+	}
+	e.o.Lose(x, "missing: gone")
+	_, err := e.s.SetWithheld(e.ctx, a, threads.WithheldInput{Refs: []string{red}, Marks: []string{"m-red"}, Device: "dev"})
+	require.NoError(t, err)
+
+	v, err := e.s.RenewOrb(e.ctx, x, "owner")
+	require.NoError(t, err)
+	op := e.waitFinished(v.ID)
+	assert.Equal(t, threads.SwapStageFailed, op.Stage)
+	assert.Equal(t, x, e.orbOf(a), "没放回去就不换")
+
+	p.mu.Lock()
+	p.err = nil
+	p.mu.Unlock()
+	v, err = e.s.RenewOrb(e.ctx, x, "owner")
+	require.NoError(t, err)
+	op = e.waitFinished(v.ID)
+	require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+	y := *op.ToOrbID
+	assert.ElementsMatch(t, []string{y + "/" + a + "/" + sent, y + "/T-source/" + forked}, p.got)
+	var n int
+	require.NoError(t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM orb_attachment_copies WHERE orb_id = ? AND state = 0`, y).Scan(&n))
+	assert.Equal(t, 2, n, "之后打码时知道要删哪些")
 }

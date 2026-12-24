@@ -11,6 +11,7 @@ import (
 	"math"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -164,7 +165,34 @@ func (s *Service) renewImport(ctx context.Context, op db.SwapOp) error {
 		return swapFail(code, "writing the conversation into orb %s failed: %w", to, err)
 	}
 	s.refillBlobs(ctx, to, res.MissingBlobs)
+	if err := s.restoreAttachments(ctx, deref(op.FromOrbID), to); err != nil {
+		if ctx.Err() != nil {
+			return errSwapStop
+		}
+		return swapFail(SwapFailImport, "putting attachments back into orb %s failed: %w", to, err)
+	}
 	return s.advanceSwap(ctx, op, SwapStageProbe)
+}
+
+// restoreAttachments 把投递到原来那台 orb 的附件放回同样的路径：对话里只写着路径，不放回去模型就打不开。不可发送的不放。
+func (s *Service) restoreAttachments(ctx context.Context, from, to string) error {
+	if s.attach == nil {
+		return nil
+	}
+	rows, err := s.st.Q.ListRestorableOrbCopies(ctx, from)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		// 先登记再写：途中打了码的，agent 启动之前会按登记删掉
+		if err := s.st.Q.NoteOrbCopy(ctx, db.NoteOrbCopyParams{ThreadID: r.ThreadID, OrbID: to, Dir: r.Dir, Ref: r.Ref, DeliveredAt: time.Now().UnixNano()}); err != nil {
+			return err
+		}
+		if err := s.attach.Restore(ctx, to, r.Dir, r.Ref); err != nil {
+			return fmt.Errorf("%s: %w", r.Ref, err)
+		}
+	}
+	return nil
 }
 
 // writeSessions 把各线程入库的会话文件写成 tar：每行是一条记录的原文。

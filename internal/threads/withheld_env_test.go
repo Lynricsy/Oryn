@@ -71,7 +71,7 @@ func TestWithheldCopyFollowsDisk(t *testing.T) {
 				}
 				for id, owner := range map[string]string{red: a, green: a, other: b} {
 					require.NoError(t, w.st.Q.InsertAttachment(w.ctx, db.InsertAttachmentParams{ID: id, ThreadID: &owner, Name: "f.png", Mime: "image/png", CreatedAt: 1}))
-					require.NoError(t, w.st.Q.NoteOrbCopy(w.ctx, db.NoteOrbCopyParams{ThreadID: owner, OrbID: x, Ref: id, DeliveredAt: 1}))
+					require.NoError(t, w.st.Q.NoteOrbCopy(w.ctx, db.NoteOrbCopyParams{ThreadID: owner, OrbID: x, Dir: owner, Ref: id, DeliveredAt: 1}))
 					wsWriteFile(t, path(x, owner, id), id)
 				}
 				// 这台环境是从别的线程复制来的：那份在原来线程的目录里，原线程已经删了

@@ -70,6 +70,11 @@ export function swapFailKey(code: string | undefined): SwapFailKey {
 		: "unknown";
 }
 
+/** 「在新环境继续」的失败原因：没有备份可存，镜像太旧时缺的是写回对话的能力。 */
+export function renewFailKey(code: string | undefined) {
+	return code === "orbd_outdated" ? "renew_outdated" : swapFailKey(code);
+}
+
 /** 不能更换 orb 的原因（菜单置灰的提示）；`null` = 可以换。 */
 export type SwapBlock =
 	| "noOrb"

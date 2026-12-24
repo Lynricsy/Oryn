@@ -1743,7 +1743,7 @@ provider 的回答写在任务错误文本里，格式 `<代码>: <原因>: <说
 
 1. **停止等待原来的机器**：查不到的 orb 进入 `failed` 并记 `lost_at`，还没交给 provider 的 `spawn` 作废。之后 provider 才找到它的，立即停下，不启动 agent。此刻机器恰好回来了 → 失败码 `found`，线程留在原处。
 2. **建新 orb**：沿用原来的 provider 与类型；原 provider 离线或它的 Docker 连不上时换一个在线的。重新克隆仓库、跑 setup，停在 resume 之前。
-3. **写回对话**：控制面从 `entries` 按文件、按 `seq` 写出每行原文，经 `PUT /workspace/sessions`（hello 特性 `session-restore`，没有 → `orbd_outdated`）交给 orbd；会话引用的图片从控制面的副本补齐。orbd 收完整个流才替换会话目录，并在主会话末尾追加：没有结果的工具调用各一条出错的 `toolResult`，再一条 `custom_message`（`customType = oryn-environment-renewed`），告诉模型以前的文件不在这里。
+3. **写回对话**：控制面从 `entries` 按文件、按 `seq` 写出每行原文，经 `PUT /workspace/sessions`（hello 特性 `session-restore`，没有 → `orbd_outdated`）交给 orbd；会话引用的图片从控制面的副本补齐。以前投递过的附件按原路径放回（不可发送的、已从环境里删掉的除外）。orbd 收完整个流才替换会话目录，并在主会话末尾追加：没有结果的工具调用各一条出错的 `toolResult`，再一条 `custom_message`（`customType = oryn-environment-renewed`），告诉模型以前的文件不在这里。
 4. **探测与改绑**：真实打开一次会话后改绑全部线程；复制游标设为写回的长度并标为待核对，追加的说明随后照常同步，旧记录不重复入库。
 
 任何一步失败都删掉新 orb，线程、对话与等着的消息不动，可以再试；不会带着空记忆启动 agent。

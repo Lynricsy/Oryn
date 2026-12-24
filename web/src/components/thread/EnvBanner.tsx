@@ -31,7 +31,7 @@ import {
 	formatShortDateTime,
 	formatUptime,
 } from "../../lib/format";
-import { swapFailKey, swapStageKey } from "../../lib/orb-swap";
+import { renewFailKey, swapStageKey } from "../../lib/orb-swap";
 import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
@@ -400,7 +400,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 							<div className="mt-1 text-err" title={banner.failed.error}>
 								{t("envBanner.renewFailed", {
 									reason: t(
-										`orbSwap.fail.${swapFailKey(banner.failed.errorCode)}`,
+										`orbSwap.fail.${renewFailKey(banner.failed.errorCode)}`,
 									),
 								})}
 							</div>

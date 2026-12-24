@@ -47,6 +47,7 @@ import {
 import { keyed } from "../../lib/keys";
 import { contentTabs } from "../../lib/orb-features";
 import {
+	renewFailKey,
 	swapActive,
 	swapBlock,
 	swapFailed,
@@ -617,7 +618,9 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 					<FaultLine
 						title={swap.error}
 						message={t(failedKey, {
-							reason: t(`orbSwap.fail.${swapFailKey(swap.errorCode)}`),
+							reason: t(
+								`orbSwap.fail.${isRenew ? renewFailKey(swap.errorCode) : swapFailKey(swap.errorCode)}`,
+							),
 						})}
 					>
 						{!isRollback && !isRestore && !isRenew && (

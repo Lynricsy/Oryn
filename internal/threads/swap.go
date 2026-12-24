@@ -1234,7 +1234,7 @@ func (s *Service) swapRebind(ctx context.Context, op db.SwapOp) error {
 		if n != int64(len(cur)) {
 			return fmt.Errorf("%w: rebound %d of %d threads", errThreadsChanged, n, len(cur))
 		}
-		if op.Kind == SwapKindRenew { // 附件的副本没有跟过来
+		if op.Kind == SwapKindRenew { // 放回去的附件已经登记过
 			if err = renewCursorsTx(ctx, q, cur); err == nil {
 				err = q.KeepRetainedFor(ctx, db.KeepRetainedForParams{Keep: &retain, Now: now, ToOrb: from})
 			}

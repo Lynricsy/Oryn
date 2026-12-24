@@ -1827,6 +1827,7 @@
 			"quiesce_timeout": "等回合结束超时",
 			"snapshot_failed": "拍快照失败",
 			"incomplete": "有内容不能完整保存，线程仍在原 orb",
+			"renew_outdated": "环境镜像太旧，写不回对话；先升级 provider 上的环境镜像",
 			"orbd_outdated": "原 orb 或目标 provider 的镜像太旧，不能完整保存和恢复；线程仍在原 orb",
 			"export_failed": "导出工作区失败",
 			"create_failed": "新 orb 没能建起来",

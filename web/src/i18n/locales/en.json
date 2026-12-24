@@ -1827,6 +1827,7 @@
 			"quiesce_timeout": "turns didn't finish in time",
 			"snapshot_failed": "the snapshot failed",
 			"incomplete": "some content can't be saved completely; the threads stay on this orb",
+			"renew_outdated": "the environment image is too old to write the conversation back; update the image on the provider first",
 			"orbd_outdated": "this orb or the target provider's image is too old to save and restore everything; the threads stay on this orb",
 			"export_failed": "exporting the workspace failed",
 			"create_failed": "the new orb couldn't be created",

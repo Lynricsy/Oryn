@@ -28,6 +28,7 @@ const (
 
 const renewedText = "[Oryn] This conversation now runs in a new, empty environment. The previous one could not be reached, and its files are not here: " +
 	"commits that were not pushed, uncommitted changes, files outside the repository, installed packages, running processes and local:// files. " +
+	"Attachments the user sent earlier are back at the same paths. " +
 	"If the project has a repository it was cloned again and the project setup ran again. " +
 	"Before relying on anything created or changed earlier in this conversation, check that it exists."
 
