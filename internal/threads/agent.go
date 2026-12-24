@@ -3029,7 +3029,7 @@ func (s *Service) UIResponseKeyed(ctx context.Context, threadID, key string, fra
 // KeepWarm 让线程的 agent 处于能立即应答的状态（全局助手主线常驻用；orb 就绪后由 handleOrbEvent 启动的线程才适用）：
 // orb 没在运行就唤醒（含停机的），orb 就绪而 agent 没有进程（从没起过、或被有意停掉）就启动，可以反复调用。下列情况
 // 什么也不做：agent 正在启动或已上报 ready
-// （流可能还在路上）；崩溃后 orbd 正在重启它；刚建的线程（provisioning，由创建路径与 orb 就绪事件负责启动）。
+// （流可能还在路上）；崩溃后 orbd 正在重启它；刚建、还没启动过 agent 的线程（provisioning，由创建路径与 orb 就绪事件负责启动）。
 // 不计为用户交互。与 Focus 一样，失败（orb failed、agent 没能启动、重启耗尽）不自动重试，只由显式重试恢复，免得每轮
 // 检查都重新拉起一个起不来的进程。
 func (s *Service) KeepWarm(ctx context.Context, threadID string) error {
@@ -3053,9 +3053,9 @@ func (s *Service) KeepWarm(ctx context.Context, threadID string) error {
 			// 会和就绪事件各发一次 agent.start
 			wakeOrb = true
 		default:
-			cold := t.agentStatus == apigen.AgentStatusNone ||
+			// 没就绪过就被有意停掉的（RefreshAgent 换变体、配置）线程仍是 provisioning，但创建路径与就绪事件都已走完，要在这里启动
+			start = (t.agentStatus == apigen.AgentStatusNone && t.state != StateProvisioning) ||
 				(t.agentStatus == apigen.AgentStatusExited && !t.unsynced && !t.live.restartExhausted)
-			start = cold && t.state != StateProvisioning
 		}
 	}
 	t.mu.Unlock()

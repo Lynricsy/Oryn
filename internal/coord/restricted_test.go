@@ -53,9 +53,22 @@ func waitSent(t *testing.T, e *env, fa *fakeAfter, sent chan string) string {
 		}
 	}
 	v, known := e.th.AgentVariant(e.ctx, main.ID)
-	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、待投 %d、ctl 请求 %v",
-		v, known, e.th.AgentCold(e.ctx, main.ID), e.pendingInbox(), e.orbs.Calls())
+	row, _ := e.th.Get(e.ctx, main.ID)
+	t.Fatalf("主线没有收到收件消息：变体 %q（已知 %v）、冷 %v、状态 %s、待投 %d、ctl 请求 %v",
+		v, known, e.th.AgentCold(e.ctx, main.ID), row.State, e.pendingInbox(), e.orbs.Calls())
 	return ""
+}
+
+// stoppedAfterStart 报告第 n 次 agent.start 之后有没有 agent.stop。
+func stoppedAfterStart(calls []string, n int) bool {
+	for i, c := range calls {
+		if c == "agent.start" {
+			if n--; n == 0 {
+				return slices.Contains(calls[i+1:], "agent.stop")
+			}
+		}
+	}
+	return false
 }
 
 // 受限收件只投给 orbd 报回 main_restricted 的主线 agent：完整表的 agent 先停、以受限变体重启后才投；该回合结束后
@@ -93,15 +106,17 @@ func TestRestrictedDeliversOnlyToRestrictedAgent(t *testing.T) {
 	assert.Nil(t, last.Web)
 	assert.Nil(t, last.McpToken)
 	assert.GreaterOrEqual(t, countCalls(e.orbs.Calls(), "agent.stop"), 1, "完整表的 agent 先停")
-	for _, s := range starts[:len(starts)-1] {
-		assert.Nil(t, s.Variant, "受限变体只在最后一次启动")
+	// 对在跑的进程重复 agent.start 是幂等的：受限的那一代可以收到不止一次，但它之前的一代都是完整表，之后不再有完整表
+	first := slices.IndexFunc(starts, func(s apigen.LinkCtlAgentStartParams) bool { return s.Variant != nil })
+	assert.Positive(t, first, "先以完整表起来")
+	for _, s := range starts[first:] {
+		assert.NotNil(t, s.Variant, "受限投递之前没有再以完整表启动；ctl 请求 %v", e.orbs.Calls())
 	}
 	assert.Zero(t, e.pendingInbox())
 
-	stops := countCalls(e.orbs.Calls(), "agent.stop")
 	require.Eventually(t, func() bool {
 		prof, err := e.c.AgentProfile(e.ctx, main.ID)
-		return err == nil && prof.Variant == "" && countCalls(e.orbs.Calls(), "agent.stop") > stops
+		return err == nil && prof.Variant == "" && stoppedAfterStart(e.orbs.Calls(), len(starts))
 	}, 15*time.Second, 50*time.Millisecond, "回合结束后恢复完整表，受限的 agent 在静止后停掉")
 	prof, err := e.c.AgentProfile(e.ctx, main.ID)
 	require.NoError(t, err)
