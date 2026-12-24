@@ -78,5 +78,25 @@ func TestRestoreSessions(t *testing.T) {
 	assert.Equal(t, renewedCustomType, note.CustomType)
 	assert.True(t, note.Display)
 	assert.Contains(t, note.Content, "were not pushed")
+	assert.Contains(t, note.Content, "local:// files and the full text of long tool outputs are gone")
 	assert.NoDirExists(t, filepath.Join(s.rt.tmpDir(), "session-restore"))
+
+	// 带着附属文件的：放回原处、修改时间不变，说明里不再说它们没了
+	var b bytes.Buffer
+	tw := tar.NewWriter(&b)
+	at := time.UnixMilli(1700000000123)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "T-1/2026_a.jsonl", Mode: 0o644, Size: int64(len(main))}))
+	_, _ = tw.Write([]byte(main))
+	require.NoError(t, tw.WriteHeader(&tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: "T-1/2026_a/local/plan.md", Mode: 0o644, Size: 4, ModTime: at, PAXRecords: map[string]string{keptFileRecord: "1"}}))
+	_, _ = tw.Write([]byte("plan"))
+	require.NoError(t, tw.Close())
+	_, err = s.rt.restoreSessions(&b, time.Now())
+	require.NoError(t, err)
+	st, err := os.Stat(filepath.Join(threads, "T-1", "2026_a", "local", "plan.md"))
+	require.NoError(t, err)
+	assert.Equal(t, at.UnixMilli(), st.ModTime().UnixMilli())
+	got, err = os.ReadFile(filepath.Join(threads, "T-1", "2026_a.jsonl"))
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "are back at the same addresses")
+	assert.NotContains(t, string(got), "are gone")
 }

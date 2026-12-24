@@ -7404,3 +7404,17 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：已知密钥集合（`secrets.Known`，与公开分享同一来源：密钥库、对话密钥、SSH 密码，加上换掉或删除了的旧值，旧值显示为 `[REDACTED:retired]`）、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。
+
+## 会话附属文件的留存
+
+对话里只写着引用、内容只在 orb 磁盘上的文件：会话产物目录里除转录之外的普通文件，即 `local/`（`local://`）、大输出全文、`btw-history/`（旁问记录）、`changes.jsonl` 与 `blobs/`（改动日志及其内容）等。`url-search/`（抓来的仓库与网页）能再取一次，不存。实现在 `internal/keep`。
+
+- **何时存**：线程离开 `working` 时、收到 `btw_record` 时、orb 连上时。存不成不影响回合。
+- **orbd 接口**（hello 特性 `session-files`；runner 与协调宿主没有）：`GET /keep/files?thread=` 列出路径、大小、修改时间，带 `ETag`，没变回 304；会话还没开始回 404。`GET /keep/file?thread=&path=&from=&sum=` 给内容：`from`、`sum` 是控制面已有的长度与 SHA-256，前缀相同时只回其后的部分。应答头 `X-Oryn-Sha256`（整个文件）、`X-Oryn-Part-Sha256`（响应体）、`X-Oryn-From`、`X-Oryn-Size`，控制面收完后核对。
+- **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重传。orb 里删掉的，留存也删。
+- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一个文件的内容与登记同一事务生效，中断时上一份不变；没有登记的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
+- **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
+- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存；线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
+- **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
+
+内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。

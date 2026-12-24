@@ -400,6 +400,20 @@ describe("BtwDialog", () => {
 		expect(screen.queryByRole("region", { name: "新的" })).toBeNull();
 	});
 
+	it("agent 不在时读控制面留存的记录", async () => {
+		cmd.mockImplementation(() =>
+			Promise.reject(new Error("agent_unavailable")),
+		);
+		const fetch = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				Response.json({ records: [{ ...BASE, id: "k", question: "留存的" }] }),
+			);
+		openDialog();
+		expect(await screen.findByRole("option", { name: /留存的/ })).toBeVisible();
+		fetch.mockRestore();
+	});
+
 	it("历史在打开后才读回：选中最新话题并把焦点移到它上面", async () => {
 		cmd.mockImplementation((_id: string, frame: { type: string }) =>
 			Promise.resolve(

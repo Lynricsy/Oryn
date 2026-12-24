@@ -110,6 +110,7 @@ import {
 	ServiceLogDialog,
 	ServicesRow,
 } from "./ServicesSection";
+import { SessionFilesRow } from "./SessionFiles";
 import { SshSection } from "./SshSection";
 import { SettledFold, useSettled } from "./settle";
 import { useOrbOf } from "./ThreadHeader";
@@ -975,6 +976,7 @@ function OrbRows({ threadId }: { threadId: string }) {
 		<>
 			<ServicesRow threadId={threadId} orb={orb} />
 			{orb.kind !== "runner" && <EnvRow orb={orb} />}
+			{orb.kind !== "runner" && <SessionFilesRow threadId={threadId} />}
 			<ConfigCopiesRow threadId={threadId} />
 			<DesktopProfileRow orb={orb} />
 		</>

@@ -207,7 +207,8 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string)
 	if s.sessionFiles != nil {
 		for _, id := range tids {
 			err := s.sessionFiles.Each(ctx, id, func(p string, size int64, mtime time.Time, r io.Reader) error {
-				h := &tar.Header{Typeflag: tar.TypeReg, Name: path.Join(id, p), Mode: 0o644, Size: size, ModTime: mtime, PAXRecords: map[string]string{orbs.KeptFileRecord: "1"}}
+				// 只有明写 PAX 才保留到毫秒
+				h := &tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: path.Join(id, p), Mode: 0o644, Size: size, ModTime: mtime, PAXRecords: map[string]string{orbs.KeptFileRecord: "1"}}
 				if err := tw.WriteHeader(h); err != nil {
 					return err
 				}

@@ -1857,6 +1857,25 @@
 		"renewProgress": "正在换到新环境 · {{stage}}",
 		"renewFailed": "没能换到新环境：{{reason}}"
 	},
+	"sessionFiles": {
+		"row": "对话引用的文件",
+		"saving": "正在保存",
+		"count_one": "已存 {{count}} 个 · {{size}}",
+		"count_other": "已存 {{count}} 个 · {{size}}",
+		"unsaved": "还没存好",
+		"hint": "local:// 文件、大输出全文和旁问记录每轮结束后由 Oryn 存一份，环境没了也能打开。",
+		"already_one": "之前存好的 {{count}} 个文件（{{size}}）不受影响。",
+		"already_other": "之前存好的 {{count}} 个文件（{{size}}）不受影响。",
+		"why": {
+			"unreachable": "环境现在连不上，连上后自动接着存。",
+			"outdated": "这个环境的镜像版本太旧，不支持保存这些文件。更换环境后开始保存。",
+			"disk_full": "Oryn 服务器的磁盘快满了，腾出空间后自动接着存。",
+			"failed": "保存时出错，正在自动重试。"
+		},
+		"lostKept_one": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
+		"lostKept_other": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
+		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。"
+	},
 	"configCopies": {
 		"title": "这台 orb 里改过的配置已留底",
 		"unsavedTitle": "有改过的配置没能留底",

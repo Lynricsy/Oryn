@@ -80,6 +80,8 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 
 `data_dir` 里的 `repos/` 不全是可再生的缓存：Oryn 托管仓库（[features.md「托管仓库」](features.md#托管仓库)）的正本也在这里（`<data_dir>/repos/<项目 id>.git`，目录里有标记文件 `oryn-hosted`），没有别的副本，**备份 `data_dir` 时必须包含 `repos/`**，并与 `oryn.db` 一起备份、一起恢复。把库恢复到旧备份后，找不到项目行的托管仓库在 orynd 启动时会被移到 `<data_dir>/repos/orphaned/<项目 id>.git-<Unix 秒>` 而不是删除（日志记一条错误），镜像的任何清理逻辑都不会删带标记的目录。
 
+`data_dir/kept/` 不是缓存：它存着对话引用的较大文件（`local://`、大输出全文等，加密），环境没了之后只剩这一份，与 `oryn.db` 同一时刻备份。
+
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
 访问令牌（M38，外部集成调用对外线程 API 的凭据，「设置 → 访问令牌」）的限流在 `access_tokens` 段，缺省值如下，只能在本文件里改、改完重启（不能在「设置 → 控制面」覆盖）：

@@ -62,6 +62,7 @@ import {
 } from "../ui/primitives";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useKeptOrbs } from "./kept-orbs";
+import { SessionFilesNote } from "./SessionFiles";
 import { useOrbOf } from "./ThreadHeader";
 
 /** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
@@ -395,6 +396,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 										),
 									})}
 						</div>
+						<SessionFilesNote threadId={threadId} />
 						{lost && <div className="mt-1">{t("envBanner.renewHint")}</div>}
 						{banner.failed && (
 							<div className="mt-1 text-err" title={banner.failed.error}>

@@ -1,0 +1,43 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, test, vi } from "vitest";
+import type { Schemas } from "../../api/client";
+import "../../i18n";
+import { SessionFilesNote, SessionFilesRow } from "./SessionFiles";
+
+const T = "T-session-files";
+
+function mount(data: Schemas["SessionFiles"]) {
+	vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+		Response.json(data),
+	);
+	render(
+		<QueryClientProvider client={new QueryClient()}>
+			<SessionFilesRow threadId={T} />
+			<div data-testid="note">
+				<SessionFilesNote threadId={T} />
+			</div>
+		</QueryClientProvider>,
+	);
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+test("没存好时写明原因，已存好的部分照样说清楚", async () => {
+	mount({ files: 3, bytes: 2048, pending: "disk_full" });
+	expect(await screen.findByText("还没存好")).toBeVisible();
+	await userEvent.click(screen.getByRole("button", { name: /对话引用的文件/ }));
+	expect(screen.getByText(/服务器的磁盘快满了/)).toBeVisible();
+	expect(screen.getByText(/之前存好的 3 个文件/)).toBeVisible();
+	const note = screen.getByTestId("note");
+	expect(note).toHaveTextContent("3 个文件");
+	expect(note).toHaveTextContent("没来得及保存");
+});
+
+test("都存好时不提没存好；一个文件也没有时不显示", async () => {
+	mount({ files: 1, bytes: 10 });
+	expect(await screen.findByText(/已存 1 个/)).toBeVisible();
+	expect(screen.queryByText("还没存好")).toBeNull();
+	expect(screen.getByTestId("note")).not.toHaveTextContent("没来得及保存");
+});

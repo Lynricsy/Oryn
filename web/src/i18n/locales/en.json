@@ -1857,6 +1857,25 @@
 		"renewProgress": "Moving to a new environment · {{stage}}",
 		"renewFailed": "Couldn't move to a new environment: {{reason}}"
 	},
+	"sessionFiles": {
+		"row": "Files used in this chat",
+		"saving": "Saving",
+		"count_one": "{{count}} saved · {{size}}",
+		"count_other": "{{count}} saved · {{size}}",
+		"unsaved": "Not saved yet",
+		"hint": "After each turn Oryn saves local:// files, the full text of long outputs and side questions, so they still open if the environment is gone.",
+		"already_one": "The {{count}} file saved earlier ({{size}}) is not affected.",
+		"already_other": "The {{count}} files saved earlier ({{size}}) are not affected.",
+		"why": {
+			"unreachable": "The environment can't be reached. Saving continues once it is back.",
+			"outdated": "This environment's image is too old to save these files. Saving starts after you replace the environment.",
+			"disk_full": "The Oryn server is almost out of disk space. Saving continues once there is room.",
+			"failed": "Saving failed. Retrying automatically."
+		},
+		"lostKept_one": "{{count}} file used in this chat (local:// files, full outputs, side questions) is also saved and goes back in place in the new environment.",
+		"lostKept_other": "{{count}} files used in this chat (local:// files, full outputs, side questions) are also saved and go back in place in the new environment.",
+		"lostUnsaved": "Files of this kind written in the last turn were not saved in time."
+	},
 	"configCopies": {
 		"title": "Config changed in this orb was saved",
 		"unsavedTitle": "Some changed config could not be saved",

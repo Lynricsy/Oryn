@@ -134,6 +134,7 @@ import { MockRepo } from "./repo";
 import { MockRooms } from "./rooms";
 import { MockSandboxes } from "./sandboxes";
 import { handleSearchFetch } from "./search";
+import { mockSessionFiles } from "./session-files";
 import { redact, SHARE_RULES, scanFiles } from "./share-scan";
 import { MockSsh } from "./ssh";
 import { handleStatsFetch } from "./stats";
@@ -2139,6 +2140,8 @@ export class MockServer {
 		const strip = ({ leafEntryId: _, ...s }: MockShare) => s;
 		const newest = <T extends { createdAt: number }>(a: T, b: T) =>
 			b.createdAt - a.createdAt;
+		if (m === "GET" && /^\/api\/v1\/threads\/[^/]+\/session-files$/.test(p))
+			return json(mockSessionFiles());
 		const configCopies = this.configCopies.handle(m, p, url);
 		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
