@@ -201,6 +201,8 @@ const (
 	HostDriver = "host"
 	// FeatureCoordinator 是协调宿主（orynd coordinator-host）在 hello 里上报的特性。
 	FeatureCoordinator = "coordinator"
+	// FeatureSessionUnread = orbd 认识 session.unread（T28：启动 agent 之前核对会话里没读过的图片）。
+	FeatureSessionUnread = "session-unread"
 )
 
 type (

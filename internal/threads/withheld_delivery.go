@@ -442,10 +442,14 @@ func (s *Service) recallWithheld(threadID string) {
 		!slices.ContainsFunc(sent, func(m sentMessage) bool { return m.Agent == "" && m.Outcome == recallPending }) {
 		pending = false
 	}
+	idle := ready && t.settled && !t.unsynced
 	t.mu.Unlock()
 	s.go_(func(ctx context.Context) {
 		s.revokeSteered(ctx, t)
 		if !ready { // 就绪时再撤（recallFirstLocked）
+			return
+		}
+		if idle && s.recheckSession(ctx, t) {
 			return
 		}
 		t.recallMu.Lock()
@@ -473,6 +477,12 @@ func (s *Service) recallFirstLocked(ctx context.Context, t *thread) bool {
 		return false
 	}
 	t.recalling = s.go_(func(ctx context.Context) {
+		if s.recheckSession(ctx, t) {
+			t.mu.Lock()
+			t.recalling = false
+			t.mu.Unlock()
+			return
+		}
 		s.revokeSteered(ctx, t)
 		for done := false; !done; {
 			t.mu.Lock()

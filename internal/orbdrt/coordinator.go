@@ -120,6 +120,7 @@ var coordinatorMethods = map[string]bool{
 	string(apigen.MethodOmpHomeApply): true,
 	string(apigen.MethodLibrarySync):  true, string(apigen.MethodLibraryFetch): true,
 	string(apigen.MethodBlobFetch): true, string(apigen.MethodSpotlightRead): true,
+	string(apigen.MethodSessionUnread): true,
 }
 
 func (r *Runtime) coordinatorDir() string { return filepath.Join(r.home, ".oryn", "coordinator") }

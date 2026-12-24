@@ -394,6 +394,22 @@ func (q *Queries) PruneThreadSends(ctx context.Context, arg PruneThreadSendsPara
 	return err
 }
 
+const rehashThreadSend = `-- name: RehashThreadSend :exec
+UPDATE thread_sends SET sha = ?1 WHERE thread_id = ?2 AND key = ?3 AND state IN ('written', 'accepted')
+`
+
+type RehashThreadSendParams struct {
+	Sha      string `json:"sha"`
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// The message is in the session under another text now: an image was taken out of it.
+func (q *Queries) RehashThreadSend(ctx context.Context, arg RehashThreadSendParams) error {
+	_, err := q.db.ExecContext(ctx, rehashThreadSend, arg.Sha, arg.ThreadID, arg.Key)
+	return err
+}
+
 const reopenThreadSend = `-- name: ReopenThreadSend :execrows
 UPDATE thread_sends SET state = 'queued', frame = ?1, attachments = ?2,
     seq = (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM thread_sends AS s WHERE s.thread_id = ?3)

@@ -242,6 +242,13 @@ func (t *thread) wake() {
 	}
 }
 
+// supervised 报告线程有没有活动的监督器：崩溃后等着自重启时没有进程，会话文件却随时可能又有人写。
+func (t *thread) supervised() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sup != nil && !t.sup.finished()
+}
+
 func (t *thread) agentRunning() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

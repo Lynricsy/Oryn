@@ -67,6 +67,10 @@ SELECT EXISTS (
 -- name: EditThreadSend :exec
 UPDATE thread_sends SET frame = @frame, sha = @sha WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
 
+-- The message is in the session under another text now: an image was taken out of it.
+-- name: RehashThreadSend :exec
+UPDATE thread_sends SET sha = @sha WHERE thread_id = @thread_id AND key = @key AND state IN ('written', 'accepted');
+
 -- Messages written to the same process after this one: Core remembers a limited number of keys.
 -- name: CountThreadSendsWrittenAfter :one
 SELECT COUNT(*) FROM thread_sends WHERE thread_id = @thread_id AND proc = @proc AND written_at > @written_at;

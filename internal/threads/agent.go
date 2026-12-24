@@ -551,6 +551,13 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 			return
 		}
 	}
+	if err := s.cleanSession(ctx, ctl, t, orbID); err != nil {
+		slog.Warn("threads: 会话里可能还有不可发送的图片，不启动 agent", "thread", t.id, "orb", orbID, "err", err)
+		if !errors.Is(err, link.ErrCtlClosed) && !errors.Is(err, context.Canceled) && !s.orbWentDown(ctx, orbID) {
+			s.markFailed(ctx, t, err)
+		}
+		return
+	}
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.AgentStartTimeout)
 	defer cancel()
 	t.mu.Lock()
