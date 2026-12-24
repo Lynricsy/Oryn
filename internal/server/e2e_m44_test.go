@@ -48,6 +48,7 @@ type m44Env struct {
 }
 
 func TestE2EM44(t *testing.T) {
+	activateMemory(t)
 	useM19Notify(t)
 	clk := useSchedClock(t)
 	s, coordDir := newM9Stack(t)

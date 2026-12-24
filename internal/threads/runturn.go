@@ -229,7 +229,7 @@ func (s *Service) checkStopLocked(t *thread, b *stopBind) error {
 
 // canDispatchLocked 报告命令此刻能否直接写到 agent 流（与 enqueueLocked 的判据相同）。调用方持有 t.mu。
 func (s *Service) canDispatchLocked(t *thread) bool {
-	return !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == ""
+	return !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && !t.dropMemory.hold
 }
 
 // refusedStop 报告应答是不是「回合不对、没有中止」。

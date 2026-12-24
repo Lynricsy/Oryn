@@ -27,7 +27,7 @@ func newRealService(t *testing.T, r *realRig) *env {
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
-	e := &env{st: st, now: time.Now(), cfg: memory.Config{Q: st.Q, Box: box, PublicURL: "http://" + r.addr, Gateway: r.llm, Secrets: newFakeKnown(),
+	e := &env{st: st, now: time.Now(), cfg: memory.Config{Active: true, Q: st.Q, Box: box, PublicURL: "http://" + r.addr, Gateway: r.llm, Secrets: newFakeKnown(),
 		Family: func(context.Context, string, string) (apigen.MemoryFamily, error) {
 			return apigen.MemoryFamilyOpenai, nil
 		}}}

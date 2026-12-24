@@ -94,6 +94,10 @@ type judgement struct {
 
 // judge 一次请求给全部候选打分。
 func (s *Service) judge(ctx context.Context, query string, facts []string, now time.Time) (judgement, error) {
+	// 判断模型不经中转，记忆暂停时在这里拦住（见 memory/paused.go）
+	if err := s.paused(); err != nil {
+		return judgement{}, err
+	}
 	ep, ok := s.decideEndpoint(ctx)
 	if !ok {
 		return judgement{}, errDecideUnset

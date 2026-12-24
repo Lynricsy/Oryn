@@ -117,6 +117,9 @@ func (s *Service) Enabled(ctx context.Context) bool {
 
 // bank 返回 `oryn-owner` 的句柄，并保证 bank 存在、配置（mission 等）与当前设置一致。未运行时返回 errUnavailable。
 func (s *Service) bank(ctx context.Context) (*memory.Bank, error) {
+	if err := s.paused(); err != nil {
+		return nil, err
+	}
 	if !s.Enabled(ctx) {
 		return nil, errUnavailable
 	}
@@ -144,6 +147,22 @@ func (s *Service) bank(ctx context.Context) (*memory.Bank, error) {
 		return nil, err
 	}
 	return b, nil
+}
+
+// paused 在记忆暂停时返回 memory.ErrPaused。
+func (s *Service) paused() error {
+	if s.cfg.Memory == nil {
+		return nil
+	}
+	return s.cfg.Memory.Paused()
+}
+
+// forgetBank 是删除用的句柄：记忆暂停时照样给出，删除只登记、恢复后再做。
+func (s *Service) forgetBank(ctx context.Context) (*memory.Bank, error) {
+	if s.paused() != nil {
+		return s.cfg.Memory.Bank(ctx, BankID)
+	}
+	return s.bank(ctx)
 }
 
 // ensureSeed 创建固定种子主题 `owner-profile`（R8）：本地没有记录时在 bank 里建 mental model（已存在按成功），再记入本地。

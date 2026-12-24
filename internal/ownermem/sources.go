@@ -51,7 +51,7 @@ func (s *Service) ForgetSource(ctx context.Context, threadID string) (apigen.Mem
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
-	b, err := s.bank(ctx)
+	b, err := s.forgetBank(ctx)
 	if err != nil {
 		return apigen.MemoryForgetResult{}, err
 	}
@@ -133,10 +133,10 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 		}
 		s.record(ctx, actorOf(ctx, ByOwner), c)
 	}()
-	if !s.Enabled(ctx) {
+	if !s.Enabled(ctx) && s.paused() == nil {
 		return out, nil
 	}
-	b, err := s.bank(ctx)
+	b, err := s.forgetBank(ctx)
 	if err != nil {
 		return out, err
 	}

@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type MemorySettings,
+	useMemoryPaused,
 	useMemorySettings,
 	usePutMemorySettings,
 } from "../../../../api/memory-queries";
@@ -51,6 +52,7 @@ export function ConnectionCard(): ReactNode {
 function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 	const { t } = useTranslation();
 	const put = usePutMemorySettings();
+	const paused = useMemoryPaused();
 	const form = useFieldEdits({ url: settings.hindsightUrl ?? "" });
 	const { url } = form.value;
 	const [envOpen, setEnvOpen] = useState(false);
@@ -75,12 +77,16 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 				<GroupRow
 					icon="memory"
 					title={t("memoryPage.connection.enabled")}
-					meta={t("memoryPage.connection.enabledHint")}
+					meta={t(
+						paused
+							? "memoryPage.paused.switch"
+							: "memoryPage.connection.enabledHint",
+					)}
 					trailing={
 						<Toggle
 							hideLabel
 							checked={settings.enabled}
-							disabled={put.isPending}
+							disabled={put.isPending || paused}
 							onChange={(enabled) =>
 								put.mutate({
 									enabled,

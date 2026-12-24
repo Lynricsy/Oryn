@@ -2931,6 +2931,10 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
+### 0.4.0 暂停
+
+`memory.Config.Active` 缺省为假，记忆整个暂停（`internal/memory/paused.go`），正式版本没有打开的入口。中转返回带 `Retry-After: 600` 的 429；记忆网关返回 503 `memory_paused`，并把发来请求的线程标为需重启；会改动记忆的 REST 接口返回 409 `memory_paused`，删除类接口只登记进 `memory_tombstones`；`status.hold` 为 `paused`，`settings.enabled` 仍是主人保存的值；`agent.start` 不带 `memory`。升级前就在跑的工作线程 agent 在下一回合之前先重启：接上它的流之后先发 `get_state`，静止就停掉，排着的命令由新进程执行；正在跑的等这一轮静止。
+
 ### REST（tag `memory`）
 
 `/api/v1/memory/` 下的接口：

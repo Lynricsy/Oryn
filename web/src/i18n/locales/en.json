@@ -3460,6 +3460,10 @@
 			"network": {
 				"why": "Can't reach the Oryn control plane.",
 				"next": "Check your network connection and retry."
+			},
+			"memory_paused": {
+				"why": "Memory is paused in this version. Nothing was saved or deleted.",
+				"next": "Existing memories are kept. Try again in the version that brings memory back."
 			}
 		},
 		"status": {
@@ -3963,6 +3967,16 @@
 				"reject": "Reject",
 				"rejectConfirm": "Confirm reject"
 			}
+		},
+		"paused": {
+			"title": "Memory is paused in this version",
+			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are.",
+			"agents": "Agents that were already running before the update may still say something was remembered, but it was not saved. They are listed at the top of this page as soon as they try to use memory. Restart those sessions to remove the memory tools.",
+			"switch": "Memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
+			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"Deletes to retry\" above for how many are waiting.",
+			"forgotten": "Noted {{n}} memories. They will be deleted when memory returns.",
+			"noContent": "Content is hidden while memory is paused",
+			"owner": "The assistant doesn't use or add memories about you for now. Existing ones are kept. You can't view or delete them here while memory is paused; you can once it returns."
 		}
 	},
 	"sshPage": {

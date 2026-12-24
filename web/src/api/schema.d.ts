@@ -14168,10 +14168,11 @@ export interface components {
             embedLocked: boolean;
             /**
              * @description 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-             *     （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+             *     （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
+             *     会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
              * @enum {string}
              */
-            hold?: "disabled" | "secrets";
+            hold?: "disabled" | "secrets" | "paused";
             /**
              * Format: int64
              * @description bank `oryn` 里排队的后台任务数（含暂停期间推迟的）

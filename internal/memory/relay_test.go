@@ -205,7 +205,7 @@ func newRelayEnvWith(t *testing.T, client *http.Client) *relayEnv {
 	gw := &fakeGateway{}
 	now := time.Unix(1_800_000_000, 0)
 	known := newFakeKnown()
-	cfg := memory.Config{
+	cfg := memory.Config{Active: true,
 		Q: st.Q, Box: box, PublicURL: testPublicURL, Now: func() time.Time { return now },
 		Family: routes.Family, Gateway: gw.do, HTTP: client, Secrets: known,
 	}

@@ -3860,6 +3860,7 @@ func (e MemoryPurpose) Valid() bool {
 // Defines values for MemoryStatusHold.
 const (
 	MemoryHoldDisabled MemoryStatusHold = "disabled"
+	MemoryHoldPaused   MemoryStatusHold = "paused"
 	MemoryHoldSecrets  MemoryStatusHold = "secrets"
 )
 
@@ -3867,6 +3868,8 @@ const (
 func (e MemoryStatusHold) Valid() bool {
 	switch e {
 	case MemoryHoldDisabled:
+		return true
+	case MemoryHoldPaused:
 		return true
 	case MemoryHoldSecrets:
 		return true
@@ -16869,7 +16872,8 @@ type MemoryStatus struct {
 	HeldBatches *int64 `json:"heldBatches,omitempty"`
 
 	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+	// （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
+	// 会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
 	Hold *MemoryStatusHold `json:"hold,omitempty"`
 
 	// MemoryCount bank `oryn` 的记忆数
@@ -16897,7 +16901,8 @@ type MemoryStatus struct {
 }
 
 // MemoryStatusHold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
-// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
+// （读不到密钥库，没法检查内容里有没有密钥）、`paused`（这一版停用了记忆，没有办法打开：不写入、不召回，删除只登记，
+// 会改动记忆的接口返回 409 `memory_paused`）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
 type MemoryStatusHold string
 
 // MemoryStatusState `unconfigured`（未填地址）、`no_keys`（未生成 .env）、`disabled`（总开关关闭，其余字段照常探测）、`ok`、

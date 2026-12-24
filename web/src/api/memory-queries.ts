@@ -130,6 +130,11 @@ export function useMemoryStatus() {
 	});
 }
 
+/** 这一版是否暂停了记忆（状态还没读到时按没有暂停显示）。 */
+export function useMemoryPaused(): boolean {
+	return useMemoryStatus().data?.hold === "paused";
+}
+
 /** 生成 .env：同时轮换两个密钥，返回值只在这一次里有，不进查询缓存。 */
 export function useCreateMemoryEnvFile() {
 	const qc = useQueryClient();

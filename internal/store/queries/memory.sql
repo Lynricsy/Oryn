@@ -122,6 +122,13 @@ SELECT * FROM memory_documents WHERE thread_id = @thread_id ORDER BY document_id
 -- name: ListAllMemoryDocumentIDsByProject :many
 SELECT document_id FROM memory_documents WHERE project_id = @project_id ORDER BY document_id;
 
+-- name: ListLocalMemoryDocuments :many
+SELECT * FROM memory_documents WHERE project_id IS sqlc.narg(project_id) AND (sqlc.narg(project_id) IS NOT NULL OR thread_id IS NULL)
+ORDER BY updated_at DESC, document_id LIMIT @lim OFFSET @off;
+
+-- name: ListAllMemoryTombstones :many
+SELECT * FROM memory_tombstones ORDER BY created_at, document_id;
+
 -- name: DeleteMemoryDocument :execrows
 DELETE FROM memory_documents WHERE document_id = @document_id;
 

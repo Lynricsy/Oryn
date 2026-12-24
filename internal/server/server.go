@@ -89,6 +89,9 @@ import (
 	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
+// memoryActive 为假时记忆整个暂停（memory/paused.go）。0.4.0 只有 e2e 把它设为真，TestMemoryPaused 守着缺省值。
+var memoryActive bool
+
 // evalInterval 是 orb 空闲评估周期；0 = orbs 默认（30s）。测试可调小。
 var evalInterval time.Duration
 
@@ -784,6 +787,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.OnAttentionChanged(s.Hub.AttentionChanged)
 	s.Orbs.Subscribe(s.Coord.OrbEvent)
 	s.Memory = memory.New(memory.Config{
+		Active: memoryActive, PausedAgent: s.Threads.MarkMemoryThread,
 		Family: memRoutes.Family, Gateway: memGateway, Restart: s.Threads.MarkMemoryRestart,
 		Secrets: known, // 与公开分享同一套已知密钥：写入、读出与外发都按它脱敏
 		Q:       s.Store.Q, Box: box, PublicURL: cfg.PublicURL, HTTP: &http.Client{Transport: &http.Transport{

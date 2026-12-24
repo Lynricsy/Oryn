@@ -986,6 +986,8 @@ curl -sS "$URL?source=grafana" \
 
 orb 与 Runner 里的 agent 共用一个自托管的 [Hindsight](https://github.com/vectorize-io/hindsight) 记忆库，回合结束自动写入，下一轮自动召回。
 
+> **0.4.0 暂停了记忆功能**（工程记忆与助手记忆）：已存的保留，不写入也不召回，没有办法打开，之后的版本恢复。以下说明的是启用时的行为。
+
 - **隔离**：控制面网关替 agent 填写项目标签，同一项目的各个线程共享记忆，不同项目互不可见。
 - **全局层**：写进全局层的内容（个人偏好、跨项目经验）先进候选队列，主人批准后才对所有项目生效。
 - **模型中转**：Hindsight 自己调用的模型、嵌入与重排全部经控制面中转（模型请求经 Core 网关），每种用途可选模型与思考档位，随时换（包括跨协议）都不用重启 Hindsight。判断模型重排（Gemini Decisions 或 TypeSafe Jev，按模型名选）使用随项目构建的 `decision-rerank` 适配器。

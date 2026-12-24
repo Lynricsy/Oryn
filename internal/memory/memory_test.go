@@ -99,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
 	e := &env{st: st, now: time.Unix(1_800_000_000, 0)}
-	e.cfg = memory.Config{
+	e.cfg = memory.Config{Active: true,
 		Q: st.Q, Box: box, PublicURL: testPublicURL + "/", Now: func() time.Time { return e.now },
 		Restart: func(_ context.Context, projectID *string) {
 			if projectID == nil {
@@ -389,7 +389,7 @@ func TestEnvFileOpenAIAndSnippet(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
 	require.NoError(t, err)
-	svc := memory.New(memory.Config{Q: st.Q, Box: box, PublicURL: testPublicURL,
+	svc := memory.New(memory.Config{Active: true, Q: st.Q, Box: box, PublicURL: testPublicURL,
 		Family: func(_ context.Context, providerKey, _ string) (apigen.MemoryFamily, error) {
 			switch providerKey {
 			case "claude":

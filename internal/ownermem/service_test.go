@@ -219,7 +219,7 @@ func newEnv(t *testing.T, m16 bool, mods ...func(*ownermem.Config)) *env {
 	require.NoError(t, err)
 	e := &env{st: st, hs: newFakeHS(t), now: time.UnixMilli(1_800_000_000_000)}
 	now := func() time.Time { return e.now }
-	e.mem = memory.New(memory.Config{Q: st.Q, Box: box, PublicURL: "https://oryn.test/", Now: now})
+	e.mem = memory.New(memory.Config{Active: true, Q: st.Q, Box: box, PublicURL: "https://oryn.test/", Now: now})
 	cfg := ownermem.Config{Q: st.Q, Box: box, Memory: e.mem, Now: now}
 	for _, m := range mods {
 		m(&cfg)

@@ -118,6 +118,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, codeForbidden, "记忆请求缺少可信的调用方身份")
 		return
 	}
+	if g.svc.Paused() != nil {
+		if g.svc.cfg.PausedAgent != nil {
+			g.svc.cfg.PausedAgent(c.ThreadID)
+		}
+		// 503：Core 把没送到的内容留在环境里，每次中断只提示一次、退避重试；4xx 会让它每写一次就提示一次
+		WriteError(w, http.StatusServiceUnavailable, ErrPaused.Code, ErrPaused.Message)
+		return
+	}
 	h, ok := g.client(r.Context(), c)
 	if !ok {
 		WriteError(w, http.StatusServiceUnavailable, codeDisabled, "记忆未启用")

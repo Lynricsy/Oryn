@@ -75,28 +75,35 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 	const tone = STATE_TONE[s.state];
 	return (
 		<div data-memory-state={s.state} className="contents">
-			{s.state !== "ok" && (
-				<Callout
-					tone={tone === "ok" ? "neutral" : tone}
-					title={t(`memoryPage.state.${s.state}.title`)}
-				>
-					<p>{t(`memoryPage.state.${s.state}.action`)}</p>
-					{s.error && (
-						<p className="mt-1 break-words">
-							{t("memoryPage.status.detail", { detail: s.error })}
-						</p>
-					)}
-					{s.state === "suspect_empty" && (
-						<a
-							href={MEMORY_DEPLOY_DOC_URL}
-							target="_blank"
-							rel="noopener"
-							className="mt-1 inline-block text-accent-ink underline"
-						>
-							{t("memoryPage.status.deployDoc")}
-						</a>
-					)}
+			{s.hold === "paused" ? (
+				<Callout tone="warn" title={t("memoryPage.paused.title")}>
+					<p>{t("memoryPage.paused.body")}</p>
+					<p className="mt-1">{t("memoryPage.paused.agents")}</p>
 				</Callout>
+			) : (
+				s.state !== "ok" && (
+					<Callout
+						tone={tone === "ok" ? "neutral" : tone}
+						title={t(`memoryPage.state.${s.state}.title`)}
+					>
+						<p>{t(`memoryPage.state.${s.state}.action`)}</p>
+						{s.error && (
+							<p className="mt-1 break-words">
+								{t("memoryPage.status.detail", { detail: s.error })}
+							</p>
+						)}
+						{s.state === "suspect_empty" && (
+							<a
+								href={MEMORY_DEPLOY_DOC_URL}
+								target="_blank"
+								rel="noopener"
+								className="mt-1 inline-block text-accent-ink underline"
+							>
+								{t("memoryPage.status.deployDoc")}
+							</a>
+						)}
+					</Callout>
+				)
 			)}
 			{s.hold === "secrets" && (
 				<Callout tone="err" title={t("memoryPage.status.holdSecrets")}>

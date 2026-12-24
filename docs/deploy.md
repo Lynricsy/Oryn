@@ -1400,33 +1400,31 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - `HINDSIGHT_DB_PASSWORD` 只在数据卷首次初始化时生效，之后改它会导致 API 连不上库。数据库只在 compose 的内部网络里，所以默认值可以接受；要改就在首次 `up` 之前改。
 - 开关、单项目关闭、生成 `.env` 之后，正在运行的线程会出现在 Agent 页的「需要重启」里，下一个会话（或点「重启」之后）才会生效。
 
-### 升级到 0.4.0 与回退（记忆服务）
+### 0.4.0 暂停记忆：升级与回退
 
-0.3.4 及更早的 orynd 不检查记忆服务发出的内容，也不看总开关；0.4.0 起才在中转里遮掉密钥、关掉开关就停。所以**旧版 orynd 运行时，记忆服务的 api 容器必须是停着的**，否则排队的旧任务会带着明文继续外发。
+**0.4.0 整个暂停记忆功能，没有设置、环境变量或接口能打开。** 原因是关闭、忘掉、删除之后，记忆服务的后台任务仍可能把旧内容发给模型供应商；补齐之后的版本再恢复。
 
-1. 先停 api，再动 orynd：`docker compose -f deploy/hindsight/compose.yaml stop -t 0 api`。`-t 0` 是立即停：正常停止会给正在跑的任务几十秒收尾，那段时间仍经旧版外发。被打断的任务下次启动时重新排队，耗掉一次重试次数。Postgres（`db`）不用停。
-2. 换新版 orynd 并启动，确认 `healthz` 是新版本号。
-3. 更新 `compose.yaml`（或在 `api` 的 `environment` 里手动加两行）：
-   ```yaml
-   HINDSIGHT_API_LLM_SEND_BANK_AS_USER: "true"
-   HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER: "true"
-   ```
-   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发。
-4. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
-5. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
-   ```bash
-   K=$(sed -n 's/^HINDSIGHT_API_TENANT_API_KEY=//p' .env)
-   curl -fsS -H "Authorization: Bearer $K" 'http://127.0.0.1:8888/v1/default/banks/oryn/operations?status=pending&exclude_parents=true&limit=1' | jq .total
-   ```
+- **已经存进记忆的都保留**，暂停期间不使用。主人保存的开关与设置不变，恢复后按原值生效。
+- **还没送进去的不会补记**：排队与失败的任务、旧环境里还没送到的内容都留着，不外发也不提前删，恢复时不补进记忆。环境里的那份由 Core 保管：7 天后移入它的隔离目录，再过 30 天删除。
+- **暂停期间新说的不会记**，恢复后也不补。
+- 删除单条、忘掉线程、删除项目，以及按来源忘掉助手记忆：先登记（「删除待重试」），恢复后才真正删除。新增、修改、批准全局记忆，写工作日志，会明确报没有保存；待批准的候选留着。
+- 升级前就在运行的 agent：下一回合开始前自动重启，去掉记忆工具，排着的消息不丢；冻结或停机的环境在下次唤醒时同样处理。**例外**：升级那一刻还在进行的那一轮，agent 说「已记住」的内容不会保存。
 
-**回退到 0.3.4**：换回旧版之前先执行第 1 步，之后只要在跑的是 0.3.4，api 容器就一直停着。不要执行 `docker compose up -d`，它会把 api 也启动；宿主机重启不会启动手动停掉的容器。两个环境变量不用去掉。停着期间：
+**拦在哪里**：中转对模型、嵌入、重排请求一律返回 429 推迟（不耗重试次数）；orynd 不向 Hindsight 发任何请求；记忆网关返回 503；助手记忆的判断模型（orynd 直连）不再调用。
 
-- 对话照常。召回、反思和 `retain` 失败，agent 当作没有记忆继续；记忆页显示连不上 Hindsight。
-- 已写入的记忆、排队与已放弃的任务都在 Postgres 里，不会丢，也不会外发。
-- 有项目关着记忆时，Hindsight 里会留着「不自动整理」的设置。0.3.4 不认识它，但 api 停着就没有影响，不用改；再升级后 orynd 自己核对。
-- 助手记忆由 orynd 自己重试，恢复后自动补上。工程记忆停机期间的对话：线程之后又有新消息时随整段对话补写；没有再继续的线程不会自动补，对话本身不受影响。
+**拦不住的**：手工把 `.env` 改成直连供应商、不经 orynd 中转的安装。升级前先检查，下面的命令应当没有输出：
 
-**以后再升级**：api 保持停着，从第 2 步开始做；启动后排队的任务先脱敏再继续。
+```bash
+grep -E '^HINDSIGHT_API_.*BASE_URL=' deploy/hindsight/.env | grep -v '/memory-relay/'
+```
+
+**升级步骤**
+
+1. 先停记忆服务，再动 orynd：`docker compose -f deploy/hindsight/compose.yaml stop -t 0 api`。0.3.4 不检查外发内容，两者同时运行时，排队的旧任务会带着明文继续外发。`-t 0` 是立即停，被打断的任务留在库里。Postgres（`db`）不用停。
+2. 换新版 orynd 并启动，确认 `healthz` 是新版本号，记忆页顶部显示「记忆在这一版暂停」。
+3. **api 一直保持停止**，不要执行 `docker compose up -d`。0.4.0 用不到它；误启动时中转会全部拦下，但没有必要。
+
+**回退到 0.3.4**：api 仍然保持停止。只要在跑的是 0.3.4，它一启动就会继续外发。停着期间对话照常，召回与记忆工具失败；已写入的记忆与排队的任务都在 Postgres 里，不会丢。宿主机重启不会启动手动停掉的容器。
 
 ### 备份
 

@@ -66,6 +66,10 @@ type Config struct {
 	Gateway func(ctx context.Context, path string, body []byte) (GatewayReply, error)
 	// Secrets 是脱敏用的已知密钥集合（见 scrub.go）；nil 时只按格式认（测试）。
 	Secrets KnownSecrets
+	// Active 为假时记忆整个暂停（见 paused.go）。只有测试设为真。
+	Active bool
+	// PausedAgent 在暂停期间收到 agent 的记忆请求时调用：它的会话还带着记忆工具，要重启才会去掉。可为 nil。
+	PausedAgent func(threadID string)
 }
 
 // Service 是记忆服务。
@@ -123,8 +127,17 @@ func (e *Error) Error() string { return e.Message }
 // ErrNotConfigured 表示还没有填 Hindsight 地址或没有生成 `.env`。
 var ErrNotConfigured = &Error{Status: http.StatusConflict, Code: "memory_not_configured", Message: "尚未配置 Hindsight 地址或尚未生成 .env"}
 
-// loadSettings 读设置行；没有行时返回零值（未配置、开关关闭）。
+// loadSettings 读生效的设置：记忆暂停时「启用」一律为假。存回设置或给主人看原值时用 storedSettings。
 func (s *Service) loadSettings(ctx context.Context) (db.MemorySetting, error) {
+	st, err := s.storedSettings(ctx)
+	if s.Paused() != nil {
+		st.Enabled = 0
+	}
+	return st, err
+}
+
+// storedSettings 读主人保存的设置行；没有行时返回零值（未配置、开关关闭）。
+func (s *Service) storedSettings(ctx context.Context) (db.MemorySetting, error) {
 	st, err := s.cfg.Q.GetMemorySettings(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.MemorySetting{ID: 1, DeployedFamilies: "{}"}, nil
@@ -208,6 +221,7 @@ func (s *Service) clientFor(st db.MemorySetting) (*Hindsight, error) {
 	}
 	h := NewHindsight(*st.HindsightUrl, string(key), s.cfg.HTTP)
 	h.scrub = s.scrubJSON
+	h.paused = s.Paused() != nil
 	return h, nil
 }
 
@@ -234,6 +248,14 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 		return apigen.MemoryStatus{}, err
 	}
 	out.PendingDeletes, out.Candidates = len(tombs)+len(stale), len(cands)
+	if s.Paused() != nil { // 没配置过的安装也说明；助手记忆等着删的一并计入
+		hold := apigen.MemoryHoldPaused
+		all, err := s.cfg.Q.ListAllMemoryTombstones(ctx)
+		if err != nil {
+			return apigen.MemoryStatus{}, err
+		}
+		out.Hold, out.PendingDeletes = &hold, len(all)+len(stale)
+	}
 	switch {
 	case st.HindsightUrl == nil || *st.HindsightUrl == "":
 		out.State = apigen.MemoryStateUnconfigured
@@ -244,6 +266,10 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 	}
 	if hold := s.hold(ctx); hold != "" {
 		out.Hold = &hold
+	}
+	if s.Paused() != nil {
+		out.State = apigen.MemoryStateDisabled
+		return out, nil
 	}
 	h, err := s.clientFor(st)
 	if err != nil {

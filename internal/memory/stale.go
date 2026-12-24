@@ -253,6 +253,9 @@ func (s *Service) RecoverStaleModels(ctx context.Context) error {
 // 还没提交成功的到期提交。每次写回、清除都以读到的令牌且没有 hold 为条件，期间有新的遗忘标记时这轮结果作废。
 // 未配置时不动。返回本轮清除的记录数。
 func (s *Service) RetryStaleModels(ctx context.Context) (int, error) {
+	if s.Paused() != nil {
+		return 0, nil
+	}
 	rows, err := s.cfg.Q.ListDueMemoryStaleModels(ctx, s.cfg.Now().Unix())
 	if err != nil || len(rows) == 0 {
 		return 0, err

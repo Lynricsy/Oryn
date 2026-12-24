@@ -165,6 +165,7 @@ export class MockMemory {
 
 	/** 工程记忆已启用且已配置（有地址、已生成 .env）：助手记忆（M17）的前提。 */
 	ready(): boolean {
+		if (this.flag() === "paused") return false;
 		return (
 			this.settings.enabled &&
 			Boolean(this.settings.hindsightUrl) &&
@@ -220,6 +221,8 @@ export class MockMemory {
 				memoryCount: count,
 				hold: "secrets",
 			};
+		if (flag === "paused")
+			return { ...base, state: "disabled", hold: "paused" };
 		const forced = STATES.find((s) => s === flag);
 		const url = this.settings.hindsightUrl ?? "";
 		if (forced === "unconfigured" || !url)
@@ -558,6 +561,11 @@ export class MockMemory {
 
 		if (sub === "usage" && m === "GET") return json({ items: this.data.usage });
 
+		if (
+			this.flag() === "paused" &&
+			((/^global/.test(sub) && m !== "GET") || /\/approve$/.test(sub))
+		)
+			return err(409, "memory_paused", "记忆在这一版暂停");
 		if (sub === "documents" && m === "GET") {
 			const global = url.searchParams.get("global") === "true";
 			const projectId = url.searchParams.get("projectId");
