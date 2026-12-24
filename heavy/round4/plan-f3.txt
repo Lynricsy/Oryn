@@ -1,0 +1,16 @@
+m1 hold desktop 5 never
+m1 hold touch 5 never
+m1 hold desktop 5 race
+m1 hold touch 5 race
+m1 hold desktop 5 again
+m1 hold touch 5 again
+m1 hold desktop 5 stop
+m1 hold touch 5 stop
+m1 hold desktop 5 takeback
+m1 hold touch 5 takeback
+m1 hold desktop 5 swap
+m1 hold touch 5 swap
+m1 hold desktop 5 freeze
+m1 hold touch 5 freeze
+m1 hold desktop 3 lat
+m1 hold touch 2 lat
