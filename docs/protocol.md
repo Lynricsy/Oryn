@@ -7349,6 +7349,6 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 ### 保存与展示
 
 - 表 `config_copies` 只存密文（主密钥，AES-256-GCM），`config_copy_threads` 记着看得到它的线程：留底时在这台 orb 上的全部线程，更换环境时是正在搬过去的线程。同一线程、同一路径、内容相同的只存一份，也不重新提示。最后一个线程删除时一并删除。
-- `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：密钥库里登记的值、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`）。不是文本或超过 512 KiB 的只给文件名。
+- `GET /api/v1/threads/{id}/config-copies` 只有文件名与结果；`GET …/{copyId}` 给遮过的内容与差异：密钥库里登记的值、常见格式，以及写在 `apiKey`、`token`、`password` 这类键后面的值都遮住。手写的密钥不保证认得出来，页面如实说明。读不到密钥库时不给内容（503 `secrets_unavailable`、409 `secret_unreadable`），留底自己解不开（主密钥丢了或换过）回 409 `copy_unreadable`，之后的留底不受影响。不是文本或超过 512 KiB 的只给文件名。
 - `GET …/{copyId}/download` 缺省给遮过的内容，`original=true` 给原文，客户端先让主人确认。这组接口不对访问令牌、助手与 Space 协调者开放，也不进对话、分享与导出。
 - 「没能留底」的清单只在内存里，控制面重启后由 orb 下一次写入时重新报上来。

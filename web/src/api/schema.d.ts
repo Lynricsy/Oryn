@@ -1983,6 +1983,7 @@ export interface paths {
          * 一份留底与当时所用版本的内容（已打码）
          * @description 两边都遮住 Oryn 认得出的密钥。用户手写、Oryn 不认识的密钥可能认不出来，客户端要如实提示。
          *     读不到用来打码的密钥时返回 503 `secrets_unavailable`（可重试）或 409 `secret_unreadable`（有密钥解不开），都不给内容。
+         *     留底自己解不开（主密钥丢了或换过）返回 409 `copy_unreadable`。
          */
         get: operations["getThreadConfigCopy"];
         put?: never;

@@ -313,14 +313,33 @@ func (r *copiesRig) noPlaintext(id string) {
 	}
 	require.NotZero(r.t, files)
 	require.NotEmpty(r.t, logs)
-	req, _ := http.NewRequestWithContext(r.t.Context(), "GET", r.http.URL+"/api/v1/threads/"+id+"/export?format=json", nil)
-	req.Header.Set("Authorization", "Bearer "+r.token)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(r.t, err)
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	require.Equal(r.t, 200, resp.StatusCode, string(b))
-	check("对话导出", b)
+	get := func(p string) []byte {
+		req, _ := http.NewRequestWithContext(r.t.Context(), "GET", r.http.URL+p, nil)
+		req.Header.Set("Authorization", "Bearer "+r.token)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(r.t, err)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		require.Equal(r.t, 200, resp.StatusCode, string(b))
+		return b
+	}
+	check("对话导出", get("/api/v1/threads/"+id+"/export?format=json"))
+
+	// 主人在页面上看到的提示、内容与差异，以及分享页
+	check("留底列表", get("/api/v1/threads/"+id+"/config-copies"))
+	list, _ := r.copies(id)
+	require.NotEmpty(r.t, list.Copies)
+	for _, c := range list.Copies {
+		check("差异 "+c.Path, get("/api/v1/threads/"+id+"/config-copies/"+c.ID))
+		check("下载 "+c.Path, get("/api/v1/threads/"+id+"/config-copies/"+c.ID+"/download"))
+	}
+	var share shareView
+	r.rest("POST", "/api/v1/threads/"+id+"/shares", map[string]any{"mode": "snapshot", "acknowledgeFindings": true}, &share, 201)
+	for _, p := range []string{"", "/entries?limit=200"} {
+		code, _, body := r.anonGet("/api/v1/public/shares/" + share.Slug + p)
+		require.Equal(r.t, 200, code, body)
+		check("分享页", []byte(body))
+	}
 }
 
 func TestE2EConfigCopies(t *testing.T) { configCopiesFlow(t, "") }

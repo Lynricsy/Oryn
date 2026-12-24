@@ -359,12 +359,14 @@ func (s *Service) open(ctx context.Context, threadID, id string) (row db.ConfigC
 		return row, nil, nil, err
 	}
 	if content, err = s.cfg.Box.Open(contentAAD(id), row.ContentEnc); err != nil {
-		return row, nil, nil, err
+		return row, nil, nil, fmt.Errorf("%w: %w", ErrCopyUnreadable, err)
 	}
 	if row.UsedEnc != nil {
-		used, err = s.cfg.Box.Open(usedAAD(id), row.UsedEnc)
+		if used, err = s.cfg.Box.Open(usedAAD(id), row.UsedEnc); err != nil {
+			return row, nil, nil, fmt.Errorf("%w: %w", ErrCopyUnreadable, err)
+		}
 	}
-	return row, content, used, err
+	return row, content, used, nil
 }
 
 // Content 返回一份留底与当时所用版本的打码内容。
@@ -410,6 +412,9 @@ func (s *Service) File(ctx context.Context, threadID, id string, original bool) 
 	text, _ := m.mask(string(content))
 	return path.Base(row.Path), []byte(text), nil
 }
+
+// ErrCopyUnreadable 表示留底解不开：主密钥丢了或换过。
+var ErrCopyUnreadable = errors.New("cfgkeep: copy cannot be decrypted")
 
 // HiddenError 表示内容打不了码，只能下载原文。
 type HiddenError struct{ Reason string }

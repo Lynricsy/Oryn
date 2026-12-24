@@ -250,6 +250,29 @@ func TestKeepFailures(t *testing.T) {
 	}
 }
 
+// 主密钥丢了或换过：旧的留底明说解不开，仍能删；同样的内容能重新留底。
+func TestMasterKeyReplaced(t *testing.T) {
+	e := newEnv(t)
+	e.keep("orb-1", modified("config.yml", "a: 2", "a: 1"))
+	old := e.list(thrA).Copies[0].ID
+	box, err := secrets.New(bytes.Repeat([]byte{9}, 32))
+	require.NoError(t, err)
+	e.cfg.Box = box
+	_, err = e.Content(t.Context(), thrA, old)
+	require.ErrorIs(t, err, ErrCopyUnreadable)
+	_, _, err = e.File(t.Context(), thrA, old, true)
+	require.ErrorIs(t, err, ErrCopyUnreadable)
+
+	res := e.keep("orb-1", modified("config.yml", "a: 2", "a: 1"))
+	assert.NotNil(t, res.Files[0].Sha256)
+	l := e.list(thrA)
+	require.Len(t, l.Copies, 2)
+	require.NoError(t, e.Delete(t.Context(), thrA, old))
+	_, orig, err := e.File(t.Context(), thrA, e.list(thrA).Copies[0].ID, true)
+	require.NoError(t, err)
+	assert.Equal(t, "a: 2", string(orig))
+}
+
 // brokenBox 只能解密，不能加密。
 type brokenBox struct{ Sealer }
 

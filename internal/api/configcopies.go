@@ -38,10 +38,12 @@ func writeConfigCopyErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusNotFound, "not_found", "config copy not found")
 	case errors.Is(err, cfgkeep.ErrSecretsUnavailable):
 		WriteError(w, http.StatusServiceUnavailable, "secrets_unavailable", "stored secrets could not be loaded, so the content cannot be masked; try again later")
+	case errors.Is(err, cfgkeep.ErrCopyUnreadable):
+		WriteError(w, http.StatusConflict, "copy_unreadable", "this copy cannot be decrypted: the server's master key was lost or replaced")
 	case errors.Is(err, secrets.ErrUnreadable):
 		WriteError(w, http.StatusConflict, "secret_unreadable", "a stored secret cannot be decrypted, so the content cannot be masked; re-enter or delete that secret")
 	case errors.As(err, &he):
-		WriteError(w, http.StatusConflict, "cannot_mask", "the content cannot be masked: "+he.Reason)
+		WriteError(w, http.StatusConflict, "copy_not_maskable", "the content cannot be masked: "+he.Reason)
 	default:
 		writeErr(w, r, err)
 	}

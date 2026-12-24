@@ -2588,6 +2588,10 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"copy_unreadable": "这份留底解不开了：服务器的主密钥丢了或换过。",
+		"copy_not_maskable": "这份内容没法遮住密钥，只能下载原文。",
+		"secrets_unavailable": "暂时读不到密钥库，没法遮住密钥，稍后再试。",
+		"secret_unreadable": "密钥库里有一条密钥解不开，没法遮住内容。请重新填写或删除那条密钥。",
 		"project_changed": "项目刚在别处改过，请再保存一次",
 		"rate_limited": "请求过于频繁，请稍后再试",
 		"rate_limited_after": "请求过于频繁，请 {{s}} 秒后再试",
