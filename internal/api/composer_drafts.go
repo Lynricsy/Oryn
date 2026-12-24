@@ -234,3 +234,21 @@ func (s *Server) RecordComposerDerivation(w http.ResponseWriter, r *http.Request
 	}
 	WriteJSON(w, http.StatusOK, out)
 }
+
+// GetComposerImageHistory 对应 `GET /api/v1/threads/{id}/composer-draft/image-history`。
+func (s *Server) GetComposerImageHistory(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.GetComposerImageHistoryParams) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	in := threads.ImageHistoryInput{Refs: params.Ref, Masked: params.Masked != nil && *params.Masked}
+	if params.Image != nil {
+		in.Image = *params.Image
+	}
+	out, err := svc.ImageHistory(r.Context(), id, in)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}

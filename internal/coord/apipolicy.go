@@ -145,7 +145,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 输入框草稿：主人还没发出的输入，助手不读也不写
 	set("threads", opDeny, deny("the composer draft is the owner's unsent input"), "getComposerDraft", "putComposerDraft", "deleteComposerConflict", "dismissWithheldRecall", "closeSubagentSteer",
 		"getHomeComposerDraft", "putHomeComposerDraft", "deleteHomeComposerConflict")
-	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation",
+	set("threads", opDeny, deny("only the owner decides which images may be sent to an agent"), "withholdComposerAttachments", "releaseComposerAttachments", "recordComposerDerivation", "getComposerImageHistory",
 		"withholdHomeComposerAttachments", "releaseHomeComposerAttachments")
 	// 视图帧（M33）：只有浏览器里的 HTML 视图用，令牌就是帧的访问凭证
 	set("threads", opDeny, deny(denyClient), "openViewFrame", "getThreadSpotlight")

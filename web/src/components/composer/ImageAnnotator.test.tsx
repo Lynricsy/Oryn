@@ -79,6 +79,7 @@ async function open(onDone = vi.fn(), onCancel = vi.fn()) {
 			src="blob:original"
 			name="shot.jpg"
 			origin="uploaded"
+			canRedact
 			onCancel={onCancel}
 			onDone={onDone}
 		/>,

@@ -1,20 +1,20 @@
 /**
- * 标注聊天里的一张图（T28）：副本先登记来源、再放进打开时那条对话的草稿，和「当前正在看哪条」无关。登记在这里就做完，
- * 不等那条对话的输入区挂上：人可能已经切走，而原图要立刻拦住。放不回去时（对话已归档或删除、断网）标注留着，可以另存、复制。
+ * 标注输入框以外的一张图（T28）：已经发出、或不在待发内容里，只能裁剪、画箭头和编号，不能打码。副本先登记来源、再放进打开时那条对话的草稿，和「当前正在看哪条」无关。登记在这里就做完，
+ * 不等那条对话的输入区挂上：人可能已经切走。放不回去时（对话已归档或删除、断网）标注留着，可以另存、复制。
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 import { ApiError } from "../../api/client";
-import { knownFileId, originOfChatImage } from "../../lib/chat-image-origin";
+import { originOfChatImage } from "../../lib/chat-image-origin";
 import type { AnnotateSession } from "../../state/annotating";
 import { enqueueComposerFiles } from "../../state/composer-drafts";
 import { useQueuedFate } from "../../state/queued-image";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
-import { setRegisteredKey } from "../../state/withheld";
-import { newAttachmentKey, registerCopy } from "./attachments-core";
+import { recordDerivation, setRegisteredKey } from "../../state/withheld";
+import { newAttachmentKey } from "./attachments-core";
 import { ImageAnnotator } from "./ImageAnnotator";
 
 export function AnnotateChatImage({
@@ -34,15 +34,13 @@ export function AnnotateChatImage({
 	}, [here, settle]);
 
 	const fate = useQueuedFate(threadId, queued);
-	/** 点了完成：登记之后那条会被控制面撤回、去图重排，它的结局由输入框上方的撤回结果说明 */
-	const [finished, setFinished] = useState(false);
 
-	const finish = async (file: File, redacted: boolean): Promise<undefined> => {
-		const origin = await originOfChatImage(image.src, image.origin, redacted);
+	const finish = async (file: File): Promise<undefined> => {
+		const origin = await originOfChatImage(image.src, image.origin);
 		const key = newAttachmentKey();
 		const child = { key, name: file.name };
 		try {
-			await registerCopy(threadId, child, origin);
+			await recordDerivation(threadId, child, origin);
 		} catch (e) {
 			if (e instanceof Error && e.cause instanceof ApiError)
 				if (e.cause.status === 404)
@@ -54,46 +52,28 @@ export function AnnotateChatImage({
 		setRegisteredKey(file, key);
 		enqueueComposerFiles(threadId, [file]);
 		if (live.current.here) uiStore.getState().setThreadTab("agent");
-		const added = live.current.here
-			? t("imageAnnotator.added")
-			: t("imageAnnotator.addedElsewhere", {
-					title: indexStore.getState().threads[threadId]?.title ?? "",
-				});
-		const after =
-			redacted && (fate === "delivered" || fate === "unknown")
-				? t(`imageAnnotator.fateDone.${fate}`)
-				: "";
 		showToast({
-			text: after ? `${added}${after}` : added,
-			tone: after ? "err" : undefined,
+			text: live.current.here
+				? t("imageAnnotator.added")
+				: t("imageAnnotator.addedElsewhere", {
+						title: indexStore.getState().threads[threadId]?.title ?? "",
+					}),
 		});
 		settle(true);
 		return undefined;
-	};
-
-	const onDone = async (file: File, redacted: boolean): Promise<undefined> => {
-		setFinished(true);
-		try {
-			return await finish(file, redacted);
-		} catch (e) {
-			setFinished(false);
-			throw e;
-		}
 	};
 
 	return (
 		<ImageAnnotator
 			src={image.src}
 			name={image.filename || image.caption || image.alt || "image"}
-			origin={knownFileId(image.src, image.origin) ? "chat" : "chatUnknown"}
+			origin="chat"
 			notice={
-				fate && fate !== "queued" && !finished
-					? t(`imageAnnotator.fate.${fate}`)
-					: undefined
+				fate && fate !== "queued" ? t(`imageAnnotator.fate.${fate}`) : undefined
 			}
 			exportable
 			onCancel={() => settle(false)}
-			onDone={onDone}
+			onDone={finish}
 		/>
 	);
 }
