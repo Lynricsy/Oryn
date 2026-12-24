@@ -546,6 +546,47 @@ describe("RealtimeClient", () => {
 		expect(await outcome).toBe("ui_resolved");
 	});
 
+	it("作答：等回执超时先用原来的键核对，不当作没送达；核对也发不出去时仍是超时", async () => {
+		const ws = await connected(client);
+		const answers = (w: FakeWS) =>
+			w.sent.filter((m) => m.type === "ui.response");
+		// 连接是好的，只是一直没有回执
+		const alive = (w: FakeWS) => {
+			const send = w.send.bind(w);
+			w.send = (data: string) => {
+				send(data);
+				if (JSON.parse(data).type === "ping")
+					queueMicrotask(() => w.recv({ type: "pong" }));
+			};
+		};
+		alive(ws);
+		const frame = { type: "extension_ui_response", id: "u1", value: "甲" };
+		const submit = (key: string) =>
+			client.answerUi(TID, frame, key).then(
+				() => "ok",
+				(e: OmpCommandError) => e.code,
+			);
+		const accepted = submit("key-0001");
+		await vi.advanceTimersByTimeAsync(20_000);
+		const [first, check, ...more] = answers(ws);
+		expect(more).toEqual([]);
+		expect(first).not.toHaveProperty("check");
+		expect(check).toMatchObject({ frame, key: "key-0001", check: true });
+		ws.recv({
+			type: "res",
+			threadId: TID,
+			id: check?.id,
+			response: { success: true },
+		});
+		expect(await accepted).toBe("ok");
+
+		const unknown = submit("key-0002");
+		await vi.advanceTimersByTimeAsync(19_900);
+		ws.drop();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(await unknown).toBe("timeout");
+	});
+
 	it("作答：断线期间会话结束，重新连上后不以新会话的身份补发旧回答", async () => {
 		const ws = await connected(client);
 		const frame = { type: "extension_ui_response", id: "u1", value: "旧回答" };

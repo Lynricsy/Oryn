@@ -74,5 +74,9 @@ SELECT COUNT(*) FROM thread_sends WHERE thread_id = @thread_id AND proc = @proc 
 -- name: DeleteThreadSend :exec
 DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key;
 
+-- Answers the agent has read, newest first; tag is the id of the request.
+-- name: ListReadAnswers :many
+SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT @limit;
+
 -- name: PruneThreadSends :exec
 DELETE FROM thread_sends WHERE thread_id = @thread_id AND created_at < @before AND frame IS NULL AND state <> 'held';

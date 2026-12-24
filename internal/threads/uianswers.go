@@ -1,6 +1,13 @@
 package threads
 
-import "slices"
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
 
 // uiAnswersCap 是每条线程记住的作答数。
 const uiAnswersCap = 64
@@ -11,7 +18,7 @@ type UIAnswer struct {
 	Key       string `json:"key,omitempty"`
 }
 
-// uiAnswers 是最近被受理的作答，旧的在前；只在内存里，控制面重启后为空。由 thread.mu 保护。
+// uiAnswers 是最近被受理的作答，旧的在前。带键的同时记在 thread_sends（只有键与请求 id，没有内容），控制面重启后放回。由 thread.mu 保护。
 // 客户端据此分清「请求没了是因为收下了自己的作答」与「被别处答掉」：前者才能删掉主人写的草稿。
 type uiAnswers []UIAnswer
 
@@ -22,11 +29,39 @@ func (a *uiAnswers) add(id, key string) {
 	*a = append(*a, UIAnswer{RequestID: id, Key: key})
 }
 
-func (a uiAnswers) keyOf(id string) string {
+// by 返回答掉请求 id 的那次作答的键；ok 为假表示不知道它被答掉过。
+func (a uiAnswers) by(id string) (key string, ok bool) {
 	for _, e := range slices.Backward(a) {
 		if e.RequestID == id {
-			return e.Key
+			return e.Key, true
 		}
 	}
-	return ""
+	return "", false
+}
+
+// answerKeyPrefix 是作答在 thread_sends 里的键前缀；冒号不在 keyPattern 里，不会与消息的键相同。
+const answerKeyPrefix = "answer:"
+
+// recordAnswerLocked 记下受理了的作答，在给出回执之前。调用方持有 t.mu。
+func (s *Service) recordAnswerLocked(t *thread, id, key string) {
+	t.answered.add(id, key)
+	if key == "" {
+		return
+	}
+	if err := s.st.Q.InsertThreadSend(context.Background(), db.InsertThreadSendParams{ThreadID: t.id, Key: answerKeyPrefix + key,
+		State: sendDone, Attachments: "[]", Tag: id, CreatedAt: s.now()}); err != nil {
+		slog.Error("threads: 记录作答已受理失败", "thread", t.id, "err", err)
+	}
+}
+
+// loadAnswersLocked 在线程加载时放回受理过的作答。调用方持有 t.mu。
+func (s *Service) loadAnswersLocked(ctx context.Context, t *thread) {
+	rows, err := s.st.Q.ListReadAnswers(ctx, db.ListReadAnswersParams{ThreadID: t.id, Limit: uiAnswersCap})
+	if err != nil {
+		slog.Error("threads: 读取受理过的作答失败", "thread", t.id, "err", err)
+		return
+	}
+	for _, r := range slices.Backward(rows) {
+		t.answered.add(r.Tag, strings.TrimPrefix(r.Key, answerKeyPrefix))
+	}
 }
