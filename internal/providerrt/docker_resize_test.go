@@ -135,6 +135,14 @@ func TestDockerResize(t *testing.T) {
 			assert.Empty(t, r.tmp)
 		})
 	}
+	t.Run("内存变小但核数不够：同样先拒绝", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.d.Cfg.Types["tiny"] = config.DockerType{CPUs: 9, Memory: "2g"}
+		got, err := r.run(t, "tiny")
+		assert.ErrorContains(t, err, ResizeNoCapacity+": 宿主机只有 8 核，不够 9 核")
+		assert.Empty(t, got)
+		assert.Empty(t, r.tmp)
+	})
 	t.Run("降配：占用放得下", func(t *testing.T) {
 		// 页缓存能回收，占满也不挡降配
 		r := newResizeRig(t, memStat(gib/2, gib/4, 3*gib), nil)

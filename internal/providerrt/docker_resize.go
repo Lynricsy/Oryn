@@ -84,10 +84,14 @@ func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 	raise := func() error { return update(ctx, typ.CPUs, mem, 2*mem) } // swap 同 create 的缺省：内存的两倍
 	lower := st.HostConfig.Memory == 0 || mem < st.HostConfig.Memory
 	tmp := st.live() && d.managesTmp(st)
+	more := int64(0) // 还要宿主机多给多少内存；停机的 orb 现在不占
+	if !lower && st.live() {
+		more = mem - st.HostConfig.Memory
+	}
+	if err := d.hostHasRoom(typ.CPUs, mem, more); err != nil {
+		return err
+	}
 	if !lower {
-		if err := d.hostHasRoom(typ.CPUs, mem, mem-st.HostConfig.Memory, st.live()); err != nil {
-			return err
-		}
 		if err := raise(); err != nil {
 			return err
 		}
@@ -129,8 +133,8 @@ func (d *Docker) resize(ctx context.Context, j Job, out io.Writer) error {
 }
 
 // hostHasRoom 检查宿主机给得了目标规格。docker 只拦超过总核数的 CPU；内存上限不是预留，超过宿主机剩余的也照收，
-// 等 orb 真用起来时，被内核杀掉的可能是别的 orb。停机的 orb 现在不占内存，只比总量。
-func (d *Docker) hostHasRoom(cpus float64, mem, more int64, live bool) error {
+// 等 orb 真用起来时，被内核杀掉的可能是别的 orb。
+func (d *Docker) hostHasRoom(cpus float64, mem, more int64) error {
 	h := d.hostMetrics()
 	if cpus > float64(h.CPUCores) {
 		return fmt.Errorf("%s: 宿主机只有 %d 核，不够 %g 核", ResizeNoCapacity, h.CPUCores, cpus)
@@ -138,7 +142,7 @@ func (d *Docker) hostHasRoom(cpus float64, mem, more int64, live bool) error {
 	if total := h.MemTotalMB; total > 0 && mem>>20 > total {
 		return fmt.Errorf("%s: 宿主机总共只有 %d MiB 内存，不够 %d MiB", ResizeNoCapacity, total, mem>>20)
 	}
-	if avail := h.MemAvailableMB; live && avail != nil && more>>20 > *avail {
+	if avail := h.MemAvailableMB; more > 0 && avail != nil && more>>20 > *avail {
 		return fmt.Errorf("%s: 宿主机现在只剩 %d MiB 可用内存，扩容要再加 %d MiB", ResizeNoCapacity, *avail, more>>20)
 	}
 	return nil
