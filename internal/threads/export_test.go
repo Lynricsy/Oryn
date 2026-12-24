@@ -33,5 +33,17 @@ func (s *Service) BlockQuiesceForTest(ctx context.Context, threadID string, on b
 	return nil
 }
 
+// HoldResizeForTest 让已批准的申请停在「还没交给 provider」，返回放行函数。
+func (s *Service) HoldResizeForTest(id string) (release func()) {
+	s.resizing.Store(id, struct{}{})
+	return func() {
+		s.resizing.Delete(id)
+		s.go_(func(ctx context.Context) { s.applyResize(ctx, id) })
+	}
+}
+
+// OnSwapWaitsResizeForTest 在热换因为配置调整没做完而停下等待时调用 fn（每轮检查一次）；StartSwaps 之前设置。
+func (s *Service) OnSwapWaitsResizeForTest(fn func(orbID string)) { s.swapWaitsResize = fn }
+
 // NopSink 是丢弃全部事件的 Sink，外部测试包嵌入它只记录关心的事件。
 type NopSink = nopSink
