@@ -134,7 +134,7 @@ func (s *Service) gateSlot(ctx context.Context, orbID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	id, st := s.orbManaged(ctx, orb)
+	id, st, _ := s.orbManaged(ctx, orb)
 	if st != orbs.GitHubTokenOK {
 		return "", fmt.Errorf("github: orb %s 的 GitHub 身份不可用", orbID)
 	}

@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io/fs"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 )
 
 // 真实令牌：只在假控制面（egress.Handler 的 Resolver）与假上游里出现，orb 的 $HOME 里不能有。
@@ -40,8 +42,10 @@ type ghRemoteResolver struct {
 	begins []egress.GitHubWrite
 }
 
-func (r *ghRemoteResolver) Policy() egress.Policy                      { return r.pol }
-func (r *ghRemoteResolver) SecretByID(string) (string, []string, bool) { return "", nil, false }
+func (r *ghRemoteResolver) Policy() (egress.Policy, error) { return r.pol, nil }
+func (r *ghRemoteResolver) SecretByID(context.Context, string) (string, []string, error) {
+	return "", nil, secrets.ErrNotFound
+}
 func (r *ghRemoteResolver) GitToken(host, _ string) (string, bool) {
 	return ghRemoteGitToken, host == "github.com"
 }

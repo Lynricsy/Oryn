@@ -1,6 +1,7 @@
 package agentcfg
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/Lynricsy/Oryn/internal/egress"
+	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -37,22 +39,25 @@ providers:
 // fakeResolver：密钥名 → {id, 明文, 逗号分隔的 hosts}。
 type fakeResolver map[string][3]string
 
-func (f fakeResolver) Lookup(name string) (string, string, bool) {
+func (f fakeResolver) Lookup(name string) (string, string, error) {
 	v, ok := f[name]
-	return v[0], v[1], ok
+	if !ok {
+		return "", "", secrets.ErrNotFound
+	}
+	return v[0], v[1], nil
 }
 
-func (f fakeResolver) SecretByID(id string) (string, []string, bool) {
+func (f fakeResolver) SecretByID(_ context.Context, id string) (string, []string, error) {
 	for _, v := range f {
 		if v[0] == id {
 			var hosts []string
 			if v[2] != "" {
 				hosts = strings.Split(v[2], ",")
 			}
-			return v[1], hosts, true
+			return v[1], hosts, nil
 		}
 	}
-	return "", nil, false
+	return "", nil, secrets.ErrNotFound
 }
 
 func TestImportAndRender(t *testing.T) {
@@ -374,7 +379,7 @@ type policyResolver struct {
 	pol egress.Policy
 }
 
-func (p policyResolver) Policy() egress.Policy                            { return p.pol }
+func (p policyResolver) Policy() (egress.Policy, error)                   { return p.pol, nil }
 func (p policyResolver) GitToken(string, string) (string, bool)           { return "", false }
 func (p policyResolver) GitHubToken() (string, bool)                      { return "", false }
 func (p policyResolver) GitHubTokenRejected(string)                       {}
