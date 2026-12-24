@@ -22,7 +22,7 @@ bash "$HEAVY/lib/scene.sh"
 T='go test -count=1 -v -timeout 25m'
 magick_() { # Ubuntu 只有第 6 版，命令叫 convert
 	command -v magick && return
-	command -v convert || sudo apt-get install -y imagemagick
+	command -v convert || { sudo apt-get update -q; sudo apt-get install -yq imagemagick; }
 	printf '#!/bin/sh\nexec convert "$@"\n' | sudo tee /usr/local/bin/magick >/dev/null; sudo chmod +x /usr/local/bin/magick
 }
 case $1 in
