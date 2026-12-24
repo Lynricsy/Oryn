@@ -6367,6 +6367,8 @@
 			"rotateHint": "换一个之后旧的随即失效，输过旧码的人也要重新输入。",
 			"locked": "访问码被输错太多次，已锁定。换一个访问码后才能再输入。",
 			"published": "版本 {{version}}，发布于{{when}}",
+			"autoUpdates": "自动更新",
+			"autoUpdatesHint": "有新版本时，公开页会自动换成新版本",
 			"follow": "自动跟着最新版本更新",
 			"update": "更新到版本 {{head}}",
 			"pending": "版本 {{version}} 里有疑似密钥，没有自动发布",
@@ -7231,6 +7233,8 @@
 			"confirm": "确认发送这一份",
 			"changed": "刚才的确认没有生效：这张图又有过新的打码。请重新看过再决定。"
 		},
+		"notSent": "没有随消息发送，仍留在输入框：{{names}}。原因见附件上的说明",
+		"notSentHome": "没有随消息发送，仍留在首页的输入框：{{names}}。原因见附件上的说明",
 		"withheldOnly": "没有可发送的内容：附件里的图片没有遮全，不会发送。请补上打码、查看后确认，或移除它。",
 		"restoreOriginal": "查看",
 		"sendOriginal": "查看 {{name}} 为什么不发送",
@@ -8277,6 +8281,8 @@
 			"deadlinePassed": "已过 {{time}}，这张卡作废了，批准也不会执行",
 			"details": "详情",
 			"fact": {
+				"publish": "发布内容",
+				"access": "谁能打开",
 				"mode": "运行方式",
 				"project": "项目",
 				"status": "当前状态",
@@ -8297,6 +8303,16 @@
 				"description": "什么时候用"
 			},
 			"value": {
+				"publish": {
+					"fixed": "只公开第 {{version}} 版，之后的新版本不会自动公开。",
+					"fixed_stop": "只公开第 {{version}} 版，并会关闭自动更新：之后的新版本不会自动公开。",
+					"follow": "公开第 {{version}} 版，之后的新版本也会自动公开。",
+					"follow_behind": "公开第 {{version}} 版；已有的第 {{head}} 版和之后的新版本也会自动公开。"
+				},
+				"access": {
+					"code": "有访问码的人",
+					"public": "知道链接的任何人"
+				},
 				"mode": {
 					"thread": "在这个对话里运行",
 					"new_thread": "每次新开线程运行"

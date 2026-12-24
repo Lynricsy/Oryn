@@ -44,6 +44,7 @@ const server = attach
 				"-run",
 				"^TestWebCSPProbeServer$",
 				"-count=1",
+				"-timeout=35m",
 				"-v",
 			],
 			{
@@ -51,6 +52,8 @@ const server = attach
 				env: {
 					...process.env,
 					ORYN_WEB_CSP_PROBE: manifestPath,
+					// 要盖过全部场景的总时长（2026-12 约 10 分钟）；跑完时由 `m.done` 立即结束
+					ORYN_WEB_CSP_PROBE_HOLD: "30m",
 					// 沙箱不可用时报错，不许悄悄跳过
 					ORYN_REQUIRE_SANDBOX: "1",
 				},

@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -232,12 +234,111 @@ func (s *Service) PublicationUsage(ctx context.Context) (int64, error) {
 	return s.st.Q.ArtifactPublicationUsage(ctx)
 }
 
-// PublishParams 是 Publish 的参数；Version / Follow 为 nil 时新建取最新版本 / 跟随，更新时不变。
+// PublishParams 是 Publish 的参数。Version 为 nil 时新建取最新版本，更新时不变。Follow 为 nil 时：给了 Version 就固定在那一版，
+// 之后的新版本不会自动发布（确认 pending_version 时不变）；没给 Version 时新建为跟随，更新时不变。
 type PublishParams struct {
 	Access              string
 	Version             *int
 	Follow              *bool
 	AcknowledgeFindings bool
+	// Revision 非 nil 时，只在发布设置仍是这一份（见 pubRevision）时生效，否则回 CodePublicationChanged。
+	Revision *string
+}
+
+// PublishPlan 是一次发布会做的事：把哪一版发布出去、之后是否跟随。
+type PublishPlan struct {
+	Version int
+	Follow  bool
+	// Head 是此刻的最新版本。
+	Head int
+	// StopsFollow 为真表示现在的发布在跟随，这次会关掉它。
+	StopsFollow bool
+	// Acknowledged 为真表示 AcknowledgeFindings 对 Version 这一版算数（见 Publish）。
+	Acknowledged bool
+	// Revision 是得出这份计划时的发布设置；连同计划交回 Publish，期间设置变了就不会生效。
+	Revision string
+}
+
+// PlanPublish 算出 Publish(p) 此刻会做什么，不改任何东西；给主人确认之前用。
+func (s *Service) PlanPublish(ctx context.Context, id string, p PublishParams) (PublishPlan, error) {
+	if _, err := s.publishing(); err != nil {
+		return PublishPlan{}, err
+	}
+	if !validAccess(p.Access) {
+		return PublishPlan{}, opErr(CodeInvalid, "access 必须是 private、code 或 public。")
+	}
+	defer s.pubLock(id)()
+	a, cur, version, follow, err := s.resolvePublish(ctx, id, p)
+	if err != nil {
+		return PublishPlan{}, err
+	}
+	return PublishPlan{
+		Version: int(version), Follow: follow, Head: int(a.Head), StopsFollow: cur != nil && cur.Follow != 0 && !follow,
+		Acknowledged: s.acknowledged(id, version, p), Revision: pubRevision(cur),
+	}, nil
+}
+
+// resolvePublish 读出 artifact 与它的发布记录（未发布时 cur 为 nil），定下 p 要发布的版本与是否跟随。调用方持有 pubLock。
+func (s *Service) resolvePublish(ctx context.Context, id string, p PublishParams) (a db.Artifact, cur *db.ArtifactPublication, version int64, follow bool, err error) {
+	if a, err = getRow(ctx, s.st.Q, id); err != nil {
+		return
+	}
+	row, err := s.st.Q.GetArtifactPublication(ctx, id)
+	switch {
+	case err == nil:
+		cur = &row
+	case !errors.Is(err, sql.ErrNoRows):
+		return
+	case a.DeletedAt != nil:
+		return a, nil, 0, false, deletedErr(id)
+	}
+	version, follow, err = a.Head, true, nil
+	if cur != nil {
+		version, follow = cur.Version, cur.Follow != 0
+	}
+	if p.Version != nil {
+		if *p.Version < 1 {
+			return a, cur, 0, false, opErr(CodeInvalid, "version 必须从 1 开始。")
+		}
+		if version, err = resolveVersion(a, *p.Version); err != nil {
+			return
+		}
+		if cur == nil || cur.PendingVersion == nil || version != *cur.PendingVersion {
+			follow = false
+		}
+	}
+	if p.Follow != nil {
+		follow = *p.Follow
+	}
+	return a, cur, version, follow, nil
+}
+
+// acknowledged 报告 p 的确认对 version 算数：带 version 的确认豁免那个版本；不带的只豁免上次被挡下、命中已给用户看过的版本。
+func (s *Service) acknowledged(id string, version int64, p PublishParams) bool {
+	return p.AcknowledgeFindings && (p.Version != nil || s.rejects.is(id, version))
+}
+
+// pubRevision 标出一份发布设置：哪条记录、访问方式（改访问方式或换码时 code_gen 加一）、是否跟随、发布的版本。
+func pubRevision(cur *db.ArtifactPublication) string {
+	if cur == nil {
+		return "none"
+	}
+	return fmt.Sprintf("%s.%s.%d.%d.%d", cur.ID, cur.Access, cur.CodeGen, cur.Follow, cur.Version)
+}
+
+// atRevision 报告发布设置仍是 rev 那一份。跟随推进换到更新的版本不算设置变了。
+func atRevision(cur *db.ArtifactPublication, rev string) bool {
+	if pubRevision(cur) == rev {
+		return true
+	}
+	if cur == nil || cur.Follow == 0 {
+		return false
+	}
+	head, tail := rev[:strings.LastIndexByte(rev, '.')+1], rev[strings.LastIndexByte(rev, '.')+1:]
+	v, err := strconv.ParseInt(tail, 10, 64)
+	then := *cur
+	then.Version = v
+	return err == nil && head != "" && v < cur.Version && pubRevision(&then) == rev
 }
 
 // Publish 发布 artifact 或更新它的发布记录。发布为 code / public 时，若暴露面变大（新建、换版本或从 private 改来）
@@ -253,40 +354,20 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 		return Publication{}, opErr(CodeInvalid, "access 必须是 private、code 或 public。")
 	}
 	defer s.pubLock(id)()
-	a, err := getRow(ctx, s.st.Q, id)
+	a, row, version, follow, err := s.resolvePublish(ctx, id, p)
 	if err != nil {
 		return Publication{}, err
 	}
-	cur, err := s.st.Q.GetArtifactPublication(ctx, id)
-	exists := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return Publication{}, err
+	if p.Revision != nil && !atRevision(row, *p.Revision) {
+		return Publication{}, opErr(CodePublicationChanged, "发布设置在这期间改过，这次没有生效。")
 	}
-	if !exists && a.DeletedAt != nil {
-		return Publication{}, deletedErr(id)
-	}
-
-	version := a.Head
+	exists, cur := row != nil, db.ArtifactPublication{}
 	if exists {
-		version = cur.Version
-	}
-	if p.Version != nil {
-		if *p.Version < 1 {
-			return Publication{}, opErr(CodeInvalid, "version 必须从 1 开始。")
-		}
-		if version, err = resolveVersion(a, *p.Version); err != nil {
-			return Publication{}, err
-		}
-	}
-	follow := !exists || cur.Follow != 0
-	if p.Follow != nil {
-		follow = *p.Follow
+		cur = *row
 	}
 
 	exposed := p.Access != AccessPrivate && (!exists || cur.Version != version || cur.Access == AccessPrivate)
-	// 带 version 的确认豁免那个版本；不带的只豁免上次被挡下、命中已给用户看过的版本
-	acked := p.AcknowledgeFindings && (p.Version != nil || s.rejects.is(id, version))
-	if exposed && !acked && cfg.Scan != nil {
+	if exposed && !s.acknowledged(id, version, p) && cfg.Scan != nil {
 		files, err := s.scanFiles(ctx, id, int(version))
 		if err != nil {
 			return Publication{}, err
@@ -338,9 +419,9 @@ func (s *Service) Publish(ctx context.Context, id string, p PublishParams) (Publ
 	if err != nil {
 		return Publication{}, err
 	}
-	// 跟随且没指定版本（如重新打开跟随）时记录落后于最新版本：交给跟随推进追平（扫描与等待确认照常），
+	// 跟随且没指定版本（如重新打开跟随），或主人确认过的跟随发布（卡面写明已有的更新版本也会公开）落后于最新版本：交给跟随推进追平（扫描与等待确认照常），
 	// worker 落库要拿 pubLock，在这次调用返回之后才进行
-	if r.Follow != 0 && p.Version == nil && r.Version < a.Head {
+	if r.Follow != 0 && (p.Version == nil || p.Revision != nil) && r.Version < a.Head {
 		s.followVersion(id, 0)
 	}
 	return cfg.fromPubRow(r), nil

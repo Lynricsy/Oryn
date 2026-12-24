@@ -218,6 +218,53 @@ func TestComposerSaveContinuesAfterSend(t *testing.T) {
 	assert.False(t, saved)
 }
 
+// 没有随消息发出的附件（标着「先不发送」的）留在主草稿里：别的设备和刷新后的页面都看得到，也不会被过期的保存冲掉。
+func TestComposerClaimKeepsUnsentAttachments(t *testing.T) {
+	const kept = `{"tokens":[],"attachments":[{"key":"shot","name":"shot.png","size":3}]}`
+	frame := func(msg string, rev int64) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"type":"prompt","message":%q,"orynDraft":{"rev":%d,"device":"devA","edited":false,"kept":%q}}`, msg, rev, kept))
+	}
+	t.Run("受理", func(t *testing.T) {
+		f, th, a := draftThread(t)
+		f.putComposer(th.id, 0, "明天开会", "devA")
+		require.NoError(t, f.s.Command(f.ctx, th.id, frame("明天开会", 1), noReply))
+		assert.NotContains(t, recvFrame(t, a), "shot.png", "留下的不交给 agent")
+		d := f.composer(th.id)
+		assert.Empty(t, d.Text)
+		assert.Equal(t, kept, d.State)
+		assert.Equal(t, int64(1), d.SentRev)
+		// 别的设备基于发出的那版的保存：不覆盖留下的附件
+		saved, d := f.putComposer(th.id, 1, "别的设备的旧稿", "devB")
+		assert.False(t, saved)
+		assert.Equal(t, kept, d.State)
+		require.Len(t, d.Conflicts, 1)
+	})
+	t.Run("紧接着把留下的也发出", func(t *testing.T) {
+		f, th, a := draftThread(t)
+		f.putComposer(th.id, 0, "明天开会", "devA")
+		require.NoError(t, f.s.Command(f.ctx, th.id, frame("明天开会", 1), noReply))
+		recvFrame(t, a)
+		// 还没收到清空的推送，仍基于第 1 版
+		require.NoError(t, f.s.Command(f.ctx, th.id, claimFrame("这张也看下", 1, "devA", true), noReply))
+		assert.Equal(t, "这张也看下", nextMessage(t, a))
+		assert.Empty(t, f.composer(th.id).State, "已经发出的不再留着")
+	})
+	t.Run("没能受理时整份还原", func(t *testing.T) {
+		f := newFixture(t, Config{})
+		th := f.thread(f.boxOrb("stopped", true), StateIdle)
+		f.putComposer(th.id, 0, "明天开会", "devA")
+		requireCode(t, f.s.Command(f.ctx, th.id, frame("明天开会", 1), noReply), CodeBoxStopped)
+		d := f.composer(th.id)
+		assert.Equal(t, "明天开会", d.Text)
+		assert.Empty(t, d.State)
+	})
+	t.Run("超过上限", func(t *testing.T) {
+		f, th, _ := draftThread(t)
+		big := json.RawMessage(fmt.Sprintf(`{"type":"prompt","message":"x","orynDraft":{"rev":0,"device":"d","edited":false,"kept":%q}}`, strings.Repeat("x", maxComposerState+1)))
+		requireCode(t, f.s.Command(f.ctx, th.id, big, noReply), RouteInvalidFrame)
+	})
+}
+
 // 命令没能受理（停着的 box 同步拒绝）：清空的草稿还原，发送记录撤销（同一版可以再发）。
 func TestComposerClaimRestoredOnRejectedCommand(t *testing.T) {
 	f := newFixture(t, Config{})

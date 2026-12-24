@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/artifacts"
 	"github.com/Lynricsy/Oryn/internal/gate"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -134,12 +135,16 @@ func TestGateOrynConfirmSkipsReview(t *testing.T) {
 	ge := newGateEnv(t)
 	fake := &fakeAPI{}
 	ge.c.SetAPI(fake)
+	arts := ge.withArtifacts()
+	arts.ConfigurePublishing(artifacts.PublishConfig{GrantKey: artifacts.DeriveGrantKey([]byte("k"))})
+	art, err := arts.Create(ge.ctx, artifacts.CreateParams{Title: "页", Files: []artifacts.FileChange{{Path: "index.html", Data: strings.NewReader("<h1>v1</h1>")}}})
+	require.NoError(t, err)
 	conv := ge.assistant()
 	gateMode(ge.env, "ask")
 
 	for _, args := range []string{
 		`{"op":"putSecret","args":{"name":"A","body":{"value":"s3cret","mode":"env"}}}`,
-		`{"op":"publishArtifact","args":{"id":"a1","body":{"access":"public"}}}`,
+		`{"op":"publishArtifact","args":{"id":"` + art.ID + `","body":{"access":"public"}}}`,
 	} {
 		res := ge.call(conv, ToolOryn, args, false)
 		require.False(t, res.IsError, res.Text)
