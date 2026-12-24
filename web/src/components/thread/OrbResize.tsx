@@ -283,7 +283,12 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 								type: resize.toType,
 							})}
 				</div>
-				{applied && resize.error && (
+				{applied && (
+					<p className="mt-0.5 text-muted text-xs">
+						{t("orbResize.restoreHint", { type: resize.fromType })}
+					</p>
+				)}
+				{applied && resize.error && !full && (
 					<p className="mt-0.5 text-warn-ink text-xs [overflow-wrap:anywhere]">
 						{t("orbResize.restoreFailed", { reason: resize.error })}
 					</p>
@@ -294,7 +299,10 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 							error={
 								full
 									? new Error(
-											t("orbResize.restoreBusy", { type: resize.fromType }),
+											t("orbResize.restoreBusy", {
+												type: resize.fromType,
+												reason: (restore.error as ApiError).message,
+											}),
 										)
 									: restore.error
 							}

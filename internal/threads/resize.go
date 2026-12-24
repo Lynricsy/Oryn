@@ -219,7 +219,7 @@ func (s *Service) applyResize(ctx context.Context, id string) {
 	s.publishOrbs(ctx, row.OrbID)
 	note := "主人同意了，这台 orb 已换成 " + row.ToType + "，进程没有重启。继续手头的工作"
 	if base != row.ToType {
-		note += "；这台 orb 冻结或停机后会自动恢复成 " + base + "，内存或 /tmp 的占用放不下时不恢复。用完及时清理 /tmp 与后台进程，之后还需要更大的配置就再申请"
+		note += "；这台 orb 冻结或停机后会自动恢复成 " + base + "，内存或 /tmp 的占用放不下时不恢复；恢复之后内存再涨过原来的上限，程序会被系统结束。用完及时清理 /tmp 与后台进程，之后还需要更大的配置就再申请"
 	}
 	s.tellResize(ctx, row.ThreadID, note+"。")
 }

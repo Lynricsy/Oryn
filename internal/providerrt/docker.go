@@ -43,6 +43,10 @@ type Docker struct {
 	hookTmpSize                  func(pid int, size int64) error
 	hookProcRoot, hookCgroupRoot string
 	hookHostMetrics              func() *apigen.ProviderHostMetrics
+	hookShrinkTime               time.Duration
+
+	// orbMu 让同一台 orb 改变运行状态的任务串行：shrink 冻结期间，暂停任务会把它当成已经冻结，唤醒任务会提前解冻。
+	orbMu sync.Map // orbID → *sync.Mutex
 
 	baseMu     sync.Mutex
 	baseID     string
@@ -209,8 +213,19 @@ func (d *Docker) Preflight(ctx context.Context) error {
 	return nil
 }
 
+func (d *Docker) lockOrb(orbID string) func() {
+	v, _ := d.orbMu.LoadOrStore(orbID, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // Exec 实现 Driver。
 func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobResult, error) {
+	switch j.Op {
+	case "spawn", "pause", "resize", "delete":
+		defer d.lockOrb(j.OrbID)()
+	}
 	switch j.Op {
 	case "spawn":
 		return d.spawn(ctx, j, out)

@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,6 +48,13 @@ func newResizeRig(t *testing.T, stat string, edit func(st map[string]any)) *resi
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "proc", "42"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "proc", "42", "cgroup"), []byte("0::/system.slice/docker-cid1.scope/init.scope\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(r.cg, "memory.stat"), []byte(stat), 0o644))
+	for name, v := range map[string]string{
+		"memory.max": fmt.Sprint(4 * gib), "memory.current": fmt.Sprint(gib),
+		"memory.high": "max", "cgroup.freeze": "0", "cgroup.events": "populated 1\nfrozen 1\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(r.cg, name), []byte(v), 0o644))
+	}
+	r.d.hookShrinkTime = 60 * time.Millisecond
 	r.d.hookTmpSize = func(pid int, size int64) error {
 		assert.Equal(t, 42, pid)
 		r.tmp = append(r.tmp, size)
@@ -55,8 +65,9 @@ func newResizeRig(t *testing.T, stat string, edit func(st map[string]any)) *resi
 	}
 	st := map[string]any{
 		"ID":         "cid1",
+		"Name":       "/orb-x",
 		"State":      map[string]any{"Status": "running", "Pid": 42},
-		"HostConfig": map[string]any{"NanoCpus": int64(2e9), "Memory": 4 * gib, "MemorySwap": 8 * gib, "Runtime": "runc", "Tmpfs": map[string]string{"/tmp": strings.TrimPrefix(orbTmpfs(4*gib), "/tmp:")}},
+		"HostConfig": map[string]any{"Memory": 4 * gib, "Runtime": "runc", "Tmpfs": map[string]string{"/tmp": strings.TrimPrefix(orbTmpfs(4*gib), "/tmp:")}},
 	}
 	if edit != nil {
 		edit(st)
@@ -85,24 +96,51 @@ func memStat(anon, shmem, file int64) string {
 	return fmt.Sprintf("anon %d\nfile %d\nshmem %d\n", anon, file+shmem, shmem)
 }
 
+// limits 是内核里的状态：内存上限（GiB）与有没有冻着。
+func (r *resizeRig) limits(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.cg, "memory.max"))
+	require.NoError(t, err)
+	n, err := strconv.ParseInt(string(b), 10, 64)
+	require.NoError(t, err)
+	f, err := os.ReadFile(filepath.Join(r.cg, "cgroup.freeze"))
+	require.NoError(t, err)
+	h, err := os.ReadFile(filepath.Join(r.cg, "memory.high"))
+	require.NoError(t, err)
+	assert.Equal(t, "max", string(h), "memory.high 只在盯着的几秒里用")
+	return fmt.Sprintf("%dg frozen=%s", n/gib, f)
+}
+
+func (r *resizeRig) put(t *testing.T, name, v string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(r.cg, name), []byte(v), 0o644))
+}
+
 func TestDockerResize(t *testing.T) {
 	const up = "update --cpus 4.5 --memory 8589934592 --memory-swap 17179869184 orb-x"
 	const down = "update --cpus 1 --memory 2147483648 --memory-swap 4294967296 orb-x"
 	small := memStat(gib/2, gib/4, 0)
 
-	t.Run("升配：先放宽内存再放大 /tmp", func(t *testing.T) {
+	t.Run("升配：先放大 /tmp 再放宽内存", func(t *testing.T) {
 		r := newResizeRig(t, small, nil)
 		got, err := r.run(t, "large")
 		require.NoError(t, err)
 		assert.Equal(t, []string{up}, got)
 		assert.Equal(t, []int64{4 * gib}, r.tmp)
 	})
-	t.Run("升配：/tmp 放大失败时还原 CPU 与内存", func(t *testing.T) {
+	t.Run("升配：docker update 失败时还原 /tmp", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.fd.write(t, "fail.update", "")
+		_, err := r.run(t, "large")
+		require.ErrorContains(t, err, "injected")
+		assert.Equal(t, []int64{4 * gib, 2 * gib}, r.tmp)
+	})
+	t.Run("升配：/tmp 放大失败时不动 CPU 与内存", func(t *testing.T) {
 		r := newResizeRig(t, small, nil)
 		r.fail[4*gib] = errors.New("remount failed")
 		got, err := r.run(t, "large")
 		require.ErrorContains(t, err, "remount failed")
-		assert.Equal(t, []string{up, "update --cpus 2 --memory 4294967296 --memory-swap 8589934592 orb-x"}, got)
+		assert.Empty(t, got)
 	})
 	for name, tc := range map[string]struct {
 		cores        int
@@ -150,42 +188,111 @@ func TestDockerResize(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{down}, got)
 		assert.Equal(t, []int64{gib}, r.tmp)
+		assert.Equal(t, "2g frozen=0", r.limits(t))
 	})
-	t.Run("降配：进程内存放不下，不动内存并还原 /tmp", func(t *testing.T) {
-		r := newResizeRig(t, memStat(gib*3/2, 0, 0), nil)
-		got, err := r.run(t, "tiny")
-		assert.ErrorContains(t, err, ResizeBusy)
-		assert.Empty(t, got)
-		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
-	})
-	t.Run("降配：已换出的内存也算占用", func(t *testing.T) {
+	const before = "4g frozen=0"
+	for name, tc := range map[string]struct {
+		set  func(r *resizeRig)
+		want string
+		tmp  []int64
+	}{
+		"进程内存放不下":    {set: func(r *resizeRig) { r.put(t, "memory.stat", memStat(gib*9/5, 0, 0)) }, want: "缩到 2048 MiB 要先降到 1792 MiB 以下"},
+		"已换出的内存也算占用": {set: func(r *resizeRig) { r.put(t, "memory.swap.current", fmt.Sprintln(5*gib/4)) }, want: "占着 2048 MiB"},
+		"/tmp 放不下":   {set: func(r *resizeRig) { r.fail[gib] = errTmpfsInUse }, want: "/tmp 已用的空间超过 1024 MiB", tmp: []int64{gib}},
+		"缓存回收不下来":    {set: func(r *resizeRig) { r.put(t, "memory.current", fmt.Sprint(3*gib)) }, want: "文件缓存还没来得及写回磁盘"},
+		"有进程停不住":     {set: func(r *resizeRig) { r.put(t, "cgroup.events", "populated 1\nfrozen 0\n") }, want: "有进程卡在等磁盘"},
+	} {
+		t.Run("降配："+name, func(t *testing.T) {
+			r := newResizeRig(t, small, nil)
+			tc.set(r)
+			got, err := r.run(t, "tiny")
+			assert.ErrorContains(t, err, ResizeBusy+": ")
+			assert.ErrorContains(t, err, tc.want)
+			assert.Empty(t, got)
+			if tc.tmp != nil {
+				// 内核拒绝缩小 /tmp 时它没有变；解冻之后也没有别的改动
+				assert.Contains(t, r.tmp, gib)
+			}
+			assert.Equal(t, before, r.limits(t), "上限没变，也没留在冻结状态")
+		})
+	}
+	t.Run("降配：占用还在快速上涨", func(t *testing.T) {
 		r := newResizeRig(t, small, nil)
-		require.NoError(t, os.WriteFile(filepath.Join(r.cg, "memory.swap.current"), []byte(fmt.Sprintln(gib)), 0o644))
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for n := gib / 2; ; n += 8 << 20 {
+				select {
+				case <-stop:
+					return
+				case <-time.After(2 * time.Millisecond):
+					tmp := filepath.Join(r.cg, "stat.tmp")
+					_ = os.WriteFile(tmp, []byte(memStat(n, 0, 0)), 0o644)
+					_ = os.Rename(tmp, filepath.Join(r.cg, "memory.stat"))
+				}
+			}
+		})
 		got, err := r.run(t, "tiny")
-		assert.ErrorContains(t, err, ResizeBusy)
+		close(stop)
+		wg.Wait()
+		assert.ErrorContains(t, err, "还在快速上涨")
 		assert.Empty(t, got)
-	})
-	t.Run("降配：/tmp 放不下", func(t *testing.T) {
-		r := newResizeRig(t, small, nil)
-		r.fail[gib] = errTmpfsInUse
-		got, err := r.run(t, "tiny")
-		assert.ErrorContains(t, err, ResizeBusy)
-		assert.Empty(t, got)
-		assert.Equal(t, []int64{gib}, r.tmp)
+		assert.Empty(t, r.tmp)
+		assert.Equal(t, before, r.limits(t))
 	})
 	t.Run("降配：读不到占用时不动手", func(t *testing.T) {
 		r := newResizeRig(t, "", nil)
 		got, err := r.run(t, "tiny")
 		require.Error(t, err)
 		assert.Empty(t, got)
-		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+		assert.Empty(t, r.tmp)
+		assert.Equal(t, before, r.limits(t))
 	})
-	t.Run("降配：docker update 失败时还原 /tmp", func(t *testing.T) {
+	t.Run("降配：已冻结的不看涨速，结束后仍由 docker 冻着", func(t *testing.T) {
+		r := newResizeRig(t, small, func(st map[string]any) { st["State"] = map[string]any{"Status": "paused", "Pid": 42} })
+		r.put(t, "cgroup.freeze", "1")
+		got, err := r.run(t, "tiny")
+		require.NoError(t, err)
+		assert.Equal(t, []string{down}, got)
+		assert.Equal(t, "2g frozen=1", r.limits(t))
+	})
+	t.Run("provider 中途被杀：启动时解冻并改回上限", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		r.put(t, "cgroup.freeze", "1")
+		r.put(t, "memory.max", fmt.Sprint(2*gib))
+		r.fd.write(t, "ps", "orb-x\n")
+		r.d.settleAll(context.Background())
+		assert.Equal(t, before, r.limits(t))
+		assert.Equal(t, []int64{2 * gib}, r.tmp)
+	})
+	t.Run("降配：docker update 失败时还原内存与 /tmp", func(t *testing.T) {
 		r := newResizeRig(t, small, nil)
 		r.fd.write(t, "fail.update", "")
 		_, err := r.run(t, "tiny")
 		require.Error(t, err)
 		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+		assert.Equal(t, before, r.limits(t))
+	})
+	t.Run("降配：刚缩小占用就涨上来，放回原上限", func(t *testing.T) {
+		r := newResizeRig(t, small, nil)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range 5000 {
+				if b, _ := os.ReadFile(filepath.Join(r.cg, "memory.max")); string(b) == fmt.Sprint(2*gib) {
+					_ = os.WriteFile(filepath.Join(r.cg, "stat.tmp"), []byte(memStat(gib*9/5, 0, 0)), 0o644)
+					_ = os.Rename(filepath.Join(r.cg, "stat.tmp"), filepath.Join(r.cg, "memory.stat"))
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		got, err := r.run(t, "tiny")
+		<-done
+		assert.ErrorContains(t, err, ResizeBusy+": 程序和内存盘占着 1843 MiB")
+		assert.Empty(t, got)
+		assert.Equal(t, []int64{gib, 2 * gib}, r.tmp)
+		assert.Equal(t, before, r.limits(t))
 	})
 	t.Run("升级前建的 orb 的 /tmp 不是内存盘", func(t *testing.T) {
 		r := newResizeRig(t, small, func(st map[string]any) { st["HostConfig"].(map[string]any)["Tmpfs"] = nil })

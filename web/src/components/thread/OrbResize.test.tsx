@@ -241,7 +241,7 @@ describe("信息面板", () => {
 		);
 	});
 
-	it("resize_busy：说明占用放不下，仍可再试", async () => {
+	it("resize_busy：说明服务端给的原因，仍可再试", async () => {
 		seed({ resize: resize({ state: "applied" }) });
 		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
 			reply({ code: "resize_busy", message: "raw server text" }, 409),
@@ -250,7 +250,10 @@ describe("信息面板", () => {
 		fireEvent.click(screen.getByRole("button", { name: "现在恢复" }));
 		const alert = await screen.findByRole("alert");
 		expect(alert).toHaveTextContent(
-			i18n.t("orbResize.restoreBusy", { type: "medium" }),
+			i18n.t("orbResize.restoreBusy", {
+				type: "medium",
+				reason: "raw server text",
+			}),
 		);
 		expect(screen.getByRole("button", { name: "现在恢复" })).toBeEnabled();
 	});
