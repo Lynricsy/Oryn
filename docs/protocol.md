@@ -2726,7 +2726,7 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 
 正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。保存 omp 配置时立即作废已缓存的策略，由下一个请求按新配置重建，不论 orb 是否连着、下发是否成功；已经发出、正在返回的请求不中断。
 
-models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。引用的密钥与地址由控制面检查；结构错误（`api` 拼错、类型写错等）由钉住的 omp 检查（`coordinator.omp_path` 未配置时不查），因为 omp 遇到这类错误会停用整份 models.yml，被点名的 provider 先缩成最小写法再下发。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
+models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。Core 遇到结构错误（`api` 拼错、类型写错、数字没加引号等）会停用整份 models.yml，所以控制面在保存和下发时先按钉住的 Core 的规则（`core/models-schema.json`）逐个检查写法，写错的缩成最小写法再下发。检查在进程内完成，不运行 omp，与 `coordinator.omp_path` 是否配置无关。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
 
 ### 出站代理：GitHub 路由
 
