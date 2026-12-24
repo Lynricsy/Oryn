@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -214,12 +215,13 @@ type treeEntry struct {
 // rescueSkip 是每个容器自己的文件，由 Docker 生成。
 var rescueSkip = map[string]bool{"/": true, "/.dockerenv": true, "/etc/hosts": true, "/etc/hostname": true, "/etc/resolv.conf": true, "/sbin/docker-init": true, "/usr/bin/docker-init": true}
 
-// eachFile 依次读出容器里的全部文件，跳过 rescueSkip 与挂载点里的内容。
+// eachFile 依次读出容器里的全部文件，跳过 rescueSkip、/dev 与挂载点里的内容。
 func (d *Docker) eachFile(ctx context.Context, container string, mounts []string, fn func(name string, h *tar.Header, r io.Reader) error) error {
 	s, err := d.execStream(ctx, "cp", "-a", container+":/", "-")
 	if err != nil {
 		return err
 	}
+	mounts = append([]string{"/dev"}, mounts...)
 	tr := tar.NewReader(s)
 	for {
 		h, err := tr.Next()
@@ -329,7 +331,8 @@ func (d *Docker) copyDead(ctx context.Context, op *rescueOp, j Job, dead string)
 			return nil
 		}
 		if pass == 2 {
-			return lost(reasonDeadUnreadable, "container %s is damaged and %d files could not be copied intact; the damaged container was kept", j.OrbID, len(todo))
+			return lost(reasonDeadUnreadable, "container %s is damaged and %d files could not be copied intact (%s); the damaged container was kept",
+				j.OrbID, len(todo), strings.Join(slices.Sorted(maps.Keys(todo))[:min(5, len(todo))], ", "))
 		}
 		op.total.Store(op.copied.Load() + need)
 		if free, ok := d.diskFree(); ok && free-need < minFree {
@@ -385,7 +388,8 @@ func (d *Docker) copyFiles(ctx context.Context, op *rescueOp, from, to string, m
 	pr, pw := io.Pipe()
 	wrote := make(chan error, 1)
 	go func() {
-		err := d.execIn(ctx, pr, io.Discard, io.Discard, nil, "cp", "-a", "-", to+":/")
+		// 不带 -a：对容器写入时，-a 会把所有者一律改成容器的运行用户，而不是照 tar 里写的
+		err := d.execIn(ctx, pr, io.Discard, io.Discard, nil, "cp", "-", to+":/")
 		_ = pr.CloseWithError(errors.Join(errors.New("docker cp 已退出"), err))
 		wrote <- err
 	}()

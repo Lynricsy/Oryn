@@ -38,7 +38,7 @@ for b in sh sleep mkdir mv cat rm ln chmod xargs id chown pkill; do p=$(command 
 mkdir -p usr/local/bin home/user/repo tmp etc opt data; ln -s usr/bin bin
 printf '#!/bin/sh\nmkdir -p /home/user/.oryn; echo boot >> /home/user/.oryn/boots\nexec sleep 100000\n' > usr/local/bin/orbd; chmod 755 usr/local/bin/orbd
 echo a > home/user/repo/keep; echo b > home/user/repo/gone; echo img > opt/tool
-tar -c . | docker import --change 'ENV PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin' --change 'ENV HOME=/home/user' - rig:1`
+chown -R 1000:1000 home/user data; tar -c . | docker import --change 'USER 1000:1000' --change 'ENV PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin' --change 'ENV HOME=/home/user' - rig:1`
 
 func newDockerdRig(t *testing.T) *dockerdRig {
 	base := os.Getenv("ORYN_DOCKERD_TEST_DIR")
@@ -224,7 +224,7 @@ func TestRealDockerDead(t *testing.T) {
 	orb := ids.Orb()
 	_, got := spawnErr(d, spawnJob(orb, new(false)))
 	require.Empty(t, got)
-	r.sh(`docker exec "$1" sh -c 'cd /home/user; echo mine > mark; rm -r repo/gone; echo changed > repo/keep; mkdir -p deep/er; ln -s ../mark deep/link; ln mark deep/hard
+	r.sh(`docker exec -u 0 "$1" sh -c 'cd /home/user; echo mine > mark; rm -r repo/gone; echo changed > repo/keep; mkdir -p deep/er; ln -s ../mark deep/link; ln mark deep/hard
 echo sys > /etc/installed; echo v2 > /opt/tool; echo w > /data/work; chown 1000:1000 mark; chmod 600 mark'`, orb)
 	dead := r.cid(orb)
 	r.markDead(orb)
@@ -246,6 +246,8 @@ echo sys > /etc/installed; echo v2 > /opt/tool; echo w > /data/work; chown 1000:
 	assert.NotEqual(t, dead, r.cid(orb))
 	assert.Equal(t, "running", r.sh(`docker inspect -f '{{.State.Status}}' "$1"`, orb))
 	assert.Equal(t, "mine\nmine\nchanged\nsys\nv2\nw", r.sh(`docker exec "$1" cat /home/user/mark /home/user/deep/hard /home/user/repo/keep /etc/installed /opt/tool /data/work`, orb), "主目录内外都在")
+	assert.Equal(t, "1000/1000\n0/0", r.sh(`for f in /home/user/mark /opt/tool; do docker cp "$1":$f - | tar -tv --numeric-owner | awk '{print $2}'; done`, orb),
+		"所有者照旧，不会都变成容器的运行用户")
 	assert.Equal(t, "no", r.sh(`docker exec "$1" sh -c '[ -e /home/user/repo/gone ] && echo yes || echo no'`, orb), "删过的文件不会回来")
 	assert.Equal(t, "no", r.sh(`docker exec "$1" sh -c '[ -e /opt/stray ] && echo yes || echo no'`, orb), "上次中断留下的")
 	assert.Equal(t, dead, r.cid(deadName(orb, dead)), "原容器改名保留")
