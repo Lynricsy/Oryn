@@ -14,6 +14,7 @@ import {
 	buildEnvPrompt,
 	dismissBanner,
 	type EnvBanner as EnvBannerData,
+	type FailureReason,
 	isFailureBanner,
 	loadDismissed,
 	onDismissedChange,
@@ -274,6 +275,32 @@ function BannerShell({
 	);
 }
 
+/** 失败原因：认得出的说一句人话，原文收在「详细信息」里；认不出的（含旧数据）直接显示原文。 */
+function FailureDetail({ reason, cause, detail }: FailureReason) {
+	const { t } = useTranslation();
+	if (!cause || cause === "unknown") return reason || t("env.noReason");
+	return (
+		<>
+			{cause === "agent_start_failed"
+				? t("env.agentFailedHint")
+				: t(`inbox.cause.${cause}`)}
+			{detail && (
+				<code className="ml-1.5 break-all font-mono">
+					{cause === "provider_command"
+						? t("inbox.exitCode", { code: detail })
+						: detail}
+				</code>
+			)}
+			<details className="mt-0.5 text-faint">
+				<summary className="cursor-pointer select-none hover:text-muted">
+					{t("actionError.detail")}
+				</summary>
+				<code className="mt-0.5 block break-all font-mono">{reason}</code>
+			</details>
+		</>
+	);
+}
+
 /** 线程页输入区上方的环境提示条；按线程挂载（父组件以 threadId 作 key）。 */
 export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 	const { t } = useTranslation();
@@ -319,7 +346,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				title={t(
 					banner.kind === "orb_failed" ? "env.orbFailed" : "env.agentFailed",
 				)}
-				detail={banner.reason || t("env.noReason")}
+				detail={<FailureDetail {...banner} />}
 				actions={
 					<>
 						<Button
