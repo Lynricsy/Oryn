@@ -15,6 +15,7 @@ import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
+import { threadOrbNow } from "../../lib/orb-swap";
 import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
@@ -229,7 +230,11 @@ export function threadRowGroups(
 						if (
 							!(await confirmAction({
 								title: t("thread.deleteConfirm"),
-								body: t("thread.deleteConfirmBody"),
+								body: t(
+									threadOrbNow(id)?.missing
+										? "thread.deleteConfirmBodyMissing"
+										: "thread.deleteConfirmBody",
+								),
 								action: t("common.delete"),
 								danger: true,
 							}))

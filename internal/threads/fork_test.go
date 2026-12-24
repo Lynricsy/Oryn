@@ -57,6 +57,10 @@ func (nopOrbs) Features(string) (string, []string)                       { retur
 func (nopOrbs) BoxStopped(context.Context, string) bool                  { return false }
 func (nopOrbs) Pause(context.Context, string, string) error              { return nil }
 func (nopOrbs) PutBlob(context.Context, string, string, io.Reader) error { return nil }
+func (nopOrbs) GiveUp(context.Context, string) error                     { return nil }
+func (nopOrbs) RestoreSessions(context.Context, string, io.Reader) (apigen.WorkspaceImportResult, error) {
+	return apigen.WorkspaceImportResult{}, nil
+}
 func (nopOrbs) SwapProbe(context.Context, string, []apigen.LinkCtlSwapProbeThread, time.Duration) (apigen.LinkCtlSwapProbeResult, error) {
 	return apigen.LinkCtlSwapProbeResult{}, nil
 }

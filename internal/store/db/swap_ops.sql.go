@@ -236,6 +236,24 @@ func (q *Queries) IsSwapSnapshot(ctx context.Context, snapshotID string) (bool, 
 	return column_1, err
 }
 
+const keepRetainedFor = `-- name: KeepRetainedFor :exec
+UPDATE swap_ops SET retain_until = ?1, updated_at = CAST(?2 AS INTEGER)
+WHERE stage = 'done' AND to_orb_id = CAST(?3 AS TEXT) AND from_released_at IS NULL AND from_orb_id IS NOT NULL
+`
+
+type KeepRetainedForParams struct {
+	Keep  *int64 `json:"keep"`
+	Now   int64  `json:"now"`
+	ToOrb string `json:"toOrb"`
+}
+
+// The orb @to_orb was moved onto is gone: whatever older orb is still retained for it may hold the last copy of its files, so it
+// is kept without a deadline too.
+func (q *Queries) KeepRetainedFor(ctx context.Context, arg KeepRetainedForParams) error {
+	_, err := q.db.ExecContext(ctx, keepRetainedFor, arg.Keep, arg.Now, arg.ToOrb)
+	return err
+}
+
 const listExpiredRetainedOrbs = `-- name: ListExpiredRetainedOrbs :many
 SELECT id, kind, stage, from_orb_id, to_orb_id, snapshot_id, target_provider, target_type, requested_by, error_code, error, retain_until, from_released_at, created_at, updated_at, finished_at, archive_id FROM swap_ops
 WHERE stage = 'done' AND from_released_at IS NULL AND from_orb_id IS NOT NULL

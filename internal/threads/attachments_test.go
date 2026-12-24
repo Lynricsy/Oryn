@@ -73,7 +73,9 @@ type stubAttachments struct {
 	deliver func(ctx context.Context, ids []string) ([]DeliveredAttachment, error)
 }
 
-func (*stubAttachments) Check(context.Context, []string) error                       { return nil }
+func (*stubAttachments) Check(context.Context, []string) error                 { return nil }
+func (*stubAttachments) Restore(context.Context, string, string, string) error { return nil }
+
 func (*stubAttachments) BindTx(context.Context, *db.Queries, string, []string) error { return nil }
 func (a *stubAttachments) Revoke(_ context.Context, orbID, threadID string, ids []string) error {
 	if a.revoke == nil {

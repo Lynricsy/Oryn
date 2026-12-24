@@ -48,7 +48,7 @@ SELECT CAST(CASE
     WHEN EXISTS (SELECT 1 FROM workspace_archives a WHERE a.orb_id = @orb_id AND a.state IN ('exporting', 'verifying'))
       OR EXISTS (SELECT 1 FROM swap_ops s WHERE s.from_orb_id = @orb_id AND s.kind = 'transfer'
                  AND s.finished_at IS NULL AND s.stage != 'quiesce') THEN 'source'
-    WHEN EXISTS (SELECT 1 FROM swap_ops s WHERE s.to_orb_id = @orb_id AND s.kind IN ('transfer', 'restore')
+    WHEN EXISTS (SELECT 1 FROM swap_ops s WHERE s.to_orb_id = @orb_id AND s.kind IN ('transfer', 'restore', 'renew')
                  AND s.finished_at IS NULL AND s.stage IN ('create_orb', 'import')) THEN 'target'
     ELSE '' END AS TEXT);
 

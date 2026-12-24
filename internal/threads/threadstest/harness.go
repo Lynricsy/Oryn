@@ -130,6 +130,8 @@ type Orbs struct {
 	snapErr   error
 	// probeFail 是 swap.probe 对线程强制回答的失败原因（FailSwapProbe）。
 	probeFail map[string]string
+	// restoreErr 是 RestoreSessions 强制返回的错误（FailRestoreSessions）。
+	restoreErr error
 	// gates 让 fake orbd 收到某个 ctl 方法时先阻塞（GateCall）。
 	gates map[string]*callGate
 	// worktreeErr 非 nil 时 fake orbd 对 worktree.add / worktree.remove 以它作答（M11b）。
@@ -712,6 +714,9 @@ func (o *Orbs) Wake(_ context.Context, orbID string) error {
 	if orb.State == "ready" {
 		return nil
 	}
+	if orb.LostAt != nil {
+		return orbs.ErrOrbLost
+	}
 	if orbs.IsRunner(orb) {
 		if orb.State == orbs.StateStopped {
 			return orbs.ErrRunnerOffline
@@ -826,6 +831,13 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 		going = orbs.StateStopping
 	}
 	o.setState(orbID, going)
+	o.unplug(orbID)
+	o.setState(orbID, to)
+	return nil
+}
+
+// unplug 关掉 orb 的 fake orbd（含 agent 进程）并等 link 断开。
+func (o *Orbs) unplug(orbID string) {
 	for {
 		// 正在拉起的 orbd 先连上、后登记，所以每次都重新取
 		o.mu.Lock()
@@ -840,8 +852,6 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	o.setState(orbID, to)
-	return nil
 }
 
 // Pauses 返回 Pause 调用（"<orb> <mode>"）。

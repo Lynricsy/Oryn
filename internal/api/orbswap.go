@@ -69,6 +69,20 @@ func (s *Server) RollbackOrbSwap(w http.ResponseWriter, r *http.Request, id apig
 	WriteJSON(w, http.StatusAccepted, threads.SwapToAPI(v))
 }
 
+// RenewOrb 实现 POST /api/v1/orbs/{id}/renew：原来的机器不见了，在新环境继续（202）。
+func (s *Server) RenewOrb(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath) {
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	v, err := svc.RenewOrb(r.Context(), id, swapRequester(r))
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusAccepted, threads.SwapToAPI(v))
+}
+
 // RestoreThreadWorkspace 实现 POST /api/v1/threads/{id}/workspace/restore（M39）：线程的 orb 已被回收时立即恢复工作区，
 // 或重试失败的恢复；已有未结束的恢复时返回那一次（202）。线程有 orb → 409 conflict，没有可恢复的备份 → 409 no_orb。
 func (s *Server) RestoreThreadWorkspace(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath) {

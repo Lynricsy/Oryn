@@ -42,6 +42,7 @@ func (r *Runtime) wsArchiveRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /workspace/export/failure", r.handleWorkspaceExportFailure)
 	mux.HandleFunc("POST /workspace/export/check", r.handleWorkspaceCheck)
 	mux.HandleFunc("PUT /workspace/import", r.handleWorkspaceImport)
+	mux.HandleFunc("PUT /workspace/sessions", r.handleSessionRestore)
 }
 
 // wsManaged 是 $HOME 下由 orbd、控制面下发或只对这台 orb 有意义的内容，归档不收、导入时不动。其余一律收。
