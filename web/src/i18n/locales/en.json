@@ -1824,6 +1824,7 @@
 			"threads_changed": "a new thread joined the orb during the move",
 			"rebind_failed": "switching the threads failed",
 			"quota_exceeded": "workspace backups reached their total limit",
+			"disk_full": "the data disk does not have enough free space for the workspace backup",
 			"untrusted_profile": "an untrusted backup records a browser profile, so it was refused",
 			"no_provider": "the target provider was disabled or removed",
 			"unknown": "unknown reason"
@@ -4692,6 +4693,7 @@
 		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
+			"disk_full": "not enough free space on the data disk; the orb was kept",
 			"no_sandbox": "no sandbox was available to verify the backup",
 			"incomplete": "some content can't be saved",
 			"image_outdated": "the provider's orb image is too old to restore new backups; update the image",

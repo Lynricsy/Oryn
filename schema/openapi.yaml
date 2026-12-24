@@ -15873,12 +15873,12 @@ components:
         archiveId:
           allOf:
             - $ref: '#/components/schemas/WorkspaceArchiveId'
-          description: 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`no_sandbox`）时省略
+          description: 已写入的归档；在写归档之前就跳过（`quota_exceeded`、`disk_full`、`no_sandbox`）时省略
         purpose: { $ref: '#/components/schemas/WorkspaceArchivePurpose' }
         errorCode:
           type: string
           description: |
-            `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+            `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
             `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
             控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
             `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -22673,7 +22673,7 @@ components:
             `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
             `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
             M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-            `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、
+            `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下，`transfer`）、
             `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
             `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
         error:
