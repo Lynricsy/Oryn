@@ -12,6 +12,8 @@ name: release
 #   构建它们的依赖与配置，以及该平台的工作流）：有改动、找不到基线，或注解 tag 的说明里带 `[clients]` 时才构建；
 #   说明里带 `[server-only]` 时一律不构建客户端（紧急的服务端修复），客户端改动留给下一次发版——基线不变，下次照常检测到。
 #   基线不用最近一个 Release：只发过预发布或只发过服务端的版本不能算客户端已经发出。
+# - 说明里带 `[skip-ios]` 时只跳过 iOS 的签名打包与 TestFlight 上传；iOS 编译与模拟器检查照跑，失败照样不发布。
+#   带 APK 却没有 iOS 包的 Release 附一个 `Oryn_<标签>_no-ios.txt` 作标记，下一次发版据此仍会构建移动端。
 # - 服务端与 orb 镜像必须成功；客户端只有「本次没选中」才允许跳过，选中了却失败或取消，Release 都停在草稿，
 #   不会出现只有一部分产物的已发布版本；修好后在 Actions 里「Re-run failed jobs」即可续跑。
 # - PR / 手动触发的构建仍由 ci.yml、desktop.yml、mobile.yml 各自负责，本工作流只处理发版。
@@ -42,6 +44,8 @@ jobs:
       desktop_base: ${{ steps.clients.outputs.desktop_base }}
       mobile: ${{ steps.clients.outputs.mobile }}
       mobile_base: ${{ steps.clients.outputs.mobile_base }}
+      ios: ${{ steps.clients.outputs.ios }}
+      ios_base: ${{ steps.clients.outputs.mobile_diff_base }}
       server_only: ${{ steps.clients.outputs.server_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,15 +93,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # 注解 tag 的说明里带 [clients] 时强制构建全部客户端，带 [server-only] 时全部跳过
+          # 注解 tag 的说明里带 [clients] 时强制构建全部客户端，带 [server-only] 时全部跳过，带 [skip-ios] 时不签名打包 iOS
           # （经 API 读：checkout 拿到的 tag 不保证还是注解 tag）
           force=false
           skip=false
+          skip_ios=false
           ref=$(gh api "repos/${GH_REPO}/git/ref/tags/${GITHUB_REF_NAME}")
           if [[ $(jq -r .object.type <<<"$ref") == tag ]]; then
             message=$(gh api "repos/${GH_REPO}/git/tags/$(jq -r .object.sha <<<"$ref")" -q .message)
             if grep -qF '[clients]' <<<"$message"; then force=true; fi
             if grep -qF '[server-only]' <<<"$message"; then skip=true; fi
+            if grep -qF '[skip-ios]' <<<"$message"; then skip_ios=true; fi
           fi
           if [[ $force == true && $skip == true ]]; then
             echo "::error::tag 说明里同时带了 [clients] 与 [server-only]，只能选一个"
@@ -138,17 +144,20 @@ jobs:
               awk -v n="name = \"${app}\"" 'skip && /^version = /{skip = 0; next} {print; skip = ($0 == n)}'
           }
           # decide <平台> <安装包资产正则> <文件…>：以最近一个带该平台安装包的正式 Release 为基线，
-          # 比对基线到本次提交之间这些文件有没有改动
+          # 比对基线到本次提交之间这些文件有没有改动。带 no-ios 标记的 Release 发过安装包（<平台>_base），
+          # 但 iOS 还没发出，不能当比对的基线（<平台>_diff_base）
           decide() {
-            local name=$1 re=$2 base="" t p build=true why changed
+            local name=$1 re=$2 base="" pkg="" assets t p build=true why changed
             shift 2
             local -a globs=(':(exclude)web/src-tauri/Cargo.toml' ':(exclude)web/src-tauri/Cargo.lock')
             for p in "$@"; do globs+=(":(glob)$p"); done
             for t in "${published[@]}"; do
-              if gh release view "$t" --json assets -q '.assets[].name' | grep -Eq "$re"; then
-                base=$t
-                break
-              fi
+              assets=$(gh release view "$t" --json assets -q '.assets[].name') || continue
+              grep -Eq "$re" <<<"$assets" || continue
+              [[ -n $pkg ]] || pkg=$t
+              if [[ $name == mobile ]] && grep -Eq '^Oryn_.*_no-ios\.txt$' <<<"$assets"; then continue; fi
+              base=$t
+              break
             done
             if [[ $force == true ]]; then
               why="tag 说明里带 [clients]"
@@ -172,8 +181,17 @@ jobs:
             fi
             {
               echo "${name}=${build}"
-              echo "${name}_base=${base}"
+              echo "${name}_base=${pkg}"
+              echo "${name}_diff_base=${base}"
             } >> "$GITHUB_OUTPUT"
+            if [[ $name == mobile ]]; then
+              if [[ $build == true && $skip_ios == true ]]; then
+                echo "ios=false" >> "$GITHUB_OUTPUT"
+                echo "- ios：不签名打包、不上传 TestFlight（tag 说明里带 [skip-ios]）；模拟器检查照跑" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "ios=${build}" >> "$GITHUB_OUTPUT"
+              fi
+            fi
             if [[ $build == true ]]; then
               echo "- ${name}：构建（${why}）" >> "$GITHUB_STEP_SUMMARY"
             else
@@ -370,6 +388,7 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
       label: ${{ needs.prepare.outputs.label }}
+      ios_release: ${{ needs.prepare.outputs.ios == 'true' }}
     secrets: inherit
 
   publish:
@@ -418,14 +437,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" latest.json --clobber
+      # 必须在发布之前：发布后带 APK 却没有标记的 Release 会被当成 iOS 也发过
+      - name: 标记没有 iOS 包
+        if: needs.prepare.outputs.mobile == 'true' && needs.prepare.outputs.ios == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ needs.prepare.outputs.label }}
+        run: |
+          set -euo pipefail
+          marker="Oryn_${LABEL}_no-ios.txt"
+          echo "本版本没有 iOS 包，没有上传 TestFlight。发版流程据此在下一次发版时构建 iOS，请勿删除；补发 iOS 之后才可以删。" > "$marker"
+          gh release upload "$TAG" "$marker" --clobber
       - name: 注明沿用的客户端
-        if: needs.prepare.outputs.desktop == 'false' || needs.prepare.outputs.mobile == 'false'
+        if: needs.prepare.outputs.desktop == 'false' || needs.prepare.outputs.mobile == 'false' || needs.prepare.outputs.ios == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           DESKTOP: ${{ needs.prepare.outputs.desktop }}
           DESKTOP_BASE: ${{ needs.prepare.outputs.desktop_base }}
           MOBILE: ${{ needs.prepare.outputs.mobile }}
           MOBILE_BASE: ${{ needs.prepare.outputs.mobile_base }}
+          IOS: ${{ needs.prepare.outputs.ios }}
+          IOS_BASE: ${{ needs.prepare.outputs.ios_base }}
           SERVER_ONLY: ${{ needs.prepare.outputs.server_only }}
         run: |
           set -euo pipefail
@@ -441,6 +473,11 @@ jobs:
           fi
           if [[ $MOBILE == false ]]; then
             note+=$'\n'"- 移动端${why}，本版本不附 APK / AAB，也没有上传 TestFlight；沿用 ${MOBILE_BASE:-此前的版本}。"
+            if [[ $IOS_BASE != "$MOBILE_BASE" ]]; then
+              note+=$'\n'"- iOS 沿用 ${IOS_BASE:-此前的版本}（${MOBILE_BASE} 没有 iOS 包）。"
+            fi
+          elif [[ $IOS == false ]]; then
+            note+=$'\n'"- iOS：本版本没有 iOS 包，没有上传 TestFlight；沿用 ${IOS_BASE:-此前的版本}。"
           fi
           gh release edit "$TAG" --notes "${body}${note}"
       - name: 发布 Release
