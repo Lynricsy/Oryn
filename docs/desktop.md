@@ -182,11 +182,11 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 描述文件（secret `IOS_MOBILE_PROVISION`）缺少 App 声明的能力时，`ios-release` 失败，整个 Release 停在草稿。tag 说明打完就改不了，所以按时机选：
 
-1. **打 tag 之前就知道描述文件没确认**：在注解 tag 的说明里写 `[skip-ios]`。只跳过 `ios-release`（签名打包）与 `ios-testflight`（上传）；`ios-build` 与五项 `ios-sim` 照跑，失败照样不发布。Release 说明写明这一版没有 iOS 包，并附一个标记文件 `Oryn_<版本>_no-ios.txt`：下一次发版据此仍会构建移动端，不会因为这一版带了 APK 就以为 iOS 也发过。不要删它。
+1. **打 tag 之前就知道描述文件没确认**：在注解 tag 的说明里写 `[skip-ios]`。只跳过 `ios-release`（签名打包）与 `ios-testflight`（上传）；`ios-build` 与五项 `ios-sim` 照跑，失败照样不发布。Release 说明写明这一版没有 iOS 包，并附一个标记文件 `Oryn_<版本>_no-ios.txt`：下一次发版据此仍会构建移动端，不会因为这一版带了 APK 就以为 iOS 也发过。不要删它。这几个标记按原文匹配：说明里只要出现就生效，哪怕是「新增 `[skip-ios]` 开关」这样的介绍；大小写写错则不生效。不想跳过就不要在 tag 说明里写这几个字。
 2. **正常打了 tag，签名才失败，而描述文件能更新**：更新 secret 后在这次运行里点「Re-run failed jobs」。只重跑失败的作业和它后面的作业，已成功的服务端、桌面端、Android 与 orb 镜像不重新构建。不要点「Re-run all jobs」，那会重新构建并覆盖草稿里的产物，校验值随之改变。最迟在首次运行后 30 天内重跑。
 3. **描述文件更新不了**：不动旧 tag，改 `Cargo.toml` 发下一个补丁版本，说明里带 `[skip-ios]`。上一版的草稿 Release 不要发布，标题改成「未发布，由 <新版本> 取代」或直接删除（只删 Release，保留 tag）。GHCR 上的 `oryn-orb:<旧版本>` 已经推送，见下。
 
-**给已发布的版本补发 iOS**：描述文件更新后运行 `gh workflow run mobile.yml --ref v<版本> -f ios_release=true`（或在 Actions 里手动运行 `mobile`，ref 选该 tag、勾选 `ios_release`）。它用该 tag 的源码重跑模拟器检查、签名并上传 TestFlight，对 Release 没有写权限，已发布的产物和校验值不变。该 tag 必须已包含这个入口（0.4.0 起）。上传成功后手动改 Release 说明里的 iOS 一行，再删掉标记文件：`gh release delete-asset v<版本> Oryn_<版本>_no-ios.txt`；忘了删只会让下一版多构建一次移动端。
+**给已发布的版本补发 iOS**：描述文件更新后运行 `gh workflow run mobile.yml --ref v<版本> -f ios_release=true`（或在 Actions 里手动运行 `mobile`，ref 选该 tag、勾选 `ios_release`）。它用该 tag 的源码重跑模拟器检查、签名并上传 TestFlight，对 Release 没有写权限，已发布的产物和校验值不变。该 tag 必须已包含这个入口（0.4.0 起）。只给正式版补发，不要给预发布补发：`v0.4.0-rc.1` 与 `v0.4.0` 在 TestFlight 里是同一个版本，补发用的构建号比正式发版的大，之后正式版会因为构建号变小而上传失败。上传成功后手动改 Release 说明里的 iOS 一行，再删掉标记文件：`gh release delete-asset v<版本> Oryn_<版本>_no-ios.txt`；忘了删只会让下一版多构建一次移动端。
 
 **没发布成功的版本，镜像标签仍在**：orb 镜像在 `publish` 之前就推送，Release 停在草稿时 `oryn-orb:<版本>` 和 `:<版本>-<UTC 日期>` 已经可以拉取。仓库不推 `latest`，provider 只拉取自己配置里写明的标签，每日重建只认已发布的 Release，所以已有的部署不会自动用上它，它也不会再更新。只有人手工把 `docker.image` 改成这个版本才会用到，那时控制面与镜像版本不一致。部署前以「Release 已发布」为准，不要以「镜像拉得到」为准。确定作废时在仓库的 Packages → `oryn-orb` 里删掉这个版本的标签。
 
