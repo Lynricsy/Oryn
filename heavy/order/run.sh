@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# run.sh all | new | old | page <desktop|touch> | mutant
+set -euo pipefail
+W=$PWD
+# 夹具：页面用例要能改控制面配置；旧环境用例要能换 orbd
+python3 - <<'P'
+p='internal/server/e2e_resend_real_test.go'; s=open(p).read()
+if 'opts ...func(*config.Orynd)' not in s:
+    s=s.replace('func newResendRig(t *testing.T) *resendRig {','func newResendRig(t *testing.T, opts ...func(*config.Orynd)) *resendRig {').replace('StopAfterFrozen: config.Duration(24 * time.Hour)})','StopAfterFrozen: config.Duration(24 * time.Hour)}, opts...)',1); open(p,'w').write(s)
+p='internal/server/e2e_test.go'; s=open(p).read()
+if 'HEAVY_ORBD' not in s:
+    a='	// M50：agy 经 `orynd agy-exec`'; assert s.count(a)==1
+    s=s.replace(a,'''	if p := os.Getenv("HEAVY_ORBD"); p != "" {
+		b, err := os.ReadFile(p)
+		if err != nil || os.WriteFile(filepath.Join(dir, "orbd"), b, 0o755) != nil {
+			panic("换旧 orbd 失败")
+		}
+	}
+'''+a); open(p,'w').write(s)
+P
+bash "$HEAVY/lib/scene.sh"
+T='go test -count=1 -v -timeout 25m'
+case $1 in
+all) scripts/real-omp-tests.sh; cp build/real-omp-tests.log "$HEAVY_ROUND_DIR/" ;;
+new) $T -run '^TestE2E(Order|Backlog)' ./internal/server ;;
+mutant) # 反例：写出时仍排在后面
+	sed -i 's/h.StreamingBehavior = t.laneLocked(t.pending\[h.ID\])/h.StreamingBehavior = "followUp"/' internal/threads/agent.go
+	! git diff --quiet internal/threads/agent.go
+	r=0; $T -run '^TestE2EOrderRealOmp$' ./internal/server || r=$?
+	git checkout -q internal/threads/agent.go; exit $r ;;
+old) # 新控制面配 v0.3.4 的 orbd 与 omp 19.8.6
+	O=/tmp/old034
+	if [ ! -x $O/orbd-old ]; then
+		mkdir -p $O; git archive v0.3.4 | tar x -C $O
+		(cd $O; mkdir -p internal/webui/dist; touch internal/webui/dist/index.html; go build -o orbd-old ./cmd/orbd; scripts/fetch-core.sh)
+	fi
+	jq --arg h "$(sha256sum $O/build/core/x64/omp | cut -d' ' -f1)" '.sha256["linux-x64"]=$h' core/source.json >$O/source.json
+	jq -n --arg a "$W/core/source.json" --arg b $O/source.json '{Replace:{($a):$b}}' >$O/ov.json
+	$O/build/core/x64/omp --version; sha256sum $O/orbd-old
+	HEAVY_ORBD=$O/orbd-old ORYN_REAL_OMP=$O/build/core/x64/omp $T -overlay $O/ov.json -run '^TestE2E(Order|Backlog)' ./internal/server ;;
+page)
+	mkdir -p /tmp/hv; F=/tmp/hv/run.json; rm -f $F
+	base64 -d "$HEAVY/order/a.png.b64" >/tmp/hv/a.png
+	cp "$HEAVY/order/zz_opage_test.go" internal/server/
+	go test -c -o /tmp/hv/page.test ./internal/server
+	(cd internal/server && ZZ_PAGE=$F /tmp/hv/page.test -test.v -test.timeout 15m -test.run '^TestZZOPageRealOmp$') >"$HEAVY_ROUND_DIR/server.log" 2>&1 & P=$!
+	bun "$HEAVY/order/pg.ts" $F "$2" new | tee "$HEAVY_ROUND_DIR/page.log"
+	wait $P || { tail -40 "$HEAVY_ROUND_DIR/server.log"; exit 1; }
+	[ "$(grep -c ^OK "$HEAVY_ROUND_DIR/page.log")" = 6 ] && ! grep -qE '^(BAD|ERR)' "$HEAVY_ROUND_DIR/page.log" ;;
+esac
