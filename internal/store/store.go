@@ -11,6 +11,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ import (
 
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
-	_ "modernc.org/sqlite" // 注册 "sqlite" 驱动（纯 Go）
+	"modernc.org/sqlite" // 注册 "sqlite" 驱动（纯 Go）
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
@@ -55,6 +56,14 @@ type Store struct {
 	writeCache *stmtCacheDB
 	readCache  *stmtCacheDB
 	ckpt       *checkpointer
+}
+
+// ReadFailed 报告 err 是不是读库本身失败（被占用、超时、磁盘错误、连接断开），而不是读到了否定的结论：前者稍后重试
+// 可能成功，不能当成「没有配置」「没有权限」。查无此行（sql.ErrNoRows）不算。
+func ReadFailed(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone)
 }
 
 // Reader 返回并发只读查询入口；测试手构造未初始化 ReadQ 的 Store 时安全回退到 Q。

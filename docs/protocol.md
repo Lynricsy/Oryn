@@ -2709,6 +2709,18 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 |`github_ci_ack`|`github.call`|`number?`、`repo?`、`ids[]`（1–100）|见上文 `github_ci_ack`；不在按需加载的组里|
 |`github_prepare`|`github.prepare`|`level`（`push` \| `pr`）、`skip_checks?`、`reason?`|见上文 orbd.sock `github.prepare`；结果文本列出每一步，失败时 `isError`|
 
+### 出站代理：取不到策略或密钥
+
+一个请求（`/llm/`、`/mcp/`、`/git/`、`/gh/`、`/memory/`）要先取这台 orb 的出站策略，再取占位符对应的密钥；`/memory/` 另要核对线程归属。取不到时不向上游发送任何字节，按原因回应：
+
+|状态与 `error.code`|原因|agent 的反应|
+|---|---|---|
+|503 `control_plane_busy`|读库失败或超时，或重建策略期间配置一直在变|自动重试|
+|403 `secret_missing`|引用的密钥没有配置或已经删除|不重试，要主人在设置里填写|
+|403 `secret_unreadable`|保存的密钥解不开（损坏或主密钥换过）|不重试，要主人重新填写|
+
+正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。
+
 ### 出站代理：GitHub 路由
 
 - **`/gh/api.github.com/…`、`/gh/uploads.github.com/…`**：只在 `Policy.GitHub` 非 nil 时放行，否则 403；其它主机 404；拿不到令牌 502。保留原始转义（`RawPath`），注入 `Bearer <OAuth 用户令牌>`，删除客户端的 `Accept-Encoding`（让 Transport 协商并解压，脱敏与识别读到明文），响应里的令牌换成 `oryn-redacted`。不做路径白名单，也不按仓库拦截。上传主机的请求体（二进制附件）不读，只按路径识别。

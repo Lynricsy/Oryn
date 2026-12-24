@@ -200,18 +200,18 @@ func (s *Sampler) serveConfig(home string) (*http.Server, error) {
 // resolver 把可为 nil 的密钥库适配为 agentcfg.Resolver：nil 时任何密钥都查不到。
 type resolver struct{ v *secrets.Vault }
 
-func (r resolver) Lookup(name string) (string, string, bool) {
+func (r resolver) Lookup(name string) (id, value string, err error) {
 	if r.v == nil {
-		return "", "", false
+		return "", "", secrets.ErrNotFound
 	}
 	return r.v.Lookup(name)
 }
 
-func (r resolver) SecretByID(id string) (string, []string, bool) {
+func (r resolver) SecretByID(ctx context.Context, id string) (string, []string, error) {
 	if r.v == nil {
-		return "", nil, false
+		return "", nil, secrets.ErrNotFound
 	}
-	return r.v.SecretByID(id)
+	return r.v.SecretByID(ctx, id)
 }
 
 // policyResolver 是一次运行的 egress.Resolver：只放行本次渲染出的模型路由，没有任何 git 访问。
@@ -235,7 +235,9 @@ func (p policyResolver) Antigravity() http.Handler {
 	return p.agy()
 }
 
-func (p policyResolver) Policy() egress.Policy { return egress.Policy{Routes: p.routes, NoGit: true} }
+func (p policyResolver) Policy() (egress.Policy, error) {
+	return egress.Policy{Routes: p.routes, NoGit: true}, nil
+}
 
 func (policyResolver) GitToken(string, string) (string, bool) { return "", false }
 
