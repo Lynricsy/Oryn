@@ -32,11 +32,20 @@ export const RIGHT_COLUMN_AUTO_OPEN = 1200;
 // 只在有人订阅期间缓存，并在首次订阅时补读，覆盖渲染到订阅之间的窗口变化。
 function resizeSnapshot<T>(
 	read: () => T,
-	{ query, visual }: { query?: string; visual?: boolean } = {},
+	{
+		query,
+		visual,
+		also,
+	}: {
+		query?: string;
+		visual?: boolean;
+		also?: (cb: () => void) => () => void;
+	} = {},
 ) {
 	const listeners = new Set<() => void>();
 	let value: T;
 	let mq: MediaQueryList | undefined;
+	let off: (() => void) | undefined;
 	function refresh() {
 		if (!listeners.size) return;
 		const next = read();
@@ -58,6 +67,7 @@ function resizeSnapshot<T>(
 				mq = window.matchMedia?.(query);
 				mq?.addEventListener?.("change", refresh);
 			}
+			off = also?.(refresh);
 			value = read();
 		} else if (query) {
 			// 新订阅可能赶在折叠姿态变化的 resize 事件之前。
@@ -72,6 +82,7 @@ function resizeSnapshot<T>(
 				window.visualViewport?.removeEventListener("resize", refreshVisual);
 			mq?.removeEventListener?.("change", refresh);
 			mq = undefined;
+			off?.();
 		};
 	}
 	return { subscribe, get: () => (listeners.size ? value : read()), refresh };
@@ -91,9 +102,87 @@ export function useBreakpoint(): Breakpoint {
 	);
 }
 
+const safeAreaListeners = new Set<() => void>();
+let stopRulers: (() => void) | undefined;
+
+/**
+ * 四边安全区变化时回调。iOS 的 WKWebView 有时先按 0 排完版，之后 env(safe-area-inset-*) 才变成真实值，
+ * 这个变化没有任何事件：放两把隐形尺子，宽高等于四边安全区，靠它们的尺寸变化感知（壳写 `--host-safe-*` 同样会改到）。
+ */
+function onSafeAreaChange(cb: () => void): () => void {
+	if (!safeAreaListeners.size && typeof ResizeObserver !== "undefined") {
+		const ro = new ResizeObserver(() => {
+			for (const l of safeAreaListeners) l();
+		});
+		const rulers = [
+			["top", "bottom"],
+			["left", "right"],
+		].map(([w, h]) => {
+			const el = document.createElement("div");
+			el.setAttribute("aria-hidden", "true");
+			el.dataset.safeRuler = "";
+			el.style.cssText = `position:fixed;top:0;left:0;width:var(--safe-${w});height:var(--safe-${h});visibility:hidden;pointer-events:none`;
+			document.body.append(el);
+			ro.observe(el);
+			return el;
+		});
+		stopRulers = () => {
+			ro.disconnect();
+			for (const el of rulers) el.remove();
+		};
+	}
+	safeAreaListeners.add(cb);
+	return () => {
+		safeAreaListeners.delete(cb);
+		if (safeAreaListeners.size) return;
+		stopRulers?.();
+		stopRulers = undefined;
+	};
+}
+
+/** 占位位置的自愈间隔（毫秒），与遮挡探测的兜底同频。 */
+const PLACEMENT_POLL_MS = 250;
+
+/**
+ * 原生控件（页头、底栏）照网页占位的矩形画，占位一挪就要重量。只看尺寸（ResizeObserver）和 window `resize` 不够：
+ * 安全区晚到、上方多出一条提示时，占位整体下移而大小不变，两者都不触发，原生控件会留在状态栏或手势条里点不到。
+ * 所以再加两层：安全区一变立即重量；另每 PLACEMENT_POLL_MS 看一次位置，与上次量的不同且已停稳（连续两次一样）才重量，
+ * 不把过渡动画的中间位置报给原生。立即先量一次，返回取消函数。
+ */
+export function followPlacement(el: Element, measure: () => void): () => void {
+	const at = () => {
+		const r = el.getBoundingClientRect();
+		return `${r.left},${r.top},${r.width},${r.height}`;
+	};
+	let measured = "";
+	let seen = "";
+	const take = () => {
+		measured = at();
+		measure();
+	};
+	take();
+	window.addEventListener("resize", take);
+	const ro =
+		typeof ResizeObserver === "undefined" ? null : new ResizeObserver(take);
+	ro?.observe(el);
+	const off = onSafeAreaChange(take);
+	const poll = window.setInterval(() => {
+		if (document.visibilityState === "hidden") return;
+		const now = at();
+		if (now !== measured && now === seen) take();
+		seen = now;
+	}, PLACEMENT_POLL_MS);
+	return () => {
+		window.removeEventListener("resize", take);
+		ro?.disconnect();
+		off();
+		window.clearInterval(poll);
+	};
+}
+
 // 顶部安全区（状态栏 / 灵动岛）的 px：env() 与 --safe-top 只能在 CSS 里取，用一个隐藏探针读计算值。
 let safeTopProbe: HTMLDivElement | null = null;
-const safeTop = resizeSnapshot(readSafeTop);
+const safeTop = resizeSnapshot(readSafeTop, { also: onSafeAreaChange });
 
 /** 移动壳更新 `--host-safe-*` 后通知安全区订阅者重读计算值（避免未触发 window resize 时页头停留在 0）。 */
 export function notifySafeAreaChange(): void {
