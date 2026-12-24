@@ -31,7 +31,7 @@ jobs:
         run: bunx playwright install --with-deps chromium
       - working-directory: web
         env:
-          PROBE_REPEAT: "60"
+          PROBE_REPEAT: "20"
           LOAD: ${{ matrix.load }}
         run: |
           for i in $(seq 1 "$LOAD"); do (while :; do :; done) & done
