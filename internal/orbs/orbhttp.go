@@ -127,7 +127,7 @@ func (s *Service) EnsureUsable(ctx context.Context, orbID, feature string, wake 
 		return err
 	}
 	if orb.State == StateFailed {
-		return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
+		return failedErr(orb)
 	}
 	// 需要唤醒（冻结/停止等不可用态）时无条件推进用户交互时间，保证唤醒请求刷新 last_user_interaction_at。
 	s.TouchUser(ctx, orbID)
@@ -145,7 +145,7 @@ func (s *Service) EnsureUsableForAgent(ctx context.Context, orbID, feature strin
 		return err
 	}
 	if orb.State == StateFailed {
-		return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
+		return failedErr(orb)
 	}
 	return s.wakeUntilUsable(ctx, orbID, feature, wait, admit)
 }
@@ -187,7 +187,7 @@ func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wa
 			return err
 		}
 		if orb.State == StateFailed {
-			return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orbID)
+			return failedErr(orb)
 		}
 		if admit != nil && (orb.State == StateFrozen || orb.State == StateStopped) {
 			// 来时正在暂停，现在停稳了：这才是由这次调用引起的唤醒
@@ -198,6 +198,14 @@ func (s *Service) wakeUntilUsable(ctx context.Context, orbID, feature string, wa
 		poll = min(poll*2, usablePollMax)
 		tick.Reset(poll)
 	}
+}
+
+// failedErr 是 failed 的 orb 不可用的错误：机器已经不在时是 ErrOrbLost。
+func failedErr(orb db.Orb) error {
+	if orb.LostAt != nil {
+		return fmt.Errorf("%w: orb %s", ErrOrbLost, orb.ID)
+	}
+	return fmt.Errorf("%w: orb %s failed", ErrOrbNotReady, orb.ID)
 }
 
 // EnsureUsable 等待唤醒时复查可用性的退避区间。

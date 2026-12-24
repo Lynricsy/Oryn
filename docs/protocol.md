@@ -1336,7 +1336,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `spaces(id, name UNIQUE, goal, project_id → projects ON DELETE SET NULL, thread_id UNIQUE → threads ON DELETE CASCADE, created_at, updated_at, archived_at)`。
 - `schedules(id, mode, thread_id → threads ON DELETE CASCADE, project_id → projects ON DELETE CASCADE, space_id, name, kind, spec, timezone, run_at, ends_at, prompt, enabled, paused_reason, next_run_at, last_run_at, run_count, failures, created_by, created_at, updated_at, model, thinking_level, provider, orb_type, overlap, keep_last)`；表级 CHECK：`thread` 模式恰有 `thread_id`，非 `new_thread` 不得有 `project_id` / `space_id`；部分唯一索引 `schedules_thread(thread_id)`，索引 `schedules_project`、`schedules_due`。`spec`：cron 为表达式，every 为规范化时长串（`30m0s`），once 为空串；`model` 为 `provider/id`。
 - `schedule_runs(id, schedule_id → schedules ON DELETE CASCADE, thread_id, trigger, scheduled_for, missed, started_at, delivered_at, finished_at, status, error)`；「同一定时至多一个未结束的运行」**不**落在唯一索引上（`overlap = allow` 需要并存），由调度器的单事件循环在事务里先查后插保证。
-- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0178` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
+- `thread_reports(thread_id → threads, report_to → threads, requested_at, gen)`：协调者等待的回报；主键原为 `thread_id`，`0179` 起是（`thread_id`，`report_to`）；`gen`（0016）是登记代号，同时是投递标签（见下文「审查修复」）。
 - `coord_actions(id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, schedule_id, summary, ok, error)`：审计，不建外键。
 
 查询：`threads.sql`（`CreateThread` 多 `kind / space_id / schedule_id / schedule_run`；`ListThreads` 多 `kind`、`space_id` 两个可空过滤；`SetThreadSpace`、`SetThreadShipped`、`ClearSpaceThreads`、`CountOpenChildren`、`CountAgentThreadsSince`、`ListSpaceThreadTimes`、`ListScheduleThreads`、`CountUnarchivedThreadsByOrb`）、`orbs.sql`（`CreateOrb` 多 `coordinator`；`GetCoordinatorOrb`）、`providers.sql`（`UpsertHostProvider`、`SetProviderLease`）、`spaces.sql`、`schedules.sql`（含 `thread_reports`）、`coord_actions.sql`。
@@ -1355,7 +1355,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0178`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0179`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -1720,7 +1720,27 @@ tag `settings` 的四个接口鉴权与 CSRF 同 `agent-identity`；身份接口
 - `ProviderHelloRequest.baseImageId?: string`：驱动当前基础镜像的身份。docker = `docker image inspect --format '{{.Id}}' <image>`（失败给空串）；process = `process`；dispatch = `ref:<镜像引用>`（只跟随标签不跟随内容，靠 `snapshots.max_age` 兜底）。空或缺省 = 未知，控制面对该 provider 不启用项目快照。控制面存进 `providers.base_image_id`，参与项目配置哈希。
 - `OrbType.features?: string[]`：该类型 orb 的可选能力。目前只有 `docker`（`provider.yaml` 里 `nested_docker: true` 的类型）。控制面原样存进 `providers.orb_types`；`Orb.nestedDocker` 由此推出。
 - `JobSpawnParams.snapshotOptional?: boolean`：true = `snapshotId` 对应的快照在 provider 上不存在时退回基础镜像（输出里写一行 `oryn: 快照 <id> 不存在，改用基础镜像`），不算失败；false / 缺省 = 快照必须存在（连环境 fork 的快照保持必需）。dispatch 驱动追加环境变量 `ORB_SNAPSHOT_OPTIONAL=1|0`。
+- `ProviderCapabilities.mustExist?: boolean`、`JobSpawnParams.mustExist?: boolean`、`JobSpawnParams.minFreeBytes?: integer`：见「机器不见了」。
 - `ProviderCompleteRequest.result?: JobResult`；`JobResult{snapshotBytes?: int64}`：`snapshot` 任务上报这份快照相对基础镜像多占的字节数（docker = `max(0, Size(快照) − Size(基础镜像))`；process = 快照目录字节数；dispatch 不报）。控制面存进 `jobs.result`（JSON）。
+
+### 机器不见了
+
+就绪过的 orb 找不到机器时不新建空的。控制面在**交出 `spawn` 任务的那一刻**填 `mustExist`（这台 orb 有没有就绪过），所以升级前就在排队的任务也一样；`minFreeBytes` 是磁盘至少留出的空间（与 `repos.min_free_gb` 同一条线）。
+
+provider 的回答写在任务错误文本里，格式 `<代码>: <原因>: <说明>`：
+
+|代码|含义|控制面|
+|---|---|---|
+|`orb_unavailable`|暂时查不到|同一条任务放回队列，等 2~60 秒再给（等得越久隔得越长），不计失败；orb 停在 `waking`|
+|`orb_lost`|确认不在，或文件取不出来|不再重试；orb 为 `failed`，同一事务记 `orbs.lost_at` / `lost_reason`|
+
+- 就绪过的 orb 的 `spawn` 认领后没有回报（provider 重启、租约到期），按 `orb_unavailable: interrupted` 处理。
+- `Orb.missing{kind, since, reason, detail}` 给出现状：`kind = unavailable | lost`。原因代码见 `schema/openapi.yaml` 的 `OrbMissing.reason`；另有控制面自己给的 `provider_outdated`（provider 没声明 `mustExist`，任务不交给它）、`provider_offline`、`replaced`。变化经 WS `orb` 推送。
+- `lost_at` 非空的 orb 不再自动唤醒：所有入口得到 `orb_lost`（409）。`POST /api/v1/orbs/{id}/resume` 重新查找一次原来的机器，正在等下一次的马上再试。机器真的起来才清除 `lost_at`。
+- 消息留在队列里，控制面重启后也不因为过期而退回；自动投递（协调者、Bot）当场得到 `orb_lost`。定时记一次 `skipped`（`error = environment_missing`）并通知一次，不计失败；`kind = once` 的每 10 分钟再看一次，直到环境回来。定时线程的保留策略不删除已丢失的 orb。
+- hello 的 `freshHome = true` 表示这个主目录没有作为这台 orb 用过。就绪过的 orb 报 `true` 时标成 `lost`（`replaced`），不在上面 resume。
+- `JobResult.rescue{container, until}` → `Orb.rescue`：机器是从损坏（`dead`）的容器里救回来的，原容器改名保留到 `until`。
+- 没有 `mustExist` 字段（旧控制面）时，provider 按自己的记录判断：记过的、有容器的按必须已存在；没有记录、但 orb id 里的时间早于 provider 开始记录的，报 `orb_unavailable: not_recorded`，不新建；其余才是首次创建。
 
 ### orb link（C2）
 
@@ -4486,7 +4506,7 @@ access_tokens:
 
 - **投递的结果分三种**（`internal/coord/reportphase.go`、`internal/threads/arrival.go`）：确定没有执行的（没写进流、agent 拒收、续投被拒）用同一个代号重投；会话里有它的结清登记；不确定的（收下它的进程没了，会话里又没有它）**不重投**，留着登记继续找证据。agent 的入队应答不算送达：排着的消息会随进程一起消失。
 - **证据**只认控制面写下的记录：写给 agent 之前按（收件的对话，这次投递的键）在 `tagged_inputs` 记下位置与整条正文的摘要，之后主会话里归属于它的那条 user 消息才算。首行里的代号只给人看，不参与判断：别的消息引用它、转述它都不改变状态。被主人从排队区移走的按已处理结清。
-- 登记的 `phase`（迁移 `0178`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
+- 登记的 `phase`（迁移 `0179`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
 - **待确认**：收下回报的进程已经不在、或对话已静止，并且那个对话的会话记录已追平（`EntriesCurrent`，见下）之后再过一分钟仍没有证据，才告诉协调对话一次：首行状态 `report_unconfirmed`，包裹里 `outcome` 相同，`error` 逐份写明编号、线程、投出时刻与用 `read_thread` 去看结果；同时到期的合成一条。没追平时一直等，不按时间下结论。它有自己的键（`thread_reports.note_key`），送达与否不影响原回报，也不产生新的登记；它自己不确定时不再发第二条。此后 `list_threads` / `get_thread_status` 里那条线程带 `unconfirmedReport{report, sentAt?, missing: delivery | outcome}`，证据迟到时自动消失，不另发消息。登记随证据、线程或对话的删除结束；协调对话再给该线程发消息时，只结清已经通知过的。
 - **更正**：说过「结果未确认」的回报读到之后，若找到了那个回合的结束记录，用键 `<代号>_update` 补发一条终态，`corrects` 写明更正的是哪一份，只发一次；下一个回合已经开始、不会再有结局的直接结清。
 - **追平**：控制面向 orbd 发 `entries.flush`（`LinkCtlEntriesFlushParams{threadId}` → `LinkCtlEntriesFlushResult{current}`，hello 特性 `entries-flush`，普通 orb、runner 与协调宿主都有）：把会话文件读到末尾、控制面都收下才答真，最多一分钟。机器没在跑时不会再有新条目，算追平；正在启动、link 断开、正在整文件重发时算没追平。不认识它的旧 orbd 按 link 在就算追平。首条消息与排队消息、定时的兜底时限也在追平之后才下结论。

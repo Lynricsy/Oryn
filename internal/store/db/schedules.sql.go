@@ -1835,7 +1835,7 @@ type UpsertThreadReportParams struct {
 }
 
 // Thread reports: one row per dispatch a coordinator conversation wants to hear back about. gen tags it (rep_<ULID>);
-// phase says how far it got (see migration 0178 and internal/coord/reportphase.go).
+// phase says how far it got (see migration 0179 and internal/coord/reportphase.go).
 // Replaces only the registration this conversation is still waiting on; one already being delivered stays.
 func (q *Queries) UpsertThreadReport(ctx context.Context, arg UpsertThreadReportParams) error {
 	_, err := q.db.ExecContext(ctx, upsertThreadReport,

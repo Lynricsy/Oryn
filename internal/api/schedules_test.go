@@ -40,7 +40,7 @@ func (schedThreads) Publish(context.Context, string) {}
 func (schedThreads) Create(context.Context, threads.CreateParams) (apigen.Thread, error) {
 	return apigen.Thread{}, errors.New("not used")
 }
-func (schedThreads) Archive(context.Context, string) error { return nil }
+func (schedThreads) Archive(context.Context, string) error                { return nil }
 func (schedThreads) EntriesCurrent(context.Context, string) (bool, error) { return true, nil }
 
 func (schedThreads) RecoveredOutcomeMatch(context.Context, string, string, func(string) bool, int64) (threads.TurnEvent, bool, error) {

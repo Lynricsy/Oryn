@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import type { Orb } from "../../api/client";
+import type { Orb, Schemas } from "../../api/client";
 import { qk, useProjects } from "../../api/queries";
 import {
 	buildEnvPrompt,
@@ -17,6 +17,7 @@ import {
 	type FailureReason,
 	isFailureBanner,
 	loadDismissed,
+	missingReasonKey,
 	onDismissedChange,
 	type RunBanner,
 	type SetupRun,
@@ -28,6 +29,7 @@ import {
 	formatDuration,
 	formatRelative,
 	formatShortDateTime,
+	formatUptime,
 } from "../../lib/format";
 import {
 	diagnoseSetupRun,
@@ -38,6 +40,7 @@ import {
 	createThread,
 	fetchSetupRunLog,
 	restoreThreadWorkspace,
+	resumeOrb,
 	wakeThread,
 } from "../../state/actions";
 import { useThread } from "../../state/stores";
@@ -221,6 +224,7 @@ function BannerShell({
 	actions,
 	onDismiss,
 	kind,
+	clamp = true,
 }: {
 	tone: keyof typeof TONE;
 	/** 换掉默认的警示图标（例如恢复中的转圈） */
@@ -230,6 +234,8 @@ function BannerShell({
 	actions?: ReactNode;
 	onDismiss?: () => void;
 	kind: EnvBannerData["kind"];
+	/** 说明最多 4 行；不可省略的（告诉用户哪些还在、哪些没了）不截断 */
+	clamp?: boolean;
 }) {
 	const { t } = useTranslation();
 	return (
@@ -251,7 +257,9 @@ function BannerShell({
 				<div className="font-medium">{title}</div>
 				{/* 失败时是「原因 + 建议」两句，窄屏各占两行：留 4 行 */}
 				{detail && (
-					<div className="mt-0.5 line-clamp-4 break-words text-muted text-xs">
+					<div
+						className={`mt-0.5 break-words text-muted text-xs ${clamp ? "line-clamp-4" : ""}`}
+					>
 						{detail}
 					</div>
 				)}
@@ -301,9 +309,31 @@ function FailureDetail({ reason, cause, detail }: FailureReason) {
 	);
 }
 
+/** 环境不见了的原因：认得出的说一句人话，说明原文收在「详细信息」里。 */
+function MissingReason({ missing }: { missing: Schemas["OrbMissing"] }) {
+	const { t } = useTranslation();
+	const key = missingReasonKey(missing.reason);
+	if (!key) return missing.detail || missing.reason;
+	return (
+		<>
+			{t(key, { detail: missing.detail })}
+			{missing.detail && (
+				<details className="mt-0.5 text-faint">
+					<summary className="cursor-pointer select-none hover:text-muted">
+						{t("actionError.detail")}
+					</summary>
+					<code className="mt-0.5 block break-all font-mono">
+						{missing.detail}
+					</code>
+				</details>
+			)}
+		</>
+	);
+}
+
 /** 线程页输入区上方的环境提示条；按线程挂载（父组件以 threadId 作 key）。 */
 export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
 	const orb = useOrbOf(threadId);
 	const { project } = useProjectOf(threadId);
@@ -336,6 +366,67 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 			setPending(null);
 		}
 	};
+
+	if (banner.kind === "orb_missing") {
+		const { missing } = banner;
+		const lost = missing.kind === "lost";
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone={lost ? "err" : "warn"}
+				title={t(lost ? "envBanner.lost" : "envBanner.unavailable")}
+				clamp={false}
+				detail={
+					<>
+						<div>
+							<MissingReason missing={missing} />
+						</div>
+						<div className="mt-1" title={formatDateTime(missing.since)}>
+							{lost
+								? t("envBanner.lostHint")
+								: t("envBanner.unavailableHint", {
+										time: formatUptime(
+											Date.now() - missing.since,
+											i18n.language,
+										),
+									})}
+						</div>
+					</>
+				}
+				actions={
+					<>
+						<Button
+							size="sm"
+							variant="primary"
+							disabled={pending !== null || !orb}
+							onClick={() =>
+								void act("recheck", () => resumeOrb(orb?.id ?? ""))
+							}
+						>
+							{pending === "recheck" ? <Spinner size={12} /> : null}
+							{t(lost ? "envBanner.lookAgain" : "envBanner.retryNow")}
+						</Button>
+						<ErrorText error={error} />
+					</>
+				}
+			/>
+		);
+	}
+
+	if (banner.kind === "orb_rescued") {
+		return (
+			<BannerShell
+				kind={banner.kind}
+				tone="info"
+				title={t("envBanner.rescued")}
+				detail={t("envBanner.rescuedHint", {
+					container: banner.rescue.container,
+					time: formatShortDateTime(banner.rescue.until),
+				})}
+				onDismiss={() => dismissBanner(threadId, banner.key)}
+			/>
+		);
+	}
 
 	if (isFailureBanner(banner)) {
 		// agent 没能启动时同样走 wake：orb 就绪时它直接重新 agent.start（例如 runner 改了服务目录之后）

@@ -737,6 +737,13 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 		if err := s.ensureCoordOrb(ctx, t); err != nil {
 			return nil, err
 		}
+	} else if row.OrbID != nil {
+		// 机器已经不在：不收下，发起方马上知道原因（主人自己发的照常排队，见 wake）
+		if o, err := s.st.Q.GetOrb(ctx, *row.OrbID); err != nil {
+			return nil, err
+		} else if o.LostAt != nil {
+			return nil, errf(CodeOrbLost, orbLostMessage)
+		}
 	}
 	t.mu.Lock()
 	working := t.state == StateWorking

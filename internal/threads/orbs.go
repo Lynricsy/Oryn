@@ -56,6 +56,8 @@ const (
 	OrbEventPressure = "pressure"
 	// OrbEventDesktop 表示 orb 的桌面镜像或浏览器 Profile 绑定变化（只需推送 orb 更新，与 orbs.EventDesktop 同值）。
 	OrbEventDesktop = "desktop"
+	// OrbEventMissing 表示暂时查不到机器的原因有变化（只需推送 orb 更新，与 orbs.EventMissing 同值）。
+	OrbEventMissing = "missing"
 	// OrbEventPool 表示 orb 的预热池状态或项目快照发布进展变化（只需推送 orb 更新，与 orbs.EventPool 同值；M11a）。
 	OrbEventPool = "pool"
 	// OrbEventLinkedRepos 表示 orb 的关联仓库挂载（orb_repos）有增加或状态变化（M53，与 orbs 的 linked_repos 同值）：

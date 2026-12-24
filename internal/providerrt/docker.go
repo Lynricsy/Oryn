@@ -53,6 +53,11 @@ type Docker struct {
 	baseAt     time.Time
 	diskDir    string
 	diskDirSet bool
+	// ledger 记着建过的 orb（见 ledger.go）；rescues 是进行中的抢救，rescueSem 让它们一次只跑一个（见 docker_rescue.go）。
+	ledger    orbLedger
+	rescueMu  sync.Mutex
+	rescues   map[string]*rescueOp
+	rescueSem chan struct{}
 	// orbDiskCache 是各 orb 容器（按容器 id）最近一次可写层测量，见 orb_disk.go。
 	orbDiskMu    sync.Mutex
 	orbDiskCache map[string]orbDiskEntry
@@ -80,7 +85,7 @@ func NewDocker(cfg config.Docker) *Docker {
 
 // Info 实现 Driver。
 func (d *Docker) Info() Info {
-	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true)}
+	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true), MustExist: new(true)}
 	if d.Cfg.Sandbox.Enabled {
 		caps.Sandbox = new(true)
 	}
@@ -152,6 +157,12 @@ func (d *Docker) baseImageID() string {
 // Preflight 实现 Preflighter：类型配置的 runtime 必须已在 Docker 中登记；extra_run_args 里的特权写法只警告；
 // 类型所用的 runtime 带 --no-kernel-check（关掉了 sysbox 的内核兼容性检查）时只警告（S-P2-6）。
 func (d *Docker) Preflight(ctx context.Context) error {
+	// 接任务之前先为现有的 orb 补上记录；此刻做不成的由 Housekeep 接着试
+	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if err := d.rememberAll(lctx); err != nil {
+		slog.Warn("为现有的 orb 补记录失败，稍后重试", "err", err)
+	}
+	cancel()
 	for _, a := range d.Cfg.ExtraRunArgs {
 		if a == "--privileged" || (strings.HasPrefix(a, "--privileged=") && a != "--privileged=false") {
 			slog.Warn("docker.extra_run_args 含 --privileged：等于把宿主 root 交给 orb 内的 agent，不受支持；嵌套 Docker 请用类型的 nested_docker + sysbox-runc，见 docs/deploy.md")
@@ -226,6 +237,18 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 	case "spawn", "pause", "resize", "delete":
 		defer d.lockOrb(j.OrbID)()
 	}
+	if j.Op == "spawn" && j.Spawn != nil && j.Spawn.MustExist == nil {
+		return d.legacySpawn(ctx, j, out)
+	}
+	res, err := d.exec1(ctx, j, out)
+	switch j.Op {
+	case "spawn", "pause", "delete":
+		err = d.checkEngine(ctx, err)
+	}
+	return res, err
+}
+
+func (d *Docker) exec1(ctx context.Context, j Job, out io.Writer) (*apigen.JobResult, error) {
 	switch j.Op {
 	case "spawn":
 		return d.spawn(ctx, j, out)
@@ -237,7 +260,16 @@ func (d *Docker) Exec(ctx context.Context, j Job, out io.Writer) (*apigen.JobRes
 		}
 		return d.snapshotResult(ctx, j.SnapshotID, out), nil
 	case "delete":
+		d.cancelRescue(j.OrbID)
 		if err := d.run(ctx, out, nil, "rm", "-f", j.OrbID); err != nil && !isNoSuch(err) {
+			return nil, err
+		}
+		if rec, _, err := d.ledger.load(j.OrbID); err != nil || rec.Rescue != nil {
+			if err := d.dropRescueContainers(ctx, j.OrbID, out); err != nil {
+				return nil, err
+			}
+		}
+		if err := d.ledger.drop(j.OrbID); err != nil {
 			return nil, err
 		}
 		if j.OrbID != "" {
@@ -294,6 +326,108 @@ func commitArgs(orbID, snapshotID string) []string {
 		args = append(args, "--change", "ENV "+k+"=")
 	}
 	return append(args, orbID, snapshotID)
+}
+
+// createSpec 是 create 里与 orb 本身无关的部分。
+type createSpec struct {
+	name, image string
+	args        []string // 追加在 --label 之后
+}
+
+// create 按 orb 的类型与任务参数新建一个还没启动的容器。
+func (d *Docker) create(ctx context.Context, j Job, spec createSpec, out io.Writer) error {
+	p, sb := j.Spawn, j.Spawn.Sandbox
+	sandboxTarget := ""
+	if sb != nil {
+		var err error
+		if sandboxTarget, err = relayTarget(p.Env.OrynURL); err != nil {
+			return err
+		}
+	}
+	typ, ok := d.Cfg.Types[p.Type]
+	if !ok {
+		typ = d.Cfg.Types[d.Cfg.DefaultType]
+	}
+	// 内存按解析出的整数字节数传给 docker，与配置校验、界面展示用同一份结果，不让 docker 再解析一遍原文
+	memBytes, err := typ.MemoryBytes()
+	if err != nil {
+		return fmt.Errorf("docker: 类型的 memory 无效: %w", err)
+	}
+	args := []string{"create", "--init",
+		"--name", spec.name, "--hostname", j.OrbID, "--label", "oryn-orb=1"}
+	args = append(args, spec.args...)
+	if sb != nil {
+		args = append(args, "--label", "oryn-sandbox="+string(sb.Network), "--label", "oryn-sandbox-link="+sandboxTarget)
+	}
+	// cpus 为 0 / memory 为空或 0 的类型不限资源：不传对应参数（docker 的缺省即不限）。
+	if typ.CPUs > 0 {
+		args = append(args, "--cpus", strconv.FormatFloat(typ.CPUs, 'f', -1, 64))
+	}
+	if memBytes > 0 {
+		args = append(args, "--memory", strconv.FormatInt(memBytes, 10))
+	}
+	if d.Cfg.PidsLimit > 0 {
+		// 所有类型都限制进程数（S-P2-6）：sysbox 宿主调高了 kernel.pid_max，fork 炸弹的上限随之放大。
+		args = append(args, "--pids-limit", strconv.Itoa(d.Cfg.PidsLimit))
+	}
+	args = append(args, "--shm-size", "1g")
+	if sb == nil {
+		args = append(args, "--tmpfs", orbTmpfs(memBytes))
+		// 沙箱不加：它的 link 经中继，不需要访问宿主。
+		args = append(args, "--add-host", "host.docker.internal:host-gateway")
+	}
+	if !typ.NestedDocker {
+		// agent 在容器内有 root（免密 sudo）：去掉原始套接字与网络配置能力（防 ARP 欺骗 / 改路由），
+		// 网络隔离另见 docs/deploy.md「安全」一节。
+		// 嵌套 Docker 的类型保留这两项：内层 dockerd 要建网桥、写 iptables；sysbox 下它们只作用于容器自己的
+		// 网络命名空间，宿主须按 docs/deploy.md 建隔离网桥。
+		args = append(args, "--cap-drop", "NET_RAW", "--cap-drop", "NET_ADMIN")
+	}
+	if sb != nil {
+		// none：没有网卡；egress：只接入沙箱专用网络（隔离规则见 deploy/docker/oryn-sbx-net.sh）。
+		if sb.Network == apigen.SandboxNetworkNone {
+			args = append(args, "--network", "none")
+		} else {
+			args = append(args, "--network", d.Cfg.Sandbox.Network)
+			for _, ip := range d.Cfg.Sandbox.DNS {
+				args = append(args, "--dns", ip)
+			}
+		}
+		args = append(args, "-v", filepath.Join(d.sandboxSocketDir(), j.OrbID)+":"+sandboxLinkMount+":ro")
+	}
+	args = append(args, "-e", "ORYN_URL", "-e", "ORYN_ORB_ID", "-e", "ORYN_ORB_TOKEN")
+	// 令牌与 CA 经环境变量传给 docker CLI（`-e NAME` 取调用方环境），不出现在 argv 中。
+	env := []string{"ORYN_URL=" + p.Env.OrynURL, "ORYN_ORB_ID=" + j.OrbID, "ORYN_ORB_TOKEN=" + p.Env.OrynOrbToken}
+	if p.OrbCaPem != nil && *p.OrbCaPem != "" {
+		args = append(args, "-e", "ORYN_ORB_CA_PEM")
+		env = append(env, "ORYN_ORB_CA_PEM="+*p.OrbCaPem)
+	}
+	if typ.NestedDocker {
+		args = append(args, "-e", "ORYN_NESTED_DOCKER")
+		env = append(env, "ORYN_NESTED_DOCKER=1")
+	}
+	if sb != nil {
+		args = append(args, "-e", "ORYN_SANDBOX", "-e", "ORYN_LINK_VIA")
+		env = append(env, "ORYN_SANDBOX=1", "ORYN_LINK_VIA=unix:"+sandboxLinkMount+"/link.sock")
+	}
+	if typ.Runtime != "" {
+		args = append(args, "--runtime", typ.Runtime)
+	}
+	// 沙箱恒用内置 profile、不追加 extra_run_args（那是给 orb 的，可能带 --network 等）。
+	if sb != nil || !hasSeccompOpt(d.Cfg.ExtraRunArgs) {
+		// docker CLI 在客户端读取 profile 文件并内联发给守护进程，create 返回后即可删除。
+		f, err := writeSeccompProfile()
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f)
+		args = append(args, "--security-opt", "seccomp="+f)
+	}
+	if sb == nil {
+		args = append(args, d.Cfg.ExtraRunArgs...)
+	}
+	args = append(args, spec.image, "orbd", "run")
+	return d.run(ctx, out, env, args...)
 }
 
 // isSysboxRuntime 判断容器的 HostConfig.Runtime 是否为 sysbox（按名称；Docker 的默认运行时也可能被配成 sysbox）。
@@ -510,13 +644,23 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 		snap = *p.SnapshotID
 	}
 	result := func(used bool) *apigen.JobResult {
-		if snap == "" {
+		var r apigen.JobResult
+		if snap != "" {
+			r.SnapshotUsed = &used
+		}
+		if rec, _, err := d.ledger.load(j.OrbID); err == nil {
+			r.Rescue = rec.Rescue
+		}
+		if r == (apigen.JobResult{}) {
 			return nil
 		}
-		return &apigen.JobResult{SnapshotUsed: &used}
+		return &r
+	}
+	must, err := d.ledger.mustExist(j.OrbID, p)
+	if err != nil {
+		return nil, unavailable(reasonStateUnreadable, "%v", err)
 	}
 	sb := p.Sandbox
-	sandboxTarget := ""
 	if sb != nil {
 		if !d.Cfg.Sandbox.Enabled {
 			return nil, errors.New("docker: sandbox is not enabled on this provider")
@@ -525,14 +669,29 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 			return nil, errors.New("docker: 沙箱不能从快照创建")
 		}
 		// 先于容器状态建好中继：已有容器的 orbd 也要能经它重连（provider 重启后 Housekeep 同样重建）。
-		var err error
-		if sandboxTarget, err = d.ensureSandboxRelay(j.OrbID, p.Env.OrynURL); err != nil {
+		if err := d.ensureSandboxRelay(j.OrbID, p.Env.OrynURL); err != nil {
 			return nil, err
 		}
 	}
 	status, exists, err := d.status(ctx, j.OrbID, out)
 	if err != nil {
 		return nil, err
+	}
+	if status == "dead" && must {
+		if err := d.rescue(ctx, j, out); err != nil {
+			return nil, err
+		}
+		if status, exists, err = d.status(ctx, j.OrbID, out); err != nil {
+			return nil, err
+		}
+	}
+	if !exists && must {
+		if done, err := d.finishRescue(ctx, j.OrbID, out); err != nil {
+			return nil, err
+		} else if !done {
+			return nil, d.missing(ctx, j.OrbID, out)
+		}
+		status, exists = "created", true
 	}
 	// fresh：这次才启动的容器（含 docker 正在重启的）。其中的 orbd 刚开始初始化，可能还没注册 SIGHUP 处理，此时发
 	// SIGHUP 按默认动作杀掉它（退出码 129），orb 等不到 hello 就判失败。它的首次拨号本来就会读令牌文件：先于写入
@@ -555,7 +714,10 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 			if sb == nil {
 				d.restoreTmpSize(ctx, j.OrbID, out)
 			}
-		case "dead":
+		case "removing":
+			return nil, unavailable(reasonRemoving, "Docker is removing container %s", j.OrbID)
+		case "dead": // 还没就绪过：里面没有主人的东西
+
 			if err := d.run(ctx, out, nil, "rm", "-f", j.OrbID); err != nil {
 				return nil, err
 			}
@@ -565,6 +727,10 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 		}
 	}
 	if exists {
+		if err := d.purgeRescued(ctx, j.OrbID, out); err != nil {
+			return nil, err
+		}
+		d.remember(ctx, j.OrbID, out)
 		// 已有容器：写入本次轮换后的令牌；已在运行的 orbd 再经 SIGHUP 立即用它重建 link。
 		if err := d.writeToken(ctx, j.OrbID, p.Env.OrynOrbToken, out); err != nil {
 			return nil, err
@@ -573,22 +739,13 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 			d.hupOrbd(ctx, j.OrbID, out)
 		}
 		if snap == "" {
-			return nil, nil
+			return result(false), nil
 		}
 		var img bytes.Buffer
 		if err := d.exec(ctx, &img, out, nil, "container", "inspect", "--format", "{{.Config.Image}}", j.OrbID); err != nil {
 			return nil, err
 		}
 		return result(strings.TrimSpace(img.String()) == snap), nil
-	}
-	typ, ok := d.Cfg.Types[p.Type]
-	if !ok {
-		typ = d.Cfg.Types[d.Cfg.DefaultType]
-	}
-	// 内存按解析出的整数字节数传给 docker，与配置校验、界面展示用同一份结果，不让 docker 再解析一遍原文
-	memBytes, err := typ.MemoryBytes()
-	if err != nil {
-		return nil, fmt.Errorf("docker: 类型的 memory 无效: %w", err)
 	}
 	image := d.Cfg.Image
 	if p.Image != "" && sb == nil {
@@ -608,82 +765,20 @@ func (d *Docker) spawn(ctx context.Context, j Job, out io.Writer) (*apigen.JobRe
 			return nil, fmt.Errorf("docker: 快照镜像 %s 不存在", snap)
 		}
 	}
-	args := []string{"create", "--init",
-		"--name", j.OrbID, "--hostname", j.OrbID, "--label", "oryn-orb=1"}
-	if sb != nil {
-		args = append(args, "--label", "oryn-sandbox="+string(sb.Network), "--label", "oryn-sandbox-link="+sandboxTarget)
-	}
-	// cpus 为 0 / memory 为空或 0 的类型不限资源：不传对应参数（docker 的缺省即不限）。
-	if typ.CPUs > 0 {
-		args = append(args, "--cpus", strconv.FormatFloat(typ.CPUs, 'f', -1, 64))
-	}
-	if memBytes > 0 {
-		args = append(args, "--memory", strconv.FormatInt(memBytes, 10))
-	}
-	if d.Cfg.PidsLimit > 0 {
-		// 所有类型都限制进程数（S-P2-6）：sysbox 宿主调高了 kernel.pid_max，fork 炸弹的上限随之放大。
-		args = append(args, "--pids-limit", strconv.Itoa(d.Cfg.PidsLimit))
-	}
-	args = append(args, "--shm-size", "1g")
-	if sb == nil {
-		args = append(args, "--tmpfs", orbTmpfs(memBytes))
-		// 沙箱不加：它的 link 经中继，不需要访问宿主。
-		args = append(args, "--add-host", "host.docker.internal:host-gateway")
-	}
-	if !typ.NestedDocker {
-		// agent 在容器内有 root（免密 sudo）：去掉原始套接字与网络配置能力（防 ARP 欺骗 / 改路由），
-		// 网络隔离另见 docs/deploy.md「安全」一节。
-		// 嵌套 Docker 的类型保留这两项：内层 dockerd 要建网桥、写 iptables；sysbox 下它们只作用于容器自己的
-		// 网络命名空间，宿主须按 docs/deploy.md 建隔离网桥。
-		args = append(args, "--cap-drop", "NET_RAW", "--cap-drop", "NET_ADMIN")
-	}
-	if sb != nil {
-		// none：没有网卡；egress：只接入沙箱专用网络（隔离规则见 deploy/docker/oryn-sbx-net.sh）。
-		if sb.Network == apigen.SandboxNetworkNone {
-			args = append(args, "--network", "none")
-		} else {
-			args = append(args, "--network", d.Cfg.Sandbox.Network)
-			for _, ip := range d.Cfg.Sandbox.DNS {
-				args = append(args, "--dns", ip)
-			}
-		}
-		args = append(args, "-v", filepath.Join(d.sandboxSocketDir(), j.OrbID)+":"+sandboxLinkMount+":ro")
-	}
-	args = append(args, "-e", "ORYN_URL", "-e", "ORYN_ORB_ID", "-e", "ORYN_ORB_TOKEN")
-	// 令牌与 CA 经环境变量传给 docker CLI（`-e NAME` 取调用方环境），不出现在 argv 中。
-	env := []string{"ORYN_URL=" + p.Env.OrynURL, "ORYN_ORB_ID=" + j.OrbID, "ORYN_ORB_TOKEN=" + p.Env.OrynOrbToken}
-	if p.OrbCaPem != nil && *p.OrbCaPem != "" {
-		args = append(args, "-e", "ORYN_ORB_CA_PEM")
-		env = append(env, "ORYN_ORB_CA_PEM="+*p.OrbCaPem)
-	}
-	if typ.NestedDocker {
-		args = append(args, "-e", "ORYN_NESTED_DOCKER")
-		env = append(env, "ORYN_NESTED_DOCKER=1")
-	}
-	if sb != nil {
-		args = append(args, "-e", "ORYN_SANDBOX", "-e", "ORYN_LINK_VIA")
-		env = append(env, "ORYN_SANDBOX=1", "ORYN_LINK_VIA=unix:"+sandboxLinkMount+"/link.sock")
-	}
-	if typ.Runtime != "" {
-		args = append(args, "--runtime", typ.Runtime)
-	}
-	// 沙箱恒用内置 profile、不追加 extra_run_args（那是给 orb 的，可能带 --network 等）。
-	if sb != nil || !hasSeccompOpt(d.Cfg.ExtraRunArgs) {
-		// docker CLI 在客户端读取 profile 文件并内联发给守护进程，create 返回后即可删除。
-		f, err := writeSeccompProfile()
+	if d.ledger.dir != "" {
+		// 先记下再建：建完才记的话，中途退出就留下一台没有记录的 orb
+		e, err := d.engine(ctx)
 		if err != nil {
-			return nil, err
+			return nil, unavailable(reasonRuntimeDown, "%v", err)
 		}
-		defer os.Remove(f)
-		args = append(args, "--security-opt", "seccomp="+f)
+		if err := d.ledger.save(j.OrbID, orbRecord{Store: e.id}); err != nil {
+			return nil, unavailable(reasonStateUnreadable, "%v", err)
+		}
 	}
-	if sb == nil {
-		args = append(args, d.Cfg.ExtraRunArgs...)
-	}
-	args = append(args, image, "orbd", "run")
-	if err := d.run(ctx, out, env, args...); err != nil {
+	if err := d.create(ctx, j, createSpec{name: j.OrbID, image: image}, out); err != nil {
 		return nil, err
 	}
+	d.remember(ctx, j.OrbID, out)
 	// 快照镜像里带着源 orb 的令牌文件，而 orbd 优先读文件：启动前替换成本 orb 的令牌，
 	// 否则新容器会以源 orb 的身份连上控制面。
 	if err := d.replaceStaleToken(ctx, j.OrbID, p.Env.OrynOrbToken, out); err != nil {
@@ -803,7 +898,7 @@ func (d *Docker) pause(ctx context.Context, j Job, out io.Writer) error {
 		return err
 	}
 	if !exists {
-		return fmt.Errorf("docker: 容器 %s 不存在", j.OrbID)
+		return d.missing(ctx, j.OrbID, out)
 	}
 	if j.PauseMode == "freeze" {
 		if status != "running" && status != "restarting" {
@@ -825,9 +920,14 @@ func (d *Docker) pause(ctx context.Context, j Job, out io.Writer) error {
 // status 返回容器状态（created / running / paused / restarting / exited / dead …）。
 func (d *Docker) status(ctx context.Context, orbID string, out io.Writer) (string, bool, error) {
 	var stdout bytes.Buffer
-	err := d.exec(ctx, &stdout, out, nil, "container", "inspect", "--format", "{{.State.Status}}", orbID)
+	sctx, cancel := context.WithTimeout(ctx, dockerStatusTimeout)
+	defer cancel()
+	err := d.exec(sctx, &stdout, out, nil, "container", "inspect", "--format", "{{.State.Status}}", orbID)
 	if isNoSuch(err) {
 		return "", false, nil
+	}
+	if err != nil && sctx.Err() != nil {
+		return "", false, unavailable(reasonStatusTimeout, "Docker did not answer in time when asked about container %s", orbID)
 	}
 	if err != nil {
 		return "", false, err

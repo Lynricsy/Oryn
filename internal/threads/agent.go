@@ -3009,11 +3009,17 @@ func (s *Service) wake(threadID, orbID string) {
 		} else if errors.Is(err, orbs.ErrBoxStopped) {
 			// box 被停下：启动后 orb 回到 ready，由 orb 事件触发启动
 			slog.Debug("threads: box 已停止，等它启动", "thread", threadID, "orb", orbID)
+		} else if errors.Is(err, orbs.ErrOrbLost) {
+			// 机器已经不在：命令留在队列里，等主人重新查找到它，或换到新的 orb 上
+			slog.Debug("threads: orb 的机器已经不在，命令排队等主人处理", "thread", threadID, "orb", orbID)
 		} else if err != nil {
 			slog.Warn("threads: 唤醒 orb 失败", "orb", orbID, "err", err)
 		}
 	})
 }
+
+// orbLostMessage 是机器已经不在的 orb 拒绝唤醒 / 自动投递时的说明。
+const orbLostMessage = "the machine of this thread's environment is gone; the owner has to look for it again or continue in a new environment"
 
 // boxStoppedMessage 是停着的 box 拒绝命令 / 唤醒时的说明。
 const boxStoppedMessage = "this box is stopped; start it from the Boxes page"
@@ -3068,6 +3074,8 @@ func (s *Service) Wake(ctx context.Context, threadID string) error {
 		return errf(CodeRunnerOffline, "runner is offline; messages will be delivered when it reconnects")
 	} else if errors.Is(err, orbs.ErrBoxStopped) {
 		return errf(CodeBoxStopped, boxStoppedMessage)
+	} else if errors.Is(err, orbs.ErrOrbLost) {
+		return errf(CodeOrbLost, orbLostMessage)
 	} else if err != nil {
 		return err
 	}
