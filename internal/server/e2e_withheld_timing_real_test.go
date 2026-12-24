@@ -94,7 +94,13 @@ func TestE2EWithheldTimingRealOmp(t *testing.T) {
 								time.Sleep(time.Duration(rand.IntN(40)) * time.Millisecond)
 								opened <- time.Since(start)
 								old := r.llm.gate(gate) // 停下之后接着读排队消息的那次请求也认这道闸门
-								_ = r.srv.Threads.Command(context.Background(), r.id, []byte(`{"type":"abort"}`), func(json.RawMessage) { close(old) })
+								m := r.abortFrame()
+								if m == nil {
+									close(old)
+									return
+								}
+								b, _ := json.Marshal(m)
+								assert.NoError(t, r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) { close(old) }))
 							}()
 						case "移走的应答丢失":
 							require.NoError(t, os.WriteFile(drop, nil, 0o600))

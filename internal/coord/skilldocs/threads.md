@@ -2,5 +2,5 @@
 - `updateThread` changes title, labels, color, pin, snooze, unread mark, Space (`spaceId`), `archived` and `shipped`; only the fields you pass change.
 - `forkThread` needs `body.env`: "copy" clones the environment, "share" reuses the orb. Runner and box threads only accept "share". Forks do not report back to you.
 - A thread whose `workspace` is set has no orb: its workspace was saved when the orb sat idle. Sending it a message restores it onto a new orb and delivers the message afterwards; `restoreThreadWorkspace` restores it now or retries a failed restore (`workspace.state` `restore_failed`). Until then forks and file access answer `workspace_saved`.
-- `abort_thread` stops the current turn; `set_thread_model` switches the model from the next turn.
+- `abort_thread` stops one turn: call it without `turn` to see which one is running (nothing is stopped), then again with that `turn`. `turn_changed` / `turn_ended` mean that turn was already over and nothing was stopped; `stop_unverifiable` means only the owner can stop it, in the thread; `set_thread_model` switches the model from the next turn.
 - Assistant and Space conversations cannot be targets.

@@ -215,6 +215,46 @@ describe("信息面板：工作区备份", () => {
 		expect(screen.queryByTestId("workspace-saved")).toBeNull();
 	});
 
+	it("闲置后没能释放：说明原因、涉及的路径、占用大小与怎么处理", () => {
+		seed(
+			thread({ orbId: ORB }),
+			orb({
+				state: "stopped",
+				reclaimAt: Date.now() - DAY,
+				reclaimBlocked: {
+					errorCode: "incomplete",
+					at: Date.now() - DAY,
+					issues: Array.from({ length: 20 }, (_, i) => ({
+						path: `/home/user/workspace/data/${i}.bin`,
+						reason: i === 0 ? "unreadable" : "some_future_reason",
+					})),
+					issueCount: 42,
+					bytes: 3 * 1024 ** 3,
+				},
+			}),
+		);
+		mount(<InfoPanel threadId={T} />);
+		const box = screen.getByTestId("reclaim-blocked");
+		expect(box).toHaveTextContent("环境原样保留（3.0 GB）");
+		expect(box).toHaveTextContent("有内容保存不了");
+		expect(box).toHaveTextContent("/home/user/workspace/data/0.bin 读不了");
+		expect(box).toHaveTextContent("/home/user/workspace/data/1.bin 不能保存");
+		expect(box).toHaveTextContent("还有 37 处");
+		expect(screen.queryByTestId("orb-reclaim")).toBeNull();
+		expect(box).toHaveTextContent("下次检查时能完整保存就自动释放");
+	});
+
+	it("旧版本保存的备份：写明当时没有保存什么；完整的备份不写", () => {
+		seed(thread({ workspace: { ...SAVED, workspaceOnly: true } }));
+		const { unmount } = mount(<InfoPanel threadId={T} />);
+		expect(screen.getByText(/由旧版本保存/)).toHaveTextContent(".env");
+		unmount();
+		resetThreadStores();
+		seed(thread({ workspace: SAVED }));
+		mount(<InfoPanel threadId={T} />);
+		expect(screen.queryByText(/由旧版本保存/)).toBeNull();
+	});
+
 	it("有 orb 且带 reclaimAt：orb 块显示预计释放时刻", () => {
 		seed(thread({ orbId: ORB }), orb({ reclaimAt: Date.now() + 3 * DAY }));
 		mount(<InfoPanel threadId={T} />);
@@ -230,7 +270,7 @@ describe("提示条：工作区", () => {
 		mount(<EnvBanner threadId={T} />);
 		const banner = screen.getByTestId("env-banner");
 		expect(banner).toHaveAttribute("data-kind", "workspace_saved");
-		expect(banner).toHaveTextContent("已保存工作区，发消息即恢复");
+		expect(banner).toHaveTextContent("已保存环境，发消息即恢复");
 		expect(screen.queryByRole("button", { name: "忽略" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "立即恢复" }));
 		await waitFor(() => expect(restoreCalls()).toHaveLength(1));

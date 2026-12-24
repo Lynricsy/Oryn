@@ -138,6 +138,17 @@ func (t *thread) waitingLocked() []apigen.WaitingMessage {
 	return out
 }
 
+// WaitingCount 返回线程里还没写给 agent 的消息数。
+func (s *Service) WaitingCount(ctx context.Context, threadID string) (int, error) {
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return 0, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.waitingLocked()), nil
+}
+
 // syncWaitingLocked 在还没写出的消息有变化时推给客户端。调用方持有 t.mu。
 func (s *Service) syncWaitingLocked(t *thread) {
 	now := t.waitingLocked()

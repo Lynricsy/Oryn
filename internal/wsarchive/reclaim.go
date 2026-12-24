@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/sandboxes"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -29,12 +30,10 @@ const (
 	// CodeVerifyFailed：验收沙箱里恢复出的工作区与源端不一致（error = inspect_mismatch:<字段>[:<首个差异路径>]），
 	// 或导入 / 比对 / 删盘提交出错。
 	CodeVerifyFailed = "verify_failed"
+	// CodeImageOutdated：供应端建新 orb 用的镜像太旧，保存的内容恢复不回去。
+	CodeImageOutdated = "image_outdated"
 	// CodeUserActivity：维护期内有人使用了这台 orb（命令、自动化投递、唤醒、新消息或 agent 活动），回收取消。
 	CodeUserActivity = "user_activity"
-	// CodeOrbdOutdated：维护唤醒后 orb 连上了，但它的 orbd 的 hello 没有声明 workspace-archive（M39 之前镜像建的 orb）。
-	// 不等 WakeTimeout，立即失败；那次 hello 已在 orbs.workspace_archive_unsupported 记下，之后的回收扫描不再选它，
-	// 直到某次 hello 声明了该特性。
-	CodeOrbdOutdated = "orbd_outdated"
 )
 
 const (
@@ -54,8 +53,8 @@ type ReclaimOrbs interface {
 	Resume(orbID string)
 	// DeleteIf 在 check 于 orb 进入 deleting 的同一事务里返回 true 时删除 orb（删盘提交）。
 	DeleteIf(ctx context.Context, orbID string, check func(q *db.Queries) (bool, error)) (bool, error)
-	// HelloFeatures 返回当前已 hello 的 link 声明的特性；没有已 hello 的 link 时 ok 为假。
-	HelloFeatures(orbID string) (features []string, ok bool)
+	// ReadyForArchive 让搁置中的 orb 能完整保存（internal/orbs/keeper.go）；还没连上时返回 orbs.ErrOrbNotReady。
+	ReadyForArchive(ctx context.Context, orbID string) error
 	// Writing 报告 orb 是否有在途的主人写入；CloseWrites 在没有在途写入时关上写入口（之后的写入等到 OpenWrites）。
 	Writing(orbID string) bool
 	CloseWrites(orbID string) bool
@@ -125,7 +124,7 @@ func (s *Service) interrupted(ctx context.Context) {
 		if a.Purpose != PurposeReclaim {
 			continue
 		}
-		if ok, err := s.Fail(ctx, a.ID, CodeExportInterrupted, "control plane restarted during the reclaim"); err != nil || !ok {
+		if ok, err := s.Fail(ctx, a.ID, CodeExportInterrupted, errors.New("control plane restarted during the reclaim")); err != nil || !ok {
 			continue
 		}
 		slog.Warn("回收被重启中断，保留 orb", "archive", a.ID, "orb", a.OrbID)
@@ -218,13 +217,45 @@ func (s *Service) ReclaimAt(ctx context.Context, orbID string) (int64, bool) {
 	return last + after.Milliseconds(), true
 }
 
-// ApplyReclaim 填 Orb.reclaimAt 与 reclaimNoticeAt（reclaim_notice = 0 时不填后者）。
+// blocked 返回 orb 最近一次没能回收的原因（归档失败，或写归档之前的跳过）；主人自己在用、控制面重启不算。since 是 orb 最后
+// 活动的时刻：之后又用过的，原因可能已经不在了，等下一次回收再说。
+func (s *Service) blocked(ctx context.Context, orbID string, since int64) *Failure {
+	var last *Failure
+	if a, err := s.st.Reader().GetReclaimBlock(ctx, orbID); err == nil {
+		last = new(failureOf(a))
+	}
+	for _, f := range s.recentSkips() {
+		if f.OrbID == orbID && (last == nil || f.At > last.At) {
+			last = &f
+		}
+	}
+	if last == nil || last.At < since {
+		return nil
+	}
+	return last
+}
+
+// ApplyReclaim 填 Orb.reclaimAt、reclaimNoticeAt（reclaim_notice = 0 时不填）、reclaimBlocked 与 restoredWorkspaceOnly。
 func (s *Service) ApplyReclaim(ctx context.Context, v *apigen.Orb) {
+	if old, err := s.st.Reader().OrbRestoredWorkspaceOnly(ctx, v.ID); err != nil {
+		slog.Warn("读取 orb 的恢复来源失败", "orb", v.ID, "err", err)
+	} else if old != 0 {
+		v.RestoredWorkspaceOnly = new(true)
+	}
 	at, ok := s.ReclaimAt(ctx, v.ID)
 	if !ok {
 		return
 	}
 	v.ReclaimAt = &at
+	if f := s.blocked(ctx, v.ID, at-s.workspace().ReclaimAfter.D().Milliseconds()); f != nil {
+		v.ReclaimBlocked = &apigen.OrbReclaimBlocked{ErrorCode: f.Code, At: f.At}
+		if f.Error != "" {
+			v.ReclaimBlocked.Error = &f.Error
+		}
+		if r := f.Report; r != nil {
+			v.ReclaimBlocked.Issues, v.ReclaimBlocked.IssueCount, v.ReclaimBlocked.Bytes = r.Issues, &r.IssueCount, &r.Bytes
+		}
+	}
 	if n := s.workspace().ReclaimNotice.D(); n > 0 {
 		notice := at - n.Milliseconds()
 		v.ReclaimNoticeAt = &notice
@@ -241,7 +272,7 @@ func (s *Service) AbortReclaim(ctx context.Context, orbID string) bool {
 	if j == nil || !j.aborted.CompareAndSwap(false, true) {
 		return false
 	}
-	ok, err := s.Fail(context.WithoutCancel(ctx), j.archive, CodeUserActivity, "the orb was used during its maintenance wake")
+	ok, err := s.Fail(context.WithoutCancel(ctx), j.archive, CodeUserActivity, errors.New("the orb was used during its maintenance wake"))
 	j.cancel()
 	if err != nil {
 		slog.Warn("取消回收时记录失败出错", "archive", j.archive, "orb", orbID, "err", err)
@@ -336,7 +367,8 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		if j.aborted.Load() {
 			return // 用户接手了这台 orb：AbortReclaim 已结束归档，不让它停机
 		}
-		if _, ferr := s.Fail(bg, a.ID, code, err.Error()); ferr != nil {
+		code = failureCode(err, code)
+		if _, ferr := s.Fail(bg, a.ID, code, err); ferr != nil {
 			slog.Warn("记录回收失败时出错", "archive", a.ID, "err", ferr)
 		}
 		slog.Warn("回收失败，保留 orb", "orb", orbID, "archive", a.ID, "code", code, "err", err)
@@ -359,11 +391,7 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 		return
 	}
 	if err := s.waitUsable(jctx, orbID); err != nil {
-		code := CodeExportFailed
-		if errors.Is(err, orbs.ErrOrbdOutdated) {
-			code = CodeOrbdOutdated
-		}
-		fail(code, fmt.Errorf("maintenance wake: %w", err))
+		fail(CodeExportFailed, fmt.Errorf("maintenance wake: %w", err))
 		return
 	}
 	if _, err := s.Write(jctx, a.ID, threads); err != nil {
@@ -378,6 +406,11 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 	}
 	if code, err := s.verify(jctx, a.ID, orbID); err != nil {
 		fail(code, err)
+		return
+	}
+	// 开始保存之后有任何变化就不删。查完到删盘之间也不会再有：orb 里 orbd 以外的进程从开始保存起一直暂停着
+	if err := s.o.WorkspaceUnchanged(jctx, orbID); err != nil {
+		fail(CodeVerifyFailed, err)
 		return
 	}
 	// 写入从判定可用到应答都登记为在途，登记后随即置位 aborted：关上写入口时没有在途写入、aborted 也没有置位，
@@ -396,7 +429,7 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 	if !deleted {
 		// 期间有人用过（新消息、agent 活动、写入、线程增删）或回收已被取消：不删盘，orb 照常
 		if !j.aborted.Load() {
-			if _, ferr := s.Fail(bg, a.ID, CodeUserActivity, "the orb was used while its workspace was being saved"); ferr != nil {
+			if _, ferr := s.Fail(bg, a.ID, CodeUserActivity, errors.New("the orb was used while its workspace was being saved")); ferr != nil {
 				slog.Warn("记录回收失败时出错", "archive", a.ID, "err", ferr)
 			}
 			slog.Info("回收期间 orb 有活动，不删盘", "orb", orbID, "archive", a.ID)
@@ -410,8 +443,8 @@ func (s *Service) reclaim(ctx context.Context, orbID string) {
 	slog.Info("闲置 orb 已回收：工作区已保存并通过验收，orb 删除中", "orb", orbID, "archive", a.ID, "threads", len(threads))
 }
 
-// waitUsable 等维护唤醒的 orb 连上（停在 connecting）且 link 声明了工作区归档特性（至多 WakeTimeout）；进入 failed 或被
-// 删除即失败。已 hello 但没声明该特性（旧 orbd，再等也不会有）→ 立即返回 orbs.ErrOrbdOutdated。
+// waitUsable 等维护唤醒的 orb 连上（停在 connecting）并准备好完整保存（至多 WakeTimeout，见 orbs.ReadyForArchive）；进入 failed
+// 或被删除即失败。
 func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 	deadline := time.NewTimer(s.cfg.WakeTimeout)
 	defer deadline.Stop()
@@ -424,11 +457,8 @@ func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 		}
 		switch o.State {
 		case orbs.StateConnecting:
-			if features, ok := s.ro.HelloFeatures(orbID); ok {
-				if !slices.Contains(features, orbs.FeatureWorkspaceArchive) {
-					return fmt.Errorf("%w: orb %s said hello without %s", orbs.ErrOrbdOutdated, orbID, orbs.FeatureWorkspaceArchive)
-				}
-				return nil
+			if err := s.ro.ReadyForArchive(ctx, orbID); !errors.Is(err, orbs.ErrOrbNotReady) {
+				return err
 			}
 		case orbs.StateFailed, orbs.StateDeleting, orbs.StateDeleted:
 			return fmt.Errorf("orb %s is %s", orbID, o.State)
@@ -443,8 +473,8 @@ func (s *Service) waitUsable(ctx context.Context, orbID string) error {
 	}
 }
 
-// verify 是删盘前验收（第 6 节）：建零凭据断网的验收沙箱 → 导入归档 → 与源端比对项逐字段比较（tree 不同时报出首个差异
-// 路径）→ 销毁沙箱。失败时返回错误码与原因（不一致 = inspect_mismatch:<字段>[:<路径>]）。
+// verify 是删盘前验收（第 6 节）：建零凭据断网的验收沙箱 → 把归档完整恢复进去（orbd 写完后读回来与归档逐项核对）→ 销毁沙箱。
+// 失败时返回错误码与原因。
 func (s *Service) verify(ctx context.Context, archiveID, orbID string) (string, error) {
 	sb, err := s.probes.CreateProbe(ctx, sandboxes.ProbeParams{OwnerOrbID: orbID})
 	if err != nil {
@@ -457,14 +487,10 @@ func (s *Service) verify(ctx context.Context, archiveID, orbID string) (string, 
 		}
 	}()
 	if _, err := s.Import(ctx, archiveID, sb.OrbID); err != nil {
+		if errors.Is(err, orbs.ErrOrbdOutdated) {
+			return CodeImageOutdated, errors.New("the provider's image is too old to restore this workspace")
+		}
 		return CodeVerifyFailed, fmt.Errorf("import into the restore-check sandbox: %w", err)
-	}
-	m, err := s.Check(ctx, archiveID, sb.OrbID)
-	if err != nil {
-		return CodeVerifyFailed, fmt.Errorf("inspect the restore-check sandbox: %w", err)
-	}
-	if !m.OK() {
-		return CodeVerifyFailed, errors.New("inspect_mismatch:" + m.String())
 	}
 	return "", nil
 }
@@ -483,6 +509,9 @@ func (s *Service) commitCheck(ctx context.Context, archiveID, orbID string, star
 		}
 		man, err := Manifest(a)
 		if err != nil {
+			return false, err
+		}
+		if err := fsarchive.Complete(a.Manifest); err != nil {
 			return false, err
 		}
 		want := make([]string, 0, len(man.Threads))

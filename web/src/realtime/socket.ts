@@ -104,7 +104,10 @@ interface PendingCmd {
 				frame: object;
 				key: string;
 		  }
+		| { type: "stop.confirm"; threadId: string; turn: string }
 		| { type: "waiting.return"; threadId: string; keys: string[] };
+	/** 只在当前连接上有效：断线就按失败结束，不补发 */
+	once: boolean;
 }
 
 /** 幂等键：16 字节随机数的十六进制（不用 crypto.randomUUID：旧 WebView 没有）。 */
@@ -116,6 +119,7 @@ export function commandKey(): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const STOP_CONFIRM_TIMEOUT_MS = 10_000;
 /** 作答这么久没有回执就探测连接。 */
 const ANSWER_PROBE_MS = 3_000;
 /** 作答等这么久还没有回执就告诉主人没送达，由主人重试。 */
@@ -1013,12 +1017,11 @@ export class RealtimeClient {
 		clearTimeout(this.connectTimer);
 		this.connectTimer = undefined;
 		this.awaitingPong = false;
-		if (this.closedByUser) {
-			for (const [id, p] of this.pending) {
-				clearTimeout(p.timer);
-				this.pending.delete(id);
-				p.reject(new OmpCommandError(p.command, "disconnected", reason));
-			}
+		for (const [id, p] of this.pending) {
+			if (!this.closedByUser && !p.once) continue;
+			clearTimeout(p.timer);
+			this.pending.delete(id);
+			p.reject(new OmpCommandError(p.command, "disconnected", reason));
 		}
 		this.resetEffects();
 	}
@@ -1456,24 +1459,39 @@ export class RealtimeClient {
 		this.sendFocus(false);
 	}
 
-	/** 发送 omp 命令；成功返回应答 `data`，失败抛 OmpCommandError。 */
+	/**
+	 * 发送 omp 命令；成功返回应答 `data`，失败抛 OmpCommandError。断线后没等到应答的命令在重连后补发；`once` 的不补发，
+	 * 断线即失败。
+	 */
 	cmd<T extends OmpCommand>(
 		threadId: string,
 		frame: T,
 		timeoutMs = DEFAULT_TIMEOUT_MS,
+		once = false,
 	): Promise<ResponseData<T["type"]>> {
 		const msg = { type: "cmd", threadId, key: commandKey(), frame } as const;
 		// 应答 data 的形状由 omp 的命令表决定，按命令类型信任之
-		return this.request(frame.type, msg, timeoutMs) as Promise<
+		return this.request(frame.type, msg, timeoutMs, once) as Promise<
 			ResponseData<T["type"]>
 		>;
 	}
 
-	/** 发出并等回执；断线后留到重连再发（见 `onopen`），超时或主动关闭才算失败。 */
+	/** 用户当场确认停止一个 agent 不能核对的回合：换一张只在这条连接上有效、只能用一次的票。 */
+	confirmStop(threadId: string, turn: string): Promise<string> {
+		return this.request(
+			"abort",
+			{ type: "stop.confirm", threadId, turn },
+			STOP_CONFIRM_TIMEOUT_MS,
+			true,
+		) as Promise<string>;
+	}
+
+	/** 发出并等回执；断线后留到重连再发（见 `onopen`），`once` 的断线即失败；超时或主动关闭也算失败。 */
 	private request(
 		command: string,
 		msg: PendingCmd["msg"],
 		timeoutMs: number,
+		once = false,
 	): Promise<unknown> {
 		const id = `c${++this.seq}`;
 		// 不用 Promise.withResolvers：macOS 13 / 旧 iPadOS 的 WebView 不支持
@@ -1486,7 +1504,7 @@ export class RealtimeClient {
 				this.pending.delete(id);
 				reject(new OmpCommandError(command, "timeout", "command timed out"));
 			}, timeoutMs);
-			this.pending.set(id, { command, resolve, reject, timer, msg });
+			this.pending.set(id, { command, resolve, reject, timer, msg, once });
 		});
 	}
 
@@ -1631,6 +1649,14 @@ export class RealtimeClient {
 					this.scheduleBtwRefresh(msg.threadId);
 				}
 				return;
+			case "agent.turn":
+				this.enqueue(msg.threadId, { type: "agent.turn", turn: msg.turn });
+				return;
+			case "stop.ticket": {
+				const p = this.take(msg.id);
+				p?.resolve(msg.ticket);
+				return;
+			}
 			case "frame": {
 				if (TERMINAL_FRAMES[String(msg.frame.type)]) {
 					terminalHub.onFrame(
@@ -1648,10 +1674,8 @@ export class RealtimeClient {
 				return;
 			}
 			case "res": {
-				const p = this.pending.get(msg.id);
+				const p = this.take(msg.id);
 				if (!p) return;
-				this.pending.delete(msg.id);
-				clearTimeout(p.timer);
 				const r = msg.response;
 				if (r.success === false) {
 					const code = typeof r.code === "string" ? r.code : "command_failed";
@@ -1814,10 +1838,8 @@ export class RealtimeClient {
 				return;
 			case "error": {
 				if (msg.id) {
-					const p = this.pending.get(msg.id);
+					const p = this.take(msg.id);
 					if (p) {
-						this.pending.delete(msg.id);
-						clearTimeout(p.timer);
 						p.reject(new OmpCommandError(p.command, msg.code, msg.message));
 						return;
 					}
@@ -1837,6 +1859,16 @@ export class RealtimeClient {
 			case "pong":
 				return;
 		}
+	}
+
+	/** 取下一条在途命令；先把已收到的线程消息落地，应答的处理方看到的是最新状态。 */
+	private take(id: string): PendingCmd | undefined {
+		const p = this.pending.get(id);
+		if (!p) return undefined;
+		this.pending.delete(id);
+		clearTimeout(p.timer);
+		this.flush();
+		return p;
 	}
 
 	private pushError(code: string, message: string, threadId?: string) {

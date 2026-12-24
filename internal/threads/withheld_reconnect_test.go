@@ -38,6 +38,7 @@ func TestWithheldRecallAfterReconnect(t *testing.T) {
 			q := newQueueScene(t)
 			q.th.mu.Lock()
 			q.th.settled = false
+			q.th.turnCore, q.th.turn = true, activeTurn{id: "A", core: true}
 			q.th.mu.Unlock()
 			q.send("steer", "look", attShot, attCat)
 			queued := q.recv()
@@ -49,7 +50,7 @@ func TestWithheldRecallAfterReconnect(t *testing.T) {
 					_, err := q.st.DB.Exec("DELETE FROM sent_images")
 					require.NoError(t, err)
 				}
-				require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_and_deliver_queue","id":"later"}`), nil))
+				require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_and_deliver_queue","id":"later","orynTurn":"A"}`), nil))
 			})
 			var order []string
 			var resent queueFrame

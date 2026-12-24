@@ -306,9 +306,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves every thread on this orb (archived ones included) to a new orb of the requested type " +
 		"once their current turns end: services restart, in-memory process state is lost and the browser reopens. " +
 		"The previous orb is kept for a while so the swap can be rolled back. " +
-		"With a different provider the workspace is exported and imported instead of snapshotted: the repository and the linked repositories " +
-		"mounted under ~/workspace/linked are carried over, but files ignored by .gitignore " +
-		"(dependencies, build output), files outside ~/workspace other than ~/orb-backup, and system packages are not."}, "swapOrb")
+		"With a different provider the orb is saved and restored instead of snapshotted: the home directory and installed system software " +
+		"are carried over, caches and running programs are not, and nothing is switched if some content cannot be saved."}, "swapOrb")
 	set("orbs", opConfirm, opPolicy{Guard: guardOrb, Note: "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, " +
 		"and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb."}, "rollbackOrbSwap")
 	// agent 换配置的申请只由主人处理：助手能替线程出面批准的话，就绕过了主人

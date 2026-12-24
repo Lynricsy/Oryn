@@ -19,10 +19,14 @@ export interface ViewerBridge {
 	onLocate(cb: (anchor: ViewerAnchor) => void): () => void;
 	/** 评论模式下报一次点选；`anchor` 为 `null` 表示点在可评论的内容之外，`at` 是视口坐标。别的模式下忽略。 */
 	pick(anchor: ViewerAnchor | null, at: { x: number; y: number }): void;
+	/** 报告有没有没保存的修改。 */
+	unsaved(on: boolean): void;
 }
 
 export interface ViewerBridgeHandle {
 	bridge: ViewerBridge;
+	/** 父页面打了招呼：在那之前发不出去的「有没保存的修改」补报一次。 */
+	greeted(): void;
 	/** 处理父页面发来的 `select-mode`、`anchor-pins`、`anchor-locate`；别的消息忽略。 */
 	handle(msg: ParentMessage): void;
 }
@@ -59,6 +63,7 @@ export function createViewerBridge(
 	freeze: typeof Object.freeze,
 	send: (body: PageMessageBody) => void,
 ): ViewerBridgeHandle {
+	let unsaved = false;
 	let mode: SelectMode = null;
 	let pins: readonly AnchorPin[] = freeze([]);
 	const modes = listeners<SelectMode>();
@@ -94,10 +99,17 @@ export function createViewerBridge(
 			if (typeof y !== "number" || !Number.isFinite(y)) return;
 			send({ kind: "anchor-pick", anchor, at: { x, y } });
 		},
+		unsaved(on: unknown) {
+			unsaved = on === true;
+			send({ kind: "unsaved", on: unsaved });
+		},
 	});
 
 	return {
 		bridge,
+		greeted() {
+			if (unsaved) send({ kind: "unsaved", on: true });
+		},
 		handle(msg) {
 			switch (msg.kind) {
 				case "select-mode":

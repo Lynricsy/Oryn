@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 // 提示词模板展开后与主人输入的不同（真实 omp）：正常执行、跑到一半停止的不还给主人；还在转码图片时停止、期间又有别的消息的，要么
@@ -52,7 +54,13 @@ func TestE2ETemplateStopRealOmp(t *testing.T) {
 		require.NoError(t, r.srv.Threads.CommandKeyed(context.Background(), r.id, key, b, func(b json.RawMessage) { ch <- b }))
 		return ch
 	}
-	stop := func() { require.Equal(t, true, r.cmd(map[string]any{"type": "abort"})["success"]) }
+	stop := func() {
+		if m := r.abortFrame(); m != nil {
+			res := r.cmd(m)
+			ended := res["code"] == threads.CodeTurnEnded || res["code"] == threads.CodeTurnChanged
+			require.True(t, res["success"] == true || ended, "%v", res)
+		}
+	}
 	idle()
 
 	for i := range 5 {
@@ -87,8 +95,14 @@ func TestE2ETemplateStopRealOmp(t *testing.T) {
 			ack := send(fmt.Sprintf("tpl-void-%d", n), tc.prefix+arg, shot)
 			time.Sleep(d * time.Millisecond)
 			if tc.restart {
-				b, _ := json.Marshal(map[string]any{"type": "abort"})
-				require.NoError(t, r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {}))
+				if m := r.abortFrame(); m != nil {
+					b, _ := json.Marshal(m)
+					err := r.srv.Threads.Command(context.Background(), r.id, b, func(json.RawMessage) {})
+					var e *threads.Error
+					if !errors.As(err, &e) || e.Code != threads.CodeTurnEnded { // 恰好在这一瞬间答完了
+						require.NoError(t, err)
+					}
+				}
 				r.restart()
 			} else {
 				stop()

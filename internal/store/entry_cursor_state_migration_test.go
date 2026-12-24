@@ -38,22 +38,33 @@ func TestEntryCursorStateMigration(t *testing.T) {
 	file("T-rewritten", "half.jsonl", 0, 1)
 	file("T-rewritten", "fork-product.jsonl")
 
-	_, err := p.Up(ctx)
+	_, err := p.UpTo(ctx, 170)
 	require.NoError(t, err)
-	rows, err := s.DB.QueryContext(ctx, `SELECT thread_id || '/' || file, state, byte_offset FROM entry_cursors`)
-	require.NoError(t, err)
-	defer rows.Close()
-	got := map[string]int{}
-	for rows.Next() {
-		var k string
-		var state, off int
-		require.NoError(t, rows.Scan(&k, &state, &off))
-		assert.Equal(t, 100, off)
-		got[k] = state
+	states := func() map[string]int {
+		rows, err := s.DB.QueryContext(ctx, `SELECT thread_id || '/' || file, state, byte_offset FROM entry_cursors`)
+		require.NoError(t, err)
+		defer rows.Close()
+		got := map[string]int{}
+		for rows.Next() {
+			var k string
+			var state, off int
+			require.NoError(t, rows.Scan(&k, &state, &off))
+			assert.Equal(t, 100, off)
+			got[k] = state
+		}
+		return got
 	}
 	assert.Equal(t, map[string]int{
 		"T-plain/a.jsonl": 0, "T-plain/half.jsonl": 2,
 		"T-rewritten/a.jsonl": 1, "T-rewritten/a/task.jsonl": 1, "T-rewritten/half.jsonl": 2, "T-rewritten/fork-product.jsonl": 0,
-	}, got)
+	}, states())
+
+	// 0171：其余有条目的文件也核对一次——重写没留下记录的旧线程只能靠比内容找出来
+	_, err = p.UpTo(ctx, 171)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int{
+		"T-plain/a.jsonl": 1, "T-plain/half.jsonl": 2,
+		"T-rewritten/a.jsonl": 1, "T-rewritten/a/task.jsonl": 1, "T-rewritten/half.jsonl": 2, "T-rewritten/fork-product.jsonl": 0,
+	}, states())
 	downTo(ctx, t, p, 167)
 }

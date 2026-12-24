@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 func (h *harness) sql(q string, args ...any) {
@@ -37,7 +39,7 @@ func TestHoldSourceNoResume(t *testing.T) {
 		require.NoError(t, err)
 		return cur.State
 	}
-	linked := func() bool { _, ok := h.svc.HelloFeatures(o.ID); return ok }
+	linked := func() bool { l := h.svc.currentLink(o.ID); return l != nil && l.helloSeen() }
 	hold()
 	before := len(drv.orbd(o.ID).methods())
 	require.NoError(t, h.svc.Wake(ctx, o.ID))
@@ -90,4 +92,29 @@ func TestHoldTargetAwaitsImport(t *testing.T) {
 	e.waitState(o.ID, StateReady, 10*time.Second)
 	ms := e.drv.orbd(o.ID).methods()
 	assert.Equal(t, "resume.run", ms[len(ms)-1])
+}
+
+// 续投重启前的消息时只有主人自己停的 orb 才不叫醒：保存工作区与系统发起的停机都不算。
+func TestOnlyManualPauseCountsAsOwner(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, newFakeDriver(), nil, nil)
+	o, err := h.svc.Create(ctx, CreateParams{})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		stop func() error
+		want bool
+	}{
+		{"保存工作区", func() error { return h.svc.StopForArchive(ctx, o.ID) }, false},
+		{"系统停机", func() error { return h.svc.Pause(ctx, o.ID, PauseStop) }, false},
+		{"主人停机", func() error { return h.svc.PauseByOwner(ctx, o.ID, PauseStop) }, true},
+	} {
+		h.waitState(o.ID, StateReady, 10*time.Second)
+		require.NoError(t, tc.stop(), tc.name)
+		h.waitState(o.ID, StateStopped, 10*time.Second)
+		paused, err := h.svc.st.Q.OrbPausedByOwnerSince(ctx, db.OrbPausedByOwnerSinceParams{OrbID: o.ID, Since: 0})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, paused, tc.name)
+		require.NoError(t, h.svc.Wake(ctx, o.ID))
+	}
 }

@@ -480,6 +480,8 @@ type clientMsg struct {
 	ID       string  `json:"id"`
 	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
 	Key string `json:"key"`
+	// Turn 是 stop.confirm 确认的回合。
+	Turn string `json:"turn"`
 	// Keys 是 waiting.return 要取回的消息。
 	Keys          []string `json:"keys"`
 	AfterSeq      *int64   `json:"afterSeq"`
@@ -599,7 +601,7 @@ func (c *conn) handle(m clientMsg) {
 			return
 		}
 		clientID := m.ID
-		err := c.h.svc.CommandKeyed(c.ctx, tid, m.Key, m.Frame, func(resp json.RawMessage) {
+		err := c.h.svc.CommandKeyed(threads.WithConn(c.ctx, c.id), tid, m.Key, m.Frame, func(resp json.RawMessage) {
 			if clientID != "" {
 				if r, err := omprpc.SetID(resp, clientID); err == nil {
 					resp = r
@@ -609,7 +611,22 @@ func (c *conn) handle(m clientMsg) {
 		})
 		if err != nil {
 			c.fail(err, m.ThreadID, clientID)
+			var te *threads.Error
+			if errors.As(err, &te) && te.Code == threads.CodeTurnRequired {
+				// 旧网页不显示停止命令的失败，但会显示不带 id 的错误：另发一条，免得用户以为停了
+				c.sendError(te.Code, te.Message, nil, "")
+			}
 		}
+	case "stop.confirm":
+		if !needThread() {
+			return
+		}
+		ticket, ttl, err := c.h.svc.StopTicket(c.ctx, tid, c.id, m.Turn)
+		if err != nil {
+			c.fail(err, m.ThreadID, m.ID)
+			return
+		}
+		c.send(apigen.WsServerStopTicket{Type: apigen.StopTicket, ThreadID: tid, ID: m.ID, Ticket: ticket, ExpiresInMs: int(ttl.Milliseconds())})
 	case "waiting.return":
 		if !needThread() {
 			return
@@ -1037,6 +1054,11 @@ func (h *Hub) Waiting(threadID string, waiting []apigen.WaitingMessage) {
 // PlanResolved 实现 threads.Sink。
 func (h *Hub) PlanResolved(threadID string) {
 	h.toThread(threadID, map[string]string{"type": "plan.resolved", "threadId": threadID})
+}
+
+// Turn 实现 threads.Sink。
+func (h *Hub) Turn(threadID string, turn *apigen.RunningTurn) {
+	h.toThread(threadID, apigen.WsServerAgentTurn{Type: apigen.WsServerAgentTurnTypeAgentTurn, ThreadID: threadID, Turn: turn})
 }
 
 // AgentStatus 实现 threads.Sink。

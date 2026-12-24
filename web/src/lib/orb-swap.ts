@@ -30,6 +30,8 @@ const FINISHED: Record<string, true> = {
 export const SWAP_FAIL_CODES = [
 	"quiesce_timeout",
 	"snapshot_failed",
+	"incomplete",
+	"orbd_outdated",
 	"export_failed",
 	"create_failed",
 	"import_failed",

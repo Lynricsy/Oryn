@@ -13,6 +13,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { confirmStore } from "../../lib/confirm";
+import { M39_IDS } from "../../mock/fixtures";
 import { MockServer } from "../../mock/server";
 import { answerConfirm } from "../../test/confirm";
 import ServerSettings from "./ServerSettings";
@@ -223,12 +224,15 @@ describe("设置 → 控制面", () => {
 		expect(usage).toHaveTextContent("4.6 GB / 200.0 GB");
 		expect(within(usage).getByRole("meter")).toBeInTheDocument();
 		const group = screen.getByRole("region", { name: "工作区回收" });
-		expect(group).toHaveTextContent("2 份备份 · 0 台环境等待释放");
+		expect(group).toHaveTextContent("2 份备份 · 1 台环境等待释放");
 		const failures = within(group).getByTestId("archive-failures");
+		expect(failures).toHaveTextContent("最近失败：验收时没能恢复出一样的内容");
 		expect(failures).toHaveTextContent(
-			"最近失败：验收时恢复出的工作区与原来不一致",
+			"最近失败：有内容保存不了 · /home/user/workspace/data/pg/PG_VERSION · 3.4 GB",
 		);
-		expect(failures).toHaveTextContent("没有可用的沙箱做删盘前验收");
+		expect(
+			within(failures).getByRole("link", { name: "整理导出脚本" }),
+		).toHaveAttribute("href", `/t/${M39_IDS.blockedThread}`);
 		await commit("备份总量上限", "0");
 		await waitFor(() =>
 			expect(screen.getByTestId("archive-usage")).toHaveTextContent(

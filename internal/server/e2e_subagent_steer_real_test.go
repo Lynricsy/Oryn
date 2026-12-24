@@ -266,6 +266,23 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	return r
 }
 
+// abortFrame 是此刻点停止发出的命令：带上正在跑的回合。刚受理、还不知道是哪一条时等到知道；没有回合在跑时没有可停的，返回 nil。
+func (r *steerRig) abortFrame() map[string]any {
+	for end := time.Now().Add(60 * time.Second); ; time.Sleep(time.Millisecond) {
+		turn, err := r.srv.Threads.RunningTurn(context.Background(), r.id)
+		if err == nil {
+			if turn == nil {
+				return nil
+			}
+			return map[string]any{"type": "abort", "orynTurn": turn.ID}
+		}
+		if time.Now().After(end) {
+			r.t.Errorf("一直不知道在跑哪个回合：%v", err)
+			return nil
+		}
+	}
+}
+
 func (r *steerRig) cmd(frame map[string]any) map[string]any {
 	r.t.Helper()
 	b, _ := json.Marshal(frame)

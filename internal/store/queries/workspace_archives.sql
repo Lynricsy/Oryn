@@ -11,12 +11,15 @@ VALUES (@id, @orb_id, sqlc.narg(project_id), @provider_id, @type, @github_identi
 -- name: GetWorkspaceArchive :one
 SELECT * FROM workspace_archives WHERE id = @id;
 
+-- workspace_only: saved in the old format (manifest version 1), which holds the workspace's repositories and nothing else.
 -- name: GetThreadArchive :one
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
+       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
 WHERE id = @id AND deleted_at IS NULL;
 
 -- name: ListThreadArchives :many
-SELECT id, orb_id, state, size_bytes, ready_at, expires_at FROM workspace_archives
+SELECT id, orb_id, state, size_bytes, ready_at, expires_at,
+       CAST(COALESCE(json_extract(CAST(manifest AS TEXT), '$.version'), 1) = 1 AS INTEGER) AS workspace_only FROM workspace_archives
 WHERE id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND deleted_at IS NULL;
 
 -- Pick the latest move before checking its kind: a transfer supersedes an older restore.
@@ -64,7 +67,8 @@ WHERE id = @id AND state = 'verifying';
 
 -- Fails an archive still in progress, recording why.
 -- name: FailWorkspaceArchive :execrows
-UPDATE workspace_archives SET state = 'failed', error_code = CAST(@error_code AS TEXT), error = sqlc.narg(error)
+UPDATE workspace_archives SET state = 'failed', error_code = CAST(@error_code AS TEXT), error = sqlc.narg(error),
+       details = sqlc.narg(details)
 WHERE id = @id AND state IN ('exporting', 'verifying');
 
 -- Soft-deletes an archive (its file is removed by the caller); the row stays for audit.
@@ -96,9 +100,8 @@ ORDER BY expires_at, id;
 
 -- Reclaim candidates: stopped orbs whose last activity (newest message of any of their threads, archived ones included;
 -- the orb's last agent activity; its creation) is at or before @before, oldest first. Excluded: runners, boxes, the
--- assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs whose orbd last said hello without the
--- workspace-archive feature, orbs that never reached ready, orbs without threads or with a non-work thread, orbs taking
--- part in an unfinished move and orbs with an archive in progress.
+-- assistant's computer, coordinator orbs, sandboxes, pool / prebuild orbs, orbs that never reached ready, orbs without
+-- threads or with a non-work thread, orbs taking part in an unfinished move and orbs with an archive in progress.
 -- name: ListReclaimCandidates :many
 SELECT id, last_activity FROM (
     SELECT o.id,
@@ -107,7 +110,7 @@ SELECT id, last_activity FROM (
     FROM orbs o
     WHERE o.state = 'stopped' AND o.deleted_at IS NULL
       AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-      AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+      AND o.sandbox_network IS NULL AND o.pool_state IS NULL
       AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
       AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
       AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
@@ -124,7 +127,7 @@ SELECT CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.o
 FROM orbs o
 WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL
   AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
-  AND o.sandbox_network IS NULL AND o.pool_state IS NULL AND o.workspace_archive_unsupported = 0
+  AND o.sandbox_network IS NULL AND o.pool_state IS NULL
   AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')
   AND EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id)
   AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.orb_id = o.id AND t.kind != 'work')
@@ -141,6 +144,22 @@ WHERE orb_id IS NULL AND workspace_archive_id = CAST(@archive_id AS TEXT);
 -- name: WorkspaceArchiveUsage :one
 SELECT CAST(COUNT(*) AS INTEGER) AS count, CAST(COALESCE(SUM(size_bytes), 0) AS INTEGER) AS total_bytes
 FROM workspace_archives WHERE state IN ('exporting', 'verifying', 'ready');
+
+-- Why an orb is still kept: its latest reclaim attempt, if that failed for a reason other than the owner using the orb or
+-- the control plane restarting.
+-- name: GetReclaimBlock :one
+SELECT * FROM (
+    SELECT * FROM workspace_archives WHERE orb_id = CAST(@orb_id AS TEXT) AND purpose = 'reclaim'
+    ORDER BY started_at DESC, id DESC LIMIT 1
+) WHERE state = 'failed' AND error_code NOT IN ('user_activity', 'export_interrupted');
+
+-- Whether an orb was restored from an old-format backup (see workspace_only above).
+-- name: OrbRestoredWorkspaceOnly :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM swap_ops s JOIN workspace_archives a ON a.id = s.archive_id
+    WHERE s.to_orb_id = CAST(@orb_id AS TEXT) AND s.kind = 'restore' AND s.stage = 'done'
+      AND COALESCE(json_extract(CAST(a.manifest AS TEXT), '$.version'), 1) = 1
+) AS INTEGER) AS workspace_only;
 
 -- The newest failed archives (Usage's lastFailures), newest first.
 -- name: ListRecentArchiveFailures :many

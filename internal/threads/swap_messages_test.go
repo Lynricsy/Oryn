@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
+	"github.com/Lynricsy/Oryn/internal/threads/threadstest"
 )
 
 // followUp 发一条消息，不论线程在不在回合里（同网页发送：带幂等键，未送达时能跨控制面重启保留）。
@@ -142,4 +144,119 @@ func TestSwapKeepsUndeliveredFromBefore(t *testing.T) {
 			})
 		}
 	}
+}
+
+// notReturned 断言没有消息还给主人。
+func (e *swapEnv) notReturned(id string) {
+	e.t.Helper()
+	var n int
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM recalled_messages WHERE thread_id = ?`, id).Scan(&n))
+	assert.Zero(e.t, n)
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM thread_sends WHERE thread_id = ? AND state = 'returned'`, id).Scan(&n))
+	assert.Zero(e.t, n, "消息不能既续投又还给主人")
+}
+
+// 闲置回收正在保存工作区时来了消息，控制面接着重启：orb 是系统停的，不算主人停机。保存取消、orb 就绪后各执行一次，只叫醒一次。
+func TestSaveInProgressKeepsMessages(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	require.NoError(t, e.o.Pause(e.ctx, x, orbs.PauseStop))
+	require.Eventually(t, func() bool { return e.orb(x).State == orbs.StateStopped }, 10*time.Second, 10*time.Millisecond)
+	e.o.HoldWake(x)
+	e.o.SetState(x, orbs.StateConnecting)
+	e.followUp(a, "msg-one")
+	e.followUp(a, "msg-two")
+	e.s.Close()
+	e.o.Rebind()
+	e.start()
+	wakes := len(e.o.Wakes())
+	e.s.ResumeSends()
+	time.Sleep(300 * time.Millisecond)
+	assert.Zero(t, e.userMessages(a, "msg-one"), "保存期间不送")
+	assert.LessOrEqual(t, len(e.o.Wakes())-wakes, 1, "只叫醒一次")
+	e.o.Release(x)
+	e.followUp(a, "msg-three")
+	e.deliveredInOrder(a, "msg-one", "msg-two", "msg-three")
+	e.notReturned(a)
+}
+
+// 删盘提交之后、orb 真正删除之前来了消息，控制面接着重启：消息随工作区恢复到新 orb，各执行一次。
+func TestDeleteWindowKeepsMessages(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	arc := w.deleteWindow(x, a)
+	w.followUp(a, "msg-one")
+	w.followUp(a, "msg-two")
+	calls := w.o.CallsTo(x)
+	w.crashDeleted(x)
+	w.s.ResumeSends()
+	op := w.restoreOp(arc, func(op db.SwapOp) bool { return op.FinishedAt != nil })
+	require.Equal(t, threads.SwapStageDone, op.Stage, "error: %v", op.Error)
+	w.followUp(a, "msg-three")
+	w.deliveredInOrder(a, "msg-one", "msg-two", "msg-three")
+	w.notReturned(a)
+	assert.Equal(t, calls, w.o.CallsTo(x), "旧 orb 没收到 ctl")
+}
+
+// endingOrbs 在更换失败已落库、暂持的消息还没放出时停住（收尾先开写入口，再放消息）。
+type endingOrbs struct {
+	*threadstest.Orbs
+	reached, resume chan struct{}
+}
+
+func (o *endingOrbs) OpenWrites(orbID string, moved bool) {
+	close(o.reached)
+	<-o.resume
+	o.Orbs.OpenWrites(orbID, moved)
+}
+
+// 更换失败已落库、暂持的消息还没放出时发来的消息：排在暂持的后面，各执行一次。
+func TestSwapFailedNewMessageKeepsOrder(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.s.Close()
+	e.o.Rebind()
+	require.NoError(t, e.o.Relink(x))
+	o := &endingOrbs{Orbs: e.o, reached: make(chan struct{}), resume: make(chan struct{})}
+	e.s = threads.New(e.cfg, e.st, o)
+	e.s.SetHandOver(e.ho)
+	require.NoError(t, e.s.StartSwaps())
+	t.Cleanup(e.s.Close)
+
+	e.o.FailSnapshots(errors.New("no space"))
+	e.o.GateSnapshots(true)
+	e.swap(x, "large")
+	e.snapshotting()
+	e.followUp(a, "msg-one")
+	e.o.GateSnapshots(false)
+	<-o.reached
+	e.followUp(a, "msg-two")
+	close(o.resume)
+	e.deliveredInOrder(a, "msg-one", "msg-two")
+}
+
+// 更换结束时暂持的消息没放出来（写库失败）：写库恢复后，下一条消息先带出它们，不用等控制面重启。
+func TestSwapHeldReleasedByNextMessage(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.o.FailSnapshots(errors.New("no space"))
+	e.o.GateSnapshots(true)
+	v := e.swap(x, "large")
+	e.snapshotting()
+	e.followUp(a, "msg-one")
+	_, err := e.st.DB.ExecContext(e.ctx, `CREATE TRIGGER no_release BEFORE UPDATE OF startup_frames ON threads BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+	require.NoError(t, err)
+	e.o.GateSnapshots(false)
+	require.Equal(t, threads.SwapStageFailed, e.waitFinished(v.ID).Stage)
+	f, _ := json.Marshal(map[string]string{"type": "prompt", "message": "refused"})
+	require.Error(t, e.s.CommandKeyed(e.ctx, a, "key-refused", f, nil), "更早的消息放不出来时不受理新的，免得越过它们")
+	_, err = e.st.DB.ExecContext(e.ctx, `DROP TRIGGER no_release`)
+	require.NoError(t, err)
+	e.followUp(a, "msg-two")
+	e.deliveredInOrder(a, "msg-one", "msg-two")
+	assert.Zero(t, e.userMessages(a, "refused"))
 }

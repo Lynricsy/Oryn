@@ -114,10 +114,14 @@ func (h *harness) until(stop string) []map[string]any {
 	}
 }
 
+// types 是各帧的类型；回合标识（oryn_turn）不列，另见 TestStopBoundToTurn。
 func types(frames []map[string]any) []string {
 	var out []string
 	for _, f := range frames {
 		t := f["type"].(string)
+		if t == "oryn_turn" {
+			continue
+		}
 		// 连续的 message_update 折叠成一个，便于比较顺序。
 		if t == "message_update" && len(out) > 0 && out[len(out)-1] == t {
 			continue
@@ -347,6 +351,30 @@ func TestGetStateNotStaleAfterSettled(t *testing.T) {
 	}
 }
 
+// 中止命令带的 orynTurn 不是当前回合时拒绝、什么也不停；回合结束后同理。
+func TestStopBoundToTurn(t *testing.T) {
+	dir := t.TempDir()
+	h := start(t, []string{"--session-dir", dir, "--delay", "1ms"}, nil)
+	handshake(t, h, dir)
+	h.call(map[string]any{"id": "p1", "type": "prompt", "message": "ask"})
+	frames := h.until("extension_ui_request")
+	turn := frames[0]["turn"]
+	require.NotEmpty(t, turn)
+	for _, typ := range []string{"abort", "abort_and_deliver_queue", "abort_and_restore_queue"} {
+		r, _ := h.call(map[string]any{"id": "x-" + typ, "type": typ, "orynTurn": "other"})
+		assert.Equal(t, "turn_changed", r["code"])
+	}
+	r, _ := h.call(map[string]any{"id": "s1", "type": "get_state"})
+	assert.Equal(t, turn, r["data"].(map[string]any)["orynTurn"])
+	r, others := h.call(map[string]any{"id": "x1", "type": "abort", "orynTurn": turn})
+	assert.Equal(t, true, r["success"])
+	if !slices.ContainsFunc(others, func(f map[string]any) bool { return f["type"] == "session_settled" }) {
+		h.until("session_settled")
+	}
+	r, _ = h.call(map[string]any{"id": "x2", "type": "abort", "orynTurn": turn})
+	assert.Equal(t, "turn_ended", r["code"])
+}
+
 func TestAbortDuringAsk(t *testing.T) {
 	dir := t.TempDir()
 	h := start(t, []string{"--session-dir", dir, "--delay", "1ms"}, nil)
@@ -395,8 +423,9 @@ func TestScriptOverride(t *testing.T) {
 	h.call(map[string]any{"id": "p9", "type": "prompt", "message": `say "hi"`})
 	frames := h.until("session_settled")
 	assert.Equal(t, []string{"agent_start", "message_start", "message_end", "agent_end", "prompt_result", "session_settled"}, types(frames))
-	assert.Equal(t, frames[1]["messageId"], frames[2]["messageId"])
-	assert.Equal(t, "p9", frames[4]["id"])
+	assert.Equal(t, "oryn_turn", frames[0]["type"])
+	assert.Equal(t, frames[2]["messageId"], frames[3]["messageId"])
+	assert.Equal(t, "p9", frames[5]["id"])
 
 	_, entries := readSession(t, open["sessionFile"].(string))
 	require.Len(t, entries, 4)

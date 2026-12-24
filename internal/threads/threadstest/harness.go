@@ -116,6 +116,9 @@ type Orbs struct {
 	// importErr / exportErr 非 nil 时 WorkspaceImport / WorkspaceExport 返回它；setupChanged 是导入结果的 setupInputsChanged
 	// （M39，FailImport / FailExport / SetupChanged）。
 	importErr, exportErr error
+	// changedErr / readyErr 非 nil 时 WorkspaceUnchanged / ReadyForArchive 返回它；exportVersion 非 0 时是导出的 manifest 版本。
+	changedErr, readyErr error
+	exportVersion        int
 	setupChanged         bool
 	// exports / imports 记录工作区导出、导入的 orb（按调用顺序）。
 	exports, imports []string
@@ -420,6 +423,13 @@ func (o *Orbs) Create(ctx context.Context, p threads.OrbCreate) (db.Orb, error) 
 func (o *Orbs) Hold(on bool) {
 	o.mu.Lock()
 	o.hold = on
+	o.mu.Unlock()
+}
+
+// HoldWake 让 orb 被唤醒后停住、不进 ready（保存工作区期间的搁置），直到 Release。
+func (o *Orbs) HoldWake(orbID string) {
+	o.mu.Lock()
+	o.held[orbID] = true
 	o.mu.Unlock()
 }
 
@@ -781,6 +791,12 @@ func (o *Orbs) pause(orbID, to string, from ...string) error {
 	case !slices.Contains(from, orb.State):
 		return fmt.Errorf("%w: orb %s is %s", orbs.ErrInvalidState, orbID, orb.State)
 	}
+	// 同真实服务：状态先提交、发出事件，link 随后才断
+	going := orbs.StateFreezing
+	if to == orbs.StateStopped {
+		going = orbs.StateStopping
+	}
+	o.setState(orbID, going)
 	o.mu.Lock()
 	d := o.orbds[orbID]
 	delete(o.orbds, orbID)

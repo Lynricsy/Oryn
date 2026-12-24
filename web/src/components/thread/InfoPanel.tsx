@@ -54,7 +54,11 @@ import {
 	swapStageKey,
 } from "../../lib/orb-swap";
 import { isCoordinatorThread } from "../../lib/thread-kind";
-import { restoreFailLabel } from "../../lib/workspace-archive";
+import {
+	archiveFailLabel,
+	archiveIssueLabel,
+	restoreFailLabel,
+} from "../../lib/workspace-archive";
 import type { ResponseData, TodoItem, TodoPhase } from "../../omp/types";
 import { realtime } from "../../realtime/socket";
 import { restoreThreadWorkspace, wakeThread } from "../../state/actions";
@@ -445,7 +449,7 @@ const OrbSpecs = memo(function OrbSpecs({
 }) {
 	const { t } = useTranslation();
 	const runnerInfo = useRunnerOfOrb(orb);
-	const reclaim = orb.reclaimAt !== undefined && (
+	const reclaim = orb.reclaimAt !== undefined && !orb.reclaimBlocked && (
 		<Spec
 			icon="hourglass"
 			testId="orb-reclaim"
@@ -620,7 +624,23 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 							</button>
 						)}
 					</FaultLine>
+					{swap.errorCode === "incomplete" && swap.error && (
+						<p className="ml-5 break-all text-faint text-xs leading-[18px]">
+							{swap.error}
+						</p>
+					)}
 				</div>
+			)}
+			{orb.reclaimBlocked && !active && (
+				<ReclaimBlocked blocked={orb.reclaimBlocked} />
+			)}
+			{orb.restoredWorkspaceOnly && (
+				<p
+					data-testid="restored-workspace-only"
+					className="mt-2.5 text-faint text-xs leading-[18px]"
+				>
+					{t("workspace.restoredWorkspaceOnly")}
+				</p>
 			)}
 			{orb.rollback && !active && (
 				<div data-testid="swap-rollback">
@@ -650,6 +670,67 @@ export function SwapNotice({ orb }: { orb: Orb }) {
 				<ErrorText error={cancel.error ?? rollback.error} />
 			</div>
 		</>
+	);
+}
+
+/** 原因里先列出的路径条数；其余只给数目。 */
+const BLOCKED_PATHS = 5;
+
+/** 这台 orb 闲置后没能释放：为什么、涉及哪些路径、占多大、怎么处理。 */
+function ReclaimBlocked({
+	blocked,
+}: {
+	blocked: Schemas["OrbReclaimBlocked"];
+}) {
+	const { t } = useTranslation();
+	const issues = blocked.issues ?? [];
+	const rest = (blocked.issueCount ?? issues.length) - BLOCKED_PATHS;
+	return (
+		<div data-testid="reclaim-blocked">
+			<FaultLine
+				mark="info"
+				title={blocked.error}
+				message={
+					blocked.bytes === undefined
+						? t("workspace.blocked.title")
+						: t("workspace.blocked.titleSize", {
+								size: formatBytes(blocked.bytes),
+							})
+				}
+			/>
+			<div className="ml-5 flex flex-col gap-1 text-faint text-xs leading-[18px]">
+				<span title={formatDateTime(blocked.at)}>
+					{t("workspace.blocked.why", {
+						time: formatRelative(blocked.at),
+						reason: t(archiveFailLabel(blocked.errorCode)),
+					})}
+				</span>
+				{issues.length > 0 && (
+					<ul className="flex flex-col gap-0.5 text-muted">
+						{issues.slice(0, BLOCKED_PATHS).map((is) => (
+							<li key={is.path}>
+								<code className="break-all">{is.path}</code>{" "}
+								<span className="text-faint">
+									{t(archiveIssueLabel(is.reason))}
+								</span>
+							</li>
+						))}
+						{rest > 0 && (
+							<li className="text-faint">
+								{t("workspace.blocked.more", { count: rest })}
+							</li>
+						)}
+					</ul>
+				)}
+				<span>
+					{t(
+						issues.length > 0
+							? "workspace.blocked.fix"
+							: "workspace.blocked.kept",
+					)}
+				</span>
+			</div>
+		</div>
 	);
 }
 
@@ -751,6 +832,7 @@ function WorkspaceSection({
 			</div>
 			<p className="mt-2.5 text-faint text-xs leading-[18px]">
 				{t(restoring ? "envBanner.restoringHint" : "workspace.hint")}
+				{workspace.workspaceOnly && ` ${t("envBanner.savedWorkspaceOnly")}`}
 			</p>
 			{error !== null && (
 				<div className="mt-2">

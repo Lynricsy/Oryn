@@ -101,7 +101,7 @@ func (q *Queries) GetEntry(ctx context.Context, arg GetEntryParams) (Entry, erro
 }
 
 const getEntryCursor = `-- name: GetEntryCursor :one
-SELECT thread_id, file, byte_offset, state FROM entry_cursors WHERE thread_id = ?1 AND file = ?2
+SELECT thread_id, file, byte_offset, state, digest FROM entry_cursors WHERE thread_id = ?1 AND file = ?2
 `
 
 type GetEntryCursorParams struct {
@@ -117,6 +117,7 @@ func (q *Queries) GetEntryCursor(ctx context.Context, arg GetEntryCursorParams) 
 		&i.File,
 		&i.ByteOffset,
 		&i.State,
+		&i.Digest,
 	)
 	return i, err
 }
@@ -353,7 +354,7 @@ func (q *Queries) ListEntriesWithBlob(ctx context.Context, arg ListEntriesWithBl
 }
 
 const listEntryCursors = `-- name: ListEntryCursors :many
-SELECT thread_id, file, byte_offset, state FROM entry_cursors WHERE thread_id = ?1 ORDER BY file
+SELECT thread_id, file, byte_offset, state, digest FROM entry_cursors WHERE thread_id = ?1 ORDER BY file
 `
 
 func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]EntryCursor, error) {
@@ -370,6 +371,7 @@ func (q *Queries) ListEntryCursors(ctx context.Context, threadID string) ([]Entr
 			&i.File,
 			&i.ByteOffset,
 			&i.State,
+			&i.Digest,
 		); err != nil {
 			return nil, err
 		}
@@ -507,7 +509,7 @@ func (q *Queries) MarkEntriesStale(ctx context.Context, arg MarkEntriesStalePara
 
 const restartEntryCursor = `-- name: RestartEntryCursor :exec
 INSERT INTO entry_cursors (thread_id, file, byte_offset, state) VALUES (?1, ?2, 0, 2)
-ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = 0, state = 2, digest = ''
 `
 
 type RestartEntryCursorParams struct {
@@ -578,17 +580,39 @@ func (q *Queries) UpsertEntry(ctx context.Context, arg UpsertEntryParams) (int64
 }
 
 const upsertEntryCursor = `-- name: UpsertEntryCursor :exec
-INSERT INTO entry_cursors (thread_id, file, byte_offset) VALUES (?1, ?2, ?3)
-ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset
+INSERT INTO entry_cursors (thread_id, file, byte_offset, digest) VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (thread_id, file) DO UPDATE SET byte_offset = excluded.byte_offset, digest = excluded.digest
 `
 
 type UpsertEntryCursorParams struct {
 	ThreadID   string `json:"threadId"`
 	File       string `json:"file"`
 	ByteOffset int64  `json:"byteOffset"`
+	Digest     string `json:"digest"`
 }
 
 func (q *Queries) UpsertEntryCursor(ctx context.Context, arg UpsertEntryCursorParams) error {
-	_, err := q.db.ExecContext(ctx, upsertEntryCursor, arg.ThreadID, arg.File, arg.ByteOffset)
+	_, err := q.db.ExecContext(ctx, upsertEntryCursor,
+		arg.ThreadID,
+		arg.File,
+		arg.ByteOffset,
+		arg.Digest,
+	)
+	return err
+}
+
+const verifyEntryCursor = `-- name: VerifyEntryCursor :exec
+UPDATE entry_cursors SET state = 0, digest = ?1 WHERE thread_id = ?2 AND file = ?3
+`
+
+type VerifyEntryCursorParams struct {
+	Digest   string `json:"digest"`
+	ThreadID string `json:"threadId"`
+	File     string `json:"file"`
+}
+
+// The stored rows match the file up to byte_offset (state 1 -> 0); digest covers that prefix.
+func (q *Queries) VerifyEntryCursor(ctx context.Context, arg VerifyEntryCursorParams) error {
+	_, err := q.db.ExecContext(ctx, verifyEntryCursor, arg.Digest, arg.ThreadID, arg.File)
 	return err
 }

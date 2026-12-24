@@ -2,6 +2,7 @@ package coord
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -60,7 +61,7 @@ func (s *Service) toolSpaceAbort(ctx context.Context, c toolCtx) (v any, err err
 		return nil, err
 	}
 	summary = cleanOneLine(red.Text(a.Reason), stopReasonMax)
-	stopped, err := s.th.StopTurn(ctx, t.ID, threads.StopTurnParams{
+	stopped, cancelled, err := s.th.StopTurn(ctx, t.ID, threads.StopTurnParams{
 		Conversation: c.ThreadID, SpaceID: c.space.ID, SpaceName: cleanOneLine(red.Text(c.space.Name), stopSpaceMax), Reason: summary,
 		Admit: func() error {
 			if !s.lim.allow(c.ThreadID+"|abort_thread", s.cfg.Now(), spaceAbortRules) {
@@ -75,8 +76,19 @@ func (s *Service) toolSpaceAbort(ctx context.Context, c toolCtx) (v any, err err
 	res := map[string]any{"threadId": t.ID, "stopped": stopped}
 	if !stopped {
 		res["note"] = "no turn was running; nothing was stopped"
+		s.noteWaiting(ctx, t.ID, res)
+	} else if cancelled != "" {
+		res["note"] = "the turn had already ended by itself; the next automatic turn of the thread's " + cancelled + " mode was cancelled"
 	}
 	return res, nil
+}
+
+// noteWaiting 在没有回合在跑时如实说明还有几条消息等着送出：只有主人能取回它们。
+func (s *Service) noteWaiting(ctx context.Context, threadID string, res map[string]any) {
+	if n, err := s.th.WaitingCount(ctx, threadID); err == nil && n > 0 {
+		res["waiting"] = n
+		res["note"] = fmt.Sprintf("no turn has started yet; nothing was stopped, and %d message(s) are still waiting to be delivered to it. Only the owner can take them back, from the thread page.", n)
+	}
 }
 
 // ownSpaceThread 取本协调对话派出、仍在本 Space 的非 runner 工作线程。范围外与不存在的 id 同 resolveTarget；范围内但不是它

@@ -18,11 +18,12 @@ import (
 // nopOrbs 是只用于直接调用入库路径的 Orbs 替身。
 type nopOrbs struct{}
 
-func (nopOrbs) CloseWrites(string) bool                      { return true }
-func (nopOrbs) OpenWrites(string, bool)                      {}
-func (nopOrbs) StopForArchive(context.Context, string) error { return nil }
-func (nopOrbs) Resume(string)                                {}
-func (nopOrbs) AwaitingImport(string) bool                   { return false }
+func (nopOrbs) CloseWrites(string) bool                       { return true }
+func (nopOrbs) OpenWrites(string, bool)                       {}
+func (nopOrbs) StopForArchive(context.Context, string) error  { return nil }
+func (nopOrbs) ReadyForArchive(context.Context, string) error { return nil }
+func (nopOrbs) Resume(string)                                 {}
+func (nopOrbs) AwaitingImport(string) bool                    { return false }
 func (nopOrbs) BeginThreadWrite(_ context.Context, orbID, id string) (db.Thread, func(), error) {
 	return db.Thread{ID: id, OrbID: &orbID}, func() {}, nil
 }

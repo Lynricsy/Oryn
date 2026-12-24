@@ -1166,26 +1166,18 @@ func (q *Queries) SetOrbConfigHash(ctx context.Context, arg SetOrbConfigHashPara
 }
 
 const setOrbHello = `-- name: SetOrbHello :exec
-UPDATE orbs SET orbd_version = ?1, agent_version = ?2,
-                workspace_archive_unsupported = ?3
-WHERE id = ?4
+UPDATE orbs SET orbd_version = ?1, agent_version = ?2 WHERE id = ?3
 `
 
 type SetOrbHelloParams struct {
-	OrbdVersion                 *string `json:"orbdVersion"`
-	AgentVersion                *string `json:"agentVersion"`
-	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
-	ID                          string  `json:"id"`
+	OrbdVersion  *string `json:"orbdVersion"`
+	AgentVersion *string `json:"agentVersion"`
+	ID           string  `json:"id"`
 }
 
 // Every hello rewrites the versions and whether the orbd lacks workspace-archive (an updated orbd clears the mark).
 func (q *Queries) SetOrbHello(ctx context.Context, arg SetOrbHelloParams) error {
-	_, err := q.db.ExecContext(ctx, setOrbHello,
-		arg.OrbdVersion,
-		arg.AgentVersion,
-		arg.WorkspaceArchiveUnsupported,
-		arg.ID,
-	)
+	_, err := q.db.ExecContext(ctx, setOrbHello, arg.OrbdVersion, arg.AgentVersion, arg.ID)
 	return err
 }
 
