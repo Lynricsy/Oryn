@@ -61,7 +61,7 @@ func (s *Service) toolSpaceAbort(ctx context.Context, c toolCtx) (v any, err err
 		return nil, err
 	}
 	summary = cleanOneLine(red.Text(a.Reason), stopReasonMax)
-	stopped, err := s.th.StopTurn(ctx, t.ID, threads.StopTurnParams{
+	stopped, cancelled, err := s.th.StopTurn(ctx, t.ID, threads.StopTurnParams{
 		Conversation: c.ThreadID, SpaceID: c.space.ID, SpaceName: cleanOneLine(red.Text(c.space.Name), stopSpaceMax), Reason: summary,
 		Admit: func() error {
 			if !s.lim.allow(c.ThreadID+"|abort_thread", s.cfg.Now(), spaceAbortRules) {
@@ -77,6 +77,8 @@ func (s *Service) toolSpaceAbort(ctx context.Context, c toolCtx) (v any, err err
 	if !stopped {
 		res["note"] = "no turn was running; nothing was stopped"
 		s.noteWaiting(ctx, t.ID, res)
+	} else if cancelled != "" {
+		res["note"] = "the turn had already ended by itself; the next automatic turn of the thread's " + cancelled + " mode was cancelled"
 	}
 	return res, nil
 }

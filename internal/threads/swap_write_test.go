@@ -176,6 +176,49 @@ func TestSwapRestartKeepsWritesHeld(t *testing.T) {
 	assert.Equal(t, e.orbOf(a), b.w.orb)
 }
 
+// 重启时读不到未结束的更换（一次性的读失败）：启动报错、不续作，不会在写入口开着时继续已拍过快照的更换；
+// 下一次启动照常关上写入口并续作，期间的写入落在新 orb。
+func TestSwapRestartReadFailure(t *testing.T) {
+	e := newSwapEnv(t, nil)
+	a := e.thread("")
+	x := e.orbOf(a)
+	e.o.GateSnapshots(true)
+	v := e.swap(x, "large")
+	e.snapshotting()
+	e.s.Close()
+	e.o.OpenWrites(x, false) // 写入口只在内存里
+	e.o.Rebind()
+
+	exec := func(q string) {
+		t.Helper()
+		_, err := e.st.DB.ExecContext(e.ctx, q)
+		require.NoError(t, err)
+	}
+	exec(`ALTER TABLE swap_ops RENAME TO swap_ops_away`)
+	broken := threads.New(e.cfg, e.st, e.o)
+	broken.SetHandOver(e.ho)
+	err := broken.StartSwaps()
+	exec(`ALTER TABLE swap_ops_away RENAME TO swap_ops`)
+	require.Error(t, err)
+	e.o.GateSnapshots(false)
+	time.Sleep(200 * time.Millisecond)
+	assert.Nil(t, e.op(v.ID).FinishedAt, "启动失败时没有续作")
+	assert.Len(t, e.o.Snapshots(), 1)
+	broken.Close()
+
+	e.o.GateSnapshots(true)
+	e.o.Rebind()
+	e.start()
+	ch := e.beginLater(x, a)
+	e.stillWaiting(ch)
+	e.o.GateSnapshots(false)
+	require.Equal(t, threads.SwapStageDone, e.waitFinished(v.ID).Stage)
+	b := <-ch
+	require.NoError(t, b.err)
+	require.NoError(t, e.save(b.w, "during", "1"))
+	assert.Equal(t, "1", e.saved(a, "during"))
+}
+
 // 连续保存贯穿整个更换：每个返回成功的内容都在，同一个文件是最后一次的内容。
 func TestSwapContinuousWrites(t *testing.T) {
 	e := newSwapEnv(t, nil)

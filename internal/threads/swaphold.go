@@ -216,8 +216,13 @@ func (s *Service) swapGateLocked(ctx context.Context, t *thread, cmdType string)
 		return false, err
 	}
 	if !active {
-		if active, err = s.rebindPendingLocked(ctx, t, row); err != nil || !active {
+		if active, err = s.rebindPendingLocked(ctx, t, row); err != nil {
 			return false, err
+		}
+		if !active {
+			// 搬迁失败或取消先落库、再逐个线程放出暂持输入（swapEnded）：其间到来的命令先替它放出，不越过更早受理的消息。
+			// 之前放出时写库失败、还留着的也在这里放出。放出不属于这次请求，不随发起方断开而中止
+			return false, s.releaseHeldLocked(context.WithoutCancel(ctx), t)
 		}
 	}
 	if heldCommands[cmdType] {
@@ -332,10 +337,11 @@ func (s *Service) dropHeldLocked(t *thread, p *pendingCmd) bool {
 }
 
 // releaseHeldLocked 放出全部暂持命令（改绑之后：线程已指向新 orb，由调用方随后重算状态并启动 agent；线程加载时搬迁已结束）：
-// 正文移进 thread_sends，然后按受理顺序排队，发起方的应答回调保留。移不过去时照旧暂持，重启后再放。调用方持有 t.mu。
-func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
+// 正文移进 thread_sends，然后按受理顺序排队，发起方的应答回调保留。移不过去时照旧暂持并返回错误，由下一条命令（swapGateLocked）
+// 或重启再放。调用方持有 t.mu。
+func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) error {
 	if len(t.swapHeld) == 0 {
-		return
+		return nil
 	}
 	keys := make([]string, len(t.swapHeld))
 	frames := make([]json.RawMessage, len(t.swapHeld))
@@ -357,7 +363,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 	})
 	if err != nil {
 		slog.Error("threads: 放出暂持输入失败", "thread", t.id, "err", err)
-		return
+		return err
 	}
 	held := t.swapHeld
 	t.swapHeld = nil
@@ -371,6 +377,7 @@ func (s *Service) releaseHeldLocked(ctx context.Context, t *thread) {
 		}
 		s.resumeSendLocked(ctx, t, r, false)
 	}
+	return nil
 }
 
 // heldSendKey 是暂持帧在 thread_sends 里的键。
@@ -446,7 +453,7 @@ func (s *Service) returnHeldLocked(ctx context.Context, t *thread) {
 	if len(t.swapHeld) == 0 {
 		return
 	}
-	s.releaseHeldLocked(ctx, t)
+	_ = s.releaseHeldLocked(ctx, t) // 已记日志，仍暂持
 	s.recompute(ctx, t)
 	st := s.orbState(t.orbID)
 	if t.orbID == "" || t.stopping || orbGoingDown(st) || (t.agentReady() && !orbSuspended(st)) {
