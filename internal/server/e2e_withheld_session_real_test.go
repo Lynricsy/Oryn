@@ -19,11 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/core/coretest"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
 // 带图消息排着、模型还没读，agent 被中断：omp 把它写进了会话，下一个进程续上会话才交给模型。图在这前后打了码，原图不能随历史送出去：
-// 续跑后的第一次请求、之后的每一次、再重启、压缩、fork、切回旧分支都一样；会话文件和入库的条目里也不再有它。正文与无关图恰好一份。
+// 续跑后的第一次请求、之后的每一次、再重启、换模型、切换分支、压缩都一样；会话文件和入库的条目里也不再有它。正文与无关图恰好一份。
 func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 	omp := coretest.PinnedOmp(t, "../..")
 	const before, during, after = "中断前打码", "中断期间打码", "重启后续跑前打码"
@@ -75,21 +76,59 @@ func TestE2EWithheldInSessionRealOmp(t *testing.T) {
 					assert.Equal(t, []string{"green"}, look[0].images, text)
 					assert.Contains(t, look[0].text, "[Oryn: ")
 				}
+				if work { // 普通线程的 agent 退出前没把它写进会话：整条放回输入框，之后的请求里都没有它
+					for _, text := range []string{"first.", "second."} {
+						require.Eventually(t, func() bool { return r.cmd(map[string]any{"type": "follow_up", "message": text})["success"] == true }, 60*time.Second, 200*time.Millisecond)
+						require.Eventually(t, func() bool { return len(r.all(text)) > 0 }, 60*time.Second, 5*time.Millisecond, "模型没有收到 %s", text)
+						r.idle(r.id)
+						assert.Empty(t, r.lookedAt())
+						assert.Zero(t, r.llm.saw("red"))
+					}
+					var d apigen.ComposerDraft
+					r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+					require.Len(t, d.Conflicts, 1)
+					assert.Equal(t, "look.", d.Conflicts[0].Text)
+					return
+				}
 				say("first.")
 				say("second.")
 				r.restart()
 				say("third.")
-				for where, images := range r.recorded(t, work) {
+				for where, images := range r.recorded(t) {
 					assert.Equal(t, 1, images, "%s 里那条消息只剩无关的图", where)
 				}
-				if work {
-					var out struct {
-						Thread threadView `json:"thread"`
-					}
-					r.rest("POST", "/api/v1/threads/"+r.id+"/fork", map[string]any{"env": "share"}, &out, 201)
-					r.id = out.Thread.ID
-					say("forked.")
+				ok := func(frame map[string]any) map[string]any {
+					t.Helper()
+					m := r.cmd(frame)
+					require.Equal(t, true, m["success"], "%v", m)
+					data, _ := m["data"].(map[string]any)
+					return data
 				}
+				ok(map[string]any{"type": "set_model", "provider": "fake", "modelId": "fake-b"})
+				say("switched. FILLER")
+				// 回到那条消息（重新生成、回到这里编辑）时 Core 带回的正文与图，再切回原来的分支
+				entry, leaf := r.entry("look."), r.entry("")
+				data := ok(map[string]any{"type": "switch_leaf", "entryId": entry})
+				assert.Len(t, data["editorImages"], 1, "带回的只有无关的图")
+				assert.NotContains(t, data["editorText"], r.att["red"])
+				ok(map[string]any{"type": "prompt", "message": "branched."})
+				require.Eventually(t, func() bool { return len(r.all("branched.")) > 0 }, 60*time.Second, 5*time.Millisecond)
+				r.idle(r.id)
+				ok(map[string]any{"type": "switch_leaf", "entryId": leaf})
+				say("returned.")
+				r.llm.mu.Lock()
+				r.llm.compact = true
+				if r.llm.gates["(compact)"] == nil {
+					r.llm.gates["(compact)"] = make(chan struct{})
+				}
+				close(r.llm.gates["(compact)"])
+				r.llm.mu.Unlock()
+				ok(map[string]any{"type": "compact"})
+				ok(map[string]any{"type": "prompt", "message": "compacted."})
+				require.Eventually(t, func() bool { return len(r.all("compacted.")) > 0 }, 60*time.Second, 5*time.Millisecond)
+				r.idle(r.id)
+				assert.Positive(t, r.llm.count("(compact)"), "没有真的压缩")
+				assert.Zero(t, r.llm.saw("red"), "压缩、切换分支时的请求带上了没有遮住的图")
 			})
 		}
 	}
@@ -99,6 +138,27 @@ func (l *steerLLM) saw(hue string) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.hues[hue]
+}
+
+func (l *steerLLM) count(name string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.n[name]
+}
+
+// entry 是正文含 text 的主人消息的条目 id；text 为空时是最后一条回答的。
+func (r *steerRig) entry(text string) (id string) {
+	r.t.Helper()
+	rows, err := r.srv.Store.Q.ListEntriesAfter(context.Background(), db.ListEntriesAfterParams{ThreadID: r.id, Limit: 100000})
+	require.NoError(r.t, err)
+	for _, e := range rows {
+		role := map[bool]string{true: `"role":"assistant"`, false: `"role":"user"`}[text == ""]
+		if strings.Contains(string(e.Payload), role) && strings.Contains(string(e.Payload), text) {
+			id = e.EntryID
+		}
+	}
+	require.NotEmpty(r.t, id)
+	return id
 }
 
 func image64(hue, ref string) map[string]any {
@@ -157,7 +217,7 @@ func (r *steerRig) interrupt(work bool, before, during func()) {
 }
 
 // recorded 是会话文件与入库条目里，正文为 look. 的消息各带几张图。
-func (r *steerRig) recorded(t *testing.T, work bool) map[string]int {
+func (r *steerRig) recorded(t *testing.T) map[string]int {
 	t.Helper()
 	out := map[string]int{}
 	add := func(where string, line []byte) {
@@ -178,11 +238,7 @@ func (r *steerRig) recorded(t *testing.T, work bool) map[string]int {
 		}
 		out[where] = n
 	}
-	root := r.cfg.Coordinator.Dir
-	if work {
-		root = r.drv.HomeDir(r.orb)
-	}
-	require.NoError(t, filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(r.cfg.Coordinator.Dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() || filepath.Ext(p) != ".jsonl" || !strings.Contains(p, r.id) {
 			return nil
 		}
