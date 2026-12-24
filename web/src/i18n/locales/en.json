@@ -3471,6 +3471,12 @@
 			"version": "Version",
 			"tested": "verified {{tested}}.x",
 			"memoryCount": "Memories",
+			"holdSecrets": "Memory is paused",
+			"holdSecretsHint": "The secret store can't be read, so content can't be checked for secrets. Nothing is sent out, stored or recalled until it can. Unfinished tasks are kept and resume within about 15 minutes of recovery. The orynd log has the reason: usually a secret that can't be decrypted and needs to be re-entered or deleted.",
+			"pendingTasks": "Queued background tasks",
+			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
+			"failedTasks": "Abandoned background tasks",
+			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",
 			"candidates": "Pending approval",
 			"pendingDeletes": "Deletes to retry",
 			"pendingHint": "These documents failed to delete; the control plane retries automatically:",
@@ -3490,7 +3496,7 @@
 			"disabled": {
 				"label": "Off",
 				"title": "Memory is switched off",
-				"action": "Newly started agents run without memory and the gateway rejects all memory requests. After switching it on, sessions that need a restart are listed at the top."
+				"action": "Newly started agents run without memory, the gateway rejects all memory requests, and background tasks send nothing out. After switching it on, sessions that need a restart are listed at the top."
 			},
 			"ok": {
 				"label": "Healthy",
@@ -3521,6 +3527,7 @@
 		"connection": {
 			"title": "Connection",
 			"enabled": "Enable memory (master switch)",
+			"enabledHint": "When off, background extraction, consolidation, mental models, embedding and reranking stop sending requests to model providers, and assistant memory stops too. A request already sent can't be recalled. Unfinished tasks are kept and resume within about 15 minutes of switching back on; secrets are masked before anything is sent.",
 			"url": "Hindsight address",
 			"urlHint": "Root URL of the Hindsight API. Must be https:// unless it's on this machine or a private network.",
 			"language": "Memory output language: {{language}} (fixed)",
@@ -3542,7 +3549,7 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off disables memory for its newly started agents; other projects are unaffected.",
+			"hint": "Turning a project off disables memory for its newly started agents; other projects are unaffected. What it already stored is still processed in the background; to stop everything, use the master switch.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
@@ -3707,7 +3714,7 @@
 			"settings": {
 				"title": "Settings",
 				"enabled": "Turn on assistant memory",
-				"enabledHint": "The first time it's turned on, the last 30 days of conversations are backfilled. Turning it off stops writing, topic curation, injection and recall; existing data is kept.",
+				"enabledHint": "The first time it's turned on, the last 30 days of conversations are backfilled. Turning it off stops writing, topic curation, injection and recall, and its background tasks send nothing more (a request already sent can't be recalled); existing data and unfinished tasks are kept. Project memory is unaffected.",
 				"names": "Your names and aliases",
 				"namesHint": "When writing memories, these names are all treated as you. Up to {{max}}, each at most {{chars}} characters.",
 				"namePlaceholder": "Type a name or alias, press Enter to add",

@@ -75,6 +75,7 @@ function ConnectionForm({ settings }: { settings: MemorySettings }): ReactNode {
 				<GroupRow
 					icon="memory"
 					title={t("memoryPage.connection.enabled")}
+					meta={t("memoryPage.connection.enabledHint")}
 					trailing={
 						<Toggle
 							hideLabel
