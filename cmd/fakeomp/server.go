@@ -898,6 +898,21 @@ func (s *server) handle(line []byte) {
 			s.mu.Unlock()
 			return
 		}
+		if s.streaming && s.cancelTurn != nil && !s.opts.legacyCore {
+			// 真的停了回合才留下记录（oryn-turn.ts 的 orynNotice）
+			var c struct {
+				Notice map[string]any `json:"orynNotice"`
+			}
+			_ = json.Unmarshal(line, &c)
+			if c.Notice != nil {
+				c.Notice["display"], c.Notice["excludeFromContext"] = true, true
+				if _, err := s.sess.appendEntry("custom_message", c.Notice, time.Now()); err != nil {
+					s.mu.Unlock()
+					s.fail(id, env.Type, err.Error())
+					return
+				}
+			}
+		}
 		if s.cancelTurn != nil {
 			s.cancelTurn()
 		}
