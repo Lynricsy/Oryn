@@ -12,7 +12,7 @@ import (
 // 密钥的长串——用户手写的密钥 Oryn 不认识，只能从写法上猜。
 type masker struct{ red *redact.Redactor }
 
-const handwritten = "[已遮挡]"
+const handwritten = "[REDACTED]"
 
 // secretKeyRe 匹配「键: 值」「键 = 值」，键名像是放密钥的；值取到行尾或闭合的引号。
 var secretKeyRe = regexp.MustCompile(`(?im)((?:^|[\s{,"'\-])[\w.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|authorization|credential|cookie)["']?[ \t]*[:=][ \t]*)(\$\{[^}\n]*\}|"[^"\n]*"|'[^'\n]*'|[^\s"'#,}][^\n,}]*)`)

@@ -396,7 +396,13 @@ describe("服务小节", () => {
 		vi.spyOn(realtime, "cmd").mockResolvedValue({ subagents: [] } as never);
 		vi.stubGlobal(
 			"fetch",
-			vi.fn(async () => Response.json({ ...SERVICES[1], status: restartAs })),
+			vi.fn(async (input: Request) =>
+				Response.json(
+					input.url.endsWith("/config-copies")
+						? { copies: [], unsaved: [] }
+						: { ...SERVICES[1], status: restartAs },
+				),
+			),
 		);
 		const store = getThreadStore(THREAD);
 		store

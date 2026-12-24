@@ -261,14 +261,14 @@ func TestMask(t *testing.T) {
 	m, err := New(Config{Secrets: &fakeSecrets{}}, nil).masker(t.Context())
 	require.NoError(t, err)
 	for in, want := range map[string]string{
-		`{"headers":{"Authorization":"Bearer abc def"},"x":1}`: `{"headers":{"Authorization":"[已遮挡]"},"x":1}`,
-		"password = hunter2":                    "password = [已遮挡]",
-		"- api_key: 'k v'":                      "- api_key: '[已遮挡]'",
+		`{"headers":{"Authorization":"Bearer abc def"},"x":1}`: `{"headers":{"Authorization":"[REDACTED]"},"x":1}`,
+		"password = hunter2":                    "password = [REDACTED]",
+		"- api_key: 'k v'":                      "- api_key: '[REDACTED]'",
 		"apiKey: ${oryn:secret:model/a/key}":    "apiKey: ${oryn:secret:model/a/key}",
 		"apiKey: OPENAI_API_KEY":                "apiKey: OPENAI_API_KEY",
 		"maxTokens: 4096\nthresholdTokens: 1":   "maxTokens: 4096\nthresholdTokens: 1",
 		"见 https://u:sekret1@h.example/x":       "见 https://u:[REDACTED:credential]@h.example/x",
-		"用 aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0dF 登录": "用 [已遮挡] 登录",
+		"用 aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0dF 登录": "用 [REDACTED] 登录",
 	} {
 		got, _ := m.mask(in)
 		assert.Equal(t, want, got)

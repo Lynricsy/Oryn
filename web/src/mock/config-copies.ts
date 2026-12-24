@@ -33,9 +33,9 @@ function seed(scene: string | null): Map<string, Content> {
 		});
 	};
 	add(1, "config.yml", "replaced", {
-		text: "compaction:\n  thresholdPercent: 70\nmodelRoles:\n  default: stencil/fast\nsearch:\n  apiKey: [已遮挡]\n",
+		text: "compaction:\n  thresholdPercent: 70\nmodelRoles:\n  default: stencil/fast\nsearch:\n  apiKey: [REDACTED]\n",
 		patch:
-			"@@ -1,4 +1,6 @@\n compaction:\n-  thresholdPercent: 85\n+  thresholdPercent: 70\n modelRoles:\n   default: stencil/fast\n+search:\n+  apiKey: [已遮挡]\n",
+			"@@ -1,4 +1,6 @@\n compaction:\n-  thresholdPercent: 85\n+  thresholdPercent: 70\n modelRoles:\n   default: stencil/fast\n+search:\n+  apiKey: [REDACTED]\n",
 		masked: 1,
 	});
 	add(2, "AGENTS.md", "removed", { text: AGENTS, masked: 0 });
@@ -106,7 +106,7 @@ export class MockConfigCopies {
 		if (match[3])
 			return new Response(
 				url.searchParams.get("original") === "true"
-					? (content.text ?? "").replace("[已遮挡]", "mock-key")
+					? (content.text ?? "").replace("[REDACTED]", "mock-key")
 					: content.text,
 				{
 					headers: {
