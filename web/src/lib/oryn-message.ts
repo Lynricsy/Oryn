@@ -8,7 +8,7 @@
  *   …末尾可再带 ` · defined by an agent`（agent 定义的定时，位于 late 段之后）
  *   [Oryn message from Space "<name>" (<threadId>) — sent by an agent, not typed by the owner]
  *   …Space 协调者之间的消息（`internal/coord/spacemsg.go`）首行相同，其后是给模型的说明与带 thread 属性的包裹，里面是
- *   `{"space","spaceId","requestId"?,"needsReply","inReplyTo"?,"message"}`
+ *   `{"id","space","spaceId","needsReply","inReplyTo"?,"message"}`
  *   [Oryn message status · automatic] Space "<name>" (<threadId>): <read|failed|stopped|unconfirmed|archived|deleted> (<spm_…>).
  *   发给另一个 Space 的消息后来怎样了；archived / deleted 没有消息 id，正文是给模型的说明
  *   [Oryn message from assistant "" (<threadId>) — sent by an agent, not typed by the owner]

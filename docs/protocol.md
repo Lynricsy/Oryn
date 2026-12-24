@@ -7117,22 +7117,22 @@ Space 协调者（`kind = space`）只能访问本 Space 的线程（`threads.sp
 
 Space 协调者的 `send_message` 另收 `space`（对方的名称或 id，名称在库里唯一）、`needsReply`（缺省 `false` = 仅告知）与 `replyTo`（在回答哪条请求）；与 `threadId` 二选一。实现在 `internal/coord/spacemsg.go`。全局助手用 `space` 发给协调者的办法不变（插话、对方回合的最后回复作为回报送回）。
 
-- **投递**：恒为 `prompt` + `followUp`，排在对方当前回合之后，不插话（`steer` 只对线程有效）。经 `thread_sends` 落库，控制面重启后按原顺序续投、不重复。成功的结果 `{ok, messageId, needsReply, threadIds}` 只表示已排队，不表示已读。
-- **格式**：首行同协调者发给线程的消息（`[Oryn message from Space "<名称>" (<对话 id>) — sent by an agent, not typed by the owner]`），第二行写明不等于主人的授权，第三行写明要不要答复，其后是带 `thread` 属性的不可信包裹，JSON 为 `{space, spaceId, requestId?, needsReply, inReplyTo?, message}`。
+- **投递**：不插话（`steer` 只对线程有效）。先写进 `space_messages`，对方的对话静止了再按先后一条一条投，等那个回合有了结局才投下一条。不能一发出就交给对方的 agent 排队：协调宿主是 orynd 的子进程，控制面一重启，排在 agent 内存里的就没了。投递由 `threads.SettleObserver` 的 `SessionSettled` 触发（转入 idle 的状态事件早于它，那时会话还在收尾），每分钟另补一次；控制面重启后照原顺序继续，不丢、不重复。成功的结果 `{ok, messageId, needsReply, threadIds}` 只表示已记下，不表示已读。
+- **格式**：首行同协调者发给线程的消息（`[Oryn message from Space "<名称>" (<对话 id>) — sent by an agent, not typed by the owner]`），第二行写明不等于主人的授权，第三行写明要不要答复，其后是带 `thread` 属性的不可信包裹，JSON 为 `{id, space, spaceId, needsReply, inReplyTo?, message}`。
 - **不自动转回**：对方回合里说的话是写给它自己的主人的，不会送给发件方；要答复必须显式调用 `send_message{replyTo}`。所以仅告知只占对方一个回合，不带回任何东西。
-- **答复**：`replyTo` 是请求的 `requestId`（`spm_…`）。只有收到那条请求的 Space 能用它；不存在、发给别人的、仅告知的消息都是同一个 `not_found`。同一条请求可以答多次，不设时限，重启后照样有效。
+- **答复**：`replyTo` 是请求的 `id`（`spm_…`）。只有收到那条请求的 Space 能用它；不存在、发给别人的、仅告知的消息都是同一个 `not_found`。同一条请求可以答多次，不设时限，重启后照样有效。
 - **状态通知**：首行 `[Oryn message status · automatic] Space "<名称>" (<对话 id>): <状态> (<消息 id>).`，其后是说明，不带对方对话的任何内容。每条消息至多一次；已经答复过的请求不再通知。
 
 |状态|什么时候|之后|
 |---|---|---|
 |`read`|处理它的回合正常结束，还没答复|不是拒绝，请求仍开着|
-|`failed` / `stopped`|那个回合出错 / 被停止|协调对话没有崩溃后的自动续跑，不会自己接着处理；请求仍开着|
+|`failed` / `stopped`|那个回合出错 / 被停止，或被控制面重启打断（对话静止一分钟仍推不出结局时认定）|协调对话没有崩溃后的自动续跑，不会自己接着处理；请求仍开着|
 |`unconfirmed`|对方的转录里没有这条消息，确认不了送达。仅告知与答复也会通知|不自动重发|
-|`archived` / `deleted`（没有消息 id）|收件方 Space 归档或删除，每个还有请求开着的发件方一条，列出从没答过的请求、写明答过至少一次的个数|不会再有答复|
+|`archived` / `deleted`（没有消息 id）|收件方 Space 归档或删除，每个还有请求开着的发件方一条，列出从没答过的请求、没送到的消息，写明答过至少一次的个数|不会再有答复；没投出的不再投，Space 之后恢复也一样|
 
 - **错误**：目标已归档 → `archived`，不排队、不自动恢复；已删除或不存在 → `space_not_found`；发给自己 → `invalid_target`；超过限速 → `rate_limited`，什么也没有发出或登记。限速与发给线程的消息共用每对话 60 次 / 10 分钟。
 - **脱敏**：先过对话密钥闸门（带着受保护的密钥时拒绝），再用两端对话各自引用的密钥、全部命名密钥与密钥库遮盖，结果带 `note` 说明内容被遮过；密钥读不出来时不发送。
-- **登记**：`space_messages`（迁移 `0176`）按 id 一行，id 同时是投递标签；仅告知与答复有了结果就删，请求一直留到任一方 Space 删除。待投的状态通知在 `space_notices`，交给发送队列后删除，投不出去时每分钟重试。
+- **登记**：`space_messages`（迁移 `0176`）按 id 一行，id 同时是投递标签；仅告知、答复与状态通知有了结果就删，请求有了结果后清空正文、一直留到任一方 Space 删除。状态通知（`kind = status`）排在同一个队列里，确认不了送达时退避重投，次数与间隔同线程回报。
 - 操作记录为 `send_message`，目标是对方的协调对话，两边的对话都查得到；摘要是脱敏后的正文。
 - 跨 Space 只有这一条路：读对方的对话、线程与文件，或给对方的线程发消息，仍按上面的范围拒绝。
 

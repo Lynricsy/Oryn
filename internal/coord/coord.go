@@ -235,8 +235,12 @@ type Service struct {
 	armed map[string]uint64
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck map[string]bool
-	// noticesDue 为真时有 Space 状态通知等着投（spacemsg.go）；启动时与每分钟置真。
-	noticesDue atomic.Bool
+	// spaceMailDue 为真时可能有给 Space 协调对话的消息可投（spacemsg.go）；启动时与每分钟也置真。spaceSending 是对话 → 已投出、
+	// 回合还没结束的那条，由 repMu 保护。
+	spaceMailDue atomic.Bool
+	spaceSending map[string]string
+	// spaceRetry 是状态通知 → 已失败的次数与下次可投的时间，同样由 repMu 保护。
+	spaceRetry map[string]spaceRetry
 	questions  map[string]string
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
@@ -298,7 +302,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, spaceRetry: map[string]spaceRetry{}, recheck: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
@@ -360,7 +364,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimIntents(ctx)
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
-	s.noticesDue.Store(true)
+	s.resumeSpaceMessages(ctx)
 	s.questionTick(ctx)
 	s.flushItemMail(ctx)
 	s.resumeRooms(ctx)
@@ -375,7 +379,7 @@ func (s *Service) Run(ctx context.Context) {
 	defer inbox.Stop()
 	for {
 		s.processReports(ctx)
-		s.flushSpaceNotices(ctx)
+		s.flushSpaceMessages(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -392,7 +396,8 @@ func (s *Service) Run(ctx context.Context) {
 			s.expireDueConfirmations(ctx)
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
-			s.noticesDue.Store(true)
+			s.settleInterruptedSpaceMessages(ctx)
+			s.spaceMailDue.Store(true)
 			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)

@@ -94,6 +94,12 @@ func (s *Service) StateChanged(ev threads.StateEvent) {
 	s.push(repEvent{state: &ev})
 }
 
+// SessionSettled 实现 threads.SettleObserver：对话静止了，等着投给它的 Space 消息可以投。
+func (s *Service) SessionSettled(string) {
+	s.spaceMailDue.Store(true)
+	s.kick()
+}
+
 // TurnEnded 实现 threads.Observer：回报登记的投递（标签 rep_…）与 Space 之间的消息（spm_…）得到终态时入队；受限投递（inr_…）的回合结束时结束
 // 受限的一段（M26）；房间回合（rm_…）入队结算（M46）。
 func (s *Service) TurnEnded(ev threads.TurnEvent) {

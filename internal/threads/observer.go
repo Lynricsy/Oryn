@@ -178,6 +178,24 @@ type AdvisorObserver interface {
 	AdvisorsSettled(threadID string)
 }
 
+// SettleObserver 是 Observer 的可选扩展：会话真正静止时调用。它晚于转入 idle 的 StateChanged：那时会话还在收尾，TurnSettled 仍为假。
+// 与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
+type SettleObserver interface {
+	SessionSettled(threadID string)
+}
+
+func (l observerList) SessionSettled(threadID string) {
+	for _, o := range l {
+		notifySessionSettled(o, threadID)
+	}
+}
+
+func notifySessionSettled(o Observer, threadID string) {
+	if so, ok := o.(SettleObserver); ok {
+		so.SessionSettled(threadID)
+	}
+}
+
 func notifyAdvisorsSettled(o Observer, threadID string) {
 	if ao, ok := o.(AdvisorObserver); ok {
 		ao.AdvisorsSettled(threadID)

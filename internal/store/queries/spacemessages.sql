@@ -1,19 +1,38 @@
--- Messages between Space coordinators (delivery bookkeeping; the text lives in the send queue and the transcripts).
+-- Messages to Space coordinator conversations, held here until the recipient is between turns.
 
 -- name: CreateSpaceMessage :exec
-INSERT INTO space_messages (id, from_thread, to_thread, needs_reply, created_at)
-VALUES (@id, @from_thread, @to_thread, @needs_reply, @created_at);
+INSERT INTO space_messages (id, kind, from_thread, to_thread, text, created_at)
+VALUES (@id, @kind, @from_thread, @to_thread, @text, @created_at);
 
 -- name: GetSpaceMessage :one
 SELECT * FROM space_messages WHERE id = @id;
 
--- Messages to this conversation whose turn has no outcome yet.
+-- Waiting to be handed over, oldest first.
+-- name: ListUnsentSpaceMessages :many
+SELECT * FROM space_messages WHERE sent_at IS NULL AND settled_at IS NULL ORDER BY id;
+
+-- name: SetSpaceMessageSent :exec
+UPDATE space_messages SET sent_at = @sent_at WHERE id = @id;
+
+-- Handed over according to this table, but the process stopped before the send queue recorded it: hand it over again.
+-- @since keeps rows whose send records have been pruned out of this.
+-- name: ResetLostSpaceMessages :exec
+UPDATE space_messages SET sent_at = NULL
+WHERE settled_at IS NULL AND sent_at > @since AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.tag = space_messages.id);
+
+-- Handed over to this conversation, with no outcome of its turn yet.
 -- name: ListUnsettledSpaceMessages :many
-SELECT * FROM space_messages WHERE to_thread = @to_thread AND settled_at IS NULL ORDER BY id;
+SELECT * FROM space_messages WHERE to_thread = @to_thread AND sent_at IS NOT NULL AND settled_at IS NULL ORDER BY id;
+
+-- Handed over before @sent_before with no outcome yet, and the send queue is done with it.
+-- name: ListStuckSpaceMessages :many
+SELECT * FROM space_messages m WHERE m.sent_at < @sent_before AND m.settled_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = m.to_thread AND s.tag = m.id AND s.state NOT IN ('done', 'returned'))
+ORDER BY m.id;
 
 -- 0 rows = already settled.
 -- name: SettleSpaceMessage :execrows
-UPDATE space_messages SET settled_at = @settled_at WHERE id = @id AND settled_at IS NULL;
+UPDATE space_messages SET settled_at = @settled_at, text = '' WHERE id = @id AND settled_at IS NULL;
 
 -- name: AnswerSpaceMessage :exec
 UPDATE space_messages SET answered_at = @answered_at WHERE id = @id AND answered_at IS NULL;
@@ -21,21 +40,15 @@ UPDATE space_messages SET answered_at = @answered_at WHERE id = @id AND answered
 -- name: DeleteSpaceMessage :exec
 DELETE FROM space_messages WHERE id = @id;
 
--- Requests to this conversation whose senders have not been told that no more answers will come.
--- name: ListOpenSpaceRequests :many
-SELECT * FROM space_messages WHERE to_thread = @to_thread AND needs_reply = 1 AND closed_at IS NULL ORDER BY from_thread, id;
+-- What senders must be told about when this conversation goes away: open requests, and messages it has not dealt with.
+-- name: ListOpenSpaceMessages :many
+SELECT * FROM space_messages
+WHERE to_thread = @to_thread AND kind != 'status' AND closed_at IS NULL AND (kind = 'request' OR settled_at IS NULL)
+ORDER BY from_thread, id;
 
 -- name: CloseSpaceRequests :exec
-UPDATE space_messages SET closed_at = @closed_at WHERE to_thread = @to_thread AND closed_at IS NULL;
+UPDATE space_messages SET closed_at = @closed_at, settled_at = COALESCE(settled_at, @closed_at), text = ''
+WHERE to_thread = @to_thread AND kind = 'request' AND closed_at IS NULL;
 
 -- name: DeleteSpaceMessagesTo :exec
-DELETE FROM space_messages WHERE to_thread = @to_thread;
-
--- name: CreateSpaceNotice :exec
-INSERT INTO space_notices (id, thread_id, text, created_at) VALUES (@id, @thread_id, @text, @created_at);
-
--- name: ListSpaceNotices :many
-SELECT * FROM space_notices ORDER BY id;
-
--- name: DeleteSpaceNotice :exec
-DELETE FROM space_notices WHERE id = @id;
+DELETE FROM space_messages WHERE to_thread = @to_thread AND (kind != 'request' OR CAST(@requests AS BOOLEAN));

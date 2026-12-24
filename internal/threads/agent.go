@@ -1455,6 +1455,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			s.stopForRefreshLocked(t)
 		}
 		s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
+		notifySessionSettled(s.observer(), t.id)
 	case "host_tool_call":
 		if t.kind != KindWork {
 			s.hostToolCallLocked(t, line)
@@ -1921,6 +1922,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			if rs.IsSettled != nil {
 				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
 					s.dropSentLocked(context.Background(), t)
+					notifySessionSettled(s.observer(), t.id)
 				}
 			}
 			t.unsynced = false

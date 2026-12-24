@@ -24,7 +24,8 @@ func (q *Queries) AnswerSpaceMessage(ctx context.Context, arg AnswerSpaceMessage
 }
 
 const closeSpaceRequests = `-- name: CloseSpaceRequests :exec
-UPDATE space_messages SET closed_at = ?1 WHERE to_thread = ?2 AND closed_at IS NULL
+UPDATE space_messages SET closed_at = ?1, settled_at = COALESCE(settled_at, ?1), text = ''
+WHERE to_thread = ?2 AND kind = 'request' AND closed_at IS NULL
 `
 
 type CloseSpaceRequestsParams struct {
@@ -39,45 +40,26 @@ func (q *Queries) CloseSpaceRequests(ctx context.Context, arg CloseSpaceRequests
 
 const createSpaceMessage = `-- name: CreateSpaceMessage :exec
 
-INSERT INTO space_messages (id, from_thread, to_thread, needs_reply, created_at)
-VALUES (?1, ?2, ?3, ?4, ?5)
+INSERT INTO space_messages (id, kind, from_thread, to_thread, text, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6)
 `
 
 type CreateSpaceMessageParams struct {
-	ID         string `json:"id"`
-	FromThread string `json:"fromThread"`
-	ToThread   string `json:"toThread"`
-	NeedsReply int64  `json:"needsReply"`
-	CreatedAt  int64  `json:"createdAt"`
+	ID         string  `json:"id"`
+	Kind       string  `json:"kind"`
+	FromThread *string `json:"fromThread"`
+	ToThread   string  `json:"toThread"`
+	Text       string  `json:"text"`
+	CreatedAt  int64   `json:"createdAt"`
 }
 
-// Messages between Space coordinators (delivery bookkeeping; the text lives in the send queue and the transcripts).
+// Messages to Space coordinator conversations, held here until the recipient is between turns.
 func (q *Queries) CreateSpaceMessage(ctx context.Context, arg CreateSpaceMessageParams) error {
 	_, err := q.db.ExecContext(ctx, createSpaceMessage,
 		arg.ID,
+		arg.Kind,
 		arg.FromThread,
 		arg.ToThread,
-		arg.NeedsReply,
-		arg.CreatedAt,
-	)
-	return err
-}
-
-const createSpaceNotice = `-- name: CreateSpaceNotice :exec
-INSERT INTO space_notices (id, thread_id, text, created_at) VALUES (?1, ?2, ?3, ?4)
-`
-
-type CreateSpaceNoticeParams struct {
-	ID        string `json:"id"`
-	ThreadID  string `json:"threadId"`
-	Text      string `json:"text"`
-	CreatedAt int64  `json:"createdAt"`
-}
-
-func (q *Queries) CreateSpaceNotice(ctx context.Context, arg CreateSpaceNoticeParams) error {
-	_, err := q.db.ExecContext(ctx, createSpaceNotice,
-		arg.ID,
-		arg.ThreadID,
 		arg.Text,
 		arg.CreatedAt,
 	)
@@ -94,25 +76,21 @@ func (q *Queries) DeleteSpaceMessage(ctx context.Context, id string) error {
 }
 
 const deleteSpaceMessagesTo = `-- name: DeleteSpaceMessagesTo :exec
-DELETE FROM space_messages WHERE to_thread = ?1
+DELETE FROM space_messages WHERE to_thread = ?1 AND (kind != 'request' OR CAST(?2 AS BOOLEAN))
 `
 
-func (q *Queries) DeleteSpaceMessagesTo(ctx context.Context, toThread string) error {
-	_, err := q.db.ExecContext(ctx, deleteSpaceMessagesTo, toThread)
-	return err
+type DeleteSpaceMessagesToParams struct {
+	ToThread string `json:"toThread"`
+	Requests bool   `json:"requests"`
 }
 
-const deleteSpaceNotice = `-- name: DeleteSpaceNotice :exec
-DELETE FROM space_notices WHERE id = ?1
-`
-
-func (q *Queries) DeleteSpaceNotice(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, deleteSpaceNotice, id)
+func (q *Queries) DeleteSpaceMessagesTo(ctx context.Context, arg DeleteSpaceMessagesToParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSpaceMessagesTo, arg.ToThread, arg.Requests)
 	return err
 }
 
 const getSpaceMessage = `-- name: GetSpaceMessage :one
-SELECT id, from_thread, to_thread, needs_reply, created_at, settled_at, answered_at, closed_at FROM space_messages WHERE id = ?1
+SELECT id, kind, from_thread, to_thread, text, created_at, sent_at, settled_at, answered_at, closed_at FROM space_messages WHERE id = ?1
 `
 
 func (q *Queries) GetSpaceMessage(ctx context.Context, id string) (SpaceMessage, error) {
@@ -120,10 +98,12 @@ func (q *Queries) GetSpaceMessage(ctx context.Context, id string) (SpaceMessage,
 	var i SpaceMessage
 	err := row.Scan(
 		&i.ID,
+		&i.Kind,
 		&i.FromThread,
 		&i.ToThread,
-		&i.NeedsReply,
+		&i.Text,
 		&i.CreatedAt,
+		&i.SentAt,
 		&i.SettledAt,
 		&i.AnsweredAt,
 		&i.ClosedAt,
@@ -131,13 +111,15 @@ func (q *Queries) GetSpaceMessage(ctx context.Context, id string) (SpaceMessage,
 	return i, err
 }
 
-const listOpenSpaceRequests = `-- name: ListOpenSpaceRequests :many
-SELECT id, from_thread, to_thread, needs_reply, created_at, settled_at, answered_at, closed_at FROM space_messages WHERE to_thread = ?1 AND needs_reply = 1 AND closed_at IS NULL ORDER BY from_thread, id
+const listOpenSpaceMessages = `-- name: ListOpenSpaceMessages :many
+SELECT id, kind, from_thread, to_thread, text, created_at, sent_at, settled_at, answered_at, closed_at FROM space_messages
+WHERE to_thread = ?1 AND kind != 'status' AND closed_at IS NULL AND (kind = 'request' OR settled_at IS NULL)
+ORDER BY from_thread, id
 `
 
-// Requests to this conversation whose senders have not been told that no more answers will come.
-func (q *Queries) ListOpenSpaceRequests(ctx context.Context, toThread string) ([]SpaceMessage, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenSpaceRequests, toThread)
+// What senders must be told about when this conversation goes away: open requests, and messages it has not dealt with.
+func (q *Queries) ListOpenSpaceMessages(ctx context.Context, toThread string) ([]SpaceMessage, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenSpaceMessages, toThread)
 	if err != nil {
 		return nil, err
 	}
@@ -147,10 +129,12 @@ func (q *Queries) ListOpenSpaceRequests(ctx context.Context, toThread string) ([
 		var i SpaceMessage
 		if err := rows.Scan(
 			&i.ID,
+			&i.Kind,
 			&i.FromThread,
 			&i.ToThread,
-			&i.NeedsReply,
+			&i.Text,
 			&i.CreatedAt,
+			&i.SentAt,
 			&i.SettledAt,
 			&i.AnsweredAt,
 			&i.ClosedAt,
@@ -168,24 +152,72 @@ func (q *Queries) ListOpenSpaceRequests(ctx context.Context, toThread string) ([
 	return items, nil
 }
 
-const listSpaceNotices = `-- name: ListSpaceNotices :many
-SELECT id, thread_id, text, created_at FROM space_notices ORDER BY id
+const listStuckSpaceMessages = `-- name: ListStuckSpaceMessages :many
+SELECT id, kind, from_thread, to_thread, text, created_at, sent_at, settled_at, answered_at, closed_at FROM space_messages m WHERE m.sent_at < ?1 AND m.settled_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.thread_id = m.to_thread AND s.tag = m.id AND s.state NOT IN ('done', 'returned'))
+ORDER BY m.id
 `
 
-func (q *Queries) ListSpaceNotices(ctx context.Context) ([]SpaceNotice, error) {
-	rows, err := q.db.QueryContext(ctx, listSpaceNotices)
+// Handed over before @sent_before with no outcome yet, and the send queue is done with it.
+func (q *Queries) ListStuckSpaceMessages(ctx context.Context, sentBefore *int64) ([]SpaceMessage, error) {
+	rows, err := q.db.QueryContext(ctx, listStuckSpaceMessages, sentBefore)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SpaceNotice{}
+	items := []SpaceMessage{}
 	for rows.Next() {
-		var i SpaceNotice
+		var i SpaceMessage
 		if err := rows.Scan(
 			&i.ID,
-			&i.ThreadID,
+			&i.Kind,
+			&i.FromThread,
+			&i.ToThread,
 			&i.Text,
 			&i.CreatedAt,
+			&i.SentAt,
+			&i.SettledAt,
+			&i.AnsweredAt,
+			&i.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsentSpaceMessages = `-- name: ListUnsentSpaceMessages :many
+SELECT id, kind, from_thread, to_thread, text, created_at, sent_at, settled_at, answered_at, closed_at FROM space_messages WHERE sent_at IS NULL AND settled_at IS NULL ORDER BY id
+`
+
+// Waiting to be handed over, oldest first.
+func (q *Queries) ListUnsentSpaceMessages(ctx context.Context) ([]SpaceMessage, error) {
+	rows, err := q.db.QueryContext(ctx, listUnsentSpaceMessages)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SpaceMessage{}
+	for rows.Next() {
+		var i SpaceMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.FromThread,
+			&i.ToThread,
+			&i.Text,
+			&i.CreatedAt,
+			&i.SentAt,
+			&i.SettledAt,
+			&i.AnsweredAt,
+			&i.ClosedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -201,10 +233,10 @@ func (q *Queries) ListSpaceNotices(ctx context.Context) ([]SpaceNotice, error) {
 }
 
 const listUnsettledSpaceMessages = `-- name: ListUnsettledSpaceMessages :many
-SELECT id, from_thread, to_thread, needs_reply, created_at, settled_at, answered_at, closed_at FROM space_messages WHERE to_thread = ?1 AND settled_at IS NULL ORDER BY id
+SELECT id, kind, from_thread, to_thread, text, created_at, sent_at, settled_at, answered_at, closed_at FROM space_messages WHERE to_thread = ?1 AND sent_at IS NOT NULL AND settled_at IS NULL ORDER BY id
 `
 
-// Messages to this conversation whose turn has no outcome yet.
+// Handed over to this conversation, with no outcome of its turn yet.
 func (q *Queries) ListUnsettledSpaceMessages(ctx context.Context, toThread string) ([]SpaceMessage, error) {
 	rows, err := q.db.QueryContext(ctx, listUnsettledSpaceMessages, toThread)
 	if err != nil {
@@ -216,10 +248,12 @@ func (q *Queries) ListUnsettledSpaceMessages(ctx context.Context, toThread strin
 		var i SpaceMessage
 		if err := rows.Scan(
 			&i.ID,
+			&i.Kind,
 			&i.FromThread,
 			&i.ToThread,
-			&i.NeedsReply,
+			&i.Text,
 			&i.CreatedAt,
+			&i.SentAt,
 			&i.SettledAt,
 			&i.AnsweredAt,
 			&i.ClosedAt,
@@ -237,8 +271,34 @@ func (q *Queries) ListUnsettledSpaceMessages(ctx context.Context, toThread strin
 	return items, nil
 }
 
+const resetLostSpaceMessages = `-- name: ResetLostSpaceMessages :exec
+UPDATE space_messages SET sent_at = NULL
+WHERE settled_at IS NULL AND sent_at > ?1 AND NOT EXISTS (SELECT 1 FROM thread_sends s WHERE s.tag = space_messages.id)
+`
+
+// Handed over according to this table, but the process stopped before the send queue recorded it: hand it over again.
+// @since keeps rows whose send records have been pruned out of this.
+func (q *Queries) ResetLostSpaceMessages(ctx context.Context, since *int64) error {
+	_, err := q.db.ExecContext(ctx, resetLostSpaceMessages, since)
+	return err
+}
+
+const setSpaceMessageSent = `-- name: SetSpaceMessageSent :exec
+UPDATE space_messages SET sent_at = ?1 WHERE id = ?2
+`
+
+type SetSpaceMessageSentParams struct {
+	SentAt *int64 `json:"sentAt"`
+	ID     string `json:"id"`
+}
+
+func (q *Queries) SetSpaceMessageSent(ctx context.Context, arg SetSpaceMessageSentParams) error {
+	_, err := q.db.ExecContext(ctx, setSpaceMessageSent, arg.SentAt, arg.ID)
+	return err
+}
+
 const settleSpaceMessage = `-- name: SettleSpaceMessage :execrows
-UPDATE space_messages SET settled_at = ?1 WHERE id = ?2 AND settled_at IS NULL
+UPDATE space_messages SET settled_at = ?1, text = '' WHERE id = ?2 AND settled_at IS NULL
 `
 
 type SettleSpaceMessageParams struct {

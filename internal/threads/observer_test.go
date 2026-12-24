@@ -2,6 +2,7 @@ package threads
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -359,4 +360,38 @@ func TestDeliberateAgentStopIsNotError(t *testing.T) {
 	assert.Equal(t, StateError, th.state, "崩溃且重启耗尽仍是 error")
 	th.mu.Unlock()
 	require.NotEmpty(t, o.snapshot().states)
+}
+
+// settleObserver 另实现 SettleObserver。
+type settleObserver struct {
+	recObserver
+	settled []string
+}
+
+func (o *settleObserver) SessionSettled(id string) { o.settled = append(o.settled, id) }
+
+// 转入 idle 时会话还在收尾，TurnSettled 为假；静止之后另行通知，那时 TurnSettled 已为真（等着投递的一方靠它，不必轮询）。
+func TestSessionSettledObserver(t *testing.T) {
+	f := newFixture(t, Config{})
+	th, a, _ := readyThread(f)
+	o := &settleObserver{}
+	f.s.AddObserver(o)
+	cmd := deliverTagged(t, f, th, a, AutoMessage{Text: "run", Tag: "srn_1"})
+	f.respond(th, cmd, true, `{"agentInvoked":true}`)
+	f.frame(th, `{"type":"agent_start"}`)
+	f.frame(th, agentEnd(true, `{"role":"user","content":"run"}`, assistantMsg("ok", "stop", "")))
+	f.frame(th, fmt.Sprintf(`{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"completed"}`, frameID(t, cmd)))
+	st := o.snapshot().states
+	require.NotEmpty(t, st)
+	assert.Equal(t, StateIdle, st[len(st)-1].State)
+	settled, err := f.s.TurnSettled(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.False(t, settled)
+	assert.Empty(t, o.settled)
+
+	f.frame(th, `{"type":"session_settled"}`)
+	assert.Equal(t, []string{th.id}, o.settled)
+	settled, err = f.s.TurnSettled(f.ctx, th.id)
+	require.NoError(t, err)
+	assert.True(t, settled, "自己刷新状态的 get_state 还没应答不算没处理完的消息")
 }

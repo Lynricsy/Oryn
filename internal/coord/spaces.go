@@ -171,13 +171,13 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	projectChanged := !eqStr(next.ProjectID, cur.ProjectID)
 	var names map[string]string
 	if archiveChange == 1 {
-		if names, err = s.openRequestNames(ctx, cur); err != nil {
+		if names, err = s.openSenderNames(ctx, cur); err != nil {
 			return apigen.Space{}, err
 		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
 		if archiveChange == 1 {
-			if err := s.closeSpaceRequests(ctx, q, cur, spaceStatusArchived, names); err != nil {
+			if err := s.closeSpaceMessages(ctx, q, cur, spaceStatusArchived, names); err != nil {
 				return err
 			}
 		}
@@ -197,7 +197,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		return apigen.Space{}, err
 	}
 	if len(names) > 0 {
-		s.noticesDue.Store(true)
+		s.spaceMailDue.Store(true)
 		s.kick()
 	}
 	if s.sched != nil && projectChanged {
@@ -236,17 +236,14 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	names, err := s.openRequestNames(ctx, cur)
+	names, err := s.openSenderNames(ctx, cur)
 	if err != nil {
 		return err
 	}
 	var moved []string
 	inTx := func(q *db.Queries) error {
 		moved = moved[:0]
-		if err := s.closeSpaceRequests(ctx, q, cur, spaceStatusDeleted, names); err != nil {
-			return err
-		}
-		if err := q.DeleteSpaceMessagesTo(ctx, cur.ThreadID); err != nil {
+		if err := s.closeSpaceMessages(ctx, q, cur, spaceStatusDeleted, names); err != nil {
 			return err
 		}
 		rows, err := q.ListThreads(ctx, db.ListThreadsParams{SpaceID: &id})
@@ -276,7 +273,7 @@ func (s *Service) DeleteSpace(ctx context.Context, id string) error {
 		return err
 	}
 	if len(names) > 0 {
-		s.noticesDue.Store(true)
+		s.spaceMailDue.Store(true)
 		s.kick()
 	}
 	for _, tid := range moved {

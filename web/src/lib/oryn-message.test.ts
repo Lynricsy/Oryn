@@ -854,7 +854,7 @@ describe("Space 协调者之间的消息", () => {
 				wrap({
 					space: "发布",
 					needsReply: true,
-					requestId: "x",
+					id: "x",
 					message: text,
 				}),
 			),

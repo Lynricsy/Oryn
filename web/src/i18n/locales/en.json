@@ -8718,7 +8718,7 @@
 		"messageStatus": {
 			"read": "Space “{{name}}” read the request but has not replied yet",
 			"failed": "Space “{{name}}” hit an error on the request and has not replied",
-			"stopped": "Space “{{name}}” was stopped before replying to the request",
+			"stopped": "Space “{{name}}” was interrupted before replying to the request",
 			"unconfirmed": "Could not confirm that space “{{name}}” received the message",
 			"archived": "Space “{{name}}” was archived; no more replies will come",
 			"deleted": "Space “{{name}}” was deleted; no more replies will come"

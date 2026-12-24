@@ -1433,7 +1433,12 @@ func (s *Service) TurnSettled(ctx context.Context, id string) (bool, error) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0 && len(t.pending) == 0, nil
+	for _, p := range t.pending {
+		if !p.refreshesState { // 自己刷新状态的 get_state 不是消息
+			return false, nil
+		}
+	}
+	return t.settled && t.deliveries == 0 && len(t.msgOrder) == 0 && len(t.queue) == 0, nil
 }
 
 // TailStart 返回最后 n 条条目里最小的 seq 减一（订阅窗口起点）；不足 n 条返回 0。

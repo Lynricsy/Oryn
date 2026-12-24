@@ -1,30 +1,23 @@
 -- +goose Up
--- Space 协调者之间的消息（正文不在这里：随投递落在 thread_sends 与对方的转录里）。id 同时是投递标签。
---   要答复的（needs_reply = 1）一直留着、不设时限：只有收件方能用 id 回答，可以回答多次；
---   仅告知与答复只为知道有没有送达，得到结果就删。
+-- 发给 Space 协调对话的消息：别的 Space 的协调者发来的（request = 要答复，message = 仅告知或答复），以及控制面自己写的状态通知
+-- （status，from_thread 为空）。对方在回合里时留在这里，静止之后按 id 顺序一条一条投；id 同时是投递标签。
+--   request 一直留着、不设时限：只有收件方能用 id 回答，可以回答多次；其余有了结果就删。
 -- to_thread 不设外键：对方 Space 删除时先告诉发件方，再由代码删行。
 CREATE TABLE space_messages (
     id          TEXT    PRIMARY KEY,                -- spm_<ULID>
-    from_thread TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,  -- 发件方的协调对话
+    kind        TEXT    NOT NULL CHECK (kind IN ('request', 'message', 'status')),
+    from_thread TEXT    REFERENCES threads (id) ON DELETE CASCADE,  -- 发件方的协调对话
     to_thread   TEXT    NOT NULL,                   -- 收件方的协调对话
-    needs_reply INTEGER NOT NULL,
+    text        TEXT    NOT NULL,                   -- 投递的全文（已脱敏）；结算后清空
     created_at  INTEGER NOT NULL,
+    sent_at     INTEGER,                            -- 交给发送队列的时间；为空 = 还在等对方静止
     settled_at  INTEGER,                            -- 收件方处理它的那个回合有了结局（或确认不了送达）
     answered_at INTEGER,                            -- 第一次答复
     closed_at   INTEGER                             -- 收件方 Space 归档，已告诉发件方不会再有答复
 );
 CREATE INDEX space_messages_to ON space_messages (to_thread);
 CREATE INDEX space_messages_from ON space_messages (from_thread);
-
--- 等着投给协调对话的状态通知（已读未答、出错、不会再有答复……）。交给 threads 落库后删行；对方暂时收不了时留着重试。
-CREATE TABLE space_notices (
-    id         TEXT    PRIMARY KEY,                 -- spn_<ULID>
-    thread_id  TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
-    text       TEXT    NOT NULL,
-    created_at INTEGER NOT NULL
-);
-CREATE INDEX space_notices_thread ON space_notices (thread_id);
+CREATE INDEX space_messages_unsent ON space_messages (id) WHERE sent_at IS NULL AND settled_at IS NULL;
 
 -- +goose Down
-DROP TABLE space_notices;
 DROP TABLE space_messages;

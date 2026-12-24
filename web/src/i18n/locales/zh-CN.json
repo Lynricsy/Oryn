@@ -8718,7 +8718,7 @@
 		"messageStatus": {
 			"read": "空间「{{name}}」已读请求，尚未答复",
 			"failed": "空间「{{name}}」处理请求时出错，尚未答复",
-			"stopped": "空间「{{name}}」处理请求时被停止，尚未答复",
+			"stopped": "空间「{{name}}」处理请求时被中断，尚未答复",
 			"unconfirmed": "无法确认空间「{{name}}」是否收到消息",
 			"archived": "空间「{{name}}」已归档，不会再有答复",
 			"deleted": "空间「{{name}}」已删除，不会再有答复"
