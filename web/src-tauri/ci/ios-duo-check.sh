@@ -110,23 +110,31 @@ fail() {
 # tool_fail <步骤> <说明>：模拟器工具失败。App 启动过的，拿不出「主线程空闲」的采样就按断言失败处理
 tool_fail() {
   local retryable=yes sample="$out/duo-fail-$1-sample.txt"
+  local why="" report=""
   capture "$@"
-  if [[ -n $launched ]]; then
-    local why=""
-    if [[ -z $(app_pid) ]]; then
-      why="Oryn 已不在运行"
-    elif [[ ! -s $sample ]]; then
-      why="没有采到 Oryn 的主线程，不能证明 App 没卡住"
-    elif ! main_idle "$sample"; then
-      why="Oryn 主线程没有空闲"
-    fi
-    if [[ -n $why ]]; then
-      echo "::error::iPhone Duo 折叠往返（${1}）：${why}，按 App 的问题判失败，不重做"
-      echo "- ❌ ${1}：${why}，不重做" >>"$summary"
-      exit 1
-    fi
+  # 系统写崩溃报告要几秒，出错那一刻可能还没有：最多再等 10 秒
+  for _ in 1 2 3 4 5; do
+    report=$(crashes)
+    if [[ -n $report ]]; then break; fi
+    sleep 2
+  done
+  if [[ -n $report ]]; then
+    why="Oryn 崩溃过（$(basename "$(head -1 <<<"$report")")）"
+    while read -r f; do cp "$f" "$out/" || true; done <<<"$report"
+  elif [[ -z $launched ]]; then
+    exit 75
+  elif [[ -z $(app_pid) ]]; then
+    why="Oryn 已不在运行"
+  elif [[ ! -s $sample ]]; then
+    why="没有采到 Oryn 的主线程，不能证明 App 没卡住"
+  elif ! main_idle "$sample"; then
+    why="Oryn 主线程没有空闲"
+  else
+    exit 75
   fi
-  exit 75
+  echo "::error::iPhone Duo 折叠往返（${1}）：${why}，按 App 的问题判失败，不重做"
+  echo "- ❌ ${1}：${why}，不重做" >>"$summary"
+  exit 1
 }
 
 # wait_ok <秒> <命令…>：命令成功为止（等待预算 × wait_scale），等不到返回 1
@@ -220,8 +228,8 @@ mkdir -p "$data/tmp"
 rm -f "$log"
 SIMCTL_CHILD_ORYN_E2E_URL="$origin/t/$thread" SIMCTL_CHILD_ORYN_DESKTOP_EVENT_LOG="$log" \
   sim_run 300 xcrun simctl launch "$udid" "$bundle" >/dev/null || {
-    # App 起来过（写了事件日志、进程在、或留下崩溃报告）就要按 App 的状态判定，不能只当成命令失败
-    if [[ -s $log || -n $(app_pid) || -n $(crashes) ]]; then launched=yes; fi
+    # App 起来过（写了事件日志或进程在）就要按 App 的状态判定，不能只当成命令失败；崩溃报告由 tool_fail 查
+    if [[ -s $log || -n $(app_pid) ]]; then launched=yes; fi
     tool_fail launch "simctl launch 没有完成"
   }
 launched=yes
