@@ -38,6 +38,8 @@ type ctlOrbs struct {
 	startErr error
 	// stopHook 非 nil 时决定 agent.stop 的应答，可令应答晚于退出通知。
 	stopHook func() error
+	// unread 扮演 session.unread；nil 时会话里没有没读过的消息。
+	unread func(p apigen.LinkCtlSessionUnreadParams) (apigen.LinkCtlSessionUnreadResult, error)
 	// startPub 非空时 agent.start 的结果带它作 sshPublicKey（扮演 runner，M21）。
 	startPub string
 	// startHook 非 nil 时在应答 agent.start 之前调用（扮演 orbd 在应答前发出的 agent.status，M21）。
@@ -87,6 +89,18 @@ func newCtlOrbs(t *testing.T, base *stubOrbs) *ctlOrbs {
 				res.Variant = oldVariant
 			}
 			return res, nil
+		case "session.unread":
+			o.mu.Lock()
+			unread := o.unread
+			o.mu.Unlock()
+			if unread == nil {
+				return apigen.LinkCtlSessionUnreadResult{Messages: []apigen.LinkCtlUnreadMessage{}}, nil
+			}
+			var p apigen.LinkCtlSessionUnreadParams
+			if err := json.Unmarshal(params, &p); err != nil {
+				return nil, err
+			}
+			return unread(p)
 		case "agent.stop":
 			if stopHook != nil {
 				return apigen.LinkCtlAgentStopResult{}, stopHook()
