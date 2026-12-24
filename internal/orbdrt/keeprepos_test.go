@@ -907,8 +907,8 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		untouched(t)
 	})
 	t.Run("目录换成链接", func(t *testing.T) {
+		origin := keepOrigin(t) // 会往远端推，不和别的子用例共用
 		b := newCodeEnv(t, origin)
-		b.git("rm", "-q", "data")
 		b.write("data/keep.txt", "dir\n")
 		b.git("add", "data")
 		b.git("commit", "-q", "-m", "dir")
@@ -956,6 +956,7 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		testHookKeepRestore = func(string) error { return errors.New("killed") }
 		_, _ = b.restoreCode(&c, apigen.KeptRestoreModeAuto)
 		testHookKeepRestore = nil
+		require.FileExists(t, b.rt.keepJournalPath(), "确实中断在半途")
 		elsewhere := t.TempDir()
 		lock := filepath.Join(elsewhere, "main.lock")
 		writeFile(t, lock, "")
@@ -965,7 +966,8 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		require.NoError(t, os.Rename(filepath.Join(heads, "main"), filepath.Join(elsewhere, "main")))
 		require.NoError(t, os.Remove(heads))
 		require.NoError(t, os.Symlink(elsewhere, heads))
-		_ = b.rt.finishKeepRestore(t.Context(), true)
+		require.Error(t, b.rt.finishKeepRestore(t.Context(), true), "锁在外面，不删；git 拿不到锁，留着下次再做")
+		assert.FileExists(t, b.rt.keepJournalPath())
 		assert.FileExists(t, lock)
 	})
 }
