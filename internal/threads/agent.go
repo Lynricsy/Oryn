@@ -1722,6 +1722,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
+	first := t.first != nil && t.first.p != nil && t.first.p == t.pending[h.ID] && !t.first.written
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
 		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
 		p := t.pending[h.ID]
@@ -1825,7 +1826,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	}
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
-		s.beginTurnLocked(t, frame)
+		s.beginTurnLocked(t, frame, first)
 		// prompt / resume 的应答先于 agent_start 到达；乐观地进入 working，避免中间闪现 idle
 		t.live.working = true
 		t.settled = false

@@ -609,8 +609,10 @@ type thread struct {
 	turn     activeTurn
 	turnCore bool
 	// turnKnown 为真表示已经知道这个进程的 Core 发不发回合标识；turnGuess 见 runturn.go。
-	turnKnown    bool
-	turnGuess    *turnGuess
+	turnKnown bool
+	turnGuess *turnGuess
+	// firstSha 是首条消息第一次写出时的正文，等它开始执行时认出首个回合（activeTurn.first）。
+	firstSha     string
 	turnFrames   int // 收到过几帧 oryn_turn，见 refreshStateLocked
 	stopTicket   *stopTicket
 	stopTicketID string

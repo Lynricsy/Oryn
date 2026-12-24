@@ -7222,7 +7222,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ### 当前回合
 
-- `RunningTurn{id, text, verifiable}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。
+- `RunningTurn{id, text, verifiable, first?}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。`first: true` 表示已证实开启它的是线程的首条消息（它开始执行时正文对得上）、之前没有别的回合：刚建好线程的页面据此第一下就停；没有这一项时照常先说明在跑哪一条。
 - 一个回合从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话、后台任务结果都在同一个回合里；排队的后续消息开始执行时换回合。
 - 标识由 Core 发放（`oryn_turn` 帧，不转发给客户端；`get_state.orynTurn`），这时 `verifiable: true`。旧 Core 不发，控制面按同样的规则自己编一个，`verifiable: false`，丢帧、重启后重新编。
 

@@ -20957,7 +20957,10 @@ type RunnerList struct {
 type RunningTurn struct {
 	// Continues 有值表示没有回合在跑，但目标或循环的下一轮已经排好、即将自动开始；这时停止会取消它，应答的 `data.orynCancelled` 同值
 	Continues *RunningTurnContinues `json:"continues,omitempty"`
-	ID        string                `json:"id"`
+
+	// First 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了
+	First *bool  `json:"first,omitempty"`
+	ID    string `json:"id"`
 
 	// Text 开启它的那条输入的摘要（一行，至多 120 字），认不出时为空
 	Text string `json:"text"`

@@ -20527,6 +20527,8 @@ export interface components {
              * @enum {string}
              */
             continues?: "goal" | "loop";
+            /** @description 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了 */
+            first?: boolean;
         };
         UiAnswerRecord: {
             requestId: string;

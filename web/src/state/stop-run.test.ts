@@ -99,19 +99,38 @@ describe("停止针对哪一个回合", () => {
 		).toBe("A");
 	});
 
-	it("本页刚建的线程：第一次知道的回合就是第一个，马上停得住；之后重连照旧不替用户决定", () => {
-		const running = trackTurn(NEW_THREAD_TURN, turn("A"), T, true);
-		expect(stopTarget(running, T)?.id).toBe("A");
-		// 快照先到、回合后到；临时标识换成 agent 的，仍按看到的那个去核对
-		const idle = trackTurn(NEW_THREAD_TURN, undefined, T, true);
-		const guess = trackTurn(idle, turn("cp-1"), T + 100);
-		expect(stopTarget(guess, T + 100)?.id).toBe("cp-1");
-		expect(stopTarget(trackTurn(guess, turn("A"), T + 150), T + 160)?.id).toBe(
-			"cp-1",
-		);
-		expect(
-			stopTarget(trackTurn(idle, turn("B"), T + 100, true), T + 110),
-		).toBeUndefined();
+	describe("本页刚建的线程", () => {
+		const first = (id: string): RunningTurn => ({ ...turn(id), first: true });
+		it("服务端证实是首条消息的回合，第一下就停；临时标识换成 agent 的，仍按看到的那个去核对", () => {
+			const running = trackTurn(NEW_THREAD_TURN, first("A"), T, true);
+			expect(stopTarget(running, T)?.id).toBe("A");
+			const idle = trackTurn(NEW_THREAD_TURN, undefined, T, true);
+			const guess = trackTurn(idle, first("cp-1"), T + 100);
+			expect(stopTarget(guess, T + 100)?.id).toBe("cp-1");
+			const core = trackTurn(guess, turn("A"), T + 150);
+			expect(stopTarget(core, T + 160)?.id).toBe("cp-1");
+			expect(
+				stopTarget(trackTurn(core, first("A"), T + 170), T + 180)?.id,
+			).toBe("A");
+		});
+		it("首条很快结束、下一条已经开始：不论第一份快照先到还是后到，都不停下一条", () => {
+			// 快照到的时候已经是 B
+			const late = trackTurn(NEW_THREAD_TURN, turn("B"), T, true);
+			expect(stopTarget(late, T + 10)).toBeUndefined();
+			// 快照到的时候 A 刚结束，随后 B 开始
+			const between = trackTurn(NEW_THREAD_TURN, undefined, T, true);
+			expect(
+				stopTarget(trackTurn(between, turn("B"), T + 50), T + 60),
+			).toBeUndefined();
+			// 看着 A 开始、结束，再到 B：仍算 A，由控制面拒绝
+			const a = trackTurn(NEW_THREAD_TURN, first("A"), T, true);
+			const b = trackTurn(trackTurn(a, undefined, T + 40), turn("B"), T + 50);
+			expect(stopTarget(b, T + 60)?.id).toBe("A");
+		});
+		it("别处打开的页面照旧先告诉用户", () => {
+			const v = trackTurn(UNKNOWN_TURN, first("A"), T, true);
+			expect(stopTarget(v, T + 10)).toBeUndefined();
+		});
 	});
 
 	it("刚打开时不替用户决定；同一回合的摘要补上来不算换回合", () => {

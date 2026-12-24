@@ -600,3 +600,85 @@ func codeOf(t *testing.T, resp json.RawMessage) string {
 	assert.False(t, r.Success)
 	return r.Code
 }
+
+// 刚建好线程的页面第一下点停止就停，凭的是「已证实开启这个回合的是首条消息」：首条很快结束、别的回合已经开始时不能这样标，不论它是谁开的。
+func TestFirstTurnMarked(t *testing.T) {
+	const ended = `{"type":"message_end","message":{"role":%q,"content":%q,"timestamp":1}}`
+	first := func(g *stopFixture) (string, bool) {
+		run := g.snapshotTurn()
+		if run == nil {
+			return "", false
+		}
+		return run.ID, run.First != nil && *run.First
+	}
+	start := func(t *testing.T, known bool) *stopFixture {
+		f := newFixture(t, Config{})
+		out, err := f.s.Create(f.ctx, CreateParams{Prompt: "one"})
+		require.NoError(t, err)
+		th, err := f.s.get(f.ctx, out.ID)
+		require.NoError(t, err)
+		g := &stopFixture{fixture: f, th: th, a: fakeAgent(16)}
+		attach(th, g.a, apigen.AgentStatusReady)
+		if known { // 首条写出之前 Core 已经报过标识
+			th.mu.Lock()
+			f.s.syncTurnLocked(th, []byte(`{"isStreaming":false,"orynTurn":null}`))
+			th.mu.Unlock()
+		}
+		th.mu.Lock()
+		f.s.onReadyLocked(f.ctx, th)
+		th.mu.Unlock()
+		sent(g.a)
+		return g
+	}
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprintf("Core 已知=%v", known), func(t *testing.T) {
+			g := start(t, known)
+			if !known {
+				_, ok := first(g)
+				assert.True(t, ok, "临时标识就是给它编的")
+			}
+			g.coreTurn("A")
+			id, ok := first(g)
+			assert.Equal(t, "A", id)
+			assert.False(t, ok, "还没证实")
+			g.frame(ended, "user", "one")
+			_, ok = first(g)
+			assert.True(t, ok)
+		})
+		for name, next := range map[string]func(g *stopFixture){
+			"主人排的":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "user", "two") },
+			"自动续跑":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "custom", "keep going") },
+			"正文相同":   func(g *stopFixture) { g.coreTurn("B"); g.frame(ended, "user", "one") },
+			"还没看到输入": func(g *stopFixture) { g.coreTurn("B") },
+		} {
+			t.Run(fmt.Sprintf("Core 已知=%v/换成%s", known, name), func(t *testing.T) {
+				g := start(t, known)
+				g.coreTurn("A")
+				g.frame(ended, "user", "one")
+				g.coreTurn("")
+				next(g)
+				id, ok := first(g)
+				assert.Equal(t, "B", id)
+				assert.False(t, ok)
+			})
+		}
+		t.Run(fmt.Sprintf("Core 已知=%v/首条没开始执行就停了", known), func(t *testing.T) {
+			g := start(t, known)
+			g.coreTurn("A")
+			g.coreTurn("C")
+			g.frame(ended, "user", "three")
+			g.coreTurn("B")
+			g.frame(ended, "user", "one")
+			_, ok := first(g)
+			assert.False(t, ok, "中间跑过别的，正文相同也不算")
+		})
+		t.Run(fmt.Sprintf("Core 已知=%v/丢过帧", known), func(t *testing.T) {
+			g := start(t, known)
+			g.s.onFramesLost(g.ctx, g.th)
+			g.coreTurn("B")
+			g.frame(ended, "user", "one")
+			_, ok := first(g)
+			assert.False(t, ok, "中间可能换过回合，证实不了")
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -56,6 +57,8 @@ type activeTurn struct {
 	hasInput bool
 	// was 是 Core 报出标识之前控制面给这个回合编的那个：带着它的停止说的就是这个回合。
 	was string
+	// first 为真表示证实了开启它的是线程的首条消息：之前没有别的回合。
+	first bool
 }
 
 // turnGuess 是还没着落的自编标识：新进程的第一条写出时，还不知道它的 Core 发不发标识。Core 不发的，标识照用、停止要用户确认；发的，
@@ -334,7 +337,7 @@ func (s *Service) pushTurnLocked(t *thread, before *apigen.RunningTurn) {
 }
 
 func sameTurn(a, b apigen.RunningTurn) bool {
-	return a.ID == b.ID && a.Text == b.Text && a.Verifiable == b.Verifiable && deref(a.Continues) == deref(b.Continues)
+	return a.ID == b.ID && a.Text == b.Text && a.Verifiable == b.Verifiable && deref(a.Continues) == deref(b.Continues) && deref(a.First) == deref(b.First)
 }
 
 // runningTurn 是给客户端看的当前回合；没有时为 nil。
@@ -343,6 +346,9 @@ func (t *thread) runningTurn() *apigen.RunningTurn {
 		return nil
 	}
 	turn := &apigen.RunningTurn{ID: t.turn.id, Text: t.turn.text, Verifiable: t.turn.core || t.turnGuess != nil}
+	if t.turn.first {
+		turn.First = new(true)
+	}
 	if t.turn.continues != "" {
 		turn.Continues = new(apigen.RunningTurnContinues(t.turn.continues))
 	}
@@ -350,14 +356,15 @@ func (t *thread) runningTurn() *apigen.RunningTurn {
 }
 
 // openTurnLocked 用控制面自己编的标识开始一个回合：Core 不发标识，或还不知道它发不发。sha 是开启它的命令的正文。调用方持有 t.mu。
-func (s *Service) openTurnLocked(t *thread, text, sha string) {
+func (s *Service) openTurnLocked(t *thread, next activeTurn, sha string) {
 	id := s.turnPrefix + strconv.FormatUint(s.nextTurn.Add(1), 10)
 	old := t.turnGuess
 	t.turnGuess = nil
 	if !t.turnKnown {
 		t.turnGuess = &turnGuess{id: id, sha: sha}
 	}
-	s.setTurnLocked(t, activeTurn{id: id, text: text})
+	next.id = id
+	s.setTurnLocked(t, next)
 	s.releaseStopsLocked(t, old)
 }
 
@@ -435,7 +442,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		case t.turnCore: // 换不换回合由 Core 说了算
 			return false
 		case next.id == "" || in.starts && next.hasInput:
-			s.openTurnLocked(t, in.text, "")
+			s.openTurnLocked(t, activeTurn{text: in.text}, "")
 		case next.text == "":
 			next.text = in.text
 			s.setTurnLocked(t, next)
@@ -443,19 +450,21 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		t.turn.hasInput = t.turn.hasInput || in.starts
 	case "message_end":
 		// Core 换回合的 oryn_turn 紧跟在那条输入的 message_start 之后：到 message_end 才能把摘要记给新回合
-		if !t.turnCore || t.turn.id == "" || t.turn.text != "" && t.turnGuess == nil {
+		if !t.turnCore || t.turn.id == "" || t.turn.text != "" && t.turnGuess == nil && t.firstSha == "" {
 			return false
 		}
 		if in, ok := parseTurnInput(line); ok {
-			if next := t.turn; next.text == "" {
-				next.text = in.text
-				s.setTurnLocked(t, next)
+			next := t.turn
+			next.text = cmp.Or(next.text, in.text)
+			if t.firstSha != "" && next.core && next.continues == "" && slices.Contains(userTextShas(line), t.firstSha) {
+				next.first, t.firstSha = true, ""
 			}
+			s.setTurnLocked(t, next)
 			s.placeGuessLocked(t, line)
 		}
 	case "agent_start":
 		if !t.turnCore && t.turn.id == "" {
-			s.openTurnLocked(t, "", "")
+			s.openTurnLocked(t, activeTurn{}, "")
 		}
 	case "agent_end":
 		if !t.turnCore && !t.live.working {
@@ -480,6 +489,9 @@ func (s *Service) coreTurnLocked(t *thread, id string, next nextTurn) {
 			return
 		}
 		defer s.dropGuessLocked(t) // Core 的回合结束了，那条也没有对上
+	}
+	if t.turn.core && t.turn.continues == "" && id != t.turn.id {
+		t.firstSha = "" // 首条没有对上就换了回合：之后再对上的也不是首个
 	}
 	switch {
 	case id == "" && next.ID != "":
@@ -522,7 +534,7 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 	s.knowTurnsLocked(t, false)
 	switch streaming := st.IsStreaming != nil && *st.IsStreaming; {
 	case streaming && t.turn.id == "":
-		s.openTurnLocked(t, "", "")
+		s.openTurnLocked(t, activeTurn{}, "")
 	case !streaming && !t.live.working:
 		s.setTurnLocked(t, activeTurn{})
 	}
@@ -537,23 +549,28 @@ func (s *Service) loseTurnLocked(t *thread, ended bool) {
 	if ended || !t.turn.core {
 		s.setTurnLocked(t, activeTurn{})
 	}
+	t.firstSha = ""
 	s.dropGuessLocked(t)
 }
 
 // beginTurnLocked 在开启回合的命令写给 agent 时记下它的摘要：准备阶段（agent_start 之前的压缩等）也看得到在跑哪一条。
-// Core 自己发标识时等它的 oryn_turn，旧 Core 或还不知道时就编一个。调用方持有 t.mu。
-func (s *Service) beginTurnLocked(t *thread, frame []byte) {
-	if t.turn.id != "" && t.turn.continues == "" {
-		return
-	}
+// Core 自己发标识时等它的 oryn_turn，旧 Core 或还不知道时就编一个。first 为真表示它是线程的首条消息、第一次写出。调用方持有 t.mu。
+func (s *Service) beginTurnLocked(t *thread, frame []byte, first bool) {
 	var f struct {
 		Message string `json:"message"`
 	}
 	_ = json.Unmarshal(frame, &f)
+	sha := textSha(strings.TrimSpace(f.Message))
+	if first {
+		t.firstSha = sha
+	}
+	if t.turn.id != "" && t.turn.continues == "" {
+		return
+	}
 	if text := turnText(f.Message); t.turnCore {
 		t.turn.text = text
 	} else {
-		s.openTurnLocked(t, text, textSha(strings.TrimSpace(f.Message)))
+		s.openTurnLocked(t, activeTurn{text: text, first: first}, sha)
 	}
 }
 
