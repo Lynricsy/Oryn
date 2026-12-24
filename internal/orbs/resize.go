@@ -18,6 +18,16 @@ import (
 // EventPressure 表示 orb 持续紧张的资源有变化（From == To == 当前状态）。
 const EventPressure = "pressure"
 
+// EventConfigKept 表示 orb 里改过的配置有了新的留底，或没能留底的文件有变化（From == To == 当前状态）。
+const EventConfigKept = "config_kept"
+
+// ConfigKept 推送一次 orb，让客户端重新取留底清单。
+func (s *Service) ConfigKept(ctx context.Context, orbID string) {
+	if orb, err := s.Get(ctx, orbID); err == nil {
+		s.emitInfo(ctx, EventConfigKept, orb)
+	}
+}
+
 // ResizeError 是 provider 明确报告的失败：配置没有变。Resize 返回的其它错误（写库失败、等待超时等）都不能说明变没变，
 // 调用方应当重做（任务幂等）。
 type ResizeError struct {

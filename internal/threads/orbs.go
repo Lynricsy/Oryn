@@ -61,6 +61,8 @@ const (
 	// OrbEventLinkedRepos 表示 orb 的关联仓库挂载（orb_repos）有增加或状态变化（M53，与 orbs 的 linked_repos 同值）：
 	// 只需重推该 orb 上各线程的 linkedRepos。
 	OrbEventLinkedRepos = "linked_repos"
+	// OrbEventConfigKept 表示 orb 里改过的配置有了新的留底（只需推送 orb 更新，与 orbs.EventConfigKept 同值）。
+	OrbEventConfigKept = "config_kept"
 )
 
 // orbEventResync 是线程服务自己排入的事件（不来自 orbs）：按库里的当前行重读 orb 状态，走 handleOrbEvent 的同一条路径。

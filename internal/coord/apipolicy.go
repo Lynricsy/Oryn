@@ -134,6 +134,9 @@ func buildAPIPolicy() map[string]opPolicy {
 	set("threads", opDeny, deny(denyNative("create_thread")), "createThread")
 	// 对话附件可包含未清洗的原始条目，密钥命中只能由主人确认。
 	set("threads", opDeny, deny(denyClient), "exportThread")
+	// orb 里改过的配置原文可能含用户手写、Oryn 认不出的密钥：只给主人看，助手与协调者读不到，也不能替主人关提示或删除
+	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
+		"deleteThreadConfigCopy")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")

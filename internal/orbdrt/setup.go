@@ -299,6 +299,7 @@ func (r *Runtime) runSetupLocked(ctx context.Context, p apigen.LinkCtlSetupRunPa
 			if err := r.setupScripts(ctx, lg, workdir, env, p.Scripts.Setup); err != nil {
 				res.SetupError = new(err.Error())
 			}
+			r.seedLocalConfig()
 		} else {
 			lg.system(apigen.Setup, "setup already done; skipped")
 		}
@@ -796,43 +797,26 @@ func (r *Runtime) ompHomeApplied() bool {
 	return r.ompWritten > 0
 }
 
-// writeOmpHome 把 files 写进 agent 目录（见 ompAgentDir）并清理上次下发、这次已不在清单里的文件。调用方经 writeOmpConfigAt 串行化。
-// runner 的 models.yml 按实际出站地址改写后再写（见 runnerModelsContent）。上次下发的文件挡住新路径时（同名文件换成目录
-// 或反过来）先删掉它，见 clearOmpConflicts。
+// writeOmpHome 把 files 写进 agent 目录（见 ompAgentDir）并清理上次下发、这次已不在清单里的文件；orb 里改过的先留底，见
+// configkeep.go。调用方经 writeOmpConfigAt 串行化。runner 的 models.yml 按实际出站地址改写后再写（见 runnerModelsContent）。
 func (r *Runtime) writeOmpHome(files []apigen.LinkCtlOmpHomeFile) error {
-	base := r.ompAgentDir()
-	manifest := filepath.Join(r.home, ".oryn", "omp-home.manifest.json")
-	var prev []string
-	if b, err := os.ReadFile(manifest); err == nil {
-		_ = json.Unmarshal(b, &prev)
-	}
-	prev, err := clearOmpConflicts(base, prev, files)
-	if err != nil {
-		return err
-	}
+	next := make(map[string][]byte, len(files))
 	managedStencil := false
 	for _, f := range files {
-		path, err := relUnder(base, f.Path)
-		if err != nil {
+		if _, err := relUnder(r.ompAgentDir(), f.Path); err != nil {
 			return err
 		}
 		data, err := base64.StdEncoding.DecodeString(f.ContentB64)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.Path, err)
 		}
-		mode := os.FileMode(f.Mode) & os.ModePerm
-		if mode == 0 {
-			mode = 0o644
-		}
 		data = r.runnerModelsContent(f.Path, data)
-		if err := writeFileAtomic(path, data, mode); err != nil {
-			return fmt.Errorf("%s: %w", f.Path, err)
-		}
 		if f.Path == agentcfg.ModelsFile {
 			managedStencil = r.hasManagedStencil(data)
 		}
+		next[f.Path] = data
 	}
-	if err := pruneOmpHome(base, manifest, prev, files); err != nil {
+	if err := r.writeOmpFiles(next, files); err != nil {
 		return err
 	}
 	r.managedStencil = managedStencil
@@ -874,81 +858,6 @@ func (r *Runtime) applyManagedStencil(env map[string]string) {
 		delete(env, "STENCIL_SEARCH_URL")
 		delete(env, "STENCIL_SPOTLIGHT_URL")
 	}
-}
-
-// clearOmpConflicts 删除上次下发（prev）、这次已不在清单里、又挡住某个新路径的文件：它占着新文件的上级目录（文件换成
-// 目录），或它在与新文件同名的目录里（目录换成文件；删后把变空的目录逐级删到那个同名目录为止）。只动清单里记录过的
-// 路径；挡路的若是 omp 自己的文件，之后的写入照旧报错。返回 prev 里余下（没删）的路径，交给 pruneOmpHome。
-func clearOmpConflicts(base string, prev []string, files []apigen.LinkCtlOmpHomeFile) ([]string, error) {
-	cur := make(map[string]bool, len(files))
-	for _, f := range files {
-		cur[f.Path] = true
-	}
-	rest := prev[:0:0]
-	for _, p := range prev {
-		// 这次仍下发的不算挡路；否则看它是否是某个新路径的上级（文件换成目录）或在某个新路径之下（目录换成文件）
-		top, ok := "", false
-		for _, f := range files {
-			if cur[p] {
-				break
-			}
-			if strings.HasPrefix(f.Path, p+"/") {
-				ok = true
-			} else if strings.HasPrefix(p, f.Path+"/") {
-				top, ok = f.Path, true
-			}
-			if ok {
-				break
-			}
-		}
-		path, err := relUnder(base, p)
-		if !ok || err != nil {
-			rest = append(rest, p)
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("删除挡路的旧配置文件 %s: %w", p, err)
-		}
-		if top == "" {
-			continue
-		}
-		stop, err := relUnder(base, top)
-		if err != nil {
-			continue
-		}
-		// 逐级删掉变空的目录直到那个同名目录；目录非空（还有 omp 自己的文件）即停，之后的写入照旧报错
-		for d := filepath.Dir(path); strings.HasPrefix(d, stop); d = filepath.Dir(d) {
-			if os.Remove(d) != nil || d == stop {
-				break
-			}
-		}
-	}
-	return rest, nil
-}
-
-// pruneOmpHome 删除上次由 Oryn 下发（prev）、这次已不在配置中的文件（配置删除要能传播到 orb，
-// 例如移除某个扩展），再把这次的清单写进 manifest。只动清单里记录过的路径，omp 自己产生的文件不受影响。
-func pruneOmpHome(base, manifest string, prev []string, files []apigen.LinkCtlOmpHomeFile) error {
-	cur := make(map[string]bool, len(files))
-	list := make([]string, 0, len(files))
-	for _, f := range files {
-		cur[f.Path] = true
-		list = append(list, f.Path)
-	}
-	for _, p := range prev {
-		if cur[p] {
-			continue
-		}
-		path, err := relUnder(base, p)
-		if err != nil {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("删除已移除的配置文件 %s: %w", p, err)
-		}
-	}
-	b, _ := json.Marshal(list)
-	return writeFileAtomic(manifest, b, 0o600)
 }
 
 func nonEmpty(s *string) bool { return s != nil && strings.TrimSpace(*s) != "" }
