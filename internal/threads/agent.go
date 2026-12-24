@@ -27,8 +27,6 @@ import (
 // agentConn 是一条 agent 流：写方向经独立 goroutine 串行写出，避免持锁时被背压阻塞。
 // 流上第一行是 hello；命令行经 tx 编号、留到 orbd 确认为止（见 internal/agentlink）。
 type agentConn struct {
-	// gen 是这条流所在连接的代次（见 link.Gen）。
-	gen  uint64
 	st   *link.Stream
 	out  chan []byte
 	done chan struct{}
@@ -425,19 +423,26 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	}
 	t.mu.Lock()
 	if t.starting || t.stopping || t.orbID == "" {
+		t.startAgain = t.starting
 		t.mu.Unlock()
 		return
 	}
-	t.starting = true
+	t.starting, t.startAgain = true, false
 	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 	}
+	s.watchStartLocked(t)
+	linkGen := s.orbs.LinkGen(orbID)
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
 		t.starting = false
+		// 这次启动发给了已经断开的 link，新 link 就绪时的启动又因它还没收尾而让开了：补上
+		if t.startAgain && t.orbID == orbID && s.orbs.LinkGen(orbID) != linkGen {
+			s.go_(func(ctx context.Context) { s.startAgent(ctx, threadID) })
+		}
 		if t.wakeAfterStart {
 			t.wakeAfterStart = false
 			s.wakeAfterRefreshLocked(t)
@@ -594,7 +599,6 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	if res.Variant != nil {
 		t.variant = *res.Variant
 	}
-	s.settleReadyLocked(ctx, t)
 	t.mu.Unlock()
 	if res.SSHPublicKey != nil && s.runnerAgent != nil {
 		// M21：runner 线程的 SSH 公钥。每代监督器一把，幂等的 agent.start 对同一监督器返回同一把（同值刷新）——此时
@@ -789,15 +793,16 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	}
 	// 回合中途崩溃时要读续跑设置（读库），在拿线程锁之前读
 	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
-	gen := link.Gen(ctx)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.linkStaleLocked(orbID, gen) {
-		// 新连接已经报过这个线程的情况（orbd 重连时重发最近的状态），旧连接迟到的状态不再作数
-		slog.Debug("threads: 忽略旧连接迟到的 agent.status", "thread", t.id, "status", p.Status)
-		return
+	// 两条 link 的通知各自处理，旧 link 上最后几条可能排在新 link 的后面：新 link 连上时 orbd 已重报当前状态，旧的作废
+	if at := (statusLink{orbID, orbs.LinkFrom(ctx)}); at.gen != 0 {
+		if at.orb == t.statusLink.orb && at.gen < t.statusLink.gen {
+			slog.Info("threads: 忽略旧 link 上迟到的 agent 状态", "thread", t.id, "orb", orbID, "status", p.Status)
+			return
+		}
+		t.statusLink = at
 	}
-	t.linkSeen = max(t.linkSeen, gen)
 	switch p.Status {
 	case "starting":
 		if t.procReady {
@@ -809,14 +814,8 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
 	case "ready":
-		if gen != 0 && gen <= t.linkGone {
-			return // 这条连接已经断开：ready 由下一条连接的 agent 流重报
-		}
-		s.setAgentStatusLocked(t, apigen.AgentStatusReady)
 		t.statusSinceStart = true
-		t.procReady = true
-		s.clearFailedLocked(t)
-		s.onReadyLocked(ctx, t)
+		s.agentUpLocked(ctx, t)
 	case "exited":
 		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
@@ -954,31 +953,6 @@ func (s *Service) onFramesLost(ctx context.Context, t *thread) {
 	s.recompute(ctx, t)
 	t.mu.Unlock()
 	s.refreshState(t)
-}
-
-// linkStaleLocked 报告 orbID 上代次为 gen 的连接是否已被同一台 orb 的更新的连接取代：线程的状态以更新的那条为准。
-// 换了 orb（更换环境）就从头算：两台 orb 的连接互不比较。调用方持有 t.mu。
-func (t *thread) linkStaleLocked(orbID string, gen uint64) bool {
-	if gen == 0 {
-		return false
-	}
-	if t.linkOrb != orbID {
-		t.linkOrb, t.linkSeen, t.linkGone = orbID, 0, 0
-	}
-	return gen < t.linkSeen
-}
-
-// settleReadyLocked 在 agent.start 得到应答后核对就绪：agent 本来就在跑时 orbd 不会重报 ready。这个进程报过 ready、没有结束，
-// 它的流也在没断开的连接上，那它就是就绪的；线程却还记成 starting 时改过来，排队的命令随之下发。调用方持有 t.mu。
-func (s *Service) settleReadyLocked(ctx context.Context, t *thread) {
-	if t.agentStatus != apigen.AgentStatusStarting || !t.procReady || t.agent == nil || (t.agent.gen != 0 && t.agent.gen <= t.linkGone) {
-		return
-	}
-	slog.Warn("threads: agent 已就绪却记成启动中，已改正", "thread", t.id, "orb", t.orbID, "queued", len(t.queue))
-	s.setAgentStatusLocked(t, apigen.AgentStatusReady)
-	s.clearFailedLocked(t)
-	s.onReadyLocked(ctx, t)
-	s.recompute(ctx, t)
 }
 
 // onReadyLocked 在 agent 可接收命令时下发排队命令并刷新 state。调用方持有 t.mu。
@@ -1263,6 +1237,15 @@ func (s *Service) deliver(p *pendingCmd, resp json.RawMessage) {
 
 // ---- agent 流 ----
 
+// HookAgentStream 仅供测试：fn 在 link 上打开的 agent 流排队接手之前调用，可以在里面等更新的 link 先接上；nil = 不用。
+func (s *Service) HookAgentStream(fn func(link uint64)) {
+	if fn == nil {
+		s.hookAgentStream.Store(nil)
+		return
+	}
+	s.hookAgentStream.Store(&fn)
+}
+
 func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream) {
 	t, err := s.ownThread(ctx, orbID, h.ThreadID)
 	if err != nil {
@@ -1275,19 +1258,15 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		return
 	}
 
+	if fn := s.hookAgentStream.Load(); fn != nil {
+		(*fn)(orbs.LinkFrom(ctx))
+	}
 	// 换流：旧流的写循环与读循环都停下后，命令日志与已处理的帧序号才是确定的。等待期间不持 t.mu（读循环可能正要取它）。
 	t.streamGate.Lock()
-	gen := link.Gen(ctx)
-	t.mu.Lock()
-	stale := t.linkStaleLocked(orbID, gen)
-	if !stale {
-		t.linkSeen = max(t.linkSeen, gen)
-	}
-	t.mu.Unlock()
-	if stale {
-		// 旧连接上打开的流轮到处理时，新连接的流已经接上：不能拿它顶替。没读的帧由 orbd 在新流上补发
+	if gen := orbs.LinkFrom(ctx); gen != 0 && gen < s.orbs.LinkGen(orbID) {
+		// 等到这里时 orb 已经换了新的 link：这条流读不到也写不出，不能拿它顶掉新 link 上的。没收完的帧由 orbd 在新流上补发
 		t.streamGate.Unlock()
-		slog.Debug("threads: 忽略旧连接迟到的 agent 流", "thread", t.id, "orb", orbID)
+		slog.Info("threads: 忽略旧 link 上迟到的 agent 流", "thread", t.id, "orb", orbID)
 		return
 	}
 	if old := t.stream; old != nil {
@@ -1321,9 +1300,9 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	s.answersReadLocked(t, read)
 	expireForcedLocked(t, resend)
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
-	ac.gen = gen
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
+	s.watchStartLocked(t)
 	s.flushAnswersLocked(t)
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
@@ -1991,6 +1970,7 @@ func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
 	}
 	t.agentStatus = st
 	s.out().AgentStatus(t.id, st)
+	s.watchStartLocked(t)
 }
 
 // refreshStateLocked 向 agent 发 get_state 并把结果写入实时缓冲。调用方持有 t.mu。

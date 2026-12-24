@@ -10,7 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
-	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -32,6 +32,7 @@ func newLinkOrder(t *testing.T) *linkOrder {
 }
 
 func (o *linkOrder) up(gen uint64) {
+	o.f.orbs.linkGen.Store(gen)
 	o.f.s.handleOrbEvent(o.f.ctx, OrbEvent{OrbID: o.orb, Kind: OrbEventLinkUp, Link: gen})
 }
 
@@ -42,6 +43,9 @@ func (o *linkOrder) down(gen uint64) {
 // stream 在第 gen 条连接上打开 agent 流；stale 为真时断言它没有被采用。
 func (o *linkOrder) stream(gen uint64, stale bool) {
 	o.f.t.Helper()
+	if !stale {
+		o.f.orbs.linkGen.Store(gen)
+	}
 	l := newAgentLink(o.f, o.orb)
 	l.gen = gen
 	st, in, ended := l.open(o.th, "b.1", 0)
@@ -57,7 +61,7 @@ func (o *linkOrder) stream(gen uint64, stale bool) {
 func (o *linkOrder) status(gen uint64, status string) {
 	p, err := json.Marshal(apigen.LinkCtlAgentStatusParams{ThreadID: o.th.id, Status: apigen.LinkCtlAgentStatusParamsStatus(status)})
 	require.NoError(o.f.t, err)
-	o.f.s.onAgentStatus(link.WithGen(o.f.ctx, gen), o.orb, p)
+	o.f.s.onAgentStatus(orbs.WithLink(o.f.ctx, gen), o.orb, p)
 }
 
 func (o *linkOrder) send(n int) {
@@ -175,7 +179,13 @@ func TestLinkOrder(t *testing.T) {
 		o.first()
 		o.down(1)
 		o.status(1, "ready")
-		assert.Equal(t, apigen.AgentStatusStarting, o.agentStatus())
+		o.send(2)
+		o.up(2)
+		o.stream(2, false)
+		o.status(2, "ready")
+		o.send(2)
+		o.read(2, 4)
+		assert.Equal(t, []string{"m1", "m2", "m3", "m4"}, o.wrote)
 	})
 	t.Run("真的断开后，那条连接迟到的 exited 照常结算", func(t *testing.T) {
 		o := newLinkOrder(t)
@@ -201,4 +211,24 @@ func TestLinkOrder(t *testing.T) {
 		o.read(5, 2)
 		assert.Equal(t, []string{"m1", "m2"}, o.wrote)
 	})
+}
+
+func TestLinkOrderKinds(t *testing.T) {
+	for _, kind := range []string{KindWork, KindAssistant, KindSpace} {
+		t.Run(kind, func(t *testing.T) {
+			o := newLinkOrder(t)
+			o.th.mu.Lock()
+			o.th.kind = kind
+			o.th.mu.Unlock()
+			o.first()
+			o.up(2)
+			o.stream(2, false)
+			o.status(2, "ready")
+			o.down(1)
+			require.Equal(t, apigen.AgentStatusReady, o.agentStatus())
+			o.send(4)
+			o.read(2, 4)
+			assert.Equal(t, []string{"m1", "m2", "m3", "m4"}, o.wrote)
+		})
+	}
 }

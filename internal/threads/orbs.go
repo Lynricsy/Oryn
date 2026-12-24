@@ -149,7 +149,7 @@ type OrbEvent struct {
 	// Seq 是该次状态变化写入的 orb_events.id（单调）；非状态事件为当时已知的最大值。
 	// 事件在事务提交后才发出、可能乱序到达：Seq 小于已应用值的状态事件是过时的。
 	Seq int64
-	// Link 是 link_up / link_down 所指连接的代次（见 link.Gen；0 = 没有标明）。
+	// Link 是 link_up / link_down 所说的那条 link 的代号（见 Orbs.LinkGen）。
 	Link uint64
 }
 
@@ -166,6 +166,8 @@ type Orbs interface {
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
+	// LinkGen 是 orb 最近一条 link 的代号（可能已断开），越新越大；0 = 还没连上过。
+	LinkGen(orbID string) uint64
 	// FlushOmpApply 在起 agent 之前把已保存、还没下发的 omp 配置发完；没有待下发的立即返回（internal/orbs/apply.go）。
 	FlushOmpApply(ctx context.Context)
 	HandleRequest(method string, fn func(ctx context.Context, orbID string, params json.RawMessage) (any, error))

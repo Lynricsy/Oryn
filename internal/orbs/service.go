@@ -97,10 +97,10 @@ type Event struct {
 	To    string
 	Orb   db.Orb
 	Seq   int64
+	// Link：link_up / link_down 说的是哪条 link（LinkGen 的代号）。断开事件可能晚于新 link 就绪才送达。
+	Link uint64
 	// Screen：EventDesktop 时是镜像变化的那块屏（M45；空 = 不限于一块屏，例如一次上报涉及多块屏或绑定变化）。
 	Screen string
-	// Link 是 EventLinkUp / EventLinkDown 所指的那条 link 的代次（见 link.Gen）：新连接可以先于旧连接的断开被处理。
-	Link uint64
 }
 
 // Config 是生命周期参数。
@@ -461,13 +461,12 @@ func (s *Service) HookLinkDown(fn func(orbID string)) {
 	s.hookLinkDown.Store(&fn)
 }
 
-// emitLink 同 emitInfo，另带事件所指 link 的代次。
-func (s *Service) emitLink(ctx context.Context, kind string, orb db.Orb, gen uint64) {
+func (s *Service) emitLink(ctx context.Context, kind string, orb db.Orb, link uint64) {
 	seq, err := s.st.Q.MaxOrbEventID(ctx, orb.ID)
 	if err != nil {
 		slog.Warn("读取 orb 事件序号失败", "orb", orb.ID, "err", err)
 	}
-	s.emit(Event{OrbID: orb.ID, Kind: kind, From: orb.State, To: orb.State, Orb: orb, Seq: seq, Link: gen})
+	s.emit(Event{OrbID: orb.ID, Kind: kind, From: orb.State, To: orb.State, Orb: orb, Seq: seq, Link: link})
 }
 
 // Get 返回 orb。

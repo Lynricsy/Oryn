@@ -15,6 +15,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/agentlink"
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
+	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
 // agentLink 是控制面与假 orbd 之间的一条内存 link。
@@ -48,7 +49,7 @@ func (l *agentLink) open(th *thread, proc string, cmdRx uint64) (*link.Stream, <
 			return
 		}
 		defer st.Close()
-		l.f.s.onAgentStream(link.WithGen(l.f.ctx, l.gen), l.orb, st.Header, st)
+		l.f.s.onAgentStream(orbs.WithLink(l.f.ctx, l.gen), l.orb, st.Header, st)
 	}()
 	st, err := l.odd.Open(l.f.ctx, link.StreamHeader{T: link.StreamAgent, ThreadID: th.id, Proc: proc, CmdRx: cmdRx})
 	require.NoError(l.f.t, err)
