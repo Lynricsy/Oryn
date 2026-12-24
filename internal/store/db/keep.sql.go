@@ -26,6 +26,32 @@ func (q *Queries) AppendKeptFilePart(ctx context.Context, arg AppendKeptFilePart
 	return err
 }
 
+const appendKeptRepoPack = `-- name: AppendKeptRepoPack :exec
+INSERT INTO kept_repo_packs (repo_id, n, oid, blob_id)
+SELECT CAST(?1 AS TEXT), COALESCE(MAX(p.n) + 1, 0), ?2, CAST(?3 AS TEXT)
+FROM kept_repo_packs AS p WHERE p.repo_id = ?1
+`
+
+type AppendKeptRepoPackParams struct {
+	RepoID string  `json:"repoId"`
+	Oid    *string `json:"oid"`
+	BlobID string  `json:"blobId"`
+}
+
+func (q *Queries) AppendKeptRepoPack(ctx context.Context, arg AppendKeptRepoPackParams) error {
+	_, err := q.db.ExecContext(ctx, appendKeptRepoPack, arg.RepoID, arg.Oid, arg.BlobID)
+	return err
+}
+
+const clearKeptCodePending = `-- name: ClearKeptCodePending :exec
+DELETE FROM kept_code_pending WHERE orb_id = ?1
+`
+
+func (q *Queries) ClearKeptCodePending(ctx context.Context, orbID string) error {
+	_, err := q.db.ExecContext(ctx, clearKeptCodePending, orbID)
+	return err
+}
+
 const clearKeptPending = `-- name: ClearKeptPending :exec
 DELETE FROM kept_pending WHERE thread_id = ?1
 `
@@ -65,6 +91,29 @@ func (q *Queries) DeleteKeptFilePartsBefore(ctx context.Context, arg DeleteKeptF
 	return err
 }
 
+const deleteKeptRepo = `-- name: DeleteKeptRepo :exec
+DELETE FROM kept_repos WHERE id = ?1
+`
+
+func (q *Queries) DeleteKeptRepo(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, deleteKeptRepo, id)
+	return err
+}
+
+const deleteKeptRepoPack = `-- name: DeleteKeptRepoPack :exec
+DELETE FROM kept_repo_packs WHERE repo_id = ?1 AND n = ?2
+`
+
+type DeleteKeptRepoPackParams struct {
+	RepoID string `json:"repoId"`
+	N      int64  `json:"n"`
+}
+
+func (q *Queries) DeleteKeptRepoPack(ctx context.Context, arg DeleteKeptRepoPackParams) error {
+	_, err := q.db.ExecContext(ctx, deleteKeptRepoPack, arg.RepoID, arg.N)
+	return err
+}
+
 const findKeptFile = `-- name: FindKeptFile :one
 SELECT thread_id, path, size, mtime_ms, sha256, updated_at FROM kept_files WHERE sha256 = ?1 AND size = ?2 LIMIT 1
 `
@@ -97,6 +146,17 @@ func (q *Queries) GetKeptBlob(ctx context.Context, id string) (KeptBlob, error) 
 	row := q.db.QueryRowContext(ctx, getKeptBlob, id)
 	var i KeptBlob
 	err := row.Scan(&i.ID, &i.Size, &i.Sealed)
+	return i, err
+}
+
+const getKeptCodePending = `-- name: GetKeptCodePending :one
+SELECT orb_id, reason, since FROM kept_code_pending WHERE orb_id = ?1
+`
+
+func (q *Queries) GetKeptCodePending(ctx context.Context, orbID string) (KeptCodePending, error) {
+	row := q.db.QueryRowContext(ctx, getKeptCodePending, orbID)
+	var i KeptCodePending
+	err := row.Scan(&i.OrbID, &i.Reason, &i.Since)
 	return i, err
 }
 
@@ -134,6 +194,26 @@ func (q *Queries) GetKeptPending(ctx context.Context, threadID string) (KeptPend
 	return i, err
 }
 
+const getKeptRepo = `-- name: GetKeptRepo :one
+SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result FROM kept_repos WHERE id = ?1
+`
+
+func (q *Queries) GetKeptRepo(ctx context.Context, id string) (KeptRepo, error) {
+	row := q.db.QueryRowContext(ctx, getKeptRepo, id)
+	var i KeptRepo
+	err := row.Scan(
+		&i.ID,
+		&i.OrbID,
+		&i.Path,
+		&i.Tag,
+		&i.Meta,
+		&i.SavedAt,
+		&i.RestoredTo,
+		&i.Result,
+	)
+	return i, err
+}
+
 const insertKeptBlob = `-- name: InsertKeptBlob :exec
 
 INSERT INTO kept_blobs (id, size, sealed) VALUES (?1, ?2, ?3)
@@ -149,6 +229,18 @@ type InsertKeptBlobParams struct {
 func (q *Queries) InsertKeptBlob(ctx context.Context, arg InsertKeptBlobParams) error {
 	_, err := q.db.ExecContext(ctx, insertKeptBlob, arg.ID, arg.Size, arg.Sealed)
 	return err
+}
+
+const keepingCodeOff = `-- name: KeepingCodeOff :one
+SELECT EXISTS (SELECT 1 FROM threads AS t JOIN projects AS p ON p.id = t.project_id WHERE t.orb_id = ?1 AND p.keep_unpushed = 0) AS off
+`
+
+// Whether a project with a thread on this orb turned keeping off.
+func (q *Queries) KeepingCodeOff(ctx context.Context, orbID *string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, keepingCodeOff, orbID)
+	var off bool
+	err := row.Scan(&off)
+	return off, err
 }
 
 const listKeptBlobFiles = `-- name: ListKeptBlobFiles :many
@@ -285,6 +377,157 @@ func (q *Queries) ListKeptFiles(ctx context.Context, threadID string) ([]KeptFil
 	return items, nil
 }
 
+const listKeptRepoPacks = `-- name: ListKeptRepoPacks :many
+SELECT p.n, p.oid, b.id, b.size FROM kept_repo_packs AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+WHERE p.repo_id = ?1 ORDER BY p.n
+`
+
+type ListKeptRepoPacksRow struct {
+	N    int64   `json:"n"`
+	Oid  *string `json:"oid"`
+	ID   string  `json:"id"`
+	Size int64   `json:"size"`
+}
+
+func (q *Queries) ListKeptRepoPacks(ctx context.Context, repoID string) ([]ListKeptRepoPacksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listKeptRepoPacks, repoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeptRepoPacksRow{}
+	for rows.Next() {
+		var i ListKeptRepoPacksRow
+		if err := rows.Scan(
+			&i.N,
+			&i.Oid,
+			&i.ID,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeptRepos = `-- name: ListKeptRepos :many
+SELECT id, orb_id, path, tag, meta, saved_at, restored_to, result FROM kept_repos WHERE orb_id = ?1 ORDER BY path
+`
+
+// Unpushed code, one row per repository of an orb.
+func (q *Queries) ListKeptRepos(ctx context.Context, orbID string) ([]KeptRepo, error) {
+	rows, err := q.db.QueryContext(ctx, listKeptRepos, orbID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KeptRepo{}
+	for rows.Next() {
+		var i KeptRepo
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrbID,
+			&i.Path,
+			&i.Tag,
+			&i.Meta,
+			&i.SavedAt,
+			&i.RestoredTo,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectKeptRepos = `-- name: ListProjectKeptRepos :many
+SELECT r.id, CAST(COALESCE((SELECT SUM(b.size) FROM kept_repo_packs AS k JOIN kept_blobs AS b ON b.id = k.blob_id WHERE k.repo_id = r.id), 0) AS INTEGER) AS bytes
+FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id WHERE o.project_id = ?1
+`
+
+type ListProjectKeptReposRow struct {
+	ID    string `json:"id"`
+	Bytes int64  `json:"bytes"`
+}
+
+func (q *Queries) ListProjectKeptRepos(ctx context.Context, projectID *string) ([]ListProjectKeptReposRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectKeptRepos, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectKeptReposRow{}
+	for rows.Next() {
+		var i ListProjectKeptReposRow
+		if err := rows.Scan(&i.ID, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadKeptRepos = `-- name: ListThreadKeptRepos :many
+SELECT r.id, r.orb_id, r.path, r.tag, r.meta, r.saved_at, r.restored_to, r.result FROM kept_repos AS r JOIN threads AS t ON t.id = ?1
+WHERE r.orb_id = t.orb_id OR r.orb_id IN (
+    SELECT o.from_orb_id FROM swap_ops AS o JOIN swap_op_threads AS st ON st.op_id = o.id
+    WHERE st.thread_id = ?1 AND o.kind = 'renew' AND o.stage = 'done')
+ORDER BY r.saved_at DESC, r.path
+`
+
+// The code of a thread: its orb now, and the orbs it left behind with "continue in a new environment".
+func (q *Queries) ListThreadKeptRepos(ctx context.Context, threadID string) ([]KeptRepo, error) {
+	rows, err := q.db.QueryContext(ctx, listThreadKeptRepos, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []KeptRepo{}
+	for rows.Next() {
+		var i KeptRepo
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrbID,
+			&i.Path,
+			&i.Tag,
+			&i.Meta,
+			&i.SavedAt,
+			&i.RestoredTo,
+			&i.Result,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const nextKeptFilePart = `-- name: NextKeptFilePart :one
 SELECT CAST(COALESCE(MAX(n) + 1, 0) AS INTEGER) FROM kept_file_parts WHERE thread_id = ?1 AND path = ?2
 `
@@ -301,6 +544,22 @@ func (q *Queries) NextKeptFilePart(ctx context.Context, arg NextKeptFilePartPara
 	return column_1, err
 }
 
+const setKeptCodePending = `-- name: SetKeptCodePending :exec
+INSERT INTO kept_code_pending (orb_id, reason, since) VALUES (?1, ?2, ?3)
+ON CONFLICT (orb_id) DO UPDATE SET reason = excluded.reason WHERE reason <> excluded.reason
+`
+
+type SetKeptCodePendingParams struct {
+	OrbID  string `json:"orbId"`
+	Reason string `json:"reason"`
+	Since  int64  `json:"since"`
+}
+
+func (q *Queries) SetKeptCodePending(ctx context.Context, arg SetKeptCodePendingParams) error {
+	_, err := q.db.ExecContext(ctx, setKeptCodePending, arg.OrbID, arg.Reason, arg.Since)
+	return err
+}
+
 const setKeptPending = `-- name: SetKeptPending :exec
 INSERT INTO kept_pending (thread_id, reason, since) VALUES (?1, ?2, ?3)
 ON CONFLICT (thread_id) DO UPDATE SET reason = excluded.reason WHERE reason <> excluded.reason
@@ -314,6 +573,36 @@ type SetKeptPendingParams struct {
 
 func (q *Queries) SetKeptPending(ctx context.Context, arg SetKeptPendingParams) error {
 	_, err := q.db.ExecContext(ctx, setKeptPending, arg.ThreadID, arg.Reason, arg.Since)
+	return err
+}
+
+const setKeptRepoRestored = `-- name: SetKeptRepoRestored :exec
+UPDATE kept_repos SET restored_to = ?1, result = ?2 WHERE id = ?3
+`
+
+type SetKeptRepoRestoredParams struct {
+	RestoredTo *string `json:"restoredTo"`
+	Result     []byte  `json:"result"`
+	ID         string  `json:"id"`
+}
+
+func (q *Queries) SetKeptRepoRestored(ctx context.Context, arg SetKeptRepoRestoredParams) error {
+	_, err := q.db.ExecContext(ctx, setKeptRepoRestored, arg.RestoredTo, arg.Result, arg.ID)
+	return err
+}
+
+const setProjectKeepUnpushed = `-- name: SetProjectKeepUnpushed :exec
+UPDATE projects SET keep_unpushed = ?1, updated_at = ?2 WHERE id = ?3
+`
+
+type SetProjectKeepUnpushedParams struct {
+	KeepUnpushed bool   `json:"keepUnpushed"`
+	UpdatedAt    int64  `json:"updatedAt"`
+	ID           string `json:"id"`
+}
+
+func (q *Queries) SetProjectKeepUnpushed(ctx context.Context, arg SetProjectKeepUnpushedParams) error {
+	_, err := q.db.ExecContext(ctx, setProjectKeepUnpushed, arg.KeepUnpushed, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -333,6 +622,21 @@ func (q *Queries) SumKeptFiles(ctx context.Context, threadID string) (SumKeptFil
 	var i SumKeptFilesRow
 	err := row.Scan(&i.Files, &i.Bytes, &i.UpdatedAt)
 	return i, err
+}
+
+const sweepKeptRepos = `-- name: SweepKeptRepos :exec
+DELETE FROM kept_repos WHERE id IN (
+    SELECT r.id FROM kept_repos AS r JOIN orbs AS o ON o.id = r.orb_id
+    WHERE o.state = 'deleted' AND (r.restored_to IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM swap_ops AS s JOIN swap_op_threads AS st ON st.op_id = s.id JOIN threads AS t ON t.id = st.thread_id
+        WHERE s.from_orb_id = r.orb_id AND s.kind = 'renew' AND s.stage = 'done')))
+`
+
+// Rows nobody can reach any more. Code of an environment that was left behind stays until it is back in the new one,
+// even when the old environment is deleted first.
+func (q *Queries) SweepKeptRepos(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, sweepKeptRepos)
+	return err
 }
 
 const upsertKeptFile = `-- name: UpsertKeptFile :exec
@@ -358,6 +662,32 @@ func (q *Queries) UpsertKeptFile(ctx context.Context, arg UpsertKeptFileParams) 
 		arg.MtimeMs,
 		arg.Sha256,
 		arg.UpdatedAt,
+	)
+	return err
+}
+
+const upsertKeptRepo = `-- name: UpsertKeptRepo :exec
+INSERT INTO kept_repos (id, orb_id, path, tag, meta, saved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+ON CONFLICT (orb_id, path) DO UPDATE SET tag = excluded.tag, meta = excluded.meta, saved_at = excluded.saved_at, restored_to = NULL, result = NULL
+`
+
+type UpsertKeptRepoParams struct {
+	ID      string `json:"id"`
+	OrbID   string `json:"orbId"`
+	Path    string `json:"path"`
+	Tag     string `json:"tag"`
+	Meta    []byte `json:"meta"`
+	SavedAt int64  `json:"savedAt"`
+}
+
+func (q *Queries) UpsertKeptRepo(ctx context.Context, arg UpsertKeptRepoParams) error {
+	_, err := q.db.ExecContext(ctx, upsertKeptRepo,
+		arg.ID,
+		arg.OrbID,
+		arg.Path,
+		arg.Tag,
+		arg.Meta,
+		arg.SavedAt,
 	)
 	return err
 }
