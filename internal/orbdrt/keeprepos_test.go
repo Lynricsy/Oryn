@@ -584,6 +584,7 @@ func TestKeepRestoreRetryKeepsNewWork(t *testing.T) {
 		"改放回的文件":   func(b *codeEnv) { b.write("a.txt", "agent\n") },
 		"占了要放回的位置": func(b *codeEnv) { b.write("new.txt", "agent\n") },
 		"提交":       func(b *codeEnv) { b.commit("work.txt", "agent\n") },
+		"空提交":      func(b *codeEnv) { b.git("commit", "-q", "--allow-empty", "-m", "agent") },
 		"暂存新文件":    func(b *codeEnv) { b.write("work.txt", "agent\n"); b.git("add", "work.txt") },
 		"换分支再提交":   func(b *codeEnv) { b.git("checkout", "-q", "-b", "other"); b.commit("work.txt", "agent\n") },
 		"藏起来的改动":   func(b *codeEnv) { b.git("update-index", "--assume-unchanged", "b.txt"); b.write("b.txt", "agent\n") },
@@ -616,13 +617,16 @@ func TestKeepRestoreRetryKeepsNewWork(t *testing.T) {
 				assert.Equal(t, state, b.state())
 				code, out := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
 				require.Equal(t, http.StatusOK, code, string(out))
+				if name == "空提交" { // 没有丢：还在分支上，或有 ref 指着
+					assert.Contains(t, b.git("log", "--all", "--format=%s"), "agent")
+				}
 				if strings.Contains(string(out), `"choose"`) {
 					assert.Equal(t, before, files())
 					assert.Equal(t, state, b.state())
 					return
 				}
 				// 干净的新提交在别的分支上：照样放回，那些提交还在分支上
-				require.Contains(t, name, "分支")
+				require.Equal(t, "换分支再提交", name)
 				assert.Equal(t, "agent", b.git("show", "other:work.txt"))
 			})
 		}
@@ -758,7 +762,11 @@ func TestKeepReposDamaged(t *testing.T) {
 		"objects 丢失": func(g string) error { return os.RemoveAll(filepath.Join(g, "objects")) },
 		"读不了":        func(g string) error { return os.Chmod(g, 0) },
 		"当前分支为空":     func(g string) error { return os.WriteFile(filepath.Join(g, "refs/heads/main"), nil, 0o644) },
-		"另一分支为空":     func(g string) error { return os.WriteFile(filepath.Join(g, "refs/heads/side"), nil, 0o644) },
+		"当前分支丢失":     func(g string) error { return os.Remove(filepath.Join(g, "refs/heads/main")) },
+		"游离在读不出的提交": func(g string) error {
+			return os.WriteFile(filepath.Join(g, "HEAD"), []byte(strings.Repeat("ab", 20)+"\n"), 0o644)
+		},
+		"另一分支为空": func(g string) error { return os.WriteFile(filepath.Join(g, "refs/heads/side"), nil, 0o644) },
 		"提交读不出来": func(g string) error {
 			b, err := os.ReadFile(filepath.Join(g, "refs/heads/main"))
 			if err != nil {

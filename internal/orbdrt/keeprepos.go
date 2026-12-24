@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -616,9 +615,6 @@ func (r *Runtime) keepRefs(ctx context.Context, top, gitDir string, k *apigen.Or
 	res, err = r.gitLong(ctx, top, nil, nil, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)", "refs/heads", "refs/tags")
 	if err != nil {
 		return err
-	}
-	if strings.Contains(res.stderr, "ignoring broken ref") { // 只有警告：少列一个分支，等于把它从留存里删掉
-		return fmt.Errorf("some branches or tags cannot be read: %s", strings.TrimSpace(res.stderr))
 	}
 	for line := range strings.Lines(string(res.out)) {
 		f := strings.Split(strings.TrimSuffix(line, "\n"), "\x00")
