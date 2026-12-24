@@ -2004,7 +2004,7 @@ orbd 对每个线程依次：
 |---|---|---|
 |`GET /workspace/export?thread=<id>…`|— → `200 application/x-tar`（流式），头 `X-Oryn-Archive-Bytes`，trailer `X-Oryn-Archive-Error`|先暂停 orbd 以外的进程，再扫描一遍。有不能完整保存的内容 → 409 `workspace_incomplete`，体为 `WorkspaceArchiveReport`，不开流。线程没有会话目录 → 400 `session_missing`；另一个导出 / 导入在途 → 409 `busy`。打包时逐个文件核对大小与时间，有变化或读不了就结束流并把原因放进 trailer（base64 的 `fsarchive.Failure`）；这样的流没有 `manifest.json`|
 |`POST /workspace/export/check`|— → `200 WorkspaceArchiveReport`|重新扫描，与上次导出开始时逐项比较（类型、权限、属主、大小、修改时间、状态变更时间、inode，以及增减），有变化即报 `changed`|
-|`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
+|`PUT /workspace/import?version=<n>`|tar → `200 WorkspaceImportResult{files, bytes, setupInputsChanged, conflicts?, missingBlobs?}`|版本 2 就地写入，全部写完后把每一项从盘上读回来与归档核对（内容、类型、权限、属主、时间、链接目标），有一项不同即失败。目标是为这次恢复新建的，失败由调用方整台删掉。版本 1（缺省）按旧格式导入，见下|
 
 - **完整性声明**：`WorkspaceArchiveReport{version, issues[], issueCount, bytes}` 与 manifest 的 `version`、`issues` 由 orbd 写出。控制面只有看到自己认识的 `version`、且 `issues` 明确给出并为空，才认为完整；字段缺失、为 `null`、版本不认识一律按不完整处理（`orbs.ReadReport`、`fsarchive.Complete`）。
 - **问题**（`WorkspaceArchiveIssue{path, reason}`，至多列 20 条，`issueCount` 是总数）：`unreadable`、`changed`、`unsupported_type`（设备节点等）、`docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（分不清哪些系统文件是用户的）、`profile_unsaved`（绑定的浏览器 Profile 有没保存回控制面的改动）。
@@ -2021,6 +2021,8 @@ orbd 对每个线程依次：
 tar 布局（版本 2）：`home/**`、`system/<绝对路径>`、最后一个条目 `manifest.json`（`WorkspaceArchiveManifest{version: 2, home, threads[], linked[], skipped[], files, bytes, digest, issues: []}`）。
 
 导入：先删掉目标上归档没有的 `$HOME` 条目（排除项、`skipped` 与镜像自带的除外），再写入。系统文件只在目标处没有、相同、或仍是来源镜像的原版时放回；镜像版本不同而两边都变了的保留镜像的，用户的一份放进 `~/.oryn/restored-system/`，计入 `conflicts` 并推 notice。`$HOME` 路径不同时（process 驱动）改写 git 工作树互指的绝对路径。`setupInputsChanged` 同前：导入前后 setup 输入文件摘要不同，控制面据此推 notice，不重跑 setup。
+
+会话图片：orbd 在导入之后（两种版本都做）找出各线程会话文件引用了、`~/.omp/agent/blobs` 里却没有的附件，按线程放进 `missingBlobs`。控制面在 resume 与 agent 启动之前用自己的副本经 `PUT /fs/file` 补回（版本 1 的归档不带这个目录），补不回的只在对应线程推 notice。
 
 **版本 1（M39 的旧格式，只导入不再写出）**：`repo/**`（工作区根的 `.git` 与未被忽略的文件）、`linked/<挂载名>/**`、`threads/<id>/**`、`backup/**`、`manifest.json`。整包先收进 `~/.oryn/tmp/wsimport-*`，校验通过后才动目标。`..`、绝对路径、经过符号链接写入、布局之外的条目 → 400 `invalid_request`。
 

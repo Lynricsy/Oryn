@@ -12606,6 +12606,10 @@ export interface components {
              * @description 因目标镜像的同一位置已经换过版本、没有放回原处而存到 `~/.oryn/restored-system/` 的系统文件数
              */
             conflicts?: number;
+            /** @description 线程 id → 它的会话文件引用了、导入后 orb 上却没有的图片等附件（`~/.omp/agent/blobs/<sha256>`）；没有缺的线程不出现 */
+            missingBlobs?: {
+                [key: string]: string[];
+            };
         };
         /** @description `wsa_<ulid>`（M39 工作区归档） */
         WorkspaceArchiveId: string;

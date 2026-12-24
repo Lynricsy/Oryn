@@ -711,6 +711,35 @@ func TestKeepWarm(t *testing.T) {
 	assert.Equal(t, []string{cold.id}, started(), "只启动没起的 agent，已就绪的不重启")
 }
 
+// agent 接上了流、还没上报就绪就被换代停掉：线程仍是 provisioning，KeepWarm 照样启动下一代，不会一直停着。
+func TestKeepWarmAfterStopBeforeReady(t *testing.T) {
+	f := newFixture(t, Config{})
+	o := newCtlOrbs(t, f.orbs)
+	f.s.orbs = o
+	f.s.SetCoordinator(newFakeCoord())
+	o.features["coordinator"] = true
+	th := f.coordThread(f.orb("ready"), KindAssistant, StateProvisioning)
+	th.mu.Lock()
+	th.agent, th.agentStatus = fakeAgent(16), apigen.AgentStatusStarting // 不用 attach：它算就绪过
+	th.mu.Unlock()
+	calls := func(method string) int {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		n := 0
+		for _, c := range o.calls {
+			if c.method == method {
+				n++
+			}
+		}
+		return n
+	}
+	f.s.RefreshAgent(f.ctx, th.id)
+	require.Eventually(t, func() bool { return calls("agent.stop") == 1 && f.s.AgentCold(f.ctx, th.id) }, 5*time.Second, 5*time.Millisecond)
+	require.NoError(t, f.s.KeepWarm(f.ctx, th.id))
+	require.Eventually(t, func() bool { return calls("agent.start") == 1 }, 5*time.Second, 5*time.Millisecond, "停掉之后没有再启动")
+	f.s.Close()
+}
+
 // RefreshAgent：正忙时等 session_settled 再停；停下后的 exited 不算重启耗尽。
 func TestRefreshAgentStopsAfterSettled(t *testing.T) {
 	f := newFixture(t, Config{})
