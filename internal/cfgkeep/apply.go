@@ -36,6 +36,7 @@ const (
 	applyLayer     = "not_supported"
 	applyYAML      = "invalid_yaml"
 	skippedSecrets = "secret"
+	skippedChanged = "changed"
 )
 
 var (
@@ -51,7 +52,7 @@ var (
 	ErrBadChoice = errors.New("cfgkeep: invalid selection")
 )
 
-// plan 是一次应用的全部依据；预览与应用各算一遍，revision 相同才写。
+// plan 是一次应用或撤回的全部依据；预览与写入各算一遍，revision 相同才写。
 type plan struct {
 	home      *agentcfg.Home
 	projectID string
@@ -60,9 +61,13 @@ type plan struct {
 	curSHA    string // 空 = 目标里没有这个文件
 	mode      fs.FileMode
 	out       apigen.ConfigApplyPreview
-	extras    []agentcfg.BatchFile
-	build     func(accept map[int]bool) ([]byte, error)
-	m         *masker
+	// extras 是应用时一起放进去的文件；撤回时要删掉的在 gone（路径 → 现在的哈希）。
+	extras []agentcfg.BatchFile
+	gone   map[string]string
+	undo   bool
+	// build 给出采用 accept 之后的内容；nil 表示删掉文件。
+	build func(accept map[int]bool) ([]byte, error)
+	m     *masker
 }
 
 // Preview 列出应用到 target 会改哪些地方。
@@ -81,23 +86,7 @@ func (s *Service) Apply(ctx context.Context, th db.Thread, id string, req apigen
 	if err != nil {
 		return done, "", err
 	}
-	if p.out.Revision != req.Revision {
-		return done, "", ErrChanged
-	}
-	accept := map[int]bool{}
-	for _, i := range req.Accept {
-		if i < 0 || i >= len(p.out.Changes) {
-			return done, "", ErrBadChoice
-		}
-		if p.out.Changes[i].Secret {
-			return done, "", ErrHasSecret
-		}
-		accept[i] = true
-	}
-	if len(accept) == 0 {
-		return done, "", ErrBadChoice
-	}
-	content, err := p.build(accept)
+	content, err := p.choose(req.Revision, req.Accept)
 	if err != nil {
 		return done, "", err
 	}
@@ -108,7 +97,7 @@ func (s *Service) Apply(ctx context.Context, th db.Thread, id string, req apigen
 	}
 	files := append([]agentcfg.BatchFile{{Path: p.path, Content: content, Mode: p.mode}}, p.extras...)
 	batch := agentcfg.Batch{Files: files, Expect: map[string]string{p.path: p.curSHA}}
-	undo := []undoFile{{Path: p.path, Mode: p.mode, After: sha(content)}}
+	undo := []undoFile{{Path: p.path, Mode: p.mode, After: sha(content), Content: content}}
 	if p.curSHA != "" {
 		undo[0].Before = &p.cur
 	}
@@ -145,80 +134,174 @@ func (s *Service) Apply(ctx context.Context, th db.Thread, id string, req apigen
 	return done, p.projectID, nil
 }
 
-func undoAAD(id string) string { return "config_apply/" + id + "/undo" }
-
-// undoFile 是应用写过的一个文件：Before 为 nil 表示应用时新建的。
-type undoFile struct {
-	Path   string      `json:"path"`
-	Before *[]byte     `json:"before,omitempty"`
-	Mode   fs.FileMode `json:"mode,omitempty"`
-	After  string      `json:"after"`
+// choose 核对预览之后没有变化、选择有效，返回采用之后的内容。
+func (p *plan) choose(revision string, list []int) ([]byte, error) {
+	if p.out.Revision != revision {
+		return nil, ErrChanged
+	}
+	accept := map[int]bool{}
+	for _, i := range list {
+		if i < 0 || i >= len(p.out.Changes) {
+			return nil, ErrBadChoice
+		}
+		if p.out.Changes[i].Secret {
+			return nil, ErrHasSecret
+		}
+		accept[i] = true
+	}
+	if len(accept) == 0 {
+		return nil, ErrBadChoice
+	}
+	return p.build(accept)
 }
 
-// Undo 撤回一次应用，返回改动的是哪个项目（空 = 全局）。
-func (s *Service) Undo(ctx context.Context, threadID, copyID, applyID string) (string, error) {
-	row, err := s.st.Reader().GetThreadConfigApply(ctx, db.GetThreadConfigApplyParams{ThreadID: threadID, CopyID: copyID, ID: applyID})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
+func undoAAD(id string) string { return "config_apply/" + id + "/undo" }
+
+// undoFile 是应用写过的一个文件，第一个是留底对应的那个：Before 为 nil 表示应用时新建的；Content 是应用后的内容，只有第一个带着，
+// 之后别处又改过时拿它当共同祖先。
+type undoFile struct {
+	Path    string      `json:"path"`
+	Before  *[]byte     `json:"before,omitempty"`
+	Mode    fs.FileMode `json:"mode,omitempty"`
+	After   string      `json:"after"`
+	Content []byte      `json:"content,omitempty"`
+}
+
+// PreviewUndo 列出撤回会改哪些地方。
+func (s *Service) PreviewUndo(ctx context.Context, threadID, copyID, applyID string) (apigen.ConfigApplyPreview, error) {
+	p, _, err := s.undoPlan(ctx, threadID, copyID, applyID)
+	if err != nil {
+		return apigen.ConfigApplyPreview{}, err
 	}
+	return p.out, nil
+}
+
+// Undo 撤回一次应用，返回改动的是哪个项目（空 = 全局）。req 为 nil 时整个撤回，应用之后又有人改过则不动、返回 ErrChangedSince；
+// 否则只恢复选中的几处。
+func (s *Service) Undo(ctx context.Context, threadID, copyID, applyID string, req *apigen.ConfigUndoRequest) (string, error) {
+	p, file, err := s.undoPlan(ctx, threadID, copyID, applyID)
 	if err != nil {
 		return "", err
 	}
-	raw, err := s.cfg.Box.Open(undoAAD(applyID), row.UndoEnc)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrCopyUnreadable, err)
-	}
-	var files []undoFile
-	if err := json.Unmarshal(raw, &files); err != nil {
-		return "", err
-	}
-	home, projectID := s.cfg.Global, ""
-	if row.ProjectID != nil {
-		projectID = *row.ProjectID
-		if home, err = s.cfg.Projects.For(projectID); err != nil {
+	batch := agentcfg.Batch{Expect: p.gone}
+	var content []byte
+	switch {
+	case req != nil:
+		if content, err = p.choose(req.Revision, req.Accept); err != nil {
 			return "", err
 		}
-	}
-	batch := agentcfg.Batch{Expect: map[string]string{}}
-	for _, f := range files {
-		batch.Expect[f.Path] = f.After
-		if f.Before == nil {
-			batch.Delete = append(batch.Delete, f.Path)
-		} else {
-			batch.Files = append(batch.Files, agentcfg.BatchFile{Path: f.Path, Content: *f.Before, Mode: f.Mode})
+	case p.curSHA == file.After && len(p.out.Skipped) == 0:
+		if file.Before != nil {
+			content = *file.Before
 		}
-	}
-	_, err = home.Apply(ctx, batch, nil)
-	if errors.Is(err, agentcfg.ErrModified) {
+	case p.out.Unavailable == nil && len(p.out.Changes)+len(p.gone)+len(p.out.Skipped) == 0:
 		// 已经是应用前的样子：主人自己改回去了，或上次撤回写完文件、删记录之前重启了
-		back, rerr := reverted(home, files)
-		if rerr != nil {
-			return "", rerr
+		return p.projectID, s.st.Q.DeleteConfigApply(ctx, applyID)
+	default:
+		return "", ErrChangedSince
+	}
+	batch.Expect[p.path] = p.curSHA
+	for rel := range p.gone {
+		if rel != p.path {
+			batch.Delete = append(batch.Delete, rel)
 		}
-		if !back {
+	}
+	if content == nil {
+		batch.Delete = append(batch.Delete, p.path)
+	} else {
+		batch.Files = []agentcfg.BatchFile{{Path: p.path, Content: content, Mode: p.mode}}
+	}
+	if _, err := p.home.Apply(ctx, batch, nil); errors.Is(err, agentcfg.ErrModified) {
+		if req == nil {
 			return "", ErrChangedSince
 		}
+		return "", ErrChanged
 	} else if err != nil {
 		return "", err
 	}
-	return projectID, s.st.Q.DeleteConfigApply(context.WithoutCancel(ctx), applyID)
+	return p.projectID, s.st.Q.DeleteConfigApply(context.WithoutCancel(ctx), applyID)
 }
 
-func reverted(home *agentcfg.Home, files []undoFile) (bool, error) {
-	for _, f := range files {
-		_, now, err := read(home, f.Path)
+func (s *Service) undoPlan(ctx context.Context, threadID, copyID, applyID string) (*plan, undoFile, error) {
+	row, err := s.st.Reader().GetThreadConfigApply(ctx, db.GetThreadConfigApplyParams{ThreadID: threadID, CopyID: copyID, ID: applyID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, undoFile{}, ErrNotFound
+	}
+	if err != nil {
+		return nil, undoFile{}, err
+	}
+	raw, err := s.cfg.Box.Open(undoAAD(applyID), row.UndoEnc)
+	if err != nil {
+		return nil, undoFile{}, fmt.Errorf("%w: %w", ErrCopyUnreadable, err)
+	}
+	var files []undoFile
+	if err := json.Unmarshal(raw, &files); err != nil {
+		return nil, undoFile{}, err
+	}
+	f := files[0]
+	p, err := s.newPlan(ctx, row.ProjectID)
+	if err != nil {
+		return nil, f, err
+	}
+	p.undo, p.path, p.gone = true, f.Path, map[string]string{}
+	h := sha256.New()
+	fmt.Fprintf(h, "undo\x00%s", applyID)
+	for _, x := range files[1:] {
+		_, now, err := read(p.home, x.Path)
 		if err != nil {
-			return false, err
+			return nil, f, err
 		}
-		want := ""
-		if f.Before != nil {
-			want = sha(*f.Before)
-		}
-		if now.SHA256 != want {
-			return false, nil
+		fmt.Fprintf(h, "\x00%s", now.SHA256)
+		switch now.SHA256 {
+		case "":
+		case x.After:
+			p.gone[x.Path] = now.SHA256
+			p.out.Extras = append(p.out.Extras, x.Path)
+		default:
+			p.out.Skipped = append(p.out.Skipped, apigen.ConfigApplySkipped{Path: x.Path, Reason: skippedChanged})
 		}
 	}
-	return true, nil
+	cur, now, err := read(p.home, f.Path)
+	if err != nil {
+		return nil, f, err
+	}
+	fmt.Fprintf(h, "\x00%s", now.SHA256)
+	p.cur, p.curSHA, p.out.Revision = cur, now.SHA256, hex.EncodeToString(h.Sum(nil))
+	// 权限只在重新建出这个文件时才用得上应用前的
+	if p.mode = now.Mode; p.curSHA == "" {
+		p.mode = f.Mode
+	}
+	var before []byte
+	if f.Before != nil {
+		before = *f.Before
+	}
+	if why := hidden(cur); why != "" {
+		p.refuse(why)
+		return p, f, nil
+	}
+	if p.m, err = s.masker(ctx); err != nil {
+		return nil, f, err
+	}
+	switch {
+	case f.Before == nil && p.curSHA == "", f.Before != nil && p.curSHA == sha(before):
+	case f.Before == nil:
+		p.out.Mode = apigen.ConfigApplyDelete
+		p.add(0, string(cur), "", p.curSHA != f.After)
+		p.build = func(map[int]bool) ([]byte, error) { return nil, nil }
+	case p.curSHA == "":
+		p.out.Mode = apigen.ConfigApplyCreate
+		p.add(0, "", string(before), true)
+		p.build = func(map[int]bool) ([]byte, error) { return before, nil }
+	case f.Path == configFile:
+		if err := p.byKey(f.Content, before); errors.Is(err, agentcfg.ErrNotMapping) {
+			p.refuse(applyYAML)
+		} else if err != nil {
+			return nil, f, err
+		}
+	default:
+		p.byLine(string(f.Content), string(before), false)
+	}
+	return p, f, nil
 }
 
 func (s *Service) applied(ctx context.Context, threadID string) (map[string][]apigen.ConfigApplied, error) {
@@ -237,24 +320,50 @@ func (s *Service) applied(ctx context.Context, threadID string) (map[string][]ap
 	return out, nil
 }
 
-func (s *Service) plan(ctx context.Context, th db.Thread, id string, target apigen.ConfigApplyTarget) (*plan, error) {
-	p := &plan{out: apigen.ConfigApplyPreview{
+// newPlan 选定目标层，并查出会影响到的范围。
+func (s *Service) newPlan(ctx context.Context, projectID *string) (*plan, error) {
+	p := &plan{home: s.cfg.Global, out: apigen.ConfigApplyPreview{
 		Changes: []apigen.ConfigApplyChange{}, Extras: []string{}, Skipped: []apigen.ConfigApplySkipped{}, Mode: apigen.ConfigApplyLines,
+		Reach: apigen.ConfigApplyReach{Projects: []string{}},
 	}}
-	switch target {
-	case apigen.ConfigApplyGlobal:
-		p.home = s.cfg.Global
-	case apigen.ConfigApplyProject:
-		if th.ProjectID == nil {
-			return nil, ErrNoProject
-		}
-		p.projectID = *th.ProjectID
-		var err error
+	projects, err := s.st.Reader().ListProjects(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if projectID != nil {
+		p.projectID = *projectID
 		if p.home, err = s.cfg.Projects.For(p.projectID); err != nil {
 			return nil, err
 		}
-	default:
+	}
+	for _, prj := range projects {
+		if p.projectID == "" || prj.ID == p.projectID {
+			p.out.Reach.Projects = append(p.out.Reach.Projects, prj.Name)
+		}
+	}
+	p.out.Reach.Running, p.out.Reach.Later, err = s.cfg.Reach(ctx, p.projectID)
+	return p, err
+}
+
+// refuse 记下整份不能应用（撤回）的原因。
+func (p *plan) refuse(why string) {
+	p.out.Unavailable = &why
+	p.build = func(map[int]bool) ([]byte, error) { return nil, ErrBadChoice }
+}
+
+func (s *Service) plan(ctx context.Context, th db.Thread, id string, target apigen.ConfigApplyTarget) (*plan, error) {
+	if !target.Valid() {
 		return nil, ErrBadChoice
+	}
+	var projectID *string
+	if target == apigen.ConfigApplyProject {
+		if projectID = th.ProjectID; projectID == nil {
+			return nil, ErrNoProject
+		}
+	}
+	p, err := s.newPlan(ctx, projectID)
+	if err != nil {
+		return nil, err
 	}
 	row, content, used, err := s.open(ctx, th.ID, id)
 	if err != nil {
@@ -262,8 +371,7 @@ func (s *Service) plan(ctx context.Context, th db.Thread, id string, target apig
 	}
 	p.path = row.Path
 	refuse := func(why string) (*plan, error) {
-		p.out.Unavailable = &why
-		p.build = func(map[int]bool) ([]byte, error) { return nil, ErrBadChoice }
+		p.refuse(why)
 		return p, nil
 	}
 	if agentcfg.Enforced(p.path) {
@@ -322,8 +430,9 @@ func (s *Service) plan(ctx context.Context, th db.Thread, id string, target apig
 	return p, nil
 }
 
-// add 记下一处可选的改动；line 为 0 时不带行号，cur / mine 为空串表示那一边没有。
-func (p *plan) add(line int, cur, mine string, conflict bool) {
+// add 记下一处可选的改动；line 为 0 时不带行号，cur / next 为空串表示那一边没有。含密钥的不能带到别处；留底里本来就是遮挡占位符的
+// 同样不能，写进设置就把真的值盖掉了。撤回是放回原处，不受此限。
+func (p *plan) add(line int, cur, next string, conflict bool) {
 	c := apigen.ConfigApplyChange{Conflict: conflict}
 	if line > 0 {
 		c.Line = &line
@@ -332,9 +441,9 @@ func (p *plan) add(line int, cur, mine string, conflict bool) {
 		text, _ := p.m.mask(cur)
 		c.Current = &text
 	}
-	if mine != "" {
-		text, n := p.m.mask(mine)
-		c.Orb, c.Secret = &text, n > 0
+	if next != "" {
+		text, n := p.m.mask(next)
+		c.Next, c.Secret = &text, !p.undo && (n > 0 || strings.Contains(next, "[REDACTED"))
 	}
 	p.out.Changes = append(p.out.Changes, c)
 }
@@ -381,7 +490,8 @@ func (p *plan) byKey(used, mine []byte) error {
 	if err != nil {
 		return err
 	}
-	if p.projectID != "" {
+	overlay := p.projectID != "" && !p.undo
+	if overlay {
 		// 与当时的版本比：项目里没有这个键时，上面的比较看不到「orb 里删掉了」
 		orb, err := agentcfg.KeyChanges(used, used, mine)
 		if err != nil {
@@ -395,7 +505,7 @@ func (p *plan) byKey(used, mine []byte) error {
 	}
 	var list []agentcfg.KeyChange
 	for _, c := range all {
-		if p.projectID != "" {
+		if overlay {
 			if c.Mine == "" {
 				continue
 			}
@@ -504,7 +614,7 @@ func (s *Service) addExtras(ctx context.Context, p *plan, threadID string) error
 		}
 		why := hidden(content)
 		if why == "" {
-			if _, n := p.m.mask(string(content)); n > 0 {
+			if _, n := p.m.mask(string(content)); n > 0 || bytes.Contains(content, []byte("[REDACTED")) {
 				why = skippedSecrets
 			}
 		}

@@ -314,6 +314,20 @@ func (s *Service) applyLayerLocked(ctx context.Context, a *ompApplier, projectID
 	return rep, nil
 }
 
+// ConfigReach 报告改动一层 omp 配置（projectID 空 = 全局）会影响多少环境：now 是立即下发到的，later 是下次启动时更新的。
+func (s *Service) ConfigReach(ctx context.Context, projectID string) (now, later int, err error) {
+	targets, err := s.applyTargets(ctx, projectID)
+	if err != nil {
+		return 0, 0, err
+	}
+	var layer *string
+	if projectID != "" {
+		layer = &projectID
+	}
+	all, err := s.st.Reader().CountConfigOrbs(ctx, layer)
+	return len(targets), max(0, int(all)-len(targets)), err
+}
+
 // applyTargets 返回这一层要下发的 orb：ready、有带 omphome-apply 特性的活动 link（含在线的 runner，M21）；项目层只取
 // 该项目的 orb——runner 的常驻 orb 不属于任何项目，只收全局层。
 func (s *Service) applyTargets(ctx context.Context, projectID string) ([]db.Orb, error) {

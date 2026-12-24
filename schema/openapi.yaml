@@ -2479,11 +2479,40 @@ paths:
         in: path
         required: true
         schema: { type: string }
+    get:
+      tags: [threads]
+      operationId: previewUndoThreadConfigCopyApply
+      summary: 撤回会改哪些地方
+      description: |
+        以应用后的内容为共同祖先，逐处列出现在的内容与应用前的内容；应用之后又改过的地方标 `conflict`。
+        `extras` 是会一起删掉的、应用时带进去的文件；其中又改过的留着，列在 `skipped`（`changed`）。
+      responses:
+        '200':
+          description: 差异
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigApplyPreview' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      tags: [threads]
+      operationId: undoThreadConfigCopyApplyPartly
+      summary: 只撤回选中的几处
+      description: 只恢复 `accept` 列出的几处，其余保持现在的内容，之后撤回记录即删除。预览之后又变过 → 409 `config_changed`，什么都不改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigUndoRequest' }
+      responses:
+        '204': { description: 已撤回选中的几处 }
+        default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [threads]
       operationId: undoThreadConfigCopyApply
-      summary: 撤回一次应用
-      description: 把写过的文件恢复成应用前的内容，应用时新建的文件删掉。之后又有人改过其中任何一个 → 409 `config_changed_since`，什么都不改。
+      summary: 整个撤回一次应用
+      description: |
+        把写过的文件恢复成应用前的内容，应用时新建的文件删掉，撤回记录随之删除。之后又有人改过其中任何一个 → 409
+        `config_changed_since`，什么都不改；客户端取差异让主人选。
       responses:
         '204': { description: 已撤回 }
         default: { $ref: '#/components/responses/Error' }
@@ -28683,14 +28712,15 @@ components:
         createdAt: { type: integer, format: int64 }
     ConfigApplyPreview:
       type: object
-      required: [mode, changes, extras, skipped, deletions, revision]
+      required: [mode, changes, extras, skipped, deletions, revision, reach]
       properties:
         mode:
           type: string
           description: |
-            `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
-          enum: [lines, keys, append, create]
-          x-enum-varnames: [ConfigApplyLines, ConfigApplyKeys, ConfigApplyAppend, ConfigApplyCreate]
+            `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+            `delete` = 撤回时删掉应用时新建的文件
+          enum: [lines, keys, append, create, delete]
+          x-enum-varnames: [ConfigApplyLines, ConfigApplyKeys, ConfigApplyAppend, ConfigApplyCreate, ConfigApplyDelete]
         changes:
           type: array
           description: 可以选的改动；为空且没有 `unavailable` 时，目标里已经是这样
@@ -28707,6 +28737,7 @@ components:
           type: integer
           description: orb 里删掉、但项目配置表达不了的处数（项目层只能覆盖或追加，不能去掉全局的内容）
         revision: { type: string, description: 应用时原样带回；目标变过就对不上 }
+        reach: { $ref: '#/components/schemas/ConfigApplyReach' }
         unavailable:
           type: string
           description: "整份不能应用的原因：`service_config`（模型与 MCP 服务的地址和凭据只在设置里改）、`not_supported`（这一层不收这个文件）、`binary`、`too_large`、`invalid_yaml`；客户端应容忍未知值"
@@ -28716,15 +28747,33 @@ components:
       properties:
         line: { type: integer, description: 在目标文件里从第几行起（`lines`） }
         current: { type: string, description: 目标里现在的内容（已打码）；没有时缺省 }
-        orb: { type: string, description: orb 里的内容（已打码）；orb 里删掉了时缺省 }
+        next: { type: string, description: 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省 }
         conflict: { type: boolean, description: 目标里的这一处也改过，或无法判断谁改的 }
-        secret: { type: boolean, description: 含密钥或疑似密钥，不能选 }
+        secret: { type: boolean, description: 含密钥、疑似密钥或遮挡用的占位符，不能选 }
     ConfigApplySkipped:
       type: object
       required: [path, reason]
       properties:
         path: { type: string }
-        reason: { type: string, description: "`secret`、`binary`、`too_large`" }
+        reason: { type: string, description: "`secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着" }
+    ConfigApplyReach:
+      type: object
+      description: 写入后影响到的范围
+      required: [projects, running, later]
+      properties:
+        projects: { type: array, description: 受影响的项目名；全局时是全部项目, items: { type: string } }
+        running: { type: integer, description: 正在运行、几秒内就会更新的环境数 }
+        later: { type: integer, description: 休眠等其它环境数，下次启动时更新 }
+    ConfigUndoRequest:
+      type: object
+      required: [revision, accept]
+      properties:
+        revision: { type: string }
+        accept:
+          type: array
+          minItems: 1
+          description: 要恢复的改动，`changes` 里的下标
+          items: { type: integer }
     ConfigApplyRequest:
       type: object
       required: [target, revision, accept]
@@ -28734,7 +28783,7 @@ components:
         accept:
           type: array
           minItems: 1
-          description: 采用 orb 那一份的改动，`changes` 里的下标
+          description: 要采用的改动，`changes` 里的下标
           items: { type: integer }
     ConfigUnsaved:
       type: object

@@ -51,3 +51,9 @@ WHERE t.thread_id = @thread_id AND a.copy_id = @copy_id AND a.id = @id;
 SELECT a.id, a.copy_id, a.project_id, p.name AS project_name, a.created_at
 FROM config_applies a JOIN config_copy_threads t ON t.copy_id = a.copy_id LEFT JOIN projects p ON p.id = a.project_id
 WHERE t.thread_id = @thread_id ORDER BY a.created_at DESC, a.id DESC;
+
+-- Orbs that receive the omp config of a layer (project_id NULL = global) now or at their next wake.
+-- name: CountConfigOrbs :one
+SELECT count(*) FROM orbs
+WHERE sandbox_network IS NULL AND box = 0 AND state NOT IN ('deleting', 'deleted', 'failed')
+  AND (CAST(sqlc.narg(project_id) AS TEXT) IS NULL OR project_id = sqlc.narg(project_id));

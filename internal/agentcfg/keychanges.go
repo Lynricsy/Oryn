@@ -24,9 +24,9 @@ type KeyChange struct {
 	mine     *yaml.Node
 }
 
-// KeyChanges 逐键比较：映射一路展开，标量与列表整个算一个值。两边已经一样的不列。
+// KeyChanges 逐键比较：映射一路展开，标量与列表整个算一个值。两边已经一样的不列。次序固定：先按 mine 的，再是 mine 删掉的。
 func KeyChanges(base, cur, mine []byte) ([]KeyChange, error) {
-	b, _, err := leaves(base)
+	b, was, err := leaves(base)
 	if err != nil {
 		return nil, err
 	}
@@ -38,15 +38,15 @@ func KeyChanges(base, cur, mine []byte) ([]KeyChange, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, l := range b {
+	for _, l := range was {
 		if _, ok := m[l.id]; !ok {
 			order = append(order, l)
 		}
 	}
 	var out []KeyChange
 	for _, l := range order {
-		was, now := b[l.id].val, m[l.id].val
-		if reflect.DeepEqual(was, now) {
+		old, now := b[l.id].val, m[l.id].val
+		if reflect.DeepEqual(old, now) {
 			continue
 		}
 		have := lookup(curDoc.Content[0], l.path)
@@ -59,7 +59,7 @@ func KeyChanges(base, cur, mine []byte) ([]KeyChange, error) {
 		if reflect.DeepEqual(haveVal, now) {
 			continue
 		}
-		c := KeyChange{Path: l.path, mine: m[l.id].node, Conflict: !reflect.DeepEqual(haveVal, was)}
+		c := KeyChange{Path: l.path, mine: m[l.id].node, Conflict: !reflect.DeepEqual(haveVal, old)}
 		if c.Cur, err = snippet(l.path, have); err != nil {
 			return nil, err
 		}

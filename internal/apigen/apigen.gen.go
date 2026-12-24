@@ -1941,6 +1941,7 @@ func (e ComposerPrefsDefaultTarget) Valid() bool {
 const (
 	ConfigApplyAppend ConfigApplyPreviewMode = "append"
 	ConfigApplyCreate ConfigApplyPreviewMode = "create"
+	ConfigApplyDelete ConfigApplyPreviewMode = "delete"
 	ConfigApplyKeys   ConfigApplyPreviewMode = "keys"
 	ConfigApplyLines  ConfigApplyPreviewMode = "lines"
 )
@@ -1951,6 +1952,8 @@ func (e ConfigApplyPreviewMode) Valid() bool {
 	case ConfigApplyAppend:
 		return true
 	case ConfigApplyCreate:
+		return true
+	case ConfigApplyDelete:
 		return true
 	case ConfigApplyKeys:
 		return true
@@ -12628,10 +12631,10 @@ type ConfigApplyChange struct {
 	// Line 在目标文件里从第几行起（`lines`）
 	Line *int `json:"line,omitempty"`
 
-	// Orb orb 里的内容（已打码）；orb 里删掉了时缺省
-	Orb *string `json:"orb,omitempty"`
+	// Next 选中后换成的内容（已打码）：应用时是 orb 里的，撤回时是应用前的；选中后会删掉时缺省
+	Next *string `json:"next,omitempty"`
 
-	// Secret 含密钥或疑似密钥，不能选
+	// Secret 含密钥、疑似密钥或遮挡用的占位符，不能选
 	Secret bool `json:"secret"`
 }
 
@@ -12646,8 +12649,12 @@ type ConfigApplyPreview struct {
 	// Extras 会一起放进去的文件：同一个技能、扩展或工具目录里目标还没有的，缺了它们会不完整
 	Extras []string `json:"extras"`
 
-	// Mode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
+	// Mode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+	// `delete` = 撤回时删掉应用时新建的文件
 	Mode ConfigApplyPreviewMode `json:"mode"`
+
+	// Reach 写入后影响到的范围
+	Reach ConfigApplyReach `json:"reach"`
 
 	// Revision 应用时原样带回；目标变过就对不上
 	Revision string `json:"revision"`
@@ -12659,12 +12666,25 @@ type ConfigApplyPreview struct {
 	Unavailable *string `json:"unavailable,omitempty"`
 }
 
-// ConfigApplyPreviewMode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件
+// ConfigApplyPreviewMode `lines` = 逐处换行；`keys` = 逐键（`config.yml`）；`append` = 追加到文件末尾（项目的 `AGENTS.md`）；`create` = 目标里没有这个文件；
+// `delete` = 撤回时删掉应用时新建的文件
 type ConfigApplyPreviewMode string
+
+// ConfigApplyReach 写入后影响到的范围
+type ConfigApplyReach struct {
+	// Later 休眠等其它环境数，下次启动时更新
+	Later int `json:"later"`
+
+	// Projects 受影响的项目名；全局时是全部项目
+	Projects []string `json:"projects"`
+
+	// Running 正在运行、几秒内就会更新的环境数
+	Running int `json:"running"`
+}
 
 // ConfigApplyRequest defines model for ConfigApplyRequest.
 type ConfigApplyRequest struct {
-	// Accept 采用 orb 那一份的改动，`changes` 里的下标
+	// Accept 要采用的改动，`changes` 里的下标
 	Accept   []int  `json:"accept"`
 	Revision string `json:"revision"`
 
@@ -12676,7 +12696,7 @@ type ConfigApplyRequest struct {
 type ConfigApplySkipped struct {
 	Path string `json:"path"`
 
-	// Reason `secret`、`binary`、`too_large`
+	// Reason `secret`、`binary`、`too_large`；撤回时 `changed` = 应用之后又改过，留着
 	Reason string `json:"reason"`
 }
 
@@ -12733,6 +12753,13 @@ type ConfigCopyList struct {
 // ConfigCopyOutcome 留底之后 orb 里用的是哪一份：`replaced` = 换成 Oryn 里的版本；`removed` = Oryn 里已删除，orb 里也删掉；
 // `archived` = 环境保存时留的底，新 orb 用 Oryn 里的版本；`kept` = 新文件，留在原处继续使用。
 type ConfigCopyOutcome string
+
+// ConfigUndoRequest defines model for ConfigUndoRequest.
+type ConfigUndoRequest struct {
+	// Accept 要恢复的改动，`changes` 里的下标
+	Accept   []int  `json:"accept"`
+	Revision string `json:"revision"`
+}
 
 // ConfigUnsaved 没能留底的文件：orb 里的原文没有删除，还在这台 orb 上
 type ConfigUnsaved struct {
@@ -27570,6 +27597,9 @@ type ReleaseComposerAttachmentsJSONRequestBody = WithheldAttachmentsInput
 // ApplyThreadConfigCopyJSONRequestBody defines body for ApplyThreadConfigCopy for application/json ContentType.
 type ApplyThreadConfigCopyJSONRequestBody = ConfigApplyRequest
 
+// UndoThreadConfigCopyApplyPartlyJSONRequestBody defines body for UndoThreadConfigCopyApplyPartly for application/json ContentType.
+type UndoThreadConfigCopyApplyPartlyJSONRequestBody = ConfigUndoRequest
+
 // PutThreadDraftJSONRequestBody defines body for PutThreadDraft for application/json ContentType.
 type PutThreadDraftJSONRequestBody = ThreadDraftInput
 
@@ -32879,9 +32909,15 @@ type ServerInterface interface {
 	// ApplyThreadConfigCopy 把一份留底里选中的改动写进全局或项目配置
 	// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply)
 	ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath)
-	// UndoThreadConfigCopyApply 撤回一次应用
+	// UndoThreadConfigCopyApply 整个撤回一次应用
 	// (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
 	UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
+	// PreviewUndoThreadConfigCopyApply 撤回会改哪些地方
+	// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
+	// UndoThreadConfigCopyApplyPartly 只撤回选中的几处
+	// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+	UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string)
 	// DownloadThreadConfigCopy 下载一份留底
 	// (GET /api/v1/threads/{id}/config-copies/{copyId}/download)
 	DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, params DownloadThreadConfigCopyParams)
@@ -36632,9 +36668,21 @@ func (_ Unimplemented) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UndoThreadConfigCopyApply 撤回一次应用
+// UndoThreadConfigCopyApply 整个撤回一次应用
 // (DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
 func (_ Unimplemented) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PreviewUndoThreadConfigCopyApply 撤回会改哪些地方
+// (GET /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoThreadConfigCopyApplyPartly 只撤回选中的几处
+// (POST /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId})
+func (_ Unimplemented) UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request, id ThreadIDPath, copyID ConfigCopyIDPath, applyID string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -54669,6 +54717,94 @@ func (siw *ServerInterfaceWrapper) UndoThreadConfigCopyApply(w http.ResponseWrit
 	handler.ServeHTTP(w, r)
 }
 
+// PreviewUndoThreadConfigCopyApply operation middleware
+func (siw *ServerInterfaceWrapper) PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewUndoThreadConfigCopyApply(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UndoThreadConfigCopyApplyPartly operation middleware
+func (siw *ServerInterfaceWrapper) UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "copyId" -------------
+	var copyID ConfigCopyIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "copyId", chi.URLParam(r, "copyId"), &copyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "copyId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "applyId" -------------
+	var applyID string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "applyId", chi.URLParam(r, "applyId"), &applyID, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "applyId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoThreadConfigCopyApplyPartly(w, r, id, copyID, applyID)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DownloadThreadConfigCopy operation middleware
 func (siw *ServerInterfaceWrapper) DownloadThreadConfigCopy(w http.ResponseWriter, r *http.Request) {
 
@@ -56786,6 +56922,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.UndoThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.PreviewUndoThreadConfigCopyApply)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}", wrapper.UndoThreadConfigCopyApplyPartly)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/export", wrapper.ExportThread)

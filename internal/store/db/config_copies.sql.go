@@ -24,6 +24,20 @@ func (q *Queries) AddConfigCopyThread(ctx context.Context, arg AddConfigCopyThre
 	return err
 }
 
+const countConfigOrbs = `-- name: CountConfigOrbs :one
+SELECT count(*) FROM orbs
+WHERE sandbox_network IS NULL AND box = 0 AND state NOT IN ('deleting', 'deleted', 'failed')
+  AND (CAST(?1 AS TEXT) IS NULL OR project_id = ?1)
+`
+
+// Orbs that receive the omp config of a layer (project_id NULL = global) now or at their next wake.
+func (q *Queries) CountConfigOrbs(ctx context.Context, projectID *string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countConfigOrbs, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteConfigApply = `-- name: DeleteConfigApply :exec
 DELETE FROM config_applies WHERE id = ?1
 `

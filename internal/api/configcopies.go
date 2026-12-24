@@ -168,13 +168,40 @@ func (s *Server) ApplyThreadConfigCopy(w http.ResponseWriter, r *http.Request, i
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// UndoThreadConfigCopyApply 实现 DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}。
-func (s *Server) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, applyID string) {
+// PreviewUndoThreadConfigCopyApply 实现 GET /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}。
+func (s *Server) PreviewUndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, applyID string) {
 	svc, th, ok := s.configCopies(w, r, id)
 	if !ok {
 		return
 	}
-	projectID, err := svc.Undo(r.Context(), th.ID, copyID, applyID)
+	out, err := svc.PreviewUndo(r.Context(), th.ID, copyID, applyID)
+	if err != nil {
+		writeConfigCopyErr(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// UndoThreadConfigCopyApply 实现 DELETE /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}。
+func (s *Server) UndoThreadConfigCopyApply(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, applyID string) {
+	s.undoConfigApply(w, r, id, copyID, applyID, nil)
+}
+
+// UndoThreadConfigCopyApplyPartly 实现 POST /api/v1/threads/{id}/config-copies/{copyId}/apply/{applyId}。
+func (s *Server) UndoThreadConfigCopyApplyPartly(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, copyID apigen.ConfigCopyIDPath, applyID string) {
+	var req apigen.ConfigUndoRequest
+	if decodeJSON(w, r, &req) {
+		s.undoConfigApply(w, r, id, copyID, applyID, &req)
+	}
+}
+
+func (s *Server) undoConfigApply(w http.ResponseWriter, r *http.Request, id, copyID, applyID string, req *apigen.ConfigUndoRequest) {
+	svc, th, ok := s.configCopies(w, r, id)
+	if !ok {
+		return
+	}
+	projectID, err := svc.Undo(r.Context(), th.ID, copyID, applyID, req)
 	if err != nil {
 		writeConfigCopyErr(w, r, err)
 		return

@@ -73,6 +73,8 @@ type Config struct {
 	// Global 与 Projects 是「应用到全局 / 本项目」写入的配置根。
 	Global   *agentcfg.Home
 	Projects *agentcfg.ProjectHomes
+	// Reach 报告改动一层配置（空 = 全局）会立即更新几个环境、下次启动时更新几个。
+	Reach func(ctx context.Context, projectID string) (now, later int, err error)
 	// Changed 在 orb 的留底有变化后调用（推送给客户端）。
 	Changed func(ctx context.Context, orbID string)
 }
