@@ -16895,6 +16895,7 @@ export interface components {
             nestedDocker?: boolean;
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             failureReason?: string;
+            kept?: components["schemas"]["OrbKept"];
             stateChangedAt: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
             lastActivityAt?: components["schemas"]["TimestampMs"];
@@ -20755,6 +20756,8 @@ export interface components {
             thread: components["schemas"]["Thread"];
             /** @description 线程所在 orb；无 orb 时省略 */
             orb?: components["schemas"]["Orb"];
+            /** @description 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略 */
+            keptOrbs?: components["schemas"]["Orb"][];
             agent: components["schemas"]["AgentLiveState"];
             /** @description 同 `Thread.leafEntryId`（空串 = 空分支） */
             leafEntryId?: string;

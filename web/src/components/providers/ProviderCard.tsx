@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
-import { api, type Schemas, unwrap } from "../../api/client";
+import { api, type Orb, type Schemas, unwrap } from "../../api/client";
 import { qk } from "../../api/queries";
 import { confirmAction } from "../../lib/confirm";
 import { lostReasonKey } from "../../lib/env-banner";
@@ -23,7 +23,7 @@ import {
 	formatUptime,
 	withUnlimitedCount,
 } from "../../lib/format";
-import { indexStore, useIndex } from "../../state/stores";
+import { useIndex } from "../../state/stores";
 import { confirmDeleteKept } from "../thread/kept-orbs";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
@@ -367,7 +367,7 @@ function OrbRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const lostKey = lostReasonKey(orb.failureReason ?? "");
-	const kept = useIndex((s) => s.orbs[orb.id]?.kept);
+	const { kept } = orb;
 	const keptTitle = useIndex((s) => s.threads[kept?.threadIds[0] ?? ""]?.title);
 	const primaryTitle =
 		orb.threadTitles[0] ||
@@ -860,14 +860,22 @@ export function ProviderCard({
 		op: "freeze" | "stop" | "resume" | "delete",
 	) => {
 		if (op === "delete") {
-			const full = indexStore.getState().orbs[orb.id];
-			const ok = full?.kept
+			let full: Orb;
+			try {
+				full = await unwrap(
+					api.GET("/api/v1/orbs/{id}", { params: { path: { id: orb.id } } }),
+				);
+			} catch (e) {
+				setActionError(e);
+				return;
+			}
+			const ok = full.kept
 				? await confirmDeleteKept(full, t)
 				: await confirmAction({
 						title: t("providers.overview.orbs.deleteConfirm", {
 							id: shortId(orb.id),
 						}),
-						body: full?.missing ? t("keptOrb.deleteBodyMissing") : undefined,
+						body: full.missing ? t("keptOrb.deleteBodyMissing") : undefined,
 						action: t("common.delete"),
 						danger: true,
 					});

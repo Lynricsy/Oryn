@@ -1748,7 +1748,7 @@ provider 的回答写在任务错误文本里，格式 `<代码>: <原因>: <说
 
 任何一步失败都删掉新 orb，线程、对话与等着的消息不动，可以再试；不会带着空记忆启动 agent。
 
-**原来的 orb 一直保留**：改绑的同一事务把 `swap_ops.retain_until` 写成「没有期限」，自动清理一律跳过，只有主人删除才删；`Orb.kept{threadIds, since, diskUsedMB?}` 给出它属于哪些线程、占多大。回滚时换走的那台已经不见了，或被换走的那台身后还留着更早的旧 orb，也按这条保留。可用 `POST orbs/{id}/resume` 重新查找；找到后线程仍在新环境，旧 orb 只用来取文件。
+**原来的 orb 一直保留**：改绑的同一事务把 `swap_ops.retain_until` 写成「没有期限」，自动清理一律跳过，只有主人删除才删；`Orb.kept{threadIds, since, diskUsedMB?}` 给出它属于哪些线程、占多大；`thread.snapshot.keptOrbs` 与总览的 `ProviderOrbSummary.kept` 带着同样的信息。回滚时换走的那台已经不见了，或被换走的那台身后还留着更早的旧 orb，也按这条保留。可用 `POST orbs/{id}/resume` 重新查找；找到后线程仍在新环境，旧 orb 只用来取文件。
 
 
 ### orb link（C2）

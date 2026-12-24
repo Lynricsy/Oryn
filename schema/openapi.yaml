@@ -21410,6 +21410,7 @@ components:
         nestedDocker: { type: boolean }
         snapshotKind: { $ref: '#/components/schemas/OrbSnapshotKind' }
         failureReason: { type: string }
+        kept: { $ref: '#/components/schemas/OrbKept' }
         stateChangedAt: { $ref: '#/components/schemas/TimestampMs' }
         createdAt: { $ref: '#/components/schemas/TimestampMs' }
         lastActivityAt: { $ref: '#/components/schemas/TimestampMs' }
@@ -26760,6 +26761,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/Orb'
           description: 线程所在 orb；无 orb 时省略
+        keptOrbs:
+          type: array
+          items: { $ref: '#/components/schemas/Orb' }
+          description: 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略
         agent: { $ref: '#/components/schemas/AgentLiveState' }
         leafEntryId:
           type: string

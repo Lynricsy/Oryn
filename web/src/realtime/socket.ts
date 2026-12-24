@@ -1622,6 +1622,7 @@ export class RealtimeClient {
 			case "thread.snapshot":
 				indexStore.getState().upsertThread(msg.thread);
 				if (msg.orb) acceptOrbPush(msg.orb);
+				for (const o of msg.keptOrbs ?? []) acceptOrbPush(o);
 				// 上一次补发没到齐就重新订阅了：攒着的几批作废。攒批期间 store 的游标没动过，新的补发从同一处（或更早）补起
 				if (this.replays.delete(msg.threadId)) {
 					const held = this.batch.get(msg.threadId);

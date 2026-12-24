@@ -283,3 +283,43 @@ func (s *Service) keptView(ctx context.Context, op db.SwapOp) (*apigen.OrbKept, 
 	}
 	return k, nil
 }
+
+// KeptOrbs 是保留到主人删除的旧 orb，按 orb id。
+func (s *Service) KeptOrbs(ctx context.Context) (map[string]*apigen.OrbKept, error) {
+	ops, err := s.st.Reader().ListRetainedSwapOps(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*apigen.OrbKept{}
+	for _, op := range ops {
+		if deref(op.RetainUntil) != keptUntilDeleted {
+			continue
+		}
+		if out[deref(op.FromOrbID)], err = s.keptView(ctx, op); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// keptOrbsOf 是线程换走时留下的旧 orb，随快照交给打开这个线程的客户端：它们不再属于任何线程，别处不会推送。
+func (s *Service) keptOrbsOf(ctx context.Context, threadID string) ([]apigen.Orb, error) {
+	kept, err := s.KeptOrbs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []apigen.Orb
+	for id, k := range kept {
+		if !slices.Contains(k.ThreadIds, threadID) {
+			continue
+		}
+		o, err := s.st.Reader().GetOrb(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if o.DeletedAt == nil {
+			out = append(out, s.orbAPI(ctx, o))
+		}
+	}
+	return out, nil
+}

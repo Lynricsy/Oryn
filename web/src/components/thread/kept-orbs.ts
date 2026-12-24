@@ -10,7 +10,10 @@ export function useKeptOrbs(threadId: string): Orb[] {
 		useShallow((s) =>
 			Object.values(s.orbs)
 				.filter(
-					(o) => o.kept?.threadIds.includes(threadId) && o.state !== "deleting",
+					(o) =>
+						o.kept?.threadIds.includes(threadId) &&
+						o.state !== "deleting" &&
+						o.state !== "deleted",
 				)
 				.sort((a, b) => (b.kept?.since ?? 0) - (a.kept?.since ?? 0)),
 		),

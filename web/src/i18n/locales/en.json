@@ -4656,7 +4656,7 @@
 	},
 	"envBanner": {
 		"lost": "This environment can't be found",
-		"lostHint": "Still here: the conversation, pushed code and your unsent messages. Gone: commits and changes that were not pushed, and all other files in the environment.",
+		"lostHint": "Still here: the conversation, attachments you sent, pushed code and unsent messages. Gone: commits and changes that were not pushed, and all other files in the environment.",
 		"lookAgain": "Look again",
 		"unavailable": "Can't reach this environment right now",
 		"unavailableHint": "Waiting for {{time}} and still retrying. Work continues once it is reachable; no messages are lost. If it never comes back, you can continue in a new environment.",

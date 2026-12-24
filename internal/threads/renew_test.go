@@ -109,6 +109,9 @@ func TestRenewLostOrb(t *testing.T) {
 	}
 	assert.NotContains(t, e.o.Deletes(), x, "旧 orb 只有主人能删")
 	assert.ElementsMatch(t, []string{a, b}, e.kept(x))
+	for id, want := range map[string]int{a: 1, b: 1, e.thread(""): 0} { // 打开线程就看得到，不靠推送
+		require.NoError(t, e.s.Subscribe(e.ctx, id, func(snap threads.Snapshot) { assert.Len(t, snap.KeptOrbs, want) }))
+	}
 	assert.Nil(t, e.kept(y))
 	rb, err := e.s.RollbackOf(e.ctx, y)
 	require.NoError(t, err)

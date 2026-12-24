@@ -1503,6 +1503,8 @@ type Snapshot struct {
 	ThreadID    string        `json:"threadId"`
 	Thread      apigen.Thread `json:"thread"`
 	Orb         *apigen.Orb   `json:"orb,omitempty"`
+	// KeptOrbs 是这个线程换走时机器不见了、保留到主人删除的旧 orb（见 renew.go）；没有时省略。
+	KeptOrbs    []apigen.Orb  `json:"keptOrbs,omitempty"`
 	Agent       AgentSnapshot `json:"agent"`
 	LeafEntryID *string       `json:"leafEntryId,omitempty"`
 	LastSeq     int64         `json:"lastSeq"`
@@ -1608,6 +1610,11 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		}
 	}
 
+	kept, err := s.keptOrbsOf(ctx, id)
+	if err != nil {
+		return err
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.orbID != loadedOrbID {
@@ -1620,7 +1627,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		}
 	}
 	s.syncWaitingLocked(t) // 快照里给出的排队消息算推过：之后写出、清空时才会再推
-	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
+	snap := Snapshot{Type: "thread.snapshot", ThreadID: id, Thread: api, Orb: orbSnap, KeptOrbs: kept, LeafEntryID: t.leaf, LastSeq: t.lastSeq, TranscriptRev: t.transcriptRev}
 	l := t.live
 	state := l.State
 	if t.stateRefreshPendingLocked() {

@@ -20249,7 +20249,8 @@ type ProviderOrbSummary struct {
 	// ID `orb-<26 位小写 ULID>`（同时是容器名与 hostname）
 	//
 	// Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
-	ID OrbID `json:"id"`
+	ID   OrbID    `json:"id"`
+	Kept *OrbKept `json:"kept,omitempty"`
 
 	// LastActivityAt UTC 毫秒时间戳
 	LastActivityAt *TimestampMs     `json:"lastActivityAt,omitempty"`
@@ -24729,6 +24730,9 @@ type WsServerThreadSnapshot struct {
 
 	// FullReplay 为真时服务端从 seq 0 补发：客户端须先丢弃该线程已缓存的全部条目
 	FullReplay bool `json:"fullReplay"`
+
+	// KeptOrbs 线程换到新环境时机器不见了、保留到主人删除的旧 orb（`Orb.kept`）；没有时省略
+	KeptOrbs []Orb `json:"keptOrbs,omitempty"`
 
 	// LastSeq 快照时刻线程的最大 seq（补发的目标；不是可续传游标，游标以各条 `entries.lastSeq` 为准）
 	LastSeq int64 `json:"lastSeq"`
