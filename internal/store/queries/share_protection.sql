@@ -41,8 +41,15 @@ INSERT OR IGNORE INTO thread_share_allowed (share_id, mac) VALUES (@share_id, @m
 -- name: ListShareAllowed :many
 SELECT mac FROM thread_share_allowed WHERE share_id = @share_id;
 
--- name: SetShareAllowReady :exec
-UPDATE thread_shares SET allow_pending = 0 WHERE id = @id;
+-- name: DeleteShareAllowed :exec
+DELETE FROM thread_share_allowed WHERE share_id = @share_id;
+
+-- allow_pending values are named in internal/share/guard.go.
+-- name: SetShareAllowConfirmed :exec
+UPDATE thread_shares SET findings = @findings, allow_pending = 2 WHERE id = @id;
+
+-- name: SetShareAllowTold :exec
+UPDATE thread_shares SET allow_pending = 3 WHERE id = @id AND allow_pending <> 2;
 
 -- name: GetSecretByID :one
 SELECT * FROM secrets WHERE id = @id;

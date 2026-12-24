@@ -42,6 +42,7 @@
   - **先后**：重发时，文件里排在新插入条目之后的旧条目换用新的 `seq`，使 `seq` 的先后与文件一致。
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
+- **agent 状态与 link 的先后**：控制面给每条 link 一个递增的代号。唤醒时控制面先关旧 link、orbd 随即重连，旧 link 的断开可能晚于新 link 上的 `ready` 才处理：`link_down` 事件带代号，已有更新的 link 时不再把 agent 退回 `starting`；旧 link 上迟到的 `agent.status` 同样作废。线程停在 `starting` 时控制面每 10 秒自行核对（`internal/threads/startwatch.go`）：有 agent 流就在上面发一次 `get_state`，orbd 把它留到进程完成初始化之后才交出去，所以答得出就按就绪处理、放出积压的消息，慢启动只是晚一点答；没有流而有消息等着时补发幂等的 `agent.start`。两者都不会重启在跑的 agent。
 - WebAuthn 仪式：`begin` 返回 `{ceremonyId, options}`，`finish` 回传 `ceremonyId` 与浏览器凭据 JSON。恢复：`auth/recovery` 发放一次性会话后，以该会话调用 `auth/setup/*`（省略 `token`）重新注册 Passkey，或调用 `auth/password/setup/*` 重设密码 + TOTP。
 - 密码 + TOTP（不用 Passkey 的登录方式）：密码（Argon2id）与 TOTP（RFC 6238，SHA1、6 位、30 秒，前后容忍一步）总是一起启用、替换、关闭。登记无状态：`begin` 返回 `TotpEnrollment{enrollmentId, secret, otpauthUri}`（`enrollmentId` 同仪式句柄，5 分钟有效），`finish` 回传 `enrollmentId`、密码与用该密钥算出的验证码；初始化 / 恢复走 `auth/password/setup/*`（入口规则同 `auth/setup/*`），设置页走 `auth/password/begin|finish`（要求 5 分钟内验证过）。`auth/password/login` 与 `auth/password/reauth` 两项都校验完再判定，不区分是哪一项错：登录失败为 401「密码或验证码错误」，复核失败为 403 `reauth_failed`（会话仍有效，不能用 401，否则客户端会当成登录失效踢回登录页）；Passkey 复核 `auth/reauth/finish` 同理，断言不对为 403 `passkey_reauth_failed`，签名计数回退为 403 `passkey_cloned`。被接受的时间步记在 `owner.totp_last_step`，且必须仍是校验时那一版 TOTP 密文，同一验证码不能再用，校验后被重设或关闭的旧凭据也签不出会话。恢复会话由 `ConsumeRecoverySession` 恰好消耗一次。由密码登录的会话记 `web_sessions.via_password = 1`，重设或关闭密码登录时吊销其它这类会话。Passkey 与密码登录至少保留一种（`last_passkey` / `last_login_method`）。这些端点不限流。
 - `ThreadPatch` / `ProjectPatch`：只改出现的字段；可选字符串传空串清除，`snoozedUntil` 传 0 清除（不使用 nullable 包装类型）。
@@ -434,7 +435,7 @@ Sec-Fetch-Site 不存在：
 |方法与路径|operationId|参数 / 请求体|响应|
 |---|---|---|---|
 |`GET /api/v1/threads/{id}/shares`|`listThreadShares`|—|`ThreadShareList{shares}`|
-|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, acknowledgeFindings?}`|`201 ThreadShare`；扫描有命中且未确认 → `409 ShareScanConflict{code:"secrets_found", message, scan}`|
+|`POST /api/v1/threads/{id}/shares`|`createThreadShare`|`CreateThreadShareRequest{mode, reveal?, ackToken?}`|`201 ThreadShare`；`reveal` 且有值还没看过 → `409 ShareScanConflict{code:"secrets_found", message, scan, ackToken}`|
 |`GET /api/v1/shares`|`listShares`|—|`ShareOverview{shares, files}`|
 |`DELETE /api/v1/shares/{id}`|`revokeShare`|—|`204`|
 |`POST /api/v1/attachments/{id}/publish`|`publishAttachment`|—|`PublishedFile`（幂等：已发布则返回现有）|
@@ -461,7 +462,7 @@ Sec-Fetch-Site 不存在：
 
 模型要点：
 
-- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 创建时确认过的命中数。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
+- `ThreadShare{id, threadId, threadTitle, mode, slug, url, createdAt, findings, untilSeq?}`：`url = <public_url>/s/<slug>`；`untilSeq` 仅快照（创建时的 `threads.last_seq`）；`findings` = 主人看过清单、选择按原文公开的命中数（0 = 密钥全部遮住）。`Thread.publicShares`（未撤销分享数，0 时省略）与 `Attachment.publicUrl`（已发布时）为新增的可选字段。
 - `ShareFinding{rule, seq, entryId, preview, count, secretName?, role?, tool?}`：`preview` 为脱敏片段（前 4 字符 + `…` + 后 2 字符，命中短于 12 字符只留前 2 字符）；标题与附件名的命中不对应条目，`entryId` 分别为 `__title__` 与 `attachment:<附件 id>`、`seq` 为 0；`ShareScan{findings ≤200, scanned, truncated}`。
 - `PublishedFile{id, attachmentId, threadId?, name, mime, size, url, createdAt}`：`url = <public_url>/f/<slug>/<encodeURIComponent(name)>`。
 - `Notification{id, kind, threadId?, title, body, url, createdAt, readAt?, resolvedAt?, deliveries[]}`：`url` 为站内路径 `/t/<threadId>`；`NotificationDelivery{target, channelId?, channelName?, status, attempts, at, error?}`，`at` 在 `pending` 时为下次尝试时间、其余为完成时间。
@@ -502,7 +503,10 @@ Sec-Fetch-Site 不存在：
 - 流式增量：末尾没写完的词（以及可能是某个密钥开头的一段、没到尾行的私钥块）先扣住，等后续内容或 `message_end` 的完整消息；运行中的工具输出同样扣住最后一个词。消息途中密钥表变了，剩余增量不发。
 - 读不到密钥表时内容先不公开：REST 与 `.md` 返回 503 `share_paused`，WS 以 1013 关闭，客户端按退避重连并从自己的游标补发。原因只在主人的 `ThreadShare.protection.paused` 里。
 - 新加入的密钥在旧内容里出现时，开着的页面收到 `transcript.reset` 重新拉取。
-- 主人创建时确认过的值不遮（`thread_share_allowed` 存摘要）；扫描没有列给他看的写法仍然遮。
+- 缺省一律遮住，创建不需要确认。主人选 `reveal`（按原文公开）时先回 409 清单与 `ackToken`；令牌是列出的值的带密钥摘要加签名，不含原文，绑定线程（新建）或分享（已有）。带回令牌时服务端重新扫描，出现令牌里没有的值就再回 409，只列新值所在的条目。放行的只有看过的值（`thread_share_allowed` 存摘要），包括它们之后再出现的地方；换掉后的新值、之后出现的其他密钥、扫描没有列出的写法仍然遮。只对这一个分享生效；协调者不能选 `reveal`。
+- `POST /api/v1/shares/{id}/reveal` 对已有分享走同样的流程，链接不变；`DELETE` 改回全部遮住，开着的页面立即收到 `transcript.reset`，曾按原文公开的处数计入 `exposed`。
+- `0179` 之前建的分享只记了命中处数，没有记下当时确认的是哪些：升级后全部遮住（`protection.needsConfirm`），通知主人一次，由他重新确认。判断依据是 `protected_from` 晚于 `created_at` 且 `allow_pending` 不是 2。
+- 建分享（两种选择都是）、导出、发布 artifact 之前读不到保存的密钥（含任一条解不开）→ 503 `secrets_unreadable`，`message` 是原因；跟随发布停在旧版本，每分钟再试。
 - `ThreadShare.protection` 分开报告：`masked` 现在遮住的处数、`exposed` 曾能以明文读到的处数（内容公开的时刻早于开始遮挡，或早于控制面知道这个值；只增不减）、`opens` / `lastOpenAt` 打开次数与最近时间（第一页条目、WS 首次连接、`.md` 各计一次，含主人自己，不记访客信息）。`exposed` 与首次 `masked` 各通知主人一次。逐项见 `GET /api/v1/shares/{id}/protection`。
 - 认不出来的：升级到 `0179` 之前就换掉或删除的值（`oldContent` 为真时界面写明）、不足 8 个字符的值、图片与音视频里的内容、别的改写形式、没有标记的半截密钥。单独发布的文件（`/f/…`）与 artifact 不经过这里。
 
@@ -576,6 +580,7 @@ hello `features` 追加 `sync`；旧版 orbd → 409 `orbd_outdated`。控制面
 |`secrets_found`（体为 `ShareScanConflict`）|409|`createThreadShare`|
 |`share_busy`（匿名连接名额已满）|503|匿名 WS|
 |`share_paused`（暂时读不到已知密钥，内容先不公开）|503|匿名面全部内容接口|
+|`secrets_unreadable`（保存的密钥读不出来，没法检查，先停下）|503|`createThreadShare`、`revealShare`、`exportThread`、`publishArtifact`|
 |`channel_exists`（已有 Telegram 渠道）|409|控制面|
 |`invalid_channel`（配置非法、Telegram `getMe` 失败、非 Telegram 渠道上的绑定）|400|控制面|
 |`channel_not_linked`（Telegram 未绑定时测试）|409|控制面|
@@ -1366,6 +1371,8 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
 - `threads` 按命令 id 关联 `prompt_result`，对每次被受理的带标签投递恰好发一次 `Observer.TurnEnded(TurnEvent{ThreadID, Tag, Status, Local, Error, Text, HasText})`：`Status ∈ completed | aborted | error | unknown`；`Local` = omp 本地处理没开回合；`Text` = 该回合终态 `agent_end.messages` 里最后一条有文本的 assistant 消息（≤32000 字符，容下研究员按规格最长的报告）。结算来源：`prompt_result{id}`、`agentInvoked:false` 的同步应答、失败应答、steer 的下一个终态 `agent_end`、agent 退出（`error / agent_exited`；回合中途崩溃且没有自动续跑为 `error / agent_crashed`，自动续跑时标签随续跑的回合结算，见「Issue #9」）、断开重同步后已静止（`unknown`）、线程删除（`error / thread_deleted`）。`StateEvent.PromptError` 标出「error 只因 `prompt_result` 报错」。
 - **重启后恢复的投递**（没有标签关联）：`RecoveredOutcomeMatch(threadID, match, since)` 从已入库的转录推断——找 `since` 之后第一条 `match(正文)` 为真的 user 消息作锚点，取其后、下一条 user 消息前最后一条结束回合的 assistant 消息，按 `stopReason` 判 error / aborted / completed；还没有这样的消息时不结算（`RecoveredOutcome(threadID, 头行前缀, since)` 是以 `strings.HasPrefix` 作 `match` 的简写）。锚点不含可改的名称：定时要求正文以 `[Oryn scheduled run ` 开头，且首行最后一个 ` · scheduled for <RFC3339>` 解析出的时刻按秒等于运行的 `ScheduledFor`（头行只写到秒，手动触发的 `ScheduledFor` 带毫秒，所以比较 `Unix()` 与 `ScheduledFor/1000`；RFC3339 带偏移，改时区不影响），因此上一个运行迟到下发的消息不会被当作锚点；回报用固定开头 `[Oryn message from `。定时的 `since` 是运行的 `StartedAt`（`delivered_at` 记的是控制面处理应答的时刻，可能晚于 omp 写下那条消息），回报的 `since` 是登记时间。重查由该线程之后的状态事件，以及每批条目入库后的 `Observer.EntriesAppended(threadID)` 触发（线程先 idle、条目晚到时不会再有状态变化）。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行从第一次「线程已静止但推断不出」起 10 分钟内仍拿不到可验证终态 → `failed / outcome_unknown`（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
+
+**受理与送达**。`send_message` 返回 `ok` 表示已受理。那条线程里还有没写给 agent 的消息时（环境在唤醒、agent 在启动），结果另带 `waiting`（条数，含这一条）与说明；没有 `waiting` 就是已经交给 agent。
 
 **协调回报**。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 

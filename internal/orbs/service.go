@@ -97,6 +97,8 @@ type Event struct {
 	To    string
 	Orb   db.Orb
 	Seq   int64
+	// Link：link_up / link_down 说的是哪条 link（LinkGen 的代号）。断开事件可能晚于新 link 就绪才送达。
+	Link uint64
 	// Screen：EventDesktop 时是镜像变化的那块屏（M45；空 = 不限于一块屏，例如一次上报涉及多块屏或绑定变化）。
 	Screen string
 }
@@ -445,11 +447,15 @@ func (s *Service) emit(ev Event) {
 
 // emitInfo 发出非状态事件（link_up / link_down / setup），Seq 取该 orb 当前已提交的最大事件序号。
 func (s *Service) emitInfo(ctx context.Context, kind string, orb db.Orb) {
+	s.emitLink(ctx, kind, orb, 0)
+}
+
+func (s *Service) emitLink(ctx context.Context, kind string, orb db.Orb, link uint64) {
 	seq, err := s.st.Q.MaxOrbEventID(ctx, orb.ID)
 	if err != nil {
 		slog.Warn("读取 orb 事件序号失败", "orb", orb.ID, "err", err)
 	}
-	s.emit(Event{OrbID: orb.ID, Kind: kind, From: orb.State, To: orb.State, Orb: orb, Seq: seq})
+	s.emit(Event{OrbID: orb.ID, Kind: kind, From: orb.State, To: orb.State, Orb: orb, Seq: seq, Link: link})
 }
 
 // Get 返回 orb。

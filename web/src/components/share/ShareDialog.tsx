@@ -3,10 +3,8 @@
  * - 「给自己的设备」：私有链接 `/t/<id>`（登录后才能看）的系统分享、复制与二维码；
  * - 「给别人看」：公开分享（M5 计划 5.3）：已有链接（分享 / 复制 / 打开 / 两步撤销）+ 新建（快照 / 实时）。
  *   协调对话不能公开分享，只显示第一栏。
- * 创建前服务端扫描公开范围内的疑似密钥：有命中时列出（规则、所在消息、脱敏预览、次数），
- * 每项可「定位」：关闭对话框并把转录滚到那条消息（工具输出则标出对应工具卡），预览保持脱敏；
- * 标题与附件名里的命中写成「标题」/「附件 <名>」（不对应转录条目，没有「定位」）；
- * 勾选「我已检查」后带 `acknowledgeFindings` 重发。新链接出现在列表顶部并尝试自动复制：
+ * 密钥缺省遮住，点一次就建好。选「仍要公开原文」时先列出找到的密钥（规则、所在消息、脱敏预览、次数，可「定位」到那条消息），
+ * 确认后带 `ackToken` 重发；期间又出现新的密钥时只补问新增的。新链接出现在列表顶部并尝试自动复制：
  * 只有剪贴板写入成功才说「已复制」，失败时保留完整链接供手动复制。
  * 每条已有链接下面是密钥检查情况（`ShareProtection`）：公开内容由服务端遮挡，这里只报告。
  */
@@ -153,7 +151,8 @@ export function ShareDialog({
 	const create = useCreateShare(threadId);
 	const [mode, setMode] = useState<ShareMode>("snapshot");
 	const [scan, setScan] = useState<ShareScan | null>(null);
-	const [ack, setAck] = useState(false);
+	const [reveal, setReveal] = useState(false);
+	const [ackToken, setAckToken] = useState<string>();
 	const [fresh, setFresh] = useState<Fresh | null>(null);
 	const [qr, setQr] = useState(false);
 	const thread = useThread(threadId, (s) => s.thread);
@@ -163,18 +162,24 @@ export function ShareDialog({
 	const privateUrl = `${location.origin}/t/${threadId}`;
 	const list = shares.data?.shares ?? [];
 
+	const choose = (v: boolean) => {
+		setReveal(v);
+		setScan(null);
+		setAckToken(undefined);
+	};
+
 	const submit = async () => {
 		const r = await create.mutateAsync({
 			mode,
-			acknowledgeFindings: scan !== null && ack,
+			reveal,
+			ackToken: reveal ? ackToken : undefined,
 		});
 		if (r.kind === "findings") {
 			setScan(r.scan);
-			setAck(false);
+			setAckToken(r.ackToken);
 			return;
 		}
-		setScan(null);
-		setAck(false);
+		choose(false);
 		const id = r.share.id;
 		setFresh({ id, copy: "pending" });
 		// 新链接立即放到列表顶部（随后的重新拉取按创建时间倒序，结果一致）
@@ -205,12 +210,10 @@ export function ShareDialog({
 						<Button
 							variant="primary"
 							icon="link"
-							disabled={create.isPending || (scan !== null && !ack)}
+							disabled={create.isPending}
 							onClick={() => void submit().catch(() => {})}
 						>
-							{scan
-								? t("share.findings.createAnyway")
-								: t("share.dialog.create")}
+							{scan ? t("share.reveal.confirm") : t("share.dialog.create")}
 						</Button>
 					)}
 				</>
@@ -315,6 +318,22 @@ export function ShareDialog({
 									/>
 								))}
 							</div>
+							<fieldset
+								aria-label={t("share.reveal.label")}
+								className="grid gap-2 sm:grid-cols-2"
+							>
+								{[false, true].map((v) => (
+									<ChoiceCard
+										key={String(v)}
+										name="share-reveal"
+										checked={reveal === v}
+										onSelect={() => choose(v)}
+										icon={v ? "eye" : "shield"}
+										label={t(v ? "share.reveal.on" : "share.reveal.off")}
+										hint={t(v ? "share.reveal.onHint" : "share.reveal.offHint")}
+									/>
+								))}
+							</fieldset>
 							<p
 								className="text-faint text-xs"
 								data-testid="share-identity-hint"
@@ -331,8 +350,8 @@ export function ShareDialog({
 									onLocate: (f) => locateFinding(threadId, f, onClose),
 								}}
 								scan={scan}
-								ack={ack}
-								onAck={setAck}
+								title={t("share.reveal.title")}
+								hint={t("share.reveal.hint")}
 							/>
 						)}
 						<ErrorText error={create.error} />

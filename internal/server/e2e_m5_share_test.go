@@ -128,8 +128,9 @@ func TestE2EM5Share(t *testing.T) {
 				Preview    string `json:"preview"`
 			} `json:"findings"`
 		} `json:"scan"`
+		AckToken string `json:"ackToken"`
 	}
-	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "snapshot"}, &conflict, 409)
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "snapshot", "reveal": true}, &conflict, 409)
 	assert.Equal(t, "secrets_found", conflict.Code)
 	require.NotEmpty(t, conflict.Scan.Findings)
 	assert.Equal(t, "vault_secret", conflict.Scan.Findings[0].Rule)
@@ -141,8 +142,8 @@ func TestE2EM5Share(t *testing.T) {
 	avatar := "data:image/png;base64,E2E-DEFAULT"
 	require.NoError(t, s.srv.Store.Q.UpsertRoleAvatar(context.Background(), db.UpsertRoleAvatarParams{Role: "default", AvatarImage: &avatar, UpdatedAt: 1}))
 	var snap, live shareView
-	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "snapshot", "acknowledgeFindings": true}, &snap, 201)
-	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "live", "acknowledgeFindings": true}, &live, 201)
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "snapshot", "reveal": true, "ackToken": conflict.AckToken}, &snap, 201)
+	s.rest("POST", "/api/v1/threads/"+th.ID+"/shares", map[string]any{"mode": "live", "reveal": true, "ackToken": conflict.AckToken}, &live, 201)
 	require.NotNil(t, snap.UntilSeq)
 	assert.Equal(t, "http://localhost/s/"+snap.Slug, snap.URL)
 	var list struct {

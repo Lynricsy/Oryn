@@ -423,19 +423,26 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 	}
 	t.mu.Lock()
 	if t.starting || t.stopping || t.orbID == "" {
+		t.startAgain = t.starting
 		t.mu.Unlock()
 		return
 	}
-	t.starting = true
+	t.starting, t.startAgain = true, false
 	t.variantKnown, t.startVariantSet, t.streamSeen = false, false, false
 	orbID, copyFrom := t.orbID, t.copyFrom
 	if t.agentStatus != apigen.AgentStatusReady {
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 	}
+	s.watchStartLocked(t)
+	linkGen := s.orbs.LinkGen(orbID)
 	t.mu.Unlock()
 	defer func() {
 		t.mu.Lock()
 		t.starting = false
+		// 这次启动发给了已经断开的 link，新 link 就绪时的启动又因它还没收尾而让开了：补上
+		if t.startAgain && t.orbID == orbID && s.orbs.LinkGen(orbID) != linkGen {
+			s.go_(func(ctx context.Context) { s.startAgent(ctx, threadID) })
+		}
 		if t.wakeAfterStart {
 			t.wakeAfterStart = false
 			s.wakeAfterRefreshLocked(t)
@@ -788,6 +795,14 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 	autoResume := p.Status == "exited" && p.Interrupted != nil && *p.Interrupted && s.agentAutoResume(ctx, t.id)
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// 两条 link 的通知各自处理，旧 link 上最后几条可能排在新 link 的后面：新 link 连上时 orbd 已重报当前状态，旧的作废
+	if at := (statusLink{orbID, orbs.LinkFrom(ctx)}); at.gen != 0 {
+		if at.orb == t.statusLink.orb && at.gen < t.statusLink.gen {
+			slog.Info("threads: 忽略旧 link 上迟到的 agent 状态", "thread", t.id, "orb", orbID, "status", p.Status)
+			return
+		}
+		t.statusLink = at
+	}
 	switch p.Status {
 	case "starting":
 		if t.procReady {
@@ -799,11 +814,8 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
 	case "ready":
-		s.setAgentStatusLocked(t, apigen.AgentStatusReady)
 		t.statusSinceStart = true
-		t.procReady = true
-		s.clearFailedLocked(t)
-		s.onReadyLocked(ctx, t)
+		s.agentUpLocked(ctx, t)
 	case "exited":
 		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
@@ -1265,6 +1277,7 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	ac := newAgentConn(st, &t.tx, agentlink.EncodeHello(t.rxSeq.Load()), resend, t.rxSeq.Load)
 	t.stream = ac
 	t.agent, t.streamSeen = ac, true
+	s.watchStartLocked(t)
 	s.flushAnswersLocked(t)
 	s.onReadyLocked(ctx, t)
 	s.recompute(ctx, t)
@@ -1929,6 +1942,7 @@ func (s *Service) setAgentStatusLocked(t *thread, st apigen.AgentStatus) {
 	}
 	t.agentStatus = st
 	s.out().AgentStatus(t.id, st)
+	s.watchStartLocked(t)
 }
 
 // refreshStateLocked 向 agent 发 get_state 并把结果写入实时缓冲。调用方持有 t.mu。

@@ -1179,6 +1179,8 @@ export function EmptyState({
 
 /** 有专门提示文案的错误码（REST `{code}` 与 omp 命令失败码）。 */
 const FRIENDLY_CODES = [
+	// 保存的密钥读不出来，分享、导出、发布先停下；message 是原因
+	"secrets_unreadable",
 	"rate_limited",
 	"unauthorized",
 	"forbidden",
@@ -1329,6 +1331,8 @@ export function describeError(error: unknown, t: TFunction): string {
 		// 没有原文时 OmpCommandError 的 message 退成错误码本身，不重复显示
 		if (raw && raw !== code) return t("errors.managed_by_oryn_raw", { raw });
 	}
+	if (code === "secrets_unreadable" && error instanceof Error)
+		return t("errors.secrets_unreadable", { reason: error.message });
 	if (code) return t(`errors.${code}`);
 	return error instanceof Error ? error.message : String(error);
 }

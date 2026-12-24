@@ -7,6 +7,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/artifacts"
+	"github.com/Lynricsy/Oryn/internal/share"
 )
 
 // writePublishErr 在 writeArtifactErr 之外把密钥扫描的命中映射成 409 ShareScanConflict（同线程分享）。
@@ -16,6 +17,11 @@ func writePublishErr(w http.ResponseWriter, r *http.Request, err error) {
 		WriteJSON(w, http.StatusConflict, apigen.ShareScanConflict{
 			Code: apigen.ShareScanConflictCodeSecretsFound, Message: "artifact contains secret-like strings", Scan: se.Scan,
 		})
+		return
+	}
+	var se2 *share.Error
+	if errors.As(err, &se2) {
+		writeThreadShareErr(w, err)
 		return
 	}
 	writeArtifactErr(w, r, err)

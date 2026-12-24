@@ -1,3 +1,3 @@
 - Whatever is created here is visible to people outside Oryn, so creating always needs the owner's confirmation.
-- `createThreadShare` scans the transcript for secrets first. On `secrets_found`, tell the owner; pass `acknowledgeFindings: true` only if the owner says so.
+- `createThreadShare` masks every known secret in what visitors see. Only the owner can publish secrets in plain text, in the share dialog; if they want that, tell them where to do it.
 - A Portal preview is addressed by the thread's orb id and the port.

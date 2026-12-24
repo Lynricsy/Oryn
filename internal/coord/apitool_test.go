@@ -145,6 +145,14 @@ func TestOrynGuardsAndDenials(t *testing.T) {
 	res = e.call(conv, ToolOryn, `{"op":"nope"}`, true)
 	require.True(t, res.IsError)
 	assert.True(t, strings.HasPrefix(res.Text, CodeUnknownOp+":"), res.Text)
+
+	// 把密钥按原文公开只能由主人在分享对话框里看过清单后选
+	res = e.call(conv, ToolOryn, orynArgs("revealShare", map[string]any{"id": "shr_1", "body": map[string]any{}}), true)
+	require.True(t, res.IsError)
+	assert.True(t, strings.HasPrefix(res.Text, CodeNotAvailable+":"), res.Text)
+	res = e.call(conv, ToolOryn, orynArgs("createThreadShare", map[string]any{"id": "T-x", "body": map[string]any{"mode": "live", "reveal": true}}), true)
+	require.True(t, res.IsError)
+	assert.True(t, strings.HasPrefix(res.Text, CodeInvalid+":"), res.Text)
 	assert.Zero(t, fake.count())
 
 	// 守卫失败的写操作也进审计
