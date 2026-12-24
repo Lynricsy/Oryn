@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"archive/tar"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,9 @@ const (
 
 // keptFileRecord 与控制面 orbs.KeptFileRecord 相同。
 const keptFileRecord = "ORYN.kept"
+
+// renewSkippedDir 与控制面 orbs.RenewSkippedDir 相同。
+const renewSkippedDir = ".skipped"
 
 const renewedText = "[Oryn] This conversation now runs in a new, empty environment. The previous one could not be reached, and its files are not here: " +
 	"commits that were not pushed, uncommitted changes, files outside the repository, installed packages and running processes. " +
@@ -69,7 +73,7 @@ func (r *Runtime) restoreSessions(body io.Reader, now time.Time) (apigen.Workspa
 	}
 	defer os.RemoveAll(stage)
 	var threads []string
-	kept := map[string]bool{}
+	kept, skipped := map[string]bool{}, map[string][]string{}
 	tr := tar.NewReader(body)
 	for {
 		h, err := tr.Next()
@@ -80,6 +84,14 @@ func (r *Runtime) restoreSessions(body io.Reader, now time.Time) (apigen.Workspa
 			return res, badRequest("read sessions: %v", err)
 		}
 		id, rel, ok := strings.Cut(h.Name, "/")
+		if id == renewSkippedDir {
+			var list []string
+			if err := json.NewDecoder(tr).Decode(&list); err != nil {
+				return res, badRequest("invalid %q: %v", h.Name, err)
+			}
+			skipped[rel] = list
+			continue
+		}
 		if h.Typeflag != tar.TypeReg || !ok || !validThreadID(id) || !filepath.IsLocal(rel) {
 			return res, badRequest("invalid session entry %q", h.Name)
 		}
@@ -107,7 +119,7 @@ func (r *Runtime) restoreSessions(body io.Reader, now time.Time) (apigen.Workspa
 		if main, err := latestSessionFile(dir); err != nil {
 			return res, err
 		} else if main != "" {
-			if _, err := appendNote(main, now, renewedNote(kept[id])); err != nil {
+			if _, err := appendNote(main, now, renewedNote(kept[id], skipped[id])); err != nil {
 				return res, err
 			}
 		}
@@ -124,10 +136,13 @@ func (r *Runtime) restoreSessions(body io.Reader, now time.Time) (apigen.Workspa
 	return res, err
 }
 
-func renewedNote(kept bool) sessionNote {
+func renewedNote(kept bool, skipped []string) sessionNote {
 	local := localLostText
 	if kept {
 		local = localKeptText
+		if len(skipped) > 0 {
+			local += fmt.Sprintf(" These could not be read back and are missing: %q.", skipped)
+		}
 	}
 	return sessionNote{
 		toolText:    "The environment this tool call was running in was lost. Its result was lost too; the tool may have partially executed.",

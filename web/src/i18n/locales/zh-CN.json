@@ -1875,12 +1875,12 @@
 		"lostKept_one": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
 		"lostKept_other": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
 		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。",
-		"missing_one": "{{count}} 个找不到内容",
-		"missing_other": "{{count}} 个找不到内容",
-		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
-		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上找不到了，通常是只恢复了数据库备份。环境还在的话会自动重新保存。",
-		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。",
-		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上找不到内容，无法放回。"
+		"missing_one": "{{count}} 个读不出来",
+		"missing_other": "{{count}} 个读不出来",
+		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。",
+		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。"
 	},
 	"configCopies": {
 		"title": "这台 orb 里改过的配置已留底",

@@ -19,6 +19,9 @@ const (
 // KeptFileRecord 是写回会话的 tar 里附属文件的 PAX 记录：其余条目是会话转录。
 const KeptFileRecord = "ORYN.kept"
 
+// RenewSkippedDir 是同一个 tar 里 `<目录>/<线程 id>` 条目的目录：没能写回的附属文件，JSON 字符串数组，相对会话目录。
+const RenewSkippedDir = ".skipped"
+
 // KeepCall 向 orbd 发一个 /keep/* 读请求：不计用户交互，不唤醒 orb。2xx 与 304 照原样返回，其它返回 *OrbdError。
 func (s *Service) KeepCall(ctx context.Context, orbID, path string, header http.Header) (*http.Response, error) {
 	if err := s.requireFeature(orbID, FeatureSessionFiles); err != nil {

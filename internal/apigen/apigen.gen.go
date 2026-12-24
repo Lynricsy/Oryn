@@ -22158,8 +22158,11 @@ type SessionFiles struct {
 	// Files 已经存好的文件数
 	Files int `json:"files"`
 
-	// Missing 其中内容文件不在了的个数（只恢复了数据库备份，或 `data_dir/kept` 丢了）；环境还在时会重新取回。没有时省略
+	// Missing 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略
 	Missing *int `json:"missing,omitempty"`
+
+	// MissingPaths `missing` 的那些文件，相对会话目录
+	MissingPaths []string `json:"missingPaths,omitempty"`
 
 	// Pending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
 	// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。

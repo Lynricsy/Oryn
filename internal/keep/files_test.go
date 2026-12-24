@@ -45,6 +45,9 @@ type fakeOrb struct {
 	cut, swap bool
 	sent      int
 	event     func(orbs.Event)
+	// lie 是路径 -> 谎报的整份校验值；onFile 在每次取文件时调用。
+	lie    map[string]string
+	onFile func(path string)
 }
 
 func (f *fakeOrb) Subscribe(fn func(orbs.Event)) { f.event = fn }
@@ -88,6 +91,12 @@ func (f *fakeOrb) KeepCall(_ context.Context, _, path string, _ http.Header) (*h
 		from = 0
 	}
 	h.Set(orbs.KeepSumHeader, sumOf(c))
+	if v := f.lie[q.Get("path")]; v != "" {
+		h.Set(orbs.KeepSumHeader, v)
+	}
+	if f.onFile != nil {
+		f.onFile(q.Get("path"))
+	}
 	h.Set(orbs.KeepPartSumHeader, sumOf(c[from:]))
 	h.Set(orbs.KeepFromHeader, strconv.Itoa(from))
 	h.Set(orbs.KeepSizeHeader, strconv.Itoa(len(c)))
@@ -210,6 +219,7 @@ func TestSweepRemovesUnregistered(t *testing.T) {
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("new ", 40<<10))
 	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
 	_, err := e.blobs.put(strings.NewReader(strings.Repeat("x", inlineMax+1)))
+	e.blobs.held.Clear() // 进程在登记之前没了
 	require.NoError(t, err)
 	require.Len(t, e.onDisk(), 3)
 	require.NoError(t, e.blobs.sweep(t.Context(), time.Now()))
@@ -219,16 +229,14 @@ func TestSweepRemovesUnregistered(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.read(thrA, "s/local/a.md"), "new "))
 }
 
-// 分叉出来的线程带着同样的文件：不重传、不重存；删掉来源后仍读得到，两个都删掉后不留内容。
+// 分叉出来的线程带着同样的文件：不重存；删掉来源后仍读得到，两个都删掉后不留内容。
 func TestSameContentIsShared(t *testing.T) {
 	e := newEnv(t)
 	body := strings.Repeat("plan ", 100)
 	e.orb.put(thrA, "s1/local/a.md", body)
 	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
-	sent := e.orb.sent
 	e.orb.put(thrB, "s2/local/a.md", body)
 	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
-	assert.Equal(t, sent, e.orb.sent)
 	assert.Equal(t, 1, e.count("SELECT COUNT(*) FROM kept_blobs"))
 	e.exec("DELETE FROM threads WHERE id = ?", thrA)
 	assert.Equal(t, body, e.read(thrB, "s2/local/a.md"))
@@ -354,9 +362,9 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	assert.Equal(t, 2, st.Files)
 	require.NotNil(t, st.Missing)
 	assert.Equal(t, 1, *st.Missing)
-	var back []string
-	require.NoError(t, e.Each(t.Context(), thrA, func(p string, _ int64, _ time.Time, _ io.Reader) error { back = append(back, p); return nil }))
-	assert.Equal(t, []string{"small"}, back)
+	back, skipped := e.each(thrA)
+	assert.Equal(t, map[string]string{"small": "small"}, back)
+	assert.Equal(t, []string{"big"}, skipped)
 
 	e.orb.put(thrB, "copy", big)
 	require.NoError(t, e.sync(t.Context(), thrB, &job{}))
@@ -367,4 +375,160 @@ func TestMissingContentIsReportedAndSavedAgain(t *testing.T) {
 	st, err = e.Status(t.Context(), thrA)
 	require.NoError(t, err)
 	assert.Nil(t, st.Missing)
+}
+
+// each 按写回新环境的方式读出一个线程的全部留存。
+func (e *env) each(thread string) (got map[string]string, skipped []string) {
+	e.t.Helper()
+	got = map[string]string{}
+	skipped, err := e.Each(e.t.Context(), thread, func(p string, size int64, _ time.Time, r io.Reader) error {
+		b, err := io.ReadAll(r)
+		assert.Len(e.t, b, int(size))
+		got[p] = string(b)
+		return err
+	})
+	require.NoError(e.t, err)
+	return got, skipped
+}
+
+// damage 改坏一份留存的密文：大的在文件里，小的在库里。
+func (e *env) damage(thread, path string) {
+	e.t.Helper()
+	var id string
+	var sealed []byte
+	require.NoError(e.t, e.st.DB.QueryRowContext(e.t.Context(), `SELECT b.id, b.sealed FROM kept_file_parts AS p JOIN kept_blobs AS b ON b.id = p.blob_id
+		WHERE p.thread_id = ? AND p.path = ? ORDER BY p.n LIMIT 1`, thread, path).Scan(&id, &sealed))
+	if sealed != nil {
+		sealed[len(sealed)/2] ^= 1
+		e.exec("UPDATE kept_blobs SET sealed = ? WHERE id = ?", sealed, id)
+		return
+	}
+	f := filepath.Join(e.dir, DirName, id)
+	b, err := os.ReadFile(f)
+	require.NoError(e.t, err)
+	b[len(b)/2] ^= 1
+	require.NoError(e.t, os.WriteFile(f, b, 0o600))
+}
+
+// 校验值是环境报的，不能当真：报出别的线程那份的校验值，拿不到它的内容；追加时谎报整份的，也不能让别的线程日后共用到它。
+func TestLyingChecksum(t *testing.T) {
+	secret := strings.Repeat("A 的内容", 40)
+	fake := strings.Repeat("B 的内容", 40)
+	require.Len(t, fake, len(secret))
+	t.Run("整份", func(t *testing.T) {
+		e := newEnv(t)
+		e.orb.put(thrA, "a", secret)
+		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		e.orb.put(thrB, "b", fake)
+		e.orb.lie = map[string]string{"b": sumOf(secret)}
+		require.Error(t, e.sync(t.Context(), thrB, &job{}))
+		assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_files WHERE thread_id = '"+thrB+"'"))
+	})
+	t.Run("追加", func(t *testing.T) {
+		e := newEnv(t)
+		half := len(fake) / 2
+		e.orb.put(thrB, "b", fake[:half])
+		require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+		e.orb.put(thrB, "b", fake)
+		e.orb.lie = map[string]string{"b": sumOf(secret)}
+		require.Error(t, e.sync(t.Context(), thrB, &job{}))
+		assert.Equal(t, fake[:half], e.read(thrB, "b"), "上一份不变")
+		e.orb.put(thrA, "a", secret)
+		require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+		assert.Equal(t, secret, e.read(thrA, "a"))
+	})
+}
+
+// 一份留存损坏：不给出错的内容，不拦着其余的写回；页面列得出是哪一份，换到新环境后也还列着；环境还在时整份重新取回。
+func TestDamagedCopy(t *testing.T) {
+	for name, n := range map[string]int{"库里": 1, "文件里": 40 << 10} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			body := strings.Repeat("bad ", n)
+			e.orb.put(thrA, "s/local/bad.md", body)
+			e.orb.put(thrA, "s/local/good.md", "good")
+			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			e.damage(thrA, "s/local/bad.md")
+
+			_, _, err := e.Open(t.Context(), thrA, "s/local/bad.md")
+			require.ErrorIs(t, err, ErrMissing)
+			got, skipped := e.each(thrA)
+			assert.Equal(t, map[string]string{"s/local/good.md": "good"}, got)
+			assert.Equal(t, []string{"s/local/bad.md"}, skipped)
+			list := func() []string {
+				st, err := e.Status(t.Context(), thrA)
+				require.NoError(t, err)
+				return st.MissingPaths
+			}
+			assert.Equal(t, []string{"s/local/bad.md"}, list())
+
+			// 别的线程有同样内容：不共用坏的这份
+			e.orb.put(thrB, "copy", body)
+			require.NoError(t, e.sync(t.Context(), thrB, &job{}))
+			assert.True(t, body == e.read(thrB, "copy"))
+
+			// 新环境里没有它：登记留着，页面照样列出
+			e.orb.files[thrA] = map[string]string{"s/local/good.md": "good"}
+			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			assert.Equal(t, []string{"s/local/bad.md"}, list())
+
+			e.orb.put(thrA, "s/local/bad.md", body)
+			require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+			assert.Empty(t, list())
+			assert.True(t, body == e.read(thrA, "s/local/bad.md"))
+		})
+	}
+}
+
+// 已存的前半损坏后又追加：整份重新取，不把新的接在坏的后面。
+func TestAppendToDamagedCopy(t *testing.T) {
+	e := newEnv(t)
+	e.orb.put(thrA, "log", "first ")
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	e.damage(thrA, "log")
+	e.orb.put(thrA, "log", "first second")
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	assert.Equal(t, "first second", e.read(thrA, "log"))
+}
+
+// 首次留存很多大文件要很久：每个大文件收完就登记；还没登记的，清理时也不删。
+func TestLongFirstSync(t *testing.T) {
+	e := newEnv(t)
+	body := strings.Repeat("x", batchBytes)
+	e.orb.put(thrA, "1", body+"1")
+	e.orb.put(thrA, "2", body+"2")
+	n := 0
+	e.orb.onFile = func(string) {
+		assert.Equal(t, n, e.count("SELECT COUNT(*) FROM kept_files"), "前一个大文件已经登记")
+		n++
+	}
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	require.Equal(t, 2, n)
+
+	b, err := e.blobs.put(strings.NewReader(strings.Repeat("y", 200<<10)))
+	require.NoError(t, err)
+	old := time.Now().Add(-2 * orphanAge)
+	require.NoError(t, os.Chtimes(e.blobs.path(b.id), old, old))
+	require.NoError(t, e.blobs.sweep(t.Context(), time.Now()))
+	assert.FileExists(t, e.blobs.path(b.id), "还在等着登记")
+	e.blobs.settle(b)
+	require.NoError(t, e.blobs.sweep(t.Context(), time.Now()))
+	assert.NoFileExists(t, e.blobs.path(b.id))
+}
+
+// 一条旁问记录损坏或不完整，其余的照样打得开。
+func TestBtwSkipsBrokenRecord(t *testing.T) {
+	e := newEnv(t)
+	for id, body := range map[string]string{"1": `{"id":"1","status":"complete"}`, "2": `{"id":"2","status":"complete"}`, "3": `{"id":"3","sta`} {
+		e.orb.put(thrA, "s/btw-history/entry-"+id+".json", body)
+	}
+	require.NoError(t, e.sync(t.Context(), thrA, &job{}))
+	e.damage(thrA, "s/btw-history/entry-1.json")
+	recs, err := e.Btw(t.Context(), thrA)
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	assert.Equal(t, "2", recs[0]["id"])
+	st, err := e.Status(t.Context(), thrA)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s/btw-history/entry-1.json"}, st.MissingPaths)
 }

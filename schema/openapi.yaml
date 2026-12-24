@@ -28696,7 +28696,11 @@ components:
         bytes: { type: integer, format: int64, description: 已经存好的原文字节数 }
         missing:
           type: integer
-          description: 其中内容文件不在了的个数（只恢复了数据库备份，或 `data_dir/kept` 丢了）；环境还在时会重新取回。没有时省略
+          description: 其中内容读不出来的个数（只恢复了数据库备份、`data_dir/kept` 丢了，或内容损坏）；环境还在时会重新取回。没有时省略
+        missingPaths:
+          type: array
+          items: { type: string }
+          description: '`missing` 的那些文件，相对会话目录'
         pending:
           type: string
           enum: [saving, unreachable, outdated, disk_full, failed]
