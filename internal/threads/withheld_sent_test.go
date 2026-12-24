@@ -400,6 +400,9 @@ func TestReplayedSettleKeepsQueuedMessage(t *testing.T) {
 		c.send(typ, "look")
 		c.waitAsked(typ, 1)
 		c.admit()
+		c.mu.Lock()
+		c.mute["get_state"] = true // 重放的帧排在它的应答前面
+		c.mu.Unlock()
 		c.restart()
 		c.q.th.mu.Lock()
 		c.q.th.unsynced = true // 重启前回合在跑：装载时如此，等 get_state 的应答
@@ -547,6 +550,22 @@ func TestRecalledResendVoidedByAbort(t *testing.T) {
 	})
 }
 
+// settle 等发出的命令都有了应答，会话再静止。
+func (c *simCore) settle() {
+	c.q.t.Helper()
+	require.Eventually(c.q.t, func() bool {
+		c.q.th.mu.Lock()
+		defer c.q.th.mu.Unlock()
+		for _, p := range c.q.th.pending {
+			if messageCommands[p.cmdType] {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, time.Millisecond)
+	c.frame(map[string]any{"type": "session_settled"})
+}
+
 // resendFile 模拟会话文件整个重发（守护进程重启后发现内容对不上）：entries.reset → 从 0 重发 → entries.reset_done。
 func (c *simCore) resendFile(entries ...simEntry) {
 	c.q.t.Helper()
@@ -578,7 +597,7 @@ func TestResentFileKeepsRecalls(t *testing.T) {
 		c.waitAsked(typ, 1)
 		c.admit()
 		c.take()
-		c.frame(map[string]any{"type": "session_settled"})
+		c.settle()
 		old := slices.Clone(c.read)
 
 		c.send(typ, "look")
