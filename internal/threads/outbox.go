@@ -894,7 +894,7 @@ func (s *Service) enqueueMsgLocked(t *thread, frame []byte, p *pendingCmd, hold 
 		return nil
 	}
 	if messageCommands[p.cmdType] && len(t.msgOrder) > 0 {
-		sl, err := s.reserveMsgLocked(t, hold)
+		sl, err := s.reserveMsgLocked(t, p, hold)
 		if err != nil {
 			return err
 		}

@@ -266,7 +266,7 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 		}
 		if t.first.slot == nil {
 			// 首条消息要等开场命令有结果才写出（目标等模式由它开始首轮）：先占住位置，准备期间接着发的排在后面
-			t.first.slot, _ = s.reserveMsgLocked(t, true)
+			t.first.slot, _ = s.reserveMsgLocked(t, nil, true)
 			t.first.slot.p = &pendingCmd{cmdType: "prompt"}
 			if tag, _ := takeTag(t.first.frame); tag != "" {
 				t.first.slot.p.origin = originAuto

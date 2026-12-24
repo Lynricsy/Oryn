@@ -2307,7 +2307,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	trackSendLocked(t, p, send)
 	if messageCommands[cmdType] && len(t.msgOrder) > 0 {
 		// 前面有仍在投递附件的消息：按受理顺序排在它后面
-		sl, err := s.reserveMsgLocked(t, false)
+		sl, err := s.reserveMsgLocked(t, p, false)
 		if err != nil {
 			t.mu.Unlock()
 			return nil, err
@@ -2536,12 +2536,14 @@ func (s *Service) commandWithAttachments(ctx context.Context, t *thread, frame [
 	return nil
 }
 
-// requeueFrontLocked 把没到达 agent、要重发的命令放回队首，排在先放回的后面：它们按写出的顺序逐条退回。调用方持有 t.mu。
+// requeueFrontLocked 把没到达 agent、要重发的命令放回队首。「未送达」不一定按写出的顺序到，彼此之间仍按受理顺序排。
+// 调用方持有 t.mu。
 func (t *thread) requeueFrontLocked(id string, line []byte, p *pendingCmd) {
 	p.requeued = true
-	i := 0
+	order, i := t.sendOrder(p), 0
 	for ; i < len(t.queue); i++ {
-		if _, prev, _ := frameHeader(t.queue[i]); t.pending[prev] == nil || !t.pending[prev].requeued {
+		_, prev, _ := frameHeader(t.queue[i])
+		if q := t.pending[prev]; q == nil || !q.requeued || t.sendOrder(q) > order {
 			break
 		}
 	}
@@ -2549,16 +2551,24 @@ func (t *thread) requeueFrontLocked(id string, line []byte, p *pendingCmd) {
 	t.queue = slices.Insert(t.queue, i, line)
 }
 
-// reserveMsgLocked 在消息顺序队列里占一个位置（front 时插到最前、排在先插的后面：重排的提示词先于其后受理的消息）。
+// sendOrder 返回命令在受理顺序里的位置；首批命令先于所有消息，为 -1。调用方持有 t.mu。
+func (t *thread) sendOrder(p *pendingCmd) int {
+	if p == nil || p.send == nil {
+		return -1
+	}
+	return slices.Index(t.sends, p.send)
+}
+
+// reserveMsgLocked 给 p 在消息顺序队列里占一个位置（front 时插到最前：重排的先于其后受理的消息，彼此之间按受理顺序）。
 // 调用方持有 t.mu。
-func (s *Service) reserveMsgLocked(t *thread, front bool) (*msgSlot, error) {
+func (s *Service) reserveMsgLocked(t *thread, p *pendingCmd, front bool) (*msgSlot, error) {
 	if !front && len(t.queue)+len(t.msgOrder) >= queueLimit {
 		return nil, errf("queue_full", fmt.Sprintf("thread command queue is full (%d)", queueLimit))
 	}
-	sl := &msgSlot{front: front}
+	sl := &msgSlot{front: front, order: t.sendOrder(p)}
 	if front {
 		i := 0
-		for i < len(t.msgOrder) && t.msgOrder[i].front {
+		for i < len(t.msgOrder) && t.msgOrder[i].front && t.msgOrder[i].order <= sl.order {
 			i++
 		}
 		t.msgOrder = slices.Insert(t.msgOrder, i, sl)
@@ -2593,7 +2603,7 @@ func (s *Service) readyMsgLocked(t *thread, sl *msgSlot, frame []byte, p *pendin
 // 只去掉不可发送的附件（见 deliverRemaining）。调用方持有 t.mu。
 // 不在这里清 settled：在途投递由 deliveries 阻止静止，命令入队 / 下发时各自维护 settled。
 func (s *Service) startDeliveryLocked(t *thread, frame []byte, ids []string, p *pendingCmd, fallback, front bool, wait time.Duration) error {
-	sl, err := s.reserveMsgLocked(t, front)
+	sl, err := s.reserveMsgLocked(t, p, front)
 	if err != nil {
 		return err
 	}

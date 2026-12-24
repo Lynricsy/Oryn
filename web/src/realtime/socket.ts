@@ -91,6 +91,24 @@ export type ArtifactConsentEvent = Extract<
 	{ type: "artifact.consent" }
 >;
 
+interface KeyedMsg {
+	type: "cmd" | "ui.response";
+	threadId: string;
+	frame: object;
+	key: string;
+	/** 只核对这个键的结果，不下发 */
+	check?: true;
+}
+
+/** 服务端落库、可以按键核对结果的命令。 */
+const MESSAGE_COMMANDS: ReadonlySet<string> = new Set([
+	"prompt",
+	"steer",
+	"follow_up",
+	"abort_and_prompt",
+	"steer_subagent",
+]);
+
 interface PendingCmd {
 	command: string;
 	resolve(data: unknown): void;
@@ -98,13 +116,7 @@ interface PendingCmd {
 	timer: Timer;
 	/** 重连后用同一个幂等键重发（服务端按 key 挂接或重放应答，不会执行两次）。 */
 	msg:
-		| {
-				type: "cmd" | "ui.response";
-				threadId: string;
-				frame: object;
-				key: string;
-				check?: true;
-		  }
+		| KeyedMsg
 		| { type: "stop.confirm"; threadId: string; turn: string }
 		| { type: "waiting.return"; threadId: string; keys: string[] };
 	/** 只在当前连接上有效：断线就按失败结束，不补发 */
@@ -1473,7 +1485,7 @@ export class RealtimeClient {
 
 	/**
 	 * 发送 omp 命令；成功返回应答 `data`，失败抛 OmpCommandError。断线后没等到应答的命令在重连后补发；`once` 的不补发，
-	 * 断线即失败。
+	 * 断线即失败。消息等应答超时后先核对：受理了就算成功，核对不出结果的抛 `send_unconfirmed`。
 	 */
 	cmd<T extends OmpCommand>(
 		threadId: string,
@@ -1483,6 +1495,12 @@ export class RealtimeClient {
 	): Promise<ResponseData<T["type"]>> {
 		const msg = { type: "cmd", threadId, key: commandKey(), frame } as const;
 		// 应答 data 的形状由 omp 的命令表决定，按命令类型信任之
+		if (MESSAGE_COMMANDS.has(frame.type) && !once)
+			return this.requestChecked(frame.type, msg, timeoutMs).catch((e) => {
+				throw e instanceof OmpCommandError && e.code === "timeout"
+					? new OmpCommandError(frame.type, "send_unconfirmed", e.message)
+					: e;
+			}) as Promise<ResponseData<T["type"]>>;
 		return this.request(frame.type, msg, timeoutMs, once) as Promise<
 			ResponseData<T["type"]>
 		>;
@@ -1496,6 +1514,26 @@ export class RealtimeClient {
 			STOP_CONFIRM_TIMEOUT_MS,
 			true,
 		) as Promise<string>;
+	}
+
+	/** 同 `request`，但超时不等于没送达：再用同一个键核对第一次的结果（不会下发）。仍是 `timeout` 就是核对不出结果。 */
+	private async requestChecked(
+		command: string,
+		msg: KeyedMsg,
+		timeoutMs: number,
+	): Promise<unknown> {
+		try {
+			return await this.request(command, msg, timeoutMs);
+		} catch (e) {
+			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
+			return this.request(
+				command,
+				{ ...msg, check: true },
+				ANSWER_TIMEOUT_MS,
+			).catch((checked) => {
+				throw neverSent(checked) ? e : checked;
+			});
+		}
 	}
 
 	/** 发出并等回执；断线后留到重连再发（见 `onopen`），`once` 的断线即失败；超时或主动关闭也算失败。 */
@@ -1527,24 +1565,16 @@ export class RealtimeClient {
 
 	/**
 	 * 作答并等服务端收下。迟迟没有回执时探测连接：已断而没发现的会重连，并用同一个 `key` 重发，不会重复提交。
-	 * 超时不等于没送达：再用这个键核对第一次的结果，核对不会下发。
 	 * 失败抛 OmpCommandError：请求已被别的作答答掉为 `ui_resolved`；`timeout` 是核对不出结果。
 	 */
 	async answerUi(threadId: string, frame: object, key: string): Promise<void> {
-		const command = "extension_ui_response";
-		const msg = { type: "ui.response", threadId, frame, key } as const;
 		const probe = setTimeout(() => this.probeNow(), ANSWER_PROBE_MS);
 		try {
-			await this.request(command, msg, ANSWER_TIMEOUT_MS);
-		} catch (e) {
-			if (!(e instanceof OmpCommandError && e.code === "timeout")) throw e;
-			await this.request(
-				command,
-				{ ...msg, check: true },
+			await this.requestChecked(
+				"extension_ui_response",
+				{ type: "ui.response", threadId, frame, key },
 				ANSWER_TIMEOUT_MS,
-			).catch((checked) => {
-				throw neverSent(checked) ? e : checked;
-			});
+			);
 		} finally {
 			clearTimeout(probe);
 		}

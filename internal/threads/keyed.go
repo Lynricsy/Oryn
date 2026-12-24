@@ -73,6 +73,29 @@ func (k *keyedCmds) restore(key string, resp json.RawMessage) {
 	}
 }
 
+// check 查 key 的结果而不登记回调：wait 非空时首次下发还在受理中，等它关闭后重查；accepted 为真而 resp 为空是已受理、还没有应答。
+// 没见过的 key 在 void 为真时作废：之后迟到的原件不再下发。
+func (k *keyedCmds) check(key string, void bool) (resp json.RawMessage, accepted bool, wait <-chan struct{}) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if e := k.entries[key]; e == nil {
+		if void {
+			if k.entries == nil {
+				k.entries = map[string]*keyedCmd{}
+			}
+			e = &keyedCmd{settled: make(chan struct{})}
+			e.settle()
+			k.entries[key] = e
+			k.closeLocked(key, e, undeliveredResponse)
+		}
+		return nil, false, nil
+	} else if !e.accepted {
+		return nil, false, e.settled
+	} else {
+		return e.resp, true, nil
+	}
+}
+
 // listening 报告 key 的应答现在有没有连接在等。
 func (k *keyedCmds) listening(key string) bool {
 	k.mu.Lock()
@@ -113,17 +136,22 @@ func (k *keyedCmds) finish(key string, resp json.RawMessage, keep bool) {
 	if !keep || len(resp) > keyedRespLimit {
 		delete(k.entries, key)
 	} else {
-		e.reply, e.resp, e.done = nil, resp, true
-		k.order = append(k.order, key)
-		for len(k.order) > keyedCap {
-			delete(k.entries, k.order[0])
-			k.order[0] = ""
-			k.order = k.order[1:]
-		}
+		k.closeLocked(key, e, resp)
 	}
 	k.mu.Unlock()
 	if reply != nil {
 		reply(resp)
+	}
+}
+
+// closeLocked 留下 key 的应答，按 keyedCap 淘汰最早结束的键。调用方持有 k.mu。
+func (k *keyedCmds) closeLocked(key string, e *keyedCmd, resp json.RawMessage) {
+	e.reply, e.resp, e.done = nil, resp, true
+	k.order = append(k.order, key)
+	for len(k.order) > keyedCap {
+		delete(k.entries, k.order[0])
+		k.order[0] = ""
+		k.order = k.order[1:]
 	}
 }
 
@@ -202,6 +230,52 @@ func (s *Service) commandKeyed(ctx context.Context, threadID, key string, frame 
 	}
 	t.keys.accept(key)
 	return nil
+}
+
+// CodeSendNotReceived 表示核对的这条消息服务端没有收到过，之后也不会再受理：可以重新发送。
+const CodeSendNotReceived = "send_not_received"
+
+var undeliveredResponse = json.RawMessage(`{"type":"response","id":"","command":"","success":false,"error":"` + CodeSendNotReceived + `"}`)
+
+// CheckCommand 核对用 key 发过的消息到了哪一步，立即答复、不下发。客户端等应答超时后据此决定，不能当作没送达：
+// 已有应答的重放它；受理了还没有应答的答成功（正文已落库，之后送达或还给主人，见 outbox.go）；没送达、已还给主人的是
+// send_returned；没收到过的是 send_not_received，此后迟到的原件也不再下发。
+func (s *Service) CheckCommand(ctx context.Context, threadID, key string, frame json.RawMessage, reply func(json.RawMessage)) error {
+	route, cmdType := RouteCommand(frame)
+	if route == RouteInvalidFrame || !attachmentCommands[cmdType] || !keyPattern.MatchString(key) {
+		return errf("invalid", "check needs a message command and its key")
+	}
+	t, err := s.get(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	for void := false; ; void = true {
+		resp, accepted, wait := t.keys.check(key, void)
+		switch {
+		case wait != nil:
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		case accepted:
+			if resp == nil {
+				resp = sendOK(cmdType)
+			}
+			reply(resp)
+			return nil
+		case void:
+			return errf(CodeSendNotReceived, "this message was never received; it can be sent again")
+		}
+		// 内存里已经没有：控制面重启过，或结束得太久
+		if resp, known, err := s.settledSend(ctx, threadID, key, cmdType); err != nil || known {
+			if err == nil {
+				reply(resp)
+			}
+			return err
+		}
+	}
 }
 
 // frameKey 取出控制面写进帧的 orynKey；没有时为空。

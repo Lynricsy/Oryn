@@ -3,9 +3,12 @@ package threads
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,13 +27,33 @@ type busyCore struct {
 	queue   []coreQueued
 	ran     []string
 	n       int
+	// cut 为真时 agent 照常处理，应答与帧到不了控制面。
+	cut bool
+	// seen 是按 orynKey 记住的应答：同一条命令再写一次只重放它（oryn-command-dedupe.ts）。
+	seen map[string]string
+}
+
+// answer 应答一条命令，收下的记住。
+func (c *busyCore) answer(fr string, ok bool, data string) {
+	c.f.t.Helper()
+	if key := frameKey(json.RawMessage(fr)); key != "" && ok {
+		if c.seen == nil {
+			c.seen = map[string]string{}
+		}
+		c.seen[key] = data
+	}
+	if !c.cut {
+		c.f.respond(c.th, fr, ok, data)
+	}
 }
 
 func (c *busyCore) frame(v any) {
 	c.f.t.Helper()
 	b, err := json.Marshal(v)
 	require.NoError(c.f.t, err)
-	c.f.s.onFrame(c.f.ctx, c.th, c.th.orbID, b)
+	if !c.cut {
+		c.f.s.onFrame(c.f.ctx, c.th, c.th.orbID, b)
+	}
 }
 
 func (c *busyCore) start(msg string) {
@@ -47,24 +70,28 @@ func (c *busyCore) read() {
 		for _, fr := range frames {
 			var m struct{ Type, Message, Objective, StreamingBehavior string }
 			require.NoError(c.f.t, json.Unmarshal([]byte(fr), &m))
+			if data, ok := c.seen[frameKey(json.RawMessage(fr))]; ok {
+				c.f.respond(c.th, fr, true, data)
+				continue
+			}
 			switch {
 			case m.Type == "set_goal":
-				c.f.respond(c.th, fr, true, `{"enabled":true}`)
+				c.answer(fr, true, `{"enabled":true}`)
 				c.start(m.Objective)
 			case m.Type == "prompt" && c.running == "":
-				c.f.respond(c.th, fr, true, `{}`)
+				c.answer(fr, true, `{}`)
 				c.start(m.Message)
 			case m.Type == "prompt" && m.StreamingBehavior == "":
-				c.f.respond(c.th, fr, false, "")
+				c.answer(fr, false, "")
 			case m.Type == "prompt" || m.Type == "follow_up":
 				c.n++
 				c.queue = append(c.queue, coreQueued{ID: fmt.Sprintf("s%d", c.n), Text: m.Message})
 				c.pushQueue()
-				c.f.respond(c.th, fr, true, `{}`)
+				c.answer(fr, true, `{}`)
 			case m.Type == "get_state":
-				c.f.respond(c.th, fr, true, fmt.Sprintf(`{"isStreaming":%t,"isSettled":%t}`, c.running != "", c.running == ""))
+				c.answer(fr, true, fmt.Sprintf(`{"isStreaming":%t,"isSettled":%t}`, c.running != "", c.running == ""))
 			case strings.HasPrefix(m.Type, "set_"):
-				c.f.respond(c.th, fr, true, `{"enabled":true}`)
+				c.answer(fr, true, `{"enabled":true}`)
 			}
 		}
 	}
@@ -90,13 +117,6 @@ func (c *busyCore) drain() []string {
 		c.start(next.Text)
 	}
 	return c.ran
-}
-
-func (f *fixture) loaded(id string) *thread {
-	f.t.Helper()
-	th, err := f.s.get(f.ctx, id)
-	require.NoError(f.t, err)
-	return th
 }
 
 func (f *fixture) prepare(mode string) string {
@@ -191,4 +211,112 @@ func TestConcurrentPromptsQueue(t *testing.T) {
 	assert.Equal(t, []string{"电脑", "手机"}, c.drain())
 	assert.Equal(t, 2, answered)
 	assert.Empty(t, f.copies(th.id))
+}
+
+// check 核对 key 那条消息，返回应答或错误码。
+func (f *fixture) check(id, key, msg string) string {
+	f.t.Helper()
+	var got string
+	err := f.s.CheckCommand(f.ctx, id, key, json.RawMessage(promptText(msg)), func(b json.RawMessage) {
+		var r struct {
+			Success bool
+			Error   string
+		}
+		require.NoError(f.t, json.Unmarshal(b, &r))
+		got = cmp.Or(r.Error, fmt.Sprint(r.Success))
+	})
+	var te *Error
+	if errors.As(err, &te) {
+		return te.Code
+	}
+	require.NoError(f.t, err)
+	return got
+}
+
+// 准备期间的消息已落库、回执丢了：核对立即得知已受理，用原来的键重发接上同一条，控制面重启过也一样；各执行一次。
+func TestPrepReceiptLost(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("重启=%t", restart), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			id := f.prepare("")
+			f.sendKeyed(id, "lost-key-1", promptText("二"), noReply)
+			f.sendKeyed(id, "lost-key-2", promptText("三"), noReply)
+			if restart {
+				f = f.restart()
+			}
+			assert.Equal(t, "true", f.check(id, "lost-key-1", "二"))
+			answered := 0
+			f.sendKeyed(id, "lost-key-1", promptText("二"), okReply(t, &answered))
+			f.sendKeyed(id, "lost-key-2", promptText("三"), okReply(t, &answered))
+			th := f.loaded(id)
+			c := &busyCore{f: f, th: th, a: onProc(th, "bootA.1", f.s)}
+			assert.Equal(t, []string{"一", "二", "三"}, c.drain())
+			assert.Equal(t, 2, answered)
+			assert.Equal(t, "true", f.check(id, "lost-key-2", "三"))
+			f.sendKeyed(id, "lost-key-2", promptText("三"), okReply(t, &answered))
+			assert.Equal(t, []string{"一", "二", "三"}, c.drain(), "送达之后重发也不再执行")
+			assert.Empty(t, f.copies(id))
+		})
+	}
+}
+
+// 落库之前就断线：核对明确说没有收到，迟到的原件也不执行；重新发送执行一次。
+func TestPrepNeverReceived(t *testing.T) {
+	f := newFixture(t, Config{})
+	id := f.prepare("")
+	assert.Equal(t, CodeSendNotReceived, f.check(id, "gone-key-1", "二"))
+	var late string
+	f.sendKeyed(id, "gone-key-1", promptText("二"), func(b json.RawMessage) { late = string(b) })
+	assert.Contains(t, late, `"success":false`)
+	f.sendKeyed(id, "gone-key-2", promptText("二"), noReply)
+	th := f.loaded(id)
+	c := &busyCore{f: f, th: th, a: onProc(th, "bootA.1", f.s)}
+	assert.Equal(t, []string{"一", "二"}, c.drain())
+}
+
+// 已写给 agent、收下的应答还没到控制面就被强杀：重启后核对、重发都接上原来的那条，不吞也不重复。
+func TestPrepHandedOverBeforeCrash(t *testing.T) {
+	for _, mode := range []string{"", StartModeGoal} {
+		t.Run("模式="+cmp.Or(mode, "无"), func(t *testing.T) {
+			f := newFixture(t, Config{})
+			id := f.prepare(mode)
+			f.sendKeyed(id, "kill-key-1", promptText("二"), noReply)
+			f.sendKeyed(id, "kill-key-2", promptText("三"), noReply)
+			th := f.loaded(id)
+			c := &busyCore{f: f, th: th, a: onProc(th, "bootA.1", f.s)}
+			c.cut = true
+			c.read()
+			require.Equal(t, []string{"一"}, c.ran, "agent 收下了")
+
+			f2 := f.restart()
+			f2.s.sendCheck = 5 * time.Millisecond
+			answered := 0
+			for i, msg := range []string{"二", "三"} {
+				key := fmt.Sprintf("kill-key-%d", i+1)
+				assert.Equal(t, "true", f2.check(id, key, msg))
+				f2.sendKeyed(id, key, promptText(msg), okReply(t, &answered))
+			}
+			c.f, c.th, c.cut = f2, f2.loaded(id), false
+			c.a = onProc(c.th, "bootA.1", f2.s)
+			assert.Equal(t, []string{"一", "二", "三"}, c.drain())
+			assert.Equal(t, 2, answered)
+			assert.Empty(t, f2.copies(id))
+		})
+	}
+}
+
+// 同一个键并发提交：只受理一次。
+func TestPrepSameKeyTwice(t *testing.T) {
+	f := newFixture(t, Config{})
+	id := f.prepare("")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			assert.NoError(t, f.s.CommandKeyed(f.ctx, id, "same-key-1", json.RawMessage(promptText("二")), noReply))
+		})
+	}
+	wg.Wait()
+	th := f.loaded(id)
+	c := &busyCore{f: f, th: th, a: onProc(th, "bootA.1", f.s)}
+	assert.Equal(t, []string{"一", "二"}, c.drain())
 }
