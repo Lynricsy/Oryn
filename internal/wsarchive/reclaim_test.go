@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -527,6 +528,40 @@ func TestReclaimBadArchiveKept(t *testing.T) {
 			assert.Equal(t, []int{1, 1}, []int{created, destroyed})
 		})
 	}
+}
+
+// orb 所在的机器到了留空线：不唤醒、不保存；验收开始前或途中才低于线也停下，原 orb 保留。
+func TestReclaimHostDiskLow(t *testing.T) {
+	e := newReclaimEnv(t)
+	e.floor.Store(1 << 30)
+	var low atomic.Bool
+	low.Store(true)
+	e.o.host = func() orbs.HostDisk {
+		if low.Load() {
+			return orbs.HostDisk{Free: 1<<30 - 1}
+		}
+		return orbs.HostDisk{Free: 1 << 40}
+	}
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	wakes, _ := e.life.calls()
+	assert.Empty(t, wakes)
+	assert.Empty(t, e.archives(srcOrb))
+	assert.Equal(t, CodeHostDiskFull, e.blocked().ErrorCode)
+
+	low.Store(false)
+	e.probes.onCreate = func() { low.Store(true) }
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx), "腾出空间后下一轮就检查，不等 24 小时")
+	assert.Equal(t, CodeHostDiskFull, failCode(e.only(srcOrb)))
+	assert.Empty(t, e.o.opts, "验收没有开始")
+	e.kept(srcOrb)
+	assert.Empty(t, e.dirFiles())
+
+	low.Store(false)
+	e.probes.onCreate = nil
+	e.now.Add((25 * time.Hour).Milliseconds())
+	assert.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
+	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+	assert.EqualValues(t, 1<<30, e.o.opts[0].Reserve, "验收途中 orbd 也守这条线")
 }
 
 // 真要展开时（更换、恢复）两边的磁盘都要放得下：provider 上报的、orbd 自己看到的，任何一处不够都不写。

@@ -845,7 +845,7 @@ func (s *Service) freshHostDisk(ctx context.Context, a db.WorkspaceArchive, orbI
 // 数据盘上的镜像文件）：各看各的，共用时两边都会看到对方与别的程序的占用。
 //
 //   - 目标的磁盘：先按 provider 上报的可用空间预检，再由 orbd 边写边查自己的文件系统（opts.Reserve）；虚拟机里看不到宿主机，途中
-//     只有 provider 的心跳可看。验收几乎不写盘，不查：它通过之后就能删掉来源 orb，正好给这块盘腾出空间。
+//     只有 provider 的心跳可看。验收不写文件内容，opts.Bytes 只算元数据，但同样守这条线。
 //   - 数据盘：归档只为这次回收 / 更换而存在时一直看着，低于下限就放弃、删掉归档。从已有的备份恢复不往数据盘写，只在目标是虚拟机时
 //     才看，免得它的盘就在数据盘上。
 func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID string, opts *orbs.ImportOptions) (context.Context, func(), error) {
@@ -860,21 +860,18 @@ func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID st
 		}
 		return nil
 	}
-	if !opts.Check {
-		h, err := s.freshHostDisk(ctx, a, orbID, opts.Bytes)
-		if err != nil {
-			return nil, nil, err
-		}
-		if h.VM {
-			data = true
-		} else {
-			opts.Reserve = s.minFree()
-		}
-		if err := host(h, opts.Bytes); err != nil {
-			return nil, nil, err
-		}
+	h, err := s.freshHostDisk(ctx, a, orbID, opts.Bytes)
+	if err != nil {
+		return nil, nil, err
 	}
-	check := opts.Check
+	if h.VM {
+		data = true
+	} else {
+		opts.Reserve = s.minFree()
+	}
+	if err := host(h, opts.Bytes); err != nil {
+		return nil, nil, err
+	}
 	if data {
 		if err := s.diskRoom(a.SizeBytes, 0); err != nil {
 			return nil, nil, err
@@ -894,7 +891,7 @@ func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID st
 			if data {
 				err = s.diskRoom(a.SizeBytes, 0)
 			}
-			if err == nil && !check && i%50 == 0 { // 心跳十几秒才更新一次
+			if err == nil && i%50 == 0 { // 心跳十几秒才更新一次
 				var h orbs.HostDisk
 				if h, err = s.o.WorkspaceHostDisk(ctx, orbID); err == nil {
 					err = host(h, 0)

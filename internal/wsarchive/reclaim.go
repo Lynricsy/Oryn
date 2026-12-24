@@ -309,7 +309,26 @@ func (s *Service) reclaimNext(ctx context.Context) string {
 	if len(rows) == 0 {
 		return ""
 	}
-	orbID := rows[0].ID
+	// orb 所在的机器已低于留空下限：唤醒、保存、验收都会往那块盘写，先不动它；别的机器上的照常
+	orbID, full := "", ""
+	for _, r := range rows {
+		h, err := s.o.WorkspaceHostDisk(ctx, r.ID)
+		if err != nil {
+			slog.Warn("回收预检读取 provider 可用空间失败", "orb", r.ID, "err", err)
+			return ""
+		}
+		if h.Free < 0 || h.Free >= s.minFree() {
+			orbID = r.ID
+			break
+		}
+		if full == "" {
+			full = r.ID
+			s.skip(full, CodeHostDiskFull, fmt.Sprintf("%v: %d bytes free, %d kept free", orbs.ErrHostDiskFull, h.Free, s.minFree()))
+		}
+	}
+	if orbID == "" {
+		return full
+	}
 	// 预检：总量上限、数据盘与验收沙箱是全局条件，不满足就不唤醒、不写归档（换别的 orb 也一样）
 	if ok, err := s.UnderQuota(ctx); err != nil {
 		slog.Warn("回收预检读取用量失败", "err", err)

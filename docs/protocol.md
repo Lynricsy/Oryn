@@ -2041,7 +2041,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 - **写盘**（`Write`）：`<id>.tmp` 以 `O_EXCL`、`0600` 创建 → `secrets.Box.SealStream(tmp, "workspace-archive/"+id)` → 明文同时进 sha256 与一个并行的 `tar.Reader`（校验流是完整的 tar、`manifest.json` 是最后一个条目）→ manifest 须完整（见上）、线程集合与请求相同 → `Close` → `fsync` → `rename` 到 `<id>.oss` → `fsync` 目录 → 事务里推进行：`reclaim` → `verifying`，`transfer` 先过一次 `export/check` 再 → `ready`。`size_bytes` 是密文字节数，`content_sha256` 是明文 tar 的 sha256。
 - **总量上限**（`workspace.archive_max_total_gb`，0 = 不限，每次判定时读当前值）：`Write` 开始前已用 ≥ 上限 → 不联系 orb，`failed(quota_exceeded)`；`X-Oryn-Archive-Bytes` 已超出剩余额度时不收流；写盘时密文超出剩余额度即中止；提交事务里再算一次「其它归档 + 本次 > 上限」→ `failed(quota_exceeded)` 并删文件。已用 = `exporting / verifying / ready` 行的 `size_bytes` 之和。
 - **数据盘留空**：`Write` 时数据盘可用空间减去 `repos.min_free_gb`（缺省 2 GB）是另一条额度，与总量剩余额度取较小者；因它放不下 → `failed(disk_full)`。写的途中每 4 MiB、落盘之后各复查一次，别的程序把空间占到留空线就停下，不等写失败。
-- **导入时两边的磁盘**（`watchDisk`）：需要多少按逻辑大小算（归档已加密，压缩不了；稀疏文件按实际占用），剩多少看文件系统的实际可用空间，不判断两边是否共用一块盘。真正展开的导入（热换、恢复）先用目标 provider 心跳里的 `diskAvailableBytes` 预检，再由 orbd 边写边查自己的文件系统，放不下 → `host_disk_full` / `host_inodes_full`；provider 的存储目录在 loop 挂载的镜像文件里时，这个数不超过镜像所在文件系统的可用空间。Firecracker 的 orb 看不到宿主机，途中只有心跳可看。回收与热换期间控制面每 100 ms 看一次数据盘，低于留空线即中止并删掉归档（`disk_full`）。验收不检查 provider 的磁盘是否低于留空线：它只写元数据，通过之后正好给那块盘腾出空间；真的写不下时同样失败。
+- **导入时两边的磁盘**（`watchDisk`）：需要多少按逻辑大小算（归档已加密，压缩不了；稀疏文件按实际占用），剩多少看文件系统的实际可用空间，不判断两边是否共用一块盘。真正展开的导入（热换、恢复）先用目标 provider 心跳里的 `diskAvailableBytes` 预检，再由 orbd 边写边查自己的文件系统，放不下 → `host_disk_full` / `host_inodes_full`；provider 的存储目录在 loop 挂载的镜像文件里时，这个数不超过镜像所在文件系统的可用空间。Firecracker 的 orb 看不到宿主机，途中只有心跳可看。回收与热换期间控制面每 100 ms 看一次数据盘，低于留空线即中止并删掉归档（`disk_full`）。验收也守 provider 磁盘的留空线，但只按元数据算（每个条目 1 KiB）。回收在唤醒之前先看 orb 所在 provider 的心跳，已低于留空线就跳过（`host_disk_full`，不写归档行，下一轮再看），别的 provider 上的照常。
 - **失败与中止**：不完整或保存期间有变化 → `failed(incomplete)`；其余错误（含 ctx 取消）→ `failed(export_failed)`。问题清单、条数与内容大小存进 `workspace_archives.details`（迁移 0174，JSON）。临时文件与归档文件都不留。写盘期间行被别处结束（`Fail` / `Release`）→ 提交时 0 行，删文件。控制面中途放弃导出时，link 层（`link.NewHTTPServerConn`）读到对端 FIN 即让 orbd 处理器的写立即失败，同一 orb 可以马上重试。
 - **读盘**（`Import(archive, orb)`，只接受 `verifying / ready`）：`OpenStream` 解密，边读边算 sha256，到结尾不符就以错误代替 EOF；解密失败（篡改、截断）同样在 orbd 读到结尾前中止请求，返回 `ErrCorrupt`。
 - **释放**（`Release`）：一个事务里软删行（`state = deleted`）并清空引用它的线程的 `workspace_archive_id`（软删不会触发外键的 `ON DELETE SET NULL`），再删文件；重复释放无操作。
@@ -2060,7 +2060,7 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 
   条件：`state = stopped`、未删除；不是 runner、box、助手的电脑、协调宿主、沙箱（`sandbox_network` 非空）、池 / 预构建 orb（`pool_state` 非空）；曾经 `ready` 过；至少有一个线程且全部是 `work` 线程；没有未结束的 `swap_ops`（来源或目标）；没有 `exporting / verifying` 的归档。按 `last_activity` 升序。`last_user_interaction_at`（打开线程、`Wake` 都会写）不参与，打开线程不推迟回收。
 - **旧 orbd** 的 orb 照样是候选，由控制面代为保存（见上）。`orbs.workspace_archive_unsupported`（迁移 0102）不再读写。
-- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）、数据盘可用空间高于 `repos.min_free_gb`、且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `disk_full` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
+- **预检**（不唤醒、不写行）：总量未满（`UnderQuota`）、数据盘可用空间高于 `repos.min_free_gb`、且有验收沙箱可用（`sandboxes.ProbeAvailable`：`sandbox.enabled` 且任一后端有在线、声明沙箱能力的 provider），否则记一条内存里的跳过（`quota_exceeded` / `disk_full` / `host_disk_full` / `no_sandbox`，同 orb 同原因只留最新），换下一轮再看。
 - **流程**（`reclaim`）：
   1. `Begin(orb, reclaim)` 写维护标记，并在同一把锁下登记回收任务；复核 orb 仍是 `stopped`（被唤醒了就 `Release` 标记，不算失败）。
   2. **维护唤醒**：`orbs.Wake`，等 orb 停在 `connecting` 且 `ReadyForArchive` 通过（至多 10 分钟；旧 orbd 送不进新的 → `failed(orbd_outdated)`）。归档行还在进行时 orb 是搁置的（见下），不进 `ready`。
