@@ -209,3 +209,26 @@ func (q *Queries) SetOrbSpec(ctx context.Context, arg SetOrbSpecParams) error {
 	)
 	return err
 }
+
+const settleRestoredOrbResize = `-- name: SettleRestoredOrbResize :execrows
+UPDATE orb_resizes SET state = 'restored', finished_at = ?1
+WHERE orb_resizes.id = ?2 AND orb_resizes.state = 'applied'
+  AND EXISTS (SELECT 1 FROM orbs o WHERE o.id = orb_resizes.orb_id AND o.type = orb_resizes.from_type)
+  AND NOT EXISTS (SELECT 1 FROM orb_resizes a WHERE a.orb_id = orb_resizes.orb_id AND a.state = 'applying')
+`
+
+type SettleRestoredOrbResizeParams struct {
+	FinishedAt *int64 `json:"finishedAt"`
+	ID         string `json:"id"`
+}
+
+// The orb is already back to its original type but the row still says applied (the control plane restarted, or the
+// caller went away, while the restore job was running). Skipped while another change is being applied: that one reads
+// this row to learn the original type.
+func (q *Queries) SettleRestoredOrbResize(ctx context.Context, arg SettleRestoredOrbResizeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, settleRestoredOrbResize, arg.FinishedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

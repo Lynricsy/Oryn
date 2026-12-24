@@ -264,6 +264,7 @@ func (s *Service) restoreResize(ctx context.Context, row db.OrbResize) error {
 // SweepResizes 恢复可以恢复的配置，重做已批准、还没有结果的申请（写库失败、等待超时或控制面重启），并收掉 orb 已经不在的申请。
 //
 // 只在 orb 冻结或停机之后恢复：这两个状态由空闲评估经静止闸门确认，整台 orb 的线程与后台工作都停了，不看单个线程。
+// 规格已经是原来的、申请却没收尾的（恢复途中控制面重启）直接收尾，不等冻结。
 // 冻结发生在扩容之前的不算（主人可以批准一台冻结的 orb 的申请，它随后会被唤醒来用）。占用放不下时 provider 拒绝，下一轮再试。
 func (s *Service) SweepResizes(ctx context.Context) {
 	for _, st := range []apigen.OrbResizeState{apigen.OrbResizePending, apigen.OrbResizeApplying, apigen.OrbResizeApplied} {
@@ -285,6 +286,15 @@ func (s *Service) SweepResizes(ctx context.Context) {
 				s.publishOrbs(ctx, o.ID)
 			case st == apigen.OrbResizeApplying:
 				s.go_(func(ctx context.Context) { s.applyResize(ctx, row.ID) })
+			case st == apigen.OrbResizeApplied && o.Type == row.FromType:
+				// 恢复任务已经成功，等它的一方（控制面重启、请求断开）没来得及收尾
+				now := s.now()
+				n, err := s.st.Q.SettleRestoredOrbResize(ctx, db.SettleRestoredOrbResizeParams{ID: row.ID, FinishedAt: &now})
+				if err != nil {
+					slog.Warn("threads: 收尾已恢复的配置失败", "resize", row.ID, "orb", o.ID, "err", err)
+				} else if n > 0 {
+					s.publishOrbs(ctx, o.ID)
+				}
 			case st == apigen.OrbResizeApplied && (o.State == orbs.StateFrozen || o.State == orbs.StateStopped) &&
 				row.AppliedAt != nil && o.StateChangedAt > *row.AppliedAt:
 				if err := s.restoreResize(ctx, row); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -251,6 +252,29 @@ func TestResizeTwiceRestoresTheOriginalType(t *testing.T) {
 	e.freeze(orb, th)
 	e.s.SweepResizes(e.ctx)
 	assert.Equal(t, "medium", e.orb(orb).Type)
+}
+
+// 恢复任务做完了、申请却没来得及收尾（控制面恰好重启）：orb 还在运行也要收尾，界面不再说它是临时扩容的。
+func TestResizeSettlesWhenTheOrbIsAlreadyBack(t *testing.T) {
+	e, th, orb := newResizeEnv(t, true)
+	a := e.request(orb, th, "large")
+	e.approve(orb, a.ID)
+	_, err := e.st.DB.ExecContext(e.ctx, `UPDATE orbs SET type = 'medium' WHERE id = ?`, orb)
+	require.NoError(t, err)
+
+	// 另一条申请正在执行时不动：它要从这一行得知最初的类型
+	b := e.request(orb, th, "xlarge")
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orb_resizes SET state = 'applying' WHERE id = ?`, b.ID)
+	require.NoError(t, err)
+	n, err := e.st.Q.SettleRestoredOrbResize(e.ctx, db.SettleRestoredOrbResizeParams{ID: a.ID})
+	require.NoError(t, err)
+	assert.Zero(t, n)
+
+	_, err = e.st.DB.ExecContext(e.ctx, `UPDATE orb_resizes SET state = 'declined' WHERE id = ?`, b.ID)
+	require.NoError(t, err)
+	e.s.SweepResizes(e.ctx)
+	st, _ := e.resizeRow(a.ID)
+	assert.Equal(t, string(apigen.OrbResizeRestored), st)
 }
 
 // 控制面在批准之后、得到结果之前重启：续作，不丢主人的决定。

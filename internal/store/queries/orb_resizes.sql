@@ -28,3 +28,12 @@ UPDATE orb_resizes SET error = @error WHERE id = @id AND state = 'applied';
 
 -- name: SetOrbSpec :exec
 UPDATE orbs SET type = @type, cpus = @cpus, memory_mb = @memory_mb WHERE id = @id;
+
+-- The orb is already back to its original type but the row still says applied (the control plane restarted, or the
+-- caller went away, while the restore job was running). Skipped while another change is being applied: that one reads
+-- this row to learn the original type.
+-- name: SettleRestoredOrbResize :execrows
+UPDATE orb_resizes SET state = 'restored', finished_at = @finished_at
+WHERE orb_resizes.id = @id AND orb_resizes.state = 'applied'
+  AND EXISTS (SELECT 1 FROM orbs o WHERE o.id = orb_resizes.orb_id AND o.type = orb_resizes.from_type)
+  AND NOT EXISTS (SELECT 1 FROM orb_resizes a WHERE a.orb_id = orb_resizes.orb_id AND a.state = 'applying');
