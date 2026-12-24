@@ -68,7 +68,7 @@ var providerRunCmd = &cobra.Command{
 		}
 		r := &providerrt.Runner{
 			URL: cfg.URL, Token: token, OrbURL: cfg.OrbURL, Driver: drv,
-			Version: version.Version, AllowMultiple: allowMultiple,
+			Version: version.Version, AllowMultiple: allowMultiple, StateDir: providerStateDir(),
 		}
 		err = r.Run(ctx)
 		if errors.Is(err, context.Canceled) {
@@ -134,4 +134,20 @@ func init() {
 	providerCmd.AddCommand(providerRunCmd)
 	providerPreflightCmd.Flags().String("config", "/etc/oryn/provider.yaml", "provider 配置文件")
 	providerCmd.AddCommand(providerPreflightCmd)
+}
+
+// providerStateDir 是 provider 自己的状态目录：systemd 给了 StateDirectory= 就用它，否则 root 用 /var/lib/oryn-provider，
+// 其他用户用 ~/.local/state/oryn-provider。
+func providerStateDir() string {
+	if d, _, _ := strings.Cut(os.Getenv("STATE_DIRECTORY"), ":"); d != "" {
+		return d
+	}
+	if os.Geteuid() == 0 {
+		return "/var/lib/oryn-provider"
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".local", "state", "oryn-provider")
 }

@@ -21188,6 +21188,11 @@ export interface components {
         ProviderHelloRequest: {
             /** @description 本进程实例的随机 id */
             instanceId: string;
+            /**
+             * @description 同一台宿主上、已确定进程结束的前任实例。控制面立即收回它们的连接租约，并重排它们手里没做完的任务；
+             *     不能确定时缺省，由任务的认领租约到期后重排。
+             */
+            replacesInstanceIds?: string[];
             driver: components["schemas"]["ProviderDriver"];
             version: string;
             capabilities: components["schemas"]["ProviderCapabilities"];
