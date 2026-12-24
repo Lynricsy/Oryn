@@ -1499,10 +1499,10 @@ func (s *Service) EntriesRange(ctx context.Context, id string, after, upTo int64
 
 // Snapshot 是 WS `thread.snapshot` 消息。
 type Snapshot struct {
-	Type        string        `json:"type"`
-	ThreadID    string        `json:"threadId"`
-	Thread      apigen.Thread `json:"thread"`
-	Orb         *apigen.Orb   `json:"orb,omitempty"`
+	Type     string        `json:"type"`
+	ThreadID string        `json:"threadId"`
+	Thread   apigen.Thread `json:"thread"`
+	Orb      *apigen.Orb   `json:"orb,omitempty"`
 	// KeptOrbs 是这个线程换走时机器不见了、保留到主人删除的旧 orb（见 renew.go）；没有时省略。
 	KeptOrbs    []apigen.Orb  `json:"keptOrbs,omitempty"`
 	Agent       AgentSnapshot `json:"agent"`

@@ -195,27 +195,45 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 	return nil
 }
 
-// writeSessions 把各线程入库的会话文件写成 tar：每行是一条记录的原文。
+// writeSessions 把各线程入库的会话文件写成 tar。
 func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
+	tw := tar.NewWriter(w)
+	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
+		return nopCloser{tw}, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: size})
+	})
+	if err != nil {
+		return err
+	}
+	return tw.Close()
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
+
+// eachSession 按 `<线程 id>/<文件>` 逐个写出入库的会话文件：每行是一条记录的原文，size 是总字节数。
+func (s *Service) eachSession(ctx context.Context, tids []string, open func(name string, size int64) (io.WriteCloser, error)) error {
 	const page = 200
 	q := s.st.Reader()
-	tw := tar.NewWriter(w)
 	for _, id := range tids {
 		files, err := q.ListSessionFiles(ctx, id)
 		if err != nil {
 			return err
 		}
 		for _, f := range files {
-			if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path.Join(id, f.File), Mode: 0o644, Size: f.Size}); err != nil {
+			w, err := open(path.Join(id, f.File), f.Size)
+			if err != nil {
 				return err
 			}
 			for after := int64(0); ; {
 				rows, err := q.ListFileEntries(ctx, db.ListFileEntriesParams{ThreadID: id, File: f.File, AfterSeq: after, Limit: page})
 				if err != nil {
+					_ = w.Close()
 					return err
 				}
 				for _, r := range rows {
-					if _, err := tw.Write(append(r.Payload, '\n')); err != nil {
+					if _, err := w.Write(append(r.Payload, '\n')); err != nil {
+						_ = w.Close()
 						return fmt.Errorf("%s/%s: %w", id, f.File, err)
 					}
 					after = r.Seq
@@ -224,9 +242,12 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string)
 					break
 				}
 			}
+			if err := w.Close(); err != nil {
+				return err
+			}
 		}
 	}
-	return tw.Close()
+	return nil
 }
 
 // swapCursors 是探测时各会话文件应有的长度：写回的文件只含入库的记录，与原来的游标无关。

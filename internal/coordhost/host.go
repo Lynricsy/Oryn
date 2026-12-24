@@ -104,6 +104,8 @@ type Host struct {
 	q   *jobs.Queue
 	o   Orbs
 	log *slog.Logger
+	// rebuild 见 SetRebuildHome
+	rebuild func(ctx context.Context, orbID, home string) error
 
 	probeOnce sync.Once
 	useNS     bool
@@ -808,11 +810,41 @@ func (h *Host) spawn(ctx context.Context, orbID string) error {
 	if err != nil {
 		return err
 	}
+	if err := h.rebuildHome(ctx, orbID); err != nil {
+		return fmt.Errorf("rebuild the home of %s: %w", orbID, err)
+	}
 	if err := prepareHome(h.homeDir(orbID), a.uid, a.gid); err != nil {
 		return err
 	}
 	return h.start(orbID, a)
 }
+
+// rebuildHome 在 orb 的 HOME 不存在时先按记录写回会话，写完整了才改名启用；写不成就不拉起，由周期性的检查重试。
+// 新建的 orb 没有记录可写，得到一个空目录。
+func (h *Host) rebuildHome(ctx context.Context, orbID string) error {
+	home := h.homeDir(orbID)
+	if h.rebuild == nil {
+		return nil
+	}
+	if _, err := os.Lstat(home); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	tmp := filepath.Join(h.homesDir(), ".rebuild-"+orbID)
+	if err := os.RemoveAll(tmp); err != nil {
+		return err
+	}
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return err
+	}
+	if err := h.rebuild(ctx, orbID, tmp); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	return os.Rename(tmp, home)
+}
+
+// SetRebuildHome 设置 HOME 不见时写回会话的函数（threads.Service.RebuildCoordinatorHome）；须在 Run 之前调用。
+func (h *Host) SetRebuildHome(fn func(ctx context.Context, orbID, home string) error) { h.rebuild = fn }
 
 // migrateLegacyHome 把旧布局的 <dir>/home（所有 orb 共用一个 HOME）迁到 <dir>/homes/<当前协调 orb>；没有协调 orb
 // 时删除它。属主在下次 spawn 时由 prepareHome 改成当前账号。

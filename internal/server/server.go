@@ -616,6 +616,7 @@ func (s *Server) init(ctx context.Context) error {
 		coordhostConfig(&hostCfg)
 	}
 	s.Host = coordhost.New(hostCfg, s.Store, s.Jobs, s.Orbs)
+	s.Host.SetRebuildHome(s.Threads.RebuildCoordinatorHome)
 	// 运行前闸门：本机沙箱（orynd schedule-gate 子进程，工作目录是数据目录 gates/ 的副本）与 SSH 网关两种执行位置
 	localGate, err := localgate.New(localgate.Config{GatesDir: filepath.Join(cfg.DataDir, "gates")})
 	if err != nil {
