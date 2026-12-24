@@ -17143,13 +17143,15 @@ export interface components {
              */
             deliveredAt?: number;
         };
-        /** @description 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
+        /** @description 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
         ComposerDraftClaim: {
             /** Format: int64 */
             rev: number;
             device: string;
             /** @description 发出前是否有尚未保存的修改 */
             edited: boolean;
+            /** @description 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空 */
+            kept?: string;
         };
         ComposerDraftInput: {
             /**

@@ -294,6 +294,8 @@ export const Composer = memo(function Composer({
 	const [menuDismissed, setMenuDismissed] = useState(false);
 	/** 上一条斜杠命令没有带走附件（附件留在输入区）时，那条命令的名字。 */
 	const [keptFor, setKeptFor] = useState<string | null>(null);
+	/** 上一条消息没有带走的附件（条目 key） */
+	const [left, setLeft] = useState<readonly string[]>([]);
 	const escAt = useRef<number | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -690,15 +692,21 @@ export const Composer = memo(function Composer({
 		return sent.quote ? composeQuoted(sent.quote.text, withSel) : withSel;
 	};
 
+	/** 摘走随消息发出的附件；有留下的就说明是哪几张。 */
+	const detachSent = (sent: typeof draftRef.current) => {
+		att.clearSent(sent.items);
+		setLeft(sent.items.filter((i) => !isSendable(i)).map((i) => i.key));
+	};
+
 	/**
-	 * 清空输入区；给了 `sent`（发出的那份草稿）时一并清掉随它发出的引用与选中的元素——等待期间换了一段引用
-	 * 或另选了元素的，新的留着。不给时两者都留着（bash、斜杠命令不带走它们）。
+	 * 清空输入区，`sent` 是发出的那份草稿：没有随消息发出的附件留着；`withRefs` 时一并清掉随它发出的引用与选中的元素——
+	 * 等待期间换了一段引用或另选了元素的，新的留着。
 	 */
-	const reset = (sent?: typeof draftRef.current) => {
+	const reset = (sent: typeof draftRef.current, withRefs = true) => {
 		patchComposerDraft(threadId, { text: "", tokens: EMPTY_TOKENS });
-		att.clear();
+		detachSent(sent);
 		setMenuDismissed(false);
-		if (!sent) return;
+		if (!withRefs) return;
 		const now = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			quote: now.quote === sent.quote ? null : now.quote,
@@ -719,11 +727,10 @@ export const Composer = memo(function Composer({
 	) => {
 		const now = getComposerDraft(threadId);
 		if (now.text === sent.text && draftRef.current.items === sent.items)
-			reset(withRefs ? sent : undefined);
+			reset(sent, withRefs);
 		else {
-			const keys = sent.items.filter(isSendable).map((i) => i.key);
-			att.detach(keys);
-			tok.dropAttachmentTokens(keys);
+			detachSent(sent);
+			tok.dropAttachmentTokens(sent.items.filter(isSendable).map((i) => i.key));
 		}
 	};
 
@@ -936,6 +943,7 @@ export const Composer = memo(function Composer({
 	 * 附件经线程级恢复队列交还：回执可能在本输入区卸载（切线程、跨断点）后才到，由下一次挂上的输入区接管。
 	 */
 	const restoreDraft = (sent: typeof draftRef.current, order: number) => {
+		setLeft([]);
 		const now = getComposerDraft(threadId);
 		patchComposerDraft(threadId, {
 			...putBack(threadId, now, sent, order),
@@ -954,6 +962,13 @@ export const Composer = memo(function Composer({
 		if (getComposerDraft(threadId).text !== sent.text) return;
 		setText("");
 		setMenuDismissed(false);
+	};
+
+	/** `!` 与 `$`：不带附件，执行前就清掉命令文本。 */
+	const clearCommand = (sent: typeof draftRef.current) => {
+		clearTextIfUnchanged(sent);
+		if (sent.items.length > 0)
+			setKeptFor(sent.text.trim().split(/\s/)[0] ?? "");
 	};
 
 	const notifyResult = (frame: OmpCommand, data: unknown) => {
@@ -1269,6 +1284,7 @@ export const Composer = memo(function Composer({
 			}
 		};
 		setKeptFor(null);
+		setLeft([]);
 		if (att.uploading && parsed.kind !== "bash" && parsed.kind !== "eval") {
 			setError(new Error(t("attachments.waitUpload")));
 			return;
@@ -1293,6 +1309,7 @@ export const Composer = memo(function Composer({
 				text: sent.text,
 				tokens: sent.tokens,
 				attachments: syncedAttachments(sent.items),
+				kept: syncedAttachments(sent.items.filter((i) => !isSendable(i))),
 			});
 			claimed = true;
 			return claim ? { ...frame, orynDraft: claim } : frame;
@@ -1356,7 +1373,7 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "bash") {
 				const command = expandBare(asText.command);
-				reset();
+				clearCommand(sent);
 				setBashRunning(true);
 				try {
 					await realtime.cmd(
@@ -1373,7 +1390,7 @@ export const Composer = memo(function Composer({
 			}
 			if (asText.kind === "eval") {
 				const code = expandBare(asText.code);
-				reset();
+				clearCommand(sent);
 				setBashRunning(true);
 				try {
 					await realtime.cmd(
@@ -1878,6 +1895,11 @@ export const Composer = memo(function Composer({
 			)}
 		</div>
 	);
+	const leftNames = att.items
+		.filter((i) => left.includes(i.key))
+		.map((i) => i.name)
+		.join(t("attachments.nameSep"));
+
 	return (
 		<div
 			ref={rootRef}
@@ -2056,6 +2078,17 @@ export const Composer = memo(function Composer({
 				>
 					<Icon name="info" size={13} aria-hidden className="shrink-0" />
 					{t("slash.attachmentsKept", { name: keptFor })}
+				</p>
+			)}
+			{leftNames && !error && (
+				<p
+					role="status"
+					className="flex items-start gap-1.5 px-5 pb-2 text-warn-ink text-xs"
+				>
+					<Icon name="info" size={13} aria-hidden className="mt-px shrink-0" />
+					<span className="min-w-0 break-words">
+						{t("attachments.notSent", { names: leftNames })}
+					</span>
 				</p>
 			)}
 			{/* 主线是聊天：不摆上下文、成本、速度这些技术读数，页脚只在轮换预测时出现 */}
