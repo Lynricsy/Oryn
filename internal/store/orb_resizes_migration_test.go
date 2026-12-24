@@ -11,18 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 0176 重建 jobs 来放宽 op 的 CHECK：升级与回滚都要保留全部列（含之前的迁移后来加的）、每一列的值和索引。
+// 0177 重建 jobs 来放宽 op 的 CHECK：升级与回滚都要保留全部列（含之前的迁移后来加的）、每一列的值和索引。
 // 重建时漏掉一列，git 不会提示冲突，任务队列会在运行时才出错。
 func TestOrbResizesMigrationKeepsJobs(t *testing.T) {
 	ctx := context.Background()
-	// 从空库只升到 0175：先升到最新再回滚的话，基准已经经过 0176 的 Down，漏掉的列看不出来
+	// 从空库只升到 0176：先升到最新再回滚的话，基准已经经过 0177 的 Down，漏掉的列看不出来
 	conn, err := sql.Open("sqlite", dsn(filepath.Join(t.TempDir(), "oryn.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	conn.SetMaxOpenConns(1)
 	s := &Store{DB: conn}
 	p := githubProvider(t, s)
-	_, err = p.UpTo(ctx, 175)
+	_, err = p.UpTo(ctx, 176)
 	require.NoError(t, err)
 
 	list := func(q string) []string {
@@ -68,14 +68,14 @@ func TestOrbResizesMigrationKeepsJobs(t *testing.T) {
 	}
 	assert.Error(t, insert("r0"))
 
-	_, err = p.UpTo(ctx, 176)
+	_, err = p.UpTo(ctx, 177)
 	require.NoError(t, err)
 	assert.Equal(t, cols, columns())
 	assert.Equal(t, idx, indexes())
 	assert.Equal(t, vals, row())
 	require.NoError(t, insert("r1"))
 
-	downTo(ctx, t, p, 175)
+	downTo(ctx, t, p, 176)
 	assert.Equal(t, cols, columns())
 	assert.Equal(t, idx, indexes())
 	assert.Equal(t, vals, row())

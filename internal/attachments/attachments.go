@@ -209,6 +209,16 @@ func (s *Service) Upload(ctx context.Context, name, threadID string, r io.Reader
 // UploadItem 同 Upload；itemKey 非空时在插入行的同一事务里登记它是输入框（线程，threadID 为空时是首页）里哪个附件条目的内容：
 // 条目已经不可发送时，这个附件从一开始就不可发送（见 threads.RecordUpload）。
 func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string, r io.Reader) (db.Attachment, error) {
+	return s.UploadCopy(ctx, name, threadID, r, func(q *db.Queries, a db.Attachment) error {
+		if itemKey == "" {
+			return nil
+		}
+		return threads.RecordUpload(ctx, q, threadID, itemKey, a.ID, a.Name, a.CreatedAt)
+	})
+}
+
+// UploadCopy 同 Upload，供控制面自己复制文件：record 在插入行的同一事务里登记它是谁的副本。
+func (s *Service) UploadCopy(ctx context.Context, name, threadID string, r io.Reader, record func(q *db.Queries, a db.Attachment) error) (db.Attachment, error) {
 	if strings.TrimSpace(name) == "" {
 		return db.Attachment{}, errf(CodeInvalid, "name is required")
 	}
@@ -262,10 +272,10 @@ func (s *Service) UploadItem(ctx context.Context, name, threadID, itemKey string
 	}
 	keep = true
 	if err := s.st.Tx(ctx, func(q *db.Queries) error {
-		if err := q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil || itemKey == "" {
+		if err := q.InsertAttachment(ctx, db.InsertAttachmentParams(row)); err != nil {
 			return err
 		}
-		return threads.RecordUpload(ctx, q, threadID, itemKey, row.ID, row.Name, row.CreatedAt)
+		return record(q, row)
 	}); err != nil {
 		_ = os.Remove(s.path(row.ID))
 		return db.Attachment{}, err
@@ -340,7 +350,9 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	s.removeFile(id)
 	if a.ThreadID != nil {
 		if orbID := s.threadOrb(ctx, *a.ThreadID); orbID != "" {
-			s.deleteInOrb(ctx, orbID, url.Values{"threadId": {*a.ThreadID}, "id": {id}})
+			if err := s.deleteInOrb(ctx, orbID, url.Values{"threadId": {*a.ThreadID}, "id": {id}}); err != nil {
+				slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
+			}
 		}
 	}
 	return nil
@@ -360,7 +372,9 @@ func (s *Service) DeleteThread(ctx context.Context, threadID string) error {
 		s.removeFile(a.ID)
 	}
 	if orbID := s.threadOrb(ctx, threadID); orbID != "" && len(list) > 0 {
-		s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}})
+		if err := s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}}); err != nil {
+			slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
+		}
 	}
 	return nil
 }
@@ -380,27 +394,32 @@ func (s *Service) threadOrb(ctx context.Context, threadID string) string {
 }
 
 // Revoke 实现 threads.Attachments：删掉 orb 内这些附件的投递副本。
-func (s *Service) Revoke(ctx context.Context, orbID, threadID string, ids []string) {
+func (s *Service) Revoke(ctx context.Context, orbID, threadID string, ids []string) error {
+	var errs []error
 	for _, id := range ids {
-		s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}, "id": {id}})
+		errs = append(errs, s.deleteInOrb(ctx, orbID, url.Values{"threadId": {threadID}, "id": {id}}))
 	}
+	return errors.Join(errs...)
 }
 
-// deleteInOrb 尽力删除 orb 内的投递副本：orb 不可用（冻结、旧 orbd、已删除）时直接放弃。
-func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) {
+// deleteInOrb 删除 orb 内的投递副本，返回空才算删掉了：orb 不可用（冻结、断线、旧 orbd、已删除）时不唤醒它。
+func (s *Service) deleteInOrb(ctx context.Context, orbID string, q url.Values) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), bestEffortTimeout)
 	defer cancel()
-	if s.orbs.EnsureUsable(ctx, orbID, orbs.FeatureAttachments, false, 0) != nil {
-		return
+	if err := s.orbs.EnsureUsable(ctx, orbID, orbs.FeatureAttachments, false, 0); err != nil {
+		return err
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, "/attachments?"+q.Encode(), nil)
 	resp, err := s.orbs.Do(ctx, orbID, req)
 	if err != nil {
-		slog.Debug("attachments: 删除 orb 内副本失败", "orb", orbID, "err", err)
-		return
+		return err
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("orb answered %s", resp.Status)
+	}
+	return nil
 }
 
 // CheckUnbound 校验 ids（≤MaxPerMessage、不重复、存在）且每个都未绑定或已绑定到 threadID（空 = 新线程，须未绑定）。
@@ -594,8 +613,11 @@ func (s *Service) GC(ctx context.Context) {
 	if _, err := s.st.Q.DeleteStaleHomeWithheldMarks(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
 		slog.Warn("attachments: 回收首页的不可发送记录失败", "err", err)
 	}
-	if _, err := s.st.Q.DeleteStaleHomeLineage(ctx, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
-		slog.Warn("attachments: 回收首页的图片来源记录失败", "err", err)
+	if err := s.st.Q.DeleteCopiesOfDeletedOrbs(ctx); err != nil {
+		slog.Warn("attachments: 清理已删除环境的副本登记失败", "err", err)
+	}
+	if err := threads.DropOrphanMarks(ctx, s.st, s.now().Add(-staleWithheldTTL).UnixMilli()); err != nil {
+		slog.Warn("attachments: 回收没有用处的图片来源记录失败", "err", err)
 	}
 	stale, err := s.st.Q.ListUnboundAttachmentsBefore(ctx, s.now().Add(-unboundTTL).UnixMilli())
 	if err != nil {

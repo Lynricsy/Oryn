@@ -979,6 +979,12 @@ type HomeComposerDraft struct {
 	ClearedRev int64  `json:"clearedRev"`
 }
 
+type HostLibraryCopy struct {
+	OrbID string `json:"orbId"`
+	Ref   string `json:"ref"`
+	State int64  `json:"state"`
+}
+
 type HostToolIntent struct {
 	ID         string  `json:"id"`
 	ThreadID   string  `json:"threadId"`
@@ -1266,6 +1272,15 @@ type Orb struct {
 	Untrusted                   bool    `json:"untrusted"`
 	WorkspaceArchiveUnsupported bool    `json:"workspaceArchiveUnsupported"`
 	ComputerBotID               *string `json:"computerBotId"`
+}
+
+type OrbAttachmentCopy struct {
+	ThreadID    string `json:"threadId"`
+	OrbID       string `json:"orbId"`
+	Dir         string `json:"dir"`
+	Ref         string `json:"ref"`
+	State       int64  `json:"state"`
+	DeliveredAt int64  `json:"deliveredAt"`
 }
 
 type OrbDesktop struct {
@@ -2193,6 +2208,9 @@ type SubagentSteer struct {
 	Refs       string `json:"refs"`
 	Revoked    int64  `json:"revoked"`
 	CreatedAt  int64  `json:"createdAt"`
+	Outcome    string `json:"outcome"`
+	ImageRefs  string `json:"imageRefs"`
+	ResendKey  string `json:"resendKey"`
 }
 
 type SwapOp struct {

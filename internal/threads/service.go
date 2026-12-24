@@ -109,8 +109,8 @@ type Attachments interface {
 	// Deliver 绑定附件并确保它们都在 orb 内（orb 须已可用，不唤醒）。实现自行限定时限（随附件总字节伸缩），
 	// 超时视为投递失败，避免线程永远不静止。
 	Deliver(ctx context.Context, orbID, threadID string, ids []string) ([]DeliveredAttachment, error)
-	// Revoke 尽力删除 orb 内的投递副本（不唤醒），附件本身不动。
-	Revoke(ctx context.Context, orbID, threadID string, ids []string)
+	// Revoke 删除 orb 内的投递副本（不唤醒），附件本身不动；返回空才算都删掉了。
+	Revoke(ctx context.Context, orbID, threadID string, ids []string) error
 	// DeleteThread 删除线程的全部附件（线程行删除之前调用）。
 	DeleteThread(ctx context.Context, threadID string) error
 }
@@ -635,6 +635,9 @@ type thread struct {
 	pendingModelSync []json.RawMessage
 	// recallMu 让撤回逐次进行；先于 mu 取得。
 	recallMu sync.Mutex
+	// copyMu 让删除环境内的副本逐次进行（withheld_copies.go），先于 mu 取得；copyRun 是最近一轮后台重试的编号，由 mu 保护。
+	copyMu  sync.Mutex
+	copyRun int
 	// recalling 为真时 agent 刚就绪、正在撤回断连期间打了码的排队消息：其余命令排队，撤回完再下发（见 recallFirstLocked）。
 	recalling bool
 	// swapHeld 是线程所在 orb 搬迁期间暂持的命令（按受理顺序；持久化在 startup_frames 里、带 orynHeld，见 swaphold.go）：
