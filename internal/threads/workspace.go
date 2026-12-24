@@ -14,6 +14,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/wsarchive"
 )
 
 // M39 工作区归档上的两种搬迁（docs/plan-m39.md 第 7、8 节），状态机本体在 swap.go：
@@ -590,7 +591,16 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 		if ctx.Err() != nil {
 			return errSwapStop
 		}
-		return swapFail(SwapFailImport, "importing the workspace into orb %s failed: %w", to, err)
+		code := SwapFailImport
+		switch {
+		case errors.Is(err, wsarchive.ErrDiskFull):
+			code = SwapFailDiskFull
+		case errors.Is(err, orbs.ErrHostDiskFull):
+			code = SwapFailHostDiskFull
+		case errors.Is(err, orbs.ErrHostInodesFull):
+			code = SwapFailHostInodesFull
+		}
+		return swapFail(code, "importing the workspace into orb %s failed: %w", to, err)
 	}
 	if full != nil {
 		s.swapNotice(ctx, op.ID, "This workspace was saved by an older version, which kept only the main repository without its git-ignored files, linked repositories, sessions and ~/orb-backup/. Other repositories, git worktrees, .env files, the rest of the home directory and installed packages from the previous orb were not saved.")

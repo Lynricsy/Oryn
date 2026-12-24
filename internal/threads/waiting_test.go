@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -299,4 +300,93 @@ func TestWaitingPushedAfterSnapshot(t *testing.T) {
 	defer k.mu.Unlock()
 	require.NotEmpty(t, k.got, "页面还以为有一条排着")
 	assert.Zero(t, k.got[len(k.got)-1])
+}
+
+// 首条消息写给 agent 之后同别的消息一样要有去向：没执行就作废的还给主人，执行了的不还；应答丢了、控制面随后重启也一样。
+func TestFirstMessageSettled(t *testing.T) {
+	const text = "首条任务"
+	voided := `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"aborted"}`
+	taken := `{"type":"message_start","message":{"role":"user","content":"首条任务"}}`
+	for _, mode := range []string{"", StartModePlan} {
+		for name, tc := range map[string]struct {
+			stop, restart, taken bool
+			end                  string
+			want                 []string
+		}{
+			"停止后作废":      {stop: true, end: voided, want: []string{text}},
+			"文字交还编辑器":    {stop: true, end: `{"type":"extension_ui_request","id":"u1","method":"set_editor_text","text":"首条任务","prepend":true}`, want: []string{text}},
+			"执行到一半停止":    {stop: true, taken: true, end: voided},
+			"停止后应答丢了并重启": {stop: true, restart: true, want: []string{text}},
+			"已进会话后重启":    {stop: true, taken: true, restart: true},
+			"没停过就重启":     {restart: true},
+		} {
+			t.Run(cmp.Or(mode, "无")+"/"+name, func(t *testing.T) {
+				f := newFixture(t, Config{})
+				k := &termSink{}
+				f.s.SetSink(k)
+				out, err := f.s.Create(f.ctx, CreateParams{Prompt: text, StartMode: mode, Title: "T"})
+				require.NoError(t, err)
+				th, err := f.s.get(f.ctx, out.ID)
+				require.NoError(t, err)
+				a := onProc(th, "bootA.1", f.s)
+				frames := sent(a)
+				if mode != "" {
+					i := slices.IndexFunc(frames, func(l string) bool { return strings.Contains(l, startModeFrame[mode]) })
+					require.GreaterOrEqual(t, i, 0)
+					f.respond(th, frames[i], true, `{"enabled":true}`)
+					frames = sent(a)
+				}
+				i := slices.IndexFunc(frames, func(l string) bool { return strings.Contains(l, text) })
+				require.GreaterOrEqual(t, i, 0)
+				if tc.stop {
+					f.abort(th)
+				}
+				if tc.taken {
+					f.s.onFrame(f.ctx, th, th.orbID, []byte(taken))
+				}
+				if tc.restart {
+					f, a = restartReady(t, f, out.ID)
+					again := sent(a)
+					want := 0
+					if !tc.stop {
+						want = 1
+					}
+					if mode != "" && !tc.stop { // 开场模式先重新确认，提示词随后
+						j := slices.IndexFunc(again, func(l string) bool { return strings.Contains(l, startModeFrame[mode]) })
+						require.GreaterOrEqual(t, j, 0)
+						f.respond(loaded(t, f, out.ID), again[j], true, `{"enabled":true}`)
+						again = append(again, sent(a)...)
+					}
+					assert.Equal(t, want, countText(again, text), "%v", again)
+				} else {
+					f.respond(th, frames[i], true, `{}`)
+					end := tc.end
+					if strings.Contains(end, "%q") {
+						end = fmt.Sprintf(end, idOf(t, frames[i]))
+					}
+					f.s.onFrame(f.ctx, th, th.orbID, []byte(end))
+				}
+				if tc.want != nil {
+					f.waitCopies(out.ID, text)
+					if !tc.restart {
+						require.Eventually(t, func() bool {
+							_, notices, _, _ := k.snapshot()
+							return strings.Contains(strings.Join(notices, "\n"), startReturnedNotice)
+						}, 5*time.Second, time.Millisecond, "客户端要收回发送中的气泡")
+					}
+				} else if tc.taken {
+					assert.Equal(t, sendDone, f.sendState(out.ID, firstSendKey))
+				}
+				assert.Equal(t, len(tc.want), len(f.copies(out.ID)))
+				assert.Empty(t, f.waitingKeys(out.ID))
+			})
+		}
+	}
+}
+
+func loaded(t *testing.T, f *fixture, id string) *thread {
+	t.Helper()
+	th, err := f.s.get(f.ctx, id)
+	require.NoError(t, err)
+	return th
 }

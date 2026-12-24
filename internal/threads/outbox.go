@@ -95,6 +95,8 @@ type outSend struct {
 	// 已收进排队区或回合（见 voidedSend）；adrift 为真表示写过停止、它的应答或结局又丢了，要对照会话记录下结论。
 	cmdID                     string
 	stopped, admitted, adrift bool
+	// replayed 为真表示它是控制面重启前写出过的首条消息，等着随首批命令重放（trackFirstLocked）：这里先不管它。
+	replayed bool
 }
 
 // ---- 受理 ----
@@ -577,7 +579,8 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	for _, m := range rows {
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
-			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, peer: m.Peer, stopped: m.Stopped != 0, adrift: m.Stopped != 0}
+			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, peer: m.Peer, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
+			replayed: m.Key == firstSendKey && t.first != nil && t.first.written}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))
@@ -966,7 +969,7 @@ func (s *Service) requeueSendLocked(t *thread, p *pendingCmd) bool {
 // rewriteSendsLocked 在 agent 就绪时，把写给了眼下这个进程、应答丢了的消息用同一个键再写一次。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 	for _, r := range slices.Clone(t.sends) {
-		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight {
+		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight && !r.replayed {
 			s.resumeSendLocked(ctx, t, r, false)
 		}
 	}
@@ -976,7 +979,7 @@ func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 
 // orphanSend 报告 r 写给了一个不是眼下这个的进程，或写出后又停止、等不到结局了。调用方持有 t.mu。
 func (t *thread) orphanSend(r *outSend) bool {
-	return (r.state == sendWritten || r.state == sendAccepted) && (t.rxProc == "" || r.proc != t.rxProc || r.adrift && r.queueID == "")
+	return !r.replayed && (r.state == sendWritten || r.state == sendAccepted) && (t.rxProc == "" || r.proc != t.rxProc || r.adrift && r.queueID == "")
 }
 
 // watchSendsLocked 在有这样的消息时，隔一会儿核对一次会话记录，直到都有结论。调用方持有 t.mu。
@@ -1214,7 +1217,11 @@ func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	if cmdOrigin(row.Origin) == originAuto {
 		to += "-auto"
 	}
-	return returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
+	m := returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
+	if row.Key == firstSendKey {
+		m.code = startReturnedNotice
+	}
+	return m
 }
 
 // sentImagesKey 是这条消息在 sent_images 里的键：同一条消息无论写出几次都只登记一次。

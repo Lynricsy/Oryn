@@ -4,10 +4,13 @@ package providerrt
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 )
@@ -51,6 +54,7 @@ func (s *hostMetricsSampler) fillPlatformMetrics(m *apigen.ProviderHostMetrics, 
 		m.DiskPath = &path
 		m.DiskTotalBytes = total
 		m.DiskUsedBytes = used
+		avail = backingAvail(path, avail)
 		m.DiskAvailableBytes = &avail
 	}
 }
@@ -159,6 +163,37 @@ func readProcMemInfo(path string) (total, used, avail uint64, ok bool) {
 	}
 	used = total - avail
 	return total, used, avail, true
+}
+
+// btrfsMagic 是 statfs 里 btrfs 的类型号：它改写已分配的块也要新空间，镜像文件不稀疏也会继续占用。
+const btrfsMagic = 0x9123683e
+
+// backingAvail 把 path 的可用空间收紧到它最终能用上的：path 在 loop 挂载的镜像文件里时，往里写会让镜像在外层文件系统上变大，
+// 外层剩多少才是真正的上限。镜像已全部预先分配时不会再变大（btrfs 除外）。
+func backingAvail(path string, avail int64) int64 {
+	for range 4 { // 镜像里再套镜像
+		var st unix.Stat_t
+		if unix.Stat(path, &st) != nil {
+			return avail
+		}
+		dev := fmt.Sprintf("/sys/dev/block/%d:%d", unix.Major(st.Dev), unix.Minor(st.Dev))
+		b, err := os.ReadFile(dev + "/loop/backing_file")
+		if err != nil {
+			b, err = os.ReadFile(dev + "/../loop/backing_file") // 分区
+		}
+		if err != nil {
+			return avail
+		}
+		path = strings.TrimSuffix(string(b), "\n")
+		var fs unix.Statfs_t
+		if unix.Stat(path, &st) != nil || unix.Statfs(path, &fs) != nil {
+			return avail
+		}
+		if st.Blocks*512 < st.Size || uint32(fs.Type) == btrfsMagic {
+			avail = min(avail, int64(fs.Bavail)*int64(fs.Bsize))
+		}
+	}
+	return avail
 }
 
 func statDisk(path string) (resolved string, total, used, avail int64, ok bool) {

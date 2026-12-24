@@ -11,11 +11,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -403,18 +407,205 @@ func TestSystemIssues(t *testing.T) {
 	assert.GreaterOrEqual(t, rep.Bytes, int64(4))
 }
 
-// 截断或改过的归档导入必定报错。
+// 验收：除文件内容外与真实恢复逐项相同（名字、类型、权限、大小、时间、链接），几乎不占盘；npm 包与依赖同样核对。
+func TestImportCheck(t *testing.T) {
+	src, full, check := t.TempDir(), t.TempDir(), t.TempDir()
+	pkg := npmPackage(t, src, map[string]string{"index.js": "a", "big.js": strings.Repeat("npm!", 1<<18)})
+	write(t, src+"/app/node_modules/a/index.js", "a", 0o644)
+	write(t, src+"/app/node_modules/a/big.js", strings.Repeat("npm!", 1<<18), 0o755)
+	write(t, src+"/app/node_modules/.package-lock.json", fmt.Sprintf(`{"packages":{"node_modules/a":{"integrity":%q}}}`, pkg), 0o644)
+	write(t, src+"/data/中文 \n名.db", strings.Repeat("0123456789abcdef", 1<<20), 0o600)
+	write(t, src+"/data/small", "x", 0o755)
+	write(t, src+"/repo/.git/worktrees/wt/gitdir", src+"/wt/.git\n", 0o644)
+	write(t, src+"/wt/.git", "gitdir: "+src+"/repo/.git/worktrees/wt\n", 0o644)
+	require.NoError(t, os.Link(src+"/data/small", src+"/hard"))
+	require.NoError(t, os.Symlink("/nowhere", src+"/broken"))
+	require.NoError(t, os.Mkdir(src+"/empty", 0o700))
+	_, archive, err := export(t, Request{Home: src})
+	require.NoError(t, err)
+
+	a := restore(t, Request{Home: full}, archive)
+	b := restore(t, Request{Home: check, Check: true}, archive)
+	assert.Equal(t, a, b)
+	strip := regexp.MustCompile(` [0-9a-f]{64}$`)
+	want, got := listing(t, full), listing(t, check)
+	for _, m := range []map[string]string{want, got} {
+		for k, v := range m {
+			m[k] = strip.ReplaceAllString(v, "")
+		}
+		for _, k := range []string{".", "wt/.git", "repo/.git/worktrees/wt/gitdir"} {
+			delete(m, k) // 目标的家目录不同：指针已改写
+		}
+	}
+	assert.Equal(t, want, got)
+	ptr, err := os.ReadFile(check + "/wt/.git")
+	require.NoError(t, err)
+	assert.Equal(t, "gitdir: "+check+"/repo/.git/worktrees/wt\n", string(ptr))
+	var blocks int64
+	require.NoError(t, filepath.WalkDir(check, func(p string, _ os.DirEntry, err error) error {
+		require.NoError(t, err)
+		var st unix.Stat_t
+		require.NoError(t, unix.Lstat(p, &st))
+		if st.Mode&unix.S_IFMT == unix.S_IFREG {
+			blocks += st.Blocks * 512
+		}
+		return nil
+	}))
+	assert.Less(t, blocks, int64(256<<10), "17 MB 的内容没有落盘")
+}
+
+// 截断或改过的归档导入必定报错，验收同样：文件内容、npm 包、权限、链接目标。
 func TestDamagedArchive(t *testing.T) {
 	src := t.TempDir()
 	write(t, src+"/a", strings.Repeat("a", 5000), 0o644)
+	pkg := npmPackage(t, src, map[string]string{"index.js": "from the package"})
+	write(t, src+"/node_modules/p/index.js", "from the package", 0o644)
+	write(t, src+"/node_modules/.package-lock.json", fmt.Sprintf(`{"packages":{"node_modules/p":{"integrity":%q}}}`, pkg), 0o644)
+	require.NoError(t, os.Symlink("target", src+"/link"))
 	_, archive, err := export(t, Request{Home: src})
 	require.NoError(t, err)
 	flipped := bytes.Clone(archive)
 	flipped[bytes.Index(flipped, []byte("aaaaaaaa"))+100] = 'b'
-	for name, body := range map[string][]byte{"truncated": archive[:len(archive)/2], "flipped": flipped} {
-		_, err := serve(t, Request{Op: "import", Home: t.TempDir()}, bytes.NewReader(body))
-		assert.Error(t, err, name)
+	// edit 重写归档里的一个条目，manifest 不变
+	edit := func(name string, change func(h *tar.Header)) []byte {
+		var out bytes.Buffer
+		tr, tw := tar.NewReader(bytes.NewReader(archive)), tar.NewWriter(&out)
+		found := false
+		for {
+			h, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			if h.Name == name {
+				found = true
+				change(h)
+			}
+			require.NoError(t, tw.WriteHeader(h))
+			_, err = io.Copy(tw, tr)
+			require.NoError(t, err)
+		}
+		require.NoError(t, tw.Close())
+		require.True(t, found, name)
+		return out.Bytes()
 	}
+	// 去掉 / 只留一部分条目，tar 本身仍然完整
+	cut := func(keep func(name string) bool) []byte {
+		var out bytes.Buffer
+		tr, tw := tar.NewReader(bytes.NewReader(archive)), tar.NewWriter(&out)
+		for {
+			h, err := tr.Next()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			if !keep(h.Name) {
+				continue
+			}
+			require.NoError(t, tw.WriteHeader(h))
+			_, err = io.Copy(tw, tr)
+			require.NoError(t, err)
+		}
+		require.NoError(t, tw.Close())
+		return out.Bytes()
+	}
+	for name, body := range map[string][]byte{
+		"empty":       nil,
+		"no manifest": cut(func(n string) bool { return n != manifestName }),
+		"entry lost":  cut(func(n string) bool { return n != "home/link" }),
+		"truncated":   archive[:len(archive)/2],
+		"flipped":     flipped,
+		"mode":        edit("home/a", func(h *tar.Header) { h.Mode = 0o600 }),
+		"symlink":     edit("home/link", func(h *tar.Header) { h.Linkname = "elsewhere" }),
+		"member":      edit("home/node_modules/p/index.js", func(h *tar.Header) { h.PAXRecords[paxMember] = "other.js" }),
+	} {
+		for _, check := range []bool{false, true} {
+			_, err := serve(t, Request{Op: "import", Home: t.TempDir(), Check: check}, bytes.NewReader(body))
+			assert.Error(t, err, "%s check=%v", name, check)
+		}
+	}
+}
+
+// 稀疏文件恢复后内容相同，也仍然稀疏：来源放得下的，恢复时不会因为空洞被写实而放不下。
+func TestSparseStaysSparse(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	f, err := os.Create(src + "/disk.img")
+	require.NoError(t, err)
+	for _, off := range []int64{0, 5<<20 + 123, 40<<20 - 1} { // 开头、不对齐的中间、结尾
+		_, err = f.WriteAt([]byte("data"), off)
+		require.NoError(t, err)
+	}
+	require.NoError(t, f.Truncate(64<<20)) // 末尾是空洞
+	require.NoError(t, f.Close())
+	write(t, src+"/zeros-then-x", strings.Repeat("\x00", 5000)+"x", 0o644)
+	write(t, src+"/empty", "", 0o644)
+	want := listing(t, src)
+	_, archive, err := export(t, Request{Home: src})
+	require.NoError(t, err)
+	restore(t, Request{Home: dst}, archive)
+	got := listing(t, dst)
+	delete(want, ".")
+	delete(got, ".")
+	assert.Equal(t, want, got)
+	var st unix.Stat_t
+	require.NoError(t, unix.Stat(dst+"/disk.img", &st))
+	assert.Less(t, st.Blocks*512, int64(1<<20))
+}
+
+// 恢复写完会把落盘的内容读回来核对：盘上的字节、权限或链接与归档不同就失败，不算恢复成功。
+func TestImportFindsBadWrites(t *testing.T) {
+	src := t.TempDir()
+	write(t, src+"/a", strings.Repeat("a", 9000), 0o644)
+	require.NoError(t, os.Symlink("x", src+"/l"))
+	_, archive, err := export(t, Request{Home: src})
+	require.NoError(t, err)
+	for name, damage := range map[string]func(dir string) error{
+		"none": func(string) error { return nil },
+		"content": func(dir string) error {
+			fi, err := os.Stat(dir + "/a")
+			return errors.Join(err, os.WriteFile(dir+"/a", bytes.Repeat([]byte("b"), 9000), 0o644), os.Chtimes(dir+"/a", fi.ModTime(), fi.ModTime()))
+		},
+		"mode":    func(dir string) error { return os.Chmod(dir+"/a", 0o600) },
+		"link":    func(dir string) error { return errors.Join(os.Remove(dir+"/l"), os.Symlink("y", dir+"/l")) },
+		"missing": func(dir string) error { return os.Remove(dir + "/a") },
+	} {
+		dst := t.TempDir()
+		m := &importer{req: Request{Home: dst}, index: map[string]string{}, pending: map[string][]int{}, members: map[int]string{},
+			sums: map[string]map[string]string{}, buf: make([]byte, 1<<20)}
+		_, err := m.extract(t.Context(), bytes.NewReader(archive))
+		require.NoError(t, err)
+		require.NoError(t, m.dirMeta())
+		require.NoError(t, damage(dst))
+		if err := m.verify(t.Context()); name == "none" {
+			assert.NoError(t, err)
+		} else {
+			assert.Error(t, err, name)
+		}
+	}
+}
+
+// 目标的可用空间低于要留的：还没写就拒绝；写的途中发现也停，不留半个文件。
+func TestImportKeepsRoom(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, src+"/big", strings.Repeat("0123456789abcdef", 1<<18), 0o644)
+	_, archive, err := export(t, Request{Home: src})
+	require.NoError(t, err)
+
+	require.NoError(t, CheckRoom(dst, Need{Bytes: 1, Entries: 1}, 1))
+	var f *Failure
+	require.ErrorAs(t, CheckRoom(dst, Need{Bytes: 1 << 61}, 0), &f)
+	assert.Equal(t, FullSpace, f.Full)
+	var st unix.Statfs_t
+	require.NoError(t, unix.Statfs(dst, &st))
+	if st.Files > 0 { // btrfs 不限 inode 数
+		require.ErrorAs(t, CheckRoom(dst, Need{Entries: 1 << 61}, 0), &f)
+		assert.Equal(t, FullInodes, f.Full)
+	}
+
+	_, err = serve(t, Request{Op: "import", Home: dst, Reserve: 1 << 61}, bytes.NewReader(archive))
+	require.ErrorAs(t, err, &f)
+	assert.Equal(t, FullSpace, AsFailure(err).Full)
+	assert.Equal(t, []string{"."}, slices.Collect(maps.Keys(listing(t, dst))))
 }
 
 // 暂停期间别的进程不再写，恢复后接着写。

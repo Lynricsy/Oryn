@@ -110,6 +110,13 @@ func TestReclaimKeepsEverything(t *testing.T) {
 	src, dst := e.homes[srcOrb], e.homes[dstOrb]
 	buildUserContent(t, src)
 	crashedDB(t, filepath.Join(src, "workspace", "data"))
+	extra := filepath.Join(src, "workspace", "样本 одно")
+	writeFile(t, filepath.Join(extra, "空.txt"), "", 0o640)
+	writeFile(t, filepath.Join(extra, strings.Repeat("很长的目录名/", 60)+strings.Repeat("n", 250)), "deep", 0o600)
+	writeFile(t, filepath.Join(extra, "one"), "linked", 0o604)
+	require.NoError(t, os.Link(filepath.Join(extra, "one"), filepath.Join(extra, "two")))
+	writeFile(t, filepath.Join(extra, "sparse.img"), "head", 0o600)
+	require.NoError(t, os.Truncate(filepath.Join(extra, "sparse.img"), 32<<20))
 	want := e.listing(srcOrb)
 	repo := filepath.Join("workspace", "repo")
 	trees := []string{repo, "workspace/wt-plain", "workspace/wt-locked", "wt-detached", "workspace/second", "workspace/second/lib"}
@@ -133,6 +140,7 @@ func TestReclaimKeepsEverything(t *testing.T) {
 	require.Equal(t, StateReady, e.only(srcOrb).State, failMsg(e.only(srcOrb)))
 	require.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
 
+	e.restore()
 	assert.Equal(t, want, e.listing(dstOrb), "每个文件的路径、类型、权限、时间、内容与链接目标都一致")
 	assert.Equal(t, wantState, state(dst))
 	assert.NotContains(t, wantState["worktrees"], "prunable")
@@ -188,6 +196,7 @@ func TestReclaimUnreadableKept(t *testing.T) {
 	e.now.Add((25 * time.Hour).Milliseconds())
 	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+	e.restore()
 	assert.FileExists(t, filepath.Join(e.homes[dstOrb], "workspace", "data", "locked.bin"))
 }
 
@@ -349,5 +358,6 @@ func TestReclaimAcrossUpgrade(t *testing.T) {
 	e.svc.SetWorkspace(*e.reclaimConfig())
 	require.Equal(t, srcOrb, e.svc.reclaimNext(e.ctx))
 	assert.Equal(t, orbs.StateDeleting, e.orbState(srcOrb))
+	e.restore()
 	assert.FileExists(t, filepath.Join(e.homes[dstOrb], "workspace", "second", "only-copy.txt"))
 }

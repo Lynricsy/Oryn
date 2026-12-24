@@ -12655,6 +12655,16 @@ export interface components {
              * @description 普通文件字节数
              */
             bytes?: number;
+            /**
+             * Format: int64
+             * @description 条目数（含目录与链接）；导入端数出来的不同即失败，也用来检查目标的 inode 够不够
+             */
+            entries?: number;
+            /**
+             * Format: int64
+             * @description 恢复这些文件大约要占的磁盘字节数：按 4 KiB 块取整，稀疏文件只算实际占用
+             */
+            allocated?: number;
             root?: components["schemas"]["WorkspaceArchiveRoot"];
             mode?: components["schemas"]["WorkspaceArchiveMode"];
             /** @description 版本 1 的源端比对项；现在只读其中 `linked` 的键（挂载名） */
@@ -12737,7 +12747,7 @@ export interface components {
             archiveId?: components["schemas"]["WorkspaceArchiveId"];
             purpose: components["schemas"]["WorkspaceArchivePurpose"];
             /**
-             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
+             * @description `quota_exceeded`（备份总量达到上限，不回收、保留原 orb）、`disk_full`（数据盘放不下，不回收、保留原 orb）、`host_disk_full` / `host_inodes_full`（验收沙箱的磁盘空间 / inode 不够，不回收、保留原 orb）、`no_sandbox`（没有可用的沙箱 provider 做删盘前验收）、
              *     `incomplete`（有内容不能完整保存，或开始保存之后又有变化，见 `issues`）、`export_failed`、`export_interrupted`（保存时
              *     控制面重启）、`verify_failed`（在验收沙箱里恢复不出一样的内容）、`image_outdated`（供应端建新 orb 的镜像太旧，恢复不了）、
              *     `user_activity`（保存期间有人使用了线程，回收取消）、`orbd_outdated`（orb 的 orbd 太旧，也没能由控制面自带的 orbd
@@ -16703,7 +16713,10 @@ export interface components {
             diskTotalBytes: number;
             /** Format: int64 */
             diskUsedBytes: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 还能写多少字节；存储目录在 loop 挂载的镜像文件里时，不超过镜像所在文件系统的可用空间
+             */
             diskAvailableBytes?: number;
             diskPath?: string;
             /**
@@ -17831,7 +17844,7 @@ export interface components {
              *     `probe_failed`（会话在目标 orb 上续不上，`error` 写明线程与原因）、`threads_changed`（搬迁期间这台 orb 挂上了新线程）、
              *     `rebind_failed`（改绑事务的其它失败，例如 Profile 在移交时被别的 orb 取得）；
              *     M39：`incomplete`（来源有内容不能完整保存，或保存期间又有变化）、`orbd_outdated`（来源 orb 的 orbd 太旧，也没能代为保存）、
-             *     `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下，`transfer`）、
+             *     `export_failed`、`import_failed`（导出 / 导入工作区失败）、`quota_exceeded`（工作区备份总量达到上限，`transfer`）、`disk_full`（控制面数据盘放不下）、`host_disk_full` / `host_inodes_full`（新 orb 的磁盘空间 / inode 不够）、
              *     `untrusted_profile`（不可信备份记着浏览器 Profile，`restore` 拒绝）、`no_provider`（目标 provider 已停用或删除，
              *     `restore` 时也没有可用的默认 provider）。客户端应容忍未知值
              */
@@ -20625,6 +20638,8 @@ export interface components {
              * @enum {string}
              */
             continues?: "goal" | "loop";
+            /** @description 为真表示已证实开启它的是线程的首条消息，之前没有别的回合；省略 = 不是，或证实不了 */
+            first?: boolean;
         };
         UiAnswerRecord: {
             requestId: string;
