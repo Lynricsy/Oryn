@@ -687,21 +687,80 @@ async function mutateOrb(
 	return orb;
 }
 
-type OrbSwap = Schemas["OrbSwap"];
+/** 重新读一台 orb 并写入索引（在途期间有新推送时以推送为准）。 */
+export function refreshOrb(orbId: string): Promise<Orb> {
+	return mutateOrb(orbId, () =>
+		unwrap(api.GET("/api/v1/orbs/{id}", { params: { path: { id: orbId } } })),
+	);
+}
 
 /**
- * 发搬迁请求（M37）：应答是 `OrbSwap` 而不是 orb，按 `patch` 并进索引里的 orb（同 `mutateOrb`，在途期间有新推送时以推送为准），
- * 信息面板与菜单不必等推送就能显示进度。
+ * 发应答不是整台 orb 的变更（M37 搬迁的 `OrbSwap`、换配置的 `OrbResize`）：按 `patch` 并进索引里的 orb
+ * （同 `mutateOrb`，在途期间有新推送时以推送为准），信息面板与菜单不必等推送就能显示进度。
  */
-async function mutateSwap(
+async function mutateOrbPart<T>(
 	orb: Orb,
-	send: () => Promise<OrbSwap>,
-	patch: (orb: Orb, swap: OrbSwap) => Orb,
-): Promise<OrbSwap> {
+	send: () => Promise<T>,
+	patch: (orb: Orb, part: T) => Orb,
+): Promise<T> {
 	const mark = orbPushMark(orb.id);
-	const swap = await send();
-	acceptOrbReply(patch(indexStore.getState().orbs[orb.id] ?? orb, swap), mark);
-	return swap;
+	const part = await send();
+	acceptOrbReply(patch(indexStore.getState().orbs[orb.id] ?? orb, part), mark);
+	return part;
+}
+
+type OrbResize = Schemas["OrbResize"];
+
+/** `Orb.resize` 只放未了结的申请，其余状态随应答去掉。 */
+function withResize({ resize: _, ...orb }: Orb, resize: OrbResize): Orb {
+	return resize.state === "pending" ||
+		resize.state === "applying" ||
+		resize.state === "applied"
+		? { ...orb, resize }
+		: orb;
+}
+
+/** 批准或拒绝 agent 换配置的申请；已被处理过时 409 `resize_not_pending`。 */
+export function useDecideOrbResize() {
+	return useMutation({
+		mutationFn: ({
+			orb,
+			resize,
+			decision,
+		}: {
+			orb: Orb;
+			resize: OrbResize;
+			decision: Schemas["OrbResizeDecisionRequest"]["decision"];
+		}) =>
+			mutateOrbPart(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/resize/{resizeId}/decision", {
+							params: { path: { id: orb.id, resizeId: resize.id } },
+							body: { decision },
+						}),
+					),
+				withResize,
+			),
+	});
+}
+
+/** 现在就恢复临时扩容前的配置；占用放不下时 409 `resize_busy`，配置不变。 */
+export function useRestoreOrbResize() {
+	return useMutation({
+		mutationFn: ({ orb, resize }: { orb: Orb; resize: OrbResize }) =>
+			mutateOrbPart(
+				orb,
+				() =>
+					unwrap(
+						api.POST("/api/v1/orbs/{id}/resize/{resizeId}/restore", {
+							params: { path: { id: orb.id, resizeId: resize.id } },
+						}),
+					),
+				withResize,
+			),
+	});
 }
 
 /**
@@ -719,7 +778,7 @@ export function useSwapOrb() {
 			type: string;
 			provider?: string;
 		}) =>
-			mutateSwap(
+			mutateOrbPart(
 				orb,
 				() =>
 					unwrap(
@@ -737,7 +796,7 @@ export function useSwapOrb() {
 export function useCancelOrbSwap() {
 	return useMutation({
 		mutationFn: (orb: Orb) =>
-			mutateSwap(
+			mutateOrbPart(
 				orb,
 				() =>
 					unwrap(
@@ -754,7 +813,7 @@ export function useCancelOrbSwap() {
 export function useRollbackOrbSwap() {
 	return useMutation({
 		mutationFn: (orb: Orb) =>
-			mutateSwap(
+			mutateOrbPart(
 				orb,
 				() =>
 					unwrap(

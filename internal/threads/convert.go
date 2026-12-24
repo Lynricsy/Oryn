@@ -140,6 +140,7 @@ func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
 	if _, f := s.orbs.Features(o.ID); f != nil {
 		v.Features = f
 	}
+	v.Pressure = s.orbs.Pressure(o.ID)
 	if st, err := s.SwapStates(ctx, o.ID); err != nil {
 		slog.Warn("threads: 读取 orb 搬迁状态失败", "orb", o.ID, "err", err)
 	} else {

@@ -60,6 +60,8 @@ func (nopOrbs) SwapProbe(context.Context, string, []apigen.LinkCtlSwapProbeThrea
 
 func (nopOrbs) MountLinked(context.Context, string, []orbs.LinkedMount) error { return nil }
 func (nopOrbs) CopyLinked(context.Context, string, string) error              { return nil }
+func (nopOrbs) Resize(context.Context, string, string) error                  { return nil }
+func (nopOrbs) Pressure(string) []apigen.OrbPressureKind                      { return nil }
 func (nopOrbs) FlushOmpApply(context.Context)                                 {}
 func (nopOrbs) SyncLinked(context.Context, string) error                      { return nil }
 
