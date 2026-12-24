@@ -480,6 +480,8 @@ type clientMsg struct {
 	ID       string  `json:"id"`
 	// Key 是 cmd 的幂等键（重连后重发在途命令时不变，见 threads.CommandKeyed）。
 	Key string `json:"key"`
+	// Check 为真的 ui.response 只核对这个键的结果，不下发。
+	Check bool `json:"check"`
 	// Turn 是 stop.confirm 确认的回合。
 	Turn string `json:"turn"`
 	// Keys 是 waiting.return 要取回的消息。
@@ -642,12 +644,26 @@ func (c *conn) handle(m clientMsg) {
 		if !needThread() {
 			return
 		}
-		if err := c.h.svc.UIResponseKeyed(c.ctx, tid, m.Key, m.Frame); err != nil {
-			c.fail(err, m.ThreadID, m.ID)
-		} else if m.ID != "" {
-			c.send(map[string]any{"type": "res", "threadId": tid, "id": m.ID,
-				"response": map[string]any{"type": "response", "command": "extension_ui_response", "success": true}})
+		submit := c.h.svc.UIResponseKeyed
+		if m.Check {
+			submit = c.h.svc.CheckUIResponse
 		}
+		wait, err := submit(c.ctx, tid, m.Key, m.Frame)
+		if err != nil {
+			c.fail(err, m.ThreadID, m.ID)
+			return
+		}
+		threadID, id := m.ThreadID, m.ID
+		go func() { // 送达可能要等环境恢复，不挡住这条连接后面的消息
+			if err := wait(c.ctx); err != nil {
+				if c.ctx.Err() == nil {
+					c.fail(err, threadID, id)
+				}
+			} else if id != "" {
+				c.send(map[string]any{"type": "res", "threadId": tid, "id": id,
+					"response": map[string]any{"type": "response", "command": "extension_ui_response", "success": true}})
+			}
+		}()
 	case "term.watch":
 		if !needThread() {
 			return

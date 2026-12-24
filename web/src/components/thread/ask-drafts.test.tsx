@@ -442,7 +442,7 @@ describe("回答只留在内存里", () => {
 			expect(screen.getByTestId("ask-send-status")).toBeVisible();
 			expect(toComposer()).toBeNull();
 			setPending(T, []);
-			expect(screen.getByTestId("ask-lost-answer")).toHaveTextContent(ANSWER);
+			expect(screen.getByTestId("ask-undelivered")).toHaveTextContent(ANSWER);
 			expect(screen.getByRole("button", { name: "复制" })).toBeVisible();
 			expect(toComposer()).toBeNull();
 			expect(getComposerDraft(T)).toMatchObject({ text: "", insert: null });
@@ -515,5 +515,68 @@ describe("回答只留在内存里", () => {
 		sessionStorage.setItem("oryn.askDrafts", `{"T-1":"${ANSWER}"}`);
 		await reload();
 		expect(stored()).not.toContain(ANSWER);
+	});
+});
+
+describe("提问随环境一起没了、回答没有送达", () => {
+	const sent = () => vi.spyOn(realtime, "cmd").mockResolvedValue({});
+
+	it("只点了选项的提问：选的内容留着，可以作为消息发给 agent", async () => {
+		const cmd = sent();
+		vi.mocked(realtime.answerUi).mockRejectedValue(
+			failed("answer_undelivered"),
+		);
+		const req = {
+			type: "extension_ui_request",
+			id: "sel-1",
+			method: "select",
+			title: "用哪个库？",
+			options: ["甲", "乙"],
+		} as ExtensionUiRequest;
+		setPending(T, [req]);
+		show(T);
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "乙" })),
+		);
+		// 环境还没换：提问留着，说明原因、可以重试
+		expect(screen.getByTestId("ask-send-status")).toHaveTextContent(
+			"线程的环境暂时连不上",
+		);
+		expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
+		setPending(T, []);
+		const lost = screen.getByTestId("ask-undelivered");
+		expect(lost).toHaveTextContent("用哪个库？");
+		expect(lost).toHaveTextContent("没有送达");
+		expect(lost).toHaveTextContent("乙");
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "作为消息发送" })),
+		);
+		expect(cmd.mock.calls[0]?.[1]).toMatchObject({
+			type: "prompt",
+			message: "回答刚才的提问「用哪个库？」：\n乙",
+		});
+		expect(screen.queryByTestId("ask-undelivered")).toBeNull();
+	});
+
+	it("写了字的提问：内容留着；无法确认的如实说明；发送失败时不丢", async () => {
+		sent().mockRejectedValue(failed("disconnected"));
+		vi.mocked(realtime.answerUi).mockRejectedValue(
+			failed("answer_unconfirmed"),
+		);
+		setPending(T, [request("editor")]);
+		show(T);
+		type(LONG);
+		await act(async () => submit());
+		setPending(T, []);
+		const lost = screen.getByTestId("ask-undelivered");
+		expect(lost).toHaveTextContent("没能确认");
+		expect(lost).toHaveTextContent(LONG);
+		await act(async () =>
+			fireEvent.click(screen.getByRole("button", { name: "作为消息发送" })),
+		);
+		expect(screen.getByTestId("ask-undelivered")).toHaveTextContent(LONG);
+		fireEvent.click(screen.getByRole("button", { name: "不要了" }));
+		expect(screen.queryByTestId("ask-undelivered")).toBeNull();
+		expect(screen.queryByTestId("ask-lost-answer")).toBeNull();
 	});
 });

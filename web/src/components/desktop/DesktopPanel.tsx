@@ -384,7 +384,10 @@ function DesktopView({
 	/** 非 main 屏的状态（`orb.screens[]`）；main 屏为 undefined */
 	screenState: OrbScreenState | undefined;
 	onWake: () => Promise<unknown>;
-	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
+	onAnswerAsk?: (
+		ask: Schemas["OrbDesktopAsk"],
+		value: string,
+	) => Promise<boolean>;
 	/** 给出即按触屏全屏页布局（见文件头），顶栏「返回」调它 */
 	onBack?: () => void;
 }): ReactNode {
@@ -571,10 +574,14 @@ function DesktopView({
 	};
 	const takeOver = () => void takeOverAsync().catch(() => {});
 	// 「完成」「跳过」作答后一并交还控制（原来单独的「交还」合进来：做完的人不必再点一次）
-	const answerAsk = (value: string) => {
+	const answerAsk = async (value: string) => {
 		const ask = ctl.ask;
-		if (!ask || !onAnswerAsk?.(ask, value)) return;
-		setAnswered(ask.requestId);
+		if (!ask || !onAnswerAsk) return;
+		setAnswered(ask.requestId); // 送达之前不能再点
+		if (!(await onAnswerAsk(ask, value))) {
+			setAnswered(null);
+			return;
+		}
 		if (ctl.userHeld) ctlMut.mutate("release");
 	};
 
@@ -1462,7 +1469,10 @@ export function OrbDesktop({
 	orb: Orb | undefined;
 	screen?: string;
 	onWake: () => Promise<unknown>;
-	onAnswerAsk?: (ask: Schemas["OrbDesktopAsk"], value: string) => boolean;
+	onAnswerAsk?: (
+		ask: Schemas["OrbDesktopAsk"],
+		value: string,
+	) => Promise<boolean>;
 	onBack?: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
