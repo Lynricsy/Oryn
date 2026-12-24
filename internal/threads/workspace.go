@@ -642,6 +642,13 @@ func (s *Service) restoreRebind(ctx context.Context, op db.SwapOp) error {
 		if n != want {
 			return fmt.Errorf("%w: rebound %d of %d threads on archive %s", errThreadsChanged, n, want, archive)
 		}
+		arc, err := q.GetWorkspaceArchive(ctx, archive)
+		if err != nil {
+			return err
+		}
+		if err := q.CarryOrbCopies(ctx, db.CarryOrbCopiesParams{ToOrb: to, FromOrb: arc.OrbID}); err != nil {
+			return err
+		}
 		if _, err := q.SetWorkspaceArchiveDeleted(ctx, db.SetWorkspaceArchiveDeletedParams{Now: now, ID: archive}); err != nil {
 			return err
 		}

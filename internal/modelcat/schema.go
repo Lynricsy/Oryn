@@ -195,7 +195,7 @@ func (c *Catalog) loadSchemaDisk() *schemaEntry {
 func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.cfg.OmpPath, "--mode", "rpc", "--no-session")
 	cmd.Dir = home
-	cmd.Env = ompEnv(home)
+	cmd.Env = c.ompEnv(home)
 	procgroup.Set(cmd)
 	cmd.Cancel = func() error { return procgroup.Kill(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
@@ -226,6 +226,7 @@ func (c *Catalog) rpcSettingsSchema(ctx context.Context, home string) ([]byte, e
 		err = sc.Err()
 	}
 	stopRPC(cmd, stdin, stdout)
+	c.dropPartialNatives(cmd)
 	switch {
 	case line != nil:
 		return line, nil

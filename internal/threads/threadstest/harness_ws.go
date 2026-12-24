@@ -21,8 +21,8 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 )
 
-// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录、关联仓库与 ~/workspace 的其余部分打成
-// tar（threads/<id>/**、linked/<挂载名>/**、repo/**，末尾 manifest.json），导入把它们解回目标 orb 的 $HOME（关联仓库目录整体
+// M39：工作区归档的 orbd 替身（wsarchive.Orbs）。导出把 orb $HOME 下各线程的会话目录、消息附件、关联仓库与 ~/workspace 的其余部分打成
+// tar（threads/<id>/**、attachments/**、linked/<挂载名>/**、repo/**，末尾 manifest.json），导入把它们解回目标 orb 的 $HOME（关联仓库目录整体
 // 替换）。只为线程服务的恢复与跨 provider 热换测试；真实的收放在 internal/fsarchive。
 
 // WorkspaceExport 实现 wsarchive.Orbs：orb 须有 link（同真实封装：没有 link → orbs.ErrOrbNotReady，不唤醒）；FailExport
@@ -83,6 +83,9 @@ func (o *Orbs) WorkspaceExport(_ context.Context, orbID string, threads []string
 		}
 	}
 	man["threads"] = append([]string{}, sorted...)
+	if err := add(filepath.Join(home, ".oryn", "attachments"), "attachments", ""); err != nil {
+		return nil, err
+	}
 	linkedDir := filepath.Join(home, "workspace", "linked")
 	if err := add(linkedDir, "linked", ""); err != nil {
 		return nil, err
@@ -153,6 +156,8 @@ func (o *Orbs) WorkspaceImport(_ context.Context, orbID string, _ orbs.ImportOpt
 				_ = os.RemoveAll(filepath.Join(home, ".oryn", "threads", id))
 			}
 			dst = filepath.Join(home, ".oryn", "threads", filepath.FromSlash(rest))
+		case strings.HasPrefix(h.Name, "attachments/"):
+			dst = filepath.Join(home, ".oryn", filepath.FromSlash(h.Name))
 		case strings.HasPrefix(h.Name, "repo/"):
 			dst = filepath.Join(home, "workspace", filepath.FromSlash(strings.TrimPrefix(h.Name, "repo/")))
 		case strings.HasPrefix(h.Name, "linked/"):
