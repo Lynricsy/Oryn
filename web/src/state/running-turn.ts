@@ -25,6 +25,15 @@ export interface TurnView {
 	knownAt?: number;
 	/** 这一轮是自动续跑的：它开始时线程状态要晚一点才变成运行中，停止按钮不能在这中间消失 */
 	continued?: boolean;
+	/** 线程是本页建的：服务端证实是首条消息开启的那个回合，就是用户在这里发出、要停的那条 */
+	created?: boolean;
+}
+
+/** 本页建线程时发出的那条开启的回合。 */
+function isOwnFirst(
+	view: TurnView,
+): view is TurnView & { current: RunningTurn } {
+	return !!view.created && !!view.current?.first;
 }
 
 export const UNKNOWN_TURN: TurnView = {
@@ -32,6 +41,9 @@ export const UNKNOWN_TURN: TurnView = {
 	since: 0,
 	prior: undefined,
 };
+
+/** 本页刚建好的线程，还没收到快照。 */
+export const NEW_THREAD_TURN: TurnView = { ...UNKNOWN_TURN, created: true };
 
 /** `resync`：来自快照，中间可能有没收到的回合。 */
 export function trackTurn(
@@ -44,7 +56,8 @@ export function trackTurn(
 	if (current && view.current?.id === current.id)
 		return view.current.text === current.text &&
 			view.current.verifiable === current.verifiable &&
-			view.current.continues === current.continues
+			view.current.continues === current.continues &&
+			view.current.first === current.first
 			? view
 			: { ...view, current };
 	if (current === null && view.current === null) return view;
@@ -52,13 +65,15 @@ export function trackTurn(
 	const seen =
 		now - view.since >= TURN_GRACE_MS ||
 		(view.prior === undefined && now - knownAt >= TURN_GRACE_MS);
-	const prior = seen || view.prior === null ? view.current : view.prior;
+	const prior =
+		seen || view.prior === null || isOwnFirst(view) ? view.current : view.prior;
 	return {
 		current,
 		since: now,
 		prior: resync && current && prior === null ? undefined : prior,
 		knownAt,
 		continued: current !== null && view.current?.continues !== undefined,
+		created: view.created,
 	};
 }
 
@@ -68,7 +83,7 @@ export function stopTarget(
 	now: number,
 ): RunningTurn | null | undefined {
 	// 两轮自动续跑之间：没有回合在跑，停止只会取消排好的下一轮，不会误停别的
-	if (view.current?.continues) return view.current;
+	if (view.current?.continues || isOwnFirst(view)) return view.current;
 	// 之前空闲：没有别的回合可混淆，刚开始的就是要停的
 	if (now - view.since < TURN_GRACE_MS)
 		return view.prior === null ? view.current : view.prior;

@@ -610,8 +610,13 @@ type thread struct {
 	restartReasons []string
 	// turn 是当前回合（runturn.go）；turnCore 为真表示在跑的 Core 自己发放并核对回合标识。stopTicket / stopTicketID 是
 	// 最近签发、还没用掉的强制停止票。
-	turn         activeTurn
-	turnCore     bool
+	turn     activeTurn
+	turnCore bool
+	// turnKnown 为真表示已经知道这个进程的 Core 发不发回合标识；turnGuess 见 runturn.go。
+	turnKnown bool
+	turnGuess *turnGuess
+	// firstSha 是首条消息第一次写出时的正文，等它开始执行时认出首个回合（activeTurn.first）。
+	firstSha     string
 	turnFrames   int // 收到过几帧 oryn_turn，见 refreshStateLocked
 	stopTicket   *stopTicket
 	stopTicketID string

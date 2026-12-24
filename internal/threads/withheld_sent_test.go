@@ -642,3 +642,28 @@ func TestResentFileKeepsReadNotice(t *testing.T) {
 		assert.Empty(t, c.recalls())
 	})
 }
+
+// 主人自己从排队里移走的消息没有送给模型：之后给它的图打码，不说「无法确认是否送达」。
+func TestRemovedMessageNotReported(t *testing.T) {
+	q := newQueueScene(t)
+	q.send("prompt", "先跑着")
+	q.answer(q.recv(), nil)
+	q.send("steer", "look", attShot, attCat)
+	m := q.recv()
+	q.answer(m, nil)
+	push := func(steering ...map[string]any) {
+		b, err := json.Marshal(map[string]any{"type": "queue_update", "steering": steering, "followUp": []any{}})
+		require.NoError(t, err)
+		q.s.onFrame(q.ctx, q.th, q.th.orbID, b)
+	}
+	push(map[string]any{"id": "s1", "text": m.Message, "images": m.Images})
+	require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"queue_remove","queueId":"s1"}`), noReply))
+	q.answer(q.recv(), map[string]any{"removed": true})
+	push()
+	q.redact()
+	q.s.onFrame(q.ctx, q.th, q.th.orbID, []byte(`{"type":"session_settled"}`))
+	rec, err := getWithheld(q.ctx, q.st.Q, q.th.id)
+	require.NoError(t, err)
+	assert.NotEmpty(t, rec.Items, "图照样不可发送")
+	assert.Empty(t, rec.Recalls)
+}

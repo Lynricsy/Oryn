@@ -55,9 +55,11 @@ export function canCopyImage(): boolean {
  * WebKit 只认用户手势里同步发起的 clipboard.write：先交出 Promise<Blob>，取到并转好再兑现。
  */
 export async function copyImageToClipboard(src: string): Promise<void> {
-	await navigator.clipboard.write([
-		new ClipboardItem({ "image/png": readImageBlob(src).then(toPng) }),
-	]);
+	await copyPng(readImageBlob(src).then(toPng));
+}
+
+export async function copyPng(png: Promise<Blob>): Promise<void> {
+	await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
 /** 点一个 `<a download>` 下载 href。 */
@@ -147,7 +149,7 @@ export function imageGroup(
 							`image-${Date.now()}.${extOf(src, blob.type)}`,
 							{ type: blob.type || "image/png" },
 						);
-						setFileOrigin(file, await originOfChatImage(src, origin, false));
+						setFileOrigin(file, await originOfChatImage(src, origin));
 						enqueueComposerFiles(askThreadId, [file]);
 						uiStore.getState().setThreadTab("agent");
 					},

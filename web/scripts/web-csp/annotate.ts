@@ -1,4 +1,4 @@
-/** 图片标注（T28）：各种来源的图片都能打开标注，裁剪、箭头、打码后发出去的就是打过码的那份。 */
+/** 图片标注（T28）：各种来源的图片都能打开标注，输入框里的裁剪、箭头、打码后发出去的就是打过码的那份。 */
 import type { Page } from "playwright-core";
 import {
 	assert,
@@ -51,8 +51,8 @@ async function draftSynced(d: Device, thread: string) {
 	throw new Error("附件没有随草稿同步到服务端");
 }
 
-/** 裁掉四周一成、画箭头、把左上四分之一打码，点「完成」。 */
-async function annotate(d: Device) {
+/** 裁掉四周一成、画箭头、把左上四分之一打码，点「完成」；`masks` 为假时是输入框以外的图，没有打码。 */
+async function annotate(d: Device, masks = true) {
 	const canvas = d.page.getByTestId("annotator-canvas");
 	const alert = d.page.getByRole("dialog").getByRole("alert");
 	await canvas.or(alert).first().waitFor();
@@ -67,8 +67,10 @@ async function annotate(d: Device) {
 	await dragOn(d.page, [0.1, 0.1], [0.9, 0.9]);
 	await tool("箭头");
 	await dragOn(d.page, [0.6, 0.9], [0.9, 0.6]);
-	await tool("打码");
-	await dragOn(d.page, [0, 0], [0.5, 0.5]);
+	if (masks) {
+		await tool("打码");
+		await dragOn(d.page, [0, 0], [0.5, 0.5]);
+	}
 	await d.page
 		.getByRole("dialog")
 		.getByRole("button", { name: "完成" })
@@ -159,7 +161,7 @@ export const annotateScenarios: Scenario[] = [
 
 			await d.page.locator("main img").last().click();
 			await d.button("标注副本").click();
-			await annotate(d);
+			await annotate(d, false);
 			await d
 				.button(`标注 ${NAME.replace(".png", "-annotated-annotated.png")}`)
 				.waitFor();

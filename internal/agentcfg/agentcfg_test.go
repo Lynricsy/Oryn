@@ -134,57 +134,69 @@ func TestImportAndRender(t *testing.T) {
 	}
 }
 
-// Core 遇到结构错误会停用整个 models.yml：被点名的 provider 缩成最小写法、路由带原因，其余原样下发。
-func TestRenderDisablesRejectedProviders(t *testing.T) {
-	const yml = `providers:
-  a.b:
-    baseUrl: https://ab.example.com/v1
-    apiKey: "${oryn:secret:omp/models/a.b/apiKey}"
+// Core 遇到结构错误会停用整个 models.yml：写错的 provider 缩成最小写法、路由带原因，不下发它的密钥；其余原样下发，键名相近的
+// 也不受牵连。
+func TestRenderDisablesMalformedProviders(t *testing.T) {
+	const yml = `providerIcons: {b: 5}
+fallbackImageCountBudget: 3
+shared: &shared {Accept: text}
+providers:
+  b: &b
+    baseUrl: https://b.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b/apiKey}"
     api: zz
-    models: [{id: m1, contextWindow: 200k}, {name: 没有 id}]
-  a:
-    baseUrl: https://a.example.com/v1
-    apiKey: "${oryn:secret:omp/models/a/apiKey}"
-    api: openai-completions
-    models: [{id: m2, contextWindow: 200000}]
+    headers: &h {X-A: a}
+    models: [{id: m1, baseUrl: "https://b-alt.example.com/v1", contextWindow: 200k}, {name: 没有 id}]
+  b.main:
+    baseUrl: https://main.example.com/v1
+    apiKey: "${oryn:secret:omp/models/b.main/apiKey}"
+    headers: *h
+    models: [{id: m2, baseUrl: "https://main-alt.example.com/v1", contextWindow: 200000}]
+  tavily:
+    apiKey: "${oryn:secret:omp/models/tavily/apiKey}"
+    authHeader: 是
+  other:
+    apiKey: "${oryn:secret:omp/models/other/apiKey}"
+    headers: *shared
   s: hello
+  n:
 `
-	r := fakeResolver{"omp/models/a.b/apiKey": {"sab", "SAB", ""}, "omp/models/a/apiKey": {"sa", "SA", ""}}
-	var seen string
-	out, err := RenderWith(map[string][]byte{ModelsFile: []byte(yml)}, r, RenderOptions{EgressAddr: "127.0.0.1:9911", Check: func(b []byte) []string {
-		seen = string(b)
-		return []string{"providers.a.b.api: must be X", "providers.a.b.models.1.id: must be a string", "providers.s: must be an object", "Provider a: 其它提示"}
-	}})
-	require.NoError(t, err)
-	assert.NotContains(t, seen, "9911", "校验时不能指向真实的代理端口")
-	assert.NotContains(t, seen, "SAB")
-
-	var doc struct {
-		Providers map[string]struct {
-			BaseURL string `yaml:"baseUrl"`
-			API     string `yaml:"api"`
-			APIKey  string `yaml:"apiKey"`
-			Models  []map[string]any
-		}
+	r := fakeResolver{
+		"omp/models/b/apiKey": {"sb", "SB", ""}, "omp/models/b.main/apiKey": {"sm", "SM", ""},
+		"omp/models/tavily/apiKey": {"st", "ST", ""}, "omp/models/other/apiKey": {"so", "SO", ""},
 	}
-	require.NoError(t, yaml.Unmarshal(out.Files[ModelsFile], &doc))
-	bad := doc.Providers["a.b"]
-	assert.Equal(t, "http://127.0.0.1:9911/llm/a.b", bad.BaseURL)
-	assert.Equal(t, "openai-completions", bad.API)
-	assert.Equal(t, []map[string]any{{"id": "m1"}}, bad.Models)
-	assert.Equal(t, "oryn-ph-sa", doc.Providers["a"].APIKey)
-	assert.Equal(t, []map[string]any{{"id": "m2", "contextWindow": 200000}}, doc.Providers["a"].Models)
-	assert.Equal(t, "http://127.0.0.1:9911/llm/s", doc.Providers["s"].BaseURL)
+	out, err := RenderWith(map[string][]byte{ModelsFile: []byte(yml)}, r, RenderOptions{EgressAddr: "127.0.0.1:9911"})
+	require.NoError(t, err)
+	doc, providers, err := parseModels(out.Files[ModelsFile])
+	require.NoError(t, err)
+	assert.Empty(t, dropBadTopLevel(doc.Content[0]), "下发的整份内容 Core 都接受")
+	for _, kv := range mapPairs(providers) {
+		assert.NoError(t, checkProvider(kv[1]), kv[0].Value)
+	}
+	get := func(key string) map[string]any { return coreValue(mapGet(providers, key)).(map[string]any) }
+	assert.Equal(t, map[string]any{
+		"api": "openai-completions", "apiKey": invalidKey, "baseUrl": "http://127.0.0.1:9911/llm/b",
+		"models": []any{map[string]any{"id": "m1"}},
+	}, get("b"))
+	main := get("b.main")
+	assert.Equal(t, "oryn-ph-sm", main["apiKey"])
+	assert.Equal(t, map[string]any{"X-A": "a"}, main["headers"], "引用了写错的那项里的内容也完整")
+	assert.Equal(t, map[string]any{"Accept": "text"}, get("other")["headers"])
 
-	assert.Equal(t, egress.Route{Origin: "https://a.example.com", SecretIDs: []string{"sa"}}, out.Routes["a"])
-	assert.ErrorContains(t, out.Routes["a.b"].Err, "models.1.id: must be a string")
-	assert.Empty(t, out.Routes["a.b"].SecretIDs)
-	assert.ErrorContains(t, out.Routes["s"].Err, "must be an object")
-	assert.Equal(t, []string{
-		"Provider a: 其它提示",
-		"模型服务 a.b 不可用：api: must be X；models.1.id: must be a string",
-		"模型服务 s 不可用：must be an object",
-	}, out.Invalid)
+	assert.Equal(t, egress.Route{Origin: "https://main.example.com", SecretIDs: []string{"sm"}}, out.Routes["b.main"])
+	assert.Equal(t, egress.Route{Origin: "https://main-alt.example.com", SecretIDs: []string{"sm"}}, out.Routes["b.main.m0"])
+	for _, k := range []string{"b", "b.m0", "b.m1", "tavily", "s", "n"} {
+		assert.Error(t, out.Routes[k].Err, k)
+		assert.Empty(t, out.Routes[k].SecretIDs, k)
+	}
+	assert.Equal(t, map[string]string{"ORYN_MODEL_KEY_OTHER": "SO"}, out.Env, "停用的不下发真实密钥")
+	require.Len(t, out.Invalid, 5)
+	assert.Contains(t, out.Invalid[0], "模型服务 b 不可用：api 只能是 openai-completions、")
+	assert.Contains(t, out.Invalid[0], "models[0].contextWindow 应为 数字；models[1] 缺少 id")
+	assert.Equal(t, "模型服务 tavily 不可用：authHeader 应为 true 或 false", out.Invalid[1])
+	assert.Equal(t, "模型服务 s 不可用：整项 应为 映射", out.Invalid[2])
+	assert.Equal(t, "providerIcons 写错，已忽略：b 应为 文字（数字要加引号）", out.Invalid[4])
+	assert.NotContains(t, strings.Join(out.Invalid, ""), "zz", "提示里不带主人写的值")
 }
 
 // M9：RenderAt 把模型地址改写到给定代理地址（协调宿主的端口），Render 等价于 RenderAt(EgressAddr)。

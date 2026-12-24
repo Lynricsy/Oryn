@@ -2747,7 +2747,7 @@ Web 的命令面板（Ctrl/⌘+K）里「对话内容」一组的数据源。规
 
 正文是 `{type: "error", error: {type, code, message}}`，不含密钥的值、名字与 id。每个请求都现读密钥，不缓存：删除后下一个请求就取不到。策略有缓存，读库失败时生成的残缺策略不进缓存。保存 omp 配置时立即作废已缓存的策略，由下一个请求按新配置重建，不论 orb 是否连着、下发是否成功；已经发出、正在返回的请求不中断。
 
-models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。引用的密钥与地址由控制面检查；结构错误（`api` 拼错、类型写错等）由钉住的 omp 检查（`coordinator.omp_path` 未配置时不查），因为 omp 遇到这类错误会停用整份 models.yml，被点名的 provider 先缩成最小写法再下发。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
+models.yml 里写错一个 provider 只停用它自己：它的路由不放行任何请求并回上表的错误，其余 provider 照常。Core 遇到结构错误（`api` 拼错、类型写错、数字没加引号等）会停用整份 models.yml，所以控制面在保存和下发时先按钉住的 Core 的规则（`core/models-schema.json`）逐个检查写法，写错的缩成最小写法再下发。检查在进程内完成，不运行 omp，与 `coordinator.omp_path` 是否配置无关。保存接口的 `warnings` 以 `invalid_provider` 逐条指明写错的地方。
 
 ### 出站代理：GitHub 路由
 
@@ -5617,13 +5617,18 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 
 ### 不可发送的附件（打码后的原图）
 
-主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
+主人在图片标注里打码后，同一张图里不包含这次打码的版本（原图、上级、别的打码副本）都不能再交给 agent，直到主人明确确认（`internal/threads/withheld.go`、`lineage.go`、`web/src/state/withheld.ts`）。
+
+**对主人承诺的只有发送前打码**：在输入框里、发送之前遮住，这一次只发遮好的那份，没遮的原图不随这次发送。已有的对话历史、排队中的消息、文件库与环境里的其他副本不受影响：以前发过的原图留在历史里，之后的请求和换模型时还会带上。所以「打码」只在输入框的标注器里有；排队条、消息、回复、工具结果、提问卡、附件面板、文件库、文件预览、笔记本与嵌入里打开的标注器只有裁剪、箭头和编号（`ImageAnnotator` 的 `canRedact` 缺省为假，新入口默认没有）。下面的撤回、重新判定与磁盘清理照常做，但只是尽力而为。
+
+记录在 `withheld_attachments`，与草稿分开：保存草稿（包括旧版页面、旧副本）、发送、移除附件、清空草稿、处理冲突副本都不清除它。
 
 |接口|operationId|说明|
 |---|---|---|
 |`POST /api/v1/threads/{id}/composer-draft/withheld`|`withholdComposerAttachments`|登记：`{refs, marks, device}` → `{rev, items, redactions, recalls}`，应答时已落盘；已经交给 agent 的最多等 3 秒撤回结果（见「撤回结果」）|
 |`POST /api/v1/threads/{id}/composer-draft/withheld/release`|`releaseComposerAttachments`|确认发送 `refs` 这一份：`{refs, marks, seenRev, device}`，只对列出的标记生效；之后又有过打码 → 409 `withheld_changed`（带最新记录），整个不生效。带 `withdraw: true` 时是放弃没有画完的打码，点名的标记从全部同源版本上作废|
 |`POST /api/v1/threads/{id}/composer-draft/derivations`|`recordComposerDerivation`|登记标注副本的来源：`{child, parents, image?, near?, redacted, marks?, name, seenRev, device}` → `{rev, items, redactions, source}`，应答时已落盘|
+|`GET /api/v1/threads/{id}/composer-draft/image-history`|`getComposerImageHistory`|输入框里的一张图以前是不是交给过 agent：`?ref=…&image=<sha256>&masked=` → `{history, fileKept}`。`sent`：同源或字节相同的图在本对话里已经发出或正在排队；`maybe`：写进过环境、结果不明、别的对话用过、来自文件库或来历查不清（不说明是哪条对话，别的对话的附件与不存在的一样）；`none`：没有依据，不等于从未发出。`masked` 查打好码的副本，只看同源里没遮全的版本。`fileKept`：文件库或环境里的原文件还在|
 |`POST /api/v1/attachments`、`POST /api/v1/assistant/files` 的 `itemKey`|`uploadAttachment`、`uploadAssistantFile`|登记这份上传是草稿里哪个附件条目的内容|
 |`POST /api/v1/composer/home-draft/withheld`、`…/withheld/release`|`withholdHomeComposerAttachments`、`releaseHomeComposerAttachments`|首页输入框（还没有线程 id），`refs` 只能是还没绑定线程的附件|
 
@@ -5631,6 +5636,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
 - **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
+- **标注着排队的图时那条消息去了哪**：排队区里少了一条不等于送达。`queue_remove`、`queue_clear`、`abort_and_restore_queue` 成功后，控制面推送 `queue_removed`（`queueIds`：移走的队列 id，不落库、不重放）；Web 据此分清「已送达」（它作为 user 消息进了会话）、「已移走」和「无法确认」（两样依据都没有）。标注器只属于打开时的那条对话：副本先在那里登记来源，再进那条对话的草稿；离开前先确认，对话已归档、已删除或存不上时标注留着，可以下载或复制。
 - **fork**：附件不复制。标记与来源按附件 id 记，所以在原线程还是分支里打码（以及主人对某一份的确认）、fork 之前还是之后、隔几层，两边都是同一份；图片的内容标识沿用最初那个线程（`threads.image_scope`）。能不能用附件另记（`attachment_grants`）：建 fork 时只登记它继承的用户消息里列着的，这些可以列出、放回输入框、发送；分叉点之后的、草稿、冲突副本与排队消息里的附件，从分支看与不存在的一样，也不出现在标记列表里。缺的那次打码画在另一条线程里、这里看不到副本时，`redactions` 的那一项带 `elsewhere: true`、`name` 为空。复制环境时，agent 启动前删掉随快照带来、分支不能用的附件文件（尽力而为；原线程的会话文件仍在快照里）。原线程删除后附件随之删除，记录留给分支。放回输入框的图，消息里列着的附件都查不到时标 `unsure:source:…`、先不发送。
 - **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列。每条受理了的插话登记在 `subagent_steers`，之后又打码时按它自己的标识在 Core 里一步撤回（`subagent_queue_remove`）：撤回了的去掉不可发送的图、补发给原来那个会话，会话已经不在的放回输入框；已经送达、无法确认、Core 不支持撤回的如实列在 `recalls` 里。登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`。图片在 fork 的另一边发出的，只在那一边提醒。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。
@@ -5647,9 +5653,9 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **撤回结果**：登记先落盘，撤回失败或超时不影响它。登记提交之后才看写出的消息，所以更早通过检查、还在路上的那条也跟踪得到。`recalls` 列出没有遮住的图已经交给 agent、还不能确定撤回的消息：`pending`（没有排进队列也没有写进会话的也算）、`read`（消息已送达，会话里已经出现）、`unknown`（没有出现，会话就静止了或进程退出；发给子 agent 的，Core 没有答复已撤回或已被取走）。Core 答复已移走的才从里面去掉，`Unknown queued message id` 不算。三件事互相独立、分开给出：消息（`status`）；原图是随消息直接发给模型的，还是只给了文件路径、无法确认 agent 是否打开过（`inline`）；环境磁盘上的副本（`copy`：`deleted` / `clearing` / `left`）。送达不说明图片被看过，副本删掉了也不说明没有被看过。没有哪条消息可以写上的副本单独列一条 `status: copy`，删掉后自动消失、不能收起。
 - **环境里的副本**：agent 随时能按路径打开投递过去的附件，所以附件变成不可发送之后，不论消息撤回了、送达了还是无法确认，文件都删掉。普通线程投递时登记在 `orb_attachment_copies`（迁移按已有附件补登；复制环境的 fork 连同登记一起带过去；换环境、换回、换到别的 provider、保存后恢复时，登记在改绑的同一事务里转到新环境，全部重新当作还在：搬过去的可能是删掉之前的磁盘；保存着的环境不清登记）。同一环境里各线程的附件彼此都读得到，任一线程就绪时把这台环境里要删的一起删掉，助手与 Space 对话共用协调宿主上的文件库目录，同步成功才在 `host_library_copies` 里记成已删除。删除请求没送到的，agent 就绪后先删掉、再放行排队的命令；连上之后 20 秒内仍删不掉时照常放行、继续重试，一直列着。环境已删除的直接结束。主人确认之后重新投递的不再删。agent 自己另存、截图得到的，以及断线期间它自己从磁盘读到的，管不到。
 - **撤回结果的变化**：结果变化时推送 `composer.draft`（`cause: withheld`）；主人收起之前一直在，收起或会话静止后清掉留着的正文。登记与模型读取同时发生时不保证拦得住，只保证如实说明。
-- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 6 个操作一律被拒。
+- **权限**：`att_…` 须属于该线程或还没绑定，`afl_…` 须属于该对话、没有归属或已共享；不满足与不存在一样 → 404 `attachment_not_found`，整个请求不生效。别的线程的附件被标记过这件事不透露。助手经 `oryn` 调这 7 个操作一律被拒。
 - **旧版页面**：写在草稿 `state` 里的标记（`withheld`、`supersedes`）在保存时并入记录，只加不减；升级前已有的由迁移 0156 并入。旧版页面可以照常打码，但它的「恢复」不会解除记录，要刷新到新版再恢复。
-- **Web**：画出打码当即登记，本机立刻生效。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
+- **Web**：画出打码当即登记，本机立刻生效。画之前（标注器里）与完成之后（附件条下面，刷新、换设备后仍在）按 `image-history` 写明历史里、文件库或环境里还有没有原图；查不到、断网时按可能发过说。输入框里与它内容完全相同的别的图一起登记（作为副本的来源之一）、先不发送，写明原因，由主人逐张恢复；登记之后再加进来的同一张图仍是新附件。标注副本（不论有没有打码）的来源存上之前「完成」不会把它放进草稿，也不发送、不清草稿，显示原因、可以重试；放进草稿前先与服务端对齐，输入框换成了别的设备的版本时副本加在末尾。附件条标出不可发送的图片和原因；「查看」里与缺的那几份并排，默认按钮是「返回补遮」，没画完的打码可以逐次放弃。再次标注一张已有完整打码副本的图时，默认在那份副本上继续；同一浏览器上次没画完的打码，由再次画完的那次接替。没存上的登记记在 localStorage，刷新后接着存。确认在服务端应答后才生效。
 - **边界**：打码之前已经发出的原图收不回来。全局助手对话里只随消息内联、没有上传的图片没有附件 id，只由本页按条目 key 拦；它的内容不会同步到别的设备。主人重新选择或粘贴同一张图、或把聊天里没有 id 的图片放进输入框，是新的附件，可以发送。
 
 ### 回退链
@@ -7306,7 +7312,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 ### 当前回合
 
-- `RunningTurn{id, text, verifiable}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。
+- `RunningTurn{id, text, verifiable, first?}`：快照的 `agent.turn` 与推送 `agent.turn{threadId, turn?}`（省略 `turn` = 没有回合在跑）。`text` 是开启它的那条输入的一行摘要。`first: true` 表示已证实开启它的是线程的首条消息（它开始执行时正文对得上）、之前没有别的回合：刚建好线程的页面据此第一下就停；没有这一项时照常先说明在跑哪一条。
 - 一个回合从开始执行一条输入，到它结束或下一条输入开始执行为止。工具循环、自动重试、压缩上下文、插话、后台任务结果都在同一个回合里；排队的后续消息开始执行时换回合。
 - 标识由 Core 发放（`oryn_turn` 帧，不转发给客户端；`get_state.orynTurn`），这时 `verifiable: true`。旧 Core 不发，控制面按同样的规则自己编一个，`verifiable: false`，丢帧、重启后重新编。
 

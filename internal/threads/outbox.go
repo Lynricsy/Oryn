@@ -95,6 +95,8 @@ type outSend struct {
 	// 已收进排队区或回合（见 voidedSend）；adrift 为真表示写过停止、它的应答或结局又丢了，要对照会话记录下结论。
 	cmdID                     string
 	stopped, admitted, adrift bool
+	// replayed 为真表示它是控制面重启前写出过的首条消息，等着随首批命令重放（trackFirstLocked）：这里先不管它。
+	replayed bool
 }
 
 // ---- 受理 ----
@@ -414,12 +416,27 @@ var changesQueue = map[string]bool{"queue_remove": true, "queue_edit": true, "qu
 
 // applyQueueChangeLocked 在 agent 应答成功后把主人的改动落到记录上：移走的不再续投、不再提示，改过的按新正文。调用方持有 t.mu。
 func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
+	var removed []string
+	if c.Type == "queue_remove" {
+		removed = append(removed, c.QueueID)
+	}
+	defer func() {
+		// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
+		if len(removed) > 0 {
+			frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": removed})
+			s.out().Frame(t.id, frame)
+			s.settleRemovedLocked(t, removed)
+		}
+	}()
 	for _, r := range slices.Clone(t.sends) {
 		if r.state != sendAccepted || r.proc != t.rxProc {
 			continue
 		}
 		switch c.Type {
 		case "queue_clear", "abort_and_restore_queue":
+			if r.queueID != "" {
+				removed = append(removed, r.queueID)
+			}
 			s.closeSendLocked(t, r, sendDone)
 		case "queue_remove":
 			if r.queueID == c.QueueID {
@@ -428,6 +445,24 @@ func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
 		case "queue_edit":
 			if r.queueID == c.QueueID {
 				s.editSendLocked(t, r, c.Text)
+			}
+		}
+	}
+}
+
+// settleRemovedLocked 结清移走的消息带过的图：它没有送给模型，之后打码不必再说它的下落；登记留着，正标注着它的图才认得出来源。
+// 调用方持有 t.mu。
+func (s *Service) settleRemovedLocked(t *thread, queueIDs []string) {
+	ctx := context.Background()
+	sent, err := s.sentMessages(ctx, t.id)
+	if err != nil {
+		slog.Warn("threads: 读取写给 agent 的消息失败", "thread", t.id, "err", err)
+		return
+	}
+	for _, m := range sent {
+		if m.Agent == "" && m.Proc == t.rxProc && m.Taken == 0 && m.QueueID != "" && slices.Contains(queueIDs, m.QueueID) {
+			if err := s.st.Q.SetSentImagesOutcome(ctx, db.SetSentImagesOutcomeParams{Key: m.Key, Outcome: recallSeen, Message: m.Message}); err != nil {
+				slog.Warn("threads: 结清移走的消息失败", "thread", t.id, "err", err)
 			}
 		}
 	}
@@ -534,7 +569,8 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 	for _, m := range rows {
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
-			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0}
+			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
+			replayed: m.Key == firstSendKey && t.first != nil && t.first.written}
 		t.sends = append(t.sends, r)
 		if m.State == sendAccepted {
 			t.keys.restore(m.Key, sendOK(typ))
@@ -926,7 +962,7 @@ func (s *Service) requeueSendLocked(t *thread, p *pendingCmd) bool {
 // rewriteSendsLocked 在 agent 就绪时，把写给了眼下这个进程、应答丢了的消息用同一个键再写一次。调用方持有 t.mu 且 agent 就绪。
 func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 	for _, r := range slices.Clone(t.sends) {
-		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight {
+		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight && !r.replayed {
 			s.resumeSendLocked(ctx, t, r, false)
 		}
 	}
@@ -936,7 +972,7 @@ func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 
 // orphanSend 报告 r 写给了一个不是眼下这个的进程，或写出后又停止、等不到结局了。调用方持有 t.mu。
 func (t *thread) orphanSend(r *outSend) bool {
-	return (r.state == sendWritten || r.state == sendAccepted) && (t.rxProc == "" || r.proc != t.rxProc || r.adrift && r.queueID == "")
+	return !r.replayed && (r.state == sendWritten || r.state == sendAccepted) && (t.rxProc == "" || r.proc != t.rxProc || r.adrift && r.queueID == "")
 }
 
 // watchSendsLocked 在有这样的消息时，隔一会儿核对一次会话记录，直到都有结论。调用方持有 t.mu。
@@ -1169,7 +1205,11 @@ func unsentMessage(row db.ThreadSend, why returnReason) returned {
 	if cmdOrigin(row.Origin) == originAuto {
 		to += "-auto"
 	}
-	return returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
+	m := returned{message: frameText(row.Frame), refs: slices.Concat(ids, frameImageRefs(row.Frame)), device: unsentDevice, to: to, note: unsentNotes[why]}
+	if row.Key == firstSendKey {
+		m.code = startReturnedNotice
+	}
+	return m
 }
 
 // sentImagesKey 是这条消息在 sent_images 里的键：同一条消息无论写出几次都只登记一次。
