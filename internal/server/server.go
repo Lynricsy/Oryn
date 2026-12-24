@@ -644,6 +644,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetReadSecrets(s.ChatSecrets, secretSrc)
 	s.Coord.SetGateSealer(box)
 	s.Coord.SetAlipay(pay.Alipay)
+	s.Orbs.OnOmpApplied(s.Coord.ConfigApplied)
 	s.Orbs.OnOmpApplied(func(rep orbs.ApplyReport) {
 		if rep.ProjectID == "" && slices.Contains(rep.Changed, agentcfg.MCPFile) {
 			pay.Refresh()

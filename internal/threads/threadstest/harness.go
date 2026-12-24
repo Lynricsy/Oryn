@@ -84,6 +84,7 @@ type Orbs struct {
 	env     []string
 	provID  string
 	gate    *orbs.Service // 只用它的写入口
+	flush   func()        // OnFlush
 	closeCh chan struct{}
 
 	// starting 在 mu 下登记；Close 先禁止新启动，再等已登记的启动结束。
@@ -859,6 +860,23 @@ func (o *Orbs) SwapProbe(ctx context.Context, orbID string, threads []apigen.Lin
 	var res apigen.LinkCtlSwapProbeResult
 	err := ctl.Call(ctx, string(apigen.MethodSwapProbe), apigen.LinkCtlSwapProbeParams{Threads: threads, TimeoutSeconds: &secs}, &res)
 	return res, err
+}
+
+// OnFlush 设置 FlushOmpApply 的替身；缺省什么也不做（没有待下发的配置）。
+func (o *Orbs) OnFlush(fn func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.flush = fn
+}
+
+// FlushOmpApply 实现 threads.Orbs。
+func (o *Orbs) FlushOmpApply(context.Context) {
+	o.mu.Lock()
+	fn := o.flush
+	o.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // Ctl 实现 threads.Orbs。

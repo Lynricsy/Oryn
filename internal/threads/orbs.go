@@ -160,6 +160,8 @@ type Orbs interface {
 	// Snapshot 以 snapID 为名拍快照并等待完成；按 (orb, snapID) 幂等，同名任务已存在时加入它。
 	Snapshot(ctx context.Context, orbID, snapID string) error
 	Ctl(orbID string) (*link.Ctl, bool)
+	// FlushOmpApply 在起 agent 之前把已保存、还没下发的 omp 配置发完；没有待下发的立即返回（internal/orbs/apply.go）。
+	FlushOmpApply(ctx context.Context)
 	HandleRequest(method string, fn func(ctx context.Context, orbID string, params json.RawMessage) (any, error))
 	HandleNotify(method string, fn func(ctx context.Context, orbID string, params json.RawMessage))
 	HandleStream(t string, fn func(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream))

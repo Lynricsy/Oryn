@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,8 +37,10 @@ const (
 	ompApplyTimeout = 30 * time.Second
 	// ompApplyRunTimeout 是一次下发（读配置、各 orb 并发下发、通知订阅方）的总上限。
 	ompApplyRunTimeout = 2 * time.Minute
-	appliedConfigFile  = "config.yml"
-	appliedManifest    = "manifest.json"
+	// ompFlushTimeout 是 FlushOmpApply 的等待上限：某台 orb 迟迟不应答时，不让别的 orb 上的 agent 一直起不来。
+	ompFlushTimeout   = 10 * time.Second
+	appliedConfigFile = "config.yml"
+	appliedManifest   = "manifest.json"
 )
 
 // OmpApplyConfig 是立即下发的依赖。
@@ -87,6 +90,7 @@ type ompApplier struct {
 	// requested / applied：每层已接受的写入次数与已下发完成时覆盖到的次数；requested > applied 即「待下发」。
 	requested, applied map[string]uint64
 	last               map[string]OmpApplyState // 每层最近一次下发的结果
+	settled            chan struct{}            // 每次下发完成时关闭并换新，FlushOmpApply 据此等待
 }
 
 // OmpApplyState 是一层 omp 配置的下发进度（apply-status 的 push）。
@@ -123,7 +127,7 @@ func (s *Service) EnableOmpApply(cfg OmpApplyConfig) error {
 		cfg.Debounce = ompApplyDebounce
 	}
 	a := &ompApplier{cfg: cfg, timers: map[string]*time.Timer{},
-		requested: map[string]uint64{}, applied: map[string]uint64{}, last: map[string]OmpApplyState{}}
+		requested: map[string]uint64{}, applied: map[string]uint64{}, last: map[string]OmpApplyState{}, settled: make(chan struct{})}
 	if _, err := os.Stat(filepath.Join(a.layerDir(""), appliedManifest)); errors.Is(err, os.ErrNotExist) {
 		files, err := a.load("")
 		if err != nil {
@@ -192,6 +196,41 @@ func (s *Service) ScheduleOmpApply(projectID string) {
 	})
 }
 
+// FlushOmpApply 把已保存、还在防抖的配置立即下发，并等到下发完成（含订阅方）；没有待下发的写入时立即返回。起 agent 之前
+// 调用：agent 只在启动时读模型配置，赶在下发之前起来的会一直用旧的。最多等 ompFlushTimeout，之后照常启动。
+func (s *Service) FlushOmpApply(ctx context.Context) {
+	a := s.ompApplier()
+	if a == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, ompFlushTimeout)
+	defer cancel()
+	a.mu.Lock()
+	want := map[string]uint64{}
+	for id, n := range a.requested {
+		if n > a.applied[id] {
+			want[id] = n
+			if t := a.timers[id]; t != nil {
+				t.Reset(0)
+			}
+		}
+	}
+	for {
+		maps.DeleteFunc(want, func(id string, n uint64) bool { return a.applied[id] >= n })
+		settled := a.settled
+		a.mu.Unlock()
+		if len(want) == 0 {
+			return
+		}
+		select {
+		case <-settled:
+		case <-ctx.Done():
+			return
+		}
+		a.mu.Lock()
+	}
+}
+
 // ApplyOmpHome 立即把全局 omp-home 下发到所有 ready 且支持 omphome-apply 的 orb，并通知订阅方。
 func (s *Service) ApplyOmpHome(ctx context.Context) (ApplyReport, error) {
 	return s.applyLayer(ctx, "")
@@ -229,6 +268,8 @@ func (s *Service) applyLayer(ctx context.Context, projectID string) (ApplyReport
 	a.mu.Lock()
 	a.applied[projectID] = max(a.applied[projectID], covers)
 	a.last[projectID] = st
+	close(a.settled)
+	a.settled = make(chan struct{})
 	a.mu.Unlock()
 	return rep, err
 }
