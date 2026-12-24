@@ -169,8 +169,24 @@ func (s *Service) WorkspaceImport(ctx context.Context, orbID string, version int
 		return res, orbdStatusError(resp)
 	}
 	defer resp.Body.Close()
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&res); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&res); err != nil {
 		return res, fmt.Errorf("workspace/import on orb %s: decode result: %w", orbID, err)
 	}
 	return res, nil
+}
+
+// PutBlob 把会话引用的一个附件放进 orb 的 ~/.omp/agent/blobs（目录由 orbd 在报告缺失时建好）。
+func (s *Service) PutBlob(ctx context.Context, orbID, sha string, body io.Reader) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "/fs/file?"+url.Values{"path": {"~/.omp/agent/blobs/" + sha}}.Encode(), body)
+	if err != nil {
+		return err
+	}
+	resp, err := s.Do(ctx, orbID, req)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return orbdStatusError(resp)
+	}
+	return resp.Body.Close()
 }
