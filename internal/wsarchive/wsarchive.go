@@ -820,6 +820,26 @@ func (s *Service) diskRoom(size, need int64) error {
 	return nil
 }
 
+// hostSampleWait 是等 provider 下一次心跳的上限（心跳每 15 秒一次）；变量仅为测试可调小。
+var hostSampleWait = 40 * time.Second
+
+// freshHostDisk 取目标 provider 的磁盘。采样早于归档写完时，归档可能也落在那块盘上而没有算进去：扣掉归档仍放得下 need 就不用等，
+// 否则等下一次心跳给出准数。
+func (s *Service) freshHostDisk(ctx context.Context, a db.WorkspaceArchive, orbID string, need int64) (orbs.HostDisk, error) {
+	for deadline := time.Now().Add(hostSampleWait); ; {
+		h, err := s.o.WorkspaceHostDisk(ctx, orbID)
+		if err != nil || h.Free < 0 || a.Purpose != PurposeTransfer || a.ReadyAt == nil || h.SampledAt >= *a.ReadyAt ||
+			h.Free-a.SizeBytes-need >= s.minFree() || time.Now().After(deadline) {
+			return h, err
+		}
+		select {
+		case <-ctx.Done():
+			return h, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
 // watchDisk 守住导入期间两边磁盘的留空下限：放不下就不开始，途中低于下限即取消返回的 ctx（原因见 context.Cause）。需要多少按
 // 逻辑大小算（文件系统压缩后只会更少），剩多少看文件系统的实际可用空间。两边是否共用一块盘不必判断，也判断不准（虚拟机的盘可能是
 // 数据盘上的镜像文件）：各看各的，共用时两边都会看到对方与别的程序的占用。
@@ -835,16 +855,13 @@ func (s *Service) watchDisk(ctx context.Context, a db.WorkspaceArchive, orbID st
 		if h.Free < 0 {
 			return nil
 		}
-		if a.Purpose == PurposeTransfer && a.ReadyAt != nil && h.SampledAt < *a.ReadyAt {
-			h.Free -= a.SizeBytes // 采样时归档还没写完；共用一块盘时它也占了空间
-		}
 		if h.Free-need < s.minFree() {
 			return fmt.Errorf("%w: %d bytes to write, %d free", orbs.ErrHostDiskFull, need, h.Free)
 		}
 		return nil
 	}
 	if !opts.Check {
-		h, err := s.o.WorkspaceHostDisk(ctx, orbID)
+		h, err := s.freshHostDisk(ctx, a, orbID, opts.Bytes)
 		if err != nil {
 			return nil, nil, err
 		}

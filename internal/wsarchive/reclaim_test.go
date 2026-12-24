@@ -551,9 +551,20 @@ func TestImportHostDisk(t *testing.T) {
 	e.floor.Store(1 << 20)
 	host.Free = need + 1<<20 - 1
 	refused(orbs.ErrHostDiskFull)
-	// 采样早于归档写完：归档可能也在那块盘上
-	host = orbs.HostDisk{Free: need + 1<<20, SampledAt: *a.ReadyAt - 1}
+	// 采样早于归档写完，归档可能也在那块盘上：等下一次心跳。共用时新的采样放不下，不共用时照常进行
+	var asked int
+	fresh := need + 1<<20 - 1
+	e.o.host = func() orbs.HostDisk {
+		if asked++; asked%2 == 1 {
+			return orbs.HostDisk{Free: need + 1<<20, SampledAt: *a.ReadyAt - 1}
+		}
+		return orbs.HostDisk{Free: fresh, SampledAt: *a.ReadyAt + 1}
+	}
 	refused(orbs.ErrHostDiskFull)
+	fresh++
+	_, err = e.svc.Import(ctx, a.ID, dstOrb)
+	require.NoError(t, err)
+	e.o.host = func() orbs.HostDisk { return host }
 	// 数据盘已到下限：中转归档不该再留着
 	host = orbs.HostDisk{Free: 1 << 40, SampledAt: *a.ReadyAt + 1}
 	e.disk.Store(0)
