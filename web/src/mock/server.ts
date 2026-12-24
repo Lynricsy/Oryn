@@ -1793,6 +1793,14 @@ export class MockServer {
 			url: `${this.origin()}/s/${slug}`,
 			createdAt,
 			findings: opts.findings ?? 0,
+			protection: {
+				masked: 0,
+				exposed: 0,
+				opens: 0,
+				recordedFrom: createdAt,
+				oldContent: false,
+				lostKeys: 0,
+			},
 			...(mode === "snapshot"
 				? { untilSeq: opts.untilSeq, leafEntryId: opts.leafEntryId }
 				: {}),
@@ -2238,6 +2246,14 @@ export class MockServer {
 					url: "",
 					createdAt: Date.now(),
 					findings: 0,
+					protection: {
+						masked: 0,
+						exposed: 0,
+						opens: 0,
+						recordedFrom: 0,
+						oldContent: false,
+						lostKeys: 0,
+					},
 					untilSeq: last?.seq ?? 0,
 					leafEntryId: last?.entryId,
 				};
@@ -2259,6 +2275,16 @@ export class MockServer {
 				});
 				return json(strip(share), 201);
 			}
+		}
+		if (/^shares\/[^/]+\/protection$/.test(p) && m === "GET") {
+			const share = this.shares.get(p.split("/")[1] ?? "");
+			if (!share) return json({ code: "not_found", message: "not found" }, 404);
+			return json({
+				masked: share.protection.masked,
+				exposed: share.protection.exposed,
+				items: [],
+				truncated: false,
+			});
 		}
 		if (p === "shares" && m === "GET")
 			return json({
@@ -4812,17 +4838,15 @@ export class MockServer {
 				};
 	}
 
-	private clearHomeDraft(claim: unknown) {
+	private clearHomeDraft(b: unknown) {
+		const claim = b as Schemas["ComposerDraftClaim"] | undefined;
 		const draft = this.composerDrafts.get("home");
-		if (
-			draft &&
-			draft.rev === (claim as Schemas["ComposerDraftClaim"] | undefined)?.rev
-		)
+		if (draft && draft.rev === claim?.rev)
 			this.composerDrafts.set("home", {
 				...draft,
 				rev: draft.rev + 1,
 				text: "",
-				state: "",
+				state: claim.kept ?? "",
 				updatedAt: Date.now(),
 			});
 	}

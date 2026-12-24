@@ -853,7 +853,7 @@ func (s *Server) init(ctx context.Context) error {
 			}
 		}
 		return names
-	}, RoleKeySecret: share.DeriveRoleKeySecret(key)}, s.Store, s.Threads, s.Hub, s.Attachments, s.Orbs, secretSrc)
+	}, RoleKeySecret: share.DeriveRoleKeySecret(key), Box: box, Notify: s.notifyShares}, s.Store, s.Threads, s.Hub, s.Attachments, s.Orbs, secretSrc)
 	// M14 artifact 渲染帧与发布页（步骤 2.1、8.2）：配置了 portal_domain 时在 a-<令牌> / p-<slug>.<portal_domain>
 	// （包在 portal 中间件外层分流），否则挂在主域的 /_af/<令牌>/ 与 /p/<slug>/（帧请求不带 cookie，令牌就是凭证；
 	// 发布页的访问由访问级别与授权段决定），SPA 的 CSP 相应放行 frame-src 'self'
@@ -894,6 +894,7 @@ func (s *Server) init(ctx context.Context) error {
 	go s.Artifacts.RecoverFollow(runCtx)
 	go s.LibrarySync.Run(runCtx)
 	go s.Notify.Run(runCtx)
+	go s.Share.Run(runCtx)
 	go s.Host.Run(runCtx)
 	go s.Schedules.Run(runCtx)
 	go s.Coord.Run(runCtx)

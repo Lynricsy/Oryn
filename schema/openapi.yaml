@@ -4113,6 +4113,23 @@ paths:
       responses:
         '204': { description: 已撤销 }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/shares/{id}/protection:
+    parameters:
+      - { $ref: '#/components/parameters/ShareIdPath' }
+    get:
+      tags: [shares]
+      operationId: getShareProtection
+      summary: 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容）
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 检查结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareProtectionReport' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/published-files/{id}:
     parameters:
       - { $ref: '#/components/parameters/PublishedFileIdPath' }
@@ -9641,7 +9658,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ArtifactPublicationState' }
         '409':
-          description: '`secrets_found`：扫描有命中且未确认'
+          description: '`secrets_found`：扫描有命中且未确认；`publication_changed`：带了 `revision` 而发布设置已改过（只有 `code` 与 `message`）'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ShareScanConflict' }
@@ -12605,7 +12622,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PublicEntryPage' }
         '503':
-          description: '`share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试'
+          description: '`share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到；`share_paused`：暂时读不到已知密钥，内容先不公开。都带 `Retry-After`，稍后重试'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -17611,7 +17628,12 @@ components:
           description: 缺省：新建时为最新版本，更新时不变
         follow:
           type: boolean
-          description: 缺省：新建时为 true，更新时不变
+          description: 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变
+        revision:
+          type: string
+          description: |-
+            给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+            取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
         acknowledgeFindings:
           type: boolean
           description: 确认密钥扫描的命中后仍然发布
@@ -21778,12 +21800,13 @@ components:
         deliveredAt: { type: integer, format: int64, description: 已随用户消息交给 agent 的那一版的 `updatedAt`；未送达过则省略 }
     ComposerDraftClaim:
       type: object
-      description: 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+      description: 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
       required: [rev, device, edited]
       properties:
         rev: { type: integer, format: int64, minimum: 0 }
         device: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
         edited: { type: boolean, description: 发出前是否有尚未保存的修改 }
+        kept: { type: string, description: 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空 }
     ComposerDraftInput:
       type: object
       required: [baseRev, text, state, device]
@@ -25547,7 +25570,7 @@ components:
       x-enum-varnames: [ShareModeLive, ShareModeSnapshot]
     ThreadShare:
       type: object
-      required: [id, threadId, threadTitle, mode, slug, url, createdAt, findings]
+      required: [id, threadId, threadTitle, mode, slug, url, createdAt, findings, protection]
       properties:
         id: { $ref: '#/components/schemas/ShareId' }
         threadId: { $ref: '#/components/schemas/ThreadId' }
@@ -25565,6 +25588,75 @@ components:
         findings:
           type: integer
           description: 创建时确认过的密钥扫描命中数
+        protection: { $ref: '#/components/schemas/ShareProtection' }
+    ShareProtection:
+      type: object
+      description: |
+        公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+        记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+      required: [masked, exposed, opens, recordedFrom, oldContent, lostKeys]
+      properties:
+        masked:
+          type: integer
+          description: 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的）
+        exposed:
+          type: integer
+          description: 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥
+        opens:
+          type: integer
+          description: 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过
+        lastOpenAt: { $ref: '#/components/schemas/TimestampMs' }
+        recordedFrom:
+          allOf: [{ $ref: '#/components/schemas/TimestampMs' }]
+          description: 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认
+        oldContent:
+          type: boolean
+          description: 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过
+        lostKeys:
+          type: integer
+          description: 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来
+        paused: { $ref: '#/components/schemas/SharePaused' }
+    SharePaused:
+      type: object
+      description: 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续
+      required: [since, reason]
+      properties:
+        since: { $ref: '#/components/schemas/TimestampMs' }
+        reason:
+          type: string
+          description: 原因（可能含密钥名，不含值）
+    ShareProtectionItem:
+      type: object
+      required: [seq, entryId, kind, count, exposed]
+      properties:
+        seq:
+          type: integer
+          format: int64
+        entryId:
+          type: string
+          description: 标题与附件名的写法同 `ShareFinding.entryId`
+        role: { type: string }
+        tool: { type: string }
+        kind:
+          type: string
+          enum: [secret, retired, format]
+          description: '`secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据'
+        secretName: { type: string }
+        count: { type: integer }
+        exposed:
+          type: boolean
+          description: 这处曾能以明文读到
+    ShareProtectionReport:
+      type: object
+      required: [masked, exposed, items, truncated]
+      properties:
+        masked: { type: integer }
+        exposed: { type: integer }
+        items:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/ShareProtectionItem' }
+        truncated: { type: boolean }
     ThreadShareList:
       type: object
       required: [shares]

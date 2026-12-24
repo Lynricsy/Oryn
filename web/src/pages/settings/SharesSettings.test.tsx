@@ -26,6 +26,14 @@ const SHARE: ThreadShare = {
 	createdAt: Date.now() - 3_600_000,
 	untilSeq: 12,
 	findings: 1,
+	protection: {
+		masked: 0,
+		exposed: 0,
+		opens: 0,
+		recordedFrom: 0,
+		oldContent: false,
+		lostKeys: 0,
+	},
 };
 const FILE: PublishedFile = {
 	id: "pub_01JCZ8M3W4X5Y6Z7A8B9C0D1E2",

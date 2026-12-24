@@ -59,6 +59,17 @@ func TestArtifactPublishREST(t *testing.T) {
 	assert.Regexp(t, `^[23456789abcdefghjkmnpqrstuvwxyz]{4}$`, *st.Publication.Code)
 	assert.Equal(t, a.Size+b.Size, st.UsageBytes)
 
+	// 写了 version 就固定在那一版；带的 revision 与现在的设置对不上时什么都不改
+	code, body = e.do("PUT", "/api/v1/artifacts/"+b.ID+"/publication", map[string]any{"access": "code", "version": 1})
+	require.Equal(t, 200, code, string(body))
+	assert.False(t, decodeAs[apigen.ArtifactPublicationState](t, body).Publication.Follow)
+	code, body = e.do("PUT", "/api/v1/artifacts/"+b.ID+"/publication", map[string]any{"access": "public", "revision": "none"})
+	require.Equal(t, 409, code, string(body))
+	assert.Equal(t, artifacts.CodePublicationChanged, decodeAs[apigen.Error](t, body).Code)
+	code, body = e.do("GET", "/api/v1/artifacts/"+b.ID+"/publication", nil)
+	require.Equal(t, 200, code, string(body))
+	assert.Equal(t, apigen.ArtifactAccessCode, decodeAs[apigen.ArtifactPublicationState](t, body).Publication.Access)
+
 	// 换码
 	code, body = e.do("POST", "/api/v1/artifacts/"+b.ID+"/publication/code", nil)
 	require.Equal(t, 200, code, string(body))

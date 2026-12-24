@@ -39,6 +39,14 @@ function share(id: string, mode: ThreadShare["mode"]): ThreadShare {
 		url: `https://oryn.example/s/${slug}`,
 		createdAt: 1_000,
 		findings: 0,
+		protection: {
+			masked: 0,
+			exposed: 0,
+			opens: 0,
+			recordedFrom: 1_000,
+			oldContent: false,
+			lostKeys: 0,
+		},
 	};
 }
 

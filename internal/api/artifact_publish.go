@@ -68,7 +68,7 @@ func (s *Server) PublishArtifact(w http.ResponseWriter, r *http.Request, id apig
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	p := artifacts.PublishParams{Access: string(req.Access), Version: req.Version, Follow: req.Follow}
+	p := artifacts.PublishParams{Access: string(req.Access), Version: req.Version, Follow: req.Follow, Revision: req.Revision}
 	if req.AcknowledgeFindings != nil {
 		p.AcknowledgeFindings = *req.AcknowledgeFindings
 	}

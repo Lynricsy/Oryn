@@ -3646,6 +3646,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/shares/{id}/protection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        /** 逐项列出公开内容里被遮住的密钥（重新检查一遍全部内容） */
+        get: operations["getShareProtection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/published-files/{id}": {
         parameters: {
             query?: never;
@@ -13942,8 +13961,13 @@ export interface components {
             access: components["schemas"]["ArtifactAccess"];
             /** @description 缺省：新建时为最新版本，更新时不变 */
             version?: number;
-            /** @description 缺省：新建时为 true，更新时不变 */
+            /** @description 缺省：写了 `version` 时为 false，固定在那一版（确认 `pendingVersion` 时不变）；没写 `version` 时，新建为 true，更新不变 */
             follow?: boolean;
+            /**
+             * @description 给主人确认过的发布用：出确认卡时的发布设置标记，由控制面填写。期间设置被改过（另一台设备改了访问方式、版本或跟随，换过访问码，
+             *     取消过发布）→ 409 `publication_changed`，什么都不改；跟随推进到新版本不算。省略 = 不核对
+             */
+            revision?: string;
             /** @description 确认密钥扫描的命中后仍然发布 */
             acknowledgeFindings?: boolean;
         };
@@ -17167,13 +17191,15 @@ export interface components {
              */
             deliveredAt?: number;
         };
-        /** @description 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
+        /** @description 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent */
         ComposerDraftClaim: {
             /** Format: int64 */
             rev: number;
             device: string;
             /** @description 发出前是否有尚未保存的修改 */
             edited: boolean;
+            /** @description 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空 */
+            kept?: string;
         };
         ComposerDraftInput: {
             /**
@@ -19963,6 +19989,56 @@ export interface components {
             untilSeq?: number;
             /** @description 创建时确认过的密钥扫描命中数 */
             findings: number;
+            protection: components["schemas"]["ShareProtection"];
+        };
+        /**
+         * @description 公开内容里的密钥遮挡情况。三件事分开报告：现在遮住了几处（`masked`）、以前有没有以明文公开过（`exposed`）、有没有访问
+         *     记录（`opens`）。数字来自后台检查，最多落后约 20 秒；逐项见 `GET shares/{id}/protection`
+         */
+        ShareProtection: {
+            /** @description 匿名端现在看到的内容里被遮住的处数（不含创建时确认过可以公开的） */
+            masked: number;
+            /** @description 其中（或此前）曾能以明文读到的处数，只增不减；大于 0 时应更换这些密钥 */
+            exposed: number;
+            /** @description 从 `recordedFrom` 起记到的打开次数（含主人自己；不记访客信息）。0 只表示没有记录，不表示没有人看过 */
+            opens: number;
+            lastOpenAt?: components["schemas"]["TimestampMs"];
+            /** @description 从何时起遮挡内容并记录访问；晚于 `createdAt` 时，之前的访问情况无法确认 */
+            recordedFrom: components["schemas"]["TimestampMs"];
+            /** @description 对话早于旧密钥记录：那之前换掉或删除的密钥认不出来，这部分只按现有密钥检查过 */
+            oldContent: boolean;
+            /** @description 已换掉、但没有可用指纹（密文解不开或服务器密钥已更换）的旧密钥个数；它们认不出来 */
+            lostKeys: number;
+            paused?: components["schemas"]["SharePaused"];
+        };
+        /** @description 暂时读不到已知密钥，匿名端看不到内容；恢复后自动继续 */
+        SharePaused: {
+            since: components["schemas"]["TimestampMs"];
+            /** @description 原因（可能含密钥名，不含值） */
+            reason: string;
+        };
+        ShareProtectionItem: {
+            /** Format: int64 */
+            seq: number;
+            /** @description 标题与附件名的写法同 `ShareFinding.entryId` */
+            entryId: string;
+            role?: string;
+            tool?: string;
+            /**
+             * @description `secret` 现有的密钥（带 `secretName`）；`retired` 已换掉或删除的旧值；`format` 只按格式认出的凭据
+             * @enum {string}
+             */
+            kind: "secret" | "retired" | "format";
+            secretName?: string;
+            count: number;
+            /** @description 这处曾能以明文读到 */
+            exposed: boolean;
+        };
+        ShareProtectionReport: {
+            masked: number;
+            exposed: number;
+            items: components["schemas"]["ShareProtectionItem"][];
+            truncated: boolean;
         };
         ThreadShareList: {
             shares: components["schemas"]["ThreadShare"][];
@@ -28439,6 +28515,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getShareProtection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ShareIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 检查结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareProtectionReport"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     revokePublishedFile: {
         parameters: {
             query?: never;
@@ -35353,7 +35452,7 @@ export interface operations {
                     "application/json": components["schemas"]["ArtifactPublicationState"];
                 };
             };
-            /** @description `secrets_found`：扫描有命中且未确认 */
+            /** @description `secrets_found`：扫描有命中且未确认；`publication_changed`：带了 `revision` 而发布设置已改过（只有 `code` 与 `message`） */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -39292,7 +39391,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublicEntryPage"];
                 };
             };
-            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到（带 `Retry-After`），稍后重试 */
+            /** @description `share_busy`：全部分享读取共用的在途正文字节预算已满，等待约 10 秒仍未轮到；`share_paused`：暂时读不到已知密钥，内容先不公开。都带 `Retry-After`，稍后重试 */
             503: {
                 headers: {
                     [name: string]: unknown;

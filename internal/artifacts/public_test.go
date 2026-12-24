@@ -379,3 +379,47 @@ func TestPublicVisitors(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), `name="code"`)
 	assert.Equal(t, 0, pe.h.Visitors(cp.Slug))
 }
+
+// 写明 version 就固定在那一版（不管它当时是不是最新）：控制面重启、再存新版之后匿名访问仍是它；没写 version 的照常跟随；
+// 已有的发布只改访问方式时，版本与跟随都不变。
+func TestPublicPinnedVersionStays(t *testing.T) {
+	ctx := context.Background()
+	write := func(pe pubEnv, id string, base int, html string) {
+		t.Helper()
+		_, err := pe.s.Write(ctx, WriteParams{ID: id, BaseVersion: base, Files: []FileChange{put("index.html", html)}})
+		require.NoError(t, err)
+	}
+	for name, tc := range map[string]struct {
+		version *int
+		follow  *bool
+		want    string
+	}{
+		"旧版":         {new(1), nil, "你好"},
+		"当时的最新版":     {new(2), nil, "第二版"},
+		"没写 version": {nil, nil, "第三版"},
+		"写明跟随":       {new(2), new(true), "第三版"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pe := newPubEnv(t, "localhost")
+			a := mkPage(t, pe.env)
+			write(pe, a.ID, 1, "<h1>第二版</h1>")
+			p, err := pe.s.Publish(ctx, a.ID, PublishParams{Access: AccessPublic, Version: tc.version, Follow: tc.follow})
+			require.NoError(t, err)
+			follows := tc.want == "第三版"
+			assert.Equal(t, follows, p.Follow, "应答照实写 follow")
+			pe.s.RecoverFollow(ctx) // 控制面启动时跑的一步
+			pe.s.waitFollow()
+			write(pe, a.ID, 2, "<h1>第三版</h1>")
+			pe.s.waitFollow()
+			pe.s.RecoverFollow(ctx)
+			pe.s.waitFollow()
+			assert.Contains(t, pubReq(pe, p.Slug, "GET", "/", nil).Body.String(), tc.want)
+
+			before, err := pe.s.Publication(ctx, a.ID)
+			require.NoError(t, err)
+			after, err := pe.s.Publish(ctx, a.ID, PublishParams{Access: AccessPrivate})
+			require.NoError(t, err)
+			assert.Equal(t, []any{before.Version, before.Follow}, []any{after.Version, after.Follow}, "只改访问方式")
+		})
+	}
+}

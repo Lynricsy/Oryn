@@ -18,8 +18,8 @@ import (
 // 保存须带上基于的 rev：一致才写入；不一致但内容与主草稿相同时视同已保存；其余（过期的、迟到的保存）不覆盖
 // 主草稿，存成冲突副本，由主人在输入框上方决定放在哪里；接着同一份写又被拒时顶替它自己的上一份（replaces），别的一概不动。服务端从不自动合并两份内容；state 只用来取不可发送标记（withheld.go）。
 //
-// 消息随帧带上 `orynDraft {rev, device, edited}` 时，受理前在同一事务里认领这一版：未改动（edited = false）的
-// 同一版本已发出过 → 拒绝（并发发送去重）；主草稿仍是这一版 → 清空（rev + 1）并记下 sent_rev / sent_device /
+// 消息随帧带上 `orynDraft {rev, device, edited, kept?}` 时，受理前在同一事务里认领这一版：未改动（edited = false）的
+// 同一版本已发出过 → 拒绝（并发发送去重）；主草稿仍是这一版 → 清空（rev + 1；没有随消息发出的附件 kept 留下）并记下 sent_rev / sent_device /
 // cleared_rev；主草稿已被别的设备改过 → 不清空（别人的新输入留着），只记 sent_rev / sent_device。发出的设备重开页面时据此知道那一版送到了没有。命令没能受理（同步出错或 failCmd）时，
 // 只有 rev 仍是本次清空后的值才还原，期间又有新输入的不动。
 //
@@ -114,7 +114,7 @@ type ComposerSaveResult struct {
 type composerClaim apigen.ComposerDraftClaim
 
 func (c composerClaim) valid() bool {
-	return c.Rev >= 0 && composerDeviceRE.MatchString(c.Device)
+	return c.Rev >= 0 && composerDeviceRE.MatchString(c.Device) && validComposerContent("", derefStr(c.Kept)) == nil
 }
 
 // composerMark 记录一次认领，命令没能受理时据此还原。
@@ -372,7 +372,7 @@ func takeComposerClaim(frame json.RawMessage) (*composerClaim, json.RawMessage, 
 	}
 	var c composerClaim
 	if err := json.Unmarshal(raw, &c); err != nil || !c.valid() {
-		return nil, frame, errf(RouteInvalidFrame, orynDraftKey+" must be {rev, device, edited}")
+		return nil, frame, errf(RouteInvalidFrame, orynDraftKey+" must be {rev, device, edited, kept?}")
 	}
 	return &c, out, nil
 }
@@ -402,7 +402,7 @@ func (s *Service) claimHomeDraftTx(ctx context.Context, q *db.Queries, c *apigen
 	}
 	claim := composerClaim(*c)
 	if !claim.valid() {
-		return nil, errf(CodeInvalidComposerDraft, "homeDraft must be {rev, device, edited}")
+		return nil, errf(CodeInvalidComposerDraft, "homeDraft must be {rev, device, edited, kept?}")
 	}
 	return s.claimComposerDraftTx(ctx, q, HomeComposerID, claim, newSend{})
 }
@@ -444,9 +444,11 @@ func (s *Service) claimComposerDraftTx(ctx context.Context, q *db.Queries, threa
 		return nil, err
 	}
 	next := cur
-	if cur.Rev == c.Rev {
+	// 上一条留下的附件紧接着又发：发出的设备还没收到上一次清空的推送，仍基于上一次发出的版本（同 PutComposerDraft 的接续）
+	continues := cur.State != "" && cur.ClearedRev != 0 && cur.Rev == cur.ClearedRev && c.Rev == cur.SentRev && c.Device == cur.SentDevice
+	if cur.Rev == c.Rev || continues {
 		next.Rev++
-		next.Text, next.State, next.Device = "", "", c.Device
+		next.Text, next.State, next.Device = "", derefStr(c.Kept), c.Device
 		next.UpdatedAt = s.now()
 		next.SentRev, next.SentDevice, next.ClearedRev = c.Rev, c.Device, next.Rev
 		mark.cleared, mark.newRev = true, next.Rev

@@ -341,7 +341,7 @@ describe("composer-sync", () => {
 		ensureComposerSync(T);
 		await settle();
 
-		const sent = { text: "明天开会", tokens: [], attachments: [] };
+		const sent = { text: "明天开会", tokens: [], attachments: [], kept: [] };
 		expect(claimComposerSend(T, sent)).toEqual({
 			rev: 1,
 			device: composerDeviceId(),
@@ -382,7 +382,12 @@ describe("composer-sync", () => {
 		server.s.row.text = "第一条";
 		ensureComposerSync(T);
 		await settle();
-		claimComposerSend(T, { text: "第一条", tokens: [], attachments: [] });
+		claimComposerSend(T, {
+			text: "第一条",
+			tokens: [],
+			attachments: [],
+			kept: [],
+		});
 		server.s.row = { ...server.s.row, rev: 2, text: "" };
 		patchComposerDraft(T, { text: "" });
 		endComposerSend(T);
@@ -557,7 +562,7 @@ describe("composer-sync", () => {
 	it("发送途中刷新：送到了的不回来，没送到的放回；说不清的另存一份", async () => {
 		const send = async (text: string) => {
 			patchComposerDraft(T, { text });
-			claimComposerSend(T, { text, tokens: [], attachments: [] });
+			claimComposerSend(T, { text, tokens: [], attachments: [], kept: [] });
 		};
 		ensureComposerSync(T);
 		await settle();

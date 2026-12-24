@@ -75,7 +75,11 @@ func (s *Service) cardInfo(ctx context.Context, sh db.ThreadShare) (cardInfo, er
 	if sh.Mode == string(apigen.ShareModeSnapshot) && sh.Title != nil {
 		title = *sh.Title
 	}
-	full := publicTitle(title)
+	m, err := s.maskOf(ctx, sh)
+	if err != nil {
+		return cardInfo{}, err
+	}
+	full := publicTitle(m.Text(title))
 	info := cardInfo{Title: full, Full: glyph.WithoutNerdIcon(full)}
 	if c, ok := glyph.ParseTitleCard(full); ok {
 		info.Title, info.Code = c.Text, c.Code

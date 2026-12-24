@@ -959,9 +959,7 @@ func (h *Hub) patch(upsert []apigen.Thread, remove []string) {
 // IndexUpsert 实现 threads.Sink；状态或标题变化时匿名连接另收 share.state。
 func (h *Hub) IndexUpsert(t apigen.Thread) {
 	h.patch([]apigen.Thread{t}, nil)
-	h.mu.Lock()
-	h.publicStateLocked(t)
-	h.mu.Unlock()
+	h.publicState(t)
 }
 
 // IndexRemove 实现 threads.Sink；线程删除时它的匿名连接收到 share.revoked 后关闭。
@@ -991,9 +989,7 @@ func (h *Hub) Entries(threadID string, es []threads.Entry, leaf *string, lastSeq
 	if !public {
 		return
 	}
-	h.mu.Lock()
-	h.publicEntriesLocked(threadID, es, leaf, lastSeq)
-	h.mu.Unlock()
+	h.publicEntries(threadID, es, leaf, lastSeq)
 }
 
 func (h *Hub) audience(threadID string) (private, public bool) {
@@ -1002,7 +998,7 @@ func (h *Hub) audience(threadID string) (private, public bool) {
 	return len(h.subs[threadID]) != 0, len(h.pubs[threadID]) != 0
 }
 
-// Frame 实现 threads.Sink；白名单内、通过内容过滤（publicFrame）的帧另发给匿名连接（不带 threadId）。
+// Frame 实现 threads.Sink；白名单内、通过内容过滤（publicFrame）的帧按各分享遮挡密钥后另发给匿名连接（不带 threadId）。
 func (h *Hub) Frame(threadID string, frame json.RawMessage) {
 	// 线程服务在锁内同步广播。只对有接收方的一侧组帧，尤其不要在全局锁内解析大段工具输出。
 	private, public := h.audience(threadID)
@@ -1012,14 +1008,23 @@ func (h *Hub) Frame(threadID string, frame json.RawMessage) {
 	if !public {
 		return
 	}
-	if pf, ok := publicFrame(frame); ok {
-		b := make([]byte, 0, len(pf)+28)
+	pf, ok := publicFrame(frame)
+	if !ok {
+		return
+	}
+	for _, share := range h.sharesOf(threadID) {
+		out, ok, err := share.frame(pf)
+		if err != nil {
+			h.pausePublic(threadID, share)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		b := make([]byte, 0, len(out)+28)
 		b = append(b, `{"type":"frame","frame":`...)
-		b = append(b, pf...)
-		b = append(b, '}')
-		h.mu.Lock()
-		h.toPublicLocked(threadID, b)
-		h.mu.Unlock()
+		b = append(b, out...)
+		h.toShare(threadID, share, append(b, '}'))
 	}
 }
 
@@ -1044,7 +1049,7 @@ func (h *Hub) LiveReset(threadID string, processEnded bool) {
 	h.toThread(threadID, map[string]any{"type": "live.reset", "threadId": threadID, "processEnded": processEnded})
 	h.mu.Lock()
 	if len(h.pubs[threadID]) > 0 {
-		h.toPublicLocked(threadID, marshal(apigen.WsPublicLiveReset{Type: apigen.WsPublicLiveResetTypeLiveReset}))
+		h.toPublicLocked(threadID, liveResetMsg)
 	}
 	h.mu.Unlock()
 }

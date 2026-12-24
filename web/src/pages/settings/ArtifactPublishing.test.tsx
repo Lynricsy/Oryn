@@ -144,6 +144,22 @@ describe("ArtifactPublishing", () => {
 		);
 	});
 
+	it("自动跟到最新版的标出来，固定在一版的不标", async () => {
+		list = [
+			ITEM,
+			{
+				artifact: { ...ITEM.artifact, id: "art_fixed" },
+				publication: { ...ITEM.publication, id: "apb_2", follow: false },
+			},
+		];
+		mount();
+		const rows = (await screen.findAllByTestId("artifact-publication")).map(
+			(e) => e.closest("li")?.textContent ?? "",
+		);
+		const label = i18n.t("artifacts.share.autoUpdates");
+		expect(rows.map((r) => r.includes(label))).toEqual([true, false]);
+	});
+
 	it("⋯ → 取消发布：确认后发 DELETE，之后列表为空", async () => {
 		mount();
 		await screen.findByTestId("artifact-publication");

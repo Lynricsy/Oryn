@@ -6382,6 +6382,8 @@
 			"rotateHint": "The old code stops working right away; people who entered it will have to enter the new one.",
 			"locked": "The access code was entered wrong too many times and is locked. Make a new code to allow entry again.",
 			"published": "Version {{version}}, published {{when}}",
+			"autoUpdates": "Auto-updates",
+			"autoUpdatesHint": "When there is a new version, the published page switches to it automatically",
 			"follow": "Keep up with the latest version",
 			"update": "Update to version {{head}}",
 			"pending": "Version {{version}} may contain secrets, so it wasn't published automatically",
@@ -7246,6 +7248,8 @@
 			"confirm": "Send this version",
 			"changed": "Your confirmation didn't take effect: this image was redacted again. Look at it once more before deciding."
 		},
+		"notSent": "Not sent, still in the message box: {{names}}. See the note on each attachment for why",
+		"notSentHome": "Not sent, still in the message box on the home page: {{names}}. See the note on each attachment for why",
 		"withheldOnly": "Nothing to send: the attached image isn't fully redacted and won't be sent. Finish redacting it, review it, or remove it.",
 		"restoreOriginal": "Review",
 		"sendOriginal": "Review why {{name}} won't be sent",
@@ -7561,11 +7565,33 @@
 			"revokeConfirm": "Confirm revoke",
 			"newTitle": "New link",
 			"snapshotHint": "Frozen at the current content",
-			"liveHint": "New content will be public too",
-			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Image content is not scanned.",
+			"liveHint": "New content will be public too, with known secrets masked",
+			"scope": "Public content includes messages, thinking, tool calls and their output, images, and usage. Subagent transcripts and abandoned branches are excluded. Saved secrets of 8 or more characters and common credential formats are masked. Text inside images is not checked.",
 			"create": "Create link",
 			"createdCopied": "Created — link copied",
 			"created": "Created"
+		},
+		"protection": {
+			"label": "Secret check",
+			"paused": "Your saved secrets can't be read right now, so visitors can't see the content. It resumes automatically. Reason: {{reason}}",
+			"masked": "Secrets masked in the current content: {{n}}",
+			"clean": "No known secrets in the current content",
+			"exposed": "{{n}} could be read in plain text earlier. Masking them now doesn't undo that, so replace these secrets.",
+			"opens": "Opened {{n}} times (including by you), last {{when}}",
+			"noOpens": "No visits recorded, so it can't be confirmed whether anyone saw it",
+			"before": "Visits before {{when}} weren't recorded and can't be confirmed",
+			"oldContent": "This was only checked against your current secrets. Secrets replaced or deleted earlier may not be masked.",
+			"lostKeys": "{{n}} old secrets can't be recognized and may not be masked.",
+			"useSnapshot": "Use a snapshot instead",
+			"show": "Show where",
+			"hide": "Hide",
+			"kind": {
+				"secret": "Current secret",
+				"retired": "Old secret",
+				"format": "Possible credential"
+			},
+			"itemExposed": "Was public in plain text",
+			"truncated": "Showing the first 200 only"
 		},
 		"findings": {
 			"title": "Possible secrets found: {{n}}",
@@ -8292,6 +8318,8 @@
 			"deadlinePassed": "{{time}} has passed; this card has expired and approving it won't run anything",
 			"details": "Details",
 			"fact": {
+				"publish": "Publishes",
+				"access": "Who can open it",
 				"mode": "Runs",
 				"project": "Project",
 				"status": "Current status",
@@ -8312,6 +8340,16 @@
 				"description": "When to use"
 			},
 			"value": {
+				"publish": {
+					"fixed": "Only version {{version}}. Later versions will not be published automatically.",
+					"fixed_stop": "Only version {{version}}, and automatic updates will be turned off: later versions will not be published automatically.",
+					"follow": "Version {{version}}. Later versions will also be published automatically.",
+					"follow_behind": "Version {{version}}. Version {{head}}, which already exists, and later versions will also be published automatically."
+				},
+				"access": {
+					"code": "Anyone with the access code",
+					"public": "Anyone with the link"
+				},
 				"mode": {
 					"thread": "In this conversation",
 					"new_thread": "In a new thread each time"
@@ -12138,14 +12176,14 @@
 			"removed": "This message was removed from the queue and wasn't sent. Your edits are kept; the copy goes into the composer when you finish.",
 			"unknown": "This message is no longer queued, and we can't tell whether it was sent. The annotated copy goes into the composer."
 		},
-		"redactedNote": "Once redacted, this send carries only the covered copy; the uncovered original doesn't go with it. Conversation history, queued messages, and other copies in the library or environment aren't changed.",
+		"scope": "Redacting only affects this attachment in what you're about to send. It doesn't remove originals already in the conversation history; those images may still be sent with later requests and when you switch models.",
 		"sentToSubagents": "An unredacted version of this image was already sent to subagent {{names}}. It is taken back if not read yet; the result appears in the conversation",
 		"appended": "The draft just switched to the other device's version, so the annotated copy was added at the end",
 		"appendedRedacted": "The draft just switched to another device's version, so the redacted copy was added at the end; the unredacted one doesn't go with this send",
 		"noRedact": "This image was already sent, or isn't in what you're about to send. Redacting can't take it back, so it isn't offered here. Redact images in the composer, before you send them.",
 		"history": {
-			"sent": "This image was already sent or is queued: the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
-			"maybe": "This image may have been sent before. If it was, the original stays in the conversation history and goes out again with later requests and when you switch models. Redacting can't take it back.",
+			"sent": "This image was already sent or is queued. Redacting can't take that one back.",
+			"maybe": "This image may have been sent before. If it was, redacting can't take that one back.",
 			"fileKept": "The original file is still in the library or environment, and the agent may open it by path.",
 			"of": "{{name}}: {{text}}",
 			"sep": " "

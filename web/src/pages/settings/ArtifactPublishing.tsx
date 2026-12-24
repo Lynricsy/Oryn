@@ -57,6 +57,14 @@ function PublicationRow({
 					<span className="font-mono tabular-nums">
 						{t("artifacts.viewer.version", { n: p.version })}
 					</span>
+					{p.follow && (
+						<span
+							data-testid="artifact-publication-follow"
+							title={t("artifacts.share.autoUpdatesHint")}
+						>
+							{t("artifacts.share.autoUpdates")}
+						</span>
+					)}
 					{p.visitors > 0 && (
 						<span title={t("artifacts.share.visitorsHint")}>
 							{t("artifacts.share.visitors", { count: p.visitors })}

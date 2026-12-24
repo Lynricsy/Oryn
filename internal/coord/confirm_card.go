@@ -78,6 +78,8 @@ type confirmFact struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 	Code  string `json:"code,omitempty"`
+	// Nums 是译文里要填的数
+	Nums map[string]int `json:"nums,omitempty"`
 }
 
 // confirmDiff 是一个文本文件的改动：Unified 是统一 diff（带 `@@` 分段头，3 行上下文）。Created / Deleted 分别表示

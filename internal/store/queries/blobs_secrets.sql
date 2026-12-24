@@ -96,7 +96,7 @@ DELETE FROM secrets WHERE project_id = CAST(@project_id AS TEXT) AND name = @nam
 -- Every secret-flagged row (global and project) with its project name, for the known-secret set
 -- (share scan, runner screening, owner-memory redaction). Plain project values are not secrets.
 -- name: ListSealedSecrets :many
-SELECT s.id, s.project_id, s.name, s.value_enc, p.name AS project_name
+SELECT s.id, s.project_id, s.name, s.value_enc, s.updated_at, p.name AS project_name
 FROM secrets s LEFT JOIN projects p ON p.id = s.project_id
 WHERE s.secret = 1
 ORDER BY s.project_id IS NOT NULL, p.name, s.name;
