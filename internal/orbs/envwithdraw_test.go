@@ -54,7 +54,7 @@ func newEnvFixture(t *testing.T, legacy, consented bool) *envFixture {
 	}
 	f := &envFixture{h: h, drv: drv, vault: vault, legacy: &atomic.Bool{}}
 	f.legacy.Store(legacy)
-	gate := aiconsent.NewGate(h.st.Q)
+	gate := aiconsent.NewGate(h.st)
 	d.Store, d.Home, d.Vault = h.st, home, vault
 	d.AIConsent = aiconsent.CheckerFunc(func(ctx context.Context, recipient string) error {
 		if f.legacy.Load() {

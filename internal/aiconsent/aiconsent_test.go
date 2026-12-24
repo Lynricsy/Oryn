@@ -2,13 +2,14 @@ package aiconsent
 
 import (
 	"context"
-	"database/sql"
-	"errors"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -61,19 +62,16 @@ func TestRecipientIDs(t *testing.T) {
 	}
 }
 
-type fakeStore struct {
-	row db.GetOwnerAiConsentRow
-	err error
-}
-
-func (f *fakeStore) GetOwnerAiConsent(context.Context) (db.GetOwnerAiConsentRow, error) {
-	return f.row, f.err
-}
-
 func TestGate(t *testing.T) {
 	ctx := context.Background()
 	at := int64(1)
-	st := &fakeStore{err: sql.ErrNoRows}
+	st := openStore(t, ctx)
+	defer st.Close()
+	set := func(at *int64, recipients string) {
+		t.Helper()
+		_, err := st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: at, Recipients: recipients})
+		require.NoError(t, err)
+	}
 	g := NewGate(st)
 	const a, b = "model:gw@a.example.com", "model:gw@b.example.net"
 
@@ -83,21 +81,68 @@ func TestGate(t *testing.T) {
 	assert.Contains(t, err.Error(), Code)
 	assert.Contains(t, err.Error(), "设置 → 隐私与数据")
 
-	st.err, st.row = nil, db.GetOwnerAiConsentRow{AiConsentRecipients: `["` + a + `"]`}
+	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	set(nil, `["`+a+`"]`)
 	assert.Error(t, g.Check(ctx, a), "没有同意时间（撤回之后）：拒绝")
 
-	st.row.AiConsentAt = &at
+	set(&at, `["`+a+`"]`)
 	assert.NoError(t, g.Check(ctx, a), "同意之后立即放行（每次现读）")
 	assert.Error(t, g.Check(ctx, b), "新的接收方没有同意")
 
-	st.row = db.GetOwnerAiConsentRow{AiConsentAt: &at, AiConsentRecipients: "[]"}
+	set(&at, "[]")
 	assert.Error(t, g.Check(ctx, a), "撤回之后立即拒绝")
 
-	st.row.AiConsentRecipients = "{bad"
-	assert.Error(t, g.Check(ctx, a), "记录坏了：拒绝")
-	st.err = errors.New("db down")
-	assert.True(t, IsDenied(g.Check(ctx, a)), "读库失败：拒绝")
+	set(&at, "{bad")
+	assert.True(t, IsDenied(g.Check(ctx, a)), "记录坏了：重试没有用，按没有同意拒绝")
 
 	assert.True(t, IsDenied(Check(ctx, nil, a)), "没有接上同意来源：拒绝")
 	assert.NoError(t, Check(ctx, CheckerFunc(func(context.Context, string) error { return nil }), a))
+}
+
+// 写连接被占住（写事务卡在磁盘上）时，已同意的接收方照常放行、撤回过的照常拒绝，不排在写事务后面。
+func TestGateDuringWriteStall(t *testing.T) {
+	ctx := context.Background()
+	at := int64(1)
+	st := openStore(t, ctx)
+	defer st.Close()
+	const a, b = "model:gw@a.example.com", "model:gw@b.example.net"
+	require.NoError(t, st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := st.Q.SetOwnerAiConsent(ctx, db.SetOwnerAiConsentParams{ConsentedAt: &at, Recipients: `["` + a + `"]`})
+	require.NoError(t, err)
+
+	tx, err := st.DB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	start := time.Now()
+	g := NewGate(st)
+	assert.NoError(t, g.Check(ctx, a))
+	assert.True(t, IsDenied(g.Check(ctx, b)))
+	assert.Less(t, time.Since(start), readTimeout, "不等写事务")
+}
+
+// 读不到同意记录：不放行，但不说成「没有同意」，对外是可重试的 503。
+func TestGateReadFailure(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, ctx)
+	require.NoError(t, st.Close())
+	const a = "model:gw@a.example.com"
+
+	err := NewGate(st).Check(ctx, a)
+	require.Error(t, err)
+	assert.False(t, IsDenied(err))
+	assert.NotContains(t, err.Error(), Code)
+	status, code := HTTPStatus(err)
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.Equal(t, CodeUnavailable, code)
+
+	status, code = HTTPStatus(&DeniedError{Recipient: a})
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, Code, code)
+}
+
+func openStore(t *testing.T, ctx context.Context) *store.Store {
+	t.Helper()
+	st, err := store.Open(ctx, t.TempDir())
+	require.NoError(t, err)
+	return st
 }

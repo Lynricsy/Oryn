@@ -25,7 +25,8 @@
 //     Resolver 实现 MCPGate 时经守门人（M42，mcpgate.go）：tools/call 先审后转发，tools/list 的应答按调用方的可见范围
 //     （工具级 deny 与按 Bot 的访问规则）剔除工具，受限时过滤不了的应答不转交；
 //   - AI 数据同意（App Store 5.1.2(i)，internal/aiconsent）：模型路由的上游与正向代理的公网目标是第三方 AI 接收方，
-//     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，一个字节也不发往上游；
+//     转发之前经 Resolver.AIConsent 现查主人的同意，没有同意回 403 `ai_consent_required`，读不到同意记录回 503
+//     `ai_consent_unavailable`，两种情况都一个字节也不发往上游；
 //     上游在本机或内网（aiconsent.IsLocalHost）的不需要同意。
 package egress
 
@@ -280,8 +281,8 @@ type Resolver interface {
 
 // ConsentLookup 判定主人是否已同意把数据发给第三方 AI 接收方。
 type ConsentLookup interface {
-	// AIConsent 返回 nil 表示放行；否则是拒绝原因（*aiconsent.DeniedError），请求不转发。recipient 是 aiconsent 的接收方 id
-	// （模型路由为 aiconsent.ModelRecipient，正向代理为 aiconsent.WebRecipientID）。
+	// AIConsent 返回 nil 表示放行；否则是拒绝原因，请求不转发，状态码与错误码取自 aiconsent.HTTPStatus。recipient 是
+	// aiconsent 的接收方 id（模型路由为 aiconsent.ModelRecipient，正向代理为 aiconsent.WebRecipientID）。
 	AIConsent(recipient string) error
 }
 
@@ -390,8 +391,9 @@ type target struct {
 	hostedProject, hostedEndpoint string
 	// builtin 非空时交给内置模型网关，builtinPath 是 /llm/<键> 之后的路径。
 	builtin, builtinPath string
-	// consent 非空时是被 AI 数据同意拒绝的接收方 id（resolve 回 403）。
-	consent string
+	// consent 非空时是没有通过 AI 数据同意判定的接收方 id，consentErr 是原因（应答见 writeConsentDenied）。
+	consent    string
+	consentErr error
 	// model 为真表示模型路由（/llm/）：上游的 3xx 不转给调用方（见 blockRedirect），免得调用方跟着 Location
 	// 把完整请求直接发给未经同意判定的另一台主机。
 	model bool
@@ -422,7 +424,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	t, status := h.resolve(r)
 	if status != http.StatusOK {
 		if t.consent != "" {
-			writeConsentDenied(w, t.consent)
+			writeConsentDenied(w, t.consent, t.consentErr)
 			return
 		}
 		if t.untrustedDeny != "" && !t.lfs {
@@ -732,7 +734,7 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 			}
 			if id, third := aiconsent.ModelRecipient(rt.Builtin, host); third {
 				if err := h.R.AIConsent(id); err != nil {
-					return target{consent: id}, http.StatusForbidden
+					return target{consent: id, consentErr: err}, http.StatusForbidden
 				}
 			}
 			return target{builtin: rt.Builtin, builtinPath: rest, model: true}, http.StatusOK
@@ -744,7 +746,7 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 		// AI 数据同意：在占位符替换与转发之前判定，拒绝时一个字节也不发往上游
 		if id, third := aiconsent.ModelRecipient(cmp.Or(rt.Provider, parts[1]), u.Hostname()); third {
 			if err := h.R.AIConsent(id); err != nil {
-				return target{consent: id}, http.StatusForbidden
+				return target{consent: id, consentErr: err}, http.StatusForbidden
 			}
 		}
 		u.Path = rest
@@ -857,19 +859,18 @@ func (h *Handler) resolve(r *http.Request) (target, int) {
 	return target{}, http.StatusNotFound
 }
 
-// writeConsentDenied 回模型路由的同意拒绝：403 JSON，同时带 Anthropic（type / error.type）与 OpenAI（error.code）
-// 认得的字段，omp 与 Hindsight 的 SDK 都能把 message 原样显示给主人或 agent。
-func writeConsentDenied(w http.ResponseWriter, recipient string) {
+// writeConsentDenied 回模型路由的同意拒绝：没有同意为 403，读不到同意记录为 503（omp 会自动重试）。JSON 同时带
+// Anthropic（type / error.type）与 OpenAI（error.code）认得的字段，omp 与 Hindsight 的 SDK 都能把 message 原样显示给
+// 主人或 agent。
+func writeConsentDenied(w http.ResponseWriter, recipient string, err error) {
+	status, code := aiconsent.HTTPStatus(err)
 	body, _ := json.Marshal(map[string]any{
-		"type": "error",
-		"error": map[string]string{
-			"type": aiconsent.Code, "code": aiconsent.Code, "recipient": recipient,
-			"message": (&aiconsent.DeniedError{Recipient: recipient}).Error(),
-		},
+		"type":  "error",
+		"error": map[string]string{"type": code, "code": code, "recipient": recipient, "message": err.Error()},
 	})
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusForbidden)
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 

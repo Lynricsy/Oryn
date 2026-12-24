@@ -149,7 +149,7 @@ func (v *Vault) open(row db.Secret) (string, error) {
 
 // Get 按名称读取密钥值；不存在时 ok=false。
 func (v *Vault) Get(ctx context.Context, name string) (string, Meta, bool, error) {
-	row, err := v.st.Q.GetSecretByName(ctx, name)
+	row, err := v.st.Reader().GetSecretByName(ctx, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", Meta{}, false, nil
 	}
@@ -221,9 +221,9 @@ func (v *Vault) Lookup(name string) (string, string, bool) {
 	return m.ID, val, ok
 }
 
-// SecretByID 实现 egress.Resolver：按 id 返回明文与允许的上游主机。
+// SecretByID 实现 egress.Resolver：按 id 返回明文与允许的上游主机。每个经出站代理的模型请求都会调用，走只读连接。
 func (v *Vault) SecretByID(id string) (string, []string, bool) {
-	row, err := v.st.Q.GetSecret(context.Background(), id)
+	row, err := v.st.Reader().GetSecret(context.Background(), id)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			slog.Warn("读取密钥失败", "id", id, "err", err)
@@ -391,7 +391,7 @@ func (v *Vault) ProjectEnv(projectID string) (map[string]string, error) {
 // ProjectGitToken 返回项目的 git/<host>/token：不存在时 found=false、err=nil；读库或解密失败返回 err，
 // 调用方此时一律拒绝，不回落到（通常更宽的）全局令牌。
 func (v *Vault) ProjectGitToken(projectID, host string) (tok string, found bool, err error) {
-	row, err := v.st.Q.GetProjectSecret(context.Background(), db.GetProjectSecretParams{ProjectID: projectID, Name: GitTokenName(host)})
+	row, err := v.st.Reader().GetProjectSecret(context.Background(), db.GetProjectSecretParams{ProjectID: projectID, Name: GitTokenName(host)})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

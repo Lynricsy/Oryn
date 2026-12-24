@@ -291,7 +291,7 @@ func (s *Server) init(ctx context.Context) error {
 	mcpToken := ids.Token("mcp")
 	researchToken := ids.Token("mcr")
 	// AI 数据同意（App Store 5.1.2(i)）：各出站卡点发往第三方 AI 之前现查主人的同意记录（internal/aiconsent）
-	consent := aiconsent.NewGate(s.Store.Q)
+	consent := aiconsent.NewGate(s.Store)
 	// 支付（Bots 的支付宝与 Link）：凭据只在控制面。下发与协调服务读装饰过的配置（托管的 Link 作为 botsOnly MCP 补进
 	// mcp.json），文件编辑与变更检测仍读原件。s.Coord 在后面才构造，回调晚绑定；Link 子进程在 init 末尾 pay.Start 才拉起，
 	// 它就绪时的回调不会碰到还没装配完的 s.Coord。

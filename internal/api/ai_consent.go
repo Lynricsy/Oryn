@@ -4,7 +4,7 @@ package api
 //
 // 服务端强制执行：接收方 id 的规则在 internal/aiconsent（本文件推导设置页列出的接收方，各出站卡点按同一规则算出 id），
 // 每个受管的出站路径在发出第一个字节之前用 aiconsent.Gate 现查同意记录，没有同意（含从未同意、撤回之后、新出现的接收方）
-// 一律拒绝并回 `ai_consent_required`：
+// 一律拒绝并回 `ai_consent_required`；读不到同意记录时同样不放行，回 503 `ai_consent_unavailable`，由客户端重试：
 //   - orb、协调宿主、记忆中转、artifact sample 的模型请求 → egress 的 /llm/ 路由（按路由的 provider 与上游主机）；
 //   - 不带 Oryn 密钥、上游在公网的 provider 由 agentcfg 同样改写到 /llm/ 路由；以环境变量降级的密钥在 orb setup 时
 //     只对已同意的 provider 注入，同意记录变化后由 aiConsentChanged 从在跑的 orb 里收回（orbs.Service.WithdrawEnvKeys）；
