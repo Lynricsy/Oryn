@@ -7160,6 +7160,8 @@
 			"confirm": "Send this version",
 			"changed": "Your confirmation didn't take effect: this image was redacted again. Look at it once more before deciding."
 		},
+		"notSent": "Not sent, still in the message box: {{names}}. See the note on each attachment for why",
+		"notSentHome": "Not sent, still in the message box on the home page: {{names}}. See the note on each attachment for why",
 		"withheldOnly": "Nothing to send: the attached image isn't fully redacted and won't be sent. Finish redacting it, review it, or remove it.",
 		"restoreOriginal": "Review",
 		"sendOriginal": "Review why {{name}} won't be sent",

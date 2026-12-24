@@ -4672,17 +4672,15 @@ export class MockServer {
 				};
 	}
 
-	private clearHomeDraft(claim: unknown) {
+	private clearHomeDraft(b: unknown) {
+		const claim = b as Schemas["ComposerDraftClaim"] | undefined;
 		const draft = this.composerDrafts.get("home");
-		if (
-			draft &&
-			draft.rev === (claim as Schemas["ComposerDraftClaim"] | undefined)?.rev
-		)
+		if (draft && draft.rev === claim?.rev)
 			this.composerDrafts.set("home", {
 				...draft,
 				rev: draft.rev + 1,
 				text: "",
-				state: "",
+				state: claim.kept ?? "",
 				updatedAt: Date.now(),
 			});
 	}

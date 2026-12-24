@@ -918,14 +918,14 @@ export function useAttachments({
 		[commit],
 	);
 
-	/** 发送成功后清空（附件已随消息绑定，不删除；中止尚未完成的在途上传，WC1-08）。 */
-	const clear = useCallback(() => {
-		for (const ctl of aborts.current.values()) ctl.abort();
-		aborts.current.clear();
-		for (const it of itemsRef.current) revokePreview(it);
-		commit(() => []);
-		setError(null);
-	}, [commit]);
+	/** 发送成功后摘走随消息发出的（`sent` 是发送那一刻的条目）；没有发出的留着。 */
+	const clearSent = useCallback(
+		(sent: readonly AttachmentItem[]) => {
+			detach(sent.filter(isSendable).map((i) => i.key));
+			setError(null);
+		},
+		[detach],
+	);
 
 	// 记录里有标记的条目标为不可发送；都没有时是同一个数组
 	const record = useWithheld(withheldScope);
@@ -983,7 +983,7 @@ export function useAttachments({
 		remove,
 		replace,
 		detach,
-		clear,
+		clearSent,
 	};
 }
 

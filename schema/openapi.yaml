@@ -21641,12 +21641,13 @@ components:
         deliveredAt: { type: integer, format: int64, description: 已随用户消息交给 agent 的那一版的 `updatedAt`；未送达过则省略 }
     ComposerDraftClaim:
       type: object
-      description: 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+      description: 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
       required: [rev, device, edited]
       properties:
         rev: { type: integer, format: int64, minimum: 0 }
         device: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
         edited: { type: boolean, description: 发出前是否有尚未保存的修改 }
+        kept: { type: string, description: 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空 }
     ComposerDraftInput:
       type: object
       required: [baseRev, text, state, device]

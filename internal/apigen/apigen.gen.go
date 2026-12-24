@@ -12159,13 +12159,16 @@ type ComposerDraft struct {
 	Withheld WithheldAttachments `json:"withheld"`
 }
 
-// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+// ComposerDraftClaim 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 type ComposerDraftClaim struct {
 	Device string `json:"device"`
 
 	// Edited 发出前是否有尚未保存的修改
-	Edited bool  `json:"edited"`
-	Rev    int64 `json:"rev"`
+	Edited bool `json:"edited"`
+
+	// Kept 草稿里没有随这条消息发出的附件（编码同草稿的 `state`，≤ 1 MiB）：清空时留下它们；省略则全部清空
+	Kept *string `json:"kept,omitempty"`
+	Rev  int64   `json:"rev"`
 }
 
 // ComposerDraftInput defines model for ComposerDraftInput.
@@ -12352,7 +12355,7 @@ type CreateAssistantConversationRequest struct {
 	// Files 文件库里的文件 id（`uploadAssistantFile`）；绑定到新对话
 	Files []AssistantFileID `json:"files,omitempty"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft     *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images        []ImageContent      `json:"images,omitempty"`
 	Model         *ModelRef           `json:"model,omitempty"`
@@ -12379,7 +12382,7 @@ type CreateThreadRequest struct {
 	// Executor 线程执行位置（`runner` 为 M11b，`box` 为 M23）
 	Executor ThreadExecutor `json:"executor"`
 
-	// HomeDraft 首页发出的草稿版本。创建成功时清空该版，保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
+	// HomeDraft 首页发出的草稿版本。创建成功时清空该版（留下 `kept`），保留更新的草稿。重复提交已发出的未修改版本返回 409 draft_already_sent
 	HomeDraft *ComposerDraftClaim `json:"homeDraft,omitempty"`
 	Images    []ImageContent      `json:"images,omitempty"`
 	Labels    []string            `json:"labels,omitempty"`

@@ -437,7 +437,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 			// 助手的 agent 可能还在启动：转录先以「发送中」气泡显示首条消息
 			addPendingPrompt(thread.id, prompt);
 			quickStore.getState().setDraft("");
-			att.clear();
+			att.clearSent(att.items);
 			quickStore.getState().start(thread.id);
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
