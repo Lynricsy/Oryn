@@ -1,0 +1,226 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+var tmpMsg = regexp.MustCompile(`STUCK-[0-9]`)
+
+type tmpLLM struct {
+	mu   sync.Mutex
+	last []string // 每次主会话请求里最后一条 user 消息的标记
+}
+
+func (l *tmpLLM) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var body struct {
+		Messages []struct {
+			Role    string
+			Content json.RawMessage
+		}
+		Tools []json.RawMessage
+	}
+	_ = json.Unmarshal(raw, &body)
+	if len(body.Tools) > 0 {
+		var got string
+		for _, m := range body.Messages {
+			if m.Role == "user" {
+				got = strings.Join(tmpMsg.FindAllString(string(m.Content), -1), "+")
+			}
+		}
+		l.mu.Lock()
+		l.last = append(l.last, got)
+		l.mu.Unlock()
+		time.Sleep(300 * time.Millisecond)
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, c := range []string{`{"delta":{"role":"assistant","content":"ok"},"index":0,"finish_reason":null}`, `{"delta":{},"index":0,"finish_reason":"stop"}`} {
+		fmt.Fprintf(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[%s]}\n\n", c)
+	}
+	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+func TestTmpStuck(t *testing.T) {
+	wait := 20 * time.Second
+	if n, err := strconv.Atoi(os.Getenv("STUCK_WAIT")); err == nil {
+		wait = time.Duration(n) * time.Second
+	}
+	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
+	llm := &tmpLLM{}
+	up := httptest.NewServer(llm)
+	t.Cleanup(up.Close)
+	t.Setenv("ORYN_AGENT_BIN", os.Getenv("STUCK_OMP"))
+	t.Setenv("FAKE_MODEL_KEY", "x")
+	e := &m16Env{stack: s}
+	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+up.URL+"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n", 200)
+	var created struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "hello", "executor": map[string]any{"kind": "new_orb", "provider": "local"}}, &created, 201)
+	id := created.Thread.ID
+	th := s.waitThread(id, 90*time.Second, func(v threadView) bool { return v.State == "idle" && v.OrbID != "" })
+	time.Sleep(2 * time.Second)
+	say := func(f string, a ...any) { fmt.Printf("R %s ", os.Getenv("STUCK_ACT")); fmt.Printf(f+"\n", a...) }
+	say("开始 %s", s.srv.Threads.TmpDump(id))
+
+	release, hit := make(chan struct{}), make(chan struct{}, 1)
+	var once sync.Once
+	hold := func(string) { once.Do(func() { hit <- struct{}{}; <-release }) }
+	wakeRace := os.Getenv("STUCK_AT") == "wake"
+	if wakeRace {
+		s.freeze(th)
+	}
+	orbs.TmpLinkDown.Store(&hold)
+	t.Cleanup(func() { orbs.TmpLinkDown.Store(nil) })
+	ready := threads.TmpReady.Load()
+	if wakeRace {
+		go func() { // 唤醒后第一条连接一上线就断
+			for {
+				s.srv.Orbs.Kick(th.OrbID, "实测")
+				select {
+				case <-hit:
+					hit <- struct{}{}
+					return
+				case <-time.After(2 * time.Millisecond):
+				}
+			}
+		}()
+		s.wake(th)
+	} else {
+		s.srv.Orbs.Kick(th.OrbID, "实测")
+	}
+	<-hit
+	require.Eventually(t, func() bool { return threads.TmpReady.Load() > ready }, 60*time.Second, 5*time.Millisecond, "新流没有就绪")
+	say("新连接已就绪、旧断开未处理 %s", s.srv.Threads.TmpDump(id))
+	close(release)
+	time.Sleep(time.Second)
+	say("旧断开处理后 %s", s.srv.Threads.TmpDump(id))
+
+	if p := os.Getenv("STUCK_STOPUI"); p != "" {
+		tmpStopUI(t, s, llm, id, th.OrbID, p, say)
+		return
+	}
+	if os.Getenv("STUCK_TRACE") != "" {
+		tmpTrace(t, s, llm, id, th.OrbID, say)
+		return
+	}
+	if p := os.Getenv("STUCK_PAGE"); p != "" {
+		require.NoError(t, s.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+		var consent apigen.AiDataConsent
+		s.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+		ids := []string{}
+		for _, r := range consent.Recipients {
+			ids = append(ids, r.ID)
+		}
+		s.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, nil, 200)
+		session, err := auth.CreateWebSession(context.Background(), s.srv.Store, "probe")
+		require.NoError(t, err)
+		if os.Getenv("STUCK_FROM") == "agent" {
+			for i := 1; i <= 4; i++ {
+				_, err := s.srv.Threads.Deliver(context.Background(), id, threads.AutoMessage{Text: fmt.Sprintf("STUCK-%d", i), Steer: true}, func(err error) { say("派发方得到结果 %d: %v", i, err) })
+				require.NoError(t, err)
+			}
+		}
+		b, _ := json.Marshal(map[string]string{"url": s.cfg.PublicURL, "session": session, "thread": id, "orb": th.OrbID})
+		require.NoError(t, os.WriteFile(p+".tmp", b, 0o600))
+		require.NoError(t, os.Rename(p+".tmp", p))
+		for t0 := time.Now(); time.Since(t0) < 5*time.Minute; time.Sleep(200 * time.Millisecond) {
+			if _, err := os.Stat(p + ".done"); err == nil {
+				break
+			}
+		}
+		say("页面操作结束 %s", s.srv.Threads.TmpDump(id))
+		tmpReport(s, llm, id, say)
+		return
+	}
+	ws := s.dial()
+	ws.send(map[string]any{"type": "sub", "threadId": id})
+	for i := 1; i <= 4; i++ {
+		if f := os.Getenv("STUCK_FROM"); f == "agent" || (f == "mixed" && i%2 == 1) || (f == "mixed2" && i != 2) {
+			_, err := s.srv.Threads.Deliver(context.Background(), id, threads.AutoMessage{Text: fmt.Sprintf("STUCK-%d", i), Steer: true}, func(err error) { say("派发方得到结果 %d: %v", i, err) })
+			say("派发受理 %d: %v", i, err)
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		ws.send(map[string]any{"type": "cmd", "threadId": id, "id": fmt.Sprint("m", i), "key": fmt.Sprintf("tmpkey-%s-%d", id, i), "frame": map[string]any{"type": "prompt", "message": fmt.Sprintf("STUCK-%d", i)}})
+		time.Sleep(200 * time.Millisecond)
+	}
+	go func() {
+		for m := range ws.ch {
+			if m.Type == "res" {
+				say("页面应答 %.300s", m.Raw)
+			}
+		}
+	}()
+	t0 := time.Now()
+	for time.Since(t0) < wait {
+		time.Sleep(min(wait/4, time.Minute))
+		llm.mu.Lock()
+		say("等了 %.0f 秒 %s 模型收到 %v", time.Since(t0).Seconds(), s.srv.Threads.TmpDump(id), llm.last)
+		llm.mu.Unlock()
+	}
+	switch os.Getenv("STUCK_ACT") {
+	case "none":
+	case "reconnect":
+		s.srv.Orbs.Kick(th.OrbID, "实测自然重连")
+	case "freeze":
+		s.freeze(th)
+		say("已冻结 %s", s.srv.Threads.TmpDump(id))
+		s.wake(th)
+	case "stop":
+		s.rest("POST", "/api/v1/orbs/"+th.OrbID+"/pause", map[string]any{"mode": "stop"}, nil, 202)
+		time.Sleep(8 * time.Second)
+		say("已停机 %s", s.srv.Threads.TmpDump(id))
+		s.wake(th)
+	case "wakebtn":
+		s.rest("POST", "/api/v1/threads/"+id+"/wake", nil, nil, 202)
+	case "restart":
+		s.restart()
+	}
+	time.Sleep(12 * time.Second)
+	say("动作后 12 秒 %s", s.srv.Threads.TmpDump(id))
+	tmpReport(s, llm, id, say)
+}
+
+func tmpReport(s *stack, llm *tmpLLM, id string, say func(string, ...any)) {
+	llm.mu.Lock()
+	say("模型依次收到 %v", llm.last)
+	llm.mu.Unlock()
+	var users []string
+	_ = filepath.WalkDir(filepath.Dir(s.cfg.DataDir), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(p, ".jsonl") && strings.Contains(p, id) {
+			b, _ := os.ReadFile(p)
+			for _, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, `"role":"user"`) {
+					users = append(users, tmpMsg.FindAllString(line, -1)...)
+				}
+			}
+		}
+		return nil
+	})
+	say("会话文件里的用户消息 %v", users)
+}

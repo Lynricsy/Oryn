@@ -1,0 +1,108 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+func tmpTrace(t *testing.T, s *stack, llm *tmpLLM, id, orb string, say func(string, ...any)) {
+	ctx := context.Background()
+	require.NoError(t, s.srv.Store.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+	var consent apigen.AiDataConsent
+	s.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+	ids := []string{}
+	for _, r := range consent.Recipients {
+		ids = append(ids, r.ID)
+	}
+	s.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, nil, 200)
+	session, err := auth.CreateWebSession(ctx, s.srv.Store, "probe")
+	require.NoError(t, err)
+	type row struct{ user, agent, unread, updated, draft int64 }
+	read := func() (r row) {
+		require.NoError(t, s.srv.Store.DB.QueryRow(`SELECT COALESCE(o.last_user_interaction_at,0), COALESCE(o.last_agent_activity_at,0), t.unread, t.updated_at,
+			COALESCE((SELECT sent_rev FROM thread_composer_drafts WHERE thread_id = t.id), 0) FROM threads t JOIN orbs o ON o.id = t.orb_id WHERE t.id = ?`, id).Scan(&r.user, &r.agent, &r.unread, &r.updated, &r.draft))
+		return
+	}
+	time.Sleep(3 * time.Second)
+	step := func(name string, f func()) {
+		// 恢复成未读
+		s.rest("PATCH", "/api/v1/threads/"+id, map[string]any{"unread": true}, nil, 200)
+		time.Sleep(1500 * time.Millisecond)
+		a := read()
+		at := time.Now().UnixMilli()
+		f()
+		time.Sleep(700 * time.Millisecond)
+		b := read()
+		llm.mu.Lock()
+		n := strings.Count(strings.Join(llm.last, " "), "STUCK")
+		llm.mu.Unlock()
+		d := func(x, y int64) string {
+			if x == y {
+				return "不变"
+			}
+			return fmt.Sprintf("更新(动作后 %d 毫秒)", y-at)
+		}
+		say("%s | last_user_interaction_at %s | unread %d→%d | last_agent_activity_at %s | threads.updated_at %s | 草稿 sent_rev %d→%d | 模型收到 %d 条 | %s",
+			name, d(a.user, b.user), a.unread, b.unread, d(a.agent, b.agent), d(a.updated, b.updated), a.draft, b.draft, n, s.srv.Threads.TmpDump(id))
+	}
+	step("什么都不做（对照）", func() {})
+	step("派来的消息", func() {
+		_, err := s.srv.Threads.Deliver(ctx, id, threads.AutoMessage{Text: "STUCK-1", Steer: true}, nil)
+		require.NoError(t, err)
+	})
+	step("HTTP 发送接口（手机分享扩展用的）", func() {
+		s.rest("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"key": "trace-key-1", "message": "STUCK-2"}, nil, 202)
+	})
+	home := t.TempDir()
+	cred, _ := json.Marshal(map[string]string{"url": s.http.URL, "token": s.token})
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "oryn"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "oryn", os.Getenv("STUCK_CRED")), cred, 0o600))
+	step("CLI 程序 oryn thread send", func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second) // agent 不收，它会一直等
+		defer cancel()
+		cmd := exec.CommandContext(c, filepath.Join(binDir, "oryn"), "thread", "send", id, "STUCK-3")
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		say("CLI 输出 %q %v", out, err)
+	})
+	cmd := exec.Command("bun", "/home/user/workspace/wt/v034/web/scripts/zz-trace.ts", s.cfg.PublicURL, session, id)
+	in, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	outp, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	cmd.Stderr = os.Stderr
+	require.NoError(t, cmd.Start())
+	sc := bufio.NewScanner(outp)
+	do := func(what string) func() {
+		return func() {
+			fmt.Fprintln(in, what)
+			require.True(t, sc.Scan())
+			say("页面 %s", sc.Text())
+		}
+	}
+	require.True(t, sc.Scan())
+	step("真实页面：打开首页（没进线程）", do("home"))
+	step("真实页面：打开线程", do("open"))
+	step("真实页面：停在线程里不动", do("noop"))
+	step("真实页面：写字还没发", do("type"))
+	step("真实页面：点发送", do("send"))
+	step("手机网页外壳（触屏）：打开线程", do("mopen"))
+	step("手机网页外壳（触屏）：点发送", do("msend"))
+	in.Close()
+	_ = cmd.Wait()
+}

@@ -1,0 +1,87 @@
+diff --git a/internal/orbs/link.go b/internal/orbs/link.go
+index 63219c182..66285cc4c 100644
+--- a/internal/orbs/link.go
++++ b/internal/orbs/link.go
+@@ -11,6 +11,7 @@ import (
+ 	"net/netip"
+ 	"slices"
+ 	"strings"
++	"sync/atomic"
+ 	"time"
+ 	"unicode"
+ 	"unicode/utf8"
+@@ -885,6 +886,9 @@ func (s *Service) runPhase(l *orbLink) {
+ 	}
+ }
+ 
++// TmpLinkDown 实测用。
++var TmpLinkDown atomic.Pointer[func(string)]
++
+ func (s *Service) onLinkDown(l *orbLink) {
+ 	s.mu.Lock()
+ 	current := s.links[l.orbID] == l
+@@ -896,6 +900,9 @@ func (s *Service) onLinkDown(l *orbLink) {
+ 	if !current {
+ 		return
+ 	}
++	if f := TmpLinkDown.Load(); f != nil {
++		(*f)(l.orbID)
++	}
+ 	ctx := context.Background()
+ 	orb, err := s.Get(ctx, l.orbID)
+ 	if err != nil {
+diff --git a/internal/server/e2e_test.go b/internal/server/e2e_test.go
+index d8085a2f0..75b84b989 100644
+--- a/internal/server/e2e_test.go
++++ b/internal/server/e2e_test.go
+@@ -114,6 +114,9 @@ func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stac
+ 	cfg := config.DefaultOrynd()
+ 	cfg.DataDir = t.TempDir()
+ 	cfg.PublicURL = "http://localhost"
++	if a := os.Getenv("STUCK_ADDR"); a != "" {
++		cfg.PublicURL = strings.Replace("http://"+a, "127.0.0.1", "localhost", 1)
++	}
+ 	cfg.Idle = idle
+ 	for _, o := range opts {
+ 		o(&cfg)
+@@ -121,7 +124,7 @@ func newStack(t *testing.T, idle config.Idle, opts ...func(*config.Orynd)) *stac
+ 	ctx, cancel := context.WithCancel(context.Background())
+ 	srv, err := New(ctx, cfg)
+ 	require.NoError(t, err)
+-	hs := serve(t, srv.Handler, "")
++	hs := serve(t, srv.Handler, os.Getenv("STUCK_ADDR"))
+ 	s := &stack{t: t, cfg: cfg, srv: srv, http: hs, cancel: cancel}
+ 	t.Cleanup(func() { cancel(); s.http.Close(); s.srv.Close() })
+ 
+@@ -193,8 +196,9 @@ type wsMsg struct {
+ 	// Code 是 error 消息的错误码。
+ 	Code string `json:"code"`
+ 	// WindowStart / LastSeq 是 thread.snapshot 的补发窗口起点（M19 tail 订阅）与当前最大 seq。
+-	WindowStart int64 `json:"windowStart"`
+-	LastSeq     int64 `json:"lastSeq"`
++	WindowStart int64  `json:"windowStart"`
++	LastSeq     int64  `json:"lastSeq"`
++	Raw         string `json:"-"`
+ }
+ 
+ func (m wsMsg) frameType() string {
+@@ -230,6 +234,7 @@ func (s *stack) dial() *wsClient {
+ 			}
+ 			var m wsMsg
+ 			if json.Unmarshal(b, &m) == nil {
++				m.Raw = string(b)
+ 				w.ch <- m
+ 			}
+ 		}
+diff --git a/internal/threads/agent.go b/internal/threads/agent.go
+index e27d63cc4..3dc5b9439 100644
+--- a/internal/threads/agent.go
++++ b/internal/threads/agent.go
+@@ -755,6 +755,7 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
+ 		t.procReady = true
+ 		s.clearFailedLocked(t)
+ 		s.onReadyLocked(ctx, t)
++		TmpReady.Add(1)
+ 	case "exited":
+ 		endReason, resume := "agent_exited", (*crashResume)(nil)
+ 		if !t.stopping && p.RestartsLeft != nil {

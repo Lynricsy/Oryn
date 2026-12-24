@@ -1,0 +1,20 @@
+package threads
+
+import (
+	"context"
+	"fmt"
+	"sync/atomic"
+)
+
+// TmpReady 实测用：收到过几次 ready。
+var TmpReady atomic.Int64
+
+func (s *Service) TmpDump(id string) string {
+	t, err := s.get(context.Background(), id)
+	if err != nil {
+		return err.Error()
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return fmt.Sprintf("agent=%s 流=%v 线程=%s 排队=%d 待应答=%d", t.agentStatus, t.agent != nil, t.state, len(t.queue), len(t.pending))
+}
