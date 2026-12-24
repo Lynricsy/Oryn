@@ -102,6 +102,34 @@ func TestKeyedDeliveryUnsure(t *testing.T) {
 	f2.arrived(th.id, SendYes)
 }
 
+// 控制面退出时没写出去的投递留着续投：既不算没执行（发起方会再投一次），也不算不确定（会去告诉协调者）。
+func TestKeyedDeliveryKeptOnShutdown(t *testing.T) {
+	f, th := startingThread(t)
+	o := &recObserver{}
+	f.s.AddObserver(o)
+	_, err := f.s.Deliver(f.ctx, th.id, AutoMessage{Text: keyedText, Tag: "rep_00000001", Key: "rep_00000001", Peer: "T-1"}, nil)
+	require.NoError(t, err)
+	f.s.Close()
+	a := fakeAgent(64)
+	close(a.done)
+	attach(th, a, "ready")
+	th.mu.Lock()
+	th.rxProc = "bootA.1"
+	f.s.onReadyLocked(context.Background(), th)
+	th.mu.Unlock()
+	assert.Empty(t, o.turnEvents(), "没有结局")
+	f.arrived(th.id, SendPending)
+
+	f2, a2 := restartReady(t, f, th.id)
+	require.Eventually(t, func() bool { return len(messageOrder(sent(a2))) == 1 }, 5*time.Second, 5*time.Millisecond)
+	f2.arrived(th.id, SendPending)
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.appendLines(th2, th2.orbID, "s.jsonl", 0, userLine("u0", "", keyedText, 1))
+	f2.arrived(th.id, SendYes)
+	assert.Empty(t, messageOrder(sent(a2)), "只送一次")
+}
+
 // 之前写出过、结果未知，用同一个键再写时流正满：这次没写成不说明之前没执行。
 func TestRewriteFailureStaysUnsure(t *testing.T) {
 	f, th := startingThread(t)
