@@ -559,6 +559,8 @@ Space 协调者与全局助手的 agent 不跑在 orb 里，而是跑在控制�
 
 协调宿主用的 omp 与 orb 镜像里的是同一份产物，版本钉在 `core/source.json`。Release 的 Linux 包里已附带（第 1 节解出的 `omp`）；从源码构建时用 `scripts/fetch-core.sh` 下载，它按 `core/source.json` 校验后放在 `build/core/<arch>/omp`：
 
+改 `core/source.json` 升级 Core 时，还要运行一次 `scripts/gen-models-schema.sh`，重新导出 models.yml 的规则并一起提交；忘了的话 CI 会失败。
+
 ```bash
 sudo install -D -m 0755 oryn-server_<版本>_linux-x64/omp /usr/local/lib/oryn/omp   # 从源码构建时为 build/core/x64/omp
 ```
