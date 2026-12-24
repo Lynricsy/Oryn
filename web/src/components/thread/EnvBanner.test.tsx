@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -125,6 +126,10 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 		});
 	if (url.pathname.endsWith("/log"))
 		return new Response(logBody, { headers: { "Content-Type": "text/plain" } });
+	if (url.pathname.endsWith("/renew")) {
+		resumed.push(url.pathname);
+		return Response.json(renewSwap("create_orb"), { status: 202 });
+	}
 	if (url.pathname.endsWith("/resume")) {
 		resumed.push(url.pathname);
 		return Response.json(orb({ state: "ready" }), { status: 202 });
@@ -360,6 +365,20 @@ describe("环境提示条", () => {
 	});
 });
 
+const renewSwap = (stage: "create_orb" | "failed", errorCode?: string) => ({
+	id: "swp_1",
+	kind: "renew" as const,
+	stage,
+	errorCode,
+	fromOrbId: ORB,
+	targetProvider: "p",
+	targetType: "small",
+	threadIds: [TID],
+	cancellable: false,
+	createdAt: 0,
+	updatedAt: 0,
+});
+
 describe("环境不见了", () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -399,6 +418,67 @@ describe("环境不见了", () => {
 			expect(screen.getByTestId("env-banner").dataset.kind).toBe("orb_failed"),
 		); // 线程的错误随后由服务端另行清除
 		expect(resumed).toEqual([`/api/v1/orbs/${ORB}/resume`]);
+	});
+
+	it("点一次就在新环境继续，不再问；进行中只显示进度，没成功时说明原因并能再试", async () => {
+		const missing = {
+			kind: "unavailable" as const,
+			since: Date.now() - 600_000,
+			reason: "store_mismatch",
+			detail: "",
+		};
+		const { unmount } = setup(orb({ state: "waking", missing }));
+		fireEvent.click(screen.getByRole("button", { name: "在新环境继续" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("env-banner").dataset.kind).toBe(
+				"orb_renewing",
+			),
+		);
+		expect(resumed).toEqual([`/api/v1/orbs/${ORB}/renew`]);
+		expect(screen.getByTestId("env-banner")).toHaveTextContent("准备新 orb");
+		expect(screen.queryByRole("button")).toBeNull();
+		unmount();
+		setup(
+			orb({
+				state: "failed",
+				missing: { ...missing, kind: "lost" },
+				swap: renewSwap("failed", "import_failed"),
+			}),
+		);
+		expect(screen.getByTestId("env-banner")).toHaveTextContent(
+			"线程和消息都没有动",
+		);
+		expect(screen.getByRole("button", { name: "在新环境继续" })).toBeEnabled();
+	});
+
+	it("换走之后找到了旧环境：提示一次，关掉后不再出现；还没找到时不提示", () => {
+		const old = {
+			...orb({ state: "failed" }),
+			id: "orb-old",
+			kept: { threadIds: [TID], since: 1 },
+			missing: {
+				kind: "lost" as const,
+				since: 1,
+				reason: "missing",
+				detail: "",
+			},
+		};
+		indexStore.getState().upsertOrb(old);
+		setup(orb({ state: "ready", lastSetup: undefined }));
+		const kind = () => screen.queryByTestId("env-banner")?.dataset.kind;
+		expect(kind()).not.toBe("orb_found");
+		act(() =>
+			indexStore.getState().upsertOrb({
+				...old,
+				state: "ready",
+				stateChangedAt: Date.now(),
+				missing: undefined,
+			}),
+		);
+		expect(kind()).toBe("orb_found");
+		expect(screen.getByRole("button", { name: "查看文件" })).toBeEnabled();
+		fireEvent.click(screen.getByRole("button", { name: "忽略" }));
+		expect(kind()).not.toBe("orb_found");
 	});
 
 	it("暂时查不到时按原因说明，不认识的原因显示原文", () => {

@@ -33,7 +33,7 @@ const (
 // noteCopies 登记这些附件的副本在环境的磁盘上。写之前、写完之后各登记一次：写到一半时打码，删除可能先于写完。
 func (s *Service) noteCopies(threadID, orbID string, refs []string) error {
 	for _, r := range refs {
-		if err := s.st.Q.NoteOrbCopy(context.Background(), db.NoteOrbCopyParams{ThreadID: threadID, OrbID: orbID, Ref: r, DeliveredAt: time.Now().UnixNano()}); err != nil {
+		if err := s.st.Q.NoteOrbCopy(context.Background(), db.NoteOrbCopyParams{ThreadID: threadID, OrbID: orbID, Dir: threadID, Ref: r, DeliveredAt: time.Now().UnixNano()}); err != nil {
 			return err
 		}
 	}

@@ -68,6 +68,23 @@ describe("设置 → 密钥", () => {
 		).toContain("env");
 	});
 
+	it("会进 orb 的模型密钥说明原因；只有填地址有用的才让人去填", async () => {
+		mount();
+		const row = async (name: string) =>
+			(await screen.findByText(name)).closest("li") as HTMLElement;
+		expect(await row("omp/models/mistral/apiKey")).toHaveTextContent(
+			"填上 baseUrl 后，密钥只留在 Oryn",
+		);
+		for (const name of ["tavily", "amazon-bedrock"]) {
+			const text = (await row(`omp/models/${name}/apiKey`)).textContent;
+			expect(text).toContain("会直接放进 orb");
+			expect(text).not.toContain("填上 baseUrl");
+		}
+		expect(await row("omp/models/anthropic/apiKey")).not.toHaveTextContent(
+			"放进 orb",
+		);
+	});
+
 	it("写入：env 名称不合法时不能保存；proxy 才填主机；保存发 PUT 后关闭", async () => {
 		mount();
 		await screen.findByText("NPM_TOKEN");

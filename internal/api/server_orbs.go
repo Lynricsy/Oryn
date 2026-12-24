@@ -35,7 +35,7 @@ func writeOrbErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, orbs.ErrBoxStopped):
 		WriteError(w, http.StatusConflict, "box_stopped", "这台 box 已停止；去 Boxes 页启动它")
 	case errors.Is(err, orbs.ErrOrbLost):
-		WriteError(w, http.StatusConflict, "orb_lost", "这台 orb 的机器已经不在；去线程页重新查找")
+		WriteError(w, http.StatusConflict, "orb_lost", "这台 orb 的机器已经不在；去线程页重新查找，或在新环境继续")
 	case errors.Is(err, orbs.ErrSwapping):
 		WriteError(w, http.StatusConflict, "orb_swapping", "这台 orb 正在更换规格；完成或取消后再试")
 	case errors.Is(err, orbs.ErrRunnerUnsupported):
@@ -62,7 +62,7 @@ func writeOrbHTTPErr(w http.ResponseWriter, err error, bg bool) {
 	case errors.Is(err, orbs.ErrBoxStopped):
 		WriteError(w, http.StatusConflict, "box_stopped", "这台 box 已停止；去 Boxes 页启动它")
 	case errors.Is(err, orbs.ErrOrbLost):
-		WriteError(w, http.StatusConflict, "orb_lost", "这台 orb 的机器已经不在；去线程页重新查找")
+		WriteError(w, http.StatusConflict, "orb_lost", "这台 orb 的机器已经不在；去线程页重新查找，或在新环境继续")
 	case errors.Is(err, orbs.ErrOrbNotReady) && bg:
 		WriteError(w, http.StatusConflict, "orb_not_ready", err.Error())
 	case errors.Is(err, orbs.ErrOrbNotReady):

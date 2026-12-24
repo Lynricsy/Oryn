@@ -197,6 +197,11 @@ func TestDeliverBindsAndUploadsMissing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, puts, 1)
 
+	// 放回新环境：按原来的目录写，不改归属；已经删除的附件跳过
+	require.NoError(t, s.Restore(ctx, "orb-y", "T-gone", a.ID))
+	assert.Equal(t, []byte("hello"), files["/home/user/.oryn/attachments/T-gone/"+a.ID+"/notes.txt"])
+	require.NoError(t, s.Restore(ctx, "orb-y", "T-a", "att_"+strings.Repeat("0", 26)))
+
 	// 已属于 T-a 的附件不能投递到 T-b
 	_, err = s.Deliver(ctx, "orb-x", "T-b", []string{a.ID})
 	var ae *Error

@@ -1555,7 +1555,7 @@ func (s *Service) deleteIf(ctx context.Context, orbID string, check func(q *db.Q
 		frozen := orb.State == StateFrozen || orb.State == StateFreezing
 		opts := transitionOpts{then: func(t *txn) error {
 			// 还没交给 provider 的 spawn 作废：机器查不到时它会一直排在删除任务前面
-			if err := t.q.CancelQueuedSpawns(t.ctx, db.CancelQueuedSpawnsParams{FinishedAt: &t.now, OrbID: &orbID}); err != nil {
+			if err := t.q.CancelQueuedSpawns(t.ctx, db.CancelQueuedSpawnsParams{Reason: "the orb was deleted", FinishedAt: &t.now, OrbID: &orbID}); err != nil {
 				return err
 			}
 			if !frozen {
@@ -1856,6 +1856,13 @@ func (s *Service) onJobFinished(ctx context.Context, job db.Job, ok bool) {
 					slog.Warn("spawn 已失败，orb 状态更新失败，由周期对账重来", "orb", orbID, "job", job.ID, "err", err)
 				}
 				s.publish(ch)
+			}
+		case StateFailed:
+			// 主人已经改用新环境（GiveUp）之后才找到的：停下它，等主人要求重新查找时再启动
+			if ok && orb.LostAt != nil {
+				if _, err := s.jobs.Enqueue(ctx, orb.ProviderID, orbID, jobs.OpPause, apigen.JobPauseParams{Mode: apigen.Stop}); err != nil {
+					slog.Warn("停下迟到的旧环境失败", "orb", orbID, "err", err)
+				}
 			}
 		}
 	case jobs.OpPause:

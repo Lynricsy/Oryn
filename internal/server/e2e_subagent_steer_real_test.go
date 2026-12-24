@@ -12,7 +12,6 @@ import (
 	"image/png"
 	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,7 +22,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -273,13 +271,6 @@ func hueOf(url string) string {
 	return "别的颜色"
 }
 
-// redirectModels 是 omp 包装脚本的开头：下发的 models.yml 指向固定的出站端口，把它换成 url 处的假模型端。启动之后还可能
-// 再下发一次，所以一直看着。
-func redirectModels(url string) string {
-	return "f=\"$HOME/.omp/agent/models.yml\"\nfix() { [ -f \"$f\" ] && grep -q 127.0.0.1:7811 \"$f\" && sed -i 's#http://127.0.0.1:7811/llm/fake#" + url + "#' \"$f\"; }\n" +
-		"i=0; while [ ! -f \"$f\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; fix; sleep 0.5; fix\n(while kill -0 $$ 2>/dev/null; do fix; sleep 0.02; done) >/dev/null 2>&1 &\n"
-}
-
 type steerRig struct {
 	*stack
 	llm *steerLLM
@@ -288,45 +279,6 @@ type steerRig struct {
 	att map[string]string
 	// lose 目录里有哪个命令名的文件，那条命令的应答就丢在半路。
 	lose string
-}
-
-// fixedLLM 是听在 127.0.0.1:7811 的假模型端，转给最近建的那套环境：同一个用例里可以先后建几套，后一套的 agent 不能连到前一套去。
-var (
-	fixedLLM  = sync.OnceValue(listenFixed)
-	latestLLM atomic.Pointer[steerLLM]
-)
-
-func listenFixed() *httptest.Server {
-	l, err := net.Listen("tcp", "127.0.0.1:7811")
-	if err != nil {
-		return nil
-	}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if llm := latestLLM.Load(); llm != nil {
-			llm.ServeHTTP(w, r)
-			return
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	srv.Listener.Close()
-	srv.Listener = l
-	srv.Start()
-	return srv
-}
-
-// serveLLM 起假模型端。下发的 models.yml 指向固定的 127.0.0.1:7811；那个端口空着时（脚本在单独的网络命名空间里跑）直接听在那里，fixed 为真。
-func serveLLM(t *testing.T, llm *steerLLM) (url string, fixed bool) {
-	if srv := fixedLLM(); srv != nil {
-		latestLLM.Store(llm)
-		t.Cleanup(func() {
-			latestLLM.CompareAndSwap(llm, nil)
-			srv.CloseClientConnections()
-		})
-		return srv.URL, true
-	}
-	srv := httptest.NewServer(llm)
-	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	return srv.URL, false
 }
 
 // newSteerRig 开一个线程：subs 是派出的子 agent（逗号分隔，停在第一次请求里），末尾带 " BUSY" 时主会话也停在半途；"main" 不派子 agent，停住主会话。
@@ -341,22 +293,22 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	words := subs
 	subs = strings.TrimSuffix(subs, " BUSY")
 	r := &steerRig{stack: s, llm: &steerLLM{gates: map[string]chan struct{}{}, last: map[string][]steerSeen{}, side: map[string][]steerSeen{}, n: map[string]int{}}, att: map[string]string{}, lose: t.TempDir()}
-	url, fixed := serveLLM(t, r.llm)
+	sc := &scene{}
+	keepScene(t, s, sc, func() string { return r.id })
+	srv := httptest.NewServer(sc.watch(r.llm))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	run := "sh -c 'echo $$ > \"$0.pid\"; exec " + omp + " \"$@\"' \"$0\" \"$@\" | perl -ne 'BEGIN { $| = 1 } next if /^\\{.{0,200}\"command\":\"(\\w+)\"/ && -e \"" + r.lose + "/$1\"; print'\n"
 	env := "export OMP_NO_WEBP=1 PI_NATIVES_DIR='" + nativesDir(omp) + "'\n"
 	if len(wrapped) > 0 { // 开着转码，用给出的包装启动
 		run, env = "echo $$ > \"$0.pid\"\nexec '"+wrapped[0]+"' \"$@\"\n", ""
 	}
 	wrap := filepath.Join(t.TempDir(), "omp")
-	fix := redirectModels(url)
-	if fixed {
-		fix = ""
-	}
-	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\n"+fix+env+run), 0o755))
+	require.NoError(t, os.WriteFile(wrap, []byte("#!/bin/sh\nwhile [ -f \"$0.hold\" ]; do sleep 0.02; done\n"+env+run), 0o755))
 	t.Setenv("ORYN_AGENT_BIN", wrap)
 	e := &m16Env{stack: s}
-	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+url+
-		"/v1\n    apiKey: k\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
+	// apiKey 写环境变量名：不带 Oryn 密钥的本机上游不改写到出站代理（agentcfg.renderModels），omp 从一开始就直连假模型端
+	e.raw(t, "PUT", "/api/v1/agent-config/files/models.yml", "providers:\n  fake:\n    baseUrl: "+srv.URL+
+		"/v1\n    apiKey: FAKE_MODEL_KEY\n    api: openai-completions\n    models:\n      - {id: fake-model, name: Fake, input: [text, image], contextWindow: 1000000, maxTokens: 1000}\n", 200)
 	e.raw(t, "PUT", "/api/v1/agent-config/files/config.yml", "modelRoles:\n  default: fake/fake-model\n  task: fake/fake-model\ntask:\n  agentIdleTtlMs: 300\ncompaction:\n  methodOrder: [soft]\n", 200)
 	prompt := "SPAWN " + words
 	if subs == "main" {
@@ -369,23 +321,7 @@ func newSteerRig(t *testing.T, subs string, wrapped ...string) *steerRig {
 	r.id = created.Thread.ID
 	r.orb = r.waitThread(r.id, 90*time.Second, func(v threadView) bool { return v.OrbID != "" }).OrbID
 	for _, n := range strings.Split(subs, ",") {
-		asked := time.Now()
-		ok := assert.Eventually(t, func() bool {
-			if r.llm.started(n) {
-				return true
-			}
-			if time.Since(asked) > 10*time.Second { // 那次请求赶在换地址之前：再说一遍
-				asked = time.Now()
-				r.cmd(map[string]any{"type": "prompt", "message": prompt})
-			}
-			return false
-		}, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
-		if !ok {
-			for _, pid := range pidsUnder(filepath.Dir(t.TempDir()) + "/") {
-				t.Log(procState(pid))
-			}
-			t.FailNow()
-		}
+		require.Eventually(t, func() bool { return r.llm.started(n) }, 90*time.Second, 10*time.Millisecond, "子 agent %s 没有开始", n)
 	}
 	if busy {
 		require.Eventually(t, func() bool { return r.llm.started("(main)") }, 60*time.Second, 10*time.Millisecond, "主会话没有停在半途")

@@ -165,6 +165,25 @@ export class Device {
 		return res.thread.id;
 	}
 
+	/** 页面此刻的地址、输入框里的字与显示着的提示，失败时写进日志：消息停在哪一步要靠它分辨。 */
+	async seen(): Promise<string> {
+		return this.page
+			.evaluate(() => {
+				const notes = [
+					...document.querySelectorAll("[role=alert], [role=status]"),
+				]
+					.filter((e) => e.checkVisibility())
+					.map((e) => e.textContent.trim())
+					.filter(Boolean);
+				return JSON.stringify({
+					path: location.pathname,
+					input: document.querySelector("textarea")?.value,
+					notes,
+				});
+			})
+			.catch((e: Error) => `读不到（${e.message.split("\n")[0]}）`);
+	}
+
 	button(name: string | RegExp) {
 		return this.page.getByRole("button", { name });
 	}

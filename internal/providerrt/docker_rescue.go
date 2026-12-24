@@ -173,7 +173,7 @@ func (d *Docker) dropRescued(ctx context.Context) {
 		}
 		unlock := d.lockOrb(orbID)
 		rec, _, err := d.ledger.load(orbID)
-		if err == nil && rec.Rescue != nil && rec.Rescue.Container == name && time.Now().UnixMilli() > int64(rec.Rescue.Until) {
+		if err == nil && rec.Rescue != nil && rec.Rescue.Container == name && time.Now().UnixMilli() > int64(rec.Rescue.Until) && d.rescuedInUse(ctx, orbID, rec) {
 			if err := d.exec(ctx, io.Discard, io.Discard, nil, "rm", "-f", name); err != nil {
 				slog.Warn("删除抢救完的旧容器失败，下一轮再试", "container", name, "err", err)
 			} else {
@@ -183,6 +183,17 @@ func (d *Docker) dropRescued(ctx context.Context) {
 		}
 		unlock()
 	}
+}
+
+// rescuedInUse 报告救出来的新容器确实接替了原容器：orb 名下就是它、没有损坏，并且启动过（镜像里多出来的文件已经删掉）。
+// 抢救时有文件取不出来的根本不会换名，也就没有保留期，原容器一直留着。
+func (d *Docker) rescuedInUse(ctx context.Context, orbID string, rec orbRecord) bool {
+	var stdout bytes.Buffer
+	if err := d.exec(ctx, &stdout, io.Discard, nil, "container", "inspect", "--format", "{{.Id}} {{.State.Status}} {{.State.StartedAt}}", orbID); err != nil {
+		return false
+	}
+	f := strings.Fields(stdout.String())
+	return len(f) == 3 && f[0] == rec.Container && f[1] != "dead" && f[1] != "removing" && !strings.HasPrefix(f[2], "0001-") && len(rec.Purge) == 0
 }
 
 // dropRescueContainers 删除 orb 的抢救用容器与保留的原容器（删除 orb 时）。

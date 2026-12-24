@@ -40,18 +40,19 @@ func (q *Queries) AcquireProviderLease(ctx context.Context, arg AcquireProviderL
 }
 
 const cancelQueuedSpawns = `-- name: CancelQueuedSpawns :exec
-UPDATE jobs SET state = 'failed', finished_at = ?1, lease_until = NULL, error = 'the orb was deleted'
-WHERE orb_id = ?2 AND op = 'spawn' AND state = 'queued'
+UPDATE jobs SET state = 'failed', finished_at = ?1, lease_until = NULL, error = CAST(?2 AS TEXT)
+WHERE orb_id = ?3 AND op = 'spawn' AND state = 'queued'
 `
 
 type CancelQueuedSpawnsParams struct {
 	FinishedAt *int64  `json:"finishedAt"`
+	Reason     string  `json:"reason"`
 	OrbID      *string `json:"orbId"`
 }
 
-// The orb is being deleted: spawn jobs that no provider has taken yet are void.
+// The orb is being deleted or given up: spawn jobs that no provider has taken yet are void.
 func (q *Queries) CancelQueuedSpawns(ctx context.Context, arg CancelQueuedSpawnsParams) error {
-	_, err := q.db.ExecContext(ctx, cancelQueuedSpawns, arg.FinishedAt, arg.OrbID)
+	_, err := q.db.ExecContext(ctx, cancelQueuedSpawns, arg.FinishedAt, arg.Reason, arg.OrbID)
 	return err
 }
 

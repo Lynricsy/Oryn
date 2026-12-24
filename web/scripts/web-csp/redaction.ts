@@ -1234,6 +1234,58 @@ export function redactionScenarios(): Scenario[] {
 			},
 		},
 		{
+			name: "打码：没连上时点发送，说明没发出、内容都在，连上后再点只发一次",
+			async run(openDevice) {
+				const a = await openDevice();
+				const thread = await a.newThread();
+				await a.goto(`/t/${thread}`);
+				await attach(a);
+				await synced(a, thread, [NAME]);
+				const old = (await draft(a, thread)).state;
+				await annotate(a, NAME, redact);
+				await synced(a, thread, [COPY]);
+				await type(a, "while-offline");
+
+				// 网络通了，但一直取不到连接票据：页面停在还没重连的状态
+				const ticket = "**/api/v1/ws-ticket";
+				await a.context.route(ticket, (r) => r.abort());
+				await a.context.setOffline(true);
+				await a.context.setOffline(false);
+				await submit(a);
+				await a.page.getByText("未连接到服务器").first().waitFor();
+
+				const reconnected = a.page
+					.waitForEvent("websocket")
+					.then((ws) => ws.waitForEvent("framereceived"));
+				await a.context.unroute(ticket);
+				await reconnected;
+				assert(
+					(await box(a).inputValue()).endsWith("while-offline") &&
+						(await chip(a, COPY).count()) === 1,
+					"没发出去的内容不在输入框里",
+				);
+				assert(
+					!heard(a, thread, "while-offline"),
+					"页面说没连上，消息却发出去了",
+				);
+
+				await submit(a);
+				await delivered(a, thread, "while-offline");
+				const users = filesUnder(join(a.m.home, ".oryn", "threads", thread))
+					.filter((f) => f.endsWith(".jsonl"))
+					.flatMap((f) => readFileSync(f, "utf8").split("\n"))
+					.filter(
+						(l) => l.includes('"role":"user"') && l.includes("while-offline"),
+					);
+				assert(users.length === 1, `agent 收到了 ${users.length} 次`);
+				await expectReceived(a, thread, ["redacted"]);
+				assert(
+					(await sendIds(a, thread, idsOf(old))) === "attachment_withheld",
+					"断线后原图被放行了",
+				);
+			},
+		},
+		{
 			name: "打码：受理之后、交给 agent 之前才打码，只少那一张",
 			async run(openDevice) {
 				const a = await openDevice();

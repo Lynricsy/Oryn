@@ -323,6 +323,8 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 - **确认不在**：有记录、数据目录就是原来那个、容器和文件都没有。线程显示「这个环境已经找不到了」，不自动新建。provider 没有权限读 Docker 数据目录时，原因里会写明没有检查残留文件；要检查就让它以 root 运行。
 - **容器损坏（`docker ps` 显示 `Dead`）**：先把里面的改动复制到新容器并核对，磁盘至少留出 `repos.min_free_gb`（缺省 2 GB）。放不下就停下等空间，原容器不动；中途重启会接着复制。完成后原容器改名为 `<orb id>-dead-<编号>`，保留 7 天后由 provider 删除，线程页写着名字与期限。需要早点腾出空间时，确认文件齐全后自己 `docker rm`。
 
+**在新环境继续**：丢失或一直查不到时，线程页有「在新环境继续」。它新建一台 orb、重新克隆仓库、跑 setup，并把对话写回去；没推送的提交、未提交的改动和环境里的其它文件不会跟过来。原来的 orb **不会自动删除**，也没有保留期限，因为里面可能有唯一的数据：线程页的信息面板和「环境」页都会列出它、原因和最后占用的大小，确认不要时在那里删除。新环境用的 orb 镜像要和这一版一起升级，旧镜像会报「镜像太旧」。
+
 不要在 orb 还要用的时候清空 Docker 数据目录或 provider 状态目录。换了数据目录之后，把原来的目录挂回去即可恢复。
 
 **从 0.3.x 升级**：先升级所有 provider，再升级 `orynd`。
@@ -556,7 +558,9 @@ orb 内的 git 请求经 orbd 的本机代理（`127.0.0.1:7811`）到达控制�
 
 ### 模型密钥绑定
 
-`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级；它若已绑定上游主机（`hosts` 非空），就不允许降级。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
+`models.yml` 中，`providers.<key>.apiKey` 只能引用本 provider 自己的密钥 `omp/models/<key>/apiKey`。只有这一个密钥会走环境变量降级（没写 `baseUrl`，也不在内置表里时）；它若已绑定上游主机（`hosts` 非空），就不允许降级。降级的密钥在「设置 → 密钥」里标出「会直接放进 orb」，并说明填 `baseUrl` 有没有用：带搜索的服务（`tavily`、`brave`、`perplexity`、`zai` 等）搜索地址固定在 omp 里，填了反而搜不了；`amazon-bedrock`、`google-vertex` 等要在 orb 里签名或换令牌。`models.yml` 里不允许引用 `git/*` 密钥。其它 `${oryn:secret:…}` 引用必须属于 `hosts` 非空的密钥，而且只绑定到 origin 主机与 `hosts` 匹配的路由。`hosts` 为空的密钥只能注入到它自己 provider 的路由，其它任何路由都不行。导入时，provider 密钥的 `hosts` 包括 provider `baseUrl` 与各模型 `baseUrl` 的全部主机。经代理的 WebSocket / Upgrade（101）连接只对响应头做真实值回显脱敏，不改写升级后的字节流，否则会破坏其分帧。
+
+**升级到 0.4.0：`typesafe` 的密钥不再进 orb**。升级后新启动的 orb 直接走出站代理。已有的 orb 要到下次停机或冻结后唤醒才换上新配置；在那之前启动的 agent 和后台进程，环境变量里仍有旧密钥，直到它们退出。要立刻清掉，把这些 orb 停机再唤醒。agent 可能已经读到或写进过文件，所以升级后请在 [TypeSafe 控制台](https://console.typesafe.ai/) 换一把密钥，再到「设置 → 密钥」更新。TypeSafe 不可用时，自动思考档退回默认档，回合照常完成；omp 最多等它 4 秒。
 
 **Fireworks Nexus**：在 `models.yml` 的 `providers` 下写 `fireworks-nexus`，只需 `apiKey`，不用写 `baseUrl`。密钥请在 Nexus 设置里手动创建（`fw_…`）；`omp` 或 Nexus CLI 浏览器登录得到的密钥 7 天过期且不能续期，不适合后台任务，「供应商登录」因此不含 Nexus。可用模型由套餐决定：Pro 与 Team 只有自动路由 `auto`，Enterprise 另可直接选开源模型。
 
@@ -605,7 +609,7 @@ coordinator:
 
 `dir` 下的内容：`bin/omp`（`omp_path` 的 0555 副本，源文件大小或 mtime 变了才重拷）、`homes/`（0755，属于 orynd）与其下每个协调 orb 一个的 `homes/<orb id>/`（0700，属于降权账号，协调 agent 唯一可写的目录：会话文件、`.omp/agent/` 里下发的 `models.yml` 与 `config.yml`（有助手可用的 MCP 服务器时还有 `mcp.json`）、natives 缓存、`.oryn/coordinator/prompts/<线程 id>.md` 系统提示词、`.oryn/coordinator/` 下的覆盖层（`overlay-space.yml`、`overlay-web.yml`、受限主线的 `overlay.yml`，以及 M26 研究员的 `overlay-research-web.yml` 与 `overlay-research-private.yml`）、生图结果所在的 `tmp/`）、`host.log`（子进程的 stderr，超过 5 MiB 轮转为 `host.log.1`）。`dir` 必须属于 orynd 的运行用户，且不能被组或其他人写。
 
-每个协调 orb 有自己的 HOME：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
+每个协调 orb 有自己的 HOME（不见了时，下次拉起会先按数据库里的记录写回各对话的会话与图片，写不成就不启动、稍后重试；HOME 里的其它文件写不回来）：删除一个协调 orb 只删它自己的 `homes/<orb id>/`；拉起新一代协调 orb 之前先停掉旧一代的子进程，所以同一时刻至多一个协调宿主子进程。旧版本的 `<dir>/home`（所有协调 orb 共用）在 orynd 启动时迁到 `homes/<当前协调 orb>/`，没有协调 orb 时删除。
 
 ### 专用账号（root 部署）
 
@@ -1652,7 +1656,7 @@ curl --fail https://oryn.ling.plus/healthz
 
 生产配置导入了宿主的模型凭据与角色，不导入仅适用于宿主路径的扩展、技能仓库或 MCP 配置。CodeHub 补齐模型后，`google/gemini-4-hydrogen` 的真实请求已返回成功；生产的 `tiny`、`memory` 角色与 Hindsight 默认用途恢复为 Hydrogen，经控制面代理走 CodeHub，不把新的 Google 官方密钥用于普通对话模型。其他命名角色保持宿主配置，可在管理页调整。
 
-`exa`、`typesafe` 沿用宿主没有 `baseUrl` 的配置，导入时会产生 `env_fallback` 提示：这两个 provider 的真实密钥按现有实现以环境变量下发到 Orb，而不是由模型代理注入。不要把带这些凭据的 Orb 交给不可信用户。
+`exa`、`typesafe` 沿用宿主没有 `baseUrl` 的配置。两者的官方地址都在内置表里（`exa` 从 0.3.0 起，`typesafe` 从 0.4.0 起），密钥由出站代理注入，不进 Orb。更早的版本把密钥以环境变量下发过，见「模型密钥绑定」的升级说明。
 
 记忆服务使用独立 Compose 项目 `oryn-prod-hindsight`：Hindsight 1.2.1 与 pgroonga / pgvector PostgreSQL。工程记忆 bank `oryn`、助手主人记忆 bank `oryn-owner` 共用 `gemini-embedding-2`，通过 Google 官方 OpenAI 兼容接口 `/v1beta/openai` 调用，固定 1536 维。切换时已停记忆 API、备份并执行全 schema `reembed`；即使事实表为空，也要迁移 mental model 等其它向量列。旧本地 Qwen 嵌入服务不再运行。助手记忆的全局开关保持原值，不因换模型自动开启。
 
