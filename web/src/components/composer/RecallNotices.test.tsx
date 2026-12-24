@@ -90,3 +90,20 @@ it("看过后收起，服务端没收下时留着", async () => {
 	);
 	expect(calls[1]).toBe(`DELETE /api/v1/threads/${T}/composer-draft/recalls/a`);
 });
+
+it("环境里的副本还没删掉时一直列着、不能收起，不说成空消息", () => {
+	applyWithheld(
+		T,
+		record([
+			{ ...recall("copies", "copy"), message: "", images: ["shot.png"] },
+		]),
+	);
+	render(<RecallNotices threadId={T} />);
+	const row = screen.getByRole("listitem");
+	expect(row).toHaveTextContent(i18n.t("composer.recall.copy"));
+	expect(row).toHaveTextContent("shot.png");
+	expect(row).not.toHaveTextContent(i18n.t("composer.recall.noText"));
+	expect(screen.queryByRole("button")).toBeNull();
+	act(() => applyWithheld(T, record([])));
+	expect(screen.queryByTestId("recall-notices")).toBeNull();
+});

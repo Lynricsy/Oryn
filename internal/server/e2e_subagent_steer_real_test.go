@@ -1090,3 +1090,54 @@ func TestE2ESubagentSteerThenRedactRealOmp(t *testing.T) {
 	}, 20*time.Second, 200*time.Millisecond, "转录里没有同样的正文：%s", steers.Steers[1].Message)
 	close(r.llm.gate("Scout/PAUSE2"))
 }
+
+// lostRevokes 让删除环境内副本的请求都送不到（断线）。
+type lostRevokes struct{ threads.Attachments }
+
+func (lostRevokes) Revoke(context.Context, string, string, []string) error {
+	return errors.New("link lost")
+}
+
+// 打码时断线，环境里没有遮住的副本没删掉：页面写明还在；重连后先删掉它，再把新内容交给 agent。没打码的图不动。
+func TestE2EWithheldCopyLeftInOrbRealOmp(t *testing.T) {
+	for _, to := range []string{"子 agent", "主会话"} {
+		t.Run(to, func(t *testing.T) {
+			sub := map[string]string{"子 agent": "Scout", "主会话": "main"}[to]
+			r := newSteerRig(t, sub)
+			frame := map[string]any{"type": "steer", "message": "look.", "orynAttachments": []string{r.att["red"], r.att["green"]}}
+			if to == "子 agent" {
+				frame["type"], frame["subagentId"] = "steer_subagent", sub
+			}
+			got := r.cmd(frame)
+			require.Equal(t, true, got["success"], "%v", got)
+			dir := filepath.Join(r.drv.HomeDir(r.orb), ".oryn", "attachments", r.id)
+			onDisk := func(hue string) bool {
+				_, err := os.Stat(filepath.Join(dir, r.att[hue]))
+				return err == nil
+			}
+			require.True(t, onDisk("red") && onDisk("green"))
+
+			r.srv.Threads.SetAttachments(lostRevokes{r.srv.Attachments})
+			r.redact()
+			left := func() (images []string) {
+				var d apigen.ComposerDraft
+				r.rest("GET", "/api/v1/threads/"+r.id+"/composer-draft", nil, &d, 200)
+				for _, v := range d.Withheld.Recalls {
+					if v.Status == apigen.RecallStatusCopy {
+						images = append(images, v.Images...)
+					}
+				}
+				return images
+			}
+			require.Eventually(t, func() bool { return slices.Equal(left(), []string{"red.png"}) }, 30*time.Second, 20*time.Millisecond, "没有告诉主人副本还在")
+			require.True(t, onDisk("red"))
+
+			r.restart()
+			got = r.cmd(map[string]any{"type": "steer", "message": "next"}) // 重连后第一条交给 agent 的新内容
+			require.Equal(t, true, got["success"], "%v", got)
+			assert.False(t, onDisk("red"), "放行新内容时，没有遮住的副本还在环境里")
+			assert.True(t, onDisk("green"))
+			assert.Empty(t, left())
+		})
+	}
+}

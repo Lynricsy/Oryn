@@ -60,6 +60,7 @@ func (q queueScene) leftCopies() []string {
 
 // steered 发出一条带图的插话，图已经投递到环境里；之后删除请求送不到。
 func steered(t *testing.T) (queueScene, *orbDisk) {
+	t.Helper()
 	q := newQueueScene(t)
 	disk := &orbDisk{down: true, files: map[string]bool{attShot: true, attCat: true}}
 	q.s.attach.(*stubAttachments).revoke = disk.revoke
@@ -68,6 +69,15 @@ func steered(t *testing.T) (queueScene, *orbDisk) {
 	q.answer(q.recv(), nil)
 	<-q.replies
 	return q, disk
+}
+
+// redactRead 打码，Core 答复那条插话已经被读走。
+func (q queueScene) redactRead() {
+	q.t.Helper()
+	q.redact()
+	m := q.recv()
+	require.Equal(q.t, "subagent_queue_remove", m.Type)
+	q.answer(m, map[string]any{"status": "taken"})
 }
 
 // answerAll 扮演 Core，直到收到 until 为止；返回收到它时没遮的副本还在不在。
@@ -91,7 +101,7 @@ func TestCopyDeletedBeforeAnythingNewAfterReconnect(t *testing.T) {
 	for _, restarted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "断线", true: "控制面也重启"}[restarted], func(t *testing.T) {
 			q, disk := steered(t)
-			q.redact()
+			q.redactRead()
 			require.Eventually(t, func() bool { return len(q.leftCopies()) == 1 }, 10*time.Second, 5*time.Millisecond, "副本没删掉，要告诉主人")
 			assert.Equal(t, []string{"shot.png"}, q.leftCopies())
 			if restarted {
@@ -120,7 +130,7 @@ func TestCopyDeletedBeforeAnythingNewAfterReconnect(t *testing.T) {
 // 连上之后头几次仍然失败：等到删成才放行。
 func TestCopyDeleteRetriedWhileReady(t *testing.T) {
 	q, disk := steered(t)
-	q.redact()
+	q.redactRead()
 	require.Eventually(t, func() bool { return len(q.leftCopies()) == 1 }, 10*time.Second, 5*time.Millisecond)
 	q = q.reconnect(func() {
 		require.NoError(t, q.s.Command(q.ctx, q.th.id, json.RawMessage(`{"type":"abort_retry"}`), nil))

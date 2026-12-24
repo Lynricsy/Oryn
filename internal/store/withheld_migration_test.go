@@ -48,7 +48,7 @@ func TestWithheldAttachmentsMigration(t *testing.T) {
 		"home - afl_C m3", "home - k3 m3",
 	}, got)
 	exec(`DELETE FROM threads WHERE id = 'T-1'`)
-	assert.Equal(t, 2, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "随线程删除")
+	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE thread_id IS NOT NULL`), "不再属于哪个线程，由定期清理判断去留")
 }
 
 // 0158：升级前的草稿没有来源关系。能可靠补上的只有条目与附件 id 的对应、旧版页面记过的打码副本；别的线程的附件、已不存在的不算。
@@ -148,6 +148,6 @@ func TestForkAttachmentsMigration(t *testing.T) {
 	assert.Equal(t, 1, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE ref = 'att_OLD' AND thread_id = 'T-fork'`))
 	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM attachments WHERE id = 'att_OLD'`))
 	exec(`DELETE FROM threads WHERE id IN ('T-fork', 'T-grand')`)
-	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments`), "最后一个 fork 删掉后不留记录")
+	assert.Equal(t, 0, queryInt(ctx, t, s, `SELECT COUNT(*) FROM withheld_attachments WHERE thread_id IS NOT NULL`), "最后一个 fork 删掉后不再属于哪个线程，由定期清理判断去留")
 	downTo(ctx, t, p, 159)
 }

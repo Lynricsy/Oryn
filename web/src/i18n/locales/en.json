@@ -843,7 +843,9 @@
 			"read": "An unredacted image was already read by {{agent}}",
 			"readHint": "It had been read by the time you redacted it and can't be taken back. Unredacted versions won't be sent again.",
 			"unknown": "Couldn't confirm it was taken back; an unredacted image may have been read by {{agent}}",
-			"unknownHint": "No confirmation came back, and it was not sent again automatically. Unredacted versions won't be sent again."
+			"unknownHint": "No confirmation came back, and it was not sent again automatically. Unredacted versions won't be sent again.",
+			"copy": "An unredacted image is still in the environment",
+			"copyHint": "The file couldn't be deleted from the environment's disk yet, so the agent may be able to read it. It is deleted as soon as the environment is connected, before anything new is sent, and this notice then goes away."
 		},
 		"abort": "Interrupt",
 		"abortBash": "Abort bash",
