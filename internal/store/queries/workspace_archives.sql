@@ -128,7 +128,7 @@ ORDER BY last_activity, id;
 SELECT CAST(MAX(COALESCE((SELECT MAX(t.last_message_at) FROM threads t WHERE t.orb_id = o.id), 0),
                 COALESCE(o.last_agent_activity_at, 0), o.created_at) AS INTEGER) AS last_activity
 FROM orbs o
-WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL
+WHERE o.id = @orb_id AND o.state NOT IN ('deleting', 'deleted') AND o.deleted_at IS NULL AND o.lost_at IS NULL
   AND o.kind != 'runner' AND o.box = 0 AND o.computer = 0 AND o.coordinator = 0
   AND o.sandbox_network IS NULL AND o.pool_state IS NULL
   AND EXISTS (SELECT 1 FROM orb_events e WHERE e.orb_id = o.id AND e.to_state = 'ready')

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/jobs"
@@ -74,7 +75,7 @@ func Missing(ctx context.Context, q *db.Queries, o db.Orb) (*apigen.OrbMissing, 
 		if !jobs.ReportsMissing(p) {
 			return missingView(apigen.OrbMissingKindUnavailable, j.CreatedAt, missingProviderOutdated+": "+p.Name), nil
 		}
-		if p.InstanceID == nil {
+		if p.InstanceID == nil || p.LeaseUntil == nil || *p.LeaseUntil <= time.Now().UnixMilli() {
 			return missingView(apigen.OrbMissingKindUnavailable, j.CreatedAt, missingProviderOffline+": "+p.Name), nil
 		}
 	}
@@ -124,6 +125,28 @@ func (s *Service) onJobPutOff(ctx context.Context, job db.Job) {
 		return
 	}
 	s.emitInfo(ctx, EventMissing, orb)
+}
+
+// watchMissing 推送原因刚有变化的 orb：provider 离线与上线不经过任务，没有别的事件会让页面更新。只在 Run 的循环里调用。
+func (s *Service) watchMissing(ctx context.Context, live []db.Orb) {
+	seen := map[string]string{}
+	for _, o := range live {
+		if IsRunner(o) || o.State != StateWaking && o.State != StateSpawning && o.State != StateRequested {
+			continue
+		}
+		m, err := Missing(ctx, s.st.Reader(), o)
+		if err != nil {
+			slog.Warn("读取查不到机器的原因失败", "orb", o.ID, "err", err)
+			continue
+		}
+		if m != nil {
+			seen[o.ID] = m.Reason
+		}
+		if s.missingSeen[o.ID] != seen[o.ID] {
+			s.emitInfo(ctx, EventMissing, o)
+		}
+	}
+	s.missingSeen = seen
 }
 
 // foundIn 在机器起来的那个事务里清除丢失的记录，并记下抢救之后保留的原容器。

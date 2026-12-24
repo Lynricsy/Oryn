@@ -440,7 +440,9 @@ type harness struct {
 	svc    *Service
 	srv    *httptest.Server
 	provID string
-	quiet  atomic.Bool
+	// stopProvider 停掉 provider（像主机关了一样）。
+	stopProvider func()
+	quiet        atomic.Bool
 	// skew 是服务时钟相对真实时间的偏移（纳秒；M11a 测试拨快时钟用）。
 	skew atomic.Int64
 
@@ -493,6 +495,7 @@ func newHarnessRun(t *testing.T, drv providerrt.Driver, setup SetupSource, mod f
 	runner := &providerrt.Runner{URL: h.srv.URL, Token: tok, Driver: drv, ClaimWait: time.Second, ShutdownGrace: time.Second}
 	done := make(chan struct{})
 	go func() { _ = runner.Run(runCtx); close(done) }()
+	h.stopProvider = func() { cancel(); <-done }
 	if run {
 		go h.svc.Run(svcCtx)
 	}

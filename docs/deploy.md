@@ -317,7 +317,7 @@ docker provider 开启沙箱后，`backend: docker` 的沙箱是一个容器：`
 
 ### 环境丢失与损坏
 
-provider 在自己的状态目录（systemd 的 `StateDirectory`，root 手动运行时是 `/var/lib/oryn-provider`）里给每台 orb 记一个文件：它在哪个 Docker 数据目录、是哪个容器。找不到容器时：
+provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provider`，否则是 `~/.local/state/oryn-provider`；systemd 单元写了 `StateDirectory=` 就用它）里给每台 orb 记一个文件：它在哪个 Docker 数据目录、是哪个容器。找不到容器时：
 
 - **暂时查不到**：Docker 没有应答、查询超时、数据目录不是原来那个（盘没挂上）、文件还在磁盘上、没有记录。线程显示原因和已经等了多久，每隔 2~60 秒自动再试；恢复后接着跑，消息不丢。
 - **确认不在**：有记录、数据目录就是原来那个、容器和文件都没有。线程显示「这个环境已经找不到了」，不自动新建。provider 没有权限读 Docker 数据目录时，原因里会写明没有检查残留文件；要检查就让它以 root 运行。
@@ -330,8 +330,9 @@ provider 在自己的状态目录（systemd 的 `StateDirectory`，root 手动�
 1. 旧 provider 不认识这套判断：新 `orynd` 不会让它唤醒就绪过的环境，线程页写着「供应端版本太旧」。先升级 provider 就不会碰到。
 2. 升级 provider 前确认 Docker 正常、`docker ps -a --filter label=oryn-orb=1` 里的容器都在。新 provider 第一次启动时会给它们逐个建记录。
 3. 「旧 `orynd` + 新 provider」这段时间：唤醒、首次创建都照常。环境查不到时，旧 `orynd` 会连试 3 次后把线程标成启动失败；再发消息会再试，不会新建空环境。升级 `orynd` 后点一次「重试」即可接上。
-4. 升级前就已经丢失的环境，provider 没有记录可以对照，会显示「没有这个环境的记录」。
-5. 用 `dispatch` 脚本的，按下文脚本契约加上 `ORB_MUST_EXIST`。
+4. 升级 `orynd` 前等线程都空闲：0.3.4 里还没送出的消息只在内存里，重启就没了（这一版起落库，不再丢）。
+5. 升级前就已经丢失的环境，provider 没有记录可以对照，会显示「没有这个环境的记录」。
+6. 用 `dispatch` 脚本的，按下文脚本契约加上 `ORB_MUST_EXIST`。
 
 ### 升级 orb 镜像（orbd）
 

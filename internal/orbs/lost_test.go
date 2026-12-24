@@ -213,3 +213,17 @@ func TestRescuedOrbShowsKeptContainer(t *testing.T) {
 	h.waitState(orb.ID, StateReady, 10*time.Second)
 	assert.Nil(t, h.orbView(orb.ID).Rescue)
 }
+
+// provider 离线时任务交不出去：页面要写明，恢复后接着做。
+func TestProviderOfflineIsShown(t *testing.T) {
+	ctx := context.Background()
+	drv := newFakeDriver()
+	h := newHarness(t, drv, nil, nil)
+	orb := stoppedOrb(t, h)
+	h.stopProvider()
+	_, err := h.st.DB.ExecContext(ctx, `UPDATE providers SET lease_until = 1 WHERE id = ?`, h.provID)
+	require.NoError(t, err)
+	require.NoError(t, h.svc.Wake(ctx, orb.ID))
+	h.waitMissing(orb.ID, "provider_offline")
+	require.Eventually(t, func() bool { return h.countEvents(orb.ID, EventMissing) == 1 }, 5*time.Second, 10*time.Millisecond, "推送给页面")
+}

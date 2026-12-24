@@ -343,6 +343,8 @@ type Service struct {
 	prebuildSynced map[string]time.Time
 	// unlinkedSince 是各 ready orb 首次被观察到没有 link 的时刻与当时的 link 代（只在 Run 的循环里读写，见 unlinked.go）。
 	unlinkedSince map[string]unlinked
+	// missingSeen 是上一轮看到的「查不到机器」的原因（watchMissing）。
+	missingSeen map[string]string
 
 	// omp 是 omp 配置立即下发（M13，见 apply.go；受 mu 保护，nil = 未开启）。
 	omp *ompApplier
@@ -2004,6 +2006,7 @@ func (s *Service) reconcileStuck(ctx context.Context) {
 			slog.Warn("orb 对账失败", "orb", orb.ID, "state", orb.State, "err", err)
 		}
 	}
+	s.watchMissing(ctx, orbs)
 	s.mu.Lock()
 	wake := slices.Collect(maps.Keys(s.wakeAfter))
 	s.mu.Unlock()

@@ -29,6 +29,7 @@ import {
 	formatDuration,
 	formatRelative,
 	formatShortDateTime,
+	formatUptime,
 } from "../../lib/format";
 import {
 	diagnoseSetupRun,
@@ -332,7 +333,7 @@ function MissingReason({ missing }: { missing: Schemas["OrbMissing"] }) {
 
 /** 线程页输入区上方的环境提示条；按线程挂载（父组件以 threadId 作 key）。 */
 export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
 	const orb = useOrbOf(threadId);
 	const { project } = useProjectOf(threadId);
@@ -384,7 +385,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 							{lost
 								? t("envBanner.lostHint")
 								: t("envBanner.unavailableHint", {
-										time: formatRelative(missing.since),
+										time: formatUptime(
+											Date.now() - missing.since,
+											i18n.language,
+										),
 									})}
 						</div>
 					</>
