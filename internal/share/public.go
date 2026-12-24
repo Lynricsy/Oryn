@@ -74,8 +74,9 @@ func (s *Service) PublicShare(ctx context.Context, slug string) (apigen.PublicSh
 		return apigen.PublicShare{}, err
 	}
 	for _, a := range atts {
-		pa := apigen.PublicAttachment{ID: a.ID, Name: a.Name, Size: a.Size, Mime: a.Mime}
-		if u, ok := urls[a.ID]; ok {
+		pa := apigen.PublicAttachment{ID: a.ID, Name: sc.mask.Text(a.Name), Size: a.Size, Mime: a.Mime}
+		// 地址里带着文件名：文件名要遮时不给地址
+		if u, ok := urls[a.ID]; ok && pa.Name == a.Name {
 			pa.URL = &u
 		}
 		out.Attachments = append(out.Attachments, pa)
@@ -150,6 +151,9 @@ func (s *Service) PublicEntries(ctx context.Context, slug string, after int64, l
 		release()
 		return EntryPage{}, err
 	}
+	if after <= 0 {
+		s.opened(sh.ID)
+	}
 	return EntryPage{Entries: out, HasMore: more, LastSeq: sc.until, LeafEntryID: sc.leaf, release: release}, nil
 }
 
@@ -186,6 +190,10 @@ func (s *Service) PublicBlob(ctx context.Context, slug, sha string) (db.Blob, *o
 			return db.Blob{}, nil, ErrNotFound
 		}
 		return db.Blob{}, nil, err
+	}
+	hidden, err := sc.mask.textBlobHidden(b.Mime, b.Size, func() ([]byte, error) { return os.ReadFile(path) })
+	if err != nil || hidden {
+		return db.Blob{}, nil, ErrNotFound
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -225,6 +233,14 @@ func (s *Service) WSHandler() http.Handler {
 				rev = &n
 			}
 		}
+		if _, err := s.maskOf(ctx, sh); err != nil {
+			w.Header().Set("Retry-After", "5")
+			http.Error(w, errPaused.Message, http.StatusServiceUnavailable)
+			return
+		}
+		if after <= 0 {
+			s.opened(sh.ID)
+		}
 		threadID := sh.ThreadID
 		keys := s.roleKeys(sh.ID)
 		s.hub.ServePublic(w, r, realtime.PublicSub{
@@ -237,6 +253,10 @@ func (s *Service) WSHandler() http.Handler {
 					return nil, err
 				}
 				return func(ctx context.Context, maxEntries, maxBytes int) ([]threads.Entry, func(), error) {
+					// 补发可能持续很久：每页按最新的密钥遮挡
+					if sc.mask, err = s.maskOf(ctx, sh); err != nil {
+						return nil, nil, err
+					}
 					rq := s.st.Reader()
 					es, _, release, err := sc.page(ctx, rq, after, upTo, maxEntries, maxBytes)
 					if err != nil {
@@ -257,11 +277,15 @@ func (s *Service) WSHandler() http.Handler {
 			},
 			// 实时到达的主会话条目不再做分支判定：新条目都接在当前叶子之后。
 			// 合成行（标题槽 `__title__`、会话头 `__session__`）不在任何分支上，同补发一样不发
-			Filter: func(e threads.Entry) (threads.Entry, bool) {
+			Mask: func() (realtime.PublicMask, error) { return s.maskOf(context.Background(), sh) },
+			Filter: func(m realtime.PublicMask, e threads.Entry) (threads.Entry, bool) {
 				if strings.HasPrefix(e.EntryID, "__") {
 					return threads.Entry{}, false
 				}
 				pe, ok := publicEntry(keys, fromThreads(e))
+				if ok {
+					pe.Payload = m.Raw(pe.Payload)
+				}
 				out := toThreads(pe)
 				if ok && pe.Type == "message" {
 					out.Embeds = publicEmbeds(pe.Payload, e.Embeds)

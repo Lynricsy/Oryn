@@ -14,6 +14,7 @@ import {
 	useRevokeShare,
 	useShareOverview,
 } from "../../api/share-queries";
+import { ShareProtection } from "../../components/share/ShareProtection";
 import { ShareModeBadge } from "../../components/share/share-url";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
@@ -115,6 +116,7 @@ function ShareRow({ share }: { share: ThreadShare }): ReactNode {
 				</>
 			}
 		>
+			<ShareProtection share={share} />
 			{revoke.error ? <ErrorText error={revoke.error} /> : undefined}
 		</GroupRow>
 	);

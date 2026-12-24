@@ -8,6 +8,7 @@
  * 标题与附件名里的命中写成「标题」/「附件 <名>」（不对应转录条目，没有「定位」）；
  * 勾选「我已检查」后带 `acknowledgeFindings` 重发。新链接出现在列表顶部并尝试自动复制：
  * 只有剪贴板写入成功才说「已复制」，失败时保留完整链接供手动复制。
+ * 每条已有链接下面是密钥检查情况（`ShareProtection`）：公开内容由服务端遮挡，这里只报告。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
@@ -41,6 +42,7 @@ import { ChoiceCard } from "./ChoiceCard";
 import { ConfirmButton } from "./ConfirmButton";
 import { locateFinding } from "./locate-finding";
 import { ScanFindings } from "./ScanFindings";
+import { ShareProtection } from "./ShareProtection";
 import { ShareModeBadge, shortShareUrl } from "./share-url";
 
 /** 刚创建的链接及其自动复制的结果（pending = 剪贴板写入还没落定）。 */
@@ -53,11 +55,15 @@ function ShareRow({
 	share,
 	fresh,
 	title,
+	onClose,
+	onUseSnapshot,
 }: {
 	share: ThreadShare;
 	fresh: Fresh["copy"] | null;
 	/** 线程标题（已去掉标题卡前缀），交给系统分享面板 */
 	title: string;
+	onClose: () => void;
+	onUseSnapshot: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const revoke = useRevokeShare();
@@ -124,6 +130,11 @@ function ShareRow({
 					message={t("publish.copyFailed")}
 				/>
 			)}
+			<ShareProtection
+				share={share}
+				onLocate={(it) => locateFinding(share.threadId, it, onClose)}
+				onUseSnapshot={onUseSnapshot}
+			/>
 			<ErrorText error={revoke.error} />
 		</li>
 	);
@@ -280,6 +291,8 @@ export function ShareDialog({
 											share={s}
 											fresh={s.id === fresh?.id ? fresh.copy : null}
 											title={title}
+											onClose={onClose}
+											onUseSnapshot={() => setMode("snapshot")}
 										/>
 									))}
 								</ul>

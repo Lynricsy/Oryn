@@ -451,7 +451,7 @@ func (q *Queries) ListProjectSecrets(ctx context.Context, projectID string) ([]S
 }
 
 const listSealedSecrets = `-- name: ListSealedSecrets :many
-SELECT s.id, s.project_id, s.name, s.value_enc, p.name AS project_name
+SELECT s.id, s.project_id, s.name, s.value_enc, s.updated_at, p.name AS project_name
 FROM secrets s LEFT JOIN projects p ON p.id = s.project_id
 WHERE s.secret = 1
 ORDER BY s.project_id IS NOT NULL, p.name, s.name
@@ -462,6 +462,7 @@ type ListSealedSecretsRow struct {
 	ProjectID   *string `json:"projectId"`
 	Name        string  `json:"name"`
 	ValueEnc    []byte  `json:"valueEnc"`
+	UpdatedAt   int64   `json:"updatedAt"`
 	ProjectName *string `json:"projectName"`
 }
 
@@ -481,6 +482,7 @@ func (q *Queries) ListSealedSecrets(ctx context.Context) ([]ListSealedSecretsRow
 			&i.ProjectID,
 			&i.Name,
 			&i.ValueEnc,
+			&i.UpdatedAt,
 			&i.ProjectName,
 		); err != nil {
 			return nil, err

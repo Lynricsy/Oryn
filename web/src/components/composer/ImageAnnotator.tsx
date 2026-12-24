@@ -312,7 +312,6 @@ export function ImageAnnotator({
 					className={`rounded-lg px-3 py-2 text-xs ${redacted ? "bg-warn/10 text-fg" : "bg-inset text-muted"}`}
 				>
 					{t(`imageAnnotator.origin.${origin}`)}
-					{redacted && ` ${t("imageAnnotator.redactedNote")}`}
 				</p>
 				{!canRedact && (
 					<p
@@ -384,6 +383,14 @@ export function ImageAnnotator({
 						<Icon name="redo" size={15} />
 					</button>
 				</div>
+				{canRedact && (tool === "redact" || redacted) && (
+					<p
+						data-testid="annotator-scope"
+						className="rounded-lg bg-warn/10 px-3 py-2 text-fg text-xs"
+					>
+						{t("imageAnnotator.scope")}
+					</p>
+				)}
 				<div className="flex min-h-40 items-center justify-center rounded-lg bg-inset p-2">
 					{loadError ? (
 						<p role="alert" className="text-err text-xs">
