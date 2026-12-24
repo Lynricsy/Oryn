@@ -1063,7 +1063,9 @@ func (s *Service) dispatchReadyLocked(ctx context.Context, t *thread) {
 	ownerFirst := queuedMessage(t.queue) || len(t.msgOrder) > 0
 	q := t.queue
 	t.queue = nil
+	t.rewriting = true
 	s.rewriteSendsLocked(ctx, t)
+	t.rewriting = false
 	if len(q) > 0 {
 		// 重写的比 q 里的早。orb 还记作挂起时它们会先排进队列，不能让 q 越过去
 		q, t.queue = append(t.queue, q...), nil
@@ -1246,6 +1248,13 @@ func (s *Service) HookAgentStream(fn func(link uint64)) {
 	s.hookAgentStream.Store(&fn)
 }
 
+// lateStreamLocked 报告 ctx 所属 link 上的 agent 流轮到接手时是否已经过时：线程换了 orb，或 orb 换了新的 link。它不能顶掉
+// 在用的流；没收完的帧由 orbd 在新流上补发。调用方持有 t.mu。
+func (s *Service) lateStreamLocked(ctx context.Context, t *thread, orbID string) bool {
+	gen := orbs.LinkFrom(ctx)
+	return t.orbID != orbID || gen != 0 && gen < s.orbs.LinkGen(orbID)
+}
+
 func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.StreamHeader, st *link.Stream) {
 	t, err := s.ownThread(ctx, orbID, h.ThreadID)
 	if err != nil {
@@ -1263,10 +1272,12 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 	}
 	// 换流：旧流的写循环与读循环都停下后，命令日志与已处理的帧序号才是确定的。等待期间不持 t.mu（读循环可能正要取它）。
 	t.streamGate.Lock()
-	if gen := orbs.LinkFrom(ctx); gen != 0 && gen < s.orbs.LinkGen(orbID) {
-		// 等到这里时 orb 已经换了新的 link：这条流读不到也写不出，不能拿它顶掉新 link 上的。没收完的帧由 orbd 在新流上补发
+	t.mu.Lock()
+	late := s.lateStreamLocked(ctx, t, orbID)
+	t.mu.Unlock()
+	if late {
 		t.streamGate.Unlock()
-		slog.Info("threads: 忽略旧 link 上迟到的 agent 流", "thread", t.id, "orb", orbID)
+		slog.Info("threads: 忽略迟到的 agent 流", "thread", t.id, "orb", orbID)
 		return
 	}
 	if old := t.stream; old != nil {
@@ -1277,6 +1288,11 @@ func (s *Service) onAgentStream(ctx context.Context, orbID string, h link.Stream
 		<-old.readDone
 	}
 	t.mu.Lock()
+	if t.orbID != orbID { // 等旧流停下时线程换了 orb
+		t.mu.Unlock()
+		t.streamGate.Unlock()
+		return
+	}
 	if t.rxBoot != boot {
 		// orbd 换了进程：帧序号从头算，没有可续的位置
 		t.rxBoot = boot
@@ -1892,7 +1908,9 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 		if p != nil && !p.recall && messageCommands[p.cmdType] && t.queueNeedsWake() {
 			// orb 刚从唤醒中变过来、排着的还没下发：排到它们后面，按就绪流程一起下发
 			t.queue = append(t.queue, frame)
-			s.onReadyLocked(s.ctx, t)
+			if !t.rewriting {
+				s.onReadyLocked(s.ctx, t)
+			}
 			return nil
 		}
 		s.dispatchLocked(t, frame)

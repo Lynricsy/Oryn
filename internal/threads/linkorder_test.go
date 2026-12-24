@@ -41,14 +41,16 @@ func (o *linkOrder) down(gen uint64) {
 }
 
 // stream 在第 gen 条连接上打开 agent 流；stale 为真时断言它没有被采用。
-func (o *linkOrder) stream(gen uint64, stale bool) {
+func (o *linkOrder) stream(gen uint64, stale bool) { o.f.t.Helper(); o.streamProc(gen, "b.1", stale) }
+
+func (o *linkOrder) streamProc(gen uint64, proc string, stale bool) {
 	o.f.t.Helper()
 	if !stale {
 		o.f.orbs.linkGen.Store(gen)
 	}
 	l := newAgentLink(o.f, o.orb)
 	l.gen = gen
-	st, in, ended := l.open(o.th, "b.1", 0)
+	st, in, ended := l.open(o.th, proc, 0)
 	if stale {
 		waitEnded(o.f.t, ended)
 		return
@@ -211,6 +213,54 @@ func TestLinkOrder(t *testing.T) {
 		o.read(5, 2)
 		assert.Equal(t, []string{"m1", "m2"}, o.wrote)
 	})
+}
+
+// 旧环境的流过了归属检查、还在排队接手时线程换到了新环境：它不能顶掉新环境的流，也不能把那边的回合结算掉。
+func TestStreamFromPreviousOrb(t *testing.T) {
+	o := newLinkOrder(t)
+	o.up(9)
+	o.f.orbs.linkGen.Store(9)
+	held, release := make(chan struct{}), make(chan struct{})
+	o.f.s.HookAgentStream(func(uint64) { close(held); <-release })
+	old := newAgentLink(o.f, o.orb)
+	old.gen = 9
+	_, _, ended := old.open(o.th, "b.1", 0)
+	<-held
+	o.f.s.HookAgentStream(nil)
+
+	next := o.f.orb("ready")
+	o.th.mu.Lock()
+	o.th.orbID, o.orb = next, next
+	o.th.mu.Unlock()
+	require.NoError(t, o.f.st.Q.SetThreadOrb(o.f.ctx, db.SetThreadOrbParams{OrbID: &next, UpdatedAt: 2, ID: o.th.id}))
+	o.streamProc(9, "n.1", false)
+	o.status(9, "ready")
+	o.send(1)
+	o.read(9, 1)
+
+	close(release)
+	waitEnded(t, ended)
+	assert.Equal(t, apigen.AgentStatusReady, o.agentStatus())
+	o.th.mu.Lock()
+	assert.Equal(t, "n.1", o.th.rxProc, "新环境的进程没有被当成退出")
+	o.th.mu.Unlock()
+	o.send(1)
+	o.read(9, 1)
+	assert.Equal(t, []string{"m1", "m2"}, o.wrote)
+}
+
+// 流换了进程、旧进程没报退出：旧进程的就绪不算数，等新进程报了就绪才写给它。
+func TestStreamOfNewProcWaitsForReady(t *testing.T) {
+	o := newLinkOrder(t)
+	o.first()
+	o.up(2)
+	o.streamProc(2, "b.2", false)
+	assert.Equal(t, apigen.AgentStatusStarting, o.agentStatus())
+	o.send(2)
+	assert.Equal(t, 2, o.queued(), "新进程就绪之前先排着")
+	o.status(2, "ready")
+	o.read(2, 2)
+	assert.Equal(t, []string{"m1", "m2"}, o.wrote)
 }
 
 func TestLinkOrderKinds(t *testing.T) {

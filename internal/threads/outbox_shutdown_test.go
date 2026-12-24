@@ -172,6 +172,42 @@ func TestRewrittenKeepsOrder(t *testing.T) {
 	assert.Equal(t, []string{"第一条", "第二条"}, messageOrder(sent(a2)))
 }
 
+// 同上，但重写到一半时 orb 的状态恰好变过来：后面几条不能先走，也不能把已排着的提前放出去。
+func TestRewriteKeepsOrderWhenOrbTurnsReady(t *testing.T) {
+	f := newFixture(t, Config{})
+	orb := f.orb("ready")
+	th := f.thread(orb, StateIdle)
+	a := onProc(th, "bootA.1")
+	want := []string{"第一条", "第二条", "第三条", "第四条"}
+	for i, m := range want {
+		if i == 3 {
+			require.Equal(t, want[:3], messageOrder(sent(a)))
+			th.mu.Lock()
+			th.agentStatus = "starting"
+			th.mu.Unlock()
+		}
+		f.sendKeyed(th.id, fmt.Sprintf("turn-key-%d", i), promptText(m), noReply)
+	}
+
+	f2 := f.restart()
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.s.applyOrbState(orb, "waking", 1<<40, false)
+	turned := false
+	f2.s.rewrote = func(string) {
+		if !turned {
+			turned = true
+			f2.s.applyOrbState(orb, "ready", 1<<40+1, false)
+		}
+	}
+	th2.mu.Lock()
+	f2.s.startWaitingSendsLocked(f2.ctx, th2)
+	th2.mu.Unlock()
+	a2 := onProc(th2, "bootA.1", f2.s)
+	require.True(t, turned, "前置条件：重写途中变过来")
+	assert.Equal(t, want, messageOrder(sent(a2)))
+}
+
 // orb 唤醒中排下的消息还没下发，orb 的状态刚变过去：这时又来的一条不能越过它们。
 func TestLaterMessageDoesNotOvertakeQueue(t *testing.T) {
 	f := newFixture(t, Config{})

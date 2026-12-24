@@ -127,6 +127,8 @@ type Service struct {
 	restoring sync.Map
 	// hookAgentStream 见 HookAgentStream。
 	hookAgentStream atomic.Pointer[func(link uint64)]
+	// rewrote 供测试在就绪流程重写完一条消息时改变外部状态；nil = 不通知。
+	rewrote func(key string)
 	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
 	swapWaitsResize func(orbID string)
 	cfg             Config
@@ -515,6 +517,8 @@ type thread struct {
 	// procReady 为真表示 orbd 报过当前 agent 进程 ready，而控制面还没见到它结束（agent.status exited）。此时再收到
 	// starting 说明 orbd 已拉起新进程、旧进程的结束没送到（orbd 硬重启后新监督器重新拉起）：按旧进程退出结算一次。
 	procReady bool
+	// rewriting 为真表示就绪流程正在重写应答丢了的消息（dispatchReadyLocked），期间排进队列的由它按序下发。
+	rewriting bool
 	// startAgain：这次 agent.start 还没收尾时又要求启动过；statusLink 是最近一次 agent.status 来自哪条 link；watchingStart /
 	// startProbe 见 startwatch.go。
 	startAgain    bool

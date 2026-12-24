@@ -970,6 +970,9 @@ func (s *Service) rewriteSendsLocked(ctx context.Context, t *thread) {
 	for _, r := range slices.Clone(t.sends) {
 		if r.state == sendWritten && r.proc == t.rxProc && !r.inFlight && !r.replayed {
 			s.resumeSendLocked(ctx, t, r, false)
+			if s.rewrote != nil {
+				s.rewrote(r.key)
+			}
 		}
 	}
 }
