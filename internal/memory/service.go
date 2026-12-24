@@ -68,8 +68,6 @@ type Config struct {
 	Secrets KnownSecrets
 	// Active 为假时记忆整个暂停（见 paused.go）。只有测试设为真。
 	Active bool
-	// PausedAgent 在暂停期间收到 agent 的记忆请求时调用：它的会话还带着记忆工具，要重启才会去掉。可为 nil。
-	PausedAgent func(threadID string)
 }
 
 // Service 是记忆服务。

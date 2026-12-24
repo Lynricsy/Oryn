@@ -14,14 +14,12 @@ import (
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
-// pause 换成正式版本里的服务：同一个库、同样的设置，记忆暂停。marked 收到要重启的线程。
-func (e *relayEnv) pause() (marked *[]string) {
-	marked = new([]string)
+// pause 换成正式版本里的服务：同一个库、同样的设置，记忆暂停。
+func (e *relayEnv) pause() {
 	cfg := e.cfg
-	cfg.Active, cfg.PausedAgent = false, func(id string) { *marked = append(*marked, id) }
+	cfg.Active = false
 	e.svc = memory.New(cfg)
 	e.h = e.svc.RelayHandler()
-	return marked
 }
 
 // 总开关存的是「启用」、有任务在跑、有旧的多条任务，中转也一个都不放；去掉这道关，同样的请求会到达上游。
@@ -45,6 +43,13 @@ func TestPausedRelay(t *testing.T) {
 	f.take()
 	for _, c := range send() {
 		assert.Equal(t, http.StatusTooManyRequests, c)
+	}
+	for _, q := range []string{`DELETE FROM memory_models`, `DELETE FROM memory_endpoints`} {
+		_, err := e.st.DB.Exec(q)
+		require.NoError(t, err)
+	}
+	for _, c := range send() {
+		assert.Equal(t, http.StatusTooManyRequests, c, "没选模型、没配接口也是推迟，不算失败")
 	}
 	assert.Equal(t, before, seen())
 	assert.Empty(t, f.take(), "也不去问 Hindsight")
@@ -84,7 +89,7 @@ func TestPausedKeepsSettings(t *testing.T) {
 // 旧会话还带着记忆工具：立即得到 503，它的线程标为需重启；内容不进 Hindsight，也不登记。
 func TestPausedGateway(t *testing.T) {
 	e, f := newProjectEnv(t)
-	marked := e.pause()
+	e.pause()
 	p := "prj_on"
 	for _, path := range []string{"/memories", "/memories/recall", "/reflect"} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/default/banks/oryn"+path, nil)
@@ -93,7 +98,6 @@ func TestPausedGateway(t *testing.T) {
 		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 		assert.Contains(t, w.Body.String(), "memory_paused")
 	}
-	assert.Equal(t, []string{"T", "T", "T"}, *marked)
 	assert.Empty(t, f.take())
 }
 

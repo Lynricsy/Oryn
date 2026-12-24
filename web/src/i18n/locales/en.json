@@ -3971,7 +3971,7 @@
 		"paused": {
 			"title": "Memory is paused in this version",
 			"body": "Everything already saved to memory is kept, but agents and the assistant can't use it while memory is paused. Content that hadn't been saved yet won't be added later, and nothing new is remembered. Memory can't be turned on in this version; a later version will bring it back. Your saved switch and settings stay as they are.",
-			"agents": "Agents that were already running before the update may still say something was remembered, but it was not saved. They are listed at the top of this page as soon as they try to use memory. Restart those sessions to remove the memory tools.",
+			"agents": "Agents that were already running before the update and haven't been restarted may still say something was remembered, but it is not saved. Once restarted, an agent no longer has the memory tools.",
 			"switch": "Memory is paused in this version and can't be turned on. The value saved here takes effect when memory returns.",
 			"browse": "Content and search aren't available while memory is paused. Deleting or forgetting is noted now and carried out when memory returns. See \"Deletes to retry\" above for how many are waiting.",
 			"forgotten": "Noted {{n}} memories. They will be deleted when memory returns.",

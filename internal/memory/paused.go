@@ -1,7 +1,6 @@
 package memory
 
 import (
-	"context"
 	"errors"
 	"net/http"
 )
@@ -14,6 +13,10 @@ import (
 //   - 助手记忆的判断模型：它由 orynd 直连，不经中转。
 //
 // 没有任何设置、环境变量或接口能打开，见 Config.Active。
+//
+// 发布过暂停的版本之后，不能靠撤掉这些改动或把 Active 改成真来恢复：Core 自动写入发的是整段会话，助手记忆的扫描也没有推进，
+// 暂停期间的对话会整段写进去并外发，而页面答应过不补。恢复的版本启动时必须先给所有已有线程设好分界（工程记忆与助手记忆
+// 都要），只记恢复之后的新内容；没设完就保持暂停。
 
 // ErrPaused 表示记忆在这一版暂停。
 var ErrPaused = &Error{Status: http.StatusConflict, Code: "memory_paused",
@@ -21,15 +24,6 @@ var ErrPaused = &Error{Status: http.StatusConflict, Code: "memory_paused",
 
 // errPausedDelete 是暂停期间登记的删除在页面上的原因。
 var errPausedDelete = errors.New("记忆暂停中，恢复后删除")
-
-// Suspended 报告是不是本来启用着、因这一版暂停而停用：升级前就在跑的 agent 还带着记忆工具，要重启。
-func (s *Service) Suspended(ctx context.Context) bool {
-	if s.Paused() == nil {
-		return false
-	}
-	st, err := s.storedSettings(ctx)
-	return err != nil || st.Enabled != 0 && configured(st) // 读不到时按启用过算：静止的 agent 多重启一次没有坏处
-}
 
 // Paused 在记忆暂停时返回 ErrPaused。
 func (s *Service) Paused() error {

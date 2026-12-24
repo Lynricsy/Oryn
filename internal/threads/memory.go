@@ -67,59 +67,6 @@ func (s *Service) agentMemory(ctx context.Context, threadID, orbID string) *apig
 	return m
 }
 
-// holdOldMemoryLocked 在记忆暂停、而接上的是升级前就在跑的 agent（会话里还有记忆工具，会把内容排进本地队列并说「已记下」）时，
-// 先压住要下发的命令、问它静不静止，由 releaseOldMemoryLocked 接着处理。每个线程在一个 orynd 进程里只做一次。调用方持有 t.mu。
-func (s *Service) holdOldMemoryLocked(ctx context.Context, t *thread) bool {
-	m, ok := s.cfg.Memory.(interface{ Suspended(context.Context) bool })
-	if t.dropMemory.hold { // 断开后接回来：上次问的可能没写出去，重新问
-		s.refreshStateLocked(t)
-		return true
-	}
-	if !ok || t.dropMemory.done || t.kind != KindWork {
-		return false
-	}
-	t.dropMemory.done = true
-	if !m.Suspended(ctx) {
-		return false
-	}
-	t.dropMemory.hold = true
-	s.refreshStateLocked(t)
-	return true
-}
-
-// releaseOldMemoryLocked 收到状态之后：静止的立即停掉，排着的命令由按新设置起的进程执行；正在跑、或有消息已经写给它的，
-// 照常继续，这一轮静止后再停。调用方持有 t.mu。
-func (s *Service) releaseOldMemoryLocked(t *thread) {
-	if !t.dropMemory.hold || t.stopping {
-		return
-	}
-	t.dropMemory.hold = false
-	written := slices.ContainsFunc(t.sends, func(r *outSend) bool {
-		return (r.state == sendWritten || r.state == sendAccepted) && r.proc == t.rxProc
-	})
-	if t.settled && !t.unsynced && !written {
-		s.stopForRefreshLocked(t)
-		return
-	}
-	t.refresh = true
-	s.dispatchReadyLocked(s.ctx, t)
-}
-
-// MarkMemoryThread 把一个线程标为需重启：记忆已停用，它的 agent 却还带着记忆工具（memory.Config.PausedAgent）。
-func (s *Service) MarkMemoryThread(threadID string) {
-	s.mu.Lock()
-	t := s.threads[threadID]
-	s.mu.Unlock()
-	if t == nil {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.agentAlive() {
-		s.applyConfigEffectLocked(t, configEffect{restart: []string{restartReasonMemory}})
-	}
-}
-
 // MarkMemoryRestart 在记忆开关变化时（memory.Config.Restart）把 agent 在跑的工作线程标为需重启，原因为 memory：
 // projectID 为 nil 时作用于全部线程，否则只作用于归属该项目的线程（归属判定同 agentMemory）。orb 不支持记忆的
 // 线程不受开关影响，不标记。标记由 apply-status 列出，RestartSessions 安排重启。

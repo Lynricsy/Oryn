@@ -2933,7 +2933,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 
 ### 0.4.0 暂停
 
-`memory.Config.Active` 缺省为假，记忆整个暂停（`internal/memory/paused.go`），正式版本没有打开的入口。中转返回带 `Retry-After: 600` 的 429；记忆网关返回 503 `memory_paused`，并把发来请求的线程标为需重启；会改动记忆的 REST 接口返回 409 `memory_paused`，删除类接口只登记进 `memory_tombstones`；`status.hold` 为 `paused`，`settings.enabled` 仍是主人保存的值；`agent.start` 不带 `memory`。升级前就在跑的工作线程 agent 在下一回合之前先重启：接上它的流之后先发 `get_state`，静止就停掉，排着的命令由新进程执行；正在跑的等这一轮静止。
+`memory.Config.Active` 缺省为假，记忆整个暂停（`internal/memory/paused.go`），正式版本没有打开的入口。中转返回带 `Retry-After: 600` 的 429；记忆网关返回 503 `memory_paused`；会改动记忆的 REST 接口返回 409 `memory_paused`，删除类接口只登记进 `memory_tombstones`；`status.hold` 为 `paused`，`settings.enabled` 仍是主人保存的值；`agent.start` 不带 `memory`。升级前就在跑的 agent 不会自动重启，它的会话里还有记忆工具：请求一律得到 503，Core 只把内容留在本地队列。恢复的版本要先给所有已有线程设好分界，见 `docs/deploy.md`。
 
 ### REST（tag `memory`）
 

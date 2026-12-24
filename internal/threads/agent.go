@@ -568,7 +568,6 @@ func (s *Service) startAgent(ctx context.Context, threadID string) {
 		return
 	}
 	// 此后到达的 starting / ready 才属于这次 agent.start 的监督器（见 onAgentStatus）；应答表明仍是原监督器时恢复
-	t.dropMemory.sent = params.Memory == nil
 	prevSince := t.statusSinceStart
 	t.statusSinceStart, t.exitSkipped, t.exitDropped = false, false, false
 	t.mu.Unlock()
@@ -814,15 +813,10 @@ func (s *Service) onAgentStatus(ctx context.Context, orbID string, params json.R
 		}
 		s.setAgentStatusLocked(t, apigen.AgentStatusStarting)
 		t.statusSinceStart = true
-		t.dropMemory.hold = false
-		if t.dropMemory.sent { // 幂等的 agent.start 不报 starting：这是按现在的设置新起的进程
-			t.dropMemory.done = true
-		}
 	case "ready":
 		t.statusSinceStart = true
 		s.agentUpLocked(ctx, t)
 	case "exited":
-		t.dropMemory.sent, t.dropMemory.hold = false, false
 		endReason, resume, neverReady := "agent_exited", (*crashResume)(nil), !t.procReady
 		if !t.stopping && p.RestartsLeft != nil {
 			endReason, resume = s.onAgentCrashedLocked(t, p, autoResume)
@@ -982,9 +976,6 @@ func (s *Service) onReadyLocked(ctx context.Context, t *thread) {
 		return
 	}
 	if s.recallFirstLocked(ctx, t) {
-		return
-	}
-	if s.holdOldMemoryLocked(ctx, t) {
 		return
 	}
 	s.dispatchReadyLocked(ctx, t)
@@ -1910,8 +1901,7 @@ func (s *Service) enqueueLocked(t *thread, frame []byte, p *pendingCmd) error {
 	}
 	// 刷新停止期间旧 agent 不再接新命令；orb 冻结 / 停机 / 唤醒途中，旧流也可能失效。先排队，
 	// 等待可用的流，由 onReadyLocked 下发。fork copy 的 fork 还没成功时同样排队（见 sendForkLocked）。
-	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) &&
-		(!t.dropMemory.hold || p != nil && p.refreshesState) {
+	if !t.stopping && t.agentReady() && !orbSuspended(s.orbState(t.orbID)) && !t.forkPending && t.forkEntry == "" && (!t.recalling || p != nil && p.recall) {
 		if p != nil {
 			t.pending[h.ID] = p
 		}
@@ -2008,7 +1998,6 @@ func (s *Service) refreshStateLocked(t *thread) {
 	}
 	frame, turns := []byte(`{"type":"get_state"}`), t.turnFrames
 	_ = s.enqueueLocked(t, frame, &pendingCmd{cmdType: "get_state", refreshesState: true, after: func(t *thread, env omprpc.Envelope, data json.RawMessage) {
-		defer s.releaseOldMemoryLocked(t)
 		if !env.OK() || len(data) == 0 {
 			return
 		}

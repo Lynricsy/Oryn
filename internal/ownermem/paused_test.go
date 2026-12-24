@@ -85,3 +85,19 @@ func TestPaused(t *testing.T) {
 	assert.Len(t, d.bodies, asked, "判断模型没有再收到请求")
 	assert.Zero(t, hits.Load(), "Hindsight 没有收到请求")
 }
+
+// 从没配置过记忆的安装：「不进助手记忆」照样记下，不报错。
+func TestPausedExclusionUnconfigured(t *testing.T) {
+	e := newEnv(t, false)
+	ctx := context.Background()
+	e.thread(t, "a", "assistant", "idle", 1, time.Hour)
+	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
+	require.NoError(t, err)
+	mem := memory.New(memory.Config{Q: e.st.Q, Box: box})
+	svc := ownermem.New(ownermem.Config{Q: e.st.Q, Box: box, Memory: mem, Now: func() time.Time { return e.now }})
+	_, err = svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a")
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, e.st.DB.QueryRow(`SELECT count(*) FROM owner_memory_exclusions WHERE target_id = 'a'`).Scan(&n))
+	assert.Equal(t, 1, n)
+}

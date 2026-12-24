@@ -713,7 +713,8 @@ func activateMemory(t *testing.T) {
 	t.Cleanup(func() { memoryActive = false })
 }
 
-// 正式版本里记忆是暂停的：主人保存过「启用」、`.env` 也生成过，仍然一个请求都不转发，也没有接口能打开。改动缺省值时这条失败。
+// 正式版本里记忆是暂停的：主人保存过「启用」、`.env` 也生成过，仍然一个请求都不转发，也没有接口能打开。改动缺省值时这条失败：
+// 恢复的版本要先给所有已有线程设好分界（工程记忆与助手记忆），否则暂停期间的对话会整段补写并外发（memory/paused.go）。
 func TestMemoryPaused(t *testing.T) {
 	s := newStack(t, config.Idle{AgentIdle: config.Duration(time.Hour), UserIdle: config.Duration(time.Hour), StopAfterFrozen: config.Duration(24 * time.Hour)})
 	hs, up := newFakeHindsight(t), newFakeUpstream(t)

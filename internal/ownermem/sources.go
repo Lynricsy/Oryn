@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -137,6 +138,9 @@ func (s *Service) PutExclusion(ctx context.Context, kind apigen.OwnerMemoryExclu
 		return out, nil
 	}
 	b, err := s.forgetBank(ctx)
+	if errors.Is(err, memory.ErrNotConfigured) { // 从没配置过记忆：没有写入过，记下排除就够
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}
