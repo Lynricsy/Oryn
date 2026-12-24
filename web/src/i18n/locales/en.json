@@ -1780,14 +1780,11 @@
 			"rollback": "The old orb is kept for a while so you can roll back. Rolling back discards every change made on the new orb."
 		},
 		"lostTitle": "What doesn't move to another provider",
-		"lostHint": "Only the workspace backup moves: the repository's whole .git and non-ignored files, the linked repositories under ~/workspace/linked/ (same rule), each thread's session, and ~/orb-backup/.",
+		"lostHint": "Your home directory (repositories, worktrees, .env files and databases included) and the system software you installed come along. If something can't be saved, nothing is switched and the threads stay on this orb.",
 		"lost": {
-			"ignored": "Files ignored by .gitignore (dependency folders, build output); the new orb's setup or project snapshot provides them again.",
-			"home": "Home-directory files outside ~/workspace (except ~/orb-backup/).",
-			"packages": "System packages and globally installed tools.",
+			"caches": "Build and download caches; they are regenerated when needed.",
 			"services": "Running service processes and their in-memory state.",
-			"recordings": "Desktop recordings.",
-			"browser": "The browser keeps only its profile archive; open pages and running state are not kept."
+			"browser": "The browser closes and open pages are not kept; its sign-ins come along."
 		},
 		"submit": "Change orb",
 		"stage": {
@@ -1811,6 +1808,8 @@
 		"fail": {
 			"quiesce_timeout": "turns didn't finish in time",
 			"snapshot_failed": "the snapshot failed",
+			"incomplete": "some content can't be saved completely; the threads stay on this orb",
+			"orbd_outdated": "this orb or the target provider's image is too old to save and restore everything; the threads stay on this orb",
 			"export_failed": "exporting the workspace failed",
 			"create_failed": "the new orb couldn't be created",
 			"import_failed": "importing the workspace failed",
@@ -2495,6 +2494,8 @@
 		"draft_send_unconfirmed": "Oryn can't tell whether this message reached the agent. It's back in the input box — check the conversation before sending it again",
 		"send_not_received": "This message was not delivered. Its text is still here; you can send it again",
 		"send_unconfirmed": "Oryn can't tell whether this message was delivered, and it wasn't sent again. Its text is still here; check the conversation before resending",
+		"answer_undelivered": "the thread's environment can't be reached right now",
+		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
@@ -4590,9 +4591,10 @@
 	},
 	"envBanner": {
 		"reclaimSoon": "This environment will be saved and released from {{time}}; send a message to restore it afterwards",
-		"reclaimSoonHint": "Using this thread postpones the release. Files ignored by .gitignore, home-directory files outside the workspace, system packages and running services are not saved; put anything you need to keep in ~/orb-backup/.",
-		"saved": "Workspace saved — send a message to restore it",
-		"savedDetail": "The orb was idle, so it was saved and released ({{time}}, {{size}}). After restoring onto a new orb, setup reinstalls the ignored dependencies.",
+		"reclaimSoonHint": "Using this thread postpones it. Your home directory and the system software you installed are saved; running programs stop and caches are rebuilt when needed. If something can't be saved, the environment is kept.",
+		"saved": "Environment saved. Send a message to restore it",
+		"savedDetail": "The idle orb was saved and released ({{time}}, {{size}}).",
+		"savedWorkspaceOnly": "An older version made this backup. It holds only the main repository's non-ignored files, linked repositories, sessions and ~/orb-backup/; other repositories, worktrees, .env files and the rest of the home directory were not saved.",
 		"savedExpires": "The backup is kept until {{time}}.",
 		"restoreNow": "Restore now",
 		"restoring": "Restoring the workspace…",
@@ -4610,7 +4612,8 @@
 		"savedAt": "Saved {{time}}",
 		"expiresAt": "Kept until {{time}}",
 		"followsThread": "Kept as long as the thread",
-		"hint": "Send a message to restore onto a new orb. Files ignored by .gitignore and system packages aren't in the backup.",
+		"hint": "Send a message to restore it to a new orb: files, repositories and installed software return to where they were; programs need to be started again.",
+		"restoredWorkspaceOnly": "This environment was restored from a backup made by an older version. Other repositories, worktrees, .env files, the rest of the home directory and installed software were not saved then and are not here.",
 		"reclaimAt": "Saved and released at {{time}} if still idle",
 		"reclaimShort": "Releases {{time}}",
 		"held": "Sends after restore",
@@ -4625,14 +4628,33 @@
 			"no_provider": "the provider was disabled or removed and no default provider is available; the backup is kept, so set a default provider and try again",
 			"unknown": "unknown reason"
 		},
+		"blocked": {
+			"title": "Couldn't be released while idle; the environment is untouched",
+			"titleSize": "Couldn't be released while idle; the environment is untouched ({{size}})",
+			"why": "Checked {{time}}: {{reason}}",
+			"more": "{{count}} more",
+			"fix": "Once these are sorted out, the next check releases the orb if everything can be saved. You can also leave it; the environment is kept.",
+			"kept": "You can keep using it and the environment is kept; it is tried again later.",
+			"reason": {
+				"unreadable": "can't be read",
+				"changed": "still changing while being saved",
+				"unsupported_type": "a device file, can't be backed up",
+				"docker_data": "Docker holds images, containers or volumes, which can't be backed up",
+				"no_baseline": "the image is too old to tell which system files are yours",
+				"profile_unsaved": "the browser profile has unsaved changes",
+				"unknown": "can't be saved"
+			}
+		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
 			"no_sandbox": "no sandbox was available to verify the backup",
+			"incomplete": "some content can't be saved",
+			"image_outdated": "the provider's orb image is too old to restore new backups; update the image",
 			"export_failed": "exporting the workspace failed",
 			"export_interrupted": "the control plane restarted during the export",
-			"verify_failed": "the restored workspace didn't match the original",
+			"verify_failed": "the restore check didn't reproduce the same content",
 			"user_activity": "the thread was used while saving, so it was cancelled",
-			"orbd_outdated": "the orb's orbd is too old to save its workspace; it won't be reclaimed until its orbd is updated",
+			"orbd_outdated": "this orb is too old to be saved completely",
 			"unknown": "unknown reason"
 		}
 	},
@@ -8200,7 +8222,7 @@
 				"note": {
 					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
 					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
-					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the workspace is exported and imported: the repository and linked repositories under ~/workspace/linked come along, but files ignored by .gitignore, files outside ~/workspace other than ~/orb-backup, and system packages don't.",
+					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
 					"updateBrowserProfile": "Changing “Let agents use it” or the proxy needs your confirmation.",
 					"updateBoxApp": "Making the app public needs your confirmation.",

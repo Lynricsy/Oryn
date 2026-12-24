@@ -59,6 +59,7 @@ export interface EnvBannerInput {
 				| "lastSetup"
 				| "lastResume"
 				| "reclaimAt"
+				| "reclaimBlocked"
 				| "reclaimNoticeAt"
 		  >
 		| undefined;
@@ -75,7 +76,7 @@ export interface EnvBannerInput {
  *   恢复失败时线程同时进入 error（`agent_failed`，原因以 `restore_failed:` 开头），以工作区的提示为准，重试走恢复接口。
  * - orb / agent 失败时只给出它本身（线程已进入 error，其余提示没有意义）。
  * - 即将释放：`Orb.reclaimNoticeAt` 已到（服务端在 `reclaim_notice = 0` 时省略它，于是不出）。排在失败之后、
- *   优化建议之前：它有期限，释放后被忽略的文件与系统软件包不再保留。
+ *   优化建议之前：它有期限，释放后运行中的程序与缓存不再保留。
  */
 export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 	const { thread, orb, project } = input;
@@ -109,6 +110,7 @@ export function envBannerCandidates(input: EnvBannerInput): EnvBanner[] {
 		out.push({ kind: "run_failed", key: `failed:${resume.id}`, run: resume });
 	if (
 		orb.reclaimAt !== undefined &&
+		!orb.reclaimBlocked && // 没能释放：信息面板写着原因，不再预告时刻
 		orb.reclaimNoticeAt !== undefined &&
 		orb.reclaimNoticeAt <= now
 	)

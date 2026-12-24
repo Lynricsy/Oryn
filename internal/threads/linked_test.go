@@ -236,7 +236,7 @@ func TestIndexSharedArchiveLatestMove(t *testing.T) {
 	      VALUES ('z', 'transfer', 'done', 'a', 'p', 'medium', 'owner', 1, 7, 7, NULL, NULL),
 	             ('b', 'restore', 'done', 'a', 'p', 'medium', 'owner', 2, 3, 3, NULL, NULL),
 	             ('c', 'restore', 'failed', 'a', 'p', 'medium', 'owner', 2, 4, 4, 'import', 'broken')`)
-	want := &apigen.ThreadWorkspace{ArchiveID: "a", SavedAt: 2, ExpiresAt: new(int64(99)), SizeBytes: 42,
+	want := &apigen.ThreadWorkspace{ArchiveID: "a", SavedAt: 2, ExpiresAt: new(int64(99)), SizeBytes: 42, WorkspaceOnly: new(true),
 		State: apigen.ThreadWorkspaceRestoreFailed, ErrorCode: new("import"), Error: new("broken")}
 	check := func() {
 		t.Helper()

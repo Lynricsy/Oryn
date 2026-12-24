@@ -38,4 +38,6 @@ RUN case "$TARGETARCH" in amd64) va=linux-x64 ;; arm64) va=linux-arm64 ;; *) exi
       "$share/desktop-apps.json" > /tmp/desktop-apps.json \
  && install -m 0644 /tmp/desktop-apps.json "$share/desktop-apps.json" && rm /tmp/desktop-apps.json \
  && printf 'vscode %s\n' "$(jq -er .productVersion <<< "$release")" >> "$share/upstream-versions.txt"
+# 上面改了系统文件，重新生成镜像基线（见 Dockerfile 末尾）
+RUN orbd workspace-baseline
 USER user

@@ -78,6 +78,8 @@ const (
 	SwapFailExport           = "export_failed"
 	SwapFailImport           = "import_failed"
 	SwapFailQuota            = "quota_exceeded"
+	SwapFailIncomplete       = "incomplete"    // 来源有内容不能完整保存，或保存期间又有变化
+	SwapFailOrbdOutdated     = "orbd_outdated" // 来源 orb 的 orbd 太旧，也没能由控制面自带的代为保存
 	SwapFailUntrustedProfile = "untrusted_profile"
 	// SwapFailNoProvider：目标 provider 已停用或删除，恢复时也没有可用的默认 provider。
 	SwapFailNoProvider = "no_provider"

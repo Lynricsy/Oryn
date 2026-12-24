@@ -27,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
 	"github.com/Lynricsy/Oryn/internal/procgroup"
@@ -99,6 +100,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "--version", "-version", "version":
 		fmt.Fprintln(stdout, "orbd", version.Version)
 		return 0
+	case fsarchive.Helper:
+		return fsarchive.Main(context.Background(), stdin, stdout, stderr)
+	case "workspace-baseline":
+		if err := fsarchive.WriteBaseline("/", fsarchive.BaselinePath); err != nil {
+			fmt.Fprintln(stderr, "orbd:", err)
+			return 1
+		}
+		return 0
+	case orbdrt.KeeperCommand:
+		if err := orbdrt.StartKeeper(); err != nil {
+			fmt.Fprintln(stderr, "orbd:", err)
+			return 1
+		}
+		return 0
 	case guestStage2Cmd:
 		return guestStage2(stderr)
 	case "run":
@@ -135,6 +150,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "orbd:", err)
 		return 2
+	}
+	if cfg.Keeper {
+		orbdrt.KeeperTakeOver()
 	}
 	rt, err := orbdrt.New(cfg)
 	if err != nil {

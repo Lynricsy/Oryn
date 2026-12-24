@@ -1,6 +1,6 @@
 // Package wsarchive 是控制面的工作区归档服务（M39，docs/plan-m39.md 第 5 节）：把 orb 的工作区（orbd
 // GET /workspace/export 的 tar 流）加密落盘到 data_dir/workspace-archives/<id>.oss，再原样流回任意一台 orb
-// （PUT /workspace/import），并用 orbd 的比对项（GET /workspace/inspect）检查恢复是否一致。
+// （PUT /workspace/import，orbd 写完后读回来与归档逐项核对）。
 //
 // 归档行的状态机（表 workspace_archives，迁移 0096）：
 //
@@ -8,12 +8,11 @@
 //	           ├─ transfer ────────────→ ready ─→ deleted
 //	           └─────────────────────────────────→ failed
 //
-// 本包只管写盘、读盘、比对、释放与用量；回收对账（S5）、恢复（S6）与跨 provider 热换（S7）在其上编排。
+// 本包只管写盘、读盘、释放与用量；回收对账（S5）、恢复（S6）与跨 provider 热换（S7）在其上编排。
 package wsarchive
 
 import (
 	"archive/tar"
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -31,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,12 +38,12 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
-	"github.com/Lynricsy/Oryn/internal/wsinspect"
 )
 
 // 归档的用途、状态与错误码（表 workspace_archives 的 purpose / state / error_code）。
@@ -61,6 +61,10 @@ const (
 	CodeQuotaExceeded = "quota_exceeded"
 	// CodeExportFailed：导出流出错、被取消、内容不合格式，或写盘失败。
 	CodeExportFailed = "export_failed"
+	// CodeIncomplete：orb 里有不能完整保存的内容，或开始保存之后又有变化；details 记着哪些、为什么。
+	CodeIncomplete = "incomplete"
+	// CodeOrbdOutdated：orb 的 orbd 太旧，也没能送入新的代它保存（internal/orbs/keeper.go）。
+	CodeOrbdOutdated = "orbd_outdated"
 	// CodeExportInterrupted：控制面重启时仍在 exporting（不续传）。
 	CodeExportInterrupted = "export_interrupted"
 )
@@ -70,8 +74,8 @@ const (
 	DirName = "workspace-archives"
 	// manifestName 是 tar 流最后一个条目（orbd wsarchive.go 的 wsManifestName）。
 	manifestName = "manifest.json"
-	// maxManifestBytes 同 orbd 导入时的上限（逐项清单在 50 万条目时约百 MB）。
-	maxManifestBytes = 256 << 20
+	// maxManifestBytes 是 manifest.json 的上限（不含逐项清单）。
+	maxManifestBytes = 16 << 20
 	// failureLimit 是 Usage 列出的最近失败数（openapi WorkspaceArchiveUsage.lastFailures：至多 10 条）。
 	failureLimit = 10
 	idPrefix     = "wsa_"
@@ -96,11 +100,11 @@ var (
 	ErrCorrupt = errors.New("wsarchive: archive is corrupt")
 )
 
-// Orbs 是本包需要的 orbd 调用（*orbs.Service 的 WorkspaceExport / WorkspaceImport / WorkspaceInspect）。
+// Orbs 是本包需要的 orbd 调用（*orbs.Service，见 internal/orbs/wsarchive.go）。
 type Orbs interface {
 	WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error)
-	WorkspaceImport(ctx context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error)
-	WorkspaceInspect(ctx context.Context, orbID string, threads []string, entries bool) (apigen.WorkspaceInspect, error)
+	WorkspaceUnchanged(ctx context.Context, orbID string) error
+	WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error)
 }
 
 // Config 配置归档服务。
@@ -153,6 +157,9 @@ type Failure struct {
 	Purpose   string
 	Code      string
 	Error     string
+	// Report 是不能完整保存的内容与要保存的大小；没有这些细节时为 nil。ThreadID / ThreadTitle 是 orb 上的一个线程。
+	Report                *apigen.WorkspaceArchiveReport
+	ThreadID, ThreadTitle string
 	// At 是这次归档开始的时刻（表里没有单独的失败时刻）；跳过时是跳过的时刻。
 	At int64
 }
@@ -230,7 +237,7 @@ func (s *Service) Get(ctx context.Context, id string) (db.WorkspaceArchive, erro
 	return a, err
 }
 
-// Manifest 解出归档行记下的 manifest（orbd 导出 trailer 的那份：含源端 WorkspaceInspect，不含逐项清单）。
+// Manifest 解出归档行记下的 manifest。
 func Manifest(a db.WorkspaceArchive) (apigen.WorkspaceArchiveManifest, error) {
 	var m apigen.WorkspaceArchiveManifest
 	if len(a.Manifest) == 0 {
@@ -316,7 +323,8 @@ func (s *Service) Begin(ctx context.Context, orbID, purpose string) (db.Workspac
 // fsync → rename 到 <id>.oss → fsync 目录 → 行写大小、sha256 与 manifest 并推进（reclaim → verifying，transfer → ready）。
 //
 // 总量上限（Config.MaxTotalBytes）：开始前已到上限、写盘中超出剩余额度、或提交时加上本次超过上限 → failed(quota_exceeded)、
-// 返回 ErrQuotaExceeded。其余失败（含 ctx 取消）→ failed(export_failed)。失败与中止都不留临时文件或归档文件。
+// 返回 ErrQuotaExceeded。有内容不能完整保存 → failed(incomplete)、返回 *orbs.IncompleteError。其余失败（含 ctx 取消）→
+// failed(export_failed)。失败与中止都不留临时文件或归档文件。
 // 期间行被别处结束（Fail / Release）→ 删文件、返回 ErrAborted。
 func (s *Service) Write(ctx context.Context, archiveID string, threads []string) (db.WorkspaceArchive, error) {
 	s.mu.Lock()
@@ -356,11 +364,13 @@ func (s *Service) Write(ctx context.Context, archiveID string, threads []string)
 
 	man, sum, size, err := s.writeFile(ctx, a, threads, budget)
 	if err != nil {
-		code := CodeExportFailed
-		if errors.Is(err, ErrQuotaExceeded) {
-			code = CodeQuotaExceeded
+		return a, s.fail(ctx, a.ID, failureCode(err, CodeExportFailed), err)
+	}
+	if a.Purpose == PurposeTransfer {
+		// 接着就改用新 orb：来源在保存期间变过就不能换（回收在删盘之前查，见 reclaim）
+		if err := s.o.WorkspaceUnchanged(ctx, a.OrbID); err != nil {
+			return a, s.fail(ctx, a.ID, failureCode(err, CodeExportFailed), err)
 		}
-		return a, s.fail(ctx, a.ID, code, err)
 	}
 	final := s.Path(a.ID)
 	next := StateVerifying
@@ -413,6 +423,10 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
 	defer resp.Body.Close()
+	need, _ := strconv.ParseInt(resp.Header.Get(orbs.WorkspaceBytesHeader), 10, 64)
+	if budget >= 0 && need > budget {
+		return nil, "", 0, &quotaError{need: need, left: budget}
+	}
 
 	tmpName := s.tmpPath(a.ID)
 	removeQuiet(tmpName) // 同名残留（不应出现：Recover 已清理）
@@ -437,24 +451,27 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	_, err = io.Copy(io.MultiWriter(h, sealer, tp), resp.Body)
 	full, terr := tp.finish(err)
 	if err == nil {
-		err = terr
+		// orbd 中途失败时把原因放在 trailer 里；没有原因而流不完整的由 tar 解析发现
+		if err = exportFailure(resp.Trailer.Get(orbs.WorkspaceErrorTrailer)); err == nil {
+			err = terr
+		}
 	}
 	if err != nil {
 		if cw.over {
-			return nil, "", 0, fmt.Errorf("%w: export exceeds the remaining %d bytes", ErrQuotaExceeded, budget)
+			return nil, "", 0, &quotaError{need: need, left: budget}
 		}
 		if ctx.Err() != nil {
 			return nil, "", 0, fmt.Errorf("export from orb %s interrupted: %w", a.OrbID, ctx.Err())
 		}
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
-	man, err := checkManifest(full, resp.Trailer.Get(orbs.WorkspaceManifestTrailer), threads)
+	man, err := checkManifest(full, threads)
 	if err != nil {
 		return nil, "", 0, fmt.Errorf("export from orb %s: %w", a.OrbID, err)
 	}
 	if err := sealer.Close(); err != nil {
 		if cw.over {
-			return nil, "", 0, fmt.Errorf("%w: export exceeds the remaining %d bytes", ErrQuotaExceeded, budget)
+			return nil, "", 0, &quotaError{need: need, left: budget}
 		}
 		return nil, "", 0, err
 	}
@@ -475,65 +492,104 @@ func (s *Service) writeFile(ctx context.Context, a db.WorkspaceArchive, threads 
 	return man, hex.EncodeToString(h.Sum(nil)), cw.n, nil
 }
 
-// checkManifest 校验 tar 末尾的 manifest.json 与 trailer 的那份一致（后者不含逐项清单）、线程集合与请求相同，
-// 返回要存进行里的 JSON（trailer 那份：比对项齐全，逐项清单只在归档里）。
-func checkManifest(full []byte, trailer string, threads []string) ([]byte, error) {
+// quotaError 是放不下的一次保存。
+type quotaError struct{ need, left int64 }
+
+func (e *quotaError) Error() string {
+	return fmt.Sprintf("%v: %d bytes to save, %d left", ErrQuotaExceeded, e.need, e.left)
+}
+
+func (e *quotaError) Unwrap() error { return ErrQuotaExceeded }
+
+// exportFailure 解出 export 的 trailer：保存途中变化或读不了的内容还原成 *orbs.IncompleteError。
+func exportFailure(trailer string) error {
+	if trailer == "" {
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(trailer)
+	f := &fsarchive.Failure{}
+	if err == nil {
+		err = json.Unmarshal(raw, f)
+	}
+	if err != nil {
+		return fmt.Errorf("export error trailer: %w", err)
+	}
+	if f.Issue == nil {
+		return f
+	}
+	return &orbs.IncompleteError{Report: apigen.WorkspaceArchiveReport{
+		Version: fsarchive.Version, IssueCount: 1, Issues: []apigen.WorkspaceArchiveIssue{{Path: f.Issue.Path, Reason: f.Issue.Reason}},
+	}}
+}
+
+// checkManifest 校验 tar 末尾的 manifest.json：它证明内容完整（fsarchive.Complete），线程集合与请求相同。返回要存进行里的 JSON。
+func checkManifest(full []byte, threads []string) ([]byte, error) {
 	if full == nil {
 		return nil, fmt.Errorf("tar stream has no %s", manifestName)
 	}
-	if trailer == "" {
-		return nil, fmt.Errorf("response has no %s trailer", orbs.WorkspaceManifestTrailer)
+	if err := fsarchive.Complete(full); err != nil {
+		return nil, fmt.Errorf("%w: %w", &orbs.IncompleteError{}, err)
 	}
-	raw, err := base64.StdEncoding.DecodeString(trailer)
-	if err != nil {
-		return nil, fmt.Errorf("manifest trailer: %w", err)
-	}
-	var fm, tm apigen.WorkspaceArchiveManifest
-	if err := json.Unmarshal(full, &fm); err != nil {
+	var m apigen.WorkspaceArchiveManifest
+	if err := json.Unmarshal(full, &m); err != nil {
 		return nil, fmt.Errorf("%s: %w", manifestName, err)
 	}
-	if err := json.Unmarshal(raw, &tm); err != nil {
-		return nil, fmt.Errorf("manifest trailer: %w", err)
-	}
-	// 逐项清单只在 tar 里的那份（顶层与各关联仓库段）；去掉后应与 trailer 逐字节相同
-	fm.Inspect.TreeEntries = nil
-	for m, l := range fm.Inspect.Linked {
-		l.TreeEntries = nil
-		fm.Inspect.Linked[m] = l
-	}
-	a, _ := json.Marshal(fm)
-	b, _ := json.Marshal(tm)
-	if !bytes.Equal(a, b) {
-		return nil, fmt.Errorf("%s differs from the manifest trailer", manifestName)
-	}
-	got := make([]string, 0, len(tm.Threads))
-	for _, id := range tm.Threads {
+	got := make([]string, 0, len(m.Threads))
+	for _, id := range m.Threads {
 		got = append(got, string(id))
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, threads) {
 		return nil, fmt.Errorf("manifest threads %v, want %v", got, threads)
 	}
-	return b, nil
+	return full, nil
+}
+
+// failureCode 是保存失败的错误码；没有专门的码时为 def。
+func failureCode(err error, def string) string {
+	var inc *orbs.IncompleteError
+	switch {
+	case errors.Is(err, ErrQuotaExceeded):
+		return CodeQuotaExceeded
+	case errors.Is(err, orbs.ErrOrbdOutdated):
+		return CodeOrbdOutdated
+	case errors.As(err, &inc):
+		return CodeIncomplete
+	}
+	return def
 }
 
 // fail 把进行中的归档置 failed(code)（不受 ctx 取消影响）并返回 cause；行已结束则原样返回 cause。
 func (s *Service) fail(ctx context.Context, id, code string, cause error) error {
-	if _, err := s.Fail(context.WithoutCancel(ctx), id, code, cause.Error()); err != nil {
+	if _, err := s.Fail(context.WithoutCancel(ctx), id, code, cause); err != nil {
 		slog.Warn("记录工作区归档失败时出错", "archive", id, "code", code, "err", err)
 	}
 	slog.Warn("工作区归档失败", "archive", id, "code", code, "err", cause)
 	return cause
 }
 
-// Fail 把进行中（exporting / verifying）的归档置 failed(code, msg)，删掉它的临时文件与归档文件；返回是否改了行
+// Fail 把进行中（exporting / verifying）的归档置 failed(code, cause)，删掉它的临时文件与归档文件；返回是否改了行
 // （false = 已结束）。S5 的验收失败、用户活动中止用它。正在 Write 的归档被置 failed 后，写者提交时发现行已结束、自行删文件。
-func (s *Service) Fail(ctx context.Context, id, code, msg string) (bool, error) {
-	var m *string
-	if msg != "" {
-		m = &msg
+func (s *Service) Fail(ctx context.Context, id, code string, cause error) (bool, error) {
+	msg := cause.Error()
+	var details *string
+	var inc *orbs.IncompleteError
+	var quota *quotaError
+	rep := apigen.WorkspaceArchiveReport{Version: fsarchive.Version, Issues: []apigen.WorkspaceArchiveIssue{}}
+	switch {
+	case errors.As(cause, &inc) && len(inc.Report.Issues) > 0:
+		rep = inc.Report
+	case errors.As(cause, &quota):
+		rep.Bytes = quota.need
 	}
-	n, err := s.st.Q.FailWorkspaceArchive(ctx, db.FailWorkspaceArchiveParams{ErrorCode: code, Error: m, ID: id})
+	if rep.Bytes > 0 || rep.IssueCount > 0 {
+		b, err := json.Marshal(rep)
+		if err != nil {
+			return false, err
+		}
+		details = new(string(b))
+	}
+	n, err := s.st.Q.FailWorkspaceArchive(ctx, db.FailWorkspaceArchiveParams{ErrorCode: code, Error: &msg, Details: details, ID: id})
 	if err != nil {
 		return false, err
 	}
@@ -572,8 +628,12 @@ func (s *Service) Import(ctx context.Context, archiveID, orbID string) (apigen.W
 	if err != nil {
 		return res, fmt.Errorf("%w: %s: %w", ErrCorrupt, a.ID, err)
 	}
+	man, err := Manifest(a)
+	if err != nil {
+		return res, err
+	}
 	vr := &verifyReader{r: plain, h: sha256.New(), want: *a.ContentSha256}
-	res, err = s.o.WorkspaceImport(ctx, orbID, vr)
+	res, err = s.o.WorkspaceImport(ctx, orbID, man.Version, vr)
 	if vr.err != nil {
 		return res, fmt.Errorf("archive %s → orb %s: %w", a.ID, orbID, vr.err)
 	}
@@ -618,88 +678,6 @@ func (v *verifyReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ---- 比对 ----
-
-// Inspect 取 orb 上 threads 的比对项（不带逐项清单）。
-func (s *Service) Inspect(ctx context.Context, orbID string, threads []string) (apigen.WorkspaceInspect, error) {
-	return s.o.WorkspaceInspect(ctx, orbID, threads, false)
-}
-
-// Check 比较 orb 当前的比对项与归档的源端比对项（manifest），返回第一处不一致（零值 = 一致）。tree（含关联仓库的
-// linked.<挂载名>.tree）不一致时再取一次带逐项清单的比对项，并从归档文件里读出源端清单，报出首个差异路径（Mismatch.Path）。
-// 删盘前验收（S5）与恢复（S6）用它。
-func (s *Service) Check(ctx context.Context, archiveID, orbID string) (wsinspect.Mismatch, error) {
-	a, err := s.Get(ctx, archiveID)
-	if err != nil {
-		return wsinspect.Mismatch{}, err
-	}
-	man, err := Manifest(a)
-	if err != nil {
-		return wsinspect.Mismatch{}, err
-	}
-	threads := make([]string, 0, len(man.Threads))
-	for _, id := range man.Threads {
-		threads = append(threads, string(id))
-	}
-	got, err := s.o.WorkspaceInspect(ctx, orbID, threads, false)
-	if err != nil {
-		return wsinspect.Mismatch{}, err
-	}
-	m := wsinspect.Diff(man.Inspect, got)
-	mount, linked := strings.CutPrefix(m.Field, "linked.")
-	if linked {
-		var ok bool
-		if mount, ok = strings.CutSuffix(mount, ".tree"); !ok {
-			return m, nil
-		}
-	} else if m.Field != "tree" {
-		return m, nil
-	}
-	withEntries, err := s.o.WorkspaceInspect(ctx, orbID, threads, true)
-	if err != nil {
-		slog.Warn("取逐项清单失败，只报字段", "archive", a.ID, "orb", orbID, "err", err)
-		return m, nil
-	}
-	src, err := s.sourceInspect(a)
-	if err != nil {
-		slog.Warn("读归档里的逐项清单失败，只报字段", "archive", a.ID, "err", err)
-		return m, nil
-	}
-	if linked {
-		m.Path = wsinspect.FirstEntryDiff(src.Linked[mount].TreeEntries, withEntries.Linked[mount].TreeEntries)
-		return m, nil
-	}
-	m.Path = wsinspect.FirstEntryDiff(src.TreeEntries, withEntries.TreeEntries)
-	return m, nil
-}
-
-// sourceInspect 解密归档文件，读出 tar 末尾 manifest.json 里带逐项清单的源端比对项。
-func (s *Service) sourceInspect(a db.WorkspaceArchive) (apigen.WorkspaceInspect, error) {
-	f, err := os.Open(s.Path(a.ID))
-	if err != nil {
-		return apigen.WorkspaceInspect{}, err
-	}
-	defer f.Close()
-	plain, err := s.cfg.Box.OpenStream(f, aad(a.ID))
-	if err != nil {
-		return apigen.WorkspaceInspect{}, err
-	}
-	tp := newTarTap()
-	_, err = io.Copy(tp, plain)
-	raw, err := tp.finish(err)
-	if err != nil {
-		return apigen.WorkspaceInspect{}, err
-	}
-	if raw == nil {
-		return apigen.WorkspaceInspect{}, fmt.Errorf("archive %s has no %s", a.ID, manifestName)
-	}
-	var m apigen.WorkspaceArchiveManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return apigen.WorkspaceInspect{}, err
-	}
-	return m.Inspect, nil
-}
-
 // ---- 释放、启动清理与用量 ----
 
 // Release 软删归档（state = deleted）并在同一事务里清掉线程对它的引用（之后这些线程只读、不能恢复），然后删文件。
@@ -738,7 +716,7 @@ func (s *Service) Recover(ctx context.Context) error {
 		return err
 	}
 	for _, a := range rows {
-		if _, err := s.Fail(ctx, a.ID, CodeExportInterrupted, "control plane restarted during the export"); err != nil {
+		if _, err := s.Fail(ctx, a.ID, CodeExportInterrupted, errors.New("control plane restarted during the export")); err != nil {
 			return err
 		}
 		slog.Warn("工作区归档导出被重启中断", "archive", a.ID, "orb", a.OrbID)
@@ -799,20 +777,36 @@ func (s *Service) Usage(ctx context.Context) (Usage, error) {
 		UnderQuota: lim == 0 || u.TotalBytes < lim, LastFailures: s.recentSkips(),
 	}
 	for _, a := range fails {
-		f := Failure{ArchiveID: a.ID, OrbID: a.OrbID, Purpose: a.Purpose, At: a.StartedAt}
-		if a.ErrorCode != nil {
-			f.Code = *a.ErrorCode
-		}
-		if a.Error != nil {
-			f.Error = *a.Error
-		}
-		out.LastFailures = append(out.LastFailures, f)
+		out.LastFailures = append(out.LastFailures, failureOf(a))
 	}
 	slices.SortStableFunc(out.LastFailures, func(a, b Failure) int { return cmp.Compare(b.At, a.At) })
 	if len(out.LastFailures) > failureLimit {
 		out.LastFailures = out.LastFailures[:failureLimit]
 	}
+	for i := range out.LastFailures {
+		f := &out.LastFailures[i]
+		if t, err := s.st.Q.GetOrbRepresentativeThread(ctx, f.OrbID); err == nil {
+			f.ThreadID, f.ThreadTitle = t.ID, t.Title
+		}
+	}
 	return out, nil
+}
+
+func failureOf(a db.WorkspaceArchive) Failure {
+	f := Failure{ArchiveID: a.ID, OrbID: a.OrbID, Purpose: a.Purpose, At: a.StartedAt}
+	if a.ErrorCode != nil {
+		f.Code = *a.ErrorCode
+	}
+	if a.Error != nil {
+		f.Error = *a.Error
+	}
+	if a.Details != nil {
+		var rep apigen.WorkspaceArchiveReport
+		if json.Unmarshal([]byte(*a.Details), &rep) == nil {
+			f.Report = &rep
+		}
+	}
+	return f
 }
 
 // ---- 小工具 ----
