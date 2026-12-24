@@ -10,7 +10,11 @@ import {
 	UNKNOWN_TURN,
 } from "./running-turn";
 import { stoppingStore, stopRun } from "./stop-run";
-import { getThreadStore, resetThreadStores } from "./stores";
+import {
+	getThreadStore,
+	resetThreadStores,
+	type ThreadMessage,
+} from "./stores";
 import { toastsStore } from "./toasts";
 
 const TID = "T-0193a1b2-0000-7000-8000-0000000000c1";
@@ -280,6 +284,55 @@ describe("stopRun", () => {
 			expect(
 				cmd.mock.calls.map((c) => (c[1] as { orynTurn?: string }).orynTurn),
 			).toEqual(["short", "next"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		{ when: "回合里自动压缩", kind: "auto", during: true },
+		{ when: "空闲时手动压缩之后", kind: "manual", during: false },
+	])("$when，这一条很快结束：停止仍算它，不落到下一条", async (c) => {
+		vi.useFakeTimers();
+		try {
+			const push = (m: ThreadMessage) =>
+				getThreadStore(TID).getState().apply([m]);
+			const show = (t?: RunningTurn) => push({ type: "agent.turn", turn: t });
+			const compact = () => {
+				push({
+					type: "frame",
+					frame: { type: `${c.kind}_compaction_start`, reason: "threshold" },
+				});
+				expect(getThreadStore(TID).getState().compaction).not.toBeNull();
+				vi.advanceTimersByTime(200);
+				push({
+					type: "frame",
+					frame: { type: `${c.kind}_compaction_end`, aborted: false },
+				});
+				expect(getThreadStore(TID).getState().compaction).toBeNull();
+			};
+			const [a, b] = [turn(`${c.kind}-a`), turn(`${c.kind}-b`)];
+			show();
+			vi.advanceTimersByTime(2_000);
+			if (!c.during) compact();
+			show(a);
+			vi.advanceTimersByTime(100);
+			if (c.during) compact();
+			show({ ...a, text: "摘要补上来" });
+			vi.advanceTimersByTime(100);
+			show();
+			vi.advanceTimersByTime(10);
+			show(b);
+			vi.advanceTimersByTime(100);
+			cmd.mockRejectedValueOnce(refuse("turn_changed"));
+			await stopRun(TID, { type: "abort" });
+			vi.advanceTimersByTime(600);
+			cmd.mockResolvedValue(undefined);
+			await stopRun(TID, { type: "abort" });
+			expect(cmd.mock.calls.map((x) => x[1])).toEqual([
+				{ type: "abort", orynTurn: a.id },
+				{ type: "abort", orynTurn: b.id },
+			]);
 		} finally {
 			vi.useRealTimers();
 		}
