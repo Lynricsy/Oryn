@@ -2396,6 +2396,10 @@ type ThreadReport struct {
 	Attempts    int64  `json:"attempts"`
 	NextAt      *int64 `json:"nextAt"`
 	SentAt      *int64 `json:"sentAt"`
+	Phase       string `json:"phase"`
+	Unconfirmed int64  `json:"unconfirmed"`
+	NoteKey     string `json:"noteKey"`
+	ReportedAt  *int64 `json:"reportedAt"`
 }
 
 type ThreadSend struct {
@@ -2416,6 +2420,7 @@ type ThreadSend struct {
 	Stopped     int64  `json:"stopped"`
 	Anchor      int64  `json:"anchor"`
 	Sha         string `json:"sha"`
+	Unsure      int64  `json:"unsure"`
 	Peer        string `json:"peer"`
 }
 

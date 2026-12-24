@@ -51,12 +51,9 @@ var errReplyDenied = ctlErr(CodeForbidden, "a Bot or Space conversation can only
 func (s *Service) canReply(ctx context.Context, c, to string) (bool, error) {
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
-	_, err := s.st.Q.GetThreadReport(ctx, db.GetThreadReportParams{ThreadID: c, ReportTo: to})
-	if err == nil {
-		return true, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+	n, err := s.st.Q.CountOpenThreadReports(ctx, db.CountOpenThreadReportsParams{ThreadID: c, ReportTo: to})
+	if err != nil || n > 0 {
+		return err == nil, err
 	}
 	at, err := s.st.Q.GetThreadReplyGrant(ctx, db.GetThreadReplyGrantParams{ThreadID: c, ReplyTo: to})
 	if errors.Is(err, sql.ErrNoRows) {

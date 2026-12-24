@@ -27717,7 +27717,7 @@ components:
         `ctl` 方法（括号内为方向与形态）：
         `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
         `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+        `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
         `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
         `terminal.gap`（orbd→orynd 通知，M3）；
         `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -27776,6 +27776,7 @@ components:
         - resume.run
         - agent.start
         - agent.stop
+        - entries.flush
         - blob.fetch
         - spotlight.read
         - fs.copyTree
@@ -27845,6 +27846,7 @@ components:
         - MethodResumeRun
         - MethodAgentStart
         - MethodAgentStop
+        - MethodEntriesFlush
         - MethodBlobFetch
         - MethodSpotlightRead
         - MethodFsCopyTree
@@ -28022,6 +28024,18 @@ components:
       required: [threadId]
       properties:
         threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlEntriesFlushParams:
+      type: object
+      required: [threadId]
+      properties:
+        threadId: { $ref: '#/components/schemas/ThreadId' }
+    LinkCtlEntriesFlushResult:
+      type: object
+      required: [current]
+      properties:
+        current:
+          type: boolean
+          description: 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程
     LinkCtlEntryCursor:
       type: object
       required: [file, offset]

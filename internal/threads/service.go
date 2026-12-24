@@ -117,6 +117,9 @@ type Attachments interface {
 
 // Service 是线程服务。
 type Service struct {
+	// arrivals 记着找一次投递时读到了哪里（见 arrival.go）。
+	arrivalMu sync.Mutex
+	arrivals  map[string]*arrivalScan
 	// resizeNotify 通知主人有新的换配置申请（SetResizeNotify）。
 	resizeNotify func(ctx context.Context, threadID, body string)
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
@@ -612,6 +615,10 @@ type thread struct {
 	// 最近签发、还没用掉的强制停止票。
 	turn     activeTurn
 	turnCore bool
+	// queueSeen 是最近一次 queue_update 里排着的消息（id → 哪一路），queueRev 是收到过几次，queueLeft 是有改动在途时离开的（见 outbox.go）。
+	queueSeen map[string]string
+	queueRev  int
+	queueLeft []queueExit
 	// turnKnown 为真表示已经知道这个进程的 Core 发不发回合标识；turnGuess 见 runturn.go。
 	turnKnown bool
 	turnGuess *turnGuess

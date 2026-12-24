@@ -236,8 +236,10 @@ type Service struct {
 	// armed 是本进程内写下的登记：代号 → 登记前的事件序号（序号不大于它的状态事件属于登记之前）；登记被消费或替换时删除。
 	armed map[string]uint64
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
-	recheck   map[string]bool
-	questions map[string]string
+	recheck map[string]bool
+	// unread 是有回报等着读的协调对话，catching 是正在等会话记录追平的（reportphase.go）。
+	unread, catching map[string]bool
+	questions        map[string]string
 	// recoverWait 是等下一次进入 working 时投恢复提示的助手对话（M40 recovery.go，mu 保护）。
 	recoverWait map[string]bool
 	// wdg 是看门狗的处置记录（M40 watchdog.go，mu 保护）。
@@ -298,7 +300,7 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, recheck: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, recheck: map[string]bool{}, unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份

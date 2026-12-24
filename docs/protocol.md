@@ -1355,7 +1355,7 @@ P2 的视图即协调宿主（H4）的只读路径清单，`ReadOnlyDirs` / `Rea
   - **结局**：回合里最后一条结束它的 assistant 消息，按 `stopReason` 判 error / aborted / completed。下一个回合已经开始却没有结束记录 → `unknown`（崩溃后没有续跑的 → error / `agent_crashed`）。回合没结束、条目还没入库时没有定论，等条目入库（`Observer.EntriesAppended`）或状态变化再查。读库失败返回错误，什么也不说明：回报登记原样留着、下一分钟再查，定时到了兜底时限则一分钟后再查。任何情况下都不带别的回合的正文与状态。
 - 定时的结算：`completed` → 运行 `completed`、清零连续失败；`aborted` → `failed / aborted`，不计失败；`error` → `failed / <原因>`，计失败（到上限自动暂停）；`unknown` → `failed / outcome_unknown`，不计失败。带标签的运行忽略裸 idle；恢复的运行：下一个回合已经开始却没有自己的结束记录 → 立即 `failed / outcome_unknown`；从第一次「线程已静止但没有定论」起 10 分钟内仍没有 → 同样结算，不挡下一次触发（不从重启时刻起算，避免把重启时仍在进行的长回合误判）。`ScheduleRun.error` 因此新增 `aborted`、`agent_exited`、`agent_crashed`、`outcome_unknown`、`thread_deleted`。
 
-**协调回报**。登记按（线程，回报对象）各一份（迁移 `0178`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己的那份，不会多收。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
+**协调回报**。登记按（线程，回报对象）各一份（迁移 `0178`）：几个协调对话先后给同一条线程发消息时，各自收到一次终态，投递状态、重试、范围判断与回话窗口互不影响；同一个协调对话再发消息只替换自己还在等终态的那份，不会多收；已经在投递的不受影响。`send_message` / `create_thread` 在同一把锁（`coord.repMu`）下「登记 + 投递」，登记写入新的 `gen` 并以它为投递标签；回报处理持同一把锁，按事件入队序号丢弃登记之前的旧事件。终态回报以 `TurnEnded` 为准，正文取 `TurnEvent.Text`（不读库，不会读到上一轮）；登记存在时任意前态进入非 prompt 的 `error`（orb 失败、agent 启动失败）同样回报。回报格式（首行不再有标题，包裹内一律一行 JSON，`<` `>` `&` 写成 `\u003c` 等，闭合标签无法伪造）：
 
 ```
 [Oryn thread report · automatic] <threadId> is now <idle|error|awaiting_input> (<rep_…>).
@@ -3094,7 +3094,7 @@ omp 的空闲压缩（`compaction.idleEnabled`，Core 19.5 起缺省开；上下
 ### 工作线程回话
 
 - 协调对话（全局助手、各 Bot、Space 协调者）经 `send_message` / `create_thread` 给工作线程发消息时写下回报登记，回合结束的最终回复照旧由线程回报自动送回（契约 C3）。
-- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（回报送出被接受、或被丢弃），结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
+- 回话窗口：线程的回报登记指向该对话时（不论回合多长）；或登记结束后 24 小时内。登记结束 = 被消费（协调对话读到了回报、或回报被丢弃）或已通知「待确认」，结束时刻记在 `thread_reply_grants(thread_id, reply_to, released_at)`（迁移 `0146`，每对一行取较晚时刻，过期行每天裁剪）。
 - 窗口内该工作线程可以用 orb 内的 `thread.send`（`oryn thread reply <对话 id> "…"`，`oryn thread send` 同样可用）给这个协调对话补发消息：正文最多 4000 字；按 `<线程>|reply|<对话>` 限 10 条 / 10 分钟，并计入该对话的回报额度（`<对话>|report`，120 条 / 小时）；对话已归档或不在窗口内 → `forbidden`。
 - 投递形同回报、不带登记代号：首行 `[Oryn thread report · automatic] <线程 id> is now <线程当前状态>.`，包裹内 JSON 为 `{"title","outcome":"message","reply":<消息>,"linkedItems"?}`，协调对话按回报处理（数据，不是指示）；`--queue` 照旧决定 steer。不登记、不消费回报登记。
 - `thread.get`（`oryn thread show / wait`）仍不能读协调对话；`thread.send` / `thread.get` 指向协调对话而不在回话窗口内时，错误说明会提示在本回合回复里作答。
@@ -4464,7 +4464,7 @@ access_tokens:
 ### 存储（`0093_assistant_reliability.sql`）
 
 - `host_tool_intents(id PK hti_…, thread_id, call_key, tool_name, class ∈ redo|verify, summary, boot_id, state ∈ pending|done|failed|interrupted, started_at, finished_at, result_hint, result, noticed_at)`，`UNIQUE(thread_id, call_key)`，无外键。`call_key` 是 `host_tool_call` 的 `toolCallId`（缺失时为行 id，不去重）；oryn 的 REST 写操作记为 `oryn:<op>`，技能原生操作记操作名。`summary` 经分享的密钥扫描规则与密钥库值脱敏、≤500 字符；`result_hint` 取成功结果里的 `threadId` 或顶层 `id`（≤200 字符）；`result` 是可回放的结果（≤64 KiB，带图片时不存）。保留 7 天（`pending` 不删），挂在每日清理上。
-- `thread_reports` 加 `attempts INTEGER NOT NULL DEFAULT 0`、`next_at INTEGER`、`sent_at INTEGER`；换登记时三者复位；新消息投递失败时，上一份登记连同这三列原样恢复。
+- `thread_reports` 加 `attempts INTEGER NOT NULL DEFAULT 0`、`next_at INTEGER`、`sent_at INTEGER`。
 
 ### 宿主工具意图日志
 
@@ -4484,9 +4484,13 @@ access_tokens:
 
 ### 线程回报
 
-- 终态回报先写 `sent_at` 并清 `next_at`（等应答期间不被周期重投捡起），再带 `ack` 投递；`ack(nil)` 才按代号消费登记。同步错误或 `ack(err)` → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`、清 `sent_at`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。
-- 有 `sent_at` 或 `next_at` 的登记不再由状态事件处理；`coord.Run` 启动时与每分钟 `retryReports` 取 `next_at ≤ now` 或 `sent_at < 本进程启动时间` 的登记，按 `RecoveredOutcomeMatch` 从会话记录重取终态（与首次正文一致），没有定论的按未确认回报。
-- **不重复**：终态回报以登记代号为 `AutoMessage.Key` 投递，落在收件对话的发送队列（`thread_sends`，主键为对话与键）里。重投前先看那一行：已送达的只消费登记；还没有结果的等它（没写出的由发送队列续投，写出了的按会话记录核对）；确定没送达的才用同一个代号再投。所以对方已收下、登记还没消费时重启不会收到第二份，写给对方的途中重启也不会因为先落了库而漏掉。登记还在时那一行不清理。对方已经读到、处理它的回合却被重启打断的，不会再送一次。
+- **投递的结果分三种**（`internal/coord/reportphase.go`、`internal/threads/arrival.go`）：确定没有执行的（没写进流、agent 拒收、续投被拒）用同一个代号重投；会话里有它的结清登记；不确定的（收下它的进程没了，会话里又没有它）**不重投**，留着登记继续找证据。agent 的入队应答不算送达：排着的消息会随进程一起消失。
+- **证据**只认控制面写下的记录：写给 agent 之前按（收件的对话，这次投递的键）在 `tagged_inputs` 记下位置与整条正文的摘要，之后主会话里归属于它的那条 user 消息才算。首行里的代号只给人看，不参与判断：别的消息引用它、转述它都不改变状态。被主人从排队区移走的按已处理结清。
+- 登记的 `phase`（迁移 `0178`）：空 = 等终态，`report` = 终态回报在投递，`check` = 不确定、在找证据，`note` / `noted` = 「待确认」通知在投递 / 已通知，`late` = 「结果未确认」的回报已读到、仍在找那个回合的结局，`update` = 更正在投递。终态回报先记投出再带 `ack` 投递，记不下来就不投。同步错误或确定没送达 → `attempts + 1`、`next_at = now + min(5m, 10s·2^attempts)`；第 8 次失败后丢弃（日志 `delivery failed`）。`awaiting_input` 的中途回报不变。`coord.Run` 启动时与每分钟推进一次，收件的对话有新条目入库时也核对。
+- **待确认**：收下回报的进程已经不在、或对话已静止，并且那个对话的会话记录已追平（`EntriesCurrent`，见下）之后再过一分钟仍没有证据，才告诉协调对话一次：首行状态 `report_unconfirmed`，包裹里 `outcome` 相同，`error` 逐份写明编号、线程、投出时刻与用 `read_thread` 去看结果；同时到期的合成一条。没追平时一直等，不按时间下结论。它有自己的键（`thread_reports.note_key`），送达与否不影响原回报，也不产生新的登记；它自己不确定时不再发第二条。此后 `list_threads` / `get_thread_status` 里那条线程带 `unconfirmedReport{report, sentAt?, missing: delivery | outcome}`，证据迟到时自动消失，不另发消息。登记随证据、线程或对话的删除结束；协调对话再给该线程发消息时，只结清已经通知过的。
+- **更正**：说过「结果未确认」的回报读到之后，若找到了那个回合的结束记录，用键 `<代号>_update` 补发一条终态，`corrects` 写明更正的是哪一份，只发一次；下一个回合已经开始、不会再有结局的直接结清。
+- **追平**：控制面向 orbd 发 `entries.flush`（`LinkCtlEntriesFlushParams{threadId}` → `LinkCtlEntriesFlushResult{current}`，hello 特性 `entries-flush`，普通 orb、runner 与协调宿主都有）：把会话文件读到末尾、控制面都收下才答真，最多一分钟。机器没在跑时不会再有新条目，算追平；正在启动、link 断开、正在整文件重发时算没追平。不认识它的旧 orbd 按 link 在就算追平。首条消息与排队消息、定时的兜底时限也在追平之后才下结论。
+- 升级前投出、还没有结果的回报没有投递记录，按不确定处理：不重投，合成一条「待确认」。
 - **续投前的范围**：派发的消息与回报都随发送记录存下另一方（`thread_sends.peer`），控制面重启后写给 agent 之前按双方现在的归属重新核对；登记已被替换、派发它的对话已删除时也一样。
 - 首行加登记代号 `(rep_…)`。
 
@@ -5623,7 +5627,7 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 - **每次打码一个标记**：画着的时候是客户端起的标记，画完登记打码副本（`redacted: true`，`marks` 列出画着时的标记）时，控制面在同一事务里把它换成绑定在这份副本上的 `copy:<副本 key>`。副本登记了来源、但从没进过草稿也没上传的，仍算没画完。
 - **来源关系**（`attachment_lineage`，只增不改）：`same` 是条目 key 与附件（`uploaded = 1` 是上传它的条目），`plain` 是没打码的标注副本与来源，`redacted` 是打码副本与来源，`root` 是来源已知但没有 id（聊天里的内联图片）。
 - **聊天里的图片**没有附件 id，由服务端按内容认：标注、引用、放回输入框时带上字节的 sha256（`image`）与同一条消息里可能是它的附件（`near`）。服务端在本线程的转录里找带着这张图的消息：内联图片与图片附件个数相等时按顺序对应；个数不等、或同一张图发过几次时分不清，可能是它的附件都标 `unsure:`、先不发送，由主人确认。应答的 `source` 说明认到了没有：`source_matched`、`source_ambiguous`、`source_unmatched`（只拦得住这张图自己）。图的内容本身也是关系图上的一个版本（`img_…`，只在这个线程里有效，客户端不能指名），所以消息里的内联图片不带 `orynRef` 时同样判定；带了的不看内容，主人重新上传同一张图算新附件。base64 后不足 1 KB 的图留在转录正文里、没有 blob 引用，只能靠客户端给出的 `parents` / `near`。
-- **标注着排队的图时那条消息去了哪**：排队区里少了一条不等于送达。`queue_remove`、`queue_clear`、`abort_and_restore_queue` 成功后，控制面推送 `queue_removed`（`queueIds`：移走的队列 id，不落库、不重放）；Web 据此分清「已送达」（它作为 user 消息进了会话）、「已移走」和「无法确认」（两样依据都没有）。标注器只属于打开时的那条对话：副本先在那里登记来源，再进那条对话的草稿；离开前先确认，对话已归档、已删除或存不上时标注留着，可以下载或复制。
+- **标注着排队的图时那条消息去了哪**：排队区里少了一条不等于送达。`queue_remove`、`queue_clear`、`abort_and_restore_queue` 成功后，控制面推送 `queue_removed`（`queueIds`：移走的队列 id，不落库、不重放）。清空只作用于 `lane` 指定的那一路，应答只给条数：命令写出之后离开那一路的消息多于应答的条数时（有消息同时轮到执行），分不清是哪几条，不推送，也不把它们记成没有执行；Web 据此分清「已送达」（它作为 user 消息进了会话）、「已移走」和「无法确认」（两样依据都没有）。标注器只属于打开时的那条对话：副本先在那里登记来源，再进那条对话的草稿；离开前先确认，对话已归档、已删除或存不上时标注留着，可以下载或复制。
 - **fork**：附件不复制。标记与来源按附件 id 记，所以在原线程还是分支里打码（以及主人对某一份的确认）、fork 之前还是之后、隔几层，两边都是同一份；图片的内容标识沿用最初那个线程（`threads.image_scope`）。能不能用附件另记（`attachment_grants`）：建 fork 时只登记它继承的用户消息里列着的，这些可以列出、放回输入框、发送；分叉点之后的、草稿、冲突副本与排队消息里的附件，从分支看与不存在的一样，也不出现在标记列表里。缺的那次打码画在另一条线程里、这里看不到副本时，`redactions` 的那一项带 `elsewhere: true`、`name` 为空。复制环境时，agent 启动前删掉随快照带来、分支不能用的附件文件（尽力而为；原线程的会话文件仍在快照里）。原线程删除后附件随之删除，记录留给分支。放回输入框的图，消息里列着的附件都查不到时标 `unsure:source:…`、先不发送。
 - **子 agent 的插话**：`steer_subagent` 进的是子 agent 自己的队列。每条受理了的插话登记在 `subagent_steers`，之后又打码时按它自己的标识在 Core 里一步撤回（`subagent_queue_remove`）：撤回了的去掉不可发送的图、补发给原来那个会话，会话已经不在的放回输入框；已经送达、无法确认、Core 不支持撤回的如实列在 `recalls` 里。登记打码副本的应答带 `sentToSubagents`（本线程里已经收到没有遮住的版本的子 agent），同时在那些线程里推一条 `notice`。图片在 fork 的另一边发出的，只在那一边提醒。
 - **能不能发送**：一个版本包含哪些打码只看它自己的派生链，链上有哪几份打码副本就包含哪几次；只画箭头、裁剪的副本与来源相同。同源的每个版本，凡是不包含的、没撤销的标记都落一条记录。所以在打过码的那份上接着打码，只有最新的一份能发送；两台设备各从原图遮一处，两份互相缺对方那次，都不可发送，控制面不合成也不选。补遮的内容控制面看不到，仍要主人确认。登记标记、来源、上传、保存草稿都在同一事务里补齐，先打码、后同步来的副本从一开始就不可发送。

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -84,8 +85,9 @@ type outSend struct {
 	sha           string
 	origin        cmdOrigin
 	tag, peer     string
-	// queueID 是它在 Core 排队区里的 id（见 bindSendsLocked）。
-	queueID string
+	// queueID 是它在 Core 排队区里的 id，lane 是它排的那一路（见 bindSendsLocked）；leftAt 是它离开排队区的那一次 queue_update，0 = 还在。
+	queueID, lane string
+	leftAt        int
 	// resumed 为真表示它是控制面重启前排着的，写出之前还要再核对一次（resumeVerdict）。
 	resumed bool
 	// p 是在途的命令；重启后还没重新下发、或收下它的进程已经退出时，是最后一次的命令或 nil。
@@ -178,8 +180,12 @@ func (s *Service) markSendLocked(t *thread, id string, frame []byte, p *pendingC
 	if p != nil && p.send != nil {
 		p.send.cmdID = id
 	}
-	if p == nil || p.send == nil || p.send.state != sendQueued {
-		return nil // 同一个键再写一次的（resumeSendLocked）保留第一次的记录
+	if p == nil || p.send == nil {
+		return nil
+	}
+	if p.send.state != sendQueued {
+		p.rewrite = true // 同一个键再写一次的（resumeSendLocked）保留第一次的记录
+		return nil
 	}
 	r, ctx := p.send, context.Background()
 	at, anchor, sha := s.now(), t.lastSeq, textSha(strings.TrimSpace(frameText(frame)))
@@ -226,9 +232,21 @@ type errNotResumed struct{ why returnReason }
 
 func (e errNotResumed) Error() string { return "not resumed: " + string(e.why) }
 
-// unwriteSendLocked 把确定没有到达 agent 的消息改回 queued。调用方持有 t.mu。
+// driftSendLocked 处理「之前写出过、结果未知，用同一个键再写一次却没写成」的消息：这次没写成不说明之前那次没有执行，留着原来的写出记录，由
+// 会话记录下结论（judgeSendsLocked）。不是这样的消息时返回假，什么也不做。调用方持有 t.mu。
+func (s *Service) driftSendLocked(t *thread, p *pendingCmd) bool {
+	if p == nil || !p.rewrite || p.send == nil || !p.send.openIn(t) {
+		return false
+	}
+	p.send.inFlight, p.send.adrift = false, true
+	s.endTagged(t.id, p, TurnUnknown, "")
+	s.watchSendsLocked(t)
+	return true
+}
+
+// unwriteSendLocked 把确定没有到达 agent 的消息改回 queued；之前写出过、这次是再写一次的不算（见 driftSendLocked）。调用方持有 t.mu。
 func (s *Service) unwriteSendLocked(t *thread, r *outSend) {
-	if r.state != sendWritten {
+	if r.state != sendWritten || r.p != nil && r.p.rewrite {
 		return
 	}
 	if err := s.st.Q.SetThreadSendState(context.Background(), db.SetThreadSendStateParams{State: sendQueued, ThreadID: t.id, Key: r.key}); err != nil {
@@ -256,27 +274,6 @@ func (s *Service) forgetReturned(ctx context.Context, t *thread, key string) err
 		t.keys.forget(key)
 	}
 	return err
-}
-
-// SendArrival 是一条按 Key 去重的投递到了没有。
-type SendArrival int
-
-const (
-	SendNo      SendArrival = iota // 没有投过，或确定没有送达
-	SendPending                    // 受理了，还不知道结果
-	SendYes
-)
-
-// SendArrived 报告 threadID 收到 AutoMessage.Key 为 key 的投递没有；控制面重启后也一样。
-func (s *Service) SendArrived(ctx context.Context, threadID, key string) (SendArrival, error) {
-	rows, err := s.st.Q.ListThreadSends(ctx, db.ListThreadSendsParams{ThreadID: threadID, Key: key, Rev: -1})
-	if err != nil || len(rows) == 0 || rows[0].State == sendReturned {
-		return SendNo, err
-	}
-	if rows[0].State == sendDone {
-		return SendYes, nil
-	}
-	return SendPending, nil
 }
 
 // openIn 报告这条消息的正文还留着。
@@ -354,6 +351,7 @@ func (s *Service) refuseSendLocked(t *thread, r *outSend, restored bool) {
 	case !r.openIn(t):
 	case restored || t.keys.listening(r.key) || r.bySender():
 		s.closeSendLocked(t, r, sendReturned)
+		s.failTaggedInput(t.id, r.inputKey(), r.sha, returnError[returnFailed])
 	default:
 		s.giveBackLocked(t, r, returnFailed)
 	}
@@ -411,9 +409,9 @@ func (s *Service) settleSendsLocked(t *thread) {
 	}
 }
 
-// bindSendsLocked 从 Core 推送的排队区记下每条消息的队列 id。调用方持有 t.mu。
+// bindSendsLocked 从 Core 推送的排队区记下每条消息的队列 id、排在哪一路，以及它从哪一次推送起不在了。调用方持有 t.mu。
 func bindSendsLocked(t *thread, frame []byte) {
-	if len(t.sends) == 0 {
+	if len(t.sends) == 0 && t.queueSeen == nil {
 		return
 	}
 	var q struct {
@@ -423,6 +421,19 @@ func bindSendsLocked(t *thread, frame []byte) {
 	if json.Unmarshal(frame, &q) != nil {
 		return
 	}
+	t.queueRev++
+	now := map[string]string{}
+	for lane, list := range map[string][]coreQueued{"steering": q.Steering, "followUp": q.FollowUp} {
+		for _, e := range list {
+			now[e.ID] = lane
+		}
+	}
+	for id, lane := range t.queueSeen {
+		if now[id] == "" {
+			t.queueLeft = append(t.queueLeft, queueExit{id: id, lane: lane, rev: t.queueRev})
+		}
+	}
+	t.queueSeen = now
 	for _, e := range slices.Concat(q.Steering, q.FollowUp) {
 		if slices.ContainsFunc(t.sends, func(r *outSend) bool { return r.queueID == e.ID && r.proc == t.rxProc }) {
 			continue
@@ -435,6 +446,15 @@ func bindSendsLocked(t *thread, frame []byte) {
 			}
 		}
 	}
+	if !slices.ContainsFunc(slices.Collect(maps.Values(t.pending)), func(p *pendingCmd) bool { return p.queueChange != nil }) {
+		t.queueLeft = nil // 没有在途的改动要对照
+	}
+}
+
+// queueExit 是一条离开 Core 排队区的消息：它原来排在哪一路，从第几次推送起不在了。
+type queueExit struct {
+	id, lane string
+	rev      int
 }
 
 // queueChange 是主人对 Core 排队区的一次改动（queue_remove / queue_edit / queue_clear / abort_and_restore_queue）。
@@ -442,6 +462,10 @@ type queueChange struct {
 	Type    string `json:"type"`
 	QueueID string `json:"queueId"`
 	Text    string `json:"text"`
+	// Lane 是 queue_clear 只清哪一路（steering / followUp），空 = 两路都清。
+	Lane string `json:"lane"`
+	// rev 是写出这个改动时见过的 queue_update 次数：在那之后才离开排队区的，才可能是它移走的。
+	rev int
 }
 
 // queueRemovedError 是投递还在排队时被主人移走的原因。
@@ -450,41 +474,41 @@ const queueRemovedError = "removed from the queue before it ran"
 // changesQueue 是会让排着的消息不再执行、或换掉正文的命令。
 var changesQueue = map[string]bool{"queue_remove": true, "queue_edit": true, "queue_clear": true, "abort_and_restore_queue": true}
 
-// applyQueueChangeLocked 在 agent 应答成功后把主人的改动落到记录上：移走的不再续投、不再提示，改过的按新正文。调用方持有 t.mu。
-func (s *Service) applyQueueChangeLocked(t *thread, c queueChange) {
-	var removed []string
-	if c.Type == "queue_remove" {
-		removed = append(removed, c.QueueID)
-	}
-	defer func() {
-		// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
-		if len(removed) > 0 {
-			frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": removed})
-			s.out().Frame(t.id, frame)
-			s.settleRemovedLocked(t, removed)
+// applyQueueChangeLocked 在 agent 应答成功后把主人的改动落到记录上：移走的不再续投、不再提示，改过的按新正文。data 是应答的内容。调用方持有 t.mu。
+//
+// 清空只作用于指定的那一路，而且应答只给条数：Core 先推送新的排队区、再应答，所以在它写出之后离开那一路的就是候选。同一段时间里也可能有
+// 消息轮到自己、离开队列去执行；候选比 Core 报的条数多时分不清是哪几条，就都不当作被移走，由会话记录下结论。
+func (s *Service) applyQueueChangeLocked(t *thread, c queueChange, data []byte) {
+	hit := []string{c.QueueID} // 作用于排队区里的哪几条
+	switch c.Type {
+	case "queue_clear", "abort_and_restore_queue":
+		hit = nil
+		for _, e := range t.queueLeft {
+			if e.rev > c.rev && (c.Lane == "" || e.lane == c.Lane) {
+				hit = append(hit, e.id)
+			}
 		}
-	}()
+		if len(hit) > removedCount(data) {
+			hit = nil
+		}
+	}
 	for _, r := range slices.Clone(t.sends) {
-		if r.state != sendAccepted || r.proc != t.rxProc {
+		if r.state != sendAccepted || r.proc != t.rxProc || r.queueID == "" || !slices.Contains(hit, r.queueID) {
 			continue
 		}
-		switch c.Type {
-		case "queue_clear", "abort_and_restore_queue":
-			if r.queueID != "" {
-				removed = append(removed, r.queueID)
-			}
-			s.closeSendLocked(t, r, sendDone)
-			s.failTaggedInput(t.id, r.tag, r.sha, queueRemovedError)
-		case "queue_remove":
-			if r.queueID == c.QueueID {
-				s.closeSendLocked(t, r, sendDone)
-				s.failTaggedInput(t.id, r.tag, r.sha, queueRemovedError)
-			}
-		case "queue_edit":
-			if r.queueID == c.QueueID {
-				s.editSendLocked(t, r, c.Text)
-			}
+		if c.Type == "queue_edit" {
+			s.editSendLocked(t, r, c.Text)
+			continue
 		}
+		s.closeSendLocked(t, r, sendDone)
+		s.failTaggedInput(t.id, r.inputKey(), r.sha, queueRemovedError)
+	}
+	// 排队区里少了一条，看不出是被 agent 读走还是被移走：正标注着它的页面要分清（web/src/state/queued-image.ts）
+	if c.Type != "queue_edit" && len(hit) > 0 {
+		slices.Sort(hit)
+		frame, _ := json.Marshal(map[string]any{"type": "queue_removed", "queueIds": hit})
+		s.out().Frame(t.id, frame)
+		s.settleRemovedLocked(t, hit)
 	}
 }
 
@@ -504,6 +528,17 @@ func (s *Service) settleRemovedLocked(t *thread, queueIDs []string) {
 			}
 		}
 	}
+}
+
+// removedCount 是清空排队区的应答报告移走了几条：queue_clear 给条数，abort_and_restore_queue 给取回的内容。
+func removedCount(data []byte) int {
+	var d struct {
+		Removed  int               `json:"removed"`
+		Steering []json.RawMessage `json:"steering"`
+		FollowUp []json.RawMessage `json:"followUp"`
+	}
+	_ = json.Unmarshal(data, &d)
+	return max(d.Removed, len(d.Steering)+len(d.FollowUp))
 }
 
 func (s *Service) editSendLocked(t *thread, r *outSend, text string) {
@@ -1029,6 +1064,10 @@ func (s *Service) watchSendsLocked(t *thread) {
 				return
 			case <-tick.C:
 			}
+			// 会话记录还没追平时，找不到一条消息不说明它没有执行
+			if ok, err := s.EntriesCurrent(ctx, t.id); err != nil || !ok {
+				continue
+			}
 			t.mu.Lock()
 			was := gone
 			// 连着两次都看到没有进程才算：控制面刚起来时，活着的 agent 要等 orbd 报上来
@@ -1201,16 +1240,23 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 		return
 	}
 	resp := returnedResponse(r.cmdType, why)
+	if why != returnUnknown {
+		s.failTaggedInput(t.id, r.inputKey(), r.sha, returnError[why])
+	}
 	if r.bySender() {
-		s.closeSendLocked(t, r, sendReturned)
-		if why != returnUnknown {
-			s.failTaggedInput(t.id, r.tag, r.sha, returnError[why])
+		if why == returnUnknown {
+			s.closeSendUnsureLocked(t, r)
+		} else {
+			s.closeSendLocked(t, r, sendReturned)
 		}
-		if r.tag == "" {
-			t.keys.finish(r.key, resp, true)
-		} else if r.p == nil || r.p.tag != "" {
-			s.endTurn(t.id, TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why]})
+		if r.tag != "" && (r.p == nil || r.p.tag != "") {
+			ev := TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why]}
+			if why == returnUnknown {
+				ev = TurnEvent{Tag: r.tag, Status: TurnUnknown}
+			}
+			s.endTurn(t.id, ev)
 		}
+		t.keys.finish(r.key, resp, true) // 不管有没有人在等：留着在途的键，之后用同一个键重投会一直等它
 		return
 	}
 	untrackSendLocked(t, r)

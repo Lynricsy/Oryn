@@ -20,7 +20,9 @@ UPDATE tagged_inputs SET failed = @failed WHERE thread_id = @thread_id AND tag =
 -- name: EditTaggedInput :exec
 UPDATE tagged_inputs SET sha = @sha WHERE thread_id = @thread_id AND tag = @tag;
 
--- Keeps the ones a report registration still waits for.
+-- Keeps the ones a report registration still needs: the dispatch, and the reports, notes and corrections about it.
 -- name: PruneTaggedInputs :exec
 DELETE FROM tagged_inputs WHERE tagged_inputs.thread_id = @thread_id AND tagged_inputs.written_at < @before
-  AND tagged_inputs.tag NOT IN (SELECT gen FROM thread_reports);
+  AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.thread_id = tagged_inputs.thread_id AND r.gen = tagged_inputs.tag)
+  AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = tagged_inputs.thread_id
+    AND tagged_inputs.tag IN (r.gen, r.gen || '_update', r.note_key));

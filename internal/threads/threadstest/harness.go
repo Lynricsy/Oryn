@@ -77,6 +77,7 @@ func Main(m interface{ Run() int }) int {
 
 // Orbs 是 threads.Orbs 的测试实现。
 type Orbs struct {
+	behind  atomic.Bool
 	st      *store.Store
 	srv     *httptest.Server
 	bin     string
@@ -1055,6 +1056,17 @@ func (o *Orbs) Resize(ctx context.Context, orbID, typ string) error {
 }
 
 // Features 实现 threads.Orbs：runner 取 runners.features，普通 orb 为 nil（替身的 hello 不带特性）。
+// SetBehind 让会话记录停在没追平（EntriesCurrent 为假），直到再设为假。
+func (o *Orbs) SetBehind(behind bool) { o.behind.Store(behind) }
+
+// FlushEntries 照旧 orbd 的样子答：不认识这个请求。
+func (o *Orbs) FlushEntries(context.Context, string, string) (bool, error) {
+	if o.behind.Load() {
+		return false, nil
+	}
+	return false, orbs.ErrOrbdOutdated
+}
+
 func (o *Orbs) Features(orbID string) (string, []string) {
 	ctx := context.Background()
 	orb, err := o.st.Q.GetOrb(ctx, orbID)

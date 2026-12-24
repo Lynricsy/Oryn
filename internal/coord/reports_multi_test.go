@@ -67,12 +67,14 @@ type twoSpaces struct {
 func newTwoSpaces(t *testing.T) *twoSpaces {
 	t.Helper()
 	e := newEnv(t, true)
+	e.exec(t, `UPDATE orbs SET state = 'ready'`) // 协调 orb，在 threads 缓存它的状态之前
 	prj := e.project("alpha")
 	s := &twoSpaces{env: e, a: e.space("A", ""), b: e.space("B", prj)}
 	s.chatA, s.chatB = e.spaceChat(s.a), e.spaceChat(s.b)
 	s.w = e.threadOn(e.newOrb(), "", prj, s.a.ID)
+	s.exec(t, `UPDATE orbs SET state = 'ready'`)
 	s.in = &inboxes{fail: map[string]bool{}, hold: map[string]bool{}, got: map[string][]string{}}
-	e.c.autoDeliver = s.in.deliver
+	e.c.autoDeliver = reads(e.c, s.in.deliver)
 	return s
 }
 
@@ -85,10 +87,10 @@ func (s *twoSpaces) ask(chat apigen.Thread) string {
 	return r.Gen
 }
 
-// consumed 等 chat 的登记被消费（应答在别的 goroutine 里处理）。
+// consumed 等 chat 读到它的那份回报：登记被消费，或回报说的是「结果未确认」、留着等迟到的结局。
 func (s *twoSpaces) consumed(chat apigen.Thread) {
 	s.t.Helper()
-	require.Eventually(s.t, func() bool { _, ok := s.reportTo(s.w.ID, chat.ID); return !ok }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(s.t, func() bool { r, ok := s.reportTo(s.w.ID, chat.ID); return !ok || r.Phase == phaseLate }, 5*time.Second, 5*time.Millisecond)
 }
 
 // deferred 等 chat 的登记进入退避。
@@ -209,7 +211,7 @@ func TestReportRestartEachReceiver(t *testing.T) {
 
 	s.in.set(s.in.fail, s.chatA.ID, false)
 	c2 := New(Config{Now: s.clk.Now, PublicURL: "https://oryn.test/"}, s.st, s.th, nil, hostStub{}, s.sched)
-	c2.autoDeliver = s.in.deliver
+	c2.autoDeliver = reads(c2, s.in.deliver)
 	c2.StateChanged(threads.StateEvent{ThreadID: s.w.ID, Prev: threads.StateWorking, State: threads.StateIdle})
 	c2.processReports(s.ctx)
 	s.consumed(s.chatB)
@@ -235,7 +237,7 @@ func TestReportRecheckEachReceiver(t *testing.T) {
 	rA, err := s.st.Q.GetThreadReportGen(s.ctx, db.GetThreadReportGenParams{ThreadID: s.w.ID, Gen: genA})
 	require.NoError(t, err)
 	c2 := New(Config{Now: s.clk.Now, PublicURL: "https://oryn.test/"}, s.st, s.th, nil, hostStub{}, s.sched)
-	c2.autoDeliver = s.in.deliver
+	c2.autoDeliver = reads(c2, s.in.deliver)
 	c2.StateChanged(threads.StateEvent{ThreadID: s.w.ID, Prev: threads.StateWorking, State: threads.StateIdle})
 	c2.processReports(s.ctx)
 

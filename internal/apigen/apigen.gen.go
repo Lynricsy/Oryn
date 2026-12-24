@@ -2946,6 +2946,7 @@ const (
 	MethodDesktopState        LinkCtlMethod = "desktop.state"
 	MethodEntriesAppend       LinkCtlMethod = "entries.append"
 	MethodEntriesCursors      LinkCtlMethod = "entries.cursors"
+	MethodEntriesFlush        LinkCtlMethod = "entries.flush"
 	MethodEntriesReset        LinkCtlMethod = "entries.reset"
 	MethodEntriesResetDone    LinkCtlMethod = "entries.reset_done"
 	MethodFollowAdd           LinkCtlMethod = "follow.add"
@@ -3035,6 +3036,8 @@ func (e LinkCtlMethod) Valid() bool {
 	case MethodEntriesAppend:
 		return true
 	case MethodEntriesCursors:
+		return true
+	case MethodEntriesFlush:
 		return true
 	case MethodEntriesReset:
 		return true
@@ -14333,6 +14336,20 @@ type LinkCtlEntriesCursorsResult struct {
 	Cursors []LinkCtlEntryCursor `json:"cursors"`
 }
 
+// LinkCtlEntriesFlushParams defines model for LinkCtlEntriesFlushParams.
+type LinkCtlEntriesFlushParams struct {
+	// ThreadID `T-<uuidv7>`
+	//
+	// Example: T-01932f6e-8d1a-7c3b-9f2e-0123456789ab
+	ThreadID ThreadID `json:"threadId"`
+}
+
+// LinkCtlEntriesFlushResult defines model for LinkCtlEntriesFlushResult.
+type LinkCtlEntriesFlushResult struct {
+	// Current 会话文件已读到末尾、条目都已被控制面收下。假 = 一分钟内没读完，或这台机器没有登记这个线程
+	Current bool `json:"current"`
+}
+
 // LinkCtlEntriesResetDoneParams 全量重发完毕；服务端删除仍为 stale 的行
 type LinkCtlEntriesResetDoneParams struct {
 	File string `json:"file"`
@@ -14670,7 +14687,7 @@ type LinkCtlLoginListResult struct {
 // LinkCtlMethod `ctl` 方法（括号内为方向与形态）：
 // `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 // `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 // `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 // `terminal.gap`（orbd→orynd 通知，M3）；
 // `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -14726,7 +14743,7 @@ type LinkCtlNotification struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。
@@ -15067,7 +15084,7 @@ type LinkCtlRequest struct {
 	// Method `ctl` 方法（括号内为方向与形态）：
 	// `hello`（orbd→orynd 通知）、`entries.cursors`（orbd→orynd 请求）、`entries.append`（orbd→orynd 请求）、
 	// `entries.reset` / `entries.reset_done`（orbd→orynd 通知）、`agent.status`、`setup.log`、`metrics.sample`（orbd→orynd 通知）、
-	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
+	// `setup.run`、`resume.run`、`agent.start`、`agent.stop`、`entries.flush`（只在 hello 含 `entries-flush` 时发送）、`blob.fetch`、`spotlight.read`、`fs.copyTree`、`fs.move`、`shutdown`（orynd→orbd 请求）；
 	// `setup.result`（orbd→orynd 通知）、`project.scripts.get` / `project.scripts.set`（orbd→orynd 请求，只作用于本 orb 所属项目）；
 	// `terminal.gap`（orbd→orynd 通知，M3）；
 	// `services.state`（orbd→orynd 通知，M4，受管服务全量快照）、`portal.configure`（orynd→orbd 请求，M4）。

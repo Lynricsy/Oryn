@@ -38,7 +38,7 @@ const (
 
 // markTaggedLocked 在带标签的投递写给 agent 之前记下它的位置与正文。记不下来就不写出，否则重启后找不到它。调用方持有 t.mu。
 func (s *Service) markTaggedLocked(t *thread, frame []byte, p *pendingCmd) error {
-	if p == nil || p.tag == "" {
+	if p == nil || p.inputKey() == "" {
 		return nil
 	}
 	now := s.now()
@@ -47,8 +47,23 @@ func (s *Service) markTaggedLocked(t *thread, frame []byte, p *pendingCmd) error
 		if err := q.PruneTaggedInputs(context.Background(), db.PruneTaggedInputsParams{ThreadID: t.id, Before: now - taggedKeep.Milliseconds()}); err != nil {
 			return err
 		}
-		return q.InsertTaggedInput(context.Background(), db.InsertTaggedInputParams{ThreadID: t.id, Tag: p.tag, Anchor: t.lastSeq, Sha: p.taggedSha, WrittenAt: now})
+		return q.InsertTaggedInput(context.Background(), db.InsertTaggedInputParams{ThreadID: t.id, Tag: p.inputKey(), Anchor: t.lastSeq, Sha: p.taggedSha, WrittenAt: now})
 	})
+}
+
+// inputKey 是这次投递在 tagged_inputs 里的标签：AutoMessage 的 Tag，没有 Tag 的按 Key 去重的投递用它的 Key；空 = 不记。
+func (p *pendingCmd) inputKey() string {
+	if p.tag == "" && p.send != nil {
+		return p.send.inputKey()
+	}
+	return p.tag
+}
+
+func (r *outSend) inputKey() string {
+	if r.tag == "" && r.bySender() {
+		return r.key
+	}
+	return r.tag
 }
 
 // failTaggedInput 记下带标签的投递确定没有执行：它不会出现在会话里，不与正文相同的别的投递争同一条消息。记不下来只会让那一次认不出来。

@@ -184,6 +184,7 @@
 		"working": "Working",
 		"error": "Error",
 		"unknown": "Unconfirmed",
+		"report_unconfirmed": "Report unconfirmed",
 		"idle": "Idle",
 		"agentCrashed": "Last turn ended abnormally"
 	},

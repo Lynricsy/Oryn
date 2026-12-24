@@ -200,6 +200,8 @@ type Orbs interface {
 	// Features 返回 orb 的种类（orbs.KindOrb / KindRunner）与已知特性（活动 link 的 hello；没有 link 时 runner 取
 	// 最近一次上报的，普通 orb 为 nil）。M11b：runner 未上报 terminal 时不发 terminal_configure。
 	Features(orbID string) (kind string, features []string)
+	// FlushEntries 让 orb 把线程的会话文件读到末尾，返回库里的条目是否追平；没有 link 返回 ErrOrbNotReady，orbd 不认识返回 ErrOrbdOutdated。
+	FlushEntries(ctx context.Context, orbID, threadID string) (current bool, err error)
 	// BoxStopped 报告 orbID 是不是一台被闸门挡住的 box（M23：主人或时段停下了它）；不是 box 时为 false。
 	BoxStopped(ctx context.Context, orbID string) bool
 	// Pause 手动冻结（orbs.PauseFreeze）或停机（M37：热换完成后冻结被换下的旧 orb）。

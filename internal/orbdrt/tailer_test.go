@@ -2,6 +2,7 @@ package orbdrt
 
 import (
 	"fmt"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,4 +86,28 @@ func TestReadBatchCapsLinesPerBatch(t *testing.T) {
 	}
 	assert.Equal(t, total, lines, "所有行都被读出")
 	assert.Equal(t, total/limit, batches, "1000 行按每批 100 行分批")
+}
+
+// entries.flush 答追平时，会话文件里已有的行都已经在控制面了；这台机器上没有的线程没有文件在读，也算追平。
+func TestEntriesFlush(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	cp.ctlNow(t)
+	const thread = "T-flush"
+	dir := filepath.Join(rt.home, ".oryn", "threads", thread)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	rt.thread(thread, dir)
+	file := filepath.Join(dir, "2026-01-01_s.jsonl")
+	var want []string
+	for _, id := range []string{"aaaaaaaa", "bbbbbbbb", "cccccccc"} {
+		want = append(want, `{"type":"message","id":"`+id+`"}`)
+		require.NoError(t, os.WriteFile(file, []byte(strings.Join(want, "\n")+"\n"), 0o644))
+		var res apigen.LinkCtlEntriesFlushResult
+		require.NoError(t, cp.call(t, "entries.flush", apigen.LinkCtlEntriesFlushParams{ThreadID: thread}, &res))
+		assert.True(t, res.Current)
+		assert.Equal(t, want, cp.mainLines(thread))
+	}
+	var res apigen.LinkCtlEntriesFlushResult
+	require.NoError(t, cp.call(t, "entries.flush", apigen.LinkCtlEntriesFlushParams{ThreadID: "T-none"}, &res))
+	assert.True(t, res.Current)
 }

@@ -1178,8 +1178,9 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 	// swap-probe（M37）：认识 swap.probe（热换目标 orb 改绑前的会话续传探测）。
 	// workspace-archive-2：完整保存与恢复，本机 API 的 /workspace/*（wsfull.go）。只含工作区的旧特性 workspace-archive 不再声明：
 	// 旧控制面据此不回收这台 orb，而不是把新格式当旧格式用。
+	// entries-flush：认识 entries.flush（会话文件读到末尾再答）。
 	// linked-repos（M53）：认识 linked.apply 与 setup 参数里的 linkedRepos，本机 git 接口认 mount（linked.go）。
-	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", "linked-repos"}
+	features := []string{"fs", "git", "attachments", "services", "portal", "sync", "threads", "repo-update", "setup-defer-resume", "terminal", "metrics", "proc", "omphome-apply", "memory", "computer", "browser-relay", "fs-tar", "swap-probe", "workspace-archive-2", "linked-repos", "entries-flush"}
 	if r.box != nil {
 		features = append(features, "box") // M23：/box/*（app 运行时与 exec）
 	}
@@ -1200,7 +1201,7 @@ func (r *Runtime) hello() apigen.LinkCtlHelloParams {
 		features = append(features, "ssh") // M18：本机 SSH 网关端口，认识 setup.run / omphome.apply 的 ssh
 	}
 	if r.cfg.Coordinator {
-		features = []string{"coordinator", "omphome-apply", "library"}
+		features = []string{"coordinator", "omphome-apply", "library", "entries-flush"}
 	}
 	if r.cfg.Sandbox {
 		// M30：精简模式只有本机 API 的 /fs/* 与 /sandbox/*、指标，监督着 dockerd 时另有 docker。
@@ -1311,6 +1312,12 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 			return nil, err
 		}
 		return r.agentStop(p)
+	case string(apigen.MethodEntriesFlush):
+		p, err := decode[apigen.LinkCtlEntriesFlushParams](params)
+		if err != nil {
+			return nil, err
+		}
+		return r.entriesFlush(ctx, p.ThreadID), nil
 	case string(apigen.MethodOmpHomeApply):
 		p, err := decode[apigen.LinkCtlOmpHomeApplyParams](params)
 		if err != nil {

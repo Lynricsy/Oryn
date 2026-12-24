@@ -758,7 +758,36 @@ func (s *Service) onTurn(ctx context.Context, ev threads.TurnEvent) {
 	if threadID == "" {
 		threadID = deref(run.ThreadID)
 	}
+	if ev.Status == threads.TurnUnknown {
+		s.recoverRun(ctx, run, threadID)
+		return
+	}
 	s.settle(ctx, run, threadID, ev)
+}
+
+// recoverRun 接手一次没看到结局的运行（消息写给 agent 之后它退出了、流断过）：同控制面重启后恢复的运行一样，从会话记录里找结局，一直没有才
+// 记 outcome_unknown。调用方持有 loopMu。
+func (s *Service) recoverRun(ctx context.Context, run db.ScheduleRun, threadID string) {
+	s.mu.Lock()
+	if d := s.pending[run.ID]; d != nil {
+		if d.stop != nil {
+			d.stop()
+		}
+		delete(s.pending, run.ID)
+	}
+	delete(s.tagged, run.ID)
+	rr := s.recovered[run.ID]
+	if rr == nil {
+		rr = &recoveredRun{scheduleID: run.ScheduleID, threadID: threadID, match: runAnchor(run.ScheduledFor), since: run.StartedAt}
+		s.addOpenLocked(threadID, run.ID)
+		s.recovered[run.ID] = rr
+	}
+	s.mu.Unlock()
+	if run.Status == runPending {
+		s.markDelivered(ctx, run.ScheduleID, run.ID)
+		run.Status = runRunning
+	}
+	s.tryRecovered(ctx, run, rr)
 }
 
 // settle 按回合终态结束一次未结束的运行（契约 C1.5 的表）。
@@ -906,9 +935,20 @@ func (s *Service) onSettleTimeout(ctx context.Context, runID string) {
 	}
 }
 
-// settleLater 在 d 之后对恢复运行做一次 onSettleTimeout。
+// settleLater 在 d 之后对恢复运行做一次 onSettleTimeout；那时会话记录还没追平的，过一会儿再说：正在补同步时找不到不说明没有。
 func (s *Service) settleLater(rr *recoveredRun, runID string, d time.Duration) {
-	stop := s.cfg.AfterFunc(d, func() { s.enqueue(event{kind: evSettleTimeout, runID: runID}) })
+	stop := s.cfg.AfterFunc(d, func() {
+		if ok, err := s.th.EntriesCurrent(context.Background(), rr.threadID); err == nil && !ok {
+			s.mu.Lock()
+			waiting := s.recovered[runID] == rr
+			s.mu.Unlock()
+			if waiting {
+				s.settleLater(rr, runID, recoverRetryDelay)
+			}
+			return
+		}
+		s.enqueue(event{kind: evSettleTimeout, runID: runID})
+	})
 	s.mu.Lock()
 	rr.stop = stop
 	s.mu.Unlock()

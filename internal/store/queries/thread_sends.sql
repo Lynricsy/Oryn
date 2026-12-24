@@ -31,6 +31,10 @@ UPDATE thread_sends SET state = @state WHERE thread_id = @thread_id AND key = @k
 -- name: SettleThreadSend :execrows
 UPDATE thread_sends SET state = @state, frame = NULL, attachments = '[]' WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
 
+-- Neither known to have been read nor known not to have been.
+-- name: SettleThreadSendUnsure :exec
+UPDATE thread_sends SET state = 'returned', unsure = 1, frame = NULL, attachments = '[]' WHERE thread_id = @thread_id AND key = @key AND frame IS NOT NULL;
+
 -- A held message comes back from threads.startup_frames; it takes a new place in the order.
 -- name: ReopenThreadSend :execrows
 UPDATE thread_sends SET state = 'queued', frame = @frame, attachments = @attachments,
@@ -81,11 +85,12 @@ SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answe
 -- A thread report is kept until its registration is settled: the key is what keeps it from being delivered twice.
 -- name: PruneThreadSends :exec
 DELETE FROM thread_sends WHERE thread_sends.thread_id = @thread_id AND created_at < @before AND frame IS NULL AND state <> 'held'
-  AND key NOT IN (SELECT r.gen FROM thread_reports AS r WHERE r.report_to = @thread_id);
+  AND NOT EXISTS (SELECT 1 FROM thread_reports AS r WHERE r.report_to = thread_sends.thread_id
+    AND thread_sends.key IN (r.gen, r.gen || '_update', r.note_key));
 
 -- Not delivered last time: its sender delivers it again under the same key.
 -- name: DeleteReturnedThreadSend :execrows
-DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND state = 'returned';
+DELETE FROM thread_sends WHERE thread_id = @thread_id AND key = @key AND state = 'returned' AND unsure = 0;
 
 -- Accepted but not written to the agent yet.
 -- name: CountWaitingTaggedSends :one

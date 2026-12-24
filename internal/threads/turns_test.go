@@ -183,7 +183,7 @@ func TestTurnEndedLifecycle(t *testing.T) {
 		byTag[ev.Tag] = ev
 	}
 	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_exit", Status: TurnError, Error: "agent_exited"}, byTag["srn_exit"])
-	assert.Equal(t, TurnError, byTag["srn_pending"].Status, "未应答的命令以合成的失败应答结算")
+	assert.Equal(t, TurnUnknown, byTag["srn_pending"].Status, "写给它了、没有应答：不知道执行没有")
 	assert.Len(t, o.turnEvents(), 2)
 	_ = pending
 

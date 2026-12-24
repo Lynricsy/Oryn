@@ -96,16 +96,21 @@ func (s *Service) endTurn(threadID string, ev TurnEvent) {
 
 // failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的）及其附带标签，并清掉标签保证只结算一次。
 func (s *Service) failTagged(threadID string, p *pendingCmd, msg string) {
+	s.endTagged(threadID, p, TurnError, msg)
+}
+
+// endTagged 同 failTagged，终态由 status 给出：写给 agent 之后就没有了消息的是 TurnUnknown。
+func (s *Service) endTagged(threadID string, p *pendingCmd, status, msg string) {
 	if p == nil {
 		return
 	}
 	if p.tag != "" {
 		tag := p.tag
 		p.tag = ""
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+		s.endTurn(threadID, TurnEvent{Tag: tag, Status: status, Error: msg})
 	}
 	for _, tag := range p.extraTags {
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: TurnError, Error: msg})
+		s.endTurn(threadID, TurnEvent{Tag: tag, Status: status, Error: msg})
 	}
 	p.extraTags = nil
 }
@@ -115,7 +120,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 	switch p.cmdType {
 	case "prompt", "abort_and_prompt":
 		if !r.Success {
-			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
 			s.failTagged(t.id, p, env.ErrorText())
 			return
 		}
@@ -136,11 +141,13 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 		t.steers = append(t.steers, p.extraTags...)
 		p.tag, p.extraTags = "", nil
 	case "steer":
+		if !r.Success {
+			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
+		}
 		if p.tag == "" {
 			return
 		}
 		if !r.Success {
-			s.failTaggedInput(t.id, p.tag, p.taggedSha, env.ErrorText())
 			s.failTagged(t.id, p, env.ErrorText())
 			return
 		}

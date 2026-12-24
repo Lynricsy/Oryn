@@ -285,7 +285,7 @@ func TestStoppedByWithOtherReportFields(t *testing.T) {
 	send := func(dropped int64) string {
 		t.Helper()
 		sc := &reportScript{steps: []string{"ack"}}
-		e.c.autoDeliver = sc.deliver
+		e.c.autoDeliver = reads(e.c, sc.deliver)
 		if dropped > 0 {
 			e.c.reportDropped(e.ctx, chat.ID, dropped)
 		}
@@ -315,7 +315,7 @@ func TestStoppedByWithOtherReportFields(t *testing.T) {
 
 	d.leave(e, sp, target.ID)
 	sc := &reportScript{steps: []string{"ack"}}
-	e.c.autoDeliver = sc.deliver
+	e.c.autoDeliver = reads(e.c, sc.deliver)
 	require.NoError(t, e.st.Q.UpsertThreadReport(e.ctx, db.UpsertThreadReportParams{
 		ThreadID: target.ID, ReportTo: chat.ID, RequestedAt: e.c.nowMs(), Gen: "rep_out_0000"}))
 	e.c.TurnEnded(threads.TurnEvent{ThreadID: target.ID, Tag: "rep_out_0000", Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner}})

@@ -184,6 +184,7 @@
 		"working": "工作中",
 		"error": "出错",
 		"unknown": "结果未确认",
+		"report_unconfirmed": "回报未确认",
 		"idle": "空闲",
 		"agentCrashed": "上一轮异常结束"
 	},
