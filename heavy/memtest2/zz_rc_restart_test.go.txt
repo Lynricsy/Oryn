@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -554,17 +555,25 @@ func docCheck(t *testing.T, id string) string {
 
 // 主人自己配了后端（别的，或同样是 Hindsight）：升级前启动的必须标，崩溃后由 orbd 拉起仍标；升级后新启动的不标、不被停。
 func TestRCMark(t *testing.T) {
-	own := newFakeHindsight(t)
+	var ownHits atomic.Int64 // 主人自己的服务：不管带没带密钥都计数
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ownHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[],"results":[],"total":0}`))
+	}))
+	t.Cleanup(own.Close)
 	for _, c := range []struct{ name, conf, has string }{
 		{"自配Mnemopi", "memory:\n  backend: mnemopi\ntools:\n  commands: false\n", "local Mnemopi"},
-		{"自配Hindsight", "memory:\n  backend: hindsight\nhindsight:\n  apiUrl: " + own.srv.URL + "\n", rcHint},
+		{"自配Hindsight", "memory:\n  backend: hindsight\nhindsight:\n  apiUrl: " + own.URL + "\n", rcHint},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := rcRig(t, c.conf)
 			first, crashed := e.start("升级前一"), e.start("升级前二")
 			require.Contains(t, e.llm.body(), rcHint, "没碰到：升级前用的不是 Oryn 的记忆")
+			time.Sleep(3 * time.Second)
+			require.NotEmpty(t, e.hs.take(), "没碰到：升级前没有访问 Oryn 的记忆服务")
+			require.Zero(t, ownHits.Load(), "升级前就连了主人自己的服务")
 			memoryActive = false
-			own.take()
 			e.restart()
 			for _, v := range []threadView{first, crashed} {
 				e.until(30*time.Second, "旧 agent 没有标上", func() bool { return e.marked(v.ID) })
@@ -591,7 +600,7 @@ func TestRCMark(t *testing.T) {
 			}
 			assert.Contains(t, docCheck(t, fresh[0].ID), "没有带 Oryn 记忆")
 			assert.Contains(t, docCheck(t, "T-00000000-0000-7000-8000-000000000000"), "待验证")
-			t.Logf("主人自己的 Hindsight 收到 %d 个请求（不经 Oryn，本来就拦不住）", len(own.take()))
+			t.Logf("主人自己的 Hindsight 收到 %d 个请求（不经 Oryn，本来就拦不住）", ownHits.Load())
 
 			// 新的崩溃后拉起，仍不标
 			pid = ompOf(fresh[1].ID)

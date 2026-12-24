@@ -1,8 +1,7 @@
 {
   "ref": "3f96ac64c7670b142b4e687158617cb26a4270e3",
   "shards": [
-    {"name": "memtest-mark", "run": "bash $HEAVY/memtest2/run.sh mark", "rounds": 1, "minutes": 45},
-    {"name": "memtest-markold", "run": "bash $HEAVY/memtest2/run.sh old", "rounds": 1, "minutes": 45},
-    {"name": "memtest-ui", "run": "bash $HEAVY/memtest2/run.sh ui", "rounds": 1, "web": true, "minutes": 30}
+    {"name": "memtest-newmark", "run": "bash $HEAVY/memtest2/run.sh newmark", "rounds": 2, "minutes": 30},
+    {"name": "memtest-oldmark", "run": "bash $HEAVY/memtest2/run.sh oldmark", "rounds": 2, "minutes": 30}
   ]
 }

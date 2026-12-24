@@ -31,7 +31,7 @@ new)
 	c=0; go test -count=1 -v -timeout 20m -run '^TestRCRestart$' ./$S >"$O/mutant.log" 2>&1 || c=$?
 	((c != 0)) && grep -qa '升级后没有标上' "$O/mutant.log" && echo "== 反例（不标记）如期失败" || { echo "== 反例不成立"; bad=1; }
 	git checkout -q internal/threads/memory.go ;;
-old)
+old | oldmark)
 	D=/tmp/old034; mkdir -p $D; git archive v0.3.4 | tar x -C $D
 	(cd $D && mkdir -p internal/webui/dist && touch internal/webui/dist/index.html && go build -o orbd-old ./cmd/orbd && scripts/fetch-core.sh) || exit 1
 	$D/build/core/x64/omp --version
@@ -51,6 +51,7 @@ s=s.replace(a,'''	if p := os.Getenv("HEAVY_ORBD"); p != "" {
 '''+a); open(p,'w').write(s)
 P
 	restart_files
+	[[ $1 == oldmark ]] && { one mark-old pass '^TestRCMark$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old; echo "bad=$bad"; exit $bad; }
 	one mark-old pass '^TestRCMark$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one restart-old pass '^TestRCRestart$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
 	one background-old pass '^TestRCBackground$' ORYN_REAL_OMP=$D/build/core/x64/omp HEAVY_ORBD=$D/orbd-old
@@ -61,6 +62,8 @@ mark) # 只看误标的改动：TestRCMark 与原来三条，新旧环境
 	sed -i 's/ || t.bareStart || / || /' internal/threads/memory.go; git diff --quiet internal/threads/memory.go && { echo "反例没改到代码"; bad=1; }
 	go test -count=1 -v -timeout 10m -run '^TestRCMark$/自配Hindsight' ./$S >"$O/mutant.log" 2>&1; grep -qa '新启动的 agent 被标成需重启' "$O/mutant.log" && echo "== 反例（不看启动记录）如期失败" || { echo "== 反例不成立"; bad=1; }
 	git checkout -q internal/threads/memory.go ;;
+newmark)
+	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files; one mark pass '^TestRCMark$' A=1 ;;
 ui) # 只看页面
 	export ORYN_REAL_OMP=$PWD/build/core/x64/omp; restart_files; cp "$K/zz_rc_ui_test.go.txt" $S/zz_rc_ui_test.go; cp "$K/rc-ui.ts" web/scripts/
 	mkdir -p "$O/ui"; export RC_UI=$O/ui/manifest.json
