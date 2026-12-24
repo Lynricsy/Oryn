@@ -1,10 +1,16 @@
 {
-  "ref": "8da3d718f03a18cd9433d801c0bd1b28192cf7fd",
+  "ref": "e89b70b5cec1f22800b6e9c554ab41804329bdf9",
   "shards": [
     {
-      "name": "rest",
-      "run": "bash $HEAVY/order/run.sh rest",
-      "rounds": 3,
+      "name": "alone",
+      "run": "bash $HEAVY/order/run.sh gateway",
+      "rounds": 10,
+      "minutes": 60
+    },
+    {
+      "name": "suite",
+      "run": "bash $HEAVY/order/run.sh gateway-suite",
+      "rounds": 1,
       "minutes": 60
     }
   ]
