@@ -32,7 +32,7 @@ SELECT * FROM orbs WHERE state <> 'deleted' ORDER BY created_at, id;
 -- claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
 -- name: ClaimNextJobSerial :one
 UPDATE jobs SET state = 'claimed', attempt = attempt + 1, claim_gen = claim_gen + 1,
-    claimed_at = @claimed_at, lease_until = @lease_until
+    claimed_at = @claimed_at, lease_until = @lease_until, claim_key = @claim_key
 WHERE id = (
     SELECT j.id FROM jobs j
     WHERE j.provider_id = @provider_id AND j.state = 'queued'
@@ -41,4 +41,10 @@ WHERE id = (
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
     ORDER BY j.created_at, j.id LIMIT 1
 )
+RETURNING *;
+
+-- The claim whose response never reached the provider: the same request comes again and gets the same claim back.
+-- name: RepeatClaim :one
+UPDATE jobs SET lease_until = @lease_until
+WHERE provider_id = @provider_id AND state = 'claimed' AND claim_key = @claim_key
 RETURNING *;

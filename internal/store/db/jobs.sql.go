@@ -38,7 +38,7 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) error {
 }
 
 const findSnapshotJob = `-- name: FindSnapshotJob :one
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs
 WHERE orb_id = ?1 AND op = 'snapshot' AND json_extract(params, '$.snapshotId') = CAST(?2 AS TEXT)
 ORDER BY created_at DESC, id DESC LIMIT 1
 `
@@ -69,6 +69,7 @@ func (q *Queries) FindSnapshotJob(ctx context.Context, arg FindSnapshotJobParams
 		&i.CreatedAt,
 		&i.ClaimGen,
 		&i.Result,
+		&i.ClaimKey,
 	)
 	return i, err
 }
@@ -77,7 +78,7 @@ const finishJob = `-- name: FinishJob :one
 UPDATE jobs SET state = ?1, finished_at = ?2, output = ?3, error = ?4, lease_until = NULL,
     result = ?5
 WHERE id = ?6 AND state = 'claimed' AND claim_gen = ?7
-RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result
+RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key
 `
 
 type FinishJobParams struct {
@@ -119,12 +120,13 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, erro
 		&i.CreatedAt,
 		&i.ClaimGen,
 		&i.Result,
+		&i.ClaimKey,
 	)
 	return i, err
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs WHERE id = ?1
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs WHERE id = ?1
 `
 
 func (q *Queries) GetJob(ctx context.Context, id string) (Job, error) {
@@ -146,12 +148,13 @@ func (q *Queries) GetJob(ctx context.Context, id string) (Job, error) {
 		&i.CreatedAt,
 		&i.ClaimGen,
 		&i.Result,
+		&i.ClaimKey,
 	)
 	return i, err
 }
 
 const latestOrbJob = `-- name: LatestOrbJob :one
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs
 WHERE orb_id = ?1 AND op = ?2 AND created_at >= ?3
   AND (CAST(?4 AS TEXT) IS NULL OR json_extract(params, '$.mode') = CAST(?4 AS TEXT))
 ORDER BY created_at DESC, id DESC LIMIT 1
@@ -191,12 +194,13 @@ func (q *Queries) LatestOrbJob(ctx context.Context, arg LatestOrbJobParams) (Job
 		&i.CreatedAt,
 		&i.ClaimGen,
 		&i.Result,
+		&i.ClaimKey,
 	)
 	return i, err
 }
 
 const listExpiredClaimedJobs = `-- name: ListExpiredClaimedJobs :many
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs WHERE state = 'claimed' AND lease_until < ?1 ORDER BY created_at
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs WHERE state = 'claimed' AND lease_until < ?1 ORDER BY created_at
 `
 
 func (q *Queries) ListExpiredClaimedJobs(ctx context.Context, now *int64) ([]Job, error) {
@@ -224,6 +228,7 @@ func (q *Queries) ListExpiredClaimedJobs(ctx context.Context, now *int64) ([]Job
 			&i.CreatedAt,
 			&i.ClaimGen,
 			&i.Result,
+			&i.ClaimKey,
 		); err != nil {
 			return nil, err
 		}
@@ -239,7 +244,7 @@ func (q *Queries) ListExpiredClaimedJobs(ctx context.Context, now *int64) ([]Job
 }
 
 const listJobs = `-- name: ListJobs :many
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs
 WHERE (CAST(?1 AS TEXT) IS NULL OR state = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) IS NULL OR provider_id = CAST(?2 AS TEXT))
 ORDER BY created_at, id
@@ -275,6 +280,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 			&i.CreatedAt,
 			&i.ClaimGen,
 			&i.Result,
+			&i.ClaimKey,
 		); err != nil {
 			return nil, err
 		}
@@ -290,7 +296,7 @@ func (q *Queries) ListJobs(ctx context.Context, arg ListJobsParams) ([]Job, erro
 }
 
 const listJobsByOrb = `-- name: ListJobsByOrb :many
-SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result FROM jobs WHERE orb_id = ?1 ORDER BY created_at, id
+SELECT id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key FROM jobs WHERE orb_id = ?1 ORDER BY created_at, id
 `
 
 func (q *Queries) ListJobsByOrb(ctx context.Context, orbID *string) ([]Job, error) {
@@ -318,6 +324,7 @@ func (q *Queries) ListJobsByOrb(ctx context.Context, orbID *string) ([]Job, erro
 			&i.CreatedAt,
 			&i.ClaimGen,
 			&i.Result,
+			&i.ClaimKey,
 		); err != nil {
 			return nil, err
 		}

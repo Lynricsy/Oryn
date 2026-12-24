@@ -19508,7 +19508,10 @@ type ProviderCapabilities struct {
 
 // ProviderClaimRequest defines model for ProviderClaimRequest.
 type ProviderClaimRequest struct {
-	InstanceID string `json:"instanceId"`
+	// ClaimKey 这次认领的标识，拿到任务之前（含断线、超时后重来）不变。应答没有到达时，控制面据此把同一次认领再给一遍，
+	// 任务不会一直等到认领租约过期
+	ClaimKey   *string `json:"claimKey,omitempty"`
+	InstanceID string  `json:"instanceId"`
 
 	// WaitSeconds Example: 30
 	WaitSeconds int `json:"waitSeconds"`
