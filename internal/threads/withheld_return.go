@@ -34,6 +34,7 @@ type returned struct {
 	to      string
 	note    [2]string // 提示：中文、英文
 	settle  func(q *db.Queries) error
+	code    string // 提示带的 code，见 startReturnedNotice
 }
 
 // returnToComposer 把撤回的消息放回输入框，返回是否已经落盘。refs 是内联图片的来源；text 可以带附件块。
@@ -140,7 +141,7 @@ func (s *Service) putBack(ctx context.Context, threadID string, r returned) erro
 	if s.ownerLanguage(ctx) == apigen.En {
 		note = r.note[1]
 	}
-	s.warnOwner(threadID, note)
+	s.warnOwnerCode(threadID, note, r.code)
 	return nil
 }
 

@@ -223,7 +223,10 @@ var startModeOf = func() map[string]string {
 // 开场模式（Create 的 StartMode）：开启命令之后的命令先不排，等 Core 确认开启再排（见 queueStartGateLocked）。
 // 调用方持有 t.mu。
 func (s *Service) queueStartupLocked(t *thread, frames []json.RawMessage) {
-	s.trackFirstLocked(t, frames)
+	if frames = s.trackFirstLocked(t, frames); len(frames) == 0 {
+		s.clearStartupBatchLocked(t)
+		return
+	}
 	for i, f := range frames {
 		if typ, _, ok := frameHeader(f); ok && startModeOf[typ] != "" {
 			for _, g := range frames[:i] {
@@ -314,6 +317,12 @@ func (s *Service) queueStartGateLocked(t *thread, f json.RawMessage, rest []json
 func (s *Service) refuseStartLocked(t *thread, mode string, rest []json.RawMessage, reason string) {
 	slog.Warn("threads: 开场模式被拒绝，首条任务未发送", "thread", t.id, "mode", mode, "reason", reason)
 	s.clearStartupBatchLocked(t)
+	for _, r := range t.sends {
+		if r.key == firstSendKey { // 客户端按下面的提示把任务放回输入框
+			s.closeSendLocked(t, r, sendReturned)
+			break
+		}
+	}
 	defer func() { // 之后接着发的照常送
 		s.releaseFirstLocked(t)
 		t.first = nil

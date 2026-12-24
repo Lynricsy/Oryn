@@ -1678,9 +1678,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		frame = append([]byte(`{"streamingBehavior":"followUp",`), bytes.TrimLeft(frame, " \t\r\n")[1:]...)
 	}
 	if p := t.pending[h.ID]; p != nil && p.stop != nil {
+		if t.holdStopLocked(p, frame) {
+			return
+		}
 		err := s.checkStopLocked(t, p.stop)
 		if err == nil && !p.stop.force {
-			frame, err = withTurn(frame, p.stop.turn)
+			turn := p.stop.turn
+			if turn == t.turn.was {
+				turn = t.turn.id
+			}
+			frame, err = withTurn(frame, turn)
 		}
 		if err != nil {
 			delete(t.pending, h.ID)
@@ -1696,19 +1703,6 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
 	}
-	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
-		// 受理、投递之后又有打码：写进流的这一刻重新判定
-		checked, err := s.recheckLocked(t, h.Type, frame, p)
-		if err != nil {
-			delete(t.pending, h.ID)
-			if p.onSendFailure != nil {
-				p.onSendFailure(t, err.Error())
-			}
-			s.failCmdWith(t, p, err.Error(), err)
-			return
-		}
-		frame = checked
-	}
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
 		slog.Warn("threads: 首条消息没有写给 agent", "thread", t.id, "err", err)
 		p := t.pending[h.ID]
@@ -1718,6 +1712,20 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		}
 		s.failCmdWith(t, p, err.Error(), err)
 		return
+	}
+	if p := t.pending[h.ID]; attachmentCommands[h.Type] || p != nil && len(frameImageRefs(frame)) > 0 {
+		// 受理、投递之后又有打码：写进流的这一刻重新判定
+		checked, err := s.recheckLocked(t, h.Type, frame, p)
+		if err != nil {
+			delete(t.pending, h.ID)
+			s.unwriteFirstCmdLocked(t, p)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
+		frame = checked
 	}
 	if p := t.pending[h.ID]; abortCommands[h.Type] || p != nil && p.stops {
 		s.markStoppedLocked(t)
@@ -1733,6 +1741,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			slog.Warn("threads: 消息没有写给 agent", "thread", t.id, "err", err)
 			if p := t.pending[h.ID]; p != nil {
 				delete(t.pending, h.ID)
+				s.unwriteFirstCmdLocked(t, p)
 				if p.onSendFailure != nil {
 					p.onSendFailure(t, err.Error())
 				}
@@ -1759,9 +1768,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		if p := t.pending[h.ID]; p != nil {
 			delete(t.pending, h.ID)
 			s.dropSent(p)
-			if t.first != nil && t.first.p == p {
-				s.unwriteFirstLocked(t)
-			}
+			s.unwriteFirstCmdLocked(t, p)
 			if p.send != nil {
 				s.unwriteSendLocked(t, p.send)
 				s.refuseSendLocked(t, p.send, false)

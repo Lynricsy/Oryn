@@ -54,6 +54,18 @@ type activeTurn struct {
 	last string
 	// hasInput 为真表示已有输入开始执行（只用于控制面自己编的标识）：再来一条就是下一个回合。
 	hasInput bool
+	// was 是 Core 报出标识之前控制面给这个回合编的那个：带着它的停止说的就是这个回合。
+	was string
+}
+
+// turnGuess 是还没着落的自编标识：新进程的第一条写出时，还不知道它的 Core 发不发标识。Core 不发的，标识照用、停止要用户确认；发的，
+// 等那条输入开始执行时对上正文，才认定 Core 的回合就是它（activeTurn.was），对不上就当作换了回合。这期间带着它的停止先不写给 agent，
+// 有着落时再核对一次：写早了会不带标识地停掉别的，或让还在准备的那条无声作废。
+type turnGuess struct {
+	id, sha string
+	stops   [][]byte
+	// skipped 为真表示等着的时候 Core 报过排好的自动续跑，没有采用。
+	skipped bool
 }
 
 // stopBind 是一条停止绑定的回合；force 为真表示 Core 不核对、由用户确认过，到 until 为止有效。
@@ -126,7 +138,7 @@ func (s *Service) StopTicket(ctx context.Context, threadID, conn, turn string) (
 	if err := s.matchTurnLocked(t, turn); err != nil {
 		return "", 0, err
 	}
-	if t.turn.core {
+	if t.turn.core || t.turnGuess != nil {
 		return "", 0, errf("invalid", "this agent can check which turn to stop; send a normal stop")
 	}
 	id := rand.Text()
@@ -160,7 +172,7 @@ func (s *Service) admitStopLocked(ctx context.Context, t *thread, turn, ticket s
 	if err := s.matchTurnLocked(t, turn); err != nil {
 		return nil, err
 	}
-	if !t.turn.core {
+	if !t.turn.core && !t.guessedLocked(turn) {
 		return nil, errf(CodeStopUnverifiable, "nothing was stopped: this environment was created before the upgrade and cannot check which turn to stop; confirm to stop whatever is running now")
 	}
 	return b, nil
@@ -174,9 +186,12 @@ func errAgentUnreachable() error {
 	return errf(CodeAgentUnavailable, "the thread's agent cannot be reached right now; nothing was stopped")
 }
 
+// guessedLocked 报告 turn 是不是还没着落的自编标识。调用方持有 t.mu。
+func (t *thread) guessedLocked(turn string) bool { return t.turnGuess != nil && turn == t.turnGuess.id }
+
 // matchTurnLocked 核对 turn 仍是当前回合。调用方持有 t.mu。
 func (s *Service) matchTurnLocked(t *thread, turn string) error {
-	if t.turn.after != "" && turn == t.turn.after {
+	if t.turn.after != "" && turn == t.turn.after || t.turn.was != "" && turn == t.turn.was || t.guessedLocked(turn) {
 		return nil
 	}
 	switch t.turn.id {
@@ -306,6 +321,11 @@ func expireForcedLocked(t *thread, resend [][]byte) {
 func (s *Service) setTurnLocked(t *thread, next activeTurn) {
 	before := t.runningTurn()
 	t.turn = next
+	s.pushTurnLocked(t, before)
+}
+
+// pushTurnLocked 在当前回合与 before 不同时推给订阅的客户端。调用方持有 t.mu。
+func (s *Service) pushTurnLocked(t *thread, before *apigen.RunningTurn) {
 	after := t.runningTurn()
 	if before == nil && after == nil || before != nil && after != nil && sameTurn(*before, *after) {
 		return
@@ -322,16 +342,75 @@ func (t *thread) runningTurn() *apigen.RunningTurn {
 	if t.turn.id == "" {
 		return nil
 	}
-	turn := &apigen.RunningTurn{ID: t.turn.id, Text: t.turn.text, Verifiable: t.turn.core}
+	turn := &apigen.RunningTurn{ID: t.turn.id, Text: t.turn.text, Verifiable: t.turn.core || t.turnGuess != nil}
 	if t.turn.continues != "" {
 		turn.Continues = new(apigen.RunningTurnContinues(t.turn.continues))
 	}
 	return turn
 }
 
-// openTurnLocked 用控制面自己编的标识开始一个回合（旧 Core）。调用方持有 t.mu。
-func (s *Service) openTurnLocked(t *thread, text string) {
-	s.setTurnLocked(t, activeTurn{id: s.turnPrefix + strconv.FormatUint(s.nextTurn.Add(1), 10), text: text})
+// openTurnLocked 用控制面自己编的标识开始一个回合：Core 不发标识，或还不知道它发不发。sha 是开启它的命令的正文。调用方持有 t.mu。
+func (s *Service) openTurnLocked(t *thread, text, sha string) {
+	id := s.turnPrefix + strconv.FormatUint(s.nextTurn.Add(1), 10)
+	old := t.turnGuess
+	t.turnGuess = nil
+	if !t.turnKnown {
+		t.turnGuess = &turnGuess{id: id, sha: sha}
+	}
+	s.setTurnLocked(t, activeTurn{id: id, text: text})
+	s.releaseStopsLocked(t, old)
+}
+
+// knowTurnsLocked 记下 Core 发不发标识。不发的，自编的标识就是定下来的。调用方持有 t.mu。
+func (s *Service) knowTurnsLocked(t *thread, core bool) {
+	t.turnKnown, t.turnCore = true, core
+	if !core {
+		s.dropGuessLocked(t)
+	}
+}
+
+// dropGuessLocked 放弃还没着落的自编标识，等着它的停止按现在的回合重新核对。调用方持有 t.mu。
+func (s *Service) dropGuessLocked(t *thread) {
+	old := t.turnGuess
+	if old == nil {
+		return
+	}
+	before := t.runningTurn()
+	t.turnGuess = nil
+	s.pushTurnLocked(t, before) // 能不能核对变了
+	s.releaseStopsLocked(t, old)
+}
+
+// placeGuessLocked 在一条输入开始执行之后（它的 message_end：Core 换回合的帧在此之前已经到了）判定自编的标识：正文是开启它的那条的，
+// Core 现在的回合就是它。调用方持有 t.mu。
+func (s *Service) placeGuessLocked(t *thread, line []byte) {
+	if t.turnGuess == nil || !t.turn.core || t.turn.continues != "" {
+		return
+	}
+	if slices.Contains(userTextShas(line), t.turnGuess.sha) {
+		t.turn.was = t.turnGuess.id
+	}
+	s.dropGuessLocked(t)
+}
+
+// holdStopLocked 暂存一条要停的回合还没着落的停止，返回真表示先不写给 agent。调用方持有 t.mu。
+func (t *thread) holdStopLocked(p *pendingCmd, frame []byte) bool {
+	if p.stop.force || !t.guessedLocked(p.stop.turn) {
+		return false
+	}
+	t.turnGuess.stops = append(t.turnGuess.stops, frame)
+	return true
+}
+
+func (s *Service) releaseStopsLocked(t *thread, g *turnGuess) {
+	if g == nil {
+		return
+	}
+	for _, frame := range g.stops {
+		if _, id, _ := frameHeader(frame); t.pending[id] != nil {
+			s.dispatchLocked(t, frame)
+		}
+	}
 }
 
 // turnFrameLocked 按 agent 的帧推进当前回合；返回真表示这一帧只给控制面看。调用方持有 t.mu。
@@ -343,7 +422,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 			Next nextTurn `json:"next"`
 		}
 		_ = json.Unmarshal(line, &f)
-		t.turnCore = true
+		s.knowTurnsLocked(t, true)
 		t.turnFrames++
 		s.coreTurnLocked(t, derefStr(f.Turn), f.Next)
 		return true
@@ -356,7 +435,7 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		case t.turnCore: // 换不换回合由 Core 说了算
 			return false
 		case next.id == "" || in.starts && next.hasInput:
-			s.openTurnLocked(t, in.text)
+			s.openTurnLocked(t, in.text, "")
 		case next.text == "":
 			next.text = in.text
 			s.setTurnLocked(t, next)
@@ -364,17 +443,19 @@ func (s *Service) turnFrameLocked(t *thread, typ string, line []byte) bool {
 		t.turn.hasInput = t.turn.hasInput || in.starts
 	case "message_end":
 		// Core 换回合的 oryn_turn 紧跟在那条输入的 message_start 之后：到 message_end 才能把摘要记给新回合
-		if !t.turnCore || t.turn.id == "" || t.turn.text != "" {
+		if !t.turnCore || t.turn.id == "" || t.turn.text != "" && t.turnGuess == nil {
 			return false
 		}
 		if in, ok := parseTurnInput(line); ok {
-			next := t.turn
-			next.text = in.text
-			s.setTurnLocked(t, next)
+			if next := t.turn; next.text == "" {
+				next.text = in.text
+				s.setTurnLocked(t, next)
+			}
+			s.placeGuessLocked(t, line)
 		}
 	case "agent_start":
 		if !t.turnCore && t.turn.id == "" {
-			s.openTurnLocked(t, "")
+			s.openTurnLocked(t, "", "")
 		}
 	case "agent_end":
 		if !t.turnCore && !t.live.working {
@@ -392,6 +473,13 @@ func (s *Service) coreTurnLocked(t *thread, id string, next nextTurn) {
 	last := t.turn.last
 	if t.turn.id != "" {
 		last = t.turn.text
+	}
+	if id == "" && t.turnGuess != nil {
+		if !t.turn.core { // 写出的那条还没开始执行，这份状态比它早
+			t.turnGuess.skipped = t.turnGuess.skipped || next.ID != ""
+			return
+		}
+		defer s.dropGuessLocked(t) // Core 的回合结束了，那条也没有对上
 	}
 	switch {
 	case id == "" && next.ID != "":
@@ -422,8 +510,8 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 	if len(st.Turn) > 0 {
 		var id *string
 		_ = json.Unmarshal(st.Turn, &id)
-		t.turnCore = true
-		if id == nil && st.Next.ID == "" && !t.turn.core && !t.turn.hasInput {
+		s.knowTurnsLocked(t, true)
+		if id == nil && st.Next.ID == "" && !t.turn.core && !t.turn.hasInput && t.turnGuess == nil {
 			// 刚写出的那条还没开始执行，这份状态比它早：摘要留给随后的 oryn_turn
 			s.setTurnLocked(t, activeTurn{text: t.turn.text})
 			return
@@ -431,10 +519,10 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 		s.coreTurnLocked(t, derefStr(id), st.Next)
 		return
 	}
-	t.turnCore = false
+	s.knowTurnsLocked(t, false)
 	switch streaming := st.IsStreaming != nil && *st.IsStreaming; {
 	case streaming && t.turn.id == "":
-		s.openTurnLocked(t, "")
+		s.openTurnLocked(t, "", "")
 	case !streaming && !t.live.working:
 		s.setTurnLocked(t, activeTurn{})
 	}
@@ -444,15 +532,16 @@ func (s *Service) syncTurnLocked(t *thread, state json.RawMessage) {
 // 核对；进程结束（ended）时一并清空。调用方持有 t.mu。
 func (s *Service) loseTurnLocked(t *thread, ended bool) {
 	if ended {
-		t.turnCore = false
+		t.turnCore, t.turnKnown = false, false
 	}
 	if ended || !t.turn.core {
 		s.setTurnLocked(t, activeTurn{})
 	}
+	s.dropGuessLocked(t)
 }
 
 // beginTurnLocked 在开启回合的命令写给 agent 时记下它的摘要：准备阶段（agent_start 之前的压缩等）也看得到在跑哪一条。
-// Core 自己发标识时等它的 oryn_turn，旧 Core 这时就编一个。调用方持有 t.mu。
+// Core 自己发标识时等它的 oryn_turn，旧 Core 或还不知道时就编一个。调用方持有 t.mu。
 func (s *Service) beginTurnLocked(t *thread, frame []byte) {
 	if t.turn.id != "" && t.turn.continues == "" {
 		return
@@ -464,15 +553,21 @@ func (s *Service) beginTurnLocked(t *thread, frame []byte) {
 	if text := turnText(f.Message); t.turnCore {
 		t.turn.text = text
 	} else {
-		s.openTurnLocked(t, text)
+		s.openTurnLocked(t, text, textSha(strings.TrimSpace(f.Message)))
 	}
 }
 
 // abandonTurnLocked 处理没有引起执行的命令（失败、本地处理）：beginTurnLocked 记下的作废。Core 发了标识的由它收回。
 // 调用方持有 t.mu。
 func (s *Service) abandonTurnLocked(t *thread) {
-	if !t.turn.core {
-		s.setTurnLocked(t, activeTurn{})
+	if t.turn.core {
+		return
+	}
+	g := t.turnGuess
+	s.setTurnLocked(t, activeTurn{})
+	s.dropGuessLocked(t)
+	if g != nil && g.skipped {
+		s.refreshStateLocked(t)
 	}
 }
 
