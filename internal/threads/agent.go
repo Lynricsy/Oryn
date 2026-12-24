@@ -1491,6 +1491,8 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		s.hostURIRequestLocked(t, line)
 	case "host_uri_cancel":
 		cancelHostURILocked(t, line)
+	case "btw_record":
+		notifySideFiles(s.observer(), t.id)
 	case "session_info_update":
 		if title != "" {
 			if n, err := s.st.Q.SetThreadAutoTitle(ctx, db.SetThreadAutoTitleParams{Title: title, UpdatedAt: s.now(), ID: t.id}); err == nil && n > 0 {

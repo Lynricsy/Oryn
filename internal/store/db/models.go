@@ -1037,6 +1037,34 @@ type Job struct {
 	ClaimKey   string  `json:"claimKey"`
 }
 
+type KeptBlob struct {
+	ID     string `json:"id"`
+	Size   int64  `json:"size"`
+	Sealed []byte `json:"sealed"`
+}
+
+type KeptFile struct {
+	ThreadID  string `json:"threadId"`
+	Path      string `json:"path"`
+	Size      int64  `json:"size"`
+	MtimeMs   int64  `json:"mtimeMs"`
+	Sha256    string `json:"sha256"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+type KeptFilePart struct {
+	ThreadID string `json:"threadId"`
+	Path     string `json:"path"`
+	N        int64  `json:"n"`
+	BlobID   string `json:"blobId"`
+}
+
+type KeptPending struct {
+	ThreadID string `json:"threadId"`
+	Reason   string `json:"reason"`
+	Since    int64  `json:"since"`
+}
+
 type MainMessage struct {
 	ID            string  `json:"id"`
 	ThreadID      string  `json:"threadId"`

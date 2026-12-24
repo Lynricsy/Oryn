@@ -121,7 +121,7 @@ func buildAPIPolicy() map[string]opPolicy {
 	deny := func(reason string) opPolicy { return opPolicy{Deny: reason} }
 
 	// threads
-	set("threads", opRead, none, "listThreads", "getThread", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
+	set("threads", opRead, none, "listThreads", "getThread", "getThreadSessionFiles", "listThreadEntries", "listMainMessages", "listThreadAttachments", "listSubagentSteers", "getAttachmentLimits", "listThreadDrafts", "listSlashCommands", "listMentionableThreads",
 		"listNewThreadMentionableThreads")
 	// M51 resolveThreadRefs：POST 只因请求体是一批地址，不改任何数据（同 previewSchedule），按 read
 	set("threads", opRead, none, "resolveThreadRefs")
@@ -137,6 +137,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// orb 里改过的配置原文可能含用户手写、Oryn 认不出的密钥：只给主人看，助手与协调者读不到，也不能替主人关提示或删除
 	set("threads", opDeny, deny(denyHuman), "listThreadConfigCopies", "getThreadConfigCopy", "downloadThreadConfigCopy", "markThreadConfigCopiesSeen",
 		"deleteThreadConfigCopy")
+	// 会话附属文件的原文与旁问记录同样可能含密钥
+	set("threads", opDeny, deny(denyHuman), "readThreadSessionFile", "listThreadKeptBtw")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具
 	set("threads", opDeny, deny(denyExternal), "externalCreateThread", "externalGetThread", "listExternalThreadMessages", "postExternalThreadMessage")
 	set("threads", opDeny, deny(denyBinary("pass library file ids in create_thread's files, or use put_thread_file")), "uploadAttachment")

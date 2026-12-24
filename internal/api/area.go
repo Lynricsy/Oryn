@@ -4,6 +4,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/bots"
 	"github.com/Lynricsy/Oryn/internal/bots/importer"
 	"github.com/Lynricsy/Oryn/internal/cfgkeep"
+	"github.com/Lynricsy/Oryn/internal/keep"
 	"github.com/Lynricsy/Oryn/internal/portal"
 	"github.com/Lynricsy/Oryn/internal/providerlogin"
 	"github.com/Lynricsy/Oryn/internal/rooms"
@@ -17,6 +18,8 @@ type area struct {
 	Threads *ThreadsDeps
 	// ConfigCopies 是 orb 里改过的全局配置的留底（configcopies.go）；nil 时回 501。
 	ConfigCopies *cfgkeep.Service
+	// SessionFiles 是会话附属文件的留存（sessionfiles.go）；nil 时回 501。
+	SessionFiles *keep.Service
 	Attachments  *AttachmentsDeps
 	// PortalShares 为 nil（未配置 portal_domain）时分享接口回 409 portal_disabled。
 	PortalShares *PortalDeps

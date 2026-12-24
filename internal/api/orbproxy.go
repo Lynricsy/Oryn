@@ -418,12 +418,18 @@ func (s *Server) StatOrbFs(w http.ResponseWriter, r *http.Request, id apigen.Orb
 	if offlineFlag(params.Offline) && s.serveOfflineFs(w, r, id, apigen.Stat, params.Path) {
 		return
 	}
+	if s.serveKeptFs(w, r, id, params.Path, true) {
+		return
+	}
 	s.proxyOrb(w, r, id, "/fs/stat", orbProxyOpt{bg: bgFlag(params.Bg)})
 }
 
 // ReadOrbFile 实现 GET /api/v1/orbs/{id}/fs/file（支持 Range）。
 func (s *Server) ReadOrbFile(w http.ResponseWriter, r *http.Request, id apigen.OrbIDPath, params apigen.ReadOrbFileParams) {
 	if offlineFlag(params.Offline) && s.serveOfflineFs(w, r, id, apigen.Read, params.Path) {
+		return
+	}
+	if s.serveKeptFs(w, r, id, params.Path, false) {
 		return
 	}
 	s.proxyOrb(w, r, id, "/fs/file", orbProxyOpt{raw: true, filename: path.Base(params.Path)})

@@ -71,6 +71,7 @@ func (r *Runtime) localHandler() http.Handler {
 	r.deskRoutes(mux)
 	r.boxRoutes(mux)
 	r.wsArchiveRoutes(mux)
+	r.keepRoutes(mux)
 	if r.cfg.Sandbox {
 		r.sandboxRoutes(mux)
 	}

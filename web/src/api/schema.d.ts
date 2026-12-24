@@ -1924,6 +1924,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/session-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 会话附属文件的留存情况
+         * @description 对话里引用、但只写在 orb 磁盘上的文件：`local://` 文件、大输出全文、旁问记录、改动日志。每轮结束后控制面取一份加密保存，
+         *     只取变了的部分；orb 整个没了也能打开，换到新环境时放回原处。
+         */
+        get: operations["getThreadSessionFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/session-files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 读取留存的一份会话附属文件
+         * @description orb 不在时用。orb 还在记录里、只是机器不见了时，`GET orbs/{id}/fs/file` 与 `fs/stat` 带上 `thread` 也会改读留存的这一份。
+         *     内容是原文，可能含密钥。没有留存返回 404 `not_found`。
+         */
+        get: operations["readThreadSessionFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/session-files/btw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        /**
+         * 留存的旁问记录
+         * @description agent 不在、`get_btw_history` 用不了时读这一份。记录的格式与 `get_btw_history` 相同；没答完就断了的一轮是 `interrupted`。
+         */
+        get: operations["listThreadKeptBtw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/config-copies": {
         parameters: {
             query?: never;
@@ -20605,6 +20673,18 @@ export interface components {
              */
             force: boolean;
         };
+        OrbKeepFile: {
+            /** @description 相对线程会话目录 */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /** Format: int64 */
+            mtimeMs: number;
+        };
+        /** @description orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`） */
+        OrbKeepFileList: {
+            files: components["schemas"]["OrbKeepFile"][];
+        };
         OrbSyncBundle: {
             id: string;
             /** Format: int64 */
@@ -22334,6 +22414,26 @@ export interface components {
             reason: string;
             /** @description true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held` */
             inUse: boolean;
+        };
+        SessionFiles: {
+            /** @description 已经存好的文件数 */
+            files: number;
+            /**
+             * Format: int64
+             * @description 已经存好的原文字节数
+             */
+            bytes: number;
+            /**
+             * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+             * @enum {string}
+             */
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
+        };
+        KeptBtwHistory: {
+            records: {
+                [key: string]: unknown;
+            }[];
         };
         ConfigCopyList: {
             copies: components["schemas"]["ConfigCopy"][];
@@ -26406,6 +26506,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadRefsResolveResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getThreadSessionFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 留存情况 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFiles"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    readThreadSessionFile: {
+        parameters: {
+            query: {
+                /** @description 相对线程会话目录（`~/.oryn/threads/<线程 id>/`）的路径 */
+                path: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 文件内容，以附件返回 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listThreadKeptBtw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 旁问记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptBtwHistory"];
                 };
             };
             default: components["responses"]["Error"];

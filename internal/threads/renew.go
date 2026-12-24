@@ -195,7 +195,7 @@ func (s *Service) restoreAttachments(ctx context.Context, from, to string) error
 	return nil
 }
 
-// writeSessions 把各线程入库的会话文件写成 tar。
+// writeSessions 把各线程入库的会话文件与留存的附属文件写成 tar；附属文件保留修改时间，放回去之后不会被当成变过再存一遍。
 func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string) error {
 	tw := tar.NewWriter(w)
 	err := s.eachSession(ctx, tids, func(name string, size int64) (io.WriteCloser, error) {
@@ -204,8 +204,31 @@ func (s *Service) writeSessions(ctx context.Context, w io.Writer, tids []string)
 	if err != nil {
 		return err
 	}
+	if s.sessionFiles != nil {
+		for _, id := range tids {
+			err := s.sessionFiles.Each(ctx, id, func(p string, size int64, mtime time.Time, r io.Reader) error {
+				h := &tar.Header{Typeflag: tar.TypeReg, Name: path.Join(id, p), Mode: 0o644, Size: size, ModTime: mtime, PAXRecords: map[string]string{orbs.KeptFileRecord: "1"}}
+				if err := tw.WriteHeader(h); err != nil {
+					return err
+				}
+				_, err := io.Copy(tw, r)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
 	return tw.Close()
 }
+
+// SessionFiles 给出线程留存的附属文件：local://、大输出全文、旁问记录、改动日志（*keep.Service 实现）。path 相对会话目录。
+type SessionFiles interface {
+	Each(ctx context.Context, threadID string, fn func(path string, size int64, mtime time.Time, r io.Reader) error) error
+}
+
+// SetSessionFiles 注册附属文件的留存；在接受 link 之前调用一次。
+func (s *Service) SetSessionFiles(f SessionFiles) { s.sessionFiles = f }
 
 type nopCloser struct{ io.Writer }
 

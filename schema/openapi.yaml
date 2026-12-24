@@ -2351,6 +2351,61 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ThreadRefsResolveResult' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/session-files:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: getThreadSessionFiles
+      summary: 会话附属文件的留存情况
+      description: |
+        对话里引用、但只写在 orb 磁盘上的文件：`local://` 文件、大输出全文、旁问记录、改动日志。每轮结束后控制面取一份加密保存，
+        只取变了的部分；orb 整个没了也能打开，换到新环境时放回原处。
+      responses:
+        '200':
+          description: 留存情况
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionFiles' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/session-files/content:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: readThreadSessionFile
+      summary: 读取留存的一份会话附属文件
+      description: |
+        orb 不在时用。orb 还在记录里、只是机器不见了时，`GET orbs/{id}/fs/file` 与 `fs/stat` 带上 `thread` 也会改读留存的这一份。
+        内容是原文，可能含密钥。没有留存返回 404 `not_found`。
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: 相对线程会话目录（`~/.oryn/threads/<线程 id>/`）的路径
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+      responses:
+        '200':
+          description: 文件内容，以附件返回
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/session-files/btw:
+    parameters:
+      - { $ref: '#/components/parameters/ThreadIdPath' }
+    get:
+      tags: [threads]
+      operationId: listThreadKeptBtw
+      summary: 留存的旁问记录
+      description: agent 不在、`get_btw_history` 用不了时读这一份。记录的格式与 `get_btw_history` 相同；没答完就断了的一轮是 `interrupted`。
+      responses:
+        '200':
+          description: 旁问记录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeptBtwHistory' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/config-copies:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -26432,6 +26487,21 @@ components:
           type: boolean
           default: false
           description: 无共同提交时仍打包完整历史（浅克隆仍会 409 `sync_shallow`）
+    OrbKeepFile:
+      type: object
+      required: [path, size, mtimeMs]
+      properties:
+        path: { type: string, description: 相对线程会话目录 }
+        size: { type: integer, format: int64 }
+        mtimeMs: { type: integer, format: int64 }
+    OrbKeepFileList:
+      type: object
+      description: orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`）
+      required: [files]
+      properties:
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/OrbKeepFile' }
     OrbSyncBundle:
       type: object
       required: [id, size]
@@ -28610,6 +28680,25 @@ components:
         inUse:
           type: boolean
           description: true = orb 仍在用改过的那份；false = 为了让撤掉的服务与换掉的密钥立即生效，已换成 Oryn 里的版本，原文挪到 `~/.oryn/config-held`
+    SessionFiles:
+      type: object
+      required: [files, bytes]
+      properties:
+        files: { type: integer, description: 已经存好的文件数 }
+        bytes: { type: integer, format: int64, description: 已经存好的原文字节数 }
+        pending:
+          type: string
+          enum: [saving, unreachable, outdated, disk_full, failed]
+          description: |
+            最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+            `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+    KeptBtwHistory:
+      type: object
+      required: [records]
+      properties:
+        records:
+          type: array
+          items: { type: object, additionalProperties: true }
     ConfigCopyList:
       type: object
       required: [copies, unsaved]

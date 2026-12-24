@@ -136,6 +136,8 @@ type Service struct {
 	coord Coordinator
 	// attach 由 SetAttachments 在服务对外可用之前设置；nil = 不支持附件。
 	attach Attachments
+	// sessionFiles 是会话附属文件的留存（nil = 不写回）。
+	sessionFiles SessionFiles
 	// links 解析建线程时的关联仓库挂载（M53，SetLinks；nil = 新线程不挂关联仓库）。
 	links LinkResolver
 	// profiles 是浏览器 Profile 服务（M8；nil = 不支持）。

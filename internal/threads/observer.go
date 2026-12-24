@@ -172,6 +172,23 @@ func notifyTitle(o Observer, threadID string) {
 	}
 }
 
+// SideFilesObserver 是 Observer 的可选扩展：agent 在回合之外写了会话的附属文件（旁问记录）时调用，供 keep 留存。
+type SideFilesObserver interface {
+	SideFilesChanged(threadID string)
+}
+
+func (l observerList) SideFilesChanged(threadID string) {
+	for _, o := range l {
+		notifySideFiles(o, threadID)
+	}
+}
+
+func notifySideFiles(o Observer, threadID string) {
+	if so, ok := o.(SideFilesObserver); ok {
+		so.SideFilesChanged(threadID)
+	}
+}
+
 // AdvisorObserver 是 Observer 的可选扩展：AdvisorWait 的线程在本轮的 advisor 全部表态（或查询失败）时调用。
 // 与其它回调一样在持有线程锁时同步调用：实现方只可入队，不得回调 Service。
 type AdvisorObserver interface {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -101,6 +102,9 @@ func (s *Server) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id a
 		return
 	}
 	th, err := q.GetThread(ctx, id)
+	if err == nil && s.keptSpotlight(w, r, th, session+"/local/"+log) {
+		return
+	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && th.OrbID == nil) {
 		WriteError(w, 404, "not_found", "thread has no execution host")
 		return
@@ -135,4 +139,32 @@ func (s *Server) GetThreadSpotlight(w http.ResponseWriter, r *http.Request, id a
 		return
 	}
 	WriteJSON(w, http.StatusOK, result)
+}
+
+// maxSpotlightText 与 orbd 的 spotlight.read 相同。
+const maxSpotlightText = 4 << 20
+
+// keptSpotlight 在 orb 没有连着时读留存的那一份；没有留存时返回 false。
+func (s *Server) keptSpotlight(w http.ResponseWriter, r *http.Request, th db.Thread, path string) bool {
+	if s.SessionFiles == nil {
+		return false
+	}
+	if th.OrbID != nil && s.Orbs != nil {
+		if _, ok := s.Orbs.Service.Ctl(*th.OrbID); ok {
+			return false
+		}
+	}
+	_, body, err := s.SessionFiles.Open(r.Context(), th.ID, path)
+	if err != nil {
+		return false
+	}
+	defer body.Close()
+	b, err := io.ReadAll(io.LimitReader(body, maxSpotlightText+1))
+	if err != nil {
+		writeErr(w, r, err)
+		return true
+	}
+	cut := len(b) > maxSpotlightText
+	WriteJSON(w, http.StatusOK, apigen.SpotlightText{Text: strings.ToValidUTF8(string(b[:min(len(b), maxSpotlightText)]), "\uFFFD"), Truncated: cut})
+	return true
 }

@@ -1,0 +1,227 @@
+// Package keep 在控制面留存只存在于 orb 磁盘上、主人还要用的内容：会话附属文件（local://、大输出全文、旁问记录、改动日志）。
+// orb 随时可能整个没了，会话里却只写着这些文件的引用。
+//
+// 每轮结束后只取变了的部分；没有变化就什么也不写（orb 与控制面的数据库常在同一块盘上）。内容可能含密钥，一律加密落盘。
+package keep
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// DirName 是 data_dir 下存放较大密文的目录。
+const DirName = "kept"
+
+const (
+	blobPrefix = "kep"
+	// inlineMax 以内的内容放进数据库：这个大小以下，SQLite 存取比单独建文件快，也省掉每个文件一次建立与 fsync
+	// （https://sqlite.org/intern-v-extern-blob.html）。
+	inlineMax = 100 << 10
+	// orphanAge 之前的文件没有对应的行才算遗留：写文件先于提交事务。
+	orphanAge = time.Hour
+)
+
+// ErrNotFound 表示没有这份留存。
+var ErrNotFound = errors.New("keep: not found")
+
+// Sealer 以主密钥加解密（*secrets.Box 实现）。
+type Sealer interface {
+	Seal(name string, plain []byte) ([]byte, error)
+	Open(name string, sealed []byte) ([]byte, error)
+	SealStream(dst io.Writer, name string) (io.WriteCloser, error)
+	OpenStream(src io.Reader, name string) (io.Reader, error)
+}
+
+// blobs 存放加密的内容块。
+type blobs struct {
+	st  *store.Store
+	box Sealer
+	dir string
+}
+
+// blob 是写好、还没登记进库的一块：insert 与引用它的行同一事务。
+type blob struct {
+	id     string
+	size   int64
+	sealed []byte // nil = 在文件里
+}
+
+func aad(id string) string { return "kept/" + id }
+
+func (b *blobs) path(id string) string { return filepath.Join(b.dir, id) }
+
+// put 读完 r 并加密写好。没有随后提交的，由 drop 或 sweep 清掉。
+func (b *blobs) put(r io.Reader) (blob, error) {
+	out := blob{id: ids.New(blobPrefix)}
+	head := make([]byte, inlineMax+1)
+	n, err := io.ReadFull(r, head)
+	head = head[:n]
+	switch {
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		out.size = int64(n)
+		out.sealed, err = b.box.Seal(aad(out.id), head)
+		return out, err
+	case err != nil:
+		return blob{}, err
+	}
+	out.size, err = b.writeFile(out.id, io.MultiReader(bytes.NewReader(head), r))
+	return out, err
+}
+
+func (b *blobs) writeFile(id string, r io.Reader) (n int64, err error) {
+	if err := os.MkdirAll(b.dir, 0o700); err != nil {
+		return 0, err
+	}
+	tmp := b.path(id) + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	w, err := b.box.SealStream(f, aad(id))
+	if err != nil {
+		return 0, err
+	}
+	if n, err = io.Copy(w, r); err != nil {
+		return 0, err
+	}
+	if err := errors.Join(w.Close(), f.Sync(), f.Close()); err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmp, b.path(id)); err != nil {
+		return 0, err
+	}
+	return n, syncDir(b.dir)
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+func (bl blob) insert(ctx context.Context, q *db.Queries) error {
+	return q.InsertKeptBlob(ctx, db.InsertKeptBlobParams{ID: bl.id, Size: bl.size, Sealed: bl.sealed})
+}
+
+// drop 删掉没能登记的一块。
+func (b *blobs) drop(bl blob) {
+	if bl.id != "" && bl.sealed == nil {
+		_ = os.Remove(b.path(bl.id))
+	}
+}
+
+// open 返回解密后的内容；读到 io.EOF 才算完整。
+func (b *blobs) open(ctx context.Context, id string) (io.ReadCloser, error) {
+	row, err := b.st.Reader().GetKeptBlob(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if row.Sealed != nil {
+		plain, err := b.box.Open(aad(id), row.Sealed)
+		if err != nil {
+			return nil, err
+		}
+		return io.NopCloser(bytes.NewReader(plain)), nil
+	}
+	f, err := os.Open(b.path(id))
+	if err != nil {
+		return nil, err
+	}
+	r, err := b.box.OpenStream(f, aad(id))
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{r, f}, nil
+}
+
+// sweep 删掉没有登记的文件：写到一半、提交前中断的，以及行已经随线程删掉的。
+func (b *blobs) sweep(ctx context.Context, now time.Time) error {
+	ents, err := os.ReadDir(b.dir)
+	if errors.Is(err, os.ErrNotExist) || len(ents) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := b.st.Reader().ListKeptBlobFiles(ctx)
+	if err != nil {
+		return err
+	}
+	live := make(map[string]bool, len(rows))
+	for _, id := range rows {
+		live[id] = true
+	}
+	for _, e := range ents {
+		if live[e.Name()] {
+			continue
+		}
+		if st, err := e.Info(); err != nil || now.Sub(st.ModTime()) < orphanAge {
+			continue
+		}
+		if err := os.Remove(b.path(e.Name())); err != nil {
+			slog.Warn("keep: 删除没有登记的留存文件失败", "file", e.Name(), "err", err)
+		}
+	}
+	return nil
+}
+
+// partsReader 依次读出几块。
+type partsReader struct {
+	ctx   context.Context
+	b     *blobs
+	parts []string
+	cur   io.ReadCloser
+}
+
+func (p *partsReader) Read(buf []byte) (int, error) {
+	for {
+		if p.cur == nil {
+			if len(p.parts) == 0 {
+				return 0, io.EOF
+			}
+			c, err := p.b.open(p.ctx, p.parts[0])
+			if err != nil {
+				return 0, fmt.Errorf("open kept part: %w", err)
+			}
+			p.cur, p.parts = c, p.parts[1:]
+		}
+		n, err := p.cur.Read(buf)
+		if errors.Is(err, io.EOF) {
+			_ = p.cur.Close()
+			p.cur, err = nil, nil
+		}
+		if n > 0 || err != nil {
+			return n, err
+		}
+	}
+}
+
+func (p *partsReader) Close() error {
+	if p.cur == nil {
+		return nil
+	}
+	return p.cur.Close()
+}

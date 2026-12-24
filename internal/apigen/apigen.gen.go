@@ -6164,6 +6164,33 @@ func (e SecretMode) Valid() bool {
 	}
 }
 
+// Defines values for SessionFilesPending.
+const (
+	SessionFilesPendingDiskFull    SessionFilesPending = "disk_full"
+	SessionFilesPendingFailed      SessionFilesPending = "failed"
+	SessionFilesPendingOutdated    SessionFilesPending = "outdated"
+	SessionFilesPendingSaving      SessionFilesPending = "saving"
+	SessionFilesPendingUnreachable SessionFilesPending = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the SessionFilesPending enum.
+func (e SessionFilesPending) Valid() bool {
+	switch e {
+	case SessionFilesPendingDiskFull:
+		return true
+	case SessionFilesPendingFailed:
+		return true
+	case SessionFilesPendingOutdated:
+		return true
+	case SessionFilesPendingSaving:
+		return true
+	case SessionFilesPendingUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetupPhase.
 const (
 	SetupPhaseResume SetupPhase = "resume"
@@ -14152,6 +14179,11 @@ type JobSpawnSandbox struct {
 // JobState defines model for JobState.
 type JobState string
 
+// KeptBtwHistory defines model for KeptBtwHistory.
+type KeptBtwHistory struct {
+	Records []map[string]interface{} `json:"records"`
+}
+
 // LanguageCode 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 type LanguageCode string
 
@@ -17845,6 +17877,20 @@ type OrbGroupBy string
 //
 // Example: orb-01jcz8m3w4x5y6z7a8b9c0d1e2
 type OrbID = string
+
+// OrbKeepFile defines model for OrbKeepFile.
+type OrbKeepFile struct {
+	MtimeMs int64 `json:"mtimeMs"`
+
+	// Path 相对线程会话目录
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+// OrbKeepFileList orbd 本机 API `GET /keep/files` 的应答（特性 `session-files`）
+type OrbKeepFileList struct {
+	Files []OrbKeepFile `json:"files"`
+}
 
 // OrbKept defines model for OrbKept.
 type OrbKept struct {
@@ -22072,6 +22118,23 @@ type SelectionAction struct {
 type SelectionActions struct {
 	Actions []SelectionAction `json:"actions"`
 }
+
+// SessionFiles defines model for SessionFiles.
+type SessionFiles struct {
+	// Bytes 已经存好的原文字节数
+	Bytes int64 `json:"bytes"`
+
+	// Files 已经存好的文件数
+	Files int `json:"files"`
+
+	// Pending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+	// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+	Pending *SessionFilesPending `json:"pending,omitempty"`
+}
+
+// SessionFilesPending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
+// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+type SessionFilesPending string
 
 // SetupPhase defines model for SetupPhase.
 type SetupPhase string
@@ -26776,6 +26839,12 @@ type ListMainMessagesParams struct {
 type ListMentionableThreadsParams struct {
 	// Q 标题须包含的文字（不区分大小写）；省略或空 = 不过滤
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+}
+
+// ReadThreadSessionFileParams defines parameters for ReadThreadSessionFile.
+type ReadThreadSessionFileParams struct {
+	// Path 相对线程会话目录（`~/.oryn/threads/<线程 id>/`）的路径
+	Path string `form:"path" json:"path"`
 }
 
 // CloseSubagentSteerParams defines parameters for CloseSubagentSteer.
@@ -32774,6 +32843,15 @@ type ServerInterface interface {
 	// PutThreadSchedule 设置线程内定时（没有则新建，有则替换定义；隐含 `mode = thread`）
 	// (PUT /api/v1/threads/{id}/schedule)
 	PutThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// GetThreadSessionFiles 会话附属文件的留存情况
+	// (GET /api/v1/threads/{id}/session-files)
+	GetThreadSessionFiles(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ListThreadKeptBtw 留存的旁问记录
+	// (GET /api/v1/threads/{id}/session-files/btw)
+	ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// ReadThreadSessionFile 读取留存的一份会话附属文件
+	// (GET /api/v1/threads/{id}/session-files/content)
+	ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ReadThreadSessionFileParams)
 	// ListThreadShares 该线程未撤销的公开分享（按创建时间降序）
 	// (GET /api/v1/threads/{id}/shares)
 	ListThreadShares(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -36569,6 +36647,24 @@ func (_ Unimplemented) GetThreadSchedule(w http.ResponseWriter, r *http.Request,
 // PutThreadSchedule 设置线程内定时（没有则新建，有则替换定义；隐含 `mode = thread`）
 // (PUT /api/v1/threads/{id}/schedule)
 func (_ Unimplemented) PutThreadSchedule(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetThreadSessionFiles 会话附属文件的留存情况
+// (GET /api/v1/threads/{id}/session-files)
+func (_ Unimplemented) GetThreadSessionFiles(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListThreadKeptBtw 留存的旁问记录
+// (GET /api/v1/threads/{id}/session-files/btw)
+func (_ Unimplemented) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReadThreadSessionFile 读取留存的一份会话附属文件
+// (GET /api/v1/threads/{id}/session-files/content)
+func (_ Unimplemented) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id ThreadIDPath, params ReadThreadSessionFileParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -55249,6 +55345,100 @@ func (siw *ServerInterfaceWrapper) PutThreadSchedule(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// GetThreadSessionFiles operation middleware
+func (siw *ServerInterfaceWrapper) GetThreadSessionFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetThreadSessionFiles(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListThreadKeptBtw operation middleware
+func (siw *ServerInterfaceWrapper) ListThreadKeptBtw(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListThreadKeptBtw(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadThreadSessionFile operation middleware
+func (siw *ServerInterfaceWrapper) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadThreadSessionFileParams
+
+	// ------------- Required query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadThreadSessionFile(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListThreadShares operation middleware
 func (siw *ServerInterfaceWrapper) ListThreadShares(w http.ResponseWriter, r *http.Request) {
 
@@ -56446,6 +56636,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/refs/resolve", wrapper.ResolveThreadRefs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files", wrapper.GetThreadSessionFiles)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files/content", wrapper.ReadThreadSessionFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/threads/{id}/session-files/btw", wrapper.ListThreadKeptBtw)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/threads/{id}/config-copies", wrapper.ListThreadConfigCopies)
