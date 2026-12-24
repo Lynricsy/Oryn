@@ -2326,13 +2326,7 @@ export function ThreadDialogs({ threadId }: { threadId: string }): ReactNode {
 				<ExportDialog key={threadId} threadId={threadId} onClose={close} />
 			);
 		case "keptOrbFiles":
-			return (
-				<KeptOrbFilesDialog
-					threadId={threadId}
-					orbId={dialog.orbId}
-					onClose={close}
-				/>
-			);
+			return <KeptOrbFilesDialog orbId={dialog.orbId} onClose={close} />;
 		case "setupLog":
 			return (
 				<SetupLogDialog

@@ -38,7 +38,7 @@ function KeptOrb({ orb }: { orb: Orb }) {
 	return (
 		<section
 			data-testid="kept-orb"
-			className="mt-3.5 border-line border-t pt-3 text-sm"
+			className="mt-3.5 border-border border-t pt-3 text-sm"
 		>
 			<div className="flex flex-wrap items-baseline gap-x-2">
 				<span className="font-medium">{t("keptOrb.title")}</span>
@@ -96,21 +96,19 @@ function KeptOrb({ orb }: { orb: Orb }) {
 	);
 }
 
-/** 查看、下载旧环境里的文件。停着时用只读的停机预览，不启动它。 */
+/** 查看、下载旧环境里的文件（线程已不在它上面，请求不带线程）。停着时用只读的停机预览，不启动它。 */
 export function KeptOrbFilesDialog({
-	threadId,
 	orbId,
 	onClose,
 }: {
-	threadId: string;
 	orbId: string;
 	onClose: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const offline = useIndex((s) => s.orbs[orbId]?.state === "stopped");
 	const sources = useMemo(
-		() => [orbFileSource(orbId, threadId, { offline })],
-		[orbId, threadId, offline],
+		() => [orbFileSource(orbId, undefined, { offline })],
+		[orbId, offline],
 	);
 	return (
 		<Dialog
