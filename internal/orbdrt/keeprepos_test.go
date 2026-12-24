@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -951,23 +952,59 @@ func TestKeepRestoreStaysInside(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, code)
 		assert.NoFileExists(t, b.rt.keepJournalPath())
 	})
-	t.Run("引用目录是链接", func(t *testing.T) {
+	// git 自己会顺着 git 目录里的链接写：直接放回时拒绝，中断之后才换成链接的不续做，都不改链接那头
+	for _, name := range []string{"refs/heads", "refs", "logs", "index", "config", "."} {
+		for _, late := range []bool{false, true} {
+			t.Run(fmt.Sprintf("git 目录里的链接/%s/中断之后=%v", name, late), func(t *testing.T) {
+				b := newCodeEnv(t, origin)
+				if late {
+					testHookKeepRestore = func(string) error { return errors.New("killed") }
+					_, _ = b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+					testHookKeepRestore = nil
+					require.FileExists(t, b.rt.keepJournalPath(), "确实中断在半途")
+				}
+				elsewhere := filepath.Join(t.TempDir(), "moved")
+				at := filepath.Join(b.repo, ".git", filepath.FromSlash(name))
+				require.NoError(t, os.Rename(at, elsewhere))
+				require.NoError(t, os.Symlink(elsewhere, at))
+				before := snapshotDir(t, elsewhere)
+				if late {
+					require.NoError(t, b.rt.finishKeepRestore(t.Context(), true))
+					assert.NoFileExists(t, b.rt.keepJournalPath())
+				}
+				code, out := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+				assert.Equal(t, http.StatusConflict, code, string(out))
+				assert.Contains(t, string(out), "keep_path_blocked")
+				assert.Equal(t, before, snapshotDir(t, elsewhere))
+			})
+		}
+	}
+	t.Run("中断之后仓库换成链接", func(t *testing.T) {
 		b := newCodeEnv(t, origin)
 		testHookKeepRestore = func(string) error { return errors.New("killed") }
 		_, _ = b.restoreCode(&c, apigen.KeptRestoreModeAuto)
 		testHookKeepRestore = nil
 		require.FileExists(t, b.rt.keepJournalPath(), "确实中断在半途")
-		elsewhere := t.TempDir()
-		lock := filepath.Join(elsewhere, "main.lock")
-		writeFile(t, lock, "")
-		later := time.Now().Add(time.Second)
-		require.NoError(t, os.Chtimes(lock, later, later), "放回开始之后才有的锁")
-		heads := filepath.Join(b.repo, ".git", "refs", "heads")
-		require.NoError(t, os.Rename(filepath.Join(heads, "main"), filepath.Join(elsewhere, "main")))
-		require.NoError(t, os.Remove(heads))
-		require.NoError(t, os.Symlink(elsewhere, heads))
-		require.Error(t, b.rt.finishKeepRestore(t.Context(), true), "锁在外面，不删；git 拿不到锁，留着下次再做")
-		assert.FileExists(t, b.rt.keepJournalPath())
-		assert.FileExists(t, lock)
+		elsewhere := filepath.Join(t.TempDir(), "moved")
+		require.NoError(t, os.Rename(b.repo, elsewhere))
+		require.NoError(t, os.Symlink(elsewhere, b.repo))
+		before := snapshotDir(t, elsewhere)
+		require.NoError(t, b.rt.finishKeepRestore(t.Context(), true))
+		assert.Equal(t, before, snapshotDir(t, elsewhere))
 	})
+}
+
+// snapshotDir 是一个文件或目录下每个文件的内容。
+func snapshotDir(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		out[p] = string(b)
+		return err
+	}))
+	return out
 }

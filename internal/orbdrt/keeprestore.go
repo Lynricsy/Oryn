@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -186,6 +185,21 @@ func (r *Runtime) finishKeepRestore(ctx context.Context, boot bool) error {
 	if _, err := os.Lstat(filepath.Join(j.Top, ".git")); errors.Is(err, os.ErrNotExist) {
 		return os.Remove(file) // 仓库已经被删掉
 	}
+	home, err := filepath.EvalSymlinks(r.home)
+	if err != nil {
+		return fsError(err)
+	}
+	err = realDirs(home, j.Top)
+	if err == nil {
+		err = r.gitDirInside(ctx, j.Top)
+	}
+	var ae *apiError
+	if errors.As(err, &ae) && ae.code == "keep_path_blocked" { // 中断之后路径或 git 目录被换成了链接
+		r.log.Info("the repository was moved since putting back kept code was interrupted; left as it is", "repo", j.Top, "err", err)
+		return os.Remove(file)
+	} else if err != nil {
+		return err
+	}
 	p := &restorer{r: r, top: j.Top, id: j.ID, k: j.Repo, ref: keptRefs + j.ID + "/", resume: true, before: j.keepBefore}
 	if boot { // 之后的锁可能是 agent 正在用的
 		if err := p.dropLocks(ctx, st.ModTime()); err != nil {
@@ -270,21 +284,23 @@ func (r *Runtime) keepTarget(ctx context.Context, k apigen.OrbKeepRepo) (string,
 		return "", err
 	}
 	dir := filepath.Join(home, filepath.FromSlash(k.Path))
-	for d := dir; d != home; d = filepath.Dir(d) { // 路径上有链接时，放回会落到链接那头的目录里
-		if st, err := os.Lstat(d); err == nil && !st.IsDir() {
-			return "", errf(http.StatusConflict, "keep_path_blocked", "%s is not a directory here", d)
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return "", fsError(err)
-		}
+	if err := realDirs(home, dir); err != nil {
+		return "", err
 	}
 	isRepo := func() bool { _, err := os.Lstat(filepath.Join(dir, ".git")); return err == nil }
 	if isRepo() {
+		if err := r.gitDirInside(ctx, dir); err != nil {
+			return "", err
+		}
 		return dir, r.keepOrigin(ctx, dir, k)
 	}
 	if k.Submodule != nil && *k.Submodule {
 		loc, err := r.locateRepo(ctx, home, filepath.Dir(dir), "", "")
 		if err != nil || loc.top == "" {
 			return "", errf(http.StatusConflict, "keep_no_parent", "the repository that contains %s is not here", k.Path)
+		}
+		if err := r.gitDirInside(ctx, loc.top); err != nil {
+			return "", err
 		}
 		rel, err := filepath.Rel(loc.top, dir)
 		if err != nil {

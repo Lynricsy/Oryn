@@ -2627,7 +2627,7 @@
 	},
 	"errors": {
 		"agent_working": "An agent is working in this environment. Try again when it is done.",
-		"keep_path_blocked": "Not put back: the path of this repository is not a plain directory in the new environment (for example, it is a link). Move it away and try again.",
+		"keep_path_blocked": "Not put back: the path of this repository or its git directory contains a link in the new environment, so files outside it would be changed. Replace the link with a plain directory and try again.",
 		"keep_files_changed": "Not put back: files were being changed at the same time, and those changes were left alone. Try again later.",
 		"kept_content_missing": "This file was saved, but its content on the server is missing or damaged, so it can't be opened.",
 		"copy_unreadable": "This copy cannot be decrypted: the server's master key was lost or replaced.",
@@ -12379,7 +12379,7 @@
 			"collision": "It would overwrite untracked files in the new environment, so nothing was touched."
 		},
 		"fail": {
-			"keep_path_blocked": "Not put back: the path of this repository is not a plain directory in the new environment (for example, it is a link). Move it away and try again.",
+			"keep_path_blocked": "Not put back: the path of this repository or its git directory contains a link in the new environment, so files outside it would be changed. Replace the link with a plain directory and try again.",
 			"keep_files_changed": "Not put back: files were being changed at the same time, and those changes were left alone. Try again later.",
 			"keep_base_missing": "Can't be put back: commits it builds on are no longer available from the remote.",
 			"kept_content_missing": "Can't be put back: the saved content is missing on the Oryn server.",

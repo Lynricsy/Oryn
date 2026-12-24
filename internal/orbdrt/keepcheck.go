@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -17,6 +19,78 @@ import (
 )
 
 // 放回之前与续做之前的核对：凡是不能确定来自留存或放回之前的内容，都当成主人或 agent 的，不覆盖。
+
+// realDirs 确认 home 到 dir 的每一级（在的话）都是真目录：路径上有链接时，放回会落到链接那头。
+func realDirs(home, dir string) error {
+	rel, err := filepath.Rel(home, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return errf(http.StatusConflict, "keep_path_blocked", "%s is outside the home directory", dir)
+	}
+	for d := dir; d != home; d = filepath.Dir(d) {
+		if st, err := os.Lstat(d); err == nil && !st.IsDir() {
+			return errf(http.StatusConflict, "keep_path_blocked", "%s is not a directory here", d)
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return fsError(err)
+		}
+	}
+	return nil
+}
+
+// gitDirInside 确认 git 要改写的文件都在这个仓库自己的 git 目录里。git 会顺着其中的符号链接写：refs 是链接时，更新分支改的是
+// 链接那头的仓库。
+func (r *Runtime) gitDirInside(ctx context.Context, top string) error {
+	blocked := func(p string) error {
+		return errf(http.StatusConflict, "keep_path_blocked", "%s is a symbolic link", p)
+	}
+	isLink := func(p string) (bool, error) {
+		st, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fsError(err)
+		}
+		return st.Mode()&fs.ModeSymlink != 0, nil
+	}
+	if link, err := isLink(filepath.Join(top, ".git")); err != nil {
+		return err
+	} else if link {
+		return blocked(filepath.Join(top, ".git"))
+	}
+	out, _, err := r.gitOK(ctx, top, nil, 64<<10, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
+	slices.Sort(dirs)
+	for _, dir := range slices.Compact(dirs) {
+		for _, name := range []string{"index", "config", "packed-refs"} {
+			if link, err := isLink(filepath.Join(dir, name)); err != nil {
+				return err
+			} else if link {
+				return blocked(filepath.Join(dir, name))
+			}
+		}
+		for _, name := range []string{"refs", "logs"} {
+			err := filepath.WalkDir(filepath.Join(dir, name), func(p string, d fs.DirEntry, err error) error {
+				if errors.Is(err, fs.ErrNotExist) {
+					return nil
+				}
+				if err != nil {
+					return fsError(err)
+				}
+				if d.Type()&fs.ModeSymlink != 0 {
+					return blocked(p)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 func removedPaths(list []apigen.KeptChange) map[string]bool {
 	out := map[string]bool{}
