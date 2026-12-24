@@ -305,11 +305,26 @@ export const ENV_THREADS = {
 export const M39_IDS = {
 	reclaimSoon: "T-0193a1b2-0000-7000-8000-0000000039a1",
 	reclaimSoonOrb: "orb-01jd39m39000000000000soon",
+	blockedThread: "T-0193a1b2-0000-7000-8000-0000000039a4",
+	blockedOrb: "orb-01jd39m39000000000000kept",
 	saved: "T-0193a1b2-0000-7000-8000-0000000039a2",
 	restoreFailed: "T-0193a1b2-0000-7000-8000-0000000039a3",
 	savedArchive: "wsa_01JD39WSA00000000000000001",
 	failedArchive: "wsa_01JD39WSA00000000000000002",
 } as const;
+
+/** 闲置后没能释放的 orb：有读不了的文件与 Docker 数据。 */
+export const RECLAIM_BLOCKED = {
+	errorCode: "incomplete",
+	error: "/home/user/workspace/data/pg/PG_VERSION (unreadable) and 1 more",
+	at: NOW - 6 * HOUR,
+	issues: [
+		{ path: "/home/user/workspace/data/pg/PG_VERSION", reason: "unreadable" },
+		{ path: "/var/lib/docker", reason: "docker_data" },
+	],
+	issueCount: 2,
+	bytes: 3_650_722_202,
+} satisfies Schemas["OrbReclaimBlocked"];
 
 function setupRun(
 	orbId: string,
@@ -803,6 +818,12 @@ export const orbEnv: Record<string, Partial<Orb>> = {
 		stateChangedAt: NOW - 4 * 24 * HOUR,
 		reclaimAt: NOW + 2 * 24 * HOUR,
 		reclaimNoticeAt: NOW - 24 * HOUR,
+	},
+	[M39_IDS.blockedOrb]: {
+		state: "stopped",
+		stateChangedAt: NOW - 6 * HOUR,
+		reclaimAt: NOW - 24 * HOUR,
+		reclaimBlocked: RECLAIM_BLOCKED,
 	},
 };
 
@@ -1414,6 +1435,14 @@ export const threads: Thread[] = [
 		orbId: M39_IDS.reclaimSoonOrb,
 		lastMessageAt: NOW - 5 * 24 * HOUR,
 		updatedAt: NOW - 5 * 24 * HOUR,
+	}),
+	thread({
+		id: M39_IDS.blockedThread,
+		title: "🐘 PG: 整理导出脚本",
+		projectId: projects[0]?.id,
+		orbId: M39_IDS.blockedOrb,
+		lastMessageAt: NOW - 8 * 24 * HOUR,
+		updatedAt: NOW - 8 * 24 * HOUR,
 	}),
 	thread({
 		id: M39_IDS.saved,

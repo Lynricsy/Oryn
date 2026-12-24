@@ -9,6 +9,7 @@ import (
 	"log/slog"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -368,7 +369,8 @@ func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 		return swapFail(SwapFailExport, "this control plane has no workspace archive service")
 	}
 	if id := deref(op.ArchiveID); id != "" {
-		if a, err := s.wsa.Get(ctx, id); err == nil && a.State == archiveStateReady {
+		// 升级之前以旧格式导出的不算：重新保存
+		if a, err := s.wsa.Get(ctx, id); err == nil && a.State == archiveStateReady && fsarchive.Complete(a.Manifest) == nil {
 			return s.advanceSwap(ctx, op, SwapStageCreateOrb)
 		}
 	}
@@ -402,8 +404,11 @@ func (s *Service) swapExport(ctx context.Context, op db.SwapOp) error {
 			return errSwapStop
 		}
 		code := SwapFailExport
-		if row, gerr := s.wsa.Get(context.WithoutCancel(ctx), a.ID); gerr == nil && deref(row.ErrorCode) == SwapFailQuota {
-			code = SwapFailQuota
+		if row, gerr := s.wsa.Get(context.WithoutCancel(ctx), a.ID); gerr == nil {
+			switch c := deref(row.ErrorCode); c {
+			case SwapFailQuota, SwapFailIncomplete, SwapFailOrbdOutdated:
+				code = c
+			}
 		}
 		return swapFail(code, "exporting the workspace of orb %s failed: %w", from, err)
 	}
@@ -442,8 +447,15 @@ func (s *Service) waitExportSource(ctx context.Context, op db.SwapOp, from strin
 		switch o.State {
 		case orbStateReady, orbs.StateFrozen, orbs.StateConnecting:
 			if woke && o.State == orbs.StateConnecting {
-				if _, ok := s.orbs.Ctl(from); ok {
+				switch err := s.orbs.ReadyForArchive(ctx, from); {
+				case err == nil:
 					return nil
+				case ctx.Err() != nil:
+					return errSwapStop
+				case errors.Is(err, orbs.ErrOrbdOutdated):
+					return swapFail(SwapFailOrbdOutdated, "%w", err)
+				case !errors.Is(err, orbs.ErrOrbNotReady):
+					return swapFail(SwapFailExport, "%w", err)
 				}
 			} else if !stopped {
 				if err := s.orbs.StopForArchive(ctx, from); err != nil && !errors.Is(err, orbs.ErrInvalidState) {
@@ -563,12 +575,27 @@ func (s *Service) swapImport(ctx context.Context, op db.SwapOp) error {
 	if err := s.waitSwapTarget(ctx, op, to); err != nil {
 		return err
 	}
-	res, err := s.wsa.Import(ctx, deref(op.ArchiveID), to)
+	a, err := s.wsa.Get(ctx, deref(op.ArchiveID))
+	if err != nil {
+		return swapFail(SwapFailImport, "%w", err)
+	}
+	full := fsarchive.Complete(a.Manifest)
+	if full != nil && op.Kind == SwapKindTransfer {
+		// 来源还在，不能拿一份不完整的换掉它（控制面在更换途中升级）
+		return swapFail(SwapFailIncomplete, "%w", full)
+	}
+	res, err := s.wsa.Import(ctx, a.ID, to)
 	if err != nil {
 		if ctx.Err() != nil {
 			return errSwapStop
 		}
 		return swapFail(SwapFailImport, "importing the workspace into orb %s failed: %w", to, err)
+	}
+	if full != nil {
+		s.swapNotice(ctx, op.ID, "This workspace was saved by an older version, which kept only the main repository without its git-ignored files, linked repositories, sessions and ~/orb-backup/. Other repositories, git worktrees, .env files, the rest of the home directory and installed packages from the previous orb were not saved.")
+	}
+	if n := deref(res.Conflicts); n > 0 {
+		s.swapNotice(ctx, op.ID, fmt.Sprintf("%d system files from the previous orb also differ in this orb's image; the image's versions were kept and the previous ones are in ~/.oryn/restored-system/.", n))
 	}
 	if res.SetupInputsChanged {
 		from := "restored from its backup"
@@ -784,7 +811,11 @@ func savedWorkspace(a db.GetThreadArchiveRow) *apigen.ThreadWorkspace {
 	if a.State != archiveStateReady {
 		return nil
 	}
-	return &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
+	w := &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
+	if a.WorkspaceOnly != 0 {
+		w.WorkspaceOnly = new(true)
+	}
+	return w
 }
 
 func applyRestore(w *apigen.ThreadWorkspace, finishedAt *int64, stage string, code, detail *string) {

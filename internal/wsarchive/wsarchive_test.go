@@ -8,13 +8,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fsarchive"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbdrt"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -83,7 +87,7 @@ func startOrbd(t *testing.T, orbID, home string) *link.Session {
 	rt, err := orbdrt.New(orbdrt.Config{
 		URL: "http://control-plane.invalid", OrbID: orbID, Token: "oot_wsarchive_test", Home: home, AgentBin: "/bin/false",
 		EgressAddr: "127.0.0.1:0", SSHAddr: "127.0.0.1:0", BrowserProxyAddr: "127.0.0.1:0", Version: "test",
-		MetricsInterval: time.Hour,
+		MetricsInterval: time.Hour, HomeOnly: true,
 		Connect: func(context.Context) (*link.Session, error) {
 			if dialed {
 				return nil, orbdrt.ErrNoRedial
@@ -118,14 +122,15 @@ func startOrbd(t *testing.T, orbID, home string) *link.Session {
 	return sess
 }
 
-// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）；afterImport
-// 非 nil 时在导入成功之后调用（回收测试在验收沙箱里改坏恢复出的内容）。
+// fakeOrbs 实现 Orbs：请求经 link 的 fs 流发给真实 orbd。wrapExport 非 nil 时包住导出响应体（中断测试）；beforeImport
+// 返回的错误代替导入的结果；afterImport 非 nil 时在导入成功之后调用。
 type fakeOrbs struct {
-	mu          sync.Mutex
-	sess        map[string]*link.Session
-	wrapExport  func(io.ReadCloser) io.ReadCloser
-	afterImport func(orbID string)
-	exports     atomic.Int32
+	mu           sync.Mutex
+	sess         map[string]*link.Session
+	wrapExport   func(io.ReadCloser) io.ReadCloser
+	beforeImport func(orbID string) error
+	afterImport  func(orbID string)
+	exports      atomic.Int32
 }
 
 func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*http.Response, error) {
@@ -145,22 +150,17 @@ func (f *fakeOrbs) do(ctx context.Context, orbID string, req *http.Request) (*ht
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
+		if _, err := orbs.ReadReport(b); resp.StatusCode == http.StatusConflict && err != nil && bytes.Contains(b, []byte(`"issues"`)) {
+			return nil, err
+		}
 		return nil, &orbs.OrbdError{Status: resp.StatusCode, Code: "failed", Message: string(b)}
 	}
 	return resp, nil
 }
 
-func threadQuery(threads []string, entries bool) string {
-	q := url.Values{"thread": threads}
-	if entries {
-		q.Set("entries", "1")
-	}
-	return q.Encode()
-}
-
 func (f *fakeOrbs) WorkspaceExport(ctx context.Context, orbID string, threads []string) (*http.Response, error) {
 	f.exports.Add(1)
-	req, _ := http.NewRequest(http.MethodGet, "http://orbd/workspace/export?"+threadQuery(threads, false), nil)
+	req, _ := http.NewRequest(http.MethodGet, "http://orbd/workspace/export?"+url.Values{"thread": threads}.Encode(), nil)
 	resp, err := f.do(ctx, orbID, req)
 	if err == nil && f.wrapExport != nil {
 		resp.Body = f.wrapExport(resp.Body)
@@ -168,9 +168,30 @@ func (f *fakeOrbs) WorkspaceExport(ctx context.Context, orbID string, threads []
 	return resp, err
 }
 
-func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, body io.Reader) (apigen.WorkspaceImportResult, error) {
+func (f *fakeOrbs) WorkspaceUnchanged(ctx context.Context, orbID string) error {
+	req, _ := http.NewRequest(http.MethodPost, "http://orbd/workspace/export/check", nil)
+	resp, err := f.do(ctx, orbID, req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	_, err = orbs.ReadReport(b)
+	return err
+}
+
+func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, version int, body io.Reader) (apigen.WorkspaceImportResult, error) {
 	var res apigen.WorkspaceImportResult
-	req, _ := http.NewRequest(http.MethodPut, "http://orbd/workspace/import", body)
+	if f.beforeImport != nil {
+		if err := f.beforeImport(orbID); err != nil {
+			_, _ = io.Copy(io.Discard, body)
+			return res, err
+		}
+	}
+	req, _ := http.NewRequest(http.MethodPut, "http://orbd/workspace/import?version="+strconv.Itoa(version), body)
 	req.ContentLength = -1
 	resp, err := f.do(ctx, orbID, req)
 	if err != nil {
@@ -184,17 +205,6 @@ func (f *fakeOrbs) WorkspaceImport(ctx context.Context, orbID string, body io.Re
 		f.afterImport(orbID)
 	}
 	return res, nil
-}
-
-func (f *fakeOrbs) WorkspaceInspect(ctx context.Context, orbID string, threads []string, entries bool) (apigen.WorkspaceInspect, error) {
-	var ins apigen.WorkspaceInspect
-	req, _ := http.NewRequest(http.MethodGet, "http://orbd/workspace/inspect?"+threadQuery(threads, entries), nil)
-	resp, err := f.do(ctx, orbID, req)
-	if err != nil {
-		return ins, err
-	}
-	defer resp.Body.Close()
-	return ins, json.NewDecoder(resp.Body).Decode(&ins)
 }
 
 // ---- 夹具 ----
@@ -307,7 +317,7 @@ func (e *env) waitIdle(orbID string) { e.t.Helper(); e.waitIdleWithin(orbID, 10*
 func (e *env) waitIdleWithin(orbID string, d time.Duration) {
 	e.t.Helper()
 	require.Eventually(e.t, func() bool {
-		_, err := e.o.WorkspaceImport(context.Background(), orbID, strings.NewReader(""))
+		_, err := e.o.WorkspaceImport(context.Background(), orbID, 1, strings.NewReader(""))
 		var oe *orbs.OrbdError
 		return errors.As(err, &oe) && oe.Status != http.StatusConflict
 	}, d, 20*time.Millisecond)
@@ -336,6 +346,48 @@ func (e *env) plaintext(id string) []byte {
 	b, err := io.ReadAll(r)
 	require.NoError(e.t, err)
 	return b
+}
+
+// listing 是 orb 的 $HOME 的逐项清单：路径 → 类型、权限、修改时间、内容哈希或链接目标；不含归 orbd 管的部分。
+func (e *env) listing(orbID string) map[string]string {
+	e.t.Helper()
+	home := e.homes[orbID]
+	out := map[string]string{}
+	require.NoError(e.t, filepath.WalkDir(home, func(p string, d fs.DirEntry, err error) error {
+		require.NoError(e.t, err)
+		rel, _ := filepath.Rel(home, p)
+		switch {
+		case rel == "." || rel == ".oryn" || rel == ".cache" || rel == ".agents" || rel == ".agents/skills" || rel == ".themes" || rel == ".oryn/threads":
+			return nil // orbd 自己也往里写：只看其中的内容
+		case strings.HasPrefix(rel, ".oryn/") && !strings.HasPrefix(rel, ".oryn/threads/") && rel != ".oryn/desktop/profile" && !strings.HasPrefix(rel, ".oryn/desktop/profile/"),
+			strings.HasPrefix(rel, ".agents/skills/oryn-"), rel == ".cache/oryn", rel == ".themes/Oryn":
+			if d.IsDir() && rel != ".oryn/desktop" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		fi, err := os.Lstat(p)
+		require.NoError(e.t, err)
+		line := fmt.Sprintf("%v %d", fi.Mode(), fi.ModTime().UnixNano())
+		switch {
+		case fi.Mode()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			require.NoError(e.t, err)
+			line += " -> " + target
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			require.NoError(e.t, err)
+			// git 工作树互指的绝对路径随家目录改写（process 驱动每台 orb 的家目录不同）
+			sum := sha256.Sum256(bytes.ReplaceAll(b, []byte(home), []byte("$HOME")))
+			line += " " + hex.EncodeToString(sum[:])
+			if bytes.Contains(b, []byte(home)) {
+				line = strings.Replace(line, strconv.FormatInt(fi.ModTime().UnixNano(), 10), "rewritten", 1)
+			}
+		}
+		out[rel] = line
+		return nil
+	}))
+	return out
 }
 
 func (e *env) addThread(id, orbID string) {
@@ -391,13 +443,8 @@ func TestExportImportRoundTrip(t *testing.T) {
 
 	man, err := Manifest(a)
 	require.NoError(t, err)
-	assert.Equal(t, apigen.WorkspaceArchiveGit, man.Mode)
 	assert.Equal(t, []apigen.ThreadID{apigen.ThreadID(testThreads[0]), apigen.ThreadID(testThreads[1])}, man.Threads)
-	assert.Nil(t, man.Inspect.TreeEntries, "库里存 trailer 那份，逐项清单只在归档里")
-	assert.Equal(t, "ref:refs/heads/feature", man.Inspect.Head)
-	src, err := e.svc.Inspect(ctx, srcOrb, testThreads)
-	require.NoError(t, err)
-	assert.Equal(t, man.Inspect, src, "源端比对项与 manifest 相同")
+	assert.NoError(t, fsarchive.Complete(a.Manifest))
 	desk, err := Desktop(a)
 	require.NoError(t, err)
 	assert.Equal(t, DesktopState{}, desk, "没有桌面行 = 显式无 Profile")
@@ -410,24 +457,10 @@ func TestExportImportRoundTrip(t *testing.T) {
 	_, err = e.svc.Begin(ctx, "orb-none", PurposeTransfer)
 	assert.ErrorIs(t, err, ErrOrbGone)
 
-	// 导入到另一台 orb：两端比对一致
 	res, err := e.svc.Import(ctx, a.ID, dstOrb)
 	require.NoError(t, err)
 	assert.Positive(t, res.Files)
-	m, err := e.svc.Check(ctx, a.ID, dstOrb)
-	require.NoError(t, err)
-	assert.True(t, m.OK(), "mismatch: %s", m)
-	dstRepo := filepath.Join(e.homes[dstOrb], "workspace", "repo")
-	b, err := os.ReadFile(filepath.Join(dstRepo, "u.txt"))
-	require.NoError(t, err)
-	assert.Equal(t, marker+"\n", string(b))
-	assert.NoFileExists(t, filepath.Join(dstRepo, "node_modules", "x"), "被忽略的文件不在归档里")
-
-	// 同长度改写未跟踪文件：status 不变、tree 不同，报出首个差异路径
-	writeFile(t, filepath.Join(dstRepo, "u.txt"), strings.ToLower(marker)+"\n", 0o644)
-	m, err = e.svc.Check(ctx, a.ID, dstOrb)
-	require.NoError(t, err)
-	assert.Equal(t, "tree:u.txt", m.String())
+	assert.Equal(t, e.listing(srcOrb), e.listing(dstOrb))
 
 	// transfer：导出即 ready
 	require.NoError(t, e.svc.Release(ctx, a.ID))
@@ -438,14 +471,12 @@ func TestExportImportRoundTrip(t *testing.T) {
 	assert.Equal(t, []string{b2.ID + ".oss"}, e.dirFiles())
 }
 
-// 篡改一个密文字节 → 导入失败（ErrCorrupt），目标 orb 不变；记录的 sha256 不符同样失败。
+// 篡改一个密文字节 → 导入失败（ErrCorrupt）；末尾截断、记录的 sha256 不符同样失败。文件完好时重试成功。
 func TestExportImportTamper(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	a, err := e.svc.Export(ctx, srcOrb, testThreads, PurposeTransfer)
 	require.NoError(t, err)
-	sentinel := filepath.Join(e.homes[dstOrb], "workspace", "keep.txt")
-	writeFile(t, sentinel, "untouched\n", 0o644)
 
 	p := e.svc.Path(a.ID)
 	orig, err := os.ReadFile(p)
@@ -456,8 +487,6 @@ func TestExportImportTamper(t *testing.T) {
 	_, err = e.svc.Import(ctx, a.ID, dstOrb)
 	require.ErrorIs(t, err, ErrCorrupt)
 	e.waitIdle(dstOrb)
-	assert.FileExists(t, sentinel, "截断的导入不动目标")
-	assert.NoDirExists(t, filepath.Join(e.homes[dstOrb], "workspace", "repo"))
 
 	// 末尾截断
 	require.NoError(t, os.WriteFile(p, orig[:len(orig)-7], 0o600))
@@ -472,14 +501,13 @@ func TestExportImportTamper(t *testing.T) {
 	_, err = e.svc.Import(ctx, a.ID, dstOrb)
 	require.ErrorIs(t, err, ErrCorrupt)
 	e.waitIdle(dstOrb)
-	assert.NoDirExists(t, filepath.Join(e.homes[dstOrb], "workspace", "repo"))
 
 	// 换回正确的 sha256：导入成功
 	_, err = e.st.DB.ExecContext(ctx, `UPDATE workspace_archives SET content_sha256 = ? WHERE id = ?`, *a.ContentSha256, a.ID)
 	require.NoError(t, err)
 	_, err = e.svc.Import(ctx, a.ID, dstOrb)
 	require.NoError(t, err)
-	assert.DirExists(t, filepath.Join(e.homes[dstOrb], "workspace", "repo"))
+	assert.Equal(t, e.listing(srcOrb), e.listing(dstOrb))
 }
 
 // cancelBody 在读到第一块数据后取消 ctx，此后的读取返回 ctx 的错误（模拟导出中途调用方放弃）。
@@ -536,7 +564,7 @@ func TestExportImportInterrupted(t *testing.T) {
 	c, err := e.svc.Begin(context.Background(), dstOrb, PurposeTransfer)
 	require.NoError(t, err)
 	e.o.wrapExport = func(body io.ReadCloser) io.ReadCloser {
-		ok, err := e.svc.Fail(context.Background(), c.ID, "user_activity", "")
+		ok, err := e.svc.Fail(context.Background(), c.ID, "user_activity", errors.New("used"))
 		require.NoError(t, err)
 		require.True(t, ok)
 		return body
@@ -684,33 +712,4 @@ func TestExportImportRelease(t *testing.T) {
 	assert.ErrorIs(t, err, ErrState)
 	_, err = e.svc.Import(ctx, "wsa_missing", dstOrb)
 	assert.ErrorIs(t, err, ErrNotFound)
-}
-
-// 关联仓库（M53）：导入后两端一致；关联仓库里同长度改写未跟踪文件时报出 linked.<挂载名>.tree 与首个差异路径。
-func TestCheckLinkedTreePath(t *testing.T) {
-	e := newEnv(t)
-	ctx := context.Background()
-	src := e.homes[srcOrb]
-	core := filepath.Join(src, "workspace", "linked", "core")
-	require.NoError(t, os.MkdirAll(core, 0o755))
-	gitRun(t, core, "init", "-q")
-	writeFile(t, filepath.Join(core, "c.txt"), "core\n", 0o644)
-	gitRun(t, core, "add", ".")
-	gitRun(t, core, "commit", "-q", "-m", "core")
-	writeFile(t, filepath.Join(core, "x.txt"), "LINKED\n", 0o644)
-	writeFile(t, filepath.Join(src, ".oryn", "linked-repos.json"),
-		`[{"mount":"core","path":"`+core+`","projectId":"prj_core","name":"core","ok":true}]`, 0o644)
-
-	a, err := e.svc.Export(ctx, srcOrb, testThreads, PurposeTransfer)
-	require.NoError(t, err)
-	_, err = e.svc.Import(ctx, a.ID, dstOrb)
-	require.NoError(t, err)
-	m, err := e.svc.Check(ctx, a.ID, dstOrb)
-	require.NoError(t, err)
-	require.True(t, m.OK(), "mismatch: %s", m)
-
-	writeFile(t, filepath.Join(e.homes[dstOrb], "workspace", "linked", "core", "x.txt"), "linked\n", 0o644)
-	m, err = e.svc.Check(ctx, a.ID, dstOrb)
-	require.NoError(t, err)
-	assert.Equal(t, "linked.core.tree:x.txt", m.String())
 }

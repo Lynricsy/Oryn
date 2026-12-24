@@ -43,6 +43,57 @@ describe("停止针对哪一个回合", () => {
 		expect(stopTarget(v, T + 5_001)?.id).toBe("A");
 	});
 
+	it("上一条不到一秒就结束，仍算上一条；再换也不会落到没看清的新回合", () => {
+		const idle: [number, undefined][] = [[T, undefined]];
+		const direct = history(
+			...idle,
+			[T + 2_000, turn("A")],
+			[T + 2_500, turn("B")],
+		);
+		expect(stopTarget(direct, T + 2_600)?.id).toBe("A");
+		const gap = history(
+			...idle,
+			[T + 2_000, turn("A")],
+			[T + 2_030, undefined],
+			[T + 2_040, turn("B")],
+			[T + 2_500, undefined],
+			[T + 2_510, turn("C")],
+		);
+		expect(stopTarget(gap, T + 2_600)?.id).toBe("A");
+		expect(stopTarget(gap, T + 2_510 + TURN_GRACE_MS)?.id).toBe("C");
+	});
+
+	it("短回合之后空闲满一秒，下一条又是第一条，马上停得住", () => {
+		const v = history(
+			[T, undefined],
+			[T + 2_000, turn("A")],
+			[T + 2_100, undefined],
+			[T + 3_100, turn("B")],
+		);
+		expect(stopTarget(v, T + 3_110)?.id).toBe("B");
+	});
+
+	it("自动续跑的上一轮很短：下一轮刚开始时仍算上一轮", () => {
+		const v = history(
+			[T, undefined],
+			[T + 2_000, turn("A")],
+			[T + 2_300, { ...turn("n1"), continues: "loop" }],
+			[T + 2_900, turn("B")],
+		);
+		expect(stopTarget(v, T + 3_000)?.id).toBe("A");
+	});
+
+	it("断线期间换过来的回合不算空闲后的第一个：中间可能有没看到的", () => {
+		const idle = history([T, undefined]);
+		const v = trackTurn(idle, turn("B"), T + 5_000, true);
+		expect(stopTarget(v, T + 5_100)).toBeUndefined();
+		// 重连前后是同一个回合的照常一下就停
+		const a = trackTurn(idle, turn("A"), T + 5_000);
+		expect(
+			stopTarget(trackTurn(a, turn("A"), T + 5_200, true), T + 5_300)?.id,
+		).toBe("A");
+	});
+
 	it("刚打开时不替用户决定；同一回合的摘要补上来不算换回合", () => {
 		let v = history([T, turn("A")]);
 		expect(stopTarget(v, T + 10)).toBeUndefined();
@@ -205,6 +256,30 @@ describe("stopRun", () => {
 			expect(cmd.mock.calls.map((c) => c[1])).toEqual([
 				{ type: "abort", orynTurn: "B" },
 			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("上一条很快结束：没有停下一条，告诉用户之后马上再点就停它", async () => {
+		vi.useFakeTimers();
+		try {
+			const idle = trackTurn(UNKNOWN_TURN, undefined, Date.now());
+			vi.advanceTimersByTime(2_000);
+			const a = trackTurn(idle, turn("short"), Date.now());
+			vi.advanceTimersByTime(300);
+			const b = trackTurn(a, turn("next"), Date.now());
+			getThreadStore(TID).setState({ turn: b });
+			vi.advanceTimersByTime(30);
+			cmd.mockRejectedValueOnce(refuse("turn_changed"));
+			await stopRun(TID, { type: "abort" });
+			expect(toast()?.text).toContain("消息 next");
+			cmd.mockResolvedValue(undefined);
+			vi.advanceTimersByTime(600);
+			await stopRun(TID, { type: "abort" });
+			expect(
+				cmd.mock.calls.map((c) => (c[1] as { orynTurn?: string }).orynTurn),
+			).toEqual(["short", "next"]);
 		} finally {
 			vi.useRealTimers();
 		}

@@ -157,8 +157,8 @@ func newOrbSwapCmd(client func() (*apiClient, error)) *cobra.Command {
 		Use:   "swap <orb-id> --type <类型> [--provider <provider-id>]",
 		Short: "热换 orb：连同其上全部线程换成另一种类型（可换到另一个 provider）",
 		Long: "热换 orb：等全部线程当前回合结束（期间新消息暂持）→ 拍快照 → 以新类型建 orb → 验证会话 → 改绑线程。\n" +
-			"--provider 与来源不同时为跨 provider 热换：快照换成导出、导入工作区（仓库的整个 .git 与未被忽略的文件、线程会话、~/orb-backup/）；\n" +
-			"被 .gitignore 忽略的文件（依赖、构建产物）、~/workspace 之外的家目录文件、系统软件包与运行中的进程不随迁。\n" +
+			"--provider 与来源不同时为跨 provider 热换：快照换成整份保存再恢复（家目录与装过的系统软件，不含缓存与运行中的进程）；\n" +
+			"有内容保存不了时不切换，线程留在原 orb。\n" +
 			"受理后立即返回；进度用 `oryn orb show <orb-id>` 的 swap 字段查看。旧 orb 保留一段时间，可用 `oryn orb swap rollback <新 orb-id>` 回滚。",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

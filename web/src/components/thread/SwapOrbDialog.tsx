@@ -32,11 +32,8 @@ const IMPACT = [
 
 /** 跨 provider 热换只搬工作区归档里的内容（计划第 8 节），这些不随迁。 */
 const LOST = [
-	{ key: "ignored", icon: "eye" },
-	{ key: "home", icon: "folder" },
-	{ key: "packages", icon: "package" },
+	{ key: "caches", icon: "package" },
 	{ key: "services", icon: "restart" },
-	{ key: "recordings", icon: "videoCamera" },
 	{ key: "browser", icon: "globe" },
 ] as const satisfies readonly { key: string; icon: IconName }[];
 

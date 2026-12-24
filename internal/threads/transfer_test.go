@@ -152,6 +152,12 @@ func TestSwapTransferFailures(t *testing.T) {
 	}{
 		{"export", threads.SwapFailExport, func(w *wsEnv, _ string) { w.o.FailExport(errors.New("orbd crashed")) }},
 		{"quota", threads.SwapFailQuota, func(w *wsEnv, _ string) { w.limit.Store(1) }},
+		{"changed", threads.SwapFailIncomplete, func(w *wsEnv, _ string) {
+			w.o.FailUnchanged(&orbs.IncompleteError{Report: apigen.WorkspaceArchiveReport{Version: 2, IssueCount: 1,
+				Issues: []apigen.WorkspaceArchiveIssue{{Path: "/home/user/app.db", Reason: "changed"}}}})
+		}},
+		{"old format", threads.SwapFailIncomplete, func(w *wsEnv, _ string) { w.o.ExportVersion(1) }},
+		{"old orbd", threads.SwapFailOrbdOutdated, func(w *wsEnv, _ string) { w.o.FailReady(orbs.ErrOrbdOutdated) }},
 		{"create", threads.SwapFailCreate, func(w *wsEnv, _ string) { w.o.FailCreate(errors.New("no capacity")) }},
 		{"import", threads.SwapFailImport, func(w *wsEnv, _ string) { w.o.FailImport(errors.New("disk full")) }},
 		{"probe", threads.SwapFailProbe, func(w *wsEnv, a string) { w.o.FailSwapProbe(a, "session_mismatch") }},
@@ -172,7 +178,10 @@ func TestSwapTransferFailures(t *testing.T) {
 			if op.ToOrbID != nil {
 				assert.Contains(t, w.o.Deletes(), *op.ToOrbID, "目标 orb 被删")
 			}
-			if c.name == "export" || c.name == "quota" {
+			if c.name == "changed" {
+				assert.Contains(t, *op.Error, "/home/user/app.db", "说得出是哪个文件")
+			}
+			if c.name != "import" && c.name != "probe" {
 				assert.Empty(t, w.o.Imports())
 			}
 			w.archiveGone(op)
@@ -183,6 +192,9 @@ func TestSwapTransferFailures(t *testing.T) {
 				"来源重新唤醒，服务照常起来")
 			w.waitIdle(a) // 不进 error
 
+			w.o.FailUnchanged(nil)
+			w.o.ExportVersion(0)
+			w.o.FailReady(nil)
 			w.o.FailExport(nil)
 			w.o.FailImport(nil)
 			w.o.FailCreate(nil)
@@ -266,6 +278,27 @@ func TestSwapTransferRestartResumes(t *testing.T) {
 	assert.Equal(t, *done.ToOrbID, w.orbOf(a))
 	w.deliveredOnce(a, "held across the restart")
 	w.archiveGone(done)
+}
+
+// 控制面在更换途中升级：升级前导出的是旧格式，来源还在，不能拿这份不完整的换掉它。
+func TestSwapTransferAcrossUpgrade(t *testing.T) {
+	w := newWSEnv(t)
+	a := w.newThread("")
+	x := w.orbOf(a)
+	w.o.Hold(true)
+	v := w.transfer(x)
+	op := w.waitOp(v.ID, "target created", func(op db.SwapOp) bool { return op.ToOrbID != nil })
+	_, err := w.st.DB.ExecContext(w.ctx, `UPDATE workspace_archives SET manifest = json_set(CAST(manifest AS TEXT), '$.version', 1) WHERE id = ?`, *op.ArchiveID)
+	require.NoError(t, err)
+	w.restart()
+	w.o.Hold(false)
+	w.o.Release(*op.ToOrbID)
+	done := w.waitFinished(v.ID)
+	require.Equal(t, threads.SwapStageFailed, done.Stage)
+	assert.Equal(t, threads.SwapFailIncomplete, *done.ErrorCode)
+	assert.Equal(t, x, w.orbOf(a))
+	w.sourceKept(x)
+	assert.Empty(t, w.o.Imports())
 }
 
 // 受理：未知 / 停用的 provider 与它没有的类型回 invalid；同类型在另一个 provider 上合法；来源有进行中的回收归档时
