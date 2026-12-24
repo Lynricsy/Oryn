@@ -96,7 +96,7 @@ export function KeptCodeRow({ threadId }: { threadId: string }): ReactNode {
 	const own = data.repos.filter((r) => r.current && hasContent(r));
 	return (
 		<InfoRow
-			icon="gitCommit"
+			icon="commit"
 			title={t("keptCode.row")}
 			testId="kept-code-row"
 			expanded={expanded}
@@ -207,7 +207,7 @@ export function KeptCodeBanner({ threadId }: { threadId: string }): ReactNode {
 				className={`flex gap-2.5 px-3.5 py-2.5 text-sm first:rounded-t-[calc(var(--r-xl)-1px)] ${warn ? "bg-warn/8" : "bg-accent/6"}`}
 			>
 				<Icon
-					name={warn ? "alert" : "gitCommit"}
+					name={warn ? "alert" : "commit"}
 					size={16}
 					aria-hidden
 					className={`mt-0.5 shrink-0 ${warn ? "text-warn" : "text-accent"}`}
@@ -427,7 +427,9 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 						</>
 					)}
 					{restore.data?.state === "choose" && restore.data.patch && (
-						<DiffView block={{ kind: "diff", patch: restore.data.patch }} />
+						<DiffView
+							block={{ type: "diff", path: "", patch: restore.data.patch }}
+						/>
 					)}
 				</>
 			)}
@@ -475,7 +477,7 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 								disabled={busy}
 								onClick={() => restore.mutate("auto")}
 							>
-								{t(result ? "common.retry" : "keptCode.putBack")}
+								{t(result ? "keptCode.retry" : "keptCode.putBack")}
 							</Button>
 						)}
 					</>

@@ -19,6 +19,7 @@ function project(bound: boolean): Schemas["Project"] {
 		name: "webapp",
 		repoUrl: "https://github.com/oryn-demo/webapp",
 		shallowClone: false,
+		keepUnpushed: true,
 		createdAt: 1,
 		updatedAt: 1,
 		snapshots: false,

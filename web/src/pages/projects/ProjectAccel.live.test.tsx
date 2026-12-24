@@ -18,6 +18,7 @@ const PROJECT: Project = {
 	name: "live",
 	repoUrl: "https://github.com/x/live",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 1,
 	untrustedCredentials: [],

@@ -106,6 +106,7 @@ import {
 import { MockGate } from "./gate";
 import { MockGitHub } from "./github";
 import { intakeTargets } from "./intake";
+import { MockKeptCode } from "./kept-code";
 import { MockLibrary } from "./library";
 import { MockMcpOAuth } from "./mcp-oauth";
 import { MockMemory } from "./memory";
@@ -1001,6 +1002,7 @@ export class MockServer {
 	>();
 	/** setup / resume 运行记录（按 orb，新的在前）与日志。 */
 	readonly setupRuns = new Map<string, Schemas["OrbSetupRun"][]>();
+	private readonly keptCode = new MockKeptCode();
 	private readonly configCopies = new MockConfigCopies(MAIN_THREAD);
 	readonly setupLogs = new Map<string, string>(Object.entries(setupLogs));
 	/** 受管服务日志（服务名 → 文本）。 */
@@ -2163,6 +2165,8 @@ export class MockServer {
 			b.createdAt - a.createdAt;
 		if (m === "GET" && /^\/api\/v1\/threads\/[^/]+\/session-files$/.test(p))
 			return json(mockSessionFiles());
+		const keptCode = await this.keptCode.handle(m, p, body);
+		if (keptCode) return keptCode;
 		const configCopies = this.configCopies.handle(m, p, url);
 		if (configCopies) return configCopies;
 		const threadExport = /^threads\/([^/]+)\/export$/.exec(p);
@@ -2567,6 +2571,7 @@ export class MockServer {
 				...(typeof agentAutoResume === "boolean" ? { agentAutoResume } : {}),
 				id,
 				shallowClone: Boolean(b.shallowClone),
+				keepUnpushed: true,
 				snapshots: b.snapshots ?? true,
 				warmOrbs: b.warmOrbs ?? 0,
 				untrustedCredentials: [],

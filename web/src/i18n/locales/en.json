@@ -12401,6 +12401,7 @@
 		"usage_other": "{{count}} repositories saved, {{size}}",
 		"deleteAll": "Delete all",
 		"deleteAllConfirm": "Delete all code saved for this project?",
-		"deleteAllBody": "This includes code not yet put back into a new environment and can't be undone. Code inside environments is not affected."
+		"deleteAllBody": "This includes code not yet put back into a new environment and can't be undone. Code inside environments is not affected.",
+		"retry": "Retry"
 	}
 }

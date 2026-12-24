@@ -12401,6 +12401,7 @@
 		"usage_other": "现在存着 {{count}} 个仓库，共 {{size}}",
 		"deleteAll": "全部删除",
 		"deleteAllConfirm": "删除这个项目保存的全部代码？",
-		"deleteAllBody": "包括还没放回新环境的，删除后无法恢复。环境里的代码不受影响。"
+		"deleteAllBody": "包括还没放回新环境的，删除后无法恢复。环境里的代码不受影响。",
+		"retry": "重试"
 	}
 }

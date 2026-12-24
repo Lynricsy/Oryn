@@ -18,6 +18,7 @@ const PROJECT: Project = {
 	id: "prj_1",
 	name: "widgets",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [{ kind: "proxy_secret", name: "GONE" }],

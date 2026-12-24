@@ -13,6 +13,7 @@ const OLD: Project = {
 	id: "prj_old",
 	name: "legacy",
 	shallowClone: false,
+	keepUnpushed: true,
 	snapshots: true,
 	warmOrbs: 0,
 	untrustedCredentials: [],
