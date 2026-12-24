@@ -38,6 +38,13 @@ pre)
 	[ -n "${RV_TRIAL:-}" ] || settle failed | while IFS=$'\t' read -r _ at _; do IFS=/ read -r d k h <<<"$at"; presend "$d" "$k" "$h" 10 </dev/null; done
 	;;
 misc)
+	one() { # 套 设备 类型 情形 遍数
+		case $1 in
+		presend) presend "$2" "$3" "$4" "$5" ;;
+		block) "$B/ui_block.sh" "$5" "$2" "$3" 两台各遮一处 ;;
+		entry*) RV_SCOPE=读走 "$B/ui_entry.sh" "$5" "$2" "$3" 排队条 ;;
+		esac </dev/null
+	}
 	for d in 桌面 触屏; do for k in 普通线程 助手; do
 		pre $d $k 3 上传失败的留着; pre $d $k 3 没传完就刷新
 		printf 'block\t%s\t%s\nentry读走\t%s\t%s\n' "$d/$k/两台各遮一处" "${RV_TRIAL:-3}" "$d/$k/排队条" "${RV_TRIAL:-5}" >>"$WANT"
@@ -45,13 +52,11 @@ misc)
 	for _ in 1 2 3; do # 已有结论的遍会跳过；没有待补的就不再起
 		settle pending | cut -f1,2 | while IFS=$'\t' read -r s at; do
 			IFS=/ read -r d k h <<<"$at"
-			case $s in
-			presend) presend "$d" "$k" "$h" "${RV_TRIAL:-3}" ;;
-			block) "$B/ui_block.sh" "${RV_TRIAL:-3}" "$d" "$k" 两台各遮一处 ;;
-			entry*) RV_SCOPE=读走 "$B/ui_entry.sh" "${RV_TRIAL:-5}" "$d" "$k" 排队条 ;;
-			esac </dev/null
+			n=3; [[ $s == entry* ]] && n=5
+			one "$s" "$d" "$k" "$h" "${RV_TRIAL:-$n}"
 		done
 	done
+	[ -n "${RV_TRIAL:-}" ] || settle failed | while IFS=$'\t' read -r s at _; do IFS=/ read -r d k h <<<"$at"; one "$s" "$d" "$k" "$h" 10; done
 	;;
 env)
 	w() { printf 'go\t%s\t%s\n' "$1" "${RV_TRIAL:-$2}" >>"$WANT"; }
@@ -63,6 +68,10 @@ env)
 		RV_N=${RV_TRIAL:-3} "$B/stage_env.sh" '^TestRvEnvRepoRealOmp$/^(换环境|保存后恢复)$' R
 		RV_N=${RV_TRIAL:-3} "$B/stage_env.sh" '^(TestRvForkRedactInSourceRealOmp|TestRvProviderMaskRealOmp)$' M
 		[ -n "$(settle pending)" ] || break
+	done
+	[ -n "${RV_TRIAL:-}" ] || settle failed | while IFS=$'\t' read -r _ at _; do # 失败的格子补到 10 遍，原来的失败照样计入
+		t=${at%%/*}; re="^$t\$"; [ "$t" = "$at" ] || re="$re/^${at#*/}\$"
+		RV_N=10 RV_FORK_N=10 "$B/stage_env.sh" "$re" "F-${at//\//-}" </dev/null
 	done
 	echo "== threads 整包，带现场的 TestWithheldCopyFollowsDisk"
 	echo "{\"Replace\":{\"$W/internal/threads/withheld_env_test.go\":\"$B/resize383/withheld_env_test.go.txt\"}}" >/tmp/threads.json
