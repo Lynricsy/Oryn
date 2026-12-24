@@ -65,6 +65,27 @@ func (g *stopFixture) owner(frame string) {
 	g.last = messageOf(g.t, f)
 }
 
+// coreTurn 是 Core 报一次当前回合（空串 = 没有）。
+func (g *stopFixture) coreTurn(id string) {
+	if id == "" {
+		g.frame(`{"type":"oryn_turn","turn":null}`)
+		return
+	}
+	g.frame(`{"type":"oryn_turn","turn":%q}`, id)
+}
+
+// turn 是客户端看到的当前回合标识。
+func (g *stopFixture) turn() string {
+	g.th.mu.Lock()
+	defer g.th.mu.Unlock()
+	return g.th.turn.id
+}
+
+// abort 是中止当前回合的命令。
+func (g *stopFixture) abort() []byte {
+	return fmt.Appendf(nil, `{"type":"abort","orynTurn":%q}`, g.turn())
+}
+
 type stopResult struct {
 	stopped bool
 	err     error
@@ -228,11 +249,13 @@ func idOf(t *testing.T, frame string) string {
 // 终态写明谁中止的；同一段活动里有不同的中止者、或没有记录时来源不明。
 func TestTurnStopper(t *testing.T) {
 	stop := func(g *stopFixture, f func() error) {
-		require.NoError(g.t, f())
+		done := make(chan error, 1)
+		go func() { done <- f() }()
 		g.respond(g.th, recvFrame(g.t, g.a), true, `{}`)
+		require.NoError(g.t, <-done)
 	}
 	owner := func(g *stopFixture) {
-		stop(g, func() error { return g.s.Command(g.ctx, g.th.id, []byte(`{"type":"abort"}`), noReply) })
+		stop(g, func() error { return g.s.Command(g.ctx, g.th.id, g.abort(), noReply) })
 	}
 	system := func(g *stopFixture) { stop(g, func() error { return g.s.Abort(g.ctx, g.th.id) }) }
 	for name, tc := range map[string]struct {
@@ -242,7 +265,7 @@ func TestTurnStopper(t *testing.T) {
 	}{
 		"主人": {owner, TurnAborted, Stopper{Kind: StoppedByOwner}},
 		"系统": {system, TurnAborted, Stopper{Kind: StoppedBySystem}},
-		"助手": {func(g *stopFixture) { stop(g, func() error { return g.s.AbortByAssistant(g.ctx, g.th.id) }) }, TurnAborted, Stopper{Kind: StoppedByAssistant}},
+		"助手": {func(g *stopFixture) { stop(g, func() error { return byAssistant(g, g.turn()) }) }, TurnAborted, Stopper{Kind: StoppedByAssistant}},
 		"协调者": {func(g *stopFixture) {
 			res := g.stop()
 			g.respond(g.th, recvFrame(g.t, g.a), true, `{"result":{"details":{"outcome":"stopped"}}}`)
@@ -257,6 +280,7 @@ func TestTurnStopper(t *testing.T) {
 			obs := &recObserver{}
 			g.s.AddObserver(obs)
 			id := idOf(t, g.auto("a", "rep_1"))
+			g.coreTurn("A")
 			g.begin(1)
 			tc.do(g)
 			g.frame(`{"type":"agent_end","messages":[]}`)

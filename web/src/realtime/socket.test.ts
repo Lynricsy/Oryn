@@ -635,6 +635,50 @@ describe("RealtimeClient", () => {
 		expect(ws.cmds("get_state")).toHaveLength(before);
 	});
 
+	it("只在当前连接有效的命令（强制停止）断线即失败，重连后不补发；换票同样", async () => {
+		let ws = await connected(client);
+		const forced = client.cmd(
+			TID,
+			{ type: "abort", orynTurn: "a", orynForce: "tk" } as { type: "abort" },
+			undefined,
+			true,
+		);
+		const ticket = client.confirmStop(TID, "a");
+		const bound = client.cmd(TID, { type: "abort" });
+		void bound.catch(() => undefined);
+		const failed = Promise.allSettled([forced, ticket]);
+		ws.close();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(await failed).toMatchObject([
+			{ status: "rejected", reason: { code: "disconnected" } },
+			{ status: "rejected", reason: { code: "disconnected" } },
+		]);
+		await vi.waitFor(() => expect(FakeWS.instances.length).toBe(2));
+		ws = FakeWS.instances[1] as FakeWS;
+		ws.accept();
+		expect(ws.sent.filter((m) => m.type === "stop.confirm")).toEqual([]);
+		expect(ws.cmds("abort")).toHaveLength(1);
+		expect(ws.cmds("abort")[0]?.frame).toEqual({ type: "abort" });
+	});
+
+	it("命令的应答到达时，同一批里先到的回合变化已经落地", async () => {
+		const ws = await connected(client);
+		client.subscribe(TID);
+		ws.recv(snapshot());
+		const seen = client
+			.cmd(TID, { type: "abort" })
+			.catch(() => getThreadStore(TID).getState().turn.current?.id);
+		const turn = { id: "b", text: "B", verifiable: true };
+		ws.recv({ type: "agent.turn", threadId: TID, turn });
+		ws.recv({
+			type: "error",
+			id: ws.cmds("abort")[0]?.id,
+			code: "turn_changed",
+			message: "",
+		});
+		expect(await seen).toBe("b");
+	});
+
 	describe("断线期间完成的 btw：重连后向 Core 对账（WS1-02）", () => {
 		const rec = (status: string, p: Json = {}): Json => ({
 			id: "b1",

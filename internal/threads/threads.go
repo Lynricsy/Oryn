@@ -1520,8 +1520,10 @@ type Snapshot struct {
 
 // AgentSnapshot 对应规格 AgentLiveState（帧保持原始字节）。
 type AgentSnapshot struct {
-	Status  apigen.AgentStatus `json:"status"`
-	Working bool               `json:"working"`
+	Status apigen.AgentStatus `json:"status"`
+	// Turn 是当前回合，或排好即将自动开始的下一轮；没有时省略。
+	Turn    *apigen.RunningTurn `json:"turn,omitempty"`
+	Working bool                `json:"working"`
 	// Waiting 是受理了、还没写给 agent 的消息；没有时省略。
 	Waiting   []apigen.WaitingMessage `json:"waiting,omitempty"`
 	State     json.RawMessage         `json:"state,omitempty"`
@@ -1629,7 +1631,7 @@ func (s *Service) subscribe(ctx context.Context, id string, fn func(Snapshot, *t
 		state = nil
 	}
 	snap.Agent = AgentSnapshot{
-		Status: t.agentStatus, Waiting: t.waitingLocked(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
+		Status: t.agentStatus, Turn: t.runningTurn(), Waiting: t.waitingLocked(), Working: l.working, State: state, Queue: l.Queue, PlanProposal: l.PlanProposal,
 		ComposerPrediction: l.ComposerPrediction,
 		PendingUI:          nonNilFrames(l.PendingUI()), AnsweredUI: slices.Clone(t.answered), DisplayUI: nonNilFrames(l.DisplayUI()),
 		Subagents: nonNilFrames(l.Subagents()), Live: nonNilFrames(l.LiveFrames()),

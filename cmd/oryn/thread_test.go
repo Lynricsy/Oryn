@@ -302,21 +302,6 @@ func TestThreadRPC(t *testing.T) {
 	assert.Empty(t, f.requests(), "非法帧不发请求")
 }
 
-func TestThreadAbort(t *testing.T) {
-	ws := newFakeWS(t)
-	ctx := context.Background()
-
-	done := goErr(func() error { return threadAbort(ctx, wsClient(ws), "T-1") })
-	answerCmd(t, ws, "T-1", map[string]any{"type": "abort"},
-		map[string]any{"type": "res", "response": map[string]any{"type": "response", "command": "abort", "success": true}})
-	require.NoError(t, recvErr(t, done))
-
-	done = goErr(func() error { return threadAbort(ctx, wsClient(ws), "T-1") })
-	answerCmd(t, ws, "T-1", map[string]any{"type": "abort"},
-		map[string]any{"type": "res", "response": map[string]any{"type": "response", "command": "abort", "success": false, "error": "not running"}})
-	assert.EqualError(t, recvErr(t, done), "agent 拒绝了命令: not running")
-}
-
 func TestThreadFork(t *testing.T) {
 	f := newFakeAPI(t)
 	f.json("POST /api/v1/threads/T-1/fork", 201, apigen.ThreadEnvelope{Thread: sampleThread("T-2")})

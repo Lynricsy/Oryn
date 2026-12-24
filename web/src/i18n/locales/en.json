@@ -793,6 +793,27 @@
 			"title": "Pasted {{size}}"
 		}
 	},
+	"stopRun": {
+		"stopping": "Stopping…",
+		"untitled": "message without text",
+		"stopThis": "Stop this one",
+		"nowRunning": "{{reason}} Now running: “{{name}}”",
+		"nowContinuing": "{{reason}} About to continue automatically: “{{name}}”",
+		"continuationCancelled": "The last turn had already ended. The next automatic turn was cancelled.",
+		"continuesSoon": "Continuing automatically…",
+		"ended": "That turn already ended; nothing was stopped.",
+		"justLoaded": "Just connected; nothing was stopped.",
+		"nothingRunning": "Nothing is running right now.",
+		"loading": "Getting the latest state; nothing stopped yet…",
+		"unknown": "It is not known yet which turn is running, so nothing was stopped. Try again shortly.",
+		"unverifiableTitle": "This environment can't check which turn to stop right now",
+		"unverifiableBody": "Now running: “{{name}}”. At the exact moment one turn hands over to the next, this may still stop the next one. This thread runs in an environment created before the upgrade; new threads, and threads restored in a new environment after being reclaimed, stop normally.",
+		"stopAnyway": "Stop what is running anyway",
+		"expired": "The confirmation expired; nothing was stopped. Stop again.",
+		"unavailable": "The agent can't be reached right now; nothing was stopped. Try again later.",
+		"noAnswer": "Disconnected or no answer; it may or may not have stopped. Check the thread's current state.",
+		"failed": "Could not stop: {{reason}}"
+	},
 	"waiting": {
 		"title_one": "{{count}} message hasn't been sent yet and will still be sent",
 		"title_other": "{{count}} messages haven't been sent yet and will still be sent",
