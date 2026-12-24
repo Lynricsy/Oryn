@@ -12466,14 +12466,15 @@ type ConfigCopyContent struct {
 	// Masked 两边一共遮住了几处
 	Masked int `json:"masked"`
 
+	// Patch 从当时换成的版本到留底内容的统一 diff（只有 `@@` 分段，没有文件头），`+` 是 orb 里改过的一方；两边遮住之后没有区别时为空串，
+	// 没有换成的版本（文件被删除、是新文件或没有记录）时缺省
+	Patch *string `json:"patch,omitempty"`
+
 	// Text 留底内容；`unavailable` 非空时缺省
 	Text *string `json:"text,omitempty"`
 
 	// Unavailable 不能展示的原因：`binary`、`too_large`；仍可下载原文
 	Unavailable *string `json:"unavailable,omitempty"`
-
-	// Used 当时换成的版本；没有（文件被删除、是新文件或没有记录）时缺省
-	Used *string `json:"used,omitempty"`
 }
 
 // ConfigCopyKind `modified` = 改过控制面下发的文件；`created` = 控制面没有的新文件
@@ -23695,7 +23696,8 @@ type WorkspaceArchiveIssue struct {
 
 	// Reason `unreadable`（读不了）、`changed`（开始保存之后又有变化）、`unsupported_type`（设备节点等不能放进备份的类型）、
 	// `docker_data`（orb 里的 Docker 有镜像、容器或卷）、`no_baseline`（镜像里没有基线，分不清哪些系统文件是用户的）、
-	// `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）；客户端应容忍未知值
+	// `profile_unsaved`（绑定的浏览器 Profile 有没保存的改动）、
+	// `config_unsaved`（orb 里改过的 omp 配置没能留底）；客户端应容忍未知值
 	Reason string `json:"reason"`
 }
 

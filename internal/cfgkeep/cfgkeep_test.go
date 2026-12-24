@@ -111,7 +111,7 @@ func TestKeepOncePerContent(t *testing.T) {
 	assert.Equal(t, n, e.changed)
 	c, err := e.Content(t.Context(), thrA, a[0].ID)
 	require.NoError(t, err)
-	assert.Equal(t, "a: 4", *c.Used, "差异对着最近一次换成的版本")
+	assert.Equal(t, "@@ -1 +1 @@\n-a: 4\n+a: 2\n", *c.Patch, "差异对着最近一次换成的版本")
 
 	e.keep("orb-1", modified("config.yml", "a: 9", "a: 4"))
 	assert.Len(t, e.list(thrA).Copies, 2, "又改成别的内容：再留一份")
@@ -166,7 +166,9 @@ func TestSecretsNeverInPlaintext(t *testing.T) {
 	c, err := e.Content(t.Context(), thrA, ids["models.yml"])
 	require.NoError(t, err)
 	assert.Equal(t, strings.NewReplacer(known, "[REDACTED:model/a]", handwritten1, handwritten).Replace(content), *c.Text)
-	assert.Equal(t, strings.ReplaceAll(used, known, "[REDACTED:model/a]"), *c.Used)
+	assert.Contains(t, *c.Patch, "-    token: [REDACTED:model/a]\n")
+	assert.NotContains(t, *c.Patch, known)
+	assert.NotContains(t, *c.Patch, handwritten1)
 	assert.Equal(t, 3, c.Masked)
 
 	_, masked, err := e.File(t.Context(), thrA, ids["models.yml"], false)

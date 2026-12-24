@@ -30,6 +30,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/textdiff"
 )
 
 // 没能留底的原因（ConfigUnsaved.reason）；too_large 与 unreadable 由 orbd 给出。
@@ -378,8 +379,8 @@ func (s *Service) Content(ctx context.Context, threadID, id string) (apigen.Conf
 	text, n := m.mask(string(content))
 	out.Text, out.Masked = &text, n
 	if used != nil {
-		text, n := m.mask(string(used))
-		out.Used, out.Masked = &text, out.Masked+n
+		now, n := m.mask(string(used))
+		out.Patch, out.Masked = new(textdiff.Unified(now, text)), out.Masked+n
 	}
 	return out, nil
 }
