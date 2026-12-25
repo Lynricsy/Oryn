@@ -185,7 +185,6 @@ import {
 import { runnerBaseName } from "../lib/runner-path";
 import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
-	loopHasCondition,
 	parseSlash,
 	resolveSlash,
 	type SlashContext,
@@ -973,11 +972,6 @@ export function HomePage(): ReactNode {
 			// 目标、引导访谈和循环由 Core 自行提交首轮，不接收附件；访谈可以从空白开始。
 			if (started && TEXT_ONLY_START_MODES[started.mode] && att.hasFiles) {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
-				return false;
-			}
-			// Core 的 RPC 循环不执行 --while / --until：带条件的循环会一直跑，拦下
-			if (started?.mode === "loop" && loopHasCondition(text)) {
-				setError(t("slash.unavailable.loopCondition", { name: "loop" }));
 				return false;
 			}
 			if (att.uploading) {

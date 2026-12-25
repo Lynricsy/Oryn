@@ -17490,7 +17490,7 @@ export interface components {
              *     `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
              *     以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
              *     `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-             *     Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+             *     带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
              *     `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
              *     否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
              * @enum {string}

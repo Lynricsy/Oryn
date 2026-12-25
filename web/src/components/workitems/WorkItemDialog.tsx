@@ -12,6 +12,7 @@
  * Bot 写的标题、说明、评论与链接标题都是不可信文本：只按纯文本显示。
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { ApiError } from "../../api/client";
@@ -440,10 +441,13 @@ function FieldConflict({
 function ItemBody({
 	item,
 	onDirty,
+	actions,
 }: {
 	item: WorkItem;
 	/** 有没有没提交的编辑、说明或评论 */
 	onDirty: (dirty: boolean) => void;
+	/** 对话框标题行右侧的插槽：「编辑」放在关闭旁边 */
+	actions: HTMLElement | null;
 }): ReactNode {
 	const { t } = useTranslation();
 	const now = useNow();
@@ -622,23 +626,25 @@ function ItemBody({
 							{t("workItems.stale", { count: days })}
 						</span>
 					)}
-					<span className="min-w-0 flex-1" />
-					{!edit && (
-						<Button
-							size="sm"
-							icon="edit"
-							variant="ghost"
-							onClick={() =>
-								setEdit({
-									form: fieldsOf(item),
-									base: fieldsOf(item),
-									sent: {},
-								})
-							}
-						>
-							{t("common.edit")}
-						</Button>
-					)}
+					{!edit &&
+						actions &&
+						createPortal(
+							<Button
+								size="sm"
+								icon="edit"
+								variant="ghost"
+								onClick={() =>
+									setEdit({
+										form: fieldsOf(item),
+										base: fieldsOf(item),
+										sent: {},
+									})
+								}
+							>
+								{t("common.edit")}
+							</Button>,
+							actions,
+						)}
 				</div>
 				{item.status === "waiting" && item.waitNote && (
 					<p className="m-0 break-words text-muted text-sm">
@@ -937,8 +943,17 @@ export function WorkItemDialog({
 		: t("workItems.dialogTitle");
 	const [dirty, setDirty] = useState(false);
 	const { leave } = useDialogDraft(dirty, false, onClose, true);
+	const [actions, setActions] = useState<HTMLElement | null>(null);
 	return (
-		<Dialog open wide wrapTitle unsaved={dirty} onClose={leave} title={title}>
+		<Dialog
+			open
+			wide
+			wrapTitle
+			unsaved={dirty}
+			onClose={leave}
+			title={title}
+			actions={<span ref={setActions} className="-mt-0.5 flex shrink-0" />}
+		>
 			<QueryState
 				query={item}
 				skeleton={
@@ -949,7 +964,9 @@ export function WorkItemDialog({
 					</div>
 				}
 			>
-				{(data) => <ItemBody item={data} onDirty={setDirty} />}
+				{(data) => (
+					<ItemBody item={data} onDirty={setDirty} actions={actions} />
+				)}
 			</QueryState>
 		</Dialog>
 	);

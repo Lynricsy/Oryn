@@ -159,6 +159,7 @@ func TestTurnEndedOutcomes(t *testing.T) {
 
 	// 带标签的 steer：成功应答后等下一个终态 agent_end
 	f.frame(th, `{"type":"agent_start"}`)
+	runTool(f, th)
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "steer me", Tag: "rep_s", Steer: true})
 	assert.Contains(t, cmd, `"type":"steer"`)
 	f.respond(th, cmd, true, "")

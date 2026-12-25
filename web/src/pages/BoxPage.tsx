@@ -293,7 +293,8 @@ function BoxBody({
 					</QueryState>
 				</section>
 			</div>
-			<aside className="flex min-w-0 flex-col gap-6">
+			{/* 排在主栏下方时与上面的分组标题同一条左缘 */}
+			<aside className={`flex min-w-0 flex-col gap-6 ${wide ? "" : "px-2"}`}>
 				<LoadError query={usage} />
 				{usage.data && <BoxUsageChart usage={usage.data} />}
 				<section data-testid="box-about">
