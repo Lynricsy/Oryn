@@ -50,6 +50,27 @@ afterEach(() => {
 });
 
 describe("项目线程子页", () => {
+	it("归档线程没读到：不说「没有线程」，重试后列出", async () => {
+		indexStore.getState().setAll([], 1);
+		const ok = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", (req: Request) =>
+			down && new URL(req.url).pathname === "/api/v1/threads"
+				? Promise.resolve(
+						Response.json({ code: "internal", message: "x" }, { status: 500 }),
+					)
+				: ok(req),
+		);
+		mount(`/projects/${ORYN.id}/threads`);
+		// 本项目的与挂载了本项目的，两份各有一条
+		await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+		expect(screen.queryByText("这个项目还没有线程。")).toBeNull();
+		down = false;
+		for (const b of screen.getAllByRole("button", { name: "重试" }))
+			fireEvent.click(b);
+		await waitFor(() => expect(rows()).toEqual(["T3"]));
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
 	it("列出本项目的实时与归档线程，按状态筛选、搜索，筛空后清除", async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mount(`/projects/${ORYN.id}/threads`);

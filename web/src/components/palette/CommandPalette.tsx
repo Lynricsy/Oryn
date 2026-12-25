@@ -54,7 +54,8 @@ import { recentAt } from "../artifacts/artifacts-model";
 import { revealWhenReady } from "../transcript/reveal";
 import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
-import { describeError, Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
+import { Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette, paletteStore } from "./palette-state";
 
@@ -455,6 +456,10 @@ export function CommandPalette(): ReactNode {
 	const contentMore = contentPages !== undefined && content.hasNextPage;
 	// 当前关键词的内容搜索最终失败：内容组照样列出，用来显示错误（否则落到「没有匹配的结果」）
 	const contentFailed = debounced === q.trim() && content.isError;
+	// 有一份清单没读到：结果不完整，不能说「没有匹配的结果」
+	const listsFailed = [projects, spaces, artifacts].some(
+		(l) => l.error && !l.data,
+	);
 
 	const contentRows = useMemo<ItemRow[]>(
 		() =>
@@ -712,7 +717,14 @@ export function CommandPalette(): ReactNode {
 					{t("palette.back")}
 				</button>
 			)}
-			{groups.length === 0 && (
+			{listsFailed && (
+				<div className="flex flex-col gap-2 px-2.5 py-1.5">
+					{!projects.data && <LoadError query={projects} />}
+					{!spaces.data && <LoadError query={spaces} />}
+					{!artifacts.data && <LoadError query={artifacts} />}
+				</div>
+			)}
+			{groups.length === 0 && !listsFailed && (
 				<p className="px-2.5 py-6 text-center text-faint text-sm">
 					{t("palette.empty")}
 				</p>
@@ -734,11 +746,12 @@ export function CommandPalette(): ReactNode {
 						)}
 					</div>
 					{g.key === "content" && contentFailed && (
-						<p className="px-2.5 py-1.5 text-err text-xs">
-							{t("palette.searchFailed", {
-								error: describeError(content.error, t),
-							})}
-						</p>
+						<div className="px-2.5 py-1.5">
+							<LoadError
+								query={content}
+								onRetry={() => inputRef.current?.focus()}
+							/>
+						</div>
 					)}
 					{g.rows.map((row) => {
 						index++;

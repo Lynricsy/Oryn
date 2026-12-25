@@ -9,7 +9,8 @@ import {
 	useMemoryUsage,
 } from "../../../../api/memory-queries";
 import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
-import { Spinner, tabClass } from "../../../../components/ui/primitives";
+import { tabClass } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -64,11 +65,10 @@ export function UsageCard(): ReactNode {
 				</div>
 			}
 		>
+			<MemoryError step="loadUsage" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="loadUsage" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={5} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.usage.empty")}</EmptyPanel>
 			) : (
 				<GroupList>

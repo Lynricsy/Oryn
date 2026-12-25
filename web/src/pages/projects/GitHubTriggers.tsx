@@ -41,11 +41,11 @@ import {
 	IconButton,
 	Radio,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
@@ -411,8 +411,8 @@ function PresetBar({
 	const setGates = useSetProjectGates(projectId);
 	const [gates, setPresetGates] = useState<GitHubGates | null>(null);
 	const list = presets.data?.presets ?? [];
-	if (presets.isPending) return <Spinner size={12} />;
-	if (presets.isLoadingError) return <ErrorText error={presets.error} />;
+	if (presets.isPending) return <Skeleton variant="block" height={28} />;
+	if (presets.isLoadingError) return <LoadError query={presets} />;
 	if (list.length === 0) return null;
 	return (
 		<div className="flex flex-col gap-2" data-testid="trigger-presets">
@@ -486,6 +486,7 @@ export function TriggerDialog({
 	const set = <K extends keyof TriggerForm>(k: K, v: TriggerForm[K]) =>
 		setF((prev) => ({ ...prev, [k]: v }));
 	const agentMissing = f.event === "mention" && !status.data?.identities?.agent;
+	const statusFailed = f.event === "mention" && status.error !== null;
 	// 可交给的 Bot（只有主 Bot 时为 null，不显示选择）
 	const botOptions = useBotOptions(f.botId);
 	const valid = formValid(f);
@@ -568,7 +569,8 @@ export function TriggerDialog({
 						/>
 					</Field>
 				)}
-				{agentMissing && (
+				{statusFailed && <LoadError query={status} />}
+				{agentMissing && status.data && (
 					<Callout tone="warn" role="alert">
 						{t("github.triggers.agentMissing")}
 					</Callout>
@@ -792,8 +794,8 @@ export function GitHubTriggers({ project }: { project: Project }): ReactNode {
 					{t("github.triggers.new")}
 				</Button>
 			</div>
-			{triggers.isPending && <Spinner size={12} />}
-			<ErrorText error={triggers.error} />
+			{triggers.isPending && <Skeleton variant="rows" count={2} />}
+			<LoadError query={triggers} />
 			{triggers.isSuccess && list.length === 0 && (
 				<p className="text-faint text-xs">{t("github.triggers.empty")}</p>
 			)}

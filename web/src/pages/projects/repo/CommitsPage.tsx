@@ -15,8 +15,8 @@ import {
 	Button,
 	EmptyState,
 	ErrorText,
-	Spinner,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { useBreakpoint } from "../../../lib/viewport";
 import { ProjectGate, ProjectShell } from "../ProjectShell";
 import { CommitDetail } from "./CommitDetail";
@@ -79,16 +79,11 @@ function CommitList({
 	);
 	// 只有第一页都没取到才整块换成错误；加载更早的页失败时列表保留，错误显示在按钮下面
 	if (!q.data)
-		return q.isError ? (
-			<ErrorText error={q.error} />
-		) : (
-			<div className="flex justify-center p-6 text-muted">
-				<Spinner size={18} />
-			</div>
-		);
+		return q.isError ? <LoadError query={q} /> : <Skeleton count={8} />;
 	const commits = q.data.pages.flatMap((p) => p.commits);
 	return (
 		<Card className={className}>
+			{!q.isFetchNextPageError && <LoadError query={q} />}
 			{commits.length === 0 ? (
 				<p className="py-1 text-faint text-sm">
 					{t("projectRepo.commits.none")}

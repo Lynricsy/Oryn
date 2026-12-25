@@ -7,27 +7,31 @@ import { useTranslation } from "react-i18next";
 import {
 	type Box,
 	type BoxApp,
+	type BoxSecret,
 	useBoxSecrets,
 	useDeleteBoxSecret,
 	usePutBoxSecret,
 	useRestartBoxApp,
 	useUpdateBox,
 } from "../../api/box-queries";
+import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatRelative } from "../../lib/format";
+import { dismissToast, showToast } from "../../state/toasts";
 import { Badge } from "../ui/data";
 import {
 	Button,
 	Dialog,
+	describeError,
 	ErrorText,
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { validBoxName } from "./box-model";
 
 export function RenameBoxDialog({
@@ -201,7 +205,10 @@ export function SecretsDialog({
 	const [saved, setSaved] = useState(draft);
 	const { dirty, leave, settle } = useDialogDraft(draft, saved, onClose);
 	const nameOk = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name);
-	const add = () =>
+	const undoId = (n: string) => `box-secret:${box.id}:${app.name}:${n}`;
+	const add = () => {
+		// 同名重新写入后，先前那次删除不能再撤销（会盖掉新值）
+		dismissToast(undoId(name));
 		put.mutate(
 			{ box: box.id, app: app.name, name, value, secret: !plain },
 			{
@@ -217,7 +224,43 @@ export function SecretsDialog({
 				},
 			},
 		);
-	const secrets = list.data?.secrets ?? [];
+	};
+	/** 隐藏的值删掉就找不回来，先确认；明文的值还在页面上，直接删、留一个撤销 */
+	const remove = async (s: BoxSecret) => {
+		const at = { box: box.id, app: app.name, name: s.name };
+		if (s.secret) {
+			if (
+				await confirmAction({
+					title: t("boxes.secrets.deleteTitle", at),
+					body: t("boxes.secrets.deleteBody", at),
+					action: t("common.delete"),
+					danger: true,
+				})
+			)
+				del.mutate(at);
+			return;
+		}
+		// 对话框可能随手就关了：等结果、给撤销都不靠组件还在
+		try {
+			await del.mutateAsync(at);
+		} catch {
+			return; // 失败显示在对话框里
+		}
+		showToast({
+			id: undoId(s.name),
+			text: t("boxes.secrets.deleted", at),
+			action: {
+				label: t("boxes.secrets.undo"),
+				run: () =>
+					void put
+						.mutateAsync({ ...at, value: s.value ?? "", secret: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
+		});
+	};
+	const secrets = list.data?.secrets;
 	return (
 		<Dialog
 			open
@@ -241,11 +284,12 @@ export function SecretsDialog({
 			}
 		>
 			<div className="flex flex-col gap-4">
-				{list.isPending ? (
-					<Spinner />
-				) : secrets.length === 0 ? (
+				<LoadError query={list} />
+				{list.isPending && <Skeleton variant="rows" count={2} />}
+				{secrets?.length === 0 && (
 					<p className="text-faint text-sm">{t("boxes.secrets.empty")}</p>
-				) : (
+				)}
+				{secrets && secrets.length > 0 && (
 					<ul data-testid="box-secrets" className="flex flex-col">
 						{secrets.map((s) => (
 							<li
@@ -268,9 +312,7 @@ export function SecretsDialog({
 									box="sm"
 									label={t("boxes.secrets.remove", { name: s.name })}
 									pending={del.isPending}
-									onClick={() =>
-										del.mutate({ box: box.id, app: app.name, name: s.name })
-									}
+									onClick={() => void remove(s)}
 								/>
 							</li>
 						))}

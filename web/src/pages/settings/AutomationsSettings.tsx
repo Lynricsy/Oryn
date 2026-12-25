@@ -29,7 +29,8 @@ import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { editTarget, ScheduleRow } from "../../components/schedule/ScheduleRow";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -55,7 +56,7 @@ type Editing =
 function DialogById({ id, onClose }: { id: string; onClose: () => void }) {
 	const one = useSchedule(id);
 	if (one.isPending) return null;
-	if (!one.data) return <ErrorText error={one.error} />;
+	if (!one.data) return <LoadError query={one} />;
 	return (
 		<ScheduleDialog
 			scheduleId={id}
@@ -65,7 +66,7 @@ function DialogById({ id, onClose }: { id: string; onClose: () => void }) {
 	);
 }
 
-/** 一组定时：空时一句说明。外层 `data-testid` 给测试与验收脚本定位。 */
+/** 一组定时：空时一句说明，还没读到（`schedules` 为 undefined）时只有 `children`。外层 `data-testid` 给测试与验收脚本定位。 */
 function ScheduleGroup({
 	testId,
 	title,
@@ -79,7 +80,7 @@ function ScheduleGroup({
 	title: string;
 	meta?: ReactNode;
 	action?: ReactNode;
-	schedules: readonly Schedule[];
+	schedules: readonly Schedule[] | undefined;
 	onEdit: (s: Schedule) => void;
 	children?: ReactNode;
 }): ReactNode {
@@ -88,9 +89,10 @@ function ScheduleGroup({
 		<div data-testid={testId} className="contents">
 			<Group title={title} meta={meta} action={action}>
 				{children}
-				{schedules.length === 0 ? (
+				{schedules?.length === 0 && (
 					<p className="px-1.5 text-faint text-sm">{t("automation.none")}</p>
-				) : (
+				)}
+				{schedules && schedules.length > 0 && (
 					<GroupList>
 						{schedules.map((s) => (
 							<ScheduleRow
@@ -130,8 +132,8 @@ function Schedules(): ReactNode {
 	}, [deepLink, setParams]);
 	const close = () => setEditing(null);
 	const edit = (s: Schedule) => setEditing({ kind: "edit", schedule: s });
-	const list = all.data?.schedules ?? [];
-	const projectRuns = list.filter(
+	const list = all.data?.schedules;
+	const projectRuns = list?.filter(
 		(s) =>
 			s.mode === "new_thread" &&
 			(projectFilter === undefined ||
@@ -139,7 +141,7 @@ function Schedules(): ReactNode {
 					? !s.projectId
 					: s.projectId === projectFilter)),
 	);
-	const threadRuns = list.filter((s) => s.mode === "thread");
+	const threadRuns = list?.filter((s) => s.mode === "thread");
 	const filterName =
 		projectFilter === "none"
 			? t("sidebar.noProject")
@@ -173,13 +175,13 @@ function Schedules(): ReactNode {
 						{t("agentPages.new")}
 					</Button>
 				}
-				schedules={all.isSuccess ? projectRuns : []}
+				schedules={projectRuns}
 				onEdit={edit}
 			>
-				{all.isPending && <Spinner />}
-				<ErrorText error={all.error} />
+				{all.isPending && <Skeleton />}
+				<LoadError query={all} />
 			</ScheduleGroup>
-			{projectFilter === undefined && all.isSuccess && (
+			{projectFilter === undefined && threadRuns && (
 				<ScheduleGroup
 					testId="automation-thread-schedules"
 					title={t("automation.threadSchedules")}
@@ -405,8 +407,8 @@ function SystemJobs(): ReactNode {
 	return (
 		<div data-testid="automation-jobs" className="contents">
 			<Group id="system-jobs" title={t("automation.jobs.title")}>
-				{jobs.isPending && <Spinner />}
-				<ErrorText error={jobs.error} />
+				{jobs.isPending && <Skeleton count={4} />}
+				<LoadError query={jobs} />
 				{list.length > 0 && (
 					<GroupList>
 						{list.map((j) => (
@@ -428,8 +430,8 @@ function ActionsLog(): ReactNode {
 	return (
 		<div data-testid="automation-actions" className="contents">
 			<Group id="action-log" title={t("automation.log")}>
-				{actions.isPending && <Spinner />}
-				<ErrorText error={actions.error} />
+				{actions.isPending && <Skeleton count={4} />}
+				<LoadError query={actions} />
 				{list.length > 0 && (
 					<GroupList>
 						{list.map((a) => (
@@ -449,7 +451,7 @@ function ActionsLog(): ReactNode {
 					</div>
 				)}
 				<p className="px-1.5 text-faint text-xs">
-					{!actions.isPending && list.length === 0
+					{actions.data && list.length === 0
 						? `${t("automation.logEmpty")} `
 						: ""}
 					{t("automation.logHint")}

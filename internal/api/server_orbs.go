@@ -43,7 +43,7 @@ func writeOrbErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, orbs.ErrNoProvider), errors.Is(err, orbs.ErrBadType):
 		WriteError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "orb 请求失败", err)
 	}
 }
 
@@ -75,6 +75,6 @@ func writeOrbHTTPErr(w http.ResponseWriter, err error, bg bool) {
 	case errors.Is(err, orbs.ErrThreadNotOnOrb):
 		WriteError(w, http.StatusBadRequest, "invalid_request", "thread 不是该 orb 上的线程")
 	default:
-		WriteError(w, http.StatusInternalServerError, "internal", err.Error())
+		writeInternalErr(w, "orb 请求失败", err)
 	}
 }

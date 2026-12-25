@@ -21,6 +21,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/omprpc"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -556,7 +557,8 @@ func (c *conn) fail(err error, threadID *string, id string) {
 		return
 	}
 	slog.Warn("realtime: 处理消息失败", "conn", c.id, "err", err)
-	c.sendError("internal", err.Error(), threadID, id)
+	_, code, msg := fault.Public(err)
+	c.sendError(code, msg, threadID, id)
 }
 
 func (c *conn) handle(m clientMsg) {

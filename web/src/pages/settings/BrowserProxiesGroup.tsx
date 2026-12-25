@@ -23,6 +23,7 @@ import {
 	Menu,
 	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -267,8 +268,8 @@ export default function BrowserProxiesGroup(): ReactNode {
 				</Button>
 			}
 		>
-			{proxies.isPending && <Spinner />}
-			<ErrorText error={proxies.error} />
+			{proxies.isPending && <Skeleton count={2} />}
+			<LoadError query={proxies} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((p) => (

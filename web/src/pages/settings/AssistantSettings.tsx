@@ -35,10 +35,10 @@ import {
 	Menu,
 	type MenuItem,
 	Select,
-	Spinner,
 	TextArea,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { LevelGlyph, type LevelKey } from "../../components/ui/ThinkingDial";
 import {
 	Group,
@@ -90,8 +90,8 @@ export default function AssistantSettings(): ReactNode {
 	};
 	return (
 		<>
-			<ErrorText error={settings.error} />
-			{settings.isPending && <Spinner />}
+			<LoadError query={settings} />
+			{settings.isPending && <Skeleton count={4} />}
 			{editor && <MainGroups editor={editor} />}
 			{editor && <ComputerGroup editor={editor} />}
 			<PrimaryOnlyGroup />
@@ -483,6 +483,7 @@ function ComputerGroup({ editor }: { editor: Editor }): ReactNode {
 					}
 				/>
 			</GroupList>
+			<LoadError query={providers} />
 			<GroupNote>{t("assistantSettings.computerHint")}</GroupNote>
 			{saveError("computer")}
 		</Group>

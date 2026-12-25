@@ -43,6 +43,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 type ThreadPull = Schemas["ThreadPull"];
 
@@ -79,7 +80,8 @@ export function PullDetailDialog({
 }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
-	const { data, error, isFetching, refetch } = usePullDetail(threadId, pull);
+	const detail = usePullDetail(threadId, pull);
+	const { data, error, isFetching, refetch } = detail;
 	const [busy, setBusy] = useState<"ci" | "reviews" | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [failure, setFailure] = useState<unknown>(null);
@@ -125,8 +127,9 @@ export function PullDetailDialog({
 		setNotice(null);
 		setFailure(null);
 		try {
-			const fresh = (await refetch({ throwOnError: true })).data;
-			if (!fresh) return;
+			// 重新查询失败由上方的 LoadError 说明
+			const { data: fresh, isError } = await refetch();
+			if (!fresh || isError) return;
 			if (fresh.headSha !== shown.headSha) {
 				setNotice(t("thread.pr.detail.headChanged"));
 				return;
@@ -212,7 +215,8 @@ export function PullDetailDialog({
 						</a>
 					</span>
 				</div>
-				{(failure ?? error) != null && <ErrorText error={failure ?? error} />}
+				<LoadError query={detail} />
+				<ErrorText error={failure} />
 				{notice && (
 					<p role="status" className="text-sm text-warn">
 						{notice}
@@ -394,14 +398,19 @@ function CheckLog({
 	jobId: number;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { data, error } = useQuery(pullJobLogQuery(threadId, pull, jobId));
+	const log = useQuery(pullJobLogQuery(threadId, pull, jobId));
+	const { data } = log;
 	const ref = useRef<HTMLElement>(null);
 	// 失败原因通常在最后几行：打开时停在末尾
 	useEffect(() => {
 		if (data && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
 	}, [data]);
-	if (error) return <ErrorText error={error} />;
-	if (!data) return <Spinner size={13} />;
+	if (!data)
+		return log.error ? (
+			<LoadError query={log} />
+		) : (
+			<Skeleton variant="text" count={6} />
+		);
 	if (data.tail === "")
 		return (
 			<p className="text-faint text-xs">{t("thread.pr.detail.logEmpty")}</p>

@@ -32,9 +32,9 @@ import {
 	Field,
 	IconButton,
 	Select,
-	Spinner,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useOrbOf } from "./ThreadHeader";
 
@@ -90,8 +90,11 @@ function ManagedSsh({ threadId }: { threadId: string }): ReactNode {
 			// 展开前只知道可见范围内的主机数，展开后以这台 orb 实际能用的为准
 			status={<HostCount count={list.data ? hosts.length : scoped.length} />}
 		>
-			{list.isPending && <Spinner size={12} />}
-			<ErrorText error={list.error ?? test.error} />
+			{list.isPending && (
+				<Skeleton variant="rows" count={Math.min(scoped.length, 4)} />
+			)}
+			<LoadError query={list} />
+			<ErrorText error={test.error} />
 			{hosts.length > 0 && (
 				<ul className="-mx-1.5 flex flex-col gap-px" data-testid="ssh-panel">
 					{hosts.map(({ host, usable, blocked }) => (
@@ -385,8 +388,11 @@ function RunnerSsh({ threadId }: { threadId: string }): ReactNode {
 			}
 		>
 			<p className="mb-2 text-faint text-xs">{t("sshPanel.runner.hint")}</p>
-			{hosts.isPending && hosts.fetchStatus !== "idle" && <Spinner size={12} />}
-			<ErrorText error={hosts.error ?? test.error ?? remove.error} />
+			{hosts.isPending && hosts.fetchStatus !== "idle" && (
+				<Skeleton variant="rows" count={2} />
+			)}
+			<LoadError query={hosts} />
+			<ErrorText error={test.error ?? remove.error} />
 			{data && !data.openSshAvailable && (
 				<Callout tone="warn">{t("sshPanel.runner.noSsh")}</Callout>
 			)}

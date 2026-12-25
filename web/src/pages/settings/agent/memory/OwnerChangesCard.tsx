@@ -22,6 +22,7 @@ import {
 import { Badge } from "../../../../components/ui/data";
 import { Icon, type IconName } from "../../../../components/ui/icons";
 import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { confirmAction } from "../../../../lib/confirm";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
@@ -80,11 +81,10 @@ export function OwnerChangesCard(): ReactNode {
 			action={(q.isFetching || undo.isPending || pin.isPending) && <Spinner />}
 		>
 			<div data-testid="owner-changes" className="contents">
+				<MemoryError step="ownerLoadChanges" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.error ? (
-					<MemoryError step="ownerLoadChanges" error={q.error} />
-				) : groups.length === 0 ? (
+					<Skeleton count={3} />
+				) : q.isLoadingError ? null : groups.length === 0 ? (
 					<EmptyPanel>{t("memoryPage.owner.changes.empty")}</EmptyPanel>
 				) : (
 					<GroupList>

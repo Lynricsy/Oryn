@@ -19,7 +19,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
-import { Button, Spinner } from "../../../../components/ui/primitives";
+import { Button } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatDateTime, formatRelative } from "../../../../lib/format";
 import { MemoryError } from "./errors";
@@ -47,12 +48,10 @@ export function OwnerTopicsCard(): ReactNode {
 			}
 		>
 			<MemoryError step="ownerCurate" error={curate.error} />
-			{q.data && <MemoryError step="ownerLoadTopics" error={q.error} />}
+			<MemoryError step="ownerLoadTopics" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="ownerLoadTopics" error={q.error} />
-			) : (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : (
 				<>
 					{items.length === 0 ? (
 						<EmptyPanel>{t("memoryPage.owner.topics.empty")}</EmptyPanel>

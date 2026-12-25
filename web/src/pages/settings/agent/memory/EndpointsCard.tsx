@@ -24,9 +24,9 @@ import {
 	Button,
 	Checkbox,
 	Field,
-	Spinner,
 	TextInput,
 } from "../../../../components/ui/primitives";
+import { Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupPanel } from "../../../../components/ui/workbench";
 import { clearSent } from "../../../../lib/dialog-draft";
 import { useFieldEdits } from "../../../../lib/field-edits";
@@ -40,11 +40,9 @@ export function EndpointsCard(): ReactNode {
 	const d = q.data;
 	return (
 		<Group id="memory-endpoints" title={t("memoryPage.endpoints.title")}>
-			{q.data && <MemoryError step="loadEndpoints" error={q.error} />}
+			<MemoryError step="loadEndpoints" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.isLoadingError ? (
-				<MemoryError step="loadEndpoints" error={q.error} />
+				<Skeleton variant="block" height={420} />
 			) : d ? (
 				<>
 					<GroupPanel>

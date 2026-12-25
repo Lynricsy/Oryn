@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useBoxes } from "../../api/box-queries";
+import { PaneLoadError } from "../layout/pane-parts";
 import { Badge, ProjectBadge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Option, PopoverLabel } from "../ui/PickerPopover";
@@ -19,8 +20,9 @@ export function BoxOptions({
 	onPick(p: BoxPick | null): void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const boxes = useBoxes().data?.boxes ?? [];
-	if (boxes.length === 0) return null;
+	const query = useBoxes();
+	const boxes = query.data?.boxes ?? [];
+	if (boxes.length === 0) return <PaneLoadError query={query} />;
 	return (
 		<>
 			<PopoverLabel>{t("boxes.picker.label")}</PopoverLabel>

@@ -5,9 +5,10 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router";
+import { ApiError } from "../api/client";
 import { useWorkItem } from "../api/workitem-queries";
 import { Sheet } from "../components/ui/data";
-import { ErrorText, Spinner } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { ITEM_PARAM } from "../components/workitems/item-link";
 import { botPath } from "../lib/bots";
 
@@ -23,6 +24,20 @@ export function WorkItemPage(): ReactNode {
 				to={`${botPath(item.data.botId)}?${ITEM_PARAM}=${item.data.number}`}
 			/>
 		);
+	if (valid && item.isPending)
+		return (
+			<Sheet inset className="h-full min-w-0 flex-1 p-6">
+				<div
+					data-testid="work-item-page"
+					className="mx-auto w-full max-w-[var(--conv-max-w)]"
+				>
+					<Skeleton variant="rows" count={4} />
+				</div>
+			</Sheet>
+		);
+	// 只有 404 才说「没有这一件」；其余是没读到，给重试
+	const failed =
+		valid && !(item.error instanceof ApiError && item.error.status === 404);
 	return (
 		<Sheet
 			inset
@@ -32,19 +47,16 @@ export function WorkItemPage(): ReactNode {
 				data-testid="work-item-page"
 				className="flex max-w-sm flex-col items-center gap-3 text-center"
 			>
-				{valid && item.isPending ? (
-					<Spinner size={16} />
+				{failed ? (
+					<LoadError query={item} />
 				) : (
-					<>
-						<p className="m-0 font-medium text-fg">
-							{t("workItems.notFound", { number: n })}
-						</p>
-						{valid && <ErrorText error={item.error} />}
-						<Link to="/" className="text-accent-ink text-sm underline">
-							{t("workItems.backHome")}
-						</Link>
-					</>
+					<p className="m-0 font-medium text-fg">
+						{t("workItems.notFound", { number: n })}
+					</p>
 				)}
+				<Link to="/" className="text-accent-ink text-sm underline">
+					{t("workItems.backHome")}
+				</Link>
 			</div>
 		</Sheet>
 	);

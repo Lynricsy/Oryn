@@ -13,11 +13,8 @@ import {
 } from "../../../components/changes/FileDiff";
 import { Callout, ListRow } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
-import {
-	ErrorText,
-	IconButton,
-	Spinner,
-} from "../../../components/ui/primitives";
+import { IconButton } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import { formatDateTime } from "../../../lib/format";
 import { emojify } from "../../../lib/gitmoji";
 import { parseTitleCard } from "../../../lib/title";
@@ -44,7 +41,10 @@ function FilePatch({
 			ref={scrollRef}
 			className="max-h-[70dvh] overflow-auto border-border border-t p-2"
 		>
-			<PatchView diff={q.data ?? null} error={q.error} scrollRef={scrollRef} />
+			<LoadError query={q} />
+			{(q.data || !q.error) && (
+				<PatchView diff={q.data ?? null} error={null} scrollRef={scrollRef} />
+			)}
 		</div>
 	);
 }
@@ -113,11 +113,12 @@ export function CommitDetail({
 			<div data-testid="repo-commit-detail" className="flex flex-col gap-2">
 				{back}
 				{q.isError ? (
-					<ErrorText error={q.error} />
+					<LoadError query={q} />
 				) : (
-					<div className="flex justify-center p-6 text-muted">
-						<Spinner size={18} />
-					</div>
+					<>
+						<Skeleton variant="block" height={120} />
+						<Skeleton variant="block" height={240} />
+					</>
 				)}
 			</div>
 		);
@@ -128,6 +129,7 @@ export function CommitDetail({
 			data-testid="repo-commit-detail"
 			className="flex min-w-0 flex-col gap-3"
 		>
+			<LoadError query={q} />
 			<section className="flex flex-col gap-3 rounded-lg border border-border bg-panel p-4">
 				<div className="flex items-start gap-2">
 					{back}

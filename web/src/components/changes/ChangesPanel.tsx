@@ -78,9 +78,9 @@ import {
 	Menu,
 	type MenuItem,
 	Select,
-	Spinner,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { CommentEditorDialog } from "./CommentEditorDialog";
 import { CommitPicker } from "./CommitPicker";
 import { FileDiff, syncReviewDiff } from "./FileDiff";
@@ -1052,11 +1052,13 @@ function ChangesView({
 	if (!status) {
 		list = error ? (
 			<div className="p-3">
-				<ErrorText error={error} />
+				<LoadError
+					query={{ error, isFetching: false, refetch: () => load(false) }}
+				/>
 			</div>
 		) : (
 			<div className="p-3">
-				<Spinner />
+				<Skeleton variant="rows" count={4} />
 			</div>
 		);
 	} else if (!status.repo) {

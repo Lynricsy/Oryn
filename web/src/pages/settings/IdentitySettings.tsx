@@ -36,6 +36,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError } from "../../components/ui/QueryState";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import {
 	FormField,
@@ -131,7 +132,7 @@ function useIdentityWriter(target: IdentityTarget) {
 	return { busy: save.busy, error: save.error, write };
 }
 
-/** 头像种类的一句话：未设置 / 图片 / 字形。 */
+/** 头像种类的一句话：未设置 / 图片 / 字形；还没读到时是「—」，不冒充「未设置」。 */
 function AvatarKind({
 	value,
 	unset,
@@ -140,11 +141,12 @@ function AvatarKind({
 	unset: string;
 }): ReactNode {
 	const { t } = useTranslation();
+	if (!value) return "—";
 	return (
 		<>
-			{value?.avatarImage
+			{value.avatarImage
 				? t("appearance.avatarKind.image")
-				: value?.avatarIcon
+				: value.avatarIcon
 					? t("appearance.avatarKind.icon")
 					: unset}
 		</>
@@ -386,7 +388,7 @@ export function AgentIdentityCard(): ReactNode {
 						placeholder={t("identity.namePlaceholder")}
 						maxLength={40}
 						className="max-w-72"
-						disabled={q.isPending}
+						disabled={!cur}
 						onCommit={(name) => save.write({ name })}
 					/>
 					<AvatarEditor
@@ -395,7 +397,8 @@ export function AgentIdentityCard(): ReactNode {
 						resetLabel={t("appearance.avatarReset")}
 						onChange={(avatar) => save.write({ avatar })}
 					/>
-					<ErrorText error={save.error ?? q.error} />
+					<LoadError query={q} />
+					<ErrorText error={save.error} />
 				</div>
 			</GroupPanel>
 		</Group>
@@ -452,7 +455,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						}
 						maxLength={40}
 						className="max-w-72"
-						disabled={own.isPending}
+						disabled={!cur}
 						onCommit={(name) => save.write({ name })}
 					/>
 					<LineField
@@ -462,7 +465,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						maxLength={TITLE_LIMIT}
 						counted
 						className="max-w-md"
-						disabled={own.isPending}
+						disabled={!cur}
 						onCommit={(title) => save.write({ title })}
 					/>
 					<AvatarEditor
@@ -477,7 +480,7 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						hint={t("identity.dutiesHint")}
 						countTestId="assistant-duties-count"
 						value={cur?.duties}
-						disabled={own.isPending}
+						disabled={!cur}
 						busy={save.busy}
 						onSave={(duties) => save.write({ duties })}
 					/>
@@ -487,11 +490,12 @@ export function BotIdentityCard({ botId }: { botId: string }): ReactNode {
 						hint={t("identity.personaHint")}
 						countTestId="assistant-persona-count"
 						value={cur?.persona}
-						disabled={own.isPending}
+						disabled={!cur}
 						busy={save.busy}
 						onSave={(persona) => save.write({ persona })}
 					/>
-					<ErrorText error={save.error ?? own.error} />
+					<LoadError query={own} />
+					<ErrorText error={save.error} />
 				</div>
 			</GroupPanel>
 		</Group>
@@ -546,7 +550,8 @@ export function NewThreadTargetCard(): ReactNode {
 				<p className="px-1.5 text-xs text-muted leading-normal">
 					{t("identity.newThreadHint")}
 				</p>
-				<ErrorText error={save.error ?? q.error} />
+				<LoadError query={q} />
+				<ErrorText error={save.error} />
 			</div>
 		</Group>
 	);
@@ -585,7 +590,8 @@ export function UserAvatarCard(): ReactNode {
 							)
 						}
 					/>
-					<ErrorText error={save.error ?? q.error} />
+					<LoadError query={q} />
+					<ErrorText error={save.error} />
 				</div>
 			</GroupPanel>
 		</Group>

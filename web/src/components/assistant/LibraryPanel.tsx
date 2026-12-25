@@ -15,6 +15,7 @@ import {
 	useDeleteAssistantFile,
 	useSetAssistantFileScope,
 } from "../../api/library-queries";
+import { downloadUrl } from "../../lib/artifacts/download";
 import {
 	isLegacyOfficeName,
 	officeTypeOfName,
@@ -42,9 +43,9 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
-	Spinner,
 	tabClass,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 /** 单个库文件的只读来源：`FileViewer` 以文件名为路径读取它。 */
 function libraryFileSource(file: AssistantFile): FileSource {
@@ -56,13 +57,6 @@ function libraryFileSource(file: AssistantFile): FileSource {
 		mime: file.mime,
 		url: assistantFileContentUrl(file.id),
 	});
-}
-
-function download(file: AssistantFile) {
-	const a = document.createElement("a");
-	a.href = assistantFileContentUrl(file.id);
-	a.download = file.name;
-	a.click();
 }
 
 /** 取回文件交给系统分享面板（M52）；失败时 toast 提示。 */
@@ -216,7 +210,9 @@ function FileRow({
 				<IconButton
 					icon="download"
 					label={t("library.download")}
-					onClick={() => download(file)}
+					onClick={() =>
+						downloadUrl(assistantFileContentUrl(file.id), file.name)
+					}
 				/>
 				{file.size <= SHARE_MAX_BYTES && (
 					<IconButton
@@ -270,7 +266,9 @@ function Preview({
 				path={file.name}
 				readOnly
 				onBack={onBack}
-				onDownload={() => download(file)}
+				onDownload={() =>
+					downloadUrl(assistantFileContentUrl(file.id), file.name)
+				}
 				onToArtifact={onToArtifact}
 			/>
 		</div>
@@ -361,8 +359,9 @@ export function LibraryPanel({ threadId }: { threadId: string }): ReactNode {
 					{t("library.filter.all")}
 				</button>
 			</div>
-			{q.isPending && <Spinner />}
-			<ErrorText error={q.error ?? setScope.error ?? remove.error} />
+			{q.isPending && <Skeleton variant="rows" />}
+			<LoadError query={q} />
+			<ErrorText error={setScope.error ?? remove.error} />
 			{q.isSuccess && list.length === 0 && (
 				<EmptyState icon="folder" title={t("library.empty")}>
 					{t("library.hint")}

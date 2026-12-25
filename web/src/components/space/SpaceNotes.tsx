@@ -20,14 +20,8 @@ import { confirmAction } from "../../lib/confirm";
 import { formatRelative } from "../../lib/format";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { Callout } from "../ui/data";
-import {
-	Button,
-	Dialog,
-	describeError,
-	ErrorText,
-	Spinner,
-	TextArea,
-} from "../ui/primitives";
+import { Button, Dialog, ErrorText, TextArea } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 
 /** 没保存的草稿与它依据的修订号。 */
 interface Draft {
@@ -285,12 +279,9 @@ export function SpaceNotes({ spaceId }: { spaceId: string }): ReactNode {
 			<h3 className="font-semibold text-muted text-xs">
 				{t("space.notes.title")}
 			</h3>
+			<LoadError query={query} />
 			{!notes ? (
-				query.isError ? (
-					<p className="text-err text-xs">{describeError(query.error, t)}</p>
-				) : (
-					<Spinner size={12} />
-				)
+				!query.error && <Skeleton variant="rows" count={2} />
 			) : (
 				<>
 					<NoteCard

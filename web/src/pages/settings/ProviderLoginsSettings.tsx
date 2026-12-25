@@ -12,6 +12,7 @@ import {
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, Meter } from "../../components/ui/data";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -346,9 +347,9 @@ function ManagedSettings({
 					</Button>
 				}
 			>
-				{(q.error || refresh.error || logout.error) && (
-					<ErrorText error={q.error || refresh.error || logout.error} />
-				)}
+				<LoadError query={q} />
+				<ErrorText error={refresh.error || logout.error} />
+				{q.isPending && <Skeleton count={1} />}
 				{status &&
 					(status.accounts.length ? (
 						<GroupList>

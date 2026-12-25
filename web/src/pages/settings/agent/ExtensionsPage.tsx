@@ -12,6 +12,7 @@
  * - 自定义工具（`loadTools`，键 `tool:<名称>`）：顶层 `json` 取其 `name`、`md` 取 frontmatter `name`，否则文件名去扩展名；
  *   `ts|js|sh|bash|py` 取文件名去扩展名；子目录有 `index.ts` 时名称为目录名。
  */
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,7 +20,10 @@ import {
 	useSetAgentAutoResume,
 } from "../../../api/agent-auto-resume-queries";
 import {
+	agentConfigKeys,
+	OMP_CONFIG_PATH,
 	useAgentFiles,
+	useAgentText,
 	useAgentTexts,
 	useOmpConfig,
 } from "../../../api/agent-config-queries";
@@ -53,6 +57,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -289,8 +294,10 @@ const IMPORT_KIND: Partial<Record<Section, ImportKind>> = {
 
 export default function ExtensionsPage() {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const files = useAgentFiles();
 	const config = useOmpConfig();
+	const configFile = useAgentText(OMP_CONFIG_PATH);
 	const paths = useMemo(
 		() => (files.data ?? []).map((f) => f.path),
 		[files.data],
@@ -383,6 +390,9 @@ export default function ExtensionsPage() {
 			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
+			{/* 三组都来自这两份数据，失败提示只出一次 */}
+			<LoadError query={files} />
+			<LoadError query={configFile} />
 			{sections.map((s) => (
 				<Group
 					key={s.id}
@@ -415,10 +425,8 @@ export default function ExtensionsPage() {
 						</div>
 					}
 				>
-					{files.error ? (
-						<ErrorText error={files.error} />
-					) : files.data === undefined ? (
-						<Spinner />
+					{files.data === undefined ? (
+						files.isPending && <Skeleton count={1} />
 					) : s.entries.length === 0 ? (
 						<EmptyPanel>{t(`agentPages.code.${s.id}.empty`)}</EmptyPanel>
 					) : (
@@ -427,7 +435,16 @@ export default function ExtensionsPage() {
 					<GroupNote>{t(`agentPages.code.${s.id}.hint`)}</GroupNote>
 				</Group>
 			))}
-			{textError ? <ErrorText error={textError} /> : null}
+			<LoadError
+				query={{
+					error: textError,
+					isFetching: false,
+					refetch: () => {
+						for (const p of needText)
+							void qc.refetchQueries({ queryKey: agentConfigKeys.text(p) });
+					},
+				}}
+			/>
 			<AgentErrorText error={config.mutateError} />
 			<SpotlightGroups />
 			{editing &&
@@ -503,7 +520,7 @@ function GenerativeUiGroup(): ReactNode {
 					trailing={
 						settings.isPending ? (
 							<Spinner />
-						) : settings.isError ? undefined : (
+						) : settings.isLoadingError ? undefined : (
 							<Toggle
 								hideLabel
 								checked={settings.data.enabled}
@@ -514,7 +531,10 @@ function GenerativeUiGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 			</GroupList>
@@ -537,7 +557,7 @@ function AgentAutoResumeGroup(): ReactNode {
 					trailing={
 						settings.isPending ? (
 							<Spinner />
-						) : settings.isError ? undefined : (
+						) : settings.isLoadingError ? undefined : (
 							<Toggle
 								hideLabel
 								checked={settings.data.enabled}
@@ -548,7 +568,10 @@ function AgentAutoResumeGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 			</GroupList>

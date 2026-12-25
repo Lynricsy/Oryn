@@ -5,7 +5,7 @@
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type Thread, unwrap } from "../../api/client";
+import { ApiError, api, type Thread, unwrap } from "../../api/client";
 import { patchThread } from "../../state/actions";
 import { Icon } from "../ui/icons";
 import {
@@ -129,7 +129,9 @@ export function ArchiveDialog({
 							</p>
 							{/* git 的报错原样显示（常见：有未提交的改动） */}
 							<pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-md bg-inset px-2.5 py-2 font-mono text-fg text-xs">
-								{describeError(error, t)}
+								{error instanceof ApiError && error.code.startsWith("worktree_")
+									? error.message
+									: describeError(error, t)}
 							</pre>
 						</div>
 					) : (

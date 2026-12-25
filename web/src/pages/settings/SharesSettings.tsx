@@ -23,8 +23,8 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -220,16 +220,17 @@ export default function SharesSettings(): ReactNode {
 	const q = useShareOverview();
 	const shares = q.data?.shares ?? [];
 	const files = q.data?.files ?? [];
-	if (q.isPending || q.error)
+	if (!q.data)
 		return (
 			<Group id="shared-threads" title={t("share.settings.threads")}>
-				{q.isPending && <Spinner />}
-				<ErrorText error={q.error} />
+				{q.isPending && <Skeleton count={2} />}
+				<LoadError query={q} />
 			</Group>
 		);
 	if (shares.length === 0 && files.length === 0)
 		return (
 			<Group id="shared-threads" title={t("share.settings.public")}>
+				<LoadError query={q} />
 				<p className="px-1.5 text-faint text-sm">
 					{t("share.settings.empty")}
 					{" · "}
@@ -240,6 +241,7 @@ export default function SharesSettings(): ReactNode {
 	return (
 		<>
 			<Group id="shared-threads" title={t("share.settings.threads")}>
+				<LoadError query={q} />
 				{shares.length === 0 ? (
 					<p className="px-1.5 text-faint text-sm">
 						{t("share.settings.noThreads")}
