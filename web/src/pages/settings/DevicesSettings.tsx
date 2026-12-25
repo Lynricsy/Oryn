@@ -49,7 +49,7 @@ function PairQr() {
 				label={t("devices.pairQr.label", { server: origin })}
 				testId="pair-qr"
 			/>
-			<p className="break-all font-mono text-[12.5px] text-muted">{origin}</p>
+			<p className="break-all font-mono text-xs text-muted">{origin}</p>
 		</div>
 	);
 }
@@ -135,7 +135,7 @@ function DeviceList() {
 											<Button
 												size="sm"
 												variant="danger"
-												disabled={revoke.busy}
+												pending={revoke.busy}
 												onClick={() => void onRevoke(d)}
 											>
 												{t("devices.revoke")}
@@ -173,7 +173,7 @@ function PairGroup() {
 								href="/pair"
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-[12.5px] text-accent-ink underline underline-offset-3"
+								className="text-xs/normal text-accent-ink underline underline-offset-3"
 							>
 								{t("devices.pairInBrowserLink")}
 							</a>

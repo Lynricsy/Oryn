@@ -70,6 +70,11 @@ func writeKeptMissing(w http.ResponseWriter) {
 	WriteError(w, http.StatusGone, "kept_content_missing", "this file was saved, but its content on the server is missing or damaged")
 }
 
+// writeKeptUnsaved 答复「没有存下」：环境没了之前没来得及存、放不下，或对话里从来没有这个文件。
+func writeKeptUnsaved(w http.ResponseWriter) {
+	WriteError(w, http.StatusNotFound, "kept_not_saved", "this file was not saved before its environment was lost")
+}
+
 // ReadThreadSessionFile 实现 GET /api/v1/threads/{id}/session-files/content。
 func (s *Server) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, id apigen.ThreadIDPath, params apigen.ReadThreadSessionFileParams) {
 	svc, ok := s.sessionFiles(w, r, id)
@@ -78,7 +83,7 @@ func (s *Server) ReadThreadSessionFile(w http.ResponseWriter, r *http.Request, i
 	}
 	f, body, err := svc.Open(r.Context(), id, params.Path)
 	if errors.Is(err, keep.ErrNotFound) {
-		WriteError(w, http.StatusNotFound, "not_found", "this file was not saved")
+		writeKeptUnsaved(w)
 		return
 	}
 	if errors.Is(err, keep.ErrMissing) {
@@ -130,7 +135,8 @@ func contentTypeOf(name string, head []byte) string {
 // threadDirPath 匹配 orb 上线程会话目录内的路径。
 var threadDirPath = regexp.MustCompile(`^(?:~|/[^\x00]*?)/\.oryn/threads/([A-Za-z0-9_-]+)/(.+)$`)
 
-// serveKeptFs 在 orb 的机器不见了时，用留存回答对会话附属文件的 stat / read；不属于这种情况返回 false，由调用方照常处理。
+// serveKeptFs 在 orb 的机器不见了、或停着机时，用留存回答对会话附属文件的 stat / read；不属于这种情况返回 false，由调用方照常处理。
+// 停机的 orb 机器可能已经不在、只是还没人发现，所以有留存就不去问它；没有留存、或最后一轮没存好的才问。
 func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPath string, stat bool) bool {
 	m := threadDirPath.FindStringSubmatch(fsPath)
 	if m == nil || s.SessionFiles == nil {
@@ -141,16 +147,26 @@ func (s *Server) serveKeptFs(w http.ResponseWriter, r *http.Request, orbID, fsPa
 	if err != nil {
 		return false
 	}
-	if gone, err := orbs.Missing(ctx, s.Store.Reader(), o); err != nil || gone == nil {
-		return false
+	gone, err := orbs.Missing(ctx, s.Store.Reader(), o)
+	if err != nil || gone == nil && (o.State != orbs.StateStopped || r.Header.Get("Range") != "") {
+		return false // 留存不支持分段，停机预览支持
 	}
 	th, err := s.Store.Reader().GetThread(ctx, m[1])
 	if err != nil || th.OrbID == nil || *th.OrbID != orbID {
 		return false
 	}
+	if gone == nil {
+		if ok, err := s.SessionFiles.UpToDate(ctx, m[1]); err != nil || !ok {
+			return false
+		}
+	}
 	f, body, err := s.SessionFiles.Open(ctx, m[1], m[2])
-	if errors.Is(err, keep.ErrMissing) {
+	if gone != nil && errors.Is(err, keep.ErrMissing) {
 		writeKeptMissing(w)
+		return true
+	}
+	if gone != nil && errors.Is(err, keep.ErrNotFound) {
+		writeKeptUnsaved(w)
 		return true
 	}
 	if err != nil {

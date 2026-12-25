@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { JsonRecord } from "../../state/message-builder";
 import type { TranscriptItem } from "../../state/transcript";
 import type { BubbleRow } from "./bubble-rows";
-import { foldTurns, latestTurnOf } from "./turn-fold";
+import {
+	type FoldHints,
+	foldTurns as foldTurnsWith,
+	LIVE_TAIL_ROWS,
+	latestTurnOf,
+} from "./turn-fold";
 
 function row(seq: number, message: JsonRecord, live = false): TranscriptItem {
 	return {
@@ -39,6 +44,47 @@ const agent = (seq: number, content: unknown[], extra: JsonRecord = {}) =>
 
 const keyOf = (r: BubbleRow) => r.key;
 
+/** 默认没有任何调用拿到结果（提问都还没作答）。 */
+const foldTurns = (
+	rows: readonly BubbleRow[],
+	starts: ReadonlySet<number>,
+	liveStart?: number,
+	answered: readonly string[] = [],
+	hints: Partial<FoldHints> = {},
+) =>
+	foldTurnsWith(rows, starts, liveStart, keyOf, {
+		hasResult: (id) => answered.includes(id),
+		...hints,
+	});
+
+/** Core 注入会话的消息（落盘条目）。 */
+const custom = (
+	seq: number,
+	customType: string,
+	extra: JsonRecord = {},
+): BubbleRow => ({
+	kind: "custom_message",
+	key: `e${seq}`,
+	seq,
+	entry: { type: "custom_message", customType, content: "正文", ...extra },
+});
+
+const meta = (seq: number, type: string): BubbleRow => ({
+	kind: "meta",
+	key: `e${seq}`,
+	seq,
+	entry: { type, title: "标题" },
+});
+
+const compaction = (seq: number): BubbleRow => ({
+	kind: "compaction",
+	key: `e${seq}`,
+	seq,
+	entry: { type: "compaction" },
+});
+
+const answer = (seq: number) => agent(seq, [{ type: "text", text: "做完了" }]);
+
 /** 回合首行：每个用户消息之后的第一条 agent 行。 */
 function startsOf(rows: readonly BubbleRow[]): Set<number> {
 	const out = new Set<number>();
@@ -62,7 +108,7 @@ describe("foldTurns", () => {
 			agent(4, [call("c", "render_ui"), { type: "image", data: "x" }]),
 			agent(5, [{ type: "text", text: "做完了" }], { completedAt: 9000 }),
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), undefined, keyOf);
+		const [fold] = foldTurns(rows, startsOf(rows));
 		expect(fold).toMatchObject({
 			start: 1,
 			end: 4,
@@ -91,7 +137,7 @@ describe("foldTurns", () => {
 				{ type: "text", text: "好" },
 			]),
 		];
-		expect(foldTurns(rows, startsOf(rows), undefined, keyOf)).toEqual([]);
+		expect(foldTurns(rows, startsOf(rows))).toEqual([]);
 	});
 
 	it("没有正文结尾的回合（中止）整轮收起，末行留着承载中止提示与脚注", () => {
@@ -100,40 +146,140 @@ describe("foldTurns", () => {
 			agent(2, [call("a")]),
 			agent(3, [call("b")], { stopReason: "aborted" }),
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), undefined, keyOf);
+		const [fold] = foldTurns(rows, startsOf(rows));
 		expect(fold?.hidden).toEqual([]);
 		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1, 2]);
 		expect(fold?.trimmed.get(2)?.content).toEqual([]);
 	});
 
-	it("进行中的回合只收起最近几行之前的过程；行数不够时不折", () => {
+	it("进行中的回合只收起最近几行之前的过程，其间的通知跟着过程收；行数不够时不折", () => {
+		const rows: BubbleRow[] = [
+			user(1),
+			agent(2, [call("a")]),
+			custom(3, "async-notify"),
+			agent(4, [call("b")]),
+			...Array.from({ length: LIVE_TAIL_ROWS }, (_, i) =>
+				agent(5 + i, [call(`t${i}`)]),
+			),
+			custom(90, "async-notify"),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows), 1);
+		expect(fold?.live).toBe(true);
+		expect(fold?.endedAt).toBeUndefined();
+		// 最近的 LIVE_TAIL_ROWS 行与它们之后的通知保持展开
+		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1]);
+		expect(fold?.hidden).toEqual([2, 3]);
+		const short = rows.slice(0, 1 + LIVE_TAIL_ROWS);
+		expect(foldTurns(short, startsOf(short), 1)).toEqual([]);
+	});
+
+	it("插在过程里的后台通知、压缩记录、顾问与标题行随折叠收起，阻断的条数留给折叠行", () => {
+		const rows: BubbleRow[] = [
+			user(1),
+			meta(2, "title_change"),
+			agent(3, [call("a")]),
+			custom(4, "async-notify"),
+			custom(5, "async-result"),
+			compaction(6),
+			custom(7, "advisor", {
+				details: {
+					notes: [
+						{ note: "先停下", severity: "blocker" },
+						{ note: "小问题", severity: "nit" },
+					],
+				},
+			}),
+			row(8, { role: "custom", customType: "async-notify", content: "在途" }),
+			answer(9),
+			meta(10, "title_change"),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toEqual([1, 3, 4, 5, 6, 7, 9]);
+		expect(fold?.blockers).toBe(1);
+	});
+
+	it("答复之后才到的通知与顾问、需要主人留意的消息不收", () => {
+		const rows: BubbleRow[] = [
+			user(1),
+			agent(2, [call("a")]),
+			custom(3, "oryn-agent-crash"),
+			meta(5, "reset_boundary"),
+			answer(6),
+			custom(7, "async-result"),
+			custom(8, "advisor", {
+				details: { notes: [{ note: "停", severity: "blocker" }] },
+			}),
+			compaction(9),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toEqual([]);
+		expect(fold?.blockers).toBe(0);
+	});
+
+	it("标题行归它所在的回合，不算到上一轮或下一轮头上", () => {
+		const rows: BubbleRow[] = [
+			user(1),
+			agent(2, [call("a")]),
+			answer(3),
+			meta(4, "title_change"),
+			user(5),
+			meta(6, "title_change"),
+			agent(7, [call("b")]),
+			answer(8),
+		];
+		const folds = foldTurns(rows, startsOf(rows));
+		expect(folds.map((f) => f.hidden)).toEqual([[3], [5]]);
+	});
+
+	it("提问已作答就随过程收起，还没作答的留着", () => {
 		const rows = [
 			user(1),
 			agent(2, [call("a")]),
-			agent(3, [call("b")]),
-			agent(4, [call("c")]),
-			agent(5, [{ type: "text", text: "…" }], {}),
+			agent(3, [call("q", "ask")]),
+			answer(4),
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), 1, keyOf);
-		expect(fold?.live).toBe(true);
-		expect(fold?.endedAt).toBeUndefined();
-		const folded = [...(fold?.trimmed.keys() ?? []), ...(fold?.hidden ?? [])];
-		// 最近两行（第 3、4 行）保持展开
-		expect(folded.sort()).toEqual([1, 2]);
-		const short = rows.slice(0, 3);
-		expect(foldTurns(short, startsOf(short), 1, keyOf)).toEqual([]);
+		const [open] = foldTurns(rows, startsOf(rows));
+		expect(open?.hidden).toEqual([]);
+		expect(open?.trimmed.get(2)?.content).toEqual([call("q", "ask")]);
+		// 同一条消息对象，作答之后要重新裁
+		const [done] = foldTurns(rows, startsOf(rows), undefined, ["q"]);
+		expect(done?.hidden).toEqual([2]);
+	});
+
+	it("最后一条消息带正文又带工具调用：正文留下，工具卡收起", () => {
+		const text = { type: "text", text: "继续等" };
+		const rows = [
+			user(1),
+			agent(2, [call("a")]),
+			agent(3, [text, call("w", "wait"), call("v", "render_ui")]),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toEqual([]);
+		expect(fold?.trimmed.get(2)?.content).toEqual([
+			text,
+			call("v", "render_ui"),
+		]);
 	});
 
 	it("还没并入助手消息的运行中工具行也算步数；进行中时末尾几行不收", () => {
+		const tools = Array.from(
+			{ length: LIVE_TAIL_ROWS },
+			(_, i): BubbleRow => ({
+				kind: "tool",
+				key: `t-${i}`,
+				seq: 3 + (i + 1) / 100,
+				toolCallId: `t${i}`,
+				toolName: "bash",
+			}),
+		);
 		const rows: BubbleRow[] = [
 			user(1),
 			agent(2, [call("a")]),
 			agent(3, [call("b")]),
-			{ kind: "tool", key: "t-c", seq: 3.5, toolCallId: "c", toolName: "bash" },
-			{ kind: "tool", key: "t-d", seq: 3.6, toolCallId: "d", toolName: "bash" },
+			...tools,
 		];
-		const [fold] = foldTurns(rows, startsOf(rows), 1, keyOf);
-		expect(fold?.calls.map((c) => c.id)).toEqual(["a", "b", "c", "d"]);
+		const [fold] = foldTurns(rows, startsOf(rows), 1);
+		expect(fold?.calls).toHaveLength(2 + LIVE_TAIL_ROWS);
 		expect(fold?.hidden).toEqual([2]);
 		expect(fold?.trimmed.has(1)).toBe(true);
 	});
@@ -147,11 +293,90 @@ describe("foldTurns", () => {
 			agent(5, [call("b")]),
 			agent(6, [{ type: "text", text: "二" }]),
 		];
-		const folds = foldTurns(rows, startsOf(rows), undefined, keyOf);
+		const folds = foldTurns(rows, startsOf(rows));
 		expect(folds.map((f) => [f.start, f.startedAt])).toEqual([
 			[1, 100],
 			[4, 4000],
 		]);
+	});
+});
+
+describe("foldTurns：说完的答复与成果", () => {
+	const text = (t: string) => [{ type: "text", text: t }];
+	const report = agent(3, text("整篇报告"), { stopReason: "stop" });
+	const job = custom(4, "async-result");
+	const shownRows = (fold: ReturnType<typeof foldTurns>[number] | undefined) =>
+		[0, 1, 2, 3, 4, 5, 6].filter(
+			(i) => !fold?.hidden.includes(i) && !fold?.trimmed.has(i),
+		);
+
+	it("后台任务结束又回了一句，前面写好的报告仍保持原样", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			report,
+			job,
+			agent(5, text("构建也完成了。"), { stopReason: "stop" }),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1]);
+		expect(shownRows(fold)).toContain(2);
+	});
+
+	it("进行中的回合同样：任务结束后接着干活，报告不被收走", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			report,
+			job,
+			...Array.from({ length: LIVE_TAIL_ROWS + 1 }, (_, i) =>
+				agent(5 + i, [call(`b${i}`)], { stopReason: "toolUse" }),
+			),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows), 1);
+		expect(fold?.hidden).toEqual([3, 4]);
+		expect(shownRows(fold)).toContain(2);
+	});
+
+	it("中途说明仍随过程收起", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			agent(3, [...text("接着看测试"), call("b")], { stopReason: "toolUse" }),
+			agent(4, text("好了"), { stopReason: "stop" }),
+		];
+		const [fold] = foldTurns(rows, startsOf(rows));
+		expect(fold?.hidden).toEqual([2]);
+	});
+
+	it("成果卡片留着；结果到了之后才认得出的，换一份裁过的消息", () => {
+		const rows = [
+			user(1),
+			agent(2, [call("a"), call("rec", "desktop_record")]),
+			agent(3, text("录好了"), { stopReason: "stop" }),
+		];
+		const at = (works: string[]) =>
+			foldTurns(rows, startsOf(rows), undefined, [], {
+				isWork: (c) => works.includes(c.id),
+			})[0]?.trimmed.get(1)?.content;
+		expect(at([])).toEqual([]);
+		expect(at(["rec"])).toMatchObject([{ id: "rec" }]);
+	});
+
+	it("已自动恢复的失败算过程，没恢复的留着提示", () => {
+		const failed = agent(3, [], { stopReason: "error", errorMessage: "429" });
+		const rows = [
+			user(1),
+			agent(2, [call("a")], { stopReason: "toolUse" }),
+			failed,
+			agent(4, text("好了"), { stopReason: "stop" }),
+		];
+		const fold = (recovered: number[]) =>
+			foldTurns(rows, startsOf(rows), undefined, [], {
+				recovered: new Set(recovered),
+			})[0];
+		expect(fold([])?.trimmed.get(2)?.stopReason).toBe("error");
+		expect(fold([2])?.hidden).toEqual([2]);
 	});
 });
 

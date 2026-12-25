@@ -6,6 +6,9 @@ INSERT INTO kept_blobs (id, size, sealed) VALUES (@id, @size, @sealed);
 -- name: GetKeptBlob :one
 SELECT * FROM kept_blobs WHERE id = @id;
 
+-- name: SumKeptBlobs :one
+SELECT CAST(COALESCE(SUM(size), 0) AS INTEGER) FROM kept_blobs;
+
 -- Which of the files on disk still have a row.
 -- name: ListKeptBlobFiles :many
 SELECT id FROM kept_blobs WHERE sealed IS NULL;

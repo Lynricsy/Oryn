@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -89,6 +90,11 @@ type ComposerConflict struct {
 	State     string
 	BaseRev   int64
 	CreatedAt int64
+}
+
+// Auto 报告这份是没有送达的自动消息，不是主人写的：来源记在 thread_sends.origin，还给主人时写进设备 id（unsentMessage）。
+func (c ComposerConflict) Auto() bool {
+	return strings.HasPrefix(c.Device, unsentDevice) && strings.HasSuffix(c.Device, autoCopy) || strings.HasPrefix(c.Device, returnedDevice) && strings.HasSuffix(c.Device, "-"+returnedMain+autoCopy)
 }
 
 // ComposerDraftInput 是一次保存：基于的 rev 与这台设备眼下的全部内容。

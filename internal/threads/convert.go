@@ -13,6 +13,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/orbs"
 	"github.com/Lynricsy/Oryn/internal/portalhost"
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/transcript"
 )
 
 // Entry 是条目的线路形态（REST `GET threads/{id}/entries` 与 WS `entries` 共用）。
@@ -30,7 +31,7 @@ type Entry struct {
 }
 
 func entryFromDB(e *db.ListEntryPageAfterRow) Entry {
-	return Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: e.Payload}
+	return Entry{Seq: e.Seq, File: e.File, EntryID: e.EntryID, ParentID: e.ParentID, Type: e.Type, TS: e.Ts, Payload: transcript.WithoutTrace(e.Payload)}
 }
 
 // modelString / parseModel 在 threads.model 列（`<provider>/<id>`）与 ModelRef 之间转换。
@@ -141,6 +142,8 @@ func (s *Service) orbAPI(ctx context.Context, o db.Orb) apigen.Orb {
 		v.Features = f
 	}
 	v.Pressure = s.orbs.Pressure(o.ID)
+	s.orbs.ApplyLink(&v)
+	v.Terminals = s.orbs.Terminals(o.ID)
 	if st, err := s.SwapStates(ctx, o.ID); err != nil {
 		slog.Warn("threads: 读取 orb 搬迁状态失败", "orb", o.ID, "err", err)
 	} else {

@@ -81,10 +81,9 @@ function CliGroup({ cli }: { cli: OnePasswordStatus["cli"] }): ReactNode {
 							<Button
 								size="sm"
 								variant={cli.path ? "secondary" : "primary"}
-								disabled={install.isPending}
+								busy={install.isPending}
 								onClick={() => install.mutate()}
 							>
-								{install.isPending && <Spinner size={12} />}
 								{label}
 							</Button>
 						)
@@ -259,9 +258,9 @@ function AccountForm({
 						type="submit"
 						form={formId}
 						variant="primary"
+						busy={put.isPending}
 						disabled={!valid || disabled}
 					>
-						{put.isPending && <Spinner size={13} />}
 						{t("onePassword.form.connect")}
 					</Button>
 				</div>
@@ -317,7 +316,7 @@ function AccountRows({
 						})
 					}
 					trailing={
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs/normal text-muted">
 							{account.loginCount === undefined
 								? t("onePassword.account.unknown")
 								: t("onePassword.account.count", {
@@ -329,13 +328,13 @@ function AccountRows({
 			</GroupList>
 			<ErrorText error={del.error} />
 			<div className="flex flex-wrap justify-end gap-2 px-1.5">
-				<Button size="sm" disabled={del.isPending} onClick={onChange}>
+				<Button size="sm" pending={del.isPending} onClick={onChange}>
 					{t("onePassword.account.change")}
 				</Button>
 				<Button
 					size="sm"
 					variant="danger"
-					disabled={del.isPending}
+					busy={del.isPending}
 					onClick={async () => {
 						if (
 							await confirmAction({
@@ -348,7 +347,6 @@ function AccountRows({
 							del.mutate();
 					}}
 				>
-					{del.isPending && <Spinner size={12} />}
 					{t("onePassword.account.disconnect")}
 				</Button>
 			</div>

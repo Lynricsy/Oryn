@@ -275,7 +275,7 @@ function TriggerRow({
 						<IconButton
 							icon="trash"
 							label={t("github.triggers.delete", { name: trigger.name })}
-							disabled={del.isPending}
+							pending={del.isPending}
 							onClick={async () => {
 								if (
 									await confirmAction({
@@ -447,10 +447,9 @@ function PresetBar({
 						) : (
 							<Button
 								size="sm"
-								disabled={setGates.isPending}
+								pending={setGates.isPending}
 								onClick={() => setGates.mutate(gates)}
 							>
-								{setGates.isPending && <Spinner size={12} />}
 								{t("github.triggers.presetGatesApply")}
 							</Button>
 						)
@@ -520,10 +519,10 @@ export function TriggerDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!valid || agentMissing || pending}
+						busy={pending}
+						disabled={!valid || agentMissing}
 						onClick={save}
 					>
-						{pending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>

@@ -6,7 +6,7 @@
  * 都没有时是「不可用」占位：显示文件名，悬停看路径。Space 协调者的回复（`env.libraryOnly`）只有快照，没有时显示统一的说明。
  *
  * - 图片：`<img>`，点击进正文的灯箱画廊（`Markdown` 统一处理）。SVG 不直接加载（blob / 文件接口都不内联 SVG）：
- *   取回文本经 `sanitizeSvgMarkup` 清洗后作 `data:` 图片显示。
+ *   取回文本清洗后（`lib/svg-image.ts`）作 `data:` 图片显示。
  * - 视频：按宽高比预留放映框（元数据到之前按 16:9），`preload=metadata`；加载失败时给说明，本地文件再给「在文件中打开」。
  * - 音频：原生播放条，下面一行文件名。
  * 流式中还在长的段不挂载（`live`），只显示文件名占位，不发请求。
@@ -14,8 +14,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { rawFetch } from "../../api/client";
-import { sanitizeSvgMarkup } from "../../lib/ask-form";
 import { useAssetUrls } from "../../lib/asset-urls";
 import {
 	fileNameOf,
@@ -23,6 +21,7 @@ import {
 	type MediaType,
 	mediaKindOfMime,
 } from "../../lib/embed-target";
+import { loadSvg } from "../../lib/svg-image";
 import { uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
 import { type EmbedEnv, snapshotOf, useLocalFile } from "./env";
@@ -302,11 +301,7 @@ function SvgImage({
 }): ReactNode {
 	const q = useQuery({
 		queryKey: ["embed-svg", src],
-		queryFn: async () => {
-			const clean = sanitizeSvgMarkup(await (await rawFetch(src)).text());
-			if (!clean) throw new Error("svg rejected");
-			return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}`;
-		},
+		queryFn: () => loadSvg(src),
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});

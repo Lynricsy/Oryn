@@ -101,6 +101,9 @@ type attacher struct {
 	queuedCount int // 来自 queue_update 的待投递队列总数（忙时空回车走 abort_and_deliver_queue）
 	turnSeen    bool
 	cmdSeq      int
+	// unconfirmed 是发出去还没有等到应答的消息、命令与代码（命令 id）；answered 是答过、还没有撤下的提问 id。连接断开时据此提醒。
+	unconfirmed map[string]bool
+	answered    string
 	settleAt    time.Time
 	// queued 是本连接收到快照之前读到的输入行：待答请求 / 计划状态要等快照才建立，提前处理会把审批词当成普通消息发出。
 	queued []string
@@ -112,7 +115,7 @@ func newAttacher(o attachOpts) *attacher {
 	}
 	return &attacher{
 		o: o, printed: map[string]bool{}, ended: map[string]bool{}, awaiting: map[string]bool{},
-		pending: map[string]attachAsk{}, askPrinted: map[string]bool{},
+		pending: map[string]attachAsk{}, askPrinted: map[string]bool{}, unconfirmed: map[string]bool{},
 	}
 }
 
@@ -160,6 +163,10 @@ func (a *attacher) run(ctx context.Context) (int, error) {
 		fails++
 		if fails > attachRedials {
 			return 1, fmt.Errorf("连接已断开: %w", err)
+		}
+		if n := len(a.unconfirmed); n > 0 {
+			fmt.Fprintf(a.o.errw, "上一条没有确认（%d 条），没有自动重发：可能已经执行，也可能没有。请先看对话；没送达的消息会放在网页里这条线程的输入框上方\n", n)
+			clear(a.unconfirmed)
 		}
 		fmt.Fprintf(a.o.errw, "连接断开，重连中（%d/%d）…\n", fails, attachRedials)
 		select {
@@ -334,6 +341,14 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 		for _, f := range s.Agent.PendingUI {
 			a.uiRequest(f)
 		}
+		if a.answered != "" { // 答过之后断过线
+			if _, still := a.pending[a.answered]; still {
+				fmt.Fprintln(a.o.errw, "断线前的回答没有送到，请重新回答")
+			} else {
+				fmt.Fprintln(a.o.errw, "无法确认断线前的回答有没有送到，提问已经不在了，请看对话")
+			}
+			a.answered = ""
+		}
 		a.setPlan(s.Agent.PlanProposal)
 		a.turn.set(s.Agent.Turn, time.Now())
 		a.waiting = s.Agent.Waiting
@@ -402,6 +417,7 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			return 0, false, err
 		}
 	case "res":
+		delete(a.unconfirmed, m.ID)
 		var r struct {
 			Success bool   `json:"success"`
 			Error   string `json:"error"`
@@ -421,6 +437,7 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			}
 		}
 	case "error":
+		delete(a.unconfirmed, m.ID)
 		switch {
 		case m.ID != "":
 			a.endLine()
@@ -429,8 +446,19 @@ func (a *attacher) handle(ctx context.Context, conn *wsConn, m wsEnvelope) (int,
 			}
 		case mine && m.Code == "ui_resolved":
 			// ui.response 不带 id：待答先到先得，落败的应答收到此错误，不是订阅失败（请求的撤销随 ui.resolved / live.reset 到达）
+			a.answered = ""
 			a.endLine()
 			fmt.Fprintln(a.o.errw, "该请求已被其它客户端作答或已撤回")
+		case mine && a.answered != "":
+			// 同样是 ui.response 的错误：没有交到 agent，或无法确认
+			_, still := a.pending[a.answered]
+			a.answered = ""
+			a.endLine()
+			if still {
+				fmt.Fprintf(a.o.errw, "这次回答没有送到，请重新回答: %s (%s)\n", m.Message, m.Code)
+			} else {
+				fmt.Fprintf(a.o.errw, "无法确认这次回答有没有送到，请看对话: %s (%s)\n", m.Message, m.Code)
+			}
 		case mine:
 			return 1, true, &apiError{Code: m.Code, Message: m.Message}
 		}
@@ -678,6 +706,9 @@ func (a *attacher) uiRequest(frame json.RawMessage) {
 }
 
 func (a *attacher) resolve(id string) {
+	if id == a.answered {
+		a.answered = ""
+	}
 	if _, ok := a.pending[id]; !ok {
 		return
 	}
@@ -845,6 +876,7 @@ func (a *attacher) input(ctx context.Context, conn *wsConn, line string) (bool, 
 			fmt.Fprintf(a.o.errw, "无法作答: %v\n", err)
 			return false, nil
 		}
+		a.answered = a.pendOrder[len(a.pendOrder)-1]
 		return false, conn.send(ctx, map[string]any{"type": "ui.response", "threadId": a.o.threadID, "frame": resp})
 	}
 	if a.plan != nil {
@@ -920,7 +952,12 @@ func attachPythonPrefixLen(s string) int {
 }
 func (a *attacher) cmd(ctx context.Context, conn *wsConn, frame map[string]any) error {
 	a.cmdSeq++
-	return conn.send(ctx, map[string]any{"type": "cmd", "threadId": a.o.threadID, "id": "attach-" + strconv.Itoa(a.cmdSeq), "frame": frame})
+	id := "attach-" + strconv.Itoa(a.cmdSeq)
+	switch frame["type"] {
+	case "prompt", "follow_up", "bash", "eval", "btw":
+		a.unconfirmed[id] = true
+	}
+	return conn.send(ctx, map[string]any{"type": "cmd", "threadId": a.o.threadID, "id": id, "frame": frame})
 }
 
 // ---- --exit-on-idle ----

@@ -152,16 +152,24 @@ func TestE2ESessionFiles(t *testing.T) {
 	// 环境没了：原来的地址照样打开，旁问记录也读得到
 	r.pause(id, "stop", "stopped")
 	require.NoError(t, os.RemoveAll(r.drv.HomeDir(orb)))
+	orbFile := func(kind, name string) (int, []byte) {
+		return r.bytesOf("/api/v1/orbs/" + orb + "/fs/" + kind + "?" + url.Values{"thread": {id}, "offline": {"1"}, "path": {"~/.oryn/threads/" + id + "/" + base + "/" + name}}.Encode())
+	}
+	code, got := orbFile("file", "local/plan.md")
+	assert.Equal(t, 200, code, "停着机、还没人发现它不见了：%s", got)
+	assert.Equal(t, string(want["local/plan.md"]), string(got))
 	r.rest("POST", "/api/v1/threads/"+id+"/messages", map[string]any{"key": "after-loss", "message": "还在吗"}, nil, 202)
 	require.Eventually(t, func() bool { return r.orbState(id) == "failed" }, 60*time.Second, 50*time.Millisecond)
 	same()
-	at := "?" + url.Values{"thread": {id}, "path": {"~/.oryn/threads/" + id + "/" + base + "/local/plan.md"}}.Encode()
-	code, got := r.bytesOf("/api/v1/orbs/" + orb + "/fs/file" + at)
+	code, got = orbFile("file", "local/plan.md")
 	assert.Equal(t, 200, code)
 	assert.Equal(t, string(want["local/plan.md"]), string(got))
-	code, got = r.bytesOf("/api/v1/orbs/" + orb + "/fs/stat" + at)
+	code, got = orbFile("stat", "local/plan.md")
 	assert.Equal(t, 200, code, string(got))
 	assert.Contains(t, string(got), `"text":true`)
+	code, got = orbFile("file", "local/never-saved.md")
+	assert.Equal(t, 404, code)
+	assert.Contains(t, string(got), "kept_not_saved")
 	var btw apigen.KeptBtwHistory
 	r.rest("GET", "/api/v1/threads/"+id+"/session-files/btw", nil, &btw, 200)
 	require.Len(t, btw.Records, 1)

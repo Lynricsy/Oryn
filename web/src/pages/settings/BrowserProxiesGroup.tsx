@@ -78,7 +78,7 @@ function InUseList({
 	return (
 		<div role="alert" className="flex flex-col gap-1 text-err text-sm">
 			<p>{t("browserProfiles.proxy.inUse")}</p>
-			<ul className="flex flex-col gap-0.5 text-[12.5px] text-muted">
+			<ul className="flex flex-col gap-0.5 text-xs/normal text-muted">
 				{conflict.profiles.map((p) => (
 					<li key={p.id}>
 						{t("browserProfiles.proxy.usedByProfile", { name: p.name })}
@@ -112,7 +112,7 @@ function TestStatus({ proxy }: { proxy: Proxy }): ReactNode {
 	const run = useBrowserProxyTestState(proxy.id);
 	if (run?.status === "pending")
 		return (
-			<span className="inline-flex items-center gap-1.5 text-[12.5px] text-muted">
+			<span className="inline-flex items-center gap-1.5 text-xs/normal text-muted">
 				<Spinner size={11} />
 				{t("browserProfiles.proxy.testing")}
 			</span>

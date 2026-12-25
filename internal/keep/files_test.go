@@ -129,16 +129,16 @@ func (c *countReader) Read(b []byte) (int, error) {
 
 type env struct {
 	*Service
-	t    *testing.T
-	dir  string
-	st   *store.Store
-	orb  *fakeOrb
-	free int64
+	t          *testing.T
+	dir        string
+	st         *store.Store
+	orb        *fakeOrb
+	free, size int64
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, dir: t.TempDir(), orb: &fakeOrb{files: map[string]map[string]string{}}, free: 1 << 40}
+	e := &env{t: t, dir: t.TempDir(), orb: &fakeOrb{files: map[string]map[string]string{}}, free: 1 << 40, size: 1 << 40}
 	e.st = storetest.Open(t, t.Context(), e.dir)
 	t.Cleanup(func() { _ = e.st.Close() })
 	box, err := secrets.New(bytes.Repeat([]byte{7}, 32))
@@ -149,7 +149,7 @@ func newEnv(t *testing.T) *env {
 		e.exec(`INSERT INTO threads (id, orb_id, title_source, state, state_changed_at, session_dir, created_at, updated_at, kind)
 			VALUES (?, 'orb-1', 'auto', 'idle', 0, '/a', 1, 1, 'work')`, id)
 	}
-	e.Service = New(Config{DataDir: e.dir, Box: box, DiskFree: func() (int64, error) { return e.free, nil }, MinFree: func() int64 { return 1 << 30 }}, e.st, e.orb)
+	e.Service = New(Config{DataDir: e.dir, Box: box, DiskSize: func() (int64, error) { return e.size, nil }, DiskFree: func() (int64, error) { return e.free, nil }, MinFree: func() int64 { return 1 << 30 }}, e.st, e.orb)
 	return e
 }
 
@@ -212,6 +212,26 @@ func TestFailedSyncKeepsPreviousCopy(t *testing.T) {
 	assert.Equal(t, second, e.read(thrA, "s/local/a.md"))
 }
 
+// 全部留存合计到了数据盘的十分之一就不再存大的，放得下的小文件照样存；腾出空间后补上。
+func TestQuotaSkipsOnlyWhatDoesNotFit(t *testing.T) {
+	e := newEnv(t)
+	e.size = 1 << 20
+	big := strings.Repeat("x", 200<<10)
+	e.orb.put(thrA, "s/local/a-big.md", big)
+	e.orb.put(thrA, "s/local/b-small.md", "small")
+	require.ErrorIs(t, e.syncFiles(t.Context(), thrA), errQuota)
+	assert.False(t, e.files.once(t.Context(), thrA, &job{}))
+	st, err := e.Status(t.Context(), thrA)
+	require.NoError(t, err)
+	assert.EqualValues(t, "quota", *st.Pending)
+	assert.Equal(t, "small", e.read(thrA, "s/local/b-small.md"))
+	_, _, err = e.Open(t.Context(), thrA, "s/local/a-big.md")
+	require.ErrorIs(t, err, ErrNotFound)
+	e.size = 1 << 30
+	require.NoError(t, e.syncFiles(t.Context(), thrA))
+	assert.Equal(t, big, e.read(thrA, "s/local/a-big.md"))
+}
+
 // 写好文件、没来得及登记就被杀掉的，与换下来的旧内容，都由清理收走；在用的不动。
 func TestSweepRemovesUnregistered(t *testing.T) {
 	e := newEnv(t)
@@ -219,7 +239,7 @@ func TestSweepRemovesUnregistered(t *testing.T) {
 	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	e.orb.put(thrA, "s/local/a.md", strings.Repeat("new ", 40<<10))
 	require.NoError(t, e.syncFiles(t.Context(), thrA))
-	_, err := e.blobs.put(strings.NewReader(strings.Repeat("x", inlineMax+1)))
+	_, err := e.blobs.put(t.Context(), strings.NewReader(strings.Repeat("x", inlineMax+1)))
 	e.blobs.held.Clear() // 进程在登记之前没了
 	require.NoError(t, err)
 	require.Len(t, e.onDisk(), 3)
@@ -506,7 +526,7 @@ func TestLongFirstSync(t *testing.T) {
 	require.NoError(t, e.syncFiles(t.Context(), thrA))
 	require.Equal(t, 2, n)
 
-	b, err := e.blobs.put(strings.NewReader(strings.Repeat("y", 200<<10)))
+	b, err := e.blobs.put(t.Context(), strings.NewReader(strings.Repeat("y", 200<<10)))
 	require.NoError(t, err)
 	old := time.Now().Add(-2 * orphanAge)
 	require.NoError(t, os.Chtimes(e.blobs.path(b.id), old, old))

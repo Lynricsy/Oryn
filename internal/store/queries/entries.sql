@@ -30,6 +30,10 @@ SELECT count(*) FROM entries WHERE thread_id = @thread_id AND file = @file AND e
 -- name: DeleteStaleEntries :execrows
 DELETE FROM entries WHERE thread_id = @thread_id AND file = @file AND stale = 1;
 
+-- Whether the conversation went on at or after @since (unix ms): omp's own bookkeeping entries do not count.
+-- name: HasMessagesSince :one
+SELECT EXISTS (SELECT 1 FROM entries WHERE thread_id = @thread_id AND type IN ('message', 'custom_message') AND ts >= CAST(@since AS INTEGER));
+
 -- name: GetThreadEntryCursor :one
 SELECT last_seq, leaf_entry_id FROM threads WHERE id = @id;
 

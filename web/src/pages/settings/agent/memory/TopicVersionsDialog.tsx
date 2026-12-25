@@ -101,7 +101,7 @@ function VersionItem({
 			data-topic-version={v.id}
 			className={`flex flex-col gap-1.5 rounded-md border px-3 py-2 ${pinned ? "border-border-strong" : "border-border"}`}
 		>
-			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
+			<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/normal">
 				<span className="font-[550] text-fg">
 					{t(`memoryPage.owner.versions.source.${v.source}`)}
 				</span>
@@ -129,7 +129,7 @@ function VersionItem({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => onPin(null)}
 						>
 							{t("memoryPage.owner.versions.unpin")}
@@ -139,7 +139,7 @@ function VersionItem({
 							<Button
 								size="sm"
 								icon="pin"
-								disabled={busy}
+								pending={busy}
 								onClick={() => onPin(v.id)}
 							>
 								{t("memoryPage.owner.versions.pin")}
@@ -149,7 +149,7 @@ function VersionItem({
 				</span>
 			</div>
 			{purged ? (
-				<p data-version-purged="" className="m-0 text-[12.5px] text-faint">
+				<p data-version-purged="" className="m-0 text-xs/normal text-faint">
 					{t("memoryPage.owner.versions.purged")}
 				</p>
 			) : (

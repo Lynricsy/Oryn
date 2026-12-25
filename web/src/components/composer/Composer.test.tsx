@@ -1020,7 +1020,7 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(box().value).toContain("重启前发的");
 		expect(box().value).toContain("正在写的新内容");
 		expect(strip().getByText("a.txt")).toBeInTheDocument();
-		expect(screen.getByRole("alert")).toHaveTextContent("无法确认");
+		expect(screen.getByRole("alert")).toHaveTextContent("可能已经收到");
 	});
 
 	it("agent 已就绪：不显示气泡，草稿等应答后才清空", async () => {
@@ -1300,6 +1300,7 @@ describe("忙时「中断并发送」只中断看到的那个回合", () => {
 		cmd.mockReset();
 		resetThreadStores();
 		resetComposerDrafts();
+		toastsStore.setState({ toasts: [] });
 		getThreadStore(A).setState({
 			agentStatus: "ready",
 			running: true,

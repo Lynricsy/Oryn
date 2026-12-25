@@ -189,7 +189,7 @@ func (s *Service) syncCode(ctx context.Context, orbID string) error {
 			return nil
 		}
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, errDiskFull) {
+			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) {
 				failed = err
 				break
 			}
@@ -385,7 +385,7 @@ func (s *Service) fetchPack(ctx context.Context, orbID, path string, want, have 
 	if len(slices.Concat(want, have)[0]) == sha256.Size*2 {
 		pr.sum = sha256.New()
 	}
-	b, err := s.blobs.put(pr)
+	b, err := s.blobs.put(ctx, pr)
 	if err != nil {
 		return blob{}, err
 	}
@@ -437,7 +437,7 @@ func (s *Service) fetchLfs(ctx context.Context, orbID, path string, l apigen.Kep
 	}
 	defer resp.Body.Close()
 	h := sha256.New()
-	b, err := s.blobs.put(io.TeeReader(resp.Body, h))
+	b, err := s.blobs.put(ctx, io.TeeReader(resp.Body, h))
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != l.Oid {
 		err = fmt.Errorf("LFS object %s does not match its id", l.Oid)
 	}

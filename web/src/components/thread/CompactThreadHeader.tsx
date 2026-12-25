@@ -65,6 +65,7 @@ import {
 	shortPath,
 	threadHue,
 	useOrbOf,
+	useShownOrb,
 	useThreadActions,
 	useThreadProject,
 	useThreadSpace,
@@ -105,7 +106,7 @@ export function CompactThreadHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const thread = useThread(threadId, (s) => s.thread);
-	const orb = useOrbOf(threadId);
+	const orb = useShownOrb(useOrbOf(threadId));
 	const navigate = useNavigate();
 	// box 线程（M23）：拿到 box 之后环境写成 `<box> · <app 或 机器>`；之前保持 orb 的文案与图标
 	const box = useBoxOfOrb(orb?.box ? orb.id : undefined);
@@ -147,6 +148,7 @@ export function CompactThreadHeader({
 	// 原生页头画不了 Nerd 字形：可能接管原生页头时先在网页里画成模板图（见 nerd-mask.ts）
 	const titleMask = useNerdMask(card.icon, nativeOn);
 	const projectMask = useNerdMask(project?.icon ?? undefined, nativeOn);
+	const spaceMask = useNerdMask(space?.icon ?? undefined, nativeOn);
 	const hue = threadHue(thread?.color);
 	const title = card.text || t("thread.untitled");
 	const working = thread?.state === "working";
@@ -325,7 +327,7 @@ export function CompactThreadHeader({
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
 			...pick(["link", "systemShare", "openInApp"]),
 		],
-		pick(["debug", "delete"]),
+		pick(["debug", "forgetMemory", "delete"]),
 	];
 
 	// 状态行：线程的状态再多也只挤在胶囊第二行，按 Space / 项目 / 运行环境 / 定时 / 公开 的顺序
@@ -333,7 +335,7 @@ export function CompactThreadHeader({
 	if (space)
 		meta.push(
 			<span key="space" className="inline-flex min-w-0 items-center gap-1">
-				<Icon name="target" size={11} className="shrink-0 text-faint" />
+				<ProjectBadge name={space.name} icon={space.icon} size={13} />
 				<span className="truncate">{space.name}</span>
 			</span>,
 		);
@@ -391,17 +393,19 @@ export function CompactThreadHeader({
 
 	// 原生页头的胶囊第二行：与上面的 meta / marks 一一对应
 	const nativeMeta: NativeSeg[] = [];
-	if (space) nativeMeta.push({ text: space.name, icon: { symbol: "target" } });
-	if (nativeOn && project) {
-		const colors = avatarHex(nameHue(project.name), dark);
-		const initial = { glyph: firstGrapheme(project.name), ...colors };
+	const pushBadge = (
+		{ name, icon }: { name: string; icon?: string },
+		mask: typeof projectMask,
+	) => {
+		const colors = avatarHex(nameHue(name), dark);
+		const initial = { glyph: firstGrapheme(name), ...colors };
 		nativeMeta.push({
-			text: project.name,
-			icon: project.icon
-				? (glyphTile(project.icon, projectMask, colors) ?? initial)
-				: initial,
+			text: name,
+			icon: icon ? (glyphTile(icon, mask, colors) ?? initial) : initial,
 		});
-	}
+	};
+	if (nativeOn && space) pushBadge(space, spaceMask);
+	if (nativeOn && project) pushBadge(project, projectMask);
 	if (orb && env)
 		nativeMeta.push(
 			boxText
@@ -573,7 +577,7 @@ export function CompactThreadHeader({
 					{error ? (
 						<span
 							role="alert"
-							className="max-w-full truncate text-[11.5px] text-err leading-4"
+							className="max-w-full truncate text-xs text-err leading-4"
 						>
 							{error}
 						</span>
@@ -582,7 +586,7 @@ export function CompactThreadHeader({
 							// 段间的「·」由 ::before 画（第一段之外），各段自己决定能不能被挤窄
 							<span
 								data-testid="title-meta"
-								className="flex max-w-full items-center gap-1.5 overflow-hidden text-[11.5px] text-muted leading-4 [&>*+*]:before:mr-0.5 [&>*+*]:before:text-ghost [&>*+*]:before:content-['·']"
+								className="flex max-w-full items-center gap-1.5 overflow-hidden text-xs text-muted leading-4 [&>*+*]:before:mr-0.5 [&>*+*]:before:text-ghost [&>*+*]:before:content-['·']"
 							>
 								{meta}
 							</span>
@@ -709,7 +713,7 @@ export function TitleMenu({
 								data-menu-key={item.key}
 								disabled={item.disabled}
 								onClick={() => choose(item)}
-								className="flex flex-col items-center gap-1 rounded-[14px] px-1 pt-2 pb-1.5 text-[11.5px] text-fg transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40"
+								className="flex flex-col items-center gap-1 rounded-[14px] px-1 pt-2 pb-1.5 text-xs text-fg transition-colors duration-150 hover:bg-hover active:bg-active disabled:opacity-40"
 							>
 								{item.icon && <Icon name={item.icon} size={18} />}
 								<span className="max-w-full truncate">{item.label}</span>

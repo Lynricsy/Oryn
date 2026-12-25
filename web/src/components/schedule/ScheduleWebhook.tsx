@@ -122,7 +122,7 @@ export function ScheduleWebhookSection({
 						size="sm"
 						icon="webhook"
 						className="self-start"
-						disabled={busy}
+						pending={busy}
 						onClick={() => void apply({})}
 					>
 						{t("schedule.webhook.enable")}
@@ -170,7 +170,7 @@ export function ScheduleWebhookSection({
 						<Button
 							size="sm"
 							icon="refresh"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void rotate()}
 						>
 							{t("schedule.webhook.rotate")}
@@ -178,7 +178,7 @@ export function ScheduleWebhookSection({
 						<Button
 							size="sm"
 							icon="key"
-							disabled={busy}
+							pending={busy}
 							aria-expanded={editing}
 							onClick={() => setEditing((v) => !v)}
 						>
@@ -189,7 +189,7 @@ export function ScheduleWebhookSection({
 						{hook.hasSecret && (
 							<Button
 								size="sm"
-								disabled={busy}
+								pending={busy}
 								onClick={() => void removeSecret()}
 							>
 								{t("schedule.webhook.removeSecret")}
@@ -198,7 +198,7 @@ export function ScheduleWebhookSection({
 						<Button
 							size="sm"
 							variant="danger"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void disable()}
 						>
 							{t("schedule.webhook.disable")}
@@ -239,7 +239,8 @@ export function ScheduleWebhookSection({
 								<Button
 									size="sm"
 									variant="primary"
-									disabled={!secret || busy}
+									pending={busy}
+									disabled={!secret}
 									onClick={() => void saveSecret()}
 								>
 									{t("schedule.webhook.secretSave")}

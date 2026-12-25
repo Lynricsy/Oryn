@@ -47,7 +47,7 @@ export function StatusCard(): ReactNode {
 					box="sm"
 					size={14}
 					label={t("memoryPage.status.recheck")}
-					disabled={q.isFetching}
+					busy={q.isFetching}
 					onClick={() => void q.refetch()}
 				/>
 			}
@@ -66,7 +66,7 @@ export function StatusCard(): ReactNode {
 /** 行尾的数值：次要灰、等宽数字。 */
 function Value({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<span className="text-[12.5px] text-muted tabular-nums">{children}</span>
+		<span className="text-xs/normal text-muted tabular-nums">{children}</span>
 	);
 }
 
@@ -128,7 +128,7 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 					title={t("memoryPage.status.version")}
 					meta={t("memoryPage.status.tested", { tested: s.testedMinor })}
 					trailing={
-						<span className="font-mono text-[12.5px] text-muted">
+						<span className="font-mono text-xs/normal text-muted">
 							{s.version ?? "—"}
 						</span>
 					}
@@ -154,6 +154,13 @@ function StatusBody({ status: s }: { status: MemoryStatus }): ReactNode {
 						</Value>
 					}
 				/>
+				{(s.heldBatches ?? 0) > 0 && (
+					<GroupRow
+						title={t("memoryPage.status.heldBatches")}
+						meta={t("memoryPage.status.heldBatchesHint")}
+						trailing={<Value>{formatCount(s.heldBatches ?? 0)}</Value>}
+					/>
+				)}
 				<GroupRow
 					title={t("memoryPage.status.failedTasks")}
 					meta={

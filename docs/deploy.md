@@ -22,7 +22,7 @@ scripts/fetch-core.sh           # 按 core/source.json 下载并校验 omp 到 b
 make image                      # 构建 orb 镜像 oryn-orb:dev
 ```
 
-GHCR 上的 `oryn-orb:<版本>` 每天重建一次，软件包全部升级到 Arch 当天的最新版本，`orbd`、`oryn` 与 Oryn Core 仍是该版本的组件；同一个标签会指向新的构建，`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。docker 驱动的 provider 每隔 `docker.pull_interval`（缺省 `1h`，`0` = 不检查）重新 `docker pull` 配置的镜像：拉到新构建后，之后新建的 orb 用新镜像，已有 orb 不受影响，provider 上的项目快照随之失效（第 10 节）；拉取成功后还会 `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/Lynricsy/Oryn`，清理被替换下来、已无容器引用的旧 orb 镜像（快照镜像有名字，不受影响）。本机构建、从没拉取过的镜像（`oryn-orb:dev`、官方 VS Code 派生镜像）没有 RepoDigests，provider 不检查。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
+GHCR 上的 `oryn-orb:<版本>` 每周一重建一次，软件包全部升级到 Arch 当天的最新版本，`orbd`、`oryn` 与 Oryn Core 仍是该版本的组件；同一个标签会指向新的构建，`<版本>-<UTC 日期>`（如 `0.1.0-rc.12-20261130`）建好后不再变动，要钉定或回滚时用它。docker 驱动的 provider 每隔 `docker.pull_interval`（缺省 `1h`，`0` = 不检查）重新 `docker pull` 配置的镜像：拉到新构建后，之后新建的 orb 用新镜像，已有 orb 不受影响，provider 上的项目快照随之失效（第 10 节）；拉取成功后还会 `docker image prune -f --filter label=org.opencontainers.image.source=https://github.com/Lynricsy/Oryn`，清理被替换下来、已无容器引用的旧 orb 镜像（快照镜像有名字，不受影响）。本机构建、从没拉取过的镜像（`oryn-orb:dev`、官方 VS Code 派生镜像）没有 RepoDigests，provider 不检查。下文的配置示例用 `ghcr.io/lynricsy/oryn-orb:<版本>`；从源码构建时换成 `oryn-orb:dev`。
 
 #### 代码编辑器：VSCodium 与官方 VS Code
 
@@ -33,7 +33,7 @@ git checkout v<版本>
 BASE=ghcr.io/lynricsy/oryn-orb:<版本> make image-vscode   # 产出 oryn-orb:<版本>-vscode；不给 BASE 时取 oryn-orb:dev
 ```
 
-派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，provider 不会自动更新它：底镜像更新后（每天重建或升级版本）要重新构建派生镜像。
+派生镜像只换编辑器：`code` 改指 `/opt/vscode`，任务栏显示为 VS Code，VSCodium 仍以 `codium` 保留；构建后重跑同一份离线冒烟。产物只能留在本机，不要推送到任何公开仓库。派生镜像是本机构建的，provider 不会自动更新它：底镜像更新后（每周重建或升级版本）要重新构建派生镜像。
 
 orb 镜像解压后约 9.9 GB，官方 VS Code 派生镜像在此之上再加约 1.1 GB，Docker 数据盘需预留相应空间；Firecracker 根盘（第 12 节 `make fc-artifacts`）按镜像实际用量自动定大小。镜像内置 `/usr/local/share/oryn/desktop-apps.json` 应用清单与 `desktop-icons/` 图标目录；不含该清单的自定义镜像在桌面任务栏里只有内置的 Chromium。
 
@@ -85,7 +85,7 @@ docker0 地址因机器而异，用 `ip -4 addr show docker0` 查看（例如有
 - **备份**：`oryn.db`、`data_dir/kept/` 与 `master.key` 要是同一时刻的：停下 `orynd` 再一起复制，或给数据盘做一次包含三者的快照。运行中先在线备份数据库、再复制 `kept/` 不保证完整：其间被改写或删除的留存，文件会被清理掉，而数据库副本里还登记着。
 - **恢复**：停下 `orynd`，把同一次备份的三样一起放回再启动。运行中的清理会删掉当前数据库没有登记的文件（一小时之内写的除外，按写入时间算，所以较早的文件会马上删掉）。不要先只放回旧的数据库启动、过后再换回新的；要这样做，先把 `kept/` 另存一份。
 - **只恢复了数据库**：有的文件登记还在、内容不在。信息面板会列出哪些读不出来，打开时报 `kept_content_missing`，不会打开成别的内容；环境还在的，连上后自动重新保存。之后补回 `kept/`，页面上又能打开；已经换到新环境的，这些文件不会再自动写进环境，agent 读不到，需要时把内容贴给它。
-- **退回旧版 `orynd`**：旧版能打开升级后的数据库，不读留存，也不清理 `kept/`，目录留在原处即可。但在旧版里删除线程，数据库里它的留存登记与小文件会随外键一起删掉；`kept/` 里对应的文件等再次升级后清理。
+- **占多少磁盘**：全部留存合计至多占数据盘总容量的十分之一，磁盘剩余低于 `repos.min_free_gb`（缺省 2 GB）时也停下；放不下的在页面上写明，腾出空间后自动接着存。线程删除时一并删掉，`kept/` 里的文件随后一小时左右清理。
 
 `data_dir/workspace-archives/` 同样不是缓存：闲置回收删掉 orb 磁盘之后，这些线程的工作区只存在于这里的备份文件里（见下文「工作区回收（M39）」），文件由 `master.key` 加密。备份时把它与 `oryn.db`、`master.key` 放在同一个一致的时间点。
 
@@ -221,7 +221,7 @@ orb 里带 portal 的受管服务经 `https://t-<线程短码>-p<端口>.<portal
 
 - **共用泛域名与证书**：Boxes 部署的应用地址是 `https://<app>.<portal_domain>/`，与线程 Portal（`t-<短码>-p<端口>`）、Artifact 隔离帧及发布页（`a-…` / `p-…`）共用同一个 `portal_domain` 通配 DNS 记录与 `*.<portal_domain>` 通配证书，不需要新的 DNS 记录或反代站点。与线程 Portal 不同，box 应用默认公开（设为私有后经 `/portal/auth?h=<app>` 握手换取该应用主机的 `__Host-oryn_portal` Cookie），请求不计用户交互、不唤醒停机的 box（停机时回 `503 app_unavailable`），普通响应保留应用自己的 `X-Frame-Options` 与 CSP（仅带 `?oryn-preview` 的主站悬停预览请求改写内嵌头）。未配置 `portal_domain` 时仍可使用 Boxes，但应用没有外部地址，`ORYN_DEPLOYMENT_URL` 为空串。
 - **box 的数据在哪、哪些操作会丢**：每台 box 是一台带 `box` 标记的常驻 orb，应用的 release（`~/apps/<app>/releases/`）与跨部署数据目录（`~/apps/<app>/data/`）直接存在这台 orb 的磁盘里，不挂载独立宿主卷——Docker / Sysbox 驱动下是容器可写层，Firecracker 驱动下是该 VM 的可写盘。容器或 VM 重启、手动或按时段停机再启动、重新部署与回滚都保留数据；下线应用（`undeploy`）默认保留 `~/apps/<app>/data/`，传 `--purge-data`（或 REST `purgeData=true`）才一并删除；**删除 box，或在宿主上直接 `docker rm` 容器、删除 VM 目录，会连同整台机器上的全部应用与数据永久丢失**。同一台 box 上的所有应用与线程以同一个带免密 `sudo` 的 `user` 运行，彼此无隔离，不可信的应用应放到单独的 box；已存在的 box 不会随重建 `oryn-orb` 镜像自动更新 `orbd`。
-- **Firecracker 的名额与磁盘**：Firecracker 驱动下，运行或冻结中的 box 持续占用 `firecracker.limits.max_vms` 的一个名额并计入 `limits.max_memory_mb`；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整（详见[第 12 节](#12-firecracker-providerm11b)）。
+- **Firecracker 的名额与磁盘**：Firecracker 驱动下，运行或冻结中的 box 持续计入 `firecracker.limits.max_memory_mb`（配置了 `limits.max_vms` 时也占一个名额），不会为了腾名额被停掉；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整（详见[第 12 节](#12-firecracker-providerm11b)）。
 
 ## 5. 本机 Docker provider
 
@@ -240,7 +240,7 @@ orb_url: "http://172.17.0.1:7600"    # 注入 orb 的 ORYN_URL = docker0 地址 
 driver: docker
 docker:
   image: "ghcr.io/lynricsy/oryn-orb:<版本>"   # 从源码构建时为 oryn-orb:dev；官方 VS Code 派生镜像为 oryn-orb:<版本>-vscode
-  pull_interval: 1h                           # 定时重新拉取 image（GHCR 镜像每天重建）；0 = 不检查，本机构建的镜像不检查
+  pull_interval: 1h                           # 定时重新拉取 image（GHCR 镜像每周重建）；0 = 不检查，本机构建的镜像不检查
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -343,20 +343,55 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 5. 升级前就已经丢失的环境，provider 没有记录可以对照，会显示「没有这个环境的记录」。
 6. 用 `dispatch` 脚本的，按下文脚本契约加上 `ORB_MUST_EXIST`。
 
+### 升级与回退
+
+**先看这一版的升级说明**（`docs/upgrade-<版本>.md`，没有就看 Release 说明）。它和本节不一致时以它为准，例如 [0.4.0](upgrade-0.4.0.md#退回-034) 的控制面打开过正式数据库之后，不能退回 0.3.4。
+
+每次升级的次序都一样：
+
+1. **备份程序和配置**。在每台供应端主机与控制面主机上，动任何东西之前先做：
+   ```bash
+   sudo mkdir -p /var/backups/oryn/<旧版本>
+   sudo cp -a --parents /etc/oryn /usr/local/bin/oryn /var/backups/oryn/<旧版本>/
+   # 控制面主机上再加这两个
+   sudo cp -a --parents /usr/local/bin/orynd /usr/local/lib/oryn/omp /var/backups/oryn/<旧版本>/
+   ```
+   `--parents` 保留原来的目录层次，不会因为都叫 `oryn` 而互相覆盖。旧的环境镜像也先留着。
+2. **升级供应端**：程序和环境镜像一起换，见[下一节](#升级-orb-镜像orbd)。确认每台都已连上再往下走。
+3. **停下控制面，备份数据**。停下之后再复制，数据库和文件才是同一时刻的；复制失败（比如磁盘不够）就不要往下走：
+   ```bash
+   sudo systemctl stop orynd
+   sudo cp -a --parents <data_dir> /var/backups/oryn/<旧版本>/
+   ```
+   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/` 缺一不可。备份含有密钥和对话，妥善保管。
+4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
+
+**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
+
+1. 停下 `orynd`，把现在的 `data_dir` 改个名字留着，不要删。
+2. 把备份里的 `data_dir`、`/etc/oryn`、`orynd`、`oryn`、`omp` 放回原处，再启动。
+3. 供应端换回旧程序、旧配置和旧镜像。
+
+升级之后产生的对话和设置不在备份里，退回后看不到；它们还在第 1 步留下的目录里。
+
 ### 升级 orb 镜像（orbd）
+
+**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**，那里还有只跟这一版有关的步骤。
 
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
 
 **1. 升级**
 
-先按第 1 节换 `orynd`、`oryn`，按第 8 节「升级」换 `omp` 并重启 orynd，再在每台 provider 主机上换镜像：
+次序是**先供应端，后控制面**：反过来的话，旧供应端可能不认识新控制面的任务，已有的环境会叫不醒，直到供应端也升上去。先按[上一节](#升级与回退)备份程序和配置，再在每台 provider 主机上换 `oryn` 程序和镜像，一次重启：
 
-- **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每天的重建里仍是旧版本的 `orbd`。
+- **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每周的重建里仍是旧版本的 `orbd`。
 - **Docker，本机构建**：检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`。标签仍是 `oryn-orb:dev` 时不用改配置。provider 在另一台主机时，要在那台主机上构建。
 - **Docker，官方 VS Code 派生镜像**：provider 不会自动更新它。换完底镜像后用 `BASE=<新底镜像> make image-vscode` 重新构建，再让 `docker.image` 指向新的派生镜像。
 - **Firecracker**：Release 不带根盘。检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`、`make fc-artifacts`，再按第 12 节「产物」用 `install` 把 `rootfs.ext4` 换成新文件，不能原地覆盖。
 
 Docker 与 Firecracker 的 provider 会随心跳上报新的基础镜像身份，之后旧的项目快照与预热 orb 不再选用。`dispatch` 驱动上报的只是镜像标签，标签不变就认不出内容变了，旧项目快照最长还会用到 `snapshots.max_age`（默认 72 小时）；它的镜像怎样更新没有核实，不在这里说明。
+
+每台供应端都连上之后，再按第 1 节换 `orynd`、`oryn`，按第 8 节「升级」换 `omp`，重启 orynd。用着记忆服务的，如果那一版的升级说明要求先停 `api`，在动供应端之前就停，控制面起来之后再启动。
 
 **2. 确认镜像版本**
 
@@ -428,7 +463,7 @@ docker 驱动默认给每个 orb 加 `--cap-drop NET_RAW --cap-drop NET_ADMIN`�
 - docker 驱动给新容器加 `--security-opt seccomp=<orb-seccomp.json>`（`internal/providerrt/orb-seccomp.json`）：moby 默认配置末尾追加一条规则，放行 `clone` / `unshare` 建 user namespace，供 Chromium 自己的沙箱使用（mount、setns、clone3 仍按默认只给有 CAP_SYS_ADMIN 的进程）。`extra_run_args` 里自带 `seccomp` 选项时不追加。代价是 orb 内进程能建 user namespace，内核暴露面略增，与 Chrome 官方推荐的容器配置相同。
 - orbd 启动时探测能否建 user namespace：能则 Chromium 与代码编辑器带沙箱运行；不能（升级前建的旧容器、dispatch 驱动的机器）都退回 `--no-sandbox`（Chromium 保留警告条）。新建的 orb 才有沙箱。
 - 镜像里的受管策略 `/etc/chromium/policies/managed/oryn.json`（源文件 `images/orb/chromium-policy.json`，root 所有、权限 0644，不随 Profile 传播，运行时不改写）禁止安装扩展，并把代理固定指向 orbd 的本地转发器 `http://127.0.0.1:7824`（M36 之前是固定直连）。被注入的 agent 因此无法往共享 Profile 里植入扩展或代理设置；出口由转发器按控制面下发的配置决定，见下文「桌面浏览器出口代理」。这条策略防的是经 Profile 归档长期驻留：orb 里的 agent 有 sudo，挡不住正在运行的 agent 改动本机。同一份策略还关掉翻译、保存密码与地址、通知与定位授权、下载另存为对话框等会挡住页面的气泡，完整清单见 [protocol.md 的「镜像策略」](protocol.md#镜像策略)。
-- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每天重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
+- Chromium 与代码编辑器随镜像发布，**要定期更新 orb 镜像**以跟进安全更新：用 GHCR 镜像时 provider 按 `docker.pull_interval` 自动重新拉取同一标签（每周重建），从源码构建时重跑 `make image`，用官方 VS Code 派生镜像时随后重跑 `make image-vscode`。已存在的 orb 用的仍是旧镜像。
 
 ### 桌面浏览器出口代理（M36）
 
@@ -742,7 +777,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 「研究可用工具」对话框里的工具列表由 orynd 以 Streamable HTTP 连上服务器取得（`GET /api/v1/assistant/mcp-servers/{name}/tools`，20 秒超时）；SSE 服务器列不出来，改为手填工具名。「自报只读」取自服务器的 `annotations.readOnlyHint`，是服务器自己的说法，不是保证，所以对话框不预先勾选任何工具。只勾不会对外发送数据、不会改动任何东西的读取工具：邮件的「发送」、日历的「创建」一旦勾上，网页或邮件里的注入就能借研究员调用它们。
 
-**受限的一段**：公网研究与 MCP 检查的发现进主线时，主线 agent 先以 `main_restricted` 变体重启：内置工具只有 `read`，没有 `PI_PROXY` 与 MCP 凭据，宿主工具只剩只读的一组与 `stay_silent`（没有 `oryn`、`computer_*`、`update_main_notes` 与写类工具）。orynd 只在 orbd 报回这个变体之后才投递，这一轮结束后主线下一次启动恢复完整工具表。主人恰好在这一轮里发来的消息由受限的 agent 回答，下一条消息起恢复。内部关联的发现与「交给助手」的运行结果照常交给完整工具表的主线。
+**受限的一段**：公网研究与 MCP 检查的发现进主线时，主线 agent 先以 `main_restricted` 变体重启：内置工具只有 `read`，没有 `PI_PROXY` 与 MCP 凭据，宿主工具只剩只读的一组与 `tell_owner`、`item_list`（没有 `oryn`、`computer_*`、`update_main_notes` 与写类工具）。orynd 只在 orbd 报回这个变体之后才投递，这一轮结束后主线下一次启动恢复完整工具表。主人恰好在这一轮里发来的消息由受限的 agent 回答，下一条消息起恢复。内部关联的发现与「交给助手」的运行结果照常交给完整工具表的主线。
 
 **花费**：研究员对话的模型用量照常记进统计。当天（本地时区）合计达到每日上限（缺省 20 美元，可设 0.1–1000）后，当天不再发起运行，并发一条 `budget` 类系统通知，每天至多一条。常驻占用不变：研究运行期间，每个研究员各多一个协调 omp。这个上限按 Core 上报的美元花费计算，不能代替订阅套餐的额度：Fireworks Nexus 的 `auto` 在上游没有给出价格时按 0 美元记账，不会触发上限，用量请看 Nexus 自己的额度。
 
@@ -1107,7 +1142,7 @@ driver: firecracker
 firecracker:
   disk_gb: 40                                  # 每台 VM 的可写盘（稀疏文件，按实际写入占空间）
   # uid_base: 2000000000                       # 槽位 n 的 jailer uid/gid = uid_base + n；须避开 subuid/subgid 与已有用户
-  limits: { max_vms: 8, max_memory_mb: 32768 } # 超出时 spawn 失败，原因 capacity
+  limits: { max_memory_mb: 0 }                 # 运行与冻结中的 VM 内存合计上限；0（缺省）= 宿主的物理内存，至少 32768
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
@@ -1125,6 +1160,7 @@ sudo systemctl enable --now oryn-provider-fc
 ### 行为差异
 
 - **冻结**只停 vCPU，内存仍留在宿主进程里，和 `docker pause` 一样占内存；`limits.max_memory_mb` 把冻结的 VM 也算在内。
+- **名额不够时**：要启动 VM 而超出 `limits` 时，控制面停掉这台 provider 上冻结最久的一台环境（它的主人回来时照常唤醒），腾出名额再启动；冻结中的程序随之结束，与冻结 24 小时后自动停机一样。正在搬迁或保存的环境、box 与沙箱不停。没有冻结的环境可停时，创建失败，原因 `capacity`。`limits.max_vms` 不写就不限台数，只按内存算。
 - **停机**向 guest 发关机请求，30 秒内不退出就强杀；磁盘和槽位保留，下次唤醒重新开机。
 - **项目快照**是可写盘的稀疏复制（文件系统支持时用 reflink），运行中的 VM 拍快照时先在 guest 里冻结文件系统、暂停 VM、复制、再恢复，前后不到几秒。
 - guest 里的 orbd 作为 PID 1 启动，时间、主机名、DNS 和令牌经 vsock 下发；模型与 git 的密钥仍然不进 VM。令牌只放在 guest 的 tmpfs `/run/oryn/orb-token`（`$HOME/.oryn/orb-token` 是指向它的链接），可写盘和由它复制出的快照里没有令牌；发布快照或 fork 之后，控制面还会给源 orb 换一次令牌。
@@ -1142,7 +1178,7 @@ firecracker:
 
 - **不需要额外的网络配置**：沙箱的 link 走 vsock。guest 里的 `orbd` 连 `CID 2 : 5006`，Firecracker 把连接转到 jail 里的 `v.sock_5006`，provider 再以 TCP 转发到 `orb_url` 的 host:port（TLS 与令牌仍是 orbd 与 orynd 端到端）。`none` 模式的 VM 不建 tap、guest 里没有网卡；`egress` 模式与普通 orb 一样有 tap，受上面「网络」一节的 nft 规则约束。切换网络就是把这台 VM 的 tap `up` / `down`。
 - **需重装含新 orbd 的根盘**：沙箱里跑的是根盘自带的 `orbd`。先 `make image && make fc-artifacts`，再按上面「产物」一节用 `install` 把新的 `rootfs.ext4` 换上去——**换成新文件，不能原地覆盖**（运行中 VM 的基础盘是它的硬链接）。换根盘后旧的项目快照全部失效（既有行为）。根盘没更新时创建沙箱会失败，原因 `orbd in the provider image has no sandbox mode; rebuild the orb image`。
-- 沙箱 VM 与普通 orb 共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额时创建回 `capacity`。规格取 `firecracker.types`。
+- 沙箱 VM 与普通 orb 共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额又没有冻结的环境可停时，创建回 `capacity`。规格取 `firecracker.types`。
 - provider 重启后为仍在运行的沙箱 VM 重建 vsock 中继，沙箱里的 `orbd` 随之自动重连。
 
 开发环境的 `dev/provider-fc.yaml` 已带 `sandbox: { enabled: true }`。
@@ -1394,8 +1430,18 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 - 工程记忆的 mental model（每个项目的 `project-conventions`、`project-decisions` 与全局的 `user-preferences`）在 consolidation 之后增量刷新，另有三项由 orynd 强制：同一篇两次自动刷新至少隔 30 分钟（`min_refresh_interval_seconds`，从上一次完成时算起），间隔内的新内容并进下一次；每周日 03:00 UTC 从头重写一次（`full_refresh_cron`），把越积越长的内容收回到 `max_tokens`；刷新时不读别的 mental model（`exclude_mental_models`），免得另一篇摘要在每一轮调用里重复计入输入。管理页的手动刷新不受间隔限制。orynd 另外每 5 分钟检查一次：刷新执行期间到达、Hindsight 没有再排刷新的内容，满 30 分钟后补刷；被间隔挡住的每周重写立即放行。上次刷新失败而暂停的模型不会自动补，需在管理页手动刷新。旧版本建出的模型缺这几项，orynd 启动后约一分钟自动补上；补上后，自上次全量重写以来刷新过的模型会各做一次全量重写。
 - **密钥脱敏**：写进记忆、从记忆读出、以及 Hindsight 发往模型、嵌入、重排供应商的内容，都先按密钥库（现有的与换掉、删除了的旧值）和常见格式遮成 `[REDACTED:credential]`。Hindsight 库里更早存下的原文与排队的任务不改动，但它们每次外发都经 orynd 中转，在那里遮掉。读不到密钥库（例如有一条密钥解不开）时记忆整体暂停收发，状态页说明原因，恢复后自动继续。认不出的是：从没登记过、也不属于常见格式的口令。
 - **总开关**：关掉「启用记忆」后，中转让 Hindsight 把后台任务（抽取、整理、心智模型、嵌入、重排）推迟，对外请求为 0，重启 orynd 或 Hindsight 后也一样；已经发出的那一次收不回来。任务留在 Hindsight 里，不算失败，重新打开后约 15 分钟内陆续继续（同时最多跑 `HINDSIGHT_API_WORKER_MAX_SLOTS` 个）。换嵌入模型（reembed）要经中转，执行期间总开关须打开。
-- **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟。
-- **已放弃的任务**：模型供应商连续出错（包括限流）约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
+- **只关某个项目**：该项目排队的写入与心智模型刷新推迟，已存内容不再整理，重新打开后约 15 分钟内陆续继续；其他项目照常，但整理改由 orynd 每分钟提交一次，会晚一两分钟，偶尔与关闭项目的任务同时在跑时推迟 5–15 分钟，那一刻的召回也可能失败一次（对话照常，只是这一回合没带上记忆）。做法是把 Hindsight 里 bank `oryn` 的 `enable_auto_consolidation` 设为 false，对开着的项目与全局记忆提交限定标签的整理；全部重新打开后恢复。orynd 每分钟核对一次，不要手动改。设置没改成或读不到任务状态时，宁可一起推迟，也不放行关闭项目的内容。关闭期间聊过的线程，重新打开后再有新消息时会连同那段对话一起写入。归档不改变开关；删除项目会清掉它排队、已放弃的写入，正在跑的等停下后再清。
+- **写到一半时关闭**：一份很长的内容会切成多块抽取。关掉项目或总开关之后，已经在途的那几个请求收不回来，之后这份内容的抽取、嵌入、整理、刷新都不再发出。
+- **删除与忘掉**：排队的写入一起清掉，已写进去的半截也删掉。但那一刻后台正在处理的内容可能还会发给模型供应商一次，少数会写回来（助手记忆的写入、正在跑的整理与心智模型刷新、正好在提交的写入）；要稳妥，先等相关线程都没有回合在跑，或先关总开关、等一会儿再删，删完再打开。
+- **忘掉线程**：线程菜单的「从记忆里忘掉」，或记忆页「浏览」里来源线程旁的同名按钮；删除线程的会话记录（document id 不以 `omp-retain-` 开头的那条）效果一样。没有记忆、记忆停着或关着时也能先忘掉。忘掉之后它与它的副本不再写入工程记忆与助手记忆，召回照常；副本已写进工程记忆的内容不删。要恢复，在「设置 → 全局助手 → 助手记忆 → 排除项」取消并确认，只对那一条有效，整段旧对话会重新写进来并发给模型供应商；同一条线程单独设过「不进助手记忆」的另列一条，各自取消。升级前就开着的旧网页取消不了「忘掉」，会提示刷新。
+  - 只设「不进助手记忆」的，工程记忆不受影响；助手记忆里「按来源遗忘」一条工作线程，会把它与副本设为「不进助手记忆」。
+  - agent 正在运行时，忘掉之后它主动记的内容会被拒收：工具当时回的是「queued」，它可能说已记住，随后线程里会出现一条「moved to … quarantine」提示。被拒的内容在环境里留 30 天，取消忘掉之后也不会补发。
+  - **0.3.4 上忘掉过的线程没有记录**，升级后再聊会把旧对话写回来：请在线程菜单里再忘一次。
+  - 找不到的副本：A → B → C → D 逐级复制，先删掉 C、再忘掉 B 时，D 不会一起停，要单独忘掉；忘掉最早的 A 时都找得到。
+- **怎么认出一次写入**：有项目关着、有删除没做完或还有旧的多条写入时，中转按 Hindsight 1.3.2 抽取请求的固定格式核对来源（项目写入对会话编号、上下文与原文，全局记忆对一次性记号 `oryn_write`），对不上一律推迟。换 Hindsight 版本会让 `TestExtractFormatOfPinnedHindsight` 失败，先核对新版格式再升级；自己换了镜像、格式又变了时，新内容会一直排队、全局记忆保存时报错。`oryn_write` 是写完就失效的随机编号，页面与召回文字里不显示，但会留在 Hindsight 的 metadata 与导出包里。
+- **0.3.4 留下的多条写入**：旧版会把几份内容放进同一个后台任务，这一版不执行它们，记忆页「升级前扣住的批量写入」是还有多少个。内容留在 Hindsight 的 `async_operations.task_payload` 里，不会丢，也不会发出；删除或忘掉的内容如果和要留的在同一个任务里，会留在「删除待重试」里并写明还没删除。
+- **只关「助手记忆」**：中转按请求里的 bank 标记只停 `oryn-owner` 的后台任务，工程记忆照常。标记由 `compose.yaml` 的 `HINDSIGHT_API_LLM_SEND_BANK_AS_USER` 与 `HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER` 打开，中转转发前去掉。自己维护 compose 文件的，升级后把这两行加进 `api` 的环境变量并重启 `api`；没加时，助手记忆关着而它又有任务在跑的那一刻，工程记忆的任务会一起推迟；有项目关着、或有删除还没做完时，助手记忆的写入也会一直推迟。
+- **已放弃的任务**：模型供应商连续出错约 4 分钟，Hindsight 就把写入任务记为失败，之后不自动重试，也不删除；状态页显示条数。模型或嵌入接口明确回限流（429）时不会这样：任务推迟，稍后自动再试。要重试时在 orynd 所在机器上执行（`KEY` 是 `.env` 里的 `HINDSIGHT_API_TENANT_API_KEY`，`BANK` 为 `oryn`、`oryn-owner` 或 `oryn-bot-<短 id>`；一次最多 100 条，重复执行直到没有输出）：
 
   ```bash
   curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8888/v1/default/banks/$BANK/operations?status=failed&exclude_parents=true&limit=100" | jq -r '.operations[].id' |
@@ -1415,9 +1461,11 @@ docker compose -f deploy/hindsight/compose.yaml up -d
    HINDSIGHT_API_LLM_SEND_BANK_AS_USER: "true"
    HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER: "true"
    ```
-   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发。
-4. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
-5. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
+   它们让请求标明来自哪个 bank，只影响「只关助手记忆」时能不能分开停；脱敏与总开关不靠它们。缺了时：助手记忆关着、它又恰好有任务在跑的那一刻，工程记忆的任务会一起推迟 10–15 分钟，不丢，也不会多发；有项目关着、或有删除还没做完时，助手记忆的写入会一直推迟。
+4. 自己改过记忆服务 `.env` 或 compose 的，先确认全部请求都经 orynd 中转（遮密钥与开关都在中转上，直连供应商的拦不住）：`deploy/hindsight/check-relay.sh`，需要 docker compose 与 jq，不启动也不连接任何服务。有一项不是「经中转」或「本机」就先不要启动 api；「经中转」后面的主机名要自己核对是不是你的 orynd。
+5. 在 0.3.4 上忘掉过的线程，趁 api 还停着，在线程菜单里点「从记忆里忘掉」再忘一次：0.3.4 没有留下记录，不再忘一次的话，之后再聊会把旧对话写回来。
+6. `docker compose -f deploy/hindsight/compose.yaml up -d`，核对变量已生效：`docker compose -f deploy/hindsight/compose.yaml exec api env | grep SEND_BANK`，应有两行 `true`。
+7. 看记忆页「状态」：「排队的后台任务」「已放弃的后台任务」。命令行查同样的数（在 `deploy/hindsight` 目录里；把 `pending` 换成 `failed` 即已放弃，把 `oryn` 换成 `oryn-owner` 即助手记忆）：
    ```bash
    K=$(sed -n 's/^HINDSIGHT_API_TENANT_API_KEY=//p' .env)
    curl -fsS -H "Authorization: Bearer $K" 'http://127.0.0.1:8888/v1/default/banks/oryn/operations?status=pending&exclude_parents=true&limit=1' | jq .total
@@ -1427,6 +1475,7 @@ docker compose -f deploy/hindsight/compose.yaml up -d
 
 - 对话照常。召回、反思和 `retain` 失败，agent 当作没有记忆继续；记忆页显示连不上 Hindsight。
 - 已写入的记忆、排队与已放弃的任务都在 Postgres 里，不会丢，也不会外发。
+- 有项目关着记忆时，Hindsight 里会留着「不自动整理」的设置。0.3.4 不认识它，但 api 停着就没有影响，不用改；再升级后 orynd 自己核对。
 - 助手记忆由 orynd 自己重试，恢复后自动补上。工程记忆停机期间的对话：线程之后又有新消息时随整段对话补写；没有再继续的线程不会自动补，对话本身不受影响。
 
 **以后再升级**：api 保持停着，从第 2 步开始做；启动后排队的任务先脱敏再继续。

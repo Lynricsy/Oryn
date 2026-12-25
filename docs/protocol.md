@@ -43,6 +43,7 @@
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
 - **agent 状态与 link 的先后**：控制面给每条 link 一个递增的代号。唤醒时控制面先关旧 link、orbd 随即重连，旧 link 的断开可能晚于新 link 上的 `ready` 才处理：`link_down` 事件带代号，已有更新的 link 时不再把 agent 退回 `starting`；旧 link 上迟到的 `agent.status` 同样作废。线程停在 `starting` 时控制面每 10 秒自行核对（`internal/threads/startwatch.go`）：有 agent 流就在上面发一次 `get_state`，orbd 把它留到进程完成初始化之后才交出去，所以答得出就按就绪处理、放出积压的消息，慢启动只是晚一点答；没有流而有消息等着时补发幂等的 `agent.start`。两者都不会重启在跑的 agent。
+- **环境断线后重新拉起**（`internal/orbs/unlinked.go`）：orbd 断线后至多隔 15 秒重连一次，link 断开时 orb 留在 `ready`，`Orb.linkDownAt` 给出断开的时刻（控制面重启后还没连上过的从它能接受连接算起），Web 断开满 5 秒显示「连接中」。有人在等（有线程在跑、待答或在准备、有消息还没送到，或收到唤醒：发消息、点唤醒 / 重试）时，断开满 20 秒重新拉起（`ready → waking`，spawn 对仍在运行的机器只换令牌）；没人用的满 120 秒由周期巡检拉起。准备途中（`connecting` / `setting_up` / `resuming`）断线同样满 20 秒自动重来一次，再断就按连接超时进入 `failed`。runner、沙箱、box、协调 orb 不在此列；有未完成任务或在途搬迁时顺延。
 - WebAuthn 仪式：`begin` 返回 `{ceremonyId, options}`，`finish` 回传 `ceremonyId` 与浏览器凭据 JSON。恢复：`auth/recovery` 发放一次性会话后，以该会话调用 `auth/setup/*`（省略 `token`）重新注册 Passkey，或调用 `auth/password/setup/*` 重设密码 + TOTP。
 - 密码 + TOTP（不用 Passkey 的登录方式）：密码（Argon2id）与 TOTP（RFC 6238，SHA1、6 位、30 秒，前后容忍一步）总是一起启用、替换、关闭。登记无状态：`begin` 返回 `TotpEnrollment{enrollmentId, secret, otpauthUri}`（`enrollmentId` 同仪式句柄，5 分钟有效），`finish` 回传 `enrollmentId`、密码与用该密钥算出的验证码；初始化 / 恢复走 `auth/password/setup/*`（入口规则同 `auth/setup/*`），设置页走 `auth/password/begin|finish`（要求 5 分钟内验证过）。`auth/password/login` 与 `auth/password/reauth` 两项都校验完再判定，不区分是哪一项错：登录失败为 401「密码或验证码错误」，复核失败为 403 `reauth_failed`（会话仍有效，不能用 401，否则客户端会当成登录失效踢回登录页）；Passkey 复核 `auth/reauth/finish` 同理，断言不对为 403 `passkey_reauth_failed`，签名计数回退为 403 `passkey_cloned`。被接受的时间步记在 `owner.totp_last_step`，且必须仍是校验时那一版 TOTP 密文，同一验证码不能再用，校验后被重设或关闭的旧凭据也签不出会话。恢复会话由 `ConsumeRecoverySession` 恰好消耗一次。由密码登录的会话记 `web_sessions.via_password = 1`，重设或关闭密码登录时吊销其它这类会话。Passkey 与密码登录至少保留一种（`last_passkey` / `last_login_method`）。这些端点不限流。
 - `ThreadPatch` / `ProjectPatch`：只改出现的字段；可选字符串传空串清除，`snoozedUntil` 传 0 清除（不使用 nullable 包装类型）。
@@ -65,7 +66,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`term.watch`|`WsClientTermWatch{threadId, on}`|C→S。须先 `sub`（否则 `error{code:"not_subscribed"}`）。`terminal_output` 只发给开启的连接，线上仍是普通 `frame` 消息；`terminal_opened / exit / closed` 照常广播|
 |`term.lagged`|`WsServerTermLagged{threadId}`|S→C。本连接待发超过 1MiB 时丢弃 `terminal_output`、关闭该连接的 `term.watch` 并发送（不断开连接）；或收到 orbd 的 `terminal.gap` 时发给全部开启者（不改开关）。客户端以 `terminal_list` + `terminal_snapshot` 重同步后重新 `term.watch{on:true}`|
 |`term.resized`|`WsServerTermResized{threadId, terminalId, cols, rows}`|S→C。某连接的 `terminal_resize` 入队后发给该线程全部订阅者（含发起方）；omp 自身不为 resize 发帧|
-|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（开着 dev server 的 orb 仍能冻结）|
+|终端输出与空闲|—|`terminal_output` 不进实时缓冲、不算 agent 活动、不触发状态重算（保活只看终端里有没有程序在跑，见「终端里的程序与休眠」）|
 
 终端恢复的权威是 omp：`terminal_snapshot` 先 flush，此前发出的 `terminal_output` 的 `seq` 都 ≤ 快照 `seq` 且已含在 `data` 中；`seq` = 累计输出字符数；回滚 256K 字符。客户端规则：`start = seq − data.length`；`seq ≤ lastSeq` 丢弃；`start = lastSeq` 全写；`start < lastSeq` 写 `data[lastSeq−start:]`；`start > lastSeq` 视为缺口并重同步。
 
@@ -118,7 +119,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
-|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
+|bash 执行轨迹|`details.trace`（omp 的 ShellTrace，常是输出的几十倍）不下发给客户端：实时帧、`entries` 推送、快照与条目接口都剪掉，库与会话文件保留；卡片用 `details.orynPseudo`|
+|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；不看新消息本身大小，也不算积压里最大的那一条（正在送一份很大的应答时，后面的小消息不会断开连接）。单条写出的时限是 30 秒加按 128 KiB/s 送完它的时间。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
 |orbd 终端背压阈值|帧缓冲 ≥8MiB 丢弃 `terminal_output`，回落到 ≤1MiB 时发 `terminal.gap`|
 
 ### 错误码
@@ -225,13 +227,13 @@ orb 停机（`stopped`）时，文件面板只读浏览文件，不唤醒 orb。
   - 10s 无人认领回 503 `provider_unavailable`；认领后 60s 未回应回 504 `orbd_timeout`。
   - `roots` 的工作目录候选依次为线程 `cwd`、`/home/user/workspace/repo`、`/home/user/workspace`，取第一个存在的目录，都不存在时为 `$HOME`。
 - **provider 侧的共同规则**（docker 与 firecracker 驱动）：
-  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`。
+  - 首次访问某次停机的 orb 时建立 `$HOME` 的内存索引。同一时间只建一份，最多缓存 4 份，每份上限 50 万条，超出时列表一律 `truncated`；此时索引里没有的路径回 409 `offline_incomplete`（没读到，不代表不存在）。
   - 建索引期间所有操作回 503 `offline_indexing`（`Retry-After: 2`，message 带已扫描条数）。
   - `$HOME/.oryn` 不进索引，直接访问回 403 `protected_path`。符号链接在索引内解析，越出 `$HOME` 回 403 `outside_home`。
   - `read` 支持单区间 Range。`stat` 读前 8KiB 判定 `text`。
 - **docker provider**：
   - 只服务 `exited` / `created` 的容器，否则回 409 `orb_not_stopped`。缓存键是容器 `Id` + `State.FinishedAt`。
-  - 以 `docker cp <orb>:/home/user -` 读一遍 tar 头建立索引，内容丢弃。实测 950MB / 2.9 万个文件约 9s。
+  - 以 `docker cp` 的 tar 流建立索引，内容丢弃：先读 `/home/user/workspace`，再读整个 `/home/user`，每次至多读 2 GiB（docker 按名字顺序给出文件，先读代码才不会被 `.cache` 之类的大目录用完预算）。实测 950MB / 2.9 万个文件约 9s。
   - `read` 对单个文件再执行一次 `docker cp`。
 - **firecracker provider**：
   - firecracker 进程仍在（运行或冻结）时回 409 `orb_not_stopped`。缓存键是基础盘 id + 可写盘 `disk.ext4` 的大小与修改时间 + 磁盘代数。
@@ -1216,7 +1218,7 @@ Space 是「名称 + 目标 + 可选项目 + 一个协调聊天」；全局助�
 - `Thread` 新增可选：`kind: ThreadKind`（省略 = `work`）、`spaceId`、`shippedAt`、`schedule: ThreadScheduleSummary{enabled, nextRunAt?}`（该线程的线程内定时）、`scheduleRun: ThreadScheduleRun{scheduleId, run}`（由 `new_thread` 定时第 `run` 次运行创建）。随 `index` / `index.patch` / `thread.snapshot` 到达。
 - `CreateThreadRequest.spaceId`（未给 `projectId` 时取 Space 的项目）；`ThreadPatch.spaceId`（空串 = 移出，只对 `work`）、`ThreadPatch.shipped`（`true` 记 `shippedAt` 并归档；`false` 清除）。`listThreads` 新增 `kind`（`work | space | assistant | all`，缺省 `work`）与 `space`。
 - `Orb.coordinator`（协调 orb 为 true，否则省略）。
-- `Space{id, name(1–100), goal(≤2000), projectId?, threadId, createdAt, updatedAt, archivedAt?}`；`SpaceCreate{name, goal?, projectId?}`；`SpacePatch{name?, goal?, projectId?(空串 = 无项目), archived?}`；`SpaceProgress{days: SpaceProgressDay{date, shipped, archived, open}[]}`。
+- `Space{id, name(1–100), goal(≤2000), icon?, projectId?, threadId, createdAt, updatedAt, archivedAt?}`（`icon` 同项目图标：单个字形 ≤16 字节，没有时由 Space 内首个带卡片图标的自动标题填入一次）；`SpaceCreate{name, goal?, icon?, projectId?}`；`SpacePatch{name?, goal?, icon?(空串 = 清除), projectId?(空串 = 无项目), archived?}`；`SpaceProgress{days: SpaceProgressDay{date, shipped, archived, open}[]}`。
 - `ScheduleInput`（创建 / 替换 / 预览共用）与 `Schedule`、`ScheduleRun`：字段与规则见规格里的 `ScheduleInput` 描述。`Schedule.openRuns` = 未结束的运行数；`thread` 模式下 `overlap` 恒为 `skip`、`keepLast` 恒为 5。`ScheduleRun.threadId` 在 `new_thread` 模式建出线程前省略。
 - `ScheduleInput.role?` / `Schedule.role?`（0044）：仅 `new_thread`，每次运行的新线程以该 omp 模型 role 开场（同 `CreateThreadRequest.role`，首条提示词前先发 `oryn_select_model{role}`）；与 `model` 互斥（同给 → 400 `invalid_schedule`），都省略 = omp 的默认模型（不写模型来源记录，与显式 `role: "default"` 不同）。网页端定时对话框用首页的 role 胶囊选：原定义两者都没有且没换过对象时保存仍都不写，显式的 `default` 原样带回。CLI `oryn schedule add|update --role`，全局助手的 `set_schedule` 同样接受 `role`。
 - `CoordinatorStatus{available, reason?, ompVersion?, sandbox?: CoordinatorSandbox{landlockAbi, network: namespace|port, pidNamespace, ipcScope, uid, seccomp}}`；`sandbox` 只在协调宿主至少成功启动过一次后出现。
@@ -1953,7 +1955,7 @@ snapshots:
 1. **`quiesce`**：暂持输入立即生效（见「暂持输入」）。每 2s 调一次 `TryQuiesce(from)`（与冻结、停机同一判定：全部线程 settled、无排队、无在途命令与投递），静止时在闸门内把阶段推进到下一步。来源已冻结 / 停机时直接推进、不唤醒。超过 `swap.quiesce_timeout`（0 = 不限）→ `quiesce_timeout`。只在回合边界等待：控制面拦不住 orb 内 omp 的单次工具调用。
 2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`，按 `(orb, id)` 幂等，重启后加入原任务。Docker sysbox 的运行中容器会被停机、提交、再启动；Firecracker 运行中先 fsfreeze。快照后照常轮换令牌。
 3. **`create_orb`**：`orbs.Create{SnapshotOf: from, SnapshotID, Type: target_type, 来源的项目、GitHub 身份与全自动标记, SwapOp: op.id}`，不带 Profile。`insertOrb` 在建 orb 的同一事务里写 `swap_ops.to_orb_id`（0 行即不建 orb），重启后沿用它，不建第二台；`FindUnboundSnapshotOrb` 只是没有 `to_orb_id` 的旧行的回退。等目标 `ready` 且 link 接入；目标盘上有 `setup.done`，只跑 resume；登记表的 `orbId` 不符，目标不会报上任何线程。回滚在这一步唤醒保留的旧 orb。
-4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘会话短于游标，探测失败。
+4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后（那次搬迁的 `finished_at` 起）转录里有过新消息的，旧盘上没有它们，按 `probe_failed` 拒绝；没有的话两边只差 omp 自己的启停记录，游标一律按 0 下发（只核对会话文件在、打开的是同一份），改绑后由旧 orb 的 orbd 从旧盘重新同步。
 5. **`rebind`**：先对来源上每个线程（有 link 时）发 `agent.stop`。然后经 `ProfileHandOver`（`desktop.Service.HandOver`）在一个事务里：
    - 来源当前确实持有某 Profile 的独占租约时，先关闭式保存，再释放、由目标取得；租约已被别的 orb 接管或无人持有时只复制绑定。目标以原模式（独占 / 只读）写绑定，来源的绑定清为「不用」；`orb_desktops.proxy_override`（含临时直连 `''`）原样复制到目标。
    - `ListThreadsByOrb(from)` 必须是 `swap_op_threads` 的子集，否则回滚事务、`threads_changed`；`RebindThreadsCAS(from, to)`（`UPDATE threads SET orb_id = to WHERE orb_id = from`）的行数必须相等。
@@ -2310,12 +2312,12 @@ firecracker:
   disk_gb: 40
   uid_base: 200000
   network: { cidr: "172.31.0.0/16", host_addr: "172.31.255.1", dns: ["1.1.1.1", "1.0.0.1"] }
-  limits: { max_vms: 8, max_memory_mb: 32768 }
+  limits: { max_vms: 0, max_memory_mb: 0 }   # 0 = 不限台数 / 宿主物理内存（至少 32768）
   types: { small: {cpus: 2, memory: "4g"}, medium: {cpus: 4, memory: "8g"}, large: {cpus: 8, memory: "16g"} }
   default_type: medium
 ```
 
-只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 1 与槽位数（16320）之间、`limits.max_memory_mb ≥ 1`；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
+只在 `driver: firecracker` 时校验：各路径为非空绝对路径；`disk_gb ≥ 8`；`uid_base ≥ 1`；`network.cidr` 是 IPv4 /16（主机位为 0）；`host_addr` 在其最后一个 /24 内；`dns` 至少一个且都是 IP；`limits.max_vms` 在 0（不限台数）与槽位数（16320）之间、`limits.max_memory_mb ≥ 0`（0 = 宿主物理内存，至少 32768）；`types.<name>.cpus` 为正整数（小数报错）、`memory` 为带 `m / g / t` 单位的正整数；`default_type` 在 `types` 中。写了 `types` 就整表替换默认类型表。
 
 ### fcguest（Firecracker 宿主 ↔ guest，`internal/fcguest`）
 
@@ -2900,6 +2902,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
   - `PUT` bank 根：丢弃请求体，直接返回 200 `{}`，不转发。
   - `POST …/memories`：
     - 项目线程：每个 item 的 `tags` 强制为 `[project:<P>]`，并把 `document_id` 和线程登记进 `memory_documents`。
+    - 忘掉的线程的写入一律 422 `memory_thread_forgotten`（Core 把主动记的内容移进隔离区、不再重发）；查不到是否忘掉时 500，Core 稍后重试。标记是 `owner_memory_exclusions` 里 `kind = 'thread'`、`target_id = 'forgotten:<线程>'` 的一行，助手记忆也认；它与同一线程不带前缀的那行（只不进助手记忆）各设各的、各取消各的。`owner-memory/exclusions` 里各列一条，用 `forgotten` 区分；取消时带 `?forgotten=true|false` 写明是哪一种，只删那一种，已经没有也返回 204。没写明的（旧网页）遇到已忘掉的线程返回 409 `not_found`（旧网页对这个码显示「刷新页面后再试」）。全局助手取消排除项必须带 `forgotten`，并要主人确认，确认卡上写明是哪一种。忘掉之后 agent 主动记的内容不保存，但工具已经回了「queued」，它仍可能说已记住；`threads/{id}/forget` 与删除会话 document 时给线程和它的全部副本记上，复制线程时在建副本的事务里抄。有标记时 `agent.start` 的 `memory.autoRetain` 为假。
     - 不带 `tags` 的写入（Core 的 `scope:"global"`），以及无项目线程的所有写入：存进候选队列 `memory_candidates`，不转发，返回 2xx。Core 收到非 2xx 时会持续重试，所以必须返回 2xx。
   - `POST …/memories/recall`、`POST …/reflect`：项目线程强制 `tags=[project:<P>, oryn:global]`，无项目线程强制 `tags=[oryn:global]`，两者的 `tags_match` 都按附录 A 的结论设置。
   - mental model：
@@ -2926,8 +2929,9 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - **上下文缓存**：中转按请求换真实模型，缓存对象无法跨请求复用，所以 `.env` 写 `HINDSIGHT_API_LLM_PROMPT_CACHE_ENABLED=false`，关掉 Hindsight 的显式缓存。上游的隐式缓存照常命中。
 - **外发前的关口**（对话、嵌入、重排都经过）：
   - 遮掉请求体里的密钥，规则同记忆网关，另认被 Hindsight 切块切开的私钥；请求里有图片、音频、文件这类没法检查的内容时返回 422，不外发。
-  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。
+  - 总开关关闭、读不到密钥库，或请求来自已关闭的 bank 时不外发，返回带 `Retry-After: 600` 的 429（code `insufficient_quota`）。Hindsight 把它当成额度用完：任务推迟，不算失败、不耗重试次数。模型供应商或嵌入接口回 429 时同样这样应答（不带恢复时间的话 Hindsight 重试约 4 分钟就永久放弃任务），但有人在等的 `reflect` 与全局记忆的同步写入照旧转回原应答，嵌入不带 `X-Should-Retry: false`（召回也用它，先让客户端自己重试几次）。
   - 来源 bank 取自请求体的 `user`（重排取 `X-Hindsight-Bank-Id` 请求头），转发前去掉。没有标明时，已关闭的 bank 有任务在跑就一并推迟。
+  - bank `oryn` 里有项目关着、或有内容正在删除时，再看 Hindsight 正在跑的任务（写入看载荷的标签，心智模型看自己的标签，整理看 `observation_scopes`）：带着关闭或已删除项目的内容、没有标明范围、或查不到时推迟，`Retry-After` 在 300–900 之间随机。
 - **用量**：从响应的 usage 字段解析，按小时计进 `memory_usage`。
 
 ### REST（tag `memory`）
@@ -2939,7 +2943,7 @@ M14 用 GitHub App 连接，下列契约已在 M15 删除，不再存在：`POST
 - 模型：`models`、`models/deployed`。每种用途一个模型与可选的 `thinkingLevel`（`auto`、`off` 或目录报告的该模型档位，否则 400）；候选带 Core 报告的档位。已部署的 `.env` 里有用途的协议不是 openai（旧版）时，该用途 `needsRestart` 为真并给出改成 openai 的 `envSnippet`。
 - 嵌入与重排：`endpoints`、`endpoints/{kind}`（PUT 修改；DELETE 只允许 `rerank`）。应答带 `rerankMode`（cohere/rrf）；与 `.env` 里已部署的重排模式（记在 `deployed_families` 的 `rerank` 键，缺省按 cohere）不同时 `needsRestart` 为真并给出 `envSnippet`，确认重启沿用 `models/deployed`。`models/deployed` 会把各用途记为 openai、把重排模式记为已部署，所以 `models` 与 `endpoints` 的 `envSnippet` 都覆盖全部待部署的行：旧版用途的 LLM 行加上变了的重排模式。
 - 用量：`usage`
-- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`
+- 浏览与遗忘：`documents`、`documents/{documentId}`、`search`、`threads/{id}/forget`（忘掉线程：先记标记再删，没有 document 也记）
 - 候选：`candidates`、`candidates/{candidateId}`、`candidates/{candidateId}/approve`
 - 全局记忆：`global`、`global/{documentId}`
 - mental model：`mental-models`、`mental-models/{modelId}/refresh`
@@ -3502,7 +3506,7 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 状态迁移：`prepared → transferring → activating → succeeded | failed | canceled`。部署意图（`repo`、`root`、`source`、`set_public`）只记在 `box_deploys` 行上，激活成功的事务里才写到 `box_apps` 与 `box_releases`。
 
 1. **`prepared`**：`PrepareDeploy` 等待 box 就绪且上报 `box` 特性（至多 10 分钟；有 link 却无 `box` 特性立即回 `box_unsupported`，orb `failed` 立即回 `box_not_ready`），在同一事务中把超过 60 分钟的 `prepared` 行收为 `canceled`、校验无未结束部署（否则 `deploy_in_progress`）与仓库绑定（跨 box 同名 `app_exists_elsewhere`，本 box 仓库或 `root` 不同且未带 `move` 则 `app_repo_mismatch`），首次部署建 `live_release_id IS NULL` 的临时 `box_apps` 行（`first = true`），插入 `prepared` 部署行，返回源 orb 打包落点 `~/.cache/oryn/box-releases/<deployId>.tar.gz` 与构建可见的三项 `ORYN_DEPLOYMENT_{URL,NAME,BOX}`。
-2. **`transferring`**：`CommitDeploy` 校验 `sizeBytes ≤ 512 MiB`（超出回 413 `release_too_large`），先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
+2. **`transferring`**：`CommitDeploy` 先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
 3. **`activating`**：传输完成后以条件更新 `SetBoxDeployActivating`（`WHERE state = 'transferring'`）转入 `activating`。进入 `activating` 后 `CancelDeploy` 回 409 `deploy_in_progress`（不再掐断，避免符号链接切到一半）；只有删 box 或进程退出才取消 `abortCtx`。控制面解密 `box_secrets`，拼上四项 `ORYN_DEPLOYMENT_{URL,NAME,BOX,DATA_DIRECTORY}`，调 box `POST /box/apps/{app}/activate`（上限 10 分钟，`keep = 3`，`readyTimeoutSec = 60`）。
 4. **终态**：`ok: true` 在单个脱离取消的事务（`completeDeployTx`）中标 `succeeded`、写新 `live` release、原 `live` 改 `kept`、`pruned` 列表改 `pruned`、更新 `box_apps` 的 `live_release_id / repo / root / source`（及 `set_public`，公开改私有时调 `DropApp`）并记 `deployed` 活动；`ok: false` 在 `finishDeployTx` 中标 `failed`、记 `deploy_failed` 活动。`finishDeployTx`（`failed` 或 `canceled`）与 `CancelDeploy` 均在 `first = true` 时删除 `live_release_id IS NULL` 的临时 `box_apps` 行，让出名字与端口。
 5. **未知结果与重启补完**：`activate` 调用本身因断连或超时出错，以及控制面启动和每轮对账扫描不在 `inflight` 中的行时（`sweepDeploys`）：
@@ -3547,7 +3551,6 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 |`orb_is_box`|409|经 `/orbs/{id}` 暂停 / 恢复 / 删除 box 的 orb，或以 `executor.kind = orb` 在 box 上建线程|
 |`app_exists_elsewhere`、`app_repo_mismatch`、`app_not_deployed`|409|同名 app 已在另一台 box 上；app 绑定的 `repo` 或 `root` 不符且未带 `--move`；app 尚无 live release|
 |`deploy_in_progress`、`box_changes`|409|该 app（或改名时的该 box）有未结束部署，或取消已进入 `activating` 的部署；box 上带源码的 live release 有未提交或未包含进新提交的改动|
-|`release_too_large`|413|release 压缩包超过 512 MiB|
 
 ### ctl `box.call`（orbd→orynd 请求）
 
@@ -3561,7 +3564,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`start` / `stop`|`{box}`|`Box`|
 |`rename`|`{box, name}`|`Box`|
 |`schedule`|`{box, on?, off?, tz?, clear?}`|`Box`|
-|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, maxBytes, env}`|
+|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, env}`|
 |`deploy.commit`|`{deployId, sha256, sizeBytes, services, discardBoxChanges?}`|`{ok, url, releaseId, code, message, log}`|
 |`deploy.cancel`|`{box, app}`|`{}`|
 |`visibility`|`{box, app, public}`|`BoxApp`|
@@ -3583,9 +3586,9 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 
 |路由|请求 → 响应|语义与校验错误|
 |---|---|---|
-|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节（≤ 512 MiB）→ `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；超上限回 413 `too_large`，字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
+|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节 → `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；大小没有固定上限，开始前会按估算留出 1 GiB，留不出时回 507 `no_space`；字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
 |`GET /box/apps`|— → `200 OrbBoxAppsState`|无锁读取原子快照。试运行期间 `live` 与 `releases` 报 `Trial.Prev` 的已确认状态（首次部署为 `live: ""`），从进入 `activate` / `rollback`（参数校验后）到返回全程带 `activating`|
-|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；单包解压 ≤ 4 GiB、≤ 500000 条目）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
+|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；开始前会按估算留出 1 GiB）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
 |`POST /box/apps/{app}/rollback`|`OrbBoxRollbackRequest` → `200 OrbBoxResult`|切回已在 `Releases` 中的版本并探测端口（不解包、不裁剪），失败退回原 `live` 且保留目标目录|
 |`POST /box/apps/{app}/restart`|`OrbBoxRestartRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|更新 `env`（`ORYN_DEPLOYMENT_DATA_DIRECTORY` 的 `~/…` 展开为绝对路径）并重启全部服务、探测端口；不就绪不回退，新 `env` 保留|
 |`DELETE /box/apps/{app}?purge=0\|1`|— → `204`|停止服务、从状态移除并删除 `releases/` 与 `current`（`purge=1` 连 `data/` 一起删，否则保留非空 `data/`）；app 不存在也回 204|
@@ -3601,7 +3604,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`release_exists`|`activate` 的 `releaseId` 已在保留列表中且非当前 `live`（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
 |`box_changes`|新旧 release 的 `source` 均为真、`current/.git` 存在且未传 `discardBoxChanges` 时，线上目录有未提交改动，或线上 `HEAD` 不是新 release `HEAD` 的祖先|
 |`bad_archive`|非合法 gzip / tar、条目路径非法或逃出根、硬链接目标非法，或含设备 / FIFO 等不支持条目|
-|`too_large`|解包后总字节数超过 4 GiB 或条目数超过 500000|
+|`no_space`|box 的磁盘放不下：没有固定上限，开始前会按估算留出 1 GiB|
 |`switch_failed`|`switchApp` 落盘或原子切换 `current` 符号链接失败（`activate` / `rollback` 随即回退）|
 |`not_listening`|`readyTimeoutSec` 内未监听端口，或该 app 的服务全部进入 `failed`（`activate` / `rollback` 回退，`restart` 不回退）|
 |`release_not_found`|`rollback` 的 `releaseId` 不在 `Releases` 中或磁盘目录缺失（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
@@ -4920,6 +4923,8 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 - **orbd**：监督器按 `agent_start` / 终结的 `agent_end` 跟踪进程是否在回合中。进程崩溃（不是 `agent.stop` / 停机）且在回合中时，重启前往主会话文件（会话目录顶层文件名最大的 `*.jsonl`）末尾追加：悬挂的工具调用各一条出错的 `toolResult`（`details.orynInterrupted = true`、`exitCode`），再一条 `custom_message{customType: oryn-agent-crash, display: true, details{exitCode, stderrTail, interruptedTools}}`；崩溃进程没写完的半行先截掉。随后的 `agent.status exited` 带 `interrupted: true`。
 - **Core**：`exited{restartsLeft, interrupted}` 时——设置开启、工作线程、`restartsLeft > 0`、这段活动里还没续跑过：被打断回合的投递标签暂不结算，重启间隙线程仍算 `working`；新进程就绪后先 `get_state`，再以 `originAuto` 投递首行为 `[Oryn auto-resume · automatic] The agent process crashed (exit code N) …` 的消息，第一个标签随它的 `prompt_result` 结算；其余标签挂在同一条命令上（`pendingCmd.extraTags`），受理成功后才登记为等终态 `agent_end`（同 steer），因此先到的 `get_state` 静止快照不会把它们按 `unknown` 提前结算，命令失败时随第一个标签一起按 error 结算。主人在重启间隙已发消息时不续跑。否则（续跑关闭、续跑后又崩、重启用尽、就绪前又退出）标签以 `error / agent_crashed` 结算，线程进入 `error`、`Thread.error = {kind: agent_crashed, reason: stderr 尾, detail: 退出码}`，下一个 `agent_start` 清除。「已续跑过」在 `session_settled` 或主人发消息时清零。
+- **环境被强杀**（断电、容器退出、OOM）：orbd 与 agent 一起没了，不会有 `exited`。新 orbd 起的进程报 `starting` 时，控制面若记着旧进程正在回合里（见过 `agent_start`），按上一条同样处理；控制面也一起重启过的，只剩库里的 `working` / `awaiting_input`，再核对转录里最后一条消息是不是没结束的一轮。只管工作线程。`agent.start` 带 `interrupted: true` 时，新起进程的 orbd 先像崩溃一样给会话收尾（退出码记 -1）；旧 orbd 不认得该字段，只少了会话里的提示。
+- **环境停机、删除而没有 `exited`**：按进程退出结算一次（在途命令答失败、带标签的投递以 `agent_exited` 结算），迟到的 `exited` 不再结算；runner 离线除外，它的进程还在跑。**环境失败**：只结算带标签的投递（`agent_crashed`），其余留到重试之后。
 - **stderr 只在私有视图**：续跑消息是普通 user 消息，只有固定文案与退出码，不带 stderr。崩溃提示的 stderr 在会话与所有者的转录里保留（模型与主人可见）；公开分享（`transcript.Public`）把 `oryn-agent-crash` 的 `content` 换成只含退出码的固定文案、`details` 只留 `exitCode` 与 `interruptedTools`。
 
 ## M45：每 Bot 一块屏幕
@@ -5622,18 +5627,24 @@ Only what you post with say_in_room (room "<短 id>") is seen by the room; your 
 |`GET /api/v1/composer/home-draft`|`getHomeComposerDraft`|所有者在首页创建线程时共用一份草稿，独立于各线程|
 |`PUT /api/v1/composer/home-draft`|`putHomeComposerDraft`|保存正文、占位表和已上传附件，版本与冲突规则同线程|
 |`DELETE /api/v1/composer/home-draft/conflicts/{conflictId}`|`deleteHomeComposerConflict`|移除已处理的首页冲突副本|
-|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
+|`GET /api/v1/threads/{id}/composer-draft`|`getComposerDraft`|主草稿、冲突副本、自动发来又没送达的消息（`autoCopies`，只能复制或丢弃）与不可发送的附件（`withheld`）；没有保存过时 `rev` 为 0、内容为空|
 |`PUT /api/v1/threads/{id}/composer-draft`|`putComposerDraft`|`{baseRev, text, state, device, replaces?}` → `{saved, conflictId?, draft}`|
 |`DELETE /api/v1/threads/{id}/composer-draft/recalls/{recallKey}`|`dismissWithheldRecall`|主人看过一条撤回结果 → 204；没有，或还在撤回 → 404 `recall_not_found`|
 |`DELETE /api/v1/threads/{id}/composer-draft/conflicts/{conflictId}`|`deleteComposerConflict`|主人处理了一份冲突副本 → 204；没有 → 404 `composer_conflict_not_found`|
 
-- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
+- **保存规则**：内容与主草稿相同 → 视同已保存；`baseRev` 等于当前 `rev` → 写入；最近一次发送清空了主草稿、之后没有别的改动（`rev` 仍是 `cleared_rev`）时，发出那条消息的设备基于发出的版本（`sent_rev`）保存也写入。其余一律不覆盖主草稿，存成冲突副本（`thread_composer_conflicts`，每线程至多 20 份，超出删最旧的），`saved` 为 false、`conflictId` 是存成的那份；空内容没有要保护的，不留副本。同一台设备连着被拒几次，每份都留着；接着同一份写、又一次被拒时带上 `replaces`（上一次的 `conflictId`），由新的顶替那一份，同一设备内容相同的也只留一份。写入后与新内容相同的副本随之删除，自动发来的（`autoCopies`）除外：agent 没有收到，清空草稿就没了。控制面从不合并两份内容：两边都在末尾追加时，合并顺序只取决于哪个请求先到，与主人想要的顺序无关。
 - **校验**：`device` 不是 1–64 位 `[A-Za-z0-9_-]`、`text` 超 256 KiB、`state` 超 1 MiB 或不是 JSON → 400 `invalid_composer_draft`。
 - **发送认领**：WS `cmd` 的消息命令帧可带 Oryn 扩展字段 `orynDraft {rev, device, edited, kept?}`（发出的是哪一版草稿、发出前有没有未保存的改动、草稿里没有随这条发出的附件，编码同 `state`）。控制面一律从帧上删除它，只有用户发出的消息在受理前认领：`edited` 为 false 且 `rev` ≤ `sent_rev` → 409 `draft_already_sent`（同一版已从另一台设备发出，不再下发）；主草稿仍是这一版 → 清空（`rev` + 1；`state` 换成 `kept`），记下 `sent_rev`、`sent_device`、`cleared_rev`；主草稿已被别的设备改过 → 不清空，只记 `sent_rev`、`sent_device`。格式不对 → `invalid_frame`。
 - **受理即落库**（`internal/threads/outbox.go`）：消息命令（`prompt`、`steer`、`follow_up`、`abort_and_prompt`、`steer_subagent`）与自动投递（`Deliver`）受理时，正文、附件 id、来源和幂等键写进 `thread_sends`，与草稿认领同一事务。`state`：`queued`（没写给 agent）→ `written`（写出之前记下写给哪个进程 `proc`、当时的会话位置 `anchor` 与正文哈希 `sha`）→ `accepted`（agent 答收下，可能还在它的队列里）→ `done`（会话里出现了这条消息）。到了 `done`、`returned`（还给主人）、`recalled`（由打码撤回接管）就删掉正文，键再留一天。新线程的第一条消息仍走 `threads.startup_frames`。
 - **重启后续投**：控制面启动时加载还有正文的线程，需要时唤醒 orb，不用等网页打开。`queued` 照原来的顺序下发；`written` 且还是同一个 agent 进程 → 用同一个键再写一次，Core 按键去重（Core 只在进程内留最近 512 个键，所以只在写出 10 分钟之内、其后写出不超过 256 条时这样做）；`written` / `accepted` 而进程已经换了 → 按 `anchor` 之后的顺序和 `sha` 在会话里一一对应，找到的算送达，找不到的**不自动再发**。每次写出都重新判定附件能不能发。原来要打断或插进的回合可能已经结束，续投一律改成 `prompt` + `streamingBehavior`。
+- **按发送先后**：Core 先交插话、再交排在后面的。主人的 `steer`（或 `streamingBehavior: "steer"`）写出时，前面还有主人发的、被系统排到当前回合后面、agent 没读到的 `prompt`，就改成 `prompt` + `followUp` 跟着排；都读到了才恢复插话。前面是主人自己选的 `follow_up`、或自动投递的时不改。
 - **续投的限制**：只叫醒主人还在等的。以下几种 `queued` 不再下发，也不叫醒 orb，直接还给主人：线程已归档（`archived`）；orb 已删除（`noorb`）；受理之后主人停下了线程（`abort`、清空队列）、冻结或停掉了 orb，或 box 停着（`stopped`；orb 因空闲或由系统停下的照常叫醒，`orb_events` 里主人停的 `reason` 为 `manual`）；受理超过 1 小时，或是升级前留下的（`expired`，与定时任务错过后补投的时限相同）；为它叫醒过 3 次仍没送出，或 orb 处于 `failed`（`failed`）；派发它的 Space 已不管这个线程（`forbidden`）。启动时同时叫醒的线程不超过 3 个，一个的 agent 就绪或没能启动后才轮到下一个；叫醒走 `orbs.Wake`，box 闸门等检查照旧。主人打开线程、又发了消息时，先送排着的再送新的。这些条件不按启动时的快照判断，而是核对两次：叫醒 orb 时在改它状态的同一个写事务里（`orbs.WakeIf`），写给 agent 时在记下 `written` 的同一个写事务里（时限与叫醒次数只在第一次看）。orb 启动途中被主人停下的，收到事件就还给主人。
 - **还给主人**：无法确认、没有送达、线程已归档、发起方已无权联系这个线程的，正文与可以发送的附件存成一份冲突副本（`device` 为 `unsent-<id>-<原因>`，自动投递的原因带 `-auto` 后缀；不受 20 份的上限约束），并发一条提示。带标签的自动投递（协调者派发、定时）不放副本，按失败结算给发起方。
+- **不带键的消息**：命令行（`oryn thread send`、`attach`、`rpc`）发来的消息命令没有键，由控制面补一个（`nokey_` 前缀），照样落库。发送方等不到应答就已经报错，多半会重发，所以控制面重启前没写给 agent 的（含更换环境期间暂持的）**不续投**，直接还给主人（`unsure`），每个线程合成一条 `error` 通知（线程静音或归档时只写进通知列表，直接记为已读，不推送；确定因停止而没有送到的不发，写出后停止、agent 随后没了的分不清，照发）。Telegram 发来的用 `tg_<机器人与聊天的摘要>_<update_id>`：同一条更新再送来时认得出，所以照常续投；重启后有了结局（进了对话，或已还给主人）再回到原来的聊天里说明。这两种前缀由控制面保留，客户端传来的一律拒绝（`invalid`）。结清后键保留 24 小时，Telegram 的 48 小时。
+- **不再写的，先问收没收到**：写出过、没有应答，而控制面重启后（或断线重连后）还是同一个 agent 进程时，网页的普通消息与 Telegram 的用同一个键再写一次。重启前受理的 `nokey_` 消息，以及任何来源的 `abort_and_prompt`、`steer_subagent` 不再写，改用这条消息的键发一次 `get_queue`：Core 按键去重，应答的 `command` 是原来那条命令，说明收到过，按它当时的应答继续（不还给主人，执行一次）；是 `get_queue`，说明没收到过，而且键已被这次查询占住，迟到的原命令也不会再执行，还给主人（`unsure` / `aborting` / `subagent`）。Core 可能已经忘了这个键时（写出超过 10 分钟，或其后又写出 256 条）看应答里的排队区，没有它就按 `unknown` 还。一条消息同时至多一个查询在途：写缓冲满了没写进去、或应答是失败的，5 秒后再问；流没断而 orbd 声明丢了帧的，立即重问一次；不设总时限。主人停止之后不再问，对照会话记录。
+- **只对当时那个对象有意义的**：`abort_and_prompt`（要停的回合）、`steer_subagent`（收件的子 agent）没写给 agent 就重启，或确定没有送到进程就退出的，不续投，还给主人（`aborting`；子 agent 的 `device` 为 `recalled-<id>-<子 agent>`）：不停任何回合，也不交给同名的另一个子 agent。
+- **子 agent 收下、没读到**：应答过的插话留到子 agent 结束或收下它的进程没了。进程没了时对照它自己的会话文件，没有读到的提示主人是哪个子 agent、几条，到它的页面取回；不重发。
+- **自动消息的副本**：不是主人写的（来源记在 `thread_sends.origin`）在草稿里单列为 `autoCopies`，不进 `conflicts`：只能复制或丢弃，不能放进输入框，否则会作为主人的话发出，绕过对自动消息的限制。不认识这个字段的旧网页看不到它，内容仍留着，刷新后可以复制。
 - **停止时作废的**：Core 还在准备一条消息（例如转码图片）时遇到中止，就不再执行它，却照样答成功。控制面据此认出来：写出它之后又写过中止，而它既没进排队区也没进会话，就把正文与附件还给主人（`stopped`）。斜杠命令与模板展开后对不上，写出后没有开始过回合、也没有认不出的输入的，按无法确认还给主人（`unknown`），不自动重发。
 - **重启后重发**：网页用同一个键重发时不另受理一次：还没有结果的接上续投的那条，应答改投给最后一次重发的连接；agent 答过收下的重放成功；已还给主人的 → `code: send_returned`，内容在输入框上方，网页不再放回一份。没有键记录、草稿却已认领的（升级前发出的）→ `draft_send_unconfirmed`，网页把内容放回输入框。
 - **取回还没送出的**（`internal/threads/waiting.go`）：快照的 `agent.waiting` 与推送 `agent.waiting{threadId, waiting}` 列出受理了、还没写给 agent 的消息（冷启动、唤醒、搬迁途中排着的，附件还在投递的，以及新线程的首条消息，键为 `first-message`）；只发给登录的订阅者，不进公开分享页、导出与日志。没有回合在跑时，停止就是取回它们：客户端发 `waiting.return{threadId, id, keys}`，`keys` 是点击时看到的那些，以 `res` 应答，`data.results` 逐条是 `returned` 或 `handed_over`。
@@ -7314,6 +7325,12 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - 刚开始紧张时，orbd 以 steer 提醒这台 orb 上正处于回合中的线程，同一种压力 30 分钟内至多一次；空闲的线程不提醒。只有磁盘紧张时，提醒里不建议换配置。
 - `Orb.pressure` 取自当前 link 最近一次上报，断线即清空，不落库；变化时推送 orb。
 
+### 终端里的程序与休眠（`metrics.sample.terminals`、`Orb.terminals`）
+
+- orbd 随每次采样（15 秒）上报各线程的终端里正在运行的程序：进程有控制终端，且会话首进程是该线程 omp 的后代。前台、后台（`&`）与 agent 用终端工具起的命令都算；shell 本身、按 Ctrl-Z 停住的、已退出的，以及 agent 打开后停着的 SSH 会话不算。只报可执行文件名，不带参数，至多 5 个。
+- 控制面收到非空的上报就记一次 agent 活动（`last_agent_activity_at`），空闲评估因此不会冻结这台 orb；程序结束后重新计时。线程全部归档时照常立即冻结。
+- `Orb.terminals` 与算力页环境行的 `terminals` 取自当前 link 最近一次上报，断线即清空，不落库；有变化时推送 orb。旧 orbd 不上报，那些环境照旧休眠。
+
 ### 申请与批准（表 `orb_resizes`）
 
 |方法与路径|operationId|请求|响应|
@@ -7329,6 +7346,13 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **只作用于线程现在所在的 orb**：批准、拒绝与恢复都先确认申请的线程还在这台上，批准与它的状态变化在同一个事务里（转为热换时就是登记 `swap_ops` 的那个事务）。线程已换到别的 orb 时回 409 `resize_orb_replaced`，申请记为 `cancelled`；主人点的是批准时，告诉线程批准没有生效。
 - **与更换环境互斥**：热换受理之后，新的批准与恢复（含自动恢复）都被拒绝或推迟。受理之前已经批准、还没有结果的，以及正在恢复的，热换停在 `quiesce` 等它有结果，再拍快照；控制面重启后照旧。等待以受理后 16 分钟为限，到时热换以 `quiesce_timeout` 失败，线程留在原来的 orb。先生效再换走的调整不随线程过来：回执写明以新环境为准，申请最后记为 `cancelled`（`appliedAt` 有值）。
 - 只有 provider 明确报告失败才记 `failed`。结果没写进库、等待超时或控制面重启时，申请留在 `applying`、不通知线程，由每分钟的检查重做（provider 任务幂等）。orb 删除或线程都已换走时，未结束的申请记为 `cancelled`。
+
+### provider 任务的先后与重试
+
+- **先后**：同一台 orb 的任务按入队顺序逐个执行。不同 orb 之间 `spawn` 最先，删除最后；`snapshot`、`delete`、`delete_snapshot` 在一台 provider 上合计同时最多两件，新建和唤醒不用等它们做完。provider 同时执行的任务数是宿主的 CPU 数（至少 4）。
+- **重试**：一次失败之后隔 2 秒、再隔 8 秒重试，第三次失败才算失败。`orb_unavailable:`（暂时查不到机器、Docker 没有应答）不计次数，一直等到恢复；快照不这样等（热换期间线程不能发消息），照常三次。
+- **删除不放弃**：`delete` 与 `delete_snapshot` 失败后一直重试，间隔逐渐拉长到 10 分钟；orb 期间停在 `deleting`。早先的版本三次失败就放弃、机器留在宿主上：控制面启动时，最近一次变化是 `deleting → failed` 且已没有线程的 orb 会接着删。
+- **名额不够**（Firecracker，错误以 `capacity:` 开头）：控制面停掉这台 provider 上冻结最久的 orb，任务等它停好再试；已有 orb 正在停机时先等它。没有冻结的可停时任务直接失败；预热池补位与预先构建不为自己停掉别的 orb。
 
 ### provider 任务 `resize`
 
@@ -7426,10 +7450,10 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 - **何时存**：线程离开 `working` 时、收到 `btw_record` 时、orb 连上时。存不成不影响回合。
 - **orbd 接口**（hello 特性 `session-files`；runner 与协调宿主没有）：`GET /keep/files?thread=` 列出路径、大小、修改时间，带 `ETag`，没变回 304；会话还没开始回 404。`GET /keep/file?thread=&path=&from=&sum=` 给内容：`from`、`sum` 是控制面已有的长度与 SHA-256，前缀相同时只回其后的部分。应答头 `X-Oryn-Sha256`（整个文件）、`X-Oryn-Part-Sha256`（响应体）、`X-Oryn-From`、`X-Oryn-Size`，控制面收完后核对。
 - **只写变了的**：大小与修改时间都没变的不取；内容没变的只改修改时间；追加写的文件只存多出来的一段；别的文件已有同样内容的（分叉）共用一份，不重存；共用之前控制面自己把正文算一遍校验值，不信 orbd 报的。追加时整份重算，已存的那段读不出来就整份重新取。orb 里删掉的，留存也删。
-- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限或数量上限；磁盘低于 `repos.min_free_gb` 时不再写。
+- **怎么存**：表 `kept_files`、`kept_file_parts`、`kept_blobs`。内容一律用主密钥加密，关联数据 `kept/<块 id>`；100 KiB 以内放在库里，更大的放在 `<data_dir>/kept/<块 id>`。一批改动在一个事务里生效：先核对要共用、要接续的留存还是取文件时的样子（变了就整批下一轮重来），接上新的块，最后才去掉旧的。中断时上一份不变；大文件收完就登记，不等整轮结束；没有登记、也不在途的文件每小时清理一次。线程删除时一并删除，没有别的期限。全部留存合计（`kept_blobs.size` 之和）至多占数据盘总容量的十分之一（`quota`），磁盘低于 `repos.min_free_gb` 时也不再写（`disk_full`）；放不下的跳过，更小的照样存。
 - **还没存好**：`kept_pending` 记下原因。连不上（`unreachable`）、镜像不支持（`outdated`）的在 orb 连上时再存，其它的 5 秒起翻倍、至多每 5 分钟重试一次。`GET /api/v1/threads/{id}/session-files` 的 `pending` 是原因，存好后消失；变化时推送一次 orb。
 - **内容读不出来**（只恢复了数据库、`kept/` 丢了，或密文损坏）：`missing` 是个数，`missingPaths` 列出是哪些，读取回 410 `kept_content_missing`；内容整份核对过才给出。这样的文件不会被别的文件共用，写回新环境时跳过，其余照常写回，给 agent 的说明里列出它们（tar 里的 `.skipped/<线程 id>`），登记留到环境里又出现这个文件或线程删除；内容后来又读得出来的，页面能打开，但不会再自动写进环境。目标 orbd 没有 `session-files` 特性时不写 `.skipped/`（它会拒绝不认识的条目）。环境里还有的，下一轮整份重新取回。旁问记录坏了一条只跳过那一条。
-- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存；线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
+- **环境没了**：`Orb.missing` 存在时，`GET orbs/{id}/fs/stat` 与 `fs/file` 带着会话目录里的路径会改读留存，没存下的回 404 `kept_not_saved`；停机的 orb 最近一轮都存好了时同样先读留存（机器可能已经不在，只是还没发现）。线程没有 orb 时用 `GET threads/{id}/session-files/content`；`spotlight` 在 orb 没连着时也读留存；旁问记录读 `GET threads/{id}/session-files/btw`。
 - **在新环境继续**：写回会话的 tar 另带这些文件（PAX 记录 `ORYN.kept`），保留修改时间，之后不会重存。写给 agent 的说明相应改为这些文件已放回、最后一次保存之后写的可能不在。
 
 内容是原文，可能含密钥：读取接口不对访问令牌、助手与 Space 协调者开放，也不进分享与导出。

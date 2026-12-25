@@ -336,7 +336,7 @@ function CopySection({ artifact }: { artifact: ShareArtifact }): ReactNode {
 						size="sm"
 						icon="systemShare"
 						disabled={i.disabled}
-						title={i.title}
+						disabledReason={i.title}
 						data-testid={`share-copy-${i.key}`}
 						onClick={i.onSelect}
 					>
@@ -415,7 +415,8 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 					variant="primary"
 					size="sm"
 					data-testid="share-publish-anyway"
-					disabled={!ack || busy}
+					busy={busy}
+					disabled={!ack}
 					onClick={() => void send({ ...held.body, acknowledgeFindings: true })}
 				>
 					{t("artifacts.share.publishAnyway")}
@@ -444,7 +445,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 							variant="primary"
 							icon="link"
 							data-testid="share-publish"
-							disabled={busy}
+							busy={busy}
 							onClick={() => void send({ access: choice })}
 						>
 							{t("artifacts.share.publish")}
@@ -512,7 +513,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 							variant="ghost"
 							icon="refresh"
 							data-testid="share-rotate"
-							disabled={busy}
+							pending={busy}
 							title={t("artifacts.share.rotateHint")}
 							onClick={() => rotate.mutate()}
 						>
@@ -547,7 +548,8 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 						size="sm"
 						icon="refresh"
 						data-testid="share-update"
-						disabled={busy || held !== null}
+						pending={busy}
+						disabled={held !== null}
 						onClick={() => void send({ access: pub.access, version: head })}
 					>
 						{t("artifacts.share.update", { head })}
@@ -562,7 +564,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 						<Button
 							size="sm"
 							data-testid="share-review"
-							disabled={busy}
+							pending={busy}
 							onClick={() =>
 								void send({
 									access: pub.access,
@@ -597,7 +599,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 							size="sm"
 							variant="danger"
 							data-testid="share-unpublish-confirm"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void doUnpublish()}
 						>
 							{t("artifacts.share.unpublishConfirm")}
@@ -619,7 +621,7 @@ function PublishPanel({ artifact }: { artifact: ShareArtifact }): ReactNode {
 						size="sm"
 						variant="ghost"
 						data-testid="share-unpublish"
-						disabled={busy}
+						pending={busy}
 						onClick={() => setConfirmUnpublish(true)}
 					>
 						{t("artifacts.share.unpublish")}

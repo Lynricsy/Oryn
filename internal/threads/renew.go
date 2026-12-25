@@ -328,6 +328,11 @@ func (s *Service) swapCursors(ctx context.Context, kind, threadID string) ([]api
 	}
 	cs, err := s.st.Q.ListEntryCursors(ctx, threadID)
 	for _, c := range cs {
+		if kind == SwapKindRollback {
+			// 旧盘与新 orb 在搬走之后各自添过 omp 自己的记录（会话启停），长度对不上是正常的：只核对打开的是同一份会话，
+			// 内容由改绑后的 orbd 从旧盘重新同步
+			c.ByteOffset = 0
+		}
 		out = append(out, apigen.LinkCtlEntryCursor{File: c.File, Offset: c.ByteOffset})
 	}
 	return out, err

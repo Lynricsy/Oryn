@@ -1,5 +1,5 @@
 /**
- * 新建 / 编辑 Space：名称、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
+ * 新建 / 编辑 Space：名称、图标、目标、项目（含「无项目」）。新建需要协调宿主可用：不可用时禁用提交并给出原因；
  * 服务端 409 `coordinator_unavailable` 显示其 `message`，`space_name_taken` 标在名称框上。新建成功后跳到 Space 页。
  * 改动过就拦下后退（`useBackGuard`）、Esc、右上角关闭与点遮罩，确认放弃才关（「取消」直接放弃）；编辑始终写回打开时的那个 Space。
  * 保存途中又改过就不关，改过的仍算没保存；新建的已经建好时，接着改的是它。
@@ -19,6 +19,7 @@ import { useBackGuard } from "../../lib/back-guard";
 import { confirmAction } from "../../lib/confirm";
 import { confirmDiscard, sameDraft, useSettle } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
+import { BadgeIconPicker } from "../settings/BadgeIconPicker";
 import { Callout } from "../ui/data";
 import {
 	Button,
@@ -50,6 +51,7 @@ export function SpaceDialog({
 	const target = space ?? created;
 	const update = useUpdateSpace(target?.id ?? "");
 	const [name, setName] = useState(space?.name ?? "");
+	const [icon, setIcon] = useState(space?.icon ?? "");
 	const [goal, setGoal] = useState(space?.goal ?? "");
 	const [projectId, setProjectId] = useState(space?.projectId ?? "");
 	const unavailable = !space && coordinator.data?.available === false;
@@ -57,7 +59,7 @@ export function SpaceDialog({
 	const error = create.error ?? update.error;
 	const nameTaken =
 		error instanceof ApiError && error.code === "space_name_taken";
-	const draft = { name, goal, projectId };
+	const draft = { name, icon, goal, projectId };
 	/** 打开时或上次保存时的内容 */
 	const [saved, setSaved] = useState(draft);
 	const dirty = !sameDraft(draft, saved);
@@ -93,6 +95,7 @@ export function SpaceDialog({
 		if (target) {
 			await update.mutateAsync({
 				...(trimmed !== saved.name.trim() ? { name: trimmed } : {}),
+				...(icon !== saved.icon ? { icon } : {}),
 				...(goal !== saved.goal ? { goal } : {}),
 				...(projectId !== saved.projectId ? { projectId } : {}),
 			});
@@ -109,6 +112,7 @@ export function SpaceDialog({
 		}
 		const made = await create.mutateAsync({
 			name: trimmed,
+			...(icon ? { icon } : {}),
 			...(goal.trim() ? { goal: goal.trim() } : {}),
 			...(projectId ? { projectId } : {}),
 		});
@@ -134,7 +138,8 @@ export function SpaceDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (unavailable && !created) || !name.trim()}
+						busy={busy}
+						disabled={(unavailable && !created) || !name.trim()}
 						onClick={() => void submit().catch(() => undefined)}
 					>
 						{target ? t("common.save") : t("common.create")}
@@ -155,8 +160,9 @@ export function SpaceDialog({
 					</Callout>
 				)}
 				<Field
+					error={nameTaken && t("space.nameTaken")}
 					label={t("space.name")}
-					hint={nameTaken ? undefined : t("space.nameHint")}
+					hint={t("space.nameHint")}
 				>
 					<TextInput
 						autoFocus
@@ -166,11 +172,12 @@ export function SpaceDialog({
 						onChange={(e) => setName(e.target.value)}
 					/>
 				</Field>
-				{nameTaken && (
-					<p role="alert" className="-mt-2 text-err text-xs">
-						{t("space.nameTaken")}
-					</p>
-				)}
+				<BadgeIconPicker
+					label={t("space.icon")}
+					name={name}
+					icon={icon || undefined}
+					onChange={(v) => setIcon(v ?? "")}
+				/>
 				<Field label={t("space.goal")} hint={t("space.goalHint")}>
 					<TextArea
 						rows={3}

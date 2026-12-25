@@ -813,7 +813,7 @@ function OverviewScreen(): ReactNode {
 									}}
 									// 宽屏：没有搜索词时失焦就收回放大镜
 									onBlur={() => setSearchOpen(false)}
-									className="h-8 w-full rounded-lg border border-border bg-inset pr-2.5 pl-8 text-sm text-fg placeholder:text-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20"
+									className="h-8 w-full rounded-md border border-border bg-inset pr-2.5 pl-8 text-sm text-fg placeholder:text-faint focus-visible:border-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-accent/20"
 								/>
 							</label>
 						) : (
@@ -1033,7 +1033,7 @@ function TrashScreen(): ReactNode {
 						icon="restart"
 						tabIndex={-1}
 						data-testid="trash-restore"
-						disabled={undelete.isPending && undelete.variables === a.id}
+						busy={undelete.isPending && undelete.variables === a.id}
 						onClick={() =>
 							undelete.mutateAsync(a.id).then(
 								() =>

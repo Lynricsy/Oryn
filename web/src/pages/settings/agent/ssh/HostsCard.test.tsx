@@ -81,12 +81,12 @@ describe("HostsCard：并发测试", () => {
 			await waitFor(() => expect(held.has(A)).toBe(true));
 			fireEvent.click(testButton(rowB));
 			await waitFor(() => expect(held.has(B)).toBe(true));
-			expect(testButton(rowA)).toBeDisabled();
-			expect(testButton(rowB)).toBeDisabled();
+			expect(testButton(rowA)).toHaveAttribute("aria-busy", "true");
+			expect(testButton(rowB)).toHaveAttribute("aria-busy", "true");
 			for (const id of order) await act(async () => held.get(id)?.());
 			await waitFor(() => {
-				expect(testButton(rowA)).toBeEnabled();
-				expect(testButton(rowB)).toBeEnabled();
+				expect(testButton(rowA)).not.toHaveAttribute("aria-busy");
+				expect(testButton(rowB)).not.toHaveAttribute("aria-busy");
 			});
 			expect(within(rowA).getByTestId("ssh-test-result")).toBeInTheDocument();
 			expect(within(rowB).getByTestId("ssh-test-result")).toBeInTheDocument();

@@ -1,7 +1,10 @@
 package orbdrt
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
@@ -91,8 +96,8 @@ func (r *Runtime) fsCopyTree(ctx context.Context, from, to string) (apigen.LinkC
 
 // fsMove 移动 from 到 to。from 是文件且 to 是已存在目录时移入该目录；
 // 移动会话文件 `X.jsonl` 时同名产物目录 `X/` 随之移动。跨文件系统时退化为复制（随 ctx 取消）再删除源。
-func (r *Runtime) fsMove(ctx context.Context, from, to string) (apigen.LinkCtlOkResult, error) {
-	src, dst, err := r.fsPair(from, to)
+func (r *Runtime) fsMove(ctx context.Context, p apigen.LinkCtlFsMoveParams) (apigen.LinkCtlOkResult, error) {
+	src, dst, err := r.fsPair(p.From, p.To)
 	if err != nil {
 		return apigen.LinkCtlOkResult{}, err
 	}
@@ -114,7 +119,46 @@ func (r *Runtime) fsMove(ctx context.Context, from, to string) (apigen.LinkCtlOk
 			}
 		}
 	}
+	if p.SessionID != nil {
+		if err := setSessionID(dst, *p.SessionID); err != nil {
+			// 文件已经移好，能用；只是新 agent 会另存一份
+			r.log.Warn("set moved session id failed", "path", dst, "err", err)
+		}
+	}
 	return apigen.LinkCtlOkResult{Ok: true}, nil
+}
+
+// setSessionID 就地换掉会话文件头里的会话 id（两者都是标准写法的 UUID，一样长）。会话头是第一行，或紧跟在标题行之后。
+func setSessionID(path, id string) error {
+	if len(id) != 36 || uuid.Validate(id) != nil {
+		return fmt.Errorf("invalid session id %q", id)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	br := bufio.NewReader(io.LimitReader(f, 1<<20))
+	at := 0
+	for range 2 {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return fmt.Errorf("no session header: %w", err)
+		}
+		var h struct{ Type, ID string }
+		if json.Unmarshal(line, &h) == nil && h.Type == "session" {
+			i := bytes.Index(line, []byte(`"`+h.ID+`"`))
+			if len(h.ID) != len(id) || i < 0 {
+				return fmt.Errorf("unexpected session id %q", h.ID)
+			}
+			if _, err := f.WriteAt([]byte(id), int64(at+i+1)); err != nil {
+				return err
+			}
+			return f.Sync()
+		}
+		at += len(line)
+	}
+	return errors.New("no session header")
 }
 
 // fsPair 校验 fs.copyTree / fs.move 的两端：orb 形态须在 $HOME 之下，runner 形态须在 $HOME/.oryn/threads 之下

@@ -397,4 +397,10 @@ func (s *Service) forgetWaitingLocked(t *thread, it waitItem) {
 		typ = it.send.cmdType
 	}
 	t.keys.finish(it.Key, returnedResponse(typ, returnStopped), true)
+	// 发起方自己会重投的（GitHub 回流）到此为止。放在最后：定时先按没有开始记一次失败，同一个键先记下已取回
+	for _, p := range ps {
+		if p != nil && !p.sent && p.origin == originAuto && p.reply != nil {
+			s.deliver(p, sendOK(p.cmdType))
+		}
+	}
 }

@@ -63,30 +63,30 @@ type blobs struct {
 	st  *store.Store
 	box Sealer
 	dir string
-	// room 确认再写 n 字节后数据盘仍有留空。
-	room func(n int64) error
+	// room 确认再写 more 字节后数据盘仍有留空、留存没超过总量；written 是写好、还没登记的字节数。
+	room func(ctx context.Context, more, written int64) error
 	// held 是写好、还没有登记也没有放弃的块（id → struct{}）：一批里还有大文件在传时，先写好的可能已经放了很久。
 	held sync.Map
 }
 
-// roomEvery 是写大文件途中每隔多少字节再看一次留空：长度事先不一定知道。
+// roomEvery 是写大文件途中每隔多少字节再看一次放不放得下：长度事先不一定知道。
 const roomEvery = 64 << 20
 
 type roomReader struct {
-	r    io.Reader
-	room func(n int64) error
-	left int64
+	r             io.Reader
+	room          func(written int64) error
+	written, next int64
 }
 
 func (r *roomReader) Read(b []byte) (int, error) {
-	if r.left <= 0 {
-		if err := r.room(roomEvery); err != nil {
+	if r.written >= r.next {
+		if err := r.room(r.written); err != nil {
 			return 0, err
 		}
-		r.left = roomEvery
+		r.next = r.written + roomEvery
 	}
 	n, err := r.r.Read(b)
-	r.left -= int64(n)
+	r.written += int64(n)
 	return n, err
 }
 
@@ -102,8 +102,9 @@ func aad(id string) string { return "kept/" + id }
 func (b *blobs) path(id string) string { return filepath.Join(b.dir, id) }
 
 // put 读完 r 并加密写好。随后要么登记并 settle，要么 drop；进程中途没了的由 sweep 清掉。
-func (b *blobs) put(r io.Reader) (blob, error) {
+func (b *blobs) put(ctx context.Context, r io.Reader) (blob, error) {
 	out := blob{id: ids.New(blobPrefix)}
+	r = &roomReader{r: r, room: func(written int64) error { return b.room(ctx, 0, written) }}
 	head := make([]byte, inlineMax+1)
 	n, err := io.ReadFull(r, head)
 	head = head[:n]
@@ -144,7 +145,7 @@ func (b *blobs) writeFile(id string, r io.Reader) (n int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	if n, err = io.Copy(w, &roomReader{r: r, room: b.room}); err != nil {
+	if n, err = io.Copy(w, r); err != nil {
 		return 0, err
 	}
 	if err := errors.Join(w.Close(), f.Sync(), f.Close()); err != nil {

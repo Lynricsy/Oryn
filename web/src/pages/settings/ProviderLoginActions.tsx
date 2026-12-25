@@ -218,7 +218,8 @@ export default function ProviderLoginActions({
 								type="submit"
 								form={formId}
 								variant="primary"
-								disabled={working || !input.trim()}
+								busy={working}
+								disabled={!input.trim()}
 							>
 								{key ? t("common.save") : t("providerLogins.submit")}
 							</Button>

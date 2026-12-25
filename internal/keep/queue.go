@@ -16,10 +16,14 @@ const (
 	pendingUnreachable = "unreachable"
 	pendingOutdated    = "outdated"
 	pendingDiskFull    = "disk_full"
+	pendingQuota       = "quota"
 	pendingFailed      = "failed"
 )
 
-var errDiskFull = errors.New("keep: the data disk is below its free space floor")
+var (
+	errDiskFull = errors.New("keep: the data disk is below its free space floor")
+	errQuota    = errors.New("keep: kept content reached its share of the data disk")
+)
 
 // queue 按键（线程或 orb）合并同步请求：同一个键同时只跑一次，跑的途中又有变化就再跑一遍，失败后自己重试。
 type queue struct {
@@ -139,6 +143,8 @@ func (q *queue) once(ctx context.Context, key string, j *job) (again bool) {
 		reason = pendingUnreachable
 	case errors.Is(err, errDiskFull):
 		reason = pendingDiskFull
+	case errors.Is(err, errQuota):
+		reason = pendingQuota
 	default:
 		reason = pendingFailed
 		slog.Warn("keep: 留存失败，稍后重试", "what", q.what, "key", key, "err", err)

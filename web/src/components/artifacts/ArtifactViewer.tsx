@@ -52,6 +52,7 @@ import type { ArtifactSelectionRef } from "../../lib/artifacts/prompt";
 import { typedAnchorKind, typedEntry } from "../../lib/artifacts/typed-anchor";
 import { formatRelative } from "../../lib/format";
 import { leaveThen } from "../../lib/leave-page";
+import { focusKeys } from "../../lib/roving";
 import { useBreakpoint } from "../../lib/viewport";
 import { watchArtifact } from "../../realtime/socket";
 import { showToast } from "../../state/toasts";
@@ -823,7 +824,7 @@ export function ArtifactViewer({
 								{unresolved > 0 && (
 									<span
 										aria-hidden
-										className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-0.5 font-semibold text-[9px] text-accent-fg tabular-nums leading-none"
+										className="pointer-events-none absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-accent px-0.5 font-semibold text-2xs text-accent-fg tabular-nums leading-none"
 									>
 										{unresolved > 99 ? "99+" : unresolved}
 									</span>
@@ -945,6 +946,7 @@ export function ArtifactViewer({
 			{showSide && compact && (
 				<div
 					role="tablist"
+					onKeyDown={focusKeys}
 					aria-label={t("artifacts.history.segments")}
 					className="flex shrink-0 items-center gap-0.5 border-border border-b px-2 py-1"
 				>
@@ -1035,7 +1037,7 @@ export function ArtifactViewer({
 								size="sm"
 								icon="restart"
 								data-testid="artifact-restore-version"
-								disabled={restore.isPending}
+								pending={restore.isPending}
 								onClick={() => void restorePinned()}
 							>
 								{t("artifacts.history.restore")}
@@ -1117,6 +1119,7 @@ export function ArtifactViewer({
 							{commentsTab && !compact ? (
 								<div
 									role="tablist"
+									onKeyDown={focusKeys}
 									aria-label={t("artifacts.comments.sideTabs")}
 									className="flex min-w-0 flex-1 items-center gap-0.5"
 								>
@@ -1224,7 +1227,7 @@ function UnresolvedCount({ n }: { n: number }): ReactNode {
 	return (
 		<span
 			data-testid="comments-unresolved"
-			className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-semibold text-[10px] text-accent-fg tabular-nums"
+			className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 font-semibold text-2xs text-accent-fg tabular-nums"
 		>
 			{n > 99 ? "99+" : n}
 		</span>

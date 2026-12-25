@@ -36,6 +36,7 @@ import {
 	GroupList,
 	GroupRow,
 } from "../../../../components/ui/workbench";
+import { confirmAction } from "../../../../lib/confirm";
 import { formatRelative } from "../../../../lib/format";
 import { parseTitleCard } from "../../../../lib/title";
 import { MemoryError } from "./errors";
@@ -108,7 +109,7 @@ export function OwnerSourcesCard(): ReactNode {
 						</Button>
 						<Button
 							variant="danger"
-							disabled={forget.isPending}
+							pending={forget.isPending}
 							onClick={() => {
 								if (!target) return;
 								forget.mutate(target.threadId, {
@@ -178,7 +179,8 @@ function SourceRow({
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy || s.chunks === 0}
+						pending={busy}
+						disabled={s.chunks === 0}
 						onClick={onForget}
 					>
 						{t("memoryPage.owner.sources.forget")}
@@ -236,7 +238,10 @@ export function OwnerExclusionsCard(): ReactNode {
 			) : (
 				<GroupList>
 					{items.map((e) => (
-						<ExclusionRow key={`${e.kind}:${e.targetId}`} exclusion={e} />
+						<ExclusionRow
+							key={`${e.kind}:${e.targetId}:${e.forgotten}`}
+							exclusion={e}
+						/>
 					))}
 				</GroupList>
 			)}
@@ -263,7 +268,8 @@ export function OwnerExclusionsCard(): ReactNode {
 				<Button
 					type="submit"
 					icon="minusCircle"
-					disabled={!projectId || put.isPending}
+					busy={put.isPending}
+					disabled={!projectId}
 				>
 					{t("memoryPage.owner.exclusions.excludeProject")}
 				</Button>
@@ -281,6 +287,22 @@ function ExclusionRow({
 }): ReactNode {
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
+	const kind = e.forgotten ? "forgotten" : e.kind;
+	const remove = async (): Promise<void> => {
+		const ok =
+			!e.forgotten ||
+			(await confirmAction({
+				title: t("memoryPage.owner.exclusions.restoreTitle"),
+				body: t("memoryPage.owner.exclusions.restoreBody"),
+				action: t("memoryPage.owner.exclusions.remove"),
+			}));
+		if (ok)
+			del.mutate({
+				kind: e.kind,
+				targetId: e.targetId,
+				forgotten: e.forgotten,
+			});
+	};
 	const name =
 		e.kind === "thread" && e.name
 			? parseTitleCard(e.name).text || t("thread.untitled")
@@ -291,14 +313,14 @@ function ExclusionRow({
 				<span
 					className="truncate"
 					title={e.targetId}
-					data-exclusion={`${e.kind}:${e.targetId}`}
+					data-exclusion={`${kind}:${e.targetId}`}
 				>
 					{name}
 				</span>
 			}
 			meta={
 				<>
-					<span>{t(`memoryPage.owner.exclusions.kind.${e.kind}`)}</span>
+					<span>{t(`memoryPage.owner.exclusions.kind.${kind}`)}</span>
 					<span aria-hidden className="text-faint">
 						·
 					</span>
@@ -309,8 +331,8 @@ function ExclusionRow({
 				<Button
 					size="sm"
 					variant="ghost"
-					disabled={del.isPending}
-					onClick={() => del.mutate({ kind: e.kind, targetId: e.targetId })}
+					pending={del.isPending}
+					onClick={() => void remove()}
 				>
 					{t("memoryPage.owner.exclusions.remove")}
 				</Button>

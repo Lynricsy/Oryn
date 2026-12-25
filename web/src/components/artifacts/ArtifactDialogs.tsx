@@ -144,7 +144,7 @@ export function PurgeDialog({
 					</Button>
 					<Button
 						variant="danger"
-						disabled={purge.isPending}
+						pending={purge.isPending}
 						onClick={() => void submit()}
 					>
 						{t("artifacts.dialogs.purgeConfirm")}
@@ -196,7 +196,7 @@ export function DeleteDialog({
 					<Button
 						variant="danger"
 						data-testid="artifact-delete-confirm"
-						disabled={remove.isPending}
+						pending={remove.isPending}
 						onClick={() => void submit()}
 					>
 						{t("artifacts.dialogs.deleteConfirm")}
@@ -285,7 +285,8 @@ export function ImportDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={run.isPending || entries.length === 0}
+						busy={run.isPending}
+						disabled={entries.length === 0}
 						onClick={() => void submit()}
 					>
 						{t("artifacts.import.submit")}

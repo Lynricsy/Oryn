@@ -42,6 +42,7 @@ import { toHexColor } from "./host-chrome";
 import { reducedMotion } from "./motion";
 import { latest, nativeSink, type SinkGate, sinkRest } from "./native-sink";
 import { COVER_POLL_MS } from "./native-tab-bar";
+import { followPlacement } from "./viewport";
 
 /** 总开关：false = 所有 App 都用网页页头。 */
 export const NATIVE_HEADER = true;
@@ -832,7 +833,7 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * 控件相对所在下沉卡片（`.sink-card`，没有就相对视口）左上角的矩形，各保留两位小数：卡片右移时这个值不变，
- * 而卡片静止关闭时它就是视口坐标。`resize` 与 ResizeObserver 触发重量，值没变不更新。还没量到或宽高为 0 时为 null。
+ * 而卡片静止关闭时它就是视口坐标。位置或尺寸变了就重量（`followPlacement`），值没变不更新。还没量到或宽高为 0 时为 null。
  */
 export function useSlotFrame(
 	ref: RefObject<Element | null>,
@@ -868,17 +869,7 @@ export function useSlotFrame(
 					: next,
 			);
 		};
-		measure();
-		window.addEventListener("resize", measure);
-		const ro =
-			typeof ResizeObserver === "undefined"
-				? null
-				: new ResizeObserver(measure);
-		ro?.observe(el);
-		return () => {
-			window.removeEventListener("resize", measure);
-			ro?.disconnect();
-		};
+		return followPlacement(el, measure);
 	}, [ref, on]);
 	return on ? frame : null;
 }

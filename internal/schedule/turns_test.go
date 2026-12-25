@@ -350,6 +350,20 @@ func TestRecoverRequeuesUndeliveredRun(t *testing.T) {
 	assert.Equal(t, "interrupted", deref(f.run(late.ID).Error))
 }
 
+// Webhook 触发的运行重投时带着原来的请求正文。
+func TestRequeuedWebhookRunKeepsPayload(t *testing.T) {
+	f, _, sid := recoverFixture(t, "hook")
+	f.advanceTick(time.Hour)
+	run := f.runs(sid)[0]
+	require.Equal(t, runPending, run.Status)
+	f.exec(`UPDATE schedule_runs SET trigger = 'webhook', payload = ? WHERE id = ?`, `{"body":"disk full"}`, run.ID)
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	ds := f.th.Delivers()
+	require.Len(t, ds, 2)
+	assert.Contains(t, ds[1].text, "<untrusted-webhook-content>\n{\"body\":\"disk full\"}")
+}
+
 func TestRunAnchor(t *testing.T) {
 	sf := time.Date(2026, 11, 14, 10, 0, 0, 456_000_000, time.UTC).UnixMilli()
 	m := runAnchor(sf)

@@ -36,6 +36,7 @@ import {
 	diagnoseSetupRun,
 	type SetupDiagnosis,
 } from "../../lib/setup-diagnosis";
+import { useRenderAt } from "../../lib/use-render-at";
 import { restoreFailLabel } from "../../lib/workspace-archive";
 import {
 	createThread,
@@ -65,18 +66,6 @@ import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
 import { SessionFilesNote } from "./SessionFiles";
 import { useOrbOf } from "./ThreadHeader";
-
-/** 到某一时刻重渲染一次（提示条的「即将释放」到点出现）；超过 setTimeout 上限的不排。 */
-function useRenderAt(at: number | undefined) {
-	const [, tick] = useState(0);
-	useEffect(() => {
-		if (at === undefined) return;
-		const delay = at - Date.now();
-		if (delay <= 0 || delay > 2 ** 31 - 1) return;
-		const id = setTimeout(() => tick((n) => n + 1), delay);
-		return () => clearTimeout(id);
-	}, [at]);
-}
 
 /** 线程所属项目：`id` 直接取线程 / orb 上的（总能拿到），`project` 要等项目列表加载。 */
 function useProjectOf(threadId: string) {
@@ -415,22 +404,22 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 							size="sm"
 							variant={lost ? "primary" : undefined}
 							className={lost ? undefined : "order-1"}
+							busy={pending === "renew"}
 							disabled={pending !== null || !orb}
 							title={t("envBanner.renewHint")}
 							onClick={() => void act("renew", () => renewOrb(orb?.id ?? ""))}
 						>
-							{pending === "renew" ? <Spinner size={12} /> : null}
 							{t("envBanner.renew")}
 						</Button>
 						<Button
 							size="sm"
 							variant={lost ? undefined : "primary"}
+							busy={pending === "recheck"}
 							disabled={pending !== null || !orb}
 							onClick={() =>
 								void act("recheck", () => resumeOrb(orb?.id ?? ""))
 							}
 						>
-							{pending === "recheck" ? <Spinner size={12} /> : null}
 							{t(lost ? "envBanner.lookAgain" : "envBanner.retryNow")}
 						</Button>
 						<ErrorText error={error} />
@@ -507,10 +496,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						<Button
 							size="sm"
 							variant="primary"
+							busy={pending === "wake"}
 							disabled={pending !== null}
 							onClick={() => void act("wake", () => wakeThread(threadId))}
 						>
-							{pending === "wake" ? <Spinner size={12} /> : null}
 							{t("env.retry")}
 						</Button>
 						<ErrorText error={error} />
@@ -526,6 +515,7 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 				size="sm"
 				variant={variant}
 				icon="restart"
+				busy={pending === "restore"}
 				disabled={pending !== null}
 				onClick={() =>
 					void act("restore", async () => {
@@ -533,7 +523,6 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 					})
 				}
 			>
-				{pending === "restore" ? <Spinner size={12} /> : null}
 				{label}
 			</Button>
 			<ErrorText error={error} />
@@ -671,10 +660,10 @@ export function EnvBanner({ threadId }: { threadId: string }): ReactNode {
 						size="sm"
 						variant="primary"
 						icon="sparkle"
+						busy={pending === banner.key}
 						disabled={pending !== null}
 						onClick={() => void act(banner.key, () => startThread(banner))}
 					>
-						{pending === banner.key ? <Spinner size={12} /> : null}
 						{askLabel}
 					</Button>
 					<ErrorText error={error} />
@@ -761,7 +750,7 @@ export function SetupLogDialog({
 						<Button
 							variant="primary"
 							icon="sparkle"
-							disabled={busy}
+							busy={busy}
 							onClick={async () => {
 								setBusy(true);
 								setError(null);

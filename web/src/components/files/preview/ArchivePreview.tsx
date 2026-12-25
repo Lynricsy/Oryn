@@ -13,6 +13,7 @@ import {
 	MAX_TGZ_EXPANDED_BYTES,
 } from "../../../lib/archive-list";
 import { formatBytes, formatDateTime } from "../../../lib/format";
+import { textScaleFactor } from "../../../state/theme";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { Icon } from "../../ui/icons";
 import { ErrorText, Spinner } from "../../ui/primitives";
@@ -88,10 +89,11 @@ export default function ArchivePreview({
 		return { files, dirs, bytes };
 	}, [listing]);
 
+	const rowPx = ROW_PX * textScaleFactor();
 	const virtualizer = useVirtualizer({
 		count: sorted.length,
 		getScrollElement: () => scrollRef.current,
-		estimateSize: () => ROW_PX,
+		estimateSize: () => rowPx,
 		overscan: 12,
 	});
 
@@ -191,7 +193,10 @@ function Row({ entry, top }: { entry: ArchiveEntry; top: number }) {
 	return (
 		<div
 			className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3 px-3 text-xs hover:bg-hover @lg:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem]"
-			style={{ height: ROW_PX, transform: `translateY(${top}px)` }}
+			style={{
+				height: ROW_PX * textScaleFactor(),
+				transform: `translateY(${top}px)`,
+			}}
 		>
 			<span className="flex min-w-0 items-center gap-1.5" title={entry.path}>
 				<FileTypeIcon

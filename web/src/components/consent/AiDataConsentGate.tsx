@@ -135,7 +135,7 @@ function WebAccessDialog({ data }: { data: AiDataConsent }): ReactNode {
 					</Button>
 					<Button
 						variant="primary"
-						disabled={agree.busy}
+						busy={agree.busy}
 						onClick={() => void agree.run(() => agreeWebAccess(qc))}
 					>
 						{t("webConsent.allow")}
@@ -189,7 +189,7 @@ function IosConsentDialog({
 						{leave}
 						<Button
 							variant="primary"
-							disabled={consent.isFetching}
+							busy={consent.isFetching}
 							onClick={() => void consent.refetch()}
 						>
 							{t("aiConsent.retry")}
@@ -232,12 +232,12 @@ function IosConsentDialog({
 			bodyTestId="ai-consent-body"
 			footer={
 				<>
-					<Button disabled={agree.busy} onClick={() => setDeclined(true)}>
+					<Button pending={agree.busy} onClick={() => setDeclined(true)}>
 						{t("aiConsent.decline")}
 					</Button>
 					<Button
 						variant="primary"
-						disabled={agree.busy}
+						pending={agree.busy}
 						onClick={() =>
 							void agree
 								.run(async () => {

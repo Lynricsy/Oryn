@@ -205,10 +205,10 @@ export function EntryFilesDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || !dirty(selected)}
+						busy={busy}
+						disabled={!dirty(selected)}
 						onClick={save}
 					>
-						{busy && <Spinner size={12} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -284,7 +284,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="upload"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFiles}
 							>
 								{t("agentPages.files.uploadFiles")}
@@ -292,7 +292,7 @@ export function EntryFilesDialog({
 							<Button
 								size="sm"
 								icon="folderPlus"
-								disabled={busy}
+								pending={busy}
 								onClick={pickers.pickFolder}
 							>
 								{t("agentPages.files.uploadFolder")}
@@ -391,7 +391,7 @@ function FileRow({
 			<button
 				type="button"
 				aria-current={selected ? "true" : undefined}
-				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-[12.5px]"
+				className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1.5 text-left text-xs/normal"
 				onClick={onSelect}
 			>
 				<span className="min-w-0 truncate font-mono text-fg">{rel}</span>

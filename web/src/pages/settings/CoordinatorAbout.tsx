@@ -18,7 +18,7 @@ import {
 } from "../../components/ui/workbench";
 
 /** 行尾值的样式（与关于页的信息行一致） */
-const VALUE = "break-all text-[12.5px] text-muted";
+const VALUE = "break-all text-xs/normal text-muted";
 
 export function CoordinatorAbout(): ReactNode {
 	const { t } = useTranslation();
@@ -63,7 +63,7 @@ export function CoordinatorAbout(): ReactNode {
 								}
 							>
 								{!s.available && s.reason && (
-									<p className="break-words text-[12.5px] text-err">
+									<p className="break-words text-xs/normal text-err">
 										{s.reason}
 									</p>
 								)}

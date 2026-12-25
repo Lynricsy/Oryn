@@ -65,16 +65,16 @@ func (f *fakeHindsight) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"status":"ready"}`)
 		return
 	}
+	c := hsCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
+	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
+		_ = json.Unmarshal(raw, &c.body)
+	}
+	f.calls = append(f.calls, c) // 先计数再验密钥：带错密钥也是一次访问
 	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = io.WriteString(w, `{"detail":"Authentication failed: Invalid API key"}`)
 		return
 	}
-	c := hsCall{method: r.Method, path: r.URL.Path, auth: r.Header.Get("Authorization")}
-	if raw, _ := io.ReadAll(r.Body); len(raw) > 0 {
-		_ = json.Unmarshal(raw, &c.body)
-	}
-	f.calls = append(f.calls, c)
 	const bank = "/v1/default/banks/oryn"
 	rest := strings.TrimPrefix(r.URL.Path, bank)
 	switch {

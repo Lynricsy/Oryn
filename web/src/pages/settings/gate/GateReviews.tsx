@@ -70,7 +70,7 @@ export function GateReviews(): ReactNode {
 			<header className="flex min-h-[22px] flex-wrap items-center gap-2.5 px-1.5">
 				<h3
 					id="gate-reviews-title"
-					className="min-w-0 flex-1 truncate font-semibold text-[12.5px] text-muted"
+					className="min-w-0 flex-1 truncate font-semibold text-xs text-muted"
 				>
 					{t("gateSettings.reviews.title")}
 				</h3>
@@ -95,7 +95,7 @@ export function GateReviews(): ReactNode {
 			) : reviews.isPending ? (
 				<Spinner />
 			) : items.length === 0 ? (
-				<div className="glass rounded-[22px] px-4 py-3.5 text-[12.5px] text-muted">
+				<div className="glass-static rounded-lg px-4 py-3.5 text-xs/normal text-muted">
 					{t(
 						outcome === "all"
 							? "gateSettings.reviews.empty"
@@ -105,7 +105,7 @@ export function GateReviews(): ReactNode {
 			) : (
 				<ul
 					data-testid="gate-reviews"
-					className="glass divide-y divide-border overflow-hidden rounded-[22px]"
+					className="glass-static divide-y divide-border overflow-hidden rounded-lg"
 				>
 					{items.map((r) => (
 						<ReviewRow key={r.id} review={r} />
@@ -117,14 +117,10 @@ export function GateReviews(): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={reviews.isFetchingNextPage}
+						busy={reviews.isFetchingNextPage}
 						onClick={() => void reviews.fetchNextPage()}
 					>
-						{reviews.isFetchingNextPage ? (
-							<Spinner />
-						) : (
-							t("gateSettings.reviews.more")
-						)}
+						{t("gateSettings.reviews.more")}
 					</Button>
 				</div>
 			)}
@@ -154,7 +150,7 @@ function ReviewRow({ review: r }: { review: GateReview }): ReactNode {
 				</span>
 			</div>
 			{r.actionDescription && (
-				<p className="m-0 break-words font-medium text-[13.5px] text-fg leading-snug">
+				<p className="m-0 break-words font-medium text-sm text-fg leading-snug">
 					{r.actionDescription}
 				</p>
 			)}

@@ -59,7 +59,7 @@ function ConnectionGroup() {
 							<Button
 								size="sm"
 								variant="danger"
-								disabled={logout.busy}
+								pending={logout.busy}
 								onClick={() =>
 									void logout
 										.run(() => unwrap(api.POST("/api/v1/auth/logout")))

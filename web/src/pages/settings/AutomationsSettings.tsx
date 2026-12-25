@@ -302,7 +302,7 @@ function ActionRow({ a }: { a: AutomationAction }): ReactNode {
 			}
 		>
 			{a.summary && (
-				<p className="min-w-0 break-words text-[12.5px] text-muted">
+				<p className="min-w-0 break-words text-xs/normal text-muted">
 					{a.summary}
 				</p>
 			)}
@@ -438,7 +438,7 @@ function ActionsLog(): ReactNode {
 					<div>
 						<Button
 							size="sm"
-							disabled={actions.isFetching}
+							busy={actions.isFetching}
 							onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ACTIONS))}
 						>
 							{t("automation.loadMore")}

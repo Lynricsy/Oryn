@@ -506,7 +506,7 @@ export default function RolesPage(): ReactNode {
 											size="sm"
 											variant="ghost"
 											icon="trash"
-											disabled={avatarSave.busy}
+											pending={avatarSave.busy}
 											onClick={() => void putAvatar(r.role, {})}
 										>
 											{t("agentPages.removeAvatar")}
@@ -790,6 +790,7 @@ function NewRoleDialog({
 				}}
 			>
 				<Field
+					error={showErrors && error}
 					label={t("agentPages.roles.roleId")}
 					hint={t("agentPages.roles.roleIdHint")}
 				>
@@ -801,9 +802,6 @@ function NewRoleDialog({
 						onChange={(e) => setRole(e.target.value)}
 					/>
 				</Field>
-				{showErrors && error && (
-					<p className="-mt-2 text-err text-xs">{error}</p>
-				)}
 				<Field label={t("agentPages.roles.displayName")}>
 					<TextInput value={name} onChange={(e) => setName(e.target.value)} />
 				</Field>

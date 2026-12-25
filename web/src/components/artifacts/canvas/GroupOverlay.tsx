@@ -354,7 +354,8 @@ function UnifyButton({
 			variant="primary"
 			icon="sparkle"
 			data-testid="canvas-pick-unify"
-			disabled={busy || !detail}
+			busy={busy}
+			disabled={!detail}
 			onClick={() => void send()}
 		>
 			{t("artifacts.canvas.groups.unify")}

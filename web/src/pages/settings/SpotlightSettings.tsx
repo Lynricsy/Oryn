@@ -364,7 +364,8 @@ function OptionsForm({
 							</span>
 						)}
 						<Button
-							disabled={config.pending || conflict}
+							pending={config.pending}
+							disabled={conflict}
 							variant="ghost"
 							onClick={() => update(SPOTLIGHT_DEFAULTS)}
 						>
@@ -372,7 +373,8 @@ function OptionsForm({
 						</Button>
 						<Button
 							type="submit"
-							disabled={!changed || config.pending || conflict}
+							pending={config.pending}
+							disabled={!changed || conflict}
 							variant="primary"
 						>
 							{t("common.save")}

@@ -116,7 +116,7 @@ function GateDetails({ card }: { card: GateCard }): ReactNode {
 				{what && (
 					<h4
 						data-gate-what=""
-						className="m-0 break-words font-medium text-[13.5px] text-fg leading-snug"
+						className="m-0 break-words font-medium text-sm text-fg leading-snug"
 					>
 						{what}
 					</h4>

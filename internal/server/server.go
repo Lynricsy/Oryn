@@ -495,6 +495,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.SessionFiles = keep.New(keep.Config{
 		DataDir: cfg.DataDir, Box: box, MinFree: minFree, Changed: s.Orbs.ConfigKept,
 		DiskFree: func() (int64, error) { return repos.FreeBytes(cfg.DataDir) },
+		DiskSize: func() (int64, error) { return repos.DiskBytes(cfg.DataDir) },
 	}, s.Store, s.Orbs)
 	s.Threads.SetSessionFiles(s.SessionFiles)
 	s.Threads.AddObserver(s.SessionFiles)
@@ -688,6 +689,7 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})
+	s.Threads.SetSendOutcomes(s.Notify.SendOutcomes)
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)

@@ -727,6 +727,17 @@ func (q *Queries) SetProjectKeepUnpushed(ctx context.Context, arg SetProjectKeep
 	return err
 }
 
+const sumKeptBlobs = `-- name: SumKeptBlobs :one
+SELECT CAST(COALESCE(SUM(size), 0) AS INTEGER) FROM kept_blobs
+`
+
+func (q *Queries) SumKeptBlobs(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sumKeptBlobs)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const sumKeptFiles = `-- name: SumKeptFiles :one
 SELECT COUNT(*) AS files, CAST(COALESCE(SUM(size), 0) AS INTEGER) AS bytes, CAST(COALESCE(MAX(updated_at), 0) AS INTEGER) AS updated_at
 FROM kept_files WHERE thread_id = ?1

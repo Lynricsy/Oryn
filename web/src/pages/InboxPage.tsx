@@ -548,6 +548,8 @@ function InboxSummary({
 	const total = pending + counts.running;
 	const chip = (on: boolean) =>
 		`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 font-medium text-xs transition-colors duration-150 ${on ? "border-transparent bg-ink text-ink-fg" : "border-border bg-panel text-muted hover:bg-hover hover:text-fg"}`;
+	const chipCount = (on: boolean) =>
+		`tabular-nums ${on ? "opacity-70" : "text-faint"}`;
 	return (
 		<div
 			data-inbox-summary=""
@@ -584,7 +586,7 @@ function InboxSummary({
 					className={chip(only === null)}
 				>
 					{t("inbox.all")}
-					<span className="tabular-nums opacity-60">{total}</span>
+					<span className={chipCount(only === null)}>{total}</span>
 				</button>
 				{INBOX_ORDER.filter((s) => counts[s] > 0).map((s) => (
 					<button
@@ -597,7 +599,7 @@ function InboxSummary({
 					>
 						<ThreadStateIcon state={SECTION_GLYPH[s]} size={12} />
 						{t(`inbox.sections.${s}`)}
-						<span className="tabular-nums opacity-60">{counts[s]}</span>
+						<span className={chipCount(only === s)}>{counts[s]}</span>
 					</button>
 				))}
 			</div>
@@ -953,7 +955,7 @@ function Preview({
 		return (
 			<span
 				data-inbox-preview=""
-				className="mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 font-mono text-[11.5px] text-err leading-5"
+				className="mt-1 line-clamp-2 break-words rounded-md bg-err/8 px-2 py-1 font-mono text-xs text-err leading-5"
 			>
 				{text}
 			</span>

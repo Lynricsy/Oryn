@@ -81,7 +81,7 @@ func TestCommandKeyedPassiveJoinsInFlight(t *testing.T) {
 	}
 }
 
-// 客户端自带的 orynKey 一律删除（只有控制面能写它）。
+// 客户端自带的 orynKey 一律删除，换成控制面自己补的（只有控制面能写它）。
 func TestCommandKeyedStripsClientField(t *testing.T) {
 	f := newFixture(t, Config{})
 	th := f.thread(f.orb("ready"), StateIdle)
@@ -90,7 +90,8 @@ func TestCommandKeyedStripsClientField(t *testing.T) {
 	require.NoError(t, f.s.CommandKeyed(f.ctx, th.id, "", json.RawMessage(`{"type":"prompt","message":"hi","orynKey":"forged00"}`), func(json.RawMessage) {}))
 	prompts := framesOfType(t, sent(a), "prompt")
 	require.Len(t, prompts, 1)
-	assert.NotContains(t, prompts[0], orynKeyField)
+	assert.NotContains(t, prompts[0], "forged00")
+	assert.Contains(t, prompts[0], `"`+orynKeyField+`":"`+keylessPrefix)
 }
 
 // 同步拒绝的命令不记住 key：同一个 key 的下一条命令照常下发。

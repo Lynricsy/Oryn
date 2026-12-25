@@ -206,18 +206,19 @@ export function SetupPage(): ReactNode {
 							<Button
 								type="submit"
 								variant="primary"
-								disabled={busy || !form.valid}
+								busy={busy}
+								disabled={!form.valid}
 							>
-								{busy ? <Spinner /> : t("auth.finishSetup")}
+								{t("auth.finishSetup")}
 							</Button>
 						</form>
 					) : (
 						<Button
 							variant="primary"
-							disabled={busy}
+							busy={busy}
 							onClick={() => void beginPassword()}
 						>
-							{busy ? <Spinner /> : t("auth.startPasswordSetup")}
+							{t("auth.startPasswordSetup")}
 						</Button>
 					)}
 					{webauthn && (
@@ -246,12 +247,8 @@ export function SetupPage(): ReactNode {
 				<Field label={t("auth.passkeyName")}>
 					<TextInput value={name} onChange={(e) => setName(e.target.value)} />
 				</Field>
-				<Button
-					variant="primary"
-					disabled={busy}
-					onClick={() => void register()}
-				>
-					{busy ? <Spinner /> : t("auth.createPasskey")}
+				<Button variant="primary" busy={busy} onClick={() => void register()}>
+					{t("auth.createPasskey")}
 				</Button>
 				<SwitchLink onClick={() => void beginPassword()}>
 					{t("auth.usePasswordInstead")}
@@ -370,10 +367,11 @@ export function LoginPage(): ReactNode {
 	const passkeyButton = webauthn && (
 		<Button
 			variant={passwordOpen ? "secondary" : "primary"}
+			busy={pending === "passkey"}
 			disabled={busy}
 			onClick={() => void login()}
 		>
-			{pending === "passkey" ? <Spinner /> : t("auth.loginWithPasskey")}
+			{t("auth.loginWithPasskey")}
 		</Button>
 	);
 
@@ -402,13 +400,10 @@ export function LoginPage(): ReactNode {
 							<Button
 								type="submit"
 								variant="primary"
+								busy={pending === "password"}
 								disabled={busy || !passwordValid}
 							>
-								{pending === "password" ? (
-									<Spinner />
-								) : (
-									t("auth.loginWithPassword")
-								)}
+								{t("auth.loginWithPassword")}
 							</Button>
 						</form>
 						{passkeyButton}
@@ -440,8 +435,12 @@ export function LoginPage(): ReactNode {
 								onChange={(e) => setRecovery(e.target.value)}
 							/>
 						</Field>
-						<Button type="submit" disabled={busy || !recovery.trim()}>
-							{pending === "recovery" ? <Spinner /> : t("auth.recover")}
+						<Button
+							type="submit"
+							busy={pending === "recovery"}
+							disabled={busy || !recovery.trim()}
+						>
+							{t("auth.recover")}
 						</Button>
 					</form>
 				)}

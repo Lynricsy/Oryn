@@ -40,6 +40,7 @@ import {
 	formatRelative,
 	withUnlimitedCount,
 } from "../lib/format";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
 
@@ -169,11 +170,6 @@ export function ProvidersOverviewPage(): ReactNode {
 		summary && hasHostDisk
 			? (summary.host.diskUsedBytes / summary.host.diskTotalBytes) * 100
 			: undefined;
-	const storagePrimaryBytes = summary
-		? hasOrbDisk
-			? summary.host.orbDiskBytes
-			: summary.snapshots.totalBytes
-		: 0;
 	// 全局 CPU：Orb 实时 CPU 核数 vs 宿主机其他 CPU 核数（退回配额分母的条件同内存）
 	const orbCpuCores = summary ? summary.live.cpuPct / 100 : 0;
 	const orbCpuPct =
@@ -262,7 +258,7 @@ export function ProvidersOverviewPage(): ReactNode {
 					icon="refresh"
 					box="sm"
 					size={14}
-					disabled={overview.isFetching}
+					busy={overview.isFetching}
 					label={t("providers.overview.refresh")}
 					onClick={() => void overview.refetch()}
 				/>
@@ -400,7 +396,9 @@ export function ProvidersOverviewPage(): ReactNode {
 									testId="kpi-providers-storage"
 									icon="database"
 									label={t("providers.overview.kpi.storage")}
-									value={formatBytes(storagePrimaryBytes)}
+									value={
+										hasOrbDisk ? formatBytes(summary.host.orbDiskBytes) : "—"
+									}
 									badgeText={
 										hostDiskPct !== undefined
 											? t("providers.overview.node.hostVolShare", {
@@ -522,6 +520,7 @@ export function ProvidersOverviewPage(): ReactNode {
 							<div className="flex flex-wrap items-center justify-between gap-2">
 								<div
 									role="tablist"
+									onKeyDown={focusKeys}
 									aria-label={t("providers.overview.title")}
 									className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-panel p-0.5"
 								>

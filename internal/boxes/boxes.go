@@ -54,7 +54,6 @@ const (
 	CodeAppLimit           = "app_limit"
 	CodeDeployInProgress   = "deploy_in_progress"
 	CodeBoxChanges         = "box_changes"
-	CodeReleaseTooLarge    = "release_too_large"
 )
 
 // 期望状态与其来源（boxes.desired / desired_by）。

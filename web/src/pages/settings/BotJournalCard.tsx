@@ -118,7 +118,7 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 												label={t("proactive.journal.deleteNamed", {
 													date: e.date,
 												})}
-												disabled={del.isPending}
+												pending={del.isPending}
 												onClick={() => void remove(e)}
 											/>
 										}

@@ -421,11 +421,7 @@ export function RoomTimeline({
 									<RoomCard msg={msg} botName={nameOf(botId)} />
 								) : (
 									<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-										<Markdown
-											text={msg.text}
-											images={false}
-											mentions={mentions}
-										/>
+										<Markdown text={msg.text} mentions={mentions} />
 									</div>
 								)}
 								{reply}

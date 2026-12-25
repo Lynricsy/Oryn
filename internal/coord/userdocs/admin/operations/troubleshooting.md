@@ -83,7 +83,7 @@
 | 启用专用网桥与防火墙后，环境里域名解析失败 | Docker 内置解析器转发到的上游 DNS 在私有网段，被丢弃规则挡住 | 在 `docker.extra_run_args` 里加 `--dns 1.1.1.1` 之类的公网解析器，或在丢弃规则之前放行该上游的 53 端口 |
 | 创建沙箱失败：`orbd in the provider image has no sandbox mode; rebuild the orb image` | Provider 镜像或 Firecracker 根盘里的 `orbd` 太旧 | 重建镜像；Firecracker 还要重新生成并安装根盘，见[升级](skill://oryn-docs/admin/operations/upgrade.md) |
 | `oryn sandbox cp` 报 `orbd_outdated` | 两端的 `orbd` 不都是新版 | 已有环境要重建后才会升级 `orbd` |
-| Firecracker 环境创建失败，原因 `capacity` | 超出 `firecracker.limits.max_vms` 或 `max_memory_mb`；冻结的 VM 也计入内存上限，沙箱 VM 与普通环境共用槽位 | — |
+| Firecracker 环境创建失败，原因 `capacity` | 超出 `firecracker.limits.max_vms` 或 `max_memory_mb`，又没有冻结的环境可以停掉腾名额；冻结的 VM 也计入内存上限，沙箱 VM 与普通环境共用槽位 | — |
 | 停机环境的文件面板提示唤醒后才能浏览 | Provider 是旧版，不声明停机预览能力 | 把控制面与 Provider 升级到同一版本 |
 | Runner 启动失败，下载 Oryn Core 出错 | 无法直连 GitHub，或下载、校验失败；不会回退到本机 `omp` | 设 `ORYN_CORE_BASE_URL=<镜像根>` |
 | Runner 启动失败，端口被占用 | 出站通道要监听 `127.0.0.1:7811` | 设 `ORYN_EGRESS_ADDR=127.0.0.1:<端口>`（只允许回环地址） |

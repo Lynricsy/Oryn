@@ -78,9 +78,9 @@ export function KeyDialog({
 							variant="primary"
 							type="submit"
 							form="ssh-key-form"
-							disabled={!ready || create.isPending}
+							busy={create.isPending}
+							disabled={!ready}
 						>
-							{create.isPending && <Spinner size={12} />}
 							{t(`sshPage.keys.${mode}`)}
 						</Button>
 					</>
@@ -186,7 +186,8 @@ function RenameDialog({
 						variant="primary"
 						type="submit"
 						form="ssh-key-rename"
-						disabled={!name.trim() || rename.isPending}
+						busy={rename.isPending}
+						disabled={!name.trim()}
 					>
 						{t("common.save")}
 					</Button>

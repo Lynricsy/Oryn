@@ -54,6 +54,19 @@ func fileID(path string, _ os.FileInfo) uint64 {
 	return uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)
 }
 
+// diskFreeBytes 返回 path 所在卷还能写入的字节数。
+func diskFreeBytes(path string) (int64, bool) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, false
+	}
+	var free, total, totalFree uint64
+	if err := windows.GetDiskFreeSpaceEx(p, &free, &total, &totalFree); err != nil {
+		return 0, false
+	}
+	return int64(free), true
+}
+
 // ownedByMe 在 Windows 上恒为真：属主检查只用于 orb 形态的桌面套接字目录。
 func ownedByMe(os.FileInfo) bool { return true }
 

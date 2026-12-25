@@ -33,7 +33,8 @@ type admFake struct {
 
 	mu      sync.Mutex
 	key     string
-	failDel bool // DELETE 一律 500
+	failDel bool   // DELETE 一律 500
+	failDoc string // 只有这个 document 删不掉
 	// failRefresh 非 0 时 mental model 的 refresh 返回这个状态
 	failRefresh int
 	reflects    []map[string]any
@@ -145,11 +146,11 @@ func (f *admFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path) // 先计数再验密钥：带错密钥也是一次访问
 	if f.key == "" || r.Header.Get("Authorization") != "Bearer "+f.key {
 		writeJSONTo(w, http.StatusUnauthorized, map[string]string{"detail": "Authentication failed: Invalid API key"})
 		return
 	}
-	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	var body map[string]any
 	if r.Body != nil {
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -201,7 +202,7 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 		id := strings.TrimPrefix(rel, "/documents/")
 		d, ok := f.docs[id]
 		switch {
-		case r.Method == http.MethodDelete && f.failDel:
+		case r.Method == http.MethodDelete && (f.failDel || f.failDoc != "" && strings.HasSuffix(r.URL.Path, "/"+f.failDoc)):
 			writeJSONTo(w, 500, map[string]string{"detail": "db down"})
 		case !ok:
 			writeJSONTo(w, 404, map[string]string{"detail": "Document not found"})
@@ -315,7 +316,7 @@ func (f *admFake) bank(w http.ResponseWriter, r *http.Request, rel string, body 
 	case rel == "/operations" && r.Method == http.MethodGet:
 		ops := []map[string]any{}
 		for _, op := range f.ops {
-			if op["operation_type"] == q.Get("type") && op["status"] == q.Get("status") {
+			if (q.Get("type") == "" || op["operation_type"] == q.Get("type")) && op["status"] == q.Get("status") {
 				ops = append(ops, op)
 			}
 		}
@@ -725,7 +726,7 @@ func TestMemoryAdminSettleRefreshes(t *testing.T) {
 	ago := func(d time.Duration) *time.Time { v := now.Add(-d); return &v }
 	fullAt := func(s string) string { return "2027-01-" + s + "+00:00" }
 	op := func(typ, status string) map[string]any {
-		return map[string]any{"operation_type": typ, "status": status, "mental_model_id": mm}
+		return map[string]any{"operation_type": typ, "task_type": typ, "status": status, "mental_model_id": mm}
 	}
 	cases := []struct {
 		name string

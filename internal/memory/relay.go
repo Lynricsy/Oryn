@@ -233,7 +233,7 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 		level = *sel.ThinkingLevel
 	}
 	// 紧挨着外发：遮掉密钥并确认开关，两者之间不再有等待
-	body, ok = h.clear(w, r, body)
+	body, ok = h.clear(w, r, string(purpose), body)
 	if !ok {
 		return
 	}
@@ -248,6 +248,12 @@ func (h *relay) llm(w http.ResponseWriter, r *http.Request, purpose apigen.Memor
 		}
 		slog.Warn("记忆中转：Core 网关失败", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID, "err", err)
 		WriteError(w, http.StatusBadGateway, "upstream_unavailable", "Core 网关失败："+err.Error())
+		return
+	}
+	if reply.Status == http.StatusTooManyRequests && purpose != apigen.MemoryPurposeReflect && !h.s.fromGlobal(body) {
+		// 网关的应答不带恢复时间，原样转回去 Hindsight 重试几分钟就永久放弃：让它推迟。reflect 与全局记忆的同步写入有人在等，推迟不了
+		slog.Warn("记忆中转：模型限流，推迟任务", "purpose", purpose, "provider", sel.ProviderKey, "model", sel.ModelID)
+		writeHold(w, "模型供应商限流", holdSeconds, false)
 		return
 	}
 	w.Header().Set("Content-Type", reply.ContentType)
@@ -359,7 +365,7 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 		}
 		key = string(plain)
 	}
-	body, ok := h.clear(w, r, body)
+	body, ok := h.clear(w, r, string(kind), body)
 	if !ok {
 		return
 	}
@@ -399,6 +405,12 @@ func (h *relay) endpoint(w http.ResponseWriter, r *http.Request, kind apigen.Mem
 	if resp.StatusCode/100 == 3 {
 		slog.Warn("记忆中转：拦下接口的重定向", "kind", kind, "host", u.Host, "status", resp.StatusCode)
 		WriteError(w, http.StatusBadGateway, "upstream_redirect", "接口返回了重定向，已拦下（不跟随到没有配置过的主机）")
+		return
+	}
+	if kind == apigen.MemoryEndpointEmbed && resp.StatusCode == http.StatusTooManyRequests {
+		slog.Warn("记忆中转：嵌入接口限流，推迟任务", "host", u.Host)
+		// 召回也用嵌入，而且有人在等：先让 SDK 重试，还不行才推迟
+		writeHold(w, "嵌入接口限流", holdSeconds, true)
 		return
 	}
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, relayRespMax+1))

@@ -8804,7 +8804,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 按线程遗忘：删除该线程写入的全部 document */
+        /** 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复） */
         post: operations["forgetMemoryThread"];
         delete?: never;
         options?: never;
@@ -9330,7 +9330,10 @@ export interface paths {
         /** 设为不进助手记忆（已写入的随之遗忘） */
         put: operations["putOwnerMemoryExclusion"];
         post?: never;
-        /** 取消排除（之后有新内容时重新写入） */
+        /**
+         * 取消排除（之后有新内容时重新写入）
+         * @description 只取消 `forgotten` 写明的那一种，已经没有也返回 204，重复请求不会多删。没写明时：线程已从记忆里忘掉返回 409 `not_found`，请刷新页面，否则取消「不进助手记忆」，没有返回 404。
+         */
         delete: operations["deleteOwnerMemoryExclusion"];
         options?: never;
         head?: never;
@@ -14345,6 +14348,11 @@ export interface components {
              * @description bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
              */
             failedTasks?: number;
+            /**
+             * Format: int64
+             * @description 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+             */
+            heldBatches?: number;
             /** Format: int64 */
             checkedAt: number;
             /** @description 失败时给人看的原因 */
@@ -14778,6 +14786,8 @@ export interface components {
         OwnerMemoryExclusion: {
             kind: components["schemas"]["OwnerMemoryExclusionKind"];
             targetId: string;
+            /** @description 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条 */
+            forgotten: boolean;
             /** @description 对话标题或项目名 */
             name?: string;
             /** Format: int64 */
@@ -17233,6 +17243,8 @@ export interface components {
             nestedDocker?: boolean;
             snapshotKind?: components["schemas"]["OrbSnapshotKind"];
             failureReason?: string;
+            /** @description 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略 */
+            terminals?: string[];
             kept?: components["schemas"]["OrbKept"];
             stateChangedAt: components["schemas"]["TimestampMs"];
             createdAt: components["schemas"]["TimestampMs"];
@@ -17708,8 +17720,10 @@ export interface components {
             sentRev?: number;
             /** @description 发出它的设备 */
             sentDevice?: string;
-            /** @description 冲突副本，按时间升序 */
+            /** @description 冲突副本，按时间升序；不含 `autoCopies` */
             conflicts: components["schemas"]["ComposerConflict"][];
+            /** @description 没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本）， 不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿 */
+            autoCopies?: components["schemas"]["ComposerConflict"][];
             withheld: components["schemas"]["WithheldAttachments"];
         };
         ComposerDraftSaveResult: {
@@ -18136,6 +18150,13 @@ export interface components {
             resize?: components["schemas"]["OrbResize"];
             /** @description 现在持续紧张的资源；没有或 orb 不在运行时省略 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /**
+             * @description `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+             *     orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+             */
+            linkDownAt?: components["schemas"]["TimestampMs"];
+            /** @description 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略 */
+            terminals?: string[];
             /**
              * @description M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
              *     给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
@@ -18816,6 +18837,8 @@ export interface components {
             netTxBytes: number;
             /** @description 持续紧张的资源；没有时省略。旧 orbd 不上报 */
             pressure?: components["schemas"]["OrbPressureKind"][];
+            /** @description 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报 */
+            terminals?: string[];
         };
         /**
          * @description 按任务实际的等待时间判定，不只看用量：`cpu` = 用量接近上限且任务在排队；`memory` = 任务在等内存回收，或有进程因内存不足被杀；
@@ -18879,6 +18902,8 @@ export interface components {
             id: components["schemas"]["SpaceId"];
             name: string;
             goal: string;
+            /** @description 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次 */
+            icon?: string;
             /** @description 新线程的默认项目；省略 = 无项目 */
             projectId?: components["schemas"]["ProjectId"];
             /** @description 它的协调聊天线程（`kind = space`） */
@@ -18890,12 +18915,16 @@ export interface components {
         SpaceCreate: {
             name: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串等同省略 */
+            icon?: string;
             projectId?: components["schemas"]["ProjectId"];
         };
         /** @description 只修改出现的字段；`name` / `goal` / `projectId` 变化后协调者在静止时以新设定重启 */
         SpacePatch: {
             name?: string;
             goal?: string;
+            /** @description 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入） */
+            icon?: string;
             /** @description `prj_…`；空串 = 改为无项目 */
             projectId?: string;
             archived?: boolean;
@@ -22724,10 +22753,11 @@ export interface components {
             missingPaths?: string[];
             /**
              * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
-             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+             *     `failed` 其它原因，自动重试。
              * @enum {string}
              */
-            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "quota" | "failed";
         };
         KeptCode: {
             /** @description 项目开着「保存没推送的代码」（`Project.keepUnpushed`）；关闭后不再新存，已有的保留到删除 */
@@ -22737,7 +22767,7 @@ export interface components {
              * @description 最近一轮还没有存好的原因，含义同 `SessionFiles.pending`
              * @enum {string}
              */
-            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "quota" | "failed";
         };
         KeptCodeRepo: {
             id: string;
@@ -23313,6 +23343,11 @@ export interface components {
              *     view-tools.json；省略或为假时清掉该变量。只有普通工作线程接受（协调宿主不设）。
              */
             viewTools?: boolean;
+            /**
+             * @description 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+             *     补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+             */
+            interrupted?: boolean;
         };
         LinkCtlAgentStartResult: {
             pid: number;
@@ -23482,6 +23517,11 @@ export interface components {
         LinkCtlFsMoveParams: {
             from: string;
             to: string;
+            /**
+             * @description 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+             *     与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+             */
+            sessionId?: string;
         };
         /** @description `fs.copyTree` / `fs.move` / `shutdown` / `portal.configure` 的结果 */
         LinkCtlOkResult: {
@@ -23980,7 +24020,8 @@ export interface components {
         /**
          * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
          *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+         *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+         *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
          *     接受 `1` / `true`
          */
         OrbOfflineQuery: boolean;
@@ -27671,7 +27712,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27759,7 +27801,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27803,7 +27846,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -27845,7 +27889,8 @@ export interface operations {
                 /**
                  * @description 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
                  *     其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+                 *     provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+                 *     文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
                  *     接受 `1` / `true`
                  */
                 offline?: components["parameters"]["OrbOfflineQuery"];
@@ -37671,7 +37716,10 @@ export interface operations {
     };
     deleteOwnerMemoryExclusion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」 */
+                forgotten?: boolean;
+            };
             header?: never;
             path: {
                 kind: components["schemas"]["OwnerMemoryExclusionKind"];

@@ -28,8 +28,14 @@ import (
 func (e *realEnv) project(t *testing.T, id string) *httptest.Server {
 	t.Helper()
 	require.NoError(t, e.st.Q.CreateProject(context.Background(), db.CreateProjectParams{ID: id, Name: id, CreatedAt: 1, UpdatedAt: 1}))
+	return e.thread(t, "T-"+id, id)
+}
+
+// thread 返回项目里某个线程的记忆网关。
+func (e *realEnv) thread(t *testing.T, thread, id string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		memory.NewGateway(e.svc).ServeHTTP(w, r.WithContext(memory.WithCaller(r.Context(), memory.Caller{OrbID: "o", ThreadID: "T-" + id, ProjectID: &id})))
+		memory.NewGateway(e.svc).ServeHTTP(w, r.WithContext(memory.WithCaller(r.Context(), memory.Caller{OrbID: "o", ThreadID: thread, ProjectID: &id})))
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -72,11 +78,16 @@ func chatModel(t *testing.T, fact string) *httptest.Server {
 // runOmp 用真实 omp 跑一个回合，记忆的设置与 orbd 注入的一致（orbdrt/memory.go）；进程退出前会自动写入这段对话。
 func runOmp(t *testing.T, gw *httptest.Server, project, fact, prompt string) {
 	t.Helper()
+	runOmpIn(t, t.TempDir(), t.TempDir(), gw, project, fact, prompt)
+}
+
+// runOmpIn 同 runOmp，用给定的家目录与工作目录；more 是另外的命令行参数（例如 --continue 接着上一个会话）。
+func runOmpIn(t *testing.T, home, dir string, gw *httptest.Server, project, fact, prompt string, more ...string) {
+	t.Helper()
 	omp := os.Getenv("ORYN_REAL_OMP")
 	if omp == "" {
 		t.Fatal("要用真实 omp：由 scripts/real-hindsight-tests.sh 设 ORYN_REAL_OMP")
 	}
-	home := t.TempDir()
 	agent := filepath.Join(home, ".omp", "agent")
 	require.NoError(t, os.MkdirAll(agent, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(agent, "models.yml"), fmt.Appendf(nil, `providers:
@@ -90,8 +101,8 @@ func runOmp(t *testing.T, gw *httptest.Server, project, fact, prompt string) {
 	require.NoError(t, os.WriteFile(overlay, []byte("memory: {backend: hindsight}\nhindsight: {globalScope: true}\n"), 0o600))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, omp, "--config", overlay, "--model", "fake/fake", "-p", prompt)
-	cmd.Dir = t.TempDir()
+	cmd := exec.CommandContext(ctx, omp, append(append([]string{"--config", overlay, "--model", "fake/fake"}, more...), "-p", prompt)...)
+	cmd.Dir = dir
 	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_NATIVES_DIR=" + filepath.Join(os.TempDir(), "oryn-real-natives"),
 		"HINDSIGHT_API_URL=" + gw.URL, "HINDSIGHT_BANK_ID=oryn", "HINDSIGHT_SCOPING=per-project-tagged",
 		"ORYN_HINDSIGHT_PROJECT=" + memory.ProjectLabel(project)}

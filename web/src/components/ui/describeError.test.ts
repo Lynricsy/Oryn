@@ -62,5 +62,7 @@ describe("describeError", () => {
 	it("留存的内容丢失或损坏：说明打不开，不露出服务端英文", () => {
 		const e = new ApiError(410, "kept_content_missing", "missing or damaged");
 		expect(describeError(e, t)).toMatch(/丢失或损坏/);
+		const unsaved = new ApiError(404, "kept_not_saved", "not saved");
+		expect(describeError(unsaved, t)).toMatch(/没有存下来/);
 	});
 });
