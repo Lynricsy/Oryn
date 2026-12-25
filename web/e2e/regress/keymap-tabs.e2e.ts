@@ -2,7 +2,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const open = async (page: Page) => {
-	await page.goto("/settings/input");
+	await page.goto("/settings/input?tab=shortcuts");
 	await expect(row(page, "打开 Artifacts")).toBeVisible();
 };
 const row = (page: Page, name: string) =>
