@@ -43,6 +43,7 @@
 - `agent.status` 增加可选 `restartsLeft`；`LinkStreamEgress` 不带 `threadId`（egress 监听按 orb 而非线程）。
 - 客户端 WS 增加 `agent.status`（`WsServerAgentStatus{threadId, status}`）：线程 agent 进程状态（`starting` / `ready` / `exited` / `none`）每次变化时推给该线程的订阅者，是快照 `agent.status` 的增量。订阅时 agent 还没就绪（新线程、orb 冻结或控制面重启后唤醒）的快照不带 `state`，控制面就绪后自己拉的 `get_state` 也只进实时缓冲；Web 收到 `ready` 后拉 `get_state` 与命令表，不必等下一个回合。state 到达前，输入坞的模型胶囊先用 `Thread.model`。
 - **agent 状态与 link 的先后**：控制面给每条 link 一个递增的代号。唤醒时控制面先关旧 link、orbd 随即重连，旧 link 的断开可能晚于新 link 上的 `ready` 才处理：`link_down` 事件带代号，已有更新的 link 时不再把 agent 退回 `starting`；旧 link 上迟到的 `agent.status` 同样作废。线程停在 `starting` 时控制面每 10 秒自行核对（`internal/threads/startwatch.go`）：有 agent 流就在上面发一次 `get_state`，orbd 把它留到进程完成初始化之后才交出去，所以答得出就按就绪处理、放出积压的消息，慢启动只是晚一点答；没有流而有消息等着时补发幂等的 `agent.start`。两者都不会重启在跑的 agent。
+- **环境断线后重新拉起**（`internal/orbs/unlinked.go`）：orbd 断线后至多隔 15 秒重连一次，link 断开时 orb 留在 `ready`，`Orb.linkDownAt` 给出断开的时刻（控制面重启后还没连上过的从它能接受连接算起），Web 断开满 5 秒显示「连接中」。有人在等（有线程在跑、待答或在准备、有消息还没送到，或收到唤醒：发消息、点唤醒 / 重试）时，断开满 20 秒重新拉起（`ready → waking`，spawn 对仍在运行的机器只换令牌）；没人用的满 120 秒由周期巡检拉起。准备途中（`connecting` / `setting_up` / `resuming`）断线同样满 20 秒自动重来一次，再断就按连接超时进入 `failed`。runner、沙箱、box、协调 orb 不在此列；有未完成任务或在途搬迁时顺延。
 - WebAuthn 仪式：`begin` 返回 `{ceremonyId, options}`，`finish` 回传 `ceremonyId` 与浏览器凭据 JSON。恢复：`auth/recovery` 发放一次性会话后，以该会话调用 `auth/setup/*`（省略 `token`）重新注册 Passkey，或调用 `auth/password/setup/*` 重设密码 + TOTP。
 - 密码 + TOTP（不用 Passkey 的登录方式）：密码（Argon2id）与 TOTP（RFC 6238，SHA1、6 位、30 秒，前后容忍一步）总是一起启用、替换、关闭。登记无状态：`begin` 返回 `TotpEnrollment{enrollmentId, secret, otpauthUri}`（`enrollmentId` 同仪式句柄，5 分钟有效），`finish` 回传 `enrollmentId`、密码与用该密钥算出的验证码；初始化 / 恢复走 `auth/password/setup/*`（入口规则同 `auth/setup/*`），设置页走 `auth/password/begin|finish`（要求 5 分钟内验证过）。`auth/password/login` 与 `auth/password/reauth` 两项都校验完再判定，不区分是哪一项错：登录失败为 401「密码或验证码错误」，复核失败为 403 `reauth_failed`（会话仍有效，不能用 401，否则客户端会当成登录失效踢回登录页）；Passkey 复核 `auth/reauth/finish` 同理，断言不对为 403 `passkey_reauth_failed`，签名计数回退为 403 `passkey_cloned`。被接受的时间步记在 `owner.totp_last_step`，且必须仍是校验时那一版 TOTP 密文，同一验证码不能再用，校验后被重设或关闭的旧凭据也签不出会话。恢复会话由 `ConsumeRecoverySession` 恰好消耗一次。由密码登录的会话记 `web_sessions.via_password = 1`，重设或关闭密码登录时吊销其它这类会话。Passkey 与密码登录至少保留一种（`last_passkey` / `last_login_method`）。这些端点不限流。
 - `ThreadPatch` / `ProjectPatch`：只改出现的字段；可选字符串传空串清除，`snoozedUntil` 传 0 清除（不使用 nullable 包装类型）。
@@ -118,7 +119,8 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |附件|单文件上限 = orynd.yaml 的 `attachments.max_mb`（缺省 1 GiB，客户端经 `GET attachments/limits` 取得）；每条消息 ≤20 个；文件名净化后 ≤200 字节|
 |唤醒等待|25s|
 |hub 终端背压阈值|单连接待发 >1MiB 时丢弃 `terminal_output`|
-|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；只看此前积压、不看新消息本身大小。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
+|bash 执行轨迹|`details.trace`（omp 的 ShellTrace，常是输出的几十倍）不下发给客户端：实时帧、`entries` 推送、快照与条目接口都剪掉，库与会话文件保留；卡片用 `details.orynPseudo`|
+|hub 慢消费者阈值|新消息到达时单连接已有积压 >8MiB 即以 1008 `slow consumer` 断开；不看新消息本身大小，也不算积压里最大的那一条（正在送一份很大的应答时，后面的小消息不会断开连接）。单条写出的时限是 30 秒加按 128 KiB/s 送完它的时间。`thread.snapshot` 与补发的 `entries` 批次不计入，由服务端按写出进度流控|
 |orbd 终端背压阈值|帧缓冲 ≥8MiB 丢弃 `terminal_output`，回落到 ≤1MiB 时发 `terminal.gap`|
 
 ### 错误码
@@ -1953,7 +1955,7 @@ snapshots:
 1. **`quiesce`**：暂持输入立即生效（见「暂持输入」）。每 2s 调一次 `TryQuiesce(from)`（与冻结、停机同一判定：全部线程 settled、无排队、无在途命令与投递），静止时在闸门内把阶段推进到下一步。来源已冻结 / 停机时直接推进、不唤醒。超过 `swap.quiesce_timeout`（0 = 不限）→ `quiesce_timeout`。只在回合边界等待：控制面拦不住 orb 内 omp 的单次工具调用。
 2. **`snapshot`**：`orbs.Snapshot(from, snapshot_id)`，按 `(orb, id)` 幂等，重启后加入原任务。Docker sysbox 的运行中容器会被停机、提交、再启动；Firecracker 运行中先 fsfreeze。快照后照常轮换令牌。
 3. **`create_orb`**：`orbs.Create{SnapshotOf: from, SnapshotID, Type: target_type, 来源的项目、GitHub 身份与全自动标记, SwapOp: op.id}`，不带 Profile。`insertOrb` 在建 orb 的同一事务里写 `swap_ops.to_orb_id`（0 行即不建 orb），重启后沿用它，不建第二台；`FindUnboundSnapshotOrb` 只是没有 `to_orb_id` 的旧行的回退。等目标 `ready` 且 link 接入；目标盘上有 `setup.done`，只跑 resume；登记表的 `orbId` 不符，目标不会报上任何线程。回滚在这一步唤醒保留的旧 orb。
-4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后在新 orb 上有过新回合的，旧盘会话短于游标，探测失败。
+4. **`probe`**：对目标发 ctl `swap.probe`（见下），每个线程带会话目录、工作目录与控制面游标；总时限 `swap.probe_timeout`。任何线程不通过 → `probe_failed`。回滚时目标是旧盘：换来之后（那次搬迁的 `finished_at` 起）转录里有过新消息的，旧盘上没有它们，按 `probe_failed` 拒绝；没有的话两边只差 omp 自己的启停记录，游标一律按 0 下发（只核对会话文件在、打开的是同一份），改绑后由旧 orb 的 orbd 从旧盘重新同步。
 5. **`rebind`**：先对来源上每个线程（有 link 时）发 `agent.stop`。然后经 `ProfileHandOver`（`desktop.Service.HandOver`）在一个事务里：
    - 来源当前确实持有某 Profile 的独占租约时，先关闭式保存，再释放、由目标取得；租约已被别的 orb 接管或无人持有时只复制绑定。目标以原模式（独占 / 只读）写绑定，来源的绑定清为「不用」；`orb_desktops.proxy_override`（含临时直连 `''`）原样复制到目标。
    - `ListThreadsByOrb(from)` 必须是 `swap_op_threads` 的子集，否则回滚事务、`threads_changed`；`RebindThreadsCAS(from, to)`（`UPDATE threads SET orb_id = to WHERE orb_id = from`）的行数必须相等。
@@ -4921,6 +4923,8 @@ M45 起归档还会 park 它在共享电脑上的屏；M46 起它离开所在的
 
 - **orbd**：监督器按 `agent_start` / 终结的 `agent_end` 跟踪进程是否在回合中。进程崩溃（不是 `agent.stop` / 停机）且在回合中时，重启前往主会话文件（会话目录顶层文件名最大的 `*.jsonl`）末尾追加：悬挂的工具调用各一条出错的 `toolResult`（`details.orynInterrupted = true`、`exitCode`），再一条 `custom_message{customType: oryn-agent-crash, display: true, details{exitCode, stderrTail, interruptedTools}}`；崩溃进程没写完的半行先截掉。随后的 `agent.status exited` 带 `interrupted: true`。
 - **Core**：`exited{restartsLeft, interrupted}` 时——设置开启、工作线程、`restartsLeft > 0`、这段活动里还没续跑过：被打断回合的投递标签暂不结算，重启间隙线程仍算 `working`；新进程就绪后先 `get_state`，再以 `originAuto` 投递首行为 `[Oryn auto-resume · automatic] The agent process crashed (exit code N) …` 的消息，第一个标签随它的 `prompt_result` 结算；其余标签挂在同一条命令上（`pendingCmd.extraTags`），受理成功后才登记为等终态 `agent_end`（同 steer），因此先到的 `get_state` 静止快照不会把它们按 `unknown` 提前结算，命令失败时随第一个标签一起按 error 结算。主人在重启间隙已发消息时不续跑。否则（续跑关闭、续跑后又崩、重启用尽、就绪前又退出）标签以 `error / agent_crashed` 结算，线程进入 `error`、`Thread.error = {kind: agent_crashed, reason: stderr 尾, detail: 退出码}`，下一个 `agent_start` 清除。「已续跑过」在 `session_settled` 或主人发消息时清零。
+- **环境被强杀**（断电、容器退出、OOM）：orbd 与 agent 一起没了，不会有 `exited`。新 orbd 起的进程报 `starting` 时，控制面若记着旧进程正在回合里（见过 `agent_start`），按上一条同样处理；控制面也一起重启过的，只剩库里的 `working` / `awaiting_input`，再核对转录里最后一条消息是不是没结束的一轮。只管工作线程。`agent.start` 带 `interrupted: true` 时，新起进程的 orbd 先像崩溃一样给会话收尾（退出码记 -1）；旧 orbd 不认得该字段，只少了会话里的提示。
+- **环境停机、删除而没有 `exited`**：按进程退出结算一次（在途命令答失败、带标签的投递以 `agent_exited` 结算），迟到的 `exited` 不再结算；runner 离线除外，它的进程还在跑。**环境失败**：只结算带标签的投递（`agent_crashed`），其余留到重试之后。
 - **stderr 只在私有视图**：续跑消息是普通 user 消息，只有固定文案与退出码，不带 stderr。崩溃提示的 stderr 在会话与所有者的转录里保留（模型与主人可见）；公开分享（`transcript.Public`）把 `oryn-agent-crash` 的 `content` 换成只含退出码的固定文案、`details` 只留 `exitCode` 与 `interruptedTools`。
 
 ## M45：每 Bot 一块屏幕

@@ -14241,6 +14241,10 @@ type LinkCtlAgentStartParams struct {
 	// InitFrames `ready` 并完成 `negotiate_protocol` 后依次发送的 omp 命令帧
 	InitFrames []OmpFrame `json:"initFrames"`
 
+	// Interrupted 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+	// 补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+	Interrupted *bool `json:"interrupted,omitempty"`
+
 	// Language 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 	Language *LanguageCode `json:"language,omitempty"`
 
@@ -14707,7 +14711,11 @@ type LinkCtlFsCopyTreeParams struct {
 // LinkCtlFsMoveParams defines model for LinkCtlFsMoveParams.
 type LinkCtlFsMoveParams struct {
 	From string `json:"from"`
-	To   string `json:"to"`
+
+	// SessionID 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+	// 与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+	SessionID *string `json:"sessionId,omitempty"`
+	To        string  `json:"to"`
 }
 
 // LinkCtlGithubCallParams M15（orbd→orynd）：orb 内 agent 的 GitHub 工具调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档。
@@ -17429,6 +17437,10 @@ type Orb struct {
 
 	// LastUserInteractionAt UTC 毫秒时间戳
 	LastUserInteractionAt *TimestampMs `json:"lastUserInteractionAt,omitempty"`
+
+	// LinkDownAt `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+	// orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+	LinkDownAt *TimestampMs `json:"linkDownAt,omitempty"`
 
 	// MemoryMB 内存配额（MiB）；0 = 不限
 	MemoryMB int `json:"memoryMB"`

@@ -87,6 +87,7 @@ func (s *Server) decorateOrb(r *http.Request, v *apigen.Orb, swaps map[string]th
 			v.Features = f
 		}
 		v.Pressure = s.Orbs.Service.Pressure(v.ID)
+		s.Orbs.Service.ApplyLink(v)
 		v.Terminals = s.Orbs.Service.Terminals(v.ID)
 	}
 	threads.ApplySwapState(v, swaps[v.ID])

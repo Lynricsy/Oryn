@@ -157,3 +157,26 @@ func TestAgentCrashMidTurnMarksSession(t *testing.T) {
 		return crash && result
 	}, 20*time.Second, 20*time.Millisecond, "崩溃收尾条目复制到控制面")
 }
+
+// 上一个 orbd 连同 agent 一起被杀，新 orbd 启动时控制面说有一轮没做完：起进程前给会话收尾一次；进程已在时再收到同样的
+// agent.start 不再写。
+func TestInterruptedStartMarksSessionOnce(t *testing.T) {
+	cp := newFakeCP(t)
+	rt := startRuntime(t, cp, nil)
+	dir := filepath.Join(rt.home, ".oryn", "threads", thread1)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	file := filepath.Join(dir, "2026-01-01T00-00-00-000Z_s.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte(strings.Join([]string{
+		`{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/"}`,
+		`{"type":"message","id":"u1","parentId":null,"message":{"role":"user","content":"go"}}`,
+		`{"type":"message","id":"a1","parentId":"u1","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"bash","arguments":{}}]}}`,
+	}, "\n")+"\n"), 0o600))
+	for range 2 {
+		require.NoError(t, cp.call(t, "agent.start", apigen.LinkCtlAgentStartParams{ThreadID: thread1, SessionDir: "~/.oryn/threads/" + thread1,
+			Env: map[string]string{}, InitFrames: []apigen.OmpFrame{}, Interrupted: new(true)}, nil))
+	}
+	b, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(b), crashCustomType))
+	assert.Equal(t, 1, strings.Count(string(b), `"orynInterrupted":true`))
+}
