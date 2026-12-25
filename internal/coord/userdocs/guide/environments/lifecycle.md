@@ -33,7 +33,7 @@ stateDiagram-v2
 
 ## 冻结与唤醒
 
-Agent 与你都空闲达到阈值后，环境自动冻结：Docker 环境暂停容器，Firecracker 环境停 vCPU。打开线程或访问受管服务时自动唤醒，唤醒后运行 `.oryn/resume`。
+Agent 与你都空闲达到阈值后，环境自动冻结：Docker 环境暂停容器，Firecracker 环境停 vCPU。终端里还有程序在跑时不冻结（见[终端](skill://oryn-docs/guide/workbench/terminal.md)）。打开线程或访问受管服务时自动唤醒，唤醒后运行 `.oryn/resume`。
 
 omp 的空闲压缩（`compaction.idleEnabled`）缺省开启：上下文超过阈值（`compaction.idleThresholdTokens`，缺省 20 万 token）的会话空闲后会压缩一次。缺省的压缩方法（`spotlight`、`shake`）不需要热缓存，在你回来后的下一轮开始前才执行，不推迟冻结。把 `compaction.idleMethodOrder` 最前面改成需要热缓存的 `handoff` 或 `remote` 时，环境会等那次压缩做完再冻结：用 1 小时提示缓存时，压缩排在缓存过期前（约 54 分钟），让压缩读热缓存。所以这类线程在你离开后，环境最多多醒约 40 分钟。手动冻结不等，这次压缩随之跳过；冻结跨过缓存过期后再唤醒，也不会补做冷压缩。
 

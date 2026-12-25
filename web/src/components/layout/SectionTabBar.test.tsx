@@ -266,6 +266,24 @@ describe("iOS 原生底栏（tone=glass）", () => {
 		expect(lastSpec().selected).toBe("projects");
 	});
 
+	it("底部安全区晚到、没有任何通知：原生底栏自己让到手势条上面", () => {
+		vi.useFakeTimers();
+		try {
+			mount("/t/T-1", "glass");
+			expect(lastSpec().frame.y).toBe(758);
+			vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
+				left: 12,
+				top: 732,
+				width: 296,
+				height: 52,
+			} as DOMRect);
+			act(() => vi.advanceTimersByTime(500));
+			expect(lastSpec().frame.y).toBe(732);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("助手未读 → accent 角标；断线 → warn，未授权 → err", () => {
 		mount("/t/T-1", "glass");
 		act(() =>

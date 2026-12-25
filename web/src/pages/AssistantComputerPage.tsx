@@ -77,6 +77,7 @@ import {
 	formatRelative,
 	formatUptime,
 } from "../lib/format";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { showToast } from "../state/toasts";
 import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
@@ -149,7 +150,7 @@ function ResetDialog({
 					<Button
 						variant="danger"
 						icon="trash"
-						disabled={busy}
+						pending={busy}
 						data-testid="computer-reset-confirm"
 						onClick={onConfirm}
 					>
@@ -181,6 +182,7 @@ function ComputerTabs({
 	return (
 		<div
 			role="tablist"
+			onKeyDown={focusKeys}
 			aria-label={t("assistantComputer.title")}
 			className={`flex shrink-0 gap-0.5 rounded-full bg-inset p-0.5 ${className}`}
 		>
@@ -223,12 +225,7 @@ function FilesTab({
 		return (
 			<EmptyState icon="folder" title={t("assistantComputer.filesAsleep")}>
 				{canWake ? (
-					<Button
-						variant="accent"
-						icon="play"
-						disabled={waking}
-						onClick={onWake}
-					>
+					<Button variant="accent" icon="play" busy={waking} onClick={onWake}>
 						{t("assistantComputer.wake")}
 					</Button>
 				) : (
@@ -570,7 +567,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 						variant="accent"
 						icon="play"
 						className="mt-3"
-						disabled={pending !== undefined}
+						busy={pending !== undefined}
 						onClick={() => action.mutate("wake")}
 					>
 						{pending === "wake"
@@ -672,7 +669,7 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 							<Button
 								size="sm"
 								icon="pause"
-								disabled={pending !== undefined}
+								pending={pending !== undefined}
 								onClick={() => action.mutate("pause")}
 							>
 								{t("assistantComputer.pause")}
@@ -682,7 +679,8 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 								size="sm"
 								variant="accent"
 								icon="play"
-								disabled={pending !== undefined || !canWake}
+								pending={pending !== undefined}
+								disabled={!canWake}
 								onClick={() => action.mutate("wake")}
 							>
 								{t("assistantComputer.wake")}

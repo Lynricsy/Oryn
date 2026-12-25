@@ -5,6 +5,8 @@
 /* 减少动效看 <html data-motion>（设置或系统，见 lib/motion.ts），不直接看媒体查询 */
 @custom-variant motion-reduce (&:where([data-motion="reduce"] *));
 @custom-variant motion-safe (&:where(:root:not([data-motion="reduce"]) *));
+/* 不能点：原生 disabled，或 Button 带原因时的 data-dim（保留焦点与悬停，好显示原因） */
+@custom-variant dim (&:is(:disabled, [data-dim]));
 
 /* Nerd Font 符号（omp 标题卡图标等私有区字形）：只覆盖私有区，出现时才下载 */
 @font-face {
@@ -55,6 +57,13 @@
 	--color-warn-ink: var(--caution-ink);
 	--color-err: var(--bad);
 	--color-frost: var(--frost);
+	--color-control: var(--control-line);
+	/* 文字工具类（text-ok 等）取混过正文色的一组，浅色主题下才够清楚；底色、描边、圆点仍是原色 */
+	--text-color-accent: var(--accent-ink);
+	--text-color-ok: var(--good-ink);
+	--text-color-warn: var(--caution-ink);
+	--text-color-err: var(--bad-ink);
+	--text-color-frost: var(--frost-ink);
 	--color-persist: var(--persist);
 	--color-viz-1: var(--viz-1);
 	--color-viz-2: var(--viz-2);
@@ -497,6 +506,44 @@ main.pt-safe[data-safe-bleed] {
 		[data-ctx-touch] {
 			-webkit-user-select: none;
 			user-select: none;
+		}
+	}
+	/*
+	 * 触屏点击区：外观不变，用透明的 ::after 把可点范围上下撑到 40px、左右各多 4px（最窄 32px）；
+	 * 图标按钮常以 2–4px 的间距并排，左右只多 2px（`--tap-x`），不盖住相邻的那个。放在 components 层：绝对定位的按钮仍以自己的 `absolute` 为准。
+	 */
+	@media (pointer: coarse) {
+		.tap {
+			position: relative;
+			isolation: isolate;
+		}
+		/* 压在内容下面：里面的文字、链接照常点得到 */
+		.tap::after {
+			content: "";
+			position: absolute;
+			z-index: -1;
+			inset-block: min(0px, (100% - 40px) / 2);
+			inset-inline: var(--tap-x, min(-4px, (100% - 32px) / 2));
+		}
+		/* 横向滚动条里撑大会多出一截滚动，保持原样 */
+		.overflow-x-auto .tap::after {
+			inset: 0;
+		}
+	}
+	/* 输入框缺省占满一行；放在 components 层，调用方的 `w-*` 才压得过 */
+	.field-w {
+		width: 100%;
+	}
+	/* 按钮忙碌：150ms 后才由文字 / 图标换成转圈，很快就完成的操作不闪一下 */
+	.busy-out {
+		animation: busy-out 1ms 150ms forwards;
+	}
+	.busy-in {
+		animation: busy-out 1ms 150ms reverse backwards;
+	}
+	@keyframes busy-out {
+		to {
+			opacity: 0;
 		}
 	}
 	/* L1 纸面 */
@@ -1444,6 +1491,7 @@ main.pt-safe[data-safe-bleed] {
 		outline-offset: 2px;
 	}
 	/* overflow 容器里的按钮：焦点环向内画，避免被裁掉 */
+	.focus-inset-ring:focus-visible,
 	.focus-inset :focus-visible {
 		outline-offset: -2px;
 	}

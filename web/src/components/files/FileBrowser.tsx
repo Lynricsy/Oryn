@@ -31,6 +31,7 @@ import {
 	joinPath,
 	parentPath,
 } from "../../lib/file-source";
+import { focusKeys } from "../../lib/roving";
 import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
 import { showToast } from "../../state/toasts";
@@ -600,6 +601,7 @@ export function FileBrowser({
 			<div
 				ref={rootTabsRef}
 				role="tablist"
+				onKeyDown={focusKeys}
 				className="focus-inset flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] data-[more-left]:[mask-image:linear-gradient(to_left,#000_calc(100%-1.5rem),transparent)] data-[more-right]:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] data-[more-left]:data-[more-right]:[mask-image:linear-gradient(to_right,transparent,#000_1.5rem,#000_calc(100%-1.5rem),transparent)]"
 			>
 				{allRoots.map((r) => {
@@ -862,7 +864,8 @@ export function FileBrowser({
 						</Button>
 						<Button
 							variant="primary"
-							disabled={busy || dialogErr !== null}
+							pending={busy}
+							disabled={dialogErr !== null}
 							onClick={() => void submitName()}
 						>
 							{dialog?.kind === "rename"
@@ -910,7 +913,7 @@ export function FileBrowser({
 						</Button>
 						<Button
 							variant="danger"
-							disabled={busy}
+							pending={busy}
 							onClick={() => confirmDelete && void doDelete(confirmDelete)}
 						>
 							{t("common.delete")}

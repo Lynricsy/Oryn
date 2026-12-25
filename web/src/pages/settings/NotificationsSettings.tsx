@@ -400,7 +400,7 @@ function DeviceCard() {
 								trailing={
 									<Button
 										size="sm"
-										disabled={remove.isPending}
+										pending={remove.isPending}
 										onClick={() => remove.mutate(s.id)}
 									>
 										{t("notifySettings.device.remove")}
@@ -557,7 +557,8 @@ function ChannelDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || busy}
+						busy={busy}
+						disabled={!valid}
 					>
 						{editing ? t("common.save") : t("common.create")}
 					</Button>
@@ -588,7 +589,7 @@ function ChannelDialog({
 							// biome-ignore lint/a11y/noLabelWithoutControl: 控件是包在里面的 Checkbox（原生 input）
 							<label
 								key={ev}
-								className="inline-flex items-center gap-[7px] text-[13.5px]"
+								className="inline-flex items-center gap-[7px] text-sm/normal"
 							>
 								<Checkbox
 									checked={form.events.includes(ev)}
@@ -627,7 +628,7 @@ function ChannelDialog({
 							{t("notifySettings.config.title")}
 						</h3>
 						{editing && (
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								{t("notifySettings.config.hidden")}
 							</span>
 						)}
@@ -690,13 +691,13 @@ function ChannelDialog({
 						);
 					})}
 					{editing ? (
-						<p className="flex items-center gap-1.5 border-border border-t pt-2.5 text-[12.5px] text-muted">
+						<p className="flex items-center gap-1.5 border-border border-t pt-2.5 text-xs/normal text-muted">
 							<Icon name="lock" size={13} aria-hidden className="shrink-0" />
 							{t("notifySettings.config.note")}
 						</p>
 					) : (
 						kind === "telegram" && (
-							<p className="border-border border-t pt-2.5 text-[12.5px] text-muted">
+							<p className="border-border border-t pt-2.5 text-xs/normal text-muted">
 								{t("notifySettings.telegramHint")}
 							</p>
 						)
@@ -831,7 +832,7 @@ function FailureStatus({
 				aria-expanded={open}
 				aria-controls={open ? popId : undefined}
 				onClick={() => setOpen((v) => !v)}
-				className="-mx-1.5 -my-0.5 inline-flex min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[12.5px] text-err transition-colors duration-150 hover:bg-err/10 aria-expanded:bg-err/10"
+				className="-mx-1.5 -my-0.5 inline-flex min-w-0 items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-xs text-err transition-colors duration-150 hover:bg-err/10 aria-expanded:bg-err/10"
 			>
 				<StatusDot tone="err" />
 				<span className="truncate">{t("notifySettings.state.failed")}</span>
@@ -848,9 +849,7 @@ function FailureStatus({
 					className="w-72"
 					bodyClassName="flex flex-col gap-1 p-3"
 				>
-					<code className="break-all font-mono text-[12.5px] text-fg">
-						{error}
-					</code>
+					<code className="break-all font-mono text-xs text-fg">{error}</code>
 					{detail && <span className="text-muted text-xs">{detail}</span>}
 					<div className="mt-2 flex">
 						<Button
@@ -971,7 +970,7 @@ function ChannelRow({
 					<Reveal>
 						<Button
 							size="sm"
-							disabled={test.isPending}
+							pending={test.isPending}
 							onClick={() => void runTest()}
 						>
 							{t("notifySettings.test")}
@@ -1322,7 +1321,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => save({ model: null, thinkingLevel: null })}
 									>
 										{t("notifySettings.summary.modelReset")}
@@ -1332,7 +1331,7 @@ function SummaryGroup(): ReactNode {
 									<Button
 										size="sm"
 										aria-expanded={picking}
-										disabled={set.isPending}
+										pending={set.isPending}
 										onClick={() => setPicking((v) => !v)}
 									>
 										{t("notifySettings.summary.modelChange")}

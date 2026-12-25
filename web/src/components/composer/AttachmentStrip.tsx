@@ -148,7 +148,7 @@ function ReviewDialog({
 			onClose={onClose}
 			footer={
 				<div className="flex flex-wrap justify-end gap-2">
-					<Button disabled={busy} onClick={() => void confirm()}>
+					<Button pending={busy} onClick={() => void confirm()}>
 						{t("attachments.review.confirm")}
 					</Button>
 					<Button
@@ -186,7 +186,7 @@ function ReviewDialog({
 						</span>
 						<Button
 							size="sm"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void abandon(r.mark)}
 						>
 							{t("attachments.review.abandon")}

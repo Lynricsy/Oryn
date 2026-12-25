@@ -19,12 +19,12 @@ import {
 	saveLanguageSettings,
 	useLanguageSettings,
 } from "../../api/language-queries";
-import { radioKeys } from "../../components/settings/radioKeys";
 import { useAsync } from "../../components/settings/useAsync";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { REDUCE_PREFS } from "../../lib/motion";
+import { rovingKeys } from "../../lib/roving";
 import { processWallpaper, readWallpaperImage } from "../../lib/wallpaper";
 import {
 	ACCENTS,
@@ -60,7 +60,7 @@ const MODE_ICON: Record<ThemeMode, IconName> = {
 };
 
 /**
- * 分段单选（WAI-ARIA radiogroup）：明暗与语言共用。方向键在选项间移动并选中（radioKeys）。
+ * 分段单选（WAI-ARIA radiogroup）：明暗与语言共用。方向键在选项间移动并选中（rovingKeys）。
  */
 function Segmented<T extends string>({
 	label,
@@ -79,7 +79,7 @@ function Segmented<T extends string>({
 		<div
 			role="radiogroup"
 			aria-label={label}
-			onKeyDown={radioKeys}
+			onKeyDown={rovingKeys}
 			className="inline-flex w-fit max-w-full rounded-full border border-border bg-inset p-0.5"
 		>
 			{options.map((o) => {
@@ -113,7 +113,7 @@ function AccentPicker() {
 		<div
 			role="radiogroup"
 			aria-label={t("appearance.accent")}
-			onKeyDown={radioKeys}
+			onKeyDown={rovingKeys}
 			className="flex flex-wrap gap-x-1 gap-y-3 sm:gap-x-3"
 		>
 			{ACCENTS.map((a) => {
@@ -209,7 +209,7 @@ function WallpaperRow() {
 						<Button
 							size="sm"
 							icon="upload"
-							disabled={busy}
+							pending={busy}
 							onClick={() => fileRef.current?.click()}
 						>
 							{t("appearance.wallpaperReplace")}
@@ -218,7 +218,7 @@ function WallpaperRow() {
 							size="sm"
 							variant="ghost"
 							icon="trash"
-							disabled={busy}
+							pending={busy}
 							onClick={() => {
 								themeStore.getState().removeCustomWallpaper();
 								setImage(null);
@@ -235,7 +235,7 @@ function WallpaperRow() {
 				<div
 					role="radiogroup"
 					aria-label={t("appearance.wallpaper")}
-					onKeyDown={radioKeys}
+					onKeyDown={rovingKeys}
 					className="flex flex-wrap gap-3"
 				>
 					{WALLPAPERS.map((w) => {
@@ -471,7 +471,7 @@ function LayoutGroup() {
 					trailing={
 						<>
 							{done && (
-								<span role="status" className="text-[12.5px] text-muted">
+								<span role="status" className="text-xs/normal text-muted">
 									{t("appearance.resetLayoutDone")}
 								</span>
 							)}

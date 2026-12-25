@@ -12444,7 +12444,10 @@ type ComposerDerivationInput struct {
 
 // ComposerDraft defines model for ComposerDraft.
 type ComposerDraft struct {
-	// Conflicts 冲突副本，按时间升序
+	// AutoCopies 没有送达、不是主人写的消息（别的线程、协调者或系统自动发来的），按时间升序；没有时省略。只能复制或丢弃（丢弃同冲突副本）， 不能放进输入框，否则会作为主人的话发出。单独列出，不认识它的旧网页就不会拿它当草稿
+	AutoCopies []ComposerConflict `json:"autoCopies,omitempty"`
+
+	// Conflicts 冲突副本，按时间升序；不含 `autoCopies`
 	Conflicts []ComposerConflict `json:"conflicts"`
 
 	// Device 最后写入的设备；没有时省略
@@ -14270,6 +14273,10 @@ type LinkCtlAgentStartParams struct {
 	// InitFrames `ready` 并完成 `negotiate_protocol` 后依次发送的 omp 命令帧
 	InitFrames []OmpFrame `json:"initFrames"`
 
+	// Interrupted 控制面记着这个线程有一轮没做完。orbd 因此新起进程（而不是已有监督器）时，先像 agent 崩溃一样给会话收尾：悬挂的工具调用
+	// 补上出错的结果，并写一条 `oryn-agent-crash`；已有监督器时忽略。旧 orbd 不认得它，只是少了这条提示
+	Interrupted *bool `json:"interrupted,omitempty"`
+
 	// Language 全局语言代码：`zh-CN`（简体中文）或 `en`（English）
 	Language *LanguageCode `json:"language,omitempty"`
 
@@ -14736,7 +14743,11 @@ type LinkCtlFsCopyTreeParams struct {
 // LinkCtlFsMoveParams defines model for LinkCtlFsMoveParams.
 type LinkCtlFsMoveParams struct {
 	From string `json:"from"`
-	To   string `json:"to"`
+
+	// SessionID 移动的是 `fork_from` 写出的会话文件时，移好后把会话头里的 id 换成它（UUID）。Core 写出这份文件的进程一直占着原来的 id（按 id 登记，
+	// 与文件位置无关），沿用的话新线程的 agent 写不进去、会另存一份，整段对话就出现两遍。旧 orbd 不认识，忽略。
+	SessionID *string `json:"sessionId,omitempty"`
+	To        string  `json:"to"`
 }
 
 // LinkCtlGithubCallParams M15（orbd→orynd）：orb 内 agent 的 GitHub 工具调用。控制面校验调用方线程属于本 orb、`kind = work`、未归档。
@@ -16897,6 +16908,9 @@ type MemoryStatus struct {
 	// FailedTasks bank `oryn` 里已放弃的后台任务数：不会自动重试，也不会删除
 	FailedTasks *int64 `json:"failedTasks,omitempty"`
 
+	// HeldBatches 升级前留下、一个任务里有多份内容的写入任务数：这一版不会执行，内容留着；还没数过时省略
+	HeldBatches *int64 `json:"heldBatches,omitempty"`
+
 	// Hold 记忆服务的模型、嵌入、重排请求全部暂停外发的原因；省略 = 没有暂停。`disabled`（总开关关闭）、`secrets`
 	// （读不到密钥库，没法检查内容里有没有密钥）。暂停期间任务留在 Hindsight 里，恢复后约 15 分钟内继续。
 	Hold *MemoryStatusHold `json:"hold,omitempty"`
@@ -17456,6 +17470,10 @@ type Orb struct {
 	// LastUserInteractionAt UTC 毫秒时间戳
 	LastUserInteractionAt *TimestampMs `json:"lastUserInteractionAt,omitempty"`
 
+	// LinkDownAt `state=ready` 但控制面与环境的连接断着时给出断开的时刻（控制面重启后还没连上过的为控制面启动时刻）；连着、runner 与协调
+	// orb 省略。环境可能正在重连，也可能已经不在：有人在等时约 20 秒后重新拉起
+	LinkDownAt *TimestampMs `json:"linkDownAt,omitempty"`
+
 	// MemoryMB 内存配额（MiB）；0 = 不限
 	MemoryMB int `json:"memoryMB"`
 
@@ -17530,7 +17548,10 @@ type Orb struct {
 
 	// Swap M37：这台 orb 作为来源或目标的未结束搬迁；没有时，若它参与的最近一次搬迁以它为来源、`stage = failed` 且在 1 小时内结束，
 	// 给出这次失败的搬迁（之后有更新的搬迁、或超过 1 小时即省略），其余情况省略
-	Swap      *OrbSwap   `json:"swap,omitempty"`
+	Swap *OrbSwap `json:"swap,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（至多 5 个）；有它们时 orb 不休眠。没有或 orb 不在运行时省略
+	Terminals []string   `json:"terminals,omitempty"`
 	ThreadIds []ThreadID `json:"threadIds"`
 	Type      string     `json:"type"`
 }
@@ -17989,6 +18010,9 @@ type OrbMetricSample struct {
 
 	// Pressure 持续紧张的资源；没有时省略。旧 orbd 不上报
 	Pressure []OrbPressureKind `json:"pressure,omitempty"`
+
+	// Terminals 终端里正在运行的程序的文件名（去重，至多 5 个）；没有时省略。旧 orbd 不上报
+	Terminals []string `json:"terminals,omitempty"`
 
 	// TS UTC 毫秒时间戳
 	TS TimestampMs `json:"ts"`
@@ -18766,7 +18790,10 @@ type OwnerMemoryDecideUpdate struct {
 
 // OwnerMemoryExclusion defines model for OwnerMemoryExclusion.
 type OwnerMemoryExclusion struct {
-	CreatedAt int64                    `json:"createdAt"`
+	CreatedAt int64 `json:"createdAt"`
+
+	// Forgotten 真为「从记忆里忘掉」（两种记忆都不进），假为只不进助手记忆；同一线程两种都有时各列一条
+	Forgotten bool                     `json:"forgotten"`
 	Kind      OwnerMemoryExclusionKind `json:"kind"`
 
 	// Name 对话标题或项目名
@@ -20570,9 +20597,12 @@ type ProviderOrbSummary struct {
 
 	// StateChangedAt UTC 毫秒时间戳
 	StateChangedAt TimestampMs `json:"stateChangedAt"`
-	ThreadIds      []ThreadID  `json:"threadIds"`
-	ThreadTitles   []string    `json:"threadTitles"`
-	Type           string      `json:"type"`
+
+	// Terminals 终端里正在运行的程序的文件名；有它们时 orb 不休眠。没有时省略
+	Terminals    []string   `json:"terminals,omitempty"`
+	ThreadIds    []ThreadID `json:"threadIds"`
+	ThreadTitles []string   `json:"threadTitles"`
+	Type         string     `json:"type"`
 }
 
 // ProviderOverviewItem defines model for ProviderOverviewItem.
@@ -22403,6 +22433,9 @@ type Space struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 	Goal      string      `json:"goal"`
 
+	// Icon 图标：单个字形（Nerd Font 私有区字符或 emoji）。未设置时省略；Space 内线程的自动标题带卡片图标且 Space 尚无图标时由控制面自动填入一次
+	Icon *string `json:"icon,omitempty"`
+
 	// ID `spc_<ulid>`（M9）
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
@@ -22420,6 +22453,9 @@ type Space struct {
 // SpaceCreate defines model for SpaceCreate.
 type SpaceCreate struct {
 	Goal *string `json:"goal,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串等同省略
+	Icon *string `json:"icon,omitempty"`
 	Name string  `json:"name"`
 
 	// ProjectID `prj_<ulid>`
@@ -22460,7 +22496,10 @@ type SpaceOwnerNotesInput struct {
 type SpacePatch struct {
 	Archived *bool   `json:"archived,omitempty"`
 	Goal     *string `json:"goal,omitempty"`
-	Name     *string `json:"name,omitempty"`
+
+	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
+	Icon *string `json:"icon,omitempty"`
+	Name *string `json:"name,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`
@@ -25973,7 +26012,8 @@ type DeleteOrbFsParams struct {
 type ReadOrbFileParams struct {
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26019,7 +26059,8 @@ type ListOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26052,7 +26093,8 @@ type GetOrbFsRootsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26168,7 +26210,8 @@ type StatOrbFsParams struct {
 
 	// Offline 只读预览停机的 orb：orb 处于 `stopped` 时不唤醒，由 provider 直接读取停机容器的文件（只读；`$HOME/.oryn` 不可见）；
 	// 其它状态与不带此参数相同。provider 不支持（runner、旧版 provider、非 docker 驱动）→ 409 `offline_unsupported`；
-	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）。
+	// provider 不在线 → 503 `provider_unavailable`；首次读取某次停机的文件索引期间 → 503 `offline_indexing`（带 `Retry-After`）；
+	// 文件太多没有全部读完、又没读到这个路径 → 409 `offline_incomplete`（不代表文件不存在）。
 	// 接受 `1` / `true`
 	Offline *OrbOfflineQuery `form:"offline,omitempty" json:"offline,omitempty"`
 
@@ -26368,6 +26411,12 @@ type ListOwnerMemoryChangesParams struct {
 	// Before 只列这条之前的（上一页最后一条的 id）
 	Before *string `form:"before,omitempty" json:"before,omitempty"`
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// DeleteOwnerMemoryExclusionParams defines parameters for DeleteOwnerMemoryExclusion.
+type DeleteOwnerMemoryExclusionParams struct {
+	// Forgotten 真为取消「从记忆里忘掉」（整段旧对话会重新写进记忆，并发给记忆用的模型供应商），假为取消「不进助手记忆」
+	Forgotten *bool `form:"forgotten,omitempty" json:"forgotten,omitempty"`
 }
 
 // ListOwnerMemoryFactsParams defines parameters for ListOwnerMemoryFacts.
@@ -31946,7 +31995,7 @@ type ServerInterface interface {
 	// GetMemoryStatus Hindsight 的连接状态、版本与记忆数（实时探测，最多 10 秒）
 	// (GET /api/v1/memory/status)
 	GetMemoryStatus(w http.ResponseWriter, r *http.Request)
-	// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+	// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 	// (POST /api/v1/memory/threads/{id}/forget)
 	ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// GetMemoryUsage 中转计数：各用途最近 24 小时与 7 天的调用次数和 token 数
@@ -32167,7 +32216,7 @@ type ServerInterface interface {
 	ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.Request)
 	// DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 	// (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
+	DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams)
 	// PutOwnerMemoryExclusion 设为不进助手记忆（已写入的随之遗忘）
 	// (PUT /api/v1/owner-memory/exclusions/{kind}/{targetId})
 	PutOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string)
@@ -34766,7 +34815,7 @@ func (_ Unimplemented) GetMemoryStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ForgetMemoryThread 按线程遗忘：删除该线程写入的全部 document
+// ForgetMemoryThread 从记忆里忘掉线程：删除它写入的全部 document，它与副本以后不再写入工程记忆与助手记忆（取消排除项后恢复）
 // (POST /api/v1/memory/threads/{id}/forget)
 func (_ Unimplemented) ForgetMemoryThread(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -35206,7 +35255,7 @@ func (_ Unimplemented) ListOwnerMemoryExclusions(w http.ResponseWriter, r *http.
 
 // DeleteOwnerMemoryExclusion 取消排除（之后有新内容时重新写入）
 // (DELETE /api/v1/owner-memory/exclusions/{kind}/{targetId})
-func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string) {
+func (_ Unimplemented) DeleteOwnerMemoryExclusion(w http.ResponseWriter, r *http.Request, kind OwnerMemoryExclusionKind, targetID string, params DeleteOwnerMemoryExclusionParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -47636,8 +47685,24 @@ func (siw *ServerInterfaceWrapper) DeleteOwnerMemoryExclusion(w http.ResponseWri
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteOwnerMemoryExclusionParams
+
+	// ------------- Optional query parameter "forgotten" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "forgotten", r.URL.Query(), &params.Forgotten, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "forgotten"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "forgotten", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID)
+		siw.Handler.DeleteOwnerMemoryExclusion(w, r, kind, targetID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

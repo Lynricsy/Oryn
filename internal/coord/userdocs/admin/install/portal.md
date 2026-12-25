@@ -89,7 +89,7 @@ Boxes 应用与线程 Portal 不同：
 
 同一台 box 上的所有应用与线程以同一个带免密 `sudo` 的 `user` 运行，彼此没有隔离，不可信的应用应放到单独的 box。已存在的 box 不会随重建 `oryn-orb` 镜像自动更新 `orbd`。
 
-Firecracker 驱动下，运行或冻结中的 box 持续占用 `firecracker.limits.max_vms` 的一个名额，并计入 `limits.max_memory_mb`；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整。见 [Firecracker Provider](skill://oryn-docs/admin/backends/firecracker.md)。
+Firecracker 驱动下，运行或冻结中的 box 持续计入 `firecracker.limits.max_memory_mb`（配置了 `max_vms` 时也占一个名额），不会为了腾名额被停掉；磁盘大小取全局的 `firecracker.disk_gb`，不能按单台 box 调整。见 [Firecracker Provider](skill://oryn-docs/admin/backends/firecracker.md)。
 
 ## 限制
 

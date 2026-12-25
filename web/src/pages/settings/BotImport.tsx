@@ -61,6 +61,7 @@ import { botPath, botSettingsPath } from "../../lib/bots";
 import { copyToClipboard } from "../../lib/clipboard";
 import { isImeKeyEvent } from "../../lib/ime";
 import { useUnsaved } from "../../lib/leave-page";
+import { rovingKeys } from "../../lib/roving";
 import { describeSchedule } from "../../lib/schedule";
 
 type BotOnboardingTrigger = Schemas["BotOnboardingTrigger"];
@@ -88,7 +89,7 @@ function SectionTitle({
 	aside?: ReactNode;
 }): ReactNode {
 	return (
-		<h4 className="flex items-center gap-2 font-semibold text-[12.5px] text-muted">
+		<h4 className="flex items-center gap-2 font-semibold text-xs/normal text-muted">
 			<span>{children}</span>
 			{aside && <span className="font-normal text-faint">{aside}</span>}
 		</h4>
@@ -159,7 +160,7 @@ function TemplateCard({
 				<Glyph icon={b?.avatarIcon} />
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="font-[550] text-fg text-sm">{tpl.name}</span>
-					<span className="text-[12.5px] text-muted leading-normal">
+					<span className="text-xs text-muted leading-normal">
 						{tpl.summary}
 					</span>
 				</div>
@@ -209,7 +210,7 @@ function TemplateCard({
 				</span>
 				<Button
 					size="sm"
-					disabled={busy}
+					pending={busy}
 					aria-label={t("botImport.templates.useNamed", { name: tpl.name })}
 					onClick={() => onPick(tpl)}
 				>
@@ -269,7 +270,7 @@ function TemplateCards({
 						aria-label={label}
 						className="flex flex-col gap-2"
 					>
-						<h3 className="px-1.5 font-semibold text-[12.5px] text-muted">
+						<h3 className="px-1.5 font-semibold text-xs/normal text-muted">
 							{label}
 						</h3>
 						<ul className="grid gap-3 sm:grid-cols-2">
@@ -330,7 +331,7 @@ function JsonSource({
 		<DropArea
 			label={t("botImport.json.drop")}
 			disabled={busy}
-			className="glass flex flex-col gap-3 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-3 rounded-lg px-4 py-3.5"
 			activeClassName="ring-2 ring-[var(--ring)]"
 			onFiles={(files) => {
 				const f = files[0]?.file;
@@ -359,7 +360,7 @@ function JsonSource({
 				<Button
 					size="sm"
 					icon="upload"
-					disabled={busy}
+					pending={busy}
 					onClick={() => fileRef.current?.click()}
 				>
 					{t("botImport.json.pick")}
@@ -371,10 +372,10 @@ function JsonSource({
 					size="sm"
 					variant="primary"
 					className="ml-auto"
-					disabled={busy || !text.trim()}
+					busy={busy}
+					disabled={!text.trim()}
 					onClick={() => submit(text)}
 				>
-					{busy && <Spinner size={12} />}
 					{t("botImport.json.preview")}
 				</Button>
 			</div>
@@ -636,7 +637,7 @@ function BotPreviewCard({
 		<section
 			data-preview-bot={bot.key}
 			aria-label={bot.name}
-			className="glass flex flex-col gap-4 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-4 rounded-lg px-4 py-3.5"
 		>
 			<header className="flex items-start gap-3">
 				<Checkbox
@@ -649,7 +650,7 @@ function BotPreviewCard({
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 					<span className="font-[550] text-fg text-sm">{bot.name}</span>
 					{bot.title && (
-						<span className="text-[12.5px] text-muted leading-normal">
+						<span className="text-xs text-muted leading-normal">
 							{bot.title}
 						</span>
 					)}
@@ -940,7 +941,8 @@ function PreviewStep({
 				</Button>
 				<Button
 					variant="primary"
-					disabled={count === 0 || run.isPending}
+					busy={run.isPending}
+					disabled={count === 0}
 					onClick={() =>
 						run.mutate(
 							{ package: pkg, selection: buildSelection(preview, choices) },
@@ -948,7 +950,6 @@ function PreviewStep({
 						)
 					}
 				>
-					{run.isPending && <Spinner size={12} />}
 					{count === 0
 						? t("botImport.preview.submitNone")
 						: t("botImport.preview.submit", { count })}
@@ -1010,7 +1011,7 @@ function ReportCard({ bot }: { bot: BotImportReportBot }): ReactNode {
 		<section
 			data-report-bot={bot.key}
 			aria-label={bot.name}
-			className="glass flex flex-col gap-3 rounded-[22px] px-4 py-3.5"
+			className="glass-static flex flex-col gap-3 rounded-lg px-4 py-3.5"
 		>
 			<header className="flex items-center gap-2">
 				<span className="min-w-0 flex-1 truncate font-[550] text-fg text-sm">
@@ -1223,6 +1224,7 @@ export function BotImportPage(): ReactNode {
 					action={
 						<div
 							role="radiogroup"
+							onKeyDown={rovingKeys}
 							aria-label={t("botImport.source.label")}
 							className="flex gap-1 rounded-full bg-inset p-0.5"
 						>

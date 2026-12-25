@@ -839,6 +839,10 @@
 		"failed": "没有确认取回（{{error}}）；还列在输入框上方的会继续发送"
 	},
 	"composer": {
+		"prevSending": "上一条还在确认，有结果后就能发这一条。",
+		"prevSendingStop": "上一条还在确认，这一条先不发。要中断请直接点停止。",
+		"prevOffline": "连接断了，恢复后会接着确认上一条；这一条等有结果后再发。",
+		"sentStillHere": "上一条已经发出。输入框里还有它的内容的话，请先删掉那部分再发。",
 		"recall": {
 			"main": "agent",
 			"subagent": "子 agent {{id}}",
@@ -893,17 +897,19 @@
 			"changed": "草稿已变更或正在发送，请确认内容后再发送",
 			"returnedTitle": "没有送达的消息",
 			"returnedHint": "收下它的 agent 会话已经结束，没有自动重发。由你决定要不要再发",
-			"returnedHintSubagent": "子 agent {{id}} 原来的会话已经结束，没有自动重发。由你决定发给谁",
+			"returnedHintSubagent": "这条原来是给子 agent {{id}} 的，没有确认送达，也没有自动重发。放回这里再发，会交给主 agent；要给子 agent，请复制后到它的页面发",
 			"unsentTitle": "没有送达的消息",
 			"unsentTitleUnknown": "无法确认有没有送达的消息",
-			"unsentUnknown": "收下它的 agent 进程退出了，对话里没有它。没有自动重发，免得执行两次。再发之前，请先看看对话",
+			"unsentUnknown": "agent 可能已经收到，但对话里没有它。没有自动重发，免得执行两次。再发之前，请先看看对话",
 			"unsentFailed": "agent 没有收下它",
 			"unsentArchived": "线程归档了，它没有发送",
 			"unsentForbidden": "发起方已不能联系这个线程，它没有发送",
 			"unsentStopped": "它送出之前，线程或它的机器被停下了",
 			"unsentExpired": "Oryn 重启前它已经等了太久，没有自动执行。还需要的话，请重新发送",
 			"unsentNoOrb": "线程的机器已经删除",
-			"unsentAuto": "这条不是你写的，是自动发来的。",
+			"unsentUnsure": "重启前没有确认送达，没有自动发送。你可能已经重发过，请先看看对话",
+			"unsentAborting": "原来要停止当时的回合并接着发，重启后没有执行：没有停止任何回合，也没有发送",
+			"unsentAuto": "{{why}}。这条不是你写的，是自动发来的；复制后由你发出，会按你的指令处理",
 			"conflictTitle": "另一台设备有一份不同的草稿",
 			"conflictTitleSelf": "这台设备有一份没能同步的草稿",
 			"conflictHint": "两边都改了草稿。选择把它放在哪里，不会自动合并",
@@ -1089,7 +1095,21 @@
 		"cancelled": "已取消",
 		"compaction": "上下文已压缩",
 		"error": "出错：{{message}}",
+		"modelError": {
+			"rateLimit": "模型限流",
+			"auth": "密钥无效或没有权限",
+			"network": "与模型的连接中断",
+			"server": "模型服务出错",
+			"other": "模型请求失败",
+			"attempts_one": "（已连续失败 {{count}} 次）",
+			"attempts_other": "（已连续失败 {{count}} 次）",
+			"recovered_one": "{{reason}} {{count}} 次，已自动恢复",
+			"recovered_other": "{{reason}} {{count}} 次，已自动恢复"
+		},
 		"excluded": "不进上下文",
+		"ranCommand": "手动运行的命令",
+		"ranPython": "手动运行的 Python",
+		"outputTruncated": "输出已截断",
 		"movedCwd": "目录已重置",
 		"movedCwdHint": "命令改变了工作目录；下一条命令将回到原工作目录执行",
 		"errexitHint": "命令结束时开启了 set -e；下一条命令将默认关闭它",
@@ -1099,6 +1119,12 @@
 		"ircFrom": "来自 {{from}}",
 		"jumpToEnd": "回到底部",
 		"loadEarlier": "加载更早的消息",
+		"loadingEarlier": "正在加载更早的消息…",
+		"loadEarlierFailed": "更早的消息没加载出来，点此重试",
+		"fileMention": {
+			"tooLarge": "文件太大，内容没有发给 agent",
+			"binary": "二进制文件，内容没有发给 agent"
+		},
 		"quoteReply": "引用回复",
 		"quoteDismiss": "关闭引用回复",
 		"label": "加标签",
@@ -1176,6 +1202,8 @@
 			"failed_other": "{{count}} 步失败",
 			"interrupted_one": "{{count}} 步中断",
 			"interrupted_other": "{{count}} 步中断",
+			"blockers_one": "顾问阻断 {{count}} 条",
+			"blockers_other": "顾问阻断 {{count}} 条",
 			"awaiting": "等你确认",
 			"background_one": "后台 {{count}} 个在跑",
 			"background_other": "后台 {{count}} 个在跑",
@@ -1276,6 +1304,7 @@
 		"snooze": "稍后提醒",
 		"snoozeClear": "取消提醒",
 		"startingAgent": "正在启动 agent…",
+		"modelSilent": "已等模型 {{elapsed}}，还没有回应。可以继续等，也可以停止后换个模型",
 		"snoozeFor": {
 			"1h": "1 小时",
 			"3h": "3 小时",
@@ -1499,6 +1528,9 @@
 		"vibe": "vibe"
 	},
 	"queue": {
+		"reorder": "调整顺序",
+		"moveUp": "上移",
+		"moveDown": "下移",
 		"lost": "你在编辑的这条排队消息已经发出、被删除或在别处改过，你的修改没有存进去。",
 		"lostToComposer": "放进输入框",
 		"lostDiscard": "不要了",
@@ -1971,6 +2003,10 @@
 			"tmp": "/tmp",
 			"disk": "磁盘"
 		}
+	},
+	"orbAwake": {
+		"terminal": "终端里还有程序在跑（{{names}}），所以环境不会自动休眠。不需要了就在终端里结束它。",
+		"short": "终端在跑 {{names}}，不休眠"
 	},
 	"report": {
 		"get_context_report": "上下文报告",
@@ -2642,9 +2678,9 @@
 		"use_oryn_fork": "请使用 Oryn 的分叉功能",
 		"queue_full": "orb 尚未就绪且排队已满，请稍后再发",
 		"draft_already_sent": "这份草稿已在另一台设备上发出，没有重复发送",
-		"draft_send_unconfirmed": "无法确认这条消息有没有送到 agent，内容已放回输入框。再发之前，请先看看对话里有没有它",
+		"draft_send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。内容已放回输入框",
 		"send_not_received": "这条消息没有送达，内容都在，可以再发一次",
-		"send_unconfirmed": "没能确认这条消息有没有送达，没有自动重发，内容都在。再发之前，请先看看对话里有没有它",
+		"send_unconfirmed": "可能已经收到，只是还没显示。请先看输入框上方、对话和执行结果；现在重发，可能会执行两遍。没有自动重发，内容都在",
 		"send_returned": "这条消息没有送达，或无法确认有没有送达。内容在输入框上方，没有自动重发",
 		"answer_undelivered": "线程的环境暂时连不上",
 		"answer_unconfirmed": "无法确认 agent 有没有收到",
@@ -2669,6 +2705,7 @@
 		"proxy_limit": "出口代理已到上限（50 个），先删掉不用的再新增。",
 		"proxy_in_use": "这个出口代理仍在使用，不能删除。",
 		"orbd_outdated": "这台 orb 的镜像太旧，不支持这个功能。新建一个线程会得到新镜像的 orb。",
+		"offline_incomplete": "环境停着，文件太多，没有全部读完，这里没读到，不代表文件丢了。唤醒环境后可以看到全部文件。",
 		"schedule_busy": "上一次运行还没结束，稍后再手动触发",
 		"thread_archived": "线程已归档，不能设定时",
 		"space_thread": "这是空间的聊天线程，删除空间才会删除它",
@@ -2696,7 +2733,6 @@
 		"app_limit": "这台 box 上已经有 16 个应用，先下线一个",
 		"deploy_in_progress": "有部署正在进行，等它结束或先取消它",
 		"box_changes": "box 上这个应用有未提交的改动：在 box 上的线程里提交并推送，或用 --discard-box-changes 重新部署",
-		"release_too_large": "release 超过 512 MiB，改用 source: false 加 artifacts 只发构建产物",
 		"app_unavailable": "这个应用暂时不可用，过几秒再试",
 		"reauth_required": "需要先验证身份，5 分钟内有效",
 		"last_passkey": "这是最后一把 Passkey，不能删除",
@@ -3103,6 +3139,7 @@
 			"meta_other": "{{count}} 份备份 · {{reclaimable}} 台环境等待释放",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "不限",
+			"notReleased": "那次没能释放：{{reason}}",
 			"failure": "最近失败：{{reason}}"
 		},
 		"on": "开启",
@@ -3202,7 +3239,7 @@
 				"limitMaxMem": "上限 {{mem}}",
 				"limitMaxVms": "VM 槽位 {{used}} / {{max}}",
 				"orbDisk": "Orb 可写层/盘",
-				"orbDiskPending": "待升级 provider 上报",
+				"orbDiskPending": "还没有量到",
 				"diskAvailable": "可用空间",
 				"hostDiskPending": "待宿主机上报",
 				"hostVolLegend": "宿主机卷 {{used}} / {{total}}",
@@ -3249,8 +3286,7 @@
 				"delete": "删除 Orb",
 				"deleteConfirm": "确认删除 Orb {{id}}？未保存的容器状态将被移除。",
 				"noSample": "暂无实时采样",
-				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）",
-				"fsUsed": "文件系统已用（statfs）"
+				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）"
 			}
 		}
 	},
@@ -3361,7 +3397,7 @@
 			"loadDocuments": "读取记忆列表",
 			"deleteDocument": "删除记忆",
 			"search": "搜索记忆",
-			"forget": "按线程遗忘",
+			"forget": "从记忆里忘掉线程",
 			"loadPendingDeletes": "读取删除重试队列",
 			"loadCandidates": "读取待批准的记忆",
 			"approve": "批准记忆",
@@ -3502,6 +3538,8 @@
 			"holdSecrets": "记忆已暂停收发",
 			"holdSecretsHint": "读不到密钥库，没法检查内容里有没有密钥，所以先不向外发，也不写入和召回。没做完的任务留着，密钥库恢复后约 15 分钟内自动继续。原因见 orynd 日志：常见的是有密钥解不开，需要重新填写或删除。",
 			"pendingTasks": "排队的后台任务",
+			"heldBatches": "升级前扣住的批量写入",
+			"heldBatchesHint": "一个任务里有多份内容。这一版不会发送，也不会删除；等后续版本重新提交。",
 			"pendingTasksHeld": "已暂停，不会外发；恢复后先遮掉密钥再继续。",
 			"failedTasks": "已放弃的后台任务",
 			"failedTasksHint": "多次出错后停下的任务：不会自动重试，也不会删除。手动重试的方法见部署文档。",
@@ -3577,7 +3615,7 @@
 		"projects": {
 			"title": "项目",
 			"empty": "还没有项目",
-			"hint": "关闭后，该项目新启动的 agent 不再启用记忆，其他项目不受影响。已写进去的内容仍会在后台整理；要全部停下，请关总开关。",
+			"hint": "关闭后，该项目不再写入和召回记忆，已存的内容也不再外发，排队的任务留着；其他项目不受影响。已经发出的那一次收不回来，运行中的 agent 要重启才会停用记忆。重新打开后约 15 分钟内陆续继续；关闭期间聊过的线程再有新消息时，会连同那段对话一起写入。",
 			"followsGlobal": "跟随总开关",
 			"toggle": "{{name}} 的记忆"
 		},
@@ -3660,7 +3698,7 @@
 			"noHits": "没有召回到相关记忆。",
 			"global": "全局",
 			"forgotten": "已删除 {{n}} 个 document。",
-			"forgetPending": "另有 {{n}} 个删除失败，已进入重试队列。",
+			"forgetPending": "还有 {{n}} 个没删完，会接着删；这条线程已不再记。",
 			"empty": "这个项目还没有记忆。",
 			"pageEmpty": "这一页没有内容了。",
 			"range": "第 {{from}}–{{to}} 条",
@@ -3668,8 +3706,11 @@
 			"next": "下一页",
 			"thread": "来源线程",
 			"updated": "{{when}}更新",
-			"forget": "按线程遗忘",
-			"forgetConfirm": "确认删除该线程的全部记忆",
+			"forget": "从记忆里忘掉",
+			"forgetConfirm": "确认忘掉，以后不再记",
+			"forgetTitle": "从记忆里忘掉这条线程？",
+			"forgetBody": "它写进项目记忆的内容全部删除，进过助手记忆的也一起忘掉（几分钟内；助手记忆关着时，等打开后再清）。以后聊的，两种记忆都不再写入，召回不受影响。对话本身不删。\nagent 主动记的内容也不再保存，但它仍可能说已记住；线程里随后会提示被拒收。\n现有的和以后复制的副本也不再写入；副本已经写进项目记忆的内容不删，要删就在副本里也忘一次。\n忘掉那一刻后台正在处理的内容，可能还会再发给模型供应商，少数会写回来。\n要恢复，到「设置 → 全局助手 → 助手记忆 → 排除项」取消。取消只恢复这一条，整段旧对话会重新写进来。",
+			"forgetNote": "删除线程的会话记录等于忘掉这条线程；agent 单独记下的单条，只删那一条。忘掉之后这条线程和它的副本不再写入两种记忆，要恢复，到「设置 → 全局助手 → 助手记忆 → 排除项」取消。",
 			"deleteConfirm": "确认删除"
 		},
 		"global": {
@@ -3942,12 +3983,12 @@
 			},
 			"sources": {
 				"title": "来源",
-				"hint": "已写入（或写入失败、等待重试）的助手对话与工作线程，按最近更新排列。按来源遗忘会删除它写入的全部 document；之后有新内容仍会再写入，除非设为排除。",
+				"hint": "已写入（或写入失败、等待重试）的助手对话与工作线程，按最近更新排列。按来源遗忘会删除它写入的全部 document；助手对话之后有新内容仍会再写入，除非设为排除；工作线程连同副本会设为排除，不再进助手记忆，项目记忆不受影响。",
 				"forgotten": "已删除 {{n}} 个 document。",
 				"empty": "还没有写入任何来源。",
 				"forgetTitle": "按来源遗忘",
 				"forgetConfirm": "遗忘",
-				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容。受影响的主题在刷新完成前不进入注入。",
+				"forgetBody": "删除「{{name}}」写入助手记忆的全部 {{n}} 块内容。受影响的主题在刷新完成前不进入注入。工作线程连同副本以后不再进助手记忆，项目记忆不受影响。",
 				"missing": "线程已删除",
 				"kind": {
 					"conv": "助手对话",
@@ -3962,16 +4003,19 @@
 			},
 			"exclusions": {
 				"title": "排除项",
-				"hint": "这些对话与项目不进助手记忆，设为排除时已写入的随之遗忘。单个助手对话在它的菜单里切换「不进助手记忆」。",
+				"hint": "这些对话与项目不进助手记忆，设为排除时已写入的随之遗忘。单个助手对话在它的菜单里切换「不进助手记忆」。从记忆里忘掉的线程也列在这里，标着「已从记忆里忘掉」，两种记忆都不进；取消后都恢复，整段旧对话会重新写进来（正在运行的 agent 重启后才开始写）。同一条线程还单独设过「不进助手记忆」的，另列一条、各自取消。取消只对这一条有效，副本要各自取消。",
 				"empty": "没有排除项。",
 				"project": "要排除的项目",
 				"pickProject": "选择项目…",
 				"excludeProject": "排除项目",
 				"kind": {
-					"thread": "对话",
+					"thread": "不进助手记忆",
+					"forgotten": "已从记忆里忘掉",
 					"project": "项目"
 				},
-				"remove": "取消排除"
+				"remove": "取消排除",
+				"restoreTitle": "恢复这条已忘掉的线程？",
+				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。"
 			},
 			"explicit": {
 				"title": "明确记忆",
@@ -4849,6 +4893,17 @@
 				"unknown": "不能保存"
 			}
 		},
+		"failureFix": {
+			"quota_exceeded": "调高上面的备份总量上限，或者不管它。条件满足后会自动重试",
+			"disk_full": "给 Oryn 的数据盘腾出空间，之后会自动重试",
+			"host_disk_full": "给机器腾出磁盘空间：可能是环境所在的那台，也可能是做验收沙箱的那台。之后会自动重试",
+			"host_inodes_full": "机器上的小文件太多：可能是环境所在的那台，也可能是做验收沙箱的那台。清理后会自动重试",
+			"no_sandbox": "保存前要在沙箱里验收一遍。检查沙箱是否开着、有没有在线的供应端支持它、名额是否用满",
+			"incomplete": "打开线程，在信息面板里看是哪些文件",
+			"image_outdated": "更新做验收沙箱的那台供应端的环境镜像，之后会自动重试",
+			"orbd_outdated": "环境太旧，没能完整保存，内容原样留着。之后会自动重试",
+			"unknown": "没有删除环境，内容原样留着。之后会自动重试"
+		},
 		"failure": {
 			"quota_exceeded": "备份总量已达上限，保留原 orb",
 			"disk_full": "数据盘空间不足，保留原 orb",
@@ -4872,6 +4927,11 @@
 	"image": {
 		"viewer": "图片",
 		"unsupported": "不支持的图片类型：{{type}}",
+		"loading": "正在加载图片",
+		"failed": "图片没有加载出来",
+		"failedNamed": "图片没有加载出来：{{name}}",
+		"retry": "重试",
+		"openOriginal": "打开原图",
 		"open": "打开图片 {{n}}",
 		"alt": "图片 {{n}}",
 		"lightbox": {
@@ -7621,6 +7681,8 @@
 			"warnPct": "预警线",
 			"warnHint": "用量达到上限的这个比例时先提醒一次；0 = 只在超出时告警。",
 			"warnPctField": "预警线（%）",
+			"warnInvalid": "填 0 到 99 的整数。",
+			"timezoneInvalid": "不认识这个时区名，应当像 Asia/Shanghai。",
 			"warnZero": "0–99；0 = 只在超出时告警",
 			"timezone": "时区",
 			"timezoneHint": "按这个时区切分自然日和自然月。",
@@ -8481,6 +8543,7 @@
 				"note": {
 					"updateProject": "改 GitHub 门禁、不可信线程的凭据边界或崩溃后自动续跑要你确认。",
 					"deleteProject": "如果项目有 Oryn 托管的仓库，那是唯一的一份，会被永久删除。",
+					"deleteOwnerMemoryExclusion": "forgotten=true 是取消「从记忆里忘掉」：整段旧对话会重新写进记忆，并发给记忆用的模型供应商。forgotten=false 只恢复助手记忆。",
 					"swapOrb": "等这台 orb 上的全部线程（含已归档）当前回合结束后，搬到一台新类型的 orb：服务重启、进程里的状态丢失、浏览器重开。旧 orb 保留一段时间，可以回滚。换 provider 时整份保存再恢复：家目录与装过的系统软件都会带过去，缓存和运行中的程序不会；有内容保存不了就不切换。",
 					"renewOrb": "给找不到环境的线程新建一个环境：对话会写回，仓库重新克隆；没推送的提交、未提交的改动和其它文件不会带过来。原来的环境一直保留到你删除。",
 					"rollbackOrbSwap": "把线程搬回保留的旧 orb：热换之后这台 orb 磁盘上的改动会丢失，之后删除这台 orb。热换后有线程在这台 orb 上跑过新回合时会被拒绝。",
@@ -8892,6 +8955,7 @@
 		"discardBody": "改动还没有保存，放弃后会丢失。",
 		"discard": "放弃修改",
 		"name": "名称",
+		"icon": "空间图标",
 		"nameHint": "比如「发布 2.0」",
 		"nameTaken": "已有同名的空间",
 		"goal": "目标",
@@ -9466,15 +9530,15 @@
 		"archiveHint": "从侧栏收起，停用它的 GitHub 钩子、预热 orb、定时任务与触发规则；线程保留，随时可以取消归档。",
 		"archiveHintHosted": "从侧栏收起，停用预热 orb、定时任务与触发规则，托管仓库变为只读；线程保留，随时可以取消归档。",
 		"archiveConfirm": "归档项目 {{name}}？",
-		"archiveConfirmBody": "GitHub 仓库钩子会被释放，预热 orb 清零，定时任务与触发规则停止运行；线程不受影响，仍可在这个项目里新建线程。",
-		"archiveConfirmBodyHosted": "预热 orb 清零，定时任务与触发规则停止运行，托管仓库变为只读；线程不受影响。",
+		"archiveConfirmBody": "GitHub 仓库钩子会被释放，预热 orb 清零，定时任务与触发规则停止运行；线程不受影响，仍可在这个项目里新建线程。项目的记忆仍会在后台整理；要停下，先在项目设置里关掉记忆。",
+		"archiveConfirmBodyHosted": "预热 orb 清零，定时任务与触发规则停止运行，托管仓库变为只读；线程不受影响。项目的记忆仍会在后台整理；要停下，先在项目设置里关掉记忆。",
 		"unarchiveHint": "项目回到侧栏，定时任务与触发规则重新生效。",
 		"delete": "删除项目",
 		"deleteHint": "线程保留但不再属于任何项目；定时任务、Agent 配置与项目记忆一并删除，不可恢复。",
 		"deleteHintHosted": "线程保留但不再属于任何项目；托管仓库（全部分支、标签与提交）、Webhook、定时任务、Agent 配置与项目记忆一并删除，不可恢复。",
 		"memory": {
 			"title": "项目记忆",
-			"archived": "已归档的项目不在记忆的项目列表里，取消归档后才能设置。"
+			"archived": "归档不改变记忆开关：开着的，已存的内容仍会在后台整理并发给模型。要停下，先取消归档、关掉记忆再归档，或关总开关。"
 		},
 		"autoResume": {
 			"title": "agent 崩溃后自动续跑",

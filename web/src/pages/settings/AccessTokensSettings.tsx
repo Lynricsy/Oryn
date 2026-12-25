@@ -200,9 +200,9 @@ function CreateDialog({
 							type="submit"
 							form={formId}
 							variant="primary"
-							disabled={op.busy || !valid}
+							busy={op.busy}
+							disabled={!valid}
 						>
-							{op.busy && <Spinner size={13} />}
 							{t("common.create")}
 						</Button>
 					</>
@@ -415,7 +415,7 @@ function TokenRow({
 							<Button
 								size="sm"
 								variant="danger"
-								disabled={busy}
+								pending={busy}
 								onClick={onRevoke}
 							>
 								{t("common.revoke")}
@@ -536,7 +536,7 @@ function AuditGroup(): ReactNode {
 	return (
 		<Group id="access-token-audit" title={t("accessTokens.audit.title")}>
 			<GroupPanel>
-				<p className="text-[12.5px] text-muted">
+				<p className="text-xs/normal text-muted">
 					{t("accessTokens.audit.intro")}
 				</p>
 				<Select
@@ -629,10 +629,9 @@ function AuditGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={audit.isFetchingNextPage}
+							busy={audit.isFetchingNextPage}
 							onClick={() => void audit.fetchNextPage()}
 						>
-							{audit.isFetchingNextPage && <Spinner size={12} />}
 							{t("accessTokens.audit.more")}
 						</Button>
 					</div>
@@ -659,7 +658,7 @@ function BrowserOnly(): ReactNode {
 							href="/settings/access-tokens"
 							target="_blank"
 							rel="noopener noreferrer"
-							className="text-[12.5px] text-accent-ink underline underline-offset-3"
+							className="text-xs/normal text-accent-ink underline underline-offset-3"
 						>
 							{t("accessTokens.openInBrowser")}
 						</a>

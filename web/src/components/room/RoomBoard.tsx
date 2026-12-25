@@ -183,7 +183,8 @@ function BoardDialog({
 				<Button onClick={() => void cancelEdit()}>{t("common.cancel")}</Button>
 				<Button
 					variant="primary"
-					disabled={over > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={over > 0}
 					onClick={save}
 				>
 					{t("rooms.save")}
@@ -360,7 +361,7 @@ function BoardDialog({
 function BoardText({ text }: { text: string }): ReactNode {
 	return (
 		<div className={`min-w-0 text-fg ${MD_SIZE}`}>
-			<Markdown text={text} images={false} />
+			<Markdown text={text} />
 		</div>
 	);
 }

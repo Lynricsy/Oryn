@@ -130,7 +130,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 				className="contents"
 				aria-label={t("gateSettings.mode.title")}
 			>
-				<ul className="glass divide-y divide-border overflow-hidden rounded-[22px]">
+				<ul className="glass-static divide-y divide-border overflow-hidden rounded-lg">
 					{MODES.map((m) => (
 						<li key={m}>
 							{/* biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Radio 组件（内含原生 input） */}
@@ -153,7 +153,7 @@ function ModeGroup({ editor }: { editor: GateEditor }): ReactNode {
 											</span>
 										)}
 									</span>
-									<span className="text-[12.5px] text-muted leading-normal">
+									<span className="text-xs text-muted leading-normal">
 										{t(`gateSettings.mode.${m}Hint`)}
 									</span>
 								</span>
@@ -314,7 +314,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						disabled={busy || LIMITS.every((k) => saved(k) === defaults[k])}
+						pending={busy}
+						disabled={LIMITS.every((k) => saved(k) === defaults[k])}
 						onClick={() =>
 							save(
 								"limits",
@@ -329,7 +330,7 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => setDraft(null)}
 						>
 							{t("gateSettings.discard")}
@@ -339,7 +340,8 @@ function LimitsGroup({ editor }: { editor: GateEditor }): ReactNode {
 						size="sm"
 						variant="primary"
 						data-gate-save="limits"
-						disabled={busy || !dirty || invalid.length > 0}
+						pending={busy}
+						disabled={!dirty || invalid.length > 0}
 						onClick={() =>
 							save(
 								"limits",
@@ -489,7 +491,7 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => {
 								setIdentities(null);
 								setEnvironment(null);
@@ -502,7 +504,8 @@ function AboutGroup({ editor }: { editor: GateEditor }): ReactNode {
 						size="sm"
 						variant="primary"
 						data-gate-save="about"
-						disabled={busy || !dirty || idTooMany || !!idTooLong || envOver}
+						pending={busy}
+						disabled={!dirty || idTooMany || !!idTooLong || envOver}
 						onClick={() =>
 							save(
 								"about",

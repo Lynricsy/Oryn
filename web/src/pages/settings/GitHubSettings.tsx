@@ -173,9 +173,9 @@ function OAuthAppDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || save.isPending}
+						busy={save.isPending}
+						disabled={!valid}
 					>
-						{save.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -449,7 +449,7 @@ function IdentityRow({
 						<Button
 							size="sm"
 							variant={identity ? "primary" : "secondary"}
-							disabled={connecting}
+							busy={connecting}
 							onClick={onConnect}
 						>
 							{identity
@@ -495,7 +495,7 @@ function IdentityRow({
 			}
 		>
 			{(scopes.length > 0 || missing.length > 0 || disconnect.error) && (
-				<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+				<div className="flex flex-col gap-1 text-xs/normal text-muted">
 					{identity && scopes.length > 0 && (
 						<span data-testid={`github-scopes-${slot}`}>
 							{t("github.identity.scopes")}{" "}
@@ -682,7 +682,7 @@ function HookRow({
 		>
 			{/* 只有非正常状态才展开说明：正常行不必再念一遍 */}
 			{hook.status !== "active" && (
-				<div className="flex flex-col gap-1 text-[12.5px] text-muted">
+				<div className="flex flex-col gap-1 text-xs/normal text-muted">
 					<span>{t(`github.hooks.explain.${hook.status}`)}</span>
 					{approval && (
 						<span>
@@ -878,10 +878,9 @@ function AuditGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={audit.isFetchingNextPage}
+							busy={audit.isFetchingNextPage}
 							onClick={() => void audit.fetchNextPage()}
 						>
-							{audit.isFetchingNextPage && <Spinner size={12} />}
 							{t("github.audit.more")}
 						</Button>
 					</div>

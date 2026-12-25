@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,8 +228,8 @@ func TestOwnerMemoryExclusions(t *testing.T) {
 	_, err = e.svc.PutExclusion(ctx, apigen.OwnerMemoryExclusionThread, "missing")
 	assert.Equal(t, 404, memErr(t, err).Status)
 
-	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a"))
-	assert.Equal(t, 404, memErr(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a")).Status)
+	require.NoError(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil))
+	assert.Equal(t, 404, memErr(t, e.svc.DeleteExclusion(ctx, apigen.OwnerMemoryExclusionThread, "a", nil)).Status)
 	assert.Equal(t, 1, e.scan(t), "取消排除后重新写入")
 }
 
@@ -290,4 +294,209 @@ func TestOwnerMemoryExplicit(t *testing.T) {
 	assert.Contains(t, e.hs.deletes, "explicit:"+created.ID)
 	_, err = e.svc.UpdateExplicit(ctx, created.ID, "x")
 	assert.Equal(t, 404, memErr(t, err).Status)
+}
+
+// 按来源遗忘工作线程之后，它已有的、以后的副本都不会把遗忘前的对话写回助手记忆；工程记忆不受影响，别的线程照常。
+func TestForgetWorkSourceCoversForks(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	fork := func(id string) {
+		e.thread(t, id, "work", "idle", 2, time.Hour)
+		_, err := e.st.DB.Exec(`UPDATE threads SET parent_thread_id = 'src', forked_from_entry_id = 'x', image_scope = 'src' WHERE id = ?`, id)
+		require.NoError(t, err)
+		require.NoError(t, e.st.Q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: "src", Fork: id}))
+	}
+	e.thread(t, "src", "work", "idle", 2, time.Hour)
+	require.Equal(t, 1, e.scan(t))
+	fork("before")
+	_, err := e.svc.ForgetSource(ctx, "src")
+	require.NoError(t, err)
+	fork("after")
+	n := e.retainCount()
+	e.turns(t, "src", 2, 1)
+	e.touch(t, "src", time.Hour)
+	e.thread(t, "other", "work", "idle", 1, time.Hour)
+	assert.Equal(t, 1, e.scan(t))
+	assert.Equal(t, []string{"thread:other:0"}, e.docsSince(n))
+	off, err := e.st.Q.IsThreadForgotten(ctx, "src")
+	require.NoError(t, err)
+	assert.False(t, off, "工程记忆照常")
+}
+
+// 忘掉的线程也不进助手记忆：已写入的随之清掉，不占扫描名额，不计入回填，近况里也不列；排除项里两种各列一条、都带标题。
+func TestForgottenLeavesAssistantMemory(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	for _, id := range []string{"now", "later"} { // 正在进行的助手对话，只用来读近况
+		require.NoError(t, e.st.Q.CreateThread(ctx, db.CreateThreadParams{ID: id, TitleSource: "auto", State: "idle", StateChangedAt: 1, SessionDir: "d", CreatedAt: 1, UpdatedAt: 1, Kind: "assistant"}))
+	}
+	for _, id := range []string{"gone", "kept"} {
+		e.thread(t, id, "work", "idle", 1, time.Hour)
+		_, err := e.st.DB.Exec(`UPDATE threads SET title = 'title-' || id WHERE id = ?`, id)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, e.scan(t))
+	require.Contains(t, e.brief(t, "now"), "title-gone")
+	_, err := e.mem.ForgetThread(ctx, "gone")
+	require.NoError(t, err)
+
+	e.turns(t, "gone", 1, 1)
+	e.touch(t, "gone", 40*time.Minute)
+	since := int64(0)
+	due, err := e.st.Q.ListDueOwnerMemoryThreads(ctx, db.ListDueOwnerMemoryThreadsParams{Since: &since, Now: new(e.now.UnixMilli()), IdleBefore: new(e.now.UnixMilli()), Lim: 20})
+	require.NoError(t, err)
+	assert.Empty(t, due, "不占扫描名额")
+	n := e.retainCount()
+	e.scan(t)
+	assert.Equal(t, n, e.retainCount())
+	src, err := e.svc.Sources(ctx, apigen.ListOwnerMemorySourcesParams{})
+	require.NoError(t, err)
+	require.Len(t, src.Items, 1)
+	assert.Equal(t, "kept", src.Items[0].ThreadID)
+	st, err := e.svc.Status(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.BackfillTotal)
+	brief := e.brief(t, "later")
+	assert.NotContains(t, brief, "title-gone")
+	assert.Contains(t, brief, "title-kept")
+	list, err := e.svc.Exclusions(ctx)
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	assert.Equal(t, "title-gone", *list.Items[0].Name)
+}
+
+// 「忘掉」与「不进助手记忆」各设各的、各取消各的。时钟不走，几行的时间戳全都相同。每种次序之后两种记忆都真的写一次：
+// 工程记忆经网关，助手记忆经扫描。
+func TestForgottenAndExcludedAreSeparate(t *testing.T) {
+	ctx := context.Background()
+	const thread = apigen.OwnerMemoryExclusionThread
+	type step func(t *testing.T, e *env, id string)
+	exclude := func(t *testing.T, e *env, id string) {
+		_, err := e.svc.PutExclusion(ctx, thread, id)
+		require.NoError(t, err)
+	}
+	forget := func(t *testing.T, e *env, id string) {
+		_, err := e.mem.ForgetThread(ctx, id)
+		require.NoError(t, err)
+	}
+	undoExclude := func(t *testing.T, e *env, id string) {
+		require.NoError(t, e.svc.DeleteExclusion(ctx, thread, id, new(false)))
+	}
+	undoForget := func(t *testing.T, e *env, id string) {
+		require.NoError(t, e.svc.DeleteExclusion(ctx, thread, id, new(true)))
+	}
+	// 旧网页不写明取消哪一种：成功、请主人刷新（409）、没有这一条（404）
+	oldPage := func(want int) step {
+		return func(t *testing.T, e *env, id string) {
+			err := e.svc.DeleteExclusion(ctx, thread, id, nil)
+			if want == http.StatusNoContent {
+				require.NoError(t, err)
+				return
+			}
+			require.Equal(t, want, memErr(t, err).Status)
+		}
+	}
+	// 副本照建线程时的做法抄标记，之后只动副本
+	copied := func(t *testing.T, e *env, id string) {
+		require.NoError(t, e.st.Q.CopyThreadExclusion(ctx, db.CopyThreadExclusionParams{Source: "src", Fork: id}))
+	}
+	onSource := func(s step) step { return func(t *testing.T, e *env, _ string) { s(t, e, "src") } }
+	// 删会话那条，Hindsight 报错：这次彻底没删
+	failDelete := func(t *testing.T, e *env, id string) {
+		require.NoError(t, e.st.Q.UpsertMemoryDocument(ctx, db.UpsertMemoryDocumentParams{DocumentID: "sess-" + id, ThreadID: &id, Now: 1}))
+		require.Error(t, e.mem.DeleteDocument(ctx, "sess-"+id))
+		e.hs.mu.Lock()
+		defer e.hs.mu.Unlock()
+		require.Equal(t, 1, e.hs.projectDeletes)
+	}
+	for _, c := range []struct {
+		name               string
+		steps              []step
+		project, assistant bool
+	}{
+		{"都没设", nil, true, true},
+		{"只设不进助手记忆", []step{exclude}, true, false},
+		{"只忘掉", []step{forget}, false, false},
+		{"忘掉再取消", []step{forget, undoForget}, true, true},
+		{"先设后忘，取消忘掉", []step{exclude, forget, undoForget}, true, false},
+		{"先设后忘，取消不进助手记忆", []step{exclude, forget, undoExclude}, false, false},
+		{"先忘后设，取消忘掉", []step{forget, exclude, undoForget}, true, false},
+		{"先忘后设，取消不进助手记忆", []step{forget, exclude, undoExclude}, false, false},
+		{"两个都取消", []step{exclude, forget, undoForget, undoExclude}, true, true},
+		{"取消忘掉连发两遍", []step{exclude, forget, undoForget, undoForget}, true, false},
+		{"取消不进助手记忆连发两遍", []step{exclude, forget, undoExclude, undoExclude}, false, false},
+		{"取消忘掉后又单独设，应答丢了再重试", []step{forget, undoForget, exclude, undoForget}, true, false},
+		{"旧网页，两种都有", []step{exclude, forget, oldPage(409), oldPage(409)}, false, false},
+		{"旧网页，只有忘掉", []step{forget, oldPage(409), oldPage(409)}, false, false},
+		{"旧网页，只有不进助手记忆", []step{exclude, oldPage(204), oldPage(404)}, true, true},
+		{"副本只抄到不进助手记忆", []step{onSource(exclude), copied}, true, false},
+		{"副本只抄到不进助手记忆，取消", []step{onSource(exclude), copied, undoExclude}, true, true},
+		{"副本只抄到忘掉", []step{onSource(forget), copied}, false, false},
+		{"副本只抄到忘掉，取消", []step{onSource(forget), copied, undoForget}, true, true},
+		{"副本抄到两种，取消忘掉", []step{onSource(exclude), onSource(forget), copied, undoForget}, true, false},
+		{"副本抄到两种，取消不进助手记忆", []step{onSource(exclude), onSource(forget), copied, undoExclude}, false, false},
+		{"来源取消，副本不变", []step{onSource(forget), copied, onSource(undoForget)}, false, false},
+		{"删除失败，之前没设", []step{failDelete}, true, true},
+		{"删除失败，之前设过不进助手记忆", []step{exclude, failDelete}, true, false},
+		{"删除失败，之前忘掉过", []step{forget, failDelete}, false, false},
+		{"删除失败，之前两种都有", []step{exclude, forget, failDelete}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, true)
+			e.enable(t)
+			require.NoError(t, e.st.Q.CreateProject(ctx, db.CreateProjectParams{ID: "p", Name: "p", CreatedAt: 1, UpdatedAt: 1}))
+			for _, id := range []string{"src", "x"} {
+				e.thread(t, id, "work", "idle", 1, time.Hour)
+			}
+			for _, s := range c.steps {
+				s(t, e, "x")
+			}
+			// 工程记忆
+			req := httptest.NewRequest("POST", "/v1/default/banks/any/memories", strings.NewReader(
+				`{"items":[{"content":"甲","document_id":"sess-new","tags":["project:p"]}],"async":true}`))
+			p := "p"
+			rec := httptest.NewRecorder()
+			memory.NewGateway(e.mem).ServeHTTP(rec, req.WithContext(memory.WithCaller(ctx, memory.Caller{OrbID: "o", ThreadID: "x", ProjectID: &p})))
+			e.hs.mu.Lock()
+			got := e.hs.projectRetains
+			e.hs.mu.Unlock()
+			if c.project {
+				assert.Equal(t, 1, got, "工程记忆应写入：%d %s", rec.Code, rec.Body)
+			} else {
+				assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+				assert.Zero(t, got, "工程记忆不应写入")
+			}
+			// 助手记忆
+			e.scan(t)
+			assert.Equal(t, c.assistant, slices.Contains(e.docsSince(0), "thread:x:0"), "助手记忆")
+		})
+	}
+}
+
+// 扫描已经列出、还没轮到写就被忘掉的线程，轮到时不再写进助手记忆。
+func TestForgottenWhileQueued(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	e.enable(t)
+	ids := []string{"a", "b"}
+	for _, id := range ids {
+		e.thread(t, id, "work", "idle", 1, time.Hour)
+	}
+	first := ""
+	e.svc.SetAfterDueCheck(func(cur string) {
+		if first != "" {
+			return
+		}
+		first = cur
+		for _, id := range ids {
+			if id != cur {
+				_, err := e.mem.ForgetThread(ctx, id)
+				assert.NoError(t, err)
+			}
+		}
+	})
+	e.scan(t)
+	assert.Equal(t, []string{"thread:" + first + ":0"}, e.docsSince(0))
 }

@@ -84,7 +84,7 @@ export function SettingsNav({
 			{groups.map(({ g, items }) =>
 				variant === "rail" ? (
 					<section key={g} className="flex flex-col gap-0.5">
-						<h2 className="px-2 pb-1 font-semibold text-[12.5px] text-muted">
+						<h2 className="px-2 pb-1 font-semibold text-xs/normal text-muted">
 							{t(`settings.groups.${g}`)}
 						</h2>
 						{items.map(({ entry: e, rows }) => (
@@ -93,7 +93,7 @@ export function SettingsNav({
 									to={`/settings/${e.id}`}
 									data-settings-entry={e.id}
 									className={({ isActive }) =>
-										`flex h-8 items-center gap-2.5 rounded-[9px] px-2 text-[13.5px] transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-fg hover:bg-hover"}`
+										`flex h-8 items-center gap-2.5 rounded-[9px] px-2 text-sm/normal transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-fg hover:bg-hover"}`
 									}
 								>
 									<Icon

@@ -122,6 +122,14 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 	return (
 		<GroupPanel>
 			<FormField
+				error={
+					problem &&
+					problem !== "empty" &&
+					t(`memoryPage.owner.settings.nameProblem.${problem}`, {
+						max: OWNER_NAMES_MAX,
+						chars: OWNER_NAME_MAX_CHARS,
+					})
+				}
 				label={t("memoryPage.owner.settings.names")}
 				aside={t("memoryPage.owner.settings.namesHint", {
 					max: OWNER_NAMES_MAX,
@@ -156,14 +164,6 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 					</div>
 				)}
 			</FormField>
-			{problem && problem !== "empty" && (
-				<p className="text-err text-xs" role="alert">
-					{t(`memoryPage.owner.settings.nameProblem.${problem}`, {
-						max: OWNER_NAMES_MAX,
-						chars: OWNER_NAME_MAX_CHARS,
-					})}
-				</p>
-			)}
 			{form.conflicts.length > 0 && (
 				<FieldConflicts
 					form={form}
@@ -173,7 +173,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 			)}
 			<div className="flex flex-wrap items-center gap-2">
 				{names.length === 0 ? (
-					<p className="text-[12.5px] text-muted">
+					<p className="text-xs text-muted">
 						{t("memoryPage.owner.settings.noNames")}
 					</p>
 				) : (
@@ -203,7 +203,8 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 				<Button
 					variant="primary"
 					className="ml-auto"
-					disabled={!dirty || form.conflicts.length > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={!dirty || form.conflicts.length > 0}
 					onClick={() =>
 						put.mutate(
 							{ enabled: settings.enabled, ownerNames: names },
@@ -287,13 +288,13 @@ export function OwnerDecideCard({
 						if (canSave && !busy) save();
 					}}
 				>
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{decide
 							? t("memoryPage.owner.decide.configuredHint")
 							: t("memoryPage.owner.decide.unsetHint")}
 					</p>
 					<div className="flex flex-wrap items-center gap-2">
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs text-muted">
 							{t("memoryPage.owner.decide.presets")}
 						</span>
 						{DECIDE_PRESETS.map((p) => (
@@ -301,7 +302,7 @@ export function OwnerDecideCard({
 								key={p.id}
 								size="sm"
 								variant="ghost"
-								disabled={busy}
+								pending={busy}
 								onClick={() => {
 									form.set("baseUrl", p.baseUrl);
 									form.set("model", p.model);
@@ -388,7 +389,12 @@ export function OwnerDecideCard({
 								onConfirm={() => del.mutate()}
 							/>
 						)}
-						<Button type="submit" variant="primary" disabled={!canSave || busy}>
+						<Button
+							type="submit"
+							variant="primary"
+							pending={busy}
+							disabled={!canSave}
+						>
 							{t("common.save")}
 						</Button>
 					</div>

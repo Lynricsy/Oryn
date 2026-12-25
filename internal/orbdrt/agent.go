@@ -867,6 +867,7 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 				args = append(args, "--config", memOverlay)
 			}
 		}
+		args = append(args, "--config", r.toolChangesOverlayPath())
 		if r.browserRelay != nil {
 			if _, statePath, overlayPath, berr := r.browserRelay.ensureThreadFront(p.ThreadID); berr == nil {
 				args = append(args, "--config", overlayPath)
@@ -915,13 +916,14 @@ func (r *Runtime) agentStart(p apigen.LinkCtlAgentStartParams) (apigen.LinkCtlAg
 		}
 	}
 	pid, sshPub, running, err := t.start(resv, startSpec{
-		args:       args,
-		cwd:        cwd,
-		env:        envList(env),
-		initFrames: frames,
-		projectDir: projDir,
-		sshDir:     sshDir,
-		variant:    variant,
+		args:        args,
+		cwd:         cwd,
+		env:         envList(env),
+		initFrames:  frames,
+		projectDir:  projDir,
+		sshDir:      sshDir,
+		variant:     variant,
+		interrupted: p.Interrupted != nil && *p.Interrupted,
 	})
 	if projID != "" {
 		// 同一项目没有运行中 agent 引用的旧版本（本次的目录仍在启动名单里，不会被删）。
@@ -1066,6 +1068,8 @@ type startSpec struct {
 	sshDir string
 	// variant 是协调宿主上这个 agent 的启动变体（M26；省略时为空），崩溃自重启沿用，agent.start 应答据此报回。
 	variant string
+	// interrupted：上一个进程死在回合中途、没人收尾（见 LinkCtlAgentStartParams.interrupted）。
+	interrupted bool
 }
 
 // errStartCancelled：agent.start 准备期间线程被停止（agent.stop）或 agent 全部停止（停机），不再拉起进程。
@@ -1103,6 +1107,10 @@ func (t *thread) start(resv *startResv, spec startSpec) (int, string, string, er
 	}
 	t.sup = s
 	t.mu.Unlock()
+	if spec.interrupted {
+		// 上一个 orbd 连同 agent 一起被杀，没人给会话收尾：此刻没有进程在写会话
+		s.markInterrupted(-1, "")
+	}
 	p, err := s.spawn()
 	if err != nil {
 		t.mu.Lock()

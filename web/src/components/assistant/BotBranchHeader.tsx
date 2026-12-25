@@ -362,14 +362,14 @@ export function BotBranchHeader({
 					{error ? (
 						<span
 							role="alert"
-							className="max-w-full truncate text-[11.5px] text-err leading-4"
+							className="max-w-full truncate text-xs text-err leading-4"
 						>
 							{error}
 						</span>
 					) : (
 						<span
 							data-testid="branch-meta"
-							className={`flex max-w-full items-center gap-1.5 overflow-hidden text-[11.5px] leading-4 ${failed ? "text-err" : "text-muted"}`}
+							className={`flex max-w-full items-center gap-1.5 overflow-hidden text-xs leading-4 ${failed ? "text-err" : "text-muted"}`}
 						>
 							<span className="inline-flex shrink-0 items-center gap-1">
 								<Icon name="branch" size={11} className="shrink-0 opacity-80" />

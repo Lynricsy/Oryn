@@ -1,6 +1,6 @@
 /**
  * 「浏览」分组（R19）：选项目，按更新时间倒序分页列出 document；关键词召回搜索（含全局记忆）；
- * 删除单个 document，或按线程遗忘（删除该线程写入的全部 document）。破坏性操作两步确认。
+ * 删除单个 document，或忘掉来源线程（删除它写入的全部 document，以后不再写入）。破坏性操作两步确认。
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,10 @@ import {
 	useMemoryProjects,
 	useMemorySearch,
 } from "../../../../api/memory-queries";
-import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../../../components/settings/agent-config-ui";
 import { ConfirmButton } from "../../../../components/share/ConfirmButton";
 import { Badge, Callout } from "../../../../components/ui/data";
 import {
@@ -110,6 +113,7 @@ export function BrowseCard(): ReactNode {
 					) : null}
 				</>
 			)}
+			<GroupNote>{t("memoryPage.browse.forgetNote")}</GroupNote>
 		</Group>
 	);
 }

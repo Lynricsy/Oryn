@@ -100,7 +100,7 @@ function CandidateRow({
 								<Button
 									size="sm"
 									variant="ghost"
-									disabled={busy}
+									pending={busy}
 									onClick={() => setEditing(true)}
 								>
 									{t("memoryPage.candidates.edit")}
@@ -114,7 +114,7 @@ function CandidateRow({
 								<Button
 									size="sm"
 									variant="primary"
-									disabled={busy}
+									pending={busy}
 									onClick={() => approve.mutate({ candidateId: c.id })}
 								>
 									{t("memoryPage.candidates.approve")}

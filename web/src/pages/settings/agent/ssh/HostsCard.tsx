@@ -164,8 +164,7 @@ function HostRow({
 			trailing={
 				<>
 					<Reveal>
-						<Button size="sm" disabled={testing} onClick={onTest}>
-							{testing && <Spinner size={12} />}
+						<Button size="sm" busy={testing} onClick={onTest}>
 							{t("sshPage.row.test")}
 						</Button>
 					</Reveal>

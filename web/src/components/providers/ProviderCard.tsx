@@ -453,6 +453,18 @@ function OrbRow({
 								<span className="truncate">{orb.projectName}</span>
 							</>
 						)}
+						{isRunning && !isBox && !!orb.terminals?.length && (
+							<>
+								<span aria-hidden>·</span>
+								<span
+									title={t("orbAwake.terminal", {
+										names: orb.terminals.join(", "),
+									})}
+								>
+									{t("orbAwake.short", { names: orb.terminals.join(", ") })}
+								</span>
+							</>
+						)}
 						{orb.failureReason && (
 							<>
 								<span aria-hidden>·</span>
@@ -485,29 +497,20 @@ function OrbRow({
 								? `${formatMemoryMB(sample.memUsedMB)} / ${sample.memLimitMB > 0 ? formatMemoryMB(sample.memLimitMB) : formatOrbMemory(orb.memoryMB)}`
 								: "—"}
 						</span>
-						{orb.diskBytes !== undefined ? (
-							<span
-								className="hidden items-center gap-1 sm:inline-flex"
-								title={t("providers.overview.orbs.exclusiveDisk")}
-							>
-								<Icon name="database" size={12} className="text-faint" />
-								{formatBytes(orb.diskBytes)}
-							</span>
-						) : (
-							<span
-								className="hidden items-center gap-1 sm:inline-flex"
-								title={t("providers.overview.orbs.fsUsed")}
-							>
-								<Icon name="database" size={12} className="text-faint" />
-								{formatMemoryMB(sample.diskUsedMB)}
-							</span>
-						)}
 					</>
 				) : (
 					<span className="text-faint">
 						{t("providers.overview.orbs.noSample")}
 					</span>
 				)}
+				<span
+					data-testid="provider-orb-disk"
+					className="inline-flex items-center gap-1"
+					title={t("providers.overview.orbs.exclusiveDisk")}
+				>
+					<Icon name="database" size={12} className="text-faint" />
+					{orb.diskBytes === undefined ? "—" : formatBytes(orb.diskBytes)}
+				</span>
 			</div>
 
 			{/* 快捷跳转与生命周期操作 */}
@@ -546,7 +549,7 @@ function OrbRow({
 						icon="pause"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.freeze")}
 						onClick={() => onAction(orb, "freeze")}
 					/>
@@ -556,7 +559,7 @@ function OrbRow({
 						icon="stop"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.stop")}
 						onClick={() => onAction(orb, "stop")}
 					/>
@@ -566,7 +569,7 @@ function OrbRow({
 						icon="play"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.resume")}
 						onClick={() => onAction(orb, "resume")}
 					/>
@@ -576,7 +579,7 @@ function OrbRow({
 						icon="trash"
 						box="xs"
 						size={13}
-						disabled={busy}
+						pending={busy}
 						label={t("providers.overview.orbs.delete")}
 						onClick={() => onAction(orb, "delete")}
 					/>
@@ -773,11 +776,7 @@ export function ProviderCard({
 	const hostDiskPct = hasHostDisk
 		? ((hm?.diskUsedBytes ?? 0) / (hm?.diskTotalBytes ?? 1)) * 100
 		: undefined;
-	const diskPrimary = hasOrbDisk
-		? formatBytes(orbOwnDiskBytes)
-		: snapshots.totalBytes > 0
-			? formatBytes(snapshots.totalBytes)
-			: "—";
+	const diskPrimary = hasOrbDisk ? formatBytes(orbOwnDiskBytes) : "—"; // 量不出来就说没有，不拿快照的大小顶替
 	const diskVolumeBar: VolumeUsageBarProps | undefined =
 		hostDiskPct !== undefined && hm
 			? {

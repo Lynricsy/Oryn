@@ -5,6 +5,7 @@
  * 另记哪些线程的输入区正挂着：异步命令应答落地时据此判断用户是否还在这个线程（重新挂载不算离开）。
  */
 
+import { type RefObject, useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import type { AttachmentItem } from "../components/composer/attachments";
@@ -64,9 +65,55 @@ export interface ComposerInsert {
 	text: string;
 }
 
-export interface InFlightDraft {
+/** 发出的正文在输入框开头占几个字 `end`；等待期间主人动过那一段就是 `edited`，不再认它。 */
+export interface SentSpan {
+	end: number;
+	edited?: boolean;
+}
+
+export interface InFlightDraft extends SentSpan {
 	text: string;
+	/** 发送时输入框里的原文（`text` 还含引用等） */
+	body: string;
 	keys: readonly string[];
+}
+
+/** 正文是 `text` 时，已发的那份看着还在输入区里：现在就发会把它再发一遍。 */
+export function sentStillShown(sent: InFlightDraft, text: string): boolean {
+	if (sent.body === "") return sent.text !== "" || sent.keys.length > 0;
+	return sent.end > 0 && (!sent.edited || text.startsWith(sent.body));
+}
+
+/** 正文从 `prev` 变成 `next` 时核对那一段还在不在；删光之后写的都是新的。 */
+export function followSent(sent: SentSpan, prev: string, next: string): void {
+	if (next === "") Object.assign(sent, { end: 0, edited: false });
+	else if (!next.startsWith(prev.slice(0, sent.end))) sent.edited = true;
+}
+
+/** 去掉已经发出的那一段；动过的原样返回。 */
+export function withoutSent({ end, edited }: SentSpan, text: string): string {
+	return edited || end === 0 ? text : text.slice(end).trimStart();
+}
+
+/** 只比文字认不出「全选后粘贴开头相同的内容」：改动之前看选区，碰到那一段就算动过；位置不可靠的改动一律算。 */
+export function useSentEdits(
+	ref: RefObject<HTMLTextAreaElement | null>,
+	current: () => SentSpan | null,
+): void {
+	useEffect(() => {
+		const check = (e: InputEvent) => {
+			const el = ref.current;
+			const sent = current();
+			if (!el || e.target !== el || !sent?.end) return;
+			if (
+				el.selectionStart < sent.end ||
+				/^history|Drag|Drop|Replacement/.test(e.inputType)
+			)
+				sent.edited = true;
+		};
+		document.addEventListener("beforeinput", check, true);
+		return () => document.removeEventListener("beforeinput", check, true);
+	});
 }
 
 /** 这份草稿是否就是在途的那份：正文相同，附件是在途那批的子集（附件列表在输入区内，重新挂载后会清空）。 */
@@ -124,8 +171,14 @@ function isEmptyDraft(d: ComposerDraft): boolean {
 export function patchComposerDraft(
 	threadId: string,
 	patch: Partial<ComposerDraft>,
+	rewrite = false,
 ): void {
-	const next = { ...getComposerDraft(threadId), ...patch };
+	const prev = getComposerDraft(threadId);
+	if (prev.inFlight && patch.text !== undefined) {
+		if (rewrite) prev.inFlight.edited = true;
+		followSent(prev.inFlight, prev.text, patch.text);
+	}
+	const next = { ...prev, ...patch };
 	// 所有字段回到初始空态时直接回收该线程槽位，避免跨线程切换长期累积空记录（WA1-10）
 	if (isEmptyDraft(next)) {
 		const cur = drafts.getState();

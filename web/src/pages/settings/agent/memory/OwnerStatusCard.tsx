@@ -56,7 +56,7 @@ export function OwnerStatusCard(): ReactNode {
 						box="sm"
 						size={14}
 						label={t("memoryPage.status.recheck")}
-						disabled={q.isFetching}
+						busy={q.isFetching}
 						onClick={() => void q.refetch()}
 					/>
 				</span>
@@ -77,7 +77,7 @@ export function OwnerStatusCard(): ReactNode {
 /** 行尾的数值：次要灰、等宽数字。 */
 function Value({ children }: { children: ReactNode }): ReactNode {
 	return (
-		<span className="text-[12.5px] text-muted tabular-nums">{children}</span>
+		<span className="text-xs/normal text-muted tabular-nums">{children}</span>
 	);
 }
 

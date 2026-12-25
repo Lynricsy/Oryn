@@ -69,7 +69,7 @@ export function OwnerBriefDialog({
 								spellCheck={false}
 								className="min-w-0 flex-1 basis-56 font-mono"
 							/>
-							<Button type="submit" icon="refresh" disabled={q.isFetching}>
+							<Button type="submit" icon="refresh" busy={q.isFetching}>
 								{t("memoryPage.owner.brief.generate")}
 							</Button>
 						</div>

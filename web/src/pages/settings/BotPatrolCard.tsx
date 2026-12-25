@@ -92,7 +92,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 											<Button
 												size="sm"
 												variant="ghost"
-												disabled={put.isPending}
+												pending={put.isPending}
 												onClick={() => put.mutate(null)}
 											>
 												{t("proactive.patrol.reset")}
@@ -151,7 +151,8 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 									<Button
 										size="sm"
 										icon="eye"
-										disabled={!p.on || run.isPending}
+										pending={run.isPending}
+										disabled={!p.on}
 										onClick={() => run.mutate()}
 									>
 										{t("proactive.patrol.runNow")}
@@ -215,7 +216,7 @@ function SuggestLimitRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={pending}
+							pending={pending}
 							onClick={() => onSubmit(null)}
 						>
 							{t("proactive.patrol.suggestDailyReset")}
@@ -256,7 +257,7 @@ function RecentSuggestions({
 			data-testid="bot-patrol-recent"
 			className="flex flex-col gap-1.5 pt-1"
 		>
-			<h4 className="m-0 px-1.5 font-semibold text-[12.5px] text-muted">
+			<h4 className="m-0 px-1.5 font-semibold text-xs text-muted">
 				{t("proactive.patrol.recent")}
 			</h4>
 			{items.length === 0 ? (

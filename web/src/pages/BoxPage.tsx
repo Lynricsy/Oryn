@@ -442,20 +442,16 @@ function BoxHeaderActions({
 	];
 	return (
 		<>
-			{/* 禁用的按钮不接指针事件：说明写在外层，悬停照样能看到 */}
-			<span title={stopped ? t("boxes.apps.startFirst") : undefined}>
-				<Button
-					variant="primary"
-					icon="plus"
-					aria-label={t("boxes.apps.machineThread")}
-					title={t("boxes.apps.machineThread")}
-					disabled={stopped}
-					className="w-8 rounded-full! px-0"
-					onClick={() =>
-						void startThread(box, undefined, t, () => navigate("/"))
-					}
-				/>
-			</span>
+			<Button
+				variant="primary"
+				icon="plus"
+				aria-label={t("boxes.apps.machineThread")}
+				title={t("boxes.apps.machineThread")}
+				disabled={stopped}
+				disabledReason={t("boxes.apps.startFirst")}
+				className="w-8 rounded-full! px-0"
+				onClick={() => void startThread(box, undefined, t, () => navigate("/"))}
+			/>
 			<Menu
 				items={items}
 				trigger={(p) => (

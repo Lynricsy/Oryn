@@ -1,7 +1,7 @@
 /**
  * 整轮折叠行（T01）：回合头下一行「已工作 6 分钟 · 18 步 · 编辑了 4 个文件」，点按展开 / 收起整轮过程。
  * 读数来自 `tool-render/facts.ts`：步数是工具调用次数，改动文件不止一个时才写文件数；失败、中断、待确认、
- * 后台任务在跑的标记总在行上（收起时也看得到）。进行中的回合时长每秒走动。
+ * 后台任务在跑、顾问阻断的标记总在行上（收起时也看得到）。进行中的回合时长每秒走动。
  *
  * 插槽（U4 本轮改动回看等）：在 `TurnFoldSlotContext` 里给一个渲染函数，折叠行在读数之后、展开按钮之外调用它，
  * 传入这一轮的折叠方案、逐次调用的事实与汇总。插槽内容不在按钮里，可以放可交互的芯片。
@@ -26,12 +26,14 @@ import {
 	type ToolFactsSummary,
 	toolFacts,
 } from "../../tool-render/facts";
-import { useLiveNow } from "../../tool-render/parts";
+import { PictureStrip, useLiveNow } from "../../tool-render/parts";
+import { resultImagesOf } from "../../tool-render/util";
 import { useThreadJobs } from "../thread/jobs-hooks";
 import { Badge } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { useTranscriptContext } from "./context";
 import { toolResultLike } from "./MessageView";
+import { isMediaWork } from "./media-work";
 import type { TurnFold } from "./turn-fold";
 
 /** 插槽拿到的这一轮数据。 */
@@ -193,9 +195,21 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 		parts.push(
 			t("transcript.turnFold.editedFiles", { count: summary.files.length }),
 		);
+	// 回合结束后，收进过程的截图、读到的图在折叠行下排一行小图；成果卡片自己留在对话里，不重复
+	const images = useMemo(
+		() =>
+			fold.live
+				? []
+				: inputs.flatMap((c) =>
+						isMediaWork(c.name, c.args, c.result)
+							? []
+							: resultImagesOf(c.result),
+					),
+		[fold.live, inputs],
+	);
 	const text = parts.join(" · ");
 	const extra = slot?.({ fold, facts, summary });
-	return (
+	const line = (
 		<div
 			className="flex min-w-0 items-center gap-1.5"
 			data-turn-fold={fold.live ? "live" : "done"}
@@ -230,6 +244,11 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 							})}
 						</Badge>
 					)}
+					{fold.blockers > 0 && (
+						<Badge tone="err" icon="octagonAlert">
+							{t("transcript.turnFold.blockers", { count: fold.blockers })}
+						</Badge>
+					)}
 					{awaiting && (
 						<Badge tone="accent" icon="bell">
 							{t("transcript.turnFold.awaiting")}
@@ -252,5 +271,14 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 			</button>
 			{extra}
 		</div>
+	);
+	if (images.length === 0) return line;
+	return (
+		<>
+			{line}
+			<div className="mt-1 mb-1.5" data-testid="fold-images">
+				<PictureStrip images={images} thumbs />
+			</div>
+		</>
 	);
 }

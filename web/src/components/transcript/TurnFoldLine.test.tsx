@@ -78,6 +78,8 @@ function turn(files: string[]) {
 function mount(
 	files: string[],
 	slot?: (p: { summary: { steps: number } }) => ReactNode,
+	/** 插在过程与答复之间的行。 */
+	between: TranscriptItem[] = [],
 ) {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(4000);
 	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
@@ -90,6 +92,7 @@ function mount(
 	client.setQueryData(qk.userIdentity, {});
 	client.setQueryData(qk.gitIdentity, {});
 	const { items, toolResults } = turn(files);
+	items.splice(2, 0, ...between);
 	const ctx: TranscriptContextValue = {
 		threadId: `T-fold-${files.length}`,
 		toolResults,
@@ -132,6 +135,25 @@ describe("整轮折叠行", () => {
 		expect(
 			container.querySelector('[data-tool-call-id="c-bash"]'),
 		).not.toBeNull();
+	});
+
+	it("顾问阻断收起后折叠行上留标记，点开能看到原文", () => {
+		mount(["a.ts"], undefined, [
+			{
+				kind: "custom_message",
+				key: "e2.5",
+				seq: 2.5,
+				entry: {
+					type: "custom_message",
+					customType: "advisor",
+					details: { notes: [{ note: "先暂停计费", severity: "blocker" }] },
+				},
+			},
+		]);
+		expect(foldButton().textContent).toContain("顾问阻断 1 条");
+		expect(screen.queryByText("先暂停计费")).toBeNull();
+		fireEvent.click(foldButton());
+		expect(screen.getByText("先暂停计费")).toBeInTheDocument();
 	});
 
 	it("只改了一个文件时不写文件数", () => {

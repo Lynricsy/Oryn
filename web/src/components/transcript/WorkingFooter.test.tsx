@@ -1,13 +1,16 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../../api/client";
 import "../../i18n";
-import { getThreadStore } from "../../state/stores";
+import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { WaitingBar } from "../composer/WaitingBar";
 import { WorkingFooter } from "./WorkingFooter";
 
 const TID = "T-footer";
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	resetThreadStores();
+});
 
 function show(error?: Thread["error"], state: Thread["state"] = "error") {
 	act(() =>
@@ -30,6 +33,118 @@ function show(error?: Thread["error"], state: Thread["state"] = "error") {
 		</>,
 	);
 }
+
+describe("等模型回应", () => {
+	const ID = "T-silent";
+	const NOW = 1_800_000_000_000;
+	const entry = (
+		role: string,
+		ts: number,
+		entryId = `e-${role}`,
+		parentId?: string,
+	) => ({
+		seq: 1,
+		file: "s.jsonl",
+		entryId,
+		parentId,
+		type: "message",
+		ts,
+		payload: { type: "message", message: { role, content: "x" } },
+	});
+	const patch = (p: object) =>
+		act(() => getThreadStore(ID).setState(p as never));
+	const hint = () => screen.queryByText(/还没有回应/);
+
+	it("30 秒没有动静才说明已经等了多久；有工具在跑、开始输出后不提", () => {
+		vi.useFakeTimers({ now: NOW });
+		try {
+			patch({
+				running: true,
+				agentStatus: "ready",
+				thread: { id: ID, state: "working" },
+				entries: [entry("user", NOW - 10_000)],
+				leafEntryId: "e-user",
+			});
+			render(<WorkingFooter threadId={ID} />);
+			expect(hint()).toBeNull();
+			act(() => void vi.advanceTimersByTime(35_000));
+			expect(hint()).toHaveTextContent("45s");
+
+			patch({
+				liveToolOrder: ["c1"],
+				liveTools: { c1: { toolCallId: "c1", ended: false } },
+			});
+			expect(hint()).toBeNull();
+			// 后台任务的进度没有结束标记，也不在次序表里：不算在跑的工具
+			patch({
+				liveTools: {
+					c1: { toolCallId: "c1", ended: true },
+					bg: { toolCallId: "bg", ended: false },
+				},
+			});
+			expect(hint()).not.toBeNull();
+
+			patch({
+				liveMessage: {
+					role: "assistant",
+					ended: false,
+					message: { role: "assistant", content: [] },
+				},
+			});
+			expect(hint()).not.toBeNull();
+			patch({
+				liveMessage: {
+					role: "assistant",
+					ended: false,
+					message: {
+						role: "assistant",
+						content: [{ type: "thinking", thinking: "嗯" }],
+					},
+				},
+			});
+			expect(hint()).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("只看主对话：子 agent 的条目不算；刚压缩完从压缩算起", () => {
+		vi.useFakeTimers({ now: NOW });
+		try {
+			const base = [
+				entry("user", NOW - 60_000),
+				entry("assistant", NOW - 1000, "sub"),
+			];
+			patch({
+				running: true,
+				agentStatus: "ready",
+				thread: { id: ID, state: "working" },
+				entries: base,
+				leafEntryId: "e-user",
+			});
+			render(<WorkingFooter threadId={ID} />);
+			expect(hint()).toHaveTextContent("1m");
+			patch({
+				entries: [
+					...base,
+					{
+						seq: 3,
+						file: "s.jsonl",
+						entryId: "cp",
+						parentId: "e-user",
+						type: "compaction",
+						ts: NOW - 2000,
+						payload: { type: "compaction" },
+					},
+				],
+				leafEntryId: "cp",
+			});
+			expect(hint()).toBeNull();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
 
 describe("agent 退出之后", () => {
 	it("没能启动、不会自动重启：不说等待重启，消息写明点「重试」后继续发送", async () => {

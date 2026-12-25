@@ -157,18 +157,14 @@ function UpdateRow({
 			<Button
 				size="sm"
 				variant="primary"
-				disabled={busy}
+				busy={busy}
 				onClick={() => void act(() => desktop.installUpdate())}
 			>
-				{busy ? (
-					<Spinner size={12} />
-				) : (
-					t("desktop.restartToUpdate", { version: version ?? "" })
-				)}
+				{t("desktop.restartToUpdate", { version: version ?? "" })}
 			</Button>
 		) : state === "available" || state === "downloading" ? undefined : (
-			<Button size="sm" disabled={busy} onClick={() => void check()}>
-				{busy ? <Spinner size={12} /> : t("desktop.checkUpdate")}
+			<Button size="sm" busy={busy} onClick={() => void check()}>
+				{t("desktop.checkUpdate")}
 			</Button>
 		);
 
@@ -235,7 +231,8 @@ function ShortcutDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={spec.busy || draft.trim() === spec.value}
+						busy={spec.busy}
+						disabled={draft.trim() === spec.value}
 					>
 						{t("common.save")}
 					</Button>
@@ -275,7 +272,7 @@ function ShortcutRow({ spec }: { spec: ShortcutSpec }) {
 					{spec.value ? (
 						<Kbd>{spec.value}</Kbd>
 					) : (
-						<span className="text-[12.5px] text-muted">
+						<span className="text-xs/normal text-muted">
 							{t("desktop.shortcutOff")}
 						</span>
 					)}
@@ -293,7 +290,7 @@ function ShortcutRow({ spec }: { spec: ShortcutSpec }) {
 			}
 		>
 			{spec.error && (
-				<p role="alert" className="text-[12.5px] text-err">
+				<p role="alert" className="text-xs/normal text-err">
 					{t("desktop.shortcutError", { error: spec.error })}
 				</p>
 			)}
@@ -502,7 +499,7 @@ export default function DesktopSettings(): ReactNode {
 						title={t("desktop.tokenStore")}
 						meta={t("desktop.tokenStoreHint")}
 						trailing={
-							<span className="text-[12.5px] text-muted">
+							<span className="text-xs/normal text-muted">
 								{t(`desktop.tokenStoreKind.${info.tokenStore}`)}
 							</span>
 						}

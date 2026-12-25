@@ -839,6 +839,10 @@
 		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
 	},
 	"composer": {
+		"prevSending": "Your previous message is still being confirmed. You can send this one once that finishes.",
+		"prevSendingStop": "Your previous message is still being confirmed, so this one was not sent. To interrupt, use the stop button.",
+		"prevOffline": "The connection dropped. Your previous message will be confirmed once it is back; send this one after that.",
+		"sentStillHere": "Your last message was already sent. If any of it is still in the input, delete that part before you send again.",
 		"recall": {
 			"main": "the agent",
 			"subagent": "subagent {{id}}",
@@ -893,17 +897,19 @@
 			"notKept": "This draft hasn’t reached the server and couldn’t be kept on this device. Keep the page open; it saves automatically once reconnected",
 			"returnedTitle": "Message that was not delivered",
 			"returnedHint": "The agent session it was sent to has ended, so it wasn't sent again. You decide what to do with it",
-			"returnedHintSubagent": "The session of subagent {{id}} it was sent to has ended, so it wasn't sent again. You decide who gets it",
+			"returnedHintSubagent": "This was meant for subagent {{id}}. It wasn't confirmed as delivered and wasn't sent again. Sending it from here gives it to the main agent; to reach the subagent, copy it and send it from the subagent's page",
 			"unsentTitle": "Message not delivered",
 			"unsentTitleUnknown": "Message that may not have been delivered",
-			"unsentUnknown": "The agent process that took it exited and it isn't in the conversation. It wasn't sent again, so it can't run twice. Check the conversation before you resend it",
+			"unsentUnknown": "The agent may have received it, but it isn't in the conversation. It wasn't sent again, so it can't run twice. Check the conversation before you resend it",
 			"unsentFailed": "The agent didn't accept it",
 			"unsentArchived": "The thread was archived, so it wasn't sent",
 			"unsentForbidden": "Its sender can no longer reach this thread, so it wasn't sent",
 			"unsentStopped": "This thread or its machine was stopped before it went out",
 			"unsentExpired": "It had waited too long by the time Oryn restarted, so it did not run on its own. Send it again if you still want it",
 			"unsentNoOrb": "This thread's machine was deleted",
-			"unsentAuto": "You didn't write this one; it was sent automatically. ",
+			"unsentUnsure": "It wasn't confirmed as delivered before the restart, so it wasn't sent. You may have sent it again already; check the conversation first",
+			"unsentAborting": "It was meant to stop the turn running then and be sent after it. After the restart neither happened: nothing was stopped and it wasn't sent",
+			"unsentAuto": "{{why}}. You didn't write this one; it was sent automatically. If you copy it and send it, it counts as your instruction",
 			"conflictTitle": "Another device has a different draft",
 			"conflictTitleSelf": "This device has a draft that couldn't sync",
 			"conflictHint": "Both sides changed the draft. Choose where this one goes — nothing is merged automatically",
@@ -1089,7 +1095,21 @@
 		"cancelled": "cancelled",
 		"compaction": "Context compacted",
 		"error": "Error: {{message}}",
+		"modelError": {
+			"rateLimit": "the model is rate limited",
+			"auth": "invalid key or no permission",
+			"network": "the connection to the model dropped",
+			"server": "the model service failed",
+			"other": "the model request failed",
+			"attempts_one": " ({{count}} failure in a row)",
+			"attempts_other": " ({{count}} failures in a row)",
+			"recovered_one": "Recovered automatically: {{reason}} ({{count}} time)",
+			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
+		},
 		"excluded": "excluded from context",
+		"ranCommand": "Command run by hand",
+		"ranPython": "Python run by hand",
+		"outputTruncated": "Output truncated",
 		"movedCwd": "cwd reset",
 		"movedCwdHint": "Command changed working directory; the next command starts in the original directory",
 		"errexitHint": "Command ended with set -e enabled; the next command starts with it off",
@@ -1099,6 +1119,12 @@
 		"ircFrom": "From {{from}}",
 		"jumpToEnd": "Jump to latest",
 		"loadEarlier": "Load earlier messages",
+		"loadingEarlier": "Loading earlier messages…",
+		"loadEarlierFailed": "Couldn't load earlier messages. Retry",
+		"fileMention": {
+			"tooLarge": "Too large; its contents weren't sent to the agent",
+			"binary": "Binary file; its contents weren't sent to the agent"
+		},
 		"quoteReply": "Quote reply",
 		"quoteDismiss": "Dismiss quote reply",
 		"label": "Label",
@@ -1176,6 +1202,8 @@
 			"failed_other": "{{count}} failed",
 			"interrupted_one": "{{count}} interrupted",
 			"interrupted_other": "{{count}} interrupted",
+			"blockers_one": "{{count}} advisor blocker",
+			"blockers_other": "{{count}} advisor blockers",
 			"awaiting": "Needs you",
 			"background_one": "{{count}} running in background",
 			"background_other": "{{count}} running in background",
@@ -1276,6 +1304,7 @@
 		"snooze": "Snooze",
 		"snoozeClear": "Unsnooze",
 		"startingAgent": "Starting the agent…",
+		"modelSilent": "Waited {{elapsed}} for the model, no reply yet. Keep waiting, or stop and switch models",
 		"snoozeFor": {
 			"1h": "1 hour",
 			"3h": "3 hours",
@@ -1499,6 +1528,9 @@
 		"vibe": "Vibe"
 	},
 	"queue": {
+		"reorder": "Reorder",
+		"moveUp": "Move up",
+		"moveDown": "Move down",
 		"lost": "The queued message you were editing was already sent, removed or changed elsewhere. Your edit was not saved to it.",
 		"lostToComposer": "Put in the message box",
 		"lostDiscard": "Discard",
@@ -1971,6 +2003,10 @@
 			"tmp": "/tmp",
 			"disk": "disk"
 		}
+	},
+	"orbAwake": {
+		"terminal": "A program is still running in a terminal ({{names}}), so this environment won't sleep on its own. Stop it in the terminal when you no longer need it.",
+		"short": "kept awake by {{names}} in a terminal"
 	},
 	"report": {
 		"get_context_report": "Context report",
@@ -2642,9 +2678,9 @@
 		"use_oryn_fork": "Use Oryn's fork instead",
 		"queue_full": "The orb isn't ready and the queue is full — try again shortly",
 		"draft_already_sent": "This draft was already sent from another device, so it wasn't sent again",
-		"draft_send_unconfirmed": "Oryn can't tell whether this message reached the agent. It's back in the input box — check the conversation before sending it again",
+		"draft_send_unconfirmed": "This message may have been received but not shown yet. Check above the input box, the conversation and the results first; resending now may run it twice. Its text is back in the input box",
 		"send_not_received": "This message was not delivered. Its text is still here; you can send it again",
-		"send_unconfirmed": "Oryn can't tell whether this message was delivered, and it wasn't sent again. Its text is still here; check the conversation before resending",
+		"send_unconfirmed": "This message may have been received but not shown yet. Check above the input box, the conversation and the results first; resending now may run it twice. It wasn't resent automatically; its text is still here",
 		"answer_undelivered": "the thread's environment can't be reached right now",
 		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
@@ -2669,6 +2705,7 @@
 		"proxy_limit": "You’ve reached the limit of 50 egress proxies. Delete one you no longer use first.",
 		"proxy_in_use": "This egress proxy is still in use and can’t be deleted.",
 		"orbd_outdated": "This orb runs an older image that lacks this feature. Start a new thread to get an orb with the current image.",
+		"offline_incomplete": "The environment is stopped and has too many files to read them all, so this one wasn't reached. That doesn't mean it is gone: wake the environment to see every file.",
 		"schedule_busy": "The previous run hasn't finished yet; try again later",
 		"thread_archived": "Archived threads can't have a schedule",
 		"space_thread": "This is a Space's chat; it's removed when the Space is deleted",
@@ -2696,7 +2733,6 @@
 		"app_limit": "This box already runs 16 apps. Undeploy one first.",
 		"deploy_in_progress": "A deploy is in progress. Wait for it to finish, or cancel it first.",
 		"box_changes": "The box has uncommitted changes in this app. Commit and push them from a thread on the box, or redeploy with --discard-box-changes.",
-		"release_too_large": "The release is larger than 512 MiB. Ship build output with source: false and artifacts instead.",
 		"app_unavailable": "This app isn't available right now. Try again in a few seconds.",
 		"reauth_required": "Verify it's you first. The check lasts 5 minutes.",
 		"last_passkey": "This is your last passkey, so it can't be deleted.",
@@ -3103,6 +3139,7 @@
 			"meta_other": "{{count}} backups · {{reclaimable}} environments waiting to be released",
 			"used": "{{used}} / {{limit}}",
 			"unlimited": "no limit",
+			"notReleased": "Not released that time: {{reason}}",
 			"failure": "Recent failure: {{reason}}"
 		},
 		"on": "on",
@@ -3202,7 +3239,7 @@
 				"limitMaxMem": "Cap {{mem}}",
 				"limitMaxVms": "VM slots {{used}} / {{max}}",
 				"orbDisk": "Orb writable disk",
-				"orbDiskPending": "Update provider to report",
+				"orbDiskPending": "Not measured yet",
 				"diskAvailable": "Available",
 				"hostDiskPending": "Host disk pending",
 				"hostVolLegend": "Host vol {{used}} / {{total}}",
@@ -3249,8 +3286,7 @@
 				"delete": "Delete Orb",
 				"deleteConfirm": "Delete Orb {{id}}? Unsaved container state will be removed.",
 				"noSample": "No recent sample",
-				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)",
-				"fsUsed": "Filesystem used (statfs)"
+				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)"
 			}
 		}
 	},
@@ -3502,6 +3538,8 @@
 			"holdSecrets": "Memory is paused",
 			"holdSecretsHint": "The secret store can't be read, so content can't be checked for secrets. Nothing is sent out, stored or recalled until it can. Unfinished tasks are kept and resume within about 15 minutes of recovery. The orynd log has the reason: usually a secret that can't be decrypted and needs to be re-entered or deleted.",
 			"pendingTasks": "Queued background tasks",
+			"heldBatches": "Batch writes held since the upgrade",
+			"heldBatchesHint": "Each task holds several documents. This version neither sends nor deletes them; a later version will resubmit them.",
 			"pendingTasksHeld": "Paused, nothing is sent; secrets are masked before they resume.",
 			"failedTasks": "Abandoned background tasks",
 			"failedTasksHint": "Stopped after repeated errors: not retried automatically and not deleted. The deploy docs explain how to retry them.",
@@ -3577,7 +3615,7 @@
 		"projects": {
 			"title": "Projects",
 			"empty": "No projects yet",
-			"hint": "Turning a project off disables memory for its newly started agents; other projects are unaffected. What it already stored is still processed in the background; to stop everything, use the master switch.",
+			"hint": "Turning a project off stops it from writing or recalling memory, and nothing it already stored is sent out; queued tasks are kept. Other projects are unaffected. A request already on its way can't be recalled, and running agents drop memory after a restart. When you turn it back on, work resumes within about 15 minutes, and a thread used while it was off is stored in full, including that period, once it gets a new message.",
 			"followsGlobal": "Follows master switch",
 			"toggle": "Memory for {{name}}"
 		},
@@ -3660,7 +3698,7 @@
 			"noHits": "Nothing relevant was recalled.",
 			"global": "Global",
 			"forgotten": "Deleted {{n}} documents.",
-			"forgetPending": "{{n}} more failed and were queued for retry.",
+			"forgetPending": "{{n}} more are still being deleted and will be retried; this thread is no longer recorded.",
 			"empty": "This project has no memories yet.",
 			"pageEmpty": "Nothing more on this page.",
 			"range": "{{from}}–{{to}}",
@@ -3668,8 +3706,11 @@
 			"next": "Next",
 			"thread": "Source thread",
 			"updated": "updated {{when}}",
-			"forget": "Forget thread",
-			"forgetConfirm": "Delete all of this thread's memories",
+			"forget": "Forget in memory",
+			"forgetConfirm": "Forget and stop recording",
+			"forgetTitle": "Forget this thread in memory?",
+			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Global assistant → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
+			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Global assistant → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
 		},
 		"global": {
@@ -3942,12 +3983,12 @@
 			},
 			"sources": {
 				"title": "Sources",
-				"hint": "Assistant conversations and work threads that were written (or failed and are waiting to retry), most recent first. Forgetting a source deletes every document it wrote; new content will be written again unless it's excluded.",
+				"hint": "Assistant conversations and work threads that were written (or failed and are waiting to retry), most recent first. Forgetting a source deletes every document it wrote. New content in an assistant conversation will be written again unless it's excluded; a work thread and its forks are excluded from assistant memory, while project memory is unaffected.",
 				"forgotten": "Deleted {{n}} documents.",
 				"empty": "Nothing has been written yet.",
 				"forgetTitle": "Forget source",
 				"forgetConfirm": "Forget",
-				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed.",
+				"forgetBody": "Delete all {{n}} chunks that “{{name}}” wrote to assistant memory. Affected topics aren't injected until they've been refreshed. A work thread and its forks stay out of assistant memory from now on; project memory is unaffected.",
 				"missing": "Thread deleted",
 				"kind": {
 					"conv": "Assistant conversation",
@@ -3962,16 +4003,19 @@
 			},
 			"exclusions": {
 				"title": "Exclusions",
-				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu.",
+				"hint": "These conversations and projects stay out of assistant memory; whatever they already wrote is forgotten when excluded. Toggle a single assistant conversation from its menu. Threads forgotten in memory are listed too, marked “Forgotten in memory”, and stay out of both memories; removing one restores both and writes its whole earlier conversation again (a running agent starts writing after a restart). If the same thread is also excluded from assistant memory on its own, that is listed and removed separately. This applies to that thread only: remove its forks separately.",
 				"empty": "No exclusions.",
 				"project": "Project to exclude",
 				"pickProject": "Pick a project…",
 				"excludeProject": "Exclude project",
 				"kind": {
-					"thread": "Conversation",
+					"thread": "Not in assistant memory",
+					"forgotten": "Forgotten in memory",
 					"project": "Project"
 				},
-				"remove": "Remove exclusion"
+				"remove": "Remove exclusion",
+				"restoreTitle": "Restore this forgotten thread?",
+				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately."
 			},
 			"explicit": {
 				"title": "Explicit memories",
@@ -4849,6 +4893,17 @@
 				"unknown": "can't be saved"
 			}
 		},
+		"failureFix": {
+			"quota_exceeded": "Raise the total backup limit above, or leave it. It retries automatically once there is room",
+			"disk_full": "Free up space on Oryn's data disk. It retries automatically",
+			"host_disk_full": "Free up disk space on the machine: either the one running the environment or the one running the check sandbox. It retries automatically",
+			"host_inodes_full": "Too many small files on the machine: either the one running the environment or the one running the check sandbox. It retries automatically after cleanup",
+			"no_sandbox": "Backups are checked in a sandbox first. Check that sandboxes are on, an online provider supports them, and the limit isn't reached",
+			"incomplete": "Open the thread and check the info panel for the files involved",
+			"image_outdated": "Update the environment image on the provider that runs the check sandbox. It retries automatically",
+			"orbd_outdated": "The environment is too old to save completely. Nothing was removed. It retries automatically",
+			"unknown": "The environment was not removed. It retries automatically"
+		},
 		"failure": {
 			"quota_exceeded": "backups reached their total limit; the orb was kept",
 			"disk_full": "not enough free space on the data disk; the orb was kept",
@@ -4872,6 +4927,11 @@
 	"image": {
 		"viewer": "Image",
 		"unsupported": "Unsupported image type: {{type}}",
+		"loading": "Loading image",
+		"failed": "The image didn't load",
+		"failedNamed": "The image didn't load: {{name}}",
+		"retry": "Retry",
+		"openOriginal": "Open original",
 		"open": "Open image {{n}}",
 		"alt": "Image {{n}}",
 		"lightbox": {
@@ -7621,6 +7681,8 @@
 			"warnPct": "Warning line",
 			"warnHint": "Warn once spending reaches this share of a limit; 0 = alert only when exceeded.",
 			"warnPctField": "Warning line (%)",
+			"warnInvalid": "Enter a whole number from 0 to 99.",
+			"timezoneInvalid": "Unknown time zone. Use a name like Asia/Shanghai.",
 			"warnZero": "0–99; 0 = alert only when exceeded",
 			"timezone": "Time zone",
 			"timezoneHint": "Days and months are split in this time zone.",
@@ -8481,6 +8543,7 @@
 				"note": {
 					"updateProject": "Changing GitHub gates, the credential boundary for untrusted threads, or auto-resume after crashes needs your confirmation.",
 					"deleteProject": "If the project has an Oryn-hosted repository, that repository is the only copy and is deleted permanently.",
+					"deleteOwnerMemoryExclusion": "forgotten=true undoes “forget in memory”: the whole earlier conversation is written to memory again and sent to the model providers used for memory. forgotten=false only restores assistant memory.",
 					"swapOrb": "Once their current turns end, every thread on this orb (archived ones included) moves to a new orb of the requested type: services restart, in-memory process state is lost and the browser reopens. The previous orb is kept for a while so the swap can be rolled back. With a different provider the orb is saved and restored: the home directory and installed system software come along, caches and running programs don't, and nothing is switched if some content can't be saved.",
 					"renewOrb": "Creates a new environment for the threads of an environment that cannot be found: the conversation is written back and the repository cloned again, but unpushed commits, uncommitted changes and other files stay behind. The old environment is kept until you delete it.",
 					"rollbackOrbSwap": "Moves the threads back to the retained previous orb: changes made on this orb's disk since the swap are lost, and this orb is deleted afterwards. Refused if a thread has had a new turn on this orb.",
@@ -8892,6 +8955,7 @@
 		"discardBody": "Your changes haven't been saved. They will be lost if you discard them.",
 		"discard": "Discard changes",
 		"name": "Name",
+		"icon": "Space icon",
 		"nameHint": "For example “Ship 2.0”",
 		"nameTaken": "A Space with that name already exists",
 		"goal": "Goal",
@@ -9466,15 +9530,15 @@
 		"archiveHint": "Hide it from the sidebar and stop its GitHub hook, warm orbs, schedules and triggers. Threads are kept; unarchive any time.",
 		"archiveHintHosted": "Hide it from the sidebar, stop its warm orbs, schedules and triggers, and make the hosted repository read-only. Threads are kept; unarchive any time.",
 		"archiveConfirm": "Archive project {{name}}?",
-		"archiveConfirmBody": "Its GitHub hook is released, warm orbs go to zero, and schedules and triggers stop. Threads are untouched and you can still start threads in it.",
-		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched.",
+		"archiveConfirmBody": "Its GitHub hook is released, warm orbs go to zero, and schedules and triggers stop. Threads are untouched and you can still start threads in it. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
+		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
 		"unarchiveHint": "The project returns to the sidebar and its schedules and triggers take effect again.",
 		"delete": "Delete project",
 		"deleteHint": "Threads are kept but leave the project; its schedules, agent config and project memory are deleted for good.",
 		"deleteHintHosted": "Threads are kept but leave the project; the hosted repository (all branches, tags and commits), its webhook, schedules, agent config and project memory are deleted for good.",
 		"memory": {
 			"title": "Project memory",
-			"archived": "Archived projects aren't in memory's project list; unarchive to change this."
+			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch."
 		},
 		"autoResume": {
 			"title": "Auto-resume after an agent crash",

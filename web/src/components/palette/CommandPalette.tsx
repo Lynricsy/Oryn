@@ -247,7 +247,7 @@ export function CommandPalette(): ReactNode {
 				row: (ranges) => ({
 					kind: "item",
 					key: `space:${s.id}`,
-					leading: <Icon name="target" size={15} className="text-muted" />,
+					leading: <ProjectBadge name={s.name} icon={s.icon} size={16} />,
 					label: s.name,
 					labelRanges: ranges[0],
 					detail: s.goal || undefined,

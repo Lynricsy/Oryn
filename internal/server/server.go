@@ -688,6 +688,7 @@ func (s *Server) init(ctx context.Context) error {
 			slog.Warn("推送换配置申请失败", "thread", threadID, "err", err)
 		}
 	})
+	s.Threads.SetSendOutcomes(s.Notify.SendOutcomes)
 	s.Threads.SetCoordinator(s.Coord)
 	s.Threads.AddObserver(s.Notify)
 	s.Threads.AddObserver(s.Schedules)

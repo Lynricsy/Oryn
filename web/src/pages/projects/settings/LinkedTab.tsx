@@ -156,7 +156,7 @@ function LinkRow({
 					box="sm"
 					size={14}
 					label={t("projectLinks.deleteLabel", { name: l.linkedProjectName })}
-					disabled={del.isPending}
+					pending={del.isPending}
 					onClick={() => void remove()}
 				/>
 			</div>
@@ -169,7 +169,7 @@ function LinkRow({
 					aria-label={t("projectLinks.mountNameFor", {
 						name: l.linkedProjectName,
 					})}
-					className="w-44! font-mono"
+					className="w-44 font-mono"
 					maxLength={40}
 					autoComplete="off"
 					spellCheck={false}
@@ -273,7 +273,8 @@ function AddDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={put.isPending || !chosen || !nameOk}
+						busy={put.isPending}
+						disabled={!chosen || !nameOk}
 					>
 						{t("projectLinks.add")}
 					</Button>
@@ -399,7 +400,7 @@ export function LinkedTab({ project }: { project: Project }): ReactNode {
 						size="sm"
 						icon="plus"
 						disabled={!links || full}
-						title={full ? t("projectLinks.limit") : undefined}
+						disabledReason={full ? t("projectLinks.limit") : undefined}
 						onClick={() => setAdding(true)}
 					>
 						{t("projectLinks.add")}

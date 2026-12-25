@@ -38,7 +38,7 @@ export function OwnerTopicsCard(): ReactNode {
 				<Button
 					size="sm"
 					icon="sparkle"
-					disabled={curate.isPending}
+					pending={curate.isPending}
 					onClick={() => curate.mutate()}
 				>
 					{t("memoryPage.owner.topics.curate")}
@@ -99,7 +99,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 					<Badge tone="warn">{t("memoryPage.owner.topics.newerThanPin")}</Badge>
 				)}
 			</div>
-			<p className="break-words text-[12.5px] text-muted">
+			<p className="break-words text-xs/normal text-muted">
 				{t("memoryPage.owner.topics.scope", { scope: tp.scope })}
 			</p>
 			<ItemMeta
@@ -135,7 +135,7 @@ function TopicRow({ topic: tp }: { topic: OwnerMemoryTopic }): ReactNode {
 							size="sm"
 							variant="ghost"
 							icon="refresh"
-							disabled={refresh.isPending}
+							pending={refresh.isPending}
 							onClick={() => refresh.mutate(tp.id)}
 						>
 							{t("memoryPage.owner.topics.refresh")}
@@ -182,7 +182,7 @@ function Curation({
 	return (
 		<div
 			role={c.error ? "alert" : undefined}
-			className="flex flex-col gap-0.5 px-1.5 text-[12.5px] text-muted"
+			className="flex flex-col gap-0.5 px-1.5 text-xs/normal text-muted"
 		>
 			<p className={`font-[550] ${c.error ? "text-err" : "text-fg"}`}>
 				{t("memoryPage.owner.topics.lastCuration", {

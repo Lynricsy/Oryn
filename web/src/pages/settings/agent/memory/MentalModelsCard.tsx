@@ -80,7 +80,7 @@ function ModelRow({ model: m }: { model: MemoryMentalModel }): ReactNode {
 				</code>
 			</div>
 			{m.sourceQuery && (
-				<p className="break-words text-[12.5px] text-muted">
+				<p className="break-words text-xs text-muted">
 					{t("memoryPage.mental.source", { query: m.sourceQuery })}
 				</p>
 			)}
@@ -97,7 +97,7 @@ function ModelRow({ model: m }: { model: MemoryMentalModel }): ReactNode {
 						size="sm"
 						variant="ghost"
 						icon="refresh"
-						disabled={refresh.isPending}
+						pending={refresh.isPending}
 						onClick={() => refresh.mutate(m.id)}
 					>
 						{t("memoryPage.mental.refresh")}

@@ -309,7 +309,7 @@ describe("ProfileMenu", () => {
 		// 本 orb 正持有它：删除禁用
 		expect(
 			within(dialog).getByRole("button", { name: i18n.t("common.delete") }),
-		).toBeDisabled();
+		).toHaveAttribute("aria-disabled", "true");
 		fireEvent.click(
 			within(dialog).getByRole("switch", {
 				name: i18n.t("browserProfiles.agentSelectable"),

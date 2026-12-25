@@ -159,7 +159,7 @@ function BotRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => onToggleArchive(bot, name)}
 						>
 							{t("bots.unarchive")}
@@ -171,7 +171,7 @@ function BotRow({
 								box="sm"
 								size={14}
 								label={t("bots.archiveNamed", { name })}
-								disabled={busy}
+								pending={busy}
 								onClick={() => onToggleArchive(bot, name)}
 							/>
 						)
@@ -261,8 +261,12 @@ function CreateBotDialog({ onClose }: { onClose: () => void }): ReactNode {
 					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
-					<Button variant="primary" disabled={!ready} onClick={submit}>
-						{busy && <Spinner size={12} />}
+					<Button
+						variant="primary"
+						busy={busy}
+						disabled={!ready}
+						onClick={submit}
+					>
 						{created ? t("common.save") : t("bots.create")}
 					</Button>
 				</>
@@ -502,7 +506,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 		>
 			<GroupPanel>
 				<div data-testid="bot-notes" className="flex flex-col gap-2">
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{t("mainline.notes.hint")}
 					</p>
 					{notes.isPending ? (
@@ -531,7 +535,8 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							<Button
 								size="sm"
 								variant="primary"
-								disabled={!dirty || over || put.isPending}
+								busy={put.isPending}
+								disabled={!dirty || over}
 								onClick={() =>
 									put.mutate(text, {
 										onSuccess: () =>
@@ -636,7 +641,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 				>
 					<ul
 						data-testid="bot-computer"
-						className="glass divide-y divide-border overflow-hidden rounded-[22px]"
+						className="glass-static divide-y divide-border overflow-hidden rounded-lg"
 					>
 						{COMPUTER_CHOICES.map((c) => (
 							<li key={c}>
@@ -655,7 +660,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 										<span className="font-[550] text-fg text-sm">
 											{t(`botComputer.choice.${c}`)}
 										</span>
-										<span className="text-[12.5px] text-muted leading-normal">
+										<span className="text-xs text-muted leading-normal">
 											{t(`botComputer.choiceHint.${c}`)}
 										</span>
 									</span>
@@ -789,7 +794,7 @@ function BotProfileCard({
 										}
 									/>
 									<span>{t(`botComputer.profile.mode.${m}`)}</span>
-									<span className="text-[12.5px] text-muted">
+									<span className="text-xs/normal text-muted">
 										{t(`botComputer.profile.modeHint.${m}`)}
 									</span>
 								</label>
@@ -806,7 +811,7 @@ function BotProfileCard({
 							actions={
 								<Button
 									size="sm"
-									disabled={mut.isPending}
+									pending={mut.isPending}
 									onClick={() =>
 										pick({ profileId: conflict.profileId, mode: "readonly" })
 									}
@@ -822,13 +827,13 @@ function BotProfileCard({
 					) : (
 						<ErrorText error={mut.error} />
 					)}
-					<p className="text-[12.5px] text-muted leading-normal">
+					<p className="text-xs text-muted leading-normal">
 						{t("botComputer.profile.leaseNote")}
 					</p>
 					{computer.shared && (
 						<p
 							data-testid="bot-screen-isolation"
-							className="text-[12.5px] text-muted leading-normal"
+							className="text-xs text-muted leading-normal"
 						>
 							{t("botComputer.profile.notIsolation")}
 						</p>
@@ -916,7 +921,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 								<Button
 									size="sm"
 									variant={archived ? "secondary" : "ghost"}
-									disabled={archive.pending}
+									pending={archive.pending}
 									onClick={() =>
 										void archive.toggle(bot, name).catch(() => undefined)
 									}

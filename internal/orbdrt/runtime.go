@@ -620,7 +620,8 @@ func New(cfg Config) (_ *Runtime, err error) {
 		files := map[string][]byte{
 			runnerExtensionPath(home): orbExtension, runnerLibrarySkillPath(home): runnerLibrarySkill,
 			filepath.Join(design, "SKILL.md"): runnerDesignSkill, filepath.Join(design, "NOTICE.md"): designNotice,
-			runnerViewToolsPath(home): schema.ViewTools,
+			runnerViewToolsPath(home):          schema.ViewTools,
+			runnerToolChangesOverlayPath(home): []byte(toolChangesOverlay),
 		}
 		maps.Copy(files, officeSkillFiles(runnerOfficeSkillDir(home), runnerOfficeSkill))
 		for path, data := range files {
@@ -1367,7 +1368,7 @@ func (r *Runtime) onRequest(reqCtx context.Context, c *conn, method string, para
 		if err != nil {
 			return nil, err
 		}
-		return r.fsMove(reqCtx, p.From, p.To)
+		return r.fsMove(reqCtx, p)
 	case string(apigen.MethodSwapProbe):
 		if r.runner != nil {
 			return nil, ctlErr(CodeNotSupported, "swap.probe is not available on a runner")

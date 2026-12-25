@@ -57,7 +57,7 @@ export default function AgentConfigSettings() {
 		<>
 			<AgentPageHead>{t("agentConfig.scopeConfigYml")}</AgentPageHead>
 			<Group title={t("agentConfig.title")}>
-				<div className="glass h-[70dvh] min-h-80 overflow-hidden rounded-[22px] sm:h-[32rem]">
+				<div className="glass-static h-[70dvh] min-h-80 overflow-hidden rounded-lg sm:h-[32rem]">
 					<FileBrowser sources={sources} storageKey="settings.agent-config" />
 				</div>
 				{result && (

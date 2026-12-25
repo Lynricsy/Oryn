@@ -114,10 +114,10 @@ function PaymentGroup({
 							<Button
 								size="sm"
 								variant={binary.path ? "secondary" : "primary"}
-								disabled={!status.nodeAvailable || busy}
+								busy={busy}
+								disabled={!status.nodeAvailable}
 								onClick={() => install.mutate()}
 							>
-								{busy && <Spinner size={12} />}
 								{binary.path ? t("payments.update") : t("payments.install")}
 							</Button>
 						)
@@ -161,7 +161,7 @@ function WalletResult({
 	const { t } = useTranslation();
 	const content = (
 		<div className="flex min-w-0 flex-col gap-2 break-words">
-			<Markdown text={result.text} images={false} />
+			<Markdown text={result.text} />
 			{result.images.map(({ mime, data }) => (
 				<img
 					key={data}
@@ -211,12 +211,10 @@ function AlipayWallet({ installed }: { installed: boolean }): ReactNode {
 						<Button
 							key={action}
 							size="sm"
+							busy={wallet.isPending && wallet.variables.action === action}
 							disabled={disabled}
 							onClick={() => request({ action })}
 						>
-							{wallet.isPending && wallet.variables.action === action && (
-								<Spinner size={12} />
-							)}
 							{t(`payments.alipay.${action}`)}
 						</Button>
 					))}
@@ -252,9 +250,9 @@ function AlipayWallet({ installed }: { installed: boolean }): ReactNode {
 								variant="primary"
 								type="submit"
 								form={formId}
+								busy={wallet.isPending}
 								disabled={disabled || !trimmed}
 							>
-								{wallet.isPending && <Spinner size={13} />}
 								{t("common.submit")}
 							</Button>
 						</>
@@ -329,7 +327,7 @@ function LinkAccount({ link }: { link: Schemas["PaymentsLink"] }): ReactNode {
 						{signedIn ? (
 							<Button
 								size="sm"
-								disabled={signOut.isPending}
+								pending={signOut.isPending}
 								onClick={async () => {
 									if (
 										await confirmAction({
@@ -342,16 +340,14 @@ function LinkAccount({ link }: { link: Schemas["PaymentsLink"] }): ReactNode {
 										signOut.mutate();
 								}}
 							>
-								{signOut.isPending && <Spinner size={12} />}
 								{t("payments.link.signOut")}
 							</Button>
 						) : (
 							<Button
 								size="sm"
 								variant="primary"
-								disabled={
-									!link.binary.path || cancel.isPending || begin.isPending
-								}
+								busy={cancel.isPending || begin.isPending}
+								disabled={!link.binary.path}
 								onClick={() => {
 									cancel.reset();
 									setOpen(true);

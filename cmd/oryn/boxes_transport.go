@@ -66,7 +66,6 @@ type boxPrepareResult struct {
 	App         string            `json:"app"`
 	URL         string            `json:"url"`
 	ArchivePath string            `json:"archivePath"`
-	MaxBytes    int64             `json:"maxBytes"`
 	Env         map[string]string `json:"env"`
 }
 

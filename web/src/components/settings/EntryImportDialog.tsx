@@ -216,10 +216,10 @@ export function EntryImportDialog({
 					</Button>
 					<Button
 						variant="primary"
+						busy={busy}
 						disabled={!canImport}
 						onClick={() => void submit()}
 					>
-						{busy && <Spinner size={12} />}
 						{t("agentPages.import.submit")}
 					</Button>
 				</>
@@ -234,14 +234,15 @@ export function EntryImportDialog({
 					activeClassName="border-accent bg-hover"
 				>
 					<Icon name="upload" size={20} className="text-muted" aria-hidden />
-					<p className="text-[12.5px] text-muted">
+					<p className="text-xs/normal text-muted">
 						{t("agentPages.import.dropHint")}
 					</p>
 					<div className="flex flex-wrap justify-center gap-1.5">
 						<Button
 							size="sm"
 							icon="folderOpen"
-							disabled={busy || reading}
+							pending={busy}
+							disabled={reading}
 							onClick={pickers.pickFolder}
 						>
 							{t("agentPages.import.pickFolder")}
@@ -249,7 +250,8 @@ export function EntryImportDialog({
 						<Button
 							size="sm"
 							icon="archive"
-							disabled={busy || reading}
+							pending={busy}
+							disabled={reading}
 							onClick={zip.pickZip}
 						>
 							{t("agentPages.import.pickZip")}
@@ -262,7 +264,11 @@ export function EntryImportDialog({
 				{parseError && <ErrorText error={new Error(parseError)} />}
 				{parsed && (
 					<>
-						<Field label={t("agentPages.name")} hint={nameHint}>
+						<Field
+							error={nameError}
+							label={t("agentPages.name")}
+							hint={nameHint}
+						>
 							<TextInput
 								value={name}
 								aria-invalid={nameError !== null}
@@ -272,8 +278,7 @@ export function EntryImportDialog({
 								}}
 							/>
 						</Field>
-						{nameError && <p className="-mt-2 text-err text-xs">{nameError}</p>}
-						<p className="text-[12.5px] text-muted">
+						<p className="text-xs/normal text-muted">
 							{t("agentPages.import.summary", {
 								count: parsed.files.length,
 								size: formatBytes(totalBytes(parsed.files)),
@@ -293,7 +298,7 @@ export function EntryImportDialog({
 							</Callout>
 						)}
 						{files.isPending && (
-							<p className="flex items-center gap-2 text-[12.5px] text-muted">
+							<p className="flex items-center gap-2 text-xs text-muted">
 								<Spinner size={12} />
 								{t("agentPages.import.listLoading")}
 							</p>
@@ -305,7 +310,7 @@ export function EntryImportDialog({
 									<ErrorText error={files.error} />
 									<Button
 										size="sm"
-										disabled={files.isFetching}
+										busy={files.isFetching}
 										onClick={() => void files.refetch()}
 									>
 										{t("agentPages.import.listRetry")}

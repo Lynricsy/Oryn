@@ -42,6 +42,7 @@ import {
 } from "../components/ui/primitives";
 import { confirmAction } from "../lib/confirm";
 import { intentGeneration, useIntentKey } from "../lib/intent";
+import { focusKeys } from "../lib/roving";
 import { useBreakpoint } from "../lib/viewport";
 import { useIndex } from "../state/stores";
 import { usePageChromeLeft } from "../state/ui";
@@ -86,6 +87,7 @@ function SpaceTabs({
 	return (
 		<div
 			role="tablist"
+			onKeyDown={focusKeys}
 			aria-label={t("space.tabs")}
 			data-testid="space-tabs"
 			className="flex items-center gap-1"
@@ -131,12 +133,7 @@ function SpaceHeader({
 			layout={layout}
 			title={
 				<>
-					<Icon
-						name="target"
-						size={16}
-						aria-hidden
-						className="shrink-0 text-faint"
-					/>
+					<ProjectBadge name={space.name} icon={space.icon} />
 					<h1 className="min-w-0 shrink truncate font-semibold text-sm tracking-tight">
 						{space.name}
 					</h1>

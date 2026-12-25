@@ -644,7 +644,7 @@ describe("CandidatesCard", () => {
 });
 
 describe("BrowseCard", () => {
-	it("删除 document 与按线程遗忘都要两步确认", async () => {
+	it("删除 document 与忘掉线程都要两步确认", async () => {
 		const { container } = mount(<BrowseCard />);
 		await waitFor(() =>
 			expect(

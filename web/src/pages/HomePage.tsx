@@ -136,7 +136,7 @@ import {
 	worktreeSlug,
 } from "../components/runner/RunnerPicker";
 import { addPendingPrompt } from "../components/transcript/pending-prompt";
-import { Badge, BrandMark, Sheet } from "../components/ui/data";
+import { Badge, BrandMark, ProjectBadge, Sheet } from "../components/ui/data";
 import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import { DockerBadge, typeHasDocker } from "../components/ui/OrbBadges";
@@ -195,6 +195,7 @@ import {
 import { createFromHomeDraft, homeDraftKey } from "../state/composer-sync";
 import { showToast } from "../state/toasts";
 import {
+	type HomeSeed,
 	uiStore,
 	useSidebarShown,
 	useSidebarToggleShown,
@@ -338,6 +339,9 @@ export function HomePage(): ReactNode {
 			tokens: pruneTokens(text, tokens),
 		});
 	const [pill, setPill] = useState<Pill | null>(null);
+	const executorRef = useRef<HTMLButtonElement>(null);
+	const profileRef = useRef<HTMLButtonElement>(null);
+	const projectRef = useRef<HTMLButtonElement>(null);
 	const [executor, setExecutor] = useState<Executor>({ kind: "new_orb" });
 	// 选了 runner 的目录（M11b）时优先于 `executor`；选回新 orb / 已有 orb 时清空
 	const [runnerPick, setRunnerPick] = useState<RunnerPick | null>(null);
@@ -354,10 +358,7 @@ export function HomePage(): ReactNode {
 		title: string;
 	} | null>(null);
 	// 从 Space 协调对话 `/new` 过来（种子带 space）：建出的线程加入该 Space。改发给全局助手就不带
-	const [seedSpace, setSeedSpace] = useState<{
-		id: string;
-		name: string;
-	} | null>(null);
+	const [seedSpace, setSeedSpace] = useState<HomeSeed["space"] | null>(null);
 	// 用户在 role 胶囊里选的对象；还没选时跟随首屏偏好（偏好没读到或读取失败时是 default role）
 	const [picked, setPicked] = useState<Target | null>(null);
 	const prefs = useComposerPrefs();
@@ -600,9 +601,12 @@ export function HomePage(): ReactNode {
 			if (modalHosts().length > 0) return;
 			// 全局助手：执行位置、项目、Profile 胶囊不在，它们的快捷键也不响应（Ctrl+B 照旧留给侧栏开关）
 			if (p !== "role" && assistantRef.current) return;
-			// Ctrl+B 只在输入框里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
-			if (p === "profile" && (!inEditable(e.target) || !showProfileRef.current))
-				return;
+			// Ctrl+B 只在输入框或弹层选项里切 Profile 弹层（且胶囊在时）；其余时候留给全局的侧栏开关
+			const at = e.target;
+			const here =
+				inEditable(at) ||
+				(at instanceof Element && at.matches("[data-option]"));
+			if (p === "profile" && !(here && showProfileRef.current)) return;
 			e.preventDefault();
 			setPill((cur) => (cur === p ? null : p));
 		};
@@ -1282,15 +1286,14 @@ export function HomePage(): ReactNode {
 										data-testid="home-space-chip"
 										className="flex items-center gap-2 px-5 pt-3 text-muted text-xs"
 									>
-										<Icon
-											name="target"
-											size={14}
-											aria-hidden
-											className="shrink-0 text-faint"
-										/>
 										<span className="shrink-0 text-faint">
 											{t("space.joinSpace")}
 										</span>
+										<ProjectBadge
+											name={seedSpace.name}
+											icon={seedSpace.icon}
+											size={14}
+										/>
 										<span className="min-w-0 truncate">{seedSpace.name}</span>
 										<IconButton
 											icon="close"
@@ -1475,6 +1478,7 @@ export function HomePage(): ReactNode {
 																: "box"
 													}
 													text={executorText}
+													ref={executorRef}
 													shortcut="Ctrl+M"
 													active={pill === "executor"}
 													onClick={() =>
@@ -1486,6 +1490,7 @@ export function HomePage(): ReactNode {
 													<PillButton
 														icon="browser"
 														text={profileText}
+														ref={profileRef}
 														shortcut="Ctrl+B"
 														active={pill === "profile"}
 														onClick={() =>
@@ -1497,6 +1502,7 @@ export function HomePage(): ReactNode {
 												<PillButton
 													icon="folder"
 													text={projectText}
+													ref={projectRef}
 													shortcut="Ctrl+J"
 													active={pill === "project"}
 													onClick={() =>
@@ -1531,6 +1537,7 @@ export function HomePage(): ReactNode {
 									</button>
 									{pill === "executor" && !assistantTarget && (
 										<Popover
+											anchor={executorRef}
 											onClose={() => setPill(null)}
 											bodyTestId="executor-options-body"
 										>
@@ -1602,7 +1609,7 @@ export function HomePage(): ReactNode {
 										</Popover>
 									)}
 									{pill === "profile" && showProfile && !assistantTarget && (
-										<Popover onClose={() => setPill(null)}>
+										<Popover anchor={profileRef} onClose={() => setPill(null)}>
 											<PopoverLabel>{t("newThread.profileTitle")}</PopoverLabel>
 											<Option
 												selected={shownProfile === ""}
@@ -1632,6 +1639,7 @@ export function HomePage(): ReactNode {
 									)}
 									{pill === "project" && !assistantTarget && (
 										<ProjectPickerPopover
+											anchor={projectRef}
 											projects={projects.data?.projects ?? []}
 											projectId={projectId}
 											linkable={linkable}

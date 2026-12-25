@@ -264,10 +264,7 @@ function MultilineField({
 						data-draft-kept={dirty ? undefined : ""}
 						onChange={(e) => setDraft(e.target.value)}
 					/>
-					<p
-						id={`${p.id}-hint`}
-						className="text-[12.5px] text-muted leading-normal"
-					>
+					<p id={`${p.id}-hint`} className="text-xs text-muted leading-normal">
 						{hint}
 					</p>
 					<div className="flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -288,7 +285,7 @@ function MultilineField({
 									size="sm"
 									variant="ghost"
 									aria-label={t("identity.revertField", { field: label })}
-									disabled={busy}
+									pending={busy}
 									onClick={() => setDraft(null)}
 								>
 									{t("identity.personaRevert")}
@@ -298,7 +295,8 @@ function MultilineField({
 								size="sm"
 								variant="primary"
 								aria-label={t("identity.saveField", { field: label })}
-								disabled={!dirty || over || busy || disabled}
+								pending={busy}
+								disabled={!dirty || over || disabled}
 								onClick={() =>
 									void onSave(text).then((ok) => {
 										if (ok) setDraft(clearSent<string | null>(text, null));
@@ -332,7 +330,7 @@ function AvatarHead({
 			{avatar}
 			<div className="flex min-w-40 flex-1 flex-col gap-0.5">
 				<p className="truncate font-[550] text-fg text-sm">{kind}</p>
-				<p className="text-[12.5px] text-muted leading-normal">{hint}</p>
+				<p className="text-xs text-muted leading-normal">{hint}</p>
 			</div>
 			{aside}
 		</div>
@@ -525,7 +523,7 @@ export function NewThreadTargetCard(): ReactNode {
 						/>
 					))}
 				</GroupList>
-				<p className="px-1.5 text-[12.5px] text-muted leading-normal">
+				<p className="px-1.5 text-xs text-muted leading-normal">
 					{t("identity.newThreadHint")}
 				</p>
 				<ErrorText error={save.error ?? q.error} />

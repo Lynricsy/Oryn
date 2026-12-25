@@ -301,6 +301,18 @@ func TestResendSubagentSteer(t *testing.T) {
 	assert.Equal(t, CodeSendReturned, reply.code(t))
 	assert.Zero(t, countText(sent(a2), "看这里"))
 	assert.Equal(t, []string{"看这里"}, f2.copies(th.id))
+
+	// 控制面没有重启，进程在它到达之前就退出了：确定没有送到，同样不交给下一个进程里同名的子 agent
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	f2.sendKeyed(th.id, "resend-key-2", `{"type":"steer_subagent","subagentId":"Scout","message":"没送到"}`, noReply)
+	for _, fr := range sent(a2) {
+		if countText([]string{fr}, "没送到") == 1 {
+			f2.respondErr(th2, fr, undeliveredError)
+		}
+	}
+	f2.waitCopies(th.id, "看这里", "没送到")
+	assert.Zero(t, countText(sent(onProc(th2, "bootA.3", f2.s)), "没送到"))
 }
 
 // 消息带的图后来打了码、控制面又重启：原图不再写出。没写出过的去掉那张图后续投一次；写给过 agent 的用同一个键再写时也已去图。
@@ -1023,7 +1035,7 @@ func TestResumedPromptsQueueBehindEachOther(t *testing.T) {
 		}
 		return len(got) == 2
 	}, 10*time.Second, 5*time.Millisecond)
-	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/steer"}, got)
+	assert.Equal(t, map[string]string{"一": "prompt/followUp", "二": "prompt/followUp"}, got, "插话不能抢在前面那条之前")
 	assert.Empty(t, f2.copies(th.id))
 }
 

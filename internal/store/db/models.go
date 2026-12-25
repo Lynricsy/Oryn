@@ -2196,6 +2196,7 @@ type Space struct {
 	CreatedAt  int64   `json:"createdAt"`
 	UpdatedAt  int64   `json:"updatedAt"`
 	ArchivedAt *int64  `json:"archivedAt"`
+	Icon       *string `json:"icon"`
 }
 
 type SpaceNote struct {

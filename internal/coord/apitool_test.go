@@ -295,3 +295,44 @@ func TestOrynAgentConfigBatchDigest(t *testing.T) {
 	// 其它操作不受影响
 	assert.Nil(t, apiPolicy["putProjectAgentConfigFile"].BodyDigest)
 }
+
+// 助手取消排除项必须写明取消哪一种：没写就拒绝，不挂卡也不执行；写明的等主人批准，卡上看得到是哪一种和后果。
+func TestOrynExclusionNeedsType(t *testing.T) {
+	ce := newConfirmEnv(t)
+	fake := &fakeAPI{}
+	ce.c.SetAPI(fake)
+	conv := ce.assistant()
+	_, err := ce.st.DB.Exec(`UPDATE threads SET title = '忘掉的线程' WHERE id = ?`, conv.ID)
+	require.NoError(t, err)
+	path := "/api/v1/owner-memory/exclusions/thread/" + conv.ID + "?forgotten="
+	for _, args := range []string{`{"kind":"thread","targetId":"T-a"}`, `{"kind":"thread","targetId":"T-a","forgotten":null}`} {
+		res := ce.call(conv, ToolOryn, `{"op":"deleteOwnerMemoryExclusion","args":`+args+`}`, true)
+		require.True(t, res.IsError, res.Text)
+		assert.True(t, strings.HasPrefix(res.Text, CodeInvalid+":"), res.Text)
+		assert.Contains(t, res.Text, "forgotten=true")
+	}
+	for _, want := range []string{"true", "false"} {
+		n := fake.count()
+		res := ce.call(conv, ToolOryn, `{"op":"deleteOwnerMemoryExclusion","args":{"kind":"thread","targetId":"`+conv.ID+`","forgotten":`+want+`}}`, true)
+		require.False(t, res.IsError, res.Text)
+		var v map[string]any
+		require.NoError(t, json.Unmarshal([]byte(res.Text), &v))
+		assert.Equal(t, "awaiting_owner", v["status"])
+		assert.Equal(t, n, fake.count(), "批准之前不执行")
+		id := v["confirmationId"].(string)
+		row, err := ce.st.Q.GetAssistantConfirmation(ce.ctx, id)
+		require.NoError(t, err)
+		assert.Contains(t, row.Target, "forgotten="+want)
+		assert.Contains(t, row.Params, "sent to the model providers")
+		assert.Contains(t, row.Params, "忘掉的线程 ("+conv.ID+")", "写明是哪条线程")
+		if want == "false" {
+			ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":false}`))
+			assert.Equal(t, n, fake.count(), "主人不同意就不执行")
+			continue
+		}
+		ce.c.UIAnswered(ce.ctx, conv.ID, id, json.RawMessage(`{"confirmed":true}`))
+		got := fake.last(t)
+		assert.Equal(t, "DELETE", got.method)
+		assert.Equal(t, path+want, got.target)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,8 @@ const defaultSysboxDataRoot = "/var/lib/sysbox"
 // orbDiskEntry 是单个容器最近一次的可写层测量；key（状态、启停时间、目录、runtime）变了就作废。
 type orbDiskEntry struct {
 	key string
+	// upper 是可写层目录，同一个容器不变；key 变了仍可沿用。
+	upper string
 	// measured 为真时 bytes 有效：at 开始、耗时 took 的一次完整遍历。
 	measured  bool
 	bytes     int64
@@ -136,7 +139,13 @@ func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, err
 	for _, c := range containers {
 		upper := c.GraphDriver.Data["UpperDir"]
 		if upper == "" {
-			return 0, nil, fmt.Errorf("容器 %s 的存储驱动 %q 不提供可写层目录（GraphDriver.Data.UpperDir）", c.ID, c.GraphDriver.Name)
+			// containerd 镜像存储（Docker 29 新装的机器默认如此）：inspect 里没有目录
+			if upper = cache[c.ID].upper; upper == "" {
+				if upper, err = d.containerdUpper(ctx, c.ID); err != nil {
+					return 0, nil, fmt.Errorf("容器 %s 的存储驱动 %q 不提供可写层目录: %w", c.ID, c.GraphDriver.Name, err)
+				}
+				d.storeOrbDisk(c.ID, orbDiskEntry{upper: upper}) // 本轮没测完也不用再问一次
+			}
 		}
 		t := orbDiskTask{c: c, name: strings.TrimPrefix(c.Name, "/"), upper: upper,
 			key: strings.Join([]string{c.State.Status, c.State.StartedAt, c.State.FinishedAt, upper, c.HostConfig.Runtime}, "|")}
@@ -177,14 +186,14 @@ func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, err
 			if truncated && !t.prev.truncated {
 				slog.Warn("orb 容器可写层目录过深，超出部分未计入盘量", "container", t.c.ID, "maxDepth", treeWalkMaxDepth)
 			}
-			d.storeOrbDisk(t.c.ID, orbDiskEntry{key: t.key, measured: true, bytes: n, truncated: truncated,
+			d.storeOrbDisk(t.c.ID, orbDiskEntry{key: t.key, upper: t.upper, measured: true, bytes: n, truncated: truncated,
 				at: start, took: d.orbDiskNow().Sub(start)})
 			byOrb[t.name] = n
 		case errors.Is(err, fs.ErrNotExist):
 			// 列出之后被删除的容器
 		case ctx.Err() != nil:
 			e := t.prev
-			e.key = t.key
+			e.key, e.upper = t.key, t.upper
 			e.retryAt = d.orbDiskNow().Add(orbDiskRewalkFactor * d.orbDiskNow().Sub(start))
 			d.storeOrbDisk(t.c.ID, e)
 			for _, r := range todo[i:] {
@@ -199,6 +208,38 @@ func (d *Docker) orbDiskUsage(ctx context.Context) (int64, map[string]int64, err
 		}
 	}
 	return sumOrbDisk(byOrb), byOrb, nil
+}
+
+// containerdUpper 向 containerd 要容器可写层的目录：容器的可写层是以容器 id 为键的快照。只读元数据，不遍历也不挂载。
+// ctr 随 containerd 一起安装；地址与命名空间由 dockerd 给出。
+func (d *Docker) containerdUpper(ctx context.Context, id string) (string, error) {
+	var info bytes.Buffer
+	if err := d.exec(ctx, &info, io.Discard, nil, "info", "--format", "{{.Containerd.Address}} {{.Containerd.Namespaces.Containers}}"); err != nil {
+		return "", err
+	}
+	at := strings.Fields(info.String())
+	if len(at) != 2 {
+		return "", fmt.Errorf("docker info 没有给出 containerd 的地址: %q", info.String())
+	}
+	ctr := d.ctrBin
+	if ctr == "" {
+		ctr = "ctr"
+	}
+	out, err := exec.CommandContext(ctx, ctr, "--address", at[0], "--namespace", at[1], "snapshots", "mounts", "/mnt", id).Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return "", fmt.Errorf("ctr snapshots mounts: %s", bytes.TrimSpace(ee.Stderr))
+		}
+		return "", fmt.Errorf("ctr snapshots mounts: %w", err)
+	}
+	// mount -t overlay overlay /mnt -o index=off,workdir=…/76/work,upperdir=…/76/fs,lowerdir=…
+	for opt := range strings.FieldsFuncSeq(string(out), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+		if dir, ok := strings.CutPrefix(opt, "upperdir="); ok {
+			return dir, nil
+		}
+	}
+	return "", errors.New("containerd 的快照没有可写层目录")
 }
 
 func sumOrbDisk(byOrb map[string]int64) int64 {

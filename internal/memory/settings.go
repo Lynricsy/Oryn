@@ -169,6 +169,7 @@ func (s *Service) PutProject(ctx context.Context, projectID string, enabled bool
 	}
 	id := p.ID
 	s.restartIfChanged(ctx, before, s.ProjectEnabled(ctx, p.ID), &id)
+	s.Sync()
 	return apigen.MemoryProjectToggle{ProjectID: p.ID, Name: p.Name, Enabled: enabled, Overridden: true}, nil
 }
 

@@ -101,6 +101,7 @@ import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
@@ -474,6 +475,7 @@ export function ThreadScreen({
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const known = useIndex((s) => Boolean(s.threads[threadId]));
+	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
 	const liveMessage = useThread(threadId, (s) => s.liveMessage);
@@ -498,10 +500,22 @@ export function ThreadScreen({
 		() => loadEarlierEntries(threadId),
 		[threadId],
 	);
-	// 活动叶落在尾窗之前（回退到窗口外的条目后重订阅）：向前补页直到窗口包含它；失败时留给「加载更早」
+	// 活动分支大半落在尾窗之前（回退到很早的位置后重订阅）：向前补页直到够看；失败时留给「加载更早」
 	const leafBefore = useThread(threadId, leafBeforeWindow);
+	const [filling, setFilling] = useState(false);
 	useEffect(() => {
-		if (leafBefore) loadEarlierUntilLeaf(threadId).catch(() => {});
+		if (!leafBefore) return;
+		let alive = true;
+		setFilling(true);
+		loadEarlierUntilLeaf(threadId)
+			.catch(() => {})
+			.finally(() => {
+				if (alive) setFilling(false);
+			});
+		return () => {
+			alive = false;
+			setFilling(false);
+		};
 	}, [threadId, leafBefore]);
 	// 没有 orb 的线程只读；工作区已保存（M39）的除外：发消息即触发恢复，消息恢复后下发
 	const orbGone = useThread(
@@ -975,6 +989,7 @@ export function ThreadScreen({
 													rewind={rewind.transcript}
 													windowStart={windowStart}
 													onLoadEarlier={loadEarlier}
+													fillingEarlier={filling}
 												/>
 											</TurnMenuContext.Provider>
 										</TurnFoldSlotContext.Provider>
@@ -1134,7 +1149,8 @@ export function ThreadScreen({
 											held={firstUi !== undefined || Boolean(plan)}
 										/>
 									)}
-									{!coordinator && (
+									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+									{(!coordinator || failedToStart) && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
 									)}
 									{!coordinator && (

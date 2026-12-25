@@ -30,7 +30,7 @@ function InfoRow({
 			title={label}
 			trailing={
 				<span
-					className={`break-all text-[12.5px] text-muted ${mono ? "font-mono" : ""}`}
+					className={`break-all text-xs/normal text-muted ${mono ? "font-mono" : ""}`}
 				>
 					{value}
 				</span>

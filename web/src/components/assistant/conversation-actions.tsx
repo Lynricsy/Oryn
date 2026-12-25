@@ -54,7 +54,7 @@ export function useConversationActions({
 	const exclude = usePutOwnerMemoryExclusion();
 	const include = useDeleteOwnerMemoryExclusion();
 	const excluded = (exclusions.data?.items ?? []).some(
-		(e) => e.kind === "thread" && e.targetId === threadId,
+		(e) => e.kind === "thread" && e.targetId === threadId && !e.forgotten,
 	);
 	return {
 		newItem: {
@@ -92,7 +92,11 @@ export function useConversationActions({
 						onSelect: () => {
 							setError(null);
 							const target = { kind: "thread", targetId: threadId } as const;
-							if (excluded) include.mutate(target, { onError: setError });
+							if (excluded)
+								include.mutate(
+									{ ...target, forgotten: false },
+									{ onError: setError },
+								);
 							else exclude.mutate(target, { onError: setError });
 						},
 					}

@@ -6,15 +6,24 @@
  * iOS 原生菜单：useThreadActions 的菜单项都能序列化成原生菜单项（一项不丢、图标都有对照）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, renderHook, screen } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	renderHook,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Orb, Thread } from "../../api/client";
 import { qk } from "../../api/queries";
 import i18n from "../../i18n";
+import { confirmStore, settleConfirm } from "../../lib/confirm";
 import { nativeItems } from "../../lib/native-header";
 import { getThreadStore } from "../../state/stores";
+import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { ThreadHeader, useThreadActions } from "./ThreadHeader";
 
@@ -40,6 +49,9 @@ function renderHeader(id: string, thread: Partial<Thread>, infoBeside = false) {
 
 beforeEach(() => {
 	i18n.changeLanguage("zh-CN");
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
 });
 
 describe("ThreadHeader 标题图标", () => {
@@ -292,6 +304,45 @@ describe("useThreadActions 与 iOS 原生菜单", () => {
 		expect(native.find((i) => i.id === "link")?.copy).toBe(
 			`${location.origin}/t/${id}`,
 		);
+	});
+
+	it("「从记忆里忘掉」先确认后果，确认后才忘掉，没删完时如实说", async () => {
+		const id = "T-hdr-forget";
+		const posts: string[] = [];
+		vi.stubGlobal("fetch", async (r: Request) => {
+			posts.push(`${r.method} ${new URL(r.url).pathname}`);
+			return Response.json({ deleted: 1, pending: 2 });
+		});
+		const client = new QueryClient();
+		const { result } = renderHook(() => useThreadActions(id), {
+			wrapper: ({ children }: { children: ReactNode }) => (
+				<QueryClientProvider client={client}>
+					<MemoryRouter>{children}</MemoryRouter>
+				</QueryClientProvider>
+			),
+		});
+		const pick = () =>
+			act(async () =>
+				result.current.items
+					.find((i) => i.key === "forgetMemory")
+					?.onSelect?.(),
+			);
+		void pick();
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		expect(confirmStore.getState().pending?.body).toBe(
+			i18n.t("memoryPage.browse.forgetBody"),
+		);
+		await act(async () => settleConfirm(false));
+		expect(posts).toEqual([]);
+		void pick();
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		await act(async () => settleConfirm(true));
+		await waitFor(() =>
+			expect(toastsStore.getState().toasts.at(-1)?.text).toContain(
+				i18n.t("memoryPage.browse.forgetPending", { n: 2 }),
+			),
+		);
+		expect(posts).toEqual([`POST /api/v1/memory/threads/${id}/forget`]);
 	});
 });
 

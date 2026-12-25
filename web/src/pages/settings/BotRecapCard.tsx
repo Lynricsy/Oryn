@@ -430,7 +430,7 @@ function RunRow({
 				<Button
 					size="sm"
 					icon="newspaper"
-					disabled={pending}
+					pending={pending}
 					data-testid="bot-recap-run"
 					onClick={onRun}
 				>
@@ -474,7 +474,7 @@ function RecentRuns({
 			data-testid="bot-recap-runs"
 			className="flex flex-col gap-1.5 pt-1"
 		>
-			<h4 className="m-0 px-1.5 font-semibold text-[12.5px] text-muted">
+			<h4 className="m-0 px-1.5 font-semibold text-xs text-muted">
 				{t("proactive.recap.runs")}
 			</h4>
 			{recap.runs.length === 0 ? (

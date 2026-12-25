@@ -632,10 +632,10 @@ function EntryDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={busy || (showErrors && invalid)}
+						busy={busy}
+						disabled={showErrors && invalid}
 						onClick={() => void save()}
 					>
-						{busy && <Spinner size={12} />}
 						{creating ? t("common.create") : t("common.save")}
 					</Button>
 				</>
@@ -662,6 +662,7 @@ function EntryDialog({
 				) : (
 					<>
 						<Field
+							error={showErrors && nameError}
 							label={t("agentPages.name")}
 							hint={
 								creating
@@ -679,9 +680,6 @@ function EntryDialog({
 								onChange={(e) => setName(e.target.value)}
 							/>
 						</Field>
-						{showErrors && nameError && (
-							<p className="-mt-2 text-err text-xs">{nameError}</p>
-						)}
 						{fields.map((f) => {
 							const v = values[f.key];
 							if (f.kind === "bool")
@@ -738,7 +736,7 @@ function EntryDialog({
 					</>
 				)}
 				{onManageFiles && entry && (
-					<div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
+					<div className="flex flex-wrap items-center gap-2 text-xs/normal text-muted">
 						<Icon name="folder" size={13} aria-hidden />
 						<span>
 							{t("agentPages.files.count", { count: entry.paths.length })}
