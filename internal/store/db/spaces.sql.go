@@ -237,14 +237,16 @@ func (q *Queries) ListSpaces(ctx context.Context, includeArchived bool) ([]Space
 }
 
 const updateSpace = `-- name: UpdateSpace :execrows
-UPDATE spaces SET name = ?1, goal = ?2, icon = ?3, project_id = ?4, archived_at = ?5,
-    updated_at = ?6
-WHERE id = ?7
+UPDATE spaces SET name = ?1, goal = ?2,
+    icon = CASE WHEN CAST(?3 AS BOOLEAN) THEN ?4 ELSE icon END, project_id = ?5, archived_at = ?6,
+    updated_at = ?7
+WHERE id = ?8
 `
 
 type UpdateSpaceParams struct {
 	Name       string  `json:"name"`
 	Goal       string  `json:"goal"`
+	SetIcon    bool    `json:"setIcon"`
 	Icon       *string `json:"icon"`
 	ProjectID  *string `json:"projectId"`
 	ArchivedAt *int64  `json:"archivedAt"`
@@ -252,11 +254,13 @@ type UpdateSpaceParams struct {
 	ID         string  `json:"id"`
 }
 
-// Full write-back (the service reads, merges, writes).
+// Full write-back (the service reads, merges, writes), except the icon: AdoptSpaceIcon may fill it between that read and
+// this write, so it is only written when set_icon is true.
 func (q *Queries) UpdateSpace(ctx context.Context, arg UpdateSpaceParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateSpace,
 		arg.Name,
 		arg.Goal,
+		arg.SetIcon,
 		arg.Icon,
 		arg.ProjectID,
 		arg.ArchivedAt,

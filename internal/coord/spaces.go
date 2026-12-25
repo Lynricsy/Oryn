@@ -151,7 +151,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	if err != nil {
 		return apigen.Space{}, err
 	}
-	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, Icon: cur.Icon, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
+	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
 	if p.Name != nil {
 		if next.Name, err = s.checkSpaceName(ctx, *p.Name, id); err != nil {
 			return apigen.Space{}, err
