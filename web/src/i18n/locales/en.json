@@ -1101,6 +1101,8 @@
 		"branchSummary": "Branch summary",
 		"cancelled": "cancelled",
 		"compaction": "Context compacted",
+		"compactionSaved": "{{percent}}% smaller",
+		"compactionWarning": "Has a warning",
 		"error": "Error: {{message}}",
 		"modelError": {
 			"rateLimit": "the model is rate limited",
@@ -1236,7 +1238,6 @@
 		"notify": "Notice",
 		"open_url": "Open in browser",
 		"compaction": "Compaction incomplete",
-		"compaction_done": "Context compacted",
 		"compaction_skipped": "Nothing to compact",
 		"retry_failed": "Retry failed",
 		"cache_warming_start": "Warming cache",
