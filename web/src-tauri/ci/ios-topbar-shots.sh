@@ -76,7 +76,7 @@ for scheme in light dark; do
 	step 12-stats '{path:"/stats/usage"}'
 	step 13-providers '{path:"/providers"}'
 	step 14-boxes '{path:"/boxes"}'
-	step 15-box '{path:"/boxes/workbench"}'
+	step 15-box '{path:"/boxes/box_01JDBX00000000000WORKBENCH"}'
 	step 16-artifacts '{path:"/artifacts"}'
 	step 17-trash '{path:"/artifacts/trash"}'
 	step 18-artifact '{path:"/artifacts/art_01JDNAWEB0000000000000000A"}'
