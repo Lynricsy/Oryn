@@ -30,8 +30,12 @@ const doneToolsCap = 256
 // ingestedCap 是记住的最近已入库主会话条目 id 数：提交帧晚于条目到达时据此立即清除，只需覆盖最近的一批。
 const ingestedCap = 256
 
+// askTool 是 Core 向主人提问的工具名。
+const askTool = "ask"
+
 type toolSlot struct {
 	seq    int // 首次出现的顺序，快照按此排序
+	name   string
 	start  json.RawMessage
 	update json.RawMessage
 	stream json.RawMessage
@@ -91,6 +95,8 @@ type Live struct {
 	// 帧与条目经不同通道到达，晚于 toolResult 条目的 start 不得重开槽位。
 	doneTools map[string]struct{}
 	doneOrder []string
+	// asks 是最近一条 assistant 消息里还没答完的提问（ask 调用的 id）：从消息写完起算，不等它开始执行（见 CutInSafe）。
+	asks      map[string]struct{}
 	subagents map[string]*subSlot // 子 agent id → 最新帧
 	// roster 是尚未结束的子 agent（侧栏的 Thread.subagents，见 subagents.go）。与 subagents 不同，父 task 调用的结果
 	// 入库时不清：后台派发的调用立即返回，子 agent 却还在跑；终态的 lifecycle 帧才移出。
@@ -247,6 +253,7 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 			// 避免迟到订阅者的 Snapshot.Agent.Live 膨胀至数 MB。
 			l.openMessage = []json.RawMessage{l.openMessage[0], frame}
 		}
+		l.noteAsks(frame)
 	case "oryn_entry_committed":
 		// 紧跟 message_end，不单独算活动
 		eff.AgentActivity = false
@@ -269,6 +276,9 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 		if h.ToolCallID == "" {
 			break
 		}
+		if h.Type == "tool_execution_end" {
+			delete(l.asks, h.ToolCallID)
+		}
 		t := l.tools[h.ToolCallID]
 		if t == nil {
 			if h.Type != "tool_execution_start" {
@@ -277,7 +287,7 @@ func (l *Live) applyFrame(frame json.RawMessage, h *frameHead) Effect {
 			if _, done := l.doneTools[h.ToolCallID]; done {
 				break
 			}
-			t = &toolSlot{seq: l.seq}
+			t = &toolSlot{seq: l.seq, name: h.ToolName}
 			l.tools[h.ToolCallID] = t
 		}
 		switch h.Type {
@@ -430,7 +440,50 @@ func (l *Live) clearMessage() {
 	l.openMessage, l.openID, l.openEntry = nil, "", ""
 }
 
+// noteAsks 记下 assistant 消息里的提问。上一条消息的调用此时都已结束，整个换掉。
+func (l *Live) noteAsks(frame json.RawMessage) {
+	var f struct {
+		Message struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"content"`
+		} `json:"message"`
+	}
+	// user 消息的 content 可以是字符串，解析失败时 Role 已取到或为空，都不是 assistant
+	if _ = json.Unmarshal(frame, &f); f.Message.Role != "assistant" {
+		return
+	}
+	l.asks = nil
+	for _, c := range f.Message.Content {
+		if c.Type == "toolCall" && c.Name == askTool {
+			if l.asks == nil {
+				l.asks = map[string]struct{}{}
+			}
+			l.asks[c.ID] = struct{}{}
+		}
+	}
+}
+
+// CutInSafe 报告自动消息现在插话会不会打断 agent 的提问。Core 收到插话时，正在问的、以及这条插话被读到之前才问出的
+// 提问都会被取消；插话只在一批工具调用结束时才被读到。所以只有这一批正在执行、且里面没有没答完的提问时才安全：
+// 模型还在写回复时，下一步可能就是提问。
+func (l *Live) CutInSafe() bool {
+	if len(l.asks) > 0 {
+		return false
+	}
+	for _, t := range l.tools {
+		if t.end == nil && t.name != askTool {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Live) clearTool(id string) {
+	delete(l.asks, id)
 	delete(l.tools, id)
 	if _, ok := l.doneTools[id]; !ok {
 		l.doneTools[id] = struct{}{}
@@ -551,7 +604,7 @@ func (l *Live) SetCrashed(v bool) { l.crashed = v }
 func (l *Live) Reset() {
 	l.clearMessage()
 	l.tools = map[string]*toolSlot{}
-	l.doneTools, l.doneOrder = map[string]struct{}{}, nil
+	l.doneTools, l.doneOrder, l.asks = map[string]struct{}{}, nil, nil
 	l.subagents = map[string]*subSlot{}
 	l.roster = map[string]*rosterSlot{}
 	l.pendingUI = map[string]uiSlot{}

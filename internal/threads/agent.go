@@ -1511,8 +1511,11 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.advisorTurnStartLocked()
 		t.releaseQueue = false
 		beginRunLocked(t)
+	case "tool_execution_start", "tool_execution_end":
+		s.cutInLocked(t)
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		s.cutInLocked(t)
 		bindSendsLocked(t, line)
 		s.bindQueuedLocked(ctx, t, line)
 		s.recheckQueueLocked(ctx, t, line)
@@ -1767,6 +1770,11 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
 		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+	} else if p != nil && p.origin == originAuto && h.Type == "steer" && t.kind == KindWork && !t.live.CutInSafe() {
+		// 现在插话会取消 agent 正在问、或接着要问主人的问题：先排在后面，等到不会打断提问时再提到前面（cutInLocked）
+		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
+		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+		t.cutIns = append(t.cutIns, cutInText(frame))
 	}
 	if p := t.pending[h.ID]; p != nil && p.send != nil {
 		p.send.behind = h.Type == "prompt" && h.StreamingBehavior == "followUp"
