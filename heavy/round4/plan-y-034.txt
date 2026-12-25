@@ -1,0 +1,6 @@
+p1 typeon desktop 10 fixed busy
+p1 typeon touch 5 fixed busy
+p1 typeon desktop 5 fixed idle
+p1 typeon desktop 30 human busy
+p1 typeon touch 15 human busy
+p1 typeon desktop 10 human idle
