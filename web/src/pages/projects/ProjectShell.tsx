@@ -14,6 +14,11 @@ import {
 	PageTop,
 	useNativePage,
 } from "../../components/layout/PageHeader";
+import {
+	PAGE_LIST,
+	PAGE_PAD,
+	PAGE_WIDE,
+} from "../../components/layout/page-width";
 import { useAsync } from "../../components/settings/useAsync";
 import {
 	badgeSeg,
@@ -225,11 +230,11 @@ export function ProjectShell({
 				}}
 			/>
 			<div
-				className={`min-h-0 flex-1 p-3 pb-safe sm:p-5 ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
+				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
 			>
 				{!fill && <PageTop />}
 				<div
-					className={`mx-auto flex flex-col gap-3 ${wide ? "max-w-5xl" : "max-w-3xl"} ${fill ? "h-full" : ""}`}
+					className={`${wide ? PAGE_WIDE : PAGE_LIST} flex flex-col gap-3 ${fill ? "h-full" : ""}`}
 				>
 					{project?.archivedAt ? <ArchivedNotice project={project} /> : null}
 					{children}

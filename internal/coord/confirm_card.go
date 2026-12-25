@@ -12,7 +12,7 @@ import (
 )
 
 // 确认卡的结构化卡面（帧 `oryn.card`）：客户端按语言包把它写成一句说明、一句出卡原因与可折叠的详情，时间按主人的
-// 时区显示。旧客户端只看帧的 title / message，二者仍是可读的英文纯文本。
+// 时区显示。帧的 title / message 是同样意思的纯文本，按主人的界面语言写：通知、系统推送与第三方渠道只看这两项。
 
 // 卡面的动作种类（语言包 assistant.card.kind.<kind>）。
 const (
@@ -69,6 +69,30 @@ type confirmCard struct {
 	Deadline int64 `json:"deadline,omitempty"`
 	// Diff 是改文件的前后对比（密钥类值已打码）。
 	Diff *confirmDiff `json:"diff,omitempty"`
+}
+
+// cardTitlesZH 是中文的帧标题，与语言包 assistant.card.title 同一句（TestConfirmCardZhStrings 核对）；%s 是对象名。
+var cardTitlesZH = map[string]string{
+	cardScheduleCreate: "允许 Bot 新建定时「%s」？",
+	cardScheduleUpdate: "允许 Bot 修改定时「%s」？",
+	cardScheduleDelete: "允许 Bot 删除定时「%s」？",
+	cardItemUpdate:     "允许 Bot 改事项「%s」？",
+	cardAlipayPay:      "允许 Bot 用支付宝付款？",
+	cardAPICall:        "允许 Bot 执行「%s」？",
+	cardConfigPut:      "允许 Bot 修改 Agent 配置文件 %s？",
+	cardConfigDelete:   "允许 Bot 删除 Agent 配置文件 %s？",
+	cardUpdateProfile:  "允许 Bot 修改自己的身份？",
+	cardWriteSkill:     "允许 Bot 保存自己的技能「%s」？",
+	cardDeleteSkill:    "允许 Bot 删除自己的技能「%s」？",
+	cardCreateBot:      "允许 Bot 新建专职 Bot「%s」？",
+	cardArchiveBot:     "允许 Bot 归档专职 Bot「%s」？",
+	cardCreateRoom:     "允许 Bot 建群聊房间「%s」？",
+	cardSetRoomMembers: "允许 Bot 调整房间「%s」的成员？",
+}
+
+// titleZH 是卡面的中文标题；种类没有中文标题时为空。
+func (c *confirmCard) titleZH() string {
+	return strings.ReplaceAll(cardTitlesZH[c.Kind], "%s", c.Object)
 }
 
 // confirmParamsMax 是卡面详情（参数、提示词全文）的字数上限。

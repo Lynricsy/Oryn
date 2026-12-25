@@ -66,7 +66,11 @@ import { useExpand } from "../../lib/use-expand";
 import { userSource } from "../../lib/user-tokens";
 import { parseViewReceipt, type ViewAnswer } from "../../lib/view/answer";
 import { VIEW_TOOL_HTML, VIEW_TOOL_UI } from "../../lib/view/spec";
-import { patchComposerDraft } from "../../state/composer-drafts";
+import { realtime } from "../../realtime/socket";
+import {
+	getComposerDraft,
+	patchComposerDraft,
+} from "../../state/composer-drafts";
 import type { JsonRecord, ThinkingSpan } from "../../state/message-builder";
 import { locateEntry, runSideAsk, sideAskBusy } from "../../state/side-ask";
 import { useIndex, useThread } from "../../state/stores";
@@ -95,7 +99,8 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
-import { regenerateTurn } from "../thread/rewind";
+import { regenerateTurn, rewindTo, setComposerText } from "../thread/rewind";
+import { siblingBranchesFor } from "../thread/rewind-model";
 import { ChatImage } from "../ui/ChatImage";
 import { CopyButton } from "../ui/CopyButton";
 import { Badge, Callout, Stat, TitleGlyph } from "../ui/data";
@@ -104,6 +109,7 @@ import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon, type IconName } from "../ui/icons";
 import {
+	Button,
 	describeError,
 	Menu,
 	type MenuItem,
@@ -1568,6 +1574,13 @@ export const ToolCard = memo(function ToolCard({
 						localPath: (url: string) => localUrlPath(ctx.threadId, file, url),
 						openOrbFile: (path: string) =>
 							uiStore.getState().openFile(ctx.threadId, path),
+						draftReply: (text: string) => {
+							const draft = getComposerDraft(ctx.threadId).text;
+							setComposerText(
+								ctx.threadId,
+								draft.trim() ? `${draft}\n${text}` : text,
+							);
+						},
 						// computer_record 的录像：存进助手文件库的那份；只读的分享页不给，卡片只显示电脑上的路径
 						libraryFileUrl: (id: string) => assistantFileContentUrl(id),
 						AgentAvatar,
@@ -1802,6 +1815,12 @@ function TurnMeta({
 						<Icon name="copy" size={13} />
 						<span className="@max-md:sr-only">{t("transcript.copyReply")}</span>
 					</button>
+				)}
+				{latest?.userEntryId && !ctx.readOnly && (
+					<AnswerVersions
+						threadId={ctx.threadId}
+						userEntryId={latest.userEntryId}
+					/>
 				)}
 				{canRegenerate && (
 					<button
@@ -2185,7 +2204,14 @@ function AssistantMessage({
 				(stop === "aborted" && !isSilentAbortMessage(message))) && (
 				<div style={blocks.length > 0 ? { marginTop: GAP_FLOW } : undefined}>
 					{stop === "aborted" ? (
-						<Callout tone="neutral" icon="stop">
+						<Callout
+							tone="neutral"
+							icon="stop"
+							actions={
+								latest &&
+								!ctx.readOnly && <ResumeTurn threadId={ctx.threadId} />
+							}
+						>
 							{t(
 								blocks.length > 0
 									? "transcript.aborted"
@@ -2206,6 +2232,93 @@ function AssistantMessage({
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
 			)}
 		</div>
+	);
+}
+
+/** 中断之后接着做：同在输入框里发一个「.」，由 Core 从停下的地方继续。 */
+function ResumeTurn({ threadId }: { threadId: string }): ReactNode {
+	const { t } = useTranslation();
+	const [busy, setBusy] = useState(false);
+	return (
+		<Button
+			size="sm"
+			icon="play"
+			busy={busy}
+			title={t("transcript.resumeHint")}
+			onClick={() => {
+				setBusy(true);
+				realtime
+					.cmd(threadId, { type: "resume" })
+					.catch((e: unknown) =>
+						showToast({ tone: "err", text: describeError(e, t) }),
+					)
+					.finally(() => setBusy(false));
+			}}
+		>
+			{t("transcript.resume")}
+		</Button>
+	);
+}
+
+/** 同一条消息的几版回答（重新生成、回到这里改写留下的分支）：「‹ 1/2 ›」在它们之间切换；只有一版时不出现。 */
+function AnswerVersions({
+	threadId,
+	userEntryId,
+}: {
+	threadId: string;
+	userEntryId: string;
+}): ReactNode {
+	const { t } = useTranslation();
+	const entries = useThread(threadId, (s) => s.entries);
+	const leaf = useThread(threadId, (s) => s.leafEntryId);
+	const [busy, setBusy] = useState(false);
+	const versions = useMemo(() => {
+		const seq = new Map(entries.map((e) => [e.entryId, e.seq]));
+		return siblingBranchesFor(entries, userEntryId, leaf).sort(
+			(a, b) => (seq.get(a.rootEntryId) ?? 0) - (seq.get(b.rootEntryId) ?? 0),
+		);
+	}, [entries, userEntryId, leaf]);
+	const at = versions.findIndex((v) => v.isCurrent);
+	if (at < 0) return null;
+	const step = (delta: -1 | 1) => {
+		const to = versions[at + delta];
+		return (
+			<button
+				type="button"
+				className={LATEST_ACTION}
+				disabled={busy || !to}
+				aria-label={t(
+					delta < 0 ? "transcript.answerPrev" : "transcript.answerNext",
+				)}
+				title={t(delta < 0 ? "transcript.answerPrev" : "transcript.answerNext")}
+				onClick={() => {
+					if (!to) return;
+					setBusy(true);
+					rewindTo(threadId, to.leafEntryId, { rewindsBefore: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						)
+						.finally(() => setBusy(false));
+				}}
+			>
+				<Icon name={delta < 0 ? "chevronLeft" : "chevronRight"} size={13} />
+			</button>
+		);
+	};
+	return (
+		<span
+			className="inline-flex shrink-0 items-center"
+			data-testid="answer-versions"
+		>
+			{step(-1)}
+			<span className="text-muted tabular-nums">
+				{t("transcript.answerVersion", {
+					index: at + 1,
+					count: versions.length,
+				})}
+			</span>
+			{step(1)}
+		</span>
 	);
 }
 

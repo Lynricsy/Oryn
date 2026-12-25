@@ -130,11 +130,11 @@ func (s *Service) questionNotice(ctx context.Context, threadID string, questions
 		return false, nil
 	}
 	p.RequestID = new(strings.Join(ids, ","))
-	p.Body = texts[0]
+	p.Body = Plain(texts[0])
 	if len(texts) > 1 {
 		// 每个问题一行，都露出开头
 		for i, t := range texts {
-			texts[i] = fmt.Sprintf("%d. %s", i+1, truncate(strings.Join(strings.Fields(t), " "), maxPushBody/len(texts)-4))
+			texts[i] = fmt.Sprintf("%d. %s", i+1, plainOneLine(t, maxPushBody/len(texts)-4))
 		}
 		p.Body = strings.Join(texts, "\n")
 	}

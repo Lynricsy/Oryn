@@ -41,7 +41,7 @@ func TestTaggedPromptErrorFailsAndPauses(t *testing.T) {
 	assert.EqualValues(t, 3, sc.Failures)
 	assert.False(t, sc.Enabled)
 	assert.Equal(t, pausedFailures, deref(sc.PausedReason))
-	assert.Equal(t, []post{{th, "", `Schedule "nightly" was paused after 3 consecutive failures`}}, f.n.Posts(),
+	assert.Equal(t, []post{{th, "", `定时「nightly」连续失败 3 次，已暂停`}}, f.n.Posts(),
 		"已下发的运行失败不另发投递失败通知")
 }
 
@@ -154,7 +154,7 @@ func TestAckErrorAndTurnEndedCountOnce(t *testing.T) {
 		assert.NotContains(t, f.timers.Active(), deliverTimeout, "撤掉投递超时")
 		f.ack(0, &threads.Error{Code: "invalid", Message: "bad prompt"})
 		assert.EqualValues(t, 1, f.sched(s.ID).Failures)
-		assert.Equal(t, []post{{th, "", `Scheduled run "n" could not be delivered: bad prompt`}}, f.n.Posts())
+		assert.Equal(t, []post{{th, "", `定时「n」这次没送达：bad prompt`}}, f.n.Posts())
 	})
 }
 

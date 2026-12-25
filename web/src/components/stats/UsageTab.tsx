@@ -28,6 +28,7 @@ import {
 	metricOf,
 	modelOf,
 	OTHER_KEY,
+	shortModelLabels,
 	tokensOf,
 	vizColor,
 } from "./format";
@@ -158,6 +159,14 @@ export function UsageTab({
 			model: modelOf(params.by, g.key),
 		};
 	});
+	// 窄屏图例放不下完整的模型名
+	const short =
+		params.by === "model" && bp !== "expanded"
+			? shortModelLabels(series.map((s) => s.key))
+			: undefined;
+	const legend = short
+		? series.map((s, i) => (s.model ? { ...s, label: short[i] ?? s.label } : s))
+		: series;
 	const points = main.data?.series ?? [];
 	const metric = params.metric;
 	const values = points.map((p) =>
@@ -399,7 +408,7 @@ export function UsageTab({
 								values={values}
 								format={(v) => formatMetric(metric, v)}
 							/>
-							<Legend items={series} />
+							<Legend items={legend} />
 							{total && total.requests === 0 && (
 								<EmptyLine>{t("stats.empty")}</EmptyLine>
 							)}
@@ -409,12 +418,18 @@ export function UsageTab({
 					)}
 				</div>
 			</Card>
-			{/* 两列卡片按内容高度顶对齐：短表不被长表撑出大片空白 */}
-			<div
-				className={`grid items-start gap-3 ${bp === "expanded" ? "grid-cols-2" : "grid-cols-1"}`}
-			>
-				{tables}
-			</div>
+			{/* 宽屏两列各自往下排：短表下面紧接着下一张，不被旁边的长表撑出空白 */}
+			{bp === "expanded" ? (
+				<div className="grid grid-cols-2 items-start gap-3">
+					{[0, 1].map((col) => (
+						<div key={col} className="flex min-w-0 flex-col gap-3">
+							{tables.filter((_, i) => i % 2 === col)}
+						</div>
+					))}
+				</div>
+			) : (
+				tables
+			)}
 			<p className="text-faint text-xs">{t("stats.costNote")}</p>
 		</div>
 	);

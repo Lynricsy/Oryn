@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/auth"
 	"github.com/Lynricsy/Oryn/internal/config"
@@ -19,6 +22,28 @@ import (
 func init() {
 	subcommands["setup-token"] = cmdSetupToken
 	subcommands["admin"] = cmdAdmin
+}
+
+// setupCommand 拼出在这台机器上重新打印初始化链接的命令，与本进程的启动方式一致：同样的程序、配置与工作目录
+// （配置里的相对路径按它解析）。由服务管理器拉起时（父进程是 1 号）管理员多半不是服务用户，加上 `sudo -u`。
+func setupCommand(argv0, cfgPath string) string {
+	cmd := shellQuote(argv0) + " --config " + shellQuote(cfgPath) + " setup-token"
+	if u, err := user.Current(); err == nil && os.Getppid() == 1 {
+		cmd = "sudo -u " + shellQuote(u.Username) + " " + cmd
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "/" {
+		cmd = "cd " + shellQuote(wd) + " && " + cmd
+	}
+	return cmd
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // cmdSetupToken 重新生成初始化令牌并打印 setup 链接（已完成初始化时报错）。

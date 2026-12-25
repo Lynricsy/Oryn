@@ -55,6 +55,7 @@ import {
 	KEEP_DELETED_DAYS,
 } from "../components/artifacts/viewer-states";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import { Callout, Sheet } from "../components/ui/data";
 import { Icon, type IconName } from "../components/ui/icons";
 import { Popover, PopoverLabel } from "../components/ui/PickerPopover";
@@ -733,10 +734,10 @@ function OverviewScreen(): ReactNode {
 			<div
 				ref={scrollRef}
 				data-testid="artifacts-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:px-8 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
 				<PageTop />
-				<div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5 pb-6 sm:gap-6">
+				<div className={`${PAGE_WIDE} flex flex-col gap-5 pb-6 sm:gap-6`}>
 					<div
 						role="toolbar"
 						aria-label={t("artifacts.page.toolbar")}
@@ -1066,10 +1067,10 @@ function TrashScreen(): ReactNode {
 			<div
 				ref={scrollRef}
 				data-testid="artifacts-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:px-8 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
 				<PageTop />
-				<div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-4 pb-6">
+				<div className={`${PAGE_WIDE} flex flex-col gap-4 pb-6`}>
 					<Callout tone="neutral">
 						{t("artifacts.page.trashHint", { days: KEEP_DELETED_DAYS })}
 					</Callout>

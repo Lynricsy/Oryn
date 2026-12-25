@@ -66,6 +66,7 @@ import {
 	subagentVisualState,
 } from "../../state/subagent-tree";
 import { toolResultIdOf } from "../../state/thread-reducer";
+import { showToast } from "../../state/toasts";
 import { uiStore, useUi } from "../../state/ui";
 import { closeOnCompact } from "../layout/pane-parts";
 import { Markdown } from "../markdown/Markdown";
@@ -419,9 +420,21 @@ export function ForkDialog({
 						onClick={async () => {
 							setBusy(true);
 							try {
+								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
-								// 等的时候关掉了对话框：人已经在做别的，不带走
-								if (!open.current) return;
+								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
+								if (!open.current || location.pathname !== from) {
+									if (open.current) onClose();
+									showToast({
+										text: t("fork.done"),
+										action: {
+											label: t("fork.open"),
+											run: () => navigate(`/t/${thread.id}`),
+											leaves: true,
+										},
+									});
+									return;
+								}
 								onClose();
 								closeOnCompact();
 								navigate(`/t/${thread.id}`);
@@ -1088,7 +1101,7 @@ export function SubagentDialog({
 								icon="send"
 								aria-label={t("common.send")}
 								title={t("common.send")}
-								className="w-8 shrink-0 px-0"
+								className="w-8 shrink-0 px-0!"
 								disabled={!controllable || !steer.trim()}
 							/>
 						</form>

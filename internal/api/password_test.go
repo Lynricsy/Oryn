@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,4 +228,57 @@ func TestAddPasskeyRejectsRevokedSession(t *testing.T) {
 	n, err := e.st.Q.CountPasskeys(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, n, "吊销后的请求没有写入 Passkey")
+}
+
+// 登录、初始化与恢复被拒时各有各的错误码：客户端把 `unauthorized` 当成「登录已失效」，这里一个都不能回它。
+// 顺带走一遍登录页要的状态，以及首次初始化把页面语言记为全局语言。
+func TestSignInRejectionsAndState(t *testing.T) {
+	e := newH2Env(t)
+	ctx := context.Background()
+	step := h2TOTPStep()
+	code := func(path string, cred h2Cred, body any) string {
+		t.Helper()
+		r := e.do("POST", path, cred, body)
+		require.Equal(t, 401, r.status, string(r.body))
+		return r.code(t)
+	}
+	state := func(cred h2Cred) string {
+		t.Helper()
+		r := e.do("GET", "/api/v1/auth/state", cred, nil)
+		require.Equal(t, 200, r.status, string(r.body))
+		return string(r.body)
+	}
+
+	assert.JSONEq(t, `{"initialized":false,"session":"none"}`, state(h2Cred{}))
+	assert.Equal(t, "setup_token_invalid", code("/api/v1/auth/password/setup/begin", h2Cred{}, map[string]string{"token": "ost_old"}))
+	assert.Equal(t, "setup_token_invalid", code("/api/v1/auth/setup/begin", h2Cred{}, map[string]string{"token": "ost_old"}))
+
+	setupURL, _, err := auth.EnsureSetupToken(ctx, e.st, e.dataDir, h2PublicURL)
+	require.NoError(t, err)
+	_, token, _ := strings.Cut(setupURL, "#token=")
+	assert.Equal(t, 400, e.do("POST", "/api/v1/auth/password/setup/begin", h2Cred{}, map[string]string{"token": token, "language": "fr"}).status)
+	r := e.do("POST", "/api/v1/auth/password/setup/begin", h2Cred{}, map[string]string{"token": token, "language": "en"})
+	require.Equal(t, 200, r.status, string(r.body))
+	var en h2Enrollment
+	r.json(t, &en)
+	r = e.do("POST", "/api/v1/auth/password/setup/finish", h2Cred{}, map[string]string{
+		"enrollmentId": en.EnrollmentID, "password": "correct horse battery", "code": h2TOTP(t, en.Secret, step)})
+	require.Equal(t, 200, r.status, string(r.body))
+	var fin struct{ RecoveryCodes []string }
+	r.json(t, &fin)
+	sess := h2Cred{cookie: r.session()}
+	assert.JSONEq(t, `{"language":"en"}`, string(e.do("GET", "/api/v1/settings/language", sess, nil).body))
+	assert.JSONEq(t, `{"initialized":true,"session":"web"}`, state(sess))
+
+	assert.Equal(t, "bad_credentials", code("/api/v1/auth/password/login", h2Cred{}, map[string]string{"password": "nope nope", "code": "000000"}))
+	assert.Equal(t, "bad_recovery_code", code("/api/v1/auth/recovery", h2Cred{}, map[string]string{"code": "aaaa-bbbb-cccc-dddd"}))
+	assert.Equal(t, "recovery_session_expired", code("/api/v1/auth/password/setup/begin", h2Cred{}, map[string]string{}))
+	r = e.do("POST", "/api/v1/auth/recovery", h2Cred{}, map[string]string{"code": fin.RecoveryCodes[0]})
+	require.Equal(t, 200, r.status, string(r.body))
+	assert.JSONEq(t, `{"initialized":true,"session":"recovery"}`, state(h2Cred{cookie: r.session()}))
+
+	// 真的没登录仍是 unauthorized
+	r = e.do("GET", "/api/v1/me", h2Cred{}, nil)
+	assert.Equal(t, 401, r.status)
+	assert.Equal(t, "unauthorized", r.code(t))
 }

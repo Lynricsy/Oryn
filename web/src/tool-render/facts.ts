@@ -17,7 +17,14 @@ import { rosterCounts, rosterOf, taskItems } from "./tools/task";
 import { countLines } from "./tools/write";
 import { unwrapXdevResult, xdevCardOf } from "./tools/xdev";
 import type { ToolJobStatus, ToolResultLike } from "./types";
-import { detailsRecord, isAbortedResult, isRecord, num, str } from "./util";
+import {
+	askEndedBy,
+	detailsRecord,
+	isAbortedResult,
+	isRecord,
+	num,
+	str,
+} from "./util";
 
 /**
  * 一次调用的状态：
@@ -151,6 +158,7 @@ export function toolCallStatus(input: ToolCallInput): ToolCallStatus {
 	if (input.running && !input.result) return "running";
 	if (input.jobStatus === "running") return "background";
 	if (interrupted) return "interrupted";
+	if (askEndedBy(input.result) === "owner") return "ok";
 	if (input.result?.isError === true || input.jobStatus === "failed")
 		return "error";
 	if (input.result) return "ok";

@@ -929,11 +929,51 @@ func TestDroppedByCoreGivenBack(t *testing.T) {
 		b, _ := json.Marshal(map[string]any{"type": "extension_ui_request", "id": "1", "method": "set_editor_text", "text": text, "prepend": true})
 		return f.s.takeBackDroppedLocked(th, b)
 	}
+	f.abort(th)
 	assert.False(t, editor("扩展写的"))
 	assert.True(t, editor("被丢掉"))
 	f.waitCopies(th.id, "被丢掉")
 	assert.Equal(t, sendReturned, f.sendState(th.id, "drop-key-1"))
 	assert.False(t, editor("被丢掉"), "只还一份")
+}
+
+// 开始之前就被 Core 拒绝：没有可用的模型时，Core 先答成功、把文字交还编辑器，再以同一个 id 答失败并发 prompt_result，不发
+// agent_start（真实 Core 抓到的次序）；到了花费上限时不答失败，agentInvoked 还是 true。线程停在出错，正文带着原因还给主人，
+// 之后还能接着发、冻结环境。
+func TestNotStartedStopsThread(t *testing.T) {
+	const noModel = `No model selected.\n\nUse /login, set an API key environment variable, or create /x/agent.db`
+	for name, tc := range map[string]struct{ refuse, result, why string }{
+		"没有模型": {`{"type":"response","id":%q,"command":"prompt","success":false,"error":"` + noModel + `"}`,
+			`{"type":"prompt_result","id":%q,"agentInvoked":false,"status":"error","sessionSettled":true,"error":{"message":"` + noModel + `","retryable":false}}`, "-nomodel"},
+		"花费上限": {"", `{"type":"prompt_result","id":%q,"agentInvoked":true,"status":"error","error":{"code":"cost_cap","message":"cost cap reached"}}`, "-failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.thread(f.orb("ready"), StateIdle)
+			a := onProc(th, "bootA.1")
+			f.sendKeyed(th.id, "refused-key-1", promptText("第一条"), noReply)
+			written := sent(a)[0]
+			id := idOf(t, written)
+			f.respond(th, written, true, `{}`)
+			f.s.onFrame(f.ctx, th, th.orbID, []byte(`{"type":"extension_ui_request","id":"u","method":"set_editor_text","text":"第一条","prepend":true}`))
+			for _, frame := range []string{tc.refuse, tc.result} {
+				if frame != "" {
+					f.s.onFrame(f.ctx, th, th.orbID, fmt.Appendf(nil, frame, id))
+				}
+			}
+			f.waitCopies(th.id, "第一条")
+			assert.Equal(t, sendReturned, f.sendState(th.id, "refused-key-1"))
+			copies, err := f.st.Q.ListThreadComposerConflicts(f.ctx, th.id)
+			require.NoError(t, err)
+			require.Len(t, copies, 1)
+			assert.Contains(t, copies[0].Device, tc.why)
+			th.mu.Lock()
+			defer th.mu.Unlock()
+			assert.Equal(t, StateError, th.state)
+			assert.True(t, th.live.Quiescent())
+			assert.True(t, th.resettle, "向 Core 核对静止，环境才能冻结")
+		})
+	}
 }
 
 // 模板展开后对不上，只看它自己的信号：应答之前写过停止、又没有别的证明的，按无法确认还给主人。期间别的消息排了队、开了回合，

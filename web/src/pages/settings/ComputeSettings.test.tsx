@@ -86,6 +86,7 @@ describe("设置 → 运行节点", () => {
 		const token = await within(dialog).findByTestId("compute-token");
 		expect(token).toHaveTextContent("节点 gpu-box 的令牌只显示这一次");
 		expect(token).toHaveTextContent("opv_mock_ONLY_SHOWN_ONCE");
+		expect(token).toHaveTextContent("systemctl restart oryn-provider");
 		expect(requests).toContain("POST /api/v1/providers");
 		fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -104,7 +105,7 @@ describe("设置 → 运行节点", () => {
 		const token = await within(dialog).findByTestId("compute-token");
 		expect(token).toHaveTextContent("runner studio-2 的令牌只显示这一次");
 		expect(token).toHaveTextContent("启动命令");
-		expect(token).toHaveTextContent("orbd run --runner --dir");
+		expect(token).toHaveTextContent('orbd run --runner --dir "$PWD"');
 		await waitFor(() =>
 			expect(within(group("Runner")).getByText("studio-2")).toBeVisible(),
 		);

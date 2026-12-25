@@ -137,7 +137,7 @@ describe("线程菜单「更换 Orb…」", () => {
 
 	it.each([
 		["runner", { kind: "runner" }, "runner 不能更换规格"],
-		["box", { box: true }, "box 的规格在 Boxes 页管理"],
+		["box", { box: true }, "Box 的规格在 Boxes 页管理"],
 		["搬迁中", { swap: swap({ stage: "probe" }) }, "这台 orb 正在更换规格"],
 		[
 			"未知阶段也算搬迁中",

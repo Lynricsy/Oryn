@@ -242,7 +242,7 @@ func TestTaskDeadline(t *testing.T) {
 	e.s.scan(e.ctx)
 	assert.Equal(t, []string{thr}, e.th.aborted)
 	require.Len(t, e.n.posts, 1)
-	assert.Contains(t, e.n.posts[0], "GitHub task time limit reached")
+	assert.Contains(t, e.n.posts[0], "GitHub 任务到了时限")
 	assert.Nil(t, e.threadIssue(7).DeadlineAt)
 	e.s.scan(e.ctx)
 	assert.Len(t, e.th.aborted, 1, "只处理一次")

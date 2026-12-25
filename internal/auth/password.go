@@ -59,7 +59,7 @@ const (
 )
 
 var (
-	errBadPassword = newErr(http.StatusUnauthorized, "unauthorized", "密码或验证码错误")
+	errBadPassword = newErr(http.StatusUnauthorized, "bad_credentials", "密码或验证码错误")
 	// errReauthFailed 是已登录会话复核时凭据不对：用 403，不能用 401——客户端把 401 当成会话失效，会直接踢回登录页。
 	errReauthFailed = newErr(http.StatusForbidden, "reauth_failed", "密码或验证码错误")
 	// errPasswordBusy 在 Argon2id 闸门已满时返回：此时尚未比对任何凭据，不泄露密码或验证码对不对。
@@ -262,9 +262,9 @@ func storePassword(ctx context.Context, q *db.Queries, cred passwordCredential, 
 	return q.DeleteWebSessionsByPassword(ctx, keep)
 }
 
-// BeginPasswordSetup 开始用密码 + TOTP 初始化。入口同 BeginSetup：token 非空 = 首次初始化；为空 = 恢复流程。
-func (s *Service) BeginPasswordSetup(ctx context.Context, r *http.Request, token string) (TOTPEnrollment, error) {
-	c := &ceremony{Kind: ceremonyPasswordSetup}
+// BeginPasswordSetup 开始用密码 + TOTP 初始化。入口与 language 同 BeginSetup：token 非空 = 首次初始化；为空 = 恢复流程。
+func (s *Service) BeginPasswordSetup(ctx context.Context, r *http.Request, token, language string) (TOTPEnrollment, error) {
+	c := &ceremony{Kind: ceremonyPasswordSetup, Language: language}
 	if _, err := s.beginSetupEntry(ctx, r, token, c); err != nil {
 		return TOTPEnrollment{}, err
 	}

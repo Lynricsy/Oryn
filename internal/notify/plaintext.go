@@ -58,6 +58,23 @@ func plainSummary(md string, maxRunes int) string {
 	return b.String()
 }
 
+// Plain 把 agent 写的 Markdown 提问转成纯文本，不截断。
+func Plain(md string) string { return strings.Join(plainLines(md), "\n") }
+
+// plainWhole 同 Plain，另报告转换有没有丢内容：代码块只留第一行、HTML 会丢弃，有这些时为假。
+func plainWhole(md string) (string, bool) {
+	whole := true
+	_ = ast.Walk(mdParser.Parse(gmtext.NewReader([]byte(md))), func(n ast.Node, _ bool) (ast.WalkStatus, error) {
+		switch n.Kind() {
+		case ast.KindFencedCodeBlock, ast.KindCodeBlock, ast.KindHTMLBlock, ast.KindRawHTML:
+			whole = false
+			return ast.WalkStop, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	return Plain(md), whole
+}
+
 // plainOneLine 同 plainSummary，但各行以空格连成一行（适合「发言人：内容」这类单行摘要）。
 func plainOneLine(md string, maxRunes int) string {
 	if maxRunes <= 0 {
