@@ -35,7 +35,7 @@ import {
 } from "../../../lib/jsonl";
 import { TEXT_SCALE, useTheme } from "../../../state/theme";
 import { Icon } from "../../ui/icons";
-import { Button, TextInput, tabClass } from "../../ui/primitives";
+import { Button, EmptyState, TextInput, tabClass } from "../../ui/primitives";
 import { PreviewNote } from "./PreviewNote";
 
 /** 标准文字大小下一行的高度（px），按文字大小缩放。 */
@@ -403,19 +403,29 @@ export default function JsonlPreview({
 				)}
 			</div>
 			{items.length === 0 ? (
-				<p className="min-h-0 flex-1 p-3 text-faint text-sm">
-					{total === 0
-						? t(
+				<div className="min-h-0 flex-1">
+					{total === 0 ? (
+						<EmptyState
+							icon="fileCode"
+							title={t(
 								doc.truncated
 									? "files.preview.table.noCompleteRow"
 									: "files.preview.jsonl.empty",
-							)
-						: matches && matches.scanned < total
-							? t("files.preview.jsonl.scanning", {
-									percent: Math.floor((matches.scanned / total) * 100),
-								})
-							: t("files.preview.jsonl.noMatches")}
-				</p>
+							)}
+						/>
+					) : matches && matches.scanned < total ? (
+						<p className="p-3 text-faint text-sm">
+							{t("files.preview.jsonl.scanning", {
+								percent: Math.floor((matches.scanned / total) * 100),
+							})}
+						</p>
+					) : (
+						<EmptyState
+							icon="search"
+							title={t("files.preview.jsonl.noMatches")}
+						/>
+					)}
+				</div>
 			) : (
 				<div
 					ref={scrollRef}

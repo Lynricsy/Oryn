@@ -45,7 +45,6 @@ export function DiffSplitToggle(): ReactNode {
 	return (
 		<IconButton
 			box="xs"
-			size={14}
 			icon="columns"
 			label={t("changes.diff.split")}
 			active={split}

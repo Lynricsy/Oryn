@@ -38,7 +38,11 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../../components/ui/QueryState";
+import {
+	EmptyLine,
+	LoadError,
+	Skeleton,
+} from "../../../components/ui/QueryState";
 import { confirmAction } from "../../../lib/confirm";
 import { clearSent, useDialogDraft } from "../../../lib/dialog-draft";
 import { useUnsaved } from "../../../lib/leave-page";
@@ -153,7 +157,6 @@ function LinkRow({
 				<IconButton
 					icon="trash"
 					box="sm"
-					size={14}
 					label={t("projectLinks.deleteLabel", { name: l.linkedProjectName })}
 					pending={del.isPending}
 					onClick={() => void remove()}
@@ -284,7 +287,7 @@ function AddDialog({
 			<form id={formId} className="flex flex-col gap-4" onSubmit={submit}>
 				<LoadError query={projects} />
 				{all && candidates.length === 0 ? (
-					<p className="text-muted text-sm">{t("projectLinks.noCandidates")}</p>
+					<EmptyLine>{t("projectLinks.noCandidates")}</EmptyLine>
 				) : (
 					<Field label={t("projectLinks.project")}>
 						<Select

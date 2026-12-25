@@ -21,7 +21,7 @@ import { formatRelative } from "../../lib/format";
 import { useKeptDraft } from "../../state/kept-drafts";
 import { Callout } from "../ui/data";
 import { Button, Dialog, ErrorText, TextArea } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 /** 没保存的草稿与它依据的修订号。 */
 interface Draft {
@@ -254,12 +254,18 @@ function AgentNotesDialog({
 				) : (
 					<ErrorText error={clear.error} />
 				)}
-				<p
-					data-testid="space-agent-notes-text"
-					className={`m-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere] ${notes.notes ? "text-fg" : "text-faint"}`}
-				>
-					{notes.notes || t("space.notes.coordinatorEmpty")}
-				</p>
+				{notes.notes ? (
+					<p
+						data-testid="space-agent-notes-text"
+						className="m-0 whitespace-pre-wrap text-fg text-sm leading-relaxed [overflow-wrap:anywhere]"
+					>
+						{notes.notes}
+					</p>
+				) : (
+					<EmptyLine testId="space-agent-notes-text">
+						{t("space.notes.coordinatorEmpty")}
+					</EmptyLine>
+				)}
 			</div>
 		</Dialog>
 	);

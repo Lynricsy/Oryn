@@ -210,14 +210,12 @@ export default function ModelPreview({
 						<IconButton
 							icon="frameCorners"
 							box="sm"
-							size={15}
 							label={t("files.preview.model.resetView")}
 							onClick={() => viewRef.current?.reset()}
 						/>
 						<IconButton
 							icon="box"
 							box="sm"
-							size={15}
 							active={wireframe}
 							label={t("files.preview.model.wireframe")}
 							onClick={() => setWireframe((w) => !w)}

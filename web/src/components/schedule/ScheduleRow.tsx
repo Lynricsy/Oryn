@@ -37,14 +37,14 @@ const LAST_TONE: Record<Schemas["ScheduleRunStatus"], Tone> = {
 };
 
 /** 定时的显示名：有名字用名字；线程内定时无名时用目标线程的标题。 */
-export function useScheduleTitle(s: Schedule): string {
+export function useScheduleTitle(s: Schedule | undefined): string {
 	const { t } = useTranslation();
 	const thread = useIndex((st) =>
-		s.threadId ? st.threads[s.threadId] : undefined,
+		s?.threadId ? st.threads[s.threadId] : undefined,
 	);
-	if (s.name.trim()) return s.name.trim();
+	if (s?.name.trim()) return s.name.trim();
 	if (thread) return parseTitleCard(thread.title).text || t("thread.untitled");
-	return s.threadId ?? t("sidebar.scheduledRuns");
+	return s?.threadId ?? t("sidebar.scheduledRuns");
 }
 
 export function ScheduleRow({
@@ -204,7 +204,7 @@ export function ScheduleRow({
 								onSelect: async () => {
 									if (
 										await confirmAction({
-											title: t("schedule.deleteConfirm"),
+											title: t("schedule.deleteConfirm", { name: title }),
 											body: t("schedule.deleteConfirmBody"),
 											action: t("common.delete"),
 											danger: true,

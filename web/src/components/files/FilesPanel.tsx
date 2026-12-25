@@ -171,7 +171,6 @@ export default function FilesPanel({
 					<IconButton
 						key={id}
 						icon={action.icon}
-						size={15}
 						label={t(action.title)}
 						onClick={() => runAction(id)}
 					/>,

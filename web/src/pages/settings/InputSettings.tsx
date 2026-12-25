@@ -268,7 +268,7 @@ function ShortcutRow({
 						onClick={() => bind(null)}
 					/>
 					<IconButton
-						icon="undo"
+						icon="rotateCcw"
 						label={t("actions.reset", { name })}
 						disabled={keymap[action.id] === undefined && !displaced.length}
 						onClick={(e) => {

@@ -55,7 +55,7 @@ import { revealWhenReady } from "../transcript/reveal";
 import { ProjectBadge } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { Kbd, Spinner, ThreadStateIcon } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { Highlighted, PaletteFrame } from "./PaletteFrame";
 import { closePalette, paletteStore } from "./palette-state";
 
@@ -725,9 +725,9 @@ export function CommandPalette(): ReactNode {
 				</div>
 			)}
 			{groups.length === 0 && !listsFailed && (
-				<p className="px-2.5 py-6 text-center text-faint text-sm">
-					{t("palette.empty")}
-				</p>
+				<div className="px-2.5">
+					<EmptyLine>{t("palette.empty")}</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => (
 				// biome-ignore lint/a11y/useSemanticElements: listbox 里的选项分组（WAI-ARIA group），不是表单的 fieldset

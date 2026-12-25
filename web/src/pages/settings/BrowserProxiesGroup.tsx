@@ -15,6 +15,7 @@ import {
 	useDeleteBrowserProxy,
 	useTestBrowserProxy,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -282,14 +283,11 @@ export default function BrowserProxiesGroup(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			{proxies.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.proxy.emptyTitle")}</EmptyPanel>
+			)}
 			{proxies.isSuccess && (
 				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.proxy.emptyTitle")}
-							{" · "}
-						</span>
-					)}
 					{t("browserProfiles.proxy.hint")}
 				</p>
 			)}

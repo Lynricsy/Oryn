@@ -16,7 +16,7 @@ import { formatBytes, formatDateTime } from "../../../lib/format";
 import { textScaleFactor } from "../../../state/theme";
 import { FileTypeIcon } from "../../ui/FileTypeIcon";
 import { Icon } from "../../ui/icons";
-import { ErrorText } from "../../ui/primitives";
+import { EmptyState, ErrorText } from "../../ui/primitives";
 import { Skeleton } from "../../ui/QueryState";
 import type { BlobPreviewProps } from "./types";
 
@@ -161,9 +161,7 @@ export default function ArchivePreview({
 				</p>
 			)}
 			{sorted.length === 0 ? (
-				<div className="flex flex-1 items-center justify-center p-6 text-faint text-sm">
-					{t("files.preview.archive.empty")}
-				</div>
+				<EmptyState icon="archive" title={t("files.preview.archive.empty")} />
 			) : (
 				<>
 					<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_5.5rem] gap-3 border-border border-b px-3 py-1 text-faint text-xs @lg:grid-cols-[minmax(0,1fr)_5.5rem_9.5rem]">

@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useWidthAtLeast } from "../files/hooks";
 import { Callout } from "../ui/data";
 import { Button, EmptyState } from "../ui/primitives";
-import { Skeleton } from "../ui/QueryState";
+import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { FileChangeLabel, FileDiff } from "./FileDiff";
 import { type GitFileChange, STATUS_LETTER, STATUS_TONE } from "./git";
 import { RUN_REVIEW_SPLIT_WIDTH } from "./RunReview";
@@ -78,9 +78,9 @@ export function SnapshotReview({
 					<Skeleton variant="text" />
 				</div>
 			) : repo.files.length === 0 ? (
-				<p className="px-2 py-1 text-faint text-xs">
-					{t("runReview.compare.repoEmpty")}
-				</p>
+				<div className="px-2">
+					<EmptyLine>{t("runReview.compare.repoEmpty")}</EmptyLine>
+				</div>
 			) : (
 				<ul>
 					{repo.files.map((f) => (

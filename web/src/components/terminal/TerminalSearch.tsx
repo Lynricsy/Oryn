@@ -8,9 +8,7 @@ import { useTranslation } from "react-i18next";
 import { isImeKeyEvent } from "../../lib/ime";
 import type { TermLike, TermSearchResults } from "../../state/terminals";
 import { Icon } from "../ui/icons";
-
-const ICON_BUTTON =
-	"inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg disabled:opacity-40";
+import { IconButton } from "../ui/primitives";
 
 export function TerminalSearch({
 	term,
@@ -95,35 +93,26 @@ export function TerminalSearch({
 				>
 					{count}
 				</span>
-				<button
-					type="button"
-					className={ICON_BUTTON}
-					aria-label={t("terminal.search.prev")}
-					title={t("terminal.search.prev")}
+				<IconButton
+					icon="chevronUp"
+					box="xs"
+					label={t("terminal.search.prev")}
 					disabled={!query}
 					onClick={() => find("prev")}
-				>
-					<Icon name="chevronUp" size={14} />
-				</button>
-				<button
-					type="button"
-					className={ICON_BUTTON}
-					aria-label={t("terminal.search.next")}
-					title={t("terminal.search.next")}
+				/>
+				<IconButton
+					icon="chevronDown"
+					box="xs"
+					label={t("terminal.search.next")}
 					disabled={!query}
 					onClick={() => find("next")}
-				>
-					<Icon name="chevronDown" size={14} />
-				</button>
-				<button
-					type="button"
-					className={ICON_BUTTON}
-					aria-label={t("terminal.search.close")}
-					title={t("terminal.search.close")}
+				/>
+				<IconButton
+					icon="close"
+					box="xs"
+					label={t("terminal.search.close")}
 					onClick={close}
-				>
-					<Icon name="close" size={14} />
-				</button>
+				/>
 			</div>
 			<p className="px-1 pt-0.5 text-[11px] text-faint">
 				{t("terminal.search.hint")}

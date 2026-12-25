@@ -68,7 +68,6 @@ export function TestResultView({
 				{onClose && (
 					<IconButton
 						icon="close"
-						size={12}
 						box="xs"
 						label={t("common.close")}
 						onClick={onClose}

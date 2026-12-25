@@ -22,6 +22,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Artifact } from "../../api/artifact-queries";
 import { copyToClipboard } from "../../lib/clipboard";
+import { confirmAction } from "../../lib/confirm";
 import {
 	baseName,
 	type FileEntry,
@@ -172,7 +173,6 @@ export function FileBrowser({
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const [dialog, setDialog] = useState<NameDialog | null>(null);
 	const [name, setName] = useState("");
-	const [confirmDelete, setConfirmDelete] = useState<FileEntry | null>(null);
 	const [opError, setOpError] = useState<unknown>(null);
 	/** 操作成功后的一行提示（发布后「已复制公开链接」） */
 	// 最近一次发布：公开链接，以及自动复制是否真的成功（失败时留下链接手动复制）
@@ -473,7 +473,7 @@ export function FileBrowser({
 				setDialog({ kind: "rename", entry, dir: parentPath(entry.path) });
 				return;
 			case "delete":
-				if (entry) setConfirmDelete(entry);
+				if (entry) void doDelete(entry);
 				return;
 			case "download":
 				if (entry) download(entry.path);
@@ -565,14 +565,33 @@ export function FileBrowser({
 	};
 
 	const doDelete = async (entry: FileEntry) => {
-		const ok = await run(async () => {
+		const dir = isDirEntry(entry);
+		if (
+			!(await confirmAction({
+				title: t(
+					dir ? "files.dialog.deleteDirTitle" : "files.dialog.deleteTitle",
+					{
+						name: entry.name,
+					},
+				),
+				body: t(
+					dir ? "files.dialog.deleteDirBody" : "files.dialog.deleteBody",
+					{
+						path: entry.path,
+					},
+				),
+				action: t("common.delete"),
+				danger: true,
+			}))
+		)
+			return;
+		await run(async () => {
 			if (!source) return;
 			await source.remove(entry.path);
 			dropDrafts(source.id, entry.path);
 			if (selected && isWithin(selected, entry.path)) select(null);
 			await loadDir(parentPath(entry.path) || (rootPath ?? ""));
 		});
-		if (ok) setConfirmDelete((e) => (e === entry ? null : e));
 	};
 
 	// 根标签放不下时（窄面板 / 手机）横向滚动：哪一侧还有标签，就在那一侧渐隐，提示可以滑；选中的标签滚进可视范围
@@ -639,7 +658,6 @@ export function FileBrowser({
 					{source.caps.write && (
 						<IconButton
 							icon="filePlus"
-							size={15}
 							label={t("files.actions.newFile")}
 							onClick={() => onAction("newFile", null)}
 						/>
@@ -647,7 +665,6 @@ export function FileBrowser({
 					{source.caps.write && source.caps.mkdir && (
 						<IconButton
 							icon="folderPlus"
-							size={15}
 							label={t("files.actions.newFolder")}
 							onClick={() => onAction("newFolder", null)}
 						/>
@@ -655,14 +672,12 @@ export function FileBrowser({
 					{source.caps.write && source.caps.upload && (
 						<IconButton
 							icon="upload"
-							size={15}
 							label={t("files.actions.upload")}
 							onClick={() => onAction("upload", null)}
 						/>
 					)}
 					<IconButton
 						icon="refresh"
-						size={15}
 						label={t("files.actions.refresh")}
 						onClick={refreshAll}
 					/>
@@ -919,32 +934,6 @@ export function FileBrowser({
 					)}
 					<ErrorText error={opError} />
 				</form>
-			</Dialog>
-			<Dialog
-				open={confirmDelete !== null}
-				onClose={() => setConfirmDelete(null)}
-				title={t("files.dialog.deleteTitle")}
-				footer={
-					<>
-						<Button onClick={() => setConfirmDelete(null)}>
-							{t("common.cancel")}
-						</Button>
-						<Button
-							variant="danger"
-							pending={busy}
-							onClick={() => confirmDelete && void doDelete(confirmDelete)}
-						>
-							{t("common.delete")}
-						</Button>
-					</>
-				}
-			>
-				<p className="text-sm">
-					{confirmDelete && isDirEntry(confirmDelete)
-						? t("files.dialog.deleteDirBody", { path: confirmDelete.path })
-						: t("files.dialog.deleteBody", { path: confirmDelete?.path ?? "" })}
-				</p>
-				<ErrorText error={opError} />
 			</Dialog>
 		</div>
 	);

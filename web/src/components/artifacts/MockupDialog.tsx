@@ -29,7 +29,7 @@ import {
 	Radio,
 	TextInput,
 } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import type { Deliver } from "./artifact-exports";
 
 export type MockupFormat = "mockup-png" | "mockup-pdf";
@@ -287,9 +287,7 @@ export function MockupDialog({
 						</div>
 					) : null}
 					{docQuery.isSuccess && pages.length === 0 && (
-						<span className="text-faint text-xs">
-							{t("artifacts.mockup.noFrames")}
-						</span>
+						<EmptyLine>{t("artifacts.mockup.noFrames")}</EmptyLine>
 					)}
 					{noFramesSelected && (
 						<span className="text-err text-xs">

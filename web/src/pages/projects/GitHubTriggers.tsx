@@ -45,7 +45,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import { PRIMARY_BOT_ID } from "../../lib/bots";
 import { confirmAction } from "../../lib/confirm";
 import { useDialogDraft } from "../../lib/dialog-draft";
@@ -332,7 +332,6 @@ function ModelPool({
 									<IconButton
 										icon="close"
 										box="xs"
-										size={12}
 										label={t("github.triggers.removeModel", { model: name })}
 										onClick={() =>
 											onChange(
@@ -797,7 +796,7 @@ export function GitHubTriggers({ project }: { project: Project }): ReactNode {
 			{triggers.isPending && <Skeleton variant="rows" count={2} />}
 			<LoadError query={triggers} />
 			{triggers.isSuccess && list.length === 0 && (
-				<p className="text-faint text-xs">{t("github.triggers.empty")}</p>
+				<EmptyLine>{t("github.triggers.empty")}</EmptyLine>
 			)}
 			{list.length > 0 && (
 				<ul className="-mx-2 flex flex-col">

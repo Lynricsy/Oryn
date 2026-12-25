@@ -162,7 +162,6 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 								<IconButton
 									icon="chevronLeft"
 									box="xs"
-									size={13}
 									label={t("space.questions.prev")}
 									disabled={index === 0}
 									onClick={() => go(index - 1)}
@@ -173,7 +172,6 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 								<IconButton
 									icon="chevronRight"
 									box="xs"
-									size={13}
 									label={t("space.questions.next")}
 									disabled={index === total - 1}
 									onClick={() => go(index + 1)}
@@ -183,7 +181,6 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 						<IconButton
 							icon={open ? "chevronDown" : "chevronUp"}
 							box="xs"
-							size={13}
 							aria-expanded={open}
 							label={t(
 								open ? "space.questions.collapse" : "space.questions.expand",

@@ -26,7 +26,7 @@ import { TitleGlyph } from "../ui/data";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText, Select, Spinner } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 
 type Choice = { kind: "new"; projectId: string } | IntakeTarget;
 
@@ -249,7 +249,7 @@ function Picker({ source }: { source: IntakeSource }): ReactNode {
 						</ul>
 					)}
 					{!preview && source.files.length === 0 && (
-						<p className="text-muted">{t("intake.empty")}</p>
+						<EmptyLine>{t("intake.empty")}</EmptyLine>
 					)}
 				</section>
 

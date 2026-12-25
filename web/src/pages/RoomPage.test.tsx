@@ -16,9 +16,10 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantPane } from "../components/layout/AssistantPane";
 import { ShellDialogs } from "../components/layout/ShellDialogs";
+import { confirmStore } from "../lib/confirm";
 import { M44_IDS, M46_IDS } from "../mock/fixtures";
 import { MockServer } from "../mock/server";
-import { answerConfirm } from "../test/confirm";
+import { toastsStore } from "../state/toasts";
 import { RoomPage } from "./RoomPage";
 
 const watch = vi.hoisted(() => ({
@@ -284,20 +285,27 @@ describe("RoomPage", () => {
 		).toBeNull();
 	});
 
-	it("设置菜单归档：先确认，确认后 POST archive", async () => {
+	it("设置菜单归档：直接归档、不弹确认，提示里能撤销", async () => {
+		toastsStore.setState({ toasts: [] });
 		mount(`/assistant/rooms/${M46_IDS.empty}`);
 		await screen.findByTestId("room-title");
 		fireEvent.click(screen.getByRole("button", { name: "房间设置" }));
 		fireEvent.click(await screen.findByRole("menuitem", { name: "归档房间" }));
-		const asked = await answerConfirm(true);
-		expect(asked.title).toBe("归档房间「研究员、写手」？");
-		await waitFor(() =>
-			expect(
-				requests.some((r) => r.path.endsWith(`${M46_IDS.empty}/archive`)),
-			).toBe(true),
-		);
 		expect(await screen.findByTestId("room-dock-notice")).toHaveTextContent(
 			"房间已归档",
+		);
+		expect(confirmStore.getState().pending).toBeNull();
+		await waitFor(() => expect(toastsStore.getState().toasts).toHaveLength(1));
+		const [toast] = toastsStore.getState().toasts;
+		expect(toast?.text).toContain("研究员、写手");
+		act(() => toast?.action?.run());
+		await waitFor(() =>
+			expect(
+				requests.some((r) => r.path.endsWith(`${M46_IDS.empty}/unarchive`)),
+			).toBe(true),
+		);
+		await waitFor(() =>
+			expect(screen.queryByText("房间已归档", { exact: false })).toBeNull(),
 		);
 	});
 });

@@ -67,7 +67,6 @@ export const ProjectsPane = memo(function ProjectsPane({
 					</NavLink>
 					<IconButton
 						icon="plus"
-						size={15}
 						label={t("projects.new")}
 						className="absolute top-1/2 right-1 -translate-y-1/2"
 						onClick={() => {

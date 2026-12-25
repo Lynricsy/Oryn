@@ -37,7 +37,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { botLabel } from "./bot-name";
 
 /** 工具规则条数上限（同服务端）。 */
@@ -159,7 +159,6 @@ function ToolRow({
 					<IconButton
 						icon="trash"
 						box="sm"
-						size={14}
 						label={t("assistantSettings.mcpAccess.toolRemove", { name })}
 						onClick={() => onChange(null)}
 					/>
@@ -417,9 +416,9 @@ export function McpAccessDialog({
 													{!manualMode &&
 														listed.length === 0 &&
 														unlisted.length === 0 && (
-															<p className="text-faint text-sm">
+															<EmptyLine>
 																{t("assistantSettings.mcpAccess.toolsEmpty")}
-															</p>
+															</EmptyLine>
 														)}
 													<ul className="flex flex-col gap-1.5">
 														{listed.map((tool) => (

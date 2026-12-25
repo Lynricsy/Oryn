@@ -137,7 +137,6 @@ export const FrameLabel = memo(function FrameLabel({
 							key={b.key}
 							icon={b.icon}
 							box="xs"
-							size={13}
 							label={b.label}
 							data-testid={`canvas-frame-${b.key}`}
 							onClick={() => b.run?.()}

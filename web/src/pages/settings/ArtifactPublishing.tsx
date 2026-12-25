@@ -14,6 +14,7 @@ import {
 	useSetArtifactPrefs,
 	useUnpublishArtifact,
 } from "../../api/artifact-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
 import { ErrorText, Spinner, Toggle } from "../../components/ui/primitives";
@@ -164,9 +165,7 @@ export function ArtifactPublishing(): ReactNode {
 			{list.isPending && <Skeleton count={2} />}
 			<LoadError query={list} />
 			{list.data?.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("artifacts.share.settings.empty")}
-				</p>
+				<EmptyPanel>{t("artifacts.share.settings.empty")}</EmptyPanel>
 			)}
 		</Group>
 	);
