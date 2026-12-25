@@ -25,7 +25,6 @@ import { formatDateTime, formatRelative } from "../../lib/format";
 import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
 import { MD_SIZE } from "../transcript/NoticeLine";
-import { GLASS_PILL_BTN } from "../ui/glass";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -38,11 +37,9 @@ import {
 /** 页头的白板入口：写过时带 `v{n}`。 */
 export function RoomBoardButton({
 	room,
-	compact,
 	onOpen,
 }: {
 	room: Room;
-	compact: boolean;
 	onOpen: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -54,20 +51,13 @@ export function RoomBoardButton({
 			aria-label={
 				n > 0 ? t("rooms.board.openVersion", { n }) : t("rooms.board.open")
 			}
-			className={
-				compact
-					? GLASS_PILL_BTN
-					: "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
-			}
+			className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-muted text-xs hover:bg-hover hover:text-fg"
 			onClick={onOpen}
 		>
-			<Icon name="fileText" size={compact ? 20 : 15} aria-hidden />
-			{!compact && <span>{t("rooms.board.open")}</span>}
+			<Icon name="fileText" size={15} aria-hidden />
+			<span>{t("rooms.board.open")}</span>
 			{n > 0 && (
-				<span
-					aria-hidden
-					className={`text-faint tabular-nums ${compact ? "absolute top-1 right-1.5 text-2xs leading-none" : ""}`}
-				>
+				<span aria-hidden className="text-faint tabular-nums">
 					{t("rooms.board.version", { n })}
 				</span>
 			)}

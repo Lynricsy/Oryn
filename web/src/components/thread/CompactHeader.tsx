@@ -18,6 +18,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useNavigate } from "react-router";
 import type { NativeIcon, NativeMark, NativeSeg } from "../../lib/host";
 import {
 	avatarHex,
@@ -25,11 +26,13 @@ import {
 	isDark,
 	NativeHeaderContext,
 	nativeItems,
+	SF_ICON,
 	useHeaderCover,
 	useHeaderTheme,
 	useNativeHeaderActive,
 	useNativeHeaderAvailable,
 	useNativeHeaderPart,
+	useNativeHeroAvailable,
 	useSlotFrame,
 } from "../../lib/native-header";
 import { glyphTile } from "../../lib/nerd-mask";
@@ -38,8 +41,13 @@ import { moveFocus } from "../../lib/roving";
 import { uiStore, useUi } from "../../state/ui";
 import { ChromeLead, WindowControls } from "../layout/WindowControls";
 import { firstGrapheme, nameHue } from "../ui/data";
-import { ROUND_GLASS, ROUND_GLASS_HIDDEN } from "../ui/glass";
-import { Icon } from "../ui/icons";
+import {
+	GLASS_PILL,
+	GLASS_PILL_BTN,
+	ROUND_GLASS,
+	ROUND_GLASS_HIDDEN,
+} from "../ui/glass";
+import { Icon, type IconName } from "../ui/icons";
 import type { MenuItem } from "../ui/primitives";
 
 /** 标题菜单开合的过渡时长（ms）。 */
@@ -47,6 +55,20 @@ const MENU_MS = 160;
 
 /** 标题菜单里带说明的一行（状态行的第二行是当前状态）。 */
 export type Row = MenuItem & { sub?: ReactNode };
+
+/** 页头右边的一枚图标钮：给 `to` 的是链接，否则点了走 `onSelect`。 */
+export interface HeaderTool {
+	id: string;
+	icon: IconName;
+	label: string;
+	to?: string;
+	onSelect?: () => void;
+	/** 悬停说明，缺省同 `label` */
+	title?: string;
+	/** 图标右上角的小字（只在网页画，读屏名里要写全） */
+	note?: string;
+	attrs?: { [key: `data-${string}`]: string };
+}
 
 /** 原生页头的胶囊内容，与网页的 `glyph` / `meta` 一一对应。 */
 export interface CompactHeaderNative {
@@ -87,6 +109,7 @@ export function CompactHeader({
 	status = [],
 	groups = [],
 	native: nativeContent,
+	tools = [],
 	trailing,
 	children,
 }: {
@@ -124,7 +147,9 @@ export function CompactHeader({
 		dark: boolean;
 		theme: ReturnType<typeof useHeaderTheme>;
 	}) => CompactHeaderNative;
-	/** 右边的圆钮 */
+	/** 右边的图标钮：一枚是圆钮，几枚合成一块玻璃胶囊；iOS 上交给原生的工具胶囊画 */
+	tools?: HeaderTool[];
+	/** 右边要自己画的钮（线程的视图菜单、Bot 头像），自己登记原生页头 */
 	trailing?: ReactNode;
 	/** 随页头挂载的对话框 */
 	children?: ReactNode;
@@ -148,6 +173,13 @@ export function CompactHeader({
 	const theme = useHeaderTheme(probeRef, nativeOn);
 	const leadFrame = useSlotFrame(leadRef, nativeOn);
 	const titleFrame = useSlotFrame(capsuleRef, nativeOn);
+	const navigate = useNavigate();
+	const toolsRef = useRef<HTMLDivElement>(null);
+	// 旧壳不收工具胶囊：右边的钮仍由网页画
+	const toolsOn = useNativeHeroAvailable() && registers && tools.length > 0;
+	const toolsFrame = useSlotFrame(toolsRef, toolsOn);
+	const toolsNative = native && toolsOn;
+	const solo = tools.length === 1;
 	// 不登记的那份不探测遮挡：它看不见，探测会把原生页头误判成被盖住
 	useHeaderCover(
 		headerRef,
@@ -212,6 +244,24 @@ export function CompactHeader({
 				}
 			: null,
 		registers,
+	);
+
+	useNativeHeaderPart(
+		"tools",
+		toolsFrame && {
+			frame: toolsFrame,
+			items: tools.map(({ id: toolId, icon, label }) => ({
+				id: toolId,
+				symbol: SF_ICON[icon] ?? "circle",
+				label,
+			})),
+			onTap: (toolId) => {
+				const tool = tools.find((x) => x.id === toolId);
+				if (tool?.to) navigate(tool.to);
+				else tool?.onSelect?.();
+			},
+		},
+		toolsOn,
 	);
 
 	const close = (refocus: boolean) => {
@@ -324,6 +374,59 @@ export function CompactHeader({
 					/>
 				)}
 			</div>
+			{tools.length > 0 && (
+				<div
+					ref={toolsRef}
+					data-native-slot={toolsOn ? "tools" : undefined}
+					aria-hidden={toolsNative || undefined}
+					className={
+						solo
+							? "flex shrink-0"
+							: `${toolsNative ? "opacity-0" : "glass"} ${GLASS_PILL}`
+					}
+				>
+					{tools.map((tool) => {
+						const props = {
+							...tool.attrs,
+							"aria-label": tool.label,
+							title: tool.title ?? tool.label,
+							tabIndex: toolsNative ? -1 : undefined,
+							className: !solo
+								? GLASS_PILL_BTN
+								: toolsNative
+									? ROUND_GLASS_HIDDEN
+									: ROUND_GLASS,
+						};
+						const face = (
+							<>
+								<Icon name={tool.icon} size={solo ? 19 : 20} />
+								{tool.note && (
+									<span
+										aria-hidden
+										className="absolute top-1 right-1.5 text-2xs text-faint tabular-nums leading-none"
+									>
+										{tool.note}
+									</span>
+								)}
+							</>
+						);
+						return tool.to ? (
+							<Link key={tool.id} to={tool.to} {...props}>
+								{face}
+							</Link>
+						) : (
+							<button
+								key={tool.id}
+								type="button"
+								onClick={tool.onSelect}
+								{...props}
+							>
+								{face}
+							</button>
+						);
+					})}
+				</div>
+			)}
 			{trailing}
 			{chromeRight && <WindowControls side="right" className="ml-1" />}
 			{children}

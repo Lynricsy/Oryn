@@ -58,6 +58,16 @@ export function RoomPage(): ReactNode {
 	const compact = bp === "compact";
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
 	const bleedTop = expanded ? 0 : safeTop;
+	const rootRef = useRef<HTMLDivElement>(null);
+	// 页头自己让出顶部安全区：外壳的那一份撤掉，免得让两遍（同线程页）
+	useLayoutEffect(() => {
+		const main = rootRef.current?.closest("main");
+		if (!main || expanded) return;
+		main.dataset.safeBleed = "";
+		return () => {
+			delete main.dataset.safeBleed;
+		};
+	}, [expanded]);
 	const layout: ScreenHeaderLayout = {
 		sidebarToggle: !expanded,
 		veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL,
@@ -72,7 +82,10 @@ export function RoomPage(): ReactNode {
 	const data = room.data;
 	const missing = room.error instanceof ApiError && room.error.status === 404;
 	return (
-		<div className="@container relative flex h-full min-w-0 flex-1">
+		<div
+			ref={rootRef}
+			className="@container relative flex h-full min-w-0 flex-1"
+		>
 			<Sheet
 				inset={expanded}
 				className={`relative flex h-full min-w-0 flex-1 flex-col overflow-visible ${expanded ? DC_SHEET_RIGHT : ""}`}
