@@ -1,0 +1,9 @@
+m1 typeedit touch 5 busy type
+m1 typeedit touch 5 idle type
+m1 typeedit touch 5 busy pasteplus
+m1 typeedit touch 5 idle again
+m1 typeedit touch 6 busy imetap
+m1 typeedit touch 6 idle imetap
+m1 typeedit touch 6 idle imeaway
+m1 typeedit touch 5 busy imeblock
+m1 typeedit touch 5 idle imeblock
