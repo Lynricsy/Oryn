@@ -2721,7 +2721,7 @@
 		"tooMany": "Too many attempts. Try again shortly.",
 		"tooManyAfter": "Too many attempts. Try again in {{s}} seconds.",
 		"expiredTitle": "Your session expired. Sign in again.",
-		"expiredBody": "Anything you hadn't sent is still in the message box. You'll return to the same page after signing in.",
+		"expiredBody": "Unsent messages on the home page and in threads are still in the message box. You'll return to the same page after signing in.",
 		"expiredUnsaved": "Your unsaved changes are still on this page. Sign in from a new tab, then come back here to save them.",
 		"reloginInTab": "Open sign-in tab",
 		"backToLogin": "Go back and enter a recovery code again",

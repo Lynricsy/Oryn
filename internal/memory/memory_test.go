@@ -582,4 +582,17 @@ func TestOutputLanguageFollowsOwner(t *testing.T) {
 	got, err := e.svc.Settings(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "English", got.OutputLanguage)
+
+	// 重新生成 `.env` 之后，已有 bank 的说明跟着换
+	_, err = e.svc.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	e.configure(t, f, true)
+	for range 2 {
+		_, err = e.svc.Status(ctx)
+		require.NoError(t, err)
+	}
+	f.set(func(f *fakeHindsight) {
+		require.Len(t, f.puts, 2, "只重写一次")
+		assert.Contains(t, f.puts[1]["reflect_mission"], "一律使用简体中文")
+	})
 }

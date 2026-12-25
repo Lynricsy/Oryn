@@ -20,10 +20,12 @@ export const passkeyKeys = {
 	recovery: ["auth", "recovery-codes"],
 } as const;
 
+export const authStateKey = ["auth", "state"] as const;
+
 /** 登录页、初始化页打开时的状态：有没有初始化、这个浏览器带着哪种会话。`live`：回到这一页时重新读。 */
 export function useAuthState(live = false) {
 	return useQuery({
-		queryKey: ["auth", "state"],
+		queryKey: authStateKey,
 		queryFn: () => unwrap(api.GET("/api/v1/auth/state")),
 		staleTime: 0,
 		retry: false,

@@ -12,7 +12,13 @@ import {
 } from "@testing-library/react";
 import type { ParseKeys } from "i18next";
 import type { ReactNode } from "react";
-import { type Location, MemoryRouter, Route, Routes } from "react-router";
+import {
+	type Location,
+	MemoryRouter,
+	Route,
+	Routes,
+	useLocation,
+} from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Schemas, UNAUTHORIZED_EVENT } from "../api/client";
 import i18n from "../i18n";
@@ -29,6 +35,10 @@ vi.mock("@simplewebauthn/browser", () => ({
 	startAuthentication: vi.fn(async () => ({ id: "assertion" })),
 	startRegistration: vi.fn(async () => ({ id: "attestation" })),
 }));
+
+function AuthRoutes() {
+	return useLocation().pathname === "/setup" ? <SetupPage /> : <LoginPage />;
+}
 
 describe("初始化令牌走 URL 片段（L3）", () => {
 	afterEach(() => window.history.replaceState(null, "", "/"));
@@ -317,6 +327,8 @@ describe("密码 + 验证器", () => {
 				session: "none",
 			}),
 		);
+		// 过期那次留下的 401：带着它回去会立刻又被送回登录页
+		qc.setQueryData(["me"], { displayName: "旧的" });
 		authState({ initialized: true, session: "web" });
 		window.dispatchEvent(
 			new StorageEvent("storage", {
@@ -325,6 +337,33 @@ describe("密码 + 验证器", () => {
 			}),
 		);
 		expect(await screen.findByText("thread")).toBeInTheDocument();
+		expect(qc.getQueryData(["me"])).toBeUndefined();
+	});
+
+	it("恢复码通过后直接到重新设置登录方式，不说已经初始化过；状态没能重读也一样", async () => {
+		authState({ initialized: true, session: "none" });
+		replies["/api/v1/auth/recovery"] = () => {
+			replies["/api/v1/auth/state"] = () =>
+				Response.json({ code: "internal", message: "x" }, { status: 500 });
+			return Response.json({ remainingCodes: 9 });
+		};
+		mount("/login", <AuthRoutes />);
+		await waitFor(() =>
+			expect(qc.getQueryData(["auth", "state"])).toBeDefined(),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: t("auth.useRecoveryCode") }),
+		);
+		fireEvent.change(screen.getByRole("textbox"), {
+			target: { value: "aaaa-bbbb-cccc-dddd" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: t("auth.recover") }));
+		expect(
+			await screen.findByRole("button", { name: t("auth.usePasswordInstead") }),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByText(t("auth.alreadyInitialized")),
+		).not.toBeInTheDocument();
 	});
 
 	it("一打开就带着有效会话的登录页不自动跳走", async () => {

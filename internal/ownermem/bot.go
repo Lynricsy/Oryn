@@ -8,6 +8,7 @@ package ownermem
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -47,7 +48,7 @@ const (
 这里不是关于主人的记忆：不要把日志内容写成"主人是 / 主人决定 / 主人偏好"一类关于主人的事实；关于主人的信息由另一个记忆库负责。
 写法：每条事实自成一体，指代词换成具体名称；时间敏感的状态（"打算""正在""已完成"）带上日志的日期；不记录账号、邮箱、密钥、令牌。`
 	botReflectMission = `你在为 Oryn 的一个专职 Bot 整理它自己的职责与工作日志。只依据记忆库里的日志；新的状态覆盖旧的状态并带日期；` +
-		`这里的内容不是关于主人的事实，不要写成主人的属性。用简体中文。`
+		`这里的内容不是关于主人的事实，不要写成主人的属性。用%s。`
 )
 
 var botShortIDRe = regexp.MustCompile(`^[a-z2-7]{8}$`)
@@ -70,10 +71,10 @@ func BotBankID(shortID string) string {
 }
 
 // botBankConfig 是私有 bank 的配置：不做 observation 整理（日志按原样召回），Hindsight 自带重排关闭（与主人记忆一致）。
-func botBankConfig() map[string]any {
+func botBankConfig(lang string) map[string]any {
 	return map[string]any{
 		"retain_mission":      botRetainMission,
-		"reflect_mission":     botReflectMission,
+		"reflect_mission":     fmt.Sprintf(botReflectMission, lang),
 		"enable_observations": false,
 		"enable_reranking":    false,
 	}
@@ -98,20 +99,24 @@ func (s *Service) botBankHandle(ctx context.Context, shortID string) (*memory.Ba
 	return b, err
 }
 
-// ensureBotBank 惰性创建私有 bank 并写入配置；同一进程里每个 bank 只做一次（按 bank 分别缓存，不影响 `oryn-owner`）。
+// ensureBotBank 惰性创建私有 bank 并写入配置；同一进程里每个 bank 每种输出语言只做一次（按 bank 分别缓存，不影响 `oryn-owner`）。
 func (s *Service) ensureBotBank(ctx context.Context, b *memory.Bank) error {
+	lang, err := s.cfg.Memory.Language(ctx)
+	if err != nil {
+		return err
+	}
 	s.botMu.Lock()
 	defer s.botMu.Unlock()
-	if s.botBanks[b.ID()] {
+	if s.botBanks[b.ID()] == lang.Label {
 		return nil
 	}
-	if err := b.Ensure(ctx, botBankConfig()); err != nil {
+	if err := b.Ensure(ctx, botBankConfig(lang.Label)); err != nil {
 		return upstream("配置 bank "+b.ID(), err)
 	}
 	if s.botBanks == nil {
-		s.botBanks = map[string]bool{}
+		s.botBanks = map[string]string{}
 	}
-	s.botBanks[b.ID()] = true
+	s.botBanks[b.ID()] = lang.Label
 	return nil
 }
 

@@ -16,6 +16,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
+	authStateKey,
 	regenerateRecoveryCodes,
 	useAuthState,
 	usePasskeys,
@@ -171,6 +172,7 @@ function AlreadySignedIn({
 			<div className="flex flex-col gap-3">
 				<Button
 					variant="primary"
+					disabled={busy}
 					onClick={() => navigate("/", { replace: true })}
 				>
 					{t("auth.enter")}
@@ -502,9 +504,9 @@ export function LoginPage(): ReactNode {
 		if (session !== "web") signedOut.current = true;
 		else if (signedOut.current && !busy) {
 			signedOut.current = false;
-			void qc
-				.invalidateQueries({ queryKey: qk.me })
-				.then(() => goAfterLogin(next, navigate));
+			// 缓存里的身份还是过期那次的 401：不清掉，回去的页面会立刻又被送回来
+			qc.removeQueries({ queryKey: qk.me });
+			goAfterLogin(next, navigate);
 		}
 	}, [session, busy, qc, next, navigate]);
 
@@ -571,6 +573,12 @@ export function LoginPage(): ReactNode {
 			await unwrap(
 				api.POST("/api/v1/auth/recovery", { body: { code: recovery.trim() } }),
 			);
+			// 缓存的状态还是「没有会话」，初始化页会据此说「已经初始化过」
+			await qc.cancelQueries({ queryKey: authStateKey });
+			qc.setQueryData<Schemas["AuthState"]>(authStateKey, {
+				initialized: true,
+				session: "recovery",
+			});
 			navigate("/setup");
 		});
 	};
