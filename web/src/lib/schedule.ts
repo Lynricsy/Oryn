@@ -12,7 +12,7 @@ type ScheduleLike = Pick<
 	"kind" | "cron" | "every" | "at" | "timezone"
 >;
 
-/** 对话框里的四个 cron 预设（同时是摘要能翻成短语的四种表达式）。 */
+/** 对话框里的四个 cron 预设（摘要见 `describeCron`）。 */
 export const CRON_PRESETS = [
 	{ key: "daily9", cron: "0 9 * * *" },
 	{ key: "weekdays9", cron: "0 9 * * 1-5" },
@@ -103,8 +103,79 @@ export function describeEvery(seconds: number, t: TFunction): string {
 	return t("schedule.describe.everyMinutes", { n: seconds / 60 });
 }
 
+/** `2`、`1-5`、`1,3,5` → 排好序的数字；带 `*`、步长或越界为 null。 */
+function cronList(field: string, min: number, max: number): number[] | null {
+	const out = new Set<number>();
+	for (const part of field.split(",")) {
+		const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+		const from = Number(m?.[1]);
+		const to = Number(m?.[2] ?? m?.[1]);
+		if (!m || from < min || to > max || from > to) return null;
+		for (let n = from; n <= to; n++) out.add(n);
+	}
+	return [...out].sort((a, b) => a - b);
+}
+
+/** 能把一天（一小时）整除的步长：`*` 后接 `/n`；其余的间隔不均匀，不翻。 */
+function cronStep(field: string, whole: number): number | null {
+	const n = Number(/^\*\/(\d+)$/.exec(field)?.[1]);
+	return n > 0 && whole % n === 0 ? n : null;
+}
+
 /**
- * 表达式摘要：`every` →「每 30 分钟」；`once` → 本地化时间；`manual` →「手动 / Webhook 触发」；`cron` 命中四个预设时给短语
+ * 常见的 cron 表达式 → 短语：每天、工作日、周末、每周几、每月几号的一个或几个钟点，每小时第几分，每隔几分钟、几小时。
+ * 其余返回 null，由调用方显示原文。
+ */
+export function describeCron(cron: string, t: TFunction): string | null {
+	const [min, hour, dom, mon, dow, more] = cron.trim().split(/\s+/);
+	if (!min || !hour || !dom || mon !== "*" || !dow || more) return null;
+	const anyDay = dom === "*" && dow === "*";
+	if (hour === "*") {
+		if (!anyDay) return null;
+		const step = cronStep(min, 60);
+		if (step !== null || min === "*") return describeEvery((step ?? 1) * 60, t);
+		if (min === "0") return t("schedule.preset.hourly");
+		const at = cronList(min, 0, 59);
+		return at?.length === 1
+			? t("schedule.describe.hourlyAt", { m: at[0] })
+			: null;
+	}
+	const minutes = cronList(min, 0, 59);
+	if (minutes?.length !== 1) return null;
+	const mm = String(minutes[0]).padStart(2, "0");
+	const step = cronStep(hour, 24);
+	if (step !== null)
+		return anyDay && mm === "00" ? describeEvery(step * 3600, t) : null;
+	const hours = cronList(hour, 0, 23);
+	if (!hours || hours.length > 4) return null;
+	const sep = t("schedule.describe.sep");
+	const time = hours.map((h) => `${h}:${mm}`).join(sep);
+	if (anyDay) return t("schedule.describe.dailyAt", { time });
+	if (dow === "*") {
+		const days = cronList(dom, 1, 31);
+		return days && days.length <= 4
+			? t("schedule.describe.monthlyAt", { time, days: days.join(sep) })
+			: null;
+	}
+	if (dom !== "*") return null;
+	const week = cronList(dow, 0, 7);
+	if (!week) return null;
+	// 7 也是周日；周一排在最前
+	const days = [...new Set(week.map((d) => d || 7))].sort((a, b) => a - b);
+	const set = days.join("");
+	if (set === "1234567") return t("schedule.describe.dailyAt", { time });
+	if (set === "12345") return t("schedule.describe.weekdaysAt", { time });
+	if (set === "67") return t("schedule.describe.weekendsAt", { time });
+	return t("schedule.describe.weeklyAt", {
+		time,
+		days: days
+			.map((d) => t(`schedule.describe.day.${d as 1 | 2 | 3 | 4 | 5 | 6 | 7}`))
+			.join(sep),
+	});
+}
+
+/**
+ * 表达式摘要：`every` →「每 30 分钟」；`once` → 本地化时间；`manual` →「手动 / Webhook 触发」；`cron` 能翻成短语时给短语
  * （时区与浏览器不同时补上时区），否则原样显示表达式 + 时区。
  */
 export function describeSchedule(s: ScheduleLike, t: TFunction): string {
@@ -117,13 +188,16 @@ export function describeSchedule(s: ScheduleLike, t: TFunction): string {
 		return s.at === undefined
 			? t("schedule.describe.onceUnset")
 			: t("schedule.describe.once", { time: formatDateTime(s.at) });
-	const preset = cronPreset(s.cron);
 	const zone = s.timezone || "UTC";
-	if (preset) {
-		const phrase = t(`schedule.preset.${preset}`);
-		return zone === browserZone() ? phrase : `${phrase} · ${zone}`;
-	}
+	const phrase = describeCron(s.cron ?? "", t);
+	if (phrase) return zone === browserZone() ? phrase : `${phrase} · ${zone}`;
 	return `${(s.cron ?? "").trim()} · ${zone}`;
+}
+
+/** 确认卡上的重复规则（cron 或时长串）→ 短语；翻不了的原样。 */
+export function describeRepeat(rule: string, t: TFunction): string {
+	const sec = parseGoDuration(rule);
+	return sec === null ? (describeCron(rule, t) ?? rule) : describeEvery(sec, t);
 }
 
 /** 已有定义 → 表单输入（去掉只读字段）。 */
