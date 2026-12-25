@@ -167,6 +167,30 @@ describe("FileBrowser", () => {
 		mem.files.set("/r/a.txt", { text: "alpha", v: 1 });
 	});
 
+	it("手机上新建、上传与刷新收进一个菜单，把标题行让给仓库名", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		fireEvent(window, new Event("resize"));
+		try {
+			setup();
+			await screen.findByText("a.txt");
+			const newFile = t("files.actions.newFile");
+			expect(screen.queryByRole("button", { name: newFile })).toBeNull();
+			fireEvent.click(
+				screen.getByRole("button", { name: t("files.actions.menu") }),
+			);
+			expect(
+				screen.getByRole("menuitem", { name: t("files.actions.refresh") }),
+			).toBeInTheDocument();
+			fireEvent.click(screen.getByRole("menuitem", { name: newFile }));
+			expect(
+				within(screen.getByRole("dialog")).getByRole("textbox"),
+			).toBeInTheDocument();
+		} finally {
+			vi.unstubAllGlobals();
+			fireEvent(window, new Event("resize"));
+		}
+	});
+
 	it("新建文件：写入空文件（overwrite=false）并在编辑器中打开", async () => {
 		const write = vi.spyOn(mem.src, "write");
 		setup();

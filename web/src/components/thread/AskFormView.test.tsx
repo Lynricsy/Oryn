@@ -1,7 +1,8 @@
 /** ask 表单的 html 帧：图片原样渲染；普通 orb 线程（无 cwd）的相对路径以 fs/roots 的 workdir 为基准读取。 */
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { orbFileSource } from "../../lib/file-source";
+import { realtime } from "../../realtime/socket";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
 import { AskFormBody } from "./AskFormView";
 
@@ -127,5 +128,38 @@ describe("AskFormBody：html 帧中的图片", () => {
 		setTimeout(tick.resolve, 0);
 		await tick.promise;
 		expect(readBlob).not.toHaveBeenCalled();
+	});
+});
+
+describe("不回答", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+		resetThreadStores();
+	});
+
+	it("只结束这一问：不按取消发（那会停掉整轮），也不提交预选的选项", async () => {
+		const sent = vi.spyOn(realtime, "answerUi").mockResolvedValue(undefined);
+		const answer = vi.fn();
+		const view = render(
+			<AskFormBody
+				threadId="T-ask"
+				req={{
+					type: "extension_ui_request",
+					id: "f1",
+					method: "form",
+					html: htmlForm(""),
+				}}
+				answer={answer}
+			/>,
+		);
+		fireEvent.click(view.getByRole("button", { name: "不回答" }));
+		await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+		expect(sent.mock.calls[0]?.[1]).toEqual({
+			type: "extension_ui_response",
+			id: "f1",
+			cancelled: true,
+			timedOut: true,
+		});
+		expect(answer).not.toHaveBeenCalled();
 	});
 });

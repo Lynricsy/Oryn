@@ -280,6 +280,10 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	/** agent 正在提问：直接打字就是回答（插话会结束提问，见 docs/protocol.md） */
+	const asking = useThread(threadId, (s) =>
+		s.pendingUi.some((r) => r.method === "form"),
+	);
 	const stopping = useStopping(threadId);
 	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
 	const continuesSoon = useContinuesSoon(threadId) && !busy;
@@ -2026,7 +2030,11 @@ export const Composer = memo(function Composer({
 					ghost && text === ""
 						? ""
 						: busy
-							? t("composer.placeholderBusy")
+							? t(
+									asking
+										? "composer.placeholderAsk"
+										: "composer.placeholderBusy",
+								)
 							: t("composer.placeholder")
 				}
 				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
