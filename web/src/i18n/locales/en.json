@@ -2055,6 +2055,7 @@
 				"global": "Affects all projects ({{names}}) and conversations outside projects.",
 				"globalMore": "Affects all {{total}} projects ({{names}} and more) and conversations outside projects.",
 				"orbs": "Running orbs: {{running}}, updated within seconds. Other orbs: {{later}}, updated at their next start.",
+				"orbsNow": "Running orbs: {{running}}, updated within seconds.",
 				"restart": "Extensions, hooks and custom tools take effect after the agent restarts."
 			},
 			"hint": {

@@ -58,7 +58,8 @@ const json =
 	() =>
 		Response.json(body, { status });
 const conflict = (code: string) => json({ code, message: code }, 409);
-const t = (key: string, args?: object) => i18n.t(key as never, args as never);
+const t = (key: string, args?: object): string =>
+	String(i18n.t(key as never, args as never));
 
 function mount(copy = COPY) {
 	const client = new QueryClient({
@@ -74,7 +75,7 @@ function mount(copy = COPY) {
 }
 
 const button = (key: string, args?: object) =>
-	screen.findByRole("button", { name: t(key, args) as string });
+	screen.findByRole("button", { name: t(key, args) });
 
 test("先说明影响范围；这里也改过的默认不选、含密钥的不能选，只提交选中的", async () => {
 	replies = {
@@ -126,7 +127,7 @@ test("预览之后又变过：不算成功，换成最新的差异重新选", as
 		await button("configCopies.apply.submit", { count: 1 }),
 	);
 	expect(
-		await screen.findByText(t("errors.config_changed") as string),
+		await screen.findByText(t("errors.config_changed")),
 	).toBeInTheDocument();
 	await userEvent.click(
 		await button("configCopies.apply.submit", { count: 1 }),
@@ -151,7 +152,7 @@ test("撤回时发现之后又改过：不整个盖回去，列出差异让主�
 		within(screen.getByTestId("config-applied")).getByRole("button"),
 	);
 	expect(
-		await screen.findByText(t("configCopies.apply.changedSince") as string),
+		await screen.findByText(t("configCopies.apply.changedSince")),
 	).toBeInTheDocument();
 	await userEvent.click(
 		await button("configCopies.apply.submitUndo", { count: 1 }),

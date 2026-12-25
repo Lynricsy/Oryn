@@ -2055,6 +2055,7 @@
 				"global": "影响全部项目（{{names}}）和不属于项目的对话。",
 				"globalMore": "影响全部 {{total}} 个项目（{{names}} 等）和不属于项目的对话。",
 				"orbs": "正在运行的 {{running}} 个 orb 几秒内更新，另外 {{later}} 个下次启动时更新。",
+				"orbsNow": "正在运行的 {{running}} 个 orb 几秒内更新。",
 				"restart": "扩展、hook 和自定义工具要等 agent 重启才生效。"
 			},
 			"hint": {

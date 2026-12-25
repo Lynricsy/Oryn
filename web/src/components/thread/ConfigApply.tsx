@@ -266,10 +266,12 @@ function Reach({ target, reach }: { target: Target; reach: Preview["reach"] }) {
 							: t("configCopies.apply.reach.global", { names })}
 			</li>
 			<li>
-				{t("configCopies.apply.reach.orbs", {
-					running: reach.running,
-					later: reach.later,
-				})}
+				{t(
+					reach.later > 0
+						? "configCopies.apply.reach.orbs"
+						: "configCopies.apply.reach.orbsNow",
+					{ running: reach.running, later: reach.later },
+				)}
 			</li>
 			<li>{t("configCopies.apply.reach.restart")}</li>
 		</ul>
