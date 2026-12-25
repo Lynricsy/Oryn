@@ -38,6 +38,7 @@ import {
 	scheduleText,
 } from "../components/boxes/box-model";
 import { isMissing, NotFoundPage } from "../components/layout/NotFoundPage";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
@@ -250,7 +251,7 @@ function BoxBody({
 	const command = `oryn boxes deploy --on ${box.name} --name <app>`;
 	return (
 		<div
-			className={`mx-auto grid w-full max-w-5xl gap-8 ${wide ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+			className={`${PAGE_WIDE} grid gap-8 ${wide ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
 		>
 			<div className="flex min-w-0 flex-col gap-8">
 				{error != null && <ErrorText error={error} />}
@@ -434,7 +435,7 @@ function BoxHeaderActions({
 				title={t("boxes.apps.machineThread")}
 				disabled={stopped}
 				disabledReason={t("boxes.apps.startFirst")}
-				className="w-8 rounded-full! px-0"
+				className="w-8 rounded-full! px-0!"
 				onClick={() => startThread(box, undefined, () => navigate("/"))}
 			/>
 			<Menu
@@ -504,13 +505,13 @@ function BoxView({ boxId }: { boxId: string }): ReactNode {
 			</header>
 			<div
 				data-testid="box-scroll"
-				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 			>
 				<QueryState
 					query={box}
 					skeleton={
 						<div
-							className={`mx-auto grid w-full max-w-5xl gap-8 ${bp === "expanded" ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
+							className={`${PAGE_WIDE} grid gap-8 ${bp === "expanded" ? "grid-cols-[minmax(0,1fr)_18rem]" : ""}`}
 						>
 							<Skeleton variant="rows" count={6} />
 							<Skeleton variant="block" height={240} />

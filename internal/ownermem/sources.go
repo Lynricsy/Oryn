@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -112,7 +113,7 @@ func (s *Service) targetName(ctx context.Context, kind, id string) (string, erro
 		return p.Name, err
 	}
 	t, err := s.cfg.Q.GetThread(ctx, id)
-	return t.Title, err
+	return store.DisplayTitle(t.Title), err
 }
 
 // PutExclusion 设为不进助手记忆，已写入的随之遗忘（R6）。助手记忆没有运行时只记下排除项，
@@ -172,7 +173,7 @@ func (s *Service) forgetChange(ctx context.Context, threadID string, out apigen.
 	c := change{kind: apigen.OwnerMemoryChangeSourceForgotten, threadID: threadID,
 		after: map[string]any{"deleted": out.Deleted, "pending": out.Pending}}
 	if t, err := s.cfg.Q.GetThread(ctx, threadID); err == nil {
-		c.subject = t.Title
+		c.subject = store.DisplayTitle(t.Title)
 	}
 	return c
 }

@@ -26,6 +26,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -318,7 +319,7 @@ func (s *Service) threadTitle(ctx context.Context, threadID *string, cache map[s
 	}
 	var title *string
 	if th, err := s.cfg.Q.GetThread(ctx, *threadID); err == nil {
-		title = &th.Title
+		title = new(store.DisplayTitle(th.Title))
 	}
 	cache[*threadID] = title
 	return title

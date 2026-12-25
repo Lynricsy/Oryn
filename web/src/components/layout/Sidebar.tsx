@@ -67,7 +67,7 @@ export const Sidebar = memo(function Sidebar({
 				<Button
 					variant="primary"
 					size="sm"
-					className="w-7 px-0"
+					className="w-7 px-0!"
 					aria-label={t("sidebar.newThread")}
 					title={t("sidebar.newThread")}
 					onClick={() => {

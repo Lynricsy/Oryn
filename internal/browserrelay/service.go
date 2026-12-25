@@ -487,7 +487,7 @@ func (s *Service) activeWorkThreads(ctx context.Context) []threadSummary {
 		if r.ProjectID != nil {
 			pname = projNames[*r.ProjectID]
 		}
-		title := strings.TrimSpace(r.Title)
+		title := strings.TrimSpace(store.DisplayTitle(r.Title))
 		if title == "" {
 			title = r.ID
 		}

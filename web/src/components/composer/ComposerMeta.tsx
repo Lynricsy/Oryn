@@ -120,6 +120,40 @@ export function useThinkingOptions(threadId: string): {
 	return { options, configured, effective, reasons };
 }
 
+/** 厂商 logo + 模型短名（读屏念全名）：模型胶囊与子 agent 引导框的只读模型共用。 */
+export function ModelFace({
+	provider,
+	model,
+	name,
+	short,
+}: {
+	provider?: string;
+	model?: string;
+	name: string;
+	short: string;
+}): ReactNode {
+	return (
+		<>
+			<ModelLogo
+				provider={provider}
+				model={model}
+				size={14}
+				className="shrink-0"
+			/>
+			{short === name ? (
+				<span className="min-w-0 truncate font-medium">{name}</span>
+			) : (
+				<>
+					<span aria-hidden className="min-w-0 truncate font-medium">
+						{short}
+					</span>
+					<span className="sr-only">{name}</span>
+				</>
+			)}
+		</>
+	);
+}
+
 /**
  * 当前模型：厂商 logo + 名字（认得出品牌时去掉系列名，logo 已说明），点击在按钮上方弹出模型选择器（统一的 `ModelPicker`，
  * 顶部可切换角色；`/model` 也开这个）；右侧思考级别圆圈是单独的按钮，点开选级别（选项按模型能力，模型不推理时不显示圆圈）。
@@ -157,22 +191,12 @@ export const ModelChip = memo(function ModelChip({
 					picking ? close() : uiStore.getState().open({ kind: "model" })
 				}
 			>
-				<ModelLogo
+				<ModelFace
 					provider={model?.provider}
 					model={model?.id}
-					size={14}
-					className="shrink-0"
+					name={name}
+					short={short}
 				/>
-				{short === name ? (
-					<span className="min-w-0 truncate font-medium">{name}</span>
-				) : (
-					<>
-						<span aria-hidden className="min-w-0 truncate font-medium">
-							{short}
-						</span>
-						<span className="sr-only">{name}</span>
-					</>
-				)}
 			</button>
 			{reasons && (
 				<ThinkingMenu

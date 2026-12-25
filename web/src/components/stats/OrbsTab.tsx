@@ -12,7 +12,6 @@ import {
 	useStatsMeta,
 } from "../../api/stats-queries";
 import { formatDuration, formatOrbSpec } from "../../lib/format";
-import { useBreakpoint } from "../../lib/viewport";
 import { Legend } from "../charts/Legend";
 import { StackedBars } from "../charts/StackedBars";
 import { TIMELINE_COLOR } from "../charts/TimelineStrip";
@@ -26,6 +25,8 @@ import {
 	BreakdownTable,
 	KpiGrid,
 	KpiSkeleton,
+	ShowAll,
+	TOP,
 } from "./parts";
 import { coarseGrain, type StatsParams, type StatsWindow } from "./statsParams";
 
@@ -68,13 +69,13 @@ export function OrbsTab({
 	window: StatsWindow;
 }): ReactNode {
 	const { t } = useTranslation();
-	const bp = useBreakpoint();
 	const scope = { from: w.from, to: w.to, tz: w.tz, project: params.project };
 	const grain = coarseGrain(w.grain);
 	const main = useOrbStats({ ...scope, groupBy: grain });
 	const byType = useOrbStats({ ...scope, groupBy: "type" });
 	const list = useOrbStats({ ...scope, groupBy: "orb" });
 	const meta = useStatsMeta();
+	const [all, setAll] = useState(false);
 	const [open, setOpen] = useState<{ id: string; title: string } | null>(null);
 	// 预热池 orb（M11a）带「预热」徽标、后台预构建 orb（M35）带「预构建」徽标；统计接口不带池状态，取自 `GET orbs`
 	const pooled = new Map(
@@ -187,10 +188,8 @@ export function OrbsTab({
 					)}
 				</Card>
 			)}
-			{/* 两列卡片按内容高度顶对齐：短表不被长表撑出大片空白 */}
-			<div
-				className={`grid items-start gap-3 ${bp === "expanded" ? "grid-cols-2" : "grid-cols-1"}`}
-			>
+			{/* 明细很长：类型表与明细各占一整行 */}
+			<div className="flex min-w-0 flex-col gap-3">
 				<BreakdownTable
 					testId="table-type"
 					title={t("stats.orbs.byType")}
@@ -212,7 +211,7 @@ export function OrbsTab({
 						</div>
 					)}
 					<ul className="flex min-w-0 flex-col">
-						{orbs.map((o) => {
+						{(all ? orbs : orbs.slice(0, TOP)).map((o) => {
 							const title = o.label || t("stats.orbs.untitled");
 							const pool = pooled.get(o.key);
 							return (
@@ -248,6 +247,9 @@ export function OrbsTab({
 							);
 						})}
 					</ul>
+					{!all && orbs.length > TOP && (
+						<ShowAll count={orbs.length} onClick={() => setAll(true)} />
+					)}
 				</Card>
 			</div>
 			{open && (

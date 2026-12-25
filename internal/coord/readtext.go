@@ -8,6 +8,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/redact"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 )
 
@@ -73,7 +74,7 @@ func readText(t db.Thread, title string, p readPage, ref readRef) string {
 
 // readTitle 是给模型看的线程标题：脱敏，并去掉 Nerd 字形图标（模型看到的是私有区乱码）。
 func readTitle(red *redact.Redactor, title string) string {
-	return glyph.WithoutNerdIcon(red.Text(title))
+	return glyph.WithoutNerdIcon(red.Text(store.DisplayTitle(title)))
 }
 
 // checkReadArgs 校验 seq / offset / check 与其它读取参数的组合。

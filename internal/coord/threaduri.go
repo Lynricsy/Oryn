@@ -12,6 +12,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -186,7 +187,7 @@ func (s *Service) pullableItems(ctx context.Context, sc pullScope, q string) ([]
 		if t.LastMessageAt != nil {
 			at = *t.LastMessageAt
 		}
-		items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: t.State, Relation: r.Relation, UpdatedAt: at})
+		items = append(items, uriThread{URL: "thread://" + t.ID, Title: store.DisplayTitle(t.Title), State: t.State, Relation: r.Relation, UpdatedAt: at})
 	}
 	return items, nil
 }
@@ -225,7 +226,7 @@ func (s *Service) coordMentionable(ctx context.Context, f threads.ListFilter, sp
 		if t.LastMessageAt != nil {
 			at = *t.LastMessageAt
 		}
-		items = append(items, uriThread{URL: "thread://" + t.ID, Title: t.Title, State: string(t.State), UpdatedAt: at})
+		items = append(items, uriThread{URL: "thread://" + t.ID, Title: store.DisplayTitle(t.Title), State: string(t.State), UpdatedAt: at})
 	}
 	// threads.List 置顶在前；这里只按最近活动（同 pullCandidates 的 SQL 排序）
 	slices.SortStableFunc(items, func(a, b uriThread) int {
