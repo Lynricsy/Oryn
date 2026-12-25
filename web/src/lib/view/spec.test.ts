@@ -2,14 +2,12 @@
 import { describe, expect, it } from "vitest";
 import viewTools from "../../../../schema/view-tools.json";
 import {
-	CHECKLIST_MAX_ITEMS,
 	findBlock,
 	interactiveBlocks,
 	normalizeHtmlSpec,
 	normalizeUiSpec,
 	stripPrototypeKeys,
 	TREE_MAX_LEVELS,
-	TREE_MAX_NODES,
 	type TreeNode,
 	type ViewBlock,
 } from "./spec";
@@ -214,7 +212,7 @@ describe("normalizeUiSpec", () => {
 		});
 		expect(block).toMatchObject({
 			collapsedDepth: 2,
-			omitted: 0,
+			total: 5,
 			flattened: false,
 		});
 		expect(normalizeUiSpec({ blocks: [{ type: "tree", nodes: [] }] })).toBe(
@@ -248,13 +246,6 @@ describe("normalizeUiSpec", () => {
 		expect(shape(deep.nodes)).toBe(
 			"n0(n1(n2(n3(n4(n5(n6(n7 n8 n9)))))) back) root",
 		);
-
-		const flat = (n: number) =>
-			Array.from({ length: n }, (_, i) => ({ title: `n${i}`, depth: 0 }));
-		expect(treeOf({ nodes: flat(TREE_MAX_NODES) }).omitted).toBe(0);
-		const many = treeOf({ nodes: flat(TREE_MAX_NODES + 7) });
-		expect(many.nodes).toHaveLength(TREE_MAX_NODES);
-		expect(many.omitted).toBe(7);
 	});
 
 	it("流式中 depth / state 还没到的末尾节点与条目先不显示；收完后才按缺省补", () => {
@@ -272,39 +263,55 @@ describe("normalizeUiSpec", () => {
 				},
 			],
 		};
-		expect(normalizeUiSpec(list, true)?.blocks[0]).toMatchObject({ total: 1 });
+		expect(normalizeUiSpec(list, true)?.blocks[0]).toMatchObject({
+			items: [{ title: "x" }],
+		});
 		// 状态不认识时按未完成，绝不当成已完成
 		expect(normalizeUiSpec(list)?.blocks[0]).toMatchObject({
 			items: [
 				{ title: "x", state: "done" },
 				{ title: "y", state: "todo" },
 			],
-			done: 1,
-			total: 2,
 		});
 	});
 
-	it("checklist：超过上限时只留前面的条目，完成数与总数按全部条目算", () => {
-		const items = Array.from({ length: CHECKLIST_MAX_ITEMS + 3 }, (_, i) => ({
-			title: `t${i}`,
-			state: i >= CHECKLIST_MAX_ITEMS ? "done" : "todo",
-		}));
-		const block = normalizeUiSpec({ blocks: [{ type: "checklist", items }] })
-			?.blocks[0];
-		expect(block?.type === "checklist" && block.items).toHaveLength(
-			CHECKLIST_MAX_ITEMS,
-		);
-		expect(block).toMatchObject({ done: 3, total: CHECKLIST_MAX_ITEMS + 3 });
+	it("数据条数不设上限：契约不拒绝，归一化一条不丢", () => {
+		const defs = viewTools.tools[0]?.parameters.$defs as unknown as Record<
+			string,
+			{ properties: Record<string, object> }
+		>;
+		const cases: [string, string, Record<string, unknown>][] = [
+			["badges", "items", { label: "a" }],
+			["stats", "items", { label: "a", value: 1 }],
+			["keyValue", "items", { label: "a", value: 1 }],
+			["table", "rows", { k: 1 }],
+			["list", "items", { title: "a" }],
+			["timeline", "items", { title: "a" }],
+			["range", "items", { label: "a", low: 1, high: 2 }],
+			["sources", "items", { label: "a" }],
+			["tree", "nodes", { title: "a", depth: 0 }],
+			["checklist", "items", { title: "a", state: "todo" }],
+		];
+		for (const [type, key, item] of cases) {
+			expect(defs[type]?.properties[key]).not.toHaveProperty("maxItems");
+			const block = normalizeUiSpec({
+				blocks: [
+					{
+						type,
+						columns: [{ key: "k", label: "列" }],
+						[key]: Array.from({ length: 300 }, () => item),
+					},
+				],
+			})?.blocks[0] as unknown as Record<string, unknown>;
+			expect([type, (block[key] as unknown[]).length]).toEqual([type, 300]);
+		}
 	});
 
-	it("tree / checklist 的上限与契约一致：契约放行的内容前端都能完整显示", () => {
+	it("tree 的层数上限与契约一致：契约放行的内容前端都能完整显示", () => {
 		const defs = viewTools.tools[0]?.parameters.$defs;
-		const tree = defs?.tree.properties;
-		expect(tree?.nodes.maxItems).toBe(TREE_MAX_NODES);
-		expect(tree?.nodes.items.properties.depth.maximum).toBe(
+		expect(defs?.tree.properties.nodes.items.properties.depth.maximum).toBe(
 			TREE_MAX_LEVELS - 1,
 		);
-		expect(defs?.checklist.properties.items.maxItems).toBe(CHECKLIST_MAX_ITEMS);
 	});
 
 	it("契约里的每种叶子块前端都认识", () => {

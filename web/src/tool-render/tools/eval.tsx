@@ -8,6 +8,7 @@
  * complete | error, output, views, durationMs, statusEvents) render notebook-style
  * in the result section, live while the call runs.
  */
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDuration } from "../../lib/format";
@@ -717,14 +718,14 @@ const ERROR_NAME_RE =
 	/^(?:Uncaught )?([A-Za-z_$][\w.$]*(?:Error|Exception|Interrupt|Exit))\b(?::|$)/;
 
 /** 出错单元格的读数：异常类型（Python traceback 末行、JS 的 `TypeError: …`），否则退出码。 */
-function errorLabel(cell: DetailCell): string | null {
+function errorLabel(cell: DetailCell, t: TFunction): string | null {
 	const lines = cell.output.trimEnd().split("\n");
 	for (let i = lines.length - 1; i >= 0; i--) {
 		const m = ERROR_NAME_RE.exec((lines[i] ?? "").trim());
 		if (m) return m[1] ?? null;
 	}
 	return cell.exitCode !== null && cell.exitCode !== 0
-		? `exit ${cell.exitCode}`
+		? t("toolRender.meta.exit", { code: cell.exitCode })
 		: null;
 }
 
@@ -795,7 +796,7 @@ function Meta({
 	const states = cells.map((c) => cellState(c, finished));
 	const done = states.filter((s) => s === "ok" || s === "error").length;
 	const failed = cells.find((c) => c.status === "error");
-	const failedLabel = failed ? errorLabel(failed) : null;
+	const failedLabel = failed ? errorLabel(failed, t) : null;
 	const trunc = truncationOf(details);
 	const duration = cells.reduce((sum, c) => sum + (c.durationMs ?? 0), 0);
 	return (
@@ -932,7 +933,7 @@ function OutCell({
 						)}
 						{state === "error" && multi && (
 							<span className="tv-nb-state">
-								{errorLabel(detail) ?? t("toolRender.eval.failed")}
+								{errorLabel(detail, t) ?? t("toolRender.eval.failed")}
 							</span>
 						)}
 						{multi && detail.durationMs !== null && (
