@@ -658,7 +658,7 @@
 			"precise": "精确模式开场：发现遗漏时自动继续，可能产生额外费用",
 			"goal": "目标模式开场：把这段文字设为持久目标，agent 自主推进",
 			"guided-goal": "引导设定目标：可以先写个想法，也可以直接让 agent 提问",
-			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数或时长（如 5、30m）限制"
+			"loop": "循环模式开场：任务在每次 agent 停下后重发，可在任务前写次数、时长（如 5、30m）或条件（--until '<命令>'）限制"
 		},
 		"textOnlyStart": "/{{name}} 不支持图片或附件。请移除后再试，或改用普通消息开场。",
 		"threadOnlyCommand": "/{{name}} 作用于已开始的会话：先发一条消息开线程，再在线程里用它。",
@@ -919,6 +919,10 @@
 		"noCommands": "没有匹配的命令",
 		"placeholder": "回复… （/ 命令，! bash）",
 		"placeholderBusy": "引导正在进行的回合…",
+		"sendAs": "选择怎么发送",
+		"sendSteer": "引导（这一轮就看到）",
+		"sendQueue": "排队（这轮结束后再发）",
+		"sendInterrupt": "中断并马上处理这条",
 		"send": "发送",
 		"steer": "引导",
 		"coordinatorUnavailable": "协调对话里不能用「{{name}}」",
@@ -975,7 +979,7 @@
 			"vibe": "带队（vibe）模式：它只派活和检查，由几个帮手动手；带上文字则进入后发出",
 			"prewalk": "接力（prewalk）：想好方案后，换更快更省的模型动手",
 			"precise": "切换精确模式：结束前检查任务是否有遗漏，发现后自动继续，可能产生额外费用。带上任务则开启后发送。",
-			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长",
+			"loop": "循环模式：之后发的 prompt 在每次 agent 停下后重发，可限次数 / 时长，或用 --while / --until '<命令>' 按命令结果停止",
 			"goal": "目标模式：给 agent 一个持久目标让它自主推进；子命令 set / show / budget / pause / resume / drop",
 			"guided-goal": "让 agent 在对话里先问你几个问题，再据此设定目标",
 			"pause": "暂停 / 恢复全部 agent",
@@ -1007,8 +1011,7 @@
 			"stats": "/stats 会在 orb 里启动本地仪表盘，浏览器打不开。看会话统计请用 /session。",
 			"export": "/export 会把会话导出成 orb 里的 HTML 文件，Oryn 还没有下载入口，暂时不能用。",
 			"sessionDelete": "/session delete 会删掉线程绑定的会话文件，Oryn 里不能这样删。要删除这段对话，请在线程标题栏的「更多操作」里选「删除线程」；只想从列表收起，选「归档」。",
-			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。",
-			"loopCondition": "/{{name}} 在 Oryn 里还不支持 --while / --until：Core 的 RPC 循环不会执行判定命令，循环会一直跑下去。请改用次数或时长限制，如 /loop 5 <任务>、/loop 30m <任务>。"
+			"sshManaged": "SSH 主机由 Oryn 集中管理：到 设置 → SSH 主机 里添加或修改。"
 		},
 		"result": {
 			"shake": "精简上下文：{{summary}}",
@@ -1357,6 +1360,10 @@
 		"untitled": "未命名线程",
 		"working": "工作中…",
 		"archiveShipped": "归档为已交付",
+		"archiveShippedHint": "做完了",
+		"archiveShippedTitle": "事情做完了：归档，并在统计里计为已交付。只想从侧栏收起来就用「归档」",
+		"menuShare": "分享",
+		"menuOther": "其他",
 		"schedule": "定时…",
 		"scheduleNext": "定时：下次 {{when}}",
 		"schedulePaused": "定时已暂停",
@@ -2738,6 +2745,7 @@
 		"send_returned": "这条消息没有送达，或无法确认有没有送达。内容在输入框上方，没有自动重发",
 		"answer_undelivered": "线程的环境暂时连不上",
 		"answer_unconfirmed": "无法确认 agent 有没有收到",
+		"loop_condition_unsupported": "循环没有开始：这个线程的 Core 版本较旧，不会执行 --while / --until，循环会一直跑下去。请改用次数或时长限制（如 /loop 5 <任务>），或新建线程；线程在 runner 上时，先升级 runner。",
 		"attachment_withheld": "消息没有发送：里面有一张图没有包含这张图的全部打码。请移除它，或在附件条上点「查看」处理后再发",
 		"withheld_changed": "没有生效：这张图又有过新的打码，请重新看过再决定",
 		"orb_unavailable": "运行环境暂时连不上，请稍后重试",
@@ -5479,6 +5487,7 @@
 		"shellView": {
 			"label": "命令视图",
 			"pseudo": "伪代码",
+			"writes": "这一行会写文件",
 			"raw": "原始"
 		},
 		"lens": {
@@ -7945,7 +7954,7 @@
 			"url_credentials": "URL 内嵌凭据"
 		},
 		"header": {
-			"action": "分享…",
+			"action": "公开链接…",
 			"badge": "已公开",
 			"badgeTitle": "{{n}} 个公开链接，点击管理"
 		},
@@ -8850,6 +8859,7 @@
 			"search_history": "搜索历史消息",
 			"ask_owner": "向你提问",
 			"withdraw_question": "撤回提问",
+			"notify_owner": "主动通知你",
 			"answer_question": "回答提问",
 			"dismiss_question": "忽略提问",
 			"repo_add": "挂载关联仓库",
@@ -9120,6 +9130,13 @@
 		"project": "默认项目",
 		"projectHint": "空间里新建的线程默认用这个项目",
 		"menu": "空间操作",
+		"notify": {
+			"title": "通知",
+			"all": "全部通知",
+			"important": "只通知要紧的",
+			"off": "不通知",
+			"note": "要紧的：回复了你的消息、向你提问、出错，以及协调者主动告诉你的结果。其余只留未读点。"
+		},
 		"archive": "归档空间",
 		"unarchive": "取消归档",
 		"archived": "已归档",
@@ -12258,7 +12275,7 @@
 		"shareCopy": "分享副本…",
 		"png": "PNG 图片",
 		"shareLink": "分享链接",
-		"shareLinkAction": "分享链接…",
+		"shareLinkAction": "发送到其他 App…",
 		"failed": "分享失败"
 	},
 	"intake": {
@@ -12341,6 +12358,7 @@
 		"open": "回看本轮改动",
 		"title": "本轮改动",
 		"titleAt": "本轮改动 · {{time}}",
+		"recorded": "对话里记录到的改动",
 		"summary_one": "{{files}} 个文件 · {{count}} 次改动",
 		"summary_other": "{{files}} 个文件 · {{count}} 次改动",
 		"back": "返回改动列表",
@@ -12364,6 +12382,7 @@
 		},
 		"noDiff": {
 			"create": "新建文件，没有 diff 记录",
+			"empty": "新建了空文件",
 			"overwrite": "覆盖写入，没有 diff 记录",
 			"delete": "删除了这个文件",
 			"move": "移动了这个文件，没有 diff 记录",
@@ -12381,7 +12400,7 @@
 			"refresh": "刷新",
 			"reason": {
 				"missing": "这一轮没有快照（没有拍摄、已被清理，或目录不是 git 仓库）",
-				"incomplete": "这一轮的结束快照还没有完成，可以稍后刷新",
+				"incomplete": "这一轮的结束快照还没有完成，好了会自动显示",
 				"timeout": "拍摄工作区快照超时",
 				"too_many_files": "改动的文件太多，没有保留快照",
 				"misaligned": "错过了这一轮的开始或结束，首尾对不上",

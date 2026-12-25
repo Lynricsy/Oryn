@@ -6584,6 +6584,27 @@ func (e ShareScanConflictCode) Valid() bool {
 	}
 }
 
+// Defines values for SpaceNotifyLevel.
+const (
+	SpaceNotifyAll       SpaceNotifyLevel = "all"
+	SpaceNotifyImportant SpaceNotifyLevel = "important"
+	SpaceNotifyOff       SpaceNotifyLevel = "off"
+)
+
+// Valid indicates whether the value is a known member of the SpaceNotifyLevel enum.
+func (e SpaceNotifyLevel) Valid() bool {
+	switch e {
+	case SpaceNotifyAll:
+		return true
+	case SpaceNotifyImportant:
+		return true
+	case SpaceNotifyOff:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHAuditEntryKind.
 const (
 	SSHAuditConnect   SSHAuditEntryKind = "connect"
@@ -13013,7 +13034,7 @@ type CreateThreadRequest struct {
 	// `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 	// 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 	// `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-	// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+	// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 	// `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 	// 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 	StartMode     *CreateThreadRequestStartMode `json:"startMode,omitempty"`
@@ -13031,7 +13052,7 @@ type CreateThreadRequest struct {
 // `goal` 发 `set_goal{objective: prompt}`，由 Core 提交目标。`guided-goal` 发 `guided_goal{initial: prompt}` 启动访谈，
 // 以 `started: true` 为受理标志；`prompt` 仍必填，去首尾空白后为空串时省略 `initial`。
 // `loop` 发 `set_loop_mode{enabled:true, args: prompt}`，由 Core 解析 `/loop` 参数（次数 / 时长、任务）并提交任务；
-// Core 的 RPC 循环不执行 `--while` / `--until`，前三个词里出现它们 → 400 `invalid`。
+// 带 `--while` / `--until` 条件而 Core 低于 19.8.14（不执行条件）时，按下面的「被拒绝」处理。
 // `goal` / `guided-goal` / `loop` 不另发 prompt，不能带 `images` / `attachments`；`goal` / `loop` 须有非空 `prompt`，
 // 否则 400 `invalid`。被拒绝时首条任务不发，线程收到 `notice{code:"start_mode_refused", mode}`。
 type CreateThreadRequestStartMode string
@@ -17383,6 +17404,9 @@ type Notification struct {
 
 	// Kind `done` 回合完成、`input` 等待作答、`error` 出错、`budget` 预算告警（不属于任何线程）；也是渠道 `events` 的元素
 	Kind NotificationKind `json:"kind"`
+
+	// QuestionIds 仅 Space 协调者提问的 `input`：这条通知包含的提问卡 id（同一回合挂出的几张合成一条）
+	QuestionIds []string `json:"questionIds,omitempty"`
 
 	// QuickAnswer 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，
 	// 客户端可就地以选项作答。不受推送正文 300 字符上限约束（站内能显示完整问题）。
@@ -22903,6 +22927,10 @@ type Space struct {
 	ID   SpaceID `json:"id"`
 	Name string  `json:"name"`
 
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel SpaceNotifyLevel `json:"notifyLevel"`
+
 	// ProjectID 新线程的默认项目；省略 = 无项目
 	ProjectID *ProjectID `json:"projectId,omitempty"`
 
@@ -22948,6 +22976,10 @@ type SpaceNotes struct {
 	OwnerUpdatedAt *TimestampMs `json:"ownerUpdatedAt,omitempty"`
 }
 
+// SpaceNotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+type SpaceNotifyLevel string
+
 // SpaceOwnerNotesInput defines model for SpaceOwnerNotesInput.
 type SpaceOwnerNotesInput struct {
 	// BaseRevision 这次改写所依据的 `ownerRevision`
@@ -22963,6 +22995,10 @@ type SpacePatch struct {
 	// Icon 单个字形（一个字素，≤16 字节）；空串表示清除（之后可再被自动标题的卡片图标填入）
 	Icon *string `json:"icon,omitempty"`
 	Name *string `json:"name,omitempty"`
+
+	// NotifyLevel 协调对话的通知档位。`all` = 每个回合结束都通知；`important`（缺省）= 主人发起的回合、提问与待答请求、出错、协调者的
+	// 主动通知才通知，线程回报、定时与别的 agent 触发的回合只留未读点；`off` = 都不推送，提问、出错与主动通知仍写进通知列表（已读）。
+	NotifyLevel *SpaceNotifyLevel `json:"notifyLevel,omitempty"`
 
 	// ProjectID `prj_…`；空串 = 改为无项目
 	ProjectID *string `json:"projectId,omitempty"`

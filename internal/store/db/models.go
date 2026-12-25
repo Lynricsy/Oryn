@@ -2214,15 +2214,16 @@ type SlashCommandCache struct {
 }
 
 type Space struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Goal       string  `json:"goal"`
-	ProjectID  *string `json:"projectId"`
-	ThreadID   string  `json:"threadId"`
-	CreatedAt  int64   `json:"createdAt"`
-	UpdatedAt  int64   `json:"updatedAt"`
-	ArchivedAt *int64  `json:"archivedAt"`
-	Icon       *string `json:"icon"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Goal        string  `json:"goal"`
+	ProjectID   *string `json:"projectId"`
+	ThreadID    string  `json:"threadId"`
+	CreatedAt   int64   `json:"createdAt"`
+	UpdatedAt   int64   `json:"updatedAt"`
+	ArchivedAt  *int64  `json:"archivedAt"`
+	Icon        *string `json:"icon"`
+	NotifyLevel string  `json:"notifyLevel"`
 }
 
 type SpaceNote struct {

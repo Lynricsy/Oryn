@@ -658,7 +658,7 @@
 			"precise": "Starts in precise mode: the agent continues if it missed anything. Extra charges may apply.",
 			"goal": "Starts in goal mode: this text becomes a persistent goal the agent pursues on its own",
 			"guided-goal": "Guided goal: share a rough idea or let the agent ask the first question",
-			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count or duration first (e.g. 5, 30m) to bound it"
+			"loop": "Starts in loop mode: the task re-submits every time the agent yields; put a count, a duration (e.g. 5, 30m) or a condition (--until '<command>') first to bound it"
 		},
 		"textOnlyStart": "/{{name}} doesn't accept images or attachments. Remove them or start with a regular message.",
 		"threadOnlyCommand": "/{{name}} acts on a running conversation: start the thread with a message first, then use it there.",
@@ -919,6 +919,10 @@
 		"noCommands": "No matching commands",
 		"placeholder": "Reply… (/ commands, ! bash)",
 		"placeholderBusy": "Steer the running turn…",
+		"sendAs": "Choose how to send",
+		"sendSteer": "Steer (seen this turn)",
+		"sendQueue": "Queue (sent after this turn)",
+		"sendInterrupt": "Interrupt and handle this now",
 		"send": "Send",
 		"steer": "Steer",
 		"coordinatorUnavailable": "“{{name}}” isn't available in coordinator chats",
@@ -975,7 +979,7 @@
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
 			"prewalk": "Arm, restart, or cancel a one-shot model handoff",
 			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
-			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
+			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration, or stop on a command's result with --while / --until '<command>'",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
 			"guided-goal": "Let the agent interview you in chat, then set up the goal",
 			"pause": "Pause or resume all agents",
@@ -1007,8 +1011,7 @@
 			"stats": "/stats starts a local dashboard inside the orb that the browser can't reach. Use /session for session stats.",
 			"export": "/export writes the session as an HTML file inside the orb and Oryn has no download for it yet, so it's unavailable for now.",
 			"sessionDelete": "/session delete removes the session file this thread is bound to, so Oryn doesn't allow it. To delete this conversation, open “More actions” in the thread header and choose “Delete thread”; to just hide it from the list, choose “Archive”.",
-			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts.",
-			"loopCondition": "/{{name}} doesn't support --while / --until in Oryn yet: Core's RPC loop never runs the check command, so the loop would run forever. Bound it by count or duration instead, e.g. /loop 5 <task> or /loop 30m <task>."
+			"sshManaged": "SSH hosts are managed centrally by Oryn: add or change them in Settings → SSH hosts."
 		},
 		"result": {
 			"shake": "Shake: {{summary}}",
@@ -1357,6 +1360,10 @@
 		"untitled": "Untitled thread",
 		"working": "Working…",
 		"archiveShipped": "Archive as shipped",
+		"archiveShippedHint": "Done",
+		"archiveShippedTitle": "The work is done: archives the thread and counts it as shipped in your stats. Use Archive to just tidy the sidebar",
+		"menuShare": "Share",
+		"menuOther": "Other",
 		"schedule": "Schedule…",
 		"scheduleNext": "Schedule: next {{when}}",
 		"schedulePaused": "Schedule paused",
@@ -2738,6 +2745,7 @@
 		"answer_undelivered": "the thread's environment can't be reached right now",
 		"answer_unconfirmed": "Oryn can't tell whether the agent received it",
 		"send_returned": "This message wasn't delivered, or Oryn can't tell whether it was. Its text is above the input box and it wasn't sent again",
+		"loop_condition_unsupported": "The loop didn't start: this thread's Core is too old to run --while / --until, so it would loop forever. Bound it by count or duration (e.g. /loop 5 <task>), or start a new thread; if the thread is on a runner, upgrade the runner first.",
 		"attachment_withheld": "Nothing was sent: the message has an image that doesn't include every redaction made to it. Remove it, or choose Review on its attachment card, then send again",
 		"withheld_changed": "That didn't take effect: this image was redacted again. Look at it once more",
 		"orb_unavailable": "The environment can't be reached right now. Try again in a moment",
@@ -5479,6 +5487,7 @@
 		"shellView": {
 			"label": "Command view",
 			"pseudo": "Pseudo",
+			"writes": "This line writes files",
 			"raw": "Raw"
 		},
 		"lens": {
@@ -7945,7 +7954,7 @@
 			"url_credentials": "Credentials in URL"
 		},
 		"header": {
-			"action": "Share…",
+			"action": "Public link…",
 			"badge": "Public",
 			"badgeTitle": "{{n}} public links — click to manage"
 		},
@@ -8850,6 +8859,7 @@
 			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
+			"notify_owner": "Sent you a notification",
 			"answer_question": "Answered a question",
 			"dismiss_question": "Dismissed a question",
 			"repo_add": "Mounted a linked repository",
@@ -9120,6 +9130,13 @@
 		"project": "Default project",
 		"projectHint": "New threads in this Space use this project",
 		"menu": "Space actions",
+		"notify": {
+			"title": "Notifications",
+			"all": "Everything",
+			"important": "Only what matters",
+			"off": "Off",
+			"note": "What matters: replies to your messages, questions for you, failures, and results the coordinator chooses to tell you. Everything else only leaves an unread dot."
+		},
 		"archive": "Archive Space",
 		"unarchive": "Unarchive",
 		"archived": "Archived",
@@ -12258,7 +12275,7 @@
 		"shareCopy": "Share a copy…",
 		"png": "PNG image",
 		"shareLink": "Share link",
-		"shareLinkAction": "Share link…",
+		"shareLinkAction": "Send to another app…",
 		"failed": "Sharing failed"
 	},
 	"intake": {
@@ -12341,6 +12358,7 @@
 		"open": "Review this turn's changes",
 		"title": "This turn's changes",
 		"titleAt": "Turn changes · {{time}}",
+		"recorded": "Changes recorded in this conversation",
 		"summary_one": "{{files}} files · {{count}} edit",
 		"summary_other": "{{files}} files · {{count}} edits",
 		"back": "Back to changes",
@@ -12364,6 +12382,7 @@
 		},
 		"noDiff": {
 			"create": "New file, no diff recorded",
+			"empty": "Created an empty file",
 			"overwrite": "Overwritten, no diff recorded",
 			"delete": "This file was deleted",
 			"move": "File moved, no diff recorded",
@@ -12381,7 +12400,7 @@
 			"refresh": "Refresh",
 			"reason": {
 				"missing": "this turn has no snapshot (never taken, already cleaned up, or not a git repository)",
-				"incomplete": "the snapshot at the end of this turn is not finished yet; refresh later",
+				"incomplete": "the snapshot at the end of this turn is not finished yet; it will show up here once ready",
 				"timeout": "taking the workspace snapshot timed out",
 				"too_many_files": "too many files changed, so no snapshot was kept",
 				"misaligned": "the start or end of this turn was missed, so the two snapshots do not line up",

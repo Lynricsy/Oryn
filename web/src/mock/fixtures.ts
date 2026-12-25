@@ -1574,6 +1574,7 @@ export const spaces: Schemas["Space"][] = [
 		goal: "Space、全局助手与定时三件事在 Web 上落地，截图自查通过后合入 main。",
 		icon: "🚢",
 		projectId: projects[0]?.id,
+		notifyLevel: "important",
 		threadId: M9_IDS.spaceChat,
 		createdAt: NOW - 3 * 24 * HOUR,
 		updatedAt: NOW - 2 * HOUR,

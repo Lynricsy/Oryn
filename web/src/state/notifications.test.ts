@@ -4,6 +4,7 @@ import i18n from "../i18n";
 import { host, type MobileHost } from "../lib/host";
 import {
 	type AppNotification,
+	notificationHref,
 	notificationsStore,
 	notificationTag,
 	notificationText,
@@ -102,6 +103,15 @@ describe("通知 store", () => {
 		expect(s().unread).toBe(0);
 		expect(s().toasts).toEqual([]);
 		expect(FakeNotification.created).toHaveLength(0);
+	});
+
+	it("提问卡：点开带上包含的卡；答完或撤回后，还没消失的提示一并收掉", () => {
+		const n = note({ kind: "input", questionIds: ["oqs_1", "oqs_2"] });
+		expect(notificationHref(n)).toBe(`${n.url}?question=oqs_1,oqs_2`);
+		s().onNotification(n);
+		expect(s().toasts).toHaveLength(1);
+		s().onResolved([n.id], 1);
+		expect(s().toasts).toEqual([]);
 	});
 
 	it("正停在该线程页时不弹 toast（仍计入未读）", () => {
