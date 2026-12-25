@@ -84,12 +84,12 @@ export const ChartView = memo(function ChartView({
 	streaming: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
-	const canvasRef = useRef<HTMLCanvasElement>(null);
+	// 画布挂上才画：改用表格或没下载到时没有画布，切换主题不会把它们打回加载中
+	const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
 	// offline：Chart.js 没下载到；table：画不出来，改用表格
 	const [state, setState] = useState<"loading" | "ready" | "offline" | "table">(
 		"loading",
 	);
-	const [attempt, setAttempt] = useState(0);
 	const drawable = useMemo(() => hasChartData(block), [block]);
 	const themeVersion = useThemeVersion();
 	// 规格每次渲染都会重新归一化成新对象：按内容判断要不要重画
@@ -100,23 +100,29 @@ export const ChartView = memo(function ChartView({
 	const blockRef = useRef(block);
 	blockRef.current = block;
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: configKey、themeVersion 与 attempt 是重画的触发条件，块本身经 ref 读取
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 内容变了就重新画一次，包括已经改用表格的
+	useEffect(() => setState("loading"), [configKey]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: configKey 与 themeVersion 是重画的触发条件，块本身经 ref 读取
 	useEffect(() => {
-		if (streaming || !drawable) return;
+		if (streaming || !canvas) return;
 		let alive = true;
 		let chart: Chart | null = null;
 		setState("loading");
 		loadChartJs().then(
 			(ChartJs) => {
-				const canvas = canvasRef.current;
-				if (!alive || !canvas) return;
+				if (!alive) return;
 				const theme = readTheme();
 				ChartJs.defaults.color = theme.text;
 				ChartJs.defaults.borderColor = theme.grid;
 				ChartJs.defaults.font.family = theme.font;
 				ChartJs.defaults.font.size = 11;
-				const { options, ...plain } = blockRef.current;
-				for (const spec of options ? [{ ...plain, options }, plain] : [plain]) {
+				const { options, ...rest } = blockRef.current;
+				// 去掉选项重画时留着字段映射：没有它，{date, value} 这样的数据点认不出来，只剩空坐标轴
+				const plain = options?.parsing
+					? { ...rest, options: { parsing: options.parsing } }
+					: rest;
+				for (const spec of options ? [{ ...rest, options }, plain] : [plain]) {
 					const config = buildChartConfig(spec, theme, motionAllowed());
 					try {
 						// 配置来自模型：结构由 Chart.js 自己解释，这里只保证是普通对象
@@ -141,7 +147,7 @@ export const ChartView = memo(function ChartView({
 			alive = false;
 			chart?.destroy();
 		};
-	}, [configKey, themeVersion, streaming, drawable, attempt]);
+	}, [canvas, configKey, themeVersion, streaming]);
 
 	const label = block.title ?? t("view.block.chart");
 	if (!streaming && drawable && state === "table")
@@ -174,7 +180,7 @@ export const ChartView = memo(function ChartView({
 						style={{ height: block.height }}
 					>
 						{t("view.block.chartFailed")}
-						<Button icon="refresh" onClick={() => setAttempt((n) => n + 1)}>
+						<Button icon="refresh" onClick={() => setState("loading")}>
 							{t("view.html.retry")}
 						</Button>
 					</div>
@@ -186,7 +192,7 @@ export const ChartView = memo(function ChartView({
 								className="absolute inset-0 rounded-sm bg-fg/5"
 							/>
 						)}
-						<canvas ref={canvasRef} role="img" aria-label={label} />
+						<canvas ref={setCanvas} role="img" aria-label={label} />
 					</div>
 				)}
 			</div>

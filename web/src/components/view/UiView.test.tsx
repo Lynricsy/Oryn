@@ -527,6 +527,19 @@ describe("UiView 块渲染", () => {
 			expect(screen.queryByRole("table")).toBeNull();
 		});
 
+		it("去掉选项重画时留着字段映射", async () => {
+			chartMock.configs = [];
+			const parsing = { xAxisKey: "date", yAxisKey: "value" };
+			renderView(
+				chart(
+					{ datasets: [{ data: [{ date: "2026-01-01", value: 3 }] }] },
+					{ bad: true, parsing },
+				),
+			);
+			await waitFor(() => expect(chartMock.configs).toHaveLength(2));
+			expect(chartMock.configs[1]?.options).toMatchObject({ parsing });
+		});
+
 		it("去掉选项仍画不出：改用数据表格", async () => {
 			chartMock.always = true;
 			renderView(chart(DATA));
