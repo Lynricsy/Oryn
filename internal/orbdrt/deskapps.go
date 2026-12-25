@@ -283,6 +283,10 @@ func (d *desktop) launchApp(ctx context.Context, id string) error {
 	if id == vscodeApp && !d.sandbox {
 		args = append(args, "--no-sandbox")
 	}
+	if id == vscodeApp && d.id != mainScreen {
+		// 扩展的登录信息存在应用数据里，用本屏的密钥环（见 startDbus）加密；各屏共用一份数据会互相冲掉。
+		args = append(args, "--user-data-dir="+filepath.Join(d.dir(), "vscode"))
+	}
 	if _, _, err := d.spawnIn(dir, "app-"+id, a.Exec[0], args, d.env()); err != nil {
 		cancel()
 		return errf(http.StatusInternalServerError, "failed", "start %s: %v", id, err)
