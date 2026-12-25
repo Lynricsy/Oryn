@@ -94,7 +94,7 @@ func jsonInt(n int64) string {
 	return string(b)
 }
 
-// M55：basis 规范化（#12 → 12，网页标题压成一行并截断，同一引用只留第一条）；超过 10 条、非法 kind、非 http(s) 的 url →
+// M55：basis 规范化（#12 → 12，网页标题压成一行并截断，同一引用只留第一条）；一条研究发现的 10 个来源加关联线程放得下；超过 12 条、非法 kind、非 http(s) 的 url →
 // invalid_request，不落库。
 func TestTellOwnerBasis(t *testing.T) {
 	d := newDeliveryEnv(t)
@@ -107,11 +107,18 @@ func TestTellOwnerBasis(t *testing.T) {
 	assert.Equal(t, []basisRef{{Kind: "thread", Ref: "T-abc"}, {Kind: "item", Ref: "12"}, {Kind: "schedule", Ref: "sch_01ABC"},
 		{Kind: "finding", Ref: "rsr_01XYZ"}, {Kind: "url", Ref: "https://example.com/a", Title: "海盘兽 打法"}}, got[:5])
 	assert.Equal(t, strings.Repeat("长", basisTitleMax), got[5].Title)
+	full := `{"text":"更正","basis":[`
+	for i := range 10 {
+		full += `{"kind":"url","ref":"https://example.com/p` + strconv.Itoa(i) + `"},`
+	}
+	r = d.tell(full+`{"kind":"thread","ref":"T-abc"}]}`, false, "")
+	require.False(t, r.IsError, r.Text)
+	assert.Len(t, r.Details.(map[string]any)["basis"], 11)
 	tooMany := `{"text":"x","basis":[` + strings.TrimSuffix(strings.Repeat(`{"kind":"item","ref":"1"},`, basisMax+1), ",") + `]}`
 	for _, args := range []string{tooMany, `{"text":"x","basis":[{"kind":"pr","ref":"a/b#1"}]}`, `{"text":"x","basis":[{"kind":"url","ref":"ftp://example.com"}]}`} {
 		errText(t, d.tell(args, false, ""), CodeInvalid)
 	}
 	rows, err := d.st.Q.ListMainMessagesSince(d.ctx, db.ListMainMessagesSinceParams{ThreadID: d.main.ID})
 	require.NoError(t, err)
-	assert.Len(t, rows, 1)
+	assert.Len(t, rows, 2)
 }

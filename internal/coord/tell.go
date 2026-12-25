@@ -55,7 +55,7 @@ func tellOwnerDef() apigen.OmpFrame {
 		"kind":  enum("What the reference is.", "thread", "item", "schedule", "finding", "url"),
 		"ref":   str("Thread id, item number, schedule id (sch_…), research run id (rsr_…) or https URL."),
 		"title": str("For a url: the page's title. The owner sees it in the source list."),
-	}}, "description": "What this message rests on: the web pages its facts come from, and the threads, items or schedules it is about. The owner opens them from the message's menu (Message source), so do not list them in text."}
+	}}, "description": "What this message rests on: the web pages its facts come from, and the threads, items or schedules it is about. The owner opens them from the message's menu (Message source), so do not list them in text. At most 12 in total: when there are more (several findings in one message), keep the ones that support what you say."}
 	return essentialTool(ToolTellOwner, "Send one message to the owner: each call is one message bubble, and several calls arrive in the order you make them. Apart from views, this is the only way the owner sees anything from you here: your other text, thinking and tool calls stay behind the scenes. If nothing is worth the owner's attention, do not call it.", obj{
 		"text":    str("The message, in Markdown (at most 8000 characters)."),
 		"endTurn": boolean("End your turn right after this message (default false)."),

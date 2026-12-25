@@ -87,9 +87,10 @@ type basisRef struct {
 	Title string `json:"title,omitempty"`
 }
 
-// basisMax 是一条消息至多带几条依据（与一条研究发现的来源上限相同）；basisTitleMax 是网页标题的字符上限，超出截断。
+// basisMax 是一条消息至多带几条依据：容得下一条研究发现的全部来源（至多 10 个）加它关联的对话与事项；basisTitleMax 是网页
+// 标题的字符上限，超出截断。
 const (
-	basisMax      = 10
+	basisMax      = 12
 	basisTitleMax = 200
 )
 
