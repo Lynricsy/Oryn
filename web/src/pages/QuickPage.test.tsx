@@ -22,6 +22,7 @@ import type { QuickShowEvent } from "../lib/quick-host";
 import {
 	getComposerDraft,
 	resetComposerDrafts,
+	takeComposerFiles,
 } from "../state/composer-drafts";
 import { quickStore } from "../state/quick";
 import { connectionStore } from "../state/stores";
@@ -190,6 +191,27 @@ describe("快速提问小窗", () => {
 			resetComposerDrafts();
 		},
 	);
+
+	it("新建对话途中加的附件：原消息不带它，进新对话的附件条", async () => {
+		let created: (v: unknown) => void = () => undefined;
+		h.create.mockReturnValue(
+			new Promise((r) => {
+				created = r;
+			}),
+		);
+		mount();
+		fireEvent.change(quickInput(), { target: { value: "会几点？" } });
+		fireEvent.keyDown(quickInput(), { key: "Enter" });
+		fireEvent.change(screen.getByTestId("attach-file-input"), {
+			target: { files: [new File(["x"], "b.txt")] },
+		});
+		await screen.findByText("b.txt");
+		await act(async () => created({ id: "T-new", title: "" }));
+		await screen.findByTestId("thread-screen");
+		expect(h.create.mock.calls).toEqual([[{ prompt: "会几点？" }]]);
+		expect(takeComposerFiles("T-new").map((f) => f.name)).toEqual(["b.txt"]);
+		resetComposerDrafts();
+	});
 
 	it("系统选文件时只锁定一次，取消后即使没有窗口焦点事件也恢复失焦收起", () => {
 		mount();

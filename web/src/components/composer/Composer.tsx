@@ -103,8 +103,10 @@ import {
 	enqueueComposerRestore,
 	getComposerDraft,
 	type InFlightDraft,
+	inFlightSettled,
 	isInFlightDraft,
 	patchComposerDraft,
+	sentStillShown,
 	takeComposerFiles,
 	useComposerDraft,
 	useComposerPendingFiles,
@@ -747,7 +749,14 @@ export const Composer = memo(function Composer({
 	const runDeferred = useCallback(() => {
 		for (const f of deferred.current.splice(0)) f();
 	}, []);
-	useEffect(() => runDeferred, [runDeferred]);
+	const stopComposing = ime.onBlur;
+	useEffect(
+		() => () => {
+			stopComposing(); // 之后才到的应答直接做，不再排队
+			runDeferred();
+		},
+		[runDeferred, stopComposing],
+	);
 	useSentEdits(ref, () => getComposerDraft(threadId).inFlight);
 	const afterIme = (f: () => void) => {
 		if (ime.isComposing() || deferred.current.length > 0)
@@ -1207,8 +1216,30 @@ export const Composer = memo(function Composer({
 
 	/** 正在等不可发送记录存好、随后就要发送的那次提交。 */
 	const recording = useRef(false);
+	const [waiting, setWaiting] = useState(false);
+	/** 已发的那份还在输入区时又按了发送：等它有结论，剩下的正好是此刻后写的那段才接着发；否则留着并说明。 */
+	const submitRest = async (mode: SendMode, prev: InFlightDraft | null) => {
+		const { text } = draftRef.current;
+		const rest = prev ? withoutSent(prev, text) : text;
+		const edited = prev?.edited;
+		recording.current = true;
+		setWaiting(true);
+		runDeferred();
+		if (prev && getComposerDraft(threadId).inFlight === prev)
+			await inFlightSettled(threadId, prev);
+		recording.current = false;
+		flushSync(() => setWaiting(false));
+		if (edited) return; // 清掉它时已经说明
+		if (ref.current && getComposerDraft(threadId).text === rest) {
+			// 上一条可能已让 agent 忙起来：此刻再按发送就是引导
+			const busyNow = isThreadBusy(getThreadStore(threadId).getState());
+			if (rest.trim() || draftRef.current.items.length > 0)
+				await submitRef.current(mode === "prompt" && busyNow ? "steer" : mode);
+		} else showToast({ text: t("composer.nextNotSent") });
+	};
 	const submit = async (mode: SendMode): Promise<void> => {
-		if (annotating || recording.current || deferred.current.length > 0) return;
+		if (annotating || recording.current) return;
+		ime.onBlur(); // 按了发送就不再等组字结束
 		// 打过码的原图还没在服务端登记好（或恢复还没存上）：不发送、不清草稿；存好后按那时的附件重新提交
 		const saving = settleWithheld(threadId);
 		if (saving) {
@@ -1241,8 +1272,14 @@ export const Composer = memo(function Composer({
 				? [JSON.stringify(sent.artifactSelection)]
 				: []),
 		].join("\n");
-		if (isInFlightDraft(getComposerDraft(threadId).inFlight, markerText, keys))
-			return;
+		const prev = getComposerDraft(threadId).inFlight;
+		const same = isInFlightDraft(prev, markerText, keys) && !prev?.edited;
+		if (
+			deferred.current.length > 0 ||
+			(prev && !same && sentStillShown(prev, sent.text))
+		)
+			return submitRest(mode, prev);
+		if (same) return;
 		forgetPutBack(threadId);
 		const parsed = parseComposerInput(sent.text);
 		// 占位一律按发出的那份草稿展开（正文、占位表、附件同一份快照；之后清草稿或改稿都不影响）
@@ -1342,6 +1379,7 @@ export const Composer = memo(function Composer({
 		}
 		const marker: InFlightDraft = {
 			text: markerText,
+			body: sent.text,
 			keys,
 			end: sent.text.length,
 		};
@@ -1794,7 +1832,8 @@ export const Composer = memo(function Composer({
 			<button
 				type="button"
 				aria-label={busy ? t("composer.steer") : t("composer.send")}
-				disabled={!canSend}
+				disabled={!canSend || waiting}
+				aria-busy={waiting}
 				onClick={() => {
 					void submit(busy ? "steer" : "prompt");
 					if (expanded) toggleExpanded(false);
@@ -1802,7 +1841,11 @@ export const Composer = memo(function Composer({
 				// 空态只降不透明度，仍是强调色实心方块（D 稿）
 				className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
 			>
-				<Icon name="send" size={16} weight="bold" />
+				{waiting ? (
+					<Spinner size={14} />
+				) : (
+					<Icon name="send" size={16} weight="bold" />
+				)}
 			</button>
 		</>
 	);

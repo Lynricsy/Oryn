@@ -456,7 +456,9 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 			if (text.trim()) patchComposerDraft(thread.id, { text });
 			if (sending.current.edited)
 				showToast({ text: t("composer.sentStillHere") });
-			const added = items.current.filter((i) => !att.items.includes(i));
+			const added = items.current.filter(
+				(i) => !att.items.some((x) => x.key === i.key),
+			);
 			enqueueComposerFiles(
 				thread.id,
 				added.flatMap((i) => i.source ?? []),

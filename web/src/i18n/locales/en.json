@@ -839,6 +839,7 @@
 		"failed": "Couldn't confirm that messages were taken back ({{error}}); those still listed above the message box will be sent"
 	},
 	"composer": {
+		"nextNotSent": "The previous message was not sent, or you changed the text since. Your new message has not been sent and is still in the input.",
 		"sentStillHere": "Your last message was already sent. If any of it is still in the input, delete that part before you send again.",
 		"recall": {
 			"main": "the agent",

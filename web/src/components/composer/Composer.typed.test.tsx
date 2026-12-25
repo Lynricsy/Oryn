@@ -19,6 +19,7 @@ import type * as ImagesLib from "../../lib/images";
 import { OmpCommandError } from "../../realtime/socket";
 import {
 	enqueueComposerFiles,
+	enqueueComposerRestore,
 	getComposerDraft,
 	patchComposerDraft,
 	resetComposerDrafts,
@@ -431,4 +432,204 @@ describe.each(["正忙", "没就绪"] as const)("发送失败：%s", (path) => {
 		await release();
 		await waitFor(() => expect(box().value).toBe(`${SENT}\n\n再改首页`));
 	});
+});
+
+const sendBtn = () =>
+	screen.getByRole("button", {
+		name: new RegExp(
+			`^(${i18n.t("composer.send")}|${i18n.t("composer.steer")})$`,
+		),
+	});
+const sentTexts = () => frames().map((f) => f.message);
+const notSent = () =>
+	toastsStore
+		.getState()
+		.toasts.filter((x) => x.text === i18n.t("composer.nextNotSent")).length;
+
+describe.each(PATHS)("上一条还没离开输入框又按发送：%s", (path) => {
+	it("等它有结论再只发后写的那段，等的时候按钮看得出来", async () => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		edit(`${SENT}再改首页`);
+		await enter();
+		expect(sendBtn()).toBeDisabled();
+		expect(sendBtn()).toHaveAttribute("aria-busy", "true");
+		await enter(); // 连按不多发
+		await release();
+		await waitFor(() => expect(sentTexts()).toEqual([SENT, "再改首页"]));
+		await waitFor(() => expect(box().value).toBe(""));
+		await waitFor(() => expect(server.text).toBe(""));
+		expect(sendBtn()).toHaveAttribute("aria-busy", "false");
+		expect(notSent() + hints()).toBe(0);
+	});
+
+	it("等的时候又接着写：没写完的不替主人发出去，留着并说明", async () => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		edit(`${SENT}再改首页`);
+		await enter();
+		edit(`${SENT}再改首页和页脚`);
+		await release();
+		await waitFor(() => expect(notSent()).toBe(1));
+		await expectLeft(path, "再改首页和页脚");
+	});
+
+	it("那段已经被改过：不自动发，留着并说明", async () => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		edit(`${SENT}再改首页`, "insertText", true); // 全选后粘贴开头相同的内容
+		await enter();
+		await release();
+		await waitFor(() => expect(hints()).toBe(1));
+		await tick();
+		expect(sentTexts()).toEqual([SENT]);
+		expect(box().value).toBe(`${SENT}再改首页`);
+	});
+
+	it("全选换成别的内容再按发送：和以前一样当场发，不用等", async () => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		edit("改首页", "insertText", true);
+		await enter();
+		expect(sendBtn()).toHaveAttribute("aria-busy", "false");
+		await release();
+		await waitFor(() => expect(sentTexts()).toEqual([SENT, "改首页"]));
+	});
+
+	it.each([
+		["点按钮时失焦（安卓、桌面）", true],
+		["点按钮时不失焦（苹果）", false],
+	])("组字中应答到了，%s：点一下就发", async (_name, blurs) => {
+		mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		fireEvent.compositionStart(box());
+		edit(`${SENT}再`);
+		await release();
+		await act(async () => {
+			if (blurs) fireEvent.blur(box());
+			fireEvent.click(sendBtn());
+		});
+		await waitFor(() => expect(sentTexts()).toEqual([SENT, "再"]));
+		await waitFor(() => expect(box().value).toBe(""));
+	});
+
+	it("组字中切走，应答后到：回来只剩后写的，照常同步、能再发", async () => {
+		const view = mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		fireEvent.compositionStart(box());
+		edit(`${SENT}再`);
+		view.unmount();
+		await release();
+		expect(getComposerDraft(A).inFlight).toBeNull();
+		mount(path);
+		await tick();
+		await expectLeft(path, "再");
+	});
+
+	it("按了发送在等时切走：不丢、不重发，说明还没发", async () => {
+		const view = mount(path);
+		await tick();
+		const release = await sendAndHold(path);
+		edit(`${SENT}再改首页`);
+		await enter();
+		view.unmount();
+		await release();
+		await waitFor(() => expect(notSent()).toBe(1));
+		mount(path);
+		await tick();
+		await expectLeft(path, "再改首页");
+	});
+});
+
+it.each(PATHS)("上一条没发成（%s）：两段都在，不自动发第二条", async (path) => {
+	mount(path);
+	await tick();
+	const release = await sendAndHold(path);
+	edit(`${SENT}再改首页`);
+	await enter();
+	fail = new Error("断线");
+	await release();
+	await tick();
+	const texts = sentTexts();
+	expect(texts[0]).toBe(SENT);
+	expect(texts.filter((x) => x.includes(SENT))).toHaveLength(1);
+	expect(box().value).toContain(SENT);
+	expect(box().value + texts.slice(1).join("")).toContain("再改首页");
+});
+
+it("没有上一条在等：组字中点发送照旧当场发、当场清空", async () => {
+	mount("空闲");
+	await tick();
+	fireEvent.compositionStart(box());
+	edit(SENT);
+	await act(async () => {
+		fireEvent.click(sendBtn());
+	});
+	await waitFor(() => expect(sentTexts()).toEqual([SENT]));
+	await waitFor(() => expect(box().value).toBe(""));
+});
+
+it("上一条带附件：接着写的那条不把它的附件再带一遍", async () => {
+	const view = mount("空闲");
+	await tick();
+	const input = view.container.querySelector(
+		'input[type="file"]',
+	) as HTMLInputElement;
+	fireEvent.change(input, { target: { files: [new File(["x"], "a.txt")] } });
+	await waitFor(() => expect(sendBtn()).toBeEnabled());
+	const g = gate();
+	holdCmd = g.wait;
+	await enter();
+	await waitFor(() => expect(frames()).toHaveLength(1));
+	edit(`${box().value}看这个`);
+	await enter();
+	g.open();
+	await waitFor(() => expect(frames()).toHaveLength(2));
+	expect(frames()[0]?.orynAttachments).toEqual(["att-a.txt"]);
+	expect(frames()[1]?.message).toBe("看这个");
+	expect(frames()[1]?.orynAttachments ?? []).toEqual([]);
+});
+
+it("上一条只有分享进来的附件（正文里没有占位）：接着写的那条不再带一遍", async () => {
+	mount("空闲");
+	await tick();
+	await act(async () =>
+		enqueueComposerRestore(A, {
+			kind: "add",
+			tag: "share:s1",
+			shared: true,
+			items: [
+				{
+					name: "n.txt",
+					size: 3,
+					attachment: {
+						id: "att-n",
+						name: "n.txt",
+						mime: "text/plain",
+						size: 3,
+						sha256: "0".repeat(64),
+						createdAt: 0,
+					},
+				},
+			],
+		}),
+	);
+	const g = gate();
+	holdCmd = g.wait;
+	expect(box().value).toBe("");
+	await enter();
+	await waitFor(() => expect(frames()).toHaveLength(1));
+	edit("看这个");
+	await enter();
+	g.open();
+	await waitFor(() => expect(frames()).toHaveLength(2));
+	expect(frames()[0]?.orynAttachments).toEqual(["att-n"]);
+	expect(frames()[1]?.message).toBe("看这个");
+	expect(frames()[1]?.orynAttachments ?? []).toEqual([]);
 });

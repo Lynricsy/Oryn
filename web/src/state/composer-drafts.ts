@@ -73,7 +73,29 @@ export interface SentSpan {
 
 export interface InFlightDraft extends SentSpan {
 	text: string;
+	/** 发送时输入框里的原文（`text` 还含引用等） */
+	body: string;
 	keys: readonly string[];
+}
+
+/** 正文是 `text` 时，已发的那份看着还在输入区里：现在就发会把它再发一遍。 */
+export function sentStillShown(sent: InFlightDraft, text: string): boolean {
+	if (sent.body === "") return sent.text !== "" || sent.keys.length > 0;
+	return sent.end > 0 && (!sent.edited || text.startsWith(sent.body));
+}
+
+/** 等 `sent` 有结论（发出或失败，在途标记清掉）。 */
+export function inFlightSettled(
+	threadId: string,
+	sent: InFlightDraft,
+): Promise<void> {
+	return new Promise((resolve) => {
+		const off = drafts.subscribe(() => {
+			if (getComposerDraft(threadId).inFlight === sent) return;
+			off();
+			resolve();
+		});
+	});
 }
 
 /** 正文从 `prev` 变成 `next` 时核对那一段还在不在；删光之后写的都是新的。 */
