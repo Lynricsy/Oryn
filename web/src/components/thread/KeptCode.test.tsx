@@ -120,6 +120,24 @@ test("冲突没了时看差异只说可以放回，另点「放回」才执行",
 	]);
 });
 
+test("放回被拒之后再看差异，不再显示上一次的错误", async () => {
+	mount("cleared", <KeptCodeBanner threadId={T} />);
+	await userEvent.click(await screen.findByRole("button", { name: "去处理" }));
+	const item = (await screen.findAllByTestId("kept-code-repo"))[1];
+	if (!item) throw new Error("少了一个仓库");
+	const box = within(item);
+	const busy = Response.json(
+		{ code: "agent_working", message: "busy" },
+		{ status: 409 },
+	);
+	vi.mocked(globalThis.fetch).mockResolvedValueOnce(busy);
+	await userEvent.click(box.getByRole("button", { name: "放进新分支" }));
+	await box.findByRole("alert");
+	await userEvent.click(box.getByRole("button", { name: "查看差异" }));
+	await box.findByRole("button", { name: "放回" });
+	expect(box.queryByRole("alert")).toBeNull();
+});
+
 test("失败写明原因并能重试；依赖的提交取不到时不给没用的重试", async () => {
 	const first = mount("failed", <KeptCodeBanner threadId={T} />);
 	await userEvent.click(await screen.findByRole("button", { name: "去处理" }));

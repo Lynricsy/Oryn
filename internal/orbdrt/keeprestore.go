@@ -65,9 +65,14 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 	compare := meta.Mode == apigen.KeptRestoreModeCompare // 只往仓库里加对象，别的都不写
 	var top string
 	if compare {
-		if top, err = r.keepExisting(ctx, k); err == nil && top == "" { // 仓库不在：没有可比的，也没有挡着的
+		var empty bool
+		if top, empty, err = r.keepExisting(ctx, k); err == nil && top == "" { // 仓库不在，没有可比的
+			res.State = apigen.KeptRestoreResultStateReady
+			if !empty { // 目录里另有文件，放回不会盖掉它们
+				res.State, res.Reason, res.InPlace = apigen.KeptRestoreResultStateChoose, new(apigen.Dirty), new(false)
+			}
 			_, err = io.Copy(io.Discard, body)
-			return apigen.KeptRestoreResult{State: apigen.KeptRestoreResultStateReady}, err
+			return res, err
 		}
 	} else if err = r.finishKeepRestore(ctx, false); err == nil {
 		top, err = r.keepTarget(ctx, k)
@@ -290,22 +295,24 @@ func writeLfsObject(dst string, src io.Reader) error {
 	return err
 }
 
-// keepExisting 是新环境里已有的那个仓库；不在时为空。
-func (r *Runtime) keepExisting(ctx context.Context, k apigen.OrbKeepRepo) (string, error) {
+// keepExisting 是新环境里已有的那个仓库；不在时 top 为空，empty 报告那个位置是不是没有别的文件。
+func (r *Runtime) keepExisting(ctx context.Context, k apigen.OrbKeepRepo) (top string, empty bool, err error) {
 	home, err := filepath.EvalSymlinks(r.home)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	dir := filepath.Join(home, filepath.FromSlash(k.Path))
 	if err := realDirs(home, dir); err != nil {
-		return "", err
+		return "", false, err
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	} else if err != nil {
-		return "", fsError(err)
+	list, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", false, fsError(err)
 	}
-	return dir, r.gitDirInside(ctx, dir)
+	if !slices.ContainsFunc(list, func(e os.DirEntry) bool { return e.Name() == ".git" }) {
+		return "", len(list) == 0, nil
+	}
+	return dir, false, r.gitDirInside(ctx, dir)
 }
 
 // keepTarget 找到要放回的仓库；子模块还没检出时先检出，新环境里没有的仓库新建一个。

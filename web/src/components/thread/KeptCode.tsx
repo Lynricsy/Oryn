@@ -333,10 +333,13 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 				body: { mode },
 			}),
 		);
-	const compare = useMutation({ mutationFn: () => send("compare") });
+	const compare = useMutation({
+		mutationFn: () => send("compare"),
+		onMutate: (): void => restore.reset(),
+	});
 	const restore = useMutation({
 		mutationFn: send,
-		onMutate: () => compare.reset(),
+		onMutate: (): void => compare.reset(),
 		onSettled: refresh,
 	});
 	const remove = useMutation({

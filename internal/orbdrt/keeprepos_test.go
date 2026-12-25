@@ -382,6 +382,13 @@ func TestKeepCompareChangesNothing(t *testing.T) {
 		require.NoError(t, os.RemoveAll(b.repo))
 		assert.Equal(t, apigen.KeptRestoreResultStateReady, b.restore(&c, apigen.KeptRestoreModeCompare).State)
 		assert.NoDirExists(t, b.repo)
+
+		b.write("a.txt", "someone else's\n")
+		res := b.restore(&c, apigen.KeptRestoreModeCompare)
+		assert.Equal(t, apigen.KeptRestoreResultStateChoose, res.State, "目录里另有文件，放回也会停下来问")
+		assert.Equal(t, apigen.Dirty, *res.Reason)
+		assert.NoDirExists(t, filepath.Join(b.repo, ".git"))
+		assert.Equal(t, apigen.KeptRestoreResultStateChoose, b.restore(&c, apigen.KeptRestoreModeAuto).State)
 	})
 }
 
