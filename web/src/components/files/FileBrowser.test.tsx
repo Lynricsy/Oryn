@@ -19,6 +19,7 @@ import {
 	parentPath,
 } from "../../lib/file-source";
 import { dismissToast, toastsStore } from "../../state/toasts";
+import { answerConfirm } from "../../test/confirm";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { draftStore } from "./drafts";
 import { FileBrowser } from "./FileBrowser";
@@ -246,19 +247,30 @@ describe("FileBrowser", () => {
 		);
 	});
 
-	it("删除：确认后删除并关闭已打开的文件", async () => {
+	it("删除：确认后删除并关闭已打开的文件；失败写在列表上方，文件还在", async () => {
 		setup();
 		fireEvent.click(await screen.findByText("a.txt"));
 		await screen.findByLabelText("editor:/r/a.txt");
-		const menu = await openMenu("a.txt");
-		fireEvent.click(
-			within(menu).getByRole("menuitem", { name: t("files.actions.delete") }),
-		);
-		const dialog = screen.getByRole("dialog");
+		const pickDelete = async () =>
+			fireEvent.click(
+				within(await openMenu("a.txt")).getByRole("menuitem", {
+					name: t("files.actions.delete"),
+				}),
+			);
+		const remove = vi
+			.spyOn(mem.src, "remove")
+			.mockRejectedValueOnce(new Error("磁盘只读"));
+		await pickDelete();
+		expect(remove).not.toHaveBeenCalled();
+		expect(await answerConfirm(true)).toMatchObject({
+			title: "删除文件「a.txt」？",
+			danger: true,
+		});
+		expect(await screen.findByText(/磁盘只读/)).toBeInTheDocument();
 		expect(mem.files.has("/r/a.txt")).toBe(true);
-		fireEvent.click(
-			within(dialog).getByRole("button", { name: t("common.delete") }),
-		);
+
+		await pickDelete();
+		await answerConfirm(true);
 		await waitFor(() => expect(screen.queryByText("a.txt")).toBeNull());
 		expect(mem.files.has("/r/a.txt")).toBe(false);
 		expect(screen.queryByLabelText("editor:/r/a.txt")).toBeNull();

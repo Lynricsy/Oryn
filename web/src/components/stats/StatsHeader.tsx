@@ -286,7 +286,6 @@ function FilterChips({
 						<IconButton
 							icon="close"
 							box="xs"
-							size={12}
 							label={t("stats.filter.clear", { name })}
 							onClick={() => onChange({ [k]: undefined })}
 						/>

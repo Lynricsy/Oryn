@@ -20,7 +20,7 @@ import { Badge, Callout } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, typeHasDocker } from "../ui/OrbBadges";
 import { Button, Dialog, ErrorText, Radio } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { useOrbOf } from "./ThreadHeader";
 
 const IMPACT = [
@@ -266,7 +266,7 @@ export function SwapOrbDialog({
 						{providers.isPending ? (
 							<Skeleton variant="rows" />
 						) : !providers.data ? null : !ownChoices && others.length === 0 ? (
-							<p className="text-faint text-sm">{t("orbSwap.noTypes")}</p>
+							<EmptyLine>{t("orbSwap.noTypes")}</EmptyLine>
 						) : (
 							<div
 								role="radiogroup"

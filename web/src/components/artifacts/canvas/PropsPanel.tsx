@@ -31,6 +31,7 @@ import {
 	Toggle,
 	tabClass,
 } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import {
 	ALIGN_EDGES,
 	ALIGN_MIN,
@@ -169,11 +170,13 @@ export function PropsPanel({
 					single?.type === "page" && tweaks ? (
 						tweaks(single.value)
 					) : (
-						<p className="px-3 py-4 text-faint text-sm">
-							{single?.type === "page"
-								? t("artifacts.canvas.props.tweaksEmpty")
-								: t("artifacts.canvas.props.tweaksPick")}
-						</p>
+						<div className="px-3">
+							<EmptyLine>
+								{single?.type === "page"
+									? t("artifacts.canvas.props.tweaksEmpty")
+									: t("artifacts.canvas.props.tweaksPick")}
+							</EmptyLine>
+						</div>
 					)
 				) : (
 					<>
@@ -202,7 +205,6 @@ export function PropsPanel({
 										key={a.key}
 										icon={a.icon}
 										box="sm"
-										size={15}
 										label={a.label}
 										disabled={a.disabled}
 										data-testid={`canvas-${a.key}`}
@@ -214,7 +216,6 @@ export function PropsPanel({
 								<IconButton
 									icon="copy"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.duplicate")}
 									data-testid="canvas-duplicate"
 									disabled={duplicateOps(doc, selected).ops.length === 0}
@@ -226,7 +227,6 @@ export function PropsPanel({
 								<IconButton
 									icon={locked ? "lockOpen" : "lock"}
 									box="sm"
-									size={15}
 									label={t(
 										locked
 											? "artifacts.canvas.props.unlock"
@@ -238,21 +238,18 @@ export function PropsPanel({
 								<IconButton
 									icon="bringFront"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.bringFront")}
 									onClick={() => commit(orderOps(doc, selected, "front"))}
 								/>
 								<IconButton
 									icon="sendBack"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.sendBack")}
 									onClick={() => commit(orderOps(doc, selected, "back"))}
 								/>
 								<IconButton
 									icon="trash"
 									box="sm"
-									size={15}
 									label={t("artifacts.canvas.props.delete")}
 									data-testid="canvas-delete"
 									className="hover:text-err"

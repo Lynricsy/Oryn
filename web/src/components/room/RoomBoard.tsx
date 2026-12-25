@@ -26,8 +26,19 @@ import { isImeKeyEvent } from "../../lib/ime";
 import { Markdown } from "../markdown/Markdown";
 import { MD_SIZE } from "../transcript/NoticeLine";
 import { Icon } from "../ui/icons";
-import { Button, Dialog, describeError, TextArea } from "../ui/primitives";
-import { LoadError, type ReadQuery, Skeleton } from "../ui/QueryState";
+import {
+	Button,
+	Dialog,
+	describeError,
+	EmptyState,
+	TextArea,
+} from "../ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	type ReadQuery,
+	Skeleton,
+} from "../ui/QueryState";
 
 /** 页头的白板入口：写过时带 `v{n}`。 */
 export function RoomBoardButton({
@@ -182,7 +193,7 @@ function BoardDialog({
 		) : latest ? (
 			<>
 				{latest.version > 0 && (
-					<Button icon="clock" onClick={() => setMode("history")}>
+					<Button icon="history" onClick={() => setMode("history")}>
 						{t("rooms.board.history")}
 					</Button>
 				)}
@@ -307,15 +318,9 @@ function BoardDialog({
 				{latest.text ? (
 					<BoardText text={latest.text} />
 				) : (
-					<div className="flex flex-col items-center gap-1.5 py-8 text-center">
-						<Icon name="fileText" size={22} className="text-faint" />
-						<p className="font-medium text-fg text-sm">
-							{t("rooms.board.empty")}
-						</p>
-						{!archived && (
-							<p className="text-muted text-xs">{t("rooms.board.emptyHint")}</p>
-						)}
-					</div>
+					<EmptyState icon="fileText" title={t("rooms.board.empty")}>
+						{!archived && t("rooms.board.emptyHint")}
+					</EmptyState>
 				)}
 				{archived && (
 					<p className="flex items-center gap-1.5 text-faint text-xs">
@@ -431,9 +436,7 @@ function BoardHistory({
 				</p>
 			)}
 			{items.length === 0 ? (
-				<p className="py-6 text-center text-muted text-sm">
-					{t("rooms.board.versionsEmpty")}
-				</p>
+				<EmptyLine>{t("rooms.board.versionsEmpty")}</EmptyLine>
 			) : (
 				<ul
 					data-testid="room-board-versions"

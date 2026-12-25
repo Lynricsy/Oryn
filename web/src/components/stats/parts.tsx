@@ -5,7 +5,12 @@ import { useBreakpoint } from "../../lib/viewport";
 import { Card, Meter } from "../ui/data";
 import { ModelLogo } from "../ui/ModelLogo";
 import { IconButton } from "../ui/primitives";
-import { LoadError, type ReadQuery, Skeleton } from "../ui/QueryState";
+import {
+	EmptyLine,
+	LoadError,
+	type ReadQuery,
+	Skeleton,
+} from "../ui/QueryState";
 
 export interface Kpi {
 	/** `data-testid="kpi-<name>"` */
@@ -120,7 +125,9 @@ export function BreakdownTable({
 				{query.data === undefined
 					? !query.error && <Skeleton variant="rows" count={3} />
 					: rows.length === 0 && (
-							<p className="px-2 py-3 text-faint text-xs">{t("stats.empty")}</p>
+							<div className="px-2">
+								<EmptyLine>{t("stats.empty")}</EmptyLine>
+							</div>
 						)}
 				{rows.map((r) => {
 					const body = (
@@ -181,7 +188,6 @@ export function BreakdownTable({
 										<IconButton
 											icon={open === r.key ? "chevronDown" : "chevronRight"}
 											box="xs"
-											size={13}
 											label={t("stats.table.details")}
 											aria-expanded={open === r.key}
 											onClick={() =>

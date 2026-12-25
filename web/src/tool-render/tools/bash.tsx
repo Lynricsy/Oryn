@@ -1,6 +1,7 @@
 /** `bash` — shell command execution: prompt line (or omp's Pseudo view), arg badges, output tail. */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Icon } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatDuration } from "../../lib/format";
 import { revealTerminal } from "../../state/terminals";
@@ -183,6 +184,7 @@ function segmentClass(style: string): string {
 const PSEUDO_MAX_ROWS = 40;
 
 function PseudoView({ pseudo }: { pseudo: Pseudo }): ReactNode {
+	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const collapsible = pseudo.rows.length > PSEUDO_MAX_ROWS + 1;
 	const rows =
@@ -210,7 +212,24 @@ function PseudoView({ pseudo }: { pseudo: Pseudo }): ReactNode {
 							{row.failMark ? "×" : row.active ? "›" : ""}
 						</span>
 						{row.effects.length > 0 && (
-							<span className="tv-pseudo-effects">{`${row.effects.join("")} `}</span>
+							<span className="tv-pseudo-effects">
+								{/* Core 用 ✎ 表示这一行会写文件：有的系统字体没有这个字，换成内置图标 */}
+								{row.effects.map((e) =>
+									e === "✎" ? (
+										<span
+											key={e}
+											role="img"
+											aria-label={t("toolRender.shellView.writes")}
+											title={t("toolRender.shellView.writes")}
+											className="inline-flex align-[-0.125em]"
+										>
+											<Icon name="edit" size={12} />
+										</span>
+									) : (
+										e
+									),
+								)}{" "}
+							</span>
 						)}
 						{row.segments.map((seg, j) => (
 							<span

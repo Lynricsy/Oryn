@@ -177,7 +177,6 @@ export function ReviewOverview({
 											<CopyButton text={c.body} />
 											<IconButton
 												box="xs"
-												size={13}
 												icon="trash"
 												label={t("review.unsaved.discard")}
 												onClick={async () => {

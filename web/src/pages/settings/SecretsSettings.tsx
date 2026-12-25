@@ -11,7 +11,10 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useProjects, useSecrets } from "../../api/queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { Badge, ProjectBadge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -267,6 +270,7 @@ function SecretRow({
 								if (
 									await confirmAction({
 										title: t("secrets.deleteConfirm", { name: s.name }),
+										body: t("secrets.deleteConfirmBody"),
 										action: t("common.delete"),
 										danger: true,
 									})
@@ -302,7 +306,7 @@ export default function SecretsSettings(): ReactNode {
 				{secrets.isPending && <Skeleton />}
 				<LoadError query={secrets} />
 				{secrets.isSuccess && list.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">{t("secrets.empty")}</p>
+					<EmptyPanel>{t("secrets.empty")}</EmptyPanel>
 				)}
 				{list.length > 0 && (
 					<GroupList>
@@ -334,7 +338,7 @@ function ProjectSecretsGroup(): ReactNode {
 	const projects = useProjects().data?.projects;
 	if (!projects?.length) return null;
 	return (
-		<Group title={t("secrets.projects")}>
+		<Group id="project-secrets" title={t("secrets.projects")}>
 			<GroupList>
 				{projects.map((p) => (
 					<GroupRow

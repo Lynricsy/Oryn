@@ -42,6 +42,7 @@ export function OwnerStatusCard(): ReactNode {
 	const [briefOpen, setBriefOpen] = useState(false);
 	return (
 		<Group
+			id="owner-status"
 			title={t("memoryPage.owner.status.title")}
 			action={
 				<span className="flex items-center gap-1">
@@ -51,7 +52,6 @@ export function OwnerStatusCard(): ReactNode {
 					<IconButton
 						icon="refresh"
 						box="sm"
-						size={14}
 						label={t("memoryPage.status.recheck")}
 						busy={q.isFetching}
 						onClick={() => void q.refetch()}
@@ -85,7 +85,7 @@ function StatusBody({ status: s }: { status: OwnerMemoryStatus }): ReactNode {
 		<div data-owner-memory-state={s.state} className="contents">
 			<GroupList>
 				<GroupRow
-					icon="memory"
+					icon="brain"
 					title={t("memoryPage.owner.status.state")}
 					meta={
 						s.state !== "ok" && (

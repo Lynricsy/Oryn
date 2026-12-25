@@ -99,12 +99,14 @@ const SURFACES: Record<string, (page: Page) => Promise<Locator>> = {
 	改动面板: (page) => openChanges(page),
 	本轮改动: async (page) => {
 		const review = await openRunReview(page);
+		// 有完整对比时默认就是它：等它出来，再关掉开关看编辑记录
+		await review.locator('[data-snapshot-file$="/a.ts"]').waitFor();
+		await review.getByText("完整对比（含 bash 改动）").click();
 		await review.locator('[data-run-file$="/a.ts"] button').first().click();
 		return review.getByTestId("diff-rows").first();
 	},
 	完整对比: async (page) => {
 		const review = await openRunReview(page);
-		await review.getByText("完整对比（含 bash 改动）").click();
 		await review.locator('[data-snapshot-file$="/a.ts"] button').click();
 		return review.getByTestId("diff-rows").first();
 	},

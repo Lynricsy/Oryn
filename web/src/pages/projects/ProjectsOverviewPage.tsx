@@ -20,6 +20,7 @@ import {
 	Sparkline,
 } from "../../components/ui/primitives";
 import {
+	EmptyLine,
 	LoadError,
 	QueryState,
 	Skeleton,
@@ -265,11 +266,7 @@ export function ProjectsOverviewPage(): ReactNode {
 							query={archived}
 							skeleton={<Skeleton variant="rows" count={2} />}
 							isEmpty={() => archivedList.length === 0}
-							empty={
-								<p className="py-2 text-muted text-sm">
-									{t("projectsOverview.noArchived")}
-								</p>
-							}
+							empty={<EmptyLine>{t("projectsOverview.noArchived")}</EmptyLine>}
 						>
 							{() => (
 								<ul className="-mx-2 flex flex-col">

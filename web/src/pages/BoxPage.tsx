@@ -4,8 +4,6 @@
  * 主栏下方）：21 天用量与 About。box 不存在（`box_not_found`）时回到总览（分区记忆会记住路径，不能停在 404），
  * 其它错误原地显示并可重试。滚动区带 `data-testid="box-scroll"`。
  */
-
-import type { TFunction } from "i18next";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
@@ -70,21 +68,8 @@ type BoxDialog =
 	| { kind: "secrets"; app: BoxApp }
 	| { kind: "log"; service: string };
 
-/** 确认后把执行位置交给首屏（机器：省略 app）。 */
-async function startThread(
-	box: Box,
-	app: string | undefined,
-	t: TFunction,
-	go: () => void,
-): Promise<void> {
-	const ok = await confirmAction({
-		title: t("boxes.confirm.thread.title", {
-			target: app ? `${box.name} · ${app}` : box.name,
-		}),
-		body: t("boxes.confirm.thread.body"),
-		action: t("boxes.confirm.thread.action"),
-	});
-	if (!ok) return;
+/** 把执行位置交给首屏（机器：省略 app）。这一步还没有建任何东西，不用确认；首屏会写明是在线上的 box 里动手。 */
+function startThread(box: Box, app: string | undefined, go: () => void): void {
 	uiStore.getState().seedHome({
 		text: "",
 		executor: { kind: "box", boxId: box.id, ...(app ? { app } : {}) },
@@ -239,9 +224,7 @@ function BoxAppItem({
 						? t("boxes.apps.firstDeploy")
 						: undefined
 			}
-			onNewThread={() =>
-				void startThread(box, app.name, t, () => navigate("/"))
-			}
+			onNewThread={() => startThread(box, app.name, () => navigate("/"))}
 		/>
 	);
 }
@@ -381,8 +364,7 @@ function BoxHeader({
 }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const openThread = () =>
-		void startThread(box, undefined, t, () => navigate("/"));
+	const openThread = () => startThread(box, undefined, () => navigate("/"));
 	const start = useStartBox();
 	const stop = useStopBox();
 	const del = useDeleteBox();

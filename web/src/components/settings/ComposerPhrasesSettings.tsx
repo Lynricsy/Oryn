@@ -44,7 +44,7 @@ import {
 	Reveal,
 	Tile,
 } from "../ui/workbench";
-import { AvatarRow } from "./agent-config-ui";
+import { AvatarRow, EmptyPanel } from "./agent-config-ui";
 
 export default function ComposerPhrasesSettings(): ReactNode {
 	return (
@@ -203,9 +203,7 @@ function PhrasesGroup(): ReactNode {
 			{q.isPending ? (
 				<Skeleton />
 			) : !q.data ? null : phrases.length === 0 ? (
-				<p className="px-1.5 text-faint text-sm">
-					{t("composerSettings.empty")}
-				</p>
+				<EmptyPanel>{t("composerSettings.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{phrases.map((p, i) => (

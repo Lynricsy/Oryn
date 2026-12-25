@@ -96,7 +96,8 @@ import {
 	Toggle,
 	tabClass,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { useScheduleTitle } from "./ScheduleRow";
 import { ScheduleWebhookSection, WebhookPayload } from "./ScheduleWebhook";
 
 export type ScheduleTarget =
@@ -645,6 +646,7 @@ function ScheduleForm({
 	/** 从这里删掉的那条：删除途中又改过时对话框留着，再保存就新建 */
 	const [deletedId, setDeletedId] = useState<string>();
 	const existing = [loaded, created].find((x) => x && x.id !== deletedId);
+	const title = useScheduleTitle(existing);
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
 	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
@@ -791,7 +793,7 @@ function ScheduleForm({
 	const remove = async (id: string) => {
 		if (
 			!(await confirmAction({
-				title: t("schedule.deleteConfirm"),
+				title: t("schedule.deleteConfirm", { name: title }),
 				body: t("schedule.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
@@ -1128,7 +1130,7 @@ function ScheduleForm({
 						) : "error" in preview ? (
 							<ErrorText error={preview.error} />
 						) : preview.next.length === 0 ? (
-							<span className="text-faint">{t("schedule.previewNone")}</span>
+							<EmptyLine>{t("schedule.previewNone")}</EmptyLine>
 						) : (
 							<ol className="flex flex-col gap-0.5 text-fg tabular-nums">
 								{preview.next.map((ms) => (
@@ -1361,7 +1363,7 @@ function ScheduleForm({
 						{runs.isPending ? (
 							<Skeleton variant="rows" count={2} />
 						) : !runs.data ? null : runs.data.runs.length === 0 ? (
-							<p className="text-faint text-xs">{t("schedule.noRuns")}</p>
+							<EmptyLine>{t("schedule.noRuns")}</EmptyLine>
 						) : (
 							<ul data-testid="schedule-runs" className="flex flex-col">
 								{runs.data.runs.slice(0, 20).map((r) => (

@@ -70,7 +70,6 @@ export default function PromptsPage() {
 
 	return (
 		<Group id="prompt-files" title={t("agentPages.context.title")}>
-			{sizes.has("SYSTEM.md") && systemWarning}
 			<LoadError query={files} />
 			<LoadError query={configFile} />
 			{files.data === undefined ? (
@@ -116,14 +115,12 @@ export default function PromptsPage() {
 												<IconButton
 													icon="edit"
 													box="sm"
-													size={14}
 													label={t("agentPages.edit", { name: path })}
 													onClick={() => setEditing(path)}
 												/>
 												<IconButton
 													icon="trash"
 													box="sm"
-													size={14}
 													label={t("agentPages.delete", { name: path })}
 													onClick={() => setDeleting(path)}
 												/>

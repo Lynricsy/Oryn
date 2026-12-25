@@ -12,6 +12,7 @@ import {
 	useRenameSshKey,
 	useSshKeys,
 } from "../../../../api/ssh-queries";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { CopyButton } from "../../../../components/ui/CopyButton";
 import {
 	Button,
@@ -340,7 +341,7 @@ export function KeysCard(): ReactNode {
 				{keys.isPending && <Skeleton count={2} />}
 				<LoadError query={keys} />
 				{keys.isSuccess && list.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">{t("sshPage.keys.empty")}</p>
+					<EmptyPanel>{t("sshPage.keys.empty")}</EmptyPanel>
 				)}
 				{list.length > 0 && (
 					<GroupList>

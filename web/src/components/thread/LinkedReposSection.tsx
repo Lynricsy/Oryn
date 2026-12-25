@@ -142,7 +142,6 @@ export function LinkedReposSection({
 				mountable.length > 0 && (
 					<IconButton
 						icon="plus"
-						size={13}
 						box="xs"
 						label={t("linkedRepos.mount")}
 						active={showPicker}

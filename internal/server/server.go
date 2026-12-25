@@ -677,6 +677,7 @@ func (s *Server) init(ctx context.Context) error {
 	s.Coord.SetWorkItems(workitems.New(workitems.Config{Now: scheduleNow, Changed: s.Hub.WorkItemsChanged}, s.Store))
 	s.Coord.SetTodos(s.Todos)
 	s.Coord.SetQuestionsChanged(s.Hub.OwnerQuestionsChanged)
+	s.Coord.SetOwnerNotices(s.Notify)
 	s.Coord.SetBots(s.Bots)
 	// M41 D3：主线每条说出口的消息在没人看主线时推送（正文就是这条消息）
 	s.Coord.SetMainPush(func(ctx context.Context, threadID, text string) {

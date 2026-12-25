@@ -99,12 +99,15 @@ import { Sheet } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { describeError, Spinner } from "../components/ui/primitives";
 import { useRegisterActions } from "../lib/actions";
+import { useBackGuard } from "../lib/back-guard";
 import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
+import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { NativeHeaderContext } from "../lib/native-header";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
@@ -298,25 +301,40 @@ export function ThreadPage(): ReactNode {
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
-function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+function ChatRedirect({
+	pathname,
+	fallbackSearch = "",
+}: {
+	pathname: string;
+	fallbackSearch?: string;
+}): ReactNode {
 	const { search, hash, state } = useLocation();
 	const intentKey = useIntentKey();
 	return (
 		<Navigate
-			to={{ pathname, search, hash }}
+			to={{ pathname, search: search || fallbackSearch, hash }}
 			state={intentKey ? state : undefined}
 			replace
 		/>
 	);
 }
 
-/** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
+/**
+ * Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。系统通知只带线程地址（同一线程只留最新
+ * 一条），由 `latest` 翻到最近一条提问通知里的卡。
+ */
 function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaceOf = useIndex((s) => s.threads[threadId]?.spaceId);
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
+	if (id)
+		return (
+			<ChatRedirect
+				pathname={`/space/${id}`}
+				fallbackSearch="?question=latest"
+			/>
+		);
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return <ThreadScreen threadId={threadId} variant="thread" />;
@@ -447,6 +465,17 @@ export function ThreadScreen({
 	// 窄屏只关心是否切走，面板内部换标签由 RightPanel 自己处理。
 	const peer = !expanded && !dual && !coordinator;
 	const onAgent = useUi((s) => !peer || s.threadTab === "agent");
+	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
+	useBackGuard(
+		peer && !onAgent && !hidden,
+		() => {
+			const back = () => uiStore.getState().setThreadTab("agent");
+			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
+			if (!hasRegisteredUnsaved()) back();
+			else void confirmDiscard(t).then((ok) => ok && back());
+		},
+		threadId,
+	);
 	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
 	const showPanelColumn = useUi(
 		(s) =>

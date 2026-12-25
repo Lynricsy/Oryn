@@ -44,7 +44,7 @@ import {
 	EntryImportDialog,
 	type ImportKind,
 } from "../../../components/settings/EntryImportDialog";
-import { Badge, Callout } from "../../../components/ui/data";
+import { Badge } from "../../../components/ui/data";
 import type { IconName } from "../../../components/ui/icons";
 import {
 	Button,
@@ -326,7 +326,7 @@ export default function ExtensionsPage() {
 	}[] = [
 		{
 			id: "extensions",
-			icon: "plugs",
+			icon: "puzzle",
 			entries: extensionEntries(paths, texts),
 		},
 		{ id: "hooks", icon: "webhook", entries: hookEntries(paths) },
@@ -356,14 +356,12 @@ export default function ExtensionsPage() {
 							<IconButton
 								icon="code"
 								box="sm"
-								size={14}
 								label={t("agentPages.code.open", { name: e.name })}
 								onClick={() => setEditing(e)}
 							/>
 							<IconButton
 								icon="trash"
 								box="sm"
-								size={14}
 								label={t("agentPages.delete", { name: e.name })}
 								onClick={() => setDeleting(e)}
 							/>
@@ -390,15 +388,13 @@ export default function ExtensionsPage() {
 			<AgentPageHead>{t("spotlightSettings.scopeExcept")}</AgentPageHead>
 			<GenerativeUiGroup />
 			<AgentAutoResumeGroup />
-			<Callout tone="warn" icon="restart">
-				{t("agentPages.code.restart")}
-			</Callout>
 			{/* 三组都来自这两份数据，失败提示只出一次 */}
 			<LoadError query={files} />
 			<LoadError query={configFile} />
 			{sections.map((s) => (
 				<Group
 					key={s.id}
+					id={`code-${s.id}`}
 					title={t(`agentPages.code.${s.id}.title`)}
 					action={
 						<div className="flex items-center gap-1.5">

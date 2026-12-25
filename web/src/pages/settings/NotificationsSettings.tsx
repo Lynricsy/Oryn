@@ -51,6 +51,7 @@ import {
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { kindIcon } from "../../components/notify/NotificationBell";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ActionError, DeliveryFailure } from "../../components/ui/ActionError";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, StatusDot } from "../../components/ui/data";
@@ -1096,9 +1097,7 @@ function ChannelsCard() {
 			{channels.isPending && <Skeleton count={2} />}
 			<LoadError query={channels} />
 			{channels.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("notifySettings.noChannels")}
-				</p>
+				<EmptyPanel>{t("notifySettings.noChannels")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -1160,7 +1159,7 @@ function RecentCard() {
 			{recent.isPending && <Skeleton count={4} />}
 			<LoadError query={recent} />
 			{recent.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("notify.empty")}</p>
+				<EmptyPanel>{t("notify.empty")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>

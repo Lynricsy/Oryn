@@ -248,7 +248,6 @@ export function ProvidersOverviewPage(): ReactNode {
 						<IconButton
 							icon="refresh"
 							box="sm"
-							size={14}
 							busy={overview.isFetching}
 							label={t("providers.overview.refresh")}
 							onClick={refresh}
@@ -257,7 +256,6 @@ export function ProvidersOverviewPage(): ReactNode {
 							<IconButton
 								icon="settings"
 								box="sm"
-								size={14}
 								label={t("providers.overview.manage")}
 								onClick={manage}
 							/>
@@ -575,9 +573,10 @@ export function ProvidersOverviewPage(): ReactNode {
 
 							{/* 节点详情卡片列表 */}
 							{filteredProviders.length === 0 ? (
-								<div className="rounded-lg border border-border bg-panel px-4 py-8 text-center text-faint text-sm">
-									{t("providers.overview.noMatch")}
-								</div>
+								<EmptyState
+									icon="search"
+									title={t("providers.overview.noMatch")}
+								/>
 							) : (
 								<div className="flex flex-col gap-3">
 									{filteredProviders.map((item, idx) => (

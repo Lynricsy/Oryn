@@ -54,7 +54,6 @@ import { OrbBead } from "../components/ui/OrbBead";
 import { OrbEmblem } from "../components/ui/OrbEmblem";
 import {
 	Button,
-	Dialog,
 	EmptyState,
 	ErrorText,
 	IconButton,
@@ -66,6 +65,7 @@ import {
 import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { botPath, botSettingsPath, PRIMARY_BOT_ID } from "../lib/bots";
 import { copyToClipboard } from "../lib/clipboard";
+import { confirmAction } from "../lib/confirm";
 import { MAIN_SCREEN, type OrbScreen } from "../lib/desktop-screens";
 import { orbFileSource } from "../lib/file-source";
 import {
@@ -120,50 +120,6 @@ function withOwnScreen(
 ): readonly OrbScreen[] {
 	if (screens.some((s) => s.id === own)) return screens;
 	return [...screens, { id: own, state: "parked" }];
-}
-
-function ResetDialog({
-	own,
-	busy,
-	onClose,
-	onConfirm,
-}: {
-	/** 独立电脑：重置后马上新建一台；共享电脑：下次用到时重建，用共享电脑的 Bot 都受影响 */
-	own: boolean;
-	busy: boolean;
-	onClose: () => void;
-	onConfirm: () => void;
-}): ReactNode {
-	const { t } = useTranslation();
-	return (
-		<Dialog
-			open
-			title={t("assistantComputer.resetTitle")}
-			onClose={busy ? () => {} : onClose}
-			footer={
-				<>
-					<Button onClick={onClose} disabled={busy}>
-						{t("common.cancel")}
-					</Button>
-					<Button
-						variant="danger"
-						icon="trash"
-						pending={busy}
-						data-testid="computer-reset-confirm"
-						onClick={onConfirm}
-					>
-						{t("assistantComputer.reset")}
-					</Button>
-				</>
-			}
-		>
-			<p className="text-muted text-sm">
-				{own
-					? t("assistantComputer.resetBodyOwn")
-					: t("assistantComputer.resetBody")}
-			</p>
-		</Dialog>
-	);
 }
 
 /** 分段页签（`bg-inset` 槽 + `bg-panel` 滑块，同 `tabClass` 的约定）。 */
@@ -460,7 +416,6 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	const orbList = useOrbs();
 	const [tab, setTab] = useState<Tab>(readTab);
 	const [params, setParams] = useSearchParams();
-	const [confirmReset, setConfirmReset] = useState(false);
 	const computer = status.data;
 	const orbId = computer?.orbId;
 	const orb: Orb | undefined = orbId
@@ -491,6 +446,23 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	// 实时 orb 的状态更新（WS 推送）先于状态接口的轮询
 	const state = orb?.state ?? computer?.state;
 	const pending = action.isPending ? action.variables : undefined;
+	const reset = async () => {
+		// 独立电脑重置后马上新建一台；共享电脑下次用到时重建，用它的 Bot 都受影响
+		const own = binding === "own";
+		if (
+			await confirmAction({
+				title: own
+					? t("assistantComputer.resetTitleOwn", { name })
+					: t("assistantComputer.resetTitle"),
+				body: own
+					? t("assistantComputer.resetBodyOwn")
+					: t("assistantComputer.resetBody"),
+				action: t("assistantComputer.reset"),
+				danger: true,
+			})
+		)
+			action.mutate("reset");
+	};
 	// 可以唤醒：冻结、停机、失败；就绪时才能暂停
 	const canWake =
 		state === "frozen" || state === "stopped" || state === "failed";
@@ -675,11 +647,11 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 				},
 				{
 					key: "reset",
-					icon: "refresh",
+					icon: "rotateCcw",
 					danger: true,
 					disabled: pending !== undefined,
 					label: t("assistantComputer.reset"),
-					onSelect: () => setConfirmReset(true),
+					onSelect: () => void reset(),
 				},
 			]
 		: [];
@@ -787,18 +759,6 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 			) : null}
 			{orbId && <DemoResultBar rec={demo} botName={name} />}
 			<div className="flex min-h-0 flex-1 flex-col">{body}</div>
-			{confirmReset && (
-				<ResetDialog
-					own={binding === "own"}
-					busy={pending === "reset"}
-					onClose={() => setConfirmReset(false)}
-					onConfirm={() =>
-						action.mutate("reset", {
-							onSettled: () => setConfirmReset(false),
-						})
-					}
-				/>
-			)}
 		</Sheet>
 	);
 }

@@ -170,7 +170,7 @@ export function ConfirmStrip({
 			aria-label={label}
 			className={`flex min-w-0 flex-col gap-2 rounded-md bg-inset px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 ${className}`}
 		>
-			<p className="min-w-0 flex-1 text-muted text-xs">{body}</p>
+			<p className="min-w-0 flex-1 break-words text-muted text-xs">{body}</p>
 			<div className="flex shrink-0 justify-end gap-2">
 				<Button size="sm" variant="ghost" pending={busy} onClick={onCancel}>
 					{cancelLabel}
