@@ -72,6 +72,7 @@ beforeEach(() => {
 						{
 							id: "prov_1",
 							name: "local",
+							driver: "docker",
 							online: true,
 							orbTypes: [],
 							createdAt: 1,

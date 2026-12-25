@@ -73,7 +73,14 @@ let providerList: Record<string, unknown> = {};
 /** 有一个能新建环境的节点、没有机型：执行位置不显示具体落点。 */
 const ONE_PROVIDER = {
 	providers: [
-		{ id: "prov_1", name: "local", online: true, orbTypes: [], createdAt: 1 },
+		{
+			id: "prov_1",
+			name: "local",
+			driver: "docker",
+			online: true,
+			orbTypes: [],
+			createdAt: 1,
+		},
 	],
 };
 /** `GET runners`；null = 接口 404。 */
@@ -637,6 +644,7 @@ describe("执行位置胶囊直接显示默认落点", () => {
 	const provider = (name: string, types: string[], defaultType?: string) => ({
 		id: `prov_${name}`,
 		name,
+		driver: "docker",
 		online: true,
 		createdAt: 1,
 		defaultType,
@@ -1397,6 +1405,25 @@ describe("首次使用", () => {
 		await waitFor(() => expect(guide()).not.toHaveTextContent("接一个模型"));
 		expect(prompt()).toHaveValue("修个 bug");
 		expect(threads()).toHaveLength(0);
+	});
+
+	it("只建了名字、还没在机器上启动的不算接好；连上之后指引自己消失", async () => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		try {
+			const node = { id: "p", name: "local", online: false, orbTypes: [] };
+			const mine = { id: "r", name: "laptop", online: false, dirs: [] };
+			providerList = { providers: [{ ...node, createdAt: 1 }] };
+			runnerList = [{ ...mine, features: [], createdAt: 1 }];
+			renderHome();
+			await vi.waitFor(() => expect(guide()).toHaveTextContent("接一台机器"));
+			providerList = ONE_PROVIDER;
+			await act(async () => {
+				vi.advanceTimersByTime(5_000);
+			});
+			await vi.waitFor(() => expect(guide()).toBeNull());
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("只接了自己的电脑：不再提示接机器；没选它就发送时打开执行位置", async () => {

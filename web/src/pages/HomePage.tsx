@@ -47,7 +47,7 @@ import {
 	useRunners,
 	useSlashCommands,
 } from "../api/queries";
-import { hasOrbProvider, useModelGate } from "../api/setup-needs";
+import { hasOrbProvider, hasRunner, useModelGate } from "../api/setup-needs";
 import { createAssistantConversation } from "../api/space-queries";
 import { BoxOptions } from "../components/boxes/BoxOptions";
 import { boxLabel } from "../components/boxes/box-model";
@@ -1022,7 +1022,8 @@ export function HomePage(): ReactNode {
 				]);
 				if (nodes.isSuccess && !hasOrbProvider(nodes.data.providers)) {
 					// 接了自己的电脑、没有能新建环境的节点：让主人选那台电脑
-					const none = machines.data?.runners.length === 0;
+					const none =
+						machines.data !== undefined && !hasRunner(machines.data.runners);
 					if (!none) setPill("executor");
 					setError(t(none ? "setup.needMachine" : "setup.pickMachine"));
 					return false;
