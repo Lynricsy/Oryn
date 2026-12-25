@@ -134,7 +134,8 @@ func op(id, typ, status string, payload map[string]any) map[string]any {
 func retainOp(id, project, status string, docs ...string) map[string]any {
 	items := []any{}
 	for _, d := range docs {
-		items = append(items, map[string]any{"document_id": d, "tags": []string{"project:" + project}, "content": "写入 " + d + "，你好。"})
+		items = append(items, map[string]any{"document_id": d, "tags": []string{"project:" + project}, "content": "写入 " + d + "，你好。",
+			"context": "omp", "metadata": map[string]any{"session_id": "S"}})
 	}
 	return op(id, "retain", status, map[string]any{"contents": items})
 }
@@ -158,8 +159,16 @@ func newProjectEnv(t *testing.T) (*relayEnv, *opsFake) {
 	return e, f
 }
 
-// extractHead 是 Hindsight 抽取请求里原文之前的部分。
-const extractHead = "Extract facts from the following chunk.\n\nChunk: 1\n\nContent:\n"
+// extractHead 是 Hindsight 抽取请求里原文之前的部分，来自 retainOp 那样的任务（会话 S、上下文 omp）。
+var extractHead = extractFrom("omp", "session_id: S")
+
+// extractFrom 照 Hindsight 1.3.2 的 `_build_user_message` 拼原文之前的部分；meta 为空表示写入没带 metadata。
+func extractFrom(context, meta string) string {
+	if meta != "" {
+		meta = "\nMetadata:\n  " + meta
+	}
+	return "Extract facts from the following chunk.\n\nChunk: 1/1\nEvent Date: Unknown\nContext: " + context + meta + "\n\nContent:\n"
+}
 
 // 出口按正在跑的任务判断：带着关闭、已删除项目内容的，或认不出的都推迟；别的照常。
 func TestRelayHoldsClosedProjects(t *testing.T) {
@@ -238,13 +247,14 @@ func TestRelayHoldsOldBatches(t *testing.T) {
 	with := func(id, status string, texts ...string) map[string]any {
 		items := []any{}
 		for i, x := range texts {
-			items = append(items, map[string]any{"document_id": fmt.Sprint(id, i), "content": x, "tags": []string{"project:prj_on"}})
+			items = append(items, map[string]any{"document_id": fmt.Sprint(id, i), "content": x, "tags": []string{"project:prj_on"},
+				"context": "omp", "metadata": map[string]any{"session_id": "S"}})
 		}
 		return op(id, "retain", status, map[string]any{"contents": items})
 	}
 	send := func(text string) *httptest.ResponseRecorder {
 		return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "messages": []any{
-			map[string]any{"role": "user", "content": "Extract facts from the following chunk.\n\nChunk: 1\n\nContent:\n" + text}}})
+			map[string]any{"role": "user", "content": extractHead + text}}})
 	}
 	f.set(with("batch", "processing", "甲说的话", "乙说的话"), with("one", "processing", "开着的项目说的话"))
 	e.svc = memory.New(e.cfg) // 刚启动：还没数过有没有旧的多条任务

@@ -140,12 +140,11 @@ func (c adminClient) deleteDocument(ctx context.Context, id string) error {
 }
 
 // retainGlobal 同步写入一条全局记忆：标签固定为 `oryn:global`；同一 document_id 以 replace 方式重写。
-// 用同步写入是为了随后刷新 user-preferences 时新事实已经抽取完成。writeID 是这次写入的随机编号：Hindsight 把 metadata 写进这次写入的
-// 每个抽取请求（拆半、重问也带），出口靠它认（见 fromGlobal）。
-func (c adminClient) retainGlobal(ctx context.Context, docID, content string, context_ *string, writeID string) error {
+// 用同步写入是为了随后刷新 user-preferences 时新事实已经抽取完成。
+func (c adminClient) retainGlobal(ctx context.Context, docID, content string, context_ *string, mark string) error {
 	item := map[string]any{
-		"metadata": map[string]string{"oryn_write": writeID},
-		"content":  content, "document_id": docID, "tags": []string{GlobalTag}, "update_mode": "replace",
+		"content": content, "document_id": docID, "tags": []string{GlobalTag}, "update_mode": "replace",
+		"metadata": map[string]string{writeMark: mark},
 	}
 	if context_ != nil && *context_ != "" {
 		item["context"] = *context_
@@ -687,10 +686,14 @@ func (s *Service) writeGlobal(ctx context.Context, docID, content string, contex
 		// 改写结束（成功或失败）才释放 hold；defer 兜底
 		defer s.releaseStale(ctx, marks)
 	}
-	writeID := uuid.NewString()
-	s.globals.Store(writeID, nil)
-	rerr := c.retainGlobal(ctx, docID, content, context_, writeID)
-	s.globals.Delete(writeID)
+	mark, about := uuid.NewString(), ""
+	if context_ != nil {
+		about = *context_
+	}
+	s.globals.Store(mark, about)
+	defer s.globals.Delete(mark) // 写完、失败、超时都作废
+	rerr := c.retainGlobal(ctx, docID, content, context_, mark)
+	s.globals.Delete(mark)
 	s.releaseStale(ctx, marks)
 	if rerr != nil {
 		return apigen.MemoryDocument{}, errUpstream("写入全局记忆", rerr)

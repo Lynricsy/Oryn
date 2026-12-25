@@ -1,12 +1,12 @@
 package memory
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -15,10 +15,12 @@ import (
 // 陆续发请求，而这时按「正在跑哪些任务」已经认不出它们。所以：
 //   - 网关从此每份 document 提交一个任务（见 gateway.go 的 retain）；
 //   - 旧的多条任务从第一个请求起就拦住，长期推迟，永远走不到抽取之后的嵌入与整理；内容留着，不会丢；
-//   - 还有这样的任务、或有内容不能外发时，抽取请求必须能对上某个正在跑的单份任务的原文，或带着 orynd 正在写的那条全局记忆的编号，
-//     才放行，否则一律推迟。不靠等待多久来判断。
+//   - 还有这样的任务、或有内容不能外发时，抽取请求必须能对上某个正在跑的单份任务的会话、上下文与原文，或带着 orynd
+//     正在写的那条全局记忆的记号才放行，对不上的一律推迟。不靠等待多久来判断。
 
 const (
+	// writeMark 是全局写入在 metadata 里的一次性记号，Hindsight 把它原样写进这次写入的每个抽取请求。
+	writeMark = "oryn_write"
 	// batchHoldSeconds 是旧的多条任务每次推迟的时长。
 	batchHoldSeconds = 365 * 24 * 3600
 	// extractHead、extractBody 是 Hindsight 抽取请求的开头与原文前的标记（fact_extraction.py `_build_user_message`）。
@@ -77,7 +79,8 @@ func extracts(body []byte) bool {
 
 // fromWrites 报告抽取请求里的原文是否完整来自 ops 里某个任务的内容；认不出格式、读不到任务时都算不是。
 func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, body []byte) bool {
-	parts := extracted(userText(body))
+	text := userText(body)
+	parts := extracted(text)
 	if len(parts) == 0 {
 		return false
 	}
@@ -85,7 +88,11 @@ func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, b
 		var op struct {
 			Payload struct {
 				Contents []struct {
-					Content string `json:"content"`
+					Content  string `json:"content"`
+					Context  string `json:"context"`
+					Metadata struct {
+						Session string `json:"session_id"`
+					} `json:"metadata"`
 				} `json:"contents"`
 			} `json:"task_payload"`
 		}
@@ -93,11 +100,7 @@ func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, b
 			continue
 		}
 		for _, it := range op.Payload.Contents {
-			text, all := letters(it.Content), true
-			for _, p := range parts {
-				all = all && strings.Contains(text, p)
-			}
-			if all {
+			if marked(text, it.Context, "session_id", it.Metadata.Session) && contains(it.Content, parts) {
 				return true
 			}
 		}
@@ -105,13 +108,31 @@ func (s *Service) fromWrites(ctx context.Context, c adminClient, ops []string, b
 	return false
 }
 
-// fromGlobal 报告抽取请求是否来自 orynd 正在写的一条全局记忆：只认那次写入的随机编号，不看内容像不像。
+// fromGlobal 报告抽取请求是否来自 orynd 正在写的一条全局记忆：只认这次写入的一次性记号，不看正文。
 func (s *Service) fromGlobal(body []byte) (found bool) {
-	s.globals.Range(func(k, _ any) bool {
-		found = bytes.Contains(body, []byte(k.(string)))
+	text := userText(body)
+	s.globals.Range(func(k, about any) bool {
+		found = marked(text, about.(string), writeMark, k.(string))
 		return !found
 	})
 	return found
+}
+
+// marked 报告抽取请求的开头是不是「上下文 about，紧接着 metadata 里的 key: val」。只认这个固定位置：正文、相邻块或别的上下文里
+// 写着同样的字不算。格式照 Hindsight 1.3.2 的 `_build_user_message`；对不上时一律推迟，所以升级 Hindsight 要重新核对（见 batch_test.go）。
+func marked(text, about, key, val string) bool {
+	_, text, _ = strings.Cut(text, extractHead)
+	_, text, _ = strings.Cut(text, "\nContext: ")
+	if about == "" {
+		about = "none"
+	}
+	return val != "" && strings.HasPrefix(text, about+"\nMetadata:\n  "+key+": "+val+"\n")
+}
+
+// contains 报告 content 里有没有全部 parts（见 extracted）。
+func contains(content string, parts []string) bool {
+	text := letters(content)
+	return !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(text, p) })
 }
 
 // extracted 取出抽取请求里来自 document 的各段文字：这一块，以及前后相邻块的片段。格式不符时返回 nil。

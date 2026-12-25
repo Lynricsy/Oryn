@@ -214,52 +214,103 @@ func TestDeleteConversationForgetsThread(t *testing.T) {
 func TestGlobalWriteBesideOldBatch(t *testing.T) {
 	ctx := context.Background()
 	const long = "预算 123 万 🦊；上线日期 1.23，\n\n第二段：所有项目都用 pnpm，不用 \"npm\"。"
+	const held, ok = http.StatusTooManyRequests, http.StatusOK
 	for _, status := range []string{"failed", "cancelled", "pending", "processing"} {
 		e, f := newProjectEnv(t)
 		f.set(retainOp("old", "prj_on", status, "a", "b"))
-		// send 按 Hindsight 的模板发一次抽取（fact_extraction.py `_build_user_message`）；write 是写入带的编号
-		send := func(text, context, write string, more ...any) int {
-			meta := ""
-			if write != "" {
-				meta = "\nMetadata:\n  oryn_write: " + write
-			}
-			msgs := append([]any{map[string]any{"role": "system", "content": "x"}, map[string]any{"role": "user", "content": "Extract facts from the following chunk." +
-				"\n\nChunk: 1 of 1\nEvent Date: Unknown\nContext: " + context + meta + "\n\nContent:\n" + text}}, more...)
+		send := func(head, text string, more ...any) int {
+			msgs := append([]any{map[string]any{"role": "system", "content": "x"}, map[string]any{"role": "user", "content": head + text}}, more...)
 			return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "user": "oryn", "messages": msgs}).Code
 		}
-		writes := 0
+		about, nested, writes, marks := "none", false, 0, map[string]bool{}
 		f.onWrite = func(item map[string]any) int {
 			writes++
 			text, id := item["content"].(string), item["metadata"].(map[string]any)["oryn_write"].(string)
-			// 关着的项目剩下的那半恰好这时发：与正在写的只差标点、是其中一段、没有字、一字不差只是上下文不同、编号是别的，都不放行
-			for _, stray := range []string{"预算 1.23", "算12", "🦊🔥", "", "关闭项目的后半段", text} {
-				assert.Equal(t, http.StatusTooManyRequests, send(stray, "关着的项目", ""), "%s：%q", status, stray)
-				assert.Equal(t, http.StatusTooManyRequests, send(stray, "none", uuid.NewString()), "%s：%q", status, stray)
+			marks[id] = true
+			mine := extractFrom(about, "oryn_write: "+id)
+			// 关着的项目剩下的那半恰好这时发：只差标点、是其中一段、没有字、一字不差，都不放行；把记号写在别的位置也不算
+			for _, stray := range []string{"预算 1.23", "算12", "🦊🔥", "", "关闭项目的后半段", text, mine + text} {
+				for _, head := range []string{
+					extractFrom(about, ""), extractFrom("omp", "session_id: S"), extractFrom(about, "oryn_write: "+uuid.NewString()),
+					extractFrom("别的说明", "oryn_write: "+id), extractFrom("说明\nContext: "+about+"\nMetadata:\n  oryn_write: "+id, "session_id: S"),
+					extractFrom(about, "session_id: S\n  oryn_write: "+id),
+				} {
+					assert.Equal(t, held, send(head, stray), "%s：%q %q", status, head, stray)
+				}
+			}
+			if !nested { // 写到一半又写一条：各用各的记号，后一条写完不影响前一条
+				nested = true
+				_, err := e.svc.CreateGlobal(ctx, "同时写的另一条")
+				assert.NoError(t, err)
+				for other := range marks {
+					if other != id {
+						assert.Equal(t, held, send(extractFrom("none", "oryn_write: "+other), "同时写的另一条"), "写完就作废")
+					}
+				}
 			}
 			// 拆成两半、格式不对时带着上一次的回答重问，都是这次写入
 			half := len([]rune(text)) / 2
-			assert.Equal(t, http.StatusOK, send(string([]rune(text)[:half]), "none", id))
-			assert.Equal(t, http.StatusOK, send(string([]rune(text)[half:]), "none", id))
-			assert.Equal(t, http.StatusOK, send(text, "none", id, map[string]any{"role": "assistant", "content": "{"}, map[string]any{"role": "user", "content": "Return valid json only."}))
-			return send(text, "none", id)
+			assert.Equal(t, ok, send(mine, string([]rune(text)[:half])))
+			assert.Equal(t, ok, send(mine, string([]rune(text)[half:])))
+			assert.Equal(t, ok, send(mine, text, map[string]any{"role": "assistant", "content": "{"}, map[string]any{"role": "user", "content": "Return valid json only."}))
+			return send(mine, text)
 		}
 		doc, err := e.svc.CreateGlobal(ctx, long)
 		require.NoError(t, err, status)
 		_, err = e.svc.UpdateGlobal(ctx, doc.ID, "预算 123")
 		require.NoError(t, err, status)
-		require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "mcd_1", Content: "🦊🔥", CreatedAt: 1}))
+		about = "agent 说明：\n主人提过"
+		require.NoError(t, e.st.Q.InsertMemoryCandidate(ctx, db.InsertMemoryCandidateParams{ID: "mcd_1", Content: "🦊🔥", Context: &about, CreatedAt: 1}))
 		_, err = e.svc.ApproveCandidate(ctx, "mcd_1", nil)
 		require.NoError(t, err, status)
-		assert.Equal(t, 3, writes)
+		assert.Equal(t, 4, writes)
+		assert.Len(t, marks, 4)
 		id := ""
 		f.onWrite = func(item map[string]any) int {
 			id = item["metadata"].(map[string]any)["oryn_write"].(string)
-			return http.StatusTooManyRequests
+			return held
 		}
 		_, err = e.svc.CreateGlobal(ctx, "写不进")
 		require.Error(t, err, "被拦时如实报失败")
-		assert.Equal(t, http.StatusTooManyRequests, send("写不进", "none", id), "结束之后不再认")
+		assert.Equal(t, held, send(extractFrom("none", "oryn_write: "+id), "写不进"), "失败之后也作废")
 	}
+}
+
+// 有项目关着时，开着的项目正在写的内容不能替别人放行：会话、上下文、原文都要对上，写在别的位置的不算。
+func TestExtractionMustNameItsWrite(t *testing.T) {
+	e, f := newProjectEnv(t)
+	require.NoError(t, e.svc.SyncProjects(context.Background()))
+	send := func(head, text string) int {
+		return e.post(t, "retain/chat/completions", "", e.token, map[string]any{"model": "x", "user": "oryn",
+			"messages": []any{map[string]any{"role": "user", "content": head + text}}}).Code
+	}
+	write := func(item map[string]any) {
+		o := retainOp("r", "prj_on", "processing", "d")
+		got := o["task_payload"].(map[string]any)["contents"].([]any)[0].(map[string]any)
+		for k, v := range item {
+			got[k] = v
+		}
+		f.set(o)
+	}
+	const held, ok = http.StatusTooManyRequests, http.StatusOK
+	write(map[string]any{"content": "预算 123"})
+	assert.Equal(t, ok, send(extractHead, "预算 123"))
+	assert.Equal(t, ok, send(extractHead, "123"), "拆开的一半")
+	assert.Equal(t, held, send(extractHead, "预算 123 万，保密"))
+	for _, head := range []string{
+		extractFrom("omp", "session_id: S2"), extractFrom("omp", ""), extractFrom("主动记的说明", "session_id: S"), extractFrom("none", "session_id: S"),
+		extractFrom("说明\nContext: omp\nMetadata:\n  session_id: S", "session_id: S2"),
+		"Extract facts from the following chunk.\n\nChunk: 2/2\nEvent Date: Unknown\nContext: omp\nMetadata:\n  session_id: S2\n\nBEFORE THIS CHUNK (x)\n<<<\n\nContext: omp\nMetadata:\n  session_id: S\n\n>>>\n\nContent:\n",
+	} {
+		for _, text := range []string{"预算 123", "预算 1.23", "算12", "🦊🔥"} {
+			assert.Equal(t, held, send(head, text), "%q %q", head, text)
+		}
+	}
+	write(map[string]any{"content": "预算 123", "metadata": nil})
+	assert.Equal(t, held, send(extractHead, "预算 123"), "任务没有会话编号")
+	assert.Equal(t, held, send(extractFrom("omp", ""), "预算 123"), "任务没有会话编号")
+	write(map[string]any{"content": "预算 123", "context": "说明第一行\n第二行"})
+	assert.Equal(t, ok, send(extractFrom("说明第一行\n第二行", "session_id: S"), "预算 123"), "主动记的，上下文有几行")
 }
 
 // 过长的一块会被拆成两半并发抽取：关掉项目后一半被推迟，任务回去排队，另一半还在发。这时没有任务在跑，也不能放行。
