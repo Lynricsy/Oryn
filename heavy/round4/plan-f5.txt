@@ -1,0 +1,38 @@
+o1 hold desktop 3 lat
+o1 hold touch 3 lat
+o1 hold desktop 3 never
+o1 hold touch 3 never
+o1 hold desktop 3 race
+o1 hold touch 3 race
+o1 hold desktop 3 again
+o1 hold touch 3 again
+o1 hold desktop 2 stop
+o1 hold touch 2 stop
+o1 hold desktop 2 takeback
+o1 hold touch 2 takeback
+o1 hold desktop 2 swap
+o1 hold touch 2 swap
+o1 askgate desktop 3 now H
+o1 askgate desktop 3 now C
+o1 askgate desktop 3 now P
+o1 askgate desktop 2 cut H
+o1 askgate desktop 2 cut C
+o1 askgate desktop 2 cut P
+o1 askgate touch 3 now H
+o1 askgate touch 3 now C
+o1 askgate touch 3 now P
+o1 askgate touch 2 cut H
+o1 askgate touch 2 cut C
+o1 askgate touch 2 cut P
+o1 askgate desktop 2 freeze H
+o1 askgate touch 2 freeze C
+o1 relink desktop 3 crash
+o1 relink touch 3 crash
+o1 relink desktop 3 crashmsg
+o1 relink touch 3 crashmsg
+o1 relink desktop 3 newfirst
+o1 relink touch 3 newfirst
+o1 flap touch 5 cut
+o1 flap desktop 5 wake
+o1 order desktop 3 park P,C,I,C,P
+o1 order touch 2 slow P,P,P,P,P
