@@ -1,0 +1,5 @@
+m1 backlog desktop 1 wake KILL close noimg FAKE=lose
+m1 backlog touch 1 link TERM close noimg FAKE=dup
+m1 backlog desktop 1 link KILL open noimg FAKE=view
+m1 backlog touch 1 wake TERM close noimg FAKE=swap
+m1 backlog desktop 1 wake TERM open noimg =>没碰到 FAKE=nodelay

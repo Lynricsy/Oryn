@@ -1,0 +1,6 @@
+m1 keyless desktop 5 alive:abort-down TERM
+m1 keyless desktop 5 alive:abort-up TERM
+m1 keyless desktop 5 q:late-lost-abort TERM
+m1 keyless touch 5 alive:abort-down KILL
+m1 keyless touch 5 alive:abort-up KILL
+m1 keyless touch 5 q:late-lost-abort KILL
