@@ -105,6 +105,15 @@ func TestSteerKeepsSendOrder(t *testing.T) {
 		e.send("steer", "二")
 		assert.Equal(t, "steer", e.how("二"))
 	})
+	t.Run("别处派来的在排队", func(t *testing.T) {
+		e := newOrderEnv(t)
+		_, err := e.s.Deliver(e.ctx, e.th.id, AutoMessage{Text: "派来的"}, nil)
+		require.NoError(t, err)
+		e.queue(nil, []string{"派来的"})
+		assert.Equal(t, behind, e.how("派来的"))
+		e.send("steer", "先别动")
+		assert.Equal(t, "steer", e.how("先别动"))
+	})
 	t.Run("前面那条被提前发送", func(t *testing.T) {
 		e := newOrderEnv(t)
 		e.send("prompt", "一")

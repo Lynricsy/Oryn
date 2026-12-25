@@ -493,11 +493,11 @@ func bindSendsLocked(t *thread, frame []byte) {
 	}
 }
 
-// queuedBehind 报告有没有系统排到当前回合后面、agent 还没读到的消息：主人自己选排队的（follow_up）不算；Core 应答过、又不在排队区里的
+// queuedBehind 报告有没有主人发的、被系统排到当前回合后面、agent 还没读到的消息：自动投递的、主人自己选排队的（follow_up）不算；Core 应答过、又不在排队区里的
 // 已经开始执行。调用方持有 t.mu。
 func (t *thread) queuedBehind() bool {
 	return slices.ContainsFunc(t.sends, func(r *outSend) bool {
-		return r.behind && r.proc == t.rxProc && r.cmdType != "follow_up" && (r.state == sendWritten || r.queueID != "")
+		return r.behind && r.origin == originUser && r.proc == t.rxProc && r.cmdType != "follow_up" && (r.state == sendWritten || r.queueID != "")
 	})
 }
 
