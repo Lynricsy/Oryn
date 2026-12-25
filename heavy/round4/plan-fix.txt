@@ -1,0 +1,2 @@
+m1 publish desktop 5 restart
+m1 publish touch 5 restart
