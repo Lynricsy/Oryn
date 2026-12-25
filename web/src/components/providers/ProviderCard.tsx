@@ -395,7 +395,8 @@ function OrbRow({
 				onClick={() =>
 					onInspect(orb.id, `${primaryTitle} · ${shortId(orb.id)}`)
 				}
-				className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+				// 手机上身份独占一行，用量与操作排到下一行：名字读得全，停止、删除不会点错台
+				className="flex min-w-0 basis-full items-center gap-2.5 text-left sm:flex-1"
 				title={t("providers.overview.orbs.inspect")}
 			>
 				<StatusDot
@@ -478,7 +479,7 @@ function OrbRow({
 			</button>
 
 			{/* 实时资源三联读数 */}
-			<div className="flex shrink-0 items-center gap-3 font-mono text-muted text-xs tabular-nums">
+			<div className="flex shrink-0 items-center gap-3 font-mono text-muted text-xs tabular-nums max-sm:pl-4.5">
 				{sample ? (
 					<>
 						<span
@@ -514,7 +515,7 @@ function OrbRow({
 			</div>
 
 			{/* 快捷跳转与生命周期操作 */}
-			<div className="flex shrink-0 items-center gap-0.5">
+			<div className="ml-auto flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 				<IconButton
 					icon="chart"
 					box="xs"

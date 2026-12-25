@@ -2555,6 +2555,7 @@
 		"title": "命令面板",
 		"open": "搜索与命令",
 		"placeholder": "搜索线程、Artifacts、对话内容、设置与操作…",
+		"placeholderShort": "搜索",
 		"groups": {
 			"recent": "最近线程",
 			"recentArtifacts": "最近的 Artifacts",
@@ -7181,6 +7182,7 @@
 			"copyPath": "复制路径",
 			"toArtifact": "转为 artifact",
 			"refresh": "刷新",
+			"menu": "新建、上传与刷新",
 			"more": "{{name}} 的操作"
 		},
 		"dialog": {

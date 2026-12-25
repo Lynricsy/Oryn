@@ -35,8 +35,9 @@ import {
 import { focusKeys } from "../../lib/roving";
 import { openShareSheet } from "../../lib/share-sheet";
 import { revealSelectedTab } from "../../lib/tab-strip";
+import { useBreakpoint } from "../../lib/viewport";
 import { showToast } from "../../state/toasts";
-import { Icon } from "../ui/icons";
+import { Icon, type IconName } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
 import {
 	Button,
@@ -44,6 +45,7 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
+	Menu,
 	Spinner,
 	TextInput,
 	tabClass,
@@ -623,6 +625,45 @@ export function FileBrowser({
 
 	const dialogErr = dialog ? nameError(name, dialog.kind === "newFile") : null;
 
+	// 对当前根目录的操作：宽屏一排图标，手机收进「更多」，仓库名才放得下
+	const compact = useBreakpoint() === "compact";
+	const rootActions: {
+		key: string;
+		icon: IconName;
+		label: string;
+		onSelect: () => void;
+	}[] = [];
+	if (source && rootPath !== undefined) {
+		if (source.caps.write) {
+			rootActions.push({
+				key: "newFile",
+				icon: "filePlus",
+				label: t("files.actions.newFile"),
+				onSelect: () => onAction("newFile", null),
+			});
+			if (source.caps.mkdir)
+				rootActions.push({
+					key: "newFolder",
+					icon: "folderPlus",
+					label: t("files.actions.newFolder"),
+					onSelect: () => onAction("newFolder", null),
+				});
+			if (source.caps.upload)
+				rootActions.push({
+					key: "upload",
+					icon: "upload",
+					label: t("files.actions.upload"),
+					onSelect: () => onAction("upload", null),
+				});
+		}
+		rootActions.push({
+			key: "refresh",
+			icon: "refresh",
+			label: t("files.actions.refresh"),
+			onSelect: refreshAll,
+		});
+	}
+
 	const header = (
 		<div className="flex h-10 shrink-0 items-center gap-1 border-border border-b px-2">
 			<div
@@ -653,34 +694,29 @@ export function FileBrowser({
 				})}
 			</div>
 			{tools}
-			{source && rootPath !== undefined && (
+			{rootActions.length > 0 && (
 				<div className="flex shrink-0 items-center">
-					{source.caps.write && (
-						<IconButton
-							icon="filePlus"
-							label={t("files.actions.newFile")}
-							onClick={() => onAction("newFile", null)}
+					{compact ? (
+						<Menu
+							items={rootActions}
+							trigger={(p) => (
+								<IconButton
+									{...p}
+									icon="more"
+									label={t("files.actions.menu")}
+								/>
+							)}
 						/>
+					) : (
+						rootActions.map((a) => (
+							<IconButton
+								key={a.key}
+								icon={a.icon}
+								label={a.label}
+								onClick={a.onSelect}
+							/>
+						))
 					)}
-					{source.caps.write && source.caps.mkdir && (
-						<IconButton
-							icon="folderPlus"
-							label={t("files.actions.newFolder")}
-							onClick={() => onAction("newFolder", null)}
-						/>
-					)}
-					{source.caps.write && source.caps.upload && (
-						<IconButton
-							icon="upload"
-							label={t("files.actions.upload")}
-							onClick={() => onAction("upload", null)}
-						/>
-					)}
-					<IconButton
-						icon="refresh"
-						label={t("files.actions.refresh")}
-						onClick={refreshAll}
-					/>
 				</div>
 			)}
 		</div>

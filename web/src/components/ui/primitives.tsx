@@ -347,6 +347,7 @@ export function Dialog({
 	size,
 	wrapTitle,
 	header,
+	actions,
 	divided,
 	bodyTestId,
 	unsaved,
@@ -363,6 +364,8 @@ export function Dialog({
 	wrapTitle?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
+	/** 标题行右侧、关闭钮之前的操作 */
+	actions?: ReactNode;
 	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
@@ -481,6 +484,7 @@ export function Dialog({
 							{title}
 						</h2>
 					)}
+					{actions}
 					{onClose && (
 						<IconButton
 							icon="close"

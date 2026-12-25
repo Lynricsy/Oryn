@@ -72,9 +72,10 @@ function SummaryKpiCard({
 			className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-panel px-3.5 py-3"
 		>
 			<div className="flex items-center justify-between gap-2">
-				<span className="inline-flex min-w-0 items-center gap-1.5 truncate text-faint text-xs">
+				<span className="inline-flex min-w-0 items-center gap-1.5 text-faint text-xs">
 					<Icon name={icon} size={13} className="shrink-0" />
-					<span className="truncate">{label}</span>
+					{/* 手机一行两张：窄了就折行，不截断 */}
+					<span className="min-w-0 sm:truncate">{label}</span>
 				</span>
 				{badgeText && (
 					<span className="shrink-0 font-mono text-muted text-xs tabular-nums">
@@ -89,7 +90,7 @@ function SummaryKpiCard({
 			{volumeBar && <VolumeUsageBar {...volumeBar} />}
 			{extra}
 			{sub && (
-				<div className="truncate text-faint text-xs tabular-nums">{sub}</div>
+				<div className="text-faint text-xs tabular-nums sm:truncate">{sub}</div>
 			)}
 		</div>
 	);
@@ -192,7 +193,7 @@ export function ProvidersOverviewPage(): ReactNode {
 	const activeJobs = (summary?.jobs.queued ?? 0) + (summary?.jobs.claimed ?? 0);
 	const kpiCols =
 		bp === "compact"
-			? "grid-cols-1 sm:grid-cols-2"
+			? "grid-cols-2"
 			: bp === "medium"
 				? "grid-cols-2 lg:grid-cols-3"
 				: "grid-cols-3";

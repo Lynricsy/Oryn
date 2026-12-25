@@ -31,6 +31,7 @@ import {
 } from "../../lib/share-sheet";
 import { storedFileSource } from "../../lib/stored-file-source";
 import { parseTitleCard } from "../../lib/title";
+import { useBreakpoint } from "../../lib/viewport";
 import { useIndex } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { FileViewer } from "../files/FileViewer";
@@ -43,6 +44,8 @@ import {
 	EmptyState,
 	ErrorText,
 	IconButton,
+	Menu,
+	type MenuItem,
 	tabClass,
 } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
@@ -129,7 +132,57 @@ function FileRow({
 	onToArtifact?(): void;
 }): ReactNode {
 	const { t } = useTranslation();
+	const compact = useBreakpoint() === "compact";
 	const shared = file.scope === "shared";
+	const download = () =>
+		downloadUrl(assistantFileContentUrl(file.id), file.name);
+	const scopeLabel = t(
+		shared ? "library.makeConversation" : "library.makeShared",
+	);
+	const menu: MenuItem[] = [
+		{
+			key: "download",
+			icon: "download",
+			label: t("library.download"),
+			onSelect: download,
+		},
+		...(file.size <= SHARE_MAX_BYTES
+			? [
+					{
+						key: "share",
+						icon: "systemShare" as const,
+						label: t("shareSheet.action"),
+						onSelect: () => void shareFile(file),
+					},
+				]
+			: []),
+		...(onToArtifact
+			? [
+					{
+						key: "toArtifact",
+						icon: "fileText" as const,
+						label: t("files.actions.toArtifact"),
+						disabled: busy,
+						onSelect: onToArtifact,
+					},
+				]
+			: []),
+		{
+			key: "scope",
+			icon: "share",
+			label: scopeLabel,
+			disabled: busy,
+			onSelect: onToggleShared,
+		},
+		{
+			key: "delete",
+			icon: "trash",
+			label: t("library.delete"),
+			danger: true,
+			disabled: busy,
+			onSelect: onDelete,
+		},
+	];
 	return (
 		<li
 			aria-label={file.name}
@@ -201,49 +254,63 @@ function FileRow({
 					</span>
 				)}
 			</span>
-			<span className="ml-auto flex shrink-0 items-center gap-0.5">
+			<span className="ml-auto flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 				<IconButton
 					icon="eye"
 					label={t("library.preview")}
 					onClick={onPreview}
 				/>
-				<IconButton
-					icon="download"
-					label={t("library.download")}
-					onClick={() =>
-						downloadUrl(assistantFileContentUrl(file.id), file.name)
-					}
-				/>
-				{file.size <= SHARE_MAX_BYTES && (
-					<IconButton
-						icon="systemShare"
-						data-testid="library-share"
-						label={t("shareSheet.action")}
-						onClick={(e) => void shareFile(file, anchorOf(e.currentTarget))}
+				{compact ? (
+					// 手机上只留打开，其余收进菜单：大小、日期与来源才放得下
+					<Menu
+						items={menu}
+						trigger={(p) => (
+							<IconButton
+								{...p}
+								icon="more"
+								label={t("files.actions.more", { name: file.name })}
+							/>
+						)}
 					/>
+				) : (
+					<>
+						<IconButton
+							icon="download"
+							label={t("library.download")}
+							onClick={download}
+						/>
+						{file.size <= SHARE_MAX_BYTES && (
+							<IconButton
+								icon="systemShare"
+								data-testid="library-share"
+								label={t("shareSheet.action")}
+								onClick={(e) => void shareFile(file, anchorOf(e.currentTarget))}
+							/>
+						)}
+						{onToArtifact && (
+							<IconButton
+								icon="fileText"
+								pending={busy}
+								label={t("files.actions.toArtifact")}
+								onClick={onToArtifact}
+							/>
+						)}
+						<IconButton
+							icon="share"
+							active={shared}
+							pending={busy}
+							label={scopeLabel}
+							onClick={onToggleShared}
+						/>
+						<IconButton
+							icon="trash"
+							pending={busy}
+							label={t("library.delete")}
+							className="hover:text-err"
+							onClick={onDelete}
+						/>
+					</>
 				)}
-				{onToArtifact && (
-					<IconButton
-						icon="fileText"
-						pending={busy}
-						label={t("files.actions.toArtifact")}
-						onClick={onToArtifact}
-					/>
-				)}
-				<IconButton
-					icon="share"
-					active={shared}
-					pending={busy}
-					label={t(shared ? "library.makeConversation" : "library.makeShared")}
-					onClick={onToggleShared}
-				/>
-				<IconButton
-					icon="trash"
-					pending={busy}
-					label={t("library.delete")}
-					className="hover:text-err"
-					onClick={onDelete}
-				/>
 			</span>
 		</li>
 	);

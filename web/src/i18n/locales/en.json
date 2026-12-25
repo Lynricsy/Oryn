@@ -2555,6 +2555,7 @@
 		"title": "Command palette",
 		"open": "Search and commands",
 		"placeholder": "Search threads, Artifacts, conversations, settings and actions…",
+		"placeholderShort": "Search",
 		"groups": {
 			"recent": "Recent threads",
 			"recentArtifacts": "Recent Artifacts",
@@ -7181,6 +7182,7 @@
 			"copyPath": "Copy path",
 			"toArtifact": "Convert to artifact",
 			"refresh": "Refresh",
+			"menu": "New, upload and refresh",
 			"more": "Actions for {{name}}"
 		},
 		"dialog": {

@@ -1,5 +1,5 @@
 /**
- * 一个提交的行（M24 阶段 ②）：gitmoji（没有时为提交图标）、subject、短 sha、关联的线程与多久前；整行进 `to`（提交详情）。
+ * 一个提交的行（M24 阶段 ②）：gitmoji（没有时为提交图标）、subject、短 sha、关联的线程，多久前固定在行尾；整行进 `to`（提交详情）。
  * 整行链接用伸展的 `::after`，线程链接排在它上面单独可点，不嵌套交互元素。主页「提交到 <基线>」与提交子页的列表共用。
  */
 import type { ReactNode } from "react";
@@ -47,10 +47,11 @@ export function CommitRow({
 					</Link>
 				}
 				meta={
-					<>
-						<span className="font-mono">{c.shortSha}</span>
+					// 不折行：线程名放不下就截断，每行一样高
+					<span className="flex min-w-0 flex-1 items-center gap-1.5">
+						<span className="shrink-0 font-mono">{c.shortSha}</span>
 						{author && (
-							<span className="min-w-0 max-w-40 truncate">{c.authorName}</span>
+							<span className="max-w-28 shrink-0 truncate">{c.authorName}</span>
 						)}
 						{c.thread && (
 							<Link
@@ -63,14 +64,17 @@ export function CommitRow({
 									aria-hidden
 									className="shrink-0"
 								/>
-								{/* 不另设宽度上限：放不下时整个链接换到下一行再截断，宽屏能显示完整标题 */}
 								<span className="min-w-0 truncate">
 									{parseTitleCard(c.thread.title).text || t("thread.untitled")}
 								</span>
 							</Link>
 						)}
-						<span className="tabular-nums">{formatRelative(c.ts, now)}</span>
-					</>
+					</span>
+				}
+				trailing={
+					<span className="text-faint text-xs tabular-nums">
+						{formatRelative(c.ts, now)}
+					</span>
 				}
 			/>
 		</li>
