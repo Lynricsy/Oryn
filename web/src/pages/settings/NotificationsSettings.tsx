@@ -1,5 +1,5 @@
 /**
- * 设置 → 通知与预算（M5 计划 6.3），工作台原生（D）分组列表（components/ui/workbench.tsx）。
+ * 设置 → 通知（M5 计划 6.3），工作台原生（D）分组列表（components/ui/workbench.tsx）。
  * 1. 此设备：系统通知权限、「后台推送」开关（Web Push 订阅 / 退订）、其它已订阅的浏览器。
  *    桌面壳（M6）里系统通知由壳发送：只有一句说明与「发送测试通知」，不渲染权限与推送开关；
  *    移动壳（M7）换成 `MobilePushCard`（壳注册的 UnifiedPush / FCM 推送状态）。
@@ -98,7 +98,6 @@ import {
 	notificationsStore,
 	useNotifications,
 } from "../../state/notifications";
-import { BudgetGroup } from "./BudgetSettings";
 import MobilePushCard from "./MobilePushCard";
 
 type Kind = Schemas["NotificationChannelKind"];
@@ -1417,7 +1416,6 @@ export default function NotificationsSettings(): ReactNode {
 			)}
 			<ChannelsCard />
 			<SummaryGroup />
-			<BudgetGroup />
 			<RecentCard />
 		</>
 	);

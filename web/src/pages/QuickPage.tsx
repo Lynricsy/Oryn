@@ -566,7 +566,7 @@ function QuickBar({ disabled }: { disabled: boolean }): ReactNode {
 						}}
 						allowAssistant
 						assistantOnly
-						compactPill
+						shape="circle"
 						open={pickerOpen}
 						onOpenChange={setPickerOpen}
 						renderPicker={(picker) =>

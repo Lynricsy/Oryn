@@ -1182,7 +1182,7 @@ func (s *Service) gateRemember(ctx context.Context, text, scheduleID string) str
 	}
 	if len(st.AllowInstructions) >= gateAllowMax {
 		return fmt.Sprintf("The owner asked to remember this, but there are already %d allow instructions, so it was not saved and this approval "+
-			"applies only once. Tell the owner to tidy the allow instructions in Settings → Assistant → Gate.", gateAllowMax)
+			"applies only once. Tell the owner to tidy the allow instructions in Settings → Gate.", gateAllowMax)
 	}
 	list := append(st.AllowInstructions, gate.AllowInstruction{Text: text, ScheduleID: scheduleID, CreatedAt: now})
 	if err := s.st.Q.SetGateAllowInstructions(ctx, db.SetGateAllowInstructionsParams{AllowInstructions: jsonText(list), UpdatedAt: now}); err != nil {

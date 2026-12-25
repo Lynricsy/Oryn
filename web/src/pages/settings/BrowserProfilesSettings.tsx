@@ -1,8 +1,7 @@
 /**
- * 设置 → 浏览器 Profile（M8 4.6、M36）：分组右上「新建」打开 `ProfileCreateDialog`（名字 + 头像色）；
+ * 设置 → 网站登录 → 浏览器 Profile（M8 4.6、M36）：分组右上「新建」打开 `ProfileCreateDialog`（名字 + 头像色）；
  * 每行 = 头像 · 名字 · 绑定的出口代理 · 「Agent 可选」徽标 · 状态（空闲 / 使用中 · 线程（链接）/ 只读副本数 / 上次保存失败的原因）、
  * 已登录站点数（近似）、大小、上次保存时间 · 「管理」（`ProfileManageDialog`：改名、头像色、出口代理、Agent 选用、删除）。
- * 同页下方是出口代理分组（`BrowserProxiesGroup`）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +18,6 @@ import { Button } from "../../components/ui/primitives";
 import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatBytes, formatRelative } from "../../lib/format";
-import BrowserProxiesGroup from "./BrowserProxiesGroup";
 
 type Profile = Schemas["BrowserProfile"];
 
@@ -136,46 +134,43 @@ export default function BrowserProfilesSettings(): ReactNode {
 	const list = profiles.data?.profiles ?? [];
 	const managed = list.find((p) => p.id === managing);
 	return (
-		<>
-			<Group
-				title={t("browserProfiles.title")}
-				action={
-					<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
-						{t("browserProfiles.add")}
-					</Button>
-				}
-			>
-				{profiles.isPending && <Skeleton count={2} />}
-				<LoadError query={profiles} />
-				{list.length > 0 && (
-					<GroupList>
-						{list.map((p) => (
-							<ProfileRow
-								key={p.id}
-								profile={p}
-								onManage={() => setManaging(p.id)}
-							/>
-						))}
-					</GroupList>
-				)}
-				{profiles.isSuccess && list.length === 0 && (
-					<EmptyPanel>{t("browserProfiles.emptyTitle")}</EmptyPanel>
-				)}
-				{profiles.isSuccess && (
-					<p className="px-1.5 text-faint text-sm">
-						{t("browserProfiles.emptyHint")}
-					</p>
-				)}
-				{creating && <ProfileCreateDialog onClose={() => setCreating(false)} />}
-				{managed && (
-					<ProfileManageDialog
-						key={managed.id}
-						profile={managed}
-						onClose={() => setManaging(null)}
-					/>
-				)}
-			</Group>
-			<BrowserProxiesGroup />
-		</>
+		<Group
+			title={t("browserProfiles.title")}
+			action={
+				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
+					{t("browserProfiles.add")}
+				</Button>
+			}
+		>
+			{profiles.isPending && <Skeleton count={2} />}
+			<LoadError query={profiles} />
+			{list.length > 0 && (
+				<GroupList>
+					{list.map((p) => (
+						<ProfileRow
+							key={p.id}
+							profile={p}
+							onManage={() => setManaging(p.id)}
+						/>
+					))}
+				</GroupList>
+			)}
+			{profiles.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.emptyTitle")}</EmptyPanel>
+			)}
+			{profiles.isSuccess && (
+				<p className="px-1.5 text-faint text-sm">
+					{t("browserProfiles.emptyHint")}
+				</p>
+			)}
+			{creating && <ProfileCreateDialog onClose={() => setCreating(false)} />}
+			{managed && (
+				<ProfileManageDialog
+					key={managed.id}
+					profile={managed}
+					onClose={() => setManaging(null)}
+				/>
+			)}
+		</Group>
 	);
 }

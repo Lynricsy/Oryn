@@ -216,7 +216,7 @@ describe("界面显示", () => {
 		);
 		kit.resetHome({});
 		vi.stubGlobal("fetch", kit.agentFetch);
-		kit.renderPage(<InputSettings />);
+		kit.renderPage(<InputSettings tab="?tab=shortcuts" />);
 		const row = (id: ActionId) => {
 			const li = within(screen.getByRole("region", { name: "快捷键" }))
 				.getByText(a.titleOf(id))

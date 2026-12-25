@@ -1,6 +1,6 @@
 /**
- * 「助手记忆」（M17）：全局助手关于主人的记忆（bank `oryn-owner`），放在设置 → 全局助手的末尾。
- * 依赖 Agent 记忆（Hindsight，设置 → 记忆）已启用并配置；未满足（`available` 为假）时只有「助手记忆」一组、一行提示。
+ * 「助手记忆」（M17）：全局助手关于主人的记忆（bank `oryn-owner`），设置 → 助手记忆。
+ * 依赖 Agent 记忆（Hindsight，设置 → 项目记忆）已启用并配置；未满足（`available` 为假）时只有「助手记忆」一组、一行提示。
  * 分组：助手记忆（开关、名字与别名）→ 判断模型 → 助手记忆状态 → 主题 → 整理记录（M49）→ 事实 → 来源 → 排除项 → 明确记忆。
  */
 import type { ReactNode } from "react";
@@ -22,7 +22,7 @@ import { OwnerExclusionsCard, OwnerSourcesCard } from "./OwnerSourcesCard";
 import { OwnerStatusCard } from "./OwnerStatusCard";
 import { OwnerTopicsCard } from "./OwnerTopicsCard";
 
-export function OwnerMemorySection(): ReactNode {
+export default function OwnerMemorySection(): ReactNode {
 	const { t } = useTranslation();
 	const q = useOwnerMemorySettings();
 	const data = q.data?.available ? q.data : undefined;

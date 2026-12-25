@@ -78,7 +78,7 @@ func (s *Server) RestoreThreadKeptCode(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 	if !req.Mode.Valid() {
-		WriteError(w, http.StatusBadRequest, "bad_request", "mode must be auto, in_place or branch")
+		WriteError(w, http.StatusBadRequest, "bad_request", "mode must be auto, in_place, branch or compare")
 		return
 	}
 	th, err := s.Store.Reader().GetThread(r.Context(), id)

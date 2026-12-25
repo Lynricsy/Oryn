@@ -1,24 +1,66 @@
 /**
- * 设置导航：搜索 + 四组分区。宽屏是设置页左侧的导航栏（`rail`），手机是 `/settings` 的分组首页（`index`，D 分组列表）。
+ * 设置导航：搜索 + 六组分区，每组一个颜色。宽屏是侧栏里的目录（`rail`；侧栏收起时在设置页左边），
+ * 手机是 `/settings` 的分组首页（`index`，D 分组列表），行尾带几页的当前值。
  * 搜索按分区名与该分区的关键词（`settings.keywords.<id>`，列出页内各项设置的叫法）匹配，不区分大小写；
  * 同时按设置行索引（lib/settings-index）匹配到页内的具体一行，列在所属分区下面，点了跳到那一行。
  */
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+import {
+	type ComponentType,
+	Fragment,
+	type ReactNode,
+	useMemo,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink } from "react-router";
+import { useGitHubStatus } from "../../api/github-queries";
+import { useNotificationChannels } from "../../api/notify-queries";
+import { useBrowserProfiles } from "../../api/queries";
 import { Icon } from "../../components/ui/icons";
 import { TextInput } from "../../components/ui/primitives";
 import { EmptyLine } from "../../components/ui/QueryState";
-import { Group, GroupList, Tile } from "../../components/ui/workbench";
+import { Group, GroupList } from "../../components/ui/workbench";
 import { host } from "../../lib/host";
-import { SETTINGS_ROWS, type SettingsRow } from "../../lib/settings-index";
+import {
+	SETTINGS_ROWS,
+	type SettingsRow,
+	settingsRowPath,
+} from "../../lib/settings-index";
+import { useTheme } from "../../state/theme";
 import {
 	SETTINGS_GROUPS,
 	type SettingsEntry,
+	type SettingsSection,
 	visibleEntries,
 } from "./registry";
+import { HueTile } from "./SettingsHead";
 
-const rowPath = (r: SettingsRow) => `/settings/${r.page}#${r.id}`;
+/** 手机目录行尾的当前值：不用点进去就能看到的几项，没取到就空着。 */
+const VALUES: Partial<Record<SettingsSection, ComponentType>> = {
+	appearance: function Accent() {
+		const { t } = useTranslation();
+		return t(`appearance.accents.${useTheme((s) => s.accent)}`);
+	},
+	notifications: function Channels() {
+		const { t } = useTranslation();
+		const count = useNotificationChannels().data?.channels.length;
+		return count ? t("settings.values.channels", { count }) : null;
+	},
+	git: function Account() {
+		const login = useGitHubStatus().data?.identities.user?.login;
+		return login ? `@${login}` : null;
+	},
+	"web-logins": function Profiles() {
+		const { t } = useTranslation();
+		const count = useBrowserProfiles().data?.profiles.length;
+		return count ? t("settings.values.profiles", { count }) : null;
+	},
+};
+
+function RowValue({ id }: { id: SettingsSection }): ReactNode {
+	const Value = VALUES[id];
+	return Value && <Value />;
+}
 
 interface Match {
 	entry: SettingsEntry;
@@ -96,14 +138,10 @@ export function SettingsNav({
 									to={`/settings/${e.id}`}
 									data-settings-entry={e.id}
 									className={({ isActive }) =>
-										`flex h-8 items-center gap-2.5 rounded-[9px] px-2 text-sm/normal transition-colors duration-150 ${isActive ? "bg-active font-medium text-fg" : "text-fg hover:bg-hover"}`
+										`settings-nav-row flex h-[34px] items-center gap-2.5 rounded-md px-2 text-fg text-sm/normal transition-colors duration-150 ${isActive ? "font-semibold" : "hover:bg-[var(--sb-hover)]"}`
 									}
 								>
-									<Icon
-										name={e.icon}
-										size={15}
-										className="shrink-0 text-muted"
-									/>
+									<HueTile icon={e.icon} hue={e.hue} size="sm" />
 									<span className="min-w-0 flex-1 truncate">
 										{t(`settings.${e.id}`)}
 									</span>
@@ -111,9 +149,9 @@ export function SettingsNav({
 								{rows.map((r) => (
 									<Link
 										key={r.id}
-										to={rowPath(r)}
+										to={settingsRowPath(r)}
 										data-settings-hit-link={r.id}
-										className="flex min-h-7 items-center rounded-[9px] py-1 pr-2 pl-[33px] text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg"
+										className="flex min-h-7 items-center rounded-[9px] py-1 pr-2 pl-10 text-muted text-xs transition-colors duration-150 hover:bg-[var(--sb-hover)] hover:text-fg"
 									>
 										<span className="min-w-0 truncate">{t(r.labelKey)}</span>
 									</Link>
@@ -122,7 +160,11 @@ export function SettingsNav({
 						))}
 					</section>
 				) : (
-					<Group key={g} title={t(`settings.groups.${g}`)}>
+					<Group
+						key={g}
+						title={t(`settings.groups.${g}`)}
+						meta={g === "agent" && t("settings.groupHint.agent")}
+					>
 						<GroupList>
 							{items.map(({ entry: e, rows }) => (
 								<li key={e.id}>
@@ -131,10 +173,15 @@ export function SettingsNav({
 										data-settings-entry={e.id}
 										className="flex min-h-12 items-center gap-3 py-2 pr-3 pl-3.5 transition-colors duration-150 hover:bg-raised"
 									>
-										<Tile icon={e.icon} />
-										<span className="min-w-0 flex-1 truncate font-[550] text-fg text-sm">
+										<HueTile icon={e.icon} hue={e.hue} size="md" />
+										<span className="min-w-0 flex-1 truncate font-[550] text-base text-fg">
 											{t(`settings.${e.id}`)}
 										</span>
+										{VALUES[e.id] && (
+											<span className="max-w-[45%] truncate text-muted text-sm">
+												<RowValue id={e.id} />
+											</span>
+										)}
 										<Icon
 											name="chevronRight"
 											size={14}
@@ -144,9 +191,9 @@ export function SettingsNav({
 									{rows.map((r) => (
 										<Link
 											key={r.id}
-											to={rowPath(r)}
+											to={settingsRowPath(r)}
 											data-settings-hit-link={r.id}
-											className="flex min-h-11 items-center py-2 pr-3 pl-[54px] text-muted text-sm transition-colors duration-150 hover:bg-raised hover:text-fg"
+											className="flex min-h-11 items-center py-2 pr-3 pl-14 text-muted text-sm transition-colors duration-150 hover:bg-raised hover:text-fg"
 										>
 											<span className="min-w-0 truncate">{t(r.labelKey)}</span>
 										</Link>

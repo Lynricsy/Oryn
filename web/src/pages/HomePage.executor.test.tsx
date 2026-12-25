@@ -21,6 +21,7 @@ import i18n from "../i18n";
 import { type DesktopHost, host, type LocalAgentInfo } from "../lib/host";
 import { resetComposerDrafts } from "../state/composer-drafts";
 import { resetComposerSync } from "../state/composer-sync";
+import { patchHomeChoice } from "../state/home-choice";
 import { resetThreadStores } from "../state/stores";
 import { uiStore } from "../state/ui";
 import { HomePage } from "./HomePage";
@@ -374,6 +375,46 @@ describe("Boxes 执行位置（M23）", () => {
 			},
 		});
 		expect(posts[0]?.body).not.toHaveProperty("browserProfileId");
+	});
+
+	it.each([
+		["应用已经删掉", { boxId: "box_1", app: "old-app" }],
+		["机器停着", { boxId: "box_2" }],
+	])("上次用的%s：改回默认并说明，照样能发", async (_, box) => {
+		patchHomeChoice({ box });
+		boxesReply = async () => Response.json({ boxes: BOXES });
+		renderHome();
+		expect(await screen.findByTestId("home-dropped")).toBeVisible();
+		expect(await pill("local · medium")).toBeVisible();
+		await send("看看日志");
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toHaveProperty("executor", { kind: "new_orb" });
+	});
+
+	it("上次用的 runner 离线了：改回默认并说明", async () => {
+		const r: Runner = {
+			id: "prov_nas",
+			name: "nas",
+			online: false,
+			orbId: "orb_prov_nas",
+			dirs: [],
+			features: [],
+			createdAt: 1,
+		};
+		runners = [r];
+		patchHomeChoice({
+			runner: {
+				runnerId: r.id,
+				runnerName: r.name,
+				local: false,
+				dir: { path: "/w", name: "w", git: false },
+				mode: "current",
+				name: "",
+			},
+		});
+		renderHome();
+		expect(await screen.findByTestId("home-dropped")).toHaveTextContent(r.name);
+		expect(await pill("local · medium")).toBeVisible();
 	});
 
 	it("停着的 box 的行看得见、点不了", async () => {

@@ -140,7 +140,7 @@ func (s *Service) SetMCPAuth(a MCPAuth) {
 // MCPAccessToken 实现 egress.MCPAuthLookup：取 OAuth 路由的当前令牌（快过期时由 mcpauth 先刷新）。拿不到时 reason 是
 // 给 agent 看的说明，带设置页地址，不含任何凭据。
 func (r egressResolver) MCPAccessToken(key string) (string, bool, string) {
-	settings := "Settings → MCP authorization"
+	settings := "Settings → MCP servers"
 	if r.s.cfg.PublicURL != "" {
 		settings = strings.TrimRight(r.s.cfg.PublicURL, "/") + "/settings/mcp"
 	}

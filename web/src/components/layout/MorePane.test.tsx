@@ -2,8 +2,9 @@
  * 「更多」分区侧栏（M9.6）：条目与 `MORE_ENTRIES` 一致；「设置」一行（无组标题）在前，「概览」组在后；当前页高亮；
  * 连接行只在断线时出现（在第一行）；明暗切换；注册表里的每个 labelKey 在两种语言里都有。
  */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import en from "../../i18n/locales/en.json";
 import zhCN from "../../i18n/locales/zh-CN.json";
@@ -14,24 +15,31 @@ import { MorePane } from "./MorePane";
 import { MORE_ENTRIES } from "./more-entries";
 
 function Where() {
-	return <span data-testid="where">{useLocation().pathname}</span>;
+	return (
+		<>
+			<span data-testid="where">{useLocation().pathname}</span>
+			<Link to="/settings/secrets">页面里的链接</Link>
+		</>
+	);
 }
 
-function mount(path = "/settings/secrets") {
+function mount(path = "/stats") {
 	return render(
-		<MemoryRouter initialEntries={[path]}>
-			<Routes>
-				<Route
-					path="*"
-					element={
-						<>
-							<MorePane />
-							<Where />
-						</>
-					}
-				/>
-			</Routes>
-		</MemoryRouter>,
+		<QueryClientProvider client={new QueryClient()}>
+			<MemoryRouter initialEntries={[path]}>
+				<Routes>
+					<Route
+						path="*"
+						element={
+							<>
+								<MorePane />
+								<Where />
+							</>
+						}
+					/>
+				</Routes>
+			</MemoryRouter>
+		</QueryClientProvider>,
 	);
 }
 
@@ -94,20 +102,37 @@ describe("MorePane", () => {
 				).toBe(g.dataset.moreGroup);
 	});
 
-	it("当前页高亮（含子路径），点条目导航", () => {
+	it("停在设置页时换成设置目录；点「更多」换回列表，从那里能去概览的各页，点「设置」又回到目录", () => {
 		mount("/settings/secrets");
-		const settings = entryLinks().find(
-			(a) => a.dataset.moreEntry === "settings",
-		);
-		expect(settings).toHaveAttribute("aria-current", "page");
-		expect(
-			entryLinks().filter((a) => a.getAttribute("aria-current") === "page"),
-		).toHaveLength(1);
-		const boxes = entryLinks().find((a) => a.dataset.moreEntry === "boxes");
-		fireEvent.click(boxes as HTMLElement);
+		expect(screen.queryByTestId("sidebar-more")).toBeNull();
+		const current = () =>
+			screen.getByRole("link", { name: "密钥与环境变量", current: "page" });
+		expect(current()).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole("button", { name: "返回「更多」" }));
+		const entry = (key: string) =>
+			entryLinks().find((a) => a.dataset.moreEntry === key) as HTMLElement;
+		expect(entry("settings")).toHaveAttribute("aria-current", "page");
+		fireEvent.click(entry("settings"));
+		expect(current()).toBeInTheDocument();
+		expect(screen.getByTestId("where")).toHaveTextContent("/settings/secrets");
+
+		fireEvent.click(screen.getByRole("button", { name: "返回「更多」" }));
+		fireEvent.click(entry("boxes"));
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes");
-		expect(boxes).toHaveAttribute("aria-current", "page");
-		expect(settings).not.toHaveAttribute("aria-current");
+		expect(entry("boxes")).toHaveAttribute("aria-current", "page");
+		expect(entry("settings")).not.toHaveAttribute("aria-current");
+
+		// 从别的页回到同一个设置页，还是目录
+		fireEvent.click(screen.getByRole("link", { name: "页面里的链接" }));
+		expect(current()).toBeInTheDocument();
+	});
+
+	it("手机的侧栏里没有设置目录：目录在设置页自己那边", () => {
+		window.innerWidth = 390;
+		mount("/settings/secrets");
+		expect(more()).toBeInTheDocument();
+		expect(screen.queryByRole("searchbox")).toBeNull();
 	});
 
 	it("统计入口（M10）：在「概览」组里，链到 /stats，统计页的子路径下高亮", () => {

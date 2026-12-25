@@ -1219,9 +1219,9 @@ export function BotImportPage(): ReactNode {
 					{t("bots.backToList")}
 				</Link>
 				<div className="flex flex-col gap-0.5">
-					<h2 className="font-semibold text-base text-fg">
+					<h1 className="font-semibold text-fg text-xl">
 						{t(`botImport.title.${stage.step}`)}
-					</h2>
+					</h1>
 					{stage.step === "source" && (
 						<p className="text-muted text-sm">{t("botImport.subtitle")}</p>
 					)}

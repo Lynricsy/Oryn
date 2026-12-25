@@ -235,7 +235,7 @@ describe("设置 → Bots", () => {
 			avatarIcon: "🔬",
 		});
 		await waitFor(() =>
-			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+			expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 				"论文研究员",
 			),
 		);
@@ -303,7 +303,7 @@ describe("设置 → Bots", () => {
 			fireEvent.click(screen.getByRole("button", { name: "导出" }));
 		const heading = (name: string) =>
 			waitFor(() =>
-				expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+				expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 					name,
 				),
 			);
@@ -347,7 +347,7 @@ describe("设置 → Bots", () => {
 		fireEvent.change(name, { target: { value: "论文助手" } });
 		fireEvent.blur(name);
 		await waitFor(() =>
-			expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent(
+			expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
 				"论文助手",
 			),
 		);

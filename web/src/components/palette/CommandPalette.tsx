@@ -40,6 +40,7 @@ import {
 	queryTerms,
 	type TextRange,
 } from "../../lib/palette-match";
+import { SETTINGS_ROWS, settingsRowPath } from "../../lib/settings-index";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
@@ -119,6 +120,8 @@ interface Candidate {
 	recency: number;
 	/** 同分时排在后面（已归档） */
 	demote?: boolean;
+	/** 标题没命中、只命中其余字段时，同分排在后面 */
+	demoteWeak?: boolean;
 	row: (ranges: TextRange[][]) => ItemRow;
 }
 
@@ -141,9 +144,12 @@ function rank(
 		const m = matchFields(terms, c.fields);
 		if (m) hits.push({ c, score: m.score, ranges: m.ranges });
 	}
+	const weak = (h: (typeof hits)[number]) =>
+		h.c.demoteWeak === true && h.score <= terms.length;
 	hits.sort(
 		(a, b) =>
 			b.score - a.score ||
+			Number(weak(a)) - Number(weak(b)) ||
 			Number(a.c.demote ?? false) - Number(b.c.demote ?? false) ||
 			b.c.recency - a.c.recency,
 	);
@@ -303,15 +309,17 @@ export function CommandPalette(): ReactNode {
 
 	const settingCands = useMemo<Candidate[]>(
 		() =>
-			visibleEntries(host.desktop !== null).map((e) => {
+			visibleEntries(host.desktop !== null).flatMap((e) => {
 				const label = t(`settings.${e.id}`);
-				return {
+				const section: Candidate = {
 					fields: [
 						fold(label),
 						fold(e.id),
 						fold(t(`settings.keywords.${e.id}`)),
 					],
-					recency: 0,
+					// 名字同样命中时分区在前；只靠关键词命中时让位给具体的那一行
+					recency: 1,
+					demoteWeak: true,
 					row: (ranges) => ({
 						kind: "item",
 						key: `setting:${e.id}`,
@@ -321,6 +329,28 @@ export function CommandPalette(): ReactNode {
 						run: () => go(`/settings/${e.id}`),
 					}),
 				};
+				const rows = SETTINGS_ROWS.filter((r) => r.page === e.id).map(
+					(r): Candidate => {
+						const name = t(r.labelKey);
+						return {
+							fields: [fold(name), fold(label), fold(r.keywords)],
+							recency: 0,
+							row: (ranges) => ({
+								kind: "item",
+								key: `setting:${e.id}:${r.id}`,
+								leading: (
+									<Icon name={e.icon} size={15} className="text-muted" />
+								),
+								label: name,
+								labelRanges: ranges[0],
+								detail: label,
+								detailRanges: ranges[1],
+								run: () => go(settingsRowPath(r)),
+							}),
+						};
+					},
+				);
+				return [section, ...rows];
 			}),
 		[t, go],
 	);

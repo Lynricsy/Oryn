@@ -216,6 +216,7 @@ import { MIRRORED_INPUT, TokenHighlight } from "./TokenHighlight";
 import { useComposerTokens } from "./useComposerTokens";
 import { useDraftAttachments, useDraftSync } from "./useDraftAttachments";
 import { useDraftUndo } from "./useDraftUndo";
+import { useExpandedInput, useGrowingInput } from "./useGrowingInput";
 import { WaitingBar } from "./WaitingBar";
 
 /** 候选稳定显示这么久才登记一次展示（打字时灰字随草稿变化，不每个字都登记）。 */
@@ -334,10 +335,6 @@ export const Composer = memo(function Composer({
 	const escAt = useRef<number | null>(null);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
-	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
-	const [expanded, setExpanded] = useState(false);
-	/** 切换放大前记下的选区：输入块换了挂载点，新输入框挂上后还原（同一份草稿与光标）。 */
-	const expandSel = useRef<{ start: number; end: number } | null>(null);
 	/** 正在标注的附件（T28）：`src` 是本机选的原始文件，没有时是它的地址。 */
 	const [annotating, setAnnotating] = useState<{
 		key: string;
@@ -405,6 +402,8 @@ export const Composer = memo(function Composer({
 	const linkedRepos = useIndex((s) => s.threads[threadId]?.linkedRepos);
 	const project = useThreadProject(projectId);
 	const [caret, setCaret] = useState(0);
+	/** 放大编辑层（T54）开着：输入块挂进全屏面板，输入坞里不再放它。 */
+	const [expanded, toggleExpanded] = useExpandedInput(ref, setCaret);
 	const tok = useComposerTokens({
 		get: () => {
 			const d = getComposerDraft(threadId);
@@ -413,6 +412,7 @@ export const Composer = memo(function Composer({
 		set: (next) =>
 			patchComposerDraft(threadId, { text: next.text, tokens: next.tokens }),
 		inputRef: ref,
+		expanded,
 		onCaret: setCaret,
 		threadId,
 		projectId,
@@ -652,73 +652,10 @@ export const Composer = memo(function Composer({
 		};
 	}, [threadId]);
 
-	// 放大 / 收起后输入框换了一个：聚焦新的并还原切换前的选区
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只由切换触发
-	useLayoutEffect(() => {
-		const sel = expandSel.current;
-		const el = ref.current;
-		if (!sel || !el) return;
-		expandSel.current = null;
-		el.focus({ preventScroll: true });
-		el.setSelectionRange(sel.start, sel.end);
-		setCaret(sel.start);
-	}, [expanded]);
-
-	// 开合右栏、旋转屏幕改变宽度后重新量高
-	const [boxWidth, setBoxWidth] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换放大层时输入框换了一个
-	useEffect(() => {
-		const el = ref.current;
-		if (!el || typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(() => setBoxWidth(el.clientWidth));
-		ro.observe(el);
-		return () => ro.disconnect();
-	}, [expanded]);
-
-	// 文本或幽灵字变化后按内容高度自适应：只是在后面接着写时避免先写 height="auto" 触发多余的强制同步布局
-	const prevAutoSizeRef = useRef({
-		text: "",
-		ghostLen: 0,
-		hasHint: false,
-		width: 0,
-		h: 0,
+	useGrowingInput(ref, text, expanded, {
+		ref: ghostRef,
+		text: ghost?.suffix ?? argHint ?? "",
 	});
-	useLayoutEffect(() => {
-		const el = ref.current;
-		if (!el) return;
-		if (expanded) {
-			// 放大编辑层里输入框铺满面板（CSS 定高）；收起后新输入框从头量一次
-			el.style.height = "";
-			prevAutoSizeRef.current.h = 0;
-			return;
-		}
-		const prev = prevAutoSizeRef.current;
-		const ghostLen = ghost?.suffix?.length ?? 0;
-		const hasHint = Boolean(argHint);
-		const shrunk =
-			!text.startsWith(prev.text) ||
-			boxWidth !== prev.width ||
-			ghostLen < prev.ghostLen ||
-			(prev.hasHint && !hasHint) ||
-			text === "";
-		if (shrunk || prev.h === 0) el.style.height = "auto";
-		// 幽灵字可能比已输入的文字多占几行：取两者较高者
-		const content = Math.max(
-			el.scrollHeight,
-			ghostRef.current?.scrollHeight ?? 0,
-		);
-		const target = Math.min(content, Math.round(window.innerHeight * 0.4));
-		if (shrunk || target !== prev.h) {
-			el.style.height = `${target}px`;
-		}
-		prevAutoSizeRef.current = {
-			text,
-			ghostLen,
-			hasHint,
-			width: boxWidth,
-			h: target,
-		};
-	}, [text, ghost?.suffix, argHint, expanded, boxWidth]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选数变化时重置高亮项
 	useEffect(() => {
@@ -1050,15 +987,6 @@ export const Composer = memo(function Composer({
 		});
 		// 原图不能随撤销回来
 		clearDraftHistory(threadId);
-	};
-
-	/** 打开 / 收起放大编辑层：记下当前选区，换挂载点后还原。 */
-	const toggleExpanded = (next: boolean) => {
-		const el = ref.current;
-		expandSel.current = el
-			? { start: el.selectionStart, end: el.selectionEnd }
-			: { start: text.length, end: text.length };
-		setExpanded(next);
 	};
 
 	/**

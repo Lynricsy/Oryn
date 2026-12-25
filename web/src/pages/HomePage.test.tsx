@@ -15,6 +15,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "../i18n";
 import type { Attachment } from "../lib/attachments";
+import { setSendKey } from "../lib/composer";
 import { GLYPH } from "../lib/composer-glyphs";
 import { encodeSyncState } from "../lib/composer-sync-state";
 import {
@@ -26,6 +27,11 @@ import {
 	resetComposerSync,
 	type ServerComposerDraft,
 } from "../state/composer-sync";
+import {
+	getHomeChoice,
+	patchHomeChoice,
+	reloadHomeChoice,
+} from "../state/home-choice";
 import {
 	connectionStore,
 	indexStore,
@@ -226,10 +232,11 @@ function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
-function renderHome() {
-	const client = new QueryClient({
+function renderHome(
+	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
-	});
+	}),
+) {
 	return render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
@@ -668,6 +675,156 @@ describe("执行位置胶囊直接显示默认落点", () => {
 		await expectFollowDefault();
 	});
 
+	/** 选项目 oryn、local · small 与 gpt-lite，写一句话。 */
+	async function choose() {
+		fireEvent.click(await screen.findByRole("button", { name: "无项目" }));
+		fireEvent.click(await screen.findByRole("button", { name: /^oryn/ }));
+		await screen.findByRole("button", { name: "remote · big" });
+		fireEvent.click(await executorPill());
+		fireEvent.click(screen.getByRole("button", { name: /^local\s*small/ }));
+		await pickModel("openai/gpt-lite");
+		fireEvent.change(prompt(), { target: { value: "跑一下" } });
+	}
+
+	it("选好的项目、机器和模型：离开再回来、刷新都不变；发出后只留项目和机器", async () => {
+		const first = renderHome();
+		await choose();
+		first.unmount();
+		const second = renderHome();
+		expect(await executorPill()).toHaveAccessibleName("local · small");
+		expect(capsule()).toHaveAccessibleName("对象：Lite");
+		second.unmount();
+		// 刷新：内存里的都没了，从本机存储读
+		reloadHomeChoice();
+		renderHome();
+		expect(await executorPill()).toHaveAccessibleName("local · small");
+		await screen.findByRole("button", { name: "oryn" });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).toMatchObject({
+			projectId: "prj_1",
+			executor: { kind: "new_orb", provider: "local", type: "small" },
+			model: { provider: "openai", id: "gpt-lite" },
+		});
+		await waitFor(() =>
+			expect(getHomeChoice()).toMatchObject({
+				projectId: "prj_1",
+				executor: { provider: "local", type: "small" },
+				target: null,
+			}),
+		);
+	});
+
+	it("上次选的项目和机器已经没有了：改回默认并说明，不带着旧的发出去", async () => {
+		const first = renderHome();
+		await choose();
+		first.unmount();
+		projectList = [];
+		providerList = {
+			providers: [
+				{ ...twoProviders()[0], disabledAt: 5 },
+				...twoProviders().slice(1),
+			],
+		};
+		renderHome();
+		expect(await screen.findByTestId("home-dropped")).toHaveTextContent(
+			"项目、local",
+		);
+		expect(screen.getByRole("button", { name: "无项目" })).toBeVisible();
+		expect(await executorPill()).toHaveAccessibleName("remote · big");
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]?.body).not.toHaveProperty("projectId");
+		expect(posts[0]?.body).toHaveProperty("executor", { kind: "new_orb" });
+	});
+
+	it("上次选的机器离线了：改回默认并说明", async () => {
+		patchHomeChoice({
+			executor: { kind: "new_orb", provider: "remote", type: "big" },
+		});
+		providerList = {
+			...providerList,
+			providers: [twoProviders()[0], { ...twoProviders()[1], online: false }],
+		};
+		renderHome();
+		expect(await screen.findByTestId("home-dropped")).toHaveTextContent(
+			"remote",
+		);
+		expect(await executorPill()).toHaveAccessibleName("local · medium");
+	});
+
+	it("从另一个项目过来新建：上次选的机器不跟过去，按那个项目的默认", async () => {
+		const first = renderHome();
+		await choose();
+		first.unmount();
+		projectList = [
+			...projectList,
+			{ ...(projectList[0] as object), id: "prj_2", name: "docs" },
+		];
+		uiStore.getState().seedHome({ text: "", projectId: "prj_2" });
+		renderHome();
+		expect(
+			await screen.findByRole("button", { name: "remote · big" }),
+		).toBeVisible();
+	});
+
+	it("上次选了全局助手没发：从项目点「新线程」照样是那个项目的工作线程", async () => {
+		patchHomeChoice({ target: { kind: "assistant" } });
+		uiStore.getState().seedHome({ text: "修一下", projectId: "prj_1" });
+		renderHome();
+		await screen.findByRole("button", { name: "oryn" });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]).toMatchObject({
+			path: "/api/v1/threads",
+			body: { projectId: "prj_1" },
+		});
+	});
+
+	it("分享时选了「不选项目」：不沿用上次的项目和机器", async () => {
+		patchHomeChoice({
+			projectId: "prj_1",
+			executor: { kind: "new_orb", provider: "remote", type: "big" },
+		});
+		uiStore.getState().seedHome({ text: "看看这个", projectId: null });
+		renderHome();
+		expect(await screen.findByRole("button", { name: "无项目" })).toBeVisible();
+		expect(
+			await screen.findByRole("button", { name: "local · medium" }),
+		).toBeVisible();
+	});
+
+	it("上次的项目刚归档，这次从别的项目过来：留着新项目，不当成失效清掉", async () => {
+		patchHomeChoice({ projectId: "prj_old" });
+		reloadHomeChoice();
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+		});
+		client.setQueryData(["projects"], { projects: projectList });
+		uiStore.getState().seedHome({ text: "", projectId: "prj_1" });
+		renderHome(client);
+		expect(await screen.findByRole("button", { name: "oryn" })).toBeVisible();
+		expect(getHomeChoice().projectId).toBe("prj_1");
+		expect(screen.queryByTestId("home-dropped")).toBeNull();
+	});
+
+	it("手机上模型、机器、项目都写出名字", async () => {
+		const width = window.innerWidth;
+		window.innerWidth = 390;
+		try {
+			renderHome();
+			await waitFor(async () =>
+				expect(await executorPill()).toHaveTextContent("local"),
+			);
+			await waitFor(() => expect(capsule()).toHaveTextContent("X"));
+			expect(screen.getByRole("button", { name: "无项目" })).toHaveTextContent(
+				"无项目",
+			);
+		} finally {
+			window.innerWidth = width;
+		}
+	});
+
 	it("多个 provider 又没有任何默认：只写「新 orb」", async () => {
 		providerList = { providers: twoProviders() };
 		renderHome();
@@ -731,6 +888,59 @@ describe("系统分享选了「新线程」：经 seedHome 预填新建线程框
 		expect(
 			screen.queryByText(i18n.t("attachments.notForAssistant")),
 		).toBeNull();
+	});
+});
+
+describe("首页输入框与线程页同一套能力", () => {
+	it("发送键设成 ⌘/Ctrl+Enter：回车只换行，Ctrl+回车才发送", async () => {
+		setSendKey("mod");
+		try {
+			renderHome();
+			fireEvent.change(prompt(), { target: { value: "第一行" } });
+			// 未被拦下的回车交给浏览器换行
+			expect(fireEvent.keyDown(prompt(), { key: "Enter" })).toBe(true);
+			expect(screen.getByTestId("where")).toHaveTextContent("/");
+			fireEvent.keyDown(prompt(), { key: "Enter", ctrlKey: true });
+			await waitFor(() => expect(posts).toHaveLength(1));
+			expect(posts[0]?.body).toHaveProperty("prompt", "第一行");
+		} finally {
+			setSendKey("enter");
+		}
+	});
+
+	it("写长了跟着长高，到四成窗口高为止", () => {
+		let content = 202;
+		const spy = vi
+			.spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
+			.mockImplementation(() => content);
+		try {
+			renderHome();
+			expect(prompt().style.height).toBe("202px");
+			content = 5000;
+			fireEvent.change(prompt(), { target: { value: "很长" } });
+			expect(prompt().style.height).toBe(
+				`${Math.round(window.innerHeight * 0.4)}px`,
+			);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("放大编辑：接着同一份内容和光标写，Esc 收起后还在", () => {
+		renderHome();
+		fireEvent.change(prompt(), { target: { value: "写一段长说明" } });
+		prompt().setSelectionRange(2, 2);
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("composerExpand.open") }),
+		);
+		const layer = screen.getByTestId("composer-expanded");
+		expect(layer).toContainElement(prompt());
+		expect(prompt()).toHaveValue("写一段长说明");
+		expect(prompt().selectionStart).toBe(2);
+		fireEvent.keyDown(prompt(), { key: "Escape" });
+		expect(screen.queryByTestId("composer-expanded")).toBeNull();
+		expect(prompt()).toHaveFocus();
+		expect(prompt().selectionStart).toBe(2);
 	});
 });
 

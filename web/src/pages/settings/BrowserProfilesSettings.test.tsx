@@ -1,5 +1,5 @@
 /**
- * 设置 → 浏览器 Profile：空态说明、「新建」对话框（名字校验，默认颜色不发 avatarColor）、列表（头像、绑定的代理名、站点数、Agent 可选、大小、
+ * 设置 → 网站登录：空态说明、「新建」对话框（名字校验，默认颜色不发 avatarColor）、列表（头像、绑定的代理名、站点数、Agent 可选、大小、
  * 保存时间、空闲 / 使用中 · 线程链接 / 只读副本 / 保存失败原因）、「管理」弹层（取代原来的行内重命名：改名 / 颜色 / 出口代理 / Agent 开关只发改动的字段；
  * 删除经确认，被持有时禁用并说明持有方）；出口代理分组（新增后自动测试、编辑时留空保留凭据、清除凭据、测试成功与失败、
  * 删除时 409 列出引用方）；代理 URL 输入框的密码掩码与编辑映射。
@@ -20,13 +20,13 @@ import { validProfileName } from "../../components/desktop/ProfileCreateDialog";
 import i18n from "../../i18n";
 import { answerConfirm } from "../../test/confirm";
 import { pickOption } from "../../test/select";
-import BrowserProfilesSettings from "./BrowserProfilesSettings";
 import {
 	applyMaskedEdit,
 	hasUserinfo,
 	maskPassword,
 	passwordRange,
 } from "./ProxyEditDialog";
+import WebLoginsSettings from "./WebLoginsSettings";
 
 type Profile = Schemas["BrowserProfile"];
 type Proxy = Schemas["BrowserProxy"];
@@ -199,7 +199,7 @@ function mount() {
 	render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
-				<BrowserProfilesSettings />
+				<WebLoginsSettings />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);

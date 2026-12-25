@@ -62,10 +62,21 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 	}
 	r.syncs.mu.Lock()
 	defer r.syncs.mu.Unlock()
-	if err := r.finishKeepRestore(ctx, false); err != nil {
-		return res, err
+	compare := meta.Mode == apigen.KeptRestoreModeCompare // 只往仓库里加对象，别的都不写
+	var top string
+	if compare {
+		var empty bool
+		if top, empty, err = r.keepExisting(ctx, k); err == nil && top == "" { // 仓库不在，没有可比的
+			res.State = apigen.KeptRestoreResultStateReady
+			if !empty { // 目录里另有文件，放回不会盖掉它们
+				res.State, res.Reason, res.InPlace = apigen.KeptRestoreResultStateChoose, new(apigen.Dirty), new(false)
+			}
+			_, err = io.Copy(io.Discard, body)
+			return res, err
+		}
+	} else if err = r.finishKeepRestore(ctx, false); err == nil {
+		top, err = r.keepTarget(ctx, k)
 	}
-	top, err := r.keepTarget(ctx, k)
 	if err != nil {
 		return res, err
 	}
@@ -86,6 +97,9 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 			if len(oid) != 64 || !shaRE.MatchString(oid) {
 				return res, badRequest("invalid entry %q", h.Name)
 			}
+			if compare { // 差异里只有 LFS 指针
+				continue
+			}
 			if err := writeLfsObject(lfsObjectPath(gitDir, oid), tr); err != nil {
 				return res, fsError(err)
 			}
@@ -99,6 +113,9 @@ func (r *Runtime) keepRestore(ctx context.Context, body io.Reader) (res apigen.K
 		return res, err
 	}
 	p := &restorer{r: r, top: top, id: meta.ID, k: k, ref: keptRefs + meta.ID + "/"}
+	if compare {
+		return p.compare(ctx)
+	}
 	if err := p.importRefs(ctx); err != nil {
 		return res, err
 	}
@@ -276,6 +293,26 @@ func writeLfsObject(dst string, src io.Reader) error {
 		_ = os.Remove(f.Name())
 	}
 	return err
+}
+
+// keepExisting 是新环境里已有的那个仓库；不在时 top 为空，empty 报告那个位置是不是没有别的文件。
+func (r *Runtime) keepExisting(ctx context.Context, k apigen.OrbKeepRepo) (top string, empty bool, err error) {
+	home, err := filepath.EvalSymlinks(r.home)
+	if err != nil {
+		return "", false, err
+	}
+	dir := filepath.Join(home, filepath.FromSlash(k.Path))
+	if err := realDirs(home, dir); err != nil {
+		return "", false, err
+	}
+	list, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", false, fsError(err)
+	}
+	if !slices.ContainsFunc(list, func(e os.DirEntry) bool { return e.Name() == ".git" }) {
+		return "", len(list) == 0, nil
+	}
+	return dir, false, r.gitDirInside(ctx, dir)
 }
 
 // keepTarget 找到要放回的仓库；子模块还没检出时先检出，新环境里没有的仓库新建一个。
@@ -611,6 +648,29 @@ func (p *restorer) keptChanges(ctx context.Context, theirs string) ([]apigen.Kep
 	return list, err
 }
 
+// compare 判断现在放不放得回去并给出差异，不动工作区、暂存区与任何 ref。
+func (p *restorer) compare(ctx context.Context) (apigen.KeptRestoreResult, error) {
+	theirs, inPlace, err := p.conflict(ctx)
+	if err != nil {
+		return p.res, err
+	}
+	if p.res.Reason == nil && len(keepWant(p.k)) > 0 {
+		if _, err := p.plan(ctx); errors.Is(err, errCollision) {
+			inPlace = false
+		} else if err != nil {
+			return p.res, err
+		}
+	}
+	ready := p.res.Reason == nil
+	if _, err := p.choose(ctx, theirs, inPlace); err != nil {
+		return p.res, err
+	}
+	if ready {
+		p.res.State, p.res.InPlace = apigen.KeptRestoreResultStateReady, nil
+	}
+	return p.res, nil
+}
+
 // choose 给出两边的差异，什么也不改。
 func (p *restorer) choose(ctx context.Context, theirs string, inPlace bool) (apigen.KeptRestoreResult, error) {
 	p.res.State, p.res.InPlace = apigen.KeptRestoreResultStateChoose, &inPlace
@@ -688,14 +748,35 @@ func (p *restorer) inPlace(ctx context.Context) error {
 		}
 		return p.head(ctx)
 	}
-	if err := p.readBefore(ctx); err != nil {
-		return err
-	}
-	from := p.before.From
-	// 工作区没有改动，所以挡着将要新增的文件的都是被忽略的：read-tree 会不声不响地盖掉它们，挡在上级路径的也一样
-	list, _, err := p.r.diffNames(ctx, p.top, from, want[0])
+	list, err := p.plan(ctx)
 	if err != nil {
 		return err
+	}
+	p.setChanges(list)
+	if err := p.pinBefore(ctx); err != nil {
+		return err
+	}
+	if err := p.start(); err != nil {
+		return err
+	}
+	if err := p.stageSame(ctx); err != nil {
+		return p.undo(ctx, list, err)
+	}
+	if _, err := p.git(ctx, "read-tree", "-m", "-u", p.before.From, want[0]); err != nil {
+		return p.undo(ctx, list, err)
+	}
+	return p.head(ctx)
+}
+
+// plan 列出放回原位会改哪些文件，会盖掉没有跟踪的文件时返回 errCollision。不改任何东西。
+func (p *restorer) plan(ctx context.Context) ([]apigen.KeptChange, error) {
+	if err := p.readBefore(ctx); err != nil {
+		return nil, err
+	}
+	// 工作区没有改动，所以挡着将要新增的文件的都是被忽略的：read-tree 会不声不响地盖掉它们，挡在上级路径的也一样
+	list, _, err := p.r.diffNames(ctx, p.top, p.before.From, keepWant(p.k)[0])
+	if err != nil {
+		return nil, err
 	}
 	leaving := removedPaths(list)
 	for _, c := range list {
@@ -704,7 +785,7 @@ func (p *restorer) inPlace(ctx context.Context) error {
 		}
 		in, err := p.inTheWay(c.Path, leaving)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if in != "" && !slices.Contains(p.res.Dirty, in) {
 			p.res.Dirty = append(p.res.Dirty, in)
@@ -712,19 +793,9 @@ func (p *restorer) inPlace(ctx context.Context) error {
 	}
 	if len(p.res.Dirty) > 0 {
 		p.res.Reason = new(apigen.Collision)
-		return errCollision
+		return nil, errCollision
 	}
-	p.setChanges(list)
-	if err := p.start(); err != nil {
-		return err
-	}
-	if err := p.stageSame(ctx); err != nil {
-		return p.undo(ctx, list, err)
-	}
-	if _, err := p.git(ctx, "read-tree", "-m", "-u", from, want[0]); err != nil {
-		return p.undo(ctx, list, err)
-	}
-	return p.head(ctx)
+	return list, nil
 }
 
 // undo 在写工作区失败后退回放回之前的样子（多半是写不下）。只有确认写到一半的都来自留存才退；有人同时改了文件时 git 会拒绝，

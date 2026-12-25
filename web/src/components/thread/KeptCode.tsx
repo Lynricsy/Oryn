@@ -273,6 +273,7 @@ function LeftReason({
 	const { t } = useTranslation();
 	if (repo.missing) return t("keptCode.fail.kept_content_missing");
 	if (!result) return t("keptCode.notYet");
+	if (result.state === "ready") return t("keptCode.ready");
 	if (result.state === "choose")
 		return t(`keptCode.reason.${result.reason ?? "diverged"}`);
 	const code = FAIL_CODES.find((c) => c === result.code) ?? "failed";
@@ -325,14 +326,20 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 	const { repo } = item;
 	const refresh = () =>
 		qc.invalidateQueries({ queryKey: key(threadId), exact: true });
+	const send = (mode: Schemas["KeptRestoreMode"]) =>
+		unwrap(
+			api.POST("/api/v1/threads/{id}/kept-code/{keptId}/restore", {
+				params: { path: { id: threadId, keptId: item.id } },
+				body: { mode },
+			}),
+		);
+	const compare = useMutation({
+		mutationFn: () => send("compare"),
+		onMutate: (): void => restore.reset(),
+	});
 	const restore = useMutation({
-		mutationFn: (mode: Schemas["KeptRestoreMode"]) =>
-			unwrap(
-				api.POST("/api/v1/threads/{id}/kept-code/{keptId}/restore", {
-					params: { path: { id: threadId, keptId: item.id } },
-					body: { mode },
-				}),
-			),
+		mutationFn: send,
+		onMutate: (): void => compare.reset(),
 		onSettled: refresh,
 	});
 	const remove = useMutation({
@@ -344,9 +351,10 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 			),
 		onSuccess: refresh,
 	});
-	const result = restore.data ?? item.result;
+	const result = compare.data ?? restore.data ?? item.result;
 	const back = result?.state === "restored";
-	const busy = restore.isPending || remove.isPending;
+	const ready = result?.state === "ready";
+	const busy = restore.isPending || compare.isPending || remove.isPending;
 	const stuck =
 		item.missing ||
 		(result?.code === "keep_base_missing" && !restore.isPending);
@@ -390,7 +398,7 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 					{!item.current && (
 						<p
 							data-testid="kept-code-state"
-							className={`m-0 text-sm ${back ? "text-ok" : "text-warn"}`}
+							className={`m-0 text-sm ${back || ready ? "text-ok" : "text-warn"}`}
 						>
 							{back ? (
 								result.branch ? (
@@ -435,21 +443,29 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 							/>
 						</>
 					)}
-					{restore.data?.state === "choose" && restore.data.patch && (
-						<DiffView
-							block={{ type: "diff", path: "", patch: restore.data.patch }}
-						/>
+					{!back && result?.patch && (
+						<DiffView block={{ type: "diff", path: "", patch: result.patch }} />
 					)}
 				</>
 			)}
 			<Skipped item={item} />
-			<ErrorText error={restore.error ?? remove.error} />
+			<ErrorText error={compare.error ?? restore.error ?? remove.error} />
 			<div className="flex flex-wrap items-center gap-1.5">
 				{waiting(item) &&
 					!back &&
 					!stuck &&
-					(result?.state === "choose" ? (
+					(result?.state === "choose" || ready ? (
 						<>
+							{ready && (
+								<Button
+									size="sm"
+									variant="primary"
+									disabled={busy}
+									onClick={() => restore.mutate("auto")}
+								>
+									{t("keptCode.putBack")}
+								</Button>
+							)}
 							{result.inPlace && (
 								<Button
 									size="sm"
@@ -463,18 +479,18 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 							)}
 							<Button
 								size="sm"
-								variant={result.inPlace ? undefined : "primary"}
+								variant={result.inPlace || ready ? undefined : "primary"}
 								title={t("keptCode.branchHint")}
 								disabled={busy}
 								onClick={() => restore.mutate("branch")}
 							>
 								{t("keptCode.branch")}
 							</Button>
-							{!restore.data?.patch && (
+							{!result.patch && (
 								<Button
 									size="sm"
 									disabled={busy}
-									onClick={() => restore.mutate("auto")}
+									onClick={() => compare.mutate()}
 								>
 									{t("keptCode.compare")}
 								</Button>
@@ -490,7 +506,7 @@ function RepoItem({ threadId, item }: { threadId: string; item: KeptRepo }) {
 							{t(result ? "keptCode.retry" : "keptCode.putBack")}
 						</Button>
 					))}
-				{restore.isPending && <Spinner size={12} />}
+				{(restore.isPending || compare.isPending) && <Spinner size={12} />}
 				<Button
 					size="sm"
 					variant="danger"
