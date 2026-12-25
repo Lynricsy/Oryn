@@ -60,9 +60,10 @@ export const LIST_LINK = ({ isActive }: { isActive: boolean }) =>
 /**
  * 分区滚动区：底部让出悬浮底栏的高度（`--tabbar-h`，侧栏外壳设置）再留 1rem，最后一行能滚到胶囊上方；
  * scroll-padding 同步让出这段，Tab 聚焦与 scrollIntoView 把行停在胶囊上方而不是压在胶囊底下。
+ * 桌面上列表在胶囊后面淡出，胶囊下缘不再露出半行（手机的原生底栏自己带模糊，不加）。
  */
 export const PANE_SCROLL =
-	"min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
+	"lg:[mask-image:linear-gradient(to_top,transparent_calc(var(--tabbar-h,0px)*0.4),#000_calc(var(--tabbar-h,0px)*1.15))] min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
 
 /** 标题卡图标：外观同 `TitleGlyph`，但字形放在伪元素里，不进链接的 textContent。 */
 export function CardGlyph({ icon }: { icon: string }): ReactNode {

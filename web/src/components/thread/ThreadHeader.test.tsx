@@ -113,7 +113,7 @@ describe("ThreadHeader orb 状态胶囊", () => {
 			state: "ready",
 			lastSetup: FAILED_SETUP as Orb["lastSetup"],
 		});
-		expect(chip).toHaveAccessibleName("orb 状态：环境 setup 失败");
+		expect(chip).toHaveAccessibleName("orb 状态：环境初始化失败");
 	});
 
 	it.each([

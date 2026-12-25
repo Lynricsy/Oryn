@@ -1220,7 +1220,7 @@ async function mockK10() {
 	).catch(() => 0);
 	expect(y >= 500, `热更新后 scrollY = ${y}（之前 600）`);
 	await goto(p, MOCK_BASE, `/artifacts/${MOCK.trashed}`);
-	await p.getByText("这个 artifact 已被删除").waitFor({ timeout: 15_000 });
+	await p.getByText("这个 Artifact 已被删除").waitFor({ timeout: 15_000 });
 	note("回收站里的 artifact 显示「这个 artifact 已被删除」");
 	await goto(p, MOCK_BASE, "/artifacts/art_00000000000000000000000000");
 	await p.getByText("它已不在 Oryn 中").waitFor({ timeout: 15_000 });
@@ -1249,7 +1249,7 @@ async function searchTitle(p: Page, text: string) {
 	await p.getByRole("searchbox", { name: "搜索标题" }).fill(text);
 }
 
-/** K12：总览页——类型标签、搜索、排序与分组进 URL、键盘导航、空态里的「让 Agent 做一份」。 */
+/** K12：总览页——类型标签、搜索、排序与分组进 URL、键盘导航、空态里的「做…」。 */
 async function mockK12() {
 	const p = await mockPage("/artifacts");
 	const cards = p.locator(
@@ -1304,18 +1304,18 @@ async function mockK12() {
 		await pfetch(p, "DELETE", `/api/v1/artifacts/${id}`);
 	const empty = p.locator("[data-testid=artifacts-empty]");
 	await empty.waitFor({ timeout: 15_000 });
-	const tiles = empty.getByRole("button", { name: /让 Agent 做一份/ });
+	const tiles = empty.getByRole("button", { name: /^做/ });
 	check(
 		(await tiles.count()) === 4,
-		`空态有 4 个「让 Agent 做一份」磁贴（${await tiles.count()}）`,
+		`空态有 4 个「做…」磁贴（${await tiles.count()}）`,
 	);
 	await shot(p, "mock-k12-empty");
-	await empty.getByRole("button", { name: "让 Agent 做一份文档" }).click();
+	await empty.getByRole("button", { name: "做文档" }).click();
 	await waitFor("回到首屏", () => new URL(p.url()).pathname === "/", 10_000);
 	const box = p.getByLabel("提示词", { exact: true });
 	await waitFor(
 		"首屏输入框带上提示",
-		async () => (await box.inputValue()).startsWith("做一份文档 artifact："),
+		async () => (await box.inputValue()).startsWith("做一份文档 Artifact："),
 		10_000,
 	);
 	note("首屏输入框里是「做一份文档 artifact：」");
@@ -3684,7 +3684,7 @@ async function realK10() {
 	await artifactFrame(p, "h1");
 	note("重新加载后帧照常显示");
 	await rjson("DELETE", `/api/v1/artifacts/${c.id}`);
-	await p.getByText("这个 artifact 已被删除").waitFor({ timeout: 15_000 });
+	await p.getByText("这个 Artifact 已被删除").waitFor({ timeout: 15_000 });
 	note("删除后查看器显示「这个 artifact 已被删除」");
 	await p.getByRole("button", { name: "恢复", exact: true }).first().click();
 	await artifactFrame(p, "h1");
@@ -6028,7 +6028,7 @@ async function realK40() {
 	const p = await realPage();
 	await goto(p, REAL_UI, "/settings/shares");
 	await p
-		.getByText("把新建的 artifact 以私有方式发布，并跟着最新版本更新")
+		.getByText("把新建的 Artifact 以私有方式发布，并跟着最新版本更新")
 		.waitFor({ timeout: 20_000 });
 	note("设置 › 分享里有自动发布开关");
 }

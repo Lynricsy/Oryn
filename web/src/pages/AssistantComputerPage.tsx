@@ -40,6 +40,7 @@ import {
 import { OrbDesktop } from "../components/desktop/DesktopPanel";
 import { ScreenSwitcher } from "../components/desktop/ScreenSwitcher";
 import { FileBrowser } from "../components/files/FileBrowser";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
@@ -308,9 +309,11 @@ function ComputerOverview({
 		<div
 			role="tabpanel"
 			data-testid="computer-overview"
-			className="min-h-0 flex-1 overflow-y-auto px-3 py-4 pb-safe sm:px-6 sm:py-6"
+			className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 		>
-			<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+			<div
+				className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+			>
 				<div className="flex min-w-0 flex-col gap-3">
 					<InfoBlock className="pb-4">
 						<div className="flex items-center gap-3">
@@ -495,11 +498,13 @@ function BotComputerPage({ botId }: { botId: string }): ReactNode {
 	let body: ReactNode;
 	if (!computer)
 		body = (
-			<div className="px-3 py-4 sm:px-6 sm:py-6">
+			<div className={PAGE_PAD}>
 				{status.error ? (
 					<LoadError query={status} />
 				) : (
-					<div className="mx-auto grid w-full max-w-5xl items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+					<div
+						className={`${PAGE_WIDE} grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]`}
+					>
 						<div className="flex min-w-0 flex-col gap-3">
 							<Skeleton variant="block" height={120} />
 							<Skeleton variant="block" height={150} />

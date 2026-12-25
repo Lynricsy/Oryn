@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { useProvidersOverview } from "../api/queries";
 import { useStatsMeta } from "../api/stats-queries";
+import { PAGE_PAD, PAGE_WIDE } from "../components/layout/page-width";
 import {
 	ChromeLead,
 	WindowControls,
@@ -281,9 +282,9 @@ export function ProvidersOverviewPage(): ReactNode {
 
 			<div
 				data-testid="providers-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
+				className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${PAGE_PAD}`}
 			>
-				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
+				<div className={`${PAGE_WIDE} flex flex-col gap-4`}>
 					<LoadError query={overview} />
 					{!data ? (
 						overview.isPending && (
@@ -303,6 +304,7 @@ export function ProvidersOverviewPage(): ReactNode {
 							<Button
 								variant="primary"
 								icon="plus"
+								className="mt-4"
 								onClick={() => navigate("/settings/compute")}
 							>
 								{t("providers.overview.emptyAction")}
