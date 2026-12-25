@@ -132,6 +132,13 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	compass: "safari",
 	cpu: "cpu",
 	memory: "memorychip",
+	reply: "arrow.uturn.left",
+	chats: "bubble.left.and.bubble.right",
+	fileText: "doc.text",
+	room: "person.3",
+	xCircle: "xmark.circle",
+	restart: "arrow.clockwise",
+	stop: "stop.fill",
 };
 
 /** 侧栏钮与视图钮的 SF Symbol。 */

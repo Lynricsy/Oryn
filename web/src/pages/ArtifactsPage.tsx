@@ -118,11 +118,10 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 	const navigate = useNavigate();
 	const sidebarToggle = useSidebarToggleShown();
 	const chromeLeft = usePageChromeLeft();
-	// 总览页的标题是正文里的大标题，这一条只留窗口控件、侧栏开关（可拖动窗口）；回收站保留面包屑
 	return (
 		<header
 			data-window-drag=""
-			className={`flex h-12 shrink-0 items-center gap-2 px-3 ${trash ? "border-border border-b" : ""}`}
+			className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
 		>
 			<ChromeLead show={chromeLeft} />
 			{sidebarToggle && (
@@ -134,14 +133,16 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 				/>
 			)}
 			{trash && (
-				<>
-					<IconButton
-						icon="back"
-						label={t("artifacts.page.back")}
-						onClick={() => navigate("/artifacts")}
-					/>
-					<Icon name="shapes" size={16} className="shrink-0 text-faint" />
-					<h1 className="flex min-w-0 items-center gap-2 font-semibold text-sm">
+				<IconButton
+					icon="back"
+					label={t("artifacts.page.back")}
+					onClick={() => navigate("/artifacts")}
+				/>
+			)}
+			<Icon name="shapes" size={16} className="shrink-0 text-faint" />
+			<h1 className="flex min-w-0 flex-1 items-center gap-2 font-semibold text-sm">
+				{trash ? (
+					<>
 						<Link to="/artifacts" className="shrink-0 hover:underline">
 							{t("artifacts.title")}
 						</Link>
@@ -149,10 +150,11 @@ function TitleBar({ trash }: { trash: boolean }): ReactNode {
 							/
 						</span>
 						<span className="truncate">{t("artifacts.page.trash")}</span>
-					</h1>
-				</>
-			)}
-			<span className="min-w-0 flex-1" />
+					</>
+				) : (
+					<span className="truncate">{t("artifacts.title")}</span>
+				)}
+			</h1>
 			<WindowControls side="right" className="-mr-1" />
 		</header>
 	);
@@ -717,12 +719,9 @@ function OverviewScreen(): ReactNode {
 			<div
 				ref={scrollRef}
 				data-testid="artifacts-scroll"
-				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pt-2 pb-safe sm:px-8 sm:pt-6"
+				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:px-8 sm:pt-6"
 			>
 				<div className="mx-auto flex min-w-0 max-w-6xl flex-col gap-5 pb-6 sm:gap-6">
-					<h1 className="font-semibold text-2xl text-fg tracking-tight sm:text-3xl">
-						{t("artifacts.title")}
-					</h1>
 					<div
 						role="toolbar"
 						aria-label={t("artifacts.page.toolbar")}
