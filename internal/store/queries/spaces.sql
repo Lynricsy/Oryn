@@ -31,11 +31,12 @@ JOIN threads t ON t.id = s.thread_id
 LEFT JOIN projects p ON p.id = s.project_id
 ORDER BY s.name;
 
--- Full write-back (the service reads, merges, writes), except the icon: AdoptSpaceIcon may fill it between that read and
--- this write, so it is only written when set_icon is true.
+-- Full write-back (the service reads, merges, writes), except the icon and the notification level: AdoptSpaceIcon may fill
+-- the icon between that read and this write, so it is only written when set_icon is true; a NULL notify_level keeps the row's.
 -- name: UpdateSpace :execrows
 UPDATE spaces SET name = @name, goal = @goal,
-    icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, archived_at = @archived_at,
+    icon = CASE WHEN CAST(@set_icon AS BOOLEAN) THEN @icon ELSE icon END, project_id = @project_id, notify_level = COALESCE(sqlc.narg('notify_level'), notify_level),
+    archived_at = @archived_at,
     updated_at = @updated_at
 WHERE id = @id;
 

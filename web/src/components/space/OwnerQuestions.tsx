@@ -12,6 +12,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useSearchParams } from "react-router";
 import {
 	type OwnerQuestion,
 	useOwnerQuestions,
@@ -27,6 +28,7 @@ import {
 	useAskDrafts,
 	writtenText,
 } from "../../state/ask-drafts";
+import { useNotifications } from "../../state/notifications";
 import {
 	EMPTY,
 	fieldOf,
@@ -104,6 +106,34 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	const q = questions[index];
 	const root = useRef<HTMLDivElement>(null);
 	const moved = useRef(false);
+	// 从通知点进来（`?question=<id>,<id>` 或 `latest` = 最近一条提问通知）：翻到其中第一张还没答的并展开，随后去掉参数。
+	// 清单或通知还没读到时等它们；都已经结掉的照常显示别的卡
+	const [params, setParams] = useSearchParams();
+	const asked = params.get("question");
+	const latest = useNotifications((s) =>
+		asked === "latest"
+			? s.items
+					.find(
+						(n) => n.threadId === threadId && n.questionIds && !n.resolvedAt,
+					)
+					?.questionIds?.join(",")
+			: undefined,
+	);
+	const batch = (asked === "latest" ? latest : asked)?.split(",");
+	const target = batch ? questions.findIndex((x) => batch.includes(x.id)) : -1;
+	const targetId = questions[target]?.id;
+	useEffect(() => {
+		if (!targetId) return;
+		setAt({ id: targetId, index: target });
+		setOpen(true);
+		setParams(
+			(p) => {
+				p.delete("question");
+				return p;
+			},
+			{ replace: true },
+		);
+	}, [targetId, target, setParams]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 主人翻页后聚焦新题的题干（数字键随即可用），卡片自己到达时不抢焦点
 	useLayoutEffect(() => {
 		if (!moved.current) return;
@@ -114,6 +144,8 @@ export function OwnerQuestions({ threadId }: { threadId: string }): ReactNode {
 	if (!q) return lost;
 	const total = questions.length;
 	const go = (to: number) => {
+		// 主人自己翻了页：还没兑现的跳转作废
+		if (asked) setParams({}, { replace: true });
 		moved.current = true;
 		setAt({ id: questions[to]?.id ?? "", index: to });
 	};

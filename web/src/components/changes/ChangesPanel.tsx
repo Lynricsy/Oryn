@@ -105,7 +105,9 @@ import {
 	setStaged,
 } from "./git";
 import { ReviewBar, ReviewOverview } from "./ReviewOverview";
+import RunReview from "./RunReview";
 import { ShipButton } from "./ShipButton";
+import { useRecordedChanges } from "./turn-snapshot";
 
 /**
  * 「同步 ▾」：复制在本地检出里运行的 `oryn sync` 命令（持续镜像 / 一次性应用）。
@@ -480,6 +482,32 @@ export default function ChangesPanel({
 					onClose={() => setEditing(null)}
 				/>
 			)}
+		</>
+	);
+}
+
+/** 工作目录不是 git 仓库：说明之下列出对话里工具记录到的改动（没有时只有说明）。 */
+function NotRepoChanges({
+	threadId,
+	children,
+}: {
+	threadId: string;
+	children: ReactNode;
+}): ReactNode {
+	const { t } = useTranslation();
+	const review = useRecordedChanges(threadId);
+	if (review.run.files.length === 0)
+		return <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>;
+	return (
+		<>
+			<div className="max-h-[45%] shrink-0 overflow-y-auto">{children}</div>
+			<div className="min-h-0 flex-1 border-border border-t">
+				<RunReview
+					threadId={threadId}
+					review={review}
+					title={t("runReview.recorded")}
+				/>
+			</div>
 		</>
 	);
 }
@@ -1236,7 +1264,9 @@ function ChangesView({
 					<ErrorText error={error} />
 				</div>
 			) : null}
-			{split ? (
+			{status && !status.repo && !error ? (
+				<NotRepoChanges threadId={threadId}>{list}</NotRepoChanges>
+			) : split ? (
 				<div className="flex min-h-0 flex-1">
 					<div className="w-80 shrink-0 overflow-y-auto border-border border-r">
 						{list}

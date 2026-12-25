@@ -1,6 +1,7 @@
 /**
  * 一轮的回看（右栏 Changes 标签与弹层共用）：工具改动记录（`RunReview`）加上「完整对比（含 bash 改动）」开关。
- * 打开回看时才请求快照；全部仓库都不可用时开关禁用、写明原因，继续显示工具改动记录。
+ * 打开回看时才请求快照：能用就直接显示完整对比，用户关掉开关后看工具改动记录。全部仓库都不可用时开关禁用、写明原因，
+ * 显示工具改动记录；只是结束快照还没拍完时会自己接着问，好了就换上。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +30,7 @@ export default function TurnReview({
 	if (!snapshot.supported) return <RunReview {...base} />;
 	const { status, reason, refreshing } = snapshot;
 	const off = status === "unavailable";
-	const on = review.compare === true && !off;
+	const on = (review.compare ?? status === "ready") && !off;
 	const files = snapshot.repos.reduce((n, r) => n + (r.files?.length ?? 0), 0);
 	return (
 		<RunReview
