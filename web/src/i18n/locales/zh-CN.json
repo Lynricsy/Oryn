@@ -1304,6 +1304,7 @@
 		"snooze": "稍后提醒",
 		"snoozeClear": "取消提醒",
 		"startingAgent": "正在启动 agent…",
+		"modelSilent": "已等模型 {{elapsed}}，还没有回应。可以继续等，也可以停止后换个模型",
 		"snoozeFor": {
 			"1h": "1 小时",
 			"3h": "3 小时",
