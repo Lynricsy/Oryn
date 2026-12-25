@@ -69,7 +69,11 @@ WHERE id = (
       AND NOT EXISTS (SELECT 1 FROM jobs c WHERE c.orb_id = j.orb_id AND c.state = 'claimed')
       AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.orb_id = j.orb_id AND e.state = 'queued'
                       AND (e.created_at < j.created_at OR (e.created_at = j.created_at AND e.id < j.id)))
-    ORDER BY j.created_at, j.id LIMIT 1
+      AND (j.op NOT IN ('snapshot', 'delete', 'delete_snapshot')
+           OR (SELECT COUNT(*) FROM jobs s WHERE s.provider_id = j.provider_id AND s.state = 'claimed'
+               AND s.op IN ('snapshot', 'delete', 'delete_snapshot')) < 2)
+    ORDER BY CASE j.op WHEN 'spawn' THEN 0 WHEN 'delete' THEN 2 WHEN 'delete_snapshot' THEN 2 ELSE 1 END,
+             j.created_at, j.id LIMIT 1
 )
 RETURNING id, provider_id, orb_id, op, params, state, attempt, claimed_at, lease_until, finished_at, output, error, created_at, claim_gen, result, claim_key
 `
@@ -86,6 +90,8 @@ type ClaimNextJobSerialParams struct {
 // claimed, or an older job of the same orb is still queued (per-orb FIFO). Orb-less jobs never block.
 // Skips jobs that are waiting for a later try (RetryJobLater). A provider that does not understand mustExist would
 // replace a missing machine with an empty one, so it is not given spawn jobs of orbs that have been ready before.
+// Someone is waiting for a spawn, so spawns go first and deletions last. Snapshots and deletions keep the disk busy for
+// minutes: at most two run at a time, which leaves the provider's other workers (it has at least four) to spawn and pause.
 func (q *Queries) ClaimNextJobSerial(ctx context.Context, arg ClaimNextJobSerialParams) (Job, error) {
 	row := q.db.QueryRowContext(ctx, claimNextJobSerial,
 		arg.ClaimedAt,
@@ -367,20 +373,23 @@ func (q *Queries) RepeatClaim(ctx context.Context, arg RepeatClaimParams) (Job, 
 }
 
 const requeueFailedJob = `-- name: RequeueFailedJob :execrows
-UPDATE jobs SET state = 'queued', claimed_at = NULL, lease_until = NULL, output = ?1, error = ?2
-WHERE id = ?3 AND state = 'claimed' AND claim_gen = ?4
+UPDATE jobs SET state = 'queued', claimed_at = NULL, lease_until = ?1, output = ?2, error = ?3
+WHERE id = ?4 AND state = 'claimed' AND claim_gen = ?5
 `
 
 type RequeueFailedJobParams struct {
-	Output   string  `json:"output"`
-	Error    *string `json:"error"`
-	ID       string  `json:"id"`
-	ClaimGen int64   `json:"claimGen"`
+	NotBefore *int64  `json:"notBefore"`
+	Output    string  `json:"output"`
+	Error     *string `json:"error"`
+	ID        string  `json:"id"`
+	ClaimGen  int64   `json:"claimGen"`
 }
 
 // Requeues one specific claim after a failed attempt (fenced by claim_gen).
+// lease_until of a queued job is the earliest time it may be claimed again.
 func (q *Queries) RequeueFailedJob(ctx context.Context, arg RequeueFailedJobParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, requeueFailedJob,
+		arg.NotBefore,
 		arg.Output,
 		arg.Error,
 		arg.ID,
@@ -393,7 +402,8 @@ func (q *Queries) RequeueFailedJob(ctx context.Context, arg RequeueFailedJobPara
 }
 
 const retryJobLater = `-- name: RetryJobLater :execrows
-UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = ?1, output = ?2, error = ?3
+UPDATE jobs SET state = 'queued', attempt = attempt - 1, claimed_at = NULL, lease_until = ?1, output = ?2, error = ?3,
+    orb_id = CASE WHEN op = 'delete_snapshot' THEN NULL ELSE orb_id END
 WHERE id = ?4 AND state = 'claimed' AND claim_gen = ?5
 `
 
@@ -405,8 +415,9 @@ type RetryJobLaterParams struct {
 	ClaimGen  int64   `json:"claimGen"`
 }
 
-// Puts one claim back without counting it as a failure: the machine cannot be found for now, not a fault of the job.
-// lease_until of a queued job is the earliest time it may be claimed again.
+// Puts one claim back without counting it as a failure: it cannot be done for now, not a fault of the job.
+// delete_snapshot carries an orb only to run after that orb's snapshot job. It has had its turn now, so it lets go of
+// the orb: jobs of one orb run in order, and a deletion that keeps failing must not hold up the orb itself.
 func (q *Queries) RetryJobLater(ctx context.Context, arg RetryJobLaterParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, retryJobLater,
 		arg.NotBefore,

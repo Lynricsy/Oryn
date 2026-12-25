@@ -29,7 +29,6 @@ func TestFirecrackerConfig(t *testing.T) {
 		DiskGB:   40,
 		UIDBase:  2_000_000_000,
 		Network:  FirecrackerNetwork{CIDR: "172.31.0.0/16", HostAddr: "172.31.255.1", DNS: []string{"1.1.1.1", "1.0.0.1"}},
-		Limits:   FirecrackerLimits{MaxVMs: 8, MaxMemoryMB: 32768},
 		Types: map[string]FirecrackerType{
 			"small": {CPUs: 2, Memory: "4g"}, "medium": {CPUs: 4, Memory: "8g"}, "large": {CPUs: 8, Memory: "16g"},
 		},
@@ -67,8 +66,8 @@ func TestFirecrackerConfig(t *testing.T) {
 		"firecracker: {network: {host_addr: x}}\n":                                      "firecracker.network.host_addr",
 		"firecracker: {network: {dns: []}}\n":                                           "firecracker.network.dns",
 		"firecracker: {network: {dns: [dns.google]}}\n":                                 "firecracker.network.dns",
-		"firecracker: {limits: {max_vms: 0}}\n":                                         "firecracker.limits.max_vms",
-		"firecracker: {limits: {max_memory_mb: 0}}\n":                                   "firecracker.limits.max_memory_mb",
+		"firecracker: {limits: {max_vms: -1}}\n":                                        "firecracker.limits.max_vms",
+		"firecracker: {limits: {max_memory_mb: -1}}\n":                                  "firecracker.limits.max_memory_mb",
 		"firecracker: {default_type: huge}\n":                                           `firecracker.default_type "huge" 不在 types 中`,
 		"firecracker: {types: {small: {cpus: 0, memory: 4g}}, default_type: small}\n":   "firecracker.types.small.cpus",
 		"firecracker: {types: {small: {cpus: 2, memory: 4}}, default_type: small}\n":    "firecracker.types.small.memory",

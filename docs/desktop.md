@@ -188,9 +188,9 @@ D1（全部安装包）和 D11（两次签名的更新包）用的都是**一次
 
 **给已发布的版本补发 iOS**：描述文件更新后运行 `gh workflow run mobile.yml --ref v<版本> -f ios_release=true`（或在 Actions 里手动运行 `mobile`，ref 选该 tag、勾选 `ios_release`）。它用该 tag 的源码重跑模拟器检查、签名并上传 TestFlight，对 Release 没有写权限，已发布的产物和校验值不变。该 tag 必须已包含这个入口（0.4.0 起）。只给正式版补发，不要给预发布补发：`v0.4.0-rc.1` 与 `v0.4.0` 在 TestFlight 里是同一个版本，补发用的构建号比正式发版的大，之后正式版会因为构建号变小而上传失败。上传成功后手动改 Release 说明里的 iOS 一行，再删掉标记文件：`gh release delete-asset v<版本> Oryn_<版本>_no-ios.txt`；忘了删只会让下一版多构建一次移动端。
 
-**没发布成功的版本，镜像标签仍在**：orb 镜像在 `publish` 之前就推送，Release 停在草稿时 `oryn-orb:<版本>` 和 `:<版本>-<UTC 日期>` 已经可以拉取。仓库不推 `latest`，provider 只拉取自己配置里写明的标签，每日重建只认已发布的 Release，所以已有的部署不会自动用上它，它也不会再更新。只有人手工把 `docker.image` 改成这个版本才会用到，那时控制面与镜像版本不一致。部署前以「Release 已发布」为准，不要以「镜像拉得到」为准。确定作废时在仓库的 Packages → `oryn-orb` 里删掉这个版本的标签。
+**没发布成功的版本，镜像标签仍在**：orb 镜像在 `publish` 之前就推送，Release 停在草稿时 `oryn-orb:<版本>` 和 `:<版本>-<UTC 日期>` 已经可以拉取。仓库不推 `latest`，provider 只拉取自己配置里写明的标签，每周重建只认已发布的 Release，所以已有的部署不会自动用上它，它也不会再更新。只有人手工把 `docker.image` 改成这个版本才会用到，那时控制面与镜像版本不一致。部署前以「Release 已发布」为准，不要以「镜像拉得到」为准。确定作废时在仓库的 Packages → `oryn-orb` 里删掉这个版本的标签。
 
-只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每日重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
+只想先拿到某个提交的 orb 镜像（例如服务端修复要先在部署上验证）时不必发版：在 Actions 里手动运行 `orb-image`，`ref` 填提交 SHA 或分支，产出 `ghcr.io/<owner>/oryn-orb:sha-<提交前 12 位>`。它不建 Release、不加日期标签，也不进每周重建；服务端二进制仍要从源码构建（[deploy.md](deploy.md)）。
 
 GHCR 上第一次出现 `oryn-orb` 包时它是私有的，部署方匿名 `docker pull` 会被拒绝：在仓库主页右侧 Packages → `oryn-orb` → Package settings → Change visibility 改为 Public，只需做一次。
 

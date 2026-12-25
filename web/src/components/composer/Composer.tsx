@@ -1178,7 +1178,7 @@ export const Composer = memo(function Composer({
 					ui.seedHome({
 						text: "",
 						projectId: space.projectId,
-						space: { id: space.id, name: space.name },
+						space: { id: space.id, name: space.name, icon: space.icon },
 					});
 				navigate("/");
 				return;

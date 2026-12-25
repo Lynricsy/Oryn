@@ -1554,7 +1554,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 				s.publish(ctx, t.id)
 				notifyTitle(s.observer(), t.id)
 			}
-			s.adoptProjectIcon(ctx, t.id, title)
+			s.adoptTitleIcon(ctx, t.id, title)
 		}
 	case "available_commands_update":
 		s.cacheSlashCommandsLocked(ctx, t, line)
@@ -1602,19 +1602,26 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	}
 }
 
-// adoptProjectIcon 在 omp 自动标题带卡片图标（`<图标> <代码>: <标题>`）且线程所属项目尚无图标时，
-// 把该图标写入项目（只填一次，不覆盖手选）。项目没有实时推送：前端在项目列表下次刷新时看到。
-func (s *Service) adoptProjectIcon(ctx context.Context, threadID, title string) {
+// adoptTitleIcon 在 omp 自动标题带卡片图标（`<图标> <代码>: <标题>`）时，把该图标写入线程所属的、尚无图标的项目与
+// Space（各只填一次，不覆盖手选）。两者都没有实时推送：前端在列表下次刷新时看到。
+func (s *Service) adoptTitleIcon(ctx context.Context, threadID, title string) {
 	card, ok := glyph.ParseTitleCard(title)
 	if !ok {
 		return
 	}
 	row, err := s.st.Q.GetThread(ctx, threadID)
-	if err != nil || row.ProjectID == nil {
+	if err != nil {
 		return
 	}
-	if _, err := s.st.Q.AdoptProjectIcon(ctx, db.AdoptProjectIconParams{Icon: &card.Icon, UpdatedAt: s.now(), ID: *row.ProjectID}); err != nil {
-		slog.Warn("threads: 写入项目图标失败", "thread", threadID, "project", *row.ProjectID, "err", err)
+	if row.ProjectID != nil {
+		if _, err := s.st.Q.AdoptProjectIcon(ctx, db.AdoptProjectIconParams{Icon: &card.Icon, UpdatedAt: s.now(), ID: *row.ProjectID}); err != nil {
+			slog.Warn("threads: 写入项目图标失败", "thread", threadID, "project", *row.ProjectID, "err", err)
+		}
+	}
+	if row.SpaceID != nil && row.Kind == KindWork {
+		if _, err := s.st.Q.AdoptSpaceIcon(ctx, db.AdoptSpaceIconParams{Icon: &card.Icon, UpdatedAt: s.now(), ID: *row.SpaceID}); err != nil {
+			slog.Warn("threads: 写入 Space 图标失败", "thread", threadID, "space", *row.SpaceID, "err", err)
+		}
 	}
 }
 

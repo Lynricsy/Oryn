@@ -295,7 +295,9 @@ func TestOfflineIndexTruncated(t *testing.T) {
 	assert.True(t, res.Truncated, "索引被截断时所有列表都标记 truncated")
 	assert.Len(t, res.Entries, 3)
 	_, err = ix.list("~/adir")
-	assertFsErr(t, err, http.StatusNotFound, "not_found")
+	assertFsErr(t, err, http.StatusConflict, "offline_incomplete")
+	_, _, err = ix.stat("~/adir")
+	assertFsErr(t, err, http.StatusConflict, "offline_incomplete")
 }
 
 func TestOfflineIndexTarNames(t *testing.T) {
@@ -758,6 +760,46 @@ func TestOfflineFsDocker(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(dir, "slow")))
 	require.Eventually(t, func() bool { st, _, _ := do("orb-x", apigen.List, "~", ""); return st == http.StatusOK }, 10*time.Second, 20*time.Millisecond)
 	assert.Equal(t, 2, cpHomeCount())
+}
+
+// 家目录里排在 workspace 前面的缓存很大：代码照样读得到；没读到的地方说「没读到」，不说文件不存在。
+func TestOfflineFsDockerWorkspaceFirst(t *testing.T) {
+	d, dir := fakeOfflineDocker(t)
+	write := func(name string, b []byte) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o644)) }
+	write("inspect.orb-x", []byte("cid1 exited 2026-11-16T00:00:00Z\n"))
+	workspace := []tarEntry{
+		{name: "workspace/", typ: tar.TypeDir},
+		{name: "workspace/repo/", typ: tar.TypeDir},
+		{name: "workspace/repo/main.go", typ: tar.TypeReg, body: "package main"},
+	}
+	home := []tarEntry{
+		{name: "user/", typ: tar.TypeDir},
+		{name: "user/.cache/", typ: tar.TypeDir},
+		{name: "user/.cache/big.bin", typ: tar.TypeReg, body: strings.Repeat("x", 4<<20)},
+		{name: "user/notes.txt", typ: tar.TypeReg, body: "n"},
+	}
+	for _, e := range workspace {
+		e.name = "user/" + e.name
+		home = append(home, e)
+	}
+	write("cp/_home_user", makeTar(t, home...))
+	write("cp/_home_user_workspace", makeTar(t, workspace...))
+	setTestVar(t, &offlineDockerIndexMaxBytes, 16<<10)
+	ctx := context.Background()
+	do := func(op apigen.ProviderFsRequestOp, p string) (int, string) {
+		st, _, body := readReply(t, d.OfflineFS(ctx, ctx, apigen.ProviderFsRequest{ID: "r1", OrbID: "orb-x", Op: op, Path: &p, Workdirs: []string{"/home/user/workspace/repo"}}))
+		return st, body
+	}
+
+	st, body := do(apigen.Roots, "")
+	require.Equal(t, http.StatusOK, st, body)
+	assert.Contains(t, body, `"workdir":"/home/user/workspace/repo"`)
+	st, body = do(apigen.List, "/home/user/workspace/repo")
+	require.Equal(t, http.StatusOK, st, body)
+	assert.Contains(t, body, `"main.go"`)
+	st, body = do(apigen.Stat, "~/notes.txt")
+	assert.Equal(t, http.StatusConflict, st)
+	assert.Contains(t, body, `"offline_incomplete"`)
 }
 
 // fakeFsDriver 只用于 runner 的只读文件 worker 测试。

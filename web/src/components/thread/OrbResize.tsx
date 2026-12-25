@@ -341,6 +341,27 @@ export function ResizeNotice({ orb }: { orb: Orb }): ReactNode {
 	);
 }
 
+/** 终端里还有程序在跑：说明这台 orb 为什么一直不休眠。 */
+export function TerminalAwakeNotice({ orb }: { orb: Orb }): ReactNode {
+	const { t, i18n } = useTranslation();
+	// Box 本来就不因空闲休眠
+	if (orb.state !== "ready" || orb.box || !orb.terminals?.length) return null;
+	return (
+		<div
+			role="status"
+			data-testid="orb-terminal-awake"
+			className="mt-2.5 flex items-start gap-1.5 text-muted text-xs leading-[18px]"
+		>
+			<Icon name="terminal" size={14} aria-hidden className="mt-0.5 shrink-0" />
+			<div className="min-w-0 break-words">
+				{t("orbAwake.terminal", {
+					names: new Intl.ListFormat(i18n.language).format(orb.terminals),
+				})}
+			</div>
+		</div>
+	);
+}
+
 /** 信息面板：现在持续紧张的资源。磁盘慢换配置解决不了，单独说明。 */
 export function PressureNotice({ orb }: { orb: Orb }): ReactNode {
 	const { t, i18n } = useTranslation();

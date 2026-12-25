@@ -162,7 +162,7 @@ export function StatusText({
 }): ReactNode {
 	return (
 		<span
-			className={`inline-flex min-w-0 items-center gap-1.5 text-[12.5px] ${tone === "err" ? "text-err" : "text-muted"}`}
+			className={`inline-flex min-w-0 items-center gap-1.5 text-xs/normal ${tone === "err" ? "text-err" : "text-muted"}`}
 		>
 			<StatusDot tone={tone} />
 			<span className="truncate">{children}</span>

@@ -91,6 +91,11 @@ func (s *Server) Serve(ctx context.Context, ls *Listeners) error {
 			go func() { errc <- orb.Serve(tls.NewListener(ln, s.OrbTLS)) }()
 		}
 	}
+	if s.Jobs != nil {
+		for _, srv := range servers {
+			srv.RegisterOnShutdown(s.Jobs.StopWaiting)
+		}
+	}
 	var serveErr error
 	select {
 	case <-ctx.Done():

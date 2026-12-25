@@ -201,7 +201,7 @@ func (d *recDriver) Exec(_ context.Context, j Job, out io.Writer) (*apigen.JobRe
 	d.mu.Unlock()
 	io.WriteString(out, "did "+j.Op)
 	switch j.Op {
-	case "delete":
+	case "delete", "pause":
 		return nil, errors.New("nope")
 	case "snapshot":
 		n := int64(42)
@@ -293,6 +293,7 @@ func TestRunnerEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	q := jobs.New(st)
+	q.RetryDelay = 0
 	tok := ids.Token("opv")
 	provID := ids.New("prov")
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: provID, Name: "p", TokenHash: ids.Hash(tok), CreatedAt: 1}))
@@ -314,9 +315,9 @@ func TestRunnerEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, jobs.StateSucceeded, j.State)
 
-	del, err := q.Enqueue(ctx, provID, "orb-a", jobs.OpDelete, nil)
+	pause, err := q.Enqueue(ctx, provID, "orb-a", jobs.OpPause, apigen.JobPauseParams{Mode: apigen.Stop})
 	require.NoError(t, err)
-	j, err = q.Wait(wctx, del.ID)
+	j, err = q.Wait(wctx, pause.ID)
 	require.NoError(t, err)
 	assert.Equal(t, jobs.StateFailed, j.State, "driver error → retried, then failed")
 	assert.EqualValues(t, 3, j.Attempt)
@@ -351,7 +352,7 @@ func TestRunnerEndToEnd(t *testing.T) {
 	for _, j := range drv.jobs {
 		ops = append(ops, j.Op)
 	}
-	assert.Equal(t, []string{"spawn", "delete", "delete", "delete", "delete_snapshot"}, ops)
+	assert.Equal(t, []string{"spawn", "pause", "pause", "pause", "delete_snapshot"}, ops)
 	assert.Equal(t, "http://orb-url", drv.jobs[0].Spawn.Env.OrynURL, "orb_url overrides ORYN_URL")
 	assert.Equal(t, "oot_a", drv.jobs[0].Spawn.Env.OrynOrbToken)
 }
@@ -417,6 +418,7 @@ func TestRunnerRecoversLostClaim(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	q := jobs.New(st)
+	q.RetryDelay = 0
 	tok := ids.Token("opv")
 	provID := ids.New("prov")
 	require.NoError(t, st.Q.CreateProvider(ctx, db.CreateProviderParams{ID: provID, Name: "p", TokenHash: ids.Hash(tok), CreatedAt: 1}))

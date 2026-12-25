@@ -12,13 +12,9 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Project, type Schemas, unwrap } from "../../api/client";
 import { qk, useBrowserProfiles, useProviders } from "../../api/queries";
+import { BadgeIconPicker } from "../../components/settings/BadgeIconPicker";
 import { FieldConflicts } from "../../components/settings/FieldConflicts";
-import {
-	type FeaturedGlyphs,
-	GlyphPicker,
-} from "../../components/settings/GlyphPicker";
 import { useAsync } from "../../components/settings/useAsync";
-import { ProjectBadge } from "../../components/ui/data";
 import { typeHasDocker } from "../../components/ui/OrbBadges";
 import {
 	Button,
@@ -32,7 +28,6 @@ import {
 } from "../../components/ui/primitives";
 import type { SetupRun } from "../../lib/env-banner";
 import { type Edits, useFieldEdits } from "../../lib/field-edits";
-import { PROJECT_GLYPHS } from "../../lib/glyphs";
 import { leaveNow, useUnsaved } from "../../lib/leave-page";
 import { SnapshotsToggle, WarmOrbsStepper } from "./ProjectAccel";
 import { RepoPicker } from "./RepoPicker";
@@ -170,43 +165,6 @@ export function RepoScriptText({
 	);
 }
 
-const PROJECT_FEATURED: FeaturedGlyphs = { icons: PROJECT_GLYPHS, emoji: [] };
-
-/**
- * 项目图标：点徽标打开字形弹层（常用精选 + 完整目录，可模糊搜索）；弹层里的「自动」清空图标，
- * 之后由首个线程标题卡的图标自动填入（这条说明是「自动」按钮的悬停提示）。
- */
-function ProjectIconPicker({
-	name,
-	icon,
-	onChange,
-}: {
-	name: string;
-	icon?: string;
-	onChange: (icon: string | undefined) => void;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className="flex flex-col gap-1.5 sm:col-span-2">
-			<span className="font-medium text-muted text-xs">
-				{t("projects.icon")}
-			</span>
-			<GlyphPicker
-				value={icon}
-				featured={PROJECT_FEATURED}
-				label={t("projects.icon")}
-				removeLabel={t("projects.iconAuto")}
-				removeHint={t("projects.iconAutoHint")}
-				onRemove={() => onChange(undefined)}
-				onPick={(c) => onChange(c)}
-				triggerClassName="rounded-md p-1 transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover"
-			>
-				<ProjectBadge name={name || "?"} icon={icon} size={40} />
-			</GlyphPicker>
-		</div>
-	);
-}
-
 type SetField = <K extends keyof ProjectForm>(k: K, v: ProjectForm[K]) => void;
 
 /** 新建页的仓库来源分段按钮（M24 阶段 ③）；切换时由调用方清掉已填的仓库地址。 */
@@ -293,11 +251,14 @@ function GeneralFields({
 					/>
 				</Field>
 			</div>
-			<ProjectIconPicker
-				name={f.name}
-				icon={f.icon}
-				onChange={(icon) => set("icon", icon)}
-			/>
+			<div className="sm:col-span-2">
+				<BadgeIconPicker
+					label={t("projects.icon")}
+					name={f.name}
+					icon={f.icon}
+					onChange={(icon) => set("icon", icon)}
+				/>
+			</div>
 			{source && onSource && (
 				<RepoSourcePicker value={source} onChange={onSource} />
 			)}

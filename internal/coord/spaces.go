@@ -10,6 +10,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/bots"
+	"github.com/Lynricsy/Oryn/internal/glyph"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
@@ -23,7 +24,7 @@ const (
 // SpaceToAPI 把 spaces 行转成 API 形态。
 func SpaceToAPI(r db.Space) apigen.Space {
 	return apigen.Space{
-		ID: r.ID, Name: r.Name, Goal: r.Goal, ProjectID: r.ProjectID, ThreadID: r.ThreadID,
+		ID: r.ID, Name: r.Name, Goal: r.Goal, Icon: r.Icon, ProjectID: r.ProjectID, ThreadID: r.ThreadID,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, ArchivedAt: r.ArchivedAt,
 	}
 }
@@ -55,6 +56,15 @@ func (s *Service) checkSpaceName(ctx context.Context, name, self string) (string
 	return name, nil
 }
 
+// spaceIcon 校验图标：nil 或空串 → nil（未设置 / 清除）；否则须是单个字形。
+func spaceIcon(v *string) (*string, error) {
+	icon, ok := glyph.ParseIcon(v)
+	if !ok {
+		return nil, errf(CodeInvalid, "icon must be a single glyph of at most %d bytes", glyph.MaxIconBytes)
+	}
+	return icon, nil
+}
+
 // CreateSpace 建 Space：确保协调 orb → 建聊天线程（kind = space）→ 写 spaces 行（失败则删掉刚建的线程）。
 func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apigen.Space, error) {
 	name, err := s.checkSpaceName(ctx, in.Name, "")
@@ -67,6 +77,10 @@ func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apige
 	}
 	if utf8.RuneCountInString(goal) > maxSpaceGoal {
 		return apigen.Space{}, errf(CodeInvalid, "goal must be at most %d characters", maxSpaceGoal)
+	}
+	icon, err := spaceIcon(in.Icon)
+	if err != nil {
+		return apigen.Space{}, err
 	}
 	var projectID *string
 	if in.ProjectID != nil && *in.ProjectID != "" {
@@ -89,7 +103,7 @@ func (s *Service) CreateSpace(ctx context.Context, in apigen.SpaceCreate) (apige
 		// spaces 行与聊天线程同一事务写入：agent 一启动就要按 Space 生成系统提示词
 		Extra: func(q *db.Queries, threadID string) error {
 			return q.CreateSpace(ctx, db.CreateSpaceParams{
-				ID: id, Name: name, Goal: goal, ProjectID: projectID, ThreadID: threadID, CreatedAt: now, UpdatedAt: now,
+				ID: id, Name: name, Goal: goal, Icon: icon, ProjectID: projectID, ThreadID: threadID, CreatedAt: now, UpdatedAt: now,
 			})
 		},
 	})
@@ -137,7 +151,7 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 	if err != nil {
 		return apigen.Space{}, err
 	}
-	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
+	next := db.UpdateSpaceParams{ID: id, Name: cur.Name, Goal: cur.Goal, SetIcon: p.Icon != nil, ProjectID: cur.ProjectID, ArchivedAt: cur.ArchivedAt, UpdatedAt: s.nowMs()}
 	if p.Name != nil {
 		if next.Name, err = s.checkSpaceName(ctx, *p.Name, id); err != nil {
 			return apigen.Space{}, err
@@ -147,6 +161,11 @@ func (s *Service) UpdateSpace(ctx context.Context, id string, p apigen.SpacePatc
 		next.Goal = strings.TrimSpace(*p.Goal)
 		if utf8.RuneCountInString(next.Goal) > maxSpaceGoal {
 			return apigen.Space{}, errf(CodeInvalid, "goal must be at most %d characters", maxSpaceGoal)
+		}
+	}
+	if p.Icon != nil {
+		if next.Icon, err = spaceIcon(p.Icon); err != nil {
+			return apigen.Space{}, err
 		}
 	}
 	if p.ProjectID != nil {

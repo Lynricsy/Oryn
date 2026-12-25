@@ -170,11 +170,6 @@ export function ProvidersOverviewPage(): ReactNode {
 		summary && hasHostDisk
 			? (summary.host.diskUsedBytes / summary.host.diskTotalBytes) * 100
 			: undefined;
-	const storagePrimaryBytes = summary
-		? hasOrbDisk
-			? summary.host.orbDiskBytes
-			: summary.snapshots.totalBytes
-		: 0;
 	// 全局 CPU：Orb 实时 CPU 核数 vs 宿主机其他 CPU 核数（退回配额分母的条件同内存）
 	const orbCpuCores = summary ? summary.live.cpuPct / 100 : 0;
 	const orbCpuPct =
@@ -401,7 +396,9 @@ export function ProvidersOverviewPage(): ReactNode {
 									testId="kpi-providers-storage"
 									icon="database"
 									label={t("providers.overview.kpi.storage")}
-									value={formatBytes(storagePrimaryBytes)}
+									value={
+										hasOrbDisk ? formatBytes(summary.host.orbDiskBytes) : "—"
+									}
 									badgeText={
 										hostDiskPct !== undefined
 											? t("providers.overview.node.hostVolShare", {

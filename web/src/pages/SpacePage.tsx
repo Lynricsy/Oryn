@@ -133,12 +133,7 @@ function SpaceHeader({
 			layout={layout}
 			title={
 				<>
-					<Icon
-						name="target"
-						size={16}
-						aria-hidden
-						className="shrink-0 text-faint"
-					/>
+					<ProjectBadge name={space.name} icon={space.icon} />
 					<h1 className="min-w-0 shrink truncate font-semibold text-sm tracking-tight">
 						{space.name}
 					</h1>

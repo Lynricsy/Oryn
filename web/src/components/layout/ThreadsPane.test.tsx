@@ -455,8 +455,11 @@ describe("线程分区（M9 / M9.6）", () => {
 		mount();
 		const link = await screen.findByRole("link", { name: /发布 M9/ });
 		expect(link).toHaveAttribute("href", `/space/${M9_IDS.space}`);
-		expect(link).toHaveTextContent("3");
-		expect(within(link).getByRole("img", { name: "未读" })).toBeVisible();
+		// 自选图标在行首，首字不再出现
+		expect(link).toHaveTextContent(/^🚢发布 M9$/u);
+		const row = within(link.parentElement as HTMLElement);
+		expect(row.getByText("3")).toBeVisible();
+		expect(row.getByRole("img", { name: "未读" })).toBeVisible();
 		// 协调对话本身不作为线程行出现
 		expect(
 			screen
@@ -504,11 +507,12 @@ describe("线程分区（M9 / M9.6）", () => {
 			}),
 		).toBeNull();
 		const row = within(spaceBox()).getByRole("link", { name: /发布 M9/ });
-		expect(within(row).queryByTitle("等待输入")).toBeNull();
+		const head = within(row.parentElement as HTMLElement);
+		expect(head.queryByTitle("等待输入")).toBeNull();
 		fireEvent.click(toggle);
 		expect(toggle).toHaveAttribute("aria-expanded", "false");
 		expect(threadLinks(spaceBox())).toEqual([]);
-		expect(within(row).getByTitle("等待输入")).toBeVisible();
+		expect(head.getByTitle("等待输入")).toBeVisible();
 		expect(row).not.toHaveAttribute("aria-current");
 	});
 
