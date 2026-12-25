@@ -1,0 +1,3 @@
+m1 typemore desktop 1 quick 1000 =>通过 FAKE=late
+m1 typemore desktop 1 idle 1500 =>通过 FAKE=late
+m1 typemore desktop 1 idle 1500 FAKE=wipe

@@ -1,12 +1,12 @@
 {
-  "ref": "3e68d6b69fd38f32311f3e1e4ae04d0a9f59fe96",
+  "ref": "f2e6e5433617c84b0948b27cb9c4c7a40642b3b4",
   "shards": [
     {
-      "name": "r4-entry",
-      "run": "COUNTER=1 bash $HEAVY/round4/ci.sh plan-entry-c.txt; mkdir -p $HEAVY_ROUND_DIR/run; HEAVY_ROUND_DIR=$HEAVY_ROUND_DIR/run NO463=1 bash $HEAVY/round4/ci.sh plan-entry.txt",
+      "name": "z-off",
+      "run": "FIX=1 bash $HEAVY/round4/two.sh - plan-z-off.txt",
       "rounds": 1,
       "web": true,
-      "minutes": 90
+      "minutes": 110
     }
   ]
 }

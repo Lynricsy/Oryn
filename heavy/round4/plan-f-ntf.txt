@@ -1,0 +1,4 @@
+m1 entry desktop 5 cli KILL
+m1 entry desktop 5 cliq KILL
+m1 entry desktop 5 attach KILL
+m1 entry desktop 5 rpc KILL

@@ -1,0 +1,10 @@
+m1 typeedit desktop 10 idle offline
+m1 typeedit touch 10 idle offline
+m1 typeedit desktop 5 park rate 0
+m1 typeedit touch 5 park rate 0
+m1 typeedit desktop 5 park rate 300
+m1 typeedit touch 5 park rate 300
+m1 typeedit desktop 5 park rate 1500
+m1 typeedit touch 5 park rate 1500
+m1 typeedit desktop 2 idle offlong
+m1 typeedit touch 2 idle offlong
