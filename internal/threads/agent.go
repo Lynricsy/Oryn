@@ -1836,6 +1836,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		_ = json.Unmarshal(frame, p.queueChange)
 	}
 	frame = withoutImageRefs(frame)
+	_, frame = takeAutoRefs(frame)
 	// 正文里的 @s:<id> 要求 Core 先有真值：注册帧排在命令之前（Core 串行处理命令）；注册没写全就不写出命令
 	fail := s.registerMentionedSecretsLocked(t, h.Type, frame)
 	if fail == "" && !t.agent.send(frame) {
@@ -2210,6 +2211,9 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 客户端不能伪造投递标签：帧上的 orynTag 删除并丢弃
 	_, frame = takeTag(frame)
+	if origin != originAuto {
+		_, frame = takeAutoRefs(frame)
+	}
 	var stopTurn, stopTicket string
 	bound := abortCommands[cmdType] && origin != originAuto
 	if bound {

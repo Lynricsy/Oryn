@@ -401,15 +401,19 @@ func (s *Service) flush(ctx context.Context) {
 }
 
 // flushKey 把一个键的未投递回流（跳过已交出、等应答的行）合成一条自动消息投进线程。agent 接受（ack(nil)）后才标为
-// 已投递：只排在线程服务内存队列里时控制面重启，这些行仍是待投，重启后重投（可能与已被接受却没等到应答的一次重复，
-// 但不丢）。拒收或 agent 退出时留着，下一轮重试；线程没了或超过最长保留时间的丢弃。
+// 已投递：没写给 agent 时控制面重启，这些行仍是待投；写出之后由排队表跟到有结论（threads.AutoRefs）。拒收时留着，下一轮重试；
+// 线程没了的丢弃，归档或超过最长保留时间的留在输入框上方。
 // CI 行先经 reconcileCI 对账：过时的直接结清，线程还在回合里时留待回合结束，其余按投递当时现查的失败检查改写。
 func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	s.outboxMu.Lock()
 	rows, err := s.st.Q.ListPendingGithubOutboxByKey(ctx, db.ListPendingGithubOutboxByKeyParams{
 		ThreadID: k.threadID, RepoID: k.repoID, Number: k.number,
 	})
-	rows = slices.DeleteFunc(rows, func(r db.GithubOutbox) bool { return s.outboxSending[r.ID] })
+	var held map[string]bool // 已写给 agent、还没有结论的归排队表管
+	if err == nil {
+		held, err = s.th.UnansweredAuto(ctx, k.threadID, outboxSource)
+	}
+	rows = slices.DeleteFunc(rows, func(r db.GithubOutbox) bool { return s.outboxSending[r.ID] || held[r.ID] })
 	if err != nil || len(rows) == 0 {
 		s.outboxMu.Unlock()
 		if err != nil && ctx.Err() == nil {
@@ -451,6 +455,16 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		return
 	}
 	repo := repoFromURL(msg[len(msg)-1].Url)
+	text := composeEvent(repo, k.number, msg)
+	// 不再投的留在线程的输入框上方；线程已不在时直接结清
+	drop := func(quiet bool) {
+		ctx, ids := context.WithoutCancel(ctx), outboxIDs(sent)
+		err := s.th.KeepAuto(ctx, k.threadID, text, quiet, func(q *db.Queries) error { return s.markOutbox(ctx, q, ids) })
+		if err != nil && !errors.Is(err, threads.ErrNotFound) {
+			slog.Error("github: 没送到的回流没能留给主人，下一轮重试", "thread", k.threadID, "err", err)
+		}
+		s.settleOutbox(ctx, k.threadID, sent, err == nil || errors.Is(err, threads.ErrNotFound))
+	}
 	ack := func(err error) {
 		// 在线程锁下回调：只做本服务的落库与集合维护，不回调线程服务
 		if err == nil {
@@ -460,24 +474,24 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 		}
 		old := sent[0].CreatedAt < s.now().Add(-outboxMaxAge).UnixMilli()
 		if old {
-			slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
-		} else {
-			slog.Info("github: 线程未接受回流，下一轮重试", "thread", k.threadID, "err", err)
+			slog.Warn("github: 回流超过最长保留时间，不再投", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
+			go drop(false)
+			return
 		}
-		s.settleOutbox(context.Background(), k.threadID, sent, old)
+		slog.Info("github: 线程未接受回流，下一轮重试", "thread", k.threadID, "err", err)
+		s.settleOutbox(context.Background(), k.threadID, sent, false)
 	}
 	// 带标签：回合正常结束时驱动完成提醒（R25，见 TurnObserver）
-	_, err = s.th.Deliver(ctx, k.threadID, threads.AutoMessage{Text: composeEvent(repo, k.number, msg), Tag: newTurnTag()}, ack)
+	_, err = s.th.Deliver(ctx, k.threadID, threads.AutoMessage{Text: text, Tag: newTurnTag(), Refs: threads.AutoRefs{Source: outboxSource, IDs: outboxIDs(sent)}}, ack)
 	var te *threads.Error
 	switch {
 	case err == nil:
 		return
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
-		// 线程没了：丢弃
-		s.settleOutbox(ctx, k.threadID, sent, true)
+		drop(true)
 	case sent[0].CreatedAt < now.Add(-outboxMaxAge).UnixMilli():
-		slog.Warn("github: 回流超过最长保留时间，丢弃", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
-		s.settleOutbox(ctx, k.threadID, sent, true)
+		slog.Warn("github: 回流超过最长保留时间，不再投", "thread", k.threadID, "repo", repo, "number", k.number, "err", err)
+		drop(false)
 	default:
 		if ctx.Err() == nil {
 			slog.Info("github: 回流投递失败，下一轮重试", "thread", k.threadID, "err", err)
@@ -588,17 +602,28 @@ func (s *Service) releaseOutbox(rows []db.GithubOutbox) {
 	}
 }
 
+// outboxSource 是回流在 threads.AutoRefs 里的发起方。
+const outboxSource = "github"
+
+func outboxIDs(rows []db.GithubOutbox) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.ID
+	}
+	return out
+}
+
+func (s *Service) markOutbox(ctx context.Context, q *db.Queries, ids []string) error {
+	at := s.now().UnixMilli()
+	return q.MarkGithubOutboxDelivered(ctx, db.MarkGithubOutboxDeliveredParams{DeliveredAt: &at, Ids: ids})
+}
+
 // settleOutbox 结束一批回流的在途状态：done 为真时标为已投递（含丢弃），否则留作待投；随后移出 outboxSending。
 func (s *Service) settleOutbox(ctx context.Context, threadID string, rows []db.GithubOutbox, done bool) {
 	s.outboxMu.Lock()
 	defer s.outboxMu.Unlock()
 	if done {
-		idList := make([]string, len(rows))
-		for i, r := range rows {
-			idList[i] = r.ID
-		}
-		at := s.now().UnixMilli()
-		if err := s.st.Q.MarkGithubOutboxDelivered(ctx, db.MarkGithubOutboxDeliveredParams{DeliveredAt: &at, Ids: idList}); err != nil {
+		if err := s.markOutbox(ctx, s.st.Q, outboxIDs(rows)); err != nil {
 			slog.Warn("github: 标记回流已投递失败", "thread", threadID, "err", err)
 		}
 	}

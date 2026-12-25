@@ -16,6 +16,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/schedule"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -75,6 +76,10 @@ const (
 type Threads interface {
 	Create(ctx context.Context, p threads.CreateParams) (apigen.Thread, error)
 	Deliver(ctx context.Context, threadID string, m threads.AutoMessage, ack func(err error)) (cancel func() bool, err error)
+	// SetAutoSource、UnansweredAuto、KeepAuto：回流写给 agent 之后由排队表跟到有结论，不再投的留给主人（见 threads.AutoRefs）。
+	SetAutoSource(source string, a threads.AutoSource)
+	UnansweredAuto(ctx context.Context, threadID, source string) (map[string]bool, error)
+	KeepAuto(ctx context.Context, threadID, text string, quiet bool, settle func(q *db.Queries) error) error
 	Publish(ctx context.Context, threadID string)
 	MarkShipped(ctx context.Context, threadID string, at int64) error
 	// SetModel 切换线程的模型与思考级别（M15 R14 的指令覆盖）；m 为零值时不改模型，thinking 为空时不改级别。
@@ -250,6 +255,15 @@ func New(cfg Config, st *store.Store, th Threads, n Notifier) *Service {
 		retryAt:  map[string]time.Time{},
 	}
 	s.handlers = s.bindHandlers()
+	if th != nil {
+		th.SetAutoSource(outboxSource, threads.AutoSource{
+			Settle: s.markOutbox,
+			Owed: func(ctx context.Context, q *db.Queries, ids []string) (bool, error) {
+				n, err := q.CountOwedGithubOutbox(ctx, ids)
+				return n == int64(len(ids)), err
+			},
+		})
+	}
 	return s
 }
 

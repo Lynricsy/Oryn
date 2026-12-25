@@ -308,25 +308,6 @@ func (s *Service) reportDropped(ctx context.Context, reportTo string, n int64) {
 	}
 }
 
-// reportLost 把不会再送的终态回报 r 计入丢弃数。线程已不在回报对象的范围内时不计：没送成的只是范围通知，回报本来就不给它。
-func (s *Service) reportLost(ctx context.Context, r db.ThreadReport) {
-	ctx = context.WithoutCancel(ctx)
-	to, err := s.st.Q.GetThread(ctx, r.ReportTo)
-	if err == nil {
-		var t db.Thread
-		if t, err = s.st.Q.GetThread(ctx, r.ThreadID); err == nil {
-			var covered bool
-			if covered, err = s.reportCovered(ctx, to, t); err == nil && !covered {
-				return
-			}
-		}
-	}
-	if err != nil {
-		slog.Warn("coord: 判断丢弃的回报是否在范围内失败", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
-	}
-	s.reportDropped(ctx, r.ReportTo, 1)
-}
-
 // takeDropped 取走回报对象的丢弃数，交给正要投出的回报；那条回报没送达时由调用方加回去。
 func (s *Service) takeDropped(ctx context.Context, reportTo string) int64 {
 	n, err := s.st.Q.TakeReportDrops(context.WithoutCancel(ctx), reportTo)
@@ -383,10 +364,11 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		s.consume(ctx, r.ThreadID, r.Gen)
 	}
 	to, err := s.st.Q.GetThread(ctx, r.ReportTo)
-	if err != nil || to.ArchivedAt != nil {
+	if err != nil || to.ArchivedAt != nil && !final {
 		drop("report target archived or gone")
 		return
 	}
+	keep := to.ArchivedAt != nil || r.Attempts >= reportMaxAttempts // 不再投，拼好正文留给主人
 	t, err := s.st.Q.GetThread(ctx, r.ThreadID)
 	if err != nil {
 		drop("thread gone")
@@ -397,7 +379,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	if err != nil {
 		slog.Warn("coord: 判断回报是否在 Space 的范围内失败", "thread", t.ID, "reportTo", to.ID, "err", err)
 		if final {
-			s.deferReport(ctx, r, err)
+			s.deferReport(ctx, r, "", err)
 		}
 		return
 	}
@@ -405,17 +387,17 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 		s.reportOutOfScope(ctx, r, final)
 		return
 	}
-	if !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
-		s.reportDropped(ctx, r.ReportTo, 1)
-		if final {
-			drop("report rate limit")
+	if !keep && !s.lim.allow(r.ReportTo+"|report", s.cfg.Now(), reportRules) {
+		if !final {
+			s.reportDropped(ctx, r.ReportTo, 1)
+			return
 		}
-		return
+		keep = true
 	}
 	red, err := s.readRedactor(ctx, to, t.ID)
 	switch {
 	case err != nil && final && !errors.Is(err, errSecretUnreadable) && r.Attempts+1 < reportMaxAttempts:
-		s.deferReport(ctx, r, err)
+		s.deferReport(ctx, r, "", err)
 		return
 	case err != nil:
 		// 重试没有用（密钥解不开）、重投次数用尽，或这次回报不会重投（等输入）：照样告诉对方状态，不悄悄丢掉。标题、
@@ -435,6 +417,11 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	}
 	body.Reply, body.Question = truncRunes(body.Reply, maxReportRunes), truncRunes(body.Question, maxReportRunes)
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
+	if keep {
+		slog.Info("coord: 线程回报不再投，留给主人", "thread", r.ThreadID, "reportTo", r.ReportTo)
+		s.keepReport(ctx, r, reportText(t.ID, r.Gen, state, body))
+		return
+	}
 	dropped := s.takeDropped(ctx, r.ReportTo)
 	if dropped > 0 {
 		body.Notice = fmt.Sprintf("期间丢弃了 %d 条回报（超过限速或投递失败）；用 list_threads 核对各线程的状态。", dropped)
@@ -446,7 +433,9 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 			go s.reportDropped(ctx, r.ReportTo, dropped+1)
 		}
 	}
+	msg := threads.AutoMessage{Text: text, Steer: true}
 	if final {
+		msg.Refs = threads.AutoRefs{Source: sourceReport, IDs: []string{r.Gen}}
 		now := s.nowMs()
 		if err := s.st.Q.MarkThreadReportSent(ctx, db.MarkThreadReportSentParams{SentAt: &now, ThreadID: r.ThreadID, Gen: r.Gen}); err != nil {
 			slog.Warn("coord: 记录回报投出时间失败", "thread", t.ID, "err", err)
@@ -456,18 +445,18 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 				if err != nil && dropped > 0 {
 					s.reportDropped(ctx, r.ReportTo, dropped)
 				}
-				s.reportAcked(context.WithoutCancel(ctx), r, err)
+				s.reportAcked(context.WithoutCancel(ctx), r, text, err)
 			}()
 		}
 	}
 	// 回报以 steer 送达：回报对象正在工作时插进当前回合，不排到它整个回合之后
-	if _, err := s.autoDeliverFn(ctx, r.ReportTo, threads.AutoMessage{Text: text, Steer: true}, ack); err != nil {
+	if _, err := s.autoDeliverFn(ctx, r.ReportTo, msg, ack); err != nil {
 		slog.Warn("coord: 投递线程回报失败", "thread", t.ID, "reportTo", r.ReportTo, "err", err)
 		if final {
 			if dropped > 0 {
 				s.reportDropped(ctx, r.ReportTo, dropped)
 			}
-			s.deferReport(ctx, r, err)
+			s.deferReport(ctx, r, text, err)
 		} else {
 			s.reportDropped(ctx, r.ReportTo, dropped+1)
 		}
@@ -525,7 +514,7 @@ func (s *Service) autoDeliverFn(ctx context.Context, threadID string, m threads.
 
 // reportAcked 处理终态回报的应答：接受则消费登记，报错则退避重投。按代号操作：登记已被替换时什么也不改。
 // 在 ack 起的 goroutine 里调用，自己取 repMu（consume 与「登记 + 投递」、回话鉴权互斥）。
-func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, err error) {
+func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, text string, err error) {
 	s.repMu.Lock()
 	defer s.repMu.Unlock()
 	if err == nil {
@@ -533,22 +522,22 @@ func (s *Service) reportAcked(ctx context.Context, r db.ThreadReport, err error)
 		return
 	}
 	slog.Warn("coord: 线程回报未被接受", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
-	s.deferReport(ctx, r, err)
+	s.deferReport(ctx, r, text, err)
 }
 
 const (
-	// reportMaxAttempts 次投递失败后丢弃回报。
+	// reportMaxAttempts 次投递失败后不再投。
 	reportMaxAttempts = 8
 	reportBackoffBase = 10 * time.Second
 	reportBackoffMax  = 5 * time.Minute
 )
 
-// deferReport 记一次失败：保留登记，next_at = now + min(5m, 10s·2^attempts)；第 reportMaxAttempts 次失败后丢弃。
-func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause error) {
+// deferReport 记一次失败：保留登记，next_at = now + min(5m, 10s·2^attempts)；第 reportMaxAttempts 次失败后不再投，text（已拼好的
+// 正文，没有时为空）留给主人。
+func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, text string, cause error) {
 	if r.Attempts+1 >= reportMaxAttempts {
-		slog.Info("coord: 丢弃线程回报", "thread", r.ThreadID, "reportTo", r.ReportTo, "why", "delivery failed", "err", cause)
-		s.reportLost(ctx, r)
-		s.consume(ctx, r.ThreadID, r.Gen)
+		slog.Info("coord: 线程回报多次投递失败，不再投", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", cause)
+		s.keepReport(ctx, r, text)
 		return
 	}
 	wait := reportBackoffMax
@@ -561,7 +550,7 @@ func (s *Service) deferReport(ctx context.Context, r db.ThreadReport, cause erro
 	case err != nil:
 		slog.Warn("coord: 记录回报重投时间失败", "thread", r.ThreadID, "err", err)
 	case n == 0:
-		s.reportLost(ctx, r) // 等应答期间登记被新消息顶替：没有可重投的了
+		s.keepReport(ctx, r, text) // 等应答期间登记被新消息顶替：没有可重投的了
 	}
 }
 
@@ -589,6 +578,14 @@ func (s *Service) redeliverReport(ctx context.Context, r db.ThreadReport) {
 	if err != nil || cur.Gen != r.Gen {
 		return // 已消费或已被新登记替换
 	}
+	if held, err := s.th.UnansweredAuto(ctx, r.ReportTo, sourceReport); err != nil || held[r.Gen] {
+		return // 已写给 agent、还没有结论：归排队表管
+	}
+	s.resendReport(ctx, cur)
+}
+
+// resendReport 从转录重推一份终态回报并投递。调用方持 repMu。
+func (s *Service) resendReport(ctx context.Context, cur db.ThreadReport) {
 	if out, ok := s.recovered(ctx, cur); ok {
 		s.finalFromTurn(ctx, cur, out)
 		return

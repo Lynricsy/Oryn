@@ -731,3 +731,6 @@ SELECT ti.repo_id, ti.number, ti.thread_id, ti.state, ti.classification,
        CAST(MAX(ti.created_at, t.updated_at) AS INTEGER) AS updated_at
 FROM thread_issues ti JOIN threads t ON t.id = ti.thread_id
 ORDER BY ti.created_at DESC, ti.repo_id, ti.number;
+
+-- name: CountOwedGithubOutbox :one
+SELECT COUNT(*) FROM github_outbox WHERE delivered_at IS NULL AND id IN (sqlc.slice('ids'));

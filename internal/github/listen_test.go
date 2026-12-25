@@ -417,3 +417,53 @@ func TestIssueCommentOnIssueLink(t *testing.T) {
 	assert.Contains(t, strings.Join(got, "\n---\n"), thr2+"\n[Oryn GitHub event on acme/widgets#7 — delivered automatically, not typed by the owner]\nIssue: Login loops")
 	assert.Contains(t, strings.Join(got, "\n---\n"), "[Oryn GitHub event on acme/widgets#30 — delivered automatically, not typed by the owner]\nPull request: Fix login redirect loop")
 }
+
+// 不再投的回流（超过最长保留时间、线程已归档）留给主人，带着当时的正文，恰好一份；线程已经删除的直接结清。写给 agent 之后还没有结论的
+// 归排队表管，不再投。
+func TestLostEventKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code  string
+		old   bool
+		gone  bool
+		quiet string
+	}{
+		"超过保留时间": {code: "queue_full", old: true, quiet: "quiet=false"},
+		"线程归档":   {code: "archived", quiet: "quiet=true"},
+		"线程删除":   {code: "not_found", gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newListenEnv(t)
+			e.th.q, e.th.gone = e.st.Q, tc.gone
+			ft := &failingThreads{stubThreads: e.th, err: &threads.Error{Code: tc.code}}
+			e.s.th = ft
+			e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "please rebase"))
+			e.clock.Add(16 * time.Second)
+			if tc.old {
+				e.clock.Add(outboxMaxAge)
+			}
+			e.s.flush(e.ctx)
+			ft.err = nil
+			e.s.flush(e.ctx)
+			assert.Empty(t, e.delivered(), "不再投")
+			if tc.gone {
+				assert.Empty(t, e.th.kept)
+				return
+			}
+			require.Len(t, e.th.kept, 1)
+			assert.Contains(t, e.th.kept[0], tc.quiet)
+			assert.Contains(t, e.th.kept[0], "please rebase")
+		})
+	}
+	e := newListenEnv(t)
+	e.deliver("issue_comment", issueCommentEvent(12, true, "owner", "please rebase"))
+	e.clock.Add(16 * time.Second)
+	rows, err := e.st.Q.ListPendingGithubOutboxByKey(e.ctx, db.ListPendingGithubOutboxByKeyParams{ThreadID: e.thr, RepoID: 42, Number: 12})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	e.th.held = map[string]bool{rows[0].ID: true}
+	e.s.flush(e.ctx)
+	assert.Empty(t, e.delivered())
+	e.th.held = nil
+	e.s.flush(e.ctx)
+	assert.Len(t, e.delivered(), 1)
+}

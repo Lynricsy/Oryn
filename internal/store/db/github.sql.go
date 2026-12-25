@@ -207,6 +207,27 @@ func (q *Queries) CountLivePullLinks(ctx context.Context, arg CountLivePullLinks
 	return count, err
 }
 
+const countOwedGithubOutbox = `-- name: CountOwedGithubOutbox :one
+SELECT COUNT(*) FROM github_outbox WHERE delivered_at IS NULL AND id IN (/*SLICE:ids*/?)
+`
+
+func (q *Queries) CountOwedGithubOutbox(ctx context.Context, ids []string) (int64, error) {
+	query := countOwedGithubOutbox
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countPendingGithubCIOutbox = `-- name: CountPendingGithubCIOutbox :one
 SELECT COUNT(*) FROM github_outbox
 WHERE thread_id = ?1 AND repo_id = ?2 AND number = ?3 AND kind = 'ci' AND delivered_at IS NULL

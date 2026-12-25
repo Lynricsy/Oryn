@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
@@ -93,7 +94,14 @@ func TestLostMessageKeptWhenMuted(t *testing.T) {
 				require.NoError(t, f.s.PostThread(f.ctx, id, KindError, "别的出错"))
 				require.Empty(t, f.notifications())
 			}
+			for _, key := range []string{"snd-1", "snd-2", "nokey_a"} { // 三条都还欠着通知
+				require.NoError(t, f.st.Q.InsertThreadSend(f.ctx, db.InsertThreadSendParams{ThreadID: id, Key: key, State: "returned", Attachments: "[]"}))
+				require.NoError(t, f.st.Q.OweThreadSendNotice(f.ctx, db.OweThreadSendNoticeParams{ThreadID: id, Key: key}))
+			}
 			f.s.SendOutcomes(f.ctx, false, []threads.SendOutcome{{ThreadID: id, Key: "snd-1", Auto: true}, {ThreadID: id, Key: "snd-2", Auto: true}, {ThreadID: id, Key: "nokey_a"}})
+			owed, err := f.st.Q.ListOwedThreadSendNotices(f.ctx)
+			require.NoError(t, err)
+			assert.Empty(t, owed, "通知落库时一并清掉，重启后不再补")
 			ns := f.notifications()
 			require.Len(t, ns, 1, "合并成一条")
 			assert.Equal(t, id, *ns[0].ThreadID)

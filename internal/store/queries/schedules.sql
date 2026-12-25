@@ -312,3 +312,12 @@ SELECT COUNT(*) FROM schedules WHERE thread_id = @thread_id AND mode = 'thread' 
 -- The schedule a run belongs to (tagged deliveries use the run id as the tag).
 -- name: GetScheduleOfRun :one
 SELECT s.id, s.name, s.self_initiated, s.ends_at, r.trigger FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id WHERE r.id = @id;
+
+-- name: GetThreadReportByGen :one
+SELECT * FROM thread_reports WHERE gen = @gen;
+
+-- The latest run of a schedule in a thread was handed to the assistant, which was not confirmed to have handled it.
+-- name: NoteScheduleRun :exec
+UPDATE schedule_runs SET error = @note WHERE error IS NULL AND id = (
+  SELECT r.id FROM schedule_runs r WHERE r.schedule_id = @schedule_id AND r.thread_id = @thread_id AND r.started_at <= @before
+  ORDER BY r.started_at DESC, r.id DESC LIMIT 1);

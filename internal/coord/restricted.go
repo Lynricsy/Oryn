@@ -244,7 +244,7 @@ func (s *Service) sendRestricted(ctx context.Context, bm *botMain, mainID string
 		return false
 	}
 	bm.markSending(rows, true)
-	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key}, s.inboxAck(bm, mainID, rows, text))
+	cancel, err := s.th.Deliver(ctx, mainID, threads.AutoMessage{Text: text, Tag: inboxTagPrefix + key, Refs: inboxRefs(sourceInboxRestricted, rows)}, s.inboxAck(bm, mainID, rows, text))
 	if err != nil {
 		bm.markSending(rows, false)
 		slog.Info("coord: 受限收件投递失败，稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)

@@ -494,6 +494,9 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 	if err != nil || row.Message == nil {
 		return
 	}
+	if held, err := s.th.UnansweredAuto(ctx, row.ThreadID, sourceQuestion); err != nil || held[id] {
+		return // 已写给 agent、还没有结论：归排队表管
+	}
 	now := s.nowMs()
 	n, err := s.st.Q.ClaimOwnerQuestionMessage(ctx, db.ClaimOwnerQuestionMessageParams{ID: id, Now: &now, BootedAt: &s.bootedAt})
 	if err != nil || n == 0 {
@@ -511,7 +514,7 @@ func (s *Service) sendQuestionResult(ctx context.Context, id string) {
 		}
 	}
 	bg := context.WithoutCancel(ctx)
-	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message}, func(err error) {
+	if _, err := s.autoDeliverFn(ctx, row.ThreadID, threads.AutoMessage{Text: *row.Message, Refs: threads.AutoRefs{Source: sourceQuestion, IDs: []string{id}}}, func(err error) {
 		go s.questionAcked(bg, row, err)
 	}); err != nil {
 		s.questionAcked(bg, row, err)

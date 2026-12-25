@@ -123,8 +123,10 @@ type Service struct {
 	resizeNotify func(ctx context.Context, threadID, body string)
 	// sendOutcomes 告诉不看网页的发送方消息的结局（SetSendOutcomes）；outcomes 是等着合成一次的，由 outcomeMu 保护。
 	sendOutcomes func(ctx context.Context, en bool, batch []SendOutcome)
-	outcomeMu    sync.Mutex
-	outcomes     []SendOutcome
+	// autoSources 是自己记着要投什么的发起方（SetAutoSource），启动时写、之后只读。
+	autoSources map[string]AutoSource
+	outcomeMu   sync.Mutex
+	outcomes    []SendOutcome
 	// resizing 是本进程正在执行的换配置申请（id → struct{}），巡检不重复执行。
 	resizing sync.Map
 	// restoring 是本进程正在恢复原配置的 orb（id → struct{}），热换要等它。

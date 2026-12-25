@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/github/githubtest"
 	"github.com/Lynricsy/Oryn/internal/secrets"
 	"github.com/Lynricsy/Oryn/internal/store"
+	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 	"github.com/Lynricsy/Oryn/internal/version"
 )
@@ -51,6 +53,10 @@ type stubThreads struct {
 	// holdAcks 为真时 Deliver 不应答，ack 存进 acks（模拟 agent 尚未接受、消息只在线程服务内存队列里）。
 	holdAcks bool
 	acks     []func(error)
+	kept     []string
+	gone     bool
+	held     map[string]bool // 已写给 agent、还没有结论的
+	q        *db.Queries
 }
 
 func (t *stubThreads) Create(_ context.Context, p threads.CreateParams) (apigen.Thread, error) {
@@ -152,4 +158,26 @@ func TestGraphQLAndHeaders(t *testing.T) {
 	assert.Equal(t, "2022-11-28", got.Get("X-GitHub-Api-Version"))
 	assert.Equal(t, "oryn/"+version.Version, got.Get("User-Agent"))
 	assert.Empty(t, got.Get("Authorization"), "不带槽位的请求不注入令牌")
+}
+
+func (t *stubThreads) SetAutoSource(string, threads.AutoSource) {}
+
+func (t *stubThreads) UnansweredAuto(context.Context, string, string) (map[string]bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.held, nil
+}
+
+// KeepAuto 记下留给主人的正文；线程不在（gone）时同真的服务一样报错。
+func (t *stubThreads) KeepAuto(_ context.Context, threadID, text string, quiet bool, settle func(q *db.Queries) error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.gone {
+		return threads.ErrNotFound
+	}
+	t.kept = append(t.kept, fmt.Sprintf("%s quiet=%t\n%s", threadID, quiet, text))
+	if t.q == nil { // 不看销账的用例
+		return nil
+	}
+	return settle(t.q)
 }

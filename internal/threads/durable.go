@@ -92,7 +92,7 @@ func startupFrames(frames ...[]byte) []byte {
 //   - startup：首批命令（无标记）。含首轮输入且主会话已有消息条目时，说明它在重启前已被 agent 接收（应答丢在了
 //     重启里），此时清除记录而不重发。消息计数不限定 role：guided_goal 的首条消息是 Core 合成的 developer 消息。
 //     不含首条消息的幂等模型/档位同步帧（主线离线恢复默认）即使已有消息也保留到下次就绪执行。
-//   - held：暂持中的帧，从未下发，原样返回。
+//   - held：暂持中的帧，从未下发，原样返回；发起方自己会再投的（AutoRefs）除外。
 //
 // 缺 orynHoldId 的暂持帧补上 id。结果按原顺序写回库。
 func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, held []json.RawMessage) {
@@ -106,6 +106,16 @@ func (s *Service) pendingStartup(ctx context.Context, row db.Thread) (startup, h
 		}
 	}
 	frames = s.importReleased(ctx, row, frames)
+	frames = slices.DeleteFunc(frames, func(f json.RawMessage) bool {
+		if refs, _ := takeAutoRefs(f); refs.Source == "" || holdOf(f) != holdPending {
+			return false
+		}
+		// 没写给 agent 的由发起方再投（同 loadSendsLocked）
+		if err := s.st.Q.DeleteThreadSend(ctx, db.DeleteThreadSendParams{ThreadID: row.ID, Key: frameKey(f)}); err != nil {
+			slog.Warn("threads: 作废没写出的自动消息失败", "thread", row.ID, "err", err)
+		}
+		return true
+	})
 	for _, f := range frames {
 		switch holdOf(f) {
 		case holdNone:

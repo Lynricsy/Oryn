@@ -308,6 +308,17 @@ func (q *Queries) MarkOwnerQuestionDelivered(ctx context.Context, arg MarkOwnerQ
 	return err
 }
 
+const ownerQuestionMessageOwed = `-- name: OwnerQuestionMessageOwed :one
+SELECT EXISTS (SELECT 1 FROM owner_questions WHERE id = ?1 AND message IS NOT NULL AND delivered_at IS NULL)
+`
+
+func (q *Queries) OwnerQuestionMessageOwed(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, ownerQuestionMessageOwed, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const ownerQuestionMessageSeen = `-- name: OwnerQuestionMessageSeen :one
 SELECT EXISTS(SELECT 1 FROM entries WHERE thread_id = ?1 AND type = 'message' AND instr(payload, CAST(?2 AS BLOB)) > 0)
 `

@@ -495,6 +495,7 @@ func tgKeyPrefix(cfg tgConfig, chat int64) string {
 // 不回；命令行发来的、自动发来的、给子 agent 的，每个线程合成一条通知，按主人的通知设置送出（线程静音或归档时只进通知列表）。
 func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.SendOutcome) {
 	lost := map[string]map[string]int{} // 线程 → 说明 → 条数
+	keys := map[string][]string{}       // 线程 → 这次通知到的消息
 	var telegram []threads.SendOutcome
 	for _, o := range batch {
 		format := "从命令行发来的 %d 条消息没有确认 agent 读到（当时可能已经显示发送成功），也没有自动重发。内容在这个线程的输入框上方。"
@@ -503,6 +504,11 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 		}
 		switch {
 		case o.Keyless():
+		case o.NoCopy:
+			format = "交给助手的 %d 批外部内容没有确认处理，也没有自动重发。它们不放在输入框上方：研究的结果在研究记录里，Webhook 触发的在它自己的线程里。"
+			if en {
+				format = "%d batch(es) of outside content were not confirmed as handled by the assistant and were not sent again. They are not kept above the message box: research results are in the research records, webhook results in their own threads."
+			}
 		case o.Auto:
 			format = "自动发来的 %d 条消息没有确认送达，也没有自动重发。内容在这个线程的输入框上方，只能复制或丢弃；没看到就刷新页面。"
 			if en {
@@ -521,6 +527,7 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 			lost[o.ThreadID] = map[string]int{}
 		}
 		lost[o.ThreadID][format]++
+		keys[o.ThreadID] = append(keys[o.ThreadID], o.Key)
 	}
 	for id, notes := range lost {
 		var lines []string
@@ -528,7 +535,16 @@ func (s *Service) SendOutcomes(ctx context.Context, en bool, batch []threads.Sen
 			lines = append(lines, fmt.Sprintf(format, n))
 		}
 		slices.Sort(lines)
-		if err := s.postThread(ctx, id, KindError, strings.Join(lines, "\n"), true); err != nil {
+		// 与通知同一个事务里清掉「还欠主人一条通知」：其间重启不会漏，也不会多告一次
+		clearOwed := func(q *db.Queries) error {
+			for _, key := range keys[id] {
+				if err := q.ClearThreadSendNotice(ctx, db.ClearThreadSendNoticeParams{ThreadID: id, Key: key}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := s.postThread(ctx, id, KindError, strings.Join(lines, "\n"), true, clearOwed); err != nil {
 			slog.Warn("notify: 发送没送达的通知失败", "thread", id, "err", err)
 		}
 	}

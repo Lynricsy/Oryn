@@ -82,3 +82,26 @@ SELECT key, tag FROM thread_sends WHERE thread_id = @thread_id AND key >= 'answe
 -- Telegram redelivers an unconfirmed update for up to 24 hours, so its keys (tg_*) are kept longer. Only rows without a body are deleted.
 DELETE FROM thread_sends WHERE thread_id = @thread_id AND frame IS NULL AND state <> 'held'
   AND created_at < CASE WHEN substr(key, 1, 3) = 'tg_' THEN CAST(@telegram_before AS INTEGER) ELSE CAST(@before AS INTEGER) END;
+
+-- Written messages with this text, whoever sent them, and where the earliest one was written.
+-- name: CountSameTextSends :one
+SELECT COUNT(*) AS total, CAST(COALESCE(MIN(anchor), 0) AS INTEGER) AS anchor FROM thread_sends
+WHERE thread_id = @thread_id AND sha = @sha AND state <> 'queued';
+
+-- The main session file a thread was writing at an entry position.
+-- name: MainFileAt :one
+SELECT file FROM entries WHERE thread_id = @thread_id AND seq <= @seq AND file NOT LIKE '%/%' ORDER BY seq DESC LIMIT 1;
+
+-- A settled row whose owner has not been notified yet: resumes = -2, proc = the copy left above the message box ('' = none).
+-- name: OweThreadSendNotice :exec
+UPDATE thread_sends SET resumes = -2, proc = @copy_id WHERE thread_id = @thread_id AND key = @key AND frame IS NULL;
+
+-- Notifications lost to a restart. Copies the owner already discarded need none.
+-- name: ListOwedThreadSendNotices :many
+SELECT s.thread_id, s.key, s.origin, s.proc FROM thread_sends s
+WHERE s.frame IS NULL AND s.state = 'returned' AND s.resumes = -2
+  AND (s.proc = '' OR EXISTS (SELECT 1 FROM thread_composer_conflicts c WHERE c.thread_id = s.thread_id AND c.id = s.proc))
+ORDER BY s.created_at;
+
+-- name: ClearThreadSendNotice :exec
+UPDATE thread_sends SET resumes = 0 WHERE thread_id = @thread_id AND key = @key AND frame IS NULL AND resumes = -2;

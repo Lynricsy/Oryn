@@ -122,3 +122,10 @@ SELECT CAST(EXISTS (
     SELECT 1 FROM thread_issues ti JOIN github_triggers g ON g.id = COALESCE(ti.rule_id, ti.trigger_id)
     WHERE ti.thread_id = @thread_id AND g.hand_to_assistant = 1
 ) AS BOOLEAN) AS handed;
+
+-- Inbox rows still waiting to be handed over, of the given ones.
+-- name: CountOwedAssistantInbox :one
+SELECT COUNT(*) FROM assistant_inbox WHERE delivered_at IS NULL AND id IN (sqlc.slice('ids'));
+
+-- name: GetAssistantInbox :one
+SELECT * FROM assistant_inbox WHERE id = @id;

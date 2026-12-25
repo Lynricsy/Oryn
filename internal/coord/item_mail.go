@@ -85,6 +85,10 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 	if v, known := s.th.AgentVariant(ctx, main.ID); known && v == research.VariantMainRestricted {
 		return
 	}
+	tag := itemMailTagPrefix + strconv.FormatInt(action, 10)
+	if held, err := s.th.UnansweredAuto(ctx, main.ID, sourceItem); err != nil || held[tag] {
+		return // 已写给 agent、还没有结论：归排队表管
+	}
 	it, err := s.st.Q.GetWorkItem(ctx, rows[0].ItemID)
 	if err != nil {
 		slog.Warn("coord: 读取事项失败，通知稍后重试", "item", rows[0].ItemID, "err", err)
@@ -101,11 +105,11 @@ func (s *Service) sendItemMail(ctx context.Context, rows []db.ListDueWorkItemMai
 		// ack 在线程锁下调用：库操作放到别的 goroutine
 		go s.itemMailAcked(context.Background(), main.ID, action, attempts, text, err)
 	}
-	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: itemMailTagPrefix + strconv.FormatInt(action, 10)}, ack); err != nil {
+	if _, err := s.autoDeliverFn(ctx, main.ID, threads.AutoMessage{Text: text, Tag: tag, Refs: threads.AutoRefs{Source: sourceItem, IDs: []string{tag}}}, ack); err != nil {
 		s.clearMainAutoTurn(main.ID)
 		delete(s.itemMail.sending, action)
 		slog.Info("coord: 事项通知投递失败，稍后重试", "bot", botID, "action", action, "err", err)
-		s.deferItemMail(ctx, action, attempts)
+		s.deferItemMail(ctx, main.ID, text, action, attempts)
 	}
 }
 
@@ -117,7 +121,7 @@ func (s *Service) itemMailAcked(ctx context.Context, mainID string, action, atte
 		s.markItemMail(ctx, action)
 	} else {
 		slog.Info("coord: 主线未接受事项通知，稍后重试", "action", action, "err", err)
-		s.deferItemMail(ctx, action, attempts)
+		s.deferItemMail(ctx, mainID, text, action, attempts)
 	}
 	s.itemMailMu.Unlock()
 	if err == nil && s.sentItemMail != nil {
@@ -131,12 +135,16 @@ func (s *Service) markItemMail(ctx context.Context, action int64) {
 	}
 }
 
-// deferItemMail 记一次失败：next_at = now + min(5m, 10s·2^attempts)；第 reportMaxAttempts 次失败后丢弃（记为已投）。
-func (s *Service) deferItemMail(ctx context.Context, action, attempts int64) {
+// deferItemMail 记一次失败：next_at = now + min(5m, 10s·2^attempts)；第 reportMaxAttempts 次失败后不再投，留给主人。
+func (s *Service) deferItemMail(ctx context.Context, mainID, text string, action, attempts int64) {
 	if attempts+1 >= reportMaxAttempts {
-		slog.Info("coord: 事项通知多次投递失败，丢弃", "action", action)
-		s.markItemMail(ctx, action)
-		return
+		slog.Info("coord: 事项通知多次投递失败，不再投", "action", action)
+		ctx := context.WithoutCancel(ctx)
+		if err := s.th.KeepAuto(ctx, mainID, text, false, func(q *db.Queries) error { return q.MarkWorkItemMailSent(ctx, action) }); err == nil {
+			return
+		} else {
+			slog.Warn("coord: 没送到的事项通知没能留给主人，稍后重试", "action", action, "err", err)
+		}
 	}
 	wait := reportBackoffMax
 	if attempts < 5 {

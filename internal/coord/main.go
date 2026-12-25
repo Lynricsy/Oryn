@@ -568,6 +568,15 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 		slog.Info("coord: 主线暂不可用，收件稍后重试", "bot", bm.botID, "pending", len(rows), "err", err)
 		return
 	}
+	// 已写给 agent、还没有结论的归排队表管：这里再投就可能做两遍
+	held, err := s.th.UnansweredAuto(ctx, main.ID, sourceInbox)
+	if err != nil {
+		slog.Warn("coord: 查询在途的收件失败，稍后重试", "bot", bm.botID, "err", err)
+		return
+	}
+	if rows = slices.DeleteFunc(rows, func(r db.AssistantInbox) bool { return held[r.ID] }); len(rows) == 0 {
+		return
+	}
 	groups := groupInbox(rows)
 	g := &groups[0]
 	if g.restricted {
@@ -629,12 +638,12 @@ func (s *Service) flushBotInbox(ctx context.Context, bm *botMain) {
 	}
 	bm.markSending(g.rows, true)
 	// 主人要过的结果（线程、定时的回报）以 steer 插进主线正在跑的回合；主动投递要靠投递标签认出它开启的回合，仍排在回合之后
-	msg, ack := threads.AutoMessage{Text: text, Steer: !g.proactive}, s.inboxAck(bm, main.ID, g.rows, text)
+	msg, ack := threads.AutoMessage{Text: text, Steer: !g.proactive, Refs: inboxRefs(sourceInbox, g.rows)}, s.inboxAck(bm, main.ID, g.rows, text)
 	var key string
 	if g.proactive {
 		// M55：主人没要求的一组带标签投递，投递关口据此把这一回合说的话算作主动；agent 拒收时撤掉登记
 		key = ids.New("inp")
-		msg.Tag = proactiveTagPrefix + key
+		msg.Tag, msg.Refs.Source = proactiveTagPrefix+key, sourceInboxProactive
 		s.mu.Lock()
 		if bm.proactive == nil {
 			bm.proactive = map[string]*proactiveSend{}
@@ -742,9 +751,17 @@ func (bm *botMain) markSending(rows []db.AssistantInbox, on bool) {
 	}
 }
 
-// inboxAck 是一组收件的 Deliver 应答：agent 接受（nil）后才标为已投递并通知测试钩子；拒收或 agent 退出时收件留在待投，
-// 由 Run 循环重试。只在内存队列里排着时不标记：此时重启，收件仍是待投，重启后重投（可能与已被接受却没等到应答的
-// 一次重复，但不丢）。应答在线程锁下回调，落库放到别的 goroutine。
+func inboxRefs(source string, rows []db.AssistantInbox) threads.AutoRefs {
+	refs := threads.AutoRefs{Source: source}
+	for _, r := range rows {
+		refs.IDs = append(refs.IDs, r.ID)
+	}
+	return refs
+}
+
+// inboxAck 是一组收件的 Deliver 应答：nil 表示已有结论（agent 收下、读到，或没有确认而留给了主人），标为已投递并通知测试钩子；
+// 否则没有执行过，收件留在待投，由 Run 循环重试。没写给 agent 时控制面重启，收件仍是待投；写出之后重启由排队表接着管
+// （threads.AutoRefs）。应答在线程锁下回调，落库放到别的 goroutine。
 func (s *Service) inboxAck(bm *botMain, mainID string, rows []db.AssistantInbox, text string) func(error) {
 	return func(err error) {
 		go func() {

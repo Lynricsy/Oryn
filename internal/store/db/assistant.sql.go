@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"strings"
 )
 
 const countLateAssistantInbox = `-- name: CountLateAssistantInbox :many
@@ -41,6 +42,28 @@ func (q *Queries) CountLateAssistantInbox(ctx context.Context, before int64) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const countOwedAssistantInbox = `-- name: CountOwedAssistantInbox :one
+SELECT COUNT(*) FROM assistant_inbox WHERE delivered_at IS NULL AND id IN (/*SLICE:ids*/?)
+`
+
+// Inbox rows still waiting to be handed over, of the given ones.
+func (q *Queries) CountOwedAssistantInbox(ctx context.Context, ids []string) (int64, error) {
+	query := countOwedAssistantInbox
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countPendingAssistantConfirmations = `-- name: CountPendingAssistantConfirmations :one
@@ -152,6 +175,31 @@ func (q *Queries) GetAssistantConfirmation(ctx context.Context, id string) (Assi
 		&i.Error,
 		&i.CreatedAt,
 		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const getAssistantInbox = `-- name: GetAssistantInbox :one
+SELECT id, kind, source_id, source_name, thread_id, outcome, body, error, created_at, delivered_at, restricted, bot_id, proactive FROM assistant_inbox WHERE id = ?1
+`
+
+func (q *Queries) GetAssistantInbox(ctx context.Context, id string) (AssistantInbox, error) {
+	row := q.db.QueryRowContext(ctx, getAssistantInbox, id)
+	var i AssistantInbox
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.SourceID,
+		&i.SourceName,
+		&i.ThreadID,
+		&i.Outcome,
+		&i.Body,
+		&i.Error,
+		&i.CreatedAt,
+		&i.DeliveredAt,
+		&i.Restricted,
+		&i.BotID,
+		&i.Proactive,
 	)
 	return i, err
 }

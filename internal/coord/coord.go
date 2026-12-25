@@ -333,6 +333,11 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 			return err
 		}
 	}
+	if th != nil {
+		for name, src := range s.autoSources() {
+			th.SetAutoSource(name, src)
+		}
+	}
 	// 主线 id 在构造时读出：Observer 回调（主线分段）不读库
 	s.loadMainIDs(context.Background())
 	return s

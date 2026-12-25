@@ -796,7 +796,8 @@ var errDuplicate = errors.New("notify: duplicate notification")
 
 // record 落库一条通知、为每个匹配的渠道与推送订阅排一条待投递，然后广播并唤醒投递循环（emit 与 Post 共用）。
 // p.ReadAt 非空（静音线程的待答请求）时只落库与广播，不排投递；客户端对已读的通知不弹提示。
-func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) error {
+// also 与通知在同一个事务里执行。
+func (s *Service) record(ctx context.Context, p db.InsertNotificationParams, also ...func(q *db.Queries) error) error {
 	now := p.CreatedAt
 	var dels []db.NotificationDelivery
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
@@ -806,6 +807,11 @@ func (s *Service) record(ctx context.Context, p db.InsertNotificationParams) err
 		}
 		if n == 0 {
 			return errDuplicate
+		}
+		for _, fn := range also {
+			if err := fn(q); err != nil {
+				return err
+			}
 		}
 		if p.ReadAt != nil {
 			return nil
@@ -903,7 +909,7 @@ func (s *Service) PostThread(ctx context.Context, threadID, kind, body string) e
 }
 
 // postThread 同 PostThread；keep 为真时，静音或归档的线程也写进通知列表，但直接记为已读，不弹、不响、不推送（见 record）。
-func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool) error {
+func (s *Service) postThread(ctx context.Context, threadID, kind, body string, keep bool, also ...func(q *db.Queries) error) error {
 	if kind != KindDone && kind != KindInput && kind != KindError {
 		return fmt.Errorf("notify: thread notification kind %q is invalid", kind)
 	}
@@ -925,7 +931,7 @@ func (s *Service) postThread(ctx context.Context, threadID, kind, body string, k
 		}
 		p.CreatedAt = s.now()
 		p.ReadAt = &p.CreatedAt
-		return s.record(ctx, p)
+		return s.record(ctx, p, also...)
 	}
 	// 与 processEvents 相同：先登记未读，此后到达的 Seen 会在本通知落库之后把它标为已读
 	s.mu.Lock()
@@ -939,7 +945,7 @@ func (s *Service) postThread(ctx context.Context, threadID, kind, body string, k
 		s.mu.Unlock()
 	}()
 	p.CreatedAt = s.now()
-	if err := s.record(ctx, p); err != nil {
+	if err := s.record(ctx, p, also...); err != nil {
 		s.dropUnreadIfNone(ctx, threadID)
 		return err
 	}

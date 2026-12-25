@@ -98,3 +98,6 @@ FROM thread_pulls tp
 JOIN github_pulls gp ON gp.repo_id = tp.repo_id AND gp.number = tp.number
 WHERE tp.thread_id = @thread_id AND tp.unlinked = 0
 ORDER BY gp.repo_full_name, gp.number;
+
+-- name: WorkItemMailOwed :one
+SELECT EXISTS (SELECT 1 FROM work_item_events WHERE action = @action AND mail = 'owed');

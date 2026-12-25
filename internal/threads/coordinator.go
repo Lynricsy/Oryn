@@ -49,6 +49,8 @@ type AutoMessage struct {
 	Steer bool
 	// Tag 非空时跟踪这次投递的终态：恰好得到一次 Observer.TurnEnded（契约 C1）；空 = 不跟踪。
 	Tag string
+	// Refs 是发起方自己的记录：带 ack 的投递写给 agent 之后由这里跟到有结论（见 AutoRefs）；空 = 应答之后不再管。
+	Refs AutoRefs
 }
 
 // HostToolCall 是协调线程里 omp 发来的一次宿主工具调用。
@@ -742,9 +744,12 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	if m.Steer && working {
 		msg = map[string]any{"type": "steer", "message": m.Text}
 	}
-	if ack == nil && t.research == "" {
+	if (ack == nil || m.Refs.Source != "") && t.research == "" {
 		// 不等应答的投递由这里保证送达（见 outbox.go）；要应答的由发起方自己记着、重启后重投，研究员的运行随重启作废
 		msg[orynKeyField] = newSendKey()
+	}
+	if m.Refs.Source != "" {
+		msg[orynAutoKey] = m.Refs
 	}
 	frame, _ := json.Marshal(msg)
 	var once sync.Once
@@ -767,7 +772,15 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 	if err != nil {
 		return nil, err
 	}
-	return func() bool { return s.cancelQueued(t, p) }, nil
+	return func() bool {
+		if !s.cancelQueued(t, p) {
+			return false
+		}
+		if p.send != nil {
+			s.dropSend(t, p.send, p.send.key)
+		}
+		return true
+	}, nil
 }
 
 // cancelQueued 撤回仍在控制面排队（尚未写到 agent 流，含搬迁期间暂持）的命令。

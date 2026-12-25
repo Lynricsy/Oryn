@@ -144,3 +144,6 @@ SELECT * FROM research_runs WHERE pipeline = @pipeline ORDER BY started_at DESC,
 -- Earliest scheduled run among active topics (0 = none).
 -- name: EarliestResearchTopicRun :one
 SELECT CAST(COALESCE(MIN(next_run_at), 0) AS INTEGER) FROM research_topics WHERE state = 'active' AND next_run_at IS NOT NULL;
+
+-- name: NoteResearchRun :exec
+UPDATE research_runs SET error = @note WHERE id = @id AND error IS NULL;

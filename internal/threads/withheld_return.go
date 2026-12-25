@@ -35,7 +35,7 @@ type returned struct {
 	device  string // 设备 id 前缀
 	to      string
 	note    [2]string // 提示：中文、英文
-	settle  func(q *db.Queries) error
+	settle  func(q *db.Queries, copyID string) error
 	code    string // 提示带的 code，见 startReturnedNotice
 }
 
@@ -115,7 +115,7 @@ func (s *Service) putBackTx(ctx context.Context, w *withheldWriter, threadID str
 		return 0, err
 	}
 	if r.settle != nil {
-		if err := r.settle(q); err != nil {
+		if err := r.settle(q, id); err != nil {
 			return 0, err
 		}
 	}

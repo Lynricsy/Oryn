@@ -531,6 +531,20 @@ func (q *Queries) NextDueResearchTopic(ctx context.Context, now *int64) (Researc
 	return i, err
 }
 
+const noteResearchRun = `-- name: NoteResearchRun :exec
+UPDATE research_runs SET error = ?1 WHERE id = ?2 AND error IS NULL
+`
+
+type NoteResearchRunParams struct {
+	Note *string `json:"note"`
+	ID   string  `json:"id"`
+}
+
+func (q *Queries) NoteResearchRun(ctx context.Context, arg NoteResearchRunParams) error {
+	_, err := q.db.ExecContext(ctx, noteResearchRun, arg.Note, arg.ID)
+	return err
+}
+
 const recordResearchTopicRun = `-- name: RecordResearchTopicRun :exec
 UPDATE research_topics SET last_run_at = ?1, run_count = run_count + 1, interval_s = ?2,
     next_run_at = ?3, state = ?4, last_report = ?5, last_sources = ?6,

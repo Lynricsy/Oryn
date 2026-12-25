@@ -529,6 +529,25 @@ func (q *Queries) GetThreadReport(ctx context.Context, threadID string) (ThreadR
 	return i, err
 }
 
+const getThreadReportByGen = `-- name: GetThreadReportByGen :one
+SELECT thread_id, report_to, requested_at, gen, attempts, next_at, sent_at FROM thread_reports WHERE gen = ?1
+`
+
+func (q *Queries) GetThreadReportByGen(ctx context.Context, gen string) (ThreadReport, error) {
+	row := q.db.QueryRowContext(ctx, getThreadReportByGen, gen)
+	var i ThreadReport
+	err := row.Scan(
+		&i.ThreadID,
+		&i.ReportTo,
+		&i.RequestedAt,
+		&i.Gen,
+		&i.Attempts,
+		&i.NextAt,
+		&i.SentAt,
+	)
+	return i, err
+}
+
 const insertSchedule = `-- name: InsertSchedule :exec
 
 INSERT INTO schedules (id, mode, thread_id, project_id, space_id, name, kind, spec, timezone, run_at, ends_at, prompt,
@@ -1225,6 +1244,30 @@ func (q *Queries) MinNextRunAfter(ctx context.Context, after int64) (int64, erro
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const noteScheduleRun = `-- name: NoteScheduleRun :exec
+UPDATE schedule_runs SET error = ?1 WHERE error IS NULL AND id = (
+  SELECT r.id FROM schedule_runs r WHERE r.schedule_id = ?2 AND r.thread_id = ?3 AND r.started_at <= ?4
+  ORDER BY r.started_at DESC, r.id DESC LIMIT 1)
+`
+
+type NoteScheduleRunParams struct {
+	Note       *string `json:"note"`
+	ScheduleID string  `json:"scheduleId"`
+	ThreadID   *string `json:"threadId"`
+	Before     int64   `json:"before"`
+}
+
+// The latest run of a schedule in a thread was handed to the assistant, which was not confirmed to have handled it.
+func (q *Queries) NoteScheduleRun(ctx context.Context, arg NoteScheduleRunParams) error {
+	_, err := q.db.ExecContext(ctx, noteScheduleRun,
+		arg.Note,
+		arg.ScheduleID,
+		arg.ThreadID,
+		arg.Before,
+	)
+	return err
 }
 
 const pauseSchedulesForBot = `-- name: PauseSchedulesForBot :many

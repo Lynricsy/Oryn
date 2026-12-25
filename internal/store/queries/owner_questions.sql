@@ -57,3 +57,6 @@ UPDATE owner_questions SET next_at = @next_at, attempts = attempts + 1 WHERE id 
 -- Whether the conversation's transcript already holds a message starting with this header (redelivery after a crash).
 -- name: OwnerQuestionMessageSeen :one
 SELECT EXISTS(SELECT 1 FROM entries WHERE thread_id = @thread_id AND type = 'message' AND instr(payload, CAST(@header AS BLOB)) > 0);
+
+-- name: OwnerQuestionMessageOwed :one
+SELECT EXISTS (SELECT 1 FROM owner_questions WHERE id = @id AND message IS NOT NULL AND delivered_at IS NULL);

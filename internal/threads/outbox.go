@@ -1,6 +1,7 @@
 package threads
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/ids"
@@ -108,6 +110,119 @@ type outSend struct {
 	// ask 是在途的查询，askWait 为真表示已经排了稍后再问（askSendLocked）：一条消息同时至多问一次。
 	ask     *pendingCmd
 	askWait bool
+	// auto 是自动投递对应的发起方记录（AutoRefs），别的消息为空。
+	auto AutoRefs
+	// woken 为真表示已经为核对它叫醒过 agent，seen 是新进程说它在会话里、而会话记录还没同步到的次数（checkUnreadLocked）。
+	woken bool
+	seen  int
+}
+
+// AutoRefs 是一次自动投递对应的、发起方自己记着的几条记录。写给 agent 之前由发起方负责（控制面重启后它自己再投），写出之后由
+// 这里跟到有结论，期间发起方不能再投（UnansweredAuto）：agent 收下、确认读到或还给了主人，都在同一个事务里替它销账；agent
+// 拒收时作废，交还给它。
+type AutoRefs struct {
+	Source string   `json:"source"`
+	IDs    []string `json:"ids"`
+}
+
+// orynAutoKey 是帧上存 AutoRefs 的字段：随正文落库，写给 agent 之前去掉（dispatchLocked）。
+const orynAutoKey = "orynAuto"
+
+// AutoSource 是一类发起方（AutoRefs.Source）记录的读写，都在 q 的事务里、持有线程锁时调用：只碰库。
+type AutoSource struct {
+	// Settle 把记录标为已交出，可能重复调用。
+	Settle func(ctx context.Context, q *db.Queries, ids []string) error
+	// Owed 报告这些记录是不是都还在、还等着投：交还给发起方之前核对，少了一条就没有人会再投它。
+	Owed func(ctx context.Context, q *db.Queries, ids []string) (bool, error)
+	// Unconfirmed 不为 nil 时，没有确认读到的不在输入框上方留副本，由它在发起方自己的记录上标明；返回真表示还要通知主人。
+	Unconfirmed func(ctx context.Context, q *db.Queries, ids []string) (notify bool, err error)
+}
+
+// SetAutoSource 登记一类发起方；启动时调用。
+func (s *Service) SetAutoSource(source string, a AutoSource) {
+	if s.autoSources == nil {
+		s.autoSources = map[string]AutoSource{}
+	}
+	s.autoSources[source] = a
+}
+
+// takeAutoRefs 从帧上取下 AutoRefs，返回去掉该字段的帧。
+func takeAutoRefs(frame json.RawMessage) (AutoRefs, json.RawMessage) {
+	if !bytes.Contains(frame, []byte(`"`+orynAutoKey+`"`)) {
+		return AutoRefs{}, frame
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(frame, &m) != nil || m[orynAutoKey] == nil {
+		return AutoRefs{}, frame
+	}
+	var refs AutoRefs
+	_ = json.Unmarshal(m[orynAutoKey], &refs)
+	delete(m, orynAutoKey)
+	out, _ := json.Marshal(m)
+	return refs, out
+}
+
+// UnansweredAuto 返回 source（前缀）的记录里已写给这个线程的 agent、还没有结论的，以及主人停止前没写出的：发起方不能再投它们。
+func (s *Service) UnansweredAuto(ctx context.Context, threadID, source string) (map[string]bool, error) {
+	rows, err := s.st.Q.ListOpenThreadSends(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, m := range rows {
+		if refs, _ := takeAutoRefs(m.Frame); refs.Source != "" && strings.HasPrefix(refs.Source, source) && !unsentAuto(m, refs) {
+			for _, id := range refs.IDs {
+				out[id] = true
+			}
+		}
+	}
+	return out, nil
+}
+
+// unsentAuto 报告这条自动投递还没写给 agent、主人也没有停止：重启后由发起方再投。
+func unsentAuto(m db.ThreadSend, refs AutoRefs) bool {
+	return refs.Source != "" && m.State == sendQueued && m.Resumes >= 0
+}
+
+// settleAutoTx 替发起方销账；agent 应答时已经销过的不再做。
+func (s *Service) settleAutoTx(ctx context.Context, q *db.Queries, r *outSend) error {
+	src, ok := s.autoSources[r.auto.Source]
+	if !ok || r.state == sendAccepted {
+		return nil
+	}
+	return src.Settle(ctx, q, r.auto.IDs)
+}
+
+// handBackLocked 把确定没有执行的自动投递交还给发起方：删掉这一行，它就会再投（UnansweredAuto）。发起方的记录已经不全的（回报
+// 登记被下一次派发换掉、行被清理）没有人会再投，还给主人。调用方持有 t.mu。
+func (s *Service) handBackLocked(t *thread, r *outSend, why returnReason) {
+	ctx, owed := context.Background(), false
+	if err := s.st.Tx(ctx, func(q *db.Queries) (err error) {
+		if src, ok := s.autoSources[r.auto.Source]; ok {
+			if owed, err = src.Owed(ctx, q, r.auto.IDs); err != nil || !owed {
+				return err
+			}
+		}
+		return q.DeleteThreadSend(ctx, db.DeleteThreadSendParams{ThreadID: t.id, Key: r.key})
+	}); err != nil {
+		slog.Warn("threads: 交还自动消息失败，稍后再试", "thread", t.id, "err", err)
+		return
+	}
+	if !owed {
+		s.giveBackLocked(t, r, why)
+		return
+	}
+	untrackSendLocked(t, r)
+	if r.p != nil && r.p.reply != nil {
+		s.deliver(r.p, returnedResponse(r.cmdType, why))
+	}
+}
+
+// ackAuto 告诉还在等应答的发起方这条已有结论，不用再投。调用方持有 t.mu 或 r 已不再跟踪。
+func (s *Service) ackAuto(r *outSend) {
+	if r.auto.Source != "" && r.p != nil && r.p.reply != nil {
+		s.deliver(r.p, sendOK(r.cmdType))
+	}
 }
 
 // ---- 受理 ----
@@ -158,6 +273,7 @@ func trackSendLocked(t *thread, p *pendingCmd, m newSend) {
 		return
 	}
 	p.send = &outSend{threadID: t.id, key: m.key, text: excerpt(frameText(m.frame)), cmdType: p.cmdType, state: sendQueued, origin: p.origin, tag: p.tag, p: p, inFlight: true, subagent: frameSubagent(m.frame)}
+	p.send.auto, _ = takeAutoRefs(m.frame)
 	t.sends = append(t.sends, p.send)
 }
 
@@ -252,7 +368,13 @@ func (s *Service) unwriteSendLocked(t *thread, r *outSend) {
 // closeSendLocked 结清一条消息：正文从库里删掉，内存里不再跟踪。调用方持有 t.mu。
 func (s *Service) closeSendLocked(t *thread, r *outSend, state string) {
 	untrackSendLocked(t, r)
-	if _, err := s.st.Q.SettleThreadSend(context.Background(), db.SettleThreadSendParams{State: state, ThreadID: t.id, Key: r.key}); err != nil {
+	ctx := context.Background()
+	if err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: state, ThreadID: t.id, Key: r.key}); err != nil || state != sendDone {
+			return err
+		}
+		return s.settleAutoTx(ctx, q, r)
+	}); err != nil {
 		slog.Warn("threads: 结清消息记录失败", "thread", t.id, "state", state, "err", err)
 	}
 }
@@ -282,7 +404,13 @@ func (s *Service) answerSendLocked(t *thread, p *pendingCmd, ok, local bool) {
 		untrackSendLocked(t, r)
 		t.steered = append(t.steered, r)
 	case r.state == sendWritten:
-		if err := s.st.Q.SetThreadSendState(context.Background(), db.SetThreadSendStateParams{State: sendAccepted, ThreadID: t.id, Key: r.key}); err != nil {
+		ctx := context.Background()
+		if err := s.st.Tx(ctx, func(q *db.Queries) error {
+			if err := q.SetThreadSendState(ctx, db.SetThreadSendStateParams{State: sendAccepted, ThreadID: t.id, Key: r.key}); err != nil {
+				return err
+			}
+			return s.settleAutoTx(ctx, q, r)
+		}); err != nil {
 			slog.Warn("threads: 记录 agent 已收下消息失败", "thread", t.id, "err", err)
 			return
 		}
@@ -344,8 +472,10 @@ func (s *Service) refuseSendLocked(t *thread, r *outSend, restored bool) {
 	r.inFlight = false
 	switch {
 	case !r.openIn(t):
-	case restored || t.keys.listening(r.key) || r.origin == originAuto && r.tag != "":
+	case restored || t.keys.listening(r.key) || r.origin == originAuto && r.tag != "" && r.auto.Source == "":
 		s.closeSendLocked(t, r, sendReturned)
+	case r.auto.Source != "":
+		s.handBackLocked(t, r, returnFailed)
 	default:
 		s.giveBackLocked(t, r, returnFailed)
 	}
@@ -652,10 +782,17 @@ func (s *Service) loadSendsLocked(ctx context.Context, t *thread) {
 		return
 	}
 	for _, m := range rows {
+		refs, _ := takeAutoRefs(m.Frame)
+		if unsentAuto(m, refs) {
+			if err := s.st.Q.DeleteThreadSend(ctx, db.DeleteThreadSendParams{ThreadID: t.id, Key: m.Key}); err != nil {
+				slog.Warn("threads: 作废没写出的自动消息失败", "thread", t.id, "err", err)
+			}
+			continue
+		}
 		typ, _, _ := frameHeader(m.Frame)
 		r := &outSend{threadID: t.id, key: m.Key, text: excerpt(frameText(m.Frame)), cmdType: typ, state: m.State, proc: m.Proc, writtenAt: m.WrittenAt, anchor: m.Anchor,
 			sha: m.Sha, origin: cmdOrigin(m.Origin), tag: m.Tag, stopped: m.Stopped != 0, adrift: m.Stopped != 0,
-			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame)}
+			replayed: m.Key == firstSendKey && t.first != nil && t.first.written, restored: m.State != sendAccepted, subagent: frameSubagent(m.Frame), auto: refs}
 		if r.subagent != "" && m.State == sendAccepted {
 			t.steered = append(t.steered, r)
 			t.keys.restore(m.Key, sendOK(typ))
@@ -867,6 +1004,7 @@ var stopCommands = map[string]bool{"abort": true, "queue_clear": true, "abort_an
 // ResumeSends 在控制面启动、协调服务就位之后加载有未送达消息的线程，需要时唤醒它们的 orb；同时进行的不超过 resumeParallel 个。
 func (s *Service) ResumeSends() {
 	s.go_(func(ctx context.Context) {
+		s.noteOwed(ctx)
 		threads, err := s.st.Q.ListThreadsWithOpenSends(ctx)
 		if err != nil {
 			slog.Error("threads: 读取有未送达消息的线程失败", "err", err)
@@ -1274,13 +1412,20 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 		return // 下一次核对再说
 	}
 	taken, err := s.matchSends(ctx, t.id, rows)
+	for _, r := range rows {
+		if err == nil && taken[r] && r.auto.Source != "" {
+			taken[r], err = s.surelyRead(ctx, r)
+		}
+	}
 	if err != nil {
 		slog.Warn("threads: 读取会话记录以核对消息失败，稍后再试", "thread", t.id, "err", err)
 		return
 	}
 	for _, r := range rows {
 		if !taken[r] {
-			s.giveBackLocked(t, r, returnUnknown)
+			if r.auto.Source == "" || r.state != sendWritten || r.stopped || !s.checkUnreadLocked(ctx, t, r) {
+				s.giveBackLocked(t, r, returnUnknown)
+			}
 			continue
 		}
 		s.deliveredLocked(t, r)
@@ -1290,6 +1435,103 @@ func (s *Service) judgeSendsLocked(ctx context.Context, t *thread) {
 		t.keys.finish(r.key, sendOK(r.cmdType), true)
 	}
 	s.judgeSentLocked(ctx, t, false)
+}
+
+// maxSeen 是等会话记录同步的核对次数上限：会话里更早就有同文的消息时，等不到新的一条。
+const maxSeen = 6
+
+// checkUnreadLocked 核对一条没有应答过、会话记录里也没有的自动投递：会话文件还是写出时那个，新进程列出的主人消息里也没有它，就是
+// 没有读到，交还给发起方再投（它看不到这一行就会投，见 UnansweredAuto）；有相近的、对不上会话文件的按没有确认处理。返回 false 表示没法核对。
+// 调用方持有 t.mu。
+func (s *Service) checkUnreadLocked(ctx context.Context, t *thread, r *outSend) bool {
+	for _, p := range t.pending {
+		if p == r.ask {
+			return true
+		}
+	}
+	if !t.agentReady() || t.rxProc == "" {
+		if t.failed || t.live.restartExhausted || t.orbID == "" || orbGoingDown(s.orbState(t.orbID)) && !orbSuspended(s.orbState(t.orbID)) {
+			return false
+		}
+		if !r.woken {
+			r.woken = true
+			s.wake(t.id, t.orbID)
+		}
+		return true
+	}
+	file, err := s.st.Q.MainFileAt(ctx, db.MainFileAtParams{ThreadID: t.id, Seq: r.anchor})
+	if err != nil {
+		return false
+	}
+	ask := func(cmd string, then func(t *thread, data json.RawMessage)) {
+		p := &pendingCmd{cmdType: cmd}
+		p.after = func(t *thread, env omprpc.Envelope, data json.RawMessage) {
+			if r.ask = nil; env.OK() && r.openIn(t) {
+				then(t, data) // 没问成的下一次核对再问
+			}
+		}
+		r.ask = p
+		frame, _ := json.Marshal(map[string]string{"type": cmd})
+		if err := s.enqueueLocked(t, frame, p); err != nil {
+			r.ask = nil
+		}
+	}
+	ask("get_state", func(t *thread, data json.RawMessage) {
+		var st struct{ SessionFile string }
+		if _ = json.Unmarshal(data, &st); path.Base(st.SessionFile) != file {
+			s.giveBackLocked(t, r, returnUnknown)
+			return
+		}
+		ask("get_branch_messages", func(t *thread, data json.RawMessage) {
+			var list struct {
+				Messages []struct{ Text string }
+			}
+			row, err := s.st.Q.GetOpenThreadSend(context.Background(), db.GetOpenThreadSendParams{ThreadID: t.id, Key: r.key})
+			if err != nil {
+				return
+			}
+			text, read, close := strings.Join(strings.Fields(frameText(row.Frame)), " "), false, json.Unmarshal(data, &list) != nil || list.Messages == nil
+			for _, m := range list.Messages {
+				read = read || textSha(strings.TrimSpace(m.Text)) == r.sha
+				close = close || strings.Join(strings.Fields(m.Text), " ") == text || slices.ContainsFunc(r.auto.IDs, func(id string) bool { return mentions(m.Text, id) })
+			}
+			if r.seen++; read && r.seen < maxSeen {
+				return // 读到了：等会话记录同步过来，由 judgeSendsLocked 结清
+			}
+			if read || close {
+				s.giveBackLocked(t, r, returnUnknown)
+				return
+			}
+			s.handBackLocked(t, r, returnUnknown)
+		})
+	})
+	return true
+}
+
+// mentions 报告 text 里有没有完整的编号 id。
+func mentions(text, id string) bool {
+	for {
+		_, rest, ok := strings.Cut(text, id)
+		if !ok || rest == "" || !unicode.IsLetter(rune(rest[0])) && !unicode.IsDigit(rune(rest[0])) {
+			return ok
+		}
+		text = rest
+	}
+}
+
+// surelyRead 报告会话里有没有足够多与 r 同文的主人消息，够所有写出过的同文消息（不论谁发的）各占一条。少了就分不清是哪几条，
+// 自动投递按没有确认处理。
+func (s *Service) surelyRead(ctx context.Context, r *outSend) (bool, error) {
+	n, err := s.st.Q.CountSameTextSends(ctx, db.CountSameTextSendsParams{ThreadID: r.threadID, Sha: r.sha})
+	if err != nil || n.Total <= 1 {
+		return err == nil, err
+	}
+	same := make([]*outSend, n.Total)
+	for i := range same {
+		same[i] = &outSend{sha: r.sha, anchor: n.Anchor}
+	}
+	taken, err := s.matchSends(ctx, r.threadID, same)
+	return len(taken) == len(same), err
 }
 
 // matchSends 把消息与主会话里的 user 消息一一对应：按受理顺序，每条取 anchor 之后第一条还没被占用、正文相同的。
@@ -1404,23 +1646,34 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 	}
 	resp := returnedResponse(r.cmdType, why)
 	if r.tag != "" && r.origin == originAuto {
-		s.closeSendLocked(t, r, sendReturned)
 		if r.p == nil || r.p.tag != "" {
 			s.endTurn(t.id, TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why]})
 		}
-		return
+		if r.auto.Source == "" { // 发起方自己记着的另给主人留一份
+			s.closeSendLocked(t, r, sendReturned)
+			return
+		}
 	}
 	untrackSendLocked(t, r)
 	s.go_(func(ctx context.Context) {
-		if err := s.returnSend(ctx, r, why); err != nil && !errors.Is(err, context.Canceled) {
+		// 还在等应答的由下面的应答告诉它；确定因停止作废的不提，只有 Telegram 那边要一个答复
+		notify := !t.keys.listening(r.key) && (why != returnStopped || strings.HasPrefix(r.key, TelegramKeyPrefix))
+		noCopy, err := false, error(nil)
+		if src := s.autoSources[r.auto.Source]; src.Unconfirmed != nil {
+			noCopy = true
+			notify, err = s.returnUncopied(ctx, r, src, notify)
+		} else {
+			err = s.returnSend(ctx, r, why, notify)
+		}
+		if err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("threads: 没送达的消息没能还给主人，重启后再试", "thread", r.threadID, "err", err)
 			return
 		}
-		// 还在等应答的由下面的应答告诉它；确定因停止作废的不提，只有 Telegram 那边要一个答复
-		if !t.keys.listening(r.key) && (why != returnStopped || strings.HasPrefix(r.key, TelegramKeyPrefix)) {
-			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto})
+		if notify {
+			s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Auto: r.origin == originAuto, NoCopy: noCopy})
 		}
 		t.keys.finish(r.key, resp, true)
+		s.ackAuto(r)
 	})
 }
 
@@ -1430,17 +1683,98 @@ func returnedResponse(cmdType string, why returnReason) json.RawMessage {
 	return resp
 }
 
-func (s *Service) returnSend(ctx context.Context, r *outSend, why returnReason) error {
+func (s *Service) returnSend(ctx context.Context, r *outSend, why returnReason, notify bool) error {
 	row, err := s.st.Q.GetOpenThreadSend(ctx, db.GetOpenThreadSendParams{ThreadID: r.threadID, Key: r.key})
 	if err != nil {
 		return err
 	}
 	m := unsentMessage(row, why)
-	m.settle = func(q *db.Queries) error {
-		_, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key})
-		return err
+	m.settle = func(q *db.Queries, copyID string) error {
+		if _, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key}); err != nil {
+			return err
+		}
+		if notify {
+			if err := oweNotice(ctx, q, r.threadID, r.key, copyID); err != nil {
+				return err
+			}
+		}
+		return s.settleAutoTx(ctx, q, r)
 	}
 	return s.putBack(ctx, r.threadID, m)
+}
+
+// returnUncopied 同 returnSend，但不留副本，由发起方标在自己的记录上（AutoSource.Unconfirmed）。
+func (s *Service) returnUncopied(ctx context.Context, r *outSend, src AutoSource, notify bool) (bool, error) {
+	err := s.st.Tx(ctx, func(q *db.Queries) error {
+		if _, err := q.SettleThreadSend(ctx, db.SettleThreadSendParams{State: sendReturned, ThreadID: r.threadID, Key: r.key}); err != nil {
+			return err
+		}
+		if err := s.settleAutoTx(ctx, q, r); err != nil {
+			return err
+		}
+		tell, err := src.Unconfirmed(ctx, q, r.auto.IDs)
+		if notify = notify && tell; err != nil || !notify {
+			return err
+		}
+		return oweNotice(ctx, q, r.threadID, r.key, "")
+	})
+	return notify, err
+}
+
+// oweNotice 记下这条退回的消息还没通知主人：通知落库时在同一个事务里清掉（notify.SendOutcomes），其间重启由 noteOwed 补上。
+// Telegram 的回执走另一条路，不记。
+func oweNotice(ctx context.Context, q *db.Queries, threadID, key, copyID string) error {
+	if strings.HasPrefix(key, TelegramKeyPrefix) {
+		return nil
+	}
+	return q.OweThreadSendNotice(ctx, db.OweThreadSendNoticeParams{ThreadID: threadID, Key: key, CopyID: copyID})
+}
+
+// noteOwed 补上重启前没来得及发的通知。
+func (s *Service) noteOwed(ctx context.Context) {
+	rows, err := s.st.Q.ListOwedThreadSendNotices(ctx)
+	if err != nil {
+		slog.Error("threads: 读取没发出的通知失败", "err", err)
+		return
+	}
+	for _, r := range rows {
+		s.noteOutcome(SendOutcome{ThreadID: r.ThreadID, Key: r.Key, Auto: cmdOrigin(r.Origin) == originAuto, NoCopy: r.Proc == ""})
+	}
+}
+
+// KeepAuto 把一条不会再投的自动消息留在线程的输入框上方并通知主人（quiet 时只留不通知）；settle 在同一个事务里替发起方销账。
+// 线程已经不在时返回 ErrNotFound。
+func (s *Service) KeepAuto(ctx context.Context, threadID, text string, quiet bool, settle func(q *db.Queries) error) error {
+	if _, err := s.st.Q.GetThread(ctx, threadID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	key, why := newSendKey(), returnFailed
+	if quiet {
+		why = returnArchived
+	}
+	frame, _ := json.Marshal(map[string]string{"type": "prompt", "message": text})
+	m := unsentMessage(db.ThreadSend{Key: key, Frame: frame, Attachments: "[]", Origin: int64(originAuto)}, why)
+	m.settle = func(q *db.Queries, copyID string) error {
+		if err := q.InsertThreadSend(ctx, db.InsertThreadSendParams{ThreadID: threadID, Key: key, State: sendReturned, Attachments: "[]", Origin: int64(originAuto), CreatedAt: s.now()}); err != nil {
+			return err
+		}
+		if !quiet {
+			if err := oweNotice(ctx, q, threadID, key, copyID); err != nil {
+				return err
+			}
+		}
+		return settle(q)
+	}
+	if err := s.putBack(ctx, threadID, m); err != nil {
+		return err
+	}
+	if !quiet {
+		s.noteOutcome(SendOutcome{ThreadID: threadID, Key: key, Auto: true})
+	}
+	return nil
 }
 
 // unsentMessage 是要还给主人的一条落库消息。
@@ -1490,13 +1824,15 @@ type SendOutcome struct {
 	// Auto 报告它是自动发来的，不是主人写的；Subagent 非空时是给这个子 agent 的插话，在它的页面取回。
 	Auto     bool
 	Subagent string
+	// NoCopy 为真时输入框上方没有正文（AutoSource.Unconfirmed）。
+	NoCopy bool
 }
 
 // Keyless 报告这条消息来自没有带键的命令行。
 func (o SendOutcome) Keyless() bool { return strings.HasPrefix(o.Key, keylessPrefix) }
 
-// SetSendOutcomes 设置消息结局的去处；在服务对外可用之前调用一次，nil = 不回告。en 为真表示主人的界面语言是英文。回告不落库：
-// 控制面恰好在这时退出就没有了，正文仍在输入框上方。
+// SetSendOutcomes 设置消息结局的去处；在服务对外可用之前调用一次，nil = 不回告。en 为真表示主人的界面语言是英文。命令行与自动发来的，
+// 回告落库时要清掉欠着的标记（ClearThreadSendNotice），否则重启后再告一次；Telegram 与子 agent 的不补。
 func (s *Service) SetSendOutcomes(fn func(ctx context.Context, en bool, batch []SendOutcome)) {
 	s.sendOutcomes = fn
 }
@@ -1504,6 +1840,7 @@ func (s *Service) SetSendOutcomes(fn func(ctx context.Context, en bool, batch []
 // deliveredLocked 结清一条送达的消息；重启前受理、发送方还没得到过答复的，补告诉它。调用方持有 t.mu。
 func (s *Service) deliveredLocked(t *thread, r *outSend) {
 	s.closeSendLocked(t, r, sendDone)
+	s.ackAuto(r)
 	if r.restored && !t.keys.listening(r.key) {
 		s.noteOutcome(SendOutcome{ThreadID: r.threadID, Key: r.key, Delivered: true})
 	}

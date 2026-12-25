@@ -707,3 +707,14 @@ func (q *Queries) UpdateWorkItemCAS(ctx context.Context, arg UpdateWorkItemCASPa
 	}
 	return result.RowsAffected()
 }
+
+const workItemMailOwed = `-- name: WorkItemMailOwed :one
+SELECT EXISTS (SELECT 1 FROM work_item_events WHERE action = ?1 AND mail = 'owed')
+`
+
+func (q *Queries) WorkItemMailOwed(ctx context.Context, action int64) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workItemMailOwed, action)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}

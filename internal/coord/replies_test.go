@@ -51,7 +51,7 @@ func TestThreadReplyWaitsForRegistrationLock(t *testing.T) {
 	e.c.repMu.Lock()
 	acked := make(chan struct{})
 	go func() {
-		e.c.reportAcked(e.ctx, r, nil)
+		e.c.reportAcked(e.ctx, r, "", nil)
 		close(acked)
 	}()
 	time.Sleep(wait)

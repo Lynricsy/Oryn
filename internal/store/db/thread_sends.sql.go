@@ -9,6 +9,43 @@ import (
 	"context"
 )
 
+const clearThreadSendNotice = `-- name: ClearThreadSendNotice :exec
+UPDATE thread_sends SET resumes = 0 WHERE thread_id = ?1 AND key = ?2 AND frame IS NULL AND resumes = -2
+`
+
+type ClearThreadSendNoticeParams struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+func (q *Queries) ClearThreadSendNotice(ctx context.Context, arg ClearThreadSendNoticeParams) error {
+	_, err := q.db.ExecContext(ctx, clearThreadSendNotice, arg.ThreadID, arg.Key)
+	return err
+}
+
+const countSameTextSends = `-- name: CountSameTextSends :one
+SELECT COUNT(*) AS total, CAST(COALESCE(MIN(anchor), 0) AS INTEGER) AS anchor FROM thread_sends
+WHERE thread_id = ?1 AND sha = ?2 AND state <> 'queued'
+`
+
+type CountSameTextSendsParams struct {
+	ThreadID string `json:"threadId"`
+	Sha      string `json:"sha"`
+}
+
+type CountSameTextSendsRow struct {
+	Total  int64 `json:"total"`
+	Anchor int64 `json:"anchor"`
+}
+
+// Written messages with this text, whoever sent them, and where the earliest one was written.
+func (q *Queries) CountSameTextSends(ctx context.Context, arg CountSameTextSendsParams) (CountSameTextSendsRow, error) {
+	row := q.db.QueryRowContext(ctx, countSameTextSends, arg.ThreadID, arg.Sha)
+	var i CountSameTextSendsRow
+	err := row.Scan(&i.Total, &i.Anchor)
+	return i, err
+}
+
 const countThreadSendResume = `-- name: CountThreadSendResume :exec
 UPDATE thread_sends SET resumes = resumes + 1 WHERE thread_id = ?1 AND state = 'queued' AND frame IS NOT NULL AND resumes >= 0
 `
@@ -202,6 +239,49 @@ func (q *Queries) ListOpenThreadSends(ctx context.Context, threadID string) ([]T
 	return items, nil
 }
 
+const listOwedThreadSendNotices = `-- name: ListOwedThreadSendNotices :many
+SELECT s.thread_id, s.key, s.origin, s.proc FROM thread_sends s
+WHERE s.frame IS NULL AND s.state = 'returned' AND s.resumes = -2
+  AND (s.proc = '' OR EXISTS (SELECT 1 FROM thread_composer_conflicts c WHERE c.thread_id = s.thread_id AND c.id = s.proc))
+ORDER BY s.created_at
+`
+
+type ListOwedThreadSendNoticesRow struct {
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+	Origin   int64  `json:"origin"`
+	Proc     string `json:"proc"`
+}
+
+// Notifications lost to a restart. Copies the owner already discarded need none.
+func (q *Queries) ListOwedThreadSendNotices(ctx context.Context) ([]ListOwedThreadSendNoticesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOwedThreadSendNotices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOwedThreadSendNoticesRow{}
+	for rows.Next() {
+		var i ListOwedThreadSendNoticesRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Key,
+			&i.Origin,
+			&i.Proc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReadAnswers = `-- name: ListReadAnswers :many
 SELECT key, tag FROM thread_sends WHERE thread_id = ?1 AND key >= 'answer:' AND key < 'answer;' ORDER BY seq DESC LIMIT ?2
 `
@@ -318,6 +398,23 @@ func (q *Queries) ListThreadsWithOpenSends(ctx context.Context) ([]string, error
 	return items, nil
 }
 
+const mainFileAt = `-- name: MainFileAt :one
+SELECT file FROM entries WHERE thread_id = ?1 AND seq <= ?2 AND file NOT LIKE '%/%' ORDER BY seq DESC LIMIT 1
+`
+
+type MainFileAtParams struct {
+	ThreadID string `json:"threadId"`
+	Seq      int64  `json:"seq"`
+}
+
+// The main session file a thread was writing at an entry position.
+func (q *Queries) MainFileAt(ctx context.Context, arg MainFileAtParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, mainFileAt, arg.ThreadID, arg.Seq)
+	var file string
+	err := row.Scan(&file)
+	return file, err
+}
+
 const markThreadSendStopped = `-- name: MarkThreadSendStopped :exec
 UPDATE thread_sends SET stopped = 1 WHERE thread_id = ?1 AND key = ?2 AND frame IS NOT NULL
 `
@@ -378,6 +475,22 @@ func (q *Queries) OrbPausedByOwnerSince(ctx context.Context, arg OrbPausedByOwne
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const oweThreadSendNotice = `-- name: OweThreadSendNotice :exec
+UPDATE thread_sends SET resumes = -2, proc = ?1 WHERE thread_id = ?2 AND key = ?3 AND frame IS NULL
+`
+
+type OweThreadSendNoticeParams struct {
+	CopyID   string `json:"copyId"`
+	ThreadID string `json:"threadId"`
+	Key      string `json:"key"`
+}
+
+// A settled row whose owner has not been notified yet: resumes = -2, proc = the copy left above the message box (” = none).
+func (q *Queries) OweThreadSendNotice(ctx context.Context, arg OweThreadSendNoticeParams) error {
+	_, err := q.db.ExecContext(ctx, oweThreadSendNotice, arg.CopyID, arg.ThreadID, arg.Key)
+	return err
 }
 
 const pruneThreadSends = `-- name: PruneThreadSends :exec

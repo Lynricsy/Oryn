@@ -47,7 +47,7 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 				if err != nil {
 					s.forgetScopeNotice(ctx, r.ThreadID, r.ReportTo)
 				}
-				s.reportAcked(ctx, r, err)
+				s.reportAcked(ctx, r, "", err)
 			}()
 		}
 	}
@@ -57,7 +57,7 @@ func (s *Service) reportOutOfScope(ctx context.Context, r db.ThreadReport, final
 	case err != nil:
 		slog.Warn("coord: 投递范围通知失败", "thread", r.ThreadID, "reportTo", r.ReportTo, "err", err)
 		if final {
-			s.deferReport(ctx, r, err)
+			s.deferReport(ctx, r, "", err)
 		}
 	case !sent && final:
 		s.consume(ctx, r.ThreadID, r.Gen)
