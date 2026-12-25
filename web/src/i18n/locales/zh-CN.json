@@ -171,7 +171,12 @@
 		"providersOverview": "Provider 总览"
 	},
 	"toasts": {
-		"region": "操作提示"
+		"region": "操作提示",
+		"downloadPreparing": "正在准备下载 {{name}}…",
+		"downloadPreparingUnnamed": "正在准备下载…",
+		"downloading": "正在下载 {{name}}…",
+		"downloaded": "已下载 {{name}}",
+		"downloadFailed": "{{name}} 下载失败"
 	},
 	"connection": {
 		"idle": "未连接",
