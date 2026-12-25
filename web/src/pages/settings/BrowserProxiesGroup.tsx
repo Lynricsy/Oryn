@@ -15,6 +15,7 @@ import {
 	useDeleteBrowserProxy,
 	useTestBrowserProxy,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -23,6 +24,7 @@ import {
 	Menu,
 	Spinner,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -267,8 +269,8 @@ export default function BrowserProxiesGroup(): ReactNode {
 				</Button>
 			}
 		>
-			{proxies.isPending && <Spinner />}
-			<ErrorText error={proxies.error} />
+			{proxies.isPending && <Skeleton count={2} />}
+			<LoadError query={proxies} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((p) => (
@@ -281,14 +283,11 @@ export default function BrowserProxiesGroup(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			{proxies.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.proxy.emptyTitle")}</EmptyPanel>
+			)}
 			{proxies.isSuccess && (
 				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.proxy.emptyTitle")}
-							{" · "}
-						</span>
-					)}
 					{t("browserProfiles.proxy.hint")}
 				</p>
 			)}

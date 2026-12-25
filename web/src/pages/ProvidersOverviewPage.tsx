@@ -26,11 +26,10 @@ import { Icon, type IconName } from "../components/ui/icons";
 import {
 	Button,
 	EmptyState,
-	ErrorText,
 	IconButton,
-	Spinner,
 	TextInput,
 } from "../components/ui/primitives";
+import { LoadError, Skeleton } from "../components/ui/QueryState";
 import {
 	cpuShare,
 	formatBytes,
@@ -73,9 +72,10 @@ function SummaryKpiCard({
 			className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border bg-panel px-3.5 py-3"
 		>
 			<div className="flex items-center justify-between gap-2">
-				<span className="inline-flex min-w-0 items-center gap-1.5 truncate text-faint text-xs">
+				<span className="inline-flex min-w-0 items-center gap-1.5 text-faint text-xs">
 					<Icon name={icon} size={13} className="shrink-0" />
-					<span className="truncate">{label}</span>
+					{/* 手机一行两张：窄了就折行，不截断 */}
+					<span className="min-w-0 sm:truncate">{label}</span>
 				</span>
 				{badgeText && (
 					<span className="shrink-0 font-mono text-muted text-xs tabular-nums">
@@ -90,7 +90,7 @@ function SummaryKpiCard({
 			{volumeBar && <VolumeUsageBar {...volumeBar} />}
 			{extra}
 			{sub && (
-				<div className="truncate text-faint text-xs tabular-nums">{sub}</div>
+				<div className="text-faint text-xs tabular-nums sm:truncate">{sub}</div>
 			)}
 		</div>
 	);
@@ -193,7 +193,7 @@ export function ProvidersOverviewPage(): ReactNode {
 	const activeJobs = (summary?.jobs.queued ?? 0) + (summary?.jobs.claimed ?? 0);
 	const kpiCols =
 		bp === "compact"
-			? "grid-cols-1 sm:grid-cols-2"
+			? "grid-cols-2"
 			: bp === "medium"
 				? "grid-cols-2 lg:grid-cols-3"
 				: "grid-cols-3";
@@ -257,7 +257,6 @@ export function ProvidersOverviewPage(): ReactNode {
 				<IconButton
 					icon="refresh"
 					box="sm"
-					size={14}
 					busy={overview.isFetching}
 					label={t("providers.overview.refresh")}
 					onClick={() => void overview.refetch()}
@@ -266,7 +265,6 @@ export function ProvidersOverviewPage(): ReactNode {
 					<IconButton
 						icon="settings"
 						box="sm"
-						size={14}
 						label={t("providers.overview.manage")}
 						onClick={() => navigate("/settings/compute")}
 					/>
@@ -287,12 +285,17 @@ export function ProvidersOverviewPage(): ReactNode {
 				className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3 pb-safe sm:p-5"
 			>
 				<div className="mx-auto flex max-w-7xl min-w-0 flex-col gap-4">
-					{overview.isPending ? (
-						<div className="flex justify-center pt-[14vh] text-muted">
-							<Spinner size={20} />
-						</div>
-					) : overview.isError ? (
-						<ErrorText error={overview.error} />
+					<LoadError query={overview} />
+					{!data ? (
+						overview.isPending && (
+							<>
+								<Skeleton
+									variant="block"
+									height={bp === "expanded" ? 220 : 420}
+								/>
+								<Skeleton count={3} />
+							</>
+						)
 					) : !summary || providers.length === 0 ? (
 						<EmptyState icon="gauge" title={t("providers.overview.emptyTitle")}>
 							<p className="max-w-md text-muted text-sm">
@@ -559,9 +562,10 @@ export function ProvidersOverviewPage(): ReactNode {
 
 							{/* 节点详情卡片列表 */}
 							{filteredProviders.length === 0 ? (
-								<div className="rounded-lg border border-border bg-panel px-4 py-8 text-center text-faint text-sm">
-									{t("providers.overview.noMatch")}
-								</div>
+								<EmptyState
+									icon="search"
+									title={t("providers.overview.noMatch")}
+								/>
 							) : (
 								<div className="flex flex-col gap-3">
 									{filteredProviders.map((item, idx) => (

@@ -25,7 +25,9 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError, Skeleton } from "../ui/QueryState";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
+import { EmptyPanel } from "./agent-config-ui";
 
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -90,7 +92,8 @@ export default function SelectionActionsSettings(): ReactNode {
 	const remove = async (action: SelectionAction) => {
 		if (
 			!(await confirmAction({
-				title: t("selectionActions.deleteConfirm"),
+				title: t("selectionActions.deleteConfirm", { name: action.name }),
+				body: t("selectionActions.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
 			}))
@@ -131,15 +134,11 @@ export default function SelectionActionsSettings(): ReactNode {
 				</>
 			}
 		>
-			{q.data && <ErrorText error={q.error} />}
-			{q.isLoadingError ? (
-				<ErrorText error={q.error} />
-			) : !q.data ? (
-				<Spinner />
-			) : actions.length === 0 ? (
-				<p className="px-1.5 text-faint text-sm">
-					{t("selectionActions.empty")}
-				</p>
+			<LoadError query={q} />
+			{q.isPending ? (
+				<Skeleton />
+			) : !q.data ? null : actions.length === 0 ? (
+				<EmptyPanel>{t("selectionActions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{actions.map((a, i) => (

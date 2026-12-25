@@ -232,7 +232,7 @@ describe("SecretsTab", () => {
 		await screen.findAllByTestId("project-secret-row");
 		fireEvent.click(screen.getByRole("button", { name: "删除 NODE_ENV" }));
 		const req = await answerConfirm(true);
-		expect(req.title).toBe("删除 NODE_ENV？");
+		expect(req.title).toBe("删除项目密钥 NODE_ENV？");
 		expect(req.danger).toBe(true);
 		await waitFor(() =>
 			expect(calls).toContainEqual({

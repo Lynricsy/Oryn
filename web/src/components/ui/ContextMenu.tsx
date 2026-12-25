@@ -23,7 +23,7 @@ import {
 	contextMenuStore,
 	type OpenContextMenu,
 } from "../../lib/context-menu/store";
-import { pushModal } from "../../lib/modal";
+import { onToastClose, pushModal } from "../../lib/modal";
 import { useBreakpoint } from "../../lib/viewport";
 import { Icon } from "./icons";
 import {
@@ -281,7 +281,7 @@ function MenuBody({
 			e.target instanceof Node &&
 			[panelRef, subRef].some((r) => r.current?.contains(e.target as Node));
 		const onDown = (e: Event) => {
-			if (!inside(e)) closeContextMenu();
+			if (!inside(e) && !onToastClose(e.target)) closeContextMenu();
 		};
 		const onMove = (e: Event) => {
 			if (!inside(e)) closeContextMenu();

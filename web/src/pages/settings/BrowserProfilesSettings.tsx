@@ -12,8 +12,10 @@ import { ProfileAvatar } from "../../components/desktop/ProfileAvatar";
 import { ProfileCreateDialog } from "../../components/desktop/ProfileCreateDialog";
 import { ProfileManageDialog } from "../../components/desktop/ProfileManageDialog";
 import { holderTitle } from "../../components/desktop/profile-status";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge } from "../../components/ui/data";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { Button } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList, GroupRow } from "../../components/ui/workbench";
 import { formatBytes, formatRelative } from "../../lib/format";
 
@@ -133,6 +135,7 @@ export default function BrowserProfilesSettings(): ReactNode {
 	const managed = list.find((p) => p.id === managing);
 	return (
 		<Group
+			id="browser-profiles"
 			title={t("browserProfiles.title")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>
@@ -140,8 +143,8 @@ export default function BrowserProfilesSettings(): ReactNode {
 				</Button>
 			}
 		>
-			{profiles.isPending && <Spinner />}
-			<ErrorText error={profiles.error} />
+			{profiles.isPending && <Skeleton count={2} />}
+			<LoadError query={profiles} />
 			{list.length > 0 && (
 				<GroupList>
 					{list.map((p) => (
@@ -153,14 +156,11 @@ export default function BrowserProfilesSettings(): ReactNode {
 					))}
 				</GroupList>
 			)}
+			{profiles.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("browserProfiles.emptyTitle")}</EmptyPanel>
+			)}
 			{profiles.isSuccess && (
 				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("browserProfiles.emptyTitle")}
-							{" · "}
-						</span>
-					)}
 					{t("browserProfiles.emptyHint")}
 				</p>
 			)}

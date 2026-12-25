@@ -69,6 +69,7 @@ import {
 	type MenuItem,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError } from "../components/ui/QueryState";
 import { ARTIFACT_KINDS, kindIcon, kindLabelKey } from "../lib/artifacts/kinds";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { isImeKeyEvent } from "../lib/ime";
@@ -169,17 +170,24 @@ const GRID_CLASS =
 
 /** 骨架卡：与 tile 同形的占位（加载中）。 */
 function SkeletonGrid(): ReactNode {
+	const { t } = useTranslation();
 	return (
-		<div role="status" data-testid="artifacts-loading" className={GRID_CLASS}>
+		<div
+			role="status"
+			data-testid="artifacts-loading"
+			className={`skeleton-in ${GRID_CLASS}`}
+		>
+			<span className="sr-only">{t("loadState.loading")}</span>
 			{[0, 1, 2].map((i) => (
 				<div
 					key={i}
-					className="flex animate-pulse flex-col overflow-hidden rounded-xl border border-border bg-panel"
+					aria-hidden
+					className="flex flex-col overflow-hidden rounded-xl border border-border bg-panel"
 				>
-					<span className="aspect-[2/1] w-full bg-inset" />
+					<span className="skeleton aspect-[2/1] w-full" />
 					<span className="flex flex-col gap-1.5 px-4 pt-3 pb-3.5">
-						<span className="h-3.5 w-3/4 rounded bg-inset" />
-						<span className="h-3 w-1/3 rounded bg-inset" />
+						<span className="skeleton h-3.5 w-3/4 rounded" />
+						<span className="skeleton h-3 w-1/3 rounded" />
 					</span>
 				</div>
 			))}
@@ -552,7 +560,6 @@ function OverviewScreen(): ReactNode {
 	const groups =
 		view.layout === "project-thread" ? groupArtifacts(shown) : undefined;
 	const flat = groups ? flattenGroups(groups) : shown;
-	const deletedCount = trashList.data?.length ?? 0;
 	const filterCount = view.projects.length + view.origins.length;
 	// 筛选里列出的项目：已有项目 + 列表里出现过的（项目已删除也能筛）+ 已选中的
 	const projectIds = [
@@ -641,18 +648,7 @@ function OverviewScreen(): ReactNode {
 	);
 
 	let content: ReactNode;
-	if (list.isPending) content = <SkeletonGrid />;
-	else if (list.isError)
-		content = (
-			<EmptyState icon="alert" title={t("artifacts.page.failed")}>
-				<div className="flex flex-col items-center gap-3">
-					<span className="break-words">{describeError(list.error, t)}</span>
-					<Button size="sm" icon="refresh" onClick={() => void list.refetch()}>
-						{t("artifacts.viewer.retry")}
-					</Button>
-				</div>
-			</EmptyState>
-		);
+	if (!list.data) content = list.isPending ? <SkeletonGrid /> : null;
 	else if (all.length === 0)
 		content = (
 			<div
@@ -934,6 +930,7 @@ function OverviewScreen(): ReactNode {
 							/>
 						)}
 					</div>
+					<LoadError query={list} />
 					{content}
 					<div className="flex justify-center pt-2">
 						<Link
@@ -942,7 +939,9 @@ function OverviewScreen(): ReactNode {
 							className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-muted text-xs hover:bg-hover hover:text-fg"
 						>
 							<Icon name="trash" size={13} />
-							{t("artifacts.page.trashLink", { n: deletedCount })}
+							{trashList.data
+								? t("artifacts.page.trashLink", { n: trashList.data.length })
+								: t("artifacts.page.trash")}
 						</Link>
 					</div>
 				</div>
@@ -996,18 +995,7 @@ function TrashScreen(): ReactNode {
 	);
 
 	let content: ReactNode;
-	if (list.isPending) content = <SkeletonGrid />;
-	else if (list.isError)
-		content = (
-			<EmptyState icon="alert" title={t("artifacts.page.failed")}>
-				<div className="flex flex-col items-center gap-3">
-					<span className="break-words">{describeError(list.error, t)}</span>
-					<Button size="sm" icon="refresh" onClick={() => void list.refetch()}>
-						{t("artifacts.viewer.retry")}
-					</Button>
-				</div>
-			</EmptyState>
-		);
+	if (!list.data) content = list.isPending ? <SkeletonGrid /> : null;
 	else if (items.length === 0)
 		content = (
 			<EmptyState icon="trash" title={t("artifacts.page.trashEmpty")} />
@@ -1029,7 +1017,7 @@ function TrashScreen(): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						icon="restart"
+						icon="undo"
 						tabIndex={-1}
 						data-testid="trash-restore"
 						busy={undelete.isPending && undelete.variables === a.id}
@@ -1062,6 +1050,7 @@ function TrashScreen(): ReactNode {
 					<Callout tone="neutral">
 						{t("artifacts.page.trashHint", { days: KEEP_DELETED_DAYS })}
 					</Callout>
+					<LoadError query={list} />
 					{content}
 				</div>
 			</div>

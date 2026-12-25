@@ -25,12 +25,8 @@ import {
 	GroupNote,
 } from "../../../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../../../components/ui/data";
-import {
-	Button,
-	Dialog,
-	Select,
-	Spinner,
-} from "../../../../components/ui/primitives";
+import { Button, Dialog, Select } from "../../../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../../../components/ui/QueryState";
 import {
 	Group,
 	GroupList,
@@ -56,7 +52,7 @@ export function OwnerSourcesCard(): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.owner.sources.title")}>
+		<Group id="owner-sources" title={t("memoryPage.owner.sources.title")}>
 			{result && (
 				<Callout tone={result.pending > 0 ? "warn" : "ok"} role="status">
 					{t("memoryPage.owner.sources.forgotten", { n: result.deleted })}
@@ -65,11 +61,10 @@ export function OwnerSourcesCard(): ReactNode {
 				</Callout>
 			)}
 			<MemoryError step="ownerForgetSource" error={forget.error} />
+			<MemoryError step="ownerLoadSources" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadSources" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={4} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>
 					{offset === 0
 						? t("memoryPage.owner.sources.empty")
@@ -228,12 +223,11 @@ export function OwnerExclusionsCard(): ReactNode {
 		(p) => !p.archivedAt && !excluded.has(p.id),
 	);
 	return (
-		<Group title={t("memoryPage.owner.exclusions.title")}>
+		<Group id="owner-exclusions" title={t("memoryPage.owner.exclusions.title")}>
+			<MemoryError step="ownerLoadExclusions" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="ownerLoadExclusions" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={1} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.owner.exclusions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
@@ -274,6 +268,7 @@ export function OwnerExclusionsCard(): ReactNode {
 					{t("memoryPage.owner.exclusions.excludeProject")}
 				</Button>
 			</form>
+			<LoadError query={projects} />
 			<MemoryError step="ownerSaveExclusion" error={put.error} />
 			<GroupNote>{t("memoryPage.owner.exclusions.hint")}</GroupNote>
 		</Group>
@@ -288,11 +283,15 @@ function ExclusionRow({
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
 	const kind = e.forgotten ? "forgotten" : e.kind;
+	const name =
+		e.kind === "thread" && e.name !== undefined
+			? parseTitleCard(e.name).text || t("thread.untitled")
+			: (e.name ?? e.targetId);
 	const remove = async (): Promise<void> => {
 		const ok =
 			!e.forgotten ||
 			(await confirmAction({
-				title: t("memoryPage.owner.exclusions.restoreTitle"),
+				title: t("memoryPage.owner.exclusions.restoreTitle", { name }),
 				body: t("memoryPage.owner.exclusions.restoreBody"),
 				action: t("memoryPage.owner.exclusions.remove"),
 			}));
@@ -303,10 +302,6 @@ function ExclusionRow({
 				forgotten: e.forgotten,
 			});
 	};
-	const name =
-		e.kind === "thread" && e.name
-			? parseTitleCard(e.name).text || t("thread.untitled")
-			: (e.name ?? e.targetId);
 	return (
 		<GroupRow
 			title={

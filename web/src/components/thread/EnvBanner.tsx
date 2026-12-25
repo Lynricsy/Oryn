@@ -61,6 +61,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { KeptCodeNote } from "./KeptCode";
 import { useKeptOrbs } from "./kept-orbs";
@@ -266,7 +267,6 @@ function BannerShell({
 			{onDismiss && (
 				<IconButton
 					icon="close"
-					size={14}
 					box="sm"
 					className="-mt-1 -mr-1.5"
 					label={t("common.dismiss")}
@@ -794,9 +794,9 @@ export function SetupLogDialog({
 				</div>
 			)}
 			{log.isPending ? (
-				<Spinner />
+				<Skeleton variant="text" count={8} />
 			) : log.error ? (
-				<ErrorText error={log.error} />
+				<LoadError query={log} />
 			) : log.data ? (
 				<pre
 					ref={pre}
@@ -806,7 +806,7 @@ export function SetupLogDialog({
 					{log.data}
 				</pre>
 			) : (
-				<p className="text-faint text-sm">{t("env.logEmpty")}</p>
+				<EmptyLine>{t("env.logEmpty")}</EmptyLine>
 			)}
 		</Dialog>
 	);
@@ -822,8 +822,7 @@ function EnvRuns({
 }): ReactNode {
 	const { t } = useTranslation();
 	const present = runs.filter((r): r is SetupRun => Boolean(r));
-	if (present.length === 0)
-		return <p className="text-faint text-xs">{t("env.none")}</p>;
+	if (present.length === 0) return <EmptyLine>{t("env.none")}</EmptyLine>;
 	return (
 		<ul className="flex flex-col">
 			{present.map((run) => {
@@ -949,8 +948,12 @@ export function EnvRow({ orb }: { orb: Orb }): ReactNode {
 	const { t } = useTranslation();
 	const { expanded, onToggle } = useExpandedKey("env:expanded");
 	const runs = [orb.lastSetup, orb.lastResume];
+	// 没配过脚本的那次什么也没做，不写「setup 3ms」让人以为自己配过
 	const tags = runs
-		.filter((r): r is SetupRun => Boolean(r))
+		.filter(
+			(r): r is SetupRun =>
+				r !== undefined && (!r.ok || r.hasRepoScript || r.hasProjectScript),
+		)
 		.map((run) => ({ key: run.id, node: <RunTag run={run} /> }));
 	return (
 		<InfoRow

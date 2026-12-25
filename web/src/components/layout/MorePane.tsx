@@ -18,7 +18,13 @@ import { useSidebarShown } from "../../state/ui";
 import { StatusDot } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { MORE_ENTRIES, type MoreEntry } from "./more-entries";
-import { closeOnCompact, LIST_LINK, LIST_ROW, PANE_SCROLL } from "./pane-parts";
+import {
+	closeOnCompact,
+	LIST_LINK,
+	LIST_ROW,
+	PANE_SCROLL,
+	revealCurrentRow,
+} from "./pane-parts";
 
 const MODE_ICON = {
 	system: "monitor",
@@ -60,17 +66,7 @@ export const MorePane = memo(function MorePane({
 	useEffect(() => setListAt((at) => (at === pathname ? at : null)), [pathname]);
 	useEffect(() => {
 		if (!active) return;
-		const box = scrollRef.current;
-		const row = box?.querySelector("[aria-current=page]");
-		if (!box || !row || !pathname) return;
-		// 只滚本分区的滚动区（scrollIntoView 会带动外壳）；底部让出 scroll-padding（悬浮底栏的高度）
-		const b = box.getBoundingClientRect();
-		const r = row.getBoundingClientRect();
-		const s = getComputedStyle(box);
-		const top = b.top + (Number.parseFloat(s.scrollPaddingTop) || 0);
-		const bottom = b.bottom - (Number.parseFloat(s.scrollPaddingBottom) || 0);
-		if (r.top < top) box.scrollTop -= top - r.top;
-		else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
+		if (pathname) revealCurrentRow(scrollRef.current);
 	}, [active, pathname]);
 	const connection = conn !== "open" && (
 		<div

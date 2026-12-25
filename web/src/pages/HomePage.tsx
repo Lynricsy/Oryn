@@ -183,7 +183,6 @@ import {
 import { runnerBaseName } from "../lib/runner-path";
 import { rememberSentTokens } from "../lib/sent-token-labels";
 import {
-	loopHasCondition,
 	parseSlash,
 	resolveSlash,
 	type SlashContext,
@@ -971,11 +970,6 @@ export function HomePage(): ReactNode {
 				setError(t("newThread.textOnlyStart", { name: started.mode }));
 				return false;
 			}
-			// Core 的 RPC 循环不执行 --while / --until：带条件的循环会一直跑，拦下
-			if (started?.mode === "loop" && loopHasCondition(text)) {
-				setError(t("slash.unavailable.loopCondition", { name: "loop" }));
-				return false;
-			}
 			if (att.uploading) {
 				setError(t("attachments.waitUpload"));
 				return false;
@@ -1315,6 +1309,8 @@ export function HomePage(): ReactNode {
 				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : "max-h-[40vh]"} ${inputPad} outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 				onChange={(e) => {
 					const next = e.target.value;
+					// 红字说的是改之前的内容，改了就不再成立
+					setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(next, (e.nativeEvent as InputEvent).isComposing);
 					// 开始输入首字符时预取目标对话页分块，提交创建线程时零分块等待
@@ -1894,6 +1890,11 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
+					{boxPick && !assistantTarget && (
+						<p className="mt-2 text-center text-muted text-sm">
+							{t("newThread.boxLive")}
+						</p>
+					)}
 					{dropped.length > 0 && (
 						<p
 							role="status"

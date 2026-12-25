@@ -91,12 +91,13 @@ import {
 	ErrorText,
 	Field,
 	Select,
-	Spinner,
 	TextArea,
 	TextInput,
 	Toggle,
 	tabClass,
 } from "../ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { useScheduleTitle } from "./ScheduleRow";
 import { ScheduleWebhookSection, WebhookPayload } from "./ScheduleWebhook";
 
 export type ScheduleTarget =
@@ -480,16 +481,19 @@ function GateHostField({
 	);
 	if (list.length === 0)
 		return (
-			<Field
-				label={t("schedule.gate.host")}
-				hint={t("schedule.gate.hostManual")}
-			>
-				<TextInput
-					className="font-mono"
-					value={value}
-					onChange={(e) => onChange(e.target.value)}
-				/>
-			</Field>
+			<div className="flex flex-col gap-2">
+				<Field
+					label={t("schedule.gate.host")}
+					hint={t("schedule.gate.hostManual")}
+				>
+					<TextInput
+						className="font-mono"
+						value={value}
+						onChange={(e) => onChange(e.target.value)}
+					/>
+				</Field>
+				<LoadError query={hosts} />
+			</div>
 		);
 	return (
 		<Field label={t("schedule.gate.host")}>
@@ -567,9 +571,7 @@ export function ScheduleDialog({
 				title={t("schedule.title")}
 				unsaved={false}
 			>
-				<div className="flex justify-center py-6 text-muted">
-					<Spinner />
-				</div>
+				<Skeleton variant="block" height={360} />
 			</Dialog>
 		);
 	if (q?.failed) {
@@ -644,6 +646,7 @@ function ScheduleForm({
 	/** 从这里删掉的那条：删除途中又改过时对话框留着，再保存就新建 */
 	const [deletedId, setDeletedId] = useState<string>();
 	const existing = [loaded, created].find((x) => x && x.id !== deletedId);
+	const title = useScheduleTitle(existing);
 	const [s, setS] = useState<FormState>(() => initialState(existing, target));
 	const settle = useSettle(s, onClose);
 	// 有没有改动：与打开（或重新载入）时的内容比
@@ -790,7 +793,7 @@ function ScheduleForm({
 	const remove = async (id: string) => {
 		if (
 			!(await confirmAction({
-				title: t("schedule.deleteConfirm"),
+				title: t("schedule.deleteConfirm", { name: title }),
 				body: t("schedule.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
@@ -1000,6 +1003,9 @@ function ScheduleForm({
 						</Field>
 					)}
 				</div>
+				{newThread && <LoadError query={projects} />}
+				{newThread && <LoadError query={providers} />}
+				{newThread && spaceId && <LoadError query={spaces} />}
 				<div
 					role="radiogroup"
 					onKeyDown={rovingKeys}
@@ -1120,11 +1126,11 @@ function ScheduleForm({
 							</span>
 						</div>
 						{preview === null ? (
-							<Spinner size={12} />
+							<Skeleton variant="text" count={5} />
 						) : "error" in preview ? (
 							<ErrorText error={preview.error} />
 						) : preview.next.length === 0 ? (
-							<span className="text-faint">{t("schedule.previewNone")}</span>
+							<EmptyLine>{t("schedule.previewNone")}</EmptyLine>
 						) : (
 							<ol className="flex flex-col gap-0.5 text-fg tabular-nums">
 								{preview.next.map((ms) => (
@@ -1353,13 +1359,14 @@ function ScheduleForm({
 						<h3 className="font-medium text-muted text-xs">
 							{t("schedule.runs")}
 						</h3>
+						<LoadError query={runs} />
 						{runs.isPending ? (
-							<Spinner size={12} />
-						) : (runs.data?.runs ?? []).length === 0 ? (
-							<p className="text-faint text-xs">{t("schedule.noRuns")}</p>
+							<Skeleton variant="rows" count={2} />
+						) : !runs.data ? null : runs.data.runs.length === 0 ? (
+							<EmptyLine>{t("schedule.noRuns")}</EmptyLine>
 						) : (
 							<ul data-testid="schedule-runs" className="flex flex-col">
-								{(runs.data?.runs ?? []).slice(0, 20).map((r) => (
+								{runs.data.runs.slice(0, 20).map((r) => (
 									<RunRow key={r.id} run={r} newThread={newThread} />
 								))}
 							</ul>

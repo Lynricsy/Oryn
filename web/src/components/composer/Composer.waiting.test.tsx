@@ -10,8 +10,16 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "../../i18n";
-import { resetComposerDrafts } from "../../state/composer-drafts";
-import { getThreadStore, resetThreadStores } from "../../state/stores";
+import {
+	getComposerDraft,
+	patchComposerDraft,
+	resetComposerDrafts,
+} from "../../state/composer-drafts";
+import {
+	connectionStore,
+	getThreadStore,
+	resetThreadStores,
+} from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
 import { Composer } from "./Composer";
 
@@ -181,4 +189,32 @@ it("附件还在投递时线程算工作中，但没有回合在跑：停止仍�
 	expect(
 		screen.queryByRole("button", { name: i18n.t("composer.abort") }),
 	).toBeNull();
+});
+
+it("输入框下的红字：改了内容就去掉；没有连上的那条在连接恢复后去掉，别的错误留着", async () => {
+	mount();
+	const fail = (error: unknown) => act(() => patchComposerDraft(A, { error }));
+	const reconnect = () =>
+		act(() => {
+			connectionStore.setState({ status: "reconnecting" });
+			connectionStore.setState({ status: "open" });
+		});
+	fail(new Error("附件太多"));
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "改" } });
+	expect(getComposerDraft(A).error).toBeNull();
+
+	fail(new TypeError("Failed to fetch"));
+	expect(screen.getByRole("alert")).not.toHaveTextContent("Failed to fetch");
+	reconnect();
+	expect(getComposerDraft(A).error).toBeNull();
+
+	fail(new Error("附件太多"));
+	reconnect();
+	expect(getComposerDraft(A).error).not.toBeNull();
+
+	// 离开这条线程期间恢复的，回来时也去掉
+	cleanup();
+	patchComposerDraft(A, { error: new TypeError("Failed to fetch") });
+	mount();
+	expect(getComposerDraft(A).error).toBeNull();
 });

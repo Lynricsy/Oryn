@@ -1,9 +1,10 @@
 /** 通用界面元件：按钮、快捷键胶囊、对话框、菜单、表单控件（含复选框/单选）、迷你曲线、状态图标、标签页样式。 */
 
-import type { TFunction } from "i18next";
+import i18n, { type TFunction } from "i18next";
 import {
 	type ButtonHTMLAttributes,
 	type ComponentProps,
+	Fragment,
 	type InputHTMLAttributes,
 	memo,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -20,6 +21,7 @@ import {
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Schemas, type ThreadState } from "../../api/client";
+import { diagnoseFailure, type Failure } from "../../lib/action-error";
 import { confirmDiscard } from "../../lib/dialog-draft";
 import { isImeKeyEvent } from "../../lib/ime";
 import { holdsLongEdit } from "../../lib/leave-page";
@@ -28,6 +30,7 @@ import {
 	isTopModal,
 	modalHosts,
 	OVER_MODAL,
+	onToastClose,
 	overlayRoot,
 	pushModal,
 	trapTab,
@@ -272,12 +275,14 @@ export function Button({
 }
 
 const BOX = { xs: "h-6 w-6", sm: "h-7 w-7", md: "h-8 w-8" } as const;
+/** 图标随外框定大小，同一种按钮处处一样大 */
+const GLYPH = { xs: 14, sm: 15, md: 16 } as const;
 
 export interface IconButtonProps extends ActionProps {
 	icon: IconName;
 	label: string;
 	active?: boolean;
-	/** 图标尺寸（px） */
+	/** 图标尺寸（px）；缺省随外框走，一般不用给 */
 	size?: number;
 	/** 按钮外框：md=32px（默认）、sm=28px、xs=24px。className 里的 h-/w- 不能覆盖它，需改尺寸时用这个 */
 	box?: "xs" | "sm" | "md";
@@ -287,8 +292,8 @@ export function IconButton({
 	icon,
 	label,
 	active,
-	size = 16,
 	box = "md",
+	size = GLYPH[box],
 	className = "",
 	...rest
 }: IconButtonProps) {
@@ -343,6 +348,7 @@ export function Dialog({
 	size,
 	wrapTitle,
 	header,
+	actions,
 	divided,
 	bodyTestId,
 	unsaved,
@@ -359,6 +365,8 @@ export function Dialog({
 	wrapTitle?: boolean;
 	/** 自定义页头内容（替代默认的单行标题；`title` 仍作为对话框的读屏名，传字符串）。内容里应自带标题元素。 */
 	header?: ReactNode;
+	/** 标题行右侧、关闭钮之前的操作 */
+	actions?: ReactNode;
 	/** 页头与页脚各加一道发丝线，和滚动的正文分开（正文长、页脚是一组操作时用） */
 	divided?: boolean;
 	/** 正文滚动体的 `data-testid`（截图的溢出断言量的是真正的滚动体） */
@@ -417,7 +425,8 @@ export function Dialog({
 			const first =
 				(bodyRef.current && focusablesIn(bodyRef.current)[0]) ??
 				focusablesIn(panel)[0];
-			(first ?? panel).focus();
+			// 第一个可聚焦元素可能在长正文下方，不跟着滚过去
+			(first ?? panel).focus({ preventScroll: true });
 		}
 		const onKey = (e: KeyboardEvent) => {
 			if (!isTopModal(host)) return;
@@ -477,10 +486,10 @@ export function Dialog({
 							{title}
 						</h2>
 					)}
+					{actions}
 					{onClose && (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="-mt-0.5 rounded-full! bg-inset"
@@ -527,6 +536,8 @@ export interface MenuItem {
 	title?: string;
 	/** 有 `children` 时：展开子菜单后排在最上面的一块说明（不可点，如消息来源的投递状态）。 */
 	note?: ReactNode;
+	/** 与上一项之间画一条分隔线（顶层分组） */
+	divider?: boolean;
 	/** 子菜单里的分组标题：连续同名的项归为一组，组前显示这行小标题（读屏读作组名）。 */
 	section?: string;
 	/** iOS 原生页头菜单用的补充（lib/native-header.ts）：label 不是字符串时必须给 native.label */
@@ -644,7 +655,11 @@ export function Menu({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node))
+			if (
+				ref.current &&
+				!ref.current.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
 				setOpen(false);
 		};
 		// 捕获阶段拦下 Escape：只关菜单，不再传给外层（对话框在 window 冒泡阶段监听 Escape，否则会被一起关掉）
@@ -724,6 +739,8 @@ export function Menu({
 					align={align === "right" ? "end" : "start"}
 					className="w-max min-w-52 max-w-72"
 					bodyClassName="p-1"
+					// 有多高的地方就放多高：项目多的菜单不必在一小格里滚动
+					maxHeight={640}
 				>
 					{header && !sub && (
 						// 冒泡阶段收尾：头部按钮自己的 onClick（如打开对话框）先执行，再关菜单、把焦点还给触发钮
@@ -754,65 +771,74 @@ export function Menu({
 					{menuSections(list, (i) => i.section).map((seg) => (
 						<MenuSection key={seg.rows[0]?.row.key} label={seg.section}>
 							{seg.rows.map(({ row: item }) => (
-								<button
-									key={item.key}
-									type="button"
-									data-menu-key={item.key}
-									{...item.attrs}
-									{...(item.checked === undefined
-										? { role: "menuitem" }
-										: { role: "menuitemradio", "aria-checked": item.checked })}
-									disabled={item.disabled}
-									title={item.title}
-									className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
-									onClick={() => {
-										if (item.children) {
-											setSub(item.key);
-											return;
-										}
-										setOpen(false);
-										focusMenuTrigger(ref.current);
-										item.onSelect?.();
-									}}
-								>
-									{item.leading ? (
-										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-										<span
-											aria-hidden
-											className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
-										>
-											{item.leading}
+								<Fragment key={item.key}>
+									{item.divider && (
+										<hr className="mx-2 my-1 border-border/70 border-t" />
+									)}
+									<button
+										type="button"
+										data-menu-key={item.key}
+										{...item.attrs}
+										{...(item.checked === undefined
+											? { role: "menuitem" }
+											: {
+													role: "menuitemradio",
+													"aria-checked": item.checked,
+												})}
+										disabled={item.disabled}
+										title={item.title}
+										className={`focus-inset-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-hover disabled:opacity-40 pointer-coarse:min-h-11 ${item.danger ? "text-err" : "text-fg"} ${item.checked ? "font-medium" : ""}`}
+										onClick={() => {
+											if (item.children) {
+												setSub(item.key);
+												return;
+											}
+											setOpen(false);
+											focusMenuTrigger(ref.current);
+											item.onSelect?.();
+										}}
+									>
+										{item.leading ? (
+											// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+											<span
+												aria-hidden
+												className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+											>
+												{item.leading}
+											</span>
+										) : (
+											item.icon && (
+												<Icon
+													name={item.icon}
+													size={14}
+													className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+												/>
+											)
+										)}
+										<span className="min-w-0 flex-1 truncate">
+											{item.label}
 										</span>
-									) : (
-										item.icon && (
+										{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
+										{item.checked && (
 											<Icon
-												name={item.icon}
-												size={14}
-												className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+												name="check"
+												size={13}
+												weight="bold"
+												className="shrink-0 text-fg"
 											/>
-										)
-									)}
-									<span className="min-w-0 flex-1 truncate">{item.label}</span>
-									{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
-									{item.checked && (
-										<Icon
-											name="check"
-											size={13}
-											weight="bold"
-											className="shrink-0 text-fg"
-										/>
-									)}
-									{item.hint && (
-										<span className="text-faint text-xs">{item.hint}</span>
-									)}
-									{item.children && (
-										<Icon
-											name="chevronRight"
-											size={13}
-											className="text-faint"
-										/>
-									)}
-								</button>
+										)}
+										{item.hint && (
+											<span className="text-faint text-xs">{item.hint}</span>
+										)}
+										{item.children && (
+											<Icon
+												name="chevronRight"
+												size={13}
+												className="text-faint"
+											/>
+										)}
+									</button>
+								</Fragment>
 							))}
 						</MenuSection>
 					))}
@@ -919,7 +945,11 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+			if (
+				!wrapRef.current?.contains(e.target as Node) &&
+				!onToastClose(e.target)
+			)
+				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
 		return () => document.removeEventListener("mousedown", onDown);
@@ -1440,6 +1470,12 @@ const FRIENDLY_CODES = [
 	// 打过码的原图，主人还没恢复（T28）
 	"attachment_withheld",
 	"orb_unavailable",
+	"orb_not_ready",
+	"orbd_unreachable",
+	"no_orb",
+	"agent_unavailable",
+	"archived",
+	"space_not_found",
 	"disconnected",
 	"timeout",
 	"invalid_frame",
@@ -1535,6 +1571,8 @@ const FRIENDLY_CODES = [
 	"question_withdrawn",
 	"question_expired",
 	"question_closed",
+	// 旧 Core 不执行 /loop 的条件
+	"loop_condition_unsupported",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];
@@ -1556,10 +1594,10 @@ function friendlyCode(error: unknown): FriendlyCode | null {
 const MANAGED_RE = /^(.+?) is managed by Oryn\b/;
 
 /**
- * 错误的用户可读文案：已知错误码走 i18n（429 带上 Retry-After 秒数），其余用原始消息。
+ * 有专门文案的错误码在这里给出一句话；没有的返回 null。
  * managed_by_oryn 点名被拦的命令并保留服务端原文（同一错误码覆盖 /move、/session delete、switch_session 等，笼统一句说不清）。
  */
-export function describeError(error: unknown, t: TFunction): string {
+function friendlyText(error: unknown, t: TFunction): string | null {
 	const code = friendlyCode(error);
 	if (
 		code === "rate_limited" &&
@@ -1577,18 +1615,73 @@ export function describeError(error: unknown, t: TFunction): string {
 	}
 	if (code === "secrets_unreadable" && error instanceof Error)
 		return t("errors.secrets_unreadable", { reason: error.message });
-	if (code) return t(`errors.${code}`);
-	return error instanceof Error ? error.message : String(error);
+	return code ? t(`errors.${code}`) : null;
 }
 
+/**
+ * 把错误说成「出了什么事、能怎么办」的一句话，用界面当前的语言；原始报错另给 `detail`，由界面收在「详细信息」里。
+ * 依次取：有专门文案的错误码；归得出类的失败（断网、超时、服务器忙……）；本来就用界面语言写好的说明；都不是时说操作没有完成。
+ */
+export function explainError(
+	error: unknown,
+	t: TFunction,
+): { text: string; detail?: string } {
+	const friendly = friendlyText(error, t);
+	if (friendly) return { text: friendly };
+	const { failure, detail, readable } = diagnoseFailure(error, i18n.language);
+	if (readable) return { text: detail };
+	return { text: t(`errors.failure.${failure}`), detail: detail || undefined };
+}
+
+/** 归类后仍说不清具体原因的失败：没有「详细信息」可放时要带上原文。 */
+const VAGUE: ReadonlySet<Failure> = new Set([
+	"unknown",
+	"rejected",
+	"conflict",
+	"orbCreate",
+]);
+
+/**
+ * 错误的一句话文案，给提示条、句子里的「原因」等放不下「详细信息」的地方；说不清原因时把原始报错附在括号里，不丢掉。
+ * 能放一整行时用 `ErrorText`，读取失败用 `LoadError`。
+ */
+export function describeError(error: unknown, t: TFunction): string {
+	const { text, detail } = explainError(error, t);
+	return detail && VAGUE.has(diagnoseFailure(error, i18n.language).failure)
+		? t("errors.withDetail", { text, detail })
+		: text;
+}
+
+/** 收起的原始报错，点「详细信息」展开。 */
+export function ErrorDetail({ children }: { children: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<details className="mt-0.5 text-faint text-xs">
+			<summary className="w-fit cursor-pointer select-none hover:text-muted">
+				{t("actionError.detail")}
+			</summary>
+			<code className="mt-0.5 block max-h-40 overflow-y-auto whitespace-pre-wrap break-all font-mono">
+				{children}
+			</code>
+		</details>
+	);
+}
+
+/** 操作失败：原因与下一步，原始报错收在「详细信息」里。读取失败用 `LoadError`（带重试）。 */
 export function ErrorText({ error }: { error: unknown }) {
 	const { t } = useTranslation();
 	if (!error) return null;
-	const msg = describeError(error, t);
+	const { text, detail } = explainError(error, t);
 	return (
-		<p role="alert" className="flex items-start gap-1.5 text-err text-sm">
+		<div
+			role="alert"
+			className="flex min-w-0 items-start gap-1.5 text-err text-sm"
+		>
 			<Icon name="alert" size={13} className="mt-[3px] shrink-0" />
-			<span>{msg}</span>
-		</p>
+			<div className="min-w-0 flex-1">
+				<p className="break-words">{text}</p>
+				{detail && <ErrorDetail>{detail}</ErrorDetail>}
+			</div>
+		</div>
 	);
 }

@@ -22,7 +22,10 @@ import {
 	useRefreshAntigravityQuota,
 	useSignOutAntigravity,
 } from "../../api/antigravity-queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Callout, Meter, type Tone } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import {
@@ -36,6 +39,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -647,11 +651,7 @@ function ModelsGroup({ status }: { status: AntigravityStatus }): ReactNode {
 			}
 		>
 			{status.models.length === 0 ? (
-				<GroupPanel>
-					<p className="text-[13px] text-muted">
-						{t("antigravity.models.empty")}
-					</p>
-				</GroupPanel>
+				<EmptyPanel>{t("antigravity.models.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{status.models.map((m) => (
@@ -724,7 +724,7 @@ function RuleEditor({ saved }: { saved: AntigravityCloakRule[] }): ReactNode {
 			data-draft-kept=""
 		>
 			{draft.length === 0 && (
-				<p className="text-[13px] text-muted">{t("antigravity.rules.none")}</p>
+				<EmptyLine>{t("antigravity.rules.none")}</EmptyLine>
 			)}
 			{draft.map((r, i) => (
 				<div
@@ -968,22 +968,12 @@ export default function AntigravitySettings(): ReactNode {
 	const { t } = useTranslation();
 	const q = useAntigravity();
 	useConsumerSync(q.data);
-	if (q.isPending)
-		return (
-			<GroupPanel>
-				<Spinner />
-			</GroupPanel>
-		);
-	if (q.isLoadingError)
-		return (
-			<GroupPanel>
-				<ErrorText error={q.error} />
-			</GroupPanel>
-		);
+	if (q.isPending) return <Skeleton count={4} />;
+	if (q.isLoadingError) return <LoadError query={q} />;
 	const status = q.data;
 	return (
 		<div className="flex flex-col gap-6" data-testid="antigravity-settings">
-			<ErrorText error={q.error} />
+			<LoadError query={q} />
 			<AccountBanner status={status} />
 			<p className="px-1.5 text-[13px] text-muted leading-normal">
 				{t("antigravity.intro")}

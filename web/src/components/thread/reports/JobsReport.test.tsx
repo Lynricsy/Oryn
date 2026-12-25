@@ -194,7 +194,7 @@ describe("JobsReport", () => {
 		fireEvent.click(within(bash).getByRole("button", { name: "停止" }));
 		fireEvent.click(within(bash).getByRole("button", { name: "停止任务" }));
 		expect((await within(bash).findByRole("alert")).textContent).toBe(
-			"停止任务失败：Async background jobs are unavailable in this session.",
+			"停止任务失败：操作没有完成，请重试（原始信息：Async background jobs are unavailable in this session.）",
 		);
 	});
 

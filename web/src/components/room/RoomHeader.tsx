@@ -2,7 +2,7 @@
  * 房间页的页头（M46）：房间名（与话题）、白板入口、成员条、设置菜单。
  * - 白板入口：写过白板时带 `v{n}` 小标记，点开白板对话框（查看 / 编辑 / 历史，见 `RoomBoard`）。
  * - 成员条：圆形小头像，在忙的成员带中性的「思考中」点，停用（移出 / Bot 已归档）的灰显；点它打开「成员与设置」。
- * - 设置菜单：改名与话题、调整成员（归档的房间不能改成员）、归档 / 取消归档（确认走 `confirmAction`）。
+ * - 设置菜单：改名与话题、调整成员（归档的房间不能改成员）、归档 / 取消归档（直接做，归档后可撤销）。
  * - 手机（compact）：同线程页的三件玻璃（`CompactHeader`），成员与话题在标题胶囊第二行，设置在标题菜单里；右边胶囊两枚钮是
  *   白板与「成员与设置」底部抽屉（`Dialog` 在窄屏即底部抽屉）。
  */
@@ -14,8 +14,8 @@ import {
 	type RoomMember,
 	useSetRoomArchived,
 } from "../../api/room-queries";
-import { confirmAction } from "../../lib/confirm";
 import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
+import { showToast } from "../../state/toasts";
 import { CompactHeader } from "../thread/CompactHeader";
 import { CoordinatorHeader } from "../thread/CoordinatorHeader";
 import { Badge } from "../ui/data";
@@ -64,21 +64,27 @@ export function RoomHeader({
 	}, [intentKey]);
 	const archive = useSetRoomArchived(room.id);
 	const archived = room.archivedAt !== undefined;
+	// 归档随时能恢复：直接做，给一个撤销；取消归档就是恢复本身
 	const toggleArchive = async () => {
-		const ok = await confirmAction(
-			archived
-				? {
-						title: t("rooms.unarchiveConfirm", { name: room.name }),
-						body: t("rooms.unarchiveConfirmBody"),
-						action: t("rooms.unarchive"),
-					}
-				: {
-						title: t("rooms.archiveConfirm", { name: room.name }),
-						body: t("rooms.archiveConfirmBody"),
-						action: t("rooms.archive"),
-					},
-		);
-		if (ok) archive.mutate(!archived);
+		try {
+			await archive.mutateAsync(!archived);
+		} catch {
+			return; // 失败显示在页头下方
+		}
+		if (archived) return;
+		showToast({
+			text: t("rooms.archivedToast", { name: room.name }),
+			action: {
+				label: t("rooms.undo"),
+				// 点撤销时可能已经离开这个房间，失败要自己说
+				run: () =>
+					void archive
+						.mutateAsync(false)
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
+		});
 	};
 	const editItems: MenuItem[] = [
 		{

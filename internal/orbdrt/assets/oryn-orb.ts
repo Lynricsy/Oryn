@@ -2912,6 +2912,22 @@ interface ServiceStatus {
 	error?: string;
 }
 
+// 提问没有得到回答（主人点了「不回答」，或等到超时）：Core 只会说「超时，已提交表单当前的值」，容易被当成主人选了预选项。
+// 改写成主人没有选、接着往下做；预选的值照样列出。网页的「不回答」就是按超时回的（见 state/ask-send.ts 的 declineAsk）。
+function registerAskDeclined(pi: ExtensionAPI) {
+	pi.on("tool_result", (event) => {
+		if (event.toolName !== "ask" || event.isError || !isObject(event.details) || event.details.timedOut !== true) return;
+		const answers = Array.isArray(event.details.answers) ? event.details.answers.filter(isObject) : [];
+		const preset = answers.filter((a) => typeof a.answer === "string" && a.answer !== "");
+		const lines = [
+			"The user closed this question without answering it; nothing was chosen. Do not ask it again and do not stop: decide yourself, say what you decided, and continue the task.",
+		];
+		if (preset.length > 0)
+			lines.push("Preselected in the form (not confirmed by the user):", ...preset.map((a) => `- ${a.question}: ${a.answer}`));
+		return { content: [{ type: "text", text: lines.join("\n") }] };
+	});
+}
+
 // 读 ~/.oryn 下的状态文件。家目录优先取 HOME（orbd 启动 omp 时总会设置；Bun 的 homedir() 不随运行时改写的 HOME 变化，
 // 测试据此指向临时目录）。
 function readOryn<T>(name: string): T | undefined {
@@ -3739,6 +3755,7 @@ export default function orynOrbExtension(pi: ExtensionAPI) {
 	registerTurnSnapshots(pi);
 	registerStopTurn(pi);
 	registerShellPseudo(pi);
+	registerAskDeclined(pi);
 	const artifacts = registerArtifacts(pi);
 	// 可引用的控制面对象（M51）：orb 与 Runner 都注册
 	registerRefs(pi);

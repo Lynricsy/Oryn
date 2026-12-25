@@ -861,6 +861,17 @@ describe("系统分享选了「新线程」：经 seedHome 预填新建线程框
 		expect(uiStore.getState().homeSeed).toBeNull();
 	});
 
+	it("执行位置是线上的 box 时写明改动马上生效", async () => {
+		uiStore.getState().seedHome({
+			text: "",
+			executor: { kind: "box", boxId: "box_1" },
+		});
+		renderHome();
+		expect(
+			await screen.findByText(i18n.t("newThread.boxLive")),
+		).toBeInTheDocument();
+	});
+
 	it("首屏偏好是全局助手时切回工作线程：分享来的线程附件可以发送", async () => {
 		defaultTarget = "assistant";
 		renderHome();

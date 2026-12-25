@@ -60,6 +60,7 @@ import { OrbBead } from "../../components/ui/OrbBead";
 import {
 	Button,
 	Dialog,
+	describeError,
 	ErrorText,
 	IconButton,
 	Radio,
@@ -68,6 +69,11 @@ import {
 	TextArea,
 	TextInput,
 } from "../../components/ui/primitives";
+import {
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -101,22 +107,27 @@ import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
 import { LINK_BUTTON } from "./link-button";
 import { ResearchCard } from "./ResearchCard";
 
-/** 归档 / 取消归档：归档前确认并说明后果。返回是否已提交。 */
+/** 归档 / 取消归档：随时能恢复，直接做；归档后给一个撤销。失败显示在各页的错误行。 */
 function useArchiveToggle() {
 	const { t } = useTranslation();
 	const set = useSetBotArchived();
 	const toggle = async (bot: Bot, name: string): Promise<void> => {
 		const archived = !bot.archivedAt;
-		if (
-			archived &&
-			!(await confirmAction({
-				title: t("bots.archiveConfirm", { name }),
-				body: t("bots.archiveConfirmBody"),
-				action: t("bots.archive"),
-			}))
-		)
-			return;
-		set.mutate({ id: bot.id, archived });
+		await set.mutateAsync({ id: bot.id, archived });
+		if (!archived) return;
+		showToast({
+			text: t("bots.archivedToast", { name }),
+			action: {
+				label: t("bots.undo"),
+				// 点撤销时可能已经离开这一页，失败要自己说
+				run: () =>
+					void set
+						.mutateAsync({ id: bot.id, archived: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
+		});
 	};
 	return { toggle, pending: set.isPending, error: set.error };
 }
@@ -170,7 +181,6 @@ function BotRow({
 							<IconButton
 								icon="archive"
 								box="sm"
-								size={14}
 								label={t("bots.archiveNamed", { name })}
 								pending={busy}
 								onClick={() => onToggleArchive(bot, name)}
@@ -422,22 +432,20 @@ function BotList(): ReactNode {
 				}
 			>
 				<div data-testid="bot-list" className="contents">
-					{q.isError ? (
-						<ErrorText error={q.error} />
-					) : q.isPending ? (
-						<Spinner />
-					) : (
-						<GroupList>
-							{active.map((b) => (
-								<BotRow
-									key={b.id}
-									bot={b}
-									busy={archive.pending}
-									onToggleArchive={toggle}
-								/>
-							))}
-						</GroupList>
-					)}
+					<QueryState query={q}>
+						{() => (
+							<GroupList>
+								{active.map((b) => (
+									<BotRow
+										key={b.id}
+										bot={b}
+										busy={archive.pending}
+										onToggleArchive={toggle}
+									/>
+								))}
+							</GroupList>
+						)}
+					</QueryState>
 				</div>
 				<ErrorText error={archive.error} />
 				<GroupNote>{t("bots.hint")}</GroupNote>
@@ -510,8 +518,9 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 					<p className="text-xs text-muted leading-normal">
 						{t("mainline.notes.hint")}
 					</p>
+					<LoadError query={notes} />
 					{notes.isPending ? (
-						<Spinner />
+						<Skeleton variant="block" height={140} />
 					) : notes.isLoadingError ? null : (
 						<TextArea
 							mono={false}
@@ -528,16 +537,18 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							{over ? t("mainline.notes.tooLong", { limit: NOTES_LIMIT }) : ""}
 						</span>
 						<span className="ml-auto flex shrink-0 items-center gap-2">
-							<span
-								className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
-							>
-								{count} / {NOTES_LIMIT}
-							</span>
+							{notes.data && (
+								<span
+									className={`tabular-nums ${over ? "text-err" : "text-faint"}`}
+								>
+									{count} / {NOTES_LIMIT}
+								</span>
+							)}
 							<Button
 								size="sm"
 								variant="primary"
 								busy={put.isPending}
-								disabled={!dirty || over}
+								disabled={!dirty || over || !notes.data}
 								onClick={() =>
 									put.mutate(text, {
 										onSuccess: () =>
@@ -549,7 +560,7 @@ function BotNotesCard({ botId }: { botId: string }): ReactNode {
 							</Button>
 						</span>
 					</div>
-					<ErrorText error={notes.error ?? put.error} />
+					<ErrorText error={put.error} />
 				</div>
 			</GroupPanel>
 		</Group>
@@ -568,6 +579,7 @@ const COMPUTER_CHOICES: readonly ComputerBindingChoice[] = [
  */
 function BotComputerCard({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
+	const name = useBotName(botId);
 	const computer = useBotComputer(botId);
 	const put = usePutBotComputerBinding(botId);
 	const orbs = useLiveOrbs();
@@ -582,7 +594,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 		if (
 			c === "own" &&
 			!(await confirmAction({
-				title: t("botComputer.ownConfirm"),
+				title: t("botComputer.ownConfirm", { name }),
 				body: t("botComputer.ownConfirmBody"),
 				action: t("botComputer.ownConfirmAction"),
 			}))
@@ -632,8 +644,9 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 			title={t("botComputer.title")}
 			action={(computer.isFetching || put.isPending) && <Spinner />}
 		>
+			<LoadError query={computer} />
 			{computer.isPending ? (
-				<Spinner />
+				<Skeleton count={4} />
 			) : (
 				<fieldset
 					disabled={put.isPending || !data}
@@ -689,7 +702,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 				</GroupList>
 			)}
 			{data?.note && <Callout tone="neutral">{data.note}</Callout>}
-			<ErrorText error={computer.error ?? put.error} />
+			<ErrorText error={put.error} />
 			<GroupNote>{t("botComputer.hint")}</GroupNote>
 			{data && current !== "none" && !put.isPending && (
 				<BotProfileCard botId={botId} computer={data} />
@@ -760,7 +773,7 @@ function BotProfileCard({
 							aria-label={t("botComputer.profile.title")}
 							value={shown?.profileId ?? ""}
 							options={options}
-							disabled={mut.isPending || profiles.isPending}
+							disabled={mut.isPending || !profiles.data}
 							onChange={(id) =>
 								pick(
 									id
@@ -773,6 +786,7 @@ function BotProfileCard({
 				}
 			>
 				<div className="flex flex-col gap-2">
+					<LoadError query={profiles} />
 					{shown && (
 						<fieldset
 							data-testid="bot-profile-mode"
@@ -882,7 +896,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 						</Link>
 					)}
 				</div>
-				<ErrorText error={q.error} />
+				<LoadError query={q} />
 			</div>
 			{!q.isLoadingError && (
 				<>

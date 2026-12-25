@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -53,8 +52,7 @@ func writeThreadShareErr(w http.ResponseWriter, err error) {
 		writeAttachErr(w, err)
 		return
 	}
-	slog.Error("api: 分享请求失败", "err", err)
-	WriteError(w, http.StatusInternalServerError, "internal", "internal error")
+	writeInternalErr(w, "分享请求失败", err)
 }
 
 // ListThreadShares 对应 `GET threads/{id}/shares`。

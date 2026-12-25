@@ -30,6 +30,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
+import { LoadError } from "../ui/QueryState";
 
 export function SpaceDialog({
 	space,
@@ -198,6 +199,7 @@ export function SpaceDialog({
 						]}
 					/>
 				</Field>
+				<LoadError query={projects} />
 				{!nameTaken && <ErrorText error={error} />}
 			</form>
 		</Dialog>

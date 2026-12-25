@@ -20,7 +20,7 @@
 1. 一组最多 6 页。加新分区前先说明为什么不能放进已有分区；实验功能不占一页。
 2. 一个设置只有一个家，别处只放链接。
 3. 设置与记录、或两类互不相干的内容分成页内标签，标签写进地址（`SETTINGS_TABS`）。现有三处：`input?tab=shortcuts`、`bots/defaults`、`assistant-gate?tab=log`。
-4. 目录在常驻侧栏里（`MorePane` 停在 `/settings` 下时换成 `SettingsNav`），顶上的「更多」换回统计、Artifacts、Boxes、Provider 总览的列表；侧栏收起时目录在内容左边；手机上 `/settings` 就是目录。
+4. 目录在常驻侧栏里（`MorePane` 停在 `/settings` 下时换成 `SettingsNav`），顶上的「更多」换回统计、Artifacts、Boxes、节点总览的列表；侧栏收起时目录在内容左边；手机上 `/settings` 就是目录。
 5. 旧地址都要能到。整个分区改名或合并写进 `LEGACY_SECTIONS`；某一行换了分区或标签，只改 `lib/settings-index.ts` 里那一行的 `page` / `at`，带锚点的旧链接由 `movedRowPath` 转过去。
 6. 后端的通知仍发 `/settings/assistant`，不要改：已安装的手机 App 靠这个地址认全局助手的头像，由网页转到新位置。
 

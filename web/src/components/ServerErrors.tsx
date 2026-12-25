@@ -51,7 +51,6 @@ function ServerErrorsList(): ReactNode {
 							<IconButton
 								icon="close"
 								label={t("common.dismiss")}
-								size={14}
 								className="-my-1.5 -mr-2"
 								onClick={() => realtime.dismissError(e.key)}
 							/>

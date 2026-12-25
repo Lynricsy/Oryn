@@ -269,6 +269,8 @@ func (a *agentConn) close() {
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
 	cmdType string
+	// ownerReply 见 AutoMessage.OwnerReply。
+	ownerReply bool
 	// sent 为真表示已交给 agent 流的写循环（排队中的命令在流断开时不算失败；流结束时确定没写出的帧改回未下发、重新排队）。
 	sent bool
 	// stops 为真表示这条命令会中止回合（abortCommands 之外的，见 StopTurn）。
@@ -1509,8 +1511,14 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 		t.advisorTurnStartLocked()
 		t.releaseQueue = false
 		beginRunLocked(t)
+	case "tool_execution_start":
+		s.cutInSoonLocked(t)
+	case "tool_execution_end":
+		s.cutInLocked(t) // 提问答完，同一批里还有别的工具在跑
 	case "queue_update":
 		s.releaseQueueLocked(t)
+		t.noteCutInsLocked()
+		s.cutInLocked(t)
 		bindSendsLocked(t, line)
 		s.bindQueuedLocked(ctx, t, line)
 		s.recheckQueueLocked(ctx, t, line)
@@ -1680,6 +1688,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 		} else {
 			t.pruneIngestedLeafJumpsLocked()
 		}
+	case "abort":
+		// 主人停下回合后 Core 不再自己执行排着的 follow-up；本该是插话的照旧接着处理
+		if r.Success {
+			s.promoteCutInLocked(t)
+		}
 	case "plan_approval":
 		if r.Success {
 			t.live.PlanProposal = nil
@@ -1765,6 +1778,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		// Core 先交插话、再交排在后面的：前面还有系统排到后面的，这条插话也排过去，否则次序会反
 		h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
 		frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+	} else if p != nil && p.origin == originAuto && (h.Type == "steer" || h.StreamingBehavior == "steer") && t.kind == KindWork {
+		if t.cutInReadyLocked() {
+			t.cutInBatch = t.live.batch
+		} else {
+			// 现在插话会取消 agent 正在问、或接着要问主人的问题：先排在后面，等到不会打断提问时再提到前面（cutInLocked）
+			h.Type, h.StreamingBehavior, p.cmdType = "prompt", "followUp", "prompt"
+			frame = mustSetKeys(frame, map[string]any{"type": h.Type, "streamingBehavior": h.StreamingBehavior})
+			t.cutIns = append(t.cutIns, cutIn{text: cutInText(frame)})
+			s.cutInSoonLocked(t)
+		}
 	}
 	if p := t.pending[h.ID]; p != nil && p.send != nil {
 		p.send.behind = h.Type == "prompt" && h.StreamingBehavior == "followUp"
@@ -1794,6 +1817,16 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 		delete(t.pending, h.ID)
 		s.failCmdWith(t, p, undeliveredError, nil)
 		return
+	}
+	if p := t.pending[h.ID]; p != nil && h.Type == "set_loop_mode" {
+		if err := s.checkLoopConditionLocked(t, frame); err != nil {
+			delete(t.pending, h.ID)
+			if p.onSendFailure != nil {
+				p.onSendFailure(t, err.Error())
+			}
+			s.failCmdWith(t, p, err.Error(), err)
+			return
+		}
 	}
 	first := t.first != nil && t.first.p != nil && t.first.p == t.pending[h.ID] && !t.first.written
 	if err := s.markFirstLocked(t, t.pending[h.ID]); err != nil {
@@ -1876,7 +1909,7 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 	p := t.pending[h.ID]
 	if p != nil {
 		p.sent, p.on = true, t.agent
-		auto = p.origin == originAuto
+		auto = p.origin == originAuto && !p.ownerReply
 		if p.origin == originAuto && messageCommands[h.Type] {
 			// 自动化消息开启（或并入）的这段活动：宿主工具调用记为 auto 来源
 			t.autoActive = true
@@ -1893,6 +1926,9 @@ func (s *Service) dispatchLocked(t *thread, frame []byte) {
 			t.autoOnly, t.segMsgs = auto, true
 		}
 		t.quiet = false
+	} else if t.kind == KindSpace && p != nil && p.origin == originUser && (h.Type == "resume" || h.Type == "retry") {
+		// 主人让协调者继续或重试：不沿用上一段活动的来源（工作线程不改，见 onAgentEndLocked 的沉默判定）
+		t.autoOnly, t.segMsgs = false, true
 	}
 	switch h.Type {
 	case "prompt", "abort_and_prompt", "resume":
@@ -2247,7 +2283,12 @@ func (s *Service) orbSSHSelfManaged(ctx context.Context, orbID string) bool {
 // （记 agent 活动），唤醒逻辑相同。tag 是带标签投递的标签（只由 Deliver 给出）；帧上的 orynTag 一律删除丢弃。
 // 返回已登记的未决命令（只读查询与带附件的命令返回 nil）。用户发出的消息命令会带上尚未交给 agent 的写作块改稿
 // （见 takePendingDrafts）；命令未被受理时撤销送达标记。
-func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (_ *pendingCmd, err error) {
+func (s *Service) command(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string) (*pendingCmd, error) {
+	return s.commandAs(ctx, threadID, frame, reply, origin, tag, false)
+}
+
+// commandAs 同 command；ownerReply 见 AutoMessage.OwnerReply。
+func (s *Service) commandAs(ctx context.Context, threadID string, frame json.RawMessage, reply func(json.RawMessage), origin cmdOrigin, tag string, ownerReply bool) (_ *pendingCmd, err error) {
 	route, cmdType := RouteCommand(frame)
 	switch route {
 	case RouteInvalidFrame:
@@ -2361,7 +2402,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	if !messageCommands[cmdType] || origin != originUser {
 		claim = nil
 	}
-	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, drafts: drafts, stop: stop}
+	p := &pendingCmd{cmdType: cmdType, reply: reply, origin: origin, tag: tag, ownerReply: ownerReply, drafts: drafts, stop: stop}
 	send := newSend{key: key, frame: frame, attachments: ids, origin: origin, tag: tag}
 	if claim != nil || key != "" {
 		// 同一版已发出 → 拒绝；主草稿仍是这一版 → 清空。正文与认领同一事务落库（见 outbox.go）。命令没能受理时一起撤销

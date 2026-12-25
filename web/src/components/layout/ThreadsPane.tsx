@@ -65,6 +65,7 @@ import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
 import {
 	CardGlyph,
@@ -76,6 +77,7 @@ import {
 	PANE_SCROLL,
 	PaneLinks,
 	PaneLinksContext,
+	PaneLoadError,
 	UnreadDot,
 	useActiveThreads,
 	useNow,
@@ -660,12 +662,15 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 			open={open}
 			onOpenChange={setOpen}
 		>
+			<PaneLoadError query={archived} />
 			{open &&
 				archived.data?.threads.map((th) => (
 					<ThreadRow key={th.id} thread={th} now={now} />
 				))}
 			{archived.data?.threads.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -871,7 +876,6 @@ function SpacesGroup({
 				<IconButton
 					icon="plus"
 					box="xs"
-					size={13}
 					label={t("space.new")}
 					onClick={() => openShellDialog({ kind: "newSpace" })}
 				/>
@@ -1118,7 +1122,8 @@ const ThreadList = memo(function ThreadList({
 	useEffect(() => {
 		if (iconlessSig) void qc.invalidateQueries({ queryKey: qk.projects });
 	}, [iconlessSig, qc]);
-	const spaces = useSpaces().data?.spaces;
+	const spacesQuery = useSpaces();
+	const spaces = spacesQuery.data?.spaces;
 	const spaceIds = useMemo(() => new Set(spaces?.map((s) => s.id)), [spaces]);
 	const promptOrder = useMemo(createPromptOrder, []);
 	const groups = useMemo(
@@ -1186,10 +1191,12 @@ const ThreadList = memo(function ThreadList({
 					stackNames={stackNames}
 					now={now}
 				/>
+				<PaneLoadError query={spacesQuery} />
+				<PaneLoadError query={projects} />
 				{empty && (
-					<p className="px-3 py-4 text-faint text-sm">
-						{t("sidebar.noThreads")}
-					</p>
+					<div className="px-3">
+						<EmptyLine>{t("sidebar.noThreads")}</EmptyLine>
+					</div>
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>

@@ -97,7 +97,7 @@ func TestCreateThreadWithRole(t *testing.T) {
 		"images": []map[string]any{{"type": "image", "data": "AA==", "mimeType": "image/png"}},
 	})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
-	// startMode loop：不落 prompt，set_loop_mode 带 `/loop` 参数原文；带 --while / --until 条件 → 400（Core 的 RPC 循环不执行条件）
+	// startMode loop：不落 prompt，set_loop_mode 带 `/loop` 参数原文；--while / --until 条件同样原样带上（旧 Core 在写出时拦下，见 threads.checkLoopConditionLocked）
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{
 		"prompt": "5 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
 	})
@@ -110,7 +110,11 @@ func TestCreateThreadWithRole(t *testing.T) {
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{
 		"prompt": "5 --until 'make test' 修好单测", "executor": map[string]any{"kind": "new_orb"}, "startMode": "loop",
 	})
-	assert.Equal(t, http.StatusBadRequest, code, string(body))
+	require.Equal(t, http.StatusCreated, code, string(body))
+	require.NoError(t, json.Unmarshal(body, &env))
+	row, err = st.Q.GetThread(context.Background(), env.Thread.ID)
+	require.NoError(t, err)
+	assertFrame(t, row.StartupFrames, map[string]any{"type": "set_loop_mode", "enabled": true, "args": "5 --until 'make test' 修好单测"})
 	code, body = e.do("POST", "/api/v1/threads", map[string]any{"prompt": "x", "executor": map[string]any{"kind": "new_orb"}, "startMode": "bogus"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
 

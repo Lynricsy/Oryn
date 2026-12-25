@@ -51,6 +51,7 @@ import {
 } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
 import { kindIcon } from "../../components/notify/NotificationBell";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ActionError, DeliveryFailure } from "../../components/ui/ActionError";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Callout, StatusDot } from "../../components/ui/data";
@@ -70,6 +71,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -351,63 +353,64 @@ function DeviceCard() {
 				</GroupList>
 				{error ? (
 					<ActionError step={error.step} error={error.error} />
-				) : subs.error ? (
-					<ActionError step="pushList" error={subs.error} />
 				) : (
 					<ActionError step="pushRemove" error={remove.error} />
 				)}
 			</Group>
-			{others.length > 0 && (
+			{(others.length > 0 || subs.error) && (
 				<Group title={t("notifySettings.device.others")}>
-					<GroupList>
-						{others.map((s) => (
-							<GroupRow
-								key={s.id}
-								icon={s.kind === "gateway" ? "phone" : "browser"}
-								title={
-									<span className="truncate" title={s.userAgent}>
-										{uaSummary(s.userAgent)}
-									</span>
-								}
-								meta={
-									<>
-										<span>
-											{t("notifySettings.device.subscribedAt", {
-												when: formatRelative(s.createdAt),
-											})}
+					<LoadError query={subs} />
+					{others.length > 0 && (
+						<GroupList>
+							{others.map((s) => (
+								<GroupRow
+									key={s.id}
+									icon={s.kind === "gateway" ? "phone" : "browser"}
+									title={
+										<span className="truncate" title={s.userAgent}>
+											{uaSummary(s.userAgent)}
 										</span>
-										{s.kind === "gateway" && (
-											<>
-												{SEP}
-												<span data-testid="push-sub-gateway">
-													{t("notifySettings.device.viaGateway", {
-														host: URL.canParse(s.endpoint)
-															? new URL(s.endpoint).host
-															: s.endpoint,
-													})}
-												</span>
-											</>
-										)}
-										{s.lastError && (
-											<>
-												{SEP}
-												<span className="text-err">{s.lastError}</span>
-											</>
-										)}
-									</>
-								}
-								trailing={
-									<Button
-										size="sm"
-										pending={remove.isPending}
-										onClick={() => remove.mutate(s.id)}
-									>
-										{t("notifySettings.device.remove")}
-									</Button>
-								}
-							/>
-						))}
-					</GroupList>
+									}
+									meta={
+										<>
+											<span>
+												{t("notifySettings.device.subscribedAt", {
+													when: formatRelative(s.createdAt),
+												})}
+											</span>
+											{s.kind === "gateway" && (
+												<>
+													{SEP}
+													<span data-testid="push-sub-gateway">
+														{t("notifySettings.device.viaGateway", {
+															host: URL.canParse(s.endpoint)
+																? new URL(s.endpoint).host
+																: s.endpoint,
+														})}
+													</span>
+												</>
+											)}
+											{s.lastError && (
+												<>
+													{SEP}
+													<span className="text-err">{s.lastError}</span>
+												</>
+											)}
+										</>
+									}
+									trailing={
+										<Button
+											size="sm"
+											pending={remove.isPending}
+											onClick={() => remove.mutate(s.id)}
+										>
+											{t("notifySettings.device.remove")}
+										</Button>
+									}
+								/>
+							))}
+						</GroupList>
+					)}
 				</Group>
 			)}
 		</>
@@ -1091,12 +1094,10 @@ function ChannelsCard() {
 				/>
 			}
 		>
-			{channels.isPending && <Spinner />}
-			<ErrorText error={channels.error} />
+			{channels.isPending && <Skeleton count={2} />}
+			<LoadError query={channels} />
 			{channels.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("notifySettings.noChannels")}
-				</p>
+				<EmptyPanel>{t("notifySettings.noChannels")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -1155,10 +1156,10 @@ function RecentCard() {
 	const list = recent.data?.notifications ?? [];
 	return (
 		<Group id="notify-recent" title={t("notifySettings.recent")}>
-			{recent.isPending && <Spinner />}
-			<ErrorText error={recent.error} />
+			{recent.isPending && <Skeleton count={4} />}
+			<LoadError query={recent} />
 			{recent.data && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("notify.empty")}</p>
+				<EmptyPanel>{t("notify.empty")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -1288,7 +1289,10 @@ function SummaryGroup(): ReactNode {
 					}
 				>
 					{settings.error || set.error ? (
-						<ErrorText error={settings.error ?? set.error} />
+						<div className="flex flex-col gap-2">
+							<LoadError query={settings} />
+							<ErrorText error={set.error} />
+						</div>
 					) : undefined}
 				</GroupRow>
 				{saved?.enabled && (

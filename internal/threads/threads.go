@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/fault"
 	"github.com/Lynricsy/Oryn/internal/ids"
 	"github.com/Lynricsy/Oryn/internal/link"
 	"github.com/Lynricsy/Oryn/internal/orbs"
@@ -67,7 +68,7 @@ type CreateParams struct {
 	Role string
 	// StartMode 非空时在开场 role 之后设置模式。plan / vibe / precise 等 Core 确认开启后才下发首条 prompt；
 	// goal / guided-goal / loop 由 Core 直接提交首轮，不另发 prompt。guided-goal 允许不带初始目标；
-	// loop 的 Prompt 是 `/loop` 参数原文，带 --while / --until 条件的拒绝（见 loopHasCondition）。
+	// loop 的 Prompt 是 `/loop` 参数原文；带 --while / --until 条件而 Core 太旧时按开场被拒处理（见 checkLoopConditionLocked）。
 	// 被拒绝时首条任务不发（见 queueStartGateLocked）。
 	StartMode string
 	// Automation 为真表示由全自动入口创建——GitHub 触发、项目级定时、发布哨兵（M14 / M15）：新 orb 的 GitHub 身份由
@@ -176,23 +177,12 @@ func (s *Service) orbAutomation(ctx context.Context, p CreateParams) bool {
 	return p.Automation
 }
 
-// loopHasCondition 报告 `/loop` 参数里有没有 --while / --until 条件。Core 的 RPC 循环控制器只用次数 / 时长与任务、
-// 从不执行条件命令，带条件的循环会无条件跑下去。条件旗标紧跟在可选的次数 / 时长（至多两个词）之后，这里保守地看
-// 前三个词：任务里的同名词偶尔会被误拦，但不会放过真的条件。与网页 `loopHasCondition`（lib/slash.ts）同一规则。
-func loopHasCondition(args string) bool {
-	words := strings.Fields(args)
-	for i, w := range words {
-		if i == 3 {
-			break
-		}
-		w = strings.ToLower(w)
-		for _, flag := range []string{"--while", "--until"} {
-			if w == flag || strings.HasPrefix(w, flag+"=") {
-				return true
-			}
-		}
+// orbCreateErr 是建不成环境的错误。数据库忙、磁盘满不是这次请求的问题，原样上抛（接口回 503 / 507），不说成请求有误。
+func orbCreateErr(prefix string, err error) error {
+	if _, code, _ := fault.Public(err); code != fault.CodeInternal {
+		return err
 	}
-	return false
+	return errf("orb_create_failed", prefix+err.Error())
 }
 
 // Create 按 H4.3 新建线程：建线程（provisioning）→ 需要时建 orb 并入队 spawn → orb ready 后 agent.start → 首条 prompt。
@@ -206,9 +196,6 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		// 这些命令没有独立的 prompt 帧来携带图片、附件或自动化投递标签。
 		if len(p.Images) > 0 || len(p.Attachments) > 0 || p.Tag != "" {
 			return apigen.Thread{}, errf("invalid", p.StartMode+" start mode takes no images, attachments or delivery tag")
-		}
-		if p.StartMode == StartModeLoop && loopHasCondition(p.Prompt) {
-			return apigen.Thread{}, errf("invalid", "loop start mode does not support --while / --until: Core's RPC loop never runs the condition; bound it by count or duration")
 		}
 	default:
 		return apigen.Thread{}, errf("invalid", "startMode must be plan, vibe, precise, goal, guided-goal or loop")
@@ -363,7 +350,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 		if !claimed {
 			o, err := s.orbs.Create(ctx, req)
 			if err != nil {
-				return apigen.Thread{}, errf("orb_create_failed", err.Error())
+				return apigen.Thread{}, orbCreateErr("", err)
 			}
 			orb = o
 		}
@@ -374,7 +361,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (apigen.Thread, er
 				if derr := s.orbs.Delete(context.WithoutCancel(ctx), orb.ID); derr != nil {
 					slog.Warn("threads: 删除挂载关联仓库失败后的 orb 失败", "orb", orb.ID, "err", derr)
 				}
-				return apigen.Thread{}, errf("orb_create_failed", "mount linked repositories: "+err.Error())
+				return apigen.Thread{}, orbCreateErr("mount linked repositories: ", err)
 			}
 		}
 	}

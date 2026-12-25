@@ -295,6 +295,19 @@ export function ProfileMenu({
 	const [dialog, setDialog] = useState<"create" | "manage" | null>(null);
 	const list = profiles.data?.profiles ?? [];
 	const listed = current ? list.find((p) => p.id === current.id) : undefined;
+	// 菜单里放不下整块的失败提示：没读到清单时占一行，点它重新读取
+	const retryItem = (query: typeof profiles | typeof proxies): MenuItem[] =>
+		query.error && !query.data
+			? [
+					{
+						key: "retry",
+						label: t("loadState.failed"),
+						hint: t("loadState.retry"),
+						icon: "refresh",
+						onSelect: () => void query.refetch(),
+					},
+				]
+			: [];
 	// 切换出口：不关浏览器、不确认；已选中的再选不发请求
 	const pickEgress = (body: Schemas["OrbDesktopProxyPut"]) => {
 		if (
@@ -318,11 +331,11 @@ export function ProfileMenu({
 		});
 	};
 	// 浏览器在跑、或本地装着某个 Profile 时，切换会关闭当前浏览器：确认后再执行
-	const switchTo = async (run: () => void) => {
+	const switchTo = async (title: string, run: () => void) => {
 		if (
 			(browserRunning || current) &&
 			!(await confirmAction({
-				title: t("deskPanel.menu.switchTitle"),
+				title,
 				body: t("deskPanel.menu.switchConfirm"),
 				action: t("deskPanel.menu.switchAction"),
 			}))
@@ -382,6 +395,7 @@ export function ProfileMenu({
 							onSelect: () => pickEgress({ choice: "proxy", proxyId: px.id }),
 						}),
 					),
+					...retryItem(proxies),
 					{
 						key: "manageProxies",
 						label: t("deskPanel.egress.manage"),
@@ -392,6 +406,7 @@ export function ProfileMenu({
 			}
 		: null;
 	const items: MenuItem[] = [
+		...retryItem(profiles),
 		...list.map((p): MenuItem => {
 			const other = p.holder && p.holder.orbId !== orbId ? p.holder : null;
 			return {
@@ -402,15 +417,18 @@ export function ProfileMenu({
 				hint: other ? t("deskPanel.menu.inUse") : undefined,
 				onSelect: () => {
 					if (current?.id === p.id) return;
-					void switchTo(() => {
-						if (other)
-							choice.open({
-								profileId: p.id,
-								profileName: p.name,
-								holder: other,
-							});
-						else void choice.apply(p.id);
-					});
+					void switchTo(
+						t("deskPanel.menu.switchTitle", { name: p.name }),
+						() => {
+							if (other)
+								choice.open({
+									profileId: p.id,
+									profileName: p.name,
+									holder: other,
+								});
+							else void choice.apply(p.id);
+						},
+					);
 				},
 			};
 		}),
@@ -421,7 +439,10 @@ export function ProfileMenu({
 			checked: !current,
 			onSelect: () => {
 				if (!current) return;
-				void switchTo(() => void choice.apply(""));
+				void switchTo(
+					t("deskPanel.menu.switchNoneTitle", { name: current.name }),
+					() => void choice.apply(""),
+				);
 			},
 		},
 		{
@@ -506,7 +527,12 @@ export function ProfileMenu({
 				<ProfileCreateDialog
 					onClose={() => setDialog(null)}
 					// 新建的 Profile 没人持有：照常走切换确认后直接选用
-					onCreated={(p) => void switchTo(() => void choice.apply(p.id))}
+					onCreated={(p) =>
+						void switchTo(
+							t("deskPanel.menu.switchTitle", { name: p.name }),
+							() => void choice.apply(p.id),
+						)
+					}
 				/>
 			)}
 			{dialog === "manage" && listed && (

@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { useBreakpoint } from "../../lib/viewport";
 import { Card, Meter } from "../ui/data";
 import { ModelLogo } from "../ui/ModelLogo";
-import { IconButton, Spinner } from "../ui/primitives";
+import { IconButton } from "../ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	type ReadQuery,
+	Skeleton,
+} from "../ui/QueryState";
 
 export interface Kpi {
 	/** `data-testid="kpi-<name>"` */
@@ -47,6 +53,15 @@ export function KpiGrid({ items }: { items: Kpi[] }): ReactNode {
 	);
 }
 
+/** 指标行的占位：与 `count` 格的 `KpiGrid` 等高。 */
+export function KpiSkeleton({ count }: { count: number }): ReactNode {
+	const bp = useBreakpoint();
+	const rows = Math.ceil(
+		count / (bp === "compact" ? 2 : bp === "medium" ? 3 : 4),
+	);
+	return <Skeleton variant="block" height={rows * 84 - 8} />;
+}
+
 export interface BreakdownRow {
 	key: string;
 	name: string;
@@ -77,14 +92,15 @@ export function BreakdownTable({
 	columns,
 	primaryLabel,
 	rows,
-	loading,
+	query,
 	testId,
 }: {
 	title: string;
 	columns: string[];
 	primaryLabel: string;
 	rows: BreakdownRow[];
-	loading?: boolean;
+	/** `rows` 的来源：读到了才说「没有数据」 */
+	query: ReadQuery<unknown>;
 	testId?: string;
 }): ReactNode {
 	const { t } = useTranslation();
@@ -105,14 +121,14 @@ export function BreakdownTable({
 					<span className="w-28 shrink-0 text-right">{primaryLabel}</span>
 					{columns.length > 0 && <span className={`w-6 shrink-0 ${NARROW}`} />}
 				</div>
-				{loading && rows.length === 0 && (
-					<div className="flex justify-center py-4 text-muted">
-						<Spinner />
-					</div>
-				)}
-				{!loading && rows.length === 0 && (
-					<p className="px-2 py-3 text-faint text-xs">{t("stats.empty")}</p>
-				)}
+				<LoadError query={query} />
+				{query.data === undefined
+					? !query.error && <Skeleton variant="rows" count={3} />
+					: rows.length === 0 && (
+							<div className="px-2">
+								<EmptyLine>{t("stats.empty")}</EmptyLine>
+							</div>
+						)}
 				{rows.map((r) => {
 					const body = (
 						<>
@@ -172,7 +188,6 @@ export function BreakdownTable({
 										<IconButton
 											icon={open === r.key ? "chevronDown" : "chevronRight"}
 											box="xs"
-											size={13}
 											label={t("stats.table.details")}
 											aria-expanded={open === r.key}
 											onClick={() =>

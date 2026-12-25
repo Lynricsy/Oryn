@@ -38,11 +38,16 @@ import {
 	describeError,
 	ErrorText,
 	Radio,
-	Spinner,
 	TextArea,
 	TextInput,
 	tabClass,
 } from "../../components/ui/primitives";
+import {
+	EmptyLine,
+	LoadError,
+	QueryState,
+	Skeleton,
+} from "../../components/ui/QueryState";
 import { Group, GroupPanel } from "../../components/ui/workbench";
 import {
 	type BotChoice,
@@ -232,14 +237,15 @@ function TemplateCards({
 	const { t } = useTranslation();
 	const q = useBotTemplates();
 	const [query, setQuery] = useState("");
-	if (q.isPending) return <Spinner />;
-	if (q.isError) return <ErrorText error={q.error} />;
+	if (q.isPending) return <Skeleton variant="block" height={320} />;
+	if (q.isLoadingError) return <LoadError query={q} />;
 	const searchable = q.data.length > TEMPLATE_SEARCH_MIN;
 	const groups = groupTemplates(q.data, searchable ? query : "", (c) =>
 		t(`botImport.templates.category.${c}`),
 	);
 	return (
 		<div data-testid="bot-templates" className="flex flex-col gap-4">
+			<LoadError query={q} />
 			{searchable && (
 				<TextInput
 					type="search"
@@ -257,9 +263,11 @@ function TemplateCards({
 				/>
 			)}
 			{groups.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">
-					{t("botImport.templates.noMatch", { query: query.trim() })}
-				</p>
+				<div className="px-1.5">
+					<EmptyLine>
+						{t("botImport.templates.noMatch", { query: query.trim() })}
+					</EmptyLine>
+				</div>
 			)}
 			{groups.map((g) => {
 				const label = t(`botImport.templates.category.${g.category}`);
@@ -409,20 +417,21 @@ function AssistantSource({ onNext }: { onNext: () => void }): ReactNode {
 				<li>{t("botImport.assistant.step2")}</li>
 				<li>{t("botImport.assistant.step3")}</li>
 			</ol>
-			{q.isPending ? (
-				<Spinner />
-			) : q.isError ? (
-				<ErrorText error={q.error} />
-			) : (
-				<section
-					aria-label={t("botImport.assistant.promptLabel")}
-					className="contents"
-				>
-					<pre data-testid="bot-import-prompt" className={CODE}>
-						{q.data.text}
-					</pre>
-				</section>
-			)}
+			<QueryState
+				query={q}
+				skeleton={<Skeleton variant="block" height={240} />}
+			>
+				{(d) => (
+					<section
+						aria-label={t("botImport.assistant.promptLabel")}
+						className="contents"
+					>
+						<pre data-testid="bot-import-prompt" className={CODE}>
+							{d.text}
+						</pre>
+					</section>
+				)}
+			</QueryState>
 			<div className="flex flex-wrap items-center gap-2">
 				<Button
 					size="sm"

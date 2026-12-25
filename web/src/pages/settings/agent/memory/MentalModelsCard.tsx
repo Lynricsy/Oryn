@@ -12,7 +12,8 @@ import {
 } from "../../../../api/memory-queries";
 import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { Badge } from "../../../../components/ui/data";
-import { Button, Select, Spinner } from "../../../../components/ui/primitives";
+import { Button, Select } from "../../../../components/ui/primitives";
+import { EmptyLine, Skeleton } from "../../../../components/ui/QueryState";
 import { Group, GroupList } from "../../../../components/ui/workbench";
 import { formatRelative } from "../../../../lib/format";
 import { MemoryError } from "./errors";
@@ -28,7 +29,7 @@ export function MentalModelsCard(): ReactNode {
 	const q = useMemoryMentalModels(scope === GLOBAL ? undefined : scope);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.mental.title")}>
+		<Group id="memory-mental" title={t("memoryPage.mental.title")}>
 			<Select
 				aria-label={t("memoryPage.mental.scope")}
 				value={scope}
@@ -42,11 +43,10 @@ export function MentalModelsCard(): ReactNode {
 				]}
 				onChange={setScope}
 			/>
+			<MemoryError step="loadMentalModels" query={q} />
 			{q.isPending ? (
-				<Spinner />
-			) : q.error ? (
-				<MemoryError step="loadMentalModels" error={q.error} />
-			) : items.length === 0 ? (
+				<Skeleton count={3} />
+			) : q.isLoadingError ? null : items.length === 0 ? (
 				<EmptyPanel>{t("memoryPage.mental.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
@@ -89,7 +89,7 @@ function ModelRow({ model: m }: { model: MemoryMentalModel }): ReactNode {
 					{m.content}
 				</p>
 			) : (
-				<p className="text-muted text-sm">{t("memoryPage.mental.noContent")}</p>
+				<EmptyLine>{t("memoryPage.mental.noContent")}</EmptyLine>
 			)}
 			<ItemMeta
 				actions={

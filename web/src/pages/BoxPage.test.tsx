@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box, BoxApp } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import i18n from "../i18n";
+import { uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
 import { BoxPage } from "./BoxPage";
 
@@ -214,7 +215,8 @@ describe("box 页", () => {
 		reply = () =>
 			Response.json({ code: "internal", message: "boom" }, { status: 500 });
 		mount();
-		expect(await screen.findByText("boom")).toBeVisible();
+		expect(await screen.findByText(/服务器出错了/)).toBeVisible();
+		expect(screen.getByRole("button", { name: "重试" })).toBeVisible();
 		expect(screen.getByTestId("where")).toHaveTextContent("/boxes/box_1");
 	});
 
@@ -245,6 +247,46 @@ describe("box 页", () => {
 		expect(items).toEqual([i18n.t("boxes.apps.cancelDeploy")]);
 		// 有 live 的行写出短 sha
 		expect(await row("bug-tracker")).toHaveTextContent("c0ffee1");
+	});
+
+	it("在应用上开线程：不弹确认，直接带着这个应用回到首屏", async () => {
+		uiStore.setState({ homeSeed: null });
+		mount();
+		fireEvent.click(
+			within(await row("bug-tracker")).getByRole("button", {
+				name: i18n.t("boxes.apps.newThread"),
+			}),
+		);
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("手机上开线程在行菜单里带着字，不再是一个单独的加号", async () => {
+		vi.stubGlobal("innerWidth", 390);
+		uiStore.setState({ homeSeed: null });
+		mount();
+		const r = await row("bug-tracker");
+		const name = i18n.t("boxes.apps.newThread");
+		expect(within(r).queryByRole("button", { name })).toBeNull();
+		fireEvent.click(
+			within(r).getByRole("button", {
+				name: i18n.t("boxes.apps.menu", { app: "bug-tracker" }),
+			}),
+		);
+		fireEvent.click(screen.getByRole("menuitem", { name }));
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
 	});
 
 	it("两个服务的 app：日志是子菜单，打开的是 <app>--<svc>", async () => {

@@ -18,6 +18,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router";
+import { ApiError } from "../api/client";
 import { useProjects } from "../api/queries";
 import {
 	type Space,
@@ -46,9 +47,9 @@ import {
 	IconButton,
 	Menu,
 	type MenuItem,
-	Spinner,
 	tabClass,
 } from "../components/ui/primitives";
+import { LoadError, QueryState, Skeleton } from "../components/ui/QueryState";
 import { confirmAction } from "../lib/confirm";
 import { intentGeneration, useIntentKey } from "../lib/intent";
 import {
@@ -155,6 +156,20 @@ function SpaceHeader({
 		label: t("space.edit"),
 		onSelect: onEdit,
 	};
+	// 协调对话的通知档位：立即生效，只有主人能改
+	const notifyItem: MenuItem = {
+		key: "notify",
+		icon: "bell",
+		label: t("space.notify.title"),
+		hint: t(`space.notify.${space.notifyLevel}`),
+		note: t("space.notify.note"),
+		children: (["all", "important", "off"] as const).map((level) => ({
+			key: level,
+			label: t(`space.notify.${level}`),
+			checked: space.notifyLevel === level,
+			onSelect: () => update.mutate({ notifyLevel: level }),
+		})),
+	};
 	const archiveItem: MenuItem = {
 		key: "archive",
 		icon: "archive",
@@ -254,7 +269,7 @@ function SpaceHeader({
 						onSelect: onEdit,
 					},
 				]}
-				groups={[[deleteItem]]}
+				groups={[[notifyItem], [deleteItem]]}
 				native={({ dark }) => ({
 					icon: badgeSeg(space, spaceMask, dark).icon,
 					meta: [
@@ -305,7 +320,7 @@ function SpaceHeader({
 						</span>
 					) : null}
 					<Menu
-						items={[editItem, archiveItem, deleteItem]}
+						items={[editItem, notifyItem, archiveItem, deleteItem]}
 						trigger={(p) => (
 							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}
@@ -326,13 +341,12 @@ function SpaceSide({ space }: { space: Space }): ReactNode {
 				<h3 className="font-semibold text-muted text-xs">
 					{t("space.progress.title")}
 				</h3>
-				{progress.data ? (
-					<SpaceProgress days={progress.data.days} />
-				) : progress.isError ? (
-					<p className="text-err text-xs">{describeError(progress.error, t)}</p>
-				) : (
-					<Spinner size={12} />
-				)}
+				<QueryState
+					query={progress}
+					skeleton={<Skeleton variant="block" height={96} />}
+				>
+					{(data) => <SpaceProgress days={data.days} />}
+				</QueryState>
 			</section>
 			<SpaceNotes key={space.id} spaceId={space.id} />
 			{/* 换 Space 时重建：填到一半的新定时、打开的线程选择器不带到另一个 Space */}
@@ -401,23 +415,34 @@ function SpaceView({
 				: undefined,
 		[s, onEdit, compact, tab],
 	);
-	if (!s || !header)
+	if (!s || !header) {
+		if (space.isPending)
+			return (
+				<Sheet
+					inset={expanded}
+					className="h-full min-w-0 flex-1 px-4 pt-[72px]"
+				>
+					<div className="mx-auto w-full max-w-[var(--conv-max-w)]">
+						<Skeleton variant="rows" count={5} />
+					</div>
+				</Sheet>
+			);
+		// 只有 404 才说「不存在」；其余是没读到，给重试
+		const missing =
+			space.error instanceof ApiError && space.error.status === 404;
 		return (
 			<Sheet
 				inset={expanded}
-				className="flex h-full min-w-0 flex-1 items-center justify-center"
+				className="flex h-full min-w-0 flex-1 items-center justify-center p-6"
 			>
-				{space.isPending ? (
-					<span className="text-muted">
-						<Spinner size={18} />
-					</span>
+				{missing ? (
+					<EmptyState icon="target" title={t("space.notFound")} />
 				) : (
-					<EmptyState icon="target" title={t("space.notFound")}>
-						{space.error ? describeError(space.error, t) : null}
-					</EmptyState>
+					<LoadError query={space} />
 				)}
 			</Sheet>
 		);
+	}
 	const tabs = <SpaceTabs tab={tab} onTab={setTab} />;
 	const away = !expanded && tab !== "chat";
 	const sideShown = expanded || away;

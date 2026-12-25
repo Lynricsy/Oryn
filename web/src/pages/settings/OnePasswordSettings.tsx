@@ -16,12 +16,8 @@ import {
 } from "../../api/onepassword-queries";
 import { GroupNote } from "../../components/settings/agent-config-ui";
 import { Badge, Callout } from "../../components/ui/data";
-import {
-	Button,
-	ErrorText,
-	Spinner,
-	TextInput,
-} from "../../components/ui/primitives";
+import { Button, ErrorText, TextInput } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -348,18 +344,16 @@ function AccountRows({
 
 export default function OnePasswordSettings(): ReactNode {
 	const { t } = useTranslation();
-	const { data, error } = useOnePassword();
+	const q = useOnePassword();
 	// 正在填连接表单：第一次连接，或更换已连的账号
 	const [editing, setEditing] = useState(false);
-	if (!data)
+	if (!q.data)
 		return (
 			<Group title={t("onePassword.title")}>
-				<GroupPanel>
-					{error ? <ErrorText error={error} /> : <Spinner />}
-				</GroupPanel>
+				{q.error ? <LoadError query={q} /> : <Skeleton count={2} />}
 			</Group>
 		);
-	const { cli, account } = data;
+	const { cli, account } = q.data;
 	return (
 		<>
 			<Group title={t("onePassword.title")}>
@@ -391,7 +385,7 @@ export default function OnePasswordSettings(): ReactNode {
 				{!cli.path && !cli.installable && (
 					<Callout tone="warn">{t("onePassword.cli.manual")}</Callout>
 				)}
-				<ErrorText error={error} />
+				<LoadError query={q} />
 				<GroupNote>{t("onePassword.intro")}</GroupNote>
 			</Group>
 			{(account || editing) && (
@@ -421,9 +415,13 @@ export default function OnePasswordSettings(): ReactNode {
 					<GroupNote>{t("onePassword.note")}</GroupNote>
 				</Group>
 			)}
-			<Callout tone="warn" title={t("onePassword.risk.title")}>
-				{t("onePassword.risk.body")}
-			</Callout>
+			{account ? (
+				<GroupNote>{t("onePassword.risk.body")}</GroupNote>
+			) : (
+				<Callout tone="warn" title={t("onePassword.risk.title")}>
+					{t("onePassword.risk.body")}
+				</Callout>
+			)}
 		</>
 	);
 }

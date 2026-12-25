@@ -42,12 +42,14 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import {
 	composerKeyAction,
 	type ParsedInput,
 	parseComposerInput,
+	useSendKey,
 } from "../../lib/composer";
 import {
 	composerGhost,
@@ -75,12 +77,14 @@ import {
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
+import { composerShortcuts, formatCombo } from "../../lib/shortcuts";
 import {
 	carriesAttachments,
 	coordinatorAllows,
 	matchModelSelector,
 	type SlashAction,
 } from "../../lib/slash";
+import { useCoarsePointer } from "../../lib/viewport";
 import { RESTORE_HOLD_TIMEOUT_MS } from "../../lib/workspace-archive";
 import type { OmpCommand, SessionState } from "../../omp/types";
 import { neverSent, OmpCommandError, realtime } from "../../realtime/socket";
@@ -176,7 +180,7 @@ import {
 	removePendingPrompts,
 } from "../transcript/pending-prompt";
 import { Icon } from "../ui/icons";
-import { describeError, IconButton, Spinner } from "../ui/primitives";
+import { describeError, IconButton, Menu, Spinner } from "../ui/primitives";
 import { AttachButton, AttachmentStrip } from "./attachments";
 import {
 	annotateSource,
@@ -276,6 +280,10 @@ export const Composer = memo(function Composer({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const busy = useThread(threadId, isThreadBusy);
+	/** agent 正在提问：直接打字就是回答（插话会结束提问，见 docs/protocol.md） */
+	const asking = useThread(threadId, (s) =>
+		s.pendingUi.some((r) => r.method === "form"),
+	);
 	const stopping = useStopping(threadId);
 	// 目标或循环的两轮之间：没有回合在跑，但下一轮马上自动开始，停止照样可用
 	const continuesSoon = useContinuesSoon(threadId) && !busy;
@@ -303,6 +311,18 @@ export const Composer = memo(function Composer({
 	const setText = (next: string) => rewrite({ text: next });
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
+	// 连接恢复后，「没有连上」的红字随之去掉
+	useEffect(() => {
+		const clear = () => {
+			if (isConnectionError(getComposerDraft(threadId).error))
+				patchComposerDraft(threadId, { error: null });
+		};
+		// 离开这条线程期间恢复的
+		if (connectionStore.getState().status === "open") clear();
+		return connectionStore.subscribe((now, before) => {
+			if (now.status === "open" && before.status !== "open") clear();
+		});
+	}, [threadId]);
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
 	const artifactSelection = useComposerDraft(
 		threadId,
@@ -320,6 +340,8 @@ export const Composer = memo(function Composer({
 	/** 因为有附件没加上而停下的那次发送 */
 	const [blocked, setBlocked] = useState<SendMode | null>(null);
 	const escAt = useRef<number | null>(null);
+	const sendKey = useSendKey();
+	const coarse = useCoarsePointer();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	/** 正在标注的附件（T28）：`src` 是本机选的原始文件，没有时是它的地址。 */
@@ -781,6 +803,7 @@ export const Composer = memo(function Composer({
 
 	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
 	const removeAttachment = (key: string) => {
+		if (error) setError(null);
 		tok.dropAttachmentTokens([key]);
 		discardAttachment(key);
 	};
@@ -1855,6 +1878,22 @@ export const Composer = memo(function Composer({
 			{t("composer.abortBash")}
 		</button>
 	);
+	// 忙碌时发送钮是「引导」；另两种方式也放在旁边的菜单里，不必记按键
+	// 命令、`->` 排队、继续等有自己的执行方式，不按这里选的发；没写内容时也没有可选的
+	const canPickSend =
+		canSend &&
+		(att.hasFiles || text.trim() !== "") &&
+		["empty", "text"].includes(parseComposerInput(text).kind);
+	const sendAs = [
+		{ mode: "steer", label: t("composer.sendSteer") },
+		{ mode: "follow_up", label: t("composer.sendQueue") },
+		{ mode: "abort_and_prompt", label: t("composer.sendInterrupt") },
+	] as const;
+	const sendCombo = (mode: SendMode) => {
+		const combo = composerShortcuts(sendKey).find((s) => s.action === mode)
+			?.combos[0];
+		return combo && formatCombo(combo);
+	};
 	const sendKeys = (
 		<>
 			{stoppable && !canReturn && (
@@ -1892,6 +1931,35 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				)}
 			</button>
+			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
+			{busy && (
+				<Menu
+					side="top"
+					className="flex shrink-0"
+					items={sendAs.map(({ mode, label }) => ({
+						key: mode,
+						label,
+						hint: coarse ? undefined : sendCombo(mode),
+						onSelect: () => {
+							void submit(mode);
+							if (expanded) toggleExpanded(false);
+							else if (!coarse) ref.current?.focus({ preventScroll: true });
+						},
+					}))}
+					trigger={(p) => (
+						<button
+							type="button"
+							aria-label={t("composer.sendAs")}
+							title={t("composer.sendAs")}
+							disabled={!canPickSend}
+							className="inline-flex h-8 w-6 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-45 pointer-coarse:w-9"
+							{...p}
+						>
+							<Icon name="chevronDown" size={13} />
+						</button>
+					)}
+				/>
+			)}
 		</>
 	);
 	const expandKey = (
@@ -1962,11 +2030,17 @@ export const Composer = memo(function Composer({
 					ghost && text === ""
 						? ""
 						: busy
-							? t("composer.placeholderBusy")
+							? t(
+									asking
+										? "composer.placeholderAsk"
+										: "composer.placeholderBusy",
+								)
 							: t("composer.placeholder")
 				}
 				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 				onChange={(e) => {
+					// 红字说的是改之前的内容，改了就不再成立
+					if (error) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(e.target.value, (e.nativeEvent as InputEvent).isComposing);
 					setCaret(e.target.selectionStart);

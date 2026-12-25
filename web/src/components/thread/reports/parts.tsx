@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../../i18n";
 import { useSharedClock } from "../../../lib/clock";
 import { Callout } from "../../ui/data";
-import { Button, describeError, Spinner } from "../../ui/primitives";
+import {
+	Button,
+	ErrorDetail,
+	explainError,
+	Spinner,
+} from "../../ui/primitives";
 
 /** 加载中：转圈 + 一句在读什么。 */
 export function ReportLoading({ label }: { label: string }): ReactNode {
@@ -29,6 +34,7 @@ export function ReportError({
 	retrying?: boolean;
 }): ReactNode {
 	const { t } = useTranslation();
+	const { text, detail } = explainError(error, t);
 	return (
 		<Callout
 			tone="err"
@@ -40,8 +46,9 @@ export function ReportError({
 				</Button>
 			}
 		>
-			<p className="break-words">{describeError(error, t)}</p>
+			<p className="break-words">{text}</p>
 			<p className="mt-1 text-muted">{t("report.failedHint")}</p>
+			{detail && <ErrorDetail>{detail}</ErrorDetail>}
 		</Callout>
 	);
 }
@@ -163,7 +170,7 @@ export function ConfirmStrip({
 			aria-label={label}
 			className={`flex min-w-0 flex-col gap-2 rounded-md bg-inset px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 ${className}`}
 		>
-			<p className="min-w-0 flex-1 text-muted text-xs">{body}</p>
+			<p className="min-w-0 flex-1 break-words text-muted text-xs">{body}</p>
 			<div className="flex shrink-0 justify-end gap-2">
 				<Button size="sm" variant="ghost" pending={busy} onClick={onCancel}>
 					{cancelLabel}

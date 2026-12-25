@@ -17,7 +17,8 @@ import type {
 	OfficeStrings,
 	OfficeViewProps,
 } from "../../../lib/artifacts/office/types";
-import { ErrorText, Spinner } from "../../ui/primitives";
+import { ErrorText } from "../../ui/primitives";
+import { Skeleton } from "../../ui/QueryState";
 
 /** 主站的 Office 资源目录（vite.config.ts 发出的 `office/ooxml/` 与 `pdfjs/`），都是以 `/` 结尾的绝对地址。 */
 export function mainOfficeAssets(): OfficeAssets {
@@ -103,7 +104,7 @@ export function OfficePreview({
 	if (state.kind === "loading")
 		return (
 			<div className="p-3">
-				<Spinner />
+				<Skeleton variant="block" height={320} />
 			</div>
 		);
 	return (

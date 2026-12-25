@@ -8,7 +8,9 @@ import type { Project } from "../../api/client";
 import { type Schedule, useSchedules } from "../../api/schedule-queries";
 import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { ScheduleRow } from "../../components/schedule/ScheduleRow";
-import { Button, ErrorText, Spinner } from "../../components/ui/primitives";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
+import { Button } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import { Group, GroupList } from "../../components/ui/workbench";
 
 export function ProjectSchedules({ project }: { project: Project }): ReactNode {
@@ -26,12 +28,10 @@ export function ProjectSchedules({ project }: { project: Project }): ReactNode {
 					</Button>
 				}
 			>
-				{schedules.isPending && <Spinner size={12} />}
-				<ErrorText error={schedules.error} />
-				{!schedules.isPending && list.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">
-						{t("projects.noSchedules")}
-					</p>
+				{schedules.isPending && <Skeleton count={1} />}
+				<LoadError query={schedules} />
+				{schedules.data && list.length === 0 && (
+					<EmptyPanel>{t("projects.noSchedules")}</EmptyPanel>
 				)}
 				{list.length > 0 && (
 					<GroupList>

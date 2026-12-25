@@ -15,7 +15,8 @@ import {
 	usePinOwnerMemoryTopicVersion,
 } from "../../../../api/owner-memory-queries";
 import { Badge, Callout } from "../../../../components/ui/data";
-import { Button, Dialog, Spinner } from "../../../../components/ui/primitives";
+import { Button, Dialog } from "../../../../components/ui/primitives";
+import { EmptyLine, Skeleton } from "../../../../components/ui/QueryState";
 import { formatDateTime } from "../../../../lib/format";
 import { MemoryError } from "./errors";
 
@@ -53,14 +54,11 @@ export function TopicVersionsDialog({
 						{t("memoryPage.owner.versions.newer")}
 					</Callout>
 				)}
+				<MemoryError step="ownerLoadVersions" query={q} />
 				{q.isPending ? (
-					<Spinner />
-				) : q.error ? (
-					<MemoryError step="ownerLoadVersions" error={q.error} />
-				) : items.length === 0 ? (
-					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
-						{t("memoryPage.owner.versions.empty")}
-					</p>
+					<Skeleton variant="rows" />
+				) : q.isLoadingError ? null : items.length === 0 ? (
+					<EmptyLine>{t("memoryPage.owner.versions.empty")}</EmptyLine>
 				) : (
 					<ul className="m-0 flex list-none flex-col gap-2 p-0">
 						{items.map((v) => (

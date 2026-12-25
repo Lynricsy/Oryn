@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import type { Project } from "../../../api/client";
 import { useProjectLinks } from "../../../api/project-links-queries";
 import { Badge, Card } from "../../../components/ui/data";
+import { LoadError } from "../../../components/ui/QueryState";
 
 export function LinkedProjectsCard({
 	project,
@@ -15,8 +16,11 @@ export function LinkedProjectsCard({
 	project: Project;
 }): ReactNode {
 	const { t } = useTranslation();
-	const data = useProjectLinks(project.id).data;
-	if (!data || (data.links.length === 0 && data.linkedBy.length === 0))
+	const q = useProjectLinks(project.id);
+	const links = q.data?.links ?? [];
+	const linkedBy = q.data?.linkedBy ?? [];
+	// 没读到时不能当成「没有关联」把整张卡藏掉
+	if (links.length === 0 && linkedBy.length === 0 && !(q.error && !q.data))
 		return null;
 	return (
 		<div data-testid="project-links-card" className="min-w-0">
@@ -33,9 +37,10 @@ export function LinkedProjectsCard({
 				}
 			>
 				<div className="flex flex-col gap-3">
-					{data.links.length > 0 && (
+					<LoadError query={q} />
+					{links.length > 0 && (
 						<ul className="flex flex-col gap-1.5">
-							{data.links.map((l) => (
+							{links.map((l) => (
 								<li
 									key={l.linkedProjectId}
 									className={`flex min-w-0 items-center gap-2 ${l.available ? "" : "opacity-60"}`}
@@ -63,13 +68,13 @@ export function LinkedProjectsCard({
 							))}
 						</ul>
 					)}
-					{data.linkedBy.length > 0 && (
+					{linkedBy.length > 0 && (
 						<section className="flex flex-col gap-1.5">
 							<h4 className="font-medium text-faint text-xs">
 								{t("projectLinks.linkedBy")}
 							</h4>
 							<ul className="flex flex-col gap-1.5">
-								{data.linkedBy.map((r) => (
+								{linkedBy.map((r) => (
 									<li key={r.projectId} className="min-w-0 truncate">
 										<Link
 											to={`/projects/${r.projectId}`}

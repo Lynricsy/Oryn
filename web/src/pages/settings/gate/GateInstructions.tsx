@@ -154,6 +154,7 @@ export function GateInstructions({
 
 	return (
 		<Group
+			id={`gate-${kind}`}
 			title={t(`gateSettings.${kind}.title`)}
 			meta={
 				<span className="tabular-nums">
@@ -207,7 +208,6 @@ export function GateInstructions({
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												pending={busy}
 												label={t("gateSettings.removeNamed", { text: v })}
 												onClick={() => remove(v, a)}

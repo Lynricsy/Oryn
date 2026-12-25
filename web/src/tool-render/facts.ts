@@ -17,7 +17,14 @@ import { rosterCounts, rosterOf, taskItems } from "./tools/task";
 import { countLines } from "./tools/write";
 import { unwrapXdevResult, xdevCardOf } from "./tools/xdev";
 import type { ToolJobStatus, ToolResultLike } from "./types";
-import { detailsRecord, isAbortedResult, isRecord, num, str } from "./util";
+import {
+	askEndedBy,
+	detailsRecord,
+	isAbortedResult,
+	isRecord,
+	num,
+	str,
+} from "./util";
 
 /**
  * 一次调用的状态：
@@ -86,6 +93,8 @@ export interface ToolFileChange {
 	op: string | null;
 	/** 工具记录的 diff（Core 的带行号格式）；没有时为 null（如新建文件的 write）。 */
 	diff: string | null;
+	/** 新建文件的 write 写入的全文：没有 diff 时据此显示新增的内容。 */
+	content?: string;
 	/** 第一处改动所在的新文件行号（从 1 起）。 */
 	firstChangedLine: number | null;
 }
@@ -149,6 +158,7 @@ export function toolCallStatus(input: ToolCallInput): ToolCallStatus {
 	if (input.running && !input.result) return "running";
 	if (input.jobStatus === "running") return "background";
 	if (interrupted) return "interrupted";
+	if (askEndedBy(input.result) === "owner") return "ok";
 	if (input.result?.isError === true || input.jobStatus === "failed")
 		return "error";
 	if (input.result) return "ok";
@@ -212,16 +222,17 @@ function writeFacts(
 	const d = detailsRecord(result);
 	const diff = (d ? str(d.diff) : null) || null;
 	const overwritten = d?.overwritten === true;
+	const content = typeof args.content === "string" ? args.content : null;
 	const changes: ToolFileChange[] = [
 		{
 			path,
 			op: overwritten ? "overwrite" : "create",
+			...(!diff && !overwritten && content !== null ? { content } : {}),
 			diff,
 			firstChangedLine: d ? num(d.firstChangedLine) : null,
 		},
 	];
 	if (diff) return { files, changed: files, counts: diffStats(diff), changes };
-	const content = typeof args.content === "string" ? args.content : null;
 	return {
 		files,
 		changed: files,

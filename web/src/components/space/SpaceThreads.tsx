@@ -11,14 +11,15 @@ import { parseTitleCard } from "../../lib/title";
 import { patchThread } from "../../state/actions";
 import { useIndex } from "../../state/stores";
 import { useArchiveThread } from "../thread/ArchiveDialog";
-import { Icon } from "../ui/icons";
 import {
 	Button,
 	describeError,
+	IconButton,
 	Menu,
 	TextInput,
 	ThreadStateIcon,
 } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { ThreadCard } from "./ThreadCard";
 
 const DONE_WINDOW_MS = 7 * 24 * 3600_000;
@@ -91,14 +92,13 @@ function CardMenu({ thread }: { thread: Thread }): ReactNode {
 					},
 				]}
 				trigger={(p) => (
-					<button
-						type="button"
-						aria-label={t("space.threadMenu")}
-						className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted opacity-70 transition-[opacity,background-color] duration-150 hover:bg-hover hover:text-fg hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100"
+					<IconButton
+						icon="more"
+						box="sm"
+						label={t("space.threadMenu")}
+						className="opacity-70 hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100"
 						{...p}
-					>
-						<Icon name="more" size={15} />
-					</button>
+					/>
 				)}
 			/>
 			{dialog}
@@ -189,7 +189,11 @@ function AddThreadPicker({
 				</Button>
 			</span>
 			{candidates.length === 0 && (
-				<p className="px-1 text-faint text-xs">{t("space.addThreadEmpty")}</p>
+				<div className="px-1">
+					<EmptyLine>
+						{t(q.trim() ? "space.addThreadNoMatch" : "space.addThreadEmpty")}
+					</EmptyLine>
+				</div>
 			)}
 			{candidates.map((th) => (
 				<button
@@ -227,7 +231,7 @@ export function SpaceThreads({ spaceId }: { spaceId: string }): ReactNode {
 		groups.needYou.length + groups.active.length + groups.done.length === 0;
 	return (
 		<div data-testid="space-threads" className="flex flex-col gap-4">
-			{empty && <p className="text-faint text-sm">{t("space.noThreads")}</p>}
+			{empty && <EmptyLine>{t("space.noThreads")}</EmptyLine>}
 			<Section title={t("space.needYou")} threads={groups.needYou} />
 			<Section title={t("space.active")} threads={groups.active} />
 			<Section title={t("space.done")} threads={groups.done} />

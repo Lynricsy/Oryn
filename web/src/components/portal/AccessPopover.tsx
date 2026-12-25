@@ -280,7 +280,6 @@ export function AccessPopover({
 				ref={triggerRef}
 				icon="settings"
 				box="sm"
-				size={15}
 				label={t("portal.access")}
 				aria-expanded={open}
 				aria-haspopup="dialog"

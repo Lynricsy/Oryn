@@ -9,7 +9,13 @@ import {
 	startAuthentication,
 } from "@simplewebauthn/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Schemas, UNAUTHORIZED_EVENT } from "../../api/client";
@@ -187,6 +193,24 @@ describe("Passkey 列表", () => {
 		expect(await screen.findByText(/还剩 8 \/ 10 个/)).toBeInTheDocument();
 	});
 
+	it("列表读取失败：不说「还没有 Passkey」，重试后出现", async () => {
+		const real = globalThis.fetch;
+		let down = true;
+		vi.stubGlobal("fetch", async (input: Request) =>
+			down && new URL(input.url).pathname === "/api/v1/auth/passkeys"
+				? Response.json({ code: "internal", message: "boom" }, { status: 500 })
+				: real(input),
+		);
+		mount();
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("没能读取这部分内容");
+		expect(screen.queryByText("还没有 Passkey")).not.toBeInTheDocument();
+		down = false;
+		fireEvent.click(within(alert).getByRole("button", { name: "重试" }));
+		expect(await screen.findByText("MacBook")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
 	it("只剩一把且没启用密码登录时没有删除按钮", async () => {
 		items = [passkey("pk-mac", "MacBook", true)];
 		mount();
@@ -222,7 +246,7 @@ describe("删除", () => {
 			await screen.findByRole("button", { name: "删除「YubiKey」" }),
 		);
 		const del = await answerConfirm(true);
-		expect(del.title).toBe("删除「YubiKey」？");
+		expect(del.title).toBe("删除 Passkey「YubiKey」？");
 		expect(del.danger).toBe(true);
 		const verify = await answerConfirm(true);
 		expect(verify.title).toBe("验证身份");

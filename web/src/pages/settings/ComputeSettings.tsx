@@ -19,6 +19,7 @@ import {
 	useRunnerOnline,
 	useRunners,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge, Callout } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -29,9 +30,9 @@ import {
 	ErrorText,
 	IconButton,
 	Menu,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
+import { LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -293,6 +294,7 @@ function ProviderRow({ provider: p }: { provider: Provider }): ReactNode {
 							if (
 								await confirmAction({
 									title: t("providers.deleteConfirm", { name: p.name }),
+									body: t("providers.deleteConfirmBody"),
 									action: t("common.delete"),
 									danger: true,
 								})
@@ -371,10 +373,10 @@ function ProvidersGroup(): ReactNode {
 				</>
 			}
 		>
-			{providers.isPending && <Spinner />}
-			<ErrorText error={providers.error} />
+			{providers.isPending && <Skeleton count={2} />}
+			<LoadError query={providers} />
 			{providers.isSuccess && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("providers.empty")}</p>
+				<EmptyPanel>{t("providers.empty")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>
@@ -517,10 +519,10 @@ function RunnersGroup(): ReactNode {
 				</Button>
 			}
 		>
-			{runners.isPending && <Spinner />}
-			<ErrorText error={runners.error} />
+			{runners.isPending && <Skeleton count={2} />}
+			<LoadError query={runners} />
 			{runners.isSuccess && list.length === 0 && (
-				<p className="px-1.5 text-faint text-sm">{t("runner.emptyHint")}</p>
+				<EmptyPanel>{t("runner.emptyHint")}</EmptyPanel>
 			)}
 			{list.length > 0 && (
 				<GroupList>

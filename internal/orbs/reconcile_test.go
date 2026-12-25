@@ -3,6 +3,7 @@ package orbs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -202,6 +203,26 @@ type brokenSetup struct{}
 
 func (brokenSetup) Plan(context.Context, db.Orb) (SetupPlan, error) {
 	return SetupPlan{}, errors.New("no plan")
+}
+
+// busySetup 头一次准备参数时数据库正忙。
+type busySetup struct{ calls atomic.Int32 }
+
+func (b *busySetup) Plan(context.Context, db.Orb) (SetupPlan, error) {
+	if b.calls.Add(1) == 1 {
+		return SetupPlan{}, fmt.Errorf("读取 orb 的项目: %w", context.DeadlineExceeded)
+	}
+	return SetupPlan{}, nil
+}
+
+// 准备参数时数据库暂时忙：环境不判失败，由周期对账接着走完，不用主人再唤醒一次。
+func TestSetupPlanRetriesWhenDatabaseBusy(t *testing.T) {
+	setup := &busySetup{}
+	h := newHarness(t, newFakeDriver(), setup, func(c *Config) { c.EvalInterval = 20 * time.Millisecond })
+	orb, err := h.svc.Create(context.Background(), CreateParams{})
+	require.NoError(t, err)
+	h.waitState(orb.ID, StateReady, 10*time.Second)
+	assert.NotContains(t, h.eventSeq(orb.ID), "setting_up>failed")
 }
 
 // 周期对账不打断正常推进中的 orb：脚本、停机都远慢于对账周期时，状态依次变化，每一步只执行一次。

@@ -17,6 +17,7 @@ import { installDeviceCorners } from "./lib/device-corners";
 import { installDownloadNotice } from "./lib/download-notice";
 import { installFloatSurface } from "./lib/float-surface";
 import { host } from "./lib/host";
+import { retryQuery } from "./lib/query-retry";
 import { quickHost } from "./lib/quick-host";
 import { installRail } from "./lib/rail";
 import { installSquircle } from "./lib/squircle";
@@ -49,7 +50,9 @@ async function boot() {
 		installMock();
 	}
 	const queryClient = new QueryClient({
-		defaultOptions: { queries: { refetchOnWindowFocus: false } },
+		defaultOptions: {
+			queries: { refetchOnWindowFocus: false, retry: retryQuery },
+		},
 	});
 	// 与 squircle / 词典加载并行提前发起身份查询，让 AppShell 挂载时身份已就绪或已在途
 	if (!PUBLIC_PATH.test(pathname)) {

@@ -727,6 +727,45 @@ func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription
 	return items, nil
 }
 
+const listQuestionNotifications = `-- name: ListQuestionNotifications :many
+SELECT CAST(request_id AS TEXT) AS request_id, resolved_at FROM notifications
+WHERE thread_id = CAST(?1 AS TEXT) AND kind = 'input' AND instr(request_id, CAST(?2 AS TEXT)) > 0
+`
+
+type ListQuestionNotificationsParams struct {
+	ThreadID   string `json:"threadId"`
+	QuestionID string `json:"questionId"`
+}
+
+type ListQuestionNotificationsRow struct {
+	RequestID  string `json:"requestId"`
+	ResolvedAt *int64 `json:"resolvedAt"`
+}
+
+// Notifications of a Space question card. One notification may cover several cards: request_id is their ids joined by ",".
+func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestionNotificationsParams) ([]ListQuestionNotificationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listQuestionNotifications, arg.ThreadID, arg.QuestionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListQuestionNotificationsRow{}
+	for rows.Next() {
+		var i ListQuestionNotificationsRow
+		if err := rows.Scan(&i.RequestID, &i.ResolvedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentMainMessages = `-- name: ListRecentMainMessages :many
 SELECT seq, payload FROM entries
 WHERE thread_id = ?1 AND type = 'message' AND instr(file, '/') = 0

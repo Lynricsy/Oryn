@@ -42,7 +42,8 @@ import { revealInProcess } from "../transcript/process-view";
 import type { RevealTarget } from "../transcript/reveal";
 import { StatusDot, type Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
-import { ErrorText, IconButton, Menu, type MenuItem } from "../ui/primitives";
+import { IconButton, Menu, type MenuItem } from "../ui/primitives";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useOpenWorkItem } from "../workitems/item-link";
 import { WorkItemCreateDialog } from "../workitems/WorkItemCreateDialog";
 import { WorkItemsSection } from "../workitems/WorkItemsSection";
@@ -316,17 +317,21 @@ export function BotSide({
 		attention.data !== undefined &&
 		openItems.data !== undefined &&
 		closedItems.data !== undefined &&
+		reminders.data !== undefined &&
+		recap.data !== undefined &&
 		needs === 0 &&
 		scheduled.length === 0 &&
-		!recap.data?.enabled &&
+		!recap.data.enabled &&
 		paused === 0 &&
 		items === 0 &&
 		timeline.entries.length === 0;
 	const body = (
 		<div className="flex flex-col gap-6">
-			{attention.isError && (
-				<div className="px-2">
-					<ErrorText error={attention.error} />
+			{(attention.error || reminders.error || recap.error) && (
+				<div className="flex flex-col gap-2 px-2">
+					<LoadError query={attention} />
+					<LoadError query={reminders} />
+					<LoadError query={recap} />
 				</div>
 			)}
 			<BotSideNeeds
@@ -371,12 +376,9 @@ export function BotSide({
 				onJump={jump}
 			/>
 			{empty && (
-				<p
-					data-testid="bot-side-empty"
-					className="m-0 px-2 py-6 text-center text-faint text-xs"
-				>
-					{t("botSide.empty")}
-				</p>
+				<div className="px-2">
+					<EmptyLine testId="bot-side-empty">{t("botSide.empty")}</EmptyLine>
+				</div>
 			)}
 		</div>
 	);
