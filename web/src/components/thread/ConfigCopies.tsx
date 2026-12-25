@@ -448,7 +448,7 @@ function CopyDetail({
 						<CopyButton text={data.text} label={t("configCopies.copy")} />
 						<Button
 							size="sm"
-							disabled={busy}
+							pending={busy}
 							onClick={() => download.mutate(false)}
 						>
 							{t("configCopies.download")}
@@ -457,7 +457,7 @@ function CopyDetail({
 				)}
 				<Button
 					size="sm"
-					disabled={busy}
+					pending={busy}
 					onClick={async () => {
 						if (
 							await confirmAction({
@@ -473,7 +473,7 @@ function CopyDetail({
 				</Button>
 				<Button
 					size="sm"
-					disabled={busy}
+					pending={busy}
 					onClick={async () => {
 						if (
 							await confirmAction({

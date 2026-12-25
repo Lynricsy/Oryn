@@ -1843,9 +1843,19 @@ export const Composer = memo(function Composer({
 		}
 	};
 
+	// 已经改动过的立即显示；原样留着的过 300ms 还没应答才显示，平常发送不闪一下
+	const [slowSend, setSlowSend] = useState(false);
+	useEffect(() => {
+		if (!inFlight) return;
+		const timer = setTimeout(() => setSlowSend(true), 300);
+		return () => {
+			clearTimeout(timer);
+			setSlowSend(false);
+		};
+	}, [inFlight]);
 	const waiting =
 		inFlight !== null &&
-		text !== inFlight.body &&
+		(slowSend || text !== inFlight.body) &&
 		sentStillShown(inFlight, text);
 	// 上传未完成、密钥还在等回答时不能发送（否则附件 / 粘贴会被悄悄漏掉）；出错的文件不随消息发送
 	const canSend =
@@ -1900,7 +1910,7 @@ export const Composer = memo(function Composer({
 				<IconButton
 					icon="stop"
 					label={t("waiting.stop")}
-					disabled={returning}
+					pending={returning}
 					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}

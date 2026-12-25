@@ -264,7 +264,7 @@ export function ProcTopPopover({
 												size={12}
 												box="xs"
 												label={stopLabel(stoppable)}
-												disabled={busy}
+												pending={busy}
 												onClick={() => {
 													setStopError(null);
 													setPicked({ orbId, stop: stoppable });

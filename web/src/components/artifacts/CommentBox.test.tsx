@@ -148,7 +148,7 @@ describe("提交在途", () => {
 		const resend = within(list).getByRole("button", { name: "重发" });
 		fireEvent.click(resend);
 		await waitFor(() => expect(sent).toHaveLength(2));
-		expect(resend).toBeDisabled();
+		expect(resend).toHaveAttribute("aria-busy", "true");
 		await sent[1]?.answer(false);
 		expect(list).toHaveTextContent("写了很长的评论");
 		fireEvent.click(resend);

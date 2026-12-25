@@ -14,7 +14,6 @@ import {
 	Dialog,
 	describeError,
 	ErrorText,
-	Spinner,
 } from "../ui/primitives";
 
 /** 在 runner 上移除线程的 worktree（`git worktree remove`，不带 `--force`）。 */
@@ -81,12 +80,7 @@ export function ArchiveDialog({
 						<Button onClick={onClose} disabled={busy}>
 							{t("common.cancel")}
 						</Button>
-						<Button
-							variant="primary"
-							disabled={busy}
-							onClick={() => void run()}
-						>
-							{busy && <Spinner size={13} />}
+						<Button variant="primary" busy={busy} onClick={() => void run()}>
 							{t(shipped ? "thread.archiveShipped" : "thread.archive")}
 						</Button>
 					</>

@@ -74,7 +74,7 @@ function ConsentRow({
 					<Button
 						size="sm"
 						variant="danger"
-						disabled={save.busy}
+						pending={save.busy}
 						onClick={() => void revoke()}
 					>
 						{t("privacy.revoke")}
@@ -83,7 +83,7 @@ function ConsentRow({
 					onAllow && (
 						<Button
 							size="sm"
-							disabled={save.busy}
+							pending={save.busy}
 							onClick={() => void save.run(onAllow)}
 						>
 							{t("webConsent.allow")}

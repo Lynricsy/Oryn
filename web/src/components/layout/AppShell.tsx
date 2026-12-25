@@ -580,7 +580,7 @@ function Shell(): ReactNode {
 				<ActionError step="meLoad" error={me.error} />
 				<Button
 					size="sm"
-					disabled={me.isFetching}
+					busy={me.isFetching}
 					onClick={() => void me.refetch()}
 				>
 					{t("actionError.retry")}

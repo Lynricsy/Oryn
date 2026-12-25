@@ -969,7 +969,8 @@ function ChangesView({
 							<Button
 								size="sm"
 								variant="ghost"
-								disabled={staging || files.every((f) => f.staged === "full")}
+								pending={staging}
+								disabled={files.every((f) => f.staged === "full")}
 								onClick={() =>
 									void stage(
 										files.filter((f) => f.staged !== "full"),
@@ -982,7 +983,8 @@ function ChangesView({
 							<Button
 								size="sm"
 								variant="ghost"
-								disabled={staging || files.every((f) => f.staged === "none")}
+								pending={staging}
+								disabled={files.every((f) => f.staged === "none")}
 								onClick={() =>
 									void stage(
 										files.filter((f) => f.staged !== "none"),

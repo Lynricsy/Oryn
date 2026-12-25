@@ -203,7 +203,8 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 				<Button
 					variant="primary"
 					className="ml-auto"
-					disabled={!dirty || form.conflicts.length > 0 || put.isPending}
+					busy={put.isPending}
+					disabled={!dirty || form.conflicts.length > 0}
 					onClick={() =>
 						put.mutate(
 							{ enabled: settings.enabled, ownerNames: names },
@@ -301,7 +302,7 @@ export function OwnerDecideCard({
 								key={p.id}
 								size="sm"
 								variant="ghost"
-								disabled={busy}
+								pending={busy}
 								onClick={() => {
 									form.set("baseUrl", p.baseUrl);
 									form.set("model", p.model);
@@ -388,7 +389,12 @@ export function OwnerDecideCard({
 								onConfirm={() => del.mutate()}
 							/>
 						)}
-						<Button type="submit" variant="primary" disabled={!canSave || busy}>
+						<Button
+							type="submit"
+							variant="primary"
+							pending={busy}
+							disabled={!canSave}
+						>
 							{t("common.save")}
 						</Button>
 					</div>

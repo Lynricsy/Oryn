@@ -132,10 +132,9 @@ export function AuditCard(): ReactNode {
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={audit.isFetchingNextPage}
+							busy={audit.isFetchingNextPage}
 							onClick={() => void audit.fetchNextPage()}
 						>
-							{audit.isFetchingNextPage && <Spinner size={12} />}
 							{t("sshPage.audit.more")}
 						</Button>
 					</div>

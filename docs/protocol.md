@@ -3584,9 +3584,9 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 
 |路由|请求 → 响应|语义与校验错误|
 |---|---|---|
-|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节 → `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；大小没有固定上限，收完之后 box 的磁盘剩不到 1 GiB 时回 507 `no_space`；字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
+|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节 → `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；大小没有固定上限，开始前会按估算留出 1 GiB，留不出时回 507 `no_space`；字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
 |`GET /box/apps`|— → `200 OrbBoxAppsState`|无锁读取原子快照。试运行期间 `live` 与 `releases` 报 `Trial.Prev` 的已确认状态（首次部署为 `live: ""`），从进入 `activate` / `rollback`（参数校验后）到返回全程带 `activating`|
-|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；至少给 box 的磁盘留 1 GiB）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
+|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；开始前会按估算留出 1 GiB）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
 |`POST /box/apps/{app}/rollback`|`OrbBoxRollbackRequest` → `200 OrbBoxResult`|切回已在 `Releases` 中的版本并探测端口（不解包、不裁剪），失败退回原 `live` 且保留目标目录|
 |`POST /box/apps/{app}/restart`|`OrbBoxRestartRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|更新 `env`（`ORYN_DEPLOYMENT_DATA_DIRECTORY` 的 `~/…` 展开为绝对路径）并重启全部服务、探测端口；不就绪不回退，新 `env` 保留|
 |`DELETE /box/apps/{app}?purge=0\|1`|— → `204`|停止服务、从状态移除并删除 `releases/` 与 `current`（`purge=1` 连 `data/` 一起删，否则保留非空 `data/`）；app 不存在也回 204|
@@ -3602,7 +3602,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`release_exists`|`activate` 的 `releaseId` 已在保留列表中且非当前 `live`（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
 |`box_changes`|新旧 release 的 `source` 均为真、`current/.git` 存在且未传 `discardBoxChanges` 时，线上目录有未提交改动，或线上 `HEAD` 不是新 release `HEAD` 的祖先|
 |`bad_archive`|非合法 gzip / tar、条目路径非法或逃出根、硬链接目标非法，或含设备 / FIFO 等不支持条目|
-|`no_space`|box 的磁盘放不下：没有固定上限，解包之后至少留 1 GiB|
+|`no_space`|box 的磁盘放不下：没有固定上限，开始前会按估算留出 1 GiB|
 |`switch_failed`|`switchApp` 落盘或原子切换 `current` 符号链接失败（`activate` / `rollback` 随即回退）|
 |`not_listening`|`readyTimeoutSec` 内未监听端口，或该 app 的服务全部进入 `failed`（`activate` / `rollback` 回退，`restart` 不回退）|
 |`release_not_found`|`rollback` 的 `releaseId` 不在 `Releases` 中或磁盘目录缺失（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|

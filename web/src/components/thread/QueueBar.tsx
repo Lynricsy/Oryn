@@ -54,7 +54,13 @@ import { Badge } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { ImageViewer, type LightboxImage } from "../ui/ImageViewer";
 import { Icon } from "../ui/icons";
-import { Button, describeError, IconButton, TextArea } from "../ui/primitives";
+import {
+	Button,
+	describeError,
+	IconButton,
+	Menu,
+	TextArea,
+} from "../ui/primitives";
 import { TokenPill } from "../ui/TokenPill";
 import { LostText } from "./LostText";
 
@@ -263,6 +269,7 @@ function Item({
 	item,
 	lane,
 	index,
+	last,
 	edit,
 	onView,
 }: {
@@ -273,6 +280,8 @@ function Item({
 	edit: QueueEdit | undefined;
 	lane: QueueLane;
 	index: number;
+	/** 后面没有能换位置的了 */
+	last: boolean;
 }) {
 	const { t, i18n } = useTranslation();
 	const assets = useAssetUrls();
@@ -408,6 +417,13 @@ function Item({
 		extraGalleryItems.length > 0 ||
 		extraImages > 0;
 	const displayBody = parsed.body.trim();
+	const moveTo = (toIndex: number) =>
+		void run(threadId, {
+			type: "queue_move",
+			queueId: item.id,
+			toIndex,
+			toLane: lane,
+		});
 	return (
 		<li
 			draggable={item.editable}
@@ -442,12 +458,35 @@ function Item({
 			} ${item.pending ? "opacity-80" : ""}`}
 		>
 			{item.editable && (
-				<span
-					className="mt-0.5 cursor-grab select-none text-ghost active:cursor-grabbing"
-					aria-hidden="true"
-				>
-					⋮⋮
-				</span>
+				// 拖动排序在触屏和键盘上用不了：点开它可以上移、下移
+				<Menu
+					align="left"
+					trigger={(p) => (
+						<button
+							type="button"
+							{...p}
+							aria-label={t("queue.reorder")}
+							title={t("queue.reorder")}
+							className="tap mt-0.5 cursor-grab select-none rounded-xs text-faint hover:text-fg active:cursor-grabbing"
+						>
+							⋮⋮
+						</button>
+					)}
+					items={[
+						{
+							key: "up",
+							label: t("queue.moveUp"),
+							disabled: index === 0,
+							onSelect: () => moveTo(index - 1),
+						},
+						{
+							key: "down",
+							label: t("queue.moveDown"),
+							disabled: last,
+							onSelect: () => moveTo(index + 1),
+						},
+					]}
+				/>
 			)}
 			<span
 				className={`mt-0.5 inline-flex shrink-0 items-center ${isSteer ? "text-accent-ink" : "text-faint"}`}
@@ -657,7 +696,7 @@ function Item({
 				/>
 			)}
 			{item.editable && editing === null && (
-				<div className="flex shrink-0 items-center gap-0.5">
+				<div className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-2">
 					{lane === "followUp" && (
 						<IconButton
 							icon="bolt"
@@ -831,9 +870,7 @@ function QueueList({
 								<div key={lane}>
 									<div className="mb-1 flex items-center gap-1.5 font-medium text-2xs text-faint">
 										<span>{t(`queue.${lane}`)}</span>
-										<span className="tabular-nums opacity-75">
-											{list.length}
-										</span>
+										<span className="tabular-nums">{list.length}</span>
 									</div>
 									<ul className="flex flex-col gap-1">
 										{list.map((item, i) => (
@@ -844,6 +881,7 @@ function QueueList({
 												item={item}
 												lane={lane}
 												index={i}
+												last={!list[i + 1] || list[i + 1]?.pending === true}
 												edit={editOf.get(item)}
 											/>
 										))}

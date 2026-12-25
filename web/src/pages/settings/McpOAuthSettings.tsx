@@ -249,9 +249,9 @@ export function ManualCallbackDialog({
 							type="submit"
 							form={formId}
 							variant="primary"
-							disabled={value === "" || finish.isPending}
+							busy={finish.isPending}
+							disabled={value === ""}
 						>
-							{finish.isPending && <Spinner size={13} />}
 							{t("mcpOAuth.manual.submit")}
 						</Button>
 					)}
@@ -372,9 +372,9 @@ function ClientDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || put.isPending}
+						busy={put.isPending}
+						disabled={!valid}
 					>
-						{put.isPending && <Spinner size={13} />}
 						{t("common.save")}
 					</Button>
 				</>
@@ -603,10 +603,9 @@ function ServerRow({ server }: { server: McpOAuthServer }): ReactNode {
 					<Button
 						size="sm"
 						variant={server.status === "ok" ? "secondary" : "primary"}
-						disabled={authorize.isPending}
+						busy={authorize.isPending}
 						onClick={start}
 					>
-						{authorize.isPending && <Spinner size={12} />}
 						{server.status === "unauthorized"
 							? t("mcpOAuth.authorize")
 							: t("mcpOAuth.reauthorize")}

@@ -79,11 +79,7 @@ export function NewBoxDialog({ onClose }: { onClose: () => void }): ReactNode {
 					>
 						{t("boxes.new.handOff")}
 					</Button>
-					<Button
-						variant="primary"
-						disabled={create.isPending}
-						onClick={submit}
-					>
+					<Button variant="primary" busy={create.isPending} onClick={submit}>
 						{t("boxes.new.create")}
 					</Button>
 				</>

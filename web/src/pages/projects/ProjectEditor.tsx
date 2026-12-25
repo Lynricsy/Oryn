@@ -562,9 +562,8 @@ export function ProjectEditor({
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={
-						save.busy || !nameOk || !gitPairOk || form.conflicts.length > 0
-					}
+					busy={save.busy}
+					disabled={!nameOk || !gitPairOk || form.conflicts.length > 0}
 				>
 					{section === "create" ? t("common.create") : t("common.save")}
 				</Button>

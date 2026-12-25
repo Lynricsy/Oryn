@@ -102,7 +102,7 @@ function RerankRestart({
 					<Button
 						size="sm"
 						variant="primary"
-						disabled={confirm.isPending}
+						busy={confirm.isPending}
 						onClick={() => confirm.mutate()}
 					>
 						{t("memoryPage.models.restarted")}
@@ -347,7 +347,8 @@ function EndpointForm({
 				<Button
 					type="submit"
 					variant="primary"
-					disabled={!canSave || put.isPending}
+					busy={put.isPending}
+					disabled={!canSave}
 				>
 					{t("common.save")}
 				</Button>

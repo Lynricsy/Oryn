@@ -160,7 +160,7 @@ describe("确认卡", () => {
 		const approve = screen.getByRole("button", { name: "批准" });
 		const decline = screen.getByRole("button", { name: "拒绝" });
 		fireEvent.click(approve);
-		await waitFor(() => expect(approve).toBeDisabled());
+		await waitFor(() => expect(approve).toHaveAttribute("aria-busy", "true"));
 		expect(decline).toBeDisabled();
 		fireEvent.click(approve);
 		fireEvent.click(decline);
@@ -169,7 +169,7 @@ describe("确认卡", () => {
 		indexStore.getState().upsertOrb(orbOf({ resize: resize() }));
 		resolve(reply(resize({ state: "applying" })));
 		await waitFor(() => expect(qc.isMutating()).toBe(0));
-		expect(approve).toBeDisabled();
+		expect(approve).toHaveAttribute("aria-busy", "true");
 		fireEvent.click(approve);
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});

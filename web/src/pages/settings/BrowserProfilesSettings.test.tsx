@@ -536,7 +536,7 @@ describe("BrowserProfilesSettings", () => {
 		let dialog = await openManage("工作账号");
 		expect(
 			within(dialog).getByRole("button", { name: i18n.t("common.delete") }),
-		).toBeDisabled();
+		).toHaveAttribute("aria-disabled", "true");
 		expect(dialog).toHaveTextContent(
 			i18n.t("browserProfiles.deleteHeldBy", { thread: "重构重连" }),
 		);

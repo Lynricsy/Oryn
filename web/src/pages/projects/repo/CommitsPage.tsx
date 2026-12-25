@@ -111,10 +111,9 @@ function CommitList({
 				<div ref={more} className="mt-2 flex justify-center">
 					<Button
 						size="sm"
-						disabled={q.isFetchingNextPage}
+						busy={q.isFetchingNextPage}
 						onClick={() => void q.fetchNextPage()}
 					>
-						{q.isFetchingNextPage && <Spinner size={12} />}
 						{t("projectRepo.commits.loadMore")}
 					</Button>
 				</div>

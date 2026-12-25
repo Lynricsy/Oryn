@@ -94,7 +94,7 @@ it("没有回合在跑、有消息排着：停止只取回点击时看到的那�
 	wait("a", "b", "auto-c", "d");
 	expect(returnWaiting).toHaveBeenCalledTimes(1);
 	expect(returnWaiting).toHaveBeenCalledWith(A, ["a", "b", "auto-c"]);
-	expect(button).toBeDisabled();
+	expect(button).toHaveAttribute("aria-busy", "true");
 	expect(screen.getByTestId("waiting-bar")).toHaveTextContent(
 		i18n.t("waiting.returning"),
 	);

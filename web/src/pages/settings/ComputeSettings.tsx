@@ -139,9 +139,9 @@ function CreateDialog({
 							type="submit"
 							form={formId}
 							variant="primary"
-							disabled={busy || !name.trim()}
+							busy={busy}
+							disabled={!name.trim()}
 						>
-							{busy && <Spinner size={13} />}
 							{t("common.create")}
 						</Button>
 					</>

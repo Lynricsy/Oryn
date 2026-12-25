@@ -506,7 +506,7 @@ export default function RolesPage(): ReactNode {
 											size="sm"
 											variant="ghost"
 											icon="trash"
-											disabled={avatarSave.busy}
+											pending={avatarSave.busy}
 											onClick={() => void putAvatar(r.role, {})}
 										>
 											{t("agentPages.removeAvatar")}

@@ -325,7 +325,7 @@ export function Launcher(): ReactNode {
 				<div className="flex flex-wrap gap-2">
 					<Button
 						variant="danger"
-						disabled={busy}
+						pending={busy}
 						data-testid="launcher-change-confirm"
 						onClick={() =>
 							void run("launcher_change_server", { confirm: true })
@@ -381,14 +381,14 @@ export function Launcher(): ReactNode {
 				<div className="flex flex-wrap gap-2">
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						onClick={() => {
 							setProposed(null);
 							void run("launcher_connect", { url: confirming });
 						}}
 						data-testid="launcher-confirm-connect"
 					>
-						{busy ? <Spinner /> : t("launcher.connect")}
+						{t("launcher.connect")}
 					</Button>
 					<Button
 						variant="ghost"
@@ -438,7 +438,7 @@ export function Launcher(): ReactNode {
 							{scannable && (
 								<Button
 									icon="qr"
-									disabled={busy}
+									pending={busy}
 									onClick={() => void scan()}
 									data-testid="launcher-scan"
 								>
@@ -450,10 +450,11 @@ export function Launcher(): ReactNode {
 					<Button
 						type="submit"
 						variant="primary"
-						disabled={busy || !url.trim()}
+						busy={busy}
+						disabled={!url.trim()}
 						data-testid="launcher-connect"
 					>
-						{busy ? <Spinner /> : t("launcher.connect")}
+						{t("launcher.connect")}
 					</Button>
 					{scanError === "denied" && (
 						<div className="flex flex-wrap items-center gap-2">
@@ -509,7 +510,7 @@ export function Launcher(): ReactNode {
 					{mobile ? (
 						<Button
 							variant="primary"
-							disabled={busy}
+							pending={busy}
 							onClick={() => void copyAndOpen(state.code)}
 							data-testid="launcher-open-browser"
 						>
@@ -517,7 +518,7 @@ export function Launcher(): ReactNode {
 						</Button>
 					) : (
 						<Button
-							disabled={busy}
+							pending={busy}
 							onClick={() => void run("launcher_open_browser")}
 							data-testid="launcher-open-browser"
 						>
@@ -553,15 +554,15 @@ export function Launcher(): ReactNode {
 				<div className="mt-4 flex flex-wrap gap-2">
 					<Button
 						variant="primary"
-						disabled={busy}
+						busy={busy}
 						data-testid="launcher-retry"
 						onClick={() => void run("launcher_retry")}
 					>
-						{busy ? <Spinner /> : t("launcher.retry")}
+						{t("launcher.retry")}
 					</Button>
 					<Button
 						variant="ghost"
-						disabled={busy}
+						pending={busy}
 						onClick={() => setConfirmLocal(true)}
 					>
 						{t("launcher.changeServer")}

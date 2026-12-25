@@ -129,7 +129,7 @@ function VersionItem({
 						<Button
 							size="sm"
 							variant="ghost"
-							disabled={busy}
+							pending={busy}
 							onClick={() => onPin(null)}
 						>
 							{t("memoryPage.owner.versions.unpin")}
@@ -139,7 +139,7 @@ function VersionItem({
 							<Button
 								size="sm"
 								icon="pin"
-								disabled={busy}
+								pending={busy}
 								onClick={() => onPin(v.id)}
 							>
 								{t("memoryPage.owner.versions.pin")}

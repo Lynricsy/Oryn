@@ -232,12 +232,7 @@ export function ConfirmDeleteDialog({
 					<Button variant="ghost" onClick={onClose}>
 						{t("common.cancel")}
 					</Button>
-					<Button
-						variant="danger"
-						disabled={busy}
-						onClick={() => void remove()}
-					>
-						{busy && <Spinner size={12} />}
+					<Button variant="danger" busy={busy} onClick={() => void remove()}>
 						{t("common.delete")}
 					</Button>
 				</>
@@ -320,10 +315,10 @@ export function TextFileDialog({
 					</Button>
 					<Button
 						variant="primary"
-						disabled={base === undefined || busy}
+						busy={busy}
+						disabled={base === undefined}
 						onClick={() => void save()}
 					>
-						{busy && <Spinner size={12} />}
 						{t("common.save")}
 					</Button>
 				</>

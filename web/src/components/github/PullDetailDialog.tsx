@@ -161,10 +161,10 @@ export function PullDetailDialog({
 			<Button
 				size="sm"
 				icon="sparkle"
+				busy={busy === kind}
 				disabled={busy !== null}
 				onClick={() => void analyze(kind, data)}
 			>
-				{busy === kind && <Spinner size={12} />}
 				{t("thread.pr.detail.analyze")}
 			</Button>
 		);
@@ -198,7 +198,7 @@ export function PullDetailDialog({
 							size={14}
 							box="sm"
 							label={t("thread.pr.detail.refresh")}
-							disabled={isFetching}
+							busy={isFetching}
 							onClick={() => void refetch()}
 						/>
 						<a

@@ -228,10 +228,11 @@ export function SwapOrbDialog({
 					<Button onClick={onClose}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
-						disabled={!target || blocked !== null || swap.isPending}
+						busy={swap.isPending}
+						disabled={!target || blocked !== null}
 						onClick={submit}
 					>
-						{swap.isPending ? <Spinner /> : t("orbSwap.submit")}
+						{t("orbSwap.submit")}
 					</Button>
 				</>
 			}

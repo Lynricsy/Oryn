@@ -148,7 +148,8 @@ function TopicForm({
 					type="submit"
 					size="sm"
 					variant="primary"
-					disabled={!ready || pending}
+					busy={pending}
+					disabled={!ready}
 				>
 					{submitLabel}
 				</Button>

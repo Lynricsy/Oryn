@@ -9,7 +9,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActionsBlock } from "../../lib/view/spec";
 import { Icon } from "../ui/icons";
-import { Button, buttonClass, describeError, Spinner } from "../ui/primitives";
+import { Button, buttonClass, describeError } from "../ui/primitives";
 import { useView } from "./context";
 
 export function ActionsView({ block }: { block: ActionsBlock }): ReactNode {
@@ -124,13 +124,13 @@ export function ActionsView({ block }: { block: ActionsBlock }): ReactNode {
 							icon={isChosen && !pending ? "check" : undefined}
 							title={b.label}
 							// 选中的那个保持墨色（不走禁用态的灰底），只是不再响应
+							busy={isChosen && pending}
 							disabled={locked ? !isChosen : !canAnswer}
 							aria-disabled={isChosen || undefined}
 							aria-pressed={locked ? isChosen : undefined}
 							onClick={isChosen ? undefined : () => choose(i)}
 							className="max-w-full"
 						>
-							{isChosen && pending && <Spinner size={12} />}
 							<span className="min-w-0 truncate">{b.label}</span>
 						</Button>
 					);

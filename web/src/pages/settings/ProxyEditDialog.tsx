@@ -23,7 +23,6 @@ import {
 	Dialog,
 	ErrorText,
 	FIELD,
-	Spinner,
 	TextInput,
 } from "../../components/ui/primitives";
 import { FormField } from "../../components/ui/workbench";
@@ -183,9 +182,9 @@ export function ProxyEditDialog({
 						type="submit"
 						form={formId}
 						variant="primary"
-						disabled={!valid || pending}
+						busy={pending}
+						disabled={!valid}
 					>
-						{pending && <Spinner size={13} />}
 						{proxy ? t("common.save") : t("common.create")}
 					</Button>
 				</>

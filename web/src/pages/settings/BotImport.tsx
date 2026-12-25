@@ -209,7 +209,7 @@ function TemplateCard({
 				</span>
 				<Button
 					size="sm"
-					disabled={busy}
+					pending={busy}
 					aria-label={t("botImport.templates.useNamed", { name: tpl.name })}
 					onClick={() => onPick(tpl)}
 				>
@@ -359,7 +359,7 @@ function JsonSource({
 				<Button
 					size="sm"
 					icon="upload"
-					disabled={busy}
+					pending={busy}
 					onClick={() => fileRef.current?.click()}
 				>
 					{t("botImport.json.pick")}
@@ -371,10 +371,10 @@ function JsonSource({
 					size="sm"
 					variant="primary"
 					className="ml-auto"
-					disabled={busy || !text.trim()}
+					busy={busy}
+					disabled={!text.trim()}
 					onClick={() => submit(text)}
 				>
-					{busy && <Spinner size={12} />}
 					{t("botImport.json.preview")}
 				</Button>
 			</div>
@@ -940,7 +940,8 @@ function PreviewStep({
 				</Button>
 				<Button
 					variant="primary"
-					disabled={count === 0 || run.isPending}
+					busy={run.isPending}
+					disabled={count === 0}
 					onClick={() =>
 						run.mutate(
 							{ package: pkg, selection: buildSelection(preview, choices) },
@@ -948,7 +949,6 @@ function PreviewStep({
 						)
 					}
 				>
-					{run.isPending && <Spinner size={12} />}
 					{count === 0
 						? t("botImport.preview.submitNone")
 						: t("botImport.preview.submit", { count })}
