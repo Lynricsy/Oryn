@@ -1,4 +1,4 @@
-//! 下载处理：落到系统下载目录、文件名净化与去重；开始、完成、失败推给发起的页面，完成与失败另发系统通知。
+//! 下载处理：落到系统下载目录、文件名净化与去重；开始、进度、完成、失败推给发起的页面，完成与失败另发系统通知。
 
 use std::path::{Path, PathBuf};
 
@@ -103,44 +103,74 @@ pub fn suggested_name(destination: &Path, url: &url::Url) -> String {
         .unwrap_or_default()
 }
 
+/// 一次进行中的下载。
+struct Item {
+    id: u64,
+    url: url::Url,
+    path: PathBuf,
+    received: u64,
+    /// 总字节数；`Some(0)` = 服务器没给，`None` = 引擎不告诉我们（macOS），由页面自己去问。
+    total: Option<u64>,
+}
+
 /// 进行中的下载。引擎的结束事件只保证带着与开始时相同的 URL：macOS 不给路径，失败时各平台都不给，
 /// 所以落盘位置在开始时记下，结束时取回。
 #[derive(Default)]
 struct InFlight {
     seq: u64,
-    items: Vec<(u64, url::Url, PathBuf)>,
+    items: Vec<Item>,
+    /// 定时推送进度的线程在跑。
+    ticking: bool,
 }
 
 impl InFlight {
     /// 登记一次下载，返回它的编号。
     fn start(&mut self, url: url::Url, path: PathBuf) -> u64 {
         self.seq += 1;
-        self.items.push((self.seq, url, path));
+        self.items.push(Item {
+            id: self.seq,
+            url,
+            path,
+            received: 0,
+            total: (!cfg!(target_os = "macos")).then_some(0),
+        });
         self.seq
     }
 
-    /// 取出结束的那一次：同一 URL 有几份在下时先按路径认，认不出取最早的；没登记过返回 `None`。
-    fn finish(&mut self, url: &url::Url, path: Option<&Path>) -> Option<(u64, PathBuf)> {
-        let same_url = |item: &(u64, url::Url, PathBuf)| item.1 == *url;
-        let at = self
-            .items
+    /// 同一 URL 有几份在下时先按路径认，认不出取最早的；没登记过返回 `None`。
+    fn position(&self, url: &url::Url, path: Option<&Path>) -> Option<usize> {
+        self.items
             .iter()
-            .position(|item| same_url(item) && path == Some(item.2.as_path()))
-            .or_else(|| self.items.iter().position(same_url))?;
-        let (id, _, path) = self.items.remove(at);
-        Some((id, path))
+            .position(|item| item.url == *url && path == Some(item.path.as_path()))
+            .or_else(|| self.items.iter().position(|item| item.url == *url))
+    }
+
+    /// 取出结束的那一次。
+    fn finish(&mut self, url: &url::Url, path: Option<&Path>) -> Option<(u64, PathBuf)> {
+        let item = self.items.remove(self.position(url, path)?);
+        Some((item.id, item.path))
+    }
+
+    /// 引擎报来的进度；已结束的编号不理。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    fn record(&mut self, id: u64, received: u64, total: u64) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.received = received;
+            item.total = Some(total);
+        }
     }
 }
 
-pub use wiring::handler;
+pub use wiring::Downloads;
 
 mod wiring {
     use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::time::Duration;
 
     use serde_json::json;
-    use tauri::webview::DownloadEvent;
-    use tauri::{AppHandle, Manager, Webview};
+    use tauri::webview::{DownloadEvent, PlatformWebview};
+    use tauri::{AppHandle, Manager, Webview, WebviewWindow};
 
     use crate::{eventlog, host, i18n, notify, webview::event_script};
 
@@ -160,69 +190,225 @@ mod wiring {
         })));
     }
 
-    /// `WebviewWindowBuilder::on_download` 的回调。
-    pub fn handler(
-        app: AppHandle,
-    ) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
-        let in_flight = Mutex::new(super::InFlight::default());
-        move |webview, event| {
-            match event {
-                DownloadEvent::Requested { url, destination } => {
-                    let name = super::sanitize(&super::suggested_name(destination, &url));
-                    if let Ok(dir) = app.path().download_dir() {
-                        *destination = super::unique_path(&dir, &name, |p| p.exists());
+    /// 推送进度的间隔。按固定间隔而不是收到数据才推：网络卡住时页面算出的速度才会降到 0。
+    const TICK: Duration = Duration::from_millis(500);
+
+    /// 一个窗口的下载：[`Downloads::handler`] 交给窗口的 builder，建好后再 [`Downloads::watch`]。
+    #[derive(Clone, Default)]
+    pub struct Downloads(Arc<Mutex<super::InFlight>>);
+
+    impl Downloads {
+        fn lock(&self) -> MutexGuard<'_, super::InFlight> {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// 听引擎的已收字节（wry 的下载回调不给）。
+        pub fn watch(&self, window: &WebviewWindow) {
+            let downloads = self.clone();
+            let _ = window.with_webview(move |wv| downloads.hook(wv));
+        }
+
+        #[cfg(target_os = "linux")]
+        fn hook(self, wv: PlatformWebview) {
+            use std::cell::Cell;
+            use webkit2gtk::{
+                DownloadExt, URIRequestExt, URIResponseExt, WebContextExt, WebViewExt,
+            };
+
+            let Some(context) = wv.inner().context() else {
+                return;
+            };
+            context.connect_download_started(move |_, download| {
+                let downloads = self.clone();
+                // 每收到一块数据都会回调，编号只认一次
+                let id = Cell::new(None);
+                download.connect_received_data(move |download, _| {
+                    let mut in_flight = downloads.lock();
+                    if id.get().is_none() {
+                        id.set(
+                            download
+                                .request()
+                                .and_then(|r| r.uri())
+                                .and_then(|uri| url::Url::parse(&uri).ok())
+                                .and_then(|url| {
+                                    let path = download.destination().map(PathBuf::from);
+                                    in_flight.position(&url, path.as_deref())
+                                })
+                                .map(|at| in_flight.items[at].id),
+                        );
                     }
-                    let name = super::suggested_name(destination, &url);
-                    let id = in_flight
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .start(url.clone(), destination.clone());
-                    report(&webview, id, "started", &name, &url);
-                }
-                DownloadEvent::Finished { url, path, success } => {
-                    let started = in_flight
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .finish(&url, path.as_deref());
-                    // 没登记过有两种：Linux 上所有窗口共用一个下载上下文，别的窗口的下载也会通知到这里，不重复报；
-                    // 或者在引擎决定落盘位置之前就失败了，用 0 号报（Linux 上各窗口都会收到，只由主窗口报）
-                    if started.is_none()
-                        && (success || (cfg!(target_os = "linux") && webview.label() != host::MAIN))
-                    {
-                        return true;
+                    if let Some(id) = id.get() {
+                        let total = download.response().map_or(0, |r| r.content_length());
+                        in_flight.record(id, download.received_data_length(), total);
                     }
-                    let (id, saved) = started.map_or((0, None), |(id, p)| (id, Some(p)));
-                    let path: Option<PathBuf> = path.or(saved);
-                    let name =
-                        super::suggested_name(path.as_deref().unwrap_or(Path::new("")), &url);
-                    report(
-                        &webview,
-                        id,
-                        if success { "done" } else { "failed" },
-                        &name,
-                        &url,
-                    );
-                    eventlog::log(
-                        "download",
-                        json!({
-                            "name": name,
-                            "path": path.as_ref().map(|p| p.display().to_string()),
-                            "ok": success,
-                        }),
-                    );
-                    if let Some(d) = host::desktop(&app) {
-                        let (title, body) = if success {
-                            let body = path.map(|p| p.display().to_string());
-                            (i18n::downloaded(d.lang(), &name), body.unwrap_or_default())
-                        } else {
-                            (i18n::download_failed(d.lang(), &name), String::new())
-                        };
-                        notify::show_plain(&app, &d.notifier, &title, &body);
-                    }
-                }
-                _ => {}
+                });
+            });
+        }
+
+        #[cfg(target_os = "windows")]
+        fn hook(self, wv: PlatformWebview) {
+            use std::cell::Cell;
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2DownloadOperation, ICoreWebView2_4,
+            };
+            use webview2_com::{
+                take_pwstr, BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
+            };
+            use windows::core::{Interface, PWSTR};
+
+            // SAFETY（下面两个 unsafe 块）：都在主线程的回调里，用的是引擎刚交来、仍存活的 COM 对象
+            let find = |downloads: &Downloads, op: &ICoreWebView2DownloadOperation| unsafe {
+                let (mut uri, mut path) = (PWSTR::null(), PWSTR::null());
+                op.Uri(&mut uri).ok()?;
+                op.ResultFilePath(&mut path).ok()?;
+                let url = url::Url::parse(&take_pwstr(uri)).ok()?;
+                let path = PathBuf::from(take_pwstr(path));
+                let in_flight = downloads.lock();
+                in_flight
+                    .position(&url, Some(&path))
+                    .map(|at| in_flight.items[at].id)
+            };
+            let listen = || unsafe {
+                let core: ICoreWebView2_4 = wv.controller().CoreWebView2()?.cast()?;
+                let mut token = Default::default();
+                core.add_DownloadStarting(
+                    &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                        let Some(args) = args else { return Ok(()) };
+                        let downloads = self.clone();
+                        let id = Cell::new(None);
+                        args.DownloadOperation()?.add_BytesReceivedChanged(
+                            &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+                                let Some(op) = op else { return Ok(()) };
+                                if id.get().is_none() {
+                                    id.set(find(&downloads, &op));
+                                }
+                                if let Some(id) = id.get() {
+                                    let (mut received, mut total) = (0, 0);
+                                    op.BytesReceived(&mut received)?;
+                                    op.TotalBytesToReceive(&mut total)?;
+                                    // 总大小未知时是负数
+                                    downloads.lock().record(
+                                        id,
+                                        u64::try_from(received).unwrap_or(0),
+                                        u64::try_from(total).unwrap_or(0),
+                                    );
+                                }
+                                Ok(())
+                            })),
+                            &mut Default::default(),
+                        )
+                    })),
+                    &mut token,
+                )
+            };
+            if let Err(e) = listen() {
+                eventlog::log("download.watch", json!({"error": e.to_string()}));
             }
-            true
+        }
+
+        /// wry 自己占着 WKDownload 的委托，拿不到它的进度；WebKit 直接写到落盘位置，
+        /// 推送时看文件长到多大（见 [`Downloads::tick`]）。
+        #[cfg(target_os = "macos")]
+        fn hook(self, _: PlatformWebview) {}
+
+        /// 有下载在进行时每 [`TICK`] 推一次进度，都结束后线程退出。
+        fn tick(&self, webview: Webview) {
+            if std::mem::replace(&mut self.lock().ticking, true) {
+                return;
+            }
+            let downloads = self.clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(TICK);
+                let mut in_flight = downloads.lock();
+                if in_flight.items.is_empty() {
+                    in_flight.ticking = false;
+                    return;
+                }
+                let events: Vec<_> = in_flight
+                    .items
+                    .iter_mut()
+                    .map(|item| {
+                        #[cfg(target_os = "macos")]
+                        if let Ok(meta) = std::fs::metadata(&item.path) {
+                            item.received = meta.len();
+                        }
+                        json!({
+                            "type": "download",
+                            "id": item.id,
+                            "state": "progress",
+                            "received": item.received,
+                            "total": item.total,
+                        })
+                    })
+                    .collect();
+                drop(in_flight);
+                for event in events {
+                    let _ = webview.eval(event_script(&event));
+                }
+            });
+        }
+
+        /// `WebviewWindowBuilder::on_download` 的回调。
+        pub fn handler(
+            &self,
+            app: AppHandle,
+        ) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+            let downloads = self.clone();
+            move |webview, event| {
+                match event {
+                    DownloadEvent::Requested { url, destination } => {
+                        let name = super::sanitize(&super::suggested_name(destination, &url));
+                        if let Ok(dir) = app.path().download_dir() {
+                            *destination = super::unique_path(&dir, &name, |p| p.exists());
+                        }
+                        let name = super::suggested_name(destination, &url);
+                        let id = downloads.lock().start(url.clone(), destination.clone());
+                        report(&webview, id, "started", &name, &url);
+                        downloads.tick(webview);
+                    }
+                    DownloadEvent::Finished { url, path, success } => {
+                        let started = downloads.lock().finish(&url, path.as_deref());
+                        // 没登记过有两种：Linux 上所有窗口共用一个下载上下文，别的窗口的下载也会通知到这里，不重复报；
+                        // 或者在引擎决定落盘位置之前就失败了，用 0 号报（Linux 上各窗口都会收到，只由主窗口报）
+                        if started.is_none()
+                            && (success
+                                || (cfg!(target_os = "linux") && webview.label() != host::MAIN))
+                        {
+                            return true;
+                        }
+                        let (id, saved) = started.map_or((0, None), |(id, p)| (id, Some(p)));
+                        let path: Option<PathBuf> = path.or(saved);
+                        let name =
+                            super::suggested_name(path.as_deref().unwrap_or(Path::new("")), &url);
+                        report(
+                            &webview,
+                            id,
+                            if success { "done" } else { "failed" },
+                            &name,
+                            &url,
+                        );
+                        eventlog::log(
+                            "download",
+                            json!({
+                                "name": name,
+                                "path": path.as_ref().map(|p| p.display().to_string()),
+                                "ok": success,
+                            }),
+                        );
+                        if let Some(d) = host::desktop(&app) {
+                            let (title, body) = if success {
+                                let body = path.map(|p| p.display().to_string());
+                                (i18n::downloaded(d.lang(), &name), body.unwrap_or_default())
+                            } else {
+                                (i18n::download_failed(d.lang(), &name), String::new())
+                            };
+                            notify::show_plain(&app, &d.notifier, &title, &body);
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            }
         }
     }
 }

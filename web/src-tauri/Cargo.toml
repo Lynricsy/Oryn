@@ -73,6 +73,8 @@ keyring = "=4.2.0"
 notify-rust = "=4.19.0"
 # 自绘标题栏按 GTK 的 gtk-decoration-layout 决定按钮左右与顺序（gtk 已随 tao / wry 在依赖图里，版本与之一致）
 gtk = "0.18"
+# 下载进度（download.rs）：wry 的下载回调不给已收字节，直接听 WebKitDownload（版本与 wry 一致）
+webkit2gtk = "2.0.2"
 
 # 红绿灯校准、unified 空工具栏与全屏时藏工具栏（chrome.rs）、系统分享面板 NSSharingServicePicker（share_mac.rs）、
 # 服务菜单（services_mac.rs）与 Handoff（handoff_mac.rs）：
@@ -94,6 +96,8 @@ windows-collections = "0.3"
 windows-numerics = "0.3"
 # 浮窗材质：Windows 11 22H2（build 22621）起才用合成层模糊，更早的退为实色（已随 tao 在依赖图里）
 windows-version = "0.1"
+# 下载进度（download.rs）：wry 的下载回调不给已收字节，直接听 WebView2 的 DownloadOperation（版本与 wry 一致）
+webview2-com = "0.39.1"
 
 [dev-dependencies]
 wiremock = "0.6"
