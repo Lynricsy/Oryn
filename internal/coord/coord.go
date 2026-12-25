@@ -4,7 +4,7 @@
 //
 // 主人的决定：全局助手可以动任意工作线程；Space 协调者只能动本 Space 与 Space 所属项目的线程（spacescope.go）。
 // 范围之内不设闸门，靠不可信内容包裹、来源头行与审计记录兜底；宿主工具的目标必须是工作线程（协调对话之间不能
-// 互相操作，防止成环），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
+// 互相操作，防止成环；Space 协调者之间只能经 send_message 的 space / replyTo 发消息，见 spacemsg.go），限速只作失控保护。orb 内 agent 不在这一决定之内：只能联系 thread.pull 范围内的线程（亲属、同项目、同 Space、挂载的关联项目；全自动 orb 上的只与亲属互通），
 // 只能改自己线程的定时。
 package coord
 
@@ -239,6 +239,10 @@ type Service struct {
 	armed map[string]uint64
 	// recheck 是有非 tagged 登记、上次 RecoveredOutcomeMatch 为 !ok 的线程：条目入库后重查（契约 C1.7）。
 	recheck map[string]bool
+	// spaceMailDue 为真时可能有给 Space 协调对话的消息可投（spacemsg.go）；启动时与每分钟也置真。spaceSending 是对话 → 已投出、
+	// 回合还没结束的那条，由 repMu 保护。
+	spaceMailDue atomic.Bool
+	spaceSending map[string]string
 	// unread 是有回报等着读的协调对话，catching 是正在等会话记录追平的（reportphase.go）。
 	unread, catching map[string]bool
 	questions        map[string]string
@@ -302,7 +306,8 @@ func New(cfg Config, st *store.Store, th *threads.Service, o *orbs.Service, host
 	}
 	s := &Service{
 		cfg: cfg, st: st, search: search.New(st), th: th, orbs: o, host: host, sched: sched,
-		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, recheck: map[string]bool{}, unread: map[string]bool{}, catching: map[string]bool{},
+		lim: newLimiter(), questions: map[string]string{}, armed: map[string]uint64{}, spaceSending: map[string]string{}, recheck: map[string]bool{},
+		unread: map[string]bool{}, catching: map[string]bool{},
 		wake: make(chan struct{}, 1), confirmers: map[string]confirmExec{}, spareKick: make(chan struct{}, 1),
 		bootID: ids.New("boot"), bootedAt: cfg.Now().UnixMilli(), mcpTools: orbs.NewMCPToolCache(),
 		// 缺省的 Bot 服务只读写库、不通知；server 用 SetBots 换成接好了通知的那份
@@ -364,6 +369,7 @@ func (s *Service) Run(ctx context.Context) {
 	s.trimIntents(ctx)
 	s.trimReplyGrants(ctx)
 	s.retryReports(ctx)
+	s.resumeSpaceMessages(ctx)
 	s.questionTick(ctx)
 	s.restoreQuestionNotices(ctx)
 	s.flushItemMail(ctx)
@@ -379,6 +385,7 @@ func (s *Service) Run(ctx context.Context) {
 	defer inbox.Stop()
 	for {
 		s.processReports(ctx)
+		s.flushSpaceMessages(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -396,6 +403,8 @@ func (s *Service) Run(ctx context.Context) {
 			s.retryInbox(ctx)
 			s.retryReports(ctx)
 			s.settleRestedReports(ctx)
+			s.settleInterruptedSpaceMessages(ctx)
+			s.spaceMailDue.Store(true)
 			s.questionTick(ctx)
 			s.flushItemMail(ctx)
 			s.watchdog(ctx)

@@ -130,7 +130,7 @@ func TestTurnEndedOutcomes(t *testing.T) {
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "x", Tag: "srn_rej"})
 	f.respondErr(th, cmd, "session_busy")
 	require.Len(t, o.turnEvents(), 2)
-	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_rej", Status: TurnError, Error: "session_busy"}, o.turnEvents()[1])
+	assert.Equal(t, TurnEvent{ThreadID: th.id, Tag: "srn_rej", Status: TurnError, Error: "session_busy", NotRun: true}, o.turnEvents()[1])
 
 	// 非终态 agent_end 不记 yield；终态的才记；prompt_result 缺 id 时取最早一项
 	cmd = deliverTagged(t, f, th, a, AutoMessage{Text: "y", Tag: "srn_ab"})

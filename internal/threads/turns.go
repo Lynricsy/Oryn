@@ -33,6 +33,8 @@ type TurnEvent struct {
 	// Quiet 为真表示该回合安静结束：工作线程里全由自动化投递的这段活动，agent 的最后一条回复是 [SILENT]（silentReply）。
 	// 线程已按沉默处理（不置未读、不发完成通知）；消费方据此不再交给助手。
 	Quiet bool
+	// NotRun 为真表示这次投递确定没有执行：没写给 agent、被拒收，或排队时被移走（Status 为 TurnError）。主人停止作废的只在 RecoveredOutcomeMatch 里为真。
+	NotRun bool
 	// Stop 是中止这个回合的一方（Status 为 TurnAborted 时）；零值 = 来源不明。
 	Stop Stopper
 }
@@ -97,21 +99,30 @@ func (s *Service) endTurn(threadID string, ev TurnEvent) {
 
 // failTagged 以 error 结算一条带标签、尚未得到终态的命令（失败应答，含合成的）及其附带标签，并清掉标签保证只结算一次。
 func (s *Service) failTagged(threadID string, p *pendingCmd, msg string) {
-	s.endTagged(threadID, p, TurnError, msg)
+	s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg})
 }
 
-// endTagged 同 failTagged，终态由 status 给出：写给 agent 之后就没有了消息的是 TurnUnknown。
-func (s *Service) endTagged(threadID string, p *pendingCmd, status, msg string) {
+// failTaggedAs 同 failTagged；notRun 见 TurnEvent.NotRun（附带标签是续跑接着的回合，那几次投递执行过）。
+func (s *Service) failTaggedAs(threadID string, p *pendingCmd, msg string, notRun bool) {
+	if p != nil {
+		s.endTagged(threadID, p, TurnEvent{Status: TurnError, Error: msg, NotRun: notRun && len(p.extraTags) == 0})
+	}
+}
+
+// endTagged 同 failTagged，终态由 ev 给出：写给 agent 之后就没有了消息的是 TurnUnknown。
+func (s *Service) endTagged(threadID string, p *pendingCmd, ev TurnEvent) {
 	if p == nil {
 		return
 	}
 	if p.tag != "" {
 		tag := p.tag
 		p.tag = ""
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: status, Error: msg})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	for _, tag := range p.extraTags {
-		s.endTurn(threadID, TurnEvent{Tag: tag, Status: status, Error: msg})
+		ev.Tag = tag
+		s.endTurn(threadID, ev)
 	}
 	p.extraTags = nil
 }
@@ -122,7 +133,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 	case "prompt", "abort_and_prompt":
 		if !r.Success {
 			s.failTaggedInput(t.id, p.inputKey(), p.taggedSha, env.ErrorText())
-			s.failTagged(t.id, p, env.ErrorText())
+			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}
 		var d struct {
@@ -149,7 +160,7 @@ func (s *Service) settleResponseLocked(t *thread, p *pendingCmd, env omprpc.Enve
 			return
 		}
 		if !r.Success {
-			s.failTagged(t.id, p, env.ErrorText())
+			s.failTaggedAs(t.id, p, env.ErrorText(), true)
 			return
 		}
 		t.steers = append(t.steers, p.tag)
@@ -306,7 +317,7 @@ func (s *Service) onPromptResultLocked(t *thread, line []byte, notStarted bool) 
 		ev.Error = defaultProviderError
 	}
 	if notStarted {
-		ev.HasText = true // 没有执行：没有正文，上一个回合的不是它的
+		ev.HasText, ev.NotRun = true, true // 没有执行：没有正文，上一个回合的不是它的
 	} else if y := t.lastYield; y != nil {
 		ev.Text, ev.HasText, ev.Quiet = y.text, true, y.quiet
 	}
@@ -328,7 +339,7 @@ func (s *Service) removeTagLocked(t *thread, tag string) {
 	default:
 		return
 	}
-	s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: queueRemovedError, HasText: true})
+	s.endTurn(t.id, TurnEvent{Tag: tag, Status: TurnError, Error: queueRemovedError, HasText: true, NotRun: true})
 }
 
 // promptStatus 把 prompt_result.status 映射到 TurnEvent.Status（未知取值 → unknown）。

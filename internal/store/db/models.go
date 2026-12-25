@@ -2226,6 +2226,23 @@ type Space struct {
 	NotifyLevel string  `json:"notifyLevel"`
 }
 
+type SpaceMessage struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	FromThread  *string `json:"fromThread"`
+	ToThread    string  `json:"toThread"`
+	ReplyTo     string  `json:"replyTo"`
+	Text        string  `json:"text"`
+	CreatedAt   int64   `json:"createdAt"`
+	SentAt      *int64  `json:"sentAt"`
+	SettledAt   *int64  `json:"settledAt"`
+	AnsweredAt  *int64  `json:"answeredAt"`
+	Attempts    int64   `json:"attempts"`
+	NextAt      *int64  `json:"nextAt"`
+	Unconfirmed int64   `json:"unconfirmed"`
+	ClosedAt    *int64  `json:"closedAt"`
+}
+
 type SpaceNote struct {
 	SpaceID        string `json:"spaceId"`
 	OwnerNotes     string `json:"ownerNotes"`

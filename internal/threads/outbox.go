@@ -254,7 +254,7 @@ func (s *Service) driftSendLocked(t *thread, p *pendingCmd) bool {
 		return false
 	}
 	p.send.inFlight, p.send.adrift = false, true
-	s.endTagged(t.id, p, TurnUnknown, "")
+	s.endTagged(t.id, p, TurnEvent{Status: TurnUnknown})
 	s.watchSendsLocked(t)
 	return true
 }
@@ -1541,7 +1541,7 @@ func (s *Service) giveBackLocked(t *thread, r *outSend, why returnReason) {
 			s.closeSendLocked(t, r, sendReturned)
 		}
 		if r.tag != "" && (r.p == nil || r.p.tag != "") {
-			ev := TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why]}
+			ev := TurnEvent{Tag: r.tag, Status: TurnError, Error: returnError[why], NotRun: true}
 			if why == returnUnknown {
 				ev = TurnEvent{Tag: r.tag, Status: TurnUnknown}
 			}

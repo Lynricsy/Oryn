@@ -256,7 +256,7 @@ func (s *Service) RecoveredOutcomeMatch(ctx context.Context, threadID, tag strin
 	if len(rows) > 0 {
 		after = rows[0].Anchor
 		if own := rows[slices.IndexFunc(rows, func(r db.TaggedInput) bool { return r.Tag == tag })]; own.Failed != nil {
-			return TurnEvent{ThreadID: threadID, Status: TurnError, Error: *own.Failed, HasText: true}, true, nil
+			return TurnEvent{ThreadID: threadID, Status: TurnError, Error: *own.Failed, HasText: true, NotRun: true}, true, nil
 		}
 	} else if n, err := rq.CountWaitingTaggedSends(ctx, db.CountWaitingTaggedSendsParams{ThreadID: threadID, Tag: tag}); err != nil {
 		return TurnEvent{}, false, err

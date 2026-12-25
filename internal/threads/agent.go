@@ -1176,7 +1176,7 @@ func (s *Service) failPendingLocked(t *thread, reason string, all bool) {
 			if reason == framesLostReason {
 				again = append(again, r)
 			}
-			s.endTagged(t.id, p, TurnUnknown, "") // 写给它了，不知道执行没有：核对会话记录之后才有结论
+			s.endTagged(t.id, p, TurnEvent{Status: TurnUnknown}) // 写给它了，不知道执行没有：核对会话记录之后才有结论
 			delete(t.pending, id)
 			if p.onDrop != nil {
 				p.onDrop(t)
@@ -1545,6 +1545,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 			s.stopForRefreshLocked(t)
 		}
 		s.reloadPluginsLocked(t) // M13 6.3：补发会话忙时挂起的 reload_plugins
+		notifySessionSettled(s.observer(), t.id)
 	case "host_tool_call":
 		if t.kind != KindWork {
 			s.hostToolCallLocked(t, line)
@@ -2121,6 +2122,7 @@ func (s *Service) refreshStateLocked(t *thread) {
 			if rs.IsSettled != nil && !(*rs.IsSettled && flying) {
 				if t.settled = *rs.IsSettled; t.settled { // 断连、重启期间静止的，补上结清
 					s.dropSentLocked(context.Background(), t)
+					notifySessionSettled(s.observer(), t.id)
 				}
 			}
 			t.unsynced = false
@@ -2918,7 +2920,7 @@ func (s *Service) failCmdWith(t *thread, p *pendingCmd, reason string, cause err
 	}
 	resp, _ := json.Marshal(m)
 	s.deliver(p, resp)
-	s.failTagged(t.id, p, reason)
+	s.failTaggedAs(t.id, p, reason, true)
 }
 
 // deliverAttachments 等 agent 与 orb 就绪后把附件投递到 orb，返回要追加到消息末尾的附件块。

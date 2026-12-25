@@ -652,7 +652,7 @@ func TestAutoDeliverySurvivesRestart(t *testing.T) {
 			}
 			assert.Zero(t, countText(frames, "派活"))
 			require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 10*time.Second, 5*time.Millisecond)
-			want := TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want}
+			want := TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnError, Error: tc.want, NotRun: true}
 			if tc.written { // 不知道执行没有，不算失败
 				want = TurnEvent{ThreadID: th.id, Tag: "gen-1", Status: TurnUnknown}
 			}

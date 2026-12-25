@@ -298,6 +298,42 @@ func TestKeyedDeliveryResumed(t *testing.T) {
 	}
 }
 
+// 排着的消息停机太久、续投被拒：明确没有执行，同一个键再投时恰好送出一次，不会一直等上一次的结果，后面的也不受影响。
+func TestKeyedDeliveryExpiredThenResent(t *testing.T) {
+	send := func(f *fixture, id, key string) {
+		t.Helper()
+		_, err := f.s.Deliver(f.ctx, id, AutoMessage{Text: "msg " + key, Tag: key, Key: key}, nil)
+		require.NoError(t, err)
+	}
+	f, th := startingThread(t)
+	send(f, th.id, "spm_00000001")
+	_, err := f.st.DB.Exec(`UPDATE thread_sends SET created_at = ?`, f.s.now()-2*resumeAge.Milliseconds())
+	require.NoError(t, err)
+
+	f2 := f.restart()
+	o := &recObserver{}
+	f2.s.AddObserver(o)
+	f2.s.sendCheck = 5 * time.Millisecond
+	f2.s.ResumeSends()
+	require.Eventually(t, func() bool { return len(o.turnEvents()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.True(t, o.turnEvents()[0].NotRun)
+	got, err := f2.s.SendArrived(f2.ctx, th.id, "spm_00000001")
+	require.NoError(t, err)
+	require.Equal(t, SendNo, got)
+
+	th2, err := f2.s.get(f2.ctx, th.id)
+	require.NoError(t, err)
+	a := onProc(th2, "bootA.2", f2.s)
+	for _, key := range []string{"spm_00000001", "spm_00000001", "spm_00000002"} {
+		send(f2, th.id, key)
+	}
+	frames := sentOf(a, "msg spm_")
+	require.Len(t, frames, 2)
+	for i, fr := range frames {
+		assert.Contains(t, fr, []string{"spm_00000001", "spm_00000002"}[i])
+	}
+}
+
 // agent 拒收的如实答复，同一个 Key 可以再投。
 func TestKeyedDeliveryRefused(t *testing.T) {
 	f, th := startingThread(t)
@@ -353,7 +389,7 @@ func TestUnexecutedInputNotClaimed(t *testing.T) {
 			ev, ok, err = f.s.RecoveredOutcomeMatch(f.ctx, th.id, "srn_1", never, 0)
 			require.NoError(t, err)
 			assert.True(t, ok)
-			assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: tc.want, HasText: true}, ev)
+			assert.Equal(t, TurnEvent{ThreadID: th.id, Status: TurnError, Error: tc.want, HasText: true, NotRun: true}, ev)
 		})
 	}
 }
