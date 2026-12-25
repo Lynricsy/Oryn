@@ -11,7 +11,7 @@ import { realtime } from "../../realtime/socket";
 import { agentQueryable, useThread } from "../../state/stores";
 import { Badge, Callout, ListRow, StatusDot, type Tone } from "../ui/data";
 import { IconButton } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 
 type CapabilityCommand =
@@ -164,7 +164,6 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 			action={
 				<IconButton
 					icon="refresh"
-					size={13}
 					box="xs"
 					label={t("capabilities.refresh")}
 					onClick={() =>
@@ -261,7 +260,7 @@ export function CapabilitiesRow({ threadId }: { threadId: string }): ReactNode {
 				/>
 			)}
 			{settled && empty && !error && (
-				<p className="text-faint text-xs">{t("capabilities.empty")}</p>
+				<EmptyLine>{t("capabilities.empty")}</EmptyLine>
 			)}
 		</InfoRow>
 	);

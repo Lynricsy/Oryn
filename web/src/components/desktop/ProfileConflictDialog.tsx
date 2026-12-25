@@ -102,7 +102,7 @@ export function ProfileConflictDialog({
 					)}
 					<Choice
 						testId="profile-conflict-takeover"
-						icon="key"
+						icon="cursor"
 						title={t("deskPanel.conflict.takeover")}
 						consequence={t("deskPanel.conflict.takeoverHint")}
 						busy={busy === "takeover"}

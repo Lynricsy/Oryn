@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box, BoxApp } from "../api/box-queries";
 import type { Schemas } from "../api/client";
 import i18n from "../i18n";
+import { uiStore } from "../state/ui";
 import { answerConfirm } from "../test/confirm";
 import { BoxPage } from "./BoxPage";
 
@@ -246,6 +247,24 @@ describe("box 页", () => {
 		expect(items).toEqual([i18n.t("boxes.apps.cancelDeploy")]);
 		// 有 live 的行写出短 sha
 		expect(await row("bug-tracker")).toHaveTextContent("c0ffee1");
+	});
+
+	it("在应用上开线程：不弹确认，直接带着这个应用回到首屏", async () => {
+		uiStore.setState({ homeSeed: null });
+		mount();
+		fireEvent.click(
+			within(await row("bug-tracker")).getByRole("button", {
+				name: i18n.t("boxes.apps.newThread"),
+			}),
+		);
+		await waitFor(() =>
+			expect(uiStore.getState().homeSeed?.executor).toEqual({
+				kind: "box",
+				boxId: "box_1",
+				app: "bug-tracker",
+			}),
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("两个服务的 app：日志是子菜单，打开的是 <app>--<svc>", async () => {

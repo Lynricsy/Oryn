@@ -109,6 +109,7 @@ export const SF_ICON: Partial<Record<IconName, string>> = {
 	edit: "pencil",
 	list: "checklist",
 	target: "target",
+	palette: "paintpalette",
 	pin: "pin",
 	rocket: "shippingbox",
 	fork: "arrow.triangle.branch",

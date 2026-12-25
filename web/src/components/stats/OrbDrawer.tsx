@@ -30,7 +30,7 @@ import { LineChart } from "../charts/LineChart";
 import { TimelineStrip } from "../charts/TimelineStrip";
 import { Badge, Card } from "../ui/data";
 import { IconButton } from "../ui/primitives";
-import { LoadError, QueryState, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, QueryState, Skeleton } from "../ui/QueryState";
 
 export function OrbDrawer({
 	orbId,
@@ -220,9 +220,7 @@ export function OrbDrawer({
 								/>
 							</Card>
 							{samples.length === 0 && (
-								<p className="text-faint text-xs">
-									{t("stats.orbs.drawer.noSamples")}
-								</p>
+								<EmptyLine>{t("stats.orbs.drawer.noSamples")}</EmptyLine>
 							)}
 						</>
 					)}
@@ -230,9 +228,7 @@ export function OrbDrawer({
 						<LoadError query={runs} />
 						{runs.isPending && <Skeleton variant="text" count={3} />}
 						{runs.data && runs.data.runs.length === 0 && (
-							<p className="text-faint text-xs">
-								{t("stats.orbs.drawer.noRuns")}
-							</p>
+							<EmptyLine>{t("stats.orbs.drawer.noRuns")}</EmptyLine>
 						)}
 						<ul className="flex flex-col divide-y divide-border">
 							{(runs.data?.runs ?? []).slice(0, 10).map((r) => (

@@ -64,7 +64,6 @@ export function CommentActions({
 		<>
 			<IconButton
 				box="xs"
-				size={13}
 				icon={c.status === "done" ? "undo" : "check"}
 				label={t(c.status === "done" ? "review.reopen" : "review.markDone")}
 				onClick={() =>
@@ -77,14 +76,12 @@ export function CommentActions({
 			/>
 			<IconButton
 				box="xs"
-				size={13}
 				icon="edit"
 				label={t("review.edit")}
 				onClick={() => onEdit(c)}
 			/>
 			<IconButton
 				box="xs"
-				size={13}
 				icon="trash"
 				label={t("review.remove")}
 				onClick={() => check(removeReviewComment(reviewKey, c.id))}

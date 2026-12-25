@@ -31,7 +31,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { validBoxName } from "./box-model";
 
 export function RenameBoxDialog({
@@ -287,7 +287,7 @@ export function SecretsDialog({
 				<LoadError query={list} />
 				{list.isPending && <Skeleton variant="rows" count={2} />}
 				{secrets?.length === 0 && (
-					<p className="text-faint text-sm">{t("boxes.secrets.empty")}</p>
+					<EmptyLine>{t("boxes.secrets.empty")}</EmptyLine>
 				)}
 				{secrets && secrets.length > 0 && (
 					<ul data-testid="box-secrets" className="flex flex-col">

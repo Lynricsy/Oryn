@@ -18,7 +18,7 @@ import { StackedBars } from "../charts/StackedBars";
 import { TIMELINE_COLOR } from "../charts/TimelineStrip";
 import { Card } from "../ui/data";
 import { PoolBadge } from "../ui/OrbBadges";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { bucketLabel, formatHours, formatRatio } from "./format";
 import { OrbDrawer } from "./OrbDrawer";
 import {
@@ -207,7 +207,9 @@ export function OrbsTab({
 					<LoadError query={list} />
 					{list.isPending && <Skeleton variant="rows" count={4} />}
 					{list.data && orbs.length === 0 && (
-						<p className="px-2 py-3 text-faint text-xs">{t("stats.empty")}</p>
+						<div className="px-2">
+							<EmptyLine>{t("stats.empty")}</EmptyLine>
+						</div>
 					)}
 					<ul className="flex min-w-0 flex-col">
 						{orbs.map((o) => {

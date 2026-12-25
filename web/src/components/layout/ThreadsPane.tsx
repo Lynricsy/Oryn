@@ -65,6 +65,7 @@ import type { AgentVisualState } from "../ui/AgentStatusAvatar";
 import { Badge, ProjectBadge, ProjectMark } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { IconButton, ThreadStateIcon } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { hoverCard } from "./hover-card/target";
 import {
 	CardGlyph,
@@ -667,7 +668,9 @@ const ArchivedGroup = memo(function ArchivedGroup({ now }: { now: number }) {
 					<ThreadRow key={th.id} thread={th} now={now} />
 				))}
 			{archived.data?.threads.length === 0 && (
-				<p className="px-3 py-1 text-faint text-xs">{t("sidebar.empty")}</p>
+				<div className="px-3">
+					<EmptyLine>{t("sidebar.empty")}</EmptyLine>
+				</div>
 			)}
 		</Group>
 	);
@@ -873,7 +876,6 @@ function SpacesGroup({
 				<IconButton
 					icon="plus"
 					box="xs"
-					size={13}
 					label={t("space.new")}
 					onClick={() => openShellDialog({ kind: "newSpace" })}
 				/>
@@ -1192,9 +1194,9 @@ const ThreadList = memo(function ThreadList({
 				<PaneLoadError query={spacesQuery} />
 				<PaneLoadError query={projects} />
 				{empty && (
-					<p className="px-3 py-4 text-faint text-sm">
-						{t("sidebar.noThreads")}
-					</p>
+					<div className="px-3">
+						<EmptyLine>{t("sidebar.noThreads")}</EmptyLine>
+					</div>
 				)}
 				{groups.pinned.length > 0 && (
 					<Group title={t("sidebar.pinned")} icon={<GroupIcon name="pin" />}>

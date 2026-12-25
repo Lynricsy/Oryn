@@ -7,7 +7,11 @@ import { Link } from "react-router";
 import { useRepoCommits } from "../../../api/repo-queries";
 import { useNow } from "../../../components/layout/pane-parts";
 import { Card } from "../../../components/ui/data";
-import { QueryState, Skeleton } from "../../../components/ui/QueryState";
+import {
+	EmptyLine,
+	QueryState,
+	Skeleton,
+} from "../../../components/ui/QueryState";
 import { CommitRow } from "../repo/CommitRow";
 
 const RECENT = 5;
@@ -42,11 +46,7 @@ export function RecentCommitsCard({
 					query={q}
 					skeleton={<Skeleton variant="rows" count={RECENT} />}
 					isEmpty={() => commits.length === 0}
-					empty={
-						<p className="py-1 text-faint text-sm">
-							{t("projectRepo.commits.none")}
-						</p>
-					}
+					empty={<EmptyLine>{t("projectRepo.commits.none")}</EmptyLine>}
 				>
 					{() => (
 						<ul className="-mx-2">

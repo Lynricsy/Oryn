@@ -224,7 +224,7 @@ describe("CompactThreadHeader 标题菜单", () => {
 				.map((r) => new URL(r.url).pathname);
 		fireEvent.click(forget);
 		expect(await screen.findByRole("dialog")).toHaveTextContent(
-			i18n.t("memoryPage.browse.forgetTitle"),
+			i18n.t("memoryPage.browse.forgetTitle", { title: "线程 A" }),
 		);
 		expect(posts()).toEqual([]);
 		await answerConfirm(true);

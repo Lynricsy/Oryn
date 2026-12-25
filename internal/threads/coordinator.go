@@ -49,6 +49,8 @@ type AutoMessage struct {
 	Steer bool
 	// Tag 非空时跟踪这次投递的终态：恰好得到一次 Observer.TurnEnded（契约 C1）；空 = 不跟踪。
 	Tag string
+	// OwnerReply 为真表示正文是主人在卡片上的答复：带起的回合在通知上按主人发起（StateEvent.Auto 为假），其余仍按自动消息处理。
+	OwnerReply bool
 }
 
 // HostToolCall 是协调线程里 omp 发来的一次宿主工具调用。
@@ -763,7 +765,7 @@ func (s *Service) Deliver(ctx context.Context, threadID string, m AutoMessage, a
 			}
 		})
 	}
-	p, err := s.command(ctx, threadID, frame, reply, originAuto, m.Tag)
+	p, err := s.commandAs(ctx, threadID, frame, reply, originAuto, m.Tag, m.OwnerReply)
 	if err != nil {
 		return nil, err
 	}

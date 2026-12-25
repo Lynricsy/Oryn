@@ -310,25 +310,40 @@ export function ThreadPage(): ReactNode {
 }
 
 /** 这里只规范化路径；事项等查询参数、锚点和通知导航的状态仍属于同一次打开。 */
-function ChatRedirect({ pathname }: { pathname: string }): ReactNode {
+function ChatRedirect({
+	pathname,
+	fallbackSearch = "",
+}: {
+	pathname: string;
+	fallbackSearch?: string;
+}): ReactNode {
 	const { search, hash, state } = useLocation();
 	const intentKey = useIntentKey();
 	return (
 		<Navigate
-			to={{ pathname, search, hash }}
+			to={{ pathname, search: search || fallbackSearch, hash }}
 			state={intentKey ? state : undefined}
 			replace
 		/>
 	);
 }
 
-/** Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。 */
+/**
+ * Space 聊天经 `/t/<id>` 打开：跳到所属 Space 页；找不到所属 Space 时照常显示线程。系统通知只带线程地址（同一线程只留最新
+ * 一条），由 `latest` 翻到最近一条提问通知里的卡。
+ */
 function SpaceChatRedirect({ threadId }: { threadId: string }): ReactNode {
 	const spaceOf = useIndex((s) => s.threads[threadId]?.spaceId);
 	const spaces = useSpaces();
 	const id =
 		spaceOf ?? spaces.data?.spaces?.find((s) => s.threadId === threadId)?.id;
-	if (id) return <ChatRedirect pathname={`/space/${id}`} />;
+	if (id)
+		return (
+			<ChatRedirect
+				pathname={`/space/${id}`}
+				fallbackSearch="?question=latest"
+			/>
+		);
 	// Space 列表还在路上：先不渲染（不订阅一个马上要离开的线程）
 	if (spaces.isPending) return null;
 	return <ThreadScreen threadId={threadId} variant="thread" />;

@@ -18,6 +18,7 @@ import { CopyButton } from "../ui/CopyButton";
 import { Badge, KeyValue } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, describeError, EmptyState } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import {
 	JOB_STATUS_LOOK,
 	JOB_TONE_TEXT,
@@ -158,9 +159,9 @@ function OutputView({ job }: { job: JobView }): ReactNode {
 	}, [text]);
 	if (!text)
 		return (
-			<div className="rounded-md bg-inset px-3 py-6 text-center text-faint text-xs">
+			<EmptyLine>
 				{running ? t("jobs.dialog.outputWaiting") : t("jobs.dialog.outputNone")}
-			</div>
+			</EmptyLine>
 		);
 	return (
 		<pre
@@ -294,8 +295,8 @@ function StopControl({
 		<div className="flex w-full flex-col gap-2">
 			{confirming ? (
 				<ConfirmStrip
-					label={t("report.jobs.confirmTitle")}
-					body={t("report.jobs.confirmBody")}
+					label={t("report.jobs.confirmTitle", { name: jobHeadline(job) })}
+					body={t("report.jobs.confirmBody", { name: jobHeadline(job) })}
 					cancelLabel={t("report.jobs.keep")}
 					confirmLabel={t("report.jobs.confirmStop")}
 					danger

@@ -288,7 +288,6 @@ function PasskeyGroup({ account }: { account: Account }) {
 										<IconButton
 											icon="edit"
 											box="sm"
-											size={14}
 											label={t("account.passkeys.rename", { name: pk.name })}
 											pending={op.busy}
 											onClick={() => setRenaming(pk)}
@@ -297,7 +296,6 @@ function PasskeyGroup({ account }: { account: Account }) {
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												label={t("account.passkeys.delete", { name: pk.name })}
 												pending={op.busy}
 												onClick={() => void onDelete(pk)}

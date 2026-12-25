@@ -9,6 +9,7 @@ import { Link } from "react-router";
 import type { BoxActivity } from "../../api/box-queries";
 import { formatRelative } from "../../lib/format";
 import { Icon, type IconName } from "../ui/icons";
+import { EmptyLine } from "../ui/QueryState";
 
 const KIND_ICON: Record<BoxActivity["kind"], IconName> = {
 	created: "plus",
@@ -64,9 +65,9 @@ export function BoxActivityList({
 	const { t } = useTranslation();
 	if (items.length === 0)
 		return (
-			<p className="px-2 py-3 text-faint text-sm">
-				{t("boxes.activity.empty")}
-			</p>
+			<div className="px-2">
+				<EmptyLine>{t("boxes.activity.empty")}</EmptyLine>
+			</div>
 		);
 	return (
 		<ul data-testid="box-activity" className="flex flex-col">

@@ -340,7 +340,6 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 											<IconButton
 												icon="edit"
 												box="sm"
-												size={14}
 												label={t("agentPages.edit", { name })}
 												disabled={parsed === undefined}
 												onClick={() => setEditing(entry)}
@@ -349,7 +348,6 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 												<IconButton
 													icon="folderOpen"
 													box="sm"
-													size={14}
 													label={t("agentPages.files.open", { name })}
 													onClick={() => setFilesOf({ entry, name })}
 												/>
@@ -357,7 +355,6 @@ export function MarkdownCollection(props: MarkdownCollectionProps) {
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												label={t("agentPages.delete", { name })}
 												onClick={() => setDeleting({ entry, name })}
 											/>

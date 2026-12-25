@@ -674,7 +674,8 @@
 		"gone": {
 			"project": "Project",
 			"notice": "Your last choice is no longer available, so it is back to the default: {{names}}"
-		}
+		},
+		"boxLive": "The thread works directly on the live app and its data. Changes take effect right away."
 	},
 	"roleCapsule": {
 		"label": "Talk to: {{name}}",
@@ -1329,7 +1330,7 @@
 		"costUsage": "Cost & usage",
 		"debug": "Debug panel",
 		"delete": "Delete thread",
-		"deleteConfirm": "Delete this thread?",
+		"deleteConfirm": "Delete thread “{{title}}”?",
 		"deleteConfirmBody": "Its transcript and the environment only it uses are deleted too.",
 		"fork": "Fork",
 		"labels": "Labels",
@@ -2120,8 +2121,8 @@
 			"creditUnavailable": "Unavailable ({{reason}})",
 			"creditExpires": "expires {{when}}",
 			"redeemOne": "Use one",
-			"confirmTitle": "Confirm using a reset",
-			"confirmBody": "This spends 1 saved reset of “{{label}}” to refresh its used-up limit window. It can't be undone.",
+			"confirmTitle": "Use 1 saved reset for “{{label}}”?",
+			"confirmBody": "Its used-up limit window is refreshed right away. A used reset can't be returned.",
 			"confirmRedeem": "Use reset",
 			"redeemFailed": "Couldn't use the reset: {{reason}}",
 			"redeem": {
@@ -2150,8 +2151,8 @@
 			"runningFor": "running for {{d}}",
 			"ranFor": "ran for {{d}}",
 			"stop": "Stop",
-			"confirmTitle": "Confirm stopping the job",
-			"confirmBody": "The job won't continue. Output it already produced is kept.",
+			"confirmTitle": "Stop the background job “{{name}}”?",
+			"confirmBody": "“{{name}}” won't continue once stopped. Output it already produced is kept.",
 			"keep": "Keep running",
 			"confirmStop": "Stop job",
 			"stopFailed": "Couldn't stop the job: {{reason}}",
@@ -2472,7 +2473,7 @@
 		"usedNoBudget": "{{used}} tokens used · no budget",
 		"timeUsed": "{{d}} elapsed",
 		"keep": "Keep",
-		"dropConfirmTitle": "Confirm dropping the goal",
+		"dropConfirmTitle": "Drop the current goal?",
 		"dropConfirmBody": "The agent stops working toward this goal. This can't be undone.",
 		"dropConfirm": "Drop goal",
 		"budgetTitle": "Budget",
@@ -3178,7 +3179,8 @@
 			"onlineCount": "{{count}} extension(s) online",
 			"noneOnline": "No extension online",
 			"pairRisk": "Once approved, this Chrome extension can connect to Oryn and let bound threads drive tabs you explicitly share or approve. You can revoke it anytime under Settings → Account & devices."
-		}
+		},
+		"revokeConfirmBody": "It's signed out right away and has to be paired again to be used. Threads running on this device itself are disconnected, with their transcripts kept. Other threads aren't affected."
 	},
 	"browserRelay": {
 		"chipLabel": "Local Chrome",
@@ -3434,11 +3436,13 @@
 				"stop": "Stop",
 				"resume": "Resume",
 				"delete": "Delete Orb",
-				"deleteConfirm": "Delete Orb {{id}}? Unsaved container state will be removed.",
+				"deleteConfirm": "Delete the environment of “{{name}}” ({{id}})?",
 				"noSample": "No recent sample",
-				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)"
+				"exclusiveDisk": "Orb writable layer/disk size (logical or incl. CoW blocks)",
+				"deleteConfirmBody": "Files and container state in it that haven't been saved are deleted and can't be recovered. Threads that use it and their transcripts are kept."
 			}
-		}
+		},
+		"deleteConfirmBody": "Its token stops working right away and project snapshots built on it are discarded. If environments or jobs still use it, it is only disabled, not deleted."
 	},
 	"projects": {
 		"baseBranch": "Base branch",
@@ -3499,7 +3503,8 @@
 		"projects": "Project secrets",
 		"projectOpen": "Open",
 		"projectOpenNamed": "Open secrets for {{name}}",
-		"projectsHint": "They only apply to that project's threads and override global ones with the same name."
+		"projectsHint": "They only apply to that project's threads and override global ones with the same name.",
+		"deleteConfirmBody": "The value is hidden, so it can't be recovered once deleted, and new environments can't use it. A project's own secret with the same name isn't affected."
 	},
 	"chatSecrets": {
 		"title": "Chat secrets (@s:)",
@@ -3862,7 +3867,7 @@
 			"updated": "updated {{when}}",
 			"forget": "Forget in memory",
 			"forgetConfirm": "Forget and stop recording",
-			"forgetTitle": "Forget this thread in memory?",
+			"forgetTitle": "Forget thread “{{title}}” in memory?",
 			"forgetBody": "Everything it wrote to project memory is deleted, and whatever reached assistant memory is forgotten too (within minutes, or once assistant memory is turned back on). Neither memory records it from now on; recall still works. The conversation itself is kept.\nWhat the agent chooses to save is no longer kept either, but it may still say it remembered; a notice in the thread then says it was refused.\nExisting and future forks are no longer recorded either. What a fork already wrote to project memory stays: forget it in the fork as well to delete that.\nContent being processed at that moment may still be sent to the model provider once more, and a little of it may be written back.\nTo undo, remove it under Settings → Assistant memory → Exclusions. That restores this thread only, and its whole earlier conversation is written again.",
 			"forgetNote": "Deleting a thread's conversation record forgets the thread; a single memory the agent saved is deleted on its own. A forgotten thread and its forks are no longer written to either memory. To undo, remove it under Settings → Assistant memory → Exclusions.",
 			"deleteConfirm": "Confirm delete"
@@ -4168,7 +4173,7 @@
 					"project": "Project"
 				},
 				"remove": "Remove exclusion",
-				"restoreTitle": "Restore this forgotten thread?",
+				"restoreTitle": "Restore the forgotten thread “{{name}}”?",
 				"restoreBody": "Project memory and assistant memory both record it again: the whole earlier conversation is written again and sent to the model providers used for memory (a running agent starts writing after a restart).\nIf this thread is also listed as “Not in assistant memory”, assistant memory stays off until you remove that one too.\nThis restores this thread only: remove its forks separately."
 			},
 			"explicit": {
@@ -4670,7 +4675,7 @@
 			"rename": "Rename “{{name}}”",
 			"renameTitle": "Rename passkey",
 			"delete": "Delete “{{name}}”",
-			"deleteConfirm": "Delete “{{name}}”?",
+			"deleteConfirm": "Delete passkey “{{name}}”?",
 			"deleteBody": "Other browsers signed in with it are signed out immediately.",
 			"verifyTitle": "Verify it's you",
 			"verifyBody": "This needs a quick passkey check first. It stays valid for 5 minutes.",
@@ -6315,11 +6320,6 @@
 				"title": "Make {{app}} public?",
 				"body": "Anyone with the URL can open it.",
 				"action": "Make public"
-			},
-			"thread": {
-				"title": "Start a thread on {{target}}?",
-				"body": "The thread works on the live app and its data.",
-				"action": "Start thread"
 			}
 		},
 		"rename": {
@@ -7201,9 +7201,10 @@
 			"nameRequired": "Enter a name",
 			"noSlash": "Names can't contain /",
 			"invalidName": "Names can't contain empty, . or .. segments",
-			"deleteTitle": "Delete",
-			"deleteBody": "Delete {{path}}? This can't be undone.",
-			"deleteDirBody": "Delete the folder {{path}} and everything in it? This can't be undone."
+			"deleteTitle": "Delete the file “{{name}}”?",
+			"deleteBody": "{{path}} is deleted and can't be recovered.",
+			"deleteDirBody": "{{path}} and everything in it are deleted and can't be recovered.",
+			"deleteDirTitle": "Delete the folder “{{name}}”?"
 		},
 		"viewer": {
 			"back": "Back to list",
@@ -7643,7 +7644,7 @@
 		"stopTask": "Stop background task",
 		"viewTasks": "View background tasks",
 		"confirmService": "Stop the service “{{name}}”? All of its processes will end.",
-		"confirmTask": "Stop this background task? All of its processes will end.",
+		"confirmTask": "Stop the background task that “{{name}}” belongs to? All of its processes will end.",
 		"empty": "No processes to show.",
 		"unnamed": "Unknown process",
 		"hint": "100% CPU is one full core. Refreshes every 2 seconds while open."
@@ -8425,9 +8426,10 @@
 			"save": "Save now",
 			"manage": "Manage profiles…",
 			"new": "New profile…",
-			"switchTitle": "Switch browser profile?",
+			"switchTitle": "Switch to profile “{{name}}”?",
 			"switchConfirm": "The current browser will be closed. An exclusively used profile is saved first.",
-			"switchAction": "Switch"
+			"switchAction": "Switch",
+			"switchNoneTitle": "Stop using profile “{{name}}”?"
 		},
 		"card": {
 			"manage": "Manage",
@@ -8489,7 +8491,7 @@
 			"readonlyHint": "This is the last saved version; sign-in changes made here won’t be saved.",
 			"takenOverHint": "Sign-in state here was saved before the takeover; later changes won’t be saved. Take it back to write again.",
 			"writeBack": "Write back…",
-			"writeBackConfirm": "Use this profile exclusively?",
+			"writeBackConfirm": "Use profile “{{name}}” exclusively?",
 			"writeBackConfirmBody": "The browser here closes and loads the latest saved version. If another thread holds it, you can take it over.",
 			"writeBackAction": "Write back",
 			"errorTitle": "Profile “{{name}}” failed to load",
@@ -8855,6 +8857,7 @@
 			"search_history": "Searched message history",
 			"ask_owner": "Asked you a question",
 			"withdraw_question": "Withdrew a question",
+			"notify_owner": "Sent you a notification",
 			"answer_question": "Answered a question",
 			"dismiss_question": "Dismissed a question",
 			"repo_add": "Mounted a linked repository",
@@ -8953,7 +8956,7 @@
 		"placeholders": "Placeholders:",
 		"enabled": "Enabled",
 		"runNow": "Run now",
-		"deleteConfirm": "Delete this schedule?",
+		"deleteConfirm": "Delete schedule “{{name}}”?",
 		"deleteConfirmBody": "Threads it already created are kept.",
 		"runs": "Recent runs",
 		"noRuns": "No runs yet.",
@@ -8983,19 +8986,19 @@
 			"lastCalledAt": "Last called {{when}}",
 			"neverCalled": "Never called yet",
 			"rotate": "New URL",
-			"rotateConfirm": "Generate a new URL?",
+			"rotateConfirm": "Generate a new webhook URL for “{{name}}”?",
 			"rotateConfirmBody": "The old URL stops working immediately; callers must switch to the new one.",
 			"setSecret": "Set signing secret",
 			"changeSecret": "Change signing secret",
 			"removeSecret": "Remove signature",
-			"removeSecretConfirm": "Remove the signing secret?",
+			"removeSecretConfirm": "Remove the signing secret of “{{name}}”?",
 			"removeSecretConfirmBody": "Signatures will no longer be checked; anyone with the URL can trigger this schedule.",
 			"removeSecretAction": "Remove",
 			"secretLabel": "Signing secret",
 			"secretHint": "Up to 256 characters; not shown again after saving.",
 			"secretSave": "Save secret",
 			"disable": "Turn off",
-			"disableConfirm": "Turn off this webhook?",
+			"disableConfirm": "Turn off the webhook of “{{name}}”?",
 			"disableConfirmBody": "The URL stops working immediately; turning it on again generates a new URL.",
 			"urlTitle": "Shown only once",
 			"urlHint": "This is the full URL. It can't be shown again after you close this; if you lose it, generate a new one.",
@@ -9125,6 +9128,13 @@
 		"project": "Default project",
 		"projectHint": "New threads in this Space use this project",
 		"menu": "Space actions",
+		"notify": {
+			"title": "Notifications",
+			"all": "Everything",
+			"important": "Only what matters",
+			"off": "Off",
+			"note": "What matters: replies to your messages, questions for you, failures, and results the coordinator chooses to tell you. Everything else only leaves an unread dot."
+		},
 		"archive": "Archive Space",
 		"unarchive": "Unarchive",
 		"archived": "Archived",
@@ -9179,7 +9189,8 @@
 			"open": "{{n}} open",
 			"pickDay": "Pick a day",
 			"dayValue": "{{date}}: {{shipped}} shipped, {{archived}} archived, {{open}} open"
-		}
+		},
+		"addThreadNoMatch": "No matching threads"
 	},
 	"tabBar": {
 		"label": "Main navigation",
@@ -9355,7 +9366,7 @@
 		"workersMore_one": "Show {{count}} more",
 		"workersMore_other": "Show {{count}} more",
 		"delete": "Delete conversation",
-		"deleteConfirm": "Delete this conversation?",
+		"deleteConfirm": "Delete conversation “{{title}}”?",
 		"deleteConfirmBody": "Its transcript is deleted too and can't be recovered."
 	},
 	"projectsPane": {
@@ -9541,7 +9552,7 @@
 			"archived": "Archived",
 			"shipped": "Shipped"
 		},
-		"noMatch": "No threads match.",
+		"noMatch": "No matching threads",
 		"clear": "Clear filters"
 	},
 	"projectTodos": {
@@ -9587,7 +9598,7 @@
 		"clearDone": "Clear completed",
 		"clearDoneConfirm_one": "Clear {{count}} completed todo?",
 		"clearDoneConfirm_other": "Clear {{count}} completed todos?",
-		"clearDoneBody": "This cannot be undone.",
+		"clearDoneBody": "This cannot be undone. Open todos are not affected.",
 		"fromTodo": "From todo",
 		"detach": "Don't link this todo"
 	},
@@ -9758,7 +9769,7 @@
 		"editLabel": "Edit {{name}}",
 		"editTitle": "Edit {{name}}",
 		"deleteLabel": "Delete {{name}}",
-		"deleteConfirm": "Delete {{name}}?",
+		"deleteConfirm": "Delete project secret {{name}}?",
 		"deleteBody": "This project's orbs won't get this value from their next start; a global secret with the same name, if any, applies again.",
 		"empty": "No project variables or tokens yet",
 		"emptyBody": "Add one, or paste a .env file with Bulk add.",
@@ -9859,7 +9870,6 @@
 		"archive": "Archive",
 		"archiveNamed": "Archive “{{name}}”",
 		"unarchive": "Unarchive",
-		"archiveConfirm": "Archive bot “{{name}}”?",
 		"archiveConfirmBody": "Its main conversation is archived and its schedules are paused; unarchiving restores both. Its other conversations are left as they are.",
 		"open": "Details",
 		"openNamed": "Details for “{{name}}”",
@@ -9884,7 +9894,9 @@
 		"handedTo": "Handed to “{{name}}”",
 		"primaryOnly": "Primary bot only",
 		"primaryOnlyHint": "It looks for new information on its own. The switch, daily cap and preferences are on the primary bot's page.",
-		"primaryOnlyOpen": "Open primary bot"
+		"primaryOnlyOpen": "Open primary bot",
+		"archivedToast": "Archived “{{name}}”. Its schedules are paused",
+		"undo": "Undo"
 	},
 	"botImport": {
 		"fromTemplate": "From template",
@@ -9911,7 +9923,7 @@
 			"use": "Review",
 			"useNamed": "Review template “{{name}}”",
 			"search": "Search templates (name, purpose, skill, category)",
-			"noMatch": "No templates match “{{query}}”.",
+			"noMatch": "No templates match “{{query}}”",
 			"category": {
 				"coding": "Coding & review",
 				"triage": "Triage & debugging",
@@ -10076,7 +10088,7 @@
 			"own": "A separate orb that never waits for other bots; node and type follow the shared bot settings.",
 			"none": "Its conversations have no computer tools."
 		},
-		"ownConfirm": "Give it its own computer?",
+		"ownConfirm": "Give “{{name}}” its own computer?",
 		"ownConfirmBody": "If it already has its own computer, that one is used; otherwise a new orb is created with the assistant's node and type, which uses resources.",
 		"ownConfirmAction": "Give it one",
 		"open": "Open",
@@ -10594,7 +10606,11 @@
 			"copyHint": "Open it in a browser signed in to the target GitHub account. Valid for 10 minutes.",
 			"scopes": "Granted:",
 			"scopesMissing": "Missing scopes",
-			"missingHint": "The authorization is missing these scopes and some actions will fail. Reconnect to grant them:"
+			"missingHint": "The authorization is missing these scopes and some actions will fail. Reconnect to grant them:",
+			"disconnectBody": {
+				"user": "Oryn first removes the webhooks it created on repositories, then clears the saved authorization. Your GitHub account and repositories are not affected.",
+				"agent": "Oryn clears the saved authorization. Fully automated threads switch to My account; “Anyone” triggers and external PR reviews don't, so their events are ignored and you are notified."
+			}
 		},
 		"automation": {
 			"title": "Account for automation",
@@ -11616,7 +11632,8 @@
 			"overview": "Overview",
 			"desktop": "Desktop",
 			"files": "Files"
-		}
+		},
+		"resetTitleOwn": "Reset the computer of “{{name}}”?"
 	},
 	"markdownTable": {
 		"copyCsv": "Copy as CSV",
@@ -11775,10 +11792,11 @@
 		"prompt": "Prompt",
 		"promptHint": "Write it as an instruction about the selection, e.g. \"Find the flaws in this passage\".",
 		"empty": "No custom actions yet",
-		"deleteConfirm": "Delete this action?",
+		"deleteConfirm": "Delete the action “{{name}}”?",
 		"moveUp": "Move up",
 		"moveDown": "Move down",
-		"more": "More actions"
+		"more": "More actions",
+		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected."
 	},
 	"view": {
 		"html": {
@@ -11930,10 +11948,6 @@
 		"membersHint": "Removed members are no longer woken up; what they said stays. You can add them back any time.",
 		"archive": "Archive room",
 		"unarchive": "Unarchive",
-		"archiveConfirm": "Archive room “{{name}}”?",
-		"archiveConfirmBody": "You won't be able to post or change members, and ongoing discussion won't wake anyone. The member Bots aren't affected, and you can unarchive any time.",
-		"unarchiveConfirm": "Unarchive room “{{name}}”?",
-		"unarchiveConfirmBody": "You can post again; earlier messages are all still there.",
 		"archivedBadge": "Archived",
 		"thinking": "{{name}} is thinking",
 		"thinkingShort": "Thinking",
@@ -12012,7 +12026,9 @@
 			"showText": "Show v{{n}}",
 			"hideText": "Hide v{{n}}",
 			"archived": "This room is archived; the whiteboard is read-only."
-		}
+		},
+		"archivedToast": "Archived the room “{{name}}”. Members won't be woken up",
+		"undo": "Undo"
 	},
 	"proactive": {
 		"activity": {

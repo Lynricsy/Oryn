@@ -43,7 +43,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 type ThreadPull = Schemas["ThreadPull"];
 
@@ -198,7 +198,6 @@ export function PullDetailDialog({
 					<span className="ml-auto inline-flex items-center gap-1">
 						<IconButton
 							icon="refresh"
-							size={14}
 							box="sm"
 							label={t("thread.pr.detail.refresh")}
 							busy={isFetching}
@@ -412,9 +411,7 @@ function CheckLog({
 			<Skeleton variant="text" count={6} />
 		);
 	if (data.tail === "")
-		return (
-			<p className="text-faint text-xs">{t("thread.pr.detail.logEmpty")}</p>
-		);
+		return <EmptyLine>{t("thread.pr.detail.logEmpty")}</EmptyLine>;
 	return (
 		<>
 			<section
@@ -477,9 +474,7 @@ function Reviews({
 	return (
 		<>
 			{reviews.total === 0 && (
-				<p className="text-muted text-sm">
-					{t("thread.pr.detail.reviewsNone")}
-				</p>
+				<EmptyLine>{t("thread.pr.detail.reviewsNone")}</EmptyLine>
 			)}
 			<ul className="flex flex-col gap-2">
 				{reviews.threads.map((r) => (

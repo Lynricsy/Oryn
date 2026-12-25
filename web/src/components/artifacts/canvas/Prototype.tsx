@@ -337,7 +337,6 @@ export function Prototype({
 					<IconButton
 						icon="close"
 						box="sm"
-						size={15}
 						label={t("artifacts.design.prototype.close")}
 						data-testid="prototype-close"
 						onClick={onClose}
@@ -380,9 +379,8 @@ export function Prototype({
 					/>
 					{startPage && (
 						<IconButton
-							icon="restart"
+							icon="rotateCcw"
 							box="sm"
-							size={15}
 							label={t("artifacts.design.prototype.reset")}
 							data-testid="prototype-reset"
 							onClick={() => navigateTo(startPage.id, true)}

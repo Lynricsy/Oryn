@@ -42,6 +42,7 @@ import {
 	useComposerSuggestions,
 } from "../../api/composer-queries";
 import { chatModels, fetchModelCatalog } from "../../api/model-catalog-queries";
+import { isConnectionError } from "../../lib/action-error";
 import { selectionPrompt } from "../../lib/artifacts/prompt";
 import { attachmentSendTimeoutMs } from "../../lib/attachments";
 import {
@@ -306,6 +307,18 @@ export const Composer = memo(function Composer({
 	const setText = (next: string) => rewrite({ text: next });
 	const setError = (next: unknown) =>
 		patchComposerDraft(threadId, { error: next });
+	// 连接恢复后，「没有连上」的红字随之去掉
+	useEffect(() => {
+		const clear = () => {
+			if (isConnectionError(getComposerDraft(threadId).error))
+				patchComposerDraft(threadId, { error: null });
+		};
+		// 离开这条线程期间恢复的
+		if (connectionStore.getState().status === "open") clear();
+		return connectionStore.subscribe((now, before) => {
+			if (now.status === "open" && before.status !== "open") clear();
+		});
+	}, [threadId]);
 	const clearQuote = () => patchComposerDraft(threadId, { quote: null });
 	const artifactSelection = useComposerDraft(
 		threadId,
@@ -786,6 +799,7 @@ export const Composer = memo(function Composer({
 
 	/** 附件条上的 ×：移除附件，连同输入框里它的占位。 */
 	const removeAttachment = (key: string) => {
+		if (error) setError(null);
 		tok.dropAttachmentTokens([key]);
 		discardAttachment(key);
 	};
@@ -2017,6 +2031,8 @@ export const Composer = memo(function Composer({
 				}
 				className={`relative block w-full resize-none bg-transparent ${expanded ? "min-h-0 flex-1" : `max-h-[40vh] ${mainline ? "min-h-8" : "min-h-[52px]"}`} ${inputPad} text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 				onChange={(e) => {
+					// 红字说的是改之前的内容，改了就不再成立
+					if (error) setError(null);
 					// 编辑让某附件的最后一个占位消失时一并移除附件
 					tok.onEdit(e.target.value, (e.nativeEvent as InputEvent).isComposing);
 					setCaret(e.target.selectionStart);

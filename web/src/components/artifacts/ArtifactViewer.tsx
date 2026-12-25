@@ -803,7 +803,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="cursor"
 								box="sm"
-								size={15}
 								active={activeMode === "select"}
 								data-testid="artifact-mode-select"
 								label={t("artifacts.comments.selectMode")}
@@ -815,7 +814,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="message"
 									box="sm"
-									size={15}
 									active={activeMode === "comment"}
 									data-testid="artifact-mode-comment"
 									label={t("artifacts.comments.commentMode")}
@@ -837,7 +835,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="edit"
 									box="sm"
-									size={15}
 									data-testid="artifact-office-edit"
 									label={t("artifacts.office.editTitle")}
 									onClick={openEditor}
@@ -857,7 +854,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="play"
 								box="sm"
-								size={15}
 								data-testid="artifact-present"
 								label={t("artifacts.present.button")}
 								onClick={() => setShow({ start: null })}
@@ -869,7 +865,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="history"
 									box="sm"
-									size={15}
 									active={showSide && side === "history"}
 									data-testid="artifact-history-toggle"
 									label={t("artifacts.history.title")}
@@ -878,7 +873,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="refresh"
 									box="sm"
-									size={15}
 									label={t("artifacts.viewer.reload")}
 									onClick={() => {
 										leaveThen(t, () => {
@@ -890,7 +884,6 @@ export function ArtifactViewer({
 								<IconButton
 									icon="external"
 									box="sm"
-									size={15}
 									label={t("artifacts.viewer.openInBrowser")}
 									onClick={() => openInBrowser()}
 								/>
@@ -1035,7 +1028,7 @@ export function ArtifactViewer({
 							</Button>
 							<Button
 								size="sm"
-								icon="restart"
+								icon="rotateCcw"
 								data-testid="artifact-restore-version"
 								pending={restore.isPending}
 								onClick={() => void restorePinned()}
@@ -1148,7 +1141,6 @@ export function ArtifactViewer({
 							<IconButton
 								icon="close"
 								box="sm"
-								size={14}
 								label={t("artifacts.comments.closeSide")}
 								onClick={() => setSide(null)}
 							/>

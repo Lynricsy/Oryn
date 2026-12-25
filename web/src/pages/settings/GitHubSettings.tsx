@@ -29,6 +29,7 @@ import {
 	useSetGitHubAutomation,
 	useSetGitHubOAuthApp,
 } from "../../api/github-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge, Callout, type Tone } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -41,7 +42,7 @@ import {
 	Select,
 	TextInput,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -486,6 +487,7 @@ function IdentityRow({
 													slot: label,
 													login: identity.login,
 												}),
+												body: t(`github.identity.disconnectBody.${slot}`),
 												action: t("common.disconnect"),
 												danger: true,
 											})
@@ -746,12 +748,10 @@ function HooksGroup({ status }: { status: GitHubStatus }): ReactNode {
 					))}
 				</GroupList>
 			)}
-			<p className="px-1.5 text-faint text-xs">
-				{hooks.isSuccess && list.length === 0
-					? `${t("github.hooks.empty")} `
-					: ""}
-				{t("github.hooks.intro")}
-			</p>
+			{hooks.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("github.hooks.empty")}</EmptyPanel>
+			)}
+			<p className="px-1.5 text-faint text-xs">{t("github.hooks.intro")}</p>
 		</Group>
 	);
 }
@@ -826,7 +826,7 @@ function AuditGroup(): ReactNode {
 				{audit.isPending && <Skeleton variant="block" />}
 				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
-					<p className="text-faint text-xs">{t("github.audit.empty")}</p>
+					<EmptyLine>{t("github.audit.empty")}</EmptyLine>
 				)}
 				{entries.length > 0 && (
 					<ul

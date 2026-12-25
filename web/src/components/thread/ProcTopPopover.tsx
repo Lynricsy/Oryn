@@ -18,7 +18,7 @@ import { useIndex } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { Popover } from "../ui/PickerPopover";
 import { ErrorText, IconButton } from "../ui/primitives";
-import { Skeleton } from "../ui/QueryState";
+import { EmptyLine, Skeleton } from "../ui/QueryState";
 import { ConfirmStrip } from "./reports/parts";
 
 export type ProcSort = "cpu" | "rss";
@@ -74,14 +74,16 @@ function useProcTop(orbId: string, sort: ProcSort) {
 
 type StopTarget =
 	| { kind: "service"; name: string }
-	| { kind: "background"; threadId: string; terminalId: string };
+	| { kind: "background"; name: string; threadId: string; terminalId: string };
 
-function stopTargetOf(o: OrbProcessOwner): StopTarget | null {
+/** `name` 是进程名：后台任务没有自己的名字，确认时用它指明停的是哪一个。 */
+function stopTargetOf(o: OrbProcessOwner, name: string): StopTarget | null {
 	if (o.kind === "service" && o.serviceName)
 		return { kind: "service", name: o.serviceName };
 	if (o.kind === "background" && o.threadId && o.terminalId)
 		return {
 			kind: "background",
+			name,
 			threadId: o.threadId,
 			terminalId: o.terminalId,
 		};
@@ -210,7 +212,7 @@ export function ProcTopPopover({
 						body={
 							target.kind === "service"
 								? t("procTop.confirmService", { name: target.name })
-								: t("procTop.confirmTask")
+								: t("procTop.confirmTask", { name: target.name })
 						}
 						cancelLabel={t("common.cancel")}
 						confirmLabel={t("procTop.stop")}
@@ -229,7 +231,8 @@ export function ProcTopPopover({
 				{data && (
 					<ul className="flex flex-col">
 						{data.processes.map((p) => {
-							const stoppable = stopTargetOf(p.owner);
+							const name = p.name || t("procTop.unnamed");
+							const stoppable = stopTargetOf(p.owner, name);
 							const jobs =
 								!stoppable &&
 								p.owner.kind === "background" &&
@@ -243,7 +246,7 @@ export function ProcTopPopover({
 									<span className="min-w-0 flex-1">
 										<span className="flex min-w-0 items-baseline gap-1.5">
 											<span className="min-w-0 truncate font-medium font-mono text-fg">
-												{p.name || t("procTop.unnamed")}
+												{name}
 											</span>
 											<span className="shrink-0 text-2xs text-faint">
 												PID {p.pid}
@@ -258,7 +261,6 @@ export function ProcTopPopover({
 										{stoppable && (
 											<IconButton
 												icon="stop"
-												size={12}
 												box="xs"
 												label={stopLabel(stoppable)}
 												pending={busy}
@@ -272,7 +274,6 @@ export function ProcTopPopover({
 										{jobs && (
 											<IconButton
 												icon="list"
-												size={12}
 												box="xs"
 												label={t("procTop.viewTasks")}
 												onClick={() => {
@@ -290,9 +291,9 @@ export function ProcTopPopover({
 					</ul>
 				)}
 				{data?.processes.length === 0 && (
-					<p className="px-1 py-4 text-center text-faint text-sm">
-						{t("procTop.empty")}
-					</p>
+					<div className="px-1">
+						<EmptyLine>{t("procTop.empty")}</EmptyLine>
+					</div>
 				)}
 				<p className="px-1 text-2xs text-faint">{t("procTop.hint")}</p>
 			</section>

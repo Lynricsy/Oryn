@@ -208,7 +208,6 @@ export function GateInstructions({
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												pending={busy}
 												label={t("gateSettings.removeNamed", { text: v })}
 												onClick={() => remove(v, a)}

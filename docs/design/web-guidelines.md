@@ -113,7 +113,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。
 - 成本只显示 `$0.24`，不再加美元图标。
 - 上下文分类与 omp 的实际行为对齐（`lib/context-segments.ts`）。钉定的内核版本见 `core/source.json`（当前 omp 18.19.0）。改分类前先看对应版本的源码。
-- **加载、失败、空白各只有一种写法**（`ui/QueryState.tsx`）：首次加载用 `Skeleton` 按内容的大致形状占位，不放一个孤零零的 `Spinner`；读取失败用 `LoadError query={q}`（原因 + 重试，已有内容时改说「没能刷新」并留着内容）；空白用 `EmptyState` / `EmptyPanel`，只在确实读到空结果时出现，读取失败时不能说「还没有」。一个查询对应一块内容时用 `QueryState` 一次处理完。操作失败用 `ErrorText`。
+- **加载、失败、空白各只有一种写法**（`ui/QueryState.tsx`）：首次加载用 `Skeleton` 按内容的大致形状占位，不放一个孤零零的 `Spinner`；读取失败用 `LoadError query={q}`（原因 + 重试，已有内容时改说「没能刷新」并留着内容）；空白用 `EmptyState`（整页、整栏）、`EmptyPanel`（设置分组）或 `EmptyLine`（弹窗小节、菜单、侧栏），只在确实读到空结果时出现，读取失败时不能说「还没有」。一个查询对应一块内容时用 `QueryState` 一次处理完。操作失败用 `ErrorText`。
 - 错误文案由 `explainError` 给出：有专门文案的错误码写进 `FRIENDLY_CODES`，其余按断网、超时、服务器忙等归类，原始报错收在「详细信息」里。服务端没归类的内部错误走 `fault.Public`，原文只进日志。
 - 失败提示要说清楚「哪一步、为什么、下一步怎么做」。setup/resume 失败统一走 `lib/setup-diagnosis.ts`：原因加建议各一句，orbd 原文留在日志对话框里备查。不要直接把原始错误串扔给用户。
 - 新增一类东西的按钮只用两种说法：Oryn 里造出来的叫「新建」（Bot、令牌、技能、定时、节点），把已有的接进来叫「添加」（密钥、SSH 主机、代理、Passkey）。
