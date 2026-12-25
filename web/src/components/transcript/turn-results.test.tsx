@@ -264,3 +264,44 @@ describe("引用的文件与发给助手的附件", () => {
 		expect(screen.getAllByRole("link")).toHaveLength(2);
 	});
 });
+
+describe("主人自己运行的命令与上下文压缩", () => {
+	it("多行命令与 Python 全文可见、可复制；失败时看得到结尾的错误，画出的图直接显示", () => {
+		const output = [
+			...Array.from({ length: 60 }, (_, i) => `line ${i}`),
+			"fatal: 不是仓库",
+		].join("\n");
+		const box = mount([
+			row(1, {
+				role: "bashExecution",
+				command: "cd web\nbun install\nbun run check",
+				output,
+				exitCode: 1,
+				truncated: true,
+				images: [{ type: "image", data: PNG, mimeType: "image/png" }],
+			}),
+			row(2, { role: "pythonExecution", code: "import os\nprint(os.name)" }),
+		]);
+		expect(box.textContent).toContain("bun run check");
+		expect(box.textContent).toContain("print(os.name)");
+		expect(box.textContent).toContain("fatal: 不是仓库");
+		expect(box.textContent).toContain("输出已截断");
+		expect(box.querySelectorAll("img.tv-img")).toHaveLength(1);
+		expect(screen.getAllByRole("button", { name: "复制命令" })).toHaveLength(2);
+		expect(
+			screen.getByRole("button", { name: "复制输出" }),
+		).toBeInTheDocument();
+	});
+
+	it("「上下文已压缩」展开看到留下的全文", () => {
+		const box = mount([
+			row(1, {
+				role: "compactionSummary",
+				summary: "## 目标\n重构重连",
+				shortSummary: "Imported Codex compaction",
+			}),
+		]);
+		fireEvent.click(screen.getByRole("button", { name: /上下文已压缩/ }));
+		expect(box.textContent).toContain("重构重连");
+	});
+});
