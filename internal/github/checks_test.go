@@ -267,9 +267,9 @@ func TestCIRoundsLimitAndReset(t *testing.T) {
 	e.ciRound(sha(5), "FAILURE")
 	e.ciRound(sha(6), "FAILURE")
 	assert.Len(t, e.delivered(), 5)
-	assert.Equal(t, []string{"CI still failing"}, n.titles())
+	assert.Equal(t, []string{"CI 仍然失败"}, n.titles())
 	assert.Equal(t, []string{"error"}, n.kinds())
-	assert.Contains(t, n.posts[0], "Acme/Widgets#12 is still failing after 5 automatic rounds; automatic CI delivery stopped for this pull request.")
+	assert.Contains(t, n.posts[0], "Acme/Widgets#12 自动处理了 5 轮还没通过")
 
 	// 中途变成功：计数清零，之后的失败重新回流
 	e.ciRound(sha(7), "SUCCESS")

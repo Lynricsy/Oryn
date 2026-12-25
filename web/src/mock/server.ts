@@ -154,6 +154,8 @@ interface MockToolStep {
 	args: Json;
 	result: Json;
 	isError?: boolean;
+	/** 执行到它时才定的结果（提问要等作答）。 */
+	run?: () => Promise<{ result: Json; isError: boolean }>;
 }
 
 export interface MockSocket {
@@ -1405,6 +1407,8 @@ export class MockServer {
 	private readonly withheld = new WithheldModel();
 	private readonly sockets = new Set<MockSocket>();
 	private readonly subs = new Map<MockSocket, Set<string>>();
+	/** 线程 → 正在等作答的 ask 请求 id。 */
+	private readonly askWaits = new Map<string, string>();
 	private readonly waiters = new Map<string, (value: Json) => void>();
 	private rev = 1;
 	private idSeq = 100;
@@ -6481,6 +6485,11 @@ export class MockServer {
 			}
 			case "steer":
 			case "follow_up": {
+				if (
+					type === "steer" &&
+					this.interruptAsk(threadId, String(frame.message ?? ""))
+				)
+					return this.respond(socket, threadId, id, type);
 				const q = this.queues.get(threadId) ?? { steering: [], followUp: [] };
 				(type === "steer" ? q.steering : q.followUp).push(
 					this.withDraftEdits(threadId, String(frame.message ?? "")),
@@ -7031,6 +7040,9 @@ export class MockServer {
 					);
 				this.respond(socket, threadId, id, type, { agentInvoked: true });
 				this.composer.learn(threadId, String(frame.message ?? ""));
+				// 同 orynd：主人接着聊，已归档的线程移出归档
+				const at = this.threads.get(threadId);
+				if (at?.archivedAt) this.upsertThread({ ...at, archivedAt: undefined });
 				// 主人在 Bot 主线上发出消息：结束它的首轮（M49）
 				this.bots.endFirstRun(threadId);
 				await this.runPendingCompaction(threadId);
@@ -7301,6 +7313,20 @@ export class MockServer {
 		// 再含「确认」时最后一步前停下等主人确认（折叠行的待确认标记）
 		if (/长回合|long turn/i.test(text)) {
 			await this.runLongTurn(threadId, text);
+			return;
+		}
+		// 提示词含「停在一半」：回复写到一半就被中断，手测「继续」
+		if (/停在一半|cut short/i.test(text)) {
+			await this.runTextReply(
+				threadId,
+				"先看重连逻辑，退避时间写在",
+				"aborted",
+			);
+			return;
+		}
+		// 提示词含「选一个」：agent 用 ask 提问；再含「打断」时没等回答就被另一条自动消息打断
+		if (/选一个|pick one/i.test(text)) {
+			await this.runAskTurn(threadId, /打断|cut off/i.test(text));
 			return;
 		}
 		// 提示词含「子代理」：一次派出四个后台子 agent（一个失败、一个窗口未知），手测行上的工具、计时与占用条（T41）
@@ -7888,6 +7914,101 @@ export class MockServer {
 		);
 	}
 
+	/**
+	 * agent 用 ask 提问（同真实 Core 的 html 表单）：选了、不回答、直接发消息三种结局都接得上；`cut` 时没等主人回答，另一条
+	 * 自动消息先到。
+	 */
+	private async runAskTurn(threadId: string, cut: boolean) {
+		const question = "登录态存在哪里？";
+		const html = `<form><fieldset><legend>${question}</legend><label><input type="radio" name="store" value="sqlite" checked> SQLite：一个文件，不用另起服务</label><label><input type="radio" name="store" value="redis"> Redis：多个实例能共用</label></fieldset></form>`;
+		let after: string | undefined;
+		const run = async () => {
+			const id = `ui-${this.idSeq++}`;
+			const req = { type: "extension_ui_request", id, method: "form", html };
+			this.pendingUi.set(threadId, [
+				...(this.pendingUi.get(threadId) ?? []),
+				req,
+			]);
+			this.askWaits.set(threadId, id);
+			this.frame(threadId, req);
+			this.refreshThreadState(threadId);
+			if (cut)
+				setTimeout(
+					() =>
+						this.interruptAsk(
+							threadId,
+							'[Oryn message from thread "接口整理" (T-01a2ad1e-2dec-738e-be9e-140c07c8bedb) — sent by an agent, not typed by the owner]\n接口已经合并，字段名改成 sessionId 了。',
+						),
+					1500,
+				);
+			const res = await this.waitFor(id);
+			this.askWaits.delete(threadId);
+			if (typeof res.interrupted === "string") {
+				after = res.interrupted;
+				return {
+					result: {
+						content: [{ type: "text", text: "Ask interrupted by message" }],
+						details: {},
+					},
+					isError: true,
+				};
+			}
+			const value = (res.data as Json | undefined)?.store ?? "sqlite";
+			const answer =
+				value === "redis"
+					? "Redis：多个实例能共用"
+					: "SQLite：一个文件，不用另起服务";
+			return {
+				result: {
+					content: [{ type: "text", text: JSON.stringify({ store: value }) }],
+					details: {
+						answers: [{ name: "store", question, answer }],
+						...(res.timedOut ? { timedOut: true } : {}),
+					},
+				},
+				isError: false,
+			};
+		};
+		await this.runToolSteps(
+			threadId,
+			[
+				{
+					thinking: "存哪里要主人定。",
+					name: "ask",
+					args: { html },
+					result: {},
+					run,
+				},
+			],
+			false,
+		);
+		if (after !== undefined)
+			this.appendEntry(threadId, {
+				role: "user",
+				content: after,
+				timestamp: Date.now(),
+			});
+		await this.runTextReply(
+			threadId,
+			after === undefined ? "好，按这个来，我接着改。" : "收到，按你说的继续。",
+		);
+	}
+
+	/** 插话结束正在等的提问（同 Core）；没有在等的返回 false。 */
+	private interruptAsk(threadId: string, text: string): boolean {
+		const id = this.askWaits.get(threadId);
+		if (id === undefined) return false;
+		this.pendingUi.set(
+			threadId,
+			(this.pendingUi.get(threadId) ?? []).filter((r) => r.id !== id),
+		);
+		this.broadcast({ type: "ui.resolved", threadId, requestId: id }, threadId);
+		this.waiters.get(id)?.({ interrupted: text });
+		this.waiters.delete(id);
+		this.refreshThreadState(threadId);
+		return true;
+	}
+
 	private async runSubagents(threadId: string) {
 		const toolCallId = `toolu_${this.idSeq++}`;
 		await this.runToolSteps(
@@ -7986,20 +8107,24 @@ export class MockServer {
 				toolName: step.name,
 				args: step.args,
 			});
-			await sleep(d * 20);
+			if (!step.run) await sleep(d * 20);
+			const { result, isError } = (await step.run?.()) ?? {
+				result: step.result,
+				isError: step.isError === true,
+			};
 			this.frame(threadId, {
 				type: "tool_execution_end",
 				toolCallId,
 				toolName: step.name,
-				result: step.result,
-				isError: step.isError === true,
+				result,
+				isError,
 			});
 			this.appendEntry(threadId, {
 				role: "toolResult",
 				toolCallId,
 				toolName: step.name,
-				...step.result,
-				isError: step.isError === true,
+				...result,
+				isError,
 				timestamp: Date.now(),
 			});
 			await sleep(d * 4);
@@ -8029,7 +8154,11 @@ export class MockServer {
 		await this.runTextReply(threadId, answer);
 	}
 
-	private async runTextReply(threadId: string, answer: string) {
+	private async runTextReply(
+		threadId: string,
+		answer: string,
+		stopReason = "stop",
+	) {
 		const d = this.delay;
 		const ts = Date.now();
 		const mid = `m${this.idSeq++}`;
@@ -8059,7 +8188,7 @@ export class MockServer {
 		}
 		upd({ type: "text_end", contentIndex: 0, content: answer });
 		const msg = assistant([{ type: "text", text: answer }], ts, {
-			stopReason: "stop",
+			stopReason,
 			...this.turnModel(threadId),
 		});
 		this.frame(threadId, { type: "message_end", messageId: mid, message: msg });

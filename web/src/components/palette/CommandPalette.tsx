@@ -40,11 +40,13 @@ import {
 	queryTerms,
 	type TextRange,
 } from "../../lib/palette-match";
+import { plainSnippet } from "../../lib/plain-snippet";
 import { SETTINGS_ROWS, settingsRowPath } from "../../lib/settings-index";
 import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
+import { useBreakpoint } from "../../lib/viewport";
 import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
@@ -161,6 +163,7 @@ function rank(
 
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
+	const bp = useBreakpoint();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -470,6 +473,7 @@ export function CommandPalette(): ReactNode {
 				if (h.archived) tags.push(t("palette.archived"));
 				if (h.copies > 1)
 					tags.push(t("palette.forks", { count: h.copies - 1 }));
+				const snippet = plainSnippet(h.snippet, h.highlights);
 				return {
 					kind: "item",
 					key: `content:${h.threadId}:${h.entryId}`,
@@ -481,8 +485,8 @@ export function CommandPalette(): ReactNode {
 						/>
 					),
 					label: title,
-					detail: h.snippet,
-					detailRanges: h.highlights,
+					detail: snippet.text,
+					detailRanges: snippet.ranges,
 					multiline: true,
 					tags,
 					meta: h.ts > 0 ? formatRelative(h.ts) : undefined,
@@ -691,7 +695,9 @@ export function CommandPalette(): ReactNode {
 	return (
 		<PaletteFrame
 			title={t("palette.title")}
-			placeholder={t("palette.placeholder")}
+			placeholder={t(
+				bp === "compact" ? "palette.placeholderShort" : "palette.placeholder",
+			)}
 			query={q}
 			maxLength={200}
 			onQuery={(v) => {

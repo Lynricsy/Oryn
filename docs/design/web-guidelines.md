@@ -110,7 +110,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - **失败的输出先给结尾**：`Output` 在 `error` 时收起态显示开头 3 行与最后几行；展开后限高、在内部滚动，收起按钮留在视口里。
 - 代码形态的内容一律带高亮语言：文件内容按路径（`languageFromPath`），diff 用 `DiffBlock` 并给 `lang`（git patch 按 `+++ b/<path>` 逐文件取），命令用 `CommandLine`（bash），grep / ast_grep 结果用 `SearchOutput`（按文件头逐文件取语言），JSON 用 `json`。高亮先整段做再截取折叠预览，跨行注释、字符串不会断色。
 - bash 卡片的输入段默认显示 omp 的 **Pseudo 视图**（Python 风格、带执行状态与变量值），可切回原始命令。数据是 omp 原生 `ShellVisualization` 渲染的 `details.orynPseudo`：运行中由 Oryn Core 在转发 `tool_execution_update` 时补上（随执行轨迹每次变化更新，正在执行的行行首标 `›`、其余行弱化），最终结果由 orb 扩展（`oryn-orb.ts`）在 `tool_result` 里写入。Runner（用户自己的 omp）只有最终结果有；旧会话或 omp 关了 `display.shellVisualization` 时只有原始命令。
-- 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。
+- 模型名一律通过 `lib/model-brand.ts` 的 `shortModelName` / `modelBrand` 显示为短名，全名放进 `title`。同一个模型全站只有一种写法：头像 → 品牌 logo → 淡色短名。例外是统计页：表格与图例写完整的模型名（几家都有「5」，只剩数字分不清），窄屏图例才缩短。
 - 成本只显示 `$0.24`，不再加美元图标。
 - 上下文分类与 omp 的实际行为对齐（`lib/context-segments.ts`）。钉定的内核版本见 `core/source.json`（当前 omp 18.19.0）。改分类前先看对应版本的源码。
 - **加载、失败、空白各只有一种写法**（`ui/QueryState.tsx`）：首次加载用 `Skeleton` 按内容的大致形状占位，不放一个孤零零的 `Spinner`；读取失败用 `LoadError query={q}`（原因 + 重试，已有内容时改说「没能刷新」并留着内容）；空白用 `EmptyState`（整页、整栏）、`EmptyPanel`（设置分组）或 `EmptyLine`（弹窗小节、菜单、侧栏），只在确实读到空结果时出现，读取失败时不能说「还没有」。一个查询对应一块内容时用 `QueryState` 一次处理完。操作失败用 `ErrorText`。
@@ -124,6 +124,22 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 所有新增文案都要**同时**写进 `zh-CN.json` 和 `en.json`。
 - **模型选择器只选模型**。思考级别通过点输入坞里的级别圆圈弹出菜单来调，菜单每项左侧画该级别的圆圈（`ThinkingMenu`）；速度通过点页脚的速度读数弹出菜单来调（`SpeedControl`），也可以用 `/fast [on|ultra|off]`、`/slow`、`/thinking <级别>`。首页的模型胶囊同样如此：圆圈是独立按钮，宽屏叠在胶囊右端，窄屏是右下角角标。
 - **档位菜单按模型能力列出，不写死**：思考级别取 omp 的 `availableThinkingLevels`（另加 auto）；速度只列 `fastModeSupported` / `ultrafastSupported` / `slowModeSupported` 为真的档位（`lib/speed-tier.ts`）。只剩一档时不做成按钮。每个档位有自己的图标：标准 gauge、快速 fastForward、极速 rocket、慢速 hourglass。首页还没有会话，思考级别取 `state/model-caps.ts` 的缓存（每次收到会话状态时按 `provider/id` 记下）；没见过的模型（包括 role 默认模型）只给「默认」并写明能力未知，不假装全部级别都可用；模型不推理时不显示圆圈；换模型时，新模型不支持的已选级别退回「默认」。
+
+### 用词
+
+中文界面里同一个东西只有一种写法：
+
+|写|不写|说明|
+|---|---|---|
+|orb|Orb、orbs|普通名词，和 agent 一样小写|
+|Box|box、BOX|页面名用 Boxes|
+|Artifact|artifact、产物|页面名用 Artifacts；`delete_artifact` 等工具名照原样|
+|节点|Provider、供应节点|跑 orb 的机器；模型那边的叫「供应商」|
+|token|tokens、Token|用量单位|
+|初始化、唤醒|setup、resume|环境的两个阶段；文件名 `.oryn/setup` 与命令照原样|
+|自动化|定时任务页|全部定时与运行记录|
+
+发给 agent 的提示词不受此限。
 
 ### 图标与字体
 
@@ -153,6 +169,8 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - 手机首页的工具行：附件、放大和发送在上，分隔线下面是选项行。模型、执行位置、项目都是带名字的短胶囊（名字过长截断，浏览器 Profile 只留图标），发送前就能看清用哪个模型、在哪里跑；一行放不下时整行横向滚动，不折行；思考级别显示为模型胶囊右下角的角标。
 - 触屏没有悬停：悬停时才出现的操作（例如消息菜单）在触屏上必须能点出来（`tabIndex` + `group-focus-within`）。
 - 改了窄屏布局，至少用 390 和 360 两个宽度验证。
+
+- 整页内容只有两种宽度、一种边距（`components/layout/page-width.ts`）：列表与表单 `PAGE_LIST`，表格、图表、卡片墙与对象详情 `PAGE_WIDE`。同一种宽度的页面之间切换时左缘不跳。
 
 ### 已定的细节数值
 

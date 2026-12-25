@@ -44,6 +44,7 @@ import {
 import { BotSide } from "../components/assistant/BotSide";
 import { useBotName } from "../components/assistant/bot-name";
 import { useConversationActions } from "../components/assistant/conversation-actions";
+import { NotFoundPage } from "../components/layout/NotFoundPage";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import { COMPACT_HEADER_VEIL } from "../components/thread/ThreadHeader";
 import { usePendingPrompts } from "../components/transcript/pending-prompt";
@@ -64,7 +65,7 @@ import { NativeHeaderContext } from "../lib/native-header";
 import { parseTitleCard } from "../lib/title";
 import { useBreakpoint, useViewportSegments } from "../lib/viewport";
 import { patchComposerDraft, useComposerDraft } from "../state/composer-drafts";
-import { useIndex, useThread } from "../state/stores";
+import { useIndex, useThread, useThreadGone } from "../state/stores";
 import {
 	uiStore,
 	usePageChromeLeft,
@@ -561,6 +562,8 @@ function AssistantThread({ threadId }: { threadId: string }): ReactNode {
 /** 路由：`assistant/b/:botId`（Bot 的主线）与 `assistant/:threadId`（某个对话）。 */
 export function AssistantPage(): ReactNode {
 	const { threadId, botId } = useParams();
+	const gone = useThreadGone(threadId ?? "");
 	if (botId) return <BotLanding botId={botId} />;
+	if (gone) return <NotFoundPage kind="thread" />;
 	return threadId ? <AssistantThread threadId={threadId} /> : null;
 }

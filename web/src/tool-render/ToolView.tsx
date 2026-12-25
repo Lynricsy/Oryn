@@ -389,7 +389,10 @@ function ToolCardChrome({
 	const outcome = interrupted ? null : renderer.outcome?.(renderProps);
 	const isError =
 		outcome === "failed" ||
-		(props.result?.isError === true && !interrupted && outcome !== "part");
+		(props.result?.isError === true &&
+			!interrupted &&
+			outcome !== "part" &&
+			outcome !== "ok");
 	// 调用已返回、任务还在后台跑：头部仍是「运行中」
 	const status =
 		props.running || job?.status === "running"

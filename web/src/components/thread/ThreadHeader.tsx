@@ -591,8 +591,11 @@ export function useThreadActions(threadId: string): {
 				)
 					return;
 				act(async () => {
+					const from = location.pathname;
 					await deleteThread(threadId);
-					navigate(threadHomePath(thread));
+					// 等的时候去了别处：不带走，只说一声
+					if (location.pathname === from) navigate(threadHomePath(thread));
+					else showToast({ text: t("thread.deleted", { title }) });
 				})();
 			},
 		},

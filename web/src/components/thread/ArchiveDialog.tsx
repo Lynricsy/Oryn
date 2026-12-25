@@ -6,7 +6,7 @@
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, api, type Thread, unwrap } from "../../api/client";
-import { patchThread } from "../../state/actions";
+import { archiveThread } from "../../state/archive";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -51,10 +51,7 @@ export function ArchiveDialog({
 		setError(null);
 		try {
 			if (!archived) {
-				await patchThread(thread.id, {
-					archived: true,
-					...(shipped ? { shipped: true } : {}),
-				});
+				await archiveThread(t, thread.id, { shipped, undo: !remove });
 				setArchived(true);
 			}
 			if (remove && worktree) await removeThreadWorktree(thread.id);
@@ -150,14 +147,11 @@ export function useArchiveThread(): {
 	archive(thread: ArchiveTarget, shipped?: boolean): Promise<unknown>;
 	dialog: ReactNode;
 } {
+	const { t } = useTranslation();
 	const [pending, setPending] = useState<Pending | null>(null);
 	return {
 		archive: async (thread, shipped = false) => {
-			if (!thread.worktree)
-				return patchThread(thread.id, {
-					archived: true,
-					...(shipped ? { shipped: true } : {}),
-				});
+			if (!thread.worktree) return archiveThread(t, thread.id, { shipped });
 			setPending({ thread, shipped });
 		},
 		dialog: pending && (

@@ -111,8 +111,8 @@ function mount(path = PAGE) {
 	);
 }
 async function edit() {
-	const dialog = await screen.findByTestId("work-item-dialog");
-	fireEvent.click(within(dialog).getByRole("button", { name: "编辑" }));
+	await screen.findByTestId("work-item-dialog");
+	fireEvent.click(screen.getByRole("button", { name: "编辑" }));
 }
 async function openAndEdit() {
 	mount();

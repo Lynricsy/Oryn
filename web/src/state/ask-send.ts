@@ -35,6 +35,8 @@ export interface AskSend {
 	req?: ExtensionUiRequest;
 	/** 没有 = 还在等服务端确认 */
 	error?: unknown;
+	/** 主人点的「不回答」（见 {@link declineAsk}） */
+	declined?: boolean;
 	/** 断网时提交的，恢复连接后自动交上去；在那之前可以取消 */
 	cancel?: () => void;
 }
@@ -85,9 +87,27 @@ export function clearAskSends(): void {
 	realtime.cancelUnsettled();
 }
 
+/**
+ * 不回答：只结束这一个提问，agent 知道主人没有选，自己决定后接着做。Core 把普通的取消当成停下整轮，所以按「等到超时」回；
+ * agent 看到的说法由 orb 扩展改写（oryn-orb.ts 的 `registerAskDeclined`）。
+ */
+export function declineAsk(threadId: string, reqId: string): Promise<void> {
+	return sendAskAnswer(
+		threadId,
+		{
+			type: "extension_ui_response",
+			id: reqId,
+			cancelled: true,
+			timedOut: true,
+		},
+		true,
+	);
+}
+
 export async function sendAskAnswer(
 	threadId: string,
 	response: ExtensionUiResponse,
+	declined?: boolean,
 ): Promise<void> {
 	const id = idOf(threadId, response.id);
 	const prev = store.getState()[id];
@@ -104,23 +124,23 @@ export async function sendAskAnswer(
 	/** 刷新之前提交过的没有 `prev`，只在草稿里有记录 */
 	const again = prev !== undefined || askSentOf(threadId, response.id);
 	// 超时不是主人的意思：写的内容留给 `LostAnswers`，没送达也不用提示
-	const timedOut = "timedOut" in response;
+	const timedOut = "timedOut" in response && !declined;
 	const settle = (error?: unknown) => {
 		const { [id]: _, ...rest } = store.getState();
 		store.setState(
 			error === undefined
 				? rest
-				: { ...rest, [id]: { key, response, req, error } },
+				: { ...rest, [id]: { key, response, req, declined, error } },
 			true,
 		);
 	};
-	store.setState({ [id]: { key, response, req } });
+	store.setState({ [id]: { key, response, req, declined } });
 	if (!timedOut) markAskSent(threadId, response.id, { key });
 	/** 等回执期间会话已经结束，这次的记录随之清掉了 */
 	const ended = () => store.getState()[id]?.key !== key;
 	try {
 		await realtime.answerUi(threadId, response, key, (cancel) =>
-			store.setState({ [id]: { key, response, req, cancel } }),
+			store.setState({ [id]: { key, response, req, declined, cancel } }),
 		);
 		if (ended()) return;
 		if (!timedOut) settleAskDraft(threadId, response.id, key);

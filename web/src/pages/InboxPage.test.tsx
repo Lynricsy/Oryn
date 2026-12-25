@@ -14,7 +14,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Thread } from "../api/client";
-import { projects } from "../mock/fixtures";
+import { ownerQuestions, projects } from "../mock/fixtures";
 import { resetNotifyMock } from "../mock/notify";
 import { MockServer } from "../mock/server";
 import { realtime } from "../realtime/socket";
@@ -55,11 +55,13 @@ const EMPTY = { waiting: [], running: {}, upcoming: [] };
 describe("收件箱页", () => {
 	/** attention 端点的应答；null = 交给 mock 后端 */
 	let attention: object | null = EMPTY;
+	let questions: MockServer["ownerQuestions"];
 
 	beforeEach(() => {
 		const server = new MockServer();
 		// Space 协调者的提问另有测试（components/space/OwnerQuestions.test.tsx）
-		server.ownerQuestions.open.length = 0;
+		questions = server.ownerQuestions;
+		questions.open.length = 0;
 		attention = EMPTY;
 		vi.stubGlobal(
 			"fetch",
@@ -94,6 +96,27 @@ describe("收件箱页", () => {
 			</QueryClientProvider>,
 		);
 	}
+
+	it("Space 协调者的提问按排版显示：链接单独能点，图片不自动加载，整行打开 Space", async () => {
+		const q = ownerQuestions[1];
+		if (!q) throw new Error("夹具缺少提问");
+		questions.open.push({
+			...q,
+			question:
+				"用 `0.5.0` 吗？见 [说明](https://x.dev/n) ![图](https://x.dev/p.png)",
+		});
+		mount();
+		const link = await screen.findByRole("link", { name: "说明" });
+		expect(link).toHaveAttribute("href", "https://x.dev/n");
+		const row = link.closest("li") as HTMLElement;
+		expect(row.textContent).not.toMatch(/[`[\]]/);
+		expect(row.querySelector("img")).toBeNull();
+		expect(
+			within(row)
+				.getAllByRole("link")
+				.map((a) => a.getAttribute("href")),
+		).toContain(`/space/${q.spaceId}`);
+	});
 
 	it("按状态分节，行带意图行与派生来源，点行进线程；切到按项目并记住", async () => {
 		const oryn = projects[0];

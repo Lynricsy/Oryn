@@ -17,6 +17,7 @@ import {
 } from "../components/boxes/box-model";
 import { NewBoxDialog } from "../components/boxes/NewBoxDialog";
 import { PageHeader, PageTop } from "../components/layout/PageHeader";
+import { PAGE_LIST, PAGE_PAD } from "../components/layout/page-width";
 import { Callout, ListRow, Sheet, StatusDot } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import { Button } from "../components/ui/primitives";
@@ -37,7 +38,7 @@ export function BoxesPage(): ReactNode {
 	let body: ReactNode;
 	if (!boxes.data)
 		body = boxes.isPending && (
-			<div className="mx-auto w-full max-w-3xl">
+			<div className={PAGE_LIST}>
 				<Skeleton variant="rows" count={5} />
 			</div>
 		);
@@ -47,7 +48,7 @@ export function BoxesPage(): ReactNode {
 		);
 	else
 		body = (
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+			<div className={`${PAGE_LIST} flex flex-col gap-8`}>
 				{noUrl && <Callout tone="warn">{t("boxes.noUrl")}</Callout>}
 				<section>
 					<h2 className="mb-2 px-2 font-medium text-faint text-xs">
@@ -158,7 +159,7 @@ export function BoxesPage(): ReactNode {
 			/>
 			<div
 				data-testid="boxes-scroll"
-				className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-safe sm:px-6 sm:pt-6"
+				className={`min-h-0 flex-1 overflow-y-auto ${PAGE_PAD}`}
 			>
 				<PageTop />
 				<LoadError query={boxes} />

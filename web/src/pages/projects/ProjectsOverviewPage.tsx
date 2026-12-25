@@ -192,7 +192,6 @@ export function ProjectsOverviewPage(): ReactNode {
 	];
 	return (
 		<ProjectShell
-			wide
 			menu={menu}
 			tools={[
 				{

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import i18n from "../i18n";
 import {
 	cronPreset,
+	describeCron,
 	describeSchedule,
 	joinEvery,
 	parseGoDuration,
@@ -66,10 +67,38 @@ describe("describeSchedule", () => {
 	it("cron 不是预设时原样显示表达式 + 时区", () => {
 		expect(
 			describeSchedule(
-				{ kind: "cron", cron: "30 18 * * 5", timezone: "UTC" },
+				{ kind: "cron", cron: "30 18 1 1 *", timezone: "UTC" },
 				t,
 			),
-		).toBe("30 18 * * 5 · UTC");
+		).toBe("30 18 1 1 * · UTC");
+	});
+
+	it.each([
+		["30 18 * * 5", "每周五 18:30"],
+		["0 8 * * *", "每天 8:00"],
+		["5 9,18 * * *", "每天 9:05、18:05"],
+		["0 9 * * 1,3,5", "每周一、三、五 9:00"],
+		["0 9 * * 1-5", "工作日 9:00"],
+		["0 10 * * 0,6", "周末 10:00"],
+		["0 10 * * 0", "每周日 10:00"],
+		["0 9 1,15 * *", "每月 1、15 日 9:00"],
+		["0 * * * *", "每小时整点"],
+		["20 * * * *", "每小时第 20 分"],
+		["*/15 * * * *", "每 15 分钟"],
+		["0 */6 * * *", "每天 0:00、6:00、12:00、18:00"],
+		["30 */12 * * *", "每天 0:30、12:30"],
+		["0 */2 * * *", "每天 0 点起每 2 小时"],
+		["0 */1 * * *", "每小时整点"],
+		// 间隔不均匀、几号与周几同时限定、限定月份：显示原文
+		["*/7 * * * *", null],
+		["15 */2 * * *", null],
+		["0 9 1 * 1", null],
+		["0 9 1 6 *", null],
+		["0 9 * * MON", null],
+		["0 25 * * *", null],
+		["bad", null],
+	])("describeCron %s → %s", (cron, want) => {
+		expect(describeCron(cron, t)).toBe(want);
 	});
 
 	it("once：本地化时间；没有时间时给兜底", () => {

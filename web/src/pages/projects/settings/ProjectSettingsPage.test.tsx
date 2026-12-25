@@ -93,7 +93,7 @@ describe("项目设置：导航", () => {
 		expect(screen.queryByTestId("project-settings-nav")).toBeNull();
 		fireEvent.click(within(list).getByRole("link", { name: "环境" }));
 		await waitFor(() => expect(where()).toHaveTextContent(ENV));
-		expect(await screen.findByLabelText(/^setup 脚本/)).toBeInTheDocument();
+		expect(await screen.findByLabelText(/^初始化脚本/)).toBeInTheDocument();
 		expect(screen.queryByTestId("project-settings-list")).toBeNull();
 	});
 });
@@ -274,7 +274,7 @@ const SNAP = (
 describe("项目设置：环境", () => {
 	it("保存只发改过的字段", async () => {
 		mount(ENV);
-		fireEvent.change(await screen.findByLabelText(/^setup 脚本/), {
+		fireEvent.change(await screen.findByLabelText(/^初始化脚本/), {
 			target: { value: "make deps" },
 		});
 		fireEvent.click(saveEnvForm());
