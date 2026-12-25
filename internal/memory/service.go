@@ -257,7 +257,11 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 	}
 	pctx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
-	state, count, probeErr := s.probe(pctx, h, &out)
+	lang, err := s.outputLanguage(ctx, st)
+	if err != nil {
+		return apigen.MemoryStatus{}, err
+	}
+	state, count, probeErr := s.probe(pctx, h, lang, &out)
 	out.State = state
 	if probeErr != nil {
 		msg := probeErr.Error()
@@ -284,7 +288,7 @@ func (s *Service) Status(ctx context.Context) (apigen.MemoryStatus, error) {
 }
 
 // probe 依次探测版本、就绪与 bank 统计，返回状态与记忆数；失败时返回给人看的原因。
-func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemoryStatus) (apigen.MemoryStatusState, int64, error) {
+func (s *Service) probe(ctx context.Context, h *Hindsight, lang OutputLanguage, out *apigen.MemoryStatus) (apigen.MemoryStatusState, int64, error) {
 	fail := func(err error, what string) (apigen.MemoryStatusState, int64, error) {
 		switch code := statusOf(err); {
 		case code == http.StatusUnauthorized || code == http.StatusForbidden:
@@ -305,7 +309,7 @@ func (s *Service) probe(ctx context.Context, h *Hindsight, out *apigen.MemorySta
 	}
 	stats, err := h.BankStats(ctx, BankID)
 	if statusOf(err) == http.StatusNotFound {
-		if err := h.EnsureBank(ctx, BankID); err != nil {
+		if err := h.EnsureBank(ctx, BankID, lang); err != nil {
 			return fail(err, "创建 bank "+BankID)
 		}
 		stats, err = h.BankStats(ctx, BankID)

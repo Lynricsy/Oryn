@@ -327,7 +327,7 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	assert.Equal(t, "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension", envValue(t, first, "HINDSIGHT_API_TENANT_EXTENSION"))
 	assert.Equal(t, "oryn-1", envValue(t, first, "HINDSIGHT_API_WORKER_ID"))
 	assert.Equal(t, "pgroonga", envValue(t, first, "HINDSIGHT_API_TEXT_SEARCH_EXTENSION"))
-	assert.Equal(t, memory.OutputLanguage, envValue(t, first, "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE"))
+	assert.Equal(t, "Simplified Chinese", envValue(t, first, "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE"))
 	assert.Equal(t, "4", envValue(t, first, "HINDSIGHT_API_LLM_MAX_CONCURRENT"))
 	assert.Equal(t, "4", envValue(t, first, "HINDSIGHT_API_WORKER_MAX_SLOTS"))
 	assert.Equal(t, "openai", envValue(t, first, "HINDSIGHT_API_LLM_PROVIDER"))
@@ -359,7 +359,7 @@ func TestEnvFileRotatesKeys(t *testing.T) {
 	assert.NotContains(t, string(row.HindsightKeyEnc), key1)
 	require.NotNil(t, row.RelayTokenHash)
 	assert.Equal(t, memory.HashRelayToken(token1), *row.RelayTokenHash)
-	assert.JSONEq(t, `{"default":"openai","retain":"openai","reflect":"openai","consolidation":"openai","mental_model":"openai","rerank":"rrf"}`, row.DeployedFamilies)
+	assert.JSONEq(t, `{"default":"openai","retain":"openai","reflect":"openai","consolidation":"openai","mental_model":"openai","rerank":"rrf","language":"zh-CN"}`, row.DeployedFamilies)
 
 	e.now = e.now.Add(time.Hour)
 	second, err := e.svc.GenerateEnvFile(ctx)
@@ -416,7 +416,7 @@ func TestEnvFileOpenAIAndSnippet(t *testing.T) {
 	assert.Equal(t, testPublicURL+"/memory-relay/v1/rerank/v1/rerank", envValue(t, out.Content, "HINDSIGHT_API_RERANKER_COHERE_BASE_URL"))
 	row, err := st.Q.GetMemorySettings(ctx)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"default":"openai","retain":"openai","reflect":"openai","consolidation":"openai","mental_model":"openai","rerank":"cohere"}`, row.DeployedFamilies)
+	assert.JSONEq(t, `{"default":"openai","retain":"openai","reflect":"openai","consolidation":"openai","mental_model":"openai","rerank":"cohere","language":"zh-CN"}`, row.DeployedFamilies)
 
 	snip, err := svc.EnvSnippet(ctx, []apigen.MemoryPurpose{apigen.MemoryPurposeReflect}, "")
 	require.NoError(t, err)
@@ -552,4 +552,34 @@ func relayTokenOK(t *testing.T, svc *memory.Service, token string) bool {
 	ok, err := svc.VerifyRelayToken(context.Background(), token)
 	require.NoError(t, err)
 	return ok
+}
+
+// 用英文的主人生成的 `.env` 与 bank 说明都用英文；生成之后再换界面语言，页面显示的仍是 `.env` 里那一种，点「我已重启」也不会改。
+func TestOutputLanguageFollowsOwner(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	f := newFakeHindsight(t)
+	f.set(func(f *fakeHindsight) { f.bankExists = false })
+	require.NoError(t, e.st.Q.CreateOwner(ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := e.st.Q.SetOwnerLanguage(ctx, "en")
+	require.NoError(t, err)
+
+	env, err := e.svc.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "English", envValue(t, env.Content, "HINDSIGHT_API_LLM_OUTPUT_LANGUAGE"))
+	e.configure(t, f, true)
+	_, err = e.svc.Status(ctx)
+	require.NoError(t, err)
+	f.set(func(f *fakeHindsight) {
+		require.Len(t, f.puts, 1)
+		assert.Contains(t, f.puts[0]["reflect_mission"], "一律使用English")
+	})
+
+	_, err = e.st.Q.SetOwnerLanguage(ctx, "zh-CN")
+	require.NoError(t, err)
+	_, err = e.svc.ConfirmDeployed(ctx, nil)
+	require.NoError(t, err)
+	got, err := e.svc.Settings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "English", got.OutputLanguage)
 }
