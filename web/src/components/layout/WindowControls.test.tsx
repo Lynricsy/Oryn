@@ -99,7 +99,7 @@ function Shell() {
 		<>
 			<SidebarChromeRow />
 			<header>
-				<ChromeLead show />
+				<ChromeLead />
 				<ChromeTail />
 			</header>
 			<WindowControls />
@@ -176,16 +176,36 @@ describe("各 controls 取值", () => {
 		top.mockRestore();
 	});
 
-	it("native-left：页头此刻不是最左侧表面（show=false）也挂着让位，开合途中滑过红绿灯时由它让开", () => {
-		install("native-left");
+	it("页头从隐藏变为可见（切回标签）、或面板晚一拍收走才变宽时，重新量让位", () => {
+		const observed: ResizeObserverCallback[] = [];
+		vi.stubGlobal(
+			"ResizeObserver",
+			class {
+				constructor(cb: ResizeObserverCallback) {
+					observed.push(cb);
+				}
+				observe() {}
+				unobserve() {}
+				disconnect() {}
+			},
+		);
+		install("custom-right");
+		let width = 0;
+		const client = vi
+			.spyOn(HTMLElement.prototype, "clientWidth", "get")
+			.mockImplementation(() => width);
 		render(
 			<header>
-				<ChromeLead show={false} />
+				<ChromeTail />
 			</header>,
 		);
-		expect(document.querySelector("[data-chrome-lead=native]")).toHaveStyle({
-			width: "84px",
-		});
+		const tail = document.querySelector("[data-chrome-tail]");
+		expect(tail).toHaveStyle({ display: "none" });
+		width = window.innerWidth;
+		for (const cb of observed) cb([], {} as ResizeObserver);
+		expect(tail).toHaveStyle({ width: "122px" });
+		client.mockRestore();
+		vi.unstubAllGlobals();
 	});
 
 	it("native-left：侧栏收起 / 展开没有过渡事件（减少动效）时，状态提交后同步重算让位", () => {
@@ -200,7 +220,7 @@ describe("各 controls 取值", () => {
 			});
 		render(
 			<header>
-				<ChromeLead show={false} />
+				<ChromeLead />
 			</header>,
 		);
 		const lead = document.querySelector("[data-chrome-lead=native]");
@@ -272,10 +292,7 @@ describe("窗口状态", () => {
 });
 
 describe("线程页头", () => {
-	function renderHeader(props: {
-		chromeLeft?: boolean;
-		chromeRight?: boolean;
-	}) {
+	function renderHeader() {
 		const id = "T-chrome";
 		getThreadStore(id)
 			.getState()
@@ -287,7 +304,7 @@ describe("线程页头", () => {
 		render(
 			<QueryClientProvider client={client}>
 				<MemoryRouter>
-					<ThreadHeader threadId={id} sidebarToggle {...props} />
+					<ThreadHeader threadId={id} sidebarToggle />
 				</MemoryRouter>
 			</QueryClientProvider>,
 		);
@@ -299,7 +316,7 @@ describe("线程页头", () => {
 
 	it("custom-right：页头最右（「更多操作」之后）给按钮让位，页头整条可拖动", () => {
 		install("custom-right");
-		const header = renderHeader({ chromeLeft: true, chromeRight: true });
+		const header = renderHeader();
 		expect(header).toHaveAttribute("data-window-drag", "");
 		expect(tail(header)).not.toBeNull();
 		expect(header.lastElementChild).toBe(tail(header));
@@ -307,7 +324,7 @@ describe("线程页头", () => {
 
 	it("custom-left：页头最左（侧栏开关之前）给按钮让位", () => {
 		install("custom-left", ["close", "minimize", "maximize"]);
-		const header = renderHeader({ chromeLeft: true, chromeRight: true });
+		const header = renderHeader();
 		const first = Array.from(header.children).find(
 			(c) => !c.classList.contains("veil"),
 		);
@@ -315,14 +332,9 @@ describe("线程页头", () => {
 		expect(tail(header)).toBeNull();
 	});
 
-	it("右面板展开时页头不让位（chromeRight=false）；浏览器里页头与以前相同", () => {
-		install("custom-right");
-		expect(
-			tail(renderHeader({ chromeLeft: true, chromeRight: false })),
-		).toBeNull();
-		cleanup();
+	it("浏览器里页头与以前相同", () => {
 		act(() => setWindowChrome(null));
-		const header = renderHeader({ chromeLeft: true, chromeRight: true });
+		const header = renderHeader();
 		expect(tail(header)).toBeNull();
 		expect(header.querySelector("[data-chrome-lead]")).toBeNull();
 	});
@@ -453,7 +465,7 @@ describe("侧栏品牌行", () => {
 			render(
 				<>
 					<header>
-						<ChromeLead show />
+						<ChromeLead />
 					</header>
 					<WindowControls />
 				</>,

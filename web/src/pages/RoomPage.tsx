@@ -42,7 +42,6 @@ import { LoadError, Skeleton } from "../components/ui/QueryState";
 import { useIntentKey } from "../lib/intent";
 import { useBreakpoint, useSafeTop } from "../lib/viewport";
 import { realtime } from "../realtime/socket";
-import { usePageChromeLeft } from "../state/ui";
 import { DC_SHEET_RIGHT, type ScreenHeaderLayout } from "./ThreadPage";
 
 /** 时间线还没读到时的占位：让出页头，按几条消息的大小铺开。 */
@@ -61,7 +60,6 @@ export function RoomPage(): ReactNode {
 	const { roomId = "" } = useParams();
 	const bp = useBreakpoint();
 	const safeTop = useSafeTop();
-	const chromeLeft = usePageChromeLeft();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
 	// 手机与 medium 的内容铺到状态栏下面（同协调对话页）
@@ -82,8 +80,6 @@ export function RoomPage(): ReactNode {
 		sidebarToggle: !expanded,
 		veil: compact ? COMPACT_HEADER_VEIL : HEADER_VEIL,
 		safeTop: bleedTop,
-		chromeLeft,
-		chromeRight: true,
 	};
 	// 房间消息与 WS 观看与房间详情并行发起，避免直达房间 URL 时先等 room 返回再拉 messages 的串行瀑布
 	const msgs = useRoomMessages(roomId);
@@ -120,8 +116,6 @@ export function RoomPage(): ReactNode {
 									titleTestId="room-title"
 									veil={layout.veil}
 									safeTop={layout.safeTop}
-									chromeLeft={layout.chromeLeft}
-									chromeRight={layout.chromeRight}
 								/>
 							) : (
 								<CoordinatorHeader layout={layout} title={null} />

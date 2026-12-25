@@ -18,7 +18,6 @@ import {
 	useBreakpoint,
 	useViewportSegments,
 } from "../lib/viewport";
-import { useWindowChrome } from "../lib/window-chrome";
 
 export type DialogState =
 	| { kind: "tree" }
@@ -790,13 +789,4 @@ export function useSidebarShown(enabled = true): boolean {
 			segments === null &&
 			(bp === "expanded" ? !s.sidebarCollapsed : s.sidebarOpen),
 	);
-}
-
-/** 仅桌面壳左侧自绘控件需要页面跟随侧栏；原生红绿灯的让位由 ChromeLead 自己计算。 */
-export function usePageChromeLeft(): boolean {
-	const chrome = useWindowChrome();
-	const custom =
-		chrome?.chrome.controls === "custom-left" && !chrome.flags.fullscreen;
-	const shown = useSidebarShown(custom);
-	return custom && !shown;
 }

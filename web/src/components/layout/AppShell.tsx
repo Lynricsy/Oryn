@@ -267,7 +267,10 @@ export function HostIntents({ children }: { children?: ReactNode }): ReactNode {
 	return (
 		<Suspense
 			fallback={
-				<div className="relative flex h-dvh items-center justify-center text-muted">
+				<div
+					data-page-loading=""
+					className="relative flex h-dvh items-center justify-center text-muted"
+				>
 					<ChromeBar />
 					<Spinner size={20} />
 				</div>
@@ -646,7 +649,10 @@ function Shell(): ReactNode {
 			<ShellChromeBar />
 			<Suspense
 				fallback={
-					<div className="grid flex-1 place-items-center text-muted">
+					<div
+						data-page-loading=""
+						className="grid flex-1 place-items-center text-muted"
+					>
 						<Spinner size={20} />
 					</div>
 				}

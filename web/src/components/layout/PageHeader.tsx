@@ -20,11 +20,7 @@ import {
 	useSafeTop,
 	useViewportSegments,
 } from "../../lib/viewport";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-} from "../../state/ui";
+import { uiStore, useSidebarToggleShown } from "../../state/ui";
 import { CompactHeader, type HeaderTool } from "../thread/CompactHeader";
 import { COMPACT_HEADER_VEIL } from "../thread/ThreadHeader";
 import { Icon, type IconName } from "../ui/icons";
@@ -185,7 +181,6 @@ export function PageHeader({
 	const bp = useBreakpoint();
 	const sidebarToggle = useSidebarToggleShown();
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
-	const chromeLeft = usePageChromeLeft();
 	if (native)
 		return (
 			<NativePageHeader
@@ -210,7 +205,7 @@ export function PageHeader({
 			data-window-drag=""
 			className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
 		>
-			<ChromeLead show={chromeLeft} />
+			<ChromeLead />
 			{sidebarToggle && (
 				<IconButton
 					icon={bp === "expanded" ? "sidebar" : "menu"}

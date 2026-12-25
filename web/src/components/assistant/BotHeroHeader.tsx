@@ -349,7 +349,7 @@ export function BotHeroHeader({
 				className="absolute left-3 flex items-center gap-1.5"
 				style={{ top: safeTop + 8 }}
 			>
-				<ChromeLead show={layout.chromeLeft} />
+				<ChromeLead />
 				{showLead && (
 					<button
 						ref={leadRef}
@@ -504,7 +504,7 @@ export function BotHeroHeader({
 						<Icon name="folder" size={20} />
 					</button>
 				</div>
-				{layout.chromeRight && <ChromeTail />}
+				<ChromeTail />
 				{error ? (
 					<span
 						role="alert"

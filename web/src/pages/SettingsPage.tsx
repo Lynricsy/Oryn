@@ -32,7 +32,7 @@ import { host } from "../lib/host";
 import { SF_ICON } from "../lib/native-header";
 import { movedRowPath } from "../lib/settings-index";
 import { useBreakpoint } from "../lib/viewport";
-import { uiStore, usePageChromeLeft, useSidebarToggleShown } from "../state/ui";
+import { uiStore, useSidebarToggleShown } from "../state/ui";
 import AboutSettings from "./settings/AboutSettings";
 import AccountSettings from "./settings/AccountSettings";
 import AppearanceSettings from "./settings/AppearanceSettings";
@@ -119,7 +119,6 @@ export function SettingsPage({
 		return () => set("Oryn");
 	}, [page, heading]);
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
-	const chromeLeft = usePageChromeLeft();
 	// 「桌面应用」分区只在桌面壳里有：浏览器与移动壳都没有
 	if (section === "desktop" && host.desktop === null)
 		return <Navigate to="/settings" replace />;
@@ -176,7 +175,7 @@ export function SettingsPage({
 					data-window-drag=""
 					className="flex h-12 shrink-0 items-center gap-2 px-3"
 				>
-					<ChromeLead show={chromeLeft} />
+					<ChromeLead />
 					{compact && section ? (
 						<>
 							<IconButton

@@ -629,7 +629,7 @@ export function ImageLightbox({
 						hudVisible ? "opacity-100" : "opacity-0"
 					}`}
 				>
-					<ChromeLead show />
+					<ChromeLead />
 					<div className="pointer-events-auto mr-auto flex min-w-0 items-center gap-2 rounded-xl border border-white/10 bg-[#12151c]/75 px-3 py-1.5 text-white shadow-lg backdrop-blur-md">
 						{count > 1 && (
 							<span className="shrink-0 rounded-md bg-white/12 px-1.5 py-0.5 font-mono font-medium text-white/90 text-xs tabular-nums">

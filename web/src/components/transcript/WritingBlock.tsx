@@ -495,7 +495,7 @@ function FullscreenLayer({
 				className="wb-full"
 			>
 				<div data-window-drag="" className="wb-full-head">
-					<ChromeLead show />
+					<ChromeLead />
 					<div className="wb-title min-w-0 flex-1">{title}</div>
 					<IconButton
 						icon={copied ? "check" : "copy"}

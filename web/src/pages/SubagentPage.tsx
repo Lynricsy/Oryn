@@ -41,7 +41,6 @@ import {
 	useGrowingInput,
 } from "../components/composer/useGrowingInput";
 import { NotFoundPage } from "../components/layout/NotFoundPage";
-import { useChromeSides } from "../components/layout/WindowControls";
 import { CompactHeader } from "../components/thread/CompactHeader";
 import { CoordinatorHeader } from "../components/thread/CoordinatorHeader";
 import {
@@ -122,7 +121,7 @@ import {
 	buildTranscriptHistory,
 	type TranscriptItem,
 } from "../state/transcript";
-import { uiStore, useSidebarShown } from "../state/ui";
+import { uiStore } from "../state/ui";
 import {
 	DC_DOCK_BOTTOM,
 	DC_SHEET_RIGHT,
@@ -176,8 +175,6 @@ function SubagentScreen({
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
 	const safeTop = useSafeTop();
-	const chrome = useChromeSides();
-	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const threadPath = useWorkThreadPath(threadId);
 	const snapshotReceived = useThread(threadId, (s) => s.snapshotReceived);
@@ -396,8 +393,6 @@ function SubagentScreen({
 							sidebarToggle: !expanded,
 							veil,
 							safeTop: bleedTop,
-							chromeLeft: !sidebarShown,
-							chromeRight: true,
 						}}
 						onCancel={cancel}
 					/>
@@ -689,8 +684,6 @@ function SubagentHeader({
 				titleTestId="subagent-title"
 				veil={layout.veil}
 				safeTop={layout.safeTop}
-				chromeLeft={layout.chromeLeft}
-				chromeRight={layout.chromeRight}
 				title={title}
 				glyph={avatar(18)}
 				meta={[

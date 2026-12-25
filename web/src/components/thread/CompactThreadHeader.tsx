@@ -54,8 +54,6 @@ export function CompactThreadHeader({
 	threadId,
 	veil,
 	safeTop = 0,
-	chromeLeft = false,
-	chromeRight = false,
 	viewMenu,
 	visible = true,
 }: {
@@ -64,9 +62,6 @@ export function CompactThreadHeader({
 	veil: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px，ThreadPage 给） */
 	safeTop?: number;
-	/** 页头是窗口最左 / 最右侧的标题行（桌面 App 窗口拉窄时）：两端放窗口控件 */
-	chromeLeft?: boolean;
-	chromeRight?: boolean;
 	/** 右上角的视图菜单（`ThreadViewMenu round`） */
 	viewMenu?: ReactNode;
 	/** 转录纸面是否看得见；切到面板标签时为假，原生页头当帧让位 */
@@ -385,8 +380,6 @@ export function CompactThreadHeader({
 			metaTestId="title-meta"
 			veil={veil}
 			safeTop={safeTop}
-			chromeLeft={chromeLeft}
-			chromeRight={chromeRight}
 			visible={visible}
 			title={title}
 			glyph={

@@ -1,7 +1,7 @@
 /**
  * 线程页头（渐进模糊纱）：宽页头 `ThreadHeader` 是面包屑 Space / 项目 / 标题卡（图标 + 可编辑标题 + 代码）、定时胶囊、orb 胶囊、会话树 / 面板 / More Actions；
  * 手机是 `CompactThreadHeader`（另一个文件），两者共用这里的 `useThreadActions`（全部线程操作与对话框）。
- * 桌面 App 无系统标题栏：整条页头是拖动区（按钮、标题等可交互元素除外）；`chromeLeft` / `chromeRight` 时两端放窗口控件。
+ * 桌面 App 无系统标题栏：整条页头是拖动区（按钮、标题等可交互元素除外）；两端给窗口控件让位。
  * 定时（M9）：线程内定时显示 `ScheduleChip`，「每次新建线程」定时建出的线程显示 `ScheduleRunChip`，More Actions 有「定时…」；
  * GitHub（M14）：线程关联的 PR 显示 `PrChip`（最多两枚），在定时胶囊之后、orb 胶囊之前；
  * M15：触发规则建立的 issue 任务或发布哨兵的状态显示 `GitHubTaskChip`（`thread.githubTask`），紧跟在 PR 胶囊之后；
@@ -648,8 +648,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 	sidebarToggle,
 	veil = HEADER_VEIL,
 	safeTop = 0,
-	chromeLeft = false,
-	chromeRight = false,
 	infoBeside = false,
 }: {
 	threadId: string;
@@ -659,10 +657,6 @@ export const ThreadHeader = memo(function ThreadHeader({
 	veil?: number;
 	/** 页面铺到状态栏下面时的顶部安全区（px）：页头往下推这么多、纱从屏幕顶部盖起（轻模糊）；缺省 0 */
 	safeTop?: number;
-	/** 页头是窗口最左侧的标题行（侧栏没占着左上角）：左侧窗口控件放这里 */
-	chromeLeft?: boolean;
-	/** 页头是窗口最右侧的标题行（右面板没展开）：右侧自绘按钮放这里 */
-	chromeRight?: boolean;
 	/** 旁边正显示着信息面板：orb / runner 的状态、规格都在那里，页头不再重复这枚胶囊 */
 	infoBeside?: boolean;
 }): ReactNode {
@@ -734,7 +728,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 				<i />
 				<i />
 			</div>
-			<ChromeLead show={chromeLeft} />
+			<ChromeLead />
 			{(sidebarToggle || sidebarCollapsed) && (
 				<IconButton
 					icon={sidebarToggle ? "menu" : "sidebar"}
@@ -944,7 +938,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 					/>
 				</>
 			)}
-			{chromeRight && <ChromeTail />}
+			<ChromeTail />
 			{archiveDialog}
 		</header>
 	);

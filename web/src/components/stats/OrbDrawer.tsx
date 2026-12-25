@@ -158,7 +158,7 @@ export function OrbDrawer({
 					data-window-drag=""
 					className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-4"
 				>
-					<ChromeLead show />
+					<ChromeLead />
 					<h2
 						className="min-w-0 flex-1 truncate font-semibold text-sm"
 						title={orbId}

@@ -42,7 +42,7 @@ export function CoordinatorHeader({
 				<i />
 				<i />
 			</div>
-			<ChromeLead show={layout.chromeLeft} />
+			<ChromeLead />
 			{(layout.sidebarToggle || sidebarCollapsed) && (
 				<IconButton
 					icon={layout.sidebarToggle ? "menu" : "sidebar"}
@@ -53,7 +53,7 @@ export function CoordinatorHeader({
 			)}
 			<div className="flex min-w-0 flex-1 items-center gap-1.5">{title}</div>
 			{actions}
-			{layout.chromeRight && <ChromeTail />}
+			<ChromeTail />
 		</header>
 	);
 }

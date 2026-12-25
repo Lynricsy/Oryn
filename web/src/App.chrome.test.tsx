@@ -169,7 +169,8 @@ function shell(controls: ChromeControls) {
 
 const shown = (selector: string) =>
 	Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
-		(el) => !el.closest("[hidden]"),
+		// 收起的侧栏仍挂着（移出屏幕），它的标题行不能替页面作答
+		(el) => !el.closest("[hidden], [data-sidebar=collapsed]"),
 	);
 
 /** 页面区里的标题行：两端的让位都要在可拖动的一行里；补的标题行只在页面没有页头时出现，否则会盖住页头的按钮。 */
@@ -184,7 +185,7 @@ function check(controls: ChromeControls) {
 		expect(g.closest('[data-window-drag=""]')).not.toBeNull();
 	if (shown("main [data-chrome-row=bar]").length > 0)
 		expect(
-			shown("main header[data-window-drag]"),
+			shown("main header"),
 			"页头没有放 ChromeLead，补的标题行会盖住它",
 		).toHaveLength(0);
 }
@@ -205,6 +206,9 @@ async function visit(path: string, until: Mode) {
 	);
 	// 懒加载的占位也要有按钮
 	check("custom-right");
+	await waitFor(() =>
+		expect(document.querySelector("[data-page-loading]")).toBeNull(),
+	);
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 120));
 	});

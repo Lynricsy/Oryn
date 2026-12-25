@@ -1245,7 +1245,7 @@ function DesktopView({
 					data-window-drag=""
 					className="flex h-12 shrink-0 items-center gap-1 border-border border-b px-1.5"
 				>
-					{!pageHeader && <ChromeLead show />}
+					{!pageHeader && <ChromeLead />}
 					{!pageHeader && (
 						<IconButton
 							data-testid="desktop-back"

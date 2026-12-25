@@ -1,8 +1,8 @@
 /**
  * 自绘标题栏的窗口控件（无系统标题栏的桌面 App，布局与状态见 `lib/window-chrome.ts`）。
  * 按钮只有一组，由 `WindowControls` 固定在窗口左上或右上角，挂在路由与错误边界之外、盖在弹窗之上：任何页面、加载中、
- * 出错、整屏浮层里都在，切页面与开合面板时不动。页面只负责让出位置：最左侧表面的页头放 `ChromeLead`，最右侧表面的页头放
- * `ChromeTail`（右面板展开时是面板标签条），都自己量要让多宽，用不着时不占地方。没有页头的状态（加载中、读取失败、找不到）由外壳
+ * 出错、整屏浮层里都在，切页面与开合面板时不动。页面只负责让出位置：每个页头左端放 `ChromeLead`、右端放 `ChromeTail`，
+ * 都按页头此刻的位置自己量要让多宽，离那一角远时不占地方。没有页头的状态（加载中、读取失败）由外壳
  * 自动补一条标题行（`ShellChromeBar`），页面不用管；登录这类外壳之外的整页自己放 `ChromeBar`。
  * 侧栏展开时左上角归侧栏：macOS 原生红绿灯与品牌行合为一行（`SidebarBrandRow`），左侧自绘按钮下面留单独一行（`SidebarChromeRow`）。
  * 按钮是低调的圆角 ghost：悬停出底色，关闭悬停变 err 色；窗口失焦时整组变淡；全屏时隐藏。
@@ -64,7 +64,7 @@ const ACTION = {
 	close: "close",
 } as const satisfies Record<WindowButton, WindowAction>;
 
-/** 自绘按钮的边长与间距（px）。 */
+/** 自绘按钮的边长与间距（px，不随文字大小缩放：让位宽度按它算）。 */
 const BUTTON = 32;
 const BUTTON_GAP = 2;
 /** 让位宽度在按钮组之外再留的空隙（px）。 */
@@ -125,8 +125,8 @@ export function WindowControls(): ReactNode {
 			{...{ [OVER_MODAL]: "" }}
 			data-window-controls={at.side}
 			data-focused={focused ? "" : undefined}
-			className={`fixed z-[55] flex items-center gap-0.5 transition-opacity duration-150 ${focused ? "" : "opacity-50 hover:opacity-100"}`}
-			style={{ top: at.y, [at.side]: at.x }}
+			className={`fixed z-[55] flex items-center transition-opacity duration-150 ${focused ? "" : "opacity-50 hover:opacity-100"}`}
+			style={{ top: at.y, [at.side]: at.x, gap: BUTTON_GAP }}
 		>
 			{v.chrome.buttons.map((b) => {
 				const label =
@@ -152,7 +152,8 @@ export function WindowControls(): ReactNode {
 						aria-label={label}
 						title={label}
 						data-window-control={b}
-						className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-[background-color,color,scale] duration-150 ease-out active:scale-95 ${b === "close" ? "hover:bg-err/12 hover:text-err" : "hover:bg-hover hover:text-fg"}`}
+						className={`inline-flex shrink-0 items-center justify-center rounded-md text-muted transition-[background-color,color,scale] duration-150 ease-out active:scale-95 ${b === "close" ? "hover:bg-err/12 hover:text-err" : "hover:bg-hover hover:text-fg"}`}
+						style={{ width: BUTTON, height: BUTTON }}
 						onClick={() => v.act(ACTION[b])}
 					>
 						<Icon name={icon} size={b === "close" ? 15 : 14} />
@@ -245,22 +246,21 @@ function placeGap(
  * 给控件让位：宽度 = 控件占到的位置 − 所在页头内容区那一侧离窗口边的距离；不需要让位时（页头离那一角够远，或不在顶部标题行里）
  * 不显示，也不占页头的 gap。侧栏 / 面板开合时页头跟着卡片滑动，过渡期间逐帧重算并直接写到元素上（不经 React 重渲染）：
  * 页头内容始终停在控件旁边，不会先滑到控件底下、过渡结束时再跳过去。量的是页头（父元素），不是让位块自己——它隐藏时量不到位置。
- * 过渡事件不是唯一触发：减少动效时过渡时长为 0，一个过渡事件都没有，所以 `layout`（侧栏 / 面板状态与 `show`）每次提交后
- * 也在 layout effect 里同步重算一次，绘制前就落位。
+ * 过渡事件不是唯一触发：减少动效时过渡时长为 0，一个过渡事件都没有，所以 `layout`（侧栏 / 面板状态）每次提交后
+ * 也在 layout effect 里同步重算一次，绘制前就落位；页头自己变宽或从隐藏变为可见（面板晚一拍才收走、切换标签）由 ResizeObserver 重算。
  */
 function useGapWidth(
 	ref: { current: HTMLElement | null },
 	side: ChromeSide,
 	corner: { edge: number; top: number } | null,
-	show: boolean,
 ): void {
 	const active = corner !== null;
 	const edge = corner?.edge ?? 0;
 	const top = corner?.top ?? 0;
-	// 会挪动页头的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度，以及页头自己是不是最靠边的表面
+	// 会挪动页头的状态：侧栏展开 / 收起 / 抽屉、面板开合 / 最大化 / 宽度
 	const layout = useUi((s) =>
 		active
-			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${s.botSideOpen}|${s.spaceSideOpen}|${s.spaceSideWidth}|${show}`
+			? `${s.sidebarCollapsed}|${s.sidebarOpen}|${s.panelOpen}|${s.panelMax}|${s.panelWidth}|${s.botSideOpen}|${s.spaceSideOpen}|${s.spaceSideWidth}`
 			: "",
 	);
 	// 过渡跟随：transitionrun 起逐帧重算，resize / transitionend / transitioncancel 各算一次
@@ -302,7 +302,11 @@ function useGapWidth(
 		const events = ["transitionrun", "transitionend", "transitioncancel"];
 		window.addEventListener("resize", apply);
 		for (const type of events) document.addEventListener(type, follow, true);
+		const ro =
+			typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
+		if (el.parentElement) ro?.observe(el.parentElement);
 		return () => {
+			ro?.disconnect();
 			cancelAnimationFrame(raf);
 			window.removeEventListener("resize", apply);
 			for (const type of events)
@@ -318,15 +322,15 @@ function useGapWidth(
 }
 
 /**
- * 页头最左端给左上角控件留的空白（宽度见 `useGapWidth`）。原生红绿灯时总是挂着，用不着时自己隐藏——侧栏开合途中页头从
- * 红绿灯底下滑过时也能一路让开；左侧自绘按钮在 `show`（页头此刻是最左侧表面）时才放。页头本身是拖动区，这块空白也能拖。
+ * 页头最左端给左上角控件留的空白（宽度见 `useGapWidth`）。总是挂着，用不着时自己隐藏——侧栏开合途中页头从
+ * 控件底下滑过时也能一路让开。页头本身是拖动区，这块空白也能拖。
  */
-export function ChromeLead({ show }: { show: boolean }): ReactNode {
+export function ChromeLead(): ReactNode {
 	useLayoutEffect(() => {
 		setHeaders(headers + 1);
 		return () => setHeaders(headers - 1);
 	}, []);
-	return <LeadGap show={show} />;
+	return <LeadGap />;
 }
 
 // 此刻挂着的页头数（每个页头左端都有一个 ChromeLead）：为 0 时外壳补标题行
@@ -341,22 +345,21 @@ function subscribeHeaders(cb: () => void): () => void {
 	return () => headerSubs.delete(cb);
 }
 
-function LeadGap({ show }: { show: boolean }): ReactNode {
+function LeadGap(): ReactNode {
 	const ref = useRef<HTMLSpanElement>(null);
 	const { left } = useChromeSides();
 	const corner = useCorner("left");
-	const on = left === "native" || (left === "custom" && show);
-	useGapWidth(ref, "left", on ? corner : null, show);
-	return on ? (
+	useGapWidth(ref, "left", corner);
+	return left ? (
 		<span ref={ref} aria-hidden data-chrome-lead={left} className="shrink-0" />
 	) : null;
 }
 
-/** 页头最右端给右上角自绘按钮留的空白：最右侧表面的页头放一个，控件不在右边时为空。 */
+/** 页头最右端给右上角自绘按钮留的空白，规则同 `ChromeLead`；控件不在右边时为空。 */
 export function ChromeTail(): ReactNode {
 	const ref = useRef<HTMLSpanElement>(null);
 	const corner = useCorner("right");
-	useGapWidth(ref, "right", corner, true);
+	useGapWidth(ref, "right", corner);
 	return corner ? (
 		<span ref={ref} aria-hidden data-chrome-tail="" className="shrink-0" />
 	) : null;
@@ -547,7 +550,7 @@ export function ChromeBar(): ReactNode {
 			data-chrome-row="bar"
 			className="absolute inset-x-0 top-0 z-10 flex h-12 items-center px-2"
 		>
-			<LeadGap show />
+			<LeadGap />
 			<span className="min-w-0 flex-1" />
 			<ChromeTail />
 		</div>

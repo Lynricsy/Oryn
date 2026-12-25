@@ -270,7 +270,7 @@ function ShareHeader({
 				<i />
 				<i />
 			</div>
-			<ChromeLead show />
+			<ChromeLead />
 			<BrandMark size={18} />
 			{card.icon && <TitleGlyph icon={card.icon} size={18} />}
 			<h1

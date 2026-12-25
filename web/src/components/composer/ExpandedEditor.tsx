@@ -56,7 +56,7 @@ export function ExpandedEditor({
 				data-window-drag=""
 				className="flex items-center gap-3 border-border/70 border-b px-4 py-2"
 			>
-				<ChromeLead show />
+				<ChromeLead />
 				<h2 className="min-w-0 flex-1 truncate font-semibold text-fg text-sm">
 					{t("composerExpand.title")}
 				</h2>
