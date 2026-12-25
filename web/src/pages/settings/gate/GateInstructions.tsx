@@ -154,6 +154,7 @@ export function GateInstructions({
 
 	return (
 		<Group
+			id={`gate-${kind}`}
 			title={t(`gateSettings.${kind}.title`)}
 			meta={
 				<span className="tabular-nums">

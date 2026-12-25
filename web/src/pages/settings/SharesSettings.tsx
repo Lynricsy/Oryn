@@ -223,14 +223,14 @@ export default function SharesSettings(): ReactNode {
 	const files = q.data?.files ?? [];
 	if (!q.data)
 		return (
-			<Group title={t("share.settings.threads")}>
+			<Group id="shared-threads" title={t("share.settings.threads")}>
 				{q.isPending && <Skeleton count={2} />}
 				<LoadError query={q} />
 			</Group>
 		);
 	if (shares.length === 0 && files.length === 0)
 		return (
-			<Group title={t("share.settings.public")}>
+			<Group id="shared-threads" title={t("share.settings.public")}>
 				<LoadError query={q} />
 				<EmptyPanel>
 					{t("share.settings.empty")}
@@ -241,7 +241,7 @@ export default function SharesSettings(): ReactNode {
 		);
 	return (
 		<>
-			<Group title={t("share.settings.threads")}>
+			<Group id="shared-threads" title={t("share.settings.threads")}>
 				<LoadError query={q} />
 				{shares.length === 0 ? (
 					<EmptyPanel>{t("share.settings.noThreads")}</EmptyPanel>
@@ -253,7 +253,7 @@ export default function SharesSettings(): ReactNode {
 					</GroupList>
 				)}
 			</Group>
-			<Group title={t("share.settings.files")}>
+			<Group id="shared-files" title={t("share.settings.files")}>
 				{files.length === 0 ? (
 					<EmptyPanel>{t("share.settings.noFiles")}</EmptyPanel>
 				) : (

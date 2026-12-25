@@ -1,4 +1,4 @@
-//! 下载处理：落到系统下载目录、文件名净化与去重、完成后发系统通知。
+//! 下载处理：落到系统下载目录、文件名净化与去重；开始、完成、失败推给发起的页面，完成与失败另发系统通知。
 
 use std::path::{Path, PathBuf};
 
@@ -103,35 +103,105 @@ pub fn suggested_name(destination: &Path, url: &url::Url) -> String {
         .unwrap_or_default()
 }
 
+/// 进行中的下载。引擎的结束事件只保证带着与开始时相同的 URL：macOS 不给路径，失败时各平台都不给，
+/// 所以落盘位置在开始时记下，结束时取回。
+#[derive(Default)]
+struct InFlight {
+    seq: u64,
+    items: Vec<(u64, url::Url, PathBuf)>,
+}
+
+impl InFlight {
+    /// 登记一次下载，返回它的编号。
+    fn start(&mut self, url: url::Url, path: PathBuf) -> u64 {
+        self.seq += 1;
+        self.items.push((self.seq, url, path));
+        self.seq
+    }
+
+    /// 取出结束的那一次：同一 URL 有几份在下时先按路径认，认不出取最早的；没登记过返回 `None`。
+    fn finish(&mut self, url: &url::Url, path: Option<&Path>) -> Option<(u64, PathBuf)> {
+        let same_url = |item: &(u64, url::Url, PathBuf)| item.1 == *url;
+        let at = self
+            .items
+            .iter()
+            .position(|item| same_url(item) && path == Some(item.2.as_path()))
+            .or_else(|| self.items.iter().position(same_url))?;
+        let (id, _, path) = self.items.remove(at);
+        Some((id, path))
+    }
+}
+
 pub use wiring::handler;
 
 mod wiring {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
 
     use serde_json::json;
     use tauri::webview::DownloadEvent;
     use tauri::{AppHandle, Manager, Webview};
 
-    use crate::{eventlog, host, i18n, notify};
+    use crate::{eventlog, host, i18n, notify, webview::event_script};
+
+    /// 把下载状态推给发起下载的页面。`blob:` / `data:` 的内容已在页面里、一瞬间就存好，只报失败，
+    /// 也不带地址（`data:` 地址就是整份内容）。
+    fn report(webview: &Webview, id: u64, state: &str, name: &str, url: &url::Url) {
+        let remote = matches!(url.scheme(), "http" | "https");
+        if !remote && state != "failed" {
+            return;
+        }
+        let _ = webview.eval(event_script(&json!({
+            "type": "download",
+            "id": id,
+            "state": state,
+            "name": name,
+            "url": remote.then(|| url.as_str()),
+        })));
+    }
 
     /// `WebviewWindowBuilder::on_download` 的回调。
     pub fn handler(
         app: AppHandle,
     ) -> impl Fn(Webview, DownloadEvent<'_>) -> bool + Send + Sync + 'static {
-        move |_webview, event| {
+        let in_flight = Mutex::new(super::InFlight::default());
+        move |webview, event| {
             match event {
                 DownloadEvent::Requested { url, destination } => {
                     let name = super::sanitize(&super::suggested_name(destination, &url));
                     if let Ok(dir) = app.path().download_dir() {
                         *destination = super::unique_path(&dir, &name, |p| p.exists());
                     }
+                    let name = super::suggested_name(destination, &url);
+                    let id = in_flight
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .start(url.clone(), destination.clone());
+                    report(&webview, id, "started", &name, &url);
                 }
                 DownloadEvent::Finished { url, path, success } => {
-                    let path: Option<PathBuf> = path;
-                    let name = path
-                        .as_deref()
-                        .map(|p| super::suggested_name(p, &url))
-                        .unwrap_or_else(|| super::suggested_name(std::path::Path::new(""), &url));
+                    let started = in_flight
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .finish(&url, path.as_deref());
+                    // 没登记过有两种：Linux 上所有窗口共用一个下载上下文，别的窗口的下载也会通知到这里，不重复报；
+                    // 或者在引擎决定落盘位置之前就失败了，用 0 号报（Linux 上各窗口都会收到，只由主窗口报）
+                    if started.is_none()
+                        && (success || (cfg!(target_os = "linux") && webview.label() != host::MAIN))
+                    {
+                        return true;
+                    }
+                    let (id, saved) = started.map_or((0, None), |(id, p)| (id, Some(p)));
+                    let path: Option<PathBuf> = path.or(saved);
+                    let name =
+                        super::suggested_name(path.as_deref().unwrap_or(Path::new("")), &url);
+                    report(
+                        &webview,
+                        id,
+                        if success { "done" } else { "failed" },
+                        &name,
+                        &url,
+                    );
                     eventlog::log(
                         "download",
                         json!({
@@ -140,15 +210,14 @@ mod wiring {
                             "ok": success,
                         }),
                     );
-                    if success {
-                        if let Some(d) = host::desktop(&app) {
-                            let title = i18n::downloaded(d.lang(), &name);
-                            let body = path
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default();
-                            notify::show_plain(&app, &d.notifier, &title, &body);
-                        }
+                    if let Some(d) = host::desktop(&app) {
+                        let (title, body) = if success {
+                            let body = path.map(|p| p.display().to_string());
+                            (i18n::downloaded(d.lang(), &name), body.unwrap_or_default())
+                        } else {
+                            (i18n::download_failed(d.lang(), &name), String::new())
+                        };
+                        notify::show_plain(&app, &d.notifier, &title, &body);
                     }
                 }
                 _ => {}
@@ -255,6 +324,27 @@ mod tests {
             let p = unique_path(dir, &sanitize(evil), |_| false);
             assert_eq!(p.parent(), Some(dir), "{evil}");
         }
+    }
+
+    #[test]
+    fn in_flight_pairs_finish_with_start() {
+        let url = url::Url::parse("https://a.example/files/1/content").unwrap();
+        let other = url::Url::parse("https://a.example/files/2/content").unwrap();
+        let path = |n: &str| Path::new("/dl").join(n);
+        let mut f = InFlight::default();
+        let a = f.start(url.clone(), path("a.zip"));
+        let b = f.start(url.clone(), path("a (1).zip"));
+        let c = f.start(url.clone(), path("a (2).zip"));
+        // 后开始的先下完：按路径认出来
+        assert_eq!(
+            f.finish(&url, Some(&path("a (1).zip"))),
+            Some((b, path("a (1).zip")))
+        );
+        // 不给路径（macOS、失败）：取最早的，并补回落盘位置
+        assert_eq!(f.finish(&url, None), Some((a, path("a.zip"))));
+        assert_eq!(f.finish(&other, None), None);
+        assert_eq!(f.finish(&url, None), Some((c, path("a (2).zip"))));
+        assert_eq!(f.finish(&url, None), None);
     }
 
     #[test]

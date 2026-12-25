@@ -48,6 +48,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import {
 	formatDateTime,
 	formatRelative,
@@ -153,6 +154,20 @@ function CreateDialog({
 	const [created, setCreated] = useState<Schemas["AccessTokenCreated"] | null>(
 		null,
 	);
+	const draft = {
+		name,
+		scopes: [...scopes].sort(),
+		limitProjects,
+		projectIds: [...projectIds].sort(),
+		days,
+	};
+	const [blank] = useState(draft);
+	// 建好以后表单就没用了，不再问
+	const { dirty, leave } = useDialogDraft(
+		created ? blank : draft,
+		blank,
+		onClose,
+	);
 	const op = useCeremony();
 	const valid =
 		name.trim() !== "" &&
@@ -185,7 +200,8 @@ function CreateDialog({
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={created ? undefined : dirty || op.busy}
+			onClose={leave}
 			title={t("accessTokens.createTitle")}
 			footer={
 				created ? (
@@ -194,7 +210,7 @@ function CreateDialog({
 					</Button>
 				) : (
 					<>
-						<Button variant="ghost" onClick={onClose}>
+						<Button variant="ghost" onClick={leave}>
 							{t("common.cancel")}
 						</Button>
 						<Button

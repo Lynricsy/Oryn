@@ -19,7 +19,6 @@ import { showToast } from "../../state/toasts";
 import { CompactHeader } from "../thread/CompactHeader";
 import { CoordinatorHeader } from "../thread/CoordinatorHeader";
 import { Badge } from "../ui/data";
-import { GLASS_PILL, GLASS_PILL_BTN } from "../ui/glass";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -115,16 +114,9 @@ export function RoomHeader({
 		})
 		.join(t("rooms.nameSep"));
 	const active = room.members.filter((m) => m.active).length;
-	const board = (
-		<RoomBoardButton
-			room={room}
-			compact={compact}
-			onOpen={() => setOpen("board")}
-		/>
-	);
 	const actions = (
 		<div className="flex shrink-0 items-center gap-1">
-			{board}
+			<RoomBoardButton room={room} onOpen={() => setOpen("board")} />
 			<button
 				type="button"
 				data-testid="room-member-strip"
@@ -208,21 +200,30 @@ export function RoomHeader({
 							...(room.topic ? [{ text: room.topic }] : []),
 						],
 					})}
-					trailing={
-						<div className={`glass ${GLASS_PILL}`}>
-							{board}
-							<button
-								type="button"
-								data-testid="room-members-button"
-								aria-label={t("rooms.membersAndSettings")}
-								title={memberLabel}
-								className={GLASS_PILL_BTN}
-								onClick={() => setOpen("sheet")}
-							>
-								<Icon name="room" size={20} />
-							</button>
-						</div>
-					}
+					tools={[
+						{
+							id: "board",
+							icon: "fileText",
+							label:
+								room.boardVersion > 0
+									? t("rooms.board.openVersion", { n: room.boardVersion })
+									: boardLabel,
+							note:
+								room.boardVersion > 0
+									? t("rooms.board.version", { n: room.boardVersion })
+									: undefined,
+							onSelect: () => setOpen("board"),
+							attrs: { "data-testid": "room-board-button" },
+						},
+						{
+							id: "members",
+							icon: "room",
+							label: t("rooms.membersAndSettings"),
+							title: memberLabel,
+							onSelect: () => setOpen("sheet"),
+							attrs: { "data-testid": "room-members-button" },
+						},
+					]}
 				/>
 			) : (
 				<CoordinatorHeader

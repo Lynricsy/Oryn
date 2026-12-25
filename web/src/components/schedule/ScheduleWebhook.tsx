@@ -7,7 +7,7 @@
  * - `WebhookPayload`：运行记录里 Webhook 运行收到的请求（不可信的外部内容）。只按等宽纯文本显示，不渲染 HTML、
  *   不把链接变成可点的地址；请求体是 JSON 时缩进美化。
  */
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
 import {
@@ -29,9 +29,12 @@ const SECRET_MAX = 256;
 
 export function ScheduleWebhookSection({
 	schedule,
+	onDirty,
 }: {
 	/** 已保存的 `new_thread` 定时（最新定义，`webhook` 随查询刷新） */
 	schedule: Schedule;
+	/** 有没有写了还没存的签名密钥：关对话框前要问 */
+	onDirty: (dirty: boolean) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const put = usePutScheduleWebhook(schedule.id);
@@ -40,6 +43,11 @@ export function ScheduleWebhookSection({
 	const [url, setUrl] = useState<string | null>(null);
 	const [editing, setEditing] = useState(false);
 	const [secret, setSecret] = useState("");
+	const unsavedSecret = secret !== "";
+	useEffect(() => {
+		onDirty(unsavedSecret);
+		return () => onDirty(false);
+	}, [unsavedSecret, onDirty]);
 	const settleSecret = useSettle(secret, () => {
 		setSecret("");
 		setEditing(false);

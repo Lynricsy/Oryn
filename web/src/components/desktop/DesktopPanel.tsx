@@ -375,6 +375,7 @@ function DesktopView({
 	onWake,
 	onAnswerAsk,
 	onBack,
+	viewMenu,
 }: {
 	orb: Orb;
 	/** 屏幕 id（`main` 或共享电脑上专职 Bot 的 shortId） */
@@ -390,6 +391,8 @@ function DesktopView({
 	) => Promise<boolean>;
 	/** 给出即按触屏全屏页布局（见文件头），顶栏「返回」调它 */
 	onBack?: () => void;
+	/** 触屏全屏页顶栏最右边的视图菜单 */
+	viewMenu?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = onBack !== undefined;
@@ -1290,6 +1293,7 @@ function DesktopView({
 						aria-haspopup="dialog"
 						onClick={() => setSheet("more")}
 					/>
+					{viewMenu}
 				</div>
 				{notes}
 				<div className="relative min-h-0 flex-1">
@@ -1453,6 +1457,7 @@ function DesktopView({
  * `screen`（M45）：看哪块屏，缺省 `main`；非 main 屏取 `orb.screens[]` 里那一项，还没上报过（第一次打开这块屏）时按已 park 处理，
  * 连接会把它建出来。`onWake`：orb 冻结 / 停机时遮罩上「唤醒」的动作；`onAnswerAsk`：作答 agent 的桌面请求，省略时作答按钮禁用。
  * `onBack`：给出且主指针是触屏时按触屏全屏页布局（见文件头），顶栏「返回」调它；省略时总是嵌在页面里。
+ * `viewMenu`：全屏页盖住了面板自己的页头，手机线程页把切换视图的菜单放进顶栏最右边。
  */
 export function OrbDesktop({
 	orb,
@@ -1460,6 +1465,7 @@ export function OrbDesktop({
 	onWake,
 	onAnswerAsk,
 	onBack,
+	viewMenu,
 }: {
 	orb: Orb | undefined;
 	screen?: string;
@@ -1469,6 +1475,7 @@ export function OrbDesktop({
 		value: string,
 	) => Promise<boolean>;
 	onBack?: () => void;
+	viewMenu?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const immersive = useCoarsePointer() && onBack !== undefined;
@@ -1499,6 +1506,7 @@ export function OrbDesktop({
 			onWake={onWake}
 			onAnswerAsk={onAnswerAsk}
 			onBack={immersive ? onBack : undefined}
+			viewMenu={viewMenu}
 		/>
 	);
 }
@@ -1518,9 +1526,11 @@ function leaveDesktop() {
 
 export default function DesktopPanel({
 	threadId,
+	viewMenu,
 }: {
 	threadId: string;
 	orbId?: string;
+	viewMenu?: ReactNode;
 }): ReactNode {
 	const orb = useOrbOf(threadId);
 	return (
@@ -1535,6 +1545,7 @@ export default function DesktopPanel({
 				})
 			}
 			onBack={leaveDesktop}
+			viewMenu={viewMenu}
 		/>
 	);
 }

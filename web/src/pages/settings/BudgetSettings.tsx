@@ -28,6 +28,7 @@ import {
 	GroupList,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
 
@@ -128,7 +129,16 @@ export default function BudgetSettings(): ReactNode {
 								key={kind}
 								icon="coin"
 								title={t(`notifySettings.budget.limit.${kind}`)}
-								meta={<PeriodMeta period={s[kind]} kind={kind} />}
+								meta={
+									<>
+										<PeriodMeta period={s[kind]} kind={kind} />
+										{limit && !s.budget.enabled ? (
+											<span className="text-warn">
+												{t("notifySettings.budget.off")}
+											</span>
+										) : null}
+									</>
+								}
 								trailing={
 									<Value>
 										{limit ? formatCost(limit) : t("stats.budget.noLimit")}
@@ -168,7 +178,7 @@ function isTimeZone(name: string): boolean {
 	}
 }
 
-/** 编辑上限、预警线与时区；告警开关留在行尾，这里原样带上。 */
+/** 编辑提醒线、预警线与时区；提醒开关留在行尾，第一次填金额时顺带打开。 */
 function BudgetDialog({
 	budget: b,
 	onClose,
@@ -195,6 +205,9 @@ function BudgetDialog({
 		warnPct: b?.warnPct,
 		timezone: b?.timezone,
 	});
+	const draft = { daily, monthly, warn, tz };
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
@@ -205,15 +218,21 @@ function BudgetDialog({
 	const submit = () => {
 		if (!valid || save.isPending) return;
 		save.mutate(
-			changedOnly(
-				{
-					dailyUsd: d || null,
-					monthlyUsd: m || null,
-					warnPct: w,
-					timezone: tz.trim(),
-				},
-				opened,
-			),
+			{
+				...changedOnly(
+					{
+						dailyUsd: d || null,
+						monthlyUsd: m || null,
+						warnPct: w,
+						timezone: tz.trim(),
+					},
+					opened,
+				),
+				// 第一次填金额就是要提醒；之后关掉过的不再替主人打开
+				...((d || m) && !opened.dailyUsd && !opened.monthlyUsd
+					? { enabled: true }
+					: {}),
+			},
 			{ onSuccess: onClose },
 		);
 	};
@@ -221,10 +240,11 @@ function BudgetDialog({
 		<Dialog
 			open
 			title={t("notifySettings.budget.dialogTitle")}
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

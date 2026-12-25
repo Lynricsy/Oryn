@@ -116,6 +116,11 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 - **加载、失败、空白各只有一种写法**（`ui/QueryState.tsx`）：首次加载用 `Skeleton` 按内容的大致形状占位，不放一个孤零零的 `Spinner`；读取失败用 `LoadError query={q}`（原因 + 重试，已有内容时改说「没能刷新」并留着内容）；空白用 `EmptyState`（整页、整栏）、`EmptyPanel`（设置分组）或 `EmptyLine`（弹窗小节、菜单、侧栏），只在确实读到空结果时出现，读取失败时不能说「还没有」。一个查询对应一块内容时用 `QueryState` 一次处理完。操作失败用 `ErrorText`。
 - 错误文案由 `explainError` 给出：有专门文案的错误码写进 `FRIENDLY_CODES`，其余按断网、超时、服务器忙等归类，原始报错收在「详细信息」里。服务端没归类的内部错误走 `fault.Public`，原文只进日志。
 - 失败提示要说清楚「哪一步、为什么、下一步怎么做」。setup/resume 失败统一走 `lib/setup-diagnosis.ts`：原因加建议各一句，orbd 原文留在日志对话框里备查。不要直接把原始错误串扔给用户。
+- 新增一类东西的按钮只用两种说法：Oryn 里造出来的叫「新建」（Bot、令牌、技能、定时、节点），把已有的接进来叫「添加」（密钥、SSH 主机、代理、Passkey）。
+- 模型来源叫「供应商」，跑 orb 的机器叫「节点」，界面上不单写「Provider」；接口、CLI 与配置文件仍是 `provider`。
+- 提示语里指路写「设置 → 页名」，页名与设置目录一致（`lib/settings-index.test.ts` 会查）。
+- 常驻的黄色警告只给需要现在处理的事；没做改动时的说明用灰色小字。
+- 数字框里不用 0 代表「不限」「默认」：默认值直接显示出来，「不限」一类做成下拉里的一项。
 - 所有新增文案都要**同时**写进 `zh-CN.json` 和 `en.json`。
 - **模型选择器只选模型**。思考级别通过点输入坞里的级别圆圈弹出菜单来调，菜单每项左侧画该级别的圆圈（`ThinkingMenu`）；速度通过点页脚的速度读数弹出菜单来调（`SpeedControl`），也可以用 `/fast [on|ultra|off]`、`/slow`、`/thinking <级别>`。首页的模型胶囊同样如此：圆圈是独立按钮，宽屏叠在胶囊右端，窄屏是右下角角标。
 - **档位菜单按模型能力列出，不写死**：思考级别取 omp 的 `availableThinkingLevels`（另加 auto）；速度只列 `fastModeSupported` / `ultrafastSupported` / `slowModeSupported` 为真的档位（`lib/speed-tier.ts`）。只剩一档时不做成按钮。每个档位有自己的图标：标准 gauge、快速 fastForward、极速 rocket、慢速 hourglass。首页还没有会话，思考级别取 `state/model-caps.ts` 的缓存（每次收到会话状态时按 `provider/id` 记下）；没见过的模型（包括 role 默认模型）只给「默认」并写明能力未知，不假装全部级别都可用；模型不推理时不显示圆圈；换模型时，新模型不支持的已选级别退回「默认」。
@@ -157,7 +162,7 @@ M3.5 重设计之后的长期约定，目的是防止后续开发让设计变差
 |---|---|
 | 品牌标 | 「O\|」光标形标志；字标用 Fraunces |
 | 侧栏 | 悬浮毛玻璃，背后可以换壁纸（三种预设 + 自定义上传，强模糊）；左栏分组、右栏的待办与子 agent 分组都能收起，右栏入口行点开就地展开 |
-| 页头玻璃 | 渐进模糊纱高 64px（`HEADER_VEIL`，等于页头 48 + 渐隐 16），底边不能硬切 |
+| 页头玻璃 | 渐进模糊纱高 64px（`HEADER_VEIL`，等于页头 48 + 渐隐 16），底边不能硬切；底色接近不透明，反色的图片滚到下面时灰字仍看得清 |
 | 对话类页面的页头 | 线程、Bot 对话、子 agent、Space、Bot 房间同一套。宽屏 48px 一行：面包屑（`text-sm`，上级 `text-muted`，标题半粗）+ 右侧 32px 图标钮，骨架是 `CoordinatorHeader` / `ThreadHeader`；手机一律用 `CompactHeader`（44px 侧栏圆钮、46px 两行标题胶囊、右侧圆钮），操作收进标题菜单。Bot 主线的头像页头（`BotHeroHeader`）除外。新页面接进这两个骨架，不另写页头 |
 | 输入坞 | 和最后一条转录之间留 16px（`DOCK_GAP`）；「回到底部」是托盘上方 8px 的小圆钮 |
 | 首条消息 | 首页居中的托盘用 View Transitions 变形落到输入坞（`DockTray.tsx`，`view-transition-name: composer-dock`）；浏览器不支持时直接切换 |

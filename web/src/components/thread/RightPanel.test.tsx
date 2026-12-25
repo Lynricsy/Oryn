@@ -15,6 +15,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -729,6 +730,25 @@ describe("RightPanel peer（手机视图菜单）", () => {
 	afterEach(() => {
 		window.innerWidth = initialWidth;
 		uiStore.setState({ threadTab: "agent" });
+	});
+
+	it("桌面面板铺满整屏时，它的页头里也能直接换到别的面板", async () => {
+		vi.stubGlobal("matchMedia", (q: string) => ({
+			matches: q === "(pointer: coarse)",
+			addEventListener: () => {},
+			removeEventListener: () => {},
+		}));
+		deskThread("T-rpDeskMenu", { displayReady: false, browser: "stopped" });
+		uiStore.getState().setThreadTab("desktop");
+		render(withQuery(<RightPanel threadId="T-rpDeskMenu" peer />));
+		const desk = await screen.findByTestId("desktop-panel");
+		fireEvent.click(within(desk).getByTestId("thread-view-menu"));
+		fireEvent.click(
+			screen.getByRole("menuitemradio", {
+				name: i18n.t("rightPanel.tabs.terminal"),
+			}),
+		);
+		expect(uiStore.getState().threadTab).toBe("terminal");
 	});
 
 	it("没有标签条：页头是返回、面板名与视图菜单；菜单切换视图，返回回到对话", async () => {

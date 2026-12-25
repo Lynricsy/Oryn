@@ -88,8 +88,8 @@ describe("设置 → 密钥与环境变量", () => {
 	it("写入：env 名称不合法时不能保存；proxy 才填主机；保存发 PUT 后关闭", async () => {
 		mount();
 		await screen.findByText("NPM_TOKEN");
-		fireEvent.click(screen.getByRole("button", { name: "写入" }));
-		const dialog = await screen.findByRole("dialog", { name: "写入密钥" });
+		fireEvent.click(screen.getByRole("button", { name: "添加" }));
+		const dialog = await screen.findByRole("dialog", { name: "添加密钥" });
 		const save = within(dialog).getByRole("button", { name: "保存" });
 		fireEvent.change(within(dialog).getByRole("textbox", { name: "名称" }), {
 			target: { value: "lower-case" },

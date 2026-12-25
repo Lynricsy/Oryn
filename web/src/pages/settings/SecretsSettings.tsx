@@ -338,7 +338,7 @@ function ProjectSecretsGroup(): ReactNode {
 	const projects = useProjects().data?.projects;
 	if (!projects?.length) return null;
 	return (
-		<Group title={t("secrets.projects")}>
+		<Group id="project-secrets" title={t("secrets.projects")}>
 			<GroupList>
 				{projects.map((p) => (
 					<GroupRow

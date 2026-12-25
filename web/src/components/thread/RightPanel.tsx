@@ -837,7 +837,20 @@ export const RightPanel = memo(function RightPanel({
 								<PortalPanel threadId={threadId} orbId={orbId} />
 							)}
 							{shown === "desktop" && (
-								<DesktopPanel threadId={threadId} orbId={orbId} />
+								<DesktopPanel
+									threadId={threadId}
+									orbId={orbId}
+									// 手机上桌面面板铺满整屏、自带页头，视图菜单放进它的页头
+									viewMenu={
+										viewMenu && (
+											<ThreadViewMenu
+												threadId={threadId}
+												tabs={tabs}
+												shown={shown}
+											/>
+										)
+									}
+								/>
 							)}
 						</Suspense>
 					</PanelBoundary>

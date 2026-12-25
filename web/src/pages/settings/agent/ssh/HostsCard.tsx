@@ -133,13 +133,11 @@ function HostRow({
 			title={
 				<span
 					data-testid="ssh-host-row"
-					className="flex min-w-0 items-center gap-1.5"
+					className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1"
 				>
-					<span className="max-w-full shrink-0 truncate font-mono">
-						{host.name}
-					</span>
-					{/* 窄屏时裁掉徽标，不裁主机名 */}
-					<span className="flex min-w-0 gap-1.5 overflow-hidden">
+					<span className="max-w-full truncate font-mono">{host.name}</span>
+					{/* 窄屏时徽标换到下一行，不裁 */}
+					<span className="flex min-w-0 flex-wrap gap-1.5">
 						{!host.enabled && <Badge>{t("sshPage.row.disabled")}</Badge>}
 						{host.allowAutomation && (
 							<Badge icon="robot">{t("sshPage.row.automation")}</Badge>
@@ -302,6 +300,7 @@ export function HostsCard({
 	return (
 		<div data-testid="ssh-hosts" className="contents">
 			<Group
+				id={projectId ? undefined : "ssh-hosts"}
 				title={title}
 				action={
 					<Button

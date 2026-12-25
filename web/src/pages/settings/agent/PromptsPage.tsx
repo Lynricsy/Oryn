@@ -70,7 +70,6 @@ export default function PromptsPage() {
 
 	return (
 		<Group id="prompt-files" title={t("agentPages.context.title")}>
-			{sizes.has("SYSTEM.md") && systemWarning}
 			<LoadError query={files} />
 			<LoadError query={configFile} />
 			{files.data === undefined ? (

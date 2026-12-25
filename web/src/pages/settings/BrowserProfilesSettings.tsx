@@ -135,6 +135,7 @@ export default function BrowserProfilesSettings(): ReactNode {
 	const managed = list.find((p) => p.id === managing);
 	return (
 		<Group
+			id="browser-profiles"
 			title={t("browserProfiles.title")}
 			action={
 				<Button size="sm" icon="plus" onClick={() => setCreating(true)}>

@@ -12,6 +12,7 @@
 import type { TFunction } from "i18next";
 import type { Middleware } from "openapi-fetch";
 import { useLayoutEffect } from "react";
+import { flushSync } from "react-dom";
 import { matchPath } from "react-router";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
@@ -115,6 +116,17 @@ const trackSaves: Middleware = {
 	},
 };
 
+/**
+ * 离开前先让正在写的单行输入框失焦：失焦才保存的（名字、上限、时间……）就此存下。点链接时浏览器自己会失焦，
+ * 后退与壳的跳转不会。
+ */
+export function commitFocusedField(): void {
+	const el = document.activeElement;
+	// 失焦引起的状态变化要当场生效：紧接着就要判断有没有没保存的内容
+	if (el instanceof HTMLInputElement && isTypingTarget(el))
+		flushSync(() => el.blur());
+}
+
 /** 记录改动，在捕获阶段监听，页面里 `stopPropagation` 不影响。返回卸载函数。 */
 export function installEditTracking(): () => void {
 	const note = (el: Element) => {
@@ -154,6 +166,7 @@ export function installEditTracking(): () => void {
 	window.addEventListener("blur", onBlur);
 	window.addEventListener("focusin", onFocusIn, true);
 	window.addEventListener("beforeunload", onBeforeUnload);
+	window.addEventListener("popstate", commitFocusedField, true);
 	api.use(trackSaves);
 	return () => {
 		api.eject(trackSaves);
@@ -162,6 +175,7 @@ export function installEditTracking(): () => void {
 		window.removeEventListener("blur", onBlur);
 		window.removeEventListener("focusin", onFocusIn, true);
 		window.removeEventListener("beforeunload", onBeforeUnload);
+		window.removeEventListener("popstate", commitFocusedField, true);
 		edited.clear();
 	};
 }
