@@ -4,7 +4,7 @@ import type { Orb } from "../../../api/client";
 import { makeOrb } from "../../../mock/fixtures";
 import { indexStore } from "../../../state/stores";
 import { queryWrapper } from "../../../test/query";
-import { OrbLoad } from "./orb";
+import { OrbLoad, OrbTotals } from "./orb";
 
 const ORB = "orb-card";
 
@@ -73,4 +73,38 @@ it("冻结：只写状态，不取采样", async () => {
 	await waitFor(() => expect(fetch).toHaveBeenCalled());
 	expect(metrics).not.toHaveBeenCalled();
 	expect(screen.queryByRole("meter")).toBeNull();
+});
+
+it("合计：跨 provider 只加传入且就绪的 orb，没有采样的跳过；一次请求取回", async () => {
+	const item = (id: string, cpuPct?: number, memUsedMB?: number) => ({
+		id,
+		latestSample: cpuPct === undefined ? undefined : { cpuPct, memUsedMB },
+	});
+	const fetch = vi.fn(async (_: Request) =>
+		Response.json({
+			providers: [
+				{ orbItems: [item("a", 150, 2048), item("cold", 900, 9000)] },
+				{
+					orbItems: [item("b", 100, 1024), item("new"), item("other", 800, 9)],
+				},
+			],
+		}),
+	);
+	vi.stubGlobal("fetch", fetch);
+	const orb = (id: string, state: Orb["state"]) => makeOrb(id, [], state);
+	render(
+		<OrbTotals
+			orbs={[
+				orb("a", "ready"),
+				orb("b", "ready"),
+				orb("new", "ready"),
+				orb("cold", "frozen"),
+			]}
+		/>,
+		{ wrapper: queryWrapper() },
+	);
+	expect(screen.getByText("3 台在跑 · 1 台冻结")).toBeInTheDocument();
+	expect(screen.getByText("—")).toBeInTheDocument();
+	expect(await screen.findByText("CPU 2.5 核 · 内存 3 GB")).toBeInTheDocument();
+	expect(fetch).toHaveBeenCalledTimes(1);
 });

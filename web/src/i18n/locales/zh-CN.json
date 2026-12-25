@@ -297,6 +297,7 @@
 		"orbFrozen_other": "{{count}} 台冻结",
 		"orbShared_one": "与 {{count}} 个线程共用",
 		"orbShared_other": "与 {{count}} 个线程共用",
+		"orbTotals": "CPU {{cores}} · 内存 {{memory}}",
 		"disk": "磁盘 {{size}}",
 		"members": "成员",
 		"owner": "你",

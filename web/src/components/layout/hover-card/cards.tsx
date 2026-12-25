@@ -57,7 +57,7 @@ import { Floating } from "../../ui/Floating";
 import { Icon, type IconName } from "../../ui/icons";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { ThreadStateIcon, threadStateLabel } from "../../ui/primitives";
-import { OrbCounts, OrbLoad, useCardOrbs } from "./orb";
+import { OrbLoad, OrbTotals, useCardOrbs } from "./orb";
 import { type HoverTarget, hoverTargetOf } from "./target";
 import { ThreadUsage, WeekUsage } from "./usage";
 
@@ -783,7 +783,7 @@ function ProjectCard({ id, ...surface }: CardProps): ReactNode {
 					},
 					orbs.length > 0 && {
 						label: t("panel.orb"),
-						value: <OrbCounts orbs={orbs} />,
+						value: <OrbTotals orbs={orbs} />,
 					},
 				]}
 			/>
@@ -849,7 +849,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 					},
 					orbs.length > 0 && {
 						label: t("panel.orb"),
-						value: <OrbCounts orbs={orbs} />,
+						value: <OrbTotals orbs={orbs} />,
 					},
 				]}
 			/>

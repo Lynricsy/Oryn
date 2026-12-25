@@ -1,12 +1,22 @@
 /**
- * 悬停卡片里的 orb：线程 / Bot 给它那台的状态与此刻占用，项目 / 空间只给台数（逐台取采样会让一次悬停发出几十个请求）。
+ * 悬停卡片里的 orb：线程 / Bot 给它那台的状态与此刻占用，项目 / 空间给台数与合计占用
+ * （各台的最新采样由 provider 总览一次带回，不逐台取）。
  * 采样只在 orb 就绪时取，取数期间先占好位置。
  */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Orb } from "../../../api/client";
-import { useLiveOrbs, useOrbMetrics } from "../../../api/queries";
-import { cpuShare, formatMemoryMB, formatPercent } from "../../../lib/format";
+import {
+	useLiveOrbs,
+	useOrbMetrics,
+	useProvidersOverview,
+} from "../../../api/queries";
+import {
+	cpuShare,
+	formatCpus,
+	formatMemoryMB,
+	formatPercent,
+} from "../../../lib/format";
 import { orbStatus, useShownOrb } from "../../../lib/orb-status";
 import { useIndex } from "../../../state/stores";
 import { Meter, thresholdTone } from "../../ui/data";
@@ -114,18 +124,45 @@ export function useCardOrbs(match: (orb: Orb) => boolean): Orb[] {
 	return useLiveOrbs().filter((o) => !GONE.has(o.state) && match(o));
 }
 
-export function OrbCounts({ orbs }: { orbs: readonly Orb[] }): ReactNode {
+export function OrbTotals({ orbs }: { orbs: readonly Orb[] }): ReactNode {
 	const { t } = useTranslation();
+	const providers = useProvidersOverview().data?.providers;
 	const frozen = orbs.filter((o) => o.state === "frozen").length;
 	const running = orbs.length - frozen;
+	const ready = new Set(
+		orbs.filter((o) => o.state === "ready").map((o) => o.id),
+	);
+	let sampled = false;
+	let cpuPct = 0;
+	let memMB = 0;
+	for (const p of providers ?? [])
+		for (const o of p.orbItems) {
+			if (!o.latestSample || !ready.has(o.id)) continue;
+			sampled = true;
+			cpuPct += o.latestSample.cpuPct;
+			memMB += o.latestSample.memUsedMB;
+		}
 	return (
-		<span className="tabular-nums">
-			{[
-				running > 0 && t("hoverCard.orbRunning", { count: running }),
-				frozen > 0 && t("hoverCard.orbFrozen", { count: frozen }),
-			]
-				.filter((p) => p !== false)
-				.join(" · ")}
+		<span className="flex flex-col tabular-nums">
+			<span>
+				{[
+					running > 0 && t("hoverCard.orbRunning", { count: running }),
+					frozen > 0 && t("hoverCard.orbFrozen", { count: frozen }),
+				]
+					.filter((p) => p !== false)
+					.join(" · ")}
+			</span>
+			{/* 只写实际用量：不限资源的 orb 上限是整台宿主机，加起来会重复计 */}
+			{ready.size > 0 && (
+				<span className="text-muted">
+					{sampled
+						? t("hoverCard.orbTotals", {
+								cores: t("panel.cores", { n: formatCpus(cpuPct / 100) }),
+								memory: formatMemoryMB(memMB),
+							})
+						: PENDING}
+				</span>
+			)}
 		</span>
 	);
 }
