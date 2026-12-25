@@ -82,6 +82,7 @@ import {
 	bubbleRuns,
 	tailStreaming,
 } from "./bubble-rows";
+import { CompactionCard } from "./CompactionLine";
 import { IrcMessageCard } from "./CustomMessages";
 import {
 	AwaitingReplyContext,
@@ -94,7 +95,6 @@ import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
 	assistantEdges,
 	BranchSummaryCard,
-	CompactionCard,
 	type FlowKind,
 	flowGap,
 	GAP_FLOW,

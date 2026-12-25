@@ -254,9 +254,20 @@ describe("NoticeLine", () => {
 		);
 	});
 
-	it("没有正文的提示只有一行标签，没有复制按钮", () => {
-		render(<NoticeLine notice={notice({ kind: "compaction_done" })} />);
+	it("不写条目的压缩画成分隔线，写明方法，没有复制按钮", () => {
+		render(
+			<NoticeLine
+				notice={notice({
+					kind: "compaction_done",
+					detail: {
+						type: "manual_compaction_end",
+						result: { details: { method: "shake" } },
+					},
+				})}
+			/>,
+		);
 		expect(screen.getByText("上下文已压缩")).toBeInTheDocument();
+		expect(screen.getByText("Shake")).toBeInTheDocument();
 		expect(screen.queryByTestId("notice-copy")).toBeNull();
 		expect(screen.queryByTestId("notice-body")).toBeNull();
 	});

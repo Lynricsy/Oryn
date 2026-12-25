@@ -122,6 +122,8 @@
 		"cache": "缓存",
 		"cost": "成本",
 		"duration": "耗时",
+		"modelTime": "模型用时 {{d}}",
+		"modelTimeHint": "模型生成回答用的时间，不含工具运行",
 		"speed": "速度"
 	},
 	"common": {
@@ -1100,6 +1102,8 @@
 		"branchSummary": "分支摘要",
 		"cancelled": "已取消",
 		"compaction": "上下文已压缩",
+		"compactionSaved": "省 {{percent}}%",
+		"compactionWarning": "有提醒",
 		"error": "出错：{{message}}",
 		"modelError": {
 			"rateLimit": "模型限流",
@@ -1206,6 +1210,8 @@
 			"editedFiles_other": "编辑了 {{count}} 个文件",
 			"failed_one": "{{count}} 步失败",
 			"failed_other": "{{count}} 步失败",
+			"agentsFailed_one": "{{count}} 个子 agent 失败",
+			"agentsFailed_other": "{{count}} 个子 agent 失败",
 			"interrupted_one": "{{count}} 步中断",
 			"interrupted_other": "{{count}} 步中断",
 			"blockers_one": "顾问阻断 {{count}} 条",
@@ -1233,7 +1239,6 @@
 		"notify": "通知",
 		"open_url": "请在浏览器中打开",
 		"compaction": "压缩未完成",
-		"compaction_done": "上下文已压缩",
 		"compaction_skipped": "无需压缩",
 		"retry_failed": "重试失败",
 		"cache_warming_start": "预热缓存",
@@ -1902,6 +1907,32 @@
 		"renewProgress": "正在换到新环境 · {{stage}}",
 		"renewFailed": "没能换到新环境：{{reason}}"
 	},
+	"sessionFiles": {
+		"row": "对话引用的文件",
+		"saving": "正在保存",
+		"count_one": "已存 {{count}} 个 · {{size}}",
+		"count_other": "已存 {{count}} 个 · {{size}}",
+		"unsaved": "还没存好",
+		"hint": "local:// 文件、大输出全文和旁问记录每轮结束后由 Oryn 存一份，环境没了也能打开。",
+		"already_one": "之前存好的 {{count}} 个文件（{{size}}）不受影响。",
+		"already_other": "之前存好的 {{count}} 个文件（{{size}}）不受影响。",
+		"why": {
+			"unreachable": "环境现在连不上，连上后自动接着存。",
+			"outdated": "这个环境的镜像版本太旧，不支持保存这些文件。更换环境后开始保存。",
+			"disk_full": "Oryn 服务器的磁盘快满了，腾出空间后自动接着存。",
+			"quota": "存下来的内容已经占到 Oryn 服务器数据盘的十分之一。删掉不用的线程后自动接着存。",
+			"failed": "保存时出错，正在自动重试。"
+		},
+		"lostKept_one": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
+		"lostKept_other": "对话引用的 {{count}} 个文件（local://、大输出全文、旁问记录）也还在，换到新环境后放回原处。",
+		"lostUnsaved": "最后一轮写下的这类文件没来得及保存。",
+		"missing_one": "{{count}} 个读不出来",
+		"missing_other": "{{count}} 个读不出来",
+		"missingWhy_one": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"missingWhy_other": "有 {{count}} 个文件存过，但内容在 Oryn 服务器上丢失或损坏，读不出来。环境里还有的话会自动重新保存。",
+		"lostMissing_one": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。",
+		"lostMissing_other": "另有 {{count}} 个存过的文件在服务器上丢失或损坏，无法放回。"
+	},
 	"configCopies": {
 		"title": "这台 orb 里改过的配置已留底",
 		"unsavedTitle": "有改过的配置没能留底",
@@ -2326,6 +2357,8 @@
 		"children": "下级 {{n}} 个",
 		"empty": "还没有消息",
 		"emptyLive": "子 agent 开始工作后，转录会出现在这里。",
+		"loadFailed": "没能读取这个子 agent 的记录",
+		"retry": "重试",
 		"unread": "已发出，还没读到",
 		"unreadFiles_one": "{{count}} 个附件",
 		"unreadFiles_other": "{{count}} 个附件",
@@ -2650,6 +2683,8 @@
 		"useRecoveryCode": "改用恢复码"
 	},
 	"errors": {
+		"kept_content_missing": "这个文件存过，但服务器上的内容丢失或损坏了，打不开。",
+		"kept_not_saved": "环境没了之前，这个文件没有存下来，打不开。保存出过错的话，信息面板里写着原因。",
 		"copy_unreadable": "这份留底解不开了：服务器的主密钥丢了或换过。",
 		"copy_not_maskable": "这份内容没法遮住密钥，只能下载原文。",
 		"secrets_unavailable": "暂时读不到密钥库，没法遮住密钥，稍后再试。",
@@ -5067,6 +5102,7 @@
 	"toolRender": {
 		"interrupted": "已中断",
 		"interruptedHint": "agent 进程意外退出，这次调用的结果丢失，它可能已部分执行",
+		"abortedHint": "运行到一半被停下，可能已部分执行",
 		"sandbox": {
 			"auto": "自动",
 			"network": {
@@ -5919,6 +5955,7 @@
 				"aborted_other": "{{count}} 个中止"
 			},
 			"wall": "共 {{d}}",
+			"details": "{{id}} 的任务与结果",
 			"starting": "正在启动子 agent…"
 		},
 		"ask": {

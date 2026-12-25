@@ -84,7 +84,7 @@ export const TurnFoldLine = memo(function TurnFoldLine({
 	const ctx = useTranscriptContext();
 	// 结束的回合结果都已入库；进行中的回合才订阅在途工具（结果还没入库、运行状态）
 	const storeLive = useThread(ctx.threadId, (s) =>
-		fold.live && !ctx.readOnly ? s.liveTools : NO_LIVE_TOOLS,
+		fold.live && !ctx.readOnly && !ctx.subSession ? s.liveTools : NO_LIVE_TOOLS,
 	);
 	const inputs = useMemo<ToolCallInput[]>(
 		() =>
@@ -116,12 +116,12 @@ export const TurnFoldLine = memo(function TurnFoldLine({
 	);
 	const background = useMemo(
 		() =>
-			ctx.readOnly
+			ctx.readOnly || ctx.subSession
 				? []
 				: fold.calls.flatMap((c, i) =>
 						asyncFrameOf(inputs[i]?.result?.details) ? [c.id] : [],
 					),
-		[ctx.readOnly, fold.calls, inputs],
+		[ctx.readOnly, ctx.subSession, fold.calls, inputs],
 	);
 	const props = { fold, open, onToggle, inputs };
 	// 转入后台的调用要看任务此刻的状态：只有出现这种调用时才订阅任务列表
@@ -150,9 +150,18 @@ function FoldWithJobs({
 		return props.inputs.map((input, i) => {
 			const id = props.fold.calls[i]?.id;
 			if (!id || !ids.has(id)) return input;
-			const { status, failed } = callJobs(jobs, id, input.result?.details);
+			const { status, running, failed } = callJobs(
+				jobs,
+				id,
+				input.result?.details,
+			);
 			return status
-				? { ...input, jobStatus: status, jobFailed: failed }
+				? {
+						...input,
+						jobStatus: status,
+						jobsRunning: running,
+						jobsFailed: failed,
+					}
 				: input;
 		});
 	}, [background, props.inputs, props.fold.calls, jobs]);
@@ -235,6 +244,13 @@ function FoldRow({ fold, open, onToggle, inputs }: FoldRowProps): ReactNode {
 					{summary.failed > 0 && (
 						<Badge tone="err" icon="xCircle">
 							{t("transcript.turnFold.failed", { count: summary.failed })}
+						</Badge>
+					)}
+					{summary.agentsFailed > 0 && (
+						<Badge tone="err" icon="xCircle">
+							{t("transcript.turnFold.agentsFailed", {
+								count: summary.agentsFailed,
+							})}
 						</Badge>
 					)}
 					{summary.interrupted > 0 && (
