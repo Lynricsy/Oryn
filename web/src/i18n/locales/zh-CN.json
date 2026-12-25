@@ -2661,7 +2661,7 @@
 		"attachment_withheld": "消息没有发送：里面有一张图没有包含这张图的全部打码。请移除它，或在附件条上点「查看」处理后再发",
 		"withheld_changed": "没有生效：这张图又有过新的打码，请重新看过再决定",
 		"orb_unavailable": "运行环境暂时连不上，请稍后重试",
-		"disconnected": "没有连上服务器，请等连接恢复后再试",
+		"disconnected": "未连接到服务器，请等连接恢复后再试",
 		"timeout": "请求超时，请稍后重试",
 		"invalid_frame": "服务端拒绝了这次应答，请求已恢复",
 		"orbd_bad_response": "运行环境的答复有误，请稍后重试",
