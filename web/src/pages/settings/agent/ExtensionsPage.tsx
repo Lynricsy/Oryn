@@ -325,7 +325,7 @@ export default function ExtensionsPage() {
 	}[] = [
 		{
 			id: "extensions",
-			icon: "plugs",
+			icon: "puzzle",
 			entries: extensionEntries(paths, texts),
 		},
 		{ id: "hooks", icon: "webhook", entries: hookEntries(paths) },
@@ -355,14 +355,12 @@ export default function ExtensionsPage() {
 							<IconButton
 								icon="code"
 								box="sm"
-								size={14}
 								label={t("agentPages.code.open", { name: e.name })}
 								onClick={() => setEditing(e)}
 							/>
 							<IconButton
 								icon="trash"
 								box="sm"
-								size={14}
 								label={t("agentPages.delete", { name: e.name })}
 								onClick={() => setDeleting(e)}
 							/>

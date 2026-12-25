@@ -33,7 +33,7 @@ import {
 	Spinner,
 	Toggle,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import { confirmAction } from "../../lib/confirm";
 import { formatBytes, formatDuration, formatRelative } from "../../lib/format";
 import { useBreakpoint } from "../../lib/viewport";
@@ -127,7 +127,6 @@ export function WarmOrbsStepper({
 				<IconButton
 					icon="minus"
 					box="xs"
-					size={13}
 					label={t("accel.warmDec")}
 					disabled={n <= 0}
 					onClick={() => onChange(n - 1)}
@@ -142,7 +141,6 @@ export function WarmOrbsStepper({
 				<IconButton
 					icon="plus"
 					box="xs"
-					size={13}
 					label={t("accel.warmInc")}
 					disabled={n >= MAX_WARM_ORBS}
 					onClick={() => onChange(n + 1)}
@@ -287,9 +285,9 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 						snaps.isPending && <Skeleton variant="text" count={3} />
 					) : list.length === 0 ? (
 						project.snapshots && (
-							<p data-testid="snapshots-empty" className="text-faint text-xs">
+							<EmptyLine testId="snapshots-empty">
 								{t("accel.snapshotsEmpty")}
-							</p>
+							</EmptyLine>
 						)
 					) : (
 						<SnapshotList list={list} />
@@ -312,11 +310,11 @@ export function AccelCard({ project }: { project: Project }): ReactNode {
 					{pool.length === 0 && !orbList.data ? (
 						orbList.isPending && <Skeleton variant="text" count={1} />
 					) : pool.length === 0 ? (
-						<p data-testid="pool-empty" className="text-faint text-xs">
+						<EmptyLine testId="pool-empty">
 							{t(
 								project.warmOrbs > 0 ? "accel.pool.pending" : "accel.pool.none",
 							)}
-						</p>
+						</EmptyLine>
 					) : (
 						<ul className="-mx-2 flex flex-col">
 							{pool.map((o) => (

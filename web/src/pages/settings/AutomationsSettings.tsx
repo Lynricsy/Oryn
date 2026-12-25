@@ -27,6 +27,7 @@ import { useSpaces } from "../../api/space-queries";
 import { BotTag } from "../../components/assistant/bot-options";
 import { ScheduleDialog } from "../../components/schedule/ScheduleDialog";
 import { editTarget, ScheduleRow } from "../../components/schedule/ScheduleRow";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import { Button } from "../../components/ui/primitives";
@@ -89,7 +90,7 @@ function ScheduleGroup({
 			<Group title={title} meta={meta} action={action}>
 				{children}
 				{schedules?.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">{t("automation.none")}</p>
+					<EmptyPanel>{t("automation.none")}</EmptyPanel>
 				)}
 				{schedules && schedules.length > 0 && (
 					<GroupList>
@@ -267,7 +268,7 @@ function Target({ id }: { id: string }): ReactNode {
 
 const ACTOR_ICON: Record<AutomationAction["actorKind"], IconName> = {
 	space: "chats",
-	assistant: "globe",
+	assistant: "sparkle",
 	agent: "robot",
 };
 
@@ -319,7 +320,7 @@ const JOB_ICON: Record<SystemJob["kind"], IconName> = {
 	research_mcp: "envelope",
 	patrol: "eye",
 	recap: "newspaper",
-	memory_retain: "memory",
+	memory_retain: "brain",
 	memory_curate: "stack",
 };
 
@@ -447,12 +448,10 @@ function ActionsLog(): ReactNode {
 						</Button>
 					</div>
 				)}
-				<p className="px-1.5 text-faint text-xs">
-					{actions.data && list.length === 0
-						? `${t("automation.logEmpty")} `
-						: ""}
-					{t("automation.logHint")}
-				</p>
+				{actions.data && list.length === 0 && (
+					<EmptyPanel>{t("automation.logEmpty")}</EmptyPanel>
+				)}
+				<p className="px-1.5 text-faint text-xs">{t("automation.logHint")}</p>
 			</Group>
 		</div>
 	);

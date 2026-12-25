@@ -37,6 +37,7 @@ import { Icon } from "../components/ui/icons";
 import {
 	describeError,
 	EmptyState,
+	IconButton,
 	Menu,
 	tabClass,
 } from "../components/ui/primitives";
@@ -212,14 +213,7 @@ function SpaceHeader({
 							},
 						]}
 						trigger={(p) => (
-							<button
-								type="button"
-								aria-label={t("space.menu")}
-								className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg"
-								{...p}
-							>
-								<Icon name="more" size={16} />
-							</button>
+							<IconButton icon="more" label={t("space.menu")} {...p} />
 						)}
 					/>
 				</>

@@ -12,6 +12,7 @@ import type {
 import { Badge } from "../../ui/data";
 import { Icon, type IconName } from "../../ui/icons";
 import { EmptyState, TextInput } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import { ReportSection } from "./parts";
 
 type ToolsData = ResponseData<"get_active_tools">;
@@ -125,9 +126,7 @@ export function ToolsReport({ data }: { data: ToolsData }): ReactNode {
 				</span>
 			</div>
 			{groups.length === 0 ? (
-				<p className="py-6 text-center text-muted text-sm">
-					{t("report.tools.noMatch", { q: q.trim() })}
-				</p>
+				<EmptyLine>{t("report.tools.noMatch", { q: q.trim() })}</EmptyLine>
 			) : (
 				groups.map(({ g, list }) => (
 					<ReportSection

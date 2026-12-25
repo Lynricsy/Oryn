@@ -29,6 +29,7 @@ import {
 	isTopModal,
 	modalHosts,
 	OVER_MODAL,
+	onToast,
 	overlayRoot,
 	pushModal,
 	trapTab,
@@ -273,12 +274,14 @@ export function Button({
 }
 
 const BOX = { xs: "h-6 w-6", sm: "h-7 w-7", md: "h-8 w-8" } as const;
+/** 图标随外框定大小，同一种按钮处处一样大 */
+const GLYPH = { xs: 14, sm: 15, md: 16 } as const;
 
 export interface IconButtonProps extends ActionProps {
 	icon: IconName;
 	label: string;
 	active?: boolean;
-	/** 图标尺寸（px） */
+	/** 图标尺寸（px）；缺省随外框走，一般不用给 */
 	size?: number;
 	/** 按钮外框：md=32px（默认）、sm=28px、xs=24px。className 里的 h-/w- 不能覆盖它，需改尺寸时用这个 */
 	box?: "xs" | "sm" | "md";
@@ -288,8 +291,8 @@ export function IconButton({
 	icon,
 	label,
 	active,
-	size = 16,
 	box = "md",
+	size = GLYPH[box],
 	className = "",
 	...rest
 }: IconButtonProps) {
@@ -481,7 +484,6 @@ export function Dialog({
 					{onClose && (
 						<IconButton
 							icon="close"
-							size={14}
 							box="sm"
 							label={t("common.close")}
 							className="-mt-0.5 rounded-full! bg-inset"
@@ -645,7 +647,11 @@ export function Menu({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node))
+			if (
+				ref.current &&
+				!ref.current.contains(e.target as Node) &&
+				!onToast(e.target)
+			)
 				setOpen(false);
 		};
 		// 捕获阶段拦下 Escape：只关菜单，不再传给外层（对话框在 window 冒泡阶段监听 Escape，否则会被一起关掉）
@@ -920,7 +926,8 @@ export function Select<T extends string>({
 	useEffect(() => {
 		if (!open) return;
 		const onDown = (e: MouseEvent) => {
-			if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+			if (!wrapRef.current?.contains(e.target as Node) && !onToast(e.target))
+				setOpen(false);
 		};
 		document.addEventListener("mousedown", onDown);
 		return () => document.removeEventListener("mousedown", onDown);

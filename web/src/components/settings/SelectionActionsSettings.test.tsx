@@ -160,7 +160,7 @@ describe("SelectionActionsSettings", () => {
 
 		const first = () => rows()[0] as HTMLElement;
 		await rowMenu(first(), "删除");
-		expect((await answerConfirm(false)).title).toBe("删除这个动作？");
+		expect((await answerConfirm(false)).title).toBe("删除动作「乙」？");
 		expect(puts).toHaveLength(1);
 
 		await rowMenu(first(), "删除");

@@ -30,7 +30,7 @@ import {
 	describeError,
 	TextInput,
 } from "../ui/primitives";
-import { LoadError } from "../ui/QueryState";
+import { EmptyLine, LoadError } from "../ui/QueryState";
 import { useBotNames } from "./members";
 import { autoRoomName } from "./room-model";
 
@@ -110,7 +110,9 @@ export function BotPicker({
 					);
 				})}
 				{bots && list.length === 0 && (
-					<li className="px-2 py-2 text-faint text-sm">{t("rooms.noMatch")}</li>
+					<li className="px-2">
+						<EmptyLine>{t("rooms.noMatch")}</EmptyLine>
+					</li>
 				)}
 			</ul>
 			<p

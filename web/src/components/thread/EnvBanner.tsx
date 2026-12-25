@@ -61,7 +61,7 @@ import {
 	IconButton,
 	Spinner,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { InfoRow, InfoTag, InfoTags, useExpandedKey } from "./info-parts";
 import { useKeptOrbs } from "./kept-orbs";
 import { SessionFilesNote } from "./SessionFiles";
@@ -266,7 +266,6 @@ function BannerShell({
 			{onDismiss && (
 				<IconButton
 					icon="close"
-					size={14}
 					box="sm"
 					className="-mt-1 -mr-1.5"
 					label={t("common.dismiss")}
@@ -807,7 +806,7 @@ export function SetupLogDialog({
 					{log.data}
 				</pre>
 			) : (
-				<p className="text-faint text-sm">{t("env.logEmpty")}</p>
+				<EmptyLine>{t("env.logEmpty")}</EmptyLine>
 			)}
 		</Dialog>
 	);
@@ -823,8 +822,7 @@ function EnvRuns({
 }): ReactNode {
 	const { t } = useTranslation();
 	const present = runs.filter((r): r is SetupRun => Boolean(r));
-	if (present.length === 0)
-		return <p className="text-faint text-xs">{t("env.none")}</p>;
+	if (present.length === 0) return <EmptyLine>{t("env.none")}</EmptyLine>;
 	return (
 		<ul className="flex flex-col">
 			{present.map((run) => {

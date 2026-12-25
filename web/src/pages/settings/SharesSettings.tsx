@@ -14,6 +14,7 @@ import {
 	useRevokeShare,
 	useShareOverview,
 } from "../../api/share-queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { ShareProtection } from "../../components/share/ShareProtection";
 import { ShareModeBadge } from "../../components/share/share-url";
 import { CopyButton } from "../../components/ui/CopyButton";
@@ -231,11 +232,11 @@ export default function SharesSettings(): ReactNode {
 		return (
 			<Group title={t("share.settings.public")}>
 				<LoadError query={q} />
-				<p className="px-1.5 text-faint text-sm">
+				<EmptyPanel>
 					{t("share.settings.empty")}
 					{" · "}
 					{t("share.settings.emptyHint")}
-				</p>
+				</EmptyPanel>
 			</Group>
 		);
 	return (
@@ -243,9 +244,7 @@ export default function SharesSettings(): ReactNode {
 			<Group title={t("share.settings.threads")}>
 				<LoadError query={q} />
 				{shares.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noThreads")}
-					</p>
+					<EmptyPanel>{t("share.settings.noThreads")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{shares.map((s) => (
@@ -256,9 +255,7 @@ export default function SharesSettings(): ReactNode {
 			</Group>
 			<Group title={t("share.settings.files")}>
 				{files.length === 0 ? (
-					<p className="px-1.5 text-faint text-sm">
-						{t("share.settings.noFiles")}
-					</p>
+					<EmptyPanel>{t("share.settings.noFiles")}</EmptyPanel>
 				) : (
 					<GroupList>
 						{files.map((f) => (

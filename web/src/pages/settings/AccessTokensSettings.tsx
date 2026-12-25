@@ -20,6 +20,7 @@ import {
 	useMe,
 	useProjects,
 } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import {
 	type EnsureVerified,
 	useCeremony,
@@ -35,7 +36,7 @@ import {
 	Select,
 	TextInput,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -302,9 +303,7 @@ function CreateDialog({
 							{projects.isPending && <Skeleton variant="text" />}
 							<LoadError query={projects} />
 							{projects.isSuccess && list.length === 0 && (
-								<p className="text-faint text-sm">
-									{t("accessTokens.projects.none")}
-								</p>
+								<EmptyLine>{t("accessTokens.projects.none")}</EmptyLine>
 							)}
 							{list.map((p) => (
 								// biome-ignore lint/a11y/noLabelWithoutControl: 控件为 Checkbox 组件（内含原生 input）
@@ -359,7 +358,7 @@ function TokenRow({
 	const ids = token.projectIds ?? [];
 	return (
 		<GroupRow
-			icon="lock"
+			icon="idCard"
 			title={<span className="truncate">{token.name}</span>}
 			meta={
 				<>
@@ -493,16 +492,11 @@ function TokensGroup({
 				</GroupList>
 			)}
 			<ErrorText error={revoke.error} />
+			{tokens.isSuccess && list.length === 0 && (
+				<EmptyPanel>{t("accessTokens.empty")}</EmptyPanel>
+			)}
 			{tokens.isSuccess && (
-				<p className="px-1.5 text-faint text-sm">
-					{list.length === 0 && (
-						<span className="text-muted">
-							{t("accessTokens.empty")}
-							{" · "}
-						</span>
-					)}
-					{t("accessTokens.hint")}
-				</p>
+				<p className="px-1.5 text-faint text-sm">{t("accessTokens.hint")}</p>
 			)}
 			{creating && (
 				<CreateDialog
@@ -557,7 +551,7 @@ function AuditGroup(): ReactNode {
 				{audit.isPending && <Skeleton variant="block" />}
 				<LoadError query={audit} />
 				{audit.isSuccess && entries.length === 0 && (
-					<p className="text-faint text-xs">{t("accessTokens.audit.empty")}</p>
+					<EmptyLine>{t("accessTokens.audit.empty")}</EmptyLine>
 				)}
 				{entries.length > 0 && (
 					<div className="-mx-1 overflow-x-auto">

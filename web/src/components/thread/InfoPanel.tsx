@@ -88,6 +88,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge } from "../ui/OrbBadges";
 import { OrbEmblem } from "../ui/OrbEmblem";
 import { Button, ErrorText, IconButton, Spinner } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 import { CapabilitiesRow } from "./CapabilitiesSection";
 import { ConfigCopiesRow } from "./ConfigCopies";
 import { ContextBar, ContextLegend, useContextParts } from "./ContextBreakdown";
@@ -122,22 +123,6 @@ const NO_SAMPLES: readonly Schemas["OrbMetricSample"][] = [];
 
 type OrbService = Schemas["OrbService"];
 type SetupRun = NonNullable<Orb["lastSetup"]>;
-
-/** 块内的紧凑空态：图标 + 一行说明。 */
-function EmptyLine({
-	icon,
-	children,
-}: {
-	icon: IconName;
-	children: ReactNode;
-}) {
-	return (
-		<p className="flex items-center gap-2 text-faint text-xs">
-			<Icon name={icon} size={14} aria-hidden className="shrink-0" />
-			{children}
-		</p>
-	);
-}
 
 /** 分组收起状态（`uiStore.collapsedCards`，所有线程共用并存 localStorage）。 */
 function useCardFold(key: string) {
@@ -880,7 +865,7 @@ function OrbSection({ threadId }: { threadId: string }) {
 			return <WorkspaceSection threadId={threadId} workspace={workspace} />;
 		return (
 			<InfoBlock>
-				<EmptyLine icon="box">{t("panel.noOrb")}</EmptyLine>
+				<EmptyLine>{t("panel.noOrb")}</EmptyLine>
 			</InfoBlock>
 		);
 	}
@@ -938,7 +923,6 @@ function OrbSection({ threadId }: { threadId: string }) {
 						terminal && (
 							<IconButton
 								icon="terminal"
-								size={16}
 								box="sm"
 								className="-mt-1 -mr-1.5 self-start text-faint"
 								label={t("toolRender.terminal.viewInPanel")}
@@ -1542,7 +1526,6 @@ function ContextSection({ threadId }: { threadId: string }) {
 					)}
 					<IconButton
 						icon="info"
-						size={14}
 						box="sm"
 						className="text-faint"
 						label={t("report.get_context_report")}
@@ -1592,7 +1575,7 @@ function ContextSection({ threadId }: { threadId: string }) {
 				</>
 			) : (
 				<div className="mt-2">
-					<EmptyLine icon="database">{t("common.none")}</EmptyLine>
+					<EmptyLine>{t("common.none")}</EmptyLine>
 				</div>
 			)}
 		</InfoBlock>

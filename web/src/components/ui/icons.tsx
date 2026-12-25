@@ -113,6 +113,7 @@ import { HardDrives } from "@phosphor-icons/react/dist/csr/HardDrives";
 import { Heartbeat } from "@phosphor-icons/react/dist/csr/Heartbeat";
 import { Highlighter } from "@phosphor-icons/react/dist/csr/Highlighter";
 import { Hourglass } from "@phosphor-icons/react/dist/csr/Hourglass";
+import { IdentificationCard } from "@phosphor-icons/react/dist/csr/IdentificationCard";
 import { Image } from "@phosphor-icons/react/dist/csr/Image";
 import { Info } from "@phosphor-icons/react/dist/csr/Info";
 import { Key } from "@phosphor-icons/react/dist/csr/Key";
@@ -264,6 +265,8 @@ const ICONS = {
 	bug: Bug,
 	folder: Folder,
 	key: Key,
+	/** 访问令牌；密钥用 `key` */
+	idCard: IdentificationCard,
 	device: Devices,
 	file: File,
 	info: Info,
@@ -294,6 +297,7 @@ const ICONS = {
 	tag: Tag,
 	readme: BookOpenText,
 	globe: Globe,
+	/** 助手记忆（长期记忆）、思考强度；内存容量用 `memory` */
 	brain: Brain,
 	robot: Robot,
 	github: GithubLogo,
@@ -329,6 +333,7 @@ const ICONS = {
 	/** 引用回复（选中 agent 输出的一段再回复） */
 	quote: Quotes,
 	bell: Bell,
+	/** 内存（RAM）容量；助手记忆用 `brain` */
 	memory: Memory,
 	hardDrives: HardDrives,
 	fire: Fire,
@@ -375,7 +380,7 @@ const ICONS = {
 	/** orb 内可用 Docker（嵌套 Docker 类型，M11a） */
 	docker: ShippingContainer,
 	/** 项目快照（M11a） */
-	snapshot: Stack,
+	snapshot: Camera,
 	/** 预热 orb（M11a 预热池） */
 	warm: ThermometerHot,
 	/** 步进器「减少」（增加用 `plus`） */
@@ -394,7 +399,7 @@ const ICONS = {
 	presentation: Presentation,
 	table: Table,
 	browsers: Browsers,
-	/** artifact 版本历史 */
+	/** 版本历史；恢复某个旧版用 `rotateCcw` */
 	history: ClockCounterClockwise,
 	/** 导出 artifact */
 	export: Export,
@@ -455,9 +460,11 @@ const ICONS = {
 	lightbulb: Lightbulb,
 	/** 顾问阻断级建议（对齐 Core 的 octagon-alert） */
 	octagonAlert: WarningOctagon,
+	/** 撤销；恢复删掉的东西 */
 	undo: ArrowArcLeft,
-	/** 图片灯箱：逆时针旋转、顺时针旋转、水平翻转、透明棋盘格底纹 */
+	/** 恢复旧版、恢复默认、重置；图片灯箱里是逆时针旋转 */
 	rotateCcw: ArrowCounterClockwise,
+	/** 图片灯箱：顺时针旋转、水平翻转、透明棋盘格底纹 */
 	rotateCw: ArrowClockwise,
 	flipH: FlipHorizontal,
 	checkerboard: Checkerboard,

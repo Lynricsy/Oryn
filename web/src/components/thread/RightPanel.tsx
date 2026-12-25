@@ -769,7 +769,6 @@ export const RightPanel = memo(function RightPanel({
 				{canMax && shown !== "info" && shown !== "artifacts" && (
 					<IconButton
 						icon={max ? "minimize" : "maximize"}
-						size={14}
 						label={max ? t("rightPanel.restore") : t("rightPanel.maximize")}
 						active={max}
 						onClick={() => uiStore.getState().togglePanelMax()}
@@ -778,7 +777,6 @@ export const RightPanel = memo(function RightPanel({
 				{onClose && !peer && !chromeRight && (
 					<IconButton
 						icon="close"
-						size={14}
 						label={t("common.close")}
 						onClick={onClose}
 					/>

@@ -228,7 +228,7 @@ describe("设置 → Bots → 导入", () => {
 		expect(shown()).toEqual(["daily-briefing", "weekly-report"]);
 		fireEvent.change(search, { target: { value: "没有这种" } });
 		expect(shown()).toEqual([]);
-		expect(screen.getByText("没有和「没有这种」匹配的模板。")).toBeVisible();
+		expect(screen.getByText("没有匹配「没有这种」的模板")).toBeVisible();
 	});
 
 	it("模板预览（M49）展示上手说明，写明触发只是建议；只建了一个 Bot 时主按钮是「去和它说话」", async () => {

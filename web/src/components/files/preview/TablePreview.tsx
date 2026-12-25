@@ -36,6 +36,7 @@ import { useCoarsePointer } from "../../../lib/viewport";
 import { insertIntoComposer } from "../../../state/composer-drafts";
 import {
 	Button,
+	EmptyState,
 	type MenuItem,
 	Select,
 	TextInput,
@@ -381,9 +382,10 @@ export default function TablePreview({
 			</div>
 			<div className="min-h-0 flex-1">
 				{order.length === 0 && filtering ? (
-					<p className="p-3 text-faint text-sm">
-						{t("files.preview.table.noMatches")}
-					</p>
+					<EmptyState
+						icon="search"
+						title={t("files.preview.table.noMatches")}
+					/>
 				) : (
 					<DataGrid
 						rows={view}

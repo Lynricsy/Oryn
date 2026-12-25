@@ -17,7 +17,7 @@ import { formatDateTime, formatRelative } from "../../lib/format";
 import { showToast } from "../../state/toasts";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, ErrorText } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 interface NotesDraft {
 	/** 调用方手里没保存的草稿；null = 没有 */
@@ -102,7 +102,7 @@ function NotesHistoryDialog({
 					</Button>
 					<Button
 						variant="primary"
-						icon="undo"
+						icon="rotateCcw"
 						busy={restore.isPending}
 						disabled={!chosen}
 						onClick={() => chosen && void run(chosen.id)}
@@ -120,9 +120,7 @@ function NotesHistoryDialog({
 				{q.isPending ? (
 					<Skeleton variant="rows" />
 				) : !q.data ? null : items.length === 0 ? (
-					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
-						{t("proactive.notesHistory.empty")}
-					</p>
+					<EmptyLine>{t("proactive.notesHistory.empty")}</EmptyLine>
 				) : (
 					<>
 						<ul className="m-0 flex list-none flex-col gap-0.5 p-0">

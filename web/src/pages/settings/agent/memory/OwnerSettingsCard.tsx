@@ -22,6 +22,7 @@ import {
 	TextInput,
 	Toggle,
 } from "../../../../components/ui/primitives";
+import { EmptyLine } from "../../../../components/ui/QueryState";
 import {
 	FormField,
 	Group,
@@ -71,7 +72,7 @@ export function OwnerSettingsCard({
 		<>
 			<GroupList>
 				<GroupRow
-					icon="memory"
+					icon="brain"
 					title={t("memoryPage.owner.settings.enabled")}
 					meta={t("memoryPage.owner.settings.enabledHint")}
 					trailing={
@@ -173,9 +174,7 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 			)}
 			<div className="flex flex-wrap items-center gap-2">
 				{names.length === 0 ? (
-					<p className="text-xs text-muted">
-						{t("memoryPage.owner.settings.noNames")}
-					</p>
+					<EmptyLine>{t("memoryPage.owner.settings.noNames")}</EmptyLine>
 				) : (
 					<ul
 						className="flex min-w-0 flex-1 flex-wrap gap-1.5"
@@ -190,7 +189,6 @@ function NamesForm({ settings }: { settings: OwnerMemorySettings }): ReactNode {
 								<IconButton
 									icon="close"
 									box="xs"
-									size={12}
 									label={t("memoryPage.owner.settings.removeName", {
 										name: n,
 									})}

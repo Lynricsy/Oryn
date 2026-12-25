@@ -114,7 +114,6 @@ function JournalList({ botId }: { botId: string }): ReactNode {
 											<IconButton
 												icon="trash"
 												box="sm"
-												size={14}
 												label={t("proactive.journal.deleteNamed", {
 													date: e.date,
 												})}

@@ -968,7 +968,9 @@ function DesktopView({
 						onClick={async () => {
 							if (
 								await confirmAction({
-									title: t("deskPanel.banner.writeBackConfirm"),
+									title: t("deskPanel.banner.writeBackConfirm", {
+										name: profile.name,
+									}),
 									body: t("deskPanel.banner.writeBackConfirmBody"),
 									action: t("deskPanel.banner.writeBackAction"),
 								})
@@ -1067,7 +1069,6 @@ function DesktopView({
 			data-testid="desktop-keyboard"
 			icon="keyboard"
 			box={immersive ? "md" : "sm"}
-			size={immersive ? 17 : 15}
 			label={kbOpen ? t("deskPanel.kb.hide") : t("deskPanel.kb.show")}
 			active={kbOpen}
 			disabled={!control}
@@ -1229,7 +1230,6 @@ function DesktopView({
 					<IconButton
 						data-testid="desktop-back"
 						icon="back"
-						size={17}
 						label={t("deskPanel.back")}
 						onClick={onBack}
 					/>
@@ -1254,7 +1254,6 @@ function DesktopView({
 						<IconButton
 							data-testid="desktop-apps"
 							icon="appWindow"
-							size={17}
 							label={t("deskPanel.apps")}
 							active={appsOpen}
 							onClick={() => setAppsOpen((v) => !v)}
@@ -1287,7 +1286,6 @@ function DesktopView({
 					<IconButton
 						data-testid="desktop-more"
 						icon="more"
-						size={17}
 						label={t("deskPanel.more")}
 						aria-haspopup="dialog"
 						onClick={() => setSheet("more")}
@@ -1410,7 +1408,6 @@ function DesktopView({
 					data-testid="desktop-control"
 					icon={control ? "cursor" : "eye"}
 					box="sm"
-					size={15}
 					label={control ? t("deskPanel.toWatch") : t("deskPanel.toControl")}
 					active={!control}
 					disabled={ctl.locked}
@@ -1428,7 +1425,6 @@ function DesktopView({
 						<IconButton
 							icon="more"
 							box="sm"
-							size={15}
 							label={t("deskPanel.more")}
 							{...p}
 						/>
@@ -1438,7 +1434,6 @@ function DesktopView({
 					data-testid="desktop-fullscreen"
 					icon={fs ? "minimize" : "maximize"}
 					box="sm"
-					size={15}
 					label={fs ? t("deskPanel.exitFullscreen") : t("deskPanel.fullscreen")}
 					active={fs}
 					onClick={() => void toggleFullscreen()}

@@ -283,11 +283,15 @@ function ExclusionRow({
 	const { t } = useTranslation();
 	const del = useDeleteOwnerMemoryExclusion();
 	const kind = e.forgotten ? "forgotten" : e.kind;
+	const name =
+		e.kind === "thread" && e.name
+			? parseTitleCard(e.name).text || t("thread.untitled")
+			: (e.name ?? e.targetId);
 	const remove = async (): Promise<void> => {
 		const ok =
 			!e.forgotten ||
 			(await confirmAction({
-				title: t("memoryPage.owner.exclusions.restoreTitle"),
+				title: t("memoryPage.owner.exclusions.restoreTitle", { name }),
 				body: t("memoryPage.owner.exclusions.restoreBody"),
 				action: t("memoryPage.owner.exclusions.remove"),
 			}));
@@ -298,10 +302,6 @@ function ExclusionRow({
 				forgotten: e.forgotten,
 			});
 	};
-	const name =
-		e.kind === "thread" && e.name
-			? parseTitleCard(e.name).text || t("thread.untitled")
-			: (e.name ?? e.targetId);
 	return (
 		<GroupRow
 			title={

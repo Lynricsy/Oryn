@@ -60,7 +60,7 @@ export function ScheduleWebhookSection({
 	const rotate = async () => {
 		if (
 			await confirmAction({
-				title: t("schedule.webhook.rotateConfirm"),
+				title: t("schedule.webhook.rotateConfirm", { name: schedule.name }),
 				body: t("schedule.webhook.rotateConfirmBody"),
 				action: t("schedule.webhook.rotate"),
 				danger: true,
@@ -76,7 +76,9 @@ export function ScheduleWebhookSection({
 	const removeSecret = async () => {
 		if (
 			await confirmAction({
-				title: t("schedule.webhook.removeSecretConfirm"),
+				title: t("schedule.webhook.removeSecretConfirm", {
+					name: schedule.name,
+				}),
 				body: t("schedule.webhook.removeSecretConfirmBody"),
 				action: t("schedule.webhook.removeSecretAction"),
 				danger: true,
@@ -87,7 +89,7 @@ export function ScheduleWebhookSection({
 	const disable = async () => {
 		if (
 			!(await confirmAction({
-				title: t("schedule.webhook.disableConfirm"),
+				title: t("schedule.webhook.disableConfirm", { name: schedule.name }),
 				body: t("schedule.webhook.disableConfirmBody"),
 				action: t("schedule.webhook.disable"),
 				danger: true,

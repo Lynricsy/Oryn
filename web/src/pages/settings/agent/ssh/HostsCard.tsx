@@ -18,6 +18,7 @@ import {
 	useUpdateSshHost,
 } from "../../../../api/ssh-queries";
 import { FileBrowser } from "../../../../components/files/FileBrowser";
+import { EmptyPanel } from "../../../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../../../components/settings/UnreadableNote";
 import { Badge } from "../../../../components/ui/data";
 import { Icon } from "../../../../components/ui/icons";
@@ -334,9 +335,7 @@ export function HostsCard({
 				{hosts.isPending && <Skeleton count={2} />}
 				<LoadError query={hosts} />
 				{hosts.isSuccess && mine.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">
-						{t("sshPage.hosts.empty")}
-					</p>
+					<EmptyPanel>{t("sshPage.hosts.empty")}</EmptyPanel>
 				)}
 				{shown.length > 0 && (
 					<GroupList>

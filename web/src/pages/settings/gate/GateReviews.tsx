@@ -13,7 +13,10 @@ import {
 	useGateReviews,
 } from "../../../api/gate-queries";
 import { CodeBlock } from "../../../components/markdown/Markdown";
-import { GroupNote } from "../../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../../components/ui/data";
 import { Icon } from "../../../components/ui/icons";
 import { Button, Select } from "../../../components/ui/primitives";
@@ -90,13 +93,13 @@ export function GateReviews(): ReactNode {
 			{reviews.isPending ? (
 				<Skeleton />
 			) : !reviews.data ? null : items.length === 0 ? (
-				<div className="glass-static rounded-lg px-4 py-3.5 text-xs/normal text-muted">
+				<EmptyPanel>
 					{t(
 						outcome === "all"
 							? "gateSettings.reviews.empty"
 							: "gateSettings.reviews.emptyFiltered",
 					)}
-				</div>
+				</EmptyPanel>
 			) : (
 				<ul
 					data-testid="gate-reviews"

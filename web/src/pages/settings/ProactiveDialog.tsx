@@ -32,7 +32,7 @@ import {
 	ErrorText,
 	TextArea,
 } from "../../components/ui/primitives";
-import { LoadError, Skeleton } from "../../components/ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../../components/ui/QueryState";
 import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { withEdit } from "../../lib/patch";
@@ -364,7 +364,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 					{chosen && (
 						<Button
 							variant="primary"
-							icon="undo"
+							icon="rotateCcw"
 							busy={patch.isPending}
 							onClick={() =>
 								patch.mutate(
@@ -390,9 +390,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }): ReactNode {
 				{q.isPending ? (
 					<Skeleton variant="rows" count={4} />
 				) : q.isLoadingError ? null : items.length === 0 ? (
-					<p className="m-0 rounded-md bg-inset px-3 py-2.5 text-faint text-sm">
-						{t("settings.proactive.historyEmpty")}
-					</p>
+					<EmptyLine>{t("settings.proactive.historyEmpty")}</EmptyLine>
 				) : (
 					<>
 						<ul className="m-0 flex list-none flex-col gap-0.5 p-0">

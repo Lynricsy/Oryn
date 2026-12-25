@@ -50,7 +50,6 @@ function ToastRow({ toast }: { toast: Toast }): ReactNode {
 			<IconButton
 				icon="close"
 				box="xs"
-				size={13}
 				label={t("common.close")}
 				onClick={() => dismissToast(toast.id)}
 			/>

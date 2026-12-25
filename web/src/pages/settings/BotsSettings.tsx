@@ -58,6 +58,7 @@ import { OrbBead } from "../../components/ui/OrbBead";
 import {
 	Button,
 	Dialog,
+	describeError,
 	ErrorText,
 	IconButton,
 	Radio,
@@ -105,22 +106,27 @@ import { BotIdentityCard, PERSONA_LIMIT } from "./IdentitySettings";
 export const LINK_BUTTON =
 	"inline-flex h-7 select-none items-center justify-center gap-1 whitespace-nowrap rounded-[10px] px-2.5 font-medium text-muted text-xs transition-colors duration-150 hover:bg-hover hover:text-fg";
 
-/** 归档 / 取消归档：归档前确认并说明后果。返回是否已提交。 */
+/** 归档 / 取消归档：随时能恢复，直接做；归档后给一个撤销。失败显示在各页的错误行。 */
 function useArchiveToggle() {
 	const { t } = useTranslation();
 	const set = useSetBotArchived();
 	const toggle = async (bot: Bot, name: string): Promise<void> => {
 		const archived = !bot.archivedAt;
-		if (
-			archived &&
-			!(await confirmAction({
-				title: t("bots.archiveConfirm", { name }),
-				body: t("bots.archiveConfirmBody"),
-				action: t("bots.archive"),
-			}))
-		)
-			return;
-		set.mutate({ id: bot.id, archived });
+		await set.mutateAsync({ id: bot.id, archived });
+		if (!archived) return;
+		showToast({
+			text: t("bots.archivedToast", { name }),
+			action: {
+				label: t("bots.undo"),
+				// 点撤销时可能已经离开这一页，失败要自己说
+				run: () =>
+					void set
+						.mutateAsync({ id: bot.id, archived: false })
+						.catch((e: unknown) =>
+							showToast({ tone: "err", text: describeError(e, t) }),
+						),
+			},
+		});
 	};
 	return { toggle, pending: set.isPending, error: set.error };
 }
@@ -174,7 +180,6 @@ function BotRow({
 							<IconButton
 								icon="archive"
 								box="sm"
-								size={14}
 								label={t("bots.archiveNamed", { name })}
 								pending={busy}
 								onClick={() => onToggleArchive(bot, name)}
@@ -573,6 +578,7 @@ const COMPUTER_CHOICES: readonly ComputerBindingChoice[] = [
  */
 function BotComputerCard({ botId }: { botId: string }): ReactNode {
 	const { t } = useTranslation();
+	const name = useBotName(botId);
 	const computer = useBotComputer(botId);
 	const put = usePutBotComputerBinding(botId);
 	const orbs = useLiveOrbs();
@@ -587,7 +593,7 @@ function BotComputerCard({ botId }: { botId: string }): ReactNode {
 		if (
 			c === "own" &&
 			!(await confirmAction({
-				title: t("botComputer.ownConfirm"),
+				title: t("botComputer.ownConfirm", { name }),
 				body: t("botComputer.ownConfirmBody"),
 				action: t("botComputer.ownConfirmAction"),
 			}))

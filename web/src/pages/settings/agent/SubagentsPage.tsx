@@ -461,7 +461,6 @@ export default function SubagentsPage(): ReactNode {
 									<IconButton
 										icon="edit"
 										box="sm"
-										size={14}
 										label={t("agentPages.edit", { name })}
 										disabled={a === null}
 										onClick={() => a && setEditing(a)}
@@ -469,7 +468,6 @@ export default function SubagentsPage(): ReactNode {
 									<IconButton
 										icon="trash"
 										box="sm"
-										size={14}
 										label={t("agentPages.delete", { name })}
 										disabled={a === null}
 										onClick={() => a && setDeleting(a)}

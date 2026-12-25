@@ -1434,6 +1434,8 @@ export function HomePage(): ReactNode {
 										className={`relative block w-full resize-none bg-transparent px-5 pt-4 pb-1.5 text-[14px] leading-5 outline-none placeholder:text-faint focus-visible:outline-none ${MIRRORED_INPUT}`}
 										onChange={(e) => {
 											const next = e.target.value;
+											// 红字说的是改之前的内容，改了就不再成立
+											setError(null);
 											// 编辑让某附件的最后一个占位消失时一并移除附件
 											tok.onEdit(
 												next,
@@ -1731,6 +1733,11 @@ export function HomePage(): ReactNode {
 							</div>
 						</div>
 					</div>
+					{boxPick && (
+						<p className="mt-2 text-center text-muted text-sm">
+							{t("newThread.boxLive")}
+						</p>
+					)}
 					{error && (
 						<p
 							role="alert"

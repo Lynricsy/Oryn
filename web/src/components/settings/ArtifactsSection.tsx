@@ -18,6 +18,7 @@ import { Badge } from "../ui/data";
 import { ErrorText, IconButton, Menu } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { Group, GroupList, GroupRow } from "../ui/workbench";
+import { EmptyPanel } from "./agent-config-ui";
 
 /** `project`：项目名；artifact 不属于任何项目时为 `null`，项目名还没取到时为 `undefined`（不显示）。 */
 function ConsentRow({
@@ -122,11 +123,16 @@ export function ArtifactsSection(): ReactNode {
 					))}
 				</GroupList>
 			)}
-			{q.data && (
+			{q.data?.length === 0 && (
+				<EmptyPanel>
+					{t("artifacts.settings.empty")}
+					{" · "}
+					{t("artifacts.settings.emptyHint")}
+				</EmptyPanel>
+			)}
+			{q.data && q.data.length > 0 && (
 				<p className="px-1.5 text-faint text-sm">
-					{q.data.length === 0
-						? `${t("artifacts.settings.empty")} · ${t("artifacts.settings.emptyHint")}`
-						: t("artifacts.settings.hint")}
+					{t("artifacts.settings.hint")}
 				</p>
 			)}
 		</Group>

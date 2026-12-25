@@ -38,7 +38,7 @@ export function OwnerMemorySection(): ReactNode {
 				) : (
 					<GroupList>
 						<GroupRow
-							icon="memory"
+							icon="brain"
 							title={t("memoryPage.owner.unavailableTitle")}
 							meta={t("memoryPage.owner.unavailable")}
 						/>

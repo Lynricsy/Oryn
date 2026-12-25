@@ -39,7 +39,7 @@ import {
 	Spinner,
 	TextInput,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import {
 	BtwTopicDetail,
 	copyableAnswer,
@@ -524,7 +524,9 @@ function TopicList({
 				// 没有话题时只剩新话题输入（历史还在读时 newActive 为假，不先写空态）
 				newActive &&
 				loaded && (
-					<p className="px-5 py-3 text-faint text-xs">{t("btw.empty")}</p>
+					<div className="px-5">
+						<EmptyLine>{t("btw.empty")}</EmptyLine>
+					</div>
 				)
 			) : (
 				<div

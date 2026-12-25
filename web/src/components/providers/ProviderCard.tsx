@@ -24,11 +24,11 @@ import {
 	withUnlimitedCount,
 } from "../../lib/format";
 import { useIndex } from "../../state/stores";
-import { confirmDeleteKept } from "../thread/kept-orbs";
 import { Badge, StatusDot, type Tone } from "../ui/data";
 import { Icon, type IconName } from "../ui/icons";
 import { DockerBadge, PoolBadge, typeHasDocker } from "../ui/OrbBadges";
 import { ErrorText, IconButton } from "../ui/primitives";
+import { EmptyLine } from "../ui/QueryState";
 
 type OrbFilter = "all" | "running" | "frozen" | "stopped" | "failed";
 
@@ -518,7 +518,6 @@ function OrbRow({
 				<IconButton
 					icon="chart"
 					box="xs"
-					size={13}
 					label={t("providers.overview.orbs.inspect")}
 					onClick={() =>
 						onInspect(orb.id, `${primaryTitle} · ${shortId(orb.id)}`)
@@ -531,7 +530,7 @@ function OrbRow({
 						aria-label={t("providers.overview.orbs.openThread")}
 						className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
 					>
-						<Icon name="arrowUpRight" size={13} />
+						<Icon name="arrowUpRight" size={14} />
 					</Link>
 				)}
 				{isBox && (
@@ -541,14 +540,13 @@ function OrbRow({
 						aria-label={t("providers.overview.orbs.openBox")}
 						className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg"
 					>
-						<Icon name="hardDrives" size={13} />
+						<Icon name="hardDrives" size={14} />
 					</Link>
 				)}
 				{!isBox && !isDeleting && isRunning && canFreeze && (
 					<IconButton
 						icon="pause"
 						box="xs"
-						size={13}
 						pending={busy}
 						label={t("providers.overview.orbs.freeze")}
 						onClick={() => onAction(orb, "freeze")}
@@ -558,7 +556,6 @@ function OrbRow({
 					<IconButton
 						icon="stop"
 						box="xs"
-						size={13}
 						pending={busy}
 						label={t("providers.overview.orbs.stop")}
 						onClick={() => onAction(orb, "stop")}
@@ -568,7 +565,6 @@ function OrbRow({
 					<IconButton
 						icon="play"
 						box="xs"
-						size={13}
 						pending={busy}
 						label={t("providers.overview.orbs.resume")}
 						onClick={() => onAction(orb, "resume")}
@@ -578,7 +574,6 @@ function OrbRow({
 					<IconButton
 						icon="trash"
 						box="xs"
-						size={13}
 						pending={busy}
 						label={t("providers.overview.orbs.delete")}
 						onClick={() => onAction(orb, "delete")}
@@ -868,16 +863,20 @@ export function ProviderCard({
 				setActionError(e);
 				return;
 			}
-			const ok = full.kept
-				? await confirmDeleteKept(full, t)
-				: await confirmAction({
-						title: t("providers.overview.orbs.deleteConfirm", {
-							id: shortId(orb.id),
-						}),
-						body: full.missing ? t("keptOrb.deleteBodyMissing") : undefined,
-						action: t("common.delete"),
-						danger: true,
-					});
+			const ok = await confirmAction({
+				title: t("providers.overview.orbs.deleteConfirm", {
+					id: shortId(orb.id),
+				}),
+				body: t(
+					full.missing
+						? "keptOrb.deleteBodyMissing"
+						: full.kept
+							? "keptOrb.deleteBody"
+							: "providers.overview.orbs.deleteConfirmBody",
+				),
+				action: t("common.delete"),
+				danger: true,
+			});
 			if (!ok) return;
 		}
 		setBusyOrbId(orb.id);
@@ -1240,13 +1239,15 @@ export function ProviderCard({
 					<div className="border-border/60 border-t px-2 py-1.5">
 						<ErrorText error={actionError} />
 						{orbs.total === 0 ? (
-							<p className="px-2 py-3 text-faint text-xs">
-								{t("providers.overview.orbs.empty")}
-							</p>
+							<div className="px-2">
+								<EmptyLine>{t("providers.overview.orbs.empty")}</EmptyLine>
+							</div>
 						) : filteredOrbs.length === 0 ? (
-							<p className="px-2 py-3 text-faint text-xs">
-								{t("providers.overview.orbs.emptyFilter")}
-							</p>
+							<div className="px-2">
+								<EmptyLine>
+									{t("providers.overview.orbs.emptyFilter")}
+								</EmptyLine>
+							</div>
 						) : (
 							<ul className="flex flex-col divide-y divide-border/50">
 								{filteredOrbs.map((orb) => (

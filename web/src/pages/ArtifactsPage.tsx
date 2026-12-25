@@ -1018,7 +1018,7 @@ function TrashScreen(): ReactNode {
 					<Button
 						size="sm"
 						variant="ghost"
-						icon="restart"
+						icon="undo"
 						tabIndex={-1}
 						data-testid="trash-restore"
 						busy={undelete.isPending && undelete.variables === a.id}

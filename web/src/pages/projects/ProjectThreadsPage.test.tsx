@@ -96,7 +96,7 @@ describe("项目线程子页", () => {
 		expect(where().textContent).toBe(
 			`/projects/${ORYN.id}/threads?status=archived&q=bug`,
 		);
-		expect(screen.getByText("没有符合条件的线程。")).toBeTruthy();
+		expect(screen.getByText("没有匹配的线程")).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
 		expect(where().textContent).toBe(`/projects/${ORYN.id}/threads`);

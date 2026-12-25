@@ -20,7 +20,10 @@ import {
 	usePutBotRecap,
 	useRunBotRecap,
 } from "../../api/recap-queries";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import type { IconName } from "../../components/ui/icons";
 import {
@@ -477,9 +480,7 @@ function RecentRuns({
 				{t("proactive.recap.runs")}
 			</h4>
 			{recap.runs.length === 0 ? (
-				<p className="m-0 px-1.5 text-faint text-xs">
-					{t("proactive.recap.runsEmpty")}
-				</p>
+				<EmptyPanel>{t("proactive.recap.runsEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{recap.runs.map((run) => {

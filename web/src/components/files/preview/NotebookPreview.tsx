@@ -14,7 +14,7 @@ import { insertIntoComposer } from "../../../state/composer-drafts";
 import { CodeBlock, Markdown } from "../../markdown/Markdown";
 import { ImageViewer } from "../../ui/ImageViewer";
 import { Icon } from "../../ui/icons";
-import { Button } from "../../ui/primitives";
+import { Button, EmptyState } from "../../ui/primitives";
 import { InertFrame } from "./InertFrame";
 import {
 	ANSI,
@@ -252,9 +252,7 @@ export default function NotebookPreview({
 					</p>
 				)}
 				{nb.cells.length === 0 && (
-					<p className="text-faint text-sm">
-						{t("files.preview.notebook.empty")}
-					</p>
+					<EmptyState icon="code" title={t("files.preview.notebook.empty")} />
 				)}
 				<div className="flex flex-col gap-2">
 					{nb.cells.map((cell, i) => {

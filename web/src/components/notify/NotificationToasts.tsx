@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useIntentNavigation } from "../../lib/intent";
 import { leaveThen } from "../../lib/leave-page";
+import { useBreakpoint } from "../../lib/viewport";
 import {
 	type AppNotification,
 	notificationsStore,
@@ -31,7 +32,7 @@ function Toast({ n }: { n: AppNotification }) {
 		<div
 			ref={ref}
 			role="status"
-			className="glass pop-in dc-tr pointer-events-auto flex items-start gap-1 rounded-lg py-1.5 pr-1.5 pl-1 [--dc-gap:100vmax] [--dc-r:var(--r-lg)] first:[--dc-gap:0.75rem]"
+			className="glass pop-in dc-tr pointer-events-auto flex items-start gap-1 rounded-lg py-1.5 pr-1.5 pl-1 [--dc-gap:100vmax] [--dc-r:var(--r-lg)] first:[--dc-gap:var(--toast-gap)]"
 		>
 			<button
 				type="button"
@@ -60,7 +61,6 @@ function Toast({ n }: { n: AppNotification }) {
 			<IconButton
 				icon="close"
 				box="xs"
-				size={13}
 				label={t("common.close")}
 				onClick={() => store.dismissToast(n.id)}
 			/>
@@ -71,12 +71,14 @@ function Toast({ n }: { n: AppNotification }) {
 export function NotificationToasts(): ReactNode {
 	const { t } = useTranslation();
 	const toasts = useNotifications((s) => s.toasts);
+	// 手机上放到页头（48px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
+	const compact = useBreakpoint() === "compact";
 	return (
 		<ToastLayer id="toast-layer-notify">
 			{toasts.length > 0 && (
 				<section
 					aria-label={t("notify.toastRegion")}
-					className="pointer-events-none fixed top-3 right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe"
+					className={`pointer-events-none fixed ${compact ? "top-14 [--toast-gap:100vmax]" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
 				>
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />

@@ -25,7 +25,7 @@ import {
 	Field,
 	TextArea,
 } from "../ui/primitives";
-import { LoadError, Skeleton } from "../ui/QueryState";
+import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 
 export function McpResearchToolsDialog({
 	server,
@@ -141,9 +141,7 @@ export function McpResearchToolsDialog({
 						</Field>
 					</>
 				) : listed.length === 0 && unlisted.length === 0 ? (
-					<p className="text-faint text-sm">
-						{t("settings.research.mcpTools.empty")}
-					</p>
+					<EmptyLine>{t("settings.research.mcpTools.empty")}</EmptyLine>
 				) : (
 					<ul className="flex flex-col gap-1">
 						{[

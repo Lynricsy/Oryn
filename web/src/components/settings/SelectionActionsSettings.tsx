@@ -27,6 +27,7 @@ import {
 } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
 import { FormField, Group, GroupList, GroupRow, Reveal } from "../ui/workbench";
+import { EmptyPanel } from "./agent-config-ui";
 
 const MAX_ACTIONS = 12;
 const ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -93,7 +94,8 @@ export default function SelectionActionsSettings(): ReactNode {
 	const remove = async (action: SelectionAction) => {
 		if (
 			!(await confirmAction({
-				title: t("selectionActions.deleteConfirm"),
+				title: t("selectionActions.deleteConfirm", { name: action.name }),
+				body: t("selectionActions.deleteConfirmBody"),
 				action: t("common.delete"),
 				danger: true,
 			}))
@@ -138,9 +140,7 @@ export default function SelectionActionsSettings(): ReactNode {
 			{q.isPending ? (
 				<Skeleton />
 			) : !q.data ? null : actions.length === 0 ? (
-				<p className="px-1.5 text-faint text-sm">
-					{t("selectionActions.empty")}
-				</p>
+				<EmptyPanel>{t("selectionActions.empty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{actions.map((a, i) => (

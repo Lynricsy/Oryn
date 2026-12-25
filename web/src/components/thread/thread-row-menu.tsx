@@ -190,7 +190,7 @@ export function threadRowGroups(
 				},
 				{
 					key: "color",
-					icon: "target",
+					icon: "palette",
 					label: t("thread.color"),
 					children: [...THREAD_COLORS, "none" as const].map((c) => ({
 						key: c,
@@ -229,7 +229,10 @@ export function threadRowGroups(
 					onSelect: async () => {
 						if (
 							!(await confirmAction({
-								title: t("thread.deleteConfirm"),
+								title: t("thread.deleteConfirm", {
+									title:
+										parseTitleCard(thread.title).text || t("thread.untitled"),
+								}),
 								body: t(
 									threadOrbNow(id)?.missing
 										? "thread.deleteConfirmBodyMissing"
@@ -331,7 +334,11 @@ export function assistantRowGroups(
 					onSelect: async () => {
 						if (
 							!(await confirmAction({
-								title: t("assistantPane.deleteConfirm"),
+								title: t("assistantPane.deleteConfirm", {
+									title:
+										parseTitleCard(thread.title).text ||
+										t("assistant.untitled"),
+								}),
 								body: t("assistantPane.deleteConfirmBody"),
 								action: t("common.delete"),
 								danger: true,

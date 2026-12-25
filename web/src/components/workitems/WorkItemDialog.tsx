@@ -49,7 +49,7 @@ import {
 	TextArea,
 	TextInput,
 } from "../ui/primitives";
-import { QueryState, Skeleton } from "../ui/QueryState";
+import { EmptyLine, QueryState, Skeleton } from "../ui/QueryState";
 import { TITLE_LIMIT } from "./WorkItemCreateDialog";
 import { prNumber, prSummary, STATUS_TONE, staleDays } from "./work-item-view";
 
@@ -712,9 +712,7 @@ function ItemBody({
 								{item.doneMeans}
 							</p>
 						) : (
-							<p className="m-0 text-faint text-sm">
-								{t("workItems.noDoneMeans")}
-							</p>
+							<EmptyLine>{t("workItems.noDoneMeans")}</EmptyLine>
 						)}
 					</Section>
 					{item.description.trim() && (
@@ -850,7 +848,7 @@ function ItemBody({
 			</Section>
 			<Section title={t("workItems.links")}>
 				{ownLinks.length === 0 ? (
-					<p className="m-0 text-faint text-sm">{t("workItems.noLinks")}</p>
+					<EmptyLine>{t("workItems.noLinks")}</EmptyLine>
 				) : (
 					<ul
 						data-testid="work-item-links"

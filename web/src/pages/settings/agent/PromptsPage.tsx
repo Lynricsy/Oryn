@@ -116,14 +116,12 @@ export default function PromptsPage() {
 												<IconButton
 													icon="edit"
 													box="sm"
-													size={14}
 													label={t("agentPages.edit", { name: path })}
 													onClick={() => setEditing(path)}
 												/>
 												<IconButton
 													icon="trash"
 													box="sm"
-													size={14}
 													label={t("agentPages.delete", { name: path })}
 													onClick={() => setDeleting(path)}
 												/>

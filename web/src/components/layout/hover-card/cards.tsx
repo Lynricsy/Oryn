@@ -56,6 +56,7 @@ import { Floating } from "../../ui/Floating";
 import { Icon, type IconName } from "../../ui/icons";
 import { ModelLogo } from "../../ui/ModelLogo";
 import { ThreadStateIcon, threadStateLabel } from "../../ui/primitives";
+import { EmptyLine } from "../../ui/QueryState";
 import { type HoverTarget, hoverTargetOf } from "./target";
 
 type Project = Schemas["Project"];
@@ -286,7 +287,7 @@ function ThreadDigest({
 	const { t } = useTranslation();
 	const now = useSharedClock(60_000);
 	if (threads.length === 0)
-		return <p className="m-0 text-faint text-xs">{t("hoverCard.noThreads")}</p>;
+		return <EmptyLine>{t("hoverCard.noThreads")}</EmptyLine>;
 	const counts = STATE_FILL.map(([state, fill]) => ({
 		state,
 		fill,
@@ -819,7 +820,7 @@ function SpaceCard({ id, ...surface }: CardProps): ReactNode {
 			{space.goal ? (
 				<Note>{space.goal}</Note>
 			) : (
-				<p className="m-0 text-faint text-xs">{t("hoverCard.noGoal")}</p>
+				<EmptyLine>{t("hoverCard.noGoal")}</EmptyLine>
 			)}
 			<Facts
 				rows={[

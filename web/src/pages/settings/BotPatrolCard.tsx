@@ -22,7 +22,10 @@ import {
 	useRunBotPatrol,
 } from "../../api/patrol-queries";
 import { suggestionSource } from "../../components/attention/SuggestionList";
-import { GroupNote } from "../../components/settings/agent-config-ui";
+import {
+	EmptyPanel,
+	GroupNote,
+} from "../../components/settings/agent-config-ui";
 import { Badge, type Tone } from "../../components/ui/data";
 import {
 	Button,
@@ -260,9 +263,7 @@ function RecentSuggestions({
 				{t("proactive.patrol.recent")}
 			</h4>
 			{items.length === 0 ? (
-				<p className="m-0 px-1.5 text-faint text-xs">
-					{t("proactive.patrol.recentEmpty")}
-				</p>
+				<EmptyPanel>{t("proactive.patrol.recentEmpty")}</EmptyPanel>
 			) : (
 				<GroupList>
 					{items.map((s) => {

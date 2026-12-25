@@ -271,7 +271,6 @@ export function PickNotice({
 			<IconButton
 				icon="close"
 				box="sm"
-				size={14}
 				label={t("artifacts.canvas.groups.dismiss")}
 				data-testid="canvas-pick-dismiss"
 				onClick={onClose}

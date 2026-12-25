@@ -9,6 +9,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { qk, useSecrets } from "../../api/queries";
+import { EmptyPanel } from "../../components/settings/agent-config-ui";
 import { UnreadableNote } from "../../components/settings/UnreadableNote";
 import { Badge } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
@@ -263,6 +264,7 @@ function SecretRow({
 								if (
 									await confirmAction({
 										title: t("secrets.deleteConfirm", { name: s.name }),
+										body: t("secrets.deleteConfirmBody"),
 										action: t("common.delete"),
 										danger: true,
 									})
@@ -298,7 +300,7 @@ export default function SecretsSettings(): ReactNode {
 				{secrets.isPending && <Skeleton />}
 				<LoadError query={secrets} />
 				{secrets.isSuccess && list.length === 0 && (
-					<p className="px-1.5 text-faint text-sm">{t("secrets.empty")}</p>
+					<EmptyPanel>{t("secrets.empty")}</EmptyPanel>
 				)}
 				{list.length > 0 && (
 					<GroupList>

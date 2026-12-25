@@ -649,7 +649,8 @@
 		"profileTitle": "浏览器 Profile",
 		"profileNone": "不用 Profile",
 		"profileInUse": "使用中",
-		"profileLabel": "浏览器 Profile：{{name}}"
+		"profileLabel": "浏览器 Profile：{{name}}",
+		"boxLive": "线程直接操作线上的应用和它的数据，改动马上生效。"
 	},
 	"roleCapsule": {
 		"label": "对象：{{name}}",
@@ -1299,7 +1300,7 @@
 		"costUsage": "成本与用量",
 		"debug": "调试面板",
 		"delete": "删除线程",
-		"deleteConfirm": "删除这个线程？",
+		"deleteConfirm": "删除线程「{{title}}」？",
 		"deleteConfirmBody": "转录和它独占的环境会一并删除。",
 		"fork": "分叉",
 		"labels": "标签",
@@ -2084,9 +2085,9 @@
 			"creditUnavailable": "暂不可用（{{reason}}）",
 			"creditExpires": "{{when}} 到期",
 			"redeemOne": "使用一次",
-			"confirmTitle": "确认使用重置额度",
-			"confirmBody": "将花掉「{{label}}」的 1 个重置额度，刷新它被用满的限额窗口。花掉后不能退回。",
-			"confirmRedeem": "确认使用",
+			"confirmTitle": "为「{{label}}」使用 1 个重置额度？",
+			"confirmBody": "会立刻刷新它被用满的限额窗口。用掉的额度不能退回。",
+			"confirmRedeem": "使用额度",
 			"redeemFailed": "使用重置额度失败：{{reason}}",
 			"redeem": {
 				"reset": "已为「{{label}}」重置限额，覆盖的限额窗口已刷新。",
@@ -2114,8 +2115,8 @@
 			"runningFor": "已运行 {{d}}",
 			"ranFor": "运行了 {{d}}",
 			"stop": "停止",
-			"confirmTitle": "确认停止后台任务",
-			"confirmBody": "停止后任务不会再继续，已产生的输出保留。",
+			"confirmTitle": "停止后台任务「{{name}}」？",
+			"confirmBody": "「{{name}}」停止后不会再继续，已产生的输出保留。",
 			"keep": "保留",
 			"confirmStop": "停止任务",
 			"stopFailed": "停止任务失败：{{reason}}",
@@ -2435,7 +2436,7 @@
 		"usedNoBudget": "已用 {{used}} token · 不限预算",
 		"timeUsed": "用时 {{d}}",
 		"keep": "保留",
-		"dropConfirmTitle": "确认放弃目标",
+		"dropConfirmTitle": "放弃当前目标？",
 		"dropConfirmBody": "放弃后 agent 不再围绕这个目标工作，无法撤销。",
 		"dropConfirm": "放弃目标",
 		"budgetTitle": "预算",
@@ -3068,6 +3069,7 @@
 		"lastSeen": "最近活动 {{when}}",
 		"revoke": "吊销",
 		"revokeConfirm": "吊销设备 {{name}}？",
+		"revokeConfirmBody": "它会立即退出登录，要再用得重新配对。已有的线程不受影响。",
 		"revoked": "已吊销",
 		"title": "设备",
 		"kind": {
@@ -3210,6 +3212,7 @@
 		"create": "新建 provider",
 		"default": "默认",
 		"deleteConfirm": "删除 provider {{name}}？",
+		"deleteConfirmBody": "它的令牌立即失效，在它上面建的项目快照作废。还有环境或任务用着它时只会停用，不会删除。",
 		"empty": "还没有 provider。",
 		"namePlaceholder": "名称，如 local",
 		"offline": "离线",
@@ -3237,7 +3240,7 @@
 			"filterOffline": "离线",
 			"filterDisabled": "已停用",
 			"searchPlaceholder": "搜索节点名、驱动、主机名、Orb 或线程…",
-			"noMatch": "没有符合当前筛选条件的 Provider。",
+			"noMatch": "没有匹配的 Provider",
 			"kpi": {
 				"nodes": "节点在线",
 				"nodesSub": "离线 {{offline}} · 停用 {{disabled}}",
@@ -3327,7 +3330,8 @@
 				"stop": "停机",
 				"resume": "唤醒",
 				"delete": "删除 Orb",
-				"deleteConfirm": "确认删除 Orb {{id}}？未保存的容器状态将被移除。",
+				"deleteConfirm": "删除环境 {{id}}？",
+				"deleteConfirmBody": "里面没有保存的文件和容器状态会一起删除，不能恢复。用它的线程和对话记录保留。",
 				"noSample": "暂无实时采样",
 				"exclusiveDisk": "Orb 可写层/盘大小（逻辑或含 CoW 共享块）"
 			}
@@ -3371,6 +3375,7 @@
 			"signed": "这把密钥会直接放进 orb，里面的 agent 能读到：agent 要用它签名或换取令牌，目前没有别的办法。"
 		},
 		"deleteConfirm": "删除密钥 {{name}}？",
+		"deleteConfirmBody": "值不会再显示，删掉后找不回来，之后新开的环境也用不到它。项目自己的同名密钥不受影响。",
 		"empty": "还没有密钥。",
 		"envNameHint": "env 模式的名称须为合法环境变量名（A-Z、0-9、_）",
 		"hosts": "允许注入的主机",
@@ -3751,7 +3756,7 @@
 			"updated": "{{when}}更新",
 			"forget": "从记忆里忘掉",
 			"forgetConfirm": "确认忘掉，以后不再记",
-			"forgetTitle": "从记忆里忘掉这条线程？",
+			"forgetTitle": "从记忆里忘掉线程「{{title}}」？",
 			"forgetBody": "它写进项目记忆的内容全部删除，进过助手记忆的也一起忘掉（几分钟内；助手记忆关着时，等打开后再清）。以后聊的，两种记忆都不再写入，召回不受影响。对话本身不删。\nagent 主动记的内容也不再保存，但它仍可能说已记住；线程里随后会提示被拒收。\n现有的和以后复制的副本也不再写入；副本已经写进项目记忆的内容不删，要删就在副本里也忘一次。\n忘掉那一刻后台正在处理的内容，可能还会再发给模型供应商，少数会写回来。\n要恢复，到「设置 → 全局助手 → 助手记忆 → 排除项」取消。取消只恢复这一条，整段旧对话会重新写进来。",
 			"forgetNote": "删除线程的会话记录等于忘掉这条线程；agent 单独记下的单条，只删那一条。忘掉之后这条线程和它的副本不再写入两种记忆，要恢复，到「设置 → 全局助手 → 助手记忆 → 排除项」取消。",
 			"deleteConfirm": "确认删除"
@@ -4057,7 +4062,7 @@
 					"project": "项目"
 				},
 				"remove": "取消排除",
-				"restoreTitle": "恢复这条已忘掉的线程？",
+				"restoreTitle": "恢复已忘掉的线程「{{name}}」？",
 				"restoreBody": "项目记忆和助手记忆都重新开始记：整段旧对话会重新写进来，并发给记忆用的模型供应商（正在运行的 agent 重启后才开始写）。\n如果这条线程还列着「不进助手记忆」，助手记忆仍然不记，要再取消那一条。\n只恢复这一条，副本要各自取消。"
 			},
 			"explicit": {
@@ -4559,7 +4564,7 @@
 			"rename": "给「{{name}}」改名",
 			"renameTitle": "给 Passkey 改名",
 			"delete": "删除「{{name}}」",
-			"deleteConfirm": "删除「{{name}}」？",
+			"deleteConfirm": "删除 Passkey「{{name}}」？",
 			"deleteBody": "用它登录的其它浏览器会立即退出。",
 			"verifyTitle": "验证身份",
 			"verifyBody": "这项操作需要先用 Passkey 验证一次，5 分钟内有效。",
@@ -6203,11 +6208,6 @@
 				"title": "公开 {{app}}？",
 				"body": "任何拿到地址的人都能打开它。",
 				"action": "设为公开"
-			},
-			"thread": {
-				"title": "在 {{target}} 上开线程？",
-				"body": "线程直接操作线上的应用和它的数据。",
-				"action": "开线程"
 			}
 		},
 		"rename": {
@@ -7089,9 +7089,10 @@
 			"nameRequired": "请输入名称",
 			"noSlash": "名称不能包含 /",
 			"invalidName": "名称不能包含空段、. 或 ..",
-			"deleteTitle": "删除",
-			"deleteBody": "删除 {{path}}？此操作不可撤销。",
-			"deleteDirBody": "删除文件夹 {{path}} 及其全部内容？此操作不可撤销。"
+			"deleteTitle": "删除文件「{{name}}」？",
+			"deleteBody": "{{path}} 会被删除，不能恢复。",
+			"deleteDirTitle": "删除文件夹「{{name}}」？",
+			"deleteDirBody": "{{path}} 和里面的全部内容会一起删除，不能恢复。"
 		},
 		"viewer": {
 			"back": "返回列表",
@@ -7138,7 +7139,7 @@
 				"rowHint": "点行号选择整行",
 				"total": "共 {{n}} 行",
 				"matches": "{{shown}} / {{total}} 行",
-				"noMatches": "没有符合条件的行",
+				"noMatches": "没有匹配的行",
 				"selectedRows": "已选 {{n}} 行",
 				"selectedCells": "已选 {{rows}} 行 × {{cols}} 列",
 				"copySelection": "复制选区",
@@ -7165,7 +7166,7 @@
 				"matches": "{{shown}} / {{total}} 条记录",
 				"scanning": "正在检查 {{percent}}%",
 				"empty": "没有记录",
-				"noMatches": "没有符合条件的记录",
+				"noMatches": "没有匹配的记录",
 				"invalid": "{{n}} 行无法解析",
 				"invalidSkipped": "{{n}} 行无法解析，未参与筛选",
 				"onlyInvalid": "只看无法解析的行",
@@ -7531,7 +7532,7 @@
 		"stopTask": "停止后台任务",
 		"viewTasks": "查看后台任务",
 		"confirmService": "停止服务「{{name}}」？它的全部进程都会结束。",
-		"confirmTask": "停止这个后台任务？它的全部进程都会结束。",
+		"confirmTask": "停止「{{name}}」所属的后台任务？它的全部进程都会结束。",
 		"empty": "没有可显示的进程。",
 		"unnamed": "未知进程",
 		"hint": "CPU 以单核占满为 100%。打开时每 2 秒刷新。"
@@ -8312,7 +8313,8 @@
 			"save": "立即保存",
 			"manage": "管理 Profile…",
 			"new": "新建 Profile…",
-			"switchTitle": "切换浏览器 Profile？",
+			"switchTitle": "切换到 Profile「{{name}}」？",
+			"switchNoneTitle": "不再使用 Profile「{{name}}」？",
 			"switchConfirm": "当前浏览器会被关闭；独占使用的 Profile 会先保存。",
 			"switchAction": "切换"
 		},
@@ -8376,7 +8378,7 @@
 			"readonlyHint": "用的是最近一次保存的版本，这里的登录态改动不会保存。",
 			"takenOverHint": "接管前已保存过这里的登录态；之后这里的改动不会保存。要写回，可以再接管回来。",
 			"writeBack": "写回…",
-			"writeBackConfirm": "改为独占使用这个 Profile？",
+			"writeBackConfirm": "改为独占使用 Profile「{{name}}」？",
 			"writeBackConfirmBody": "这里的浏览器会被关闭，并装载这个 Profile 最新保存的版本。被别的线程占用时可以接管。",
 			"writeBackAction": "写回",
 			"errorTitle": "Profile「{{name}}」没能装载",
@@ -8840,7 +8842,7 @@
 		"placeholders": "可用占位符：",
 		"enabled": "启用",
 		"runNow": "立即运行",
-		"deleteConfirm": "删除这个定时？",
+		"deleteConfirm": "删除定时「{{name}}」？",
 		"deleteConfirmBody": "已经建出的线程保留。",
 		"runs": "最近运行",
 		"noRuns": "还没有运行过。",
@@ -8870,19 +8872,19 @@
 			"lastCalledAt": "上次调用 {{when}}",
 			"neverCalled": "还没有被调用过",
 			"rotate": "换新地址",
-			"rotateConfirm": "换一个新地址？",
+			"rotateConfirm": "给「{{name}}」换一个新的 Webhook 地址？",
 			"rotateConfirmBody": "旧地址立即失效，调用方须改用新地址。",
 			"setSecret": "设置签名密钥",
 			"changeSecret": "更换签名密钥",
 			"removeSecret": "去掉签名",
-			"removeSecretConfirm": "去掉签名密钥？",
+			"removeSecretConfirm": "去掉「{{name}}」的签名密钥？",
 			"removeSecretConfirmBody": "之后不再校验签名，拿到地址的人都能触发这个定时。",
 			"removeSecretAction": "去掉",
 			"secretLabel": "签名密钥",
 			"secretHint": "至多 256 个字符；保存后不再显示。",
 			"secretSave": "保存密钥",
 			"disable": "关闭",
-			"disableConfirm": "关闭这个 Webhook？",
+			"disableConfirm": "关闭「{{name}}」的 Webhook？",
 			"disableConfirmBody": "地址立即失效；再次开启会生成新地址。",
 			"urlTitle": "只显示这一次",
 			"urlHint": "这是完整的调用地址，关闭后无法再次查看，丢失只能换新。",
@@ -9033,6 +9035,7 @@
 		"addThread": "加入线程",
 		"addThreadSearch": "搜索线程",
 		"addThreadEmpty": "没有可加入的线程",
+		"addThreadNoMatch": "没有匹配的线程",
 		"shipped": "已交付",
 		"shippedAt": "{{when}} 交付",
 		"archivedAt": "{{when}} 归档",
@@ -9242,7 +9245,7 @@
 		"workersMore_one": "再显示 {{count}} 个",
 		"workersMore_other": "再显示 {{count}} 个",
 		"delete": "删除对话",
-		"deleteConfirm": "删除这个对话？",
+		"deleteConfirm": "删除对话「{{title}}」？",
 		"deleteConfirmBody": "对话记录会一并删除，无法恢复。"
 	},
 	"projectsPane": {
@@ -9428,7 +9431,7 @@
 			"archived": "已归档",
 			"shipped": "已交付"
 		},
-		"noMatch": "没有符合条件的线程。",
+		"noMatch": "没有匹配的线程",
 		"clear": "清除筛选"
 	},
 	"projectTodos": {
@@ -9474,7 +9477,7 @@
 		"clearDone": "清除已完成",
 		"clearDoneConfirm_one": "清除 {{count}} 条已完成的待办？",
 		"clearDoneConfirm_other": "清除 {{count}} 条已完成的待办？",
-		"clearDoneBody": "清除后不能恢复。",
+		"clearDoneBody": "清除后不能恢复，未完成的待办不受影响。",
 		"fromTodo": "来自待办",
 		"detach": "不关联这条待办"
 	},
@@ -9635,7 +9638,7 @@
 		"editLabel": "编辑 {{name}}",
 		"editTitle": "编辑 {{name}}",
 		"deleteLabel": "删除 {{name}}",
-		"deleteConfirm": "删除 {{name}}？",
+		"deleteConfirm": "删除项目密钥 {{name}}？",
 		"deleteBody": "本项目的 orb 下次启动时不再有这个值；同名的全局密钥（如有）会重新生效。",
 		"empty": "还没有项目级的变量或令牌",
 		"emptyBody": "添加一项，或用「批量添加」粘贴 .env 内容。",
@@ -9735,7 +9738,6 @@
 		"archive": "归档",
 		"archiveNamed": "归档「{{name}}」",
 		"unarchive": "取消归档",
-		"archiveConfirm": "归档 Bot「{{name}}」？",
 		"archiveConfirmBody": "归档后它的主线随之归档、它的定时暂停；取消归档即恢复。它的手动对话不受影响。",
 		"open": "详情",
 		"openNamed": "「{{name}}」的详情",
@@ -9760,7 +9762,9 @@
 		"entryTitle": "身份、技能与备忘",
 		"entryHint": "名字、头衔、头像、工作内容、persona、技能与主线备忘都在「Bots」里编辑。",
 		"entryOpen": "在 Bots 中编辑",
-		"handedTo": "交给「{{name}}」"
+		"handedTo": "交给「{{name}}」",
+		"archivedToast": "已归档「{{name}}」，它的定时已暂停",
+		"undo": "撤销"
 	},
 	"botImport": {
 		"fromTemplate": "从模板创建",
@@ -9787,7 +9791,7 @@
 			"use": "预览",
 			"useNamed": "预览模板「{{name}}」",
 			"search": "搜索模板（名字、用途、技能、分类）",
-			"noMatch": "没有和「{{query}}」匹配的模板。",
+			"noMatch": "没有匹配「{{query}}」的模板",
 			"category": {
 				"coding": "写代码与评审",
 				"triage": "分诊与排查",
@@ -9952,7 +9956,7 @@
 			"own": "单独一台 orb，不和别的 Bot 排队；provider 与类型沿用助手设置。",
 			"none": "它的对话里没有电脑工具。"
 		},
-		"ownConfirm": "给它一台自己的电脑？",
+		"ownConfirm": "给「{{name}}」一台自己的电脑？",
 		"ownConfirmBody": "已有它自己的电脑就接着用；没有就按助手设置的 provider 与类型新建一台 orb，会占用资源。",
 		"ownConfirmAction": "给它一台",
 		"open": "打开",
@@ -10464,6 +10468,10 @@
 			"reconnect": "重新连接",
 			"disconnect": "断开{{slot}}",
 			"disconnectConfirm": "断开{{slot}} @{{login}}？",
+			"disconnectBody": {
+				"user": "Oryn 会先删掉它在各仓库建的 webhook，再清除保存的授权。GitHub 上的账号和仓库不受影响。",
+				"agent": "Oryn 会清除保存的授权。全自动线程改用「我的账号」；「任何人」触发规则和外部 PR 评审不会改用，之后的事件会被忽略并通知你。"
+			},
 			"dialogTitle": "连接{{slot}}",
 			"continueHere": "在此浏览器继续",
 			"copyLink": "复制链接",
@@ -11473,6 +11481,7 @@
 		"pause": "暂停",
 		"reset": "重置",
 		"resetTitle": "重置助手的电脑？",
+		"resetTitleOwn": "重置「{{name}}」的电脑？",
 		"resetBody": "这会删除这台 orb 和里面的全部文件，用共享电脑的 Bot 都会受影响。下次用到时会重新创建一台空白的电脑。",
 		"resetBodyOwn": "这会删除这台 orb 和里面的全部文件，并马上新建一台空白的电脑给这个 Bot。",
 		"filesAsleep": "电脑没在运行，唤醒后可以浏览文件",
@@ -11654,7 +11663,8 @@
 		"promptHint": "写成对选中内容的指令，例如「找出这段话里的漏洞」。",
 		"empty": "还没有自定义动作",
 		"limit": "最多 12 个",
-		"deleteConfirm": "删除这个动作？",
+		"deleteConfirm": "删除动作「{{name}}」？",
+		"deleteConfirmBody": "它的提示词一起删除，不能恢复。以前用它发出的消息不受影响。",
 		"moveUp": "上移",
 		"moveDown": "下移",
 		"more": "更多操作"
@@ -11802,10 +11812,6 @@
 		"membersHint": "移出的成员不再被叫醒，它在房间里说过的话保留；随时可以再加回来。",
 		"archive": "归档房间",
 		"unarchive": "取消归档",
-		"archiveConfirm": "归档房间「{{name}}」？",
-		"archiveConfirmBody": "归档后不能再发言或调整成员，进行中的讨论不再叫醒任何成员；成员 Bot 本身不受影响，随时可以取消归档。",
-		"unarchiveConfirm": "取消归档房间「{{name}}」？",
-		"unarchiveConfirmBody": "恢复后可以继续发言；之前的消息都还在。",
 		"archivedBadge": "已归档",
 		"thinking": "{{name}}正在思考",
 		"thinkingShort": "思考中",
@@ -11884,7 +11890,9 @@
 			"showText": "展开 v{{n}}",
 			"hideText": "收起 v{{n}}",
 			"archived": "房间已归档，白板只读。"
-		}
+		},
+		"archivedToast": "已归档房间「{{name}}」，不再叫醒成员",
+		"undo": "撤销"
 	},
 	"proactive": {
 		"activity": {
