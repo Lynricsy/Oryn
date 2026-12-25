@@ -35,7 +35,7 @@ export function ReportError({
 			role="alert"
 			title={title}
 			actions={
-				<Button size="sm" icon="refresh" busy={retrying} onClick={onRetry}>
+				<Button size="sm" icon="refresh" pending={retrying} onClick={onRetry}>
 					{t("report.retry")}
 				</Button>
 			}
@@ -171,7 +171,7 @@ export function ConfirmStrip({
 				<Button
 					size="sm"
 					variant={danger ? "danger" : "secondary"}
-					busy={busy}
+					pending={busy}
 					onClick={onConfirm}
 				>
 					{confirmLabel}

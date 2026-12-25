@@ -452,7 +452,7 @@ function LoginDialog({
 								size="sm"
 								variant="secondary"
 								className="self-start"
-								busy={cancel.isPending}
+								pending={cancel.isPending}
 								onClick={restart}
 							>
 								{t("antigravity.login.restart")}
@@ -509,7 +509,7 @@ function AccountGroup({ status }: { status: AntigravityStatus }): ReactNode {
 								<Button
 									size="sm"
 									variant="secondary"
-									busy={signOut.isPending}
+									pending={signOut.isPending}
 									onClick={async () => {
 										if (
 											await confirmAction({
@@ -556,7 +556,7 @@ function QuotaGroup({ status }: { status: AntigravityStatus }): ReactNode {
 					icon="refresh"
 					box="sm"
 					label={t("antigravity.quota.refresh")}
-					busy={refresh.isPending}
+					pending={refresh.isPending}
 					disabled={!signedIn}
 					onClick={() => refresh.mutate()}
 				/>

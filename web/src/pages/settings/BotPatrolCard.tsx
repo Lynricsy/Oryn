@@ -92,7 +92,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 											<Button
 												size="sm"
 												variant="ghost"
-												busy={put.isPending}
+												pending={put.isPending}
 												onClick={() => put.mutate(null)}
 											>
 												{t("proactive.patrol.reset")}
@@ -151,7 +151,7 @@ export function BotPatrolCard({ botId }: { botId: string }): ReactNode {
 									<Button
 										size="sm"
 										icon="eye"
-										busy={run.isPending}
+										pending={run.isPending}
 										disabled={!p.on}
 										onClick={() => run.mutate()}
 									>
@@ -216,7 +216,7 @@ function SuggestLimitRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							busy={pending}
+							pending={pending}
 							onClick={() => onSubmit(null)}
 						>
 							{t("proactive.patrol.suggestDailyReset")}

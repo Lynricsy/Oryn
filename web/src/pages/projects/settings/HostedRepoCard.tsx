@@ -155,7 +155,7 @@ function WebhookSection({ project }: { project: Project }): ReactNode {
 						size="sm"
 						variant="ghost"
 						icon="trash"
-						busy={remove.busy}
+						pending={remove.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({
@@ -244,7 +244,7 @@ function CreateHosted({ project }: { project: Project }): ReactNode {
 				<Button
 					size="sm"
 					icon="hostedRepo"
-					busy={create.busy}
+					pending={create.busy}
 					disabled={archived}
 					onClick={async () => {
 						if (

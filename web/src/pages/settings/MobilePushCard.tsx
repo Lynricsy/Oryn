@@ -99,7 +99,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 		<Button
 			size="sm"
 			variant="ghost"
-			busy={busy}
+			pending={busy}
 			onClick={() =>
 				void act(() =>
 					mobile.enablePush(alt === "unifiedpush" ? "unifiedpush" : "default"),
@@ -157,7 +157,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 								</Button>
 								<Button
 									size="sm"
-									busy={busy}
+									pending={busy}
 									onClick={enable}
 									data-testid="mobile-push-retry"
 								>
@@ -219,7 +219,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 						<Button
 							size="sm"
 							variant="ghost"
-							busy={busy}
+							pending={busy}
 							onClick={() => void act(() => mobile.disablePush())}
 							data-testid="mobile-push-disable"
 						>
@@ -246,7 +246,7 @@ function PushCard({ mobile }: { mobile: MobileHost }) {
 							<>
 								<Button
 									size="sm"
-									busy={busy}
+									pending={busy}
 									onClick={enable}
 									data-testid="mobile-push-retry"
 								>

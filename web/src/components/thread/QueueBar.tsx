@@ -851,7 +851,7 @@ function QueueList({
 												item={item}
 												lane={lane}
 												index={i}
-												last={!list[i + 1]?.editable}
+												last={!list[i + 1] || list[i + 1]?.pending === true}
 												edit={editOf.get(item)}
 											/>
 										))}

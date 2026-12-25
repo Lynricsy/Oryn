@@ -108,7 +108,7 @@ export function PairApproval({
 				<Button
 					type="submit"
 					busy={busy && !pairing}
-					disabled={normalizePairCode(code).length !== 9}
+					disabled={busy || normalizePairCode(code).length !== 9}
 				>
 					{t("pair.lookup")}
 				</Button>

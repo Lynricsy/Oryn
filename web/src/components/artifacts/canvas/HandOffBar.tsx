@@ -22,7 +22,7 @@ export function HandOffBar({
 				icon="sparkle"
 				data-testid="canvas-handoff"
 				className="pointer-events-auto shadow-sm"
-				busy={busy}
+				pending={busy}
 				onClick={onHandOff}
 			>
 				{t("artifacts.canvas.handOff.bar", { n: count })}

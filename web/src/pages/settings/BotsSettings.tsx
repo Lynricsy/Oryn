@@ -811,7 +811,7 @@ function BotProfileCard({
 							actions={
 								<Button
 									size="sm"
-									busy={mut.isPending}
+									pending={mut.isPending}
 									onClick={() =>
 										pick({ profileId: conflict.profileId, mode: "readonly" })
 									}
@@ -921,7 +921,7 @@ function BotDetail({ botId }: { botId: string }): ReactNode {
 								<Button
 									size="sm"
 									variant={archived ? "secondary" : "ghost"}
-									busy={archive.pending}
+									pending={archive.pending}
 									onClick={() =>
 										void archive.toggle(bot, name).catch(() => undefined)
 									}

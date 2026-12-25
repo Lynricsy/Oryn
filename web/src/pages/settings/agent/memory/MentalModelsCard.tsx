@@ -97,7 +97,7 @@ function ModelRow({ model: m }: { model: MemoryMentalModel }): ReactNode {
 						size="sm"
 						variant="ghost"
 						icon="refresh"
-						busy={refresh.isPending}
+						pending={refresh.isPending}
 						onClick={() => refresh.mutate(m.id)}
 					>
 						{t("memoryPage.mental.refresh")}

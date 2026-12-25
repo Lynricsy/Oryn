@@ -1035,7 +1035,7 @@ export function ArtifactViewer({
 								size="sm"
 								icon="restart"
 								data-testid="artifact-restore-version"
-								busy={restore.isPending}
+								pending={restore.isPending}
 								onClick={() => void restorePinned()}
 							>
 								{t("artifacts.history.restore")}

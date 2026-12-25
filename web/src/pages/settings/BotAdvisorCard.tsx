@@ -56,7 +56,7 @@ export function BotAdvisorCard({ botId }: { botId: string }): ReactNode {
 										<Button
 											size="sm"
 											variant="ghost"
-											busy={put.isPending}
+											pending={put.isPending}
 											onClick={() => put.mutate(null)}
 										>
 											{t("botAdvisor.reset")}

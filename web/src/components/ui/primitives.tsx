@@ -121,7 +121,7 @@ function BusySwap({
 	);
 }
 
-/** 带 `pending` 的按钮里最后被点的那个。确认框的按钮不带 `pending`，所以先弹确认再执行时仍认得最初那个。 */
+/** 会引起等待的按钮（带 `busy` 或 `pending`）里最后被点的那个。确认框的按钮两样都不带，所以先弹确认再执行时仍认得最初那个。 */
 let lastPressed: HTMLButtonElement | null = null;
 
 /** 把 `busy` / `pending` 合成这个按钮自己的忙碌与禁用。 */
@@ -133,8 +133,12 @@ function usePressState({
 }: ActionProps) {
 	const { inner, set } = useMergedRef<HTMLButtonElement>(ref);
 	const mine = useRef(false);
-	if (!pending) mine.current = false;
-	else if (inner.current && inner.current === lastPressed) mine.current = true;
+	if (!pending) {
+		// 这次结束了：下一次「进行中」若不是点它引起的，不能再认它
+		if (mine.current && inner.current === lastPressed) lastPressed = null;
+		mine.current = false;
+	} else if (inner.current && inner.current === lastPressed)
+		mine.current = true;
 	const spinning = busy || mine.current;
 	return { inner, set, spinning, off: !spinning && (disabled || pending) };
 }
@@ -149,7 +153,7 @@ function ActionButton({
 	disabledReason,
 	title,
 	onClick,
-	busy: _busy,
+	busy,
 	pending,
 	disabled,
 	ref: _ref,
@@ -161,6 +165,15 @@ function ActionButton({
 	const [tip, setTip] = useState(false);
 	const tipId = useId();
 	const why = (off && disabled && disabledReason) || undefined;
+	useEffect(() => {
+		if (!tip) return;
+		// 触屏的 Safari 点按钮不给焦点，也就没有失焦：点到别处时自己收起
+		const onDown = (e: PointerEvent) => {
+			if (!inner.current?.contains(e.target as Node)) setTip(false);
+		};
+		document.addEventListener("pointerdown", onDown);
+		return () => document.removeEventListener("pointerdown", onDown);
+	}, [tip, inner]);
 	const blocked = spinning || why !== undefined;
 	return (
 		<>
@@ -182,7 +195,8 @@ function ActionButton({
 								if (why) setTip(true);
 							}
 						: (e) => {
-								if (pending !== undefined) lastPressed = e.currentTarget;
+								if (pending !== undefined || busy !== undefined)
+									lastPressed = e.currentTarget;
 								onClick?.(e);
 							}
 				}
@@ -286,7 +300,7 @@ export function IconButton({
 			title={label}
 			aria-pressed={active}
 			{...rest}
-			className={`tap inline-flex ${BOX[box]} shrink-0 items-center justify-center rounded-sm text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95 dim:bg-transparent dim:text-muted dim:opacity-40 dim:active:scale-100 ${active ? "bg-active text-fg" : ""} ${className}`}
+			className={`tap inline-flex ${BOX[box]} shrink-0 [--tap-x:-2px] items-center justify-center rounded-sm text-muted transition-[background-color,color,scale] duration-150 ease-out hover:bg-hover hover:text-fg active:scale-95 dim:bg-transparent dim:text-muted dim:opacity-40 dim:active:scale-100 ${active ? "bg-active text-fg" : ""} ${className}`}
 		>
 			{press.spinning ? <BusySwap size={size - 2}>{glyph}</BusySwap> : glyph}
 		</ActionButton>

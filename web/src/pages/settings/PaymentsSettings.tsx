@@ -327,7 +327,7 @@ function LinkAccount({ link }: { link: Schemas["PaymentsLink"] }): ReactNode {
 						{signedIn ? (
 							<Button
 								size="sm"
-								busy={signOut.isPending}
+								pending={signOut.isPending}
 								onClick={async () => {
 									if (
 										await confirmAction({

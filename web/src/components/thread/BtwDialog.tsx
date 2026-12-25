@@ -351,8 +351,8 @@ export function BtwDialog({
 					type="submit"
 					form={NEW_FORM}
 					variant="primary"
-					busy={busy}
-					disabled={!question.trim()}
+					busy={asking}
+					disabled={running || !question.trim()}
 				>
 					{t("btw.ask")}
 				</Button>
@@ -380,16 +380,16 @@ export function BtwDialog({
 						type="submit"
 						form={FOLLOW_FORM}
 						variant="primary"
-						pending={busy}
-						disabled={!followUp.trim()}
+						busy={asking}
+						disabled={running || !followUp.trim()}
 					>
 						{t("btw.followUp")}
 					</Button>
 				) : (
 					<Button
 						variant="primary"
-						pending={busy}
-						title={busy ? t("btw.busy") : undefined}
+						disabled={busy}
+						disabledReason={t("btw.busy")}
 						onClick={() => setFollowOpen(true)}
 					>
 						{t("btw.followUp")}

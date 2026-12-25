@@ -249,7 +249,7 @@ function MainGroups({ editor }: { editor: Editor }): ReactNode {
 												<Button
 													size="sm"
 													data-testid="assistant-thinking"
-													busy={busy}
+													pending={busy}
 													aria-label={t("model.thinkingButton", {
 														level: thinkingLabel(thinking),
 													})}

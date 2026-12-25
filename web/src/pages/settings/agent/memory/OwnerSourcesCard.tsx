@@ -109,7 +109,7 @@ export function OwnerSourcesCard(): ReactNode {
 						</Button>
 						<Button
 							variant="danger"
-							busy={forget.isPending}
+							pending={forget.isPending}
 							onClick={() => {
 								if (!target) return;
 								forget.mutate(target.threadId, {
@@ -179,7 +179,7 @@ function SourceRow({
 					<Button
 						size="sm"
 						variant="ghost"
-						busy={busy}
+						pending={busy}
 						disabled={s.chunks === 0}
 						onClick={onForget}
 					>
@@ -331,7 +331,7 @@ function ExclusionRow({
 				<Button
 					size="sm"
 					variant="ghost"
-					busy={del.isPending}
+					pending={del.isPending}
 					onClick={() => void remove()}
 				>
 					{t("memoryPage.owner.exclusions.remove")}

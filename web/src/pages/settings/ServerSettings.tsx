@@ -309,7 +309,7 @@ function NumberRow({
 						<Button
 							size="sm"
 							variant="ghost"
-							busy={busy}
+							pending={busy}
 							aria-label={t("serverSettings.restoreLabel", { name: title })}
 							onClick={() => void onSubmit(spec, null)}
 						>
@@ -539,7 +539,7 @@ export default function ServerSettings(): ReactNode {
 									<Button
 										size="sm"
 										variant="ghost"
-										busy={op.busy}
+										pending={op.busy}
 										aria-label={t("serverSettings.restoreLabel", {
 											name: wakeTitle,
 										})}

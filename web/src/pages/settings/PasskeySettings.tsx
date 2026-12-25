@@ -587,7 +587,7 @@ function RecoveryGroup({ account }: { account: Account }) {
 								account.canVerify ? (
 									<Button
 										size="sm"
-										busy={op.busy}
+										pending={op.busy}
 										onClick={() => void onRegenerate()}
 									>
 										{t("account.recovery.regenerate")}

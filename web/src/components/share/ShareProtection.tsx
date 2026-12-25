@@ -93,7 +93,7 @@ function Choice({
 					actions={
 						<Button
 							size="sm"
-							busy={remask.isPending}
+							pending={remask.isPending}
 							onClick={() => remask.mutate()}
 						>
 							{t("share.reveal.remask")}

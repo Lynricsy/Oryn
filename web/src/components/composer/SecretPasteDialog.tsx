@@ -174,7 +174,7 @@ export function SecretPasteDialog({
 						<Button
 							size="sm"
 							variant="ghost"
-							busy={busy}
+							disabled={busy}
 							data-testid="secret-paste-raw"
 							onClick={() => finish({ kind: "raw" })}
 						>
@@ -184,6 +184,7 @@ export function SecretPasteDialog({
 					<Button
 						size="sm"
 						variant="primary"
+						busy={busy}
 						disabled={!canSave}
 						data-testid="secret-dialog-confirm"
 						// 粘贴时焦点落在这里：回车即按所选方式保护（文本框里的回车不会把消息先发出去）

@@ -859,7 +859,7 @@ function DesktopView({
 					<Button
 						size="sm"
 						data-testid="desktop-release"
-						busy={ctlMut.isPending}
+						pending={ctlMut.isPending}
 						onClick={() => ctlMut.mutate("release")}
 					>
 						{t("deskPanel.control.release")}
@@ -895,7 +895,7 @@ function DesktopView({
 						size="sm"
 						variant="ghost"
 						data-testid="desktop-release"
-						busy={ctlMut.isPending}
+						pending={ctlMut.isPending}
 						onClick={() => ctlMut.mutate("release")}
 					>
 						{t("deskPanel.control.release")}
@@ -964,7 +964,7 @@ function DesktopView({
 				actions={
 					<Button
 						size="sm"
-						busy={choice.pending}
+						pending={choice.pending}
 						onClick={async () => {
 							if (
 								await confirmAction({
@@ -995,7 +995,7 @@ function DesktopView({
 					<Button
 						size="sm"
 						icon="refresh"
-						busy={choice.pending}
+						pending={choice.pending}
 						onClick={() =>
 							void choice.apply(
 								profile.id,

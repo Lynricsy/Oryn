@@ -117,7 +117,7 @@ export function HealthGroup(): ReactNode {
 								device?.available && (
 									<Button
 										size="sm"
-										busy={sync.busy}
+										pending={sync.busy}
 										onClick={() =>
 											void sync.run(() =>
 												syncHealthDevice(

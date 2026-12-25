@@ -275,7 +275,7 @@ function TriggerRow({
 						<IconButton
 							icon="trash"
 							label={t("github.triggers.delete", { name: trigger.name })}
-							busy={del.isPending}
+							pending={del.isPending}
 							onClick={async () => {
 								if (
 									await confirmAction({
@@ -447,7 +447,7 @@ function PresetBar({
 						) : (
 							<Button
 								size="sm"
-								busy={setGates.isPending}
+								pending={setGates.isPending}
 								onClick={() => setGates.mutate(gates)}
 							>
 								{t("github.triggers.presetGatesApply")}

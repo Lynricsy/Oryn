@@ -412,7 +412,12 @@ function TokenRow({
 				<>
 					{status === "active" && (
 						<Reveal>
-							<Button size="sm" variant="danger" busy={busy} onClick={onRevoke}>
+							<Button
+								size="sm"
+								variant="danger"
+								pending={busy}
+								onClick={onRevoke}
+							>
 								{t("common.revoke")}
 							</Button>
 						</Reveal>

@@ -274,7 +274,7 @@ export function GateInstructions({
 								size="sm"
 								variant="primary"
 								data-gate-add-button={kind}
-								busy={busy}
+								pending={busy}
 								disabled={full || tooLong || len === 0}
 								onClick={add}
 							>

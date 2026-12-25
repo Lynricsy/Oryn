@@ -972,7 +972,7 @@ function ChannelRow({
 					<Reveal>
 						<Button
 							size="sm"
-							busy={test.isPending}
+							pending={test.isPending}
 							onClick={() => void runTest()}
 						>
 							{t("notifySettings.test")}

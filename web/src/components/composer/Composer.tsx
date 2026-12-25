@@ -1843,7 +1843,7 @@ export const Composer = memo(function Composer({
 				<IconButton
 					icon="stop"
 					label={t("waiting.stop")}
-					busy={returning}
+					pending={returning}
 					onClick={() => void returnWaiting(threadId)}
 				/>
 			)}

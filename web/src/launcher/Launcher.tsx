@@ -325,7 +325,7 @@ export function Launcher(): ReactNode {
 				<div className="flex flex-wrap gap-2">
 					<Button
 						variant="danger"
-						busy={busy}
+						pending={busy}
 						data-testid="launcher-change-confirm"
 						onClick={() =>
 							void run("launcher_change_server", { confirm: true })

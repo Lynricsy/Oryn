@@ -318,7 +318,7 @@ function ProactiveBody({
 						</span>
 						<Button
 							size="sm"
-							busy={busy}
+							pending={busy}
 							disabled={prefs === null || prefsOver}
 							onClick={() =>
 								patch.mutate(

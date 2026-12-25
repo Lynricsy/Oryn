@@ -682,7 +682,7 @@ export function UiRequestCard({
 						<Button
 							size="sm"
 							variant="ghost"
-							busy={sending}
+							pending={sending}
 							onClick={() =>
 								answer({
 									type: "extension_ui_response",

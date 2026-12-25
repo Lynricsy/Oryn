@@ -239,7 +239,7 @@ function AgentNotesDialog({
 				<>
 					<Button
 						variant="danger"
-						busy={clear.isPending}
+						pending={clear.isPending}
 						disabled={!notes.notes}
 						onClick={() => void onClear()}
 					>

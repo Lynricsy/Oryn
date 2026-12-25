@@ -126,7 +126,7 @@ function DangerCard({ project }: { project: Project }): ReactNode {
 							size="sm"
 							variant="danger"
 							icon="trash"
-							busy={del.busy}
+							pending={del.busy}
 							onClick={async () => {
 								if (
 									!(await confirmAction({
@@ -186,7 +186,7 @@ function RepoMirrorCard({ project }: { project: Project }): ReactNode {
 						<Button
 							size="sm"
 							icon="refresh"
-							busy={action.busy}
+							pending={action.busy}
 							onClick={action.sync}
 						>
 							{t("projectRepo.sync")}

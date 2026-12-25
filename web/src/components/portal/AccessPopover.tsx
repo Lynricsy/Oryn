@@ -167,7 +167,7 @@ export function AccessBody({
 						size="sm"
 						variant="danger"
 						icon="stop"
-						busy={busy}
+						pending={busy}
 						onClick={() => end.mutate({ port: portal.port })}
 					>
 						{t("portal.end")}

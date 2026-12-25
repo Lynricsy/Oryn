@@ -124,7 +124,7 @@ function LearningGroup(): ReactNode {
 						<Button
 							size="sm"
 							variant="danger"
-							busy={clear.isPending}
+							pending={clear.isPending}
 							onClick={() => void onClear()}
 						>
 							{t("composerSettings.clearAction")}

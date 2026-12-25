@@ -57,7 +57,12 @@ export function ViewerDeleted({
 				<span>
 					{t("artifacts.viewer.deletedDays", { count: daysLeft(deletedAt) })}
 				</span>
-				<Button size="sm" icon="restart" busy={restoring} onClick={onRestore}>
+				<Button
+					size="sm"
+					icon="restart"
+					pending={restoring}
+					onClick={onRestore}
+				>
 					{t("artifacts.viewer.restore")}
 				</Button>
 			</div>

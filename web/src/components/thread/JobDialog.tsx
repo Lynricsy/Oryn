@@ -308,7 +308,7 @@ function StopControl({
 					<Button
 						size="sm"
 						icon="stop"
-						busy={busy || job.cancellationPending}
+						pending={busy || job.cancellationPending}
 						onClick={() => setConfirming(true)}
 					>
 						{t("report.jobs.stop")}

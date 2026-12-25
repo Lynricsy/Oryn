@@ -555,7 +555,7 @@ function ThreadCard({
 					size="sm"
 					variant="ghost"
 					icon={isResolved ? "restart" : "check"}
-					busy={resolve.isPending}
+					pending={resolve.isPending}
 					onClick={() =>
 						resolve.mutate({
 							id: artifactId,

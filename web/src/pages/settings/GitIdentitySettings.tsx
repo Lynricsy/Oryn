@@ -106,7 +106,7 @@ function GitIdentityForm({
 				{initial && (
 					<Button
 						variant="ghost"
-						busy={clear.busy}
+						pending={clear.busy}
 						onClick={async () => {
 							if (
 								!(await confirmAction({

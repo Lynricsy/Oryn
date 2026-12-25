@@ -144,7 +144,7 @@ export function PurgeDialog({
 					</Button>
 					<Button
 						variant="danger"
-						busy={purge.isPending}
+						pending={purge.isPending}
 						onClick={() => void submit()}
 					>
 						{t("artifacts.dialogs.purgeConfirm")}
@@ -196,7 +196,7 @@ export function DeleteDialog({
 					<Button
 						variant="danger"
 						data-testid="artifact-delete-confirm"
-						busy={remove.isPending}
+						pending={remove.isPending}
 						onClick={() => void submit()}
 					>
 						{t("artifacts.dialogs.deleteConfirm")}

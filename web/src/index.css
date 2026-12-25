@@ -509,8 +509,8 @@ main.pt-safe[data-safe-bleed] {
 		}
 	}
 	/*
-	 * 触屏点击区：外观不变，用透明的 ::after 把可点范围上下撑到 40px、左右各多 4px（最窄 32px）。左右不再多，
-	 * 免得盖住相邻的图标按钮。放在 components 层：绝对定位的按钮仍以自己的 `absolute` 为准。
+	 * 触屏点击区：外观不变，用透明的 ::after 把可点范围上下撑到 40px、左右各多 4px（最窄 32px）；
+	 * 图标按钮常以 2–4px 的间距并排，左右只多 2px（`--tap-x`），不盖住相邻的那个。放在 components 层：绝对定位的按钮仍以自己的 `absolute` 为准。
 	 */
 	@media (pointer: coarse) {
 		.tap {
@@ -520,7 +520,11 @@ main.pt-safe[data-safe-bleed] {
 			content: "";
 			position: absolute;
 			inset-block: min(0px, (100% - 40px) / 2);
-			inset-inline: min(-4px, (100% - 32px) / 2);
+			inset-inline: var(--tap-x, min(-4px, (100% - 32px) / 2));
+		}
+		/* 横向滚动条里撑大会多出一截滚动，保持原样 */
+		.overflow-x-auto .tap::after {
+			inset: 0;
 		}
 	}
 	/* 按钮忙碌：150ms 后才由文字 / 图标换成转圈，很快就完成的操作不闪一下 */

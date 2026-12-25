@@ -231,7 +231,7 @@ export function SecretsDialog({
 						{t("boxes.secrets.applyHint")}
 					</span>
 					<Button
-						busy={restart.isPending}
+						pending={restart.isPending}
 						disabled={!app.live}
 						onClick={() => restart.mutate({ box: box.id, app: app.name })}
 					>

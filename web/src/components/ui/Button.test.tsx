@@ -40,7 +40,8 @@ describe("Button", () => {
 		fireEvent.click(button);
 		expect(onClick).not.toHaveBeenCalled();
 		expect(screen.getByText("先填名称")).toBeInTheDocument();
-		fireEvent.blur(button);
+		// iOS 点按钮不给焦点：点到别处也要收起
+		fireEvent.pointerDown(document.body);
 		expect(screen.queryByText("先填名称")).toBeNull();
 		rerender(ui(false));
 		fireEvent.click(button);
@@ -67,5 +68,9 @@ describe("共用一个进行中标记的按钮（pending）", () => {
 		rerender(ui(false));
 		expect(allow).toBeEnabled();
 		expect(deny).not.toHaveAttribute("aria-busy");
+		// 下一次不是点按钮引起的：谁都不转圈
+		rerender(ui(true));
+		expect(deny).not.toHaveAttribute("aria-busy");
+		expect(deny).toBeDisabled();
 	});
 });

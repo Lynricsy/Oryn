@@ -866,7 +866,7 @@ function ScheduleForm({
 						{existing && (
 							<Button
 								variant="danger"
-								busy={del.isPending}
+								pending={del.isPending}
 								onClick={() => void remove(existing.id)}
 							>
 								{t("common.delete")}
@@ -881,7 +881,7 @@ function ScheduleForm({
 					{existing && (
 						<Button
 							icon="play"
-							busy={runNow.isPending}
+							pending={runNow.isPending}
 							onClick={() =>
 								void runNow.mutateAsync(existing.id).catch(() => undefined)
 							}

@@ -209,7 +209,7 @@ function TemplateCard({
 				</span>
 				<Button
 					size="sm"
-					busy={busy}
+					pending={busy}
 					aria-label={t("botImport.templates.useNamed", { name: tpl.name })}
 					onClick={() => onPick(tpl)}
 				>

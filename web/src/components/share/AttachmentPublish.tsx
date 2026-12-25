@@ -30,7 +30,7 @@ export function AttachmentPublishButton({
 				size="sm"
 				variant="ghost"
 				icon="globe"
-				busy={publish.isPending}
+				pending={publish.isPending}
 				onClick={() => publish.mutate(attachment.id, { onError })}
 			>
 				{t("publish.publish")}

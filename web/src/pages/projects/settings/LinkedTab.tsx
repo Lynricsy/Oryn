@@ -156,7 +156,7 @@ function LinkRow({
 					box="sm"
 					size={14}
 					label={t("projectLinks.deleteLabel", { name: l.linkedProjectName })}
-					busy={del.isPending}
+					pending={del.isPending}
 					onClick={() => void remove()}
 				/>
 			</div>

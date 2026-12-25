@@ -346,6 +346,7 @@ function BulkDialog({
 					<Button onClick={leave}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
+						icon="upload"
 						busy={busy}
 						disabled={items.length === 0}
 						onClick={() => void run()}

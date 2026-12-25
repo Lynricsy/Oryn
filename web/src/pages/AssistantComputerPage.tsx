@@ -149,7 +149,7 @@ function ResetDialog({
 					<Button
 						variant="danger"
 						icon="trash"
-						busy={busy}
+						pending={busy}
 						data-testid="computer-reset-confirm"
 						onClick={onConfirm}
 					>

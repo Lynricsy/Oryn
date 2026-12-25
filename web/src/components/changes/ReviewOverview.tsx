@@ -68,7 +68,7 @@ export function ReviewBar({
 					size="sm"
 					variant="secondary"
 					icon="send"
-					busy={handing}
+					pending={handing}
 					title={t("review.private")}
 					onClick={onHandOff}
 				>
