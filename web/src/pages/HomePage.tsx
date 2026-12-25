@@ -462,6 +462,7 @@ export function HomePage(): ReactNode {
 		set: ({ text, tokens }) =>
 			patchComposerDraft(HOME_COMPOSER, { text, tokens }),
 		inputRef: ref,
+		expanded,
 		onCaret: setCaret,
 		projectId: assistantTarget ? undefined : projectId,
 		addFiles: (files) => void att.addFiles(files),
@@ -580,10 +581,13 @@ export function HomePage(): ReactNode {
 		const text =
 			prev && seed.text ? `${prev}\n\n${seed.text}` : prev || seed.text;
 		if (text !== prev) patchComposerDraft(HOME_COMPOSER, { text });
-		// 从某个项目过来：上次给别的项目选的执行位置不跟过来，按这个项目的默认
-		if (seed.projectId && seed.projectId !== getHomeChoice().projectId)
+		// 换了项目（或明确不选项目）：上次给别的项目选的执行位置不跟过来，按这个项目的默认
+		if (
+			seed.projectId !== undefined &&
+			(seed.projectId ?? undefined) !== getHomeChoice().projectId
+		)
 			patchHomeChoice({
-				projectId: seed.projectId,
+				projectId: seed.projectId ?? undefined,
 				executor: { kind: "new_orb" },
 				runner: null,
 				box: null,
@@ -609,8 +613,12 @@ export function HomePage(): ReactNode {
 				runner: null,
 			});
 		}
-		// 系统分享进来的附件是线程附件、Space 里只能放工作线程：对象同样切回工作线程
-		if (seed.executor || seed.attachments || seed.space)
+		// 系统分享进来的附件是线程附件，项目、待办、Space 里也只能放工作线程：对象同样切回工作线程，已选的模型留着
+		const { target: chosen } = getHomeChoice();
+		if (
+			(seed.executor || seed.attachments || seed.space || seed.projectId) &&
+			(!chosen || chosen.kind === "assistant")
+		)
 			patchHomeChoice({ target: { kind: "role", role: "default" } });
 		if (seed.attachments) addUploaded({ attachments: seed.attachments });
 		requestAnimationFrame(() => {
@@ -672,7 +680,11 @@ export function HomePage(): ReactNode {
 		patchHomeChoice({ profile: id === defaultProfileId ? null : id });
 		setPill(null);
 	};
-	const newOrbDefault = defaultNewOrb(providers.data, project);
+	// 项目还没读到时不知道它的默认落点，先不显示一个可能不对的
+	const projectPending = !!projectId && !project && projects.isPending;
+	const newOrbDefault = projectPending
+		? undefined
+		: defaultNewOrb(providers.data, project);
 	const shownNewOrb = executor.provider
 		? { provider: executor.provider, type: executor.type }
 		: newOrbDefault;
@@ -697,7 +709,7 @@ export function HomePage(): ReactNode {
 						badge: shownNewOrb.type,
 					}
 				: { label: t("newThread.newOrb"), main: t("newThread.newOrb") };
-	// 上次选的项目、机器或 Profile 已经没有了：改回默认并说明。只核对这次打开首页时带进来的那些，
+	// 上次选的项目、机器或 Profile 已经没有、离线或停用了：改回默认并说明，不卡住发送。只核对这次打开首页时带进来的那些，
 	// 且等列表是新拉到的才下结论（刚建好的项目可能还不在旧列表里）
 	const [restored] = useState(getHomeChoice);
 	const [dropped, setDropped] = useState<string[]>([]);
@@ -718,6 +730,7 @@ export function HomePage(): ReactNode {
 				(p) =>
 					p.name === executor.provider &&
 					!p.disabledAt &&
+					p.online &&
 					p.orbTypes.some((o) => o.name === executor.type),
 			),
 		runner:
@@ -725,7 +738,15 @@ export function HomePage(): ReactNode {
 			runnerPick === restored.runner &&
 			runners.isSuccess &&
 			!runners.isFetching &&
-			!runners.data.runners.some((r) => r.id === runnerPick.runnerId),
+			!runners.data.runners.some(
+				(r) => r.id === runnerPick.runnerId && r.online,
+			),
+		box:
+			boxPick !== null &&
+			boxPick === restored.box &&
+			boxes.isSuccess &&
+			!boxes.isFetching &&
+			boxLabel(boxPick, boxes.data.boxes, t).state === "gone",
 		profile:
 			!!profilePick &&
 			profilePick === restored.profile &&
@@ -733,13 +754,22 @@ export function HomePage(): ReactNode {
 			!profiles.isFetching &&
 			!profileList.some((p) => p.id === profilePick),
 	};
-	const goneKey = (["project", "executor", "runner", "profile"] as const)
+	const goneKey = (["project", "executor", "runner", "box", "profile"] as const)
 		.filter((k) => gone[k])
 		.join();
 	useEffect(() => {
 		if (!goneKey) return;
-		const keys = goneKey.split(",");
 		const now = getHomeChoice();
+		// 同一次提交里别处带来的新选择（种子）已经换掉的不再动
+		const same = {
+			project: now.projectId === restored.projectId,
+			executor: now.executor === restored.executor,
+			runner: now.runner === restored.runner,
+			box: now.box === restored.box,
+			profile: now.profile === restored.profile,
+		};
+		const keys = goneKey.split(",").filter((k) => same[k as keyof typeof same]);
+		if (keys.length === 0) return;
 		const names: string[] = [];
 		if (keys.includes("project")) {
 			names.push(t("newThread.gone.project"));
@@ -753,14 +783,18 @@ export function HomePage(): ReactNode {
 			names.push(now.runner?.runnerName ?? "");
 			patchHomeChoice({ runner: null });
 		}
+		if (keys.includes("box")) {
+			names.push(now.box?.app ?? "Box");
+			patchHomeChoice({ box: null });
+		}
 		if (keys.includes("profile")) {
 			names.push(t("newThread.profileTitle"));
 			patchHomeChoice({ profile: null });
 		}
 		setDropped((d) => [...d, ...names]);
-	}, [goneKey, t]);
+	}, [goneKey, restored, t]);
 	const projectName = projectId
-		? (project?.name ?? projectId)
+		? (project?.name ?? (projectPending ? "…" : projectId))
 		: t("newThread.noProject");
 	const projectText: PillText = { label: projectName, main: projectName };
 	const roles = useRoleOptions();
@@ -1033,7 +1067,8 @@ export function HomePage(): ReactNode {
 	submitRef.current = submit;
 	/** 从放大编辑层发出时先回到托盘：错误、密钥询问与发送动画都在那里 */
 	const sendNow = () => {
-		if (expanded) toggleExpanded(false);
+		// 密钥询问还没答完：先别换挂载点，填到一半的名字和范围会丢
+		if (expanded && !tok.pending) toggleExpanded(false);
 		void submit();
 	};
 

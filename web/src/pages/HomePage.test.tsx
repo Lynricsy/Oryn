@@ -27,7 +27,11 @@ import {
 	resetComposerSync,
 	type ServerComposerDraft,
 } from "../state/composer-sync";
-import { getHomeChoice, reloadHomeChoice } from "../state/home-choice";
+import {
+	getHomeChoice,
+	patchHomeChoice,
+	reloadHomeChoice,
+} from "../state/home-choice";
 import {
 	connectionStore,
 	indexStore,
@@ -228,10 +232,11 @@ function Where() {
 	return <span data-testid="where">{useLocation().pathname}</span>;
 }
 
-function renderHome() {
-	const client = new QueryClient({
+function renderHome(
+	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
-	});
+	}),
+) {
 	return render(
 		<QueryClientProvider client={client}>
 			<MemoryRouter>
@@ -733,6 +738,21 @@ describe("执行位置胶囊直接显示默认落点", () => {
 		expect(posts[0]?.body).toHaveProperty("executor", { kind: "new_orb" });
 	});
 
+	it("上次选的机器离线了：改回默认并说明", async () => {
+		patchHomeChoice({
+			executor: { kind: "new_orb", provider: "remote", type: "big" },
+		});
+		providerList = {
+			...providerList,
+			providers: [twoProviders()[0], { ...twoProviders()[1], online: false }],
+		};
+		renderHome();
+		expect(await screen.findByTestId("home-dropped")).toHaveTextContent(
+			"remote",
+		);
+		expect(await executorPill()).toHaveAccessibleName("local · medium");
+	});
+
 	it("从另一个项目过来新建：上次选的机器不跟过去，按那个项目的默认", async () => {
 		const first = renderHome();
 		await choose();
@@ -746,6 +766,46 @@ describe("执行位置胶囊直接显示默认落点", () => {
 		expect(
 			await screen.findByRole("button", { name: "remote · big" }),
 		).toBeVisible();
+	});
+
+	it("上次选了全局助手没发：从项目点「新线程」照样是那个项目的工作线程", async () => {
+		patchHomeChoice({ target: { kind: "assistant" } });
+		uiStore.getState().seedHome({ text: "修一下", projectId: "prj_1" });
+		renderHome();
+		await screen.findByRole("button", { name: "oryn" });
+		fireEvent.keyDown(prompt(), { key: "Enter" });
+		await waitFor(() => expect(posts).toHaveLength(1));
+		expect(posts[0]).toMatchObject({
+			path: "/api/v1/threads",
+			body: { projectId: "prj_1" },
+		});
+	});
+
+	it("分享时选了「不选项目」：不沿用上次的项目和机器", async () => {
+		patchHomeChoice({
+			projectId: "prj_1",
+			executor: { kind: "new_orb", provider: "remote", type: "big" },
+		});
+		uiStore.getState().seedHome({ text: "看看这个", projectId: null });
+		renderHome();
+		expect(await screen.findByRole("button", { name: "无项目" })).toBeVisible();
+		expect(
+			await screen.findByRole("button", { name: "local · medium" }),
+		).toBeVisible();
+	});
+
+	it("上次的项目刚归档，这次从别的项目过来：留着新项目，不当成失效清掉", async () => {
+		patchHomeChoice({ projectId: "prj_old" });
+		reloadHomeChoice();
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+		});
+		client.setQueryData(["projects"], { projects: projectList });
+		uiStore.getState().seedHome({ text: "", projectId: "prj_1" });
+		renderHome(client);
+		expect(await screen.findByRole("button", { name: "oryn" })).toBeVisible();
+		expect(getHomeChoice().projectId).toBe("prj_1");
+		expect(screen.queryByTestId("home-dropped")).toBeNull();
 	});
 
 	it("手机上模型、机器、项目都写出名字", async () => {

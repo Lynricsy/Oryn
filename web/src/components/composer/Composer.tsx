@@ -399,6 +399,7 @@ export const Composer = memo(function Composer({
 		set: (next) =>
 			patchComposerDraft(threadId, { text: next.text, tokens: next.tokens }),
 		inputRef: ref,
+		expanded,
 		onCaret: setCaret,
 		threadId,
 		projectId,
