@@ -1,0 +1,12 @@
+m1 typeedit desktop 5 assistant type
+m1 typeedit desktop 3 assistant again
+m1 typeedit touch 5 assistant type
+m1 typeedit touch 3 assistant again
+m1 typeedit desktop 5 bot type
+m1 typeedit desktop 3 bot again
+m1 typeedit touch 5 bot type
+m1 typeedit touch 3 bot again
+m1 typeedit desktop 5 space type
+m1 typeedit desktop 3 space again
+m1 typeedit touch 5 space type
+m1 typeedit touch 3 space again

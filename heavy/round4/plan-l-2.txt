@@ -1,0 +1,16 @@
+m1 lane desktop 5 over park
+m1 lane desktop 5 mid park
+m1 lane desktop 5 stop park
+m1 lane desktop 5 over new
+m1 lane desktop 5 mid new
+m1 lane desktop 5 stop new
+m1 lane touch 5 over park
+m1 lane touch 5 mid park
+m1 lane touch 5 stop park
+m1 lane touch 5 over new
+m1 lane touch 5 mid new
+m1 lane touch 5 stop new
+m1 lane desktop 5 midcp TERM park
+m1 lane desktop 5 midcp KILL park
+m1 lane touch 5 midcp TERM park
+m1 lane touch 5 midcp KILL park
