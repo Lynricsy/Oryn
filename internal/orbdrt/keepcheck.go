@@ -16,6 +16,7 @@ import (
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/gitdiff"
+	"github.com/Lynricsy/Oryn/internal/gitindex"
 )
 
 // 放回之前与续做之前的核对：凡是不能确定来自留存或放回之前的内容，都当成主人或 agent 的，不覆盖。
@@ -200,6 +201,108 @@ func (p *restorer) hiddenEdits(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// notKept 从新环境没暂存的改动里去掉内容与留存相同的（记在 same），返回其余的。只写对象，不碰暂存区。
+func (p *restorer) notKept(ctx context.Context, loose []string) ([]string, error) {
+	want := keepWant(p.k)
+	if len(want) == 0 {
+		return loose, nil
+	}
+	gitDir, err := p.git(ctx, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(p.r.tmpDir(), 0o700); err != nil {
+		return nil, fsError(err)
+	}
+	dir, err := os.MkdirTemp(p.r.tmpDir(), "keep-")
+	if err != nil {
+		return nil, fsError(err)
+	}
+	defer os.RemoveAll(dir)
+	idx := filepath.Join(dir, "index")
+	if err := gitindex.Copy(filepath.Join(gitDir, "index"), idx); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fsError(err)
+	}
+	env := map[string]string{"GIT_INDEX_FILE": idx}
+	if err := p.stage(ctx, env, loose); err != nil {
+		return nil, err
+	}
+	res, err := p.r.gitLong(ctx, p.top, env, nil, "write-tree")
+	if err != nil {
+		return nil, err
+	}
+	p.before.Index = strings.TrimSpace(string(res.out))
+	diff, _, err := p.r.diffNames(ctx, p.top, p.before.Index, want[0])
+	if err != nil {
+		return nil, err
+	}
+	differs := map[string]bool{}
+	for _, d := range diff {
+		differs[d.Path] = true
+	}
+	var rest []string
+	for _, f := range loose {
+		if differs[f] {
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) == 0 {
+		p.same = loose
+	}
+	return rest, nil
+}
+
+func (p *restorer) stage(ctx context.Context, env map[string]string, paths []string) error {
+	_, err := p.r.gitLong(ctx, p.top, env, []byte(strings.Join(paths, "\x00")+"\x00"),
+		"--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
+}
+
+// stageSame 把内容相同的先放进暂存区：read-tree 看到暂存区里已经是留存的内容，就不动这些文件，也不当成会被盖掉的。
+func (p *restorer) stageSame(ctx context.Context) error {
+	if len(p.same) == 0 {
+		return nil
+	}
+	if err := p.stage(ctx, nil, p.same); err != nil {
+		return err
+	}
+	if tree, err := p.git(ctx, "write-tree"); err != nil {
+		return err
+	} else if tree != p.before.Index {
+		return errf(http.StatusConflict, "keep_files_changed", "files in %s changed while the code was being put back", p.top)
+	}
+	return nil
+}
+
+// putSame 在退回之后把内容相同的文件放回工作区：它们在放回之前就在。
+func (p *restorer) putSame(ctx context.Context) error {
+	if len(p.same) == 0 {
+		return nil
+	}
+	kept := map[string]bool{}
+	res, err := p.r.gitLong(ctx, p.top, nil, nil, "ls-tree", "-r", "-z", "--name-only", keepWant(p.k)[0])
+	if err != nil {
+		return err
+	}
+	for _, f := range gitdiff.NULFields(res.out) {
+		kept[f] = true
+	}
+	var write []string
+	for _, f := range p.same {
+		if kept[f] {
+			write = append(write, f)
+		} else if err := os.Remove(filepath.Join(p.top, filepath.FromSlash(f))); err != nil && !errors.Is(err, fs.ErrNotExist) { // 放回之前就删掉了的
+			return fsError(err)
+		}
+	}
+	if len(write) == 0 {
+		return nil
+	}
+	_, err = p.r.gitLong(ctx, p.top, nil, []byte(strings.Join(write, "\x00")+"\x00"),
+		"--literal-pathspecs", "restore", "--worktree", "--source="+keepWant(p.k)[0], "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
+}
+
 // readBefore 记下放回之前的样子，并用 ref 指着原来的提交：放回之后仍然找得到。
 func (p *restorer) readBefore(ctx context.Context) (err error) {
 	b := &p.before
@@ -310,7 +413,7 @@ func (p *restorer) indexUntouched(ctx context.Context, want string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	known := []string{p.before.From, want, index}
+	known := []string{p.before.From, p.before.Index, want, index}
 	if p.k.Head != nil {
 		known = append(known, *p.k.Head)
 	} else if cur == empty {

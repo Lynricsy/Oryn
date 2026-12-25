@@ -570,6 +570,54 @@ func TestKeepRestoreWriteFailure(t *testing.T) {
 	assert.Equal(t, a.state(), b.state())
 }
 
+// 项目 setup 在新环境里又生成了一样的文件、做了一样的改动：不算冲突，照样放回；写不下时退回，这些文件还在。
+func TestKeepRestoreSameFilesAlreadyThere(t *testing.T) {
+	origin := keepOrigin(t)
+	setup := func(e *codeEnv) {
+		e.write("gen/文 件.txt", "generated\n")
+		e.write("b.txt", "b\nlocked by setup\n")
+		require.NoError(t, os.Remove(filepath.Join(e.repo, "gone.txt")))
+	}
+	a := newCodeEnv(t, origin)
+	setup(a)
+	a.commit("done.txt", "committed\n")
+	a.write("a.txt", "mine\n")
+	a.write("staged.txt", "staged\n")
+	a.git("add", "staged.txt")
+	a.write("locked/new.txt", "new\n")
+	var c keptCopy
+	a.keep(&c, "workspace/repo")
+
+	b := newCodeEnv(t, origin)
+	setup(b)
+	before := b.state()
+	require.NoError(t, os.Mkdir(filepath.Join(b.repo, "locked"), 0o555))
+	code, _ := b.restoreCode(&c, apigen.KeptRestoreModeAuto)
+	assert.NotEqual(t, http.StatusOK, code)
+	require.NoError(t, os.Remove(filepath.Join(b.repo, "locked")))
+	assert.Equal(t, before, b.state())
+	res := b.restore(&c, apigen.KeptRestoreModeAuto)
+	require.Equal(t, apigen.KeptRestoreResultStateRestored, res.State, "%+v", res)
+	assert.Equal(t, a.state(), b.state())
+
+	for name, change := range map[string]func(*codeEnv){
+		"内容不同":  func(e *codeEnv) { e.write("gen/文 件.txt", "another\n") },
+		"还有别的":  func(e *codeEnv) { e.write("extra.txt", "x\n") },
+		"已经暂存了": func(e *codeEnv) { e.git("add", "b.txt") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newCodeEnv(t, origin)
+			setup(d)
+			change(d)
+			before := d.state()
+			res := d.restore(&c, apigen.KeptRestoreModeAuto)
+			assert.Equal(t, apigen.KeptRestoreResultStateChoose, res.State)
+			assert.NotEmpty(t, res.Dirty)
+			assert.Equal(t, before, d.state())
+		})
+	}
+}
+
 // 中断之后有人动过仓库：再试不冲掉新工作。改没改过的文件、改放回到一半的文件、新提交、暂存、换分支都算；原来的提交仍有 ref
 // 指着，再试时由主人选。
 func TestKeepRestoreRetryKeepsNewWork(t *testing.T) {

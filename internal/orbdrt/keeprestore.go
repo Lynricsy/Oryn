@@ -126,6 +126,7 @@ type keepBefore struct {
 	HeadRef string `json:"headRef,omitempty"` // HEAD 指着的分支；游离时为空
 	Head    string `json:"head,omitempty"`    // HEAD 的提交；还没有提交时为空
 	Branch  string `json:"branch,omitempty"`  // 要放回的那个分支原来的提交；没有时为空
+	Index   string `json:"index,omitempty"`   // 内容与留存相同的改动先放进暂存区之后的树；没有这样的改动时为空
 }
 
 func (r *Runtime) keepJournalPath() string {
@@ -402,6 +403,8 @@ type restorer struct {
 	begin  func() error
 	resume bool
 	before keepBefore
+	// same 是新环境里已有的改动中内容与留存一样的：项目 setup 每次都会生成的文件多半如此，不算冲突。
+	same []string
 }
 
 func (p *restorer) start() error {
@@ -517,13 +520,21 @@ func (p *restorer) conflict(ctx context.Context) (theirs string, inPlace bool, e
 	if err != nil {
 		return "", false, err
 	}
-	st, err := p.r.gitLong(ctx, p.top, nil, nil, "status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=dirty")
+	st, err := p.r.gitLong(ctx, p.top, nil, nil, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty")
 	if err != nil {
 		return "", false, err
 	}
+	var loose []string // 只在工作区里、没有暂存的
 	for _, f := range gitdiff.NULFields(st.out) {
 		if len(f) > 3 {
-			p.res.Dirty = append(p.res.Dirty, f[3:])
+			if p.res.Dirty = append(p.res.Dirty, f[3:]); f[0] == ' ' || f[0] == '?' {
+				loose = append(loose, f[3:])
+			}
+		}
+	}
+	if len(loose) > 0 && len(loose) == len(p.res.Dirty) {
+		if p.res.Dirty, err = p.notKept(ctx, loose); err != nil {
+			return "", false, err
 		}
 	}
 	hidden, err := p.hiddenEdits(ctx)
@@ -688,7 +699,7 @@ func (p *restorer) inPlace(ctx context.Context) error {
 	}
 	leaving := removedPaths(list)
 	for _, c := range list {
-		if c.Status != apigen.KeptChangeStatusAdded {
+		if c.Status != apigen.KeptChangeStatusAdded || slices.Contains(p.same, c.Path) {
 			continue
 		}
 		in, err := p.inTheWay(c.Path, leaving)
@@ -706,6 +717,9 @@ func (p *restorer) inPlace(ctx context.Context) error {
 	p.setChanges(list)
 	if err := p.start(); err != nil {
 		return err
+	}
+	if err := p.stageSame(ctx); err != nil {
+		return p.undo(ctx, list, err)
 	}
 	if _, err := p.git(ctx, "read-tree", "-m", "-u", from, want[0]); err != nil {
 		return p.undo(ctx, list, err)
@@ -731,7 +745,7 @@ func (p *restorer) undo(ctx context.Context, list []apigen.KeptChange, cause err
 		return errf(http.StatusConflict, "keep_files_changed", "files in %s changed while the code was being put back; they were left alone: %v", p.top, cause)
 	}
 	for _, c := range list {
-		if c.Status != apigen.KeptChangeStatusAdded {
+		if c.Status != apigen.KeptChangeStatusAdded || slices.Contains(p.same, c.Path) {
 			continue
 		}
 		// 上级路径可能还是放回之前的符号链接：只删真在这个位置上的文件，不顺着链接删到别处
@@ -745,6 +759,9 @@ func (p *restorer) undo(ctx context.Context, list []apigen.KeptChange, cause err
 		}
 	}
 	if _, err := p.git(ctx, "read-tree", "--reset", "-u", p.before.From); err != nil {
+		return errors.Join(cause, err)
+	}
+	if err := p.putSame(ctx); err != nil {
 		return errors.Join(cause, err)
 	}
 	return errors.Join(cause, os.Remove(p.r.keepJournalPath()))
