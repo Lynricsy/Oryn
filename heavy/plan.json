@@ -4,8 +4,8 @@
     {
       "name": "rk-secret",
       "run": "bash $HEAVY/memtest/rk-run.sh secret; a=$?; bash $HEAVY/memtest/rk-run.sh mutants && exit $a",
-      "rounds": 1,
-      "minutes": 45
+      "rounds": 5,
+      "minutes": 60
     },
     {
       "name": "rk-exit",
