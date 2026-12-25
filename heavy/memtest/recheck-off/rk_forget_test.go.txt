@@ -14,7 +14,7 @@ import (
 func TestRKForget(t *testing.T) {
 	r, ctx := rkBoot(t)
 	model := rkModel(t, func(string, []string) (string, string) { return "知道了，RKREPLY。", "" })
-	for i, c := range []string{"忘掉线程后接着聊", "删掉那一条后接着聊", "忘掉线程后复制再聊", "对照：不忘掉", "对照：忘掉后不再聊"} {
+	for i, c := range []string{"忘掉线程后接着聊", "删掉那一条后接着聊", "忘掉线程后复制再聊", "忘掉时还有一轮没写，不再聊，agent 退出", "对照：不忘掉", "对照：忘掉后不再聊"} {
 		t.Run(c, func(t *testing.T) {
 			r.t = t
 			id := string(rune('a' + i))
@@ -38,6 +38,11 @@ func TestRKForget(t *testing.T) {
 			require.Eventually(t, func() bool { return docs(old) == "1" }, 60*time.Second, 300*time.Millisecond, "没碰到：3 轮后没有自动写入")
 			r.rkIdle()
 			require.True(t, recall(old), "没碰到：忘掉之前召回不到")
+			if c == "忘掉时还有一轮没写，不再聊，agent 退出" {
+				o.say(old + " 第四句：备用钥匙在绿色抽屉里。") // 没满 3 轮，还没有写
+				time.Sleep(3 * time.Second)
+				require.Equal(t, "0", docs("第四句"), "没碰到：第四轮已经写过了")
+			}
 			doc := r.one("SELECT document_id FROM memory_documents WHERE thread_id = '" + thread + "'")
 			forgot := c != "对照：不忘掉"
 			if forgot {
@@ -58,7 +63,7 @@ func TestRKForget(t *testing.T) {
 			}
 			r.enter(c + "/之后")
 			switch c {
-			case "对照：忘掉后不再聊":
+			case "对照：忘掉后不再聊", "忘掉时还有一轮没写，不再聊，agent 退出":
 				o.quit()
 			case "忘掉线程后复制再聊":
 				o.quit() // 复制出来的线程：新的线程编号，会话文件原样带过去

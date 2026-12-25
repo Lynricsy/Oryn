@@ -2,10 +2,10 @@
   "ref": "cc7ec7bdf714e4549e725d81fe4cb1f4e83371fb",
   "shards": [
     {
-      "name": "rk-try",
-      "run": "bash $HEAVY/memtest/rk-run.sh secret; a=$?; bash $HEAVY/memtest/rk-run.sh forget && exit $a",
+      "name": "rk-secret-try",
+      "run": "bash $HEAVY/memtest/rk-run.sh secret; a=$?; bash $HEAVY/memtest/rk-run.sh mutants && exit $a",
       "rounds": 1,
-      "minutes": 40
+      "minutes": 45
     }
   ]
 }
