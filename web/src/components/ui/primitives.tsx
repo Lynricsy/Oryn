@@ -1566,6 +1566,8 @@ const FRIENDLY_CODES = [
 	"question_withdrawn",
 	"question_expired",
 	"question_closed",
+	// 旧 Core 不执行 /loop 的条件
+	"loop_condition_unsupported",
 ] as const;
 
 type FriendlyCode = (typeof FRIENDLY_CODES)[number];
