@@ -2419,6 +2419,7 @@
 		"notReadRedacted": "里面有图片之后打了码，没有遮住的那份不会放回。",
 		"steerRestore": "放回输入框",
 		"steerDiscard": "丢弃",
+		"readonly": "只能查看，不能发送",
 		"steerRestored": "已放到主对话的输入框上方"
 	},
 	"btw": {

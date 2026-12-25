@@ -2419,6 +2419,7 @@
 		"notReadRedacted": "It carries an image that was redacted later. The unredacted version will not be put back.",
 		"steerRestore": "Put back",
 		"steerDiscard": "Discard",
+		"readonly": "Read-only — you can't send messages here",
 		"steerRestored": "Put above the message box of the main conversation"
 	},
 	"btw": {
