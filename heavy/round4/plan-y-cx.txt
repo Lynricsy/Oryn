@@ -1,0 +1,12 @@
+m1 typeedit desktop 1 busy swaplong
+m1 typeedit desktop 1 idle swaplong
+m1 typeedit desktop 1 park swaplong
+m1 typeedit desktop 1 busy swapsame
+m1 typeedit desktop 1 idle swapsame
+m1 typeedit desktop 1 busy insfront
+m1 typeedit desktop 1 idle insfront
+m1 typeedit desktop 1 busy escsame
+m1 typeedit desktop 1 busy devsame
+m1 typeedit desktop 1 idle devsame
+m1 typeedit desktop 1 idle slashsame
+m1 typeedit desktop 1 idle slashswap
