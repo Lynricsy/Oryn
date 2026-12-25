@@ -7,15 +7,10 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { ApiError } from "../../api/client";
 import { useBreakpoint } from "../../lib/viewport";
-import {
-	uiStore,
-	usePageChromeLeft,
-	useSidebarToggleShown,
-} from "../../state/ui";
 import { Sheet } from "../ui/data";
-import { Icon, type IconName } from "../ui/icons";
-import { Button, EmptyState, IconButton } from "../ui/primitives";
-import { ChromeLead, WindowControls } from "./WindowControls";
+import type { IconName } from "../ui/icons";
+import { Button, EmptyState } from "../ui/primitives";
+import { PageHeader } from "./PageHeader";
 
 /** 每种对象的图标与返回去处。 */
 const KINDS = {
@@ -41,33 +36,30 @@ export function NotFoundPage({
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const expanded = useBreakpoint() === "expanded";
-	const sidebarToggle = useSidebarToggleShown();
-	const chromeLeft = usePageChromeLeft();
 	const { icon, to, back } = KINDS[kind];
 	return (
 		<Sheet
 			inset={expanded}
-			className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+			className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col"
 		>
-			<header
-				data-window-drag=""
-				className="flex h-12 shrink-0 items-center gap-2 border-border border-b px-3"
-			>
-				<ChromeLead show={chromeLeft} />
-				{sidebarToggle && (
-					<IconButton
-						icon={expanded ? "sidebar" : "menu"}
-						label={t("nav.sidebar")}
-						data-sidebar-toggle=""
-						onClick={() => uiStore.getState().toggleSidebar()}
-					/>
-				)}
-				<Icon name={icon} size={16} className="shrink-0 text-faint" />
-				<h1 className="min-w-0 flex-1 truncate font-semibold text-sm">
-					{t(`notFoundPage.kind.${kind}`)}
-				</h1>
-				<WindowControls side="right" className="-mr-1" />
-			</header>
+			<PageHeader
+				icon={icon}
+				title={t(`notFoundPage.kind.${kind}`)}
+				nav={{
+					id: `missing:${kind}`,
+					back: to,
+					menu: [
+						[
+							{
+								key: "back",
+								icon,
+								label: t(`notFoundPage.back.${back}`),
+								onSelect: () => navigate(to),
+							},
+						],
+					],
+				}}
+			/>
 			<div
 				data-testid="not-found"
 				className="flex min-h-0 flex-1 items-center justify-center pb-safe"

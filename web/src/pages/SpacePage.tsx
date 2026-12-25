@@ -408,6 +408,7 @@ function SpaceView({
 	spaceId: string;
 	onEdit: (space: Space) => void;
 }): ReactNode {
+	const { t } = useTranslation();
 	const bp = useBreakpoint();
 	const expanded = bp === "expanded";
 	const compact = bp === "compact";
