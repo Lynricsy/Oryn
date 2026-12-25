@@ -109,7 +109,9 @@ vi.mock("../components/thread/Dialogs", () => ({
 	ThreadDialogs: () => null,
 	useSubagentTree: () => ({ nodes: [] }),
 }));
-vi.mock("../components/thread/EnvBanner", () => ({ EnvBanner: () => null }));
+vi.mock("../components/thread/EnvBanner", () => ({
+	EnvBanner: () => <div data-testid="env-banner" />,
+}));
 vi.mock("../components/thread/ModeBar", () => ({
 	AboveEditorWidgets: () => null,
 	BelowEditorWidgets: () => null,
@@ -779,6 +781,40 @@ describe("ThreadPage：Bot 线程在派出它的 Bot 下打开", () => {
 	it("不是 Bot 线程却走了 Bot 下的地址 → /t/<id>", () => {
 		open("/assistant/b/bot_r/t/T-b", { originBotId: "bot_r" });
 		expect(screen.getByTestId("where")).toHaveTextContent("/t/T-b");
+	});
+});
+
+describe("ThreadScreen 协调对话：启动失败", () => {
+	const TID = "T-coord-failed";
+
+	it("agent 没能启动时给出原因与「重试」；正常时不显示环境提示", () => {
+		render(
+			<MemoryRouter initialEntries={[`/assistant/${TID}`]}>
+				<ThreadScreen
+					threadId={TID}
+					variant="coordinator"
+					header={() => null}
+				/>
+			</MemoryRouter>,
+			{ wrapper: queryWrapper() },
+		);
+		act(() =>
+			getThreadStore(TID)
+				.getState()
+				.patchLocal({ thread: { id: TID } as Thread, snapshotReceived: true }),
+		);
+		expect(screen.queryByTestId("env-banner")).toBeNull();
+		act(() =>
+			getThreadStore(TID)
+				.getState()
+				.patchLocal({
+					thread: {
+						id: TID,
+						error: { kind: "agent_failed", reason: "exit 1" },
+					} as Thread,
+				}),
+		);
+		expect(screen.getByTestId("env-banner")).toBeInTheDocument();
 	});
 });
 

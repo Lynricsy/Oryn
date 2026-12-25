@@ -101,6 +101,7 @@ import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
@@ -474,6 +475,7 @@ export function ThreadScreen({
 	const sidebarShown = useSidebarShown(chrome.left !== null);
 	const conn = useConnection((s) => s.status);
 	const known = useIndex((s) => Boolean(s.threads[threadId]));
+	const failedToStart = useThread(threadId, (s) => startFailed(s.thread));
 	const entries = useThread(threadId, (s) => s.entries);
 	const leaf = useThread(threadId, (s) => s.leafEntryId);
 	const liveMessage = useThread(threadId, (s) => s.liveMessage);
@@ -1134,7 +1136,8 @@ export function ThreadScreen({
 											held={firstUi !== undefined || Boolean(plan)}
 										/>
 									)}
-									{!coordinator && (
+									{/* 协调对话没有自己的环境可管，但启动失败时同样要给出原因与「重试」 */}
+									{(!coordinator || failedToStart) && (
 										<EnvBanner key={`env:${threadId}`} threadId={threadId} />
 									)}
 									{!coordinator && (
