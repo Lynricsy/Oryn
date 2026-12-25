@@ -21,6 +21,7 @@ import {
 	ruleInjectionBlocks,
 } from "../lib/custom-messages";
 import type { SessionFiles } from "../lib/local-url";
+import { parseOrynMessage } from "../lib/oryn-message";
 import { openingText, splitReaction } from "../lib/reaction";
 import { indexSpotlight, type SpotlightRecord } from "../lib/spotlight";
 import {
@@ -459,6 +460,22 @@ function markStoppedResults(
 	}
 }
 
+/** 提问被消息打断时补上是谁的消息：`message` 是自动消息（卡片说明原因、让主人补答），`owner` 是主人改用消息回答。 */
+function markAskEnded(
+	results: Map<string, JsonRecord>,
+	ids: readonly string[],
+	message: JsonRecord,
+) {
+	for (const id of ids) {
+		const result = results.get(id);
+		if (result?.toolName !== "ask" || result.isError !== true) continue;
+		const details = isRecord(result.details) ? result.details : {};
+		if (details.orynAskEnded !== undefined) continue;
+		const by = parseOrynMessage(userText(message)) ? "message" : "owner";
+		results.set(id, { ...result, details: { ...details, orynAskEnded: by } });
+	}
+}
+
 function toolCallIdsOf(message: JsonRecord, into: Set<string>) {
 	if (!Array.isArray(message.content)) return;
 	for (const b of message.content) {
@@ -742,7 +759,8 @@ export function buildTranscriptHistory(
 			if (message.stopReason === "aborted" && !hasOutput(message))
 				markStoppedResults(toolResults, batch);
 			batch = [];
-		}
+		} else if (isRecord(message) && message.role === "user")
+			markAskEnded(toolResults, batch, message);
 		mainEntryIds.add(e.entryId);
 		mainFile = e.file;
 	}

@@ -4231,6 +4231,21 @@ button.tv-term-row:hover {
 	font-weight: 600;
 }
 
+.tv-ask-opt--pick {
+	font-family: var(--tv-sans);
+	cursor: pointer;
+}
+
+.tv-ask-opt--pick:hover {
+	box-shadow: inset 0 0 0 1px var(--tv-accent);
+}
+
+@media (pointer: coarse) {
+	.tv-ask-opt--pick {
+		min-height: 40px;
+	}
+}
+
 .tv-ask-opt--off {
 	opacity: 0.5;
 }

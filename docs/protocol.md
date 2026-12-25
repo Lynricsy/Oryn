@@ -429,6 +429,8 @@ Sec-Fetch-Site 不存在：
 |`askDialog`|同 `ask`|`askDialog: {kind:"submit", results:[{id, question, options, multi:false, selectedOptions, customInput?}]}`|
 |其它 / `plan_proposal`|不支持（引导到 Web）|—|
 
+网页在提问（`ask` 的 `form` 请求）上点「不回答」时回 `{cancelled: true, timedOut: true}`：只有 `cancelled` 会让 Core 停下整轮。agent 看到的结果由 oryn-orb.ts 改写成「主人没有选、自行决定后继续」，预选的值照样列出。主人直接发消息（`steer`）同样结束提问，那条消息就是回答。
+
 文字作答：全为数字且在 1..选项数内 = 该选项；与某选项文字相等（忽略首尾空白与大小写）= 该选项；否则接受自由文本时按自由文本，不接受时 `ErrNeedOption`。
 
 ### REST（已鉴权）
@@ -4391,7 +4393,7 @@ form-action 'none'; base-uri 'none'; webrtc 'block'; frame-ancestors <ancestors>
 
 #### 追加消息
 
-`threads.Service.Deliver(ctx, id, AutoMessage{Text: externalBlock(…), Steer: steer}, nil)`：以自动化身份投递，语义同定时任务（不清未读，回合全由自动化投递开启时 `[SILENT]` 安静结束，完成通知照常）。agent 空闲时开启新回合，忙时作为插话（steer）插进当前回合；`steer: false` 时改为排在当前回合之后。错误：`archived` 与 `no_orb` → 409，`queue_full` → 429，`not_found` → 404。受理回 202 后线程的 `status` 回到 `working`，客户端照常轮询。
+`threads.Service.Deliver(ctx, id, AutoMessage{Text: externalBlock(…), Steer: steer}, nil)`：以自动化身份投递，语义同定时任务（不清未读，回合全由自动化投递开启时 `[SILENT]` 安静结束，完成通知照常）。agent 空闲时开启新回合，忙时作为插话（steer）插进当前回合；`steer: false` 时改为排在当前回合之后。工作线程上的自动插话不打断 agent 的提问（`threads/cutin.go`）：只有正在执行一批没有提问的工具时才直接写成 `steer`，否则先按 `followUp` 交给 Core，等提问答完、下一批没有提问的工具开始执行时再用 `promote_queued_message` 提到前面。错误：`archived` 与 `no_orb` → 409，`queue_full` → 429，`not_found` → 404。受理回 202 后线程的 `status` 回到 `working`，客户端照常轮询。
 
 #### 不可信包裹
 
