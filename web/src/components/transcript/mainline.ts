@@ -451,7 +451,8 @@ export interface SayMeta {
 	reason?: "focused" | "quota";
 	trigger?: { kind: string; name?: string };
 	watch?: { scheduleId: string; name: string; endsAt?: number };
-	basis: { kind: string; ref: string }[];
+	/** `title` 是网页标题（只有 `url` 带；旧消息没有） */
+	basis: { kind: string; ref: string; title?: string }[];
 }
 
 /** `tell_owner` 结果里的投递信息；结果还没到、出错或没有 `delivery`（旧版服务端）时为 undefined。 */
@@ -492,7 +493,15 @@ export function sayMeta(result: unknown): SayMeta | undefined {
 		basis: Array.isArray(d.basis)
 			? d.basis.flatMap((b) =>
 					isRecord(b) && typeof b.kind === "string" && typeof b.ref === "string"
-						? [{ kind: b.kind, ref: b.ref }]
+						? [
+								{
+									kind: b.kind,
+									ref: b.ref,
+									...(typeof b.title === "string" && b.title
+										? { title: b.title }
+										: {}),
+								},
+							]
 						: [],
 				)
 			: [],

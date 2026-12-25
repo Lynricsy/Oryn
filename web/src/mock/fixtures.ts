@@ -1994,7 +1994,7 @@ export const automationActions: Schemas["AutomationAction"][] = [
 	},
 ];
 
-/** 主线 mock 里一条 `tell_owner` 的结果：主动消息、过去 24 小时已达上限没推送、由提醒触发、带几条依据。 */
+/** 主线 mock 里一条 `tell_owner` 的结果：主动消息、过去 24 小时已达上限没推送、由提醒触发、带网页来源（一条没有标题，同旧消息）与几条依据。 */
 const MOCK_SAY_RESULT = {
 	ok: true,
 	messageId: "mmsg_mock1",
@@ -2006,7 +2006,19 @@ const MOCK_SAY_RESULT = {
 	},
 	basis: [
 		{ kind: "item", ref: "21" },
-		{ kind: "url", ref: "https://www.keepachangelog.com/zh-CN/1.1.0/" },
+		{ kind: "thread", ref: M9_IDS.spaceIdle },
+		{
+			kind: "url",
+			ref: "https://www.keepachangelog.com/zh-CN/1.1.0/",
+			title: "如何维护更新日志",
+		},
+		{
+			kind: "url",
+			ref: "https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes",
+			title:
+				"Automatically generated release notes: configuring categories, labels and excluded authors - GitHub Docs",
+		},
+		{ kind: "url", ref: "https://semver.org/lang/zh-CN/" },
 	],
 };
 

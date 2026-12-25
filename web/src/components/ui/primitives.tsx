@@ -514,6 +514,8 @@ export interface MenuItem {
 	icon?: IconName;
 	/** 自定义前置图形（如思考级别圆圈）；与 `icon` 二选一 */
 	leading?: ReactNode;
+	/** 整行自己排版（如网页来源的图标、标题与域名）：给出时取代图标、文案与行尾提示，所在子菜单放宽。 */
+	card?: ReactNode;
 	/** 单选菜单项：给出时为 `menuitemradio`，选中项右侧打勾 */
 	checked?: boolean;
 	danger?: boolean;
@@ -571,6 +573,13 @@ export function MenuSection({
 			{children}
 		</div>
 	);
+}
+
+/** 菜单面板的宽度：有自己排版的行（`card`）时用固定的宽版，否则随内容、不窄于 `min`。 */
+export function menuWidth(items: readonly MenuItem[], min: string): string {
+	return items.some((i) => i.card !== undefined)
+		? "w-88 max-w-[calc(100vw-16px)]"
+		: `w-max ${min} max-w-72`;
 }
 
 /** 子菜单顶部的说明块：内凹的浅托盘，不可点。 */
@@ -722,7 +731,8 @@ export function Menu({
 					role="menu"
 					side={side}
 					align={align === "right" ? "end" : "start"}
-					className="w-max min-w-52 max-w-72"
+					maxHeight={list.some((i) => i.card !== undefined) ? 480 : undefined}
+					className={menuWidth(list, "min-w-52")}
 					bodyClassName="p-1"
 				>
 					{header && !sub && (
@@ -775,24 +785,32 @@ export function Menu({
 										item.onSelect?.();
 									}}
 								>
-									{item.leading ? (
-										// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
-										<span
-											aria-hidden
-											className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
-										>
-											{item.leading}
-										</span>
+									{item.card !== undefined ? (
+										item.card
 									) : (
-										item.icon && (
-											<Icon
-												name={item.icon}
-												size={14}
-												className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
-											/>
-										)
+										<>
+											{item.leading ? (
+												// 前置图形只是装饰（如思考级别圆圈自带 role=img），菜单项的名字就是文案
+												<span
+													aria-hidden
+													className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
+												>
+													{item.leading}
+												</span>
+											) : (
+												item.icon && (
+													<Icon
+														name={item.icon}
+														size={14}
+														className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+													/>
+												)
+											)}
+											<span className="min-w-0 flex-1 truncate">
+												{item.label}
+											</span>
+										</>
 									)}
-									<span className="min-w-0 flex-1 truncate">{item.label}</span>
 									{/* 勾跟在文字后、行尾提示前：占的是文字区的余量，提示与箭头不被挤开 */}
 									{item.checked && (
 										<Icon
