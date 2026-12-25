@@ -1,0 +1,111 @@
+package memory_test
+
+// S3：忘掉线程（或删掉它那条）之后接着聊满 3 轮，旧内容在不在。用 Core 的缺省设置：每 3 轮把整段会话重写一次。
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestRKForget(t *testing.T) {
+	r, ctx := rkBoot(t)
+	model := rkModel(t, func(string, []string) (string, string) { return "知道了，RKREPLY。", "" })
+	for i, c := range []string{"忘掉线程后接着聊", "删掉那一条后接着聊", "忘掉线程后复制再聊", "对照：不忘掉", "对照：忘掉后不再聊"} {
+		t.Run(c, func(t *testing.T) {
+			r.t = t
+			id := string(rune('a' + i))
+			thread, project, old, fresh := "T-"+id, "prj_"+id, "RKOLD"+id, "RKNEW"+id
+			r.project(project)
+			front := r.rkFront(thread, project)
+			home, sessions := t.TempDir(), filepath.Join(t.TempDir(), "s")
+			docs := func(mark string) string {
+				return r.sql("select count(*) from documents where original_text like '%" + mark + "%'")
+			}
+			recall := func(mark string) bool {
+				code, body := r.gateway(thread, project, "POST", "/memories/recall", map[string]any{"query": mark + " 仓库钥匙在哪里"})
+				require.Equal(t, 200, code, body)
+				return containsText(body, mark)
+			}
+			r.enter(c + "/之前")
+			o := rkStart(t, home, sessions, front.URL, model.URL, project, nil)
+			for _, s := range []string{"第一句", "第二句", "第三句"} {
+				o.say(old + " " + s + "：仓库钥匙在蓝色抽屉里。")
+			}
+			require.Eventually(t, func() bool { return docs(old) == "1" }, 60*time.Second, 300*time.Millisecond, "没碰到：3 轮后没有自动写入")
+			r.rkIdle()
+			require.True(t, recall(old), "没碰到：忘掉之前召回不到")
+			doc := r.one("SELECT document_id FROM memory_documents WHERE thread_id = '" + thread + "'")
+			forgot := c != "对照：不忘掉"
+			if forgot {
+				if c == "删掉那一条后接着聊" {
+					require.NoError(t, r.svc.DeleteDocument(ctx, doc))
+				} else {
+					out, err := r.svc.ForgetThread(ctx, thread)
+					require.NoError(t, err)
+					require.Equal(t, 1, out.Deleted+out.Pending)
+				}
+				require.Eventually(t, func() bool {
+					_, _ = r.st.DB.Exec("UPDATE memory_tombstones SET next_attempt_at = 0")
+					_, _ = r.svc.RetryTombstones(ctx)
+					return docs(old) == "0" && r.one("SELECT count(*) FROM memory_tombstones") == "0"
+				}, 60*time.Second, time.Second, "没碰到：没有删干净")
+				r.rkIdle()
+				require.False(t, recall(old), "没碰到：删完还召回得到")
+			}
+			r.enter(c + "/之后")
+			switch c {
+			case "对照：忘掉后不再聊":
+				o.quit()
+			case "忘掉线程后复制再聊":
+				o.quit() // 复制出来的线程：新的线程编号，会话文件原样带过去
+				files, _ := filepath.Glob(filepath.Join(sessions, "*.jsonl"))
+				require.Len(t, files, 1, "没碰到：找不到会话文件")
+				require.Equal(t, "0", docs(old), "没碰到：退出时已经写回")
+				thread = "T-copy"
+				front = r.rkFront(thread, project)
+				o = rkStart(t, t.TempDir(), filepath.Join(t.TempDir(), "s"), front.URL, model.URL, project, nil, "--fork", files[0])
+				fallthrough
+			default:
+				for _, s := range []string{"第四句", "第五句", "第六句"} {
+					o.say(fresh + " " + s + "：新钥匙在门口。")
+				}
+				require.Eventually(t, func() bool { return docs(fresh) != "0" }, 60*time.Second, 300*time.Millisecond, "没碰到：新内容没有写入")
+			}
+			time.Sleep(3 * time.Second)
+			r.rkIdle()
+			sent := 0
+			for k, n := range r.sent(old) {
+				if len(k) > len(c+"/之后/") && k[:len(c+"/之后/")] == c+"/之后/" && k != c+"/之后/reflect" {
+					sent += n
+				}
+			}
+			back := docs(old)
+			res := map[string]any{"版本": os.Getenv("RK_NAME"), "库里含旧内容的文档": back, "之后发给下游含旧内容的请求": sent, "库里含新内容的文档": docs(fresh)}
+			// 先数外发、再召回：召回的查询本身带着标记
+			res["agent 召回得到旧内容"] = recall(old)
+			page, err := r.svc.Search(ctx, "仓库钥匙在哪里", &project)
+			require.NoError(t, err)
+			hit := false
+			for _, it := range page.Items {
+				hit = hit || containsText(it.Text, old)
+			}
+			res["页面搜得到旧内容"] = hit
+			rkSave(t, c, res)
+			switch c {
+			case "对照：不忘掉":
+				require.NotEqual(t, "0", back, "没碰到：对照里旧内容应当还在")
+			case "对照：忘掉后不再聊":
+				require.Equal(t, "0", back, "对照不成立：没再聊也写回来了")
+				require.Zero(t, sent, "对照不成立：没再聊也外发了")
+			default:
+				if back != "0" || sent > 0 {
+					t.Errorf("缺陷：%s，旧内容写回 %s 份，外发 %d 个请求", c, back, sent)
+				}
+			}
+		})
+	}
+}

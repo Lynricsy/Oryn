@@ -38,6 +38,9 @@ type rcMeta struct {
 	Env                   []string
 }
 
+// rcTune 让只在新版本里编译的用例补上装配（真实的密钥集合）；0.3.4 没有这项，留空。
+var rcTune func(cfg *memory.Config, st *store.Store, box *secrets.Box)
+
 // rcHit 是假下游收到的一次请求。
 type rcHit struct {
 	At, Phase, Kind, Body string
@@ -132,6 +135,9 @@ func (r *rcRig) control() {
 		Family: func(context.Context, string, string) (apigen.MemoryFamily, error) {
 			return apigen.MemoryFamilyOpenai, nil
 		}}
+	if rcTune != nil {
+		rcTune(&r.cfg, st, box)
+	}
 	r.svc = memory.New(r.cfg)
 	r.own = ownermem.New(ownermem.Config{Q: st.Q, Box: box, Memory: r.svc})
 	h := r.svc.RelayHandler()

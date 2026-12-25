@@ -1,0 +1,292 @@
+package memory_test
+
+// 重评 #467 用：真实 omp 以 rpc-ui 方式连着跑几个回合（与 orbd 的起法一致），假的对话模型按主人消息里的标记回应。
+// 0.3.4 与还原 #467 后的代码都编译这一份。全部是合成内容。
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/memory"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// rkBoot 配好模型与接口、启动真实 Hindsight，返回台子。
+func rkBoot(t *testing.T) (*rcRig, context.Context) {
+	t.Helper()
+	r, ctx := rcOpen(t), context.Background()
+	for _, p := range memory.Purposes {
+		require.NoError(t, r.st.Q.UpsertMemoryModel(ctx, db.UpsertMemoryModelParams{Purpose: string(p), ProviderKey: "oai", ModelID: string(p), UpdatedAt: 1}))
+	}
+	dims := int64(8)
+	for _, k := range []apigen.MemoryEndpointKind{apigen.MemoryEndpointEmbed, apigen.MemoryEndpointRerank} {
+		require.NoError(t, r.st.Q.UpsertMemoryEndpoint(ctx, db.UpsertMemoryEndpointParams{Kind: string(k), BaseUrl: "http://" + r.meta.Up, Model: "m", Dimensions: &dims, UpdatedAt: 1}))
+	}
+	hs := "http://" + r.meta.HS
+	_, err := r.svc.PutSettings(ctx, apigen.MemorySettingsUpdate{Enabled: true, HindsightURL: &hs})
+	require.NoError(t, err)
+	env, err := r.svc.GenerateEnvFile(ctx)
+	require.NoError(t, err)
+	r.meta.Env = append(rcEnv(env.Content), "HINDSIGHT_API_LLM_SEND_BANK_AS_USER=true", "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER=true")
+	r.meta.Key = rcEnvValue(r.meta.Env, "HINDSIGHT_API_TENANT_API_KEY")
+	r.save()
+	r.boot()
+	_, err = r.svc.Status(ctx) // 建 bank
+	require.NoError(t, err)
+	return r, ctx
+}
+
+// rkIdle 等 Hindsight 没有正在跑或马上要跑的任务。
+func (r *rcRig) rkIdle() {
+	r.t.Helper()
+	time.Sleep(time.Second)
+	require.Eventually(r.t, func() bool {
+		return r.sql("select count(*) from async_operations where status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0"
+	}, 120*time.Second, 500*time.Millisecond, "没碰到：任务没停下")
+}
+
+// rkCall 直接访问 Hindsight（只用来建心智模型）。
+func (r *rcRig) rkCall(path string, in any) {
+	r.t.Helper()
+	b, _ := json.Marshal(in)
+	req, _ := http.NewRequest("POST", "http://"+r.meta.HS+path, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+r.meta.Key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(r.t, err)
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	require.Less(r.t, resp.StatusCode, 300, string(out))
+}
+
+// rkFront 是出站代理核对过归属之后的记忆网关；seen 记下进网关之前的原文（证明真实值确实到过这里）。
+type rkFront struct {
+	*httptest.Server
+	mu   sync.Mutex
+	seen []string
+}
+
+func (r *rcRig) rkFront(thread, project string) *rkFront {
+	f := &rkFront{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		b, _ := io.ReadAll(q.Body)
+		f.mu.Lock()
+		f.seen = append(f.seen, q.Method+" "+q.URL.Path+" "+string(b))
+		f.mu.Unlock()
+		q.Body = io.NopCloser(bytes.NewReader(b))
+		memory.NewGateway(r.svc).ServeHTTP(w, q.WithContext(memory.WithCaller(q.Context(), memory.Caller{OrbID: "o", ThreadID: thread, ProjectID: &project})))
+	}))
+	r.t.Cleanup(f.Close)
+	return f
+}
+
+func (f *rkFront) got(s string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, b := range f.seen {
+		if strings.Contains(b, s) {
+			n++
+		}
+	}
+	return n
+}
+
+// rkMsg 是假模型收到的一条消息，正文已拼成文字。
+type rkMsg struct{ Role, Text string }
+
+// rkModel 是 agent 自己的假模型。step 看最近一条主人消息与它之后的工具结果，返回要说的话或要执行的命令。
+func rkModel(t *testing.T, step func(user string, tools []string) (say, command string)) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(q.Body).Decode(&req)
+		var user string
+		var tools []string
+		for _, m := range req.Messages {
+			var s string
+			if json.Unmarshal(m.Content, &s) != nil {
+				var parts []struct {
+					Text string `json:"text"`
+				}
+				_ = json.Unmarshal(m.Content, &parts)
+				for _, p := range parts {
+					s += p.Text
+				}
+			}
+			switch {
+			case m.Role == "user" && strings.Contains(s, "RKTURN"):
+				user, tools = s, nil
+			case m.Role == "tool":
+				tools = append(tools, s)
+			}
+		}
+		say, command := "好的。", ""
+		if user != "" {
+			say, command = step(user, tools)
+		}
+		delta, finish := map[string]any{"role": "assistant", "content": say}, "stop"
+		if command != "" {
+			args, _ := json.Marshal(map[string]any{"command": command, "i": "执行"})
+			delta, finish = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": fmt.Sprint("c", time.Now().UnixNano()), "type": "function",
+				"function": map[string]any{"name": "bash", "arguments": string(args)}}}}, "tool_calls"
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, c := range []any{map[string]any{"index": 0, "delta": delta}, map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}} {
+			b, _ := json.Marshal(map[string]any{"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "fake", "choices": []any{c}})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// rkOmp 是一个在跑的 omp。
+type rkOmp struct {
+	t     *testing.T
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	lines chan map[string]any
+	n     int
+}
+
+func rkStart(t *testing.T, home, sessions, front, model, project string, env []string, more ...string) *rkOmp {
+	t.Helper()
+	omp := os.Getenv("ORYN_REAL_OMP")
+	if omp == "" {
+		t.Fatal("没碰到：没有真实 omp")
+	}
+	agent := filepath.Join(home, ".omp", "agent")
+	require.NoError(t, os.MkdirAll(agent, 0o700))
+	require.NoError(t, os.MkdirAll(sessions, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(agent, "models.yml"), fmt.Appendf(nil, "providers:\n  fake:\n    baseUrl: %s/v1\n    apiKey: x\n    api: openai-completions\n    models: [{id: fake, name: Fake, reasoning: false, input: [text], contextWindow: 200000, maxTokens: 1000}]\n", model), 0o600))
+	overlay := filepath.Join(home, "memory-overlay.yml")
+	require.NoError(t, os.WriteFile(overlay, []byte("memory:\n  backend: hindsight\nhindsight:\n  globalScope: true\n"), 0o600))
+	dir := filepath.Join(home, "work")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	c := &rkOmp{t: t, lines: make(chan map[string]any, 4096)}
+	c.cmd = exec.Command(omp, append([]string{"--mode", "rpc-ui", "--cwd", dir, "--session-dir", sessions, "--model", "fake/fake", "--config", overlay}, more...)...)
+	c.cmd.Dir = dir
+	c.cmd.Env = append([]string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "PI_NATIVES_DIR=" + filepath.Join(os.TempDir(), "oryn-real-natives"),
+		"HINDSIGHT_API_URL=" + front, "HINDSIGHT_BANK_ID=oryn", "HINDSIGHT_SCOPING=per-project-tagged", "ORYN_HINDSIGHT_PROJECT=" + memory.ProjectLabel(project)}, env...)
+	c.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	log, err := os.OpenFile(filepath.Join(os.Getenv("RC_STATE"), "omp-stderr.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	defer log.Close()
+	c.cmd.Stderr = log
+	c.in, err = c.cmd.StdinPipe()
+	require.NoError(t, err)
+	out, err := c.cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, c.cmd.Start())
+	t.Cleanup(func() { _ = c.cmd.Process.Kill() })
+	go func() {
+		defer close(c.lines)
+		sc := bufio.NewReaderSize(out, 1<<20)
+		for {
+			b, err := sc.ReadBytes('\n')
+			var m map[string]any
+			if json.Unmarshal(b, &m) == nil {
+				c.lines <- m
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	c.until("ready", 60*time.Second)
+	return c
+}
+
+func (c *rkOmp) send(m map[string]any) {
+	c.t.Helper()
+	b, _ := json.Marshal(m)
+	_, err := c.in.Write(append(b, '\n'))
+	require.NoError(c.t, err)
+}
+
+// until 等某种帧；命令失败的应答直接报没碰到。
+func (c *rkOmp) until(typ string, d time.Duration) map[string]any {
+	c.t.Helper()
+	limit := time.After(d)
+	seen := map[string]int{}
+	for {
+		select {
+		case m, ok := <-c.lines:
+			if !ok {
+				c.t.Fatalf("没碰到：omp 退出了，等 %s，见过 %v", typ, seen)
+			}
+			s, _ := m["type"].(string)
+			seen[s]++
+			if s == "response" && m["success"] == false {
+				c.t.Fatalf("没碰到：命令 %v 失败：%v", m["command"], m["error"])
+			}
+			if s == typ {
+				return m
+			}
+		case <-limit:
+			c.t.Fatalf("没碰到：%s 没有等到，见过 %v", typ, seen)
+		}
+	}
+}
+
+// say 发一条主人消息并等这个回合结束。
+func (c *rkOmp) say(text string) {
+	c.t.Helper()
+	c.n++
+	c.send(map[string]any{"id": fmt.Sprint("p", c.n), "type": "prompt", "message": "RKTURN " + text})
+	c.until("agent_end", 90*time.Second)
+}
+
+// quit 关掉输入，等它像正常停机那样写完剩下的回合再退出。
+func (c *rkOmp) quit() {
+	c.t.Helper()
+	_ = c.in.Close()
+	done := make(chan struct{})
+	go func() { _ = c.cmd.Wait(); close(done) }()
+	go func() {
+		for range c.lines { //nolint:revive // 读空，免得它写不出来
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(40 * time.Second):
+		c.t.Fatal("没碰到：omp 没有退出")
+	}
+}
+
+// rkSave 把一格的结论写成一行。
+func rkSave(t *testing.T, name string, v map[string]any) {
+	v["格子"] = name
+	b, _ := json.Marshal(v)
+	t.Log("RKRESULT " + string(b))
+	f, err := os.OpenFile(filepath.Join(os.Getenv("RC_STATE"), "rk.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}
+
+// containsText 看应答里有没有某个标记（应答可能是转义过的 JSON，标记都是 ASCII）。
+func containsText(body, mark string) bool { return strings.Contains(body, mark) }

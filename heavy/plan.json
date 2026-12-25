@@ -1,11 +1,11 @@
 {
-  "ref": "513d05b6282684782bc794736fa4f3a3d05874cf",
+  "ref": "cc7ec7bdf714e4549e725d81fe4cb1f4e83371fb",
   "shards": [
     {
-      "name": "memtest-core",
-      "run": "bash $HEAVY/memtest/run.sh off; a=$?; bash $HEAVY/memtest/run.sh negative && exit $a",
-      "rounds": 2,
-      "minutes": 60
+      "name": "rk-try",
+      "run": "bash $HEAVY/memtest/rk-run.sh secret; a=$?; bash $HEAVY/memtest/rk-run.sh forget && exit $a",
+      "rounds": 1,
+      "minutes": 40
     }
   ]
 }
