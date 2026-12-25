@@ -1,0 +1,8 @@
+m1 keyless desktop 1 busy:cli TERM
+m1 keyless touch 1 busy:cliq KILL
+m1 keyless touch 1 busy:rpc KILL
+m1 keyless desktop 1 busy:attach TERM
+m1 keyless desktop 1 busy:tg TERM
+m1 keyless desktop 1 held TERM
+m1 keyless touch 1 abort:rpc KILL
+m1 keyless desktop 1 abort:web TERM

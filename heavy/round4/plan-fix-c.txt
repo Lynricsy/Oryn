@@ -1,0 +1,2 @@
+m1 publish desktop 1 restart FAKE=follow
+m1 coord 1 loop FAKE=hit

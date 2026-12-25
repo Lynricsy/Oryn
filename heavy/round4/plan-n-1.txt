@@ -1,0 +1,8 @@
+m1 backlog desktop 5 wake TERM open noimg
+m1 backlog touch 5 wake KILL open noimg
+m1 backlog desktop 5 link TERM open noimg
+m1 backlog touch 5 link KILL open noimg
+m1 backlog touch 5 wake TERM open noimg
+m1 backlog desktop 5 wake KILL open noimg
+m1 backlog touch 5 link TERM open noimg
+m1 backlog desktop 5 link KILL open noimg
