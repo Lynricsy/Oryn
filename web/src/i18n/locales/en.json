@@ -663,7 +663,11 @@
 		"profileTitle": "Browser profile",
 		"profileNone": "No profile",
 		"profileInUse": "In use",
-		"profileLabel": "Browser profile: {{name}}"
+		"profileLabel": "Browser profile: {{name}}",
+		"gone": {
+			"project": "Project",
+			"notice": "Your last choice is no longer available, so it is back to the default: {{names}}"
+		}
 	},
 	"roleCapsule": {
 		"label": "Talk to: {{name}}",

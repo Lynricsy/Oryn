@@ -663,7 +663,11 @@
 		"profileTitle": "浏览器 Profile",
 		"profileNone": "不用 Profile",
 		"profileInUse": "使用中",
-		"profileLabel": "浏览器 Profile：{{name}}"
+		"profileLabel": "浏览器 Profile：{{name}}",
+		"gone": {
+			"project": "项目",
+			"notice": "上次选的已经用不了，改回默认了：{{names}}"
+		}
 	},
 	"roleCapsule": {
 		"label": "对象：{{name}}",
