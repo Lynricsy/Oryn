@@ -377,7 +377,7 @@ describe("设置 → Bots → 导入", () => {
 		).toBeInTheDocument();
 	});
 
-	it("密钥名单在报告里指向「密钥」", async () => {
+	it("密钥名单在报告里指向「密钥与环境变量」", async () => {
 		await previewSample();
 		fireEvent.click(screen.getByRole("button", { name: "导入 3 个 Bot" }));
 		const report = await screen.findByTestId("bot-import-report");
@@ -390,7 +390,7 @@ describe("设置 → Bots → 导入", () => {
 		).toBe("把一周的工程进展写成周报，把版本改动写成发布说明。");
 		expect(w).toHaveTextContent("NOTION_TOKEN、GITHUB_TOKEN");
 		expect(
-			within(w).getByRole("link", { name: "去「密钥」填写" }),
+			within(w).getByRole("link", { name: "去「密钥与环境变量」填写" }),
 		).toHaveAttribute("href", "/settings/secrets");
 	});
 

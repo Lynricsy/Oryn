@@ -1,7 +1,7 @@
 /**
  * 工作台原生（D）控件：分组列表与行、L2 表单字段。输入框、下拉、开关、按钮等基础件在 primitives.tsx。
  *
- * - 分组：标题在外（12.5/600 次要灰），行在内（18px 圆角的悬浮面板 `.glass-static`，行间一条贯穿整行的发丝线）。
+ * - 分组：标题在外（12.5/600 次要灰，设置页 15/600 正文色），行在内（18px 圆角的悬浮面板 `.glass-static`，行间一条贯穿整行的发丝线）。
  * - 行：28px 中性图标方块 + 标题 / 说明 + 行尾；`Reveal` 包住的动作平时不占位，悬停或 Tab 进这一行时出现，
  *   `StatusCell` 是定宽状态列，所以出现的动作与状态文字长短无关，后面的 ⋯ 和开关也不动。
  * - 字段标题（L2）：标题 13/550，说明并到标题行右侧，只标「可选」；说明与「可选」经 aria-describedby 读给读屏。
@@ -40,7 +40,7 @@ export function Group({
 			<header className="flex min-h-[22px] items-center gap-2.5 px-1.5">
 				<h3
 					id={id}
-					className="min-w-0 flex-1 truncate font-semibold text-xs text-muted"
+					className="min-w-0 flex-1 truncate font-semibold text-muted text-xs in-[.settings-body]:text-[15px] in-[.settings-body]:text-fg in-[.settings-body]:leading-6"
 				>
 					{title}
 				</h3>
@@ -125,7 +125,7 @@ export function GroupRow({
 					)}
 				</div>
 				{trailing && (
-					<div className="ml-auto flex shrink-0 items-center gap-2">
+					<div className="ml-auto flex shrink-0 items-center gap-2 max-sm:has-[[role=radiogroup]]:w-full">
 						{trailing}
 					</div>
 				)}

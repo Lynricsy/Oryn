@@ -1,5 +1,5 @@
 /**
- * 设置 → 通知与预算 → 预算（M10 计划 5.3 + 修订 R4.3）：预算只在这里改，统计页的预算卡只看、并链到这里。
+ * 设置 → 花费提醒（M10 计划 5.3 + 修订 R4.3）：预算只在这里改，统计页的预算卡只看、并链到这里。
  * 一行一件事：告警开关（立即保存）、日上限 / 月上限（本期已用与级别）、预警线、时区；「编辑」对话框改后四项。
  * 每次保存都整体 PUT `/stats/budget`（`useSetBudget`，成功后写回查询缓存）。告警走通知中心、推送与勾选了
  * 「预算告警」事件的渠道。
@@ -28,6 +28,7 @@ import {
 	GroupList,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
 
@@ -76,7 +77,7 @@ function Value({ children }: { children: ReactNode }): ReactNode {
 	return <span className="text-fg text-sm tabular-nums">{children}</span>;
 }
 
-export function BudgetGroup(): ReactNode {
+export default function BudgetSettings(): ReactNode {
 	const { t } = useTranslation();
 	const budget = useBudget();
 	const save = useSetBudget();
@@ -195,6 +196,9 @@ function BudgetDialog({
 		warnPct: b?.warnPct,
 		timezone: b?.timezone,
 	});
+	const draft = { daily, monthly, warn, tz };
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
@@ -221,10 +225,11 @@ function BudgetDialog({
 		<Dialog
 			open
 			title={t("notifySettings.budget.dialogTitle")}
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

@@ -58,7 +58,7 @@ export function GateInstructions({
 	const schedules = useSchedules({}, kind === "allow");
 	const [text, setText] = useState("");
 	const [expiry, setExpiry] = useState<Expiry>("never");
-	useUnsaved(text.trim() !== "");
+	useUnsaved(text.trim() !== "", true);
 	const field = kind === "allow" ? "allowInstructions" : "blockInstructions";
 	const texts =
 		kind === "allow"

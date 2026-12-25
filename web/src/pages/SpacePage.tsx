@@ -39,7 +39,6 @@ import {
 	ProjectSegment,
 } from "../components/thread/ThreadHeader";
 import { Badge, ProjectBadge, Sheet } from "../components/ui/data";
-import { ROUND_GLASS } from "../components/ui/glass";
 import { Icon } from "../components/ui/icons";
 import {
 	describeError,
@@ -264,18 +263,15 @@ function SpaceHeader({
 						{ text: goal },
 					],
 				})}
-				trailing={
-					<button
-						type="button"
-						data-space-tab={next}
-						aria-label={nextLabel}
-						title={nextLabel}
-						className={ROUND_GLASS}
-						onClick={() => view.onTab(next)}
-					>
-						<Icon name={nextIcon} size={19} />
-					</button>
-				}
+				tools={[
+					{
+						id: next,
+						icon: nextIcon,
+						label: nextLabel,
+						onSelect: () => view.onTab(next),
+						attrs: { "data-space-tab": next },
+					},
+				]}
 			/>
 		);
 	}

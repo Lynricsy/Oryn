@@ -386,7 +386,7 @@ export function ProfileMenu({
 						key: "manageProxies",
 						label: t("deskPanel.egress.manage"),
 						icon: "settings",
-						onSelect: () => navigate("/settings/browser-profiles"),
+						onSelect: () => navigate("/settings/web-logins"),
 					},
 				],
 			}
@@ -446,7 +446,7 @@ export function ProfileMenu({
 			key: "manage",
 			label: t("deskPanel.menu.manage"),
 			icon: "settings",
-			onSelect: () => navigate("/settings/browser-profiles"),
+			onSelect: () => navigate("/settings/web-logins"),
 		},
 	];
 	const label = current?.name ?? t("deskPanel.menu.noProfile");

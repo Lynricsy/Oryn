@@ -19,6 +19,7 @@ import {
 } from "vitest";
 import { identityKeys } from "../api/identity-queries";
 import { qk } from "../api/queries";
+import { MorePane } from "../components/layout/MorePane";
 import i18n from "../i18n";
 import {
 	type DesktopHost,
@@ -38,6 +39,7 @@ import {
 	type SettingsSection,
 	visibleEntries,
 } from "./settings/registry";
+import { SettingsNav } from "./settings/SettingsNav";
 
 // 壁纸处理要真解码图片，jsdom 做不到：换成测试里手动兑现的 promise，其余（存取图片）用真实现
 vi.mock("../lib/wallpaper", async (importOriginal) => ({
@@ -374,6 +376,8 @@ describe("设置页外框与导航", () => {
 							/>
 						))}
 					</Routes>
+					{/* 宽屏的目录在常驻侧栏里 */}
+					{window.innerWidth >= 600 && <MorePane />}
 					<Where />
 				</MemoryRouter>
 			</QueryClientProvider>,
@@ -388,7 +392,7 @@ describe("设置页外框与导航", () => {
 				.querySelectorAll<HTMLElement>("[data-settings-entry]"),
 		).map((a) => a.dataset.settingsEntry);
 
-	it("宽屏：/settings 落到「账户与设备」，左侧是四组导航，当前分区高亮", () => {
+	it("宽屏：/settings 落到「账户与设备」，侧栏是六组目录，当前分区高亮", () => {
 		mountAt("/settings");
 		expect(where()).toBe("/settings/account");
 		const nav = screen.getByRole("navigation", { name: "设置" });
@@ -396,35 +400,44 @@ describe("设置页外框与导航", () => {
 			within(nav)
 				.getAllByRole("heading", { level: 2 })
 				.map((h) => h.textContent),
-		).toEqual(["个人", "助手与 Agent", "工作区", "其它"]);
+		).toEqual([
+			"个人",
+			"模型与花费",
+			"助手与 Bot",
+			"工作 Agent",
+			"连接与凭据",
+			"系统",
+		]);
 		// 浏览器里没有「桌面应用」
 		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
 		expect(entries()).not.toContain("desktop");
 		expect(
 			within(nav).getByRole("link", { name: "账户与设备" }),
 		).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("设置");
+		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+			"账户与设备",
+		);
 		expect(screen.queryByRole("button", { name: "返回设置" })).toBeNull();
 	});
 
 	it("宽屏：点导航条目切换分区", () => {
 		mountAt("/settings/account");
-		fireEvent.click(screen.getByRole("link", { name: "通知与预算" }));
+		fireEvent.click(screen.getByRole("link", { name: /^通知/ }));
 		expect(where()).toBe("/settings/notifications");
-		expect(screen.getByRole("link", { name: "通知与预算" })).toHaveAttribute(
+		expect(screen.getByRole("link", { name: /^通知/ })).toHaveAttribute(
 			"aria-current",
 			"page",
 		);
 		expect(screen.getByRole("heading", { name: "渠道" })).toBeInTheDocument();
 	});
 
-	it("搜索按分区名与关键词匹配：「预算」只剩「通知与预算」；无匹配时提示；Esc 清空", () => {
+	it("搜索按分区名与关键词匹配：「预算」只剩「花费提醒」；无匹配时提示；Esc 清空", () => {
 		mountAt("/settings/account");
 		const search = screen.getByRole("searchbox", { name: "搜索设置" });
 		fireEvent.change(search, { target: { value: "预算" } });
-		expect(entries()).toEqual(["notifications"]);
+		expect(entries()).toEqual(["spending"]);
 		fireEvent.change(search, { target: { value: "BUDGET" } });
-		expect(entries()).toEqual(["notifications"]);
+		expect(entries()).toEqual(["spending"]);
 		fireEvent.change(search, { target: { value: "zzz-没有这个" } });
 		expect(entries()).toEqual([]);
 		expect(screen.getByText("没有匹配的设置")).toBeInTheDocument();
@@ -433,15 +446,15 @@ describe("设置页外框与导航", () => {
 		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
 	});
 
-	it("手机搜索 omp pass 可进入 Spotlight 实验", async () => {
+	it("手机搜索 omp pass 可进入 Spotlight 实验所在的「工具与行为」", async () => {
 		window.innerWidth = 390;
 		mountAt("/settings");
 		fireEvent.change(screen.getByRole("searchbox", { name: "搜索设置" }), {
 			target: { value: "omp pass" },
 		});
-		expect(entries()).toContain("spotlight");
-		fireEvent.click(screen.getByRole("link", { name: "Spotlight" }));
-		await waitFor(() => expect(where()).toBe("/settings/spotlight"));
+		expect(entries()).toContain("agent-extensions");
+		fireEvent.click(screen.getByRole("link", { name: "工具与行为" }));
+		await waitFor(() => expect(where()).toBe("/settings/agent-extensions"));
 		expect(
 			await screen.findByRole("switch", { name: "启用 Spotlight 实验" }),
 		).toBeInTheDocument();
@@ -491,14 +504,21 @@ describe("设置页外框与导航", () => {
 		mountAt("/settings");
 		expect(where()).toBe("/settings");
 		expect(entries()).toEqual(visibleEntries(false).map((e) => e.id));
-		for (const g of ["个人", "助手与 Agent", "工作区", "其它"])
+		for (const g of [
+			"个人",
+			"模型与花费",
+			"助手与 Bot",
+			"工作 Agent",
+			"连接与凭据",
+			"系统",
+		])
 			expect(screen.getByText(g)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "返回设置" })).toBeNull();
-		fireEvent.click(screen.getByRole("link", { name: "通知与预算" }));
+		fireEvent.click(screen.getByRole("link", { name: /^通知/ }));
 		expect(where()).toBe("/settings/notifications");
 		// 分区页只有分区内容，没有导航
 		expect(screen.queryByRole("navigation", { name: "设置" })).toBeNull();
-		expect(screen.getByText("通知与预算")).toBeInTheDocument();
+		expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("通知");
 		fireEvent.click(screen.getByRole("button", { name: "返回设置" }));
 		expect(where()).toBe("/settings");
 		expect(
@@ -506,7 +526,7 @@ describe("设置页外框与导航", () => {
 		).toBeInTheDocument();
 	});
 
-	it("身份卡分到各自的分区：账户有我的头像，输入有新对话默认对象，助手页是指向 Bots 的入口，Bots 列出 Bot，模型与角色有默认 Agent 身份", async () => {
+	it("身份卡分到各自的分区：账户有我的头像，输入有新对话默认对象，Bot 页列出 Bot，模型与角色有默认 Agent 身份", async () => {
 		const firstCard = async (section: SettingsSection) => {
 			const view = setup(section);
 			const titles = await screen.findAllByRole("heading", { level: 3 });
@@ -516,7 +536,6 @@ describe("设置页外框与导航", () => {
 		};
 		expect(await firstCard("account")).toBe("我的头像");
 		expect(await firstCard("input")).toBe("新对话默认对象");
-		expect(await firstCard("assistant")).toBe("身份、技能与备忘");
 		expect(await firstCard("bots")).toBe("Bot");
 		expect(await firstCard("agent-models")).toBe("默认 Agent 身份");
 	});
@@ -852,6 +871,11 @@ describe("设置 → 桌面壳（M6）/ 移动壳（M7）", () => {
 		expect(screen.queryByRole("button", { name: "退出登录" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "更换服务器…" }));
 		expect(fakeDesktop.changeServer).toHaveBeenCalledTimes(1);
+		render(
+			<MemoryRouter>
+				<SettingsNav variant="rail" />
+			</MemoryRouter>,
+		);
 		expect(screen.getByRole("link", { name: "桌面应用" })).toHaveAttribute(
 			"href",
 			"/settings/desktop",

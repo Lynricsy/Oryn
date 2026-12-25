@@ -21,7 +21,11 @@ import i18n from "../../i18n";
 import { useBackGuard } from "../../lib/back-guard";
 import { confirmStore } from "../../lib/confirm";
 import { SIDEBAR_MARK } from "../../lib/intent";
-import { leaveThen, useUnsaved } from "../../lib/leave-page";
+import {
+	installEditTracking,
+	leaveThen,
+	useUnsaved,
+} from "../../lib/leave-page";
 import { answerConfirm } from "../../test/confirm";
 import { LeaveGuard } from "./LeaveGuard";
 
@@ -166,5 +170,21 @@ describe("LeaveGuard", () => {
 		expect(await screen.findByText("打开面板")).toBeInTheDocument();
 		await settle();
 		expect(where()).toBe("/panel");
+	});
+
+	it("失焦才保存的输入框：没离开输入框就后退，改动照样交去保存", async () => {
+		const off = installEditTracking();
+		const saved: string[] = [];
+		const input = document.createElement("input");
+		input.addEventListener("blur", () => saved.push(input.value));
+		document.body.append(input);
+		act(() => go("/other"));
+		input.focus();
+		input.value = "20";
+		window.history.back();
+		await settle();
+		expect(saved).toEqual(["20"]);
+		input.remove();
+		off();
 	});
 });

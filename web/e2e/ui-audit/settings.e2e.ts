@@ -16,8 +16,8 @@ async function loaded(page: Page) {
 		.catch(() => undefined);
 }
 
-/** 设置壳的标题：宽屏是「设置」，手机分区页是分区名，手机首页是「设置」。 */
-const READY = "header h1";
+/** 页头的大标题：分区名，手机首页是「设置」。 */
+const READY = "main h1";
 
 /** 主内容里按名字找按钮（排除侧栏里的同名入口）。 */
 const btn = (page: Page, name: string | RegExp) =>
@@ -114,21 +114,29 @@ const SECTIONS = [
 	"appearance",
 	"input",
 	"notifications",
-	"assistant",
+	"provider-logins",
 	"agent-models",
-	"agent-subagents",
+	"spending",
+	"bots",
+	"assistant-gate",
+	"assistant-memory",
+	"automations",
 	"agent-instructions",
+	"agent-subagents",
+	"mcp",
 	"agent-extensions",
 	"agent-memory",
 	"agent-config",
-	"automations",
-	"compute",
-	"server",
+	"git",
+	"web-logins",
 	"secrets",
 	"ssh",
-	"git",
-	"browser-profiles",
+	"access-tokens",
+	"payments",
+	"compute",
+	"server",
 	"sharing",
+	"privacy",
 	"about",
 ] as const;
 
@@ -143,10 +151,9 @@ pageSurface("settings.agent-memory.browse", "agent-memory", /^浏览$/);
 // 状态卡里也有一行「待批准」：锚在紧挨着的「全局记忆」卡片标题上，一屏里是全局记忆、待批准与 mental models
 pageSurface("settings.agent-memory.candidates", "agent-memory", /^全局记忆$/);
 pageSurface("settings.agent-memory.usage", "agent-memory", /^用量$/);
-// 助手记忆（M17）在「全局助手」分区；全局助手身份是该分区第一组，页顶截图 settings.assistant 已覆盖
-pageSurface("settings.assistant.owner", "assistant", "助手记忆");
-pageSurface("settings.assistant.owner-facts", "assistant", /^事实$/);
-pageSurface("settings.assistant.owner-sources", "assistant", /^来源$/);
+pageSurface("settings.bots.defaults", "bots/defaults");
+pageSurface("settings.assistant-memory.facts", "assistant-memory", /^事实$/);
+pageSurface("settings.assistant-memory.sources", "assistant-memory", /^来源$/);
 pageSurface("settings.notifications.recent", "notifications", "最近通知");
 pageSurface("settings.automations.actions", "automations", "操作记录");
 
@@ -239,7 +246,7 @@ shellSurface("settings.mobile.notifications", "notifications", "mobile");
 shellSurface("settings.mobile.appearance", "appearance", "mobile", "壁纸");
 shellSurface("settings.mobile.about", "about", "mobile");
 
-// 手机：`/settings` 是分组首页，页内导航（搜索 + 四组分区）就是整页内容
+// 手机：`/settings` 是分组首页，页内导航（搜索 + 六组分区）就是整页内容
 surface({
 	id: "settings.nav",
 	path: "/settings",
@@ -249,7 +256,7 @@ surface({
 		await loaded(page);
 		const nav = page.getByRole("navigation", { name: "设置", exact: true });
 		await nav.waitFor({ state: "visible" });
-		await expect(nav.getByRole("link", { name: /通知与预算/ })).toBeVisible();
+		await expect(nav.getByRole("link", { name: /花费提醒/ })).toBeVisible();
 		// 首页导航是整页内容，不是浮层：按整页审计，不做关掉重开
 		return undefined;
 	},
@@ -437,10 +444,10 @@ overlay("settings.input.selection-action-new", "input", (page) =>
 overlay("settings.agent-memory.env-file", "agent-memory", (page) =>
 	btn(page, "重新生成 .env").click(),
 );
-overlay("settings.assistant.owner-brief", "assistant", (page) =>
+overlay("settings.assistant-memory.brief", "assistant-memory", (page) =>
 	btn(page, "注入预览").click(),
 );
-overlay("settings.assistant.owner-forget", "assistant", (page) =>
+overlay("settings.assistant-memory.forget", "assistant-memory", (page) =>
 	btn(page, "按来源遗忘").click(),
 );
 
@@ -472,7 +479,7 @@ overlay(
 	},
 	{ noReopen: true },
 );
-overlay("settings.assistant.mcp-research-tools", "assistant", (page) =>
+overlay("settings.mcp.research-tools", "mcp", (page) =>
 	btn(page, /^研究可用工具/).click(),
 );
 /** 算力：Provider / Runner 分组的「新建」→ 对话框填名字 → 一次性令牌。 */

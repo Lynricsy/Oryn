@@ -1,3 +1,4 @@
+/** 设置 → 工具与行为末尾的 Spotlight 实验：开关、Stencil 登录状态与参数，都写进 config.yml（也下发给全局助手）。 */
 import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,7 +12,6 @@ import {
 } from "../../api/agent-config-queries";
 import { useProviderLogins } from "../../api/provider-login-queries";
 import {
-	AgentPageHead,
 	EditConflict,
 	GroupNote,
 } from "../../components/settings/agent-config-ui";
@@ -82,7 +82,7 @@ function StencilStatus() {
 	);
 }
 
-export default function SpotlightSettings() {
+export function SpotlightGroups() {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const config = useOmpConfig();
@@ -140,9 +140,6 @@ export default function SpotlightSettings() {
 	};
 	return (
 		<>
-			<AgentPageHead reachesAssistant>
-				{t("spotlightSettings.restart")}
-			</AgentPageHead>
 			<Group
 				title={t("spotlightSettings.title")}
 				action={config.pending && <Spinner />}
@@ -167,7 +164,8 @@ export default function SpotlightSettings() {
 					/>
 				</GroupList>
 				<GroupNote>
-					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}
+					{t("spotlightSettings.disclosure")} {t("spotlightSettings.fallback")}{" "}
+					{t("spotlightSettings.restart")} {t("agentPages.scopeConfig")}
 				</GroupNote>
 				{settings.customUrl && (
 					<Callout

@@ -1012,12 +1012,16 @@ main.pt-safe[data-safe-bleed] {
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
+	/*
+	 * 底色：页头文字（含第二行标签）底下接近不透明，只在下沿 26px 淡出；反色的图片（浅色主题里的深色图、深色主题里的浅色图）
+	 * 滚到下面时灰字与图标仍看得清，平时纸面上的内容本来就和底色相近，观感不变。
+	 */
 	.veil::after {
 		content: "";
 		background: linear-gradient(
 			to bottom,
-			color-mix(in oklab, var(--panel) 62%, transparent),
-			color-mix(in oklab, var(--panel) 34%, transparent) 60%,
+			color-mix(in oklab, var(--panel) 90%, transparent),
+			color-mix(in oklab, var(--panel) 84%, transparent) calc(100% - 26px),
 			transparent
 		);
 	}
@@ -1026,7 +1030,7 @@ main.pt-safe[data-safe-bleed] {
 		border-radius: calc(var(--sheet-r) - 1px) calc(var(--sheet-r) - 1px) 0 0;
 	}
 	/*
-	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px，着色也淡。手机线程页只盖安全区再 12px 渐隐
+	 * 轻模糊的纱（data-band，页面铺到状态栏下面时）：最重 6px。手机线程页只盖安全区再 12px 渐隐
 	 * （玻璃胶囊下面的对话保持清楚）；协调对话的平铺页头仍盖住页头一行，免得标题压在清楚的文字上。
 	 */
 	.veil[data-band] > i:nth-child(1) {
@@ -1037,14 +1041,6 @@ main.pt-safe[data-safe-bleed] {
 	}
 	.veil[data-band] > i:nth-child(3) {
 		--b: 0.75px;
-	}
-	.veil[data-band]::after {
-		background: linear-gradient(
-			to bottom,
-			color-mix(in oklab, var(--panel) 45%, transparent),
-			color-mix(in oklab, var(--panel) 20%, transparent) 60%,
-			transparent
-		);
 	}
 	/* 无模糊或要求减少透明度：纱撤掉，页头回到不透明纸面 + 一条细线 */
 	@supports not (
@@ -3005,6 +3001,97 @@ main.pt-safe[data-safe-bleed] {
 			[class*="bg-black/"]
 		) {
 		background-color: #12151c;
+	}
+}
+
+/*
+ * 设置页：灰一档的底托住悬浮的分组卡片（深色主题的卡片自己抬亮，底仍用纸面）；页内开关打开时用主题色，开没开一眼能看出。
+ */
+.settings-body {
+	--switch-on: var(--brand);
+	--switch-on-fg: var(--brand-fg);
+}
+/* 手机上状态栏那一条由外面的 <main> 铺底，跟着一起换；写在层外才压得过 bg-panel */
+:root:not([data-theme="dark"]) :is(.settings-body, main:has(> .settings-body)) {
+	background: color-mix(in oklab, var(--bg) 72%, var(--panel));
+}
+@layer components {
+	/* 分组颜色的图标块：浅色实底白图标，深色同色淡底 */
+	.hue-tile {
+		color: white;
+		background: linear-gradient(
+			color-mix(in oklab, var(--hue) 84%, white),
+			var(--hue)
+		);
+	}
+	:root[data-theme="dark"] .hue-tile {
+		color: color-mix(in oklab, var(--hue) 84%, white);
+		background: color-mix(in oklab, var(--hue) 26%, var(--panel));
+	}
+	.settings-nav-row[aria-current="page"] {
+		background: var(--panel);
+		box-shadow: var(--sh-xs);
+	}
+	:root[data-theme="dark"] .settings-nav-row[aria-current="page"] {
+		background: var(--sb-sel);
+		box-shadow: none;
+	}
+	/* 明暗选择的小窗：颜色是画出来的样子，不随当前主题变 */
+	.mode-thumb {
+		position: relative;
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--line);
+	}
+	.mode-thumb > span {
+		--win: oklch(0.99 0.003 220);
+		--line-c: oklch(0.88 0.008 220);
+		position: absolute;
+		inset: 0;
+		display: flex;
+		gap: 6%;
+		padding: 7% 7% 0;
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.95 0.008 220));
+	}
+	.mode-thumb > [data-tone="dark"] {
+		--win: oklch(0.24 0.012 220);
+		--line-c: oklch(0.4 0.015 220);
+		background: color-mix(in oklab, var(--brand) 26%, oklch(0.16 0.012 220));
+	}
+	/* 跟随系统：深色那张盖住右半边 */
+	.mode-thumb > [data-tone] + [data-tone] {
+		clip-path: inset(0 0 0 50%);
+	}
+	.mode-thumb i {
+		width: 24%;
+		border-radius: 5px 5px 0 0;
+		background: color-mix(in oklab, var(--win) 62%, transparent);
+	}
+	.mode-thumb b {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 9%;
+		padding: 7%;
+		border-radius: 6px 6px 0 0;
+		background: var(--win);
+	}
+	.mode-thumb u {
+		width: 74%;
+		height: 9%;
+		border-radius: 9px;
+		background: var(--line-c);
+	}
+	.mode-thumb u + u {
+		width: 52%;
+	}
+	.mode-thumb s {
+		height: 20%;
+		margin-top: auto;
+		border-radius: 5px;
+		background: color-mix(in oklab, var(--brand) 60%, var(--win));
 	}
 }
 

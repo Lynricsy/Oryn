@@ -325,6 +325,39 @@ describe("设置的路由（分区重排）", () => {
 			expect(seen).toContain("/settings/agent-instructions#prompts"),
 		);
 	});
+
+	it.each([
+		["/settings/assistant", "/settings/bots/defaults"],
+		["/settings/assistant#web-access", "/settings/bots/defaults#web-access"],
+		["/settings/assistant#research", "/settings/bots/bot_primary#research"],
+		["/settings/notifications#budget", "/settings/spending#budget"],
+		["/settings/input#shortcuts", "/settings/input?tab=shortcuts#shortcuts"],
+		["/settings/spotlight", "/settings/agent-extensions#spotlight-enabled"],
+		[
+			"/settings/spotlight#spotlight-options",
+			"/settings/agent-extensions#spotlight-options",
+		],
+		["/settings/passwords", "/settings/web-logins#op-account"],
+		["/settings/passwords#op-cli", "/settings/web-logins#op-cli"],
+		["/settings/browser-profiles", "/settings/web-logins"],
+		[
+			"/settings/browser-profiles#browser-proxies",
+			"/settings/web-logins#browser-proxies",
+		],
+		["/settings/antigravity", "/settings/provider-logins?provider=antigravity"],
+		// 别的参数照带，锚点已在原处的不动
+		[
+			"/settings/input?from=mail#shortcuts",
+			"/settings/input?from=mail&tab=shortcuts#shortcuts",
+		],
+	])("设置重新分类后旧链接落到新位置：%s", async (from, to) => {
+		signedIn();
+		renderAt(from);
+		await waitFor(() => expect(seen.at(-1)).toBe(to));
+		// 停在那里，不再跳
+		await act(() => new Promise((r) => setTimeout(r, 20)));
+		expect(seen.at(-1)).toBe(to);
+	});
 });
 
 describe("顶层错误边界", () => {

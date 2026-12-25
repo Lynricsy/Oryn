@@ -310,7 +310,7 @@ describe("设置 → 自动化：操作记录", () => {
 });
 
 describe("设置 → 自动化：系统后台作业（M55）", () => {
-	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到全局助手", async () => {
+	it("每种作业一行：未启用带徽标，失败显示状态与原因，巡视链到所属 Bot，研究链到主 Bot 的后台研究", async () => {
 		mount(<AutomationsSettings />);
 		const sec = screen.getByTestId("automation-jobs");
 		await waitFor(() =>
@@ -347,7 +347,7 @@ describe("设置 → 自动化：系统后台作业（M55）", () => {
 		expect(patrolLink.getAttribute("href")).toMatch(/^\/settings\/bots\//);
 		expect(
 			within(row("research.web")).getByRole("link", { name: "公网话题跟进" }),
-		).toHaveAttribute("href", "/settings/assistant");
+		).toHaveAttribute("href", "/settings/bots/bot_primary#research");
 	});
 });
 

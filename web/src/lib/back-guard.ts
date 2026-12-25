@@ -87,10 +87,12 @@ export function useBackGuard(
 		window.addEventListener("popstate", onPop);
 		return () => {
 			window.removeEventListener("popstate", onPop);
-			hold(id, -1);
+			const held = id;
+			if (held === null) return;
+			hold(held, -1);
 			// 同一次提交里换了一个实例接着拦（跨断点重新挂载）时标记留给它，不弹
 			queueMicrotask(() => {
-				if (topMark() === id && !holders.has(id)) window.history.back();
+				if (topMark() === held && !holders.has(held)) window.history.back();
 			});
 		};
 	}, [active, place]);
