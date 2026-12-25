@@ -1,0 +1,16 @@
+m1 keyless desktop 5 alive:cli-down TERM
+m1 keyless touch 5 alive:cli-down KILL
+m1 keyless desktop 5 alive:cli-up TERM
+m1 keyless touch 5 alive:cli-up KILL
+m1 keyless desktop 5 alive:attach-down TERM
+m1 keyless touch 5 alive:attach-down KILL
+m1 keyless desktop 5 alive:attach-up TERM
+m1 keyless touch 5 alive:attach-up KILL
+m1 keyless desktop 5 alive:rpc-down TERM
+m1 keyless touch 5 alive:rpc-down KILL
+m1 keyless desktop 5 alive:rpc-up TERM
+m1 keyless touch 5 alive:rpc-up KILL
+m1 keyless desktop 5 alive:tg-down TERM
+m1 keyless touch 5 alive:tg-down KILL
+m1 keyless desktop 5 alive:tg-up TERM
+m1 keyless touch 5 alive:tg-up KILL
