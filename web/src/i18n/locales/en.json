@@ -171,7 +171,12 @@
 		"providersOverview": "Providers Overview"
 	},
 	"toasts": {
-		"region": "Action messages"
+		"region": "Action messages",
+		"downloadPreparing": "Preparing to download {{name}}…",
+		"downloadPreparingUnnamed": "Preparing download…",
+		"downloading": "Downloading {{name}}…",
+		"downloaded": "Downloaded {{name}}",
+		"downloadFailed": "Couldn't download {{name}}"
 	},
 	"connection": {
 		"idle": "Not connected",
