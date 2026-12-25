@@ -1,6 +1,6 @@
 /**
  * 输入框候选合并层（M47）：归一化键与助手口吻判定与控制面同口径（用例取自 `internal/composer` 的表驱动测试）；
- * 灰字按「Core 优先 → 本地前缀补全」，空草稿不用习惯补位；小条常用语置顶、最多 2 个习惯、总数 ≤ 4、跟 Core 与灰字去重。
+ * 灰字按「Core 优先 → 本地前缀补全」，空草稿不用习惯补位；小条常用语置顶、最多 2 个习惯、跟 Core 与灰字去重。
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -128,7 +128,7 @@ describe("composerGhost", () => {
 });
 
 describe("stripItems", () => {
-	it("常用语置顶、最多 2 个习惯、总数 ≤ 4；按归一化键与 Core 候选、灰字、常用语去重", () => {
+	it("全部常用语、最多 2 个习惯排在前 4 位里；按归一化键与 Core 候选、灰字、常用语去重", () => {
 		const items = stripItems({
 			phrases: ["继续", "先跑一下测试", "总结一下", "看 diff", "第五条"],
 			habits: ["继续。", "部署", "Run tests", "回滚"],
@@ -139,19 +139,9 @@ describe("stripItems", () => {
 			{ text: "先跑一下测试", kind: "phrase" },
 			{ text: "Run tests", kind: "habit" },
 			{ text: "回滚", kind: "habit" },
+			{ text: "看 diff", kind: "phrase" },
+			{ text: "第五条", kind: "phrase" },
 		]);
-	});
-
-	it("习惯不够时常用语补满；没有习惯时最多 4 条常用语", () => {
-		expect(
-			stripItems({
-				phrases: ["a1", "b2", "c3", "d4", "e5"],
-				habits: ["h"],
-			}).map((i) => i.text),
-		).toEqual(["a1", "b2", "c3", "h"]);
-		expect(
-			stripItems({ phrases: ["a1", "b2", "c3", "d4", "e5"], habits: [] }),
-		).toHaveLength(4);
 	});
 });
 
@@ -159,7 +149,8 @@ describe("shownSet / shownSignature", () => {
 	it("灰字在前、按键去重；签名与顺序无关", () => {
 		const shown = shownSet("继续", [
 			{ text: "继续。", kind: "habit" },
-			{ text: "部署", kind: "phrase" },
+			{ text: "部署", kind: "habit" },
+			{ text: "常用语不报", kind: "phrase" },
 		]);
 		expect(shown).toEqual(["继续", "部署"]);
 		expect(shownSignature(shown)).toBe(shownSignature(["部署!", "继续"]));

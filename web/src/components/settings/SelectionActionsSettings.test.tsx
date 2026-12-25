@@ -1,6 +1,6 @@
 /**
  * 设置 → 选区快捷动作（M22）：添加后整体 PUT、写回缓存并同步进菜单读的 selectionActionsStore；
- * 上移（行尾）/ 编辑、删除（⋯ 菜单）整体替换；满 12 条时「添加动作」禁用。fetch 换成按路径记账的桩。
+ * 上移（行尾）/ 编辑、删除（⋯ 菜单）整体替换；条数不限。fetch 换成按路径记账的桩。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -191,7 +191,7 @@ describe("SelectionActionsSettings", () => {
 		]);
 	});
 
-	it("满 12 条时「添加动作」禁用并提示上限", async () => {
+	it("条数不限：已有 12 条时照样能添加", async () => {
 		stored = {
 			actions: Array.from({ length: 12 }, (_, i) =>
 				action(`act${String(i).padStart(5, "0")}`, `动作${i}`),
@@ -199,10 +199,7 @@ describe("SelectionActionsSettings", () => {
 		};
 		mount();
 		await waitFor(() => expect(rows()).toHaveLength(12));
-		expect(screen.getByRole("button", { name: "添加动作" })).toHaveAttribute(
-			"aria-disabled",
-			"true",
-		);
-		expect(screen.getByText("最多 12 个")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "添加动作" }));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
 	});
 });

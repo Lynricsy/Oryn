@@ -964,6 +964,7 @@
 			"tan": "Run tangent work in a background clone session; track it with /jobs",
 			"omfg": "Complain about what the agent did wrong and turn it into a rule",
 			"vibe": "Vibe mode: read-only tools plus direct worker sessions; add text to enter and send it",
+			"prewalk": "Arm, restart, or cancel a one-shot model handoff",
 			"precise": "Toggle precise mode: the agent checks for missed work before stopping and continues if needed. Extra charges may apply. Add a task to turn it on and send the task.",
 			"loop": "Loop mode: the next prompt re-submits every time the agent yields; bound it by count / duration",
 			"goal": "Goal mode: a persistent objective the agent pursues on its own; subcommands set / show / budget / pause / resume / drop",
@@ -1553,8 +1554,10 @@
 		"exitPrecise": "Turn off precise mode before starting plan, vibe or goal mode.",
 		"preciseConflict": "Exit plan or vibe mode, or end the current goal first. Paused goals also block precise mode.",
 		"prewalk": "Prewalk",
+		"prewalkHint": "Prewalk",
 		"retrying": "Retry {{attempt}}/{{max}}",
-		"vibe": "Vibe"
+		"vibe": "Vibe",
+		"vibeHint": "Vibe"
 	},
 	"queue": {
 		"reorder": "Reorder",
@@ -2370,6 +2373,7 @@
 		"steer": "Steer this subagent…",
 		"hierarchy": "Spawn hierarchy",
 		"parent": "Spawned by",
+		"backToThread": "Back to its thread",
 		"children": "Spawned {{n}}",
 		"empty": "No messages yet",
 		"emptyLive": "The transcript appears here once the subagent starts working.",
@@ -11584,21 +11588,17 @@
 		"clearConfirmBody": "Habits learned for every Bot and project are deleted and cannot be restored. Saved phrases and conversations are not affected.",
 		"clearAction": "Clear",
 		"phraseList": "Saved phrases",
-		"count": "{{n}} / {{max}}",
 		"add": "Add phrase",
 		"editTitle": "Edit phrase",
 		"phraseText": "Text",
-		"charCount": "{{n}} / {{max}} characters",
 		"empty": "No saved phrases yet",
-		"phraseListHint": "Shared across your devices and Bots. Up to {{max}} phrases, {{chars}} characters each. Drag or use move up / down to reorder; earlier ones show first.",
+		"phraseListHint": "Shared across your devices and Bots. Drag or use move up / down to reorder; earlier ones show first.",
 		"moveUp": "Move up",
 		"moveDown": "Move down",
 		"more": "More actions",
-		"deleteConfirm": "Delete the phrase “{{text}}”?",
+		"deleteConfirm": "Delete this phrase?",
 		"errors": {
-			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored).",
-			"limit": "You can save up to {{max}} phrases. Delete some first.",
-			"tooLong": "Up to {{max}} characters."
+			"exists": "That phrase already exists (case, spacing and surrounding punctuation are ignored)."
 		}
 	},
 	"spotlightSettings": {
@@ -11681,7 +11681,6 @@
 		"prompt": "Prompt",
 		"promptHint": "Write it as an instruction about the selection, e.g. \"Find the flaws in this passage\".",
 		"empty": "No custom actions yet",
-		"limit": "Up to 12 actions",
 		"deleteConfirm": "Delete the action “{{name}}”?",
 		"deleteConfirmBody": "Its prompt is deleted too and can't be recovered. Messages already sent with it aren't affected.",
 		"moveUp": "Move up",

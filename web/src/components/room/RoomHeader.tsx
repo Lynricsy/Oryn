@@ -3,7 +3,8 @@
  * - 白板入口：写过白板时带 `v{n}` 小标记，点开白板对话框（查看 / 编辑 / 历史，见 `RoomBoard`）。
  * - 成员条：圆形小头像，在忙的成员带中性的「思考中」点，停用（移出 / Bot 已归档）的灰显；点它打开「成员与设置」。
  * - 设置菜单：改名与话题、调整成员（归档的房间不能改成员）、归档 / 取消归档（直接做，归档后可撤销）。
- * - 手机（compact）：成员条与菜单收进一枚按钮，点开是「成员与设置」底部抽屉（`Dialog` 在窄屏即底部抽屉）。
+ * - 手机（compact）：同线程页的三件玻璃（`CompactHeader`），成员与话题在标题胶囊第二行，设置在标题菜单里；右边胶囊两枚钮是
+ *   白板与「成员与设置」底部抽屉（`Dialog` 在窄屏即底部抽屉）。
  */
 import type { TFunction } from "i18next";
 import { type ReactNode, useLayoutEffect, useState } from "react";
@@ -15,7 +16,10 @@ import {
 } from "../../api/room-queries";
 import type { ScreenHeaderLayout } from "../../pages/ThreadPage";
 import { showToast } from "../../state/toasts";
+import { CompactHeader } from "../thread/CompactHeader";
 import { CoordinatorHeader } from "../thread/CoordinatorHeader";
+import { Badge } from "../ui/data";
+import { GLASS_PILL, GLASS_PILL_BTN } from "../ui/glass";
 import { Icon } from "../ui/icons";
 import {
 	Button,
@@ -83,7 +87,7 @@ export function RoomHeader({
 			},
 		});
 	};
-	const items: MenuItem[] = [
+	const editItems: MenuItem[] = [
 		{
 			key: "rename",
 			icon: "edit",
@@ -97,39 +101,20 @@ export function RoomHeader({
 			disabled: archived,
 			onSelect: () => setOpen("members"),
 		},
-		{
-			key: "archive",
-			icon: "archive",
-			label: archived ? t("rooms.unarchive") : t("rooms.archive"),
-			onSelect: () => void toggleArchive(),
-		},
 	];
+	const archiveItem: MenuItem = {
+		key: "archive",
+		icon: "archive",
+		label: archived ? t("rooms.unarchive") : t("rooms.archive"),
+		onSelect: () => void toggleArchive(),
+	};
 	const memberLabel = room.members
 		.map((m) => {
 			const status = memberStatus(m, t);
 			return status ? `${nameOf(m.botId)}（${status}）` : nameOf(m.botId);
 		})
 		.join(t("rooms.nameSep"));
-	const title = (
-		<div className="flex min-w-0 flex-1 items-baseline gap-2">
-			<h1
-				data-testid="room-title"
-				className="min-w-0 shrink truncate font-semibold text-fg text-sm"
-			>
-				{room.name}
-			</h1>
-			{archived && (
-				<span className="shrink-0 rounded-sm border border-border px-1.5 text-2xs text-muted leading-4">
-					{t("rooms.archivedBadge")}
-				</span>
-			)}
-			{room.topic && !compact && (
-				<span className="min-w-0 flex-1 truncate text-faint text-xs">
-					{room.topic}
-				</span>
-			)}
-		</div>
-	);
+	const active = room.members.filter((m) => m.active).length;
 	const board = (
 		<RoomBoardButton
 			room={room}
@@ -137,24 +122,7 @@ export function RoomHeader({
 			onOpen={() => setOpen("board")}
 		/>
 	);
-	const actions = compact ? (
-		<div className="flex shrink-0 items-center gap-2">
-			{board}
-			<button
-				type="button"
-				data-testid="room-members-button"
-				aria-label={t("rooms.membersAndSettings")}
-				title={memberLabel}
-				className="glass inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-1.5 text-muted text-xs"
-				onClick={() => setOpen("sheet")}
-			>
-				<MemberStack members={room.members} size={22} />
-				<span className="tabular-nums">
-					{room.members.filter((m) => m.active).length}
-				</span>
-			</button>
-		</div>
-	) : (
+	const actions = (
 		<div className="flex shrink-0 items-center gap-1">
 			{board}
 			<button
@@ -173,14 +141,115 @@ export function RoomHeader({
 				trigger={(p) => (
 					<IconButton {...p} icon="more" label={t("rooms.settings")} />
 				)}
-				items={items}
+				items={[...editItems, archiveItem]}
 			/>
 		</div>
 	);
+	const boardLabel = t("rooms.board.open");
 	return (
 		<>
-			<CoordinatorHeader layout={layout} title={title} actions={actions} />
-			{archive.error && (
+			{compact ? (
+				<CompactHeader
+					id={room.id}
+					testId="room-header"
+					titleTestId="room-title"
+					veil={layout.veil}
+					safeTop={layout.safeTop}
+					chromeLeft={layout.chromeLeft}
+					chromeRight={layout.chromeRight}
+					title={room.name}
+					meta={[
+						...(archived
+							? [
+									<span key="archived" className="shrink-0">
+										{t("rooms.archivedBadge")}
+									</span>,
+								]
+							: []),
+						<span
+							key="members"
+							className="inline-flex shrink-0 items-center gap-1 tabular-nums"
+						>
+							<MemberStack members={room.members} size={14} />
+							{active}
+						</span>,
+						...(room.topic
+							? [
+									<span
+										key="topic"
+										className="inline-flex min-w-0 items-center gap-1"
+									>
+										<span className="truncate">{room.topic}</span>
+									</span>,
+								]
+							: []),
+					]}
+					error={archive.error ? describeError(archive.error, t) : undefined}
+					// 右边两枚钮占了宽度，胶囊与菜单较窄：不用宫格，免得文字被截断
+					groups={[
+						[
+							{
+								key: "board",
+								icon: "fileText",
+								label:
+									room.boardVersion > 0
+										? `${boardLabel} ${t("rooms.board.version", { n: room.boardVersion })}`
+										: boardLabel,
+								onSelect: () => setOpen("board"),
+							},
+							...editItems,
+						],
+						[archiveItem],
+					]}
+					native={() => ({
+						meta: [
+							...(archived ? [{ text: t("rooms.archivedBadge") }] : []),
+							{ text: String(active), icon: { symbol: "person.2" } },
+							...(room.topic ? [{ text: room.topic }] : []),
+						],
+					})}
+					trailing={
+						<div className={`glass ${GLASS_PILL}`}>
+							{board}
+							<button
+								type="button"
+								data-testid="room-members-button"
+								aria-label={t("rooms.membersAndSettings")}
+								title={memberLabel}
+								className={GLASS_PILL_BTN}
+								onClick={() => setOpen("sheet")}
+							>
+								<Icon name="room" size={20} />
+							</button>
+						</div>
+					}
+				/>
+			) : (
+				<CoordinatorHeader
+					layout={layout}
+					title={
+						<>
+							<h1
+								data-testid="room-title"
+								className="min-w-0 shrink truncate font-semibold text-sm tracking-tight"
+							>
+								{room.name}
+							</h1>
+							{archived && <Badge>{t("rooms.archivedBadge")}</Badge>}
+							{room.topic && (
+								<span
+									className="min-w-0 shrink truncate px-1.5 text-muted text-xs"
+									title={room.topic}
+								>
+									{room.topic}
+								</span>
+							)}
+						</>
+					}
+					actions={actions}
+				/>
+			)}
+			{!compact && archive.error && (
 				<p
 					role="alert"
 					className="absolute top-full right-3 mt-1 text-err text-xs"

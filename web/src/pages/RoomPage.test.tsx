@@ -143,6 +143,26 @@ describe("RoomPage", () => {
 		expect(composer()).toHaveValue("还没发");
 	});
 
+	it("手机页头：第二行是人数与话题；白板、成员各一枚钮，改名与归档在标题菜单里", async () => {
+		const width = window.innerWidth;
+		window.innerWidth = 390;
+		try {
+			mount(`/assistant/rooms/${M46_IDS.launch}`);
+			await waitFor(() =>
+				expect(screen.getByTestId("room-title")).toHaveTextContent(
+					/v2\.3 发布前对齐.*3.*发布说明/,
+				),
+			);
+			fireEvent.click(screen.getByTestId("room-title"));
+			const menu = screen.getByTestId("title-menu");
+			expect(within(menu).getByText("归档房间")).toBeInTheDocument();
+			fireEvent.click(within(menu).getByText("白板 v3"));
+			expect(screen.getByRole("dialog", { name: /白板/ })).toBeVisible();
+		} finally {
+			window.innerWidth = width;
+		}
+	});
+
 	it("时间线：作者切换才出头行、主人气泡、系统行、只读卡、在想的成员；打开即观看并推进已读", async () => {
 		mount(`/assistant/rooms/${M46_IDS.launch}`);
 		expect(await screen.findByTestId("room-title")).toHaveTextContent(
