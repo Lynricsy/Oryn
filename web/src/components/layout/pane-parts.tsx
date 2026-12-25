@@ -63,7 +63,7 @@ export const LIST_LINK = ({ isActive }: { isActive: boolean }) =>
  * 桌面上列表在胶囊后面淡出，胶囊下缘不再露出半行（手机的原生底栏自己带模糊，不加）。
  */
 export const PANE_SCROLL =
-	"lg:[mask-image:linear-gradient(to_top,transparent_calc(var(--tabbar-h,0px)*0.4),#000_calc(var(--tabbar-h,0px)*1.15))] min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
+	"min-[840px]:[mask-image:linear-gradient(to_top,transparent_calc(var(--tabbar-h,0px)*0.4),#000_calc(var(--tabbar-h,0px)*1.15))] min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-[calc(var(--tabbar-h,0px)+1rem)] scroll-pb-[calc(var(--tabbar-h,0px)+0.5rem)]";
 
 /** 标题卡图标：外观同 `TitleGlyph`，但字形放在伪元素里，不进链接的 textContent。 */
 export function CardGlyph({ icon }: { icon: string }): ReactNode {

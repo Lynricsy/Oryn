@@ -138,7 +138,7 @@ export function BreakdownTable({
 				<div className="flex items-center gap-3 border-border border-b px-2 pb-1.5 text-faint text-xs">
 					<span className="min-w-0 flex-1">{t("stats.table.name")}</span>
 					{columns.map((c) => (
-						<span key={c} className={`w-20 shrink-0 text-right ${WIDE}`}>
+						<span key={c} className={`w-16 shrink-0 text-right ${WIDE}`}>
 							{c}
 						</span>
 					))}
@@ -173,7 +173,7 @@ export function BreakdownTable({
 							{columns.map((c, i) => (
 								<span
 									key={c}
-									className={`w-20 shrink-0 text-right text-muted tabular-nums ${WIDE}`}
+									className={`w-16 shrink-0 text-right text-muted tabular-nums ${WIDE}`}
 								>
 									{r.cells[i]}
 								</span>

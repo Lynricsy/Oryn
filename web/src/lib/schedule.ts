@@ -144,9 +144,17 @@ export function describeCron(cron: string, t: TFunction): string | null {
 	if (minutes?.length !== 1) return null;
 	const mm = String(minutes[0]).padStart(2, "0");
 	const step = cronStep(hour, 24);
-	if (step !== null)
-		return anyDay && mm === "00" ? describeEvery(step * 3600, t) : null;
-	const hours = cronList(hour, 0, 23);
+	if (step === 1)
+		return anyDay && mm === "00" ? t("schedule.preset.hourly") : null;
+	// 按当地钟点执行，不是固定间隔（换夏令时那天会差一小时）：写出钟点，太多就写从几点起
+	if (step !== null && step < 6)
+		return anyDay && mm === "00"
+			? t("schedule.describe.dailyEveryHours", { n: step })
+			: null;
+	const hours =
+		step === null
+			? cronList(hour, 0, 23)
+			: Array.from({ length: 24 / step }, (_, i) => i * step);
 	if (!hours || hours.length > 4) return null;
 	const sep = t("schedule.describe.sep");
 	const time = hours.map((h) => `${h}:${mm}`).join(sep);
@@ -158,9 +166,9 @@ export function describeCron(cron: string, t: TFunction): string | null {
 			: null;
 	}
 	if (dom !== "*") return null;
-	const week = cronList(dow, 0, 7);
+	const week = cronList(dow, 0, 6);
 	if (!week) return null;
-	// 7 也是周日；周一排在最前
+	// 周日排在最后
 	const days = [...new Set(week.map((d) => d || 7))].sort((a, b) => a - b);
 	const set = days.join("");
 	if (set === "1234567") return t("schedule.describe.dailyAt", { time });

@@ -9100,6 +9100,7 @@
 			"sep": "、",
 			"hourlyAt": "每小时第 {{m}} 分",
 			"dailyAt": "每天 {{time}}",
+			"dailyEveryHours": "每天 0 点起每 {{n}} 小时",
 			"weekdaysAt": "工作日 {{time}}",
 			"weekendsAt": "周末 {{time}}",
 			"weeklyAt": "每周{{days}} {{time}}",

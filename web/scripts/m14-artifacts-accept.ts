@@ -1315,7 +1315,7 @@ async function mockK12() {
 	const box = p.getByLabel("提示词", { exact: true });
 	await waitFor(
 		"首屏输入框带上提示",
-		async () => (await box.inputValue()).startsWith("做一份文档 Artifact："),
+		async () => (await box.inputValue()).startsWith("做一份文档 artifact："),
 		10_000,
 	);
 	note("首屏输入框里是「做一份文档 artifact：」");
