@@ -11,7 +11,7 @@ import {
 	startRegistration,
 } from "@simplewebauthn/browser";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
-import { unwrapOptions } from "../lib/webauthn";
+import { passkeyPrompt, unwrapOptions } from "../lib/webauthn";
 import { api, type Schemas, unwrap } from "./client";
 import { qk } from "./queries";
 
@@ -19,6 +19,17 @@ export const passkeyKeys = {
 	list: ["auth", "passkeys"],
 	recovery: ["auth", "recovery-codes"],
 } as const;
+
+/** 登录页、初始化页打开时的状态：有没有初始化、这个浏览器带着哪种会话。`live`：回到这一页时重新读。 */
+export function useAuthState(live = false) {
+	return useQuery({
+		queryKey: ["auth", "state"],
+		queryFn: () => unwrap(api.GET("/api/v1/auth/state")),
+		staleTime: 0,
+		retry: false,
+		refetchOnWindowFocus: live ? "always" : false,
+	});
+}
 
 export function usePasskeys() {
 	return useQuery({
@@ -39,11 +50,13 @@ export async function reauth(
 	qc: QueryClient,
 ): Promise<Schemas["ReauthResult"]> {
 	const begin = await unwrap(api.POST("/api/v1/auth/reauth/begin"));
-	const credential = await startAuthentication({
-		optionsJSON: unwrapOptions<PublicKeyCredentialRequestOptionsJSON>(
-			begin.options,
-		),
-	});
+	const credential = await passkeyPrompt(() =>
+		startAuthentication({
+			optionsJSON: unwrapOptions<PublicKeyCredentialRequestOptionsJSON>(
+				begin.options,
+			),
+		}),
+	);
 	const res = await unwrap(
 		api.POST("/api/v1/auth/reauth/finish", {
 			body: {
@@ -96,11 +109,13 @@ export async function addPasskey(
 	const begin = await unwrap(
 		api.POST("/api/v1/auth/passkeys/begin", { body: { name } }),
 	);
-	const credential = await startRegistration({
-		optionsJSON: unwrapOptions<PublicKeyCredentialCreationOptionsJSON>(
-			begin.options,
-		),
-	});
+	const credential = await passkeyPrompt(() =>
+		startRegistration({
+			optionsJSON: unwrapOptions<PublicKeyCredentialCreationOptionsJSON>(
+				begin.options,
+			),
+		}),
+	);
 	const res = await unwrap(
 		api.POST("/api/v1/auth/passkeys/finish", {
 			body: {

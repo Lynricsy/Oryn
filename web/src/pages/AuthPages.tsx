@@ -1,5 +1,6 @@
 /**
- * 认证页：`/setup`（首次初始化 / 恢复后重新设置登录方式，展示 10 个恢复码）、`/login`（可发现凭据登录、密码 + TOTP、恢复码）、
+ * 认证页：`/setup`（首次初始化 / 恢复后重新设置登录方式，展示 10 个恢复码；没有链接或已经登录时说明该怎么办）、
+ * `/login`（可发现凭据登录、密码 + TOTP、恢复码；还没初始化时说明去哪里拿链接）、
  * `/pair`（批准 CLI / 原生 App 的设备配对码）。WebAuthn 仪式：begin 返回 `{ceremonyId, options}`，finish 回传。
  * 密码 + TOTP 是 Passkey 之外的另一种登录方式：浏览器不支持 WebAuthn 时直接展示它。
  */
@@ -11,9 +12,14 @@ import {
 	startRegistration,
 } from "@simplewebauthn/browser";
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import {
+	regenerateRecoveryCodes,
+	useAuthState,
+	usePasskeys,
+} from "../api/auth-queries";
 import { ApiError, api, type Schemas, unwrap } from "../api/client";
 import { qk, useMe } from "../api/queries";
 import { AuthCard } from "../components/AuthCard";
@@ -24,7 +30,13 @@ import {
 	TotpCodeInput,
 	usePasswordEnrollForm,
 } from "../components/PasswordTotp";
-import { CopyButton } from "../components/ui/CopyButton";
+import {
+	RecoveryCodeList,
+	SaveRecoveryCodes,
+} from "../components/RecoveryCodes";
+import { useEnsureVerified } from "../components/settings/reauth";
+import { CommandLine } from "../components/ui/CommandLine";
+import { Callout } from "../components/ui/data";
 import { Icon } from "../components/ui/icons";
 import {
 	Button,
@@ -33,9 +45,12 @@ import {
 	TextInput,
 } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
+import { detectLocale } from "../i18n";
 import { host } from "../lib/host";
+import { leaveNow } from "../lib/leave-page";
 import { openInAppUrl } from "../lib/open-in-app";
-import { unwrapOptions } from "../lib/webauthn";
+import { passkeyPrompt, unwrapOptions } from "../lib/webauthn";
+import { onSignedInElsewhere } from "../state/ask-session";
 
 /** 初始化令牌放在 URL 片段（`/setup#token=ost_…`），不进反代访问日志。 */
 export function setupTokenFromHash(hash: string): string | undefined {
@@ -61,20 +76,197 @@ function SwitchLink({
 	);
 }
 
-export function SetupPage(): ReactNode {
+/** 登录、初始化被限流时说的是「试得太多」，不是笼统的请求过多。 */
+function SignInError({ error }: { error: unknown }): ReactNode {
+	const { t } = useTranslation();
+	if (error instanceof ApiError && error.code === "rate_limited")
+		return (
+			<p role="alert" className="text-err text-sm">
+				{error.retryAfter
+					? t("auth.tooManyAfter", { s: error.retryAfter })
+					: t("auth.tooMany")}
+			</p>
+		);
+	return <ErrorText error={error} />;
+}
+
+/** 去哪里拿初始化链接。命令由服务端按它自己的启动方式给出，照抄就能用。 */
+function SetupLinkHelp({ command }: { command?: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<div className="flex flex-col gap-2 text-muted text-sm">
+			<p>{t("auth.setupLinkWhere")}</p>
+			{command && (
+				<>
+					<p>{t("auth.setupLinkCommand")}</p>
+					<CommandLine text={command} label={t("auth.copyCommand")} />
+				</>
+			)}
+		</div>
+	);
+}
+
+/** 还没有所有者，又没带初始化链接：登录和初始化都做不了，说明下一步。 */
+function NotInitialized({ command }: { command?: string }): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<AuthCard title={t("auth.notInitializedTitle")} blink>
+			<SetupLinkHelp command={command} />
+		</AuthCard>
+	);
+}
+
+/** 恢复码只显示这一次：离开前要主人点「已经保存好」，刷新、关页面、后退都先问。 */
+function RecoveryCodesCard({ codes }: { codes: string[] }): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	return (
+		<AuthCard title={t("auth.recoveryCodesTitle")}>
+			<p className="mb-3 text-muted text-sm">{t("auth.recoveryCodesHint")}</p>
+			<RecoveryCodeList codes={codes} />
+			<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+				<SaveRecoveryCodes codes={codes} />
+				<Button
+					variant="primary"
+					onClick={() => leaveNow(() => navigate("/", { replace: true }))}
+				>
+					{t("auth.savedContinue")}
+				</Button>
+			</div>
+		</AuthCard>
+	);
+}
+
+/** 已经登录却停在 `/setup`：多半是恢复码页刷新过。码不能再显示，给出重新生成的入口。 */
+function AlreadySignedIn({
+	onCodes,
+}: {
+	onCodes: (codes: string[]) => void;
+}): ReactNode {
+	const { t } = useTranslation();
 	const qc = useQueryClient();
-	const [token] = useState(() => setupTokenFromHash(window.location.hash));
-	// 读到令牌后从地址栏抹掉片段（不留在历史记录与截图里）
+	const navigate = useNavigate();
+	const [webauthn] = useState(() => browserSupportsWebAuthn());
+	// 重新验证按可用的方式来（me），刚登录过的不用再验证（列表里的有效期）
+	const me = useMe();
+	const passkeys = usePasskeys();
+	const { ensureVerified, dialog } = useEnsureVerified(webauthn);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<unknown>(null);
+	const regenerate = async () => {
+		setBusy(true);
+		setError(null);
+		try {
+			if (await ensureVerified()) onCodes(await regenerateRecoveryCodes(qc));
+		} catch (e) {
+			// 在系统提示里取消不算错误
+			if (!(e instanceof Error && e.name === "NotAllowedError")) setError(e);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<AuthCard title={t("auth.alreadySetUpTitle")}>
+			<p className="mb-4 text-muted text-sm">{t("auth.codesGone")}</p>
+			<div className="flex flex-col gap-3">
+				<Button
+					variant="primary"
+					onClick={() => navigate("/", { replace: true })}
+				>
+					{t("auth.enter")}
+				</Button>
+				<Button
+					busy={busy}
+					disabled={me.isPending || passkeys.isPending}
+					onClick={() => void regenerate()}
+				>
+					{t("auth.regenerateCodes")}
+				</Button>
+				<ErrorText error={error} />
+			</div>
+			{dialog}
+		</AuthCard>
+	);
+}
+
+export function SetupPage(): ReactNode {
+	const { t } = useTranslation();
+	const [token, setToken] = useState(() =>
+		setupTokenFromHash(window.location.hash),
+	);
+	// 读到令牌后从地址栏抹掉片段（不留在历史记录与截图里）。停在这一页时又贴了新链接只会触发 hashchange，不重新加载
 	useEffect(() => {
-		if (!setupTokenFromHash(window.location.hash)) return;
-		window.history.replaceState(
-			window.history.state,
-			"",
-			window.location.pathname + window.location.search,
-		);
+		const take = () => {
+			const next = setupTokenFromHash(window.location.hash);
+			if (!next) return;
+			setToken(next);
+			window.history.replaceState(
+				window.history.state,
+				"",
+				window.location.pathname + window.location.search,
+			);
+		};
+		take();
+		window.addEventListener("hashchange", take);
+		return () => window.removeEventListener("hashchange", take);
 	}, []);
+	const state = useAuthState();
+	const [codes, setCodes] = useState<string[] | null>(null);
+	const s = state.data;
+
+	if (codes) return <RecoveryCodesCard codes={codes} />;
+	// 带着链接来的不等状态，直接给出表单
+	if (!s && !token)
+		return (
+			<AuthCard title={t("auth.setupTitle")} blink>
+				{state.isError ? (
+					<LoadError query={state} />
+				) : (
+					<Skeleton variant="block" height={120} />
+				)}
+			</AuthCard>
+		);
+	if (s?.session === "web") return <AlreadySignedIn onCodes={setCodes} />;
+	if (s && !s.initialized && !token)
+		return <NotInitialized command={s.setupCommand} />;
+	if (s?.initialized && s.session === "none")
+		return (
+			<AuthCard title={t("auth.alreadyInitializedTitle")} blink>
+				<p className="mb-3 text-muted text-sm">
+					{t("auth.alreadyInitialized")}
+				</p>
+				<Link
+					className="text-accent text-sm underline underline-offset-3"
+					to="/login"
+				>
+					{t("auth.loginTitle")}
+				</Link>
+			</AuthCard>
+		);
+	// 恢复流程凭会话 Cookie，不带令牌
+	return (
+		<Enroll
+			key={token}
+			token={s?.session === "recovery" ? undefined : token}
+			setupCommand={s?.setupCommand}
+			onCodes={setCodes}
+		/>
+	);
+}
+
+/** 设置登录方式：首次初始化（带令牌），或用恢复码登录之后。 */
+function Enroll({
+	token,
+	setupCommand,
+	onCodes,
+}: {
+	token: string | undefined;
+	setupCommand?: string;
+	onCodes: (codes: string[]) => void;
+}): ReactNode {
+	const { t, i18n } = useTranslation();
+	const navigate = useNavigate();
+	const qc = useQueryClient();
 	const [webauthn] = useState(() => browserSupportsWebAuthn());
 	const [method, setMethod] = useState<"passkey" | "password">(() =>
 		webauthn ? "passkey" : "password",
@@ -86,7 +278,8 @@ export function SetupPage(): ReactNode {
 	const form = usePasswordEnrollForm();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<unknown>(null);
-	const [codes, setCodes] = useState<string[] | null>(null);
+	// 首次初始化时把页面正显示的语言记为全局语言，登录之后不会突然换掉
+	const entry = token ? { token, language: detectLocale([i18n.language]) } : {};
 
 	const attempt = async (fn: () => Promise<void>) => {
 		setBusy(true);
@@ -104,7 +297,7 @@ export function SetupPage(): ReactNode {
 	const finished = async (res: Schemas["AuthSetupFinishResponse"]) => {
 		await qc.invalidateQueries({ queryKey: qk.me });
 		if (res.recoveryCodes && res.recoveryCodes.length > 0)
-			setCodes(res.recoveryCodes);
+			onCodes(res.recoveryCodes);
 		else navigate("/");
 	};
 
@@ -112,14 +305,16 @@ export function SetupPage(): ReactNode {
 		attempt(async () => {
 			const begin = await unwrap(
 				api.POST("/api/v1/auth/setup/begin", {
-					body: { ...(token ? { token } : {}), name },
+					body: { ...entry, name },
 				}),
 			);
-			const credential = await startRegistration({
-				optionsJSON: unwrapOptions<PublicKeyCredentialCreationOptionsJSON>(
-					begin.options,
-				),
-			});
+			const credential = await passkeyPrompt(() =>
+				startRegistration({
+					optionsJSON: unwrapOptions<PublicKeyCredentialCreationOptionsJSON>(
+						begin.options,
+					),
+				}),
+			);
 			await finished(
 				await unwrap(
 					api.POST("/api/v1/auth/setup/finish", {
@@ -138,7 +333,7 @@ export function SetupPage(): ReactNode {
 			setEnrollment(
 				await unwrap(
 					api.POST("/api/v1/auth/password/setup/begin", {
-						body: token ? { token } : {},
+						body: entry,
 					}),
 				),
 			);
@@ -161,29 +356,23 @@ export function SetupPage(): ReactNode {
 		});
 	};
 
-	if (codes) {
-		return (
-			<AuthCard title={t("auth.recoveryCodesTitle")}>
-				<p className="mb-3 text-muted text-sm">{t("auth.recoveryCodesHint")}</p>
-				<ul className="mb-3 grid grid-cols-2 gap-1.5 whitespace-nowrap font-mono text-xs">
-					{codes.map((c) => (
-						<li
-							key={c}
-							className="rounded-md bg-inset px-2 py-1 text-center tabular-nums"
-						>
-							{c}
-						</li>
-					))}
-				</ul>
-				<div className="flex items-center justify-between">
-					<CopyButton text={codes.join("\n")} label={t("common.copy")} />
-					<Button variant="primary" onClick={() => navigate("/")}>
-						{t("auth.savedContinue")}
-					</Button>
-				</div>
-			</AuthCard>
-		);
-	}
+	const failure = (
+		<>
+			<SignInError error={error} />
+			{error instanceof ApiError && error.code === "setup_token_invalid" && (
+				<SetupLinkHelp command={setupCommand} />
+			)}
+			{error instanceof ApiError &&
+				error.code === "recovery_session_expired" && (
+					<Link
+						className="text-accent text-sm underline underline-offset-3"
+						to="/login"
+					>
+						{t("auth.backToLogin")}
+					</Link>
+				)}
+		</>
+	);
 
 	if (method === "password") {
 		return (
@@ -232,7 +421,7 @@ export function SetupPage(): ReactNode {
 							{t("auth.usePasskeyInstead")}
 						</SwitchLink>
 					)}
-					<ErrorText error={error} />
+					{failure}
 				</div>
 			</AuthCard>
 		);
@@ -253,7 +442,7 @@ export function SetupPage(): ReactNode {
 				<SwitchLink onClick={() => void beginPassword()}>
 					{t("auth.usePasswordInstead")}
 				</SwitchLink>
-				<ErrorText error={error} />
+				{failure}
 			</div>
 		</AuthCard>
 	);
@@ -288,6 +477,9 @@ export function LoginPage(): ReactNode {
 	const navigate = useNavigate();
 	const qc = useQueryClient();
 	const next = params.get("next") || "/";
+	// 用着用着过期了才会带上（AppShell）；第一次打开、主动退出都没有
+	const expired = useLocation().state?.expired === true;
+	const auth = useAuthState(true);
 	const [webauthn] = useState(() => browserSupportsWebAuthn());
 	const [pending, setPending] = useState<
 		"passkey" | "password" | "recovery" | null
@@ -298,6 +490,23 @@ export function LoginPage(): ReactNode {
 	const [code, setCode] = useState("");
 	const [recovery, setRecovery] = useState<string | null>(null);
 	const busy = pending !== null;
+
+	// 另一个标签页登录好了：这里也回到原来的页面。只认「刚才没登录、现在登录了」——一打开就带着会话的不自动跳，
+	// 否则会话有效却被送来登录页时会来回跳
+	const { refetch } = auth;
+	useEffect(() => onSignedInElsewhere(() => void refetch()), [refetch]);
+	const signedOut = useRef(false);
+	const session = auth.isFetchedAfterMount ? auth.data?.session : undefined;
+	useEffect(() => {
+		if (!session) return;
+		if (session !== "web") signedOut.current = true;
+		else if (signedOut.current && !busy) {
+			signedOut.current = false;
+			void qc
+				.invalidateQueries({ queryKey: qk.me })
+				.then(() => goAfterLogin(next, navigate));
+		}
+	}, [session, busy, qc, next, navigate]);
 
 	const attempt = async (
 		kind: "passkey" | "password" | "recovery",
@@ -317,11 +526,13 @@ export function LoginPage(): ReactNode {
 	const login = () =>
 		attempt("passkey", async () => {
 			const begin = await unwrap(api.POST("/api/v1/auth/login/begin"));
-			const credential = await startAuthentication({
-				optionsJSON: unwrapOptions<PublicKeyCredentialRequestOptionsJSON>(
-					begin.options,
-				),
-			});
+			const credential = await passkeyPrompt(() =>
+				startAuthentication({
+					optionsJSON: unwrapOptions<PublicKeyCredentialRequestOptionsJSON>(
+						begin.options,
+					),
+				}),
+			);
 			await unwrap(
 				api.POST("/api/v1/auth/login/finish", {
 					body: {
@@ -375,9 +586,17 @@ export function LoginPage(): ReactNode {
 		</Button>
 	);
 
+	if (auth.data && !auth.data.initialized)
+		return <NotInitialized command={auth.data.setupCommand} />;
+
 	return (
 		<AuthCard title={t("auth.loginTitle")} blink>
 			<div className="flex flex-col gap-3">
+				{expired && (
+					<Callout tone="warn" title={t("auth.expiredTitle")}>
+						{t("auth.expiredBody")}
+					</Callout>
+				)}
 				{passwordOpen ? (
 					<>
 						<form
@@ -444,7 +663,7 @@ export function LoginPage(): ReactNode {
 						</Button>
 					</form>
 				)}
-				<ErrorText error={error} />
+				<SignInError error={error} />
 				{/* 扫二维码到了手机浏览器的登录页（M52）：装了 App 的直接在 App 里打开要去的页面；已在壳里时不显示 */}
 				{host.kind === "web" && (
 					<a

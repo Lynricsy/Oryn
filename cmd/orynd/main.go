@@ -75,6 +75,7 @@ func run(args []string) error {
 		return err
 	}
 	defer srv.Close()
+	srv.API.SetupCommand = setupCommand(os.Args[0], *cfgPath)
 	if err := srv.AnnounceSetup(ctx); err != nil {
 		return err
 	}

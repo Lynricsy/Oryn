@@ -62,7 +62,7 @@ func (s *Service) Recover(ctx context.Context, r *http.Request, code string) (Re
 			return err
 		}
 		if n == 0 {
-			return newErr(http.StatusUnauthorized, "unauthorized", "恢复码无效或已使用")
+			return newErr(http.StatusUnauthorized, "bad_recovery_code", "恢复码无效或已使用")
 		}
 		res.Cookie, res.Expires, err = createSession(ctx, q, sessionKindRecovery, r.UserAgent(), RecoveryTTL, sessionAuth{})
 		if err != nil {

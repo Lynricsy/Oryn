@@ -1540,6 +1540,18 @@ const FRIENDLY_CODES = [
 	"reauth_failed",
 	"passkey_reauth_failed",
 	"passkey_cloned",
+	// 登录、初始化与恢复没通过（`unauthorized` 只说已有的会话失效）
+	"bad_credentials",
+	"bad_recovery_code",
+	"setup_token_invalid",
+	"recovery_session_expired",
+	"not_initialized",
+	"already_initialized",
+	"passkey_login_failed",
+	// 浏览器拒绝了 Passkey（`lib/webauthn.ts`）
+	"passkey_cancelled",
+	"passkey_registered",
+	"passkey_blocked",
 	// orb 热换（M37）
 	"orb_swapping",
 	"swap_unsupported",

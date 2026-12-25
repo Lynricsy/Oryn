@@ -32,11 +32,14 @@ import {
 	usePasswordEnrollForm,
 } from "../../components/PasswordTotp";
 import {
+	RecoveryCodeList,
+	SaveRecoveryCodes,
+} from "../../components/RecoveryCodes";
+import {
 	type EnsureVerified,
 	useCeremony,
 	useEnsureVerified,
 } from "../../components/settings/reauth";
-import { CopyButton } from "../../components/ui/CopyButton";
 import { Badge } from "../../components/ui/data";
 import {
 	Button,
@@ -488,14 +491,25 @@ function CodesDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	// 按 Esc、点遮罩与右上角关闭时先问：关掉就再也看不到
+	const dismiss = async () => {
+		if (
+			await confirmAction({
+				title: t("account.recovery.leaveTitle"),
+				body: t("account.recovery.leaveBody"),
+				action: t("account.recovery.saved"),
+			})
+		)
+			onClose();
+	};
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			onClose={() => void dismiss()}
 			title={t("account.recovery.codesTitle")}
 			footer={
 				<>
-					<CopyButton text={codes.join("\n")} label={t("common.copy")} />
+					<SaveRecoveryCodes codes={codes} />
 					<Button variant="primary" onClick={onClose}>
 						{t("account.recovery.saved")}
 					</Button>
@@ -505,16 +519,7 @@ function CodesDialog({
 			<p className="mb-3 text-muted text-sm">
 				{t("account.recovery.codesHint", { n: codes.length })}
 			</p>
-			<ul className="grid grid-cols-2 gap-1.5 whitespace-nowrap font-mono text-xs">
-				{codes.map((c) => (
-					<li
-						key={c}
-						className="rounded-md bg-inset px-2 py-1 text-center tabular-nums"
-					>
-						{c}
-					</li>
-				))}
-			</ul>
+			<RecoveryCodeList codes={codes} />
 		</Dialog>
 	);
 }
