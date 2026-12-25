@@ -99,15 +99,17 @@ export default function SelectionActionsSettings(): ReactNode {
 			return;
 		saveList((latest) => latest.filter((a) => a.id !== action.id));
 	};
+	/** 已有的条目只写回 `changed` 里的字段：没动过的可能在别处改过了。 */
 	const saveDraft = (
-		{ id, name, prompt }: SelectionAction,
+		action: SelectionAction,
+		changed: Partial<SelectionAction>,
 		fail: (e: unknown) => void,
 	) =>
 		save(
 			(latest) =>
-				latest.some((a) => a.id === id)
-					? latest.map((a) => (a.id === id ? { ...a, name, prompt } : a))
-					: [...latest, { id, name, prompt }],
+				latest.some((a) => a.id === action.id)
+					? latest.map((a) => (a.id === action.id ? { ...a, ...changed } : a))
+					: [...latest, action],
 			fail,
 		);
 
@@ -233,9 +235,10 @@ function ActionDialog({
 	/** 已有条目的 id */
 	taken: readonly string[];
 	pending: boolean;
-	/** 成功返回 true，失败把错误交给 `fail` */
+	/** `changed` 是其中改过的字段；成功返回 true，失败把错误交给 `fail` */
 	onSave: (
 		action: SelectionAction,
+		changed: Partial<SelectionAction>,
 		fail: (e: unknown) => void,
 	) => Promise<boolean>;
 	onClose: () => void;
@@ -251,8 +254,14 @@ function ActionDialog({
 		if (!valid || pending) return;
 		setError(null);
 		const id = draft.id ?? newActionId(taken);
+		const name = draft.name.trim();
+		const prompt = draft.prompt.trim();
 		const ok = await onSave(
-			{ id, name: draft.name.trim(), prompt: draft.prompt.trim() },
+			{ id, name, prompt },
+			{
+				...(name !== saved.name ? { name } : {}),
+				...(prompt !== saved.prompt ? { prompt } : {}),
+			},
 			setError,
 		);
 		if (!ok || settle(draft)) return;

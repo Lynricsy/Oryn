@@ -52,6 +52,7 @@ import {
 	StatusText,
 } from "../../components/ui/workbench";
 import { confirmAction } from "../../lib/confirm";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatDateTime, formatRelative } from "../../lib/format";
 import { host } from "../../lib/host";
 import { useIndex } from "../../state/stores";
@@ -156,17 +157,21 @@ function OAuthAppDialog({
 	const [clientId, setClientId] = useState(app?.clientId ?? "");
 	const [secret, setSecret] = useState("");
 	const [webhookBase, setWebhookBase] = useState(status.webhookBase);
+	const draft = { clientId, secret, webhookBase };
+	const [opened] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, opened, onClose);
 	const callback = status.callbackUrl;
 	// 首次保存必须有 Secret；之后留空 = 沿用已存的值
 	const valid = clientId.trim() !== "" && (!!app || secret.trim() !== "");
 	return (
 		<Dialog
 			open
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			title={t(app ? "github.oauth.editTitle" : "github.oauth.setupTitle")}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button

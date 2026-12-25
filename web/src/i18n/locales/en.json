@@ -173,7 +173,12 @@
 		"providersOverview": "Providers Overview"
 	},
 	"toasts": {
-		"region": "Action messages"
+		"region": "Action messages",
+		"downloadPreparing": "Preparing to download {{name}}…",
+		"downloadPreparingUnnamed": "Preparing download…",
+		"downloading": "Downloading {{name}}…",
+		"downloaded": "Downloaded {{name}}",
+		"downloadFailed": "Couldn't download {{name}}"
 	},
 	"connection": {
 		"idle": "Not connected",
@@ -9804,7 +9809,8 @@
 		"personaPlaceholder": "e.g. Be brief and direct, lead with the answer; call me \"boss\"; say so when you're unsure.",
 		"personaHint": "The persona describes the bot's personality and way of speaking. It goes into its system prompt and can't loosen the built-in rules. The bot can also edit it with update_profile. Changes take effect in the next conversation.",
 		"personaTooLong": "Over the {{limit}}-character limit. Shorten it before saving.",
-		"personaRevert": "Revert"
+		"personaRevert": "Revert",
+		"lineNotSaved": "{{label}} wasn't saved: {{text}}"
 	},
 	"bots": {
 		"unnamed": "Unnamed bot",

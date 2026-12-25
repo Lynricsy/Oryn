@@ -19,7 +19,9 @@ import {
 	usePutRoomMembers,
 	useUpdateRoom,
 } from "../../api/room-queries";
+import { useBackGuard } from "../../lib/back-guard";
 import { roomPath } from "../../lib/bots";
+import { confirmDiscard, sameDraft } from "../../lib/dialog-draft";
 import { closeOnCompact } from "../layout/pane-parts";
 import { AssistantAvatar } from "../ui/IdentityAvatar";
 import { Icon } from "../ui/icons";
@@ -130,6 +132,8 @@ export function BotPicker({
 	);
 }
 
+const BLANK_ROOM = { selected: [], typed: null, topic: "" };
+
 /** 新建房间：建好后进入房间页（手机上随之收起侧栏）。 */
 export function CreateRoomDialog({
 	open,
@@ -167,6 +171,16 @@ export function CreateRoomDialog({
 		reset();
 		onClose();
 	};
+	const dirty = !sameDraft({ selected, typed, topic }, BLANK_ROOM);
+	// 弹窗跨页面留着，后退由它自己拦：只关弹窗，不换页。改过就一直拦着：改回原样时不撤标记，
+	// 否则接着再改会和异步的 history.back() 抢先后
+	const [guarded, setGuarded] = useState(false);
+	if (dirty && !guarded) setGuarded(true);
+	const leave = async () => {
+		if (create.isPending) return;
+		if (!dirty || (await confirmDiscard(t))) close();
+	};
+	useBackGuard(guarded, () => void leave());
 	const submit = () => {
 		if (!valid || create.isPending) return;
 		create.mutate(
@@ -188,11 +202,12 @@ export function CreateRoomDialog({
 	return (
 		<Dialog
 			open={open}
-			onClose={close}
+			unsaved={dirty || create.isPending}
+			onClose={() => void leave()}
 			title={t("rooms.createTitle")}
 			footer={
 				<>
-					<Button onClick={close}>{t("common.cancel")}</Button>
+					<Button onClick={() => void leave()}>{t("common.cancel")}</Button>
 					<Button
 						variant="primary"
 						busy={create.isPending}

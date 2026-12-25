@@ -173,7 +173,12 @@
 		"providersOverview": "Provider 总览"
 	},
 	"toasts": {
-		"region": "操作提示"
+		"region": "操作提示",
+		"downloadPreparing": "正在准备下载 {{name}}…",
+		"downloadPreparingUnnamed": "正在准备下载…",
+		"downloading": "正在下载 {{name}}…",
+		"downloaded": "已下载 {{name}}",
+		"downloadFailed": "{{name}} 下载失败"
 	},
 	"connection": {
 		"idle": "未连接",
@@ -9804,7 +9809,8 @@
 		"personaPlaceholder": "例如：说话简洁直接，先给结论；称呼我为「老板」；不确定时直说。",
 		"personaHint": "persona 是 Bot 的人格与说话方式，会写进它的系统提示词（不能放宽内置规则）。Bot 自己也可以用 update_profile 修改它。改动只在下一段对话生效。",
 		"personaTooLong": "已超过 {{limit}} 字上限，请精简后再保存。",
-		"personaRevert": "还原"
+		"personaRevert": "还原",
+		"lineNotSaved": "「{{label}}」没保存：{{text}}"
 	},
 	"bots": {
 		"unnamed": "未命名 Bot",

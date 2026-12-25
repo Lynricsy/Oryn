@@ -28,6 +28,7 @@ import {
 	GroupList,
 	GroupRow,
 } from "../../components/ui/workbench";
+import { useDialogDraft } from "../../lib/dialog-draft";
 import { formatCost } from "../../lib/format";
 import { changedOnly } from "../../lib/patch";
 
@@ -195,6 +196,9 @@ function BudgetDialog({
 		warnPct: b?.warnPct,
 		timezone: b?.timezone,
 	});
+	const draft = { daily, monthly, warn, tz };
+	const [blank] = useState(draft);
+	const { dirty, leave } = useDialogDraft(draft, blank, onClose);
 	const save = useSetBudget();
 	const d = parseUsd(daily);
 	const m = parseUsd(monthly);
@@ -221,10 +225,11 @@ function BudgetDialog({
 		<Dialog
 			open
 			title={t("notifySettings.budget.dialogTitle")}
-			onClose={onClose}
+			unsaved={dirty || save.isPending}
+			onClose={leave}
 			footer={
 				<>
-					<Button variant="ghost" onClick={onClose}>
+					<Button variant="ghost" onClick={leave}>
 						{t("common.cancel")}
 					</Button>
 					<Button
