@@ -51,7 +51,7 @@ export function OwnerFactsCard({ enabled }: { enabled: boolean }): ReactNode {
 	);
 	const items = q.data?.items ?? [];
 	return (
-		<Group title={t("memoryPage.owner.facts.title")}>
+		<Group id="owner-facts" title={t("memoryPage.owner.facts.title")}>
 			<div className="flex flex-wrap gap-2">
 				<Select<OwnerMemoryFactType | "all">
 					aria-label={t("memoryPage.owner.facts.type")}

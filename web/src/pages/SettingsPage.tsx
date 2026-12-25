@@ -10,11 +10,13 @@ import {
 	lazy,
 	type ReactNode,
 	Suspense,
+	useEffect,
 	useRef,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Navigate, useLocation, useNavigate } from "react-router";
 import { useSettingsNavInSidebar } from "../components/layout/MorePane";
+import { revealCurrentRow } from "../components/layout/pane-parts";
 import {
 	ChromeLead,
 	WindowControls,
@@ -90,6 +92,21 @@ export function SettingsPage({
 	const sidebarToggle = useSidebarToggleShown();
 	const contentRef = useRef<HTMLDivElement>(null);
 	useRowAnchor(contentRef);
+	const railRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (location.pathname) revealCurrentRow(railRef.current);
+	}, [location.pathname]);
+	const heading = t("nav.settings");
+	const page = section && t(`settings.${section}`);
+	useEffect(() => {
+		// 前面的「(N) 」是等你处理的条数，另有人管
+		const set = (title: string) => {
+			const count = /^\(\d+\) /.exec(document.title)?.[0] ?? "";
+			document.title = count + title;
+		};
+		set([page, heading, "Oryn"].filter(Boolean).join(" · "));
+		return () => set("Oryn");
+	}, [page, heading]);
 	// 桌面 App 无系统标题栏：页头可拖动，两端按需放窗口控件
 	const chromeLeft = usePageChromeLeft();
 	// 「桌面应用」分区只在桌面壳里有：浏览器与移动壳都没有
@@ -119,8 +136,8 @@ export function SettingsPage({
 					<>
 						<IconButton
 							icon="back"
-							label={t("settings.back")}
-							onClick={() => navigate("/settings")}
+							label={t(ownHead ? "bots.backToList" : "settings.back")}
+							onClick={() => navigate(ownHead ? "/settings/bots" : "/settings")}
 						/>
 						<span aria-hidden className="truncate font-semibold text-sm">
 							{t("nav.settings")}
@@ -141,7 +158,10 @@ export function SettingsPage({
 			</header>
 			<div className="flex min-h-0 flex-1">
 				{!compact && !navInSidebar && (
-					<div className="w-56 shrink-0 overflow-y-auto px-3 pb-safe">
+					<div
+						ref={railRef}
+						className="w-56 shrink-0 overflow-y-auto px-3 pb-safe"
+					>
 						<SettingsNav variant="rail" />
 					</div>
 				)}

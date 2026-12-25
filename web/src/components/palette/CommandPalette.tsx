@@ -19,7 +19,7 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useArtifacts } from "../../api/artifact-queries";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { useProjects } from "../../api/queries";
@@ -45,6 +45,7 @@ import { formatCombo } from "../../lib/shortcuts";
 import { isCoordinatorThread } from "../../lib/thread-kind";
 import { parseTitleCard } from "../../lib/title";
 import { useDebounced } from "../../lib/use-debounced";
+import { PROJECT_SETTINGS_TABS } from "../../pages/projects/settings/tabs";
 import { visibleEntries } from "../../pages/settings/registry";
 import { useIndex } from "../../state/stores";
 import { type ThemeMode, useTheme } from "../../state/theme";
@@ -161,6 +162,7 @@ function rank(
 export function CommandPalette(): ReactNode {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const { pathname } = useLocation();
 	const inputRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const listId = useId();
@@ -329,30 +331,64 @@ export function CommandPalette(): ReactNode {
 						run: () => go(`/settings/${e.id}`),
 					}),
 				};
-				const rows = SETTINGS_ROWS.filter((r) => r.page === e.id).map(
-					(r): Candidate => {
-						const name = t(r.labelKey);
-						return {
-							fields: [fold(name), fold(label), fold(r.keywords)],
-							recency: 0,
-							row: (ranges) => ({
-								kind: "item",
-								key: `setting:${e.id}:${r.id}`,
-								leading: (
-									<Icon name={e.icon} size={15} className="text-muted" />
-								),
-								label: name,
-								labelRanges: ranges[0],
-								detail: label,
-								detailRanges: ranges[1],
-								run: () => go(settingsRowPath(r)),
-							}),
-						};
-					},
-				);
+				// 与分区同名的行就是分区本身，不重复列
+				const rows = SETTINGS_ROWS.filter(
+					(r) => r.page === e.id && t(r.labelKey) !== label,
+				).map((r): Candidate => {
+					const name = t(r.labelKey);
+					return {
+						fields: [fold(name), fold(label), fold(r.keywords)],
+						recency: 0,
+						row: (ranges) => ({
+							kind: "item",
+							key: `setting:${e.id}:${r.id}`,
+							leading: <Icon name={e.icon} size={15} className="text-muted" />,
+							label: name,
+							labelRanges: ranges[0],
+							detail: label,
+							detailRanges: ranges[1],
+							run: () => go(settingsRowPath(r)),
+						}),
+					};
+				});
 				return [section, ...rows];
 			}),
 		[t, go],
+	);
+
+	/** 停在某个项目里时，它的各个设置标签 */
+	const here = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
+	const hereName = here && projectName.get(here);
+	const projectSettingCands = useMemo<Candidate[]>(
+		() =>
+			hereName
+				? PROJECT_SETTINGS_TABS.map((tab) => {
+						const label = t(`projectSettings.tabs.${tab}`);
+						const detail = `${hereName} · ${t("projectSettings.title")}`;
+						return {
+							fields: [
+								fold(label),
+								fold(detail),
+								fold(t(`projectSettings.keywords.${tab}`)),
+							],
+							// 正在这个项目里：同分时排在全局设置前
+							recency: 2,
+							row: (ranges) => ({
+								kind: "item",
+								key: `project-setting:${tab}`,
+								leading: (
+									<Icon name="settings" size={15} className="text-muted" />
+								),
+								label,
+								labelRanges: ranges[0],
+								detail,
+								detailRanges: ranges[1],
+								run: () => go(`/projects/${here}/settings/${tab}`),
+							}),
+						};
+					})
+				: [],
+		[here, hereName, t, go],
 	);
 
 	const actions = useAvailableActions();
@@ -474,7 +510,7 @@ export function CommandPalette(): ReactNode {
 			artifacts: run("artifacts", artifactCands),
 			projects: run("projects", projectCands),
 			spaces: run("spaces", spaceCands),
-			settings: run("settings", settingCands),
+			settings: run("settings", [...projectSettingCands, ...settingCands]),
 			actions: run("actions", actionCands),
 		};
 	}, [
@@ -486,6 +522,7 @@ export function CommandPalette(): ReactNode {
 		projectCands,
 		spaceCands,
 		settingCands,
+		projectSettingCands,
 		actionCands,
 	]);
 

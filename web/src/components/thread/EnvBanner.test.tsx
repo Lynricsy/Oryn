@@ -21,7 +21,7 @@ import {
 import { toastsStore } from "../../state/toasts";
 import { uiStore } from "../../state/ui";
 import { ThreadDialogs } from "./Dialogs";
-import { EnvBanner } from "./EnvBanner";
+import { EnvBanner, EnvRow } from "./EnvBanner";
 
 const TID = "T-env-test";
 const ORB = "orb-envtest";
@@ -501,5 +501,28 @@ describe("环境不见了", () => {
 			}),
 		);
 		expect(screen.getByTestId("env-banner")).toHaveTextContent("raw text");
+	});
+});
+
+describe("信息面板「环境」行", () => {
+	it("没有配置脚本的那次不写耗时；有脚本的照写", () => {
+		const row = (hasRepoScript: boolean) =>
+			orb({
+				lastSetup: run({
+					ok: true,
+					error: undefined,
+					durationMs: 3,
+					hasRepoScript,
+				}),
+			});
+		const client = new QueryClient();
+		const view = render(<EnvRow orb={row(false)} />, {
+			wrapper: ({ children }) => (
+				<QueryClientProvider client={client}>{children}</QueryClientProvider>
+			),
+		});
+		expect(screen.getByTestId("orb-env")).not.toHaveTextContent("3ms");
+		view.rerender(<EnvRow orb={row(true)} />);
+		expect(screen.getByTestId("orb-env")).toHaveTextContent("3ms");
 	});
 });

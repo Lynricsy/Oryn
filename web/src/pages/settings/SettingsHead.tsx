@@ -50,7 +50,9 @@ export function SettingsHead({
 	const scope =
 		section === "appearance" || section === "mcp"
 			? t(`settings.scope.${section}`)
-			: null;
+			: section === "bots" && tab === "/defaults"
+				? t("settings.scope.botDefaults")
+				: null;
 	return (
 		<header className="flex flex-col gap-4">
 			<div className="flex items-start gap-3.5">

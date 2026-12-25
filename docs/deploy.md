@@ -252,7 +252,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now oryn-provider
 
 provider 进程被强行结束（内存不足、宿主重启、`systemctl kill -s KILL`）时，它没做完的任务（新建、唤醒、停机等）由下一次启动的 provider 立即重做。依据是 `/var/lib/oryn-provider`（非 root 时为 `~/.local/state/oryn-provider`，单元文件里写了 `StateDirectory=` 则以它为准）里的实例锁：进程一结束内核就放开锁，拿到锁即说明前一个进程已经不在。目录不可写、随容器重建而丢失，或 provider 换到了另一台机器时，无法确认前一个进程是否还在运行，任务等 6 分钟的认领租约到期后重做。
 
-provider 每分钟随心跳上报各 orb 的可写层占用（Provider 总览里的 Orb 盘量）。Docker 驱动不调用 `docker ps --size` 这类让 dockerd 计算容器大小的接口（overlay2 不能走原生 diff 时，dockerd 会为每个容器在内存里建出整棵文件树，且客户端断开后照样算完，反复调用能把 dockerd 撑到几十 GB），而是向 dockerd 只要容器的可写层目录，由 provider 自己按已分配块累加；sysbox 容器另计 `/var/lib/sysbox/<kind>/<容器 id>`（内层 Docker 等数据运行时落在这里，停机同步回可写层后原目录仍保留到删除容器）。读这些目录需要 root，单元文件默认以 root 运行；改成非 root 账号时盘量不再上报，日志里有「统计 docker orb 可写层大小失败」。
+provider 每分钟随心跳上报各 orb 的可写层占用（节点总览里的 Orb 盘量）。Docker 驱动不调用 `docker ps --size` 这类让 dockerd 计算容器大小的接口（overlay2 不能走原生 diff 时，dockerd 会为每个容器在内存里建出整棵文件树，且客户端断开后照样算完，反复调用能把 dockerd 撑到几十 GB），而是向 dockerd 只要容器的可写层目录，由 provider 自己按已分配块累加；sysbox 容器另计 `/var/lib/sysbox/<kind>/<容器 id>`（内层 Docker 等数据运行时落在这里，停机同步回可写层后原目录仍保留到删除容器）。读这些目录需要 root，单元文件默认以 root 运行；改成非 root 账号时盘量不再上报，日志里有「统计 docker orb 可写层大小失败」。
 
 `types` 里的 `cpus` / `memory` 对应 `docker run --cpus` / `--memory`（`memory` 的写法同 docker：`512m`、`4g`、`1.5g`、`4GiB`，provider 解析成整数字节数再传给 docker；非零值至少 `6m`，`0.5`、`1k` 这类过小的值和 docker 不认的写法在 provider 启动时就报错）。`cpus: 0` 表示不限 CPU，`memory: "0"`（或省略）表示不限内存，只有数值恰为 0 才算不限；此时 provider 不传对应参数，容器可用满宿主机的 CPU 与内存；界面上显示为「CPU 不限」「内存不限」，Provider 总览的配额读数另行标出运行中不限资源的 orb 台数。写了 `types` 就会整个替换默认的 `small` / `medium` / `large`，`default_type` 必须是表里的类型，例如在默认三档之外加一档：
 
@@ -842,7 +842,7 @@ stats:
 
 - **升级后的首次启动**：事实行的版本（`stats_state.facts_version`）与当前代码不一致时，orynd 在后台逐线程按现有条目重算（去掉 fork 造成的重复计费、补上 `model_usage` 的开销）。期间统计页顶部显示「历史数据回填中 n / m」，其它功能照常；重算可中断，下次启动从断点续作。升级前就已删除的线程留下的用量行没有条目可重算，保持原样（在按项目 / Space 的分组里落在空键）。
 - **手动重算**：`orynd --config /etc/oryn/orynd.yaml admin rebuild-stats` 全量重算（`--thread <id>` 只重算一个线程）。可在 orynd 运行时执行：每个事务很短，靠 SQLite 的 `busy_timeout` 排队。
-- **预算告警**：在统计页或 `oryn stats budget set` 设置日 / 月上限后，orynd 每 60 秒评估一次，越过预警线或上限时发一条不属于任何线程的系统通知（应用内、推送，以及在「设置 → 通知」里订阅了「预算告警」的渠道）；同一周期同一级别只发一次。
+- **预算告警**：在统计页或 `oryn stats budget set` 设置每日 / 每月提醒线后（只提醒，不拦花费），orynd 每 60 秒评估一次，越过预警线或上限时发一条不属于任何线程的系统通知（应用内、推送，以及在「设置 → 通知」里订阅了「预算告警」的渠道）；同一周期同一级别只发一次。
 - **统计数据的可信边界**：用量来自 orb 里的会话文件，orynd 入库时会钳制明显不合理的数值与字符串，但 orb 里的 agent 仍可以改写自己的会话来少报用量。预算告警是提醒，不是对抗恶意 agent 的计费防线；需要硬上限时，请在模型服务商一侧设置额度。
 
 ## 10. 加速：项目快照、预热池与带 Docker 的 orb（M11a）
