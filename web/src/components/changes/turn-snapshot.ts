@@ -335,6 +335,8 @@ function reasonText(reason: Unavailable, t: TFunction): string {
 
 /** 等结束快照拍完的询问间隔。 */
 export const SNAPSHOT_POLL_MS = 3000;
+/** 最多自动问几次：有的回合没有起始快照，永远等不到；之后仍可手动刷新。 */
+const SNAPSHOT_POLLS = 40;
 
 export function useTurnSnapshot(
 	threadId: string,
@@ -370,8 +372,15 @@ export function useTurnSnapshot(
 			retry: false,
 			// 结束快照还没拍完（刚跑完或仍在跑）：开着回看时自己接着问；标签页在后台时不问
 			refetchInterval: (q: {
-				state: { data?: { reason?: GitSnapshotReason } };
-			}) => (q.state.data?.reason === "incomplete" ? SNAPSHOT_POLL_MS : false),
+				state: {
+					data?: { reason?: GitSnapshotReason };
+					dataUpdateCount: number;
+				};
+			}) =>
+				q.state.data?.reason === "incomplete" &&
+				q.state.dataUpdateCount <= SNAPSHOT_POLLS
+					? SNAPSHOT_POLL_MS
+					: false,
 			// 收拍后的快照不再变；不可用的每次打开都重新问
 			staleTime: (q: { state: { data?: { available: boolean } } }) =>
 				q.state.data?.available ? Number.POSITIVE_INFINITY : 0,

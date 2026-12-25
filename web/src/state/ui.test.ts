@@ -330,6 +330,18 @@ describe("右栏默认展开", () => {
 		});
 	});
 
+	it("别的线程没有这个标签时退回信息，不改记住的标签", async () => {
+		localStorage.clear();
+		window.innerWidth = 1440;
+		vi.resetModules();
+		const ui = (await import("./ui")).uiStore;
+		ui.getState().openPanel("desktop");
+		ui.getState().dropPanelTab();
+		expect(ui.getState().panelTab).toBe("info");
+		vi.resetModules();
+		expect((await import("./ui")).uiStore.getState().panelTab).toBe("desktop");
+	});
+
 	it("手机上切标签不改桌面布局记住的选择", async () => {
 		localStorage.clear();
 		window.innerWidth = 390;

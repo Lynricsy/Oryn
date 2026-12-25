@@ -451,6 +451,24 @@ describe("改动芯片打开的回看", () => {
 			),
 		).toBeInTheDocument();
 	});
+
+	it("永远等不到的快照（没有起始那份）：问够次数就停", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			mount(editTurn());
+			override = () => reply({ available: false, reason: "incomplete" });
+			fireEvent.click(
+				document.querySelector("[data-run-changes]") as HTMLElement,
+			);
+			await act(() => vi.advanceTimersByTimeAsync(SNAPSHOT_POLL_MS * 60));
+			const asked = snapshotUrls().length;
+			expect(asked).toBeGreaterThan(5);
+			await act(() => vi.advanceTimersByTimeAsync(SNAPSHOT_POLL_MS * 20));
+			expect(snapshotUrls()).toHaveLength(asked);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("turnReviewOf", () => {

@@ -42,6 +42,8 @@ import type * as CompactThreadHeaderModule from "../components/thread/CompactThr
 import type * as RightPanelModule from "../components/thread/RightPanel";
 import type * as ThreadHeaderModule from "../components/thread/ThreadHeader";
 import { runAction } from "../lib/actions";
+import { confirmStore } from "../lib/confirm";
+import { useUnsaved } from "../lib/leave-page";
 import { realtime } from "../realtime/socket";
 import {
 	getThreadStore,
@@ -52,6 +54,7 @@ import {
 } from "../state/stores";
 import { activeBranch } from "../state/transcript";
 import { uiStore } from "../state/ui";
+import { answerConfirm } from "../test/confirm";
 import { ThreadPage, ThreadScreen } from "./ThreadPage";
 
 vi.mock("../realtime/socket", () => ({
@@ -191,6 +194,12 @@ function rect(x: number, y: number, width: number, height: number) {
 
 /** 测试里驱动路由跳转：渲染后 `navigateTo` 指向当前路由的 navigate。 */
 let navigateTo: NavigateFunction;
+/** 面板里有没保存的内容 */
+function Dirty() {
+	useUnsaved(true);
+	return null;
+}
+
 function Nav() {
 	navigateTo = useNavigate();
 	return null;
@@ -447,6 +456,18 @@ describe("ThreadPage 窄屏同级标签", () => {
 		await waitFor(() =>
 			expect(window.history.state?.orynBackGuard).toBeUndefined(),
 		);
+	});
+
+	it("手机上面板里有没保存的内容时按返回：先问，同意了才回到对话", async () => {
+		renderPage(390);
+		act(() => uiStore.getState().openPanel("files"));
+		const dirty = render(<Dirty />);
+		act(() => window.history.back());
+		await waitFor(() => expect(confirmStore.getState().pending).not.toBeNull());
+		expect(uiStore.getState().threadTab).toBe("files");
+		await answerConfirm(true);
+		await waitFor(() => expect(uiStore.getState().threadTab).toBe("agent"));
+		dirty.unmount();
 	});
 
 	it("进入线程回到 agent 标签", () => {

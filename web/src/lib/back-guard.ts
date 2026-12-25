@@ -6,6 +6,7 @@
  * - 关闭本身就是改地址的弹窗，关闭走 {@link passBackMark}：先弹掉标记，再执行它自己的跳转。
  */
 import { useCallback, useEffect, useRef } from "react";
+import { SIDEBAR_MARK } from "./intent";
 
 const BACK_MARK = "orynBackGuard";
 
@@ -93,4 +94,23 @@ export function passBackMark(run: () => void): void {
 	setLeaving(true);
 	window.addEventListener("popstate", run, { once: true });
 	window.history.back();
+}
+
+/**
+ * 从拦着后退的页面直接去了别处（侧栏换线程、点通知）时，标记留在历史里、已经没有守卫在用：后退落到它上面就再退一步，
+ * 不让人原地多按一次。侧栏自己的标记也带着这个编号，由 `SinkLayout` 跳过。等到下一拍再看：退回的页面可能接着拦。
+ */
+export function useSkipStaleMark(): void {
+	useEffect(() => {
+		const onPop = () => {
+			setTimeout(() => {
+				const id = topMark();
+				if (id === null || holders.has(id) || leaving) return;
+				if (window.history.state?.[SIDEBAR_MARK]) return;
+				window.history.back();
+			});
+		};
+		window.addEventListener("popstate", onPop);
+		return () => window.removeEventListener("popstate", onPop);
+	}, []);
 }

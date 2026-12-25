@@ -263,6 +263,8 @@ export interface UiState {
 	openPanel(tab: PanelTab): void;
 	/** 切面板标签；正在看面板标签（threadTab 非 agent）时同级标签跟着切。 */
 	setPanelTab(tab: PanelTab): void;
+	/** 当前线程没有选中的标签：退回「信息」，不改记住的选择 */
+	dropPanelTab(): void;
 	/** 切窄屏同级标签；非 agent 时同时切面板标签。 */
 	setThreadTab(tab: ThreadTab): void;
 	setPanelWidth(width: number, persist?: boolean): void;
@@ -475,6 +477,11 @@ export const uiStore = createStore<UiState>((set, get) => ({
 				: { panelOpen },
 		),
 	openPanel: (tab) => set((s) => panelTarget(s, tab)),
+	dropPanelTab: () => {
+		dropping = true;
+		get().setPanelTab("info");
+		dropping = false;
+	},
 	setPanelTab: (panelTab) =>
 		set((s) => ({
 			panelTab,
@@ -675,13 +682,16 @@ export const uiStore = createStore<UiState>((set, get) => ({
 	},
 }));
 
+/** 当前线程没有这个标签而退回「信息」时为真：不是用户换的，不改记住的标签。 */
+let dropping = false;
+
 // 只记三栏布局里的开合与标签：手机、平板的同级标签每次进线程都从对话开始
 uiStore.subscribe((s, prev) => {
 	const opened = s.panelOpen !== prev.panelOpen;
 	const switched = s.panelTab !== prev.panelTab;
 	if ((!opened && !switched) || threadLayout() !== "expanded") return;
 	if (opened) writeKey(PANEL_OPEN_KEY, s.panelOpen ? "1" : "0");
-	if (switched) writeKey(PANEL_TAB_KEY, s.panelTab);
+	if (switched && !dropping) writeKey(PANEL_TAB_KEY, s.panelTab);
 });
 
 /**

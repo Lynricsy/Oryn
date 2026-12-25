@@ -687,7 +687,7 @@ export const RightPanel = memo(function RightPanel({
 		return r?.dialog ? undefined : r;
 	});
 	useEffect(() => {
-		if (settled && !tabs.includes(tab)) uiStore.getState().setPanelTab("info");
+		if (settled && !tabs.includes(tab)) uiStore.getState().dropPanelTab();
 	}, [tab, tabs, settled]);
 	const canMax = !peer && bp === "expanded" && !segments;
 	const preview = useUi((s) =>

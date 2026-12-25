@@ -1861,6 +1861,11 @@ export const Composer = memo(function Composer({
 		</button>
 	);
 	// 忙碌时发送钮是「引导」；另两种方式也放在旁边的菜单里，不必记按键
+	// 命令、`->` 排队、继续等有自己的执行方式，不按这里选的发；没写内容时也没有可选的
+	const canPickSend =
+		canSend &&
+		(att.hasFiles || text.trim() !== "") &&
+		["empty", "text"].includes(parseComposerInput(text).kind);
 	const sendAs = [
 		{ mode: "steer", label: t("composer.sendSteer") },
 		{ mode: "follow_up", label: t("composer.sendQueue") },
@@ -1908,7 +1913,8 @@ export const Composer = memo(function Composer({
 					<Icon name="send" size={16} weight="bold" />
 				)}
 			</button>
-			{busy && (text.trim() !== "" || att.hasFiles) && (
+			{/* 工作中一直占着位置：发出后不让停止钮挪到发送钮原来的地方，连点两下不会误停 */}
+			{busy && (
 				<Menu
 					side="top"
 					className="flex shrink-0"
@@ -1916,7 +1922,6 @@ export const Composer = memo(function Composer({
 						key: mode,
 						label,
 						hint: coarse ? undefined : sendCombo(mode),
-						disabled: !canSend,
 						onSelect: () => {
 							void submit(mode);
 							if (expanded) toggleExpanded(false);
@@ -1928,7 +1933,8 @@ export const Composer = memo(function Composer({
 							type="button"
 							aria-label={t("composer.sendAs")}
 							title={t("composer.sendAs")}
-							className="inline-flex h-8 w-6 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg pointer-coarse:w-9"
+							disabled={!canPickSend}
+							className="inline-flex h-8 w-6 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-45 pointer-coarse:w-9"
 							{...p}
 						>
 							<Icon name="chevronDown" size={13} />

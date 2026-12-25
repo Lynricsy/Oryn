@@ -103,8 +103,10 @@ import { assistantThreadPath, workThreadPath } from "../lib/bots";
 import { DOUBLE_ESC_MS } from "../lib/composer";
 import { useContextTarget } from "../lib/context-menu/registry";
 import { anchorOf } from "../lib/context-menu/selection";
+import { confirmDiscard } from "../lib/dialog-draft";
 import { startFailed } from "../lib/env-banner";
 import { useIntentKey } from "../lib/intent";
+import { hasRegisteredUnsaved } from "../lib/leave-page";
 import { usePresence } from "../lib/presence";
 import { openThreadViewFrame, ViewFrameCache } from "../lib/view/frames";
 import {
@@ -449,7 +451,12 @@ export function ThreadScreen({
 	// 手机、平板上面板盖住对话：按返回先回到对话，再按才离开线程
 	useBackGuard(
 		peer && !onAgent && !hidden,
-		() => uiStore.getState().setThreadTab("agent"),
+		() => {
+			const back = () => uiStore.getState().setThreadTab("agent");
+			// 面板里有没保存的内容（artifact 编辑）：回到对话会卸掉它，先问
+			if (!hasRegisteredUnsaved()) back();
+			else void confirmDiscard(t).then((ok) => ok && back());
+		},
 		threadId,
 	);
 	// 临时预览文件时右栏即使收着也先展开，收起预览后回到原样
