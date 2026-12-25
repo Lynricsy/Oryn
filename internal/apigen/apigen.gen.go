@@ -2937,6 +2937,7 @@ func (e KeptRefKind) Valid() bool {
 const (
 	KeptRestoreModeAuto    KeptRestoreMode = "auto"
 	KeptRestoreModeBranch  KeptRestoreMode = "branch"
+	KeptRestoreModeCompare KeptRestoreMode = "compare"
 	KeptRestoreModeInPlace KeptRestoreMode = "in_place"
 )
 
@@ -2946,6 +2947,8 @@ func (e KeptRestoreMode) Valid() bool {
 	case KeptRestoreModeAuto:
 		return true
 	case KeptRestoreModeBranch:
+		return true
+	case KeptRestoreModeCompare:
 		return true
 	case KeptRestoreModeInPlace:
 		return true
@@ -2982,6 +2985,7 @@ func (e KeptRestoreResultReason) Valid() bool {
 const (
 	KeptRestoreResultStateChoose   KeptRestoreResultState = "choose"
 	KeptRestoreResultStateFailed   KeptRestoreResultState = "failed"
+	KeptRestoreResultStateReady    KeptRestoreResultState = "ready"
 	KeptRestoreResultStateRestored KeptRestoreResultState = "restored"
 )
 
@@ -2991,6 +2995,8 @@ func (e KeptRestoreResultState) Valid() bool {
 	case KeptRestoreResultStateChoose:
 		return true
 	case KeptRestoreResultStateFailed:
+		return true
+	case KeptRestoreResultStateReady:
 		return true
 	case KeptRestoreResultStateRestored:
 		return true
@@ -14523,7 +14529,8 @@ type KeptRef struct {
 type KeptRefKind string
 
 // KeptRestoreMode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
-// `branch` 不动现在的工作区，放进新分支。
+// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+// 不动工作区、分支与 stash，不记结果，不告诉 agent。
 type KeptRestoreMode string
 
 // KeptRestoreResult defines model for KeptRestoreResult.
@@ -14555,7 +14562,7 @@ type KeptRestoreResult struct {
 	// `collision` 会盖掉没有跟踪的文件
 	Reason *KeptRestoreResultReason `json:"reason,omitempty"`
 
-	// State `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+	// State `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
 	State KeptRestoreResultState `json:"state"`
 
 	// Theirs 新环境的分支上多出来的提交
@@ -14566,7 +14573,7 @@ type KeptRestoreResult struct {
 // `collision` 会盖掉没有跟踪的文件
 type KeptRestoreResultReason string
 
-// KeptRestoreResultState `choose` 时什么也没改；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
+// KeptRestoreResultState `choose` 时什么也没改；`ready` 只用于 `compare`：现在没有冲突，可以用 `auto` 放回；`failed` 没有放回，原因见 `detail`，可以重试（没做完的会接着做完）
 type KeptRestoreResultState string
 
 // KeptSkip defines model for KeptSkip.
@@ -18410,7 +18417,8 @@ type OrbKeepRestoreMeta struct {
 	ID string `json:"id"`
 
 	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
-	// `branch` 不动现在的工作区，放进新分支。
+	// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+	// 不动工作区、分支与 stash，不记结果，不告诉 agent。
 	Mode KeptRestoreMode `json:"mode"`
 
 	// Repo orbd 看到的一个仓库里没有推送的内容（特性 `keep-repos`）
@@ -27430,7 +27438,8 @@ type GetThreadPullJobLogParams struct {
 // RestoreThreadKeptCodeJSONBody defines parameters for RestoreThreadKeptCode.
 type RestoreThreadKeptCodeJSONBody struct {
 	// Mode `auto` 没有冲突时放回原位，有冲突时什么也不改、回 `choose`；`in_place` 恢复成原来的样子；
-	// `branch` 不动现在的工作区，放进新分支。
+	// `branch` 不动现在的工作区，放进新分支；`compare` 只比较：有冲突回 `choose`，没有冲突回 `ready`，两种都附差异，
+	// 不动工作区、分支与 stash，不记结果，不告诉 agent。
 	Mode KeptRestoreMode `json:"mode"`
 }
 
