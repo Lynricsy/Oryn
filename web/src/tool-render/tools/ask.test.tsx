@@ -59,7 +59,30 @@ describe("ask 卡片", () => {
 		expect(sheet?.querySelector(".tv-ask-free")).toHaveTextContent(
 			"先做 Linux",
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("已答 3 / 3");
+		// 收起也看得到选了什么
+		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+			"删除 · macOS, Linux · 先做 Linux",
+		);
+	});
+
+	it("表单里有密码：读数只写已答几题，不带出内容", () => {
+		const { container } = render(
+			<ToolView
+				name="ask"
+				args={{
+					html: '<form><label>口令 <input type="password" name="p"></label></form>',
+				}}
+				result={{
+					content: [],
+					details: {
+						answers: [{ name: "p", question: "口令", answer: "hunter2" }],
+					},
+				}}
+			/>,
+		);
+		const meta = container.querySelector(".tv-meta");
+		expect(meta).toHaveTextContent("已答 1 / 1");
+		expect(meta).not.toHaveTextContent("hunter2");
 	});
 
 	it("等待作答：头部读数与输出段都给等待状态", () => {

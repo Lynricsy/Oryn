@@ -1231,6 +1231,32 @@ describe("继续快捷键 '.'（resume）与忙时空 Enter", () => {
 		expect(pendingPromptStore.getState().prompts[A]).toBeUndefined();
 	});
 
+	it("忙时发送钮旁的菜单：只用鼠标也能排到这轮之后；空闲时没有，没写内容或写的是命令时点不了", async () => {
+		cmd.mockResolvedValue({});
+		wrap(<Composer threadId={A} />);
+		const menu = () =>
+			screen.queryByRole("button", { name: i18n.t("composer.sendAs") });
+		type("先跑测试");
+		expect(menu()).toBeNull();
+		act(() => getThreadStore(A).setState({ running: true }));
+		// 命令立即执行，不按这里选的发
+		type("!ls");
+		expect(menu()).toBeDisabled();
+		type("先跑测试");
+		fireEvent.click(menu() as HTMLElement);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("menuitem", {
+					name: new RegExp(i18n.t("composer.sendQueue").slice(0, 2)),
+				}),
+			);
+		});
+		expect(framesOf("follow_up")).toMatchObject([{ message: "先跑测试" }]);
+		expect(framesOf("steer")).toHaveLength(0);
+		// 发出后仍占着位置：停止钮不会挪到发送钮原来的地方
+		expect(menu()).toBeDisabled();
+	});
+
 	it("忙时输入 '.'：Enter 发 resume；Ctrl+Enter 排队原文 '.'（follow_up）", async () => {
 		cmd.mockResolvedValue({});
 		getThreadStore(A).setState({ running: true });

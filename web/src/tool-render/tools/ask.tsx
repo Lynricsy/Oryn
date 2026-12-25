@@ -385,7 +385,7 @@ function Summary({ args, result }: ToolRenderProps): ReactNode {
 	);
 }
 
-/** 右侧读数：等待作答（强调色、呼吸点）/ 已作答 n 题 / 超时 / 取消。 */
+/** 右侧读数：等待作答（强调色、呼吸点）/ 选了什么（带密码题的只写已答几题）/ 超时 / 取消。 */
 function Meta(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { result } = props;
@@ -411,10 +411,21 @@ function Meta(props: ToolRenderProps): ReactNode {
 					: t("toolRender.ask.timedOut")}
 			</span>
 		);
-	const given = answers.filter((a) => a.answer !== "").length;
+	const given = answers.filter((a) => a.answer !== "");
+	const secret = /type\s*=\s*["']?password/i.test(formHtml(props.args) ?? "");
+	if (secret || given.length === 0)
+		return (
+			<span className={given.length > 0 ? "tv-meta-ok" : undefined}>
+				{t("toolRender.ask.answered", {
+					given: given.length,
+					total: answers.length,
+				})}
+			</span>
+		);
+	const text = given.map((a) => normalizeWs(a.answer)).join(" · ");
 	return (
-		<span className={given > 0 ? "tv-meta-ok" : undefined}>
-			{t("toolRender.ask.answered", { given, total: answers.length })}
+		<span className="tv-meta-ok" title={text}>
+			{truncate(text, 28)}
 		</span>
 	);
 }
