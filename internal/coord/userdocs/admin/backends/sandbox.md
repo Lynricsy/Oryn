@@ -115,7 +115,7 @@ firecracker:
 >
 > 根盘要换成新文件，不能原地覆盖：运行中 VM 的基础盘是它的硬链接。换根盘后旧的项目快照全部失效。
 
-- 沙箱 VM 与普通环境共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额时创建回 `capacity`。规格取 `firecracker.types`。
+- 沙箱 VM 与普通环境共用槽位，计入 `limits.max_vms` 与 `limits.max_memory_mb`；满额又没有冻结的环境可停时，创建回 `capacity`。规格取 `firecracker.types`。
 - Provider 重启后为仍在运行的沙箱 VM 重建 vsock 中继，沙箱里的 `orbd` 随之自动重连。
 
 ## 限制

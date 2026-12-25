@@ -338,26 +338,34 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 
 ### 升级与回退
 
-每次升级都一样：
+**先看这一版的升级说明**（`docs/upgrade-<版本>.md`，没有就看 Release 说明）。它和本节不一致时以它为准，例如 [0.4.0](upgrade-0.4.0.md#退回-034) 的控制面打开过正式数据库之后，不能退回 0.3.4。
 
-1. **看这一版的升级说明**（`docs/upgrade-<版本>.md`，没有就看 Release 说明），里面写着只跟那一版有关的步骤。
-2. **先升级供应端**：程序和环境镜像一起换，见[下一节](#升级-orb-镜像orbd)。旧的镜像先留着。
-3. **停下控制面，做备份**。要在停下之后再复制，数据库和文件才是同一时刻的：
+每次升级的次序都一样：
+
+1. **备份程序和配置**。在每台供应端主机与控制面主机上，动任何东西之前先做：
+   ```bash
+   sudo mkdir -p /var/backups/oryn/<旧版本>
+   sudo cp -a --parents /etc/oryn /usr/local/bin/oryn /var/backups/oryn/<旧版本>/
+   # 控制面主机上再加这两个
+   sudo cp -a --parents /usr/local/bin/orynd /usr/local/lib/oryn/omp /var/backups/oryn/<旧版本>/
+   ```
+   `--parents` 保留原来的目录层次，不会因为都叫 `oryn` 而互相覆盖。旧的环境镜像也先留着。
+2. **升级供应端**：程序和环境镜像一起换，见[下一节](#升级-orb-镜像orbd)。确认每台都已连上再往下走。
+3. **停下控制面，备份数据**。停下之后再复制，数据库和文件才是同一时刻的；复制失败（比如磁盘不够）就不要往下走：
    ```bash
    sudo systemctl stop orynd
-   sudo mkdir -p /var/backups/oryn/<旧版本>
-   sudo cp -a <data_dir> /etc/oryn /usr/local/bin/orynd /usr/local/bin/oryn /usr/local/lib/oryn/omp /var/backups/oryn/<旧版本>/
+   sudo cp -a --parents <data_dir> /var/backups/oryn/<旧版本>/
    ```
    `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/` 缺一不可。备份含有密钥和对话，妥善保管。
 4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
 
-**退回旧版**：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以退回时程序和数据要一起换回去：
+**退回旧版**（升级说明没有禁止时）：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以程序和数据要一起换回去：
 
 1. 停下 `orynd`，把现在的 `data_dir` 改个名字留着，不要删。
 2. 把备份里的 `data_dir`、`/etc/oryn`、`orynd`、`oryn`、`omp` 放回原处，再启动。
-3. 供应端换回旧程序和旧镜像。
+3. 供应端换回旧程序、旧配置和旧镜像。
 
-升级之后产生的对话和设置不在备份里，退回后看不到；它们还在第 1 步留下的目录里。这一版没有改动数据库的（启动日志里没有「已应用数据库迁移」），只换回旧程序就行，不用恢复数据。
+升级之后产生的对话和设置不在备份里，退回后看不到；它们还在第 1 步留下的目录里。
 
 ### 升级 orb 镜像（orbd）
 
@@ -367,9 +375,9 @@ orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不�
 
 **1. 升级**
 
-次序是**先供应端，后控制面**：反过来的话，旧供应端可能不认识新控制面的任务，已有的环境会叫不醒，直到供应端也升上去。先做好[备份](#升级与回退)，再在每台 provider 主机上换 `oryn` 程序和镜像，一次重启：
+次序是**先供应端，后控制面**：反过来的话，旧供应端可能不认识新控制面的任务，已有的环境会叫不醒，直到供应端也升上去。先按[上一节](#升级与回退)备份程序和配置，再在每台 provider 主机上换 `oryn` 程序和镜像，一次重启：
 
-- **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每天的重建里仍是旧版本的 `orbd`。
+- **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每周的重建里仍是旧版本的 `orbd`。
 - **Docker，本机构建**：检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`。标签仍是 `oryn-orb:dev` 时不用改配置。provider 在另一台主机时，要在那台主机上构建。
 - **Docker，官方 VS Code 派生镜像**：provider 不会自动更新它。换完底镜像后用 `BASE=<新底镜像> make image-vscode` 重新构建，再让 `docker.image` 指向新的派生镜像。
 - **Firecracker**：Release 不带根盘。检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`、`make fc-artifacts`，再按第 12 节「产物」用 `install` 把 `rootfs.ext4` 换成新文件，不能原地覆盖。
