@@ -34,6 +34,7 @@ const (
 	pendingUnreachable = "unreachable"
 	pendingOutdated    = "outdated"
 	pendingDiskFull    = "disk_full"
+	pendingQuota       = "quota"
 	pendingFailed      = "failed"
 )
 
@@ -43,9 +44,17 @@ const (
 	// batchBytes 是攒在内存里、一次提交的内容：每个文件各提交一次的话，首次留存的几百个小文件就要几百次落盘。
 	batchBytes = 8 << 20
 	sweepEvery = time.Hour
+	// diskShare 是全部留存合计至多占数据盘总容量的几分之一：数据库、仓库镜像与工作区备份也在这块盘上。
+	diskShare = 10
 )
 
-var errDiskFull = errors.New("keep: the data disk is below its free space floor")
+var (
+	errDiskFull = errors.New("keep: the data disk is below its free space floor")
+	errQuota    = errors.New("keep: kept content reached its share of the data disk")
+)
+
+// noRoom 报告 err 说明这一份放不下：更小的也许还放得下，不必就此停下。
+func noRoom(err error) bool { return errors.Is(err, errDiskFull) || errors.Is(err, errQuota) }
 
 // Orbs 是 orb 本机 API 的调用口（*orbs.Service 实现）。
 type Orbs interface {
@@ -60,6 +69,8 @@ type Config struct {
 	// DiskFree 是数据盘的可用空间，MinFree 是要留出的空间（与工作区归档同一条线）。
 	DiskFree func() (int64, error)
 	MinFree  func() int64
+	// DiskSize 是数据盘的总容量；全部留存合计不超过它的 1/diskShare。nil = 不设总量。
+	DiskSize func() (int64, error)
 	// Changed 在一个线程的留存有变化后调用（推送给客户端）。
 	Changed func(ctx context.Context, orbID string)
 	// Settle 是回合结束后等文件写完的时间，RetryMin / RetryMax 是失败后重试的间隔；缺省 1 秒、5 秒、5 分钟。
@@ -229,6 +240,8 @@ func (s *Service) finish(ctx context.Context, threadID string, j *job, err error
 		reason = pendingUnreachable
 	case errors.Is(err, errDiskFull):
 		reason = pendingDiskFull
+	case errors.Is(err, errQuota):
+		reason = pendingQuota
 	default:
 		reason = pendingFailed
 		slog.Warn("keep: 留存会话附属文件失败，稍后重试", "thread", threadID, "err", err)
@@ -374,11 +387,11 @@ func (s *Service) sync(ctx context.Context, threadID string, j *job) error {
 		}
 		c, err := s.fetch(ctx, orbID, threadID, f, prev)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) || errors.Is(err, errDiskFull) {
+			if ctx.Err() != nil || errors.Is(err, orbs.ErrOrbNotReady) {
 				failed = err
 				break
 			}
-			failed = errors.Join(failed, fmt.Errorf("%s: %w", f.Path, err)) // 一个文件取不回来不耽误其它的
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", f.Path, err)) // 一个文件取不回来、放不下，不耽误其它的
 			continue
 		}
 		pending = append(pending, c)
@@ -466,7 +479,7 @@ func (s *Service) fetch(ctx context.Context, orbID, threadID string, f apigen.Or
 			return c, nil
 		}
 	}
-	if err := s.room(size - from); err != nil {
+	if err := s.room(ctx, size-from); err != nil {
 		return change{}, err
 	}
 	c.blob, err = s.blobs.put(io.TeeReader(resp.Body, h))
@@ -501,17 +514,29 @@ func (s *Service) findSame(ctx context.Context, sum string, size int64) (*db.Kep
 	}
 }
 
-// room 确认写下 n 字节后数据盘仍有留空：数据库也在这块盘上，写满会让控制面停摆。
-func (s *Service) room(n int64) error {
-	if s.cfg.DiskFree == nil {
-		return nil
+// room 确认写下 n 字节后数据盘仍有留空、全部留存也没超过总量：数据库也在这块盘上，写满会让控制面停摆。
+func (s *Service) room(ctx context.Context, n int64) error {
+	if s.cfg.DiskFree != nil {
+		free, err := s.cfg.DiskFree()
+		if err != nil {
+			return err
+		}
+		if free-n < s.cfg.MinFree() {
+			return errDiskFull
+		}
 	}
-	free, err := s.cfg.DiskFree()
-	if err != nil {
-		return err
-	}
-	if free-n < s.cfg.MinFree() {
-		return errDiskFull
+	if s.cfg.DiskSize != nil {
+		total, err := s.cfg.DiskSize()
+		if err != nil {
+			return err
+		}
+		used, err := s.st.Reader().SumKeptBlobs(ctx)
+		if err != nil {
+			return err
+		}
+		if used+n > total/diskShare {
+			return errQuota
+		}
 	}
 	return nil
 }
@@ -745,6 +770,21 @@ func (s *Service) Status(ctx context.Context, threadID string) (apigen.SessionFi
 		s.mu.Unlock()
 	}
 	return out, nil
+}
+
+// UpToDate 报告线程最近一轮的附属文件是不是都存好了。
+func (s *Service) UpToDate(ctx context.Context, threadID string) (bool, error) {
+	_, err := s.st.Reader().GetKeptPending(ctx, threadID)
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.jobs[threadID]
+	return j == nil || !j.dirty && !j.running, nil
 }
 
 // Btw 是线程主会话留存的旁问记录：agent 不在时代替 Core 的 get_btw_history，格式与它相同。

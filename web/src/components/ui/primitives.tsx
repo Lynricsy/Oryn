@@ -1451,6 +1451,7 @@ const FRIENDLY_CODES = [
 	"profile_not_found",
 	"copy_unreadable",
 	"kept_content_missing",
+	"kept_not_saved",
 	"copy_not_maskable",
 	"secrets_unavailable",
 	"secret_unreadable",

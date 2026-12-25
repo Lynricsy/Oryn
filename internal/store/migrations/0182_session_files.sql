@@ -6,6 +6,8 @@ CREATE TABLE kept_blobs (
     size   INTEGER NOT NULL,                                              -- 原文字节数
     sealed BLOB
 );
+-- 合计总量时只读索引，不翻带着密文的行
+CREATE INDEX kept_blobs_size ON kept_blobs (size);
 -- 会话附属文件：local:// 文件、大输出全文、旁问记录、改动日志。path 相对线程的会话目录。
 CREATE TABLE kept_files (
     thread_id  TEXT    NOT NULL REFERENCES threads (id) ON DELETE CASCADE,

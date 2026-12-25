@@ -22532,10 +22532,11 @@ export interface components {
             missingPaths?: string[];
             /**
              * @description 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
-             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+             *     `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+             *     `failed` 其它原因，自动重试。
              * @enum {string}
              */
-            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "failed";
+            pending?: "saving" | "unreachable" | "outdated" | "disk_full" | "quota" | "failed";
         };
         KeptBtwHistory: {
             records: {

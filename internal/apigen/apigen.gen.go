@@ -6208,6 +6208,7 @@ const (
 	SessionFilesPendingDiskFull    SessionFilesPending = "disk_full"
 	SessionFilesPendingFailed      SessionFilesPending = "failed"
 	SessionFilesPendingOutdated    SessionFilesPending = "outdated"
+	SessionFilesPendingQuota       SessionFilesPending = "quota"
 	SessionFilesPendingSaving      SessionFilesPending = "saving"
 	SessionFilesPendingUnreachable SessionFilesPending = "unreachable"
 )
@@ -6220,6 +6221,8 @@ func (e SessionFilesPending) Valid() bool {
 	case SessionFilesPendingFailed:
 		return true
 	case SessionFilesPendingOutdated:
+		return true
+	case SessionFilesPendingQuota:
 		return true
 	case SessionFilesPendingSaving:
 		return true
@@ -22243,12 +22246,14 @@ type SessionFiles struct {
 	MissingPaths []string `json:"missingPaths,omitempty"`
 
 	// Pending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
-	// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+	// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+	// `failed` 其它原因，自动重试。
 	Pending *SessionFilesPending `json:"pending,omitempty"`
 }
 
 // SessionFilesPending 最近一轮的文件还没有全部存好；省略表示都存好了。`saving` 正在存；`unreachable` 环境连不上，连上后自动接着存；
-// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`failed` 其它原因，自动重试。
+// `outdated` 这台环境的镜像不支持；`disk_full` 服务器磁盘低于留空线；`quota` 全部留存合计到了数据盘总容量的十分之一；
+// `failed` 其它原因，自动重试。
 type SessionFilesPending string
 
 // SetupPhase defines model for SetupPhase.
