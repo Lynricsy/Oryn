@@ -1,0 +1,11 @@
+m1 lane desktop 1 over park
+m1 lane desktop 1 over new
+m1 lane desktop 1 mid park
+m1 lane desktop 1 midcp TERM park
+m1 lane desktop 1 stop park
+m1 lane desktop 1 ask park
+m1 lane desktop 1 err park
+m1 lane desktop 1 busy
+m1 lane touch 1 over park
+m1 lane touch 1 over new
+m1 lane desktop 1 over park FAKE=lose

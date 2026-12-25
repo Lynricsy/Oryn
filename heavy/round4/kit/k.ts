@@ -1,5 +1,5 @@
 // k.ts：公用。连到 up.sh 起的栈（RV=名字）、页面与触摸、假模型日志、断线、重启，以及每一遍的判定与留证
-import { chromium, type BrowserContext, type Page } from "@playwright/test"; import { Database } from "bun:sqlite";
+import { chromium, webkit, type BrowserContext, type Page } from "@playwright/test"; import { Database } from "bun:sqlite";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 export type { Page }; export type Kind = "desktop" | "touch";
 export const NAME = process.env.RV ?? "m1", T = `/var/tmp/oryn-rv-${NAME}`, K = "/tmp/rv/kit", LLM = `http://127.0.0.1:${process.env.LP ?? 7998}`;
@@ -18,16 +18,22 @@ export async function until<R>(what: string, f: () => Promise<R> | R, ms = 60_00
 export const maybe = <R>(f: () => Promise<R> | R, ms: number, step = 50) => until("", f, ms, step).catch(() => null);
 
 // ---- 页面 ----
+/** BROWSER=webkit：苹果的内核。它在 http 上不收 __Host- 会话 Cookie，所以隔一层本机转发，由转发补上会话、改回 Host 与 Origin；页面与接口仍是真的 */
+export const WK = process.env.BROWSER === "webkit"; interface WkData { url: string; proto: string; ws?: WebSocket; q: (string | Buffer)[] } let wkPort = 0; /** 转发收到请求、交给控制面之前先等它（苹果内核里页面级拦截看不到草稿保存） */ export const wkHook: { hold: ((method: string, path: string) => Promise<void>) | null } = { hold: null };
+const wkBase = () => { const up = `localhost:${auth.port}`, headers = (h: Headers) => { const x = new Headers(h); x.set("host", up); if (x.has("origin")) x.set("origin", `http://${up}`); if (x.has("referer")) x.set("referer", `http://${up}/`); x.set("cookie", `__Host-oryn_session=${auth.session}`); x.delete("accept-encoding"); return x; };
+	if (!wkPort) wkPort = (Bun.serve as any)({ hostname: "127.0.0.1", port: 0, idleTimeout: 0, async fetch(req: Request, srv: any) { const u = new URL(req.url); if (req.headers.get("upgrade") === "websocket") { const proto = req.headers.get("sec-websocket-protocol") ?? ""; return srv.upgrade(req, { data: { url: `ws://${up}${u.pathname}${u.search}`, proto, q: [] }, ...(proto ? { headers: { "sec-websocket-protocol": proto.split(",")[0]!.trim() } } : {}) }) ? undefined : new Response("ws", { status: 400 }); } const body = req.body ? await req.arrayBuffer() : undefined; await wkHook.hold?.(req.method, u.pathname); const r = await fetch(`http://${up}${u.pathname}${u.search}`, { method: req.method, headers: headers(req.headers), body, redirect: "manual" }); const h = new Headers(r.headers); h.delete("content-encoding"); h.delete("content-length"); return new Response(r.body, { status: r.status, headers: h }); },
+		websocket: { open(c: { data: WkData; send(x: any): void; close(): void }) { const w = new WebSocket(c.data.url, { headers: { origin: `http://${up}`, cookie: `__Host-oryn_session=${auth.session}` }, ...(c.data.proto ? { protocols: c.data.proto.split(",").map((x) => x.trim()) } : {}) } as any); w.binaryType = "arraybuffer"; c.data.ws = w; w.onopen = () => { for (const m of c.data.q.splice(0)) w.send(m as any); }; w.onmessage = (e) => { c.send(e.data as any); }; w.onclose = () => c.close(); }, message(c: { data: WkData }, m: string | Buffer) { const w = c.data.ws; if (w?.readyState === 1) w.send(m as any); else c.data.q.push(m); }, close(c: { data: WkData }) { c.data.ws?.close(); } } }).port; return `http://localhost:${wkPort}`; };
 let browser: Awaited<ReturnType<typeof chromium.launch>> | null = null; const pointers: Record<string, number> = {};
 /** 1440×900，或 390×844 触屏；已登录。触屏全程只许真实触摸：出现鼠标按下就记下来，那一遍作废 */
 export async function open(kind: Kind, path = "/", o: { auth?: boolean; url?: string; before?: (p: Page) => Promise<void> } = {}): Promise<{ page: Page; ctx: BrowserContext }> {
-	browser ??= await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+	browser ??= WK ? await webkit.launch() : await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+	if (NAME.startsWith("p") && o.auth !== false) { const g = await api("GET", "/api/v1/settings/ai-data-consent"); await api("PUT", "/api/v1/settings/ai-data-consent", { recipientIds: g.recipients.map((r: any) => r.id) }); } // 0.3.4 起栈后接收方名单还会多出一家，同意窗会再弹
 	const ctx = await browser.newContext({ locale: "zh-CN", timezoneId: "Asia/Shanghai", ...(kind === "desktop" ? { viewport: { width: 1440, height: 900 } } : { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }) });
-	if (o.auth !== false) await ctx.addCookies([{ name: "__Host-oryn_session", value: auth.session, domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
+	if (o.auth !== false && !WK) await ctx.addCookies([{ name: "__Host-oryn_session", value: auth.session, domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" }]);
 	await ctx.exposeFunction("__ptr", (t: string) => { const k = `${kind}:${t}`; pointers[k] = (pointers[k] ?? 0) + 1; });
 	await ctx.addInitScript(() => { const w = window as any; addEventListener("pointerdown", (e) => { if (e.isTrusted) w.__ptr?.(e.pointerType); }, true); if (top !== window) return; w.__toasts = [];
 		const see = () => { for (const e of document.querySelectorAll("[data-sonner-toast],[role=status],[role=alert]")) { const s = (e as HTMLElement).innerText?.trim(); if (s && !w.__toasts.includes(s)) w.__toasts.push(s); } }; addEventListener("DOMContentLoaded", () => new MutationObserver(see).observe(document.body, { childList: true, subtree: true, characterData: true })); });
-	const page = await ctx.newPage(); page.on("pageerror", (e) => console.log("页面异常", String(e).slice(0, 200))); page.setDefaultTimeout(15_000); await o.before?.(page); await page.goto(o.url ?? BASE + path); return { page, ctx };
+	const page = await ctx.newPage(); page.on("pageerror", (e) => console.log("页面异常", String(e).slice(0, 200))); page.setDefaultTimeout(15_000); await o.before?.(page); await page.goto(o.url ?? (WK ? wkBase() : BASE) + path); return { page, ctx };
 }
 export const done = async () => { await browser?.close(); process.exit(process.exitCode ?? 0); };
 /** 桌面点击，触屏真实触摸（touchstart / touchend） */
@@ -43,9 +49,9 @@ export const send = async (p: Page, k: Kind, text: string) => { await box(p).fil
 export const PNG = `${K}/img.png`;
 export const attach = async (p: Page, file = PNG) => { await p.locator("input[type=file]").first().setInputFiles(file); await p.getByText(file.split("/").at(-1)!).first().waitFor(); await until("图传完", () => sendBtn(p).isEnabled().then(async (x) => x || !!(await box(p).inputValue()) === false), 20_000); await sleep(900); };
 /** 页面自己的连接：drop 时两个方向都收不到；eat 里的命令发出后被吞掉 */
-export const net = async (p: Page, lat = 0) => { const n = { drop: false, /** 页面以为线程空闲：把写明插话的帧换成没写明方式的 */ plain: false, /** 反例用：强行写明插话 */ steer: false, eat: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
+export const net = async (p: Page, lat = 0) => { const n = { drop: false, /** 页面以为线程空闲：把写明插话的帧换成没写明方式的 */ plain: false, /** 反例用：强行写明插话 */ steer: false, eat: null as RegExp | null, /** 让这类命令 1.5 秒后被拒（不交给控制面） */ fail: null as RegExp | null, cur: null as any, sent: [] as { t: number; x: string }[], got: [] as { t: number; x: string }[], opened: 0 };
 	await p.routeWebSocket(/.*/, (ws) => { n.cur = ws; n.opened++; const s = ws.connectToServer(), go = (f: () => void) => (lat ? void setTimeout(f, lat) : f());
-		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop && !n.eat?.test(x)) go(() => s.send(typeof m !== "string" ? m : n.steer ? m.replace('"type":"prompt"', '"type":"steer"') : n.plain ? m.replace('"type":"steer"', '"type":"prompt"') : m)); });
+		ws.onMessage((m) => { const x = String(m); if (/"(abort|prompt|follow_up|steer)"|stop\.|waiting\./.test(x)) n.sent.push({ t: Date.now(), x: x.slice(0, 1500) }); if (n.fail?.test(x)) { const j = JSON.parse(x); setTimeout(() => ws.send(JSON.stringify({ type: "res", id: j.id, response: { type: "response", command: j.frame.type, success: false, error: "复测：命令被拒" } })), 1500); return; } if (!n.drop && !n.eat?.test(x)) go(() => s.send(typeof m !== "string" ? m : n.steer ? m.replace('"type":"prompt"', '"type":"steer"') : n.plain ? m.replace('"type":"steer"', '"type":"prompt"') : m)); });
 		s.onMessage((m) => { const x = String(m); if (/"agent\.turn"|stop\.ticket/.test(x)) n.got.push({ t: Date.now(), x: x.slice(0, 1500) }); if (!n.drop) go(() => ws.send(m)); }); }); return n; };
 
 // ---- 控制面、环境、假模型 ----
@@ -76,7 +82,8 @@ let seq = 0;
 /** 以线程身份执行 artifact 操作（真实 oryn 命令行） */
 export function art(t: Th, op: string, params: unknown): any {
 	mkdirSync("/tmp/rv/calls", { recursive: true }); const f = `/tmp/rv/calls/${process.pid}-${++seq}.json`; writeFileSync(f, JSON.stringify(params)); const h = orbHome(t.orbId);
-	const r = Bun.spawnSync(["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${h}`, "ORYN_ORB=1", `ORYN_THREAD_ID=${t.id}`, "/tmp/rv/bin/oryn", "artifact", "call", op, "--params-file", f, "--json"], { cwd: h });
+	const run = () => Bun.spawnSync(["env", "-i", "PATH=/usr/local/bin:/usr/bin:/bin", `HOME=${h}`, "ORYN_ORB=1", `ORYN_THREAD_ID=${t.id}`, "/tmp/rv/bin/oryn", "artifact", "call", op, "--params-file", f, "--json"], { cwd: h });
+	let r = run(); for (let i = 0; i < 40 && r.exitCode !== 0 && /orbd is not connected/.test(`${r.stderr}`); i++) { Bun.sleepSync(1000); r = run(); } // 连着重启控制面后，环境要隔十来秒才连回来
 	if (r.exitCode !== 0) throw new Error(`${op}: ${r.stderr}${r.stdout}`); const j = JSON.parse(r.stdout.toString()); try { return JSON.parse(j.text); } catch { return j.text; }
 }
 
