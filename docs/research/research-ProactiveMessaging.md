@@ -95,13 +95,13 @@ TechCrunch 报道 Meta 承认 Muse 与 OpenClaw 的相似「不是巧合」。Op
 | Muse | cron（含 heartbeat 标记）、轮询型事件、主动消息管线、目标简报 | 「evaluate whether worth surfacing」加 `PROACTIVE_PREFERENCES.md` | 不发 | App 不在前台才推送；最多每天一次，等清醒时段与安静时刻；紧急事项尽快 | Feed、Goals 简报、Ideas |
 | Hark | 定时、邮件与记忆驱动的主动思考 | 未公开 | 未公开 | 分步按时机投递 | Home 的 Action Buttons 与 Panels |
 | OpenClaw | 每 30 分钟的 Proactive check、定时、会话事件 | scratch 清单加模型判断 | `NO_REPLY` / `record_result` | `activeHours`、`idleOnly`、owner 私聊 | — |
-| **Oryn 现状** | 交给助手的定时与触发规则、主线派出线程的回报、主线提醒（线程内定时） | 模型判断加 `mainGuide` | `stay_silent` | 不在前台才推送；15 秒合并窗口 | 无 |
+| **Oryn 现状** | 交给助手的定时与触发规则、主线派出线程的回报、主线提醒（线程内定时） | 模型判断加 `mainGuide` | 默认不说，要说时调 `tell_owner`（M41 起；此前是 `stay_silent`） | 不在前台才推送；15 秒合并窗口 | 无 |
 
 ## 6. 对 Oryn 的启示
 
 > M26（`docs/plan-m26.md`）落地了本节的一部分，主人也改掉了其中几条建议，逐条对照见 [§6.4](#64-落地情况m26)。下文保留调研时的原文。
 
-Oryn 已经有的：唤醒源只有事件驱动和定时；说不说的闸门（`stay_silent`）；合并窗口；推送前判断是否在前台；主线分段加备忘（对应 OpenClaw 的 scratch、dots 的私有笔记）。
+Oryn 已经有的：唤醒源只有事件驱动和定时；说不说的闸门（写作时是 `stay_silent`，M41 起改为主动调 `tell_owner`）；合并窗口；推送前判断是否在前台；主线分段加备忘（对应 OpenClaw 的 scratch、dots 的私有笔记）。
 
 ### 6.1 最有价值的是只读后台研究
 

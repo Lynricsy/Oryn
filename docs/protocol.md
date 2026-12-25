@@ -3504,7 +3504,7 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 状态迁移：`prepared → transferring → activating → succeeded | failed | canceled`。部署意图（`repo`、`root`、`source`、`set_public`）只记在 `box_deploys` 行上，激活成功的事务里才写到 `box_apps` 与 `box_releases`。
 
 1. **`prepared`**：`PrepareDeploy` 等待 box 就绪且上报 `box` 特性（至多 10 分钟；有 link 却无 `box` 特性立即回 `box_unsupported`，orb `failed` 立即回 `box_not_ready`），在同一事务中把超过 60 分钟的 `prepared` 行收为 `canceled`、校验无未结束部署（否则 `deploy_in_progress`）与仓库绑定（跨 box 同名 `app_exists_elsewhere`，本 box 仓库或 `root` 不同且未带 `move` 则 `app_repo_mismatch`），首次部署建 `live_release_id IS NULL` 的临时 `box_apps` 行（`first = true`），插入 `prepared` 部署行，返回源 orb 打包落点 `~/.cache/oryn/box-releases/<deployId>.tar.gz` 与构建可见的三项 `ORYN_DEPLOYMENT_{URL,NAME,BOX}`。
-2. **`transferring`**：`CommitDeploy` 校验 `sizeBytes ≤ 512 MiB`（超出回 413 `release_too_large`），先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
+2. **`transferring`**：`CommitDeploy` 先登记内存 `inflight` 表，再以 `ClaimBoxDeploy`（限定 `state = 'prepared'` 且 `src_orb_id` 一致）转入 `transferring`，把源 orb `GET /fs/file` 的响应体流式直传 box `PUT /box/incoming/{releaseId}`（上限 30 分钟，不落控制面磁盘）。失败调 `finishDeployTx(failed)`（若已被取消则回 `code = canceled`）。
 3. **`activating`**：传输完成后以条件更新 `SetBoxDeployActivating`（`WHERE state = 'transferring'`）转入 `activating`。进入 `activating` 后 `CancelDeploy` 回 409 `deploy_in_progress`（不再掐断，避免符号链接切到一半）；只有删 box 或进程退出才取消 `abortCtx`。控制面解密 `box_secrets`，拼上四项 `ORYN_DEPLOYMENT_{URL,NAME,BOX,DATA_DIRECTORY}`，调 box `POST /box/apps/{app}/activate`（上限 10 分钟，`keep = 3`，`readyTimeoutSec = 60`）。
 4. **终态**：`ok: true` 在单个脱离取消的事务（`completeDeployTx`）中标 `succeeded`、写新 `live` release、原 `live` 改 `kept`、`pruned` 列表改 `pruned`、更新 `box_apps` 的 `live_release_id / repo / root / source`（及 `set_public`，公开改私有时调 `DropApp`）并记 `deployed` 活动；`ok: false` 在 `finishDeployTx` 中标 `failed`、记 `deploy_failed` 活动。`finishDeployTx`（`failed` 或 `canceled`）与 `CancelDeploy` 均在 `first = true` 时删除 `live_release_id IS NULL` 的临时 `box_apps` 行，让出名字与端口。
 5. **未知结果与重启补完**：`activate` 调用本身因断连或超时出错，以及控制面启动和每轮对账扫描不在 `inflight` 中的行时（`sweepDeploys`）：
@@ -3549,7 +3549,6 @@ box 是带 `orbs.box = 1` 标记的常驻 orb，`boxes` 表持有名字、期望
 |`orb_is_box`|409|经 `/orbs/{id}` 暂停 / 恢复 / 删除 box 的 orb，或以 `executor.kind = orb` 在 box 上建线程|
 |`app_exists_elsewhere`、`app_repo_mismatch`、`app_not_deployed`|409|同名 app 已在另一台 box 上；app 绑定的 `repo` 或 `root` 不符且未带 `--move`；app 尚无 live release|
 |`deploy_in_progress`、`box_changes`|409|该 app（或改名时的该 box）有未结束部署，或取消已进入 `activating` 的部署；box 上带源码的 live release 有未提交或未包含进新提交的改动|
-|`release_too_large`|413|release 压缩包超过 512 MiB|
 
 ### ctl `box.call`（orbd→orynd 请求）
 
@@ -3563,7 +3562,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`start` / `stop`|`{box}`|`Box`|
 |`rename`|`{box, name}`|`Box`|
 |`schedule`|`{box, on?, off?, tz?, clear?}`|`Box`|
-|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, maxBytes, env}`|
+|`deploy.prepare`|`{box, app, create?, provider?, type?, repo, root, branch, commit, source, move?, public?}`|`{deployId, releaseId, box, app, url, archivePath, env}`|
 |`deploy.commit`|`{deployId, sha256, sizeBytes, services, discardBoxChanges?}`|`{ok, url, releaseId, code, message, log}`|
 |`deploy.cancel`|`{box, app}`|`{}`|
 |`visibility`|`{box, app, public}`|`BoxApp`|
@@ -3585,9 +3584,9 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 
 |路由|请求 → 响应|语义与校验错误|
 |---|---|---|
-|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节（≤ 512 MiB）→ `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；超上限回 413 `too_large`，字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
+|`PUT /box/incoming/{releaseId}?size=<n>&sha256=<hex>`|原始字节 → `204`|`releaseId` 须匹配 `^bxr_[0-9A-Z]{26}$`。先清理 `incoming/` 中修改时间超 1 小时的遗留包；大小没有固定上限，收完之后 box 的磁盘剩不到 1 GiB 时回 507 `no_space`；字节数不符回 400 `size_mismatch`，摘要不符回 422 `checksum_mismatch`，参数格式错误回 400 `invalid_request`（失败不留文件）|
 |`GET /box/apps`|— → `200 OrbBoxAppsState`|无锁读取原子快照。试运行期间 `live` 与 `releases` 报 `Trial.Prev` 的已确认状态（首次部署为 `live: ""`），从进入 `activate` / `rollback`（参数校验后）到返回全程带 `activating`|
-|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；单包解压 ≤ 4 GiB、≤ 500000 条目）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
+|`POST /box/apps/{app}/activate`|`OrbBoxActivateRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|解包（经 `os.Root` 写入，拒绝越界路径、非法硬链接与特殊文件；至少给 box 的磁盘留 1 GiB）、检查线上 Git 改动、试运行并每 250ms 探测 `127.0.0.1:<port>` / `[::1]:<port>`，通过后裁剪超出 `keep` 的旧 release，失败自动退回 `prev`；请求参数不合规回 400 `invalid_request`|
 |`POST /box/apps/{app}/rollback`|`OrbBoxRollbackRequest` → `200 OrbBoxResult`|切回已在 `Releases` 中的版本并探测端口（不解包、不裁剪），失败退回原 `live` 且保留目标目录|
 |`POST /box/apps/{app}/restart`|`OrbBoxRestartRequest`（体 ≤ 8 MiB）→ `200 OrbBoxResult`|更新 `env`（`ORYN_DEPLOYMENT_DATA_DIRECTORY` 的 `~/…` 展开为绝对路径）并重启全部服务、探测端口；不就绪不回退，新 `env` 保留|
 |`DELETE /box/apps/{app}?purge=0\|1`|— → `204`|停止服务、从状态移除并删除 `releases/` 与 `current`（`purge=1` 连 `data/` 一起删，否则保留非空 `data/`）；app 不存在也回 204|
@@ -3603,7 +3602,7 @@ orb 内 `oryn boxes …` 经 `orbd.sock` 发 `box.call`，`orbd` 校验 `threadI
 |`release_exists`|`activate` 的 `releaseId` 已在保留列表中且非当前 `live`（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|
 |`box_changes`|新旧 release 的 `source` 均为真、`current/.git` 存在且未传 `discardBoxChanges` 时，线上目录有未提交改动，或线上 `HEAD` 不是新 release `HEAD` 的祖先|
 |`bad_archive`|非合法 gzip / tar、条目路径非法或逃出根、硬链接目标非法，或含设备 / FIFO 等不支持条目|
-|`too_large`|解包后总字节数超过 4 GiB 或条目数超过 500000|
+|`no_space`|box 的磁盘放不下：没有固定上限，解包之后至少留 1 GiB|
 |`switch_failed`|`switchApp` 落盘或原子切换 `current` 符号链接失败（`activate` / `rollback` 随即回退）|
 |`not_listening`|`readyTimeoutSec` 内未监听端口，或该 app 的服务全部进入 `failed`（`activate` / `rollback` 回退，`restart` 不回退）|
 |`release_not_found`|`rollback` 的 `releaseId` 不在 `Releases` 中或磁盘目录缺失（若已是 `live` 且无 `Trial` 则幂等回 `ok: true`）|

@@ -336,15 +336,38 @@ provider 在自己的状态目录（以 root 运行时是 `/var/lib/oryn-provide
 5. 升级前就已经丢失的环境，provider 没有记录可以对照，会显示「没有这个环境的记录」。
 6. 用 `dispatch` 脚本的，按下文脚本契约加上 `ORB_MUST_EXIST`。
 
+### 升级与回退
+
+每次升级都一样：
+
+1. **看这一版的升级说明**（`docs/upgrade-<版本>.md`，没有就看 Release 说明），里面写着只跟那一版有关的步骤。
+2. **先升级供应端**：程序和环境镜像一起换，见[下一节](#升级-orb-镜像orbd)。旧的镜像先留着。
+3. **停下控制面，做备份**。要在停下之后再复制，数据库和文件才是同一时刻的：
+   ```bash
+   sudo systemctl stop orynd
+   sudo mkdir -p /var/backups/oryn/<旧版本>
+   sudo cp -a <data_dir> /etc/oryn /usr/local/bin/orynd /usr/local/bin/oryn /usr/local/lib/oryn/omp /var/backups/oryn/<旧版本>/
+   ```
+   `data_dir` 里的 `oryn.db`（连同 `-wal`、`-shm`）、`master.key`、`repos/`、`workspace-archives/` 缺一不可。备份含有密钥和对话，妥善保管。
+4. **换上新的控制面并启动**。数据库在启动时自动升级，数据多的要等一会儿，中途不要强行结束。确认 `healthz` 是新版本号。
+
+**退回旧版**：数据库升级之后，旧程序不能再用它。0.4.1 起，程序发现数据库比自己新会拒绝启动并说明原因；更早的版本不检查，会照常打开，可能写坏数据。所以退回时程序和数据要一起换回去：
+
+1. 停下 `orynd`，把现在的 `data_dir` 改个名字留着，不要删。
+2. 把备份里的 `data_dir`、`/etc/oryn`、`orynd`、`oryn`、`omp` 放回原处，再启动。
+3. 供应端换回旧程序和旧镜像。
+
+升级之后产生的对话和设置不在备份里，退回后看不到；它们还在第 1 步留下的目录里。这一版没有改动数据库的（启动日志里没有「已应用数据库迁移」），只换回旧程序就行，不用恢复数据。
+
 ### 升级 orb 镜像（orbd）
 
-**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**：先换供应端和环境镜像，再换控制面；次序与本节不同，以那份为准。
+**从 0.3.x 升级到 0.4.0，请按[升级说明](upgrade-0.4.0.md)做**，那里还有只跟这一版有关的步骤。
 
 orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不随 `orynd` 升级。只换 `orynd`，新开的线程仍是旧 `orbd`。依赖新 `orbd` 的功能要两边都升级，例如 Space 协调者看单个文件的 diff（`get_thread_changes` 带 `path`）：旧 `orbd` 上返回 `orbd_outdated`。
 
 **1. 升级**
 
-先按第 1 节换 `orynd`、`oryn`，按第 8 节「升级」换 `omp` 并重启 orynd，再在每台 provider 主机上换镜像：
+次序是**先供应端，后控制面**：反过来的话，旧供应端可能不认识新控制面的任务，已有的环境会叫不醒，直到供应端也升上去。先做好[备份](#升级与回退)，再在每台 provider 主机上换 `oryn` 程序和镜像，一次重启：
 
 - **Docker，GHCR 镜像**：`docker pull ghcr.io/lynricsy/oryn-orb:<新版本>`，把 `provider.yaml` 的 `docker.image` 改成新标签，`sudo systemctl restart oryn-provider`（配置只在启动时读取）。`docker.pull_interval` 只重新拉取配置里的那个标签；标签写着旧版本号时，每天的重建里仍是旧版本的 `orbd`。
 - **Docker，本机构建**：检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`。标签仍是 `oryn-orb:dev` 时不用改配置。provider 在另一台主机时，要在那台主机上构建。
@@ -352,6 +375,8 @@ orb 里跑的 `orbd` 来自 provider 的镜像（Firecracker 是根盘），不�
 - **Firecracker**：Release 不带根盘。检出新版本后依次运行 `scripts/fetch-core.sh`、`make image`、`make fc-artifacts`，再按第 12 节「产物」用 `install` 把 `rootfs.ext4` 换成新文件，不能原地覆盖。
 
 Docker 与 Firecracker 的 provider 会随心跳上报新的基础镜像身份，之后旧的项目快照与预热 orb 不再选用。`dispatch` 驱动上报的只是镜像标签，标签不变就认不出内容变了，旧项目快照最长还会用到 `snapshots.max_age`（默认 72 小时）；它的镜像怎样更新没有核实，不在这里说明。
+
+每台供应端都连上之后，再按第 1 节换 `orynd`、`oryn`，按第 8 节「升级」换 `omp`，重启 orynd。用着记忆服务的，如果那一版的升级说明要求先停 `api`，在动供应端之前就停，控制面起来之后再启动。
 
 **2. 确认镜像版本**
 
@@ -737,7 +762,7 @@ root 或 Docker 部署：`coordinator.dir` 放在降权账号进得去的地方�
 
 「研究可用工具」对话框里的工具列表由 orynd 以 Streamable HTTP 连上服务器取得（`GET /api/v1/assistant/mcp-servers/{name}/tools`，20 秒超时）；SSE 服务器列不出来，改为手填工具名。「自报只读」取自服务器的 `annotations.readOnlyHint`，是服务器自己的说法，不是保证，所以对话框不预先勾选任何工具。只勾不会对外发送数据、不会改动任何东西的读取工具：邮件的「发送」、日历的「创建」一旦勾上，网页或邮件里的注入就能借研究员调用它们。
 
-**受限的一段**：公网研究与 MCP 检查的发现进主线时，主线 agent 先以 `main_restricted` 变体重启：内置工具只有 `read`，没有 `PI_PROXY` 与 MCP 凭据，宿主工具只剩只读的一组与 `stay_silent`（没有 `oryn`、`computer_*`、`update_main_notes` 与写类工具）。orynd 只在 orbd 报回这个变体之后才投递，这一轮结束后主线下一次启动恢复完整工具表。主人恰好在这一轮里发来的消息由受限的 agent 回答，下一条消息起恢复。内部关联的发现与「交给助手」的运行结果照常交给完整工具表的主线。
+**受限的一段**：公网研究与 MCP 检查的发现进主线时，主线 agent 先以 `main_restricted` 变体重启：内置工具只有 `read`，没有 `PI_PROXY` 与 MCP 凭据，宿主工具只剩只读的一组与 `tell_owner`、`item_list`（没有 `oryn`、`computer_*`、`update_main_notes` 与写类工具）。orynd 只在 orbd 报回这个变体之后才投递，这一轮结束后主线下一次启动恢复完整工具表。主人恰好在这一轮里发来的消息由受限的 agent 回答，下一条消息起恢复。内部关联的发现与「交给助手」的运行结果照常交给完整工具表的主线。
 
 **花费**：研究员对话的模型用量照常记进统计。当天（本地时区）合计达到每日上限（缺省 20 美元，可设 0.1–1000）后，当天不再发起运行，并发一条 `budget` 类系统通知，每天至多一条。常驻占用不变：研究运行期间，每个研究员各多一个协调 omp。这个上限按 Core 上报的美元花费计算，不能代替订阅套餐的额度：Fireworks Nexus 的 `auto` 在上游没有给出价格时按 0 美元记账，不会触发上限，用量请看 Nexus 自己的额度。
 
