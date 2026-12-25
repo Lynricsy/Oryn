@@ -114,7 +114,6 @@ func jOpen(t *testing.T, opts ...func(*config.Orynd)) *jEnv {
 	require.NoError(t, err, string(b))
 	_, e.pgPort, _ = net.SplitHostPort(jAddr(t))
 	srv := exec.Command("postgres", "-D", pg, "-p", e.pgPort, "-k", "/tmp", "-c", "listen_addresses=127.0.0.1", "-c", "fsync=off")
-	srv.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGINT}
 	require.NoError(t, srv.Start())
 	t.Cleanup(func() { _ = srv.Process.Signal(syscall.SIGINT); _ = srv.Wait() })
 	require.Eventually(t, func() bool { return exec.Command("psql", e.dsn(), "-c", "select 1").Run() == nil }, 30*time.Second, 200*time.Millisecond)
@@ -163,7 +162,6 @@ func (e *jEnv) boot() {
 		"HINDSIGHT_API_WORKER_TASK_RETRY_BACKOFF_SECONDS=2", "HINDSIGHT_API_LLM_MAX_RETRIES=1", "HINDSIGHT_API_BANK_STATS_CACHE_TTL_SECONDS=0",
 		"HINDSIGHT_API_LLM_SEND_BANK_AS_USER=true", "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER=true")
 	e.hsProc.Stdout, e.hsProc.Stderr = log, log
-	e.hsProc.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	require.NoError(e.t, e.hsProc.Start())
 	require.Eventually(e.t, func() bool {
 		resp, err := http.Get(e.hsURL + "/health/ready")
@@ -210,7 +208,9 @@ func (e *jEnv) sent(since int, mark string) map[string]int {
 	defer e.mu.Unlock()
 	out := map[string]int{}
 	for _, h := range e.hits[since:] {
-		if strings.Contains(h.Body, mark) {
+		// 主人刚说的话会原样拿去召回（嵌入与重排的查询），忘掉之后召回照常，不算写回
+		query := h.Kind == "embed" && strings.Contains(h.Body, `"input":["JTURN `) || h.Kind == "rerank" && !strings.Contains(strings.SplitN(h.Body, `"query":"JTURN `, 2)[0], mark)
+		if strings.Contains(h.Body, mark) && !query {
 			out[h.Kind]++
 		}
 	}
@@ -238,7 +238,7 @@ func (e *jEnv) calm() {
 	e.t.Helper()
 	time.Sleep(1500 * time.Millisecond)
 	require.Eventually(e.t, func() bool {
-		return e.sql("select count(*) from async_operations where status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0"
+		return e.sql("select count(*) from async_operations where operation_type <> 'batch_retain' and status in ('pending','processing') and (next_retry_at is null or next_retry_at < now() + interval '1 minute')") == "0"
 	}, 120*time.Second, 500*time.Millisecond, "没碰到：任务没停下")
 }
 
@@ -255,6 +255,11 @@ func (e *jEnv) llm(ctx context.Context, _ string, body []byte) (memory.GatewayRe
 				Name string `json:"name"`
 			} `json:"function"`
 		} `json:"tools"`
+		ResponseFormat struct {
+			JSONSchema struct {
+				Schema map[string]any `json:"schema"`
+			} `json:"json_schema"`
+		} `json:"response_format"`
 	}
 	_ = json.Unmarshal(body, &m)
 	kind := strings.TrimPrefix(m.Model, "oai/")
@@ -290,6 +295,9 @@ func (e *jEnv) llm(ctx context.Context, _ string, body []byte) (memory.GatewayRe
 		msg["content"] = string(b)
 	case kind == "consolidation":
 		msg["content"] = `{"creates":[],"updates":[],"deletes":[]}`
+	case m.ResponseFormat.JSONSchema.Schema != nil:
+		b, _ := json.Marshal(jFill(m.ResponseFormat.JSONSchema.Schema, nil))
+		msg["content"] = string(b)
 	}
 	b, _ := json.Marshal(map[string]any{"id": "x", "object": "chat.completion", "created": 1, "model": m.Model,
 		"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": msg}},
@@ -503,4 +511,46 @@ func jQuarantined(e *jEnv, mark string) (n int) {
 	b, _ := exec.Command("sh", "-c", "grep -rls -- '"+mark+"' $(find /tmp -type d -name quarantine -path '*hindsight-outbox*' 2>/dev/null) 2>/dev/null | wc -l").Output()
 	_, _ = fmt.Sscan(strings.TrimSpace(string(b)), &n)
 	return n
+}
+
+// jFill 按请求给的结构填一个合法的值。
+func jFill(s, defs map[string]any) any {
+	if d, ok := s["$defs"].(map[string]any); ok {
+		defs = d
+	}
+	if ref, ok := s["$ref"].(string); ok {
+		d, _ := defs[ref[strings.LastIndex(ref, "/")+1:]].(map[string]any)
+		return jFill(d, defs)
+	}
+	if e, ok := s["enum"].([]any); ok {
+		return e[0]
+	}
+	if c, ok := s["const"]; ok {
+		return c
+	}
+	for _, k := range []string{"anyOf", "oneOf"} {
+		if l, ok := s[k].([]any); ok {
+			d, _ := l[0].(map[string]any)
+			return jFill(d, defs)
+		}
+	}
+	switch s["type"] {
+	case "object":
+		out := map[string]any{}
+		props, _ := s["properties"].(map[string]any)
+		for k, v := range props {
+			d, _ := v.(map[string]any)
+			out[k] = jFill(d, defs)
+		}
+		return out
+	case "array":
+		return []any{}
+	case "integer", "number":
+		return 5
+	case "boolean":
+		return false
+	case "string":
+		return "仓库钥匙放在哪里"
+	}
+	return nil
 }

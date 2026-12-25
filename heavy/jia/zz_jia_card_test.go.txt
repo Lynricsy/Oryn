@@ -1,0 +1,106 @@
+package server
+
+// 全局助手取消「忘掉」：不写明哪一种要被拒、不弹卡；写明的弹确认卡，内容写对；主人不同意什么都不变，同意只撤那一种。
+// 卡在真实页面上由 jia-card.ts 看、由它点；这里核对库。助手是假 omp，工具调用、确认与执行都是真的。
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/Lynricsy/Oryn/internal/apigen"
+	"github.com/Lynricsy/Oryn/internal/auth"
+	"github.com/Lynricsy/Oryn/internal/config"
+	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
+)
+
+func TestJiaCard(t *testing.T) {
+	out := os.Getenv("JIA_UI")
+	if out == "" {
+		t.Skip("只由 run.sh card 运行")
+	}
+	s, _ := newM9Stack(t, func(c *config.Orynd) {
+		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
+	})
+	require.NoError(t, s.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
+	var consent apigen.AiDataConsent
+	s.rest("GET", "/api/v1/settings/ai-data-consent", nil, &consent, 200)
+	ids := []string{}
+	for _, r := range consent.Recipients {
+		ids = append(ids, r.ID)
+	}
+	s.rest("PUT", "/api/v1/settings/ai-data-consent", map[string]any{"recipientIds": ids}, nil, 200)
+	var c, asst struct {
+		Thread threadView `json:"thread"`
+	}
+	s.rest("POST", "/api/v1/threads", map[string]any{"prompt": "hi", "executor": map[string]any{"kind": "new_orb", "provider": "local", "type": "small"}}, &c, 201)
+	id := c.Thread.ID
+	s.idle(id)
+	s.rest("PATCH", "/api/v1/threads/"+id, map[string]any{"title": "蓝色抽屉的钥匙"}, nil, 200)
+	s.rest("POST", "/api/v1/memory/threads/"+id+"/forget", nil, nil, 200)
+	s.rest("PUT", "/api/v1/owner-memory/exclusions/thread/"+id, nil, nil, 200)
+	marks := func() (v string) {
+		require.NoError(t, s.srv.Store.DB.QueryRow("SELECT coalesce(group_concat(target_id, ' '), '') FROM (SELECT target_id FROM owner_memory_exclusions ORDER BY target_id)").Scan(&v))
+		return v
+	}
+	cards := func() (n int) {
+		require.NoError(t, s.srv.Store.DB.QueryRow("SELECT count(*) FROM assistant_confirmations").Scan(&n))
+		return n
+	}
+	before := marks()
+	require.Contains(t, before, "forgotten:"+id, "没碰到：没有先忘掉")
+	require.Contains(t, " "+before+" ", " "+id+" ", "没碰到：没有先设不进助手记忆")
+	s.rest("POST", "/api/v1/assistant/conversations", nil, &asst, 201)
+	conv := asst.Thread.ID
+
+	s.prompt(conv, `hosttool oryn {"op":"deleteOwnerMemoryExclusion","args":{"kind":"thread","targetId":"`+id+`"}}`)
+	reply := lastAssistant(t, s, conv)
+	t.Log("JRESULT 不写明哪一种，工具回：" + reply)
+	assert.True(t, strings.HasPrefix(reply, "host:oryn:error:"), "缺陷：不写明哪一种没有被拒：%s", reply)
+	assert.Zero(t, cards(), "缺陷：被拒了还弹卡")
+	assert.Equal(t, before, marks(), "缺陷：被拒了标记却变了")
+
+	session, err := auth.CreateWebSession(context.Background(), s.srv.Store, "jia-card")
+	require.NoError(t, err)
+	step := make(chan string)
+	ctl := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(204)
+		step <- strings.TrimPrefix(r.URL.Path, "/")
+	}), "")
+	defer ctl.Close()
+	ask := func() {
+		s.send(conv, `hosttool oryn {"op":"deleteOwnerMemoryExclusion","args":{"kind":"thread","targetId":"`+id+`","forgotten":true}}`)
+		s.waitThread(conv, 60*time.Second, func(v threadView) bool { return v.State == threads.StateAwaitingInput })
+	}
+	wait := func(want string) {
+		select {
+		case got := <-step:
+			require.Equal(t, want, got)
+		case <-time.After(8 * time.Minute):
+			t.Fatal("页面脚本没有走到 " + want)
+		}
+	}
+	ask()
+	require.Equal(t, 1, cards(), "没碰到：没有弹卡")
+	assert.Equal(t, before, marks(), "缺陷：主人还没答，标记就变了")
+	b, _ := json.Marshal(map[string]any{"url": s.cfg.PublicURL, "session": session, "project": "", "thread": id, "conv": conv, "title": "蓝色抽屉的钥匙", "done": ctl.URL, "orb": "", "space": "", "home": ""})
+	require.NoError(t, os.WriteFile(out+".tmp", b, 0o600))
+	require.NoError(t, os.Rename(out+".tmp", out))
+	wait("no") // 页面点了「否」
+	s.waitThread(conv, 60*time.Second, func(v threadView) bool { return v.State != threads.StateAwaitingInput })
+	time.Sleep(3 * time.Second)
+	assert.Equal(t, before, marks(), "缺陷：主人不同意，标记却变了")
+	ask()
+	wait("ready") // 页面看到了第二张卡，点「是」
+	wait("yes")
+	require.Eventually(t, func() bool { return marks() != before }, 30*time.Second, 200*time.Millisecond, "缺陷：主人同意了却没有执行")
+	assert.Equal(t, id, marks(), "缺陷：应当只撤掉「忘掉」那一种")
+}

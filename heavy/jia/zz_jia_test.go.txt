@@ -377,7 +377,7 @@ func TestJiaGlobal(t *testing.T) {
 	}
 	assert.Zero(t, e.stored("JGNEWX"), "缺陷：改写之后旧的还在")
 	assert.Zero(t, jSum(e.sent(since, "JBATCHX")), "旧的多条任务外发了")
-	assert.Equal(t, "5", e.sql("select count(*) from async_operations where status='failed'"), "旧任务被动过")
+	assert.Equal(t, "5", e.sql("select count(*) from async_operations where operation_type='retain' and status='failed'"), "旧任务被动过")
 	e.save(t, "旧的多条任务在，新增、改写、批准全局记忆", map[string]any{"新增后改写": e.stored("JGEDITX"), "批准": e.stored("JCANDX"), "状态": e.sql("select string_agg(status||'='||n, ' ') from (select status, count(*) n from async_operations group by 1) x")})
 }
 

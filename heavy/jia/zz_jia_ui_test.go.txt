@@ -24,9 +24,7 @@ func TestJiaUi(t *testing.T) {
 	if out == "" {
 		t.Skip("只由 run.sh ui 运行")
 	}
-	e := jOpen(t, func(c *config.Orynd) {
-		c.PublicURL = "http://" + strings.Replace(c.Listen[0], "127.0.0.1", "localhost", 1)
-	})
+	e := jOpen(t)
 	e.owner()
 	require.NoError(t, e.srv.Store.Q.CreateOwner(context.Background(), db.CreateOwnerParams{DisplayName: "probe", UserHandle: []byte("probe"), CreatedAt: 1}))
 	var consent apigen.AiDataConsent
