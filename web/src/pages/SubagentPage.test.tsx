@@ -375,6 +375,24 @@ describe("SubagentPage", () => {
 		expect(del).not.toHaveBeenCalled();
 	});
 
+	it("放大编辑时草稿跟着走，粘贴的附件显示在编辑层里", async () => {
+		setup({ agentStatus: "ready", entries: ENTRIES });
+		fireEvent.change(steerBox(), { target: { value: "看这张图" } });
+		fireEvent.click(
+			screen.getByRole("button", { name: i18n.t("composerExpand.open") }),
+		);
+		const layer = await screen.findByTestId("composer-expanded");
+		const box = within(layer).getByRole("textbox");
+		expect(box).toHaveValue("看这张图");
+		upload.mockRejectedValue(new Error("断网了"));
+		fireEvent.paste(box, {
+			clipboardData: {
+				files: [new File(["x"], "报告.pdf", { type: "application/pdf" })],
+			},
+		});
+		expect(await within(layer).findByText("报告.pdf")).toBeInTheDocument();
+	});
+
 	it("运行中：正在用的工具写在正文末尾，输入框下面的状态行只有状态与用时；输入框上面没有别的行", async () => {
 		setup({
 			agentStatus: "ready",

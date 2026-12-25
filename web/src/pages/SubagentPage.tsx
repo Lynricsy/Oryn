@@ -956,19 +956,36 @@ function SubagentComposer({
 			<SendKey label={t("common.send")} disabled={!canSend} onClick={send} />
 		</>
 	);
+	const strip = (
+		<AttachmentStrip
+			items={att.items}
+			onRemove={att.remove}
+			onRetry={att.retry}
+		/>
+	);
+	const problem = (error != null || missing.length > 0) && (
+		<p role="alert" className="px-5 pb-2 text-err text-xs">
+			{error != null
+				? describeError(error, t)
+				: t("attachments.missing", {
+						names: missing.join(t("attachments.nameSep")),
+					})}
+		</p>
+	);
 	return (
 		<div className="relative">
-			<AttachmentStrip
-				items={att.items}
-				onRemove={att.remove}
-				onRetry={att.retry}
-			/>
 			{expanded ? (
+				// 放大时输入坞被盖住：附件条与错误一起搬进编辑层
 				<ExpandedEditor onCollapse={() => toggleExpanded(false)} footer={keys}>
+					{strip}
 					{input}
+					{problem}
 				</ExpandedEditor>
 			) : (
-				input
+				<>
+					{strip}
+					{input}
+				</>
 			)}
 			<ComposerToolRow
 				attach={
@@ -1004,15 +1021,7 @@ function SubagentComposer({
 					</span>
 				)}
 			</ComposerToolRow>
-			{(error != null || missing.length > 0) && (
-				<p role="alert" className="px-5 pb-2 text-err text-xs">
-					{error != null
-						? describeError(error, t)
-						: t("attachments.missing", {
-								names: missing.join(t("attachments.nameSep")),
-							})}
-				</p>
-			)}
+			{!expanded && problem}
 			<ComposerFooter>{footer}</ComposerFooter>
 		</div>
 	);

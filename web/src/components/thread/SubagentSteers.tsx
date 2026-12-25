@@ -98,7 +98,16 @@ export function SubagentSteers({
 	};
 	if (!ctx || unread.length === 0) return null;
 	const ended = ctx.phase === "ended";
-	const heading = t(ended ? "subagent.notRead" : "queue.heading");
+	// 命令与模板展开之后才进转录，对不上原文：只能说没有找到
+	const unsure = (s: SubagentSteer) =>
+		parseAttachmentBlock(s.message).text.startsWith("/");
+	const heading = t(
+		!ended
+			? "queue.heading"
+			: unread.some(unsure)
+				? "subagent.notFound"
+				: "subagent.notRead",
+	);
 	return (
 		<QueueSection
 			testId="subagent-steers"
@@ -115,10 +124,9 @@ export function SubagentSteers({
 				{unread.map((s) => {
 					const { text, attachments } = parseAttachmentBlock(s.message);
 					const files = Math.max(attachments.length, s.images);
-					// 命令与模板展开之后才进转录，对不上原文：只能说没有找到
 					const label = !ended
 						? t("subagent.unread")
-						: text.startsWith("/")
+						: unsure(s)
 							? t("subagent.notFound")
 							: t("subagent.notRead");
 					return (
