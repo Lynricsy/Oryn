@@ -404,13 +404,17 @@ function MenuBody({
 			{item.leading ? (
 				<span
 					aria-hidden
-					className="inline-flex w-[14px] shrink-0 justify-center text-muted"
+					className={`inline-flex w-[14px] shrink-0 justify-center ${item.danger ? "" : "text-muted"}`}
 				>
 					{item.leading}
 				</span>
 			) : (
 				item.icon && (
-					<Icon name={item.icon} size={14} className="shrink-0 text-muted" />
+					<Icon
+						name={item.icon}
+						size={14}
+						className={`shrink-0 ${item.danger ? "" : "text-muted"}`}
+					/>
 				)
 			)}
 			<span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -419,7 +423,7 @@ function MenuBody({
 					name="check"
 					size={13}
 					weight="bold"
-					className="shrink-0 text-accent-ink"
+					className="shrink-0 text-fg"
 				/>
 			)}
 			{item.hint && <span className="text-faint text-xs">{item.hint}</span>}

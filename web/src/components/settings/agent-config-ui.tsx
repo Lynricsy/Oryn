@@ -35,7 +35,7 @@ export function AgentScopeNote({
 }) {
 	const { t } = useTranslation();
 	return (
-		<p className="px-1.5 text-[12.5px] text-muted leading-normal">
+		<p className="px-1.5 text-xs text-muted leading-normal">
 			{t(reachesAssistant ? "agentPages.scopeConfig" : "agentPages.scope")}
 			{children && <> {children}</>}
 		</p>
@@ -44,15 +44,13 @@ export function AgentScopeNote({
 
 /** 分组下方的中性说明（12.5、次要灰，与分组标题左对齐）：放不进行 meta 的长说明。 */
 export function GroupNote({ children }: { children: ReactNode }) {
-	return (
-		<p className="px-1.5 text-[12.5px] text-muted leading-normal">{children}</p>
-	);
+	return <p className="px-1.5 text-xs text-muted leading-normal">{children}</p>;
 }
 
 /** 分组里的空状态 / 单句提示：一块毛玻璃里的一行次要灰字（代替空的 `GroupList`）。 */
 export function EmptyPanel({ children }: { children: ReactNode }) {
 	return (
-		<div className="glass rounded-[22px] px-4 py-3.5 text-[12.5px] text-muted">
+		<div className="glass-static rounded-lg px-4 py-3.5 text-xs/normal text-muted">
 			{children}
 		</div>
 	);
@@ -87,7 +85,7 @@ export function AvatarRow({
 						{title}
 					</div>
 					{meta && (
-						<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted leading-normal">
+						<div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted leading-normal">
 							{meta}
 						</div>
 					)}
