@@ -1207,6 +1207,7 @@ const FRIENDLY_CODES = [
 	"orbd_bad_response",
 	"orbd_timeout",
 	"orbd_outdated",
+	"offline_incomplete",
 	// 浏览器 Profile（M8）
 	"profile_not_found",
 	"copy_unreadable",

@@ -115,13 +115,13 @@ func (d *FirecrackerDriver) Info() Info {
 		types = append(types, apigen.OrbType{Name: name, Cpus: float32(t.CPUs), MemoryMB: t.MemoryMB()})
 	}
 	var limits *apigen.ProviderHostLimits
-	if d.Cfg.Limits.MaxVMs > 0 || d.Cfg.Limits.MaxMemoryMB > 0 {
+	if l := d.limits(); l.MaxVMs > 0 || l.MaxMemoryMB > 0 {
 		limits = &apigen.ProviderHostLimits{}
-		if d.Cfg.Limits.MaxVMs > 0 {
-			limits.MaxVMs = new(d.Cfg.Limits.MaxVMs)
+		if l.MaxVMs > 0 {
+			limits.MaxVMs = new(l.MaxVMs)
 		}
-		if d.Cfg.Limits.MaxMemoryMB > 0 {
-			limits.MaxMemoryMB = new(d.Cfg.Limits.MaxMemoryMB)
+		if l.MaxMemoryMB > 0 {
+			limits.MaxMemoryMB = new(l.MaxMemoryMB)
 		}
 	}
 	caps := apigen.ProviderCapabilities{Freeze: true, Snapshot: true, OfflineFs: new(true), MustExist: new(true)}
@@ -612,14 +612,30 @@ func (d *FirecrackerDriver) checkCapacity(vm vmMeta) error {
 			mem += m.MemMB
 		}
 	}
-	l := d.Cfg.Limits
-	if n > l.MaxVMs {
+	l := d.limits()
+	if l.MaxMemoryMB > 0 && vm.MemMB > l.MaxMemoryMB {
+		// 不带 capacity 前缀：停掉别的 VM 也没有用
+		return fmt.Errorf("firecracker: 这个类型要 %d MiB 内存，超过 limits.max_memory_mb %d，这台机器开不了", vm.MemMB, l.MaxMemoryMB)
+	}
+	if l.MaxVMs > 0 && n > l.MaxVMs {
 		return fmt.Errorf("capacity: 运行中的 VM 将达 %d 台，超过 limits.max_vms %d", n, l.MaxVMs)
 	}
-	if mem > l.MaxMemoryMB {
+	if l.MaxMemoryMB > 0 && mem > l.MaxMemoryMB {
 		return fmt.Errorf("capacity: 运行中的 VM 内存将达 %d MiB，超过 limits.max_memory_mb %d", mem, l.MaxMemoryMB)
 	}
 	return nil
+}
+
+// fcMinMemoryMB 是 max_memory_mb 缺省值的下限：VM 的内存用到才占，小内存的宿主也能多开几台。
+const fcMinMemoryMB = 32768
+
+// limits 是生效的容量上限：max_memory_mb 不写时取宿主的物理内存。
+func (d *FirecrackerDriver) limits() config.FirecrackerLimits {
+	l := d.Cfg.Limits
+	if l.MaxMemoryMB == 0 {
+		l.MaxMemoryMB = max(hostMemoryMB(), fcMinMemoryMB)
+	}
+	return l
 }
 
 // startGuest 反复发 start 直到成功或超过 startTimeout（guest 内核启动期间 vsock 连不上）。
