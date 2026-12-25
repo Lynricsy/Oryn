@@ -18,7 +18,11 @@ import i18n from "../../i18n";
 import { modelBrand, shortModelName } from "../../lib/model-brand";
 import { makeOrb } from "../../mock/fixtures";
 import { getThreadStore, resetThreadStores } from "../../state/stores";
-import type { SubagentLive, ThreadViewState } from "../../state/thread-reducer";
+import type {
+	LiveTool,
+	SubagentLive,
+	ThreadViewState,
+} from "../../state/thread-reducer";
 import { uiStore } from "../../state/ui";
 import { SubagentDialog } from "./Dialogs";
 import { InfoPanel } from "./InfoPanel";
@@ -163,6 +167,51 @@ describe("SubagentDialog", () => {
 		expect(sentTypes()).not.toContain("get_subagent_messages");
 		expect(screen.queryByRole("status")).toBeNull();
 		expect(screen.getByRole("button", { name: "取消" })).toBeEnabled();
+	});
+
+	it("主会话在跑的调用与子会话里的编号相同：子会话的卡片仍是自己的工具与结果", async () => {
+		const live: LiveTool = {
+			toolCallId: "call_0",
+			toolName: "task",
+			args: { name: "0-Scout" },
+			startedAt: 0,
+			ended: false,
+		};
+		setup({
+			agentStatus: "ready",
+			entries: [
+				...ENTRIES,
+				entry(6, SUB, "message", {
+					message: {
+						role: "assistant",
+						content: [
+							{
+								type: "toolCall",
+								id: "call_0",
+								name: "bash",
+								arguments: { command: "ls web" },
+							},
+						],
+					},
+				}),
+				entry(7, SUB, "message", {
+					message: {
+						role: "toolResult",
+						toolCallId: "call_0",
+						toolName: "bash",
+						content: [{ type: "text", text: "src" }],
+						isError: false,
+					},
+				}),
+			],
+			liveTools: { call_0: live },
+			liveToolOrder: ["call_0"],
+		});
+		await screen.findByText("子 agent 的回答");
+		const head = document.querySelector(".tv-card .tv-head");
+		expect(head).toHaveTextContent("bash");
+		expect(head).not.toHaveTextContent("task");
+		expect(head?.querySelector(".tv-status--ok")).not.toBeNull();
 	});
 
 	it("没有入库转录且 agent 在线：向 agent 拉取", async () => {

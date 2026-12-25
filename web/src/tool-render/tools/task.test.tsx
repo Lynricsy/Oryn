@@ -282,6 +282,59 @@ describe("task 卡片的进度", () => {
 	});
 });
 
+describe("task 卡片：没开始的与被中断的", () => {
+	const args = {
+		tasks: [
+			{ name: "A", task: "查日志" },
+			{ name: "B", task: "改配置" },
+			{ name: "C", task: "写说明" },
+		],
+	};
+
+	it("名册只有先开始的几个时，还没开始的仍列出名字与任务，不重复", () => {
+		const { container } = render(
+			<ToolView
+				name="task"
+				args={args}
+				running
+				partialResult={{
+					content: [],
+					details: {
+						progress: [{ index: 0, id: "A", status: "running" }],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		const queued = [...container.querySelectorAll(".tv-dispatch-item")].map(
+			(el) => el.textContent,
+		);
+		expect(queued).toHaveLength(2);
+		expect(queued[0]).toContain("改配置");
+		expect(queued[1]).toContain("写说明");
+		expect(container.querySelectorAll("[data-agent-id]")).toHaveLength(1);
+	});
+
+	it("主人中断的派工：写「已中断」，不写失败", () => {
+		const { container } = render(
+			<ToolView
+				name="task"
+				args={{ tasks: args.tasks.slice(0, 1) }}
+				result={{
+					content: [],
+					details: {
+						results: [{ index: 0, id: "A", exitCode: 1, aborted: true }],
+						orynStopped: true,
+					},
+				}}
+			/>,
+		);
+		expect(container.querySelector(".tv-head")).toHaveTextContent("已中断");
+		expect(container.querySelector(".tv-head")).not.toHaveTextContent("失败");
+		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+	});
+});
+
 describe("task 卡片：有成有败、全部失败、数量很多", () => {
 	const batch = (codes: number[], extra?: { isError?: boolean }) => (
 		<ToolView

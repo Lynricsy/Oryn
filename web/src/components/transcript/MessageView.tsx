@@ -1405,7 +1405,7 @@ export const ToolCard = memo(function ToolCard({
 	const ctx = useTranscriptContext();
 	const cwd = useThread(ctx.threadId, (s) => s.thread?.cwd);
 	const liveFromStore = useThread(ctx.threadId, (s) =>
-		ctx.readOnly ? undefined : s.liveTools[toolCallId],
+		ctx.readOnly || ctx.subSession ? undefined : s.liveTools[toolCallId],
 	);
 	// 当前一批调用默认展开，模型开始下一批或回合结束时收起（见 active-tools.ts）；Rewind 模式 Ctrl+O 可批量展开
 	const active = useToolCallActive(toolCallId);
@@ -1611,16 +1611,17 @@ export const ToolCard = memo(function ToolCard({
 		host,
 	};
 	// 转入后台的调用：卡片跟着任务的实时状态走（头部标记、最近输出、任务入口）
-	const card = asyncFrameOf(result?.details) ? (
-		<BackgroundToolView
-			threadId={ctx.threadId}
-			toolCallId={toolCallId}
-			openable={!ctx.readOnly}
-			view={cardView}
-		/>
-	) : (
-		<ToolView {...cardView} />
-	);
+	const card =
+		!ctx.subSession && asyncFrameOf(result?.details) ? (
+			<BackgroundToolView
+				threadId={ctx.threadId}
+				toolCallId={toolCallId}
+				openable={!ctx.readOnly}
+				view={cardView}
+			/>
+		) : (
+			<ToolView {...cardView} />
+		);
 	const record = !ctx.readOnly && result ? traceInfo : undefined;
 	const usage = record?.shape;
 	const find = record?.find;

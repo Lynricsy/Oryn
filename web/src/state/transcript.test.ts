@@ -1,8 +1,10 @@
 /** 转录项上的模型来源轨迹（M9.6 §7.3）与启动文件的跳过规则；流式批次只重算叠加层（WS1-03 / WT1-01）。 */
 import { describe, expect, it } from "vitest";
 import type { Entry, Thread, WsThreadSnapshot } from "../api/client";
+import { toolResultLike } from "../components/transcript/MessageView";
 import { EMPTY_TRAIL } from "../lib/turn-role";
 import { buildViewReceipt, type ViewAnswer } from "../lib/view/answer";
+import { isAbortedResult } from "../tool-render/util";
 import type { JsonRecord, LiveMessage } from "./message-builder";
 import {
 	applyEntries,
@@ -134,6 +136,60 @@ it("后台 task 调用：job_result 条目里的最后一帧替换派发快照�
 	});
 	expect(toolResults.get("b1")).toMatchObject({
 		details: details("running", "pending"),
+	});
+});
+
+describe("主人按了中断", () => {
+	const result = (
+		toolCallId: string,
+		toolName: string,
+		isError: boolean,
+		details?: Record<string, unknown>,
+	) => ({
+		message: {
+			role: "toolResult",
+			toolCallId,
+			toolName,
+			content: [{ type: "text", text: "listening on :3000" }],
+			isError,
+			...(details ? { details } : {}),
+		},
+	});
+	const stopped = (last: Record<string, unknown>) => {
+		const { toolResults } = buildTranscriptHistory({
+			entries: chain("s.jsonl", [
+				["message", result("server", "bash", true)],
+				["message", result("exit1", "bash", true, { exitCode: 1 })],
+				["message", result("slow", "bash", true, { timedOut: true })],
+				["message", result("fine", "bash", false)],
+				["message", result("edit", "edit", true)],
+				[
+					"message",
+					result("kids", "task", false, {
+						results: [{ id: "A", exitCode: 1, aborted: true }],
+					}),
+				],
+				["message", { message: { role: "assistant", ...last } }],
+			]),
+			leafEntryId: undefined,
+			notices: [],
+		});
+		return [...toolResults]
+			.filter(([, r]) => isAbortedResult(toolResultLike(r)))
+			.map(([id]) => id);
+	};
+
+	it("已有输出的命令、没跑完的子 agent 算中断；自己失败的仍是失败", () => {
+		expect(stopped({ content: [], stopReason: "aborted" })).toEqual([
+			"server",
+			"kids",
+		]);
+	});
+
+	it("命令失败后模型还在接着说：中断的是那段回复，不改判前面的命令", () => {
+		const content = [{ type: "text", text: "我看看原因" }];
+		expect(stopped({ content, stopReason: "aborted" })).toEqual([]);
+		expect(stopped({ content, stopReason: "stop" })).toEqual([]);
 	});
 });
 

@@ -30,6 +30,7 @@ import {
 import type { ToolRenderer, ToolRenderHost, ToolRenderProps } from "../types";
 import {
 	detailsRecord,
+	isAbortedResult,
 	isRecord,
 	normalizeWs,
 	num,
@@ -301,7 +302,9 @@ function Meta(props: ToolRenderProps): ReactNode {
 	}
 	const total = tones.length;
 	if (total === 0) return null;
-	const { done, failed, active } = rosterCounts(rows);
+	const { done, active, ...counts } = rosterCounts(rows);
+	// 主人按了中断：卡头写「已中断」，没跑完的不再说成失败
+	const failed = isAbortedResult(props.result) ? 0 : counts.failed;
 	// 还有排队或运行中的子 agent（后台项）就不算结束
 	const finished = rows.length > 0 && active === 0;
 	return (
@@ -320,7 +323,7 @@ function Meta(props: ToolRenderProps): ReactNode {
 					</span>
 				</>
 			) : (
-				<span className={finished ? "tv-meta-ok" : undefined}>
+				<span className={finished && done === total ? "tv-meta-ok" : undefined}>
 					{done}/{total}
 				</span>
 			)}
@@ -718,16 +721,22 @@ function TaskBody({ task }: { task: TaskItemView }): ReactNode {
 }
 
 /**
- * 输入：共享上下文在最上；还没有名册时，下面每个子 agent 一张派工单（序号、头像与名字、agent 类型、隔离、任务）。
- * 有名册后任务说明在名册各行里，这里不再重复。
+ * 输入：共享上下文在最上；下面给还不在名册里的子 agent 各一张派工单（序号、头像与名字、agent 类型、隔离、任务）：
+ * 名册出来之前是全部，之后只剩因并发上限还没开始的。已在名册里的，任务说明在名册那一行，这里不重复。
  */
 function Input(props: ToolRenderProps): ReactNode {
 	const { args, host } = props;
 	const { t } = useTranslation();
 	const context = str(args.context)?.trim();
 	const { results, progress } = taskDetails(props);
-	const listed = results.length > 0 || progress.length > 0;
-	const tasks = listed ? [] : taskItems(args);
+	const listed = new Set(
+		rosterOf(results, progress).map(
+			(row, i) => num((row.kind === "result" ? row.res : row.p).index) ?? i,
+		),
+	);
+	const tasks = taskItems(args)
+		.map((task, index) => ({ task, index }))
+		.filter(({ index }) => !listed.has(index));
 	if (!context && tasks.length === 0) return null;
 	return (
 		<div className="tv-dispatch">
@@ -736,7 +745,7 @@ function Input(props: ToolRenderProps): ReactNode {
 					<MarkdownBlock text={context} maxHeight={120} />
 				</Labeled>
 			)}
-			{tasks.map((task, i) => (
+			{tasks.map(({ task, index: i }) => (
 				<div key={task.name ?? i} className="tv-dispatch-item">
 					<div className="tv-dispatch-head">
 						<span className="tv-dispatch-num">{i + 1}</span>

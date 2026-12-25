@@ -933,6 +933,7 @@ export function SubagentDialog({
 			}
 		return {
 			threadId,
+			subSession: true,
 			toolResults: results,
 			sessionFiles: { byTool, spotlight, main: savedFile },
 			liveTools: {},

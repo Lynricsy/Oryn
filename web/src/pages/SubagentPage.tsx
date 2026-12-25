@@ -231,6 +231,7 @@ function SubagentScreen({
 	const ctx = useMemo(
 		(): TranscriptContextValue => ({
 			threadId,
+			subSession: true,
 			toolResults: model.toolResults,
 			interruptedTools: model.interruptedTools,
 			sessionFiles,

@@ -237,22 +237,31 @@ function taskCounts(
 	args: Record<string, unknown>,
 	result: ToolResultLike | undefined,
 	partial: ToolResultLike | undefined,
+	jobsFailed: number,
 ): ToolCounts {
 	const details = detailsRecord(result ?? partial);
 	const list = (v: unknown) => (Array.isArray(v) ? v.filter(isRecord) : []);
 	const rows = rosterOf(list(details?.results), list(details?.progress));
 	if (rows.length === 0) {
 		const planned = taskItems(args).length;
-		return planned > 0 ? { agents: planned, agentsDone: 0 } : {};
+		return {
+			...(planned > 0 ? { agents: planned, agentsDone: 0 } : {}),
+			...(jobsFailed > 0 ? { agentsFailed: jobsFailed } : {}),
+		};
 	}
 	const { done, failed } = rosterCounts(rows);
+	// 任务列表里失败的后台子 agent，减去名册已经记下的（后台的只在进度行里，阻塞的在结果行里）
+	const recorded = rows.filter(
+		(row) => row.kind === "progress" && row.p.status === "failed",
+	).length;
+	const late = Math.max(0, jobsFailed - recorded);
 	let tokens = 0;
 	for (const row of rows)
 		tokens += num((row.kind === "result" ? row.res : row.p).tokens) ?? 0;
 	return {
 		agents: rows.length,
 		agentsDone: done,
-		agentsFailed: failed,
+		agentsFailed: failed + late,
 		...(tokens > 0 ? { tokens } : {}),
 	};
 }
@@ -296,13 +305,15 @@ export function toolFacts(input: ToolCallInput): ToolFacts {
 			};
 		}
 		case "task": {
-			const counts = taskCounts(args, result, unwrap(input.partialResult));
-			// 结果停在转入后台那一刻：后台子 agent 的结局不在名册里，看任务列表
-			const late =
+			// 结果停在转入后台那一刻：后台子 agent 的结局不全在名册里，另看任务列表
+			const counts = taskCounts(
+				args,
+				result,
+				unwrap(input.partialResult),
 				asyncFrameOf(result?.details)?.state === "running"
 					? (input.jobsFailed ?? 0)
-					: 0;
-			if (late > 0) counts.agentsFailed = (counts.agentsFailed ?? 0) + late;
+					: 0,
+			);
 			return { tool, status, ...background, files: [], changed: [], counts };
 		}
 		default:

@@ -277,6 +277,34 @@ describe("toolFacts", () => {
 	});
 });
 
+describe("混合批次里后台子 agent 的失败", () => {
+	const facts = (bStatus: string) =>
+		toolFacts({
+			name: "task",
+			args: { tasks: [{ name: "A" }, { name: "B" }, { name: "C" }] },
+			result: {
+				content: [],
+				details: {
+					results: [{ index: 0, id: "A", exitCode: 1 }],
+					progress: [
+						{ index: 0, id: "A", status: "failed" },
+						{ index: 1, id: "B", status: bStatus },
+						{ index: 2, id: "C", status: "running" },
+					],
+					async: { state: "running", jobId: "B", jobIds: ["B", "C"] },
+				},
+			},
+			jobStatus: "running",
+			jobsRunning: 1,
+			jobsFailed: 1,
+		}).counts.agentsFailed;
+
+	it("名册已经记下的不再加一次，没记下的补上", () => {
+		expect(facts("failed")).toBe(2);
+		expect(facts("pending")).toBe(2);
+	});
+});
+
 describe("summarizeToolFacts", () => {
 	it("按状态计数，改动文件跨调用去重，行数相加", () => {
 		const s = summarizeToolFacts([

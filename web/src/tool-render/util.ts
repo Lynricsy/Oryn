@@ -235,8 +235,10 @@ export function resultFiles(result: ToolResultLike | undefined): string[] {
  * `[aborted]` / `[cancelled]` 标记、还没开始就停下）。
  */
 export function isAbortedResult(result: ToolResultLike | undefined): boolean {
+	const d = result?.details;
+	// 宿主按「这一批之后回合就以中断结束」补的标记（`state/transcript.ts` 的 `markStoppedResults`）
+	if (isRecord(d) && d.orynStopped === true) return true;
 	if (result?.isError !== true) return false;
-	const d = result.details;
 	if (
 		isRecord(d) &&
 		(d.__interrupted === true ||
